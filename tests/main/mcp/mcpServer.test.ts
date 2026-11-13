@@ -267,6 +267,18 @@ describe('mcp server', () => {
     expect(res.content[0].text).toContain('不能从状态 todo 迁移到 merged')
   })
 
+  it('route_note 可带 inputSeq（关联用户输入）与 ref（讨论 id），写进 routed 事件', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'route_note', { target: 'p-architect', summary: '需求', inputSeq: 7 })
+    await call(w, 'route_note', { target: 'p-architect', summary: '讨论回复', ref: 'D-2' })
+    const routed = (await events.list()).filter((e) => e.kind === 'routed')
+    expect(routed[0]).toMatchObject({ text: '→ p-architect: 需求', inputSeq: 7 })
+    expect(routed[0].ref).toBeUndefined()
+    expect(routed[1]).toMatchObject({ ref: 'D-2' })
+    expect(routed[1].inputSeq).toBeUndefined()
+    expect((await call(w, 'route_note', { target: 'x', summary: 'y', inputSeq: 0 })).isError).toBe(true)
+  })
+
   it('post_to_user, route_note, project_info and session_hello', async () => {
     const w = await connect('p-worker')
     await call(w, 'post_to_user', { markdown: '**hi**' })

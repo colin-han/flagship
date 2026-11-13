@@ -82,6 +82,8 @@ export interface FlagshipEvent {
   actor: string
   kind: EventKind
   ref?: string
+  /** routed 事件：被转发的那条 user_input 的 seq（输入 id） */
+  inputSeq?: number
   text: string
 }
 
