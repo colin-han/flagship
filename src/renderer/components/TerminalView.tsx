@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useStore } from '../store'
+import { terminalFontOf } from '../settingsLogic'
 
 /** 终端字体与行距；以后放进设置页（D5）时从这里取默认值。 */
 export const TERMINAL_FONT = {
@@ -17,6 +18,18 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 /** 会话的真实终端：挂载时回放快照，再接实时输出；父组件用 key={name} 保证切换会话时重建。 */
 export function TerminalView({ name }: { name: string }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
+  const termRef = useRef<{ term: Terminal; fit: FitAddon } | null>(null)
+  // 设置页里改字号 / 行高：立即应用到已打开的终端并重新 fit。
+  const fontSize = useStore((s) => terminalFontOf(s.settings, TERMINAL_FONT).fontSize)
+  const lineHeight = useStore((s) => terminalFontOf(s.settings, TERMINAL_FONT).lineHeight)
+
+  useEffect(() => {
+    const t = termRef.current
+    if (!t) return
+    t.term.options.fontSize = fontSize
+    t.term.options.lineHeight = lineHeight
+    t.fit.fit()
+  }, [fontSize, lineHeight])
 
   useEffect(() => {
     const host = hostRef.current
@@ -30,6 +43,7 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
       scrollback: 1000,
       cursorBlink: true,
       ...TERMINAL_FONT,
+      ...terminalFontOf(useStore.getState().settings, TERMINAL_FONT),
       macOptionClickForcesSelection: true,
       theme: { background: '#0f1115', foreground: '#d4d7dd' }
     })
@@ -37,6 +51,7 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     term.loadAddon(fit)
     term.open(host)
     fit.fit()
+    termRef.current = { term, fit }
 
     let disposed = false
     let replayed = false
@@ -99,6 +114,7 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
 
     return () => {
       disposed = true
+      termRef.current = null
       clearTimeout(resizeTimer)
       cancelAnimationFrame(frame)
       observer.disconnect()

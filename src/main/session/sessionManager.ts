@@ -4,11 +4,12 @@ import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentListEntry, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
+import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
 import type { AppPaths } from '../paths'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { EventLog } from '../store/eventLog'
 import type { ClaudeCli } from './claudeCli'
-import { BUILTIN_PROFILES, type StartSpec } from './envProfile'
+import { profileSpec, resolveProfile, type StartSpec } from './envProfile'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 
@@ -33,12 +34,16 @@ export interface SessionManagerDeps {
     ensureWorktree: typeof realEnsureWorktree
   }
   ensureTrusted?: (dir: string) => Promise<void>
+  /** worktree 创建后的钩子脚本；缺省时不执行 */
+  setup?: WorktreeSetupService
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
 
 const ACTOR = 'flagship'
 /** start() 之后会话出现在 listAlive 之前允许停留在 starting 的最长时间。 */
+/** `claude stop` 找不到后台会话时的输出（会话本就不存在）。 */
+const NO_SUCH_JOB = /No job matching/i
 const START_GRACE_MS = 30_000
 const QUIET: ReadonlySet<SessionStatus> = new Set(['busy', 'idle'])
 
@@ -114,6 +119,20 @@ export class SessionManager extends EventEmitter {
     return this.deps.project
   }
 
+  /** 项目的非会话设置（名称、目标、worktree 初始化命令）变化后同步到会话管理器。 */
+  setProjectSettings(cfg: ProjectConfig): void {
+    this.deps = { ...this.deps, project: { ...cfg, sessions: this.deps.project.sessions } }
+  }
+
+  /** 设置 / 清除巡检发现的异常原因（左栏显示）；没有变化不触发 change。 */
+  setAlert(sessionName: string, text: string | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt || rt.alert === text) return
+    if (text === undefined) delete rt.alert
+    else rt.alert = text
+    this.emitChange()
+  }
+
   /** 新增会话配置（调用方已把配置写入磁盘）；会话初始为 offline，随后用 start 启动。 */
   addSession(cfg: SessionConfig): void {
     if (this.sessions.has(cfg.role)) throw new Error(`会话角色 ${cfg.role} 已存在`)
@@ -151,6 +170,29 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /** 记录 worktree 初始化结果：写事件（失败为 error，会通知），并在会话上标记 / 清除"初始化失败"。 */
+  async reportSetup(role: string, r: SetupResult): Promise<void> {
+    const rt = this.sessions.get(role)
+    if (!rt) return
+    rt.setupError = r.ok ? undefined : r.error
+    this.emitChange()
+    await this.logEvent(r.ok ? 'worktree_setup' : 'error', rt.name, setupEventText(role, r))
+  }
+
+  /** 手动对已存在的 worktree 重新运行初始化（会话忙时也允许，由脚本保证幂等）；返回结果。 */
+  async rerunSetup(role: string): Promise<SetupResult> {
+    const cfg = this.configOf(role)
+    if (cfg.cwd === 'repo') throw new Error(`${role} 直接使用仓库目录，没有 worktree 可初始化`)
+    if (!this.deps.setup) throw new Error('worktree 初始化不可用')
+    if (!this.deps.project.worktreeSetup) throw new Error('项目未配置 worktree 初始化命令')
+    const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
+    const resolved = await git.resolveSessionCwd(this.deps.project, cfg)
+    const r = await this.deps.setup.run(this.deps.project, cfg, resolved.dir)
+    if (!r) throw new Error('项目未配置 worktree 初始化命令')
+    await this.reportSetup(role, r)
+    return r
+  }
+
   list(): SessionRuntime[] {
     return [...this.sessions.values()].map((s) => ({ ...s }))
   }
@@ -163,7 +205,7 @@ export class SessionManager extends EventEmitter {
     this.emit('change', this.list())
   }
 
-  private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'error', name: string, text: string): Promise<unknown> {
+  private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'worktree_setup' | 'error', name: string, text: string): Promise<unknown> {
     return this.deps.events.append({ actor: ACTOR, kind, ref: name, text })
   }
 
@@ -318,7 +360,7 @@ export class SessionManager extends EventEmitter {
       rt.error = undefined
       this.emitChange()
       await this.loadRecords()
-      const profile = BUILTIN_PROFILES[cfg.envProfile]
+      const profile = resolveProfile(cfg.envProfile)
       if (!profile) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${name}）`)
 
       const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
@@ -327,10 +369,19 @@ export class SessionManager extends EventEmitter {
       if (cfg.cwd === 'repo') {
         await ensureTrusted(this.deps.project.repoPath)
       } else {
-        await git.ensureWorktree(this.deps.project.repoPath, resolved.dir, {
-          branch: resolved.branch ?? this.deps.project.mainBranch,
-          createFrom: resolved.createFrom
-        })
+        if (this.deps.setup) {
+          const r = await this.deps.setup.ensure(git, this.deps.project, cfg, resolved)
+          if (r.setup) {
+            await this.reportSetup(role, r.setup)
+            // 初始化可能耗时很久：启动宽限从初始化结束后重新计时。
+            this.startedAt.set(role, Date.now())
+          }
+        } else {
+          await git.ensureWorktree(this.deps.project.repoPath, resolved.dir, {
+            branch: resolved.branch ?? this.deps.project.mainBranch,
+            createFrom: resolved.createFrom
+          })
+        }
         await ensureTrusted(resolved.dir)
       }
       rt.cwd = resolved.dir
@@ -371,6 +422,7 @@ export class SessionManager extends EventEmitter {
   /** 会话未存活时为 no-op（使 restart 可用于 failed/offline 会话）。 */
   private async doStop(role: string): Promise<void> {
     const rt = this.runtimeOf(role)
+    let alreadyGone = false
     try {
       const alive = (await this.deps.cli.listAlive()).some((a) => a.name === rt.name)
       if (alive) {
@@ -382,16 +434,21 @@ export class SessionManager extends EventEmitter {
         return
       }
     } catch (e) {
-      rt.error = errMsg(e)
-      await this.logEvent('error', rt.name, `停止会话 ${rt.name} 失败：${errMsg(e)}`).catch(() => undefined)
-      this.emitChange()
-      throw e
+      if (NO_SUCH_JOB.test(errMsg(e))) {
+        // claude 说没有这个后台会话：它本来就不在了，目标状态（已停止）已经达成，不是错误。
+        alreadyGone = true
+      } else {
+        rt.error = errMsg(e)
+        await this.logEvent('error', rt.name, `停止会话 ${rt.name} 失败：${errMsg(e)}`).catch(() => undefined)
+        this.emitChange()
+        throw e
+      }
     }
     this.startedAt.delete(role)
     rt.status = 'offline'
     rt.bgId = undefined
     rt.error = undefined
-    await this.logEvent('session_status', rt.name, `会话 ${rt.name} 已停止（offline）`)
+    await this.logEvent('session_status', rt.name, alreadyGone ? `会话 ${rt.name} 已停止（后台会话已不存在，无需停止）` : `会话 ${rt.name} 已停止（offline）`)
     this.emitChange()
   }
 
@@ -504,14 +561,14 @@ export class SessionManager extends EventEmitter {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) throw new Error(`未知的会话：${sessionName}`)
     const cfg = this.configOf(rt.role)
-    const profile = BUILTIN_PROFILES[cfg.envProfile]
-    if (!profile) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${sessionName}）`)
+    const spec = profileSpec(cfg.envProfile)
+    if (!spec) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${sessionName}）`)
     const mismatches: string[] = []
-    for (const k of profile.clear) {
+    for (const k of spec.clear) {
       const v = report.env[k]
       if (v !== 'empty' && v !== 'unset') mismatches.push(k)
     }
-    for (const k of Object.keys(profile.set)) {
+    for (const k of spec.setKeys) {
       if (report.env[k] !== 'set') mismatches.push(k)
     }
     const ok = mismatches.length === 0

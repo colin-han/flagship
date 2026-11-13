@@ -10,6 +10,14 @@ export interface SessionConfig {
   /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
   taskFilter?: string
 }
+/** 创建 worktree 后在其目录中执行的钩子脚本。 */
+export interface WorktreeSetup {
+  /** 相对仓库根目录或绝对路径，如 `./scripts/bootstrap.sh`；用 `bash -lc` 在新 worktree 中执行 */
+  command: string
+  /** 超时秒数，默认 900 */
+  timeoutSec?: number
+}
+export type ExtraPrompts = { common?: string; worker?: string } & Record<string, string | undefined>
 export interface ProjectConfig {
   slug: string
   name: string
@@ -17,7 +25,17 @@ export interface ProjectConfig {
   mainBranch: string
   goal: string
   worktreeRoot: string
+  /** 创建 worktree 后的钩子脚本（选填） */
+  worktreeSetup?: WorktreeSetup
+  /** 项目级附加提示词（markdown）：common 给所有会话，worker 给所有 worker，其余键按角色名 */
+  extraPrompts?: ExtraPrompts
   sessions: SessionConfig[]
+}
+/** 自定义 env profile（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自数据目录下的 .env.local。 */
+export interface CustomEnvProfile {
+  set: Record<string, string>
+  clear: string[]
+  secretKeys: string[]
 }
 export interface EnvProfile {
   name: string
@@ -85,6 +103,7 @@ export type EventKind =
   | 'question_to_user'
   | 'input_resent'
   | 'task_review'
+  | 'worktree_setup'
   | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'
@@ -122,6 +141,10 @@ export interface SessionRuntime {
   status: SessionStatus
   envOk?: boolean
   error?: string
+  /** worktree 初始化钩子失败的原因；成功或重跑成功后清除 */
+  setupError?: string
+  /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
+  alert?: string
 }
 export interface AgentListEntry {
   // `claude agents --json` 一行
@@ -134,3 +157,49 @@ export interface AgentListEntry {
   status?: string
   state?: string
 }
+
+/** 巡检阈值（分钟 / 次数），settings.json 的 `watchdog` 可覆盖。 */
+export interface WatchdogThresholds {
+  /** 是否启用，默认 true */
+  enabled: boolean
+  /** 巡检间隔（秒） */
+  intervalSec: number
+  /** busy 持续超过多少分钟才可能算"卡住" */
+  stuckBusyMin: number
+  /** 同时 PTY 超过多少分钟没有任何输出才算卡住 */
+  stuckSilentMin: number
+  /** 会话离线 / 失败（且不是用户手动停止）持续多少分钟才告警（避开启动 / 重启的瞬时状态） */
+  offlineMin: number
+  /** reviewer 的集成目录持续多少分钟不干净才告警 */
+  dirtyMin: number
+  /** 同一问题多少分钟内不重复告警 */
+  dedupeMin: number
+  /** MCP 自检连续失败多少次才告警 */
+  mcpFailures: number
+}
+
+/** 数据目录下 settings.json 的可选项（R9）。 */
+export interface AppSettings {
+  claudePath?: string
+  mcpPort?: number
+  /** 哪个项目的仓库就是 app 自身的源码（用于检查新版本），默认 "flagship"。 */
+  selfProject?: string
+  /** 发布分支前进时是否自动构建、安装并重启（默认 true）；false 时只提示，用户点击后安装 */
+  autoUpdate?: boolean
+  /** 自更新跟踪的发布分支，默认 "main" */
+  releaseBranch?: string
+  /** 是否发 macOS 系统通知，默认 true */
+  notifications?: boolean
+  /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
+  taskReviewIntervalMin?: number
+  /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
+  watchdog?: Partial<WatchdogThresholds>
+  /** 新建项目 / 新增 worker 时的默认模型 */
+  defaultModel?: string
+  /** 终端字号与行高（缺省用内置默认） */
+  terminal?: { fontSize?: number; lineHeight?: number }
+  /** 自定义 env profile；token 类变量只登记键名，值放 .env.local */
+  envProfiles?: Record<string, CustomEnvProfile>
+}
+
+export type SettingsPatch = { [K in keyof AppSettings]?: AppSettings[K] | null }

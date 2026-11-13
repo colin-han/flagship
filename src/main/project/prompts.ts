@@ -7,8 +7,8 @@ import taskManagerTpl from '../../../resources/prompts/task-manager.md?raw'
 import triageTpl from '../../../resources/prompts/triage.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
 import { isWorker, taskFilterSummary } from '../../shared/roles'
-import type { ProjectConfig } from '../../shared/types'
-import { BUILTIN_PROFILES } from '../session/envProfile'
+import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
+import { profileSpec } from '../session/envProfile'
 import { writeFileAtomic } from '../store/atomicFile'
 import { MemoryStore } from '../store/memoryStore'
 
@@ -24,6 +24,8 @@ export interface PromptVars {
   workerRoles?: string[]
   /** worker 角色 → 取任务过滤说明（markdown） */
   taskFilters?: Record<string, string>
+  /** 项目级附加提示词（common / worker / 角色名 → markdown） */
+  extraPrompts?: ExtraPrompts
   /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
   memories?: Record<string, string>
 }
@@ -38,6 +40,7 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     goal: cfg.goal,
     envProfiles: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.envProfile])),
     workerRoles: workers.map((s) => s.role),
+    ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {}),
     taskFilters: Object.fromEntries(workers.filter((s) => s.taskFilter?.trim()).map((s) => [s.role, s.taskFilter as string]))
   }
 }
@@ -46,9 +49,9 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
 export function envKeysFor(role: string, envProfiles: Record<string, string>): string[] {
   const name = envProfiles[role]
   if (!name) throw new Error(`envProfiles 中缺少角色 ${role} 的 env profile`)
-  const profile = BUILTIN_PROFILES[name]
-  if (!profile) throw new Error(`未知的 env profile：${name}（角色 ${role}）`)
-  return [...new Set([...profile.clear, ...Object.keys(profile.set)])]
+  const spec = profileSpec(name)
+  if (!spec) throw new Error(`未知的 env profile：${name}（角色 ${role}）`)
+  return [...new Set([...spec.clear, ...spec.setKeys])]
 }
 
 type Template = 'triage' | 'architect' | 'worker' | 'reviewer' | 'task-manager'
@@ -121,7 +124,29 @@ ${filter}
     return neutralize(v)
   })
   if (out.includes('{{')) throw new Error(`渲染 ${role} 提示词失败：存在无法识别的占位符`)
-  return `${out}${memorySection(role, vars.memories?.[role] ?? '')}`
+  return `${out}${projectSection(role, vars, templateOf(role, vars) === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
+}
+
+/** 附加提示词里的保留键：不能当角色名匹配。 */
+const EXTRA_GROUP_KEYS = ['common', 'worker']
+
+/**
+ * "本项目约定"：内置模板之后、memory 之前，依次拼接 common、worker（仅 worker 类会话）、角色专属。
+ * 与通用规则冲突时以本节为准，但 git 纪律中的禁止项不可被覆盖。没有适用内容时不输出这一节。
+ */
+export function projectSection(role: string, vars: Pick<PromptVars, 'extraPrompts'>, isWorkerRole: boolean): string {
+  const extra = vars.extraPrompts
+  if (!extra) return ''
+  const parts: Array<[string, string]> = []
+  const add = (title: string, text: string | undefined): void => {
+    if (text !== undefined && text.trim() !== '') parts.push([title, neutralize(text.trimEnd())])
+  }
+  add('通用（所有会话）', extra['common'])
+  if (isWorkerRole) add('worker', extra['worker'])
+  if (!EXTRA_GROUP_KEYS.includes(role)) add(`角色 \`${role}\``, extra[role])
+  if (parts.length === 0) return ''
+  const body = parts.map(([title, text]) => `### ${title}\n\n${text}\n`).join('\n')
+  return `\n## 本项目约定（优先于上文的通用规则）\n\n以下是本项目的专属约定。**与上文通用规则冲突时以本节为准**；但 git 纪律中的禁止项——永不 push、禁止 \`--no-verify\`、不做破坏性操作（\`reset --hard\`、\`push --force\`、删除他人分支等）——不可被本节覆盖。\n\n${body}`
 }
 
 /** 提示词末尾的"你的 memory"：让该角色的持久性指令进入系统上下文（用户内容里的 `{{` 会被打散）。 */

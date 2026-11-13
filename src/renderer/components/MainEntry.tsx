@@ -5,19 +5,20 @@ import { Markdown } from './Markdown'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { buildRouting, shortTarget, type Route } from '../routing'
-import { groupTimeline, type TimelineItem } from '../timelineGroups'
+import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-function kindClass(kind: FlagshipEvent['kind']): string {
+function kindClass(kind: FlagshipEvent['kind'], level?: EventLevel): string {
+  // 告警级别来自 timelineGroups.classifyEvents：与折叠组摘要同一口径，展开后行的颜色必与组一致。
+  if (level) return `ev-${level}`
   if (kind === 'user_input') return 'ev-user'
   if (kind === 'routed') return 'ev-routed'
   if (kind === 'post_to_user' || kind === 'message_to_user') return 'ev-post'
   if (kind === 'question_to_user') return 'ev-question'
-  if (kind === 'error' || kind === 'session_env_mismatch') return 'ev-error'
-  return 'ev-info'
+  return 'ev-info' // 已解决 / 无害的 error 与 merge_result（打回后已合并）不再标色
 }
 
 function formatTime(ts: string): string {
@@ -110,9 +111,9 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
   )
 }
 
-function EventRow({ event, routes, pending, undelivered }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean }): React.JSX.Element {
+function EventRow({ event, routes, pending, undelivered, level }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
-  const cls = kindClass(event.kind)
+  const cls = kindClass(event.kind, level)
   const summary = event.text.split('\n')[0]
   return (
     <div className={`event ${cls}`}>
@@ -146,7 +147,7 @@ function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem
   const { summary, events } = group
   const range = summary.from === summary.to ? formatTime(summary.from) : `${formatTime(summary.from)}–${formatTime(summary.to)}`
   return (
-    <div className={`event-group${summary.alert ? ' alert' : ''}`} data-testid="event-group">
+    <div className={`event-group${summary.severity ? ` ${summary.severity}` : ''}`} data-testid="event-group">
       <button type="button" className="event-group-head" aria-expanded={expanded} onClick={onToggle}>
         <span className="caret">{expanded ? '▾' : '▸'}</span>
         <span className="event-group-summary">{[`${summary.count} 条事件`, range, ...summary.segments].join(' · ')}</span>
@@ -154,7 +155,7 @@ function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem
       {expanded ? (
         <div className="event-group-body">
           {events.map((e) => (
-            <EventRow key={e.seq} event={e} />
+            <EventRow key={e.seq} event={e} level={group.levels.get(e.seq)?.level} />
           ))}
         </div>
       ) : null}

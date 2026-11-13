@@ -2,7 +2,9 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, Notification, shell } from 'electron'
 import type * as NodePty from 'node-pty'
+import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
+import { devDockIconPath } from './appIcon'
 import { AppController, loadSettings, type AppSettings, type WindowHost } from './appController'
 import { installAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
@@ -187,6 +189,9 @@ if (settings) {
     })
 
     void app.whenReady().then(async () => {
+      // dev 模式下 Dock 显示同一个帆船图标（打包版使用 app 包里的 icon.icns）。
+      const dockIcon = devDockIconPath({ isPackaged: app.isPackaged, platform: process.platform, appPath: app.getAppPath() })
+      if (dockIcon) app.dock?.setIcon(dockIcon)
       // node-pty 是按 Electron ABI 重建的原生模块（electron-vite 已外部化）：延迟加载，ABI 不匹配时给出明确报错而不是让主进程崩溃。
       let pty: typeof NodePty
       try {
@@ -230,7 +235,14 @@ if (settings) {
       c.startUpdateChecks()
       c.startUndeliveredChecks()
       c.startTaskReviews()
-      installAppMenu({ onNewWindow: () => void createWindow() })
+      c.startWatchdog()
+      installAppMenu({
+        onNewWindow: () => void createWindow(),
+        onOpenSettings: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) windowHost.send(id, IPC_PUSH.openSettings)
+        }
+      })
       app.on('activate', () => {
         if (windows.size === 0) createWindow()
       })

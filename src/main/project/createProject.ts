@@ -3,6 +3,7 @@ import {
   ensureWorktree as realEnsureWorktree,
   resolveSessionCwd as realResolveSessionCwd
 } from '../git/gitService'
+import type { SetupResult, WorktreeSetupService } from '../git/worktreeSetup'
 import type { AppPaths } from '../paths'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import type { BoardStore } from '../store/boardStore'
@@ -19,7 +20,9 @@ export interface CreateProjectDeps {
   paths: AppPaths
   store: ProjectStore
   boardFor: (cfg: ProjectConfig) => Pick<BoardStore, 'listDiscussions' | 'createDiscussion' | 'subscribe'>
-  sessionsFor: (cfg: ProjectConfig) => { reconcile(): Promise<void> }
+  sessionsFor: (cfg: ProjectConfig) => { reconcile(setupResults?: Record<string, SetupResult>): Promise<void> }
+  /** worktree 创建后的钩子脚本；缺省时不执行 */
+  setup?: WorktreeSetupService
   git?: {
     assertRepoAndBranch: typeof realAssertRepoAndBranch
     resolveSessionCwd: typeof realResolveSessionCwd
@@ -58,10 +61,16 @@ export async function createProject(input: ProjectConfig, deps: CreateProjectDep
   await git.assertRepoAndBranch(input.repoPath, input.mainBranch)
   // worktree 继承主仓库信任（R5），只需检查仓库本身。
   await ensureTrusted(input.repoPath)
+  const setupResults: Record<string, SetupResult> = {}
   for (const s of input.sessions) {
     if (s.cwd === 'repo') continue
     const r = await git.resolveSessionCwd(input, s)
-    await git.ensureWorktree(input.repoPath, r.dir, { branch: r.branch ?? input.mainBranch, createFrom: r.createFrom })
+    if (deps.setup) {
+      const out = await deps.setup.ensure(git, input, s, r)
+      if (out.setup) setupResults[s.role] = out.setup
+    } else {
+      await git.ensureWorktree(input.repoPath, r.dir, { branch: r.branch ?? input.mainBranch, createFrom: r.createFrom })
+    }
   }
 
   await deps.store.save(input)
@@ -87,5 +96,5 @@ export async function createProject(input: ProjectConfig, deps: CreateProjectDep
   const architect = sessionNames['architect']
   if (architect) await board.subscribe(REQUIREMENT_DISCUSSION_ID, architect)
 
-  await deps.sessionsFor(input).reconcile()
+  await deps.sessionsFor(input).reconcile(setupResults)
 }

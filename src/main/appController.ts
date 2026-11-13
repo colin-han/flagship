@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   IDLE_UPDATE,
@@ -12,6 +13,7 @@ import {
   type ReleaseState,
   type SaveMemoryResult,
   type SessionAction,
+  type SettingsView,
   type UpdateState
 } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
@@ -23,11 +25,14 @@ import type {
   Discussion,
   DiscussionStatus,
   EventKind,
+  ExtraPrompts,
   FlagshipEvent,
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
-  Task
+  SettingsPatch,
+  Task,
+  WorktreeSetup
 } from '../shared/types'
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
@@ -38,12 +43,19 @@ import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch
 import { isWorker, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
-import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
+import { normalizeExtraPrompts } from '../shared/extraPrompts'
+import { WorktreeSetupService } from './git/worktreeSetup'
+import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
+import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
+import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
+
+// 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
+export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
 import { MemoryConflictError, MemoryStore } from './store/memoryStore'
 import {
   countTaskChanges,
@@ -54,77 +66,33 @@ import {
   shouldReview
 } from './project/taskReview'
 import { Releaser } from './update/release'
-import { SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
+import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { defaultSessions, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
 
-/** 数据目录下 settings.json 的可选项（R9）。 */
-export interface AppSettings {
-  claudePath?: string
-  mcpPort?: number
-  /** 哪个项目的仓库就是 app 自身的源码（用于检查新版本），默认 "flagship"。 */
-  selfProject?: string
-  /** 发布分支前进时是否自动构建、安装并重启（默认 true）；false 时只提示，用户点击后安装 */
-  autoUpdate?: boolean
-  /** 自更新跟踪的发布分支，默认 "main" */
-  releaseBranch?: string
-  /** 是否发 macOS 系统通知，默认 true */
-  notifications?: boolean
-  /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
-  taskReviewIntervalMin?: number
-}
-
-export const DEFAULT_SELF_PROJECT = 'flagship'
-export const DEFAULT_RELEASE_BRANCH = 'main'
 /** 用户在界面修改 memory 后注入给该会话的通知。 */
 const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
 
-/** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
-export function loadSettings(dataDir: string): AppSettings {
-  const file = join(dataDir, 'settings.json')
-  let raw: string
-  try {
-    raw = readFileSync(file, 'utf8')
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
-    throw e
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch (e) {
-    throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin } = parsed as Record<string, unknown>
-  if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
-    throw new Error(`${file} 中 claudePath 必须是非空字符串`)
-  }
-  if (mcpPort !== undefined && (typeof mcpPort !== 'number' || !Number.isInteger(mcpPort) || mcpPort < 1 || mcpPort > 65535)) {
-    throw new Error(`${file} 中 mcpPort 必须是 1-65535 的整数`)
-  }
-  if (selfProject !== undefined && (typeof selfProject !== 'string' || selfProject === '')) {
-    throw new Error(`${file} 中 selfProject 必须是非空字符串`)
-  }
-  if (notifications !== undefined && typeof notifications !== 'boolean') {
-    throw new Error(`${file} 中 notifications 必须是布尔值`)
-  }
-  if (autoUpdate !== undefined && typeof autoUpdate !== 'boolean') {
-    throw new Error(`${file} 中 autoUpdate 必须是布尔值`)
-  }
-  if (releaseBranch !== undefined && (typeof releaseBranch !== 'string' || releaseBranch === '')) {
-    throw new Error(`${file} 中 releaseBranch 必须是非空字符串`)
-  }
-  if (taskReviewIntervalMin !== undefined && (typeof taskReviewIntervalMin !== 'number' || !Number.isInteger(taskReviewIntervalMin) || taskReviewIntervalMin < 0)) {
-    throw new Error(`${file} 中 taskReviewIntervalMin 必须是非负整数（分钟，0 = 关闭）`)
-  }
-  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin }
+/** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
+export function probeLocalMcp(port: number, timeoutMs = 3000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = httpRequest({ host: '127.0.0.1', port, path: '/mcp/_/_', method: 'POST', timeout: timeoutMs }, (res) => {
+      res.resume()
+      resolve(true)
+    })
+    req.on('timeout', () => {
+      req.destroy()
+      resolve(false)
+    })
+    req.on('error', () => resolve(false))
+    req.end()
+  })
 }
 
 export type PtySpawner = (
@@ -185,8 +153,12 @@ export interface AppControllerDeps {
   cli?: ClaudeCli
   update?: UpdateDeps
   release?: ReleaseDeps
+  /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
+  probeMcp?: () => Promise<boolean>
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
+  /** 测试注入：替代真正执行 worktree 初始化命令 */
+  worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
 }
 
 interface ProjectContext {
@@ -203,6 +175,8 @@ interface ProjectContext {
   lastBridgeError?: string
   /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
   activated: boolean
+  /** 用户在界面手动停止的会话名（巡检据此不把它当作意外离线）；启动 / 重启后移除 */
+  manuallyStopped: Set<string>
   /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
   injectors: Map<string, SessionInjector>
   /** 各角色的专属 memory */
@@ -248,10 +222,13 @@ export class AppController {
   private readonly bindings = new Map<WindowId, string>()
   private lastProject: string | undefined
   private readonly updater: SelfUpdater
+  private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
   private releaseTimer: ReturnType<typeof setInterval> | undefined
   private undeliveredTimer: ReturnType<typeof setInterval> | undefined
   private reviewTimer: ReturnType<typeof setInterval> | undefined
+  private watchdogTimer: ReturnType<typeof setInterval> | undefined
+  private readonly watchdog: Watchdog
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
@@ -273,6 +250,7 @@ export class AppController {
 
   constructor(private readonly deps: AppControllerDeps) {
     this.store = new ProjectStore(deps.paths)
+    configureProfiles({ custom: deps.settings.envProfiles ?? {}, loadSecrets: () => this.readEnvLocal() })
     this.stateFile = join(deps.paths.dataDir, 'state.json')
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
     this.notifier = new Notifier({
@@ -280,6 +258,7 @@ export class AppController {
       isForeground: (slug) => this.windowsOf(slug).some((id) => deps.host.isFocused(id)),
       show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.revealProject(slug, ref) })
     })
+    this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup })
     this.updater = new SelfUpdater({
       enabled: deps.update?.enabled ?? false,
       autoUpdate: deps.settings.autoUpdate ?? true,
@@ -320,6 +299,19 @@ export class AppController {
       onReleased: (info) => this.recordRelease(info),
       onError: (message) => console.error(`[发布] ${message}`),
       confirm: (info) => this.confirmRelease(info)
+    })
+    this.watchdog = new Watchdog({
+      thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
+      projects: () =>
+        [...this.contexts.values()]
+          .filter((ctx) => ctx.activated)
+          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: ctx.sessions.list(), manuallyStopped: ctx.manuallyStopped, anchor: ctx.triageName })),
+      lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
+      probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
+      gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
+      setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
+      report: (r) => this.reportWatchdog(r),
+      onError: (m) => console.error(`[巡检] ${m}`)
     })
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
@@ -421,6 +413,7 @@ export class AppController {
     })
     const sessions = new SessionManager({
       ...this.deps.session,
+      setup: this.setup,
       cli: this.cli(),
       events,
       paths,
@@ -437,7 +430,7 @@ export class AppController {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir) }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set() }
     return ctx
   }
 
@@ -606,11 +599,13 @@ export class AppController {
         paths: this.deps.paths,
         store: this.store,
         boardFor: () => ctx.board,
+        setup: this.setup,
         // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
         sessionsFor: () => ({
-          reconcile: async () => {
+          reconcile: async (setupResults) => {
             this.contexts.set(cfg.slug, ctx)
             this.bind(windowId, ctx)
+            for (const [role, r] of Object.entries(setupResults ?? {})) await ctx.sessions.reportSetup(role, r)
             await this.startTeam(ctx)
           }
         })
@@ -725,6 +720,10 @@ export class AppController {
   async sessionAction(windowId: WindowId, role: string, action: SessionAction): Promise<void> {
     const ctx = this.requireBound(windowId)
     if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+    // 记录用户手动停止：巡检不把它当作意外离线；启动 / 重启后清除。
+    const name = ctx.sessionNames[role]
+    if (action === 'stop') ctx.manuallyStopped.add(name)
+    else ctx.manuallyStopped.delete(name)
     await ctx.sessions[action](role)
   }
 
@@ -831,6 +830,32 @@ export class AppController {
     } catch (e) {
       console.error(`[memory] 重写 ${role} 的提示词失败：`, errMsg(e))
     }
+  }
+
+  // ---- 会话异常巡检（TK-36） ----
+
+  /** 开始定期巡检（只告警，不自动重启、不修改任何东西）。 */
+  startWatchdog(): void {
+    const sec = { ...DEFAULT_WATCHDOG, ...this.deps.settings.watchdog }.intervalSec
+    this.watchdogTimer ??= setInterval(() => void this.runWatchdog(), sec * 1000)
+  }
+
+  /** 立即巡检一轮（测试 / 手动触发）。 */
+  async runWatchdog(): Promise<void> {
+    try {
+      await this.watchdog.tick()
+    } catch (e) {
+      console.error('[巡检] 巡检失败：', errMsg(e))
+    }
+  }
+
+  /** 巡检发现的问题：写 error 事件（ref 为出问题的会话，TK-8 的 notifier 据此发系统通知）。 */
+  private reportWatchdog(r: { slug: string; session: string; label: string; detail: string }): void {
+    const ctx = this.contexts.get(r.slug)
+    if (!ctx) return
+    ctx.events
+      .append({ actor: APP_EVENT_ACTOR, kind: 'error', ref: r.session, text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}` })
+      .catch((e: unknown) => console.error('[巡检] 写入告警事件失败：', errMsg(e)))
   }
 
   // ---- task-manager 例行走查（TK-33） ----
@@ -957,7 +982,7 @@ export class AppController {
   }
 
   private checkModelAndProfile(patch: { model?: string; envProfile?: string }): void {
-    if (patch.envProfile !== undefined && !Object.hasOwn(BUILTIN_PROFILES, patch.envProfile)) {
+    if (patch.envProfile !== undefined && !isKnownProfile(patch.envProfile)) {
       throw new Error(`未知的 env profile：${patch.envProfile}`)
     }
     if (patch.model !== undefined && patch.model.trim() === '') throw new Error('模型名不能为空')
@@ -993,17 +1018,52 @@ export class AppController {
       for (const s of next.sessions) renderPrompt(s.role, vars)
       const git = this.gitOps()
       const resolved = await git.resolveSessionCwd(next, session)
-      await git.ensureWorktree(next.repoPath, resolved.dir, { branch: resolved.branch ?? next.mainBranch, createFrom: resolved.createFrom })
+      // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
+      const ensured = await this.setup.ensure(git, next, session, resolved)
       await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
       const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
         if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
         return { ...cfg, sessions: [...cfg.sessions, session] }
       })
       ctx.sessions.addSession(session)
+      if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
       await this.applyConfig(ctx, saved)
       // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
       await ctx.sessions.start(role)
       return { role }
+    })
+  }
+
+  /** 手动重新运行 worktree 初始化（对已存在的 worktree 执行同一命令；会话忙时也允许）。失败以结果返回，不抛出。 */
+  async rerunWorktreeSetup(windowId: WindowId, role: string): Promise<{ ok: boolean; error?: string }> {
+    const ctx = this.requireBound(windowId)
+    const r = await ctx.sessions.rerunSetup(role)
+    return r.ok ? { ok: true } : { ok: false, error: r.error }
+  }
+
+  /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
+  async updateProjectSettings(
+    windowId: WindowId,
+    patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+  ): Promise<ProjectConfig> {
+    const ctx = this.requireBound(windowId)
+    return this.serialConfig(ctx, async () => {
+      const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
+        const next: ProjectConfig = { ...cfg }
+        if (patch.name !== undefined) next.name = patch.name
+        if (patch.goal !== undefined) next.goal = patch.goal
+        if (patch.worktreeSetup === null) delete next.worktreeSetup
+        else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
+        if (patch.extraPrompts !== undefined) {
+          const normalized = normalizeExtraPrompts(patch.extraPrompts)
+          if (normalized) next.extraPrompts = normalized
+          else delete next.extraPrompts
+        }
+        return next
+      })
+      ctx.sessions.setProjectSettings(saved)
+      await this.applyConfig(ctx, saved)
+      return saved
     })
   }
 
@@ -1193,8 +1253,85 @@ export class AppController {
     await this.updater.recheck()
   }
 
+  // ---- 设置页（D5） ----
+
+  private settingsChain: Promise<unknown> = Promise.resolve()
+
+  private envLocalPath(): string {
+    return join(this.deps.paths.dataDir, '.env.local')
+  }
+
+  /** 读数据目录下的 .env.local（token 类变量的存放处）；不存在视为空。 */
+  private readEnvLocal(): Record<string, string> {
+    try {
+      return parseEnvLocal(readFileSync(this.envLocalPath(), 'utf8'))
+    } catch {
+      return {}
+    }
+  }
+
+  /** profile 名 → 正在使用它的会话（`<项目标识>/<角色>`），遍历磁盘上的全部项目。 */
+  private async profileUsage(): Promise<Record<string, string[]>> {
+    const usage: Record<string, string[]> = {}
+    for (const p of await this.store.list()) {
+      for (const s of p.sessions) (usage[s.envProfile] ??= []).push(`${p.slug}/${s.role}`)
+    }
+    return usage
+  }
+
+  async getSettings(): Promise<SettingsView> {
+    return {
+      settings: structuredClone(this.deps.settings),
+      defaults: {
+        mcpPort: this.deps.paths.mcpPort,
+        selfProject: DEFAULT_SELF_PROJECT,
+        releaseBranch: DEFAULT_RELEASE_BRANCH,
+        taskReviewIntervalMin: DEFAULT_TASK_REVIEW_INTERVAL_MIN,
+        watchdog: { ...DEFAULT_WATCHDOG },
+        terminal: { ...DEFAULT_TERMINAL },
+        defaultModel: 'sonnet'
+      },
+      limits: { terminal: TERMINAL_LIMITS },
+      effects: SETTING_EFFECTS,
+      dataDir: this.deps.paths.dataDir,
+      envLocalPath: this.envLocalPath(),
+      envLocalKeys: Object.keys(this.readEnvLocal()).sort(),
+      builtinProfiles: Object.keys(BUILTIN_PROFILES),
+      profileUsage: await this.profileUsage()
+    }
+  }
+
+  /**
+   * 合并补丁并保存到 settings.json（null = 恢复默认）。整体校验通过才写入；被会话使用中的自定义 profile 不能删除。
+   * 保存后就地更新内存里的设置（惰性读取的项立即生效，其余见 SETTING_EFFECTS），并推送给所有窗口。
+   */
+  updateSettings(patch: SettingsPatch): Promise<SettingsView> {
+    const run = async (): Promise<SettingsView> => {
+      if (patch.envProfiles !== undefined) {
+        const next = patch.envProfiles ?? {}
+        const usage = await this.profileUsage()
+        for (const name of Object.keys(customProfiles())) {
+          if (Object.hasOwn(next, name)) continue
+          const users = usage[name] ?? []
+          if (users.length > 0) throw new Error(`env profile ${name} 正被会话使用，不能删除：${users.join('、')}`)
+        }
+      }
+      const saved = await saveSettings(this.deps.paths.dataDir, patch)
+      const live = this.deps.settings as Record<string, unknown>
+      for (const k of Object.keys(live)) delete live[k]
+      Object.assign(live, saved)
+      configureProfiles({ custom: saved.envProfiles ?? {} })
+      const view = await this.getSettings()
+      this.deps.host.broadcast(IPC_PUSH.settingsChanged, view)
+      return view
+    }
+    const result = this.settingsChain.then(run, run)
+    this.settingsChain = result.catch(() => undefined)
+    return result
+  }
+
   listEnvProfiles(): string[] {
-    return Object.keys(BUILTIN_PROFILES)
+    return profileNames()
   }
 
   // ---- MCP 鉴权（R3） ----
@@ -1245,6 +1382,8 @@ export class AppController {
     this.undeliveredTimer = undefined
     if (this.reviewTimer) clearInterval(this.reviewTimer)
     this.reviewTimer = undefined
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer)
+    this.watchdogTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)

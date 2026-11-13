@@ -1,4 +1,5 @@
 import type { FlagshipEvent } from '../shared/types'
+import { WATCHDOG_PREFIX } from './watchdog'
 
 /** 一条待发的系统通知。ref 是点击后在详情抽屉打开的对象：讨论 D-n、任务 TK-n 或 `session:<会话名>`。 */
 export interface NotificationCandidate {
@@ -33,8 +34,13 @@ export function classifyEvent(e: FlagshipEvent, projectName: string, sessionName
       return sessionCandidate(e.ref, projectName, e.text)
     }
     case 'error': {
+      // 巡检告警（watchdog）：`巡检：<标签>：<详情>`，ref 是出问题的会话（项目级问题挂在 triage 名下）。
+      if (e.text.startsWith(WATCHDOG_PREFIX) && e.ref) {
+        const [label, ...rest] = e.text.slice(WATCHDOG_PREFIX.length).split('：')
+        return { key: `watchdog:${e.ref}:${label}`, title: `${projectName}：${label}（${e.ref}）`, body: rest.join('：'), ref: `session:${e.ref}` }
+      }
       // 会话启动失败（状态直接置为 failed，不一定有 session_status 事件）。
-      if (!e.ref || !sessionNames.has(e.ref) || !e.text.includes('启动失败')) return undefined
+      if (!e.ref || !sessionNames.has(e.ref) || !(e.text.includes('启动失败') || e.text.includes('初始化失败'))) return undefined
       return sessionCandidate(e.ref, projectName, e.text)
     }
     default:

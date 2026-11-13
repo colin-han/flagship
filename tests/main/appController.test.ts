@@ -45,6 +45,7 @@ let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
+let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] } }>
 let stopped: string[]
 let worktrees: string[]
 
@@ -93,6 +94,7 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     cli: {
       start: (spec) => {
         started.push({ name: spec.name, model: spec.model })
+        startSpecs.push({ name: spec.name, profile: spec.profile })
         alive.push(entry(spec.name))
         return Promise.resolve({ bgId: `bg-${spec.name}` })
       },
@@ -108,8 +110,10 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
       git: {
         resolveSessionCwd: (_cfg, s) => Promise.resolve({ dir: s.cwd === 'repo' ? '/repo' : `/wt/${s.role}`, branch: `b/${s.role}`, createFrom: 'main' }),
         ensureWorktree: (_repo, dir) => {
+          // 与真实行为一致：同一目录第二次是 reused
+          const result = worktrees.includes(dir) ? 'reused' : 'created'
           worktrees.push(dir)
-          return Promise.resolve('created')
+          return Promise.resolve(result)
         }
       },
       ensureTrusted: () => Promise.resolve()
@@ -145,6 +149,7 @@ beforeEach(async () => {
   notifications = []
   ptyData = new Map()
   started = []
+  startSpecs = []
   stopped = []
   worktrees = []
   alive = ['alpha', 'beta'].flatMap((slug) => ROLES.map((role) => entry(paths.sessionName(slug, role))))
@@ -222,6 +227,156 @@ describe('窗口与项目绑定', () => {
     const beta = await controller.resolveMcp('beta', 'beta-triage', 'tok-beta-triage')
     await beta?.events.append({ actor: 'x', kind: 'user_input', text: 'to beta' })
     expect(sentTo(1, IPC_PUSH.event)).toHaveLength(1)
+  })
+})
+
+describe('会话异常巡检 (TK-36)', () => {
+  const tiny = { offlineMin: 0.0001, mcpFailures: 2 } // 约 6ms：测试里用真实时钟
+  const mk = (probe: () => Promise<boolean> = () => Promise.resolve(true)): AppController =>
+    makeController({ settings: { watchdog: tiny }, probeMcp: probe })
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const errors = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.text.startsWith('巡检：')).map((e) => e.text)
+
+  it('意外离线（不是界面手动停止）：写巡检 error 事件、左栏会话显示原因、发系统通知；30 分钟内不重复', async () => {
+    controller.dispose()
+    controller = mk()
+    await controller.openProject(1, 'alpha')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-worker-1', 'tok-alpha-worker-1')
+    await ctx?.sessions.stop('worker-1') // 绕过界面：等同于 claude 后台进程被外部停掉
+    await controller.runWatchdog() // 记下离线起点
+    await sleep(20)
+    await controller.runWatchdog()
+    await vi.waitFor(async () => expect((await errors()).some((t) => t.startsWith('巡检：意外离线'))).toBe(true))
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')?.alert).toContain('意外离线')
+    await vi.waitFor(() => expect(notifications.some((n) => n.title.includes('意外离线'))).toBe(true))
+    const count = (await errors()).length
+    await controller.runWatchdog()
+    await sleep(20)
+    expect((await errors()).length).toBe(count) // 去重
+  })
+
+  it('界面手动停止的会话不告警；重新启动后清除标记', async () => {
+    controller.dispose()
+    controller = mk()
+    await controller.openProject(1, 'alpha')
+    await controller.sessionAction(1, 'architect', 'stop')
+    await controller.runWatchdog()
+    await sleep(20)
+    await controller.runWatchdog()
+    expect((await errors()).filter((t) => t.includes('alpha-architect') || t.startsWith('巡检：意外离线'))).toEqual([])
+    expect((await controller.getSessions(1)).find((s) => s.role === 'architect')?.alert).toBeUndefined()
+  })
+
+  it('MCP 自检连续失败：告警挂在 triage 名下', async () => {
+    controller.dispose()
+    controller = mk(() => Promise.resolve(false))
+    await controller.openProject(1, 'alpha')
+    await controller.runWatchdog()
+    await controller.runWatchdog()
+    await vi.waitFor(async () => expect((await errors()).some((t) => t.startsWith('巡检：MCP 服务异常'))).toBe(true))
+    expect((await controller.getSessions(1)).find((s) => s.role === 'triage')?.alert).toContain('MCP 服务异常')
+  })
+
+  it('PtyHub 记录最后输出时间；设置 watchdog.enabled=false 时不巡检', async () => {
+    controller.dispose()
+    controller = makeController({ settings: { watchdog: { ...tiny, enabled: false } } })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    expect(controller.ptyHub.lastOutputAt('alpha-triage')).toBeUndefined()
+    ptyData.get('bg-alpha-triage')?.('hello')
+    expect(controller.ptyHub.lastOutputAt('alpha-triage')).toBeGreaterThan(Date.now() - 5000)
+    const ctx = await controller.resolveMcp('alpha', 'alpha-worker-1', 'tok-alpha-worker-1')
+    await ctx?.sessions.stop('worker-1')
+    await controller.runWatchdog()
+    await sleep(20)
+    await controller.runWatchdog()
+    expect(await errors()).toEqual([])
+  })
+
+  it('settings.watchdog 校验：布尔 enabled、正数阈值、未知字段报错', async () => {
+    const { loadSettings } = await import('../../src/main/appController')
+    const dir = join(tmp, 'settings-wd')
+    await mkdir(dir, { recursive: true })
+    const load = async (json: string): Promise<ReturnType<typeof loadSettings>> => {
+      await writeFile(join(dir, 'settings.json'), json)
+      return loadSettings(dir)
+    }
+    expect((await load('{}')).watchdog).toBeUndefined()
+    expect((await load('{"watchdog":{"stuckBusyMin":30,"enabled":false}}')).watchdog).toEqual({ stuckBusyMin: 30, enabled: false })
+    await expect(load('{"watchdog":{"stuckBusyMin":0}}')).rejects.toThrow('watchdog.stuckBusyMin')
+    await expect(load('{"watchdog":{"enabled":"yes"}}')).rejects.toThrow('watchdog.enabled')
+    await expect(load('{"watchdog":{"nope":1}}')).rejects.toThrow('不支持字段 nope')
+    await expect(load('{"watchdog":3}')).rejects.toThrow('watchdog 必须是对象')
+  })
+})
+
+describe('设置页 (TK-38)', () => {
+  const settingsJson = async (): Promise<Record<string, unknown>> =>
+    JSON.parse(await readFile(join(paths.dataDir, 'settings.json'), 'utf8')) as Record<string, unknown>
+
+  it('getSettings：当前值、缺省值、生效方式、.env.local 路径与已配置键名（不含值）', async () => {
+    await mkdir(paths.dataDir, { recursive: true })
+    await writeFile(join(paths.dataDir, '.env.local'), 'ANTHROPIC_AUTH_TOKEN=sk-secret-value\n# c\nOTHER=1\n')
+    const v = await controller.getSettings()
+    expect(v.settings).toMatchObject({ claudePath: '/bin/claude' })
+    expect(v.defaults).toMatchObject({ selfProject: 'flagship', releaseBranch: 'main', taskReviewIntervalMin: 30, terminal: { fontSize: 14, lineHeight: 1.35 } })
+    expect(v.effects).toMatchObject({ terminal: 'immediate', envProfiles: 'sessions', mcpPort: 'restart-app' })
+    expect(v.envLocalPath).toBe(join(paths.dataDir, '.env.local'))
+    expect(v.envLocalKeys).toEqual(['ANTHROPIC_AUTH_TOKEN', 'OTHER'])
+    expect(JSON.stringify(v)).not.toContain('sk-secret-value')
+    expect(v.builtinProfiles).toEqual(['claude-official'])
+  })
+
+  it('updateSettings：写入 settings.json、就地生效并广播给所有窗口；null 恢复默认；非法值整体拒绝', async () => {
+    broadcasts = []
+    const v = await controller.updateSettings({ terminal: { fontSize: 16 }, taskReviewIntervalMin: 0, defaultModel: 'opus' })
+    expect(v.settings).toMatchObject({ terminal: { fontSize: 16 }, taskReviewIntervalMin: 0, defaultModel: 'opus' })
+    expect(await settingsJson()).toEqual({ terminal: { fontSize: 16 }, taskReviewIntervalMin: 0, defaultModel: 'opus' })
+    expect(broadcasts.some((b) => b.channel === IPC_PUSH.settingsChanged)).toBe(true)
+    const v2 = await controller.updateSettings({ defaultModel: null })
+    expect(v2.settings.defaultModel).toBeUndefined()
+    expect(await settingsJson()).not.toHaveProperty('defaultModel')
+    await expect(controller.updateSettings({ mcpPort: 0 })).rejects.toThrow('mcpPort')
+    expect((await controller.getSettings()).settings.terminal).toEqual({ fontSize: 16 })
+  })
+
+  it('自定义 env profile：可新增并被 worker 选用；启动时 token 取自 .env.local，缺失时该会话启动失败；密钥不落盘', async () => {
+    await controller.openProject(1, 'alpha')
+    const profile = { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] }
+    await controller.updateSettings({ envProfiles: { 'my-proxy': profile } })
+    expect(controller.listEnvProfiles()).toEqual(['claude-official', 'my-proxy'])
+    // 缺 .env.local：新增 worker 虽然成功建出，但会话启动失败并说明缺哪个键
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'my-proxy' })
+    const failed = (await controller.getSessions(1)).find((s) => s.role === 'worker-2')
+    expect(failed).toMatchObject({ status: 'failed' })
+    expect(failed?.error).toContain('ANTHROPIC_AUTH_TOKEN')
+    // 补上 .env.local 后重启：profile 带上密钥值，settings.json 里没有密钥
+    await writeFile(join(paths.dataDir, '.env.local'), 'ANTHROPIC_AUTH_TOKEN=tok-abc\n')
+    await controller.sessionAction(1, 'worker-2', 'restart')
+    const spec = startSpecs.find((s) => s.name === 'alpha-worker-2')
+    expect(spec?.profile.set).toEqual({ ANTHROPIC_BASE_URL: 'https://proxy.example', ANTHROPIC_AUTH_TOKEN: 'tok-abc' })
+    expect(JSON.stringify(await settingsJson())).not.toContain('tok-abc')
+    // 自检：缺 token 上报 unset 会判不一致
+    const hello = await controller.resolveMcp('alpha', 'alpha-worker-2', 'tok-alpha-worker-2')
+    expect(hello).toBeUndefined() // worker-2 是新建的，没有预置 token：只验证上面的启动参数
+  })
+
+  it('被会话使用中的自定义 profile 不能删除；不再使用后可删除；写入 token 类键到 set 被拒绝', async () => {
+    await controller.openProject(1, 'alpha')
+    await writeFile(join(paths.dataDir, '.env.local'), 'T=1\n')
+    await controller.updateSettings({ envProfiles: { 'my-proxy': { set: {}, clear: [], secretKeys: [] } } })
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'my-proxy' })
+    await expect(controller.updateSettings({ envProfiles: null })).rejects.toThrow('正被会话使用')
+    await expect(controller.updateSettings({ envProfiles: {} })).rejects.toThrow('alpha/worker-2')
+    expect(controller.listEnvProfiles()).toContain('my-proxy')
+    // 改回内置 profile 后可以删
+    await controller.updateSession(1, 'worker-2', { envProfile: 'claude-official' })
+    await controller.updateSettings({ envProfiles: null })
+    expect(controller.listEnvProfiles()).toEqual(['claude-official'])
+    await expect(
+      controller.updateSettings({ envProfiles: { p1: { set: { ANTHROPIC_AUTH_TOKEN: 'sk-xxx' }, clear: [], secretKeys: [] } } })
+    ).rejects.toThrow('密钥')
+    expect(JSON.stringify(await settingsJson())).not.toContain('sk-xxx')
   })
 })
 
@@ -867,6 +1022,60 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(ROLES.length + 1)
     // 再加一个继续递增
     expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
+  })
+
+  it('addWorker + worktreeSetup：新建 worktree 后执行钩子；失败不阻止启动，会话标"初始化失败"并写 error 事件；可手动重跑', async () => {
+    const calls: Array<{ cwd: string; command: string }> = []
+    let fail = true
+    controller = makeController({
+      worktreeSetup: async (o) => {
+        calls.push({ cwd: o.cwd, command: o.command })
+        return fail ? { ok: false, logFile: '/logs/x.log', error: '退出码 1', timedOut: false } : { ok: true, logFile: '/logs/y.log' }
+      }
+    })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { worktreeSetup: { command: './scripts/bootstrap.sh' } })
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official' })
+    expect(calls).toEqual([{ cwd: '/wt/worker-2', command: './scripts/bootstrap.sh' }])
+    // 会话照常启动，但标记初始化失败
+    expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-2')?.setupError).toBe('退出码 1')
+    const evs = await controller.listEvents(1)
+    expect(evs.some((e) => e.kind === 'error' && e.ref === 'alpha-worker-2' && e.text.includes('worktree 初始化失败'))).toBe(true)
+    // 手动重跑成功后清除标记
+    fail = false
+    expect(await controller.rerunWorktreeSetup(1, 'worker-2')).toEqual({ ok: true })
+    expect(calls).toHaveLength(2)
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-2')?.setupError).toBeUndefined()
+    // 使用仓库目录的会话没有 worktree 可初始化
+    await expect(controller.rerunWorktreeSetup(1, 'triage')).rejects.toThrow('没有 worktree')
+  })
+
+  it('updateProjectSettings：改名称 / 目标 / 初始化命令并持久化，null 清除命令；非法命令被拒绝', async () => {
+    await controller.openProject(1, 'alpha')
+    const saved = await controller.updateProjectSettings(1, { name: '新名字', goal: '新目标', worktreeSetup: { command: './b.sh', timeoutSec: 60 } })
+    expect(saved).toMatchObject({ name: '新名字', goal: '新目标', worktreeSetup: { command: './b.sh', timeoutSec: 60 } })
+    expect((await store().get('alpha'))?.worktreeSetup).toEqual({ command: './b.sh', timeoutSec: 60 })
+    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).name).toBe('新名字')
+    // 提示词里的目标随之更新
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'architect.md'), 'utf8')).toContain('新目标')
+    await expect(controller.updateProjectSettings(1, { worktreeSetup: { command: 'a\nb' } })).rejects.toThrow('单行')
+    expect((await controller.updateProjectSettings(1, { worktreeSetup: null })).worktreeSetup).toBeUndefined()
+    expect((await store().get('alpha'))?.worktreeSetup).toBeUndefined()
+  })
+
+  it('updateProjectSettings：附加提示词写入配置并刷新提示词文件；非法键被拒绝；空值清除', async () => {
+    await controller.openProject(1, 'alpha')
+    const saved = await controller.updateProjectSettings(1, { extraPrompts: { reviewer: '合并按子仓库分别 merge --no-ff', common: '  ' } })
+    expect(saved.extraPrompts).toEqual({ reviewer: '合并按子仓库分别 merge --no-ff' })
+    expect((await store().get('alpha'))?.extraPrompts).toEqual({ reviewer: '合并按子仓库分别 merge --no-ff' })
+    const reviewer = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
+    expect(reviewer).toContain('## 本项目约定')
+    expect(reviewer).toContain('合并按子仓库分别 merge --no-ff')
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'architect.md'), 'utf8')).not.toContain('## 本项目约定')
+    await expect(controller.updateProjectSettings(1, { extraPrompts: { 'Bad Key': 'x' } })).rejects.toThrow('不合法')
+    expect((await controller.updateProjectSettings(1, { extraPrompts: null })).extraPrompts).toBeUndefined()
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')).not.toContain('## 本项目约定')
   })
 
   it('addWorker 拒绝未知 env profile，且不改配置', async () => {

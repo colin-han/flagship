@@ -5,6 +5,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
+import { WorktreeSetupService } from '../../../src/main/git/worktreeSetup'
 import { APP_ACTOR, createProject, type CreateProjectDeps } from '../../../src/main/project/createProject'
 import { promptFilePath } from '../../../src/main/project/prompts'
 import { resolveAppPaths, type AppPaths } from '../../../src/main/paths'
@@ -24,7 +25,7 @@ let tmp: string
 let repo: string
 let paths: AppPaths
 let store: ProjectStore
-let reconcile: ReturnType<typeof vi.fn<() => Promise<void>>>
+let reconcile: ReturnType<typeof vi.fn<NonNullable<ReturnType<CreateProjectDeps['sessionsFor']>['reconcile']>>>
 let trusted: string[]
 
 beforeEach(async () => {
@@ -82,6 +83,44 @@ const exists = async (p: string): Promise<boolean> =>
     () => true,
     () => false
   )
+
+describe('createProject + worktreeSetup', () => {
+  it('配置了初始化命令：每个新建 worktree 中真实执行一次，标记文件与日志可查；结果交给 reconcile；再次创建不重跑', async () => {
+    const cfg: ProjectConfig = {
+      ...project(),
+      worktreeSetup: { command: 'echo "$FLAGSHIP_ROLE@$FLAGSHIP_PROJECT ci=$CI" > .setup-marker && echo hello-log' }
+    }
+    const svc = new WorktreeSetupService({ paths, env: process.env })
+    await createProject(cfg, { ...deps(), setup: svc })
+    for (const role of ['architect', 'worker-1']) {
+      const marker = path.join(tmp, 'wts', role, '.setup-marker')
+      expect((await fs.readFile(marker, 'utf8')).trim()).toBe(`${role}@demo ci=1`)
+    }
+    const results = reconcile.mock.calls[0][0] ?? {}
+    expect(Object.keys(results).sort()).toEqual(['architect', 'reviewer', 'worker-1'])
+    // reviewer 的 integration worktree 也会初始化
+    expect((await fs.readFile(path.join(tmp, 'wts', 'integration', '.setup-marker'), 'utf8')).trim()).toBe('reviewer@demo ci=1')
+    const first = results['architect']
+    expect(first?.ok).toBe(true)
+    expect(await fs.readFile(first?.logFile ?? '', 'utf8')).toContain('hello-log')
+    expect(first?.logFile).toContain(path.join('projects', 'demo', 'logs', 'worktree-setup-architect-'))
+    // 已存在的 worktree 不重跑：删掉标记后再次创建，标记不会重新出现
+    const marker = path.join(tmp, 'wts', 'architect', '.setup-marker')
+    await fs.rm(marker)
+    reconcile.mockClear()
+    await createProject(cfg, { ...deps(), setup: svc })
+    expect(await exists(marker)).toBe(false)
+    expect(reconcile.mock.calls[0][0]).toEqual({})
+  })
+
+  it('初始化命令失败不阻止项目创建：失败结果交给 reconcile', async () => {
+    const cfg: ProjectConfig = { ...project(), worktreeSetup: { command: 'echo boom; exit 7' } }
+    await createProject(cfg, { ...deps(), setup: new WorktreeSetupService({ paths, env: process.env }) })
+    expect(reconcile).toHaveBeenCalledTimes(1)
+    expect(reconcile.mock.calls[0][0]?.['architect']).toMatchObject({ ok: false, error: '退出码 7' })
+    expect((await store.get('demo'))?.worktreeSetup?.command).toContain('exit 7')
+  })
+})
 
 describe('createProject', () => {
   it('createProject aborts before writing when branch missing', async () => {

@@ -1,0 +1,156 @@
+import { spawn as realSpawn, type ChildProcess } from 'node:child_process'
+import { mkdir, open } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { ProjectConfig, SessionConfig, WorktreeSetup } from '../../shared/types'
+import type { AppPaths } from '../paths'
+import { logName, withToolPath } from '../update/selfUpdate'
+
+export const DEFAULT_SETUP_TIMEOUT_SEC = 900
+
+export type SetupResult = { ok: true; logFile: string } | { ok: false; logFile: string; error: string; timedOut: boolean }
+
+export interface SetupChild {
+  pid?: number
+  once(event: 'error', cb: (e: Error) => void): unknown
+  once(event: 'close', cb: (code: number | null) => void): unknown
+}
+/** 可注入的进程启动函数（测试用）；真实实现 detached 启动，使其成为独立进程组便于整组 kill。 */
+export type SetupSpawn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdout: number }) => SetupChild
+export type KillGroup = (pid: number, signal: NodeJS.Signals) => void
+
+const defaultSpawn: SetupSpawn = (cmd, args, opts): ChildProcess =>
+  realSpawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', opts.stdout, opts.stdout] })
+
+const defaultKill: KillGroup = (pid, signal) => {
+  try {
+    process.kill(-pid, signal) // 负 pid：整个进程组
+  } catch {
+    /* 进程已退出 */
+  }
+}
+
+/** 钩子脚本的环境：补全 volta / homebrew 的 PATH，非 TTY，加上 FLAGSHIP_* 上下文。 */
+export function setupEnv(
+  base: NodeJS.ProcessEnv,
+  home: string,
+  ctx: { project: string; role: string; worktree: string; mainBranch: string; repo: string }
+): NodeJS.ProcessEnv {
+  return {
+    ...withToolPath(base, home),
+    BOOTSTRAP_NO_LIVE: '1',
+    CI: '1',
+    FLAGSHIP_PROJECT: ctx.project,
+    FLAGSHIP_ROLE: ctx.role,
+    FLAGSHIP_WORKTREE: ctx.worktree,
+    FLAGSHIP_MAIN_BRANCH: ctx.mainBranch,
+    FLAGSHIP_REPO: ctx.repo
+  }
+}
+
+/** 在 cwd 中用 `bash -lc` 执行钩子命令，输出写入日志文件；超时 kill 整个进程组。不抛出。 */
+export async function runSetupCommand(opts: {
+  command: string
+  timeoutSec: number
+  cwd: string
+  env: NodeJS.ProcessEnv
+  logFile: string
+  spawn?: SetupSpawn
+  kill?: KillGroup
+}): Promise<SetupResult> {
+  const { logFile } = opts
+  try {
+    await mkdir(join(logFile, '..'), { recursive: true })
+    const handle = await open(logFile, 'a')
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const child = (opts.spawn ?? defaultSpawn)('bash', ['-lc', opts.command], { cwd: opts.cwd, env: opts.env, stdout: handle.fd })
+      let timedOut = false
+      timer = setTimeout(() => {
+        timedOut = true
+        if (child.pid !== undefined) (opts.kill ?? defaultKill)(child.pid, 'SIGKILL')
+      }, opts.timeoutSec * 1000)
+      const code = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject)
+        child.once('close', (c) => resolve(c))
+      })
+      if (timedOut) return { ok: false, logFile, error: `超过 ${opts.timeoutSec} 秒未完成，已终止`, timedOut: true }
+      return code === 0 ? { ok: true, logFile } : { ok: false, logFile, error: `退出码 ${String(code)}`, timedOut: false }
+    } finally {
+      clearTimeout(timer)
+      await handle.close()
+    }
+  } catch (e) {
+    return { ok: false, logFile, error: e instanceof Error ? e.message : String(e), timedOut: false }
+  }
+}
+
+export interface EnsureGit {
+  ensureWorktree(repoPath: string, dir: string, opts: { branch: string; createFrom?: string }): Promise<'created' | 'reused'>
+}
+
+export interface WorktreeSetupServiceOptions {
+  paths: AppPaths
+  /** 测试注入：替代真正执行命令 */
+  run?: (o: Parameters<typeof runSetupCommand>[0]) => Promise<SetupResult>
+  env?: NodeJS.ProcessEnv
+  home?: string
+  now?: () => Date
+}
+
+/** worktree 创建后的钩子脚本（worktreeSetup）：只在新建时自动执行，也可手动对已有 worktree 重跑。 */
+export class WorktreeSetupService {
+  private readonly running = new Set<string>()
+
+  constructor(private readonly opts: WorktreeSetupServiceOptions) {}
+
+  logDir(slug: string): string {
+    return join(this.opts.paths.projectDir(slug), 'logs')
+  }
+
+  /** 在 dir 中执行项目配置的钩子；未配置返回 undefined。 */
+  async run(cfg: ProjectConfig, session: Pick<SessionConfig, 'role'>, dir: string): Promise<SetupResult | undefined> {
+    const setup: WorktreeSetup | undefined = cfg.worktreeSetup
+    if (!setup) return undefined
+    const key = `${cfg.slug}/${session.role}`
+    if (this.running.has(key)) throw new Error(`${session.role} 的 worktree 初始化正在运行`)
+    this.running.add(key)
+    try {
+      const logFile = join(this.logDir(cfg.slug), logName(`worktree-setup-${session.role}`, (this.opts.now ?? (() => new Date()))()))
+      const env = setupEnv(this.opts.env ?? process.env, this.opts.home ?? homedir(), {
+        project: cfg.slug,
+        role: session.role,
+        worktree: dir,
+        mainBranch: cfg.mainBranch,
+        repo: cfg.repoPath
+      })
+      return await (this.opts.run ?? runSetupCommand)({
+        command: setup.command,
+        timeoutSec: setup.timeoutSec ?? DEFAULT_SETUP_TIMEOUT_SEC,
+        cwd: dir,
+        env,
+        logFile
+      })
+    } finally {
+      this.running.delete(key)
+    }
+  }
+
+  /** 创建 worktree；仅在新建成功后执行钩子（已存在的不重跑）。钩子失败不抛出，以 setup 结果返回。 */
+  async ensure(
+    git: EnsureGit,
+    cfg: ProjectConfig,
+    session: Pick<SessionConfig, 'role'>,
+    resolved: { dir: string; branch?: string; createFrom?: string }
+  ): Promise<{ created: boolean; setup?: SetupResult }> {
+    const r = await git.ensureWorktree(cfg.repoPath, resolved.dir, { branch: resolved.branch ?? cfg.mainBranch, createFrom: resolved.createFrom })
+    if (r !== 'created') return { created: false }
+    const setup = await this.run(cfg, session, resolved.dir)
+    return { created: true, ...(setup ? { setup } : {}) }
+  }
+}
+
+/** 事件文案。 */
+export function setupEventText(role: string, r: SetupResult): string {
+  return r.ok ? `worktree 初始化完成（${role}），日志：${r.logFile}` : `worktree 初始化失败（${role}）：${r.error}，日志：${r.logFile}`
+}
