@@ -16,6 +16,7 @@ const OFFICIAL_CLEAR = [
   'CLAUDE_CODE_USE_VERTEX',
   // 以下为文档补全项
   'CLAUDE_CODE_USE_FOUNDRY',
+  // 注意：清除后仅靠该变量认证（setup-token / CI 风格）的用户不被 claude-official 支持，需自定义 profile。
   'CLAUDE_CODE_OAUTH_TOKEN',
   'CLAUDE_CODE_SUBAGENT_MODEL',
   'ANTHROPIC_CUSTOM_HEADERS',

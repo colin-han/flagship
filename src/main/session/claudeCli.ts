@@ -10,13 +10,19 @@ export type ExecFn = (
   opts: { cwd?: string; env: Record<string, string> }
 ) => Promise<{ stdout: string; stderr: string; code: number }>
 
+function spawnErrorText(err: NodeJS.ErrnoException & { signal?: NodeJS.Signals | null }): string {
+  if (err.signal) return `killed by ${err.signal}\n`
+  return `spawn error: ${String(err.code ?? 'unknown')}\n`
+}
+
 /** 默认实现：execFile（无 shell），非零退出不 reject，而是返回 code。 */
 export const defaultExec: ExecFn = (cmd, args, opts) =>
   new Promise((resolve) => {
     execFile(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve({ stdout, stderr, code: 0 })
+      // 不使用 err.message：它包含完整 argv（含 --settings JSON 与提示词），可能带密钥。
       const code = typeof err.code === 'number' ? err.code : 1
-      const extra = typeof err.code === 'number' ? '' : `${err.message}\n`
+      const extra = typeof err.code === 'number' ? '' : spawnErrorText(err)
       resolve({ stdout, stderr: extra + stderr, code })
     })
   })
@@ -57,6 +63,11 @@ export function createClaudeCli(opts: { binary: string; exec?: ExecFn }): Claude
       const r = await run(buildStartArgs(spec), spec.cwd)
       const m = BG_RE.exec(r.stdout)
       if (r.code !== 0 || !m) {
+        if (r.stderr.includes('Workspace not trusted')) {
+          throw new Error(
+            `启动会话 ${spec.name} 失败：工作区未被信任，请在该仓库运行一次 \`claude\` 并接受信任提示后重试。原始输出：${r.stderr.trim().slice(0, 2000)}`
+          )
+        }
         const detail = (r.stderr.trim() || r.stdout.trim() || '无输出').slice(0, 2000)
         throw new Error(`启动会话 ${spec.name} 失败（退出码 ${r.code}）：${detail}`)
       }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createClaudeCli, resolveClaudeBinary, type ExecFn } from '../../../src/main/session/claudeCli'
+import { createClaudeCli, defaultExec, resolveClaudeBinary, type ExecFn } from '../../../src/main/session/claudeCli'
 import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/envProfile'
 import { ensureTrusted } from '../../../src/main/session/trust'
 
@@ -39,6 +39,11 @@ describe('claude cli start', () => {
     const cli = createClaudeCli({ binary: '/bin/claude', exec })
     await expect(cli.start(spec)).rejects.toThrow(/Workspace not trusted/)
     await expect(cli.start(spec)).rejects.toThrow(/启动/)
+  })
+
+  it('start gives trust guidance on Workspace not trusted', async () => {
+    const { exec } = fakeExec({ stderr: 'Workspace not trusted. Run `claude` in /r once', code: 1 })
+    await expect(createClaudeCli({ binary: '/bin/claude', exec }).start(spec)).rejects.toThrow(/运行一次 `claude`.*Workspace not trusted/s)
   })
 
   it('start passes cleaned env to exec', async () => {
@@ -117,12 +122,51 @@ describe('ensureTrusted', () => {
   })
   it('throws when config missing', async () => {
     await expect(
-      ensureTrusted('/repo', { ...base, readFile: async () => { throw new Error('ENOENT') } })
+      ensureTrusted('/repo', { ...base, readFile: async () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }) } })
     ).rejects.toThrow(/信任/)
+  })
+  it('corrupt config surfaces parse error, not untrusted advice', async () => {
+    const p = ensureTrusted('/repo', { ...base, readFile: async () => '{oops' })
+    await expect(p).rejects.toThrow(/JSON 损坏/)
+    await expect(ensureTrusted('/repo', { ...base, readFile: async () => '{oops' })).rejects.not.toThrow(/运行一次/)
+  })
+  it('non-ENOENT read error surfaces', async () => {
+    await expect(
+      ensureTrusted('/repo', { ...base, readFile: async () => { throw Object.assign(new Error('boom'), { code: 'EACCES' }) } })
+    ).rejects.toThrow(/读取 .* 失败：boom/)
+  })
+  it('realpath failure surfaces', async () => {
+    await expect(
+      ensureTrusted('/repo', { ...base, realpath: async () => { throw new Error('nope') }, readFile: async () => cfg({}) })
+    ).rejects.toThrow(/无法解析主仓库路径/)
   })
   it('rejects bare repo layout', async () => {
     await expect(
       ensureTrusted('/bare', { ...base, gitCommonDir: async () => '/bare.git', readFile: async () => cfg({}) })
     ).rejects.toThrow(/不支持/)
+  })
+})
+
+describe('defaultExec', () => {
+  const SECRET = 'SENTINEL-SECRET-123'
+  const env = { PATH: process.env.PATH ?? '' }
+  it('ENOENT yields no argv', async () => {
+    const r = await defaultExec('/nonexistent/claude-bin', ['--settings', SECRET], { env })
+    expect(r.code).not.toBe(0)
+    expect(r.stderr).toContain('ENOENT')
+    expect(r.stderr + r.stdout).not.toContain(SECRET)
+  })
+  it('signal kill yields no argv', async () => {
+    const r = await defaultExec('/bin/sh', ['-c', 'kill -TERM $$', SECRET], { env })
+    expect(r.code).not.toBe(0)
+    expect(r.stderr).toContain('SIGTERM')
+    expect(r.stderr).not.toContain(SECRET)
+  })
+  it('non-zero exit returns code and stderr', async () => {
+    const r = await defaultExec('/bin/sh', ['-c', 'echo out; echo err >&2; exit 3', SECRET], { env })
+    expect(r.code).toBe(3)
+    expect(r.stdout).toContain('out')
+    expect(r.stderr).toContain('err')
+    expect(r.stderr).not.toContain(SECRET)
   })
 })

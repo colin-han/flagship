@@ -37,15 +37,26 @@ export async function ensureTrusted(dir: string, deps: TrustDeps = {}): Promise<
   if (path.basename(commonDir) !== '.git') {
     throw new Error(`不支持 bare 仓库布局（git common dir：${commonDir}），请使用带工作区的普通仓库`)
   }
-  const repo = await realpath(path.dirname(commonDir))
+  let repo: string
+  try {
+    repo = await realpath(path.dirname(commonDir))
+  } catch (e) {
+    throw new Error(`无法解析主仓库路径 ${path.dirname(commonDir)}：${e instanceof Error ? e.message : String(e)}`, { cause: e })
+  }
 
   const hint = `仓库 ${repo} 尚未被 Claude Code 信任：请在 ${repo} 运行一次 \`claude\` 并接受信任提示后重试`
-  let trusted: boolean
+  let raw: string
   try {
-    const cfg = JSON.parse(await readFile(configPath)) as { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> }
-    trusted = cfg.projects?.[repo]?.hasTrustDialogAccepted === true
-  } catch {
-    trusted = false
+    raw = await readFile(configPath)
+  } catch (e) {
+    if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT') throw new Error(hint, { cause: e })
+    throw new Error(`读取 ${configPath} 失败：${e instanceof Error ? e.message : String(e)}`, { cause: e })
   }
-  if (!trusted) throw new Error(hint)
+  let cfg: { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> }
+  try {
+    cfg = JSON.parse(raw) as typeof cfg
+  } catch (e) {
+    throw new Error(`解析 ${configPath} 失败（JSON 损坏）：${e instanceof Error ? e.message : String(e)}`, { cause: e })
+  }
+  if (cfg.projects?.[repo]?.hasTrustDialogAccepted !== true) throw new Error(hint)
 }
