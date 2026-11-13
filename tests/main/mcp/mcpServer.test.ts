@@ -178,7 +178,7 @@ describe('mcp server', () => {
     expect(denied.content[0].text).toContain('TK-1 指定由 p-ui-worker 执行')
     expect((await board.getTask('TK-1')).status).toBe('todo')
     expect((await call(u, 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
-    expect(await board.getTask('TK-1')).toMatchObject({ status: 'claimed', assignee: 'p-ui-worker' })
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'in_progress', assignee: 'p-ui-worker' })
     // 未指定执行者的任务任何 worker 都能认领
     expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
   })

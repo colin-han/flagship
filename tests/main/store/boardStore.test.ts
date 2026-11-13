@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -37,7 +37,8 @@ describe('tasks', () => {
   it('second claim is rejected', async () => {
     await mk('x')
     const t = await board.claimTask('TK-1', 'w1', 'task/TK-1-x')
-    expect(t).toMatchObject({ status: 'claimed', assignee: 'w1', branch: 'task/TK-1-x' })
+    // 认领即开工：直接进入 in_progress（TK-48）
+    expect(t).toMatchObject({ status: 'in_progress', assignee: 'w1', branch: 'task/TK-1-x' })
     await expect(board.claimTask('TK-1', 'w2', 'b')).rejects.toBeInstanceOf(InvalidTransitionError)
     expect((await board.getTask('TK-1')).assignee).toBe('w1')
   })
@@ -61,6 +62,39 @@ describe('tasks', () => {
     await mk()
     expect((await board.updateTask('TK-2', 'pm', { status: 'cancelled' })).status).toBe('cancelled')
     expect(ALLOWED_TRANSITIONS.merged).toEqual([])
+  })
+
+  it('认领即开工：claimTask 直接进入 in_progress，进展记录与事件写明"认领并开始执行"（TK-48）', async () => {
+    await mk()
+    const t = await board.claimTask('TK-1', 'w', 'task/TK-1-t')
+    expect(t.status).toBe('in_progress')
+    expect(t.body).toMatch(/· w：认领并开始执行/)
+    const last = (await events.list()).at(-1)
+    expect(last).toMatchObject({ kind: 'task_updated', ref: 'TK-1', actor: 'w' })
+    expect(last?.text).toContain('并开始执行')
+    expect(last?.text).toContain('todo → in_progress')
+    // 之后不需要再单独 task_update(in_progress)：同状态更新是无害的空操作
+    expect((await board.updateTask('TK-1', 'w', { status: 'in_progress' })).status).toBe('in_progress')
+    expect((await board.updateTask('TK-1', 'w', { status: 'review' })).status).toBe('review')
+  })
+
+  it('历史数据里的 claimed 仍可按原迁移规则继续：→ in_progress / done / cancelled，不能直接 review', async () => {
+    expect(ALLOWED_TRANSITIONS.claimed).toEqual(['in_progress', 'done', 'cancelled'])
+    expect(ALLOWED_TRANSITIONS.todo).toContain('claimed') // 类型与迁移表保留，只是新流程不再产生
+    for (const [i, to] of (['in_progress', 'done', 'cancelled'] as const).entries()) {
+      await mk()
+      const id = `TK-${i + 1}`
+      // 直接改写任务文件，造一个历史 claimed 任务
+      const file = (await readdir(join(dir, 'tasks'))).find((f) => f.startsWith(`${id}-`)) as string
+      const path = join(dir, 'tasks', file)
+      await writeFile(path, (await readFile(path, 'utf8')).replace('status: todo', 'status: claimed'))
+      expect((await board.getTask(id)).status).toBe('claimed')
+      expect((await board.updateTask(id, 'w', { status: to })).status).toBe(to)
+    }
+    await mk()
+    const file = (await readdir(join(dir, 'tasks'))).find((f) => f.startsWith('TK-4-')) as string
+    await writeFile(join(dir, 'tasks', file), (await readFile(join(dir, 'tasks', file), 'utf8')).replace('status: todo', 'status: claimed'))
+    await expect(board.updateTask('TK-4', 'w', { status: 'review' })).rejects.toBeInstanceOf(InvalidTransitionError)
   })
 
   it('没有合并请求的任务可从 in_progress / claimed 直接标为 done，done 是终态', async () => {
@@ -147,7 +181,8 @@ describe('tasks', () => {
     expect(t.body).toMatch(/· w：开工了/)
     expect((await board.getTask('TK-1')).conflicts).toEqual(['a.ts'])
     await board.claimTask('TK-2', 'w', 'b')
-    expect((await board.listTasks('claimed')).map((x) => x.id)).toEqual(['TK-2'])
+    expect((await board.listTasks('in_progress')).map((x) => x.id)).toEqual(['TK-2'])
+    expect(await board.listTasks('claimed')).toEqual([])
   })
 
   it('ignores lock and tmp files in directory listing', async () => {

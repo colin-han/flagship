@@ -265,6 +265,28 @@ describe('例行走查与冲突裁决 (TK-33)', () => {
   })
 })
 
+describe('认领即开工 (TK-48)', () => {
+  it('worker：task_claim 后任务已是 in_progress，不再要求单独 task_update(in_progress)', () => {
+    const out = renderPrompt('worker-1', vars)
+    expect(out).toContain('`task_claim` 成功后任务**已经是 `in_progress`（执行中）**，不需要再单独 `task_update` 改状态')
+    expect(out).not.toContain('`task_get(id)` 读全文，`task_update(id, status="in_progress")`')
+    // 被打回后仍用 in_progress 恢复工作
+    expect(out).toContain('task_update(id, status="in_progress", note="处理合并冲突")')
+  })
+
+  it('公共规则的状态流转与 architect 的文档任务流程同步去掉第二步', () => {
+    for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out).toContain('`todo → in_progress → review → merged`')
+      expect(out).toContain('`task_claim` 认领即进入 `in_progress`，界面显示"执行中"')
+      expect(out).not.toContain('todo → claimed → in_progress')
+    }
+    const arch = renderPrompt('architect', vars)
+    expect(arch).toContain('`task_claim` 认领并开始执行（返回分支名 `<分支>`，任务已自动进入 `in_progress`）')
+    expect(arch).not.toContain('→ `task_update(id, status="in_progress")`；')
+  })
+})
+
 describe('triage 被直接 @ (TK-45)', () => {
   it('用户直接问 triage 本人：自己用 message_to_user 回答并 route_note 记录，不转给别人', () => {
     const out = renderPrompt('triage', vars)

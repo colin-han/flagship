@@ -1126,7 +1126,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     const ctx = await mcp('alpha', 'worker-1')
     const t = await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'x' })
     await ctx?.board.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
-    await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow(`${t?.id}（claimed）`)
+    await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow(`${t?.id}（in_progress）`)
     expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toContain('worker-1')
     expect(stopped).toEqual([])
   })

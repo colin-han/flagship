@@ -65,7 +65,7 @@
 ## 任务纪律
 
 - **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并、task-manager 只管看板，三者不建任务）。
-- 任务状态：`todo → claimed → in_progress → review → merged`；被打回：`review → rejected → in_progress → review`。
+- 任务状态：`todo → in_progress → review → merged`（`task_claim` 认领即进入 `in_progress`，界面显示"执行中"；旧数据里可能还有 `claimed`，按"已认领、未开始"理解）；被打回：`review → rejected → in_progress → review`。
 - **没有代码改动、没有任务分支提交的任务**（如发布、数据导入）做完后用 `task_update(id, status="done")` 直接关闭；曾提交过合并请求（进入过 review）的任务不能标 done，有代码改动的任务一律走 `merge_request`。
 - 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。
 
