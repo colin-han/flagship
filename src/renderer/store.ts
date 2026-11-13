@@ -26,6 +26,8 @@ interface UiState {
   /** 应用设置（Cmd+,）：设置页是否打开 + 最近一次从主进程取到的设置视图 */
   settingsOpen: boolean
   settings: SettingsView | null
+  /** 关闭窗口 / 退出时正在停止 agent */
+  stopping: boolean
   appErrors: string[]
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
@@ -97,6 +99,7 @@ export const useStore = create<UiState>((set, get) => {
     projectSettingsOpen: false,
     settingsOpen: false,
     settings: null,
+    stopping: false,
     appErrors: [],
     rosterNotice: null,
     updateState: IDLE_UPDATE,
@@ -136,6 +139,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onOpenDetail((ref) => get().openDetail(ref)),
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),
+        api.onStopping((stopping) => set({ stopping })),
         api.onOpenSettings(() => get().openSettings()),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),

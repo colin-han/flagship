@@ -50,6 +50,7 @@ const api: FlagshipApi = {
   dismissRelease: () => ipcRenderer.invoke(IPC.dismissRelease),
   onReleaseStatus: (cb) => subscribe(IPC_PUSH.releaseStatus, cb),
   onSettingsChanged: (cb) => subscribe(IPC_PUSH.settingsChanged, cb),
+  onStopping: (cb) => subscribe(IPC_PUSH.stopping, cb),
   onOpenSettings: (cb) => subscribe(IPC_PUSH.openSettings, cb),
   getSettings: () => ipcRenderer.invoke(IPC.getSettings),
   updateSettings: (patch) => ipcRenderer.invoke(IPC.updateSettings, patch),

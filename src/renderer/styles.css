@@ -313,3 +313,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .profile-editor { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .tag-ok { color: var(--green); border-color: var(--green); }
 .tag-missing { color: var(--red); border-color: var(--red); }
+
+/* 关窗 / 退出时停止 agent 的遮罩 */
+.stopping-overlay { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 16px; }
