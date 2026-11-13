@@ -149,6 +149,11 @@ describe('resolveSessionCwd', () => {
       createFrom: 'develop'
     })
   })
+  it('worktree kind uses the given branch name (dev/prod isolation)', async () => {
+    expect(
+      await resolveSessionCwd(project('develop'), session('worktree'), { worktreeBranch: (role) => `flagship-dev/${role}` })
+    ).toMatchObject({ branch: 'flagship-dev/architect' })
+  })
   it('integration uses repo dir when main branch is checked out there', async () => {
     expect((await resolveSessionCwd(project('main'), session('integration'))).dir).toBe(repo)
     expect(await resolveSessionCwd(project('develop'), session('integration'))).toEqual({

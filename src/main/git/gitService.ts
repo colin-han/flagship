@@ -141,9 +141,11 @@ export async function ensureWorktree(
   return 'created'
 }
 
+/** `opts.worktreeBranch`：worktree 类会话的分支名（由 AppPaths.worktreeBranch 提供，区分 dev/prod）；默认 `<slug>/<role>`。 */
 export async function resolveSessionCwd(
   cfg: ProjectConfig,
-  s: SessionConfig
+  s: SessionConfig,
+  opts: { worktreeBranch?: (role: string) => string } = {}
 ): Promise<{ dir: string; branch?: string; createFrom?: string }> {
   switch (s.cwd) {
     case 'repo':
@@ -151,7 +153,7 @@ export async function resolveSessionCwd(
     case 'worktree':
       return {
         dir: path.join(cfg.worktreeRoot, s.role),
-        branch: `${cfg.slug}/${s.role}`,
+        branch: opts.worktreeBranch ? opts.worktreeBranch(s.role) : `${cfg.slug}/${s.role}`,
         createFrom: cfg.mainBranch
       }
     case 'integration': {

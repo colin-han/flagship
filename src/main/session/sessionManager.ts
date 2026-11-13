@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { AgentListEntry, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import type { AppPaths } from '../paths'
@@ -73,6 +73,7 @@ export class SessionManager extends EventEmitter {
   private readonly startFlight = new Map<string, Promise<void>>()
   private readonly inStart = new Set<string>()
   private reconcileFlight: Promise<void> | undefined
+  private warnedSharedIntegration = false
   private lastPollError: string | undefined
   private lastWriteError: string | undefined
   private readonly sessionsFile: string
@@ -97,6 +98,28 @@ export class SessionManager extends EventEmitter {
 
   private nameOf(role: string): string {
     return this.deps.paths.sessionName(this.deps.project.slug, role)
+  }
+
+  private resolveCwd(cfg: SessionConfig): ReturnType<typeof realResolveSessionCwd> {
+    const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
+    const { project, paths } = this.deps
+    return git.resolveSessionCwd(project, cfg, { worktreeBranch: (role) => paths.worktreeBranch(project.slug, role) })
+  }
+
+  /**
+   * git 不允许同一分支检出在两个 worktree：dev 版发现主工作分支已检出在别处（正式版或用户的目录）时只能沿用它，
+   * 写一条警告事件（每个实例一次）。
+   */
+  private async warnSharedIntegration(name: string, dir: string): Promise<void> {
+    const { paths, project } = this.deps
+    if (!paths.isDev || this.warnedSharedIntegration) return
+    if (resolve(dir) === resolve(project.worktreeRoot, 'integration')) return
+    this.warnedSharedIntegration = true
+    await this.logEvent(
+      'session_status',
+      name,
+      `注意：主工作分支 ${project.mainBranch} 已检出在 ${dir}，dev 版与正式版共用集成目录（git 不允许同一分支检出两次），合并操作会互相影响`
+    ).catch(() => undefined)
   }
 
   private configOf(role: string): SessionConfig {
@@ -224,8 +247,7 @@ export class SessionManager extends EventEmitter {
     const problems: string[] = []
     if (checkCwd) {
       try {
-        const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
-        const expected = (await git.resolveSessionCwd(this.deps.project, cfg)).dir
+        const expected = (await this.resolveCwd(cfg)).dir
         const [a, b] = await Promise.all([realpathOr(expected), realpathOr(entry.cwd)])
         if (a !== b) problems.push(`已存活会话 ${name} 的工作目录（${entry.cwd}）与配置目录（${expected}）不一致，已保留该会话未做处理，请手动检查或停止后重启`)
       } catch (e) {
@@ -282,7 +304,8 @@ export class SessionManager extends EventEmitter {
 
       const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
       const ensureTrusted = this.deps.ensureTrusted ?? ((d: string) => realEnsureTrusted(d))
-      const resolved = await git.resolveSessionCwd(this.deps.project, cfg)
+      const resolved = await this.resolveCwd(cfg)
+      if (cfg.cwd === 'integration') await this.warnSharedIntegration(name, resolved.dir)
       if (cfg.cwd === 'repo') {
         await ensureTrusted(this.deps.project.repoPath)
       } else {

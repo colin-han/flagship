@@ -21,8 +21,9 @@ export function defaultSessions(): SessionConfig[] {
   ]
 }
 
-export function defaultWorktreeRoot(repoPath: string): string {
-  return join(dirname(repoPath), `${basename(repoPath)}-worktrees`)
+/** dev 版用 `-worktrees-dev`，避免与正式版共用 agent worktree。 */
+export function defaultWorktreeRoot(repoPath: string, isDev = false): string {
+  return join(dirname(repoPath), `${basename(repoPath)}-worktrees${isDev ? '-dev' : ''}`)
 }
 
 export class ProjectStore {

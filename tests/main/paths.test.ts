@@ -20,6 +20,15 @@ describe('resolveAppPaths', () => {
     expect(p.sessionName('flagship', 'triage')).toBe('flagship-triage')
   })
 
+  it('worktree 分支前缀与会话名前缀一致：dev 为 <slug>-dev，prod 为 <slug>', () => {
+    expect(resolveAppPaths({ appDataDir: '/d', isPackaged: false }).worktreeBranch('flagship', 'architect')).toBe(
+      'flagship-dev/architect'
+    )
+    expect(resolveAppPaths({ appDataDir: '/d', isPackaged: true }).worktreeBranch('flagship', 'architect')).toBe(
+      'flagship/architect'
+    )
+  })
+
   it('settings.mcpPort 覆盖默认端口', () => {
     expect(resolveAppPaths({ appDataDir: '/d', isPackaged: true, settings: { mcpPort: 5000 } }).mcpPort).toBe(5000)
     expect(resolveAppPaths({ appDataDir: '/d', isPackaged: false, settings: { mcpPort: 5001 } }).mcpPort).toBe(5001)

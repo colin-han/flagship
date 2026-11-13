@@ -135,6 +135,14 @@ describe('createProject', () => {
     await expect(createProject(project(), deps())).rejects.toThrow(/integration|develop/)
   })
 
+  it('dev mode uses <slug>-dev/<role> worktree branches so dev and prod never share them', async () => {
+    const devPaths = resolveAppPaths({ appDataDir: path.join(tmp, 'data'), isPackaged: false })
+    const d = { ...deps(), paths: devPaths, store: new ProjectStore(devPaths) }
+    await createProject(project(), d)
+    expect(await git(path.join(tmp, 'wts', 'architect'), 'branch', '--show-current')).toBe('demo-dev/architect')
+    expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo-dev/worker-1')
+  })
+
   it('refuses to overwrite an existing project with a different repo or main branch', async () => {
     await createProject(project(), deps())
     await git(repo, 'branch', 'other')

@@ -81,7 +81,7 @@ export async function createProject(
   }
   for (const s of input.sessions) {
     if (s.cwd === 'repo') continue
-    const r = await git.resolveSessionCwd(input, s)
+    const r = await git.resolveSessionCwd(input, s, { worktreeBranch: (role) => deps.paths.worktreeBranch(input.slug, role) })
     await git.ensureWorktree(input.repoPath, r.dir, {
       branch: r.branch ?? input.mainBranch,
       createFrom: r.createFrom,

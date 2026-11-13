@@ -173,6 +173,36 @@ describe('SessionManager', () => {
     expect(r.mismatches).toEqual([])
   })
 
+  it('dev mode: worktree branch comes from AppPaths; shared integration dir is warned about', async () => {
+    const devPaths = resolveAppPaths({ appDataDir: tmp, isPackaged: false })
+    const devEvents = new EventLog(devPaths.projectDir('flagship'))
+    const seen: (string | undefined)[] = []
+    const m = make({
+      paths: devPaths,
+      events: devEvents,
+      git: {
+        resolveSessionCwd: async (cfg, s, opts) => {
+          seen.push(opts?.worktreeBranch?.(s.role))
+          // 主工作分支已检出在仓库本身（正式版也会用它）
+          return s.cwd === 'worktree' ? { dir: `/wt/${s.role}`, branch: opts?.worktreeBranch?.(s.role) } : { dir: cfg.repoPath, branch: 'main' }
+        },
+        ensureWorktree: async () => 'reused'
+      }
+    })
+    await m.start('worker-1')
+    await m.start('reviewer')
+    expect(seen).toContain('flagship-dev/worker-1')
+    const warns = (await devEvents.list()).filter((e) => e.text.includes('共用集成目录'))
+    expect(warns).toHaveLength(1)
+    expect(warns[0].ref).toBe('flagship-dev-reviewer')
+  })
+
+  it('prod mode does not warn about the integration dir', async () => {
+    const m = make()
+    await m.start('reviewer')
+    expect((await events.list()).some((e) => e.text.includes('共用集成目录'))).toBe(false)
+  })
+
   it('start failure marks failed and logs error event', async () => {
     startError = new Error('boom stderr')
     const m = make()

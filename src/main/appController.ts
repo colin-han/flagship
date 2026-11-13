@@ -26,7 +26,7 @@ import { SessionManager } from './session/sessionManager'
 import { writeFileAtomic } from './store/atomicFile'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
-import { ProjectStore, validateSlug } from './store/projectStore'
+import { ProjectStore, defaultWorktreeRoot, validateSlug } from './store/projectStore'
 
 /** 数据目录下 settings.json 的可选项（R9）。 */
 export interface AppSettings {
@@ -324,6 +324,10 @@ export class AppController {
   }
 
   // ---- 对 IPC 暴露的操作（参数已由 ipc.ts 校验类型） ----
+
+  defaultWorktreeRoot(repo: string): string {
+    return defaultWorktreeRoot(repo, this.deps.paths.isDev)
+  }
 
   listProjects(): Promise<ProjectConfig[]> {
     return this.store.list()

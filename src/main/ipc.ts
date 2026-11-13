@@ -5,7 +5,7 @@ import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { BUILTIN_PROFILES } from './session/envProfile'
-import { defaultSessions, defaultWorktreeRoot, validateSlug } from './store/projectStore'
+import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -117,7 +117,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     return r.canceled ? undefined : r.filePaths[0]
   })
   handle(IPC.defaultSessions, () => defaultSessions())
-  handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => defaultWorktreeRoot(parse(absPath, repo, 'repo')))
+  handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => c.defaultWorktreeRoot(parse(absPath, repo, 'repo')))
   handle(IPC.getCurrentProject, () => c.getCurrentProject())
   handle(IPC.listAppErrors, () => c.listAppErrors())
 }
