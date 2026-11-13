@@ -6,8 +6,8 @@ set -euo pipefail
 REF="${1:-main}"
 REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 TS="$(date +%Y%m%d-%H%M%S)"
-WORKTREE="${TMPDIR:-/tmp}/flagship-build-$TS"
-WORKTREE="${WORKTREE//\/\//\/}"
+TMP_BASE="${TMPDIR:-/tmp}"
+WORKTREE="${TMP_BASE%/}/flagship-build-$TS"
 DEST="/Applications/Flagship.app"
 
 cleanup() {
