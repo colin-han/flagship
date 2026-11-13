@@ -77,7 +77,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 |---|---|---|
 | Q1 | 下一阶段重点 | 按 **A → B → D** 推进；C、E、F 延后（例外：多窗口 E0、界面配置 worker C3 由用户直接提出，按 P1 做） |
 | Q2 | reviewer 审查强度 | 合并前强制跑仓库声明的检查（flagship：lint / typecheck / test），失败打回；需求一致性审查只给意见、不阻塞 |
-| Q3 | app 自我更新 | develop 领先时提示 + 一键运行 `install-local.sh`，需用户确认，不自动安装 |
+| Q3 | app 自我更新 | ~~develop 领先时提示 + 一键安装，需用户确认~~（TK-7 已实现）→ **2026-11-13 用户变更**：`main` 前进即自动构建、安装、重启，失败自动回滚（TK-19）；`autoUpdate=false` 可退回只提示 |
 | Q4 | watchdog 自主权 | 先只告警，不自动重启 |
 | Q5 | worker 数量与模型 | 增到 2 个 worker，均用 sonnet；TK-9 落地前由用户手改 `project.json` 后重启 |
 | Q6 | 多项目 | 暂不管理其他仓库；但支持多窗口（TK-2） |
@@ -97,6 +97,14 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-9 界面中配置 worker（用户要求尽快做，视同 P0） | C3 | P1 | TK-2 |
 | TK-10 左栏会话列表分组：infra 组（默认折叠）与 worker 组 | D | P1 | — |
 | TK-11 新增 infra 会话 task-manager | C | P1 | TK-9 |
+| TK-13 发布：develop 快进到 main 并本地安装（手动） | 发布 | P0 | — |
+| TK-14 主入口时间线事件折叠分组 | D1 | P1 | — |
+| TK-15 排查偶发失败的单测 | F | P2 | — |
+| TK-16 worker 自定义名称与取任务过滤提示词 | C | P1 | TK-11 |
+| TK-17 任务指定执行者，认领时校验 | C | P1 | TK-16 |
+| TK-18 右栏已完成任务折叠 | D | P1 | — |
+| TK-19 main 前进时自动构建、安装、重启（带回滚） | A1 | P1 | — |
+| TK-20 界面一键发布：develop 快进到 main | A1 | P2 | TK-19 |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 
@@ -104,3 +112,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 - task-manager 默认模型 haiku，cwd 为主仓库（只读）；只做看板简单操作，不拆任务、不写代码/文档、不做 git 操作。
 - `task_update` 新增 `priority`、`title` 参数；变更写入进展记录。
 - 已有项目打开时缺少 task-manager 则自动补入配置；其他会话需重启才能看到新名单。
+- **发布模型**：`develop` 是集成分支，`main` 是发布分支。发布 = `main` 快进到 `develop`（TK-13 手动，TK-20 界面一键）；`main` 前进后 app 自动更新（TK-19）。
+- **"热加载"的实现方式**：打包版无法热替换主进程，因此采用"自动构建 + 安装 + 重启"。agent 会话由 `claude --bg` 托管，不受影响；窗口和项目由 `openProjects` 恢复。安全措施：安装前备份 `.Flagship.app.prev`；新版 90 秒内未写 `launch-ok` 则自动回滚；构建失败的提交不重试；输入框有草稿时推迟重启。
+- **worker 名字与专长**（TK-16）：名字即角色名（会话名 `<slug>-<名字>`），创建后不可改；`SessionConfig.kind='worker'` 标识 worker（旧的 `worker-N` 自动推断）；`taskFilter`（markdown）限定取任务范围，可修改，会话重启后生效。
+- **任务指定执行者**（TK-17）：任务可选字段 `worker`；指定后只有该 worker 能 `task_claim`；由 architect 按专长指定，或由 task-manager 按用户指令指定。
