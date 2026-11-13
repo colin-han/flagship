@@ -130,6 +130,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.relaunchApp, () => c.relaunchApp())
   handle(IPC.dismissUpdateNotice, () => c.dismissUpdateNotice())
   handle(IPC.reportRestartBlocked, (e, b: unknown) => c.reportRestartBlocked(e.sender.id, parse(z.boolean(), b, 'blocked')))
+  handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
   handle(IPC.sendUserInput, (e, t: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text')))
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)

@@ -69,6 +69,8 @@ export interface FlagshipApi {
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
   sendUserInput(text: string): Promise<void>
+  /** 重新发送一条没有被转发（未送达）的用户输入；已有转发记录的拒绝。 */
+  resendInput(inputSeq: number): Promise<void>
   pickDirectory(): Promise<string | undefined>
   defaultSessions(): Promise<SessionConfig[]>
   defaultWorktreeRoot(repo: string): Promise<string>
@@ -134,6 +136,7 @@ export const IPC = {
   replyDiscussion: 'flagship:replyDiscussion',
   setDiscussionStatus: 'flagship:setDiscussionStatus',
   sendUserInput: 'flagship:sendUserInput',
+  resendInput: 'flagship:resendInput',
   pickDirectory: 'flagship:pickDirectory',
   defaultSessions: 'flagship:defaultSessions',
   defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
