@@ -285,7 +285,9 @@ export class SessionManager extends EventEmitter {
       } else {
         await git.ensureWorktree(this.deps.project.repoPath, resolved.dir, {
           branch: resolved.branch ?? this.deps.project.mainBranch,
-          createFrom: resolved.createFrom
+          createFrom: resolved.createFrom,
+          // agent 自己的 worktree 可能已切到任务分支；集成目录必须仍在主工作分支上。
+          requireBranch: cfg.cwd !== 'worktree'
         })
         await ensureTrusted(resolved.dir)
       }

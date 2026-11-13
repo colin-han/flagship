@@ -103,6 +103,28 @@ describe('ensureWorktree', () => {
     await ensureWorktree(repo, wt, { branch: 'flagship/architect', createFrom: 'develop' })
     await expect(ensureWorktree(repo, wt, { branch: 'other', createFrom: 'develop' })).rejects.toThrow(GitSetupError)
   })
+  it('requireBranch=false reuses a worktree of this repo on any branch (agent switched to a task branch)', async () => {
+    const wt = path.join(tmp, 'wts', 'worker-1')
+    await ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop' })
+    await git(wt, 'switch', '-c', 'task/TK-1-x')
+    await expect(ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop' })).rejects.toThrow(
+      GitSetupError
+    )
+    expect(
+      await ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop', requireBranch: false })
+    ).toBe('reused')
+    await git(wt, 'switch', '--detach')
+    expect(
+      await ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop', requireBranch: false })
+    ).toBe('reused')
+  })
+  it('requireBranch=false still rejects a directory that is not a worktree of this repo', async () => {
+    const wt = path.join(tmp, 'wts', 'worker-1')
+    await fs.mkdir(wt, { recursive: true })
+    await expect(
+      ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop', requireBranch: false })
+    ).rejects.toThrow(GitSetupError)
+  })
   it('worktree of another repo throws', async () => {
     const other = path.join(tmp, 'other')
     await fs.mkdir(other)

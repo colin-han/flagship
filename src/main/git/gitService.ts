@@ -96,12 +96,17 @@ export async function branchCheckedOutAt(repoPath: string, branch: string): Prom
   return entries.find((e) => e.branch === branch)?.dir
 }
 
+/**
+ * 确保 `dir` 是仓库 `repoPath` 的 worktree：不存在则按 `branch`（必要时从 `createFrom` 新建）创建。
+ * 已存在时：`requireBranch`（默认 true）要求其检出的正是 `branch`；为 false 时只要求是本仓库的
+ * worktree（任意分支）——agent 会在自己的 worktree 里切到任务分支，重启/对账不能因此失败。
+ */
 export async function ensureWorktree(
   repoPath: string,
   dir: string,
-  opts: { branch: string; createFrom?: string }
+  opts: { branch: string; createFrom?: string; requireBranch?: boolean }
 ): Promise<'created' | 'reused'> {
-  const { branch, createFrom } = opts
+  const { branch, createFrom, requireBranch = true } = opts
   let exists = true
   try {
     await fs.stat(dir)
@@ -113,7 +118,7 @@ export async function ensureWorktree(
     const real = await realpathOr(dir)
     const entry = (await listWorktrees(repoPath)).find((e) => e.dir === real)
     if (!entry) throw new GitSetupError(`目录 ${dir} 已存在，但不是仓库 ${repoPath} 的 worktree`)
-    if (entry.branch !== branch) {
+    if (requireBranch && entry.branch !== branch) {
       throw new GitSetupError(`目录 ${dir} 检出的是分支 ${entry.branch ?? '(detached)'}，期望 ${branch}`)
     }
     return 'reused'

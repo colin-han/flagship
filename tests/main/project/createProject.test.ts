@@ -120,6 +120,21 @@ describe('createProject', () => {
     expect(reconcile).toHaveBeenCalledTimes(1)
   })
 
+  it('re-running succeeds after agents switched their own worktrees to task branches', async () => {
+    await createProject(project(), deps())
+    await git(path.join(tmp, 'wts', 'worker-1'), 'switch', '-c', 'task/TK-1-a')
+    await git(path.join(tmp, 'wts', 'architect'), 'switch', '-c', 'task/TK-2-b')
+    await expect(createProject(project(), deps())).resolves.toBeUndefined()
+    expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('task/TK-1-a')
+    expect(reconcile).toHaveBeenCalledTimes(2)
+  })
+
+  it('integration worktree stays strict: a wrong branch there still fails', async () => {
+    await createProject(project(), deps())
+    await git(path.join(tmp, 'wts', 'integration'), 'switch', '-c', 'oops')
+    await expect(createProject(project(), deps())).rejects.toThrow(/integration|develop/)
+  })
+
   it('refuses to overwrite an existing project with a different repo or main branch', async () => {
     await createProject(project(), deps())
     await git(repo, 'branch', 'other')

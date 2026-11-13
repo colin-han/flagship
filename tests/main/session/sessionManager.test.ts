@@ -1,6 +1,8 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeCli } from '../../../src/main/session/claudeCli'
 import type { StartSpec } from '../../../src/main/session/envProfile'
@@ -443,5 +445,31 @@ describe('SessionManager', () => {
     await tick(m)
     m.stopPolling()
     expect(m.list().find((s) => s.role === 'triage')?.bgId).toBe('bg-flagship-triage')
+  })
+})
+
+describe('SessionManager with real git worktrees', () => {
+  it('restart still starts a worker whose worktree was switched to a task branch', async () => {
+    const run = promisify(execFile)
+    const sh = async (cwd: string, ...args: string[]): Promise<string> => (await run('git', args, { cwd })).stdout.trim()
+    const root = await realpath(tmp)
+    const repo = join(root, 'repo')
+    await mkdir(repo)
+    await sh(repo, 'init', '-b', 'main')
+    await sh(repo, 'config', 'user.name', 'T')
+    await sh(repo, 'config', 'user.email', 't@e.com')
+    await sh(repo, 'commit', '--allow-empty', '-m', 'init')
+    const real: ProjectConfig = { ...project, repoPath: repo, worktreeRoot: join(root, 'wts') }
+    const m = make({ project: real, git: undefined })
+    await m.start('worker-1')
+    expect(m.list().find((s) => s.role === 'worker-1')?.status).toBe('starting')
+    const wt = join(root, 'wts', 'worker-1')
+    await sh(wt, 'switch', '-c', 'task/TK-1-x')
+    await m.restart('worker-1')
+    const rt = m.list().find((s) => s.role === 'worker-1')
+    expect(rt?.error).toBeUndefined()
+    expect(rt?.status).toBe('starting')
+    expect(starts.filter((s) => s.name === 'flagship-worker-1')).toHaveLength(2)
+    expect(await sh(wt, 'branch', '--show-current')).toBe('task/TK-1-x')
   })
 })
