@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeCli } from '../../../src/main/session/claudeCli'
-import type { StartSpec } from '../../../src/main/session/envProfile'
+import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/envProfile'
 import { SessionManager, type SessionManagerDeps } from '../../../src/main/session/sessionManager'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { resolveAppPaths } from '../../../src/main/paths'
@@ -154,6 +154,23 @@ describe('SessionManager', () => {
     expect(worktrees).toEqual(['/wt/worker-1'])
     expect(trusted).toEqual(['/repo', '/wt/worker-1'])
     expect(starts[1].cwd).toBe('/wt/worker-1')
+  })
+
+  it('passes the fixed session env (PATH/LANG/proxy) to every start spec', async () => {
+    const sessionEnv = { PATH: '/volta/bin:/usr/bin', LANG: 'zh_CN.UTF-8' }
+    const m = make({ sessionEnv })
+    await m.reconcile()
+    expect(starts).toHaveLength(4)
+    for (const s of starts) expect(s.sessionEnv).toEqual(sessionEnv)
+  })
+
+  it('hello self-check ignores injected session env keys (only profile keys count)', () => {
+    const m = make({ sessionEnv: { PATH: '/x', LANG: 'C.UTF-8' } })
+    const env: Record<string, 'set' | 'empty' | 'unset'> = { PATH: 'set', LANG: 'set' }
+    for (const k of BUILTIN_PROFILES['claude-official'].clear) env[k] = 'unset'
+    const r = m.recordHello('flagship-triage', { model: 'm', env })
+    expect(r.ok).toBe(true)
+    expect(r.mismatches).toEqual([])
   })
 
   it('start failure marks failed and logs error event', async () => {

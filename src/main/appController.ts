@@ -20,6 +20,7 @@ import { initialPromptFor, promptFilePath, writePromptFiles, type PromptVars } f
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { cleanEnv } from './session/envProfile'
+import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager } from './session/sessionManager'
 import { writeFileAtomic } from './store/atomicFile'
@@ -31,6 +32,27 @@ import { ProjectStore, validateSlug } from './store/projectStore'
 export interface AppSettings {
   claudePath?: string
   mcpPort?: number
+  /**
+   * 覆盖/追加注入每个会话 `--settings` env 的固定条目（默认来自登录 shell 的 PATH/LANG/代理）。
+   * 只放非敏感值：ANTHROPIC_* / CLAUDE_*（属于 env profile）与名称含 TOKEN/SECRET/KEY/PASSWORD 的键会被拒绝。
+   */
+  sessionEnv?: Record<string, string>
+}
+
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const FORBIDDEN_SESSION_ENV_RE = /^(ANTHROPIC_|CLAUDE_)|TOKEN|SECRET|KEY|PASSWORD/i
+
+function parseSessionEnv(file: string, v: unknown): Record<string, string> | undefined {
+  if (v === undefined) return undefined
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error(`${file} 中 sessionEnv 必须是对象`)
+  const out: Record<string, string> = {}
+  for (const [k, val] of Object.entries(v)) {
+    if (!ENV_NAME_RE.test(k)) throw new Error(`${file} 中 sessionEnv 的键 ${k} 不是合法的环境变量名`)
+    if (FORBIDDEN_SESSION_ENV_RE.test(k)) throw new Error(`${file} 中 sessionEnv 不允许键 ${k}（只能放非敏感配置）`)
+    if (typeof val !== 'string') throw new Error(`${file} 中 sessionEnv.${k} 必须是字符串`)
+    out[k] = val
+  }
+  return out
 }
 
 /** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
@@ -50,14 +72,14 @@ export function loadSettings(dataDir: string): AppSettings {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort } = parsed as Record<string, unknown>
+  const { claudePath, mcpPort, sessionEnv } = parsed as Record<string, unknown>
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
   if (mcpPort !== undefined && (typeof mcpPort !== 'number' || !Number.isInteger(mcpPort) || mcpPort < 1 || mcpPort > 65535)) {
     throw new Error(`${file} 中 mcpPort 必须是 1-65535 的整数`)
   }
-  return { claudePath, mcpPort }
+  return { claudePath, mcpPort, sessionEnv: parseSessionEnv(file, sessionEnv) }
 }
 
 export type PtySpawner = (
@@ -73,6 +95,8 @@ export interface AppControllerDeps {
   push: (channel: string, ...args: unknown[]) => void
   /** node-pty 的 spawn（只在 main 中加载 node-pty） */
   spawnPty: PtySpawner
+  /** 已叠加登录 shell PATH/LANG/代理的基础环境（loginEnv.mergeLoginEnv）；默认 process.env */
+  baseEnv?: NodeJS.ProcessEnv
 }
 
 interface ProjectContext {
@@ -116,8 +140,12 @@ export class AppController {
   /** 打开/创建项目串行执行 */
   private opChain: Promise<unknown> = Promise.resolve()
   private readonly appErrors: string[] = []
+  private readonly baseEnv: NodeJS.ProcessEnv
+  private readonly sessionEnv: Record<string, string>
 
   constructor(private readonly deps: AppControllerDeps) {
+    this.baseEnv = deps.baseEnv ?? process.env
+    this.sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
     this.store = new ProjectStore(deps.paths)
     this.stateFile = join(deps.paths.dataDir, 'state.json')
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
@@ -137,13 +165,13 @@ export class AppController {
     this.binary ??= resolveClaudeBinary({
       claudePath: this.deps.settings.claudePath,
       home: homedir(),
-      pathEnv: process.env.PATH ?? ''
+      pathEnv: this.baseEnv.PATH ?? ''
     })
     return this.binary
   }
 
   private cli(): ClaudeCli {
-    this.cliInstance ??= createClaudeCli({ binary: this.claudeBinary() })
+    this.cliInstance ??= createClaudeCli({ binary: this.claudeBinary(), baseEnv: this.baseEnv })
     return this.cliInstance
   }
 
@@ -157,8 +185,8 @@ export class AppController {
   private spawnAttach(req: { name: string; bgId: string; cols: number; rows: number }): PtyProcess {
     const rt = this.active?.sessions.list().find((r) => r.name === req.name)
     if (!rt?.cwd) throw new Error(`会话 ${req.name} 的工作目录未知`)
-    // 最小环境；attach 输出给 xterm.js 渲染，固定 TERM；Finder 启动时可能没有 LANG。
-    const env = { ...cleanEnv(process.env), TERM: 'xterm-256color', LANG: process.env.LANG ?? 'en_US.UTF-8' }
+    // 最小环境（baseEnv 已含登录 shell 的 PATH/LANG）；attach 输出给 xterm.js 渲染，固定 TERM。
+    const env = { ...cleanEnv(this.baseEnv), TERM: 'xterm-256color' }
     return this.deps.spawnPty(this.claudeBinary(), ['attach', req.bgId], { cwd: rt.cwd, cols: req.cols, rows: req.rows, env })
   }
 
@@ -193,7 +221,8 @@ export class AppController {
       writeMcpConfig: (sessionName, token) =>
         writeMcpConfig(dir, { port: paths.mcpPort, project: cfg.slug, session: sessionName, token }),
       promptFileFor: (role) => promptFilePath(dir, role),
-      initialPromptFor
+      initialPromptFor,
+      sessionEnv: this.sessionEnv
     })
     const bridge = new TriageBridge({
       write: (name, text) => this.ptyHub.write(name, text),

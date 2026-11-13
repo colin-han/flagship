@@ -32,6 +32,8 @@ export interface SessionManagerDeps {
     ensureWorktree: typeof realEnsureWorktree
   }
   ensureTrusted?: (dir: string) => Promise<void>
+  /** 注入每个会话 `--settings` env 的固定条目（PATH/LANG/代理）；不参与 hello 自检。 */
+  sessionEnv?: Record<string, string>
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -304,7 +306,8 @@ export class SessionManager extends EventEmitter {
         promptFile: this.deps.promptFileFor(role),
         profile,
         initialPrompt: this.deps.initialPromptFor(role),
-        resumeSessionId: rec.sessionId
+        resumeSessionId: rec.sessionId,
+        sessionEnv: this.deps.sessionEnv
       }
       const { bgId } = await this.deps.cli.start(spec)
       rt.bgId = bgId
