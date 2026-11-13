@@ -109,6 +109,23 @@ const windowHost: WindowHost = {
     const win = windows.get(id)
     return win !== undefined && !win.isDestroyed()
   },
+  confirm: async (id, opts) => {
+    const win = windows.get(id)
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      message: opts.message,
+      detail: opts.detail,
+      buttons: [opts.confirmLabel, '取消'],
+      defaultId: 0,
+      cancelId: 1
+    }
+    const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+    return r.response === 0
+  },
+  relaunch: () => {
+    app.relaunch()
+    app.quit()
+  },
   onWindowProject(id, project) {
     const win = windows.get(id)
     if (win && !win.isDestroyed()) win.setTitle(project ? `${APP_NAME} — ${project.name}` : APP_NAME)
@@ -162,6 +179,7 @@ if (settings) {
         paths,
         settings: appSettings,
         host: windowHost,
+        update: { enabled: app.isPackaged },
         spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts })
       })
       controller = c
@@ -178,6 +196,7 @@ if (settings) {
         return
       }
       registerIpc(c, isAppUrl)
+      c.startUpdateChecks()
       installAppMenu({ onNewWindow: () => void createWindow() })
       app.on('activate', () => {
         if (windows.size === 0) createWindow()

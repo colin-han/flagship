@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { IPC_PUSH, type SessionAction } from '../shared/ipc'
+import { IPC_PUSH, type InstallOutcome, type SessionAction, type UpdateStatus } from '../shared/ipc'
+import { BUILD_COMMIT } from '../shared/version'
 import {
   ensureWorktree as realEnsureWorktree,
   resolveSessionCwd as realResolveSessionCwd
@@ -28,6 +29,7 @@ import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
+import { SelfUpdater, type GitRunner, type SpawnFn } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
 import { BoardStore } from './store/boardStore'
@@ -38,7 +40,11 @@ import { defaultSessions, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } f
 export interface AppSettings {
   claudePath?: string
   mcpPort?: number
+  /** 哪个项目的仓库就是 app 自身的源码（用于检查新版本），默认 "flagship"。 */
+  selfProject?: string
 }
+
+export const DEFAULT_SELF_PROJECT = 'flagship'
 
 /** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
 export function loadSettings(dataDir: string): AppSettings {
@@ -57,14 +63,17 @@ export function loadSettings(dataDir: string): AppSettings {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort } = parsed as Record<string, unknown>
+  const { claudePath, mcpPort, selfProject } = parsed as Record<string, unknown>
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
   if (mcpPort !== undefined && (typeof mcpPort !== 'number' || !Number.isInteger(mcpPort) || mcpPort < 1 || mcpPort > 65535)) {
     throw new Error(`${file} 中 mcpPort 必须是 1-65535 的整数`)
   }
-  return { claudePath, mcpPort }
+  if (selfProject !== undefined && (typeof selfProject !== 'string' || selfProject === '')) {
+    throw new Error(`${file} 中 selfProject 必须是非空字符串`)
+  }
+  return { claudePath, mcpPort, selfProject }
 }
 
 export type PtySpawner = (
@@ -85,6 +94,20 @@ export interface WindowHost {
   exists: (windowId: number) => boolean
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
   onWindowProject: (windowId: number, project: ProjectConfig | null) => void
+  /** 弹窗让用户确认（返回 false 表示取消） */
+  confirm: (windowId: number, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
+  /** 重启 app */
+  relaunch: () => void
+}
+
+/** 自更新（A1）相关依赖；dev 模式 enabled 为 false。 */
+export interface UpdateDeps {
+  enabled: boolean
+  /** 构建提交，默认取构建时注入的 BUILD_COMMIT */
+  build?: string
+  git?: GitRunner
+  spawn?: SpawnFn
+  intervalMs?: number
 }
 
 export interface AppControllerDeps {
@@ -95,6 +118,7 @@ export interface AppControllerDeps {
   spawnPty: PtySpawner
   /** 测试注入：替代真实 claude CLI */
   cli?: ClaudeCli
+  update?: UpdateDeps
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
 }
@@ -113,6 +137,8 @@ interface ProjectContext {
   lastBridgeError?: string
   /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
   activated: boolean
+  /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
+  pushListener?: (e: FlagshipEvent) => void
 }
 
 const USER = 'user'
@@ -151,6 +177,8 @@ export class AppController {
   /** windowId → slug（Map 的插入顺序即 state.json 中 openProjects 的顺序） */
   private readonly bindings = new Map<WindowId, string>()
   private lastProject: string | undefined
+  private readonly updater: SelfUpdater
+  private readonly selfProject: string
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
@@ -163,6 +191,19 @@ export class AppController {
   constructor(private readonly deps: AppControllerDeps) {
     this.store = new ProjectStore(deps.paths)
     this.stateFile = join(deps.paths.dataDir, 'state.json')
+    this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
+    this.updater = new SelfUpdater({
+      enabled: deps.update?.enabled ?? false,
+      build: deps.update?.build ?? BUILD_COMMIT,
+      getProject: () => this.store.get(this.selfProject),
+      logDir: join(deps.paths.dataDir, 'logs'),
+      intervalMs: deps.update?.intervalMs,
+      git: deps.update?.git,
+      spawn: deps.update?.spawn,
+      onChange: (status) => this.pushProject(this.selfProject, IPC_PUSH.updateStatus, status),
+      onError: (message) => console.error(`[更新] ${message}`),
+      confirm: (status) => this.confirmInstall(status)
+    })
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
       const ctx = this.activeContextOfSession(name)
@@ -240,6 +281,12 @@ export class AppController {
     events.on('listenerError', (err, e) => {
       console.error(`[事件] 事件 #${e.seq}（${e.kind}）的监听器出错：`, errMsg(err))
     })
+    // app 自身项目有新的合并结果时立即重新检查新版本（不依赖是否有窗口）。
+    if (cfg.slug === this.selfProject) {
+      events.on('event', (e) => {
+        if (e.kind === 'merge_result') void this.updater.refresh()
+      })
+    }
     const board = new BoardStore(dir, events)
     const sessions = new SessionManager({
       ...this.deps.session,
@@ -290,7 +337,8 @@ export class AppController {
     ctx.sessions.stopPolling()
     ctx.sessions.removeAllListeners('change')
     ctx.sessions.removeAllListeners('polled')
-    ctx.events.removeAllListeners('event')
+    if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
+    ctx.pushListener = undefined
     for (const name of Object.values(ctx.sessionNames)) this.ptyHub.detach(name)
   }
 
@@ -299,10 +347,11 @@ export class AppController {
     if (ctx.activated) return
     ctx.activated = true
     const slug = ctx.cfg.slug
-    ctx.events.on('event', (e: FlagshipEvent) => {
+    ctx.pushListener = (e: FlagshipEvent) => {
       this.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
-    })
+    }
+    ctx.events.on('event', ctx.pushListener)
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
       if (!ctx.activated) return
       this.pushProject(slug, IPC_PUSH.sessions, list)
@@ -348,6 +397,10 @@ export class AppController {
     this.deps.host.onWindowProject(windowId, ctx.cfg)
     this.deps.host.send(windowId, IPC_PUSH.projectChanged, ctx.cfg)
     this.deps.host.send(windowId, IPC_PUSH.sessions, ctx.sessions.list())
+    if (slug === this.selfProject) {
+      this.deps.host.send(windowId, IPC_PUSH.updateStatus, this.updater.status)
+      void this.updater.refresh()
+    }
     if (previous !== undefined && previous !== slug) this.releaseIfUnused(previous)
     this.saveState()
   }
@@ -695,6 +748,36 @@ export class AppController {
     if (failures.length > 0) throw new Error(`部分会话重启失败：${failures.join('；')}`)
   }
 
+  // ---- 自更新（A1） ----
+
+  /** 开始定期检查新版本（仅 enabled 时生效）。 */
+  startUpdateChecks(): void {
+    this.updater.start()
+  }
+
+  async getUpdateStatus(windowId: WindowId): Promise<UpdateStatus | null> {
+    return this.bindings.get(windowId) === this.selfProject ? this.updater.status : null
+  }
+
+  private async confirmInstall(status: UpdateStatus): Promise<boolean> {
+    const windowId = this.windowsOf(this.selfProject)[0]
+    if (windowId === undefined) return false
+    return this.deps.host.confirm(windowId, {
+      message: `${status.branch} 有 ${status.behind} 个新提交，确认安装新版本？`,
+      detail: '将在仓库目录运行 scripts/install-local.sh 构建并覆盖安装，输出写入数据目录的 logs/ 下；安装完成后需重启 app 生效。',
+      confirmLabel: '安装'
+    })
+  }
+
+  async installUpdate(windowId: WindowId): Promise<InstallOutcome> {
+    if (this.bindings.get(windowId) !== this.selfProject) throw new Error('此窗口不是 app 自身项目，无法安装更新')
+    return this.updater.install()
+  }
+
+  relaunchApp(): void {
+    this.deps.host.relaunch()
+  }
+
   listEnvProfiles(): string[] {
     return Object.keys(BUILTIN_PROFILES)
   }
@@ -740,6 +823,7 @@ export class AppController {
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
+    this.updater.stop()
     for (const ctx of this.contexts.values()) this.deactivate(ctx)
     this.ptyHub.dispose()
   }

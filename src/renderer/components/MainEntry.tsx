@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
+import { UpdateBanner } from './UpdateBanner'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -84,6 +85,7 @@ export function MainEntry(): React.JSX.Element {
 
   return (
     <div className="main-entry">
+      <UpdateBanner />
       <div
         className="timeline"
         ref={listRef}
