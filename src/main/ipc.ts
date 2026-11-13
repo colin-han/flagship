@@ -26,6 +26,24 @@ const sessionConfig = z
     envProfile: z.string().refine((p) => Object.hasOwn(BUILTIN_PROFILES, p), '未知的 env profile')
   })
   .strict()
+export const worktreeSetup = z
+  .object({
+    command: z
+      .string()
+      .trim()
+      .min(1, 'worktree 初始化命令不能为空')
+      .max(500)
+      .refine((c) => !/[\r\n\0]/.test(c), '命令必须是单行'),
+    timeoutSec: z.number().int().min(1).max(86_400).optional()
+  })
+  .strict()
+const projectSettingsPatch = z
+  .object({
+    name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
+    goal: z.string().max(MAX_TEXT).optional(),
+    worktreeSetup: worktreeSetup.nullable().optional()
+  })
+  .strict()
 const projectConfig = z
   .object({
     slug: z.string(),
@@ -34,6 +52,7 @@ const projectConfig = z
     mainBranch: z.string().min(1).max(200),
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
+    worktreeSetup: worktreeSetup.optional(),
     sessions: z.array(sessionConfig).min(1)
   })
   .strict()
@@ -117,6 +136,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.updateSession, (e, r: unknown, patch: unknown) =>
     c.updateSession(e.sender.id, parse(role, r, 'role'), parse(sessionPatch, patch, 'patch'))
   )
+  handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
+  handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.listEnvProfiles, () => c.listEnvProfiles())

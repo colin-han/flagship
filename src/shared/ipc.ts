@@ -5,7 +5,8 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
-  Task
+  Task,
+  WorktreeSetup
 } from './types'
 
 /**
@@ -99,6 +100,10 @@ export interface FlagshipApi {
   updateSession(role: string, patch: { model?: string; envProfile?: string; taskFilter?: string }): Promise<{ running: boolean }>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
+  /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
+  rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
+  /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
+  updateProjectSettings(patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   listEnvProfiles(): Promise<string[]>
@@ -162,6 +167,8 @@ export const IPC = {
   addWorker: 'flagship:addWorker',
   updateSession: 'flagship:updateSession',
   removeWorker: 'flagship:removeWorker',
+  rerunWorktreeSetup: 'flagship:rerunWorktreeSetup',
+  updateProjectSettings: 'flagship:updateProjectSettings',
   restartAllSessions: 'flagship:restartAllSessions',
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',

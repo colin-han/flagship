@@ -154,6 +154,40 @@ describe('SessionManager', () => {
     expect(starts[1].cwd).toBe('/wt/worker-1')
   })
 
+  it('worktree 初始化：新建时执行；失败不阻止会话启动，标记 setupError 并写 error 事件；重跑成功后清除', async () => {
+    const results: Array<{ ok: boolean }> = [{ ok: false }, { ok: true }]
+    const runs: string[] = []
+    const setup = {
+      ensure: async (_git: unknown, _cfg: unknown, s: { role: string }, r: { dir: string }) => {
+        worktrees.push(r.dir)
+        const out = { created: true, setup: { ok: false as const, logFile: '/l.log', error: '退出码 1', timedOut: false } }
+        runs.push(s.role)
+        return out
+      },
+      run: async (_cfg: unknown, s: { role: string }) => {
+        runs.push(`rerun:${s.role}`)
+        const r = results.shift() ?? { ok: true }
+        return r.ok ? { ok: true as const, logFile: '/l2.log' } : { ok: false as const, logFile: '/l2.log', error: 'x', timedOut: false }
+      }
+    } as unknown as SessionManagerDeps['setup']
+    const m = make({ setup, project: { ...project, worktreeSetup: { command: './b.sh' } } })
+    await m.start('worker-1')
+    // 会话照常启动
+    expect(starts.map((s) => s.name)).toContain('flagship-worker-1')
+    expect(m.list().find((s) => s.role === 'worker-1')).toMatchObject({ setupError: '退出码 1' })
+    const errs = (await events.list()).filter((e) => e.kind === 'error')
+    expect(errs.map((e) => e.text).join('\n')).toContain('worktree 初始化失败（worker-1）：退出码 1')
+    expect(errs.at(-1)?.ref).toBe('flagship-worker-1')
+    // 手动重跑：先失败后成功
+    await expect(m.rerunSetup('worker-1')).resolves.toMatchObject({ ok: false })
+    expect(m.list().find((s) => s.role === 'worker-1')?.setupError).toBe('x')
+    await expect(m.rerunSetup('worker-1')).resolves.toMatchObject({ ok: true })
+    expect(m.list().find((s) => s.role === 'worker-1')?.setupError).toBeUndefined()
+    expect((await events.list()).some((e) => e.kind === 'worktree_setup')).toBe(true)
+    expect(runs).toEqual(['worker-1', 'rerun:worker-1', 'rerun:worker-1'])
+    await expect(m.rerunSetup('triage')).rejects.toThrow('没有 worktree')
+  })
+
   it('start failure marks failed and logs error event', async () => {
     startError = new Error('boom stderr')
     const m = make()

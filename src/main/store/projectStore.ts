@@ -12,6 +12,15 @@ export function validateSlug(slug: string): void {
   }
 }
 
+/** worktreeSetup 校验：命令非空单行，timeoutSec（若有）为 1-86400 的整数。 */
+export function validateWorktreeSetup(setup: ProjectConfig['worktreeSetup']): void {
+  if (setup === undefined) return
+  if (typeof setup.command !== 'string' || setup.command.trim() === '') throw new Error('worktree 初始化命令不能为空')
+  if (/[\r\n\0]/.test(setup.command)) throw new Error('worktree 初始化命令必须是单行')
+  const t = setup.timeoutSec
+  if (t !== undefined && (!Number.isInteger(t) || t < 1 || t > 86_400)) throw new Error('worktree 初始化超时必须是 1-86400 之间的整数（秒）')
+}
+
 export function defaultSessions(): SessionConfig[] {
   return [
     { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
@@ -96,6 +105,7 @@ export class ProjectStore {
   }
 
   private write(cfg: ProjectConfig): Promise<void> {
+    validateWorktreeSetup(cfg.worktreeSetup)
     return writeFileAtomic(this.configFile(cfg.slug), `${JSON.stringify(cfg, null, 2)}\n`)
   }
 }

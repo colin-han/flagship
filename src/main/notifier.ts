@@ -34,7 +34,7 @@ export function classifyEvent(e: FlagshipEvent, projectName: string, sessionName
     }
     case 'error': {
       // 会话启动失败（状态直接置为 failed，不一定有 session_status 事件）。
-      if (!e.ref || !sessionNames.has(e.ref) || !e.text.includes('启动失败')) return undefined
+      if (!e.ref || !sessionNames.has(e.ref) || !(e.text.includes('启动失败') || e.text.includes('初始化失败'))) return undefined
       return sessionCandidate(e.ref, projectName, e.text)
     }
     default:

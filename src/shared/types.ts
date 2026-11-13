@@ -10,6 +10,13 @@ export interface SessionConfig {
   /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
   taskFilter?: string
 }
+/** 创建 worktree 后在其目录中执行的钩子脚本。 */
+export interface WorktreeSetup {
+  /** 相对仓库根目录或绝对路径，如 `./scripts/bootstrap.sh`；用 `bash -lc` 在新 worktree 中执行 */
+  command: string
+  /** 超时秒数，默认 900 */
+  timeoutSec?: number
+}
 export interface ProjectConfig {
   slug: string
   name: string
@@ -17,6 +24,8 @@ export interface ProjectConfig {
   mainBranch: string
   goal: string
   worktreeRoot: string
+  /** 创建 worktree 后的钩子脚本（选填） */
+  worktreeSetup?: WorktreeSetup
   sessions: SessionConfig[]
 }
 export interface EnvProfile {
@@ -85,6 +94,7 @@ export type EventKind =
   | 'question_to_user'
   | 'input_resent'
   | 'task_review'
+  | 'worktree_setup'
   | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'
@@ -122,6 +132,8 @@ export interface SessionRuntime {
   status: SessionStatus
   envOk?: boolean
   error?: string
+  /** worktree 初始化钩子失败的原因；成功或重跑成功后清除 */
+  setupError?: string
 }
 export interface AgentListEntry {
   // `claude agents --json` 一行
