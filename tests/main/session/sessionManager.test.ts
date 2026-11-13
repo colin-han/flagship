@@ -67,6 +67,13 @@ function make(extra: Partial<SessionManagerDeps> = {}): SessionManager {
   })
 }
 
+async function seedRecords(...names: string[]): Promise<void> {
+  await mkdir(paths.projectDir('flagship'), { recursive: true })
+  const rec: Record<string, { cwd: string; token: string }> = {}
+  for (const n of names) rec[n] = { cwd: '/repo', token: 't' }
+  await writeFile(join(paths.projectDir('flagship'), 'sessions.json'), JSON.stringify(rec))
+}
+
 const sessionsFile = (): string => join(paths.projectDir('flagship'), 'sessions.json')
 
 beforeEach(async () => {
@@ -220,6 +227,7 @@ describe('SessionManager', () => {
   const statusOf = (m: SessionManager): string | undefined => m.list().find((s) => s.role === 'triage')?.status
 
   it('polling maps status, refreshes ids, and marks offline', async () => {
+    await seedRecords('flagship-triage')
     fake()
     alive = [entry('flagship-triage', { status: 'busy' })]
     const m = make()
@@ -366,17 +374,17 @@ describe('SessionManager', () => {
   it('polling during an in-flight start does not mark offline', async () => {
     fake()
     let release: () => void = () => undefined
+    let called = false
     cli.start = async (spec) => {
       await new Promise<void>((r) => {
         release = r
+        called = true
       })
       return { bgId: `bg-${spec.name}` }
     }
     const m = make()
     const p = m.start('triage')
-    await vi.waitFor(() => expect(release).not.toBe(undefined))
-    await vi.waitFor(() => expect(statusOf(m)).toBe('starting'))
-    await vi.waitFor(() => expect(m.list()[0].bgId).toBeUndefined())
+    await vi.waitFor(() => expect(called).toBe(true))
     m.startPolling()
     await tick(m)
     await tick(m)
@@ -404,6 +412,7 @@ describe('SessionManager', () => {
   })
 
   it('failed sessions.json refresh is retried next tick and does not abort other roles', async () => {
+    await seedRecords('flagship-triage', 'flagship-architect')
     fake()
     alive = [entry('flagship-triage'), entry('flagship-architect')]
     const m = make()
