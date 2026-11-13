@@ -168,6 +168,8 @@ export interface FlagshipApi {
   onReleaseStatus(cb: (state: ReleaseState) => void): Unsubscribe
   /** 设置变化（来自任一窗口的保存） */
   onSettingsChanged(cb: (view: SettingsView) => void): Unsubscribe
+  /** 关闭窗口 / 退出时正在停止 agent（true）或已结束（false） */
+  onStopping(cb: (stopping: boolean) => void): Unsubscribe
   /** 应用菜单“设置…”（Cmd+,）触发 */
   onOpenSettings(cb: () => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
@@ -237,5 +239,6 @@ export const IPC_PUSH = {
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
   settingsChanged: 'flagship:push:settingsChanged',
+  stopping: 'flagship:push:stopping',
   openSettings: 'flagship:push:openSettings'
 } as const

@@ -319,3 +319,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .task-chip:hover { background: var(--bg-active); }
 .task-chip.rejected { color: var(--orange); border-color: var(--orange); }
 .task-chip.review { color: var(--text-dim); }
+
+/* 关窗 / 退出时停止 agent 的遮罩 */
+.stopping-overlay { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 16px; }

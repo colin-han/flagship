@@ -45,6 +45,8 @@ let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
+/** 测试里覆盖 claude stop 的行为 */
+let stopImpl: ((name: string) => Promise<void>) | undefined
 let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] } }>
 let stopped: string[]
 let worktrees: string[]
@@ -100,6 +102,7 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
       },
       stop: (name) => {
         stopped.push(name)
+        if (stopImpl) return stopImpl(name)
         alive = alive.filter((a) => a.name !== name)
         return Promise.resolve()
       },
@@ -150,6 +153,7 @@ beforeEach(async () => {
   ptyData = new Map()
   started = []
   startSpecs = []
+  stopImpl = undefined
   stopped = []
   worktrees = []
   alive = ['alpha', 'beta'].flatMap((slug) => ROLES.map((role) => entry(paths.sessionName(slug, role))))
@@ -946,6 +950,64 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
   })
 })
 
+describe('关闭 / 停止项目 (TK-46)', () => {
+  const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+  const setBusy = (...names: string[]): void => {
+    alive = alive.map((a) => (names.includes(a.name ?? "") ? { ...a, status: 'busy' as const } : a))
+  }
+
+  it('closeInfo：空窗口为 null；列出忙碌会话及其当前任务；没有忙碌时 busy 为空', async () => {
+    expect(await controller.closeInfo(1)).toBeNull()
+    await controller.openProject(1, 'alpha')
+    expect(await controller.closeInfo(1)).toMatchObject({ slug: 'alpha', projectName: 'Project alpha', busy: [] })
+    controller.dispose()
+    controller = makeController()
+    setBusy('alpha-worker-1', 'alpha-reviewer')
+    await controller.openProject(1, 'alpha')
+    const b = await board()
+    const t = await b?.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    if (t) {
+      await b?.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    }
+    const info = await controller.closeInfo(1)
+    expect(info?.busy).toEqual([{ session: 'alpha-worker-1', task: 'TK-1 做按钮' }, { session: 'alpha-reviewer' }])
+  })
+
+  it('stopProject：停止该项目的全部会话（不碰其他项目），worktree 不受影响', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const r = await controller.stopProject(1)
+    expect(r).toEqual({ failed: [] })
+    expect([...stopped].sort()).toEqual(ROLES.map((role) => `alpha-${role}`).sort())
+    expect((await controller.getSessions(1)).every((s) => s.status === 'offline')).toBe(true)
+    expect((await controller.getSessions(2)).every((s) => s.status !== 'offline')).toBe(true)
+  })
+
+  it('stopProject："No job matching" 视为已停止；其他错误计入 failed', async () => {
+    stopImpl = (name) => {
+      if (name.endsWith('reviewer')) return Promise.reject(new Error('No job matching "alpha-reviewer"'))
+      if (name.endsWith('triage')) return Promise.reject(new Error('permission denied'))
+      return Promise.resolve()
+    }
+    await controller.openProject(1, 'alpha')
+    const r = await controller.stopProject(1)
+    expect(r.failed).toEqual(['alpha-triage'])
+    expect(stopped).toHaveLength(ROLES.length)
+  })
+
+  it('stopProject：超时后不再等待，未完成的会话计入 failed', async () => {
+    stopImpl = (name) => (name.endsWith('architect') ? new Promise<void>(() => undefined) : Promise.resolve())
+    await controller.openProject(1, 'alpha')
+    const r = await controller.stopProject(1, 50)
+    expect(r.failed).toEqual(['alpha-architect'])
+  })
+
+  it('窗口没有项目时 stopProject 为空操作', async () => {
+    expect(await controller.stopProject(9)).toEqual({ failed: [] })
+    expect(stopped).toEqual([])
+  })
+})
+
 describe('state.json 持久化与恢复', () => {
   it('记录各窗口打开的项目', async () => {
     await controller.openProject(1, 'alpha')
@@ -974,6 +1036,65 @@ describe('state.json 持久化与恢复', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(await readState()).toEqual({ openProjects: ['alpha', 'beta'], lastProject: 'beta' })
     await expect(makeController().projectsToRestore()).resolves.toEqual(['alpha', 'beta'])
+  })
+
+  const geo = (x: number) => ({ bounds: { x, y: 40, width: 1000, height: 700 }, isMaximized: false, isFullScreen: false, displayId: 1 })
+
+  it('窗口几何信息写入 state.json 的 windows（按前后顺序，最后一个在最前），关闭的项目窗口被移除；没有上报几何时不写 windows', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect(await readState()).not.toHaveProperty('windows'))
+    controller.setWindowGeometry(1, geo(10))
+    controller.setWindowGeometry(2, geo(20))
+    controller.setWindowGeometry(3, geo(30)) // 没有项目的空窗口
+    controller.noteWindowFocus(2)
+    controller.noteWindowFocus(3)
+    controller.noteWindowFocus(1) // 窗口 1 在最前
+    controller.setWindowGeometry(1, geo(11))
+    await vi.waitFor(async () =>
+      expect((await readState() as { windows: Array<{ slug: string | null; bounds: { x: number } }> }).windows.map((w) => [w.slug, w.bounds.x])).toEqual([
+        ['beta', 20],
+        [null, 30],
+        ['alpha', 11]
+      ])
+    )
+    controller.forgetWindow(1)
+    controller.windowClosed(1)
+    await vi.waitFor(async () =>
+      expect((await readState() as { windows: Array<{ slug: string | null }> }).windows.map((w) => w.slug)).toEqual(['beta', null])
+    )
+  })
+
+  it('windowsToRestore：按 state.json 的 windows 恢复位置与项目；旧格式按项目各开一个窗口；没有文件时为空', async () => {
+    await expect(controller.windowsToRestore()).resolves.toEqual([])
+    await writeFile(stateFile(), JSON.stringify({ openProjects: ['alpha', 'beta'], lastProject: 'beta' }))
+    await expect(controller.windowsToRestore()).resolves.toEqual([{ slug: 'alpha' }, { slug: 'beta' }])
+    await writeFile(stateFile(), JSON.stringify({ lastProject: 'alpha' }))
+    await expect(controller.windowsToRestore()).resolves.toEqual([{ slug: 'alpha' }])
+    const w = { slug: 'beta', bounds: { x: 1, y: 2, width: 800, height: 600 }, isMaximized: true, isFullScreen: false, displayId: 7 }
+    await writeFile(stateFile(), JSON.stringify({ openProjects: ['beta'], windows: [w, { ...w, slug: null }] }))
+    await expect(controller.windowsToRestore()).resolves.toEqual([
+      { slug: 'beta', geometry: { bounds: w.bounds, isMaximized: true, isFullScreen: false, displayId: 7 } },
+      { slug: null, geometry: { bounds: w.bounds, isMaximized: true, isFullScreen: false, displayId: 7 } }
+    ])
+  })
+
+  it('重启保存：saveWindowStateNow 等待写盘完成；退出标记后不再改写', async () => {
+    await controller.openProject(1, 'alpha')
+    controller.setWindowGeometry(1, geo(5))
+    await controller.saveWindowStateNow()
+    expect(((await readState()) as { windows: unknown[] }).windows).toHaveLength(1)
+  })
+
+  it('未能停止的会话：recordUnstopped 写入 state.json，下次启动提示一次并清除', async () => {
+    await controller.recordUnstopped(['alpha-worker-1', 'alpha-reviewer'])
+    expect(((await readState()) as { unstopped: string[] }).unstopped).toEqual(['alpha-worker-1', 'alpha-reviewer'])
+    const next = makeController()
+    broadcasts = []
+    await next.windowsToRestore()
+    expect(broadcasts.some((b) => String(b.args[0]).includes('未能停止') && String(b.args[0]).includes('alpha-worker-1'))).toBe(true)
+    await vi.waitFor(async () => expect(await readState()).not.toHaveProperty('unstopped'))
+    next.dispose()
   })
 
   it('兼容旧的 { lastProject } 格式；没有 state.json 时不恢复任何项目', async () => {

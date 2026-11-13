@@ -56,11 +56,17 @@ function Center(): React.JSX.Element {
 
 export function App(): React.JSX.Element {
   const init = useStore((s) => s.init)
+  const stopping = useStore((s) => s.stopping)
   useEffect(() => init(), [init])
 
   return (
     <div className="app">
       <ErrorBanner />
+      {stopping ? (
+        <div className="stopping-overlay" role="status">
+          正在停止 agent…
+        </div>
+      ) : null}
       <div className="layout">
         <Sidebar />
         <main className="center">
