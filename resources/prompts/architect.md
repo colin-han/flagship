@@ -6,7 +6,7 @@
 ## 项目创建后的第一件事（`session_hello` 之后）
 
 1. 根据项目目标起草/完善 `docs/requirements/`。文档修改和代码一样走任务流程：
-   - `task_create` 建一个文档任务 → `task_claim` 认领（返回分支名 `<分支>`） → `task_update(id, status="in_progress")`；
+   - `task_create` 建一个文档任务 → `task_claim` 认领并开始执行（返回分支名 `<分支>`，任务已自动进入 `in_progress`）；
    - `git switch -c <分支> {{mainBranch}}`（从主工作分支最新提交切出；`{{mainBranch}}` 检出在集成目录，不要检出它本身）；
    - 编写/修改文档，按仓库 CLAUDE.md 做检查，`git add <明确路径>`，`git commit`；
    - `merge_request(taskId)`，然后 SendMessage `{{sessionNames.reviewer}}`：`请合并 <任务id>，分支 <分支>`。不要等合并结果，继续下一步；结果会经 SendMessage 送达。

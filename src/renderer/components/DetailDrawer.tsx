@@ -11,6 +11,7 @@ import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
 import { DISCUSSION_STATUS_LABEL, MEMORY_REF_PREFIX, memoryRef, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
 import { MemoryPanel } from './MemoryPanel'
+import { displayStatus } from '../taskDisplay'
 import {
   clampDrawerWidth,
   DRAWER_DEFAULT_WIDTH,
@@ -147,10 +148,11 @@ function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
 }
 
 function TaskDetail({ t }: { t: Task }): React.JSX.Element {
+  const sessions = useStore((s) => s.sessions)
   return (
     <>
       <div className="drawer-meta">
-        <Field label="状态">{TASK_STATUS_LABEL[t.status]}</Field>
+        <Field label="状态">{TASK_STATUS_LABEL[displayStatus(t, sessions)]}</Field>
         <Field label="优先级">{t.priority}</Field>
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
         {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}

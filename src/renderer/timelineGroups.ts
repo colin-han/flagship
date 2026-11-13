@@ -1,5 +1,6 @@
 import type { FlagshipEvent } from '@shared/types'
 import { buildRouting } from '@shared/routing'
+import { TASK_STATUS_LABEL } from './components/labels'
 
 /** 默认展开的事件：用户输入、知会（message_to_user，含旧的 post_to_user）与提问卡片；其余事件在两条展开消息之间折成一组。 */
 export function isExpandedKind(kind: FlagshipEvent['kind']): boolean {
@@ -66,7 +67,8 @@ function taskStatusOf(e: FlagshipEvent): string | undefined {
     case 'merge_result':
       return e.text.includes('被驳回') ? 'rejected' : e.text.startsWith('已合并') ? 'merged' : undefined
     case 'task_updated': {
-      if (e.text.startsWith('认领任务')) return 'claimed'
+      // 认领即开工：新事件"认领任务 … 并开始执行"直接是 in_progress；历史事件只有"认领任务"，按 claimed。
+      if (e.text.startsWith('认领任务')) return e.text.includes('并开始执行') ? 'in_progress' : 'claimed'
       return /状态 [\w-]+ → ([\w-]+)/.exec(e.text)?.[1]
     }
     default:
@@ -130,6 +132,11 @@ export function classifyEvents(events: readonly FlagshipEvent[]): Map<number, Ev
   return out
 }
 
+/** 摘要里的任务状态：与右栏、详情一致的中文文案（in_progress 显示为"执行中"）；未知状态原样。 */
+function statusText(status: string): string {
+  return (TASK_STATUS_LABEL as Record<string, string | undefined>)[status] ?? status
+}
+
 function listCapped(items: string[]): string {
   return items.length <= MAX_LISTED ? items.join('、') : `${items.slice(0, MAX_LISTED).join('、')} 等 ${items.length} 项`
 }
@@ -187,7 +194,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
 
   const segments: string[] = []
   if (tasks.size > 0) {
-    segments.push(`任务 ${listCapped([...tasks].map(([id, st]) => (st ? `${id} → ${st}` : id)))}`)
+    segments.push(`任务 ${listCapped([...tasks].map(([id, st]) => (st ? `${id} → ${statusText(st)}` : id)))}`)
   }
   if (discussions.size > 0) {
     const parts = [...discussions].map(([id, d]) => {

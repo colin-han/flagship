@@ -90,7 +90,7 @@ describe('summarizeGroup', () => {
       ev('task_updated', '更新任务 TK-5：追加进展', 'TK-5'),
       ev('merge_requested', '请求合并 TK-6', 'TK-6')
     ])
-    expect(s.segments).toContain('任务 TK-4 → merged、TK-5、TK-6 → review')
+    expect(s.segments).toContain('任务 TK-4 → 已合并、TK-5、TK-6 → 待审查')
     expect(s.segments).toContain('合并 1 成功')
     expect(s.count).toBe(7)
     expect(s.alert).toBe(false)
@@ -117,7 +117,7 @@ describe('summarizeGroup', () => {
     ])
     expect(s.alert).toBe(true)
     expect(s.segments).toContain('合并 1 成功 / 1 打回')
-    expect(s.segments).toContain('任务 TK-1 → merged、TK-2 → rejected')
+    expect(s.segments).toContain('任务 TK-1 → 已合并、TK-2 → 被打回')
     expect(s.segments).toContain('✖ 错误 2（error、环境自检不一致）')
     expect(s.segments).toContain('⚠ 合并打回 1（TK-2）')
     expect(s.severity).toBe('error')
@@ -136,7 +136,7 @@ describe('summarizeGroup', () => {
     expect(s.segments).toEqual(['转发 ×1', '会话 ×2'])
     expect([s.from, s.to]).toEqual(['2026-02-01T10:00:00Z', '2026-02-01T10:30:00Z'])
     const many = Array.from({ length: 6 }, (_, i) => ev('task_created', 't', `TK-${i + 1}`))
-    expect(summarizeGroup(many).segments[0]).toBe('任务 TK-1 → todo、TK-2 → todo、TK-3 → todo、TK-4 → todo 等 6 项')
+    expect(summarizeGroup(many).segments[0]).toBe('任务 TK-1 → 待认领、TK-2 → 待认领、TK-3 → 待认领、TK-4 → 待认领 等 6 项')
   })
 })
 
