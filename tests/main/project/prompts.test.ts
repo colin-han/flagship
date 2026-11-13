@@ -196,6 +196,48 @@ describe('恢复工作 (A4)', () => {
   })
 })
 
+describe('worker 取任务过滤 (TK-16)', () => {
+  const customVars = {
+    ...vars,
+    sessionNames: { ...sessionNames, 'ui-worker': 'flagship-ui-worker' },
+    envProfiles: { ...envProfiles, 'ui-worker': 'claude-official' },
+    workerRoles: ['worker-1', 'worker-2', 'ui-worker'],
+    taskFilters: { 'ui-worker': '只做 src/renderer/ 下的界面调整\n不做存储逻辑' }
+  }
+
+  it('自定义名 worker 使用 worker 模板；有过滤时插入专长段与"只认领符合范围"规则', () => {
+    const out = renderPrompt('ui-worker', customVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('# 角色：worker')
+    expect(out).toContain('flagship-ui-worker')
+    expect(out).toContain('## 你的专长与取任务范围')
+    expect(out).toContain('只做 src/renderer/ 下的界面调整')
+    expect(out).toContain('只认领符合上述范围的任务')
+    expect(out).toContain('里没有符合范围的任务时，不要认领别的，结束本轮等待')
+    expect(out).toContain('SendMessage `flagship-architect`')
+  })
+
+  it('无 taskFilter 的 worker 提示词没有专长段（通用 worker 不变）', () => {
+    expect(renderPrompt('worker-1', customVars)).not.toContain('你的专长与取任务范围')
+    expect(renderPrompt('worker-1', vars)).not.toContain('你的专长与取任务范围')
+  })
+
+  it('团队名单显示有过滤的 worker 的首行摘要，其余不带', () => {
+    const out = renderPrompt('architect', customVars)
+    expect(out).toContain('- ui-worker：`flagship-ui-worker`（专长：只做 src/renderer/ 下的界面调整）')
+    expect(out).toContain('- worker-1：`flagship-worker-1`\n')
+  })
+
+  it('未声明为 worker 的自定义名仍然没有模板', () => {
+    expect(() => renderPrompt('ui-worker', { ...customVars, workerRoles: [] })).toThrow(/ui-worker/)
+  })
+
+  it('过滤说明里的 {{ 不会破坏渲染', () => {
+    const out = renderPrompt('ui-worker', { ...customVars, taskFilters: { 'ui-worker': '模板 {{x}} 语法' } })
+    expect(out).not.toContain('{{')
+  })
+})
+
 describe('task-manager (TK-11)', () => {
   const withTm = { ...sessionNames, 'task-manager': 'flagship-task-manager' }
   const tmVars = { ...vars, sessionNames: withTm, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }

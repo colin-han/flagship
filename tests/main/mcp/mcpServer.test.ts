@@ -21,7 +21,7 @@ const project: ProjectConfig = {
   mainBranch: 'develop',
   goal: 'ship it',
   worktreeRoot: '/tmp/wt',
-  sessions: []
+  sessions: [{ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', taskFilter: '只做界面' }]
 }
 
 let dir: string
@@ -142,6 +142,13 @@ describe('mcp server', () => {
       req.end(Buffer.alloc(5 * 1024 * 1024, 120))
     })
     expect(status).toBe(413)
+  })
+
+  it('project_info 列出专项 worker 的 taskFilter', async () => {
+    const w = await connect('p-worker')
+    const text = (await call(w, 'project_info', {})).content[0].text
+    expect(text).toContain('## worker 取任务范围')
+    expect(text).toContain('只做界面')
   })
 
   it('task_update 可改 priority 与 title', async () => {

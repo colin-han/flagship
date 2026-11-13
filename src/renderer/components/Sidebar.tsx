@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
+import { taskFilterSummary } from '@shared/roles'
 import { useStore } from '../store'
+import { sessionConfigOf } from '../workerForm'
 import { countAbnormalSessions } from '../attention'
 import { countNeedsUser } from '../storeLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
@@ -19,6 +21,8 @@ function SessionRow({ session }: { session: SessionRuntime }): React.JSX.Element
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
   const sessionAction = useStore((s) => s.sessionAction)
+  const filter = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.taskFilter)
+  const specialty = taskFilterSummary(filter)
   const running = session.status !== 'offline' && session.status !== 'failed'
   return (
     <div
@@ -34,6 +38,7 @@ function SessionRow({ session }: { session: SessionRuntime }): React.JSX.Element
           {session.envOk === false ? <span className="env-bad">环境异常</span> : null}
         </div>
         <div className="row-sub mono">{session.model}</div>
+        {specialty ? <div className="row-sub specialty" title={filter}>{specialty}</div> : null}
       </div>
       <div className="row-actions" onClick={(e) => e.stopPropagation()}>
         {running ? (

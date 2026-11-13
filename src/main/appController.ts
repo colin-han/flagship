@@ -21,8 +21,9 @@ import type {
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { createProject, sessionNamesOf } from './project/createProject'
-import { initialPromptFor, promptFilePath, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
-import { nextWorkerRole, unfinishedTasksOf, WORKER_ROLE_RE } from './project/workers'
+import { initialPromptFor, promptFilePath, promptVarsFor, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
+import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
+import { isWorker, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
@@ -282,13 +283,7 @@ export class AppController {
   // ---- 项目上下文 ----
 
   private promptVarsOf(cfg: ProjectConfig): PromptVars {
-    return {
-      slug: cfg.slug,
-      sessionNames: sessionNamesOf(this.deps.paths, cfg),
-      mainBranch: cfg.mainBranch,
-      goal: cfg.goal,
-      envProfiles: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.envProfile]))
-    }
+    return promptVarsFor(cfg, sessionNamesOf(this.deps.paths, cfg))
   }
 
   private buildContext(cfg: ProjectConfig): ProjectContext {
@@ -702,13 +697,30 @@ export class AppController {
     if (patch.model !== undefined && patch.model.trim() === '') throw new Error('模型名不能为空')
   }
 
-  /** 分配下一个 worker-N，写配置、刷新提示词、创建 worktree 并启动会话。 */
-  async addWorker(windowId: WindowId, input: { model: string; envProfile: string }): Promise<{ role: string }> {
+  /** 新增 worker：名字缺省时分配下一个 worker-N；写配置、刷新提示词、创建 worktree 并启动会话。 */
+  async addWorker(
+    windowId: WindowId,
+    input: { model: string; envProfile: string; name?: string; taskFilter?: string }
+  ): Promise<{ role: string }> {
     const ctx = this.requireBound(windowId)
     this.checkModelAndProfile(input)
     return this.serialConfig(ctx, async () => {
-      const role = nextWorkerRole(ctx.cfg.sessions.map((s) => s.role))
-      const session: SessionConfig = { role, model: input.model, cwd: 'worktree', envProfile: input.envProfile }
+      const roles = ctx.cfg.sessions.map((s) => s.role)
+      const name = input.name?.trim()
+      if (name) {
+        const problem = validateWorkerName(name, roles)
+        if (problem) throw new Error(`worker 名字不合法：${problem}`)
+      }
+      const role = name || nextWorkerRole(roles)
+      const filter = input.taskFilter?.trim()
+      const session: SessionConfig = {
+        role,
+        model: input.model,
+        cwd: 'worktree',
+        envProfile: input.envProfile,
+        kind: 'worker',
+        ...(filter ? { taskFilter: filter } : {})
+      }
       const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
       // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
       const vars = this.promptVarsOf(next)
@@ -729,15 +741,17 @@ export class AppController {
     })
   }
 
-  /** 修改会话的模型 / env profile；运行中的会话需重启后生效（running 告知界面）。 */
-  async updateSession(windowId: WindowId, role: string, patch: { model?: string; envProfile?: string }): Promise<{ running: boolean }> {
+  /** 修改会话的模型 / env profile / 取任务过滤；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
+  async updateSession(windowId: WindowId, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
     const ctx = this.requireBound(windowId)
     this.checkModelAndProfile(patch)
     return this.serialConfig(ctx, async () => {
-      if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+      const target = ctx.cfg.sessions.find((s) => s.role === role)
+      if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
+      if (patch.taskFilter !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置取任务过滤，${role} 不是 worker`)
       const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({
         ...cfg,
-        sessions: cfg.sessions.map((s) => (s.role === role ? { ...s, ...patch } : s))
+        sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
       }))
       ctx.sessions.updateSessionConfig(role, patch)
       await this.applyConfig(ctx, saved)
@@ -747,15 +761,15 @@ export class AppController {
   }
 
   /**
-   * 删除 worker（仅限 worker-N）：有未完成任务时拒绝；停止会话并从配置删除。
+   * 删除 worker（仅限 worker，含自定义名）：有未完成任务时拒绝；停止会话并从配置删除。
    * worktree 与分支保留，返回其路径供界面提示。
    */
   async removeWorker(windowId: WindowId, role: string): Promise<{ worktree: string }> {
     const ctx = this.requireBound(windowId)
-    if (!WORKER_ROLE_RE.test(role)) throw new Error(`只能删除 worker-N 角色，不能删除 ${role}`)
     return this.serialConfig(ctx, async () => {
       const session = ctx.cfg.sessions.find((s) => s.role === role)
       if (!session) throw new Error(`角色 ${role} 不属于当前项目`)
+      if (!isWorker(session)) throw new Error(`只能删除 worker，不能删除 ${role}`)
       const name = ctx.sessionNames[role]
       const blocking = unfinishedTasksOf(await ctx.board.listTasks(), name)
       if (blocking.length > 0) {
