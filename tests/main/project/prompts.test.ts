@@ -88,7 +88,8 @@ describe('renderPrompt', () => {
       'task_update',
       'merge_request',
       'merge_result',
-      'post_to_user',
+      'message_to_user',
+      'question_to_user',
       'route_note'
     ]) {
       expect(out).toContain(tool)
@@ -196,19 +197,52 @@ describe('恢复工作 (A4)', () => {
   })
 })
 
+describe('message_to_user / question_to_user (TK-30)', () => {
+  const allRoles = ['triage', 'architect', 'worker-1', 'reviewer']
+
+  it('公共规则：知会用 message_to_user，需要回答 / 决策一律用 question_to_user，message 里不得提问', () => {
+    for (const role of allRoles) {
+      const out = renderPrompt(role, vars)
+      expect(out).toContain('只需知会用户、汇报进展时用 `message_to_user`')
+      expect(out).toContain('一律用 `question_to_user`')
+      expect(out).toContain('`message_to_user` 里不得提问')
+      expect(out).toContain('question_to_user(title, body, options?)')
+    }
+  })
+
+  it('各角色提示词不再出现 post_to_user（只有工具表里的"已废弃"别名说明）', () => {
+    for (const role of allRoles) {
+      const out = renderPrompt(role, vars)
+      const lines = out.split('\n').filter((l) => l.includes('post_to_user'))
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('已废弃')
+    }
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(tm.split('\n').filter((l) => l.includes('post_to_user'))).toHaveLength(1)
+  })
+
+  it('reviewer 集成目录异常用 message_to_user 报告；task-manager 含糊指令用 question_to_user 问清楚', () => {
+    expect(renderPrompt('reviewer', vars)).toContain('`message_to_user` 报告（目录')
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(tm).toContain('用 `question_to_user` 向用户问清楚')
+  })
+})
+
 describe('triage 转发不再回报用户 (TK-22)', () => {
-  it('triage 提示词：解释 [input #n]，route_note 带 inputSeq / ref，不再要求 post_to_user 回报', () => {
+  it('triage 提示词：解释 [input #n]，route_note 带 inputSeq / ref，不再要求 message_to_user 回报', () => {
     const out = renderPrompt('triage', vars)
     expect(out).not.toContain('{{')
     expect(out).toContain('[input #<n>]')
     expect(out).toContain('inputSeq=<n>')
     expect(out).toContain('ref=<讨论 id')
     expect(out).toContain('不要把这一行带给收件人')
-    expect(out).toContain('不需要再用 `post_to_user` 告诉用户转给了谁')
+    expect(out).toContain('不需要再用 `message_to_user` 告诉用户转给了谁')
     expect(out).not.toContain('简短告诉用户转给了谁')
     expect(out).not.toContain('已转给 flagship-architect：')
-    // 其他会话请 triage 转告用户时仍用 post_to_user
-    expect(out).toContain('如果是让你转告用户，用 `post_to_user` 转达')
+    // 其他会话请 triage 转告用户：知会用 message_to_user；对方在提问时提醒对方自己用 question_to_user
+    expect(out).toContain('用 `message_to_user` 转达')
+    expect(out).toContain('不要替对方转问题')
+    expect(out).toContain('自己调用 `question_to_user`')
   })
 })
 
@@ -282,7 +316,7 @@ describe('task-manager (TK-11)', () => {
     expect(out).not.toContain('{{')
     expect(out).toContain('# 角色：task-manager')
     expect(out).toContain('flagship-task-manager')
-    for (const s of ['priority=', 'title=', 'status="cancelled"', 'post_to_user', 'SendMessage']) expect(out).toContain(s)
+    for (const s of ['priority=', 'title=', 'status="cancelled"', 'message_to_user', 'question_to_user', 'SendMessage']) expect(out).toContain(s)
     expect(out).toContain('不拆解新任务')
     expect(out).toContain('不做任何 git 操作')
     expect(out).toContain('flagship-architect')

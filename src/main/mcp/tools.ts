@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { isWorker } from '../../shared/roles'
+import { renderQuestionBody } from './question'
 import type { ProjectConfig, TaskStatus } from '../../shared/types'
 import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
@@ -287,11 +288,42 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   )
 
   server.registerTool(
-    'post_to_user',
-    { description: '向用户发布一条 markdown 消息', inputSchema: { markdown: z.string() } },
+    'message_to_user',
+    {
+      description: '向用户发布一条 markdown 消息（仅知会 / 汇报进展）；需要用户回答或决策的事不要用它，改用 question_to_user',
+      inputSchema: { markdown: z.string() }
+    },
     ({ markdown }) =>
       guarded(async () => {
-        await events.append({ actor: session, kind: 'post_to_user', text: markdown })
+        await events.append({ actor: session, kind: 'message_to_user', text: markdown })
+        return '已发送给用户'
+      })
+  )
+
+  server.registerTool(
+    'question_to_user',
+    {
+      description:
+        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。options 可选，给出编号选项。问题属于已有讨论时改用 discussion_reply(status="needs-user")',
+      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional() }
+    },
+    ({ title, body, options }) =>
+      guarded(async () => {
+        const d = await board.createDiscussion({ title, body: renderQuestionBody(body, options), needsUser: true, createdBy: session })
+        await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title })
+        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
+      })
+  )
+
+  server.registerTool(
+    'post_to_user',
+    {
+      description: '【已废弃】等同 message_to_user，仅为兼容尚未重启的旧会话；请改用 message_to_user（知会）或 question_to_user（提问）',
+      inputSchema: { markdown: z.string() }
+    },
+    ({ markdown }) =>
+      guarded(async () => {
+        await events.append({ actor: session, kind: 'message_to_user', text: markdown })
         return '已发送给用户'
       })
   )

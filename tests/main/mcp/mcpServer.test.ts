@@ -279,9 +279,40 @@ describe('mcp server', () => {
     expect((await call(w, 'route_note', { target: 'x', summary: 'y', inputSeq: 0 })).isError).toBe(true)
   })
 
-  it('post_to_user, route_note, project_info and session_hello', async () => {
+  it('question_to_user：新建 needs-user 讨论（提问者自动订阅、选项渲染）并写提问事件', async () => {
     const w = await connect('p-worker')
-    await call(w, 'post_to_user', { markdown: '**hi**' })
+    const r = await call(w, 'question_to_user', { title: '先做哪个？', body: '两个方案都可行。', options: ['方案 A', ' 方案 B ', ''] })
+    expect(r.isError).toBeFalsy()
+    expect(r.content[0].text).toContain('D-1')
+    const d = await board.getDiscussion('D-1')
+    expect(d).toMatchObject({ status: 'needs-user', title: '先做哪个？', createdBy: 'p-worker', subscribers: ['p-worker'] })
+    expect(d.body).toContain('两个方案都可行。')
+    expect(d.body).toContain('## 选项\n\n1. 方案 A\n2. 方案 B')
+    expect(d.body).toContain('请回复选项编号')
+    const all = await events.list()
+    expect(all.find((e) => e.kind === 'question_to_user')).toMatchObject({ actor: 'p-worker', ref: 'D-1', text: '先做哪个？' })
+    expect(all.some((e) => e.kind === 'discussion_created' && e.ref === 'D-1')).toBe(true)
+  })
+
+  it('question_to_user 没有选项时正文原样；标题不能为空', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'question_to_user', { title: 'Q', body: '自由回答即可' })
+    expect((await board.getDiscussion('D-1')).body).not.toContain('## 选项')
+    expect((await call(w, 'question_to_user', { title: '', body: 'x' })).isError).toBe(true)
+  })
+
+  it('post_to_user 是 message_to_user 的兼容别名（旧会话仍可用），工具描述标注已废弃', async () => {
+    const w = await connect('p-worker')
+    expect((await call(w, 'post_to_user', { markdown: 'old' })).isError).toBeFalsy()
+    expect((await events.list()).find((e) => e.text === 'old')).toMatchObject({ kind: 'message_to_user', actor: 'p-worker' })
+    const tools = (await w.listTools()).tools
+    expect(tools.find((t) => t.name === 'post_to_user')?.description).toContain('已废弃')
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['message_to_user', 'question_to_user']))
+  })
+
+  it('message_to_user, route_note, project_info and session_hello', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'message_to_user', { markdown: '**hi**' })
     await call(w, 'route_note', { target: 'p-reviewer', summary: 'look' })
     const info = await call(w, 'project_info')
     expect(info.content[0].text).toContain('develop')
@@ -290,7 +321,8 @@ describe('mcp server', () => {
     await call(w, 'session_hello', { model: 'm', env: { A: 'set' } })
     expect(hellos).toEqual([{ session: 'p-worker', model: 'm' }])
     const all = await events.list()
-    expect(all.find((e) => e.kind === 'post_to_user')).toMatchObject({ actor: 'p-worker', text: '**hi**' })
+    expect(all.find((e) => e.kind === 'message_to_user')).toMatchObject({ actor: 'p-worker', text: '**hi**' })
+    expect(await board.listDiscussions()).toEqual([]) // 知会不进入讨论列表
     expect(all.find((e) => e.kind === 'routed')?.text).toBe('→ p-reviewer: look')
   })
 

@@ -23,7 +23,7 @@
 ## 沟通规则
 
 - 与其他会话沟通**只用 SendMessage**，收件人必须是上面名单中的**完整会话名**（例如 `{{sessionNames.architect}}`）。不要猜名字，不要发给名单以外的对象。
-- 用户**不看你的终端**。要让用户看到的内容用 `post_to_user`；需要用户确认或决策的事，用 `discussion_create`（`needsUser=true`）新建讨论，或在已有讨论上 `discussion_reply`（`status="needs-user"`）。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
+- 用户**不看你的终端**。只需知会用户、汇报进展时用 `message_to_user`；**凡是需要用户回答或决策的，一律用 `question_to_user`**（新问题，会自动进入讨论列表并置顶；可带编号选项），或在已有讨论上 `discussion_reply`（`status="needs-user"`）。`message_to_user` 里不得提问。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
 - 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到 triage 转来的 `[flagship-event]` 时，只按你自己的职责处理，**绝不再转发**给别人。
 - 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。
 - **不要等待**：发出请求（SendMessage、`merge_request` 等）后直接结束本轮，结果会经 SendMessage 送达并唤醒你。绝不用 `sleep`、循环或反复调用工具轮询。
@@ -45,7 +45,9 @@
 | `task_update(id, status?, note?, priority?, title?, worker?)` | 改任务状态 / 优先级 / 标题 / 指定执行者（`worker=""` 清除），和/或追加进展记录 |
 | `merge_request(taskId)` | 请求合并：任务进入 `review` |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
-| `post_to_user(markdown)` | 在主入口时间线上对用户说话 |
+| `message_to_user(markdown)` | 在主入口时间线上知会用户（仅通知 / 汇报，不得提问） |
+| `question_to_user(title, body, options?)` | 向用户提问：新建 needs-user 讨论并在时间线显示提问卡片；用户答复经 triage 转给你 |
+| `post_to_user(markdown)` | 已废弃，等同 `message_to_user`（仅为兼容旧会话），请勿再用 |
 | `route_note(target, summary)` | triage 记录一次转发 |
 
 ## 任务纪律
@@ -73,7 +75,7 @@
 
 2. `env` 参数：上面输出的**每一个**变量都必须上报（`"set"` / `"empty"` / `"unset"`），一个都不能省略。不要上报、回显或记录任何变量值，也不要用 `env`、`echo $变量` 等会打印值的命令。
 3. `model` 参数：你当前运行的模型 id（系统信息里的 model ID）。
-4. 若返回"环境自检不一致"，用 `post_to_user` 报告不一致的变量名（不含值），然后照常工作。
+4. 若返回"环境自检不一致"，用 `message_to_user` 报告不一致的变量名（不含值），然后照常工作。
 
 ## 恢复工作（`session_hello` 之后）
 

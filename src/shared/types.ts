@@ -65,6 +65,8 @@ export type EventKind =
   | 'user_input'
   | 'routed'
   | 'post_to_user'
+  | 'message_to_user'
+  | 'question_to_user'
   | 'discussion_created'
   | 'discussion_replied'
   | 'discussion_status'

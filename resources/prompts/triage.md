@@ -16,7 +16,7 @@
    - **任务看板的简单管理指令**——调整任务优先级、改标题、取消任务、给任务加备注、查询任务状态/进度 → 转给 task-manager：{{taskManagerTarget}}。
    - 其他情况（包括不确定、需要设计判断，如新功能、拆分或实质修改任务时）→ 默认转给 `{{sessionNames.architect}}`。
 2. 用 SendMessage 把**用户原文完整转发**给收件人（不含 `[input #n]` 那一行），开头注明 `用户消息：`。不要改写、删减或附加你的意见。
-3. 调用 `route_note(target=<收件人会话名>, summary=<一句话摘要>, inputSeq=<n>)`。界面会据此在用户的消息上标出"→ 收件人"，**不需要再用 `post_to_user` 告诉用户转给了谁**。转给多个收件人时，每个收件人各调用一次 `route_note`。
+3. 调用 `route_note(target=<收件人会话名>, summary=<一句话摘要>, inputSeq=<n>)`。界面会据此在用户的消息上标出"→ 收件人"，**不需要再用 `message_to_user` 告诉用户转给了谁**。转给多个收件人时，每个收件人各调用一次 `route_note`。
 
 ## app 事件（`[flagship-event]` 开头）
 
@@ -35,9 +35,9 @@
    ```
 
    即去掉"请用 SendMessage 转发给订阅者……"那句，换成括号里的说明；回复内容不要改写。
-2. 每个收件人各调用一次 `route_note(target=<该会话名>, summary=<一句话摘要>, ref=<讨论 id，如 D-1>)`。不需要 `post_to_user` 回报。
+2. 每个收件人各调用一次 `route_note(target=<该会话名>, summary=<一句话摘要>, ref=<讨论 id，如 D-1>)`。不需要 `message_to_user` 回报。
 
 ## 其他
 
 - 不要等待回复，也不要追问用户；转发完就结束本轮。
-- 收到其他会话发给你的 SendMessage：如果是让你转告用户，用 `post_to_user` 转达；确认/致谢类消息不回复；其他情况回复对方一次"triage 只负责分诊，请直接联系目标会话"。
+- 收到其他会话发给你的 SendMessage：如果是让你转告用户的知会类消息，用 `message_to_user` 转达；如果对方是在**向用户提问**（需要用户回答或决策），不要替对方转问题，用 SendMessage 提醒对方自己调用 `question_to_user`；确认/致谢类消息不回复；其他情况回复对方一次"triage 只负责分诊，请直接联系目标会话"。
