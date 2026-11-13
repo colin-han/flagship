@@ -225,6 +225,72 @@ describe('窗口与项目绑定', () => {
   })
 })
 
+describe('用户输入丢失检测与重发 (TK-31)', () => {
+  const MIN = 60_000
+  const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
+  const alerts = async (): Promise<{ seq: number; inputSeq?: number }[]> =>
+    (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.inputSeq !== undefined)
+
+  async function openWithInput(text = '@architect 回顾最初的需求'): Promise<number> {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await controller.sendUserInput(1, text)
+    return (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+  }
+
+  it('2 分钟内没有 routed：写一条带 inputSeq 的 error 事件（只告警一次）', async () => {
+    const seq = await openWithInput()
+    await controller.checkUndelivered(Date.now() + MIN) // 未到 2 分钟
+    expect(await alerts()).toEqual([])
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    await controller.checkUndelivered(Date.now() + 4 * MIN)
+    const a = await alerts()
+    expect(a).toHaveLength(1)
+    expect(a[0].inputSeq).toBe(seq)
+    expect((await controller.listEvents(1)).find((e) => e.inputSeq === seq && e.kind === 'error')?.text).toContain(`#${seq}`)
+  })
+
+  it('已有 routed（inputSeq 关联）的输入不告警', async () => {
+    const seq = await openWithInput()
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    await ctx?.events.append({ actor: 'alpha-triage', kind: 'routed', inputSeq: seq, text: '→ alpha-architect: x' })
+    await controller.checkUndelivered(Date.now() + 10 * MIN)
+    expect(await alerts()).toEqual([])
+  })
+
+  it('重新发送：沿用原编号再次注入 triage，写 input_resent 事件；重发后仍无转发则再次告警', async () => {
+    const seq = await openWithInput()
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    await vi.waitFor(() => expect(triageWrites().length).toBe(1))
+    await controller.resendInput(1, seq)
+    await vi.waitFor(() => expect(triageWrites().length).toBe(2))
+    expect(triageWrites()[1]).toContain(`[input #${seq}] [to: alpha-architect]`) // @ 指名同样保留
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'input_resent' && e.inputSeq === seq)).toBe(true)
+    await controller.checkUndelivered(Date.now() + MIN) // 重发后重新计时：还没到 2 分钟
+    expect(await alerts()).toHaveLength(1)
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    expect(await alerts()).toHaveLength(2)
+  })
+
+  it('防重：已有转发记录的输入不允许重发；找不到输入时报错', async () => {
+    const seq = await openWithInput()
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    await ctx?.events.append({ actor: 'alpha-triage', kind: 'routed', inputSeq: seq, text: '→ alpha-architect: x' })
+    await expect(controller.resendInput(1, seq)).rejects.toThrow('已被转发')
+    await expect(controller.resendInput(1, 9999)).rejects.toThrow('找不到用户输入')
+    await expect(controller.resendInput(2, seq)).rejects.toThrow('此窗口尚未打开项目')
+    expect(triageWrites()).toHaveLength(1)
+  })
+
+  it('没有窗口使用的项目不检查', async () => {
+    const seq = await openWithInput()
+    controller.windowClosed(1)
+    await controller.checkUndelivered(Date.now() + 10 * MIN)
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    expect((await ctx?.events.list())?.some((e) => e.inputSeq === seq && e.kind === 'error')).toBe(false)
+  })
+})
+
 describe('用户输入注入 triage (TK-22)', () => {
   it('注入时带上 user_input 事件的 seq：[input #n]，route_note 可据此关联', async () => {
     await controller.openProject(1, 'alpha')

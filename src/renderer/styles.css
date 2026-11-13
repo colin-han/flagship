@@ -257,3 +257,5 @@ button, select, textarea { font: inherit; color: inherit; }
 .question-card.answered { opacity: 0.7; }
 .question-title { font-weight: 600; }
 .question-meta { display: flex; gap: 8px; align-items: center; color: var(--text-dim); font-size: 12px; }
+
+.route-badge.undelivered { color: var(--red); border-color: var(--red); }

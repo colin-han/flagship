@@ -54,6 +54,7 @@ interface UiState {
   dismissUpdateNotice(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
   sendUserInput(text: string): Promise<void>
+  resendInput(inputSeq: number): Promise<void>
   refreshProjects(): Promise<void>
 }
 
@@ -289,6 +290,14 @@ export const useStore = create<UiState>((set, get) => {
         await window.flagship.sessionAction(role, action)
       } catch (e) {
         get().reportError(`会话${action === 'start' ? '启动' : action === 'stop' ? '停止' : '重启'}失败（${role}）：${errMsg(e)}`)
+      }
+    },
+
+    async resendInput(inputSeq) {
+      try {
+        await window.flagship.resendInput(inputSeq)
+      } catch (e) {
+        get().reportError(`重新发送失败：${errMsg(e)}`)
       }
     },
 

@@ -25,8 +25,22 @@ function formatTime(ts: string): string {
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-function RouteBadges({ routes, pending }: { routes: Route[]; pending: boolean }): React.JSX.Element | null {
+function RouteBadges({ seq, routes, pending, undelivered }: { seq: number; routes: Route[]; pending: boolean; undelivered: boolean }): React.JSX.Element | null {
   const slug = useStore((s) => s.currentSlug)
+  const resend = useStore((s) => s.resendInput)
+  // 超时仍没有转发记录：标为"未送达"（警示色），可重新发送（已转发的输入没有这个入口）。
+  if (routes.length === 0 && undelivered) {
+    return (
+      <span className="route-badges">
+        <span className="route-badge undelivered" title="超过 2 分钟没有被转发，triage 可能没有处理">
+          未送达
+        </span>
+        <button type="button" className="btn small" onClick={() => void resend(seq)}>
+          重新发送
+        </button>
+      </span>
+    )
+  }
   if (routes.length === 0) return pending ? <span className="route-badge pending">分诊中…</span> : null
   return (
     <span className="route-badges">
@@ -96,7 +110,7 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
   )
 }
 
-function EventRow({ event, routes, pending }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean }): React.JSX.Element {
+function EventRow({ event, routes, pending, undelivered }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const cls = kindClass(event.kind)
   const summary = event.text.split('\n')[0]
@@ -106,7 +120,7 @@ function EventRow({ event, routes, pending }: { event: FlagshipEvent; routes?: R
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
         <span className="event-kind">{event.kind}</span>
-        {event.kind === 'user_input' ? <RouteBadges routes={routes ?? []} pending={pending === true} /> : null}
+        {event.kind === 'user_input' ? <RouteBadges seq={event.seq} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
         {event.ref ? (
           <button type="button" className="event-ref" onClick={() => openDetail(event.ref as string)}>
             {event.ref}
@@ -241,7 +255,7 @@ export function MainEntry(): React.JSX.Element {
         {events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
         {items.map((item) =>
           item.type === 'event' ? (
-            <EventRow key={item.event.seq} event={item.event} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} />
+            <EventRow key={item.event.seq} event={item.event} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />
           ) : (
             <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
           )

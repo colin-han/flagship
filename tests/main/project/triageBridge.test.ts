@@ -73,6 +73,18 @@ describe('TriageBridge', () => {
     expect(unwrap(writes[1].text)).toBe('[input #21]\n你好')
   })
 
+  it('同一编号的输入还在队列里时重发不会入队第二份；已写出后可以重发', () => {
+    const { bridge, writes, setStatus } = setup('offline')
+    bridge.userInput('hi', 5)
+    bridge.userInput('hi', 5) // 重发：队列里已有 #5
+    bridge.userInput('other', 6)
+    setStatus('idle')
+    bridge.flush()
+    expect(writes.map((w) => unwrap(w.text))).toEqual(['[input #5]\nhi', '[input #6]\nother'])
+    bridge.userInput('hi', 5) // 已送达 triage 后再次重发：正常写出
+    expect(writes).toHaveLength(3)
+  })
+
   it('triage bridge formats discussion event', () => {
     const { bridge, writes } = setup()
     bridge.discussionReplied(d1, '同意，先做 A')

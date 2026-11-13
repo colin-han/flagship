@@ -23,6 +23,7 @@ const api: FlagshipApi = {
   listTasks: () => ipcRenderer.invoke(IPC.listTasks),
   replyDiscussion: (id, body, status) => ipcRenderer.invoke(IPC.replyDiscussion, id, body, status),
   setDiscussionStatus: (id, status) => ipcRenderer.invoke(IPC.setDiscussionStatus, id, status),
+  resendInput: (inputSeq) => ipcRenderer.invoke(IPC.resendInput, inputSeq),
   sendUserInput: (text) => ipcRenderer.invoke(IPC.sendUserInput, text),
   pickDirectory: () => ipcRenderer.invoke(IPC.pickDirectory),
   defaultSessions: () => ipcRenderer.invoke(IPC.defaultSessions),

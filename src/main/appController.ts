@@ -41,6 +41,7 @@ import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
+import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
 import { Releaser } from './update/release'
 import { SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
@@ -66,6 +67,7 @@ export interface AppSettings {
 export const DEFAULT_SELF_PROJECT = 'flagship'
 export const DEFAULT_RELEASE_BRANCH = 'main'
 const RELEASE_CHECK_MS = 30_000
+const UNDELIVERED_CHECK_MS = 15_000
 
 /** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
 export function loadSettings(dataDir: string): AppSettings {
@@ -225,6 +227,8 @@ export class AppController {
   private readonly updater: SelfUpdater
   private readonly releaser: Releaser
   private releaseTimer: ReturnType<typeof setInterval> | undefined
+  private undeliveredTimer: ReturnType<typeof setInterval> | undefined
+  private checkingUndelivered = false
   private readonly selfProject: string
   private readonly notifier: Notifier
   /** 新建窗口尚未加载完成时暂存的"打开详情"请求（窗口 → 引用），由 renderer 在项目就绪后取走 */
@@ -738,6 +742,52 @@ export class AppController {
     ctx.bridge.userInput(text, event.seq, mentions)
   }
 
+  // ---- 用户输入丢失检测与重发（TK-31） ----
+
+  /** 开始定期检查"用户输入长时间没被转发"。 */
+  startUndeliveredChecks(): void {
+    this.undeliveredTimer ??= setInterval(() => void this.checkUndelivered(), UNDELIVERED_CHECK_MS)
+  }
+
+  /**
+   * 正在使用的项目里，user_input 超过 2 分钟没有关联的 routed（原始发送或重发之后）时，
+   * 写一条带 inputSeq 的 error 事件：界面据此把消息气泡标为"未送达"。每次发送只告警一次。
+   */
+  async checkUndelivered(now: number = Date.now()): Promise<void> {
+    if (this.checkingUndelivered) return
+    this.checkingUndelivered = true
+    try {
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          for (const e of findUndelivered(await ctx.events.list(), now)) {
+            await ctx.events.append({
+              actor: APP_EVENT_ACTOR,
+              kind: 'error',
+              inputSeq: e.seq,
+              text: `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发（triage 可能没有处理），可在消息气泡上点"重新发送"`
+            })
+          }
+        } catch (e) {
+          console.error(`[投递] 检查项目 ${ctx.cfg.slug} 的未送达输入失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingUndelivered = false
+    }
+  }
+
+  /** 重新发送一条没有被转发的用户输入：沿用原编号再次注入 triage；已有转发记录的不允许重发。 */
+  async resendInput(windowId: WindowId, inputSeq: number): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    const events = await ctx.events.list()
+    const input = events.find((e) => e.seq === inputSeq && e.kind === 'user_input')
+    if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+    if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
+    await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
+    ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames))
+  }
+
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----
 
   private serialConfig<T>(ctx: ProjectContext, fn: () => Promise<T>): Promise<T> {
@@ -1045,6 +1095,8 @@ export class AppController {
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
     this.updater.stop()
+    if (this.undeliveredTimer) clearInterval(this.undeliveredTimer)
+    this.undeliveredTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)
