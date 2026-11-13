@@ -1,31 +1,60 @@
 #!/usr/bin/env bash
-# 本地安装：在临时 git worktree 中构建指定 ref（默认 main），并覆盖安装到 /Applications/Flagship.app。
-# 用法：[INSTALL_DIR=<目录>] bash scripts/install-local.sh [<git-ref>=main]（默认安装到 /Applications，需当前用户对其有写权限）
+# 本地安装：在临时 git worktree 中构建指定 ref（默认 main），并覆盖安装 Flagship.app。
+# 用法：[INSTALL_DIR=<绝对路径>] bash scripts/install-local.sh [<git-ref>=main]
+# 默认安装目录：/Applications 可写则用之，否则回退到 ~/Applications；显式 INSTALL_DIR 优先且必须可写。
 set -euo pipefail
 
 REF="${1:-main}"
 REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-TS="$(date +%Y%m%d-%H%M%S)"
-TMP_BASE="${TMPDIR:-/tmp}"
-WORKTREE="${TMP_BASE%/}/flagship-build-$TS"
-INSTALL_DIR="${INSTALL_DIR:-/Applications}"
-DEST="$INSTALL_DIR/Flagship.app"
-mkdir -p "$INSTALL_DIR"
 
+# --- 1. 前置校验（全部在构建之前，快速失败） ---
+if [ -n "${INSTALL_DIR:-}" ]; then
+  case "$INSTALL_DIR" in
+    /*) ;;
+    *) echo "[install] 错误：INSTALL_DIR 必须是绝对路径（当前：${INSTALL_DIR}）" >&2; exit 1 ;;
+  esac
+  mkdir -p "$INSTALL_DIR" 2>/dev/null || true
+  if [ ! -d "$INSTALL_DIR" ] || [ ! -w "$INSTALL_DIR" ]; then
+    echo "[install] 错误：安装目录不可写：$INSTALL_DIR" >&2
+    exit 1
+  fi
+elif [ -w /Applications ]; then
+  INSTALL_DIR="/Applications"
+else
+  INSTALL_DIR="$HOME/Applications"
+  mkdir -p "$INSTALL_DIR" 2>/dev/null || true
+  if [ ! -w "$INSTALL_DIR" ]; then
+    echo "[install] 错误：/Applications 不可写，且无法使用 $INSTALL_DIR" >&2
+    exit 1
+  fi
+fi
+DEST="$INSTALL_DIR/Flagship.app"
+echo "[install] 安装目录：$INSTALL_DIR"
+
+SHA="$(git -C "$REPO_ROOT" rev-parse --verify --quiet "$REF^{commit}" || true)"
+if [ -z "$SHA" ]; then
+  echo "[install] 错误：无法解析 git ref：$REF" >&2
+  exit 1
+fi
+
+# --- 2. 临时 worktree（路径由 mktemp 创建，trap 只清理脚本自己创建的路径） ---
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/flagship-build.XXXXXX")"
+WORKTREE="$TMP_ROOT/wt"
 cleanup() {
   if [ -d "$WORKTREE" ]; then
     echo "[install] 清理临时 worktree：$WORKTREE"
-    git -C "$REPO_ROOT" worktree remove --force "$WORKTREE" || true
+    git -C "$REPO_ROOT" worktree remove --force "$WORKTREE" 2>/dev/null || rm -rf "$WORKTREE"
     git -C "$REPO_ROOT" worktree prune || true
   fi
+  rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
 
-echo "[install] 在临时 worktree 构建 $REF -> $WORKTREE"
-git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" "$REF"
+echo "[install] 在临时 worktree 构建 $REF ($SHA) -> $WORKTREE"
+git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" "$SHA"
 
 cd "$WORKTREE"
-volta run yarn install --frozen-lockfile
+volta run yarn install --immutable
 volta run yarn dist
 
 APP="$(find "$WORKTREE/dist" -maxdepth 2 -name 'Flagship.app' -type d | head -n 1)"
@@ -34,14 +63,19 @@ if [ -z "$APP" ]; then
   exit 1
 fi
 
-# 仅退出名为 "Flagship" 的应用
-if pgrep -f "$DEST/Contents/MacOS/Flagship" >/dev/null 2>&1; then
+# 仅退出该安装路径下正在运行的 Flagship
+running() { pgrep -f -- "$DEST/Contents/MacOS/Flagship" >/dev/null 2>&1; }
+if running; then
   echo "[install] 退出正在运行的 Flagship"
   osascript -e 'quit app "Flagship"' || true
   for _ in $(seq 1 20); do
-    pgrep -f "$DEST/Contents/MacOS/Flagship" >/dev/null 2>&1 || break
+    running || break
     sleep 0.5
   done
+  if running; then
+    echo "[install] 错误：Flagship 在 10 秒内未退出，请手动退出后重试" >&2
+    exit 1
+  fi
 fi
 
 echo "[install] 安装到 $DEST"
@@ -51,5 +85,5 @@ ditto "$APP" "$DEST"
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 
 echo "[install] 完成。若首次启动被 Gatekeeper 拦截，可执行："
-echo "  xattr -dr com.apple.quarantine $DEST"
+echo "  xattr -dr com.apple.quarantine \"$DEST\""
 echo "或在 系统设置 > 隐私与安全性 中点击“仍要打开”。"
