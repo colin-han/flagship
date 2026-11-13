@@ -85,6 +85,14 @@ describe('TriageBridge', () => {
     expect(writes).toHaveLength(3)
   })
 
+  it('带图片附件：正文之后追加「附件：」小节（[Image #n] 绝对路径），没有附件时不变', () => {
+    const { bridge, writes } = setup()
+    bridge.userInput('看这张图 [Image #1]', 30, [], [{ n: 1, path: '/d/p/attachments/a.png', mime: 'image/png' }])
+    bridge.userInput('没有图', 31, ['p-architect'], [])
+    expect(unwrap(writes[0].text)).toBe('[input #30]\n看这张图 [Image #1]\n\n附件：\n[Image #1] /d/p/attachments/a.png')
+    expect(unwrap(writes[1].text)).toBe('[input #31] [to: p-architect]\n没有图')
+  })
+
   it('triage bridge formats discussion event', () => {
     const { bridge, writes } = setup()
     bridge.discussionReplied(d1, '同意，先做 A')

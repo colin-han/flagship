@@ -64,6 +64,9 @@ const settingsPatch = z
     )
   })
   .strict()
+const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
+// IPC 传来的二进制：Electron 反序列化为 Uint8Array（Buffer 是其子类）。
+const binary = z.custom<Uint8Array>((v) => v instanceof Uint8Array, '必须是二进制数据')
 const projectConfig = z
   .object({
     slug: z.string(),
@@ -185,7 +188,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
-  handle(IPC.sendUserInput, (e, t: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text')))
+  handle(IPC.sendUserInput, (e, t: unknown, a: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
+  handle(IPC.saveAttachment, (e, d: unknown, m: unknown) => c.saveAttachment(e.sender.id, parse(binary, d, 'data'), parse(z.string().max(100), m, 'mime')))
+  handle(IPC.readAttachment, (e, p: unknown) => c.readAttachment(e.sender.id, parse(z.string().min(1).max(2000), p, 'path')))
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }

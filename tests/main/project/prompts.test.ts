@@ -619,6 +619,8 @@ describe('triage @ 指名转发 (TK-29)', () => {
     expect(out).toContain('不判断收件人、不改写、不追加其他收件人')
     expect(out).toContain('去掉 `[input #n]` 和 `[to: ...]` 标记')
     expect(out).toContain('每个收件人的 SendMessage **成功之后**各调用一次 `route_note')
+    expect(out).toContain('必须原样保留')
+    expect(out).toContain('[Image #1] /绝对路径.png')
     // 没有标记时沿用原规则
     expect(out).toContain('没有 `[to: ...]` 标记的输入按下面的规则处理')
     expect(out).toContain('默认转给')

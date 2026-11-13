@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  Attachment,
   Discussion,
   DiscussionStatus,
   ExtraPrompts,
@@ -120,7 +121,13 @@ export interface FlagshipApi {
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
-  sendUserInput(text: string): Promise<void>
+  sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
+  /** 保存粘贴的图片（png / jpeg / gif / webp，≤10MB）到项目附件目录，返回绝对路径 */
+  saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
+  /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
+  readAttachment(path: string): Promise<string>
+  /** 复制的文件在磁盘上的绝对路径（Electron webUtils.getPathForFile）；剪贴板里的截图等没有路径，返回空串 */
+  pathForFile(file: File): string
   /** 重新发送一条没有被转发（未送达）的用户输入；已有转发记录的拒绝。 */
   resendInput(inputSeq: number): Promise<void>
   /** 读取某角色（本项目的会话）的 memory。 */
@@ -208,6 +215,8 @@ export const IPC = {
   replyDiscussion: 'flagship:replyDiscussion',
   setDiscussionStatus: 'flagship:setDiscussionStatus',
   sendUserInput: 'flagship:sendUserInput',
+  saveAttachment: 'flagship:saveAttachment',
+  readAttachment: 'flagship:readAttachment',
   resendInput: 'flagship:resendInput',
   getMemory: 'flagship:getMemory',
   saveMemory: 'flagship:saveMemory',

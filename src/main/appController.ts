@@ -1,8 +1,10 @@
 import { request as httpRequest } from 'node:http'
-import { rm } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
+import { ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../shared/attachments'
 import {
   IDLE_UPDATE,
   IPC_PUSH,
@@ -25,6 +27,7 @@ import {
   resolveSessionCwd as realResolveSessionCwd
 } from './git/gitService'
 import type {
+  Attachment,
   Discussion,
   DiscussionStatus,
   EventKind,
@@ -960,11 +963,65 @@ export class AppController {
     await this.requireBound(windowId).board.setDiscussionStatus(id, USER, status)
   }
 
-  async sendUserInput(windowId: WindowId, text: string): Promise<void> {
+  async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = []): Promise<void> {
     const ctx = this.requireBound(windowId)
+    const checked = this.checkAttachments(ctx, attachments)
     const mentions = parseMentions(text, ctx.sessionNames)
-    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, ...(mentions.length > 0 ? { mentions } : {}) })
-    ctx.bridge.userInput(text, event.seq, mentions)
+    const event = await ctx.events.append({
+      actor: USER,
+      kind: 'user_input',
+      text,
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(checked.length > 0 ? { attachments: checked } : {})
+    })
+    ctx.bridge.userInput(text, event.seq, mentions, checked)
+  }
+
+  // ---- 图片附件（TK-57） ----
+
+  private attachmentsDir(ctx: ProjectContext): string {
+    return join(ctx.dir, 'attachments')
+  }
+
+  /** 路径必须落在本项目的 attachments 目录内（防止 renderer 让 main 读 / 引用任意文件）。 */
+  private insideAttachments(ctx: ProjectContext, path: string): boolean {
+    const dir = resolve(this.attachmentsDir(ctx))
+    const p = resolve(path)
+    return p.startsWith(`${dir}${sep}`)
+  }
+
+  private checkAttachments(ctx: ProjectContext, attachments: Attachment[]): Attachment[] {
+    if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new Error(`一条消息最多 ${MAX_ATTACHMENTS_PER_MESSAGE} 张图片`)
+    const seen = new Set<number>()
+    for (const a of attachments) {
+      if (!Number.isInteger(a.n) || a.n < 1 || seen.has(a.n)) throw new Error(`附件编号不合法：${String(a.n)}`)
+      seen.add(a.n)
+      if (!ALLOWED_IMAGE_MIME.includes(a.mime)) throw new Error(`不支持的图片类型：${a.mime}`)
+      if (!this.insideAttachments(ctx, a.path)) throw new Error(`附件路径不在本项目的附件目录内：${a.path}`)
+    }
+    return attachments.map((a) => ({ n: a.n, path: resolve(a.path), mime: a.mime }))
+  }
+
+  /** 保存粘贴的图片到 `<项目目录>/attachments/<时间>-<短 id>.<扩展名>`，返回绝对路径。校验类型与大小。 */
+  async saveAttachment(windowId: WindowId, data: Uint8Array, mime: string): Promise<{ path: string; mime: string }> {
+    const ctx = this.requireBound(windowId)
+    const problem = validateAttachment(mime, data.byteLength)
+    if (problem) throw new Error(problem)
+    const dir = this.attachmentsDir(ctx)
+    await mkdir(dir, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
+    const path = join(dir, `${stamp}-${randomBytes(3).toString('hex')}.${extOfMime(mime) ?? 'png'}`)
+    await writeFile(path, data, { flag: 'wx' })
+    return { path, mime }
+  }
+
+  /** 读取附件为 data URL（时间线缩略图 / 放大预览用）；只允许读本项目附件目录内的图片。 */
+  async readAttachment(windowId: WindowId, path: string): Promise<string> {
+    const ctx = this.requireBound(windowId)
+    const mime = mimeOfPath(path)
+    if (!mime || !this.insideAttachments(ctx, path)) throw new Error('只能读取本项目附件目录内的图片')
+    const buf = await readFile(resolve(path))
+    return `data:${mime};base64,${buf.toString('base64')}`
   }
 
   /** 某会话的注入队列（按需创建）：只在会话空闲时写出，忙碌时排队。 */
@@ -1177,7 +1234,7 @@ export class AppController {
     if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
     if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
     await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
-    ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames))
+    ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames), input.attachments)
   }
 
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----
