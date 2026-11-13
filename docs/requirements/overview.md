@@ -23,6 +23,20 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
   - **主工作分支**（例：`feature/elm-query`；不一定是仓库的 main 分支）；
   - **项目目标**（markdown）。
 - 项目创建后，app 按用户配置创建和管理项目所需的 git worktree。
+- 可选 **worktree 初始化命令**（`worktreeSetup`）：每次新建 worktree 后在其中执行，用于挂载嵌套子仓库等（如 elm-workspace 的 `./scripts/bootstrap.sh`，TK-40）。
+- 可选 **项目级附加提示词**（`extraPrompts`）：按通用 / worker / 角色追加项目专属约定，优先于内置通用规则，但不能覆盖 git 纪律中的禁止项（TK-44）。
+
+### 3.1.1 agent 生命周期（2026-11-13 用户定，TK-46）
+
+| 操作 | agent | 说明 |
+|---|---|---|
+| 关闭项目窗口 | **停止**该项目全部 agent | 有忙碌 agent 时确认：停止并关闭 / 取消 / 关闭窗口但保留 agent |
+| 退出 app（Cmd+Q） | **停止**全部 agent | 有忙碌 agent 时汇总确认，选项同上 |
+| 重启 Flagship、自动更新重启 | **不影响** | 恢复各窗口的位置、大小与项目 |
+| app 崩溃 | 不影响 | 下次启动按窗口状态恢复并挂回 |
+
+停止后再次打开项目，会话以保存的 sessionId 恢复上下文；worktree 与分支始终保留。
+（这取代了 MVP0 设计中"app 退出不影响 agent"的反目标。）
 
 ### 3.2 组件
 
