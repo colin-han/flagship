@@ -1,0 +1,19 @@
+appId: com.flagship.app
+productName: Flagship
+directories:
+  output: dist
+files:
+  - out/**
+  - package.json
+# node-pty 的原生模块与 spawn-helper 必须从 asar 中解出才能被 dlopen / posix_spawn 执行。
+asarUnpack:
+  - node_modules/node-pty/**
+# 角色提示词模板通过 Vite ?raw 打进主进程 bundle，无需 extraResources。
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dir
+      arch: arm64
+    - target: dmg
+      arch: arm64
+  identity: null

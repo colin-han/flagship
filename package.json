@@ -11,7 +11,7 @@
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "dist": "electron-vite build && electron-builder --mac",
+    "dist": "electron-vite build && electron-builder --mac --arm64",
     "postinstall": "install-electron && electron-builder install-app-deps && node scripts/fix-node-pty.mjs"
   },
   "volta": {
