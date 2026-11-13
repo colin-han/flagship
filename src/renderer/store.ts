@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import type { Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
@@ -67,7 +67,7 @@ interface UiState {
   relaunchApp(): Promise<void>
   dismissUpdateNotice(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
-  sendUserInput(text: string): Promise<void>
+  sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
   resendInput(inputSeq: number): Promise<void>
   refreshProjects(): Promise<void>
 }
@@ -348,9 +348,9 @@ export const useStore = create<UiState>((set, get) => {
       }
     },
 
-    async sendUserInput(text) {
+    async sendUserInput(text, attachments) {
       // 失败向调用方抛出，由输入框保留草稿并提示。
-      await window.flagship.sendUserInput(text)
+      await window.flagship.sendUserInput(text, attachments)
     }
   }
 })

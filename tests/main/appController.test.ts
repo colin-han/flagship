@@ -1074,6 +1074,80 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
   })
 })
 
+describe('图片附件 (TK-57)', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+  const attachDir = (): string => join(paths.projectDir('alpha'), 'attachments')
+
+  it('saveAttachment：校验类型与大小，保存到项目 attachments 目录（时间-短id.扩展名）', async () => {
+    await controller.openProject(1, 'alpha')
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    expect(a.mime).toBe('image/png')
+    expect(a.path.startsWith(`${attachDir()}/`)).toBe(true)
+    expect(a.path).toMatch(/\/\d{8}-\d{6}-[0-9a-f]{6}\.png$/)
+    expect(new Uint8Array(await readFile(a.path))).toEqual(png)
+    expect((await controller.saveAttachment(1, png, 'image/jpeg')).path).toMatch(/\.jpg$/)
+    await expect(controller.saveAttachment(1, png, 'application/pdf')).rejects.toThrow('不支持的图片类型')
+    await expect(controller.saveAttachment(1, new Uint8Array(0), 'image/png')).rejects.toThrow('为空')
+    await expect(controller.saveAttachment(1, new Uint8Array(10 * 1024 * 1024 + 1), 'image/png')).rejects.toThrow('超过 10MB')
+    await expect(controller.saveAttachment(9, png, 'image/png')).rejects.toThrow('尚未打开项目')
+  })
+
+  it('sendUserInput 带附件：user_input 事件记录 attachments，注入 triage 的文本在正文后追加附件小节', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    await controller.sendUserInput(1, '看这张图 [Image #1]', [{ n: 1, path: a.path, mime: a.mime }])
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input?.attachments).toEqual([{ n: 1, path: a.path, mime: 'image/png' }])
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.includes('看这张图'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('看这张图')) ?? '').toContain(`看这张图 [Image #1]\n\n附件：\n[Image #1] ${a.path}`)
+  })
+
+  it('重发沿用原消息的附件；没有附件的消息事件上没有 attachments 字段', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await controller.sendUserInput(1, '普通消息')
+    expect((await controller.listEvents(1)).find((e) => e.text === '普通消息')).not.toHaveProperty('attachments')
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    await controller.sendUserInput(1, '带图 [Image #1]', [{ n: 1, path: a.path, mime: a.mime }])
+    const input = (await controller.listEvents(1)).find((e) => e.text.startsWith('带图'))
+    await vi.waitFor(() => expect(ptyWrites.filter((w) => w.includes('带图')).length).toBe(1))
+    await controller.resendInput(1, input?.seq ?? 0)
+    await vi.waitFor(() => expect(ptyWrites.filter((w) => w.includes('带图')).length).toBe(2))
+    expect(ptyWrites.filter((w) => w.includes('带图')).every((w) => w.includes(`[Image #1] ${a.path}`))).toBe(true)
+  })
+
+  it('附件校验：路径必须在本项目附件目录内、类型合法、编号唯一且为正整数、数量有上限', async () => {
+    await controller.openProject(1, 'alpha')
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    await expect(controller.sendUserInput(1, 'x', [{ n: 1, path: '/etc/passwd', mime: 'image/png' }])).rejects.toThrow('不在本项目的附件目录内')
+    await expect(controller.sendUserInput(1, 'x', [{ n: 1, path: `${attachDir()}/../../secret.png`, mime: 'image/png' }])).rejects.toThrow('不在本项目的附件目录内')
+    await expect(controller.sendUserInput(1, 'x', [{ n: 1, path: a.path, mime: 'application/pdf' }])).rejects.toThrow('不支持的图片类型')
+    await expect(controller.sendUserInput(1, 'x', [{ n: 0, path: a.path, mime: 'image/png' }])).rejects.toThrow('附件编号不合法')
+    await expect(
+      controller.sendUserInput(1, 'x', [
+        { n: 1, path: a.path, mime: 'image/png' },
+        { n: 1, path: a.path, mime: 'image/png' }
+      ])
+    ).rejects.toThrow('附件编号不合法')
+    await expect(controller.sendUserInput(1, 'x', Array.from({ length: 21 }, (_v, i) => ({ n: i + 1, path: a.path, mime: 'image/png' })))).rejects.toThrow('最多 20 张')
+    // 校验失败时不产生 user_input 事件
+    expect((await controller.listEvents(1)).filter((e) => e.kind === 'user_input')).toHaveLength(0)
+  })
+
+  it('readAttachment：返回 data URL；只允许读项目附件目录内的图片', async () => {
+    await controller.openProject(1, 'alpha')
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    const url = await controller.readAttachment(1, a.path)
+    expect(url).toBe(`data:image/png;base64,${Buffer.from(png).toString('base64')}`)
+    await expect(controller.readAttachment(1, '/etc/hosts')).rejects.toThrow('只能读取本项目附件目录内的图片')
+    await mkdir(attachDir(), { recursive: true })
+    await writeFile(join(attachDir(), 'notes.txt'), 'x')
+    await expect(controller.readAttachment(1, join(attachDir(), 'notes.txt'))).rejects.toThrow('只能读取')
+    await expect(controller.readAttachment(1, `${attachDir()}/../../projects/alpha/project.json`)).rejects.toThrow('只能读取')
+  })
+})
+
 describe('关闭 / 停止项目 (TK-46)', () => {
   const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
   const setBusy = (...names: string[]): void => {

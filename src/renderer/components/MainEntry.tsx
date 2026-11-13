@@ -7,6 +7,9 @@ import { UpdateBanner } from './UpdateBanner'
 import { buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
+import { imagePlaceholder, validateAttachment } from '@shared/attachments'
+import { formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { AttachmentStrip, SentAttachments } from './Attachments'
 import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -154,6 +157,7 @@ function EventRow({ event, routes, pending, undelivered, level }: { event: Flags
           </button>
         ) : null}
       </div>
+      {event.kind === 'user_input' && event.attachments && event.attachments.length > 0 ? <SentAttachments attachments={event.attachments} /> : null}
       {event.kind === 'post_to_user' || event.kind === 'message_to_user' ? (
         <Markdown>{event.text}</Markdown>
       ) : event.kind === 'question_to_user' ? (
@@ -204,6 +208,10 @@ export function MainEntry(): React.JSX.Element {
     })
   const sendUserInput = useStore((s) => s.sendUserInput)
   const [draft, setDraft] = useState('')
+  // 待发送的图片（挂在输入框外面，文本里是 `[Image #n]` 占位符）；issued 是本条消息内已发出的最大编号。
+  const [images, setImages] = useState<ReadonlyArray<{ n: number; path: string; mime: string; url: string }>>([])
+  const issued = useRef(0)
+  const [pasteError, setPasteError] = useState<string | null>(null)
   const sessions = useStore((s) => s.sessions)
   const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
   const taRef = useRef<HTMLTextAreaElement>(null)
@@ -236,7 +244,7 @@ export function MainEntry(): React.JSX.Element {
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
-  const dirty = draft.trim() !== '' || sending
+  const dirty = draft.trim() !== '' || images.length > 0 || sending
   const blockingProps = useRestartBlocker('main-entry', dirty)
   const listRef = useRef<HTMLDivElement>(null)
   const stickBottom = useRef(true)
@@ -251,13 +259,79 @@ export function MainEntry(): React.JSX.Element {
     if (el) el.scrollTop = el.scrollHeight
   }, [])
 
+  /** 文本变化：同步附件（手动删掉占位符 → 对应图片移除）。 */
+  function changeDraft(text: string): void {
+    setDraft(text)
+    setImages((prev) => {
+      const kept = syncAttachments(text, prev)
+      if (kept !== prev) for (const i of prev) if (!kept.includes(i)) URL.revokeObjectURL(i.url)
+      return kept
+    })
+  }
+
+  function removeImage(n: number): void {
+    const img = images.find((i) => i.n === n)
+    if (img) URL.revokeObjectURL(img.url)
+    setImages((prev) => prev.filter((i) => i.n !== n))
+    changeDraft(removePlaceholder(draft, n))
+  }
+
+  /** 把文本插到输入框光标 / 选区处，并把光标放到其后。 */
+  function insertText(insert: string): void {
+    const ta = taRef.current
+    const start = ta?.selectionStart ?? draft.length
+    const end = ta?.selectionEnd ?? draft.length
+    const r = insertAtCaret(draft, start, end, insert)
+    changeDraft(r.text)
+    setCaret(r.caret)
+    requestAnimationFrame(() => {
+      taRef.current?.focus()
+      taRef.current?.setSelectionRange(r.caret, r.caret)
+    })
+  }
+
+  /** 粘贴 / 拖放文件：从 Finder 复制的文件（含图片文件）把绝对路径放进文本框；剪贴板里的截图作为图片附件。 */
+  async function takeFiles(files: File[]): Promise<void> {
+    setPasteError(null)
+    const paths = files.map((f) => window.flagship.pathForFile(f)).filter((p) => p !== '')
+    const blobs = files.filter((f) => window.flagship.pathForFile(f) === '' && f.type.startsWith('image/'))
+    const parts: string[] = []
+    if (paths.length > 0) parts.push(formatPaths(paths))
+    const saved: Array<{ n: number; path: string; mime: string; url: string }> = []
+    const errors: string[] = []
+    for (const f of blobs) {
+      const problem = validateAttachment(f.type, f.size)
+      if (problem) {
+        errors.push(problem)
+        continue
+      }
+      try {
+        const { path, mime } = await window.flagship.saveAttachment(new Uint8Array(await f.arrayBuffer()), f.type)
+        const n = ++issued.current
+        saved.push({ n, path, mime, url: URL.createObjectURL(f) })
+        parts.push(imagePlaceholder(n))
+      } catch (e) {
+        errors.push(errMsg(e))
+      }
+    }
+    if (saved.length > 0) setImages((prev) => [...prev, ...saved])
+    if (parts.length > 0) insertText(parts.join(' '))
+    if (errors.length > 0) setPasteError(errors.join('；'))
+    else if (files.length > 0 && parts.length === 0) setPasteError('剪贴板里的内容不是图片或文件')
+  }
+
   async function submit(): Promise<void> {
     const text = draft.trim()
     if (!text || sending) return
     setSending(true)
     setSendError(null)
     try {
-      await sendUserInput(text)
+      // 只发送文本里仍有占位符的图片（手动删掉占位符的已同步移除）。
+      const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
+      await sendUserInput(text, attachments)
+      for (const i of images) URL.revokeObjectURL(i.url)
+      setImages([])
+      issued.current = 0
       setDraft('')
       stickBottom.current = true
     } catch (e) {
@@ -290,6 +364,8 @@ export function MainEntry(): React.JSX.Element {
       </div>
       <div className="composer">
         {sendError ? <div className="composer-error">{sendError}</div> : null}
+        {pasteError ? <div className="composer-error">{pasteError}</div> : null}
+        <AttachmentStrip images={images} onRemove={removeImage} />
         {pickerOpen ? <MentionPicker items={matches} active={active} onPick={pick} onHover={setActiveIdx} /> : null}
         <textarea
           {...blockingProps}
@@ -297,8 +373,23 @@ export function MainEntry(): React.JSX.Element {
           value={draft}
           rows={3}
           placeholder="对团队说点什么（@ 指名会话；Enter 发送，Shift+Enter 换行）"
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files)
+            if (files.length === 0) return // 纯文本：走默认粘贴
+            e.preventDefault()
+            void takeFiles(files)
+          }}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+          }}
+          onDrop={(e) => {
+            const files = Array.from(e.dataTransfer.files)
+            if (files.length === 0) return
+            e.preventDefault()
+            void takeFiles(files)
+          }}
           onChange={(e) => {
-            setDraft(e.target.value)
+            changeDraft(e.target.value)
             setCaret(e.target.selectionStart)
             setPickerDismissed(false)
             setActiveIdx(0)
