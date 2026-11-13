@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
-import type { SessionAction } from '@shared/ipc'
+import type { SessionAction, UpdateStatus } from '@shared/ipc'
 import { applyEvents, upsertProject } from './storeLogic'
+import { IDLE, phaseAfterInstall, type InstallPhase } from './updateLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -22,6 +23,9 @@ interface UiState {
   appErrors: string[]
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
+  /** app 自身有新版本（仅 app 自身项目的窗口会收到）。 */
+  updateStatus: UpdateStatus | null
+  installPhase: InstallPhase
 
   init(): () => void
   switchProject(slug: string): Promise<void>
@@ -37,6 +41,8 @@ interface UiState {
   dismissAppError(message: string): void
   setRosterNotice(message: string | null): void
   restartAllSessions(): Promise<void>
+  installUpdate(): Promise<void>
+  relaunchApp(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
   sendUserInput(text: string): Promise<void>
   refreshProjects(): Promise<void>
@@ -70,6 +76,8 @@ export const useStore = create<UiState>((set, get) => {
     newProjectOpen: false,
     appErrors: [],
     rosterNotice: null,
+    updateStatus: null,
+    installPhase: IDLE,
 
     init() {
       const api = window.flagship
@@ -85,6 +93,7 @@ export const useStore = create<UiState>((set, get) => {
       }
       const unsubs = [
         api.onProjectChanged(applyProject),
+        api.onUpdateStatus((updateStatus) => set({ updateStatus })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
         api.onBoardChanged(() => {
@@ -98,12 +107,13 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
-          const [projects, sessions, current] = await Promise.all([
+          const [projects, sessions, current, updateStatus] = await Promise.all([
             api.listProjects(),
             api.getSessions(),
-            api.getCurrentProject()
+            api.getCurrentProject(),
+            api.getUpdateStatus()
           ])
-          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions }))
+          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions, updateStatus }))
           if (current) applyProject(current)
         } catch (e) {
           get().reportError(`初始化失败：${errMsg(e)}`)
@@ -173,6 +183,24 @@ export const useStore = create<UiState>((set, get) => {
 
     setRosterNotice(message) {
       set({ rosterNotice: message })
+    },
+
+    async installUpdate() {
+      if (get().installPhase.kind === 'installing') return
+      set({ installPhase: { kind: 'installing' } })
+      try {
+        set({ installPhase: phaseAfterInstall(await window.flagship.installUpdate()) })
+      } catch (e) {
+        set({ installPhase: { kind: 'failed', error: errMsg(e) } })
+      }
+    },
+
+    async relaunchApp() {
+      try {
+        await window.flagship.relaunchApp()
+      } catch (e) {
+        get().reportError(`重启 app 失败：${errMsg(e)}`)
+      }
     },
 
     async restartAllSessions() {

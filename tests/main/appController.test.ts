@@ -46,7 +46,9 @@ const host: WindowHost = {
   broadcast: (channel, ...args) => void broadcasts.push({ channel, args }),
   focus: (id) => void focused.push(id),
   exists: (id) => existing.has(id),
-  onWindowProject: (id, p) => void titles.set(id, p ? p.name : null)
+  onWindowProject: (id, p) => void titles.set(id, p ? p.name : null),
+  confirm: () => Promise.resolve(true),
+  relaunch: () => undefined
 }
 
 function sentTo(windowId: number, channel: string): Sent[] {
@@ -57,10 +59,11 @@ function entry(name: string): AgentListEntry {
   return { id: `bg-${name}`, sessionId: `sid-${name}`, name, cwd: '/repo', kind: 'background', pid: 1, status: 'idle' }
 }
 
-function makeController(): AppController {
+function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
   return new AppController({
+    ...extra,
     paths,
-    settings: { claudePath: '/bin/claude' },
+    settings: { claudePath: '/bin/claude', ...extra.settings },
     host,
     spawnPty: (_file, args): PtyProcess => {
       const bgId = args[1]
@@ -261,6 +264,47 @@ describe('resolveMcp 不依赖窗口', () => {
     expect(again?.board).toBe(ctx?.board)
     await again?.events.append({ actor: 'x', kind: 'user_input', text: 'hi' })
     expect(sentTo(3, IPC_PUSH.event)).toHaveLength(1)
+  })
+})
+
+describe('新版本提示 (A1)', () => {
+  const git = (args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-parse' ? 'b'.repeat(40) : '4')
+  const make = (enabled: boolean): AppController =>
+    makeController({ settings: { selfProject: 'alpha' }, update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args) } })
+
+  it('只有 app 自身项目的窗口收到更新状态，其他项目窗口为 null', async () => {
+    controller.dispose()
+    controller = make(true)
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toEqual({ behind: 4, branch: 'main' }))
+    expect(await controller.getUpdateStatus(2)).toBeNull()
+    expect(sentTo(1, IPC_PUSH.updateStatus).at(-1)?.args[0]).toEqual({ behind: 4, branch: 'main' })
+    expect(sentTo(2, IPC_PUSH.updateStatus)).toHaveLength(0)
+    await expect(controller.installUpdate(2)).rejects.toThrow('不是 app 自身项目')
+  })
+
+  it('app 自身项目出现 merge_result 事件时立即重新检查', async () => {
+    controller.dispose()
+    let head = 'a'.repeat(40)
+    controller = makeController({
+      settings: { selfProject: 'alpha' },
+      update: { enabled: true, build: 'a'.repeat(40), git: (_c, args) => Promise.resolve(args[0] === 'rev-parse' ? head : '1') }
+    })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(sentTo(1, IPC_PUSH.updateStatus).length).toBeGreaterThan(0))
+    expect(await controller.getUpdateStatus(1)).toBeNull()
+    head = 'b'.repeat(40)
+    const ctx = await controller.resolveMcp('alpha', 'alpha-reviewer', 'tok-alpha-reviewer')
+    await ctx?.events.append({ actor: 'alpha-reviewer', kind: 'merge_result', text: '已合并' })
+    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toEqual({ behind: 1, branch: 'main' }))
+  })
+
+  it('dev 模式（enabled=false）没有更新状态', async () => {
+    controller.dispose()
+    controller = make(false)
+    await controller.openProject(1, 'alpha')
+    expect(await controller.getUpdateStatus(1)).toBeNull()
   })
 })
 

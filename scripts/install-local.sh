@@ -65,7 +65,10 @@ fi
 
 # 仅退出该安装路径下正在运行的 Flagship
 running() { pgrep -f -- "$DEST/Contents/MacOS/Flagship" >/dev/null 2>&1; }
-if running; then
+if [ -n "${FLAGSHIP_INSTALL_SKIP_QUIT:-}" ]; then
+  # 由正在运行的 app 自己触发安装：不替它退出，安装完成后由 app 提示并重启。
+  echo "[install] FLAGSHIP_INSTALL_SKIP_QUIT 已设置：不退出正在运行的 Flagship"
+elif running; then
   echo "[install] 退出正在运行的 Flagship"
   osascript -e 'quit app "Flagship"' || true
   for _ in $(seq 1 20); do

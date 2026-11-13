@@ -8,6 +8,17 @@ import type {
   Task
 } from './types'
 
+/** app 自身有新版本：主工作分支领先构建提交 behind 个提交。 */
+export interface UpdateStatus {
+  behind: number
+  branch: string
+}
+
+export type InstallOutcome =
+  | { status: 'cancelled' }
+  | { status: 'done'; logFile: string }
+  | { status: 'failed'; error: string; logFile?: string }
+
 export type SessionAction = 'start' | 'stop' | 'restart'
 export type Unsubscribe = () => void
 
@@ -43,6 +54,13 @@ export interface FlagshipApi {
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   listEnvProfiles(): Promise<string[]>
+  /** 本窗口是 app 自身项目且主工作分支有新提交时的更新状态；否则为 null。 */
+  getUpdateStatus(): Promise<UpdateStatus | null>
+  /** 弹窗确认后运行安装脚本；取消返回 cancelled。 */
+  installUpdate(): Promise<InstallOutcome>
+  /** 重启 app（安装完成后使新版本生效）。 */
+  relaunchApp(): Promise<void>
+  onUpdateStatus(cb: (status: UpdateStatus | null) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
@@ -77,7 +95,10 @@ export const IPC = {
   updateSession: 'flagship:updateSession',
   removeWorker: 'flagship:removeWorker',
   restartAllSessions: 'flagship:restartAllSessions',
-  listEnvProfiles: 'flagship:listEnvProfiles'
+  listEnvProfiles: 'flagship:listEnvProfiles',
+  getUpdateStatus: 'flagship:getUpdateStatus',
+  installUpdate: 'flagship:installUpdate',
+  relaunchApp: 'flagship:relaunchApp'
 } as const
 
 /** 推送通道（main → renderer）。 */
@@ -87,5 +108,6 @@ export const IPC_PUSH = {
   ptyData: 'flagship:push:ptyData',
   boardChanged: 'flagship:push:boardChanged',
   appError: 'flagship:push:appError',
-  projectChanged: 'flagship:push:projectChanged'
+  projectChanged: 'flagship:push:projectChanged',
+  updateStatus: 'flagship:push:updateStatus'
 } as const
