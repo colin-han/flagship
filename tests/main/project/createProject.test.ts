@@ -1,0 +1,137 @@
+import { execFile } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { APP_ACTOR, createProject, type CreateProjectDeps } from '../../../src/main/project/createProject'
+import { promptFilePath } from '../../../src/main/project/prompts'
+import { resolveAppPaths, type AppPaths } from '../../../src/main/paths'
+import { BoardStore } from '../../../src/main/store/boardStore'
+import { EventLog } from '../../../src/main/store/eventLog'
+import { ProjectStore, defaultSessions } from '../../../src/main/store/projectStore'
+import type { ProjectConfig } from '../../../src/shared/types'
+
+const run = promisify(execFile)
+const git = async (cwd: string, ...args: string[]): Promise<string> =>
+  (await run('git', args, { cwd })).stdout.trim()
+
+let tmp: string
+let repo: string
+let paths: AppPaths
+let store: ProjectStore
+let reconcile: ReturnType<typeof vi.fn<() => Promise<void>>>
+let trusted: string[]
+
+beforeEach(async () => {
+  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'flagship-create-')))
+  repo = path.join(tmp, 'repo')
+  await fs.mkdir(repo)
+  await git(repo, 'init', '-b', 'main')
+  await git(repo, 'config', 'user.name', 'Test')
+  await git(repo, 'config', 'user.email', 'test@example.com')
+  await git(repo, 'commit', '--allow-empty', '-m', 'init')
+  await git(repo, 'branch', 'develop')
+  paths = resolveAppPaths({ appDataDir: path.join(tmp, 'data'), isPackaged: true })
+  store = new ProjectStore(paths)
+  reconcile = vi.fn(async () => undefined)
+  trusted = []
+})
+
+afterEach(async () => {
+  await fs.rm(tmp, { recursive: true, force: true })
+})
+
+const project = (mainBranch = 'develop'): ProjectConfig => ({
+  slug: 'demo',
+  name: 'Demo',
+  repoPath: repo,
+  mainBranch,
+  goal: '做一个演示项目',
+  worktreeRoot: path.join(tmp, 'wts'),
+  sessions: defaultSessions()
+})
+
+const boards = new Map<string, BoardStore>()
+const boardFor = (cfg: ProjectConfig): BoardStore => {
+  const dir = paths.projectDir(cfg.slug)
+  let b = boards.get(dir)
+  if (!b) {
+    b = new BoardStore(dir, new EventLog(dir))
+    boards.set(dir, b)
+  }
+  return b
+}
+
+const deps = (): CreateProjectDeps => ({
+  paths,
+  store,
+  boardFor,
+  sessionsFor: () => ({ reconcile }),
+  ensureTrusted: async (dir) => {
+    trusted.push(dir)
+  }
+})
+
+const exists = async (p: string): Promise<boolean> =>
+  fs.stat(p).then(
+    () => true,
+    () => false
+  )
+
+describe('createProject', () => {
+  it('createProject aborts before writing when branch missing', async () => {
+    await expect(createProject(project('nope'), deps())).rejects.toThrow(/nope/)
+    expect(await store.list()).toEqual([])
+    expect(await exists(paths.projectDir('demo'))).toBe(false)
+    expect(await exists(path.join(tmp, 'wts'))).toBe(false)
+    expect(reconcile).not.toHaveBeenCalled()
+  })
+
+  it('rejects an invalid slug before touching git', async () => {
+    await expect(createProject({ ...project(), slug: 'Bad Slug' }, deps())).rejects.toThrow(/Bad Slug/)
+    expect(await store.list()).toEqual([])
+    expect(reconcile).not.toHaveBeenCalled()
+  })
+
+  it('aborts before writing when the repo is not trusted', async () => {
+    const d = deps()
+    d.ensureTrusted = async () => {
+      throw new Error('请在仓库运行一次 claude')
+    }
+    await expect(createProject(project(), d)).rejects.toThrow(/claude/)
+    expect(await store.list()).toEqual([])
+    expect(reconcile).not.toHaveBeenCalled()
+  })
+
+  it('creates worktrees, saves config, writes prompts, then reconciles', async () => {
+    const cfg = project()
+    await createProject(cfg, deps())
+    expect(trusted).toEqual([repo])
+    expect(await store.get('demo')).toEqual(cfg)
+    expect(await git(path.join(tmp, 'wts', 'architect'), 'branch', '--show-current')).toBe('demo/architect')
+    expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
+    expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe('develop')
+    for (const s of cfg.sessions) {
+      const text = await fs.readFile(promptFilePath(paths.projectDir('demo'), s.role), 'utf8')
+      expect(text).toContain('demo-reviewer')
+      expect(text).not.toContain('{{')
+    }
+    expect(reconcile).toHaveBeenCalledTimes(1)
+  })
+
+  it('createProject creates D-1 once', async () => {
+    await createProject(project(), deps())
+    await createProject(project(), deps())
+    const list = await boardFor(project()).listDiscussions()
+    expect(list.map((d) => d.id)).toEqual(['D-1'])
+    const d1 = list[0]
+    expect(d1.title).toBe('requirement')
+    expect(d1.status).toBe('discussing')
+    expect(d1.createdBy).toBe(APP_ACTOR)
+    expect(d1.linkedDocs).toEqual(['docs/requirements/'])
+    expect(d1.subscribers).toContain('demo-architect')
+    expect(d1.body).toContain('做一个演示项目')
+    expect(reconcile).toHaveBeenCalledTimes(2)
+  })
+})

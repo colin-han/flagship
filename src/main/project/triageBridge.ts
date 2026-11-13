@@ -1,0 +1,65 @@
+import type { Discussion, SessionStatus } from '../../shared/types'
+
+/** app 自身在看板上的身份（如 D-1 的创建者），不是可 SendMessage 的会话。 */
+export const APP_ACTOR = 'flagship-app'
+const NON_SESSION_ACTORS: ReadonlySet<string> = new Set([APP_ACTOR, 'user'])
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f]/g
+
+/**
+ * 注入前清洗（R7）：换行统一为 \n；删除 \n、\t 以外的 C0 控制字符和 \x7f（含 ESC，防止提前结束粘贴）；
+ * 去掉开头空白后若以 / 或 ! 开头则加前缀 `› `（避免被当作斜杠命令或 shell 执行）。
+ */
+export function sanitizeInput(text: string): string {
+  const s = text.replace(/\r\n?/g, '\n').replace(CONTROL_RE, '')
+  return /^\s*[/!]/.test(s) ? `› ${s}` : s
+}
+
+/** INPUT 序列（探针结论）：bracketed paste + 回车提交。 */
+export function wrapInput(payload: string): string {
+  return `\x1b[200~${payload}\x1b[201~\r`
+}
+
+export interface TriageBridgeOptions {
+  write: (sessionName: string, text: string) => void
+  triageName: string
+  getStatus: () => SessionStatus | undefined
+}
+
+/**
+ * app 唯一的注入点：把用户输入和 app 事件写入 triage 的 PTY。
+ * triage 不是 idle/busy（如 waiting 时注入会变成对话框答案、offline 时无处可写）时先入队，
+ * 由 main 在会话状态变化时调用 flush() 按序写出。
+ */
+export class TriageBridge {
+  private readonly queue: string[] = []
+
+  constructor(private readonly opts: TriageBridgeOptions) {}
+
+  userInput(text: string): void {
+    this.enqueue(text)
+  }
+
+  discussionReplied(d: Discussion, replyBody: string): void {
+    const subs = d.subscribers.filter((s) => !NON_SESSION_ACTORS.has(s))
+    this.enqueue(
+      `[flagship-event] 用户回复了 ${d.id}《${d.title}》，请用 SendMessage 转发给订阅者：${subs.length > 0 ? subs.join(', ') : '（无）'}。回复内容：\n${replyBody}`
+    )
+  }
+
+  /** 写出失败时该条保留在队首并向上抛出。 */
+  flush(): void {
+    while (this.queue.length > 0) {
+      const status = this.opts.getStatus()
+      if (status !== 'idle' && status !== 'busy') return
+      this.opts.write(this.opts.triageName, wrapInput(this.queue[0]))
+      this.queue.shift()
+    }
+  }
+
+  private enqueue(text: string): void {
+    this.queue.push(sanitizeInput(text))
+    this.flush()
+  }
+}

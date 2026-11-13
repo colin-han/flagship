@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest'
+import { TriageBridge, sanitizeInput, wrapInput } from '../../../src/main/project/triageBridge'
+import type { Discussion, SessionStatus } from '../../../src/shared/types'
+
+const d1: Discussion = {
+  id: 'D-1',
+  title: 'requirement',
+  status: 'discussing',
+  createdBy: 'flagship-app',
+  subscribers: ['flagship-app', 'flagship-architect', 'flagship-worker-1'],
+  linkedDocs: ['docs/requirements/'],
+  createdAt: '2026-11-13T00:00:00.000Z',
+  updatedAt: '2026-11-13T00:00:00.000Z',
+  body: ''
+}
+
+function setup(initial: SessionStatus | undefined = 'idle') {
+  let status: SessionStatus | undefined = initial
+  const writes: { name: string; text: string }[] = []
+  const bridge = new TriageBridge({
+    write: (name, text) => writes.push({ name, text }),
+    triageName: 'flagship-triage',
+    getStatus: () => status
+  })
+  return {
+    bridge,
+    writes,
+    setStatus: (s: SessionStatus | undefined) => {
+      status = s
+    }
+  }
+}
+
+const unwrap = (t: string): string => {
+  expect(t.startsWith('\x1b[200~')).toBe(true)
+  expect(t.endsWith('\x1b[201~\r')).toBe(true)
+  return t.slice('\x1b[200~'.length, -'\x1b[201~\r'.length)
+}
+
+describe('sanitizeInput', () => {
+  it('normalizes newlines and strips control chars except \\n and \\t', () => {
+    expect(sanitizeInput('a\r\nb\rc\x1b[201~d\x07e\x7ff\tg\x00')).toBe('a\nb\nc[201~de' + 'f\tg')
+  })
+  it('prefixes leading slash or bang (after whitespace)', () => {
+    expect(sanitizeInput('/clear')).toBe('› /clear')
+    expect(sanitizeInput('  !rm -rf x')).toBe('›   !rm -rf x')
+    expect(sanitizeInput('\n /help')).toBe('› \n /help')
+    expect(sanitizeInput('hi /clear')).toBe('hi /clear')
+  })
+})
+
+describe('TriageBridge', () => {
+  it('writes user input with the INPUT sequence', () => {
+    const { bridge, writes } = setup()
+    bridge.userInput('你好\n第二行')
+    expect(writes).toEqual([{ name: 'flagship-triage', text: wrapInput('你好\n第二行') }])
+    expect(wrapInput('x')).toBe('\x1b[200~x\x1b[201~\r')
+  })
+
+  it('triage bridge formats discussion event', () => {
+    const { bridge, writes } = setup()
+    bridge.discussionReplied(d1, '同意，先做 A')
+    expect(writes).toHaveLength(1)
+    const payload = unwrap(writes[0].text)
+    expect(payload.startsWith('[flagship-event] 用户回复了 D-1')).toBe(true)
+    expect(payload).toBe(
+      '[flagship-event] 用户回复了 D-1《requirement》，请用 SendMessage 转发给订阅者：flagship-architect, flagship-worker-1。回复内容：\n同意，先做 A'
+    )
+    expect(payload).not.toContain('flagship-app')
+  })
+
+  it('sanitizes user input before writing', () => {
+    const { bridge, writes } = setup()
+    bridge.userInput('/clear\x1b[201~')
+    expect(unwrap(writes[0].text)).toBe('› /clear[201~')
+  })
+
+  it('queues while waiting/offline and flushes in order once idle or busy', () => {
+    const { bridge, writes, setStatus } = setup('waiting')
+    bridge.userInput('one')
+    bridge.discussionReplied(d1, 'two')
+    expect(writes).toHaveLength(0)
+    setStatus('offline')
+    bridge.flush()
+    expect(writes).toHaveLength(0)
+    setStatus(undefined)
+    bridge.flush()
+    expect(writes).toHaveLength(0)
+    setStatus('busy')
+    bridge.flush()
+    expect(writes.map((w) => unwrap(w.text))).toEqual([
+      'one',
+      expect.stringMatching(/^\[flagship-event\] 用户回复了 D-1/)
+    ])
+    bridge.flush()
+    expect(writes).toHaveLength(2)
+  })
+
+  it('stops flushing when status changes mid-queue', () => {
+    let status: SessionStatus = 'offline'
+    const writes: string[] = []
+    const bridge = new TriageBridge({
+      write: (_n, text) => {
+        writes.push(text)
+        status = 'waiting' // 例如第一条消息触发了对话框
+      },
+      triageName: 'flagship-triage',
+      getStatus: () => status
+    })
+    bridge.userInput('x')
+    bridge.userInput('y')
+    status = 'idle'
+    bridge.flush()
+    expect(writes.map(unwrap)).toEqual(['x'])
+    status = 'idle'
+    bridge.flush()
+    expect(writes.map(unwrap)).toEqual(['x', 'y'])
+  })
+
+  it('keeps the item queued if write throws', () => {
+    let fail = true
+    const writes: string[] = []
+    const bridge = new TriageBridge({
+      write: (_n, text) => {
+        if (fail) throw new Error('pty 未连接')
+        writes.push(text)
+      },
+      triageName: 't',
+      getStatus: () => 'idle'
+    })
+    expect(() => bridge.userInput('a')).toThrow(/pty/)
+    fail = false
+    bridge.flush()
+    expect(writes.map(unwrap)).toEqual(['a'])
+  })
+
+  it('event with no session subscribers says so', () => {
+    const { bridge, writes } = setup()
+    bridge.discussionReplied({ ...d1, subscribers: ['flagship-app'] }, 'x')
+    expect(unwrap(writes[0].text)).toContain('订阅者：（无）')
+  })
+})

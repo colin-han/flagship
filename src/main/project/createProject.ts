@@ -1,0 +1,82 @@
+import {
+  assertRepoAndBranch as realAssertRepoAndBranch,
+  ensureWorktree as realEnsureWorktree,
+  resolveSessionCwd as realResolveSessionCwd
+} from '../git/gitService'
+import type { AppPaths } from '../paths'
+import { ensureTrusted as realEnsureTrusted } from '../session/trust'
+import type { BoardStore } from '../store/boardStore'
+import { type ProjectStore, validateSlug } from '../store/projectStore'
+import type { ProjectConfig } from '../../shared/types'
+import { writePromptFiles } from './prompts'
+import { APP_ACTOR } from './triageBridge'
+
+export { APP_ACTOR }
+
+export const REQUIREMENT_DISCUSSION_ID = 'D-1'
+
+export interface CreateProjectDeps {
+  paths: AppPaths
+  store: ProjectStore
+  boardFor: (cfg: ProjectConfig) => Pick<BoardStore, 'listDiscussions' | 'createDiscussion' | 'subscribe'>
+  sessionsFor: (cfg: ProjectConfig) => { reconcile(): Promise<void> }
+  git?: {
+    assertRepoAndBranch: typeof realAssertRepoAndBranch
+    resolveSessionCwd: typeof realResolveSessionCwd
+    ensureWorktree: typeof realEnsureWorktree
+  }
+  ensureTrusted?: (dir: string) => Promise<void>
+}
+
+export function sessionNamesOf(paths: AppPaths, cfg: ProjectConfig): Record<string, string> {
+  return Object.fromEntries(cfg.sessions.map((s) => [s.role, paths.sessionName(cfg.slug, s.role)]))
+}
+
+/**
+ * 创建（或补全）项目：先做全部校验与 worktree 准备，任一失败则不写任何项目文件；
+ * 然后保存配置、写角色提示词、确保 D-1 存在，最后对账启动会话。重复调用是幂等的。
+ */
+export async function createProject(input: ProjectConfig, deps: CreateProjectDeps): Promise<void> {
+  const git = deps.git ?? {
+    assertRepoAndBranch: realAssertRepoAndBranch,
+    resolveSessionCwd: realResolveSessionCwd,
+    ensureWorktree: realEnsureWorktree
+  }
+  const ensureTrusted = deps.ensureTrusted ?? ((dir: string) => realEnsureTrusted(dir))
+
+  validateSlug(input.slug)
+  await git.assertRepoAndBranch(input.repoPath, input.mainBranch)
+  // worktree 继承主仓库信任（R5），只需检查仓库本身。
+  await ensureTrusted(input.repoPath)
+  for (const s of input.sessions) {
+    if (s.cwd === 'repo') continue
+    const r = await git.resolveSessionCwd(input, s)
+    await git.ensureWorktree(input.repoPath, r.dir, { branch: r.branch ?? input.mainBranch, createFrom: r.createFrom })
+  }
+
+  await deps.store.save(input)
+  const projectDir = deps.paths.projectDir(input.slug)
+  const sessionNames = sessionNamesOf(deps.paths, input)
+  await writePromptFiles(
+    projectDir,
+    input.sessions.map((s) => s.role),
+    { slug: input.slug, sessionNames, mainBranch: input.mainBranch, goal: input.goal }
+  )
+
+  const board = deps.boardFor(input)
+  const existing = await board.listDiscussions()
+  if (!existing.some((d) => d.id === REQUIREMENT_DISCUSSION_ID)) {
+    await board.createDiscussion({
+      title: 'requirement',
+      needsUser: false,
+      createdBy: APP_ACTOR,
+      linkedDocs: ['docs/requirements/'],
+      body: input.goal
+    })
+  }
+  // subscribe 幂等；每次都补一次，覆盖"创建后订阅前中断"的情况。
+  const architect = sessionNames['architect']
+  if (architect) await board.subscribe(REQUIREMENT_DISCUSSION_ID, architect)
+
+  await deps.sessionsFor(input).reconcile()
+}
