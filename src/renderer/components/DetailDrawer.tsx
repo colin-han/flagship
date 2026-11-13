@@ -6,7 +6,8 @@ import { Markdown } from './Markdown'
 import { isWorker } from '@shared/roles'
 import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
-import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import { DISCUSSION_STATUS_LABEL, MEMORY_REF_PREFIX, memoryRef, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import { MemoryPanel } from './MemoryPanel'
 import {
   clampDrawerWidth,
   DRAWER_DEFAULT_WIDTH,
@@ -187,6 +188,7 @@ function NewWorkerForm(): React.JSX.Element {
 function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
+  const openDetail = useStore((st) => st.openDetail)
   const setNotice = useStore((st) => st.setRosterNotice)
   const sessionAction = useStore((st) => st.sessionAction)
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
@@ -253,6 +255,9 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         }}
       >
         打开会话
+      </button>{' '}
+      <button type="button" className="btn" onClick={() => openDetail(memoryRef(s.role))}>
+        Memory
       </button>
       {config ? (
         <section className="drawer-section">
@@ -396,7 +401,11 @@ export function DetailDrawer(): React.JSX.Element | null {
 
   let title: string
   let content: React.JSX.Element
-  if (detailRef === NEW_WORKER_REF) {
+  if (detailRef.startsWith(MEMORY_REF_PREFIX)) {
+    const role = detailRef.slice(MEMORY_REF_PREFIX.length)
+    title = `${role} 的 memory`
+    content = <MemoryPanel key={role} role={role} />
+  } else if (detailRef === NEW_WORKER_REF) {
     title = '新增 worker'
     content = <NewWorkerForm />
   } else if (detailRef.startsWith(WORKER_REF_PREFIX)) {

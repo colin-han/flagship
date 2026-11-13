@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { BUILTIN_PROFILES } from '../../../src/main/session/envProfile'
+import { MemoryStore } from '../../../src/main/store/memoryStore'
 import {
   envKeysFor,
   initialPromptFor,
@@ -193,6 +194,40 @@ describe('恢复工作 (A4)', () => {
       expect(out).toContain('不认领任务')
       expect(out).not.toContain('恢复时的额外检查')
       expect(out).not.toContain('继续进行中的任务')
+    }
+  })
+})
+
+describe('memory (TK-34)', () => {
+  it('提示词末尾带"你的 memory"一节：空时提示目前为空，有内容时原文附上', () => {
+    for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out).toContain('## 你的 memory')
+      expect(out.trimEnd().endsWith('（目前为空）')).toBe(true)
+    }
+    const out = renderPrompt('worker-1', { ...vars, memories: { 'worker-1': '- 2026-02-01 10:00：提交信息用英文\n' } })
+    expect(out.trimEnd().endsWith('- 2026-02-01 10:00：提交信息用英文')).toBe(true)
+    expect(out).not.toContain('（目前为空）')
+    // 只带自己角色的 memory
+    expect(renderPrompt('architect', { ...vars, memories: { 'worker-1': '不该出现' } })).not.toContain('不该出现')
+  })
+
+  it('memory 里的 {{ 被打散，不会破坏渲染', () => {
+    const out = renderPrompt('worker-1', { ...vars, memories: { 'worker-1': '- 模板写法 {{name}}' } })
+    expect(out).toContain('模板写法 { {name} }')
+    expect(out).not.toContain('{{')
+  })
+
+  it('公共规则：持久性指令立即 memory_append；过时用 memory_update 整理；行动前以 memory 为准；工具表', () => {
+    for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out).toContain('## 你的 memory')
+      expect(out).toContain('**立即** `memory_append` 记下')
+      expect(out).toContain('`memory_update(content, version)` 整理')
+      expect(out).toContain('**行动前以 memory 为准**')
+      expect(out).toContain('不要记**：一次性的任务细节、代码结构、git 历史')
+      expect(out).toContain('用户更新了你的 memory')
+      for (const t of ['memory_get()', 'memory_append(note)', 'memory_update(content, version)']) expect(out).toContain(t)
     }
   })
 })
@@ -403,6 +438,15 @@ describe('initialPromptFor', () => {
 })
 
 describe('writePromptFiles', () => {
+  it('把每个角色的 memory 文件内容附进它的提示词（会话启动 / 重启时生效）', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'prompts-'))
+    const mem = new MemoryStore(dir)
+    await mem.append('worker-2', '以后提交信息用英文', 'user', new Date(2026, 1, 1, 10, 0))
+    await writePromptFiles(dir, ['triage', 'worker-2'], vars)
+    expect(await readFile(promptFilePath(dir, 'worker-2'), 'utf8')).toContain('- 2026-02-01 10:00：以后提交信息用英文')
+    expect(await readFile(promptFilePath(dir, 'triage'), 'utf8')).toContain('（目前为空）')
+  })
+
   it('writes <projectDir>/prompts/<role>.md', async () => {
     dir = await mkdtemp(join(tmpdir(), 'prompts-'))
     await writePromptFiles(dir, ['triage', 'worker-2'], vars)

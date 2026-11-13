@@ -259,3 +259,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .question-meta { display: flex; gap: 8px; align-items: center; color: var(--text-dim); font-size: 12px; }
 
 .route-badge.undelivered { color: var(--red); border-color: var(--red); }
+
+/* memory 面板 */
+.memory-editor { width: 100%; box-sizing: border-box; resize: vertical; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
+.memory-conflict { border: 1px solid var(--orange); border-radius: 4px; padding: 6px 8px; margin-bottom: 6px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+.memory-current { margin: 0; max-height: 160px; overflow: auto; background: var(--bg); padding: 6px; border-radius: 4px; white-space: pre-wrap; }
+.memory-conflict-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+.over-limit { color: var(--red); }

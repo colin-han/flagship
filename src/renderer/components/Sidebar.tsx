@@ -5,6 +5,7 @@ import { taskFilterSummary } from '@shared/roles'
 import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
+import { memoryRef } from './labels'
 import { countAbnormalSessions } from '../attention'
 import { countNeedsUser } from '../storeLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
@@ -22,6 +23,7 @@ function SessionRow({ session }: { session: SessionRuntime }): React.JSX.Element
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
   const sessionAction = useStore((s) => s.sessionAction)
+  const openDetail = useStore((s) => s.openDetail)
   const filter = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.taskFilter)
   const specialty = taskFilterSummary(filter)
   const running = session.status !== 'offline' && session.status !== 'failed'
@@ -53,6 +55,9 @@ function SessionRow({ session }: { session: SessionRuntime }): React.JSX.Element
         )}
         <button type="button" onClick={() => void sessionAction(session.role, 'restart')}>
           重启
+        </button>
+        <button type="button" onClick={() => openDetail(memoryRef(session.role))} title="查看 / 编辑该会话的 memory">
+          记忆
         </button>
       </div>
     </div>

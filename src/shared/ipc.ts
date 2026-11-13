@@ -26,6 +26,17 @@ export type UpdateState =
 
 export const IDLE_UPDATE: UpdateState = { phase: 'idle' }
 
+/** 某角色的 memory：正文、版本（内容哈希）与最后修改者 / 时间。 */
+export interface MemoryView {
+  content: string
+  version: string
+  updatedBy?: string
+  updatedAt?: string
+}
+
+/** 保存 memory：ok=false 表示 version 与当前内容不符（agent 刚改过），带回当前内容。 */
+export type SaveMemoryResult = { ok: true; memory: MemoryView } | { ok: false; current: MemoryView }
+
 export type ReleaseLevel = 'patch' | 'minor' | 'major'
 
 /**
@@ -71,6 +82,10 @@ export interface FlagshipApi {
   sendUserInput(text: string): Promise<void>
   /** 重新发送一条没有被转发（未送达）的用户输入；已有转发记录的拒绝。 */
   resendInput(inputSeq: number): Promise<void>
+  /** 读取某角色（本项目的会话）的 memory。 */
+  getMemory(role: string): Promise<MemoryView>
+  /** 保存 memory（带读取时的 version）；成功后向该会话注入"请重新读取"的通知。 */
+  saveMemory(role: string, content: string, version: string): Promise<SaveMemoryResult>
   pickDirectory(): Promise<string | undefined>
   defaultSessions(): Promise<SessionConfig[]>
   defaultWorktreeRoot(repo: string): Promise<string>
@@ -137,6 +152,8 @@ export const IPC = {
   setDiscussionStatus: 'flagship:setDiscussionStatus',
   sendUserInput: 'flagship:sendUserInput',
   resendInput: 'flagship:resendInput',
+  getMemory: 'flagship:getMemory',
+  saveMemory: 'flagship:saveMemory',
   pickDirectory: 'flagship:pickDirectory',
   defaultSessions: 'flagship:defaultSessions',
   defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
