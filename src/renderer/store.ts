@@ -21,6 +21,8 @@ interface UiState {
   /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
   drafts: Record<string, string>
   newProjectOpen: boolean
+  /** 项目设置面板（中间区域）是否打开 */
+  projectSettingsOpen: boolean
   appErrors: string[]
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
@@ -44,6 +46,8 @@ interface UiState {
   refreshBoard(): Promise<void>
   /** 显示新项目表单。 */
   openNewProject(): void
+  openProjectSettings(): void
+  closeProjectSettings(): void
   closeNewProject(): void
   reportError(message: string): void
   dismissAppError(message: string): void
@@ -85,6 +89,7 @@ export const useStore = create<UiState>((set, get) => {
     detailRef: null,
     drafts: {},
     newProjectOpen: false,
+    projectSettingsOpen: false,
     appErrors: [],
     rosterNotice: null,
     updateState: IDLE_UPDATE,
@@ -108,7 +113,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, rosterNotice: null } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null } : {})
         }))
         if (changed) {
           void loadProjectData()
@@ -192,7 +197,7 @@ export const useStore = create<UiState>((set, get) => {
     },
 
     select(selected) {
-      set({ selected, newProjectOpen: false })
+      set({ selected, newProjectOpen: false, projectSettingsOpen: false })
     },
     openDetail(ref) {
       set({ detailRef: ref })
@@ -218,7 +223,13 @@ export const useStore = create<UiState>((set, get) => {
       }
     },
     openNewProject() {
-      set({ newProjectOpen: true })
+      set({ newProjectOpen: true, projectSettingsOpen: false })
+    },
+    openProjectSettings() {
+      set({ projectSettingsOpen: true, newProjectOpen: false })
+    },
+    closeProjectSettings() {
+      set({ projectSettingsOpen: false })
     },
     closeNewProject() {
       set({ newProjectOpen: false })

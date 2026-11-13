@@ -34,6 +34,8 @@ describe('classifyEvent', () => {
   it('其他 error（如向 triage 注入失败、非会话 ref）与普通事件不通知', () => {
     expect(classify(ev('error', '向 p-triage 注入消息失败', 'p-triage'))).toBeUndefined()
     expect(classify(ev('error', '会话 x 启动失败', 'other'))).toBeUndefined()
+    const c = classify(ev('error', 'worktree 初始化失败（worker-1）：退出码 1，日志：/l', 'p-worker-1', 'flagship'))
+    expect(c).toMatchObject({ ref: 'session:p-worker-1', key: 'session:p-worker-1' })
     for (const k of ['task_updated', 'routed', 'post_to_user', 'user_input'] as const) expect(classify(ev(k, 'x', 'TK-1'))).toBeUndefined()
   })
 })

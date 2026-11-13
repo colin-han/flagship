@@ -6,6 +6,7 @@ import { TerminalView } from './components/TerminalView'
 import { RightPanel } from './components/RightPanel'
 import { DetailDrawer } from './components/DetailDrawer'
 import { NewProjectForm } from './components/NewProjectForm'
+import { ProjectSettings } from './components/ProjectSettings'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -29,10 +30,12 @@ function Center(): React.JSX.Element {
   const currentSlug = useStore((s) => s.currentSlug)
   const selected = useStore((s) => s.selected)
   const newProjectOpen = useStore((s) => s.newProjectOpen)
+  const projectSettingsOpen = useStore((s) => s.projectSettingsOpen)
   const openNewProject = useStore((s) => s.openNewProject)
   const projectCount = useStore((s) => s.projects.length)
 
   if (newProjectOpen) return <NewProjectForm />
+  if (projectSettingsOpen && currentSlug !== null) return <ProjectSettings />
   if (currentSlug === null) {
     return (
       <div className="empty-state">

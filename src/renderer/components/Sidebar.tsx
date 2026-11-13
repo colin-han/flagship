@@ -86,7 +86,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const filter = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.taskFilter)
   const specialty = taskFilterSummary(filter)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [session.error, session.alert && `⚠ ${session.alert}`, filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -105,6 +105,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
           {session.envOk === false ? (
             <span className="env-bad" title="环境自检不一致">
               环境异常
+            </span>
+          ) : null}
+          {session.setupError ? (
+            <span className="env-bad" title={`worktree 初始化失败：${session.setupError}`}>
+              初始化失败
             </span>
           ) : null}
           {session.alert ? (
@@ -204,6 +209,7 @@ export function Sidebar(): React.JSX.Element {
   const select = useStore((s) => s.select)
   const switchProject = useStore((s) => s.switchProject)
   const openNewProject = useStore((s) => s.openNewProject)
+  const openProjectSettings = useStore((s) => s.openProjectSettings)
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
 
@@ -222,6 +228,11 @@ export function Sidebar(): React.JSX.Element {
             </option>
           ))}
         </select>
+        {currentSlug !== null ? (
+          <button type="button" className="btn small" aria-label="项目设置" title="项目设置" onClick={openProjectSettings}>
+            ⚙
+          </button>
+        ) : null}
       </div>
       <div className="sidebar-list">
         {currentSlug !== null ? (

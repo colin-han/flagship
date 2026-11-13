@@ -10,6 +10,8 @@ export interface NewProjectFormValues {
   mainBranch: string
   goal: string
   worktreeRoot: string
+  /** 创建 worktree 后执行的初始化命令（选填，空表示不配置） */
+  worktreeSetup?: string
   /** 角色 → 模型；缺省沿用默认会话配置。 */
   models: Record<string, string>
 }
@@ -33,6 +35,7 @@ export function buildProjectConfig(form: NewProjectFormValues, baseSessions: Ses
     mainBranch: form.mainBranch.trim(),
     goal: form.goal,
     worktreeRoot: form.worktreeRoot.trim(),
+    ...(form.worktreeSetup?.trim() ? { worktreeSetup: { command: form.worktreeSetup.trim() } } : {}),
     sessions: baseSessions.map((s) => ({ ...s, model: form.models[s.role] ?? s.model }))
   }
 }
@@ -50,4 +53,52 @@ export function missingReason(form: NewProjectFormValues): string | null {
   if (form.mainBranch.trim() === '') return '请填写主工作分支'
   if (form.worktreeRoot.trim() === '') return '请填写 worktree 根目录'
   return null
+}
+
+export interface ProjectSettingsForm {
+  name: string
+  goal: string
+  /** 空表示不配置（清除） */
+  worktreeSetup: string
+  /** 空表示用默认（900 秒） */
+  timeoutSec: string
+}
+
+export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
+  return {
+    name: cfg.name,
+    goal: cfg.goal,
+    worktreeSetup: cfg.worktreeSetup?.command ?? '',
+    timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec)
+  }
+}
+
+/** 表单校验：不合法返回原因，合法返回 null。 */
+export function settingsFormProblem(f: ProjectSettingsForm): string | null {
+  if (f.name.trim() === '') return '项目名称不能为空'
+  if (/[\r\n]/.test(f.worktreeSetup)) return 'worktree 初始化命令必须是单行'
+  if (f.timeoutSec.trim() !== '') {
+    const n = Number(f.timeoutSec)
+    if (!Number.isInteger(n) || n < 1 || n > 86_400) return '超时必须是 1-86400 之间的整数（秒）'
+  }
+  return null
+}
+
+/** 只提交有变化的字段；没有变化返回 undefined。 */
+export function settingsPatchOf(
+  cfg: ProjectConfig,
+  f: ProjectSettingsForm
+): { name?: string; goal?: string; worktreeSetup?: { command: string; timeoutSec?: number } | null } | undefined {
+  const patch: { name?: string; goal?: string; worktreeSetup?: { command: string; timeoutSec?: number } | null } = {}
+  if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
+  if (f.goal !== cfg.goal) patch.goal = f.goal
+  const command = f.worktreeSetup.trim()
+  const timeout = f.timeoutSec.trim() === '' ? undefined : Number(f.timeoutSec)
+  const before = cfg.worktreeSetup
+  if (command === '') {
+    if (before) patch.worktreeSetup = null
+  } else if (before?.command !== command || before?.timeoutSec !== timeout) {
+    patch.worktreeSetup = { command, ...(timeout === undefined ? {} : { timeoutSec: timeout }) }
+  }
+  return Object.keys(patch).length > 0 ? patch : undefined
 }

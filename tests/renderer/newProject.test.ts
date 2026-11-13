@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
-import { buildProjectConfig, errMsg, missingReason, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { buildProjectConfig, errMsg, missingReason, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
@@ -76,5 +76,34 @@ describe('missingReason', () => {
     expect(missingReason({ ...form, name: '' })).toMatch(/名称/)
     expect(missingReason({ ...form, slug: '' })).toMatch(/slug/)
     expect(missingReason({ ...form, repoPath: ' ' })).toMatch(/仓库/)
+  })
+})
+
+describe('worktree 初始化命令（新项目 / 项目设置）', () => {
+  it('buildProjectConfig：填了才写入 worktreeSetup，空白不写', () => {
+    expect(buildProjectConfig({ ...form, worktreeSetup: ' ./scripts/bootstrap.sh ' }, defaults).worktreeSetup).toEqual({ command: './scripts/bootstrap.sh' })
+    expect(buildProjectConfig({ ...form, worktreeSetup: '  ' }, defaults)).not.toHaveProperty('worktreeSetup')
+    expect(buildProjectConfig(form, defaults)).not.toHaveProperty('worktreeSetup')
+  })
+
+  const cfg = buildProjectConfig({ ...form, worktreeSetup: './b.sh' }, defaults)
+  it('settingsPatchOf：无变化为 undefined，只提交变化的字段', () => {
+    expect(settingsPatchOf(cfg, settingsFormOf(cfg))).toBeUndefined()
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), name: ' 新名字 ' })).toEqual({ name: '新名字' })
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), worktreeSetup: './c.sh', timeoutSec: '120' })).toEqual({ worktreeSetup: { command: './c.sh', timeoutSec: 120 } })
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), worktreeSetup: '' })).toEqual({ worktreeSetup: null })
+  })
+  it('settingsPatchOf：本来没配置时清空不产生修改', () => {
+    const none = buildProjectConfig(form, defaults)
+    expect(settingsPatchOf(none, settingsFormOf(none))).toBeUndefined()
+  })
+  it('settingsFormProblem：名称、单行、超时范围', () => {
+    const f = settingsFormOf(cfg)
+    expect(settingsFormProblem(f)).toBeNull()
+    expect(settingsFormProblem({ ...f, name: ' ' })).toContain('名称')
+    expect(settingsFormProblem({ ...f, worktreeSetup: 'a\nb' })).toContain('单行')
+    expect(settingsFormProblem({ ...f, timeoutSec: '0' })).toContain('超时')
+    expect(settingsFormProblem({ ...f, timeoutSec: 'abc' })).toContain('超时')
+    expect(settingsFormProblem({ ...f, timeoutSec: '' })).toBeNull()
   })
 })

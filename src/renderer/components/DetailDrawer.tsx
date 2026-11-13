@@ -236,6 +236,8 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const [error, setError] = useState<string | null>(null)
   const [pendingRestart, setPendingRestart] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [setupBusy, setSetupBusy] = useState(false)
+  const [setupMsg, setSetupMsg] = useState<string | null>(null)
   const removable = config !== undefined && isWorker(config)
   useRestartBlocker(`worker-detail:${s.role}`, busy)
   const hasFilter = config !== undefined && isWorker(config)
@@ -255,6 +257,19 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
       setError(`保存失败：${errMsg(e)}`)
     } finally {
       setBusy(false)
+    }
+  }
+
+  const rerunSetup = async (): Promise<void> => {
+    setSetupBusy(true)
+    setSetupMsg(null)
+    try {
+      const r = await window.flagship.rerunWorktreeSetup(s.role)
+      setSetupMsg(r.ok ? '初始化完成' : `初始化失败：${r.error ?? '未知错误'}`)
+    } catch (e) {
+      setSetupMsg(`重新运行失败：${errMsg(e)}`)
+    } finally {
+      setSetupBusy(false)
     }
   }
 
@@ -325,6 +340,19 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
               </button>
             </div>
           ) : null}
+        </section>
+      ) : null}
+      {config !== undefined && config.cwd !== 'repo' && project?.worktreeSetup ? (
+        <section className="drawer-section">
+          <h4>worktree 初始化</h4>
+          <p className="hint">
+            命令：<span className="mono">{project.worktreeSetup.command}</span>。对已存在的 worktree 重新执行（会话忙时也可以，脚本需自行保证幂等）。
+          </p>
+          {s.setupError ? <div className="composer-error">上次初始化失败：{s.setupError}</div> : null}
+          <button type="button" className="btn" disabled={setupBusy} onClick={() => void rerunSetup()}>
+            {setupBusy ? '运行中…' : '重新运行 worktree 初始化'}
+          </button>
+          {setupMsg ? <div className="hint">{setupMsg}</div> : null}
         </section>
       ) : null}
       {removable ? (

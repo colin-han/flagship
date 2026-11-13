@@ -108,8 +108,10 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
       git: {
         resolveSessionCwd: (_cfg, s) => Promise.resolve({ dir: s.cwd === 'repo' ? '/repo' : `/wt/${s.role}`, branch: `b/${s.role}`, createFrom: 'main' }),
         ensureWorktree: (_repo, dir) => {
+          // 与真实行为一致：同一目录第二次是 reused
+          const result = worktrees.includes(dir) ? 'reused' : 'created'
           worktrees.push(dir)
-          return Promise.resolve('created')
+          return Promise.resolve(result)
         }
       },
       ensureTrusted: () => Promise.resolve()
@@ -947,6 +949,46 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(ROLES.length + 1)
     // 再加一个继续递增
     expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
+  })
+
+  it('addWorker + worktreeSetup：新建 worktree 后执行钩子；失败不阻止启动，会话标"初始化失败"并写 error 事件；可手动重跑', async () => {
+    const calls: Array<{ cwd: string; command: string }> = []
+    let fail = true
+    controller = makeController({
+      worktreeSetup: async (o) => {
+        calls.push({ cwd: o.cwd, command: o.command })
+        return fail ? { ok: false, logFile: '/logs/x.log', error: '退出码 1', timedOut: false } : { ok: true, logFile: '/logs/y.log' }
+      }
+    })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { worktreeSetup: { command: './scripts/bootstrap.sh' } })
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official' })
+    expect(calls).toEqual([{ cwd: '/wt/worker-2', command: './scripts/bootstrap.sh' }])
+    // 会话照常启动，但标记初始化失败
+    expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-2')?.setupError).toBe('退出码 1')
+    const evs = await controller.listEvents(1)
+    expect(evs.some((e) => e.kind === 'error' && e.ref === 'alpha-worker-2' && e.text.includes('worktree 初始化失败'))).toBe(true)
+    // 手动重跑成功后清除标记
+    fail = false
+    expect(await controller.rerunWorktreeSetup(1, 'worker-2')).toEqual({ ok: true })
+    expect(calls).toHaveLength(2)
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-2')?.setupError).toBeUndefined()
+    // 使用仓库目录的会话没有 worktree 可初始化
+    await expect(controller.rerunWorktreeSetup(1, 'triage')).rejects.toThrow('没有 worktree')
+  })
+
+  it('updateProjectSettings：改名称 / 目标 / 初始化命令并持久化，null 清除命令；非法命令被拒绝', async () => {
+    await controller.openProject(1, 'alpha')
+    const saved = await controller.updateProjectSettings(1, { name: '新名字', goal: '新目标', worktreeSetup: { command: './b.sh', timeoutSec: 60 } })
+    expect(saved).toMatchObject({ name: '新名字', goal: '新目标', worktreeSetup: { command: './b.sh', timeoutSec: 60 } })
+    expect((await store().get('alpha'))?.worktreeSetup).toEqual({ command: './b.sh', timeoutSec: 60 })
+    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).name).toBe('新名字')
+    // 提示词里的目标随之更新
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'architect.md'), 'utf8')).toContain('新目标')
+    await expect(controller.updateProjectSettings(1, { worktreeSetup: { command: 'a\nb' } })).rejects.toThrow('单行')
+    expect((await controller.updateProjectSettings(1, { worktreeSetup: null })).worktreeSetup).toBeUndefined()
+    expect((await store().get('alpha'))?.worktreeSetup).toBeUndefined()
   })
 
   it('addWorker 拒绝未知 env profile，且不改配置', async () => {
