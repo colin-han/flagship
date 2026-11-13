@@ -196,6 +196,39 @@ describe('恢复工作 (A4)', () => {
   })
 })
 
+describe('task-manager (TK-11)', () => {
+  const withTm = { ...sessionNames, 'task-manager': 'flagship-task-manager' }
+  const tmVars = { ...vars, sessionNames: withTm, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }
+
+  it('渲染 task-manager 提示词：职责、不做的事、转 architect', () => {
+    const out = renderPrompt('task-manager', tmVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('# 角色：task-manager')
+    expect(out).toContain('flagship-task-manager')
+    for (const s of ['priority=', 'title=', 'status="cancelled"', 'post_to_user', 'SendMessage']) expect(out).toContain(s)
+    expect(out).toContain('不拆解新任务')
+    expect(out).toContain('不做任何 git 操作')
+    expect(out).toContain('flagship-architect')
+    // 自己没有任务：恢复步骤为空
+    expect(out).toContain('不认领、不实现任何任务')
+    expect(out).toContain('triage、reviewer、task-manager**：不认领任务')
+  })
+
+  it('triage 把任务看板的简单管理指令转给 task-manager', () => {
+    const out = renderPrompt('triage', tmVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('任务看板的简单管理指令')
+    expect(out).toContain('转给 task-manager：`flagship-task-manager`')
+    expect(out).toContain('默认转给 `flagship-architect`')
+  })
+
+  it('名单中没有 task-manager 时 triage 退回 architect，且渲染不报错', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('名单中目前没有 task-manager，这类指令也转给 architect')
+  })
+})
+
 describe('initialPromptFor', () => {
   it('architect drafts requirements, others wait', () => {
     expect(initialPromptFor('architect')).toContain('session_hello')

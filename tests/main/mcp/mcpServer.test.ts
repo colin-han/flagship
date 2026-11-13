@@ -144,6 +144,15 @@ describe('mcp server', () => {
     expect(status).toBe(413)
   })
 
+  it('task_update 可改 priority 与 title', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P2' })
+    const r = await call(w, 'task_update', { id: 'TK-1', priority: 'P0', title: 'B' })
+    expect(r.isError).toBeFalsy()
+    expect(await board.getTask('TK-1')).toMatchObject({ priority: 'P0', title: 'B' })
+    expect((await call(w, 'task_update', { id: 'TK-1', priority: 'P9' })).isError).toBe(true)
+  })
+
   it('merged clears stale conflicts', async () => {
     const w = await connect('p-worker')
     await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })

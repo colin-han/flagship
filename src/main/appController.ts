@@ -32,7 +32,7 @@ import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
-import { ProjectStore, validateSlug } from './store/projectStore'
+import { defaultSessions, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
 
 /** 数据目录下 settings.json 的可选项（R9）。 */
 export interface AppSettings {
@@ -441,11 +441,14 @@ export class AppController {
         return
       }
       let ctx = this.contexts.get(slug)
-      if (!ctx) {
-        const cfg = await this.store.get(slug)
-        if (!cfg) throw new Error(`项目 ${slug} 不存在`)
-        ctx = this.buildContext(cfg)
-      }
+      const stored = ctx ? ctx.cfg : await this.store.get(slug)
+      if (!stored) throw new Error(`项目 ${slug} 不存在`)
+      // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
+      const { cfg, added } = await this.fillMissingDefaults(stored)
+      if (!ctx) ctx = this.buildContext(cfg)
+      else for (const session of added) ctx.sessions.addSession(session)
+      ctx.cfg = cfg
+      ctx.sessionNames = sessionNamesOf(this.deps.paths, cfg)
       // 提示词须在对账（可能启动会话）之前写出。
       await writePromptFiles(
         ctx.dir,
@@ -455,8 +458,33 @@ export class AppController {
       if (!this.deps.host.exists(windowId)) return // 打开过程中窗口已关闭
       this.contexts.set(slug, ctx)
       this.bind(windowId, ctx)
+      if (added.length > 0) await this.reportAddedDefaults(ctx, added)
       await this.startTeam(ctx)
     })
+  }
+
+  /** 配置中缺少必备的默认会话时补入（写回 project.json）；返回补入后的配置与新增的会话配置。 */
+  private async fillMissingDefaults(cfg: ProjectConfig): Promise<{ cfg: ProjectConfig; added: SessionConfig[] }> {
+    const missing = defaultSessions().filter(
+      (d) => REQUIRED_DEFAULT_ROLES.includes(d.role) && !cfg.sessions.some((s) => s.role === d.role)
+    )
+    if (missing.length === 0) return { cfg, added: [] }
+    const saved = await this.store.update(cfg.slug, (c) => ({
+      ...c,
+      sessions: [...c.sessions, ...missing.filter((m) => !c.sessions.some((s) => s.role === m.role))]
+    }))
+    return { cfg: saved, added: saved.sessions.filter((s) => missing.some((m) => m.role === s.role)) }
+  }
+
+  private async reportAddedDefaults(ctx: ProjectContext, added: SessionConfig[]): Promise<void> {
+    const roles = added.map((s) => s.role).join('、')
+    await ctx.events
+      .append({
+        actor: APP_EVENT_ACTOR,
+        kind: 'session_status',
+        text: `已为项目补入 ${roles} 会话并启动；其他会话需重启后才能在团队名单中看到它（可在界面使用"重启全部会话"）`
+      })
+      .catch((e: unknown) => console.error('[项目] 写入补入会话事件失败：', errMsg(e)))
   }
 
   /** 启动时需要恢复的项目：上次各窗口打开的项目；全部窗口都关闭过则恢复最后一个项目。读取失败只记录日志。 */
