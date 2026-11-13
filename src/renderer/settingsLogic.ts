@@ -8,7 +8,11 @@ export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'en
   { key: 'offlineMin', label: '离线 / 失败多久后告警', unit: '分钟' },
   { key: 'dirtyMin', label: '集成目录不干净多久后告警', unit: '分钟' },
   { key: 'dedupeMin', label: '同一问题多久内不重复告警', unit: '分钟' },
-  { key: 'mcpFailures', label: 'MCP 自检连续失败几次后告警', unit: '次' }
+  { key: 'mcpFailures', label: 'MCP 自检连续失败几次后告警', unit: '次' },
+  { key: 'taskClaimedMin', label: '任务停在已认领多久、且负责人在忙时自动标为进行中', unit: '分钟' },
+  { key: 'taskOwnerOfflineMin', label: '任务负责人离线多久后告警', unit: '分钟' },
+  { key: 'taskMultiInProgress', label: '同一负责人同时进行几个任务时告警', unit: '个' },
+  { key: 'taskReviewStaleMin', label: '任务在 review 多久没有合并结果时告警', unit: '分钟' }
 ]
 
 /** 设置表单（数值用字符串，空串 = 恢复默认）。 */

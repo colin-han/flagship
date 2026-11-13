@@ -326,6 +326,10 @@ export class AppController {
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
+      tasks: (slug) => this.requireContext(slug).board.listTasks(),
+      updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
+      noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
+      branchMerged: (slug, branch) => this.branchMerged(slug, branch),
       setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
       report: (r) => this.reportWatchdog(r),
       onError: (m) => console.error(`[巡检] ${m}`)
@@ -970,7 +974,32 @@ export class AppController {
     }
   }
 
-  // ---- 会话异常巡检（TK-36） ----
+  // ---- 会话异常巡检（TK-36）与任务状态一致性（TK-49） ----
+
+  private requireContext(slug: string): ProjectContext {
+    const ctx = this.contexts.get(slug)
+    if (!ctx) throw new Error(`项目 ${slug} 未加载`)
+    return ctx
+  }
+
+  /** 分支是否已是项目主工作分支的祖先；分支不存在（或其他 git 错误）返回 undefined。 */
+  private async branchMerged(slug: string, branch: string): Promise<boolean | undefined> {
+    const ctx = this.contexts.get(slug)
+    if (!ctx) return undefined
+    const git = this.deps.update?.git ?? defaultGit
+    try {
+      await git(ctx.cfg.repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+    } catch {
+      return undefined // 分支已不存在：无法判断
+    }
+    try {
+      await git(ctx.cfg.repoPath, ['merge-base', '--is-ancestor', branch, ctx.cfg.mainBranch])
+      return true
+    } catch (e) {
+      // 退出码 1 = 不是祖先；其他（如主工作分支不存在）无法判断
+      return (e as { code?: unknown }).code === 1 ? false : undefined
+    }
+  }
 
   /** 开始定期巡检（只告警，不自动重启、不修改任何东西）。 */
   startWatchdog(): void {
