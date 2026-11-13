@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest'
+import type { Task } from '@shared/types'
+import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks } from '../../src/renderer/rightPanelLogic'
+
+const NOW = Date.parse('2026-02-01T12:00:00Z')
+const task = (id: string, status: Task['status'], updatedAt = '2026-02-01T11:59:00Z', priority: Task['priority'] = 'P1'): Task => ({
+  id,
+  title: id,
+  status,
+  priority,
+  createdBy: 'x',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt,
+  body: ''
+})
+
+describe('splitTasks', () => {
+  it('merged / cancelled 拆到已完成，其余为未完成', () => {
+    const { open, done } = splitTasks(
+      [task('TK-1', 'merged'), task('TK-2', 'todo'), task('TK-3', 'cancelled'), task('TK-4', 'in_progress'), task('TK-5', 'review'), task('TK-6', 'rejected')],
+      NOW
+    )
+    expect(open.map((t) => t.id)).toEqual(['TK-5', 'TK-6', 'TK-4', 'TK-2'])
+    expect(done.map((t) => t.id).sort()).toEqual(['TK-1', 'TK-3'])
+  })
+
+  it('已完成按更新时间倒序（最近完成的在上）', () => {
+    const { done } = splitTasks(
+      [task('TK-1', 'merged', '2026-02-01T08:00:00Z'), task('TK-2', 'cancelled', '2026-02-01T11:00:00Z'), task('TK-3', 'merged', '2026-02-01T09:30:00Z')],
+      NOW
+    )
+    expect(done.map((t) => t.id)).toEqual(['TK-2', 'TK-3', 'TK-1'])
+  })
+
+  it('不修改入参；没有已完成 / 没有未完成时各自为空', () => {
+    const input = [task('TK-1', 'merged', '2026-02-01T08:00:00Z'), task('TK-2', 'merged', '2026-02-01T09:00:00Z')]
+    const copy = [...input]
+    expect(splitTasks(input, NOW).open).toEqual([])
+    expect(input).toEqual(copy)
+    expect(splitTasks([task('TK-3', 'todo')], NOW).done).toEqual([])
+    expect(splitTasks([], NOW)).toEqual({ open: [], done: [] })
+  })
+})
+
+describe('parseCollapsed', () => {
+  it('已完成默认折叠，其余默认展开', () => {
+    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, workers: false, doneTasks: true })
+    expect(DEFAULT_COLLAPSED.doneTasks).toBe(true)
+  })
+
+  it('读取已保存状态；旧版本没有 doneTasks 字段时用默认值；损坏时回退默认', () => {
+    expect(parseCollapsed('{"discussions":true,"tasks":false,"workers":true,"doneTasks":false}')).toEqual({
+      discussions: true,
+      tasks: false,
+      workers: true,
+      doneTasks: false
+    })
+    expect(parseCollapsed('{"discussions":true,"tasks":true,"workers":false}')).toEqual({
+      discussions: true,
+      tasks: true,
+      workers: false,
+      doneTasks: true
+    })
+    expect(parseCollapsed('{"doneTasks":"no"}').doneTasks).toBe(true)
+    expect(parseCollapsed('{oops')).toEqual(DEFAULT_COLLAPSED)
+    expect(parseCollapsed('3')).toEqual(DEFAULT_COLLAPSED)
+  })
+})
