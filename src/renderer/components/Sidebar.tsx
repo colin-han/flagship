@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { taskFilterSummary } from '@shared/roles'
@@ -6,6 +6,7 @@ import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { memoryRef } from './labels'
+import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { countNeedsUser } from '../storeLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
@@ -19,57 +20,123 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
   waiting: '等待应答'
 }
 
-function SessionRow({ session }: { session: SessionRuntime }): React.JSX.Element {
+interface MenuState {
+  session: SessionRuntime
+  x: number
+  y: number
+}
+
+/** 会话的操作菜单：浮在最上层（position: fixed），不参与行布局；点外面 / Esc / 滚动 / 失焦关闭。 */
+function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): React.JSX.Element {
+  const sessionAction = useStore((st) => st.sessionAction)
+  const openDetail = useStore((st) => st.openDetail)
+  const ref = useRef<HTMLDivElement>(null)
+  const items = sessionMenuItems(menu.session)
+  const [pos, setPos] = useState({ x: menu.x, y: menu.y })
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el) setPos(clampMenuPosition({ x: menu.x, y: menu.y }, { width: el.offsetWidth, height: el.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }))
+  }, [menu.x, menu.y])
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('blur', onClose)
+    window.addEventListener('resize', onClose)
+    document.addEventListener('scroll', onClose, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('blur', onClose)
+      window.removeEventListener('resize', onClose)
+      document.removeEventListener('scroll', onClose, true)
+    }
+  }, [onClose])
+
+  const run = (action: SessionMenuAction): void => {
+    onClose()
+    if (action === 'memory') openDetail(memoryRef(menu.session.role))
+    else void sessionAction(menu.session.role, action)
+  }
+
+  return (
+    <div ref={ref} className="context-menu" role="menu" style={{ left: pos.x, top: pos.y }} data-testid="session-menu">
+      {items.map((it) => (
+        <div key={it.action}>
+          {it.separator ? <div className="context-menu-sep" role="separator" /> : null}
+          <button type="button" role="menuitem" className={`context-menu-item${it.danger ? ' danger' : ''}`} onClick={() => run(it.action)}>
+            {it.label}
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
-  const sessionAction = useStore((s) => s.sessionAction)
-  const openDetail = useStore((s) => s.openDetail)
   const filter = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.taskFilter)
   const specialty = taskFilterSummary(filter)
-  const running = session.status !== 'offline' && session.status !== 'failed'
+  // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
+  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
       onClick={() => select(session.name)}
-      title={session.error}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onMenu({ session, x: e.clientX, y: e.clientY })
+      }}
+      title={tooltip}
     >
       <span className={`dot dot-${session.status}`} />
       <div className="row-body">
         <div className="row-title">
-          <span className="mono">{session.role}</span>
+          <span className="mono row-role">{session.role}</span>
           <span className="status-text">{STATUS_LABEL[session.status]}</span>
-          {session.envOk === false ? <span className="env-bad">环境异常</span> : null}
+          {session.envOk === false ? (
+            <span className="env-bad" title="环境自检不一致">
+              环境异常
+            </span>
+          ) : null}
           {session.setupError ? (
             <span className="env-bad" title={`worktree 初始化失败：${session.setupError}`}>
               初始化失败
             </span>
           ) : null}
+          {session.alert ? (
+            <span className="session-alert-icon" data-testid="session-alert" title={session.alert}>
+              ⚠
+            </span>
+          ) : null}
         </div>
-        <div className="row-sub mono">{session.model}</div>
-        {specialty ? <div className="row-sub specialty" title={filter}>{specialty}</div> : null}
-        {session.alert ? (
-          <div className="row-sub session-alert" title={session.alert} data-testid="session-alert">
-            ⚠ {session.alert}
-          </div>
-        ) : null}
+        <div className="row-sub mono row-ellipsis">
+          {session.model}
+          {specialty ? <span className="specialty"> · {specialty}</span> : null}
+        </div>
       </div>
-      <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-        {running ? (
-          <button type="button" onClick={() => void sessionAction(session.role, 'stop')}>
-            停止
-          </button>
-        ) : (
-          <button type="button" onClick={() => void sessionAction(session.role, 'start')}>
-            启动
-          </button>
-        )}
-        <button type="button" onClick={() => void sessionAction(session.role, 'restart')}>
-          重启
-        </button>
-        <button type="button" onClick={() => openDetail(memoryRef(session.role))} title="查看 / 编辑该会话的 memory">
-          记忆
-        </button>
-      </div>
+      <button
+        type="button"
+        className="row-menu-btn"
+        aria-label={`${session.role} 的操作菜单`}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={(e) => {
+          e.stopPropagation()
+          const r = e.currentTarget.getBoundingClientRect()
+          onMenu({ session, x: r.right, y: r.bottom })
+        }}
+      >
+        ⋯
+      </button>
     </div>
   )
 }
@@ -106,6 +173,8 @@ function GroupHeader({ group, sessions, collapsed, onToggle }: {
 }
 
 function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRuntime[] }): React.JSX.Element {
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
   const [state, setState] = useState(() => ({ slug, collapsed: loadCollapsed(slug) }))
   // 切换项目（同一窗口）时按新项目重新载入折叠状态。
   const current = state.slug === slug ? state : { slug, collapsed: loadCollapsed(slug) }
@@ -122,10 +191,11 @@ function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRunt
         groups[g].length === 0 ? null : (
           <div key={g} className="session-group">
             <GroupHeader group={g} sessions={groups[g]} collapsed={current.collapsed[g]} onToggle={() => toggle(g)} />
-            {current.collapsed[g] ? null : groups[g].map((s) => <SessionRow key={s.name} session={s} />)}
+            {current.collapsed[g] ? null : groups[g].map((s) => <SessionRow key={s.name} session={s} menuOpen={menu?.session.name === s.name} onMenu={setMenu} />)}
           </div>
         )
       )}
+      {menu ? <SessionMenu menu={menu} onClose={closeMenu} /> : null}
     </>
   )
 }

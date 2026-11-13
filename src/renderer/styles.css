@@ -42,19 +42,30 @@ button, select, textarea { font: inherit; color: inherit; }
 .sidebar-footer .btn { width: 100%; }
 
 .row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+/* 会话行：固定两行高度，任何状态 / 悬停下都不改变尺寸（悬停只改背景色与操作按钮的透明度）。 */
+.session-row { box-sizing: border-box; height: 46px; }
 .row:hover { background: var(--bg-hover); }
 .row.active { background: var(--bg-active); }
 .row-body { flex: 1; min-width: 0; }
-.row-title { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.row-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-title { display: flex; gap: 6px; align-items: baseline; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; }
 .row-sub { color: var(--text-dim); font-size: 11px; }
-.status-text { color: var(--text-dim); font-size: 11px; }
-.env-bad { color: var(--red); font-size: 11px; font-weight: 600; }
+.status-text { color: var(--text-dim); font-size: 11px; flex: none; }
+.env-bad { color: var(--red); font-size: 11px; font-weight: 600; flex: none; }
 .star { color: var(--yellow); }
 .badge { background: var(--red); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; min-width: 18px; text-align: center; }
-.row-actions { display: none; gap: 3px; }
-.session-row:hover .row-actions { display: flex; }
-.row-actions button { background: var(--bg); border: 1px solid var(--border); border-radius: 3px; font-size: 11px; padding: 0 5px; cursor: pointer; }
-.row-actions button:hover { border-color: var(--accent); }
+/* 行尾 ⋯ 按钮：始终占位（宽度固定），只用透明度显隐，所以悬停不会挤压文字、不会让行高变化。 */
+.row-menu-btn { flex: none; width: 22px; height: 22px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px; color: var(--text-dim); cursor: pointer; line-height: 1; opacity: 0; transition: opacity 120ms ease; }
+.session-row:hover .row-menu-btn, .row-menu-btn:focus-visible, .row-menu-btn[aria-expanded='true'] { opacity: 1; }
+.row-menu-btn:hover { background: var(--bg-active); color: var(--text); }
+.session-alert-icon { color: var(--orange); flex: none; }
+/* 操作菜单（点 ⋯ 或右键）：浮层，不参与布局 */
+.context-menu { position: fixed; z-index: 50; min-width: 150px; padding: 4px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.context-menu-item { display: block; width: 100%; text-align: left; padding: 5px 10px; background: none; border: none; border-radius: 4px; cursor: pointer; color: var(--text); font: inherit; }
+.context-menu-item:hover, .context-menu-item:focus-visible { background: var(--bg-hover); outline: none; }
+.context-menu-item.danger { color: var(--red); }
+.context-menu-sep { height: 1px; margin: 4px 2px; background: var(--border); }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--gray); }
 .dot-busy { background: var(--orange); }
@@ -229,7 +240,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .done-group-head:hover { background: var(--bg-hover); }
 
 /* worker 专长摘要 */
-.specialty { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.specialty { color: var(--accent); }
+.item-sub.specialty { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worker-form textarea { resize: vertical; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
 .worker-form .field-error { color: var(--red); font-size: 12px; font-style: normal; }
 
@@ -276,8 +288,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .memory-current { margin: 0; max-height: 160px; overflow: auto; background: var(--bg); padding: 6px; border-radius: 4px; white-space: pre-wrap; }
 .memory-conflict-bar { display: flex; gap: 6px; flex-wrap: wrap; }
 .over-limit { color: var(--red); }
-
-.session-alert { color: var(--orange); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 项目设置：附加提示词 */
 .extra-prompts { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
