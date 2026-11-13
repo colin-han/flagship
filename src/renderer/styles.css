@@ -138,6 +138,9 @@ button, select, textarea { font: inherit; color: inherit; }
 
 .drawer { position: absolute; top: 0; bottom: 0; right: 0; width: 480px; z-index: 10; display: flex; flex-direction: column; background: var(--bg-panel); border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(0, 0, 0, 0.4); animation: drawer-in 0.15s ease-out; }
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.drawer-resizer { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 11; }
+.drawer-resizer:hover { background: var(--accent); opacity: 0.6; }
+.drawer-resize-shield { position: fixed; inset: 0; z-index: 9999; cursor: col-resize; user-select: none; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .drawer-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-head button { background: none; border: none; cursor: pointer; }
