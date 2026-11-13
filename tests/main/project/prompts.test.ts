@@ -142,6 +142,41 @@ describe('collaboration rules in prompts (R20)', () => {
   })
 })
 
+describe('恢复工作 (A4)', () => {
+  it('worker 与 architect 被要求恢复自己的任务', () => {
+    for (const role of ['worker-1', 'worker-2', 'architect']) {
+      const out = renderPrompt(role, vars)
+      expect(out).not.toContain('{{')
+      expect(out).toContain('## 恢复工作')
+      expect(out).toContain('`claimed` / `in_progress` / `rejected`')
+      expect(out).toContain('task_get')
+      expect(out).toContain('不要重复')
+    }
+  })
+
+  it('worker 恢复前先确认任务分支状态，不覆盖已有提交', () => {
+    const out = renderPrompt('worker-1', vars)
+    expect(out).toContain('git status')
+    expect(out).toContain('git log')
+    expect(out).toContain('不要**重新 `git switch -c` 切分支')
+  })
+
+  it('architect 恢复时检查待处理讨论', () => {
+    const out = renderPrompt('architect', vars)
+    expect(out).toContain('discussion_list(status="needs-user")')
+    expect(out).toContain('discussion_list(status="discussing")')
+  })
+
+  it('triage 与 reviewer 明确不认领、不恢复任务', () => {
+    for (const role of ['triage', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out).toContain('不认领任务')
+      expect(out).not.toContain('恢复时的额外检查')
+      expect(out).not.toContain('继续进行中的任务')
+    }
+  })
+})
+
 describe('initialPromptFor', () => {
   it('architect drafts requirements, others wait', () => {
     expect(initialPromptFor('architect')).toContain('session_hello')
