@@ -155,7 +155,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   controller.dispose()
-  await rm(tmp, { recursive: true, force: true })
+  await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) // 后台的异步写（如 state.json）可能与清理竞争：ENOTEMPTY 时重试
 })
 
 describe('窗口与项目绑定', () => {
@@ -225,6 +225,228 @@ describe('窗口与项目绑定', () => {
   })
 })
 
+describe('各角色 memory (TK-34)', () => {
+  const writes = (role: string): string[] => ptyWrites.filter((w) => w.startsWith(`bg-alpha-${role}:`))
+  const mcp = (role: string) => controller.resolveMcp('alpha', `alpha-${role}`, `tok-alpha-${role}`)
+
+  it('界面读取与保存：成功后写 memory_updated 事件、重写提示词，并向该会话注入"请重新读取"', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    const empty = await controller.getMemory(1, 'worker-1')
+    expect(empty.content).toBe('')
+    const r = await controller.saveMemory(1, 'worker-1', '- 提交信息用英文\n', empty.version)
+    expect(r.ok).toBe(true)
+    expect(await controller.getMemory(1, 'worker-1')).toMatchObject({ content: '- 提交信息用英文\n', updatedBy: 'user' })
+    const events = await controller.listEvents(1)
+    expect(events.find((e) => e.kind === 'memory_updated')).toMatchObject({ actor: 'user', ref: 'worker-1' })
+    await vi.waitFor(() => expect(writes('worker-1').some((w) => w.includes('[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'))).toBe(true))
+    // 提示词文件已含新内容（重启后的会话读到）
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('提交信息用英文')
+  })
+
+  it('并发修改不静默覆盖：agent 刚改过，用户的保存返回冲突与对方内容；不注入通知', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    const base = await controller.getMemory(1, 'worker-1')
+    const ctx = await mcp('worker-1')
+    await ctx?.memory.append('worker-1', 'agent 记的', 'alpha-worker-1')
+    const r = await controller.saveMemory(1, 'worker-1', '用户覆盖', base.version)
+    expect(r.ok).toBe(false)
+    expect(r.ok === false && r.current.content).toContain('agent 记的')
+    expect((await controller.getMemory(1, 'worker-1')).content).toContain('agent 记的') // 没被覆盖
+    await new Promise((res) => setTimeout(res, 30))
+    expect(writes('worker-1').some((w) => w.includes('用户更新了你的 memory'))).toBe(false)
+  })
+
+  it('agent 通过 MCP 修改 memory 后，提示词文件自动刷新（重启后行为保持）', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcp('worker-1')
+    await ctx?.memory.append('worker-1', '界面文案用中文', 'alpha-worker-1')
+    ctx?.onMemoryChanged?.('worker-1')
+    await vi.waitFor(async () => expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('界面文案用中文'))
+  })
+
+  it('窗口未绑定项目 / 角色不属于当前项目时拒绝', async () => {
+    await expect(controller.getMemory(1, 'worker-1')).rejects.toThrow('此窗口尚未打开项目')
+    await controller.openProject(1, 'alpha')
+    await expect(controller.getMemory(1, 'ghost')).rejects.toThrow('不属于当前项目')
+    await expect(controller.saveMemory(1, 'ghost', 'x', 'v')).rejects.toThrow('不属于当前项目')
+  })
+
+  it('infra 会话（triage / reviewer / task-manager）同样有 memory', async () => {
+    await controller.openProject(1, 'alpha')
+    for (const role of ['triage', 'reviewer', 'task-manager']) {
+      const m = await controller.getMemory(1, role)
+      expect((await controller.saveMemory(1, role, `- ${role} 的规则\n`, m.version)).ok).toBe(true)
+    }
+  })
+
+  it('超过 16KB 的内容保存时报错（不写入）', async () => {
+    await controller.openProject(1, 'alpha')
+    const m = await controller.getMemory(1, 'worker-1')
+    await expect(controller.saveMemory(1, 'worker-1', 'x'.repeat(16 * 1024 + 1), m.version)).rejects.toThrow('超过 16KB')
+    expect((await controller.getMemory(1, 'worker-1')).content).toBe('')
+  })
+})
+
+describe('task-manager 例行走查 (TK-33)', () => {
+  const MIN = 60_000
+  const reviewWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-task-manager:'))
+  const reviews = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'task_review').map((e) => e.text)
+  const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+
+  async function open(c: AppController = controller): Promise<void> {
+    await c.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-task-manager')).toBe(true))
+    await c.checkTaskReviews(Date.now()) // 第一次：开始计时，不触发
+  }
+
+  it('间隔到了、期间看板有变化且存在未完成任务：向 task-manager 注入走查事件并记 task_review 事件', async () => {
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 10 * MIN) // 没到 30 分钟
+    expect(reviewWrites()).toEqual([])
+    await controller.checkTaskReviews(Date.now() + 31 * MIN)
+    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+    expect(reviewWrites()[0]).toContain('[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 1 处变化）')
+    const r = await reviews()
+    expect(r).toHaveLength(1)
+    expect(r[0]).toContain('alpha-task-manager')
+    expect(r[0]).toContain('1 个未完成任务')
+  })
+
+  it('没有新的任务变化：下一个间隔不再发；有新变化才再发', async () => {
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 31 * MIN)
+    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+    await controller.checkTaskReviews(Date.now() + 70 * MIN) // 走查事件本身不算看板变化
+    expect(reviewWrites()).toHaveLength(1)
+    await (await board())?.createTask({ title: 'B', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 90 * MIN)
+    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(2))
+  })
+
+  it('没有未完成任务：不发', async () => {
+    await open()
+    const b = await board()
+    const t = await b?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await b?.updateTask(t?.id ?? '', 'x', { status: 'cancelled' })
+    await controller.checkTaskReviews(Date.now() + 31 * MIN)
+    expect(reviewWrites()).toEqual([])
+    expect(await reviews()).toEqual([])
+  })
+
+  it('taskReviewIntervalMin=0 关闭；自定义间隔生效', async () => {
+    controller.dispose()
+    controller = makeController({ settings: { taskReviewIntervalMin: 0 } })
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 600 * MIN)
+    expect(reviewWrites()).toEqual([])
+
+    controller.dispose()
+    ptyWrites = []
+    ptyData = new Map()
+    controller = makeController({ settings: { taskReviewIntervalMin: 5 } })
+    controller.windowClosed(1)
+    await open()
+    await (await board())?.createTask({ title: 'B', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 6 * MIN)
+    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+  })
+
+  it('项目没有 task-manager 会话时不触发；没有窗口使用的项目不触发', async () => {
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    controller.windowClosed(1)
+    await controller.checkTaskReviews(Date.now() + 31 * MIN)
+    expect(reviewWrites()).toEqual([])
+  })
+
+  it('settings.taskReviewIntervalMin 校验：非负整数', async () => {
+    const { loadSettings } = await import('../../src/main/appController')
+    const dir = join(tmp, 'settings')
+    await mkdir(dir, { recursive: true })
+    const load = async (json: string): Promise<ReturnType<typeof loadSettings>> => {
+      await writeFile(join(dir, 'settings.json'), json)
+      return loadSettings(dir)
+    }
+    expect((await load('{}')).taskReviewIntervalMin).toBeUndefined()
+    expect((await load('{"taskReviewIntervalMin":0}')).taskReviewIntervalMin).toBe(0)
+    expect((await load('{"taskReviewIntervalMin":45}')).taskReviewIntervalMin).toBe(45)
+    await expect(load('{"taskReviewIntervalMin":-1}')).rejects.toThrow('taskReviewIntervalMin')
+    await expect(load('{"taskReviewIntervalMin":1.5}')).rejects.toThrow('taskReviewIntervalMin')
+    await expect(load('{"taskReviewIntervalMin":"30"}')).rejects.toThrow('taskReviewIntervalMin')
+  })
+})
+
+describe('用户输入丢失检测与重发 (TK-31)', () => {
+  const MIN = 60_000
+  const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
+  const alerts = async (): Promise<{ seq: number; inputSeq?: number }[]> =>
+    (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.inputSeq !== undefined)
+
+  async function openWithInput(text = '@architect 回顾最初的需求'): Promise<number> {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await controller.sendUserInput(1, text)
+    return (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+  }
+
+  it('2 分钟内没有 routed：写一条带 inputSeq 的 error 事件（只告警一次）', async () => {
+    const seq = await openWithInput()
+    await controller.checkUndelivered(Date.now() + MIN) // 未到 2 分钟
+    expect(await alerts()).toEqual([])
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    await controller.checkUndelivered(Date.now() + 4 * MIN)
+    const a = await alerts()
+    expect(a).toHaveLength(1)
+    expect(a[0].inputSeq).toBe(seq)
+    expect((await controller.listEvents(1)).find((e) => e.inputSeq === seq && e.kind === 'error')?.text).toContain(`#${seq}`)
+  })
+
+  it('已有 routed（inputSeq 关联）的输入不告警', async () => {
+    const seq = await openWithInput()
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    await ctx?.events.append({ actor: 'alpha-triage', kind: 'routed', inputSeq: seq, text: '→ alpha-architect: x' })
+    await controller.checkUndelivered(Date.now() + 10 * MIN)
+    expect(await alerts()).toEqual([])
+  })
+
+  it('重新发送：沿用原编号再次注入 triage，写 input_resent 事件；重发后仍无转发则再次告警', async () => {
+    const seq = await openWithInput()
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    await vi.waitFor(() => expect(triageWrites().length).toBe(1))
+    await controller.resendInput(1, seq)
+    await vi.waitFor(() => expect(triageWrites().length).toBe(2))
+    expect(triageWrites()[1]).toContain(`[input #${seq}] [to: alpha-architect]`) // @ 指名同样保留
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'input_resent' && e.inputSeq === seq)).toBe(true)
+    await controller.checkUndelivered(Date.now() + MIN) // 重发后重新计时：还没到 2 分钟
+    expect(await alerts()).toHaveLength(1)
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    expect(await alerts()).toHaveLength(2)
+  })
+
+  it('防重：已有转发记录的输入不允许重发；找不到输入时报错', async () => {
+    const seq = await openWithInput()
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    await ctx?.events.append({ actor: 'alpha-triage', kind: 'routed', inputSeq: seq, text: '→ alpha-architect: x' })
+    await expect(controller.resendInput(1, seq)).rejects.toThrow('已被转发')
+    await expect(controller.resendInput(1, 9999)).rejects.toThrow('找不到用户输入')
+    await expect(controller.resendInput(2, seq)).rejects.toThrow('此窗口尚未打开项目')
+    expect(triageWrites()).toHaveLength(1)
+  })
+
+  it('没有窗口使用的项目不检查', async () => {
+    const seq = await openWithInput()
+    controller.windowClosed(1)
+    await controller.checkUndelivered(Date.now() + 10 * MIN)
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    expect((await ctx?.events.list())?.some((e) => e.inputSeq === seq && e.kind === 'error')).toBe(false)
+  })
+})
+
 describe('用户输入注入 triage (TK-22)', () => {
   it('注入时带上 user_input 事件的 seq：[input #n]，route_note 可据此关联', async () => {
     await controller.openProject(1, 'alpha')
@@ -236,6 +458,17 @@ describe('用户输入注入 triage (TK-22)', () => {
     await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:'))).toBe(true))
     const write = ptyWrites.find((w) => w.includes('把 TK-1 提为 P0')) ?? ''
     expect(write).toContain(`[input #${input?.seq}]\n把 TK-1 提为 P0`)
+    expect(input?.mentions).toBeUndefined()
+  })
+
+  it('@ 指名：user_input 记录 mentions，注入带 [to: ...]，不存在的角色忽略', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await controller.sendUserInput(1, '@reviewer @nobody 看一下 a@reviewer.com')
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input?.mentions).toEqual(['alpha-reviewer'])
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.includes('看一下'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('看一下')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-reviewer]\n`)
   })
 })
 
@@ -462,6 +695,55 @@ describe('新版本提示与自动更新 (A1)', () => {
     await controller.openProject(3, 'alpha')
     await vi.waitFor(async () => expect((await controller.getUpdateStatus(3)).phase).toBe('failed'))
     expect(notifications).toEqual([])
+  })
+})
+
+describe('一键发布 (D-2)', () => {
+  const git = (_cwd: string, args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-list' ? '3' : args[0] === 'show' ? '{"version":"0.3.0"}' : '')
+  const fakeScript = (code: number): SpawnFn => () => {
+    const child = new EventEmitter()
+    queueMicrotask(() => child.emit('close', code))
+    return child as never
+  }
+  const make = (code = 0): AppController =>
+    makeController({ settings: { selfProject: 'alpha' }, update: { enabled: false, git }, release: { spawn: fakeScript(code) } })
+
+  it('只有 app 自身项目的窗口收到 available 状态；其他窗口 idle 且不能发布', async () => {
+    controller.dispose()
+    controller = make()
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', ahead: 3, releaseBranch: 'main' }))
+    expect(await controller.getReleaseStatus(2)).toEqual({ phase: 'idle' })
+    expect(sentTo(2, IPC_PUSH.releaseStatus)).toHaveLength(0)
+    await expect(controller.startRelease(2, 'patch')).rejects.toThrow('不是 app 自身项目')
+  })
+
+  it('发布成功：写 release 事件（含版本号），状态 done', async () => {
+    controller.dispose()
+    controller = make()
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getReleaseStatus(1)).phase).toBe('available'))
+    await controller.startRelease(1, 'minor')
+    expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'done', version: '0.3.0' })
+    await vi.waitFor(async () => {
+      const rel = (await controller.listEvents(1)).find((e) => e.kind === 'release')
+      expect(rel?.text).toContain('已发布 v0.3.0（minor，合入 3 个提交）')
+    })
+    expect(sentTo(1, IPC_PUSH.releaseStatus).map((x) => (x.args[0] as { phase: string }).phase)).toEqual(
+      expect.arrayContaining(['available', 'releasing', 'done'])
+    )
+    expect(await controller.listUnreleased(1)).toEqual([])
+  })
+
+  it('发布失败：状态 failed，不写 release 事件', async () => {
+    controller.dispose()
+    controller = make(1)
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getReleaseStatus(1)).phase).toBe('available'))
+    await controller.startRelease(1, 'patch')
+    expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'failed', error: '发布脚本退出码 1' })
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'release')).toBe(false)
   })
 })
 

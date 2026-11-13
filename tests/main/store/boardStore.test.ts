@@ -63,6 +63,31 @@ describe('tasks', () => {
     expect(ALLOWED_TRANSITIONS.merged).toEqual([])
   })
 
+  it('没有合并请求的任务可从 in_progress / claimed 直接标为 done，done 是终态', async () => {
+    await mk()
+    await board.claimTask('TK-1', 'w', 'b')
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    expect((await board.updateTask('TK-1', 'w', { status: 'done', note: '已发布' })).status).toBe('done')
+    await expect(board.updateTask('TK-1', 'w', { status: 'in_progress' })).rejects.toBeInstanceOf(InvalidTransitionError)
+    expect(ALLOWED_TRANSITIONS.done).toEqual([])
+    await mk()
+    await board.claimTask('TK-2', 'w', 'b')
+    expect((await board.updateTask('TK-2', 'w', { status: 'done' })).status).toBe('done')
+  })
+
+  it('todo / review 不能直接 done；进入过 review 的任务（含被打回后）不能标 done', async () => {
+    await mk()
+    await expect(board.updateTask('TK-1', 'w', { status: 'done' })).rejects.toBeInstanceOf(InvalidTransitionError)
+    await board.claimTask('TK-1', 'w', 'b')
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await expect(board.updateTask('TK-1', 'w', { status: 'done' })).rejects.toBeInstanceOf(InvalidTransitionError)
+    await board.updateTask('TK-1', 'r', { status: 'rejected' })
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    await expect(board.updateTask('TK-1', 'w', { status: 'done' })).rejects.toThrow(/merge_request/)
+    expect((await board.getTask('TK-1')).status).toBe('in_progress')
+  })
+
   it('updateTask 可改优先级与标题，并写入进展记录与事件', async () => {
     await mk('旧标题')
     const t = await board.updateTask('TK-1', 'p-task-manager', { priority: 'P0', title: '  新标题 ' })

@@ -5,6 +5,7 @@ import type {
   DiscussionStatus,
   Priority,
   Task,
+  Rejection,
   TaskStatus
 } from '../../shared/types'
 import { withLock, writeFileAtomic } from './atomicFile'
@@ -13,11 +14,12 @@ import { parseDoc, serializeDoc } from './markdownDoc'
 
 export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   todo: ['claimed', 'cancelled'],
-  claimed: ['in_progress', 'cancelled'],
-  in_progress: ['review', 'cancelled'],
+  claimed: ['in_progress', 'done', 'cancelled'],
+  in_progress: ['review', 'done', 'cancelled'],
   review: ['merged', 'rejected', 'cancelled'],
   rejected: ['in_progress', 'review', 'cancelled'],
   merged: [],
+  done: [],
   cancelled: []
 }
 
@@ -308,7 +310,16 @@ export class BoardStore {
   async updateTask(
     id: string,
     actor: string,
-    patch: { status?: TaskStatus; note?: string; conflicts?: string[]; priority?: Priority; title?: string; worker?: string }
+    patch: {
+      status?: TaskStatus
+      note?: string
+      conflicts?: string[]
+      priority?: Priority
+      title?: string
+      worker?: string
+      lastRejection?: Rejection
+      reviewNote?: string
+    }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
@@ -317,9 +328,15 @@ export class BoardStore {
         if (!ALLOWED_TRANSITIONS[from].includes(patch.status)) {
           throw new InvalidTransitionError(id, from, patch.status)
         }
+        if (patch.status === 'done' && doc.reviewed) {
+          throw new Error(`任务 ${id} 已提交过合并请求，有代码改动的任务请走 merge_request，不能直接标为 done`)
+        }
         doc.status = patch.status
+        if (patch.status === 'review') doc.reviewed = true
       }
       if (patch.conflicts !== undefined) doc.conflicts = patch.conflicts
+      if (patch.lastRejection !== undefined) doc.lastRejection = patch.lastRejection
+      if (patch.reviewNote !== undefined) doc.reviewNote = patch.reviewNote
       const now = new Date()
       const trace: string[] = []
       const fromPriority = doc.priority

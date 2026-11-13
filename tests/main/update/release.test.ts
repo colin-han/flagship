@@ -1,0 +1,154 @@
+import { EventEmitter } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ReleaseState } from '../../../src/shared/ipc'
+import type { ProjectConfig } from '../../../src/shared/types'
+import { countUnreleased, listUnreleased, Releaser, type ReleaserDeps } from '../../../src/main/update/release'
+import type { GitRunner, SpawnFn } from '../../../src/main/update/selfUpdate'
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'fs-release-'))
+})
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })) // 后台的异步写可能与清理竞争：ENOTEMPTY 时重试
+
+function fakeGit(map: { count?: string; merges?: string; plain?: string; pkg?: string; error?: Error }): { git: GitRunner; calls: string[][] } {
+  const calls: string[][] = []
+  const git: GitRunner = (_cwd, args) => {
+    calls.push(args)
+    if (map.error) return Promise.reject(map.error)
+    if (args[0] === 'rev-list') return Promise.resolve(`${map.count ?? '0'}\n`)
+    if (args[0] === 'show') return Promise.resolve(map.pkg ?? '{"version":"0.2.0"}')
+    return Promise.resolve(args.includes('--merges') ? (map.merges ?? '') : (map.plain ?? ''))
+  }
+  return { git, calls }
+}
+
+describe('countUnreleased / listUnreleased', () => {
+  it('比较 main..develop 的提交数；没有或无法解析返回 0', async () => {
+    const { git, calls } = fakeGit({ count: '3' })
+    expect(await countUnreleased({ repoPath: '/r', source: 'develop', target: 'main', git })).toBe(3)
+    expect(calls).toEqual([['rev-list', '--count', 'main..develop']])
+    expect(await countUnreleased({ repoPath: '/r', source: 'develop', target: 'main', git: fakeGit({ count: '0' }).git })).toBe(0)
+    expect(await countUnreleased({ repoPath: '/r', source: 'develop', target: 'main', git: fakeGit({ count: 'x' }).git })).toBe(0)
+  })
+
+  it('优先列合并提交；没有合并提交时列普通提交', async () => {
+    const withMerges = fakeGit({ merges: "abc1234 Merge branch 'task/TK-1'\ndef5678 Merge branch 'task/TK-2'\n", plain: 'zzz plain' })
+    expect(await listUnreleased({ repoPath: '/r', source: 'develop', target: 'main', git: withMerges.git })).toEqual([
+      "abc1234 Merge branch 'task/TK-1'",
+      "def5678 Merge branch 'task/TK-2'"
+    ])
+    const plain = fakeGit({ merges: '', plain: 'zzz plain\n\n' })
+    expect(await listUnreleased({ repoPath: '/r', source: 'develop', target: 'main', git: plain.git })).toEqual(['zzz plain'])
+  })
+})
+
+const project: ProjectConfig = { slug: 'flagship', name: 'F', repoPath: '/repo', mainBranch: 'develop', goal: '', worktreeRoot: '/wt', sessions: [] }
+
+function fakeSpawn(code: number, rec: { args?: string[]; cwd?: string } = {}): SpawnFn {
+  return (_cmd, args, o) => {
+    Object.assign(rec, { args, cwd: o.cwd })
+    const child = new EventEmitter()
+    queueMicrotask(() => child.emit('close', code))
+    return child as never
+  }
+}
+
+function make(over: Partial<ReleaserDeps> = {}, git: GitRunner = fakeGit({ count: '4' }).git): { r: Releaser; states: ReleaseState[]; released: unknown[]; confirms: unknown[] } {
+  const states: ReleaseState[] = []
+  const released: unknown[] = []
+  const confirms: unknown[] = []
+  const r = new Releaser({
+    releaseBranch: 'main',
+    getProject: () => Promise.resolve(project),
+    logDir: dir,
+    onChange: (s) => void states.push(s),
+    onReleased: (i) => void released.push(i),
+    confirm: (i) => (confirms.push(i), Promise.resolve(true)),
+    git,
+    spawn: fakeSpawn(0),
+    ...over
+  })
+  return { r, states, released, confirms }
+}
+
+describe('Releaser', () => {
+  it('develop 有不在 main 中的提交：available；追平后回到 idle', async () => {
+    let count = '4'
+    const { r, states } = make({}, (_c, a) => Promise.resolve(a[0] === 'rev-list' ? count : ''))
+    await r.refresh()
+    expect(r.state).toEqual({ phase: 'available', ahead: 4, branch: 'develop', releaseBranch: 'main' })
+    count = '0'
+    await r.refresh()
+    expect(r.state).toEqual({ phase: 'idle' })
+    expect(states).toHaveLength(2)
+  })
+
+  it('没有待发布内容 / 找不到项目时保持 idle；git 出错只报告一次且保留状态', async () => {
+    const none = make({ getProject: () => Promise.resolve(undefined) })
+    await none.r.refresh()
+    expect(none.r.state).toEqual({ phase: 'idle' })
+    const errors: string[] = []
+    const bad = make({ onError: (m) => void errors.push(m) }, fakeGit({ error: new Error('boom') }).git)
+    await bad.r.refresh()
+    await bad.r.refresh()
+    expect(errors).toEqual(['检查待发布内容失败：boom'])
+  })
+
+  it('发布：确认 → 在仓库目录运行 scripts/release.sh <级别> → done（含版本号）并回调 onReleased', async () => {
+    const rec: { args?: string[]; cwd?: string } = {}
+    const { r, states, released, confirms } = make({ spawn: fakeSpawn(0, rec) })
+    await r.refresh()
+    const out = await r.release('minor')
+    expect(rec).toEqual({ args: ['scripts/release.sh', 'minor'], cwd: '/repo' })
+    expect(confirms).toEqual([{ level: 'minor', ahead: 4, branch: 'develop', releaseBranch: 'main' }])
+    expect(out).toMatchObject({ status: 'done', version: '0.2.0' })
+    expect(r.state).toMatchObject({ phase: 'done', version: '0.2.0' })
+    expect(states.map((s) => s.phase)).toEqual(['available', 'releasing', 'releasing', 'done'])
+    expect(released).toEqual([{ version: '0.2.0', level: 'minor', ahead: 4 }])
+  })
+
+  it('取消确认：不运行脚本，状态回到 available', async () => {
+    let ran = false
+    const { r } = make({ confirm: () => Promise.resolve(false), spawn: () => ((ran = true), fakeSpawn(0)('', [], { cwd: '', env: {}, stdout: 0 })) })
+    await r.refresh()
+    expect(await r.release('patch')).toEqual({ status: 'cancelled' })
+    expect(ran).toBe(false)
+    expect(r.state.phase).toBe('available')
+  })
+
+  it('脚本失败：状态 failed（带日志路径与原因），可重试；onReleased 不触发', async () => {
+    let code = 1
+    const { r, released } = make({ spawn: (c, a, o) => fakeSpawn(code)(c, a, o) })
+    await r.refresh()
+    const out = await r.release('patch')
+    expect(out).toMatchObject({ status: 'failed', error: '发布脚本退出码 1' })
+    expect(r.state).toMatchObject({ phase: 'failed', error: '发布脚本退出码 1' })
+    expect(released).toEqual([])
+    code = 0
+    expect(await r.release('patch')).toMatchObject({ status: 'done' })
+  })
+
+  it('没有待发布内容时拒绝；发布中拒绝重复触发；非法级别拒绝', async () => {
+    const idle = make({}, fakeGit({ count: '0' }).git)
+    expect(await idle.r.release('patch')).toMatchObject({ status: 'failed', error: '当前没有待发布的内容' })
+    const { r } = make()
+    await r.refresh()
+    const first = r.release('patch')
+    expect(await r.release('patch')).toMatchObject({ status: 'failed', error: '发布正在进行中' })
+    await first
+    // @ts-expect-error 非法级别
+    expect(await r.release('huge')).toMatchObject({ status: 'failed' })
+  })
+
+  it('发布后读不到版本号时标为 unknown，不影响结果；关闭提示后重新检查', async () => {
+    const { r } = make({}, (_c, a) => (a[0] === 'show' ? Promise.reject(new Error('no pkg')) : Promise.resolve(a[0] === 'rev-list' ? '4' : '')))
+    await r.refresh()
+    expect(await r.release('patch')).toMatchObject({ status: 'done', version: 'unknown' })
+    await r.dismiss()
+    expect(r.state.phase).toBe('available') // develop 仍领先（测试里的 git 恒返回 4）
+  })
+})

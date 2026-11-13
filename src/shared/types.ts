@@ -44,7 +44,17 @@ export type TaskStatus =
   | 'review'
   | 'rejected'
   | 'merged'
+  | 'done'
   | 'cancelled'
+export type RejectionReason = 'conflict' | 'checks_failed' | 'other'
+export interface Rejection {
+  reason: RejectionReason
+  at: string
+  conflicts?: string[]
+  note?: string
+  /** 失败命令的输出尾部（reason=checks_failed） */
+  checkOutput?: string
+}
 export type Priority = 'P0' | 'P1' | 'P2'
 export interface Task {
   id: string
@@ -57,6 +67,12 @@ export interface Task {
   worker?: string
   branch?: string
   conflicts?: string[]
+  /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
+  reviewed?: boolean
+  /** 最近一次合并被打回的结构化原因 */
+  lastRejection?: Rejection
+  /** reviewer 合并通过时附的（非阻塞）需求一致性意见 */
+  reviewNote?: string
   createdAt: string
   updatedAt: string
   body: string
@@ -65,6 +81,11 @@ export type EventKind =
   | 'user_input'
   | 'routed'
   | 'post_to_user'
+  | 'message_to_user'
+  | 'question_to_user'
+  | 'input_resent'
+  | 'task_review'
+  | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'
   | 'discussion_status'
@@ -75,6 +96,7 @@ export type EventKind =
   | 'session_started'
   | 'session_status'
   | 'session_env_mismatch'
+  | 'release'
   | 'error'
 export interface FlagshipEvent {
   seq: number
@@ -84,6 +106,8 @@ export interface FlagshipEvent {
   ref?: string
   /** routed 事件：被转发的那条 user_input 的 seq（输入 id） */
   inputSeq?: number
+  /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
+  mentions?: string[]
   text: string
 }
 

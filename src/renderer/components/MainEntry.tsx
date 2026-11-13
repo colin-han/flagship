@@ -2,17 +2,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
+import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { buildRouting, shortTarget, type Route } from '../routing'
 import { groupTimeline, type TimelineItem } from '../timelineGroups'
 import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 function kindClass(kind: FlagshipEvent['kind']): string {
   if (kind === 'user_input') return 'ev-user'
   if (kind === 'routed') return 'ev-routed'
-  if (kind === 'post_to_user') return 'ev-post'
+  if (kind === 'post_to_user' || kind === 'message_to_user') return 'ev-post'
+  if (kind === 'question_to_user') return 'ev-question'
   if (kind === 'error' || kind === 'session_env_mismatch') return 'ev-error'
   return 'ev-info'
 }
@@ -22,8 +25,22 @@ function formatTime(ts: string): string {
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-function RouteBadges({ routes, pending }: { routes: Route[]; pending: boolean }): React.JSX.Element | null {
+function RouteBadges({ seq, routes, pending, undelivered }: { seq: number; routes: Route[]; pending: boolean; undelivered: boolean }): React.JSX.Element | null {
   const slug = useStore((s) => s.currentSlug)
+  const resend = useStore((s) => s.resendInput)
+  // 超时仍没有转发记录：标为"未送达"（警示色），可重新发送（已转发的输入没有这个入口）。
+  if (routes.length === 0 && undelivered) {
+    return (
+      <span className="route-badges">
+        <span className="route-badge undelivered" title="超过 2 分钟没有被转发，triage 可能没有处理">
+          未送达
+        </span>
+        <button type="button" className="btn small" onClick={() => void resend(seq)}>
+          重新发送
+        </button>
+      </span>
+    )
+  }
   if (routes.length === 0) return pending ? <span className="route-badge pending">分诊中…</span> : null
   return (
     <span className="route-badges">
@@ -36,7 +53,64 @@ function RouteBadges({ routes, pending }: { routes: Route[]; pending: boolean })
   )
 }
 
-function EventRow({ event, routes, pending }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean }): React.JSX.Element {
+function MentionPicker({
+  items,
+  active,
+  onPick,
+  onHover
+}: {
+  items: MentionCandidate[]
+  active: number
+  onPick(c: MentionCandidate): void
+  onHover(i: number): void
+}): React.JSX.Element {
+  return (
+    <div className="mention-picker" role="listbox" aria-label="选择要 @ 的会话">
+      {items.length === 0 ? <div className="mention-empty">没有匹配的会话</div> : null}
+      {items.map((c, i) => (
+        <div
+          key={c.name}
+          role="option"
+          aria-selected={i === active}
+          className={`mention-item${i === active ? ' active' : ''}`}
+          // mousedown 而非 click：避免输入框先失焦
+          onMouseDown={(e) => {
+            e.preventDefault()
+            onPick(c)
+          }}
+          onMouseEnter={() => onHover(i)}
+        >
+          <span className={`dot dot-${c.status}`} />
+          <span className="mention-role">{c.role}</span>
+          {c.summary ? <span className="mention-summary">{c.summary}</span> : null}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** 提问卡片：标题、提问者、讨论状态；待回答时可"去回答"（打开讨论详情），已答复则标注。 */
+function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
+  const openDetail = useStore((s) => s.openDetail)
+  const status = useStore((s) => s.discussions.find((d) => d.id === event.ref)?.status)
+  const answered = status !== undefined && status !== 'needs-user'
+  return (
+    <div className={`question-card${answered ? ' answered' : ''}`} data-testid="question-card">
+      <div className="question-title">{event.text}</div>
+      <div className="question-meta">
+        <span>提问者：{event.actor}</span>
+        <span className={`tag ${answered ? 'tag-settled' : 'tag-needs-user'}`}>{answered ? '已答复' : '待你回答'}</span>
+        {event.ref && !answered ? (
+          <button type="button" className="btn small primary" onClick={() => openDetail(event.ref as string)}>
+            去回答
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function EventRow({ event, routes, pending, undelivered }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const cls = kindClass(event.kind)
   const summary = event.text.split('\n')[0]
@@ -46,15 +120,17 @@ function EventRow({ event, routes, pending }: { event: FlagshipEvent; routes?: R
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
         <span className="event-kind">{event.kind}</span>
-        {event.kind === 'user_input' ? <RouteBadges routes={routes ?? []} pending={pending === true} /> : null}
+        {event.kind === 'user_input' ? <RouteBadges seq={event.seq} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
         {event.ref ? (
           <button type="button" className="event-ref" onClick={() => openDetail(event.ref as string)}>
             {event.ref}
           </button>
         ) : null}
       </div>
-      {event.kind === 'post_to_user' ? (
+      {event.kind === 'post_to_user' || event.kind === 'message_to_user' ? (
         <Markdown>{event.text}</Markdown>
+      ) : event.kind === 'question_to_user' ? (
+        <QuestionCard event={event} />
       ) : event.kind === 'user_input' || event.kind === 'routed' ? (
         <div className="event-text">{event.text}</div>
       ) : (
@@ -101,6 +177,35 @@ export function MainEntry(): React.JSX.Element {
     })
   const sendUserInput = useStore((s) => s.sendUserInput)
   const [draft, setDraft] = useState('')
+  const sessions = useStore((s) => s.sessions)
+  const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
+  const taRef = useRef<HTMLTextAreaElement>(null)
+  const [caret, setCaret] = useState(0)
+  const [pickerDismissed, setPickerDismissed] = useState(false)
+  const [activeIdx, setActiveIdx] = useState(0)
+  const trigger: MentionTrigger | null = pickerDismissed ? null : mentionTrigger(draft, caret)
+  const candidates = useMemo(
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).map((c) => [c.role, c.taskFilter]))),
+    [sessions, project]
+  )
+  const matches = trigger ? filterCandidates(candidates, trigger.query) : []
+  const pickerOpen = trigger !== null
+  const active = Math.min(activeIdx, Math.max(0, matches.length - 1))
+
+  const pick = (c: MentionCandidate): void => {
+    if (!trigger) return
+    const r = applyMention(draft, caret, trigger, c.role)
+    setDraft(r.text)
+    setCaret(r.caret)
+    setActiveIdx(0)
+    requestAnimationFrame(() => {
+      const ta = taRef.current
+      if (ta) {
+        ta.focus()
+        ta.setSelectionRange(r.caret, r.caret)
+      }
+    })
+  }
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
@@ -138,6 +243,7 @@ export function MainEntry(): React.JSX.Element {
   return (
     <div className="main-entry">
       <UpdateBanner />
+      <ReleaseBanner />
       <div
         className="timeline"
         ref={listRef}
@@ -149,7 +255,7 @@ export function MainEntry(): React.JSX.Element {
         {events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
         {items.map((item) =>
           item.type === 'event' ? (
-            <EventRow key={item.event.seq} event={item.event} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} />
+            <EventRow key={item.event.seq} event={item.event} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />
           ) : (
             <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
           )
@@ -158,12 +264,38 @@ export function MainEntry(): React.JSX.Element {
       <div className="composer">
         <RestartHint active={dirty} />
         {sendError ? <div className="composer-error">{sendError}</div> : null}
+        {pickerOpen ? <MentionPicker items={matches} active={active} onPick={pick} onHover={setActiveIdx} /> : null}
         <textarea
+          ref={taRef}
           value={draft}
           rows={3}
-          placeholder="对团队说点什么（Enter 发送，Shift+Enter 换行）"
-          onChange={(e) => setDraft(e.target.value)}
+          placeholder="对团队说点什么（@ 指名会话；Enter 发送，Shift+Enter 换行）"
+          onChange={(e) => {
+            setDraft(e.target.value)
+            setCaret(e.target.selectionStart)
+            setPickerDismissed(false)
+            setActiveIdx(0)
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (pickerOpen) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                if (matches.length > 0) setActiveIdx((active + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+                return
+              }
+              if (e.key === 'Enter' || e.key === 'Tab') {
+                e.preventDefault()
+                if (matches[active]) pick(matches[active])
+                return
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setPickerDismissed(true)
+                return
+              }
+            }
             // 输入法选词时的 Enter 不算发送
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault()

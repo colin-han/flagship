@@ -2,7 +2,18 @@ import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { IDLE_UPDATE, IPC_PUSH, type InstallOutcome, type SessionAction, type UpdateState } from '../shared/ipc'
+import {
+  IDLE_UPDATE,
+  IPC_PUSH,
+  type InstallOutcome,
+  type MemoryView,
+  type ReleaseLevel,
+  type ReleaseOutcome,
+  type ReleaseState,
+  type SaveMemoryResult,
+  type SessionAction,
+  type UpdateState
+} from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
 import {
   ensureWorktree as realEnsureWorktree,
@@ -20,6 +31,7 @@ import type {
 } from '../shared/types'
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
+import { parseMentions } from '../shared/mentions'
 import { createProject, sessionNamesOf } from './project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
@@ -31,6 +43,17 @@ import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
+import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
+import { MemoryConflictError, MemoryStore } from './store/memoryStore'
+import {
+  countTaskChanges,
+  countUnfinished,
+  DEFAULT_TASK_REVIEW_INTERVAL_MIN,
+  reviewMessage,
+  SessionInjector,
+  shouldReview
+} from './project/taskReview'
+import { Releaser } from './update/release'
 import { SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
@@ -50,10 +73,17 @@ export interface AppSettings {
   releaseBranch?: string
   /** 是否发 macOS 系统通知，默认 true */
   notifications?: boolean
+  /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
+  taskReviewIntervalMin?: number
 }
 
 export const DEFAULT_SELF_PROJECT = 'flagship'
 export const DEFAULT_RELEASE_BRANCH = 'main'
+/** 用户在界面修改 memory 后注入给该会话的通知。 */
+const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'
+const RELEASE_CHECK_MS = 30_000
+const UNDELIVERED_CHECK_MS = 15_000
+const REVIEW_CHECK_MS = 60_000
 
 /** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
 export function loadSettings(dataDir: string): AppSettings {
@@ -72,7 +102,7 @@ export function loadSettings(dataDir: string): AppSettings {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch } = parsed as Record<string, unknown>
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin } = parsed as Record<string, unknown>
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -91,7 +121,10 @@ export function loadSettings(dataDir: string): AppSettings {
   if (releaseBranch !== undefined && (typeof releaseBranch !== 'string' || releaseBranch === '')) {
     throw new Error(`${file} 中 releaseBranch 必须是非空字符串`)
   }
-  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch }
+  if (taskReviewIntervalMin !== undefined && (typeof taskReviewIntervalMin !== 'number' || !Number.isInteger(taskReviewIntervalMin) || taskReviewIntervalMin < 0)) {
+    throw new Error(`${file} 中 taskReviewIntervalMin 必须是非负整数（分钟，0 = 关闭）`)
+  }
+  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin }
 }
 
 export type PtySpawner = (
@@ -137,6 +170,11 @@ export interface UpdateDeps {
   intervalMs?: number
 }
 
+/** 一键发布（D-2）相关依赖（测试注入）。 */
+export interface ReleaseDeps {
+  spawn?: SpawnFn
+}
+
 export interface AppControllerDeps {
   paths: AppPaths
   settings: AppSettings
@@ -146,6 +184,7 @@ export interface AppControllerDeps {
   /** 测试注入：替代真实 claude CLI */
   cli?: ClaudeCli
   update?: UpdateDeps
+  release?: ReleaseDeps
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
 }
@@ -164,6 +203,10 @@ interface ProjectContext {
   lastBridgeError?: string
   /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
   activated: boolean
+  /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
+  injectors: Map<string, SessionInjector>
+  /** 各角色的专属 memory */
+  memory: MemoryStore
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }
@@ -205,6 +248,14 @@ export class AppController {
   private readonly bindings = new Map<WindowId, string>()
   private lastProject: string | undefined
   private readonly updater: SelfUpdater
+  private readonly releaser: Releaser
+  private releaseTimer: ReturnType<typeof setInterval> | undefined
+  private undeliveredTimer: ReturnType<typeof setInterval> | undefined
+  private reviewTimer: ReturnType<typeof setInterval> | undefined
+  /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
+  private readonly reviewState = new Map<string, { at: number; seq: number }>()
+  private checkingReviews = false
+  private checkingUndelivered = false
   private readonly selfProject: string
   private readonly notifier: Notifier
   /** 新建窗口尚未加载完成时暂存的"打开详情"请求（窗口 → 引用），由 renderer 在项目就绪后取走 */
@@ -259,6 +310,17 @@ export class AppController {
       onError: (message) => console.error(`[更新] ${message}`),
       confirm: (state) => this.confirmInstall(state)
     })
+    this.releaser = new Releaser({
+      releaseBranch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+      getProject: () => this.store.get(this.selfProject),
+      logDir: join(deps.paths.dataDir, 'logs'),
+      git: deps.update?.git,
+      spawn: deps.release?.spawn,
+      onChange: (state) => this.pushProject(this.selfProject, IPC_PUSH.releaseStatus, state),
+      onReleased: (info) => this.recordRelease(info),
+      onError: (message) => console.error(`[发布] ${message}`),
+      confirm: (info) => this.confirmRelease(info)
+    })
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
       const ctx = this.activeContextOfSession(name)
@@ -270,6 +332,7 @@ export class AppController {
         ctx.lastBridgeError = undefined
         ctx.bridge.flush()
       }
+      ctx?.injectors.get(name)?.flush()
     })
   }
 
@@ -333,7 +396,10 @@ export class AppController {
     // app 自身项目有新的合并结果时立即重新检查新版本（不依赖是否有窗口）。
     if (cfg.slug === this.selfProject) {
       events.on('event', (e) => {
-        if (e.kind === 'merge_result') void this.updater.refresh()
+        if (e.kind === 'merge_result') {
+          void this.updater.refresh()
+          void this.releaser.refresh()
+        }
       })
     }
     const board = new BoardStore(dir, events)
@@ -371,7 +437,7 @@ export class AppController {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir) }
     return ctx
   }
 
@@ -422,12 +488,14 @@ export class AppController {
       this.pushProject(slug, IPC_PUSH.sessions, list)
       this.syncPty(ctx, list)
       ctx.bridge.flush()
+      this.flushInjectors(ctx)
     })
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
       if (!ctx.activated) return
       this.syncPty(ctx, ctx.sessions.list())
       ctx.bridge.flush()
+      this.flushInjectors(ctx)
     })
   }
 
@@ -465,6 +533,8 @@ export class AppController {
     if (slug === this.selfProject) {
       this.deps.host.send(windowId, IPC_PUSH.updateStatus, this.updater.state)
       void this.updater.refresh()
+      this.deps.host.send(windowId, IPC_PUSH.releaseStatus, this.releaser.state)
+      void this.releaser.refresh()
     }
     if (previous !== undefined && previous !== slug) this.releaseIfUnused(previous)
     this.saveState()
@@ -697,8 +767,169 @@ export class AppController {
 
   async sendUserInput(windowId: WindowId, text: string): Promise<void> {
     const ctx = this.requireBound(windowId)
-    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text })
-    ctx.bridge.userInput(text, event.seq)
+    const mentions = parseMentions(text, ctx.sessionNames)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, ...(mentions.length > 0 ? { mentions } : {}) })
+    ctx.bridge.userInput(text, event.seq, mentions)
+  }
+
+  /** 某会话的注入队列（按需创建）：只在会话空闲时写出，忙碌时排队。 */
+  private injectorFor(ctx: ProjectContext, sessionName: string): SessionInjector {
+    let inj = ctx.injectors.get(sessionName)
+    if (!inj) {
+      inj = new SessionInjector({
+        write: (n, text) => this.ptyHub.write(n, text),
+        sessionName,
+        getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
+        onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
+      })
+      ctx.injectors.set(sessionName, inj)
+    }
+    return inj
+  }
+
+  private flushInjectors(ctx: ProjectContext): void {
+    for (const inj of ctx.injectors.values()) inj.flush()
+  }
+
+  // ---- 各角色专属 memory（TK-34） ----
+
+  private requireRole(ctx: ProjectContext, role: string): void {
+    if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+  }
+
+  async getMemory(windowId: WindowId, role: string): Promise<MemoryView> {
+    const ctx = this.requireBound(windowId)
+    this.requireRole(ctx, role)
+    return ctx.memory.read(role)
+  }
+
+  /**
+   * 用户在界面保存某角色的 memory：version 不符（agent 刚改过）时不覆盖，带回当前内容；
+   * 成功后重写该角色的提示词（重启后生效）、记 memory_updated 事件，并通知该会话重新读取（它忙时排队）。
+   */
+  async saveMemory(windowId: WindowId, role: string, content: string, version: string): Promise<SaveMemoryResult> {
+    const ctx = this.requireBound(windowId)
+    this.requireRole(ctx, role)
+    let memory: MemoryView
+    try {
+      memory = await ctx.memory.update(role, content, version, USER)
+    } catch (e) {
+      if (e instanceof MemoryConflictError) return { ok: false, current: e.current }
+      throw e
+    }
+    await ctx.events.append({ actor: USER, kind: 'memory_updated', ref: role, text: `用户修改了 ${role} 的 memory` })
+    await this.refreshPromptOf(ctx, role)
+    const name = ctx.sessionNames[role]
+    if (name) this.injectorFor(ctx, name).enqueueOnce('memory-updated', MEMORY_UPDATED_MESSAGE)
+    return { ok: true, memory }
+  }
+
+  /** memory 变化后重写该角色的提示词文件：之后启动 / 重启的会话读到最新内容。 */
+  private async refreshPromptOf(ctx: ProjectContext, role: string): Promise<void> {
+    try {
+      await writePromptFiles(ctx.dir, [role], this.promptVarsOf(ctx.cfg))
+    } catch (e) {
+      console.error(`[memory] 重写 ${role} 的提示词失败：`, errMsg(e))
+    }
+  }
+
+  // ---- task-manager 例行走查（TK-33） ----
+
+  /** 开始定期检查是否该让 task-manager 走查未完成任务。 */
+  startTaskReviews(): void {
+    this.reviewTimer ??= setInterval(() => void this.checkTaskReviews(), REVIEW_CHECK_MS)
+  }
+
+  /**
+   * 对正在使用的项目：到了走查间隔、期间看板有任务变化、且存在未完成任务时，
+   * 向 task-manager 注入走查事件（它忙碌时排队到空闲再发），并在时间线记一条 task_review 事件。
+   */
+  async checkTaskReviews(now: number = Date.now()): Promise<void> {
+    if (this.checkingReviews) return
+    this.checkingReviews = true
+    try {
+      const intervalMin = this.deps.settings.taskReviewIntervalMin ?? DEFAULT_TASK_REVIEW_INTERVAL_MIN
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          await this.reviewTasksOf(ctx, now, intervalMin)
+        } catch (e) {
+          console.error(`[走查] 项目 ${ctx.cfg.slug} 触发走查失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingReviews = false
+    }
+  }
+
+  private async reviewTasksOf(ctx: ProjectContext, now: number, intervalMin: number): Promise<void> {
+    const name = ctx.sessionNames['task-manager']
+    const events = await ctx.events.list()
+    const lastSeq = events.at(-1)?.seq ?? 0
+    const state = this.reviewState.get(ctx.cfg.slug)
+    if (!state) {
+      // 第一次看到该项目：从现在开始计时与计数，不为历史变化触发走查。
+      this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
+      return
+    }
+    if (!name) return
+    const changes = countTaskChanges(events, state.seq)
+    const unfinished = countUnfinished(await ctx.board.listTasks())
+    if (!shouldReview({ now, lastAt: state.at, intervalMin, changes, unfinished, hasTaskManager: true })) return
+    this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
+    this.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes))
+    await ctx.events.append({
+      actor: APP_EVENT_ACTOR,
+      kind: 'task_review',
+      ref: name,
+      text: `已向 ${name} 发送例行走查（上次走查后看板有 ${changes} 处变化，${unfinished} 个未完成任务）`
+    })
+  }
+
+  // ---- 用户输入丢失检测与重发（TK-31） ----
+
+  /** 开始定期检查"用户输入长时间没被转发"。 */
+  startUndeliveredChecks(): void {
+    this.undeliveredTimer ??= setInterval(() => void this.checkUndelivered(), UNDELIVERED_CHECK_MS)
+  }
+
+  /**
+   * 正在使用的项目里，user_input 超过 2 分钟没有关联的 routed（原始发送或重发之后）时，
+   * 写一条带 inputSeq 的 error 事件：界面据此把消息气泡标为"未送达"。每次发送只告警一次。
+   */
+  async checkUndelivered(now: number = Date.now()): Promise<void> {
+    if (this.checkingUndelivered) return
+    this.checkingUndelivered = true
+    try {
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          for (const e of findUndelivered(await ctx.events.list(), now)) {
+            await ctx.events.append({
+              actor: APP_EVENT_ACTOR,
+              kind: 'error',
+              inputSeq: e.seq,
+              text: `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发（triage 可能没有处理），可在消息气泡上点"重新发送"`
+            })
+          }
+        } catch (e) {
+          console.error(`[投递] 检查项目 ${ctx.cfg.slug} 的未送达输入失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingUndelivered = false
+    }
+  }
+
+  /** 重新发送一条没有被转发的用户输入：沿用原编号再次注入 triage；已有转发记录的不允许重发。 */
+  async resendInput(windowId: WindowId, inputSeq: number): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    const events = await ctx.events.list()
+    const input = events.find((e) => e.seq === inputSeq && e.kind === 'user_input')
+    if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+    if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
+    await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
+    ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames))
   }
 
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----
@@ -838,6 +1069,10 @@ export class AppController {
 
   /** 开始定期检查新版本（仅 enabled 时生效）。 */
   startUpdateChecks(): void {
+    // 待发布内容（develop 领先 main）的检查不区分打包 / 开发模式。
+    void this.releaser.refresh()
+    this.releaseTimer ??= setInterval(() => void this.releaser.refresh(), RELEASE_CHECK_MS)
+
     void this.updater.start().catch((e: unknown) => console.error('[更新] 启动更新检查失败：', errMsg(e)))
   }
 
@@ -856,6 +1091,54 @@ export class AppController {
       detail: '将在仓库目录运行 scripts/install-local.sh 构建并覆盖安装，输出写入数据目录的 logs/ 下；安装完成后需重启 app 生效。',
       confirmLabel: '安装'
     })
+  }
+
+  // ---- 一键发布（D-2） ----
+
+  async getReleaseStatus(windowId: WindowId): Promise<ReleaseState> {
+    return this.bindings.get(windowId) === this.selfProject ? this.releaser.state : { phase: 'idle' }
+  }
+
+  async listUnreleased(windowId: WindowId): Promise<string[]> {
+    this.requireSelfWindow(windowId)
+    return this.releaser.list()
+  }
+
+  async startRelease(windowId: WindowId, level: ReleaseLevel): Promise<ReleaseOutcome> {
+    this.requireSelfWindow(windowId)
+    return this.releaser.release(level)
+  }
+
+  async dismissRelease(windowId: WindowId): Promise<void> {
+    this.requireSelfWindow(windowId)
+    await this.releaser.dismiss()
+  }
+
+  private requireSelfWindow(windowId: WindowId): void {
+    if (this.bindings.get(windowId) !== this.selfProject) throw new Error('此窗口不是 app 自身项目，无法发布')
+  }
+
+  private async confirmRelease(info: { level: ReleaseLevel; ahead: number; branch: string; releaseBranch: string }): Promise<boolean> {
+    const windowId = this.windowsOf(this.selfProject)[0]
+    if (windowId === undefined) return false
+    return this.deps.host.confirm(windowId, {
+      message: `确认发布（${info.level}）？${info.branch} 有 ${info.ahead} 个提交不在 ${info.releaseBranch} 中。`,
+      detail: `将运行 scripts/release.sh ${info.level}：从 ${info.releaseBranch} 建发布分支、合并 ${info.branch}、升版本号、运行全部检查，通过后 ${info.releaseBranch} 快进到发布分支并打本地 tag（不 push）。成功后 app 会自动更新；失败时 ${info.releaseBranch} 不会改动。`,
+      confirmLabel: '发布'
+    })
+  }
+
+  /** 发布成功：在 app 自身项目的时间线上记一条 release 事件。 */
+  private recordRelease(info: { version: string; level: ReleaseLevel; ahead: number }): void {
+    const ctx = this.contexts.get(this.selfProject)
+    if (!ctx) return
+    ctx.events
+      .append({
+        actor: APP_EVENT_ACTOR,
+        kind: 'release',
+        text: `已发布 v${info.version}（${info.level}，合入 ${info.ahead} 个提交），${this.deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH} 已快进；app 随后自动更新`
+      })
+      .catch((e: unknown) => console.error('[发布] 写入 release 事件失败：', errMsg(e)))
   }
 
   /**
@@ -949,13 +1232,21 @@ export class AppController {
       sessionNames: ctx.sessionNames,
       board: ctx.board,
       events: ctx.events,
-      sessions: ctx.sessions
+      sessions: ctx.sessions,
+      memory: ctx.memory,
+      onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role)
     }
   }
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
     this.updater.stop()
+    if (this.undeliveredTimer) clearInterval(this.undeliveredTimer)
+    this.undeliveredTimer = undefined
+    if (this.reviewTimer) clearInterval(this.reviewTimer)
+    this.reviewTimer = undefined
+    if (this.releaseTimer) clearInterval(this.releaseTimer)
+    this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)
     this.ptyHub.dispose()
   }

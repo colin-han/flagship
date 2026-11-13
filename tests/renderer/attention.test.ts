@@ -112,7 +112,7 @@ describe('isStalled', () => {
   })
 
   it('todo / merged / cancelled 不会停滞；updatedAt 无法解析时不算停滞', () => {
-    for (const status of ['todo', 'merged', 'cancelled'] as const) {
+    for (const status of ['todo', 'merged', 'done', 'cancelled'] as const) {
       expect(isStalled(taskAt('TK-1', status, 99 * 60 * MIN), NOW)).toBe(false)
     }
     expect(isStalled({ ...taskAt('TK-1', 'review', 0), updatedAt: 'garbage' }, NOW)).toBe(false)

@@ -10,6 +10,7 @@ import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/
 import type { ToolContext } from '../../../src/main/mcp/tools'
 import type { SessionManager } from '../../../src/main/session/sessionManager'
 import { BoardStore } from '../../../src/main/store/boardStore'
+import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { ProjectConfig } from '../../../src/shared/types'
 
@@ -31,6 +32,8 @@ const project: ProjectConfig = {
 let dir: string
 let events: EventLog
 let board: BoardStore
+let memory: MemoryStore
+let memoryChanges: string[]
 let server: { close(): Promise<void> } | undefined
 let port: number
 const clients: Client[] = []
@@ -58,6 +61,8 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'mcp-'))
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
+  memory = new MemoryStore(dir)
+  memoryChanges = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -70,7 +75,9 @@ beforeEach(async () => {
         sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer' },
         board,
         events,
-        sessions
+        sessions,
+        memory,
+        onMemoryChanged: (role) => void memoryChanges.push(role)
       } satisfies ToolContext
     }
   })
@@ -239,6 +246,38 @@ describe('mcp server', () => {
     ])
   })
 
+  it('merge_result 结构化打回：conflicts 默认 conflict；checks_failed 存检查输出并截断尾部；非法 reason 报错', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: false, conflicts: ['a.ts'] })
+    expect((await board.getTask('TK-1')).lastRejection).toMatchObject({ reason: 'conflict', conflicts: ['a.ts'] })
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    const big = 'x'.repeat(20000) + 'LAST-LINE'
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: false, reason: 'checks_failed', note: 'yarn test', checkOutput: big })
+    const t = await board.getTask('TK-1')
+    expect(t.lastRejection).toMatchObject({ reason: 'checks_failed', note: 'yarn test' })
+    expect(t.lastRejection?.conflicts).toBeUndefined()
+    expect(t.lastRejection?.checkOutput?.endsWith('LAST-LINE')).toBe(true)
+    expect((t.lastRejection?.checkOutput ?? '').length).toBeLessThan(8200)
+    expect((await call(w, 'merge_result', { taskId: 'TK-1', merged: false, reason: 'bogus' })).isError).toBe(true)
+  })
+
+  it('merge_result merged:true 的 note 存为 reviewNote，不产生 lastRejection', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: true, note: '与 D-2 略有出入' })
+    const t = await board.getTask('TK-1')
+    expect(t.reviewNote).toBe('与 D-2 略有出入')
+    expect(t.lastRejection).toBeUndefined()
+  })
+
   it('merge_result merged:true marks merged', async () => {
     const w = await connect('p-worker')
     await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
@@ -279,9 +318,88 @@ describe('mcp server', () => {
     expect((await call(w, 'route_note', { target: 'x', summary: 'y', inputSeq: 0 })).isError).toBe(true)
   })
 
-  it('post_to_user, route_note, project_info and session_hello', async () => {
+  it('question_to_user：新建 needs-user 讨论（提问者自动订阅、选项渲染）并写提问事件', async () => {
     const w = await connect('p-worker')
-    await call(w, 'post_to_user', { markdown: '**hi**' })
+    const r = await call(w, 'question_to_user', { title: '先做哪个？', body: '两个方案都可行。', options: ['方案 A', ' 方案 B ', ''] })
+    expect(r.isError).toBeFalsy()
+    expect(r.content[0].text).toContain('D-1')
+    const d = await board.getDiscussion('D-1')
+    expect(d).toMatchObject({ status: 'needs-user', title: '先做哪个？', createdBy: 'p-worker', subscribers: ['p-worker'] })
+    expect(d.body).toContain('两个方案都可行。')
+    expect(d.body).toContain('## 选项\n\n1. 方案 A\n2. 方案 B')
+    expect(d.body).toContain('请回复选项编号')
+    const all = await events.list()
+    expect(all.find((e) => e.kind === 'question_to_user')).toMatchObject({ actor: 'p-worker', ref: 'D-1', text: '先做哪个？' })
+    expect(all.some((e) => e.kind === 'discussion_created' && e.ref === 'D-1')).toBe(true)
+  })
+
+  it('question_to_user 没有选项时正文原样；标题不能为空', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'question_to_user', { title: 'Q', body: '自由回答即可' })
+    expect((await board.getDiscussion('D-1')).body).not.toContain('## 选项')
+    expect((await call(w, 'question_to_user', { title: '', body: 'x' })).isError).toBe(true)
+  })
+
+  it('post_to_user 是 message_to_user 的兼容别名（旧会话仍可用），工具描述标注已废弃', async () => {
+    const w = await connect('p-worker')
+    expect((await call(w, 'post_to_user', { markdown: 'old' })).isError).toBeFalsy()
+    expect((await events.list()).find((e) => e.text === 'old')).toMatchObject({ kind: 'message_to_user', actor: 'p-worker' })
+    const tools = (await w.listTools()).tools
+    expect(tools.find((t) => t.name === 'post_to_user')?.description).toContain('已废弃')
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['message_to_user', 'question_to_user']))
+  })
+
+  it('memory_get / memory_append / memory_update：按角色存取，写 memory_updated 事件并触发提示词刷新回调', async () => {
+    const w = await connect('p-worker')
+    const empty = await call(w, 'memory_get')
+    expect(empty.content[0].text).toContain('（空）')
+    const version = /version: (\w+)/.exec(empty.content[0].text)?.[1] ?? ''
+    expect((await call(w, 'memory_append', { note: '提交信息用英文' })).isError).toBeFalsy()
+    const got = await call(w, 'memory_get')
+    expect(got.content[0].text).toContain('提交信息用英文')
+    expect(got.content[0].text).toContain('最后修改：p-worker')
+    expect((await memory.read('worker')).content).toContain('提交信息用英文') // 按角色（sessionNames: worker → p-worker）存放
+    const v2 = /version: (\w+)/.exec(got.content[0].text)?.[1] ?? ''
+    expect(v2).not.toBe(version)
+    // 整理：version 正确 → 成功
+    expect((await call(w, 'memory_update', { content: '- 整理后\n', version: v2 })).isError).toBeFalsy()
+    expect((await memory.read('worker')).content).toBe('- 整理后\n')
+    const all = await events.list()
+    expect(all.filter((e) => e.kind === 'memory_updated').map((e) => [e.actor, e.ref])).toEqual([
+      ['p-worker', 'worker'],
+      ['p-worker', 'worker']
+    ])
+    expect(memoryChanges).toEqual(['worker', 'worker'])
+  })
+
+  it('memory_update 的 version 过期（用户或别人刚改过）：拒绝，返回当前内容，不覆盖', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'memory_append', { note: 'a' })
+    const stale = /version: (\w+)/.exec((await call(w, 'memory_get')).content[0].text)?.[1] ?? ''
+    await memory.update('worker', '用户在界面改的内容\n', stale, 'user')
+    const r = await call(w, 'memory_update', { content: '我的整理', version: stale })
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('刚被修改过')
+    expect(r.content[0].text).toContain('用户在界面改的内容')
+    expect((await memory.read('worker')).content).toBe('用户在界面改的内容\n')
+  })
+
+  it('memory_append 超过 16KB 上限：拒绝并提示整理；各角色的 memory 互相隔离', async () => {
+    const w = await connect('p-worker')
+    const r = await connect('p-reviewer')
+    await call(w, 'memory_append', { note: 'worker 的' })
+    expect((await call(r, 'memory_get')).content[0].text).toContain('（空）')
+    const v = /version: (\w+)/.exec((await call(w, 'memory_get')).content[0].text)?.[1] ?? ''
+    await call(w, 'memory_update', { content: 'x'.repeat(16 * 1024), version: v })
+    const big = await call(w, 'memory_append', { note: '再来一条' })
+    expect(big.isError).toBe(true)
+    expect(big.content[0].text).toContain('memory_update 整理')
+    expect((await call(w, 'memory_append', { note: '   ' })).isError).toBe(true)
+  })
+
+  it('message_to_user, route_note, project_info and session_hello', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'message_to_user', { markdown: '**hi**' })
     await call(w, 'route_note', { target: 'p-reviewer', summary: 'look' })
     const info = await call(w, 'project_info')
     expect(info.content[0].text).toContain('develop')
@@ -290,7 +408,8 @@ describe('mcp server', () => {
     await call(w, 'session_hello', { model: 'm', env: { A: 'set' } })
     expect(hellos).toEqual([{ session: 'p-worker', model: 'm' }])
     const all = await events.list()
-    expect(all.find((e) => e.kind === 'post_to_user')).toMatchObject({ actor: 'p-worker', text: '**hi**' })
+    expect(all.find((e) => e.kind === 'message_to_user')).toMatchObject({ actor: 'p-worker', text: '**hi**' })
+    expect(await board.listDiscussions()).toEqual([]) // 知会不进入讨论列表
     expect(all.find((e) => e.kind === 'routed')?.text).toBe('→ p-reviewer: look')
   })
 

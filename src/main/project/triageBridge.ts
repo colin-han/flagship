@@ -35,7 +35,7 @@ export interface TriageBridgeOptions {
  * 由 main 在会话状态变化时调用 flush() 按序写出。
  */
 export class TriageBridge {
-  private readonly queue: string[] = []
+  private readonly queue: { text: string; seq?: number }[] = []
   private flushing = false
 
   constructor(private readonly opts: TriageBridgeOptions) {}
@@ -43,9 +43,13 @@ export class TriageBridge {
   /**
    * 用户输入。seq 是该输入的 user_input 事件编号：注入时首行带 `[input #seq]`，
    * triage 转发后用 route_note(inputSeq) 把转发记录关联回这条输入。
+   * mentions 是 app 解析出的 @ 指名会话：首行追加 `[to: a, b]`，triage 只照此原样转发、不判断收件人。
    */
-  userInput(text: string, seq?: number): void {
-    this.enqueue(seq === undefined ? text : `[input #${seq}]\n${sanitizeInput(text)}`)
+  userInput(text: string, seq?: number, mentions: readonly string[] = []): void {
+    // 同一编号的输入还在队列里（triage 暂时不可写）时，重发不再入队第二份，避免 triage 恢复后收到重复消息。
+    if (seq !== undefined && this.queue.some((q) => q.seq === seq)) return
+    const to = mentions.length > 0 ? ` [to: ${mentions.join(', ')}]` : ''
+    this.enqueue(seq === undefined ? text : `[input #${seq}]${to}\n${sanitizeInput(text)}`, seq)
   }
 
   discussionReplied(d: Discussion, replyBody: string): void {
@@ -64,7 +68,7 @@ export class TriageBridge {
         const status = this.opts.getStatus()
         if (status !== 'idle' && status !== 'busy') return
         try {
-          this.opts.write(this.opts.triageName, wrapInput(this.queue[0]))
+          this.opts.write(this.opts.triageName, wrapInput(this.queue[0].text))
         } catch (e) {
           try {
             this.opts.onError?.(e)
@@ -80,8 +84,8 @@ export class TriageBridge {
     }
   }
 
-  private enqueue(text: string): void {
-    this.queue.push(sanitizeInput(text))
+  private enqueue(text: string, seq?: number): void {
+    this.queue.push({ text: sanitizeInput(text), seq })
     this.flush()
   }
 }

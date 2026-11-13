@@ -9,6 +9,7 @@ const TASK_RANK: Record<TaskStatus, number> = {
   claimed: 2,
   todo: 3,
   merged: 4,
+  done: 4,
   cancelled: 4
 }
 
@@ -90,5 +91,5 @@ export function isAttention(item: Discussion | Task, now?: number): boolean {
 }
 
 export function isTaskDone(t: Task): boolean {
-  return t.status === 'merged' || t.status === 'cancelled'
+  return t.status === 'merged' || t.status === 'done' || t.status === 'cancelled'
 }

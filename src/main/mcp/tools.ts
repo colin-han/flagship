@@ -1,10 +1,13 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { isWorker } from '../../shared/roles'
-import type { ProjectConfig, TaskStatus } from '../../shared/types'
+import { renderQuestionBody } from './question'
+import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
+import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
 import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
+import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -14,6 +17,10 @@ export interface ToolContext {
   board: BoardStore
   events: EventLog
   sessions: SessionManager
+  /** 各角色的专属 memory */
+  memory: MemoryStore
+  /** memory 被修改后回调（main 据此重写该角色的提示词文件，让重启后的会话读到最新内容） */
+  onMemoryChanged?: (role: string) => void
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -39,6 +46,7 @@ const taskStatus = z.enum([
   'review',
   'rejected',
   'merged',
+  'done',
   'cancelled'
 ])
 
@@ -221,7 +229,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: taskStatus.optional(),
@@ -263,20 +271,34 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'merge_result',
     {
-      description: '记录合并结果：merged=true 为已合并，否则为驳回并记录冲突文件',
+      description:
+        '记录合并结果：merged=true 为已合并（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
       inputSchema: {
         taskId: z.string(),
         merged: z.boolean(),
         conflicts: z.array(z.string()).optional(),
-        note: z.string().optional()
+        note: z.string().optional(),
+        reason: z.enum(['conflict', 'checks_failed', 'other']).optional(),
+        checkOutput: z.string().optional()
       }
     },
-    ({ taskId, merged, conflicts, note }) =>
+    ({ taskId, merged, conflicts, note, reason, checkOutput }) =>
       guarded(async () => {
+        const rejection: Rejection | undefined = merged
+          ? undefined
+          : {
+              reason: resolveRejectionReason(reason, conflicts),
+              at: new Date().toISOString(),
+              ...(conflicts && conflicts.length > 0 ? { conflicts } : {}),
+              ...(note?.trim() ? { note: note.trim() } : {}),
+              ...(checkOutput?.trim() ? { checkOutput: truncateCheckOutput(checkOutput) } : {})
+            }
         await board.updateTask(taskId, session, {
           status: merged ? 'merged' : 'rejected',
           conflicts: merged ? [] : (conflicts ?? []),
-          note
+          note,
+          ...(rejection ? { lastRejection: rejection } : {}),
+          ...(merged && note?.trim() ? { reviewNote: note.trim() } : {})
         })
         const detail = merged
           ? `已合并 ${taskId}`
@@ -286,12 +308,98 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
+  /** 本会话对应的角色名（memory 按角色存）。 */
+  const roleOfSession = (): string => {
+    const role = Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
+    if (!role) throw new Error(`无法确定会话 ${session} 的角色`)
+    return role
+  }
+
+  const formatMemory = (m: { content: string; version: string; updatedBy?: string; updatedAt?: string }): string =>
+    `version: ${m.version}${m.updatedBy ? `\n最后修改：${m.updatedBy}${m.updatedAt ? `（${m.updatedAt}）` : ''}` : ''}\n\n${m.content === '' ? '（空）' : m.content}`
+
   server.registerTool(
-    'post_to_user',
-    { description: '向用户发布一条 markdown 消息', inputSchema: { markdown: z.string() } },
+    'memory_get',
+    { description: '读取你自己的专属 memory 全文与 version（改写前先读，memory_update 需要这个 version）' },
+    () => guarded(async () => formatMemory(await ctx.memory.read(roleOfSession())))
+  )
+
+  server.registerTool(
+    'memory_append',
+    {
+      description:
+        '往你的专属 memory 追加一条（自动加时间戳）。用于记录用户或其他会话给你的持久性指令与偏好、被纠正过的做法、项目约定；不要记一次性任务细节、代码结构或 git 历史。文件上限 16KB，超出时先用 memory_update 整理',
+      inputSchema: { note: z.string().min(1) }
+    },
+    ({ note }) =>
+      guarded(async () => {
+        const role = roleOfSession()
+        const m = await ctx.memory.append(role, note, session)
+        await events.append({ actor: session, kind: 'memory_updated', ref: role, text: `追加 memory：${note.trim().split('\n')[0].slice(0, 60)}` })
+        ctx.onMemoryChanged?.(role)
+        return `已记入 memory（version: ${m.version}）`
+      })
+  )
+
+  server.registerTool(
+    'memory_update',
+    {
+      description:
+        '整体改写你的专属 memory（整理、去重、删除过时或冲突的条目）。version 必须是最近一次 memory_get 返回的值；不符说明 memory 刚被改过（可能是用户在界面编辑），会拒绝并返回当前内容，请据此重新整理',
+      inputSchema: { content: z.string(), version: z.string().min(1) }
+    },
+    ({ content, version }) =>
+      guarded(async () => {
+        const role = roleOfSession()
+        try {
+          const m = await ctx.memory.update(role, content, version, session)
+          await events.append({ actor: session, kind: 'memory_updated', ref: role, text: '整理 memory（改写）' })
+          ctx.onMemoryChanged?.(role)
+          return `已更新 memory（version: ${m.version}）`
+        } catch (e) {
+          if (e instanceof MemoryConflictError) throw new Error(`${e.message}\n\n当前内容（version: ${e.current.version}）：\n${e.current.content || '（空）'}`, { cause: e })
+          throw e
+        }
+      })
+  )
+
+  server.registerTool(
+    'message_to_user',
+    {
+      description: '向用户发布一条 markdown 消息（仅知会 / 汇报进展）；需要用户回答或决策的事不要用它，改用 question_to_user',
+      inputSchema: { markdown: z.string() }
+    },
     ({ markdown }) =>
       guarded(async () => {
-        await events.append({ actor: session, kind: 'post_to_user', text: markdown })
+        await events.append({ actor: session, kind: 'message_to_user', text: markdown })
+        return '已发送给用户'
+      })
+  )
+
+  server.registerTool(
+    'question_to_user',
+    {
+      description:
+        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。options 可选，给出编号选项。问题属于已有讨论时改用 discussion_reply(status="needs-user")',
+      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional() }
+    },
+    ({ title, body, options }) =>
+      guarded(async () => {
+        const d = await board.createDiscussion({ title, body: renderQuestionBody(body, options), needsUser: true, createdBy: session })
+        await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title })
+        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
+      })
+  )
+
+  server.registerTool(
+    'post_to_user',
+    {
+      description: '【已废弃】等同 message_to_user，仅为兼容尚未重启的旧会话；请改用 message_to_user（知会）或 question_to_user（提问）',
+      inputSchema: { markdown: z.string() }
+    },
+    ({ markdown }) =>
+      guarded(async () => {
+        await events.append({ actor: session, kind: 'message_to_user', text: markdown })
         return '已发送给用户'
       })
   )

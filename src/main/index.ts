@@ -228,6 +228,8 @@ if (settings) {
       }
       registerIpc(c, isAppUrl)
       c.startUpdateChecks()
+      c.startUndeliveredChecks()
+      c.startTaskReviews()
       installAppMenu({ onNewWindow: () => void createWindow() })
       app.on('activate', () => {
         if (windows.size === 0) createWindow()

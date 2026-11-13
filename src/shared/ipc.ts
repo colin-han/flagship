@@ -26,6 +26,36 @@ export type UpdateState =
 
 export const IDLE_UPDATE: UpdateState = { phase: 'idle' }
 
+/** 某角色的 memory：正文、版本（内容哈希）与最后修改者 / 时间。 */
+export interface MemoryView {
+  content: string
+  version: string
+  updatedBy?: string
+  updatedAt?: string
+}
+
+/** 保存 memory：ok=false 表示 version 与当前内容不符（agent 刚改过），带回当前内容。 */
+export type SaveMemoryResult = { ok: true; memory: MemoryView } | { ok: false; current: MemoryView }
+
+export type ReleaseLevel = 'patch' | 'minor' | 'major'
+
+/**
+ * 发布（D-2）：develop 有不在 main 中的提交时可一键发布，运行 scripts/release.sh：
+ * - available：有 ahead 个提交未发布；releasing：发布脚本运行中；
+ * - done：已发布 version（之后由自动更新接手）；failed：发布失败（main 未动）。
+ */
+export type ReleaseState =
+  | { phase: 'idle' }
+  | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
+  | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
+  | { phase: 'done'; version: string; logFile: string }
+  | { phase: 'failed'; error: string; logFile?: string }
+
+export type ReleaseOutcome =
+  | { status: 'cancelled' }
+  | { status: 'done'; logFile: string; version: string }
+  | { status: 'failed'; error: string; logFile?: string }
+
 export type InstallOutcome =
   | { status: 'cancelled' }
   | { status: 'done'; logFile: string }
@@ -50,6 +80,12 @@ export interface FlagshipApi {
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
   sendUserInput(text: string): Promise<void>
+  /** 重新发送一条没有被转发（未送达）的用户输入；已有转发记录的拒绝。 */
+  resendInput(inputSeq: number): Promise<void>
+  /** 读取某角色（本项目的会话）的 memory。 */
+  getMemory(role: string): Promise<MemoryView>
+  /** 保存 memory（带读取时的 version）；成功后向该会话注入"请重新读取"的通知。 */
+  saveMemory(role: string, content: string, version: string): Promise<SaveMemoryResult>
   pickDirectory(): Promise<string | undefined>
   defaultSessions(): Promise<SessionConfig[]>
   defaultWorktreeRoot(repo: string): Promise<string>
@@ -80,6 +116,15 @@ export interface FlagshipApi {
   getPendingDetail(): Promise<string | null>
   /** 通知点击：在已打开的项目窗口里打开详情。 */
   onOpenDetail(cb: (ref: string) => void): Unsubscribe
+  /** 发布状态；本窗口不是 app 自身项目时为 idle。 */
+  getReleaseStatus(): Promise<ReleaseState>
+  /** 待发布的合并提交（[查看]）。 */
+  listUnreleased(): Promise<string[]>
+  /** 确认后一键发布；取消返回 cancelled。 */
+  startRelease(level: ReleaseLevel): Promise<ReleaseOutcome>
+  /** 关闭 done / failed 提示。 */
+  dismissRelease(): Promise<void>
+  onReleaseStatus(cb: (state: ReleaseState) => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
@@ -106,6 +151,9 @@ export const IPC = {
   replyDiscussion: 'flagship:replyDiscussion',
   setDiscussionStatus: 'flagship:setDiscussionStatus',
   sendUserInput: 'flagship:sendUserInput',
+  resendInput: 'flagship:resendInput',
+  getMemory: 'flagship:getMemory',
+  saveMemory: 'flagship:saveMemory',
   pickDirectory: 'flagship:pickDirectory',
   defaultSessions: 'flagship:defaultSessions',
   defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
@@ -121,7 +169,11 @@ export const IPC = {
   relaunchApp: 'flagship:relaunchApp',
   dismissUpdateNotice: 'flagship:dismissUpdateNotice',
   reportRestartBlocked: 'flagship:reportRestartBlocked',
-  getPendingDetail: 'flagship:getPendingDetail'
+  getPendingDetail: 'flagship:getPendingDetail',
+  getReleaseStatus: 'flagship:getReleaseStatus',
+  listUnreleased: 'flagship:listUnreleased',
+  startRelease: 'flagship:startRelease',
+  dismissRelease: 'flagship:dismissRelease'
 } as const
 
 /** 推送通道（main → renderer）。 */
@@ -133,5 +185,6 @@ export const IPC_PUSH = {
   appError: 'flagship:push:appError',
   projectChanged: 'flagship:push:projectChanged',
   updateStatus: 'flagship:push:updateStatus',
-  openDetail: 'flagship:push:openDetail'
+  openDetail: 'flagship:push:openDetail',
+  releaseStatus: 'flagship:push:releaseStatus'
 } as const

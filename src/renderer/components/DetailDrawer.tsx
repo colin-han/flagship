@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { isTaskDone } from '../attention'
+import { REJECTION_LABEL } from '@shared/rejection'
+import { showsRejection } from '../rejectionLogic'
 import { Markdown } from './Markdown'
 import { isWorker } from '@shared/roles'
 import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
-import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import { DISCUSSION_STATUS_LABEL, MEMORY_REF_PREFIX, memoryRef, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import { MemoryPanel } from './MemoryPanel'
 import {
   clampDrawerWidth,
   DRAWER_DEFAULT_WIDTH,
@@ -112,6 +115,36 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   )
 }
 
+/** 最近一次打回的结构化原因：类型标签、冲突文件、可折叠的检查输出。 */
+function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
+  const r = t.lastRejection
+  if (!r || !showsRejection(t)) return null
+  return (
+    <div className="drawer-rejection" data-testid="rejection-card">
+      <div className="rejection-head">
+        <span className="tag tag-rejected">打回：{REJECTION_LABEL[r.reason]}</span>
+        <span className="hint">{new Date(r.at).toLocaleString('zh-CN', { hour12: false })}</span>
+      </div>
+      {r.conflicts && r.conflicts.length > 0 ? (
+        <ul>
+          {r.conflicts.map((f) => (
+            <li key={f} className="mono">
+              {f}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {r.note ? <div className="rejection-note">{r.note}</div> : null}
+      {r.checkOutput ? (
+        <details>
+          <summary>检查输出</summary>
+          <pre className="rejection-output">{r.checkOutput}</pre>
+        </details>
+      ) : null}
+    </div>
+  )
+}
+
 function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   return (
     <>
@@ -123,7 +156,14 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
         <Field label="发起">{person(t.createdBy)}</Field>
       </div>
-      {t.conflicts && t.conflicts.length > 0 ? (
+      <RejectionCard t={t} />
+      {t.reviewNote ? (
+        <div className="drawer-review-note">
+          <div className="field-label">审查意见（不阻塞合并）</div>
+          <Markdown>{t.reviewNote}</Markdown>
+        </div>
+      ) : null}
+      {t.conflicts && t.conflicts.length > 0 && !showsRejection(t) ? (
         <div className="drawer-conflicts">
           <div className="field-label">冲突文件</div>
           <ul>
@@ -187,6 +227,7 @@ function NewWorkerForm(): React.JSX.Element {
 function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
+  const openDetail = useStore((st) => st.openDetail)
   const setNotice = useStore((st) => st.setRosterNotice)
   const sessionAction = useStore((st) => st.sessionAction)
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
@@ -253,6 +294,9 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         }}
       >
         打开会话
+      </button>{' '}
+      <button type="button" className="btn" onClick={() => openDetail(memoryRef(s.role))}>
+        Memory
       </button>
       {config ? (
         <section className="drawer-section">
@@ -396,7 +440,11 @@ export function DetailDrawer(): React.JSX.Element | null {
 
   let title: string
   let content: React.JSX.Element
-  if (detailRef === NEW_WORKER_REF) {
+  if (detailRef.startsWith(MEMORY_REF_PREFIX)) {
+    const role = detailRef.slice(MEMORY_REF_PREFIX.length)
+    title = `${role} 的 memory`
+    content = <MemoryPanel key={role} role={role} />
+  } else if (detailRef === NEW_WORKER_REF) {
     title = '新增 worker'
     content = <NewWorkerForm />
   } else if (detailRef.startsWith(WORKER_REF_PREFIX)) {
