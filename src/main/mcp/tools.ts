@@ -40,6 +40,7 @@ const taskStatus = z.enum([
   'review',
   'rejected',
   'merged',
+  'done',
   'cancelled'
 ])
 
@@ -222,7 +223,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: taskStatus.optional(),

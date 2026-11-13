@@ -44,6 +44,7 @@ export type TaskStatus =
   | 'review'
   | 'rejected'
   | 'merged'
+  | 'done'
   | 'cancelled'
 export type Priority = 'P0' | 'P1' | 'P2'
 export interface Task {
@@ -57,6 +58,8 @@ export interface Task {
   worker?: string
   branch?: string
   conflicts?: string[]
+  /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
+  reviewed?: boolean
   createdAt: string
   updatedAt: string
   body: string

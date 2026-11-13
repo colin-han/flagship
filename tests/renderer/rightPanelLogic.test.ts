@@ -24,6 +24,12 @@ describe('splitTasks', () => {
     expect(done.map((t) => t.id).sort()).toEqual(['TK-1', 'TK-3'])
   })
 
+  it('done 与 merged / cancelled 一样算已完成', () => {
+    const { open, done } = splitTasks([task('TK-1', 'done'), task('TK-2', 'in_progress')], NOW)
+    expect(open.map((t) => t.id)).toEqual(['TK-2'])
+    expect(done.map((t) => t.id)).toEqual(['TK-1'])
+  })
+
   it('已完成按更新时间倒序（最近完成的在上）', () => {
     const { done } = splitTasks(
       [task('TK-1', 'merged', '2026-02-01T08:00:00Z'), task('TK-2', 'cancelled', '2026-02-01T11:00:00Z'), task('TK-3', 'merged', '2026-02-01T09:30:00Z')],

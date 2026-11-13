@@ -13,6 +13,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   review: '待审查',
   rejected: '被打回',
   merged: '已合并',
+  done: '已完成',
   cancelled: '已取消'
 }
 
