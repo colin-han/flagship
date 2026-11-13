@@ -120,25 +120,26 @@ describe('mcp server', () => {
   })
 
   it('oversize body gets 413', async () => {
+    // 等整个上传写完且连接关闭后再结束用例，避免 afterEach 关服务时客户端仍在写而产生 EPIPE。
     const status = await new Promise<number>((resolve, reject) => {
+      let code: number | undefined
       const req = httpRequest(
         {
           host: '127.0.0.1',
           port,
           path: '/mcp/p/p-worker',
           method: 'POST',
+          agent: false,
           headers: { Authorization: 'Bearer tok-w', 'Content-Type': 'application/json' }
         },
         (res) => {
+          code = res.statusCode
           res.resume()
-          resolve(res.statusCode ?? 0)
         }
       )
-      // 响应送达后连接被关闭，客户端写入可能 EPIPE，属预期。
-      req.on('error', () => undefined)
-      req.on('close', () => reject(new Error('no response')))
-      req.write(Buffer.alloc(5 * 1024 * 1024, 120))
-      req.end()
+      req.on('error', reject)
+      req.on('close', () => (code === undefined ? reject(new Error('no response')) : resolve(code)))
+      req.end(Buffer.alloc(5 * 1024 * 1024, 120))
     })
     expect(status).toBe(413)
   })
