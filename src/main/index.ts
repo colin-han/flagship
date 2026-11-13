@@ -3,7 +3,8 @@ import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, shell } from 'electron'
 import type * as NodePty from 'node-pty'
 import { APP_NAME } from '@shared/version'
-import { AppController, loadSettings, type AppSettings } from './appController'
+import { AppController, loadSettings, type AppSettings, type WindowHost } from './appController'
+import { installAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppPaths } from './paths'
@@ -12,7 +13,11 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-let mainWindow: BrowserWindow | null = null
+/** windowId（webContents.id）→ 窗口；每个窗口至多绑定一个项目。 */
+const windows = new Map<number, BrowserWindow>()
+/** 最近获得焦点的窗口，second-instance 时聚焦它。 */
+let lastFocusedId: number | undefined
+let controller: AppController | undefined
 
 const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
 const rendererFile = join(__dirname, '../renderer/index.html')
@@ -39,7 +44,8 @@ function openExternally(raw: string): void {
   }
 }
 
-function createWindow(): void {
+/** 新建一个窗口（显示项目选择/新建界面），返回窗口编号。 */
+function createWindow(): number {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -50,7 +56,10 @@ function createWindow(): void {
       nodeIntegration: false
     }
   })
-  mainWindow = win
+  // 窗口销毁后 webContents 不可再访问，先记下编号。
+  const id = win.webContents.id
+  windows.set(id, win)
+  lastFocusedId = id
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternally(url)
     return { action: 'deny' }
@@ -66,14 +75,43 @@ function createWindow(): void {
     void win.loadFile(rendererFile)
   }
   win.on('page-title-updated', (e) => e.preventDefault())
-  win.on('closed', () => {
-    if (mainWindow === win) mainWindow = null
+  win.on('focus', () => {
+    lastFocusedId = id
   })
+  win.on('closed', () => {
+    windows.delete(id)
+    if (lastFocusedId === id) lastFocusedId = undefined
+    controller?.windowClosed(id)
+  })
+  return id
 }
 
-function push(channel: string, ...args: unknown[]): void {
-  for (const w of BrowserWindow.getAllWindows()) {
-    if (!w.isDestroyed()) w.webContents.send(channel, ...args)
+function focusWindow(id: number): void {
+  const win = windows.get(id)
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+const windowHost: WindowHost = {
+  send(id, channel, ...args) {
+    const win = windows.get(id)
+    if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
+  },
+  broadcast(channel, ...args) {
+    for (const win of windows.values()) {
+      if (!win.isDestroyed()) win.webContents.send(channel, ...args)
+    }
+  },
+  focus: focusWindow,
+  exists: (id) => {
+    const win = windows.get(id)
+    return win !== undefined && !win.isDestroyed()
+  },
+  onWindowProject(id, project) {
+    const win = windows.get(id)
+    if (win && !win.isDestroyed()) win.setTitle(project ? `${APP_NAME} — ${project.name}` : APP_NAME)
   }
 }
 
@@ -96,13 +134,15 @@ if (settings) {
     app.quit()
   } else {
     const appSettings = settings
-    let controller: AppController | undefined
     let mcp: { close(): Promise<void> } | undefined
 
     app.on('second-instance', () => {
-      if (!mainWindow) return
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
+      const id = lastFocusedId ?? [...windows.keys()].at(-1)
+      if (id === undefined) {
+        if (controller) createWindow()
+        return
+      }
+      focusWindow(id)
     })
 
     void app.whenReady().then(async () => {
@@ -121,7 +161,7 @@ if (settings) {
       const c = new AppController({
         paths,
         settings: appSettings,
-        push,
+        host: windowHost,
         spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts })
       })
       controller = c
@@ -138,11 +178,18 @@ if (settings) {
         return
       }
       registerIpc(c, isAppUrl)
-      createWindow()
-      void c.openLastProject()
+      installAppMenu({ onNewWindow: () => void createWindow() })
       app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) createWindow()
+        if (windows.size === 0) createWindow()
       })
+      // 恢复上次各窗口打开的项目；没有可恢复的就开一个空窗口。
+      const slugs = await c.projectsToRestore()
+      if (slugs.length === 0) createWindow()
+      for (const slug of slugs) void c.restoreProject(createWindow(), slug)
+    })
+
+    app.on('before-quit', () => {
+      controller?.prepareQuit()
     })
 
     app.on('will-quit', () => {

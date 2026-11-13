@@ -68,7 +68,7 @@ export const useStore = create<UiState>((set, get) => {
 
     init() {
       const api = window.flagship
-      /** 激活项目变化（含启动时的上次项目、创建项目）：换项目则重置视图并重新载入。 */
+      /** 本窗口的项目变化（含启动恢复、创建项目、切换项目）：换项目则重置视图并重新载入。 */
       const applyProject = (project: ProjectConfig): void => {
         const changed = get().currentSlug !== project.slug
         set((s) => ({
@@ -104,7 +104,13 @@ export const useStore = create<UiState>((set, get) => {
           get().reportError(`初始化失败：${errMsg(e)}`)
         }
       })()
-      return () => unsubs.forEach((u) => u())
+      // 其他窗口可能新建了项目：本窗口回到前台时刷新项目列表。
+      const onFocus = (): void => void get().refreshProjects()
+      window.addEventListener('focus', onFocus)
+      return () => {
+        unsubs.forEach((u) => u())
+        window.removeEventListener('focus', onFocus)
+      }
     },
 
     async refreshProjects() {
@@ -122,7 +128,7 @@ export const useStore = create<UiState>((set, get) => {
         get().reportError(`打开项目 ${slug} 失败：${errMsg(e)}`)
         return
       }
-      // 视图重置与数据载入由 onProjectChanged 推送驱动；这里只兜底刷新会话。
+      // 视图重置与数据载入由 onProjectChanged 推送驱动（项目已在其他窗口打开时主进程只聚焦那个窗口，本窗口不变）；这里只兜底刷新会话。
       try {
         set({ sessions: await window.flagship.getSessions() })
       } catch (e) {

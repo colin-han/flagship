@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { IPC_PUSH, type SessionAction } from '../shared/ipc'
@@ -20,8 +19,9 @@ import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { cleanEnv } from './session/envProfile'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
-import { SessionManager } from './session/sessionManager'
+import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { writeFileAtomic } from './store/atomicFile'
+import { loadAppState, serializeAppState } from './store/appState'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { ProjectStore, validateSlug } from './store/projectStore'
@@ -65,13 +65,30 @@ export type PtySpawner = (
   opts: { cwd: string; cols: number; rows: number; env: Record<string, string> }
 ) => PtyProcess
 
+/** 窗口宿主：主进程对 BrowserWindow 的抽象（windowId 即 webContents.id），便于测试注入。 */
+export interface WindowHost {
+  /** 只发给指定窗口 */
+  send: (windowId: number, channel: string, ...args: unknown[]) => void
+  /** 发给全部窗口 */
+  broadcast: (channel: string, ...args: unknown[]) => void
+  /** 把窗口提到前台 */
+  focus: (windowId: number) => void
+  /** 窗口是否仍然存在（未销毁） */
+  exists: (windowId: number) => boolean
+  /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
+  onWindowProject: (windowId: number, project: ProjectConfig | null) => void
+}
+
 export interface AppControllerDeps {
   paths: AppPaths
   settings: AppSettings
-  /** main → renderer 推送 */
-  push: (channel: string, ...args: unknown[]) => void
+  host: WindowHost
   /** node-pty 的 spawn（只在 main 中加载 node-pty） */
   spawnPty: PtySpawner
+  /** 测试注入：替代真实 claude CLI */
+  cli?: ClaudeCli
+  /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
+  session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
 }
 
 interface ProjectContext {
@@ -84,6 +101,8 @@ interface ProjectContext {
   sessions: SessionManager
   bridge: TriageBridge
   lastBridgeError?: string
+  /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
+  activated: boolean
 }
 
 const USER = 'user'
@@ -104,25 +123,43 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-/** 主进程业务组装：当前打开的项目、会话、看板、PTY、TriageBridge，以及 MCP 的会话鉴权。 */
+/** 窗口编号：webContents.id。 */
+export type WindowId = number
+
+/**
+ * 主进程业务组装：多个项目的上下文（会话、看板、PTY、TriageBridge）、窗口↔项目绑定，以及 MCP 的会话鉴权。
+ *
+ * - 每个项目至多一个 ProjectContext；窗口只是"使用者"：有窗口绑定时才轮询/挂载终端/推送，
+ *   没有窗口时上下文保留（不轮询），继续服务该项目 agent 的 MCP 调用。
+ * - 每个窗口至多绑定一个项目，一个项目至多被一个窗口打开。
+ */
 export class AppController {
   readonly ptyHub: PtyHub
   private readonly store: ProjectStore
   private readonly stateFile: string
-  private active: ProjectContext | undefined
+  private readonly contexts = new Map<string, ProjectContext>()
+  /** windowId → slug（Map 的插入顺序即 state.json 中 openProjects 的顺序） */
+  private readonly bindings = new Map<WindowId, string>()
+  private lastProject: string | undefined
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
   private opChain: Promise<unknown> = Promise.resolve()
+  private stateChain: Promise<unknown> = Promise.resolve()
+  /** 退出过程中窗口会被逐个关闭，此时不能再把"窗口都关了"写进 state.json。 */
+  private quitting = false
   private readonly appErrors: string[] = []
 
   constructor(private readonly deps: AppControllerDeps) {
     this.store = new ProjectStore(deps.paths)
     this.stateFile = join(deps.paths.dataDir, 'state.json')
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
-    this.ptyHub.on('data', (name, chunk) => deps.push(IPC_PUSH.ptyData, name, chunk))
+    this.ptyHub.on('data', (name, chunk) => {
+      const ctx = this.activeContextOfSession(name)
+      if (ctx) this.pushProject(ctx.cfg.slug, IPC_PUSH.ptyData, name, chunk)
+    })
     this.ptyHub.on('attached', (name) => {
-      const ctx = this.active
+      const ctx = this.activeContextOfSession(name)
       if (ctx && name === ctx.triageName) {
         ctx.lastBridgeError = undefined
         ctx.bridge.flush()
@@ -142,19 +179,29 @@ export class AppController {
   }
 
   private cli(): ClaudeCli {
-    this.cliInstance ??= createClaudeCli({ binary: this.claudeBinary() })
+    this.cliInstance ??= this.deps.cli ?? createClaudeCli({ binary: this.claudeBinary() })
     return this.cliInstance
+  }
+
+  /** 正在被窗口使用（已激活）、且拥有该会话名的项目上下文。 */
+  private activeContextOfSession(name: string): ProjectContext | undefined {
+    for (const ctx of this.contexts.values()) {
+      if (ctx.activated && Object.values(ctx.sessionNames).includes(name)) return ctx
+    }
+    return undefined
   }
 
   /** R8：以 claude agents 的实时结果判断存活，避免 attach 复活已停止的会话。 */
   private async isAlive(name: string, bgId: string): Promise<boolean> {
-    if (!this.active || !Object.values(this.active.sessionNames).includes(name)) return false
+    if (!this.activeContextOfSession(name)) return false
     const alive = await this.cli().listAlive()
     return alive.some((a) => a.name === name && a.id === bgId)
   }
 
   private spawnAttach(req: { name: string; bgId: string; cols: number; rows: number }): PtyProcess {
-    const rt = this.active?.sessions.list().find((r) => r.name === req.name)
+    const rt = this.activeContextOfSession(req.name)
+      ?.sessions.list()
+      .find((r) => r.name === req.name)
     if (!rt?.cwd) throw new Error(`会话 ${req.name} 的工作目录未知`)
     // 最小环境；attach 输出给 xterm.js 渲染，固定 TERM；Finder 启动时可能没有 LANG。
     const env = { ...cleanEnv(process.env), TERM: 'xterm-256color', LANG: process.env.LANG ?? 'en_US.UTF-8' }
@@ -185,6 +232,7 @@ export class AppController {
     })
     const board = new BoardStore(dir, events)
     const sessions = new SessionManager({
+      ...this.deps.session,
       cli: this.cli(),
       events,
       paths,
@@ -201,7 +249,7 @@ export class AppController {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, events, board, sessions, bridge }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, events, board, sessions, bridge, activated: false }
     return ctx
   }
 
@@ -215,43 +263,53 @@ export class AppController {
       .catch((err: unknown) => console.error('[TriageBridge] 写入 error 事件失败：', errMsg(err)))
   }
 
-  private deactivate(): void {
-    const old = this.active
-    if (!old) return
-    this.active = undefined
-    old.sessions.stopPolling()
-    old.sessions.removeAllListeners('change')
-    old.sessions.removeAllListeners('polled')
-    old.events.removeAllListeners('event')
-    for (const name of Object.values(old.sessionNames)) this.ptyHub.detach(name)
+  /** 绑定了该项目的窗口。 */
+  private windowsOf(slug: string): WindowId[] {
+    return [...this.bindings].filter(([, s]) => s === slug).map(([id]) => id)
   }
 
+  /** 只发给绑定了该项目的窗口。 */
+  private pushProject(slug: string, channel: string, ...args: unknown[]): void {
+    for (const id of this.windowsOf(slug)) this.deps.host.send(id, channel, ...args)
+  }
+
+  /** 停止轮询、断开 PTY、摘掉监听；上下文本身保留以继续服务 MCP（不停止 claude 后台会话）。 */
+  private deactivate(ctx: ProjectContext): void {
+    if (!ctx.activated) return
+    ctx.activated = false
+    ctx.sessions.stopPolling()
+    ctx.sessions.removeAllListeners('change')
+    ctx.sessions.removeAllListeners('polled')
+    ctx.events.removeAllListeners('event')
+    for (const name of Object.values(ctx.sessionNames)) this.ptyHub.detach(name)
+  }
+
+  /** 首次有窗口使用时激活（幂等）。 */
   private activate(ctx: ProjectContext): void {
-    this.deactivate()
-    this.active = ctx
+    if (ctx.activated) return
+    ctx.activated = true
+    const slug = ctx.cfg.slug
     ctx.events.on('event', (e: FlagshipEvent) => {
-      this.deps.push(IPC_PUSH.event, e)
-      if (BOARD_KINDS.has(e.kind)) this.deps.push(IPC_PUSH.boardChanged)
+      this.pushProject(slug, IPC_PUSH.event, e)
+      if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
     })
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
-      if (this.active !== ctx) return
-      this.deps.push(IPC_PUSH.sessions, list)
+      if (!ctx.activated) return
+      this.pushProject(slug, IPC_PUSH.sessions, list)
       this.syncPty(ctx, list)
       ctx.bridge.flush()
     })
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
-      if (this.active !== ctx) return
+      if (!ctx.activated) return
       this.syncPty(ctx, ctx.sessions.list())
       ctx.bridge.flush()
     })
-    this.deps.push(IPC_PUSH.projectChanged, ctx.cfg)
-    this.deps.push(IPC_PUSH.sessions, ctx.sessions.list())
   }
 
   /** 存活会话保持挂载；停止/失败的会话断开（重连前 PtyHub 仍会再次确认存活）。 */
   private syncPty(ctx: ProjectContext, list: SessionRuntime[]): void {
-    if (this.active !== ctx) return
+    if (!ctx.activated) return
     for (const rt of list) {
       if (ALIVE.has(rt.status) && rt.bgId) this.ptyHub.ensure(rt.name, rt.bgId)
       else if (rt.status === 'offline' || rt.status === 'failed') this.ptyHub.detach(rt.name)
@@ -263,11 +321,46 @@ export class AppController {
     try {
       await ctx.sessions.reconcile()
     } finally {
-      if (this.active === ctx) {
+      if (ctx.activated) {
         ctx.sessions.startPolling()
         this.syncPty(ctx, ctx.sessions.list())
       }
     }
+  }
+
+  /** 把窗口绑定到项目（项目上下文须已登记）：激活项目、通知该窗口、释放窗口原来的项目、保存状态。 */
+  private bind(windowId: WindowId, ctx: ProjectContext): void {
+    const slug = ctx.cfg.slug
+    const previous = this.bindings.get(windowId)
+    this.bindings.set(windowId, slug)
+    this.lastProject = slug
+    this.activate(ctx)
+    this.deps.host.onWindowProject(windowId, ctx.cfg)
+    this.deps.host.send(windowId, IPC_PUSH.projectChanged, ctx.cfg)
+    this.deps.host.send(windowId, IPC_PUSH.sessions, ctx.sessions.list())
+    if (previous !== undefined && previous !== slug) this.releaseIfUnused(previous)
+    this.saveState()
+  }
+
+  /** 没有窗口在用该项目时停止它的轮询与终端挂载。 */
+  private releaseIfUnused(slug: string): void {
+    if (this.windowsOf(slug).length > 0) return
+    const ctx = this.contexts.get(slug)
+    if (ctx) this.deactivate(ctx)
+  }
+
+  /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
+  windowClosed(windowId: WindowId): void {
+    const slug = this.bindings.get(windowId)
+    if (slug === undefined) return
+    this.bindings.delete(windowId)
+    this.releaseIfUnused(slug)
+    this.saveState()
+  }
+
+  /** 应用开始退出：此后窗口的关闭不再改写 state.json（保证下次启动能恢复各项目窗口）。 */
+  prepareQuit(): void {
+    this.quitting = true
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -276,17 +369,24 @@ export class AppController {
     return run
   }
 
-  private async saveLastProject(slug: string): Promise<void> {
-    await writeFileAtomic(this.stateFile, `${JSON.stringify({ lastProject: slug }, null, 2)}\n`)
+  /** 状态保存串行执行、失败只上报，不阻塞业务。 */
+  private saveState(): void {
+    if (this.quitting) return
+    const state = { openProjects: [...new Set(this.bindings.values())], lastProject: this.lastProject }
+    this.stateChain = this.stateChain
+      .then(() => writeFileAtomic(this.stateFile, serializeAppState(state)))
+      .catch((e: unknown) => this.reportAppError(`保存 ${this.stateFile} 失败：${errMsg(e)}`))
   }
 
-  private requireActive(): ProjectContext {
-    if (!this.active) throw new Error('尚未打开项目')
-    return this.active
+  private requireBound(windowId: WindowId): ProjectContext {
+    const slug = this.bindings.get(windowId)
+    const ctx = slug === undefined ? undefined : this.contexts.get(slug)
+    if (!ctx) throw new Error('此窗口尚未打开项目')
+    return ctx
   }
 
-  private requireSessionName(name: string): ProjectContext {
-    const ctx = this.requireActive()
+  private requireSessionName(windowId: WindowId, name: string): ProjectContext {
+    const ctx = this.requireBound(windowId)
     if (!Object.values(ctx.sessionNames).includes(name)) throw new Error(`会话 ${name} 不属于当前项目`)
     return ctx
   }
@@ -297,19 +397,20 @@ export class AppController {
     return this.store.list()
   }
 
-  createProject(cfg: ProjectConfig): Promise<void> {
+  createProject(windowId: WindowId, cfg: ProjectConfig): Promise<void> {
     return this.serial(async () => {
       validateSlug(cfg.slug)
+      if (this.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
       const ctx = this.buildContext(cfg)
       await createProject(cfg, {
         paths: this.deps.paths,
         store: this.store,
         boardFor: () => ctx.board,
-        // 全部校验、保存与提示词写出成功后才切换到新项目并启动团队。
+        // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
         sessionsFor: () => ({
           reconcile: async () => {
-            this.activate(ctx)
-            await this.saveLastProject(cfg.slug)
+            this.contexts.set(cfg.slug, ctx)
+            this.bind(windowId, ctx)
             await this.startTeam(ctx)
           }
         })
@@ -317,118 +418,158 @@ export class AppController {
     })
   }
 
-  openProject(slug: string): Promise<void> {
+  /**
+   * 在发起调用的窗口中打开项目。项目已在另一个窗口打开时聚焦那个窗口，不在本窗口重复打开。
+   */
+  openProject(windowId: WindowId, slug: string): Promise<void> {
     return this.serial(async () => {
       validateSlug(slug)
-      if (this.active?.cfg.slug === slug) return
-      const cfg = await this.store.get(slug)
-      if (!cfg) throw new Error(`项目 ${slug} 不存在`)
-      const ctx = this.buildContext(cfg)
+      if (this.bindings.get(windowId) === slug) return
+      const other = this.windowsOf(slug).find((id) => id !== windowId && this.deps.host.exists(id))
+      if (other !== undefined) {
+        this.deps.host.focus(other)
+        return
+      }
+      let ctx = this.contexts.get(slug)
+      if (!ctx) {
+        const cfg = await this.store.get(slug)
+        if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+        ctx = this.buildContext(cfg)
+      }
       // 提示词须在对账（可能启动会话）之前写出。
       await writePromptFiles(
         ctx.dir,
-        cfg.sessions.map((s) => s.role),
-        this.promptVarsOf(cfg)
+        ctx.cfg.sessions.map((s) => s.role),
+        this.promptVarsOf(ctx.cfg)
       )
-      this.activate(ctx)
-      await this.saveLastProject(slug)
+      if (!this.deps.host.exists(windowId)) return // 打开过程中窗口已关闭
+      this.contexts.set(slug, ctx)
+      this.bind(windowId, ctx)
       await this.startTeam(ctx)
     })
   }
 
-  /** 启动时打开上次的项目；失败只记录日志（界面仍可列出/切换项目）。 */
-  async openLastProject(): Promise<void> {
-    let slug: unknown
+  /** 启动时需要恢复的项目：上次各窗口打开的项目；全部窗口都关闭过则恢复最后一个项目。读取失败只记录日志。 */
+  async projectsToRestore(): Promise<string[]> {
     try {
-      slug = (JSON.parse(await readFile(this.stateFile, 'utf8')) as { lastProject?: unknown }).lastProject
+      const state = await loadAppState(this.stateFile)
+      if (state.openProjects.length > 0) return state.openProjects
+      return state.lastProject ? [state.lastProject] : []
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`[项目] 读取 ${this.stateFile} 失败：`, errMsg(e))
-      return
-    }
-    if (typeof slug !== 'string') return
-    try {
-      await this.openProject(slug)
-      console.log(`[项目] 已打开上次的项目 ${slug}`)
-    } catch (e) {
-      this.reportAppError(`打开上次的项目 ${slug} 失败：${errMsg(e)}`)
+      this.reportAppError(`读取 ${this.stateFile} 失败：${errMsg(e)}`)
+      return []
     }
   }
 
-  /** 应用级错误：记录日志、保留最近若干条供界面拉取，并推送给 renderer。 */
+  /** 启动恢复：在给定窗口中打开项目；失败只上报（窗口仍可选择/新建项目）。 */
+  async restoreProject(windowId: WindowId, slug: string): Promise<void> {
+    try {
+      await this.openProject(windowId, slug)
+      console.log(`[项目] 已恢复项目 ${slug}`)
+    } catch (e) {
+      this.reportAppError(`恢复项目 ${slug} 失败：${errMsg(e)}`)
+    }
+  }
+
+  /** 应用级错误：记录日志、保留最近若干条供界面拉取，并推送给全部窗口。 */
   reportAppError(message: string): void {
     console.error(`[应用] ${message}`)
     this.appErrors.push(message)
     if (this.appErrors.length > MAX_APP_ERRORS) this.appErrors.shift()
-    this.deps.push(IPC_PUSH.appError, message)
+    this.deps.host.broadcast(IPC_PUSH.appError, message)
   }
 
-  async getCurrentProject(): Promise<ProjectConfig | null> {
-    return this.active?.cfg ?? null
+  /** 本窗口的项目；窗口尚未打开项目时为 null。 */
+  async getCurrentProject(windowId: WindowId): Promise<ProjectConfig | null> {
+    const slug = this.bindings.get(windowId)
+    return (slug === undefined ? undefined : this.contexts.get(slug)?.cfg) ?? null
   }
 
   async listAppErrors(): Promise<string[]> {
     return [...this.appErrors]
   }
 
-  async getSessions(): Promise<SessionRuntime[]> {
-    return this.active?.sessions.list() ?? []
+  async getSessions(windowId: WindowId): Promise<SessionRuntime[]> {
+    const slug = this.bindings.get(windowId)
+    return (slug === undefined ? undefined : this.contexts.get(slug)?.sessions.list()) ?? []
   }
 
-  async sessionAction(role: string, action: SessionAction): Promise<void> {
-    const ctx = this.requireActive()
+  async sessionAction(windowId: WindowId, role: string, action: SessionAction): Promise<void> {
+    const ctx = this.requireBound(windowId)
     if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
     await ctx.sessions[action](role)
   }
 
-  async ptySnapshot(name: string): Promise<string> {
-    this.requireSessionName(name)
+  async ptySnapshot(windowId: WindowId, name: string): Promise<string> {
+    this.requireSessionName(windowId, name)
     return this.ptyHub.snapshot(name)
   }
 
-  async ptyWrite(name: string, data: string): Promise<void> {
-    this.requireSessionName(name)
+  async ptyWrite(windowId: WindowId, name: string, data: string): Promise<void> {
+    this.requireSessionName(windowId, name)
     this.ptyHub.write(name, data)
   }
 
-  async ptyResize(name: string, cols: number, rows: number): Promise<void> {
-    this.requireSessionName(name)
+  async ptyResize(windowId: WindowId, name: string, cols: number, rows: number): Promise<void> {
+    this.requireSessionName(windowId, name)
     this.ptyHub.resize(name, cols, rows)
   }
 
-  listEvents(afterSeq?: number): Promise<FlagshipEvent[]> {
-    return this.requireActive().events.list(afterSeq)
+  async listEvents(windowId: WindowId, afterSeq?: number): Promise<FlagshipEvent[]> {
+    return this.requireBound(windowId).events.list(afterSeq)
   }
 
-  listDiscussions(): Promise<Discussion[]> {
-    return this.requireActive().board.listDiscussions()
+  async listDiscussions(windowId: WindowId): Promise<Discussion[]> {
+    return this.requireBound(windowId).board.listDiscussions()
   }
 
-  listTasks(): Promise<Task[]> {
-    return this.requireActive().board.listTasks()
+  async listTasks(windowId: WindowId): Promise<Task[]> {
+    return this.requireBound(windowId).board.listTasks()
   }
 
-  async replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void> {
-    const ctx = this.requireActive()
+  async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus): Promise<void> {
+    const ctx = this.requireBound(windowId)
     const d = await ctx.board.replyDiscussion(id, USER, body, status)
     ctx.bridge.discussionReplied(d, body)
   }
 
-  async setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void> {
-    await this.requireActive().board.setDiscussionStatus(id, USER, status)
+  async setDiscussionStatus(windowId: WindowId, id: string, status: DiscussionStatus): Promise<void> {
+    await this.requireBound(windowId).board.setDiscussionStatus(id, USER, status)
   }
 
-  async sendUserInput(text: string): Promise<void> {
-    const ctx = this.requireActive()
+  async sendUserInput(windowId: WindowId, text: string): Promise<void> {
+    const ctx = this.requireBound(windowId)
     await ctx.events.append({ actor: USER, kind: 'user_input', text })
     ctx.bridge.userInput(text)
   }
 
   // ---- MCP 鉴权（R3） ----
 
-  resolveMcp(project: string, session: string, token: string): ToolContext | undefined {
-    const ctx = this.active
-    if (!ctx || ctx.cfg.slug !== project) return undefined
+  /**
+   * 不依赖窗口：ProjectStore 中存在的任意项目都能解析。项目没有上下文（从未打开，或窗口已关闭后仍被引用）时
+   * 按需构建并保留一个不轮询、不推送的上下文，只服务 MCP。
+   */
+  async resolveMcp(project: string, session: string, token: string): Promise<ToolContext | undefined> {
+    let ctx = this.contexts.get(project)
+    if (!ctx) {
+      try {
+        validateSlug(project)
+        const cfg = await this.store.get(project)
+        if (!cfg) return undefined
+        // 并发的另一次解析/打开可能已先建好上下文：以先登记的为准，避免同一项目出现两份。
+        ctx = this.contexts.get(project) ?? this.buildContext(cfg)
+        this.contexts.set(project, ctx)
+      } catch {
+        return undefined
+      }
+    }
     if (!Object.values(ctx.sessionNames).includes(session)) return undefined
+    try {
+      await ctx.sessions.loadRecords()
+    } catch (e) {
+      console.error(`[MCP] 读取项目 ${project} 的会话记录失败：`, errMsg(e))
+      return undefined
+    }
     const expected = ctx.sessions.tokenFor(session)
     if (!expected || !tokenMatches(expected, token)) return undefined
     return {
@@ -441,9 +582,9 @@ export class AppController {
     }
   }
 
-  /** 退出时：停止轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
+  /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
-    this.deactivate()
+    for (const ctx of this.contexts.values()) this.deactivate(ctx)
     this.ptyHub.dispose()
   }
 }
