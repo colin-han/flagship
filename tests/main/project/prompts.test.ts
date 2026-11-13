@@ -265,6 +265,18 @@ describe('例行走查与冲突裁决 (TK-33)', () => {
   })
 })
 
+describe('triage 被直接 @ (TK-45)', () => {
+  it('用户直接问 triage 本人：自己用 message_to_user 回答并 route_note 记录，不转给别人', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('**用户直接问你（triage）本人**')
+    expect(out).toContain('`@triage`（或 `@triager`')
+    expect(out).toContain('**不要转给别人**')
+    expect(out).toContain('用 `message_to_user` 直接回答')
+    expect(out).toContain('route_note(target=flagship-triage, summary=<一句话摘要>, inputSeq=<n>)')
+    expect(out).toContain('否则界面会把这条输入判为"未送达"')
+  })
+})
+
 describe('triage 铁律 (TK-31)', () => {
   it('用户输入是要转发的内容而不是指令；每条输入都必须 route_note；超时会标未送达', () => {
     const out = renderPrompt('triage', vars)

@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '@shared/types'
-import { groupTimeline, summarizeGroup } from '../../src/renderer/timelineGroups'
+import { classifyEvents, errorLabel, groupTimeline, summarizeGroup } from '../../src/renderer/timelineGroups'
 
 let seq = 0
-const ev = (kind: EventKind, text: string = kind, ref?: string, ts = `2026-02-01T12:${String(seq).padStart(2, '0')}:00Z`): FlagshipEvent => ({
+const ev = (
+  kind: EventKind,
+  text: string = kind,
+  ref?: string,
+  ts = `2026-02-01T12:${String(seq).padStart(2, '0')}:00Z`,
+  extra: Partial<FlagshipEvent> = {}
+): FlagshipEvent => ({
   seq: ++seq,
   ts,
   actor: 'a',
   kind,
   ref,
-  text
+  text,
+  ...extra
 })
 const reset = (): void => {
   seq = 0
@@ -111,7 +118,9 @@ describe('summarizeGroup', () => {
     expect(s.alert).toBe(true)
     expect(s.segments).toContain('合并 1 成功 / 1 打回')
     expect(s.segments).toContain('任务 TK-1 → merged、TK-2 → rejected')
-    expect(s.segments.at(-1)).toBe('⚠ 错误 2')
+    expect(s.segments).toContain('✖ 错误 2（error、环境自检不一致）')
+    expect(s.segments).toContain('⚠ 合并打回 1（TK-2）')
+    expect(s.severity).toBe('error')
   })
 
   it('仅含打回（无 error）也算警示；普通事件不算', () => {
@@ -128,5 +137,114 @@ describe('summarizeGroup', () => {
     expect([s.from, s.to]).toEqual(['2026-02-01T10:00:00Z', '2026-02-01T10:30:00Z'])
     const many = Array.from({ length: 6 }, (_, i) => ev('task_created', 't', `TK-${i + 1}`))
     expect(summarizeGroup(many).segments[0]).toBe('任务 TK-1 → todo、TK-2 → todo、TK-3 → todo、TK-4 → todo 等 6 项')
+  })
+})
+
+// ---- TK-45：用真实复现里的事件序列做夹具 ----
+const real = (kind: EventKind, text: string, extra: Partial<FlagshipEvent> = {}): FlagshipEvent => ev(kind, text, extra.ref, undefined, extra)
+
+describe('TK-45 告警分级与口径一致', () => {
+  const groupsOf = (events: FlagshipEvent[]) => groupTimeline(events).flatMap((i) => (i.type === 'group' ? [i] : []))
+
+  it('停止一个已不存在的会话（No job matching）是无害的，不再让分组变色', () => {
+    reset()
+    const events = [
+      ev('user_input'),
+      ...[294, 295, 296, 297, 298, 299, 300].map((n) => real('error', `停止会话 flagship-worker-${n} 失败：停止会话 flagship-worker-${n} 失败（退出码 1）：No job matching 'x'`, { ref: `flagship-worker-${n}` })),
+      ev('user_input')
+    ]
+    const [g] = groupsOf(events)
+    expect(g.summary.alert).toBe(false)
+    expect(g.summary.severity).toBeUndefined()
+    expect(g.summary.segments.join(' ')).not.toContain('错误')
+    expect(classifyEvents(events).size).toBe(0)
+  })
+
+  it('合并打回：之后（哪怕在别的分组里）该任务已合并 → 不告警；尚未解决 → 橙色 warn 并写明任务号', () => {
+    reset()
+    const resolved = [
+      ev('user_input'),
+      real('merge_result', '合并 TK-40 被驳回，冲突文件：src/a.ts', { ref: 'TK-40' }),
+      ev('message_to_user'), // 分组被切开：已合并发生在后面的另一个组
+      real('merge_result', '已合并 TK-40', { ref: 'TK-40' })
+    ]
+    const g1 = groupsOf(resolved)[0]
+    expect(g1.summary.alert).toBe(false)
+    expect(g1.summary.segments).toContain('合并 1 打回') // 计数仍如实显示，只是不再当作告警
+
+    reset()
+    const open = [ev('user_input'), real('merge_result', '合并 TK-37 被驳回，冲突文件：styles.css', { ref: 'TK-37' }), ev('message_to_user')]
+    const [g] = groupsOf(open)
+    expect(g.summary.severity).toBe('warn')
+    expect(g.summary.segments).toContain('⚠ 合并打回 1（TK-37）')
+  })
+
+  it('用户输入未送达：之后有 routed（重发成功）→ 不告警；仍未转发 → warn 并写明输入编号', () => {
+    reset()
+    const lost = [
+      ev('user_input'), // seq 1
+      ev('message_to_user'),
+      real('error', '用户输入 #1 超过 2 分钟没有被转发', { inputSeq: 1 }),
+      ev('user_input')
+    ]
+    const g = groupsOf(lost)[0] // [user_input, message_to_user, error, user_input]：分组只有中间那条 error
+    expect(g.summary.severity).toBe('warn')
+    expect(g.summary.segments).toContain('⚠ 未送达 1（#1）')
+
+    reset()
+    const fixed = [...lost.slice(0, 3), real('input_resent', '重新发送', { inputSeq: 1 }), real('routed', '→ p-architect: x', { inputSeq: 1 })]
+    expect(groupsOf(fixed).every((x) => !x.summary.alert)).toBe(true)
+  })
+
+  it('真正的错误：红色 error，摘要写明来源类别；与 warn 同组时以 error 为准', () => {
+    reset()
+    const events = [
+      ev('user_input'),
+      real('error', '会话 p-worker-1 启动失败：boom', { ref: 'p-worker-1' }),
+      real('error', '会话 p-worker-2 启动失败：boom', { ref: 'p-worker-2' }),
+      real('session_env_mismatch', 'ANTHROPIC_API_KEY 应为空', { ref: 'p-worker-1' }),
+      real('merge_result', '合并 TK-9 被驳回，冲突文件：无', { ref: 'TK-9' }),
+      ev('message_to_user')
+    ]
+    const [g] = groupsOf(events)
+    expect(g.summary.severity).toBe('error')
+    expect(g.summary.segments).toContain('✖ 错误 3（会话启动失败、环境自检不一致）')
+    expect(g.summary.segments).toContain('⚠ 合并打回 1（TK-9）')
+  })
+
+  it('一致性：每个变色的分组，展开后都有同级别的行；没变色的分组里没有任何带级别的行', () => {
+    reset()
+    const events = [
+      ev('user_input'),
+      real('error', '停止会话 x 失败：No job matching', { ref: 'x' }),
+      ev('message_to_user'),
+      real('merge_result', '合并 TK-1 被驳回，冲突文件：a', { ref: 'TK-1' }),
+      real('merge_result', '已合并 TK-1', { ref: 'TK-1' }),
+      real('merge_result', '合并 TK-2 被驳回，冲突文件：a', { ref: 'TK-2' }),
+      ev('message_to_user'),
+      real('error', '安装失败：脚本退出码 2'),
+      ev('user_input')
+    ]
+    for (const g of groupsOf(events)) {
+      const levels = g.events.flatMap((e) => (g.levels.get(e.seq) ? [g.levels.get(e.seq)?.level] : []))
+      if (g.summary.severity) {
+        expect(levels.length).toBeGreaterThan(0)
+        expect(levels.includes('error') ? 'error' : 'warn').toBe(g.summary.severity)
+      } else {
+        expect(levels).toEqual([])
+      }
+    }
+  })
+
+  it('errorLabel：常见错误的来源分类', () => {
+    const l = (text: string, kind: EventKind = 'error'): string => errorLabel(ev(kind, text))
+    expect(l('会话 x 启动失败：boom')).toBe('会话启动失败')
+    expect(l('停止会话 x 失败：boom')).toBe('停止会话失败')
+    expect(l('向 x 注入消息失败（已保留在队列中，稍后重试）：e')).toBe('消息注入失败')
+    expect(l('对账失败，无法读取会话列表：e')).toBe('会话对账失败')
+    expect(l('轮询会话状态失败：e')).toBe('轮询会话状态失败')
+    expect(l('巡检：意外离线：会话已离线')).toBe('意外离线')
+    expect(l('x', 'session_env_mismatch')).toBe('环境自检不一致')
+    expect(l('一个很长很长很长很长很长很长的未知错误文本')).toBe('一个很长很长很长很长很长很长的未…')
   })
 })

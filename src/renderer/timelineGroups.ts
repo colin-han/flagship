@@ -1,4 +1,5 @@
 import type { FlagshipEvent } from '@shared/types'
+import { buildRouting } from '@shared/routing'
 
 /** 默认展开的事件：用户输入、知会（message_to_user，含旧的 post_to_user）与提问卡片；其余事件在两条展开消息之间折成一组。 */
 export function isExpandedKind(kind: FlagshipEvent['kind']): boolean {
@@ -12,13 +13,39 @@ export interface GroupSummary {
   to: string
   /** 按类别聚合的要点，每项一段 */
   segments: string[]
-  /** 含错误或合并被打回：摘要用警示色，且不自动展开 */
+  /** 含需要关注的事件：摘要用警示色，且不自动展开（等价于 severity !== undefined） */
   alert: boolean
+  /** 最严重的级别：error（红，真正的错误）> warn（橙，如合并打回、未送达，且尚未解决） */
+  severity?: EventLevel
+}
+
+/**
+ * 事件的告警级别：
+ * - error（红）：真正的错误（会话启动失败、自检不一致、巡检异常、安装失败……）；
+ * - warn（橙）：常规流程里的提示——合并被打回、用户输入未送达——**且问题尚未解决**。
+ * 已解决（打回后又合并成功、未送达的输入后来被转发）和无害的（停止一个已不存在的会话）不算。
+ */
+export type EventLevel = 'error' | 'warn'
+
+export interface EventLevelInfo {
+  level: EventLevel
+  /** 摘要里的来源分类 */
+  category: 'error' | 'merge_rejected' | 'undelivered'
+  /** 摘要里的具体来源：错误类别 / 任务号 / 输入编号 */
+  detail: string
 }
 
 export type TimelineItem =
   | { type: 'event'; event: FlagshipEvent }
-  | { type: 'group'; /** 组首个事件的 seq，作为展开状态的键 */ key: number; events: FlagshipEvent[]; summary: GroupSummary }
+  | {
+      type: 'group'
+      /** 组首个事件的 seq，作为展开状态的键 */
+      key: number
+      events: FlagshipEvent[]
+      summary: GroupSummary
+      /** 全时间线上每个事件的告警级别（展开后的行按同一级别着色，保证与摘要一致） */
+      levels: ReadonlyMap<number, EventLevelInfo>
+    }
 
 const MAX_LISTED = 4
 const TASK_ID = /TK-\d+/
@@ -47,12 +74,68 @@ function taskStatusOf(e: FlagshipEvent): string | undefined {
   }
 }
 
+/** error 事件的来源分类（给摘要用，一眼看出错在哪）。 */
+export function errorLabel(e: FlagshipEvent): string {
+  const t = e.text
+  if (e.kind === 'session_env_mismatch') return '环境自检不一致'
+  if (t.startsWith('巡检：')) return t.slice('巡检：'.length).split('：')[0] || '巡检异常'
+  if (t.includes('启动失败')) return '会话启动失败'
+  if (t.startsWith('停止会话')) return '停止会话失败'
+  if (t.includes('注入消息失败')) return '消息注入失败'
+  if (t.includes('对账失败')) return '会话对账失败'
+  if (t.includes('轮询')) return '轮询会话状态失败'
+  if (t.includes('sessions.json')) return '读取会话记录失败'
+  if (t.includes('安装')) return '安装失败'
+  const first = t.split('\n')[0]
+  return first.length > 16 ? `${first.slice(0, 16)}…` : first
+}
+
+/** 无害的"错误"：停止一个本来就不存在的后台会话（历史事件里记成了 error，现在已不再产生）。 */
+const HARMLESS_ERROR = /No job matching/i
+
+/**
+ * 全时间线上每个事件的告警级别（只包含需要关注的事件）。需要看整条时间线才能判断"是否已解决"：
+ * 合并被打回但该任务之后（或同组内）已合并 → 不计；未送达的用户输入之后已有转发记录 → 不计。入参需已按 seq 升序。
+ */
+export function classifyEvents(events: readonly FlagshipEvent[]): Map<number, EventLevelInfo> {
+  const out = new Map<number, EventLevelInfo>()
+  const all = [...events]
+  const { routes } = buildRouting(all)
+  // 每个任务最后一次合并成功的位置
+  const mergedAt = new Map<string, number>()
+  for (const e of all) {
+    if (e.kind === 'merge_result' && e.text.startsWith('已合并')) {
+      const id = refOf(e, TASK_ID)
+      if (id) mergedAt.set(id, e.seq)
+    } else if (e.kind === 'task_updated' && /状态 [\w-]+ → merged/.test(e.text)) {
+      const id = refOf(e, TASK_ID)
+      if (id) mergedAt.set(id, Math.max(mergedAt.get(id) ?? 0, e.seq))
+    }
+  }
+  for (const e of all) {
+    if (e.kind === 'merge_result' && e.text.includes('被驳回')) {
+      const id = refOf(e, TASK_ID) ?? '?'
+      if ((mergedAt.get(id) ?? 0) > e.seq) continue // 之后已合并：问题已解决
+      out.set(e.seq, { level: 'warn', category: 'merge_rejected', detail: id })
+    } else if (e.kind === 'error' && e.inputSeq !== undefined) {
+      if (routes.has(e.inputSeq)) continue // 之后已被转发（如重发成功）
+      out.set(e.seq, { level: 'warn', category: 'undelivered', detail: `#${e.inputSeq}` })
+    } else if (e.kind === 'error') {
+      if (HARMLESS_ERROR.test(e.text)) continue
+      out.set(e.seq, { level: 'error', category: 'error', detail: errorLabel(e) })
+    } else if (e.kind === 'session_env_mismatch') {
+      out.set(e.seq, { level: 'error', category: 'error', detail: errorLabel(e) })
+    }
+  }
+  return out
+}
+
 function listCapped(items: string[]): string {
   return items.length <= MAX_LISTED ? items.join('、') : `${items.slice(0, MAX_LISTED).join('、')} 等 ${items.length} 项`
 }
 
 /** 折叠组的一行摘要：条数、时间范围由调用方展示；这里聚合任务 / 讨论 / 合并 / 会话 / 错误要点。 */
-export function summarizeGroup(events: FlagshipEvent[]): GroupSummary {
+export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<number, EventLevelInfo> = classifyEvents(events)): GroupSummary {
   const tasks = new Map<string, string | undefined>()
   const discussions = new Map<string, { created: boolean; replies: number; status?: string }>()
   let merged = 0
@@ -60,7 +143,6 @@ export function summarizeGroup(events: FlagshipEvent[]): GroupSummary {
   let routed = 0
   let releases = 0
   let sessions = 0
-  let errors = 0
 
   for (const e of events) {
     switch (e.kind) {
@@ -98,10 +180,6 @@ export function summarizeGroup(events: FlagshipEvent[]): GroupSummary {
       case 'session_status':
         sessions++
         break
-      case 'error':
-      case 'session_env_mismatch':
-        errors++
-        break
       default:
         break
     }
@@ -124,14 +202,27 @@ export function summarizeGroup(events: FlagshipEvent[]): GroupSummary {
   if (releases > 0) segments.push(`发布 ×${releases}`)
   if (routed > 0) segments.push(`转发 ×${routed}`)
   if (sessions > 0) segments.push(`会话 ×${sessions}`)
-  if (errors > 0) segments.push(`⚠ 错误 ${errors}`)
+  // 告警来源：按级别与分类聚合，写明具体是什么（错误类别 / 任务号 / 输入编号），不再只写"错误 N"。
+  const flagged = events.flatMap((e) => {
+    const info = levels.get(e.seq)
+    return info ? [info] : []
+  })
+  const uniq = (xs: string[]): string[] => [...new Set(xs)]
+  const errs = flagged.filter((f) => f.category === 'error')
+  if (errs.length > 0) segments.push(`✖ 错误 ${errs.length}（${listCapped(uniq(errs.map((f) => f.detail)))}）`)
+  const rej = flagged.filter((f) => f.category === 'merge_rejected')
+  if (rej.length > 0) segments.push(`⚠ 合并打回 ${rej.length}（${listCapped(uniq(rej.map((f) => f.detail)))}）`)
+  const und = flagged.filter((f) => f.category === 'undelivered')
+  if (und.length > 0) segments.push(`⚠ 未送达 ${und.length}（${listCapped(uniq(und.map((f) => f.detail)))}）`)
+  const severity: EventLevel | undefined = errs.length > 0 ? 'error' : flagged.length > 0 ? 'warn' : undefined
 
   return {
     count: events.length,
     from: events[0]?.ts ?? '',
     to: events[events.length - 1]?.ts ?? '',
     segments,
-    alert: errors > 0 || rejected > 0
+    alert: severity !== undefined,
+    severity
   }
 }
 
@@ -141,10 +232,11 @@ export function summarizeGroup(events: FlagshipEvent[]): GroupSummary {
  */
 export function groupTimeline(events: FlagshipEvent[]): TimelineItem[] {
   const items: TimelineItem[] = []
+  const levels = classifyEvents(events) // 先看整条时间线："是否已解决"可能取决于组外的后续事件
   let run: FlagshipEvent[] = []
   const flush = (): void => {
     if (run.length === 0) return
-    items.push({ type: 'group', key: run[0].seq, events: run, summary: summarizeGroup(run) })
+    items.push({ type: 'group', key: run[0].seq, events: run, summary: summarizeGroup(run, levels), levels })
     run = []
   }
   for (const e of events) {
