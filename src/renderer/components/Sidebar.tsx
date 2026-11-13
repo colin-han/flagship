@@ -42,6 +42,11 @@ function SessionRow({ session }: { session: SessionRuntime }): React.JSX.Element
         </div>
         <div className="row-sub mono">{session.model}</div>
         {specialty ? <div className="row-sub specialty" title={filter}>{specialty}</div> : null}
+        {session.alert ? (
+          <div className="row-sub session-alert" title={session.alert} data-testid="session-alert">
+            ⚠ {session.alert}
+          </div>
+        ) : null}
       </div>
       <div className="row-actions" onClick={(e) => e.stopPropagation()}>
         {running ? (

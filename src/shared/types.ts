@@ -122,6 +122,8 @@ export interface SessionRuntime {
   status: SessionStatus
   envOk?: boolean
   error?: string
+  /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
+  alert?: string
 }
 export interface AgentListEntry {
   // `claude agents --json` 一行

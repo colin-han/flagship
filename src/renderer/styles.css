@@ -276,3 +276,5 @@ button, select, textarea { font: inherit; color: inherit; }
 .memory-current { margin: 0; max-height: 160px; overflow: auto; background: var(--bg); padding: 6px; border-radius: 4px; white-space: pre-wrap; }
 .memory-conflict-bar { display: flex; gap: 6px; flex-wrap: wrap; }
 .over-limit { color: var(--red); }
+
+.session-alert { color: var(--orange); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

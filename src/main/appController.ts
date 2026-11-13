@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -44,6 +45,7 @@ import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
+import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX, type WatchdogThresholds } from './watchdog'
 import { MemoryConflictError, MemoryStore } from './store/memoryStore'
 import {
   countTaskChanges,
@@ -54,7 +56,7 @@ import {
   shouldReview
 } from './project/taskReview'
 import { Releaser } from './update/release'
-import { SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
+import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
 import { BoardStore } from './store/boardStore'
@@ -75,6 +77,8 @@ export interface AppSettings {
   notifications?: boolean
   /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
   taskReviewIntervalMin?: number
+  /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
+  watchdog?: Partial<WatchdogThresholds>
 }
 
 export const DEFAULT_SELF_PROJECT = 'flagship'
@@ -102,7 +106,7 @@ export function loadSettings(dataDir: string): AppSettings {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin } = parsed as Record<string, unknown>
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, watchdog } = parsed as Record<string, unknown>
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -124,7 +128,42 @@ export function loadSettings(dataDir: string): AppSettings {
   if (taskReviewIntervalMin !== undefined && (typeof taskReviewIntervalMin !== 'number' || !Number.isInteger(taskReviewIntervalMin) || taskReviewIntervalMin < 0)) {
     throw new Error(`${file} 中 taskReviewIntervalMin 必须是非负整数（分钟，0 = 关闭）`)
   }
-  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin }
+  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, watchdog: parseWatchdog(watchdog, file) }
+}
+
+/** settings.json 的 watchdog：enabled 为布尔，其余为正数（秒 / 分钟 / 次数）；未知字段报错。 */
+function parseWatchdog(raw: unknown, file: string): Partial<WatchdogThresholds> | undefined {
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error(`${file} 中 watchdog 必须是对象`)
+  const out: Partial<WatchdogThresholds> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === 'enabled') {
+      if (typeof v !== 'boolean') throw new Error(`${file} 中 watchdog.enabled 必须是布尔值`)
+      out.enabled = v
+    } else if (k in DEFAULT_WATCHDOG) {
+      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`${file} 中 watchdog.${k} 必须是正数`)
+      ;(out as Record<string, number>)[k] = v
+    } else {
+      throw new Error(`${file} 中 watchdog 不支持字段 ${k}`)
+    }
+  }
+  return out
+}
+
+/** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
+export function probeLocalMcp(port: number, timeoutMs = 3000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = httpRequest({ host: '127.0.0.1', port, path: '/mcp/_/_', method: 'POST', timeout: timeoutMs }, (res) => {
+      res.resume()
+      resolve(true)
+    })
+    req.on('timeout', () => {
+      req.destroy()
+      resolve(false)
+    })
+    req.on('error', () => resolve(false))
+    req.end()
+  })
 }
 
 export type PtySpawner = (
@@ -185,6 +224,8 @@ export interface AppControllerDeps {
   cli?: ClaudeCli
   update?: UpdateDeps
   release?: ReleaseDeps
+  /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
+  probeMcp?: () => Promise<boolean>
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
 }
@@ -203,6 +244,8 @@ interface ProjectContext {
   lastBridgeError?: string
   /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
   activated: boolean
+  /** 用户在界面手动停止的会话名（巡检据此不把它当作意外离线）；启动 / 重启后移除 */
+  manuallyStopped: Set<string>
   /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
   injectors: Map<string, SessionInjector>
   /** 各角色的专属 memory */
@@ -252,6 +295,8 @@ export class AppController {
   private releaseTimer: ReturnType<typeof setInterval> | undefined
   private undeliveredTimer: ReturnType<typeof setInterval> | undefined
   private reviewTimer: ReturnType<typeof setInterval> | undefined
+  private watchdogTimer: ReturnType<typeof setInterval> | undefined
+  private readonly watchdog: Watchdog
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
@@ -320,6 +365,19 @@ export class AppController {
       onReleased: (info) => this.recordRelease(info),
       onError: (message) => console.error(`[发布] ${message}`),
       confirm: (info) => this.confirmRelease(info)
+    })
+    this.watchdog = new Watchdog({
+      thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
+      projects: () =>
+        [...this.contexts.values()]
+          .filter((ctx) => ctx.activated)
+          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: ctx.sessions.list(), manuallyStopped: ctx.manuallyStopped, anchor: ctx.triageName })),
+      lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
+      probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
+      gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
+      setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
+      report: (r) => this.reportWatchdog(r),
+      onError: (m) => console.error(`[巡检] ${m}`)
     })
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
@@ -437,7 +495,7 @@ export class AppController {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir) }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set() }
     return ctx
   }
 
@@ -725,6 +783,10 @@ export class AppController {
   async sessionAction(windowId: WindowId, role: string, action: SessionAction): Promise<void> {
     const ctx = this.requireBound(windowId)
     if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+    // 记录用户手动停止：巡检不把它当作意外离线；启动 / 重启后清除。
+    const name = ctx.sessionNames[role]
+    if (action === 'stop') ctx.manuallyStopped.add(name)
+    else ctx.manuallyStopped.delete(name)
     await ctx.sessions[action](role)
   }
 
@@ -831,6 +893,32 @@ export class AppController {
     } catch (e) {
       console.error(`[memory] 重写 ${role} 的提示词失败：`, errMsg(e))
     }
+  }
+
+  // ---- 会话异常巡检（TK-36） ----
+
+  /** 开始定期巡检（只告警，不自动重启、不修改任何东西）。 */
+  startWatchdog(): void {
+    const sec = { ...DEFAULT_WATCHDOG, ...this.deps.settings.watchdog }.intervalSec
+    this.watchdogTimer ??= setInterval(() => void this.runWatchdog(), sec * 1000)
+  }
+
+  /** 立即巡检一轮（测试 / 手动触发）。 */
+  async runWatchdog(): Promise<void> {
+    try {
+      await this.watchdog.tick()
+    } catch (e) {
+      console.error('[巡检] 巡检失败：', errMsg(e))
+    }
+  }
+
+  /** 巡检发现的问题：写 error 事件（ref 为出问题的会话，TK-8 的 notifier 据此发系统通知）。 */
+  private reportWatchdog(r: { slug: string; session: string; label: string; detail: string }): void {
+    const ctx = this.contexts.get(r.slug)
+    if (!ctx) return
+    ctx.events
+      .append({ actor: APP_EVENT_ACTOR, kind: 'error', ref: r.session, text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}` })
+      .catch((e: unknown) => console.error('[巡检] 写入告警事件失败：', errMsg(e)))
   }
 
   // ---- task-manager 例行走查（TK-33） ----
@@ -1245,6 +1333,8 @@ export class AppController {
     this.undeliveredTimer = undefined
     if (this.reviewTimer) clearInterval(this.reviewTimer)
     this.reviewTimer = undefined
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer)
+    this.watchdogTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)

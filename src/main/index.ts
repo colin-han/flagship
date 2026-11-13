@@ -230,6 +230,7 @@ if (settings) {
       c.startUpdateChecks()
       c.startUndeliveredChecks()
       c.startTaskReviews()
+      c.startWatchdog()
       installAppMenu({ onNewWindow: () => void createWindow() })
       app.on('activate', () => {
         if (windows.size === 0) createWindow()
