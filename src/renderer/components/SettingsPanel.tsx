@@ -3,7 +3,7 @@ import type { SettingEffect, SettingsView } from '@shared/ipc'
 import type { CustomEnvProfile, SettingsPatch } from '@shared/types'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
-import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { useRestartBlocker } from '../useRestartBlocker'
 import { buildPatch, EFFECT_LABEL, formOf, parseProfileText, profileToText, secretStatus, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 
 function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Element | null {
@@ -132,7 +132,7 @@ export function SettingsPanel(): React.JSX.Element {
     setFormFor(view)
   }
   const dirty = view !== null && form !== null && JSON.stringify(formOf(view)) !== JSON.stringify(form)
-  useRestartBlocker('app-settings', dirty || saving)
+  const blockingProps = useRestartBlocker('app-settings', dirty || saving)
 
   const save = async (patch: SettingsPatch): Promise<void> => {
     setSaving(true)
@@ -194,9 +194,8 @@ export function SettingsPanel(): React.JSX.Element {
   const customNames = Object.keys(view.settings.envProfiles ?? {}).sort()
 
   return (
-    <div className="new-project settings-panel">
+    <div className="new-project settings-panel" {...blockingProps}>
       <h2>设置</h2>
-      <RestartHint active={dirty} />
       <form className="settings-form" onSubmit={(e) => void submit(e)}>
         <fieldset>
           <legend>通用</legend>

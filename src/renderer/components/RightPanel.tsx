@@ -55,9 +55,12 @@ function Section({ title, total, attention, collapsed, onToggle, children }: Sec
 function DiscussionItem({ d }: { d: Discussion }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === d.id)
+  // 面板已收起、但还保留着未发送草稿：等待重启时在条目上显示橙点（见 .restart-dot）。
+  const hasDraft = useStore((s) => (s.drafts[d.id] ?? '').trim() !== '')
   return (
     <div className={`item${active ? ' active' : ''}${isAttention(d) ? ' attention' : ''}`} onClick={() => openDetail(d.id)}>
       <div className="item-title">
+        {hasDraft ? <span className="restart-dot" title="有未发送的草稿，会阻止更新重启" /> : null}
         <span className="mono item-id">{d.id}</span>
         <span className="item-text">{d.title}</span>
       </div>

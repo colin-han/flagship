@@ -6,6 +6,7 @@ import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { memoryRef } from './labels'
+import { taskChipOf } from '../currentTask'
 import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { countNeedsUser } from '../storeLogic'
@@ -85,8 +86,13 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const select = useStore((s) => s.select)
   const filter = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.taskFilter)
   const specialty = taskFilterSummary(filter)
+  const openDetail = useStore((s) => s.openDetail)
+  const sessionAction = useStore((s) => s.sessionAction)
+  const tasks = useStore((s) => s.tasks)
+  const sessions = useStore((s) => s.sessions)
+  const chip = taskChipOf(tasks, session, sessions)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.promptStale && '提示词已更新，需重启', filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -101,11 +107,39 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
       <div className="row-body">
         <div className="row-title">
           <span className="mono row-role">{session.role}</span>
+          {chip ? (
+            <button
+              type="button"
+              className={`task-chip ${chip.tone}`}
+              title={chip.title}
+              data-testid="task-chip"
+              onClick={(e) => {
+                e.stopPropagation() // 打开任务详情，不触发选中会话
+                openDetail(chip.taskId)
+              }}
+            >
+              {chip.text}
+            </button>
+          ) : null}
           <span className="status-text">{STATUS_LABEL[session.status]}</span>
           {session.envOk === false ? (
             <span className="env-bad" title="环境自检不一致">
               环境异常
             </span>
+          ) : null}
+          {session.promptStale ? (
+            <button
+              type="button"
+              className="env-bad prompt-stale"
+              title="提示词已更新，需重启：该会话运行的提示词落后于当前规则，重启后才会读到新规则（如 triage 的 @ 转发）。点击一键重启"
+              data-testid="prompt-stale"
+              onClick={(e) => {
+                e.stopPropagation()
+                void sessionAction(session.role, 'restart')
+              }}
+            >
+              需重启
+            </button>
           ) : null}
           {session.setupError ? (
             <span className="env-bad" title={`worktree 初始化失败：${session.setupError}`}>

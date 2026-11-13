@@ -346,6 +346,63 @@ describe('SessionManager', () => {
     expect(texts.some((t) => t.includes('offline'))).toBe(true)
   })
 
+  describe('提示词版本检测 (TK-55)', () => {
+    let current: string | undefined
+    const stale = (m: SessionManager, role: string): boolean | undefined => m.list().find((s) => s.role === role)?.promptStale
+    const withVersions = (): SessionManager => make({ promptVersionFor: async () => current })
+
+    it('启动时记录所用提示词版本；提示词文件变了之后存活会话被标记 promptStale，重启后清除', async () => {
+      current = 'v1'
+      const m = withVersions()
+      await m.start('triage')
+      const rec = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { promptVersion?: string }>
+      expect(rec['flagship-triage'].promptVersion).toBe('v1')
+      fake()
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      m.startPolling()
+      await tick(m)
+      expect(stale(m, 'triage')).toBeUndefined() // 版本一致
+      current = 'v2' // 提示词文件被改写（如附加提示词 / 模板升级）
+      await tick(m)
+      expect(stale(m, 'triage')).toBe(true)
+      // 重启 = 重新启动并记录新版本
+      alive = []
+      await m.restart('triage')
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      await tick(m)
+      expect(stale(m, 'triage')).toBeUndefined()
+      expect((JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { promptVersion?: string }>)['flagship-triage'].promptVersion).toBe('v2')
+      m.stopPolling()
+    })
+
+    it('没有记录版本的存活会话（启动于版本检测出现之前）视为落后；离线 / 没有提示词文件的不标记', async () => {
+      await seedRecords('flagship-triage', 'flagship-architect')
+      current = 'v1'
+      fake()
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      const m = withVersions()
+      m.startPolling()
+      await tick(m)
+      expect(stale(m, 'triage')).toBe(true)
+      expect(stale(m, 'architect')).toBeUndefined() // 不存活
+      current = undefined // 提示词文件不存在：无法判断，不标记
+      await tick(m)
+      expect(stale(m, 'triage')).toBeUndefined()
+      m.stopPolling()
+    })
+
+    it('没有注入 promptVersionFor 时不做检测', async () => {
+      await seedRecords('flagship-triage')
+      fake()
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      const m = make()
+      m.startPolling()
+      await tick(m)
+      expect(stale(m, 'triage')).toBeUndefined()
+      m.stopPolling()
+    })
+  })
+
   it('busy<->idle flips write no session_status event', async () => {
     fake()
     alive = [entry('flagship-triage', { status: 'busy' })]

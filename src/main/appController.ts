@@ -41,7 +41,7 @@ import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { parseMentions } from '../shared/mentions'
 import { createProject, sessionNamesOf } from './project/createProject'
-import { initialPromptFor, promptFilePath, promptVarsFor, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
+import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
 import { isWorker, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
@@ -72,7 +72,10 @@ import {
 import { Releaser } from './update/release'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
-import { loadAppState, serializeAppState } from './store/appState'
+import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
+import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
+import { RestartGate } from './restartGate'
+import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { defaultSessions, defaultWorktreeRoot, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
@@ -161,6 +164,8 @@ export interface AppControllerDeps {
   probeMcp?: () => Promise<boolean>
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
+  /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */
+  restartCountdownMs?: number
   /** 测试注入：替代真正执行 worktree 初始化命令 */
   worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
   /** 已叠加登录 shell PATH/LANG/代理的基础环境（loginEnv.mergeLoginEnv）；默认 process.env */
@@ -212,6 +217,15 @@ function errMsg(e: unknown): string {
 /** 窗口编号：webContents.id。 */
 export type WindowId = number
 
+/** 窗口的位置 / 大小 / 显示状态（不含项目，项目取自窗口绑定）。 */
+export type WindowGeometry = Omit<WindowRecord, 'slug'>
+
+/** 启动时要恢复的一个窗口：项目（null = 空窗口）与位置。 */
+export interface RestoreWindow {
+  slug: string | null
+  geometry?: WindowGeometry
+}
+
 /**
  * 主进程业务组装：多个项目的上下文（会话、看板、PTY、TriageBridge）、窗口↔项目绑定，以及 MCP 的会话鉴权。
  *
@@ -228,6 +242,7 @@ export class AppController {
   private readonly bindings = new Map<WindowId, string>()
   private lastProject: string | undefined
   private readonly updater: SelfUpdater
+  private readonly restartGate: RestartGate
   private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
   private releaseTimer: ReturnType<typeof setInterval> | undefined
@@ -252,6 +267,13 @@ export class AppController {
   private stateChain: Promise<unknown> = Promise.resolve()
   /** 退出过程中窗口会被逐个关闭，此时不能再把"窗口都关了"写进 state.json。 */
   private quitting = false
+  /** 窗口位置 / 大小等（由 main 的窗口事件上报）；有记录时才写进 state.json 的 windows */
+  private readonly windowGeo = new Map<WindowId, WindowGeometry>()
+  /** 窗口最近一次获得焦点的序号：越大越靠前，写入 state.json 时按它排序 */
+  private readonly focusSeq = new Map<WindowId, number>()
+  private focusCounter = 0
+  /** 上次关闭时未能停止的会话（持久化到 state.json，下次启动时提示） */
+  private unstopped: string[] = []
   private readonly appErrors: string[] = []
   private readonly baseEnv: NodeJS.ProcessEnv
   private readonly sessionEnv: Record<string, string>
@@ -271,6 +293,16 @@ export class AppController {
     })
     // worktree 钩子与会话一样用登录 shell 的 PATH/LANG/代理（GUI 启动时 process.env 残缺）。
     this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup, env: this.baseEnv })
+    this.restartGate = new RestartGate({
+      pendingHead: () => {
+        const s = this.updater.state
+        return s.phase === 'installed' && s.autoRestart === true ? s.head : undefined
+      },
+      blocked: () => this.restartBlocked.size > 0,
+      countdownMs: deps.restartCountdownMs,
+      onChange: (view) => this.deps.host.broadcast(IPC_PUSH.restartGate, view),
+      onCountdownEnd: () => void this.updater.recheck()
+    })
     this.updater = new SelfUpdater({
       enabled: deps.update?.enabled ?? false,
       autoUpdate: deps.settings.autoUpdate ?? true,
@@ -284,9 +316,13 @@ export class AppController {
       git: deps.update?.git,
       spawn: deps.update?.spawn,
       spawnWatchdog: deps.update?.spawnWatchdog,
-      canRestart: () => this.restartBlocked.size === 0,
+      canRestart: () => this.restartGate.evaluate(),
       relaunch: () => deps.host.relaunch(),
-      onChange: (state) => this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state),
+      onChange: (state) => {
+        this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state)
+        // 更新状态变化（装好 / 失败 / 回滚）：重新判定闸门，让各窗口的提示同步。
+        queueMicrotask(() => this.restartGate.evaluate())
+      },
       onBuildFailed: (state) => {
         if (deps.settings.notifications === false) return
         deps.host.notify({
@@ -322,6 +358,10 @@ export class AppController {
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
+      tasks: (slug) => this.requireContext(slug).board.listTasks(),
+      updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
+      noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
+      branchMerged: (slug, branch) => this.branchMerged(slug, branch),
       setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
       report: (r) => this.reportWatchdog(r),
       onError: (m) => console.error(`[巡检] ${m}`)
@@ -435,6 +475,7 @@ export class AppController {
       writeMcpConfig: (sessionName, token) =>
         writeMcpConfig(dir, { port: paths.mcpPort, project: cfg.slug, session: sessionName, token }),
       promptFileFor: (role) => promptFilePath(dir, role),
+      promptVersionFor: (role) => readPromptVersion(dir, role),
       initialPromptFor,
       sessionEnv: this.sessionEnv
     })
@@ -560,12 +601,107 @@ export class AppController {
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
     this.pendingDetail.delete(windowId)
-    if (this.restartBlocked.delete(windowId)) void this.updater.recheck()
+    if (this.restartBlocked.delete(windowId)) {
+      this.restartGate.evaluate()
+      void this.updater.recheck()
+    }
     const slug = this.bindings.get(windowId)
     if (slug === undefined) return
     this.bindings.delete(windowId)
     this.releaseIfUnused(slug)
     this.saveState()
+  }
+
+  // ---- 窗口状态、关闭 / 退出 / 重启（TK-46） ----
+
+  /** 窗口移动 / 缩放 / 最大化等：记下几何信息并保存（调用方防抖）。 */
+  setWindowGeometry(windowId: WindowId, geometry: WindowGeometry): void {
+    this.windowGeo.set(windowId, geometry)
+    this.saveState()
+  }
+
+  /** 窗口获得焦点：更新前后顺序（只在内存里记，随下一次保存写出）。 */
+  noteWindowFocus(windowId: WindowId): void {
+    this.focusSeq.set(windowId, ++this.focusCounter)
+  }
+
+  /** 窗口销毁后清掉它的几何信息（项目窗口移除出 state.json）。 */
+  forgetWindow(windowId: WindowId): void {
+    this.windowGeo.delete(windowId)
+    this.focusSeq.delete(windowId)
+  }
+
+  /** 立即把窗口状态写盘并等待完成（重启 / 退出前调用）。 */
+  async saveWindowStateNow(): Promise<void> {
+    this.saveState()
+    await this.stateChain
+  }
+
+  /** 是否有窗口存在未提交输入（用户主动重启前据此确认）。 */
+  hasUncommittedInput(): boolean {
+    return this.restartBlocked.size > 0
+  }
+
+  /** 窗口的关闭信息：打开的项目与忙碌（busy / starting）的会话及其当前任务；窗口没有项目时为 null。 */
+  async closeInfo(windowId: WindowId): Promise<CloseInfo | null> {
+    const slug = this.bindings.get(windowId)
+    const ctx = slug === undefined ? undefined : this.contexts.get(slug)
+    if (!ctx) return null
+    const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
+    let tasks: Task[] = []
+    if (busy.length > 0) {
+      try {
+        tasks = await ctx.board.listTasks()
+      } catch {
+        // 取不到任务只是少一行说明
+      }
+    }
+    return {
+      windowId,
+      slug: ctx.cfg.slug,
+      projectName: ctx.cfg.name,
+      busy: busy.map((s) => {
+        const t = tasks.find((x) => x.assignee === s.name && !['merged', 'done', 'cancelled'].includes(x.status))
+        return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
+      })
+    }
+  }
+
+  /**
+   * 停止窗口项目的全部会话（worktree 与分支保留；下次打开项目时用已保存的 sessionId 恢复）。
+   * "No job matching" 视为已停止；超时后不再等待，返回未能停止的会话名。
+   */
+  async stopProject(windowId: WindowId, timeoutMs = STOP_TIMEOUT_MS): Promise<{ failed: string[] }> {
+    const slug = this.bindings.get(windowId)
+    const ctx = slug === undefined ? undefined : this.contexts.get(slug)
+    if (!ctx) return { failed: [] }
+    const pending = new Set<string>()
+    const failed: string[] = []
+    const jobs = ctx.sessions.list().map(async (s) => {
+      pending.add(s.name)
+      try {
+        await ctx.sessions.stop(s.role)
+      } catch (e) {
+        failed.push(s.name)
+        console.error(`[关闭] 停止会话 ${s.name} 失败：`, errMsg(e))
+      } finally {
+        pending.delete(s.name)
+      }
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs)
+    })
+    await Promise.race([Promise.allSettled(jobs), timeout])
+    clearTimeout(timer)
+    return { failed: [...new Set([...failed, ...pending])] }
+  }
+
+  /** 记下未能停止的会话（写进 state.json，下次启动时提示）。 */
+  async recordUnstopped(names: string[]): Promise<void> {
+    this.unstopped = [...new Set([...this.unstopped, ...names])]
+    this.saveState()
+    await this.stateChain
   }
 
   /** 应用开始退出：此后窗口的关闭不再改写 state.json（保证下次启动能恢复各项目窗口）。 */
@@ -582,7 +718,13 @@ export class AppController {
   /** 状态保存串行执行、失败只上报，不阻塞业务。 */
   private saveState(): void {
     if (this.quitting) return
-    const state = { openProjects: [...new Set(this.bindings.values())], lastProject: this.lastProject }
+    const state: AppState = { openProjects: [...new Set(this.bindings.values())], lastProject: this.lastProject }
+    if (this.windowGeo.size > 0) {
+      // 按前后顺序（最后一个在最前）；没有焦点记录的排在最后面。
+      const ids = [...this.windowGeo.keys()].sort((a, b) => (this.focusSeq.get(a) ?? 0) - (this.focusSeq.get(b) ?? 0))
+      state.windows = ids.map((id) => ({ slug: this.bindings.get(id) ?? null, ...(this.windowGeo.get(id) as WindowGeometry) }))
+    }
+    if (this.unstopped.length > 0) state.unstopped = this.unstopped
     this.stateChain = this.stateChain
       .then(() => writeFileAtomic(this.stateFile, serializeAppState(state)))
       .catch((e: unknown) => this.reportAppError(`保存 ${this.stateFile} 失败：${errMsg(e)}`))
@@ -709,6 +851,29 @@ export class AppController {
       const state = await loadAppState(this.stateFile)
       if (state.openProjects.length > 0) return state.openProjects
       return state.lastProject ? [state.lastProject] : []
+    } catch (e) {
+      this.reportAppError(`读取 ${this.stateFile} 失败：${errMsg(e)}`)
+      return []
+    }
+  }
+
+  /**
+   * 启动时要恢复的窗口：state.json 的 windows（带位置，按前后顺序）；旧文件只有项目列表时按项目各开一个窗口。
+   * 同时提示上次未能停止的会话。读取失败只记录日志。
+   */
+  async windowsToRestore(): Promise<RestoreWindow[]> {
+    try {
+      const state = await loadAppState(this.stateFile)
+      if (state.unstopped && state.unstopped.length > 0) {
+        this.reportAppError(`上次关闭时以下会话未能停止，请用 claude agents 检查是否仍在运行：${state.unstopped.join('、')}`)
+        this.unstopped = []
+        this.saveState()
+      }
+      if (state.windows && state.windows.length > 0) {
+        return state.windows.map((w) => ({ slug: w.slug, geometry: { bounds: w.bounds, isMaximized: w.isMaximized, isFullScreen: w.isFullScreen, ...(w.displayId === undefined ? {} : { displayId: w.displayId }) } }))
+      }
+      const slugs = state.openProjects.length > 0 ? state.openProjects : state.lastProject ? [state.lastProject] : []
+      return slugs.map((slug) => ({ slug }))
     } catch (e) {
       this.reportAppError(`读取 ${this.stateFile} 失败：${errMsg(e)}`)
       return []
@@ -865,7 +1030,32 @@ export class AppController {
     }
   }
 
-  // ---- 会话异常巡检（TK-36） ----
+  // ---- 会话异常巡检（TK-36）与任务状态一致性（TK-49） ----
+
+  private requireContext(slug: string): ProjectContext {
+    const ctx = this.contexts.get(slug)
+    if (!ctx) throw new Error(`项目 ${slug} 未加载`)
+    return ctx
+  }
+
+  /** 分支是否已是项目主工作分支的祖先；分支不存在（或其他 git 错误）返回 undefined。 */
+  private async branchMerged(slug: string, branch: string): Promise<boolean | undefined> {
+    const ctx = this.contexts.get(slug)
+    if (!ctx) return undefined
+    const git = this.deps.update?.git ?? defaultGit
+    try {
+      await git(ctx.cfg.repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+    } catch {
+      return undefined // 分支已不存在：无法判断
+    }
+    try {
+      await git(ctx.cfg.repoPath, ['merge-base', '--is-ancestor', branch, ctx.cfg.mainBranch])
+      return true
+    } catch (e) {
+      // 退出码 1 = 不是祖先；其他（如主工作分支不存在）无法判断
+      return (e as { code?: unknown }).code === 1 ? false : undefined
+    }
+  }
 
   /** 开始定期巡检（只告警，不自动重启、不修改任何东西）。 */
   startWatchdog(): void {
@@ -1283,12 +1473,16 @@ export class AppController {
 
   /** 窗口上报是否有未提交输入 / 进行中提交；全部干净时，等待中的自动重启立即执行。 */
   async reportRestartBlocked(windowId: WindowId, blocked: boolean): Promise<void> {
-    if (blocked) {
-      this.restartBlocked.add(windowId)
-      return
-    }
-    this.restartBlocked.delete(windowId)
+    if (blocked) this.restartBlocked.add(windowId)
+    else this.restartBlocked.delete(windowId)
+    // 无论是出现还是解除阻塞都重新判定：blocked / countdown / restart 的迁移与窗口提示都由闸门统一处理。
+    this.restartGate.evaluate()
     await this.updater.recheck()
+  }
+
+  /** 当前重启闸门状态（新开的窗口启动时拉取）。 */
+  async getRestartGate(): Promise<GateView> {
+    return this.restartGate.view
   }
 
   // ---- 设置页（D5） ----
@@ -1416,6 +1610,7 @@ export class AppController {
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
     this.updater.stop()
+    this.restartGate.dispose()
     if (this.undeliveredTimer) clearInterval(this.undeliveredTimer)
     this.undeliveredTimer = undefined
     if (this.reviewTimer) clearInterval(this.reviewTimer)

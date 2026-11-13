@@ -12,6 +12,7 @@ import type {
   WatchdogThresholds,
   WorktreeSetup
 } from './types'
+import type { GateView } from './restartGate'
 
 /**
  * app 自身更新状态（A1 / 自动更新）：
@@ -174,6 +175,11 @@ export interface FlagshipApi {
   onReleaseStatus(cb: (state: ReleaseState) => void): Unsubscribe
   /** 设置变化（来自任一窗口的保存） */
   onSettingsChanged(cb: (view: SettingsView) => void): Unsubscribe
+  /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */
+  onRestartGate(cb: (view: GateView) => void): Unsubscribe
+  getRestartGate(): Promise<GateView>
+  /** 关闭窗口 / 退出时正在停止 agent（true）或已结束（false） */
+  onStopping(cb: (stopping: boolean) => void): Unsubscribe
   /** 应用菜单“设置…”（Cmd+,）触发 */
   onOpenSettings(cb: () => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
@@ -215,6 +221,7 @@ export const IPC = {
   removeWorker: 'flagship:removeWorker',
   rerunWorktreeSetup: 'flagship:rerunWorktreeSetup',
   getSettings: 'flagship:getSettings',
+  getRestartGate: 'flagship:getRestartGate',
   updateSettings: 'flagship:updateSettings',
   updateProjectSettings: 'flagship:updateProjectSettings',
   restartAllSessions: 'flagship:restartAllSessions',
@@ -243,5 +250,7 @@ export const IPC_PUSH = {
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
   settingsChanged: 'flagship:push:settingsChanged',
+  stopping: 'flagship:push:stopping',
+  restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings'
 } as const

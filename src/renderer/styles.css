@@ -313,3 +313,25 @@ button, select, textarea { font: inherit; color: inherit; }
 .profile-editor { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .tag-ok { color: var(--green); border-color: var(--green); }
 .tag-missing { color: var(--red); border-color: var(--red); }
+
+/* 左栏会话行上的当前任务标签：固定在标题行内，不换行、过长省略，悬停只改背景 */
+.task-chip { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; font-size: 11px; font-family: var(--mono); line-height: 16px; background: var(--bg); color: var(--accent); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.task-chip:hover { background: var(--bg-active); }
+.task-chip.rejected { color: var(--orange); border-color: var(--orange); }
+.task-chip.review { color: var(--text-dim); }
+
+/* 关窗 / 退出时停止 agent 的遮罩 */
+.stopping-overlay { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 16px; }
+
+/* 更新重启被输入阻塞（TK-52）：造成阻塞的输入框橙色外框（outline 不占布局）；右上角提示；收起面板中保留草稿的条目上显示橙点 */
+.app[data-restart-gate='blocked'] [data-restart-blocking='true'] { outline: 2px solid var(--orange); outline-offset: -2px; }
+.restart-dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); flex: none; }
+.app[data-restart-gate='blocked'] .restart-dot { display: inline-block; }
+.restart-notice { position: fixed; top: 10px; right: 12px; z-index: 9000; max-width: 320px; padding: 8px 12px; background: var(--bg-panel); border: 2px solid var(--orange); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.restart-notice ul { margin: 0; padding-left: 18px; }
+.link-button { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
+
+/* @ 指名角标：待确认（淡色虚线）/ 已确认（实色）/ 未送达（橙色）；提示词落后的会话显示"需重启"小按钮 */
+.route-badge.state-pending { color: var(--text-dim); border-color: var(--border); border-style: dashed; opacity: 0.8; }
+.route-badge.state-undelivered { color: var(--orange); border-color: var(--orange); }
+.prompt-stale { background: none; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; color: var(--orange); border: 1px solid var(--orange); border-radius: 9px; padding: 0 6px; }

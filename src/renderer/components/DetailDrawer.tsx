@@ -7,7 +7,7 @@ import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { isWorker } from '@shared/roles'
-import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
 import {
   detailKindOf,
@@ -21,12 +21,13 @@ import {
 import { MemoryPanel } from './MemoryPanel'
 import { displayStatus } from '../taskDisplay'
 import {
-  clampDrawerWidth,
-  DRAWER_DEFAULT_WIDTH,
-  DRAWER_WIDTH_KEY,
-  parseStoredWidth,
+  DRAWER_DEFAULT_RATIO,
+  DRAWER_RATIO_KEY,
+  loadDrawerRatio,
+  ratioOfWidth,
   shouldCloseOnOutsideMouseDown,
-  widthFromPointer
+  widthFromPointer,
+  widthFromRatio
 } from '../drawerLogic'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 
@@ -52,7 +53,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
   const dirty = draft.trim() !== '' || busy
-  useRestartBlocker(`discussion-reply:${d.id}`, dirty)
+  const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
 
   const changeStatus = async (status: DiscussionStatus): Promise<void> => {
     setError(null)
@@ -100,8 +101,8 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         <Markdown>{d.body}</Markdown>
       </div>
       <div className="drawer-reply">
-        <RestartHint active={dirty} />
         <textarea
+          {...blockingProps}
           rows={4}
           value={draft}
           placeholder="回复（支持 Markdown，Cmd+Enter 发送）"
@@ -400,32 +401,34 @@ export function DetailDrawer(): React.JSX.Element | null {
   const sessions = useStore((s) => s.sessions)
   const closeDetail = useStore((s) => s.closeDetail)
   const open = detailRef !== null
-  const [width, setWidth] = useState<number>(() => {
-    let stored: number | null = null
-    try {
-      stored = parseStoredWidth(localStorage.getItem(DRAWER_WIDTH_KEY))
-    } catch {
-      /* localStorage 不可用时用默认宽度 */
-    }
-    return clampDrawerWidth(stored ?? DRAWER_DEFAULT_WIDTH, window.innerWidth)
-  })
+  // 保存的是面板宽度占窗口宽度的比例；显示宽度随窗口缩放实时重算（钳制只影响显示，不改写比例）。
+  const [ratio, setRatio] = useState<number>(() => loadDrawerRatio(localStorage, window.innerWidth))
+  const [winWidth, setWinWidth] = useState<number>(() => window.innerWidth)
+  const width = widthFromRatio(ratio, winWidth)
   const [resizing, setResizing] = useState(false)
   const resizingRef = useRef(false)
   const panelRef = useRef<HTMLDivElement>(null)
 
-  const saveWidth = (w: number): void => {
+  const saveRatio = (r: number): void => {
     try {
-      localStorage.setItem(DRAWER_WIDTH_KEY, String(w))
+      localStorage.setItem(DRAWER_RATIO_KEY, String(r))
     } catch {
       /* 忽略 */
     }
   }
 
-  // 窗口缩小时自动收紧到上限内
+  // 窗口缩放（rAF 节流）：只更新窗口宽度，不写存储。
   useEffect(() => {
-    const onResize = (): void => setWidth((w) => clampDrawerWidth(w, window.innerWidth))
+    let frame = 0
+    const onResize = (): void => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => setWinWidth(window.innerWidth))
+    }
     window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', onResize)
+    }
   }, [])
 
   // 点击面板外（mousedown）或按 Esc 收起
@@ -451,15 +454,15 @@ export function DetailDrawer(): React.JSX.Element | null {
     const right = panelRef.current?.getBoundingClientRect().right ?? window.innerWidth
     resizingRef.current = true
     setResizing(true)
-    let latest = width
+    let latest = ratio
     const onMove = (ev: MouseEvent): void => {
-      latest = widthFromPointer(ev.clientX, right, window.innerWidth)
-      setWidth(latest)
+      latest = ratioOfWidth(widthFromPointer(ev.clientX, right, window.innerWidth), window.innerWidth)
+      setRatio(latest)
     }
     const onUp = (): void => {
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
-      saveWidth(latest)
+      saveRatio(latest)
       setResizing(false)
       // 延后复位，避免 mouseup 后紧随的事件被当作外部点击
       setTimeout(() => {
@@ -471,9 +474,8 @@ export function DetailDrawer(): React.JSX.Element | null {
   }
 
   const resetWidth = (): void => {
-    const w = clampDrawerWidth(DRAWER_DEFAULT_WIDTH, window.innerWidth)
-    setWidth(w)
-    saveWidth(w)
+    setRatio(DRAWER_DEFAULT_RATIO)
+    saveRatio(DRAWER_DEFAULT_RATIO)
   }
 
   if (detailRef === null) return null

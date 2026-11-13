@@ -8,6 +8,7 @@ import { DetailDrawer } from './components/DetailDrawer'
 import { NewProjectForm } from './components/NewProjectForm'
 import { ProjectSettings } from './components/ProjectSettings'
 import { SettingsPanel } from './components/SettingsPanel'
+import { RestartNotice } from './components/RestartNotice'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -56,11 +57,19 @@ function Center(): React.JSX.Element {
 
 export function App(): React.JSX.Element {
   const init = useStore((s) => s.init)
+  const stopping = useStore((s) => s.stopping)
+  const gateKind = useStore((s) => s.restartGate.gate.kind)
   useEffect(() => init(), [init])
 
   return (
-    <div className="app">
+    <div className="app" data-restart-gate={gateKind}>
       <ErrorBanner />
+      <RestartNotice />
+      {stopping ? (
+        <div className="stopping-overlay" role="status">
+          正在停止 agent…
+        </div>
+      ) : null}
       <div className="layout">
         <Sidebar />
         <main className="center">

@@ -18,6 +18,8 @@ export interface SessionRecord {
   bgId?: string
   cwd: string
   token: string
+  /** 该会话启动时所用提示词的版本（内容哈希）；没有记录说明它启动于版本检测出现之前 */
+  promptVersion?: string
 }
 
 export interface SessionManagerDeps {
@@ -27,6 +29,8 @@ export interface SessionManagerDeps {
   project: ProjectConfig
   writeMcpConfig: (sessionName: string, token: string) => Promise<string>
   promptFileFor: (role: string) => string
+  /** 当前提示词文件的版本（内容哈希）；缺省时不做提示词版本检测 */
+  promptVersionFor?: (role: string) => Promise<string | undefined>
   /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
   initialPromptFor: (role: string, opts: { resumed: boolean }) => string
   pollMs?: number
@@ -429,9 +433,11 @@ export class SessionManager extends EventEmitter {
         resumeSessionId: rec.sessionId,
         sessionEnv: this.deps.sessionEnv
       }
+      const promptVersion = await this.deps.promptVersionFor?.(role).catch(() => undefined)
       const { bgId } = await this.deps.cli.start(spec)
       rt.bgId = bgId
-      await this.updateRecord(name, (prev) => ({ ...(prev as SessionRecord), bgId }))
+      rt.promptStale = undefined
+      await this.updateRecord(name, (prev) => ({ ...(prev as SessionRecord), bgId, ...(promptVersion ? { promptVersion } : {}) }))
       await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : ''}`)
     } catch (e) {
       this.startedAt.delete(role)
@@ -570,12 +576,40 @@ export class SessionManager extends EventEmitter {
           }
         }
       }
+      if (await this.refreshPromptStale()) changed = true
       if (changed) this.emitChange()
     } catch (e) {
       await this.logPollError(`轮询处理失败：${errMsg(e)}`, errMsg(e)).catch(() => undefined)
     } finally {
       this.polling = false
       this.emit('polled')
+    }
+  }
+
+  /**
+   * 存活会话运行的提示词版本落后于当前提示词文件时标记 promptStale（左栏提示"需重启"）。
+   * 没有记录版本的会话（启动于版本检测出现之前）视为落后；启动中的会话跳过。返回是否有标记变化。
+   */
+  private async refreshPromptStale(): Promise<boolean> {
+    if (!this.deps.promptVersionFor) return false
+    let changed = false
+    for (const rt of this.sessions.values()) {
+      const alive = rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting'
+      const stale = alive && !this.inStart.has(rt.role) && (await this.isPromptStale(rt.role, rt.name))
+      if (stale === (rt.promptStale === true)) continue
+      if (stale) rt.promptStale = true
+      else delete rt.promptStale
+      changed = true
+    }
+    return changed
+  }
+
+  private async isPromptStale(role: string, name: string): Promise<boolean> {
+    try {
+      const current = await this.deps.promptVersionFor?.(role)
+      return current !== undefined && this.records[name]?.promptVersion !== current
+    } catch {
+      return false
     }
   }
 

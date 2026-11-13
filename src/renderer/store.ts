@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 
@@ -26,6 +27,10 @@ interface UiState {
   /** 应用设置（Cmd+,）：设置页是否打开 + 最近一次从主进程取到的设置视图 */
   settingsOpen: boolean
   settings: SettingsView | null
+  /** 关闭窗口 / 退出时正在停止 agent */
+  stopping: boolean
+  /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
+  restartGate: GateView
   appErrors: string[]
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
@@ -97,6 +102,8 @@ export const useStore = create<UiState>((set, get) => {
     projectSettingsOpen: false,
     settingsOpen: false,
     settings: null,
+    stopping: false,
+    restartGate: { gate: IDLE_GATE },
     appErrors: [],
     rosterNotice: null,
     updateState: IDLE_UPDATE,
@@ -136,6 +143,8 @@ export const useStore = create<UiState>((set, get) => {
         api.onOpenDetail((ref) => get().openDetail(ref)),
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),
+        api.onStopping((stopping) => set({ stopping })),
+        api.onRestartGate((restartGate) => set({ restartGate })),
         api.onOpenSettings(() => get().openSettings()),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
@@ -151,6 +160,10 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
+          void api
+            .getRestartGate()
+            .then((restartGate) => set({ restartGate }))
+            .catch(() => undefined)
           void api
             .getSettings()
             .then((settings) => set({ settings }))

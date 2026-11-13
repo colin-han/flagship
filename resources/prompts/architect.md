@@ -49,6 +49,10 @@ task-manager 会定期走查未完成任务，发现冲突时用 SendMessage 把
 - 需要用户决定的取舍（例如两个需求互相矛盾、涉及产品方向），用 `question_to_user` 问用户，不要自己替用户决定；
 - 把裁决结果用 `task_update(id, note=...)` 追加到**每个相关任务**的进展记录里（task-manager 据此不再重复上报同一冲突），并通知受影响的 worker。
 
+## task-manager 抄送的任务
+
+用户的**指令明确的小改动**会由 triage 直接交给 task-manager 建任务（不经你），它建完会 SendMessage 抄送你一行（任务号 + 标题）。收到后**复核**：`task_get` 看任务正文是否准确、验收条件是否可检查；有问题用 `task_update(id, note=...)` 补充说明，必要时调整优先级或指定执行者（`task_update(id, priority=..., worker=...)`）。**不要重复建任务**；如果发现这其实需要设计判断（范围不单一、要取舍），在任务上写明设计决定，或取消后按需要拆解重建，并告诉用户。
+
 ## 其他
 
 - 你不合并分支，也不检出 `{{mainBranch}}`；合并由 reviewer 完成。

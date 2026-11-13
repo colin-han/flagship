@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { SessionRuntime, SessionStatus } from '../../src/shared/types'
+import type { SessionRuntime, SessionStatus, Task } from '../../src/shared/types'
 import {
   DEFAULT_WATCHDOG,
   Watchdog,
+  WATCHDOG_ACTOR,
   WATCHDOG_PREFIX,
   type WatchdogDeps,
   type WatchdogProject,
@@ -263,6 +264,235 @@ describe('告警事件 → 系统通知', () => {
       title: 'Proj：可能卡住（p-worker-1）',
       body: '已忙碌 31 分钟，且 11 分钟没有任何输出',
       ref: 'session:p-worker-1'
+    })
+  })
+})
+
+describe('任务状态一致性巡检 (TK-49)', () => {
+  const task = (id: string, status: Task['status'], extra: Partial<Task> = {}): Task => ({
+    id,
+    title: `任务 ${id}`,
+    status,
+    priority: 'P1',
+    createdBy: 'p-architect',
+    assignee: 'p-worker-1',
+    branch: `task/${id}`,
+    createdAt: new Date(T0).toISOString(),
+    updatedAt: new Date(T0).toISOString(),
+    body: '',
+    ...extra
+  })
+
+  interface TH {
+    wd: Watchdog
+    clock: { t: number }
+    tasks: Task[]
+    sessions: SessionRuntime[]
+    reports: WatchdogReport[]
+    updates: Array<{ id: string; patch: { status: string; note: string }; actor: string }>
+    notes: Array<{ id: string; note: string; actor: string }>
+    merged: Map<string, boolean | undefined>
+    mergedCalls: string[]
+  }
+
+  function th(tasks: Task[], sessions: SessionRuntime[], over: Partial<WatchdogDeps> = {}): TH {
+    const clock = { t: T0 }
+    const h: TH = { wd: undefined as unknown as Watchdog, clock, tasks, sessions, reports: [], updates: [], notes: [], merged: new Map(), mergedCalls: [] }
+    h.wd = new Watchdog({
+      thresholds: DEFAULT_WATCHDOG,
+      now: () => clock.t,
+      projects: () => [{ slug: 'p', sessions: h.sessions, manuallyStopped: new Set(), anchor: 'p-triage' }],
+      lastOutputAt: () => undefined,
+      probeMcp: () => Promise.resolve(true),
+      gitDirty: () => Promise.resolve(false),
+      tasks: () => Promise.resolve(h.tasks),
+      updateTask: async (_slug, id, patch, actor) => {
+        h.updates.push({ id, patch, actor })
+        const t = h.tasks.find((x) => x.id === id)
+        if (t) t.status = patch.status
+      },
+      noteTask: async (_slug, id, note, actor) => void h.notes.push({ id, note, actor }),
+      branchMerged: async (_slug, branch) => {
+        h.mergedCalls.push(branch)
+        return h.merged.get(branch)
+      },
+      report: (r) => void h.reports.push(r),
+      setAlert: () => undefined,
+      ...over
+    })
+    return h
+  }
+  // 会话离线本身也会触发既有的“意外离线”告警；这里只看任务一致性相关的告警。
+  const labels = (h: TH): string[] => h.reports.map((r) => r.label).filter((l) => l !== '意外离线')
+  const tick = async (h: TH, advanceMin: number): Promise<void> => {
+    h.clock.t += advanceMin * MIN
+    await h.wd.tick()
+  }
+
+  describe('自动修正（唯一）：claimed 超时且负责人 busy', () => {
+    it('3 分钟后自动改为 in_progress，actor 为 flagship-watchdog，写进展说明', async () => {
+      const h = th([task('TK-1', 'claimed')], [session('worker-1', 'busy')])
+      await tick(h, 1)
+      expect(h.updates).toEqual([])
+      await tick(h, 2) // 距 updatedAt 3 分钟
+      expect(h.updates).toEqual([{ id: 'TK-1', patch: { status: 'in_progress', note: 'watchdog：负责人已在工作，自动标为执行中' }, actor: WATCHDOG_ACTOR }])
+      expect(h.tasks[0].status).toBe('in_progress')
+      await tick(h, 5)
+      expect(h.updates).toHaveLength(1) // 不再重复修正
+    })
+
+    it('条件不全不修正：负责人不是 busy、没有负责人、不到 3 分钟、不是 claimed', async () => {
+      const h = th(
+        [task('TK-1', 'claimed'), task('TK-2', 'claimed', { assignee: undefined }), task('TK-3', 'todo'), task('TK-4', 'in_progress', { assignee: 'p-worker-2' })],
+        [session('worker-1', 'idle'), session('worker-2', 'busy')]
+      )
+      await tick(h, 10)
+      expect(h.updates).toEqual([])
+      set1(h, 'worker-1', 'busy')
+      h.tasks[0].updatedAt = new Date(h.clock.t - 60_000).toISOString() // 刚更新过
+      await tick(h, 0)
+      expect(h.updates).toEqual([])
+    })
+
+    it('修正失败（状态已被负责人改掉等）只记录错误，不影响其他检查', async () => {
+      const errors: string[] = []
+      const h = th([task('TK-1', 'claimed')], [session('worker-1', 'busy')], {
+        updateTask: async () => {
+          throw new Error('不能迁移')
+        },
+        onError: (m) => void errors.push(m)
+      })
+      await tick(h, 5)
+      expect(errors.some((m) => m.includes('自动修正 TK-1 失败'))).toBe(true)
+    })
+  })
+
+  function set1(h: TH, role: string, status: SessionStatus): void {
+    const i = h.sessions.findIndex((s) => s.role === role)
+    h.sessions[i] = { ...h.sessions[i], status }
+  }
+
+  describe('只告警（不改状态）', () => {
+    it('in_progress / rejected 任务的负责人离线超过 10 分钟', async () => {
+      const h = th([task('TK-1', 'in_progress'), task('TK-2', 'rejected'), task('TK-3', 'todo', { assignee: undefined })], [session('worker-1', 'offline')])
+      await tick(h, 0)
+      await tick(h, 9)
+      expect(labels(h)).toEqual([])
+      await tick(h, 2)
+      expect(labels(h)).toEqual(['任务负责人离线'])
+      expect(h.reports.find((r) => r.label === '任务负责人离线')?.detail).toContain('TK-1、TK-2')
+      expect(h.tasks.map((t) => t.status)).toEqual(['in_progress', 'rejected', 'todo'])
+      expect(h.updates).toEqual([])
+    })
+
+    it('负责人回来后计时清零；手动停止的会话离线同样算（任务仍无人处理）', async () => {
+      const h = th([task('TK-1', 'in_progress')], [session('worker-1', 'offline')])
+      await tick(h, 0)
+      await tick(h, 8)
+      set1(h, 'worker-1', 'idle')
+      await tick(h, 1)
+      set1(h, 'worker-1', 'offline')
+      await tick(h, 5) // 重新计时，只离线了 5 分钟
+      expect(labels(h)).toEqual([])
+    })
+
+    it('同一负责人同时有 2 个以上 in_progress', async () => {
+      const h = th([task('TK-1', 'in_progress'), task('TK-2', 'in_progress'), task('TK-3', 'in_progress', { assignee: 'p-worker-2' })], [session('worker-1', 'busy'), session('worker-2', 'busy')])
+      await tick(h, 1)
+      expect(labels(h)).toEqual(['同时进行多个任务'])
+      expect(h.reports[0].session).toBe('p-worker-1')
+      expect(h.reports[0].detail).toContain('TK-1、TK-2')
+      expect(h.updates).toEqual([])
+    })
+
+    it('review 任务分支已合入主工作分支：告警，任务状态不变', async () => {
+      const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
+      h.merged.set('task/TK-1', true)
+      await tick(h, 1)
+      expect(labels(h)).toEqual(['任务已合入但仍在 review'])
+      expect(h.tasks[0].status).toBe('review')
+      expect(h.updates).toEqual([])
+    })
+
+    it('review 超过 30 分钟没有合并结果：告警；未到 30 分钟或分支没合入则不告警', async () => {
+      const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
+      h.merged.set('task/TK-1', false)
+      await tick(h, 29)
+      expect(h.reports).toEqual([])
+      await tick(h, 2)
+      expect(labels(h)).toEqual(['任务久未合并'])
+    })
+
+    it('merged 任务但分支不在主工作分支：告警；已合入或分支不存在（无法判断）不告警；已确认的不再重复检查', async () => {
+      const h = th(
+        [task('TK-1', 'merged'), task('TK-2', 'merged'), task('TK-3', 'merged'), task('TK-4', 'merged', { branch: undefined })],
+        [session('worker-1', 'idle')]
+      )
+      h.merged.set('task/TK-1', false)
+      h.merged.set('task/TK-2', true)
+      h.merged.set('task/TK-3', undefined)
+      await tick(h, 1)
+      expect(labels(h)).toEqual(['已合并的任务不在主工作分支'])
+      expect(h.reports[0].detail).toContain('TK-1')
+      h.mergedCalls.length = 0
+      await tick(h, 1)
+      expect(h.mergedCalls).not.toContain('task/TK-2') // 已确认合入，不再检查
+      expect(h.mergedCalls).toContain('task/TK-1')
+    })
+  })
+
+  describe('留痕与去重', () => {
+    it('首次告警在相关任务上追加备注（actor 为 flagship-watchdog），持续存在不重复追加', async () => {
+      const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
+      h.merged.set('task/TK-1', true)
+      await tick(h, 1)
+      expect(h.notes).toEqual([{ id: 'TK-1', note: expect.stringContaining('watchdog：任务已合入但仍在 review'), actor: WATCHDOG_ACTOR }])
+      await tick(h, 1)
+      await tick(h, 1)
+      expect(h.notes).toHaveLength(1)
+    })
+
+    it('同类告警 30 分钟内只报一次；问题消失后再出现会重新追加备注', async () => {
+      const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
+      h.merged.set('task/TK-1', true)
+      await tick(h, 1)
+      await tick(h, 10)
+      expect(h.reports).toHaveLength(1)
+      await tick(h, 25) // 超过去重窗口
+      expect(h.reports).toHaveLength(2)
+      expect(h.notes).toHaveLength(1)
+      h.merged.set('task/TK-1', false)
+      h.tasks[0].updatedAt = new Date(h.clock.t).toISOString()
+      await tick(h, 1) // 问题消失
+      h.merged.set('task/TK-1', true)
+      await tick(h, 1) // 再次出现
+      expect(h.notes).toHaveLength(2)
+    })
+
+    it('告警事件文本带"巡检："前缀，通知按会话归属', async () => {
+      const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
+      h.merged.set('task/TK-1', true)
+      await tick(h, 1)
+      const r = h.reports[0]
+      const ev = { seq: 1, ts: 'x', actor: 'flagship', kind: 'error' as const, ref: r.session, text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}` }
+      expect(classifyEvent(ev, 'P', new Set(['p-worker-1']))).toMatchObject({ ref: 'session:p-worker-1' })
+    })
+
+    it('watchdog 关闭或没有注入 tasks 时不巡检任务', async () => {
+      const off = th([task('TK-1', 'claimed')], [session('worker-1', 'busy')], { thresholds: { ...DEFAULT_WATCHDOG, enabled: false } })
+      await tick(off, 10)
+      expect(off.updates).toEqual([])
+      const none = th([task('TK-1', 'claimed')], [session('worker-1', 'busy')], { tasks: undefined })
+      await tick(none, 10)
+      expect(none.updates).toEqual([])
+    })
+
+    it('阈值可配置：taskClaimedMin 改为 10 分钟', async () => {
+      const h = th([task('TK-1', 'claimed')], [session('worker-1', 'busy')], { thresholds: { ...DEFAULT_WATCHDOG, taskClaimedMin: 10 } })
+      await tick(h, 5)
+      expect(h.updates).toEqual([])
+      await tick(h, 6)
+      expect(h.updates).toHaveLength(1)
     })
   })
 })
