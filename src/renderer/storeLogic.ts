@@ -28,3 +28,16 @@ export function upsertProject(projects: ProjectConfig[], project: ProjectConfig)
 export function countNeedsUser(discussions: Discussion[]): number {
   return discussions.filter((d) => d.status === 'needs-user').length
 }
+
+/** 面板收起后仍保留的未发送回复草稿，登记在 restartBlockers 里时使用的键前缀。 */
+export const DRAFT_BLOCKER_PREFIX = 'discussion-draft:'
+
+/** 按 drafts 重算 restartBlockers 中的草稿登记（非空白草稿各占一项），其余登记保持不变。无变化时返回原 Set。 */
+export function withDraftBlockers(blockers: ReadonlySet<string>, drafts: Record<string, string>): ReadonlySet<string> {
+  const next = new Set([...blockers].filter((k) => !k.startsWith(DRAFT_BLOCKER_PREFIX)))
+  for (const [id, text] of Object.entries(drafts)) {
+    if (text.trim() !== '') next.add(DRAFT_BLOCKER_PREFIX + id)
+  }
+  const same = next.size === blockers.size && [...next].every((k) => blockers.has(k))
+  return same ? blockers : next
+}

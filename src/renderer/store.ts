@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_UPDATE, type SessionAction, type UpdateState } from '@shared/ipc'
-import { applyEvents, upsertProject } from './storeLogic'
+import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -102,7 +102,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, events: [], discussions: [], tasks: [], newProjectOpen: false, rosterNotice: null } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, rosterNotice: null } : {})
         }))
         if (changed) {
           void loadProjectData()
@@ -194,13 +194,11 @@ export const useStore = create<UiState>((set, get) => {
     },
     setDraft(id, text) {
       set((s) => {
-        if (text === '') {
-          if (!(id in s.drafts)) return s
-          const rest = { ...s.drafts }
-          delete rest[id]
-          return { drafts: rest }
-        }
-        return { drafts: { ...s.drafts, [id]: text } }
+        if (text.trim() === '' && !(id in s.drafts)) return s
+        const drafts = { ...s.drafts }
+        if (text === '') delete drafts[id]
+        else drafts[id] = text
+        return { drafts, restartBlockers: withDraftBlockers(s.restartBlockers, drafts) }
       })
     },
     async refreshBoard() {
