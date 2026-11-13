@@ -1,0 +1,86 @@
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import type { AgentListEntry } from '../../shared/types'
+import { buildStartArgs, cleanEnv, type StartSpec } from './envProfile'
+
+export type ExecFn = (
+  cmd: string,
+  args: string[],
+  opts: { cwd?: string; env: Record<string, string> }
+) => Promise<{ stdout: string; stderr: string; code: number }>
+
+/** 默认实现：execFile（无 shell），非零退出不 reject，而是返回 code。 */
+export const defaultExec: ExecFn = (cmd, args, opts) =>
+  new Promise((resolve) => {
+    execFile(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (!err) return resolve({ stdout, stderr, code: 0 })
+      const code = typeof err.code === 'number' ? err.code : 1
+      const extra = typeof err.code === 'number' ? '' : `${err.message}\n`
+      resolve({ stdout, stderr: extra + stderr, code })
+    })
+  })
+
+export interface ClaudeCli {
+  start(spec: StartSpec): Promise<{ bgId: string }>
+  stop(idOrName: string): Promise<void>
+  listAlive(): Promise<AgentListEntry[]>
+}
+
+export function resolveClaudeBinary(opts: {
+  claudePath?: string
+  home: string
+  pathEnv: string
+  exists?: (p: string) => boolean
+}): string {
+  const exists = opts.exists ?? existsSync
+  if (opts.claudePath) return opts.claudePath
+  const local = path.join(opts.home, '.local', 'bin', 'claude')
+  if (exists(local)) return local
+  for (const dir of opts.pathEnv.split(path.delimiter)) {
+    if (!dir) continue
+    const candidate = path.join(dir, 'claude')
+    if (exists(candidate)) return candidate
+  }
+  throw new Error('未找到 claude 可执行文件：请安装 Claude Code，或在设置中指定 claudePath')
+}
+
+const BG_RE = /backgrounded · (\S+) · (.+)/
+
+export function createClaudeCli(opts: { binary: string; exec?: ExecFn }): ClaudeCli {
+  const exec = opts.exec ?? defaultExec
+  const run = (args: string[], cwd?: string): ReturnType<ExecFn> =>
+    exec(opts.binary, args, { cwd, env: cleanEnv(process.env) })
+
+  return {
+    async start(spec) {
+      const r = await run(buildStartArgs(spec), spec.cwd)
+      const m = BG_RE.exec(r.stdout)
+      if (r.code !== 0 || !m) {
+        const detail = (r.stderr.trim() || r.stdout.trim() || '无输出').slice(0, 2000)
+        throw new Error(`启动会话 ${spec.name} 失败（退出码 ${r.code}）：${detail}`)
+      }
+      return { bgId: m[1] }
+    },
+    async stop(idOrName) {
+      const r = await run(['stop', idOrName])
+      if (r.code !== 0) {
+        throw new Error(`停止会话 ${idOrName} 失败（退出码 ${r.code}）：${(r.stderr.trim() || r.stdout.trim()).slice(0, 2000)}`)
+      }
+    },
+    async listAlive() {
+      const r = await run(['agents', '--json'])
+      if (r.code !== 0) {
+        throw new Error(`读取会话列表失败（退出码 ${r.code}）：${(r.stderr.trim() || r.stdout.trim()).slice(0, 2000)}`)
+      }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(r.stdout)
+      } catch {
+        throw new Error(`解析 claude agents --json 输出失败：${r.stdout.slice(0, 500)}`)
+      }
+      if (!Array.isArray(parsed)) throw new Error('claude agents --json 输出不是数组')
+      return (parsed as AgentListEntry[]).filter((e) => e.kind === 'background' && typeof e.pid === 'number')
+    }
+  }
+}
