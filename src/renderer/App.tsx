@@ -11,10 +11,10 @@ function ErrorBanner(): React.JSX.Element | null {
   if (appErrors.length === 0) return null
   return (
     <div className="error-banner" role="alert">
-      {appErrors.map((message, i) => (
-        <div className="error-item" key={`${i}:${message}`}>
+      {appErrors.map((message) => (
+        <div className="error-item" key={message}>
           <span>{message}</span>
-          <button type="button" aria-label="关闭" onClick={() => dismiss(i)}>
+          <button type="button" aria-label="关闭" onClick={() => dismiss(message)}>
             ✕
           </button>
         </div>

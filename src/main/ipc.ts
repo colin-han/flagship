@@ -113,5 +113,6 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   })
   handle(IPC.defaultSessions, () => defaultSessions())
   handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => defaultWorktreeRoot(parse(absPath, repo, 'repo')))
+  handle(IPC.getCurrentProject, () => c.getCurrentProject())
   handle(IPC.listAppErrors, () => c.listAppErrors())
 }

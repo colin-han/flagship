@@ -32,11 +32,15 @@ export interface FlagshipApi {
   defaultWorktreeRoot(repo: string): Promise<string>
   /** 不属于某个项目事件流的应用级错误（如启动时打开上次项目失败）；先取已有的，再订阅新增。 */
   listAppErrors(): Promise<string[]>
+  /** 主进程当前激活的项目；未打开任何项目时为 null。 */
+  getCurrentProject(): Promise<ProjectConfig | null>
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
   onBoardChanged(cb: () => void): Unsubscribe
   onAppError(cb: (message: string) => void): Unsubscribe
+  /** openProject/createProject 激活项目后推送。 */
+  onProjectChanged(cb: (project: ProjectConfig) => void): Unsubscribe
 }
 
 /** invoke 通道（renderer → main，请求/响应）。 */
@@ -58,7 +62,8 @@ export const IPC = {
   pickDirectory: 'flagship:pickDirectory',
   defaultSessions: 'flagship:defaultSessions',
   defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
-  listAppErrors: 'flagship:listAppErrors'
+  listAppErrors: 'flagship:listAppErrors',
+  getCurrentProject: 'flagship:getCurrentProject'
 } as const
 
 /** 推送通道（main → renderer）。 */
@@ -67,5 +72,6 @@ export const IPC_PUSH = {
   event: 'flagship:push:event',
   ptyData: 'flagship:push:ptyData',
   boardChanged: 'flagship:push:boardChanged',
-  appError: 'flagship:push:appError'
+  appError: 'flagship:push:appError',
+  projectChanged: 'flagship:push:projectChanged'
 } as const

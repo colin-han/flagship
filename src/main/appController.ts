@@ -245,6 +245,7 @@ export class AppController {
       this.syncPty(ctx, ctx.sessions.list())
       ctx.bridge.flush()
     })
+    this.deps.push(IPC_PUSH.projectChanged, ctx.cfg)
     this.deps.push(IPC_PUSH.sessions, ctx.sessions.list())
   }
 
@@ -359,6 +360,10 @@ export class AppController {
     this.appErrors.push(message)
     if (this.appErrors.length > MAX_APP_ERRORS) this.appErrors.shift()
     this.deps.push(IPC_PUSH.appError, message)
+  }
+
+  async getCurrentProject(): Promise<ProjectConfig | null> {
+    return this.active?.cfg ?? null
   }
 
   async listAppErrors(): Promise<string[]> {

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime } from '@shared/types'
 import type { SessionAction } from '@shared/ipc'
-import { applyEvents, inferCurrentSlug } from './storeLogic'
+import { applyEvents } from './storeLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -29,7 +29,7 @@ interface UiState {
   openNewProject(): void
   closeNewProject(): void
   reportError(message: string): void
-  dismissAppError(index: number): void
+  dismissAppError(message: string): void
   sessionAction(role: string, action: SessionAction): Promise<void>
   sendUserInput(text: string): Promise<void>
   refreshProjects(): Promise<void>
@@ -63,7 +63,18 @@ export const useStore = create<UiState>((set, get) => {
 
     init() {
       const api = window.flagship
+      /** 激活项目变化（含启动时的上次项目、创建项目）：换项目则重置视图并重新载入。 */
+      const applyProject = (project: ProjectConfig): void => {
+        const changed = get().currentSlug !== project.slug
+        set((s) => ({
+          projects: s.projects.some((p) => p.slug === project.slug) ? s.projects : [...s.projects, project],
+          currentSlug: project.slug,
+          ...(changed ? { selected: 'main', detailRef: null, events: [], discussions: [], newProjectOpen: false } : {})
+        }))
+        if (changed) void loadProjectData()
+      }
       const unsubs = [
+        api.onProjectChanged(applyProject),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
         api.onBoardChanged(() => {
@@ -78,13 +89,13 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
-          const [projects, sessions] = await Promise.all([api.listProjects(), api.getSessions()])
+          const [projects, sessions, current] = await Promise.all([
+            api.listProjects(),
+            api.getSessions(),
+            api.getCurrentProject()
+          ])
           set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions }))
-          const slug = inferCurrentSlug(projects, sessions)
-          if (slug) {
-            set({ currentSlug: slug })
-            await loadProjectData()
-          }
+          if (current) applyProject(current)
         } catch (e) {
           get().reportError(`初始化失败：${errMsg(e)}`)
         }
@@ -107,13 +118,12 @@ export const useStore = create<UiState>((set, get) => {
         get().reportError(`打开项目 ${slug} 失败：${errMsg(e)}`)
         return
       }
-      set({ currentSlug: slug, selected: 'main', detailRef: null, events: [], discussions: [], newProjectOpen: false })
+      // 视图重置与数据载入由 onProjectChanged 推送驱动；这里只兜底刷新会话。
       try {
         set({ sessions: await window.flagship.getSessions() })
       } catch (e) {
         get().reportError(`加载会话失败：${errMsg(e)}`)
       }
-      await loadProjectData()
     },
 
     select(selected) {
@@ -134,8 +144,8 @@ export const useStore = create<UiState>((set, get) => {
     reportError(message) {
       set((s) => (s.appErrors.includes(message) ? s : { appErrors: [...s.appErrors, message] }))
     },
-    dismissAppError(index) {
-      set((s) => ({ appErrors: s.appErrors.filter((_, i) => i !== index) }))
+    dismissAppError(message) {
+      set((s) => ({ appErrors: s.appErrors.filter((m) => m !== message) }))
     },
 
     async sessionAction(role, action) {

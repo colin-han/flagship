@@ -106,7 +106,7 @@ export function MainEntry(): React.JSX.Element {
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             // 输入法选词时的 Enter 不算发送
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault()
               void submit()
             }

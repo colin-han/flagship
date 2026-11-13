@@ -1,4 +1,4 @@
-import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime } from '@shared/types'
+import type { Discussion, FlagshipEvent } from '@shared/types'
 
 /**
  * 合并新事件：按 seq 去重（已有的优先），结果始终按 seq 升序。
@@ -20,17 +20,4 @@ export function applyEvents<S extends { events: FlagshipEvent[] }>(state: S, inc
 
 export function countNeedsUser(discussions: Discussion[]): number {
   return discussions.filter((d) => d.status === 'needs-user').length
-}
-
-/**
- * 主进程没有“当前项目”查询接口：用会话名（`<slug>-<role>` / `<slug>-dev-<role>`）反推。
- * 多个项目 slug 互为前缀时取最长匹配。
- */
-export function inferCurrentSlug(projects: ProjectConfig[], sessions: SessionRuntime[]): string | null {
-  let best: string | null = null
-  for (const p of projects) {
-    const matched = sessions.some((s) => s.name.startsWith(`${p.slug}-`))
-    if (matched && (best === null || p.slug.length > best.length)) best = p.slug
-  }
-  return best
 }

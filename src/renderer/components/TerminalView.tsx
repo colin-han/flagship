@@ -45,8 +45,13 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     const dataSub = term.onData((data) => {
       api.ptyWrite(name, data).catch(warn('写入'))
     })
+    // pty 尺寸变化做 100ms 尾部防抖；终端本身逐帧 fit。
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined
     const resizeSub = term.onResize(({ cols, rows }) => {
-      api.ptyResize(name, cols, rows).catch(warn('调整尺寸'))
+      clearTimeout(resizeTimer)
+      resizeTimer = setTimeout(() => {
+        api.ptyResize(name, cols, rows).catch(warn('调整尺寸'))
+      }, 100)
     })
 
     void (async () => {
@@ -62,11 +67,16 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
       pending.length = 0
       replayed = true
       // TUI 整屏重绘：回放可能从序列中间开始，rows-1 再恢复以触发整屏重绘（见探针笔记）。
+      // 无论中途是否切走会话，都必须把 pty 还原到真实尺寸（finally）。
+      const { cols, rows } = term
+      let nudged = false
       try {
-        await api.ptyResize(name, term.cols, Math.max(1, term.rows - 1))
-        await api.ptyResize(name, term.cols, term.rows)
+        await api.ptyResize(name, cols, Math.max(1, rows - 1))
+        nudged = true
       } catch (e) {
         warn('调整尺寸')(e)
+      } finally {
+        if (nudged) await api.ptyResize(name, cols, rows).catch(warn('调整尺寸'))
       }
     })()
 
@@ -82,6 +92,7 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
 
     return () => {
       disposed = true
+      clearTimeout(resizeTimer)
       cancelAnimationFrame(frame)
       observer.disconnect()
       unsubscribe()
