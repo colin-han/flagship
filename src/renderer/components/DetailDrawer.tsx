@@ -3,7 +3,9 @@ import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared
 import { useStore } from '../store'
 import { isTaskDone } from '../attention'
 import { Markdown } from './Markdown'
-import { DISCUSSION_STATUS_LABEL, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
+import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import { WorkerConfigForm } from './WorkerConfigForm'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -124,9 +126,78 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   )
 }
 
+function NewWorkerForm(): React.JSX.Element {
+  const closeDetail = useStore((st) => st.closeDetail)
+  const setNotice = useStore((st) => st.setRosterNotice)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async (v: { model: string; envProfile: string }): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const { role } = await window.flagship.addWorker(v)
+      setNotice(rosterChangedNotice(`已新增 ${role}（${v.model}）并启动会话`))
+      closeDetail()
+    } catch (e) {
+      setError(`新增失败：${errMsg(e)}`)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="drawer-scroll">
+      <p className="hint">新增 worker 会分配下一个 worker-N，创建它的 worktree 并启动会话。</p>
+      <WorkerConfigForm initial={{ model: 'sonnet', envProfile: 'claude-official' }} submitLabel="新增并启动" busy={busy} onSubmit={(v) => void submit(v)} />
+      {error ? <div className="composer-error">{error}</div> : null}
+    </div>
+  )
+}
+
 function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
+  const setNotice = useStore((st) => st.setRosterNotice)
+  const sessionAction = useStore((st) => st.sessionAction)
+  const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
+  const config = sessionConfigOf(project, s.role)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [pendingRestart, setPendingRestart] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const removable = /^worker-[1-9]\d*$/.test(s.role)
+
+  const save = async (v: { model: string; envProfile: string }): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const patch = {
+        ...(v.model !== config?.model ? { model: v.model } : {}),
+        ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {})
+      }
+      const { running } = await window.flagship.updateSession(s.role, patch)
+      setPendingRestart(running)
+    } catch (e) {
+      setError(`保存失败：${errMsg(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const { worktree } = await window.flagship.removeWorker(s.role)
+      setNotice(rosterChangedNotice(`已删除 ${s.role}，会话已停止；其 worktree 与分支仍保留在 ${worktree}`))
+      closeDetail()
+    } catch (e) {
+      setError(`删除失败：${errMsg(e)}`)
+      setConfirmDelete(false)
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="drawer-scroll">
       <div className="drawer-meta">
@@ -150,6 +221,56 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
       >
         打开会话
       </button>
+      {config ? (
+        <section className="drawer-section">
+          <h4>配置</h4>
+          <WorkerConfigForm
+            key={`${config.model}|${config.envProfile}`}
+            initial={{ model: config.model, envProfile: config.envProfile }}
+            submitLabel="保存配置"
+            busy={busy}
+            requireChange
+            onSubmit={(v) => void save(v)}
+          />
+          {pendingRestart ? (
+            <div className="hint">
+              配置已保存，会话正在运行，重启后生效。{' '}
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setPendingRestart(false)
+                  void sessionAction(s.role, 'restart')
+                }}
+              >
+                立即重启
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+      {removable ? (
+        <section className="drawer-section">
+          <h4>删除</h4>
+          <p className="hint">删除会停止该会话并移出团队名单；worktree 与分支会保留。有未完成任务的 worker 无法删除。</p>
+          {confirmDelete ? (
+            <div className="confirm-bar">
+              <span>确认删除 {s.role}？</span>
+              <button type="button" className="btn small danger" disabled={busy} onClick={() => void remove()}>
+                确认删除
+              </button>
+              <button type="button" className="btn small" disabled={busy} onClick={() => setConfirmDelete(false)}>
+                取消
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              删除 {s.role}
+            </button>
+          )}
+        </section>
+      ) : null}
+      {error ? <div className="composer-error">{error}</div> : null}
     </div>
   )
 }
@@ -164,7 +285,10 @@ export function DetailDrawer(): React.JSX.Element | null {
 
   let title: string
   let content: React.JSX.Element
-  if (detailRef.startsWith(WORKER_REF_PREFIX)) {
+  if (detailRef === NEW_WORKER_REF) {
+    title = '新增 worker'
+    content = <NewWorkerForm />
+  } else if (detailRef.startsWith(WORKER_REF_PREFIX)) {
     const name = detailRef.slice(WORKER_REF_PREFIX.length)
     const session = sessions.find((s) => s.name === name)
     title = name

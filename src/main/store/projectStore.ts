@@ -71,9 +71,27 @@ export class ProjectStore {
 
   async save(cfg: ProjectConfig): Promise<void> {
     validateSlug(cfg.slug)
-    const dir = this.paths.projectDir(cfg.slug)
-    await withLock(join(dir, 'project.lock'), () =>
-      writeFileAtomic(this.configFile(cfg.slug), `${JSON.stringify(cfg, null, 2)}\n`)
-    )
+    await withLock(this.lockFile(cfg.slug), () => this.write(cfg))
+  }
+
+  /** 在锁内读-改-写项目配置（避免并发修改互相覆盖）；fn 返回新配置，slug 不得改变。 */
+  async update(slug: string, fn: (cfg: ProjectConfig) => ProjectConfig): Promise<ProjectConfig> {
+    validateSlug(slug)
+    return withLock(this.lockFile(slug), async () => {
+      const prev = await this.get(slug)
+      if (!prev) throw new Error(`项目 ${slug} 不存在`)
+      const next = fn(structuredClone(prev))
+      if (next.slug !== slug) throw new Error(`不能修改项目标识（${slug} → ${next.slug}）`)
+      await this.write(next)
+      return next
+    })
+  }
+
+  private lockFile(slug: string): string {
+    return join(this.paths.projectDir(slug), 'project.lock')
+  }
+
+  private write(cfg: ProjectConfig): Promise<void> {
+    return writeFileAtomic(this.configFile(cfg.slug), `${JSON.stringify(cfg, null, 2)}\n`)
   }
 }

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import type { SessionAction } from '@shared/ipc'
-import { applyEvents } from './storeLogic'
+import { applyEvents, upsertProject } from './storeLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -20,6 +20,8 @@ interface UiState {
   detailRef: string | null
   newProjectOpen: boolean
   appErrors: string[]
+  /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
+  rosterNotice: string | null
 
   init(): () => void
   switchProject(slug: string): Promise<void>
@@ -33,6 +35,8 @@ interface UiState {
   closeNewProject(): void
   reportError(message: string): void
   dismissAppError(message: string): void
+  setRosterNotice(message: string | null): void
+  restartAllSessions(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
   sendUserInput(text: string): Promise<void>
   refreshProjects(): Promise<void>
@@ -65,6 +69,7 @@ export const useStore = create<UiState>((set, get) => {
     detailRef: null,
     newProjectOpen: false,
     appErrors: [],
+    rosterNotice: null,
 
     init() {
       const api = window.flagship
@@ -72,9 +77,9 @@ export const useStore = create<UiState>((set, get) => {
       const applyProject = (project: ProjectConfig): void => {
         const changed = get().currentSlug !== project.slug
         set((s) => ({
-          projects: s.projects.some((p) => p.slug === project.slug) ? s.projects : [...s.projects, project],
+          projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, events: [], discussions: [], tasks: [], newProjectOpen: false } : {})
+          ...(changed ? { selected: 'main', detailRef: null, events: [], discussions: [], tasks: [], newProjectOpen: false, rosterNotice: null } : {})
         }))
         if (changed) void loadProjectData()
       }
@@ -164,6 +169,19 @@ export const useStore = create<UiState>((set, get) => {
     },
     dismissAppError(message) {
       set((s) => ({ appErrors: s.appErrors.filter((m) => m !== message) }))
+    },
+
+    setRosterNotice(message) {
+      set({ rosterNotice: message })
+    },
+
+    async restartAllSessions() {
+      try {
+        await window.flagship.restartAllSessions()
+        set({ rosterNotice: null })
+      } catch (e) {
+        get().reportError(`重启全部会话失败：${errMsg(e)}`)
+      }
     },
 
     async sessionAction(role, action) {

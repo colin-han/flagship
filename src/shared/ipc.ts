@@ -34,6 +34,15 @@ export interface FlagshipApi {
   listAppErrors(): Promise<string[]>
   /** 本窗口打开的项目（每个窗口至多一个项目）；本窗口尚未打开项目时为 null。 */
   getCurrentProject(): Promise<ProjectConfig | null>
+  /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
+  addWorker(input: { model: string; envProfile: string }): Promise<{ role: string }>
+  /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
+  updateSession(role: string, patch: { model?: string; envProfile?: string }): Promise<{ running: boolean }>
+  /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
+  removeWorker(role: string): Promise<{ worktree: string }>
+  /** 逐个重启本项目全部会话。 */
+  restartAllSessions(): Promise<void>
+  listEnvProfiles(): Promise<string[]>
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
@@ -63,7 +72,12 @@ export const IPC = {
   defaultSessions: 'flagship:defaultSessions',
   defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
   listAppErrors: 'flagship:listAppErrors',
-  getCurrentProject: 'flagship:getCurrentProject'
+  getCurrentProject: 'flagship:getCurrentProject',
+  addWorker: 'flagship:addWorker',
+  updateSession: 'flagship:updateSession',
+  removeWorker: 'flagship:removeWorker',
+  restartAllSessions: 'flagship:restartAllSessions',
+  listEnvProfiles: 'flagship:listEnvProfiles'
 } as const
 
 /** 推送通道（main → renderer）。 */

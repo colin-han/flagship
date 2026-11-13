@@ -42,6 +42,12 @@ const projectConfig = z
     if (new Set(roles).size !== roles.length) ctx.addIssue({ code: 'custom', message: '角色名不能重复' })
     if (!roles.includes('triage')) ctx.addIssue({ code: 'custom', message: '必须包含 triage 角色' })
   })
+const envProfile = z.string().refine((p) => Object.hasOwn(BUILTIN_PROFILES, p), '未知的 env profile')
+const workerInput = z.object({ model, envProfile }).strict()
+const sessionPatch = z
+  .object({ model: model.optional(), envProfile: envProfile.optional() })
+  .strict()
+  .refine((p) => p.model !== undefined || p.envProfile !== undefined, '至少修改一项')
 const name = z.string().min(1).max(200)
 const text = z.string().min(1).max(MAX_TEXT)
 const ptyData = z.string().max(MAX_TEXT)
@@ -105,6 +111,13 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown) =>
     c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))
   )
+  handle(IPC.addWorker, (e, input: unknown) => c.addWorker(e.sender.id, parse(workerInput, input, 'input')))
+  handle(IPC.updateSession, (e, r: unknown, patch: unknown) =>
+    c.updateSession(e.sender.id, parse(role, r, 'role'), parse(sessionPatch, patch, 'patch'))
+  )
+  handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
+  handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
+  handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
   handle(IPC.sendUserInput, (e, t: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text')))
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)

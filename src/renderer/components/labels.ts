@@ -16,6 +16,9 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   cancelled: '已取消'
 }
 
+/** 详情抽屉里的"新增 worker"表单。 */
+export const NEW_WORKER_REF = 'new-worker'
+
 /** 详情抽屉里 Worker 的引用形式：`session:<会话名>`（讨论 `D-n`、任务 `TK-n` 不会与之冲突）。 */
 export const WORKER_REF_PREFIX = 'session:'
 export const workerRef = (name: string): string => `${WORKER_REF_PREFIX}${name}`

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Discussion, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { isAttention, isTaskDone, sortDiscussions, sortTasks } from '../attention'
-import { DISCUSSION_STATUS_LABEL, TASK_STATUS_LABEL, workerRef } from './labels'
+import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, workerRef } from './labels'
 
 type SectionKey = 'discussions' | 'tasks' | 'workers'
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
@@ -107,7 +107,37 @@ function WorkerItem({ s, current }: { s: SessionRuntime; current?: Task }): Reac
   )
 }
 
+function RosterNotice(): React.JSX.Element | null {
+  const notice = useStore((s) => s.rosterNotice)
+  const setNotice = useStore((s) => s.setRosterNotice)
+  const restartAll = useStore((s) => s.restartAllSessions)
+  const [busy, setBusy] = useState(false)
+  if (notice === null) return null
+  return (
+    <div className="roster-notice" role="status">
+      <div>{notice}</div>
+      <div className="roster-notice-bar">
+        <button
+          type="button"
+          className="btn small primary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            void restartAll().finally(() => setBusy(false))
+          }}
+        >
+          {busy ? '重启中…' : '重启全部会话'}
+        </button>
+        <button type="button" className="btn small" onClick={() => setNotice(null)}>
+          忽略
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function RightPanel(): React.JSX.Element {
+  const openDetail = useStore((s) => s.openDetail)
   const discussions = useStore((s) => s.discussions)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
@@ -126,6 +156,7 @@ export function RightPanel(): React.JSX.Element {
 
   return (
     <div className="right-panel">
+      <RosterNotice />
       <Section
         title="讨论"
         total={discussions.length}
@@ -151,6 +182,9 @@ export function RightPanel(): React.JSX.Element {
         ))}
       </Section>
       <Section title="Workers" total={workers.length} attention={0} collapsed={collapsed.workers} onToggle={() => toggle('workers')}>
+        <button type="button" className="btn small add-worker" onClick={() => openDetail(NEW_WORKER_REF)}>
+          ＋ 新增 worker
+        </button>
         {workers.length === 0 ? <div className="empty-hint">暂无 Worker</div> : null}
         {workers.map((s) => (
           <WorkerItem key={s.name} s={s} current={currentTask(s.name)} />

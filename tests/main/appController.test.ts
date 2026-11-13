@@ -36,6 +36,10 @@ let titles: Map<number, string | null>
 let existing: Set<number>
 let ptyData: Map<string, (d: string) => void>
 let controller: AppController
+let alive: AgentListEntry[]
+let started: { name: string; model: string }[]
+let stopped: string[]
+let worktrees: string[]
 
 const host: WindowHost = {
   send: (windowId, channel, ...args) => void sent.push({ windowId, channel, args }),
@@ -47,6 +51,10 @@ const host: WindowHost = {
 
 function sentTo(windowId: number, channel: string): Sent[] {
   return sent.filter((s) => s.windowId === windowId && s.channel === channel)
+}
+
+function entry(name: string): AgentListEntry {
+  return { id: `bg-${name}`, sessionId: `sid-${name}`, name, cwd: '/repo', kind: 'background', pid: 1, status: 'idle' }
 }
 
 function makeController(): AppController {
@@ -64,32 +72,28 @@ function makeController(): AppController {
         onExit: () => undefined
       }
     },
-    // 所有会话都"已存活"：对账只关联、不启动。
+    // 初始时两个项目的全部会话都"已存活"：对账只关联、不启动。
     cli: {
-      start: () => Promise.reject(new Error('不应启动会话')),
-      stop: () => Promise.resolve(),
-      listAlive: () =>
-        Promise.resolve(
-          ['alpha', 'beta'].flatMap((slug) =>
-            ROLES.map(
-              (role): AgentListEntry => ({
-                id: `bg-${slug}-${role}`,
-                sessionId: `sid-${slug}-${role}`,
-                name: paths.sessionName(slug, role),
-                cwd: '/repo',
-                kind: 'background',
-                pid: 1,
-                status: 'idle'
-              })
-            )
-          )
-        )
+      start: (spec) => {
+        started.push({ name: spec.name, model: spec.model })
+        alive.push(entry(spec.name))
+        return Promise.resolve({ bgId: `bg-${spec.name}` })
+      },
+      stop: (name) => {
+        stopped.push(name)
+        alive = alive.filter((a) => a.name !== name)
+        return Promise.resolve()
+      },
+      listAlive: () => Promise.resolve([...alive])
     },
     session: {
       pollMs: 3_600_000,
       git: {
-        resolveSessionCwd: () => Promise.resolve({ dir: '/repo' }),
-        ensureWorktree: () => Promise.resolve('created')
+        resolveSessionCwd: (_cfg, s) => Promise.resolve({ dir: s.cwd === 'repo' ? '/repo' : `/wt/${s.role}`, branch: `b/${s.role}`, createFrom: 'main' }),
+        ensureWorktree: (_repo, dir) => {
+          worktrees.push(dir)
+          return Promise.resolve('created')
+        }
       },
       ensureTrusted: () => Promise.resolve()
     }
@@ -118,6 +122,10 @@ beforeEach(async () => {
   titles = new Map()
   existing = new Set([1, 2, 3])
   ptyData = new Map()
+  started = []
+  stopped = []
+  worktrees = []
+  alive = ['alpha', 'beta'].flatMap((slug) => ROLES.map((role) => entry(paths.sessionName(slug, role))))
   await seedProject('alpha')
   await seedProject('beta')
   controller = makeController()
@@ -297,5 +305,124 @@ describe('state.json 持久化与恢复', () => {
     expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
     await controller.restoreProject(2, 'nope')
     expect(broadcasts.some((b) => String(b.args[0]).includes('恢复项目 nope 失败'))).toBe(true)
+  })
+})
+
+describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
+  const store = (): ProjectStore => new ProjectStore(paths)
+  const mcp = (slug: string, role: string) => controller.resolveMcp(slug, `${slug}-${role}`, `tok-${slug}-${role}`)
+
+  it('未绑定项目的窗口不能增删改 worker', async () => {
+    await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official' })).rejects.toThrow('此窗口尚未打开项目')
+    await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow('此窗口尚未打开项目')
+  })
+
+  it('addWorker 分配 worker-2：写配置、刷新全部提示词、创建 worktree、启动会话', async () => {
+    await controller.openProject(1, 'alpha')
+    sent = []
+    const r = await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official' })
+    expect(r).toEqual({ role: 'worker-2' })
+    // 配置
+    const cfg = await store().get('alpha')
+    expect(cfg?.sessions.map((s) => s.role)).toEqual(['triage', 'architect', 'worker-1', 'reviewer', 'worker-2'])
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official' })
+    // worktree 与会话启动
+    expect(worktrees).toContain('/wt/worker-2')
+    expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
+    // 其他会话的提示词名单已更新，新 worker 有自己的提示词
+    const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
+    expect(reviewerPrompt).toContain('alpha-worker-2')
+    const workerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-2.md'), 'utf8')
+    expect(workerPrompt).toContain('`alpha-worker-2`')
+    // 本窗口看到新会话与新配置；另一个项目的窗口不受影响
+    expect((await controller.getSessions(1)).map((s) => s.role)).toContain('worker-2')
+    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).sessions).toHaveLength(5)
+    expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(5)
+    // 再加一个继续递增
+    expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
+  })
+
+  it('addWorker 拒绝未知 env profile，且不改配置', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'nope' })).rejects.toThrow('未知的 env profile')
+    expect((await store().get('alpha'))?.sessions).toHaveLength(4)
+  })
+
+  it('addWorker 创建 worktree 失败时不写配置', async () => {
+    await controller.openProject(1, 'alpha')
+    const c2 = new AppController({
+      paths,
+      settings: { claudePath: '/bin/claude' },
+      host,
+      spawnPty: () => {
+        throw new Error('no pty')
+      },
+      cli: { start: () => Promise.reject(new Error('x')), stop: () => Promise.resolve(), listAlive: () => Promise.resolve([...alive]) },
+      session: {
+        pollMs: 3_600_000,
+        git: {
+          resolveSessionCwd: () => Promise.resolve({ dir: '/wt/x' }),
+          ensureWorktree: () => Promise.reject(new Error('worktree 创建失败'))
+        },
+        ensureTrusted: () => Promise.resolve()
+      }
+    })
+    existing.add(9)
+    await c2.openProject(9, 'beta')
+    await expect(c2.addWorker(9, { model: 'sonnet', envProfile: 'claude-official' })).rejects.toThrow('worktree 创建失败')
+    expect((await store().get('beta'))?.sessions).toHaveLength(4)
+    c2.dispose()
+  })
+
+  it('updateSession 写配置；会话运行中提示重启后生效，重启后用新模型', async () => {
+    await controller.openProject(1, 'alpha')
+    const r = await controller.updateSession(1, 'worker-1', { model: 'opus' })
+    expect(r).toEqual({ running: true })
+    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.model).toBe('opus')
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')?.model).toBe('opus')
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(started).toEqual([{ name: 'alpha-worker-1', model: 'opus' }])
+    await expect(controller.updateSession(1, 'ghost', { model: 'x' })).rejects.toThrow('不属于当前项目')
+  })
+
+  it('removeWorker 有未完成任务时拒绝并列出任务', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcp('alpha', 'worker-1')
+    const t = await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'x' })
+    await ctx?.board.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
+    await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow(`${t?.id}（claimed）`)
+    expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toContain('worker-1')
+    expect(stopped).toEqual([])
+  })
+
+  it('removeWorker 无任务：停止会话、删配置与提示词、保留 worktree，令牌失效', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official' })
+    // 新会话的令牌由启动流程生成并写入 sessions.json
+    const records = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { token: string }>
+    const token = records['alpha-worker-2']?.token ?? ''
+    expect(token).not.toBe('')
+    expect(await controller.resolveMcp('alpha', 'alpha-worker-2', token)).toBeDefined()
+    const r = await controller.removeWorker(1, 'worker-2')
+    expect(r).toEqual({ worktree: '/wt/worker-2' })
+    expect(stopped).toEqual(['alpha-worker-2'])
+    expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toEqual(['triage', 'architect', 'worker-1', 'reviewer'])
+    expect((await controller.getSessions(1)).map((s) => s.role)).not.toContain('worker-2')
+    const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
+    expect(reviewerPrompt).not.toContain('alpha-worker-2')
+    await expect(readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-2.md'), 'utf8')).rejects.toThrow()
+    expect(await controller.resolveMcp('alpha', 'alpha-worker-2', token)).toBeUndefined()
+  })
+
+  it('removeWorker 只能删除 worker-N', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.removeWorker(1, 'reviewer')).rejects.toThrow('只能删除 worker-N')
+    await expect(controller.removeWorker(1, 'worker-9')).rejects.toThrow('不属于当前项目')
+  })
+
+  it('restartAllSessions 逐个重启全部会话', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.restartAllSessions(1)
+    expect(started.map((s) => s.name).sort()).toEqual(ROLES.map((r) => `alpha-${r}`).sort())
   })
 })
