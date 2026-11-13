@@ -176,6 +176,14 @@ export interface WatchdogThresholds {
   dedupeMin: number
   /** MCP 自检连续失败多少次才告警 */
   mcpFailures: number
+  /** 任务停在 claimed 超过多少分钟、且负责人正在 busy，自动改为 in_progress */
+  taskClaimedMin: number
+  /** in_progress / rejected 任务的负责人会话离线超过多少分钟告警 */
+  taskOwnerOfflineMin: number
+  /** 同一负责人同时有这么多个（及以上）in_progress 任务时告警 */
+  taskMultiInProgress: number
+  /** 任务处于 review 超过多少分钟还没有合并结果时告警 */
+  taskReviewStaleMin: number
 }
 
 /** 数据目录下 settings.json 的可选项（R9）。 */
