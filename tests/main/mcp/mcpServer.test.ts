@@ -1,0 +1,192 @@
+import { mkdtemp, rm, stat, readFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/mcp/mcpServer'
+import type { ToolContext } from '../../../src/main/mcp/tools'
+import type { SessionManager } from '../../../src/main/session/sessionManager'
+import { BoardStore } from '../../../src/main/store/boardStore'
+import { EventLog } from '../../../src/main/store/eventLog'
+import type { ProjectConfig } from '../../../src/shared/types'
+
+const TOKENS: Record<string, string> = { 'p-worker': 'tok-w', 'p-reviewer': 'tok-r' }
+const project: ProjectConfig = {
+  slug: 'p',
+  name: 'P',
+  repoPath: '/tmp/x',
+  mainBranch: 'develop',
+  goal: 'ship it',
+  worktreeRoot: '/tmp/wt',
+  sessions: []
+}
+
+let dir: string
+let events: EventLog
+let board: BoardStore
+let server: { close(): Promise<void> } | undefined
+let port: number
+const clients: Client[] = []
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer()
+    s.once('error', reject)
+    s.listen(0, '127.0.0.1', () => {
+      const p = (s.address() as { port: number }).port
+      s.close(() => resolve(p))
+    })
+  })
+}
+
+const hellos: { session: string; model: string }[] = []
+const sessions = {
+  recordHello: (session: string, r: { model: string }) => {
+    hellos.push({ session, model: r.model })
+    return { ok: true, mismatches: [] }
+  }
+} as unknown as SessionManager
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'mcp-'))
+  events = new EventLog(dir)
+  board = new BoardStore(dir, events)
+  port = await freePort()
+  server = await startMcpServer({
+    port,
+    resolve: (proj, session, token) => {
+      const expected = TOKENS[session]
+      if (proj !== 'p' || expected === undefined || !tokenMatches(expected, token)) return undefined
+      return {
+        project,
+        session,
+        sessionNames: { worker: 'p-worker', reviewer: 'p-reviewer' },
+        board,
+        events,
+        sessions
+      } satisfies ToolContext
+    }
+  })
+})
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((c) => c.close()))
+  await server?.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+async function connect(session: string, token = TOKENS[session]): Promise<Client> {
+  const c = new Client({ name: 't', version: '1' })
+  await c.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp/p/${session}`), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } }
+    })
+  )
+  clients.push(c)
+  return c
+}
+
+interface CallResult {
+  isError?: boolean
+  content: { type: string; text: string }[]
+}
+async function call(c: Client, name: string, args: Record<string, unknown> = {}): Promise<CallResult> {
+  return (await c.callTool({ name, arguments: args })) as unknown as CallResult
+}
+
+describe('mcp server', () => {
+  it('rejects wrong token with 401', async () => {
+    const res = await fetch(`http://127.0.0.1:${port}/mcp/p/p-worker`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer nope', 'Content-Type': 'application/json' },
+      body: '{}'
+    })
+    expect(res.status).toBe(401)
+    const none = await fetch(`http://127.0.0.1:${port}/mcp/p/p-worker`, { method: 'POST', body: '{}' })
+    expect(none.status).toBe(401)
+  })
+
+  it('task flow over MCP', async () => {
+    const w = await connect('p-worker')
+    const r = await connect('p-reviewer')
+    await call(w, 'task_create', { title: 'Do Thing', body: 'b', priority: 'P1' })
+    const claim = await call(w, 'task_claim', { id: 'TK-1' })
+    expect(claim.content[0].text).toContain('task/TK-1-do-thing')
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress', note: 'working' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    const res = await call(r, 'merge_result', { taskId: 'TK-1', merged: false, conflicts: ['a.ts'] })
+    expect(res.isError).toBeFalsy()
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'rejected', conflicts: ['a.ts'] })
+    const all = await events.list()
+    expect(all.filter((e) => e.kind === 'merge_requested').map((e) => e.actor)).toEqual(['p-worker'])
+    expect(all.filter((e) => e.kind === 'merge_result').map((e) => e.actor)).toEqual(['p-reviewer'])
+    expect(all.map((e) => e.actor)).toEqual([
+      'p-worker', 'p-worker', 'p-worker', 'p-worker', 'p-worker', 'p-reviewer', 'p-reviewer'
+    ])
+  })
+
+  it('merge_result merged:true marks merged', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: true })
+    expect((await board.getTask('TK-1')).status).toBe('merged')
+  })
+
+  it('discussion_reply records caller as author', async () => {
+    const w = await connect('p-worker')
+    const r = await connect('p-reviewer')
+    await call(w, 'discussion_create', { title: 'Q', body: 'why', needsUser: false })
+    await call(r, 'discussion_reply', { id: 'D-1', body: 'because', author: 'evil' })
+    const d = await board.getDiscussion('D-1')
+    expect(d.body).toContain('· p-reviewer')
+    expect(d.body).not.toContain('evil')
+  })
+
+  it('invalid transition returns isError', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P2' })
+    const res = await call(w, 'merge_result', { taskId: 'TK-1', merged: true })
+    expect(res.isError).toBe(true)
+    expect(res.content[0].text).toContain('不能从状态 todo 迁移到 merged')
+  })
+
+  it('post_to_user, route_note, project_info and session_hello', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'post_to_user', { markdown: '**hi**' })
+    await call(w, 'route_note', { target: 'p-reviewer', summary: 'look' })
+    const info = await call(w, 'project_info')
+    expect(info.content[0].text).toContain('develop')
+    expect(info.content[0].text).toContain('p-reviewer')
+    expect(info.content[0].text).toContain('docs/requirements/')
+    await call(w, 'session_hello', { model: 'm', env: { A: 'set' } })
+    expect(hellos).toEqual([{ session: 'p-worker', model: 'm' }])
+    const all = await events.list()
+    expect(all.find((e) => e.kind === 'post_to_user')).toMatchObject({ actor: 'p-worker', text: '**hi**' })
+    expect(all.find((e) => e.kind === 'routed')?.text).toBe('→ p-reviewer: look')
+  })
+
+  it('port in use throws', async () => {
+    await expect(startMcpServer({ port, resolve: () => undefined })).rejects.toThrow(/EADDRINUSE/)
+  })
+})
+
+describe('writeMcpConfig', () => {
+  it('writes mode 600 config under <dir>/mcp', async () => {
+    const file = await writeMcpConfig(dir, { port: 1234, project: 'p', session: 'p-worker', token: 'abc' })
+    expect(file).toBe(join(dir, 'mcp', 'p-worker.json'))
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+      mcpServers: {
+        flagship: {
+          type: 'http',
+          url: 'http://127.0.0.1:1234/mcp/p/p-worker',
+          headers: { Authorization: 'Bearer abc' }
+        }
+      }
+    })
+  })
+})

@@ -1,0 +1,273 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import type { ProjectConfig, TaskStatus } from '../../shared/types'
+import { type BoardStore, slugify } from '../store/boardStore'
+import type { EventLog } from '../store/eventLog'
+import type { SessionManager } from '../session/sessionManager'
+
+export interface ToolContext {
+  project: ProjectConfig
+  session: string
+  /** role → 会话名 */
+  sessionNames: Record<string, string>
+  board: BoardStore
+  events: EventLog
+  sessions: SessionManager
+}
+
+type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
+
+const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] })
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** 统一错误出口：业务错误（含非法状态迁移）以 isError 工具结果返回，而不是 HTTP 错误。 */
+async function guarded(fn: () => Promise<string>): Promise<ToolResult> {
+  try {
+    return text(await fn())
+  } catch (e) {
+    return { content: [{ type: 'text', text: errMsg(e) }], isError: true }
+  }
+}
+
+const discussionStatus = z.enum(['needs-user', 'discussing', 'settled'])
+const taskStatus = z.enum([
+  'todo',
+  'claimed',
+  'in_progress',
+  'review',
+  'rejected',
+  'merged',
+  'cancelled'
+])
+
+export function registerTools(server: McpServer, ctx: ToolContext): void {
+  const { board, events, session } = ctx
+
+  server.registerTool(
+    'project_info',
+    { description: '项目目标、主分支、各角色会话名与需求文档目录' },
+    () =>
+      guarded(async () => {
+        const names = Object.entries(ctx.sessionNames)
+          .map(([role, name]) => `- ${role}: ${name}`)
+          .join('\n')
+        return [
+          `# ${ctx.project.name}`,
+          `目标：${ctx.project.goal}`,
+          `主分支：${ctx.project.mainBranch}`,
+          `你的会话：${session}`,
+          `会话：\n${names}`,
+          '需求文档：docs/requirements/'
+        ].join('\n\n')
+      })
+  )
+
+  server.registerTool(
+    'session_hello',
+    {
+      description: '会话自报模型与环境变量状态（set/empty/unset，不含值）',
+      inputSchema: {
+        model: z.string(),
+        env: z.record(z.string(), z.enum(['set', 'empty', 'unset']))
+      }
+    },
+    ({ model, env }) =>
+      guarded(async () => {
+        const r = ctx.sessions.recordHello(session, { model, env })
+        return r.ok ? '环境自检通过' : `环境自检不一致：${r.mismatches.join(', ')}`
+      })
+  )
+
+  server.registerTool(
+    'discussion_create',
+    {
+      description: '创建讨论',
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean() }
+    },
+    ({ title, body, needsUser }) =>
+      guarded(async () => {
+        const d = await board.createDiscussion({ title, body, needsUser, createdBy: session })
+        return `已创建讨论 ${d.id}（${d.status}）`
+      })
+  )
+
+  server.registerTool(
+    'discussion_reply',
+    {
+      description: '回复讨论，可同时修改状态',
+      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional() }
+    },
+    ({ id, body, status }) =>
+      guarded(async () => {
+        const d = await board.replyDiscussion(id, session, body, status)
+        return `已回复讨论 ${d.id}（${d.status}）`
+      })
+  )
+
+  server.registerTool(
+    'discussion_get',
+    { description: '读取讨论全文', inputSchema: { id: z.string() } },
+    ({ id }) =>
+      guarded(async () => {
+        const d = await board.getDiscussion(id)
+        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}\n订阅：${d.subscribers.join(', ')}\n\n${d.body}`
+      })
+  )
+
+  server.registerTool(
+    'discussion_list',
+    { description: '列出讨论', inputSchema: { status: discussionStatus.optional() } },
+    ({ status }) =>
+      guarded(async () => {
+        const list = await board.listDiscussions(status)
+        return list.length === 0
+          ? '（无讨论）'
+          : list.map((d) => `- ${d.id} [${d.status}] ${d.title}`).join('\n')
+      })
+  )
+
+  server.registerTool(
+    'discussion_subscribe',
+    { description: '订阅讨论', inputSchema: { id: z.string() } },
+    ({ id }) =>
+      guarded(async () => {
+        const d = await board.subscribe(id, session)
+        return `已订阅讨论 ${d.id}`
+      })
+  )
+
+  server.registerTool(
+    'task_create',
+    {
+      description: '创建任务',
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']) }
+    },
+    ({ title, body, priority }) =>
+      guarded(async () => {
+        const t = await board.createTask({ title, body, priority, createdBy: session })
+        return `已创建任务 ${t.id}（${t.priority}）`
+      })
+  )
+
+  server.registerTool(
+    'task_list',
+    { description: '列出任务', inputSchema: { status: taskStatus.optional() } },
+    ({ status }) =>
+      guarded(async () => {
+        const list = await board.listTasks(status)
+        return list.length === 0
+          ? '（无任务）'
+          : list
+              .map((t) => `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}`)
+              .join('\n')
+      })
+  )
+
+  server.registerTool(
+    'task_get',
+    { description: '读取任务全文', inputSchema: { id: z.string() } },
+    ({ id }) =>
+      guarded(async () => {
+        const t = await board.getTask(id)
+        const lines = [
+          `# ${t.id} ${t.title}`,
+          `状态：${t.status} 优先级：${t.priority} 创建：${t.createdBy}`
+        ]
+        if (t.assignee) lines.push(`负责人：${t.assignee}`)
+        if (t.branch) lines.push(`分支：${t.branch}`)
+        if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
+        return `${lines.join('\n')}\n\n${t.body}`
+      })
+  )
+
+  server.registerTool(
+    'task_claim',
+    { description: '认领任务，分支名由服务端生成', inputSchema: { id: z.string() } },
+    ({ id }) =>
+      guarded(async () => {
+        const current = await board.getTask(id)
+        const branch = `task/${id}-${slugify(current.title)}`
+        const t = await board.claimTask(id, session, branch)
+        return `已认领任务 ${t.id}，分支：${branch}`
+      })
+  )
+
+  server.registerTool(
+    'task_update',
+    {
+      description: '更新任务状态或追加进展',
+      inputSchema: { id: z.string(), status: taskStatus.optional(), note: z.string().optional() }
+    },
+    ({ id, status, note }) =>
+      guarded(async () => {
+        const t = await board.updateTask(id, session, { status: status as TaskStatus | undefined, note })
+        return `已更新任务 ${t.id}（${t.status}）`
+      })
+  )
+
+  server.registerTool(
+    'merge_request',
+    { description: '请求合并：任务进入 review', inputSchema: { taskId: z.string() } },
+    ({ taskId }) =>
+      guarded(async () => {
+        const t = await board.updateTask(taskId, session, { status: 'review' })
+        await events.append({
+          actor: session,
+          kind: 'merge_requested',
+          ref: taskId,
+          text: `请求合并 ${taskId}（分支 ${t.branch ?? '未知'}）`
+        })
+        return `已请求合并 ${taskId}`
+      })
+  )
+
+  server.registerTool(
+    'merge_result',
+    {
+      description: '记录合并结果：merged=true 为已合并，否则为驳回并记录冲突文件',
+      inputSchema: {
+        taskId: z.string(),
+        merged: z.boolean(),
+        conflicts: z.array(z.string()).optional(),
+        note: z.string().optional()
+      }
+    },
+    ({ taskId, merged, conflicts, note }) =>
+      guarded(async () => {
+        await board.updateTask(taskId, session, {
+          status: merged ? 'merged' : 'rejected',
+          conflicts: merged ? undefined : (conflicts ?? []),
+          note
+        })
+        const detail = merged
+          ? `已合并 ${taskId}`
+          : `合并 ${taskId} 被驳回，冲突文件：${(conflicts ?? []).join(', ') || '无'}`
+        await events.append({ actor: session, kind: 'merge_result', ref: taskId, text: detail })
+        return detail
+      })
+  )
+
+  server.registerTool(
+    'post_to_user',
+    { description: '向用户发布一条 markdown 消息', inputSchema: { markdown: z.string() } },
+    ({ markdown }) =>
+      guarded(async () => {
+        await events.append({ actor: session, kind: 'post_to_user', text: markdown })
+        return '已发送给用户'
+      })
+  )
+
+  server.registerTool(
+    'route_note',
+    {
+      description: 'triage 记录转发给其他会话的摘要',
+      inputSchema: { target: z.string(), summary: z.string() }
+    },
+    ({ target, summary }) =>
+      guarded(async () => {
+        await events.append({ actor: session, kind: 'routed', text: `→ ${target}: ${summary}` })
+        return '已记录转发'
+      })
+  )
+}
