@@ -5,6 +5,7 @@ import type {
   DiscussionStatus,
   Priority,
   Task,
+  Rejection,
   TaskStatus
 } from '../../shared/types'
 import { withLock, writeFileAtomic } from './atomicFile'
@@ -309,7 +310,16 @@ export class BoardStore {
   async updateTask(
     id: string,
     actor: string,
-    patch: { status?: TaskStatus; note?: string; conflicts?: string[]; priority?: Priority; title?: string; worker?: string }
+    patch: {
+      status?: TaskStatus
+      note?: string
+      conflicts?: string[]
+      priority?: Priority
+      title?: string
+      worker?: string
+      lastRejection?: Rejection
+      reviewNote?: string
+    }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
@@ -325,6 +335,8 @@ export class BoardStore {
         if (patch.status === 'review') doc.reviewed = true
       }
       if (patch.conflicts !== undefined) doc.conflicts = patch.conflicts
+      if (patch.lastRejection !== undefined) doc.lastRejection = patch.lastRejection
+      if (patch.reviewNote !== undefined) doc.reviewNote = patch.reviewNote
       const now = new Date()
       const trace: string[] = []
       const fromPriority = doc.priority

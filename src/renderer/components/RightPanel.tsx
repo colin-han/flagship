@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type { Discussion, SessionRuntime, Task } from '@shared/types'
 import { roleGroup, taskFilterSummary } from '@shared/roles'
+import { REJECTION_LABEL } from '@shared/rejection'
 import { useStore } from '../store'
+import { showsRejection } from '../rejectionLogic'
 import { sessionConfigOf } from '../workerForm'
 import { formatStall, isAttention, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
@@ -81,6 +83,7 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
       </div>
       <div className="item-sub">
         <span className={`tag tag-${t.status}`}>{TASK_STATUS_LABEL[t.status]}</span>
+        {showsRejection(t) && t.lastRejection ? <span className="tag tag-rejected">{REJECTION_LABEL[t.lastRejection.reason]}</span> : null}
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
         {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}

@@ -2,7 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { isWorker } from '../../shared/roles'
 import { renderQuestionBody } from './question'
-import type { ProjectConfig, TaskStatus } from '../../shared/types'
+import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
+import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
 import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
@@ -270,20 +271,34 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'merge_result',
     {
-      description: '记录合并结果：merged=true 为已合并，否则为驳回并记录冲突文件',
+      description:
+        '记录合并结果：merged=true 为已合并（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
       inputSchema: {
         taskId: z.string(),
         merged: z.boolean(),
         conflicts: z.array(z.string()).optional(),
-        note: z.string().optional()
+        note: z.string().optional(),
+        reason: z.enum(['conflict', 'checks_failed', 'other']).optional(),
+        checkOutput: z.string().optional()
       }
     },
-    ({ taskId, merged, conflicts, note }) =>
+    ({ taskId, merged, conflicts, note, reason, checkOutput }) =>
       guarded(async () => {
+        const rejection: Rejection | undefined = merged
+          ? undefined
+          : {
+              reason: resolveRejectionReason(reason, conflicts),
+              at: new Date().toISOString(),
+              ...(conflicts && conflicts.length > 0 ? { conflicts } : {}),
+              ...(note?.trim() ? { note: note.trim() } : {}),
+              ...(checkOutput?.trim() ? { checkOutput: truncateCheckOutput(checkOutput) } : {})
+            }
         await board.updateTask(taskId, session, {
           status: merged ? 'merged' : 'rejected',
           conflicts: merged ? [] : (conflicts ?? []),
-          note
+          note,
+          ...(rejection ? { lastRejection: rejection } : {}),
+          ...(merged && note?.trim() ? { reviewNote: note.trim() } : {})
         })
         const detail = merged
           ? `已合并 ${taskId}`

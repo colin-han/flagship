@@ -46,6 +46,15 @@ export type TaskStatus =
   | 'merged'
   | 'done'
   | 'cancelled'
+export type RejectionReason = 'conflict' | 'checks_failed' | 'other'
+export interface Rejection {
+  reason: RejectionReason
+  at: string
+  conflicts?: string[]
+  note?: string
+  /** 失败命令的输出尾部（reason=checks_failed） */
+  checkOutput?: string
+}
 export type Priority = 'P0' | 'P1' | 'P2'
 export interface Task {
   id: string
@@ -60,6 +69,10 @@ export interface Task {
   conflicts?: string[]
   /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
   reviewed?: boolean
+  /** 最近一次合并被打回的结构化原因 */
+  lastRejection?: Rejection
+  /** reviewer 合并通过时附的（非阻塞）需求一致性意见 */
+  reviewNote?: string
   createdAt: string
   updatedAt: string
   body: string

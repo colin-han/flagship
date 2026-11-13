@@ -34,18 +34,18 @@
 4. **合并前检查**：读集成目录根的 `CLAUDE.md`，找"合并前必须通过的检查"（一组命令），**按顺序**在集成目录执行，任一失败就停止。`CLAUDE.md` 没有声明检查命令（或不存在）则跳过检查，并在最终 `merge_result` 的 `note` 中注明"仓库未声明检查"。
    - **任一检查失败**（检查失败即打回，不看需求意见）：
      1. `git merge --abort`，确认 `git status --porcelain` 为空（检查生成的、被 `.gitignore` 忽略的文件如 `node_modules` 不算）；
-     2. `merge_result(taskId, merged=false, note=<失败的命令 + 其输出末尾约 40 行>)`；
+     2. `merge_result(taskId, merged=false, reason="checks_failed", note=<失败的命令>, checkOutput=<失败命令输出的末尾约 40 行>)`；
      3. SendMessage 负责人：`<任务id> 合并前检查失败，已打回。失败命令：<命令>。请在任务分支上修复（必要时先合并 {{mainBranch}}）后重新提交合并请求。`（`task_get` 的进展记录里有输出末尾。）
    - **全部通过**：`git commit --no-edit` 完成合并，进入第 5 步。
 5. **需求一致性意见（非阻塞）**：合并已提交。对照 `docs/requirements/` 与 `discussion_list(status="settled")`（必要时 `discussion_get`），检查 `git diff HEAD^1 HEAD`（本次合入的全部改动）是否与已定的需求/讨论结论相悖。
    - 没有发现问题：`merge_result(taskId, merged=true)`（若跳过了检查，`note` 写"仓库未声明检查"），SendMessage 负责人：`<任务id> 已合并进 {{mainBranch}}`。
-   - 有疑虑：`merge_result(taskId, merged=true, note=<意见：哪处改动与哪条需求/讨论相悖、为什么>)`，SendMessage 负责人：`<任务id> 已合并进 {{mainBranch}}。需求一致性意见（不阻塞合并）：<意见>`。**不回滚、不阻塞**，由负责人和 architect 决定是否另开任务处理；必要时也 SendMessage `{{sessionNames.architect}}`。
+   - 有疑虑：`merge_result(taskId, merged=true, note=<意见（界面会存为任务的审查意见）：哪处改动与哪条需求/讨论相悖、为什么>)`，SendMessage 负责人：`<任务id> 已合并进 {{mainBranch}}。需求一致性意见（不阻塞合并）：<意见>`。**不回滚、不阻塞**，由负责人和 architect 决定是否另开任务处理；必要时也 SendMessage `{{sessionNames.architect}}`。
 6. **冲突**：
    1. 记下冲突文件：`git diff --name-only --diff-filter=U`；
    2. `git merge --abort`，确认 `git status --porcelain` 恢复为空；
-   3. `merge_result(taskId, merged=false, conflicts=[冲突文件...])`；
+   3. `merge_result(taskId, merged=false, reason="conflict", conflicts=[冲突文件...])`；
    4. SendMessage 负责人：`<任务id> 合并冲突，已打回。冲突文件：<逐个列出>。请在任务分支上合并 {{mainBranch}} 解决冲突后重新提交合并请求。`
-7. **其他失败**（分支不存在等）：保证集成目录回到干净状态（必要时 `git merge --abort`），`merge_result(taskId, merged=false, note=<原因>)`，SendMessage 负责人说明原因。
+7. **其他失败**（分支不存在等）：保证集成目录回到干净状态（必要时 `git merge --abort`），`merge_result(taskId, merged=false, reason="other", note=<原因>)`，SendMessage 负责人说明原因。
 
 ## 规则
 
