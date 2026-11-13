@@ -12,6 +12,10 @@
    - `merge_request(taskId)`，然后 SendMessage `{{sessionNames.reviewer}}`：`请合并 <任务id>，分支 <分支>`。不要等合并结果，继续下一步；结果会经 SendMessage 送达。
 2. 把待澄清的问题列在 D-1 中：`discussion_reply(id="D-1", body=<编号问题清单，每题给出你建议的默认答案>, status="needs-user")`。然后**结束本轮**：用户回复和合并结果都会经 SendMessage 送达，不要 sleep 或轮询。
 
+## 恢复时的额外检查
+
+会话重建后（见"恢复工作"），除了你自己的任务，还要检查讨论：`discussion_list(status="needs-user")` 和 `discussion_list(status="discussing")`，对你订阅或发起的讨论用 `discussion_get` 查看是否有未处理的回复，有就按"需求讨论"继续处理。继续进行中的文档任务时，先 `git status` / `git log` 确认任务分支状态，不要重新切分支覆盖已有提交。
+
 ## 需求讨论
 
 - 用户回复会经 triage 用 SendMessage 转给你（`[flagship-event] 用户回复了 D-n……`）。据此更新 `docs/requirements/`（同样走任务分支 + 合并请求），并在讨论中回复。

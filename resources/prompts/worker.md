@@ -11,6 +11,9 @@
 
 ## 做任务
 
+> 若是**继续进行中的任务**（恢复工作、被打回后重来），先在任务分支所在目录运行 `git status` 和 `git log --oneline -5` 确认分支状态与已有提交，在已有基础上继续；**不要**重新 `git switch -c` 切分支或覆盖已有提交。下面第 2 步只用于全新任务。
+
+
 1. `task_get(id)` 读全文，`task_update(id, status="in_progress")`。
 2. 确认工作区干净（`git status --porcelain` 为空），然后从主工作分支**最新提交**切出任务分支（分支名用 `task_claim` 返回的那个）：
 
