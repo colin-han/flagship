@@ -42,7 +42,7 @@
 | `task_create(title, body, priority, worker?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`；`worker` 可选，指定执行者（worker 会话名） |
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |
 | `task_claim(id)` | 认领任务，返回服务端生成的任务分支名；任务指定了执行者而你不是它时会被拒绝 |
-| `task_update(id, status?, note?, priority?, title?, worker?)` | 改任务状态 / 优先级 / 标题 / 指定执行者（`worker=""` 清除），和/或追加进展记录 |
+| `task_update(id, status?, note?, priority?, title?, worker?)` | 改任务状态（含 `done`）/ 优先级 / 标题 / 指定执行者（`worker=""` 清除），和/或追加进展记录 |
 | `merge_request(taskId)` | 请求合并：任务进入 `review` |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
 | `message_to_user(markdown)` | 在主入口时间线上知会用户（仅通知 / 汇报，不得提问） |
@@ -54,6 +54,7 @@
 
 - **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并、task-manager 只管看板，三者不建任务）。
 - 任务状态：`todo → claimed → in_progress → review → merged`；被打回：`review → rejected → in_progress → review`。
+- **没有代码改动、没有任务分支提交的任务**（如发布、数据导入）做完后用 `task_update(id, status="done")` 直接关闭；曾提交过合并请求（进入过 review）的任务不能标 done，有代码改动的任务一律走 `merge_request`。
 - 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。
 
 ## git 纪律

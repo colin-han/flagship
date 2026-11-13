@@ -21,7 +21,7 @@ export function parseCollapsed(raw: string | null): Record<SectionKey, boolean> 
 }
 
 /**
- * 任务拆成未完成（照常排序，停滞置顶）与已完成（merged / cancelled，按更新时间倒序，最近完成的在上）。不修改入参。
+ * 任务拆成未完成（照常排序，停滞置顶）与已完成（merged / done / cancelled，按更新时间倒序，最近完成的在上）。不修改入参。
  */
 export function splitTasks(tasks: Task[], now: number): { open: Task[]; done: Task[] } {
   return {
