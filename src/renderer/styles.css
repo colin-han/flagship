@@ -203,3 +203,12 @@ button, select, textarea { font: inherit; color: inherit; }
 /* 新版本横幅（A1） */
 .update-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 12px; background: var(--bg-active); border-bottom: 1px solid var(--accent); font-size: 12px; }
 .update-banner.failed { border-bottom-color: var(--red); }
+
+/* 时间线事件折叠分组 */
+.event-group { border-left: 3px solid var(--border); border-radius: 0 4px 4px 0; background: var(--bg-panel); }
+.event-group.alert { border-left-color: var(--red); }
+.event-group-head { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 4px 10px; background: none; border: none; cursor: pointer; text-align: left; color: var(--text-dim); font-size: 12px; }
+.event-group-head:hover { background: var(--bg-hover); }
+.event-group.alert .event-group-summary { color: var(--red); }
+.event-group-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event-group-body { display: flex; flex-direction: column; gap: 6px; padding: 4px 6px 6px 12px; }
