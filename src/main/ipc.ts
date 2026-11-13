@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
@@ -63,44 +63,55 @@ function slugArg(value: unknown): string {
   return slug
 }
 
-/** 注册全部 renderer → main 请求处理；入参先校验再交给 AppController。 */
-export function registerIpc(c: AppController): void {
-  ipcMain.handle(IPC.listProjects, () => c.listProjects())
-  ipcMain.handle(IPC.createProject, (_e, cfg: unknown) => {
+/**
+ * 注册全部 renderer → main 请求处理；入参先校验再交给 AppController。
+ * 只接受来自应用自身页面（isAppUrl）的请求，外部页面即使拿到 preload 也无法调用。
+ */
+export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean): void {
+  const handle = (channel: string, fn: (e: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void => {
+    ipcMain.handle(channel, (e, ...args: unknown[]) => {
+      const url = e.senderFrame?.url ?? ''
+      if (!isAppUrl(url)) throw new Error(`拒绝来自非应用页面的请求：${url || '（未知来源）'}`)
+      return fn(e, ...args)
+    })
+  }
+  handle(IPC.listProjects, () => c.listProjects())
+  handle(IPC.createProject, (_e, cfg: unknown) => {
     const parsed: ProjectConfig = parse(projectConfig, cfg, 'cfg')
     validateSlug(parsed.slug)
     return c.createProject(parsed)
   })
-  ipcMain.handle(IPC.openProject, (_e, slug: unknown) => c.openProject(slugArg(slug)))
-  ipcMain.handle(IPC.getSessions, () => c.getSessions())
-  ipcMain.handle(IPC.sessionAction, (_e, r: unknown, a: unknown) =>
+  handle(IPC.openProject, (_e, slug: unknown) => c.openProject(slugArg(slug)))
+  handle(IPC.getSessions, () => c.getSessions())
+  handle(IPC.sessionAction, (_e, r: unknown, a: unknown) =>
     c.sessionAction(parse(role, r, 'role'), parse(sessionAction, a, 'action'))
   )
-  ipcMain.handle(IPC.ptySnapshot, (_e, n: unknown) => c.ptySnapshot(parse(name, n, 'name')))
-  ipcMain.handle(IPC.ptyWrite, (_e, n: unknown, d: unknown) => c.ptyWrite(parse(name, n, 'name'), parse(ptyData, d, 'data')))
-  ipcMain.handle(IPC.ptyResize, (_e, n: unknown, cols: unknown, rows: unknown) =>
+  handle(IPC.ptySnapshot, (_e, n: unknown) => c.ptySnapshot(parse(name, n, 'name')))
+  handle(IPC.ptyWrite, (_e, n: unknown, d: unknown) => c.ptyWrite(parse(name, n, 'name'), parse(ptyData, d, 'data')))
+  handle(IPC.ptyResize, (_e, n: unknown, cols: unknown, rows: unknown) =>
     c.ptyResize(parse(name, n, 'name'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
   )
-  ipcMain.handle(IPC.listEvents, (_e, s: unknown) => c.listEvents(parse(afterSeq, s ?? undefined, 'afterSeq')))
-  ipcMain.handle(IPC.listDiscussions, () => c.listDiscussions())
-  ipcMain.handle(IPC.listTasks, () => c.listTasks())
-  ipcMain.handle(IPC.replyDiscussion, (_e, id: unknown, body: unknown, status: unknown) =>
+  handle(IPC.listEvents, (_e, s: unknown) => c.listEvents(parse(afterSeq, s ?? undefined, 'afterSeq')))
+  handle(IPC.listDiscussions, () => c.listDiscussions())
+  handle(IPC.listTasks, () => c.listTasks())
+  handle(IPC.replyDiscussion, (_e, id: unknown, body: unknown, status: unknown) =>
     c.replyDiscussion(
       parse(discussionId, id, 'id'),
       parse(text, body, 'body'),
       parse(discussionStatus.optional(), status ?? undefined, 'status')
     )
   )
-  ipcMain.handle(IPC.setDiscussionStatus, (_e, id: unknown, status: unknown) =>
+  handle(IPC.setDiscussionStatus, (_e, id: unknown, status: unknown) =>
     c.setDiscussionStatus(parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))
   )
-  ipcMain.handle(IPC.sendUserInput, (_e, t: unknown) => c.sendUserInput(parse(text, t, 'text')))
-  ipcMain.handle(IPC.pickDirectory, async (e) => {
+  handle(IPC.sendUserInput, (_e, t: unknown) => c.sendUserInput(parse(text, t, 'text')))
+  handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     return r.canceled ? undefined : r.filePaths[0]
   })
-  ipcMain.handle(IPC.defaultSessions, () => defaultSessions())
-  ipcMain.handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => defaultWorktreeRoot(parse(absPath, repo, 'repo')))
+  handle(IPC.defaultSessions, () => defaultSessions())
+  handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => defaultWorktreeRoot(parse(absPath, repo, 'repo')))
+  handle(IPC.listAppErrors, () => c.listAppErrors())
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_SNAPSHOT, PtyHub, REATTACH_MS, type PtyProcess, type SpawnRequest } from '../../../src/main/session/ptyHub'
+import { MAX_RETRY_MS, MAX_SNAPSHOT, PtyHub, REATTACH_MS, type PtyProcess, type SpawnRequest } from '../../../src/main/session/ptyHub'
 
 class FakePty implements PtyProcess {
   writes: string[] = []
@@ -57,6 +57,7 @@ describe('PtyHub', () => {
     vi.useFakeTimers()
   })
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.useRealTimers()
   })
 
@@ -147,6 +148,61 @@ describe('PtyHub', () => {
     await settle()
     expect(isAlive).toHaveBeenCalledTimes(1)
     expect(spawned).toHaveLength(2)
+  })
+
+  it('retries when isAlive rejects, then attaches', async () => {
+    const { hub, spawned, isAlive } = setup()
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    isAlive.mockRejectedValueOnce(new Error('agents 失败'))
+    hub.ensure('p-triage', 'bg1')
+    await settle()
+    expect(spawned).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REATTACH_MS)
+    await settle()
+    expect(spawned).toHaveLength(1)
+    hub.write('p-triage', 'ok')
+    expect(spawned[0].writes).toEqual(['ok'])
+  })
+
+  it('retries when spawn throws, then attaches', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const spawned: FakePty[] = []
+    let fail = 1
+    const hub = new PtyHub(
+      (req) => {
+        if (fail-- > 0) throw new Error('会话 p-triage 的工作目录未知')
+        const p = new FakePty(req)
+        spawned.push(p)
+        return p
+      },
+      { isAlive: async () => true }
+    )
+    hub.ensure('p-triage', 'bg1')
+    await settle()
+    expect(spawned).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REATTACH_MS)
+    await settle()
+    expect(spawned).toHaveLength(1)
+  })
+
+  it('retry backoff doubles and is capped; detach cancels it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { hub, isAlive } = setup()
+    isAlive.mockRejectedValue(new Error('down'))
+    hub.ensure('p-triage', 'bg1')
+    await settle()
+    expect(isAlive).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(REATTACH_MS)
+    expect(isAlive).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(REATTACH_MS * 2)
+    expect(isAlive).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(MAX_RETRY_MS * 10)
+    const calls = isAlive.mock.calls.length
+    await vi.advanceTimersByTimeAsync(MAX_RETRY_MS)
+    expect(isAlive.mock.calls.length).toBe(calls + 1)
+    hub.detach('p-triage')
+    await vi.advanceTimersByTimeAsync(MAX_RETRY_MS * 3)
+    expect(isAlive.mock.calls.length).toBe(calls + 1)
   })
 
   it('detach kills the pty and cancels reattach', async () => {

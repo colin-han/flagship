@@ -87,6 +87,7 @@ interface ProjectContext {
 }
 
 const USER = 'user'
+const MAX_APP_ERRORS = 50
 const APP_EVENT_ACTOR = 'flagship'
 const ALIVE: ReadonlySet<SessionRuntime['status']> = new Set(['busy', 'idle', 'waiting'])
 const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
@@ -113,6 +114,7 @@ export class AppController {
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
   private opChain: Promise<unknown> = Promise.resolve()
+  private readonly appErrors: string[] = []
 
   constructor(private readonly deps: AppControllerDeps) {
     this.store = new ProjectStore(deps.paths)
@@ -219,6 +221,7 @@ export class AppController {
     this.active = undefined
     old.sessions.stopPolling()
     old.sessions.removeAllListeners('change')
+    old.sessions.removeAllListeners('polled')
     old.events.removeAllListeners('event')
     for (const name of Object.values(old.sessionNames)) this.ptyHub.detach(name)
   }
@@ -234,6 +237,12 @@ export class AppController {
       if (this.active !== ctx) return
       this.deps.push(IPC_PUSH.sessions, list)
       this.syncPty(ctx, list)
+      ctx.bridge.flush()
+    })
+    // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
+    ctx.sessions.on('polled', () => {
+      if (this.active !== ctx) return
+      this.syncPty(ctx, ctx.sessions.list())
       ctx.bridge.flush()
     })
     this.deps.push(IPC_PUSH.sessions, ctx.sessions.list())
@@ -340,8 +349,20 @@ export class AppController {
       await this.openProject(slug)
       console.log(`[项目] 已打开上次的项目 ${slug}`)
     } catch (e) {
-      console.error(`[项目] 打开上次的项目 ${slug} 失败：`, errMsg(e))
+      this.reportAppError(`打开上次的项目 ${slug} 失败：${errMsg(e)}`)
     }
+  }
+
+  /** 应用级错误：记录日志、保留最近若干条供界面拉取，并推送给 renderer。 */
+  reportAppError(message: string): void {
+    console.error(`[应用] ${message}`)
+    this.appErrors.push(message)
+    if (this.appErrors.length > MAX_APP_ERRORS) this.appErrors.shift()
+    this.deps.push(IPC_PUSH.appError, message)
+  }
+
+  async listAppErrors(): Promise<string[]> {
+    return [...this.appErrors]
   }
 
   async getSessions(): Promise<SessionRuntime[]> {

@@ -27,10 +27,12 @@ const api: FlagshipApi = {
   pickDirectory: () => ipcRenderer.invoke(IPC.pickDirectory),
   defaultSessions: () => ipcRenderer.invoke(IPC.defaultSessions),
   defaultWorktreeRoot: (repo) => ipcRenderer.invoke(IPC.defaultWorktreeRoot, repo),
+  listAppErrors: () => ipcRenderer.invoke(IPC.listAppErrors),
   onSessions: (cb) => subscribe(IPC_PUSH.sessions, cb),
   onEvent: (cb) => subscribe(IPC_PUSH.event, cb),
   onPtyData: (cb) => subscribe(IPC_PUSH.ptyData, cb),
-  onBoardChanged: (cb) => subscribe(IPC_PUSH.boardChanged, cb)
+  onBoardChanged: (cb) => subscribe(IPC_PUSH.boardChanged, cb),
+  onAppError: (cb) => subscribe(IPC_PUSH.appError, cb)
 }
 
 contextBridge.exposeInMainWorld('flagship', api)

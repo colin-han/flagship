@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events'
 export const MAX_SNAPSHOT = 200 * 1024
 /** attach 进程退出后、确认会话仍存活再重连的等待时间。 */
 export const REATTACH_MS = 3000
+/** 存活检查或 spawn 失败后的重试间隔从 REATTACH_MS 起翻倍，上限为此值。 */
+export const MAX_RETRY_MS = 30_000
 /** SIGHUP 后仍未退出时补发 SIGKILL 的等待时间（探针：停在 agent view 时 attach 可能不响应 SIGHUP）。 */
 const KILL_GRACE_MS = 1000
 const DEFAULT_COLS = 120
@@ -40,6 +42,8 @@ interface Attachment {
   gen: number
   checking: boolean
   timer: ReturnType<typeof setTimeout> | undefined
+  /** 连续的挂载失败次数（存活检查抛错 / spawn 抛错），决定重试退避 */
+  failures: number
   buf: string
 }
 
@@ -76,7 +80,7 @@ export class PtyHub extends EventEmitter {
     let s = this.sessions.get(name)
     if (s && s.bgId === bgId && (s.pty || s.checking || s.timer)) return
     if (!s) {
-      s = { bgId, pty: undefined, gen: 0, checking: false, timer: undefined, buf: '' }
+      s = { bgId, pty: undefined, gen: 0, checking: false, timer: undefined, failures: 0, buf: '' }
       this.sessions.set(name, s)
     } else {
       if (s.bgId !== bgId) s.buf = ''
@@ -127,6 +131,7 @@ export class PtyHub extends EventEmitter {
   private teardown(s: Attachment): void {
     s.gen++
     s.checking = false
+    s.failures = 0
     if (s.timer) clearTimeout(s.timer)
     s.timer = undefined
     if (s.pty) this.kill(s.pty)
@@ -169,8 +174,22 @@ export class PtyHub extends EventEmitter {
       .catch((e: unknown) => {
         if (s.gen !== gen) return
         s.checking = false
-        console.error(`[PtyHub] 检查会话 ${name} 是否存活失败，暂不挂载终端：`, errMsg(e))
+        console.error(`[PtyHub] 检查会话 ${name} 是否存活失败，稍后重试：`, errMsg(e))
+        this.scheduleRetry(name, s)
       })
+  }
+
+  /** 挂载失败（瞬时错误）时按退避重试，直到成功或目标变化（gen 变化即作废）。 */
+  private scheduleRetry(name: string, s: Attachment): void {
+    if (this.disposed) return
+    const gen = s.gen
+    const delay = Math.min(REATTACH_MS * 2 ** s.failures, MAX_RETRY_MS)
+    s.failures++
+    s.timer = setTimeout(() => {
+      s.timer = undefined
+      if (this.disposed || s.gen !== gen) return
+      this.attach(name, s)
+    }, delay)
   }
 
   private spawnFor(name: string, s: Attachment, bgId: string): void {
@@ -179,10 +198,12 @@ export class PtyHub extends EventEmitter {
     try {
       pty = this.spawn({ name, bgId, cols: size.cols, rows: size.rows })
     } catch (e) {
-      console.error(`[PtyHub] 为会话 ${name} 启动 claude attach 失败：`, errMsg(e))
+      console.error(`[PtyHub] 为会话 ${name} 启动 claude attach 失败，稍后重试：`, errMsg(e))
+      this.scheduleRetry(name, s)
       return
     }
     const gen = s.gen
+    s.failures = 0
     s.pty = pty
     pty.onData((chunk) => {
       if (s.pty !== pty) return

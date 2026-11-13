@@ -30,10 +30,13 @@ export interface FlagshipApi {
   pickDirectory(): Promise<string | undefined>
   defaultSessions(): Promise<SessionConfig[]>
   defaultWorktreeRoot(repo: string): Promise<string>
+  /** 不属于某个项目事件流的应用级错误（如启动时打开上次项目失败）；先取已有的，再订阅新增。 */
+  listAppErrors(): Promise<string[]>
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
   onBoardChanged(cb: () => void): Unsubscribe
+  onAppError(cb: (message: string) => void): Unsubscribe
 }
 
 /** invoke 通道（renderer → main，请求/响应）。 */
@@ -54,7 +57,8 @@ export const IPC = {
   sendUserInput: 'flagship:sendUserInput',
   pickDirectory: 'flagship:pickDirectory',
   defaultSessions: 'flagship:defaultSessions',
-  defaultWorktreeRoot: 'flagship:defaultWorktreeRoot'
+  defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
+  listAppErrors: 'flagship:listAppErrors'
 } as const
 
 /** 推送通道（main → renderer）。 */
@@ -62,5 +66,6 @@ export const IPC_PUSH = {
   sessions: 'flagship:push:sessions',
   event: 'flagship:push:event',
   ptyData: 'flagship:push:ptyData',
-  boardChanged: 'flagship:push:boardChanged'
+  boardChanged: 'flagship:push:boardChanged',
+  appError: 'flagship:push:appError'
 } as const

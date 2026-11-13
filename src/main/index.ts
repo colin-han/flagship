@@ -1,7 +1,7 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog } from 'electron'
-// node-pty 是按 Electron ABI 重建的原生模块：已由 electron-vite 外部化，只在主进程加载。
-import { spawn as ptySpawn } from 'node-pty'
+import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, dialog, shell } from 'electron'
+import type * as NodePty from 'node-pty'
 import { APP_NAME } from '@shared/version'
 import { AppController, loadSettings, type AppSettings } from './appController'
 import { registerIpc } from './ipc'
@@ -13,6 +13,31 @@ function errMsg(e: unknown): string {
 }
 
 let mainWindow: BrowserWindow | null = null
+
+const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
+const rendererFile = join(__dirname, '../renderer/index.html')
+
+/** 是否为应用自身页面（dev 服务器同源，或打包后的 renderer/index.html）。 */
+function isAppUrl(raw: string): boolean {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return false
+  }
+  if (rendererDevUrl) return u.origin === new URL(rendererDevUrl).origin
+  return u.protocol === 'file:' && u.pathname === pathToFileURL(rendererFile).pathname
+}
+
+/** http(s) 链接交给系统浏览器打开，绝不在带 preload 的窗口里加载外部页面。 */
+function openExternally(raw: string): void {
+  try {
+    const { protocol } = new URL(raw)
+    if (protocol === 'http:' || protocol === 'https:') void shell.openExternal(raw)
+  } catch {
+    // 非法 URL：忽略
+  }
+}
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -26,10 +51,19 @@ function createWindow(): void {
     }
   })
   mainWindow = win
-  if (process.env['ELECTRON_RENDERER_URL']) {
-    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternally(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (isAppUrl(url)) return
+    e.preventDefault()
+    openExternally(url)
+  })
+  if (rendererDevUrl) {
+    void win.loadURL(rendererDevUrl)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'))
+    void win.loadFile(rendererFile)
   }
   win.on('page-title-updated', (e) => e.preventDefault())
   win.on('closed', () => {
@@ -62,12 +96,7 @@ if (settings) {
     app.quit()
   } else {
     const appSettings = settings
-    const controller = new AppController({
-      paths,
-      settings: appSettings,
-      push,
-      spawnPty: (file, args, opts) => ptySpawn(file, args, { name: 'xterm-256color', ...opts })
-    })
+    let controller: AppController | undefined
     let mcp: { close(): Promise<void> } | undefined
 
     app.on('second-instance', () => {
@@ -77,8 +106,27 @@ if (settings) {
     })
 
     void app.whenReady().then(async () => {
+      // node-pty 是按 Electron ABI 重建的原生模块（electron-vite 已外部化）：延迟加载，ABI 不匹配时给出明确报错而不是让主进程崩溃。
+      let pty: typeof NodePty
       try {
-        mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => controller.resolveMcp(p, s, t) })
+        pty = await import('node-pty')
+      } catch (e) {
+        dialog.showErrorBox(
+          `${APP_NAME} 无法启动`,
+          `加载终端组件 node-pty 失败：${errMsg(e)}\n\n请重新安装依赖（volta run yarn install），确保 node-pty 已按当前 Electron 版本重建。`
+        )
+        app.quit()
+        return
+      }
+      const c = new AppController({
+        paths,
+        settings: appSettings,
+        push,
+        spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts })
+      })
+      controller = c
+      try {
+        mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t) })
         console.log(`[MCP] 服务已监听 127.0.0.1:${paths.mcpPort}`)
       } catch (e) {
         dialog.showErrorBox(
@@ -89,16 +137,16 @@ if (settings) {
         app.quit()
         return
       }
-      registerIpc(controller)
+      registerIpc(c, isAppUrl)
       createWindow()
-      void controller.openLastProject()
+      void c.openLastProject()
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow()
       })
     })
 
     app.on('will-quit', () => {
-      controller.dispose()
+      controller?.dispose()
       void mcp?.close().catch((e: unknown) => console.error('[MCP] 关闭服务失败：', errMsg(e)))
     })
   }
