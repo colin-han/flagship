@@ -188,6 +188,13 @@ button, select, textarea { font: inherit; color: inherit; }
 .btn.danger { border-color: var(--red); color: var(--red); }
 .btn.danger:hover:not(:disabled) { background: var(--red); color: #fff; }
 
+/* 左栏会话分组（Worker / Infra） */
+.session-group { margin-top: 6px; }
+.group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; background: none; border: none; border-radius: 5px; cursor: pointer; text-align: left; color: var(--text-dim); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+.group-head:hover { background: var(--bg-hover); }
+.group-head.active { background: var(--bg-active); color: var(--text); }
+.group-title { font-weight: 600; }
+.badge.group-abnormal { background: var(--orange); color: #1a1205; }
 /* 停滞与异常（A3） */
 .tag-stalled { color: var(--orange); border-color: var(--orange); }
 .stall-hint { color: var(--orange); font-size: 11px; margin-top: 2px; }
