@@ -95,14 +95,16 @@ describe('defaultShellRunner never hangs', () => {
   it('resolves shortly after the shell exits even if a background child keeps stdout open', async () => {
     const t0 = Date.now()
     const r = await defaultShellRunner('/bin/sh', ['-c', 'sleep 30 & printf MARKOUT; exit 0'], 5000)
-    expect(Date.now() - t0).toBeLessThan(3000)
+    // 远小于后台 sleep 的 30 秒即可；留足余量避免整套并行跑时机器繁忙导致偶发失败
+    expect(Date.now() - t0).toBeLessThan(10_000)
     expect(r).toMatchObject({ code: 0, timedOut: false })
     expect(r.stdout).toContain('MARKOUT')
   })
   it('on timeout kills the whole process group and resolves immediately', async () => {
     const t0 = Date.now()
-    const r = await defaultShellRunner('/bin/sh', ['-c', 'sleep 30 & echo $!; sleep 30'], 800)
-    expect(Date.now() - t0).toBeLessThan(3000)
+    // 超时给足 2.5 秒：机器繁忙时 sh 可能来不及在 800ms 内输出后台 pid（曾偶发 stdout 为空）
+    const r = await defaultShellRunner('/bin/sh', ['-c', 'sleep 30 & echo $!; sleep 30'], 2500)
+    expect(Date.now() - t0).toBeLessThan(10_000)
     expect(r.timedOut).toBe(true)
     const bgPid = Number(r.stdout.trim())
     expect(bgPid).toBeGreaterThan(0)
