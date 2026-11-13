@@ -104,6 +104,7 @@ MVP0 必须跑通的闭环 **[用户定]**：
 - **每个会话有一个"环境配置"（env profile）**：项目配置中每个会话可指定 profile；profile 是一组显式的键值，包括要**置空**的键。MVP0 内置一个 `claude-official` profile：将 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`、`ANTHROPIC_SMALL_FAST_MODEL`、`CLAUDE_CODE_USE_BEDROCK`、`CLAUDE_CODE_USE_VERTEX` 等全部显式置空（具体键清单由实现方对照 Claude Code 文档补全）。
 - **启动会话时，profile 一律通过 `--settings` 的 `env` 注入**，不依赖进程环境；同时 app 自身调用 `claude` 时使用最小化的干净环境（`HOME/USER/PATH/TERM/LANG` + 必要项），剥离所有 `CLAUDE_*`、`ANTHROPIC_*`。
 - **启动自检**：会话的角色提示词要求第一件事调用 MCP `session_hello`，上报 `env | grep -E '^(ANTHROPIC|CLAUDE_CODE_USE)'` 的结果（敏感值只报是否存在，不报内容）与当前模型；app 比对 profile，不一致则在会话列表标红并在主入口告警，**失败要响，不静默继续**。
+- **会话固定环境**（final review C2）：从 Finder/`open` 启动时进程 PATH 只有 `/usr/bin:/bin:/usr/sbin:/sbin` 且通常无 LANG。app 启动时以登录交互 shell（`$SHELL -ilc`，5 秒超时）解析一次 `PATH`、`LANG` 与代理变量（`HTTPS_PROXY/HTTP_PROXY/NO_PROXY/ALL_PROXY` 大小写），用于所有 `claude` 调用的干净环境，并作为固定条目注入每个会话的 `--settings` env（profile 的 clear/set 优先；不参与启动自检）。解析失败回退进程环境并在界面报错；LANG 缺失时补 `en_US.UTF-8`。数据目录 `settings.json` 可用 `"sessionEnv": {"KEY": "value"}` 覆盖/追加这些固定条目——**只放非敏感值**（禁止 `ANTHROPIC_*`/`CLAUDE_*` 及名称含 TOKEN/SECRET/KEY/PASSWORD 的键，app 会拒绝启动）。
 - token 类变量（若某 profile 需要）只能来自 `.env.local` 或系统钥匙串，不写入项目配置文件、不进 git。
 - 若采用 tmux 回退：使用 app 专属的 tmux 服务端（`tmux -L flagship-<slug>`，由 app 以干净环境拉起），每个会话命令前加 `env -u … KEY=…` 应用 profile；`--settings` env 注入同样保留，作为双保险。
 - 注意：`claude rm <id>` 会尝试删除该会话的 worktree，app 管理的 worktree 不得交给 `claude rm` 处理；停止会话只用 `claude stop`。

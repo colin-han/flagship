@@ -95,13 +95,19 @@ export type InstallOutcome =
   | { status: 'done'; logFile: string }
   | { status: 'failed'; error: string; logFile?: string }
 
+export interface CreateProjectOptions {
+  /** 主工作分支不存在且用户已确认时，从该分支创建。 */
+  createMainBranchFrom?: string
+}
+export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
+
 export type SessionAction = 'start' | 'stop' | 'restart'
 export type Unsubscribe = () => void
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
-  createProject(cfg: ProjectConfig): Promise<void>
+  createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
   openProject(slug: string): Promise<void>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>

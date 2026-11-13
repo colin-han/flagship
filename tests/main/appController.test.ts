@@ -45,7 +45,9 @@ let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
-let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] } }>
+let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] }; sessionEnv?: Record<string, string>; initialPrompt?: string }>
+let worktreeCalls: Array<{ role: string; branch?: string }>
+let ensureCalls: Array<{ dir: string; requireBranch?: boolean }>
 let stopped: string[]
 let worktrees: string[]
 
@@ -94,13 +96,14 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     cli: {
       start: (spec) => {
         started.push({ name: spec.name, model: spec.model })
-        startSpecs.push({ name: spec.name, profile: spec.profile })
+        startSpecs.push({ name: spec.name, profile: spec.profile, sessionEnv: spec.sessionEnv, initialPrompt: spec.initialPrompt })
         alive.push(entry(spec.name))
         return Promise.resolve({ bgId: `bg-${spec.name}` })
       },
-      stop: (name) => {
-        stopped.push(name)
-        alive = alive.filter((a) => a.name !== name)
+      // 停止只按存活条目的 id（I3）
+      stop: (id) => {
+        stopped.push(id)
+        alive = alive.filter((a) => a.id !== id)
         return Promise.resolve()
       },
       listAlive: () => Promise.resolve([...alive])
@@ -108,8 +111,13 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     session: {
       pollMs: 3_600_000,
       git: {
-        resolveSessionCwd: (_cfg, s) => Promise.resolve({ dir: s.cwd === 'repo' ? '/repo' : `/wt/${s.role}`, branch: `b/${s.role}`, createFrom: 'main' }),
-        ensureWorktree: (_repo, dir) => {
+        resolveSessionCwd: (_cfg, s, opts) => {
+          const branch = opts?.worktreeBranch ? opts.worktreeBranch(s.role) : `b/${s.role}`
+          worktreeCalls.push({ role: s.role, ...(opts?.worktreeBranch ? { branch } : {}) })
+          return Promise.resolve({ dir: s.cwd === 'repo' ? '/repo' : `/wt/${s.role}`, branch, createFrom: 'main' })
+        },
+        ensureWorktree: (_repo, dir, opts) => {
+          ensureCalls.push({ dir, requireBranch: opts.requireBranch })
           // 与真实行为一致：同一目录第二次是 reused
           const result = worktrees.includes(dir) ? 'reused' : 'created'
           worktrees.push(dir)
@@ -150,6 +158,8 @@ beforeEach(async () => {
   ptyData = new Map()
   started = []
   startSpecs = []
+  worktreeCalls = []
+  ensureCalls = []
   stopped = []
   worktrees = []
   alive = ['alpha', 'beta'].flatMap((slug) => ROLES.map((role) => entry(paths.sessionName(slug, role))))
@@ -387,6 +397,7 @@ describe('各角色 memory (TK-34)', () => {
   it('界面读取与保存：成功后写 memory_updated 事件、重写提示词，并向该会话注入"请重新读取"', async () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     const empty = await controller.getMemory(1, 'worker-1')
     expect(empty.content).toBe('')
     const r = await controller.saveMemory(1, 'worker-1', '- 提交信息用英文\n', empty.version)
@@ -402,6 +413,7 @@ describe('各角色 memory (TK-34)', () => {
   it('并发修改不静默覆盖：agent 刚改过，用户的保存返回冲突与对方内容；不注入通知', async () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     const base = await controller.getMemory(1, 'worker-1')
     const ctx = await mcp('worker-1')
     await ctx?.memory.append('worker-1', 'agent 记的', 'alpha-worker-1')
@@ -453,6 +465,7 @@ describe('task-manager 例行走查 (TK-33)', () => {
   async function open(c: AppController = controller): Promise<void> {
     await c.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-task-manager')).toBe(true))
+    ptyData.get('bg-alpha-task-manager')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     await c.checkTaskReviews(Date.now()) // 第一次：开始计时，不触发
   }
 
@@ -545,6 +558,8 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
   async function openWithInput(text = '@architect 回顾最初的需求'): Promise<number> {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, text)
     return (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
   }
@@ -606,6 +621,8 @@ describe('用户输入注入 triage (TK-22)', () => {
   it('注入时带上 user_input 事件的 seq：[input #n]，route_note 可据此关联', async () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, '把 TK-1 提为 P0')
     const events = await controller.listEvents(1)
     const input = events.find((e) => e.kind === 'user_input')
@@ -619,6 +636,8 @@ describe('用户输入注入 triage (TK-22)', () => {
   it('@ 指名：user_input 记录 mentions，注入带 [to: ...]，不存在的角色忽略', async () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, '@reviewer @nobody 看一下 a@reviewer.com')
     const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
     expect(input?.mentions).toEqual(['alpha-reviewer'])
@@ -1141,7 +1160,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await controller.resolveMcp('alpha', 'alpha-worker-2', token)).toBeDefined()
     const r = await controller.removeWorker(1, 'worker-2')
     expect(r).toEqual({ worktree: '/wt/worker-2' })
-    expect(stopped).toEqual(['alpha-worker-2'])
+    expect(stopped).toEqual(['bg-alpha-worker-2'])
     expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toEqual(ROLES)
     expect((await controller.getSessions(1)).map((s) => s.role)).not.toContain('worker-2')
     const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')

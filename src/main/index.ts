@@ -10,6 +10,7 @@ import { installAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppPaths } from './paths'
+import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { writeLaunchOk } from './update/launchState'
 
 function errMsg(e: unknown): string {
@@ -204,6 +205,8 @@ if (settings) {
         app.quit()
         return
       }
+      // Finder 启动时 PATH/LANG 残缺：解析一次登录 shell 环境（不记录任何值），失败回退 process.env 并报错。
+      const login = await resolveLoginEnv({ shell: process.env.SHELL })
       const c = new AppController({
         paths,
         settings: appSettings,
@@ -213,9 +216,12 @@ if (settings) {
           // .../Flagship.app/Contents/MacOS/Flagship → .../Flagship.app
           appBundlePath: app.isPackaged ? dirname(dirname(dirname(app.getPath('exe')))) : undefined
         },
-        spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts })
+        spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
+        baseEnv: mergeLoginEnv(process.env, login.env)
       })
       controller = c
+      if (login.warning) c.reportAppError(login.warning)
+      else console.log('[环境] 已从登录 shell 解析 PATH/LANG/代理变量')
       try {
         mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t) })
         console.log(`[MCP] 服务已监听 127.0.0.1:${paths.mcpPort}`)

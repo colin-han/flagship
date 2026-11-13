@@ -43,6 +43,37 @@ describe('cleanEnv', () => {
   })
 })
 
+describe('cleanEnv proxy whitelist', () => {
+  it('keeps proxy vars (upper and lower case) when present', () => {
+    const out = cleanEnv({ PATH: '/p', HTTPS_PROXY: 'h', no_proxy: 'n', ALL_PROXY: 'a', FTP_PROXY: 'f' })
+    expect(out).toMatchObject({ PATH: '/p', HTTPS_PROXY: 'h', no_proxy: 'n', ALL_PROXY: 'a' })
+    expect(out.FTP_PROXY).toBeUndefined()
+  })
+})
+
+describe('buildSettings with session env', () => {
+  it('injects PATH/LANG/proxy as fixed entries; profile clear/set still win', () => {
+    const s = buildSettings(
+      { name: 'p', set: { ANTHROPIC_MODEL: 'm' }, clear: ['ANTHROPIC_BASE_URL'] },
+      { PATH: '/volta/bin:/usr/bin', LANG: 'zh_CN.UTF-8', HTTPS_PROXY: 'http://p:1', ANTHROPIC_BASE_URL: 'x', ANTHROPIC_MODEL: 'y' }
+    )
+    expect(s.env).toEqual({
+      PATH: '/volta/bin:/usr/bin',
+      LANG: 'zh_CN.UTF-8',
+      HTTPS_PROXY: 'http://p:1',
+      ANTHROPIC_BASE_URL: '',
+      ANTHROPIC_MODEL: 'm'
+    })
+  })
+  it('buildStartArgs passes spec.sessionEnv into --settings', () => {
+    const args = buildStartArgs({ ...baseSpec, sessionEnv: { PATH: '/x', LANG: 'C.UTF-8' } })
+    const parsed = JSON.parse(args[args.indexOf('--settings') + 1]) as { env: Record<string, string> }
+    expect(parsed.env.PATH).toBe('/x')
+    expect(parsed.env.LANG).toBe('C.UTF-8')
+    expect(parsed.env.ANTHROPIC_API_KEY).toBe('')
+  })
+})
+
 describe('buildSettings', () => {
   it('clears and sets', () => {
     const s = buildSettings({

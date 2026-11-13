@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
-import { buildProjectConfig, errMsg, missingReason, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { buildProjectConfig, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
@@ -120,5 +120,27 @@ describe('附加提示词表单 (TK-44)', () => {
   })
   it('settingsFormProblem：超长附加提示词被拦下', () => {
     expect(settingsFormProblem({ ...settingsFormOf(base), extra: { common: 'x'.repeat(20_001) } })).toContain('超过')
+  })
+})
+
+describe('nextFormState', () => {
+  it('ok -> done', () => {
+    expect(nextFormState({ ok: true })).toEqual({ kind: 'done' })
+  })
+  it('BRANCH_MISSING -> confirmBranch with the branch name', () => {
+    expect(nextFormState({ ok: false, code: 'BRANCH_MISSING', branch: 'develop', message: 'x' })).toEqual({
+      kind: 'confirmBranch',
+      branch: 'develop'
+    })
+  })
+  it('BRANCH_MISSING without branch falls back to a plain error', () => {
+    expect(nextFormState({ ok: false, code: 'BRANCH_MISSING', message: 'm' })).toEqual({ kind: 'error', message: 'm' })
+  })
+  it('other failures -> error with the message', () => {
+    expect(nextFormState({ ok: false, code: 'NOT_A_REPO', message: '不是仓库' })).toEqual({
+      kind: 'error',
+      message: '不是仓库'
+    })
+    expect(nextFormState({ ok: false, message: '失败' })).toEqual({ kind: 'error', message: '失败' })
   })
 })

@@ -163,6 +163,29 @@ describe('createProject', () => {
     expect(reconcile).toHaveBeenCalledTimes(1)
   })
 
+  it('re-running succeeds after agents switched their own worktrees to task branches', async () => {
+    await createProject(project(), deps())
+    await git(path.join(tmp, 'wts', 'worker-1'), 'switch', '-c', 'task/TK-1-a')
+    await git(path.join(tmp, 'wts', 'architect'), 'switch', '-c', 'task/TK-2-b')
+    await expect(createProject(project(), deps())).resolves.toBeUndefined()
+    expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('task/TK-1-a')
+    expect(reconcile).toHaveBeenCalledTimes(2)
+  })
+
+  it('integration worktree stays strict: a wrong branch there still fails', async () => {
+    await createProject(project(), deps())
+    await git(path.join(tmp, 'wts', 'integration'), 'switch', '-c', 'oops')
+    await expect(createProject(project(), deps())).rejects.toThrow(/integration|develop/)
+  })
+
+  it('dev mode uses <slug>-dev/<role> worktree branches so dev and prod never share them', async () => {
+    const devPaths = resolveAppPaths({ appDataDir: path.join(tmp, 'data'), isPackaged: false })
+    const d = { ...deps(), paths: devPaths, store: new ProjectStore(devPaths) }
+    await createProject(project(), d)
+    expect(await git(path.join(tmp, 'wts', 'architect'), 'branch', '--show-current')).toBe('demo-dev/architect')
+    expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo-dev/worker-1')
+  })
+
   it('refuses to overwrite an existing project with a different repo or main branch', async () => {
     await createProject(project(), deps())
     await git(repo, 'branch', 'other')
@@ -194,5 +217,52 @@ describe('createProject', () => {
     expect(d1.subscribers).toContain('demo-architect')
     expect(d1.body).toContain('做一个演示项目')
     expect(reconcile).toHaveBeenCalledTimes(2)
+  })
+
+  describe('missing main branch', () => {
+    const branchList = (name: string): Promise<string> => git(repo, 'branch', '--list', name)
+
+    it('without the option throws BRANCH_MISSING and creates nothing', async () => {
+      await expect(createProject(project('newbranch'), deps())).rejects.toMatchObject({
+        code: 'BRANCH_MISSING',
+        branch: 'newbranch'
+      })
+      expect(await branchList('newbranch')).toBe('')
+      expect(await store.list()).toEqual([])
+      expect(await exists(paths.projectDir('demo'))).toBe(false)
+      expect(await exists(path.join(tmp, 'wts'))).toBe(false)
+    })
+
+    it('with the option creates the branch from main and the project', async () => {
+      await createProject(project('newbranch'), deps(), { createMainBranchFrom: 'main' })
+      expect(await git(repo, 'rev-parse', 'newbranch')).toBe(await git(repo, 'rev-parse', 'main'))
+      expect(await store.get('demo')).toEqual(project('newbranch'))
+      expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe('newbranch')
+      expect(reconcile).toHaveBeenCalledTimes(1)
+    })
+
+    it('main missing too: errors and creates nothing', async () => {
+      await git(repo, 'branch', '-m', 'main', 'trunk')
+      await expect(createProject(project('newbranch'), deps(), { createMainBranchFrom: 'main' })).rejects.toThrow(/main/)
+      expect(await branchList('newbranch')).toBe('')
+      expect(await store.list()).toEqual([])
+      expect(await exists(paths.projectDir('demo'))).toBe(false)
+      expect(await exists(path.join(tmp, 'wts'))).toBe(false)
+    })
+
+    it('does not create the branch when the trust check fails', async () => {
+      const d = deps()
+      d.ensureTrusted = async () => {
+        throw new Error('请在仓库运行一次 claude')
+      }
+      await expect(createProject(project('newbranch'), d, { createMainBranchFrom: 'main' })).rejects.toThrow(/claude/)
+      expect(await branchList('newbranch')).toBe('')
+    })
+
+    it('does not create the branch on slug conflict', async () => {
+      await createProject(project(), deps())
+      await expect(createProject(project('newbranch'), deps(), { createMainBranchFrom: 'main' })).rejects.toThrow(/已存在/)
+      expect(await branchList('newbranch')).toBe('')
+    })
   })
 })

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
+import { eventRefTarget } from './labels'
 import { Markdown } from './Markdown'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
@@ -113,7 +114,10 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
 
 function EventRow({ event, routes, pending, undelivered, level }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
+  const sessions = useStore((s) => s.sessions)
   const cls = kindClass(event.kind, level)
+  // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
+  const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name)) : null
   const summary = event.text.split('\n')[0]
   return (
     <div className={`event ${cls}`}>
@@ -122,10 +126,12 @@ function EventRow({ event, routes, pending, undelivered, level }: { event: Flags
         <span className="event-actor">{event.actor}</span>
         <span className="event-kind">{event.kind}</span>
         {event.kind === 'user_input' ? <RouteBadges seq={event.seq} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
-        {event.ref ? (
-          <button type="button" className="event-ref" onClick={() => openDetail(event.ref as string)}>
+        {target ? (
+          <button type="button" className="event-ref" onClick={() => openDetail(target)}>
             {event.ref}
           </button>
+        ) : event.ref ? (
+          <span className="event-ref-text">{event.ref}</span>
         ) : null}
       </div>
       {event.kind === 'post_to_user' || event.kind === 'message_to_user' ? (

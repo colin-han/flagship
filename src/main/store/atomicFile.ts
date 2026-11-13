@@ -22,13 +22,13 @@ export async function withLock<T>(lockTarget: string, fn: () => Promise<T>): Pro
   }
 }
 
-/** 同目录写临时文件后 rename，保证读者看不到半写文件。 */
-export async function writeFileAtomic(path: string, content: string): Promise<void> {
+/** 同目录写临时文件后 rename，保证读者看不到半写文件。`mode` 作用于临时文件，rename 后保留。 */
+export async function writeFileAtomic(path: string, content: string, opts: { mode?: number } = {}): Promise<void> {
   const dir = dirname(path)
   await mkdir(dir, { recursive: true })
   const tmp = join(dir, `.${basename(path)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
   try {
-    await writeFile(tmp, content, 'utf8')
+    await writeFile(tmp, content, { encoding: 'utf8', mode: opts.mode })
     await rename(tmp, path)
   } catch (err) {
     await unlink(tmp).catch(() => undefined)

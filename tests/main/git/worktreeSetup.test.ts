@@ -133,11 +133,25 @@ describe('WorktreeSetupService', () => {
   it('仅在新建 worktree 时执行钩子；复用的不重跑', async () => {
     const run = vi.fn(async (): Promise<SetupResult> => ({ ok: true, logFile: 'l' }))
     const svc = new WorktreeSetupService({ paths: paths(), run, env: {}, home: '/h' })
-    const created = await svc.ensure({ ensureWorktree: async () => 'created' }, cfg({ command: './b.sh' }), { role: 'worker-2' }, resolved)
+    const created = await svc.ensure({ ensureWorktree: async () => 'created' }, cfg({ command: './b.sh' }), { role: 'worker-2', cwd: 'worktree' }, resolved)
     expect(created).toEqual({ created: true, setup: { ok: true, logFile: 'l' } })
-    const reused = await svc.ensure({ ensureWorktree: async () => 'reused' }, cfg({ command: './b.sh' }), { role: 'worker-2' }, resolved)
+    const reused = await svc.ensure({ ensureWorktree: async () => 'reused' }, cfg({ command: './b.sh' }), { role: 'worker-2', cwd: 'worktree' }, resolved)
     expect(reused).toEqual({ created: false })
     expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('agent worktree 不要求检出指定分支（可已切到任务分支），集成目录仍严格校验 (C1)', async () => {
+    const svc = new WorktreeSetupService({ paths: paths(), run: async () => ({ ok: true, logFile: 'l' }), env: {}, home: '/h' })
+    const calls: Array<{ requireBranch?: boolean }> = []
+    const git = {
+      ensureWorktree: async (_r: string, _d: string, o: { requireBranch?: boolean }): Promise<'reused'> => {
+        calls.push(o)
+        return 'reused'
+      }
+    }
+    await svc.ensure(git, cfg(), { role: 'worker-2', cwd: 'worktree' }, resolved)
+    await svc.ensure(git, cfg(), { role: 'reviewer', cwd: 'integration' }, { dir: '/wt/integration', branch: 'main' })
+    expect(calls.map((c) => c.requireBranch)).toEqual([false, true])
   })
 
   it('命令、超时、cwd、环境与日志路径正确；未配置时不执行', async () => {
@@ -163,7 +177,7 @@ describe('WorktreeSetupService', () => {
   it('钩子失败不抛出：ensure 仍返回 created 与失败结果', async () => {
     const run = async (): Promise<SetupResult> => ({ ok: false, logFile: 'l', error: '退出码 1', timedOut: false })
     const svc = new WorktreeSetupService({ paths: paths(), run, env: {}, home: '/h' })
-    const r = await svc.ensure({ ensureWorktree: async () => 'created' }, cfg({ command: './b.sh' }), { role: 'worker-2' }, resolved)
+    const r = await svc.ensure({ ensureWorktree: async () => 'created' }, cfg({ command: './b.sh' }), { role: 'worker-2', cwd: 'worktree' }, resolved)
     expect(r.created).toBe(true)
     expect(r.setup).toMatchObject({ ok: false, error: '退出码 1' })
   })

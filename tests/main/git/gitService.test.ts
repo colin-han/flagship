@@ -10,6 +10,7 @@ import {
   GitSetupError,
   assertRepoAndBranch,
   branchCheckedOutAt,
+  createBranch,
   ensureWorktree,
   resolveSessionCwd
 } from '../../../src/main/git/gitService'
@@ -106,6 +107,28 @@ describe('ensureWorktree', () => {
     await ensureWorktree(repo, wt, { branch: 'flagship/architect', createFrom: 'develop' })
     await expect(ensureWorktree(repo, wt, { branch: 'other', createFrom: 'develop' })).rejects.toThrow(GitSetupError)
   })
+  it('requireBranch=false reuses a worktree of this repo on any branch (agent switched to a task branch)', async () => {
+    const wt = path.join(tmp, 'wts', 'worker-1')
+    await ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop' })
+    await git(wt, 'switch', '-c', 'task/TK-1-x')
+    await expect(ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop' })).rejects.toThrow(
+      GitSetupError
+    )
+    expect(
+      await ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop', requireBranch: false })
+    ).toBe('reused')
+    await git(wt, 'switch', '--detach')
+    expect(
+      await ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop', requireBranch: false })
+    ).toBe('reused')
+  })
+  it('requireBranch=false still rejects a directory that is not a worktree of this repo', async () => {
+    const wt = path.join(tmp, 'wts', 'worker-1')
+    await fs.mkdir(wt, { recursive: true })
+    await expect(
+      ensureWorktree(repo, wt, { branch: 'flagship/worker-1', createFrom: 'develop', requireBranch: false })
+    ).rejects.toThrow(GitSetupError)
+  })
   it('worktree of another repo throws', async () => {
     const other = path.join(tmp, 'other')
     await fs.mkdir(other)
@@ -130,11 +153,32 @@ describe('resolveSessionCwd', () => {
       createFrom: 'develop'
     })
   })
+  it('worktree kind uses the given branch name (dev/prod isolation)', async () => {
+    expect(
+      await resolveSessionCwd(project('develop'), session('worktree'), { worktreeBranch: (role) => `flagship-dev/${role}` })
+    ).toMatchObject({ branch: 'flagship-dev/architect' })
+  })
   it('integration uses repo dir when main branch is checked out there', async () => {
     expect((await resolveSessionCwd(project('main'), session('integration'))).dir).toBe(repo)
     expect(await resolveSessionCwd(project('develop'), session('integration'))).toEqual({
       dir: path.join(tmp, 'wts', 'integration'),
       branch: 'develop'
     })
+  })
+})
+
+describe('createBranch', () => {
+  it('creates the branch from the base without checking it out', async () => {
+    await createBranch(repo, 'feature', 'main')
+    expect(await git(repo, 'rev-parse', 'feature')).toBe(await git(repo, 'rev-parse', 'main'))
+    expect(await git(repo, 'branch', '--show-current')).toBe('main')
+  })
+  it('fails in Chinese when the base does not exist, creating nothing', async () => {
+    await expect(createBranch(repo, 'feature', 'nope')).rejects.toThrow(/nope/)
+    await expect(createBranch(repo, 'feature', 'nope')).rejects.toMatchObject({ code: 'BASE_MISSING' })
+    expect(await git(repo, 'branch', '--list', 'feature')).toBe('')
+  })
+  it('assertRepoAndBranch reports BRANCH_MISSING with the branch', async () => {
+    await expect(assertRepoAndBranch(repo, 'nope')).rejects.toMatchObject({ code: 'BRANCH_MISSING', branch: 'nope' })
   })
 })
