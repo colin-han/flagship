@@ -130,6 +130,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.relaunchApp, () => c.relaunchApp())
   handle(IPC.dismissUpdateNotice, () => c.dismissUpdateNotice())
   handle(IPC.reportRestartBlocked, (e, b: unknown) => c.reportRestartBlocked(e.sender.id, parse(z.boolean(), b, 'blocked')))
+  handle(IPC.getMemory, (e, r: unknown) => c.getMemory(e.sender.id, parse(role, r, 'role')))
+  handle(IPC.saveMemory, (e, r: unknown, content: unknown, version: unknown) =>
+    c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
+  )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
   handle(IPC.sendUserInput, (e, t: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text')))
   handle(IPC.pickDirectory, async (e) => {

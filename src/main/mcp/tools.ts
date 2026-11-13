@@ -6,6 +6,7 @@ import type { ProjectConfig, TaskStatus } from '../../shared/types'
 import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
+import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -15,6 +16,10 @@ export interface ToolContext {
   board: BoardStore
   events: EventLog
   sessions: SessionManager
+  /** 各角色的专属 memory */
+  memory: MemoryStore
+  /** memory 被修改后回调（main 据此重写该角色的提示词文件，让重启后的会话读到最新内容） */
+  onMemoryChanged?: (role: string) => void
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -285,6 +290,61 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : `合并 ${taskId} 被驳回，冲突文件：${(conflicts ?? []).join(', ') || '无'}`
         await events.append({ actor: session, kind: 'merge_result', ref: taskId, text: detail })
         return detail
+      })
+  )
+
+  /** 本会话对应的角色名（memory 按角色存）。 */
+  const roleOfSession = (): string => {
+    const role = Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
+    if (!role) throw new Error(`无法确定会话 ${session} 的角色`)
+    return role
+  }
+
+  const formatMemory = (m: { content: string; version: string; updatedBy?: string; updatedAt?: string }): string =>
+    `version: ${m.version}${m.updatedBy ? `\n最后修改：${m.updatedBy}${m.updatedAt ? `（${m.updatedAt}）` : ''}` : ''}\n\n${m.content === '' ? '（空）' : m.content}`
+
+  server.registerTool(
+    'memory_get',
+    { description: '读取你自己的专属 memory 全文与 version（改写前先读，memory_update 需要这个 version）' },
+    () => guarded(async () => formatMemory(await ctx.memory.read(roleOfSession())))
+  )
+
+  server.registerTool(
+    'memory_append',
+    {
+      description:
+        '往你的专属 memory 追加一条（自动加时间戳）。用于记录用户或其他会话给你的持久性指令与偏好、被纠正过的做法、项目约定；不要记一次性任务细节、代码结构或 git 历史。文件上限 16KB，超出时先用 memory_update 整理',
+      inputSchema: { note: z.string().min(1) }
+    },
+    ({ note }) =>
+      guarded(async () => {
+        const role = roleOfSession()
+        const m = await ctx.memory.append(role, note, session)
+        await events.append({ actor: session, kind: 'memory_updated', ref: role, text: `追加 memory：${note.trim().split('\n')[0].slice(0, 60)}` })
+        ctx.onMemoryChanged?.(role)
+        return `已记入 memory（version: ${m.version}）`
+      })
+  )
+
+  server.registerTool(
+    'memory_update',
+    {
+      description:
+        '整体改写你的专属 memory（整理、去重、删除过时或冲突的条目）。version 必须是最近一次 memory_get 返回的值；不符说明 memory 刚被改过（可能是用户在界面编辑），会拒绝并返回当前内容，请据此重新整理',
+      inputSchema: { content: z.string(), version: z.string().min(1) }
+    },
+    ({ content, version }) =>
+      guarded(async () => {
+        const role = roleOfSession()
+        try {
+          const m = await ctx.memory.update(role, content, version, session)
+          await events.append({ actor: session, kind: 'memory_updated', ref: role, text: '整理 memory（改写）' })
+          ctx.onMemoryChanged?.(role)
+          return `已更新 memory（version: ${m.version}）`
+        } catch (e) {
+          if (e instanceof MemoryConflictError) throw new Error(`${e.message}\n\n当前内容（version: ${e.current.version}）：\n${e.current.content || '（空）'}`, { cause: e })
+          throw e
+        }
       })
   )
 

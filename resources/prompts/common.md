@@ -45,10 +45,22 @@
 | `task_update(id, status?, note?, priority?, title?, worker?)` | 改任务状态（含 `done`）/ 优先级 / 标题 / 指定执行者（`worker=""` 清除），和/或追加进展记录 |
 | `merge_request(taskId)` | 请求合并：任务进入 `review` |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
+| `memory_get()` | 读取你自己的专属 memory 全文与 version |
+| `memory_append(note)` | 往你的 memory 追加一条持久性指令 / 偏好（自动加时间戳） |
+| `memory_update(content, version)` | 整体改写你的 memory（整理 / 去重 / 删过时条目）；version 须来自最近一次 `memory_get` |
 | `message_to_user(markdown)` | 在主入口时间线上知会用户（仅通知 / 汇报，不得提问） |
 | `question_to_user(title, body, options?)` | 向用户提问：新建 needs-user 讨论并在时间线显示提问卡片；用户答复经 triage 转给你 |
 | `post_to_user(markdown)` | 已废弃，等同 `message_to_user`（仅为兼容旧会话），请勿再用 |
 | `route_note(target, summary)` | triage 记录一次转发 |
+
+## 你的 memory
+
+每个角色有一个专属 memory 文件，内容附在本提示词末尾的"你的 memory"一节，由你、用户和其他会话共同维护：
+
+- 收到用户或其他会话给的**持久性指令**（以后都要这样做的规则、偏好、被纠正过的做法、项目约定）时，**立即** `memory_append` 记下；
+- **不要记**：一次性的任务细节、代码结构、git 历史等可以从别处查到的信息；
+- 发现条目过时、重复或互相冲突时，先 `memory_get` 再用 `memory_update(content, version)` 整理；文件上限 16KB；
+- **行动前以 memory 为准**。用户在界面修改了你的 memory 时，你会收到 `[flagship-event] 用户更新了你的 memory……`：请 `memory_get` 重新读取，并以新内容为准。
 
 ## 任务纪律
 

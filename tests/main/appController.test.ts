@@ -155,7 +155,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   controller.dispose()
-  await rm(tmp, { recursive: true, force: true })
+  await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) // 后台的异步写（如 state.json）可能与清理竞争：ENOTEMPTY 时重试
 })
 
 describe('窗口与项目绑定', () => {
@@ -222,6 +222,70 @@ describe('窗口与项目绑定', () => {
     const beta = await controller.resolveMcp('beta', 'beta-triage', 'tok-beta-triage')
     await beta?.events.append({ actor: 'x', kind: 'user_input', text: 'to beta' })
     expect(sentTo(1, IPC_PUSH.event)).toHaveLength(1)
+  })
+})
+
+describe('各角色 memory (TK-34)', () => {
+  const writes = (role: string): string[] => ptyWrites.filter((w) => w.startsWith(`bg-alpha-${role}:`))
+  const mcp = (role: string) => controller.resolveMcp('alpha', `alpha-${role}`, `tok-alpha-${role}`)
+
+  it('界面读取与保存：成功后写 memory_updated 事件、重写提示词，并向该会话注入"请重新读取"', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    const empty = await controller.getMemory(1, 'worker-1')
+    expect(empty.content).toBe('')
+    const r = await controller.saveMemory(1, 'worker-1', '- 提交信息用英文\n', empty.version)
+    expect(r.ok).toBe(true)
+    expect(await controller.getMemory(1, 'worker-1')).toMatchObject({ content: '- 提交信息用英文\n', updatedBy: 'user' })
+    const events = await controller.listEvents(1)
+    expect(events.find((e) => e.kind === 'memory_updated')).toMatchObject({ actor: 'user', ref: 'worker-1' })
+    await vi.waitFor(() => expect(writes('worker-1').some((w) => w.includes('[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'))).toBe(true))
+    // 提示词文件已含新内容（重启后的会话读到）
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('提交信息用英文')
+  })
+
+  it('并发修改不静默覆盖：agent 刚改过，用户的保存返回冲突与对方内容；不注入通知', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    const base = await controller.getMemory(1, 'worker-1')
+    const ctx = await mcp('worker-1')
+    await ctx?.memory.append('worker-1', 'agent 记的', 'alpha-worker-1')
+    const r = await controller.saveMemory(1, 'worker-1', '用户覆盖', base.version)
+    expect(r.ok).toBe(false)
+    expect(r.ok === false && r.current.content).toContain('agent 记的')
+    expect((await controller.getMemory(1, 'worker-1')).content).toContain('agent 记的') // 没被覆盖
+    await new Promise((res) => setTimeout(res, 30))
+    expect(writes('worker-1').some((w) => w.includes('用户更新了你的 memory'))).toBe(false)
+  })
+
+  it('agent 通过 MCP 修改 memory 后，提示词文件自动刷新（重启后行为保持）', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcp('worker-1')
+    await ctx?.memory.append('worker-1', '界面文案用中文', 'alpha-worker-1')
+    ctx?.onMemoryChanged?.('worker-1')
+    await vi.waitFor(async () => expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('界面文案用中文'))
+  })
+
+  it('窗口未绑定项目 / 角色不属于当前项目时拒绝', async () => {
+    await expect(controller.getMemory(1, 'worker-1')).rejects.toThrow('此窗口尚未打开项目')
+    await controller.openProject(1, 'alpha')
+    await expect(controller.getMemory(1, 'ghost')).rejects.toThrow('不属于当前项目')
+    await expect(controller.saveMemory(1, 'ghost', 'x', 'v')).rejects.toThrow('不属于当前项目')
+  })
+
+  it('infra 会话（triage / reviewer / task-manager）同样有 memory', async () => {
+    await controller.openProject(1, 'alpha')
+    for (const role of ['triage', 'reviewer', 'task-manager']) {
+      const m = await controller.getMemory(1, role)
+      expect((await controller.saveMemory(1, role, `- ${role} 的规则\n`, m.version)).ok).toBe(true)
+    }
+  })
+
+  it('超过 16KB 的内容保存时报错（不写入）', async () => {
+    await controller.openProject(1, 'alpha')
+    const m = await controller.getMemory(1, 'worker-1')
+    await expect(controller.saveMemory(1, 'worker-1', 'x'.repeat(16 * 1024 + 1), m.version)).rejects.toThrow('超过 16KB')
+    expect((await controller.getMemory(1, 'worker-1')).content).toBe('')
   })
 })
 
