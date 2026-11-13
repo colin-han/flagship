@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { UpdateBanner } from './UpdateBanner'
+import { groupTimeline, type TimelineItem } from '../timelineGroups'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -48,8 +49,37 @@ function EventRow({ event }: { event: FlagshipEvent }): React.JSX.Element {
   )
 }
 
+function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem, { type: 'group' }>; expanded: boolean; onToggle(): void }): React.JSX.Element {
+  const { summary, events } = group
+  const range = summary.from === summary.to ? formatTime(summary.from) : `${formatTime(summary.from)}–${formatTime(summary.to)}`
+  return (
+    <div className={`event-group${summary.alert ? ' alert' : ''}`} data-testid="event-group">
+      <button type="button" className="event-group-head" aria-expanded={expanded} onClick={onToggle}>
+        <span className="caret">{expanded ? '▾' : '▸'}</span>
+        <span className="event-group-summary">{[`${summary.count} 条事件`, range, ...summary.segments].join(' · ')}</span>
+      </button>
+      {expanded ? (
+        <div className="event-group-body">
+          {events.map((e) => (
+            <EventRow key={e.seq} event={e} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function MainEntry(): React.JSX.Element {
   const events = useStore((s) => s.events)
+  // 展开状态以组首个事件的 seq 为键，仅保存在本组件中（不持久化）；新事件追加进末尾分组时键不变，状态保持。
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
+  const items = useMemo(() => groupTimeline(events), [events])
+  const toggleGroup = (key: number): void =>
+    setExpandedGroups((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
   const sendUserInput = useStore((s) => s.sendUserInput)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -95,9 +125,13 @@ export function MainEntry(): React.JSX.Element {
         }}
       >
         {events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
-        {events.map((e) => (
-          <EventRow key={e.seq} event={e} />
-        ))}
+        {items.map((item) =>
+          item.type === 'event' ? (
+            <EventRow key={item.event.seq} event={item.event} />
+          ) : (
+            <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
+          )
+        )}
       </div>
       <div className="composer">
         {sendError ? <div className="composer-error">{sendError}</div> : null}
