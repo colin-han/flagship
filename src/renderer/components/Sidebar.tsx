@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { taskFilterSummary } from '@shared/roles'
+import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { countAbnormalSessions } from '../attention'
@@ -169,6 +170,9 @@ export function Sidebar(): React.JSX.Element {
         <button type="button" className="btn" onClick={openNewProject}>
           ＋ 新项目
         </button>
+        <div className="app-version" title="版本号与构建提交">
+          {versionLabel()}
+        </div>
       </div>
     </aside>
   )

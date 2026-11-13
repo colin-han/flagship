@@ -13,6 +13,21 @@ volta run yarn test
 
 提交前请在任务分支上先自行跑过同样的检查。
 
+## 发布流程
+
+只用发布脚本发布，不要手动合并或快进 main：
+
+```
+bash scripts/release.sh [patch|minor|major|<x.y.z>]   # 默认 patch
+```
+
+脚本会：从 `main` 建 `release/v<版本>` 分支 → 合并 `develop` → 升 `package.json` 版本号并提交 → 运行全部检查（install / lint / typecheck / test / build）→ 通过后让 `main` 快进到发布分支 → 打本地 tag `v<版本>`。
+
+- 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
+- `main` 已在某个 worktree 检出时，该工作区必须干净，否则拒绝发布。
+- 不修改 `develop`，不 push（push 由人决定）。版本号遵循 semver，默认 patch。
+- 界面左栏底部显示当前版本号与构建提交（如 `v0.1.0 · 82af9ab`）。
+
 ## 约定
 
 - Node 包管理统一用 `volta run yarn`。
