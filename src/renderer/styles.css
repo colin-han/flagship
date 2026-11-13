@@ -222,3 +222,5 @@ button, select, textarea { font: inherit; color: inherit; }
 .specialty { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worker-form textarea { resize: vertical; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
 .worker-form .field-error { color: var(--red); font-size: 12px; font-style: normal; }
+
+.tag-worker { color: var(--accent); border-color: var(--accent); }

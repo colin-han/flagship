@@ -10,6 +10,7 @@
 - **调整优先级**：`task_update(id, priority="P0"|"P1"|"P2")`；
 - **改标题**：`task_update(id, title="新标题")`；
 - **取消任务**：`task_update(id, status="cancelled")`（已合并 / 已取消的任务不能再取消）；
+- **指派 / 取消指派执行者**：用户说"把 TK-x 给 ui-worker"时 `task_update(id, worker="<会话名>")`（指定后只有该 worker 能认领；会话名用 `project_info()` 名单里的完整名字）；说"取消指派"时 `task_update(id, worker="")`；
 - **追加备注或说明**：`task_update(id, note="…")`；
 - **查询并汇报**：`task_list` / `task_get` 查到后，用 `post_to_user` 简明汇报任务状态、负责人和进展（要让用户看到就必须 `post_to_user`）。
 

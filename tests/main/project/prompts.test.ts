@@ -238,6 +238,25 @@ describe('worker 取任务过滤 (TK-16)', () => {
   })
 })
 
+describe('任务指定执行者 (TK-17)', () => {
+  it('通用工具表说明 worker 参数与认领限制', () => {
+    const out = renderPrompt('worker-1', vars)
+    expect(out).toContain('task_create(title, body, priority, worker?)')
+    expect(out).toContain('task_update(id, status?, note?, priority?, title?, worker?)')
+    expect(out).toContain('任务指定了执行者而你不是它时会被拒绝')
+  })
+
+  it('worker 跳过指定给别人的任务；architect 按专长派发并只通知该 worker；task-manager 支持指派 / 取消指派', () => {
+    expect(renderPrompt('worker-1', vars)).toContain('指定给那个 worker')
+    const architect = renderPrompt('architect', vars)
+    expect(architect).toContain('按专长派发')
+    expect(architect).toContain('只通知这个 worker')
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(tm).toContain('指派 / 取消指派执行者')
+    expect(tm).toContain('worker=""')
+  })
+})
+
 describe('task-manager (TK-11)', () => {
   const withTm = { ...sessionNames, 'task-manager': 'flagship-task-manager' }
   const tmVars = { ...vars, sessionNames: withTm, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }

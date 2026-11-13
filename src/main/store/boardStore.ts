@@ -255,6 +255,8 @@ export class BoardStore {
     body: string
     priority: Priority
     createdBy: string
+    /** 指定执行者（会话名），可选 */
+    worker?: string
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -267,6 +269,7 @@ export class BoardStore {
         status: 'todo',
         priority: input.priority,
         createdBy: input.createdBy,
+        ...(input.worker ? { worker: input.worker } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n`
@@ -276,7 +279,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}`
+        text: `创建任务：${input.title}${input.worker ? `（指定 ${input.worker}）` : ''}`
       })
       return t
     })
@@ -286,6 +289,7 @@ export class BoardStore {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
       if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'claimed')
+      if (doc.worker && doc.worker !== session) throw new Error(`${id} 指定由 ${doc.worker} 执行，${session} 不能认领`)
       doc.status = 'claimed'
       doc.assignee = session
       doc.branch = branch
@@ -304,7 +308,7 @@ export class BoardStore {
   async updateTask(
     id: string,
     actor: string,
-    patch: { status?: TaskStatus; note?: string; conflicts?: string[]; priority?: Priority; title?: string }
+    patch: { status?: TaskStatus; note?: string; conflicts?: string[]; priority?: Priority; title?: string; worker?: string }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
@@ -330,6 +334,15 @@ export class BoardStore {
         doc.title = nextTitle
         trace.push(`标题「${fromTitle}」→「${nextTitle}」`)
       }
+      const fromWorker = doc.worker
+      if (patch.worker !== undefined) {
+        const nextWorker = patch.worker.trim()
+        if ((nextWorker || undefined) !== fromWorker) {
+          if (nextWorker) doc.worker = nextWorker
+          else delete doc.worker
+          trace.push(nextWorker ? `执行者 ${fromWorker ?? '未指定'} → ${nextWorker}` : `取消指定执行者（原 ${fromWorker}）`)
+        }
+      }
       if (patch.note !== undefined) trace.push(patch.note.trim())
       for (const line of trace) {
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${line}\n`
@@ -340,6 +353,7 @@ export class BoardStore {
       if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}`)
       if (doc.priority !== fromPriority) parts.push(`优先级 ${fromPriority} → ${doc.priority}`)
       if (doc.title !== fromTitle) parts.push('修改标题')
+      if (doc.worker !== fromWorker) parts.push(doc.worker ? `指定执行者 ${doc.worker}` : '取消指定执行者')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
       await this.events.append({

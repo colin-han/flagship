@@ -83,6 +83,25 @@ describe('tasks', () => {
     await expect(board.updateTask('TK-1', 'x', { title: '   ' })).rejects.toThrow('标题不能为空')
   })
 
+  it('claimTask：指定了执行者时只有它能认领', async () => {
+    await board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'pm', worker: 'ui' })
+    await expect(board.claimTask('TK-1', 'other', 'b')).rejects.toThrow('TK-1 指定由 ui 执行')
+    expect((await board.getTask('TK-1')).status).toBe('todo')
+    expect((await board.claimTask('TK-1', 'ui', 'b')).assignee).toBe('ui')
+  })
+
+  it('updateTask 修改 / 清除 worker，相同值不留痕', async () => {
+    await mk()
+    const t1 = await board.updateTask('TK-1', 'pm', { worker: 'ui' })
+    expect(t1.worker).toBe('ui')
+    const before = t1.body
+    expect((await board.updateTask('TK-1', 'pm', { worker: 'ui' })).body).toBe(before)
+    const t2 = await board.updateTask('TK-1', 'pm', { worker: '  ' })
+    expect(t2.worker).toBeUndefined()
+    expect(t2.body).toContain('取消指定执行者（原 ui）')
+    expect('worker' in (await board.getTask('TK-1'))).toBe(false)
+  })
+
   it('rejected can go back to review but not to todo', async () => {
     await mk()
     await board.claimTask('TK-1', 'w', 'b')

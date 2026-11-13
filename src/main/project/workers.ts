@@ -41,7 +41,9 @@ export function nextWorkerRole(roles: readonly string[]): string {
   return `worker-${max + 1}`
 }
 
-/** 该会话名名下尚未完成的任务。 */
+/** 该会话名名下尚未完成的任务：已认领但没做完的，以及指定给它、还没人认领的（删掉它会让后者没人能认领）。 */
 export function unfinishedTasksOf(tasks: readonly Task[], sessionName: string): Task[] {
-  return tasks.filter((t) => t.assignee === sessionName && UNFINISHED_TASK_STATUSES.has(t.status))
+  return tasks.filter(
+    (t) => (t.assignee === sessionName && UNFINISHED_TASK_STATUSES.has(t.status)) || (t.worker === sessionName && t.status === 'todo')
+  )
 }
