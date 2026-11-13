@@ -163,6 +163,10 @@ describe('formatStall / stallHint', () => {
 
 describe('countAbnormalSessions', () => {
   const s = (status: SessionRuntime['status'], envOk?: boolean): SessionRuntime => ({ name: status, role: 'r', model: 'm', cwd: '', status, envOk })
+  it('巡检发现异常（alert）的会话也计入异常', () => {
+    expect(countAbnormalSessions([{ ...s('busy'), alert: '可能卡住：…' }, s('idle')])).toBe(1)
+  })
+
   it('failed / offline / envOk===false 计入异常，其余不计', () => {
     expect(
       countAbnormalSessions([s('busy'), s('idle'), s('waiting'), s('starting'), s('failed'), s('offline'), s('idle', false), s('busy', true)])

@@ -45,6 +45,8 @@ interface Attachment {
   /** 连续的挂载失败次数（存活检查抛错 / spawn 抛错），决定重试退避 */
   failures: number
   buf: string
+  /** 最近一次收到输出的时间（毫秒）；巡检用它判断会话是否长时间没有任何输出 */
+  lastData?: number
 }
 
 function errMsg(e: unknown): string {
@@ -108,6 +110,11 @@ export class PtyHub extends EventEmitter {
     } else {
       pty.resize(cols, rows)
     }
+  }
+
+  /** 会话 attach 进程最近一次输出的时间；未挂载或从未输出返回 undefined。 */
+  lastOutputAt(name: string): number | undefined {
+    return this.sessions.get(name)?.lastData
   }
 
   snapshot(name: string): string {
@@ -207,6 +214,7 @@ export class PtyHub extends EventEmitter {
     s.pty = pty
     pty.onData((chunk) => {
       if (s.pty !== pty) return
+      s.lastData = Date.now()
       s.buf += chunk
       if (s.buf.length > MAX_SNAPSHOT) {
         let tail = s.buf.slice(-MAX_SNAPSHOT)
