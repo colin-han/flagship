@@ -10,7 +10,7 @@ export type ExecFn = (
   opts: { cwd?: string; env: Record<string, string> }
 ) => Promise<{ stdout: string; stderr: string; code: number }>
 
-function spawnErrorText(err: NodeJS.ErrnoException & { signal?: NodeJS.Signals | null }): string {
+function spawnErrorText(err: { code?: string | number | null; signal?: NodeJS.Signals | null }): string {
   if (err.signal) return `killed by ${err.signal}\n`
   return `spawn error: ${String(err.code ?? 'unknown')}\n`
 }
