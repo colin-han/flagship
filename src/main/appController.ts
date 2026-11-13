@@ -29,6 +29,7 @@ import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
+import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { SelfUpdater, type GitRunner, type SpawnFn } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
@@ -42,6 +43,8 @@ export interface AppSettings {
   mcpPort?: number
   /** 哪个项目的仓库就是 app 自身的源码（用于检查新版本），默认 "flagship"。 */
   selfProject?: string
+  /** 是否发 macOS 系统通知，默认 true */
+  notifications?: boolean
 }
 
 export const DEFAULT_SELF_PROJECT = 'flagship'
@@ -63,7 +66,7 @@ export function loadSettings(dataDir: string): AppSettings {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject } = parsed as Record<string, unknown>
+  const { claudePath, mcpPort, selfProject, notifications } = parsed as Record<string, unknown>
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -73,7 +76,10 @@ export function loadSettings(dataDir: string): AppSettings {
   if (selfProject !== undefined && (typeof selfProject !== 'string' || selfProject === '')) {
     throw new Error(`${file} 中 selfProject 必须是非空字符串`)
   }
-  return { claudePath, mcpPort, selfProject }
+  if (notifications !== undefined && typeof notifications !== 'boolean') {
+    throw new Error(`${file} 中 notifications 必须是布尔值`)
+  }
+  return { claudePath, mcpPort, selfProject, notifications }
 }
 
 export type PtySpawner = (
@@ -98,6 +104,12 @@ export interface WindowHost {
   confirm: (windowId: number, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
   /** 重启 app */
   relaunch: () => void
+  /** 窗口是否处于前台（获得焦点） */
+  isFocused: (windowId: number) => boolean
+  /** 新建一个空窗口，返回窗口编号 */
+  createWindow: () => number
+  /** 发系统通知；用户点击时调用 onClick */
+  notify: (opts: { title: string; body: string; onClick: () => void }) => void
 }
 
 /** 自更新（A1）相关依赖；dev 模式 enabled 为 false。 */
@@ -179,6 +191,9 @@ export class AppController {
   private lastProject: string | undefined
   private readonly updater: SelfUpdater
   private readonly selfProject: string
+  private readonly notifier: Notifier
+  /** 新建窗口尚未加载完成时暂存的"打开详情"请求（窗口 → 引用），由 renderer 在项目就绪后取走 */
+  private readonly pendingDetail = new Map<WindowId, string>()
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
@@ -192,6 +207,11 @@ export class AppController {
     this.store = new ProjectStore(deps.paths)
     this.stateFile = join(deps.paths.dataDir, 'state.json')
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
+    this.notifier = new Notifier({
+      enabled: deps.settings.notifications ?? true,
+      isForeground: (slug) => this.windowsOf(slug).some((id) => deps.host.isFocused(id)),
+      show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.revealProject(slug, ref) })
+    })
     this.updater = new SelfUpdater({
       enabled: deps.update?.enabled ?? false,
       build: deps.update?.build ?? BUILD_COMMIT,
@@ -288,6 +308,22 @@ export class AppController {
       })
     }
     const board = new BoardStore(dir, events)
+    // 系统通知：不依赖是否有窗口，监听每个项目的事件流（用户自己的操作不通知）。
+    events.on('event', (e) => {
+      const names = new Set(Object.values(sessionNamesOf(paths, ctx.cfg)))
+      const c = classifyEvent(e, ctx.cfg.name, names)
+      if (c) {
+        this.notifier.notify(cfg.slug, c)
+      } else if (e.kind === 'discussion_created' && e.ref && e.actor !== USER && e.actor !== APP_EVENT_ACTOR) {
+        // 创建时是否 needs-user 事件里没有，查看板确认。
+        board
+          .getDiscussion(e.ref)
+          .then((d) => {
+            if (d.status === 'needs-user') this.notifier.notify(cfg.slug, needsUserCandidate(d.id, ctx.cfg.name, `新讨论：${d.title}`))
+          })
+          .catch((err: unknown) => console.error('[通知] 读取讨论失败：', errMsg(err)))
+      }
+    })
     const sessions = new SessionManager({
       ...this.deps.session,
       cli: this.cli(),
@@ -414,6 +450,7 @@ export class AppController {
 
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
+    this.pendingDetail.delete(windowId)
     const slug = this.bindings.get(windowId)
     if (slug === undefined) return
     this.bindings.delete(windowId)
@@ -767,6 +804,34 @@ export class AppController {
       detail: '将在仓库目录运行 scripts/install-local.sh 构建并覆盖安装，输出写入数据目录的 logs/ 下；安装完成后需重启 app 生效。',
       confirmLabel: '安装'
     })
+  }
+
+  /**
+   * 通知点击：聚焦该项目的窗口并打开详情；项目没有窗口时新建窗口并打开项目，
+   * 详情引用先暂存，待窗口里的 renderer 项目就绪后取走（getPendingDetail）。
+   */
+  async revealProject(slug: string, ref: string): Promise<void> {
+    const open = this.windowsOf(slug).find((id) => this.deps.host.exists(id))
+    if (open !== undefined) {
+      this.deps.host.focus(open)
+      this.deps.host.send(open, IPC_PUSH.openDetail, ref)
+      return
+    }
+    const windowId = this.deps.host.createWindow()
+    this.pendingDetail.set(windowId, ref)
+    try {
+      await this.openProject(windowId, slug)
+    } catch (e) {
+      this.pendingDetail.delete(windowId)
+      this.reportAppError(`打开项目 ${slug} 失败：${errMsg(e)}`)
+    }
+  }
+
+  /** 取走并清除本窗口暂存的详情引用。 */
+  async getPendingDetail(windowId: WindowId): Promise<string | null> {
+    const ref = this.pendingDetail.get(windowId) ?? null
+    this.pendingDetail.delete(windowId)
+    return ref
   }
 
   async installUpdate(windowId: WindowId): Promise<InstallOutcome> {
