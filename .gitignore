@@ -1,3 +1,8 @@
 .superpowers/
 node_modules/
 .env.local
+out/
+dist/
+.yarn/*
+!.yarn/releases
+*.log
