@@ -94,4 +94,13 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-6 停滞任务提示与会话异常汇总（renderer） | A2、A3 | P1 | — |
 | TK-7 develop 有新合并时提示并一键安装 | A1 | P1 | TK-2 |
 | TK-8 macOS 系统通知 | D4 | P2 | TK-2 |
-| TK-9 界面中配置 worker | C3 | P1 | TK-2 |
+| TK-9 界面中配置 worker（用户要求尽快做，视同 P0） | C3 | P1 | TK-2 |
+| TK-10 左栏会话列表分组：infra 组（默认折叠）与 worker 组 | D | P1 | — |
+| TK-11 新增 infra 会话 task-manager | C | P1 | TK-9 |
+
+### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
+
+- architect 归 worker 组（第一个 worker）；infra 组为 triage、reviewer、task-manager、worker-manager。
+- task-manager 默认模型 haiku，cwd 为主仓库（只读）；只做看板简单操作，不拆任务、不写代码/文档、不做 git 操作。
+- `task_update` 新增 `priority`、`title` 参数；变更写入进展记录。
+- 已有项目打开时缺少 task-manager 则自动补入配置；其他会话需重启才能看到新名单。
