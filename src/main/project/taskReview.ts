@@ -42,6 +42,8 @@ export interface SessionInjectorOptions {
   write: (sessionName: string, text: string) => void
   sessionName: string
   getStatus: () => SessionStatus | undefined
+  /** 终端是否已可输入（attach 进入 bracketed paste，见 PtyHub.isReady）；未就绪时保留队列，就绪后由 'attached' 触发 flush。缺省视为就绪。 */
+  isReady?: () => boolean
   /** 写入失败时回调（该条保留在队首，待下次 flush 重试） */
   onError?: (e: unknown) => void
 }
@@ -75,6 +77,7 @@ export class SessionInjector {
     try {
       while (this.queue.length > 0) {
         if (this.opts.getStatus() !== 'idle') return
+        if (this.opts.isReady && !this.opts.isReady()) return
         try {
           this.opts.write(this.opts.sessionName, wrapInput(this.queue[0].text))
         } catch (e) {

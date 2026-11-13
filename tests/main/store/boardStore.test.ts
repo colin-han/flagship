@@ -43,6 +43,20 @@ describe('tasks', () => {
     expect((await board.getTask('TK-1')).assignee).toBe('w1')
   })
 
+  it('updateTask cannot set claimed (must go through task_claim); same-status no-ops still allowed', async () => {
+    await mk()
+    await expect(board.updateTask('TK-1', 'w', { status: 'claimed' })).rejects.toBeInstanceOf(InvalidTransitionError)
+    await expect(board.updateTask('TK-1', 'w', { status: 'claimed' })).rejects.toThrow(/task_claim/)
+    const t = await board.getTask('TK-1')
+    expect(t.status).toBe('todo')
+    expect(t.assignee).toBeUndefined()
+    await board.claimTask('TK-1', 'w', 'task/TK-1-t')
+    await expect(board.updateTask('TK-1', 'w', { status: 'claimed', note: 'n' })).rejects.toThrow(/task_claim/)
+    // 认领即开工（TK-48）：claimTask 后已是 in_progress；之后也不能经 task_update 退回 claimed
+    expect((await board.updateTask('TK-1', 'w', { note: 'progress' })).status).toBe('in_progress')
+    expect((await board.updateTask('TK-1', 'w', { status: 'in_progress', note: 'again' })).status).toBe('in_progress')
+  })
+
   it('InvalidTransitionError message names id, from and to', async () => {
     await mk()
     await expect(board.updateTask('TK-1', 'a', { status: 'merged' })).rejects.toThrow(

@@ -1,4 +1,5 @@
 import type { CustomEnvProfile, EnvProfile } from '../../shared/types'
+import { PROXY_KEYS } from './loginEnv'
 
 // claude-official：官方订阅/直连，清掉所有会改写鉴权、端点、模型的变量。
 // 前 10 项来自任务要求；其余补全项出处：Claude Code 文档 settings「Environment variables」一节
@@ -105,9 +106,9 @@ export function validateCustomProfile(name: string, p: CustomEnvProfile): void {
   if (new Set(all).size !== all.length) throw new Error('同一个变量不能同时出现在多个列表（设置值 / 置空 / 密钥）里')
 }
 
-const KEEP_KEYS = ['HOME', 'USER', 'PATH', 'LANG', 'SHELL'] as const
+const KEEP_KEYS = ['HOME', 'USER', 'PATH', 'LANG', 'SHELL', ...PROXY_KEYS] as const
 
-/** 仅保留最小环境：HOME USER PATH TERM LANG SHELL；剥离一切 CLAUDE_* / ANTHROPIC_*。 */
+/** 仅保留最小环境：HOME USER PATH TERM LANG SHELL 与代理变量；剥离一切 CLAUDE_* / ANTHROPIC_*。 */
 export function cleanEnv(source: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {}
   for (const k of KEEP_KEYS) {
@@ -118,8 +119,15 @@ export function cleanEnv(source: NodeJS.ProcessEnv): Record<string, string> {
   return out
 }
 
-export function buildSettings(profile: EnvProfile): { env: Record<string, string>; crossSessionInbound: 'accept' } {
-  const env: Record<string, string> = {}
+/**
+ * 会话 `--settings`：先放固定的会话环境（PATH/LANG/代理，使会话环境不取决于谁拉起了 claude 守护进程），
+ * 再按 profile 清除/设置——profile 的键总是优先。
+ */
+export function buildSettings(
+  profile: EnvProfile,
+  sessionEnv: Record<string, string> = {}
+): { env: Record<string, string>; crossSessionInbound: 'accept' } {
+  const env: Record<string, string> = { ...sessionEnv }
   for (const k of profile.clear) env[k] = ''
   Object.assign(env, profile.set)
   return { env, crossSessionInbound: 'accept' }
@@ -134,6 +142,8 @@ export interface StartSpec {
   profile: EnvProfile
   initialPrompt: string
   resumeSessionId?: string
+  /** 注入会话 env 的固定条目（见 buildSettings） */
+  sessionEnv?: Record<string, string>
 }
 
 export function buildStartArgs(spec: StartSpec): string[] {
@@ -150,7 +160,7 @@ export function buildStartArgs(spec: StartSpec): string[] {
     '--append-system-prompt-file',
     spec.promptFile,
     '--settings',
-    JSON.stringify(buildSettings(spec.profile)),
+    JSON.stringify(buildSettings(spec.profile, spec.sessionEnv)),
     ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     spec.initialPrompt
   ]

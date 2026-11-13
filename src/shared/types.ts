@@ -218,6 +218,11 @@ export interface AppSettings {
   terminal?: { fontSize?: number; lineHeight?: number }
   /** 自定义 env profile；token 类变量只登记键名，值放 .env.local */
   envProfiles?: Record<string, CustomEnvProfile>
+  /**
+   * 覆盖/追加注入每个会话 `--settings` env 的固定条目（默认来自登录 shell 的 PATH/LANG/代理）。
+   * 只放非敏感值：ANTHROPIC_* / CLAUDE_*（属于 env profile）与名称含 TOKEN/SECRET/KEY/PASSWORD 的键会被拒绝。
+   */
+  sessionEnv?: Record<string, string>
 }
 
 export type SettingsPatch = { [K in keyof AppSettings]?: AppSettings[K] | null }

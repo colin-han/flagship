@@ -8,6 +8,8 @@ import { ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath,
 import {
   IDLE_UPDATE,
   IPC_PUSH,
+  type CreateProjectOptions,
+  type CreateProjectResult,
   type InstallOutcome,
   type MemoryView,
   type ReleaseLevel,
@@ -20,6 +22,7 @@ import {
 } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
 import {
+  GitSetupError,
   ensureWorktree as realEnsureWorktree,
   resolveSessionCwd as realResolveSessionCwd
 } from './git/gitService'
@@ -50,6 +53,7 @@ import { normalizeExtraPrompts } from '../shared/extraPrompts'
 import { WorktreeSetupService } from './git/worktreeSetup'
 import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
+import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
@@ -77,7 +81,7 @@ import { RestartGate } from './restartGate'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
-import { defaultSessions, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
+import { defaultSessions, defaultWorktreeRoot, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
 
 /** 用户在界面修改 memory 后注入给该会话的通知。 */
 const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'
@@ -167,6 +171,8 @@ export interface AppControllerDeps {
   restartCountdownMs?: number
   /** 测试注入：替代真正执行 worktree 初始化命令 */
   worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
+  /** 已叠加登录 shell PATH/LANG/代理的基础环境（loginEnv.mergeLoginEnv）；默认 process.env */
+  baseEnv?: NodeJS.ProcessEnv
 }
 
 interface ProjectContext {
@@ -272,8 +278,13 @@ export class AppController {
   /** 上次关闭时未能停止的会话（持久化到 state.json，下次启动时提示） */
   private unstopped: string[] = []
   private readonly appErrors: string[] = []
+  private readonly baseEnv: NodeJS.ProcessEnv
+  private readonly sessionEnv: Record<string, string>
 
   constructor(private readonly deps: AppControllerDeps) {
+    this.baseEnv = deps.baseEnv ?? process.env
+    const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
+    this.sessionEnv = sessionEnv.env
     this.store = new ProjectStore(deps.paths)
     configureProfiles({ custom: deps.settings.envProfiles ?? {}, loadSecrets: () => this.readEnvLocal() })
     this.stateFile = join(deps.paths.dataDir, 'state.json')
@@ -283,7 +294,8 @@ export class AppController {
       isForeground: (slug) => this.windowsOf(slug).some((id) => deps.host.isFocused(id)),
       show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.revealProject(slug, ref) })
     })
-    this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup })
+    // worktree 钩子与会话一样用登录 shell 的 PATH/LANG/代理（GUI 启动时 process.env 残缺）。
+    this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup, env: this.baseEnv })
     this.restartGate = new RestartGate({
       pendingHead: () => {
         const s = this.updater.state
@@ -329,6 +341,7 @@ export class AppController {
       confirm: (state) => this.confirmInstall(state)
     })
     this.releaser = new Releaser({
+      env: this.baseEnv,
       releaseBranch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
       getProject: () => this.store.get(this.selfProject),
       logDir: join(deps.paths.dataDir, 'logs'),
@@ -369,6 +382,7 @@ export class AppController {
       }
       ctx?.injectors.get(name)?.flush()
     })
+    for (const w of sessionEnv.warnings) this.reportAppError(w)
   }
 
   // ---- claude CLI ----
@@ -377,13 +391,13 @@ export class AppController {
     this.binary ??= resolveClaudeBinary({
       claudePath: this.deps.settings.claudePath,
       home: homedir(),
-      pathEnv: process.env.PATH ?? ''
+      pathEnv: this.baseEnv.PATH ?? ''
     })
     return this.binary
   }
 
   private cli(): ClaudeCli {
-    this.cliInstance ??= this.deps.cli ?? createClaudeCli({ binary: this.claudeBinary() })
+    this.cliInstance ??= this.deps.cli ?? createClaudeCli({ binary: this.claudeBinary(), baseEnv: this.baseEnv })
     return this.cliInstance
   }
 
@@ -407,8 +421,8 @@ export class AppController {
       ?.sessions.list()
       .find((r) => r.name === req.name)
     if (!rt?.cwd) throw new Error(`会话 ${req.name} 的工作目录未知`)
-    // 最小环境；attach 输出给 xterm.js 渲染，固定 TERM；Finder 启动时可能没有 LANG。
-    const env = { ...cleanEnv(process.env), TERM: 'xterm-256color', LANG: process.env.LANG ?? 'en_US.UTF-8' }
+    // 最小环境（baseEnv 已含登录 shell 的 PATH/LANG）；attach 输出给 xterm.js 渲染，固定 TERM。
+    const env = { ...cleanEnv(this.baseEnv), TERM: 'xterm-256color' }
     return this.deps.spawnPty(this.claudeBinary(), ['attach', req.bgId], { cwd: rt.cwd, cols: req.cols, rows: req.rows, env })
   }
 
@@ -465,12 +479,15 @@ export class AppController {
         writeMcpConfig(dir, { port: paths.mcpPort, project: cfg.slug, session: sessionName, token }),
       promptFileFor: (role) => promptFilePath(dir, role),
       promptVersionFor: (role) => readPromptVersion(dir, role),
-      initialPromptFor
+      initialPromptFor,
+      sessionEnv: this.sessionEnv
     })
     const bridge = new TriageBridge({
       write: (name, text) => this.ptyHub.write(name, text),
       triageName,
       getStatus: () => sessions.list().find((r) => r.name === triageName)?.status,
+      // attach 刚 spawn 时尚未进入 bracketed paste，注入会丢失回车；就绪后 PtyHub 发 'attached' 再 flush。
+      isReady: () => this.ptyHub.isReady(triageName),
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
@@ -731,30 +748,44 @@ export class AppController {
 
   // ---- 对 IPC 暴露的操作（参数已由 ipc.ts 校验类型） ----
 
+  defaultWorktreeRoot(repo: string): string {
+    return defaultWorktreeRoot(repo, this.deps.paths.isDev)
+  }
+
   listProjects(): Promise<ProjectConfig[]> {
     return this.store.list()
   }
 
-  createProject(windowId: WindowId, cfg: ProjectConfig): Promise<void> {
-    return this.serial(async () => {
-      validateSlug(cfg.slug)
-      if (this.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
-      const ctx = this.buildContext(cfg)
-      await createProject(cfg, {
-        paths: this.deps.paths,
-        store: this.store,
-        boardFor: () => ctx.board,
-        setup: this.setup,
-        // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
-        sessionsFor: () => ({
-          reconcile: async (setupResults) => {
-            this.contexts.set(cfg.slug, ctx)
-            this.bind(windowId, ctx)
-            for (const [role, r] of Object.entries(setupResults ?? {})) await ctx.sessions.reportSetup(role, r)
-            await this.startTeam(ctx)
-          }
-        })
-      })
+  /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */
+  createProject(windowId: WindowId, cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult> {
+    return this.serial(async (): Promise<CreateProjectResult> => {
+      try {
+        validateSlug(cfg.slug)
+        if (this.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
+        const ctx = this.buildContext(cfg)
+        await createProject(cfg, {
+          paths: this.deps.paths,
+          store: this.store,
+          boardFor: () => ctx.board,
+          setup: this.setup,
+          // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
+          sessionsFor: () => ({
+            reconcile: async (setupResults) => {
+              this.contexts.set(cfg.slug, ctx)
+              this.bind(windowId, ctx)
+              for (const [role, r] of Object.entries(setupResults ?? {})) await ctx.sessions.reportSetup(role, r)
+              await this.startTeam(ctx)
+            }
+          })
+        }, opts)
+        return { ok: true }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e)
+        if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message }
+        // 非预期失败：记录堆栈便于排查（错误对象不含令牌等敏感值）。
+        console.error(`[项目] 创建项目 ${cfg.slug} 失败：`, e instanceof Error ? (e.stack ?? message) : message)
+        return { ok: false, message }
+      }
     })
   }
 
@@ -1001,6 +1032,8 @@ export class AppController {
         write: (n, text) => this.ptyHub.write(n, text),
         sessionName,
         getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
+        // 与 triage 相同（I1）：attach 未进入 bracketed paste 前注入会丢失回车，就绪后 'attached' 再 flush。
+        isReady: () => this.ptyHub.isReady(sessionName),
         onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
       })
       ctx.injectors.set(sessionName, inj)
@@ -1224,6 +1257,11 @@ export class AppController {
     this.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
   }
 
+  /** agent worktree 的分支名按 dev / 正式版区分（I4），与 createProject / SessionManager 一致。 */
+  private worktreeBranchOpts(slug: string): { worktreeBranch: (role: string) => string } {
+    return { worktreeBranch: (role) => this.deps.paths.worktreeBranch(slug, role) }
+  }
+
   private gitOps(): { resolveSessionCwd: typeof realResolveSessionCwd; ensureWorktree: typeof realEnsureWorktree } {
     return this.deps.session?.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
   }
@@ -1264,7 +1302,7 @@ export class AppController {
       const vars = this.promptVarsOf(next)
       for (const s of next.sessions) renderPrompt(s.role, vars)
       const git = this.gitOps()
-      const resolved = await git.resolveSessionCwd(next, session)
+      const resolved = await git.resolveSessionCwd(next, session, this.worktreeBranchOpts(next.slug))
       // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
       const ensured = await this.setup.ensure(git, next, session, resolved)
       await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
@@ -1348,7 +1386,7 @@ export class AppController {
       if (blocking.length > 0) {
         throw new Error(`${name} 还有未完成的任务，无法删除：${blocking.map((t) => `${t.id}（${t.status}）`).join('、')}`)
       }
-      const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session)).dir
+      const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session, this.worktreeBranchOpts(ctx.cfg.slug))).dir
       await ctx.sessions.removeSession(role)
       this.ptyHub.detach(name)
       const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.filter((s) => s.role !== role) }))

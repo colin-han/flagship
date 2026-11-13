@@ -5,7 +5,7 @@ import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/envProfile'
-import { defaultSessions, defaultWorktreeRoot, validateSlug } from './store/projectStore'
+import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -93,6 +93,11 @@ const sessionPatch = z
   .object({ model: model.optional(), envProfile: envProfile.optional(), taskFilter: taskFilter.optional() })
   .strict()
   .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.taskFilter !== undefined, '至少修改一项')
+// 作为 git branch 的基线参数：禁止以 - 开头
+const createProjectOpts = z
+  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional() })
+  .strict()
+  .optional()
 const name = z.string().min(1).max(200)
 const text = z.string().min(1).max(MAX_TEXT)
 const ptyData = z.string().max(MAX_TEXT)
@@ -127,10 +132,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     })
   }
   handle(IPC.listProjects, () => c.listProjects())
-  handle(IPC.createProject, (e, cfg: unknown) => {
+  handle(IPC.createProject, (e, cfg: unknown, opts: unknown) => {
     const parsed: ProjectConfig = parse(projectConfig, cfg, 'cfg')
     validateSlug(parsed.slug)
-    return c.createProject(e.sender.id, parsed)
+    return c.createProject(e.sender.id, parsed, parse(createProjectOpts, opts ?? undefined, 'opts'))
   })
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
   handle(IPC.getSessions, (e) => c.getSessions(e.sender.id))
@@ -193,7 +198,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     return r.canceled ? undefined : r.filePaths[0]
   })
   handle(IPC.defaultSessions, () => defaultSessions())
-  handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => defaultWorktreeRoot(parse(absPath, repo, 'repo')))
+  handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => c.defaultWorktreeRoot(parse(absPath, repo, 'repo')))
   handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
   handle(IPC.listAppErrors, () => c.listAppErrors())
 }

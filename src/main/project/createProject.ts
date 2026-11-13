@@ -1,5 +1,7 @@
 import {
+  GitSetupError,
   assertRepoAndBranch as realAssertRepoAndBranch,
+  createBranch as realCreateBranch,
   ensureWorktree as realEnsureWorktree,
   resolveSessionCwd as realResolveSessionCwd
 } from '../git/gitService'
@@ -8,6 +10,7 @@ import type { AppPaths } from '../paths'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import type { BoardStore } from '../store/boardStore'
 import { type ProjectStore, validateSlug } from '../store/projectStore'
+import type { CreateProjectOptions } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
 import { promptVarsFor, renderPrompt, writePromptFiles } from './prompts'
 import { APP_ACTOR } from './triageBridge'
@@ -25,6 +28,7 @@ export interface CreateProjectDeps {
   setup?: WorktreeSetupService
   git?: {
     assertRepoAndBranch: typeof realAssertRepoAndBranch
+    createBranch?: typeof realCreateBranch
     resolveSessionCwd: typeof realResolveSessionCwd
     ensureWorktree: typeof realEnsureWorktree
   }
@@ -39,9 +43,14 @@ export function sessionNamesOf(paths: AppPaths, cfg: ProjectConfig): Record<stri
  * 创建（或补全）项目：先做全部校验与 worktree 准备，任一失败则不写任何项目文件；
  * 然后保存配置、写角色提示词、确保 D-1 存在，最后对账启动会话。重复调用是幂等的。
  */
-export async function createProject(input: ProjectConfig, deps: CreateProjectDeps): Promise<void> {
+export async function createProject(
+  input: ProjectConfig,
+  deps: CreateProjectDeps,
+  opts: CreateProjectOptions = {}
+): Promise<void> {
   const git = deps.git ?? {
     assertRepoAndBranch: realAssertRepoAndBranch,
+    createBranch: realCreateBranch,
     resolveSessionCwd: realResolveSessionCwd,
     ensureWorktree: realEnsureWorktree
   }
@@ -58,18 +67,34 @@ export async function createProject(input: ProjectConfig, deps: CreateProjectDep
   const promptVars = promptVarsFor(input, sessionNames)
   // 先渲染一遍提示词：未知角色/env profile 在写任何文件之前失败。
   for (const s of input.sessions) renderPrompt(s.role, promptVars)
-  await git.assertRepoAndBranch(input.repoPath, input.mainBranch)
+  let branchToCreate = false
+  try {
+    await git.assertRepoAndBranch(input.repoPath, input.mainBranch)
+  } catch (e) {
+    // 仅当用户已确认（提供了基线分支）时才继续；否则把 BRANCH_MISSING 抛给界面去询问。
+    if (!(e instanceof GitSetupError && e.code === 'BRANCH_MISSING' && opts.createMainBranchFrom)) throw e
+    branchToCreate = true
+  }
   // worktree 继承主仓库信任（R5），只需检查仓库本身。
   await ensureTrusted(input.repoPath)
+  // 所有不改变状态的校验都已通过，此时才创建分支。
+  if (branchToCreate && opts.createMainBranchFrom) {
+    await (git.createBranch ?? realCreateBranch)(input.repoPath, input.mainBranch, opts.createMainBranchFrom)
+  }
   const setupResults: Record<string, SetupResult> = {}
   for (const s of input.sessions) {
     if (s.cwd === 'repo') continue
-    const r = await git.resolveSessionCwd(input, s)
+    const r = await git.resolveSessionCwd(input, s, { worktreeBranch: (role) => deps.paths.worktreeBranch(input.slug, role) })
     if (deps.setup) {
       const out = await deps.setup.ensure(git, input, s, r)
       if (out.setup) setupResults[s.role] = out.setup
     } else {
-      await git.ensureWorktree(input.repoPath, r.dir, { branch: r.branch ?? input.mainBranch, createFrom: r.createFrom })
+      await git.ensureWorktree(input.repoPath, r.dir, {
+        branch: r.branch ?? input.mainBranch,
+        createFrom: r.createFrom,
+        // agent 自己的 worktree 可能已切到任务分支；集成目录必须仍在主工作分支上。
+        requireBranch: s.cwd !== 'worktree'
+      })
     }
   }
 

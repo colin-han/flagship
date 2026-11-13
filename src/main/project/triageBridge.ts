@@ -26,6 +26,8 @@ export interface TriageBridgeOptions {
   write: (sessionName: string, text: string) => void
   triageName: string
   getStatus: () => SessionStatus | undefined
+  /** triage 终端是否已可输入（PtyHub.isReady）；未就绪时静默保留队列，不算写入失败。 */
+  isReady?: () => boolean
   /** 写入失败时回调（该条保留在队首，待下次 flush 重试）；main 负责记录日志与事件。 */
   onError?: (e: unknown) => void
 }
@@ -69,6 +71,7 @@ export class TriageBridge {
       while (this.queue.length > 0) {
         const status = this.opts.getStatus()
         if (status !== 'idle' && status !== 'busy') return
+        if (this.opts.isReady && !this.opts.isReady()) return
         try {
           this.opts.write(this.opts.triageName, wrapInput(this.queue[0].text))
         } catch (e) {

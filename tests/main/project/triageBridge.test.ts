@@ -153,6 +153,26 @@ describe('TriageBridge', () => {
     expect(writes.map(unwrap)).toEqual(['x', 'y'])
   })
 
+  it('holds the queue silently until the triage terminal is ready, then flushes in order', () => {
+    let ready = false
+    const writes: string[] = []
+    const errors: unknown[] = []
+    const bridge = new TriageBridge({
+      write: (_n, text) => writes.push(text),
+      triageName: 't',
+      getStatus: () => 'idle',
+      isReady: () => ready,
+      onError: (e) => errors.push(e)
+    })
+    bridge.userInput('first')
+    bridge.userInput('second')
+    expect(writes).toEqual([])
+    expect(errors).toEqual([])
+    ready = true
+    bridge.flush()
+    expect(writes.map(unwrap)).toEqual(['first', 'second'])
+  })
+
   it('keeps the item queued if write throws, never throws itself, reports via onError', () => {
     let fail = true
     const writes: string[] = []

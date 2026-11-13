@@ -96,6 +96,24 @@ describe('SessionInjector', () => {
     }
   })
 
+  it('终端未就绪（attach 尚未进入 bracketed paste）时空闲也不写出，就绪后 flush 才发 (I1)', () => {
+    const writes: string[] = []
+    let ready = false
+    const inj = new SessionInjector({
+      write: (_n, text) => void writes.push(text),
+      sessionName: 'p-task-manager',
+      getStatus: () => 'idle',
+      isReady: () => ready
+    })
+    inj.enqueueOnce('k', 'review')
+    expect(writes).toEqual([])
+    expect(inj.pending).toBe(1)
+    ready = true
+    inj.flush()
+    expect(writes).toEqual([wrapInput('review')])
+    expect(inj.pending).toBe(0)
+  })
+
   it('同一 key 排队中不重复入队；写出后可再次入队', () => {
     const { inj, writes, setStatus } = setup('busy')
     expect(inj.enqueueOnce('task-review', 'a')).toBe(true)

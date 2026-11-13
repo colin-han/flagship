@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { AgentListEntry, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
@@ -31,7 +31,8 @@ export interface SessionManagerDeps {
   promptFileFor: (role: string) => string
   /** 当前提示词文件的版本（内容哈希）；缺省时不做提示词版本检测 */
   promptVersionFor?: (role: string) => Promise<string | undefined>
-  initialPromptFor: (role: string) => string
+  /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
+  initialPromptFor: (role: string, opts: { resumed: boolean }) => string
   pollMs?: number
   git?: {
     resolveSessionCwd: typeof realResolveSessionCwd
@@ -40,6 +41,8 @@ export interface SessionManagerDeps {
   ensureTrusted?: (dir: string) => Promise<void>
   /** worktree 创建后的钩子脚本；缺省时不执行 */
   setup?: WorktreeSetupService
+  /** 注入每个会话 `--settings` env 的固定条目（PATH/LANG/代理）；不参与 hello 自检。 */
+  sessionEnv?: Record<string, string>
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -80,6 +83,7 @@ export class SessionManager extends EventEmitter {
   private readonly startFlight = new Map<string, Promise<void>>()
   private readonly inStart = new Set<string>()
   private reconcileFlight: Promise<void> | undefined
+  private warnedSharedIntegration = false
   private lastPollError: string | undefined
   private lastWriteError: string | undefined
   private readonly sessionsFile: string
@@ -104,6 +108,28 @@ export class SessionManager extends EventEmitter {
 
   private nameOf(role: string): string {
     return this.deps.paths.sessionName(this.deps.project.slug, role)
+  }
+
+  private resolveCwd(cfg: SessionConfig): ReturnType<typeof realResolveSessionCwd> {
+    const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
+    const { project, paths } = this.deps
+    return git.resolveSessionCwd(project, cfg, { worktreeBranch: (role) => paths.worktreeBranch(project.slug, role) })
+  }
+
+  /**
+   * git 不允许同一分支检出在两个 worktree：dev 版发现主工作分支已检出在别处（正式版或用户的目录）时只能沿用它，
+   * 写一条警告事件（每个实例一次）。
+   */
+  private async warnSharedIntegration(name: string, dir: string): Promise<void> {
+    const { paths, project } = this.deps
+    if (!paths.isDev || this.warnedSharedIntegration) return
+    if (resolve(dir) === resolve(project.worktreeRoot, 'integration')) return
+    this.warnedSharedIntegration = true
+    await this.logEvent(
+      'session_status',
+      name,
+      `注意：主工作分支 ${project.mainBranch} 已检出在 ${dir}，dev 版与正式版共用集成目录（git 不允许同一分支检出两次），合并操作会互相影响`
+    ).catch(() => undefined)
   }
 
   private configOf(role: string): SessionConfig {
@@ -165,7 +191,7 @@ export class SessionManager extends EventEmitter {
     await withLock(this.lockFile, async () => {
       const all = await this.readRecords()
       delete all[name]
-      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n')
+      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 })
       this.records = all
     })
     this.sessions.delete(role)
@@ -189,8 +215,7 @@ export class SessionManager extends EventEmitter {
     if (cfg.cwd === 'repo') throw new Error(`${role} 直接使用仓库目录，没有 worktree 可初始化`)
     if (!this.deps.setup) throw new Error('worktree 初始化不可用')
     if (!this.deps.project.worktreeSetup) throw new Error('项目未配置 worktree 初始化命令')
-    const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
-    const resolved = await git.resolveSessionCwd(this.deps.project, cfg)
+    const resolved = await this.resolveCwd(cfg)
     const r = await this.deps.setup.run(this.deps.project, cfg, resolved.dir)
     if (!r) throw new Error('项目未配置 worktree 初始化命令')
     await this.reportSetup(role, r)
@@ -243,7 +268,8 @@ export class SessionManager extends EventEmitter {
       const all = await this.readRecords()
       const next = fn(all[name])
       all[name] = next
-      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n')
+      // 含 MCP 令牌：仅本人可读写。
+      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 })
       this.records = all
       this.recordsLoaded = true
       return next
@@ -311,8 +337,7 @@ export class SessionManager extends EventEmitter {
     const problems: string[] = []
     if (checkCwd) {
       try {
-        const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
-        const expected = (await git.resolveSessionCwd(this.deps.project, cfg)).dir
+        const expected = (await this.resolveCwd(cfg)).dir
         const [a, b] = await Promise.all([realpathOr(expected), realpathOr(entry.cwd)])
         if (a !== b) problems.push(`已存活会话 ${name} 的工作目录（${entry.cwd}）与配置目录（${expected}）不一致，已保留该会话未做处理，请手动检查或停止后重启`)
       } catch (e) {
@@ -369,11 +394,13 @@ export class SessionManager extends EventEmitter {
 
       const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
       const ensureTrusted = this.deps.ensureTrusted ?? ((d: string) => realEnsureTrusted(d))
-      const resolved = await git.resolveSessionCwd(this.deps.project, cfg)
+      const resolved = await this.resolveCwd(cfg)
+      if (cfg.cwd === 'integration') await this.warnSharedIntegration(name, resolved.dir)
       if (cfg.cwd === 'repo') {
         await ensureTrusted(this.deps.project.repoPath)
       } else {
         if (this.deps.setup) {
+          // setup.ensure 内部按 cfg.cwd 放宽 requireBranch（agent worktree 可在任意分支）。
           const r = await this.deps.setup.ensure(git, this.deps.project, cfg, resolved)
           if (r.setup) {
             await this.reportSetup(role, r.setup)
@@ -383,7 +410,9 @@ export class SessionManager extends EventEmitter {
         } else {
           await git.ensureWorktree(this.deps.project.repoPath, resolved.dir, {
             branch: resolved.branch ?? this.deps.project.mainBranch,
-            createFrom: resolved.createFrom
+            createFrom: resolved.createFrom,
+            // agent 自己的 worktree 可能已切到任务分支；集成目录必须仍在主工作分支上。
+            requireBranch: cfg.cwd !== 'worktree'
           })
         }
         await ensureTrusted(resolved.dir)
@@ -400,8 +429,9 @@ export class SessionManager extends EventEmitter {
         mcpConfigPath,
         promptFile: this.deps.promptFileFor(role),
         profile,
-        initialPrompt: this.deps.initialPromptFor(role),
-        resumeSessionId: rec.sessionId
+        initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined }),
+        resumeSessionId: rec.sessionId,
+        sessionEnv: this.deps.sessionEnv
       }
       const promptVersion = await this.deps.promptVersionFor?.(role).catch(() => undefined)
       const { bgId } = await this.deps.cli.start(spec)
@@ -430,9 +460,10 @@ export class SessionManager extends EventEmitter {
     const rt = this.runtimeOf(role)
     let alreadyGone = false
     try {
-      const alive = (await this.deps.cli.listAlive()).some((a) => a.name === rt.name)
-      if (alive) {
-        await this.deps.cli.stop(rt.name)
+      const live = (await this.deps.cli.listAlive()).find((a) => a.name === rt.name)
+      if (live) {
+        // 只按 id 停止：探针只验证了按 id 停止，按名称停止未验证。
+        await this.deps.cli.stop(live.id)
       } else if (rt.status === 'starting' && rt.bgId) {
         // 刚启动、尚无 pid（listAlive 看不到）：按 bgId 停止，保证随后的重启不会重复启动同名会话。
         await this.deps.cli.stop(rt.bgId)

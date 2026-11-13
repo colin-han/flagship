@@ -8,6 +8,11 @@ export const REATTACH_MS = 3000
 export const MAX_RETRY_MS = 30_000
 /** SIGHUP 后仍未退出时补发 SIGKILL 的等待时间（探针：停在 agent view 时 attach 可能不响应 SIGHUP）。 */
 const KILL_GRACE_MS = 1000
+/** claude attach 进入可输入状态的标志：开启 bracketed paste。 */
+const BRACKETED_PASTE_ON = '\x1b[?2004h'
+/** 一直等不到 BRACKETED_PASTE_ON 时的兜底：spawn 后这么久仍未出现，则以"首次输出 + READY_AFTER_OUTPUT_MS"为就绪。 */
+export const READY_FALLBACK_MS = 6000
+export const READY_AFTER_OUTPUT_MS = 1500
 const DEFAULT_COLS = 120
 const DEFAULT_ROWS = 40
 
@@ -47,6 +52,13 @@ interface Attachment {
   buf: string
   /** 最近一次收到输出的时间（毫秒）；巡检用它判断会话是否长时间没有任何输出 */
   lastData?: number
+  /** 当前 attach 进程已进入可输入状态（见 markReady） */
+  ready: boolean
+  readyTimer: ReturnType<typeof setTimeout> | undefined
+  firstOutputAt: number | undefined
+  fallbackExpired: boolean
+  /** 上一块输出的尾部，用于识别跨块的 BRACKETED_PASTE_ON */
+  probe: string
 }
 
 function errMsg(e: unknown): string {
@@ -71,6 +83,7 @@ export class PtyHub extends EventEmitter {
   }
 
   override on(eventName: 'data', listener: (name: string, chunk: string) => void): this
+  /** attach 进程已就绪、可以注入输入（见 isReady） */
   override on(eventName: 'attached', listener: (name: string) => void): this
   override on(eventName: string | symbol, listener: (...args: never[]) => void): this {
     return super.on(eventName, listener as (...args: unknown[]) => void)
@@ -82,7 +95,20 @@ export class PtyHub extends EventEmitter {
     let s = this.sessions.get(name)
     if (s && s.bgId === bgId && (s.pty || s.checking || s.timer)) return
     if (!s) {
-      s = { bgId, pty: undefined, gen: 0, checking: false, timer: undefined, failures: 0, buf: '' }
+      s = {
+        bgId,
+        pty: undefined,
+        gen: 0,
+        checking: false,
+        timer: undefined,
+        failures: 0,
+        buf: '',
+        ready: false,
+        readyTimer: undefined,
+        firstOutputAt: undefined,
+        fallbackExpired: false,
+        probe: ''
+      }
       this.sessions.set(name, s)
     } else {
       if (s.bgId !== bgId) s.buf = ''
@@ -90,6 +116,15 @@ export class PtyHub extends EventEmitter {
       s.bgId = bgId
     }
     this.attach(name, s)
+  }
+
+  /**
+   * attach 进程已进入可输入状态（开启 bracketed paste，或兜底超时）。'attached' 事件在此时才发出；
+   * 在此之前注入的 `\r` 会变成换行，文本停在输入框里不提交（I1）。
+   */
+  isReady(name: string): boolean {
+    const s = this.sessions.get(name)
+    return Boolean(s?.pty && s.ready)
   }
 
   write(name: string, data: string): void {
@@ -141,8 +176,47 @@ export class PtyHub extends EventEmitter {
     s.failures = 0
     if (s.timer) clearTimeout(s.timer)
     s.timer = undefined
+    this.resetReady(s)
     if (s.pty) this.kill(s.pty)
     s.pty = undefined
+  }
+
+  private resetReady(s: Attachment): void {
+    s.ready = false
+    if (s.readyTimer) clearTimeout(s.readyTimer)
+    s.readyTimer = undefined
+    s.firstOutputAt = undefined
+    s.fallbackExpired = false
+    s.probe = ''
+  }
+
+  private markReady(name: string, s: Attachment, pty: PtyProcess): void {
+    if (s.pty !== pty || s.ready) return
+    s.ready = true
+    if (s.readyTimer) clearTimeout(s.readyTimer)
+    s.readyTimer = undefined
+    this.emit('attached', name)
+  }
+
+  private readyAfter(name: string, s: Attachment, pty: PtyProcess, delay: number): void {
+    if (delay <= 0) return this.markReady(name, s, pty)
+    if (s.readyTimer) clearTimeout(s.readyTimer)
+    s.readyTimer = setTimeout(() => {
+      s.readyTimer = undefined
+      this.markReady(name, s, pty)
+    }, delay)
+  }
+
+  /** 每块输出都用来判断是否就绪（attach 首屏 0.5–4.5s，见探针笔记）。 */
+  private trackReady(name: string, s: Attachment, pty: PtyProcess, chunk: string): void {
+    if (s.ready) return
+    const seen = s.probe + chunk
+    if (seen.includes(BRACKETED_PASTE_ON)) return this.markReady(name, s, pty)
+    s.probe = seen.slice(-(BRACKETED_PASTE_ON.length - 1))
+    if (s.firstOutputAt === undefined) {
+      s.firstOutputAt = Date.now()
+      if (s.fallbackExpired) this.readyAfter(name, s, pty, READY_AFTER_OUTPUT_MS)
+    }
   }
 
   private kill(pty: PtyProcess): void {
@@ -211,10 +285,18 @@ export class PtyHub extends EventEmitter {
     }
     const gen = s.gen
     s.failures = 0
+    this.resetReady(s)
     s.pty = pty
+    s.readyTimer = setTimeout(() => {
+      s.readyTimer = undefined
+      if (s.pty !== pty || s.ready) return
+      s.fallbackExpired = true
+      if (s.firstOutputAt !== undefined) this.readyAfter(name, s, pty, s.firstOutputAt + READY_AFTER_OUTPUT_MS - Date.now())
+    }, READY_FALLBACK_MS)
     pty.onData((chunk) => {
       if (s.pty !== pty) return
       s.lastData = Date.now()
+      this.trackReady(name, s, pty, chunk)
       s.buf += chunk
       if (s.buf.length > MAX_SNAPSHOT) {
         let tail = s.buf.slice(-MAX_SNAPSHOT)
@@ -229,6 +311,7 @@ export class PtyHub extends EventEmitter {
       this.exited.add(pty)
       if (s.pty !== pty) return
       s.pty = undefined
+      this.resetReady(s)
       if (this.disposed || s.gen !== gen) return
       console.warn(`[PtyHub] 会话 ${name} 的 attach 进程已退出（退出码 ${exitCode}），${REATTACH_MS / 1000} 秒后确认存活再重连`)
       s.timer = setTimeout(() => {
@@ -237,6 +320,5 @@ export class PtyHub extends EventEmitter {
         this.attach(name, s)
       }, REATTACH_MS)
     })
-    this.emit('attached', name)
   }
 }
