@@ -58,6 +58,7 @@ export function summarizeGroup(events: FlagshipEvent[]): GroupSummary {
   let merged = 0
   let rejected = 0
   let routed = 0
+  let releases = 0
   let sessions = 0
   let errors = 0
 
@@ -87,6 +88,9 @@ export function summarizeGroup(events: FlagshipEvent[]): GroupSummary {
         discussions.set(id, d)
         break
       }
+      case 'release':
+        releases++
+        break
       case 'routed':
         routed++
         break
@@ -117,6 +121,7 @@ export function summarizeGroup(events: FlagshipEvent[]): GroupSummary {
   if (merged > 0 || rejected > 0) {
     segments.push(`合并 ${[merged > 0 ? `${merged} 成功` : '', rejected > 0 ? `${rejected} 打回` : ''].filter(Boolean).join(' / ')}`)
   }
+  if (releases > 0) segments.push(`发布 ×${releases}`)
   if (routed > 0) segments.push(`转发 ×${routed}`)
   if (sessions > 0) segments.push(`会话 ×${sessions}`)
   if (errors > 0) segments.push(`⚠ 错误 ${errors}`)

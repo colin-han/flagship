@@ -2,7 +2,16 @@ import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { IDLE_UPDATE, IPC_PUSH, type InstallOutcome, type SessionAction, type UpdateState } from '../shared/ipc'
+import {
+  IDLE_UPDATE,
+  IPC_PUSH,
+  type InstallOutcome,
+  type ReleaseLevel,
+  type ReleaseOutcome,
+  type ReleaseState,
+  type SessionAction,
+  type UpdateState
+} from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
 import {
   ensureWorktree as realEnsureWorktree,
@@ -31,6 +40,7 @@ import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
+import { Releaser } from './update/release'
 import { SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
@@ -54,6 +64,7 @@ export interface AppSettings {
 
 export const DEFAULT_SELF_PROJECT = 'flagship'
 export const DEFAULT_RELEASE_BRANCH = 'main'
+const RELEASE_CHECK_MS = 30_000
 
 /** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
 export function loadSettings(dataDir: string): AppSettings {
@@ -137,6 +148,11 @@ export interface UpdateDeps {
   intervalMs?: number
 }
 
+/** 一键发布（D-2）相关依赖（测试注入）。 */
+export interface ReleaseDeps {
+  spawn?: SpawnFn
+}
+
 export interface AppControllerDeps {
   paths: AppPaths
   settings: AppSettings
@@ -146,6 +162,7 @@ export interface AppControllerDeps {
   /** 测试注入：替代真实 claude CLI */
   cli?: ClaudeCli
   update?: UpdateDeps
+  release?: ReleaseDeps
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
 }
@@ -205,6 +222,8 @@ export class AppController {
   private readonly bindings = new Map<WindowId, string>()
   private lastProject: string | undefined
   private readonly updater: SelfUpdater
+  private readonly releaser: Releaser
+  private releaseTimer: ReturnType<typeof setInterval> | undefined
   private readonly selfProject: string
   private readonly notifier: Notifier
   /** 新建窗口尚未加载完成时暂存的"打开详情"请求（窗口 → 引用），由 renderer 在项目就绪后取走 */
@@ -258,6 +277,17 @@ export class AppController {
       },
       onError: (message) => console.error(`[更新] ${message}`),
       confirm: (state) => this.confirmInstall(state)
+    })
+    this.releaser = new Releaser({
+      releaseBranch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+      getProject: () => this.store.get(this.selfProject),
+      logDir: join(deps.paths.dataDir, 'logs'),
+      git: deps.update?.git,
+      spawn: deps.release?.spawn,
+      onChange: (state) => this.pushProject(this.selfProject, IPC_PUSH.releaseStatus, state),
+      onReleased: (info) => this.recordRelease(info),
+      onError: (message) => console.error(`[发布] ${message}`),
+      confirm: (info) => this.confirmRelease(info)
     })
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
@@ -333,7 +363,10 @@ export class AppController {
     // app 自身项目有新的合并结果时立即重新检查新版本（不依赖是否有窗口）。
     if (cfg.slug === this.selfProject) {
       events.on('event', (e) => {
-        if (e.kind === 'merge_result') void this.updater.refresh()
+        if (e.kind === 'merge_result') {
+          void this.updater.refresh()
+          void this.releaser.refresh()
+        }
       })
     }
     const board = new BoardStore(dir, events)
@@ -465,6 +498,8 @@ export class AppController {
     if (slug === this.selfProject) {
       this.deps.host.send(windowId, IPC_PUSH.updateStatus, this.updater.state)
       void this.updater.refresh()
+      this.deps.host.send(windowId, IPC_PUSH.releaseStatus, this.releaser.state)
+      void this.releaser.refresh()
     }
     if (previous !== undefined && previous !== slug) this.releaseIfUnused(previous)
     this.saveState()
@@ -838,6 +873,10 @@ export class AppController {
 
   /** 开始定期检查新版本（仅 enabled 时生效）。 */
   startUpdateChecks(): void {
+    // 待发布内容（develop 领先 main）的检查不区分打包 / 开发模式。
+    void this.releaser.refresh()
+    this.releaseTimer ??= setInterval(() => void this.releaser.refresh(), RELEASE_CHECK_MS)
+
     void this.updater.start().catch((e: unknown) => console.error('[更新] 启动更新检查失败：', errMsg(e)))
   }
 
@@ -856,6 +895,54 @@ export class AppController {
       detail: '将在仓库目录运行 scripts/install-local.sh 构建并覆盖安装，输出写入数据目录的 logs/ 下；安装完成后需重启 app 生效。',
       confirmLabel: '安装'
     })
+  }
+
+  // ---- 一键发布（D-2） ----
+
+  async getReleaseStatus(windowId: WindowId): Promise<ReleaseState> {
+    return this.bindings.get(windowId) === this.selfProject ? this.releaser.state : { phase: 'idle' }
+  }
+
+  async listUnreleased(windowId: WindowId): Promise<string[]> {
+    this.requireSelfWindow(windowId)
+    return this.releaser.list()
+  }
+
+  async startRelease(windowId: WindowId, level: ReleaseLevel): Promise<ReleaseOutcome> {
+    this.requireSelfWindow(windowId)
+    return this.releaser.release(level)
+  }
+
+  async dismissRelease(windowId: WindowId): Promise<void> {
+    this.requireSelfWindow(windowId)
+    await this.releaser.dismiss()
+  }
+
+  private requireSelfWindow(windowId: WindowId): void {
+    if (this.bindings.get(windowId) !== this.selfProject) throw new Error('此窗口不是 app 自身项目，无法发布')
+  }
+
+  private async confirmRelease(info: { level: ReleaseLevel; ahead: number; branch: string; releaseBranch: string }): Promise<boolean> {
+    const windowId = this.windowsOf(this.selfProject)[0]
+    if (windowId === undefined) return false
+    return this.deps.host.confirm(windowId, {
+      message: `确认发布（${info.level}）？${info.branch} 有 ${info.ahead} 个提交不在 ${info.releaseBranch} 中。`,
+      detail: `将运行 scripts/release.sh ${info.level}：从 ${info.releaseBranch} 建发布分支、合并 ${info.branch}、升版本号、运行全部检查，通过后 ${info.releaseBranch} 快进到发布分支并打本地 tag（不 push）。成功后 app 会自动更新；失败时 ${info.releaseBranch} 不会改动。`,
+      confirmLabel: '发布'
+    })
+  }
+
+  /** 发布成功：在 app 自身项目的时间线上记一条 release 事件。 */
+  private recordRelease(info: { version: string; level: ReleaseLevel; ahead: number }): void {
+    const ctx = this.contexts.get(this.selfProject)
+    if (!ctx) return
+    ctx.events
+      .append({
+        actor: APP_EVENT_ACTOR,
+        kind: 'release',
+        text: `已发布 v${info.version}（${info.level}，合入 ${info.ahead} 个提交），${this.deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH} 已快进；app 随后自动更新`
+      })
+      .catch((e: unknown) => console.error('[发布] 写入 release 事件失败：', errMsg(e)))
   }
 
   /**
@@ -956,6 +1043,8 @@ export class AppController {
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
     this.updater.stop()
+    if (this.releaseTimer) clearInterval(this.releaseTimer)
+    this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)
     this.ptyHub.dispose()
   }

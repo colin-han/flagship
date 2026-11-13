@@ -26,6 +26,25 @@ export type UpdateState =
 
 export const IDLE_UPDATE: UpdateState = { phase: 'idle' }
 
+export type ReleaseLevel = 'patch' | 'minor' | 'major'
+
+/**
+ * 发布（D-2）：develop 有不在 main 中的提交时可一键发布，运行 scripts/release.sh：
+ * - available：有 ahead 个提交未发布；releasing：发布脚本运行中；
+ * - done：已发布 version（之后由自动更新接手）；failed：发布失败（main 未动）。
+ */
+export type ReleaseState =
+  | { phase: 'idle' }
+  | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
+  | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
+  | { phase: 'done'; version: string; logFile: string }
+  | { phase: 'failed'; error: string; logFile?: string }
+
+export type ReleaseOutcome =
+  | { status: 'cancelled' }
+  | { status: 'done'; logFile: string; version: string }
+  | { status: 'failed'; error: string; logFile?: string }
+
 export type InstallOutcome =
   | { status: 'cancelled' }
   | { status: 'done'; logFile: string }
@@ -80,6 +99,15 @@ export interface FlagshipApi {
   getPendingDetail(): Promise<string | null>
   /** 通知点击：在已打开的项目窗口里打开详情。 */
   onOpenDetail(cb: (ref: string) => void): Unsubscribe
+  /** 发布状态；本窗口不是 app 自身项目时为 idle。 */
+  getReleaseStatus(): Promise<ReleaseState>
+  /** 待发布的合并提交（[查看]）。 */
+  listUnreleased(): Promise<string[]>
+  /** 确认后一键发布；取消返回 cancelled。 */
+  startRelease(level: ReleaseLevel): Promise<ReleaseOutcome>
+  /** 关闭 done / failed 提示。 */
+  dismissRelease(): Promise<void>
+  onReleaseStatus(cb: (state: ReleaseState) => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
@@ -121,7 +149,11 @@ export const IPC = {
   relaunchApp: 'flagship:relaunchApp',
   dismissUpdateNotice: 'flagship:dismissUpdateNotice',
   reportRestartBlocked: 'flagship:reportRestartBlocked',
-  getPendingDetail: 'flagship:getPendingDetail'
+  getPendingDetail: 'flagship:getPendingDetail',
+  getReleaseStatus: 'flagship:getReleaseStatus',
+  listUnreleased: 'flagship:listUnreleased',
+  startRelease: 'flagship:startRelease',
+  dismissRelease: 'flagship:dismissRelease'
 } as const
 
 /** 推送通道（main → renderer）。 */
@@ -133,5 +165,6 @@ export const IPC_PUSH = {
   appError: 'flagship:push:appError',
   projectChanged: 'flagship:push:projectChanged',
   updateStatus: 'flagship:push:updateStatus',
-  openDetail: 'flagship:push:openDetail'
+  openDetail: 'flagship:push:openDetail',
+  releaseStatus: 'flagship:push:releaseStatus'
 } as const

@@ -236,3 +236,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .route-badge.pending { color: var(--text-dim); border-color: var(--border); margin-left: auto; }
 
 .app-version { margin-top: 6px; text-align: center; color: var(--text-dim); font-size: 11px; font-family: var(--mono); user-select: text; }
+
+/* 发布横幅（D-2） */
+.release-banner { padding: 6px 12px; background: var(--bg-active); border-bottom: 1px solid var(--green); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.release-banner.failed { border-bottom-color: var(--red); }
+.release-banner-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.release-banner select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; }
+.release-commits { margin: 0; padding-left: 18px; max-height: 160px; overflow-y: auto; }

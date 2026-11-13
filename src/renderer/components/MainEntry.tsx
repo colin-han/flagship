@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
+import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { buildRouting, shortTarget, type Route } from '../routing'
 import { groupTimeline, type TimelineItem } from '../timelineGroups'
@@ -138,6 +139,7 @@ export function MainEntry(): React.JSX.Element {
   return (
     <div className="main-entry">
       <UpdateBanner />
+      <ReleaseBanner />
       <div
         className="timeline"
         ref={listRef}
