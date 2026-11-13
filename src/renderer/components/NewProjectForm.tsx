@@ -19,6 +19,7 @@ export function NewProjectForm(): React.JSX.Element {
     mainBranch: 'main',
     goal: '',
     worktreeRoot: '',
+    worktreeSetup: '',
     models: {}
   })
   const [defaults, setDefaults] = useState<SessionConfig[]>([])
@@ -136,6 +137,16 @@ export function NewProjectForm(): React.JSX.Element {
           }}
           disabled={submitting}
         />
+      </label>
+      <label>
+        <span>worktree 初始化命令（选填）</span>
+        <input
+          value={form.worktreeSetup ?? ''}
+          onChange={(e) => patch({ worktreeSetup: e.target.value })}
+          disabled={submitting}
+          placeholder="例如 ./scripts/bootstrap.sh"
+        />
+        <em className="hint">每个新建的 worktree 创建后，用 bash -lc 在该目录执行一次（相对仓库根目录或绝对路径）；失败不阻止会话启动，可在会话详情中重跑。</em>
       </label>
       <div className="field">
         <span className="field-head">

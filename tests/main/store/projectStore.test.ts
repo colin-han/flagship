@@ -29,6 +29,18 @@ function cfg(slug: string): ProjectConfig {
   }
 }
 
+describe('worktreeSetup 校验', () => {
+  it('合法配置可保存；空命令、多行命令、非法超时被拒绝', async () => {
+    const { store } = await setup()
+    await store.save({ ...cfg('flagship'), worktreeSetup: { command: './scripts/bootstrap.sh', timeoutSec: 600 } })
+    expect((await store.get('flagship'))?.worktreeSetup).toEqual({ command: './scripts/bootstrap.sh', timeoutSec: 600 })
+    await expect(store.save({ ...cfg('a1'), worktreeSetup: { command: '  ' } })).rejects.toThrow('不能为空')
+    await expect(store.save({ ...cfg('a1'), worktreeSetup: { command: 'a\nb' } })).rejects.toThrow('单行')
+    await expect(store.save({ ...cfg('a1'), worktreeSetup: { command: 'a', timeoutSec: 0 } })).rejects.toThrow('超时')
+    await expect(store.update('flagship', (c) => ({ ...c, worktreeSetup: { command: 'x', timeoutSec: 1.5 } }))).rejects.toThrow('超时')
+  })
+})
+
 describe('projectStore', () => {
   it('update 在锁内读改写，并发修改互不覆盖', async () => {
     const { store } = await setup()

@@ -35,8 +35,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .error-item button { background: none; border: none; cursor: pointer; color: inherit; }
 
 .sidebar { width: 220px; flex: none; display: flex; flex-direction: column; background: var(--bg-panel); border-right: 1px solid var(--border); }
-.sidebar-project { padding: 10px; border-bottom: 1px solid var(--border); }
-.sidebar-project select { width: 100%; padding: 5px 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
+.sidebar-project { padding: 10px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; align-items: center; }
+.sidebar-project select { flex: 1; min-width: 0; padding: 5px 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
 .sidebar-list { flex: 1; overflow-y: auto; padding: 6px; }
 .sidebar-footer { padding: 10px; border-top: 1px solid var(--border); }
 .sidebar-footer .btn { width: 100%; }

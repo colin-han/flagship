@@ -28,7 +28,8 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
-  Task
+  Task,
+  WorktreeSetup
 } from '../shared/types'
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
@@ -39,6 +40,7 @@ import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch
 import { isWorker, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
+import { WorktreeSetupService } from './git/worktreeSetup'
 import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
@@ -228,6 +230,8 @@ export interface AppControllerDeps {
   probeMcp?: () => Promise<boolean>
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
+  /** 测试注入：替代真正执行 worktree 初始化命令 */
+  worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
 }
 
 interface ProjectContext {
@@ -291,6 +295,7 @@ export class AppController {
   private readonly bindings = new Map<WindowId, string>()
   private lastProject: string | undefined
   private readonly updater: SelfUpdater
+  private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
   private releaseTimer: ReturnType<typeof setInterval> | undefined
   private undeliveredTimer: ReturnType<typeof setInterval> | undefined
@@ -325,6 +330,7 @@ export class AppController {
       isForeground: (slug) => this.windowsOf(slug).some((id) => deps.host.isFocused(id)),
       show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.revealProject(slug, ref) })
     })
+    this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup })
     this.updater = new SelfUpdater({
       enabled: deps.update?.enabled ?? false,
       autoUpdate: deps.settings.autoUpdate ?? true,
@@ -479,6 +485,7 @@ export class AppController {
     })
     const sessions = new SessionManager({
       ...this.deps.session,
+      setup: this.setup,
       cli: this.cli(),
       events,
       paths,
@@ -664,11 +671,13 @@ export class AppController {
         paths: this.deps.paths,
         store: this.store,
         boardFor: () => ctx.board,
+        setup: this.setup,
         // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
         sessionsFor: () => ({
-          reconcile: async () => {
+          reconcile: async (setupResults) => {
             this.contexts.set(cfg.slug, ctx)
             this.bind(windowId, ctx)
+            for (const [role, r] of Object.entries(setupResults ?? {})) await ctx.sessions.reportSetup(role, r)
             await this.startTeam(ctx)
           }
         })
@@ -1081,17 +1090,47 @@ export class AppController {
       for (const s of next.sessions) renderPrompt(s.role, vars)
       const git = this.gitOps()
       const resolved = await git.resolveSessionCwd(next, session)
-      await git.ensureWorktree(next.repoPath, resolved.dir, { branch: resolved.branch ?? next.mainBranch, createFrom: resolved.createFrom })
+      // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
+      const ensured = await this.setup.ensure(git, next, session, resolved)
       await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
       const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
         if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
         return { ...cfg, sessions: [...cfg.sessions, session] }
       })
       ctx.sessions.addSession(session)
+      if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
       await this.applyConfig(ctx, saved)
       // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
       await ctx.sessions.start(role)
       return { role }
+    })
+  }
+
+  /** 手动重新运行 worktree 初始化（对已存在的 worktree 执行同一命令；会话忙时也允许）。失败以结果返回，不抛出。 */
+  async rerunWorktreeSetup(windowId: WindowId, role: string): Promise<{ ok: boolean; error?: string }> {
+    const ctx = this.requireBound(windowId)
+    const r = await ctx.sessions.rerunSetup(role)
+    return r.ok ? { ok: true } : { ok: false, error: r.error }
+  }
+
+  /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
+  async updateProjectSettings(
+    windowId: WindowId,
+    patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null }
+  ): Promise<ProjectConfig> {
+    const ctx = this.requireBound(windowId)
+    return this.serialConfig(ctx, async () => {
+      const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
+        const next: ProjectConfig = { ...cfg }
+        if (patch.name !== undefined) next.name = patch.name
+        if (patch.goal !== undefined) next.goal = patch.goal
+        if (patch.worktreeSetup === null) delete next.worktreeSetup
+        else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
+        return next
+      })
+      ctx.sessions.setProjectSettings(saved)
+      await this.applyConfig(ctx, saved)
+      return saved
     })
   }
 

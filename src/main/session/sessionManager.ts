@@ -4,6 +4,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentListEntry, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
+import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
 import type { AppPaths } from '../paths'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { EventLog } from '../store/eventLog'
@@ -33,6 +34,8 @@ export interface SessionManagerDeps {
     ensureWorktree: typeof realEnsureWorktree
   }
   ensureTrusted?: (dir: string) => Promise<void>
+  /** worktree 创建后的钩子脚本；缺省时不执行 */
+  setup?: WorktreeSetupService
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -114,6 +117,11 @@ export class SessionManager extends EventEmitter {
     return this.deps.project
   }
 
+  /** 项目的非会话设置（名称、目标、worktree 初始化命令）变化后同步到会话管理器。 */
+  setProjectSettings(cfg: ProjectConfig): void {
+    this.deps = { ...this.deps, project: { ...cfg, sessions: this.deps.project.sessions } }
+  }
+
   /** 设置 / 清除巡检发现的异常原因（左栏显示）；没有变化不触发 change。 */
   setAlert(sessionName: string, text: string | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
@@ -160,6 +168,29 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /** 记录 worktree 初始化结果：写事件（失败为 error，会通知），并在会话上标记 / 清除"初始化失败"。 */
+  async reportSetup(role: string, r: SetupResult): Promise<void> {
+    const rt = this.sessions.get(role)
+    if (!rt) return
+    rt.setupError = r.ok ? undefined : r.error
+    this.emitChange()
+    await this.logEvent(r.ok ? 'worktree_setup' : 'error', rt.name, setupEventText(role, r))
+  }
+
+  /** 手动对已存在的 worktree 重新运行初始化（会话忙时也允许，由脚本保证幂等）；返回结果。 */
+  async rerunSetup(role: string): Promise<SetupResult> {
+    const cfg = this.configOf(role)
+    if (cfg.cwd === 'repo') throw new Error(`${role} 直接使用仓库目录，没有 worktree 可初始化`)
+    if (!this.deps.setup) throw new Error('worktree 初始化不可用')
+    if (!this.deps.project.worktreeSetup) throw new Error('项目未配置 worktree 初始化命令')
+    const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
+    const resolved = await git.resolveSessionCwd(this.deps.project, cfg)
+    const r = await this.deps.setup.run(this.deps.project, cfg, resolved.dir)
+    if (!r) throw new Error('项目未配置 worktree 初始化命令')
+    await this.reportSetup(role, r)
+    return r
+  }
+
   list(): SessionRuntime[] {
     return [...this.sessions.values()].map((s) => ({ ...s }))
   }
@@ -172,7 +203,7 @@ export class SessionManager extends EventEmitter {
     this.emit('change', this.list())
   }
 
-  private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'error', name: string, text: string): Promise<unknown> {
+  private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'worktree_setup' | 'error', name: string, text: string): Promise<unknown> {
     return this.deps.events.append({ actor: ACTOR, kind, ref: name, text })
   }
 
@@ -336,10 +367,19 @@ export class SessionManager extends EventEmitter {
       if (cfg.cwd === 'repo') {
         await ensureTrusted(this.deps.project.repoPath)
       } else {
-        await git.ensureWorktree(this.deps.project.repoPath, resolved.dir, {
-          branch: resolved.branch ?? this.deps.project.mainBranch,
-          createFrom: resolved.createFrom
-        })
+        if (this.deps.setup) {
+          const r = await this.deps.setup.ensure(git, this.deps.project, cfg, resolved)
+          if (r.setup) {
+            await this.reportSetup(role, r.setup)
+            // 初始化可能耗时很久：启动宽限从初始化结束后重新计时。
+            this.startedAt.set(role, Date.now())
+          }
+        } else {
+          await git.ensureWorktree(this.deps.project.repoPath, resolved.dir, {
+            branch: resolved.branch ?? this.deps.project.mainBranch,
+            createFrom: resolved.createFrom
+          })
+        }
         await ensureTrusted(resolved.dir)
       }
       rt.cwd = resolved.dir

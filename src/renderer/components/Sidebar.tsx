@@ -39,6 +39,11 @@ function SessionRow({ session }: { session: SessionRuntime }): React.JSX.Element
           <span className="mono">{session.role}</span>
           <span className="status-text">{STATUS_LABEL[session.status]}</span>
           {session.envOk === false ? <span className="env-bad">环境异常</span> : null}
+          {session.setupError ? (
+            <span className="env-bad" title={`worktree 初始化失败：${session.setupError}`}>
+              初始化失败
+            </span>
+          ) : null}
         </div>
         <div className="row-sub mono">{session.model}</div>
         {specialty ? <div className="row-sub specialty" title={filter}>{specialty}</div> : null}
@@ -134,6 +139,7 @@ export function Sidebar(): React.JSX.Element {
   const select = useStore((s) => s.select)
   const switchProject = useStore((s) => s.switchProject)
   const openNewProject = useStore((s) => s.openNewProject)
+  const openProjectSettings = useStore((s) => s.openProjectSettings)
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
 
@@ -152,6 +158,11 @@ export function Sidebar(): React.JSX.Element {
             </option>
           ))}
         </select>
+        {currentSlug !== null ? (
+          <button type="button" className="btn small" aria-label="项目设置" title="项目设置" onClick={openProjectSettings}>
+            ⚙
+          </button>
+        ) : null}
       </div>
       <div className="sidebar-list">
         {currentSlug !== null ? (
