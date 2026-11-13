@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   clampDrawerWidth,
+  DRAWER_DEFAULT_RATIO,
   DRAWER_DEFAULT_WIDTH,
+  DRAWER_RATIO_KEY,
+  DRAWER_WIDTH_KEY,
+  loadDrawerRatio,
+  parseStoredRatio,
   parseStoredWidth,
+  ratioOfWidth,
+  widthFromRatio,
   shouldCloseOnOutsideMouseDown,
   widthFromPointer
 } from '../../src/renderer/drawerLogic'
@@ -56,5 +63,85 @@ describe('shouldCloseOnOutsideMouseDown', () => {
   })
   it('无目标不收起', () => {
     expect(shouldCloseOnOutsideMouseDown(null, false)).toBe(false)
+  })
+})
+
+describe('按窗口宽度比例保存面板宽度 (TK-51)', () => {
+  it('比例 ⇄ 像素换算：拖到约半屏，缩放窗口时始终约占一半', () => {
+    const ratio = ratioOfWidth(700, 1400)
+    expect(ratio).toBeCloseTo(0.5, 5)
+    expect(widthFromRatio(ratio, 1400)).toBe(700)
+    expect(widthFromRatio(ratio, 1000)).toBe(500)
+    expect(widthFromRatio(ratio, 1800)).toBe(900)
+  })
+
+  it('窗口很窄时显示宽度不小于 320，放大后恢复原比例（钳制不改写比例）', () => {
+    const ratio = ratioOfWidth(700, 1400) // 0.5
+    expect(widthFromRatio(ratio, 500)).toBe(320) // 250 → 钳制到最小值
+    expect(widthFromRatio(ratio, 1400)).toBe(700) // 比例没变，放大后回到一半
+    expect(ratio).toBeCloseTo(0.5, 5)
+  })
+
+  it('比例很大时显示不超过窗口宽度的 80%，比例本身不被改写', () => {
+    expect(widthFromRatio(0.95, 1000)).toBe(800)
+    expect(widthFromRatio(0.95, 2000)).toBe(1600)
+  })
+
+  it('保存的比例按拖拽时的钳制结果计算（拖得过窄 / 过宽落在边界内）', () => {
+    expect(ratioOfWidth(100, 1400)).toBeCloseTo(320 / 1400, 5)
+    expect(ratioOfWidth(5000, 1000)).toBeCloseTo(0.8, 5)
+    expect(ratioOfWidth(500, 0)).toBe(DRAWER_DEFAULT_RATIO)
+  })
+
+  it('非法比例回落到默认比例', () => {
+    expect(widthFromRatio(Number.NaN, 1000)).toBe(widthFromRatio(DRAWER_DEFAULT_RATIO, 1000))
+    expect(widthFromRatio(-1, 1000)).toBe(widthFromRatio(DRAWER_DEFAULT_RATIO, 1000))
+    expect(DRAWER_DEFAULT_RATIO).toBe(0.38)
+  })
+
+  it('parseStoredRatio：只接受 (0, 1]', () => {
+    expect(parseStoredRatio('0.4')).toBe(0.4)
+    expect(parseStoredRatio('1')).toBe(1)
+    for (const bad of [null, 'abc', '0', '-0.2', '1.5']) expect(parseStoredRatio(bad)).toBeNull()
+  })
+
+  describe('loadDrawerRatio：读取与旧值迁移', () => {
+    const memory = (init: Record<string, string> = {}) => {
+      const data = { ...init }
+      return {
+        data,
+        getItem: (k: string) => data[k] ?? null,
+        setItem: (k: string, v: string) => void (data[k] = v),
+        removeItem: (k: string) => void delete data[k]
+      }
+    }
+    it('已有比例直接使用，不动旧键', () => {
+      const s = memory({ [DRAWER_RATIO_KEY]: '0.45', [DRAWER_WIDTH_KEY]: '600' })
+      expect(loadDrawerRatio(s, 1400)).toBe(0.45)
+      expect(s.data[DRAWER_WIDTH_KEY]).toBe('600')
+    })
+    it('只有旧像素宽度：按当前窗口宽度换算一次、写入比例并删除旧键', () => {
+      const s = memory({ [DRAWER_WIDTH_KEY]: '700' })
+      expect(loadDrawerRatio(s, 1400)).toBeCloseTo(0.5, 5)
+      expect(Number(s.data[DRAWER_RATIO_KEY])).toBeCloseTo(0.5, 5)
+      expect(s.data).not.toHaveProperty(DRAWER_WIDTH_KEY)
+      // 再读直接用新值，不再换算
+      expect(loadDrawerRatio(s, 800)).toBeCloseTo(0.5, 5)
+    })
+    it('旧值超出范围先按钳制规则换算；非法旧值被忽略', () => {
+      expect(loadDrawerRatio(memory({ [DRAWER_WIDTH_KEY]: '5000' }), 1000)).toBeCloseTo(0.8, 5)
+      expect(loadDrawerRatio(memory({ [DRAWER_WIDTH_KEY]: 'abc' }), 1000)).toBe(DRAWER_DEFAULT_RATIO)
+    })
+    it('什么都没有用默认比例；存储抛错也不崩溃', () => {
+      expect(loadDrawerRatio(memory(), 1400)).toBe(DRAWER_DEFAULT_RATIO)
+      const broken = {
+        getItem: () => {
+          throw new Error('denied')
+        },
+        setItem: () => undefined,
+        removeItem: () => undefined
+      }
+      expect(loadDrawerRatio(broken, 1400)).toBe(DRAWER_DEFAULT_RATIO)
+    })
   })
 })
