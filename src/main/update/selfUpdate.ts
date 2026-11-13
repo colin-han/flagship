@@ -42,11 +42,15 @@ const defaultSpawn: SpawnFn = (cmd, args, opts) =>
   // detached：安装脚本最后会替换（并可能退出）app，子进程不能随之被杀。
   realSpawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', opts.stdout, opts.stdout] })
 
-/** 从 Finder 启动的 app 只有最小 PATH，安装脚本需要 volta / git / node 等。 */
-export function installEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+/** 从 Finder 启动的 app 只有最小 PATH，安装 / 发布脚本需要 volta / git / node 等：补全常见路径。 */
+export function withToolPath(base: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
   const extra = [join(home, '.volta', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
   const current = (base.PATH ?? '').split(':').filter(Boolean)
-  const path = [...current, ...extra.filter((p) => !current.includes(p))].join(':')
+  return { ...base, PATH: [...current, ...extra.filter((p) => !current.includes(p))].join(':') }
+}
+
+export function installEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  const path = withToolPath(base, home).PATH
   // 当前 app 正在运行：让脚本不要先把它退出，安装完成后由 app 自己重启；
   // 安装前先在构建目录跑 lint / typecheck / test，任一失败就不安装。
   return { ...base, PATH: path, FLAGSHIP_INSTALL_SKIP_QUIT: '1', FLAGSHIP_INSTALL_RUN_CHECKS: '1' }
@@ -54,8 +58,45 @@ export function installEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.Proces
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
-export function installLogName(now: Date): string {
-  return `install-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.log`
+/** 日志文件名：`<前缀>-YYYYMMDD-HHmmss.log`。 */
+export function logName(prefix: string, now: Date): string {
+  return `${prefix}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.log`
+}
+
+export const installLogName = (now: Date): string => logName('install', now)
+
+export type LoggedResult = { status: 'done'; logFile: string } | { status: 'failed'; logFile: string; error: string }
+
+/** 在 repoPath 运行 `bash <script> <args>`，输出写入 logDir 下 `<前缀>-<时间>.log`；不抛出，失败以结果返回。 */
+export async function runLogged(opts: {
+  repoPath: string
+  script: string
+  args: string[]
+  logDir: string
+  logPrefix: string
+  /** 失败时的错误文案前缀，如"安装脚本" */
+  label: string
+  env: NodeJS.ProcessEnv
+  now?: Date
+  spawn?: SpawnFn
+  onStart?: (logFile: string) => void
+}): Promise<LoggedResult> {
+  await mkdir(opts.logDir, { recursive: true })
+  const logFile = join(opts.logDir, logName(opts.logPrefix, opts.now ?? new Date()))
+  const handle = await open(logFile, 'a')
+  opts.onStart?.(logFile)
+  try {
+    const child = (opts.spawn ?? defaultSpawn)('bash', [opts.script, ...opts.args], { cwd: opts.repoPath, env: opts.env, stdout: handle.fd })
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', (c) => resolve(c))
+    })
+    return code === 0 ? { status: 'done', logFile } : { status: 'failed', logFile, error: `${opts.label}退出码 ${String(code)}` }
+  } catch (e) {
+    return { status: 'failed', logFile, error: e instanceof Error ? e.message : String(e) }
+  } finally {
+    await handle.close()
+  }
 }
 
 /** 在仓库目录运行 `bash scripts/install-local.sh <分支>`，输出写入 logDir 下的日志文件。 */
@@ -70,26 +111,18 @@ export async function runInstall(opts: {
   /** 日志文件创建后、脚本开始运行前回调（界面据此显示日志路径） */
   onStart?: (logFile: string) => void
 }): Promise<Exclude<InstallOutcome, { status: 'cancelled' }>> {
-  await mkdir(opts.logDir, { recursive: true })
-  const logFile = join(opts.logDir, installLogName(opts.now ?? new Date()))
-  const handle = await open(logFile, 'a')
-  opts.onStart?.(logFile)
-  try {
-    const child = (opts.spawn ?? defaultSpawn)('bash', ['scripts/install-local.sh', opts.branch], {
-      cwd: opts.repoPath,
-      env: installEnv(opts.env ?? process.env, opts.home ?? homedir()),
-      stdout: handle.fd
-    })
-    const code = await new Promise<number | null>((resolve, reject) => {
-      child.once('error', reject)
-      child.once('close', (c) => resolve(c))
-    })
-    return code === 0 ? { status: 'done', logFile } : { status: 'failed', logFile, error: `安装脚本退出码 ${String(code)}` }
-  } catch (e) {
-    return { status: 'failed', logFile, error: e instanceof Error ? e.message : String(e) }
-  } finally {
-    await handle.close()
-  }
+  return runLogged({
+    repoPath: opts.repoPath,
+    script: 'scripts/install-local.sh',
+    args: [opts.branch],
+    logDir: opts.logDir,
+    logPrefix: 'install',
+    label: '安装脚本',
+    env: installEnv(opts.env ?? process.env, opts.home ?? homedir()),
+    now: opts.now,
+    spawn: opts.spawn,
+    onStart: opts.onStart
+  })
 }
 
 /** 守护脚本参数：等待新版本写出 launch-ok，超时则杀掉新 app、恢复备份并写 update-failed.json。 */

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
-import { IDLE_UPDATE, type SessionAction, type UpdateState } from '@shared/ipc'
+import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type UpdateState } from '@shared/ipc'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
@@ -26,6 +26,10 @@ interface UiState {
   rosterNotice: string | null
   /** app 自身有新版本（仅 app 自身项目的窗口会收到）。 */
   updateState: UpdateState
+  /** 发布状态（develop 有未发布的提交 / 发布中 / 完成 / 失败），仅 app 自身项目的窗口会收到。 */
+  releaseState: ReleaseState
+  startRelease(level: ReleaseLevel): Promise<void>
+  dismissRelease(): Promise<void>
   /** 有未提交输入或进行中提交的输入框（键 → 占用）；非空时 app 自动重启会等待。 */
   restartBlockers: ReadonlySet<string>
   setRestartBlocker(key: string, active: boolean): void
@@ -83,6 +87,7 @@ export const useStore = create<UiState>((set, get) => {
     appErrors: [],
     rosterNotice: null,
     updateState: IDLE_UPDATE,
+    releaseState: { phase: 'idle' },
     restartBlockers: new Set<string>(),
     setRestartBlocker(key, active) {
       set((s) => {
@@ -117,6 +122,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onProjectChanged(applyProject),
         api.onOpenDetail((ref) => get().openDetail(ref)),
         api.onUpdateStatus((updateState) => set({ updateState })),
+        api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
         api.onBoardChanged(() => {
@@ -130,13 +136,14 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
-          const [projects, sessions, current, updateState] = await Promise.all([
+          const [projects, sessions, current, updateState, releaseState] = await Promise.all([
             api.listProjects(),
             api.getSessions(),
             api.getCurrentProject(),
-            api.getUpdateStatus()
+            api.getUpdateStatus(),
+            api.getReleaseStatus()
           ])
-          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions, updateState }))
+          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions, updateState, releaseState }))
           if (current) applyProject(current)
         } catch (e) {
           get().reportError(`初始化失败：${errMsg(e)}`)
@@ -232,6 +239,23 @@ export const useStore = create<UiState>((set, get) => {
         await window.flagship.installUpdate()
       } catch (e) {
         get().reportError(`安装新版本失败：${errMsg(e)}`)
+      }
+    },
+
+    async startRelease(level) {
+      // 状态（releasing / done / failed）由主进程推送；这里只触发，并上报调用本身的失败。
+      try {
+        await window.flagship.startRelease(level)
+      } catch (e) {
+        get().reportError(`发布失败：${errMsg(e)}`)
+      }
+    },
+
+    async dismissRelease() {
+      try {
+        await window.flagship.dismissRelease()
+      } catch (e) {
+        get().reportError(`关闭提示失败：${errMsg(e)}`)
       }
     },
 

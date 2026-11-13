@@ -75,6 +75,7 @@ export type EventKind =
   | 'session_started'
   | 'session_status'
   | 'session_env_mismatch'
+  | 'release'
   | 'error'
 export interface FlagshipEvent {
   seq: number

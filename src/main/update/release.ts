@@ -1,0 +1,162 @@
+import { homedir } from 'node:os'
+import type { ReleaseLevel, ReleaseOutcome, ReleaseState } from '../../shared/ipc'
+import type { ProjectConfig } from '../../shared/types'
+import { defaultGit, runLogged, withToolPath, type GitRunner, type SpawnFn } from './selfUpdate'
+
+export const RELEASE_LEVELS: readonly ReleaseLevel[] = ['patch', 'minor', 'major']
+const MAX_LISTED = 50
+
+/** develop（source）比 main（target）多出的提交数；没有（或分支不存在）返回 0。 */
+export async function countUnreleased(opts: { repoPath: string; source: string; target: string; git?: GitRunner }): Promise<number> {
+  const git = opts.git ?? defaultGit
+  const n = Number.parseInt((await git(opts.repoPath, ['rev-list', '--count', `${opts.target}..${opts.source}`])).trim(), 10)
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+/** 待发布内容：优先列出合并提交（即包含的任务），没有合并提交时列出普通提交；最多 50 条。 */
+export async function listUnreleased(opts: { repoPath: string; source: string; target: string; git?: GitRunner }): Promise<string[]> {
+  const git = opts.git ?? defaultGit
+  const range = `${opts.target}..${opts.source}`
+  const lines = (out: string): string[] => out.split('\n').map((l) => l.trim()).filter(Boolean)
+  const merges = lines(await git(opts.repoPath, ['log', '--oneline', '--merges', `--max-count=${MAX_LISTED}`, range]))
+  if (merges.length > 0) return merges
+  return lines(await git(opts.repoPath, ['log', '--oneline', `--max-count=${MAX_LISTED}`, range]))
+}
+
+export interface ReleaserDeps {
+  /** release 的来源分支名取自项目配置的主工作分支（develop），目标是发布分支（main） */
+  releaseBranch: string
+  getProject: () => Promise<ProjectConfig | undefined>
+  logDir: string
+  /** 状态变化时通知 */
+  onChange: (state: ReleaseState) => void
+  /** 发布成功后（写 release 事件等） */
+  onReleased?: (info: { version: string; level: ReleaseLevel; ahead: number }) => void
+  /** 确认对话框：返回 false 取消 */
+  confirm: (info: { level: ReleaseLevel; ahead: number; branch: string; releaseBranch: string }) => Promise<boolean>
+  git?: GitRunner
+  spawn?: SpawnFn
+  env?: NodeJS.ProcessEnv
+  home?: string
+  onError?: (message: string) => void
+}
+
+const IDLE: ReleaseState = { phase: 'idle' }
+
+/** 界面一键发布（D-2）：develop 有不在 main 中的提交时提示，确认后运行 scripts/release.sh。 */
+export class Releaser {
+  private current: ReleaseState = IDLE
+  private flight: Promise<void> | undefined
+  private lastError: string | undefined
+
+  constructor(private readonly deps: ReleaserDeps) {}
+
+  get state(): ReleaseState {
+    return this.current
+  }
+
+  private set(next: ReleaseState): void {
+    if (JSON.stringify(next) === JSON.stringify(this.current)) return
+    this.current = next
+    this.deps.onChange(next)
+  }
+
+  /** 单飞；发布进行中 / 刚发布完（等用户确认提示）时不改状态。 */
+  refresh(): Promise<void> {
+    this.flight ??= this.doRefresh().finally(() => {
+      this.flight = undefined
+    })
+    return this.flight
+  }
+
+  private async doRefresh(): Promise<void> {
+    if (this.current.phase === 'releasing') return
+    try {
+      const project = await this.deps.getProject()
+      const ahead = project
+        ? await countUnreleased({ repoPath: project.repoPath, source: project.mainBranch, target: this.deps.releaseBranch, git: this.deps.git })
+        : 0
+      this.lastError = undefined
+      if (ahead > 0) this.set({ phase: 'available', ahead, branch: project?.mainBranch ?? '', releaseBranch: this.deps.releaseBranch })
+      else if (this.current.phase === 'available') this.set(IDLE)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg !== this.lastError) {
+        this.lastError = msg
+        this.deps.onError?.(`检查待发布内容失败：${msg}`)
+      }
+    }
+  }
+
+  /** [查看]：待发布的合并提交列表。 */
+  async list(): Promise<string[]> {
+    const project = await this.deps.getProject()
+    if (!project) return []
+    return listUnreleased({ repoPath: project.repoPath, source: project.mainBranch, target: this.deps.releaseBranch, git: this.deps.git })
+  }
+
+  /** 确认后运行 scripts/release.sh <级别>；取消不做任何事；进行中拒绝重复触发。 */
+  async release(level: ReleaseLevel): Promise<ReleaseOutcome> {
+    if (!RELEASE_LEVELS.includes(level)) return { status: 'failed', error: `版本级别必须是 ${RELEASE_LEVELS.join(' / ')}` }
+    const cur = this.current
+    if (cur.phase === 'releasing') return { status: 'failed', error: '发布正在进行中' }
+    if (cur.phase !== 'available' && cur.phase !== 'failed') return { status: 'failed', error: '当前没有待发布的内容' }
+    // 先同步占位：之后的 await 期间，重复触发会被"进行中"拒绝。
+    this.set({ phase: 'releasing', level })
+    const project = await this.deps.getProject()
+    if (!project) {
+      this.set(cur)
+      return { status: 'failed', error: '找不到 app 自身所属的项目' }
+    }
+    const ahead = cur.phase === 'available' ? cur.ahead : 0
+    let confirmed: boolean
+    try {
+      confirmed = await this.deps.confirm({ level, ahead, branch: project.mainBranch, releaseBranch: this.deps.releaseBranch })
+    } catch (e) {
+      this.set(cur)
+      throw e
+    }
+    if (!confirmed) {
+      this.set(cur)
+      return { status: 'cancelled' }
+    }
+    const r = await runLogged({
+      repoPath: project.repoPath,
+      script: 'scripts/release.sh',
+      args: [level],
+      logDir: this.deps.logDir,
+      logPrefix: 'release',
+      label: '发布脚本',
+      env: withToolPath(this.deps.env ?? process.env, this.deps.home ?? homedir()),
+      spawn: this.deps.spawn,
+      onStart: (logFile) => this.set({ phase: 'releasing', level, logFile })
+    })
+    if (r.status === 'failed') {
+      this.set({ phase: 'failed', error: r.error, logFile: r.logFile })
+      return r
+    }
+    const version = await this.readVersion(project.repoPath)
+    this.set({ phase: 'done', version, logFile: r.logFile })
+    this.deps.onReleased?.({ version, level, ahead })
+    return { status: 'done', logFile: r.logFile, version }
+  }
+
+  /** 发布成功后读取发布分支上的版本号（失败不影响结果）。 */
+  private async readVersion(repoPath: string): Promise<string> {
+    try {
+      const text = await (this.deps.git ?? defaultGit)(repoPath, ['show', `${this.deps.releaseBranch}:package.json`])
+      const v: unknown = (JSON.parse(text) as { version?: unknown }).version
+      return typeof v === 'string' ? v : 'unknown'
+    } catch {
+      return 'unknown'
+    }
+  }
+
+  /** 关闭 done / failed 提示，并重新检查。 */
+  async dismiss(): Promise<void> {
+    if (this.current.phase === 'done' || this.current.phase === 'failed') {
+      this.set(IDLE)
+      await this.refresh()
+    }
+  }
+}

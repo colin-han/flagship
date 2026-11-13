@@ -465,6 +465,55 @@ describe('新版本提示与自动更新 (A1)', () => {
   })
 })
 
+describe('一键发布 (D-2)', () => {
+  const git = (_cwd: string, args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-list' ? '3' : args[0] === 'show' ? '{"version":"0.3.0"}' : '')
+  const fakeScript = (code: number): SpawnFn => () => {
+    const child = new EventEmitter()
+    queueMicrotask(() => child.emit('close', code))
+    return child as never
+  }
+  const make = (code = 0): AppController =>
+    makeController({ settings: { selfProject: 'alpha' }, update: { enabled: false, git }, release: { spawn: fakeScript(code) } })
+
+  it('只有 app 自身项目的窗口收到 available 状态；其他窗口 idle 且不能发布', async () => {
+    controller.dispose()
+    controller = make()
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', ahead: 3, releaseBranch: 'main' }))
+    expect(await controller.getReleaseStatus(2)).toEqual({ phase: 'idle' })
+    expect(sentTo(2, IPC_PUSH.releaseStatus)).toHaveLength(0)
+    await expect(controller.startRelease(2, 'patch')).rejects.toThrow('不是 app 自身项目')
+  })
+
+  it('发布成功：写 release 事件（含版本号），状态 done', async () => {
+    controller.dispose()
+    controller = make()
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getReleaseStatus(1)).phase).toBe('available'))
+    await controller.startRelease(1, 'minor')
+    expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'done', version: '0.3.0' })
+    await vi.waitFor(async () => {
+      const rel = (await controller.listEvents(1)).find((e) => e.kind === 'release')
+      expect(rel?.text).toContain('已发布 v0.3.0（minor，合入 3 个提交）')
+    })
+    expect(sentTo(1, IPC_PUSH.releaseStatus).map((x) => (x.args[0] as { phase: string }).phase)).toEqual(
+      expect.arrayContaining(['available', 'releasing', 'done'])
+    )
+    expect(await controller.listUnreleased(1)).toEqual([])
+  })
+
+  it('发布失败：状态 failed，不写 release 事件', async () => {
+    controller.dispose()
+    controller = make(1)
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getReleaseStatus(1)).phase).toBe('available'))
+    await controller.startRelease(1, 'patch')
+    expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'failed', error: '发布脚本退出码 1' })
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'release')).toBe(false)
+  })
+})
+
 describe('旧项目补齐 task-manager (TK-11)', () => {
   const legacyRoles = ['triage', 'architect', 'worker-1', 'reviewer']
 
