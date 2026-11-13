@@ -28,7 +28,7 @@ interface UiState {
   closeDetail(): void
   /** 回复/改状态后主动重新拉取看板（不等推送）。 */
   refreshBoard(): Promise<void>
-  /** Task 14 渲染新项目表单；这里只切换开关。 */
+  /** 显示新项目表单。 */
   openNewProject(): void
   closeNewProject(): void
   reportError(message: string): void
