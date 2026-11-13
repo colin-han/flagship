@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { createClaudeCli, defaultExec, resolveClaudeBinary, type ExecFn } from '../../../src/main/session/claudeCli'
 import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/envProfile'
 import { ensureTrusted } from '../../../src/main/session/trust'
@@ -146,6 +147,9 @@ describe('ensureTrusted', () => {
     ).rejects.toThrow(/不支持/)
   })
 })
+
+// defaultExec 测的是真实 execFile（不经 shell、不泄露 argv），必须启动真实子进程。
+vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
 describe('defaultExec', () => {
   const SECRET = 'SENTINEL-SECRET-123'

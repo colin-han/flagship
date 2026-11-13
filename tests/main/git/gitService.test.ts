@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import type { ProjectConfig, SessionConfig } from '../../../src/shared/types'
 import {
   GitSetupError,
@@ -12,6 +13,9 @@ import {
   ensureWorktree,
   resolveSessionCwd
 } from '../../../src/main/git/gitService'
+
+// 全部用例都在真实 git 仓库上操作：见 tests/helpers/timeouts.ts。
+vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
 const run = promisify(execFile)
 const git = async (cwd: string, ...args: string[]): Promise<string> =>

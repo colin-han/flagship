@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { APP_ACTOR, createProject, type CreateProjectDeps } from '../../../src/main/project/createProject'
 import { promptFilePath } from '../../../src/main/project/prompts'
 import { resolveAppPaths, type AppPaths } from '../../../src/main/paths'
@@ -11,6 +12,9 @@ import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { ProjectStore, defaultSessions } from '../../../src/main/store/projectStore'
 import type { ProjectConfig } from '../../../src/shared/types'
+
+// 用例里 beforeEach 初始化真实 git 仓库、createProject 创建真实 worktree：见 tests/helpers/timeouts.ts。
+vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
 const run = promisify(execFile)
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
