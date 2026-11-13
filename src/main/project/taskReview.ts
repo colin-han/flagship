@@ -1,0 +1,94 @@
+import type { EventKind, FlagshipEvent, SessionStatus, Task } from '../../shared/types'
+import { sanitizeInput, wrapInput } from './triageBridge'
+
+/** 默认走查间隔（分钟）；settings.taskReviewIntervalMin 可改，0 = 关闭。 */
+export const DEFAULT_TASK_REVIEW_INTERVAL_MIN = 30
+
+/** 看板上的任务变化（走查只关心这些事件）。 */
+export const TASK_CHANGE_KINDS: ReadonlySet<EventKind> = new Set(['task_created', 'task_updated', 'merge_requested', 'merge_result'])
+
+/** 未完成的任务状态（走查对象）。 */
+const UNFINISHED: ReadonlySet<Task['status']> = new Set(['todo', 'claimed', 'in_progress', 'review', 'rejected'])
+
+export const countUnfinished = (tasks: readonly Task[]): number => tasks.filter((t) => UNFINISHED.has(t.status)).length
+
+/** 自 afterSeq 以来的任务变化数。 */
+export function countTaskChanges(events: readonly FlagshipEvent[], afterSeq: number): number {
+  return events.filter((e) => e.seq > afterSeq && TASK_CHANGE_KINDS.has(e.kind)).length
+}
+
+export interface ReviewInput {
+  now: number
+  /** 上次走查（或开始跟踪）的时间 */
+  lastAt: number
+  /** 间隔（分钟）；0 = 关闭 */
+  intervalMin: number
+  /** 自上次走查以来的任务变化数 */
+  changes: number
+  unfinished: number
+  hasTaskManager: boolean
+}
+
+/** 是否该发走查事件：开启、有 task-manager、到了间隔、期间看板有变化、且存在未完成任务（避免空转）。 */
+export function shouldReview(i: ReviewInput): boolean {
+  if (i.intervalMin <= 0 || !i.hasTaskManager) return false
+  if (i.now - i.lastAt < i.intervalMin * 60_000) return false
+  return i.changes > 0 && i.unfinished > 0
+}
+
+export const reviewMessage = (changes: number): string => `[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 ${changes} 处变化）。`
+
+export interface SessionInjectorOptions {
+  write: (sessionName: string, text: string) => void
+  sessionName: string
+  getStatus: () => SessionStatus | undefined
+  /** 写入失败时回调（该条保留在队首，待下次 flush 重试） */
+  onError?: (e: unknown) => void
+}
+
+/**
+ * 向某个会话的 PTY 注入 app 事件（如走查）。与 TriageBridge 的区别：只在会话**空闲**时写出
+ * （忙碌时排队，等空闲再发，不打断它手上的活）；同一 key 的消息排队中不重复入队。
+ */
+export class SessionInjector {
+  private readonly queue: { key: string; text: string }[] = []
+  private flushing = false
+
+  constructor(private readonly opts: SessionInjectorOptions) {}
+
+  /** 入队（同 key 已在队列中则忽略）并尝试写出；返回是否入队。 */
+  enqueueOnce(key: string, text: string): boolean {
+    if (this.queue.some((q) => q.key === key)) return false
+    this.queue.push({ key, text: sanitizeInput(text) })
+    this.flush()
+    return true
+  }
+
+  get pending(): number {
+    return this.queue.length
+  }
+
+  /** 按序写出队列；不会抛出。会话不是 idle 时保留在队列里。 */
+  flush(): void {
+    if (this.flushing) return
+    this.flushing = true
+    try {
+      while (this.queue.length > 0) {
+        if (this.opts.getStatus() !== 'idle') return
+        try {
+          this.opts.write(this.opts.sessionName, wrapInput(this.queue[0].text))
+        } catch (e) {
+          try {
+            this.opts.onError?.(e)
+          } catch {
+            // 上报回调自身出错不能影响队列
+          }
+          return
+        }
+        this.queue.shift()
+      }
+    } finally {
+      this.flushing = false
+    }
+  }
+}
