@@ -8,6 +8,8 @@ import {
   envKeysFor,
   initialPromptFor,
   promptFilePath,
+  promptVersionOf,
+  readPromptVersion,
   renderPrompt,
   writePromptFiles
 } from '../../../src/main/project/prompts'
@@ -265,6 +267,66 @@ describe('例行走查与冲突裁决 (TK-33)', () => {
   })
 })
 
+describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
+  const tmVars = { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }
+
+  it('triage：明确的小改动 → task-manager 建任务；判别三条件、正反例；拿不准 → architect', () => {
+    const out = renderPrompt('triage', tmVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('**指令明确的小改动**（下面三条**同时满足**）→ 转给 task-manager：`flagship-task-manager`，由它直接建任务，不必经 architect')
+    expect(out).toContain('改动范围单一、明确')
+    expect(out).toContain('不涉及架构、数据模型、跨模块接口，也没有多个可选方案要取舍')
+    expect(out).toContain('用户原话已经足以写出验收条件')
+    expect(out).toContain('「把某按钮改成橙色」')
+    // 仍转 architect 的情形与反例
+    for (const s of ['新功能', '需要取舍或设计判断的', '会影响已有规则或流程的', '可能与已有任务冲突的', '用户在提问或讨论的', '「加一个导出功能」']) expect(out).toContain(s)
+    expect(out).toContain('其他情况（包括不确定、**拿不准**）→ 默认转给 `flagship-architect`，一律如此')
+  })
+
+  it('triage：名单里没有 task-manager 时退回 architect，渲染不报错', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('名单中目前没有 task-manager，这类指令也转给 architect')
+  })
+
+  it('task-manager：直接建任务的判别标准、三节任务正文、需要判断就停下转 architect、指定执行者、抄送与告知', () => {
+    const out = renderPrompt('task-manager', tmVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('## 直接建任务（指令明确的小改动）')
+    expect(out).toContain('三条**同时满足**才由你建')
+    expect(out).toContain('`task_create(title, body, priority, worker?)`')
+    for (const h of ['## 背景', '## 要做什么', '## 验收条件']) expect(out).toContain(h)
+    expect(out).toContain('引用用户原话')
+    expect(out).toContain('不做设计决定、不加用户没要求的东西')
+    expect(out).toContain('写的过程中发现需要判断就停下')
+    expect(out).toContain('用 SendMessage 原样转给 `flagship-architect`')
+    expect(out).toContain('TK-17 的指定执行者')
+    expect(out).toContain('`有新任务 TK-n 可认领`')
+    expect(out).toContain('**抄送一行**（任务号 + 标题）')
+    expect(out).toContain('`message_to_user` 告诉用户任务号')
+    // "你不做什么"同步：不再说不建任务
+    expect(out).not.toContain('`task_create` 不是你的活')
+    expect(out).toContain('新功能、需要取舍的、拆分大任务的一律转给 architect')
+  })
+
+  it('architect：收到 task-manager 抄送时复核，不重复建任务；公共规则说明 task-manager 只在小任务时建', () => {
+    const out = renderPrompt('architect', vars)
+    expect(out).toContain('## task-manager 抄送的任务')
+    expect(out).toContain('**复核**')
+    expect(out).toContain('**不要重复建任务**')
+    expect(out).toContain('`task_update(id, note=...)` 补充说明')
+    for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
+      const common = renderPrompt(role, vars)
+      expect(common).toContain('task-manager 只在"指令明确的小任务"时直接建')
+      expect(common).not.toContain('task-manager 只管看板，三者不建任务')
+    }
+  })
+
+  it('其他角色没有"直接建任务"一节', () => {
+    for (const role of ['triage', 'worker-1', 'reviewer']) expect(renderPrompt(role, vars)).not.toContain('## 直接建任务')
+  })
+})
+
 describe('认领即开工 (TK-48)', () => {
   it('worker：task_claim 后任务已是 in_progress，不再要求单独 task_update(in_progress)', () => {
     const out = renderPrompt('worker-1', vars)
@@ -430,7 +492,7 @@ describe('task-manager (TK-11)', () => {
     expect(out).toContain('# 角色：task-manager')
     expect(out).toContain('flagship-task-manager')
     for (const s of ['priority=', 'title=', 'status="cancelled"', 'message_to_user', 'question_to_user', 'SendMessage']) expect(out).toContain(s)
-    expect(out).toContain('不拆解新任务')
+    expect(out).toContain('只建指令明确的小任务')
     expect(out).toContain('不做任何 git 操作')
     expect(out).toContain('flagship-architect')
     // 自己没有任务：恢复步骤为空
@@ -561,5 +623,33 @@ describe('项目级附加提示词 (TK-44)', () => {
     await writePromptFiles(dir, ['reviewer', 'architect'], { ...vars, extraPrompts: { reviewer: 'REVIEWER-ONLY' } })
     expect(await readFile(promptFilePath(dir, 'reviewer'), 'utf8')).toContain('REVIEWER-ONLY')
     expect(await readFile(promptFilePath(dir, 'architect'), 'utf8')).not.toContain('REVIEWER-ONLY')
+  })
+})
+
+describe('提示词版本 (TK-55)', () => {
+  it('版本是规则部分的内容哈希：内容变化版本变；仅 memory 改动不改变版本', () => {
+    const base = renderPrompt('triage', vars)
+    const v = promptVersionOf(base)
+    expect(v).toMatch(/^[0-9a-f]{12}$/)
+    expect(promptVersionOf(base)).toBe(v)
+    // 只有"你的 memory"一节不同 → 同一版本
+    const withMemory = renderPrompt('triage', { ...vars, memories: { triage: '记一条新的持久性指令' } })
+    expect(withMemory).not.toBe(base)
+    expect(promptVersionOf(withMemory)).toBe(v)
+    // 规则部分变了（如项目附加提示词）→ 版本变
+    expect(promptVersionOf(renderPrompt('triage', { ...vars, extraPrompts: { triage: '新规则' } }))).not.toBe(v)
+    expect(promptVersionOf(renderPrompt('triage', { ...vars, goal: '另一个目标' }))).not.toBe(v)
+    // 不同角色的提示词版本不同
+    expect(promptVersionOf(renderPrompt('reviewer', vars))).not.toBe(v)
+  })
+
+  it('readPromptVersion：读取已写出的提示词文件；文件不存在为 undefined', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'prompts-ver-'))
+    expect(await readPromptVersion(dir, 'triage')).toBeUndefined()
+    await writePromptFiles(dir, ['triage'], vars)
+    const v1 = await readPromptVersion(dir, 'triage')
+    expect(v1).toBe(promptVersionOf(renderPrompt('triage', vars)))
+    await writePromptFiles(dir, ['triage'], { ...vars, extraPrompts: { triage: '规则变了' } })
+    expect(await readPromptVersion(dir, 'triage')).not.toBe(v1)
   })
 })

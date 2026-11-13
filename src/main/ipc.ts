@@ -158,6 +158,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.updateSession(e.sender.id, parse(role, r, 'role'), parse(sessionPatch, patch, 'patch'))
   )
   handle(IPC.getSettings, () => c.getSettings())
+  handle(IPC.getRestartGate, () => c.getRestartGate())
   handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))

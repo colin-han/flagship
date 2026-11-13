@@ -38,7 +38,7 @@ import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { parseMentions } from '../shared/mentions'
 import { createProject, sessionNamesOf } from './project/createProject'
-import { initialPromptFor, promptFilePath, promptVarsFor, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
+import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
 import { isWorker, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
@@ -70,6 +70,8 @@ import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchd
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
+import { RestartGate } from './restartGate'
+import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { defaultSessions, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
@@ -158,6 +160,8 @@ export interface AppControllerDeps {
   probeMcp?: () => Promise<boolean>
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
+  /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */
+  restartCountdownMs?: number
   /** 测试注入：替代真正执行 worktree 初始化命令 */
   worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
 }
@@ -232,6 +236,7 @@ export class AppController {
   private readonly bindings = new Map<WindowId, string>()
   private lastProject: string | undefined
   private readonly updater: SelfUpdater
+  private readonly restartGate: RestartGate
   private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
   private releaseTimer: ReturnType<typeof setInterval> | undefined
@@ -276,6 +281,16 @@ export class AppController {
       show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.revealProject(slug, ref) })
     })
     this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup })
+    this.restartGate = new RestartGate({
+      pendingHead: () => {
+        const s = this.updater.state
+        return s.phase === 'installed' && s.autoRestart === true ? s.head : undefined
+      },
+      blocked: () => this.restartBlocked.size > 0,
+      countdownMs: deps.restartCountdownMs,
+      onChange: (view) => this.deps.host.broadcast(IPC_PUSH.restartGate, view),
+      onCountdownEnd: () => void this.updater.recheck()
+    })
     this.updater = new SelfUpdater({
       enabled: deps.update?.enabled ?? false,
       autoUpdate: deps.settings.autoUpdate ?? true,
@@ -289,9 +304,13 @@ export class AppController {
       git: deps.update?.git,
       spawn: deps.update?.spawn,
       spawnWatchdog: deps.update?.spawnWatchdog,
-      canRestart: () => this.restartBlocked.size === 0,
+      canRestart: () => this.restartGate.evaluate(),
       relaunch: () => deps.host.relaunch(),
-      onChange: (state) => this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state),
+      onChange: (state) => {
+        this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state)
+        // 更新状态变化（装好 / 失败 / 回滚）：重新判定闸门，让各窗口的提示同步。
+        queueMicrotask(() => this.restartGate.evaluate())
+      },
       onBuildFailed: (state) => {
         if (deps.settings.notifications === false) return
         deps.host.notify({
@@ -442,6 +461,7 @@ export class AppController {
       writeMcpConfig: (sessionName, token) =>
         writeMcpConfig(dir, { port: paths.mcpPort, project: cfg.slug, session: sessionName, token }),
       promptFileFor: (role) => promptFilePath(dir, role),
+      promptVersionFor: (role) => readPromptVersion(dir, role),
       initialPromptFor
     })
     const bridge = new TriageBridge({
@@ -564,7 +584,10 @@ export class AppController {
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
     this.pendingDetail.delete(windowId)
-    if (this.restartBlocked.delete(windowId)) void this.updater.recheck()
+    if (this.restartBlocked.delete(windowId)) {
+      this.restartGate.evaluate()
+      void this.updater.recheck()
+    }
     const slug = this.bindings.get(windowId)
     if (slug === undefined) return
     this.bindings.delete(windowId)
@@ -1412,12 +1435,16 @@ export class AppController {
 
   /** 窗口上报是否有未提交输入 / 进行中提交；全部干净时，等待中的自动重启立即执行。 */
   async reportRestartBlocked(windowId: WindowId, blocked: boolean): Promise<void> {
-    if (blocked) {
-      this.restartBlocked.add(windowId)
-      return
-    }
-    this.restartBlocked.delete(windowId)
+    if (blocked) this.restartBlocked.add(windowId)
+    else this.restartBlocked.delete(windowId)
+    // 无论是出现还是解除阻塞都重新判定：blocked / countdown / restart 的迁移与窗口提示都由闸门统一处理。
+    this.restartGate.evaluate()
     await this.updater.recheck()
+  }
+
+  /** 当前重启闸门状态（新开的窗口启动时拉取）。 */
+  async getRestartGate(): Promise<GateView> {
+    return this.restartGate.view
   }
 
   // ---- 设置页（D5） ----
@@ -1545,6 +1572,7 @@ export class AppController {
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
     this.updater.stop()
+    this.restartGate.dispose()
     if (this.undeliveredTimer) clearInterval(this.undeliveredTimer)
     this.undeliveredTimer = undefined
     if (this.reviewTimer) clearInterval(this.reviewTimer)

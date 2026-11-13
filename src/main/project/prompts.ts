@@ -1,4 +1,5 @@
-import { mkdir } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import architectTpl from '../../../resources/prompts/architect.md?raw'
 import commonTpl from '../../../resources/prompts/common.md?raw'
@@ -161,6 +162,22 @@ export function initialPromptFor(role: string): string {
     return '请先调用 session_hello 完成启动自检，然后根据项目目标起草/完善 docs/requirements/，并在 D-1 中列出待澄清问题（文档改动走任务分支 + merge_request）。'
   }
   return '请先调用 session_hello 完成启动自检，然后待命。'
+}
+
+/** 提示词版本：规则部分（不含末尾"你的 memory"，memory 改动另有通知机制）的内容哈希。 */
+export function promptVersionOf(text: string): string {
+  const i = text.lastIndexOf('\n## 你的 memory\n')
+  return createHash('sha256').update(i >= 0 ? text.slice(0, i) : text).digest('hex').slice(0, 12)
+}
+
+/** 当前提示词文件的版本；文件不存在返回 undefined。 */
+export async function readPromptVersion(projectDir: string, role: string): Promise<string | undefined> {
+  try {
+    return promptVersionOf(await readFile(promptFilePath(projectDir, role), 'utf8'))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw e
+  }
 }
 
 export function promptFilePath(projectDir: string, role: string): string {
