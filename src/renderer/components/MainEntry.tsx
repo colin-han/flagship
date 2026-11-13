@@ -4,7 +4,7 @@ import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
-import { buildRouting, shortTarget, type Route } from '../routing'
+import { buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
@@ -26,30 +26,56 @@ function formatTime(ts: string): string {
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-function RouteBadges({ seq, routes, pending, undelivered }: { seq: number; routes: Route[]; pending: boolean; undelivered: boolean }): React.JSX.Element | null {
+function RouteBadges({
+  seq,
+  mentions,
+  routes,
+  pending,
+  undelivered
+}: {
+  seq: number
+  mentions?: string[]
+  routes: Route[]
+  pending: boolean
+  undelivered: boolean
+}): React.JSX.Element | null {
   const slug = useStore((s) => s.currentSlug)
   const resend = useStore((s) => s.resendInput)
-  // 超时仍没有转发记录：标为"未送达"（警示色），可重新发送（已转发的输入没有这个入口）。
-  if (routes.length === 0 && undelivered) {
-    return (
-      <span className="route-badges">
-        <span className="route-badge undelivered" title="超过 2 分钟没有被转发，triage 可能没有处理">
-          未送达
+  const badges = routeBadges(mentions, routes, undelivered)
+  // 没有 @ 指名也没有转发：沿用原来的"分诊中…"/"未送达"；超时未转发的输入（含 @ 指名的）都可重新发送。
+  if (badges.length === 0) {
+    if (undelivered) {
+      return (
+        <span className="route-badges">
+          <span className="route-badge undelivered" title="超过 2 分钟没有被转发，triage 可能没有处理">
+            未送达
+          </span>
+          <button type="button" className="btn small" onClick={() => void resend(seq)}>
+            重新发送
+          </button>
         </span>
+      )
+    }
+    return pending ? <span className="route-badge pending">分诊中…</span> : null
+  }
+  const stuck = routes.length === 0 && undelivered
+  return (
+    <span className="route-badges">
+      {badges.map((b) => (
+        <span
+          key={`${b.state}:${b.target}`}
+          className={`route-badge state-${b.state}`}
+          title={b.state === 'pending' ? '已 @ 指名，等 triage 转发后确认' : b.state === 'undelivered' ? '超过 2 分钟没有被转发，triage 可能没有处理' : b.summary}
+        >
+          → {shortTarget(b.target, slug)}
+          {b.state === 'pending' ? '（待确认）' : b.state === 'undelivered' ? '（未送达）' : ''}
+        </span>
+      ))}
+      {stuck ? (
         <button type="button" className="btn small" onClick={() => void resend(seq)}>
           重新发送
         </button>
-      </span>
-    )
-  }
-  if (routes.length === 0) return pending ? <span className="route-badge pending">分诊中…</span> : null
-  return (
-    <span className="route-badges">
-      {routes.map((r) => (
-        <span key={r.seq} className="route-badge" title={r.summary}>
-          → {shortTarget(r.target, slug)}
-        </span>
-      ))}
+      ) : null}
     </span>
   )
 }
@@ -121,7 +147,7 @@ function EventRow({ event, routes, pending, undelivered, level }: { event: Flags
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
         <span className="event-kind">{event.kind}</span>
-        {event.kind === 'user_input' ? <RouteBadges seq={event.seq} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
+        {event.kind === 'user_input' ? <RouteBadges seq={event.seq} mentions={event.mentions} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
         {event.ref ? (
           <button type="button" className="event-ref" onClick={() => openDetail(event.ref as string)}>
             {event.ref}

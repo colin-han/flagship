@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '../../src/shared/types'
-import { buildRouting, findUndelivered, UNDELIVERED_MS, UNDELIVERED_WINDOW_MS } from '../../src/shared/routing'
+import { buildRouting, findUndelivered, routeBadges, UNDELIVERED_MS, UNDELIVERED_WINDOW_MS, type Route } from '../../src/shared/routing'
 
 const T0 = Date.parse('2026-02-01T12:00:00Z')
 const at = (ms: number): string => new Date(T0 + ms).toISOString()
@@ -83,5 +83,45 @@ describe('buildRouting().undelivered', () => {
     const routed = [...resent, ev('routed', 5 * MIN, { inputSeq: 1, text: '→ p-a: x' })]
     expect(buildRouting(routed).undelivered.size).toBe(0)
     expect(buildRouting(routed).routes.has(1)).toBe(true)
+  })
+})
+
+describe('routeBadges（@ 指名角标，TK-55）', () => {
+  const route = (target: string, seq = 10, summary = 's'): Route => ({ target, summary, seq })
+
+  it('用户 @ 指名后立即显示目标，未转发前为 pending（待确认）', () => {
+    expect(routeBadges(['p-worker-2'], [], false)).toEqual([{ target: 'p-worker-2', state: 'pending' }])
+  })
+
+  it('收到该目标的关联 routed 后转为 confirmed（带摘要）', () => {
+    expect(routeBadges(['p-worker-2'], [route('p-worker-2', 11, '调颜色')], false)).toEqual([{ target: 'p-worker-2', state: 'confirmed', summary: '调颜色' }])
+  })
+
+  it('多个 @：已转发的 confirmed，其余仍 pending', () => {
+    expect(routeBadges(['p-a', 'p-b'], [route('p-b')], false)).toEqual([
+      { target: 'p-a', state: 'pending' },
+      { target: 'p-b', state: 'confirmed', summary: 's' }
+    ])
+  })
+
+  it('整条输入未送达（没有任何转发且已超时）：未确认的目标为 undelivered；已有转发时不算未送达', () => {
+    expect(routeBadges(['p-a', 'p-b'], [], true)).toEqual([
+      { target: 'p-a', state: 'undelivered' },
+      { target: 'p-b', state: 'undelivered' }
+    ])
+    expect(routeBadges(['p-a', 'p-b'], [route('p-b')], true).map((b) => b.state)).toEqual(['pending', 'confirmed'])
+  })
+
+  it('triage 转发给了没有被 @ 的会话：也显示为 confirmed，排在 @ 目标之后', () => {
+    expect(routeBadges(['p-a'], [route('p-c'), route('p-a')], false).map((b) => [b.target, b.state])).toEqual([
+      ['p-a', 'confirmed'],
+      ['p-c', 'confirmed']
+    ])
+  })
+
+  it('没有 @ 指名：只有已转发的角标（没有就没有）', () => {
+    expect(routeBadges(undefined, [], false)).toEqual([])
+    expect(routeBadges([], [route('p-x')], false)).toEqual([{ target: 'p-x', state: 'confirmed', summary: 's' }])
+    expect(routeBadges(undefined, [], true)).toEqual([])
   })
 })

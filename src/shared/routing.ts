@@ -106,3 +106,30 @@ export function findUndelivered(
     return !alertedAfter(events, e, attempt)
   })
 }
+
+/** 角标状态：pending = 用户 @ 指名、等 triage 转发确认（淡色）；confirmed = 已有关联的转发记录（实色）；undelivered = 超时仍未转发（橙色）。 */
+export type BadgeState = 'pending' | 'confirmed' | 'undelivered'
+
+export interface RouteBadge {
+  /** 目标会话名 */
+  target: string
+  state: BadgeState
+  summary?: string
+}
+
+/**
+ * 用户消息气泡右上角的目标角标：
+ * - 用户 @ 指名的目标立即显示（不依赖 triage）：已有该目标的转发记录为 confirmed，否则 pending；
+ *   这条输入整体未送达（没有任何转发且已超时）时，未确认的目标为 undelivered；
+ * - triage 转发给了未被 @ 的会话，也显示为 confirmed（排在 @ 目标之后）。
+ */
+export function routeBadges(mentions: readonly string[] | undefined, routes: readonly Route[], undelivered: boolean): RouteBadge[] {
+  const out: RouteBadge[] = []
+  for (const target of mentions ?? []) {
+    const r = routes.find((x) => x.target === target)
+    out.push(r ? { target, state: 'confirmed', summary: r.summary } : { target, state: routes.length === 0 && undelivered ? 'undelivered' : 'pending' })
+  }
+  const mentioned = new Set(mentions ?? [])
+  for (const r of routes) if (!mentioned.has(r.target)) out.push({ target: r.target, state: 'confirmed', summary: r.summary })
+  return out
+}
