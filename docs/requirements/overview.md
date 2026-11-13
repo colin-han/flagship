@@ -37,6 +37,12 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | **workers** | Claude Code 会话 | 主要的任务执行 agent。项目可配置 worker 数量、每个 worker 的模型与职责。每个 worker 有自己的 git worktree，在其中调研、改代码。改代码时每个 task 建新分支，完成后请求 reviewer 合并回**主工作分支** |
 | **worker manager** | Claude Code 会话 | 掌握 worker 的创建、删除、配置调整能力。triage 收到调整 worker 的指令时转发给它 |
 | **reviewer** | Claude Code 会话 | worker 请求合并时，检查分支的实现质量，并检查实现是否与 discussion 中已敲定的策略相悖 |
+| **task-manager** | Claude Code 会话（廉价模型，如 haiku） | 处理任务看板上的简单管理指令：调整优先级、改标题、取消任务、追加说明、查询并汇报任务状态；需要设计判断的转给 architect（TK-11） |
+
+会话分为两组（TK-10）：
+
+- **infra 组**：triage、reviewer、task-manager、worker manager 等基础设施会话。左栏默认折叠，折叠时仍显示异常标记。
+- **worker 组**：architect 与 worker-N 等执行实质工作的会话。
 
 ### 3.3 项目初始化时创建的实体
 
@@ -49,7 +55,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 - **左侧**：项目切换 + session 列表。
   - 最上端是**主交互入口**：外观与 session 界面类似，但严格来说不是一个终端会话——所有输入都转发给 triage，再由 triage 转发给工作会话；工作会话对 discussion list 的操作都在这里展示。
-  - 下方是各 agent 会话（worker、triage、reviewer、worker manager 等），每个对应一个运行 Claude Code 的终端会话。用户可随时查看任一会话的当前执行情况，也可直接在其中对话。
+  - 下方是各 agent 会话（worker、triage、reviewer、worker manager 等），每个对应一个运行 Claude Code 的终端会话。会话按 worker 组 / infra 组分组显示，infra 组默认折叠。用户可随时查看任一会话的当前执行情况，也可直接在其中对话。
 - **中间**：当前选中的会话（默认主入口）。
 - **右侧**：discussion list / task list / worker list，以**三段可折叠堆叠**方式展示，可看到每项的状态（是否需要用户参与，需要参与的置顶）。点击某项，滑出详情面板。
 
