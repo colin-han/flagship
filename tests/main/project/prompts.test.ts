@@ -8,6 +8,8 @@ import {
   envKeysFor,
   initialPromptFor,
   promptFilePath,
+  promptVersionOf,
+  readPromptVersion,
   renderPrompt,
   writePromptFiles
 } from '../../../src/main/project/prompts'
@@ -621,5 +623,33 @@ describe('项目级附加提示词 (TK-44)', () => {
     await writePromptFiles(dir, ['reviewer', 'architect'], { ...vars, extraPrompts: { reviewer: 'REVIEWER-ONLY' } })
     expect(await readFile(promptFilePath(dir, 'reviewer'), 'utf8')).toContain('REVIEWER-ONLY')
     expect(await readFile(promptFilePath(dir, 'architect'), 'utf8')).not.toContain('REVIEWER-ONLY')
+  })
+})
+
+describe('提示词版本 (TK-55)', () => {
+  it('版本是规则部分的内容哈希：内容变化版本变；仅 memory 改动不改变版本', () => {
+    const base = renderPrompt('triage', vars)
+    const v = promptVersionOf(base)
+    expect(v).toMatch(/^[0-9a-f]{12}$/)
+    expect(promptVersionOf(base)).toBe(v)
+    // 只有"你的 memory"一节不同 → 同一版本
+    const withMemory = renderPrompt('triage', { ...vars, memories: { triage: '记一条新的持久性指令' } })
+    expect(withMemory).not.toBe(base)
+    expect(promptVersionOf(withMemory)).toBe(v)
+    // 规则部分变了（如项目附加提示词）→ 版本变
+    expect(promptVersionOf(renderPrompt('triage', { ...vars, extraPrompts: { triage: '新规则' } }))).not.toBe(v)
+    expect(promptVersionOf(renderPrompt('triage', { ...vars, goal: '另一个目标' }))).not.toBe(v)
+    // 不同角色的提示词版本不同
+    expect(promptVersionOf(renderPrompt('reviewer', vars))).not.toBe(v)
+  })
+
+  it('readPromptVersion：读取已写出的提示词文件；文件不存在为 undefined', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'prompts-ver-'))
+    expect(await readPromptVersion(dir, 'triage')).toBeUndefined()
+    await writePromptFiles(dir, ['triage'], vars)
+    const v1 = await readPromptVersion(dir, 'triage')
+    expect(v1).toBe(promptVersionOf(renderPrompt('triage', vars)))
+    await writePromptFiles(dir, ['triage'], { ...vars, extraPrompts: { triage: '规则变了' } })
+    expect(await readPromptVersion(dir, 'triage')).not.toBe(v1)
   })
 })
