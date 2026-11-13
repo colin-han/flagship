@@ -142,6 +142,15 @@ describe('collaboration rules in prompts (R20)', () => {
   })
 })
 
+describe('worker prompt task-branch hygiene', () => {
+  it('says one task at a time, commit before switching, switch back for rejected tasks', () => {
+    const text = renderPrompt('worker-1', vars)
+    expect(text).toContain('一次只实现一个任务')
+    expect(text).toContain('切换到另一个任务分支之前，先提交')
+    expect(text).toContain('切回去')
+  })
+})
+
 describe('initialPromptFor', () => {
   it('architect drafts requirements, others wait', () => {
     expect(initialPromptFor('architect')).toContain('session_hello')

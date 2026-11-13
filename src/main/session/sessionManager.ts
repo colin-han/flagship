@@ -179,7 +179,8 @@ export class SessionManager extends EventEmitter {
       const all = await this.readRecords()
       const next = fn(all[name])
       all[name] = next
-      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n')
+      // 含 MCP 令牌：仅本人可读写。
+      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 })
       this.records = all
       this.recordsLoaded = true
       return next

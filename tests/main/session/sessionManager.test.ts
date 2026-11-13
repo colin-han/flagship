@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -145,6 +145,11 @@ describe('SessionManager', () => {
     expect(m2.tokenFor('flagship-triage')).toBeUndefined()
     await m2.start('triage')
     expect(m2.tokenFor('flagship-triage')).toBe(tok)
+  })
+
+  it('sessions.json (contains MCP tokens) is written with mode 0600', async () => {
+    await make().start('triage')
+    expect((await stat(sessionsFile())).mode & 0o777).toBe(0o600)
   })
 
   it('trusts repo for repo cwd and ensures worktree + trust for worktree cwd', async () => {

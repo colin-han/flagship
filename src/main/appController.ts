@@ -356,6 +356,8 @@ export class AppController {
      } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message }
+      // 非预期失败：记录堆栈便于排查（错误对象不含令牌等敏感值）。
+      console.error(`[项目] 创建项目 ${cfg.slug} 失败：`, e instanceof Error ? (e.stack ?? message) : message)
       return { ok: false, message }
      }
     })

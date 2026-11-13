@@ -3,7 +3,7 @@ import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared
 import { useStore } from '../store'
 import { isTaskDone } from '../attention'
 import { Markdown } from './Markdown'
-import { DISCUSSION_STATUS_LABEL, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import { DISCUSSION_STATUS_LABEL, TASK_STATUS_LABEL, WORKER_REF_PREFIX, detailKindOf } from './labels'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -164,7 +164,8 @@ export function DetailDrawer(): React.JSX.Element | null {
 
   let title: string
   let content: React.JSX.Element
-  if (detailRef.startsWith(WORKER_REF_PREFIX)) {
+  const kind = detailKindOf(detailRef)
+  if (kind === 'session') {
     const name = detailRef.slice(WORKER_REF_PREFIX.length)
     const session = sessions.find((s) => s.name === name)
     title = name
@@ -173,14 +174,17 @@ export function DetailDrawer(): React.JSX.Element | null {
     ) : (
       <div className="empty-hint">未找到该会话</div>
     )
-  } else if (detailRef.startsWith('TK-')) {
+  } else if (kind === 'task') {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
     content = task ? <TaskDetail t={task} /> : <div className="empty-hint">未找到该任务</div>
-  } else {
+  } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? `${d.id} ${d.title}` : detailRef
     content = d ? <DiscussionDetail key={d.id} d={d} /> : <div className="empty-hint">未找到该讨论</div>
+  } else {
+    title = detailRef
+    content = <div className="empty-hint">无法显示该引用的详情</div>
   }
 
   return (

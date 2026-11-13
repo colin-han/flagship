@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
+import { eventRefTarget } from './labels'
 import { Markdown } from './Markdown'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -20,7 +21,9 @@ function formatTime(ts: string): string {
 
 function EventRow({ event }: { event: FlagshipEvent }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
+  const sessions = useStore((s) => s.sessions)
   const cls = kindClass(event.kind)
+  const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name)) : null
   const summary = event.text.split('\n')[0]
   return (
     <div className={`event ${cls}`}>
@@ -28,10 +31,12 @@ function EventRow({ event }: { event: FlagshipEvent }): React.JSX.Element {
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
         <span className="event-kind">{event.kind}</span>
-        {event.ref ? (
-          <button type="button" className="event-ref" onClick={() => openDetail(event.ref as string)}>
+        {target ? (
+          <button type="button" className="event-ref" onClick={() => openDetail(target)}>
             {event.ref}
           </button>
+        ) : event.ref ? (
+          <span className="event-ref-text">{event.ref}</span>
         ) : null}
       </div>
       {event.kind === 'post_to_user' ? (
