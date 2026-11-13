@@ -1,0 +1,288 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ClaudeCli } from '../../../src/main/session/claudeCli'
+import type { StartSpec } from '../../../src/main/session/envProfile'
+import { SessionManager, type SessionManagerDeps } from '../../../src/main/session/sessionManager'
+import { EventLog } from '../../../src/main/store/eventLog'
+import { resolveAppPaths } from '../../../src/main/paths'
+import type { AgentListEntry, ProjectConfig } from '../../../src/shared/types'
+
+const project: ProjectConfig = {
+  slug: 'flagship',
+  name: 'Flagship',
+  repoPath: '/repo',
+  mainBranch: 'main',
+  goal: 'g',
+  worktreeRoot: '/wt',
+  sessions: [
+    { role: 'triage', model: 'sonnet', cwd: 'repo', envProfile: 'claude-official' },
+    { role: 'architect', model: 'opus', cwd: 'repo', envProfile: 'claude-official' },
+    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
+    { role: 'reviewer', model: 'opus', cwd: 'integration', envProfile: 'claude-official' }
+  ]
+}
+
+let tmp: string
+let alive: AgentListEntry[]
+let listError: Error | undefined
+let starts: StartSpec[]
+let startError: Error | undefined
+let cli: ClaudeCli
+let events: EventLog
+let paths: ReturnType<typeof resolveAppPaths>
+let trusted: string[]
+let worktrees: string[]
+let trustError: ((dir: string) => Error | undefined) | undefined
+
+function entry(name: string, extra: Partial<AgentListEntry> = {}): AgentListEntry {
+  return { id: `bg-${name}`, sessionId: `sid-${name}`, name, cwd: '/x', kind: 'background', pid: 1, status: 'idle', ...extra }
+}
+
+function make(extra: Partial<SessionManagerDeps> = {}): SessionManager {
+  return new SessionManager({
+    cli,
+    events,
+    paths,
+    project,
+    writeMcpConfig: async (name, token) => `/mcp/${name}-${token.slice(0, 4)}.json`,
+    promptFileFor: (r) => `/prompts/${r}.md`,
+    initialPromptFor: (r) => `hello ${r}`,
+    pollMs: 1000,
+    git: {
+      resolveSessionCwd: async (_cfg, s) =>
+        s.cwd === 'repo' ? { dir: '/repo' } : { dir: `/wt/${s.role}`, branch: `b/${s.role}`, createFrom: 'main' },
+      ensureWorktree: async (_repo, dir) => {
+        worktrees.push(dir)
+        return 'created'
+      }
+    },
+    ensureTrusted: async (dir) => {
+      const err = trustError?.(dir)
+      if (err) throw err
+      trusted.push(dir)
+    },
+    ...extra
+  })
+}
+
+const sessionsFile = (): string => join(paths.projectDir('flagship'), 'sessions.json')
+
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'sessmgr-'))
+  paths = resolveAppPaths({ appDataDir: tmp, isPackaged: true })
+  events = new EventLog(paths.projectDir('flagship'))
+  alive = []
+  listError = undefined
+  starts = []
+  startError = undefined
+  trusted = []
+  worktrees = []
+  trustError = undefined
+  cli = {
+    start: async (spec) => {
+      if (startError) throw startError
+      starts.push(spec)
+      return { bgId: `bg-${spec.name}` }
+    },
+    stop: async () => undefined,
+    listAlive: async () => {
+      if (listError) throw listError
+      return alive
+    }
+  }
+})
+afterEach(async () => {
+  vi.useRealTimers()
+  await rm(tmp, { recursive: true, force: true })
+})
+
+describe('SessionManager', () => {
+  it('reconcile does not start sessions that are alive', async () => {
+    alive = [entry('flagship-triage')]
+    const m = make()
+    await m.reconcile()
+    expect(starts.map((s) => s.name).sort()).toEqual([
+      'flagship-architect',
+      'flagship-reviewer',
+      'flagship-worker-1'
+    ])
+    const triage = m.list().find((s) => s.role === 'triage')
+    expect(triage).toMatchObject({ bgId: 'bg-flagship-triage', sessionId: 'sid-flagship-triage', status: 'idle' })
+  })
+
+  it('reconcile resumes with saved sessionId', async () => {
+    const m0 = make()
+    await m0.reconcile() // creates records with tokens
+    const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, Record<string, string>>
+    saved['flagship-architect'].sessionId = 'old-sid'
+    await writeFile(sessionsFile(), JSON.stringify(saved))
+    starts = []
+    await make().reconcile()
+    const arch = starts.find((s) => s.name === 'flagship-architect')
+    expect(arch?.resumeSessionId).toBe('old-sid')
+    expect(starts.find((s) => s.name === 'flagship-triage')?.resumeSessionId).toBeUndefined()
+  })
+
+  it('generates a token on first start, persists and reuses it', async () => {
+    const m = make()
+    await m.start('triage')
+    const tok = m.tokenFor('flagship-triage')
+    expect(tok).toMatch(/^[0-9a-f]{64}$/)
+    const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { token: string; bgId: string; cwd: string }>
+    expect(saved['flagship-triage']).toMatchObject({ token: tok, bgId: 'bg-flagship-triage', cwd: '/repo' })
+    const m2 = make()
+    expect(m2.tokenFor('flagship-triage')).toBeUndefined()
+    await m2.start('triage')
+    expect(m2.tokenFor('flagship-triage')).toBe(tok)
+  })
+
+  it('trusts repo for repo cwd and ensures worktree + trust for worktree cwd', async () => {
+    const m = make()
+    await m.start('triage')
+    await m.start('worker-1')
+    expect(worktrees).toEqual(['/wt/worker-1'])
+    expect(trusted).toEqual(['/repo', '/wt/worker-1'])
+    expect(starts[1].cwd).toBe('/wt/worker-1')
+  })
+
+  it('start failure marks failed and logs error event', async () => {
+    startError = new Error('boom stderr')
+    const m = make()
+    await m.start('triage')
+    const s = m.list().find((x) => x.role === 'triage')
+    expect(s).toMatchObject({ status: 'failed', error: 'boom stderr' })
+    const evs = await events.list()
+    expect(evs.some((e) => e.kind === 'error' && e.text.includes('boom stderr'))).toBe(true)
+  })
+
+  it('trust failure marks that session failed while others are still attempted', async () => {
+    trustError = (dir) => (dir === '/wt/worker-1' ? new Error('未信任') : undefined)
+    const m = make()
+    await m.reconcile()
+    expect(m.list().find((s) => s.role === 'worker-1')).toMatchObject({ status: 'failed', error: '未信任' })
+    expect(starts.map((s) => s.name)).toContain('flagship-reviewer')
+    expect(starts.map((s) => s.name)).not.toContain('flagship-worker-1')
+    expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('未信任'))).toBe(true)
+  })
+
+  it('unknown env profile fails with a clear error', async () => {
+    const m = make({ project: { ...project, sessions: [{ ...project.sessions[0], envProfile: 'nope' }] } })
+    await m.start('triage')
+    const s = m.list()[0]
+    expect(s.status).toBe('failed')
+    expect(s.error).toContain('nope')
+    expect(starts).toHaveLength(0)
+  })
+
+  it('hello mismatch marks session envOk=false and logs event', async () => {
+    const m = make()
+    const r = m.recordHello('flagship-triage', {
+      model: 'm',
+      env: { ANTHROPIC_BASE_URL: 'set', ANTHROPIC_API_KEY: 'empty', ANTHROPIC_MODEL: 'unset' }
+    })
+    expect(r.ok).toBe(false)
+    expect(r.mismatches).toContain('ANTHROPIC_BASE_URL')
+    expect(m.list().find((s) => s.role === 'triage')?.envOk).toBe(false)
+    await vi.waitFor(async () => {
+      const evs = (await events.list()).filter((e) => e.kind === 'session_env_mismatch')
+      expect(evs).toHaveLength(1)
+      expect(evs[0].text).toContain('ANTHROPIC_BASE_URL')
+      expect(evs[0].text).not.toMatch(/\bset\b/)
+    })
+  })
+
+  it('hello ok when all clear keys are empty/unset', () => {
+    const m = make()
+    const env: Record<string, 'empty'> = {}
+    for (const k of [
+      'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
+      'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+      'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_OAUTH_TOKEN',
+      'CLAUDE_CODE_SUBAGENT_MODEL', 'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_BEDROCK_BASE_URL', 'ANTHROPIC_VERTEX_BASE_URL',
+      'ANTHROPIC_VERTEX_PROJECT_ID', 'ANTHROPIC_FOUNDRY_API_KEY', 'ANTHROPIC_FOUNDRY_BASE_URL',
+      'ANTHROPIC_FOUNDRY_RESOURCE', 'AWS_BEARER_TOKEN_BEDROCK'
+    ]) env[k] = 'empty'
+    expect(m.recordHello('flagship-triage', { model: 'm', env })).toEqual({ ok: true, mismatches: [] })
+    expect(m.list().find((s) => s.role === 'triage')?.envOk).toBe(true)
+  })
+
+  // 只伪造 setInterval/Date：文件 IO 与锁依赖真实 setTimeout，不能一起伪造。
+  const fake = (): void => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+  }
+  const tick = (m: SessionManager): Promise<void> => {
+    const done = new Promise<void>((resolve) => m.once('polled', resolve))
+    vi.advanceTimersByTime(1000)
+    return done
+  }
+  const statusOf = (m: SessionManager): string | undefined => m.list().find((s) => s.role === 'triage')?.status
+
+  it('polling maps status, refreshes ids, and marks offline', async () => {
+    fake()
+    alive = [entry('flagship-triage', { status: 'busy' })]
+    const m = make()
+    m.startPolling()
+    await tick(m)
+    expect(statusOf(m)).toBe('busy')
+    alive = [entry('flagship-triage', { status: 'waiting', sessionId: 'new-sid' })]
+    await tick(m)
+    expect(m.list().find((s) => s.role === 'triage')).toMatchObject({ status: 'waiting', sessionId: 'new-sid' })
+    alive = [entry('flagship-triage', { status: 'idle', sessionId: 'new-sid' })]
+    await tick(m)
+    alive = []
+    await tick(m)
+    expect(statusOf(m)).toBe('offline')
+    m.stopPolling()
+    const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string }>
+    expect(saved['flagship-triage'].sessionId).toBe('new-sid')
+    const texts = (await events.list()).filter((e) => e.kind === 'session_status').map((e) => e.text)
+    expect(texts.some((t) => t.includes('offline'))).toBe(true)
+  })
+
+  it('busy<->idle flips write no session_status event', async () => {
+    fake()
+    alive = [entry('flagship-triage', { status: 'busy' })]
+    const m = make()
+    m.startPolling()
+    await tick(m)
+    const before = (await events.list()).length
+    alive = [entry('flagship-triage', { status: 'idle' })]
+    await tick(m)
+    alive = [entry('flagship-triage', { status: 'busy' })]
+    await tick(m)
+    m.stopPolling()
+    expect(statusOf(m)).toBe('busy')
+    expect((await events.list()).length).toBe(before)
+  })
+
+  it('poll errors log one error event until the message changes', async () => {
+    fake()
+    listError = new Error('e1')
+    const m = make()
+    m.startPolling()
+    await tick(m)
+    await tick(m)
+    await tick(m)
+    listError = new Error('e2')
+    await tick(m)
+    m.stopPolling()
+    const errs = (await events.list()).filter((e) => e.kind === 'error')
+    expect(errs).toHaveLength(2)
+  })
+
+  it('stop calls cli.stop and marks offline; restart stops then starts', async () => {
+    const stops: string[] = []
+    cli.stop = async (n) => {
+      stops.push(n)
+    }
+    const m = make()
+    await m.start('triage')
+    await m.restart('triage')
+    expect(stops).toEqual(['flagship-triage'])
+    expect(starts).toHaveLength(2)
+    await m.stop('triage')
+    expect(m.list().find((s) => s.role === 'triage')?.status).toBe('offline')
+  })
+})
