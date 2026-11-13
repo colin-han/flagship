@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { SessionConfig } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
-import { buildProjectConfig, errMsg, missingReason, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
+import { buildProjectConfig, errMsg, missingReason, nextFormState, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
@@ -26,6 +26,7 @@ export function NewProjectForm(): React.JSX.Element {
   const [preview, setPreview] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirmBranch, setConfirmBranch] = useState<string | null>(null)
   const rootSeq = useRef(0)
 
   useEffect(() => {
@@ -35,7 +36,10 @@ export function NewProjectForm(): React.JSX.Element {
       .catch((e: unknown) => setError(`加载默认会话配置失败：${errMsg(e)}`))
   }, [])
 
-  const patch = (p: Partial<NewProjectFormValues>): void => setForm((f) => ({ ...f, ...p }))
+  const patch = (p: Partial<NewProjectFormValues>): void => {
+    setConfirmBranch(null)
+    setForm((f) => ({ ...f, ...p }))
+  }
 
   const setName = (name: string): void => patch({ name, ...(slugTouched ? {} : { slug: slugify(name) }) })
 
@@ -69,19 +73,30 @@ export function NewProjectForm(): React.JSX.Element {
   const reason = defaults.length === 0 ? '正在加载默认会话配置…' : missingReason(form)
   const ready = reason === null
 
-  const submit = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
+  const run = async (createBranch: boolean): Promise<void> => {
     if (!ready || submitting) return
     setSubmitting(true)
     setError(null)
+    setConfirmBranch(null)
     try {
       // 成功后由 onProjectChanged 推送切换到新项目并关闭表单。
-      await window.flagship.createProject(buildProjectConfig(form, defaults))
+      const result = await window.flagship.createProject(
+        buildProjectConfig(form, defaults),
+        createBranch ? { createMainBranchFrom: 'main' } : undefined
+      )
+      const next = nextFormState(result)
+      if (next.kind === 'confirmBranch') setConfirmBranch(next.branch)
+      else if (next.kind === 'error') setError(next.message)
     } catch (err) {
       setError(errMsg(err))
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const submit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault()
+    await run(false)
   }
 
   return (
@@ -164,6 +179,21 @@ export function NewProjectForm(): React.JSX.Element {
           </label>
         ))}
       </fieldset>
+      {confirmBranch && (
+        <div className="form-error" role="alertdialog">
+          <p>
+            主工作分支 <code>{confirmBranch}</code> 不存在。是否从 <code>main</code> 创建该分支？
+          </p>
+          <div className="row actions">
+            <button type="button" className="btn primary" onClick={() => void run(true)} disabled={submitting}>
+              创建分支并继续
+            </button>
+            <button type="button" className="btn" onClick={() => setConfirmBranch(null)} disabled={submitting}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
       {error && (
         <div className="form-error" role="alert">
           {error}

@@ -42,6 +42,11 @@ const projectConfig = z
     if (new Set(roles).size !== roles.length) ctx.addIssue({ code: 'custom', message: '角色名不能重复' })
     if (!roles.includes('triage')) ctx.addIssue({ code: 'custom', message: '必须包含 triage 角色' })
   })
+// 作为 git branch 的基线参数：禁止以 - 开头
+const createProjectOpts = z
+  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional() })
+  .strict()
+  .optional()
 const name = z.string().min(1).max(200)
 const text = z.string().min(1).max(MAX_TEXT)
 const ptyData = z.string().max(MAX_TEXT)
@@ -76,10 +81,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     })
   }
   handle(IPC.listProjects, () => c.listProjects())
-  handle(IPC.createProject, (_e, cfg: unknown) => {
+  handle(IPC.createProject, (_e, cfg: unknown, opts: unknown) => {
     const parsed: ProjectConfig = parse(projectConfig, cfg, 'cfg')
     validateSlug(parsed.slug)
-    return c.createProject(parsed)
+    return c.createProject(parsed, parse(createProjectOpts, opts ?? undefined, 'opts'))
   })
   handle(IPC.openProject, (_e, slug: unknown) => c.openProject(slugArg(slug)))
   handle(IPC.getSessions, () => c.getSessions())

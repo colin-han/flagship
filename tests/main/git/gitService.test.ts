@@ -9,6 +9,7 @@ import {
   GitSetupError,
   assertRepoAndBranch,
   branchCheckedOutAt,
+  createBranch,
   ensureWorktree,
   resolveSessionCwd
 } from '../../../src/main/git/gitService'
@@ -132,5 +133,21 @@ describe('resolveSessionCwd', () => {
       dir: path.join(tmp, 'wts', 'integration'),
       branch: 'develop'
     })
+  })
+})
+
+describe('createBranch', () => {
+  it('creates the branch from the base without checking it out', async () => {
+    await createBranch(repo, 'feature', 'main')
+    expect(await git(repo, 'rev-parse', 'feature')).toBe(await git(repo, 'rev-parse', 'main'))
+    expect(await git(repo, 'branch', '--show-current')).toBe('main')
+  })
+  it('fails in Chinese when the base does not exist, creating nothing', async () => {
+    await expect(createBranch(repo, 'feature', 'nope')).rejects.toThrow(/nope/)
+    await expect(createBranch(repo, 'feature', 'nope')).rejects.toMatchObject({ code: 'BASE_MISSING' })
+    expect(await git(repo, 'branch', '--list', 'feature')).toBe('')
+  })
+  it('assertRepoAndBranch reports BRANCH_MISSING with the branch', async () => {
+    await expect(assertRepoAndBranch(repo, 'nope')).rejects.toMatchObject({ code: 'BRANCH_MISSING', branch: 'nope' })
   })
 })

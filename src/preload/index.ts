@@ -11,7 +11,7 @@ function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => voi
 
 const api: FlagshipApi = {
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
-  createProject: (cfg) => ipcRenderer.invoke(IPC.createProject, cfg),
+  createProject: (cfg, opts) => ipcRenderer.invoke(IPC.createProject, cfg, opts),
   openProject: (slug) => ipcRenderer.invoke(IPC.openProject, slug),
   getSessions: () => ipcRenderer.invoke(IPC.getSessions),
   sessionAction: (role, action) => ipcRenderer.invoke(IPC.sessionAction, role, action),

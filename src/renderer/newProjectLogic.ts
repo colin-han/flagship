@@ -1,3 +1,4 @@
+import type { CreateProjectResult } from '@shared/ipc'
 import type { ProjectConfig, SessionConfig } from '@shared/types'
 
 /** 与主进程 projectStore 的 slug 规则一致，仅用于即时反馈。 */
@@ -50,4 +51,16 @@ export function missingReason(form: NewProjectFormValues): string | null {
   if (form.mainBranch.trim() === '') return '请填写主工作分支'
   if (form.worktreeRoot.trim() === '') return '请填写 worktree 根目录'
   return null
+}
+
+export type FormOutcome =
+  | { kind: 'done' }
+  | { kind: 'confirmBranch'; branch: string }
+  | { kind: 'error'; message: string }
+
+/** 把 createProject 的结构化结果映射为表单状态：主分支缺失时进入确认区，其余失败显示错误。 */
+export function nextFormState(result: CreateProjectResult): FormOutcome {
+  if (result.ok) return { kind: 'done' }
+  if (result.code === 'BRANCH_MISSING' && result.branch) return { kind: 'confirmBranch', branch: result.branch }
+  return { kind: 'error', message: result.message }
 }

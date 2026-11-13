@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { IPC_PUSH, type SessionAction } from '../shared/ipc'
+import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult, type SessionAction } from '../shared/ipc'
+import { GitSetupError } from './git/gitService'
 import type {
   Discussion,
   DiscussionStatus,
@@ -297,8 +298,10 @@ export class AppController {
     return this.store.list()
   }
 
-  createProject(cfg: ProjectConfig): Promise<void> {
-    return this.serial(async () => {
+  /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */
+  createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult> {
+    return this.serial(async (): Promise<CreateProjectResult> => {
+     try {
       validateSlug(cfg.slug)
       const ctx = this.buildContext(cfg)
       await createProject(cfg, {
@@ -313,7 +316,13 @@ export class AppController {
             await this.startTeam(ctx)
           }
         })
-      })
+      }, opts)
+      return { ok: true }
+     } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message }
+      return { ok: false, message }
+     }
     })
   }
 

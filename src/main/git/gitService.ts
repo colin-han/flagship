@@ -6,10 +6,16 @@ import type { ProjectConfig, SessionConfig } from '../../shared/types'
 
 const execFileAsync = promisify(execFile)
 
+export type GitSetupErrorCode = 'BRANCH_MISSING' | 'NOT_A_REPO' | 'BASE_MISSING'
+
 export class GitSetupError extends Error {
-  constructor(message: string) {
+  readonly code?: GitSetupErrorCode
+  readonly branch?: string
+  constructor(message: string, extra: { code?: GitSetupErrorCode; branch?: string } = {}) {
     super(message)
     this.name = 'GitSetupError'
+    this.code = extra.code
+    this.branch = extra.branch
   }
 }
 
@@ -46,10 +52,22 @@ export async function assertRepoAndBranch(repoPath: string, branch: string): Pro
   try {
     await git(repoPath, ['rev-parse', '--git-dir'])
   } catch {
-    throw new GitSetupError(`${repoPath} 不是 git 仓库（需要分支 ${branch}）`)
+    throw new GitSetupError(`${repoPath} 不是 git 仓库（需要分支 ${branch}）`, { code: 'NOT_A_REPO', branch })
   }
   if (!(await branchExists(repoPath, branch))) {
-    throw new GitSetupError(`仓库 ${repoPath} 中不存在分支 ${branch}`)
+    throw new GitSetupError(`仓库 ${repoPath} 中不存在分支 ${branch}`, { code: 'BRANCH_MISSING', branch })
+  }
+}
+
+/** 从 `from` 创建分支 `branch`：只建分支，不检出、不改工作目录。 */
+export async function createBranch(repoPath: string, branch: string, from: string): Promise<void> {
+  if (!(await branchExists(repoPath, from))) {
+    throw new GitSetupError(`无法创建分支 ${branch}：基线分支 ${from} 不存在`, { code: 'BASE_MISSING', branch: from })
+  }
+  try {
+    await git(repoPath, ['branch', '--', branch, from])
+  } catch (e) {
+    throw new GitSetupError(`从 ${from} 创建分支 ${branch} 失败：${errText(e)}`)
   }
 }
 
