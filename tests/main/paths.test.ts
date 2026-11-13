@@ -1,0 +1,27 @@
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { resolveAppPaths } from '../../src/main/paths'
+
+describe('resolveAppPaths', () => {
+  it('dev 环境使用 Flagship-dev、端口 47822 与 -dev- 会话名', () => {
+    const p = resolveAppPaths({ appDataDir: '/data', isPackaged: false })
+    expect(p.isDev).toBe(true)
+    expect(p.dataDir).toBe(join('/data', 'Flagship-dev'))
+    expect(p.mcpPort).toBe(47822)
+    expect(p.sessionName('flagship', 'triage')).toBe('flagship-dev-triage')
+    expect(p.projectDir('flagship')).toBe(join('/data', 'Flagship-dev', 'projects', 'flagship'))
+  })
+
+  it('prod 环境使用 Flagship、端口 47821', () => {
+    const p = resolveAppPaths({ appDataDir: '/data', isPackaged: true })
+    expect(p.isDev).toBe(false)
+    expect(p.dataDir).toBe(join('/data', 'Flagship'))
+    expect(p.mcpPort).toBe(47821)
+    expect(p.sessionName('flagship', 'triage')).toBe('flagship-triage')
+  })
+
+  it('settings.mcpPort 覆盖默认端口', () => {
+    expect(resolveAppPaths({ appDataDir: '/d', isPackaged: true, settings: { mcpPort: 5000 } }).mcpPort).toBe(5000)
+    expect(resolveAppPaths({ appDataDir: '/d', isPackaged: false, settings: { mcpPort: 5001 } }).mcpPort).toBe(5001)
+  })
+})
