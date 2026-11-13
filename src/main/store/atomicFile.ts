@@ -1,29 +1,19 @@
 import { randomBytes } from 'node:crypto'
-import { access, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import lockfile from 'proper-lockfile'
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await access(path)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** 对目标文件加互斥锁；目标不存在时锁其目录下的 `.lock` 文件。 */
+/**
+ * 对专用锁文件加互斥锁：lockTarget 始终视为专用锁文件路径，不存在则（连同目录）创建空文件后再锁，
+ * 不会根据存在性切换锁对象。调用方只应传专用锁文件（如 `<projectDir>/board.lock`）。
+ */
 export async function withLock<T>(lockTarget: string, fn: () => Promise<T>): Promise<T> {
-  let target = lockTarget
-  if (!(await exists(target))) {
-    const dir = dirname(lockTarget)
-    await mkdir(dir, { recursive: true })
-    target = join(dir, '.lock')
-    if (!(await exists(target))) await writeFile(target, '', { flag: 'a' })
-  }
-  const release = await lockfile.lock(target, {
+  await mkdir(dirname(lockTarget), { recursive: true })
+  await writeFile(lockTarget, '', { flag: 'a' })
+  const release = await lockfile.lock(lockTarget, {
     stale: 10000,
-    retries: { retries: 200, factor: 1, minTimeout: 5, maxTimeout: 20 }
+    // 5ms 起按 1.5 倍退避、单次上限 100ms，最坏累计等待约 20s（>= stale 10s）
+    retries: { retries: 200, factor: 1.5, minTimeout: 5, maxTimeout: 100 }
   })
   try {
     return await fn()
