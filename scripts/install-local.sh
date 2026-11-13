@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 本地安装：在临时 git worktree 中构建指定 ref（默认 main），并覆盖安装到 /Applications/Flagship.app。
-# 用法：bash scripts/install-local.sh [<git-ref>=main]
+# 用法：[INSTALL_DIR=<目录>] bash scripts/install-local.sh [<git-ref>=main]（默认安装到 /Applications，需当前用户对其有写权限）
 set -euo pipefail
 
 REF="${1:-main}"
@@ -8,7 +8,9 @@ REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 TS="$(date +%Y%m%d-%H%M%S)"
 TMP_BASE="${TMPDIR:-/tmp}"
 WORKTREE="${TMP_BASE%/}/flagship-build-$TS"
-DEST="/Applications/Flagship.app"
+INSTALL_DIR="${INSTALL_DIR:-/Applications}"
+DEST="$INSTALL_DIR/Flagship.app"
+mkdir -p "$INSTALL_DIR"
 
 cleanup() {
   if [ -d "$WORKTREE" ]; then
