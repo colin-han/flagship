@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { isTaskDone } from '../attention'
@@ -7,6 +7,14 @@ import { isWorker } from '@shared/roles'
 import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import {
+  clampDrawerWidth,
+  DRAWER_DEFAULT_WIDTH,
+  DRAWER_WIDTH_KEY,
+  parseStoredWidth,
+  shouldCloseOnOutsideMouseDown,
+  widthFromPointer
+} from '../drawerLogic'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 
 const APP_ACTOR = 'flagship-app'
@@ -24,7 +32,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const refreshBoard = useStore((s) => s.refreshBoard)
-  const [draft, setDraft] = useState('')
+  const draft = useStore((s) => s.drafts[d.id] ?? '')
+  const setDraftFor = useStore((s) => s.setDraft)
+  const setDraft = (text: string): void => setDraftFor(d.id, text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
@@ -305,6 +315,83 @@ export function DetailDrawer(): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
   const closeDetail = useStore((s) => s.closeDetail)
+  const open = detailRef !== null
+  const [width, setWidth] = useState<number>(() => {
+    let stored: number | null = null
+    try {
+      stored = parseStoredWidth(localStorage.getItem(DRAWER_WIDTH_KEY))
+    } catch {
+      /* localStorage 不可用时用默认宽度 */
+    }
+    return clampDrawerWidth(stored ?? DRAWER_DEFAULT_WIDTH, window.innerWidth)
+  })
+  const [resizing, setResizing] = useState(false)
+  const resizingRef = useRef(false)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  const saveWidth = (w: number): void => {
+    try {
+      localStorage.setItem(DRAWER_WIDTH_KEY, String(w))
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  // 窗口缩小时自动收紧到上限内
+  useEffect(() => {
+    const onResize = (): void => setWidth((w) => clampDrawerWidth(w, window.innerWidth))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  // 点击面板外（mousedown）或按 Esc 收起
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent): void => {
+      const t = e.target instanceof Element ? e.target : null
+      if (shouldCloseOnOutsideMouseDown(t, resizingRef.current)) closeDetail()
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && !resizingRef.current) closeDetail()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, closeDetail])
+
+  const startResize = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    const right = panelRef.current?.getBoundingClientRect().right ?? window.innerWidth
+    resizingRef.current = true
+    setResizing(true)
+    let latest = width
+    const onMove = (ev: MouseEvent): void => {
+      latest = widthFromPointer(ev.clientX, right, window.innerWidth)
+      setWidth(latest)
+    }
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      saveWidth(latest)
+      setResizing(false)
+      // 延后复位，避免 mouseup 后紧随的事件被当作外部点击
+      setTimeout(() => {
+        resizingRef.current = false
+      }, 0)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  const resetWidth = (): void => {
+    const w = clampDrawerWidth(DRAWER_DEFAULT_WIDTH, window.innerWidth)
+    setWidth(w)
+    saveWidth(w)
+  }
+
   if (detailRef === null) return null
 
   let title: string
@@ -332,7 +419,16 @@ export function DetailDrawer(): React.JSX.Element | null {
   }
 
   return (
-    <div className="drawer" role="dialog" aria-label="详情" data-testid="detail-drawer">
+    <div className="drawer" role="dialog" aria-label="详情" data-testid="detail-drawer" ref={panelRef} style={{ width }}>
+      <div
+        className="drawer-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整宽度，双击恢复默认"
+        onMouseDown={startResize}
+        onDoubleClick={resetWidth}
+      />
+      {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
         <span className="drawer-title">{title}</span>
         <button type="button" aria-label="关闭" onClick={closeDetail}>
