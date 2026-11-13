@@ -1,0 +1,136 @@
+import { execFile } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ProjectConfig, SessionConfig } from '../../../src/shared/types'
+import {
+  GitSetupError,
+  assertRepoAndBranch,
+  branchCheckedOutAt,
+  ensureWorktree,
+  resolveSessionCwd
+} from '../../../src/main/git/gitService'
+
+const run = promisify(execFile)
+const git = async (cwd: string, ...args: string[]): Promise<string> =>
+  (await run('git', args, { cwd })).stdout.trim()
+
+let tmp: string
+let repo: string
+
+beforeEach(async () => {
+  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'flagship-git-')))
+  repo = path.join(tmp, 'repo')
+  await fs.mkdir(repo)
+  await git(repo, 'init', '-b', 'main')
+  await git(repo, 'config', 'user.name', 'Test')
+  await git(repo, 'config', 'user.email', 'test@example.com')
+  await git(repo, 'commit', '--allow-empty', '-m', 'init')
+  await git(repo, 'branch', 'develop')
+})
+
+afterEach(async () => {
+  await fs.rm(tmp, { recursive: true, force: true })
+})
+
+const project = (mainBranch: string): ProjectConfig => ({
+  slug: 'flagship',
+  name: 'Flagship',
+  repoPath: repo,
+  mainBranch,
+  goal: '',
+  worktreeRoot: path.join(tmp, 'wts'),
+  sessions: []
+})
+const session = (cwd: SessionConfig['cwd'], role = 'architect'): SessionConfig => ({
+  role,
+  model: 'm',
+  cwd,
+  envProfile: 'default'
+})
+
+describe('assertRepoAndBranch', () => {
+  it('missing main branch throws', async () => {
+    await expect(assertRepoAndBranch(repo, 'nope')).rejects.toThrow(GitSetupError)
+    await expect(assertRepoAndBranch(repo, 'nope')).rejects.toThrow(/nope/)
+  })
+  it('non-repo throws', async () => {
+    await expect(assertRepoAndBranch(tmp, 'main')).rejects.toThrow(GitSetupError)
+  })
+  it('existing branch passes', async () => {
+    await expect(assertRepoAndBranch(repo, 'develop')).resolves.toBeUndefined()
+  })
+})
+
+describe('branchCheckedOutAt', () => {
+  it('finds the checkout dir or undefined', async () => {
+    expect(await branchCheckedOutAt(repo, 'main')).toBe(repo)
+    expect(await branchCheckedOutAt(repo, 'develop')).toBeUndefined()
+  })
+})
+
+describe('ensureWorktree', () => {
+  it('creates worktree with new branch from base, then reuses it', async () => {
+    const wt = path.join(tmp, 'wts', 'architect')
+    expect(await ensureWorktree(repo, wt, { branch: 'flagship/architect', createFrom: 'develop' })).toBe('created')
+    expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('flagship/architect')
+    expect(await ensureWorktree(repo, wt, { branch: 'flagship/architect', createFrom: 'develop' })).toBe('reused')
+  })
+  it('checks out an existing branch without -b', async () => {
+    await git(repo, 'branch', 'flagship/x', 'develop')
+    const wt = path.join(tmp, 'wts', 'x')
+    expect(await ensureWorktree(repo, wt, { branch: 'flagship/x', createFrom: 'develop' })).toBe('created')
+    expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('flagship/x')
+  })
+  it('branch checked out elsewhere throws GitSetupError', async () => {
+    const wt = path.join(tmp, 'wts', 'm')
+    await expect(ensureWorktree(repo, wt, { branch: 'main' })).rejects.toThrow(GitSetupError)
+  })
+  it('path occupied by non-worktree throws and creates no branch', async () => {
+    const wt = path.join(tmp, 'wts', 'architect')
+    await fs.mkdir(wt, { recursive: true })
+    await fs.writeFile(path.join(wt, 'f.txt'), 'x')
+    await expect(
+      ensureWorktree(repo, wt, { branch: 'flagship/architect', createFrom: 'develop' })
+    ).rejects.toThrow(GitSetupError)
+    expect(await git(repo, 'branch', '--list', 'flagship/architect')).toBe('')
+  })
+  it('worktree on a different branch throws', async () => {
+    const wt = path.join(tmp, 'wts', 'architect')
+    await ensureWorktree(repo, wt, { branch: 'flagship/architect', createFrom: 'develop' })
+    await expect(ensureWorktree(repo, wt, { branch: 'other', createFrom: 'develop' })).rejects.toThrow(GitSetupError)
+  })
+  it('worktree of another repo throws', async () => {
+    const other = path.join(tmp, 'other')
+    await fs.mkdir(other)
+    await git(other, 'init', '-b', 'main')
+    await git(other, 'config', 'user.name', 'T')
+    await git(other, 'config', 'user.email', 't@e.com')
+    await git(other, 'commit', '--allow-empty', '-m', 'i')
+    const wt = path.join(tmp, 'wts', 'o')
+    await ensureWorktree(other, wt, { branch: 'flagship/o', createFrom: 'main' })
+    await expect(ensureWorktree(repo, wt, { branch: 'flagship/o', createFrom: 'main' })).rejects.toThrow(GitSetupError)
+  })
+})
+
+describe('resolveSessionCwd', () => {
+  it('repo kind has no branch', async () => {
+    expect(await resolveSessionCwd(project('main'), session('repo'))).toEqual({ dir: repo })
+  })
+  it('worktree kind', async () => {
+    expect(await resolveSessionCwd(project('develop'), session('worktree'))).toEqual({
+      dir: path.join(tmp, 'wts', 'architect'),
+      branch: 'flagship/architect',
+      createFrom: 'develop'
+    })
+  })
+  it('integration uses repo dir when main branch is checked out there', async () => {
+    expect((await resolveSessionCwd(project('main'), session('integration'))).dir).toBe(repo)
+    expect(await resolveSessionCwd(project('develop'), session('integration'))).toEqual({
+      dir: path.join(tmp, 'wts', 'integration'),
+      branch: 'develop'
+    })
+  })
+})

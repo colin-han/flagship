@@ -1,0 +1,140 @@
+import { execFile } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import type { ProjectConfig, SessionConfig } from '../../shared/types'
+
+const execFileAsync = promisify(execFile)
+
+export class GitSetupError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'GitSetupError'
+  }
+}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('git', args, { cwd })
+  return stdout
+}
+
+function errText(e: unknown): string {
+  if (e && typeof e === 'object' && 'stderr' in e && typeof e.stderr === 'string' && e.stderr.trim()) {
+    return e.stderr.trim()
+  }
+  return e instanceof Error ? e.message : String(e)
+}
+
+async function realpathOr(p: string): Promise<string> {
+  try {
+    return await fs.realpath(p)
+  } catch {
+    return path.resolve(p)
+  }
+}
+
+async function branchExists(repoPath: string, branch: string): Promise<boolean> {
+  try {
+    await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function assertRepoAndBranch(repoPath: string, branch: string): Promise<void> {
+  try {
+    await git(repoPath, ['rev-parse', '--git-dir'])
+  } catch {
+    throw new GitSetupError(`${repoPath} 不是 git 仓库（需要分支 ${branch}）`)
+  }
+  if (!(await branchExists(repoPath, branch))) {
+    throw new GitSetupError(`仓库 ${repoPath} 中不存在分支 ${branch}`)
+  }
+}
+
+interface WorktreeEntry {
+  dir: string
+  branch?: string
+}
+
+async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
+  const out = await git(repoPath, ['worktree', 'list', '--porcelain'])
+  const entries: WorktreeEntry[] = []
+  for (const block of out.split(/\r?\n\r?\n/)) {
+    let dir: string | undefined
+    let branch: string | undefined
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) dir = line.slice('worktree '.length)
+      else if (line.startsWith('branch refs/heads/')) branch = line.slice('branch refs/heads/'.length)
+    }
+    if (dir) entries.push({ dir: await realpathOr(dir), branch })
+  }
+  return entries
+}
+
+export async function branchCheckedOutAt(repoPath: string, branch: string): Promise<string | undefined> {
+  const entries = await listWorktrees(repoPath)
+  return entries.find((e) => e.branch === branch)?.dir
+}
+
+export async function ensureWorktree(
+  repoPath: string,
+  dir: string,
+  opts: { branch: string; createFrom?: string }
+): Promise<'created' | 'reused'> {
+  const { branch, createFrom } = opts
+  let exists = true
+  try {
+    await fs.stat(dir)
+  } catch {
+    exists = false
+  }
+
+  if (exists) {
+    const real = await realpathOr(dir)
+    const entry = (await listWorktrees(repoPath)).find((e) => e.dir === real)
+    if (!entry) throw new GitSetupError(`目录 ${dir} 已存在，但不是仓库 ${repoPath} 的 worktree`)
+    if (entry.branch !== branch) {
+      throw new GitSetupError(`目录 ${dir} 检出的是分支 ${entry.branch ?? '(detached)'}，期望 ${branch}`)
+    }
+    return 'reused'
+  }
+
+  const branchAlready = await branchExists(repoPath, branch)
+  let args: string[]
+  if (branchAlready) {
+    args = ['worktree', 'add', dir, branch]
+  } else if (createFrom) {
+    args = ['worktree', 'add', '-b', branch, dir, createFrom]
+  } else {
+    throw new GitSetupError(`分支 ${branch} 不存在，且未指定基线分支，无法创建 worktree ${dir}`)
+  }
+  try {
+    await git(repoPath, args)
+  } catch (e) {
+    throw new GitSetupError(`创建 worktree ${dir}（分支 ${branch}）失败：${errText(e)}`)
+  }
+  return 'created'
+}
+
+export async function resolveSessionCwd(
+  cfg: ProjectConfig,
+  s: SessionConfig
+): Promise<{ dir: string; branch?: string; createFrom?: string }> {
+  switch (s.cwd) {
+    case 'repo':
+      return { dir: cfg.repoPath }
+    case 'worktree':
+      return {
+        dir: path.join(cfg.worktreeRoot, s.role),
+        branch: `${cfg.slug}/${s.role}`,
+        createFrom: cfg.mainBranch
+      }
+    case 'integration': {
+      const existing = await branchCheckedOutAt(cfg.repoPath, cfg.mainBranch)
+      if (existing) return { dir: existing, branch: cfg.mainBranch }
+      return { dir: path.join(cfg.worktreeRoot, 'integration'), branch: cfg.mainBranch }
+    }
+  }
+}
