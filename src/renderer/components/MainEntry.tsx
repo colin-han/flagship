@@ -154,6 +154,7 @@ function EventRow({ event, routes, pending, undelivered, level }: { event: Flags
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
         <span className="event-kind">{event.kind}</span>
+        {event.kind === 'merge_result' && event.text.includes('被驳回') ? <span className="tag tag-neutral">打回</span> : null}
         {event.kind === 'user_input' ? <RouteBadges seq={event.seq} mentions={event.mentions} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
         {target ? (
           <button type="button" className="event-ref" onClick={() => openDetail(target)}>

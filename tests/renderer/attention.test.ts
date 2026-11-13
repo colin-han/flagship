@@ -4,6 +4,7 @@ import {
   countAbnormalSessions,
   formatStall,
   isAttention,
+  isRejectionAlert,
   isStalled,
   sortDiscussions,
   sortTasks,
@@ -78,10 +79,10 @@ describe('sortTasks', () => {
 })
 
 describe('isAttention', () => {
-  it('flags needs-user discussions and rejected/review tasks only', () => {
+  it('flags needs-user discussions and review tasks; a plain rejection is routine, not attention (TK-59)', () => {
     expect(isAttention(disc('D-1', 'needs-user', ''))).toBe(true)
     expect(isAttention(disc('D-1', 'discussing', ''))).toBe(false)
-    expect(isAttention(task('TK-1', 'rejected'))).toBe(true)
+    expect(isAttention(task('TK-1', 'rejected'))).toBe(false)
     expect(isAttention(task('TK-1', 'review'))).toBe(true)
     expect(isAttention(task('TK-1', 'in_progress'))).toBe(false)
   })
@@ -172,5 +173,38 @@ describe('countAbnormalSessions', () => {
       countAbnormalSessions([s('busy'), s('idle'), s('waiting'), s('starting'), s('failed'), s('offline'), s('idle', false), s('busy', true)])
     ).toBe(3)
     expect(countAbnormalSessions([])).toBe(0)
+  })
+})
+
+describe('isRejectionAlert（TK-59：打回的例外）', () => {
+  const NOW2 = Date.parse('2026-02-01T12:00:00Z')
+  const rej = (status: Task['status'], ageMin: number, count?: number): Task => ({
+    ...task('TK-1', status),
+    updatedAt: new Date(NOW2 - ageMin * 60_000).toISOString(),
+    ...(count === undefined ? {} : { rejectionCount: count })
+  })
+
+  it('普通打回（刚打回、连续次数少）不提示', () => {
+    expect(isRejectionAlert(rej('rejected', 1), NOW2)).toBe(false)
+    expect(isRejectionAlert(rej('rejected', 29, 2), NOW2)).toBe(false)
+    expect(isAttention(rej('rejected', 5, 1), NOW2)).toBe(false)
+  })
+
+  it('打回后超过 30 分钟无人处理才提示（负责人开始处理 = 状态变 in_progress 后不再提示）', () => {
+    expect(isRejectionAlert(rej('rejected', 29.9), NOW2)).toBe(false)
+    expect(isRejectionAlert(rej('rejected', 30), NOW2)).toBe(true)
+    expect(isAttention(rej('rejected', 31), NOW2)).toBe(true)
+    expect(isRejectionAlert(rej('in_progress', 45, 1), NOW2)).toBe(false)
+  })
+
+  it('同一任务连续被打回 3 次及以上才提示（被打回或正在处理时）', () => {
+    expect(isRejectionAlert(rej('rejected', 1, 3), NOW2)).toBe(true)
+    expect(isRejectionAlert(rej('in_progress', 1, 4), NOW2)).toBe(true)
+    expect(isRejectionAlert(rej('merged', 1, 5), NOW2)).toBe(false)
+    expect(isRejectionAlert(rej('review', 1, 5), NOW2)).toBe(false)
+  })
+
+  it('updatedAt 无法解析时不算', () => {
+    expect(isRejectionAlert({ ...task('TK-1', 'rejected'), updatedAt: 'garbage' }, NOW2)).toBe(false)
   })
 })

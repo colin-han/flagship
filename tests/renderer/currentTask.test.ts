@@ -64,9 +64,15 @@ describe('taskChipOf', () => {
     })
   })
 
-  it('review 显示为"TK-46 待合并"（淡色）；rejected 用橙色', () => {
+  it('review 显示为"TK-46 待合并"（淡色）；普通打回是中性灰（rejected），连续打回 3 次 / 久未处理才是橙色（rejected-alert）', () => {
     expect(taskChipOf([task('TK-46', 'review', W)], { name: W }, sess('idle'))).toMatchObject({ text: 'TK-46 待合并', tone: 'review' })
-    expect(taskChipOf([task('TK-46', 'rejected', W)], { name: W }, sess('idle'))).toMatchObject({ text: 'TK-46', tone: 'rejected' })
+    const fresh = { ...task('TK-46', 'rejected', W), updatedAt: new Date().toISOString() }
+    expect(taskChipOf([fresh], { name: W }, sess('idle'))).toMatchObject({ text: 'TK-46', tone: 'rejected' })
+    expect(taskChipOf([{ ...fresh, rejectionCount: 3 }], { name: W }, sess('idle'))).toMatchObject({ tone: 'rejected-alert' })
+    const old = { ...fresh, updatedAt: new Date(Date.now() - 31 * 60_000).toISOString() }
+    expect(taskChipOf([old], { name: W }, sess('idle'))).toMatchObject({ tone: 'rejected-alert' })
+    // 可注入"现在"：同一个任务，时间推到 31 分钟后就变橙
+    expect(taskChipOf([fresh], { name: W }, sess('idle'), Date.parse(fresh.updatedAt) + 31 * 60_000)).toMatchObject({ tone: 'rejected-alert' })
   })
 
   it('多个任务：第一个 + N，悬停列出全部任务号、状态与标题', () => {
@@ -77,7 +83,7 @@ describe('taskChipOf', () => {
     )
     expect(chip?.text).toBe('TK-1 +2')
     expect(chip?.taskId).toBe('TK-1')
-    expect(chip?.title.split('\n')).toEqual(['TK-1 执行中 · 甲', 'TK-3 被打回 · 丙', 'TK-2 待审查 · 乙'])
+    expect(chip?.title.split('\n')).toEqual(['TK-1 执行中 · 甲', 'TK-3 已打回 · 丙', 'TK-2 待审查 · 乙'])
   })
 
   it('兼容 TK-48：历史 claimed 且负责人在忙 → 按"执行中"显示（普通色）；负责人不忙仍是已认领', () => {

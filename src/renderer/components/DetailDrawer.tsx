@@ -133,7 +133,7 @@ function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
   return (
     <div className="drawer-rejection" data-testid="rejection-card">
       <div className="rejection-head">
-        <span className="tag tag-rejected">打回：{REJECTION_LABEL[r.reason]}</span>
+        <span className="tag tag-neutral">打回：{REJECTION_LABEL[r.reason]}</span>
         <span className="hint">{new Date(r.at).toLocaleString('zh-CN', { hour12: false })}</span>
       </div>
       {r.conflicts && r.conflicts.length > 0 ? (

@@ -136,6 +136,25 @@ describe('tasks', () => {
     expect((await board.getTask('TK-1')).status).toBe('in_progress')
   })
 
+  it('连续被打回的次数累加（lastRejection 每次写入 +1），合并成功后清零', async () => {
+    await mk()
+    await board.claimTask('TK-1', 'w', 'b')
+    const rej = (): Promise<unknown> => board.updateTask('TK-1', 'r', { status: 'rejected', lastRejection: { reason: 'conflict', at: new Date().toISOString() } })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await rej()
+    expect((await board.getTask('TK-1')).rejectionCount).toBe(1)
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await rej()
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await rej()
+    expect((await board.getTask('TK-1')).rejectionCount).toBe(3)
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await board.updateTask('TK-1', 'r', { status: 'merged' })
+    expect((await board.getTask('TK-1')).rejectionCount).toBeUndefined()
+  })
+
   it('updateTask 可改优先级与标题，并写入进展记录与事件', async () => {
     await mk('旧标题')
     const t = await board.updateTask('TK-1', 'p-task-manager', { priority: 'P0', title: '  新标题 ' })
