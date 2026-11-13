@@ -1,0 +1,9 @@
+/**
+ * 会启动真实子进程（git / sh）的用例的超时。
+ *
+ * 这些用例空闲时只需几十毫秒（git worktree 约 0.6s），但机器繁忙时（多个会话同时跑测试、本机 CPU 被占满）
+ * 进程创建延迟会膨胀数百倍，超过 vitest 默认的 5 秒而偶发失败（TK-15 复现：4 路并行时 claudeCli 的
+ * defaultExec 与 createProject 用例 5s 超时）。它们测的是真实进程的行为，没法换成 fake，
+ * 所以单独放宽超时；纯逻辑用例仍使用默认的 5 秒，保持测试能尽早暴露真正的卡死。
+ */
+export const REAL_PROCESS_TIMEOUT_MS = 30_000
