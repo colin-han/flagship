@@ -6,7 +6,7 @@ import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { buildRouting, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
-import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { useRestartBlocker } from '../useRestartBlocker'
 import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -211,7 +211,7 @@ export function MainEntry(): React.JSX.Element {
   const [sendError, setSendError] = useState<string | null>(null)
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
   const dirty = draft.trim() !== '' || sending
-  useRestartBlocker('main-entry', dirty)
+  const blockingProps = useRestartBlocker('main-entry', dirty)
   const listRef = useRef<HTMLDivElement>(null)
   const stickBottom = useRef(true)
 
@@ -263,10 +263,10 @@ export function MainEntry(): React.JSX.Element {
         )}
       </div>
       <div className="composer">
-        <RestartHint active={dirty} />
         {sendError ? <div className="composer-error">{sendError}</div> : null}
         {pickerOpen ? <MentionPicker items={matches} active={active} onPick={pick} onHover={setActiveIdx} /> : null}
         <textarea
+          {...blockingProps}
           ref={taRef}
           value={draft}
           rows={3}

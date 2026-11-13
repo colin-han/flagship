@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeUpdate, isRestartPending, RESTART_HINT } from '../../src/renderer/updateLogic'
+import { describeBlocker, describeUpdate, isRestartPending } from '../../src/renderer/updateLogic'
 
 describe('describeUpdate', () => {
   const sha = 'abcdef1234567890'
@@ -53,12 +53,27 @@ describe('describeUpdate', () => {
   })
 })
 
-describe('isRestartPending / RESTART_HINT', () => {
+describe('isRestartPending', () => {
   it('只有已安装且需要自动重启时才在输入框上方提示', () => {
     expect(isRestartPending({ phase: 'installed', head: 'x', logFile: 'l', autoRestart: true })).toBe(true)
     expect(isRestartPending({ phase: 'installed', head: 'x', logFile: 'l' })).toBe(false)
     expect(isRestartPending({ phase: 'building', branch: 'main', head: 'x' })).toBe(false)
     expect(isRestartPending({ phase: 'idle' })).toBe(false)
-    expect(RESTART_HINT).toBe('新版本已就绪，提交后将自动重启')
+  })
+})
+
+describe('describeBlocker', () => {
+  it('主入口 / 讨论回复框 / 收起面板里的草稿：给出名称与定位目标', () => {
+    expect(describeBlocker('main-entry')).toEqual({ label: '主入口的输入框', target: { kind: 'main' } })
+    expect(describeBlocker('discussion-reply:D-3')).toEqual({ label: '讨论 D-3 的回复框', target: { kind: 'detail', ref: 'D-3' } })
+    expect(describeBlocker('discussion-draft:D-3')).toEqual({ label: '讨论 D-3 里未发送的草稿', target: { kind: 'detail', ref: 'D-3' } })
+  })
+  it('其他登记只有名称，没有定位目标；未知键原样显示', () => {
+    for (const key of ['worker-detail:worker-2', 'worker-form:new', 'worker-form:edit', 'memory-save:architect', 'new-project', 'app-settings']) {
+      const d = describeBlocker(key)
+      expect(d.label.length).toBeGreaterThan(0)
+      expect(d.target).toBeUndefined()
+    }
+    expect(describeBlocker('whatever')).toEqual({ label: 'whatever' })
   })
 })

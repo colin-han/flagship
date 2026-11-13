@@ -837,11 +837,14 @@ describe('系统通知 (D4)', () => {
 describe('新版本提示与自动更新 (A1)', () => {
   const HEAD = 'b'.repeat(40)
   const git = (args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-parse' ? HEAD : '4')
+  const COUNTDOWN = 400 // 测试里把 10 秒倒计时缩短（留足余量，满载时断言“尚未重启”也不会误判）
   const make = (enabled: boolean, settings: { autoUpdate?: boolean } = { autoUpdate: false }, update: Record<string, unknown> = {}): AppController =>
     makeController({
       settings: { selfProject: 'alpha', ...settings },
+      restartCountdownMs: COUNTDOWN,
       update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), ...update }
     })
+  const gateKinds = (): string[] => broadcasts.filter((b) => b.channel === IPC_PUSH.restartGate).map((b) => (b.args[0] as { gate: { kind: string } }).gate.kind)
   const fakeInstall = (code: number): SpawnFn => () => {
     const child = new EventEmitter()
     queueMicrotask(() => child.emit('close', code))
@@ -897,12 +900,56 @@ describe('新版本提示与自动更新 (A1)', () => {
     expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'installed', autoRestart: true })
     await new Promise((r) => setTimeout(r, 50))
     expect(relaunches).toBe(0)
-    // 窗口 2 提交完 → 立即重启
+    expect(gateKinds()).toEqual(['blocked'])
+    // 窗口 2 提交完 → 开始倒计时（不立即重启），倒计时结束且仍无阻塞才重启
     await controller.reportRestartBlocked(2, false)
+    expect(gateKinds()).toEqual(['blocked', 'countdown'])
+    expect(relaunches).toBe(0)
+    await vi.waitFor(() => expect(relaunches).toBe(1))
+    expect(gateKinds()).toEqual(['blocked', 'countdown', 'restart'])
+  })
+
+  it('没有阻塞时也先倒计时再重启（每次重启前都倒计时）', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    await vi.waitFor(() => expect(gateKinds()).toContain('countdown'))
+    expect(relaunches).toBe(0)
+    await vi.waitFor(() => expect(relaunches).toBe(1))
+    expect(gateKinds()).toEqual(['countdown', 'restart'])
+    const view = broadcasts.find((b) => b.channel === IPC_PUSH.restartGate)?.args[0] as { gate: { endsAt: number }; head?: string }
+    expect(view.gate.endsAt).toBeGreaterThan(Date.now() - 5000)
+    expect(view.head).toBeTruthy()
+  })
+
+  it('倒计时中再出现输入：回到 blocked，倒计时取消（不会重启）；清空后重新倒计时再重启', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    await controller.reportRestartBlocked(1, true) // 先有输入：安装完成后进入 blocked
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    expect(gateKinds()).toEqual(['blocked'])
+    await controller.reportRestartBlocked(1, false)
+    expect(gateKinds()).toEqual(['blocked', 'countdown'])
+    await controller.reportRestartBlocked(1, true) // 倒计时中又输入
+    expect(gateKinds()).toEqual(['blocked', 'countdown', 'blocked'])
+    await new Promise((r) => setTimeout(r, COUNTDOWN + 100))
+    expect(relaunches).toBe(0) // 原倒计时的定时器已取消
+    await controller.reportRestartBlocked(1, false)
     await vi.waitFor(() => expect(relaunches).toBe(1))
   })
 
-  it('占用中的窗口被关闭也算"干净"：关闭后等待中的重启立即执行', async () => {
+  it('getRestartGate：新开的窗口拉取当前闸门状态与新版本提交', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    await controller.reportRestartBlocked(1, true)
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getRestartGate()).gate.kind).toBe('blocked'))
+    expect((await controller.getRestartGate()).head).toBeTruthy()
+  })
+
+  it('占用中的窗口被关闭也算"干净"：关闭后开始倒计时，倒计时结束重启', async () => {
     controller.dispose()
     controller = make(true, {}, { spawn: fakeInstall(0) })
     await controller.reportRestartBlocked(2, true)
@@ -911,6 +958,7 @@ describe('新版本提示与自动更新 (A1)', () => {
     await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
     expect(relaunches).toBe(0)
     controller.windowClosed(2)
+    expect(gateKinds().at(-1)).toBe('countdown') // 关闭占用窗口后阻塞解除：开始倒计时
     await vi.waitFor(() => expect(relaunches).toBe(1))
   })
 
