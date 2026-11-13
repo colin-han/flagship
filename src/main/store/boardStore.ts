@@ -342,9 +342,13 @@ export class BoardStore {
         }
         doc.status = patch.status
         if (patch.status === 'review') doc.reviewed = true
+        if (patch.status === 'merged') delete doc.rejectionCount
       }
       if (patch.conflicts !== undefined) doc.conflicts = patch.conflicts
-      if (patch.lastRejection !== undefined) doc.lastRejection = patch.lastRejection
+      if (patch.lastRejection !== undefined) {
+        doc.lastRejection = patch.lastRejection
+        doc.rejectionCount = (doc.rejectionCount ?? 0) + 1
+      }
       if (patch.reviewNote !== undefined) doc.reviewNote = patch.reviewNote
       const now = new Date()
       const trace: string[] = []

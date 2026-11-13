@@ -11,7 +11,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   claimed: '已认领（未开始）',
   in_progress: '执行中',
   review: '待审查',
-  rejected: '被打回',
+  rejected: '已打回',
   merged: '已合并',
   done: '已完成',
   cancelled: '已取消'

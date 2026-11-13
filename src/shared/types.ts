@@ -89,6 +89,8 @@ export interface Task {
   reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */
   lastRejection?: Rejection
+  /** 连续被打回的次数（合并成功后清零）：连续多次才用警示色 */
+  rejectionCount?: number
   /** reviewer 合并通过时附的（非阻塞）需求一致性意见 */
   reviewNote?: string
   createdAt: string

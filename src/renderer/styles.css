@@ -152,7 +152,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .item-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-sub { display: flex; gap: 6px; align-items: center; color: var(--text-dim); font-size: 11px; margin-top: 2px; }
 .tag { border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
-.tag-needs-user, .tag-review, .tag-rejected { color: var(--red); border-color: var(--red); }
+.tag-needs-user, .tag-review { color: var(--red); border-color: var(--red); }
+/* 打回是常规流程：中性灰；连续打回多次 / 久未处理才加 .tag-alert（橙） */
+.tag-rejected, .tag-neutral { color: var(--text-dim); border-color: var(--border); }
+.tag-rejected.tag-alert { color: var(--orange); border-color: var(--orange); }
 .tag-in_progress, .tag-discussing { color: var(--orange); }
 .prio-P0 { color: var(--red); }
 
@@ -317,7 +320,8 @@ button, select, textarea { font: inherit; color: inherit; }
 /* 左栏会话行上的当前任务标签：固定在标题行内，不换行、过长省略，悬停只改背景 */
 .task-chip { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; font-size: 11px; font-family: var(--mono); line-height: 16px; background: var(--bg); color: var(--accent); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
 .task-chip:hover { background: var(--bg-active); }
-.task-chip.rejected { color: var(--orange); border-color: var(--orange); }
+.task-chip.rejected { color: var(--text-dim); border-color: var(--border); }
+.task-chip.rejected-alert { color: var(--orange); border-color: var(--orange); }
 .task-chip.review { color: var(--text-dim); }
 
 /* 关窗 / 退出时停止 agent 的遮罩 */
