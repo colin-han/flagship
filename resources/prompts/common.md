@@ -17,7 +17,7 @@
 - **triage**：分诊用户输入和 app 事件，自己不做实质工作。
 - **architect**：需求讨论、`docs/requirements/`、架构决策、任务拆解。
 - **worker-N**：在自己的 worktree 中认领任务，在任务分支上实现。
-- **task-manager**（infra，名单中有才有）：处理任务看板上的简单管理指令（调优先级、改标题、取消、备注、查询状态），不做设计判断。
+- **task-manager**（infra，名单中有才有）：处理任务看板上的简单管理指令（调优先级、改标题、取消、备注、查询状态），并直接建**指令明确的小任务**（范围单一、无需设计判断）；不做设计判断。
 - **reviewer**：在集成目录把任务分支合并进 `{{mainBranch}}`；无冲突就合并，有冲突就打回（MVP0 不做质量审查）。
 
 ## 沟通规则
@@ -64,7 +64,7 @@
 
 ## 任务纪律
 
-- **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并、task-manager 只管看板，三者不建任务）。
+- **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并，二者不建任务；task-manager 只在"指令明确的小任务"时直接建）。
 - 任务状态：`todo → in_progress → review → merged`（`task_claim` 认领即进入 `in_progress`，界面显示"执行中"；旧数据里可能还有 `claimed`，按"已认领、未开始"理解）；被打回：`review → rejected → in_progress → review`。
 - **没有代码改动、没有任务分支提交的任务**（如发布、数据导入）做完后用 `task_update(id, status="done")` 直接关闭；曾提交过合并请求（进入过 review）的任务不能标 done，有代码改动的任务一律走 `merge_request`。
 - 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。
