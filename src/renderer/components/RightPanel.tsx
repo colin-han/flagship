@@ -1,28 +1,18 @@
 import { useState } from 'react'
 import type { Discussion, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
-import { formatStall, isAttention, isTaskDone, sortDiscussions, sortTasks, stalledForMs, stallHint } from '../attention'
+import { formatStall, isAttention, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
+import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNow } from '../useNow'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, workerRef } from './labels'
 
-type SectionKey = 'discussions' | 'tasks' | 'workers'
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
 
 function loadCollapsed(): Record<SectionKey, boolean> {
-  const fallback = { discussions: false, tasks: false, workers: false }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return fallback
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed !== 'object' || parsed === null) return fallback
-    const p = parsed as Partial<Record<SectionKey, unknown>>
-    return {
-      discussions: p.discussions === true,
-      tasks: p.tasks === true,
-      workers: p.workers === true
-    }
+    return parseCollapsed(localStorage.getItem(STORAGE_KEY))
   } catch {
-    return fallback
+    return { ...DEFAULT_COLLAPSED }
   }
 }
 
@@ -157,6 +147,7 @@ export function RightPanel(): React.JSX.Element {
     })
   }
 
+  const taskGroups = splitTasks(tasks, now)
   const workers = sessions.filter((s) => s.role !== 'triage' && s.role !== 'reviewer')
   const currentTask = (name: string): Task | undefined => tasks.find((t) => t.assignee === name && !isTaskDone(t))
 
@@ -177,15 +168,24 @@ export function RightPanel(): React.JSX.Element {
       </Section>
       <Section
         title="任务"
-        total={tasks.length}
-        attention={tasks.filter((t) => isAttention(t, now)).length}
+        total={taskGroups.open.length}
+        attention={taskGroups.open.filter((t) => isAttention(t, now)).length}
         collapsed={collapsed.tasks}
         onToggle={() => toggle('tasks')}
       >
         {tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : null}
-        {sortTasks(tasks, now).map((t) => (
+        {taskGroups.open.map((t) => (
           <TaskItem key={t.id} t={t} now={now} />
         ))}
+        {taskGroups.done.length > 0 ? (
+          <div className={`done-group${collapsed.doneTasks ? ' collapsed' : ''}`}>
+            <button type="button" className="done-group-head" aria-expanded={!collapsed.doneTasks} onClick={() => toggle('doneTasks')}>
+              <span className="caret">{collapsed.doneTasks ? '▸' : '▾'}</span>
+              <span>已完成（{taskGroups.done.length}）</span>
+            </button>
+            {collapsed.doneTasks ? null : taskGroups.done.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
+          </div>
+        ) : null}
       </Section>
       <Section title="Workers" total={workers.length} attention={0} collapsed={collapsed.workers} onToggle={() => toggle('workers')}>
         <button type="button" className="btn small add-worker" onClick={() => openDetail(NEW_WORKER_REF)}>

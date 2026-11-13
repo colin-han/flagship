@@ -212,3 +212,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .event-group.alert .event-group-summary { color: var(--red); }
 .event-group-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .event-group-body { display: flex; flex-direction: column; gap: 6px; padding: 4px 6px 6px 12px; }
+
+/* 任务段：已完成子分组 */
+.done-group { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 4px; }
+.done-group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; background: none; border: none; border-radius: 5px; cursor: pointer; text-align: left; color: var(--text-dim); font-size: 12px; }
+.done-group-head:hover { background: var(--bg-hover); }
