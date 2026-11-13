@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_LANG,
   buildSessionEnv,
+  defaultShellRunner,
   mergeLoginEnv,
   parseEnvNul,
   pickSessionEnv,
@@ -54,13 +55,59 @@ describe('pickSessionEnv / mergeLoginEnv / buildSessionEnv', () => {
   })
   it('session env = whitelisted base vars overridden by settings.sessionEnv', () => {
     const base = mergeLoginEnv({ HOME: '/h' }, login)
-    expect(buildSessionEnv(base, { LANG: 'en_US.UTF-8', FOO: 'bar' })).toEqual({
+    expect(buildSessionEnv(base, { LANG: 'en_US.UTF-8', FOO: 'bar' }).env).toEqual({
       PATH: login.PATH,
       LANG: 'en_US.UTF-8',
       HTTPS_PROXY: 'http://p:1',
       no_proxy: 'localhost',
       FOO: 'bar'
     })
+  })
+})
+
+describe('buildSessionEnv proxy credentials', () => {
+  it('skips proxy vars with userinfo (user:pass@) and warns once without values', () => {
+    const r = buildSessionEnv(
+      {
+        PATH: '/p',
+        HTTPS_PROXY: 'http://alice:s3cret@proxy:8080',
+        http_proxy: 'bob:pw@proxy:3128',
+        ALL_PROXY: 'socks5://proxy:1080',
+        NO_PROXY: 'localhost,127.0.0.1'
+      },
+      { HTTP_PROXY: 'http://u:p@x:1/path@x' }
+    )
+    expect(r.env).toEqual({ PATH: '/p', ALL_PROXY: 'socks5://proxy:1080', NO_PROXY: 'localhost,127.0.0.1' })
+    expect(r.warnings).toHaveLength(1)
+    expect(r.warnings[0]).toMatch(/HTTPS_PROXY/)
+    expect(r.warnings[0]).toMatch(/http_proxy/)
+    expect(r.warnings[0]).toMatch(/HTTP_PROXY/)
+    expect(r.warnings[0]).not.toMatch(/s3cret|alice|pw|proxy:/)
+  })
+  it('no warning when nothing is skipped; an @ only in the path is fine', () => {
+    const r = buildSessionEnv({ PATH: '/p', HTTPS_PROXY: 'http://proxy:8080/a@b' })
+    expect(r.env.HTTPS_PROXY).toBe('http://proxy:8080/a@b')
+    expect(r.warnings).toEqual([])
+  })
+})
+
+describe('defaultShellRunner never hangs', () => {
+  it('resolves shortly after the shell exits even if a background child keeps stdout open', async () => {
+    const t0 = Date.now()
+    const r = await defaultShellRunner('/bin/sh', ['-c', 'sleep 30 & printf MARKOUT; exit 0'], 5000)
+    expect(Date.now() - t0).toBeLessThan(3000)
+    expect(r).toMatchObject({ code: 0, timedOut: false })
+    expect(r.stdout).toContain('MARKOUT')
+  })
+  it('on timeout kills the whole process group and resolves immediately', async () => {
+    const t0 = Date.now()
+    const r = await defaultShellRunner('/bin/sh', ['-c', 'sleep 30 & echo $!; sleep 30'], 800)
+    expect(Date.now() - t0).toBeLessThan(3000)
+    expect(r.timedOut).toBe(true)
+    const bgPid = Number(r.stdout.trim())
+    expect(bgPid).toBeGreaterThan(0)
+    await new Promise((res) => setTimeout(res, 200))
+    expect(() => process.kill(bgPid, 0)).toThrow()
   })
 })
 

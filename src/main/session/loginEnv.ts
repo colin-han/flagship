@@ -54,32 +54,82 @@ export function mergeLoginEnv(processEnv: NodeJS.ProcessEnv, login: Record<strin
   return merged
 }
 
-/** 会话 `--settings` env 的固定条目：基础环境的白名单变量，再由 settings.json 的 sessionEnv 覆盖。 */
-export function buildSessionEnv(base: NodeJS.ProcessEnv, override: Record<string, string> = {}): Record<string, string> {
-  return { ...pickSessionEnv(base), ...override }
+const PROXY_KEY_SET: ReadonlySet<string> = new Set(PROXY_KEYS)
+
+/** 代理地址是否带用户信息（`user:pass@host`，可带 scheme）；只看 host 之前的部分，路径里的 @ 不算。 */
+export function proxyHasCredentials(value: string): boolean {
+  const rest = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+  const authority = rest.split('/')[0]
+  return authority.includes('@')
+}
+
+/**
+ * 会话 `--settings` env 的固定条目：基础环境的白名单变量，再由 settings.json 的 sessionEnv 覆盖。
+ * `--settings` 出现在进程 argv 中（`ps` 可见），带凭据的代理变量一律跳过，并返回一条不含值的警告。
+ */
+export function buildSessionEnv(
+  base: NodeJS.ProcessEnv,
+  override: Record<string, string> = {}
+): { env: Record<string, string>; warnings: string[] } {
+  const env: Record<string, string> = {}
+  const skipped: string[] = []
+  for (const [k, v] of Object.entries({ ...pickSessionEnv(base), ...override })) {
+    if (PROXY_KEY_SET.has(k) && proxyHasCredentials(v)) skipped.push(k)
+    else env[k] = v
+  }
+  const warnings =
+    skipped.length > 0
+      ? [`代理变量 ${skipped.join(', ')} 含用户名/密码，未注入会话环境（会话的 --settings 在进程参数中可见）；会话将不使用这些代理`]
+      : []
+  return { env, warnings }
 }
 
 export type ShellRunner = (shell: string, args: string[], timeoutMs: number) => Promise<{ stdout: string; code: number | null; timedOut: boolean }>
 
-/** 默认实现：不经 shell 解释参数、stdin 关闭；超时 SIGKILL。 */
+/** shell 已退出但 stdout 仍被后台子进程占着时，最多再等这么久就按已收到的输出返回。 */
+const EXIT_GRACE_MS = 300
+
+/**
+ * 默认实现：不经 shell 解释参数、stdin 关闭；独立进程组运行。
+ * 保证在超时内返回：超时则杀掉整个进程组并立即返回；shell 退出后若 rc 文件留下的后台进程占着 stdout
+ * 导致 'close' 不来，EXIT_GRACE_MS 后也返回。
+ */
 export const defaultShellRunner: ShellRunner = (shell, args, timeoutMs) =>
   new Promise((resolve) => {
-    const child = spawn(shell, args, { stdio: ['ignore', 'pipe', 'ignore'] })
+    const child = spawn(shell, args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
     const chunks: Buffer[] = []
-    let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      child.kill('SIGKILL')
-    }, timeoutMs)
-    child.stdout.on('data', (c: Buffer) => chunks.push(c))
-    child.on('error', () => {
+    let done = false
+    let graceTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = (code: number | null, timedOut: boolean): void => {
+      if (done) return
+      done = true
       clearTimeout(timer)
-      resolve({ stdout: '', code: null, timedOut })
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
+      if (graceTimer) clearTimeout(graceTimer)
+      child.stdout?.destroy()
       resolve({ stdout: Buffer.concat(chunks).toString('utf8'), code, timedOut })
+    }
+    const killGroup = (): void => {
+      if (child.pid === undefined) return
+      try {
+        process.kill(-child.pid, 'SIGKILL')
+      } catch {
+        // 进程组已不存在
+      }
+    }
+    const timer = setTimeout(() => {
+      killGroup()
+      finish(null, true)
+    }, timeoutMs)
+    child.stdout?.on('data', (c: Buffer) => chunks.push(c))
+    child.on('error', () => finish(null, false))
+    child.on('exit', (code) => {
+      graceTimer = setTimeout(() => {
+        killGroup() // 清理 rc 文件留下的后台进程
+        finish(code, false)
+      }, EXIT_GRACE_MS)
     })
+    child.on('close', (code) => finish(code, false))
+    child.unref()
   })
 
 /** 以登录交互 shell 解析环境；失败返回 warning（不含任何变量值），调用方回退到 process.env。 */

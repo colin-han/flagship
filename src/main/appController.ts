@@ -145,7 +145,8 @@ export class AppController {
 
   constructor(private readonly deps: AppControllerDeps) {
     this.baseEnv = deps.baseEnv ?? process.env
-    this.sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
+    const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
+    this.sessionEnv = sessionEnv.env
     this.store = new ProjectStore(deps.paths)
     this.stateFile = join(deps.paths.dataDir, 'state.json')
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
@@ -157,6 +158,7 @@ export class AppController {
         ctx.bridge.flush()
       }
     })
+    for (const w of sessionEnv.warnings) this.reportAppError(w)
   }
 
   // ---- claude CLI ----
