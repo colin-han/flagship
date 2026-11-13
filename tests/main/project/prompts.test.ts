@@ -469,3 +469,63 @@ describe('triage @ 指名转发 (TK-29)', () => {
     expect(out).toContain('默认转给')
   })
 })
+
+describe('项目级附加提示词 (TK-44)', () => {
+  const extra = { common: 'COMMON-RULE', worker: 'WORKER-RULE', reviewer: 'REVIEWER-RULE', 'ui-worker': 'UI-RULE' }
+  const withExtra = { ...vars, extraPrompts: extra }
+
+  it('没有配置或全空白时不输出这一节', () => {
+    expect(renderPrompt('reviewer', vars)).not.toContain('## 本项目约定')
+    expect(renderPrompt('reviewer', { ...vars, extraPrompts: { common: '  ', reviewer: '' } })).not.toContain('## 本项目约定')
+  })
+
+  it('插在内置模板之后、memory 之前，顺序为 common → worker → 角色专属', () => {
+    const out = renderPrompt('worker-1', { ...withExtra, extraPrompts: { ...extra, 'worker-1': 'W1-RULE' }, memories: { 'worker-1': 'MEM' } })
+    const idx = (s: string): number => out.indexOf(s)
+    expect(idx('# 角色：worker')).toBeGreaterThan(-1)
+    expect(idx('## 本项目约定（优先于上文的通用规则）')).toBeGreaterThan(idx('# 角色：worker'))
+    expect(idx('COMMON-RULE')).toBeGreaterThan(idx('## 本项目约定'))
+    expect(idx('WORKER-RULE')).toBeGreaterThan(idx('COMMON-RULE'))
+    expect(idx('W1-RULE')).toBeGreaterThan(idx('WORKER-RULE'))
+    expect(out.lastIndexOf('## 你的 memory')).toBeGreaterThan(idx('W1-RULE'))
+    expect(out).not.toContain('REVIEWER-RULE')
+  })
+
+  it('匹配：common 给所有会话；worker 只给 worker 类（含自定义名）；角色键只给同名角色', () => {
+    const rv = renderPrompt('reviewer', withExtra)
+    expect(rv).toContain('COMMON-RULE')
+    expect(rv).toContain('REVIEWER-RULE')
+    expect(rv).not.toContain('WORKER-RULE')
+    const arch = renderPrompt('architect', withExtra)
+    expect(arch).toContain('COMMON-RULE')
+    expect(arch).not.toContain('WORKER-RULE')
+    expect(arch).not.toContain('REVIEWER-RULE')
+    // 自定义名的 worker（workerRoles 里声明）：拿到 worker 与自己角色名的附加提示词
+    const names = { ...sessionNames, 'ui-worker': 'flagship-ui-worker' }
+    const ui = renderPrompt('ui-worker', { ...withExtra, sessionNames: names, envProfiles: { ...envProfiles, 'ui-worker': 'claude-official' }, workerRoles: ['worker-1', 'ui-worker'] })
+    expect(ui).toContain('WORKER-RULE')
+    expect(ui).toContain('UI-RULE')
+    expect(ui).not.toContain('REVIEWER-RULE')
+  })
+
+  it('说明文字：冲突时以本节为准，但 push / --no-verify / 破坏性操作的禁止项不可覆盖', () => {
+    const out = renderPrompt('reviewer', withExtra)
+    expect(out).toContain('与上文通用规则冲突时以本节为准')
+    expect(out).toContain('永不 push')
+    expect(out).toContain('--no-verify')
+    expect(out).toContain('不做破坏性操作')
+  })
+
+  it('用户内容里的 {{ 被打散，不破坏渲染', () => {
+    const out = renderPrompt('reviewer', { ...vars, extraPrompts: { common: '用 {{slug}} 占位' } })
+    expect(out).toContain('{ {slug} }')
+    expect(out).not.toMatch(/\{\{slug\}\}/)
+  })
+
+  it('writePromptFiles：设置 reviewer 的附加提示词后，写出的 reviewer 提示词含该节，其他角色不含', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'prompts-extra-'))
+    await writePromptFiles(dir, ['reviewer', 'architect'], { ...vars, extraPrompts: { reviewer: 'REVIEWER-ONLY' } })
+    expect(await readFile(promptFilePath(dir, 'reviewer'), 'utf8')).toContain('REVIEWER-ONLY')
+    expect(await readFile(promptFilePath(dir, 'architect'), 'utf8')).not.toContain('REVIEWER-ONLY')
+  })
+})

@@ -41,7 +41,8 @@ const projectSettingsPatch = z
   .object({
     name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
     goal: z.string().max(MAX_TEXT).optional(),
-    worktreeSetup: worktreeSetup.nullable().optional()
+    worktreeSetup: worktreeSetup.nullable().optional(),
+    extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional()
   })
   .strict()
 const projectConfig = z
@@ -53,6 +54,7 @@ const projectConfig = z
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
+    extraPrompts: z.record(z.string(), z.string().max(20_000)).optional(),
     sessions: z.array(sessionConfig).min(1)
   })
   .strict()

@@ -41,6 +41,16 @@ describe('worktreeSetup 校验', () => {
   })
 })
 
+describe('extraPrompts 校验', () => {
+  it('合法可保存；非法键 / 超长被拒绝', async () => {
+    const { store } = await setup()
+    await store.save({ ...cfg('flagship'), extraPrompts: { common: 'c', reviewer: 'r' } })
+    expect((await store.get('flagship'))?.extraPrompts).toEqual({ common: 'c', reviewer: 'r' })
+    await expect(store.save({ ...cfg('a1'), extraPrompts: { 'Bad Key': 'x' } })).rejects.toThrow('不合法')
+    await expect(store.update('flagship', (c) => ({ ...c, extraPrompts: { common: 'x'.repeat(20_001) } }))).rejects.toThrow('超过')
+  })
+})
+
 describe('projectStore', () => {
   it('update 在锁内读改写，并发修改互不覆盖', async () => {
     const { store } = await setup()

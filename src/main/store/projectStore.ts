@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { AppPaths } from '../paths'
+import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import { withLock, writeFileAtomic } from './atomicFile'
 
@@ -106,6 +107,7 @@ export class ProjectStore {
 
   private write(cfg: ProjectConfig): Promise<void> {
     validateWorktreeSetup(cfg.worktreeSetup)
+    normalizeExtraPrompts(cfg.extraPrompts)
     return writeFileAtomic(this.configFile(cfg.slug), `${JSON.stringify(cfg, null, 2)}\n`)
   }
 }

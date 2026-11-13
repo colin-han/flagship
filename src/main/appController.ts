@@ -24,6 +24,7 @@ import type {
   Discussion,
   DiscussionStatus,
   EventKind,
+  ExtraPrompts,
   FlagshipEvent,
   ProjectConfig,
   SessionConfig,
@@ -40,6 +41,7 @@ import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch
 import { isWorker, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
+import { normalizeExtraPrompts } from '../shared/extraPrompts'
 import { WorktreeSetupService } from './git/worktreeSetup'
 import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
@@ -1116,7 +1118,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null }
+    patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -1126,6 +1128,11 @@ export class AppController {
         if (patch.goal !== undefined) next.goal = patch.goal
         if (patch.worktreeSetup === null) delete next.worktreeSetup
         else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
+        if (patch.extraPrompts !== undefined) {
+          const normalized = normalizeExtraPrompts(patch.extraPrompts)
+          if (normalized) next.extraPrompts = normalized
+          else delete next.extraPrompts
+        }
         return next
       })
       ctx.sessions.setProjectSettings(saved)
