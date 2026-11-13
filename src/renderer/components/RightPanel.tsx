@@ -1,0 +1,161 @@
+import { useState } from 'react'
+import type { Discussion, SessionRuntime, Task } from '@shared/types'
+import { useStore } from '../store'
+import { isAttention, isTaskDone, sortDiscussions, sortTasks } from '../attention'
+import { DISCUSSION_STATUS_LABEL, TASK_STATUS_LABEL, workerRef } from './labels'
+
+type SectionKey = 'discussions' | 'tasks' | 'workers'
+const STORAGE_KEY = 'flagship.rightPanel.collapsed'
+
+function loadCollapsed(): Record<SectionKey, boolean> {
+  const fallback = { discussions: false, tasks: false, workers: false }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return fallback
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) return fallback
+    const p = parsed as Partial<Record<SectionKey, unknown>>
+    return {
+      discussions: p.discussions === true,
+      tasks: p.tasks === true,
+      workers: p.workers === true
+    }
+  } catch {
+    return fallback
+  }
+}
+
+function saveCollapsed(state: Record<SectionKey, boolean>): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  } catch {
+    // 存储不可用时折叠状态仅在本次运行内有效。
+  }
+}
+
+interface SectionProps {
+  title: string
+  total: number
+  attention: number
+  collapsed: boolean
+  onToggle(): void
+  children: React.ReactNode
+}
+
+function Section({ title, total, attention, collapsed, onToggle, children }: SectionProps): React.JSX.Element {
+  return (
+    <section className={`board-section${collapsed ? ' collapsed' : ''}`}>
+      <button type="button" className="board-section-head" aria-expanded={!collapsed} onClick={onToggle}>
+        <span className="caret">{collapsed ? '▸' : '▾'}</span>
+        <span className="board-section-title">{title}</span>
+        <span className="count">{total}</span>
+        {attention > 0 ? <span className="badge">{attention}</span> : null}
+      </button>
+      {collapsed ? null : <div className="board-section-body">{children}</div>}
+    </section>
+  )
+}
+
+function DiscussionItem({ d }: { d: Discussion }): React.JSX.Element {
+  const openDetail = useStore((s) => s.openDetail)
+  const active = useStore((s) => s.detailRef === d.id)
+  return (
+    <div className={`item${active ? ' active' : ''}${isAttention(d) ? ' attention' : ''}`} onClick={() => openDetail(d.id)}>
+      <div className="item-title">
+        <span className="mono item-id">{d.id}</span>
+        <span className="item-text">{d.title}</span>
+      </div>
+      <div className="item-sub">
+        <span className={`tag tag-${d.status}`}>{DISCUSSION_STATUS_LABEL[d.status]}</span>
+      </div>
+    </div>
+  )
+}
+
+function TaskItem({ t }: { t: Task }): React.JSX.Element {
+  const openDetail = useStore((s) => s.openDetail)
+  const active = useStore((s) => s.detailRef === t.id)
+  return (
+    <div
+      className={`item${active ? ' active' : ''}${isAttention(t) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}`}
+      onClick={() => openDetail(t.id)}
+    >
+      <div className="item-title">
+        <span className="mono item-id">{t.id}</span>
+        <span className="item-text">{t.title}</span>
+      </div>
+      <div className="item-sub">
+        <span className={`tag tag-${t.status}`}>{TASK_STATUS_LABEL[t.status]}</span>
+        <span className={`tag prio-${t.priority}`}>{t.priority}</span>
+        {t.assignee ? <span className="mono">{t.assignee}</span> : null}
+      </div>
+    </div>
+  )
+}
+
+function WorkerItem({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
+  const openDetail = useStore((st) => st.openDetail)
+  const active = useStore((st) => st.detailRef === workerRef(s.name))
+  return (
+    <div className={`item${active ? ' active' : ''}`} onClick={() => openDetail(workerRef(s.name))}>
+      <div className="item-title">
+        <span className={`dot dot-${s.status}`} />
+        <span className="mono">{s.name}</span>
+      </div>
+      <div className="item-sub">{current ? `${current.id} ${current.title}` : '空闲'}</div>
+    </div>
+  )
+}
+
+export function RightPanel(): React.JSX.Element {
+  const discussions = useStore((s) => s.discussions)
+  const tasks = useStore((s) => s.tasks)
+  const sessions = useStore((s) => s.sessions)
+  const [collapsed, setCollapsed] = useState(loadCollapsed)
+
+  const toggle = (key: SectionKey): void => {
+    setCollapsed((c) => {
+      const next = { ...c, [key]: !c[key] }
+      saveCollapsed(next)
+      return next
+    })
+  }
+
+  const workers = sessions.filter((s) => s.role !== 'triage' && s.role !== 'reviewer')
+  const currentTask = (name: string): Task | undefined => tasks.find((t) => t.assignee === name && !isTaskDone(t))
+
+  return (
+    <div className="right-panel">
+      <Section
+        title="讨论"
+        total={discussions.length}
+        attention={discussions.filter(isAttention).length}
+        collapsed={collapsed.discussions}
+        onToggle={() => toggle('discussions')}
+      >
+        {discussions.length === 0 ? <div className="empty-hint">暂无讨论</div> : null}
+        {sortDiscussions(discussions).map((d) => (
+          <DiscussionItem key={d.id} d={d} />
+        ))}
+      </Section>
+      <Section
+        title="任务"
+        total={tasks.length}
+        attention={tasks.filter(isAttention).length}
+        collapsed={collapsed.tasks}
+        onToggle={() => toggle('tasks')}
+      >
+        {tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : null}
+        {sortTasks(tasks).map((t) => (
+          <TaskItem key={t.id} t={t} />
+        ))}
+      </Section>
+      <Section title="Workers" total={workers.length} attention={0} collapsed={collapsed.workers} onToggle={() => toggle('workers')}>
+        {workers.length === 0 ? <div className="empty-hint">暂无 Worker</div> : null}
+        {workers.map((s) => (
+          <WorkerItem key={s.name} s={s} current={currentTask(s.name)} />
+        ))}
+      </Section>
+    </div>
+  )
+}

@@ -3,6 +3,8 @@ import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
 import { MainEntry } from './components/MainEntry'
 import { TerminalView } from './components/TerminalView'
+import { RightPanel } from './components/RightPanel'
+import { DetailDrawer } from './components/DetailDrawer'
 import { NewProjectPlaceholder } from './components/NewProjectPlaceholder'
 
 function ErrorBanner(): React.JSX.Element | null {
@@ -58,7 +60,10 @@ export function App(): React.JSX.Element {
         <main className="center">
           <Center />
         </main>
-        <aside className="board-slot" data-testid="board-slot" />
+        <aside className="board-slot" data-testid="board-slot">
+          <RightPanel />
+          <DetailDrawer />
+        </aside>
       </div>
     </div>
   )

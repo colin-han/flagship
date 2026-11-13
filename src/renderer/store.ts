@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime } from '@shared/types'
+import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import type { SessionAction } from '@shared/ipc'
 import { applyEvents } from './storeLogic'
 
@@ -12,10 +12,11 @@ interface UiState {
   sessions: SessionRuntime[]
   events: FlagshipEvent[]
   discussions: Discussion[]
+  tasks: Task[]
   /** 每次看板数据变化 +1，供看板组件（Task 13）触发重新拉取。 */
   boardRev: number
   selected: Selected
-  /** 详情抽屉当前展示的引用（讨论/任务 id 等）；Task 13 的抽屉读取它。 */
+  /** 详情抽屉当前展示的引用：讨论 `D-n`、任务 `TK-n`、Worker `session:<会话名>`。 */
   detailRef: string | null
   newProjectOpen: boolean
   appErrors: string[]
@@ -25,6 +26,8 @@ interface UiState {
   select(selected: Selected): void
   openDetail(ref: string): void
   closeDetail(): void
+  /** 回复/改状态后主动重新拉取看板（不等推送）。 */
+  refreshBoard(): Promise<void>
   /** Task 14 渲染新项目表单；这里只切换开关。 */
   openNewProject(): void
   closeNewProject(): void
@@ -41,9 +44,10 @@ export const useStore = create<UiState>((set, get) => {
   /** 载入当前项目的事件与讨论；失败要响。 */
   async function loadProjectData(): Promise<void> {
     try {
-      const [events, discussions] = await Promise.all([window.flagship.listEvents(), window.flagship.listDiscussions()])
+      const api = window.flagship
+      const [events, discussions, tasks] = await Promise.all([api.listEvents(), api.listDiscussions(), api.listTasks()])
       set((s) => applyEvents(s, events))
-      set((s) => ({ discussions, boardRev: s.boardRev + 1 }))
+      set((s) => ({ discussions, tasks, boardRev: s.boardRev + 1 }))
     } catch (e) {
       get().reportError(`加载项目数据失败：${errMsg(e)}`)
     }
@@ -55,6 +59,7 @@ export const useStore = create<UiState>((set, get) => {
     sessions: [],
     events: [],
     discussions: [],
+    tasks: [],
     boardRev: 0,
     selected: 'main',
     detailRef: null,
@@ -69,7 +74,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: s.projects.some((p) => p.slug === project.slug) ? s.projects : [...s.projects, project],
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, events: [], discussions: [], newProjectOpen: false } : {})
+          ...(changed ? { selected: 'main', detailRef: null, events: [], discussions: [], tasks: [], newProjectOpen: false } : {})
         }))
         if (changed) void loadProjectData()
       }
@@ -78,10 +83,9 @@ export const useStore = create<UiState>((set, get) => {
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
         api.onBoardChanged(() => {
-          api
-            .listDiscussions()
-            .then((discussions) => set((s) => ({ discussions, boardRev: s.boardRev + 1 })))
-            .catch((e: unknown) => get().reportError(`刷新讨论失败：${errMsg(e)}`))
+          Promise.all([api.listDiscussions(), api.listTasks()])
+            .then(([discussions, tasks]) => set((s) => ({ discussions, tasks, boardRev: s.boardRev + 1 })))
+            .catch((e: unknown) => get().reportError(`刷新看板失败：${errMsg(e)}`))
         }),
         api.onAppError((message) => get().reportError(message))
       ]
@@ -134,6 +138,14 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeDetail() {
       set({ detailRef: null })
+    },
+    async refreshBoard() {
+      try {
+        const [discussions, tasks] = await Promise.all([window.flagship.listDiscussions(), window.flagship.listTasks()])
+        set((s) => ({ discussions, tasks, boardRev: s.boardRev + 1 }))
+      } catch (e) {
+        get().reportError(`刷新看板失败：${errMsg(e)}`)
+      }
     },
     openNewProject() {
       set({ newProjectOpen: true })
