@@ -156,7 +156,17 @@ describe('initialPromptFor', () => {
   it('never starts with a slash or bang', () => {
     for (const role of ['triage', 'architect', 'worker-3', 'reviewer']) {
       expect(initialPromptFor(role).trimStart()).not.toMatch(/^[/!]/)
+      expect(initialPromptFor(role, { resumed: true }).trimStart()).not.toMatch(/^[/!]/)
     }
+  })
+
+  it('resumed sessions get the resume prompt, not the initial task again', () => {
+    for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
+      expect(initialPromptFor(role, { resumed: true })).toBe(
+        '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作；没有则待命。'
+      )
+    }
+    expect(initialPromptFor('architect', { resumed: false })).toContain('docs/requirements/')
   })
 })
 

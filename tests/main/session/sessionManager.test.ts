@@ -50,7 +50,7 @@ function make(extra: Partial<SessionManagerDeps> = {}): SessionManager {
     project,
     writeMcpConfig: async (name, token) => `/mcp/${name}-${token.slice(0, 4)}.json`,
     promptFileFor: (r) => `/prompts/${r}.md`,
-    initialPromptFor: (r) => `hello ${r}`,
+    initialPromptFor: (r, o) => (o.resumed ? `resume ${r}` : `hello ${r}`),
     pollMs: 1000,
     git: {
       resolveSessionCwd: async (_cfg, s) =>
@@ -315,7 +315,7 @@ describe('SessionManager', () => {
     await m.reconcile()
     order.length = 0
     await m.restart('triage')
-    expect(order).toEqual(['stop:flagship-triage', 'start:flagship-triage'])
+    expect(order).toEqual(['stop:bg-flagship-triage', 'start:flagship-triage'])
   })
 
   it('restart on an offline session does not throw and starts it', async () => {
@@ -346,15 +346,33 @@ describe('SessionManager', () => {
     expect(order).toEqual(['start:flagship-triage', 'stop:bg-flagship-triage', 'start:flagship-triage'])
   })
 
-  it('stop on an alive session calls cli.stop and marks offline', async () => {
-    alive = [entry('flagship-triage')]
-    cli.stop = async () => {
+  it('stop on an alive session calls cli.stop with the live bg id (never the name) and marks offline', async () => {
+    alive = [entry('flagship-triage', { id: 'a1b2c3d4' })]
+    const stops: string[] = []
+    cli.stop = async (id) => {
+      stops.push(id)
       alive = []
     }
     const m = make()
     await m.reconcile()
     await m.stop('triage')
+    expect(stops).toEqual(['a1b2c3d4'])
     expect(statusOf(m)).toBe('offline')
+  })
+
+  it('resume start uses the resume prompt instead of the initial prompt', async () => {
+    const m0 = make()
+    await m0.reconcile()
+    const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, Record<string, string>>
+    saved['flagship-worker-1'].sessionId = 'old-sid'
+    await writeFile(sessionsFile(), JSON.stringify(saved))
+    starts = []
+    await make().reconcile()
+    expect(starts.find((s) => s.name === 'flagship-worker-1')).toMatchObject({
+      resumeSessionId: 'old-sid',
+      initialPrompt: 'resume worker-1'
+    })
+    expect(starts.find((s) => s.name === 'flagship-triage')?.initialPrompt).toBe('hello triage')
   })
 
   it('concurrent start of the same role launches once', async () => {

@@ -78,9 +78,16 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   return out
 }
 
-/** 会话启动时作为首条消息传给 claude 的初始提示（不得以 / 或 ! 开头）。 */
-export function initialPromptFor(role: string): string {
-  if (templateOf(role) === 'architect') {
+export const RESUME_PROMPT = '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作；没有则待命。'
+
+/**
+ * 会话启动时作为首条消息传给 claude 的初始提示（不得以 / 或 ! 开头）。
+ * 恢复（--resume）时不再重发初始任务，只要求重新自检并继续。
+ */
+export function initialPromptFor(role: string, opts: { resumed: boolean } = { resumed: false }): string {
+  const tpl = templateOf(role)
+  if (opts.resumed) return RESUME_PROMPT
+  if (tpl === 'architect') {
     return '请先调用 session_hello 完成启动自检，然后根据项目目标起草/完善 docs/requirements/，并在 D-1 中列出待澄清问题（文档改动走任务分支 + merge_request）。'
   }
   return '请先调用 session_hello 完成启动自检，然后待命。'

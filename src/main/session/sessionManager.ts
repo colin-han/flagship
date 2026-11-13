@@ -25,7 +25,8 @@ export interface SessionManagerDeps {
   project: ProjectConfig
   writeMcpConfig: (sessionName: string, token: string) => Promise<string>
   promptFileFor: (role: string) => string
-  initialPromptFor: (role: string) => string
+  /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
+  initialPromptFor: (role: string, opts: { resumed: boolean }) => string
   pollMs?: number
   git?: {
     resolveSessionCwd: typeof realResolveSessionCwd
@@ -305,7 +306,7 @@ export class SessionManager extends EventEmitter {
         mcpConfigPath,
         promptFile: this.deps.promptFileFor(role),
         profile,
-        initialPrompt: this.deps.initialPromptFor(role),
+        initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined }),
         resumeSessionId: rec.sessionId,
         sessionEnv: this.deps.sessionEnv
       }
@@ -333,9 +334,10 @@ export class SessionManager extends EventEmitter {
   private async doStop(role: string): Promise<void> {
     const rt = this.runtimeOf(role)
     try {
-      const alive = (await this.deps.cli.listAlive()).some((a) => a.name === rt.name)
-      if (alive) {
-        await this.deps.cli.stop(rt.name)
+      const live = (await this.deps.cli.listAlive()).find((a) => a.name === rt.name)
+      if (live) {
+        // 只按 id 停止：探针只验证了按 id 停止，按名称停止未验证。
+        await this.deps.cli.stop(live.id)
       } else if (rt.status === 'starting' && rt.bgId) {
         // 刚启动、尚无 pid（listAlive 看不到）：按 bgId 停止，保证随后的重启不会重复启动同名会话。
         await this.deps.cli.stop(rt.bgId)
