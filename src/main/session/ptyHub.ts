@@ -1,0 +1,213 @@
+import { EventEmitter } from 'node:events'
+
+/** 每会话保留的最近输出（UTF-16 码元数），供新打开的终端视图回放。 */
+export const MAX_SNAPSHOT = 200 * 1024
+/** attach 进程退出后、确认会话仍存活再重连的等待时间。 */
+export const REATTACH_MS = 3000
+/** SIGHUP 后仍未退出时补发 SIGKILL 的等待时间（探针：停在 agent view 时 attach 可能不响应 SIGHUP）。 */
+const KILL_GRACE_MS = 1000
+const DEFAULT_COLS = 120
+const DEFAULT_ROWS = 40
+
+/** node-pty IPty 的最小子集，便于测试注入。 */
+export interface PtyProcess {
+  write(data: string): void
+  resize(cols: number, rows: number): void
+  kill(signal?: string): void
+  onData(cb: (data: string) => void): void
+  onExit(cb: (e: { exitCode: number; signal?: number }) => void): void
+}
+
+export interface SpawnRequest {
+  name: string
+  bgId: string
+  cols: number
+  rows: number
+}
+
+/** 为会话启动 `claude attach <bgId>`（实现方负责最小环境与会话 cwd）。 */
+export type SpawnFn = (req: SpawnRequest) => PtyProcess
+
+export interface PtyHubOptions {
+  /** R8：attach 会复活已停止的会话，因此每次（重新）挂载前都必须确认会话仍存活。 */
+  isAlive: (name: string, bgId: string) => Promise<boolean>
+}
+
+interface Attachment {
+  bgId: string | undefined
+  pty: PtyProcess | undefined
+  /** 每次 ensure 换目标 / detach / dispose 自增，使过期的异步回调失效。 */
+  gen: number
+  checking: boolean
+  timer: ReturnType<typeof setTimeout> | undefined
+  buf: string
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/**
+ * 每个会话一个常驻 `claude attach` 进程，多个终端视图共享它的输出与尺寸。
+ * attach 退出后 3s 重连，但仅当会话仍存活（R8）。
+ */
+export class PtyHub extends EventEmitter {
+  private readonly sessions = new Map<string, Attachment>()
+  private readonly sizes = new Map<string, { cols: number; rows: number }>()
+  private readonly exited = new WeakSet<PtyProcess>()
+  private disposed = false
+
+  constructor(
+    private readonly spawn: SpawnFn,
+    private readonly opts: PtyHubOptions
+  ) {
+    super()
+  }
+
+  override on(eventName: 'data', listener: (name: string, chunk: string) => void): this
+  override on(eventName: 'attached', listener: (name: string) => void): this
+  override on(eventName: string | symbol, listener: (...args: never[]) => void): this {
+    return super.on(eventName, listener as (...args: unknown[]) => void)
+  }
+
+  /** 确保会话已挂载到 bgId；幂等。bgId 变化（如重启）时断开旧连接并清空回放缓冲。 */
+  ensure(name: string, bgId: string): void {
+    if (this.disposed) return
+    let s = this.sessions.get(name)
+    if (s && s.bgId === bgId && (s.pty || s.checking || s.timer)) return
+    if (!s) {
+      s = { bgId, pty: undefined, gen: 0, checking: false, timer: undefined, buf: '' }
+      this.sessions.set(name, s)
+    } else {
+      if (s.bgId !== bgId) s.buf = ''
+      this.teardown(s)
+      s.bgId = bgId
+    }
+    this.attach(name, s)
+  }
+
+  write(name: string, data: string): void {
+    const pty = this.sessions.get(name)?.pty
+    if (!pty) throw new Error(`会话 ${name} 的终端尚未挂载`)
+    pty.write(data)
+  }
+
+  /** 调整尺寸；与当前尺寸相同时做一次 rows-1 再恢复的微调，触发 TUI 整屏重绘（回放后视图可能从序列中间开始）。 */
+  resize(name: string, cols: number, rows: number): void {
+    const prev = this.sizes.get(name) ?? { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
+    this.sizes.set(name, { cols, rows })
+    const pty = this.sessions.get(name)?.pty
+    if (!pty) return
+    if (prev.cols === cols && prev.rows === rows) {
+      if (rows > 1) pty.resize(cols, rows - 1)
+      pty.resize(cols, rows)
+    } else {
+      pty.resize(cols, rows)
+    }
+  }
+
+  snapshot(name: string): string {
+    return this.sessions.get(name)?.buf ?? ''
+  }
+
+  /** 断开会话（会话停止/项目切换时调用）：结束 attach 进程、取消重连，保留回放缓冲。 */
+  detach(name: string): void {
+    const s = this.sessions.get(name)
+    if (!s) return
+    this.teardown(s)
+    s.bgId = undefined
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const s of this.sessions.values()) this.teardown(s)
+    this.sessions.clear()
+  }
+
+  private teardown(s: Attachment): void {
+    s.gen++
+    s.checking = false
+    if (s.timer) clearTimeout(s.timer)
+    s.timer = undefined
+    if (s.pty) this.kill(s.pty)
+    s.pty = undefined
+  }
+
+  private kill(pty: PtyProcess): void {
+    try {
+      pty.kill('SIGHUP')
+    } catch {
+      return // 进程已不存在
+    }
+    const t = setTimeout(() => {
+      if (this.exited.has(pty)) return
+      try {
+        pty.kill('SIGKILL')
+      } catch {
+        // 进程已不存在
+      }
+    }, KILL_GRACE_MS)
+    t.unref?.()
+  }
+
+  private attach(name: string, s: Attachment): void {
+    const gen = s.gen
+    const bgId = s.bgId
+    if (bgId === undefined) return
+    s.checking = true
+    this.opts
+      .isAlive(name, bgId)
+      .then((alive) => {
+        if (this.disposed || s.gen !== gen) return
+        s.checking = false
+        if (!alive) {
+          console.warn(`[PtyHub] 会话 ${name}（${bgId}）未存活，不挂载终端`)
+          return
+        }
+        this.spawnFor(name, s, bgId)
+      })
+      .catch((e: unknown) => {
+        if (s.gen !== gen) return
+        s.checking = false
+        console.error(`[PtyHub] 检查会话 ${name} 是否存活失败，暂不挂载终端：`, errMsg(e))
+      })
+  }
+
+  private spawnFor(name: string, s: Attachment, bgId: string): void {
+    const size = this.sizes.get(name) ?? { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
+    let pty: PtyProcess
+    try {
+      pty = this.spawn({ name, bgId, cols: size.cols, rows: size.rows })
+    } catch (e) {
+      console.error(`[PtyHub] 为会话 ${name} 启动 claude attach 失败：`, errMsg(e))
+      return
+    }
+    const gen = s.gen
+    s.pty = pty
+    pty.onData((chunk) => {
+      if (s.pty !== pty) return
+      s.buf += chunk
+      if (s.buf.length > MAX_SNAPSHOT) {
+        let tail = s.buf.slice(-MAX_SNAPSHOT)
+        // 不从代理对中间开始
+        const c = tail.charCodeAt(0)
+        if (c >= 0xdc00 && c <= 0xdfff) tail = tail.slice(1)
+        s.buf = tail
+      }
+      this.emit('data', name, chunk)
+    })
+    pty.onExit(({ exitCode }) => {
+      this.exited.add(pty)
+      if (s.pty !== pty) return
+      s.pty = undefined
+      if (this.disposed || s.gen !== gen) return
+      console.warn(`[PtyHub] 会话 ${name} 的 attach 进程已退出（退出码 ${exitCode}），${REATTACH_MS / 1000} 秒后确认存活再重连`)
+      s.timer = setTimeout(() => {
+        s.timer = undefined
+        if (this.disposed || s.gen !== gen) return
+        this.attach(name, s)
+      }, REATTACH_MS)
+    })
+    this.emit('attached', name)
+  }
+}

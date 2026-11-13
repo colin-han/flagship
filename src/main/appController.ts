@@ -1,0 +1,423 @@
+import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { IPC_PUSH, type SessionAction } from '../shared/ipc'
+import type {
+  Discussion,
+  DiscussionStatus,
+  EventKind,
+  FlagshipEvent,
+  ProjectConfig,
+  SessionRuntime,
+  Task
+} from '../shared/types'
+import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
+import type { AppPaths } from './paths'
+import { createProject, sessionNamesOf } from './project/createProject'
+import { initialPromptFor, promptFilePath, writePromptFiles, type PromptVars } from './project/prompts'
+import { TriageBridge } from './project/triageBridge'
+import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
+import { cleanEnv } from './session/envProfile'
+import { PtyHub, type PtyProcess } from './session/ptyHub'
+import { SessionManager } from './session/sessionManager'
+import { writeFileAtomic } from './store/atomicFile'
+import { BoardStore } from './store/boardStore'
+import { EventLog } from './store/eventLog'
+import { ProjectStore, validateSlug } from './store/projectStore'
+
+/** 数据目录下 settings.json 的可选项（R9）。 */
+export interface AppSettings {
+  claudePath?: string
+  mcpPort?: number
+}
+
+/** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
+export function loadSettings(dataDir: string): AppSettings {
+  const file = join(dataDir, 'settings.json')
+  let raw: string
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw e
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (e) {
+    throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
+  const { claudePath, mcpPort } = parsed as Record<string, unknown>
+  if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
+    throw new Error(`${file} 中 claudePath 必须是非空字符串`)
+  }
+  if (mcpPort !== undefined && (typeof mcpPort !== 'number' || !Number.isInteger(mcpPort) || mcpPort < 1 || mcpPort > 65535)) {
+    throw new Error(`${file} 中 mcpPort 必须是 1-65535 的整数`)
+  }
+  return { claudePath, mcpPort }
+}
+
+export type PtySpawner = (
+  file: string,
+  args: string[],
+  opts: { cwd: string; cols: number; rows: number; env: Record<string, string> }
+) => PtyProcess
+
+export interface AppControllerDeps {
+  paths: AppPaths
+  settings: AppSettings
+  /** main → renderer 推送 */
+  push: (channel: string, ...args: unknown[]) => void
+  /** node-pty 的 spawn（只在 main 中加载 node-pty） */
+  spawnPty: PtySpawner
+}
+
+interface ProjectContext {
+  cfg: ProjectConfig
+  dir: string
+  sessionNames: Record<string, string>
+  triageName: string
+  events: EventLog
+  board: BoardStore
+  sessions: SessionManager
+  bridge: TriageBridge
+  lastBridgeError?: string
+}
+
+const USER = 'user'
+const APP_EVENT_ACTOR = 'flagship'
+const ALIVE: ReadonlySet<SessionRuntime['status']> = new Set(['busy', 'idle', 'waiting'])
+const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
+  'discussion_created',
+  'discussion_replied',
+  'discussion_status',
+  'task_created',
+  'task_updated',
+  'merge_requested',
+  'merge_result'
+])
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** 主进程业务组装：当前打开的项目、会话、看板、PTY、TriageBridge，以及 MCP 的会话鉴权。 */
+export class AppController {
+  readonly ptyHub: PtyHub
+  private readonly store: ProjectStore
+  private readonly stateFile: string
+  private active: ProjectContext | undefined
+  private cliInstance: ClaudeCli | undefined
+  private binary: string | undefined
+  /** 打开/创建项目串行执行 */
+  private opChain: Promise<unknown> = Promise.resolve()
+
+  constructor(private readonly deps: AppControllerDeps) {
+    this.store = new ProjectStore(deps.paths)
+    this.stateFile = join(deps.paths.dataDir, 'state.json')
+    this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
+    this.ptyHub.on('data', (name, chunk) => deps.push(IPC_PUSH.ptyData, name, chunk))
+    this.ptyHub.on('attached', (name) => {
+      const ctx = this.active
+      if (ctx && name === ctx.triageName) {
+        ctx.lastBridgeError = undefined
+        ctx.bridge.flush()
+      }
+    })
+  }
+
+  // ---- claude CLI ----
+
+  private claudeBinary(): string {
+    this.binary ??= resolveClaudeBinary({
+      claudePath: this.deps.settings.claudePath,
+      home: homedir(),
+      pathEnv: process.env.PATH ?? ''
+    })
+    return this.binary
+  }
+
+  private cli(): ClaudeCli {
+    this.cliInstance ??= createClaudeCli({ binary: this.claudeBinary() })
+    return this.cliInstance
+  }
+
+  /** R8：以 claude agents 的实时结果判断存活，避免 attach 复活已停止的会话。 */
+  private async isAlive(name: string, bgId: string): Promise<boolean> {
+    if (!this.active || !Object.values(this.active.sessionNames).includes(name)) return false
+    const alive = await this.cli().listAlive()
+    return alive.some((a) => a.name === name && a.id === bgId)
+  }
+
+  private spawnAttach(req: { name: string; bgId: string; cols: number; rows: number }): PtyProcess {
+    const rt = this.active?.sessions.list().find((r) => r.name === req.name)
+    if (!rt?.cwd) throw new Error(`会话 ${req.name} 的工作目录未知`)
+    // 最小环境；attach 输出给 xterm.js 渲染，固定 TERM；Finder 启动时可能没有 LANG。
+    const env = { ...cleanEnv(process.env), TERM: 'xterm-256color', LANG: process.env.LANG ?? 'en_US.UTF-8' }
+    return this.deps.spawnPty(this.claudeBinary(), ['attach', req.bgId], { cwd: rt.cwd, cols: req.cols, rows: req.rows, env })
+  }
+
+  // ---- 项目上下文 ----
+
+  private promptVarsOf(cfg: ProjectConfig): PromptVars {
+    return {
+      slug: cfg.slug,
+      sessionNames: sessionNamesOf(this.deps.paths, cfg),
+      mainBranch: cfg.mainBranch,
+      goal: cfg.goal,
+      envProfiles: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.envProfile]))
+    }
+  }
+
+  private buildContext(cfg: ProjectConfig): ProjectContext {
+    const { paths } = this.deps
+    const dir = paths.projectDir(cfg.slug)
+    const sessionNames = sessionNamesOf(paths, cfg)
+    const triageName = sessionNames['triage']
+    if (!triageName) throw new Error(`项目 ${cfg.slug} 缺少 triage 会话`)
+    const events = new EventLog(dir)
+    events.on('listenerError', (err, e) => {
+      console.error(`[事件] 事件 #${e.seq}（${e.kind}）的监听器出错：`, errMsg(err))
+    })
+    const board = new BoardStore(dir, events)
+    const sessions = new SessionManager({
+      cli: this.cli(),
+      events,
+      paths,
+      project: cfg,
+      writeMcpConfig: (sessionName, token) =>
+        writeMcpConfig(dir, { port: paths.mcpPort, project: cfg.slug, session: sessionName, token }),
+      promptFileFor: (role) => promptFilePath(dir, role),
+      initialPromptFor
+    })
+    const bridge = new TriageBridge({
+      write: (name, text) => this.ptyHub.write(name, text),
+      triageName,
+      getStatus: () => sessions.list().find((r) => r.name === triageName)?.status,
+      // 回调只会在构造完成之后触发，此时 ctx 已初始化。
+      onError: (e) => this.onBridgeError(ctx, e)
+    })
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, events, board, sessions, bridge }
+    return ctx
+  }
+
+  private onBridgeError(ctx: ProjectContext, e: unknown): void {
+    const msg = errMsg(e)
+    console.error(`[TriageBridge] 向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：`, msg)
+    if (msg === ctx.lastBridgeError) return
+    ctx.lastBridgeError = msg
+    ctx.events
+      .append({ actor: APP_EVENT_ACTOR, kind: 'error', ref: ctx.triageName, text: `向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：${msg}` })
+      .catch((err: unknown) => console.error('[TriageBridge] 写入 error 事件失败：', errMsg(err)))
+  }
+
+  private deactivate(): void {
+    const old = this.active
+    if (!old) return
+    this.active = undefined
+    old.sessions.stopPolling()
+    old.sessions.removeAllListeners('change')
+    old.events.removeAllListeners('event')
+    for (const name of Object.values(old.sessionNames)) this.ptyHub.detach(name)
+  }
+
+  private activate(ctx: ProjectContext): void {
+    this.deactivate()
+    this.active = ctx
+    ctx.events.on('event', (e: FlagshipEvent) => {
+      this.deps.push(IPC_PUSH.event, e)
+      if (BOARD_KINDS.has(e.kind)) this.deps.push(IPC_PUSH.boardChanged)
+    })
+    ctx.sessions.on('change', (list: SessionRuntime[]) => {
+      if (this.active !== ctx) return
+      this.deps.push(IPC_PUSH.sessions, list)
+      this.syncPty(ctx, list)
+      ctx.bridge.flush()
+    })
+    this.deps.push(IPC_PUSH.sessions, ctx.sessions.list())
+  }
+
+  /** 存活会话保持挂载；停止/失败的会话断开（重连前 PtyHub 仍会再次确认存活）。 */
+  private syncPty(ctx: ProjectContext, list: SessionRuntime[]): void {
+    if (this.active !== ctx) return
+    for (const rt of list) {
+      if (ALIVE.has(rt.status) && rt.bgId) this.ptyHub.ensure(rt.name, rt.bgId)
+      else if (rt.status === 'offline' || rt.status === 'failed') this.ptyHub.detach(rt.name)
+    }
+  }
+
+  /** 对账（关联存活会话、启动缺失会话）后开始轮询并挂载终端；对账失败仍轮询，错误向上抛出。 */
+  private async startTeam(ctx: ProjectContext): Promise<void> {
+    try {
+      await ctx.sessions.reconcile()
+    } finally {
+      if (this.active === ctx) {
+        ctx.sessions.startPolling()
+        this.syncPty(ctx, ctx.sessions.list())
+      }
+    }
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.opChain.then(fn, fn)
+    this.opChain = run.catch(() => undefined)
+    return run
+  }
+
+  private async saveLastProject(slug: string): Promise<void> {
+    await writeFileAtomic(this.stateFile, `${JSON.stringify({ lastProject: slug }, null, 2)}\n`)
+  }
+
+  private requireActive(): ProjectContext {
+    if (!this.active) throw new Error('尚未打开项目')
+    return this.active
+  }
+
+  private requireSessionName(name: string): ProjectContext {
+    const ctx = this.requireActive()
+    if (!Object.values(ctx.sessionNames).includes(name)) throw new Error(`会话 ${name} 不属于当前项目`)
+    return ctx
+  }
+
+  // ---- 对 IPC 暴露的操作（参数已由 ipc.ts 校验类型） ----
+
+  listProjects(): Promise<ProjectConfig[]> {
+    return this.store.list()
+  }
+
+  createProject(cfg: ProjectConfig): Promise<void> {
+    return this.serial(async () => {
+      validateSlug(cfg.slug)
+      const ctx = this.buildContext(cfg)
+      await createProject(cfg, {
+        paths: this.deps.paths,
+        store: this.store,
+        boardFor: () => ctx.board,
+        // 全部校验、保存与提示词写出成功后才切换到新项目并启动团队。
+        sessionsFor: () => ({
+          reconcile: async () => {
+            this.activate(ctx)
+            await this.saveLastProject(cfg.slug)
+            await this.startTeam(ctx)
+          }
+        })
+      })
+    })
+  }
+
+  openProject(slug: string): Promise<void> {
+    return this.serial(async () => {
+      validateSlug(slug)
+      if (this.active?.cfg.slug === slug) return
+      const cfg = await this.store.get(slug)
+      if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+      const ctx = this.buildContext(cfg)
+      // 提示词须在对账（可能启动会话）之前写出。
+      await writePromptFiles(
+        ctx.dir,
+        cfg.sessions.map((s) => s.role),
+        this.promptVarsOf(cfg)
+      )
+      this.activate(ctx)
+      await this.saveLastProject(slug)
+      await this.startTeam(ctx)
+    })
+  }
+
+  /** 启动时打开上次的项目；失败只记录日志（界面仍可列出/切换项目）。 */
+  async openLastProject(): Promise<void> {
+    let slug: unknown
+    try {
+      slug = (JSON.parse(await readFile(this.stateFile, 'utf8')) as { lastProject?: unknown }).lastProject
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`[项目] 读取 ${this.stateFile} 失败：`, errMsg(e))
+      return
+    }
+    if (typeof slug !== 'string') return
+    try {
+      await this.openProject(slug)
+      console.log(`[项目] 已打开上次的项目 ${slug}`)
+    } catch (e) {
+      console.error(`[项目] 打开上次的项目 ${slug} 失败：`, errMsg(e))
+    }
+  }
+
+  async getSessions(): Promise<SessionRuntime[]> {
+    return this.active?.sessions.list() ?? []
+  }
+
+  async sessionAction(role: string, action: SessionAction): Promise<void> {
+    const ctx = this.requireActive()
+    if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+    await ctx.sessions[action](role)
+  }
+
+  async ptySnapshot(name: string): Promise<string> {
+    this.requireSessionName(name)
+    return this.ptyHub.snapshot(name)
+  }
+
+  async ptyWrite(name: string, data: string): Promise<void> {
+    this.requireSessionName(name)
+    this.ptyHub.write(name, data)
+  }
+
+  async ptyResize(name: string, cols: number, rows: number): Promise<void> {
+    this.requireSessionName(name)
+    this.ptyHub.resize(name, cols, rows)
+  }
+
+  listEvents(afterSeq?: number): Promise<FlagshipEvent[]> {
+    return this.requireActive().events.list(afterSeq)
+  }
+
+  listDiscussions(): Promise<Discussion[]> {
+    return this.requireActive().board.listDiscussions()
+  }
+
+  listTasks(): Promise<Task[]> {
+    return this.requireActive().board.listTasks()
+  }
+
+  async replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void> {
+    const ctx = this.requireActive()
+    const d = await ctx.board.replyDiscussion(id, USER, body, status)
+    ctx.bridge.discussionReplied(d, body)
+  }
+
+  async setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void> {
+    await this.requireActive().board.setDiscussionStatus(id, USER, status)
+  }
+
+  async sendUserInput(text: string): Promise<void> {
+    const ctx = this.requireActive()
+    await ctx.events.append({ actor: USER, kind: 'user_input', text })
+    ctx.bridge.userInput(text)
+  }
+
+  // ---- MCP 鉴权（R3） ----
+
+  resolveMcp(project: string, session: string, token: string): ToolContext | undefined {
+    const ctx = this.active
+    if (!ctx || ctx.cfg.slug !== project) return undefined
+    if (!Object.values(ctx.sessionNames).includes(session)) return undefined
+    const expected = ctx.sessions.tokenFor(session)
+    if (!expected || !tokenMatches(expected, token)) return undefined
+    return {
+      project: ctx.cfg,
+      session,
+      sessionNames: ctx.sessionNames,
+      board: ctx.board,
+      events: ctx.events,
+      sessions: ctx.sessions
+    }
+  }
+
+  /** 退出时：停止轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
+  dispose(): void {
+    this.deactivate()
+    this.ptyHub.dispose()
+  }
+}

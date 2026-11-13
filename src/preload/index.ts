@@ -1,2 +1,36 @@
-// 预加载脚本：后续任务在此通过 contextBridge 暴露 IPC API
-export {}
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { IPC, IPC_PUSH, type FlagshipApi, type Unsubscribe } from '@shared/ipc'
+
+function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => void): Unsubscribe {
+  const listener = (_e: IpcRendererEvent, ...args: unknown[]): void => cb(...(args as A))
+  ipcRenderer.on(channel, listener)
+  return () => {
+    ipcRenderer.removeListener(channel, listener)
+  }
+}
+
+const api: FlagshipApi = {
+  listProjects: () => ipcRenderer.invoke(IPC.listProjects),
+  createProject: (cfg) => ipcRenderer.invoke(IPC.createProject, cfg),
+  openProject: (slug) => ipcRenderer.invoke(IPC.openProject, slug),
+  getSessions: () => ipcRenderer.invoke(IPC.getSessions),
+  sessionAction: (role, action) => ipcRenderer.invoke(IPC.sessionAction, role, action),
+  ptySnapshot: (name) => ipcRenderer.invoke(IPC.ptySnapshot, name),
+  ptyWrite: (name, data) => ipcRenderer.invoke(IPC.ptyWrite, name, data),
+  ptyResize: (name, cols, rows) => ipcRenderer.invoke(IPC.ptyResize, name, cols, rows),
+  listEvents: (afterSeq) => ipcRenderer.invoke(IPC.listEvents, afterSeq),
+  listDiscussions: () => ipcRenderer.invoke(IPC.listDiscussions),
+  listTasks: () => ipcRenderer.invoke(IPC.listTasks),
+  replyDiscussion: (id, body, status) => ipcRenderer.invoke(IPC.replyDiscussion, id, body, status),
+  setDiscussionStatus: (id, status) => ipcRenderer.invoke(IPC.setDiscussionStatus, id, status),
+  sendUserInput: (text) => ipcRenderer.invoke(IPC.sendUserInput, text),
+  pickDirectory: () => ipcRenderer.invoke(IPC.pickDirectory),
+  defaultSessions: () => ipcRenderer.invoke(IPC.defaultSessions),
+  defaultWorktreeRoot: (repo) => ipcRenderer.invoke(IPC.defaultWorktreeRoot, repo),
+  onSessions: (cb) => subscribe(IPC_PUSH.sessions, cb),
+  onEvent: (cb) => subscribe(IPC_PUSH.event, cb),
+  onPtyData: (cb) => subscribe(IPC_PUSH.ptyData, cb),
+  onBoardChanged: (cb) => subscribe(IPC_PUSH.boardChanged, cb)
+}
+
+contextBridge.exposeInMainWorld('flagship', api)

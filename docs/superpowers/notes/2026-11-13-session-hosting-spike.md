@@ -35,6 +35,7 @@ ALIVE=entry ∈ `claude agents --json` && entry.kind === "background" && typeof 
 - 依赖：`volta run yarn add node-pty @xterm/headless`。
   - yarn 提示 "build scripts have been disabled"，但 postinstall 里的 `electron-builder install-app-deps` 已按 Electron ABI 构建出 `node_modules/node-pty/build/Release/pty.node` 和 `spawn-helper`（`spawn-helper` 有可执行权限）。
   - 注意：`prebuilds/darwin-arm64/spawn-helper` **没有** +x。如果哪天加载落到 prebuilds 上，会出现 `posix_spawnp failed`，需要 `chmod +x`。
+  - 已处理（Task 11）：postinstall 末尾运行 `scripts/fix-node-pty.mjs`，为 `build/Release` 与 `prebuilds/<platform>-<arch>` 下的 `spawn-helper` 补 +x，并在缺少 Electron ABI 的 `build/Release/pty.node` 时告警。node-pty 由 electron-vite `build.externalizeDeps` 外部化，只在主进程 `require`。
 - 编译：
   `node_modules/.bin/tsc --module commonjs --moduleResolution node --target es2022 --esModuleInterop --skipLibCheck --types node --outDir <scratch>/build scripts/spikes/attach-spike.ts`
 - 运行：用 Electron 自带的 node（node-pty 是按 Electron 重建的）。
