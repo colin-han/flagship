@@ -51,9 +51,9 @@ export function stallHint(t: Task, ms: number): string {
   return t.status === 'review' ? `review 已 ${age}无进展，reviewer 可能未收到合并请求` : `${t.status} 已 ${age}无进展，负责人可能卡住了`
 }
 
-/** 异常会话：失败、离线，或环境自检不一致。 */
+/** 异常会话：失败、离线、环境自检不一致，或巡检发现异常（卡住 / 意外离线 / 集成目录不干净 / MCP 异常）。 */
 export function isAbnormalSession(s: SessionRuntime): boolean {
-  return s.status === 'failed' || s.status === 'offline' || s.envOk === false
+  return s.status === 'failed' || s.status === 'offline' || s.envOk === false || s.alert !== undefined
 }
 
 export function countAbnormalSessions(sessions: SessionRuntime[]): number {

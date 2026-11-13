@@ -11,6 +11,8 @@ asarUnpack:
 # 角色提示词模板通过 Vite ?raw 打进主进程 bundle，无需 extraResources。
 mac:
   category: public.app-category.developer-tools
+  # 由 scripts/build-icon.sh 从 resources/icon/flagship.svg 生成
+  icon: resources/icon.icns
   target:
     - target: dir
       arch: arm64

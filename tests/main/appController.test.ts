@@ -227,6 +227,86 @@ describe('窗口与项目绑定', () => {
   })
 })
 
+describe('会话异常巡检 (TK-36)', () => {
+  const tiny = { offlineMin: 0.0001, mcpFailures: 2 } // 约 6ms：测试里用真实时钟
+  const mk = (probe: () => Promise<boolean> = () => Promise.resolve(true)): AppController =>
+    makeController({ settings: { watchdog: tiny }, probeMcp: probe })
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const errors = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.text.startsWith('巡检：')).map((e) => e.text)
+
+  it('意外离线（不是界面手动停止）：写巡检 error 事件、左栏会话显示原因、发系统通知；30 分钟内不重复', async () => {
+    controller.dispose()
+    controller = mk()
+    await controller.openProject(1, 'alpha')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-worker-1', 'tok-alpha-worker-1')
+    await ctx?.sessions.stop('worker-1') // 绕过界面：等同于 claude 后台进程被外部停掉
+    await controller.runWatchdog() // 记下离线起点
+    await sleep(20)
+    await controller.runWatchdog()
+    await vi.waitFor(async () => expect((await errors()).some((t) => t.startsWith('巡检：意外离线'))).toBe(true))
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')?.alert).toContain('意外离线')
+    await vi.waitFor(() => expect(notifications.some((n) => n.title.includes('意外离线'))).toBe(true))
+    const count = (await errors()).length
+    await controller.runWatchdog()
+    await sleep(20)
+    expect((await errors()).length).toBe(count) // 去重
+  })
+
+  it('界面手动停止的会话不告警；重新启动后清除标记', async () => {
+    controller.dispose()
+    controller = mk()
+    await controller.openProject(1, 'alpha')
+    await controller.sessionAction(1, 'architect', 'stop')
+    await controller.runWatchdog()
+    await sleep(20)
+    await controller.runWatchdog()
+    expect((await errors()).filter((t) => t.includes('alpha-architect') || t.startsWith('巡检：意外离线'))).toEqual([])
+    expect((await controller.getSessions(1)).find((s) => s.role === 'architect')?.alert).toBeUndefined()
+  })
+
+  it('MCP 自检连续失败：告警挂在 triage 名下', async () => {
+    controller.dispose()
+    controller = mk(() => Promise.resolve(false))
+    await controller.openProject(1, 'alpha')
+    await controller.runWatchdog()
+    await controller.runWatchdog()
+    await vi.waitFor(async () => expect((await errors()).some((t) => t.startsWith('巡检：MCP 服务异常'))).toBe(true))
+    expect((await controller.getSessions(1)).find((s) => s.role === 'triage')?.alert).toContain('MCP 服务异常')
+  })
+
+  it('PtyHub 记录最后输出时间；设置 watchdog.enabled=false 时不巡检', async () => {
+    controller.dispose()
+    controller = makeController({ settings: { watchdog: { ...tiny, enabled: false } } })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    expect(controller.ptyHub.lastOutputAt('alpha-triage')).toBeUndefined()
+    ptyData.get('bg-alpha-triage')?.('hello')
+    expect(controller.ptyHub.lastOutputAt('alpha-triage')).toBeGreaterThan(Date.now() - 5000)
+    const ctx = await controller.resolveMcp('alpha', 'alpha-worker-1', 'tok-alpha-worker-1')
+    await ctx?.sessions.stop('worker-1')
+    await controller.runWatchdog()
+    await sleep(20)
+    await controller.runWatchdog()
+    expect(await errors()).toEqual([])
+  })
+
+  it('settings.watchdog 校验：布尔 enabled、正数阈值、未知字段报错', async () => {
+    const { loadSettings } = await import('../../src/main/appController')
+    const dir = join(tmp, 'settings-wd')
+    await mkdir(dir, { recursive: true })
+    const load = async (json: string): Promise<ReturnType<typeof loadSettings>> => {
+      await writeFile(join(dir, 'settings.json'), json)
+      return loadSettings(dir)
+    }
+    expect((await load('{}')).watchdog).toBeUndefined()
+    expect((await load('{"watchdog":{"stuckBusyMin":30,"enabled":false}}')).watchdog).toEqual({ stuckBusyMin: 30, enabled: false })
+    await expect(load('{"watchdog":{"stuckBusyMin":0}}')).rejects.toThrow('watchdog.stuckBusyMin')
+    await expect(load('{"watchdog":{"enabled":"yes"}}')).rejects.toThrow('watchdog.enabled')
+    await expect(load('{"watchdog":{"nope":1}}')).rejects.toThrow('不支持字段 nope')
+    await expect(load('{"watchdog":3}')).rejects.toThrow('watchdog 必须是对象')
+  })
+})
+
 describe('各角色 memory (TK-34)', () => {
   const writes = (role: string): string[] => ptyWrites.filter((w) => w.startsWith(`bg-alpha-${role}:`))
   const mcp = (role: string) => controller.resolveMcp('alpha', `alpha-${role}`, `tok-alpha-${role}`)

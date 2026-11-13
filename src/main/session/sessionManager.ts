@@ -122,6 +122,15 @@ export class SessionManager extends EventEmitter {
     this.deps = { ...this.deps, project: { ...cfg, sessions: this.deps.project.sessions } }
   }
 
+  /** 设置 / 清除巡检发现的异常原因（左栏显示）；没有变化不触发 change。 */
+  setAlert(sessionName: string, text: string | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt || rt.alert === text) return
+    if (text === undefined) delete rt.alert
+    else rt.alert = text
+    this.emitChange()
+  }
+
   /** 新增会话配置（调用方已把配置写入磁盘）；会话初始为 offline，随后用 start 启动。 */
   addSession(cfg: SessionConfig): void {
     if (this.sessions.has(cfg.role)) throw new Error(`会话角色 ${cfg.role} 已存在`)

@@ -1,0 +1,268 @@
+import { describe, expect, it } from 'vitest'
+import type { SessionRuntime, SessionStatus } from '../../src/shared/types'
+import {
+  DEFAULT_WATCHDOG,
+  Watchdog,
+  WATCHDOG_PREFIX,
+  type WatchdogDeps,
+  type WatchdogProject,
+  type WatchdogReport
+} from '../../src/main/watchdog'
+import { classifyEvent } from '../../src/main/notifier'
+
+const MIN = 60_000
+const T0 = 1_000_000_000
+
+const session = (role: string, status: SessionStatus, extra: Partial<SessionRuntime> = {}): SessionRuntime => ({
+  name: `p-${role}`,
+  role,
+  model: 'm',
+  cwd: '',
+  status,
+  ...extra
+})
+
+interface Harness {
+  wd: Watchdog
+  clock: { t: number }
+  sessions: SessionRuntime[]
+  stopped: Set<string>
+  reports: WatchdogReport[]
+  alerts: Map<string, string | undefined>
+  lastOutput: Map<string, number>
+  state: { mcp: boolean; dirty: boolean }
+}
+
+function harness(initial: SessionRuntime[], over: Partial<WatchdogDeps> = {}): Harness {
+  const clock = { t: T0 }
+  const sessions = [...initial]
+  const stopped = new Set<string>()
+  const reports: WatchdogReport[] = []
+  const alerts = new Map<string, string | undefined>()
+  const lastOutput = new Map<string, number>()
+  const state = { mcp: true, dirty: false }
+  const project = (): WatchdogProject => ({ slug: 'p', sessions, manuallyStopped: stopped, anchor: 'p-triage' })
+  const wd = new Watchdog({
+    thresholds: DEFAULT_WATCHDOG,
+    now: () => clock.t,
+    projects: () => [project()],
+    lastOutputAt: (n) => lastOutput.get(n),
+    probeMcp: () => Promise.resolve(state.mcp),
+    gitDirty: () => Promise.resolve(state.dirty),
+    report: (r) => void reports.push(r),
+    setAlert: (_slug, name, text) => void alerts.set(name, text),
+    ...over
+  })
+  return { wd, clock, sessions, stopped, reports, alerts, lastOutput, state }
+}
+
+const set = (h: Harness, role: string, status: SessionStatus, extra: Partial<SessionRuntime> = {}): void => {
+  const i = h.sessions.findIndex((s) => s.role === role)
+  h.sessions[i] = { ...h.sessions[i], status, ...extra }
+}
+
+describe('卡住：busy 超过 20 分钟且 PTY 10 分钟无输出', () => {
+  it('三个条件同时满足才告警', async () => {
+    const h = harness([session('worker-1', 'busy')])
+    h.lastOutput.set('p-worker-1', T0)
+    await h.wd.tick() // 起点
+    h.clock.t = T0 + 19 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([]) // 忙碌不足 20 分钟
+    h.clock.t = T0 + 21 * MIN
+    h.lastOutput.set('p-worker-1', T0 + 20 * MIN)
+    await h.wd.tick()
+    expect(h.reports).toEqual([]) // 1 分钟前还有输出
+    h.clock.t = T0 + 31 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+    expect(h.reports[0]).toMatchObject({ key: 'stuck:p-worker-1', session: 'p-worker-1', label: '可能卡住' })
+    expect(h.reports[0].detail).toContain('已忙碌 31 分钟')
+    expect(h.reports[0].detail).toContain('11 分钟没有任何输出')
+    expect(h.alerts.get('p-worker-1')).toContain('可能卡住')
+  })
+
+  it('PTY 未挂载（没有输出时间）时不判定；变回 idle 后清除异常原因并重新计时', async () => {
+    const h = harness([session('worker-1', 'busy')])
+    await h.wd.tick()
+    h.clock.t = T0 + 60 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([]) // lastOutputAt 未知：跳过
+    h.lastOutput.set('p-worker-1', T0)
+    await h.wd.tick()
+    expect(h.alerts.get('p-worker-1')).toContain('可能卡住')
+    set(h, 'worker-1', 'idle')
+    h.clock.t += MIN
+    await h.wd.tick()
+    expect(h.alerts.get('p-worker-1')).toBeUndefined()
+    set(h, 'worker-1', 'busy') // 重新忙碌：busy 起点重置
+    h.clock.t += MIN
+    await h.wd.tick()
+    expect(h.alerts.get('p-worker-1')).toBeUndefined()
+  })
+})
+
+describe('意外离线 / 失败', () => {
+  it('离线超过阈值且不是手动停止：告警；手动停止不告警', async () => {
+    const h = harness([session('worker-1', 'offline'), session('reviewer', 'offline')])
+    h.stopped.add('p-reviewer')
+    await h.wd.tick()
+    h.clock.t = T0 + 1 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([]) // 不足 2 分钟（启动 / 重启的瞬时状态）
+    h.clock.t = T0 + 3 * MIN
+    await h.wd.tick()
+    expect(h.reports.map((r) => [r.key, r.label])).toEqual([['offline:p-worker-1', '意外离线']])
+    expect(h.alerts.get('p-reviewer')).toBeUndefined()
+  })
+
+  it('failed 也告警（带错误原因）；恢复后清除异常原因', async () => {
+    const h = harness([session('worker-1', 'failed', { error: 'boom' })])
+    await h.wd.tick()
+    h.clock.t = T0 + 3 * MIN
+    await h.wd.tick()
+    expect(h.reports[0]).toMatchObject({ label: '会话失败' })
+    expect(h.reports[0].detail).toContain('boom')
+    set(h, 'worker-1', 'idle', { error: undefined })
+    h.clock.t += MIN
+    await h.wd.tick()
+    expect(h.alerts.get('p-worker-1')).toBeUndefined()
+  })
+
+  it('手动停止后又启动：再离线就算意外', async () => {
+    const h = harness([session('worker-1', 'offline')])
+    h.stopped.add('p-worker-1')
+    await h.wd.tick()
+    h.clock.t = T0 + 10 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([])
+    h.stopped.delete('p-worker-1') // 用户启动后（controller 清除标记）
+    set(h, 'worker-1', 'idle')
+    h.clock.t += MIN
+    await h.wd.tick()
+    set(h, 'worker-1', 'offline') // 随后意外离线
+    h.clock.t += MIN
+    await h.wd.tick()
+    h.clock.t += 3 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+  })
+})
+
+describe('MCP 服务自检', () => {
+  it('连续失败 2 次才告警（挂在 triage 名下）；恢复后清零', async () => {
+    const h = harness([session('triage', 'idle')])
+    h.state.mcp = false
+    await h.wd.tick()
+    expect(h.reports).toEqual([])
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+    expect(h.reports[0]).toMatchObject({ key: 'mcp', session: 'p-triage', label: 'MCP 服务异常' })
+    h.state.mcp = true
+    await h.wd.tick()
+    expect(h.alerts.get('p-triage')).toBeUndefined()
+    h.state.mcp = false
+    await h.wd.tick() // 重新计数
+    expect(h.alerts.get('p-triage')).toBeUndefined()
+  })
+
+  it('探测函数抛错按失败处理', async () => {
+    const h = harness([session('triage', 'idle')], { probeMcp: () => Promise.reject(new Error('x')) })
+    await h.wd.tick()
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+  })
+})
+
+describe('reviewer 集成目录不干净', () => {
+  const reviewer = (extra: Partial<SessionRuntime> = {}): SessionRuntime => session('reviewer', 'idle', { cwd: '/integration', ...extra })
+
+  it('持续 10 分钟以上才告警，挂在 reviewer 名下', async () => {
+    const h = harness([reviewer()])
+    h.state.dirty = true
+    await h.wd.tick()
+    h.clock.t = T0 + 9 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([])
+    h.clock.t = T0 + 11 * MIN
+    await h.wd.tick()
+    expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: '集成目录不干净' })
+    expect(h.reports[0].detail).toContain('/integration')
+  })
+
+  it('中途变干净则重新计时；reviewer 离线 / 没有工作目录时不检查', async () => {
+    const h = harness([reviewer()])
+    h.state.dirty = true
+    await h.wd.tick()
+    h.clock.t = T0 + 8 * MIN
+    h.state.dirty = false
+    await h.wd.tick()
+    h.state.dirty = true
+    h.clock.t = T0 + 12 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([]) // 从 12 分钟处重新计时
+    const off = harness([reviewer({ status: 'offline' })], { gitDirty: () => Promise.reject(new Error('不应被调用')) })
+    await off.wd.tick()
+    const nocwd = harness([reviewer({ cwd: '' })], { gitDirty: () => Promise.reject(new Error('不应被调用')) })
+    await nocwd.wd.tick()
+    expect([off.reports, nocwd.reports]).toEqual([[], []])
+  })
+
+  it('git 检查失败只记日志，不影响其他巡检', async () => {
+    const errors: string[] = []
+    const h = harness([reviewer(), session('worker-1', 'offline')], { gitDirty: () => Promise.reject(new Error('git 坏了')), onError: (m) => void errors.push(m) })
+    await h.wd.tick()
+    h.clock.t = T0 + 3 * MIN
+    await h.wd.tick()
+    expect(errors[0]).toContain('git 坏了')
+    expect(h.reports.map((r) => r.key)).toEqual(['offline:p-worker-1'])
+  })
+})
+
+describe('去重与开关', () => {
+  it('同一问题 30 分钟内不重复告警，过后再告警；异常原因持续显示', async () => {
+    const h = harness([session('worker-1', 'offline')])
+    await h.wd.tick()
+    h.clock.t = T0 + 3 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+    h.clock.t = T0 + 20 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+    expect(h.alerts.get('p-worker-1')).toContain('意外离线')
+    h.clock.t = T0 + 34 * MIN // 距首次告警 31 分钟
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(2)
+  })
+
+  it('enabled=false 完全不巡检', async () => {
+    const h = harness([session('worker-1', 'offline')], { thresholds: { ...DEFAULT_WATCHDOG, enabled: false } })
+    await h.wd.tick()
+    h.clock.t = T0 + 60 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([])
+  })
+
+  it('阈值可由设置覆盖', async () => {
+    const h = harness([session('worker-1', 'offline')], { thresholds: { ...DEFAULT_WATCHDOG, offlineMin: 10 } })
+    await h.wd.tick()
+    h.clock.t = T0 + 5 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([])
+    h.clock.t = T0 + 11 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+  })
+})
+
+describe('告警事件 → 系统通知', () => {
+  it('巡检 error 事件被 notifier 识别，按会话 + 标签去重，点击打开该会话', () => {
+    const e = { seq: 1, ts: '', actor: 'flagship', kind: 'error' as const, ref: 'p-worker-1', text: `${WATCHDOG_PREFIX}可能卡住：已忙碌 31 分钟，且 11 分钟没有任何输出` }
+    expect(classifyEvent(e, 'Proj', new Set(['p-worker-1']))).toEqual({
+      key: 'watchdog:p-worker-1:可能卡住',
+      title: 'Proj：可能卡住（p-worker-1）',
+      body: '已忙碌 31 分钟，且 11 分钟没有任何输出',
+      ref: 'session:p-worker-1'
+    })
+  })
+})
