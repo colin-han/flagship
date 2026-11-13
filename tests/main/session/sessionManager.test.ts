@@ -333,6 +333,33 @@ describe('SessionManager', () => {
     expect(order).toEqual(['stop:flagship-triage', 'start:flagship-triage'])
   })
 
+  it('stop：claude 说 No job matching（后台会话本就不存在）视为已停止，不写 error 事件（TK-45）', async () => {
+    alive = [entry('flagship-triage')]
+    cli.stop = async (n) => {
+      throw new Error(`停止会话 ${n} 失败（退出码 1）：No job matching '${n}'`)
+    }
+    const m = make()
+    await m.reconcile()
+    const before = (await events.list()).length // reconcile 对该夹具的无关告警不计入
+    await expect(m.stop('triage')).resolves.toBeUndefined()
+    expect(m.list().find((r) => r.role === 'triage')).toMatchObject({ status: 'offline', error: undefined })
+    const added = (await events.list()).slice(before)
+    expect(added.map((e) => e.kind)).toEqual(['session_status'])
+    expect(added.some((e) => e.kind === 'error')).toBe(false)
+    expect(added[0].text).toContain('后台会话已不存在')
+  })
+
+  it('stop：其他停止失败仍然是 error 并向上抛出', async () => {
+    alive = [entry('flagship-triage')]
+    cli.stop = async () => {
+      throw new Error('停止会话失败（退出码 1）：permission denied')
+    }
+    const m = make()
+    await m.reconcile()
+    await expect(m.stop('triage')).rejects.toThrow('permission denied')
+    expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('停止会话'))).toBe(true)
+  })
+
   it('restart on an offline session does not throw and starts it', async () => {
     const stops: string[] = []
     cli.stop = async (n) => {

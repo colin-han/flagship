@@ -42,6 +42,8 @@ export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | '
 
 const ACTOR = 'flagship'
 /** start() 之后会话出现在 listAlive 之前允许停留在 starting 的最长时间。 */
+/** `claude stop` 找不到后台会话时的输出（会话本就不存在）。 */
+const NO_SUCH_JOB = /No job matching/i
 const START_GRACE_MS = 30_000
 const QUIET: ReadonlySet<SessionStatus> = new Set(['busy', 'idle'])
 
@@ -420,6 +422,7 @@ export class SessionManager extends EventEmitter {
   /** 会话未存活时为 no-op（使 restart 可用于 failed/offline 会话）。 */
   private async doStop(role: string): Promise<void> {
     const rt = this.runtimeOf(role)
+    let alreadyGone = false
     try {
       const alive = (await this.deps.cli.listAlive()).some((a) => a.name === rt.name)
       if (alive) {
@@ -431,16 +434,21 @@ export class SessionManager extends EventEmitter {
         return
       }
     } catch (e) {
-      rt.error = errMsg(e)
-      await this.logEvent('error', rt.name, `停止会话 ${rt.name} 失败：${errMsg(e)}`).catch(() => undefined)
-      this.emitChange()
-      throw e
+      if (NO_SUCH_JOB.test(errMsg(e))) {
+        // claude 说没有这个后台会话：它本来就不在了，目标状态（已停止）已经达成，不是错误。
+        alreadyGone = true
+      } else {
+        rt.error = errMsg(e)
+        await this.logEvent('error', rt.name, `停止会话 ${rt.name} 失败：${errMsg(e)}`).catch(() => undefined)
+        this.emitChange()
+        throw e
+      }
     }
     this.startedAt.delete(role)
     rt.status = 'offline'
     rt.bgId = undefined
     rt.error = undefined
-    await this.logEvent('session_status', rt.name, `会话 ${rt.name} 已停止（offline）`)
+    await this.logEvent('session_status', rt.name, alreadyGone ? `会话 ${rt.name} 已停止（后台会话已不存在，无需停止）` : `会话 ${rt.name} 已停止（offline）`)
     this.emitChange()
   }
 
