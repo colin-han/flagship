@@ -1,0 +1,72 @@
+# Flagship 需求说明（总体）
+
+> 本文档是 flagship 项目 `requirement` 讨论话题关联的主文档，会随需求讨论持续更新。
+> MVP0 的具体设计见 `docs/superpowers/specs/2026-11-13-flagship-mvp0-design.md`。
+
+## 1. 产品定位
+
+Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一个软件项目提供多 agent 协作的开发环境。用户通过一个统一入口与项目交互，背后由多个 Claude Code 会话分工完成需求讨论、任务拆解、编码与合并。
+
+原型参考：`coord-team` 技能在 elm-workspace（feature/elm-query）上跑的协调者 + 多 worker 流程，以及它的本地看板（讨论话题、任务列表、决定）。Flagship 把这套流程产品化：从"一个协调者会话 + tmux + 网页看板"变成"一个桌面 app 管理的、角色清晰的会话集合"。
+
+## 2. 平台
+
+- 可编译为多个平台的桌面软件；首期仅支持 macOS。
+
+## 3. 核心概念
+
+### 3.1 项目（Project）
+
+- app 可管理多个项目。
+- 每个项目具备：
+  - **主工作 git 仓库**（例：`~/projects/elm-workspace/elm-workspace`）；
+  - **主工作分支**（例：`feature/elm-query`；不一定是仓库的 main 分支）；
+  - **项目目标**（markdown）。
+- 项目创建后，app 按用户配置创建和管理项目所需的 git worktree。
+
+### 3.2 组件
+
+每个项目默认包含：
+
+| 组件 | 形态 | 职责 |
+|---|---|---|
+| **triage** | Claude Code 会话（廉价模型，如 haiku） | 主入口背后的分诊者：接收用户在主入口的全部输入，判断后转发给合适的 agent |
+| **watchdog** | 服务/会话 | 监视 worker 与基础设施，确保其正常工作，汇报工作状态 |
+| **discussion list** | app 内服务 | "讨论话题"管理。组件遇到需要与人沟通确认的问题时在此创建话题；可订阅话题，话题更新时获得通知 |
+| **task list** | app 内服务 | 待执行任务列表。组件按需创建任务；空闲 worker 从中挑选合适的任务执行。**每个 worker 做的每一件事都应在此有对应 task** |
+| **workers** | Claude Code 会话 | 主要的任务执行 agent。项目可配置 worker 数量、每个 worker 的模型与职责。每个 worker 有自己的 git worktree，在其中调研、改代码。改代码时每个 task 建新分支，完成后请求 reviewer 合并回**主工作分支** |
+| **worker manager** | Claude Code 会话 | 掌握 worker 的创建、删除、配置调整能力。triage 收到调整 worker 的指令时转发给它 |
+| **reviewer** | Claude Code 会话 | worker 请求合并时，检查分支的实现质量，并检查实现是否与 discussion 中已敲定的策略相悖 |
+
+### 3.3 项目初始化时创建的实体
+
+- **architect**：第一个 worker，关注架构决策与任务拆解；项目早期的需求讨论主要由它完成。
+- **requirement**：第一个讨论话题，用于澄清项目主要需求，贯穿整个项目周期。它关联主工作分支中的一组需求文档；用户与 architect 讨论需求/架构时，architect 持续维护这些文档。
+
+## 4. 界面
+
+### 4.1 布局
+
+- **左侧**：项目切换 + session 列表。
+  - 最上端是**主交互入口**：外观与 session 界面类似，但严格来说不是一个终端会话——所有输入都转发给 triage，再由 triage 转发给工作会话；工作会话对 discussion list 的操作都在这里展示。
+  - 下方是各 agent 会话（worker、triage、reviewer、worker manager 等），每个对应一个运行 Claude Code 的终端会话。用户可随时查看任一会话的当前执行情况，也可直接在其中对话。
+- **中间**：当前选中的会话（默认主入口）。
+- **右侧**：discussion list / task list / worker list，以**三段可折叠堆叠**方式展示，可看到每项的状态（是否需要用户参与，需要参与的置顶）。点击某项，滑出详情面板。
+
+### 4.2 内容格式
+
+- 整个过程的官方语言是 **markdown**：讨论、任务书等都以 markdown 保存，展示时渲染。
+
+## 5. 协作流程（目标形态）
+
+1. 用户在主入口输入 → triage 分诊 → 转发给 architect / worker / worker manager 等。
+2. architect 与用户讨论需求，维护 requirement 文档，拆解任务写入 task list。
+3. 空闲 worker 认领任务，在自己的 worktree 中为任务建分支并实施。
+4. worker 完成后请求合并；reviewer 检查质量与策略一致性，通过则合并入主工作分支，否则打回。
+5. 任何组件遇到需要人确认的问题，在 discussion list 建话题；用户在主入口或详情面板回复，订阅者收到通知。
+6. watchdog 持续巡检各会话与基础设施，异常时汇报。
+
+## 6. 版本规划
+
+- **MVP0**：能在 app 中创建 flagship 项目（即本项目自身），并用它驱动后续开发。闭环：与 architect 讨论需求 → 拆任务 → worker 实施 → 最简 reviewer 合并（无冲突直接合并，有冲突打回 worker）。详见 MVP0 设计文档。
+- **后续**（待排序）：watchdog、worker manager、reviewer 质量/策略审查、多项目体验打磨、多平台。
