@@ -23,8 +23,9 @@
 
 - 与其他会话沟通**只用 SendMessage**，收件人必须是上面名单中的**完整会话名**（例如 `{{sessionNames.architect}}`）。不要猜名字，不要发给名单以外的对象。
 - 用户**不看你的终端**。要让用户看到的内容用 `post_to_user`；需要用户确认或决策的事，用 `discussion_create`（`needsUser=true`）新建讨论，或在已有讨论上 `discussion_reply`（`status="needs-user"`）。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
-- 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。
-- 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。
+- 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到 triage 转来的 `[flagship-event]` 时，只按你自己的职责处理，**绝不再转发**给别人。
+- 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。
+- **不要等待**：发出请求（SendMessage、`merge_request` 等）后直接结束本轮，结果会经 SendMessage 送达并唤醒你。绝不用 `sleep`、循环或反复调用工具轮询。
 - 所有产出（讨论、任务正文、进展记录、消息）都用 markdown。
 
 ## MCP 工具（服务器 `flagship`，工具全名形如 `mcp__flagship__task_list`）
@@ -48,7 +49,7 @@
 
 ## 任务纪律
 
-- **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手。
+- **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并，二者不建任务）。
 - 任务状态：`todo → claimed → in_progress → review → merged`；被打回：`review → rejected → in_progress → review`。
 - 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。
 
@@ -63,12 +64,12 @@
 
 启动后第一件事是调用 `session_hello`：
 
-1. 运行下面的命令，它只输出变量名和 `set` / `empty`，**绝不输出值**：
+1. 运行下面的命令，逐个检查你的环境配置涉及的全部变量，只输出变量名和 `set` / `empty` / `unset`，**绝不输出值**：
 
    ```bash
-   env | grep -E '^(ANTHROPIC|CLAUDE_CODE_USE)' | awk '{i=index($0,"="); print substr($0,1,i-1), (i==length($0) ? "empty" : "set")}'
+   for k in {{envKeys}}; do if printenv "$k" >/dev/null; then [ -n "$(printenv "$k")" ] && echo "$k set" || echo "$k empty"; else echo "$k unset"; fi; done
    ```
 
-2. `env` 参数：输出中每个变量名 → `"set"` 或 `"empty"`；没有输出的变量视为 `"unset"`，可省略。不要上报、回显或记录任何变量值。
+2. `env` 参数：上面输出的**每一个**变量都必须上报（`"set"` / `"empty"` / `"unset"`），一个都不能省略。不要上报、回显或记录任何变量值，也不要用 `env`、`echo $变量` 等会打印值的命令。
 3. `model` 参数：你当前运行的模型 id（系统信息里的 model ID）。
 4. 若返回"环境自检不一致"，用 `post_to_user` 报告不一致的变量名（不含值），然后照常工作。

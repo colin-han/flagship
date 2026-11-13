@@ -8,7 +8,7 @@ import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import type { BoardStore } from '../store/boardStore'
 import { type ProjectStore, validateSlug } from '../store/projectStore'
 import type { ProjectConfig } from '../../shared/types'
-import { writePromptFiles } from './prompts'
+import { renderPrompt, writePromptFiles } from './prompts'
 import { APP_ACTOR } from './triageBridge'
 
 export { APP_ACTOR }
@@ -45,6 +45,17 @@ export async function createProject(input: ProjectConfig, deps: CreateProjectDep
   const ensureTrusted = deps.ensureTrusted ?? ((dir: string) => realEnsureTrusted(dir))
 
   validateSlug(input.slug)
+  const prev = await deps.store.get(input.slug)
+  if (prev && (prev.repoPath !== input.repoPath || prev.mainBranch !== input.mainBranch)) {
+    throw new Error(
+      `项目 ${input.slug} 已存在（仓库 ${prev.repoPath}，主工作分支 ${prev.mainBranch}），不能改为仓库 ${input.repoPath}、主工作分支 ${input.mainBranch}；请换一个项目标识`
+    )
+  }
+  const sessionNames = sessionNamesOf(deps.paths, input)
+  const envProfiles = Object.fromEntries(input.sessions.map((s) => [s.role, s.envProfile]))
+  const promptVars = { slug: input.slug, sessionNames, mainBranch: input.mainBranch, goal: input.goal, envProfiles }
+  // 先渲染一遍提示词：未知角色/env profile 在写任何文件之前失败。
+  for (const s of input.sessions) renderPrompt(s.role, promptVars)
   await git.assertRepoAndBranch(input.repoPath, input.mainBranch)
   // worktree 继承主仓库信任（R5），只需检查仓库本身。
   await ensureTrusted(input.repoPath)
@@ -56,11 +67,10 @@ export async function createProject(input: ProjectConfig, deps: CreateProjectDep
 
   await deps.store.save(input)
   const projectDir = deps.paths.projectDir(input.slug)
-  const sessionNames = sessionNamesOf(deps.paths, input)
   await writePromptFiles(
     projectDir,
     input.sessions.map((s) => s.role),
-    { slug: input.slug, sessionNames, mainBranch: input.mainBranch, goal: input.goal }
+    promptVars
   )
 
   const board = deps.boardFor(input)

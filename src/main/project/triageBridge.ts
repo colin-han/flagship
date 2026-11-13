@@ -25,6 +25,8 @@ export interface TriageBridgeOptions {
   write: (sessionName: string, text: string) => void
   triageName: string
   getStatus: () => SessionStatus | undefined
+  /** 写入失败时回调（该条保留在队首，待下次 flush 重试）；main 负责记录日志与事件。 */
+  onError?: (e: unknown) => void
 }
 
 /**
@@ -34,6 +36,7 @@ export interface TriageBridgeOptions {
  */
 export class TriageBridge {
   private readonly queue: string[] = []
+  private flushing = false
 
   constructor(private readonly opts: TriageBridgeOptions) {}
 
@@ -48,13 +51,28 @@ export class TriageBridge {
     )
   }
 
-  /** 写出失败时该条保留在队首并向上抛出。 */
+  /** 按序写出队列；不会抛出。写出失败时该条保留在队首、停止本次 flush，并通过 onError 上报。 */
   flush(): void {
-    while (this.queue.length > 0) {
-      const status = this.opts.getStatus()
-      if (status !== 'idle' && status !== 'busy') return
-      this.opts.write(this.opts.triageName, wrapInput(this.queue[0]))
-      this.queue.shift()
+    if (this.flushing) return // write 回调中同步触发的 flush（重入）由外层循环继续处理
+    this.flushing = true
+    try {
+      while (this.queue.length > 0) {
+        const status = this.opts.getStatus()
+        if (status !== 'idle' && status !== 'busy') return
+        try {
+          this.opts.write(this.opts.triageName, wrapInput(this.queue[0]))
+        } catch (e) {
+          try {
+            this.opts.onError?.(e)
+          } catch {
+            // 上报回调自身出错不能影响队列；保持 flush 不抛出。
+          }
+          return
+        }
+        this.queue.shift()
+      }
+    } finally {
+      this.flushing = false
     }
   }
 

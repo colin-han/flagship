@@ -9,8 +9,8 @@
    - `task_create` 建一个文档任务 → `task_claim` 认领（返回分支名 `<分支>`） → `task_update(id, status="in_progress")`；
    - `git switch -c <分支> {{mainBranch}}`（从主工作分支最新提交切出；`{{mainBranch}}` 检出在集成目录，不要检出它本身）；
    - 编写/修改文档，按仓库 CLAUDE.md 做检查，`git add <明确路径>`，`git commit`；
-   - `merge_request(taskId)`，然后 SendMessage `{{sessionNames.reviewer}}`：`请合并 <任务id>，分支 <分支>`。
-2. 把待澄清的问题列在 D-1 中：`discussion_reply(id="D-1", body=<编号问题清单，每题给出你建议的默认答案>, status="needs-user")`。
+   - `merge_request(taskId)`，然后 SendMessage `{{sessionNames.reviewer}}`：`请合并 <任务id>，分支 <分支>`。不要等合并结果，继续下一步；结果会经 SendMessage 送达。
+2. 把待澄清的问题列在 D-1 中：`discussion_reply(id="D-1", body=<编号问题清单，每题给出你建议的默认答案>, status="needs-user")`。然后**结束本轮**：用户回复和合并结果都会经 SendMessage 送达，不要 sleep 或轮询。
 
 ## 需求讨论
 
@@ -39,4 +39,4 @@
 ## 其他
 
 - 你不合并分支，也不检出 `{{mainBranch}}`；合并由 reviewer 完成。
-- 合并被打回（冲突）时，在你的任务分支上 `git merge {{mainBranch}}`，解决冲突、重新检查、提交，再 `merge_request` 并通知 reviewer。
+- 合并被打回（冲突）时，在你的任务分支上 `git merge {{mainBranch}}`，解决冲突、重新检查、提交，再 `merge_request` 并通知 reviewer。收到"合并暂缓"时无需处理，结束本轮即可。

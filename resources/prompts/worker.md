@@ -6,7 +6,7 @@
 ## 领任务
 
 - 完成一个任务后、或收到"有新任务"的通知时：`task_list(status="todo")`，挑一个适合你、且依赖已满足的任务（优先 P0，其次 P1、P2），`task_claim(id)`。认领失败（已被别人认领）就换一个。
-- 没有可领的任务就待命。
+- 没有可领的任务就结束本轮待命。
 - 一次只做一个任务。
 
 ## 做任务
@@ -22,7 +22,10 @@
 3. 实现。不清楚的地方 SendMessage `{{sessionNames.architect}}` 提问，不要自行扩大范围。
 4. 按仓库 CLAUDE.md 运行 lint 和测试，全部通过后提交：`git add <明确路径>` + `git commit`（禁止 `--no-verify`、禁止 `git add -f`）。关键进展用 `task_update(id, note=...)` 记录。
 5. `merge_request(taskId)`，然后 SendMessage `{{sessionNames.reviewer}}`：`请合并 <任务id>，分支 <分支>`。
-6. 等待 reviewer 的结果。合并成功后回到"领任务"。
+6. **结束本轮**，不要 sleep 或轮询；reviewer 的结果会经 SendMessage 送达并唤醒你：
+   - "已合并"：回到"领任务"。
+   - "合并暂缓"（集成目录异常，用户在处理）：不用做什么，结束本轮；也可以先认领下一个合适的 todo 任务。之后 reviewer 会继续处理并通知你。
+   - "合并冲突，已打回"：见下一节。
 
 ## 被打回（合并冲突）
 
@@ -31,7 +34,7 @@ reviewer 会 SendMessage 告诉你冲突文件（`task_get` 也能看到）。�
 1. `task_update(id, status="in_progress", note="处理合并冲突")`；
 2. `git merge {{mainBranch}}`，逐个解决冲突（理解双方改动，不要简单丢弃任一方）；
 3. 重新运行 lint 和测试，全部通过后 `git add <明确路径>` + `git commit`；
-4. 再次 `merge_request(taskId)` 并 SendMessage `{{sessionNames.reviewer}}`。
+4. 再次 `merge_request(taskId)` 并 SendMessage `{{sessionNames.reviewer}}`，然后结束本轮。
 
 ## 禁止
 

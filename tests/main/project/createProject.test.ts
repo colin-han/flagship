@@ -120,6 +120,24 @@ describe('createProject', () => {
     expect(reconcile).toHaveBeenCalledTimes(1)
   })
 
+  it('refuses to overwrite an existing project with a different repo or main branch', async () => {
+    await createProject(project(), deps())
+    await git(repo, 'branch', 'other')
+    await expect(createProject(project('other'), deps())).rejects.toThrow(/已存在/)
+    const otherRepo = { ...project(), repoPath: path.join(tmp, 'elsewhere') }
+    await expect(createProject(otherRepo, deps())).rejects.toThrow(/已存在/)
+    expect(await store.get('demo')).toEqual(project())
+    expect(reconcile).toHaveBeenCalledTimes(1)
+  })
+
+  it('unknown env profile fails before writing anything', async () => {
+    const cfg = project()
+    cfg.sessions = cfg.sessions.map((s) => (s.role === 'reviewer' ? { ...s, envProfile: 'nope' } : s))
+    await expect(createProject(cfg, deps())).rejects.toThrow(/nope/)
+    expect(await store.list()).toEqual([])
+    expect(await exists(path.join(tmp, 'wts'))).toBe(false)
+  })
+
   it('createProject creates D-1 once', async () => {
     await createProject(project(), deps())
     await createProject(project(), deps())

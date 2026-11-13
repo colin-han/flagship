@@ -2,7 +2,9 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { BUILTIN_PROFILES } from '../../../src/main/session/envProfile'
 import {
+  envKeysFor,
   initialPromptFor,
   promptFilePath,
   renderPrompt,
@@ -16,7 +18,8 @@ const sessionNames = {
   'worker-2': 'flagship-worker-2',
   reviewer: 'flagship-reviewer'
 }
-const vars = { slug: 'flagship', sessionNames, mainBranch: 'develop', goal: '做一个**桌面应用**' }
+const envProfiles = Object.fromEntries(Object.keys(sessionNames).map((r) => [r, 'claude-official']))
+const vars = { slug: 'flagship', sessionNames, mainBranch: 'develop', goal: '做一个**桌面应用**', envProfiles }
 
 let dir: string | undefined
 afterEach(async () => {
@@ -90,6 +93,52 @@ describe('renderPrompt', () => {
     ]) {
       expect(out).toContain(tool)
     }
+  })
+})
+
+describe('env self-check keys (R19)', () => {
+  it('rendered key set equals the profile clear ∪ set keys', () => {
+    const profile = BUILTIN_PROFILES['claude-official']
+    const expected = new Set([...profile.clear, ...Object.keys(profile.set)])
+    const out = renderPrompt('worker-1', vars)
+    const m = /for k in ([^;]+); do/.exec(out)
+    expect(m).not.toBeNull()
+    const rendered = (m as RegExpExecArray)[1].trim().split(/\s+/)
+    expect(new Set(rendered)).toEqual(expected)
+    expect(rendered).toHaveLength(expected.size)
+    expect(rendered).toContain('AWS_BEARER_TOKEN_BEDROCK')
+    expect(rendered).toContain('CLAUDE_CODE_OAUTH_TOKEN')
+    expect(envKeysFor('worker-1', envProfiles)).toEqual(rendered)
+    expect(out).not.toContain("grep -E '^(ANTHROPIC")
+  })
+
+  it('unknown or missing env profile throws', () => {
+    expect(() => renderPrompt('triage', { ...vars, envProfiles: { ...envProfiles, triage: 'nope' } })).toThrow(/nope/)
+    const { triage: _t, ...rest } = envProfiles
+    void _t
+    expect(() => renderPrompt('triage', { ...vars, envProfiles: rest })).toThrow(/env profile/)
+  })
+})
+
+describe('collaboration rules in prompts (R20)', () => {
+  it('everyone is told not to sleep/poll and not to re-relay events', () => {
+    for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out).toContain('结束本轮')
+      expect(out).toMatch(/绝不用 `sleep`/)
+      expect(out).toContain('绝不再转发')
+    }
+  })
+
+  it('reviewer drains the review backlog and announces 合并暂缓', () => {
+    const out = renderPrompt('reviewer', vars)
+    expect(out).toContain('task_list(status="review")')
+    expect(out).toContain('合并暂缓')
+    expect(renderPrompt('worker-1', vars)).toContain('合并暂缓')
+  })
+
+  it('triage relays with a no-re-relay note', () => {
+    expect(renderPrompt('triage', vars)).toContain('triage 已转发给全部订阅者，你无需再转发')
   })
 })
 

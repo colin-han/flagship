@@ -5,6 +5,7 @@ import commonTpl from '../../../resources/prompts/common.md?raw'
 import reviewerTpl from '../../../resources/prompts/reviewer.md?raw'
 import triageTpl from '../../../resources/prompts/triage.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
+import { BUILTIN_PROFILES } from '../session/envProfile'
 import { writeFileAtomic } from '../store/atomicFile'
 
 export interface PromptVars {
@@ -13,6 +14,17 @@ export interface PromptVars {
   sessionNames: Record<string, string>
   mainBranch: string
   goal: string
+  /** role → env profile 名（决定启动自检要上报的变量） */
+  envProfiles: Record<string, string>
+}
+
+/** 该会话 profile 涉及的全部变量（clear ∪ set），即 session_hello 必须逐个上报的键。 */
+export function envKeysFor(role: string, envProfiles: Record<string, string>): string[] {
+  const name = envProfiles[role]
+  if (!name) throw new Error(`envProfiles 中缺少角色 ${role} 的 env profile`)
+  const profile = BUILTIN_PROFILES[name]
+  if (!profile) throw new Error(`未知的 env profile：${name}（角色 ${role}）`)
+  return [...new Set([...profile.clear, ...Object.keys(profile.set)])]
 }
 
 type Template = 'triage' | 'architect' | 'worker' | 'reviewer'
@@ -52,7 +64,8 @@ export function renderPrompt(role: string, vars: PromptVars): string {
     sessionName,
     mainBranch: vars.mainBranch,
     goal: vars.goal.trim() || '（未填写）',
-    roster
+    roster,
+    envKeys: envKeysFor(role, vars.envProfiles).join(' ')
   }
   const out = tpl.replace(PLACEHOLDER_RE, (_m, key: string) => {
     let v: string | undefined

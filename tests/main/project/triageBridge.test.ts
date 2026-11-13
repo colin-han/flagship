@@ -117,21 +117,70 @@ describe('TriageBridge', () => {
     expect(writes.map(unwrap)).toEqual(['x', 'y'])
   })
 
-  it('keeps the item queued if write throws', () => {
+  it('keeps the item queued if write throws, never throws itself, reports via onError', () => {
     let fail = true
     const writes: string[] = []
+    const errors: unknown[] = []
     const bridge = new TriageBridge({
       write: (_n, text) => {
         if (fail) throw new Error('pty 未连接')
         writes.push(text)
       },
       triageName: 't',
-      getStatus: () => 'idle'
+      getStatus: () => 'idle',
+      onError: (e) => errors.push(e)
     })
-    expect(() => bridge.userInput('a')).toThrow(/pty/)
+    expect(() => bridge.userInput('a')).not.toThrow()
+    expect(() => bridge.discussionReplied(d1, 'b')).not.toThrow()
+    expect(errors).toHaveLength(2)
+    expect(String(errors[0])).toMatch(/pty/)
     fail = false
     bridge.flush()
-    expect(writes.map(unwrap)).toEqual(['a'])
+    expect(writes.map(unwrap)).toEqual(['a', expect.stringMatching(/^\[flagship-event\]/)])
+  })
+
+  it('does not throw without onError, or when onError throws', () => {
+    const b1 = new TriageBridge({
+      write: () => {
+        throw new Error('x')
+      },
+      triageName: 't',
+      getStatus: () => 'idle'
+    })
+    expect(() => b1.userInput('a')).not.toThrow()
+    const b2 = new TriageBridge({
+      write: () => {
+        throw new Error('x')
+      },
+      triageName: 't',
+      getStatus: () => 'idle',
+      onError: () => {
+        throw new Error('log failed')
+      }
+    })
+    expect(() => b2.userInput('a')).not.toThrow()
+  })
+
+  it('reentrant flush from inside write neither duplicates nor drops', () => {
+    let status: SessionStatus = 'offline'
+    const writes: string[] = []
+    const holder: { bridge?: TriageBridge } = {}
+    holder.bridge = new TriageBridge({
+      write: (_n, text) => {
+        writes.push(text)
+        holder.bridge?.flush() // 例如 write 同步触发了状态 change → main 调 flush()
+      },
+      triageName: 't',
+      getStatus: () => status
+    })
+    holder.bridge.userInput('1')
+    holder.bridge.userInput('2')
+    holder.bridge.userInput('3')
+    status = 'idle'
+    holder.bridge.flush()
+    expect(writes.map(unwrap)).toEqual(['1', '2', '3'])
+    holder.bridge.userInput('4')
+    expect(writes.map(unwrap)).toEqual(['1', '2', '3', '4'])
   })
 
   it('event with no session subscribers says so', () => {
