@@ -26,6 +26,28 @@ describe('groupTimeline', () => {
     expect(g.type === 'group' && g.key).toBe(2)
   })
 
+  it('message_to_user 与旧的 post_to_user 一样默认展开；question_to_user 也默认展开', () => {
+    reset()
+    const items = groupTimeline([
+      ev('user_input'),
+      ev('task_created'),
+      ev('message_to_user'),
+      ev('discussion_created'),
+      ev('question_to_user'),
+      ev('post_to_user'),
+      ev('merge_result')
+    ])
+    expect(items.map((i) => (i.type === 'event' ? i.event.kind : 'group'))).toEqual([
+      'user_input',
+      'group',
+      'message_to_user',
+      'group',
+      'question_to_user',
+      'post_to_user',
+      'group'
+    ])
+  })
+
   it('开头与结尾的非展开事件各自成组', () => {
     reset()
     const items = groupTimeline([ev('session_started'), ev('error'), ev('user_input'), ev('merge_result')])

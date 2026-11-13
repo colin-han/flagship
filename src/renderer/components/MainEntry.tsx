@@ -14,7 +14,8 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 function kindClass(kind: FlagshipEvent['kind']): string {
   if (kind === 'user_input') return 'ev-user'
   if (kind === 'routed') return 'ev-routed'
-  if (kind === 'post_to_user') return 'ev-post'
+  if (kind === 'post_to_user' || kind === 'message_to_user') return 'ev-post'
+  if (kind === 'question_to_user') return 'ev-question'
   if (kind === 'error' || kind === 'session_env_mismatch') return 'ev-error'
   return 'ev-info'
 }
@@ -74,6 +75,27 @@ function MentionPicker({
   )
 }
 
+/** 提问卡片：标题、提问者、讨论状态；待回答时可"去回答"（打开讨论详情），已答复则标注。 */
+function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
+  const openDetail = useStore((s) => s.openDetail)
+  const status = useStore((s) => s.discussions.find((d) => d.id === event.ref)?.status)
+  const answered = status !== undefined && status !== 'needs-user'
+  return (
+    <div className={`question-card${answered ? ' answered' : ''}`} data-testid="question-card">
+      <div className="question-title">{event.text}</div>
+      <div className="question-meta">
+        <span>提问者：{event.actor}</span>
+        <span className={`tag ${answered ? 'tag-settled' : 'tag-needs-user'}`}>{answered ? '已答复' : '待你回答'}</span>
+        {event.ref && !answered ? (
+          <button type="button" className="btn small primary" onClick={() => openDetail(event.ref as string)}>
+            去回答
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 function EventRow({ event, routes, pending }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const cls = kindClass(event.kind)
@@ -91,8 +113,10 @@ function EventRow({ event, routes, pending }: { event: FlagshipEvent; routes?: R
           </button>
         ) : null}
       </div>
-      {event.kind === 'post_to_user' ? (
+      {event.kind === 'post_to_user' || event.kind === 'message_to_user' ? (
         <Markdown>{event.text}</Markdown>
+      ) : event.kind === 'question_to_user' ? (
+        <QuestionCard event={event} />
       ) : event.kind === 'user_input' || event.kind === 'routed' ? (
         <div className="event-text">{event.text}</div>
       ) : (
