@@ -810,6 +810,8 @@ export class AppController {
         write: (n, text) => this.ptyHub.write(n, text),
         sessionName,
         getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
+        // 与 triage 相同（I1）：attach 未进入 bracketed paste 前注入会丢失回车，就绪后 'attached' 再 flush。
+        isReady: () => this.ptyHub.isReady(sessionName),
         onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
       })
       ctx.injectors.set(sessionName, inj)
