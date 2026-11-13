@@ -333,3 +333,17 @@ describe('writePromptFiles', () => {
     expect(text).toBe(renderPrompt('worker-2', vars))
   })
 })
+
+describe('triage @ 指名转发 (TK-29)', () => {
+  it('提示词：带 [to: ...] 时只转给列出的会话、原样转发、每个收件人各一次 route_note', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('[to: <会话名>, <会话名>]')
+    expect(out).toContain('不判断收件人、不改写、不追加其他收件人')
+    expect(out).toContain('去掉 `[input #n]` 和 `[to: ...]` 标记')
+    expect(out).toContain('每个收件人各调用一次 `route_note')
+    // 没有标记时沿用原规则
+    expect(out).toContain('没有 `[to: ...]` 标记的输入按下面的规则处理')
+    expect(out).toContain('默认转给')
+  })
+})

@@ -236,6 +236,17 @@ describe('用户输入注入 triage (TK-22)', () => {
     await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:'))).toBe(true))
     const write = ptyWrites.find((w) => w.includes('把 TK-1 提为 P0')) ?? ''
     expect(write).toContain(`[input #${input?.seq}]\n把 TK-1 提为 P0`)
+    expect(input?.mentions).toBeUndefined()
+  })
+
+  it('@ 指名：user_input 记录 mentions，注入带 [to: ...]，不存在的角色忽略', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await controller.sendUserInput(1, '@reviewer @nobody 看一下 a@reviewer.com')
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input?.mentions).toEqual(['alpha-reviewer'])
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.includes('看一下'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('看一下')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-reviewer]\n`)
   })
 })
 

@@ -7,6 +7,7 @@ import { UpdateBanner } from './UpdateBanner'
 import { buildRouting, shortTarget, type Route } from '../routing'
 import { groupTimeline, type TimelineItem } from '../timelineGroups'
 import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -34,6 +35,42 @@ function RouteBadges({ routes, pending }: { routes: Route[]; pending: boolean })
         </span>
       ))}
     </span>
+  )
+}
+
+function MentionPicker({
+  items,
+  active,
+  onPick,
+  onHover
+}: {
+  items: MentionCandidate[]
+  active: number
+  onPick(c: MentionCandidate): void
+  onHover(i: number): void
+}): React.JSX.Element {
+  return (
+    <div className="mention-picker" role="listbox" aria-label="选择要 @ 的会话">
+      {items.length === 0 ? <div className="mention-empty">没有匹配的会话</div> : null}
+      {items.map((c, i) => (
+        <div
+          key={c.name}
+          role="option"
+          aria-selected={i === active}
+          className={`mention-item${i === active ? ' active' : ''}`}
+          // mousedown 而非 click：避免输入框先失焦
+          onMouseDown={(e) => {
+            e.preventDefault()
+            onPick(c)
+          }}
+          onMouseEnter={() => onHover(i)}
+        >
+          <span className={`dot dot-${c.status}`} />
+          <span className="mention-role">{c.role}</span>
+          {c.summary ? <span className="mention-summary">{c.summary}</span> : null}
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -102,6 +139,35 @@ export function MainEntry(): React.JSX.Element {
     })
   const sendUserInput = useStore((s) => s.sendUserInput)
   const [draft, setDraft] = useState('')
+  const sessions = useStore((s) => s.sessions)
+  const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
+  const taRef = useRef<HTMLTextAreaElement>(null)
+  const [caret, setCaret] = useState(0)
+  const [pickerDismissed, setPickerDismissed] = useState(false)
+  const [activeIdx, setActiveIdx] = useState(0)
+  const trigger: MentionTrigger | null = pickerDismissed ? null : mentionTrigger(draft, caret)
+  const candidates = useMemo(
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).map((c) => [c.role, c.taskFilter]))),
+    [sessions, project]
+  )
+  const matches = trigger ? filterCandidates(candidates, trigger.query) : []
+  const pickerOpen = trigger !== null
+  const active = Math.min(activeIdx, Math.max(0, matches.length - 1))
+
+  const pick = (c: MentionCandidate): void => {
+    if (!trigger) return
+    const r = applyMention(draft, caret, trigger, c.role)
+    setDraft(r.text)
+    setCaret(r.caret)
+    setActiveIdx(0)
+    requestAnimationFrame(() => {
+      const ta = taRef.current
+      if (ta) {
+        ta.focus()
+        ta.setSelectionRange(r.caret, r.caret)
+      }
+    })
+  }
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
@@ -160,12 +226,38 @@ export function MainEntry(): React.JSX.Element {
       <div className="composer">
         <RestartHint active={dirty} />
         {sendError ? <div className="composer-error">{sendError}</div> : null}
+        {pickerOpen ? <MentionPicker items={matches} active={active} onPick={pick} onHover={setActiveIdx} /> : null}
         <textarea
+          ref={taRef}
           value={draft}
           rows={3}
-          placeholder="对团队说点什么（Enter 发送，Shift+Enter 换行）"
-          onChange={(e) => setDraft(e.target.value)}
+          placeholder="对团队说点什么（@ 指名会话；Enter 发送，Shift+Enter 换行）"
+          onChange={(e) => {
+            setDraft(e.target.value)
+            setCaret(e.target.selectionStart)
+            setPickerDismissed(false)
+            setActiveIdx(0)
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (pickerOpen) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                if (matches.length > 0) setActiveIdx((active + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+                return
+              }
+              if (e.key === 'Enter' || e.key === 'Tab') {
+                e.preventDefault()
+                if (matches[active]) pick(matches[active])
+                return
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setPickerDismissed(true)
+                return
+              }
+            }
             // 输入法选词时的 Enter 不算发送
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault()

@@ -43,9 +43,11 @@ export class TriageBridge {
   /**
    * 用户输入。seq 是该输入的 user_input 事件编号：注入时首行带 `[input #seq]`，
    * triage 转发后用 route_note(inputSeq) 把转发记录关联回这条输入。
+   * mentions 是 app 解析出的 @ 指名会话：首行追加 `[to: a, b]`，triage 只照此原样转发、不判断收件人。
    */
-  userInput(text: string, seq?: number): void {
-    this.enqueue(seq === undefined ? text : `[input #${seq}]\n${sanitizeInput(text)}`)
+  userInput(text: string, seq?: number, mentions: readonly string[] = []): void {
+    const to = mentions.length > 0 ? ` [to: ${mentions.join(', ')}]` : ''
+    this.enqueue(seq === undefined ? text : `[input #${seq}]${to}\n${sanitizeInput(text)}`)
   }
 
   discussionReplied(d: Discussion, replyBody: string): void {
