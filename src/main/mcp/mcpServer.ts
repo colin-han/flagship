@@ -22,20 +22,27 @@ export function tokenMatches(expected: string, actual: string): boolean {
 
 const MAX_BODY = 4 * 1024 * 1024
 
+class BodyTooLargeError extends Error {}
+
 function readBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
+    let tooBig = false
     req.on('data', (c: Buffer) => {
+      if (tooBig) return
       size += c.length
       if (size > MAX_BODY) {
-        reject(new Error('请求体过大'))
-        req.destroy()
+        // 不在此处 destroy：先让调用方把 413 发出去，再关闭连接。
+        tooBig = true
+        chunks.length = 0
+        reject(new BodyTooLargeError('请求体过大'))
         return
       }
       chunks.push(c)
     })
     req.on('end', () => {
+      if (tooBig) return
       const raw = Buffer.concat(chunks).toString('utf8')
       try {
         resolve(raw === '' ? undefined : JSON.parse(raw))
@@ -56,22 +63,35 @@ async function handle(
   res: ServerResponse,
   resolve: McpServerOptions['resolve']
 ): Promise<void> {
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-  const m = /^\/mcp\/([^/]+)\/([^/]+)$/.exec(url.pathname)
-  if (!m) return sendJson(res, 404, { error: 'not found' })
+  // 未认证可达：任何路径/编码错误都与"未知会话/错误 token"返回完全相同的 401。
+  let names: [string, string] | undefined
+  try {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const m = /^\/mcp\/([^/]+)\/([^/]+)$/.exec(url.pathname)
+    if (m) names = [decodeURIComponent(m[1]), decodeURIComponent(m[2])]
+  } catch {
+    names = undefined
+  }
+  const auth = req.headers.authorization ?? ''
+  const token = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : ''
+  const ctx = names === undefined || token === '' ? undefined : resolve(names[0], names[1], token)
+  if (!ctx) return sendJson(res, 401, { error: 'unauthorized' })
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST')
     return sendJson(res, 405, { error: 'method not allowed' })
   }
-  const auth = req.headers.authorization ?? ''
-  const token = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : ''
-  const ctx = token === '' ? undefined : resolve(decodeURIComponent(m[1]), decodeURIComponent(m[2]), token)
-  if (!ctx) return sendJson(res, 401, { error: 'unauthorized' })
 
   let body: unknown
   try {
     body = await readBody(req)
   } catch (e) {
+    if (e instanceof BodyTooLargeError) {
+      res.setHeader('Connection', 'close')
+      // 响应 flush 后由 Connection: close 关闭；仍在上传的客户端稍后强制断开，
+      // 立即 destroy 会因未读数据触发 RST 而丢失 413。
+      res.once('finish', () => setTimeout(() => req.destroy(), 1000).unref())
+      return sendJson(res, 413, { error: e.message })
+    }
     return sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) })
   }
 
@@ -83,8 +103,10 @@ async function handle(
     enableJsonResponse: true
   })
   res.on('close', () => {
-    void transport.close()
-    void server.close()
+    // server.close() 会一并关闭 transport。
+    server.close().catch((e: unknown) => {
+      console.error('[MCP] 关闭请求资源失败：', e instanceof Error ? e.message : String(e))
+    })
   })
   await server.connect(transport)
   await transport.handleRequest(req, res, body)
@@ -119,6 +141,11 @@ export async function writeMcpConfig(
   dir: string,
   opts: { port: number; project: string; session: string; token: string }
 ): Promise<string> {
+  for (const [label, v] of [['项目', opts.project], ['会话', opts.session]] as const) {
+    if (v === '' || /[/\\]/.test(v) || v.includes('..')) {
+      throw new Error(`非法的${label}名称：${v}（不能为空，也不能包含 / \\ 或 ..）`)
+    }
+  }
   const mcpDir = join(dir, 'mcp')
   await mkdir(mcpDir, { recursive: true })
   const file = join(mcpDir, `${opts.session}.json`)

@@ -1,4 +1,5 @@
 import { mkdtemp, rm, stat, readFile } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -107,6 +108,54 @@ describe('mcp server', () => {
     expect(none.status).toBe(401)
   })
 
+  it('malformed or odd paths return uniform 401', async () => {
+    for (const path of ['/mcp/p/%zz', '/mcp/%zz/p-worker', '//', '/mcp//p-worker', '/mcp/p/p-worker/x']) {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok-w', 'Content-Type': 'application/json' },
+        body: '{}'
+      })
+      expect(res.status, path).toBe(401)
+    }
+  })
+
+  it('oversize body gets 413', async () => {
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/mcp/p/p-worker',
+          method: 'POST',
+          headers: { Authorization: 'Bearer tok-w', 'Content-Type': 'application/json' }
+        },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode ?? 0)
+        }
+      )
+      // 响应送达后连接被关闭，客户端写入可能 EPIPE，属预期。
+      req.on('error', () => undefined)
+      req.on('close', () => reject(new Error('no response')))
+      req.write(Buffer.alloc(5 * 1024 * 1024, 120))
+      req.end()
+    })
+    expect(status).toBe(413)
+  })
+
+  it('merged clears stale conflicts', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: false, conflicts: ['a.ts'] })
+    await call(w, 'task_update', { id: 'TK-1', status: 'review' })
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: true })
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'merged', conflicts: [] })
+    expect((await call(w, 'task_get', { id: 'TK-1' })).content[0].text).not.toContain('冲突文件')
+  })
+
   it('task flow over MCP', async () => {
     const w = await connect('p-worker')
     const r = await connect('p-reviewer')
@@ -175,6 +224,17 @@ describe('mcp server', () => {
 })
 
 describe('writeMcpConfig', () => {
+  it('rejects names that escape mcp/', async () => {
+    for (const session of ['../x', 'a/b', 'a\\b', '..', '']) {
+      await expect(
+        writeMcpConfig(dir, { port: 1, project: 'p', session, token: 't' })
+      ).rejects.toThrow(/非法/)
+    }
+    await expect(
+      writeMcpConfig(dir, { port: 1, project: '../p', session: 's', token: 't' })
+    ).rejects.toThrow(/非法/)
+  })
+
   it('writes mode 600 config under <dir>/mcp', async () => {
     const file = await writeMcpConfig(dir, { port: 1234, project: 'p', session: 'p-worker', token: 'abc' })
     expect(file).toBe(join(dir, 'mcp', 'p-worker.json'))

@@ -237,7 +237,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       guarded(async () => {
         await board.updateTask(taskId, session, {
           status: merged ? 'merged' : 'rejected',
-          conflicts: merged ? undefined : (conflicts ?? []),
+          conflicts: merged ? [] : (conflicts ?? []),
           note
         })
         const detail = merged
