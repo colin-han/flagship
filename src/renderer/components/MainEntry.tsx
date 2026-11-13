@@ -1,7 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
+import { UpdateBanner } from './UpdateBanner'
+import { buildRouting, shortTarget, type Route } from '../routing'
+import { groupTimeline, type TimelineItem } from '../timelineGroups'
+import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -18,7 +22,21 @@ function formatTime(ts: string): string {
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-function EventRow({ event }: { event: FlagshipEvent }): React.JSX.Element {
+function RouteBadges({ routes, pending }: { routes: Route[]; pending: boolean }): React.JSX.Element | null {
+  const slug = useStore((s) => s.currentSlug)
+  if (routes.length === 0) return pending ? <span className="route-badge pending">分诊中…</span> : null
+  return (
+    <span className="route-badges">
+      {routes.map((r) => (
+        <span key={r.seq} className="route-badge" title={r.summary}>
+          → {shortTarget(r.target, slug)}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function EventRow({ event, routes, pending }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const cls = kindClass(event.kind)
   const summary = event.text.split('\n')[0]
@@ -28,6 +46,7 @@ function EventRow({ event }: { event: FlagshipEvent }): React.JSX.Element {
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
         <span className="event-kind">{event.kind}</span>
+        {event.kind === 'user_input' ? <RouteBadges routes={routes ?? []} pending={pending === true} /> : null}
         {event.ref ? (
           <button type="button" className="event-ref" onClick={() => openDetail(event.ref as string)}>
             {event.ref}
@@ -47,12 +66,46 @@ function EventRow({ event }: { event: FlagshipEvent }): React.JSX.Element {
   )
 }
 
+function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem, { type: 'group' }>; expanded: boolean; onToggle(): void }): React.JSX.Element {
+  const { summary, events } = group
+  const range = summary.from === summary.to ? formatTime(summary.from) : `${formatTime(summary.from)}–${formatTime(summary.to)}`
+  return (
+    <div className={`event-group${summary.alert ? ' alert' : ''}`} data-testid="event-group">
+      <button type="button" className="event-group-head" aria-expanded={expanded} onClick={onToggle}>
+        <span className="caret">{expanded ? '▾' : '▸'}</span>
+        <span className="event-group-summary">{[`${summary.count} 条事件`, range, ...summary.segments].join(' · ')}</span>
+      </button>
+      {expanded ? (
+        <div className="event-group-body">
+          {events.map((e) => (
+            <EventRow key={e.seq} event={e} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function MainEntry(): React.JSX.Element {
   const events = useStore((s) => s.events)
+  // 展开状态以组首个事件的 seq 为键，仅保存在本组件中（不持久化）；新事件追加进末尾分组时键不变，状态保持。
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
+  // 已关联到用户输入的 routed 事件不再单独显示，转发目标以角标形式显示在用户消息上。
+  const routing = useMemo(() => buildRouting(events), [events])
+  const items = useMemo(() => groupTimeline(events.filter((e) => !routing.hidden.has(e.seq))), [events, routing])
+  const toggleGroup = (key: number): void =>
+    setExpandedGroups((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
   const sendUserInput = useStore((s) => s.sendUserInput)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
+  // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
+  const dirty = draft.trim() !== '' || sending
+  useRestartBlocker('main-entry', dirty)
   const listRef = useRef<HTMLDivElement>(null)
   const stickBottom = useRef(true)
 
@@ -84,6 +137,7 @@ export function MainEntry(): React.JSX.Element {
 
   return (
     <div className="main-entry">
+      <UpdateBanner />
       <div
         className="timeline"
         ref={listRef}
@@ -93,11 +147,16 @@ export function MainEntry(): React.JSX.Element {
         }}
       >
         {events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
-        {events.map((e) => (
-          <EventRow key={e.seq} event={e} />
-        ))}
+        {items.map((item) =>
+          item.type === 'event' ? (
+            <EventRow key={item.event.seq} event={item.event} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} />
+          ) : (
+            <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
+          )
+        )}
       </div>
       <div className="composer">
+        <RestartHint active={dirty} />
         {sendError ? <div className="composer-error">{sendError}</div> : null}
         <textarea
           value={draft}

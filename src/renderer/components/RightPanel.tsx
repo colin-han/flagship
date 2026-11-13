@@ -1,28 +1,20 @@
 import { useState } from 'react'
 import type { Discussion, SessionRuntime, Task } from '@shared/types'
+import { roleGroup, taskFilterSummary } from '@shared/roles'
 import { useStore } from '../store'
-import { formatStall, isAttention, isTaskDone, sortDiscussions, sortTasks, stalledForMs, stallHint } from '../attention'
+import { sessionConfigOf } from '../workerForm'
+import { formatStall, isAttention, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
+import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNow } from '../useNow'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, workerRef } from './labels'
 
-type SectionKey = 'discussions' | 'tasks' | 'workers'
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
 
 function loadCollapsed(): Record<SectionKey, boolean> {
-  const fallback = { discussions: false, tasks: false, workers: false }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return fallback
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed !== 'object' || parsed === null) return fallback
-    const p = parsed as Partial<Record<SectionKey, unknown>>
-    return {
-      discussions: p.discussions === true,
-      tasks: p.tasks === true,
-      workers: p.workers === true
-    }
+    return parseCollapsed(localStorage.getItem(STORAGE_KEY))
   } catch {
-    return fallback
+    return { ...DEFAULT_COLLAPSED }
   }
 }
 
@@ -91,6 +83,7 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         <span className={`tag tag-${t.status}`}>{TASK_STATUS_LABEL[t.status]}</span>
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
+        {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}
         {stalledMs === undefined ? null : <span className="tag tag-stalled">停滞 {formatStall(stalledMs)}</span>}
       </div>
       {stalledMs === undefined ? null : <div className="stall-hint">{stallHint(t, stalledMs)}</div>}
@@ -100,13 +93,16 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
 
 function WorkerItem({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
   const openDetail = useStore((st) => st.openDetail)
+  const filter = useStore((st) => sessionConfigOf(st.projects.find((p) => p.slug === st.currentSlug), s.role)?.taskFilter)
+  const specialty = taskFilterSummary(filter)
   const active = useStore((st) => st.detailRef === workerRef(s.name))
   return (
-    <div className={`item${active ? ' active' : ''}`} onClick={() => openDetail(workerRef(s.name))}>
+    <div className={`item${active ? ' active' : ''}`} onClick={() => openDetail(workerRef(s.name))} title={filter}>
       <div className="item-title">
         <span className={`dot dot-${s.status}`} />
         <span className="mono">{s.name}</span>
       </div>
+      {specialty ? <div className="item-sub specialty">{specialty}</div> : null}
       <div className="item-sub">{current ? `${current.id} ${current.title}` : '空闲'}</div>
     </div>
   )
@@ -157,7 +153,8 @@ export function RightPanel(): React.JSX.Element {
     })
   }
 
-  const workers = sessions.filter((s) => s.role !== 'triage' && s.role !== 'reviewer')
+  const taskGroups = splitTasks(tasks, now)
+  const workers = sessions.filter((s) => roleGroup(s.role) === 'worker')
   const currentTask = (name: string): Task | undefined => tasks.find((t) => t.assignee === name && !isTaskDone(t))
 
   return (
@@ -177,15 +174,24 @@ export function RightPanel(): React.JSX.Element {
       </Section>
       <Section
         title="任务"
-        total={tasks.length}
-        attention={tasks.filter((t) => isAttention(t, now)).length}
+        total={taskGroups.open.length}
+        attention={taskGroups.open.filter((t) => isAttention(t, now)).length}
         collapsed={collapsed.tasks}
         onToggle={() => toggle('tasks')}
       >
         {tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : null}
-        {sortTasks(tasks, now).map((t) => (
+        {taskGroups.open.map((t) => (
           <TaskItem key={t.id} t={t} now={now} />
         ))}
+        {taskGroups.done.length > 0 ? (
+          <div className={`done-group${collapsed.doneTasks ? ' collapsed' : ''}`}>
+            <button type="button" className="done-group-head" aria-expanded={!collapsed.doneTasks} onClick={() => toggle('doneTasks')}>
+              <span className="caret">{collapsed.doneTasks ? '▸' : '▾'}</span>
+              <span>已完成（{taskGroups.done.length}）</span>
+            </button>
+            {collapsed.doneTasks ? null : taskGroups.done.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
+          </div>
+        ) : null}
       </Section>
       <Section title="Workers" total={workers.length} attention={0} collapsed={collapsed.workers} onToggle={() => toggle('workers')}>
         <button type="button" className="btn small add-worker" onClick={() => openDetail(NEW_WORKER_REF)}>

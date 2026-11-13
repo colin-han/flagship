@@ -8,6 +8,29 @@ import type {
   Task
 } from './types'
 
+/**
+ * app 自身更新状态（A1 / 自动更新）：
+ * - available：有新提交，等用户点安装（autoUpdate=false）；
+ * - building：正在构建并安装新版本；
+ * - installed：已安装；autoRestart 时等所有窗口的输入框都提交完（没有未提交内容、没有进行中的请求）后自动重启，否则等用户重启；
+ * - failed：该提交构建失败（不再自动重试，直到发布分支再前进）；
+ * - rolledBack：新版本启动失败，已自动回滚到上一版。
+ */
+export type UpdateState =
+  | { phase: 'idle' }
+  | { phase: 'available'; behind: number; branch: string; head: string }
+  | { phase: 'building'; branch: string; head: string; logFile?: string }
+  | { phase: 'installed'; head: string; logFile: string; autoRestart?: boolean }
+  | { phase: 'failed'; head: string; error: string; logFile?: string }
+  | { phase: 'rolledBack'; commit: string; reason: string }
+
+export const IDLE_UPDATE: UpdateState = { phase: 'idle' }
+
+export type InstallOutcome =
+  | { status: 'cancelled' }
+  | { status: 'done'; logFile: string }
+  | { status: 'failed'; error: string; logFile?: string }
+
 export type SessionAction = 'start' | 'stop' | 'restart'
 export type Unsubscribe = () => void
 
@@ -35,14 +58,29 @@ export interface FlagshipApi {
   /** 本窗口打开的项目（每个窗口至多一个项目）；本窗口尚未打开项目时为 null。 */
   getCurrentProject(): Promise<ProjectConfig | null>
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
-  addWorker(input: { model: string; envProfile: string }): Promise<{ role: string }>
+  addWorker(input: { model: string; envProfile: string; name?: string; taskFilter?: string }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
-  updateSession(role: string, patch: { model?: string; envProfile?: string }): Promise<{ running: boolean }>
+  updateSession(role: string, patch: { model?: string; envProfile?: string; taskFilter?: string }): Promise<{ running: boolean }>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   listEnvProfiles(): Promise<string[]>
+  /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
+  getUpdateStatus(): Promise<UpdateState>
+  /** 手动安装（autoUpdate=false，或构建失败后重试）：弹窗确认后运行安装脚本；取消返回 cancelled。 */
+  installUpdate(): Promise<InstallOutcome>
+  /** 立即重启 app（安装完成后使新版本生效；有待切换的新版本时同时启动回滚守护）。 */
+  relaunchApp(): Promise<void>
+  /** 关闭 failed / rolledBack 提示。 */
+  dismissUpdateNotice(): Promise<void>
+  /** 本窗口是否有未提交的输入或进行中的提交：任一窗口为 true，自动重启就等待；变为 false 时重新判定。 */
+  reportRestartBlocked(blocked: boolean): Promise<void>
+  /** 通知点击新建窗口后暂存的详情引用（讨论 D-n、任务 TK-n、`session:<名>`）；取走即清除。 */
+  getPendingDetail(): Promise<string | null>
+  /** 通知点击：在已打开的项目窗口里打开详情。 */
+  onOpenDetail(cb: (ref: string) => void): Unsubscribe
+  onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
@@ -77,7 +115,13 @@ export const IPC = {
   updateSession: 'flagship:updateSession',
   removeWorker: 'flagship:removeWorker',
   restartAllSessions: 'flagship:restartAllSessions',
-  listEnvProfiles: 'flagship:listEnvProfiles'
+  listEnvProfiles: 'flagship:listEnvProfiles',
+  getUpdateStatus: 'flagship:getUpdateStatus',
+  installUpdate: 'flagship:installUpdate',
+  relaunchApp: 'flagship:relaunchApp',
+  dismissUpdateNotice: 'flagship:dismissUpdateNotice',
+  reportRestartBlocked: 'flagship:reportRestartBlocked',
+  getPendingDetail: 'flagship:getPendingDetail'
 } as const
 
 /** 推送通道（main → renderer）。 */
@@ -87,5 +131,7 @@ export const IPC_PUSH = {
   ptyData: 'flagship:push:ptyData',
   boardChanged: 'flagship:push:boardChanged',
   appError: 'flagship:push:appError',
-  projectChanged: 'flagship:push:projectChanged'
+  projectChanged: 'flagship:push:projectChanged',
+  updateStatus: 'flagship:push:updateStatus',
+  openDetail: 'flagship:push:openDetail'
 } as const

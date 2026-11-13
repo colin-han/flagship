@@ -1,9 +1,14 @@
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
+  /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
   role: string
   model: string
   cwd: CwdKind
   envProfile: string
+  /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置） */
+  kind?: 'worker'
+  /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
+  taskFilter?: string
 }
 export interface ProjectConfig {
   slug: string
@@ -48,6 +53,8 @@ export interface Task {
   priority: Priority
   createdBy: string
   assignee?: string
+  /** 指定执行者（会话名）：指定后只有它能认领 */
+  worker?: string
   branch?: string
   conflicts?: string[]
   createdAt: string
@@ -75,6 +82,8 @@ export interface FlagshipEvent {
   actor: string
   kind: EventKind
   ref?: string
+  /** routed 事件：被转发的那条 user_input 的 seq（输入 id） */
+  inputSeq?: number
   text: string
 }
 

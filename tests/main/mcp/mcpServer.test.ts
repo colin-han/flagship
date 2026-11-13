@@ -13,7 +13,7 @@ import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { ProjectConfig } from '../../../src/shared/types'
 
-const TOKENS: Record<string, string> = { 'p-worker': 'tok-w', 'p-reviewer': 'tok-r' }
+const TOKENS: Record<string, string> = { 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u' }
 const project: ProjectConfig = {
   slug: 'p',
   name: 'P',
@@ -21,7 +21,11 @@ const project: ProjectConfig = {
   mainBranch: 'develop',
   goal: 'ship it',
   worktreeRoot: '/tmp/wt',
-  sessions: []
+  sessions: [
+    { role: 'worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' },
+    { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', taskFilter: '只做界面' },
+    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' }
+  ]
 }
 
 let dir: string
@@ -63,7 +67,7 @@ beforeEach(async () => {
       return {
         project,
         session,
-        sessionNames: { worker: 'p-worker', reviewer: 'p-reviewer' },
+        sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer' },
         board,
         events,
         sessions
@@ -144,6 +148,65 @@ describe('mcp server', () => {
     expect(status).toBe(413)
   })
 
+  it('project_info 列出专项 worker 的 taskFilter', async () => {
+    const w = await connect('p-worker')
+    const text = (await call(w, 'project_info', {})).content[0].text
+    expect(text).toContain('## worker 取任务范围')
+    expect(text).toContain('只做界面')
+  })
+
+  it('指定执行者：只有指定的 worker 能认领，他人被拒；未指定的任务照旧', async () => {
+    const r = await connect('p-reviewer')
+    const w = await connect('p-worker')
+    const u = await connect('p-ui-worker')
+    // 角色名与会话名都接受，存储为会话名
+    expect((await call(r, 'task_create', { title: 'UI', body: 'b', priority: 'P1', worker: 'ui-worker' })).content[0].text).toContain('指定 p-ui-worker')
+    await call(r, 'task_create', { title: '通用', body: 'b', priority: 'P1' })
+    expect(await board.getTask('TK-1')).toMatchObject({ worker: 'p-ui-worker' })
+    expect((await call(r, 'task_list', {})).content[0].text).toContain('TK-1 [todo] P1 UI → p-ui-worker')
+    expect((await call(r, 'task_get', { id: 'TK-1' })).content[0].text).toContain('指定执行者：p-ui-worker')
+
+    const denied = await call(w, 'task_claim', { id: 'TK-1' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('TK-1 指定由 p-ui-worker 执行')
+    expect((await board.getTask('TK-1')).status).toBe('todo')
+    expect((await call(u, 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'claimed', assignee: 'p-ui-worker' })
+    // 未指定执行者的任务任何 worker 都能认领
+    expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+  })
+
+  it('worker 必须是项目中存在的 worker 会话；task_update 可修改与清除并留痕', async () => {
+    const r = await connect('p-reviewer')
+    const bad = await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1', worker: 'p-reviewer' })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('worker 必须是项目中存在的 worker 会话名')
+    expect(await board.listTasks()).toHaveLength(0)
+    await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
+    expect((await call(r, 'task_update', { id: 'TK-1', worker: 'nobody' })).isError).toBe(true)
+
+    await call(r, 'task_update', { id: 'TK-1', worker: 'p-ui-worker' })
+    let t = await board.getTask('TK-1')
+    expect(t.worker).toBe('p-ui-worker')
+    expect(t.body).toContain('执行者 未指定 → p-ui-worker')
+    await call(r, 'task_update', { id: 'TK-1', worker: '' })
+    t = await board.getTask('TK-1')
+    expect(t.worker).toBeUndefined()
+    expect(t.body).toContain('取消指定执行者（原 p-ui-worker）')
+    expect((await events.list()).at(-1)?.text).toContain('取消指定执行者')
+    // 清除后任何 worker 都能认领
+    expect((await call(await connect('p-worker'), 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
+  })
+
+  it('task_update 可改 priority 与 title', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P2' })
+    const r = await call(w, 'task_update', { id: 'TK-1', priority: 'P0', title: 'B' })
+    expect(r.isError).toBeFalsy()
+    expect(await board.getTask('TK-1')).toMatchObject({ priority: 'P0', title: 'B' })
+    expect((await call(w, 'task_update', { id: 'TK-1', priority: 'P9' })).isError).toBe(true)
+  })
+
   it('merged clears stale conflicts', async () => {
     const w = await connect('p-worker')
     await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
@@ -202,6 +265,18 @@ describe('mcp server', () => {
     const res = await call(w, 'merge_result', { taskId: 'TK-1', merged: true })
     expect(res.isError).toBe(true)
     expect(res.content[0].text).toContain('不能从状态 todo 迁移到 merged')
+  })
+
+  it('route_note 可带 inputSeq（关联用户输入）与 ref（讨论 id），写进 routed 事件', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'route_note', { target: 'p-architect', summary: '需求', inputSeq: 7 })
+    await call(w, 'route_note', { target: 'p-architect', summary: '讨论回复', ref: 'D-2' })
+    const routed = (await events.list()).filter((e) => e.kind === 'routed')
+    expect(routed[0]).toMatchObject({ text: '→ p-architect: 需求', inputSeq: 7 })
+    expect(routed[0].ref).toBeUndefined()
+    expect(routed[1]).toMatchObject({ ref: 'D-2' })
+    expect(routed[1].inputSeq).toBeUndefined()
+    expect((await call(w, 'route_note', { target: 'x', summary: 'y', inputSeq: 0 })).isError).toBe(true)
   })
 
   it('post_to_user, route_note, project_info and session_hello', async () => {

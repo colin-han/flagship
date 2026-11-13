@@ -1,13 +1,14 @@
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, shell } from 'electron'
+import { app, BrowserWindow, dialog, Notification, shell } from 'electron'
 import type * as NodePty from 'node-pty'
-import { APP_NAME } from '@shared/version'
+import { APP_NAME, BUILD_COMMIT } from '@shared/version'
 import { AppController, loadSettings, type AppSettings, type WindowHost } from './appController'
 import { installAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppPaths } from './paths'
+import { writeLaunchOk } from './update/launchState'
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -18,6 +19,14 @@ const windows = new Map<number, BrowserWindow>()
 /** 最近获得焦点的窗口，second-instance 时聚焦它。 */
 let lastFocusedId: number | undefined
 let controller: AppController | undefined
+/** 启动健康标记：MCP 已监听且首个窗口加载完成后写 launch-ok，回滚守护据此判断新版本是否启动成功。 */
+const launch = { mcpUp: false, windowLoaded: false, written: false, dataDir: '' }
+
+function maybeWriteLaunchOk(): void {
+  if (launch.written || !launch.mcpUp || !launch.windowLoaded || BUILD_COMMIT === 'unknown') return
+  launch.written = true
+  writeLaunchOk(launch.dataDir, BUILD_COMMIT).catch((e: unknown) => console.error('[更新] 写入 launch-ok 失败：', errMsg(e)))
+}
 
 const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
 const rendererFile = join(__dirname, '../renderer/index.html')
@@ -60,6 +69,10 @@ function createWindow(): number {
   const id = win.webContents.id
   windows.set(id, win)
   lastFocusedId = id
+  win.webContents.once('did-finish-load', () => {
+    launch.windowLoaded = true
+    maybeWriteLaunchOk()
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternally(url)
     return { action: 'deny' }
@@ -108,6 +121,34 @@ const windowHost: WindowHost = {
   exists: (id) => {
     const win = windows.get(id)
     return win !== undefined && !win.isDestroyed()
+  },
+  confirm: async (id, opts) => {
+    const win = windows.get(id)
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      message: opts.message,
+      detail: opts.detail,
+      buttons: [opts.confirmLabel, '取消'],
+      defaultId: 0,
+      cancelId: 1
+    }
+    const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+    return r.response === 0
+  },
+  isFocused: (id) => {
+    const win = windows.get(id)
+    return win !== undefined && !win.isDestroyed() && win.isFocused()
+  },
+  createWindow,
+  notify: ({ title, body, onClick }) => {
+    if (!Notification.isSupported()) return
+    const n = new Notification({ title, body })
+    n.on('click', onClick)
+    n.show()
+  },
+  relaunch: () => {
+    app.relaunch()
+    app.quit()
   },
   onWindowProject(id, project) {
     const win = windows.get(id)
@@ -162,12 +203,20 @@ if (settings) {
         paths,
         settings: appSettings,
         host: windowHost,
+        update: {
+          enabled: app.isPackaged,
+          // .../Flagship.app/Contents/MacOS/Flagship → .../Flagship.app
+          appBundlePath: app.isPackaged ? dirname(dirname(dirname(app.getPath('exe')))) : undefined
+        },
         spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts })
       })
       controller = c
       try {
         mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t) })
         console.log(`[MCP] 服务已监听 127.0.0.1:${paths.mcpPort}`)
+        launch.dataDir = paths.dataDir
+        launch.mcpUp = true
+        maybeWriteLaunchOk()
       } catch (e) {
         dialog.showErrorBox(
           `${APP_NAME} 无法启动`,
@@ -178,6 +227,7 @@ if (settings) {
         return
       }
       registerIpc(c, isAppUrl)
+      c.startUpdateChecks()
       installAppMenu({ onNewWindow: () => void createWindow() })
       app.on('activate', () => {
         if (windows.size === 0) createWindow()

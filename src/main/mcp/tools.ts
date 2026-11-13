@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { isWorker } from '../../shared/roles'
 import type { ProjectConfig, TaskStatus } from '../../shared/types'
 import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
@@ -44,6 +45,19 @@ const taskStatus = z.enum([
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
 
+  /** 项目中的 worker 会话名（role → 会话名）。 */
+  const workerNames = (): Map<string, string> =>
+    new Map(ctx.project.sessions.filter(isWorker).map((s) => [s.role, ctx.sessionNames[s.role] ?? s.role]))
+
+  /** 指定执行者：接受 worker 会话名或角色名，必须是项目中存在的 worker；空 / 未传返回 undefined。 */
+  const resolveWorker = (input: string | undefined): string | undefined => {
+    const w = input?.trim()
+    if (!w) return undefined
+    const names = workerNames()
+    for (const [role, name] of names) if (w === name || w === role) return name
+    throw new Error(`worker 必须是项目中存在的 worker 会话名：${[...names.values()].join('、') || '（项目中还没有 worker）'}`)
+  }
+
   server.registerTool(
     'project_info',
     { description: '项目目标、主分支、各角色会话名与需求文档目录' },
@@ -52,12 +66,18 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const names = Object.entries(ctx.sessionNames)
           .map(([role, name]) => `- ${role}: ${name}`)
           .join('\n')
+        // 专项 worker 的取任务过滤说明，供 architect / task-manager 派发任务时对号入座。
+        const filters = ctx.project.sessions
+          .filter((s) => s.taskFilter?.trim())
+          .map((s) => `### ${ctx.sessionNames[s.role] ?? s.role}（${s.role}）\n${(s.taskFilter as string).trim()}`)
+          .join('\n\n')
         return [
           `# ${ctx.project.name}`,
           `目标：${ctx.project.goal}`,
           `主分支：${ctx.project.mainBranch}`,
           `你的会话：${session}`,
           `会话：\n${names}`,
+          ...(filters ? [`## worker 取任务范围（taskFilter）\n\n${filters}`] : []),
           '需求文档：docs/requirements/'
         ].join('\n\n')
       })
@@ -140,13 +160,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'task_create',
     {
-      description: '创建任务',
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']) }
+      description: '创建任务；worker（可选）指定执行者（worker 会话名或角色名），指定后只有它能认领',
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), worker: z.string().optional() }
     },
-    ({ title, body, priority }) =>
+    ({ title, body, priority, worker }) =>
       guarded(async () => {
-        const t = await board.createTask({ title, body, priority, createdBy: session })
-        return `已创建任务 ${t.id}（${t.priority}）`
+        const t = await board.createTask({ title, body, priority, createdBy: session, worker: resolveWorker(worker) })
+        return `已创建任务 ${t.id}（${t.priority}${t.worker ? `，指定 ${t.worker}` : ''}）`
       })
   )
 
@@ -159,7 +179,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         return list.length === 0
           ? '（无任务）'
           : list
-              .map((t) => `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}`)
+              .map(
+                (t) =>
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}`
+              )
               .join('\n')
       })
   )
@@ -175,6 +198,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           `状态：${t.status} 优先级：${t.priority} 创建：${t.createdBy}`
         ]
         if (t.assignee) lines.push(`负责人：${t.assignee}`)
+        if (t.worker) lines.push(`指定执行者：${t.worker}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         return `${lines.join('\n')}\n\n${t.body}`
@@ -196,12 +220,26 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'task_update',
     {
-      description: '更新任务状态或追加进展',
-      inputSchema: { id: z.string(), status: taskStatus.optional(), note: z.string().optional() }
+      description:
+        '更新任务：状态、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+      inputSchema: {
+        id: z.string(),
+        status: taskStatus.optional(),
+        note: z.string().optional(),
+        priority: z.enum(['P0', 'P1', 'P2']).optional(),
+        title: z.string().min(1).optional(),
+        worker: z.string().optional()
+      }
     },
-    ({ id, status, note }) =>
+    ({ id, status, note, priority, title, worker }) =>
       guarded(async () => {
-        const t = await board.updateTask(id, session, { status: status as TaskStatus | undefined, note })
+        const t = await board.updateTask(id, session, {
+          status: status as TaskStatus | undefined,
+          note,
+          priority,
+          title,
+          worker: worker === undefined ? undefined : (resolveWorker(worker) ?? '')
+        })
         return `已更新任务 ${t.id}（${t.status}）`
       })
   )
@@ -261,12 +299,24 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'route_note',
     {
-      description: 'triage 记录转发给其他会话的摘要',
-      inputSchema: { target: z.string(), summary: z.string() }
+      description:
+        'triage 记录转发给其他会话的摘要；inputSeq 是被转发的用户输入编号（注入消息首行 [input #n] 里的 n），ref 是转发的讨论 id（如 D-2）',
+      inputSchema: {
+        target: z.string(),
+        summary: z.string(),
+        inputSeq: z.number().int().positive().optional(),
+        ref: z.string().optional()
+      }
     },
-    ({ target, summary }) =>
+    ({ target, summary, inputSeq, ref }) =>
       guarded(async () => {
-        await events.append({ actor: session, kind: 'routed', text: `→ ${target}: ${summary}` })
+        await events.append({
+          actor: session,
+          kind: 'routed',
+          text: `→ ${target}: ${summary}`,
+          ...(ref ? { ref } : {}),
+          ...(inputSeq !== undefined ? { inputSeq } : {})
+        })
         return '已记录转发'
       })
   )

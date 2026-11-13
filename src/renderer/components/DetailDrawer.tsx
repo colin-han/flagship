@@ -1,11 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { isTaskDone } from '../attention'
 import { Markdown } from './Markdown'
+import { isWorker } from '@shared/roles'
+import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
-import { WorkerConfigForm } from './WorkerConfigForm'
+import {
+  clampDrawerWidth,
+  DRAWER_DEFAULT_WIDTH,
+  DRAWER_WIDTH_KEY,
+  parseStoredWidth,
+  shouldCloseOnOutsideMouseDown,
+  widthFromPointer
+} from '../drawerLogic'
+import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -22,10 +32,14 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const refreshBoard = useStore((s) => s.refreshBoard)
-  const [draft, setDraft] = useState('')
+  const draft = useStore((s) => s.drafts[d.id] ?? '')
+  const setDraftFor = useStore((s) => s.setDraft)
+  const setDraft = (text: string): void => setDraftFor(d.id, text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
+  const dirty = draft.trim() !== '' || busy
+  useRestartBlocker(`discussion-reply:${d.id}`, dirty)
 
   const changeStatus = async (status: DiscussionStatus): Promise<void> => {
     setError(null)
@@ -73,6 +87,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         <Markdown>{d.body}</Markdown>
       </div>
       <div className="drawer-reply">
+        <RestartHint active={dirty} />
         <textarea
           rows={4}
           value={draft}
@@ -104,6 +119,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         <Field label="状态">{TASK_STATUS_LABEL[t.status]}</Field>
         <Field label="优先级">{t.priority}</Field>
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
+        {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
         <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
         <Field label="发起">{person(t.createdBy)}</Field>
       </div>
@@ -132,11 +148,19 @@ function NewWorkerForm(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const submit = async (v: { model: string; envProfile: string }): Promise<void> => {
+  const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
+  const existingRoles = project?.sessions.map((s) => s.role) ?? []
+
+  const submit = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
     setError(null)
     try {
-      const { role } = await window.flagship.addWorker(v)
+      const { role } = await window.flagship.addWorker({
+        model: v.model,
+        envProfile: v.envProfile,
+        ...(v.name ? { name: v.name } : {}),
+        ...(v.taskFilter.trim() ? { taskFilter: v.taskFilter } : {})
+      })
       setNotice(rosterChangedNotice(`已新增 ${role}（${v.model}）并启动会话`))
       closeDetail()
     } catch (e) {
@@ -147,8 +171,14 @@ function NewWorkerForm(): React.JSX.Element {
 
   return (
     <div className="drawer-scroll">
-      <p className="hint">新增 worker 会分配下一个 worker-N，创建它的 worktree 并启动会话。</p>
-      <WorkerConfigForm initial={{ model: 'sonnet', envProfile: 'claude-official' }} submitLabel="新增并启动" busy={busy} onSubmit={(v) => void submit(v)} />
+      <p className="hint">新增 worker 会创建它的 worktree（<span className="mono">&lt;worktreeRoot&gt;/&lt;名字&gt;</span>）并启动会话。</p>
+      <WorkerConfigForm
+        initial={{ model: 'sonnet', envProfile: 'claude-official', taskFilter: '' }}
+        submitLabel="新增并启动"
+        busy={busy}
+        nameMode={{ existingRoles }}
+        onSubmit={(v) => void submit(v)}
+      />
       {error ? <div className="composer-error">{error}</div> : null}
     </div>
   )
@@ -165,15 +195,18 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const [error, setError] = useState<string | null>(null)
   const [pendingRestart, setPendingRestart] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const removable = /^worker-[1-9]\d*$/.test(s.role)
+  const removable = config !== undefined && isWorker(config)
+  useRestartBlocker(`worker-detail:${s.role}`, busy)
+  const hasFilter = config !== undefined && isWorker(config)
 
-  const save = async (v: { model: string; envProfile: string }): Promise<void> => {
+  const save = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
     setError(null)
     try {
       const patch = {
         ...(v.model !== config?.model ? { model: v.model } : {}),
-        ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {})
+        ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {}),
+        ...(hasFilter && v.taskFilter.trim() !== (config?.taskFilter ?? '').trim() ? { taskFilter: v.taskFilter } : {})
       }
       const { running } = await window.flagship.updateSession(s.role, patch)
       setPendingRestart(running)
@@ -225,8 +258,9 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <section className="drawer-section">
           <h4>配置</h4>
           <WorkerConfigForm
-            key={`${config.model}|${config.envProfile}`}
-            initial={{ model: config.model, envProfile: config.envProfile }}
+            key={`${config.model}|${config.envProfile}|${config.taskFilter ?? ''}`}
+            initial={{ model: config.model, envProfile: config.envProfile, taskFilter: config.taskFilter ?? '' }}
+            hideTaskFilter={!hasFilter}
             submitLabel="保存配置"
             busy={busy}
             requireChange
@@ -281,6 +315,83 @@ export function DetailDrawer(): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
   const closeDetail = useStore((s) => s.closeDetail)
+  const open = detailRef !== null
+  const [width, setWidth] = useState<number>(() => {
+    let stored: number | null = null
+    try {
+      stored = parseStoredWidth(localStorage.getItem(DRAWER_WIDTH_KEY))
+    } catch {
+      /* localStorage 不可用时用默认宽度 */
+    }
+    return clampDrawerWidth(stored ?? DRAWER_DEFAULT_WIDTH, window.innerWidth)
+  })
+  const [resizing, setResizing] = useState(false)
+  const resizingRef = useRef(false)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  const saveWidth = (w: number): void => {
+    try {
+      localStorage.setItem(DRAWER_WIDTH_KEY, String(w))
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  // 窗口缩小时自动收紧到上限内
+  useEffect(() => {
+    const onResize = (): void => setWidth((w) => clampDrawerWidth(w, window.innerWidth))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  // 点击面板外（mousedown）或按 Esc 收起
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent): void => {
+      const t = e.target instanceof Element ? e.target : null
+      if (shouldCloseOnOutsideMouseDown(t, resizingRef.current)) closeDetail()
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && !resizingRef.current) closeDetail()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, closeDetail])
+
+  const startResize = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    const right = panelRef.current?.getBoundingClientRect().right ?? window.innerWidth
+    resizingRef.current = true
+    setResizing(true)
+    let latest = width
+    const onMove = (ev: MouseEvent): void => {
+      latest = widthFromPointer(ev.clientX, right, window.innerWidth)
+      setWidth(latest)
+    }
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      saveWidth(latest)
+      setResizing(false)
+      // 延后复位，避免 mouseup 后紧随的事件被当作外部点击
+      setTimeout(() => {
+        resizingRef.current = false
+      }, 0)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  const resetWidth = (): void => {
+    const w = clampDrawerWidth(DRAWER_DEFAULT_WIDTH, window.innerWidth)
+    setWidth(w)
+    saveWidth(w)
+  }
+
   if (detailRef === null) return null
 
   let title: string
@@ -308,7 +419,16 @@ export function DetailDrawer(): React.JSX.Element | null {
   }
 
   return (
-    <div className="drawer" role="dialog" aria-label="详情" data-testid="detail-drawer">
+    <div className="drawer" role="dialog" aria-label="详情" data-testid="detail-drawer" ref={panelRef} style={{ width }}>
+      <div
+        className="drawer-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整宽度，双击恢复默认"
+        onMouseDown={startResize}
+        onDoubleClick={resetWidth}
+      />
+      {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
         <span className="drawer-title">{title}</span>
         <button type="button" aria-label="关闭" onClick={closeDetail}>

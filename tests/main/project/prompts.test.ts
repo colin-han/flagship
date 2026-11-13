@@ -196,6 +196,116 @@ describe('恢复工作 (A4)', () => {
   })
 })
 
+describe('triage 转发不再回报用户 (TK-22)', () => {
+  it('triage 提示词：解释 [input #n]，route_note 带 inputSeq / ref，不再要求 post_to_user 回报', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('[input #<n>]')
+    expect(out).toContain('inputSeq=<n>')
+    expect(out).toContain('ref=<讨论 id')
+    expect(out).toContain('不要把这一行带给收件人')
+    expect(out).toContain('不需要再用 `post_to_user` 告诉用户转给了谁')
+    expect(out).not.toContain('简短告诉用户转给了谁')
+    expect(out).not.toContain('已转给 flagship-architect：')
+    // 其他会话请 triage 转告用户时仍用 post_to_user
+    expect(out).toContain('如果是让你转告用户，用 `post_to_user` 转达')
+  })
+})
+
+describe('worker 取任务过滤 (TK-16)', () => {
+  const customVars = {
+    ...vars,
+    sessionNames: { ...sessionNames, 'ui-worker': 'flagship-ui-worker' },
+    envProfiles: { ...envProfiles, 'ui-worker': 'claude-official' },
+    workerRoles: ['worker-1', 'worker-2', 'ui-worker'],
+    taskFilters: { 'ui-worker': '只做 src/renderer/ 下的界面调整\n不做存储逻辑' }
+  }
+
+  it('自定义名 worker 使用 worker 模板；有过滤时插入专长段与"只认领符合范围"规则', () => {
+    const out = renderPrompt('ui-worker', customVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('# 角色：worker')
+    expect(out).toContain('flagship-ui-worker')
+    expect(out).toContain('## 你的专长与取任务范围')
+    expect(out).toContain('只做 src/renderer/ 下的界面调整')
+    expect(out).toContain('只认领符合上述范围的任务')
+    expect(out).toContain('里没有符合范围的任务时，不要认领别的，结束本轮等待')
+    expect(out).toContain('SendMessage `flagship-architect`')
+  })
+
+  it('无 taskFilter 的 worker 提示词没有专长段（通用 worker 不变）', () => {
+    expect(renderPrompt('worker-1', customVars)).not.toContain('你的专长与取任务范围')
+    expect(renderPrompt('worker-1', vars)).not.toContain('你的专长与取任务范围')
+  })
+
+  it('团队名单显示有过滤的 worker 的首行摘要，其余不带', () => {
+    const out = renderPrompt('architect', customVars)
+    expect(out).toContain('- ui-worker：`flagship-ui-worker`（专长：只做 src/renderer/ 下的界面调整）')
+    expect(out).toContain('- worker-1：`flagship-worker-1`\n')
+  })
+
+  it('未声明为 worker 的自定义名仍然没有模板', () => {
+    expect(() => renderPrompt('ui-worker', { ...customVars, workerRoles: [] })).toThrow(/ui-worker/)
+  })
+
+  it('过滤说明里的 {{ 不会破坏渲染', () => {
+    const out = renderPrompt('ui-worker', { ...customVars, taskFilters: { 'ui-worker': '模板 {{x}} 语法' } })
+    expect(out).not.toContain('{{')
+  })
+})
+
+describe('任务指定执行者 (TK-17)', () => {
+  it('通用工具表说明 worker 参数与认领限制', () => {
+    const out = renderPrompt('worker-1', vars)
+    expect(out).toContain('task_create(title, body, priority, worker?)')
+    expect(out).toContain('task_update(id, status?, note?, priority?, title?, worker?)')
+    expect(out).toContain('任务指定了执行者而你不是它时会被拒绝')
+  })
+
+  it('worker 跳过指定给别人的任务；architect 按专长派发并只通知该 worker；task-manager 支持指派 / 取消指派', () => {
+    expect(renderPrompt('worker-1', vars)).toContain('指定给那个 worker')
+    const architect = renderPrompt('architect', vars)
+    expect(architect).toContain('按专长派发')
+    expect(architect).toContain('只通知这个 worker')
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(tm).toContain('指派 / 取消指派执行者')
+    expect(tm).toContain('worker=""')
+  })
+})
+
+describe('task-manager (TK-11)', () => {
+  const withTm = { ...sessionNames, 'task-manager': 'flagship-task-manager' }
+  const tmVars = { ...vars, sessionNames: withTm, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }
+
+  it('渲染 task-manager 提示词：职责、不做的事、转 architect', () => {
+    const out = renderPrompt('task-manager', tmVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('# 角色：task-manager')
+    expect(out).toContain('flagship-task-manager')
+    for (const s of ['priority=', 'title=', 'status="cancelled"', 'post_to_user', 'SendMessage']) expect(out).toContain(s)
+    expect(out).toContain('不拆解新任务')
+    expect(out).toContain('不做任何 git 操作')
+    expect(out).toContain('flagship-architect')
+    // 自己没有任务：恢复步骤为空
+    expect(out).toContain('不认领、不实现任何任务')
+    expect(out).toContain('triage、reviewer、task-manager**：不认领任务')
+  })
+
+  it('triage 把任务看板的简单管理指令转给 task-manager', () => {
+    const out = renderPrompt('triage', tmVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('任务看板的简单管理指令')
+    expect(out).toContain('转给 task-manager：`flagship-task-manager`')
+    expect(out).toContain('默认转给 `flagship-architect`')
+  })
+
+  it('名单中没有 task-manager 时 triage 退回 architect，且渲染不报错', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('名单中目前没有 task-manager，这类指令也转给 architect')
+  })
+})
+
 describe('initialPromptFor', () => {
   it('architect drafts requirements, others wait', () => {
     expect(initialPromptFor('architect')).toContain('session_hello')

@@ -1,0 +1,369 @@
+import { execFile, spawn as realSpawn, type ChildProcess } from 'node:child_process'
+import { mkdir, open } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import { IDLE_UPDATE, type InstallOutcome, type UpdateState } from '../../shared/ipc'
+import type { ProjectConfig } from '../../shared/types'
+import { clearPending, clearUpdateFailed, readPending, readUpdateFailed, writePending, writeUpdateFailed } from './launchState'
+
+const execFileAsync = promisify(execFile)
+
+/** 在 cwd 中运行 git，返回 stdout（可注入，便于测试）。 */
+export type GitRunner = (cwd: string, args: string[]) => Promise<string>
+
+export const defaultGit: GitRunner = async (cwd, args) => (await execFileAsync('git', args, { cwd })).stdout
+
+export const DEFAULT_CHECK_INTERVAL_MS = 30 * 1000
+
+/**
+ * 比较 app 构建时的提交与主工作分支当前提交：分支领先时返回领先的提交数，否则（或无法比较）返回 null。
+ * 构建提交未知（unknown）时不提示。
+ */
+export async function checkForUpdate(opts: {
+  build: string
+  repoPath: string
+  branch: string
+  git?: GitRunner
+}): Promise<{ behind: number; branch: string; head: string } | null> {
+  if (opts.build === '' || opts.build === 'unknown') return null
+  const git = opts.git ?? defaultGit
+  const head = (await git(opts.repoPath, ['rev-parse', '--verify', `${opts.branch}^{commit}`])).trim()
+  if (head === opts.build) return null
+  const behind = Number.parseInt((await git(opts.repoPath, ['rev-list', '--count', `${opts.build}..${opts.branch}`])).trim(), 10)
+  if (!Number.isFinite(behind) || behind <= 0) return null
+  return { behind, branch: opts.branch, head }
+}
+
+export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdout: number }) => ChildProcess
+
+const defaultSpawn: SpawnFn = (cmd, args, opts) =>
+  // detached：安装脚本最后会替换（并可能退出）app，子进程不能随之被杀。
+  realSpawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', opts.stdout, opts.stdout] })
+
+/** 从 Finder 启动的 app 只有最小 PATH，安装脚本需要 volta / git / node 等。 */
+export function installEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  const extra = [join(home, '.volta', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
+  const current = (base.PATH ?? '').split(':').filter(Boolean)
+  const path = [...current, ...extra.filter((p) => !current.includes(p))].join(':')
+  // 当前 app 正在运行：让脚本不要先把它退出，安装完成后由 app 自己重启；
+  // 安装前先在构建目录跑 lint / typecheck / test，任一失败就不安装。
+  return { ...base, PATH: path, FLAGSHIP_INSTALL_SKIP_QUIT: '1', FLAGSHIP_INSTALL_RUN_CHECKS: '1' }
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+export function installLogName(now: Date): string {
+  return `install-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.log`
+}
+
+/** 在仓库目录运行 `bash scripts/install-local.sh <分支>`，输出写入 logDir 下的日志文件。 */
+export async function runInstall(opts: {
+  repoPath: string
+  branch: string
+  logDir: string
+  now?: Date
+  spawn?: SpawnFn
+  env?: NodeJS.ProcessEnv
+  home?: string
+  /** 日志文件创建后、脚本开始运行前回调（界面据此显示日志路径） */
+  onStart?: (logFile: string) => void
+}): Promise<Exclude<InstallOutcome, { status: 'cancelled' }>> {
+  await mkdir(opts.logDir, { recursive: true })
+  const logFile = join(opts.logDir, installLogName(opts.now ?? new Date()))
+  const handle = await open(logFile, 'a')
+  opts.onStart?.(logFile)
+  try {
+    const child = (opts.spawn ?? defaultSpawn)('bash', ['scripts/install-local.sh', opts.branch], {
+      cwd: opts.repoPath,
+      env: installEnv(opts.env ?? process.env, opts.home ?? homedir()),
+      stdout: handle.fd
+    })
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', (c) => resolve(c))
+    })
+    return code === 0 ? { status: 'done', logFile } : { status: 'failed', logFile, error: `安装脚本退出码 ${String(code)}` }
+  } catch (e) {
+    return { status: 'failed', logFile, error: e instanceof Error ? e.message : String(e) }
+  } finally {
+    await handle.close()
+  }
+}
+
+/** 守护脚本参数：等待新版本写出 launch-ok，超时则杀掉新 app、恢复备份并写 update-failed.json。 */
+export interface WatchdogArgs {
+  script: string
+  dataDir: string
+  commit: string
+  /** 已安装的 Flagship.app */
+  appPath: string
+  /** 安装前备份的上一版 */
+  prevPath: string
+  timeoutSec: number
+}
+
+export type SpawnWatchdog = (args: WatchdogArgs) => void
+
+const defaultSpawnWatchdog: SpawnWatchdog = (a) => {
+  // detached + unref：app 退出后守护进程继续运行。
+  const child = realSpawn('bash', [a.script, a.dataDir, a.commit, a.appPath, a.prevPath, String(a.timeoutSec)], {
+    detached: true,
+    stdio: 'ignore'
+  })
+  child.unref()
+}
+
+export const WATCHDOG_TIMEOUT_SEC = 90
+
+export interface SelfUpdaterDeps {
+  /** 是否启用（未打包的 dev 模式为 false） */
+  enabled: boolean
+  /** true：发布分支前进时自动构建、安装并重启；false：只提示，用户点击后安装 */
+  autoUpdate: boolean
+  /** 构建时注入的提交 */
+  build: string
+  /** 跟踪的发布分支（settings.releaseBranch，默认 main） */
+  branch: string
+  getProject: () => Promise<ProjectConfig | undefined>
+  dataDir: string
+  logDir: string
+  /** 状态变化时通知 */
+  onChange: (state: UpdateState) => void
+  /** 自动构建失败时通知（系统通知） */
+  onBuildFailed?: (state: Extract<UpdateState, { phase: 'failed' }>) => void
+  /** 手动安装前让用户确认；返回 false 表示取消 */
+  confirm: (state: Extract<UpdateState, { phase: 'available' | 'failed' }>) => Promise<boolean>
+  /** 所有窗口的输入框都没有未提交内容、也没有进行中的提交时才允许自动重启 */
+  canRestart: () => boolean
+  /** 重启 app */
+  relaunch: () => void
+  /** 当前运行的 Flagship.app 路径（用于回滚守护）；未知则不启动守护 */
+  appBundlePath?: string
+  intervalMs?: number
+  now?: () => number
+  git?: GitRunner
+  spawn?: SpawnFn
+  spawnWatchdog?: SpawnWatchdog
+  onError?: (message: string) => void
+}
+
+type Failed = Extract<UpdateState, { phase: 'failed' }>
+
+/**
+ * app 自身的更新：跟踪发布分支，前进时自动（或经确认）构建安装，倒计时重启，并在重启前启动回滚守护。
+ * 状态机：idle → building → installed（等输入框都提交完）→ relaunch；构建失败 → failed（同一提交不重试）；
+ * 启动失败被守护回滚后，下次启动 → rolledBack（该提交不再自动安装）。
+ */
+export class SelfUpdater {
+  private current: UpdateState = IDLE_UPDATE
+  private timer: ReturnType<typeof setInterval> | undefined
+  private restarting = false
+  private flight: Promise<void> | undefined
+  private busy = false
+  /** 构建失败或启动失败的提交：不再自动安装，直到发布分支前进 */
+  private failedCommit: string | undefined
+  private lastError: string | undefined
+
+  constructor(private readonly deps: SelfUpdaterDeps) {}
+
+  get state(): UpdateState {
+    return this.current
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)()
+  }
+
+  /** 启动：处理上次更新留下的文件，然后开始定期检查。 */
+  async start(): Promise<void> {
+    if (!this.deps.enabled || this.timer) return
+    this.timer = setInterval(() => void this.refresh(), this.deps.intervalMs ?? DEFAULT_CHECK_INTERVAL_MS)
+    await this.init()
+    void this.refresh()
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = undefined
+  }
+
+  /** 读取上次更新留下的 update-pending / update-failed。 */
+  async init(): Promise<void> {
+    try {
+      const pending = await readPending(this.deps.dataDir)
+      // 无论是切换成功（commit 与当前构建一致），还是已被回滚到旧版，这个标记都已完成使命。
+      if (pending) await clearPending(this.deps.dataDir)
+      const failed = await readUpdateFailed(this.deps.dataDir)
+      if (failed && failed.commit !== this.deps.build) {
+        this.failedCommit = failed.commit
+        if (!failed.acknowledged) this.set({ phase: 'rolledBack', commit: failed.commit, reason: failed.reason })
+      } else if (failed) {
+        await clearUpdateFailed(this.deps.dataDir) // 当前运行的就是那个提交：说明后来修好了
+      }
+    } catch (e) {
+      this.deps.onError?.(`读取更新状态文件失败：${errText(e)}`)
+    }
+  }
+
+  /** 单飞：并发调用共享同一次检查。 */
+  refresh(): Promise<void> {
+    if (!this.deps.enabled) return Promise.resolve()
+    this.flight ??= this.doRefresh().finally(() => {
+      this.flight = undefined
+    })
+    return this.flight
+  }
+
+  private async doRefresh(): Promise<void> {
+    // 构建 / 已安装等待重启期间不打断。
+    if (this.busy || this.current.phase === 'building' || this.current.phase === 'installed') return
+    try {
+      const project = await this.deps.getProject()
+      const found = project
+        ? await checkForUpdate({ build: this.deps.build, repoPath: project.repoPath, branch: this.deps.branch, git: this.deps.git })
+        : null
+      this.lastError = undefined
+      if (!found) {
+        // 追平了：清掉提示（回滚提示保留，等用户确认）。
+        if (this.current.phase === 'available' || this.current.phase === 'failed') this.set(IDLE_UPDATE)
+        return
+      }
+      // 发布分支前进到了新提交：之前失败的记录作废，允许再试。
+      if (this.failedCommit !== undefined && this.failedCommit !== found.head) {
+        this.failedCommit = undefined
+        await clearUpdateFailed(this.deps.dataDir).catch(() => undefined)
+        if (this.current.phase === 'rolledBack' || this.current.phase === 'failed') this.set(IDLE_UPDATE)
+      }
+      if (this.failedCommit === found.head) return // 已知有问题的提交：不重试
+      if (this.deps.autoUpdate) await this.build(found.head, found.branch, true)
+      else this.set({ phase: 'available', behind: found.behind, branch: found.branch, head: found.head })
+    } catch (e) {
+      // 同一个错误只报告一次，避免定时检查刷屏；状态保持上一次的结果。
+      const msg = errText(e)
+      if (msg !== this.lastError) {
+        this.lastError = msg
+        this.deps.onError?.(`检查新版本失败：${msg}`)
+      }
+    }
+  }
+
+  private set(next: UpdateState): void {
+    if (JSON.stringify(next) === JSON.stringify(this.current)) return
+    this.current = next
+    this.deps.onChange(next)
+  }
+
+  /** 在仓库目录构建并安装 head；auto 时成功后等输入框都提交完自动重启，手动时等用户重启。 */
+  private async build(head: string, branch: string, auto: boolean): Promise<InstallOutcome> {
+    const project = await this.deps.getProject()
+    if (!project) {
+      const failed: Failed = { phase: 'failed', head, error: '找不到 app 自身所属的项目' }
+      this.set(failed)
+      return { status: 'failed', error: failed.error }
+    }
+    this.busy = true
+    this.set({ phase: 'building', branch, head })
+    try {
+      const r = await runInstall({
+        repoPath: project.repoPath,
+        branch,
+        logDir: this.deps.logDir,
+        spawn: this.deps.spawn,
+        onStart: (logFile) => this.set({ phase: 'building', branch, head, logFile })
+      })
+      if (r.status === 'done') {
+        this.set({ phase: 'installed', head, logFile: r.logFile, ...(auto ? { autoRestart: true } : {}) })
+        if (auto) void this.recheck()
+        return r
+      }
+      this.failedCommit = head
+      const failed: Failed = { phase: 'failed', head, error: r.error, logFile: r.logFile }
+      this.set(failed)
+      if (auto) this.deps.onBuildFailed?.(failed)
+      return r
+    } finally {
+      this.busy = false
+    }
+  }
+
+  /**
+   * 重新判定能否自动重启（窗口的输入状态变化、或刚安装完时调用）：
+   * 已安装且需要自动重启，并且所有窗口的输入框都已提交完，就重启。
+   */
+  async recheck(): Promise<void> {
+    const cur = this.current
+    if (cur.phase !== 'installed' || !cur.autoRestart || this.restarting) return
+    if (!this.deps.canRestart()) return
+    await this.restartNow()
+  }
+
+  /** 立即重启；有待切换的新版本时先写 update-pending 并启动回滚守护。 */
+  async restartNow(): Promise<void> {
+    if (this.restarting) return
+    this.restarting = true
+    const cur = this.current
+    if (cur.phase === 'installed') await this.prepareSwitch(cur.head)
+    this.deps.relaunch()
+  }
+
+  private async prepareSwitch(commit: string): Promise<void> {
+    try {
+      await writePending(this.deps.dataDir, { commit, at: new Date(this.now()).toISOString() })
+      const project = await this.deps.getProject()
+      const appPath = this.deps.appBundlePath
+      if (!project || !appPath) return
+      const script = join(project.repoPath, 'scripts', 'update-watchdog.sh')
+      if (!existsSync(script)) {
+        this.deps.onError?.(`未找到回滚守护脚本 ${script}，本次重启没有自动回滚保护`)
+        return
+      }
+      ;(this.deps.spawnWatchdog ?? defaultSpawnWatchdog)({
+        script,
+        dataDir: this.deps.dataDir,
+        commit,
+        appPath,
+        prevPath: join(dirname(appPath), '.Flagship.app.prev'),
+        timeoutSec: WATCHDOG_TIMEOUT_SEC
+      })
+    } catch (e) {
+      // 守护启动失败不应阻止重启（新版本已经安装好了），但要让用户知道没有回滚保护。
+      this.deps.onError?.(`启动回滚守护失败，本次重启没有自动回滚保护：${errText(e)}`)
+    }
+  }
+
+  /** 关闭 failed / rolledBack 提示（回滚的提交仍不会被自动安装）。 */
+  async dismissNotice(): Promise<void> {
+    const cur = this.current
+    if (cur.phase === 'rolledBack') {
+      await writeUpdateFailed(this.deps.dataDir, { commit: cur.commit, reason: cur.reason, acknowledged: true }).catch((e: unknown) =>
+        this.deps.onError?.(`保存更新状态失败：${errText(e)}`)
+      )
+      this.set(IDLE_UPDATE)
+    } else if (cur.phase === 'failed') {
+      this.set(IDLE_UPDATE)
+    }
+  }
+
+  /** 手动安装（autoUpdate=false，或构建失败后重试）：弹窗确认后构建安装；取消不执行任何操作。 */
+  async install(): Promise<InstallOutcome> {
+    const cur = this.current
+    if (this.busy || cur.phase === 'building') return { status: 'failed', error: '安装正在进行中' }
+    if (cur.phase !== 'available' && cur.phase !== 'failed') return { status: 'failed', error: '当前没有可安装的新版本' }
+    this.busy = true
+    try {
+      if (!(await this.deps.confirm(cur))) return { status: 'cancelled' }
+    } finally {
+      this.busy = false
+    }
+    // 重试失败的提交：解除"不再重试"。
+    if (cur.phase === 'failed') this.failedCommit = undefined
+    const branch = cur.phase === 'available' ? cur.branch : this.deps.branch
+    return this.build(cur.head, branch, false)
+  }
+}
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}

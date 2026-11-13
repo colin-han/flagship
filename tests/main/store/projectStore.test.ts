@@ -39,7 +39,7 @@ describe('projectStore', () => {
       )
     )
     const roles = (await store.get('flagship'))?.sessions.map((s) => s.role) ?? []
-    expect(roles).toHaveLength(4 + 5)
+    expect(roles).toHaveLength(defaultSessions().length + 5)
   })
 
   it('update 不允许改 slug；项目不存在时报错', async () => {
@@ -95,7 +95,8 @@ describe('projectStore', () => {
       ['triage', 'haiku', 'repo', 'claude-official'],
       ['architect', 'opus', 'worktree', 'claude-official'],
       ['worker-1', 'sonnet', 'worktree', 'claude-official'],
-      ['reviewer', 'sonnet', 'integration', 'claude-official']
+      ['reviewer', 'sonnet', 'integration', 'claude-official'],
+      ['task-manager', 'haiku', 'repo', 'claude-official']
     ])
     expect(defaultWorktreeRoot('/Users/x/projects/flagship')).toBe('/Users/x/projects/flagship-worktrees')
   })

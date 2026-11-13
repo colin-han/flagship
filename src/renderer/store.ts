@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
-import type { SessionAction } from '@shared/ipc'
-import { applyEvents, upsertProject } from './storeLogic'
+import { IDLE_UPDATE, type SessionAction, type UpdateState } from '@shared/ipc'
+import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -18,16 +18,24 @@ interface UiState {
   selected: Selected
   /** 详情抽屉当前展示的引用：讨论 `D-n`、任务 `TK-n`、Worker `session:<会话名>`。 */
   detailRef: string | null
+  /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
+  drafts: Record<string, string>
   newProjectOpen: boolean
   appErrors: string[]
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
+  /** app 自身有新版本（仅 app 自身项目的窗口会收到）。 */
+  updateState: UpdateState
+  /** 有未提交输入或进行中提交的输入框（键 → 占用）；非空时 app 自动重启会等待。 */
+  restartBlockers: ReadonlySet<string>
+  setRestartBlocker(key: string, active: boolean): void
 
   init(): () => void
   switchProject(slug: string): Promise<void>
   select(selected: Selected): void
   openDetail(ref: string): void
   closeDetail(): void
+  setDraft(id: string, text: string): void
   /** 回复/改状态后主动重新拉取看板（不等推送）。 */
   refreshBoard(): Promise<void>
   /** 显示新项目表单。 */
@@ -37,6 +45,9 @@ interface UiState {
   dismissAppError(message: string): void
   setRosterNotice(message: string | null): void
   restartAllSessions(): Promise<void>
+  installUpdate(): Promise<void>
+  relaunchApp(): Promise<void>
+  dismissUpdateNotice(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
   sendUserInput(text: string): Promise<void>
   refreshProjects(): Promise<void>
@@ -67,9 +78,21 @@ export const useStore = create<UiState>((set, get) => {
     boardRev: 0,
     selected: 'main',
     detailRef: null,
+    drafts: {},
     newProjectOpen: false,
     appErrors: [],
     rosterNotice: null,
+    updateState: IDLE_UPDATE,
+    restartBlockers: new Set<string>(),
+    setRestartBlocker(key, active) {
+      set((s) => {
+        if (s.restartBlockers.has(key) === active) return s
+        const next = new Set(s.restartBlockers)
+        if (active) next.add(key)
+        else next.delete(key)
+        return { restartBlockers: next }
+      })
+    },
 
     init() {
       const api = window.flagship
@@ -79,12 +102,21 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, events: [], discussions: [], tasks: [], newProjectOpen: false, rosterNotice: null } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, rosterNotice: null } : {})
         }))
-        if (changed) void loadProjectData()
+        if (changed) {
+          void loadProjectData()
+          // 通知点击新建的窗口：项目就绪后取走暂存的详情引用。
+          void api
+            .getPendingDetail()
+            .then((ref) => ref && get().openDetail(ref))
+            .catch(() => undefined)
+        }
       }
       const unsubs = [
         api.onProjectChanged(applyProject),
+        api.onOpenDetail((ref) => get().openDetail(ref)),
+        api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
         api.onBoardChanged(() => {
@@ -98,22 +130,32 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
-          const [projects, sessions, current] = await Promise.all([
+          const [projects, sessions, current, updateState] = await Promise.all([
             api.listProjects(),
             api.getSessions(),
-            api.getCurrentProject()
+            api.getCurrentProject(),
+            api.getUpdateStatus()
           ])
-          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions }))
+          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions, updateState }))
           if (current) applyProject(current)
         } catch (e) {
           get().reportError(`初始化失败：${errMsg(e)}`)
         }
       })()
+      // 输入框占用状态变化时告知主进程（任一窗口有未提交输入，自动重启就等待；全部干净后立即重启）。
+      let lastBlocked = false
+      const stopBlockerSync = useStore.subscribe((s) => {
+        const blocked = s.restartBlockers.size > 0
+        if (blocked === lastBlocked) return
+        lastBlocked = blocked
+        api.reportRestartBlocked(blocked).catch(() => undefined)
+      })
       // 其他窗口可能新建了项目：本窗口回到前台时刷新项目列表。
       const onFocus = (): void => void get().refreshProjects()
       window.addEventListener('focus', onFocus)
       return () => {
         unsubs.forEach((u) => u())
+        stopBlockerSync()
         window.removeEventListener('focus', onFocus)
       }
     },
@@ -150,6 +192,15 @@ export const useStore = create<UiState>((set, get) => {
     closeDetail() {
       set({ detailRef: null })
     },
+    setDraft(id, text) {
+      set((s) => {
+        if (text.trim() === '' && !(id in s.drafts)) return s
+        const drafts = { ...s.drafts }
+        if (text === '') delete drafts[id]
+        else drafts[id] = text
+        return { drafts, restartBlockers: withDraftBlockers(s.restartBlockers, drafts) }
+      })
+    },
     async refreshBoard() {
       try {
         const [discussions, tasks] = await Promise.all([window.flagship.listDiscussions(), window.flagship.listTasks()])
@@ -173,6 +224,31 @@ export const useStore = create<UiState>((set, get) => {
 
     setRosterNotice(message) {
       set({ rosterNotice: message })
+    },
+
+    async installUpdate() {
+      // 状态（building / installed / failed）由主进程推送；这里只触发，并上报调用本身的失败。
+      try {
+        await window.flagship.installUpdate()
+      } catch (e) {
+        get().reportError(`安装新版本失败：${errMsg(e)}`)
+      }
+    },
+
+    async dismissUpdateNotice() {
+      try {
+        await window.flagship.dismissUpdateNotice()
+      } catch (e) {
+        get().reportError(`关闭提示失败：${errMsg(e)}`)
+      }
+    },
+
+    async relaunchApp() {
+      try {
+        await window.flagship.relaunchApp()
+      } catch (e) {
+        get().reportError(`重启 app 失败：${errMsg(e)}`)
+      }
     },
 
     async restartAllSessions() {

@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { IPC_PUSH, type SessionAction } from '../shared/ipc'
+import { IDLE_UPDATE, IPC_PUSH, type InstallOutcome, type SessionAction, type UpdateState } from '../shared/ipc'
+import { BUILD_COMMIT } from '../shared/version'
 import {
   ensureWorktree as realEnsureWorktree,
   resolveSessionCwd as realResolveSessionCwd
@@ -20,25 +21,39 @@ import type {
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { createProject, sessionNamesOf } from './project/createProject'
-import { initialPromptFor, promptFilePath, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
-import { nextWorkerRole, unfinishedTasksOf, WORKER_ROLE_RE } from './project/workers'
+import { initialPromptFor, promptFilePath, promptVarsFor, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
+import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
+import { isWorker, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
+import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
+import { SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
-import { ProjectStore, validateSlug } from './store/projectStore'
+import { defaultSessions, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
 
 /** 数据目录下 settings.json 的可选项（R9）。 */
 export interface AppSettings {
   claudePath?: string
   mcpPort?: number
+  /** 哪个项目的仓库就是 app 自身的源码（用于检查新版本），默认 "flagship"。 */
+  selfProject?: string
+  /** 发布分支前进时是否自动构建、安装并重启（默认 true）；false 时只提示，用户点击后安装 */
+  autoUpdate?: boolean
+  /** 自更新跟踪的发布分支，默认 "main" */
+  releaseBranch?: string
+  /** 是否发 macOS 系统通知，默认 true */
+  notifications?: boolean
 }
+
+export const DEFAULT_SELF_PROJECT = 'flagship'
+export const DEFAULT_RELEASE_BRANCH = 'main'
 
 /** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
 export function loadSettings(dataDir: string): AppSettings {
@@ -57,14 +72,26 @@ export function loadSettings(dataDir: string): AppSettings {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort } = parsed as Record<string, unknown>
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch } = parsed as Record<string, unknown>
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
   if (mcpPort !== undefined && (typeof mcpPort !== 'number' || !Number.isInteger(mcpPort) || mcpPort < 1 || mcpPort > 65535)) {
     throw new Error(`${file} 中 mcpPort 必须是 1-65535 的整数`)
   }
-  return { claudePath, mcpPort }
+  if (selfProject !== undefined && (typeof selfProject !== 'string' || selfProject === '')) {
+    throw new Error(`${file} 中 selfProject 必须是非空字符串`)
+  }
+  if (notifications !== undefined && typeof notifications !== 'boolean') {
+    throw new Error(`${file} 中 notifications 必须是布尔值`)
+  }
+  if (autoUpdate !== undefined && typeof autoUpdate !== 'boolean') {
+    throw new Error(`${file} 中 autoUpdate 必须是布尔值`)
+  }
+  if (releaseBranch !== undefined && (typeof releaseBranch !== 'string' || releaseBranch === '')) {
+    throw new Error(`${file} 中 releaseBranch 必须是非空字符串`)
+  }
+  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch }
 }
 
 export type PtySpawner = (
@@ -85,6 +112,29 @@ export interface WindowHost {
   exists: (windowId: number) => boolean
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
   onWindowProject: (windowId: number, project: ProjectConfig | null) => void
+  /** 弹窗让用户确认（返回 false 表示取消） */
+  confirm: (windowId: number, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
+  /** 重启 app */
+  relaunch: () => void
+  /** 窗口是否处于前台（获得焦点） */
+  isFocused: (windowId: number) => boolean
+  /** 新建一个空窗口，返回窗口编号 */
+  createWindow: () => number
+  /** 发系统通知；用户点击时调用 onClick */
+  notify: (opts: { title: string; body: string; onClick: () => void }) => void
+}
+
+/** 自更新（A1）相关依赖；dev 模式 enabled 为 false。 */
+export interface UpdateDeps {
+  enabled: boolean
+  /** 构建提交，默认取构建时注入的 BUILD_COMMIT */
+  build?: string
+  git?: GitRunner
+  spawn?: SpawnFn
+  spawnWatchdog?: SpawnWatchdog
+  /** 当前运行的 Flagship.app 路径（回滚守护用） */
+  appBundlePath?: string
+  intervalMs?: number
 }
 
 export interface AppControllerDeps {
@@ -95,6 +145,7 @@ export interface AppControllerDeps {
   spawnPty: PtySpawner
   /** 测试注入：替代真实 claude CLI */
   cli?: ClaudeCli
+  update?: UpdateDeps
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
 }
@@ -113,6 +164,8 @@ interface ProjectContext {
   lastBridgeError?: string
   /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
   activated: boolean
+  /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
+  pushListener?: (e: FlagshipEvent) => void
 }
 
 const USER = 'user'
@@ -151,6 +204,13 @@ export class AppController {
   /** windowId → slug（Map 的插入顺序即 state.json 中 openProjects 的顺序） */
   private readonly bindings = new Map<WindowId, string>()
   private lastProject: string | undefined
+  private readonly updater: SelfUpdater
+  private readonly selfProject: string
+  private readonly notifier: Notifier
+  /** 新建窗口尚未加载完成时暂存的"打开详情"请求（窗口 → 引用），由 renderer 在项目就绪后取走 */
+  private readonly pendingDetail = new Map<WindowId, string>()
+  /** 有未提交输入或进行中提交的窗口：任一存在时自动重启等待（终端里的输入属于 claude 会话本身，不计入） */
+  private readonly restartBlocked = new Set<WindowId>()
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
@@ -163,6 +223,42 @@ export class AppController {
   constructor(private readonly deps: AppControllerDeps) {
     this.store = new ProjectStore(deps.paths)
     this.stateFile = join(deps.paths.dataDir, 'state.json')
+    this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
+    this.notifier = new Notifier({
+      enabled: deps.settings.notifications ?? true,
+      isForeground: (slug) => this.windowsOf(slug).some((id) => deps.host.isFocused(id)),
+      show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.revealProject(slug, ref) })
+    })
+    this.updater = new SelfUpdater({
+      enabled: deps.update?.enabled ?? false,
+      autoUpdate: deps.settings.autoUpdate ?? true,
+      build: deps.update?.build ?? BUILD_COMMIT,
+      branch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+      getProject: () => this.store.get(this.selfProject),
+      dataDir: deps.paths.dataDir,
+      logDir: join(deps.paths.dataDir, 'logs'),
+      appBundlePath: deps.update?.appBundlePath,
+      intervalMs: deps.update?.intervalMs,
+      git: deps.update?.git,
+      spawn: deps.update?.spawn,
+      spawnWatchdog: deps.update?.spawnWatchdog,
+      canRestart: () => this.restartBlocked.size === 0,
+      relaunch: () => deps.host.relaunch(),
+      onChange: (state) => this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state),
+      onBuildFailed: (state) => {
+        if (deps.settings.notifications === false) return
+        deps.host.notify({
+          title: '新版本构建失败',
+          body: `提交 ${state.head.slice(0, 7)} 构建失败：${state.error}${state.logFile ? `（日志 ${state.logFile}）` : ''}`,
+          onClick: () => {
+            const id = this.windowsOf(this.selfProject).find((w) => deps.host.exists(w))
+            if (id !== undefined) deps.host.focus(id)
+          }
+        })
+      },
+      onError: (message) => console.error(`[更新] ${message}`),
+      confirm: (state) => this.confirmInstall(state)
+    })
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
       const ctx = this.activeContextOfSession(name)
@@ -221,13 +317,7 @@ export class AppController {
   // ---- 项目上下文 ----
 
   private promptVarsOf(cfg: ProjectConfig): PromptVars {
-    return {
-      slug: cfg.slug,
-      sessionNames: sessionNamesOf(this.deps.paths, cfg),
-      mainBranch: cfg.mainBranch,
-      goal: cfg.goal,
-      envProfiles: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.envProfile]))
-    }
+    return promptVarsFor(cfg, sessionNamesOf(this.deps.paths, cfg))
   }
 
   private buildContext(cfg: ProjectConfig): ProjectContext {
@@ -240,7 +330,29 @@ export class AppController {
     events.on('listenerError', (err, e) => {
       console.error(`[事件] 事件 #${e.seq}（${e.kind}）的监听器出错：`, errMsg(err))
     })
+    // app 自身项目有新的合并结果时立即重新检查新版本（不依赖是否有窗口）。
+    if (cfg.slug === this.selfProject) {
+      events.on('event', (e) => {
+        if (e.kind === 'merge_result') void this.updater.refresh()
+      })
+    }
     const board = new BoardStore(dir, events)
+    // 系统通知：不依赖是否有窗口，监听每个项目的事件流（用户自己的操作不通知）。
+    events.on('event', (e) => {
+      const names = new Set(Object.values(sessionNamesOf(paths, ctx.cfg)))
+      const c = classifyEvent(e, ctx.cfg.name, names)
+      if (c) {
+        this.notifier.notify(cfg.slug, c)
+      } else if (e.kind === 'discussion_created' && e.ref && e.actor !== USER && e.actor !== APP_EVENT_ACTOR) {
+        // 创建时是否 needs-user 事件里没有，查看板确认。
+        board
+          .getDiscussion(e.ref)
+          .then((d) => {
+            if (d.status === 'needs-user') this.notifier.notify(cfg.slug, needsUserCandidate(d.id, ctx.cfg.name, `新讨论：${d.title}`))
+          })
+          .catch((err: unknown) => console.error('[通知] 读取讨论失败：', errMsg(err)))
+      }
+    })
     const sessions = new SessionManager({
       ...this.deps.session,
       cli: this.cli(),
@@ -290,7 +402,8 @@ export class AppController {
     ctx.sessions.stopPolling()
     ctx.sessions.removeAllListeners('change')
     ctx.sessions.removeAllListeners('polled')
-    ctx.events.removeAllListeners('event')
+    if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
+    ctx.pushListener = undefined
     for (const name of Object.values(ctx.sessionNames)) this.ptyHub.detach(name)
   }
 
@@ -299,10 +412,11 @@ export class AppController {
     if (ctx.activated) return
     ctx.activated = true
     const slug = ctx.cfg.slug
-    ctx.events.on('event', (e: FlagshipEvent) => {
+    ctx.pushListener = (e: FlagshipEvent) => {
       this.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
-    })
+    }
+    ctx.events.on('event', ctx.pushListener)
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
       if (!ctx.activated) return
       this.pushProject(slug, IPC_PUSH.sessions, list)
@@ -348,6 +462,10 @@ export class AppController {
     this.deps.host.onWindowProject(windowId, ctx.cfg)
     this.deps.host.send(windowId, IPC_PUSH.projectChanged, ctx.cfg)
     this.deps.host.send(windowId, IPC_PUSH.sessions, ctx.sessions.list())
+    if (slug === this.selfProject) {
+      this.deps.host.send(windowId, IPC_PUSH.updateStatus, this.updater.state)
+      void this.updater.refresh()
+    }
     if (previous !== undefined && previous !== slug) this.releaseIfUnused(previous)
     this.saveState()
   }
@@ -361,6 +479,8 @@ export class AppController {
 
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
+    this.pendingDetail.delete(windowId)
+    if (this.restartBlocked.delete(windowId)) void this.updater.recheck()
     const slug = this.bindings.get(windowId)
     if (slug === undefined) return
     this.bindings.delete(windowId)
@@ -441,11 +561,14 @@ export class AppController {
         return
       }
       let ctx = this.contexts.get(slug)
-      if (!ctx) {
-        const cfg = await this.store.get(slug)
-        if (!cfg) throw new Error(`项目 ${slug} 不存在`)
-        ctx = this.buildContext(cfg)
-      }
+      const stored = ctx ? ctx.cfg : await this.store.get(slug)
+      if (!stored) throw new Error(`项目 ${slug} 不存在`)
+      // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
+      const { cfg, added } = await this.fillMissingDefaults(stored)
+      if (!ctx) ctx = this.buildContext(cfg)
+      else for (const session of added) ctx.sessions.addSession(session)
+      ctx.cfg = cfg
+      ctx.sessionNames = sessionNamesOf(this.deps.paths, cfg)
       // 提示词须在对账（可能启动会话）之前写出。
       await writePromptFiles(
         ctx.dir,
@@ -455,8 +578,33 @@ export class AppController {
       if (!this.deps.host.exists(windowId)) return // 打开过程中窗口已关闭
       this.contexts.set(slug, ctx)
       this.bind(windowId, ctx)
+      if (added.length > 0) await this.reportAddedDefaults(ctx, added)
       await this.startTeam(ctx)
     })
+  }
+
+  /** 配置中缺少必备的默认会话时补入（写回 project.json）；返回补入后的配置与新增的会话配置。 */
+  private async fillMissingDefaults(cfg: ProjectConfig): Promise<{ cfg: ProjectConfig; added: SessionConfig[] }> {
+    const missing = defaultSessions().filter(
+      (d) => REQUIRED_DEFAULT_ROLES.includes(d.role) && !cfg.sessions.some((s) => s.role === d.role)
+    )
+    if (missing.length === 0) return { cfg, added: [] }
+    const saved = await this.store.update(cfg.slug, (c) => ({
+      ...c,
+      sessions: [...c.sessions, ...missing.filter((m) => !c.sessions.some((s) => s.role === m.role))]
+    }))
+    return { cfg: saved, added: saved.sessions.filter((s) => missing.some((m) => m.role === s.role)) }
+  }
+
+  private async reportAddedDefaults(ctx: ProjectContext, added: SessionConfig[]): Promise<void> {
+    const roles = added.map((s) => s.role).join('、')
+    await ctx.events
+      .append({
+        actor: APP_EVENT_ACTOR,
+        kind: 'session_status',
+        text: `已为项目补入 ${roles} 会话并启动；其他会话需重启后才能在团队名单中看到它（可在界面使用"重启全部会话"）`
+      })
+      .catch((e: unknown) => console.error('[项目] 写入补入会话事件失败：', errMsg(e)))
   }
 
   /** 启动时需要恢复的项目：上次各窗口打开的项目；全部窗口都关闭过则恢复最后一个项目。读取失败只记录日志。 */
@@ -549,8 +697,8 @@ export class AppController {
 
   async sendUserInput(windowId: WindowId, text: string): Promise<void> {
     const ctx = this.requireBound(windowId)
-    await ctx.events.append({ actor: USER, kind: 'user_input', text })
-    ctx.bridge.userInput(text)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text })
+    ctx.bridge.userInput(text, event.seq)
   }
 
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----
@@ -584,13 +732,30 @@ export class AppController {
     if (patch.model !== undefined && patch.model.trim() === '') throw new Error('模型名不能为空')
   }
 
-  /** 分配下一个 worker-N，写配置、刷新提示词、创建 worktree 并启动会话。 */
-  async addWorker(windowId: WindowId, input: { model: string; envProfile: string }): Promise<{ role: string }> {
+  /** 新增 worker：名字缺省时分配下一个 worker-N；写配置、刷新提示词、创建 worktree 并启动会话。 */
+  async addWorker(
+    windowId: WindowId,
+    input: { model: string; envProfile: string; name?: string; taskFilter?: string }
+  ): Promise<{ role: string }> {
     const ctx = this.requireBound(windowId)
     this.checkModelAndProfile(input)
     return this.serialConfig(ctx, async () => {
-      const role = nextWorkerRole(ctx.cfg.sessions.map((s) => s.role))
-      const session: SessionConfig = { role, model: input.model, cwd: 'worktree', envProfile: input.envProfile }
+      const roles = ctx.cfg.sessions.map((s) => s.role)
+      const name = input.name?.trim()
+      if (name) {
+        const problem = validateWorkerName(name, roles)
+        if (problem) throw new Error(`worker 名字不合法：${problem}`)
+      }
+      const role = name || nextWorkerRole(roles)
+      const filter = input.taskFilter?.trim()
+      const session: SessionConfig = {
+        role,
+        model: input.model,
+        cwd: 'worktree',
+        envProfile: input.envProfile,
+        kind: 'worker',
+        ...(filter ? { taskFilter: filter } : {})
+      }
       const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
       // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
       const vars = this.promptVarsOf(next)
@@ -611,15 +776,17 @@ export class AppController {
     })
   }
 
-  /** 修改会话的模型 / env profile；运行中的会话需重启后生效（running 告知界面）。 */
-  async updateSession(windowId: WindowId, role: string, patch: { model?: string; envProfile?: string }): Promise<{ running: boolean }> {
+  /** 修改会话的模型 / env profile / 取任务过滤；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
+  async updateSession(windowId: WindowId, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
     const ctx = this.requireBound(windowId)
     this.checkModelAndProfile(patch)
     return this.serialConfig(ctx, async () => {
-      if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+      const target = ctx.cfg.sessions.find((s) => s.role === role)
+      if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
+      if (patch.taskFilter !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置取任务过滤，${role} 不是 worker`)
       const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({
         ...cfg,
-        sessions: cfg.sessions.map((s) => (s.role === role ? { ...s, ...patch } : s))
+        sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
       }))
       ctx.sessions.updateSessionConfig(role, patch)
       await this.applyConfig(ctx, saved)
@@ -629,15 +796,15 @@ export class AppController {
   }
 
   /**
-   * 删除 worker（仅限 worker-N）：有未完成任务时拒绝；停止会话并从配置删除。
+   * 删除 worker（仅限 worker，含自定义名）：有未完成任务时拒绝；停止会话并从配置删除。
    * worktree 与分支保留，返回其路径供界面提示。
    */
   async removeWorker(windowId: WindowId, role: string): Promise<{ worktree: string }> {
     const ctx = this.requireBound(windowId)
-    if (!WORKER_ROLE_RE.test(role)) throw new Error(`只能删除 worker-N 角色，不能删除 ${role}`)
     return this.serialConfig(ctx, async () => {
       const session = ctx.cfg.sessions.find((s) => s.role === role)
       if (!session) throw new Error(`角色 ${role} 不属于当前项目`)
+      if (!isWorker(session)) throw new Error(`只能删除 worker，不能删除 ${role}`)
       const name = ctx.sessionNames[role]
       const blocking = unfinishedTasksOf(await ctx.board.listTasks(), name)
       if (blocking.length > 0) {
@@ -665,6 +832,82 @@ export class AppController {
       }
     }
     if (failures.length > 0) throw new Error(`部分会话重启失败：${failures.join('；')}`)
+  }
+
+  // ---- 自更新（A1） ----
+
+  /** 开始定期检查新版本（仅 enabled 时生效）。 */
+  startUpdateChecks(): void {
+    void this.updater.start().catch((e: unknown) => console.error('[更新] 启动更新检查失败：', errMsg(e)))
+  }
+
+  async getUpdateStatus(windowId: WindowId): Promise<UpdateState> {
+    return this.bindings.get(windowId) === this.selfProject ? this.updater.state : IDLE_UPDATE
+  }
+
+  private async confirmInstall(state: Extract<UpdateState, { phase: 'available' | 'failed' }>): Promise<boolean> {
+    const windowId = this.windowsOf(this.selfProject)[0]
+    if (windowId === undefined) return false
+    return this.deps.host.confirm(windowId, {
+      message:
+        state.phase === 'available'
+          ? `${state.branch} 有 ${state.behind} 个新提交，确认安装新版本？`
+          : `重试构建提交 ${state.head.slice(0, 7)}？`,
+      detail: '将在仓库目录运行 scripts/install-local.sh 构建并覆盖安装，输出写入数据目录的 logs/ 下；安装完成后需重启 app 生效。',
+      confirmLabel: '安装'
+    })
+  }
+
+  /**
+   * 通知点击：聚焦该项目的窗口并打开详情；项目没有窗口时新建窗口并打开项目，
+   * 详情引用先暂存，待窗口里的 renderer 项目就绪后取走（getPendingDetail）。
+   */
+  async revealProject(slug: string, ref: string): Promise<void> {
+    const open = this.windowsOf(slug).find((id) => this.deps.host.exists(id))
+    if (open !== undefined) {
+      this.deps.host.focus(open)
+      this.deps.host.send(open, IPC_PUSH.openDetail, ref)
+      return
+    }
+    const windowId = this.deps.host.createWindow()
+    this.pendingDetail.set(windowId, ref)
+    try {
+      await this.openProject(windowId, slug)
+    } catch (e) {
+      this.pendingDetail.delete(windowId)
+      this.reportAppError(`打开项目 ${slug} 失败：${errMsg(e)}`)
+    }
+  }
+
+  /** 取走并清除本窗口暂存的详情引用。 */
+  async getPendingDetail(windowId: WindowId): Promise<string | null> {
+    const ref = this.pendingDetail.get(windowId) ?? null
+    this.pendingDetail.delete(windowId)
+    return ref
+  }
+
+  async installUpdate(windowId: WindowId): Promise<InstallOutcome> {
+    if (this.bindings.get(windowId) !== this.selfProject) throw new Error('此窗口不是 app 自身项目，无法安装更新')
+    return this.updater.install()
+  }
+
+  /** 立即重启；有待切换的新版本时先启动回滚守护。 */
+  async relaunchApp(): Promise<void> {
+    await this.updater.restartNow()
+  }
+
+  async dismissUpdateNotice(): Promise<void> {
+    await this.updater.dismissNotice()
+  }
+
+  /** 窗口上报是否有未提交输入 / 进行中提交；全部干净时，等待中的自动重启立即执行。 */
+  async reportRestartBlocked(windowId: WindowId, blocked: boolean): Promise<void> {
+    if (blocked) {
+      this.restartBlocked.add(windowId)
+      return
+    }
+    this.restartBlocked.delete(windowId)
+    await this.updater.recheck()
   }
 
   listEnvProfiles(): string[] {
@@ -712,6 +955,7 @@ export class AppController {
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
+    this.updater.stop()
     for (const ctx of this.contexts.values()) this.deactivate(ctx)
     this.ptyHub.dispose()
   }

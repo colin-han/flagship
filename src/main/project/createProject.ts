@@ -8,7 +8,7 @@ import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import type { BoardStore } from '../store/boardStore'
 import { type ProjectStore, validateSlug } from '../store/projectStore'
 import type { ProjectConfig } from '../../shared/types'
-import { renderPrompt, writePromptFiles } from './prompts'
+import { promptVarsFor, renderPrompt, writePromptFiles } from './prompts'
 import { APP_ACTOR } from './triageBridge'
 
 export { APP_ACTOR }
@@ -52,8 +52,7 @@ export async function createProject(input: ProjectConfig, deps: CreateProjectDep
     )
   }
   const sessionNames = sessionNamesOf(deps.paths, input)
-  const envProfiles = Object.fromEntries(input.sessions.map((s) => [s.role, s.envProfile]))
-  const promptVars = { slug: input.slug, sessionNames, mainBranch: input.mainBranch, goal: input.goal, envProfiles }
+  const promptVars = promptVarsFor(input, sessionNames)
   // 先渲染一遍提示词：未知角色/env profile 在写任何文件之前失败。
   for (const s of input.sessions) renderPrompt(s.role, promptVars)
   await git.assertRepoAndBranch(input.repoPath, input.mainBranch)

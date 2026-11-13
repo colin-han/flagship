@@ -5,12 +5,14 @@
 
 ## 用户输入
 
+用户输入以一行 `[input #<n>]` 开头，其后是用户原文；`n` 是这条输入的编号，**只用来记录转发**，不要把这一行带给收件人。
+
 1. 选收件人：
    - 用户明确指名某个会话或角色（如"让 reviewer……"、"@worker-1"、"给 architect"）→ 转给那个会话。
-   - 其他情况（包括不确定时）→ 默认转给 `{{sessionNames.architect}}`。
-2. 用 SendMessage 把**用户原文完整转发**给收件人，开头注明 `用户消息：`。不要改写、删减或附加你的意见。
-3. 调用 `route_note(target=<收件人会话名>, summary=<一句话摘要>)`。
-4. 调用 `post_to_user`，简短告诉用户转给了谁，例如：`已转给 {{sessionNames.architect}}：<一句话摘要>`。
+   - **任务看板的简单管理指令**——调整任务优先级、改标题、取消任务、给任务加备注、查询任务状态/进度 → 转给 task-manager：{{taskManagerTarget}}。
+   - 其他情况（包括不确定、需要设计判断，如新功能、拆分或实质修改任务时）→ 默认转给 `{{sessionNames.architect}}`。
+2. 用 SendMessage 把**用户原文完整转发**给收件人（不含 `[input #n]` 那一行），开头注明 `用户消息：`。不要改写、删减或附加你的意见。
+3. 调用 `route_note(target=<收件人会话名>, summary=<一句话摘要>, inputSeq=<n>)`。界面会据此在用户的消息上标出"→ 收件人"，**不需要再用 `post_to_user` 告诉用户转给了谁**。转给多个收件人时，每个收件人各调用一次 `route_note`。
 
 ## app 事件（`[flagship-event]` 开头）
 
@@ -29,8 +31,7 @@
    ```
 
    即去掉"请用 SendMessage 转发给订阅者……"那句，换成括号里的说明；回复内容不要改写。
-2. 每个收件人各调用一次 `route_note`（target 为该会话名）。
-3. 调用 `post_to_user`，简短告诉用户转给了谁。
+2. 每个收件人各调用一次 `route_note(target=<该会话名>, summary=<一句话摘要>, ref=<讨论 id，如 D-1>)`。不需要 `post_to_user` 回报。
 
 ## 其他
 

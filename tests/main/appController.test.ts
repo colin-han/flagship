@@ -2,9 +2,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import { AppController, type WindowHost } from '../../src/main/appController'
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
+import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
@@ -19,7 +21,7 @@ const project = (slug: string): ProjectConfig => ({
   // 全部在主仓库运行，避免触发 worktree 逻辑；角色须是提示词模板支持的内置角色。
   sessions: defaultSessions().map((s) => ({ ...s, cwd: 'repo' as const }))
 })
-const ROLES = ['triage', 'architect', 'worker-1', 'reviewer']
+const ROLES = ['triage', 'architect', 'worker-1', 'reviewer', 'task-manager']
 
 interface Sent {
   windowId: number
@@ -36,6 +38,11 @@ let titles: Map<number, string | null>
 let existing: Set<number>
 let ptyData: Map<string, (d: string) => void>
 let controller: AppController
+let focusedWindows: Set<number>
+let relaunches: number
+let ptyWrites: string[]
+let nextWindow: number
+let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
 let stopped: string[]
@@ -46,7 +53,16 @@ const host: WindowHost = {
   broadcast: (channel, ...args) => void broadcasts.push({ channel, args }),
   focus: (id) => void focused.push(id),
   exists: (id) => existing.has(id),
-  onWindowProject: (id, p) => void titles.set(id, p ? p.name : null)
+  onWindowProject: (id, p) => void titles.set(id, p ? p.name : null),
+  confirm: () => Promise.resolve(true),
+  relaunch: () => void relaunches++,
+  isFocused: (id) => focusedWindows.has(id),
+  createWindow: () => {
+    const id = nextWindow++
+    existing.add(id)
+    return id
+  },
+  notify: (n) => void notifications.push(n)
 }
 
 function sentTo(windowId: number, channel: string): Sent[] {
@@ -57,15 +73,16 @@ function entry(name: string): AgentListEntry {
   return { id: `bg-${name}`, sessionId: `sid-${name}`, name, cwd: '/repo', kind: 'background', pid: 1, status: 'idle' }
 }
 
-function makeController(): AppController {
+function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
   return new AppController({
+    ...extra,
     paths,
-    settings: { claudePath: '/bin/claude' },
+    settings: { claudePath: '/bin/claude', ...extra.settings },
     host,
     spawnPty: (_file, args): PtyProcess => {
       const bgId = args[1]
       return {
-        write: () => undefined,
+        write: (d) => void ptyWrites.push(`${bgId}:${d}`),
         resize: () => undefined,
         kill: () => undefined,
         onData: (cb) => void ptyData.set(bgId, cb),
@@ -121,6 +138,11 @@ beforeEach(async () => {
   focused = []
   titles = new Map()
   existing = new Set([1, 2, 3])
+  focusedWindows = new Set()
+  relaunches = 0
+  ptyWrites = []
+  nextWindow = 10
+  notifications = []
   ptyData = new Map()
   started = []
   stopped = []
@@ -203,6 +225,20 @@ describe('窗口与项目绑定', () => {
   })
 })
 
+describe('用户输入注入 triage (TK-22)', () => {
+  it('注入时带上 user_input 事件的 seq：[input #n]，route_note 可据此关联', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await controller.sendUserInput(1, '把 TK-1 提为 P0')
+    const events = await controller.listEvents(1)
+    const input = events.find((e) => e.kind === 'user_input')
+    expect(input).toBeDefined()
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:'))).toBe(true))
+    const write = ptyWrites.find((w) => w.includes('把 TK-1 提为 P0')) ?? ''
+    expect(write).toContain(`[input #${input?.seq}]\n把 TK-1 提为 P0`)
+  })
+})
+
 describe('推送路由', () => {
   it('事件与看板变化只发给绑定该项目的窗口', async () => {
     await controller.openProject(1, 'alpha')
@@ -261,6 +297,215 @@ describe('resolveMcp 不依赖窗口', () => {
     expect(again?.board).toBe(ctx?.board)
     await again?.events.append({ actor: 'x', kind: 'user_input', text: 'hi' })
     expect(sentTo(3, IPC_PUSH.event)).toHaveLength(1)
+  })
+})
+
+describe('系统通知 (D4)', () => {
+  const mcpCtx = (): ReturnType<typeof controller.resolveMcp> => controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+
+  it('讨论变为 needs-user、合并被驳回、会话失败各触发一次通知', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcpCtx()
+    const d = await ctx?.board.createDiscussion({ title: '问用户', body: 'b', needsUser: false, createdBy: 'alpha-architect' })
+    await ctx?.board.setDiscussionStatus(d?.id ?? '', 'alpha-architect', 'needs-user')
+    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    expect(notifications[0].title).toContain(d?.id ?? '')
+
+    await ctx?.events.append({ actor: 'alpha-reviewer', kind: 'merge_result', ref: 'TK-3', text: '合并 TK-3 被驳回，冲突文件：a.ts' })
+    expect(notifications).toHaveLength(2)
+
+    await ctx?.events.append({ actor: 'flagship', kind: 'session_status', ref: 'alpha-worker-1', text: '会话 alpha-worker-1 状态：busy → failed' })
+    expect(notifications).toHaveLength(3)
+    // 同一会话紧随其后的启动失败错误被去重
+    await ctx?.events.append({ actor: 'flagship', kind: 'error', ref: 'alpha-worker-1', text: '会话 alpha-worker-1 启动失败：x' })
+    expect(notifications).toHaveLength(3)
+  })
+
+  it('创建时即 needs-user 的讨论也通知；用户自己的操作不通知', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcpCtx()
+    await ctx?.board.createDiscussion({ title: '直接问用户', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
+    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    await controller.setDiscussionStatus(1, 'D-1', 'needs-user')
+    await new Promise((r) => setTimeout(r, 30))
+    expect(notifications).toHaveLength(1)
+  })
+
+  it('窗口在前台显示该项目时不发；没有窗口时仍发', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcpCtx()
+    focusedWindows.add(1)
+    await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-1', text: '合并 TK-1 被驳回，冲突文件：无' })
+    expect(notifications).toHaveLength(0)
+    focusedWindows.clear()
+    controller.windowClosed(1)
+    await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-2', text: '合并 TK-2 被驳回，冲突文件：无' })
+    expect(notifications).toHaveLength(1)
+  })
+
+  it('点击通知：聚焦已打开的项目窗口并推送 openDetail', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const ctx = await mcpCtx()
+    await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-1', text: '合并 TK-1 被驳回，冲突文件：无' })
+    notifications[0].onClick()
+    await vi.waitFor(() => expect(sentTo(1, IPC_PUSH.openDetail).map((x) => x.args[0])).toEqual(['TK-1']))
+    expect(focused).toEqual([1])
+    expect(sentTo(2, IPC_PUSH.openDetail)).toHaveLength(0)
+  })
+
+  it('点击通知：项目没有窗口时新建窗口打开项目，详情引用暂存供 renderer 取走', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcpCtx()
+    controller.windowClosed(1)
+    await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-5', text: '合并 TK-5 被驳回，冲突文件：无' })
+    notifications[0].onClick()
+    await vi.waitFor(async () => expect((await controller.getCurrentProject(10))?.slug).toBe('alpha'))
+    expect(await controller.getPendingDetail(10)).toBe('TK-5')
+    expect(await controller.getPendingDetail(10)).toBeNull()
+  })
+})
+
+describe('新版本提示与自动更新 (A1)', () => {
+  const HEAD = 'b'.repeat(40)
+  const git = (args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-parse' ? HEAD : '4')
+  const make = (enabled: boolean, settings: { autoUpdate?: boolean } = { autoUpdate: false }, update: Record<string, unknown> = {}): AppController =>
+    makeController({
+      settings: { selfProject: 'alpha', ...settings },
+      update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), ...update }
+    })
+  const fakeInstall = (code: number): SpawnFn => () => {
+    const child = new EventEmitter()
+    queueMicrotask(() => child.emit('close', code))
+    return child as never
+  }
+
+  it('autoUpdate=false：只有 app 自身项目的窗口收到 available 状态，其他项目窗口为 idle', async () => {
+    controller.dispose()
+    controller = make(true)
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const available = { phase: 'available', behind: 4, branch: 'main', head: HEAD }
+    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toEqual(available))
+    expect(await controller.getUpdateStatus(2)).toEqual({ phase: 'idle' })
+    expect(sentTo(1, IPC_PUSH.updateStatus).at(-1)?.args[0]).toEqual(available)
+    expect(sentTo(2, IPC_PUSH.updateStatus)).toHaveLength(0)
+    await expect(controller.installUpdate(2)).rejects.toThrow('不是 app 自身项目')
+  })
+
+  it('app 自身项目出现 merge_result 事件时立即重新检查', async () => {
+    controller.dispose()
+    let head = 'a'.repeat(40)
+    controller = makeController({
+      settings: { selfProject: 'alpha', autoUpdate: false },
+      update: { enabled: true, build: 'a'.repeat(40), git: (_c, args) => Promise.resolve(args[0] === 'rev-parse' ? head : '1') }
+    })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(sentTo(1, IPC_PUSH.updateStatus).length).toBeGreaterThan(0))
+    expect(await controller.getUpdateStatus(1)).toEqual({ phase: 'idle' })
+    head = 'b'.repeat(40)
+    const ctx = await controller.resolveMcp('alpha', 'alpha-reviewer', 'tok-alpha-reviewer')
+    await ctx?.events.append({ actor: 'alpha-reviewer', kind: 'merge_result', text: '已合并' })
+    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'available', behind: 1 }))
+  })
+
+  it('dev 模式（enabled=false）没有更新状态', async () => {
+    controller.dispose()
+    controller = make(false)
+    await controller.openProject(1, 'alpha')
+    expect(await controller.getUpdateStatus(1)).toEqual({ phase: 'idle' })
+  })
+
+  it('autoUpdate（默认）：自动构建安装并推送状态；有窗口输入未提交时等待，全部提交完才重启', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    // 窗口 2（另一个项目）里有未提交的输入：任一窗口占用都会让自动重启等待
+    await controller.reportRestartBlocked(2, true)
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    const phases = sentTo(1, IPC_PUSH.updateStatus).map((x) => (x.args[0] as { phase: string }).phase)
+    expect(phases).toEqual(expect.arrayContaining(['building', 'installed']))
+    expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'installed', autoRestart: true })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(relaunches).toBe(0)
+    // 窗口 2 提交完 → 立即重启
+    await controller.reportRestartBlocked(2, false)
+    await vi.waitFor(() => expect(relaunches).toBe(1))
+  })
+
+  it('占用中的窗口被关闭也算"干净"：关闭后等待中的重启立即执行', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    await controller.reportRestartBlocked(2, true)
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    expect(relaunches).toBe(0)
+    controller.windowClosed(2)
+    await vi.waitFor(() => expect(relaunches).toBe(1))
+  })
+
+  it('自动构建失败：发系统通知（notifications=false 时不发），状态为 failed', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(1) })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('failed'))
+    expect(notifications.map((n) => n.title)).toEqual(['新版本构建失败'])
+
+    controller.dispose()
+    notifications = []
+    controller = makeController({
+      settings: { selfProject: 'alpha', notifications: false },
+      update: { enabled: true, build: 'a'.repeat(40), git: (_c, args) => git(args), spawn: fakeInstall(1) }
+    })
+    await controller.openProject(3, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(3)).phase).toBe('failed'))
+    expect(notifications).toEqual([])
+  })
+})
+
+describe('旧项目补齐 task-manager (TK-11)', () => {
+  const legacyRoles = ['triage', 'architect', 'worker-1', 'reviewer']
+
+  async function seedLegacy(slug: string): Promise<void> {
+    const legacy = { ...project(slug), sessions: project(slug).sessions.filter((s) => legacyRoles.includes(s.role)) }
+    await new ProjectStore(paths).save(legacy)
+  }
+
+  it('打开缺少 task-manager 的项目：补入配置、写回 project.json、刷新提示词、启动会话并记事件', async () => {
+    await seedLegacy('gamma')
+    await controller.openProject(1, 'gamma')
+    const cfg = await new ProjectStore(paths).get('gamma')
+    expect(cfg?.sessions.map((s) => s.role)).toEqual([...legacyRoles, 'task-manager'])
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' })
+    expect((await controller.getSessions(1)).map((s) => s.role)).toContain('task-manager')
+    expect(started.map((s) => s.name)).toContain('gamma-task-manager')
+    const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
+    expect(triagePrompt).toContain('gamma-task-manager')
+    const events = await controller.listEvents(1)
+    const note = events.find((e) => e.text.includes('补入 task-manager'))
+    expect(note?.text).toContain('其他会话需重启')
+    expect(sentTo(1, IPC_PUSH.event).some((e) => (e.args[0] as { text: string }).text.includes('补入 task-manager'))).toBe(true)
+  })
+
+  it('已有上下文（先被 MCP 构建）的项目打开时同样补齐，且不重复补入', async () => {
+    await seedLegacy('gamma')
+    await new ProjectStore(paths).get('gamma')
+    // 先走 MCP 路径构建只服务 MCP 的上下文（无令牌，解析失败但上下文已建）
+    await controller.resolveMcp('gamma', 'gamma-triage', 'x')
+    await controller.openProject(1, 'gamma')
+    controller.windowClosed(1)
+    await controller.openProject(2, 'gamma')
+    const cfg = await new ProjectStore(paths).get('gamma')
+    expect(cfg?.sessions.filter((s) => s.role === 'task-manager')).toHaveLength(1)
+    expect((await controller.getSessions(2)).filter((s) => s.role === 'task-manager')).toHaveLength(1)
+    expect((await controller.listEvents(2)).filter((e) => e.text.includes('补入 task-manager'))).toHaveLength(1)
+  })
+
+  it('已有 task-manager 的项目不会被改动', async () => {
+    await controller.openProject(1, 'alpha')
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('补入'))).toBe(false)
   })
 })
 
@@ -324,8 +569,8 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(r).toEqual({ role: 'worker-2' })
     // 配置
     const cfg = await store().get('alpha')
-    expect(cfg?.sessions.map((s) => s.role)).toEqual(['triage', 'architect', 'worker-1', 'reviewer', 'worker-2'])
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official' })
+    expect(cfg?.sessions.map((s) => s.role)).toEqual([...ROLES, 'worker-2'])
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' })
     // worktree 与会话启动
     expect(worktrees).toContain('/wt/worker-2')
     expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
@@ -336,8 +581,8 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(workerPrompt).toContain('`alpha-worker-2`')
     // 本窗口看到新会话与新配置；另一个项目的窗口不受影响
     expect((await controller.getSessions(1)).map((s) => s.role)).toContain('worker-2')
-    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).sessions).toHaveLength(5)
-    expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(5)
+    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).sessions).toHaveLength(ROLES.length + 1)
+    expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(ROLES.length + 1)
     // 再加一个继续递增
     expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
   })
@@ -345,7 +590,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
   it('addWorker 拒绝未知 env profile，且不改配置', async () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'nope' })).rejects.toThrow('未知的 env profile')
-    expect((await store().get('alpha'))?.sessions).toHaveLength(4)
+    expect((await store().get('alpha'))?.sessions).toHaveLength(ROLES.length)
   })
 
   it('addWorker 创建 worktree 失败时不写配置', async () => {
@@ -370,7 +615,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     existing.add(9)
     await c2.openProject(9, 'beta')
     await expect(c2.addWorker(9, { model: 'sonnet', envProfile: 'claude-official' })).rejects.toThrow('worktree 创建失败')
-    expect((await store().get('beta'))?.sessions).toHaveLength(4)
+    expect((await store().get('beta'))?.sessions).toHaveLength(ROLES.length)
     c2.dispose()
   })
 
@@ -406,7 +651,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     const r = await controller.removeWorker(1, 'worker-2')
     expect(r).toEqual({ worktree: '/wt/worker-2' })
     expect(stopped).toEqual(['alpha-worker-2'])
-    expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toEqual(['triage', 'architect', 'worker-1', 'reviewer'])
+    expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toEqual(ROLES)
     expect((await controller.getSessions(1)).map((s) => s.role)).not.toContain('worker-2')
     const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
     expect(reviewerPrompt).not.toContain('alpha-worker-2')
@@ -416,8 +661,57 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
 
   it('removeWorker 只能删除 worker-N', async () => {
     await controller.openProject(1, 'alpha')
-    await expect(controller.removeWorker(1, 'reviewer')).rejects.toThrow('只能删除 worker-N')
+    await expect(controller.removeWorker(1, 'reviewer')).rejects.toThrow('只能删除 worker，不能删除 reviewer')
     await expect(controller.removeWorker(1, 'worker-9')).rejects.toThrow('不属于当前项目')
+  })
+
+  it('自定义名字 + 取任务过滤：会话 alpha-ui-worker、worktree 用名字、提示词含过滤说明与名单摘要', async () => {
+    await controller.openProject(1, 'alpha')
+    const filter = '只做 src/renderer/ 下的界面调整\n不做 main 进程'
+    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', taskFilter: filter })
+    expect(r).toEqual({ role: 'ui-worker' })
+    expect(worktrees).toContain('/wt/ui-worker')
+    expect(started).toEqual([{ name: 'alpha-ui-worker', model: 'sonnet' }])
+    const cfg = await store().get('alpha')
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', taskFilter: filter })
+    const own = await readFile(join(paths.projectDir('alpha'), 'prompts', 'ui-worker.md'), 'utf8')
+    expect(own).toContain('# 角色：worker')
+    expect(own).toContain('## 你的专长与取任务范围')
+    expect(own).toContain('只做 src/renderer/ 下的界面调整')
+    expect(own).toContain('只认领符合上述范围的任务')
+    // worker-1 的提示词不变（通用）：没有专长段，但名单里能看到 ui-worker 的专长摘要
+    const w1 = await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')
+    expect(w1).not.toContain('你的专长与取任务范围')
+    expect(w1).toContain('`alpha-ui-worker`（专长：只做 src/renderer/ 下的界面调整）')
+    // 之后仍可删除（自定义名 worker）
+    expect(await controller.removeWorker(1, 'ui-worker')).toEqual({ worktree: '/wt/ui-worker' })
+  })
+
+  it('自定义名字校验：格式、重名、保留名都拒绝且不改配置', async () => {
+    await controller.openProject(1, 'alpha')
+    for (const [name, msg] of [
+      ['UI', '名字需以小写字母开头'],
+      ['a', '名字需以小写字母开头'],
+      ['worker-1', '已存在'],
+      ['architect', '保留名'],
+      ['task-manager', '保留名']
+    ] as const) {
+      await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name })).rejects.toThrow(msg)
+    }
+    expect((await store().get('alpha'))?.sessions).toHaveLength(ROLES.length)
+  })
+
+  it('updateSession 可改 / 清除 taskFilter 并重写提示词；非 worker 不能设置', async () => {
+    await controller.openProject(1, 'alpha')
+    const r = await controller.updateSession(1, 'worker-1', { taskFilter: '  只做文档  ' })
+    expect(r).toEqual({ running: true })
+    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.taskFilter).toBe('只做文档')
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('只做文档')
+    await controller.updateSession(1, 'worker-1', { taskFilter: '   ' })
+    const cleared = (await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')
+    expect(cleared && 'taskFilter' in cleared).toBe(false)
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).not.toContain('你的专长与取任务范围')
+    await expect(controller.updateSession(1, 'reviewer', { taskFilter: 'x' })).rejects.toThrow('不是 worker')
   })
 
   it('restartAllSessions 逐个重启全部会话', async () => {
