@@ -297,3 +297,19 @@ button, select, textarea { font: inherit; color: inherit; }
 .extra-prompts { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
 .extra-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
 .extra-prompts textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+
+/* 应用设置 */
+.settings-panel { max-width: 760px; }
+.settings-form { display: flex; flex-direction: column; gap: 12px; }
+.settings-form fieldset, .settings-profiles { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.settings-row { display: flex; flex-direction: column; gap: 4px; }
+.settings-label { color: var(--text-dim); font-size: 12px; }
+.settings-check { display: flex; align-items: flex-start; gap: 8px; }
+.settings-row input, .settings-row textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
+.settings-row textarea { resize: vertical; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.effect-immediate { color: var(--green); border-color: var(--green); }
+.effect-sessions { color: var(--accent); border-color: var(--accent); }
+.effect-restart-app { color: var(--orange); border-color: var(--orange); }
+.profile-editor { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.tag-ok { color: var(--green); border-color: var(--green); }
+.tag-missing { color: var(--red); border-color: var(--red); }

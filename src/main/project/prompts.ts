@@ -8,7 +8,7 @@ import triageTpl from '../../../resources/prompts/triage.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
 import { isWorker, taskFilterSummary } from '../../shared/roles'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
-import { BUILTIN_PROFILES } from '../session/envProfile'
+import { profileSpec } from '../session/envProfile'
 import { writeFileAtomic } from '../store/atomicFile'
 import { MemoryStore } from '../store/memoryStore'
 
@@ -49,9 +49,9 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
 export function envKeysFor(role: string, envProfiles: Record<string, string>): string[] {
   const name = envProfiles[role]
   if (!name) throw new Error(`envProfiles 中缺少角色 ${role} 的 env profile`)
-  const profile = BUILTIN_PROFILES[name]
-  if (!profile) throw new Error(`未知的 env profile：${name}（角色 ${role}）`)
-  return [...new Set([...profile.clear, ...Object.keys(profile.set)])]
+  const spec = profileSpec(name)
+  if (!spec) throw new Error(`未知的 env profile：${name}（角色 ${role}）`)
+  return [...new Set([...spec.clear, ...spec.setKeys])]
 }
 
 type Template = 'triage' | 'architect' | 'worker' | 'reviewer' | 'task-manager'

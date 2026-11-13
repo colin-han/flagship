@@ -1,27 +1,9 @@
-import type { SessionRuntime } from '../shared/types'
+import type { SessionRuntime, WatchdogThresholds } from '../shared/types'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
 export const WATCHDOG_PREFIX = '巡检：'
 
-/** 巡检阈值（分钟 / 次数），settings.json 的 `watchdog` 可覆盖。 */
-export interface WatchdogThresholds {
-  /** 是否启用，默认 true */
-  enabled: boolean
-  /** 巡检间隔（秒） */
-  intervalSec: number
-  /** busy 持续超过多少分钟才可能算"卡住" */
-  stuckBusyMin: number
-  /** 同时 PTY 超过多少分钟没有任何输出才算卡住 */
-  stuckSilentMin: number
-  /** 会话离线 / 失败（且不是用户手动停止）持续多少分钟才告警（避开启动 / 重启的瞬时状态） */
-  offlineMin: number
-  /** reviewer 的集成目录持续多少分钟不干净才告警 */
-  dirtyMin: number
-  /** 同一问题多少分钟内不重复告警 */
-  dedupeMin: number
-  /** MCP 自检连续失败多少次才告警 */
-  mcpFailures: number
-}
+export type { WatchdogThresholds }
 
 export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   enabled: true,

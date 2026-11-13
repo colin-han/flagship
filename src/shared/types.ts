@@ -31,6 +31,12 @@ export interface ProjectConfig {
   extraPrompts?: ExtraPrompts
   sessions: SessionConfig[]
 }
+/** 自定义 env profile（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自数据目录下的 .env.local。 */
+export interface CustomEnvProfile {
+  set: Record<string, string>
+  clear: string[]
+  secretKeys: string[]
+}
 export interface EnvProfile {
   name: string
   set: Record<string, string>
@@ -151,3 +157,49 @@ export interface AgentListEntry {
   status?: string
   state?: string
 }
+
+/** 巡检阈值（分钟 / 次数），settings.json 的 `watchdog` 可覆盖。 */
+export interface WatchdogThresholds {
+  /** 是否启用，默认 true */
+  enabled: boolean
+  /** 巡检间隔（秒） */
+  intervalSec: number
+  /** busy 持续超过多少分钟才可能算"卡住" */
+  stuckBusyMin: number
+  /** 同时 PTY 超过多少分钟没有任何输出才算卡住 */
+  stuckSilentMin: number
+  /** 会话离线 / 失败（且不是用户手动停止）持续多少分钟才告警（避开启动 / 重启的瞬时状态） */
+  offlineMin: number
+  /** reviewer 的集成目录持续多少分钟不干净才告警 */
+  dirtyMin: number
+  /** 同一问题多少分钟内不重复告警 */
+  dedupeMin: number
+  /** MCP 自检连续失败多少次才告警 */
+  mcpFailures: number
+}
+
+/** 数据目录下 settings.json 的可选项（R9）。 */
+export interface AppSettings {
+  claudePath?: string
+  mcpPort?: number
+  /** 哪个项目的仓库就是 app 自身的源码（用于检查新版本），默认 "flagship"。 */
+  selfProject?: string
+  /** 发布分支前进时是否自动构建、安装并重启（默认 true）；false 时只提示，用户点击后安装 */
+  autoUpdate?: boolean
+  /** 自更新跟踪的发布分支，默认 "main" */
+  releaseBranch?: string
+  /** 是否发 macOS 系统通知，默认 true */
+  notifications?: boolean
+  /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
+  taskReviewIntervalMin?: number
+  /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
+  watchdog?: Partial<WatchdogThresholds>
+  /** 新建项目 / 新增 worker 时的默认模型 */
+  defaultModel?: string
+  /** 终端字号与行高（缺省用内置默认） */
+  terminal?: { fontSize?: number; lineHeight?: number }
+  /** 自定义 env profile；token 类变量只登记键名，值放 .env.local */
+  envProfiles?: Record<string, CustomEnvProfile>
+}
+
+export type SettingsPatch = { [K in keyof AppSettings]?: AppSettings[K] | null }

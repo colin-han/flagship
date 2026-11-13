@@ -1,4 +1,5 @@
 import type {
+  AppSettings,
   Discussion,
   DiscussionStatus,
   ExtraPrompts,
@@ -6,7 +7,9 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
+  SettingsPatch,
   Task,
+  WatchdogThresholds,
   WorktreeSetup
 } from './types'
 
@@ -18,6 +21,35 @@ import type {
  * - failed：该提交构建失败（不再自动重试，直到发布分支再前进）；
  * - rolledBack：新版本启动失败，已自动回滚到上一版。
  */
+/** 设置项修改后何时生效：immediate 立即；sessions 之后新启动 / 重启的会话；restart-app 需重启 app。 */
+export type SettingEffect = 'immediate' | 'sessions' | 'restart-app'
+
+/** 设置页所需的全部信息（不含任何密钥值）。 */
+export interface SettingsView {
+  settings: AppSettings
+  /** 各项缺省值（未设置时的实际取值） */
+  defaults: {
+    mcpPort: number
+    selfProject: string
+    releaseBranch: string
+    taskReviewIntervalMin: number
+    watchdog: WatchdogThresholds
+    terminal: { fontSize: number; lineHeight: number }
+    defaultModel: string
+  }
+  limits: { terminal: { fontSize: { min: number; max: number }; lineHeight: { min: number; max: number } } }
+  /** 各设置项的生效方式（键为顶层设置名） */
+  effects: Record<string, SettingEffect>
+  dataDir: string
+  /** 数据目录下 .env.local 的路径；token 类变量放这里 */
+  envLocalPath: string
+  /** .env.local 中已配置的变量名（不含值） */
+  envLocalKeys: string[]
+  builtinProfiles: string[]
+  /** profile 名 → 正在使用它的会话（`<项目标识>/<角色>`） */
+  profileUsage: Record<string, string[]>
+}
+
 export type UpdateState =
   | { phase: 'idle' }
   | { phase: 'available'; behind: number; branch: string; head: string }
@@ -101,6 +133,9 @@ export interface FlagshipApi {
   updateSession(role: string, patch: { model?: string; envProfile?: string; taskFilter?: string }): Promise<{ running: boolean }>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
+  getSettings(): Promise<SettingsView>
+  /** 合并补丁并保存（值为 null 表示恢复默认）；非法值整体拒绝。返回最新设置 */
+  updateSettings(patch: SettingsPatch): Promise<SettingsView>
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
@@ -131,6 +166,10 @@ export interface FlagshipApi {
   /** 关闭 done / failed 提示。 */
   dismissRelease(): Promise<void>
   onReleaseStatus(cb: (state: ReleaseState) => void): Unsubscribe
+  /** 设置变化（来自任一窗口的保存） */
+  onSettingsChanged(cb: (view: SettingsView) => void): Unsubscribe
+  /** 应用菜单“设置…”（Cmd+,）触发 */
+  onOpenSettings(cb: () => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
@@ -169,6 +208,8 @@ export const IPC = {
   updateSession: 'flagship:updateSession',
   removeWorker: 'flagship:removeWorker',
   rerunWorktreeSetup: 'flagship:rerunWorktreeSetup',
+  getSettings: 'flagship:getSettings',
+  updateSettings: 'flagship:updateSettings',
   updateProjectSettings: 'flagship:updateProjectSettings',
   restartAllSessions: 'flagship:restartAllSessions',
   listEnvProfiles: 'flagship:listEnvProfiles',
@@ -194,5 +235,7 @@ export const IPC_PUSH = {
   projectChanged: 'flagship:push:projectChanged',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
-  releaseStatus: 'flagship:push:releaseStatus'
+  releaseStatus: 'flagship:push:releaseStatus',
+  settingsChanged: 'flagship:push:settingsChanged',
+  openSettings: 'flagship:push:openSettings'
 } as const

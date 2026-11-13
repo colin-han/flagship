@@ -45,6 +45,7 @@ let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
+let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] } }>
 let stopped: string[]
 let worktrees: string[]
 
@@ -93,6 +94,7 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     cli: {
       start: (spec) => {
         started.push({ name: spec.name, model: spec.model })
+        startSpecs.push({ name: spec.name, profile: spec.profile })
         alive.push(entry(spec.name))
         return Promise.resolve({ bgId: `bg-${spec.name}` })
       },
@@ -147,6 +149,7 @@ beforeEach(async () => {
   notifications = []
   ptyData = new Map()
   started = []
+  startSpecs = []
   stopped = []
   worktrees = []
   alive = ['alpha', 'beta'].flatMap((slug) => ROLES.map((role) => entry(paths.sessionName(slug, role))))
@@ -304,6 +307,76 @@ describe('会话异常巡检 (TK-36)', () => {
     await expect(load('{"watchdog":{"enabled":"yes"}}')).rejects.toThrow('watchdog.enabled')
     await expect(load('{"watchdog":{"nope":1}}')).rejects.toThrow('不支持字段 nope')
     await expect(load('{"watchdog":3}')).rejects.toThrow('watchdog 必须是对象')
+  })
+})
+
+describe('设置页 (TK-38)', () => {
+  const settingsJson = async (): Promise<Record<string, unknown>> =>
+    JSON.parse(await readFile(join(paths.dataDir, 'settings.json'), 'utf8')) as Record<string, unknown>
+
+  it('getSettings：当前值、缺省值、生效方式、.env.local 路径与已配置键名（不含值）', async () => {
+    await mkdir(paths.dataDir, { recursive: true })
+    await writeFile(join(paths.dataDir, '.env.local'), 'ANTHROPIC_AUTH_TOKEN=sk-secret-value\n# c\nOTHER=1\n')
+    const v = await controller.getSettings()
+    expect(v.settings).toMatchObject({ claudePath: '/bin/claude' })
+    expect(v.defaults).toMatchObject({ selfProject: 'flagship', releaseBranch: 'main', taskReviewIntervalMin: 30, terminal: { fontSize: 14, lineHeight: 1.35 } })
+    expect(v.effects).toMatchObject({ terminal: 'immediate', envProfiles: 'sessions', mcpPort: 'restart-app' })
+    expect(v.envLocalPath).toBe(join(paths.dataDir, '.env.local'))
+    expect(v.envLocalKeys).toEqual(['ANTHROPIC_AUTH_TOKEN', 'OTHER'])
+    expect(JSON.stringify(v)).not.toContain('sk-secret-value')
+    expect(v.builtinProfiles).toEqual(['claude-official'])
+  })
+
+  it('updateSettings：写入 settings.json、就地生效并广播给所有窗口；null 恢复默认；非法值整体拒绝', async () => {
+    broadcasts = []
+    const v = await controller.updateSettings({ terminal: { fontSize: 16 }, taskReviewIntervalMin: 0, defaultModel: 'opus' })
+    expect(v.settings).toMatchObject({ terminal: { fontSize: 16 }, taskReviewIntervalMin: 0, defaultModel: 'opus' })
+    expect(await settingsJson()).toEqual({ terminal: { fontSize: 16 }, taskReviewIntervalMin: 0, defaultModel: 'opus' })
+    expect(broadcasts.some((b) => b.channel === IPC_PUSH.settingsChanged)).toBe(true)
+    const v2 = await controller.updateSettings({ defaultModel: null })
+    expect(v2.settings.defaultModel).toBeUndefined()
+    expect(await settingsJson()).not.toHaveProperty('defaultModel')
+    await expect(controller.updateSettings({ mcpPort: 0 })).rejects.toThrow('mcpPort')
+    expect((await controller.getSettings()).settings.terminal).toEqual({ fontSize: 16 })
+  })
+
+  it('自定义 env profile：可新增并被 worker 选用；启动时 token 取自 .env.local，缺失时该会话启动失败；密钥不落盘', async () => {
+    await controller.openProject(1, 'alpha')
+    const profile = { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] }
+    await controller.updateSettings({ envProfiles: { 'my-proxy': profile } })
+    expect(controller.listEnvProfiles()).toEqual(['claude-official', 'my-proxy'])
+    // 缺 .env.local：新增 worker 虽然成功建出，但会话启动失败并说明缺哪个键
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'my-proxy' })
+    const failed = (await controller.getSessions(1)).find((s) => s.role === 'worker-2')
+    expect(failed).toMatchObject({ status: 'failed' })
+    expect(failed?.error).toContain('ANTHROPIC_AUTH_TOKEN')
+    // 补上 .env.local 后重启：profile 带上密钥值，settings.json 里没有密钥
+    await writeFile(join(paths.dataDir, '.env.local'), 'ANTHROPIC_AUTH_TOKEN=tok-abc\n')
+    await controller.sessionAction(1, 'worker-2', 'restart')
+    const spec = startSpecs.find((s) => s.name === 'alpha-worker-2')
+    expect(spec?.profile.set).toEqual({ ANTHROPIC_BASE_URL: 'https://proxy.example', ANTHROPIC_AUTH_TOKEN: 'tok-abc' })
+    expect(JSON.stringify(await settingsJson())).not.toContain('tok-abc')
+    // 自检：缺 token 上报 unset 会判不一致
+    const hello = await controller.resolveMcp('alpha', 'alpha-worker-2', 'tok-alpha-worker-2')
+    expect(hello).toBeUndefined() // worker-2 是新建的，没有预置 token：只验证上面的启动参数
+  })
+
+  it('被会话使用中的自定义 profile 不能删除；不再使用后可删除；写入 token 类键到 set 被拒绝', async () => {
+    await controller.openProject(1, 'alpha')
+    await writeFile(join(paths.dataDir, '.env.local'), 'T=1\n')
+    await controller.updateSettings({ envProfiles: { 'my-proxy': { set: {}, clear: [], secretKeys: [] } } })
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'my-proxy' })
+    await expect(controller.updateSettings({ envProfiles: null })).rejects.toThrow('正被会话使用')
+    await expect(controller.updateSettings({ envProfiles: {} })).rejects.toThrow('alpha/worker-2')
+    expect(controller.listEnvProfiles()).toContain('my-proxy')
+    // 改回内置 profile 后可以删
+    await controller.updateSession(1, 'worker-2', { envProfile: 'claude-official' })
+    await controller.updateSettings({ envProfiles: null })
+    expect(controller.listEnvProfiles()).toEqual(['claude-official'])
+    await expect(
+      controller.updateSettings({ envProfiles: { p1: { set: { ANTHROPIC_AUTH_TOKEN: 'sk-xxx' }, clear: [], secretKeys: [] } } })
+    ).rejects.toThrow('密钥')
+    expect(JSON.stringify(await settingsJson())).not.toContain('sk-xxx')
   })
 })
 

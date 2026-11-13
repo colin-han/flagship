@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
 import { showsRejection } from '../rejectionLogic'
+import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { isWorker } from '@shared/roles'
 import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
@@ -188,6 +189,7 @@ function NewWorkerForm(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const defaultModel = useStore((st) => defaultModelOf(st.settings))
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
   const existingRoles = project?.sessions.map((s) => s.role) ?? []
 
@@ -213,7 +215,7 @@ function NewWorkerForm(): React.JSX.Element {
     <div className="drawer-scroll">
       <p className="hint">新增 worker 会创建它的 worktree（<span className="mono">&lt;worktreeRoot&gt;/&lt;名字&gt;</span>）并启动会话。</p>
       <WorkerConfigForm
-        initial={{ model: 'sonnet', envProfile: 'claude-official', taskFilter: '' }}
+        initial={{ model: defaultModel, envProfile: 'claude-official', taskFilter: '' }}
         submitLabel="新增并启动"
         busy={busy}
         nameMode={{ existingRoles }}

@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, Notification, shell } from 'electron'
 import type * as NodePty from 'node-pty'
+import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
 import { devDockIconPath } from './appIcon'
 import { AppController, loadSettings, type AppSettings, type WindowHost } from './appController'
@@ -235,7 +236,13 @@ if (settings) {
       c.startUndeliveredChecks()
       c.startTaskReviews()
       c.startWatchdog()
-      installAppMenu({ onNewWindow: () => void createWindow() })
+      installAppMenu({
+        onNewWindow: () => void createWindow(),
+        onOpenSettings: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) windowHost.send(id, IPC_PUSH.openSettings)
+        }
+      })
       app.on('activate', () => {
         if (windows.size === 0) createWindow()
       })
