@@ -42,6 +42,14 @@ import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
+import {
+  countTaskChanges,
+  countUnfinished,
+  DEFAULT_TASK_REVIEW_INTERVAL_MIN,
+  reviewMessage,
+  SessionInjector,
+  shouldReview
+} from './project/taskReview'
 import { Releaser } from './update/release'
 import { SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
@@ -62,12 +70,15 @@ export interface AppSettings {
   releaseBranch?: string
   /** 是否发 macOS 系统通知，默认 true */
   notifications?: boolean
+  /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
+  taskReviewIntervalMin?: number
 }
 
 export const DEFAULT_SELF_PROJECT = 'flagship'
 export const DEFAULT_RELEASE_BRANCH = 'main'
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
+const REVIEW_CHECK_MS = 60_000
 
 /** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
 export function loadSettings(dataDir: string): AppSettings {
@@ -86,7 +97,7 @@ export function loadSettings(dataDir: string): AppSettings {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch } = parsed as Record<string, unknown>
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin } = parsed as Record<string, unknown>
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -105,7 +116,10 @@ export function loadSettings(dataDir: string): AppSettings {
   if (releaseBranch !== undefined && (typeof releaseBranch !== 'string' || releaseBranch === '')) {
     throw new Error(`${file} 中 releaseBranch 必须是非空字符串`)
   }
-  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch }
+  if (taskReviewIntervalMin !== undefined && (typeof taskReviewIntervalMin !== 'number' || !Number.isInteger(taskReviewIntervalMin) || taskReviewIntervalMin < 0)) {
+    throw new Error(`${file} 中 taskReviewIntervalMin 必须是非负整数（分钟，0 = 关闭）`)
+  }
+  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin }
 }
 
 export type PtySpawner = (
@@ -184,6 +198,8 @@ interface ProjectContext {
   lastBridgeError?: string
   /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
   activated: boolean
+  /** task-manager 的例行走查注入（有 task-manager 会话时按需创建） */
+  reviewInjector?: SessionInjector
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }
@@ -228,6 +244,10 @@ export class AppController {
   private readonly releaser: Releaser
   private releaseTimer: ReturnType<typeof setInterval> | undefined
   private undeliveredTimer: ReturnType<typeof setInterval> | undefined
+  private reviewTimer: ReturnType<typeof setInterval> | undefined
+  /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
+  private readonly reviewState = new Map<string, { at: number; seq: number }>()
+  private checkingReviews = false
   private checkingUndelivered = false
   private readonly selfProject: string
   private readonly notifier: Notifier
@@ -305,6 +325,7 @@ export class AppController {
         ctx.lastBridgeError = undefined
         ctx.bridge.flush()
       }
+      if (ctx && name === ctx.sessionNames['task-manager']) ctx.reviewInjector?.flush()
     })
   }
 
@@ -460,12 +481,14 @@ export class AppController {
       this.pushProject(slug, IPC_PUSH.sessions, list)
       this.syncPty(ctx, list)
       ctx.bridge.flush()
+      ctx.reviewInjector?.flush()
     })
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
       if (!ctx.activated) return
       this.syncPty(ctx, ctx.sessions.list())
       ctx.bridge.flush()
+      ctx.reviewInjector?.flush()
     })
   }
 
@@ -740,6 +763,65 @@ export class AppController {
     const mentions = parseMentions(text, ctx.sessionNames)
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, ...(mentions.length > 0 ? { mentions } : {}) })
     ctx.bridge.userInput(text, event.seq, mentions)
+  }
+
+  // ---- task-manager 例行走查（TK-33） ----
+
+  /** 开始定期检查是否该让 task-manager 走查未完成任务。 */
+  startTaskReviews(): void {
+    this.reviewTimer ??= setInterval(() => void this.checkTaskReviews(), REVIEW_CHECK_MS)
+  }
+
+  /**
+   * 对正在使用的项目：到了走查间隔、期间看板有任务变化、且存在未完成任务时，
+   * 向 task-manager 注入走查事件（它忙碌时排队到空闲再发），并在时间线记一条 task_review 事件。
+   */
+  async checkTaskReviews(now: number = Date.now()): Promise<void> {
+    if (this.checkingReviews) return
+    this.checkingReviews = true
+    try {
+      const intervalMin = this.deps.settings.taskReviewIntervalMin ?? DEFAULT_TASK_REVIEW_INTERVAL_MIN
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          await this.reviewTasksOf(ctx, now, intervalMin)
+        } catch (e) {
+          console.error(`[走查] 项目 ${ctx.cfg.slug} 触发走查失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingReviews = false
+    }
+  }
+
+  private async reviewTasksOf(ctx: ProjectContext, now: number, intervalMin: number): Promise<void> {
+    const name = ctx.sessionNames['task-manager']
+    const events = await ctx.events.list()
+    const lastSeq = events.at(-1)?.seq ?? 0
+    const state = this.reviewState.get(ctx.cfg.slug)
+    if (!state) {
+      // 第一次看到该项目：从现在开始计时与计数，不为历史变化触发走查。
+      this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
+      return
+    }
+    if (!name) return
+    const changes = countTaskChanges(events, state.seq)
+    const unfinished = countUnfinished(await ctx.board.listTasks())
+    if (!shouldReview({ now, lastAt: state.at, intervalMin, changes, unfinished, hasTaskManager: true })) return
+    ctx.reviewInjector ??= new SessionInjector({
+      write: (n, text) => this.ptyHub.write(n, text),
+      sessionName: name,
+      getStatus: () => ctx.sessions.list().find((r) => r.name === name)?.status,
+      onError: (e) => console.error(`[走查] 向 ${name} 注入走查事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
+    })
+    this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
+    ctx.reviewInjector.enqueueOnce('task-review', reviewMessage(changes))
+    await ctx.events.append({
+      actor: APP_EVENT_ACTOR,
+      kind: 'task_review',
+      ref: name,
+      text: `已向 ${name} 发送例行走查（上次走查后看板有 ${changes} 处变化，${unfinished} 个未完成任务）`
+    })
   }
 
   // ---- 用户输入丢失检测与重发（TK-31） ----
@@ -1097,6 +1179,8 @@ export class AppController {
     this.updater.stop()
     if (this.undeliveredTimer) clearInterval(this.undeliveredTimer)
     this.undeliveredTimer = undefined
+    if (this.reviewTimer) clearInterval(this.reviewTimer)
+    this.reviewTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)

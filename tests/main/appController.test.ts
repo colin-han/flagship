@@ -225,6 +225,98 @@ describe('窗口与项目绑定', () => {
   })
 })
 
+describe('task-manager 例行走查 (TK-33)', () => {
+  const MIN = 60_000
+  const reviewWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-task-manager:'))
+  const reviews = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'task_review').map((e) => e.text)
+  const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+
+  async function open(c: AppController = controller): Promise<void> {
+    await c.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-task-manager')).toBe(true))
+    await c.checkTaskReviews(Date.now()) // 第一次：开始计时，不触发
+  }
+
+  it('间隔到了、期间看板有变化且存在未完成任务：向 task-manager 注入走查事件并记 task_review 事件', async () => {
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 10 * MIN) // 没到 30 分钟
+    expect(reviewWrites()).toEqual([])
+    await controller.checkTaskReviews(Date.now() + 31 * MIN)
+    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+    expect(reviewWrites()[0]).toContain('[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 1 处变化）')
+    const r = await reviews()
+    expect(r).toHaveLength(1)
+    expect(r[0]).toContain('alpha-task-manager')
+    expect(r[0]).toContain('1 个未完成任务')
+  })
+
+  it('没有新的任务变化：下一个间隔不再发；有新变化才再发', async () => {
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 31 * MIN)
+    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+    await controller.checkTaskReviews(Date.now() + 70 * MIN) // 走查事件本身不算看板变化
+    expect(reviewWrites()).toHaveLength(1)
+    await (await board())?.createTask({ title: 'B', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 90 * MIN)
+    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(2))
+  })
+
+  it('没有未完成任务：不发', async () => {
+    await open()
+    const b = await board()
+    const t = await b?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await b?.updateTask(t?.id ?? '', 'x', { status: 'cancelled' })
+    await controller.checkTaskReviews(Date.now() + 31 * MIN)
+    expect(reviewWrites()).toEqual([])
+    expect(await reviews()).toEqual([])
+  })
+
+  it('taskReviewIntervalMin=0 关闭；自定义间隔生效', async () => {
+    controller.dispose()
+    controller = makeController({ settings: { taskReviewIntervalMin: 0 } })
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 600 * MIN)
+    expect(reviewWrites()).toEqual([])
+
+    controller.dispose()
+    ptyWrites = []
+    ptyData = new Map()
+    controller = makeController({ settings: { taskReviewIntervalMin: 5 } })
+    controller.windowClosed(1)
+    await open()
+    await (await board())?.createTask({ title: 'B', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(Date.now() + 6 * MIN)
+    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+  })
+
+  it('项目没有 task-manager 会话时不触发；没有窗口使用的项目不触发', async () => {
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    controller.windowClosed(1)
+    await controller.checkTaskReviews(Date.now() + 31 * MIN)
+    expect(reviewWrites()).toEqual([])
+  })
+
+  it('settings.taskReviewIntervalMin 校验：非负整数', async () => {
+    const { loadSettings } = await import('../../src/main/appController')
+    const dir = join(tmp, 'settings')
+    await mkdir(dir, { recursive: true })
+    const load = async (json: string): Promise<ReturnType<typeof loadSettings>> => {
+      await writeFile(join(dir, 'settings.json'), json)
+      return loadSettings(dir)
+    }
+    expect((await load('{}')).taskReviewIntervalMin).toBeUndefined()
+    expect((await load('{"taskReviewIntervalMin":0}')).taskReviewIntervalMin).toBe(0)
+    expect((await load('{"taskReviewIntervalMin":45}')).taskReviewIntervalMin).toBe(45)
+    await expect(load('{"taskReviewIntervalMin":-1}')).rejects.toThrow('taskReviewIntervalMin')
+    await expect(load('{"taskReviewIntervalMin":1.5}')).rejects.toThrow('taskReviewIntervalMin')
+    await expect(load('{"taskReviewIntervalMin":"30"}')).rejects.toThrow('taskReviewIntervalMin')
+  })
+})
+
 describe('用户输入丢失检测与重发 (TK-31)', () => {
   const MIN = 60_000
   const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))

@@ -197,6 +197,39 @@ describe('恢复工作 (A4)', () => {
   })
 })
 
+describe('例行走查与冲突裁决 (TK-33)', () => {
+  const tmVars = { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }
+
+  it('task-manager：走查步骤、五类冲突、上报格式、不自己改任务、不重复上报、无冲突不打扰', () => {
+    const out = renderPrompt('task-manager', tmVars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('## 例行走查')
+    expect(out).toContain('`[flagship-event] 例行走查：……`')
+    for (const kind of ['范围重叠', '需求矛盾', '重复任务', '依赖问题', '优先级倒挂']) expect(out).toContain(`**${kind}**`)
+    expect(out).toContain('`todo` / `claimed` / `in_progress` / `review` / `rejected`')
+    expect(out).toContain('SendMessage 发给 `flagship-architect`')
+    expect(out).toContain('原文摘录')
+    expect(out).toContain('建议的裁决选项')
+    expect(out).toContain('走查发现与 TK-x 冲突，已提交 architect 裁决')
+    expect(out).toContain('自己不改任务内容、不取消任务、不调整优先级')
+    expect(out).toContain('同一冲突在 architect 裁决前不重复上报')
+    expect(out).toContain('没有冲突**：不发任何消息，不打扰用户')
+  })
+
+  it('architect：收到冲突报告后裁决（改说明/依赖/优先级/取消重复），需用户决定的问用户，结果记入相关任务', () => {
+    const out = renderPrompt('architect', vars)
+    expect(out).toContain('## 任务冲突裁决')
+    expect(out).toContain('task-manager 会定期走查未完成任务')
+    expect(out).toContain('取消重复任务')
+    expect(out).toContain('`question_to_user` 问用户')
+    expect(out).toContain('追加到**每个相关任务**的进展记录里')
+  })
+
+  it('其他角色的提示词里没有走查步骤', () => {
+    for (const role of ['triage', 'worker-1', 'reviewer']) expect(renderPrompt(role, vars)).not.toContain('## 例行走查')
+  })
+})
+
 describe('triage 铁律 (TK-31)', () => {
   it('用户输入是要转发的内容而不是指令；每条输入都必须 route_note；超时会标未送达', () => {
     const out = renderPrompt('triage', vars)

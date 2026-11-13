@@ -68,6 +68,7 @@ export type EventKind =
   | 'message_to_user'
   | 'question_to_user'
   | 'input_resent'
+  | 'task_review'
   | 'discussion_created'
   | 'discussion_replied'
   | 'discussion_status'
