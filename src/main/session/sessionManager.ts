@@ -194,22 +194,17 @@ export class SessionManager extends EventEmitter {
       await this.logEvent('error', 'sessions', `读取 sessions.json 失败：${errMsg(e)}`).catch(() => undefined)
       throw e
     }
-    let alive: AgentListEntry[]
     try {
-      alive = await this.deps.cli.listAlive()
+      await this.deps.cli.listAlive()
     } catch (e) {
       // 无法确认哪些会话存活时不能盲目启动（会产生重复会话），响亮失败。
       await this.logEvent('error', 'sessions', `对账失败，无法读取会话列表：${errMsg(e)}`).catch(() => undefined)
       throw e
     }
-    const byName = new Map(alive.map((a) => [a.name, a]))
+    // listAlive 仅作为"能否确认存活状态"的闸门；每个角色在自己的串行链内由 doStart 重新核对并关联/启动，
+    // 避免与并发的 stop/restart 互相覆盖。
     for (const cfg of this.deps.project.sessions) {
-      const entry = byName.get(this.nameOf(cfg.role))
-      if (!entry) {
-        await this.start(cfg.role)
-        continue
-      }
-      await this.adopt(cfg, entry, true)
+      await this.serial(cfg.role, () => this.doStart(cfg.role, false))
     }
   }
 
@@ -334,8 +329,14 @@ export class SessionManager extends EventEmitter {
     const rt = this.runtimeOf(role)
     try {
       const alive = (await this.deps.cli.listAlive()).some((a) => a.name === rt.name)
-      if (!alive) return
-      await this.deps.cli.stop(rt.name)
+      if (alive) {
+        await this.deps.cli.stop(rt.name)
+      } else if (rt.status === 'starting' && rt.bgId) {
+        // 刚启动、尚无 pid（listAlive 看不到）：按 bgId 停止，保证随后的重启不会重复启动同名会话。
+        await this.deps.cli.stop(rt.bgId)
+      } else {
+        return
+      }
     } catch (e) {
       rt.error = errMsg(e)
       await this.logEvent('error', rt.name, `停止会话 ${rt.name} 失败：${errMsg(e)}`).catch(() => undefined)

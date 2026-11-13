@@ -308,8 +308,23 @@ describe('SessionManager', () => {
     await m.restart('triage')
     expect(stops).toEqual([])
     expect(starts).toHaveLength(1)
-    await m.stop('triage')
-    expect(stops).toEqual([])
+  })
+
+  it('restart while starting (no pid yet) stops by bgId before the second start', async () => {
+    const order: string[] = []
+    cli.stop = async (n) => {
+      order.push(`stop:${n}`)
+    }
+    const origStart = cli.start
+    cli.start = async (spec) => {
+      order.push(`start:${spec.name}`)
+      return origStart(spec)
+    }
+    const m = make()
+    await m.start('triage')
+    expect(statusOf(m)).toBe('starting')
+    await m.restart('triage')
+    expect(order).toEqual(['start:flagship-triage', 'stop:bg-flagship-triage', 'start:flagship-triage'])
   })
 
   it('stop on an alive session calls cli.stop and marks offline', async () => {
