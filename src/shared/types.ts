@@ -1,0 +1,103 @@
+export type CwdKind = 'repo' | 'worktree' | 'integration'
+export interface SessionConfig {
+  role: string
+  model: string
+  cwd: CwdKind
+  envProfile: string
+}
+export interface ProjectConfig {
+  slug: string
+  name: string
+  repoPath: string
+  mainBranch: string
+  goal: string
+  worktreeRoot: string
+  sessions: SessionConfig[]
+}
+export interface EnvProfile {
+  name: string
+  set: Record<string, string>
+  clear: string[]
+}
+
+export type DiscussionStatus = 'needs-user' | 'discussing' | 'settled'
+export interface Discussion {
+  id: string
+  title: string
+  status: DiscussionStatus
+  createdBy: string
+  subscribers: string[]
+  linkedDocs: string[]
+  createdAt: string
+  updatedAt: string
+  body: string // 问题陈述 + "## 讨论记录" 及其下全部条目
+}
+export type TaskStatus =
+  | 'todo'
+  | 'claimed'
+  | 'in_progress'
+  | 'review'
+  | 'rejected'
+  | 'merged'
+  | 'cancelled'
+export type Priority = 'P0' | 'P1' | 'P2'
+export interface Task {
+  id: string
+  title: string
+  status: TaskStatus
+  priority: Priority
+  createdBy: string
+  assignee?: string
+  branch?: string
+  conflicts?: string[]
+  createdAt: string
+  updatedAt: string
+  body: string
+}
+export type EventKind =
+  | 'user_input'
+  | 'routed'
+  | 'post_to_user'
+  | 'discussion_created'
+  | 'discussion_replied'
+  | 'discussion_status'
+  | 'task_created'
+  | 'task_updated'
+  | 'merge_requested'
+  | 'merge_result'
+  | 'session_started'
+  | 'session_status'
+  | 'session_env_mismatch'
+  | 'error'
+export interface FlagshipEvent {
+  seq: number
+  ts: string
+  actor: string
+  kind: EventKind
+  ref?: string
+  text: string
+}
+
+export type SessionStatus = 'busy' | 'idle' | 'waiting' | 'offline' | 'starting' | 'failed'
+export interface SessionRuntime {
+  name: string
+  role: string
+  model: string
+  cwd: string
+  bgId?: string
+  sessionId?: string
+  status: SessionStatus
+  envOk?: boolean
+  error?: string
+}
+export interface AgentListEntry {
+  // `claude agents --json` 一行
+  id: string
+  sessionId: string
+  name?: string
+  cwd: string
+  kind: string
+  pid?: number
+  status?: string
+  state?: string
+}
