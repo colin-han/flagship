@@ -137,6 +137,25 @@ describe('collaboration rules in prompts (R20)', () => {
     expect(renderPrompt('worker-1', vars)).toContain('合并暂缓')
   })
 
+  it('reviewer 合并前跑检查：--no-commit，失败 abort 打回，通过后 commit，意见不阻塞 (B1/B2)', () => {
+    const out = renderPrompt('reviewer', vars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('git merge --no-ff --no-commit')
+    expect(out).toContain('CLAUDE.md')
+    expect(out).toContain('仓库未声明检查')
+    expect(out).toContain('git merge --abort')
+    expect(out).toContain('合并前检查失败，已打回')
+    expect(out).toContain('git commit --no-edit')
+    expect(out).toContain('discussion_list(status="settled")')
+    expect(out).toContain('git diff HEAD^1 HEAD')
+    expect(out).toContain('不回滚、不阻塞')
+    expect(out.indexOf('git merge --no-ff --no-commit')).toBeLessThan(out.indexOf('git commit --no-edit'))
+  })
+
+  it('reviewer 不再声明"不跑 lint/测试"', () => {
+    expect(renderPrompt('reviewer', vars)).not.toContain('不跑 lint/测试')
+  })
+
   it('triage relays with a no-re-relay note', () => {
     expect(renderPrompt('triage', vars)).toContain('triage 已转发给全部订阅者，你无需再转发')
   })
