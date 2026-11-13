@@ -187,3 +187,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .confirm-bar { display: flex; gap: 8px; align-items: center; }
 .btn.danger { border-color: var(--red); color: var(--red); }
 .btn.danger:hover:not(:disabled) { background: var(--red); color: #fff; }
+
+/* 停滞与异常（A3） */
+.tag-stalled { color: var(--orange); border-color: var(--orange); }
+.stall-hint { color: var(--orange); font-size: 11px; margin-top: 2px; }
+.badge.badge-warn { background: var(--orange); color: #1a1205; }
