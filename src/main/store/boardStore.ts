@@ -25,9 +25,10 @@ export class InvalidTransitionError extends Error {
   constructor(
     public readonly id: string,
     public readonly from: TaskStatus,
-    public readonly to: TaskStatus
+    public readonly to: TaskStatus,
+    message?: string
   ) {
-    super(`任务 ${id} 不能从状态 ${from} 迁移到 ${to}`)
+    super(message ?? `任务 ${id} 不能从状态 ${from} 迁移到 ${to}`)
     this.name = 'InvalidTransitionError'
   }
 }
@@ -309,6 +310,10 @@ export class BoardStore {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
       const from = doc.status
+      // 认领必须经 claimTask（原子地设置 assignee 与 branch）；即使已是 claimed 也不接受"设为 claimed"。
+      if (patch.status === 'claimed') {
+        throw new InvalidTransitionError(id, from, 'claimed', `任务 ${id} 不能通过 task_update 设为 claimed，请使用 task_claim 认领`)
+      }
       if (patch.status !== undefined && patch.status !== from) {
         if (!ALLOWED_TRANSITIONS[from].includes(patch.status)) {
           throw new InvalidTransitionError(id, from, patch.status)

@@ -196,7 +196,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'task_update',
     {
-      description: '更新任务状态或追加进展',
+      description: '更新任务状态或追加进展（认领请用 task_claim，不能设为 claimed）',
       inputSchema: { id: z.string(), status: taskStatus.optional(), note: z.string().optional() }
     },
     ({ id, status, note }) =>
