@@ -10,7 +10,7 @@ export type { ToolContext } from './tools'
 
 export interface McpServerOptions {
   port: number
-  resolve: (project: string, session: string, token: string) => ToolContext | undefined
+  resolve: (project: string, session: string, token: string) => ToolContext | undefined | Promise<ToolContext | undefined>
 }
 
 /** 常量时间比较（先比长度）；供 resolve 实现使用。 */
@@ -79,7 +79,7 @@ async function handle(
   }
   const auth = req.headers.authorization ?? ''
   const token = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : ''
-  const ctx = names === undefined || token === '' ? undefined : resolve(names[0], names[1], token)
+  const ctx = names === undefined || token === '' ? undefined : await resolve(names[0], names[1], token)
   if (!ctx) return sendJson(res, 401, { error: 'unauthorized' })
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST')

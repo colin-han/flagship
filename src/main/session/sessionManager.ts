@@ -141,7 +141,8 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  private async loadRecords(): Promise<void> {
+  /** 首次调用时读入 sessions.json（之后沿用内存副本）；MCP 鉴权用它取得令牌，不要求已开始轮询。 */
+  async loadRecords(): Promise<void> {
     if (this.recordsLoaded) return
     this.records = await this.readRecords()
     this.recordsLoaded = true

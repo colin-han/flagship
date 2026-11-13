@@ -32,14 +32,14 @@ export interface FlagshipApi {
   defaultWorktreeRoot(repo: string): Promise<string>
   /** 不属于某个项目事件流的应用级错误（如启动时打开上次项目失败）；先取已有的，再订阅新增。 */
   listAppErrors(): Promise<string[]>
-  /** 主进程当前激活的项目；未打开任何项目时为 null。 */
+  /** 本窗口打开的项目（每个窗口至多一个项目）；本窗口尚未打开项目时为 null。 */
   getCurrentProject(): Promise<ProjectConfig | null>
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
   onBoardChanged(cb: () => void): Unsubscribe
   onAppError(cb: (message: string) => void): Unsubscribe
-  /** openProject/createProject 激活项目后推送。 */
+  /** 本窗口打开（或切换到）项目后推送；不会推送其他窗口的项目变化。 */
   onProjectChanged(cb: (project: ProjectConfig) => void): Unsubscribe
 }
 

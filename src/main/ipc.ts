@@ -76,35 +76,36 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     })
   }
   handle(IPC.listProjects, () => c.listProjects())
-  handle(IPC.createProject, (_e, cfg: unknown) => {
+  handle(IPC.createProject, (e, cfg: unknown) => {
     const parsed: ProjectConfig = parse(projectConfig, cfg, 'cfg')
     validateSlug(parsed.slug)
-    return c.createProject(parsed)
+    return c.createProject(e.sender.id, parsed)
   })
-  handle(IPC.openProject, (_e, slug: unknown) => c.openProject(slugArg(slug)))
-  handle(IPC.getSessions, () => c.getSessions())
-  handle(IPC.sessionAction, (_e, r: unknown, a: unknown) =>
-    c.sessionAction(parse(role, r, 'role'), parse(sessionAction, a, 'action'))
+  handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
+  handle(IPC.getSessions, (e) => c.getSessions(e.sender.id))
+  handle(IPC.sessionAction, (e, r: unknown, a: unknown) =>
+    c.sessionAction(e.sender.id, parse(role, r, 'role'), parse(sessionAction, a, 'action'))
   )
-  handle(IPC.ptySnapshot, (_e, n: unknown) => c.ptySnapshot(parse(name, n, 'name')))
-  handle(IPC.ptyWrite, (_e, n: unknown, d: unknown) => c.ptyWrite(parse(name, n, 'name'), parse(ptyData, d, 'data')))
-  handle(IPC.ptyResize, (_e, n: unknown, cols: unknown, rows: unknown) =>
-    c.ptyResize(parse(name, n, 'name'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
+  handle(IPC.ptySnapshot, (e, n: unknown) => c.ptySnapshot(e.sender.id, parse(name, n, 'name')))
+  handle(IPC.ptyWrite, (e, n: unknown, d: unknown) => c.ptyWrite(e.sender.id, parse(name, n, 'name'), parse(ptyData, d, 'data')))
+  handle(IPC.ptyResize, (e, n: unknown, cols: unknown, rows: unknown) =>
+    c.ptyResize(e.sender.id, parse(name, n, 'name'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
   )
-  handle(IPC.listEvents, (_e, s: unknown) => c.listEvents(parse(afterSeq, s ?? undefined, 'afterSeq')))
-  handle(IPC.listDiscussions, () => c.listDiscussions())
-  handle(IPC.listTasks, () => c.listTasks())
-  handle(IPC.replyDiscussion, (_e, id: unknown, body: unknown, status: unknown) =>
+  handle(IPC.listEvents, (e, s: unknown) => c.listEvents(e.sender.id, parse(afterSeq, s ?? undefined, 'afterSeq')))
+  handle(IPC.listDiscussions, (e) => c.listDiscussions(e.sender.id))
+  handle(IPC.listTasks, (e) => c.listTasks(e.sender.id))
+  handle(IPC.replyDiscussion, (e, id: unknown, body: unknown, status: unknown) =>
     c.replyDiscussion(
+      e.sender.id,
       parse(discussionId, id, 'id'),
       parse(text, body, 'body'),
       parse(discussionStatus.optional(), status ?? undefined, 'status')
     )
   )
-  handle(IPC.setDiscussionStatus, (_e, id: unknown, status: unknown) =>
-    c.setDiscussionStatus(parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))
+  handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown) =>
+    c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))
   )
-  handle(IPC.sendUserInput, (_e, t: unknown) => c.sendUserInput(parse(text, t, 'text')))
+  handle(IPC.sendUserInput, (e, t: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text')))
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
@@ -113,6 +114,6 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   })
   handle(IPC.defaultSessions, () => defaultSessions())
   handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => defaultWorktreeRoot(parse(absPath, repo, 'repo')))
-  handle(IPC.getCurrentProject, () => c.getCurrentProject())
+  handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
   handle(IPC.listAppErrors, () => c.listAppErrors())
 }
