@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -272,17 +272,152 @@ describe('SessionManager', () => {
     expect(errs).toHaveLength(2)
   })
 
-  it('stop calls cli.stop and marks offline; restart stops then starts', async () => {
+  it('restart on an alive session stops before starting', async () => {
+    const order: string[] = []
+    alive = [entry('flagship-triage')]
+    cli.stop = async (n) => {
+      order.push(`stop:${n}`)
+      alive = []
+    }
+    const origStart = cli.start
+    cli.start = async (spec) => {
+      order.push(`start:${spec.name}`)
+      return origStart(spec)
+    }
+    const m = make()
+    await m.reconcile()
+    order.length = 0
+    await m.restart('triage')
+    expect(order).toEqual(['stop:flagship-triage', 'start:flagship-triage'])
+  })
+
+  it('restart on an offline session does not throw and starts it', async () => {
     const stops: string[] = []
     cli.stop = async (n) => {
       stops.push(n)
     }
     const m = make()
-    await m.start('triage')
     await m.restart('triage')
-    expect(stops).toEqual(['flagship-triage'])
-    expect(starts).toHaveLength(2)
+    expect(stops).toEqual([])
+    expect(starts).toHaveLength(1)
     await m.stop('triage')
-    expect(m.list().find((s) => s.role === 'triage')?.status).toBe('offline')
+    expect(stops).toEqual([])
+  })
+
+  it('stop on an alive session calls cli.stop and marks offline', async () => {
+    alive = [entry('flagship-triage')]
+    cli.stop = async () => {
+      alive = []
+    }
+    const m = make()
+    await m.reconcile()
+    await m.stop('triage')
+    expect(statusOf(m)).toBe('offline')
+  })
+
+  it('concurrent start of the same role launches once', async () => {
+    const m = make()
+    await Promise.all([m.start('triage'), m.start('triage')])
+    expect(starts).toHaveLength(1)
+    await m.start('triage') // status is starting -> no-op
+    expect(starts).toHaveLength(1)
+  })
+
+  it('start on an alive session does not launch another', async () => {
+    alive = [entry('flagship-triage')]
+    const m = make()
+    await m.start('triage')
+    expect(starts).toHaveLength(0)
+    expect(statusOf(m)).toBe('idle')
+  })
+
+  it('concurrent reconcile starts each missing role once', async () => {
+    const m = make()
+    await Promise.all([m.reconcile(), m.reconcile()])
+    expect(starts).toHaveLength(4)
+  })
+
+  it('reconcile with corrupt sessions.json logs an error event and rethrows', async () => {
+    await mkdir(paths.projectDir('flagship'), { recursive: true })
+    await writeFile(sessionsFile(), '{nope')
+    await expect(make().reconcile()).rejects.toThrow()
+    expect((await events.list()).some((e) => e.kind === 'error')).toBe(true)
+  })
+
+  it('alive session with mismatched cwd is adopted with error and event', async () => {
+    alive = [entry('flagship-triage', { cwd: '/elsewhere' })]
+    const m = make()
+    await m.reconcile()
+    const t = m.list().find((s) => s.role === 'triage')
+    expect(t?.status).toBe('idle')
+    expect(t?.error).toContain('/elsewhere')
+    expect(t?.error).toContain('/repo')
+    expect(starts.map((s) => s.name)).not.toContain('flagship-triage')
+    expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('/elsewhere'))).toBe(true)
+  })
+
+  it('alive session without token record gets rt.error', async () => {
+    alive = [entry('flagship-triage', { cwd: '/repo' })]
+    const m = make()
+    await m.reconcile()
+    expect(m.list().find((s) => s.role === 'triage')?.error).toContain('令牌')
+  })
+
+  it('polling during an in-flight start does not mark offline', async () => {
+    fake()
+    let release: () => void = () => undefined
+    cli.start = async (spec) => {
+      await new Promise<void>((r) => {
+        release = r
+      })
+      return { bgId: `bg-${spec.name}` }
+    }
+    const m = make()
+    const p = m.start('triage')
+    await vi.waitFor(() => expect(release).not.toBe(undefined))
+    await vi.waitFor(() => expect(statusOf(m)).toBe('starting'))
+    await vi.waitFor(() => expect(m.list()[0].bgId).toBeUndefined())
+    m.startPolling()
+    await tick(m)
+    await tick(m)
+    await tick(m)
+    release()
+    await p
+    expect(statusOf(m)).toBe('starting')
+    expect((await events.list()).filter((e) => e.kind === 'session_status')).toHaveLength(0)
+    expect(m.list()[0].bgId).toBe('bg-flagship-triage')
+    m.stopPolling()
+  })
+
+  it('no pid 30s after start marks failed with an error event', async () => {
+    fake()
+    const m = make()
+    await m.start('triage')
+    m.startPolling()
+    await tick(m)
+    expect(statusOf(m)).toBe('starting')
+    vi.setSystemTime(Date.now() + 31_000)
+    await tick(m)
+    m.stopPolling()
+    expect(m.list().find((s) => s.role === 'triage')).toMatchObject({ status: 'failed' })
+    expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('triage'))).toBe(true)
+  })
+
+  it('failed sessions.json refresh is retried next tick and does not abort other roles', async () => {
+    fake()
+    alive = [entry('flagship-triage'), entry('flagship-architect')]
+    const m = make()
+    // block writes: make the lock file a directory so withLock fails
+    const lock = join(paths.projectDir('flagship'), 'sessions.lock')
+    await mkdir(lock, { recursive: true })
+    m.startPolling()
+    await tick(m)
+    const list = m.list()
+    expect(list.find((s) => s.role === 'triage')?.bgId).toBeUndefined()
+    expect(list.find((s) => s.role === 'architect')?.status).toBe('idle')
+    await rm(lock, { recursive: true })
+    await tick(m)
+    m.stopPolling()
+    expect(m.list().find((s) => s.role === 'triage')?.bgId).toBe('bg-flagship-triage')
   })
 })

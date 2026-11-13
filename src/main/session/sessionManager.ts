@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentListEntry, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
@@ -45,6 +45,14 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+async function realpathOr(p: string): Promise<string> {
+  try {
+    return await realpath(p)
+  } catch {
+    return p
+  }
+}
+
 function mapStatus(raw: string | undefined): SessionStatus {
   if (raw === 'busy' || raw === 'idle' || raw === 'waiting') return raw
   return 'starting'
@@ -58,7 +66,12 @@ export class SessionManager extends EventEmitter {
   private readonly startedAt = new Map<string, number>()
   private timer: ReturnType<typeof setInterval> | undefined
   private polling = false
+  private readonly chains = new Map<string, Promise<void>>()
+  private readonly startFlight = new Map<string, Promise<void>>()
+  private readonly inStart = new Set<string>()
+  private reconcileFlight: Promise<void> | undefined
   private lastPollError: string | undefined
+  private lastWriteError: string | undefined
   private readonly sessionsFile: string
   private readonly lockFile: string
 
@@ -149,8 +162,38 @@ export class SessionManager extends EventEmitter {
 
   // ---- lifecycle ----
 
-  async reconcile(): Promise<void> {
-    await this.loadRecords()
+  /** 按角色串行：同一角色的 start/stop/restart 依次执行，绝不并发。 */
+  private serial<T>(role: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.chains.get(role) ?? Promise.resolve()
+    const run = prev.then(fn, fn)
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    )
+    this.chains.set(role, tail)
+    void tail.then(() => {
+      if (this.chains.get(role) === tail) this.chains.delete(role)
+    })
+    return run
+  }
+
+  /** reconcile 单飞：并发调用共享同一次执行。 */
+  reconcile(): Promise<void> {
+    if (!this.reconcileFlight) {
+      this.reconcileFlight = this.doReconcile().finally(() => {
+        this.reconcileFlight = undefined
+      })
+    }
+    return this.reconcileFlight
+  }
+
+  private async doReconcile(): Promise<void> {
+    try {
+      await this.loadRecords()
+    } catch (e) {
+      await this.logEvent('error', 'sessions', `读取 sessions.json 失败：${errMsg(e)}`).catch(() => undefined)
+      throw e
+    }
     let alive: AgentListEntry[]
     try {
       alive = await this.deps.cli.listAlive()
@@ -161,37 +204,80 @@ export class SessionManager extends EventEmitter {
     }
     const byName = new Map(alive.map((a) => [a.name, a]))
     for (const cfg of this.deps.project.sessions) {
-      const name = this.nameOf(cfg.role)
-      const entry = byName.get(name)
+      const entry = byName.get(this.nameOf(cfg.role))
       if (!entry) {
         await this.start(cfg.role)
         continue
       }
-      const rt = this.runtimeOf(cfg.role)
-      rt.bgId = entry.id
-      rt.sessionId = entry.sessionId
-      rt.cwd = entry.cwd
-      rt.status = mapStatus(entry.status)
-      rt.error = undefined
-      const prev = this.records[name]
-      if (!prev?.token) {
-        await this.logEvent('error', name, `会话 ${name} 已在运行但缺少 MCP 令牌记录，请重启该会话`).catch(() => undefined)
-      }
-      if (prev && (prev.bgId !== entry.id || prev.sessionId !== entry.sessionId)) {
-        await this.updateRecord(name, (p) => ({ ...(p as SessionRecord), bgId: entry.id, sessionId: entry.sessionId }))
-      }
-      this.emitChange()
+      await this.adopt(cfg, entry, true)
     }
   }
 
-  async start(role: string): Promise<void> {
+  /** 关联已存活的会话（不启动）。checkCwd 时核对 cwd 是否与配置一致（R16）。 */
+  private async adopt(cfg: SessionConfig, entry: AgentListEntry, checkCwd: boolean): Promise<void> {
+    const rt = this.runtimeOf(cfg.role)
+    const name = rt.name
+    rt.bgId = entry.id
+    rt.sessionId = entry.sessionId
+    rt.cwd = entry.cwd
+    rt.status = mapStatus(entry.status)
+    rt.error = undefined
+    this.startedAt.delete(cfg.role)
+    const problems: string[] = []
+    if (checkCwd) {
+      try {
+        const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
+        const expected = (await git.resolveSessionCwd(this.deps.project, cfg)).dir
+        const [a, b] = await Promise.all([realpathOr(expected), realpathOr(entry.cwd)])
+        if (a !== b) problems.push(`已存活会话 ${name} 的工作目录（${entry.cwd}）与配置目录（${expected}）不一致，已保留该会话未做处理，请手动检查或停止后重启`)
+      } catch (e) {
+        problems.push(`无法核对会话 ${name} 的工作目录：${errMsg(e)}`)
+      }
+    }
+    const prev = this.records[name]
+    if (!prev?.token) problems.push(`会话 ${name} 已在运行但缺少 MCP 令牌记录，请重启该会话`)
+    if (prev && (prev.bgId !== entry.id || prev.sessionId !== entry.sessionId)) {
+      try {
+        await this.updateRecord(name, (p) => ({ ...(p as SessionRecord), bgId: entry.id, sessionId: entry.sessionId }))
+      } catch (e) {
+        problems.push(`写入 sessions.json 失败：${errMsg(e)}`)
+      }
+    }
+    if (problems.length > 0) {
+      rt.error = problems.join('；')
+      for (const p of problems) await this.logEvent('error', name, p).catch(() => undefined)
+    }
+    this.emitChange()
+  }
+
+  start(role: string): Promise<void> {
+    this.runtimeOf(role)
+    const pending = this.startFlight.get(role)
+    if (pending) return pending
+    const p = this.serial(role, () => this.doStart(role, false)).finally(() => {
+      this.startFlight.delete(role)
+    })
+    this.startFlight.set(role, p)
+    return p
+  }
+
+  private async doStart(role: string, force: boolean): Promise<void> {
     const cfg = this.configOf(role)
     const rt = this.runtimeOf(role)
     const name = rt.name
-    rt.status = 'starting'
-    rt.error = undefined
-    this.emitChange()
+    if (!force && (rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting' || rt.status === 'starting')) return
+    this.inStart.add(role)
+    this.startedAt.set(role, Date.now())
     try {
+      const existing = (await this.deps.cli.listAlive()).find((a) => a.name === name)
+      if (existing) {
+        await this.loadRecords()
+        await this.adopt(cfg, existing, true)
+        return
+      }
+      rt.status = 'starting'
+      rt.error = undefined
+      this.emitChange()
       await this.loadRecords()
       const profile = BUILTIN_PROFILES[cfg.envProfile]
       if (!profile) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${name}）`)
@@ -225,20 +311,30 @@ export class SessionManager extends EventEmitter {
       }
       const { bgId } = await this.deps.cli.start(spec)
       rt.bgId = bgId
-      this.startedAt.set(role, Date.now())
       await this.updateRecord(name, (prev) => ({ ...(prev as SessionRecord), bgId }))
       await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : ''}`)
     } catch (e) {
+      this.startedAt.delete(role)
       rt.status = 'failed'
       rt.error = errMsg(e)
       await this.logEvent('error', name, `会话 ${name} 启动失败：${errMsg(e)}`).catch(() => undefined)
+    } finally {
+      this.inStart.delete(role)
     }
     this.emitChange()
   }
 
-  async stop(role: string): Promise<void> {
+  stop(role: string): Promise<void> {
+    this.runtimeOf(role)
+    return this.serial(role, () => this.doStop(role))
+  }
+
+  /** 会话未存活时为 no-op（使 restart 可用于 failed/offline 会话）。 */
+  private async doStop(role: string): Promise<void> {
     const rt = this.runtimeOf(role)
     try {
+      const alive = (await this.deps.cli.listAlive()).some((a) => a.name === rt.name)
+      if (!alive) return
       await this.deps.cli.stop(rt.name)
     } catch (e) {
       rt.error = errMsg(e)
@@ -254,9 +350,12 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
-  async restart(role: string): Promise<void> {
-    await this.stop(role)
-    await this.start(role)
+  restart(role: string): Promise<void> {
+    this.runtimeOf(role)
+    return this.serial(role, async () => {
+      await this.doStop(role)
+      await this.doStart(role, true)
+    })
   }
 
   // ---- polling ----
@@ -283,33 +382,48 @@ export class SessionManager extends EventEmitter {
       try {
         alive = await this.deps.cli.listAlive()
       } catch (e) {
-        const msg = errMsg(e)
-        if (msg !== this.lastPollError) {
-          this.lastPollError = msg
-          await this.logEvent('error', 'sessions', `轮询会话状态失败：${msg}`)
-        }
+        await this.logPollError(`轮询会话状态失败：${errMsg(e)}`, errMsg(e))
         return
       }
       this.lastPollError = undefined
       const byName = new Map(alive.map((a) => [a.name, a]))
       let changed = false
       for (const [role, rt] of this.sessions) {
+        if (this.inStart.has(role)) continue // start 进行中，状态由 start 负责
         const entry = byName.get(rt.name)
         const before = rt.status
         let next: SessionStatus
         if (entry) {
           next = mapStatus(entry.status)
           if (rt.bgId !== entry.id || rt.sessionId !== entry.sessionId) {
-            rt.bgId = entry.id
-            rt.sessionId = entry.sessionId
-            changed = true
-            await this.updateRecord(rt.name, (p) => ({ ...(p as SessionRecord), bgId: entry.id, sessionId: entry.sessionId }))
+            try {
+              // 无记录（缺令牌）时不凭空创建残缺记录，仅更新内存。
+              if (this.records[rt.name]) {
+                await this.updateRecord(rt.name, (p) => ({ ...(p as SessionRecord), bgId: entry.id, sessionId: entry.sessionId }))
+              }
+              rt.bgId = entry.id
+              rt.sessionId = entry.sessionId
+              this.lastWriteError = undefined
+              changed = true
+            } catch (e) {
+              // 写失败：不更新内存 id，下个 tick 重试；不影响其余角色。
+              if (errMsg(e) !== this.lastWriteError) {
+                this.lastWriteError = errMsg(e)
+                await this.logEvent('error', 'sessions', `刷新 sessions.json 失败：${errMsg(e)}`).catch(() => undefined)
+              }
+            }
           }
-          if (rt.cwd !== entry.cwd && rt.cwd === '') rt.cwd = entry.cwd
+          if (rt.cwd === '') rt.cwd = entry.cwd
           if (next !== 'starting') this.startedAt.delete(role)
         } else if (before === 'failed') {
           continue
-        } else if (before === 'starting' && Date.now() - (this.startedAt.get(role) ?? 0) < START_GRACE_MS) {
+        } else if (before === 'starting') {
+          if (Date.now() - (this.startedAt.get(role) ?? 0) < START_GRACE_MS) continue
+          this.startedAt.delete(role)
+          rt.status = 'failed'
+          rt.error = `会话 ${rt.name} 启动后 ${START_GRACE_MS / 1000} 秒仍未出现（无 pid），判定启动失败`
+          changed = true
+          await this.logEvent('error', rt.name, rt.error)
           continue
         } else {
           next = 'offline'
@@ -325,15 +439,18 @@ export class SessionManager extends EventEmitter {
       }
       if (changed) this.emitChange()
     } catch (e) {
-      const msg = errMsg(e)
-      if (msg !== this.lastPollError) {
-        this.lastPollError = msg
-        await this.logEvent('error', 'sessions', `轮询处理失败：${msg}`).catch(() => undefined)
-      }
+      await this.logPollError(`轮询处理失败：${errMsg(e)}`, errMsg(e)).catch(() => undefined)
     } finally {
       this.polling = false
       this.emit('polled')
     }
+  }
+
+  /** 同一错误只写一次事件，直到错误键变化或一次成功的 listAlive 重置。 */
+  private async logPollError(text: string, key: string): Promise<void> {
+    if (key === this.lastPollError) return
+    this.lastPollError = key
+    await this.logEvent('error', 'sessions', text)
   }
 
   // ---- env self-check ----
