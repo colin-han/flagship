@@ -1,4 +1,5 @@
-import type { ProjectConfig, SessionConfig } from '@shared/types'
+import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
+import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
 
 /** 与主进程 projectStore 的 slug 规则一致，仅用于即时反馈。 */
 export const SLUG_RE = /^[a-z][a-z0-9-]{1,30}$/
@@ -62,6 +63,8 @@ export interface ProjectSettingsForm {
   worktreeSetup: string
   /** 空表示用默认（900 秒） */
   timeoutSec: string
+  /** 附加提示词：common / worker / 角色名 → markdown（空白表示没有） */
+  extra: Record<string, string>
 }
 
 export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
@@ -69,7 +72,8 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     name: cfg.name,
     goal: cfg.goal,
     worktreeSetup: cfg.worktreeSetup?.command ?? '',
-    timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec)
+    timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec),
+    extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
   }
 }
 
@@ -81,6 +85,9 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
     const n = Number(f.timeoutSec)
     if (!Number.isInteger(n) || n < 1 || n > 86_400) return '超时必须是 1-86400 之间的整数（秒）'
   }
+  for (const [k, v] of Object.entries(f.extra)) {
+    if (v.length > EXTRA_PROMPT_MAX) return `附加提示词（${k}）超过 ${EXTRA_PROMPT_MAX} 字符`
+  }
   return null
 }
 
@@ -88,8 +95,8 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; worktreeSetup?: { command: string; timeoutSec?: number } | null } | undefined {
-  const patch: { name?: string; goal?: string; worktreeSetup?: { command: string; timeoutSec?: number } | null } = {}
+): { name?: string; goal?: string; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
+  const patch: { name?: string; goal?: string; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   const command = f.worktreeSetup.trim()
@@ -100,5 +107,13 @@ export function settingsPatchOf(
   } else if (before?.command !== command || before?.timeoutSec !== timeout) {
     patch.worktreeSetup = { command, ...(timeout === undefined ? {} : { timeoutSec: timeout }) }
   }
+  const nextExtra = normalizeExtraPrompts(f.extra)
+  if (JSON.stringify(sortKeys(nextExtra)) !== JSON.stringify(sortKeys(cfg.extraPrompts))) patch.extraPrompts = nextExtra ?? null
   return Object.keys(patch).length > 0 ? patch : undefined
+}
+
+function sortKeys(o: ExtraPrompts | undefined): Array<[string, string | undefined]> {
+  return Object.entries(o ?? {})
+    .filter(([, v]) => v !== undefined && v.trim() !== '')
+    .sort(([a], [b]) => a.localeCompare(b))
 }

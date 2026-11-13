@@ -107,3 +107,18 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsFormProblem({ ...f, timeoutSec: '' })).toBeNull()
   })
 })
+
+describe('附加提示词表单 (TK-44)', () => {
+  const base = buildProjectConfig(form, defaults)
+  it('settingsPatchOf：没改不提交；改了提交规整后的整份 map；清空为 null', () => {
+    expect(settingsPatchOf(base, settingsFormOf(base))).toBeUndefined()
+    const f = { ...settingsFormOf(base), extra: { reviewer: 'R', worker: '  ' } }
+    expect(settingsPatchOf(base, f)).toEqual({ extraPrompts: { reviewer: 'R' } })
+    const cfg = { ...base, extraPrompts: { reviewer: 'R' } }
+    expect(settingsPatchOf(cfg, settingsFormOf(cfg))).toBeUndefined()
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), extra: { reviewer: '  ' } })).toEqual({ extraPrompts: null })
+  })
+  it('settingsFormProblem：超长附加提示词被拦下', () => {
+    expect(settingsFormProblem({ ...settingsFormOf(base), extra: { common: 'x'.repeat(20_001) } })).toContain('超过')
+  })
+})

@@ -17,6 +17,7 @@ export interface WorktreeSetup {
   /** 超时秒数，默认 900 */
   timeoutSec?: number
 }
+export type ExtraPrompts = { common?: string; worker?: string } & Record<string, string | undefined>
 export interface ProjectConfig {
   slug: string
   name: string
@@ -26,6 +27,8 @@ export interface ProjectConfig {
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
   worktreeSetup?: WorktreeSetup
+  /** 项目级附加提示词（markdown）：common 给所有会话，worker 给所有 worker，其余键按角色名 */
+  extraPrompts?: ExtraPrompts
   sessions: SessionConfig[]
 }
 export interface EnvProfile {

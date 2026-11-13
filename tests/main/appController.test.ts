@@ -991,6 +991,20 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect((await store().get('alpha'))?.worktreeSetup).toBeUndefined()
   })
 
+  it('updateProjectSettings：附加提示词写入配置并刷新提示词文件；非法键被拒绝；空值清除', async () => {
+    await controller.openProject(1, 'alpha')
+    const saved = await controller.updateProjectSettings(1, { extraPrompts: { reviewer: '合并按子仓库分别 merge --no-ff', common: '  ' } })
+    expect(saved.extraPrompts).toEqual({ reviewer: '合并按子仓库分别 merge --no-ff' })
+    expect((await store().get('alpha'))?.extraPrompts).toEqual({ reviewer: '合并按子仓库分别 merge --no-ff' })
+    const reviewer = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
+    expect(reviewer).toContain('## 本项目约定')
+    expect(reviewer).toContain('合并按子仓库分别 merge --no-ff')
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'architect.md'), 'utf8')).not.toContain('## 本项目约定')
+    await expect(controller.updateProjectSettings(1, { extraPrompts: { 'Bad Key': 'x' } })).rejects.toThrow('不合法')
+    expect((await controller.updateProjectSettings(1, { extraPrompts: null })).extraPrompts).toBeUndefined()
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')).not.toContain('## 本项目约定')
+  })
+
   it('addWorker 拒绝未知 env profile，且不改配置', async () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'nope' })).rejects.toThrow('未知的 env profile')

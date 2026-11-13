@@ -278,3 +278,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .over-limit { color: var(--red); }
 
 .session-alert { color: var(--orange); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 项目设置：附加提示词 */
+.extra-prompts { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.extra-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.extra-prompts textarea { width: 100%; box-sizing: border-box; resize: vertical; }

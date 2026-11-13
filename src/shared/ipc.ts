@@ -1,6 +1,7 @@
 import type {
   Discussion,
   DiscussionStatus,
+  ExtraPrompts,
   FlagshipEvent,
   ProjectConfig,
   SessionConfig,
@@ -103,7 +104,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   listEnvProfiles(): Promise<string[]>
