@@ -10,6 +10,7 @@ import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/
 import type { ToolContext } from '../../../src/main/mcp/tools'
 import type { SessionManager } from '../../../src/main/session/sessionManager'
 import { BoardStore } from '../../../src/main/store/boardStore'
+import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { ProjectConfig } from '../../../src/shared/types'
 
@@ -31,6 +32,8 @@ const project: ProjectConfig = {
 let dir: string
 let events: EventLog
 let board: BoardStore
+let memory: MemoryStore
+let memoryChanges: string[]
 let server: { close(): Promise<void> } | undefined
 let port: number
 const clients: Client[] = []
@@ -58,6 +61,8 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'mcp-'))
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
+  memory = new MemoryStore(dir)
+  memoryChanges = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -70,7 +75,9 @@ beforeEach(async () => {
         sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer' },
         board,
         events,
-        sessions
+        sessions,
+        memory,
+        onMemoryChanged: (role) => void memoryChanges.push(role)
       } satisfies ToolContext
     }
   })
@@ -340,6 +347,54 @@ describe('mcp server', () => {
     const tools = (await w.listTools()).tools
     expect(tools.find((t) => t.name === 'post_to_user')?.description).toContain('已废弃')
     expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['message_to_user', 'question_to_user']))
+  })
+
+  it('memory_get / memory_append / memory_update：按角色存取，写 memory_updated 事件并触发提示词刷新回调', async () => {
+    const w = await connect('p-worker')
+    const empty = await call(w, 'memory_get')
+    expect(empty.content[0].text).toContain('（空）')
+    const version = /version: (\w+)/.exec(empty.content[0].text)?.[1] ?? ''
+    expect((await call(w, 'memory_append', { note: '提交信息用英文' })).isError).toBeFalsy()
+    const got = await call(w, 'memory_get')
+    expect(got.content[0].text).toContain('提交信息用英文')
+    expect(got.content[0].text).toContain('最后修改：p-worker')
+    expect((await memory.read('worker')).content).toContain('提交信息用英文') // 按角色（sessionNames: worker → p-worker）存放
+    const v2 = /version: (\w+)/.exec(got.content[0].text)?.[1] ?? ''
+    expect(v2).not.toBe(version)
+    // 整理：version 正确 → 成功
+    expect((await call(w, 'memory_update', { content: '- 整理后\n', version: v2 })).isError).toBeFalsy()
+    expect((await memory.read('worker')).content).toBe('- 整理后\n')
+    const all = await events.list()
+    expect(all.filter((e) => e.kind === 'memory_updated').map((e) => [e.actor, e.ref])).toEqual([
+      ['p-worker', 'worker'],
+      ['p-worker', 'worker']
+    ])
+    expect(memoryChanges).toEqual(['worker', 'worker'])
+  })
+
+  it('memory_update 的 version 过期（用户或别人刚改过）：拒绝，返回当前内容，不覆盖', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'memory_append', { note: 'a' })
+    const stale = /version: (\w+)/.exec((await call(w, 'memory_get')).content[0].text)?.[1] ?? ''
+    await memory.update('worker', '用户在界面改的内容\n', stale, 'user')
+    const r = await call(w, 'memory_update', { content: '我的整理', version: stale })
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('刚被修改过')
+    expect(r.content[0].text).toContain('用户在界面改的内容')
+    expect((await memory.read('worker')).content).toBe('用户在界面改的内容\n')
+  })
+
+  it('memory_append 超过 16KB 上限：拒绝并提示整理；各角色的 memory 互相隔离', async () => {
+    const w = await connect('p-worker')
+    const r = await connect('p-reviewer')
+    await call(w, 'memory_append', { note: 'worker 的' })
+    expect((await call(r, 'memory_get')).content[0].text).toContain('（空）')
+    const v = /version: (\w+)/.exec((await call(w, 'memory_get')).content[0].text)?.[1] ?? ''
+    await call(w, 'memory_update', { content: 'x'.repeat(16 * 1024), version: v })
+    const big = await call(w, 'memory_append', { note: '再来一条' })
+    expect(big.isError).toBe(true)
+    expect(big.content[0].text).toContain('memory_update 整理')
+    expect((await call(w, 'memory_append', { note: '   ' })).isError).toBe(true)
   })
 
   it('message_to_user, route_note, project_info and session_hello', async () => {

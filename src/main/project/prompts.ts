@@ -10,6 +10,7 @@ import { isWorker, taskFilterSummary } from '../../shared/roles'
 import type { ProjectConfig } from '../../shared/types'
 import { BUILTIN_PROFILES } from '../session/envProfile'
 import { writeFileAtomic } from '../store/atomicFile'
+import { MemoryStore } from '../store/memoryStore'
 
 export interface PromptVars {
   slug: string
@@ -23,6 +24,8 @@ export interface PromptVars {
   workerRoles?: string[]
   /** worker 角色 → 取任务过滤说明（markdown） */
   taskFilters?: Record<string, string>
+  /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
+  memories?: Record<string, string>
 }
 
 /** 由项目配置生成渲染提示词所需的变量（创建项目 / 打开项目 / 增删改会话时共用）。 */
@@ -118,7 +121,13 @@ ${filter}
     return neutralize(v)
   })
   if (out.includes('{{')) throw new Error(`渲染 ${role} 提示词失败：存在无法识别的占位符`)
-  return out
+  return `${out}${memorySection(role, vars.memories?.[role] ?? '')}`
+}
+
+/** 提示词末尾的"你的 memory"：让该角色的持久性指令进入系统上下文（用户内容里的 `{{` 会被打散）。 */
+function memorySection(role: string, content: string): string {
+  const body = content.trim() === '' ? '（目前为空）' : neutralize(content.trimEnd())
+  return `\n## 你的 memory\n\n这是你（角色 \`${role}\`）的专属记忆文件，记录用户和其他会话给过你的**持久性指令与偏好**、被纠正过的做法、项目约定。**行动前以它为准**；有新的持久性指令时用 \`memory_append\` 记下，过时或冲突的条目用 \`memory_update\` 整理。\n\n${body}\n`
 }
 
 /** 会话启动时作为首条消息传给 claude 的初始提示（不得以 / 或 ! 开头）。 */
@@ -135,7 +144,10 @@ export function promptFilePath(projectDir: string, role: string): string {
 
 /** 渲染并写出 `<projectDir>/prompts/<role>.md`，供 `--append-system-prompt-file` 使用。 */
 export async function writePromptFiles(projectDir: string, roles: string[], vars: PromptVars): Promise<void> {
-  const rendered = roles.map((role) => [role, renderPrompt(role, vars)] as const)
+  // 每个角色的 memory 随提示词一起写入：会话启动 / 重启时它们读到最新的 memory。
+  const memory = new MemoryStore(projectDir)
+  const memories = Object.fromEntries(await Promise.all(roles.map(async (role) => [role, (await memory.read(role)).content] as const)))
+  const rendered = roles.map((role) => [role, renderPrompt(role, { ...vars, memories })] as const)
   await mkdir(join(projectDir, 'prompts'), { recursive: true })
   for (const [role, text] of rendered) await writeFileAtomic(promptFilePath(projectDir, role), text)
 }

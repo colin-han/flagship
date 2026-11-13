@@ -6,9 +6,11 @@ import {
   IDLE_UPDATE,
   IPC_PUSH,
   type InstallOutcome,
+  type MemoryView,
   type ReleaseLevel,
   type ReleaseOutcome,
   type ReleaseState,
+  type SaveMemoryResult,
   type SessionAction,
   type UpdateState
 } from '../shared/ipc'
@@ -42,6 +44,7 @@ import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
+import { MemoryConflictError, MemoryStore } from './store/memoryStore'
 import {
   countTaskChanges,
   countUnfinished,
@@ -76,6 +79,8 @@ export interface AppSettings {
 
 export const DEFAULT_SELF_PROJECT = 'flagship'
 export const DEFAULT_RELEASE_BRANCH = 'main'
+/** 用户在界面修改 memory 后注入给该会话的通知。 */
+const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
@@ -198,8 +203,10 @@ interface ProjectContext {
   lastBridgeError?: string
   /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
   activated: boolean
-  /** task-manager 的例行走查注入（有 task-manager 会话时按需创建） */
-  reviewInjector?: SessionInjector
+  /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
+  injectors: Map<string, SessionInjector>
+  /** 各角色的专属 memory */
+  memory: MemoryStore
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }
@@ -325,7 +332,7 @@ export class AppController {
         ctx.lastBridgeError = undefined
         ctx.bridge.flush()
       }
-      if (ctx && name === ctx.sessionNames['task-manager']) ctx.reviewInjector?.flush()
+      ctx?.injectors.get(name)?.flush()
     })
   }
 
@@ -430,7 +437,7 @@ export class AppController {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir) }
     return ctx
   }
 
@@ -481,14 +488,14 @@ export class AppController {
       this.pushProject(slug, IPC_PUSH.sessions, list)
       this.syncPty(ctx, list)
       ctx.bridge.flush()
-      ctx.reviewInjector?.flush()
+      this.flushInjectors(ctx)
     })
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
       if (!ctx.activated) return
       this.syncPty(ctx, ctx.sessions.list())
       ctx.bridge.flush()
-      ctx.reviewInjector?.flush()
+      this.flushInjectors(ctx)
     })
   }
 
@@ -765,6 +772,67 @@ export class AppController {
     ctx.bridge.userInput(text, event.seq, mentions)
   }
 
+  /** 某会话的注入队列（按需创建）：只在会话空闲时写出，忙碌时排队。 */
+  private injectorFor(ctx: ProjectContext, sessionName: string): SessionInjector {
+    let inj = ctx.injectors.get(sessionName)
+    if (!inj) {
+      inj = new SessionInjector({
+        write: (n, text) => this.ptyHub.write(n, text),
+        sessionName,
+        getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
+        onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
+      })
+      ctx.injectors.set(sessionName, inj)
+    }
+    return inj
+  }
+
+  private flushInjectors(ctx: ProjectContext): void {
+    for (const inj of ctx.injectors.values()) inj.flush()
+  }
+
+  // ---- 各角色专属 memory（TK-34） ----
+
+  private requireRole(ctx: ProjectContext, role: string): void {
+    if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+  }
+
+  async getMemory(windowId: WindowId, role: string): Promise<MemoryView> {
+    const ctx = this.requireBound(windowId)
+    this.requireRole(ctx, role)
+    return ctx.memory.read(role)
+  }
+
+  /**
+   * 用户在界面保存某角色的 memory：version 不符（agent 刚改过）时不覆盖，带回当前内容；
+   * 成功后重写该角色的提示词（重启后生效）、记 memory_updated 事件，并通知该会话重新读取（它忙时排队）。
+   */
+  async saveMemory(windowId: WindowId, role: string, content: string, version: string): Promise<SaveMemoryResult> {
+    const ctx = this.requireBound(windowId)
+    this.requireRole(ctx, role)
+    let memory: MemoryView
+    try {
+      memory = await ctx.memory.update(role, content, version, USER)
+    } catch (e) {
+      if (e instanceof MemoryConflictError) return { ok: false, current: e.current }
+      throw e
+    }
+    await ctx.events.append({ actor: USER, kind: 'memory_updated', ref: role, text: `用户修改了 ${role} 的 memory` })
+    await this.refreshPromptOf(ctx, role)
+    const name = ctx.sessionNames[role]
+    if (name) this.injectorFor(ctx, name).enqueueOnce('memory-updated', MEMORY_UPDATED_MESSAGE)
+    return { ok: true, memory }
+  }
+
+  /** memory 变化后重写该角色的提示词文件：之后启动 / 重启的会话读到最新内容。 */
+  private async refreshPromptOf(ctx: ProjectContext, role: string): Promise<void> {
+    try {
+      await writePromptFiles(ctx.dir, [role], this.promptVarsOf(ctx.cfg))
+    } catch (e) {
+      console.error(`[memory] 重写 ${role} 的提示词失败：`, errMsg(e))
+    }
+  }
+
   // ---- task-manager 例行走查（TK-33） ----
 
   /** 开始定期检查是否该让 task-manager 走查未完成任务。 */
@@ -808,14 +876,8 @@ export class AppController {
     const changes = countTaskChanges(events, state.seq)
     const unfinished = countUnfinished(await ctx.board.listTasks())
     if (!shouldReview({ now, lastAt: state.at, intervalMin, changes, unfinished, hasTaskManager: true })) return
-    ctx.reviewInjector ??= new SessionInjector({
-      write: (n, text) => this.ptyHub.write(n, text),
-      sessionName: name,
-      getStatus: () => ctx.sessions.list().find((r) => r.name === name)?.status,
-      onError: (e) => console.error(`[走查] 向 ${name} 注入走查事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
-    })
     this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
-    ctx.reviewInjector.enqueueOnce('task-review', reviewMessage(changes))
+    this.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes))
     await ctx.events.append({
       actor: APP_EVENT_ACTOR,
       kind: 'task_review',
@@ -1170,7 +1232,9 @@ export class AppController {
       sessionNames: ctx.sessionNames,
       board: ctx.board,
       events: ctx.events,
-      sessions: ctx.sessions
+      sessions: ctx.sessions,
+      memory: ctx.memory,
+      onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role)
     }
   }
 
