@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { validateWorkerName } from '@shared/roles'
+import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 import { CUSTOM_MODEL, MODEL_PRESETS, modelChoiceOf, resolveModel } from '../workerForm'
 
 /** 模型（haiku / sonnet / opus / 自定义）与 env profile 的编辑控件，新增与修改 worker 共用。 */
@@ -55,10 +56,14 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const model = resolveModel(choice, custom)
   const options = profiles.includes(envProfile) || envProfile === '' ? profiles : [envProfile, ...profiles]
   const changed = model !== initial.model || envProfile !== initial.envProfile || taskFilter.trim() !== initial.taskFilter.trim()
+  // 有未提交的修改或进行中的提交：新版本安装后的自动重启会等待。
+  const dirty = nameMode ? trimmedName !== '' || taskFilter.trim() !== '' || changed : changed
+  useRestartBlocker(nameMode ? 'worker-form:new' : `worker-form:edit`, dirty || busy)
   const disabled = busy || model === undefined || envProfile === '' || nameError !== undefined || (requireChange === true && !changed)
 
   return (
     <div className="worker-form">
+      <RestartHint active={dirty || busy} />
       {nameMode ? (
         <label>
           <span>名字（选填，如 ui-worker；不填则分配下一个 worker-N，创建后不可改名）</span>

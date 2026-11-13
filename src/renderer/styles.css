@@ -224,3 +224,5 @@ button, select, textarea { font: inherit; color: inherit; }
 .worker-form .field-error { color: var(--red); font-size: 12px; font-style: normal; }
 
 .tag-worker { color: var(--accent); border-color: var(--accent); }
+.update-banner-actions { display: flex; gap: 6px; flex: none; }
+.restart-hint { color: var(--orange); font-size: 12px; }

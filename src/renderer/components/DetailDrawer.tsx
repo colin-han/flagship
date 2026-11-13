@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import { isTaskDone } from '../attention'
 import { Markdown } from './Markdown'
 import { isWorker } from '@shared/roles'
+import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
@@ -27,6 +28,8 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
+  const dirty = draft.trim() !== '' || busy
+  useRestartBlocker(`discussion-reply:${d.id}`, dirty)
 
   const changeStatus = async (status: DiscussionStatus): Promise<void> => {
     setError(null)
@@ -74,6 +77,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         <Markdown>{d.body}</Markdown>
       </div>
       <div className="drawer-reply">
+        <RestartHint active={dirty} />
         <textarea
           rows={4}
           value={draft}
@@ -182,6 +186,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const [pendingRestart, setPendingRestart] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const removable = config !== undefined && isWorker(config)
+  useRestartBlocker(`worker-detail:${s.role}`, busy)
   const hasFilter = config !== undefined && isWorker(config)
 
   const save = async (v: WorkerConfigValue): Promise<void> => {

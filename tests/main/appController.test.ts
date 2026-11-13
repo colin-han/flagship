@@ -2,9 +2,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import { AppController, type WindowHost } from '../../src/main/appController'
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
+import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
@@ -37,6 +39,7 @@ let existing: Set<number>
 let ptyData: Map<string, (d: string) => void>
 let controller: AppController
 let focusedWindows: Set<number>
+let relaunches: number
 let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
@@ -51,7 +54,7 @@ const host: WindowHost = {
   exists: (id) => existing.has(id),
   onWindowProject: (id, p) => void titles.set(id, p ? p.name : null),
   confirm: () => Promise.resolve(true),
-  relaunch: () => undefined,
+  relaunch: () => void relaunches++,
   isFocused: (id) => focusedWindows.has(id),
   createWindow: () => {
     const id = nextWindow++
@@ -135,6 +138,7 @@ beforeEach(async () => {
   titles = new Map()
   existing = new Set([1, 2, 3])
   focusedWindows = new Set()
+  relaunches = 0
   nextWindow = 10
   notifications = []
   ptyData = new Map()
@@ -346,19 +350,29 @@ describe('系统通知 (D4)', () => {
   })
 })
 
-describe('新版本提示 (A1)', () => {
-  const git = (args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-parse' ? 'b'.repeat(40) : '4')
-  const make = (enabled: boolean): AppController =>
-    makeController({ settings: { selfProject: 'alpha' }, update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args) } })
+describe('新版本提示与自动更新 (A1)', () => {
+  const HEAD = 'b'.repeat(40)
+  const git = (args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-parse' ? HEAD : '4')
+  const make = (enabled: boolean, settings: { autoUpdate?: boolean } = { autoUpdate: false }, update: Record<string, unknown> = {}): AppController =>
+    makeController({
+      settings: { selfProject: 'alpha', ...settings },
+      update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), ...update }
+    })
+  const fakeInstall = (code: number): SpawnFn => () => {
+    const child = new EventEmitter()
+    queueMicrotask(() => child.emit('close', code))
+    return child as never
+  }
 
-  it('只有 app 自身项目的窗口收到更新状态，其他项目窗口为 null', async () => {
+  it('autoUpdate=false：只有 app 自身项目的窗口收到 available 状态，其他项目窗口为 idle', async () => {
     controller.dispose()
     controller = make(true)
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toEqual({ behind: 4, branch: 'main' }))
-    expect(await controller.getUpdateStatus(2)).toBeNull()
-    expect(sentTo(1, IPC_PUSH.updateStatus).at(-1)?.args[0]).toEqual({ behind: 4, branch: 'main' })
+    const available = { phase: 'available', behind: 4, branch: 'main', head: HEAD }
+    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toEqual(available))
+    expect(await controller.getUpdateStatus(2)).toEqual({ phase: 'idle' })
+    expect(sentTo(1, IPC_PUSH.updateStatus).at(-1)?.args[0]).toEqual(available)
     expect(sentTo(2, IPC_PUSH.updateStatus)).toHaveLength(0)
     await expect(controller.installUpdate(2)).rejects.toThrow('不是 app 自身项目')
   })
@@ -367,23 +381,71 @@ describe('新版本提示 (A1)', () => {
     controller.dispose()
     let head = 'a'.repeat(40)
     controller = makeController({
-      settings: { selfProject: 'alpha' },
+      settings: { selfProject: 'alpha', autoUpdate: false },
       update: { enabled: true, build: 'a'.repeat(40), git: (_c, args) => Promise.resolve(args[0] === 'rev-parse' ? head : '1') }
     })
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(sentTo(1, IPC_PUSH.updateStatus).length).toBeGreaterThan(0))
-    expect(await controller.getUpdateStatus(1)).toBeNull()
+    expect(await controller.getUpdateStatus(1)).toEqual({ phase: 'idle' })
     head = 'b'.repeat(40)
     const ctx = await controller.resolveMcp('alpha', 'alpha-reviewer', 'tok-alpha-reviewer')
     await ctx?.events.append({ actor: 'alpha-reviewer', kind: 'merge_result', text: '已合并' })
-    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toEqual({ behind: 1, branch: 'main' }))
+    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'available', behind: 1 }))
   })
 
   it('dev 模式（enabled=false）没有更新状态', async () => {
     controller.dispose()
     controller = make(false)
     await controller.openProject(1, 'alpha')
-    expect(await controller.getUpdateStatus(1)).toBeNull()
+    expect(await controller.getUpdateStatus(1)).toEqual({ phase: 'idle' })
+  })
+
+  it('autoUpdate（默认）：自动构建安装并推送状态；有窗口输入未提交时等待，全部提交完才重启', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    // 窗口 2（另一个项目）里有未提交的输入：任一窗口占用都会让自动重启等待
+    await controller.reportRestartBlocked(2, true)
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    const phases = sentTo(1, IPC_PUSH.updateStatus).map((x) => (x.args[0] as { phase: string }).phase)
+    expect(phases).toEqual(expect.arrayContaining(['building', 'installed']))
+    expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'installed', autoRestart: true })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(relaunches).toBe(0)
+    // 窗口 2 提交完 → 立即重启
+    await controller.reportRestartBlocked(2, false)
+    await vi.waitFor(() => expect(relaunches).toBe(1))
+  })
+
+  it('占用中的窗口被关闭也算"干净"：关闭后等待中的重启立即执行', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    await controller.reportRestartBlocked(2, true)
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    expect(relaunches).toBe(0)
+    controller.windowClosed(2)
+    await vi.waitFor(() => expect(relaunches).toBe(1))
+  })
+
+  it('自动构建失败：发系统通知（notifications=false 时不发），状态为 failed', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(1) })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('failed'))
+    expect(notifications.map((n) => n.title)).toEqual(['新版本构建失败'])
+
+    controller.dispose()
+    notifications = []
+    controller = makeController({
+      settings: { selfProject: 'alpha', notifications: false },
+      update: { enabled: true, build: 'a'.repeat(40), git: (_c, args) => git(args), spawn: fakeInstall(1) }
+    })
+    await controller.openProject(3, 'alpha')
+    await vi.waitFor(async () => expect((await controller.getUpdateStatus(3)).phase).toBe('failed'))
+    expect(notifications).toEqual([])
   })
 })
 
