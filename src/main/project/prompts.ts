@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import architectTpl from '../../../resources/prompts/architect.md?raw'
 import commonTpl from '../../../resources/prompts/common.md?raw'
 import reviewerTpl from '../../../resources/prompts/reviewer.md?raw'
+import taskManagerTpl from '../../../resources/prompts/task-manager.md?raw'
 import triageTpl from '../../../resources/prompts/triage.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
 import { BUILTIN_PROFILES } from '../session/envProfile'
@@ -27,13 +28,14 @@ export function envKeysFor(role: string, envProfiles: Record<string, string>): s
   return [...new Set([...profile.clear, ...Object.keys(profile.set)])]
 }
 
-type Template = 'triage' | 'architect' | 'worker' | 'reviewer'
+type Template = 'triage' | 'architect' | 'worker' | 'reviewer' | 'task-manager'
 
 const TEMPLATES: Record<Template, string> = {
   triage: triageTpl,
   architect: architectTpl,
   worker: workerTpl,
-  reviewer: reviewerTpl
+  reviewer: reviewerTpl,
+  'task-manager': taskManagerTpl
 }
 
 const WORKER_RE = /^worker-\d+$/
@@ -41,7 +43,7 @@ const PLACEHOLDER_RE = /\{\{\s*([\w.-]+)\s*\}\}/g
 
 function templateOf(role: string): Template {
   if (WORKER_RE.test(role)) return 'worker'
-  if (role === 'triage' || role === 'architect' || role === 'reviewer') return role
+  if (role === 'triage' || role === 'architect' || role === 'reviewer' || role === 'task-manager') return role
   throw new Error(`没有角色 ${role} 的提示词模板`)
 }
 
@@ -65,6 +67,9 @@ export function renderPrompt(role: string, vars: PromptVars): string {
     mainBranch: vars.mainBranch,
     goal: vars.goal.trim() || '（未填写）',
     roster,
+    taskManagerTarget: vars.sessionNames['task-manager']
+      ? `\`${vars.sessionNames['task-manager']}\``
+      : '名单中目前没有 task-manager，这类指令也转给 architect',
     envKeys: envKeysFor(role, vars.envProfiles).join(' ')
   }
   const out = tpl.replace(PLACEHOLDER_RE, (_m, key: string) => {

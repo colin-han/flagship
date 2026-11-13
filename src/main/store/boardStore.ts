@@ -304,7 +304,7 @@ export class BoardStore {
   async updateTask(
     id: string,
     actor: string,
-    patch: { status?: TaskStatus; note?: string; conflicts?: string[] }
+    patch: { status?: TaskStatus; note?: string; conflicts?: string[]; priority?: Priority; title?: string }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
@@ -317,13 +317,29 @@ export class BoardStore {
       }
       if (patch.conflicts !== undefined) doc.conflicts = patch.conflicts
       const now = new Date()
-      if (patch.note !== undefined) {
-        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${patch.note.trim()}\n`
+      const trace: string[] = []
+      const fromPriority = doc.priority
+      if (patch.priority !== undefined && patch.priority !== fromPriority) {
+        doc.priority = patch.priority
+        trace.push(`优先级 ${fromPriority} → ${patch.priority}`)
+      }
+      const fromTitle = doc.title
+      const nextTitle = patch.title?.trim()
+      if (patch.title !== undefined && nextTitle === '') throw new Error('标题不能为空')
+      if (nextTitle !== undefined && nextTitle !== fromTitle) {
+        doc.title = nextTitle
+        trace.push(`标题「${fromTitle}」→「${nextTitle}」`)
+      }
+      if (patch.note !== undefined) trace.push(patch.note.trim())
+      for (const line of trace) {
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${line}\n`
       }
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc)
       const parts: string[] = []
       if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}`)
+      if (doc.priority !== fromPriority) parts.push(`优先级 ${fromPriority} → ${doc.priority}`)
+      if (doc.title !== fromTitle) parts.push('修改标题')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
       await this.events.append({

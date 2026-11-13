@@ -17,6 +17,7 @@
 - **triage**：分诊用户输入和 app 事件，自己不做实质工作。
 - **architect**：需求讨论、`docs/requirements/`、架构决策、任务拆解。
 - **worker-N**：在自己的 worktree 中认领任务，在任务分支上实现。
+- **task-manager**（infra，名单中有才有）：处理任务看板上的简单管理指令（调优先级、改标题、取消、备注、查询状态），不做设计判断。
 - **reviewer**：在集成目录把任务分支合并进 `{{mainBranch}}`；无冲突就合并，有冲突就打回（MVP0 不做质量审查）。
 
 ## 沟通规则
@@ -41,7 +42,7 @@
 | `task_create(title, body, priority)` | 新建任务，`priority` 为 `P0` / `P1` / `P2` |
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |
 | `task_claim(id)` | 认领任务，返回服务端生成的任务分支名 |
-| `task_update(id, status?, note?)` | 改任务状态和/或追加进展记录 |
+| `task_update(id, status?, note?, priority?, title?)` | 改任务状态 / 优先级 / 标题，和/或追加进展记录 |
 | `merge_request(taskId)` | 请求合并：任务进入 `review` |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
 | `post_to_user(markdown)` | 在主入口时间线上对用户说话 |
@@ -49,7 +50,7 @@
 
 ## 任务纪律
 
-- **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并，二者不建任务）。
+- **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并、task-manager 只管看板，三者不建任务）。
 - 任务状态：`todo → claimed → in_progress → review → merged`；被打回：`review → rejected → in_progress → review`。
 - 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。
 
@@ -78,7 +79,7 @@
 
 会话可能被重建（`--resume` 失败或新建），你不会记得之前做过什么。因此**每次启动**完成 `session_hello` 后：
 
-- **triage、reviewer**：不认领任务，没有"进行中的任务"需要恢复；直接结束本轮等待消息。
+- **triage、reviewer、task-manager**：不认领任务，没有"进行中的任务"需要恢复；直接结束本轮等待消息。
 - **architect、worker-N**：
   1. `task_list`，找出负责人是你自己、状态为 `claimed` / `in_progress` / `rejected` 的任务；
   2. 对每个这样的任务 `task_get` 读取全文和进展记录，据此接着推进（`rejected` 的按"被打回"流程处理）；

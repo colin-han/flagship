@@ -196,12 +196,18 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'task_update',
     {
-      description: '更新任务状态或追加进展',
-      inputSchema: { id: z.string(), status: taskStatus.optional(), note: z.string().optional() }
+      description: '更新任务：状态、优先级（P0/P1/P2）、标题，或追加进展记录；优先级与标题的修改会自动记入进展',
+      inputSchema: {
+        id: z.string(),
+        status: taskStatus.optional(),
+        note: z.string().optional(),
+        priority: z.enum(['P0', 'P1', 'P2']).optional(),
+        title: z.string().min(1).optional()
+      }
     },
-    ({ id, status, note }) =>
+    ({ id, status, note, priority, title }) =>
       guarded(async () => {
-        const t = await board.updateTask(id, session, { status: status as TaskStatus | undefined, note })
+        const t = await board.updateTask(id, session, { status: status as TaskStatus | undefined, note, priority, title })
         return `已更新任务 ${t.id}（${t.status}）`
       })
   )

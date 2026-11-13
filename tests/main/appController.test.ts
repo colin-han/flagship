@@ -19,7 +19,7 @@ const project = (slug: string): ProjectConfig => ({
   // 全部在主仓库运行，避免触发 worktree 逻辑；角色须是提示词模板支持的内置角色。
   sessions: defaultSessions().map((s) => ({ ...s, cwd: 'repo' as const }))
 })
-const ROLES = ['triage', 'architect', 'worker-1', 'reviewer']
+const ROLES = ['triage', 'architect', 'worker-1', 'reviewer', 'task-manager']
 
 interface Sent {
   windowId: number
@@ -264,6 +264,50 @@ describe('resolveMcp 不依赖窗口', () => {
   })
 })
 
+describe('旧项目补齐 task-manager (TK-11)', () => {
+  const legacyRoles = ['triage', 'architect', 'worker-1', 'reviewer']
+
+  async function seedLegacy(slug: string): Promise<void> {
+    const legacy = { ...project(slug), sessions: project(slug).sessions.filter((s) => legacyRoles.includes(s.role)) }
+    await new ProjectStore(paths).save(legacy)
+  }
+
+  it('打开缺少 task-manager 的项目：补入配置、写回 project.json、刷新提示词、启动会话并记事件', async () => {
+    await seedLegacy('gamma')
+    await controller.openProject(1, 'gamma')
+    const cfg = await new ProjectStore(paths).get('gamma')
+    expect(cfg?.sessions.map((s) => s.role)).toEqual([...legacyRoles, 'task-manager'])
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' })
+    expect((await controller.getSessions(1)).map((s) => s.role)).toContain('task-manager')
+    expect(started.map((s) => s.name)).toContain('gamma-task-manager')
+    const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
+    expect(triagePrompt).toContain('gamma-task-manager')
+    const events = await controller.listEvents(1)
+    const note = events.find((e) => e.text.includes('补入 task-manager'))
+    expect(note?.text).toContain('其他会话需重启')
+    expect(sentTo(1, IPC_PUSH.event).some((e) => (e.args[0] as { text: string }).text.includes('补入 task-manager'))).toBe(true)
+  })
+
+  it('已有上下文（先被 MCP 构建）的项目打开时同样补齐，且不重复补入', async () => {
+    await seedLegacy('gamma')
+    await new ProjectStore(paths).get('gamma')
+    // 先走 MCP 路径构建只服务 MCP 的上下文（无令牌，解析失败但上下文已建）
+    await controller.resolveMcp('gamma', 'gamma-triage', 'x')
+    await controller.openProject(1, 'gamma')
+    controller.windowClosed(1)
+    await controller.openProject(2, 'gamma')
+    const cfg = await new ProjectStore(paths).get('gamma')
+    expect(cfg?.sessions.filter((s) => s.role === 'task-manager')).toHaveLength(1)
+    expect((await controller.getSessions(2)).filter((s) => s.role === 'task-manager')).toHaveLength(1)
+    expect((await controller.listEvents(2)).filter((e) => e.text.includes('补入 task-manager'))).toHaveLength(1)
+  })
+
+  it('已有 task-manager 的项目不会被改动', async () => {
+    await controller.openProject(1, 'alpha')
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('补入'))).toBe(false)
+  })
+})
+
 describe('state.json 持久化与恢复', () => {
   it('记录各窗口打开的项目', async () => {
     await controller.openProject(1, 'alpha')
@@ -324,7 +368,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(r).toEqual({ role: 'worker-2' })
     // 配置
     const cfg = await store().get('alpha')
-    expect(cfg?.sessions.map((s) => s.role)).toEqual(['triage', 'architect', 'worker-1', 'reviewer', 'worker-2'])
+    expect(cfg?.sessions.map((s) => s.role)).toEqual([...ROLES, 'worker-2'])
     expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official' })
     // worktree 与会话启动
     expect(worktrees).toContain('/wt/worker-2')
@@ -336,8 +380,8 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(workerPrompt).toContain('`alpha-worker-2`')
     // 本窗口看到新会话与新配置；另一个项目的窗口不受影响
     expect((await controller.getSessions(1)).map((s) => s.role)).toContain('worker-2')
-    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).sessions).toHaveLength(5)
-    expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(5)
+    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).sessions).toHaveLength(ROLES.length + 1)
+    expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(ROLES.length + 1)
     // 再加一个继续递增
     expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
   })
@@ -345,7 +389,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
   it('addWorker 拒绝未知 env profile，且不改配置', async () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'nope' })).rejects.toThrow('未知的 env profile')
-    expect((await store().get('alpha'))?.sessions).toHaveLength(4)
+    expect((await store().get('alpha'))?.sessions).toHaveLength(ROLES.length)
   })
 
   it('addWorker 创建 worktree 失败时不写配置', async () => {
@@ -370,7 +414,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     existing.add(9)
     await c2.openProject(9, 'beta')
     await expect(c2.addWorker(9, { model: 'sonnet', envProfile: 'claude-official' })).rejects.toThrow('worktree 创建失败')
-    expect((await store().get('beta'))?.sessions).toHaveLength(4)
+    expect((await store().get('beta'))?.sessions).toHaveLength(ROLES.length)
     c2.dispose()
   })
 
@@ -406,7 +450,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     const r = await controller.removeWorker(1, 'worker-2')
     expect(r).toEqual({ worktree: '/wt/worker-2' })
     expect(stopped).toEqual(['alpha-worker-2'])
-    expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toEqual(['triage', 'architect', 'worker-1', 'reviewer'])
+    expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toEqual(ROLES)
     expect((await controller.getSessions(1)).map((s) => s.role)).not.toContain('worker-2')
     const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
     expect(reviewerPrompt).not.toContain('alpha-worker-2')

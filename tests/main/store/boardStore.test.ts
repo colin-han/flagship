@@ -63,6 +63,26 @@ describe('tasks', () => {
     expect(ALLOWED_TRANSITIONS.merged).toEqual([])
   })
 
+  it('updateTask 可改优先级与标题，并写入进展记录与事件', async () => {
+    await mk('旧标题')
+    const t = await board.updateTask('TK-1', 'p-task-manager', { priority: 'P0', title: '  新标题 ' })
+    expect(t).toMatchObject({ priority: 'P0', title: '新标题', status: 'todo' })
+    expect(t.body).toContain('p-task-manager：优先级 P1 → P0')
+    expect(t.body).toContain('标题「旧标题」→「新标题」')
+    expect(await board.getTask('TK-1')).toMatchObject({ priority: 'P0', title: '新标题' })
+    const last = (await events.list()).at(-1)
+    expect(last).toMatchObject({ kind: 'task_updated', ref: 'TK-1', actor: 'p-task-manager' })
+    expect(last?.text).toContain('优先级 P1 → P0')
+  })
+
+  it('优先级未变化时不写进展；空标题被拒绝', async () => {
+    await mk()
+    const before = (await board.getTask('TK-1')).body
+    const t = await board.updateTask('TK-1', 'x', { priority: 'P1' })
+    expect(t.body).toBe(before)
+    await expect(board.updateTask('TK-1', 'x', { title: '   ' })).rejects.toThrow('标题不能为空')
+  })
+
   it('rejected can go back to review but not to todo', async () => {
     await mk()
     await board.claimTask('TK-1', 'w', 'b')

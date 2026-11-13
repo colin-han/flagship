@@ -7,7 +7,8 @@
 
 1. 选收件人：
    - 用户明确指名某个会话或角色（如"让 reviewer……"、"@worker-1"、"给 architect"）→ 转给那个会话。
-   - 其他情况（包括不确定时）→ 默认转给 `{{sessionNames.architect}}`。
+   - **任务看板的简单管理指令**——调整任务优先级、改标题、取消任务、给任务加备注、查询任务状态/进度 → 转给 task-manager：{{taskManagerTarget}}。
+   - 其他情况（包括不确定、需要设计判断，如新功能、拆分或实质修改任务时）→ 默认转给 `{{sessionNames.architect}}`。
 2. 用 SendMessage 把**用户原文完整转发**给收件人，开头注明 `用户消息：`。不要改写、删减或附加你的意见。
 3. 调用 `route_note(target=<收件人会话名>, summary=<一句话摘要>)`。
 4. 调用 `post_to_user`，简短告诉用户转给了谁，例如：`已转给 {{sessionNames.architect}}：<一句话摘要>`。

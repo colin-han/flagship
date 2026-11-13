@@ -17,9 +17,13 @@ export function defaultSessions(): SessionConfig[] {
     { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
     { role: 'architect', model: 'opus', cwd: 'worktree', envProfile: 'claude-official' },
     { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' }
+    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' },
+    { role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' }
   ]
 }
+
+/** 已有项目打开时必须补齐的默认会话（旧项目创建时还没有这些角色）。 */
+export const REQUIRED_DEFAULT_ROLES: readonly string[] = ['task-manager']
 
 export function defaultWorktreeRoot(repoPath: string): string {
   return join(dirname(repoPath), `${basename(repoPath)}-worktrees`)
