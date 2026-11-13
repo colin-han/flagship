@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -149,6 +149,15 @@ describe('SessionManager', () => {
 
   it('sessions.json (contains MCP tokens) is written with mode 0600', async () => {
     await make().start('triage')
+    expect((await stat(sessionsFile())).mode & 0o777).toBe(0o600)
+  })
+
+  it('removeSession (worker deleted in the UI) also rewrites sessions.json with mode 0600', async () => {
+    const m = make()
+    await m.start('triage')
+    await m.start('worker-1')
+    await chmod(sessionsFile(), 0o644)
+    await m.removeSession('worker-1')
     expect((await stat(sessionsFile())).mode & 0o777).toBe(0o600)
   })
 

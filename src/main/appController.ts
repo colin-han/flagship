@@ -269,7 +269,8 @@ export class AppController {
       isForeground: (slug) => this.windowsOf(slug).some((id) => deps.host.isFocused(id)),
       show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.revealProject(slug, ref) })
     })
-    this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup })
+    // worktree 钩子与会话一样用登录 shell 的 PATH/LANG/代理（GUI 启动时 process.env 残缺）。
+    this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup, env: this.baseEnv })
     this.updater = new SelfUpdater({
       enabled: deps.update?.enabled ?? false,
       autoUpdate: deps.settings.autoUpdate ?? true,
@@ -301,6 +302,7 @@ export class AppController {
       confirm: (state) => this.confirmInstall(state)
     })
     this.releaser = new Releaser({
+      env: this.baseEnv,
       releaseBranch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
       getProject: () => this.store.get(this.selfProject),
       logDir: join(deps.paths.dataDir, 'logs'),
@@ -1006,6 +1008,11 @@ export class AppController {
     this.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
   }
 
+  /** agent worktree 的分支名按 dev / 正式版区分（I4），与 createProject / SessionManager 一致。 */
+  private worktreeBranchOpts(slug: string): { worktreeBranch: (role: string) => string } {
+    return { worktreeBranch: (role) => this.deps.paths.worktreeBranch(slug, role) }
+  }
+
   private gitOps(): { resolveSessionCwd: typeof realResolveSessionCwd; ensureWorktree: typeof realEnsureWorktree } {
     return this.deps.session?.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
   }
@@ -1046,7 +1053,7 @@ export class AppController {
       const vars = this.promptVarsOf(next)
       for (const s of next.sessions) renderPrompt(s.role, vars)
       const git = this.gitOps()
-      const resolved = await git.resolveSessionCwd(next, session)
+      const resolved = await git.resolveSessionCwd(next, session, this.worktreeBranchOpts(next.slug))
       // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
       const ensured = await this.setup.ensure(git, next, session, resolved)
       await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
@@ -1130,7 +1137,7 @@ export class AppController {
       if (blocking.length > 0) {
         throw new Error(`${name} 还有未完成的任务，无法删除：${blocking.map((t) => `${t.id}（${t.status}）`).join('、')}`)
       }
-      const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session)).dir
+      const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session, this.worktreeBranchOpts(ctx.cfg.slug))).dir
       await ctx.sessions.removeSession(role)
       this.ptyHub.detach(name)
       const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.filter((s) => s.role !== role) }))

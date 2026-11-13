@@ -1043,6 +1043,27 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
   })
 
+  it('addWorker 新增的 worker 与内置会话一样：登录 shell 环境注入、按版本区分的分支名、worktree 不锁分支、首启用初始提示 (C2/I4/C1)', async () => {
+    controller.dispose()
+    controller = makeController({
+      baseEnv: { HOME: '/h', PATH: '/login/bin:/usr/bin', LANG: 'zh_CN.UTF-8', HTTPS_PROXY: 'http://proxy:8080' }
+    })
+    await controller.openProject(1, 'alpha')
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official', name: 'ui-worker' })
+    // 分支名来自 AppPaths.worktreeBranch（dev 版为 <slug>-dev/<role>），新增 worker 与删除时一致
+    expect(worktreeCalls.filter((c) => c.role === 'ui-worker').map((c) => c.branch)).toEqual([
+      paths.worktreeBranch('alpha', 'ui-worker'),
+      paths.worktreeBranch('alpha', 'ui-worker')
+    ])
+    // agent 的 worktree 可能已切到任务分支：不要求检出指定分支
+    expect(ensureCalls.filter((c) => c.dir === '/wt/ui-worker').every((c) => c.requireBranch === false)).toBe(true)
+    const spec = startSpecs.find((x) => x.name === 'alpha-ui-worker')
+    expect(spec?.sessionEnv).toEqual({ PATH: '/login/bin:/usr/bin', LANG: 'zh_CN.UTF-8', HTTPS_PROXY: 'http://proxy:8080' })
+    expect(spec?.initialPrompt).toContain('session_hello')
+    expect(spec?.initialPrompt).not.toContain('会话已恢复')
+    await controller.removeWorker(1, 'ui-worker')
+  })
+
   it('addWorker + worktreeSetup：新建 worktree 后执行钩子；失败不阻止启动，会话标"初始化失败"并写 error 事件；可手动重跑', async () => {
     const calls: Array<{ cwd: string; command: string }> = []
     let fail = true

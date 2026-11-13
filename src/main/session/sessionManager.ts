@@ -187,7 +187,7 @@ export class SessionManager extends EventEmitter {
     await withLock(this.lockFile, async () => {
       const all = await this.readRecords()
       delete all[name]
-      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n')
+      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 })
       this.records = all
     })
     this.sessions.delete(role)
@@ -211,8 +211,7 @@ export class SessionManager extends EventEmitter {
     if (cfg.cwd === 'repo') throw new Error(`${role} 直接使用仓库目录，没有 worktree 可初始化`)
     if (!this.deps.setup) throw new Error('worktree 初始化不可用')
     if (!this.deps.project.worktreeSetup) throw new Error('项目未配置 worktree 初始化命令')
-    const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
-    const resolved = await git.resolveSessionCwd(this.deps.project, cfg)
+    const resolved = await this.resolveCwd(cfg)
     const r = await this.deps.setup.run(this.deps.project, cfg, resolved.dir)
     if (!r) throw new Error('项目未配置 worktree 初始化命令')
     await this.reportSetup(role, r)
