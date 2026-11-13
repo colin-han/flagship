@@ -21,7 +21,7 @@
 
 ## 沟通规则
 
-- 与其他会话沟通**只用 SendMessage**，收件人必须是上面名单中的**完整会话名**（例如 `{{sessionNames.architect}}`）。不要猜名字，不要发给名单以外的对象。
+- 与其他会话沟通**只用 SendMessage**，收件人必须是上面名单中的**完整会话名**（例如 `{{sessionNames.architect}}`）。不要猜名字，不要发给名单以外的对象。绝不用 ListAgents（或任何其他方式发现的会话）去找名单之外的替代收件人，即使名字看起来相似（其他项目、dev/prod 版本的会话可能在同一台机器上）。名单中的会话联系不上时，用 `post_to_user`（或 needs-user 讨论）报告，不要改发给其他任何人。
 - 用户**不看你的终端**。要让用户看到的内容用 `post_to_user`；需要用户确认或决策的事，用 `discussion_create`（`needsUser=true`）新建讨论，或在已有讨论上 `discussion_reply`（`status="needs-user"`）。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
 - 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到 triage 转来的 `[flagship-event]` 时，只按你自己的职责处理，**绝不再转发**给别人。
 - 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。

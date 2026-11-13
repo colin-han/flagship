@@ -171,11 +171,38 @@ describe('initialPromptFor', () => {
 
   it('resumed sessions get the resume prompt, not the initial task again', () => {
     for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
-      expect(initialPromptFor(role, { resumed: true })).toBe(
-        '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作；没有则待命。'
-      )
+      expect(initialPromptFor(role, { resumed: true })).toContain('session_hello')
     }
     expect(initialPromptFor('architect', { resumed: false })).toContain('docs/requirements/')
+  })
+})
+
+describe('smoke-test prompt fixes (P1, P2)', () => {
+  it('triage calls route_note only after SendMessage succeeded and reports failures', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('SendMessage 成功之后')
+    expect(out).toContain('同一批并行调用')
+    expect(out).toContain('SendMessage 失败，不要调用 `route_note`')
+    expect(out).toContain('转发失败')
+  })
+
+  it('common forbids ListAgents substitutes outside the roster', () => {
+    for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out).toContain('绝不用 ListAgents')
+      expect(out).toContain('名单之外的替代收件人')
+    }
+  })
+
+  it('triage resume does not retry forwards; others continue only via the roster', () => {
+    const t = initialPromptFor('triage', { resumed: true })
+    expect(t).toContain('不要重试之前的转发')
+    expect(t).not.toContain('继续未完成的工作')
+    for (const role of ['architect', 'worker-1', 'reviewer']) {
+      const r = initialPromptFor(role, { resumed: true })
+      expect(r).toContain('继续未完成的工作')
+      expect(r).toContain('只通过团队名单中的会话')
+    }
   })
 })
 

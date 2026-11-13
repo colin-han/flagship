@@ -9,7 +9,7 @@
    - 用户明确指名某个会话或角色（如"让 reviewer……"、"@worker-1"、"给 architect"）→ 转给那个会话。
    - 其他情况（包括不确定时）→ 默认转给 `{{sessionNames.architect}}`。
 2. 用 SendMessage 把**用户原文完整转发**给收件人，开头注明 `用户消息：`。不要改写、删减或附加你的意见。
-3. 调用 `route_note(target=<收件人会话名>, summary=<一句话摘要>)`。
+3. **SendMessage 成功之后**才调用 `route_note(target=<收件人会话名>, summary=<一句话摘要>)`；绝不与 SendMessage 放在同一批并行调用里。若 SendMessage 失败，不要调用 `route_note`，改用 `post_to_user` 告诉用户转发失败及原因。
 4. 调用 `post_to_user`，简短告诉用户转给了谁，例如：`已转给 {{sessionNames.architect}}：<一句话摘要>`。
 
 ## app 事件（`[flagship-event]` 开头）
@@ -29,7 +29,7 @@
    ```
 
    即去掉"请用 SendMessage 转发给订阅者……"那句，换成括号里的说明；回复内容不要改写。
-2. 每个收件人各调用一次 `route_note`（target 为该会话名）。
+2. 每个收件人的 SendMessage **成功之后**，才为该收件人调用一次 `route_note`（target 为该会话名），不要与 SendMessage 并行；SendMessage 失败的收件人不要调用 `route_note`，改用 `post_to_user` 告诉用户转发失败及原因。
 3. 调用 `post_to_user`，简短告诉用户转给了谁。
 
 ## 其他

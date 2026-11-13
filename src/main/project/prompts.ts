@@ -78,7 +78,10 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   return out
 }
 
-export const RESUME_PROMPT = '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作；没有则待命。'
+export const RESUME_PROMPT =
+  '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作（只通过团队名单中的会话联系他人）；没有则待命。'
+export const TRIAGE_RESUME_PROMPT =
+  '会话已恢复：请调用 session_hello 自检，然后待命等待新的输入。不要重试之前的转发，也不要补发 route_note。'
 
 /**
  * 会话启动时作为首条消息传给 claude 的初始提示（不得以 / 或 ! 开头）。
@@ -86,7 +89,7 @@ export const RESUME_PROMPT = '会话已恢复：请重新调用 session_hello �
  */
 export function initialPromptFor(role: string, opts: { resumed: boolean } = { resumed: false }): string {
   const tpl = templateOf(role)
-  if (opts.resumed) return RESUME_PROMPT
+  if (opts.resumed) return tpl === 'triage' ? TRIAGE_RESUME_PROMPT : RESUME_PROMPT
   if (tpl === 'architect') {
     return '请先调用 session_hello 完成启动自检，然后根据项目目标起草/完善 docs/requirements/，并在 D-1 中列出待澄清问题（文档改动走任务分支 + merge_request）。'
   }
