@@ -29,6 +29,7 @@ import type {
 } from '../shared/types'
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
+import { parseMentions } from '../shared/mentions'
 import { createProject, sessionNamesOf } from './project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
@@ -732,8 +733,9 @@ export class AppController {
 
   async sendUserInput(windowId: WindowId, text: string): Promise<void> {
     const ctx = this.requireBound(windowId)
-    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text })
-    ctx.bridge.userInput(text, event.seq)
+    const mentions = parseMentions(text, ctx.sessionNames)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, ...(mentions.length > 0 ? { mentions } : {}) })
+    ctx.bridge.userInput(text, event.seq, mentions)
   }
 
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----

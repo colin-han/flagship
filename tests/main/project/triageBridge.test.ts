@@ -65,6 +65,14 @@ describe('TriageBridge', () => {
     expect(unwrap(writes[1].text)).toBe('[input #13]\n› /clear')
   })
 
+  it('带 @ 指名时在 [input #n] 后追加 [to: ...]，没有指名时不加', () => {
+    const { bridge, writes } = setup()
+    bridge.userInput('调一下按钮颜色', 20, ['p-worker-2', 'p-architect'])
+    bridge.userInput('你好', 21, [])
+    expect(unwrap(writes[0].text)).toBe('[input #20] [to: p-worker-2, p-architect]\n调一下按钮颜色')
+    expect(unwrap(writes[1].text)).toBe('[input #21]\n你好')
+  })
+
   it('triage bridge formats discussion event', () => {
     const { bridge, writes } = setup()
     bridge.discussionReplied(d1, '同意，先做 A')

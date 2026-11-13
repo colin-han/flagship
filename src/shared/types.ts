@@ -85,6 +85,8 @@ export interface FlagshipEvent {
   ref?: string
   /** routed 事件：被转发的那条 user_input 的 seq（输入 id） */
   inputSeq?: number
+  /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
+  mentions?: string[]
   text: string
 }
 
