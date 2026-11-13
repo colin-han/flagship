@@ -93,7 +93,7 @@ let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'fs-update-'))
 })
-afterEach(() => rm(dir, { recursive: true, force: true }))
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })) // 后台的异步写可能与清理竞争：ENOTEMPTY 时重试
 
 describe('runInstall', () => {
   it('在仓库目录运行 install-local.sh <分支>，成功时返回日志路径', async () => {

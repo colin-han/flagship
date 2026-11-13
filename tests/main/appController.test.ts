@@ -155,7 +155,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   controller.dispose()
-  await rm(tmp, { recursive: true, force: true })
+  await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) // 后台的异步写（如 state.json）可能与清理竞争：ENOTEMPTY 时重试
 })
 
 describe('窗口与项目绑定', () => {

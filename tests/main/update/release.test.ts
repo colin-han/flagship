@@ -12,7 +12,7 @@ let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'fs-release-'))
 })
-afterEach(() => rm(dir, { recursive: true, force: true }))
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })) // 后台的异步写可能与清理竞争：ENOTEMPTY 时重试
 
 function fakeGit(map: { count?: string; merges?: string; plain?: string; pkg?: string; error?: Error }): { git: GitRunner; calls: string[][] } {
   const calls: string[][] = []
