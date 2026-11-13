@@ -299,12 +299,24 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'route_note',
     {
-      description: 'triage 记录转发给其他会话的摘要',
-      inputSchema: { target: z.string(), summary: z.string() }
+      description:
+        'triage 记录转发给其他会话的摘要；inputSeq 是被转发的用户输入编号（注入消息首行 [input #n] 里的 n），ref 是转发的讨论 id（如 D-2）',
+      inputSchema: {
+        target: z.string(),
+        summary: z.string(),
+        inputSeq: z.number().int().positive().optional(),
+        ref: z.string().optional()
+      }
     },
-    ({ target, summary }) =>
+    ({ target, summary, inputSeq, ref }) =>
       guarded(async () => {
-        await events.append({ actor: session, kind: 'routed', text: `→ ${target}: ${summary}` })
+        await events.append({
+          actor: session,
+          kind: 'routed',
+          text: `→ ${target}: ${summary}`,
+          ...(ref ? { ref } : {}),
+          ...(inputSeq !== undefined ? { inputSeq } : {})
+        })
         return '已记录转发'
       })
   )

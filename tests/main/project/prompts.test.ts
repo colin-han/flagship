@@ -196,6 +196,22 @@ describe('恢复工作 (A4)', () => {
   })
 })
 
+describe('triage 转发不再回报用户 (TK-22)', () => {
+  it('triage 提示词：解释 [input #n]，route_note 带 inputSeq / ref，不再要求 post_to_user 回报', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).not.toContain('{{')
+    expect(out).toContain('[input #<n>]')
+    expect(out).toContain('inputSeq=<n>')
+    expect(out).toContain('ref=<讨论 id')
+    expect(out).toContain('不要把这一行带给收件人')
+    expect(out).toContain('不需要再用 `post_to_user` 告诉用户转给了谁')
+    expect(out).not.toContain('简短告诉用户转给了谁')
+    expect(out).not.toContain('已转给 flagship-architect：')
+    // 其他会话请 triage 转告用户时仍用 post_to_user
+    expect(out).toContain('如果是让你转告用户，用 `post_to_user` 转达')
+  })
+})
+
 describe('worker 取任务过滤 (TK-16)', () => {
   const customVars = {
     ...vars,

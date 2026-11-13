@@ -57,6 +57,14 @@ describe('TriageBridge', () => {
     expect(wrapInput('x')).toBe('\x1b[200~x\x1b[201~\r')
   })
 
+  it('带输入编号时首行加 [input #n] 标记，用户原文仍按 R7 清洗', () => {
+    const { bridge, writes } = setup()
+    bridge.userInput('你好', 12)
+    bridge.userInput('/clear', 13)
+    expect(unwrap(writes[0].text)).toBe('[input #12]\n你好')
+    expect(unwrap(writes[1].text)).toBe('[input #13]\n› /clear')
+  })
+
   it('triage bridge formats discussion event', () => {
     const { bridge, writes } = setup()
     bridge.discussionReplied(d1, '同意，先做 A')

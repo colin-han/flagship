@@ -40,6 +40,7 @@ let ptyData: Map<string, (d: string) => void>
 let controller: AppController
 let focusedWindows: Set<number>
 let relaunches: number
+let ptyWrites: string[]
 let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
@@ -81,7 +82,7 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     spawnPty: (_file, args): PtyProcess => {
       const bgId = args[1]
       return {
-        write: () => undefined,
+        write: (d) => void ptyWrites.push(`${bgId}:${d}`),
         resize: () => undefined,
         kill: () => undefined,
         onData: (cb) => void ptyData.set(bgId, cb),
@@ -139,6 +140,7 @@ beforeEach(async () => {
   existing = new Set([1, 2, 3])
   focusedWindows = new Set()
   relaunches = 0
+  ptyWrites = []
   nextWindow = 10
   notifications = []
   ptyData = new Map()
@@ -220,6 +222,20 @@ describe('窗口与项目绑定', () => {
     const beta = await controller.resolveMcp('beta', 'beta-triage', 'tok-beta-triage')
     await beta?.events.append({ actor: 'x', kind: 'user_input', text: 'to beta' })
     expect(sentTo(1, IPC_PUSH.event)).toHaveLength(1)
+  })
+})
+
+describe('用户输入注入 triage (TK-22)', () => {
+  it('注入时带上 user_input 事件的 seq：[input #n]，route_note 可据此关联', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await controller.sendUserInput(1, '把 TK-1 提为 P0')
+    const events = await controller.listEvents(1)
+    const input = events.find((e) => e.kind === 'user_input')
+    expect(input).toBeDefined()
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:'))).toBe(true))
+    const write = ptyWrites.find((w) => w.includes('把 TK-1 提为 P0')) ?? ''
+    expect(write).toContain(`[input #${input?.seq}]\n把 TK-1 提为 P0`)
   })
 })
 

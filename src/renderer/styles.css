@@ -229,3 +229,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .tag-worker { color: var(--accent); border-color: var(--accent); }
 .update-banner-actions { display: flex; gap: 6px; flex: none; }
 .restart-hint { color: var(--orange); font-size: 12px; }
+
+/* 用户消息上的转发角标 */
+.route-badges { margin-left: auto; display: flex; gap: 4px; }
+.route-badge { color: var(--green); border: 1px solid var(--green); border-radius: 9px; padding: 0 6px; font-size: 11px; }
+.route-badge.pending { color: var(--text-dim); border-color: var(--border); margin-left: auto; }

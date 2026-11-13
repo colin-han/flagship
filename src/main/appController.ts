@@ -697,8 +697,8 @@ export class AppController {
 
   async sendUserInput(windowId: WindowId, text: string): Promise<void> {
     const ctx = this.requireBound(windowId)
-    await ctx.events.append({ actor: USER, kind: 'user_input', text })
-    ctx.bridge.userInput(text)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text })
+    ctx.bridge.userInput(text, event.seq)
   }
 
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----

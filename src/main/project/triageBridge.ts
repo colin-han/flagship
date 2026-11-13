@@ -40,8 +40,12 @@ export class TriageBridge {
 
   constructor(private readonly opts: TriageBridgeOptions) {}
 
-  userInput(text: string): void {
-    this.enqueue(text)
+  /**
+   * 用户输入。seq 是该输入的 user_input 事件编号：注入时首行带 `[input #seq]`，
+   * triage 转发后用 route_note(inputSeq) 把转发记录关联回这条输入。
+   */
+  userInput(text: string, seq?: number): void {
+    this.enqueue(seq === undefined ? text : `[input #${seq}]\n${sanitizeInput(text)}`)
   }
 
   discussionReplied(d: Discussion, replyBody: string): void {
