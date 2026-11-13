@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { Discussion, SessionRuntime, Task } from '@shared/types'
+import { roleGroup, taskFilterSummary } from '@shared/roles'
 import { useStore } from '../store'
+import { sessionConfigOf } from '../workerForm'
 import { formatStall, isAttention, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNow } from '../useNow'
@@ -90,13 +92,16 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
 
 function WorkerItem({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
   const openDetail = useStore((st) => st.openDetail)
+  const filter = useStore((st) => sessionConfigOf(st.projects.find((p) => p.slug === st.currentSlug), s.role)?.taskFilter)
+  const specialty = taskFilterSummary(filter)
   const active = useStore((st) => st.detailRef === workerRef(s.name))
   return (
-    <div className={`item${active ? ' active' : ''}`} onClick={() => openDetail(workerRef(s.name))}>
+    <div className={`item${active ? ' active' : ''}`} onClick={() => openDetail(workerRef(s.name))} title={filter}>
       <div className="item-title">
         <span className={`dot dot-${s.status}`} />
         <span className="mono">{s.name}</span>
       </div>
+      {specialty ? <div className="item-sub specialty">{specialty}</div> : null}
       <div className="item-sub">{current ? `${current.id} ${current.title}` : '空闲'}</div>
     </div>
   )
@@ -148,7 +153,7 @@ export function RightPanel(): React.JSX.Element {
   }
 
   const taskGroups = splitTasks(tasks, now)
-  const workers = sessions.filter((s) => s.role !== 'triage' && s.role !== 'reviewer')
+  const workers = sessions.filter((s) => roleGroup(s.role) === 'worker')
   const currentTask = (name: string): Task | undefined => tasks.find((t) => t.assignee === name && !isTaskDone(t))
 
   return (

@@ -1,6 +1,30 @@
-import type { Task, TaskStatus } from '../../shared/types'
+import { DEFAULT_WORKER_RE } from '../../shared/roles'
+import type { SessionConfig, Task, TaskStatus } from '../../shared/types'
 
-export const WORKER_ROLE_RE = /^worker-[1-9]\d*$/
+/** 默认命名 `worker-N` 的角色。 */
+export const WORKER_ROLE_RE = DEFAULT_WORKER_RE
+
+export interface SessionPatch {
+  model?: string
+  envProfile?: string
+  /** worker 取任务的过滤说明；空字符串 = 清除（变回通用 worker） */
+  taskFilter?: string
+}
+
+/** 把修改应用到会话配置（不修改入参）：taskFilter 去首尾空白，空则移除该字段。 */
+export function applySessionPatch(s: SessionConfig, patch: SessionPatch): SessionConfig {
+  const next: SessionConfig = {
+    ...s,
+    ...(patch.model !== undefined ? { model: patch.model } : {}),
+    ...(patch.envProfile !== undefined ? { envProfile: patch.envProfile } : {})
+  }
+  if (patch.taskFilter !== undefined) {
+    const f = patch.taskFilter.trim()
+    if (f === '') delete next.taskFilter
+    else next.taskFilter = f
+  }
+  return next
+}
 
 /** 有这些状态任务的 worker 不能删除。 */
 export const UNFINISHED_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set(['claimed', 'in_progress', 'review', 'rejected'])

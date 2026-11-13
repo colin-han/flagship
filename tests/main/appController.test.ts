@@ -492,7 +492,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     // 配置
     const cfg = await store().get('alpha')
     expect(cfg?.sessions.map((s) => s.role)).toEqual([...ROLES, 'worker-2'])
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official' })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' })
     // worktree 与会话启动
     expect(worktrees).toContain('/wt/worker-2')
     expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
@@ -583,8 +583,57 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
 
   it('removeWorker 只能删除 worker-N', async () => {
     await controller.openProject(1, 'alpha')
-    await expect(controller.removeWorker(1, 'reviewer')).rejects.toThrow('只能删除 worker-N')
+    await expect(controller.removeWorker(1, 'reviewer')).rejects.toThrow('只能删除 worker，不能删除 reviewer')
     await expect(controller.removeWorker(1, 'worker-9')).rejects.toThrow('不属于当前项目')
+  })
+
+  it('自定义名字 + 取任务过滤：会话 alpha-ui-worker、worktree 用名字、提示词含过滤说明与名单摘要', async () => {
+    await controller.openProject(1, 'alpha')
+    const filter = '只做 src/renderer/ 下的界面调整\n不做 main 进程'
+    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', taskFilter: filter })
+    expect(r).toEqual({ role: 'ui-worker' })
+    expect(worktrees).toContain('/wt/ui-worker')
+    expect(started).toEqual([{ name: 'alpha-ui-worker', model: 'sonnet' }])
+    const cfg = await store().get('alpha')
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', taskFilter: filter })
+    const own = await readFile(join(paths.projectDir('alpha'), 'prompts', 'ui-worker.md'), 'utf8')
+    expect(own).toContain('# 角色：worker')
+    expect(own).toContain('## 你的专长与取任务范围')
+    expect(own).toContain('只做 src/renderer/ 下的界面调整')
+    expect(own).toContain('只认领符合上述范围的任务')
+    // worker-1 的提示词不变（通用）：没有专长段，但名单里能看到 ui-worker 的专长摘要
+    const w1 = await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')
+    expect(w1).not.toContain('你的专长与取任务范围')
+    expect(w1).toContain('`alpha-ui-worker`（专长：只做 src/renderer/ 下的界面调整）')
+    // 之后仍可删除（自定义名 worker）
+    expect(await controller.removeWorker(1, 'ui-worker')).toEqual({ worktree: '/wt/ui-worker' })
+  })
+
+  it('自定义名字校验：格式、重名、保留名都拒绝且不改配置', async () => {
+    await controller.openProject(1, 'alpha')
+    for (const [name, msg] of [
+      ['UI', '名字需以小写字母开头'],
+      ['a', '名字需以小写字母开头'],
+      ['worker-1', '已存在'],
+      ['architect', '保留名'],
+      ['task-manager', '保留名']
+    ] as const) {
+      await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name })).rejects.toThrow(msg)
+    }
+    expect((await store().get('alpha'))?.sessions).toHaveLength(ROLES.length)
+  })
+
+  it('updateSession 可改 / 清除 taskFilter 并重写提示词；非 worker 不能设置', async () => {
+    await controller.openProject(1, 'alpha')
+    const r = await controller.updateSession(1, 'worker-1', { taskFilter: '  只做文档  ' })
+    expect(r).toEqual({ running: true })
+    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.taskFilter).toBe('只做文档')
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('只做文档')
+    await controller.updateSession(1, 'worker-1', { taskFilter: '   ' })
+    const cleared = (await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')
+    expect(cleared && 'taskFilter' in cleared).toBe(false)
+    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).not.toContain('你的专长与取任务范围')
+    await expect(controller.updateSession(1, 'reviewer', { taskFilter: 'x' })).rejects.toThrow('不是 worker')
   })
 
   it('restartAllSessions 逐个重启全部会话', async () => {

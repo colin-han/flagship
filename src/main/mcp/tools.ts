@@ -52,12 +52,18 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const names = Object.entries(ctx.sessionNames)
           .map(([role, name]) => `- ${role}: ${name}`)
           .join('\n')
+        // 专项 worker 的取任务过滤说明，供 architect / task-manager 派发任务时对号入座。
+        const filters = ctx.project.sessions
+          .filter((s) => s.taskFilter?.trim())
+          .map((s) => `### ${ctx.sessionNames[s.role] ?? s.role}（${s.role}）\n${(s.taskFilter as string).trim()}`)
+          .join('\n\n')
         return [
           `# ${ctx.project.name}`,
           `目标：${ctx.project.goal}`,
           `主分支：${ctx.project.mainBranch}`,
           `你的会话：${session}`,
           `会话：\n${names}`,
+          ...(filters ? [`## worker 取任务范围（taskFilter）\n\n${filters}`] : []),
           '需求文档：docs/requirements/'
         ].join('\n\n')
       })

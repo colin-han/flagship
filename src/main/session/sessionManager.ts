@@ -9,6 +9,7 @@ import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { EventLog } from '../store/eventLog'
 import type { ClaudeCli } from './claudeCli'
 import { BUILTIN_PROFILES, type StartSpec } from './envProfile'
+import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 
 export interface SessionRecord {
@@ -122,13 +123,8 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 修改会话的模型 / env profile 配置；运行中的会话保持原样，重启后生效。 */
-  updateSessionConfig(role: string, patch: { model?: string; envProfile?: string }): void {
-    const cfg = this.configOf(role)
-    const next: SessionConfig = {
-      ...cfg,
-      ...(patch.model !== undefined ? { model: patch.model } : {}),
-      ...(patch.envProfile !== undefined ? { envProfile: patch.envProfile } : {})
-    }
+  updateSessionConfig(role: string, patch: SessionPatch): void {
+    const next = applySessionPatch(this.configOf(role), patch)
     this.deps = {
       ...this.deps,
       project: { ...this.deps.project, sessions: this.deps.project.sessions.map((s) => (s.role === role ? next : s)) }

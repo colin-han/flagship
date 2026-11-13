@@ -1,9 +1,14 @@
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
+  /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
   role: string
   model: string
   cwd: CwdKind
   envProfile: string
+  /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置） */
+  kind?: 'worker'
+  /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
+  taskFilter?: string
 }
 export interface ProjectConfig {
   slug: string

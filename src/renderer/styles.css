@@ -217,3 +217,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .done-group { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 4px; }
 .done-group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; background: none; border: none; border-radius: 5px; cursor: pointer; text-align: left; color: var(--text-dim); font-size: 12px; }
 .done-group-head:hover { background: var(--bg-hover); }
+
+/* worker 专长摘要 */
+.specialty { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worker-form textarea { resize: vertical; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
+.worker-form .field-error { color: var(--red); font-size: 12px; font-style: normal; }

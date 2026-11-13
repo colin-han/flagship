@@ -6,6 +6,8 @@ import reviewerTpl from '../../../resources/prompts/reviewer.md?raw'
 import taskManagerTpl from '../../../resources/prompts/task-manager.md?raw'
 import triageTpl from '../../../resources/prompts/triage.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
+import { isWorker, taskFilterSummary } from '../../shared/roles'
+import type { ProjectConfig } from '../../shared/types'
 import { BUILTIN_PROFILES } from '../session/envProfile'
 import { writeFileAtomic } from '../store/atomicFile'
 
@@ -17,6 +19,24 @@ export interface PromptVars {
   goal: string
   /** role → env profile 名（决定启动自检要上报的变量） */
   envProfiles: Record<string, string>
+  /** worker 角色名（含自定义名）；缺省时只有 `worker-N` 视为 worker */
+  workerRoles?: string[]
+  /** worker 角色 → 取任务过滤说明（markdown） */
+  taskFilters?: Record<string, string>
+}
+
+/** 由项目配置生成渲染提示词所需的变量（创建项目 / 打开项目 / 增删改会话时共用）。 */
+export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, string>): PromptVars {
+  const workers = cfg.sessions.filter(isWorker)
+  return {
+    slug: cfg.slug,
+    sessionNames,
+    mainBranch: cfg.mainBranch,
+    goal: cfg.goal,
+    envProfiles: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.envProfile])),
+    workerRoles: workers.map((s) => s.role),
+    taskFilters: Object.fromEntries(workers.filter((s) => s.taskFilter?.trim()).map((s) => [s.role, s.taskFilter as string]))
+  }
 }
 
 /** 该会话 profile 涉及的全部变量（clear ∪ set），即 session_hello 必须逐个上报的键。 */
@@ -41,8 +61,8 @@ const TEMPLATES: Record<Template, string> = {
 const WORKER_RE = /^worker-\d+$/
 const PLACEHOLDER_RE = /\{\{\s*([\w.-]+)\s*\}\}/g
 
-function templateOf(role: string): Template {
-  if (WORKER_RE.test(role)) return 'worker'
+function templateOf(role: string, vars?: PromptVars): Template {
+  if (WORKER_RE.test(role) || vars?.workerRoles?.includes(role)) return 'worker'
   if (role === 'triage' || role === 'architect' || role === 'reviewer' || role === 'task-manager') return role
   throw new Error(`没有角色 ${role} 的提示词模板`)
 }
@@ -54,12 +74,16 @@ function neutralize(v: string): string {
 
 /** common.md + 角色模板（worker-N 共用 worker.md），替换全部占位符；有未知/残留占位符时抛错。 */
 export function renderPrompt(role: string, vars: PromptVars): string {
-  const tpl = `${commonTpl.trimEnd()}\n\n${TEMPLATES[templateOf(role)].trim()}\n`
+  const tpl = `${commonTpl.trimEnd()}\n\n${TEMPLATES[templateOf(role, vars)].trim()}\n`
   const sessionName = vars.sessionNames[role]
   if (!sessionName) throw new Error(`sessionNames 中缺少角色 ${role} 的会话名`)
   const roster = Object.entries(vars.sessionNames)
-    .map(([r, name]) => `- ${r}：\`${name}\``)
+    .map(([r, name]) => {
+      const specialty = taskFilterSummary(vars.taskFilters?.[r])
+      return `- ${r}：\`${name}\`${specialty ? `（专长：${specialty}）` : ''}`
+    })
     .join('\n')
+  const filter = vars.taskFilters?.[role]?.trim()
   const values: Record<string, string> = {
     slug: vars.slug,
     role,
@@ -67,6 +91,20 @@ export function renderPrompt(role: string, vars: PromptVars): string {
     mainBranch: vars.mainBranch,
     goal: vars.goal.trim() || '（未填写）',
     roster,
+    taskFilterSection: filter
+      ? `## 你的专长与取任务范围
+
+你是**专项 worker**，只做符合下面范围的任务：
+
+${filter}
+
+规则：
+
+- **只认领符合上述范围的任务**；\`task_list(status="todo")\` 里没有符合范围的任务时，不要认领别的，结束本轮等待；
+- 收到不符合范围的派发（"有新任务 TK-n"或直接指派）时，不要认领，SendMessage \`${vars.sessionNames['architect'] ?? 'architect'}\` 说明该任务不在你的范围内；
+- 范围不明确的任务，先问 \`${vars.sessionNames['architect'] ?? 'architect'}\`，不要自行扩大范围。
+`
+      : '',
     taskManagerTarget: vars.sessionNames['task-manager']
       ? `\`${vars.sessionNames['task-manager']}\``
       : '名单中目前没有 task-manager，这类指令也转给 architect',
@@ -85,7 +123,7 @@ export function renderPrompt(role: string, vars: PromptVars): string {
 
 /** 会话启动时作为首条消息传给 claude 的初始提示（不得以 / 或 ! 开头）。 */
 export function initialPromptFor(role: string): string {
-  if (templateOf(role) === 'architect') {
+  if (role === 'architect') {
     return '请先调用 session_hello 完成启动自检，然后根据项目目标起草/完善 docs/requirements/，并在 D-1 中列出待澄清问题（文档改动走任务分支 + merge_request）。'
   }
   return '请先调用 session_hello 完成启动自检，然后待命。'
