@@ -239,6 +239,38 @@ describe('mcp server', () => {
     ])
   })
 
+  it('merge_result 结构化打回：conflicts 默认 conflict；checks_failed 存检查输出并截断尾部；非法 reason 报错', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: false, conflicts: ['a.ts'] })
+    expect((await board.getTask('TK-1')).lastRejection).toMatchObject({ reason: 'conflict', conflicts: ['a.ts'] })
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    const big = 'x'.repeat(20000) + 'LAST-LINE'
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: false, reason: 'checks_failed', note: 'yarn test', checkOutput: big })
+    const t = await board.getTask('TK-1')
+    expect(t.lastRejection).toMatchObject({ reason: 'checks_failed', note: 'yarn test' })
+    expect(t.lastRejection?.conflicts).toBeUndefined()
+    expect(t.lastRejection?.checkOutput?.endsWith('LAST-LINE')).toBe(true)
+    expect((t.lastRejection?.checkOutput ?? '').length).toBeLessThan(8200)
+    expect((await call(w, 'merge_result', { taskId: 'TK-1', merged: false, reason: 'bogus' })).isError).toBe(true)
+  })
+
+  it('merge_result merged:true 的 note 存为 reviewNote，不产生 lastRejection', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    await call(w, 'merge_result', { taskId: 'TK-1', merged: true, note: '与 D-2 略有出入' })
+    const t = await board.getTask('TK-1')
+    expect(t.reviewNote).toBe('与 D-2 略有出入')
+    expect(t.lastRejection).toBeUndefined()
+  })
+
   it('merge_result merged:true marks merged', async () => {
     const w = await connect('p-worker')
     await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P0' })
