@@ -1,5 +1,65 @@
-import { APP_NAME } from '@shared/version'
+import { useEffect } from 'react'
+import { useStore } from './store'
+import { Sidebar } from './components/Sidebar'
+import { MainEntry } from './components/MainEntry'
+import { TerminalView } from './components/TerminalView'
+import { NewProjectPlaceholder } from './components/NewProjectPlaceholder'
+
+function ErrorBanner(): React.JSX.Element | null {
+  const appErrors = useStore((s) => s.appErrors)
+  const dismiss = useStore((s) => s.dismissAppError)
+  if (appErrors.length === 0) return null
+  return (
+    <div className="error-banner" role="alert">
+      {appErrors.map((message, i) => (
+        <div className="error-item" key={`${i}:${message}`}>
+          <span>{message}</span>
+          <button type="button" aria-label="关闭" onClick={() => dismiss(i)}>
+            ✕
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Center(): React.JSX.Element {
+  const currentSlug = useStore((s) => s.currentSlug)
+  const selected = useStore((s) => s.selected)
+  const newProjectOpen = useStore((s) => s.newProjectOpen)
+  const openNewProject = useStore((s) => s.openNewProject)
+  const projectCount = useStore((s) => s.projects.length)
+
+  if (newProjectOpen) return <NewProjectPlaceholder />
+  if (currentSlug === null) {
+    return (
+      <div className="empty-state">
+        <h2>还没有打开的项目</h2>
+        <p>{projectCount > 0 ? '从左上角选择一个项目，或创建新项目。' : '创建第一个项目，让一队 Claude 会话开始工作。'}</p>
+        <button type="button" className="btn primary" onClick={openNewProject}>
+          ＋ 新项目
+        </button>
+      </div>
+    )
+  }
+  if (selected === 'main') return <MainEntry />
+  return <TerminalView key={selected} name={selected} />
+}
 
 export function App(): React.JSX.Element {
-  return <h1>{APP_NAME}</h1>
+  const init = useStore((s) => s.init)
+  useEffect(() => init(), [init])
+
+  return (
+    <div className="app">
+      <ErrorBanner />
+      <div className="layout">
+        <Sidebar />
+        <main className="center">
+          <Center />
+        </main>
+        <aside className="board-slot" data-testid="board-slot" />
+      </div>
+    </div>
+  )
 }

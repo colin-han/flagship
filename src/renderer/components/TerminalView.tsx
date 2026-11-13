@@ -1,0 +1,102 @@
+import { useEffect, useRef } from 'react'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import '@xterm/xterm/css/xterm.css'
+import { useStore } from '../store'
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** 会话的真实终端：挂载时回放快照，再接实时输出；父组件用 key={name} 保证切换会话时重建。 */
+export function TerminalView({ name }: { name: string }): React.JSX.Element {
+  const hostRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const api = window.flagship
+    const reportError = useStore.getState().reportError
+    const warn = (what: string) => (e: unknown) => reportError(`终端${what}失败（${name}）：${errMsg(e)}`)
+
+    // 备用屏幕的 TUI 不产生 scrollback；保留少量即可。
+    const term = new Terminal({
+      scrollback: 1000,
+      cursorBlink: true,
+      fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+      fontSize: 13,
+      macOptionClickForcesSelection: true,
+      theme: { background: '#0f1115', foreground: '#d4d7dd' }
+    })
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    term.open(host)
+    fit.fit()
+
+    let disposed = false
+    let replayed = false
+    const pending: string[] = []
+
+    // 先订阅并缓冲，快照写完再冲刷，避免回放期间的输出丢失。
+    const unsubscribe = api.onPtyData((n, chunk) => {
+      if (n !== name) return
+      if (replayed) term.write(chunk)
+      else pending.push(chunk)
+    })
+
+    const dataSub = term.onData((data) => {
+      api.ptyWrite(name, data).catch(warn('写入'))
+    })
+    const resizeSub = term.onResize(({ cols, rows }) => {
+      api.ptyResize(name, cols, rows).catch(warn('调整尺寸'))
+    })
+
+    void (async () => {
+      try {
+        const snapshot = await api.ptySnapshot(name)
+        if (disposed) return
+        if (snapshot) term.write(snapshot)
+      } catch (e) {
+        warn('回放')(e)
+      }
+      if (disposed) return
+      for (const chunk of pending) term.write(chunk)
+      pending.length = 0
+      replayed = true
+      // TUI 整屏重绘：回放可能从序列中间开始，rows-1 再恢复以触发整屏重绘（见探针笔记）。
+      try {
+        await api.ptyResize(name, term.cols, Math.max(1, term.rows - 1))
+        await api.ptyResize(name, term.cols, term.rows)
+      } catch (e) {
+        warn('调整尺寸')(e)
+      }
+    })()
+
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (!disposed && host.clientWidth > 0 && host.clientHeight > 0) fit.fit()
+      })
+    })
+    observer.observe(host)
+    term.focus()
+
+    return () => {
+      disposed = true
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      unsubscribe()
+      dataSub.dispose()
+      resizeSub.dispose()
+      term.dispose()
+    }
+  }, [name])
+
+  return (
+    <div className="terminal-pane">
+      <div className="terminal-host" ref={hostRef} />
+      <div className="terminal-hint">
+        这是会话的真实终端：在输入框为空时按 ← 或连按两次 Ctrl+C 会进入 Claude 的后台会话管理界面，请谨慎操作。
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,154 @@
+import { create } from 'zustand'
+import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime } from '@shared/types'
+import type { SessionAction } from '@shared/ipc'
+import { applyEvents, inferCurrentSlug } from './storeLogic'
+
+/** 'main' 表示主入口，否则为会话名。 */
+export type Selected = 'main' | string
+
+interface UiState {
+  projects: ProjectConfig[]
+  currentSlug: string | null
+  sessions: SessionRuntime[]
+  events: FlagshipEvent[]
+  discussions: Discussion[]
+  /** 每次看板数据变化 +1，供看板组件（Task 13）触发重新拉取。 */
+  boardRev: number
+  selected: Selected
+  /** 详情抽屉当前展示的引用（讨论/任务 id 等）；Task 13 的抽屉读取它。 */
+  detailRef: string | null
+  newProjectOpen: boolean
+  appErrors: string[]
+
+  init(): () => void
+  switchProject(slug: string): Promise<void>
+  select(selected: Selected): void
+  openDetail(ref: string): void
+  closeDetail(): void
+  /** Task 14 渲染新项目表单；这里只切换开关。 */
+  openNewProject(): void
+  closeNewProject(): void
+  reportError(message: string): void
+  dismissAppError(index: number): void
+  sessionAction(role: string, action: SessionAction): Promise<void>
+  sendUserInput(text: string): Promise<void>
+  refreshProjects(): Promise<void>
+}
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+export const useStore = create<UiState>((set, get) => {
+  /** 载入当前项目的事件与讨论；失败要响。 */
+  async function loadProjectData(): Promise<void> {
+    try {
+      const [events, discussions] = await Promise.all([window.flagship.listEvents(), window.flagship.listDiscussions()])
+      set((s) => applyEvents(s, events))
+      set((s) => ({ discussions, boardRev: s.boardRev + 1 }))
+    } catch (e) {
+      get().reportError(`加载项目数据失败：${errMsg(e)}`)
+    }
+  }
+
+  return {
+    projects: [],
+    currentSlug: null,
+    sessions: [],
+    events: [],
+    discussions: [],
+    boardRev: 0,
+    selected: 'main',
+    detailRef: null,
+    newProjectOpen: false,
+    appErrors: [],
+
+    init() {
+      const api = window.flagship
+      const unsubs = [
+        api.onSessions((sessions) => set({ sessions })),
+        api.onEvent((event) => set((s) => applyEvents(s, [event]))),
+        api.onBoardChanged(() => {
+          api
+            .listDiscussions()
+            .then((discussions) => set((s) => ({ discussions, boardRev: s.boardRev + 1 })))
+            .catch((e: unknown) => get().reportError(`刷新讨论失败：${errMsg(e)}`))
+        }),
+        api.onAppError((message) => get().reportError(message))
+      ]
+      void (async () => {
+        try {
+          const errors = await api.listAppErrors()
+          set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
+          const [projects, sessions] = await Promise.all([api.listProjects(), api.getSessions()])
+          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions }))
+          const slug = inferCurrentSlug(projects, sessions)
+          if (slug) {
+            set({ currentSlug: slug })
+            await loadProjectData()
+          }
+        } catch (e) {
+          get().reportError(`初始化失败：${errMsg(e)}`)
+        }
+      })()
+      return () => unsubs.forEach((u) => u())
+    },
+
+    async refreshProjects() {
+      try {
+        set({ projects: await window.flagship.listProjects() })
+      } catch (e) {
+        get().reportError(`加载项目列表失败：${errMsg(e)}`)
+      }
+    },
+
+    async switchProject(slug) {
+      try {
+        await window.flagship.openProject(slug)
+      } catch (e) {
+        get().reportError(`打开项目 ${slug} 失败：${errMsg(e)}`)
+        return
+      }
+      set({ currentSlug: slug, selected: 'main', detailRef: null, events: [], discussions: [], newProjectOpen: false })
+      try {
+        set({ sessions: await window.flagship.getSessions() })
+      } catch (e) {
+        get().reportError(`加载会话失败：${errMsg(e)}`)
+      }
+      await loadProjectData()
+    },
+
+    select(selected) {
+      set({ selected, newProjectOpen: false })
+    },
+    openDetail(ref) {
+      set({ detailRef: ref })
+    },
+    closeDetail() {
+      set({ detailRef: null })
+    },
+    openNewProject() {
+      set({ newProjectOpen: true })
+    },
+    closeNewProject() {
+      set({ newProjectOpen: false })
+    },
+    reportError(message) {
+      set((s) => (s.appErrors.includes(message) ? s : { appErrors: [...s.appErrors, message] }))
+    },
+    dismissAppError(index) {
+      set((s) => ({ appErrors: s.appErrors.filter((_, i) => i !== index) }))
+    },
+
+    async sessionAction(role, action) {
+      try {
+        await window.flagship.sessionAction(role, action)
+      } catch (e) {
+        get().reportError(`会话${action === 'start' ? '启动' : action === 'stop' ? '停止' : '重启'}失败（${role}）：${errMsg(e)}`)
+      }
+    },
+
+    async sendUserInput(text) {
+      // 失败向调用方抛出，由输入框保留草稿并提示。
+      await window.flagship.sendUserInput(text)
+    }
+  }
+})

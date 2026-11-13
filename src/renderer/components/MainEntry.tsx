@@ -1,0 +1,121 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { FlagshipEvent } from '@shared/types'
+import { useStore } from '../store'
+import { Markdown } from './Markdown'
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+function kindClass(kind: FlagshipEvent['kind']): string {
+  if (kind === 'user_input') return 'ev-user'
+  if (kind === 'routed') return 'ev-routed'
+  if (kind === 'post_to_user') return 'ev-post'
+  if (kind === 'error' || kind === 'session_env_mismatch') return 'ev-error'
+  return 'ev-info'
+}
+
+function formatTime(ts: string): string {
+  const d = new Date(ts)
+  return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString('zh-CN', { hour12: false })
+}
+
+function EventRow({ event }: { event: FlagshipEvent }): React.JSX.Element {
+  const openDetail = useStore((s) => s.openDetail)
+  const cls = kindClass(event.kind)
+  const summary = event.text.split('\n')[0]
+  return (
+    <div className={`event ${cls}`}>
+      <div className="event-head">
+        <span className="event-time">{formatTime(event.ts)}</span>
+        <span className="event-actor">{event.actor}</span>
+        <span className="event-kind">{event.kind}</span>
+        {event.ref ? (
+          <button type="button" className="event-ref" onClick={() => openDetail(event.ref as string)}>
+            {event.ref}
+          </button>
+        ) : null}
+      </div>
+      {event.kind === 'post_to_user' ? (
+        <Markdown>{event.text}</Markdown>
+      ) : event.kind === 'user_input' || event.kind === 'routed' ? (
+        <div className="event-text">{event.text}</div>
+      ) : (
+        <div className="event-text event-oneline" title={event.text}>
+          {summary}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function MainEntry(): React.JSX.Element {
+  const events = useStore((s) => s.events)
+  const sendUserInput = useStore((s) => s.sendUserInput)
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const stickBottom = useRef(true)
+
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (el && stickBottom.current) el.scrollTop = el.scrollHeight
+  }, [events])
+
+  useEffect(() => {
+    const el = listRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [])
+
+  async function submit(): Promise<void> {
+    const text = draft.trim()
+    if (!text || sending) return
+    setSending(true)
+    setSendError(null)
+    try {
+      await sendUserInput(text)
+      setDraft('')
+      stickBottom.current = true
+    } catch (e) {
+      setSendError(`发送失败：${errMsg(e)}`)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="main-entry">
+      <div
+        className="timeline"
+        ref={listRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stickBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        }}
+      >
+        {events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
+        {events.map((e) => (
+          <EventRow key={e.seq} event={e} />
+        ))}
+      </div>
+      <div className="composer">
+        {sendError ? <div className="composer-error">{sendError}</div> : null}
+        <textarea
+          value={draft}
+          rows={3}
+          placeholder="对团队说点什么（Enter 发送，Shift+Enter 换行）"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            // 输入法选词时的 Enter 不算发送
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void submit()
+            }
+          }}
+        />
+        <button type="button" className="btn primary" disabled={sending || !draft.trim()} onClick={() => void submit()}>
+          发送
+        </button>
+      </div>
+    </div>
+  )
+}
