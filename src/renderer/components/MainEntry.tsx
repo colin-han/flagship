@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { UpdateBanner } from './UpdateBanner'
 import { groupTimeline, type TimelineItem } from '../timelineGroups'
+import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -84,6 +85,9 @@ export function MainEntry(): React.JSX.Element {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
+  // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
+  const dirty = draft.trim() !== '' || sending
+  useRestartBlocker('main-entry', dirty)
   const listRef = useRef<HTMLDivElement>(null)
   const stickBottom = useRef(true)
 
@@ -134,6 +138,7 @@ export function MainEntry(): React.JSX.Element {
         )}
       </div>
       <div className="composer">
+        <RestartHint active={dirty} />
         {sendError ? <div className="composer-error">{sendError}</div> : null}
         <textarea
           value={draft}

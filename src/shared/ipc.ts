@@ -8,11 +8,23 @@ import type {
   Task
 } from './types'
 
-/** app 自身有新版本：主工作分支领先构建提交 behind 个提交。 */
-export interface UpdateStatus {
-  behind: number
-  branch: string
-}
+/**
+ * app 自身更新状态（A1 / 自动更新）：
+ * - available：有新提交，等用户点安装（autoUpdate=false）；
+ * - building：正在构建并安装新版本；
+ * - installed：已安装；autoRestart 时等所有窗口的输入框都提交完（没有未提交内容、没有进行中的请求）后自动重启，否则等用户重启；
+ * - failed：该提交构建失败（不再自动重试，直到发布分支再前进）；
+ * - rolledBack：新版本启动失败，已自动回滚到上一版。
+ */
+export type UpdateState =
+  | { phase: 'idle' }
+  | { phase: 'available'; behind: number; branch: string; head: string }
+  | { phase: 'building'; branch: string; head: string; logFile?: string }
+  | { phase: 'installed'; head: string; logFile: string; autoRestart?: boolean }
+  | { phase: 'failed'; head: string; error: string; logFile?: string }
+  | { phase: 'rolledBack'; commit: string; reason: string }
+
+export const IDLE_UPDATE: UpdateState = { phase: 'idle' }
 
 export type InstallOutcome =
   | { status: 'cancelled' }
@@ -54,17 +66,21 @@ export interface FlagshipApi {
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   listEnvProfiles(): Promise<string[]>
-  /** 本窗口是 app 自身项目且主工作分支有新提交时的更新状态；否则为 null。 */
-  getUpdateStatus(): Promise<UpdateStatus | null>
-  /** 弹窗确认后运行安装脚本；取消返回 cancelled。 */
+  /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
+  getUpdateStatus(): Promise<UpdateState>
+  /** 手动安装（autoUpdate=false，或构建失败后重试）：弹窗确认后运行安装脚本；取消返回 cancelled。 */
   installUpdate(): Promise<InstallOutcome>
-  /** 重启 app（安装完成后使新版本生效）。 */
+  /** 立即重启 app（安装完成后使新版本生效；有待切换的新版本时同时启动回滚守护）。 */
   relaunchApp(): Promise<void>
+  /** 关闭 failed / rolledBack 提示。 */
+  dismissUpdateNotice(): Promise<void>
+  /** 本窗口是否有未提交的输入或进行中的提交：任一窗口为 true，自动重启就等待；变为 false 时重新判定。 */
+  reportRestartBlocked(blocked: boolean): Promise<void>
   /** 通知点击新建窗口后暂存的详情引用（讨论 D-n、任务 TK-n、`session:<名>`）；取走即清除。 */
   getPendingDetail(): Promise<string | null>
   /** 通知点击：在已打开的项目窗口里打开详情。 */
   onOpenDetail(cb: (ref: string) => void): Unsubscribe
-  onUpdateStatus(cb: (status: UpdateStatus | null) => void): Unsubscribe
+  onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
@@ -103,6 +119,8 @@ export const IPC = {
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   relaunchApp: 'flagship:relaunchApp',
+  dismissUpdateNotice: 'flagship:dismissUpdateNotice',
+  reportRestartBlocked: 'flagship:reportRestartBlocked',
   getPendingDetail: 'flagship:getPendingDetail'
 } as const
 

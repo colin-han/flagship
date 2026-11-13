@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { IPC_PUSH, type InstallOutcome, type SessionAction, type UpdateStatus } from '../shared/ipc'
+import { IDLE_UPDATE, IPC_PUSH, type InstallOutcome, type SessionAction, type UpdateState } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
 import {
   ensureWorktree as realEnsureWorktree,
@@ -31,7 +31,7 @@ import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
-import { SelfUpdater, type GitRunner, type SpawnFn } from './update/selfUpdate'
+import { SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState } from './store/appState'
 import { BoardStore } from './store/boardStore'
@@ -44,11 +44,16 @@ export interface AppSettings {
   mcpPort?: number
   /** 哪个项目的仓库就是 app 自身的源码（用于检查新版本），默认 "flagship"。 */
   selfProject?: string
+  /** 发布分支前进时是否自动构建、安装并重启（默认 true）；false 时只提示，用户点击后安装 */
+  autoUpdate?: boolean
+  /** 自更新跟踪的发布分支，默认 "main" */
+  releaseBranch?: string
   /** 是否发 macOS 系统通知，默认 true */
   notifications?: boolean
 }
 
 export const DEFAULT_SELF_PROJECT = 'flagship'
+export const DEFAULT_RELEASE_BRANCH = 'main'
 
 /** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
 export function loadSettings(dataDir: string): AppSettings {
@@ -67,7 +72,7 @@ export function loadSettings(dataDir: string): AppSettings {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications } = parsed as Record<string, unknown>
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch } = parsed as Record<string, unknown>
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -80,7 +85,13 @@ export function loadSettings(dataDir: string): AppSettings {
   if (notifications !== undefined && typeof notifications !== 'boolean') {
     throw new Error(`${file} 中 notifications 必须是布尔值`)
   }
-  return { claudePath, mcpPort, selfProject, notifications }
+  if (autoUpdate !== undefined && typeof autoUpdate !== 'boolean') {
+    throw new Error(`${file} 中 autoUpdate 必须是布尔值`)
+  }
+  if (releaseBranch !== undefined && (typeof releaseBranch !== 'string' || releaseBranch === '')) {
+    throw new Error(`${file} 中 releaseBranch 必须是非空字符串`)
+  }
+  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch }
 }
 
 export type PtySpawner = (
@@ -120,6 +131,9 @@ export interface UpdateDeps {
   build?: string
   git?: GitRunner
   spawn?: SpawnFn
+  spawnWatchdog?: SpawnWatchdog
+  /** 当前运行的 Flagship.app 路径（回滚守护用） */
+  appBundlePath?: string
   intervalMs?: number
 }
 
@@ -195,6 +209,8 @@ export class AppController {
   private readonly notifier: Notifier
   /** 新建窗口尚未加载完成时暂存的"打开详情"请求（窗口 → 引用），由 renderer 在项目就绪后取走 */
   private readonly pendingDetail = new Map<WindowId, string>()
+  /** 有未提交输入或进行中提交的窗口：任一存在时自动重启等待（终端里的输入属于 claude 会话本身，不计入） */
+  private readonly restartBlocked = new Set<WindowId>()
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
@@ -215,15 +231,33 @@ export class AppController {
     })
     this.updater = new SelfUpdater({
       enabled: deps.update?.enabled ?? false,
+      autoUpdate: deps.settings.autoUpdate ?? true,
       build: deps.update?.build ?? BUILD_COMMIT,
+      branch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
       getProject: () => this.store.get(this.selfProject),
+      dataDir: deps.paths.dataDir,
       logDir: join(deps.paths.dataDir, 'logs'),
+      appBundlePath: deps.update?.appBundlePath,
       intervalMs: deps.update?.intervalMs,
       git: deps.update?.git,
       spawn: deps.update?.spawn,
-      onChange: (status) => this.pushProject(this.selfProject, IPC_PUSH.updateStatus, status),
+      spawnWatchdog: deps.update?.spawnWatchdog,
+      canRestart: () => this.restartBlocked.size === 0,
+      relaunch: () => deps.host.relaunch(),
+      onChange: (state) => this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state),
+      onBuildFailed: (state) => {
+        if (deps.settings.notifications === false) return
+        deps.host.notify({
+          title: '新版本构建失败',
+          body: `提交 ${state.head.slice(0, 7)} 构建失败：${state.error}${state.logFile ? `（日志 ${state.logFile}）` : ''}`,
+          onClick: () => {
+            const id = this.windowsOf(this.selfProject).find((w) => deps.host.exists(w))
+            if (id !== undefined) deps.host.focus(id)
+          }
+        })
+      },
       onError: (message) => console.error(`[更新] ${message}`),
-      confirm: (status) => this.confirmInstall(status)
+      confirm: (state) => this.confirmInstall(state)
     })
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
@@ -429,7 +463,7 @@ export class AppController {
     this.deps.host.send(windowId, IPC_PUSH.projectChanged, ctx.cfg)
     this.deps.host.send(windowId, IPC_PUSH.sessions, ctx.sessions.list())
     if (slug === this.selfProject) {
-      this.deps.host.send(windowId, IPC_PUSH.updateStatus, this.updater.status)
+      this.deps.host.send(windowId, IPC_PUSH.updateStatus, this.updater.state)
       void this.updater.refresh()
     }
     if (previous !== undefined && previous !== slug) this.releaseIfUnused(previous)
@@ -446,6 +480,7 @@ export class AppController {
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
     this.pendingDetail.delete(windowId)
+    if (this.restartBlocked.delete(windowId)) void this.updater.recheck()
     const slug = this.bindings.get(windowId)
     if (slug === undefined) return
     this.bindings.delete(windowId)
@@ -803,18 +838,21 @@ export class AppController {
 
   /** 开始定期检查新版本（仅 enabled 时生效）。 */
   startUpdateChecks(): void {
-    this.updater.start()
+    void this.updater.start().catch((e: unknown) => console.error('[更新] 启动更新检查失败：', errMsg(e)))
   }
 
-  async getUpdateStatus(windowId: WindowId): Promise<UpdateStatus | null> {
-    return this.bindings.get(windowId) === this.selfProject ? this.updater.status : null
+  async getUpdateStatus(windowId: WindowId): Promise<UpdateState> {
+    return this.bindings.get(windowId) === this.selfProject ? this.updater.state : IDLE_UPDATE
   }
 
-  private async confirmInstall(status: UpdateStatus): Promise<boolean> {
+  private async confirmInstall(state: Extract<UpdateState, { phase: 'available' | 'failed' }>): Promise<boolean> {
     const windowId = this.windowsOf(this.selfProject)[0]
     if (windowId === undefined) return false
     return this.deps.host.confirm(windowId, {
-      message: `${status.branch} 有 ${status.behind} 个新提交，确认安装新版本？`,
+      message:
+        state.phase === 'available'
+          ? `${state.branch} 有 ${state.behind} 个新提交，确认安装新版本？`
+          : `重试构建提交 ${state.head.slice(0, 7)}？`,
       detail: '将在仓库目录运行 scripts/install-local.sh 构建并覆盖安装，输出写入数据目录的 logs/ 下；安装完成后需重启 app 生效。',
       confirmLabel: '安装'
     })
@@ -853,8 +891,23 @@ export class AppController {
     return this.updater.install()
   }
 
-  relaunchApp(): void {
-    this.deps.host.relaunch()
+  /** 立即重启；有待切换的新版本时先启动回滚守护。 */
+  async relaunchApp(): Promise<void> {
+    await this.updater.restartNow()
+  }
+
+  async dismissUpdateNotice(): Promise<void> {
+    await this.updater.dismissNotice()
+  }
+
+  /** 窗口上报是否有未提交输入 / 进行中提交；全部干净时，等待中的自动重启立即执行。 */
+  async reportRestartBlocked(windowId: WindowId, blocked: boolean): Promise<void> {
+    if (blocked) {
+      this.restartBlocked.add(windowId)
+      return
+    }
+    this.restartBlocked.delete(windowId)
+    await this.updater.recheck()
   }
 
   listEnvProfiles(): string[] {

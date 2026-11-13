@@ -1,43 +1,47 @@
 import { useStore } from '../store'
-import { updateBannerText } from '../updateLogic'
+import { describeUpdate, type BannerAction } from '../updateLogic'
 
-/** 主入口顶部横幅：app 自身有新版本时提示，用户点击后经确认一键安装（A1）。 */
+const LABEL: Record<BannerAction, string> = {
+  install: '安装',
+  retry: '重试',
+  restartNow: '立即重启',
+  dismiss: '知道了'
+}
+
+/** 主入口顶部横幅：app 自身的更新状态（有新版本 / 构建中 / 倒计时重启 / 构建失败 / 已回滚）。 */
 export function UpdateBanner(): React.JSX.Element | null {
-  const status = useStore((s) => s.updateStatus)
-  const phase = useStore((s) => s.installPhase)
+  const state = useStore((s) => s.updateState)
   const install = useStore((s) => s.installUpdate)
   const relaunch = useStore((s) => s.relaunchApp)
-  if (!status && phase.kind !== 'done') return null
+  const dismiss = useStore((s) => s.dismissUpdateNotice)
+  const blocked = useStore((s) => s.restartBlockers.size > 0)
+  const info = describeUpdate(state, blocked)
+  if (!info) return null
 
-  if (phase.kind === 'done') {
-    return (
-      <div className="update-banner" role="status" data-testid="update-banner">
-        <span>已安装，重启 app 生效。日志：<span className="mono">{phase.logFile}</span></span>
-        <button type="button" className="btn small primary" onClick={() => void relaunch()}>
-          重启 app
-        </button>
-      </div>
-    )
+  const run: Record<BannerAction, () => void> = {
+    install: () => void install(),
+    retry: () => void install(),
+    restartNow: () => void relaunch(),
+    dismiss: () => void dismiss()
   }
   return (
-    <div className={`update-banner${phase.kind === 'failed' ? ' failed' : ''}`} role="status" data-testid="update-banner">
+    <div className={`update-banner${info.tone === 'error' ? ' failed' : ''}`} role="status" data-testid="update-banner">
       <span>
-        {phase.kind === 'failed' ? (
+        {info.text}
+        {info.logFile ? (
           <>
-            安装失败：{phase.error}
-            {phase.logFile ? (
-              <>
-                ，日志：<span className="mono">{phase.logFile}</span>
-              </>
-            ) : null}
+            {' '}
+            日志：<span className="mono">{info.logFile}</span>
           </>
-        ) : status ? (
-          updateBannerText(status)
         ) : null}
       </span>
-      <button type="button" className="btn small primary" disabled={phase.kind === 'installing'} onClick={() => void install()}>
-        {phase.kind === 'installing' ? '安装中…' : phase.kind === 'failed' ? '重试' : '安装'}
-      </button>
+      <span className="update-banner-actions">
+        {info.actions.map((a) => (
+          <button key={a} type="button" className={`btn small${a === 'install' || a === 'restartNow' ? ' primary' : ''}`} onClick={run[a]}>
+            {LABEL[a]}
+          </button>
+        ))}
+      </span>
     </div>
   )
 }

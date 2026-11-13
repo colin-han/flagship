@@ -1,9 +1,9 @@
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UpdateStatus } from '../../../src/shared/ipc'
+import type { UpdateState } from '../../../src/shared/ipc'
 import type { ProjectConfig } from '../../../src/shared/types'
 import {
   checkForUpdate,
@@ -11,11 +11,14 @@ import {
   installLogName,
   runInstall,
   SelfUpdater,
+  WATCHDOG_TIMEOUT_SEC,
   type GitRunner,
-  type SpawnFn
+  type SelfUpdaterDeps,
+  type SpawnFn,
+  type WatchdogArgs
 } from '../../../src/main/update/selfUpdate'
+import { readPending, readUpdateFailed, writePending, writeUpdateFailed } from '../../../src/main/update/launchState'
 import { loadSettings } from '../../../src/main/appController'
-import { mkdir, writeFile } from 'node:fs/promises'
 
 const BUILD = 'a'.repeat(40)
 const HEAD = 'b'.repeat(40)
@@ -34,7 +37,7 @@ function fakeGit(head: string, count: string | Error = '3'): { git: GitRunner; c
 describe('checkForUpdate', () => {
   it('主工作分支领先时返回提交数，并比较 build..branch', async () => {
     const { git, calls } = fakeGit(HEAD, '3')
-    expect(await checkForUpdate({ build: BUILD, repoPath: '/r', branch: 'develop', git })).toEqual({ behind: 3, branch: 'develop' })
+    expect(await checkForUpdate({ build: BUILD, repoPath: '/r', branch: 'develop', git })).toEqual({ behind: 3, branch: 'develop', head: HEAD })
     expect(calls).toEqual([
       ['rev-parse', '--verify', 'develop^{commit}'],
       ['rev-list', '--count', `${BUILD}..develop`]
@@ -64,10 +67,11 @@ describe('checkForUpdate', () => {
 })
 
 describe('installEnv / installLogName', () => {
-  it('补全 PATH（volta / homebrew）并要求脚本不退出当前 app', () => {
+  it('补全 PATH（volta / homebrew），要求脚本不退出当前 app 并先跑检查', () => {
     const env = installEnv({ PATH: '/usr/bin' }, '/Users/x')
     expect(env.PATH?.split(':')).toEqual(['/usr/bin', '/Users/x/.volta/bin', '/opt/homebrew/bin', '/usr/local/bin', '/bin'])
     expect(env.FLAGSHIP_INSTALL_SKIP_QUIT).toBe('1')
+    expect(env.FLAGSHIP_INSTALL_RUN_CHECKS).toBe('1')
   })
 
   it('日志文件名带时间', () => {
@@ -79,7 +83,8 @@ function fakeSpawn(code: number | null, record: { cmd?: string; args?: string[];
   return (cmd, args, opts) => {
     Object.assign(record, { cmd, args, cwd: opts.cwd })
     const child = new EventEmitter()
-    setTimeout(() => child.emit('close', code), 0)
+    // 用微任务而不是定时器：部分用例使用 fake timers。
+    queueMicrotask(() => child.emit('close', code))
     return child as never
   }
 }
@@ -116,7 +121,7 @@ describe('runInstall', () => {
 const project = (extra: Partial<ProjectConfig> = {}): ProjectConfig => ({
   slug: 'flagship',
   name: 'F',
-  repoPath: '/repo',
+  repoPath: dir,
   mainBranch: 'develop',
   goal: '',
   worktreeRoot: '/wt',
@@ -124,99 +129,288 @@ const project = (extra: Partial<ProjectConfig> = {}): ProjectConfig => ({
   ...extra
 })
 
-function updater(over: Partial<ConstructorParameters<typeof SelfUpdater>[0]> = {}): { u: SelfUpdater; changes: (UpdateStatus | null)[]; errors: string[] } {
-  const changes: (UpdateStatus | null)[] = []
+interface Harness {
+  u: SelfUpdater
+  states: UpdateState[]
+  relaunch: ReturnType<typeof vi.fn>
+  blocked: { value: boolean }
+  watchdog: WatchdogArgs[]
+  built: string[]
+  failedBuilds: UpdateState[]
+  errors: string[]
+  head: { value: string }
+  exitCodes: number[]
+}
+
+function harness(over: Partial<SelfUpdaterDeps> = {}, opts: { exitCodes?: number[] } = {}): Harness {
+  const states: UpdateState[] = []
+  const watchdog: WatchdogArgs[] = []
+  const built: string[] = []
+  const failedBuilds: UpdateState[] = []
   const errors: string[] = []
+  const head = { value: HEAD }
+  const exitCodes = opts.exitCodes ?? []
+  const git: GitRunner = (_c, args) => Promise.resolve(args[0] === 'rev-parse' ? head.value : '2')
+  const relaunch = vi.fn()
+  // 默认认为输入框被占用：避免用例结束时还有异步的自动重启在写文件；关心重启的用例自己改成 false。
+  const blocked = { value: true }
   const u = new SelfUpdater({
     enabled: true,
+    autoUpdate: true,
     build: BUILD,
+    branch: 'main',
     getProject: () => Promise.resolve(project()),
-    logDir: dir,
-    onChange: (s) => void changes.push(s),
+    dataDir: dir,
+    logDir: join(dir, 'logs'),
+    onChange: (st) => void states.push(st),
+    onBuildFailed: (st) => void failedBuilds.push(st),
     confirm: () => Promise.resolve(true),
-    git: fakeGit(HEAD, '2').git,
-    spawn: fakeSpawn(0),
+    canRestart: () => !blocked.value,
+    relaunch,
+    appBundlePath: '/Applications/Flagship.app',
+    git,
+    spawn: (cmd, args, o) => {
+      built.push(`${args[1]}@${head.value}`)
+      return fakeSpawn(exitCodes.length > 0 ? (exitCodes.shift() as number) : 0)(cmd, args, o)
+    },
+    spawnWatchdog: (a) => void watchdog.push(a),
     onError: (m) => void errors.push(m),
     ...over
   })
-  return { u, changes, errors }
+  return { u, states, relaunch, blocked, watchdog, built, failedBuilds, errors, head, exitCodes }
 }
 
-describe('SelfUpdater', () => {
-  it('领先时发出状态，状态不变不重复通知，追平后变回 null', async () => {
-    let head = HEAD
-    const git: GitRunner = (_c, args) => Promise.resolve(args[0] === 'rev-parse' ? head : '2')
-    const { u, changes } = updater({ git })
-    await u.refresh()
-    await u.refresh()
-    expect(changes).toEqual([{ behind: 2, branch: 'develop' }])
-    expect(u.status).toEqual({ behind: 2, branch: 'develop' })
-    head = BUILD
-    await u.refresh()
-    expect(changes).toEqual([{ behind: 2, branch: 'develop' }, null])
+const phases = (h: Harness): string[] => h.states.map((x) => x.phase)
+
+describe('SelfUpdater：自动更新', () => {
+  beforeEach(async () => {
+    await mkdir(join(dir, 'scripts'), { recursive: true })
+    await writeFile(join(dir, 'scripts', 'update-watchdog.sh'), '#!/bin/bash\n')
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-02-01T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
-  it('dev 模式（enabled=false）不检查、不提示', async () => {
-    const { git, calls } = fakeGit(HEAD)
-    const { u, changes } = updater({ enabled: false, git })
-    u.start()
-    await u.refresh()
-    u.stop()
-    expect(calls).toEqual([])
-    expect(changes).toEqual([])
+  it('发布分支前进：自动构建（不确认）→ 已安装；输入框都干净时立即自动重启', async () => {
+    const h = harness()
+    h.blocked.value = false
+    await h.u.refresh()
+    expect(h.built).toEqual([`main@${HEAD}`])
+    expect(phases(h)).toEqual(['building', 'building', 'installed'])
+    expect(h.states[1]).toMatchObject({ phase: 'building', head: HEAD, logFile: expect.stringContaining('install-') })
+    expect(h.u.state).toEqual({ phase: 'installed', head: HEAD, logFile: expect.stringContaining('install-'), autoRestart: true })
+    await vi.waitFor(() => expect(h.relaunch).toHaveBeenCalledTimes(1))
+    h.u.stop()
   })
 
-  it('找不到自身项目时无状态；git 出错保留上次状态且同一错误只报告一次', async () => {
-    const none = updater({ getProject: () => Promise.resolve(undefined) })
+  it('重启前写 update-pending、启动回滚守护', async () => {
+    const h = harness()
+    h.blocked.value = false
+    await h.u.refresh()
+    await vi.waitFor(() => expect(h.relaunch).toHaveBeenCalledTimes(1))
+    expect(h.watchdog).toEqual([
+      {
+        script: join(dir, 'scripts', 'update-watchdog.sh'),
+        dataDir: dir,
+        commit: HEAD,
+        appPath: '/Applications/Flagship.app',
+        prevPath: '/Applications/.Flagship.app.prev',
+        timeoutSec: WATCHDOG_TIMEOUT_SEC
+      }
+    ])
+    expect(await readPending(dir)).toMatchObject({ commit: HEAD })
+  })
+
+  it('有窗口的输入框未提交（或提交进行中）时不重启，全部干净后（recheck）才重启', async () => {
+    const h = harness()
+    await h.u.refresh()
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000) // 没有倒计时：等多久都不会自己重启
+    expect(h.u.state).toMatchObject({ phase: 'installed', autoRestart: true })
+    expect(h.relaunch).not.toHaveBeenCalled()
+    await h.u.recheck() // 仍被占用
+    expect(h.relaunch).not.toHaveBeenCalled()
+    h.blocked.value = false
+    await h.u.recheck()
+    expect(h.relaunch).toHaveBeenCalledTimes(1)
+    await h.u.recheck() // 不会重复重启
+    expect(h.relaunch).toHaveBeenCalledTimes(1)
+  })
+
+  it('立即重启（手动）：守护照常启动，只重启一次；没有待切换的新版本时只重启', async () => {
+    const h = harness()
+    h.blocked.value = true
+    await h.u.refresh()
+    await h.u.restartNow()
+    expect(h.relaunch).toHaveBeenCalledTimes(1)
+    expect(h.watchdog).toHaveLength(1)
+
+    const idle = harness()
+    await idle.u.restartNow()
+    expect(idle.relaunch).toHaveBeenCalledTimes(1)
+    expect(idle.watchdog).toEqual([])
+  })
+
+  it('缺少守护脚本时仍重启，并报告没有回滚保护', async () => {
+    await rm(join(dir, 'scripts'), { recursive: true, force: true })
+    const h = harness()
+    h.blocked.value = true
+    await h.u.refresh()
+    await h.u.restartNow()
+    expect(h.relaunch).toHaveBeenCalledTimes(1)
+    expect(h.watchdog).toEqual([])
+    expect(h.errors.join()).toContain('没有自动回滚保护')
+  })
+
+  it('构建失败：状态 failed、通知一次；同一提交不再重试，发布分支再前进后重试', async () => {
+    const h = harness({}, { exitCodes: [2, 0] })
+    h.blocked.value = true // 第二次构建成功后不要真的重启（本用例不关心重启）
+    await h.u.refresh()
+    expect(h.u.state).toMatchObject({ phase: 'failed', head: HEAD, error: '安装脚本退出码 2' })
+    expect(h.failedBuilds).toHaveLength(1)
+    await h.u.refresh()
+    await h.u.refresh()
+    expect(h.built).toHaveLength(1)
+    // 再前进一个提交：重试，成功
+    h.head.value = 'c'.repeat(40)
+    await h.u.refresh()
+    expect(h.built).toHaveLength(2)
+    expect(h.u.state).toMatchObject({ phase: 'installed', head: 'c'.repeat(40) })
+  })
+
+  it('构建失败后用户可手动重试（弹窗确认），成功后不自动重启', async () => {
+    const h = harness({}, { exitCodes: [2, 0] })
+    await h.u.refresh()
+    expect(await h.u.install()).toMatchObject({ status: 'done' })
+    expect(h.u.state).toMatchObject({ phase: 'installed' })
+    expect((h.u.state as { autoRestart?: boolean }).autoRestart).toBeUndefined()
+    await h.u.recheck()
+    expect(h.relaunch).not.toHaveBeenCalled()
+  })
+
+  it('构建 / 等待重启期间不会被新的检查打断', async () => {
+    const h = harness()
+    h.blocked.value = true
+    await h.u.refresh()
+    h.head.value = 'd'.repeat(40)
+    await h.u.refresh()
+    expect(h.built).toHaveLength(1)
+    expect(h.u.state).toMatchObject({ phase: 'installed', head: HEAD })
+  })
+
+  it('追平 / 没有新提交时保持 idle，不构建', async () => {
+    const h = harness()
+    h.head.value = BUILD
+    await h.u.refresh()
+    expect(h.built).toEqual([])
+    expect(h.u.state).toEqual({ phase: 'idle' })
+  })
+
+  it('dev 模式（enabled=false）不检查、不构建', async () => {
+    const h = harness({ enabled: false })
+    await h.u.start()
+    await h.u.refresh()
+    h.u.stop()
+    expect(h.built).toEqual([])
+    expect(h.states).toEqual([])
+  })
+
+  it('定时检查：start 后按间隔重复检查', async () => {
+    const calls: string[][] = []
+    const h = harness({ intervalMs: 1000, git: (_c, a) => (calls.push(a), Promise.resolve(a[0] === 'rev-parse' ? BUILD : '0')) })
+    await h.u.start()
+    await vi.advanceTimersByTimeAsync(2500)
+    h.u.stop()
+    expect(calls.filter((c) => c[0] === 'rev-parse').length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('找不到自身项目：无状态；git 出错保留上次状态且同一错误只报告一次', async () => {
+    const none = harness({ getProject: () => Promise.resolve(undefined) })
     await none.u.refresh()
-    expect(none.u.status).toBeNull()
-
-    const { u, errors } = updater()
-    await u.refresh()
-    const failing = updater({ git: fakeGit(HEAD, new Error('boom')).git })
-    await failing.u.refresh()
-    await failing.u.refresh()
-    expect(failing.errors).toEqual(['检查新版本失败：boom'])
-    expect(errors).toEqual([])
+    expect(none.u.state).toEqual({ phase: 'idle' })
+    const bad = harness({ git: () => Promise.reject(new Error('boom')) })
+    await bad.u.refresh()
+    await bad.u.refresh()
+    expect(bad.errors).toEqual(['检查新版本失败：boom'])
   })
 
   it('并发 refresh 共享同一次检查', async () => {
-    const { git, calls } = fakeGit(HEAD)
-    const { u } = updater({ git })
-    await Promise.all([u.refresh(), u.refresh(), u.refresh()])
-    expect(calls.filter((c) => c[0] === 'rev-parse')).toHaveLength(1)
+    const h = harness()
+    await Promise.all([h.u.refresh(), h.u.refresh(), h.u.refresh()])
+    expect(h.built).toHaveLength(1)
+  })
+})
+
+describe('SelfUpdater：autoUpdate=false（只提示）', () => {
+  it('发布分支前进时只提示 available，不构建', async () => {
+    const h = harness({ autoUpdate: false })
+    await h.u.refresh()
+    expect(h.built).toEqual([])
+    expect(h.u.state).toEqual({ phase: 'available', behind: 2, branch: 'main', head: HEAD })
   })
 
-  it('定时检查：start 立即检查一次，之后按间隔重复', async () => {
-    vi.useFakeTimers()
-    try {
-      const { git, calls } = fakeGit(HEAD)
-      const { u } = updater({ git, intervalMs: 1000 })
-      u.start()
-      await vi.advanceTimersByTimeAsync(2500)
-      u.stop()
-      expect(calls.filter((c) => c[0] === 'rev-parse').length).toBeGreaterThanOrEqual(3)
-    } finally {
-      vi.useRealTimers()
-    }
+  it('取消确认不执行任何操作；确认后安装，等用户自己重启', async () => {
+    const cancel = harness({ autoUpdate: false, confirm: () => Promise.resolve(false) })
+    await cancel.u.refresh()
+    expect(await cancel.u.install()).toEqual({ status: 'cancelled' })
+    expect(cancel.built).toEqual([])
+    expect(cancel.u.state.phase).toBe('available')
+
+    const ok = harness({ autoUpdate: false })
+    await ok.u.refresh()
+    expect(await ok.u.install()).toMatchObject({ status: 'done' })
+    expect(ok.u.state).toMatchObject({ phase: 'installed', head: HEAD })
+    expect((ok.u.state as { autoRestart?: boolean }).autoRestart).toBeUndefined()
+    expect(ok.relaunch).not.toHaveBeenCalled()
   })
 
-  it('取消确认不执行任何操作', async () => {
-    const rec: { cmd?: string } = {}
-    const { u } = updater({ confirm: () => Promise.resolve(false), spawn: fakeSpawn(0, rec) })
-    await u.refresh()
-    expect(await u.install()).toEqual({ status: 'cancelled' })
-    expect(rec.cmd).toBeUndefined()
-  })
-
-  it('确认后安装；没有新版本时拒绝；安装中拒绝重复触发', async () => {
-    const { u } = updater()
-    expect(await u.install()).toMatchObject({ status: 'failed', error: '当前没有可安装的新版本' })
-    await u.refresh()
-    const first = u.install()
-    expect(await u.install()).toMatchObject({ status: 'failed', error: '安装正在进行中' })
+  it('没有新版本时拒绝；安装中拒绝重复触发', async () => {
+    const h = harness({ autoUpdate: false })
+    expect(await h.u.install()).toMatchObject({ status: 'failed', error: '当前没有可安装的新版本' })
+    await h.u.refresh()
+    const first = h.u.install()
+    expect(await h.u.install()).toMatchObject({ status: 'failed', error: '安装正在进行中' })
     expect(await first).toMatchObject({ status: 'done' })
-    expect(await u.install()).toMatchObject({ status: 'done' })
+  })
+})
+
+describe('SelfUpdater：回滚与启动检查', () => {
+  it('上次启动失败被回滚：提示 rolledBack，该提交不再自动安装；确认后保持不安装', async () => {
+    await writeUpdateFailed(dir, { commit: HEAD, reason: '启动后 90 秒内未能完成初始化' })
+    const h = harness()
+    await h.u.start()
+    h.u.stop()
+    expect(h.u.state).toEqual({ phase: 'rolledBack', commit: HEAD, reason: '启动后 90 秒内未能完成初始化' })
+    expect(h.built).toEqual([])
+    await h.u.dismissNotice()
+    expect(h.u.state).toEqual({ phase: 'idle' })
+    expect(await readUpdateFailed(dir)).toMatchObject({ commit: HEAD, acknowledged: true })
+
+    // 重新启动：已确认的失败提交仍不安装，也不再提示
+    const again = harness()
+    await again.u.start()
+    again.u.stop()
+    again.blocked.value = true
+    await again.u.refresh() // 等 start 触发的那次检查结束
+    expect(again.u.state).toEqual({ phase: 'idle' })
+    expect(again.built).toEqual([])
+
+    // 发布分支前进到新提交：清除失败记录并重试
+    again.head.value = 'e'.repeat(40)
+    await again.u.refresh()
+    expect(again.built).toHaveLength(1)
+    expect(await readUpdateFailed(dir)).toBeUndefined()
+  })
+
+  it('启动时清理 update-pending；失败提交就是当前构建（后来修好了）时清理 update-failed', async () => {
+    await writePending(dir, { commit: BUILD, at: 'x' })
+    await writeUpdateFailed(dir, { commit: BUILD, reason: 'old' })
+    const h = harness({ git: () => Promise.resolve(BUILD) })
+    await h.u.init()
+    expect(await readPending(dir)).toBeUndefined()
+    expect(await readUpdateFailed(dir)).toBeUndefined()
+    expect(h.u.state).toEqual({ phase: 'idle' })
   })
 })
 
@@ -232,5 +426,23 @@ describe('settings.selfProject', () => {
     expect((await load('{"selfProject":"my-app"}')).selfProject).toBe('my-app')
     await expect(load('{"selfProject":""}')).rejects.toThrow('selfProject')
     await expect(load('{"selfProject":3}')).rejects.toThrow('selfProject')
+  })
+})
+
+describe('settings.autoUpdate / releaseBranch', () => {
+  async function load(json: string): Promise<ReturnType<typeof loadSettings>> {
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'settings.json'), json)
+    return loadSettings(dir)
+  }
+
+  it('可选；类型不对报错', async () => {
+    const d = await load('{}')
+    expect([d.autoUpdate, d.releaseBranch]).toEqual([undefined, undefined])
+    const s = await load('{"autoUpdate":false,"releaseBranch":"release"}')
+    expect([s.autoUpdate, s.releaseBranch]).toEqual([false, 'release'])
+    await expect(load('{"autoUpdate":"yes"}')).rejects.toThrow('autoUpdate')
+    await expect(load('{"releaseBranch":""}')).rejects.toThrow('releaseBranch')
+    await expect(load('{"releaseBranch":1}')).rejects.toThrow('releaseBranch')
   })
 })

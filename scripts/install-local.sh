@@ -55,6 +55,13 @@ git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" "$SHA"
 
 cd "$WORKTREE"
 volta run yarn install --immutable
+if [ -n "${FLAGSHIP_INSTALL_RUN_CHECKS:-}" ]; then
+  # 自动更新用：检查不通过就不安装（set -e：任一失败即退出，app 按"构建失败"处理）。
+  echo "[install] 运行检查：lint / typecheck / test"
+  volta run yarn lint
+  volta run yarn typecheck
+  volta run yarn test
+fi
 volta run yarn dist
 
 APP="$(find "$WORKTREE/dist" -maxdepth 2 -name 'Flagship.app' -type d | head -n 1)"
@@ -82,7 +89,13 @@ elif running; then
 fi
 
 echo "[install] 安装到 $DEST"
-rm -rf "$DEST"
+# 备份上一版（覆盖上一个备份），供启动失败时回滚；用 mv（同卷改名），正在运行的旧 app 不受影响。
+PREV="$INSTALL_DIR/.Flagship.app.prev"
+if [ -d "$DEST" ]; then
+  rm -rf "$PREV"
+  mv "$DEST" "$PREV"
+  echo "[install] 已备份上一版到 $PREV"
+fi
 ditto "$APP" "$DEST"
 # 未签名应用：去掉隔离属性，避免 Gatekeeper 拦截
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true

@@ -1,8 +1,7 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
-import type { SessionAction, UpdateStatus } from '@shared/ipc'
+import { IDLE_UPDATE, type SessionAction, type UpdateState } from '@shared/ipc'
 import { applyEvents, upsertProject } from './storeLogic'
-import { IDLE, phaseAfterInstall, type InstallPhase } from './updateLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -24,8 +23,10 @@ interface UiState {
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
   /** app 自身有新版本（仅 app 自身项目的窗口会收到）。 */
-  updateStatus: UpdateStatus | null
-  installPhase: InstallPhase
+  updateState: UpdateState
+  /** 有未提交输入或进行中提交的输入框（键 → 占用）；非空时 app 自动重启会等待。 */
+  restartBlockers: ReadonlySet<string>
+  setRestartBlocker(key: string, active: boolean): void
 
   init(): () => void
   switchProject(slug: string): Promise<void>
@@ -43,6 +44,7 @@ interface UiState {
   restartAllSessions(): Promise<void>
   installUpdate(): Promise<void>
   relaunchApp(): Promise<void>
+  dismissUpdateNotice(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
   sendUserInput(text: string): Promise<void>
   refreshProjects(): Promise<void>
@@ -76,8 +78,17 @@ export const useStore = create<UiState>((set, get) => {
     newProjectOpen: false,
     appErrors: [],
     rosterNotice: null,
-    updateStatus: null,
-    installPhase: IDLE,
+    updateState: IDLE_UPDATE,
+    restartBlockers: new Set<string>(),
+    setRestartBlocker(key, active) {
+      set((s) => {
+        if (s.restartBlockers.has(key) === active) return s
+        const next = new Set(s.restartBlockers)
+        if (active) next.add(key)
+        else next.delete(key)
+        return { restartBlockers: next }
+      })
+    },
 
     init() {
       const api = window.flagship
@@ -101,7 +112,7 @@ export const useStore = create<UiState>((set, get) => {
       const unsubs = [
         api.onProjectChanged(applyProject),
         api.onOpenDetail((ref) => get().openDetail(ref)),
-        api.onUpdateStatus((updateStatus) => set({ updateStatus })),
+        api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
         api.onBoardChanged(() => {
@@ -115,23 +126,32 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
-          const [projects, sessions, current, updateStatus] = await Promise.all([
+          const [projects, sessions, current, updateState] = await Promise.all([
             api.listProjects(),
             api.getSessions(),
             api.getCurrentProject(),
             api.getUpdateStatus()
           ])
-          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions, updateStatus }))
+          set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions, updateState }))
           if (current) applyProject(current)
         } catch (e) {
           get().reportError(`初始化失败：${errMsg(e)}`)
         }
       })()
+      // 输入框占用状态变化时告知主进程（任一窗口有未提交输入，自动重启就等待；全部干净后立即重启）。
+      let lastBlocked = false
+      const stopBlockerSync = useStore.subscribe((s) => {
+        const blocked = s.restartBlockers.size > 0
+        if (blocked === lastBlocked) return
+        lastBlocked = blocked
+        api.reportRestartBlocked(blocked).catch(() => undefined)
+      })
       // 其他窗口可能新建了项目：本窗口回到前台时刷新项目列表。
       const onFocus = (): void => void get().refreshProjects()
       window.addEventListener('focus', onFocus)
       return () => {
         unsubs.forEach((u) => u())
+        stopBlockerSync()
         window.removeEventListener('focus', onFocus)
       }
     },
@@ -194,12 +214,19 @@ export const useStore = create<UiState>((set, get) => {
     },
 
     async installUpdate() {
-      if (get().installPhase.kind === 'installing') return
-      set({ installPhase: { kind: 'installing' } })
+      // 状态（building / installed / failed）由主进程推送；这里只触发，并上报调用本身的失败。
       try {
-        set({ installPhase: phaseAfterInstall(await window.flagship.installUpdate()) })
+        await window.flagship.installUpdate()
       } catch (e) {
-        set({ installPhase: { kind: 'failed', error: errMsg(e) } })
+        get().reportError(`安装新版本失败：${errMsg(e)}`)
+      }
+    },
+
+    async dismissUpdateNotice() {
+      try {
+        await window.flagship.dismissUpdateNotice()
+      } catch (e) {
+        get().reportError(`关闭提示失败：${errMsg(e)}`)
       }
     },
 
