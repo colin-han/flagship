@@ -83,6 +83,7 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         <span className={`tag tag-${t.status}`}>{TASK_STATUS_LABEL[t.status]}</span>
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
+        {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}
         {stalledMs === undefined ? null : <span className="tag tag-stalled">停滞 {formatStall(stalledMs)}</span>}
       </div>
       {stalledMs === undefined ? null : <div className="stall-hint">{stallHint(t, stalledMs)}</div>}

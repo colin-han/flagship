@@ -53,6 +53,8 @@ export interface Task {
   priority: Priority
   createdBy: string
   assignee?: string
+  /** 指定执行者（会话名）：指定后只有它能认领 */
+  worker?: string
   branch?: string
   conflicts?: string[]
   createdAt: string

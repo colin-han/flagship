@@ -39,10 +39,10 @@
 | `discussion_reply(id, body, status?)` | 回复讨论；`status` 为 `needs-user` / `discussing` / `settled` |
 | `discussion_get(id)` / `discussion_list(status?)` | 读取讨论 / 列出讨论 |
 | `discussion_subscribe(id)` | 订阅讨论 |
-| `task_create(title, body, priority)` | 新建任务，`priority` 为 `P0` / `P1` / `P2` |
+| `task_create(title, body, priority, worker?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`；`worker` 可选，指定执行者（worker 会话名） |
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |
-| `task_claim(id)` | 认领任务，返回服务端生成的任务分支名 |
-| `task_update(id, status?, note?, priority?, title?)` | 改任务状态 / 优先级 / 标题，和/或追加进展记录 |
+| `task_claim(id)` | 认领任务，返回服务端生成的任务分支名；任务指定了执行者而你不是它时会被拒绝 |
+| `task_update(id, status?, note?, priority?, title?, worker?)` | 改任务状态 / 优先级 / 标题 / 指定执行者（`worker=""` 清除），和/或追加进展记录 |
 | `merge_request(taskId)` | 请求合并：任务进入 `review` |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
 | `post_to_user(markdown)` | 在主入口时间线上对用户说话 |

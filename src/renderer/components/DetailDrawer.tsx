@@ -105,6 +105,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         <Field label="状态">{TASK_STATUS_LABEL[t.status]}</Field>
         <Field label="优先级">{t.priority}</Field>
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
+        {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
         <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
         <Field label="发起">{person(t.createdBy)}</Field>
       </div>
