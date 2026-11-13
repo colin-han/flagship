@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { SessionConfig } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
-import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { useRestartBlocker } from '../useRestartBlocker'
 import { isWorker } from '@shared/roles'
 import { defaultModelOf } from '../settingsLogic'
 import { buildProjectConfig, errMsg, missingReason, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
@@ -36,7 +36,7 @@ export function NewProjectForm(): React.JSX.Element {
   const rootSeq = useRef(0)
   // 填了内容还没创建，或正在创建：新版本安装后的自动重启会等待。
   const dirty = submitting || [form.name, form.slug, form.repoPath, form.goal].some((v) => v.trim() !== '')
-  useRestartBlocker('new-project', dirty)
+  const blockingProps = useRestartBlocker('new-project', dirty)
 
   useEffect(() => {
     window.flagship
@@ -95,9 +95,8 @@ export function NewProjectForm(): React.JSX.Element {
   }
 
   return (
-    <form className="new-project" onSubmit={(e) => void submit(e)}>
+    <form className="new-project" {...blockingProps} onSubmit={(e) => void submit(e)}>
       <h2>新项目</h2>
-      <RestartHint active={dirty} />
       <label>
         <span>名称</span>
         <input value={form.name} onChange={(e) => setName(e.target.value)} disabled={submitting} placeholder="例如 Flagship" />

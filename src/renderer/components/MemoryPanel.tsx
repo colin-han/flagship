@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { MemoryView } from '@shared/ipc'
 import { useStore } from '../store'
 import { describeUpdater, lastMemoryChange, MEMORY_MAX_BYTES, memoryBytes, memorySizeProblem } from '../memoryLogic'
-import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { useRestartBlocker } from '../useRestartBlocker'
 import { Markdown } from './Markdown'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -113,7 +113,6 @@ export function MemoryPanel({ role }: { role: string }): React.JSX.Element {
       <div className="drawer-scroll">
         {editing ? (
           <>
-            <RestartHint active={dirty} />
             {stale && !conflict ? <div className="memory-conflict">agent 刚更新过这份 memory；保存时会提示冲突，可先取消再重新打开。</div> : null}
             {conflict ? (
               <div className="memory-conflict" role="alert" data-testid="memory-conflict">

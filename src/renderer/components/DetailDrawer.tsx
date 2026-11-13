@@ -7,7 +7,7 @@ import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { isWorker } from '@shared/roles'
-import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
 import { DISCUSSION_STATUS_LABEL, MEMORY_REF_PREFIX, memoryRef, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
 import { MemoryPanel } from './MemoryPanel'
@@ -45,7 +45,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
   const dirty = draft.trim() !== '' || busy
-  useRestartBlocker(`discussion-reply:${d.id}`, dirty)
+  const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
 
   const changeStatus = async (status: DiscussionStatus): Promise<void> => {
     setError(null)
@@ -93,8 +93,8 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         <Markdown>{d.body}</Markdown>
       </div>
       <div className="drawer-reply">
-        <RestartHint active={dirty} />
         <textarea
+          {...blockingProps}
           rows={4}
           value={draft}
           placeholder="回复（支持 Markdown，Cmd+Enter 发送）"

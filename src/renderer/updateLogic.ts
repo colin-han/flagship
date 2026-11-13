@@ -12,9 +12,6 @@ export interface BannerInfo {
   actions: BannerAction[]
 }
 
-/** 新版本已就绪、等待自动重启时，在被占用的输入框上方显示的提示。 */
-export const RESTART_HINT = '新版本已就绪，提交后将自动重启'
-
 /** 是否需要显示 RESTART_HINT：已安装并等待自动重启。 */
 export const isRestartPending = (state: UpdateState): boolean => state.phase === 'installed' && state.autoRestart === true
 
@@ -44,4 +41,23 @@ export function describeUpdate(state: UpdateState, blocked: boolean): BannerInfo
     case 'rolledBack':
       return { tone: 'error', text: `新版本 ${shortSha(state.commit)} 启动失败，已回滚到上一版（${state.reason}）`, actions: ['dismiss'] }
   }
+}
+
+/** 阻塞登记的键 → 右上角提示里显示的名称与点击后的定位目标。 */
+export function describeBlocker(key: string): { label: string; target?: { kind: 'main' } | { kind: 'detail'; ref: string } } {
+  if (key === 'main-entry') return { label: '主入口的输入框', target: { kind: 'main' } }
+  if (key.startsWith('discussion-reply:')) {
+    const id = key.slice('discussion-reply:'.length)
+    return { label: `讨论 ${id} 的回复框`, target: { kind: 'detail', ref: id } }
+  }
+  if (key.startsWith('discussion-draft:')) {
+    const id = key.slice('discussion-draft:'.length)
+    return { label: `讨论 ${id} 里未发送的草稿`, target: { kind: 'detail', ref: id } }
+  }
+  if (key.startsWith('worker-detail:')) return { label: `${key.slice('worker-detail:'.length)} 的配置（保存中）` }
+  if (key.startsWith('worker-form')) return { label: 'worker 配置表单' }
+  if (key.startsWith('memory-save:')) return { label: `${key.slice('memory-save:'.length)} 的 memory（编辑中）` }
+  if (key === 'new-project') return { label: '新项目表单' }
+  if (key === 'app-settings') return { label: '设置页（有未保存的修改）' }
+  return { label: key }
 }
