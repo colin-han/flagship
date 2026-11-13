@@ -1,0 +1,350 @@
+import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type {
+  Discussion,
+  DiscussionStatus,
+  Priority,
+  Task,
+  TaskStatus
+} from '../../shared/types'
+import { withLock, writeFileAtomic } from './atomicFile'
+import type { EventLog } from './eventLog'
+import { parseDoc, serializeDoc } from './markdownDoc'
+
+export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
+  todo: ['claimed', 'cancelled'],
+  claimed: ['in_progress', 'cancelled'],
+  in_progress: ['review', 'cancelled'],
+  review: ['merged', 'rejected', 'cancelled'],
+  rejected: ['in_progress', 'review', 'cancelled'],
+  merged: [],
+  cancelled: []
+}
+
+export class InvalidTransitionError extends Error {
+  constructor(
+    public readonly id: string,
+    public readonly from: TaskStatus,
+    public readonly to: TaskStatus
+  ) {
+    super(`任务 ${id} 不能从状态 ${from} 迁移到 ${to}`)
+    this.name = 'InvalidTransitionError'
+  }
+}
+
+type DiscussionMeta = Omit<Discussion, 'body'>
+type TaskMeta = Omit<Task, 'body'>
+
+const DISCUSSION_LOG_HEADING = '## 讨论记录'
+const TASK_LOG_HEADING = '## 进展记录'
+
+export function slugify(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 40)
+  return slug.replace(/^-+|-+$/g, '') === '' ? 'item' : slug
+}
+
+function stripUndefined<T extends object>(obj: T): T {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as T
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function formatMinute(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+export class BoardStore {
+  private readonly discussionsDir: string
+  private readonly tasksDir: string
+  private readonly lockFile: string
+
+  constructor(
+    projectDir: string,
+    private readonly events: EventLog
+  ) {
+    this.discussionsDir = join(projectDir, 'discussions')
+    this.tasksDir = join(projectDir, 'tasks')
+    this.lockFile = join(projectDir, 'board.lock')
+  }
+
+  // ---------- 通用 ----------
+
+  private async listFiles(dir: string, prefix: 'D' | 'TK'): Promise<string[]> {
+    let names: string[]
+    try {
+      names = await readdir(dir)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw err
+    }
+    return names.filter((n) => new RegExp(`^${prefix}-\\d+-.*\\.md$`).test(n)).sort()
+  }
+
+  private async nextNumber(dir: string, prefix: 'D' | 'TK'): Promise<number> {
+    const files = await this.listFiles(dir, prefix)
+    const max = files.reduce((m, f) => {
+      const n = Number(new RegExp(`^${prefix}-(\\d+)-`).exec(f)?.[1] ?? 0)
+      return Math.max(m, n)
+    }, 0)
+    return max + 1
+  }
+
+  private async findFile(dir: string, prefix: 'D' | 'TK', id: string): Promise<string | undefined> {
+    const files = await this.listFiles(dir, prefix)
+    const name = files.find((f) => f.startsWith(`${id}-`))
+    return name === undefined ? undefined : join(dir, name)
+  }
+
+  // ---------- 讨论 ----------
+
+  private async readDiscussion(id: string): Promise<{ path: string; doc: Discussion }> {
+    const path = await this.findFile(this.discussionsDir, 'D', id)
+    if (path === undefined) throw new Error(`讨论 ${id} 不存在`)
+    const { meta, body } = parseDoc<DiscussionMeta>(await readFile(path, 'utf8'))
+    return { path, doc: { ...meta, body } }
+  }
+
+  private async saveDiscussion(path: string, d: Discussion): Promise<void> {
+    const { body, ...meta } = d
+    await writeFileAtomic(path, serializeDoc(stripUndefined(meta), body))
+  }
+
+  async createDiscussion(input: {
+    title: string
+    body: string
+    needsUser: boolean
+    createdBy: string
+    linkedDocs?: string[]
+  }): Promise<Discussion> {
+    await mkdir(this.discussionsDir, { recursive: true })
+    return withLock(this.lockFile, async () => {
+      const n = await this.nextNumber(this.discussionsDir, 'D')
+      const id = `D-${n}`
+      const now = new Date().toISOString()
+      const d: Discussion = {
+        id,
+        title: input.title,
+        status: input.needsUser ? 'needs-user' : 'discussing',
+        createdBy: input.createdBy,
+        subscribers: [input.createdBy],
+        linkedDocs: input.linkedDocs ?? [],
+        createdAt: now,
+        updatedAt: now,
+        body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n`
+      }
+      await this.saveDiscussion(join(this.discussionsDir, `${id}-${slugify(input.title)}.md`), d)
+      await this.events.append({
+        actor: input.createdBy,
+        kind: 'discussion_created',
+        ref: id,
+        text: `创建讨论：${input.title}`
+      })
+      return d
+    })
+  }
+
+  async replyDiscussion(
+    id: string,
+    author: string,
+    body: string,
+    status?: DiscussionStatus
+  ): Promise<Discussion> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readDiscussion(id)
+      const now = new Date()
+      const entry = `### ${formatMinute(now)} · ${author}\n\n${body.trimEnd()}\n`
+      doc.body = `${doc.body.trimEnd()}\n\n${entry}`
+      doc.updatedAt = now.toISOString()
+      if (status !== undefined) doc.status = status
+      await this.saveDiscussion(path, doc)
+      await this.events.append({
+        actor: author,
+        kind: 'discussion_replied',
+        ref: id,
+        text: `回复讨论 ${id}`
+      })
+      if (status !== undefined) {
+        await this.events.append({
+          actor: author,
+          kind: 'discussion_status',
+          ref: id,
+          text: `讨论 ${id} 状态变为 ${status}`
+        })
+      }
+      return doc
+    })
+  }
+
+  async setDiscussionStatus(
+    id: string,
+    actor: string,
+    status: DiscussionStatus
+  ): Promise<Discussion> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readDiscussion(id)
+      doc.status = status
+      doc.updatedAt = new Date().toISOString()
+      await this.saveDiscussion(path, doc)
+      await this.events.append({
+        actor,
+        kind: 'discussion_status',
+        ref: id,
+        text: `讨论 ${id} 状态变为 ${status}`
+      })
+      return doc
+    })
+  }
+
+  async subscribe(id: string, session: string): Promise<Discussion> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readDiscussion(id)
+      if (!doc.subscribers.includes(session)) {
+        doc.subscribers = [...doc.subscribers, session]
+        doc.updatedAt = new Date().toISOString()
+        await this.saveDiscussion(path, doc)
+      }
+      return doc
+    })
+  }
+
+  async getDiscussion(id: string): Promise<Discussion> {
+    return (await this.readDiscussion(id)).doc
+  }
+
+  async listDiscussions(status?: DiscussionStatus): Promise<Discussion[]> {
+    const files = await this.listFiles(this.discussionsDir, 'D')
+    const all = await Promise.all(
+      files.map(async (f) => {
+        const { meta, body } = parseDoc<DiscussionMeta>(
+          await readFile(join(this.discussionsDir, f), 'utf8')
+        )
+        return { ...meta, body } as Discussion
+      })
+    )
+    return all
+      .filter((d) => status === undefined || d.status === status)
+      .sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
+  }
+
+  // ---------- 任务 ----------
+
+  private async readTask(id: string): Promise<{ path: string; doc: Task }> {
+    const path = await this.findFile(this.tasksDir, 'TK', id)
+    if (path === undefined) throw new Error(`任务 ${id} 不存在`)
+    const { meta, body } = parseDoc<TaskMeta>(await readFile(path, 'utf8'))
+    return { path, doc: { ...meta, body } }
+  }
+
+  private async saveTask(path: string, t: Task): Promise<void> {
+    const { body, ...meta } = t
+    await writeFileAtomic(path, serializeDoc(stripUndefined(meta), body))
+  }
+
+  async createTask(input: {
+    title: string
+    body: string
+    priority: Priority
+    createdBy: string
+  }): Promise<Task> {
+    await mkdir(this.tasksDir, { recursive: true })
+    return withLock(this.lockFile, async () => {
+      const n = await this.nextNumber(this.tasksDir, 'TK')
+      const id = `TK-${n}`
+      const now = new Date().toISOString()
+      const t: Task = {
+        id,
+        title: input.title,
+        status: 'todo',
+        priority: input.priority,
+        createdBy: input.createdBy,
+        createdAt: now,
+        updatedAt: now,
+        body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n`
+      }
+      await this.saveTask(join(this.tasksDir, `${id}-${slugify(input.title)}.md`), t)
+      await this.events.append({
+        actor: input.createdBy,
+        kind: 'task_created',
+        ref: id,
+        text: `创建任务：${input.title}`
+      })
+      return t
+    })
+  }
+
+  async claimTask(id: string, session: string, branch: string): Promise<Task> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'claimed')
+      doc.status = 'claimed'
+      doc.assignee = session
+      doc.branch = branch
+      doc.updatedAt = new Date().toISOString()
+      await this.saveTask(path, doc)
+      await this.events.append({
+        actor: session,
+        kind: 'task_updated',
+        ref: id,
+        text: `认领任务 ${id}（分支 ${branch}）`
+      })
+      return doc
+    })
+  }
+
+  async updateTask(
+    id: string,
+    actor: string,
+    patch: { status?: TaskStatus; note?: string; conflicts?: string[] }
+  ): Promise<Task> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      const from = doc.status
+      if (patch.status !== undefined && patch.status !== from) {
+        if (!ALLOWED_TRANSITIONS[from].includes(patch.status)) {
+          throw new InvalidTransitionError(id, from, patch.status)
+        }
+        doc.status = patch.status
+      }
+      if (patch.conflicts !== undefined) doc.conflicts = patch.conflicts
+      const now = new Date()
+      if (patch.note !== undefined) {
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${patch.note.trim()}\n`
+      }
+      doc.updatedAt = now.toISOString()
+      await this.saveTask(path, doc)
+      const parts: string[] = []
+      if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}`)
+      if (patch.note !== undefined) parts.push('追加进展')
+      if (patch.conflicts !== undefined) parts.push('更新冲突文件')
+      await this.events.append({
+        actor,
+        kind: 'task_updated',
+        ref: id,
+        text: `更新任务 ${id}：${parts.join('，') || '无变化'}`
+      })
+      return doc
+    })
+  }
+
+  async getTask(id: string): Promise<Task> {
+    return (await this.readTask(id)).doc
+  }
+
+  async listTasks(status?: TaskStatus): Promise<Task[]> {
+    const files = await this.listFiles(this.tasksDir, 'TK')
+    const all = await Promise.all(
+      files.map(async (f) => {
+        const { meta, body } = parseDoc<TaskMeta>(await readFile(join(this.tasksDir, f), 'utf8'))
+        return { ...meta, body } as Task
+      })
+    )
+    return all
+      .filter((t) => status === undefined || t.status === status)
+      .sort((a, b) => Number(a.id.slice(3)) - Number(b.id.slice(3)))
+  }
+}

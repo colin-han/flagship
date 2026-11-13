@@ -1,0 +1,156 @@
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  ALLOWED_TRANSITIONS,
+  BoardStore,
+  InvalidTransitionError,
+  slugify
+} from '../../../src/main/store/boardStore'
+import { EventLog } from '../../../src/main/store/eventLog'
+
+let dir: string
+let events: EventLog
+let board: BoardStore
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'board-'))
+  events = new EventLog(dir)
+  board = new BoardStore(dir, events)
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+const mk = (title = 'T'): Promise<{ id: string }> =>
+  board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm' })
+
+describe('tasks', () => {
+  it('concurrent creates get unique ids', async () => {
+    const tasks = await Promise.all(Array.from({ length: 10 }, () => mk()))
+    expect(new Set(tasks.map((t) => t.id))).toEqual(
+      new Set(Array.from({ length: 10 }, (_, i) => `TK-${i + 1}`))
+    )
+    expect(await board.listTasks()).toHaveLength(10)
+  })
+
+  it('second claim is rejected', async () => {
+    await mk('x')
+    const t = await board.claimTask('TK-1', 'w1', 'task/TK-1-x')
+    expect(t).toMatchObject({ status: 'claimed', assignee: 'w1', branch: 'task/TK-1-x' })
+    await expect(board.claimTask('TK-1', 'w2', 'b')).rejects.toBeInstanceOf(InvalidTransitionError)
+    expect((await board.getTask('TK-1')).assignee).toBe('w1')
+  })
+
+  it('InvalidTransitionError message names id, from and to', async () => {
+    await mk()
+    await expect(board.updateTask('TK-1', 'a', { status: 'merged' })).rejects.toThrow(
+      /TK-1.*todo.*merged/
+    )
+  })
+
+  it('merged task cannot be cancelled; others can', async () => {
+    await mk()
+    await board.claimTask('TK-1', 'w', 'b')
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await board.updateTask('TK-1', 'pm', { status: 'merged' })
+    await expect(board.updateTask('TK-1', 'pm', { status: 'cancelled' })).rejects.toBeInstanceOf(
+      InvalidTransitionError
+    )
+    await mk()
+    expect((await board.updateTask('TK-2', 'pm', { status: 'cancelled' })).status).toBe('cancelled')
+    expect(ALLOWED_TRANSITIONS.merged).toEqual([])
+  })
+
+  it('rejected can go back to review but not to todo', async () => {
+    await mk()
+    await board.claimTask('TK-1', 'w', 'b')
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await board.updateTask('TK-1', 'pm', { status: 'rejected' })
+    await expect(board.updateTask('TK-1', 'w', { status: 'todo' })).rejects.toBeInstanceOf(
+      InvalidTransitionError
+    )
+    expect((await board.updateTask('TK-1', 'w', { status: 'review' })).status).toBe('review')
+  })
+
+  it('note goes under progress section; conflicts persisted; listTasks filters status', async () => {
+    await mk()
+    await mk()
+    const t = await board.updateTask('TK-1', 'w', { note: '开工了', conflicts: ['a.ts'] })
+    expect(t.body).toContain('## 进展记录')
+    expect(t.body).toMatch(/· w：开工了/)
+    expect((await board.getTask('TK-1')).conflicts).toEqual(['a.ts'])
+    await board.claimTask('TK-2', 'w', 'b')
+    expect((await board.listTasks('claimed')).map((x) => x.id)).toEqual(['TK-2'])
+  })
+
+  it('ignores lock and tmp files in directory listing', async () => {
+    await mk()
+    await writeFile(join(dir, 'tasks', 'tasks.lock'), '')
+    await writeFile(join(dir, 'tasks', '.TK-1-t.md.tmp-1-ab'), '')
+    expect(await board.listTasks()).toHaveLength(1)
+    expect((await mk()).id).toBe('TK-2')
+    expect(await readdir(join(dir, 'tasks'))).toContain('TK-1-t.md')
+  })
+
+  it('every write appends one event with ref', async () => {
+    await mk()
+    const last = (await events.list()).at(-1)
+    expect(last).toMatchObject({ kind: 'task_created', ref: 'TK-1' })
+    await board.claimTask('TK-1', 'w', 'b')
+    expect((await events.list()).at(-1)).toMatchObject({ kind: 'task_updated', ref: 'TK-1' })
+  })
+})
+
+describe('discussions', () => {
+  it('createDiscussion adds creator to subscribers', async () => {
+    const d = await board.createDiscussion({
+      title: '要不要用 SQLite',
+      body: '问题',
+      needsUser: true,
+      createdBy: 'architect',
+      linkedDocs: ['docs/requirements/a.md']
+    })
+    expect(d).toMatchObject({ id: 'D-1', status: 'needs-user', subscribers: ['architect'] })
+    expect((await board.getDiscussion('D-1')).linkedDocs).toEqual(['docs/requirements/a.md'])
+    expect((await events.list()).at(-1)).toMatchObject({ kind: 'discussion_created', ref: 'D-1' })
+  })
+
+  it('reply appends record and keeps earlier records; status applies', async () => {
+    await board.createDiscussion({ title: 'q', body: 'p', needsUser: false, createdBy: 'a' })
+    await board.replyDiscussion('D-1', 'alice', '第一条')
+    const d = await board.replyDiscussion('D-1', 'bob', '第二条', 'settled')
+    expect(d.status).toBe('settled')
+    const re = /### \d{4}-\d{2}-\d{2} \d{2}:\d{2} · alice\n\n第一条[\s\S]*### \d{4}-\d{2}-\d{2} \d{2}:\d{2} · bob\n\n第二条/
+    expect((await board.getDiscussion('D-1')).body).toMatch(re)
+    expect((await board.listDiscussions('settled')).map((x) => x.id)).toEqual(['D-1'])
+    expect((await events.list()).map((e) => e.kind)).toContain('discussion_status')
+  })
+
+  it('setDiscussionStatus updates status and appends discussion_status event', async () => {
+    await board.createDiscussion({ title: 'q', body: 'p', needsUser: true, createdBy: 'a' })
+    const d = await board.setDiscussionStatus('D-1', 'user', 'discussing')
+    expect(d.status).toBe('discussing')
+    expect((await events.list()).at(-1)).toMatchObject({
+      kind: 'discussion_status',
+      ref: 'D-1',
+      actor: 'user'
+    })
+  })
+
+  it('subscribe is idempotent', async () => {
+    await board.createDiscussion({ title: 'q', body: 'p', needsUser: false, createdBy: 'a' })
+    await board.subscribe('D-1', 'b')
+    expect((await board.subscribe('D-1', 'b')).subscribers).toEqual(['a', 'b'])
+  })
+})
+
+describe('slugify', () => {
+  it('lowercases, replaces non-alnum, truncates, falls back to item', () => {
+    expect(slugify('Hello World!')).toBe('hello-world-')
+    expect(slugify('中文标题')).toBe('item')
+    expect(slugify('a'.repeat(50))).toHaveLength(40)
+  })
+})
