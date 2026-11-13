@@ -120,6 +120,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
   handle(IPC.installUpdate, (e) => c.installUpdate(e.sender.id))
+  handle(IPC.getPendingDetail, (e) => c.getPendingDetail(e.sender.id))
   handle(IPC.relaunchApp, () => c.relaunchApp())
   handle(IPC.sendUserInput, (e, t: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text')))
   handle(IPC.pickDirectory, async (e) => {

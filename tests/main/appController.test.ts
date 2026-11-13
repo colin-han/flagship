@@ -36,6 +36,9 @@ let titles: Map<number, string | null>
 let existing: Set<number>
 let ptyData: Map<string, (d: string) => void>
 let controller: AppController
+let focusedWindows: Set<number>
+let nextWindow: number
+let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
 let stopped: string[]
@@ -48,7 +51,14 @@ const host: WindowHost = {
   exists: (id) => existing.has(id),
   onWindowProject: (id, p) => void titles.set(id, p ? p.name : null),
   confirm: () => Promise.resolve(true),
-  relaunch: () => undefined
+  relaunch: () => undefined,
+  isFocused: (id) => focusedWindows.has(id),
+  createWindow: () => {
+    const id = nextWindow++
+    existing.add(id)
+    return id
+  },
+  notify: (n) => void notifications.push(n)
 }
 
 function sentTo(windowId: number, channel: string): Sent[] {
@@ -124,6 +134,9 @@ beforeEach(async () => {
   focused = []
   titles = new Map()
   existing = new Set([1, 2, 3])
+  focusedWindows = new Set()
+  nextWindow = 10
+  notifications = []
   ptyData = new Map()
   started = []
   stopped = []
@@ -264,6 +277,72 @@ describe('resolveMcp 不依赖窗口', () => {
     expect(again?.board).toBe(ctx?.board)
     await again?.events.append({ actor: 'x', kind: 'user_input', text: 'hi' })
     expect(sentTo(3, IPC_PUSH.event)).toHaveLength(1)
+  })
+})
+
+describe('系统通知 (D4)', () => {
+  const mcpCtx = (): ReturnType<typeof controller.resolveMcp> => controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+
+  it('讨论变为 needs-user、合并被驳回、会话失败各触发一次通知', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcpCtx()
+    const d = await ctx?.board.createDiscussion({ title: '问用户', body: 'b', needsUser: false, createdBy: 'alpha-architect' })
+    await ctx?.board.setDiscussionStatus(d?.id ?? '', 'alpha-architect', 'needs-user')
+    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    expect(notifications[0].title).toContain(d?.id ?? '')
+
+    await ctx?.events.append({ actor: 'alpha-reviewer', kind: 'merge_result', ref: 'TK-3', text: '合并 TK-3 被驳回，冲突文件：a.ts' })
+    expect(notifications).toHaveLength(2)
+
+    await ctx?.events.append({ actor: 'flagship', kind: 'session_status', ref: 'alpha-worker-1', text: '会话 alpha-worker-1 状态：busy → failed' })
+    expect(notifications).toHaveLength(3)
+    // 同一会话紧随其后的启动失败错误被去重
+    await ctx?.events.append({ actor: 'flagship', kind: 'error', ref: 'alpha-worker-1', text: '会话 alpha-worker-1 启动失败：x' })
+    expect(notifications).toHaveLength(3)
+  })
+
+  it('创建时即 needs-user 的讨论也通知；用户自己的操作不通知', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcpCtx()
+    await ctx?.board.createDiscussion({ title: '直接问用户', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
+    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    await controller.setDiscussionStatus(1, 'D-1', 'needs-user')
+    await new Promise((r) => setTimeout(r, 30))
+    expect(notifications).toHaveLength(1)
+  })
+
+  it('窗口在前台显示该项目时不发；没有窗口时仍发', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcpCtx()
+    focusedWindows.add(1)
+    await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-1', text: '合并 TK-1 被驳回，冲突文件：无' })
+    expect(notifications).toHaveLength(0)
+    focusedWindows.clear()
+    controller.windowClosed(1)
+    await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-2', text: '合并 TK-2 被驳回，冲突文件：无' })
+    expect(notifications).toHaveLength(1)
+  })
+
+  it('点击通知：聚焦已打开的项目窗口并推送 openDetail', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const ctx = await mcpCtx()
+    await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-1', text: '合并 TK-1 被驳回，冲突文件：无' })
+    notifications[0].onClick()
+    await vi.waitFor(() => expect(sentTo(1, IPC_PUSH.openDetail).map((x) => x.args[0])).toEqual(['TK-1']))
+    expect(focused).toEqual([1])
+    expect(sentTo(2, IPC_PUSH.openDetail)).toHaveLength(0)
+  })
+
+  it('点击通知：项目没有窗口时新建窗口打开项目，详情引用暂存供 renderer 取走', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await mcpCtx()
+    controller.windowClosed(1)
+    await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-5', text: '合并 TK-5 被驳回，冲突文件：无' })
+    notifications[0].onClick()
+    await vi.waitFor(async () => expect((await controller.getCurrentProject(10))?.slug).toBe('alpha'))
+    expect(await controller.getPendingDetail(10)).toBe('TK-5')
+    expect(await controller.getPendingDetail(10)).toBeNull()
   })
 })
 

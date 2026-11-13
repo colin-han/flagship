@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, shell } from 'electron'
+import { app, BrowserWindow, dialog, Notification, shell } from 'electron'
 import type * as NodePty from 'node-pty'
 import { APP_NAME } from '@shared/version'
 import { AppController, loadSettings, type AppSettings, type WindowHost } from './appController'
@@ -121,6 +121,17 @@ const windowHost: WindowHost = {
     }
     const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
     return r.response === 0
+  },
+  isFocused: (id) => {
+    const win = windows.get(id)
+    return win !== undefined && !win.isDestroyed() && win.isFocused()
+  },
+  createWindow,
+  notify: ({ title, body, onClick }) => {
+    if (!Notification.isSupported()) return
+    const n = new Notification({ title, body })
+    n.on('click', onClick)
+    n.show()
   },
   relaunch: () => {
     app.relaunch()

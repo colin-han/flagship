@@ -60,6 +60,10 @@ export interface FlagshipApi {
   installUpdate(): Promise<InstallOutcome>
   /** 重启 app（安装完成后使新版本生效）。 */
   relaunchApp(): Promise<void>
+  /** 通知点击新建窗口后暂存的详情引用（讨论 D-n、任务 TK-n、`session:<名>`）；取走即清除。 */
+  getPendingDetail(): Promise<string | null>
+  /** 通知点击：在已打开的项目窗口里打开详情。 */
+  onOpenDetail(cb: (ref: string) => void): Unsubscribe
   onUpdateStatus(cb: (status: UpdateStatus | null) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
@@ -98,7 +102,8 @@ export const IPC = {
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
-  relaunchApp: 'flagship:relaunchApp'
+  relaunchApp: 'flagship:relaunchApp',
+  getPendingDetail: 'flagship:getPendingDetail'
 } as const
 
 /** 推送通道（main → renderer）。 */
@@ -109,5 +114,6 @@ export const IPC_PUSH = {
   boardChanged: 'flagship:push:boardChanged',
   appError: 'flagship:push:appError',
   projectChanged: 'flagship:push:projectChanged',
-  updateStatus: 'flagship:push:updateStatus'
+  updateStatus: 'flagship:push:updateStatus',
+  openDetail: 'flagship:push:openDetail'
 } as const

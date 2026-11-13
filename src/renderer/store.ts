@@ -89,10 +89,18 @@ export const useStore = create<UiState>((set, get) => {
           currentSlug: project.slug,
           ...(changed ? { selected: 'main', detailRef: null, events: [], discussions: [], tasks: [], newProjectOpen: false, rosterNotice: null } : {})
         }))
-        if (changed) void loadProjectData()
+        if (changed) {
+          void loadProjectData()
+          // 通知点击新建的窗口：项目就绪后取走暂存的详情引用。
+          void api
+            .getPendingDetail()
+            .then((ref) => ref && get().openDetail(ref))
+            .catch(() => undefined)
+        }
       }
       const unsubs = [
         api.onProjectChanged(applyProject),
+        api.onOpenDetail((ref) => get().openDetail(ref)),
         api.onUpdateStatus((updateStatus) => set({ updateStatus })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
