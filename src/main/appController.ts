@@ -228,6 +228,8 @@ export class AppController {
       write: (name, text) => this.ptyHub.write(name, text),
       triageName,
       getStatus: () => sessions.list().find((r) => r.name === triageName)?.status,
+      // attach 刚 spawn 时尚未进入 bracketed paste，注入会丢失回车；就绪后 PtyHub 发 'attached' 再 flush。
+      isReady: () => this.ptyHub.isReady(triageName),
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
