@@ -1,5 +1,6 @@
 import type { SessionRuntime } from '@shared/types'
 import { roleGroup, type RoleGroup } from '@shared/roles'
+import { isAbnormalSession } from './attention'
 
 export const GROUP_ORDER: readonly RoleGroup[] = ['worker', 'infra']
 export const GROUP_LABEL: Record<RoleGroup, string> = { worker: 'Worker', infra: 'Infra' }
@@ -14,11 +15,6 @@ export function groupSessions(sessions: SessionRuntime[]): Record<RoleGroup, Ses
   return out
 }
 
-/** 异常会话：失败、离线，或环境自检不一致。 */
-export function isAbnormal(s: SessionRuntime): boolean {
-  return s.status === 'failed' || s.status === 'offline' || s.envOk === false
-}
-
 export interface GroupSummary {
   total: number
   /** 异常会话数 */
@@ -31,7 +27,7 @@ export interface GroupSummary {
 export function summarize(sessions: SessionRuntime[]): GroupSummary {
   return {
     total: sessions.length,
-    abnormal: sessions.filter(isAbnormal).length,
+    abnormal: sessions.filter(isAbnormalSession).length,
     busy: sessions.some((s) => s.status === 'busy')
   }
 }

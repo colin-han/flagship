@@ -195,3 +195,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .group-head.active { background: var(--bg-active); color: var(--text); }
 .group-title { font-weight: 600; }
 .badge.group-abnormal { background: var(--orange); color: #1a1205; }
+/* 停滞与异常（A3） */
+.tag-stalled { color: var(--orange); border-color: var(--orange); }
+.stall-hint { color: var(--orange); font-size: 11px; margin-top: 2px; }
+.badge.badge-warn { background: var(--orange); color: #1a1205; }

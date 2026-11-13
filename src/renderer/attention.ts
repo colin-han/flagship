@@ -1,4 +1,4 @@
-import type { Discussion, Task, TaskStatus } from '@shared/types'
+import type { Discussion, SessionRuntime, Task, TaskStatus } from '@shared/types'
 
 const DISCUSSION_RANK: Record<Discussion['status'], number> = { 'needs-user': 0, discussing: 1, settled: 2 }
 
@@ -12,6 +12,53 @@ const TASK_RANK: Record<TaskStatus, number> = {
   cancelled: 4
 }
 
+/** review 超过此时长未更新视为停滞（reviewer 可能没收到合并请求）。 */
+export const STALL_REVIEW_MS = 30 * 60 * 1000
+/** claimed / in_progress / rejected 超过此时长未更新视为停滞（负责人可能卡住）。 */
+export const STALL_ACTIVE_MS = 2 * 60 * 60 * 1000
+
+const STALL_THRESHOLD_MS: Partial<Record<TaskStatus, number>> = {
+  review: STALL_REVIEW_MS,
+  claimed: STALL_ACTIVE_MS,
+  in_progress: STALL_ACTIVE_MS,
+  rejected: STALL_ACTIVE_MS
+}
+
+/** 任务自上次更新起经过的毫秒数；停滞则返回该值，否则 undefined。updatedAt 无法解析时视为未停滞。 */
+export function stalledForMs(t: Task, now: number): number | undefined {
+  const limit = STALL_THRESHOLD_MS[t.status]
+  const updated = Date.parse(t.updatedAt)
+  if (limit === undefined || Number.isNaN(updated)) return undefined
+  const age = now - updated
+  return age > limit ? age : undefined
+}
+
+export function isStalled(t: Task, now: number): boolean {
+  return stalledForMs(t, now) !== undefined
+}
+
+/** 停滞时长的简短形式：不足 1 小时按分钟（40m），否则按小时（2h）。 */
+export function formatStall(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`
+}
+
+/** 停滞提示文案（review 给出可能原因）。 */
+export function stallHint(t: Task, ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  const age = minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`
+  return t.status === 'review' ? `review 已 ${age}无进展，reviewer 可能未收到合并请求` : `${t.status} 已 ${age}无进展，负责人可能卡住了`
+}
+
+/** 异常会话：失败、离线，或环境自检不一致。 */
+export function isAbnormalSession(s: SessionRuntime): boolean {
+  return s.status === 'failed' || s.status === 'offline' || s.envOk === false
+}
+
+export function countAbnormalSessions(sessions: SessionRuntime[]): number {
+  return sessions.filter(isAbnormalSession).length
+}
+
 const PRIORITY_RANK: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
 
 /** needs-user 置顶，其次 discussing，settled 在后；同组按 updatedAt 倒序。不修改入参。 */
@@ -21,18 +68,25 @@ export function sortDiscussions(ds: Discussion[]): Discussion[] {
   )
 }
 
-/** 关注组（rejected/review）置顶，其次 in_progress、claimed、todo，merged/cancelled 最后；同组按优先级再按创建时间。不修改入参。 */
-export function sortTasks(ts: Task[]): Task[] {
+/**
+ * 关注组（rejected/review）置顶，其次 in_progress、claimed、todo，merged/cancelled 最后；
+ * 同组内（传入 now 时）停滞任务在前，再按优先级、创建时间。不修改入参。
+ */
+export function sortTasks(ts: Task[], now?: number): Task[] {
+  const stalled = (t: Task): number => (now !== undefined && isStalled(t, now) ? 0 : 1)
   return [...ts].sort(
     (a, b) =>
       TASK_RANK[a.status] - TASK_RANK[b.status] ||
+      stalled(a) - stalled(b) ||
       PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
       a.createdAt.localeCompare(b.createdAt)
   )
 }
 
-export function isAttention(item: Discussion | Task): boolean {
-  return 'subscribers' in item ? item.status === 'needs-user' : item.status === 'rejected' || item.status === 'review'
+/** 需要用户关注：待回复的讨论、被打回/待审查的任务；传入 now 时，停滞的任务也算。 */
+export function isAttention(item: Discussion | Task, now?: number): boolean {
+  if ('subscribers' in item) return item.status === 'needs-user'
+  return item.status === 'rejected' || item.status === 'review' || (now !== undefined && isStalled(item, now))
 }
 
 export function isTaskDone(t: Task): boolean {

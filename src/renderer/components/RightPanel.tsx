@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { Discussion, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
-import { isAttention, isTaskDone, sortDiscussions, sortTasks } from '../attention'
+import { formatStall, isAttention, isTaskDone, sortDiscussions, sortTasks, stalledForMs, stallHint } from '../attention'
+import { useNow } from '../useNow'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, workerRef } from './labels'
 
 type SectionKey = 'discussions' | 'tasks' | 'workers'
@@ -72,13 +73,15 @@ function DiscussionItem({ d }: { d: Discussion }): React.JSX.Element {
   )
 }
 
-function TaskItem({ t }: { t: Task }): React.JSX.Element {
+function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === t.id)
+  const stalledMs = stalledForMs(t, now)
   return (
     <div
-      className={`item${active ? ' active' : ''}${isAttention(t) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}`}
+      className={`item${active ? ' active' : ''}${isAttention(t, now) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}`}
       onClick={() => openDetail(t.id)}
+      title={stalledMs === undefined ? undefined : stallHint(t, stalledMs)}
     >
       <div className="item-title">
         <span className="mono item-id">{t.id}</span>
@@ -88,7 +91,9 @@ function TaskItem({ t }: { t: Task }): React.JSX.Element {
         <span className={`tag tag-${t.status}`}>{TASK_STATUS_LABEL[t.status]}</span>
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
+        {stalledMs === undefined ? null : <span className="tag tag-stalled">停滞 {formatStall(stalledMs)}</span>}
       </div>
+      {stalledMs === undefined ? null : <div className="stall-hint">{stallHint(t, stalledMs)}</div>}
     </div>
   )
 }
@@ -142,6 +147,7 @@ export function RightPanel(): React.JSX.Element {
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
+  const now = useNow()
 
   const toggle = (key: SectionKey): void => {
     setCollapsed((c) => {
@@ -172,13 +178,13 @@ export function RightPanel(): React.JSX.Element {
       <Section
         title="任务"
         total={tasks.length}
-        attention={tasks.filter(isAttention).length}
+        attention={tasks.filter((t) => isAttention(t, now)).length}
         collapsed={collapsed.tasks}
         onToggle={() => toggle('tasks')}
       >
         {tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : null}
-        {sortTasks(tasks).map((t) => (
-          <TaskItem key={t.id} t={t} />
+        {sortTasks(tasks, now).map((t) => (
+          <TaskItem key={t.id} t={t} now={now} />
         ))}
       </Section>
       <Section title="Workers" total={workers.length} attention={0} collapsed={collapsed.workers} onToggle={() => toggle('workers')}>

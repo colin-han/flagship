@@ -1,0 +1,11 @@
+import { useEffect, useState } from 'react'
+
+/** 每分钟刷新的当前时间（毫秒），供停滞判断使用；卸载时清理定时器。 */
+export function useNow(intervalMs = 60_000): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs)
+    return () => clearInterval(timer)
+  }, [intervalMs])
+  return now
+}

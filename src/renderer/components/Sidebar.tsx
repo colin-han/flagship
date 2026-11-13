@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { useStore } from '../store'
+import { countAbnormalSessions } from '../attention'
 import { countNeedsUser } from '../storeLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
@@ -118,6 +119,7 @@ export function Sidebar(): React.JSX.Element {
   const switchProject = useStore((s) => s.switchProject)
   const openNewProject = useStore((s) => s.openNewProject)
   const needsUser = countNeedsUser(discussions)
+  const abnormal = countAbnormalSessions(sessions)
 
   return (
     <aside className="sidebar">
@@ -143,6 +145,11 @@ export function Sidebar(): React.JSX.Element {
               <div className="row-body">
                 <div className="row-title">主入口</div>
               </div>
+              {abnormal > 0 ? (
+                <span className="badge badge-warn" title="异常会话数（失败、离线或环境异常）" data-testid="abnormal-badge">
+                  {abnormal}
+                </span>
+              ) : null}
               {needsUser > 0 ? (
                 <span className="badge" title="待你决策的讨论">
                   {needsUser}
