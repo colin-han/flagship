@@ -78,7 +78,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .empty-hint { color: var(--text-dim); padding: 24px; text-align: center; }
 
 .terminal-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.terminal-host { flex: 1; min-height: 0; padding: 6px 0 0 8px; background: #0f1115; overflow: hidden; }
+.terminal-host { flex: 1; min-height: 0; padding: 6px 8px; background: #0f1115; overflow: hidden; }
 .terminal-hint { padding: 4px 10px; font-size: 11px; color: var(--text-dim); border-top: 1px solid var(--border); background: var(--bg-panel); }
 
 .main-entry { flex: 1; min-height: 0; display: flex; flex-direction: column; }

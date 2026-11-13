@@ -4,6 +4,14 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useStore } from '../store'
 
+/** 终端字体与行距；以后放进设置页（D5）时从这里取默认值。 */
+export const TERMINAL_FONT = {
+  fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+  fontSize: 14,
+  lineHeight: 1.35,
+  letterSpacing: 0.2
+} as const
+
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** 会话的真实终端：挂载时回放快照，再接实时输出；父组件用 key={name} 保证切换会话时重建。 */
@@ -21,8 +29,7 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     const term = new Terminal({
       scrollback: 1000,
       cursorBlink: true,
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
-      fontSize: 13,
+      ...TERMINAL_FONT,
       macOptionClickForcesSelection: true,
       theme: { background: '#0f1115', foreground: '#d4d7dd' }
     })
