@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -45,6 +45,8 @@ let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
+/** 测试里覆盖 claude stop 的行为 */
+let stopImpl: ((name: string) => Promise<void>) | undefined
 let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] } }>
 let stopped: string[]
 let worktrees: string[]
@@ -100,6 +102,7 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
       },
       stop: (name) => {
         stopped.push(name)
+        if (stopImpl) return stopImpl(name)
         alive = alive.filter((a) => a.name !== name)
         return Promise.resolve()
       },
@@ -150,6 +153,7 @@ beforeEach(async () => {
   ptyData = new Map()
   started = []
   startSpecs = []
+  stopImpl = undefined
   stopped = []
   worktrees = []
   alive = ['alpha', 'beta'].flatMap((slug) => ROLES.map((role) => entry(paths.sessionName(slug, role))))
@@ -253,6 +257,82 @@ describe('会话异常巡检 (TK-36)', () => {
     await controller.runWatchdog()
     await sleep(20)
     expect((await errors()).length).toBe(count) // 去重
+  })
+
+  describe('任务状态一致性 (TK-49)', () => {
+    const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+    const mkTasks = (git: (args: string[]) => Promise<string> = () => Promise.resolve('')): AppController =>
+      makeController({
+        settings: { watchdog: { taskClaimedMin: 0.0001, taskReviewStaleMin: 0.0001 } },
+        update: { enabled: false, git: (_cwd, args) => git(args) }
+      })
+
+    it('claimed 超时且负责人 busy：自动改为 in_progress（actor flagship-watchdog），进展记录写明原因', async () => {
+      controller.dispose()
+      alive = alive.map((a) => (a.name === 'alpha-worker-1' ? { ...a, status: 'busy' as const } : a))
+      controller = mkTasks()
+      await controller.openProject(1, 'alpha')
+      const b = await board()
+      const t = await b?.createTask({ title: '做按钮', body: '## 背景', priority: 'P1', createdBy: 'alpha-architect' })
+      await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
+      // 认领现在直接进入 in_progress（TK-48）；这里还原成历史数据里的 claimed。
+      const tasksDir = join(paths.projectDir('alpha'), 'tasks')
+      const file = (await readdir(tasksDir)).find((f) => f.startsWith(`${t?.id}-`)) ?? ''
+      await writeFile(join(tasksDir, file), (await readFile(join(tasksDir, file), 'utf8')).replace('status: in_progress', 'status: claimed'))
+      expect((await b?.getTask(t?.id ?? ''))?.status).toBe('claimed')
+      await new Promise((r) => setTimeout(r, 20))
+      await controller.runWatchdog()
+      await vi.waitFor(async () => expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress'))
+      expect((await b?.getTask(t?.id ?? ''))?.body).toContain('flagship-watchdog：watchdog：负责人已在工作，自动标为执行中')
+      const evs = await controller.listEvents(1)
+      expect(evs.some((e) => e.kind === 'task_updated' && e.actor === 'flagship-watchdog' && e.text.includes('claimed → in_progress'))).toBe(true)
+    })
+
+    it('review 的分支已合入主工作分支：写巡检告警事件并在任务上追加备注，状态不变', async () => {
+      controller.dispose()
+      controller = mkTasks() // git stub：rev-parse 与 merge-base 都成功 = 分支存在且已是祖先
+      await controller.openProject(1, 'alpha')
+      const b = await board()
+      const t = await b?.createTask({ title: '改文档', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+      const id = t?.id ?? ''
+      await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
+      await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
+      await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
+      await controller.runWatchdog()
+      await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.startsWith('巡检：任务已合入但仍在 review'))).toBe(true))
+      await vi.waitFor(async () => expect((await b?.getTask(id))?.body).toContain('flagship-watchdog：watchdog：任务已合入但仍在 review'))
+      expect((await b?.getTask(id))?.status).toBe('review')
+    })
+
+    it('分支不是祖先（git 退出码 1）→ 不算已合入；分支不存在 → 无法判断，都不误报', async () => {
+      controller.dispose()
+      const exit1 = Object.assign(new Error('exit 1'), { code: 1 })
+      let branchExists = true
+      controller = mkTasks((args) => {
+        if (args[0] === 'rev-parse') return branchExists ? Promise.resolve('') : Promise.reject(new Error('no ref'))
+        if (args[0] === 'merge-base') return Promise.reject(exit1)
+        return Promise.resolve('')
+      })
+      await controller.openProject(1, 'alpha')
+      const b = await board()
+      const t = await b?.createTask({ title: '改文档', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+      const id = t?.id ?? ''
+      await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
+      await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
+      await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
+      await b?.updateTask(id, 'alpha-reviewer', { status: 'merged' })
+      await controller.runWatchdog()
+      await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.text.startsWith('巡检：已合并的任务不在主工作分支'))).toBe(true))
+      // 分支被删除后无法判断：不再新增告警
+      controller.dispose()
+      branchExists = false
+      controller = mkTasks((args) => (args[0] === 'rev-parse' ? Promise.reject(new Error('no ref')) : Promise.resolve('')))
+      await controller.openProject(1, 'alpha')
+      const before = (await controller.listEvents(1)).filter((e) => e.text.startsWith('巡检：已合并')).length
+      await controller.runWatchdog()
+      await new Promise((r) => setTimeout(r, 20))
+      expect((await controller.listEvents(1)).filter((e) => e.text.startsWith('巡检：已合并')).length).toBe(before)
+    })
   })
 
   it('界面手动停止的会话不告警；重新启动后清除标记', async () => {
@@ -946,6 +1026,64 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
   })
 })
 
+describe('关闭 / 停止项目 (TK-46)', () => {
+  const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+  const setBusy = (...names: string[]): void => {
+    alive = alive.map((a) => (names.includes(a.name ?? "") ? { ...a, status: 'busy' as const } : a))
+  }
+
+  it('closeInfo：空窗口为 null；列出忙碌会话及其当前任务；没有忙碌时 busy 为空', async () => {
+    expect(await controller.closeInfo(1)).toBeNull()
+    await controller.openProject(1, 'alpha')
+    expect(await controller.closeInfo(1)).toMatchObject({ slug: 'alpha', projectName: 'Project alpha', busy: [] })
+    controller.dispose()
+    controller = makeController()
+    setBusy('alpha-worker-1', 'alpha-reviewer')
+    await controller.openProject(1, 'alpha')
+    const b = await board()
+    const t = await b?.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    if (t) {
+      await b?.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    }
+    const info = await controller.closeInfo(1)
+    expect(info?.busy).toEqual([{ session: 'alpha-worker-1', task: 'TK-1 做按钮' }, { session: 'alpha-reviewer' }])
+  })
+
+  it('stopProject：停止该项目的全部会话（不碰其他项目），worktree 不受影响', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const r = await controller.stopProject(1)
+    expect(r).toEqual({ failed: [] })
+    expect([...stopped].sort()).toEqual(ROLES.map((role) => `alpha-${role}`).sort())
+    expect((await controller.getSessions(1)).every((s) => s.status === 'offline')).toBe(true)
+    expect((await controller.getSessions(2)).every((s) => s.status !== 'offline')).toBe(true)
+  })
+
+  it('stopProject："No job matching" 视为已停止；其他错误计入 failed', async () => {
+    stopImpl = (name) => {
+      if (name.endsWith('reviewer')) return Promise.reject(new Error('No job matching "alpha-reviewer"'))
+      if (name.endsWith('triage')) return Promise.reject(new Error('permission denied'))
+      return Promise.resolve()
+    }
+    await controller.openProject(1, 'alpha')
+    const r = await controller.stopProject(1)
+    expect(r.failed).toEqual(['alpha-triage'])
+    expect(stopped).toHaveLength(ROLES.length)
+  })
+
+  it('stopProject：超时后不再等待，未完成的会话计入 failed', async () => {
+    stopImpl = (name) => (name.endsWith('architect') ? new Promise<void>(() => undefined) : Promise.resolve())
+    await controller.openProject(1, 'alpha')
+    const r = await controller.stopProject(1, 50)
+    expect(r.failed).toEqual(['alpha-architect'])
+  })
+
+  it('窗口没有项目时 stopProject 为空操作', async () => {
+    expect(await controller.stopProject(9)).toEqual({ failed: [] })
+    expect(stopped).toEqual([])
+  })
+})
+
 describe('state.json 持久化与恢复', () => {
   it('记录各窗口打开的项目', async () => {
     await controller.openProject(1, 'alpha')
@@ -974,6 +1112,65 @@ describe('state.json 持久化与恢复', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(await readState()).toEqual({ openProjects: ['alpha', 'beta'], lastProject: 'beta' })
     await expect(makeController().projectsToRestore()).resolves.toEqual(['alpha', 'beta'])
+  })
+
+  const geo = (x: number) => ({ bounds: { x, y: 40, width: 1000, height: 700 }, isMaximized: false, isFullScreen: false, displayId: 1 })
+
+  it('窗口几何信息写入 state.json 的 windows（按前后顺序，最后一个在最前），关闭的项目窗口被移除；没有上报几何时不写 windows', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await vi.waitFor(async () => expect(await readState()).not.toHaveProperty('windows'))
+    controller.setWindowGeometry(1, geo(10))
+    controller.setWindowGeometry(2, geo(20))
+    controller.setWindowGeometry(3, geo(30)) // 没有项目的空窗口
+    controller.noteWindowFocus(2)
+    controller.noteWindowFocus(3)
+    controller.noteWindowFocus(1) // 窗口 1 在最前
+    controller.setWindowGeometry(1, geo(11))
+    await vi.waitFor(async () =>
+      expect((await readState() as { windows: Array<{ slug: string | null; bounds: { x: number } }> }).windows.map((w) => [w.slug, w.bounds.x])).toEqual([
+        ['beta', 20],
+        [null, 30],
+        ['alpha', 11]
+      ])
+    )
+    controller.forgetWindow(1)
+    controller.windowClosed(1)
+    await vi.waitFor(async () =>
+      expect((await readState() as { windows: Array<{ slug: string | null }> }).windows.map((w) => w.slug)).toEqual(['beta', null])
+    )
+  })
+
+  it('windowsToRestore：按 state.json 的 windows 恢复位置与项目；旧格式按项目各开一个窗口；没有文件时为空', async () => {
+    await expect(controller.windowsToRestore()).resolves.toEqual([])
+    await writeFile(stateFile(), JSON.stringify({ openProjects: ['alpha', 'beta'], lastProject: 'beta' }))
+    await expect(controller.windowsToRestore()).resolves.toEqual([{ slug: 'alpha' }, { slug: 'beta' }])
+    await writeFile(stateFile(), JSON.stringify({ lastProject: 'alpha' }))
+    await expect(controller.windowsToRestore()).resolves.toEqual([{ slug: 'alpha' }])
+    const w = { slug: 'beta', bounds: { x: 1, y: 2, width: 800, height: 600 }, isMaximized: true, isFullScreen: false, displayId: 7 }
+    await writeFile(stateFile(), JSON.stringify({ openProjects: ['beta'], windows: [w, { ...w, slug: null }] }))
+    await expect(controller.windowsToRestore()).resolves.toEqual([
+      { slug: 'beta', geometry: { bounds: w.bounds, isMaximized: true, isFullScreen: false, displayId: 7 } },
+      { slug: null, geometry: { bounds: w.bounds, isMaximized: true, isFullScreen: false, displayId: 7 } }
+    ])
+  })
+
+  it('重启保存：saveWindowStateNow 等待写盘完成；退出标记后不再改写', async () => {
+    await controller.openProject(1, 'alpha')
+    controller.setWindowGeometry(1, geo(5))
+    await controller.saveWindowStateNow()
+    expect(((await readState()) as { windows: unknown[] }).windows).toHaveLength(1)
+  })
+
+  it('未能停止的会话：recordUnstopped 写入 state.json，下次启动提示一次并清除', async () => {
+    await controller.recordUnstopped(['alpha-worker-1', 'alpha-reviewer'])
+    expect(((await readState()) as { unstopped: string[] }).unstopped).toEqual(['alpha-worker-1', 'alpha-reviewer'])
+    const next = makeController()
+    broadcasts = []
+    await next.windowsToRestore()
+    expect(broadcasts.some((b) => String(b.args[0]).includes('未能停止') && String(b.args[0]).includes('alpha-worker-1'))).toBe(true)
+    await vi.waitFor(async () => expect(await readState()).not.toHaveProperty('unstopped'))
+    next.dispose()
   })
 
   it('兼容旧的 { lastProject } 格式；没有 state.json 时不恢复任何项目', async () => {
@@ -1126,7 +1323,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     const ctx = await mcp('alpha', 'worker-1')
     const t = await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'x' })
     await ctx?.board.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
-    await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow(`${t?.id}（claimed）`)
+    await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow(`${t?.id}（in_progress）`)
     expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toContain('worker-1')
     expect(stopped).toEqual([])
   })

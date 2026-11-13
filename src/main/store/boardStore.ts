@@ -292,16 +292,20 @@ export class BoardStore {
       const { path, doc } = await this.readTask(id)
       if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'claimed')
       if (doc.worker && doc.worker !== session) throw new Error(`${id} 指定由 ${doc.worker} 执行，${session} 不能认领`)
-      doc.status = 'claimed'
+      // 认领即开工：认领的会话就是马上开始执行的会话，不再有单独的"已认领"阶段。
+      // （claimed 状态保留在类型与迁移表里，只为兼容历史数据；新流程不再产生。）
+      const now = new Date()
+      doc.status = 'in_progress'
       doc.assignee = session
       doc.branch = branch
-      doc.updatedAt = new Date().toISOString()
+      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${session}：认领并开始执行\n`
+      doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc)
       await this.events.append({
         actor: session,
         kind: 'task_updated',
         ref: id,
-        text: `认领任务 ${id}（分支 ${branch}）`
+        text: `认领任务 ${id} 并开始执行（状态 todo → in_progress，分支 ${branch}）`
       })
       return doc
     })

@@ -1,23 +1,69 @@
 import { readFile } from 'node:fs/promises'
 
+export interface WindowBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 一个窗口的可恢复状态：打开的项目（null = 空窗口）、位置大小、最大化 / 全屏、所在显示器。 */
+export interface WindowRecord {
+  slug: string | null
+  bounds: WindowBounds
+  isMaximized: boolean
+  isFullScreen: boolean
+  displayId?: number
+}
+
 /** state.json：应用退出时需要恢复的窗口状态。 */
 export interface AppState {
   /** 当前各窗口打开的项目（按窗口绑定顺序，不重复）。 */
   openProjects: string[]
   /** 最近一次打开的项目；所有窗口都关闭后下次启动用它恢复一个窗口。 */
   lastProject?: string
+  /** 各窗口的位置 / 大小 / 项目，按前后顺序（最后一个在最前）；旧文件没有该字段 */
+  windows?: WindowRecord[]
+  /** 上次关闭时未能停止的会话名；下次启动时提示 */
+  unstopped?: string[]
+}
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+function parseWindow(raw: unknown): WindowRecord | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const { slug, bounds, isMaximized, isFullScreen, displayId } = raw as Record<string, unknown>
+  if (typeof bounds !== 'object' || bounds === null) return undefined
+  const { x, y, width, height } = bounds as Record<string, unknown>
+  if (!finite(x) || !finite(y) || !finite(width) || !finite(height) || width < 1 || height < 1) return undefined
+  return {
+    slug: typeof slug === 'string' && slug !== '' ? slug : null,
+    bounds: { x, y, width, height },
+    isMaximized: isMaximized === true,
+    isFullScreen: isFullScreen === true,
+    ...(finite(displayId) ? { displayId } : {})
+  }
 }
 
 /** 解析 state.json 内容；兼容旧格式 `{ lastProject }`（视为只打开了这一个项目）。 */
 export function parseAppState(raw: unknown): AppState {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { openProjects: [] }
-  const { openProjects, lastProject } = raw as Record<string, unknown>
+  const { openProjects, lastProject, windows, unstopped } = raw as Record<string, unknown>
   const last = typeof lastProject === 'string' && lastProject !== '' ? lastProject : undefined
+  const extra: Pick<AppState, 'windows' | 'unstopped'> = {}
+  if (Array.isArray(windows)) {
+    const list = windows.map(parseWindow).filter((w): w is WindowRecord => w !== undefined)
+    if (list.length > 0) extra.windows = list
+  }
+  if (Array.isArray(unstopped)) {
+    const names = unstopped.filter((n): n is string => typeof n === 'string' && n !== '')
+    if (names.length > 0) extra.unstopped = names
+  }
   if (Array.isArray(openProjects)) {
     const slugs = [...new Set(openProjects.filter((s): s is string => typeof s === 'string' && s !== ''))]
-    return { openProjects: slugs, lastProject: last }
+    return { openProjects: slugs, lastProject: last, ...extra }
   }
-  return { openProjects: last ? [last] : [], lastProject: last }
+  return { openProjects: last ? [last] : [], lastProject: last, ...extra }
 }
 
 export function serializeAppState(state: AppState): string {

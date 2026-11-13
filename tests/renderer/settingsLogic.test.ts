@@ -17,7 +17,7 @@ const view = (settings: SettingsView['settings'] = {}): SettingsView => ({
     selfProject: 'flagship',
     releaseBranch: 'main',
     taskReviewIntervalMin: 30,
-    watchdog: { enabled: true, intervalSec: 60, stuckBusyMin: 20, stuckSilentMin: 10, offlineMin: 2, dirtyMin: 10, dedupeMin: 30, mcpFailures: 2 },
+    watchdog: { enabled: true, intervalSec: 60, stuckBusyMin: 20, stuckSilentMin: 10, offlineMin: 2, dirtyMin: 10, dedupeMin: 30, mcpFailures: 2, taskClaimedMin: 3, taskOwnerOfflineMin: 10, taskMultiInProgress: 2, taskReviewStaleMin: 30 },
     terminal: { fontSize: 14, lineHeight: 1.35 },
     defaultModel: 'sonnet'
   },

@@ -313,3 +313,12 @@ button, select, textarea { font: inherit; color: inherit; }
 .profile-editor { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .tag-ok { color: var(--green); border-color: var(--green); }
 .tag-missing { color: var(--red); border-color: var(--red); }
+
+/* 左栏会话行上的当前任务标签：固定在标题行内，不换行、过长省略，悬停只改背景 */
+.task-chip { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; font-size: 11px; font-family: var(--mono); line-height: 16px; background: var(--bg); color: var(--accent); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.task-chip:hover { background: var(--bg-active); }
+.task-chip.rejected { color: var(--orange); border-color: var(--orange); }
+.task-chip.review { color: var(--text-dim); }
+
+/* 关窗 / 退出时停止 agent 的遮罩 */
+.stopping-overlay { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 16px; }

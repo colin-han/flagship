@@ -1,4 +1,5 @@
 import type { Discussion, SessionRuntime, Task, TaskStatus } from '@shared/types'
+import { TASK_STATUS_LABEL } from './components/labels'
 
 const DISCUSSION_RANK: Record<Discussion['status'], number> = { 'needs-user': 0, discussing: 1, settled: 2 }
 
@@ -48,7 +49,7 @@ export function formatStall(ms: number): string {
 export function stallHint(t: Task, ms: number): string {
   const minutes = Math.floor(ms / 60_000)
   const age = minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`
-  return t.status === 'review' ? `review 已 ${age}无进展，reviewer 可能未收到合并请求` : `${t.status} 已 ${age}无进展，负责人可能卡住了`
+  return t.status === 'review' ? `待审查已 ${age}无进展，reviewer 可能未收到合并请求` : `${TASK_STATUS_LABEL[t.status]}已 ${age}无进展，负责人可能卡住了`
 }
 
 /** 异常会话：失败、离线、环境自检不一致，或巡检发现异常（卡住 / 意外离线 / 集成目录不干净 / MCP 异常）。 */

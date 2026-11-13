@@ -7,6 +7,7 @@ import { showsRejection } from '../rejectionLogic'
 import { sessionConfigOf } from '../workerForm'
 import { formatStall, isAttention, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
+import { displayStatus } from '../taskDisplay'
 import { useNow } from '../useNow'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, workerRef } from './labels'
 
@@ -71,6 +72,8 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === t.id)
   const stalledMs = stalledForMs(t, now)
+  const sessions = useStore((s) => s.sessions)
+  const shown = displayStatus(t, sessions) // 历史 claimed 且负责人在忙：显示为"执行中"
   return (
     <div
       className={`item${active ? ' active' : ''}${isAttention(t, now) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}`}
@@ -82,7 +85,7 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         <span className="item-text">{t.title}</span>
       </div>
       <div className="item-sub">
-        <span className={`tag tag-${t.status}`}>{TASK_STATUS_LABEL[t.status]}</span>
+        <span className={`tag tag-${shown}`}>{TASK_STATUS_LABEL[shown]}</span>
         {showsRejection(t) && t.lastRejection ? <span className="tag tag-rejected">{REJECTION_LABEL[t.lastRejection.reason]}</span> : null}
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}

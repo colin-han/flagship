@@ -215,13 +215,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'task_claim',
-    { description: '认领任务，分支名由服务端生成', inputSchema: { id: z.string() } },
+    { description: '认领任务并开始执行（状态直接进入 in_progress，不需要再单独更新状态），分支名由服务端生成', inputSchema: { id: z.string() } },
     ({ id }) =>
       guarded(async () => {
         const current = await board.getTask(id)
         const branch = `task/${id}-${slugify(current.title)}`
         const t = await board.claimTask(id, session, branch)
-        return `已认领任务 ${t.id}，分支：${branch}`
+        return `已认领任务 ${t.id}（已进入 in_progress，开始执行），分支：${branch}`
       })
   )
 
