@@ -70,3 +70,4 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 - **MVP0**：能在 app 中创建 flagship 项目（即本项目自身），并用它驱动后续开发。闭环：与 architect 讨论需求 → 拆任务 → worker 实施 → 最简 reviewer 合并（无冲突直接合并，有冲突打回 worker）。详见 MVP0 设计文档。
 - **后续**（待排序）：watchdog、worker manager、reviewer 质量/策略审查、多项目体验打磨、多平台。
+- MVP0 之后的完善方向、优先级与待澄清问题见 [roadmap.md](roadmap.md)。
