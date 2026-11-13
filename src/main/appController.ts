@@ -68,7 +68,8 @@ import {
 import { Releaser } from './update/release'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
-import { loadAppState, serializeAppState } from './store/appState'
+import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
+import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { defaultSessions, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
@@ -206,6 +207,15 @@ function errMsg(e: unknown): string {
 /** 窗口编号：webContents.id。 */
 export type WindowId = number
 
+/** 窗口的位置 / 大小 / 显示状态（不含项目，项目取自窗口绑定）。 */
+export type WindowGeometry = Omit<WindowRecord, 'slug'>
+
+/** 启动时要恢复的一个窗口：项目（null = 空窗口）与位置。 */
+export interface RestoreWindow {
+  slug: string | null
+  geometry?: WindowGeometry
+}
+
 /**
  * 主进程业务组装：多个项目的上下文（会话、看板、PTY、TriageBridge）、窗口↔项目绑定，以及 MCP 的会话鉴权。
  *
@@ -246,6 +256,13 @@ export class AppController {
   private stateChain: Promise<unknown> = Promise.resolve()
   /** 退出过程中窗口会被逐个关闭，此时不能再把"窗口都关了"写进 state.json。 */
   private quitting = false
+  /** 窗口位置 / 大小等（由 main 的窗口事件上报）；有记录时才写进 state.json 的 windows */
+  private readonly windowGeo = new Map<WindowId, WindowGeometry>()
+  /** 窗口最近一次获得焦点的序号：越大越靠前，写入 state.json 时按它排序 */
+  private readonly focusSeq = new Map<WindowId, number>()
+  private focusCounter = 0
+  /** 上次关闭时未能停止的会话（持久化到 state.json，下次启动时提示） */
+  private unstopped: string[] = []
   private readonly appErrors: string[] = []
 
   constructor(private readonly deps: AppControllerDeps) {
@@ -551,6 +568,98 @@ export class AppController {
     this.saveState()
   }
 
+  // ---- 窗口状态、关闭 / 退出 / 重启（TK-46） ----
+
+  /** 窗口移动 / 缩放 / 最大化等：记下几何信息并保存（调用方防抖）。 */
+  setWindowGeometry(windowId: WindowId, geometry: WindowGeometry): void {
+    this.windowGeo.set(windowId, geometry)
+    this.saveState()
+  }
+
+  /** 窗口获得焦点：更新前后顺序（只在内存里记，随下一次保存写出）。 */
+  noteWindowFocus(windowId: WindowId): void {
+    this.focusSeq.set(windowId, ++this.focusCounter)
+  }
+
+  /** 窗口销毁后清掉它的几何信息（项目窗口移除出 state.json）。 */
+  forgetWindow(windowId: WindowId): void {
+    this.windowGeo.delete(windowId)
+    this.focusSeq.delete(windowId)
+  }
+
+  /** 立即把窗口状态写盘并等待完成（重启 / 退出前调用）。 */
+  async saveWindowStateNow(): Promise<void> {
+    this.saveState()
+    await this.stateChain
+  }
+
+  /** 是否有窗口存在未提交输入（用户主动重启前据此确认）。 */
+  hasUncommittedInput(): boolean {
+    return this.restartBlocked.size > 0
+  }
+
+  /** 窗口的关闭信息：打开的项目与忙碌（busy / starting）的会话及其当前任务；窗口没有项目时为 null。 */
+  async closeInfo(windowId: WindowId): Promise<CloseInfo | null> {
+    const slug = this.bindings.get(windowId)
+    const ctx = slug === undefined ? undefined : this.contexts.get(slug)
+    if (!ctx) return null
+    const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
+    let tasks: Task[] = []
+    if (busy.length > 0) {
+      try {
+        tasks = await ctx.board.listTasks()
+      } catch {
+        // 取不到任务只是少一行说明
+      }
+    }
+    return {
+      windowId,
+      slug: ctx.cfg.slug,
+      projectName: ctx.cfg.name,
+      busy: busy.map((s) => {
+        const t = tasks.find((x) => x.assignee === s.name && !['merged', 'done', 'cancelled'].includes(x.status))
+        return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
+      })
+    }
+  }
+
+  /**
+   * 停止窗口项目的全部会话（worktree 与分支保留；下次打开项目时用已保存的 sessionId 恢复）。
+   * "No job matching" 视为已停止；超时后不再等待，返回未能停止的会话名。
+   */
+  async stopProject(windowId: WindowId, timeoutMs = STOP_TIMEOUT_MS): Promise<{ failed: string[] }> {
+    const slug = this.bindings.get(windowId)
+    const ctx = slug === undefined ? undefined : this.contexts.get(slug)
+    if (!ctx) return { failed: [] }
+    const pending = new Set<string>()
+    const failed: string[] = []
+    const jobs = ctx.sessions.list().map(async (s) => {
+      pending.add(s.name)
+      try {
+        await ctx.sessions.stop(s.role)
+      } catch (e) {
+        failed.push(s.name)
+        console.error(`[关闭] 停止会话 ${s.name} 失败：`, errMsg(e))
+      } finally {
+        pending.delete(s.name)
+      }
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs)
+    })
+    await Promise.race([Promise.allSettled(jobs), timeout])
+    clearTimeout(timer)
+    return { failed: [...new Set([...failed, ...pending])] }
+  }
+
+  /** 记下未能停止的会话（写进 state.json，下次启动时提示）。 */
+  async recordUnstopped(names: string[]): Promise<void> {
+    this.unstopped = [...new Set([...this.unstopped, ...names])]
+    this.saveState()
+    await this.stateChain
+  }
+
   /** 应用开始退出：此后窗口的关闭不再改写 state.json（保证下次启动能恢复各项目窗口）。 */
   prepareQuit(): void {
     this.quitting = true
@@ -565,7 +674,13 @@ export class AppController {
   /** 状态保存串行执行、失败只上报，不阻塞业务。 */
   private saveState(): void {
     if (this.quitting) return
-    const state = { openProjects: [...new Set(this.bindings.values())], lastProject: this.lastProject }
+    const state: AppState = { openProjects: [...new Set(this.bindings.values())], lastProject: this.lastProject }
+    if (this.windowGeo.size > 0) {
+      // 按前后顺序（最后一个在最前）；没有焦点记录的排在最后面。
+      const ids = [...this.windowGeo.keys()].sort((a, b) => (this.focusSeq.get(a) ?? 0) - (this.focusSeq.get(b) ?? 0))
+      state.windows = ids.map((id) => ({ slug: this.bindings.get(id) ?? null, ...(this.windowGeo.get(id) as WindowGeometry) }))
+    }
+    if (this.unstopped.length > 0) state.unstopped = this.unstopped
     this.stateChain = this.stateChain
       .then(() => writeFileAtomic(this.stateFile, serializeAppState(state)))
       .catch((e: unknown) => this.reportAppError(`保存 ${this.stateFile} 失败：${errMsg(e)}`))
@@ -678,6 +793,29 @@ export class AppController {
       const state = await loadAppState(this.stateFile)
       if (state.openProjects.length > 0) return state.openProjects
       return state.lastProject ? [state.lastProject] : []
+    } catch (e) {
+      this.reportAppError(`读取 ${this.stateFile} 失败：${errMsg(e)}`)
+      return []
+    }
+  }
+
+  /**
+   * 启动时要恢复的窗口：state.json 的 windows（带位置，按前后顺序）；旧文件只有项目列表时按项目各开一个窗口。
+   * 同时提示上次未能停止的会话。读取失败只记录日志。
+   */
+  async windowsToRestore(): Promise<RestoreWindow[]> {
+    try {
+      const state = await loadAppState(this.stateFile)
+      if (state.unstopped && state.unstopped.length > 0) {
+        this.reportAppError(`上次关闭时以下会话未能停止，请用 claude agents 检查是否仍在运行：${state.unstopped.join('、')}`)
+        this.unstopped = []
+        this.saveState()
+      }
+      if (state.windows && state.windows.length > 0) {
+        return state.windows.map((w) => ({ slug: w.slug, geometry: { bounds: w.bounds, isMaximized: w.isMaximized, isFullScreen: w.isFullScreen, ...(w.displayId === undefined ? {} : { displayId: w.displayId }) } }))
+      }
+      const slugs = state.openProjects.length > 0 ? state.openProjects : state.lastProject ? [state.lastProject] : []
+      return slugs.map((slug) => ({ slug }))
     } catch (e) {
       this.reportAppError(`读取 ${this.stateFile} 失败：${errMsg(e)}`)
       return []

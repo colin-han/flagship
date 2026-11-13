@@ -1,11 +1,13 @@
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, Notification, shell } from 'electron'
+import { app, BrowserWindow, dialog, Notification, screen, shell } from 'electron'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
 import { devDockIconPath } from './appIcon'
-import { AppController, loadSettings, type AppSettings, type WindowHost } from './appController'
+import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
+import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
+import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
 import { startMcpServer } from './mcp/mcpServer'
@@ -21,6 +23,8 @@ const windows = new Map<number, BrowserWindow>()
 /** 最近获得焦点的窗口，second-instance 时聚焦它。 */
 let lastFocusedId: number | undefined
 let controller: AppController | undefined
+/** 关闭 / 退出 / 重启的统一流程（controller 就绪后创建） */
+let coordinator: CloseCoordinator | undefined
 /** 启动健康标记：MCP 已监听且首个窗口加载完成后写 launch-ok，回滚守护据此判断新版本是否启动成功。 */
 const launch = { mcpUp: false, windowLoaded: false, written: false, dataDir: '' }
 
@@ -55,11 +59,26 @@ function openExternally(raw: string): void {
   }
 }
 
-/** 新建一个窗口（显示项目选择/新建界面），返回窗口编号。 */
-function createWindow(): number {
+const toDisplayInfo = (d: Electron.Display): DisplayInfo => ({ id: d.id, workArea: d.workArea })
+
+/** 窗口当前的位置 / 大小 / 显示状态（用未最大化时的边界，恢复后再最大化）。 */
+function captureGeometry(win: BrowserWindow): WindowGeometry {
+  const bounds = win.getNormalBounds()
+  return {
+    bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+    isMaximized: win.isMaximized(),
+    isFullScreen: win.isFullScreen(),
+    displayId: screen.getDisplayMatching(win.getBounds()).id
+  }
+}
+
+/** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
+function createWindow(geometry?: WindowGeometry): number {
+  const placed = geometry
+    ? fitBounds(geometry, screen.getAllDisplays().map(toDisplayInfo), toDisplayInfo(screen.getPrimaryDisplay()))
+    : undefined
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    ...(placed ?? { width: 1280, height: 800 }),
     title: APP_NAME,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -71,6 +90,31 @@ function createWindow(): number {
   const id = win.webContents.id
   windows.set(id, win)
   lastFocusedId = id
+  if (geometry?.isMaximized) win.maximize()
+  if (geometry?.isFullScreen) win.setFullScreen(true)
+  controller?.noteWindowFocus(id)
+  controller?.setWindowGeometry(id, captureGeometry(win))
+  // 移动 / 缩放 / 最大化 / 全屏：防抖保存窗口状态（重启与崩溃后据此恢复）。
+  let geoTimer: ReturnType<typeof setTimeout> | undefined
+  const scheduleGeometry = (): void => {
+    clearTimeout(geoTimer)
+    geoTimer = setTimeout(() => {
+      if (!win.isDestroyed()) controller?.setWindowGeometry(id, captureGeometry(win))
+    }, 400)
+  }
+  win.on('resize', scheduleGeometry)
+  win.on('move', scheduleGeometry)
+  win.on('maximize', scheduleGeometry)
+  win.on('unmaximize', scheduleGeometry)
+  win.on('enter-full-screen', scheduleGeometry)
+  win.on('leave-full-screen', scheduleGeometry)
+  // 关闭窗口 = 关闭该项目：由 coordinator 统一处理确认与停止 agent，处理完再真正关闭。
+  win.on('close', (e) => {
+    if (coordinator?.shouldIntercept(id)) {
+      e.preventDefault()
+      void coordinator.requestCloseWindow(id)
+    }
+  })
   win.webContents.once('did-finish-load', () => {
     launch.windowLoaded = true
     maybeWriteLaunchOk()
@@ -92,10 +136,12 @@ function createWindow(): number {
   win.on('page-title-updated', (e) => e.preventDefault())
   win.on('focus', () => {
     lastFocusedId = id
+    controller?.noteWindowFocus(id)
   })
   win.on('closed', () => {
     windows.delete(id)
     if (lastFocusedId === id) lastFocusedId = undefined
+    controller?.forgetWindow(id)
     controller?.windowClosed(id)
   })
   return id
@@ -107,6 +153,20 @@ function focusWindow(id: number): void {
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
+}
+
+function relaunchNow(): void {
+  app.relaunch()
+  app.quit()
+}
+
+/** 汇总确认框（关窗 / 退出时有 agent 忙碌）。 */
+async function confirmClose(reason: 'close-window' | 'quit', infos: Parameters<typeof buildCloseDialog>[1]): Promise<CloseChoice> {
+  const d = buildCloseDialog(reason, infos)
+  const win = BrowserWindow.getFocusedWindow() ?? (lastFocusedId === undefined ? undefined : windows.get(lastFocusedId))
+  const options: Electron.MessageBoxOptions = { type: 'warning', message: d.message, detail: d.detail, buttons: d.buttons, defaultId: d.defaultId, cancelId: d.cancelId }
+  const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+  return r.response === 0 ? 'stop' : r.response === 2 ? 'keep' : 'cancel'
 }
 
 const windowHost: WindowHost = {
@@ -148,9 +208,10 @@ const windowHost: WindowHost = {
     n.on('click', onClick)
     n.show()
   },
+  // 自动更新的重启：与"重启 Flagship"同一条路径，不停止 agent，窗口状态保存后恢复。
   relaunch: () => {
-    app.relaunch()
-    app.quit()
+    if (coordinator) void coordinator.requestRestart('update-restart')
+    else relaunchNow()
   },
   onWindowProject(id, project) {
     const win = windows.get(id)
@@ -216,6 +277,24 @@ if (settings) {
         spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts })
       })
       controller = c
+      coordinator = new CloseCoordinator({
+        windowIds: () => [...windows.keys()],
+        closeInfo: (id) => c.closeInfo(id),
+        confirm: confirmClose,
+        stopProject: (id) => c.stopProject(id),
+        setStopping: (id, on) => windowHost.send(id, IPC_PUSH.stopping, on),
+        closeWindow: (id) => windows.get(id)?.close(),
+        quit: () => app.quit(),
+        relaunch: relaunchNow,
+        saveWindowState: () => c.saveWindowStateNow(),
+        recordUnstopped: (names) => c.recordUnstopped(names),
+        hasUncommittedInput: () => c.hasUncommittedInput(),
+        confirmRestartWithDrafts: async () => {
+          const r = await dialog.showMessageBox({ type: 'question', message: '有窗口里还有未提交的输入', detail: '现在重启会丢失这些输入（agent 不受影响）。', buttons: ['仍要重启', '取消'], defaultId: 1, cancelId: 1 })
+          return r.response === 0
+        },
+        onError: (m) => c.reportAppError(m)
+      })
       try {
         mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t) })
         console.log(`[MCP] 服务已监听 127.0.0.1:${paths.mcpPort}`)
@@ -238,6 +317,7 @@ if (settings) {
       c.startWatchdog()
       installAppMenu({
         onNewWindow: () => void createWindow(),
+        onRestart: () => void coordinator?.requestRestart('restart'),
         onOpenSettings: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) windowHost.send(id, IPC_PUSH.openSettings)
@@ -247,12 +327,21 @@ if (settings) {
         if (windows.size === 0) createWindow()
       })
       // 恢复上次各窗口打开的项目；没有可恢复的就开一个空窗口。
-      const slugs = await c.projectsToRestore()
-      if (slugs.length === 0) createWindow()
-      for (const slug of slugs) void c.restoreProject(createWindow(), slug)
+      const restore = await c.windowsToRestore()
+      if (restore.length === 0) createWindow()
+      for (const w of restore) {
+        const id = createWindow(w.geometry)
+        if (w.slug !== null) void c.restoreProject(id, w.slug)
+      }
     })
 
-    app.on('before-quit', () => {
+    app.on('before-quit', (e) => {
+      // Cmd+Q / 系统退出：先走 coordinator（忙碌 agent 确认、停止 agent），处理完它会再次 app.quit()。
+      if (coordinator?.shouldInterceptQuit()) {
+        e.preventDefault()
+        void coordinator.requestQuit()
+        return
+      }
       controller?.prepareQuit()
     })
 

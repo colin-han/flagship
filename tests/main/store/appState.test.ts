@@ -4,6 +4,31 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadAppState, parseAppState, serializeAppState } from '../../../src/main/store/appState'
 
+describe('parseAppState：窗口状态（TK-46）', () => {
+  const w = { slug: 'a', bounds: { x: 10, y: 20, width: 900, height: 600 }, isMaximized: true, isFullScreen: false, displayId: 3 }
+  it('读取 windows 与 unstopped；slug 空 / 非字符串视为空窗口', () => {
+    expect(parseAppState({ openProjects: ['a'], windows: [w, { ...w, slug: null }, { ...w, slug: 5 }], unstopped: ['s1', 3, ''] })).toEqual({
+      openProjects: ['a'],
+      lastProject: undefined,
+      windows: [w, { ...w, slug: null }, { ...w, slug: null }],
+      unstopped: ['s1']
+    })
+  })
+  it('丢弃坏的窗口记录（缺 bounds / 非数字 / 尺寸为 0）；全坏则没有 windows 字段', () => {
+    const bad = [{ slug: 'a' }, { slug: 'a', bounds: { x: 'x', y: 0, width: 1, height: 1 } }, { slug: 'a', bounds: { x: 0, y: 0, width: 0, height: 5 } }, 7, null]
+    expect(parseAppState({ openProjects: ['a'], windows: bad })).toEqual({ openProjects: ['a'], lastProject: undefined })
+    expect(parseAppState({ openProjects: ['a'], windows: [...bad, w] }).windows).toEqual([w])
+  })
+  it('旧格式（没有 windows）保持兼容', () => {
+    expect(parseAppState({ openProjects: ['a', 'b'], lastProject: 'b' })).toEqual({ openProjects: ['a', 'b'], lastProject: 'b' })
+    expect(parseAppState({ lastProject: 'old' })).toEqual({ openProjects: ['old'], lastProject: 'old' })
+  })
+  it('serialize ⇄ parse 往返', () => {
+    const state = { openProjects: ['a'], lastProject: 'a', windows: [w], unstopped: ['x'] }
+    expect(parseAppState(JSON.parse(serializeAppState(state)))).toEqual(state)
+  })
+})
+
 describe('parseAppState', () => {
   it('reads the new format', () => {
     expect(parseAppState({ openProjects: ['a', 'b'], lastProject: 'b' })).toEqual({ openProjects: ['a', 'b'], lastProject: 'b' })
