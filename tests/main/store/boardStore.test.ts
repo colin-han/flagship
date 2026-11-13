@@ -129,6 +129,25 @@ describe('discussions', () => {
     expect((await events.list()).map((e) => e.kind)).toContain('discussion_status')
   })
 
+  it('reply emits discussion_status only when status changes', async () => {
+    await board.createDiscussion({ title: 'q', body: 'p', needsUser: false, createdBy: 'a' })
+    const count = async (): Promise<number> => (await events.list()).length
+    const before = await count()
+    await board.replyDiscussion('D-1', 'x', 'r1', 'discussing')
+    expect(await count()).toBe(before + 1)
+    await board.replyDiscussion('D-1', 'x', 'r2', 'settled')
+    expect(await count()).toBe(before + 3)
+  })
+
+  it('throwing event listener does not fail createTask; task exists once', async () => {
+    events.on('listenerError', () => undefined)
+    events.on('event', () => {
+      throw new Error('boom')
+    })
+    await expect(mk()).resolves.toMatchObject({ id: 'TK-1' })
+    expect(await board.listTasks()).toHaveLength(1)
+  })
+
   it('setDiscussionStatus updates status and appends discussion_status event', async () => {
     await board.createDiscussion({ title: 'q', body: 'p', needsUser: true, createdBy: 'a' })
     const d = await board.setDiscussionStatus('D-1', 'user', 'discussing')

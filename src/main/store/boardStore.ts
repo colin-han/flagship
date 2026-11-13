@@ -58,6 +58,10 @@ function formatMinute(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/**
+ * 写入顺序约定：先原子写实体文件，再 append 事件，不做回滚。
+ * 事件 append 失败会向调用方抛出（实体已落盘，事件缺失属于可见错误而非静默）。
+ */
 export class BoardStore {
   private readonly discussionsDir: string
   private readonly tasksDir: string
@@ -160,6 +164,7 @@ export class BoardStore {
       const entry = `### ${formatMinute(now)} · ${author}\n\n${body.trimEnd()}\n`
       doc.body = `${doc.body.trimEnd()}\n\n${entry}`
       doc.updatedAt = now.toISOString()
+      const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
       await this.saveDiscussion(path, doc)
       await this.events.append({
@@ -168,7 +173,7 @@ export class BoardStore {
         ref: id,
         text: `回复讨论 ${id}`
       })
-      if (status !== undefined) {
+      if (statusChanged) {
         await this.events.append({
           actor: author,
           kind: 'discussion_status',

@@ -18,6 +18,7 @@ export class EventLog extends EventEmitter {
   }
 
   override on(eventName: 'event', listener: (e: FlagshipEvent) => void): this
+  override on(eventName: 'listenerError', listener: (err: unknown, e: FlagshipEvent) => void): this
   override on(eventName: string | symbol, listener: (...args: never[]) => void): this {
     return super.on(eventName, listener as (...args: unknown[]) => void)
   }
@@ -31,8 +32,26 @@ export class EventLog extends EventEmitter {
       await appendFile(this.file, JSON.stringify(full) + '\n', 'utf8')
       return full
     })
-    this.emit('event', event)
+    this.notify(event)
     return event
+  }
+
+  /**
+   * 事件已落盘，监听器抛错不能让 append 失败（否则调用方重试会产生重复写入）。
+   * 逐个调用监听器，错误发到 'listenerError'（main 负责记日志）；无人监听该通道时异步重新抛出，绝不吞掉。
+   */
+  private notify(event: FlagshipEvent): void {
+    for (const listener of this.listeners('event')) {
+      try {
+        listener(event)
+      } catch (err) {
+        if (this.listenerCount('listenerError') > 0) this.emit('listenerError', err, event)
+        else
+          queueMicrotask(() => {
+            throw err
+          })
+      }
+    }
   }
 
   async list(afterSeq = 0): Promise<FlagshipEvent[]> {
@@ -49,7 +68,14 @@ export class EventLog extends EventEmitter {
     }
     return text
       .split('\n')
-      .filter((l) => l.trim() !== '')
-      .map((l) => JSON.parse(l) as FlagshipEvent)
+      .map((line, i) => ({ line, no: i + 1 }))
+      .filter(({ line }) => line.trim() !== '')
+      .map(({ line, no }) => {
+        try {
+          return JSON.parse(line) as FlagshipEvent
+        } catch (err) {
+          throw new Error(`事件日志 ${this.file} 第 ${no} 行损坏，无法解析：${(err as Error).message}`, { cause: err })
+        }
+      })
   }
 }
