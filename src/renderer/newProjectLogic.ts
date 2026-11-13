@@ -36,3 +36,18 @@ export function buildProjectConfig(form: NewProjectFormValues, baseSessions: Ses
     sessions: baseSessions.map((s) => ({ ...s, model: form.models[s.role] ?? s.model }))
   }
 }
+
+/** 去掉 Electron 给 invoke 错误加的 "Error invoking remote method '…': XxxError: " 前缀，只留后端原文（多行保留）。 */
+export function errMsg(e: unknown): string {
+  return (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '')
+}
+
+/** 创建按钮不可用的原因；表单可提交时为 null。 */
+export function missingReason(form: NewProjectFormValues): string | null {
+  if (form.name.trim() === '') return '请填写名称'
+  if (!SLUG_RE.test(form.slug)) return '请填写合法的标识（slug）'
+  if (form.repoPath.trim() === '') return '请填写仓库路径'
+  if (form.mainBranch.trim() === '') return '请填写主工作分支'
+  if (form.worktreeRoot.trim() === '') return '请填写 worktree 根目录'
+  return null
+}

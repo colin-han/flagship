@@ -2,15 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { SessionConfig } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
-import { buildProjectConfig, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
+import { buildProjectConfig, errMsg, missingReason, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
 const MODELS = ['haiku', 'sonnet', 'opus']
-/** 去掉 Electron 给 invoke 错误加的 "Error invoking remote method '…': XxxError: " 前缀，只留后端原文。 */
-const errMsg = (e: unknown): string =>
-  (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '')
-
 export function NewProjectForm(): React.JSX.Element {
   const closeNewProject = useStore((s) => s.closeNewProject)
   const hasProject = useStore((s) => s.currentSlug !== null)
@@ -69,13 +65,9 @@ export function NewProjectForm(): React.JSX.Element {
   }
 
   const slugInvalid = form.slug !== '' && !SLUG_RE.test(form.slug)
-  const ready =
-    defaults.length > 0 &&
-    form.name.trim() !== '' &&
-    SLUG_RE.test(form.slug) &&
-    form.repoPath.trim() !== '' &&
-    form.mainBranch.trim() !== '' &&
-    form.worktreeRoot.trim() !== ''
+  const slugEmpty = form.name.trim() !== '' && form.slug === ''
+  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : missingReason(form)
+  const ready = reason === null
 
   const submit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
@@ -110,6 +102,9 @@ export function NewProjectForm(): React.JSX.Element {
           disabled={submitting}
           aria-invalid={slugInvalid}
         />
+        {slugEmpty && (
+          <em className="field-error">名称无法自动生成标识，请手动填写 slug（小写字母开头，仅含 a-z 0-9 -）</em>
+        )}
         {slugInvalid && <em className="field-error">需以小写字母开头，仅含小写字母、数字、连字符，长度 2-31</em>}
       </label>
       <label>
@@ -131,6 +126,7 @@ export function NewProjectForm(): React.JSX.Element {
           value={form.worktreeRoot}
           onChange={(e) => {
             setRootTouched(true)
+            rootSeq.current++
             patch({ worktreeRoot: e.target.value })
           }}
           disabled={submitting}
@@ -159,7 +155,7 @@ export function NewProjectForm(): React.JSX.Element {
               onChange={(e) => patch({ models: { ...form.models, [s.role]: e.target.value } })}
               disabled={submitting}
             >
-              {MODELS.map((m) => (
+              {(MODELS.includes(s.model) ? MODELS : [s.model, ...MODELS]).map((m) => (
                 <option key={m} value={m}>
                   {m}
                 </option>
@@ -180,6 +176,7 @@ export function NewProjectForm(): React.JSX.Element {
         <button type="button" className="btn" onClick={closeNewProject} disabled={submitting}>
           {hasProject ? '取消' : '返回'}
         </button>
+        {reason && !submitting && <span className="field-error">{reason}</span>}
       </div>
     </form>
   )

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
-import { buildProjectConfig, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { buildProjectConfig, errMsg, missingReason, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
@@ -56,5 +56,25 @@ describe('slugify', () => {
     const s = slugify('a'.repeat(50))
     expect(s).toHaveLength(31)
     expect(SLUG_RE.test(s)).toBe(true)
+  })
+})
+
+describe('errMsg', () => {
+  it('strips the Electron invoke prefix and keeps all lines', () => {
+    const e = new Error("Error invoking remote method 'flagship:createProject': GitSetupError: 第一行\n第二行")
+    expect(errMsg(e)).toBe('第一行\n第二行')
+  })
+  it('leaves other messages unchanged', () => {
+    expect(errMsg(new Error('分支 develop 不存在'))).toBe('分支 develop 不存在')
+    expect(errMsg('x')).toBe('x')
+  })
+})
+
+describe('missingReason', () => {
+  it('is null for a complete form and names the first problem otherwise', () => {
+    expect(missingReason(form)).toBeNull()
+    expect(missingReason({ ...form, name: '' })).toMatch(/名称/)
+    expect(missingReason({ ...form, slug: '' })).toMatch(/slug/)
+    expect(missingReason({ ...form, repoPath: ' ' })).toMatch(/仓库/)
   })
 })
