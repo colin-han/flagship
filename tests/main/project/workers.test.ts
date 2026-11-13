@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest'
+import { nextWorkerRole, unfinishedTasksOf, WORKER_ROLE_RE } from '../../../src/main/project/workers'
+import type { Task, TaskStatus } from '../../../src/shared/types'
+
+const task = (id: string, status: TaskStatus, assignee?: string): Task => ({
+  id,
+  title: id,
+  status,
+  priority: 'P1',
+  createdBy: 'x',
+  assignee,
+  createdAt: '',
+  updatedAt: '',
+  body: ''
+})
+
+describe('nextWorkerRole', () => {
+  it('从 worker-1 之后递增', () => {
+    expect(nextWorkerRole(['triage', 'architect', 'reviewer'])).toBe('worker-1')
+    expect(nextWorkerRole(['triage', 'worker-1', 'reviewer'])).toBe('worker-2')
+  })
+
+  it('不回填空缺编号，也忽略非 worker 角色', () => {
+    expect(nextWorkerRole(['worker-1', 'worker-3', 'worker-x', 'workers-9'])).toBe('worker-4')
+    expect(nextWorkerRole(['worker-10', 'worker-2'])).toBe('worker-11')
+  })
+})
+
+describe('WORKER_ROLE_RE', () => {
+  it('只匹配 worker-N', () => {
+    expect(WORKER_ROLE_RE.test('worker-1')).toBe(true)
+    for (const r of ['worker-0', 'worker-', 'worker-01', 'reviewer', 'my-worker-1']) expect(WORKER_ROLE_RE.test(r)).toBe(false)
+  })
+})
+
+describe('unfinishedTasksOf', () => {
+  it('只统计该会话名下 claimed / in_progress / review / rejected 的任务', () => {
+    const tasks = [
+      task('TK-1', 'claimed', 'p-worker-1'),
+      task('TK-2', 'in_progress', 'p-worker-1'),
+      task('TK-3', 'review', 'p-worker-1'),
+      task('TK-4', 'rejected', 'p-worker-1'),
+      task('TK-5', 'merged', 'p-worker-1'),
+      task('TK-6', 'cancelled', 'p-worker-1'),
+      task('TK-7', 'todo'),
+      task('TK-8', 'claimed', 'p-worker-2')
+    ]
+    expect(unfinishedTasksOf(tasks, 'p-worker-1').map((t) => t.id)).toEqual(['TK-1', 'TK-2', 'TK-3', 'TK-4'])
+  })
+})

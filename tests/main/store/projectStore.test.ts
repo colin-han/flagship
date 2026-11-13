@@ -30,6 +30,26 @@ function cfg(slug: string): ProjectConfig {
 }
 
 describe('projectStore', () => {
+  it('update 在锁内读改写，并发修改互不覆盖', async () => {
+    const { store } = await setup()
+    await store.save(cfg('flagship'))
+    await Promise.all(
+      [1, 2, 3, 4, 5].map((n) =>
+        store.update('flagship', (c) => ({ ...c, sessions: [...c.sessions, { role: `worker-${n + 1}`, model: 'm', cwd: 'worktree', envProfile: 'claude-official' }] }))
+      )
+    )
+    const roles = (await store.get('flagship'))?.sessions.map((s) => s.role) ?? []
+    expect(roles).toHaveLength(4 + 5)
+  })
+
+  it('update 不允许改 slug；项目不存在时报错', async () => {
+    const { store } = await setup()
+    await store.save(cfg('flagship'))
+    await expect(store.update('flagship', (c) => ({ ...c, slug: 'other' }))).rejects.toThrow('不能修改项目标识')
+    await expect(store.update('missing', (c) => c)).rejects.toThrow('不存在')
+    expect(await store.get('flagship')).toEqual(cfg('flagship'))
+  })
+
   it('save 后 get 往返', async () => {
     const { store } = await setup()
     await store.save(cfg('flagship'))

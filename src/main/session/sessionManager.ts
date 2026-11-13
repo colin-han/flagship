@@ -59,7 +59,7 @@ function mapStatus(raw: string | undefined): SessionStatus {
 }
 
 export class SessionManager extends EventEmitter {
-  private readonly deps: SessionManagerDeps
+  private deps: SessionManagerDeps
   private readonly sessions = new Map<string, SessionRuntime>() // key: role
   private records: Record<string, SessionRecord> = {}
   private recordsLoaded = false
@@ -106,6 +106,53 @@ export class SessionManager extends EventEmitter {
     const rt = this.sessions.get(role)
     if (!rt) throw new Error(`未知的会话角色：${role}`)
     return rt
+  }
+
+  /** 当前项目配置（会话增删改后是新对象）。 */
+  get project(): ProjectConfig {
+    return this.deps.project
+  }
+
+  /** 新增会话配置（调用方已把配置写入磁盘）；会话初始为 offline，随后用 start 启动。 */
+  addSession(cfg: SessionConfig): void {
+    if (this.sessions.has(cfg.role)) throw new Error(`会话角色 ${cfg.role} 已存在`)
+    this.deps = { ...this.deps, project: { ...this.deps.project, sessions: [...this.deps.project.sessions, cfg] } }
+    this.sessions.set(cfg.role, { name: this.nameOf(cfg.role), role: cfg.role, model: cfg.model, cwd: '', status: 'offline' })
+    this.emitChange()
+  }
+
+  /** 修改会话的模型 / env profile 配置；运行中的会话保持原样，重启后生效。 */
+  updateSessionConfig(role: string, patch: { model?: string; envProfile?: string }): void {
+    const cfg = this.configOf(role)
+    const next: SessionConfig = {
+      ...cfg,
+      ...(patch.model !== undefined ? { model: patch.model } : {}),
+      ...(patch.envProfile !== undefined ? { envProfile: patch.envProfile } : {})
+    }
+    this.deps = {
+      ...this.deps,
+      project: { ...this.deps.project, sessions: this.deps.project.sessions.map((s) => (s.role === role ? next : s)) }
+    }
+    this.runtimeOf(role).model = next.model
+    this.emitChange()
+  }
+
+  /** 停止并移除会话（含其 MCP 令牌记录）；停止失败则抛错且保持原样。 */
+  async removeSession(role: string): Promise<void> {
+    const rt = this.runtimeOf(role)
+    const name = rt.name
+    await this.stop(role)
+    await this.loadRecords()
+    await withLock(this.lockFile, async () => {
+      const all = await this.readRecords()
+      delete all[name]
+      await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n')
+      this.records = all
+    })
+    this.sessions.delete(role)
+    this.startedAt.delete(role)
+    this.deps = { ...this.deps, project: { ...this.deps.project, sessions: this.deps.project.sessions.filter((s) => s.role !== role) } }
+    this.emitChange()
   }
 
   list(): SessionRuntime[] {

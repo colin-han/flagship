@@ -1,23 +1,31 @@
 import { readFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { IPC_PUSH, type SessionAction } from '../shared/ipc'
+import {
+  ensureWorktree as realEnsureWorktree,
+  resolveSessionCwd as realResolveSessionCwd
+} from './git/gitService'
 import type {
   Discussion,
   DiscussionStatus,
   EventKind,
   FlagshipEvent,
   ProjectConfig,
+  SessionConfig,
   SessionRuntime,
   Task
 } from '../shared/types'
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { createProject, sessionNamesOf } from './project/createProject'
-import { initialPromptFor, promptFilePath, writePromptFiles, type PromptVars } from './project/prompts'
+import { initialPromptFor, promptFilePath, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
+import { nextWorkerRole, unfinishedTasksOf, WORKER_ROLE_RE } from './project/workers'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
-import { cleanEnv } from './session/envProfile'
+import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
+import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { writeFileAtomic } from './store/atomicFile'
@@ -96,6 +104,8 @@ interface ProjectContext {
   dir: string
   sessionNames: Record<string, string>
   triageName: string
+  /** 配置修改（增删改 worker）串行执行 */
+  configChain: Promise<unknown>
   events: EventLog
   board: BoardStore
   sessions: SessionManager
@@ -249,7 +259,7 @@ export class AppController {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, events, board, sessions, bridge, activated: false }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false }
     return ctx
   }
 
@@ -541,6 +551,124 @@ export class AppController {
     const ctx = this.requireBound(windowId)
     await ctx.events.append({ actor: USER, kind: 'user_input', text })
     ctx.bridge.userInput(text)
+  }
+
+  // ---- worker 配置：新增 / 修改 / 删除（C3） ----
+
+  private serialConfig<T>(ctx: ProjectContext, fn: () => Promise<T>): Promise<T> {
+    const run = ctx.configChain.then(fn, fn)
+    ctx.configChain = run.catch(() => undefined)
+    return run
+  }
+
+  /** 配置变化后：同步上下文里的配置与会话名单、重写全部角色提示词、通知本项目窗口。 */
+  private async applyConfig(ctx: ProjectContext, cfg: ProjectConfig): Promise<void> {
+    ctx.cfg = cfg
+    ctx.sessionNames = sessionNamesOf(this.deps.paths, cfg)
+    await writePromptFiles(
+      ctx.dir,
+      cfg.sessions.map((s) => s.role),
+      this.promptVarsOf(cfg)
+    )
+    this.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
+  }
+
+  private gitOps(): { resolveSessionCwd: typeof realResolveSessionCwd; ensureWorktree: typeof realEnsureWorktree } {
+    return this.deps.session?.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
+  }
+
+  private checkModelAndProfile(patch: { model?: string; envProfile?: string }): void {
+    if (patch.envProfile !== undefined && !Object.hasOwn(BUILTIN_PROFILES, patch.envProfile)) {
+      throw new Error(`未知的 env profile：${patch.envProfile}`)
+    }
+    if (patch.model !== undefined && patch.model.trim() === '') throw new Error('模型名不能为空')
+  }
+
+  /** 分配下一个 worker-N，写配置、刷新提示词、创建 worktree 并启动会话。 */
+  async addWorker(windowId: WindowId, input: { model: string; envProfile: string }): Promise<{ role: string }> {
+    const ctx = this.requireBound(windowId)
+    this.checkModelAndProfile(input)
+    return this.serialConfig(ctx, async () => {
+      const role = nextWorkerRole(ctx.cfg.sessions.map((s) => s.role))
+      const session: SessionConfig = { role, model: input.model, cwd: 'worktree', envProfile: input.envProfile }
+      const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
+      // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
+      const vars = this.promptVarsOf(next)
+      for (const s of next.sessions) renderPrompt(s.role, vars)
+      const git = this.gitOps()
+      const resolved = await git.resolveSessionCwd(next, session)
+      await git.ensureWorktree(next.repoPath, resolved.dir, { branch: resolved.branch ?? next.mainBranch, createFrom: resolved.createFrom })
+      await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
+      const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
+        if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
+        return { ...cfg, sessions: [...cfg.sessions, session] }
+      })
+      ctx.sessions.addSession(session)
+      await this.applyConfig(ctx, saved)
+      // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
+      await ctx.sessions.start(role)
+      return { role }
+    })
+  }
+
+  /** 修改会话的模型 / env profile；运行中的会话需重启后生效（running 告知界面）。 */
+  async updateSession(windowId: WindowId, role: string, patch: { model?: string; envProfile?: string }): Promise<{ running: boolean }> {
+    const ctx = this.requireBound(windowId)
+    this.checkModelAndProfile(patch)
+    return this.serialConfig(ctx, async () => {
+      if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+      const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({
+        ...cfg,
+        sessions: cfg.sessions.map((s) => (s.role === role ? { ...s, ...patch } : s))
+      }))
+      ctx.sessions.updateSessionConfig(role, patch)
+      await this.applyConfig(ctx, saved)
+      const rt = ctx.sessions.list().find((r) => r.role === role)
+      return { running: rt !== undefined && (ALIVE.has(rt.status) || rt.status === 'starting') }
+    })
+  }
+
+  /**
+   * 删除 worker（仅限 worker-N）：有未完成任务时拒绝；停止会话并从配置删除。
+   * worktree 与分支保留，返回其路径供界面提示。
+   */
+  async removeWorker(windowId: WindowId, role: string): Promise<{ worktree: string }> {
+    const ctx = this.requireBound(windowId)
+    if (!WORKER_ROLE_RE.test(role)) throw new Error(`只能删除 worker-N 角色，不能删除 ${role}`)
+    return this.serialConfig(ctx, async () => {
+      const session = ctx.cfg.sessions.find((s) => s.role === role)
+      if (!session) throw new Error(`角色 ${role} 不属于当前项目`)
+      const name = ctx.sessionNames[role]
+      const blocking = unfinishedTasksOf(await ctx.board.listTasks(), name)
+      if (blocking.length > 0) {
+        throw new Error(`${name} 还有未完成的任务，无法删除：${blocking.map((t) => `${t.id}（${t.status}）`).join('、')}`)
+      }
+      const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session)).dir
+      await ctx.sessions.removeSession(role)
+      this.ptyHub.detach(name)
+      const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.filter((s) => s.role !== role) }))
+      await this.applyConfig(ctx, saved)
+      await rm(promptFilePath(ctx.dir, role), { force: true })
+      return { worktree }
+    })
+  }
+
+  /** 逐个重启本项目全部会话（用于名单 / 提示词变化后让每个会话读到新提示词）。 */
+  async restartAllSessions(windowId: WindowId): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    const failures: string[] = []
+    for (const s of ctx.cfg.sessions) {
+      try {
+        await ctx.sessions.restart(s.role)
+      } catch (e) {
+        failures.push(`${s.role}：${errMsg(e)}`)
+      }
+    }
+    if (failures.length > 0) throw new Error(`部分会话重启失败：${failures.join('；')}`)
+  }
+
+  listEnvProfiles(): string[] {
+    return Object.keys(BUILTIN_PROFILES)
   }
 
   // ---- MCP 鉴权（R3） ----
