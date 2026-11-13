@@ -1074,7 +1074,9 @@ describe('关闭 / 停止项目 (TK-46)', () => {
   it('stopProject：超时后不再等待，未完成的会话计入 failed', async () => {
     stopImpl = (name) => (name.endsWith('architect') ? new Promise<void>(() => undefined) : Promise.resolve())
     await controller.openProject(1, 'alpha')
-    const r = await controller.stopProject(1, 50)
+    // 其余会话的 stop 要走真实的文件锁与写入，全量并行测试满载时可能超过 50ms 而被误计入 failed；
+    // 超时取 2 秒，足以让它们完成，又能验证"永不返回的 stop 不会被一直等待"。
+    const r = await controller.stopProject(1, 2000)
     expect(r.failed).toEqual(['alpha-architect'])
   })
 
