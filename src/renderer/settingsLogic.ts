@@ -1,0 +1,160 @@
+import type { SettingsView } from '@shared/ipc'
+import type { CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '@shared/types'
+
+export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'enabled'>; label: string; unit: string }> = [
+  { key: 'intervalSec', label: '巡检间隔', unit: '秒' },
+  { key: 'stuckBusyMin', label: '忙碌多久才可能算卡住', unit: '分钟' },
+  { key: 'stuckSilentMin', label: '无输出多久才算卡住', unit: '分钟' },
+  { key: 'offlineMin', label: '离线 / 失败多久后告警', unit: '分钟' },
+  { key: 'dirtyMin', label: '集成目录不干净多久后告警', unit: '分钟' },
+  { key: 'dedupeMin', label: '同一问题多久内不重复告警', unit: '分钟' },
+  { key: 'mcpFailures', label: 'MCP 自检连续失败几次后告警', unit: '次' }
+]
+
+/** 设置表单（数值用字符串，空串 = 恢复默认）。 */
+export interface SettingsForm {
+  notifications: boolean
+  autoUpdate: boolean
+  selfProject: string
+  releaseBranch: string
+  claudePath: string
+  mcpPort: string
+  defaultModel: string
+  taskReviewIntervalMin: string
+  watchdogEnabled: boolean
+  watchdog: Record<string, string>
+  fontSize: string
+  lineHeight: string
+}
+
+export function formOf(view: SettingsView): SettingsForm {
+  const s = view.settings
+  return {
+    notifications: s.notifications ?? true,
+    autoUpdate: s.autoUpdate ?? true,
+    selfProject: s.selfProject ?? '',
+    releaseBranch: s.releaseBranch ?? '',
+    claudePath: s.claudePath ?? '',
+    mcpPort: s.mcpPort === undefined ? '' : String(s.mcpPort),
+    defaultModel: s.defaultModel ?? '',
+    taskReviewIntervalMin: s.taskReviewIntervalMin === undefined ? '' : String(s.taskReviewIntervalMin),
+    watchdogEnabled: s.watchdog?.enabled ?? true,
+    watchdog: Object.fromEntries(WATCHDOG_FIELDS.map((f) => [f.key, s.watchdog?.[f.key] === undefined ? '' : String(s.watchdog[f.key])])),
+    fontSize: s.terminal?.fontSize === undefined ? '' : String(s.terminal.fontSize),
+    lineHeight: s.terminal?.lineHeight === undefined ? '' : String(s.terminal.lineHeight)
+  }
+}
+
+export type FieldErrors = Partial<Record<string, string>>
+
+function num(raw: string, label: string, errors: FieldErrors, key: string, ok: (n: number) => boolean, hint: string): number | undefined {
+  const t = raw.trim()
+  if (t === '') return undefined
+  const n = Number(t)
+  if (!Number.isFinite(n) || !ok(n)) {
+    errors[key] = `${label}${hint}`
+    return undefined
+  }
+  return n
+}
+
+/** 校验表单并生成只含变化项的补丁（空串 → null = 恢复默认）；有错误时 patch 为空。 */
+export function buildPatch(view: SettingsView, f: SettingsForm): { patch: SettingsPatch; errors: FieldErrors } {
+  const errors: FieldErrors = {}
+  const cur = view.settings
+  const patch: SettingsPatch = {}
+  const lim = view.limits.terminal
+
+  const mcpPort = num(f.mcpPort, '端口', errors, 'mcpPort', (n) => Number.isInteger(n) && n >= 1 && n <= 65535, '必须是 1-65535 的整数')
+  const review = num(f.taskReviewIntervalMin, '走查间隔', errors, 'taskReviewIntervalMin', (n) => Number.isInteger(n) && n >= 0, '必须是非负整数（分钟，0 = 关闭）')
+  const fontSize = num(f.fontSize, '字号', errors, 'fontSize', (n) => n >= lim.fontSize.min && n <= lim.fontSize.max, `必须在 ${lim.fontSize.min}-${lim.fontSize.max} 之间`)
+  const lineHeight = num(f.lineHeight, '行高', errors, 'lineHeight', (n) => n >= lim.lineHeight.min && n <= lim.lineHeight.max, `必须在 ${lim.lineHeight.min}-${lim.lineHeight.max} 之间`)
+  const wd: Record<string, number | boolean> = {}
+  for (const w of WATCHDOG_FIELDS) {
+    const n = num(f.watchdog[w.key] ?? '', w.label, errors, `watchdog.${w.key}`, (v) => v > 0, '必须是正数')
+    if (n !== undefined) wd[w.key] = n
+  }
+  if (!f.watchdogEnabled) wd['enabled'] = false
+  if (f.defaultModel.trim() !== '' && !/^[A-Za-z0-9][\w.:[\]-]{0,99}$/.test(f.defaultModel.trim())) errors['defaultModel'] = '模型名不合法'
+  if (Object.keys(errors).length > 0) return { patch: {}, errors }
+
+  const text = (key: 'selfProject' | 'releaseBranch' | 'claudePath' | 'defaultModel', v: string): void => {
+    const next = v.trim() === '' ? undefined : v.trim()
+    if (next !== cur[key]) patch[key] = next ?? null
+  }
+  if (f.notifications !== (cur.notifications ?? true)) patch.notifications = f.notifications === true ? null : false
+  if (f.autoUpdate !== (cur.autoUpdate ?? true)) patch.autoUpdate = f.autoUpdate === true ? null : false
+  text('selfProject', f.selfProject)
+  text('releaseBranch', f.releaseBranch)
+  text('claudePath', f.claudePath)
+  text('defaultModel', f.defaultModel)
+  if (mcpPort !== cur.mcpPort) patch.mcpPort = mcpPort ?? null
+  if (review !== cur.taskReviewIntervalMin) patch.taskReviewIntervalMin = review ?? null
+  if (JSON.stringify(sorted(wd)) !== JSON.stringify(sorted({ ...cur.watchdog }))) patch.watchdog = Object.keys(wd).length > 0 ? (wd as SettingsPatch['watchdog']) : null
+  const term = { ...(fontSize === undefined ? {} : { fontSize }), ...(lineHeight === undefined ? {} : { lineHeight }) }
+  if (JSON.stringify(sorted(term)) !== JSON.stringify(sorted({ ...cur.terminal }))) patch.terminal = Object.keys(term).length > 0 ? term : null
+  return { patch, errors }
+}
+
+function sorted(o: Record<string, unknown>): Array<[string, unknown]> {
+  return Object.entries(o)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b))
+}
+
+// ---- env profile 文本编辑 ----
+
+export interface ProfileText {
+  set: string
+  clear: string
+  secrets: string
+}
+
+export function profileToText(p: CustomEnvProfile): ProfileText {
+  return {
+    set: Object.entries(p.set)
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n'),
+    clear: p.clear.join('\n'),
+    secrets: p.secretKeys.join('\n')
+  }
+}
+
+const lines = (t: string): string[] =>
+  t
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !l.startsWith('#'))
+
+/** 文本 → profile：set 每行 KEY=value，clear / secrets 每行一个变量名。格式错误返回 error。 */
+export function parseProfileText(t: ProfileText): { profile: CustomEnvProfile } | { error: string } {
+  const set: Record<string, string> = {}
+  for (const l of lines(t.set)) {
+    const i = l.indexOf('=')
+    if (i <= 0) return { error: `设置值格式应为 KEY=value：${l}` }
+    const k = l.slice(0, i).trim()
+    if (Object.hasOwn(set, k)) return { error: `变量 ${k} 重复` }
+    set[k] = l.slice(i + 1).trim()
+  }
+  return { profile: { set, clear: lines(t.clear), secretKeys: lines(t.secrets) } }
+}
+
+/** 密钥变量在 .env.local 中是否已配置。 */
+export function secretStatus(profile: CustomEnvProfile, envLocalKeys: readonly string[]): Array<{ key: string; present: boolean }> {
+  return profile.secretKeys.map((key) => ({ key, present: envLocalKeys.includes(key) }))
+}
+
+/** 生效方式标注。 */
+export const EFFECT_LABEL = { immediate: '立即生效', sessions: '之后启动 / 重启的会话生效', 'restart-app': '重启 app 后生效' } as const
+
+/** 终端实际使用的字号 / 行高：用户设置优先，其次设置视图里的缺省值，最后内置默认。 */
+export function terminalFontOf(view: SettingsView | null, fallback: { fontSize: number; lineHeight: number }): { fontSize: number; lineHeight: number } {
+  const t = view?.settings.terminal
+  const d = view?.defaults.terminal ?? fallback
+  return { fontSize: t?.fontSize ?? d.fontSize, lineHeight: t?.lineHeight ?? d.lineHeight }
+}
+
+/** 新增 worker / 新项目的 worker 会话预选的模型：用户设置的默认模型，其次设置视图的缺省，最后 sonnet。 */
+export function defaultModelOf(view: SettingsView | null): string {
+  return view?.settings.defaultModel ?? view?.defaults.defaultModel ?? 'sonnet'
+}

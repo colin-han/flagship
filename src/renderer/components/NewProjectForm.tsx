@@ -3,6 +3,8 @@ import type { SessionConfig } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { RestartHint, useRestartBlocker } from '../useRestartBlocker'
+import { isWorker } from '@shared/roles'
+import { defaultModelOf } from '../settingsLogic'
 import { buildProjectConfig, errMsg, missingReason, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
@@ -10,6 +12,9 @@ export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogi
 const MODELS = ['haiku', 'sonnet', 'opus']
 export function NewProjectForm(): React.JSX.Element {
   const closeNewProject = useStore((s) => s.closeNewProject)
+  const defaultModel = useStore((s) => defaultModelOf(s.settings))
+  // worker 会话的预选模型取设置里的默认模型；用户在下拉里改过的以用户为准。
+  const modelOf = (s: SessionConfig, models: Record<string, string>): string => models[s.role] ?? (isWorker(s) ? defaultModel : s.model)
   const hasProject = useStore((s) => s.currentSlug !== null)
 
   const [form, setForm] = useState<NewProjectFormValues>({
@@ -81,7 +86,7 @@ export function NewProjectForm(): React.JSX.Element {
     setError(null)
     try {
       // 成功后由 onProjectChanged 推送切换到新项目并关闭表单。
-      await window.flagship.createProject(buildProjectConfig(form, defaults))
+      await window.flagship.createProject(buildProjectConfig({ ...form, models: Object.fromEntries(defaults.map((s) => [s.role, modelOf(s, form.models)])) }, defaults))
     } catch (err) {
       setError(errMsg(err))
     } finally {
@@ -167,11 +172,11 @@ export function NewProjectForm(): React.JSX.Element {
           <label key={s.role} className="model-row">
             <span>{s.role}</span>
             <select
-              value={form.models[s.role] ?? s.model}
+              value={modelOf(s, form.models)}
               onChange={(e) => patch({ models: { ...form.models, [s.role]: e.target.value } })}
               disabled={submitting}
             >
-              {(MODELS.includes(s.model) ? MODELS : [s.model, ...MODELS]).map((m) => (
+              {(MODELS.includes(modelOf(s, form.models)) ? MODELS : [modelOf(s, form.models), ...MODELS]).map((m) => (
                 <option key={m} value={m}>
                   {m}
                 </option>

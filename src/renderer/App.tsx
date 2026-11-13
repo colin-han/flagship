@@ -7,6 +7,7 @@ import { RightPanel } from './components/RightPanel'
 import { DetailDrawer } from './components/DetailDrawer'
 import { NewProjectForm } from './components/NewProjectForm'
 import { ProjectSettings } from './components/ProjectSettings'
+import { SettingsPanel } from './components/SettingsPanel'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -31,9 +32,11 @@ function Center(): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const newProjectOpen = useStore((s) => s.newProjectOpen)
   const projectSettingsOpen = useStore((s) => s.projectSettingsOpen)
+  const settingsOpen = useStore((s) => s.settingsOpen)
   const openNewProject = useStore((s) => s.openNewProject)
   const projectCount = useStore((s) => s.projects.length)
 
+  if (settingsOpen) return <SettingsPanel />
   if (newProjectOpen) return <NewProjectForm />
   if (projectSettingsOpen && currentSlug !== null) return <ProjectSettings />
   if (currentSlug === null) {

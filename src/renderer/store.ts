@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
-import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type UpdateState } from '@shared/ipc'
+import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
@@ -23,6 +23,9 @@ interface UiState {
   newProjectOpen: boolean
   /** 项目设置面板（中间区域）是否打开 */
   projectSettingsOpen: boolean
+  /** 应用设置（Cmd+,）：设置页是否打开 + 最近一次从主进程取到的设置视图 */
+  settingsOpen: boolean
+  settings: SettingsView | null
   appErrors: string[]
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
@@ -47,6 +50,8 @@ interface UiState {
   /** 显示新项目表单。 */
   openNewProject(): void
   openProjectSettings(): void
+  openSettings(): void
+  closeSettings(): void
   closeProjectSettings(): void
   closeNewProject(): void
   reportError(message: string): void
@@ -90,6 +95,8 @@ export const useStore = create<UiState>((set, get) => {
     drafts: {},
     newProjectOpen: false,
     projectSettingsOpen: false,
+    settingsOpen: false,
+    settings: null,
     appErrors: [],
     rosterNotice: null,
     updateState: IDLE_UPDATE,
@@ -128,6 +135,8 @@ export const useStore = create<UiState>((set, get) => {
         api.onProjectChanged(applyProject),
         api.onOpenDetail((ref) => get().openDetail(ref)),
         api.onUpdateStatus((updateState) => set({ updateState })),
+        api.onSettingsChanged((settings) => set({ settings })),
+        api.onOpenSettings(() => get().openSettings()),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
@@ -142,6 +151,10 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
+          void api
+            .getSettings()
+            .then((settings) => set({ settings }))
+            .catch(() => undefined) // 终端字体等缺省即可，设置页打开时会再取并报错
           const [projects, sessions, current, updateState, releaseState] = await Promise.all([
             api.listProjects(),
             api.getSessions(),
@@ -197,7 +210,7 @@ export const useStore = create<UiState>((set, get) => {
     },
 
     select(selected) {
-      set({ selected, newProjectOpen: false, projectSettingsOpen: false })
+      set({ selected, newProjectOpen: false, projectSettingsOpen: false, settingsOpen: false })
     },
     openDetail(ref) {
       set({ detailRef: ref })
@@ -230,6 +243,16 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeProjectSettings() {
       set({ projectSettingsOpen: false })
+    },
+    openSettings() {
+      set({ settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false })
+      void window.flagship
+        .getSettings()
+        .then((settings) => set({ settings }))
+        .catch((e: unknown) => get().reportError(`加载设置失败：${errMsg(e)}`))
+    },
+    closeSettings() {
+      set({ settingsOpen: false })
     },
     closeNewProject() {
       set({ newProjectOpen: false })

@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import type { SettingsView } from '../../src/shared/ipc'
+import {
+  buildPatch,
+  defaultModelOf,
+  formOf,
+  parseProfileText,
+  profileToText,
+  secretStatus,
+  terminalFontOf
+} from '../../src/renderer/settingsLogic'
+
+const view = (settings: SettingsView['settings'] = {}): SettingsView => ({
+  settings,
+  defaults: {
+    mcpPort: 47821,
+    selfProject: 'flagship',
+    releaseBranch: 'main',
+    taskReviewIntervalMin: 30,
+    watchdog: { enabled: true, intervalSec: 60, stuckBusyMin: 20, stuckSilentMin: 10, offlineMin: 2, dirtyMin: 10, dedupeMin: 30, mcpFailures: 2 },
+    terminal: { fontSize: 14, lineHeight: 1.35 },
+    defaultModel: 'sonnet'
+  },
+  limits: { terminal: { fontSize: { min: 8, max: 32 }, lineHeight: { min: 1, max: 2.5 } } },
+  effects: {},
+  dataDir: '/d',
+  envLocalPath: '/d/.env.local',
+  envLocalKeys: ['ANTHROPIC_AUTH_TOKEN'],
+  builtinProfiles: ['claude-official'],
+  profileUsage: {}
+})
+
+describe('buildPatch', () => {
+  it('没改动：补丁为空', () => {
+    const v = view({ notifications: false, mcpPort: 50000, terminal: { fontSize: 16 } })
+    expect(buildPatch(v, formOf(v))).toEqual({ patch: {}, errors: {} })
+  })
+
+  it('只提交变化的项；空串恢复默认（null）；开关回到默认值时为 null', () => {
+    const v = view({ notifications: false, defaultModel: 'opus', taskReviewIntervalMin: 5 })
+    const f = { ...formOf(v), notifications: true, defaultModel: '', taskReviewIntervalMin: '10', releaseBranch: ' develop ' }
+    expect(buildPatch(v, f).patch).toEqual({ notifications: null, defaultModel: null, taskReviewIntervalMin: 10, releaseBranch: 'develop' })
+  })
+
+  it('关闭自动更新写 false；终端字号 / 行高合并成一个 terminal 对象；清空为 null', () => {
+    const v = view()
+    const f = { ...formOf(v), autoUpdate: false, fontSize: '15', lineHeight: '1.5' }
+    expect(buildPatch(v, f).patch).toEqual({ autoUpdate: false, terminal: { fontSize: 15, lineHeight: 1.5 } })
+    const v2 = view({ terminal: { fontSize: 15 } })
+    expect(buildPatch(v2, { ...formOf(v2), fontSize: '' }).patch).toEqual({ terminal: null })
+  })
+
+  it('watchdog：阈值与开关合并；全部回到默认为 null', () => {
+    const v = view()
+    const f = { ...formOf(v), watchdogEnabled: false, watchdog: { ...formOf(v).watchdog, stuckBusyMin: '45' } }
+    expect(buildPatch(v, f).patch).toEqual({ watchdog: { stuckBusyMin: 45, enabled: false } })
+    const v2 = view({ watchdog: { stuckBusyMin: 45 } })
+    expect(buildPatch(v2, { ...formOf(v2), watchdog: { ...formOf(v2).watchdog, stuckBusyMin: '' } }).patch).toEqual({ watchdog: null })
+  })
+
+  it('非法值给出明确提示且不生成补丁', () => {
+    const v = view()
+    const f = { ...formOf(v), mcpPort: '70000', taskReviewIntervalMin: '-1', fontSize: '3', lineHeight: 'abc', defaultModel: '-x', watchdog: { ...formOf(v).watchdog, intervalSec: '0' } }
+    const r = buildPatch(v, f)
+    expect(r.patch).toEqual({})
+    expect(Object.keys(r.errors).sort()).toEqual(['defaultModel', 'fontSize', 'lineHeight', 'mcpPort', 'taskReviewIntervalMin', 'watchdog.intervalSec'])
+    expect(r.errors['mcpPort']).toContain('1-65535')
+    expect(r.errors['fontSize']).toContain('8-32')
+  })
+})
+
+describe('env profile 文本', () => {
+  it('文本 ⇄ profile 往返；忽略空行与注释', () => {
+    const p = { set: { A: '1', B: 'x=y' }, clear: ['C'], secretKeys: ['T'] }
+    expect(parseProfileText(profileToText(p))).toEqual({ profile: p })
+    expect(parseProfileText({ set: '# c\n\nA=1\n', clear: '\n', secrets: '' })).toEqual({ profile: { set: { A: '1' }, clear: [], secretKeys: [] } })
+  })
+  it('格式错误与重复键被拒绝', () => {
+    expect(parseProfileText({ set: 'novalue', clear: '', secrets: '' })).toEqual({ error: '设置值格式应为 KEY=value：novalue' })
+    expect(parseProfileText({ set: '=x', clear: '', secrets: '' })).toHaveProperty('error')
+    expect(parseProfileText({ set: 'A=1\nA=2', clear: '', secrets: '' })).toEqual({ error: '变量 A 重复' })
+  })
+  it('secretStatus：按 .env.local 已配置的键名标注', () => {
+    expect(secretStatus({ set: {}, clear: [], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'X'] }, ['ANTHROPIC_AUTH_TOKEN'])).toEqual([
+      { key: 'ANTHROPIC_AUTH_TOKEN', present: true },
+      { key: 'X', present: false }
+    ])
+  })
+})
+
+describe('终端字体与默认模型取值', () => {
+  const fb = { fontSize: 12, lineHeight: 1.2 }
+  it('终端：用户设置 > 视图缺省 > 内置回退（逐项）', () => {
+    expect(terminalFontOf(null, fb)).toEqual(fb)
+    expect(terminalFontOf(view(), fb)).toEqual({ fontSize: 14, lineHeight: 1.35 })
+    expect(terminalFontOf(view({ terminal: { fontSize: 18 } }), fb)).toEqual({ fontSize: 18, lineHeight: 1.35 })
+  })
+  it('默认模型：用户设置 > 视图缺省 > sonnet', () => {
+    expect(defaultModelOf(null)).toBe('sonnet')
+    expect(defaultModelOf(view())).toBe('sonnet')
+    expect(defaultModelOf(view({ defaultModel: 'opus' }))).toBe('opus')
+  })
+})

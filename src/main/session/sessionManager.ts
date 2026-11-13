@@ -9,7 +9,7 @@ import type { AppPaths } from '../paths'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { EventLog } from '../store/eventLog'
 import type { ClaudeCli } from './claudeCli'
-import { BUILTIN_PROFILES, type StartSpec } from './envProfile'
+import { profileSpec, resolveProfile, type StartSpec } from './envProfile'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 
@@ -358,7 +358,7 @@ export class SessionManager extends EventEmitter {
       rt.error = undefined
       this.emitChange()
       await this.loadRecords()
-      const profile = BUILTIN_PROFILES[cfg.envProfile]
+      const profile = resolveProfile(cfg.envProfile)
       if (!profile) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${name}）`)
 
       const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
@@ -553,14 +553,14 @@ export class SessionManager extends EventEmitter {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) throw new Error(`未知的会话：${sessionName}`)
     const cfg = this.configOf(rt.role)
-    const profile = BUILTIN_PROFILES[cfg.envProfile]
-    if (!profile) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${sessionName}）`)
+    const spec = profileSpec(cfg.envProfile)
+    if (!spec) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${sessionName}）`)
     const mismatches: string[] = []
-    for (const k of profile.clear) {
+    for (const k of spec.clear) {
       const v = report.env[k]
       if (v !== 'empty' && v !== 'unset') mismatches.push(k)
     }
-    for (const k of Object.keys(profile.set)) {
+    for (const k of spec.setKeys) {
       if (report.env[k] !== 'set') mismatches.push(k)
     }
     const ok = mismatches.length === 0

@@ -1,0 +1,69 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { loadSettings, parseSettings, saveSettings } from '../../src/main/settings'
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'settings-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+const write = (json: string): Promise<void> => writeFile(join(dir, 'settings.json'), json)
+const read = async (): Promise<Record<string, unknown>> => JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')) as Record<string, unknown>
+
+describe('parseSettings 校验', () => {
+  const f = 'settings.json'
+  it('各项合法值通过', () => {
+    expect(
+      parseSettings({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 }, f)
+    ).toMatchObject({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 })
+  })
+  it('非法值带字段名报错', () => {
+    expect(() => parseSettings({ mcpPort: 70000 }, f)).toThrow('mcpPort')
+    expect(() => parseSettings({ defaultModel: '-x' }, f)).toThrow('defaultModel')
+    expect(() => parseSettings({ terminal: { fontSize: 3 } }, f)).toThrow('terminal.fontSize')
+    expect(() => parseSettings({ terminal: { lineHeight: 9 } }, f)).toThrow('terminal.lineHeight')
+    expect(() => parseSettings({ terminal: { nope: 1 } }, f)).toThrow('不支持字段 nope')
+    expect(() => parseSettings({ autoUpdate: 'yes' }, f)).toThrow('autoUpdate')
+    expect(() => parseSettings([], f)).toThrow('JSON 对象')
+  })
+  it('自定义 profile：合法通过；token 类变量写进 set、重名、内置名、变量重复被拒绝', () => {
+    const ok = { 'my-proxy': { set: { ANTHROPIC_BASE_URL: 'https://x.example', ANTHROPIC_MODEL: 'm' }, clear: ['CLAUDE_CODE_USE_BEDROCK'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } }
+    expect(parseSettings({ envProfiles: ok }, f).envProfiles).toEqual(ok)
+    expect(() => parseSettings({ envProfiles: { p1: { set: { ANTHROPIC_AUTH_TOKEN: 'sk-xxx' }, clear: [], secretKeys: [] } } }, f)).toThrow('密钥')
+    expect(() => parseSettings({ envProfiles: { p1: { set: { MY_API_KEY: 'x' }, clear: [], secretKeys: [] } } }, f)).toThrow('密钥')
+    expect(() => parseSettings({ envProfiles: { 'claude-official': { set: {}, clear: [], secretKeys: [] } } }, f)).toThrow('内置')
+    expect(() => parseSettings({ envProfiles: { P1: { set: {}, clear: [], secretKeys: [] } } }, f)).toThrow('profile 名')
+    expect(() => parseSettings({ envProfiles: { p1: { set: { A: '1' }, clear: ['A'], secretKeys: [] } } }, f)).toThrow('多个列表')
+    expect(() => parseSettings({ envProfiles: { p1: { set: { '1bad': '1' }, clear: [], secretKeys: [] } } }, f)).toThrow('不合法')
+    expect(() => parseSettings({ envProfiles: { p1: { set: 3, clear: [], secretKeys: [] } } }, f)).toThrow('set')
+  })
+})
+
+describe('saveSettings', () => {
+  it('合并补丁并原子写入；null 恢复默认；未涉及的项与未知项原样保留', async () => {
+    await write(JSON.stringify({ notifications: false, selfProject: 'x', somethingElse: { a: 1 } }))
+    const s1 = await saveSettings(dir, { defaultModel: 'haiku', notifications: null })
+    expect(s1).toEqual({ selfProject: 'x', defaultModel: 'haiku' })
+    expect(await read()).toEqual({ selfProject: 'x', somethingElse: { a: 1 }, defaultModel: 'haiku' })
+    expect(loadSettings(dir)).toEqual({ selfProject: 'x', defaultModel: 'haiku' })
+  })
+  it('文件不存在时创建', async () => {
+    await mkdir(dir, { recursive: true })
+    await saveSettings(dir, { terminal: { fontSize: 16 } })
+    expect(await read()).toEqual({ terminal: { fontSize: 16 } })
+  })
+  it('非法补丁整体拒绝，文件不变', async () => {
+    await write(JSON.stringify({ defaultModel: 'opus' }))
+    await expect(saveSettings(dir, { defaultModel: 'sonnet', mcpPort: 0 })).rejects.toThrow('mcpPort')
+    expect(await read()).toEqual({ defaultModel: 'opus' })
+  })
+  it('文件损坏时拒绝写入（不覆盖用户内容）', async () => {
+    await write('{not json')
+    await expect(saveSettings(dir, { defaultModel: 'opus' })).rejects.toThrow('JSON 损坏')
+    expect(await readFile(join(dir, 'settings.json'), 'utf8')).toBe('{not json')
+  })
+})

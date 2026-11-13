@@ -2,14 +2,34 @@ import { Menu, type MenuItemConstructorOptions } from 'electron'
 import { APP_NAME } from '@shared/version'
 
 /** 应用菜单：在系统默认菜单的基础上，"文件"菜单提供"新建窗口"（Cmd/Ctrl+Shift+N）。 */
-export function installAppMenu(opts: { onNewWindow: () => void }): void {
+export function installAppMenu(opts: { onNewWindow: () => void; onOpenSettings: () => void }): void {
   const isMac = process.platform === 'darwin'
   const template: MenuItemConstructorOptions[] = [
-    ...(isMac ? [{ role: 'appMenu' as const, label: APP_NAME }] : []),
+    ...(isMac
+      ? [
+          {
+            label: APP_NAME,
+            submenu: [
+              { role: 'about' as const },
+              { type: 'separator' as const },
+              { label: '设置…', accelerator: 'CmdOrCtrl+,', click: () => opts.onOpenSettings() },
+              { type: 'separator' as const },
+              { role: 'services' as const },
+              { type: 'separator' as const },
+              { role: 'hide' as const },
+              { role: 'hideOthers' as const },
+              { role: 'unhide' as const },
+              { type: 'separator' as const },
+              { role: 'quit' as const }
+            ]
+          }
+        ]
+      : []),
     {
       label: '文件',
       submenu: [
         { label: '新建窗口', accelerator: 'CmdOrCtrl+Shift+N', click: () => opts.onNewWindow() },
+        ...(isMac ? [] : [{ label: '设置…', accelerator: 'CmdOrCtrl+,', click: () => opts.onOpenSettings() }]),
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' }
       ]

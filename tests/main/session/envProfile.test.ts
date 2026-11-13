@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_PROFILES, buildSettings, buildStartArgs, cleanEnv, type StartSpec } from '../../../src/main/session/envProfile'
+import {
+  BUILTIN_PROFILES,
+  buildSettings,
+  buildStartArgs,
+  cleanEnv,
+  configureProfiles,
+  isKnownProfile,
+  parseEnvLocal,
+  profileNames,
+  profileSpec,
+  resolveProfile,
+  type StartSpec
+} from '../../../src/main/session/envProfile'
 
 const baseSpec: StartSpec = {
   name: 'flagship-triage',
@@ -72,5 +84,41 @@ describe('buildStartArgs', () => {
     const i = args.indexOf('--resume')
     expect(args[i + 1]).toBe('abc')
     expect(args[args.length - 1]).toBe('开始工作')
+  })
+})
+
+describe('自定义 profile 注册表与 .env.local', () => {
+  const custom = { 'my-proxy': { set: { ANTHROPIC_BASE_URL: 'https://p.example' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } }
+
+  it('parseEnvLocal：KEY=value、export、引号、注释与空行', () => {
+    expect(parseEnvLocal('# c\n\nA=1\nexport B="two words"\nC=\'x\'\n bad line\nD = spaced \n')).toEqual({ A: '1', B: 'two words', C: 'x', D: 'spaced' })
+  })
+
+  it('注册后可识别；内置在前；resolveProfile 把 secretKeys 的值并入 set；profileSpec 不含值', () => {
+    configureProfiles({ custom, loadSecrets: () => ({ ANTHROPIC_AUTH_TOKEN: 'tok-123' }) })
+    expect(isKnownProfile('my-proxy')).toBe(true)
+    expect(isKnownProfile('nope')).toBe(false)
+    expect(profileNames()).toEqual(['claude-official', 'my-proxy'])
+    expect(resolveProfile('my-proxy')).toEqual({
+      name: 'my-proxy',
+      set: { ANTHROPIC_BASE_URL: 'https://p.example', ANTHROPIC_AUTH_TOKEN: 'tok-123' },
+      clear: ['ANTHROPIC_API_KEY']
+    })
+    const spec = profileSpec('my-proxy')
+    expect(spec).toEqual({ clear: ['ANTHROPIC_API_KEY'], setKeys: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN'] })
+    expect(JSON.stringify(spec)).not.toContain('tok-123')
+    // 内置 profile 不受影响
+    expect(resolveProfile('claude-official')).toBe(BUILTIN_PROFILES['claude-official'])
+    // 启动参数里带上并入后的变量
+    const args = buildStartArgs({ ...baseSpec, profile: resolveProfile('my-proxy') ?? baseSpec.profile })
+    expect(JSON.parse(args[args.indexOf('--settings') + 1]).env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'tok-123', ANTHROPIC_API_KEY: '' })
+  })
+
+  it('.env.local 缺少 secretKeys 时抛出，指明缺哪些键（不含值）', () => {
+    configureProfiles({ custom, loadSecrets: () => ({}) })
+    expect(() => resolveProfile('my-proxy')).toThrow('ANTHROPIC_AUTH_TOKEN')
+    configureProfiles({ custom: {}, loadSecrets: () => ({}) })
+    expect(resolveProfile('my-proxy')).toBeUndefined()
+    expect(profileNames()).toEqual(['claude-official'])
   })
 })

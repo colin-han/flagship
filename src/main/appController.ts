@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   IDLE_UPDATE,
@@ -13,6 +13,7 @@ import {
   type ReleaseState,
   type SaveMemoryResult,
   type SessionAction,
+  type SettingsView,
   type UpdateState
 } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
@@ -29,6 +30,7 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
+  SettingsPatch,
   Task,
   WorktreeSetup
 } from '../shared/types'
@@ -43,13 +45,17 @@ import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
 import { WorktreeSetupService } from './git/worktreeSetup'
-import { BUILTIN_PROFILES, cleanEnv } from './session/envProfile'
+import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
-import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX, type WatchdogThresholds } from './watchdog'
+import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
+import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
+
+// 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
+export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
 import { MemoryConflictError, MemoryStore } from './store/memoryStore'
 import {
   countTaskChanges,
@@ -67,92 +73,11 @@ import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { defaultSessions, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
 
-/** 数据目录下 settings.json 的可选项（R9）。 */
-export interface AppSettings {
-  claudePath?: string
-  mcpPort?: number
-  /** 哪个项目的仓库就是 app 自身的源码（用于检查新版本），默认 "flagship"。 */
-  selfProject?: string
-  /** 发布分支前进时是否自动构建、安装并重启（默认 true）；false 时只提示，用户点击后安装 */
-  autoUpdate?: boolean
-  /** 自更新跟踪的发布分支，默认 "main" */
-  releaseBranch?: string
-  /** 是否发 macOS 系统通知，默认 true */
-  notifications?: boolean
-  /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
-  taskReviewIntervalMin?: number
-  /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
-  watchdog?: Partial<WatchdogThresholds>
-}
-
-export const DEFAULT_SELF_PROJECT = 'flagship'
-export const DEFAULT_RELEASE_BRANCH = 'main'
 /** 用户在界面修改 memory 后注入给该会话的通知。 */
 const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
-
-/** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
-export function loadSettings(dataDir: string): AppSettings {
-  const file = join(dataDir, 'settings.json')
-  let raw: string
-  try {
-    raw = readFileSync(file, 'utf8')
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
-    throw e
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch (e) {
-    throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, watchdog } = parsed as Record<string, unknown>
-  if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
-    throw new Error(`${file} 中 claudePath 必须是非空字符串`)
-  }
-  if (mcpPort !== undefined && (typeof mcpPort !== 'number' || !Number.isInteger(mcpPort) || mcpPort < 1 || mcpPort > 65535)) {
-    throw new Error(`${file} 中 mcpPort 必须是 1-65535 的整数`)
-  }
-  if (selfProject !== undefined && (typeof selfProject !== 'string' || selfProject === '')) {
-    throw new Error(`${file} 中 selfProject 必须是非空字符串`)
-  }
-  if (notifications !== undefined && typeof notifications !== 'boolean') {
-    throw new Error(`${file} 中 notifications 必须是布尔值`)
-  }
-  if (autoUpdate !== undefined && typeof autoUpdate !== 'boolean') {
-    throw new Error(`${file} 中 autoUpdate 必须是布尔值`)
-  }
-  if (releaseBranch !== undefined && (typeof releaseBranch !== 'string' || releaseBranch === '')) {
-    throw new Error(`${file} 中 releaseBranch 必须是非空字符串`)
-  }
-  if (taskReviewIntervalMin !== undefined && (typeof taskReviewIntervalMin !== 'number' || !Number.isInteger(taskReviewIntervalMin) || taskReviewIntervalMin < 0)) {
-    throw new Error(`${file} 中 taskReviewIntervalMin 必须是非负整数（分钟，0 = 关闭）`)
-  }
-  return { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, watchdog: parseWatchdog(watchdog, file) }
-}
-
-/** settings.json 的 watchdog：enabled 为布尔，其余为正数（秒 / 分钟 / 次数）；未知字段报错。 */
-function parseWatchdog(raw: unknown, file: string): Partial<WatchdogThresholds> | undefined {
-  if (raw === undefined) return undefined
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error(`${file} 中 watchdog 必须是对象`)
-  const out: Partial<WatchdogThresholds> = {}
-  for (const [k, v] of Object.entries(raw)) {
-    if (k === 'enabled') {
-      if (typeof v !== 'boolean') throw new Error(`${file} 中 watchdog.enabled 必须是布尔值`)
-      out.enabled = v
-    } else if (k in DEFAULT_WATCHDOG) {
-      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`${file} 中 watchdog.${k} 必须是正数`)
-      ;(out as Record<string, number>)[k] = v
-    } else {
-      throw new Error(`${file} 中 watchdog 不支持字段 ${k}`)
-    }
-  }
-  return out
-}
 
 /** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
 export function probeLocalMcp(port: number, timeoutMs = 3000): Promise<boolean> {
@@ -325,6 +250,7 @@ export class AppController {
 
   constructor(private readonly deps: AppControllerDeps) {
     this.store = new ProjectStore(deps.paths)
+    configureProfiles({ custom: deps.settings.envProfiles ?? {}, loadSecrets: () => this.readEnvLocal() })
     this.stateFile = join(deps.paths.dataDir, 'state.json')
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
     this.notifier = new Notifier({
@@ -1056,7 +982,7 @@ export class AppController {
   }
 
   private checkModelAndProfile(patch: { model?: string; envProfile?: string }): void {
-    if (patch.envProfile !== undefined && !Object.hasOwn(BUILTIN_PROFILES, patch.envProfile)) {
+    if (patch.envProfile !== undefined && !isKnownProfile(patch.envProfile)) {
       throw new Error(`未知的 env profile：${patch.envProfile}`)
     }
     if (patch.model !== undefined && patch.model.trim() === '') throw new Error('模型名不能为空')
@@ -1327,8 +1253,85 @@ export class AppController {
     await this.updater.recheck()
   }
 
+  // ---- 设置页（D5） ----
+
+  private settingsChain: Promise<unknown> = Promise.resolve()
+
+  private envLocalPath(): string {
+    return join(this.deps.paths.dataDir, '.env.local')
+  }
+
+  /** 读数据目录下的 .env.local（token 类变量的存放处）；不存在视为空。 */
+  private readEnvLocal(): Record<string, string> {
+    try {
+      return parseEnvLocal(readFileSync(this.envLocalPath(), 'utf8'))
+    } catch {
+      return {}
+    }
+  }
+
+  /** profile 名 → 正在使用它的会话（`<项目标识>/<角色>`），遍历磁盘上的全部项目。 */
+  private async profileUsage(): Promise<Record<string, string[]>> {
+    const usage: Record<string, string[]> = {}
+    for (const p of await this.store.list()) {
+      for (const s of p.sessions) (usage[s.envProfile] ??= []).push(`${p.slug}/${s.role}`)
+    }
+    return usage
+  }
+
+  async getSettings(): Promise<SettingsView> {
+    return {
+      settings: structuredClone(this.deps.settings),
+      defaults: {
+        mcpPort: this.deps.paths.mcpPort,
+        selfProject: DEFAULT_SELF_PROJECT,
+        releaseBranch: DEFAULT_RELEASE_BRANCH,
+        taskReviewIntervalMin: DEFAULT_TASK_REVIEW_INTERVAL_MIN,
+        watchdog: { ...DEFAULT_WATCHDOG },
+        terminal: { ...DEFAULT_TERMINAL },
+        defaultModel: 'sonnet'
+      },
+      limits: { terminal: TERMINAL_LIMITS },
+      effects: SETTING_EFFECTS,
+      dataDir: this.deps.paths.dataDir,
+      envLocalPath: this.envLocalPath(),
+      envLocalKeys: Object.keys(this.readEnvLocal()).sort(),
+      builtinProfiles: Object.keys(BUILTIN_PROFILES),
+      profileUsage: await this.profileUsage()
+    }
+  }
+
+  /**
+   * 合并补丁并保存到 settings.json（null = 恢复默认）。整体校验通过才写入；被会话使用中的自定义 profile 不能删除。
+   * 保存后就地更新内存里的设置（惰性读取的项立即生效，其余见 SETTING_EFFECTS），并推送给所有窗口。
+   */
+  updateSettings(patch: SettingsPatch): Promise<SettingsView> {
+    const run = async (): Promise<SettingsView> => {
+      if (patch.envProfiles !== undefined) {
+        const next = patch.envProfiles ?? {}
+        const usage = await this.profileUsage()
+        for (const name of Object.keys(customProfiles())) {
+          if (Object.hasOwn(next, name)) continue
+          const users = usage[name] ?? []
+          if (users.length > 0) throw new Error(`env profile ${name} 正被会话使用，不能删除：${users.join('、')}`)
+        }
+      }
+      const saved = await saveSettings(this.deps.paths.dataDir, patch)
+      const live = this.deps.settings as Record<string, unknown>
+      for (const k of Object.keys(live)) delete live[k]
+      Object.assign(live, saved)
+      configureProfiles({ custom: saved.envProfiles ?? {} })
+      const view = await this.getSettings()
+      this.deps.host.broadcast(IPC_PUSH.settingsChanged, view)
+      return view
+    }
+    const result = this.settingsChain.then(run, run)
+    this.settingsChain = result.catch(() => undefined)
+    return result
+  }
+
   listEnvProfiles(): string[] {
-    return Object.keys(BUILTIN_PROFILES)
+    return profileNames()
   }
 
   // ---- MCP 鉴权（R3） ----

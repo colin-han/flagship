@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
-import { BUILTIN_PROFILES } from './session/envProfile'
+import { isKnownProfile } from './session/envProfile'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
@@ -23,7 +23,7 @@ const sessionConfig = z
     role,
     model,
     cwd: z.enum(['repo', 'worktree', 'integration']),
-    envProfile: z.string().refine((p) => Object.hasOwn(BUILTIN_PROFILES, p), '未知的 env profile')
+    envProfile: z.string().refine((p) => isKnownProfile(p), '未知的 env profile')
   })
   .strict()
 export const worktreeSetup = z
@@ -45,6 +45,25 @@ const projectSettingsPatch = z
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional()
   })
   .strict()
+const opt = <T extends z.ZodType>(s: T): z.ZodOptional<z.ZodNullable<T>> => s.nullable().optional()
+// 只做形状校验；取值范围与 profile 规则由 settings.ts 的 parseSettings 整体校验（失败整体拒绝）。
+const settingsPatch = z
+  .object({
+    claudePath: opt(z.string().max(1000)),
+    mcpPort: opt(z.number()),
+    selfProject: opt(z.string().max(100)),
+    autoUpdate: opt(z.boolean()),
+    releaseBranch: opt(z.string().max(200)),
+    notifications: opt(z.boolean()),
+    taskReviewIntervalMin: opt(z.number()),
+    watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
+    defaultModel: opt(z.string().max(100)),
+    terminal: opt(z.object({ fontSize: z.number().optional(), lineHeight: z.number().optional() }).strict()),
+    envProfiles: opt(
+      z.record(z.string(), z.object({ set: z.record(z.string(), z.string()), clear: z.array(z.string()), secretKeys: z.array(z.string()) }).strict())
+    )
+  })
+  .strict()
 const projectConfig = z
   .object({
     slug: z.string(),
@@ -63,7 +82,7 @@ const projectConfig = z
     if (new Set(roles).size !== roles.length) ctx.addIssue({ code: 'custom', message: '角色名不能重复' })
     if (!roles.includes('triage')) ctx.addIssue({ code: 'custom', message: '必须包含 triage 角色' })
   })
-const envProfile = z.string().refine((p) => Object.hasOwn(BUILTIN_PROFILES, p), '未知的 env profile')
+const envProfile = z.string().refine((p) => isKnownProfile(p), '未知的 env profile')
 const taskFilter = z.string().max(20_000)
 const workerName = z.string().max(100)
 const workerInput = z.object({ model, envProfile, name: workerName.optional(), taskFilter: taskFilter.optional() }).strict()
@@ -138,6 +157,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.updateSession, (e, r: unknown, patch: unknown) =>
     c.updateSession(e.sender.id, parse(role, r, 'role'), parse(sessionPatch, patch, 'patch'))
   )
+  handle(IPC.getSettings, () => c.getSettings())
+  handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
