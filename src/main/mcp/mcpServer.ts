@@ -22,6 +22,8 @@ export function tokenMatches(expected: string, actual: string): boolean {
 
 const MAX_BODY = 4 * 1024 * 1024
 
+const OVERSIZE_DRAIN_TIMEOUT_MS = 10_000
+
 class BodyTooLargeError extends Error {}
 
 function readBody(req: IncomingMessage): Promise<unknown> {
@@ -33,7 +35,7 @@ function readBody(req: IncomingMessage): Promise<unknown> {
       if (tooBig) return
       size += c.length
       if (size > MAX_BODY) {
-        // 不在此处 destroy：先让调用方把 413 发出去，再关闭连接。
+        // 不在此处 destroy：由调用方发出 413 并继续丢弃剩余数据。
         tooBig = true
         chunks.length = 0
         reject(new BodyTooLargeError('请求体过大'))
@@ -86,10 +88,11 @@ async function handle(
     body = await readBody(req)
   } catch (e) {
     if (e instanceof BodyTooLargeError) {
-      res.setHeader('Connection', 'close')
-      // 响应 flush 后由 Connection: close 关闭；仍在上传的客户端稍后强制断开，
-      // 立即 destroy 会因未读数据触发 RST 而丢失 413。
-      res.once('finish', () => setTimeout(() => req.destroy(), 1000).unref())
+      // 不关闭连接、不 destroy：继续丢弃剩余上传数据，让客户端写完后能读到 413
+      // （服务端带着未读数据关闭会触发 RST，响应丢失）。慢速/无限上传由超时兜底断开。
+      const timer = setTimeout(() => req.destroy(), OVERSIZE_DRAIN_TIMEOUT_MS)
+      timer.unref()
+      req.once('close', () => clearTimeout(timer))
       return sendJson(res, 413, { error: e.message })
     }
     return sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) })
