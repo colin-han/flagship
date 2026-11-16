@@ -9,6 +9,8 @@ export interface SessionPatch {
   envProfile?: string
   /** worker 取任务的过滤说明；空字符串 = 清除（变回通用 worker） */
   taskFilter?: string
+  /** context 上限（tokens）；null = 清除（不限制） */
+  contextLimit?: number | null
 }
 
 /** 把修改应用到会话配置（不修改入参）：taskFilter 去首尾空白，空则移除该字段。 */
@@ -23,6 +25,8 @@ export function applySessionPatch(s: SessionConfig, patch: SessionPatch): Sessio
     if (f === '') delete next.taskFilter
     else next.taskFilter = f
   }
+  if (patch.contextLimit === null) delete next.contextLimit
+  else if (patch.contextLimit !== undefined) next.contextLimit = patch.contextLimit
   return next
 }
 

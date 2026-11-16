@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectConfig } from '@shared/types'
-import { CUSTOM_MODEL, modelChoiceOf, resolveModel, sessionConfigOf } from '../../src/renderer/workerForm'
+import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, modelChoiceOf, resolveContextLimitChoice, resolveModel, sessionConfigOf } from '../../src/renderer/workerForm'
 import { upsertProject } from '../../src/renderer/storeLogic'
 
 const project = (slug: string, roles: string[]): ProjectConfig => ({
@@ -46,5 +46,21 @@ describe('upsertProject / sessionConfigOf', () => {
     expect(sessionConfigOf(p, 'worker-2')?.role).toBe('worker-2')
     expect(sessionConfigOf(p, 'nope')).toBeUndefined()
     expect(sessionConfigOf(undefined, 'x')).toBeUndefined()
+  })
+})
+
+describe('context 上限下拉（TK-95）', () => {
+  it('已有上限 → 选项：未设置 = 不限；常用档位；其余落在自定义（k）', () => {
+    expect(contextLimitChoiceOf(undefined)).toEqual({ choice: LIMIT_NONE, customK: '' })
+    expect(contextLimitChoiceOf(400_000)).toEqual({ choice: '400000', customK: '' })
+    expect(contextLimitChoiceOf(350_000)).toEqual({ choice: LIMIT_CUSTOM, customK: '350' })
+  })
+  it('选项 → 上限：不限 undefined；档位数值；自定义按 k 换算，非法为 null', () => {
+    expect(resolveContextLimitChoice(LIMIT_NONE, '')).toBeUndefined()
+    expect(resolveContextLimitChoice('600000', '')).toBe(600_000)
+    expect(resolveContextLimitChoice(LIMIT_CUSTOM, '350')).toBe(350_000)
+    expect(resolveContextLimitChoice(LIMIT_CUSTOM, '1.5')).toBe(1500)
+    expect(resolveContextLimitChoice(LIMIT_CUSTOM, 'abc')).toBeNull()
+    expect(resolveContextLimitChoice(LIMIT_CUSTOM, '')).toBeNull()
   })
 })

@@ -99,6 +99,20 @@ describe('buildSettings', () => {
   })
 })
 
+describe('会话 context 上限（TK-95）', () => {
+  const envOf = (args: string[]): Record<string, string> => (JSON.parse(args[args.indexOf('--settings') + 1]) as { env: Record<string, string> }).env
+
+  it('配置了 contextLimit：经 --settings env 注入 CLAUDE_CODE_AUTO_COMPACT_WINDOW；未配置则没有', () => {
+    expect(envOf(buildStartArgs({ ...baseSpec, contextLimit: 400_000 })).CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('400000')
+    expect(envOf(buildStartArgs(baseSpec))).not.toHaveProperty('CLAUDE_CODE_AUTO_COMPACT_WINDOW')
+  })
+
+  it('profile 的键优先于注入值（profile 仍可覆盖）', () => {
+    const env = buildSettings({ name: 'x', clear: [], set: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '123456' } }, {}, { contextLimit: 400_000 }).env
+    expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('123456')
+  })
+})
+
 describe('后台会话状态栏（TK-83）', () => {
   const settingsOf = (args: string[]): Record<string, unknown> => JSON.parse(args[args.indexOf('--settings') + 1]) as Record<string, unknown>
 
