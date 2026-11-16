@@ -9,6 +9,7 @@ import { NewProjectForm } from './components/NewProjectForm'
 import { ProjectSettings } from './components/ProjectSettings'
 import { SettingsPanel } from './components/SettingsPanel'
 import { RestartNotice } from './components/RestartNotice'
+import { RestartDialog } from './components/RestartDialog'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -65,6 +66,7 @@ export function App(): React.JSX.Element {
     <div className="app" data-restart-gate={gateKind}>
       <ErrorBanner />
       <RestartNotice />
+      <RestartDialog />
       {stopping ? (
         <div className="stopping-overlay" role="status">
           正在停止 agent…
