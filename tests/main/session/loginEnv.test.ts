@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import {
   DEFAULT_LANG,
+  EXIT_GRACE_MS,
   buildSessionEnv,
+  createShellRunner,
   defaultShellRunner,
   mergeLoginEnv,
   parseEnvNul,
@@ -91,26 +97,146 @@ describe('buildSessionEnv proxy credentials', () => {
   })
 })
 
+/**
+ * 这些用例启动真实子进程。机器繁忙时（本机 load average 20+）进程创建 / 输出的延迟可以膨胀到好几秒，
+ * 所以**不能**用固定的短超时去赌"子进程已经就绪"：
+ * - 由子进程自己写出的标志（pid 文件）来同步，轮询到了再往下走；
+ * - 超时由注入的定时器在子进程就绪之后手动触发，而不是等真实时间走完（TK-76）。
+ * 唯一的真实时间上限是 vitest 的用例超时（REAL_PROCESS_TIMEOUT_MS），它只用来兜住真正的卡死。
+ */
 describe('defaultShellRunner never hangs', () => {
-  it('resolves shortly after the shell exits even if a background child keeps stdout open', async () => {
-    const t0 = Date.now()
-    const r = await defaultShellRunner('/bin/sh', ['-c', 'sleep 30 & printf MARKOUT; exit 0'], 5000)
-    // 远小于后台 sleep 的 30 秒即可；留足余量避免整套并行跑时机器繁忙导致偶发失败
-    expect(Date.now() - t0).toBeLessThan(10_000)
-    expect(r).toMatchObject({ code: 0, timedOut: false })
-    expect(r.stdout).toContain('MARKOUT')
-  })
-  it('on timeout kills the whole process group and resolves immediately', async () => {
-    const t0 = Date.now()
-    // 超时给足 2.5 秒：机器繁忙时 sh 可能来不及在 800ms 内输出后台 pid（曾偶发 stdout 为空）
-    const r = await defaultShellRunner('/bin/sh', ['-c', 'sleep 30 & echo $!; sleep 30'], 2500)
-    expect(Date.now() - t0).toBeLessThan(10_000)
-    expect(r.timedOut).toBe(true)
-    const bgPid = Number(r.stdout.trim())
-    expect(bgPid).toBeGreaterThan(0)
-    await new Promise((res) => setTimeout(res, 200))
-    expect(() => process.kill(bgPid, 0)).toThrow()
-  })
+  /** 记下 runner 注册的定时器，由测试决定何时触发。 */
+  function manualTimers(): { timers: Parameters<typeof createShellRunner>[0]; pending: Map<number, () => void>; fire(ms: number): void } {
+    const pending = new Map<number, () => void>()
+    return {
+      pending,
+      fire: (ms) => {
+        const fn = pending.get(ms)
+        if (!fn) throw new Error(`没有注册过 ${ms}ms 的定时器`)
+        pending.delete(ms)
+        fn()
+      },
+      timers: {
+        setTimer: (fn, ms) => {
+          pending.set(ms, fn)
+          return ms
+        },
+        clearTimer: (h) => void pending.delete(h as number)
+      }
+    }
+  }
+
+  /** 等脚本把后台进程的 pid 写进文件（可能先看到刚创建的空文件，重试直到有数字）。 */
+  async function waitForPid(file: string): Promise<number> {
+    return vi.waitFor(
+      async () => {
+        const n = Number((await readFile(file, 'utf8')).trim())
+        expect(n).toBeGreaterThan(0)
+        return n
+      },
+      { timeout: REAL_PROCESS_TIMEOUT_MS - 5000, interval: 25 }
+    )
+  }
+
+  const isGone = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch {
+      return true
+    }
+  }
+
+  it(
+    'resolves shortly after the shell exits even if a background child keeps stdout open',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'loginenv-'))
+      try {
+        const pidFile = join(dir, 'bg.pid')
+        // 后台 sleep 60 比用例超时（30 秒）还久：如果 runner 傻等 stdout 关闭，这个用例会超时失败。
+        const r = await defaultShellRunner('/bin/sh', ['-c', `sleep 60 & echo $! > '${pidFile}'; printf MARKOUT; exit 0`], REAL_PROCESS_TIMEOUT_MS * 2)
+        expect(r).toMatchObject({ code: 0, timedOut: false })
+        expect(r.stdout).toContain('MARKOUT')
+        // 退出后留下的后台进程被清理（EXIT_GRACE_MS 之后 killGroup）
+        const bgPid = await waitForPid(pidFile)
+        await vi.waitFor(() => expect(isGone(bgPid)).toBe(true), { timeout: 10_000, interval: 50 })
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    'on timeout kills the whole process group and resolves immediately',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'loginenv-'))
+      try {
+        const pidFile = join(dir, 'bg.pid')
+        const { timers, fire, pending } = manualTimers()
+        const TIMEOUT = 987_654 // 只用来在注册的定时器里认出"超时"那一个
+        const result = createShellRunner(timers)('/bin/sh', ['-c', `sleep 60 & echo $! > '${pidFile}'; sleep 60`], TIMEOUT)
+        // 先等子进程真的跑起来、后台进程的 pid 写出，再"让时间走到超时"——不再依赖真实耗时。
+        const bgPid = await waitForPid(pidFile)
+        expect(pending.has(TIMEOUT)).toBe(true)
+        fire(TIMEOUT)
+        const r = await result
+        expect(r.timedOut).toBe(true)
+        expect(r.code).toBeNull()
+        // 整个进程组（含后台的 sleep）都被杀掉；SIGKILL 的回收是异步的，轮询到它消失为止。
+        await vi.waitFor(() => expect(isGone(bgPid)).toBe(true), { timeout: 10_000, interval: 50 })
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '子进程启动 / 输出很慢（比任何固定超时都慢）也不影响：测试等 pid 写出后才触发超时（TK-76 的失败模式回归）',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'loginenv-'))
+      try {
+        const pidFile = join(dir, 'bg.pid')
+        const { timers, fire } = manualTimers()
+        const TIMEOUT = 987_654
+        // 模拟满载：后台 pid 要 1.5 秒后才写出。旧写法（真实超时 + 事后读 stdout）在这种情况下读到空 stdout、pid 为 0。
+        const result = createShellRunner(timers)('/bin/sh', ['-c', `sleep 1.5; sleep 60 & echo $! > '${pidFile}'; sleep 60`], TIMEOUT)
+        const bgPid = await waitForPid(pidFile)
+        fire(TIMEOUT)
+        expect((await result).timedOut).toBe(true)
+        await vi.waitFor(() => expect(isGone(bgPid)).toBe(true), { timeout: 10_000, interval: 50 })
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    'shell 先退出、后台进程占着 stdout：宽限定时器到点才返回，按已收到的输出（code 0）',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'loginenv-'))
+      try {
+        const pidFile = join(dir, 'bg.pid')
+        const { timers, pending, fire } = manualTimers()
+        const TIMEOUT = 987_654
+        const result = createShellRunner(timers)('/bin/sh', ['-c', `sleep 60 & echo $! > '${pidFile}'; exit 0`], TIMEOUT)
+        const bgPid = await waitForPid(pidFile)
+        // shell 'exit' 之后 runner 才会注册宽限定时器：等它出现，再触发
+        await vi.waitFor(() => expect(pending.has(EXIT_GRACE_MS)).toBe(true), { timeout: REAL_PROCESS_TIMEOUT_MS - 5000, interval: 25 })
+        fire(EXIT_GRACE_MS)
+        const r = await result
+        expect(r).toMatchObject({ code: 0, timedOut: false })
+        await vi.waitFor(() => expect(isGone(bgPid)).toBe(true), { timeout: 10_000, interval: 50 })
+        // 超时定时器已被清除，之后不会再误触发
+        expect(pending.has(TIMEOUT)).toBe(false)
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
 })
 
 describe('resolveLoginEnv', () => {
@@ -147,9 +273,14 @@ describe('resolveLoginEnv', () => {
       expect(r.warning).not.toContain('secret-path')
     }
   })
-  it('real shell: /bin/sh resolves a PATH', async () => {
-    const r = await resolveLoginEnv({ shell: '/bin/sh' })
-    expect(r.warning).toBeUndefined()
-    expect(r.env?.PATH).toBeTruthy()
-  })
+  it(
+    'real shell: /bin/sh resolves a PATH',
+    async () => {
+      // 这里验证的是"真实 shell 能解析出 PATH"，不是超时行为：给足时间，机器繁忙时 sh 启动慢也不会误判超时。
+      const r = await resolveLoginEnv({ shell: '/bin/sh', timeoutMs: REAL_PROCESS_TIMEOUT_MS - 5000 })
+      expect(r.warning).toBeUndefined()
+      expect(r.env?.PATH).toBeTruthy()
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
 })
