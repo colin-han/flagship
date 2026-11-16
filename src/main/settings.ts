@@ -40,6 +40,19 @@ function parseWatchdog(raw: unknown, file: string): Partial<WatchdogThresholds> 
   return out
 }
 
+/** settings.json 的 contextWindow：default / extended 为正整数（token 数）；未知字段报错。 */
+function parseContextWindow(raw: unknown, file: string): AppSettings['contextWindow'] {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) throw new Error(`${file} 中 contextWindow 必须是对象`)
+  const out: NonNullable<AppSettings['contextWindow']> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (k !== 'default' && k !== 'extended') throw new Error(`${file} 中 contextWindow 不支持字段 ${k}`)
+    if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0) throw new Error(`${file} 中 contextWindow.${k} 必须是正整数`)
+    out[k] = v
+  }
+  return out
+}
+
 function parseTerminal(raw: unknown, file: string): AppSettings['terminal'] {
   if (raw === undefined) return undefined
   if (!isRecord(raw)) throw new Error(`${file} 中 terminal 必须是对象`)
@@ -96,7 +109,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, watchdog, defaultModel, terminal, envProfiles, sessionEnv } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, watchdog, contextWindow, defaultModel, terminal, envProfiles, sessionEnv } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -130,6 +143,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     releaseBranch,
     taskReviewIntervalMin,
     watchdog: parseWatchdog(watchdog, file),
+    contextWindow: parseContextWindow(contextWindow, file),
     defaultModel,
     terminal: parseTerminal(terminal, file),
     envProfiles: parseEnvProfiles(envProfiles, file),
@@ -192,6 +206,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   claudePath: 'restart-app',
   mcpPort: 'restart-app',
   watchdog: 'restart-app',
+  contextWindow: 'restart-app',
   taskReviewIntervalMin: 'immediate',
   defaultModel: 'immediate',
   terminal: 'immediate',

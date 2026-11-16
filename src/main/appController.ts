@@ -59,6 +59,7 @@ import { SessionManager, type SessionManagerDeps } from './session/sessionManage
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
+import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, type TranscriptUsage } from './session/contextUsage'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
@@ -90,6 +91,7 @@ const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
+const CONTEXT_CHECK_MS = 15_000
 
 /** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
 export function probeLocalMcp(port: number, timeoutMs = 3000): Promise<boolean> {
@@ -167,6 +169,8 @@ export interface AppControllerDeps {
   cli?: ClaudeCli
   update?: UpdateDeps
   release?: ReleaseDeps
+  /** 测试注入：读取会话 transcript 得到 context 占用（缺省读 ~/.claude/projects） */
+  readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
   probeMcp?: () => Promise<boolean>
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
@@ -257,6 +261,9 @@ export class AppController {
   private reviewTimer: ReturnType<typeof setInterval> | undefined
   private watchdogTimer: ReturnType<typeof setInterval> | undefined
   private readonly watchdog: Watchdog
+  private contextTimer: ReturnType<typeof setInterval> | undefined
+  private readonly contextReader: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
+  private checkingContext = false
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
@@ -360,6 +367,7 @@ export class AppController {
       onError: (message) => console.error(`[发布] ${message}`),
       confirm: (info) => this.confirmRelease(info)
     })
+    this.contextReader = deps.readContext ?? createContextReader()
     this.watchdog = new Watchdog({
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
@@ -1162,6 +1170,35 @@ export class AppController {
     }
   }
 
+  // ---- 会话 context 占用（TK-54） ----
+
+  /** 开始低频（约 15 秒）轮询各存活会话的 context 占用（读 transcript 末尾，读不到就留空）。 */
+  startContextMonitor(): void {
+    this.contextTimer ??= setInterval(() => void this.refreshContext(), CONTEXT_CHECK_MS)
+  }
+
+  /** 立即刷新一轮（测试 / 手动触发）。 */
+  async refreshContext(): Promise<void> {
+    if (this.checkingContext) return
+    this.checkingContext = true
+    try {
+      const windows = { ...DEFAULT_CONTEXT_WINDOWS, ...this.deps.settings.contextWindow }
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        await new ContextMonitor({
+          sessions: () => ctx.sessions.list(),
+          read: this.contextReader,
+          windows,
+          set: (name, info) => ctx.sessions.setContext(name, info)
+        }).tick()
+      }
+    } catch (e) {
+      console.error('[context] 刷新 context 占用失败：', errMsg(e))
+    } finally {
+      this.checkingContext = false
+    }
+  }
+
   // ---- 会话异常巡检（TK-36）与任务状态一致性（TK-49） ----
 
   private requireContext(slug: string): ProjectContext {
@@ -1792,6 +1829,8 @@ export class AppController {
     this.reviewTimer = undefined
     if (this.watchdogTimer) clearInterval(this.watchdogTimer)
     this.watchdogTimer = undefined
+    if (this.contextTimer) clearInterval(this.contextTimer)
+    this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)

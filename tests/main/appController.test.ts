@@ -470,6 +470,53 @@ describe('设置页 (TK-38)', () => {
   })
 })
 
+describe('会话 context 占用 (TK-54)', () => {
+  it('刷新：存活会话得到占用与上限（[1m] 模型用扩展窗口），随对话增长更新，/compact 后下降；离线的会话没有', async () => {
+    let tokens = 62_000
+    controller.dispose()
+    controller = makeController({ readContext: async () => ({ tokens, at: new Date().toISOString() }) })
+    await controller.openProject(1, 'alpha')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-worker-1', 'tok-alpha-worker-1')
+    await controller.refreshContext()
+    const find = async (role: string) => (await controller.getSessions(1)).find((s) => s.role === role)
+    expect(await find('worker-1')).toMatchObject({ contextTokens: 62_000, contextLimit: 200_000 })
+    tokens = 150_000
+    await controller.refreshContext()
+    expect((await find('worker-1'))?.contextTokens).toBe(150_000)
+    tokens = 12_000 // /compact 之后
+    await controller.refreshContext()
+    expect((await find('worker-1'))?.contextTokens).toBe(12_000)
+    await ctx?.sessions.stop('worker-1')
+    await controller.refreshContext()
+    expect((await find('worker-1'))?.contextTokens).toBeUndefined()
+  })
+
+  it('读不到 transcript 时留空不报错；settings.contextWindow 覆盖上限', async () => {
+    controller.dispose()
+    controller = makeController({ readContext: async () => undefined })
+    await controller.openProject(1, 'alpha')
+    await expect(controller.refreshContext()).resolves.toBeUndefined()
+    expect((await controller.getSessions(1)).every((s) => s.contextTokens === undefined)).toBe(true)
+
+    controller.dispose()
+    controller = makeController({ settings: { contextWindow: { default: 100_000 } }, readContext: async () => ({ tokens: 50_000 }) })
+    controller.windowClosed(1)
+    await controller.openProject(1, 'alpha')
+    await controller.refreshContext()
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')).toMatchObject({ contextTokens: 50_000, contextLimit: 100_000 })
+  })
+
+  it('没有窗口使用的项目不读取', async () => {
+    let reads = 0
+    controller.dispose()
+    controller = makeController({ readContext: async () => (reads++, { tokens: 1 }) })
+    await controller.openProject(1, 'alpha')
+    controller.windowClosed(1)
+    await controller.refreshContext()
+    expect(reads).toBe(0)
+  })
+})
+
 describe('各角色 memory (TK-34)', () => {
   const writes = (role: string): string[] => ptyWrites.filter((w) => w.startsWith(`bg-alpha-${role}:`))
   const mcp = (role: string) => controller.resolveMcp('alpha', `alpha-${role}`, `tok-alpha-${role}`)

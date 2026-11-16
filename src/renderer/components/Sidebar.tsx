@@ -7,6 +7,7 @@ import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { memoryRef } from './labels'
 import { taskChipOf } from '../currentTask'
+import { contextView } from '../contextUsage'
 import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { countNeedsUser } from '../storeLogic'
@@ -91,6 +92,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
+  const ctx = contextView(session)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
   const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.promptStale && '提示词已更新，需重启', filter].filter(Boolean).join('\n') || undefined
   return (
@@ -152,11 +154,23 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             </span>
           ) : null}
         </div>
-        <div className="row-sub mono row-ellipsis">
-          {session.model}
-          {specialty ? <span className="specialty"> · {specialty}</span> : null}
+        <div className="row-sub mono row-subline">
+          <span className="row-subtext">
+            {session.model}
+            {specialty ? <span className="specialty"> · {specialty}</span> : null}
+          </span>
+          {ctx ? (
+            <span className={`ctx-text ${ctx.level}`} title={ctx.title} data-testid="context-text">
+              {ctx.text}
+            </span>
+          ) : null}
         </div>
       </div>
+      {ctx ? (
+        <div className="ctx-bar" aria-hidden>
+          <i className={ctx.level} style={{ width: `${ctx.barPercent}%` }} />
+        </div>
+      ) : null}
       <button
         type="button"
         className="row-menu-btn"

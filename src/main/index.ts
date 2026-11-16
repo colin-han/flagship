@@ -322,6 +322,7 @@ if (settings) {
       c.startUndeliveredChecks()
       c.startTaskReviews()
       c.startWatchdog()
+      c.startContextMonitor()
       installAppMenu({
         onNewWindow: () => void createWindow(),
         onRestart: () => void coordinator?.requestRestart('restart'),
