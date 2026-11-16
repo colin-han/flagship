@@ -26,10 +26,12 @@ export function idleWorkers(workers: readonly DispatchWorker[], sessions: readon
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
 
-/** 待认领任务（todo），按优先级、再按任务号排序。 */
-export function pendingTasks(tasks: readonly Task[]): Task[] {
+/** 待认领任务（todo，且已过 notBefore），按优先级、再按任务号排序。 */
+export function pendingTasks(tasks: readonly Task[], now: number = Date.now()): Task[] {
   const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
-  return tasks.filter((t) => t.status === 'todo').sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
+  // 暂停的任务（TK-88）在 notBefore 之前不派
+  const due = (t: Task): boolean => t.notBefore === undefined || !(Date.parse(t.notBefore) > now)
+  return tasks.filter((t) => t.status === 'todo' && due(t)).sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
 }
 
 /** 状态签名：闲置名单 + 待认领集合（含指定执行者）不变则视为同一状态。 */

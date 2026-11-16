@@ -1534,7 +1534,7 @@ export class AppController {
     const tasks = await ctx.board.listTasks()
     const workers = ctx.cfg.sessions.filter(isWorker).map((s) => ({ name: ctx.sessionNames[s.role], taskFilter: s.taskFilter }))
     const idle = idleWorkers(workers, ctx.sessions.list(), tasks)
-    const todos = pendingTasks(tasks)
+    const todos = pendingTasks(tasks, now)
     const signature = dispatchSignature(idle, todos)
     const last = this.dispatchState.get(ctx.cfg.slug)
     if (!shouldDispatch({ now, signature, last, idleCount: idle.length, todoCount: todos.length })) {

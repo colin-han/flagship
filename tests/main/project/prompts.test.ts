@@ -701,6 +701,17 @@ describe('项目级附加提示词 (TK-44)', () => {
   })
 })
 
+describe('任务暂停 / 释放（TK-88）', () => {
+  it('worker：恢复暂停的任务沿用原分支并合并主工作分支；task-manager：释放用法与 notBefore 不派', () => {
+    const w = renderPrompt('worker-1', vars)
+    expect(w).toContain('沿用已有分支')
+    expect(w).toContain('git merge develop')
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(tm).toContain('task_update(id, status="todo", note="<原因>", notBefore=')
+    expect(tm).toContain('`notBefore` 还没到的任务')
+  })
+})
+
 describe('提示词版本 (TK-55)', () => {
   it('增删 worker 不改变其他角色的提示词版本（提示词不内嵌团队名单）', () => {
     const withW3 = { ...vars, sessionNames: { ...sessionNames, 'worker-3': 'flagship-worker-3' }, envProfiles: { ...envProfiles, 'worker-3': 'claude-official' }, workerRoles: ['worker-1', 'worker-2', 'worker-3'] }

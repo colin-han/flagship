@@ -55,6 +55,19 @@ describe('dispatchSignature / dispatchMessage', () => {
   })
 })
 
+describe('pendingTasks 与暂停（TK-88）', () => {
+  it('notBefore 之前不派，到点后可派；没有 notBefore 的暂停任务不受影响', () => {
+    const now = Date.parse('2026-11-16T17:00:00Z')
+    const tasks = [
+      task('TK-1', { status: 'todo', notBefore: '2026-11-16T18:00:00Z', pausedReason: 'x' }),
+      task('TK-2', { status: 'todo' }),
+      task('TK-3', { status: 'todo', pausedReason: 'y' })
+    ]
+    expect(pendingTasks(tasks, now).map((t) => t.id)).toEqual(['TK-2', 'TK-3'])
+    expect(pendingTasks(tasks, Date.parse('2026-11-16T18:00:00Z')).map((t) => t.id)).toEqual(['TK-1', 'TK-2', 'TK-3'])
+  })
+})
+
 describe('workerListText', () => {
   const ws = [
     { name: 'w1', model: 'opus', status: 'busy' as const },
