@@ -105,6 +105,18 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     const none = buildProjectConfig(form, defaults)
     expect(settingsPatchOf(none, { ...settingsFormOf(none), releaseBranch: 'main' })).toEqual({ releaseBranch: 'main' })
   })
+  it('项目图标：新项目选了才写入；项目设置可修改、清除为 null', () => {
+    const icon = { name: 'Rocket', color: '#3b6fd8' }
+    expect(buildProjectConfig({ ...form, icon }, defaults).icon).toEqual(icon)
+    expect(buildProjectConfig(form, defaults)).not.toHaveProperty('icon')
+    const withIcon = buildProjectConfig({ ...form, icon }, defaults)
+    expect(settingsFormOf(withIcon).icon).toEqual(icon)
+    expect(settingsPatchOf(withIcon, settingsFormOf(withIcon))).toBeUndefined()
+    expect(settingsPatchOf(withIcon, { ...settingsFormOf(withIcon), icon: { name: 'Leaf', color: '#2f9e6e' } })).toEqual({ icon: { name: 'Leaf', color: '#2f9e6e' } })
+    expect(settingsPatchOf(withIcon, { ...settingsFormOf(withIcon), icon: undefined })).toEqual({ icon: null })
+    const none = buildProjectConfig(form, defaults)
+    expect(settingsPatchOf(none, { ...settingsFormOf(none), icon })).toEqual({ icon })
+  })
   it('settingsPatchOf：本来没配置时清空不产生修改', () => {
     const none = buildProjectConfig(form, defaults)
     expect(settingsPatchOf(none, settingsFormOf(none))).toBeUndefined()

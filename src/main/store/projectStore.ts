@@ -1,3 +1,4 @@
+import { normalizeIcon } from '../../shared/projectIcon'
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { AppPaths } from '../paths'
@@ -78,10 +79,20 @@ export class ProjectStore {
       throw err
     }
     try {
-      return JSON.parse(raw) as ProjectConfig
+      return this.sanitize(JSON.parse(raw) as ProjectConfig, file)
     } catch (err) {
       throw new Error(`解析项目配置文件失败 ${file}：${(err as Error).message}`, { cause: err })
     }
+  }
+
+  /** 读取时校验 icon：不合法（未知图标名 / 颜色）回退到默认图标并记 warn，不让一个坏字段挡住整个项目。 */
+  private sanitize(cfg: ProjectConfig, file: string): ProjectConfig {
+    if (cfg.icon === undefined) return cfg
+    const { icon, warn } = normalizeIcon(cfg.icon)
+    if (warn) console.warn(`[项目] ${file}：${warn}`)
+    const { icon: _drop, ...rest } = cfg
+    void _drop
+    return icon ? { ...rest, icon } : rest
   }
 
   async save(cfg: ProjectConfig): Promise<void> {
@@ -107,6 +118,7 @@ export class ProjectStore {
   }
 
   private write(cfg: ProjectConfig): Promise<void> {
+    if (cfg.icon !== undefined && normalizeIcon(cfg.icon).warn) throw new Error('项目图标不合法：图标名或颜色不在图标库 / 预设中')
     validateWorktreeSetup(cfg.worktreeSetup)
     normalizeExtraPrompts(cfg.extraPrompts)
     return writeFileAtomic(this.configFile(cfg.slug), `${JSON.stringify(cfg, null, 2)}\n`)

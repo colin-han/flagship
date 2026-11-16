@@ -5,6 +5,7 @@ import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/envProfile'
+import { normalizeIcon } from '../shared/projectIcon'
 import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
@@ -45,11 +46,16 @@ export const worktreeSetup = z
     timeoutSec: z.number().int().min(1).max(86_400).optional()
   })
   .strict()
+const projectIconSchema = z
+  .object({ name: z.string().max(64), color: z.string().max(16) })
+  .strict()
+  .refine((i) => !normalizeIcon(i).warn, '图标名或颜色不在图标库 / 预设中')
 const projectSettingsPatch = z
   .object({
     name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
     goal: z.string().max(MAX_TEXT).optional(),
     releaseBranch: z.string().trim().max(200).nullable().optional(),
+    icon: projectIconSchema.nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional()
   })
@@ -102,6 +108,7 @@ const projectConfig = z
     repoPath: absPath,
     mainBranch: z.string().min(1).max(200),
     releaseBranch: z.string().trim().max(200).optional(),
+    icon: projectIconSchema.optional(),
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
