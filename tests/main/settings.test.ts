@@ -49,6 +49,13 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ contextWindow: { huge: 1 } }, f)).toThrow('不支持字段 huge')
     expect(() => parseSettings({ contextWindow: 3 }, f)).toThrow('contextWindow 必须是对象')
   })
+  it('preventIdleSleep / sleepGuardNotBeforeHours（TK-98）：类型校验', () => {
+    expect(parseSettings({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 }, f)).toMatchObject({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 })
+    expect(parseSettings({}, f).preventIdleSleep).toBeUndefined()
+    expect(() => parseSettings({ preventIdleSleep: 'yes' }, f)).toThrow('preventIdleSleep')
+    expect(() => parseSettings({ sleepGuardNotBeforeHours: -1 }, f)).toThrow('sleepGuardNotBeforeHours')
+  })
+
   it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
     expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
     expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()

@@ -75,7 +75,7 @@
 ## git 纪律
 
 - 遵守仓库中的 `CLAUDE.md`（根目录及相关子目录）。
-- **永不 push**；禁止 `--no-verify`；禁止 `git add -f`；`git add` 写明确路径。
+- **永不 push**（由 `scripts/release.sh` 执行的发布推送除外——那是唯一被授权的推送，你不要自行执行 `git push`）；禁止 `--no-verify`；禁止 `git add -f`；`git add` 写明确路径。
 - 除 reviewer 在集成目录合并外，任何人不检出、不修改 `{{mainBranch}}`。
 - 不做破坏性操作：`reset --hard`、`push --force`、删除他人分支、`git clean -fdx`、删除或移动 worktree、`claude rm` 等一律禁止。
 
