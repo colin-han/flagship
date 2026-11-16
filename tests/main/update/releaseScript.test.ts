@@ -32,7 +32,7 @@ beforeEach(() => {
   writeFileSync(join(repo, 'feature.txt'), 'f\n')
   git(repo, 'add', 'feature.txt')
   git(repo, 'commit', '-q', '-m', 'feat')
-})
+}, SCRIPT_TIMEOUT_MS)
 afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 function release(args: string[] = [], checks = ':'): { code: number; out: string; err: string } {
@@ -43,10 +43,15 @@ const marker = (out: string): string => /FLAGSHIP_DEVELOP_SYNC=(\S+)/.exec(out)?
 const lock = (): string => join(repo, '.git', 'flagship-release.lock')
 
 describe('release.sh 同步 develop（TK-85）', () => {
-  it('develop 在集成目录检出：发布后 develop == main，且锁文件已删除', () => {
-    const r = release()
+  it('develop 在集成目录检出：第一步在检查运行时 develop 已是合并提交 M（不含版本号），发布后 develop == main，锁文件已删除', () => {
+    const probe = join(root, 'probe.txt')
+    const r = release([], `git -C "${repo}" rev-parse develop > "${probe}"`)
     expect(r.code).toBe(0)
     expect(marker(r.out)).toBe('synced')
+    const atCheck = execFileSync('cat', [probe], { encoding: 'utf8' }).trim()
+    expect(atCheck).not.toBe(sha('main')) // 检查时 develop 还没带版本号
+    expect(git(repo, 'show', `${atCheck}:package.json`)).toContain('"version": "0.1.0"')
+    expect(git(repo, 'rev-list', '--merges', '--count', `${atCheck}^..${atCheck}`)).toBe('1') // 就是合并提交
     expect(sha('develop')).toBe(sha('main'))
     expect(git(repo, 'show', 'develop:package.json')).toContain('"version": "0.1.1"')
     expect(git(repo, 'status', '--porcelain')).toBe('') // 工作区随之更新
@@ -59,16 +64,6 @@ describe('release.sh 同步 develop（TK-85）', () => {
     expect(r.code).toBe(0)
     expect(marker(r.out)).toBe('synced')
     expect(sha('develop')).toBe(sha('main'))
-  }, SCRIPT_TIMEOUT_MS)
-
-  it('第一步：合并完成后（检查运行时）develop 已经是合并提交 M，且不含版本号提交', () => {
-    const probe = join(root, 'probe.txt')
-    const r = release([], `git -C "${repo}" rev-parse develop > "${probe}"`)
-    expect(r.code).toBe(0)
-    const atCheck = execFileSync('cat', [probe], { encoding: 'utf8' }).trim()
-    expect(atCheck).not.toBe(sha('main')) // 检查时 develop 还没带版本号
-    expect(git(repo, 'show', `${atCheck}:package.json`)).toContain('"version": "0.1.0"')
-    expect(git(repo, 'rev-list', '--merges', '--count', `${atCheck}^..${atCheck}`)).toBe('1') // 就是合并提交
   }, SCRIPT_TIMEOUT_MS)
 
   it('第一步之后检查失败：main 不动，develop 停在合并提交 M（含 main 的历史，没有未发布的版本号）', () => {
@@ -116,17 +111,12 @@ describe('release.sh 同步 develop（TK-85）', () => {
     expect(sha('develop')).toBe(before)
   }, SCRIPT_TIMEOUT_MS)
 
-  it('--no-sync-develop：develop 完全不动', () => {
+  it('--no-sync-develop（可与版本参数任意顺序）：develop 完全不动；未知选项拒绝', () => {
     const before = sha('develop')
-    const r = release(['--no-sync-develop'])
+    const r = release(['--no-sync-develop', 'minor'])
     expect(r.code).toBe(0)
     expect(marker(r.out)).toBe('skipped')
     expect(sha('develop')).toBe(before)
-    expect(git(repo, 'show', 'main:package.json')).toContain('"version": "0.1.1"')
-  }, SCRIPT_TIMEOUT_MS)
-
-  it('选项可与版本参数任意顺序；未知选项拒绝', () => {
-    expect(release(['--no-sync-develop', 'minor']).code).toBe(0)
     expect(git(repo, 'show', 'main:package.json')).toContain('"version": "0.2.0"')
     const bad = release(['--bogus'])
     expect(bad.code).not.toBe(0)
