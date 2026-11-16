@@ -140,6 +140,13 @@ describe('collaboration rules in prompts (R20)', () => {
     }
   })
 
+  it('reviewer 检查前台执行加 20 分钟超时并按改动分档 (TK-75)', () => {
+    const out = renderPrompt('reviewer', vars)
+    expect(out).toContain('20 分钟超时')
+    expect(out).toContain('分档')
+    expect(out).toContain('超时按**检查失败**处理')
+  })
+
   it('reviewer drains the review backlog and announces 合并暂缓', () => {
     const out = renderPrompt('reviewer', vars)
     expect(out).toContain('task_list(status="review")')

@@ -80,6 +80,8 @@ function entry(name: string): AgentListEntry {
 
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
   return new AppController({
+    // 不跑真实的 ps：进程快照为空、负载正常
+    proc: { scan: async () => [], loadAvg: () => ({ load1: 0, cores: 8 }) },
     ...extra,
     paths,
     settings: { claudePath: '/bin/claude', ...extra.settings },

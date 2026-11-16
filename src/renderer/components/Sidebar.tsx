@@ -14,6 +14,7 @@ import { countNeedsUser } from '../storeLogic'
 import { progressText } from '../restartDialogLogic'
 import { isEmptyDraft } from '../mainDraft'
 import { dotStatus, staleHint, stuckLabel } from '../sessionStatusLogic'
+import { longRunBadge, mergingText } from '../loadLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
@@ -157,8 +158,9 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
   const hint = staleHint(session, autoRestart)
+  const reportError = useStore((st) => st.reportError)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -193,6 +195,30 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               环境异常
             </span>
           ) : null}
+          {session.merging ? (
+            <span className="merging-info" title="reviewer 的集成目录正在合并（不是外来改动）" data-testid="merging-info">
+              {mergingText(session.merging)}
+            </span>
+          ) : null}
+          {session.longRunning?.map((c) => {
+            const b = longRunBadge(c)
+            return (
+              <span key={c.pid} className="longrun" title={b.title} data-testid="longrun">
+                {b.text}
+                <button
+                  type="button"
+                  className="longrun-kill"
+                  title="终止该命令（确认后发送 SIGTERM，10 秒后仍在运行则 SIGKILL，并通知会话；不会自动终止）"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    window.flagship.killCommand(session.role, c.pid).catch((err: unknown) => reportError(`终止命令失败：${err instanceof Error ? err.message : String(err)}`))
+                  }}
+                >
+                  终止
+                </button>
+              </span>
+            )
+          })}
           {session.strays && session.strays.length > 0 ? (
             <span className="env-bad" title={`发现同名游离会话：${session.strays.map((s) => s.id.slice(0, 8)).join('、')}（不受 app 管理，与受管会话共用 worktree）`} data-testid="stray-badge">
               ⚠ 发现同名游离会话

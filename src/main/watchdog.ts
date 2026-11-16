@@ -1,4 +1,5 @@
-import type { Discussion, SessionRuntime, Task, WatchdogThresholds } from '../shared/types'
+import type { Discussion, LongRunningCmd, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
+import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
 export const WATCHDOG_PREFIX = '巡检：'
@@ -18,7 +19,11 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   taskOwnerOfflineMin: 10,
   taskMultiInProgress: 2,
   taskReviewStaleMin: 30,
-  discussionAnsweredMin: 30
+  discussionAnsweredMin: 30,
+  mergeStaleMin: 30,
+  longRunMin: 15,
+  overloadFactor: 2,
+  overloadMin: 10
 }
 
 /** 自动修正任务状态时记录的操作者。 */
@@ -68,6 +73,20 @@ export interface WatchdogDeps {
   discussions?: (slug: string) => Promise<Discussion[]>
   /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
+  /** 集成目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
+  mergeStartedAt?: (cwd: string) => Promise<number | undefined>
+  /** 进程快照（`ps`）：长时间运行的命令与系统过载提示用；缺省则不巡检这两项 */
+  processes?: () => Promise<ProcInfo[]>
+  /** 命令排除列表（常驻子进程：MCP server、语言服务等） */
+  longRunExclude?: () => readonly string[]
+  /** 1 分钟 load average 与 CPU 核数 */
+  loadAvg?: () => { load1: number; cores: number }
+  /** 会话的合并进行中状态（中性信息）：左栏显示 */
+  setMerging?: (slug: string, session: string, info: { taskId?: string; minutes: number } | undefined) => void
+  /** 会话下长时间运行的命令：左栏显示 ⏱ */
+  setLongRunning?: (slug: string, session: string, cmds: LongRunningCmd[] | undefined) => void
+  /** 系统过载（undefined = 恢复正常）：界面顶部提示 */
+  setOverload?: (info: SystemLoadInfo | undefined) => void
   /** 写 error 事件（已去重） */
   report: (r: WatchdogReport) => void
   /** 在对应会话上显示 / 清除异常原因（左栏） */
@@ -108,6 +127,9 @@ export class Watchdog {
   /** 已提醒过的"已回答"讨论（slug:id）；离开 answered 状态后清除 */
   private readonly answeredReminded = new Set<string>()
   private mcpFailures = 0
+  private overloadSince: number | undefined
+  /** 本轮各会话的长时间运行命令（合并长时间未完成的提示里要带上） */
+  private longByName = new Map<string, LongRunningCmd[]>()
 
   constructor(private readonly deps: WatchdogDeps) {}
 
@@ -122,8 +144,11 @@ export class Watchdog {
     const projects = this.deps.projects()
     const mcpDown = await this.checkMcp(t)
     const activeAlerts = new Set<string>()
+    const procs = await this.snapshotProcesses()
+    this.checkOverload(procs, now, t)
     for (const p of projects) {
       const problems: Problem[] = [...this.sessionProblems(p, now, t)]
+      this.checkLongRunning(p, procs, now, t)
       try {
         const dirty = await this.integrationProblem(p, now, t)
         if (dirty) problems.push(dirty)
@@ -352,17 +377,80 @@ export class Watchdog {
     for (const m of [this.busySince, this.offlineSince]) for (const name of [...m.keys()]) if (!seen.has(name) && name.startsWith(`${p.slug}-`)) m.delete(name)
   }
 
+  /** 进程快照（失败只记错误，本轮跳过长时间运行与过载检查）。 */
+  private async snapshotProcesses(): Promise<ProcInfo[] | undefined> {
+    if (!this.deps.processes) return undefined
+    try {
+      return await this.deps.processes()
+    } catch (e) {
+      this.deps.onError?.(`读取进程列表失败：${e instanceof Error ? e.message : String(e)}`)
+      return undefined
+    }
+  }
+
+  /** 会话下运行超过阈值的命令：更新左栏显示，并为每个命令写一条（去重的）事件。不会自动终止。 */
+  private checkLongRunning(p: WatchdogProject, procs: ProcInfo[] | undefined, now: number, t: WatchdogThresholds): void {
+    if (!procs || !this.deps.setLongRunning) return
+    const exclude = this.deps.longRunExclude?.() ?? DEFAULT_LONGRUN_EXCLUDE
+    for (const s of p.sessions) {
+      const cmds = s.pid !== undefined && s.status !== 'offline' && s.status !== 'failed' ? longRunning(procs, s.pid, t.longRunMin * MIN, exclude, now) : []
+      this.longByName.set(s.name, cmds)
+      this.deps.setLongRunning(p.slug, s.name, cmds.length > 0 ? cmds : undefined)
+      for (const c of cmds) {
+        this.maybeReport(p.slug, { key: `longcmd:${s.name}:${c.pid}`, session: s.name, label: '命令长时间运行', detail: `${s.name} 下的命令 ${c.summary} 已运行 ${c.minutes} 分钟（CPU ${c.cpu}%），可在左栏确认后终止；不会自动终止` }, now, t)
+      }
+    }
+  }
+
+  /** 1 分钟 load average 持续超过 核数 × 倍数 达到 overloadMin 分钟才提示（附 CPU 占用最高的 5 个进程）；恢复后清除。 */
+  private checkOverload(procs: ProcInfo[] | undefined, now: number, t: WatchdogThresholds): void {
+    if (!this.deps.loadAvg || !this.deps.setOverload) return
+    const { load1, cores } = this.deps.loadAvg()
+    if (!(load1 > cores * t.overloadFactor)) {
+      this.overloadSince = undefined
+      this.deps.setOverload(undefined)
+      return
+    }
+    this.overloadSince ??= now
+    const minutes = Math.floor((now - this.overloadSince) / MIN)
+    if (now - this.overloadSince < t.overloadMin * MIN) return
+    this.deps.setOverload({ load: Math.round(load1 * 10) / 10, cores, minutes, top: procs ? topCpu(procs, 5) : [] })
+  }
+
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
     const key = `dirty:${p.slug}`
     if (!reviewer || !reviewer.cwd || reviewer.status === 'offline' || reviewer.status === 'failed') {
       this.dirtySince.delete(key)
+      if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
     }
     if (!(await this.deps.gitDirty(reviewer.cwd))) {
       this.dirtySince.delete(key)
+      this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
     }
+    // 不干净但存在 MERGE_HEAD、reviewer 存活、且有任务在 review：是 reviewer 正在进行的合并，不是外来改动。
+    // 中性信息（左栏显示"合并进行中"），只有超过 mergeStaleMin 才提示，并附上它下面长时间运行的命令。
+    const mergeAt = await this.deps.mergeStartedAt?.(reviewer.cwd)
+    if (mergeAt !== undefined) {
+      const reviewTasks = this.deps.tasks ? (await this.deps.tasks(p.slug)).filter((x) => x.status === 'review') : []
+      if (reviewTasks.length > 0) {
+        this.dirtySince.delete(key)
+        const minutes = Math.max(0, Math.floor((now - mergeAt) / MIN))
+        const taskId = reviewTasks[0].id
+        this.deps.setMerging?.(p.slug, reviewer.name, { taskId, minutes })
+        if (minutes < t.mergeStaleMin) return undefined
+        const cmds = this.longByName.get(reviewer.name) ?? []
+        return {
+          key: `merge-stale:${p.slug}`,
+          session: reviewer.name,
+          label: '合并长时间未完成',
+          detail: `${taskId} 的合并已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
+        }
+      }
+    }
+    this.deps.setMerging?.(p.slug, reviewer.name, undefined)
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)
     if (now - since < t.dirtyMin * MIN) return undefined

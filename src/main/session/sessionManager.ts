@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { AgentListEntry, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
+import type { AgentListEntry, LongRunningCmd, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
 import type { AppPaths } from '../paths'
@@ -183,6 +183,27 @@ export class SessionManager extends EventEmitter {
     if (!rt || rt.stuckMinutes === minutes) return
     if (minutes === undefined) delete rt.stuckMinutes
     else rt.stuckMinutes = minutes
+    this.emitChange()
+  }
+
+  /** 巡检结果：集成目录合并进行中（中性信息）；有变化才触发 change。 */
+  setMerging(sessionName: string, info: { taskId?: string; minutes: number } | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt) return
+    if (JSON.stringify(rt.merging) === JSON.stringify(info)) return
+    if (info === undefined) delete rt.merging
+    else rt.merging = info
+    this.emitChange()
+  }
+
+  /** 巡检结果：会话下长时间运行的命令；有变化才触发 change。 */
+  setLongRunning(sessionName: string, cmds: LongRunningCmd[] | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt) return
+    const next = cmds && cmds.length > 0 ? cmds : undefined
+    if (JSON.stringify(rt.longRunning) === JSON.stringify(next)) return
+    if (next === undefined) delete rt.longRunning
+    else rt.longRunning = next
     this.emitChange()
   }
 
@@ -376,6 +397,7 @@ export class SessionManager extends EventEmitter {
     rt.bgId = entry.id
     rt.sessionId = entry.sessionId
     rt.cwd = entry.cwd
+    rt.pid = entry.pid
     rt.status = mapStatus(entry.status)
     rt.error = undefined
     this.startedAt.delete(cfg.role)
@@ -600,6 +622,10 @@ export class SessionManager extends EventEmitter {
             }
           }
           if (rt.cwd === '') rt.cwd = entry.cwd
+          if (rt.pid !== entry.pid) {
+            rt.pid = entry.pid
+            changed = true
+          }
           if (next !== 'starting') this.startedAt.delete(role)
         } else if (before === 'failed') {
           continue
@@ -616,7 +642,11 @@ export class SessionManager extends EventEmitter {
         }
         if (next !== before) {
           rt.status = next
-          if (next === 'offline') rt.bgId = undefined
+          if (next === 'offline') {
+            rt.bgId = undefined
+            delete rt.pid
+            delete rt.longRunning
+          }
           changed = true
           if (!(QUIET.has(before) && QUIET.has(next))) {
             await this.logEvent('session_status', rt.name, `会话 ${rt.name} 状态：${before} → ${next}`)
