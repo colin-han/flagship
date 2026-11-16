@@ -29,6 +29,16 @@ describe('contextLevel：超过 70% 橙、超过 90% 红（严格大于）', () 
   })
 })
 
+describe('contextView 上限来源（TK-92）', () => {
+  it('悬停提示写明上限来源', () => {
+    const base = { contextTokens: 100, contextLimit: 1_000_000, contextAt: '2026-11-13T09:23:33.620Z' }
+    expect(contextView({ ...base, contextLimitSource: 'official' })?.title).toContain('上限来源：官方模型默认 1M')
+    expect(contextView({ ...base, contextLimitSource: 'extended-suffix' })?.title).toContain('上限来源：第三方模型，配置带 [1m]')
+    expect(contextView({ ...base, contextLimitSource: 'override' })?.title).toContain('上限来源：设置覆盖')
+    expect(contextView({ ...base })?.title).not.toContain('上限来源')
+  })
+})
+
 describe('contextView', () => {
   it('`62k · 31%`、进度条宽度、等级与悬停文本（精确 token 数、上限、更新时间）', () => {
     const v = contextView({ contextTokens: 62_345, contextLimit: 200_000, contextAt: '2026-11-13T09:23:33.620Z' })

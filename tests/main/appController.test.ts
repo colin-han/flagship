@@ -526,7 +526,7 @@ describe('会话 context 占用 (TK-54)', () => {
     const ctx = await controller.resolveMcp('alpha', 'alpha-worker-1', 'tok-alpha-worker-1')
     await controller.refreshContext()
     const find = async (role: string) => (await controller.getSessions(1)).find((s) => s.role === role)
-    expect(await find('worker-1')).toMatchObject({ contextTokens: 62_000, contextLimit: 200_000 })
+    expect(await find('worker-1')).toMatchObject({ contextTokens: 62_000, contextLimit: 1_000_000, contextLimitSource: 'official' })
     tokens = 150_000
     await controller.refreshContext()
     expect((await find('worker-1'))?.contextTokens).toBe(150_000)
@@ -569,11 +569,11 @@ describe('会话 context 占用 (TK-54)', () => {
     expect((await controller.getSessions(1)).every((s) => s.contextTokens === undefined)).toBe(true)
 
     controller.dispose()
-    controller = makeController({ settings: { contextWindow: { default: 100_000 } }, readContext: async () => ({ tokens: 50_000 }) })
+    controller = makeController({ settings: { contextWindow: { models: { sonnet: 123_456 } } }, readContext: async () => ({ tokens: 50_000 }) })
     controller.windowClosed(1)
     await controller.openProject(1, 'alpha')
     await controller.refreshContext()
-    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')).toMatchObject({ contextTokens: 50_000, contextLimit: 100_000 })
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')).toMatchObject({ contextTokens: 50_000, contextLimit: 123_456, contextLimitSource: 'override' })
   })
 
   it('没有窗口使用的项目不读取', async () => {

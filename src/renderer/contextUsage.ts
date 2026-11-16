@@ -33,8 +33,15 @@ export interface ContextView {
   title: string
 }
 
+const LIMIT_SOURCE_TEXT: Record<NonNullable<SessionRuntime['contextLimitSource']>, string> = {
+  override: '设置覆盖',
+  official: '官方模型默认 1M',
+  'extended-suffix': '第三方模型，配置带 [1m]',
+  default: '默认值'
+}
+
 /** 会话的 context 展示；没有读到占用（或上限不合法）返回 undefined。 */
-export function contextView(s: Pick<SessionRuntime, 'contextTokens' | 'contextLimit' | 'contextAt'>): ContextView | undefined {
+export function contextView(s: Pick<SessionRuntime, 'contextTokens' | 'contextLimit' | 'contextLimitSource' | 'contextAt'>): ContextView | undefined {
   const { contextTokens: tokens, contextLimit: limit } = s
   if (tokens === undefined || limit === undefined || limit <= 0) return undefined
   const pct = contextPercent(tokens, limit)
@@ -44,6 +51,6 @@ export function contextView(s: Pick<SessionRuntime, 'contextTokens' | 'contextLi
     text: `${formatTokens(tokens)} · ${Math.round(pct)}%`,
     barPercent: Math.max(0, Math.min(100, pct)),
     level: contextLevel(pct),
-    title: `context 占用 ${tokens.toLocaleString('en-US')} / ${limit.toLocaleString('en-US')} token（${pct.toFixed(1)}%）${when}`
+    title: `context 占用 ${tokens.toLocaleString('en-US')} / ${limit.toLocaleString('en-US')} token（${pct.toFixed(1)}%）${s.contextLimitSource ? `\n上限来源：${LIMIT_SOURCE_TEXT[s.contextLimitSource]}` : ''}${when}`
   }
 }
