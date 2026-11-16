@@ -18,14 +18,18 @@ volta run yarn test
 只用发布脚本发布，不要手动合并或快进 main：
 
 ```
-bash scripts/release.sh [patch|minor|major|<x.y.z>]   # 默认 patch
+bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop]   # 默认 patch
 ```
 
-脚本会：从 `main` 建 `release/v<版本>` 分支 → 合并 `develop` → 升 `package.json` 版本号并提交 → 运行全部检查（install / lint / typecheck / test / build）→ 通过后让 `main` 快进到发布分支 → 打本地 tag `v<版本>`。
+脚本会：从 `main` 建 `release/v<版本>` 分支 → 合并 `develop` →（develop 快进到合并提交）→ 升 `package.json` 版本号并提交 → 运行全部检查（install / lint / typecheck / test / build）→ 通过后让 `main` 快进到发布分支 → 打本地 tag `v<版本>` →（develop 快进到 main）。
 
 - 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
 - `main` 已在某个 worktree 检出时，该工作区必须干净，否则拒绝发布。
-- 不修改 `develop`，不 push（push 由人决定）。版本号遵循 semver，默认 patch。
+- **develop 只会被快进，绝不产生新提交**，分两步：① 发布分支合并 `develop` 得到合并提交 M 后（升版本号与检查之前）立即把 `develop` 快进到 M，发布期间 reviewer 新合并的任务直接建立在 M 之上、不会分叉；② `main` 快进并打 tag 后再把 `develop` 快进到 `main`（带上版本号提交），使 `develop == main`。
+  - 快进的前提：`develop` 是目标提交的祖先；`develop` 在某个 worktree 检出（flagship 为仓库根目录，即 reviewer 的集成目录）时，该目录必须干净且没有 `MERGE_HEAD`，在那里执行 `git merge --ff-only`；未检出时用 `git update-ref`（带旧值保护）。
+  - 前提不满足（发布期间 develop 有新提交 / 集成目录脏或正在合并）就**不动 develop**，只输出提示，脚本仍以 0 退出（发布本身已完成）；界面一键发布的完成提示会显示同步结果与原因。`--no-sync-develop` 跳过这两步。
+  - 同步期间脚本创建 `.git/flagship-release.lock`（退出时删除），reviewer 看到它会暂缓合并。
+  - 不 push（push 由人决定）。版本号遵循 semver，默认 patch。
 - 界面左栏底部显示当前版本号与构建提交（如 `v0.1.0 · 82af9ab`）。
 
 ## 约定

@@ -89,16 +89,22 @@ export type ReleaseLevel = 'patch' | 'minor' | 'major'
  * - available：有 ahead 个提交未发布；releasing：发布脚本运行中；
  * - done：已发布 version（之后由自动更新接手）；failed：发布失败（main 未动）。
  */
+/** 发布后 develop 是否快进到 main（release.sh 的 FLAGSHIP_DEVELOP_SYNC 输出）：synced 已一致；unsynced 未同步（reason 说明原因）；skipped 被跳过 */
+export interface DevelopSyncResult {
+  status: 'synced' | 'unsynced' | 'skipped'
+  reason?: string
+}
+
 export type ReleaseState =
   | { phase: 'idle' }
   | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
   | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
-  | { phase: 'done'; version: string; logFile: string }
+  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult }
   | { phase: 'failed'; error: string; logFile?: string }
 
 export type ReleaseOutcome =
   | { status: 'cancelled' }
-  | { status: 'done'; logFile: string; version: string }
+  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult }
   | { status: 'failed'; error: string; logFile?: string }
 
 export type InstallOutcome =

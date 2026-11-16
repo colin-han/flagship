@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ReleaseState } from '../../../src/shared/ipc'
 import type { ProjectConfig } from '../../../src/shared/types'
-import { countUnreleased, listUnreleased, Releaser, type ReleaserDeps } from '../../../src/main/update/release'
+import { countUnreleased, listUnreleased, parseDevelopSync, Releaser, type ReleaserDeps } from '../../../src/main/update/release'
 import type { GitRunner, SpawnFn } from '../../../src/main/update/selfUpdate'
 
 let dir: string
@@ -163,5 +163,36 @@ describe('Releaser', () => {
     expect(await r.release('patch')).toMatchObject({ status: 'done', version: 'unknown' })
     await r.dismiss()
     expect(r.state.phase).toBe('available') // develop 仍领先（测试里的 git 恒返回 4）
+  })
+})
+
+describe('develop 同步结果 (TK-85)', () => {
+  it('parseDevelopSync 解析脚本输出的标记行；没有标记（旧脚本）返回 undefined', () => {
+    expect(parseDevelopSync('[release] 发布完成\nFLAGSHIP_DEVELOP_SYNC=synced\n')).toEqual({ status: 'synced' })
+    expect(parseDevelopSync('x\nFLAGSHIP_DEVELOP_SYNC=unsynced\nFLAGSHIP_DEVELOP_SYNC_REASON=集成目录不干净\n')).toEqual({ status: 'unsynced', reason: '集成目录不干净' })
+    expect(parseDevelopSync('FLAGSHIP_DEVELOP_SYNC=skipped')).toEqual({ status: 'skipped' })
+    expect(parseDevelopSync('没有标记')).toBeUndefined()
+    expect(parseDevelopSync('FLAGSHIP_DEVELOP_SYNC=weird')).toBeUndefined()
+  })
+
+  it('发布完成后从日志读取同步结果，放进 done 状态与返回值', async () => {
+    const { writeFile } = await import('node:fs/promises')
+    const spawn: SpawnFn = (_c, _a, o) => {
+      // runLogged 把输出写进日志文件：这里直接往同一目录最新的日志里补写标记行
+      const child = new EventEmitter()
+      queueMicrotask(async () => {
+        const { readdir } = await import('node:fs/promises')
+        const f = (await readdir(dir)).find((n) => n.startsWith('release-'))
+        if (f) await writeFile(join(dir, f), 'FLAGSHIP_DEVELOP_SYNC=unsynced\nFLAGSHIP_DEVELOP_SYNC_REASON=develop 在发布期间有新提交\n')
+        child.emit('close', 0)
+      })
+      void o
+      return child as never
+    }
+    const { r } = make({ spawn })
+    await r.refresh()
+    const out = await r.release('patch')
+    expect(out).toMatchObject({ status: 'done', developSync: { status: 'unsynced', reason: 'develop 在发布期间有新提交' } })
+    expect(r.state).toMatchObject({ phase: 'done', developSync: { status: 'unsynced' } })
   })
 })
