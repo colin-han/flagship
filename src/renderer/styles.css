@@ -343,7 +343,10 @@ button, select, textarea { font: inherit; color: inherit; }
 
 /* 会话 context 占用：第二行右侧小字 + 行底细进度条（绝对定位，不影响行高）；超 70% 橙、超 90% 红 */
 .row-subline { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
-.row-subline > .task-chip, .row-subline > .ctx-text { flex: none; }
+.row-subline > .task-chip, .row-subline > /* 真实模型（TK-89）：还没有数据时用淡色显示配置值；与配置不符时橙色 ⚠ */
+.row-model.dim { opacity: 0.55; }
+.model-mismatch { color: var(--orange); margin-left: 3px; cursor: help; }
+.ctx-text { flex: none; }
 .row-subtext { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctx-text { flex: none; font-size: 11px; color: var(--text-dim); }
 .ctx-text.warn { color: var(--orange); }

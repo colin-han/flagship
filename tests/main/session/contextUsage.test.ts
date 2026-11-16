@@ -25,7 +25,16 @@ const U = (input: number, read: number, create: number, output: number): Record<
 describe('parseTranscriptTail', () => {
   it('取最后一条主线 assistant 消息：input + cache_read + cache_creation + output', () => {
     const text = [assistant(U(1, 10, 100, 5)), JSON.stringify({ type: 'user', message: { content: 'x' } }), assistant(U(2, 96586, 563, 78), {}, '2026-11-13T10:00:00Z')].join('\n')
-    expect(parseTranscriptTail(text)).toEqual({ tokens: 2 + 96586 + 563 + 78, at: '2026-11-13T10:00:00Z' })
+    expect(parseTranscriptTail(text)).toEqual({ tokens: 2 + 96586 + 563 + 78, at: '2026-11-13T10:00:00Z', model: 'claude-haiku-5-5' })
+  })
+
+  it('真实模型取最后一条主线消息的 message.model：跳过子 agent（sidechain）与合成消息（TK-89）', () => {
+    const main = JSON.stringify({ type: 'assistant', timestamp: '2026-11-13T10:00:00Z', message: { model: 'claude-sonnet-5-5', usage: U(1, 10, 10, 5) } })
+    const side = JSON.stringify({ type: 'assistant', isSidechain: true, timestamp: '2026-11-13T10:05:00Z', message: { model: 'claude-haiku-5-5', usage: U(1, 10, 10, 5) } })
+    const synthetic = JSON.stringify({ type: 'assistant', timestamp: '2026-11-13T10:06:00Z', message: { model: '<synthetic>', usage: U(1, 1, 1, 1) } })
+    expect(parseTranscriptTail([main, side, synthetic].join('\n'))?.model).toBe('claude-sonnet-5-5')
+    const noModel = JSON.stringify({ type: 'assistant', timestamp: '2026-11-13T10:00:00Z', message: { usage: U(1, 1, 1, 1) } })
+    expect(parseTranscriptTail(noModel)).toEqual({ tokens: 4, at: '2026-11-13T10:00:00Z' })
   })
 
   it('多条消息取最后一条（/compact 后数值下降）', () => {
@@ -46,7 +55,7 @@ describe('parseTranscriptTail', () => {
       '{"type":"assistant","message":{"usage":{"input_tokens":3', // 截断
       'not json at all "usage"'
     ].join('\n')
-    expect(parseTranscriptTail(text)).toEqual({ tokens: 1005, at: '2026-11-13T09:23:33.620Z' })
+    expect(parseTranscriptTail(text)).toEqual({ tokens: 1005, at: '2026-11-13T09:23:33.620Z', model: 'claude-haiku-5-5' })
   })
 
   it('没有任何可用的 usage 返回 undefined；缺字段按 0；非法数值按 0', () => {

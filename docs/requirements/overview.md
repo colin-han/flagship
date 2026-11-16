@@ -71,9 +71,12 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | merged | 设置了 release branch 时显示"**待发布**"，否则显示"已完成" | 已合并到主工作分支 |
 | released | 已完成 | 合并提交已进入 release branch，由 app 按 git 自动判定，agent 不能手动设置（TK-67） |
 | done | 已完成 | 无分支任务（发布、导入等），从未进入 review（TK-35） |
+| todo（已暂停） | 已暂停 | **释放**：in_progress / rejected → todo，必须附原因；保留分支与指定执行者，可设 `notBefore`（此前调度不派）；再次认领沿用原分支；不计入"同时多个进行中"（TK-88） |
 | cancelled | 已取消 | |
 
 **讨论**：needs-user 等待回答 →（用户回复后自动）**answered 已回答** →（agent 确认无后续问题）settled 已定论；需要追问时回到 needs-user，会话之间继续讨论用 discussing（TK-71）。
+
+**讨论归档**：已定论满 5 分钟的讨论在右栏自动折叠到"已归档"组（TK-78），D-1 也不例外（TK-90）；用户可以给讨论打 **Pin**，被 Pin 的讨论不归档并置顶（TK-91）。
 
 ### 3.2.2 协作约定
 
@@ -83,12 +86,12 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ### 3.2.3 成本面板（TK-72、TK-73，D-6）
 
-独立于项目的窗口，按项目 / agent / 任务查看消耗，含每日消耗曲线（总计及各模块：triage、architect、worker、reviewer、task-manager）。金额按 API 等价价格估算（价格表可在设置中修改），只读取 transcript 中的 token 用量、模型与时间，不读消息正文、不上传数据。任务归集按执行时间窗口；infra 会话计入"调度开销"，architect 未归属到任务的部分计入"需求与架构"。
+独立于项目的窗口，按项目 / agent / 任务查看消耗（左栏 context 占用的上限：官方模型 opus / sonnet / haiku 默认 1M，第三方模型带 `[1m]` 才按 1M，否则 200k，可在设置中覆盖，TK-92），含每日消耗曲线（总计及各模块：triage、architect、worker、reviewer、task-manager）。金额按 API 等价价格估算（价格表可在设置中修改），只读取 transcript 中的 token 用量、模型与时间，不读消息正文、不上传数据。任务归集按执行时间窗口；infra 会话计入"调度开销"，architect 未归属到任务的部分计入"需求与架构"。
 
 ### 3.3 项目初始化时创建的实体
 
 - **architect**：第一个 worker，关注架构决策与任务拆解；项目早期的需求讨论主要由它完成。
-- **requirement**：第一个讨论话题，用于澄清项目主要需求，贯穿整个项目周期。它关联主工作分支中的一组需求文档；用户与 architect 讨论需求/架构时，architect 持续维护这些文档。
+- **requirement**：第一个讨论话题，用于澄清项目主要需求，是贯穿整个项目周期的需求主讨论（界面上和其他讨论一样会归档，需要常驻时可 Pin）。它关联主工作分支中的一组需求文档；用户与 architect 讨论需求/架构时，architect 持续维护这些文档。
 
 ## 4. 界面
 

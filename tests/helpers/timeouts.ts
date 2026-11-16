@@ -7,3 +7,10 @@
  * 所以单独放宽超时；纯逻辑用例仍使用默认的 5 秒，保持测试能尽早暴露真正的卡死。
  */
 export const REAL_PROCESS_TIMEOUT_MS = 30_000
+
+/**
+ * 一个用例里就要创建多个真实 git worktree 并多次跑 createProject 的重型用例（如 createProject.test.ts）。
+ * 本机空闲、负载约 17 时单个用例已需 9~12 秒；全量并行检查时与其他真实进程用例争抢，曾多次超过 30 秒（TK-97）。
+ * 结构性的限并发 / 分组由 TK-79 处理，这里先给足上限，避免反复误打回无关任务。
+ */
+export const HEAVY_GIT_TIMEOUT_MS = 120_000

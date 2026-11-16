@@ -187,7 +187,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 设置 / 清除 context 占用（左栏显示）；没有变化不触发 change。 */
-  setContext(sessionName: string, info: { tokens: number; limit: number; at: string } | undefined): void {
+  setContext(sessionName: string, info: { tokens: number; limit: number; at: string; model?: string } | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) return
     if (info === undefined) {
@@ -195,11 +195,17 @@ export class SessionManager extends EventEmitter {
       delete rt.contextTokens
       delete rt.contextLimit
       delete rt.contextAt
+      delete rt.actualModel
+      delete rt.actualModelAt
     } else {
-      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextAt === info.at) return
+      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextAt === info.at && rt.actualModel === info.model) return
       rt.contextTokens = info.tokens
       rt.contextLimit = info.limit
       rt.contextAt = info.at
+      if (info.model) {
+        rt.actualModel = info.model
+        rt.actualModelAt = info.at
+      }
     }
     this.emitChange()
   }
@@ -845,6 +851,7 @@ export class SessionManager extends EventEmitter {
     }
     const ok = mismatches.length === 0
     rt.envOk = ok
+    rt.reportedModel = report.model
     if (!ok) {
       // 只列键名，不含任何值。
       void this.logEvent('session_env_mismatch', sessionName, `会话 ${sessionName} 环境自检不一致：${mismatches.join(', ')}`).catch(
