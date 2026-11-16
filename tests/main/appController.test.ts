@@ -46,7 +46,7 @@ let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
-let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] }; sessionEnv?: Record<string, string>; initialPrompt?: string }>
+let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] }; sessionEnv?: Record<string, string>; initialPrompt?: string; contextLimit?: number }>
 let worktreeCalls: Array<{ role: string; branch?: string }>
 let ensureCalls: Array<{ dir: string; requireBranch?: boolean }>
 /** 测试里覆盖 claude stop 的行为 */
@@ -101,7 +101,7 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     cli: {
       start: (spec) => {
         started.push({ name: spec.name, model: spec.model })
-        startSpecs.push({ name: spec.name, profile: spec.profile, sessionEnv: spec.sessionEnv, initialPrompt: spec.initialPrompt })
+        startSpecs.push({ name: spec.name, profile: spec.profile, sessionEnv: spec.sessionEnv, initialPrompt: spec.initialPrompt, contextLimit: spec.contextLimit })
         alive.push(entry(spec.name))
         return Promise.resolve({ bgId: `bg-${spec.name}` })
       },
@@ -559,6 +559,25 @@ describe('会话 context 占用 (TK-54)', () => {
     await vi.waitFor(async () => expect((await mismatches()).filter((t) => t.includes('glm-5.3')).length).toBeGreaterThan(0), { timeout: 10_000 })
     const glm = (await mismatches()).filter((t) => t.includes('glm-5.3'))
     expect(new Set(glm).size).toBe(glm.length)
+  })
+
+  it('配置了会话上限：占用按它计算（左栏百分比），超过时不扩大窗口；占用明显回落时写一条自动压缩事件（TK-95）', async () => {
+    let tokens = 380_000
+    controller.dispose()
+    controller = makeController({ readContext: async () => ({ tokens, at: new Date().toISOString() }) })
+    await controller.openProject(1, 'alpha')
+    await controller.updateSession(1, 'worker-1', { contextLimit: 400_000 })
+    const find = async () => (await controller.getSessions(1)).find((s) => s.role === 'worker-1')
+    await controller.refreshContext()
+    expect(await find()).toMatchObject({ contextTokens: 380_000, contextLimit: 400_000, contextLimitSource: 'config', contextModelWindow: 1_000_000 })
+    tokens = 450_000 // 超过上限：保持 400k，百分比 > 100%
+    await controller.refreshContext()
+    expect(await find()).toMatchObject({ contextTokens: 450_000, contextLimit: 400_000 })
+    tokens = 60_000 // 下一轮开始时 Claude Code 自动压缩
+    await controller.refreshContext()
+    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('已自动压缩 alpha-worker-1 的上下文'))).toBe(true), { timeout: 10_000 })
+    // 没有配置上限的会话不写事件
+    expect((await controller.listEvents(1)).filter((e) => e.text.includes('已自动压缩')).every((e) => e.text.includes('alpha-worker-1'))).toBe(true)
   })
 
   it('读不到 transcript 时留空不报错；settings.contextWindow 覆盖上限', async () => {
@@ -1901,6 +1920,25 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.sessionAction(1, 'worker-1', 'restart')
     expect(started).toEqual([{ name: 'alpha-worker-1', model: 'opus' }])
     await expect(controller.updateSession(1, 'ghost', { model: 'x' })).rejects.toThrow('不属于当前项目')
+  })
+
+  it('会话 contextLimit（TK-95）：校验范围与模型窗口、写配置、重启后带入启动参数；null 清除', async () => {
+    await controller.openProject(1, 'alpha')
+    const cfgOf = async () => (await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')
+    await expect(controller.updateSession(1, 'worker-1', { contextLimit: 50_000 })).rejects.toThrow('不能低于 100k')
+    await expect(controller.updateSession(1, 'worker-1', { contextLimit: 2_000_000 })).rejects.toThrow('模型窗口')
+    expect((await cfgOf())?.contextLimit).toBeUndefined()
+    // 官方模型窗口 1M：400k 合法
+    expect(await controller.updateSession(1, 'worker-1', { contextLimit: 400_000 })).toEqual({ running: true })
+    expect((await cfgOf())?.contextLimit).toBe(400_000)
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)).toMatchObject({ name: 'alpha-worker-1', contextLimit: 400_000 })
+    // 改模型时已有上限要按新模型窗口校验：第三方模型（200k）下 400k 不合法
+    await expect(controller.updateSession(1, 'worker-1', { model: 'glm-5.3' })).rejects.toThrow('模型窗口')
+    await controller.updateSession(1, 'worker-1', { contextLimit: null })
+    expect((await cfgOf())?.contextLimit).toBeUndefined()
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)?.contextLimit).toBeUndefined()
   })
 
   it('removeWorker 有未完成任务时拒绝并列出任务', async () => {

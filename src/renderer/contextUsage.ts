@@ -37,20 +37,29 @@ const LIMIT_SOURCE_TEXT: Record<NonNullable<SessionRuntime['contextLimitSource']
   override: '设置覆盖',
   official: '官方模型默认 1M',
   'extended-suffix': '第三方模型，配置带 [1m]',
-  default: '默认值'
+  default: '默认值',
+  config: '会话配置'
 }
 
 /** 会话的 context 展示；没有读到占用（或上限不合法）返回 undefined。 */
-export function contextView(s: Pick<SessionRuntime, 'contextTokens' | 'contextLimit' | 'contextLimitSource' | 'contextAt'>): ContextView | undefined {
+export function contextView(s: Pick<SessionRuntime, 'contextTokens' | 'contextLimit' | 'contextLimitSource' | 'contextModelWindow' | 'contextAt'>): ContextView | undefined {
   const { contextTokens: tokens, contextLimit: limit } = s
   if (tokens === undefined || limit === undefined || limit <= 0) return undefined
   const pct = contextPercent(tokens, limit)
+  const configured = s.contextLimitSource === 'config'
+  const over = configured && tokens > limit
+  const source = configured
+    ? `\n上限 ${formatTokens(limit)}（配置）/ 模型窗口 ${s.contextModelWindow ? formatTokens(s.contextModelWindow) : '未知'}`
+    : s.contextLimitSource
+      ? `\n上限来源：${LIMIT_SOURCE_TEXT[s.contextLimitSource]}`
+      : ''
   const at = s.contextAt ? new Date(s.contextAt) : undefined
   const when = at && !Number.isNaN(at.getTime()) ? `\n更新于 ${at.toLocaleTimeString('zh-CN', { hour12: false })}` : ''
   return {
     text: `${formatTokens(tokens)} · ${Math.round(pct)}%`,
     barPercent: Math.max(0, Math.min(100, pct)),
-    level: contextLevel(pct),
-    title: `context 占用 ${tokens.toLocaleString('en-US')} / ${limit.toLocaleString('en-US')} token（${pct.toFixed(1)}%）${s.contextLimitSource ? `\n上限来源：${LIMIT_SOURCE_TEXT[s.contextLimitSource]}` : ''}${when}`
+    // 配置了会话上限且已超过：橙色提示，不打断当前执行；Claude Code 在下一轮开始时自动压缩
+    level: over ? 'warn' : contextLevel(pct),
+    title: `context 占用 ${tokens.toLocaleString('en-US')} / ${limit.toLocaleString('en-US')} token（${pct.toFixed(1)}%）${source}${over ? '\n已超上限，空闲后压缩' : ''}${when}`
   }
 }

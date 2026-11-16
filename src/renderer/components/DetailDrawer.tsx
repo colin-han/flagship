@@ -241,7 +241,8 @@ function NewWorkerForm(): React.JSX.Element {
         model: v.model,
         envProfile: v.envProfile,
         ...(v.name ? { name: v.name } : {}),
-        ...(v.taskFilter.trim() ? { taskFilter: v.taskFilter } : {})
+        ...(v.taskFilter.trim() ? { taskFilter: v.taskFilter } : {}),
+        ...(v.contextLimit ? { contextLimit: v.contextLimit } : {})
       })
       setNotice(rosterChangedNotice(`已新增 ${role}（${v.model}）并启动会话`))
       closeDetail()
@@ -291,7 +292,8 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
       const patch = {
         ...(v.model !== config?.model ? { model: v.model } : {}),
         ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {}),
-        ...(hasFilter && v.taskFilter.trim() !== (config?.taskFilter ?? '').trim() ? { taskFilter: v.taskFilter } : {})
+        ...(hasFilter && v.taskFilter.trim() !== (config?.taskFilter ?? '').trim() ? { taskFilter: v.taskFilter } : {}),
+        ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {})
       }
       const { running } = await window.flagship.updateSession(s.role, patch)
       setPendingRestart(running)
@@ -362,8 +364,8 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <section className="drawer-section">
           <h4>配置</h4>
           <WorkerConfigForm
-            key={`${config.model}|${config.envProfile}|${config.taskFilter ?? ''}`}
-            initial={{ model: config.model, envProfile: config.envProfile, taskFilter: config.taskFilter ?? '' }}
+            key={`${config.model}|${config.envProfile}|${config.taskFilter ?? ''}|${config.contextLimit ?? ''}`}
+            initial={{ model: config.model, envProfile: config.envProfile, taskFilter: config.taskFilter ?? '', ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}) }}
             hideTaskFilter={!hasFilter}
             submitLabel="保存配置"
             busy={busy}

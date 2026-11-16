@@ -1,4 +1,5 @@
 import type { CustomEnvProfile, EnvProfile } from '../../shared/types'
+import { CONTEXT_LIMIT_ENV } from '../../shared/contextLimit'
 import { PROXY_KEYS } from './loginEnv'
 
 // claude-official：官方订阅/直连，清掉所有会改写鉴权、端点、模型的变量。
@@ -126,9 +127,11 @@ export function cleanEnv(source: NodeJS.ProcessEnv): Record<string, string> {
 export function buildSettings(
   profile: EnvProfile,
   sessionEnv: Record<string, string> = {},
-  opts: { followUserStatusLine?: boolean } = {}
+  opts: { followUserStatusLine?: boolean; contextLimit?: number } = {}
 ): { env: Record<string, string>; crossSessionInbound: 'accept'; statusLine?: null } {
   const env: Record<string, string> = { ...sessionEnv }
+  // 会话 context 上限（TK-95）：Claude Code 原生的自动压缩窗口；profile 的键优先，仍可覆盖。
+  if (opts.contextLimit !== undefined) env[CONTEXT_LIMIT_ENV] = String(opts.contextLimit)
   for (const k of profile.clear) env[k] = ''
   Object.assign(env, profile.set)
   // 后台会话的状态栏只有用户打开终端才看得到，却每次刷新都要拉起 sh / node / ps / git 等一串进程（TK-83）。
@@ -149,6 +152,8 @@ export interface StartSpec {
   sessionEnv?: Record<string, string>
   /** true = 跟随用户配置的状态栏；缺省 / false = 关闭（settings.backgroundStatusLine） */
   followUserStatusLine?: boolean
+  /** 会话 context 上限（tokens）：经 CLAUDE_CODE_AUTO_COMPACT_WINDOW 注入，触达时自动压缩 */
+  contextLimit?: number
 }
 
 export function buildStartArgs(spec: StartSpec): string[] {
@@ -165,7 +170,7 @@ export function buildStartArgs(spec: StartSpec): string[] {
     '--append-system-prompt-file',
     spec.promptFile,
     '--settings',
-    JSON.stringify(buildSettings(spec.profile, spec.sessionEnv, { followUserStatusLine: spec.followUserStatusLine })),
+    JSON.stringify(buildSettings(spec.profile, spec.sessionEnv, { followUserStatusLine: spec.followUserStatusLine, contextLimit: spec.contextLimit })),
     ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     spec.initialPrompt
   ]

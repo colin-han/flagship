@@ -10,6 +10,8 @@ export interface SessionConfig {
   kind?: 'worker'
   /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
   taskFilter?: string
+  /** context 上限（tokens，100k–模型窗口）：触达时由 Claude Code 自动压缩；缺省 = 不限制（TK-95） */
+  contextLimit?: number
 }
 /** 创建 worktree 后在其目录中执行的钩子脚本。 */
 export interface WorktreeSetup {
@@ -231,7 +233,9 @@ export interface SessionRuntime {
   contextTokens?: number
   contextLimit?: number
   /** 上限的来源：settings 覆盖 / 官方模型默认 1M / 第三方 [1m] 后缀 / 默认值 */
-  contextLimitSource?: 'override' | 'official' | 'extended-suffix' | 'default'
+  contextLimitSource?: 'override' | 'official' | 'extended-suffix' | 'default' | 'config'
+  /** 配置了会话 contextLimit 时，该会话模型本身的窗口（左栏提示「上限 400k（配置）/ 模型窗口 1M」） */
+  contextModelWindow?: number
   contextAt?: string
   /** transcript 中最近一条主线回复的真实模型 id（API 返回）与时间（ISO）；没有回复时为空（TK-89） */
   actualModel?: string
