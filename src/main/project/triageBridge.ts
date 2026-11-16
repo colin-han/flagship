@@ -43,6 +43,11 @@ export class TriageBridge {
 
   constructor(private readonly opts: TriageBridgeOptions) {}
 
+  /** 排队中还没写出的消息数。 */
+  get pending(): number {
+    return this.queue.length
+  }
+
   /**
    * 用户输入。seq 是该输入的 user_input 事件编号：注入时首行带 `[input #seq]`，
    * triage 转发后用 route_note(inputSeq) 把转发记录关联回这条输入。

@@ -101,3 +101,15 @@ describe('终端字体与默认模型取值', () => {
     expect(defaultModelOf(view({ defaultModel: 'opus' }))).toBe('opus')
   })
 })
+
+describe('autoRestartStaleSessions（TK-65）', () => {
+  it('默认开；关闭写 false；回到默认写 null', () => {
+    const v = view()
+    expect(formOf(v).autoRestartStaleSessions).toBe(true)
+    expect(buildPatch(v, { ...formOf(v), autoRestartStaleSessions: false }).patch).toEqual({ autoRestartStaleSessions: false })
+    const off = view({ autoRestartStaleSessions: false })
+    expect(formOf(off).autoRestartStaleSessions).toBe(false)
+    expect(buildPatch(off, { ...formOf(off), autoRestartStaleSessions: true }).patch).toEqual({ autoRestartStaleSessions: null })
+    expect(buildPatch(off, formOf(off)).patch).toEqual({})
+  })
+})

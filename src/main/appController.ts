@@ -85,6 +85,7 @@ import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
 import { RestartGate } from './restartGate'
 import { LoginFlow } from './loginFlow'
+import { StaleRestarter } from './staleRestart'
 import type { LoginAction, LoginView } from '../shared/login'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
@@ -96,6 +97,7 @@ const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
+const STALE_CHECK_MS = 15_000
 const CONTEXT_CHECK_MS = 15_000
 
 /** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
@@ -210,6 +212,8 @@ interface ProjectContext {
   manuallyStopped: Set<string>
   /** agent 需要重新登录时的检测与引导流程（TK-63） */
   login: LoginFlow
+  /** 提示词落后的会话空闲时自动重启（TK-65） */
+  stale: StaleRestarter
   /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
   injectors: Map<string, SessionInjector>
   /** 各角色的专属 memory */
@@ -393,6 +397,7 @@ export class AppController {
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.branchMerged(slug, branch),
       setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
+      setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
       report: (r) => this.reportWatchdog(r),
       onError: (m) => console.error(`[巡检] ${m}`)
     })
@@ -538,7 +543,16 @@ export class AppController {
         this.pushProject(cfg.slug, IPC_PUSH.loginState, view)
       }
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login }
+    const stale = new StaleRestarter({
+      enabled: () => this.deps.settings.autoRestartStaleSessions ?? true,
+      sessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, status: s.status, promptStale: s.promptStale, authRequired: s.authRequired, stuckMinutes: s.stuckMinutes })),
+      lastUserInputAt: (name) => this.ptyHub.lastUserInputAt(name),
+      hasPendingInjection: (name) => (name === ctx.triageName ? ctx.bridge.pending > 0 : false) || (ctx.injectors.get(name)?.pending ?? 0) > 0,
+      restart: (role) => ctx.sessions.restart(role),
+      log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
+      onError: (m) => console.error(`[自动重启] ${m}`)
+    })
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
     return ctx
   }
 
@@ -1048,6 +1062,7 @@ export class AppController {
 
   async ptyWrite(windowId: WindowId, name: string, data: string): Promise<void> {
     this.requireSessionName(windowId, name)
+    this.ptyHub.noteUserInput(name) // 窗口里的终端输入：用户在键入
     this.ptyHub.write(name, data)
   }
 
@@ -1615,6 +1630,27 @@ export class AppController {
     return report
   }
 
+  // ---- 提示词落后的会话自动重启（TK-65） ----
+
+  private staleTimer: ReturnType<typeof setInterval> | undefined
+
+  /** 开始定期检查：提示词落后的会话在空闲时自动重启（设置 autoRestartStaleSessions，默认开）。 */
+  startStaleRestarts(): void {
+    this.staleTimer ??= setInterval(() => void this.runStaleRestarts(), STALE_CHECK_MS)
+  }
+
+  /** 立即检查一轮（测试 / 手动触发）：对正在使用的项目各自串行地自动重启至多一个会话。 */
+  async runStaleRestarts(): Promise<void> {
+    for (const ctx of this.contexts.values()) {
+      if (!ctx.activated) continue
+      try {
+        await ctx.stale.tick()
+      } catch (e) {
+        console.error(`[自动重启] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e))
+      }
+    }
+  }
+
   // ---- agent 需要重新登录（TK-63） ----
 
   /** 用该 profile 的环境探测凭据是否有效；CLI 没有实现探测（测试替身）时视为有效。 */
@@ -1934,6 +1970,8 @@ export class AppController {
     this.reviewTimer = undefined
     if (this.watchdogTimer) clearInterval(this.watchdogTimer)
     this.watchdogTimer = undefined
+    if (this.staleTimer) clearInterval(this.staleTimer)
+    this.staleTimer = undefined
     if (this.contextTimer) clearInterval(this.contextTimer)
     this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
