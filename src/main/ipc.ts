@@ -72,6 +72,8 @@ const settingsPatch = z
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),
     backgroundStatusLine: opt(z.boolean()),
+    preventIdleSleep: opt(z.boolean()),
+    sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),
     longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
     taskReviewIntervalMin: opt(z.number()),
     gitAutoFetchMin: opt(z.number()),
@@ -208,6 +210,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getSettings, () => c.getSettings())
   handle(IPC.getRestartGate, () => c.getRestartGate())
   handle(IPC.getAppLocation, () => c.getAppLocation())
+  handle(IPC.getSleepGuard, () => c.getSleepGuard())
   handle(IPC.costSummary, (_e, q: unknown) => c.costSummary(parse(costSummaryQuery, q, 'query')))
   handle(IPC.costByTask, (_e, q: unknown) => c.costByTask(parse(costByTaskQuery, q, 'query')))
   handle(IPC.costTimeline, (_e, q: unknown) => c.costTimeline(parse(costTimelineQuery, q, 'query')))

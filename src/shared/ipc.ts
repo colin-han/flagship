@@ -1,6 +1,7 @@
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
+  SleepGuardInfo,
   AppSettings,
   Attachment,
   Discussion,
@@ -229,6 +230,9 @@ export interface FlagshipApi {
   installUpdate(): Promise<InstallOutcome>
   /** 立即重启 app（安装完成后使新版本生效；有待切换的新版本时同时启动回滚守护）。 */
   relaunchApp(): Promise<void>
+  /** 阻止系统空闲休眠的当前状态（TK-98）。 */
+  getSleepGuard(): Promise<SleepGuardInfo>
+  onSleepGuard(cb: (info: SleepGuardInfo) => void): Unsubscribe
   /** 当前运行位置；非正式位置时带警告文案与可切换的已安装版本。 */
   getAppLocation(): Promise<AppLocationInfo>
   /** 退出当前实例并启动已安装的正式版本（没有已安装版本时抛错）。 */
@@ -339,6 +343,7 @@ export const IPC = {
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',
+  getSleepGuard: 'flagship:getSleepGuard',
   costSummary: 'flagship:costSummary',
   costByTask: 'flagship:costByTask',
   costTimeline: 'flagship:costTimeline',
@@ -368,6 +373,7 @@ export const IPC_PUSH = {
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
+  sleepGuard: 'flagship:push:sleepGuard',
   costUpdated: 'flagship:push:costUpdated',
   settingsChanged: 'flagship:push:settingsChanged',
   stopping: 'flagship:push:stopping',

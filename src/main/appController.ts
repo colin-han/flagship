@@ -29,6 +29,7 @@ import {
 } from './git/gitService'
 import type {
   AppLocationInfo,
+  SleepGuardInfo,
   Attachment,
   Discussion,
   DiscussionStatus,
@@ -104,6 +105,7 @@ import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
+import { countUnfinishedForSleep, SleepGuard, type SleepBlocker } from './sleepGuard'
 import { matchesConfiguredModel } from '../shared/modelName'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../shared/cost'
 import { defaultSessions, defaultWorktreeRoot, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
@@ -211,6 +213,12 @@ export interface AppControllerDeps {
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
   probeMcp?: () => Promise<boolean>
+  /** 阻止系统空闲休眠（Electron 的 powerSaveBlocker）；缺省不阻止（测试 / 非 Electron 环境） */
+  sleepBlocker?: SleepBlocker
+  /** 是否使用电池供电（powerMonitor.isOnBatteryPower） */
+  onBattery?: () => boolean
+  /** 测试注入：阻止休眠状态变化的去抖（毫秒），缺省 10 秒 */
+  sleepDebounceMs?: number
   /** 测试注入：进程快照、发信号、load average（缺省为真实的 ps / process.kill / os.loadavg） */
   proc?: {
     scan?: () => Promise<ProcInfo[]>
@@ -263,6 +271,9 @@ const USER = 'user'
 const MAX_APP_ERRORS = 50
 const APP_EVENT_ACTOR = 'flagship'
 const ALIVE: ReadonlySet<SessionRuntime['status']> = new Set(['busy', 'idle', 'waiting'])
+/** 影响"未完成任务数"的事件：任务创建 / 状态变化 / 合并流转。 */
+const SLEEP_GUARD_KINDS: ReadonlySet<EventKind> = new Set(['task_created', 'task_updated', 'merge_requested', 'merge_result'])
+const SLEEP_GUARD_CHECK_MS = 60_000
 const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
   'discussion_created',
   'discussion_replied',
@@ -309,6 +320,8 @@ export class AppController {
   private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
   private readonly cost: CostService
+  private readonly sleepGuard: SleepGuard
+  private sleepTimer: ReturnType<typeof setInterval> | undefined
   /** 已报告过模型不一致的会话 → 当时的真实模型（去重） */
   private readonly modelMismatchReported = new Map<string, string>()
   private releaseTimer: ReturnType<typeof setInterval> | undefined
@@ -435,6 +448,15 @@ export class AppController {
       confirm: (info) => this.confirmRelease(info)
     })
     this.contextReader = deps.readContext ?? createContextReader()
+    this.sleepGuard = new SleepGuard({
+      blocker: deps.sleepBlocker ?? { start: () => 0, stop: () => undefined },
+      enabled: () => this.deps.settings.preventIdleSleep !== false,
+      count: () => this.countUnfinishedTasks(),
+      ...(deps.onBattery ? { onBattery: deps.onBattery } : {}),
+      ...(deps.sleepDebounceMs !== undefined ? { debounceMs: deps.sleepDebounceMs } : {}),
+      onChange: (info) => this.deps.host.broadcast(IPC_PUSH.sleepGuard, info),
+      onError: (m) => console.error(`[休眠] ${m}`)
+    })
     this.cost = new CostService({
       dataDir: deps.paths.dataDir,
       projectDir: (slug) => deps.paths.projectDir(slug),
@@ -704,6 +726,7 @@ export class AppController {
     ctx.pushListener = (e: FlagshipEvent) => {
       this.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
+      if (SLEEP_GUARD_KINDS.has(e.kind)) void this.sleepGuard.refresh()
     }
     ctx.events.on('event', ctx.pushListener)
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
@@ -1415,6 +1438,41 @@ export class AppController {
     } catch (e) {
       console.error(`[memory] 重写 ${role} 的提示词失败：`, errMsg(e))
     }
+  }
+
+  // ---- 阻止系统空闲休眠（TK-98） ----
+
+  /** 所有已加载项目的未完成任务数（排除 notBefore 太久之后的暂停任务）。 */
+  private async countUnfinishedTasks(): Promise<number> {
+    const maxMs = (this.deps.settings.sleepGuardNotBeforeHours ?? 2) * 3_600_000
+    const now = Date.now()
+    let total = 0
+    for (const ctx of this.contexts.values()) total += countUnfinishedForSleep(await ctx.board.listTasks(), now, maxMs)
+    return total
+  }
+
+  getSleepGuard(): SleepGuardInfo {
+    return this.sleepGuard.info
+  }
+
+  /** 开始定时复查（notBefore 阈值、电池状态会随时间变化）并做一次初始判定。 */
+  startSleepGuard(): void {
+    void this.sleepGuard.refresh()
+    this.sleepTimer ??= setInterval(() => void this.sleepGuard.refresh(), SLEEP_GUARD_CHECK_MS)
+  }
+
+  /** 系统休眠恢复：时间线记一条，并立即触发一次巡检与调度（休眠期间它们都暂停了）。 */
+  async noteSystemSleep(sleptMs: number): Promise<void> {
+    if (sleptMs < 60_000) return
+    const minutes = Math.round(sleptMs / 60_000)
+    for (const ctx of this.contexts.values()) {
+      ctx.events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `系统曾休眠约 ${minutes} 分钟，期间 agent 暂停；已恢复并触发一次巡检与调度` })
+        .catch((e: unknown) => console.error('[休眠] 写入事件失败：', errMsg(e)))
+    }
+    await this.runWatchdog()
+    await this.checkDispatch()
+    void this.sleepGuard.refresh()
   }
 
   // ---- 成本统计（TK-72） ----
@@ -2390,6 +2448,7 @@ export class AppController {
       configureProfiles({ custom: saved.envProfiles ?? {} })
       const view = await this.getSettings()
       this.deps.host.broadcast(IPC_PUSH.settingsChanged, view)
+      void this.sleepGuard.refresh() // 开关 / 阈值可能变了
       return view
     }
     const result = this.settingsChain.then(run, run)
@@ -2460,6 +2519,9 @@ export class AppController {
     if (this.staleTimer) clearInterval(this.staleTimer)
     this.staleTimer = undefined
     this.cost.dispose()
+    this.sleepGuard.dispose()
+    if (this.sleepTimer) clearInterval(this.sleepTimer)
+    this.sleepTimer = undefined
     this.agentsPoller?.dispose()
     if (this.execLogTimer) clearInterval(this.execLogTimer)
     this.execLogTimer = undefined
