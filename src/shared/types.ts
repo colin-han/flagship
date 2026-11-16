@@ -235,3 +235,13 @@ export interface AppSettings {
 }
 
 export type SettingsPatch = { [K in keyof AppSettings]?: AppSettings[K] | null }
+
+/** app 当前运行位置（界面据此显示"非正式位置"警告与切换入口）。 */
+export interface AppLocationInfo {
+  /** 是否在正式位置（自更新只在此启用） */
+  official: boolean
+  /** 横幅文案；official 或 dev 模式时为空 */
+  message?: string
+  /** 已安装的正式版本路径；有则可切换 */
+  installedPath?: string
+}

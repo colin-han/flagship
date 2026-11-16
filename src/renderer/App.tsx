@@ -10,6 +10,7 @@ import { ProjectSettings } from './components/ProjectSettings'
 import { SettingsPanel } from './components/SettingsPanel'
 import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
+import { AppLocationBanner } from './components/AppLocationBanner'
 import { RestartDialog } from './components/RestartDialog'
 
 function ErrorBanner(): React.JSX.Element | null {
@@ -68,6 +69,7 @@ export function App(): React.JSX.Element {
       <LoadingScreen />
       <ErrorBanner />
       <RestartNotice />
+      <AppLocationBanner />
       <RestartDialog />
       {stopping ? (
         <div className="stopping-overlay" role="status">

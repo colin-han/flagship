@@ -27,6 +27,7 @@ import {
   resolveSessionCwd as realResolveSessionCwd
 } from './git/gitService'
 import type {
+  AppLocationInfo,
   Attachment,
   Discussion,
   DiscussionStatus,
@@ -76,6 +77,7 @@ import {
 import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
 import { connectedCount, type LoadingState } from '../shared/loading'
 import { Releaser } from './update/release'
+import { describeLocation, type AppLocation } from './update/appLocation'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
@@ -134,6 +136,8 @@ export interface WindowHost {
   confirm: (windowId: number, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
   /** 重启 app */
   relaunch: () => void
+  /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
+  switchTo?: (appPath: string) => void
   /** 窗口是否处于前台（获得焦点） */
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
@@ -152,6 +156,8 @@ export interface UpdateDeps {
   spawnWatchdog?: SpawnWatchdog
   /** 当前运行的 Flagship.app 路径（回滚守护用） */
   appBundlePath?: string
+  /** 启动时判定的运行位置 */
+  location?: AppLocation
   intervalMs?: number
 }
 
@@ -1612,6 +1618,20 @@ export class AppController {
     this.releaseTimer ??= setInterval(() => void this.releaser.refresh(), RELEASE_CHECK_MS)
 
     void this.updater.start().catch((e: unknown) => console.error('[更新] 启动更新检查失败：', errMsg(e)))
+  }
+
+  getAppLocation(): AppLocationInfo {
+    const loc = this.deps.update?.location
+    if (!loc) return { official: true }
+    const message = describeLocation(loc)
+    return { official: loc.official, ...(message ? { message } : {}), ...(loc.installedPath ? { installedPath: loc.installedPath } : {}) }
+  }
+
+  async switchToInstalled(): Promise<void> {
+    const path = this.deps.update?.location?.installedPath
+    if (!path) throw new Error('没有找到已安装的正式版本')
+    if (!this.deps.host.switchTo) throw new Error('当前环境不支持切换')
+    this.deps.host.switchTo(path)
   }
 
   async getUpdateStatus(windowId: WindowId): Promise<UpdateState> {

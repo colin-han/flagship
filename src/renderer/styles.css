@@ -229,6 +229,7 @@ button, select, textarea { font: inherit; color: inherit; }
 /* 新版本横幅（A1） */
 .update-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 12px; background: var(--bg-active); border-bottom: 1px solid var(--accent); font-size: 12px; }
 .update-banner.failed { border-bottom-color: var(--red); }
+.update-banner.warn { border-bottom-color: var(--orange); }
 
 /* 时间线事件折叠分组 */
 .event-group { border-left: 3px solid var(--border); border-radius: 0 4px 4px 0; background: var(--bg-panel); }
