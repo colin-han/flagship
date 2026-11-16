@@ -318,6 +318,10 @@ export interface AppSettings {
   autoRestartStaleSessions?: boolean
   /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
   backgroundStatusLine?: boolean
+  /** 有未完成任务时阻止系统空闲休眠（默认 true）；TK-98 */
+  preventIdleSleep?: boolean
+  /** 被释放（暂停）的任务 notBefore 距现在超过多少小时就不计入"未完成"（默认 2）；TK-98 */
+  sleepGuardNotBeforeHours?: number
   /** 新建项目 / 新增 worker 时的默认模型 */
   defaultModel?: string
   /** 终端字号与行高（缺省用内置默认） */
@@ -332,6 +336,16 @@ export interface AppSettings {
 }
 
 export type SettingsPatch = { [K in keyof AppSettings]?: AppSettings[K] | null }
+
+/** 阻止系统空闲休眠的状态（TK-98）：生效时左栏显示 ☕。 */
+export interface SleepGuardInfo {
+  /** 是否正在阻止空闲休眠 */
+  active: boolean
+  /** 未完成任务数（所有已加载项目） */
+  count: number
+  /** 是否使用电池供电：合盖仍会休眠，需接电源并外接显示器 */
+  onBattery: boolean
+}
 
 /** app 当前运行位置（界面据此显示"非正式位置"警告与切换入口）。 */
 export interface AppLocationInfo {

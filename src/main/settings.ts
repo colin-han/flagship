@@ -141,7 +141,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, longRunExclude, agentsPoll } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -169,6 +169,12 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (longRunExclude !== undefined && (!Array.isArray(longRunExclude) || longRunExclude.some((x) => typeof x !== 'string' || x === ''))) {
     throw new Error(`${file} 中 longRunExclude 必须是非空字符串数组`)
   }
+  if (preventIdleSleep !== undefined && typeof preventIdleSleep !== 'boolean') {
+    throw new Error(`${file} 中 preventIdleSleep 必须是布尔值`)
+  }
+  if (sleepGuardNotBeforeHours !== undefined && (typeof sleepGuardNotBeforeHours !== 'number' || !Number.isFinite(sleepGuardNotBeforeHours) || sleepGuardNotBeforeHours < 0)) {
+    throw new Error(`${file} 中 sleepGuardNotBeforeHours 必须是非负数（小时）`)
+  }
   if (backgroundStatusLine !== undefined && typeof backgroundStatusLine !== 'boolean') {
     throw new Error(`${file} 中 backgroundStatusLine 必须是布尔值`)
   }
@@ -193,6 +199,8 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     defaultModel,
     autoRestartStaleSessions,
     backgroundStatusLine,
+    preventIdleSleep,
+    sleepGuardNotBeforeHours,
     longRunExclude,
     agentsPoll: parseAgentsPoll(agentsPoll, file),
     terminal: parseTerminal(terminal, file),
@@ -258,6 +266,8 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   watchdog: 'restart-app',
   autoRestartStaleSessions: 'immediate',
   backgroundStatusLine: 'sessions',
+  preventIdleSleep: 'immediate',
+  sleepGuardNotBeforeHours: 'immediate',
   longRunExclude: 'immediate',
   agentsPoll: 'restart-app',
   contextWindow: 'restart-app',

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import type { SleepGuardInfo, AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
 import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
@@ -48,6 +48,8 @@ interface UiState {
   restartProgress: RestartProgress | null
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
   restartGate: GateView
+  /** 阻止系统空闲休眠的状态（TK-98）；未取到为 null */
+  sleepGuard: SleepGuardInfo | null
   appErrors: string[]
   /** 启动加载状态（main 按窗口推送）；null = 不显示加载页 */
   loading: LoadingState | null
@@ -190,6 +192,7 @@ export const useStore = create<UiState>((set, get) => {
     restartDialog: null,
     restartProgress: null,
     restartGate: { gate: IDLE_GATE },
+    sleepGuard: null,
     appErrors: [],
     loading: null,
     loadingShownAt: undefined,
@@ -322,6 +325,7 @@ export const useStore = create<UiState>((set, get) => {
         }),
         api.onOpenRestartDialog(() => get().openRestartDialog({ kind: 'all' })),
         api.onRestartGate((restartGate) => set({ restartGate })),
+        api.onSleepGuard((sleepGuard) => set({ sleepGuard })),
         api.onOpenSettings(() => get().openSettings()),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
@@ -345,6 +349,10 @@ export const useStore = create<UiState>((set, get) => {
             .getLoginState()
             .then((login) => set({ login }))
             .catch(() => undefined) // 窗口还没有项目时会报错，忽略
+          void api
+            .getSleepGuard()
+            .then((sleepGuard) => set({ sleepGuard }))
+            .catch(() => undefined)
           void api
             .getRestartGate()
             .then((restartGate) => set({ restartGate }))
