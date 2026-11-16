@@ -1,4 +1,5 @@
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process'
+import { recordExec } from '../execStats'
 import { mkdir, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -19,8 +20,10 @@ export interface SetupChild {
 export type SetupSpawn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdout: number }) => SetupChild
 export type KillGroup = (pid: number, signal: NodeJS.Signals) => void
 
-const defaultSpawn: SetupSpawn = (cmd, args, opts): ChildProcess =>
-  realSpawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', opts.stdout, opts.stdout] })
+const defaultSpawn: SetupSpawn = (cmd, args, opts): ChildProcess => {
+  recordExec('worktree-setup')
+  return realSpawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', opts.stdout, opts.stdout] })
+}
 
 const defaultKill: KillGroup = (pid, signal) => {
   try {

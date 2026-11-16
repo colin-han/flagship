@@ -26,6 +26,8 @@ import {
   type TaskSort
 } from '../costLogic'
 import { CostChart, CostLegend } from './CostCharts'
+import { ProjectIconView } from '../components/ProjectIconView'
+import type { ProjectConfig } from '@shared/types'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 type Tab = 'overview' | 'agents' | 'tasks'
@@ -220,7 +222,7 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
   )
 }
 
-function AgentTable({ summary, onPickAgent }: { summary: CostSummary; onPickAgent: (role: string) => void }): React.JSX.Element {
+function AgentTable({ summary, configs, onPickAgent }: { summary: CostSummary; configs: ReadonlyMap<string, ProjectConfig>; onPickAgent: (role: string) => void }): React.JSX.Element {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const total = summary.totals.costUsd
   if (summary.projects.length === 0) return <div className="empty-hint">没有项目数据</div>
@@ -262,7 +264,7 @@ function AgentTable({ summary, onPickAgent }: { summary: CostSummary; onPickAgen
             <Fragment key={p.slug}>
               <tr className="cost-project-row" onClick={() => setOpen((o) => { const n = new Set(o); if (n.has(p.slug)) n.delete(p.slug); else n.add(p.slug); return n })} aria-expanded={expanded}>
                 <td>
-                  <span className="caret">{expanded ? '▾' : '▸'}</span> {p.name}
+                  <span className="caret">{expanded ? '▾' : '▸'}</span> <span className="cost-project-name">{configs.get(p.slug) ? <ProjectIconView project={configs.get(p.slug) as ProjectConfig} size={18} /> : null}{p.name}</span>
                 </td>
                 <td />
                 <td className="num">
@@ -410,6 +412,17 @@ export function CostApp(): React.JSX.Element {
   const everything = data?.summary
   const projects = useMemo(() => everything?.projects ?? [], [everything])
   const visible = useMemo(() => (everything ? filterSummary(everything, selected) : null), [everything, selected])
+  const [configs, setConfigs] = useState<ReadonlyMap<string, ProjectConfig>>(new Map())
+  useEffect(() => {
+    let alive = true
+    window.flagship
+      .listProjects()
+      .then((list) => alive && setConfigs(new Map(list.map((c) => [c.slug, c]))))
+      .catch(() => undefined) // 图标取不到时只是不显示
+    return () => {
+      alive = false
+    }
+  }, [])
   const names = useMemo(() => new Map(projects.map((p) => [p.slug, p.name])), [projects])
   const toggleProject = (slug: string): void => {
     const current = selected ?? new Set(projects.map((p) => p.slug))
@@ -459,7 +472,7 @@ export function CostApp(): React.JSX.Element {
               <div className="cost-project-menu" role="menu">
                 {projects.map((p) => (
                   <label key={p.slug}>
-                    <input type="checkbox" checked={selected === null || selected.has(p.slug)} onChange={() => toggleProject(p.slug)} /> {p.name}
+                    <input type="checkbox" checked={selected === null || selected.has(p.slug)} onChange={() => toggleProject(p.slug)} /> {configs.get(p.slug) ? <ProjectIconView project={configs.get(p.slug) as ProjectConfig} size={16} /> : null} {p.name}
                   </label>
                 ))}
                 <button type="button" className="link-button" onClick={() => setSelected(null)}>
@@ -496,7 +509,7 @@ export function CostApp(): React.JSX.Element {
           tab === 'overview' ? (
             <Overview data={{ ...data, summary: visible }} series={series} setSeries={setSeries} expandWorkers={expandWorkers} setExpandWorkers={setExpandWorkers} />
           ) : tab === 'agents' ? (
-            <AgentTable summary={visible} onPickAgent={(role) => { setAgentFilter(role); setTab('tasks') }} />
+            <AgentTable summary={visible} configs={configs} onPickAgent={(role) => { setAgentFilter(role); setTab('tasks') }} />
           ) : (
             <TaskTable data={data.byTask} projectNames={names} agent={agentFilter} setAgent={setAgentFilter} openTask={openTask} />
           )

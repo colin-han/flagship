@@ -10,6 +10,7 @@
 - **调整优先级**：`task_update(id, priority="P0"|"P1"|"P2")`；
 - **改标题**：`task_update(id, title="新标题")`；
 - **取消任务**：`task_update(id, status="cancelled")`（已合并 / 已取消的任务不能再取消）；
+- **暂停 / 释放任务**：用户要求某个进行中（或被打回）的任务推迟、先放一放时，`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间，可选>")`：必须写原因；保留分支与指定执行者、清空负责人；有 `notBefore` 时此前不会被派发。负责人之后 `task_claim` 会沿用原分支。
 - **指派 / 取消指派执行者**：用户说"把 TK-x 给 ui-worker"时 `task_update(id, worker="<会话名>")`（指定后只有该 worker 能认领；会话名取 `agent_list()` 里的完整名字）；说"取消指派"时 `task_update(id, worker="")`；
 - **追加备注或说明**：`task_update(id, note="…")`；
 - **查询并汇报**：`task_list` / `task_get` 查到后，用 `message_to_user` 简明汇报任务状态、负责人和进展（要让用户看到就必须发 `message_to_user`）。
@@ -81,6 +82,7 @@ app 会在存在闲置 worker 且有待认领任务时（新任务创建、worke
 
 0. **先调 `worker_list()` 与 `task_list(status="todo")` 取实时数据**（worker 名单、状态、是否闲置、取任务范围全文、待认领任务），以它们为准，不要依赖事件文本或静态名单。
 1. 按优先级（P0 → P2）逐个处理待认领任务，在**闲置 worker** 中选择：
+   - 已暂停且 `notBefore` 还没到的任务（`task_list` 里标「已暂停」）不派；
    - 已指定执行者的任务只派给指定者（指定者不在闲置名单里就不派，等它闲下来）；
    - 有专长（taskFilter）的 worker 只派符合其范围的任务（`project_info()` 能看到完整取任务范围）；通用 worker 接其余任务；
    - 有多个候选时优先专长匹配者。

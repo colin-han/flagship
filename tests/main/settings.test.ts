@@ -21,6 +21,13 @@ describe('parseSettings 校验', () => {
       parseSettings({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 }, f)
     ).toMatchObject({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 })
   })
+  it('agentsPoll：四个间隔均为不小于 1000 的整数毫秒，其余报错（TK-81）', () => {
+    expect(parseSettings({ agentsPoll: { steadyMs: 15_000, fastMs: 1000 } }, f).agentsPoll).toEqual({ steadyMs: 15_000, fastMs: 1000 })
+    expect(parseSettings({}, f).agentsPoll).toBeUndefined()
+    expect(() => parseSettings({ agentsPoll: { steadyMs: 500 } }, f)).toThrow('agentsPoll.steadyMs')
+    expect(() => parseSettings({ agentsPoll: { x: 5000 } }, f)).toThrow('不支持字段 x')
+    expect(() => parseSettings({ agentsPoll: 3 }, f)).toThrow('agentsPoll 必须是对象')
+  })
   it('costPrices：模型 → 四项非负单价，其余报错（TK-72）', () => {
     const price = { input: 1, output: 2, cacheWrite: 3, cacheRead: 0.5 }
     expect(parseSettings({ costPrices: { 'claude-x': price } }, f).costPrices).toEqual({ 'claude-x': price })
@@ -39,6 +46,12 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ contextWindow: { huge: 1 } }, f)).toThrow('不支持字段 huge')
     expect(() => parseSettings({ contextWindow: 3 }, f)).toThrow('contextWindow 必须是对象')
   })
+  it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
+    expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
+    expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()
+    expect(() => parseSettings({ backgroundStatusLine: 'on' }, f)).toThrow('backgroundStatusLine')
+  })
+
   it('autoRestartStaleSessions：布尔值通过，非布尔报错', () => {
     expect(parseSettings({ autoRestartStaleSessions: false }, f).autoRestartStaleSessions).toBe(false)
     expect(parseSettings({}, f).autoRestartStaleSessions).toBeUndefined()

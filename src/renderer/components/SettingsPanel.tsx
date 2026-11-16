@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import type { SettingEffect, SettingsView } from '@shared/ipc'
-import type { CustomEnvProfile, SettingsPatch } from '@shared/types'
+import type { CustomEnvProfile, ExecStatsView, SettingsPatch } from '@shared/types'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
+import { execStatsText } from '../loadLogic'
 import { buildPatch, EFFECT_LABEL, formOf, parseProfileText, profileToText, secretStatus, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 
 function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Element | null {
@@ -232,6 +233,12 @@ export function SettingsPanel(): React.JSX.Element {
               提示词已更新的会话在空闲时自动重启（空闲 ≥ 1 分钟、2 分钟内没人在其终端键入；关闭后保留「需重启」提示与手动重启入口） <Effect kind={eff('autoRestartStaleSessions')} />
             </span>
           </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={form.backgroundStatusLine} onChange={(e) => patchForm({ backgroundStatusLine: e.target.checked })} />
+            <span>
+              后台会话跟随用户配置的状态栏（默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到） <Effect kind={eff('backgroundStatusLine')} />
+            </span>
+          </label>
           <Row label="claude 可执行文件路径" effect={eff('claudePath')} hint="留空 = 自动查找">
             <input value={form.claudePath} onChange={(e) => patchForm({ claudePath: e.target.value })} placeholder="/usr/local/bin/claude" />
           </Row>
@@ -278,6 +285,7 @@ export function SettingsPanel(): React.JSX.Element {
           <Row label="MCP 端口" effect={eff('mcpPort')} error={errors['mcpPort']} hint={`留空 = ${d.mcpPort}。修改后需重启 app，且运行中的会话需重启才能连上新端口`}>
             <input value={form.mcpPort} onChange={(e) => patchForm({ mcpPort: e.target.value })} inputMode="numeric" placeholder={String(d.mcpPort)} />
           </Row>
+          <ExecStats />
         </fieldset>
 
         {error ? (
@@ -311,6 +319,34 @@ export function SettingsPanel(): React.JSX.Element {
         <h4>新增自定义 profile</h4>
         <ProfileEditor name={null} initial={{ set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} />
       </fieldset>
+    </div>
+  )
+}
+
+/** 主进程创建子进程的统计（TK-81）：端点安全软件会检查每次 exec，这里按来源看次数；可清零重新计数。 */
+function ExecStats(): React.JSX.Element {
+  const [stats, setStats] = useState<ExecStatsView | null>(null)
+  const load = (reset: boolean): void => {
+    window.flagship
+      .getExecStats(reset)
+      .then(setStats)
+      .catch(() => undefined)
+  }
+  return (
+    <div className="exec-stats">
+      <div className="row">
+        <button type="button" className="btn" onClick={() => load(false)}>
+          查看子进程创建统计
+        </button>
+        <button type="button" className="btn" onClick={() => load(true)} title="返回当前统计后清零重新计数">
+          读取并清零
+        </button>
+      </div>
+      {stats ? (
+        <div className="hint" data-testid="exec-stats">
+          {execStatsText(stats)}
+        </div>
+      ) : null}
     </div>
   )
 }

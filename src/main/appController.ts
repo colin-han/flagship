@@ -38,6 +38,7 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
+  ExecStatsView,
   SystemLoadInfo,
   SettingsPatch,
   Task,
@@ -64,6 +65,8 @@ import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, type TranscriptUsage } from './session/contextUsage'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
+import { execSnapshot, formatExecStats, resetExecStats, takeLogWindow } from './execStats'
+import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from './session/agentsPoller'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -80,6 +83,7 @@ import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDi
 import { connectedCount, type LoadingState } from '../shared/loading'
 import { checkReleases, commitOf } from './project/releaseTracking'
 import { effectiveReleaseBranch } from '../shared/release'
+import { InterventionTracker } from './session/intervention'
 import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from './git/gitStatus'
 import type { BranchCompare, GitSnapshot } from '../shared/git'
 import path from 'node:path'
@@ -126,6 +130,13 @@ export function probeLocalMcp(port: number, timeoutMs = 3000): Promise<boolean> 
   })
 }
 
+/** Git 快照里各 worktree 状态的缓存时长：合并连续触发的刷新（TK-81） */
+const GIT_CACHE_MS = 8000
+/** 子进程创建次数的日志间隔 */
+const EXEC_LOG_MS = 5 * 60_000
+/** 巡检进程扫描（ps）的最小间隔 */
+const PROC_SCAN_MIN_MS = 50_000
+
 export type PtySpawner = (
   file: string,
   args: string[],
@@ -152,6 +163,8 @@ export interface WindowHost {
   relaunch: () => void
   /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
   switchTo?: (appPath: string) => void
+  /** 是否有可见（未最小化、未隐藏）的窗口；缺省视为可见 */
+  anyVisible?: () => boolean
   /** 窗口是否处于前台（获得焦点） */
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
@@ -320,6 +333,9 @@ export class AppController {
   private readonly pendingDetail = new Map<WindowId, string>()
   /** 有未提交输入或进行中提交的窗口：任一存在时自动重启等待（终端里的输入属于 claude 会话本身，不计入） */
   private readonly restartBlocked = new Set<WindowId>()
+  /** 终端干预状态（TK-87） */
+  private readonly interventions = new InterventionTracker()
+  private interventionChain: Promise<void> = Promise.resolve()
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
@@ -450,7 +466,7 @@ export class AppController {
           return undefined // 没有 MERGE_HEAD（或不是 git 目录）
         }
       },
-      processes: () => (deps.proc?.scan ?? scanProcesses)(),
+      processes: () => this.throttledScan(),
       longRunExclude: () => [...DEFAULT_LONGRUN_EXCLUDE, ...(deps.settings.longRunExclude ?? [])],
       loadAvg: () => deps.proc?.loadAvg?.() ?? { load1: loadavg()[0], cores: Math.max(1, cpus().length) },
       setMerging: (slug, session, info) => this.contexts.get(slug)?.sessions.setMerging(session, info),
@@ -487,6 +503,33 @@ export class AppController {
       pathEnv: this.baseEnv.PATH ?? ''
     })
     return this.binary
+  }
+
+  private agentsPoller: AgentsPoller | undefined
+  private execLogTimer: ReturnType<typeof setInterval> | undefined
+  private procCache: { at: number; procs: ProcInfo[] } | undefined
+
+  /** 巡检用的进程快照：每 PROC_SCAN_MIN_MS 最多扫描一次（`ps` 在端点安全软件下代价高，TK-81）。终止命令用实时扫描，不走这里。 */
+  private async throttledScan(): Promise<ProcInfo[]> {
+    const now = Date.now()
+    if (this.procCache && now - this.procCache.at < PROC_SCAN_MIN_MS) return this.procCache.procs
+    const procs = await (this.deps.proc?.scan ?? scanProcesses)()
+    this.procCache = { at: now, procs }
+    return procs
+  }
+
+  /** app 级共享的会话列表轮询（TK-81）；测试用 session.pollMs 指定间隔时沿用各项目自己的定时器。 */
+  private agentsFeed(): AgentsFeed | undefined {
+    if (this.deps.session?.pollMs !== undefined) return undefined
+    this.agentsPoller ??= new AgentsPoller({
+      list: () => this.cli().listAlive(),
+      intervals: () => ({ ...DEFAULT_AGENTS_POLL, ...this.deps.settings.agentsPoll }),
+      transient: () => [...this.contexts.values()].some((c) => c.activated && (c.sessions.isTransient() || c.login.isBusy())),
+      visible: () => this.deps.host.anyVisible?.() ?? true,
+      openProjects: () => [...this.contexts.values()].filter((c) => c.activated).length,
+      onError: (m) => console.error('[轮询]', m)
+    })
+    return this.agentsPoller
   }
 
   private cli(): ClaudeCli {
@@ -565,6 +608,7 @@ export class AppController {
       ...this.deps.session,
       setup: this.setup,
       cli: this.cli(),
+      feed: this.agentsFeed(),
       events,
       paths,
       project: cfg,
@@ -573,7 +617,8 @@ export class AppController {
       promptFileFor: (role) => promptFilePath(dir, role),
       promptVersionFor: (role) => readPromptVersion(dir, role),
       initialPromptFor,
-      sessionEnv: this.sessionEnv
+      sessionEnv: this.sessionEnv,
+      followUserStatusLine: () => this.deps.settings.backgroundStatusLine === true
     })
     const bridge = new TriageBridge({
       write: (name, text) => this.ptyHub.write(name, text),
@@ -604,7 +649,8 @@ export class AppController {
     const stale = new StaleRestarter({
       enabled: () => this.deps.settings.autoRestartStaleSessions ?? true,
       sessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, status: s.status, promptStale: s.promptStale, authRequired: s.authRequired, stuckMinutes: s.stuckMinutes })),
-      lastUserInputAt: (name) => this.ptyHub.lastUserInputAt(name),
+      // 正在干预的会话视为"用户刚刚在键入"：不会被自动重启（TK-65）
+      lastUserInputAt: (name) => (this.interventions.isActive(name) ? Date.now() : this.ptyHub.lastUserInputAt(name)),
       hasPendingInjection: (name) => (name === ctx.triageName ? ctx.bridge.pending > 0 : false) || (ctx.injectors.get(name)?.pending ?? 0) > 0,
       restart: (role) => ctx.sessions.restart(role),
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
@@ -725,6 +771,7 @@ export class AppController {
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
     this.cost.subscribe(windowId, false)
+    this.recordIntervention(this.interventions.clearWindow(windowId), this.contextOf(windowId))
     this.pendingDetail.delete(windowId)
     this.loading.delete(windowId)
     if (this.restartBlocked.delete(windowId)) {
@@ -1168,8 +1215,45 @@ export class AppController {
     return this.ptyHub.snapshot(name)
   }
 
+  /**
+   * 进入 / 结束终端干预（null = 结束）。进入时校验会话属于本窗口项目；每次状态变化写一条中性事件，
+   * 便于事后追溯 agent 行为被人为改变的时间点。切换到另一个会话视为先结束再开始。
+   */
+  async setIntervention(windowId: WindowId, name: string | null): Promise<void> {
+    const ctx = name === null ? undefined : this.requireSessionName(windowId, name)
+    this.recordIntervention(this.interventions.set(windowId, name), ctx ?? this.contextOf(windowId))
+  }
+
+  private contextOf(windowId: WindowId): ProjectContext | undefined {
+    const slug = this.bindings.get(windowId)
+    return slug === undefined ? undefined : this.contexts.get(slug)
+  }
+
+  private recordIntervention(change: { ended?: string; started?: string }, ctx: ProjectContext | undefined): void {
+    if (!ctx) return
+    const items = [
+      { text: change.ended ? `用户结束干预 ${change.ended}` : '', ref: change.ended },
+      { text: change.started ? `用户开始干预 ${change.started}` : '', ref: change.started }
+    ].filter((i) => i.text !== '')
+    // 串行写入：保证"结束 → 开始"的先后顺序，连续的状态变化也不会交错。
+    this.interventionChain = this.interventionChain.then(async () => {
+      for (const i of items) {
+        try {
+          await ctx.events.append({ actor: USER, kind: 'intervention', ref: i.ref, text: i.text })
+        } catch (e) {
+          console.error('[干预] 写入事件失败：', errMsg(e))
+        }
+      }
+    })
+  }
+
   async ptyWrite(windowId: WindowId, name: string, data: string): Promise<void> {
     this.requireSessionName(windowId, name)
+    // 只有该窗口正在干预该会话时才接受用户输入；app 自身的注入（TriageBridge / 注入队列 / 登录触发）直接走 ptyHub，不经过这里。
+    if (!this.interventions.allows(windowId, name)) {
+      console.debug(`[干预] 拒绝非干预状态下的终端写入（窗口 ${windowId}，会话 ${name}）`)
+      return
+    }
     this.ptyHub.noteUserInput(name) // 窗口里的终端输入：用户在键入
     this.ptyHub.write(name, data)
   }
@@ -1387,6 +1471,13 @@ export class AppController {
     this.deps.host.broadcast(IPC_PUSH.systemLoad, info ?? null)
   }
 
+  /** 子进程创建统计；reset 时返回后清零。 */
+  async getExecStats(reset = false): Promise<ExecStatsView> {
+    const snap = execSnapshot()
+    if (reset) resetExecStats()
+    return snap
+  }
+
   async getSystemLoad(): Promise<SystemLoadInfo | null> {
     return this.systemLoad ?? null
   }
@@ -1470,6 +1561,14 @@ export class AppController {
   }
 
   /** 开始定期巡检（只告警，不自动重启、不修改任何东西）。 */
+  /** 每 5 分钟把按来源的子进程创建次数写进日志（debug 级，不弹界面），并清零重新统计（TK-81）。 */
+  startExecStatsLog(): void {
+    this.execLogTimer ??= setInterval(() => {
+      const snap = takeLogWindow()
+      if (snap.total > 0) console.debug(`[exec] ${formatExecStats(snap)}`)
+    }, EXEC_LOG_MS)
+  }
+
   startWatchdog(): void {
     const sec = { ...DEFAULT_WATCHDOG, ...this.deps.settings.watchdog }.intervalSec
     this.watchdogTimer ??= setInterval(() => void this.runWatchdog(), sec * 1000)
@@ -1534,7 +1633,7 @@ export class AppController {
     const tasks = await ctx.board.listTasks()
     const workers = ctx.cfg.sessions.filter(isWorker).map((s) => ({ name: ctx.sessionNames[s.role], taskFilter: s.taskFilter }))
     const idle = idleWorkers(workers, ctx.sessions.list(), tasks)
-    const todos = pendingTasks(tasks)
+    const todos = pendingTasks(tasks, now)
     const signature = dispatchSignature(idle, todos)
     const last = this.dispatchState.get(ctx.cfg.slug)
     if (!shouldDispatch({ now, signature, last, idleCount: idle.length, todoCount: todos.length })) {
@@ -1644,7 +1743,7 @@ export class AppController {
         cwdKind: s.cwd as 'worktree' | 'integration',
         cwd: ctx.sessions.list().find((r) => r.role === s.role)?.cwd ?? ''
       }))
-    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions }, this.gitDeps())
+    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions, cacheMs: GIT_CACHE_MS }, this.gitDeps())
   }
 
   async listRepoBranches(repoPath: string): Promise<string[]> {
@@ -1828,7 +1927,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: { name: string; color: string } | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -1836,6 +1935,8 @@ export class AppController {
         const next: ProjectConfig = { ...cfg }
         if (patch.name !== undefined) next.name = patch.name
         if (patch.goal !== undefined) next.goal = patch.goal
+        if (patch.icon === null) delete next.icon
+        else if (patch.icon !== undefined) next.icon = patch.icon
         if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
         else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
         if (patch.worktreeSetup === null) delete next.worktreeSetup
@@ -2283,6 +2384,9 @@ export class AppController {
     if (this.staleTimer) clearInterval(this.staleTimer)
     this.staleTimer = undefined
     this.cost.dispose()
+    this.agentsPoller?.dispose()
+    if (this.execLogTimer) clearInterval(this.execLogTimer)
+    this.execLogTimer = undefined
     if (this.contextTimer) clearInterval(this.contextTimer)
     this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)

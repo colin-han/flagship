@@ -94,9 +94,15 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         <span className="item-text">{t.title}</span>
       </div>
       <div className="item-sub">
-        <span className={`tag tag-${shown}${isRejectionAlert(t, now) ? ' tag-alert' : ''}`} title={isRejectionAlert(t, now) ? '连续被打回多次，或打回后很久没人处理' : undefined}>
-          {stageLabel(shown, hasRelease)}
-        </span>
+        {t.status === 'todo' && t.pausedReason ? (
+          <span className="tag tag-neutral" title={`已暂停：${t.pausedReason}${t.notBefore ? `（${formatMergedAt(t.notBefore)} 之前不派）` : ''}`}>
+            已暂停{t.notBefore ? ` · ${formatMergedAt(t.notBefore)} 后` : ''}
+          </span>
+        ) : (
+          <span className={`tag tag-${shown}${isRejectionAlert(t, now) ? ' tag-alert' : ''}`} title={isRejectionAlert(t, now) ? '连续被打回多次，或打回后很久没人处理' : undefined}>
+            {stageLabel(shown, hasRelease)}
+          </span>
+        )}
         {pendingRelease ? (
           <span className="mono pending-meta" title={t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : t.mergeCommit}>
             {t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit)} {formatMergedAt(t.mergedAt ?? t.updatedAt)}

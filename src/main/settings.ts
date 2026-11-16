@@ -5,6 +5,7 @@ import type { AppSettings, CustomEnvProfile, SettingsPatch, WatchdogThresholds }
 import { validateCustomProfile } from './session/envProfile'
 import { writeFileAtomic } from './store/atomicFile'
 import { DEFAULT_WATCHDOG } from './watchdog'
+import { DEFAULT_AGENTS_POLL, type AgentsPollIntervals } from './session/agentsPoller'
 
 export type { AppSettings }
 
@@ -36,6 +37,19 @@ function parseWatchdog(raw: unknown, file: string): Partial<WatchdogThresholds> 
     } else {
       throw new Error(`${file} 中 watchdog 不支持字段 ${k}`)
     }
+  }
+  return out
+}
+
+/** settings.json 的 agentsPoll：steadyMs / fastMs / idleMs / fastHoldMs 均为不小于 1000 的整数毫秒；未知字段报错。 */
+function parseAgentsPoll(raw: unknown, file: string): AppSettings['agentsPoll'] {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) throw new Error(`${file} 中 agentsPoll 必须是对象`)
+  const out: Partial<AgentsPollIntervals> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!(k in DEFAULT_AGENTS_POLL)) throw new Error(`${file} 中 agentsPoll 不支持字段 ${k}`)
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1000) throw new Error(`${file} 中 agentsPoll.${k} 必须是不小于 1000 的整数（毫秒）`)
+    ;(out as Record<string, number>)[k] = v
   }
   return out
 }
@@ -127,7 +141,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, longRunExclude } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, longRunExclude, agentsPoll } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -155,6 +169,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (longRunExclude !== undefined && (!Array.isArray(longRunExclude) || longRunExclude.some((x) => typeof x !== 'string' || x === ''))) {
     throw new Error(`${file} 中 longRunExclude 必须是非空字符串数组`)
   }
+  if (backgroundStatusLine !== undefined && typeof backgroundStatusLine !== 'boolean') {
+    throw new Error(`${file} 中 backgroundStatusLine 必须是布尔值`)
+  }
   if (autoRestartStaleSessions !== undefined && typeof autoRestartStaleSessions !== 'boolean') {
     throw new Error(`${file} 中 autoRestartStaleSessions 必须是布尔值`)
   }
@@ -175,7 +192,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     costPrices: parseCostPrices(costPrices, file),
     defaultModel,
     autoRestartStaleSessions,
+    backgroundStatusLine,
     longRunExclude,
+    agentsPoll: parseAgentsPoll(agentsPoll, file),
     terminal: parseTerminal(terminal, file),
     envProfiles: parseEnvProfiles(envProfiles, file),
     sessionEnv: parseSessionEnv(sessionEnv, file)
@@ -238,7 +257,9 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   mcpPort: 'restart-app',
   watchdog: 'restart-app',
   autoRestartStaleSessions: 'immediate',
+  backgroundStatusLine: 'sessions',
   longRunExclude: 'immediate',
+  agentsPoll: 'restart-app',
   contextWindow: 'restart-app',
   costPrices: 'restart-app',
   taskReviewIntervalMin: 'immediate',

@@ -12,6 +12,7 @@ import type {
   SessionRuntime,
   SettingsPatch,
   Task,
+  ExecStatsView,
   SystemLoadInfo,
   WatchdogThresholds,
   WorktreeSetup
@@ -123,6 +124,8 @@ export interface FlagshipApi {
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<string>
   ptyWrite(name: string, data: string): Promise<void>
+  /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
+  setIntervention(name: string | null): Promise<void>
   ptyResize(name: string, cols: number, rows: number): Promise<void>
   listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
   listDiscussions(): Promise<Discussion[]>
@@ -194,7 +197,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: { name: string; color: string } | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -241,6 +244,8 @@ export interface FlagshipApi {
   /** 系统过载状态（null = 正常） */
   onSystemLoad(cb: (info: SystemLoadInfo | null) => void): Unsubscribe
   getSystemLoad(): Promise<SystemLoadInfo | null>
+  /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
+  getExecStats(reset?: boolean): Promise<ExecStatsView>
   /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
   killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */
@@ -272,6 +277,7 @@ export const IPC = {
   sessionAction: 'flagship:sessionAction',
   ptySnapshot: 'flagship:ptySnapshot',
   ptyWrite: 'flagship:ptyWrite',
+  setIntervention: 'flagship:setIntervention',
   ptyResize: 'flagship:ptyResize',
   listEvents: 'flagship:listEvents',
   listDiscussions: 'flagship:listDiscussions',
@@ -311,6 +317,7 @@ export const IPC = {
   strayAction: 'flagship:strayAction',
   getLoginState: 'flagship:getLoginState',
   getSystemLoad: 'flagship:getSystemLoad',
+  getExecStats: 'flagship:getExecStats',
   killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',

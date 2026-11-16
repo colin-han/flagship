@@ -98,6 +98,23 @@ describe('buildSettings', () => {
   })
 })
 
+describe('后台会话状态栏（TK-83）', () => {
+  const settingsOf = (args: string[]): Record<string, unknown> => JSON.parse(args[args.indexOf('--settings') + 1]) as Record<string, unknown>
+
+  it('默认用 statusLine: null 覆盖用户级状态栏（--settings 优先级高于用户配置）；env 与 hooks 相关设置不受影响', () => {
+    const s = settingsOf(buildStartArgs(baseSpec))
+    expect(s).toHaveProperty('statusLine', null)
+    expect(s).not.toHaveProperty('disableAllHooks')
+    expect(buildSettings(BUILTIN_PROFILES['claude-official'])).toHaveProperty('statusLine', null)
+  })
+
+  it('followUserStatusLine=true：不写 statusLine，跟随用户配置', () => {
+    const s = settingsOf(buildStartArgs({ ...baseSpec, followUserStatusLine: true }))
+    expect(s).not.toHaveProperty('statusLine')
+    expect(s.crossSessionInbound).toBe('accept')
+  })
+})
+
 describe('buildStartArgs', () => {
   it('includes bypass, settings and no resume by default', () => {
     const args = buildStartArgs(baseSpec)

@@ -3,6 +3,7 @@ import { changedExtraKeys, rolesAffectedBy } from '@shared/extraPrompts'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { ReleaseBranchSelect } from './ReleaseBranchSelect'
+import { IconPicker } from './IconPicker'
 import { errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
 /** 项目设置：名称、目标、worktree 初始化命令（非破坏性字段）。修改只影响之后新建的 worktree。 */
@@ -52,6 +53,11 @@ export function ProjectSettings(): React.JSX.Element | null {
         <span>名称</span>
         <input value={form.name} onChange={(e) => patch({ name: e.target.value })} disabled={saving} />
       </label>
+      <div className="field">
+        <span className="field-head">项目图标</span>
+        <IconPicker slug={project.slug} name={form.name} value={form.icon} onChange={(icon) => patch({ icon })} disabled={saving} />
+        <em className="hint">保存后该项目的所有窗口立即更新。</em>
+      </div>
       <label>
         <span>项目目标（Markdown，会写入各会话的提示词）</span>
         <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={saving} />

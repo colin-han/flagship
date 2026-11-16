@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { execLabel, recordExec } from '../execStats'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { AgentListEntry } from '../../shared/types'
@@ -19,6 +20,7 @@ function spawnErrorText(err: { code?: string | number | null; signal?: NodeJS.Si
 /** 默认实现：execFile（无 shell），非零退出不 reject，而是返回 code。 */
 export const defaultExec: ExecFn = (cmd, args, opts) =>
   new Promise((resolve) => {
+    recordExec(execLabel(cmd, args))
     execFile(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024, ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}) }, (err, stdout, stderr) => {
       if (!err) return resolve({ stdout, stderr, code: 0 })
       // 不使用 err.message：它包含完整 argv（含 --settings JSON 与提示词），可能带密钥。

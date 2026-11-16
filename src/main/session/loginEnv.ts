@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { recordExec } from '../execStats'
 
 /**
  * 从 Finder/`open` 启动时 process.env 只有 launchd 的最小 PATH（/usr/bin:/bin:/usr/sbin:/sbin），通常也没有 LANG。
@@ -108,6 +109,7 @@ const realTimers: RunnerTimers = {
 export function createShellRunner(timers: RunnerTimers = realTimers): ShellRunner {
   return (shell, args, timeoutMs) =>
     new Promise((resolve) => {
+      recordExec('shell:login-env')
       const child = spawn(shell, args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
       const chunks: Buffer[] = []
       let done = false

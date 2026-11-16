@@ -5,6 +5,7 @@ import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/envProfile'
+import { normalizeIcon } from '../shared/projectIcon'
 import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
@@ -45,11 +46,16 @@ export const worktreeSetup = z
     timeoutSec: z.number().int().min(1).max(86_400).optional()
   })
   .strict()
+const projectIconSchema = z
+  .object({ name: z.string().max(64), color: z.string().max(16) })
+  .strict()
+  .refine((i) => !normalizeIcon(i).warn, '图标名或颜色不在图标库 / 预设中')
 const projectSettingsPatch = z
   .object({
     name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
     goal: z.string().max(MAX_TEXT).optional(),
     releaseBranch: z.string().trim().max(200).nullable().optional(),
+    icon: projectIconSchema.nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional()
   })
@@ -65,6 +71,7 @@ const settingsPatch = z
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),
+    backgroundStatusLine: opt(z.boolean()),
     longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
     taskReviewIntervalMin: opt(z.number()),
     gitAutoFetchMin: opt(z.number()),
@@ -102,6 +109,7 @@ const projectConfig = z
     repoPath: absPath,
     mainBranch: z.string().min(1).max(200),
     releaseBranch: z.string().trim().max(200).optional(),
+    icon: projectIconSchema.optional(),
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
@@ -172,6 +180,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.sessionAction(e.sender.id, parse(role, r, 'role'), parse(sessionAction, a, 'action'))
   )
   handle(IPC.ptySnapshot, (e, n: unknown) => c.ptySnapshot(e.sender.id, parse(name, n, 'name')))
+  handle(IPC.setIntervention, (e, n: unknown) => c.setIntervention(e.sender.id, parse(name.nullable(), n, 'name')))
   handle(IPC.ptyWrite, (e, n: unknown, d: unknown) => c.ptyWrite(e.sender.id, parse(name, n, 'name'), parse(ptyData, d, 'data')))
   handle(IPC.ptyResize, (e, n: unknown, cols: unknown, rows: unknown) =>
     c.ptyResize(e.sender.id, parse(name, n, 'name'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
@@ -211,6 +220,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
+  handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))

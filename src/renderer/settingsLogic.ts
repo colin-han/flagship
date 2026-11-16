@@ -25,6 +25,7 @@ export interface SettingsForm {
   notifications: boolean
   autoUpdate: boolean
   autoRestartStaleSessions: boolean
+  backgroundStatusLine: boolean
   selfProject: string
   releaseBranch: string
   claudePath: string
@@ -44,6 +45,7 @@ export function formOf(view: SettingsView): SettingsForm {
     notifications: s.notifications ?? true,
     autoUpdate: s.autoUpdate ?? true,
     autoRestartStaleSessions: s.autoRestartStaleSessions ?? true,
+    backgroundStatusLine: s.backgroundStatusLine ?? false,
     selfProject: s.selfProject ?? '',
     releaseBranch: s.releaseBranch ?? '',
     claudePath: s.claudePath ?? '',
@@ -99,6 +101,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.notifications !== (cur.notifications ?? true)) patch.notifications = f.notifications === true ? null : false
   if (f.autoUpdate !== (cur.autoUpdate ?? true)) patch.autoUpdate = f.autoUpdate === true ? null : false
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
+  if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null
   text('selfProject', f.selfProject)
   text('claudePath', f.claudePath)
   text('defaultModel', f.defaultModel)
