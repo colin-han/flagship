@@ -108,6 +108,10 @@ export interface Task {
   mergeUnknown?: boolean
   /** 已进入发布分支的时间（ISO；merged → released 时写入） */
   releasedAt?: string
+  /** 暂停（释放）原因：进行中的任务被退回 todo 时记录，恢复认领时清除（TK-88） */
+  pausedReason?: string
+  /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
+  notBefore?: string
   createdAt: string
   updatedAt: string
   body: string
