@@ -155,6 +155,8 @@ export interface SessionRuntime {
   error?: string
   /** worktree 初始化钩子失败的原因；成功或重跑成功后清除 */
   setupError?: string
+  /** 疑似卡住：busy 很久且终端长时间没有输出（巡检判定），值为已无输出的分钟数；显示为错误状态，不触发自动重启 */
+  stuckMinutes?: number
   /** 该会话输出了认证失效的错误，需要重新登录（TK-63） */
   authRequired?: boolean
   /** 该会话运行的提示词版本落后于当前提示词文件（需要重启才会读到新规则） */
@@ -224,6 +226,8 @@ export interface AppSettings {
   watchdog?: Partial<WatchdogThresholds>
   /** context 窗口上限（token）：default 默认 200000，extended（模型名带 [1m]）默认 1000000 */
   contextWindow?: { default?: number; extended?: number }
+  /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
+  autoRestartStaleSessions?: boolean
   /** 新建项目 / 新增 worker 时的默认模型 */
   defaultModel?: string
   /** 终端字号与行高（缺省用内置默认） */

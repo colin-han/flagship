@@ -343,6 +343,7 @@ if (settings) {
       c.startUndeliveredChecks()
       c.startTaskReviews()
       c.startWatchdog()
+      c.startStaleRestarts()
       c.startContextMonitor()
       installAppMenu({
         onNewWindow: () => void createWindow(),

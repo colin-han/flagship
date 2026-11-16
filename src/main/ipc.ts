@@ -55,6 +55,7 @@ const settingsPatch = z
     autoUpdate: opt(z.boolean()),
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
+    autoRestartStaleSessions: opt(z.boolean()),
     taskReviewIntervalMin: opt(z.number()),
     watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
     defaultModel: opt(z.string().max(100)),

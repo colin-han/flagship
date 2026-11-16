@@ -1205,6 +1205,30 @@ describe('agent 需要重新登录 (TK-63)', () => {
   })
 })
 
+describe('提示词落后的会话自动重启（TK-65 接线）', () => {
+  it('窗口里的终端输入被记为用户键入（自动重启据此避开）；app 自己的注入不算', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeUndefined()
+    await controller.ptyWrite(1, 'alpha-worker-1', 'ls\r')
+    expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeGreaterThan(Date.now() - 5000)
+    expect(controller.ptyHub.lastUserInputAt('alpha-reviewer')).toBeUndefined()
+  })
+
+  it('settings.autoRestartStaleSessions=false 时 runStaleRestarts 不重启；没有落后会话时也不重启', async () => {
+    controller.dispose()
+    controller = makeController({ settings: { autoRestartStaleSessions: false } })
+    await controller.openProject(1, 'alpha')
+    await controller.runStaleRestarts()
+    await controller.runStaleRestarts()
+    expect(stopped).toEqual([])
+    const view = await controller.updateSettings({ autoRestartStaleSessions: null })
+    expect(view.settings.autoRestartStaleSessions).toBeUndefined()
+    await controller.runStaleRestarts() // 没有落后的会话
+    expect(stopped).toEqual([])
+  })
+})
+
 describe('批量重启会话 (TK-61)', () => {
   const tmCtx = (): ReturnType<typeof controller.resolveMcp> => controller.resolveMcp('alpha', 'alpha-task-manager', 'tok-alpha-task-manager')
   const progress = (): Array<{ active: boolean; total: number; done: number; current?: string }> =>
