@@ -18,7 +18,9 @@ export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   in_progress: ['review', 'done', 'cancelled'],
   review: ['merged', 'rejected', 'cancelled'],
   rejected: ['in_progress', 'review', 'cancelled'],
-  merged: [],
+  // merged → released 只由 app 根据 git 事实触发（markReleased）；MCP 的 task_update 不接受 released
+  merged: ['released'],
+  released: [],
   done: [],
   cancelled: []
 }
@@ -324,6 +326,7 @@ export class BoardStore {
       worker?: string
       lastRejection?: Rejection
       reviewNote?: string
+      mergeCommit?: string
     }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
@@ -342,7 +345,10 @@ export class BoardStore {
         }
         doc.status = patch.status
         if (patch.status === 'review') doc.reviewed = true
-        if (patch.status === 'merged') delete doc.rejectionCount
+        if (patch.status === 'merged') {
+          delete doc.rejectionCount
+          doc.mergedAt = new Date().toISOString()
+        }
       }
       if (patch.conflicts !== undefined) doc.conflicts = patch.conflicts
       if (patch.lastRejection !== undefined) {
@@ -350,6 +356,10 @@ export class BoardStore {
         doc.rejectionCount = (doc.rejectionCount ?? 0) + 1
       }
       if (patch.reviewNote !== undefined) doc.reviewNote = patch.reviewNote
+      if (patch.mergeCommit !== undefined) {
+        doc.mergeCommit = patch.mergeCommit
+        delete doc.mergeUnknown
+      }
       const now = new Date()
       const trace: string[] = []
       const fromPriority = doc.priority
@@ -393,6 +403,45 @@ export class BoardStore {
         text: `更新任务 ${id}：${parts.join('，') || '无变化'}`
       })
       return doc
+    })
+  }
+
+  /** 回填合并信息（存量 merged 任务）：只改元数据，不写进展与事件。 */
+  async recordMergeInfo(id: string, info: { mergeCommit?: string; mergeUnknown?: boolean }): Promise<void> {
+    await withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      if (doc.status !== 'merged') return
+      if (info.mergeCommit !== undefined) {
+        doc.mergeCommit = info.mergeCommit
+        delete doc.mergeUnknown
+      } else if (info.mergeUnknown) doc.mergeUnknown = true
+      await this.saveTask(path, doc)
+    })
+  }
+
+  /**
+   * merged → released（app 内部）：一次加锁迁移多个任务，只写一条合并的发布事件（按 TK-45 规则折叠显示）。
+   * 返回实际迁移的任务号；已不是 merged 的任务跳过。
+   */
+  async markReleased(ids: string[], actor: string, releaseBranch: string, shortSha: string): Promise<string[]> {
+    return withLock(this.lockFile, async () => {
+      const done: string[] = []
+      const now = new Date()
+      for (const id of ids) {
+        const { path, doc } = await this.readTask(id)
+        if (doc.status !== 'merged') continue
+        doc.status = 'released'
+        doc.releasedAt = now.toISOString()
+        delete doc.mergeUnknown
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：已发布到 ${releaseBranch}（${shortSha}）\n`
+        doc.updatedAt = now.toISOString()
+        await this.saveTask(path, doc)
+        done.push(id)
+      }
+      if (done.length > 0) {
+        await this.events.append({ actor, kind: 'release', text: `${done.length} 个任务已发布到 ${releaseBranch}（${shortSha}）：${done.join('、')}` })
+      }
+      return done
     })
   }
 

@@ -11,3 +11,20 @@ export function displayStatus(task: Pick<Task, 'status' | 'assignee'>, sessions:
 }
 
 export const statusLabel = (status: TaskStatus): string => TASK_STATUS_LABEL[status]
+
+/** 右栏 / 详情里的状态文案（TK-67）：设置了发布分支时 merged = 待发布；未设置时 merged 直接显示已完成；released 始终已完成。 */
+export function stageLabel(status: TaskStatus, hasRelease: boolean): string {
+  if (status === 'merged') return hasRelease ? '待发布' : '已完成'
+  return TASK_STATUS_LABEL[status]
+}
+
+/** 短 sha（7 位）。 */
+export const shortCommit = (sha: string | undefined): string => (sha ? sha.slice(0, 7) : '')
+
+/** 合并时间的简短形式 MM-DD HH:mm（本地时间）；无法解析返回空串。 */
+export function formatMergedAt(iso: string | undefined): string {
+  const d = iso ? new Date(iso) : undefined
+  if (!d || Number.isNaN(d.getTime())) return ''
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}

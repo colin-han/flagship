@@ -86,6 +86,7 @@ beforeEach(async () => {
         sessions,
         memory,
         onMemoryChanged: (role) => void memoryChanges.push(role),
+        resolveMergeCommit: () => Promise.resolve('cafebabe'),
         restartSessions: async (o) => {
           restarts.push(o)
           return { restarted: o.roles.filter((r) => r !== o.callerRole), skippedBusy: [], failed: [], ...(o.callerRole && o.roles.includes(o.callerRole) ? { deferred: o.callerRole } : {}) }
@@ -193,6 +194,19 @@ describe('mcp server', () => {
     const w = await connect('p-worker')
     const text = (await call(w, 'project_info', {})).content[0].text
     expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：只做界面｜状态：idle｜闲置：是')
+  })
+
+  it('merge_result merged=true 记录合并提交；task_update 不接受 released（TK-67）', async () => {
+    const w = await connect('p-worker')
+    const r = await connect('p-reviewer')
+    await call(w, 'task_create', { title: 'x', body: 'b', priority: 'P1' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    await call(r, 'merge_result', { taskId: 'TK-1', merged: true })
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'merged', mergeCommit: 'cafebabe' })
+    const res = await call(w, 'task_update', { id: 'TK-1', status: 'released' })
+    expect(res.isError).toBe(true)
+    expect((await board.getTask('TK-1')).status).toBe('merged')
   })
 
   it('project_info 列出专项 worker 的 taskFilter', async () => {

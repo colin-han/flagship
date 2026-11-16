@@ -76,6 +76,8 @@ import {
 } from './project/taskReview'
 import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
 import { connectedCount, type LoadingState } from '../shared/loading'
+import { checkReleases, commitOf } from './project/releaseTracking'
+import { effectiveReleaseBranch } from '../shared/release'
 import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from './git/gitStatus'
 import type { BranchCompare, GitSnapshot } from '../shared/git'
 import path from 'node:path'
@@ -289,6 +291,8 @@ export class AppController {
   private checkingReviews = false
   private readonly dispatchState = new Map<string, { signature: string; at: number }>()
   private checkingDispatch = false
+  private checkingReleased = false
+  private releasedTimer: ReturnType<typeof setInterval> | undefined
   /** 项目 → 上次自动 fetch 的时间 */
   private readonly lastAutoFetch = new Map<string, number>()
   /** 窗口 → 启动加载状态（ready 后删除；失败时保留供重试） */
@@ -387,7 +391,10 @@ export class AppController {
       git: deps.update?.git,
       spawn: deps.release?.spawn,
       onChange: (state) => this.pushProject(this.selfProject, IPC_PUSH.releaseStatus, state),
-      onReleased: (info) => this.recordRelease(info),
+      onReleased: (info) => {
+        this.recordRelease(info)
+        void this.checkReleased()
+      },
       onError: (message) => console.error(`[发布] ${message}`),
       confirm: (info) => this.confirmRelease(info)
     })
@@ -737,7 +744,7 @@ export class AppController {
       slug: ctx.cfg.slug,
       projectName: ctx.cfg.name,
       busy: busy.map((s) => {
-        const t = tasks.find((x) => x.assignee === s.name && !['merged', 'done', 'cancelled'].includes(x.status))
+        const t = tasks.find((x) => x.assignee === s.name && !['merged', 'released', 'done', 'cancelled'].includes(x.status))
         return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
       })
     }
@@ -1327,6 +1334,8 @@ export class AppController {
 
   /** 开始定期检查是否该让 task-manager 走查未完成任务。 */
   startTaskReviews(): void {
+    // 发布判定：与 Git 段刷新同频（约 15 秒），只检查 merged 任务，开销小。
+    this.releasedTimer ??= setInterval(() => void this.checkReleased(), 15_000)
     this.reviewTimer ??= setInterval(() => {
       void this.checkTaskReviews()
       void this.checkDispatch()
@@ -1420,6 +1429,41 @@ export class AppController {
     })
   }
 
+  // ---- 待发布 / 已发布判定（TK-67） ----
+
+  /**
+   * 对设置了发布分支的正在使用的项目：merged 任务的合并提交已进入发布分支时改为 released（批量、一条事件）。
+   * 发布分支引用变化（fetch、release.sh 之后）也会立即调用。
+   */
+  async checkReleased(): Promise<void> {
+    if (this.checkingReleased) return
+    this.checkingReleased = true
+    try {
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        const releaseBranch = effectiveReleaseBranch(ctx.cfg)
+        if (!releaseBranch) continue
+        try {
+          await checkReleases({ repo: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch, tasks: await ctx.board.listTasks(), board: ctx.board, deps: this.gitDeps() })
+        } catch (e) {
+          console.error(`[发布判定] 项目 ${ctx.cfg.slug} 失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingReleased = false
+    }
+  }
+
+  /** 手动把"无法判定合并提交"的 merged 任务标为已完成（released）。 */
+  async markTaskReleased(windowId: WindowId, taskId: string): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    const releaseBranch = effectiveReleaseBranch(ctx.cfg)
+    if (!releaseBranch) throw new Error('项目没有设置发布分支')
+    const task = await ctx.board.getTask(taskId)
+    if (task.status !== 'merged' || !task.mergeUnknown) throw new Error(`任务 ${taskId} 不是"无法判定合并提交"的已合并任务，不能手动标为已完成`)
+    await ctx.board.markReleased([taskId], USER, releaseBranch, '手动标记')
+  }
+
   // ---- Git 状态段（TK-66，只读；唯一会写的是 fetch 更新远端跟踪引用） ----
 
   private gitDeps(): GitDeps | undefined {
@@ -1462,6 +1506,7 @@ export class AppController {
   async gitFetch(windowId: WindowId): Promise<void> {
     const ctx = this.requireBound(windowId)
     await fetchRemote(ctx.cfg.repoPath, 'origin', this.gitDeps())
+    void this.checkReleased()
   }
 
   /** 设置 gitAutoFetchMin > 0 时，对正在使用的项目按间隔自动 fetch；失败只记日志。 */
@@ -1475,6 +1520,7 @@ export class AppController {
       this.lastAutoFetch.set(ctx.cfg.slug, now)
       try {
         await fetchRemote(ctx.cfg.repoPath, 'origin', this.gitDeps())
+        void this.checkReleased()
       } catch (e) {
         console.error(`[Git] 项目 ${ctx.cfg.slug} 自动 fetch 失败：`, errMsg(e))
       }
@@ -2046,6 +2092,7 @@ export class AppController {
       sessions: ctx.sessions,
       memory: ctx.memory,
       onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role),
+      resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.gitDeps()),
       restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session })
     }
   }
@@ -2057,6 +2104,8 @@ export class AppController {
     for (const ctx of this.contexts.values()) ctx.login.dispose()
     if (this.undeliveredTimer) clearInterval(this.undeliveredTimer)
     this.undeliveredTimer = undefined
+    if (this.releasedTimer) clearInterval(this.releasedTimer)
+    this.releasedTimer = undefined
     if (this.reviewTimer) clearInterval(this.reviewTimer)
     this.reviewTimer = undefined
     if (this.watchdogTimer) clearInterval(this.watchdogTimer)

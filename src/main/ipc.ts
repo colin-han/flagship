@@ -232,6 +232,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.compareGitBranches(e.sender.id, parse(z.string().max(1000).nullable(), dir, 'dir'), parse(z.string().min(1).max(200), a, 'a'), parse(z.string().min(1).max(200), b, 'b'))
   )
   handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
+  handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
   handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))
   handle(IPC.openLogs, () => c.openLogs())

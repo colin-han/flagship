@@ -75,7 +75,7 @@ describe('tasks', () => {
     )
     await mk()
     expect((await board.updateTask('TK-2', 'pm', { status: 'cancelled' })).status).toBe('cancelled')
-    expect(ALLOWED_TRANSITIONS.merged).toEqual([])
+    expect(ALLOWED_TRANSITIONS.merged).toEqual(['released']) // 只允许 app 内部触发
   })
 
   it('认领即开工：claimTask 直接进入 in_progress，进展记录与事件写明"认领并开始执行"（TK-48）', async () => {
@@ -303,5 +303,59 @@ describe('slugify', () => {
     expect(slugify('Hello World!')).toBe('hello-world-')
     expect(slugify('中文标题')).toBe('item')
     expect(slugify('a'.repeat(50))).toHaveLength(40)
+  })
+})
+
+describe('合并信息与发布（TK-67）', () => {
+  const toMerged = async (id = 'TK-1', commit?: string): Promise<void> => {
+    await board.claimTask(id, 'w', `task/${id}`)
+    await board.updateTask(id, 'w', { status: 'review' })
+    await board.updateTask(id, 'pm', { status: 'merged', ...(commit ? { mergeCommit: commit } : {}) })
+  }
+
+  it('合并时记录 mergedAt 与 mergeCommit', async () => {
+    await mk()
+    await toMerged('TK-1', 'abc123')
+    const t = await board.getTask('TK-1')
+    expect(t).toMatchObject({ status: 'merged', mergeCommit: 'abc123' })
+    expect(Number.isNaN(Date.parse(t.mergedAt ?? ''))).toBe(false)
+  })
+
+  it('recordMergeInfo 回填：只对 merged 生效，不写进展与事件', async () => {
+    await mk()
+    await mk()
+    await toMerged('TK-1')
+    const before = (await events.list()).length
+    await board.recordMergeInfo('TK-1', { mergeUnknown: true })
+    expect((await board.getTask('TK-1')).mergeUnknown).toBe(true)
+    await board.recordMergeInfo('TK-1', { mergeCommit: 'deadbeef' })
+    expect(await board.getTask('TK-1')).toMatchObject({ mergeCommit: 'deadbeef' })
+    expect((await board.getTask('TK-1')).mergeUnknown).toBeUndefined()
+    await board.recordMergeInfo('TK-2', { mergeCommit: 'x' }) // todo 任务：忽略
+    expect((await board.getTask('TK-2')).mergeCommit).toBeUndefined()
+    expect((await events.list()).length).toBe(before)
+  })
+
+  it('markReleased：批量迁移 merged → released，写一条合并的 release 事件；非 merged 跳过', async () => {
+    await mk()
+    await mk()
+    await mk()
+    await toMerged('TK-1', 'a')
+    await toMerged('TK-2', 'b')
+    const done = await board.markReleased(['TK-1', 'TK-2', 'TK-3'], 'flagship-app', 'main', 'abc1234')
+    expect(done).toEqual(['TK-1', 'TK-2'])
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'released' })
+    expect((await board.getTask('TK-1')).releasedAt).toBeDefined()
+    expect((await board.getTask('TK-3')).status).toBe('todo')
+    const rel = (await events.list()).filter((e) => e.kind === 'release')
+    expect(rel).toHaveLength(1)
+    expect(rel[0].text).toContain('2 个任务已发布到 main（abc1234）')
+    expect(await board.markReleased(['TK-1'], 'flagship-app', 'main', 'abc1234')).toEqual([]) // 已是 released
+  })
+
+  it('released 是终态；updateTask 不能把别的状态改成 released（只有 merged 允许）', async () => {
+    await mk()
+    await expect(board.updateTask('TK-1', 'a', { status: 'released' })).rejects.toBeInstanceOf(InvalidTransitionError)
+    expect(ALLOWED_TRANSITIONS.released).toEqual([])
   })
 })

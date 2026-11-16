@@ -53,3 +53,36 @@ describe('各处文案保持一致', () => {
     expect(summarizeGroup([ev(1, '更新任务 TK-9：状态 in_progress → review')]).segments).toContain('任务 TK-9 → 待审查')
   })
 })
+
+import { formatMergedAt, shortCommit, stageLabel } from '../../src/renderer/taskDisplay'
+import { effectiveReleaseBranch, taskStage } from '../../src/shared/release'
+
+describe('待发布显示规则（TK-67）', () => {
+  it('stageLabel：设置发布分支时 merged=待发布，released/done 已完成；未设置时 merged 直接已完成', () => {
+    expect(stageLabel('merged', true)).toBe('待发布')
+    expect(stageLabel('merged', false)).toBe('已完成')
+    expect(stageLabel('released', true)).toBe('已完成')
+    expect(stageLabel('done', true)).toBe('已完成')
+    expect(stageLabel('in_progress', true)).toBe('执行中')
+  })
+  it('taskStage 矩阵', () => {
+    expect(taskStage({ status: 'merged' }, true)).toBe('pending')
+    expect(taskStage({ status: 'merged' }, false)).toBe('done')
+    expect(taskStage({ status: 'released' }, true)).toBe('done')
+    expect(taskStage({ status: 'review' }, true)).toBe('open')
+  })
+  it('effectiveReleaseBranch：空 / 与主工作分支相同视为未设置', () => {
+    expect(effectiveReleaseBranch({ mainBranch: 'develop', releaseBranch: 'main' })).toBe('main')
+    expect(effectiveReleaseBranch({ mainBranch: 'develop', releaseBranch: ' main ' })).toBe('main')
+    expect(effectiveReleaseBranch({ mainBranch: 'develop', releaseBranch: 'develop' })).toBeUndefined()
+    expect(effectiveReleaseBranch({ mainBranch: 'develop', releaseBranch: '' })).toBeUndefined()
+    expect(effectiveReleaseBranch(undefined)).toBeUndefined()
+  })
+  it('短 sha 与合并时间', () => {
+    expect(shortCommit('0123456789abcdef')).toBe('0123456')
+    expect(shortCommit(undefined)).toBe('')
+    expect(formatMergedAt('nope')).toBe('')
+    expect(formatMergedAt(undefined)).toBe('')
+    expect(formatMergedAt(new Date(2026, 1, 3, 4, 5).toISOString())).toBe('02-03 04:05')
+  })
+})

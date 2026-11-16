@@ -157,6 +157,8 @@ export interface FlagshipApi {
   compareGitBranches(dir: string | null, a: string, b: string): Promise<BranchCompare>
   /** git fetch --prune origin（只更新远端跟踪引用） */
   gitFetch(): Promise<void>
+  /** 把"无法判定合并提交"的已合并任务手动标为已完成 */
+  markTaskReleased(taskId: string): Promise<void>
   /** 加载失败后重试 */
   retryLoading(): Promise<void>
   /** 放弃加载（失败页【打开其他项目】）：清除加载状态，回到项目选择界面 */
@@ -269,6 +271,7 @@ export const IPC = {
   listRepoBranches: 'flagship:listRepoBranches',
   compareGitBranches: 'flagship:compareGitBranches',
   gitFetch: 'flagship:gitFetch',
+  markTaskReleased: 'flagship:markTaskReleased',
   retryLoading: 'flagship:retryLoading',
   dismissLoading: 'flagship:dismissLoading',
   openLogs: 'flagship:openLogs',
