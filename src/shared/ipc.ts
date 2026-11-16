@@ -1,3 +1,4 @@
+import type { IconDataResult, ProjectIcon } from './projectIcon'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
@@ -158,6 +159,14 @@ export interface FlagshipApi {
   /** 全量重建成本索引（可只重建一个项目）。 */
   costRebuild(project?: string): Promise<void>
   onCostUpdated(cb: () => void): Unsubscribe
+  /** 项目图标文件（TK-99）：读取项目仓库中被指定为图标的文件（data URL，按 mtime 缓存）；不是文件图标时返回失败原因 */
+  projectIconData(slug: string): Promise<IconDataResult>
+  /** 预览仓库里的某个图片文件（选择器 / 新项目表单：此时项目还没有保存） */
+  previewIconFile(repoPath: string, path: string): Promise<IconDataResult>
+  /** 仓库里常见的图标候选（根目录与 resources / assets / public / docs 下文件名含 icon / logo 的图片，最多 20 个） */
+  listIconCandidates(repoPath: string): Promise<string[]>
+  /** 文件选择对话框（默认目录为仓库根目录）；选中的文件必须在仓库内。取消返回 undefined */
+  pickIconFile(repoPath: string): Promise<{ path: string } | { error: string } | undefined>
   /** 打开（或聚焦）成本面板独立窗口 */
   openCostWindow(): Promise<void>
   /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */
@@ -212,7 +221,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: { name: string; color: string } | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -349,6 +358,10 @@ export const IPC = {
   costTimeline: 'flagship:costTimeline',
   costSubscribe: 'flagship:costSubscribe',
   openCostWindow: 'flagship:openCostWindow',
+  projectIconData: 'flagship:projectIconData',
+  previewIconFile: 'flagship:previewIconFile',
+  listIconCandidates: 'flagship:listIconCandidates',
+  pickIconFile: 'flagship:pickIconFile',
   openTaskInProject: 'flagship:openTaskInProject',
   costRebuild: 'flagship:costRebuild',
   switchToInstalled: 'flagship:switchToInstalled',

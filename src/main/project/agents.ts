@@ -20,6 +20,8 @@ export interface AgentEntry {
   authRequired: boolean
   /** 巡检异常原因（疑似卡住 / 意外离线 …） */
   alert?: string
+  /** 任务一致性提示（不是会话异常：不影响状态与闲置判定） */
+  taskAlert?: string
   /** 会话 idle 且名下没有占用中的任务 */
   idle: boolean
 }
@@ -44,13 +46,14 @@ export function buildAgentEntries(
     status: rt?.status ?? 'offline',
     authRequired: rt?.authRequired === true,
     ...(rt?.alert ? { alert: rt.alert } : {}),
+    ...(rt?.taskAlert ? { taskAlert: rt.taskAlert } : {}),
     idle: idle.has(name)
   }))
 }
 
 /** 状态展示：基础状态 + 需要登录 / 疑似异常标记。 */
 function statusText(e: AgentEntry): string {
-  const marks = [...(e.authRequired ? ['需要登录'] : []), ...(e.alert ? [`异常：${e.alert}`] : [])]
+  const marks = [...(e.authRequired ? ['需要登录'] : []), ...(e.alert ? [`异常：${e.alert}`] : []), ...(e.taskAlert ? [`提示：${e.taskAlert}`] : [])]
   return marks.length > 0 ? `${e.status}（${marks.join('；')}）` : e.status
 }
 

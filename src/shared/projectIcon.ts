@@ -1,10 +1,57 @@
 /** 项目图标（TK-84）：图标库键名 + 搜索关键词（中英文）、预设底色、默认图标生成与配置校验。纯函数，主进程与界面共用。 */
 
-export interface ProjectIcon {
+/** 图标库图标（旧数据没有 kind，视为 library）。 */
+export interface LibraryIcon {
+  kind?: 'library'
   /** 图标库中的键（见 ICON_LIBRARY） */
   name: string
   /** 预设底色（ICON_COLORS 之一） */
   color: string
+}
+
+/** 项目仓库中的图片文件（TK-99）：path 为相对仓库根目录的路径（正斜杠）。 */
+export interface FileIcon {
+  kind: 'file'
+  path: string
+}
+
+export type ProjectIcon = LibraryIcon | FileIcon
+
+/** 读取仓库图标文件的结果：成功返回 data URL，失败给出原因。 */
+export type IconDataResult = { ok: true; dataUrl: string } | { ok: false; reason: string }
+
+export const isFileIcon = (i: ProjectIcon | undefined): i is FileIcon => i?.kind === 'file'
+
+/** 允许作为图标的文件格式与大小上限。 */
+export const ICON_FILE_EXTS: readonly string[] = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'icns']
+export const ICON_FILE_MAX_BYTES = 2 * 1024 * 1024
+
+export const iconFileExt = (p: string): string => (/\.([A-Za-z0-9]+)$/.exec(p)?.[1] ?? '').toLowerCase()
+
+/**
+ * 仓库内相对路径的纯字符串校验（不碰文件系统）：非空、不超长、没有 NUL、不是绝对路径（含 Windows 盘符 / UNC）、
+ * 规范化后不含 `..` 越界、扩展名在允许列表内。合法返回规范化路径（正斜杠，去掉 `./`），否则返回 undefined 与原因。
+ */
+export function validateIconPath(raw: string): { path: string; error?: undefined } | { path?: undefined; error: string } {
+  const s = raw.trim()
+  if (s === '') return { error: '路径不能为空' }
+  if (s.length > 500) return { error: '路径过长' }
+  if (s.includes('\0')) return { error: '路径含非法字符' }
+  if (s.startsWith('/') || s.startsWith('\\') || /^[A-Za-z]:/.test(s)) return { error: '必须是相对于仓库根目录的相对路径' }
+  const parts: string[] = []
+  for (const seg of s.replace(/\\/g, '/').split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      if (parts.length === 0) return { error: '路径不能越出仓库目录' }
+      parts.pop()
+    } else parts.push(seg)
+  }
+  if (parts.length === 0) return { error: '路径不能为空' }
+  const path = parts.join('/')
+  const base = parts[parts.length - 1]
+  if (base.slice(0, base.lastIndexOf('.')) === '') return { error: '文件名不合法' }
+  if (!ICON_FILE_EXTS.includes(iconFileExt(path))) return { error: `不支持的格式，只支持 ${ICON_FILE_EXTS.join(' / ')}` }
+  return { path }
 }
 
 export interface IconEntry {
@@ -144,13 +191,20 @@ export interface NormalizedIcon {
 }
 
 /**
- * 校验项目配置里的 icon：未知图标名 / 不在预设里的颜色一律视为无效，回退到默认图标（返回 undefined 并给出 warn）；
- * 缺省（undefined / null）不算错误。
+ * 校验项目配置里的 icon：未知图标名 / 不在预设里的颜色 / 不合法的仓库文件路径一律视为无效，回退到默认图标（返回 undefined 并给出 warn）；
+ * 缺省（undefined / null）不算错误。兼容旧数据：没有 kind 的视为图标库图标。
  */
 export function normalizeIcon(raw: unknown): NormalizedIcon {
   if (raw === undefined || raw === null) return {}
   if (typeof raw !== 'object' || Array.isArray(raw)) return { warn: 'icon 必须是对象，已回退到默认图标' }
-  const { name, color } = raw as Record<string, unknown>
+  const o = raw as Record<string, unknown>
+  if (o['kind'] === 'file') {
+    if (typeof o['path'] !== 'string') return { warn: '仓库文件图标缺少 path，已回退到默认图标' }
+    const v = validateIconPath(o['path'])
+    return v.error === undefined ? { icon: { kind: 'file', path: v.path } } : { warn: `图标文件路径不合法（${v.error}），已回退到默认图标` }
+  }
+  if (o['kind'] !== undefined && o['kind'] !== 'library') return { warn: `未知的图标类型 ${String(o['kind'])}，已回退到默认图标` }
+  const { name, color } = o
   if (typeof name !== 'string' || !isIconName(name)) return { warn: `未知的图标名 ${String(name)}，已回退到默认图标` }
   if (typeof color !== 'string' || !ICON_COLORS.includes(color)) return { warn: `不支持的图标颜色 ${String(color)}，已回退到默认图标` }
   return { icon: { name, color } }

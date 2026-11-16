@@ -1,3 +1,4 @@
+import type { ProjectIcon } from '../shared/projectIcon'
 import { request as httpRequest } from 'node:http'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
@@ -85,6 +86,9 @@ import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDi
 import { connectedCount, type LoadingState } from '../shared/loading'
 import { checkReleases, commitOf } from './project/releaseTracking'
 import { effectiveReleaseBranch } from '../shared/release'
+import { isFileIcon, normalizeIcon } from '../shared/projectIcon'
+import { IconFileCache, listIconCandidates, relativeInRepo } from './project/iconFile'
+import type { IconDataResult } from '../shared/projectIcon'
 import { InterventionTracker } from './session/intervention'
 import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from './git/gitStatus'
 import type { BranchCompare, GitSnapshot } from '../shared/git'
@@ -237,6 +241,8 @@ export interface AppControllerDeps {
   baseEnv?: NodeJS.ProcessEnv
   /** 测试注入：Git 状态采集的 git 调用与文件系统（缺省用真实实现） */
   gitDeps?: GitDeps
+  /** ico / icns 转 png（main 里用 Electron nativeImage；缺省不支持这两种格式） */
+  rasterizeIcon?: (file: string) => Buffer | undefined
 }
 
 interface ProjectContext {
@@ -353,6 +359,8 @@ export class AppController {
   /** 终端干预状态（TK-87） */
   private readonly interventions = new InterventionTracker()
   private interventionChain: Promise<void> = Promise.resolve()
+  /** 仓库图标文件的读取缓存（按 mtime，TK-99） */
+  private readonly iconFiles: IconFileCache
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
@@ -448,6 +456,7 @@ export class AppController {
       confirm: (info) => this.confirmRelease(info)
     })
     this.contextReader = deps.readContext ?? createContextReader()
+    this.iconFiles = new IconFileCache({ rasterize: deps.rasterizeIcon })
     this.sleepGuard = new SleepGuard({
       blocker: deps.sleepBlocker ?? { start: () => 0, stop: () => undefined },
       enabled: () => this.deps.settings.preventIdleSleep !== false,
@@ -482,7 +491,7 @@ export class AppController {
       updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.branchMerged(slug, branch),
-      setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
+      setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
       mergeStartedAt: async (cwd) => {
         try {
@@ -829,6 +838,30 @@ export class AppController {
   forgetWindow(windowId: WindowId): void {
     this.windowGeo.delete(windowId)
     this.focusSeq.delete(windowId)
+  }
+
+  // ---- 项目图标文件（TK-99） ----
+
+  /** 项目配置的图标是仓库文件时返回其 data URL；文件删除 / 超限 / 越界等失败返回原因（界面回退为默认图标并显示原因）。 */
+  async projectIconData(slug: string): Promise<IconDataResult> {
+    validateSlug(slug)
+    const cfg = this.contexts.get(slug)?.cfg ?? (await this.store.get(slug))
+    if (!cfg) return { ok: false, reason: `项目 ${slug} 不存在` }
+    const icon = normalizeIcon(cfg.icon).icon
+    if (!isFileIcon(icon)) return { ok: false, reason: '该项目没有使用仓库文件作为图标' }
+    return this.iconFiles.read(cfg.repoPath, icon.path)
+  }
+
+  previewIconFile(repoPath: string, path: string): Promise<IconDataResult> {
+    return this.iconFiles.read(repoPath, path)
+  }
+
+  listIconCandidates(repoPath: string): Promise<string[]> {
+    return listIconCandidates(repoPath)
+  }
+
+  relativizeIconFile(repoPath: string, absFile: string): Promise<{ path: string } | { error: string }> {
+    return relativeInRepo(repoPath, absFile) as Promise<{ path: string } | { error: string }>
   }
 
   // ---- 成本面板窗口（TK-73）：独立于项目，位置 / 大小单独持久化 ----
@@ -2058,7 +2091,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: { name: string; color: string } | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {

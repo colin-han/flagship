@@ -1,3 +1,4 @@
+import type { ProjectIcon } from './projectIcon'
 import type { ModelPrice } from './cost'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
@@ -29,7 +30,7 @@ export interface ProjectConfig {
   /** 发布分支（release branch）：留空 = 与主工作分支相同；自更新与发布脚本以它为准，Git 状态段显示主工作分支与它的差异 */
   releaseBranch?: string
   /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
-  icon?: { name: string; color: string }
+  icon?: ProjectIcon
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
@@ -232,6 +233,8 @@ export interface SessionRuntime {
   promptStale?: boolean
   /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
+  /** 任务一致性提示（TK-49 / TK-100：同时进行多个任务、分支已合入但仍在 review 等）：只是橙色 ⚠ 提示，不是会话异常——不改变状态、不影响忙闲 / 闲置判定；每轮巡检重新计算，条件解除即清除 */
+  taskAlert?: string
   /** 当前 context 占用（token 数）、该会话的 context 上限与数据时间（ISO）；读不到 transcript 时为空 */
   contextTokens?: number
   contextLimit?: number

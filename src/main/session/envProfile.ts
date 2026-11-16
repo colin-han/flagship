@@ -121,6 +121,13 @@ export function cleanEnv(source: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 /**
+ * 后台会话用的安静状态栏：命令 `true`（一个极轻的进程，没有 sh → node → ps / stty / git 的调用链），
+ * refreshInterval 取最大的 600 秒（只在有活动时才刷新）。实测（Claude Code 2.1.325，用户级配置的真实 ccstatusline，新建与 --resume 两条路径）：
+ * 不覆盖 100 秒内约 12 次 ccstatusline；`null` 与 `{}` 无效（仍约 11 次）；本值 0 次。
+ */
+export const QUIET_STATUS_LINE = { type: 'command', command: 'true', refreshInterval: 600 } as const
+
+/**
  * 会话 `--settings`：先放固定的会话环境（PATH/LANG/代理，使会话环境不取决于谁拉起了 claude 守护进程），
  * 再按 profile 清除/设置——profile 的键总是优先。
  */
@@ -128,15 +135,16 @@ export function buildSettings(
   profile: EnvProfile,
   sessionEnv: Record<string, string> = {},
   opts: { followUserStatusLine?: boolean; contextLimit?: number } = {}
-): { env: Record<string, string>; crossSessionInbound: 'accept'; statusLine?: null } {
+): { env: Record<string, string>; crossSessionInbound: 'accept'; statusLine?: typeof QUIET_STATUS_LINE } {
   const env: Record<string, string> = { ...sessionEnv }
   // 会话 context 上限（TK-95）：Claude Code 原生的自动压缩窗口；profile 的键优先，仍可覆盖。
   if (opts.contextLimit !== undefined) env[CONTEXT_LIMIT_ENV] = String(opts.contextLimit)
   for (const k of profile.clear) env[k] = ''
   Object.assign(env, profile.set)
-  // 后台会话的状态栏只有用户打开终端才看得到，却每次刷新都要拉起 sh / node / ps / git 等一串进程（TK-83）。
-  // 默认用 `statusLine: null` 覆盖用户级配置（实测 --settings 的优先级高于用户 / 项目配置，null 能完全关闭，hooks 不受影响）。
-  return { env, crossSessionInbound: 'accept', ...(opts.followUserStatusLine ? {} : { statusLine: null }) }
+  // 后台会话的状态栏只有用户打开终端才看得到，却每次刷新都要拉起 sh / node / ps / git 等一串进程（TK-83 / TK-101）。
+  // 默认用一个"什么都不做"的状态栏覆盖用户级配置。注意不能写 `statusLine: null`：实测它只能压过项目级配置，
+  // 压不过用户级 ~/.claude/settings.json（TK-83 当时是在项目级配置上测的，线上无效）。
+  return { env, crossSessionInbound: 'accept', ...(opts.followUserStatusLine ? {} : { statusLine: QUIET_STATUS_LINE }) }
 }
 
 export interface StartSpec {

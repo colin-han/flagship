@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BUILTIN_PROFILES,
   buildSettings,
+  QUIET_STATUS_LINE,
   buildStartArgs,
   cleanEnv,
   configureProfiles,
@@ -115,11 +116,19 @@ describe('会话 context 上限（TK-95）', () => {
 describe('后台会话状态栏（TK-83）', () => {
   const settingsOf = (args: string[]): Record<string, unknown> => JSON.parse(args[args.indexOf('--settings') + 1]) as Record<string, unknown>
 
-  it('默认用 statusLine: null 覆盖用户级状态栏（--settings 优先级高于用户配置）；env 与 hooks 相关设置不受影响', () => {
+  it('默认用安静状态栏覆盖用户级配置：命令 true、refreshInterval 600；不能是 null / 空对象（实测压不过用户级配置）；不动 hooks（TK-101）', () => {
     const s = settingsOf(buildStartArgs(baseSpec))
-    expect(s).toHaveProperty('statusLine', null)
+    expect(s.statusLine).toEqual({ type: 'command', command: 'true', refreshInterval: 600 })
+    expect(s.statusLine).toEqual(QUIET_STATUS_LINE)
     expect(s).not.toHaveProperty('disableAllHooks')
-    expect(buildSettings(BUILTIN_PROFILES['claude-official'])).toHaveProperty('statusLine', null)
+    expect(buildSettings(BUILTIN_PROFILES['claude-official']).statusLine).toEqual(QUIET_STATUS_LINE)
+  })
+
+  it('新建与恢复（--resume）两条启动路径都带状态栏覆盖（TK-101）', () => {
+    const fresh = settingsOf(buildStartArgs(baseSpec))
+    const resumed = buildStartArgs({ ...baseSpec, resumeSessionId: 'abc-123' })
+    expect(resumed).toContain('--resume')
+    expect(settingsOf(resumed).statusLine).toEqual(fresh.statusLine)
   })
 
   it('followUserStatusLine=true：不写 statusLine，跟随用户配置', () => {
