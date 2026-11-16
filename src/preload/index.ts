@@ -17,6 +17,7 @@ const api: FlagshipApi = {
   sessionAction: (role, action) => ipcRenderer.invoke(IPC.sessionAction, role, action),
   ptySnapshot: (name) => ipcRenderer.invoke(IPC.ptySnapshot, name),
   ptyWrite: (name, data) => ipcRenderer.invoke(IPC.ptyWrite, name, data),
+  setIntervention: (name) => ipcRenderer.invoke(IPC.setIntervention, name),
   ptyResize: (name, cols, rows) => ipcRenderer.invoke(IPC.ptyResize, name, cols, rows),
   listEvents: (afterSeq) => ipcRenderer.invoke(IPC.listEvents, afterSeq),
   listDiscussions: () => ipcRenderer.invoke(IPC.listDiscussions),

@@ -80,6 +80,7 @@ import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDi
 import { connectedCount, type LoadingState } from '../shared/loading'
 import { checkReleases, commitOf } from './project/releaseTracking'
 import { effectiveReleaseBranch } from '../shared/release'
+import { InterventionTracker } from './session/intervention'
 import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from './git/gitStatus'
 import type { BranchCompare, GitSnapshot } from '../shared/git'
 import path from 'node:path'
@@ -320,6 +321,9 @@ export class AppController {
   private readonly pendingDetail = new Map<WindowId, string>()
   /** 有未提交输入或进行中提交的窗口：任一存在时自动重启等待（终端里的输入属于 claude 会话本身，不计入） */
   private readonly restartBlocked = new Set<WindowId>()
+  /** 终端干预状态（TK-87） */
+  private readonly interventions = new InterventionTracker()
+  private interventionChain: Promise<void> = Promise.resolve()
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
@@ -605,7 +609,8 @@ export class AppController {
     const stale = new StaleRestarter({
       enabled: () => this.deps.settings.autoRestartStaleSessions ?? true,
       sessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, status: s.status, promptStale: s.promptStale, authRequired: s.authRequired, stuckMinutes: s.stuckMinutes })),
-      lastUserInputAt: (name) => this.ptyHub.lastUserInputAt(name),
+      // 正在干预的会话视为"用户刚刚在键入"：不会被自动重启（TK-65）
+      lastUserInputAt: (name) => (this.interventions.isActive(name) ? Date.now() : this.ptyHub.lastUserInputAt(name)),
       hasPendingInjection: (name) => (name === ctx.triageName ? ctx.bridge.pending > 0 : false) || (ctx.injectors.get(name)?.pending ?? 0) > 0,
       restart: (role) => ctx.sessions.restart(role),
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
@@ -726,6 +731,7 @@ export class AppController {
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
     this.cost.subscribe(windowId, false)
+    this.recordIntervention(this.interventions.clearWindow(windowId), this.contextOf(windowId))
     this.pendingDetail.delete(windowId)
     this.loading.delete(windowId)
     if (this.restartBlocked.delete(windowId)) {
@@ -1169,8 +1175,45 @@ export class AppController {
     return this.ptyHub.snapshot(name)
   }
 
+  /**
+   * 进入 / 结束终端干预（null = 结束）。进入时校验会话属于本窗口项目；每次状态变化写一条中性事件，
+   * 便于事后追溯 agent 行为被人为改变的时间点。切换到另一个会话视为先结束再开始。
+   */
+  async setIntervention(windowId: WindowId, name: string | null): Promise<void> {
+    const ctx = name === null ? undefined : this.requireSessionName(windowId, name)
+    this.recordIntervention(this.interventions.set(windowId, name), ctx ?? this.contextOf(windowId))
+  }
+
+  private contextOf(windowId: WindowId): ProjectContext | undefined {
+    const slug = this.bindings.get(windowId)
+    return slug === undefined ? undefined : this.contexts.get(slug)
+  }
+
+  private recordIntervention(change: { ended?: string; started?: string }, ctx: ProjectContext | undefined): void {
+    if (!ctx) return
+    const items = [
+      { text: change.ended ? `用户结束干预 ${change.ended}` : '', ref: change.ended },
+      { text: change.started ? `用户开始干预 ${change.started}` : '', ref: change.started }
+    ].filter((i) => i.text !== '')
+    // 串行写入：保证"结束 → 开始"的先后顺序，连续的状态变化也不会交错。
+    this.interventionChain = this.interventionChain.then(async () => {
+      for (const i of items) {
+        try {
+          await ctx.events.append({ actor: USER, kind: 'intervention', ref: i.ref, text: i.text })
+        } catch (e) {
+          console.error('[干预] 写入事件失败：', errMsg(e))
+        }
+      }
+    })
+  }
+
   async ptyWrite(windowId: WindowId, name: string, data: string): Promise<void> {
     this.requireSessionName(windowId, name)
+    // 只有该窗口正在干预该会话时才接受用户输入；app 自身的注入（TriageBridge / 注入队列 / 登录触发）直接走 ptyHub，不经过这里。
+    if (!this.interventions.allows(windowId, name)) {
+      console.debug(`[干预] 拒绝非干预状态下的终端写入（窗口 ${windowId}，会话 ${name}）`)
+      return
+    }
     this.ptyHub.noteUserInput(name) // 窗口里的终端输入：用户在键入
     this.ptyHub.write(name, data)
   }

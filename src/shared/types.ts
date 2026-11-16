@@ -125,6 +125,7 @@ export type EventKind =
   | 'worktree_setup'
   | 'session_restart'
   | 'login'
+  | 'intervention'
   | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'

@@ -180,6 +180,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.sessionAction(e.sender.id, parse(role, r, 'role'), parse(sessionAction, a, 'action'))
   )
   handle(IPC.ptySnapshot, (e, n: unknown) => c.ptySnapshot(e.sender.id, parse(name, n, 'name')))
+  handle(IPC.setIntervention, (e, n: unknown) => c.setIntervention(e.sender.id, parse(name.nullable(), n, 'name')))
   handle(IPC.ptyWrite, (e, n: unknown, d: unknown) => c.ptyWrite(e.sender.id, parse(name, n, 'name'), parse(ptyData, d, 'data')))
   handle(IPC.ptyResize, (e, n: unknown, cols: unknown, rows: unknown) =>
     c.ptyResize(e.sender.id, parse(name, n, 'name'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
