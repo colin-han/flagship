@@ -93,6 +93,8 @@ export function LoginPrompt(): React.JSX.Element | null {
   const view = useStore((s) => s.login)
   const slug = useStore((s) => s.currentSlug)
   const { run } = useLoginAction()
+  const select = useStore((st) => st.select)
+  const startIntervene = useStore((st) => st.startIntervene)
   if (view.profiles.length === 0) return null
   return (
     <>
@@ -103,6 +105,21 @@ export function LoginPrompt(): React.JSX.Element | null {
         return (
           <div key={s.profile} className="login-bar" role="status" data-testid="login-bar">
             <span>{ui.text}</span>
+            {ui.interveneTarget ? (
+              <button
+                type="button"
+                className="btn small primary"
+                data-testid="login-intervene"
+                title="切换到该会话的终端并解除只读（离开该会话后自动恢复只读）"
+                onClick={() => {
+                  const target = ui.interveneTarget as string
+                  select(target)
+                  void startIntervene(target)
+                }}
+              >
+                打开终端并干预
+              </button>
+            ) : null}
             {s.phase === 'waiting' ? (
               <button type="button" className="btn small" onClick={() => run({ action: 'cancel', profile: s.profile })}>
                 取消
