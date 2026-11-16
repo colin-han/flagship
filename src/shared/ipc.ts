@@ -12,6 +12,7 @@ import type {
   SessionRuntime,
   SettingsPatch,
   Task,
+  ExecStatsView,
   SystemLoadInfo,
   WatchdogThresholds,
   WorktreeSetup
@@ -241,6 +242,8 @@ export interface FlagshipApi {
   /** 系统过载状态（null = 正常） */
   onSystemLoad(cb: (info: SystemLoadInfo | null) => void): Unsubscribe
   getSystemLoad(): Promise<SystemLoadInfo | null>
+  /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
+  getExecStats(reset?: boolean): Promise<ExecStatsView>
   /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
   killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */
@@ -311,6 +314,7 @@ export const IPC = {
   strayAction: 'flagship:strayAction',
   getLoginState: 'flagship:getLoginState',
   getSystemLoad: 'flagship:getSystemLoad',
+  getExecStats: 'flagship:getExecStats',
   killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',

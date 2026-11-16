@@ -7,6 +7,7 @@ import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
 import { devDockIconPath } from './appIcon'
+import { recordExec } from './execStats'
 import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
@@ -379,7 +380,10 @@ if (settings) {
           appBundlePath: app.isPackaged ? appLocation.bundlePath : undefined,
           location: appLocation
         },
-        spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
+        spawnPty: (file, args, opts) => {
+          recordExec('pty:attach')
+          return pty.spawn(file, args, { name: 'xterm-256color', ...opts })
+        },
         baseEnv: mergeLoginEnv(process.env, login.env)
       })
       controller = c
@@ -423,6 +427,7 @@ if (settings) {
       c.startUndeliveredChecks()
       c.startTaskReviews()
       c.startWatchdog()
+      c.startExecStatsLog()
       c.startStaleRestarts()
       c.startContextMonitor()
       installAppMenu({

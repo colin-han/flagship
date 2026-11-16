@@ -17,7 +17,7 @@ import {
   summarizeCounts
 } from '../gitLogic'
 
-/** Git 段的刷新驱动：展开且窗口可见时每 15 秒轮询；看板变化（任务合并等）、worktree 目录变化立即刷新。 */
+/** Git 段的刷新驱动：展开且窗口可见时每 30 秒轮询；看板变化（任务合并等）、worktree 目录变化立即刷新。 */
 export function useGitRefresh(expanded: boolean): void {
   const refresh = useStore((s) => s.refreshGit)
   const boardRev = useStore((s) => s.boardRev)

@@ -55,6 +55,7 @@ const api: FlagshipApi = {
   strayAction: (role, action) => ipcRenderer.invoke(IPC.strayAction, role, action),
   getLoginState: () => ipcRenderer.invoke(IPC.getLoginState),
   getSystemLoad: () => ipcRenderer.invoke(IPC.getSystemLoad),
+  getExecStats: (reset) => ipcRenderer.invoke(IPC.getExecStats, reset),
   killCommand: (role, pid) => ipcRenderer.invoke(IPC.killCommand, role, pid),
   loginAction: (action) => ipcRenderer.invoke(IPC.loginAction, action),
   listEnvProfiles: () => ipcRenderer.invoke(IPC.listEnvProfiles),

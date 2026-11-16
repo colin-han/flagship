@@ -38,6 +38,7 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
+  ExecStatsView,
   SystemLoadInfo,
   SettingsPatch,
   Task,
@@ -64,6 +65,7 @@ import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, type TranscriptUsage } from './session/contextUsage'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
+import { execSnapshot, formatExecStats, resetExecStats, takeLogWindow } from './execStats'
 import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from './session/agentsPoller'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
@@ -126,6 +128,13 @@ export function probeLocalMcp(port: number, timeoutMs = 3000): Promise<boolean> 
     req.end()
   })
 }
+
+/** Git 快照里各 worktree 状态的缓存时长：合并连续触发的刷新（TK-81） */
+const GIT_CACHE_MS = 8000
+/** 子进程创建次数的日志间隔 */
+const EXEC_LOG_MS = 5 * 60_000
+/** 巡检进程扫描（ps）的最小间隔 */
+const PROC_SCAN_MIN_MS = 50_000
 
 export type PtySpawner = (
   file: string,
@@ -453,7 +462,7 @@ export class AppController {
           return undefined // 没有 MERGE_HEAD（或不是 git 目录）
         }
       },
-      processes: () => (deps.proc?.scan ?? scanProcesses)(),
+      processes: () => this.throttledScan(),
       longRunExclude: () => [...DEFAULT_LONGRUN_EXCLUDE, ...(deps.settings.longRunExclude ?? [])],
       loadAvg: () => deps.proc?.loadAvg?.() ?? { load1: loadavg()[0], cores: Math.max(1, cpus().length) },
       setMerging: (slug, session, info) => this.contexts.get(slug)?.sessions.setMerging(session, info),
@@ -493,6 +502,17 @@ export class AppController {
   }
 
   private agentsPoller: AgentsPoller | undefined
+  private execLogTimer: ReturnType<typeof setInterval> | undefined
+  private procCache: { at: number; procs: ProcInfo[] } | undefined
+
+  /** 巡检用的进程快照：每 PROC_SCAN_MIN_MS 最多扫描一次（`ps` 在端点安全软件下代价高，TK-81）。终止命令用实时扫描，不走这里。 */
+  private async throttledScan(): Promise<ProcInfo[]> {
+    const now = Date.now()
+    if (this.procCache && now - this.procCache.at < PROC_SCAN_MIN_MS) return this.procCache.procs
+    const procs = await (this.deps.proc?.scan ?? scanProcesses)()
+    this.procCache = { at: now, procs }
+    return procs
+  }
 
   /** app 级共享的会话列表轮询（TK-81）；测试用 session.pollMs 指定间隔时沿用各项目自己的定时器。 */
   private agentsFeed(): AgentsFeed | undefined {
@@ -1407,6 +1427,13 @@ export class AppController {
     this.deps.host.broadcast(IPC_PUSH.systemLoad, info ?? null)
   }
 
+  /** 子进程创建统计；reset 时返回后清零。 */
+  async getExecStats(reset = false): Promise<ExecStatsView> {
+    const snap = execSnapshot()
+    if (reset) resetExecStats()
+    return snap
+  }
+
   async getSystemLoad(): Promise<SystemLoadInfo | null> {
     return this.systemLoad ?? null
   }
@@ -1490,6 +1517,14 @@ export class AppController {
   }
 
   /** 开始定期巡检（只告警，不自动重启、不修改任何东西）。 */
+  /** 每 5 分钟把按来源的子进程创建次数写进日志（debug 级，不弹界面），并清零重新统计（TK-81）。 */
+  startExecStatsLog(): void {
+    this.execLogTimer ??= setInterval(() => {
+      const snap = takeLogWindow()
+      if (snap.total > 0) console.debug(`[exec] ${formatExecStats(snap)}`)
+    }, EXEC_LOG_MS)
+  }
+
   startWatchdog(): void {
     const sec = { ...DEFAULT_WATCHDOG, ...this.deps.settings.watchdog }.intervalSec
     this.watchdogTimer ??= setInterval(() => void this.runWatchdog(), sec * 1000)
@@ -1664,7 +1699,7 @@ export class AppController {
         cwdKind: s.cwd as 'worktree' | 'integration',
         cwd: ctx.sessions.list().find((r) => r.role === s.role)?.cwd ?? ''
       }))
-    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions }, this.gitDeps())
+    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions, cacheMs: GIT_CACHE_MS }, this.gitDeps())
   }
 
   async listRepoBranches(repoPath: string): Promise<string[]> {
@@ -2304,6 +2339,8 @@ export class AppController {
     this.staleTimer = undefined
     this.cost.dispose()
     this.agentsPoller?.dispose()
+    if (this.execLogTimer) clearInterval(this.execLogTimer)
+    this.execLogTimer = undefined
     if (this.contextTimer) clearInterval(this.contextTimer)
     this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)

@@ -177,6 +177,14 @@ export interface LongRunningCmd {
   startedAt: number
 }
 /** 系统过载（TK-75）：1 分钟 load average 持续高于 CPU 核数 × 倍数；附 CPU 占用最高的进程。 */
+/** 主进程创建子进程的统计（TK-81）：自 since 起按来源标签的次数 */
+export interface ExecStatsView {
+  since: number
+  elapsedMs: number
+  total: number
+  bySource: Array<{ source: string; count: number }>
+}
+
 export interface SystemLoadInfo {
   load: number
   cores: number
