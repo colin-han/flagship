@@ -1,3 +1,4 @@
+import type { ModelPrice } from './cost'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -289,6 +290,8 @@ export interface AppSettings {
   contextWindow?: { default?: number; extended?: number }
   /** 长时间运行命令的额外排除列表（命令里包含任一子串就不算；在内置的 MCP server / 语言服务等之外追加） */
   longRunExclude?: string[]
+  /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */
+  costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
   autoRestartStaleSessions?: boolean
   /** 新建项目 / 新增 worker 时的默认模型 */

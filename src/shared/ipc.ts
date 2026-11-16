@@ -1,3 +1,4 @@
+import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
   AppSettings,
@@ -129,6 +130,16 @@ export interface FlagshipApi {
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
   sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
+  /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
+  costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
+  /** 按任务汇总，附调度开销 / 需求与架构 / 未归属。 */
+  costByTask(query: { range: CostRange; project?: string }): Promise<CostByTask>
+  costTimeline(query: CostTimelineQuery): Promise<CostTimeline>
+  /** 订阅 / 取消订阅成本更新（有订阅窗口时后台每 60 秒增量扫描，有新增就推送 costUpdated）。 */
+  costSubscribe(active: boolean): Promise<void>
+  /** 全量重建成本索引（可只重建一个项目）。 */
+  costRebuild(project?: string): Promise<void>
+  onCostUpdated(cb: () => void): Unsubscribe
   /** 保存粘贴的图片（png / jpeg / gif / webp，≤10MB）到项目附件目录，返回绝对路径 */
   saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
   /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
@@ -302,6 +313,11 @@ export const IPC = {
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',
+  costSummary: 'flagship:costSummary',
+  costByTask: 'flagship:costByTask',
+  costTimeline: 'flagship:costTimeline',
+  costSubscribe: 'flagship:costSubscribe',
+  costRebuild: 'flagship:costRebuild',
   switchToInstalled: 'flagship:switchToInstalled',
   relaunchApp: 'flagship:relaunchApp',
   dismissUpdateNotice: 'flagship:dismissUpdateNotice',
@@ -324,6 +340,7 @@ export const IPC_PUSH = {
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
+  costUpdated: 'flagship:push:costUpdated',
   settingsChanged: 'flagship:push:settingsChanged',
   stopping: 'flagship:push:stopping',
   restartProgress: 'flagship:push:restartProgress',

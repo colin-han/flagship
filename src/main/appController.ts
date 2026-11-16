@@ -98,6 +98,8 @@ import type { LoginAction, LoginView } from '../shared/login'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
+import { CostService } from './cost/costService'
+import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../shared/cost'
 import { defaultSessions, defaultWorktreeRoot, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
 
 /** 用户在界面修改 memory 后注入给该会话的通知。 */
@@ -289,6 +291,7 @@ export class AppController {
   private readonly restartGate: RestartGate
   private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
+  private readonly cost: CostService
   private releaseTimer: ReturnType<typeof setInterval> | undefined
   private undeliveredTimer: ReturnType<typeof setInterval> | undefined
   private reviewTimer: ReturnType<typeof setInterval> | undefined
@@ -410,6 +413,16 @@ export class AppController {
       confirm: (info) => this.confirmRelease(info)
     })
     this.contextReader = deps.readContext ?? createContextReader()
+    this.cost = new CostService({
+      dataDir: deps.paths.dataDir,
+      projectDir: (slug) => deps.paths.projectDir(slug),
+      listProjects: () => new ProjectStore(deps.paths).list(),
+      sessionName: (slug, role) => deps.paths.sessionName(slug, role),
+      events: (slug) => new EventLog(deps.paths.projectDir(slug)).list(),
+      tasks: (slug) => new BoardStore(deps.paths.projectDir(slug), new EventLog(deps.paths.projectDir(slug))).listTasks(),
+      prices: () => deps.settings.costPrices,
+      onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
+    })
     this.watchdog = new Watchdog({
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
@@ -709,6 +722,7 @@ export class AppController {
 
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
+    this.cost.subscribe(windowId, false)
     this.pendingDetail.delete(windowId)
     this.loading.delete(windowId)
     if (this.restartBlocked.delete(windowId)) {
@@ -1275,6 +1289,28 @@ export class AppController {
     } catch (e) {
       console.error(`[memory] 重写 ${role} 的提示词失败：`, errMsg(e))
     }
+  }
+
+  // ---- 成本统计（TK-72） ----
+
+  costSummary(q: { range: CostRange; projects?: string[] }): Promise<CostSummary> {
+    return this.cost.summary(q)
+  }
+
+  costByTask(q: { range: CostRange; project?: string }): Promise<CostByTask> {
+    return this.cost.byTask(q)
+  }
+
+  costTimeline(q: CostTimelineQuery): Promise<CostTimeline> {
+    return this.cost.timeline(q)
+  }
+
+  costSubscribe(windowId: WindowId, active: boolean): void {
+    this.cost.subscribe(windowId, active)
+  }
+
+  costRebuild(project?: string): Promise<void> {
+    return this.cost.rebuild(project)
   }
 
   // ---- 会话 context 占用（TK-54） ----
@@ -2212,6 +2248,7 @@ export class AppController {
     this.watchdogTimer = undefined
     if (this.staleTimer) clearInterval(this.staleTimer)
     this.staleTimer = undefined
+    this.cost.dispose()
     if (this.contextTimer) clearInterval(this.contextTimer)
     this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)

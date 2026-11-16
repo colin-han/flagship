@@ -50,7 +50,7 @@ describe('splitTasks', () => {
 
 describe('parseCollapsed', () => {
   it('已完成默认折叠，其余默认展开', () => {
-    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, workers: false, doneTasks: true, pending: false, git: true })
+    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, workers: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true })
     expect(DEFAULT_COLLAPSED.doneTasks).toBe(true)
     expect(DEFAULT_COLLAPSED.git).toBe(true) // Git 段默认折叠（展开才轮询）
   })
@@ -62,6 +62,7 @@ describe('parseCollapsed', () => {
       workers: true,
       doneTasks: false,
       pending: false,
+      archivedDiscussions: true,
       git: true
     })
     expect(parseCollapsed('{"discussions":true,"tasks":true,"workers":false}')).toEqual({
@@ -70,6 +71,7 @@ describe('parseCollapsed', () => {
       workers: false,
       doneTasks: true,
       pending: false,
+      archivedDiscussions: true,
       git: true
     })
     expect(parseCollapsed('{"doneTasks":"no"}').doneTasks).toBe(true)
