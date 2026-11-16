@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import type { AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
@@ -49,6 +49,9 @@ interface UiState {
   rosterNotice: string | null
   /** app 自身有新版本（仅 app 自身项目的窗口会收到）。 */
   updateState: UpdateState
+  /** app 运行位置（非正式位置时显示警告横幅）；未取到为 null */
+  appLocation: AppLocationInfo | null
+  switchToInstalled(): Promise<void>
   /** 发布状态（develop 有未发布的提交 / 发布中 / 完成 / 失败），仅 app 自身项目的窗口会收到。 */
   releaseState: ReleaseState
   startRelease(level: ReleaseLevel): Promise<void>
@@ -163,6 +166,14 @@ export const useStore = create<UiState>((set, get) => {
     },
     rosterNotice: null,
     updateState: IDLE_UPDATE,
+    appLocation: null,
+    async switchToInstalled() {
+      try {
+        await window.flagship.switchToInstalled()
+      } catch (e) {
+        get().reportError(`切换到已安装版本失败：${errMsg(e)}`)
+      }
+    },
     releaseState: { phase: 'idle' },
     restartBlockers: new Set<string>(),
     setRestartBlocker(key, active) {
@@ -221,6 +232,10 @@ export const useStore = create<UiState>((set, get) => {
             .getRestartGate()
             .then((restartGate) => set({ restartGate }))
             .catch(() => undefined)
+          void api
+            .getAppLocation()
+            .then((appLocation) => set({ appLocation }))
+            .catch(() => undefined) // 取不到就不显示横幅
           void api
             .getSettings()
             .then((settings) => set({ settings }))

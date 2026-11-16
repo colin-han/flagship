@@ -1,4 +1,5 @@
 import type {
+  AppLocationInfo,
   AppSettings,
   Attachment,
   Discussion,
@@ -173,6 +174,10 @@ export interface FlagshipApi {
   installUpdate(): Promise<InstallOutcome>
   /** 立即重启 app（安装完成后使新版本生效；有待切换的新版本时同时启动回滚守护）。 */
   relaunchApp(): Promise<void>
+  /** 当前运行位置；非正式位置时带警告文案与可切换的已安装版本。 */
+  getAppLocation(): Promise<AppLocationInfo>
+  /** 退出当前实例并启动已安装的正式版本（没有已安装版本时抛错）。 */
+  switchToInstalled(): Promise<void>
   /** 关闭 failed / rolledBack 提示。 */
   dismissUpdateNotice(): Promise<void>
   /** 本窗口是否有未提交的输入或进行中的提交：任一窗口为 true，自动重启就等待；变为 false 时重新判定。 */
@@ -251,6 +256,8 @@ export const IPC = {
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
+  getAppLocation: 'flagship:getAppLocation',
+  switchToInstalled: 'flagship:switchToInstalled',
   relaunchApp: 'flagship:relaunchApp',
   dismissUpdateNotice: 'flagship:dismissUpdateNotice',
   reportRestartBlocked: 'flagship:reportRestartBlocked',
