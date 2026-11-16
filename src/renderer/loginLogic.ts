@@ -9,6 +9,8 @@ export interface LoginUi {
   text: string
   /** failed 阶段列出的失败会话及原因 */
   failures: Array<{ session: string; detail: string }>
+  /** waiting 阶段：执行登录的会话（完整会话名）；顶部条据此提供【打开终端并干预】 */
+  interveneTarget?: string
 }
 
 const names = (list: readonly string[], slug: string | null): string => list.map((n) => shortTarget(n, slug)).join('、')
@@ -19,7 +21,14 @@ export function describeLogin(s: LoginProfileState, slug: string | null): LoginU
     case 'prompt':
       return { kind: 'modal', title: '需要重新登录', text: `需要重新登录：${names(s.sessions, slug)}（profile：${s.profile}）`, failures: [] }
     case 'waiting':
-      return { kind: 'bar', title: '等待登录', text: `请在终端（${s.runner ? shortTarget(s.runner, slug) : '会话'}）中完成登录（可能会打开浏览器）`, failures: [] }
+      return {
+        kind: 'bar',
+        title: '等待登录',
+        // 终端默认只读（TK-87）：登录要在终端里选方式，必须先进入干预
+        text: `请先点【我要干预】，再在终端（${s.runner ? shortTarget(s.runner, slug) : '会话'}）中完成登录（可能会打开浏览器）`,
+        failures: [],
+        ...(s.runner ? { interveneTarget: s.runner } : {})
+      }
     case 'verifying':
       return { kind: 'bar', title: '验证凭据', text: '登录成功，正在验证凭据…', failures: [] }
     case 'recovering':
