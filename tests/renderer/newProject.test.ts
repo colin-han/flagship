@@ -93,6 +93,18 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), worktreeSetup: './c.sh', timeoutSec: '120' })).toEqual({ worktreeSetup: { command: './c.sh', timeoutSec: 120 } })
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), worktreeSetup: '' })).toEqual({ worktreeSetup: null })
   })
+  it('发布分支：新项目填了才写入；项目设置可修改、清空为 null', () => {
+    expect(buildProjectConfig({ ...form, releaseBranch: ' main ' }, defaults).releaseBranch).toBe('main')
+    expect(buildProjectConfig({ ...form, releaseBranch: '  ' }, defaults)).not.toHaveProperty('releaseBranch')
+    expect(buildProjectConfig(form, defaults)).not.toHaveProperty('releaseBranch')
+    const withRb = buildProjectConfig({ ...form, releaseBranch: 'main' }, defaults)
+    expect(settingsFormOf(withRb).releaseBranch).toBe('main')
+    expect(settingsPatchOf(withRb, settingsFormOf(withRb))).toBeUndefined()
+    expect(settingsPatchOf(withRb, { ...settingsFormOf(withRb), releaseBranch: 'release' })).toEqual({ releaseBranch: 'release' })
+    expect(settingsPatchOf(withRb, { ...settingsFormOf(withRb), releaseBranch: '' })).toEqual({ releaseBranch: null })
+    const none = buildProjectConfig(form, defaults)
+    expect(settingsPatchOf(none, { ...settingsFormOf(none), releaseBranch: 'main' })).toEqual({ releaseBranch: 'main' })
+  })
   it('settingsPatchOf：本来没配置时清空不产生修改', () => {
     const none = buildProjectConfig(form, defaults)
     expect(settingsPatchOf(none, settingsFormOf(none))).toBeUndefined()

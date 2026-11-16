@@ -19,6 +19,8 @@ import {
   WORKER_REF_PREFIX
 } from './labels'
 import { MemoryPanel } from './MemoryPanel'
+import { GitDetail } from './GitDetail'
+import { parseGitRef } from '../gitLogic'
 import { displayStatus } from '../taskDisplay'
 import {
   DRAWER_DEFAULT_RATIO,
@@ -499,6 +501,10 @@ export function DetailDrawer(): React.JSX.Element | null {
     ) : (
       <div className="empty-hint">未找到该会话</div>
     )
+  } else if (kind === 'git') {
+    const t = parseGitRef(detailRef)
+    title = t === null ? detailRef : t.kind === 'remote' ? '主工作分支 ↔ 远端' : t.kind === 'release' ? '主工作分支 ↔ 发布分支' : t.rel ? `${t.session} / ${t.rel}` : t.session
+    content = <GitDetail key={detailRef} gitRef={detailRef} />
   } else if (kind === 'task') {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef

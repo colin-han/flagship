@@ -9,6 +9,8 @@ import { formatStall, isAttention, isRejectionAlert, isTaskDone, sortDiscussions
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { displayStatus } from '../taskDisplay'
 import { useNow } from '../useNow'
+import { GitBody, useGitRefresh } from './GitSection'
+import { gitAttention } from '../gitLogic'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, workerRef } from './labels'
 
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
@@ -155,6 +157,8 @@ export function RightPanel(): React.JSX.Element {
   const sessions = useStore((s) => s.sessions)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const now = useNow()
+  const gitSnapshot = useStore((s) => s.git.snapshot)
+  useGitRefresh(!collapsed.git)
 
   const toggle = (key: SectionKey): void => {
     setCollapsed((c) => {
@@ -212,6 +216,15 @@ export function RightPanel(): React.JSX.Element {
         {workers.map((s) => (
           <WorkerItem key={s.name} s={s} current={currentTask(s.name)} />
         ))}
+      </Section>
+      <Section
+        title="Git"
+        total={gitSnapshot?.sessions.length ?? 0}
+        attention={gitSnapshot ? gitAttention(gitSnapshot.sessions) : 0}
+        collapsed={collapsed.git}
+        onToggle={() => toggle('git')}
+      >
+        <GitBody />
       </Section>
     </div>
   )

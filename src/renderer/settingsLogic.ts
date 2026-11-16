@@ -26,6 +26,7 @@ export interface SettingsForm {
   mcpPort: string
   defaultModel: string
   taskReviewIntervalMin: string
+  gitAutoFetchMin: string
   watchdogEnabled: boolean
   watchdog: Record<string, string>
   fontSize: string
@@ -44,6 +45,7 @@ export function formOf(view: SettingsView): SettingsForm {
     mcpPort: s.mcpPort === undefined ? '' : String(s.mcpPort),
     defaultModel: s.defaultModel ?? '',
     taskReviewIntervalMin: s.taskReviewIntervalMin === undefined ? '' : String(s.taskReviewIntervalMin),
+    gitAutoFetchMin: s.gitAutoFetchMin === undefined ? '' : String(s.gitAutoFetchMin),
     watchdogEnabled: s.watchdog?.enabled ?? true,
     watchdog: Object.fromEntries(WATCHDOG_FIELDS.map((f) => [f.key, s.watchdog?.[f.key] === undefined ? '' : String(s.watchdog[f.key])])),
     fontSize: s.terminal?.fontSize === undefined ? '' : String(s.terminal.fontSize),
@@ -73,6 +75,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
 
   const mcpPort = num(f.mcpPort, '端口', errors, 'mcpPort', (n) => Number.isInteger(n) && n >= 1 && n <= 65535, '必须是 1-65535 的整数')
   const review = num(f.taskReviewIntervalMin, '走查间隔', errors, 'taskReviewIntervalMin', (n) => Number.isInteger(n) && n >= 0, '必须是非负整数（分钟，0 = 关闭）')
+  const gitFetch = num(f.gitAutoFetchMin, '自动 fetch 间隔', errors, 'gitAutoFetchMin', (n) => Number.isInteger(n) && n >= 0, '必须是非负整数（分钟，0 = 关闭）')
   const fontSize = num(f.fontSize, '字号', errors, 'fontSize', (n) => n >= lim.fontSize.min && n <= lim.fontSize.max, `必须在 ${lim.fontSize.min}-${lim.fontSize.max} 之间`)
   const lineHeight = num(f.lineHeight, '行高', errors, 'lineHeight', (n) => n >= lim.lineHeight.min && n <= lim.lineHeight.max, `必须在 ${lim.lineHeight.min}-${lim.lineHeight.max} 之间`)
   const wd: Record<string, number | boolean> = {}
@@ -84,7 +87,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.defaultModel.trim() !== '' && !/^[A-Za-z0-9][\w.:[\]-]{0,99}$/.test(f.defaultModel.trim())) errors['defaultModel'] = '模型名不合法'
   if (Object.keys(errors).length > 0) return { patch: {}, errors }
 
-  const text = (key: 'selfProject' | 'releaseBranch' | 'claudePath' | 'defaultModel', v: string): void => {
+  const text = (key: 'selfProject' | 'claudePath' | 'defaultModel', v: string): void => {
     const next = v.trim() === '' ? undefined : v.trim()
     if (next !== cur[key]) patch[key] = next ?? null
   }
@@ -92,11 +95,11 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.autoUpdate !== (cur.autoUpdate ?? true)) patch.autoUpdate = f.autoUpdate === true ? null : false
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
   text('selfProject', f.selfProject)
-  text('releaseBranch', f.releaseBranch)
   text('claudePath', f.claudePath)
   text('defaultModel', f.defaultModel)
   if (mcpPort !== cur.mcpPort) patch.mcpPort = mcpPort ?? null
   if (review !== cur.taskReviewIntervalMin) patch.taskReviewIntervalMin = review ?? null
+  if (gitFetch !== cur.gitAutoFetchMin) patch.gitAutoFetchMin = gitFetch ?? null
   if (JSON.stringify(sorted(wd)) !== JSON.stringify(sorted({ ...cur.watchdog }))) patch.watchdog = Object.keys(wd).length > 0 ? (wd as SettingsPatch['watchdog']) : null
   const term = { ...(fontSize === undefined ? {} : { fontSize }), ...(lineHeight === undefined ? {} : { lineHeight }) }
   if (JSON.stringify(sorted(term)) !== JSON.stringify(sorted({ ...cur.terminal }))) patch.terminal = Object.keys(term).length > 0 ? term : null

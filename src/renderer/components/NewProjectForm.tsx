@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { SessionConfig } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
+import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { isWorker } from '@shared/roles'
 import { defaultModelOf } from '../settingsLogic'
@@ -22,6 +23,7 @@ export function NewProjectForm(): React.JSX.Element {
     slug: '',
     repoPath: '',
     mainBranch: 'main',
+    releaseBranch: '',
     goal: '',
     worktreeRoot: '',
     worktreeSetup: '',
@@ -144,6 +146,11 @@ export function NewProjectForm(): React.JSX.Element {
       <label>
         <span>主工作分支</span>
         <input value={form.mainBranch} onChange={(e) => patch({ mainBranch: e.target.value })} disabled={submitting} />
+      </label>
+      <label>
+        <span>发布分支（选填）</span>
+        <ReleaseBranchSelect repoPath={form.repoPath} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />
+        <em className="hint">自动更新与发布脚本以它为准；Git 状态段显示主工作分支与它的差异。留空表示与主工作分支相同。</em>
       </label>
       <label>
         <span>Worktree 根目录</span>

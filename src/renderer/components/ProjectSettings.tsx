@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { changedExtraKeys, rolesAffectedBy } from '@shared/extraPrompts'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
+import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
 /** 项目设置：名称、目标、worktree 初始化命令（非破坏性字段）。修改只影响之后新建的 worktree。 */
@@ -54,6 +55,11 @@ export function ProjectSettings(): React.JSX.Element | null {
       <label>
         <span>项目目标（Markdown，会写入各会话的提示词）</span>
         <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={saving} />
+      </label>
+      <label>
+        <span>发布分支（留空 = 与主工作分支相同）</span>
+        <ReleaseBranchSelect repoPath={project.repoPath} value={form.releaseBranch} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={saving} />
+        <em className="hint">自动更新与发布脚本以它为准；Git 状态段显示主工作分支与它的差异。</em>
       </label>
       <label>
         <span>worktree 初始化命令（留空表示不配置）</span>

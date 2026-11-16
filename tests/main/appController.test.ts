@@ -1096,6 +1096,81 @@ describe('一键发布 (D-2)', () => {
   })
 })
 
+describe('release branch 项目配置（TK-66）', () => {
+  const git = (_cwd: string, args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-list' ? '3' : '')
+  const make = (settings: Record<string, unknown>): AppController =>
+    makeController({ settings: { selfProject: 'alpha', ...settings }, update: { enabled: false, git } })
+  const rb = async (slug: string): Promise<string | undefined> => (await new ProjectStore(paths).get(slug))?.releaseBranch
+
+  it('迁移：app 自身项目没有 releaseBranch 而全局设置有时写入项目配置一次；其他项目不动', async () => {
+    controller.dispose()
+    controller = make({ releaseBranch: 'rel' })
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    expect(await rb('alpha')).toBe('rel')
+    expect(await rb('beta')).toBeUndefined()
+  })
+
+  it('迁移后以项目配置为准：项目已有值不被全局设置覆盖；全局没有则不写入', async () => {
+    controller.dispose()
+    controller = make({ releaseBranch: 'rel' })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { releaseBranch: 'mine' })
+    controller.dispose()
+    controller = make({ releaseBranch: 'rel' })
+    await controller.openProject(1, 'alpha')
+    expect(await rb('alpha')).toBe('mine')
+    await controller.updateProjectSettings(1, { releaseBranch: null })
+    controller.dispose()
+    controller = make({})
+    await controller.openProject(1, 'alpha')
+    expect(await rb('alpha')).toBeUndefined()
+  })
+
+  it('发布状态：项目未设置时回退全局设置', async () => {
+    controller.dispose()
+    controller = make({ releaseBranch: 'global' })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', releaseBranch: 'global' }))
+  })
+
+  it('项目配置的 releaseBranch 优先于全局设置（迁移后再改项目值）', async () => {
+    controller.dispose()
+    controller = make({ releaseBranch: 'global' })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { releaseBranch: 'proj' })
+    controller.dispose()
+    controller = make({ releaseBranch: 'global' })
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', releaseBranch: 'proj' }))
+  })
+
+  it('updateProjectSettings：设置、清空 releaseBranch', async () => {
+    await controller.openProject(1, 'beta')
+    expect((await controller.updateProjectSettings(1, { releaseBranch: 'main' })).releaseBranch).toBe('main')
+    expect(await rb('beta')).toBe('main')
+    expect((await controller.updateProjectSettings(1, { releaseBranch: null })).releaseBranch).toBeUndefined()
+    expect(await rb('beta')).toBeUndefined()
+  })
+
+  it('Git 快照：release branch 留空不比较；设置后出现 vsRelease', async () => {
+    controller.dispose()
+    const calls: string[] = []
+    controller = makeController({
+      gitDeps: {
+        run: (cwd, args) => (calls.push(`${cwd}: ${args.join(' ')}`), Promise.resolve(args[0] === 'status' ? '# branch.head develop\n' : args[0] === 'rev-list' ? '1\t2\n' : '')),
+        fs: { subdirs: () => Promise.resolve([]), exists: () => Promise.resolve(false), mtimeMs: () => Promise.resolve(undefined) }
+      }
+    })
+    await controller.openProject(1, 'alpha')
+    expect((await controller.getGitSnapshot(1)).vsRelease).toBeUndefined()
+    await controller.updateProjectSettings(1, { releaseBranch: 'release' })
+    const snap = await controller.getGitSnapshot(1)
+    expect(snap.vsRelease).toMatchObject({ branch: 'release', diff: { ahead: 2, behind: 1 } })
+    expect(snap.mainBranch).toBe((await new ProjectStore(paths).get('alpha'))?.mainBranch)
+  })
+})
+
 describe('旧项目补齐 task-manager (TK-11)', () => {
   const legacyRoles = ['triage', 'architect', 'worker-1', 'reviewer']
 
