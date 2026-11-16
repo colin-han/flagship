@@ -153,6 +153,8 @@ export interface WindowHost {
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
   createWindow: () => number
+  /** 打开（或聚焦）成本面板独立窗口（单例，不绑定项目） */
+  openCostWindow?: () => void
   /** 发系统通知；用户点击时调用 onClick */
   notify: (opts: { title: string; body: string; onClick: () => void }) => void
 }
@@ -730,6 +732,37 @@ export class AppController {
     this.focusSeq.delete(windowId)
   }
 
+  // ---- 成本面板窗口（TK-73）：独立于项目，位置 / 大小单独持久化 ----
+
+  private costGeo: WindowGeometry | undefined
+
+  openCostWindow(): void {
+    this.deps.host.openCostWindow?.()
+  }
+
+  setCostWindowGeometry(geometry: WindowGeometry): void {
+    this.costGeo = geometry
+    this.saveState()
+  }
+
+  /** 上次成本面板窗口的位置 / 大小（没有记录为 undefined）。 */
+  async costWindowToRestore(): Promise<WindowGeometry | undefined> {
+    try {
+      const w = (await loadAppState(this.stateFile)).costWindow
+      if (!w) return undefined
+      this.costGeo = { bounds: w.bounds, isMaximized: w.isMaximized, isFullScreen: w.isFullScreen, ...(w.displayId === undefined ? {} : { displayId: w.displayId }) }
+      return this.costGeo
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 点击成本面板里的任务号：在对应项目的窗口里打开任务详情（项目窗口未打开就先打开）。 */
+  async openTaskInProject(slug: string, taskId: string): Promise<void> {
+    validateSlug(slug)
+    await this.revealProject(slug, taskId)
+  }
+
   /** 立即把窗口状态写盘并等待完成（重启 / 退出前调用）。 */
   async saveWindowStateNow(): Promise<void> {
     this.saveState()
@@ -824,6 +857,7 @@ export class AppController {
       state.windows = ids.map((id) => ({ slug: this.bindings.get(id) ?? null, ...(this.windowGeo.get(id) as WindowGeometry) }))
     }
     if (this.unstopped.length > 0) state.unstopped = this.unstopped
+    if (this.costGeo) state.costWindow = this.costGeo
     this.stateChain = this.stateChain
       .then(() => writeFileAtomic(this.stateFile, serializeAppState(state)))
       .catch((e: unknown) => this.reportAppError(`保存 ${this.stateFile} 失败：${errMsg(e)}`))

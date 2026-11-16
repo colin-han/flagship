@@ -466,6 +466,9 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
+        <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
+          成本面板
+        </button>
         <button type="button" className="btn" onClick={openNewProject}>
           ＋ 新项目
         </button>

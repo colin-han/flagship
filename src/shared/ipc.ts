@@ -139,6 +139,10 @@ export interface FlagshipApi {
   /** 全量重建成本索引（可只重建一个项目）。 */
   costRebuild(project?: string): Promise<void>
   onCostUpdated(cb: () => void): Unsubscribe
+  /** 打开（或聚焦）成本面板独立窗口 */
+  openCostWindow(): Promise<void>
+  /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */
+  openTaskInProject(project: string, taskId: string): Promise<void>
   /** 保存粘贴的图片（png / jpeg / gif / webp，≤10MB）到项目附件目录，返回绝对路径 */
   saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
   /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
@@ -309,6 +313,8 @@ export const IPC = {
   costByTask: 'flagship:costByTask',
   costTimeline: 'flagship:costTimeline',
   costSubscribe: 'flagship:costSubscribe',
+  openCostWindow: 'flagship:openCostWindow',
+  openTaskInProject: 'flagship:openTaskInProject',
   costRebuild: 'flagship:costRebuild',
   switchToInstalled: 'flagship:switchToInstalled',
   relaunchApp: 'flagship:relaunchApp',
