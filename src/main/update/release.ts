@@ -1,10 +1,27 @@
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import type { ReleaseLevel, ReleaseOutcome, ReleaseState } from '../../shared/ipc'
+import type { DevelopSyncResult, ReleaseLevel, ReleaseOutcome, ReleaseState } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
 import { defaultGit, runLogged, withToolPath, type GitRunner, type SpawnFn } from './selfUpdate'
 
 export const RELEASE_LEVELS: readonly ReleaseLevel[] = ['patch', 'minor', 'major']
 const MAX_LISTED = 50
+
+/** 解析 release.sh 日志中的 `FLAGSHIP_DEVELOP_SYNC=` / `FLAGSHIP_DEVELOP_SYNC_REASON=` 行；没有（旧脚本）返回 undefined。 */
+export function parseDevelopSync(log: string): DevelopSyncResult | undefined {
+  const status = /^FLAGSHIP_DEVELOP_SYNC=(synced|unsynced|skipped)\s*$/m.exec(log)?.[1] as DevelopSyncResult['status'] | undefined
+  if (!status) return undefined
+  const reason = /^FLAGSHIP_DEVELOP_SYNC_REASON=(.+)$/m.exec(log)?.[1]?.trim()
+  return { status, ...(reason ? { reason } : {}) }
+}
+
+async function readDevelopSync(logFile: string): Promise<DevelopSyncResult | undefined> {
+  try {
+    return parseDevelopSync(await readFile(logFile, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
 
 /** develop（source）比 main（target）多出的提交数；没有（或分支不存在）返回 0。 */
 export async function countUnreleased(opts: { repoPath: string; source: string; target: string; git?: GitRunner }): Promise<number> {
@@ -138,9 +155,10 @@ export class Releaser {
       return r
     }
     const version = await this.readVersion(project.repoPath, this.branchOf(project))
-    this.set({ phase: 'done', version, logFile: r.logFile })
+    const developSync = await readDevelopSync(r.logFile)
+    this.set({ phase: 'done', version, logFile: r.logFile, ...(developSync ? { developSync } : {}) })
     this.deps.onReleased?.({ version, level, ahead, releaseBranch: this.branchOf(project) })
-    return { status: 'done', logFile: r.logFile, version }
+    return { status: 'done', logFile: r.logFile, version, ...(developSync ? { developSync } : {}) }
   }
 
   private branchOf(project: ProjectConfig): string {

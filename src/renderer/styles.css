@@ -544,3 +544,11 @@ button, select, textarea { font: inherit; color: inherit; }
 .icon-cell.on { background: var(--bg-active); border-color: var(--accent); color: var(--text); }
 .cost-project-name { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
 .cost-project-menu label { display: flex; align-items: center; gap: 6px; }
+
+/* 讨论 Pin（TK-91）：条目悬停显示 📌，已 Pin 的常显实心；按钮占位固定，不造成抖动 */
+.pin-btn { flex: none; width: 22px; height: 20px; padding: 0; background: none; border: none; border-radius: 4px; cursor: pointer; line-height: 1; font-size: 12px; opacity: 0; filter: grayscale(1); transition: opacity 120ms ease; }
+.discussion-item:hover .pin-btn, .pin-btn:focus-visible { opacity: 0.7; }
+.pin-btn.on { opacity: 1; filter: none; }
+.pin-btn:hover { background: var(--bg-active); opacity: 1; }
+.pin-btn.head { width: auto; padding: 0 8px; height: 24px; opacity: 1; font-size: 12px; color: var(--text); border: 1px solid var(--border); }
+.discussion-item.pinned { border-left-color: var(--accent); }

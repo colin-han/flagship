@@ -89,16 +89,22 @@ export type ReleaseLevel = 'patch' | 'minor' | 'major'
  * - available：有 ahead 个提交未发布；releasing：发布脚本运行中；
  * - done：已发布 version（之后由自动更新接手）；failed：发布失败（main 未动）。
  */
+/** 发布后 develop 是否快进到 main（release.sh 的 FLAGSHIP_DEVELOP_SYNC 输出）：synced 已一致；unsynced 未同步（reason 说明原因）；skipped 被跳过 */
+export interface DevelopSyncResult {
+  status: 'synced' | 'unsynced' | 'skipped'
+  reason?: string
+}
+
 export type ReleaseState =
   | { phase: 'idle' }
   | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
   | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
-  | { phase: 'done'; version: string; logFile: string }
+  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult }
   | { phase: 'failed'; error: string; logFile?: string }
 
 export type ReleaseOutcome =
   | { status: 'cancelled' }
-  | { status: 'done'; logFile: string; version: string }
+  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult }
   | { status: 'failed'; error: string; logFile?: string }
 
 export type InstallOutcome =
@@ -132,6 +138,8 @@ export interface FlagshipApi {
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
+  /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
+  setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
   /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
   costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
@@ -284,6 +292,7 @@ export const IPC = {
   listTasks: 'flagship:listTasks',
   replyDiscussion: 'flagship:replyDiscussion',
   setDiscussionStatus: 'flagship:setDiscussionStatus',
+  setDiscussionPinned: 'flagship:setDiscussionPinned',
   sendUserInput: 'flagship:sendUserInput',
   saveAttachment: 'flagship:saveAttachment',
   readAttachment: 'flagship:readAttachment',
