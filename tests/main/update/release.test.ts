@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ReleaseState } from '../../../src/shared/ipc'
 import type { ProjectConfig } from '../../../src/shared/types'
-import { countUnreleased, listUnreleased, parseDevelopSync, Releaser, type ReleaserDeps } from '../../../src/main/update/release'
+import { countUnreleased, listUnreleased, parseDevelopSync, parsePush, parseReleaseMarkers, Releaser, type ReleaserDeps } from '../../../src/main/update/release'
 import type { GitRunner, SpawnFn } from '../../../src/main/update/selfUpdate'
 
 let dir: string
@@ -194,5 +194,53 @@ describe('develop 同步结果 (TK-85)', () => {
     const out = await r.release('patch')
     expect(out).toMatchObject({ status: 'done', developSync: { status: 'unsynced', reason: 'develop 在发布期间有新提交' } })
     expect(r.state).toMatchObject({ phase: 'done', developSync: { status: 'unsynced' } })
+  })
+})
+
+describe('推送结果 (TK-86)', () => {
+  it('parsePush / parseReleaseMarkers 解析标记行', () => {
+    expect(parsePush('FLAGSHIP_PUSH=pushed\n')).toEqual({ status: 'pushed' })
+    expect(parsePush('FLAGSHIP_PUSH=failed\nFLAGSHIP_PUSH_REASON=远端被更新过\n')).toEqual({ status: 'failed', reason: '远端被更新过' })
+    expect(parsePush('FLAGSHIP_PUSH=weird')).toBeUndefined()
+    expect(parseReleaseMarkers('FLAGSHIP_RELEASED=1.2.3\nFLAGSHIP_DEVELOP_SYNC=synced\nFLAGSHIP_PUSH=skipped\nFLAGSHIP_PUSH_REASON=无远端\n')).toEqual({
+      released: '1.2.3',
+      developSync: { status: 'synced' },
+      push: { status: 'skipped', reason: '无远端' }
+    })
+    expect(parseReleaseMarkers('没有标记')).toEqual({})
+  })
+
+  /** 脚本往日志里写 text 后以 code 退出 */
+  const scripted = (text: string, code: number): SpawnFn => () => {
+    const child = new EventEmitter()
+    queueMicrotask(async () => {
+      const { readdir, writeFile } = await import('node:fs/promises')
+      const f = (await readdir(dir)).find((n) => n.startsWith('release-'))
+      if (f) await writeFile(join(dir, f), text)
+      child.emit('close', code)
+    })
+    return child as never
+  }
+
+  it('本地发布已完成但推送失败（退出码 3）：按已发布处理，带推送失败原因，onReleased 触发', async () => {
+    const { r, released } = make({ spawn: scripted('FLAGSHIP_RELEASED=0.5.0\nFLAGSHIP_PUSH=failed\nFLAGSHIP_PUSH_REASON=远端被更新过\n', 3) }, fakeGit({ count: '4', pkg: '{"version":"0.5.0"}' }).git)
+    await r.refresh()
+    const out = await r.release('patch')
+    expect(out).toMatchObject({ status: 'done', version: '0.5.0', push: { status: 'failed', reason: '远端被更新过' } })
+    expect(r.state).toMatchObject({ phase: 'done', push: { status: 'failed' } })
+    expect(released).toHaveLength(1)
+  })
+
+  it('脚本失败且没有 FLAGSHIP_RELEASED（发布本身没完成）：仍是 failed', async () => {
+    const { r, released } = make({ spawn: scripted('[release] 错误：检查失败\n', 1) })
+    await r.refresh()
+    expect(await r.release('patch')).toMatchObject({ status: 'failed' })
+    expect(released).toEqual([])
+  })
+
+  it('推送成功：done 带 push=pushed', async () => {
+    const { r } = make({ spawn: scripted('FLAGSHIP_RELEASED=0.2.0\nFLAGSHIP_PUSH=pushed\n', 0) })
+    await r.refresh()
+    expect(await r.release('patch')).toMatchObject({ status: 'done', push: { status: 'pushed' } })
   })
 })
