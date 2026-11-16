@@ -12,6 +12,7 @@ import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../
 import { countAbnormalSessions } from '../attention'
 import { countNeedsUser } from '../storeLogic'
 import { progressText } from '../restartDialogLogic'
+import { isEmptyDraft } from '../mainDraft'
 import { dotStatus, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
@@ -383,6 +384,7 @@ export function Sidebar(): React.JSX.Element {
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const [projectMenu, setProjectMenu] = useState<{ x: number; y: number } | null>(null)
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
+  const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
 
@@ -434,7 +436,14 @@ export function Sidebar(): React.JSX.Element {
             <div className={`row main-row${selected === 'main' ? ' active' : ''}`} onClick={() => select('main')}>
               <span className="star">★</span>
               <div className="row-body">
-                <div className="row-title">主入口</div>
+                <div className="row-title">
+                  主入口
+                  {hasMainDraft ? (
+                    <span className="draft-mark" title="主入口有未发送的草稿" data-testid="main-draft-mark">
+                      ✎
+                    </span>
+                  ) : null}
+                </div>
               </div>
               {abnormal > 0 ? (
                 <span className="badge badge-warn" title="异常会话数（失败、离线或环境异常）" data-testid="abnormal-badge">

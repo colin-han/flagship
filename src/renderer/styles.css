@@ -393,3 +393,6 @@ button, select, textarea { font: inherit; color: inherit; }
 /* 疑似卡住（错误状态）、待空闲后自动重启（淡色）（TK-65） */
 .stuck-badge, .stuck-restart { background: none; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; border: 1px solid var(--red); border-radius: 9px; padding: 0 6px; }
 .stale-auto { flex: none; font-size: 11px; color: var(--text-dim); opacity: 0.8; }
+
+/* 主入口有未发送草稿的小标记（TK-68） */
+.draft-mark { margin-left: 6px; font-size: 11px; color: var(--text-dim); }

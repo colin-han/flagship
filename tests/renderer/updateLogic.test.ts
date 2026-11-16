@@ -66,6 +66,7 @@ describe('describeBlocker', () => {
   it('主入口 / 讨论回复框 / 收起面板里的草稿：给出名称与定位目标', () => {
     expect(describeBlocker('main-entry')).toEqual({ label: '主入口的输入框', target: { kind: 'main' } })
     expect(describeBlocker('discussion-reply:D-3')).toEqual({ label: '讨论 D-3 的回复框', target: { kind: 'detail', ref: 'D-3' } })
+    expect(describeBlocker('main-draft:alpha')).toEqual({ label: '主入口里未发送的草稿', target: { kind: 'main' } })
     expect(describeBlocker('discussion-draft:D-3')).toEqual({ label: '讨论 D-3 里未发送的草稿', target: { kind: 'detail', ref: 'D-3' } })
   })
   it('其他登记只有名称，没有定位目标；未知键原样显示', () => {
