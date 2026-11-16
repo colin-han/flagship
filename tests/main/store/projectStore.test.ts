@@ -121,5 +121,6 @@ describe('projectStore', () => {
       ['task-manager', 'haiku', 'repo', 'claude-official']
     ])
     expect(defaultWorktreeRoot('/Users/x/projects/flagship')).toBe('/Users/x/projects/flagship-worktrees')
+    expect(defaultWorktreeRoot('/Users/x/projects/flagship', true)).toBe('/Users/x/projects/flagship-worktrees-dev')
   })
 })

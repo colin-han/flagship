@@ -11,7 +11,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   claimed: '已认领（未开始）',
   in_progress: '执行中',
   review: '待审查',
-  rejected: '被打回',
+  rejected: '已打回',
   merged: '已合并',
   done: '已完成',
   cancelled: '已取消'
@@ -27,3 +27,22 @@ export const memoryRef = (role: string): string => `${MEMORY_REF_PREFIX}${role}`
 /** 详情抽屉里 Worker 的引用形式：`session:<会话名>`（讨论 `D-n`、任务 `TK-n` 不会与之冲突）。 */
 export const WORKER_REF_PREFIX = 'session:'
 export const workerRef = (name: string): string => `${WORKER_REF_PREFIX}${name}`
+
+const DISCUSSION_RE = /^D-\d+$/
+const TASK_RE = /^TK-\d+$/
+
+/** 事件的 ref → 详情抽屉引用：讨论/任务编号原样，会话名映射为 `session:<名>`；其余（如 `sessions`）返回 null，显示为纯文本。 */
+export function eventRefTarget(ref: string, sessionNames: readonly string[]): string | null {
+  if (DISCUSSION_RE.test(ref) || TASK_RE.test(ref)) return ref
+  if (sessionNames.includes(ref)) return workerRef(ref)
+  return null
+}
+
+export type DetailKind = 'discussion' | 'task' | 'session' | 'unknown'
+
+export function detailKindOf(ref: string): DetailKind {
+  if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
+  if (TASK_RE.test(ref)) return 'task'
+  if (DISCUSSION_RE.test(ref)) return 'discussion'
+  return 'unknown'
+}

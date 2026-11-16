@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeCli } from '../../../src/main/session/claudeCli'
-import type { StartSpec } from '../../../src/main/session/envProfile'
+import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/envProfile'
 import { SessionManager, type SessionManagerDeps } from '../../../src/main/session/sessionManager'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { resolveAppPaths } from '../../../src/main/paths'
@@ -48,7 +50,7 @@ function make(extra: Partial<SessionManagerDeps> = {}): SessionManager {
     project,
     writeMcpConfig: async (name, token) => `/mcp/${name}-${token.slice(0, 4)}.json`,
     promptFileFor: (r) => `/prompts/${r}.md`,
-    initialPromptFor: (r) => `hello ${r}`,
+    initialPromptFor: (r, o) => (o.resumed ? `resume ${r}` : `hello ${r}`),
     pollMs: 1000,
     git: {
       resolveSessionCwd: async (_cfg, s) =>
@@ -145,6 +147,20 @@ describe('SessionManager', () => {
     expect(m2.tokenFor('flagship-triage')).toBe(tok)
   })
 
+  it('sessions.json (contains MCP tokens) is written with mode 0600', async () => {
+    await make().start('triage')
+    expect((await stat(sessionsFile())).mode & 0o777).toBe(0o600)
+  })
+
+  it('removeSession (worker deleted in the UI) also rewrites sessions.json with mode 0600', async () => {
+    const m = make()
+    await m.start('triage')
+    await m.start('worker-1')
+    await chmod(sessionsFile(), 0o644)
+    await m.removeSession('worker-1')
+    expect((await stat(sessionsFile())).mode & 0o777).toBe(0o600)
+  })
+
   it('trusts repo for repo cwd and ensures worktree + trust for worktree cwd', async () => {
     const m = make()
     await m.start('triage')
@@ -186,6 +202,53 @@ describe('SessionManager', () => {
     expect((await events.list()).some((e) => e.kind === 'worktree_setup')).toBe(true)
     expect(runs).toEqual(['worker-1', 'rerun:worker-1', 'rerun:worker-1'])
     await expect(m.rerunSetup('triage')).rejects.toThrow('没有 worktree')
+  })
+
+  it('passes the fixed session env (PATH/LANG/proxy) to every start spec', async () => {
+    const sessionEnv = { PATH: '/volta/bin:/usr/bin', LANG: 'zh_CN.UTF-8' }
+    const m = make({ sessionEnv })
+    await m.reconcile()
+    expect(starts).toHaveLength(4)
+    for (const s of starts) expect(s.sessionEnv).toEqual(sessionEnv)
+  })
+
+  it('hello self-check ignores injected session env keys (only profile keys count)', () => {
+    const m = make({ sessionEnv: { PATH: '/x', LANG: 'C.UTF-8' } })
+    const env: Record<string, 'set' | 'empty' | 'unset'> = { PATH: 'set', LANG: 'set' }
+    for (const k of BUILTIN_PROFILES['claude-official'].clear) env[k] = 'unset'
+    const r = m.recordHello('flagship-triage', { model: 'm', env })
+    expect(r.ok).toBe(true)
+    expect(r.mismatches).toEqual([])
+  })
+
+  it('dev mode: worktree branch comes from AppPaths; shared integration dir is warned about', async () => {
+    const devPaths = resolveAppPaths({ appDataDir: tmp, isPackaged: false })
+    const devEvents = new EventLog(devPaths.projectDir('flagship'))
+    const seen: (string | undefined)[] = []
+    const m = make({
+      paths: devPaths,
+      events: devEvents,
+      git: {
+        resolveSessionCwd: async (cfg, s, opts) => {
+          seen.push(opts?.worktreeBranch?.(s.role))
+          // 主工作分支已检出在仓库本身（正式版也会用它）
+          return s.cwd === 'worktree' ? { dir: `/wt/${s.role}`, branch: opts?.worktreeBranch?.(s.role) } : { dir: cfg.repoPath, branch: 'main' }
+        },
+        ensureWorktree: async () => 'reused'
+      }
+    })
+    await m.start('worker-1')
+    await m.start('reviewer')
+    expect(seen).toContain('flagship-dev/worker-1')
+    const warns = (await devEvents.list()).filter((e) => e.text.includes('共用集成目录'))
+    expect(warns).toHaveLength(1)
+    expect(warns[0].ref).toBe('flagship-dev-reviewer')
+  })
+
+  it('prod mode does not warn about the integration dir', async () => {
+    const m = make()
+    await m.start('reviewer')
+    expect((await events.list()).some((e) => e.text.includes('共用集成目录'))).toBe(false)
   })
 
   it('start failure marks failed and logs error event', async () => {
@@ -387,7 +450,7 @@ describe('SessionManager', () => {
     await m.reconcile()
     order.length = 0
     await m.restart('triage')
-    expect(order).toEqual(['stop:flagship-triage', 'start:flagship-triage'])
+    expect(order).toEqual(['stop:bg-flagship-triage', 'start:flagship-triage'])
   })
 
   it('stop：claude 说 No job matching（后台会话本就不存在）视为已停止，不写 error 事件（TK-45）', async () => {
@@ -445,15 +508,33 @@ describe('SessionManager', () => {
     expect(order).toEqual(['start:flagship-triage', 'stop:bg-flagship-triage', 'start:flagship-triage'])
   })
 
-  it('stop on an alive session calls cli.stop and marks offline', async () => {
-    alive = [entry('flagship-triage')]
-    cli.stop = async () => {
+  it('stop on an alive session calls cli.stop with the live bg id (never the name) and marks offline', async () => {
+    alive = [entry('flagship-triage', { id: 'a1b2c3d4' })]
+    const stops: string[] = []
+    cli.stop = async (id) => {
+      stops.push(id)
       alive = []
     }
     const m = make()
     await m.reconcile()
     await m.stop('triage')
+    expect(stops).toEqual(['a1b2c3d4'])
     expect(statusOf(m)).toBe('offline')
+  })
+
+  it('resume start uses the resume prompt instead of the initial prompt', async () => {
+    const m0 = make()
+    await m0.reconcile()
+    const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, Record<string, string>>
+    saved['flagship-worker-1'].sessionId = 'old-sid'
+    await writeFile(sessionsFile(), JSON.stringify(saved))
+    starts = []
+    await make().reconcile()
+    expect(starts.find((s) => s.name === 'flagship-worker-1')).toMatchObject({
+      resumeSessionId: 'old-sid',
+      initialPrompt: 'resume worker-1'
+    })
+    expect(starts.find((s) => s.name === 'flagship-triage')?.initialPrompt).toBe('hello triage')
   })
 
   it('concurrent start of the same role launches once', async () => {
@@ -561,5 +642,31 @@ describe('SessionManager', () => {
     await tick(m)
     m.stopPolling()
     expect(m.list().find((s) => s.role === 'triage')?.bgId).toBe('bg-flagship-triage')
+  })
+})
+
+describe('SessionManager with real git worktrees', () => {
+  it('restart still starts a worker whose worktree was switched to a task branch', async () => {
+    const run = promisify(execFile)
+    const sh = async (cwd: string, ...args: string[]): Promise<string> => (await run('git', args, { cwd })).stdout.trim()
+    const root = await realpath(tmp)
+    const repo = join(root, 'repo')
+    await mkdir(repo)
+    await sh(repo, 'init', '-b', 'main')
+    await sh(repo, 'config', 'user.name', 'T')
+    await sh(repo, 'config', 'user.email', 't@e.com')
+    await sh(repo, 'commit', '--allow-empty', '-m', 'init')
+    const real: ProjectConfig = { ...project, repoPath: repo, worktreeRoot: join(root, 'wts') }
+    const m = make({ project: real, git: undefined })
+    await m.start('worker-1')
+    expect(m.list().find((s) => s.role === 'worker-1')?.status).toBe('starting')
+    const wt = join(root, 'wts', 'worker-1')
+    await sh(wt, 'switch', '-c', 'task/TK-1-x')
+    await m.restart('worker-1')
+    const rt = m.list().find((s) => s.role === 'worker-1')
+    expect(rt?.error).toBeUndefined()
+    expect(rt?.status).toBe('starting')
+    expect(starts.filter((s) => s.name === 'flagship-worker-1')).toHaveLength(2)
+    expect(await sh(wt, 'branch', '--show-current')).toBe('task/TK-1-x')
   })
 })

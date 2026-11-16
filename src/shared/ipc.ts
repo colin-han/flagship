@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  Attachment,
   Discussion,
   DiscussionStatus,
   ExtraPrompts,
@@ -96,13 +97,19 @@ export type InstallOutcome =
   | { status: 'done'; logFile: string }
   | { status: 'failed'; error: string; logFile?: string }
 
+export interface CreateProjectOptions {
+  /** 主工作分支不存在且用户已确认时，从该分支创建。 */
+  createMainBranchFrom?: string
+}
+export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
+
 export type SessionAction = 'start' | 'stop' | 'restart'
 export type Unsubscribe = () => void
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
-  createProject(cfg: ProjectConfig): Promise<void>
+  createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
   openProject(slug: string): Promise<void>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
@@ -114,7 +121,13 @@ export interface FlagshipApi {
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
-  sendUserInput(text: string): Promise<void>
+  sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
+  /** 保存粘贴的图片（png / jpeg / gif / webp，≤10MB）到项目附件目录，返回绝对路径 */
+  saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
+  /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
+  readAttachment(path: string): Promise<string>
+  /** 复制的文件在磁盘上的绝对路径（Electron webUtils.getPathForFile）；剪贴板里的截图等没有路径，返回空串 */
+  pathForFile(file: File): string
   /** 重新发送一条没有被转发（未送达）的用户输入；已有转发记录的拒绝。 */
   resendInput(inputSeq: number): Promise<void>
   /** 读取某角色（本项目的会话）的 memory。 */
@@ -202,6 +215,8 @@ export const IPC = {
   replyDiscussion: 'flagship:replyDiscussion',
   setDiscussionStatus: 'flagship:setDiscussionStatus',
   sendUserInput: 'flagship:sendUserInput',
+  saveAttachment: 'flagship:saveAttachment',
+  readAttachment: 'flagship:readAttachment',
   resendInput: 'flagship:resendInput',
   getMemory: 'flagship:getMemory',
   saveMemory: 'flagship:saveMemory',

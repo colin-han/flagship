@@ -9,7 +9,15 @@ import { Markdown } from './Markdown'
 import { isWorker } from '@shared/roles'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
-import { DISCUSSION_STATUS_LABEL, MEMORY_REF_PREFIX, memoryRef, NEW_WORKER_REF, TASK_STATUS_LABEL, WORKER_REF_PREFIX } from './labels'
+import {
+  detailKindOf,
+  DISCUSSION_STATUS_LABEL,
+  MEMORY_REF_PREFIX,
+  memoryRef,
+  NEW_WORKER_REF,
+  TASK_STATUS_LABEL,
+  WORKER_REF_PREFIX
+} from './labels'
 import { MemoryPanel } from './MemoryPanel'
 import { displayStatus } from '../taskDisplay'
 import {
@@ -125,7 +133,7 @@ function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
   return (
     <div className="drawer-rejection" data-testid="rejection-card">
       <div className="rejection-head">
-        <span className="tag tag-rejected">打回：{REJECTION_LABEL[r.reason]}</span>
+        <span className="tag tag-neutral">打回：{REJECTION_LABEL[r.reason]}</span>
         <span className="hint">{new Date(r.at).toLocaleString('zh-CN', { hour12: false })}</span>
       </div>
       {r.conflicts && r.conflicts.length > 0 ? (
@@ -474,6 +482,7 @@ export function DetailDrawer(): React.JSX.Element | null {
 
   let title: string
   let content: React.JSX.Element
+  const kind = detailKindOf(detailRef)
   if (detailRef.startsWith(MEMORY_REF_PREFIX)) {
     const role = detailRef.slice(MEMORY_REF_PREFIX.length)
     title = `${role} 的 memory`
@@ -481,7 +490,7 @@ export function DetailDrawer(): React.JSX.Element | null {
   } else if (detailRef === NEW_WORKER_REF) {
     title = '新增 worker'
     content = <NewWorkerForm />
-  } else if (detailRef.startsWith(WORKER_REF_PREFIX)) {
+  } else if (kind === 'session') {
     const name = detailRef.slice(WORKER_REF_PREFIX.length)
     const session = sessions.find((s) => s.name === name)
     title = name
@@ -490,14 +499,17 @@ export function DetailDrawer(): React.JSX.Element | null {
     ) : (
       <div className="empty-hint">未找到该会话</div>
     )
-  } else if (detailRef.startsWith('TK-')) {
+  } else if (kind === 'task') {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
     content = task ? <TaskDetail t={task} /> : <div className="empty-hint">未找到该任务</div>
-  } else {
+  } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? `${d.id} ${d.title}` : detailRef
     content = d ? <DiscussionDetail key={d.id} d={d} /> : <div className="empty-hint">未找到该讨论</div>
+  } else {
+    title = detailRef
+    content = <div className="empty-hint">无法显示该引用的详情</div>
   }
 
   return (

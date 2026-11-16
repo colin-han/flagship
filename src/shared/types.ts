@@ -89,6 +89,8 @@ export interface Task {
   reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */
   lastRejection?: Rejection
+  /** 连续被打回的次数（合并成功后清零）：连续多次才用警示色 */
+  rejectionCount?: number
   /** reviewer 合并通过时附的（非阻塞）需求一致性意见 */
   reviewNote?: string
   createdAt: string
@@ -117,6 +119,12 @@ export type EventKind =
   | 'session_env_mismatch'
   | 'release'
   | 'error'
+/** 用户消息的图片附件：n 是消息内的编号（文本中的 `[Image #n]`），path 是 app 保存的绝对路径。 */
+export interface Attachment {
+  n: number
+  path: string
+  mime: string
+}
 export interface FlagshipEvent {
   seq: number
   ts: string
@@ -127,6 +135,8 @@ export interface FlagshipEvent {
   inputSeq?: number
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
+  /** user_input 事件：随消息发送的图片附件 */
+  attachments?: Attachment[]
   text: string
 }
 
@@ -210,6 +220,11 @@ export interface AppSettings {
   terminal?: { fontSize?: number; lineHeight?: number }
   /** 自定义 env profile；token 类变量只登记键名，值放 .env.local */
   envProfiles?: Record<string, CustomEnvProfile>
+  /**
+   * 覆盖/追加注入每个会话 `--settings` env 的固定条目（默认来自登录 shell 的 PATH/LANG/代理）。
+   * 只放非敏感值：ANTHROPIC_* / CLAUDE_*（属于 env profile）与名称含 TOKEN/SECRET/KEY/PASSWORD 的键会被拒绝。
+   */
+  sessionEnv?: Record<string, string>
 }
 
 export type SettingsPatch = { [K in keyof AppSettings]?: AppSettings[K] | null }

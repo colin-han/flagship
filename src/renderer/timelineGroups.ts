@@ -16,15 +16,15 @@ export interface GroupSummary {
   segments: string[]
   /** 含需要关注的事件：摘要用警示色，且不自动展开（等价于 severity !== undefined） */
   alert: boolean
-  /** 最严重的级别：error（红，真正的错误）> warn（橙，如合并打回、未送达，且尚未解决） */
+  /** 最严重的级别：error（红，真正的错误）> warn（橙，如未送达、连续多次打回，且尚未解决） */
   severity?: EventLevel
 }
 
 /**
  * 事件的告警级别：
  * - error（红）：真正的错误（会话启动失败、自检不一致、巡检异常、安装失败……）；
- * - warn（橙）：常规流程里的提示——合并被打回、用户输入未送达——**且问题尚未解决**。
- * 已解决（打回后又合并成功、未送达的输入后来被转发）和无害的（停止一个已不存在的会话）不算。
+ * - warn（橙）：用户输入未送达；以及同一任务**连续被打回 3 次及以上**（且尚未合并）。普通的合并打回是常规流程（worker 会自行处理），不分级、不变色。
+ * 已解决（未送达的输入后来被转发、打回的任务后来合并成功）和无害的（停止一个已不存在的会话）不算。
  */
 export type EventLevel = 'error' | 'warn'
 
@@ -93,6 +93,9 @@ export function errorLabel(e: FlagshipEvent): string {
 }
 
 /** 无害的"错误"：停止一个本来就不存在的后台会话（历史事件里记成了 error，现在已不再产生）。 */
+/** 同一任务连续被打回这么多次（及以上）才标为 warn。 */
+const REJECT_ALERT_COUNT = 3
+
 const HARMLESS_ERROR = /No job matching/i
 
 /**
@@ -114,11 +117,17 @@ export function classifyEvents(events: readonly FlagshipEvent[]): Map<number, Ev
       if (id) mergedAt.set(id, Math.max(mergedAt.get(id) ?? 0, e.seq))
     }
   }
+  const rejections = new Map<string, number>() // 任务 → 自上次合并成功以来连续被打回的次数
   for (const e of all) {
     if (e.kind === 'merge_result' && e.text.includes('被驳回')) {
       const id = refOf(e, TASK_ID) ?? '?'
+      const n = (rejections.get(id) ?? 0) + 1
+      rejections.set(id, n)
       if ((mergedAt.get(id) ?? 0) > e.seq) continue // 之后已合并：问题已解决
-      out.set(e.seq, { level: 'warn', category: 'merge_rejected', detail: id })
+      // 普通打回是常规流程，不标色；连续 3 次及以上才提示。
+      if (n >= REJECT_ALERT_COUNT) out.set(e.seq, { level: 'warn', category: 'merge_rejected', detail: id })
+    } else if (e.kind === 'merge_result' && e.text.startsWith('已合并')) {
+      rejections.delete(refOf(e, TASK_ID) ?? '?')
     } else if (e.kind === 'error' && e.inputSeq !== undefined) {
       if (routes.has(e.inputSeq)) continue // 之后已被转发（如重发成功）
       out.set(e.seq, { level: 'warn', category: 'undelivered', detail: `#${e.inputSeq}` })
@@ -218,7 +227,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   const errs = flagged.filter((f) => f.category === 'error')
   if (errs.length > 0) segments.push(`✖ 错误 ${errs.length}（${listCapped(uniq(errs.map((f) => f.detail)))}）`)
   const rej = flagged.filter((f) => f.category === 'merge_rejected')
-  if (rej.length > 0) segments.push(`⚠ 合并打回 ${rej.length}（${listCapped(uniq(rej.map((f) => f.detail)))}）`)
+  if (rej.length > 0) segments.push(`⚠ 连续打回 ${rej.length}（${listCapped(uniq(rej.map((f) => f.detail)))}）`)
   const und = flagged.filter((f) => f.category === 'undelivered')
   if (und.length > 0) segments.push(`⚠ 未送达 ${und.length}（${listCapped(uniq(und.map((f) => f.detail)))}）`)
   const severity: EventLevel | undefined = errs.length > 0 ? 'error' : flagged.length > 0 ? 'warn' : undefined

@@ -35,8 +35,9 @@ export function defaultSessions(): SessionConfig[] {
 /** 已有项目打开时必须补齐的默认会话（旧项目创建时还没有这些角色）。 */
 export const REQUIRED_DEFAULT_ROLES: readonly string[] = ['task-manager']
 
-export function defaultWorktreeRoot(repoPath: string): string {
-  return join(dirname(repoPath), `${basename(repoPath)}-worktrees`)
+/** dev 版用 `-worktrees-dev`，避免与正式版共用 agent worktree。 */
+export function defaultWorktreeRoot(repoPath: string, isDev = false): string {
+  return join(dirname(repoPath), `${basename(repoPath)}-worktrees${isDev ? '-dev' : ''}`)
 }
 
 export class ProjectStore {

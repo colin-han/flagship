@@ -77,10 +77,26 @@ function parseEnvProfiles(raw: unknown, file: string): Record<string, CustomEnvP
   return out
 }
 
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const FORBIDDEN_SESSION_ENV_RE = /^(ANTHROPIC_|CLAUDE_)|TOKEN|SECRET|KEY|PASSWORD/i
+
+function parseSessionEnv(raw: unknown, file: string): Record<string, string> | undefined {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) throw new Error(`${file} 中 sessionEnv 必须是对象`)
+  const out: Record<string, string> = {}
+  for (const [k, val] of Object.entries(raw)) {
+    if (!ENV_NAME_RE.test(k)) throw new Error(`${file} 中 sessionEnv 的键 ${k} 不是合法的环境变量名`)
+    if (FORBIDDEN_SESSION_ENV_RE.test(k)) throw new Error(`${file} 中 sessionEnv 不允许键 ${k}（只能放非敏感配置）`)
+    if (typeof val !== 'string') throw new Error(`${file} 中 sessionEnv.${k} 必须是字符串`)
+    out[k] = val
+  }
+  return out
+}
+
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, watchdog, defaultModel, terminal, envProfiles } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, watchdog, defaultModel, terminal, envProfiles, sessionEnv } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -116,7 +132,8 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     watchdog: parseWatchdog(watchdog, file),
     defaultModel,
     terminal: parseTerminal(terminal, file),
-    envProfiles: parseEnvProfiles(envProfiles, file)
+    envProfiles: parseEnvProfiles(envProfiles, file),
+    sessionEnv: parseSessionEnv(sessionEnv, file)
   } as AppSettings
 }
 
@@ -178,5 +195,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   taskReviewIntervalMin: 'immediate',
   defaultModel: 'immediate',
   terminal: 'immediate',
-  envProfiles: 'sessions'
+  envProfiles: 'sessions',
+  // 登录 shell 环境与 sessionEnv 只在 app 启动时合并一次
+  sessionEnv: 'restart-app'
 }
