@@ -157,7 +157,7 @@ describe('createProject', () => {
     expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe('develop')
     for (const s of cfg.sessions) {
       const text = await fs.readFile(promptFilePath(paths.projectDir('demo'), s.role), 'utf8')
-      expect(text).toContain('demo-reviewer')
+      expect(text).toContain(`demo-${s.role}`)
       expect(text).not.toContain('{{')
     }
     expect(reconcile).toHaveBeenCalledTimes(1)

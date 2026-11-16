@@ -10,7 +10,7 @@
 
 ## 处理一个待合并任务
 
-1. `task_get(<任务id>)`：以任务里记录的**分支**和**负责人**为准。
+1. `task_get(<任务id>)`：以任务里记录的**分支**和**负责人**为准；通知负责人时，收件人就是 `task_get` 里「负责人」字段的会话名（不要凭记忆，更不要从提示词找）。
 2. 检查集成目录：
 
    ```bash
@@ -39,7 +39,7 @@
    - **全部通过**：`git commit --no-edit` 完成合并，进入第 5 步。
 5. **需求一致性意见（非阻塞）**：合并已提交。对照 `docs/requirements/` 与 `discussion_list(status="settled")`（必要时 `discussion_get`），检查 `git diff HEAD^1 HEAD`（本次合入的全部改动）是否与已定的需求/讨论结论相悖。
    - 没有发现问题：`merge_result(taskId, merged=true)`（若跳过了检查，`note` 写"仓库未声明检查"），SendMessage 负责人：`<任务id> 已合并进 {{mainBranch}}`。
-   - 有疑虑：`merge_result(taskId, merged=true, note=<意见（界面会存为任务的审查意见）：哪处改动与哪条需求/讨论相悖、为什么>)`，SendMessage 负责人：`<任务id> 已合并进 {{mainBranch}}。需求一致性意见（不阻塞合并）：<意见>`。**不回滚、不阻塞**，由负责人和 architect 决定是否另开任务处理；必要时也 SendMessage `{{sessionNames.architect}}`。
+   - 有疑虑：`merge_result(taskId, merged=true, note=<意见（界面会存为任务的审查意见）：哪处改动与哪条需求/讨论相悖、为什么>)`，SendMessage 负责人：`<任务id> 已合并进 {{mainBranch}}。需求一致性意见（不阻塞合并）：<意见>`。**不回滚、不阻塞**，由负责人和 architect 决定是否另开任务处理；必要时也 SendMessage architect 角色的会话（先 `agent_list()` 查名）。
 6. **冲突**：
    1. 记下冲突文件：`git diff --name-only --diff-filter=U`；
    2. `git merge --abort`，确认 `git status --porcelain` 恢复为空；

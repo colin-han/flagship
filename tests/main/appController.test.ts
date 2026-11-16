@@ -1113,7 +1113,9 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     expect((await controller.getSessions(1)).map((s) => s.role)).toContain('task-manager')
     expect(started.map((s) => s.name)).toContain('gamma-task-manager')
     const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
-    expect(triagePrompt).toContain('gamma-task-manager')
+    // 提示词不内嵌会话名：按角色描述，会话名经 agent_list 现查
+    expect(triagePrompt).toContain('task-manager 角色的会话')
+    expect(triagePrompt).not.toContain('gamma-task-manager')
     const events = await controller.listEvents(1)
     const note = events.find((e) => e.text.includes('补入 task-manager'))
     expect(note?.text).toContain('其他会话需重启')
@@ -1528,9 +1530,9 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     // worktree 与会话启动
     expect(worktrees).toContain('/wt/worker-2')
     expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
-    // 其他会话的提示词名单已更新，新 worker 有自己的提示词
+    // 其他会话的提示词不内嵌名单（不含新 worker 的名字），新 worker 有自己的提示词
     const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
-    expect(reviewerPrompt).toContain('alpha-worker-2')
+    expect(reviewerPrompt).not.toContain('alpha-worker-2')
     const workerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-2.md'), 'utf8')
     expect(workerPrompt).toContain('`alpha-worker-2`')
     // 本窗口看到新会话与新配置；另一个项目的窗口不受影响
@@ -1708,10 +1710,10 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(own).toContain('## 你的专长与取任务范围')
     expect(own).toContain('只做 src/renderer/ 下的界面调整')
     expect(own).toContain('只认领符合上述范围的任务')
-    // worker-1 的提示词不变（通用）：没有专长段，但名单里能看到 ui-worker 的专长摘要
+    // worker-1 的提示词不变（通用）：没有专长段，也不内嵌 ui-worker 的名字与专长
     const w1 = await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')
     expect(w1).not.toContain('你的专长与取任务范围')
-    expect(w1).toContain('`alpha-ui-worker`（专长：只做 src/renderer/ 下的界面调整）')
+    expect(w1).not.toContain('alpha-ui-worker')
     // 之后仍可删除（自定义名 worker）
     expect(await controller.removeWorker(1, 'ui-worker')).toEqual({ worktree: '/wt/ui-worker' })
   })
