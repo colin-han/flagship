@@ -12,6 +12,7 @@ import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlo
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
+import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppPaths } from './paths'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
@@ -84,11 +85,7 @@ function createWindow(geometry?: WindowGeometry): number {
   const win = new BrowserWindow({
     ...(placed ?? { width: 1280, height: 800 }),
     title: APP_NAME,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false
-    }
+    webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
   })
   // 窗口销毁后 webContents 不可再访问，先记下编号。
   const id = win.webContents.id
@@ -106,6 +103,34 @@ function createWindow(geometry?: WindowGeometry): number {
       if (!win.isDestroyed()) controller?.setWindowGeometry(id, captureGeometry(win))
     }, 400)
   }
+  // 遮挡误判兜底（TK-80）：获得焦点 / 显示时检查渲染器是否被判为 hidden，是则 invalidate，仍无效再 hide()/show()。
+  let recovering = false // 恢复过程中 hide()/show() 会再触发 show 事件：不重入
+  const checkFrames = (): void => {
+    if (win.isDestroyed() || recovering) return
+    recovering = true
+    void recoverFrames({
+      getState: async () => ({
+        windowVisible: win.isVisible(),
+        minimized: win.isMinimized(),
+        rendererVisibility: await win.webContents.executeJavaScript('document.visibilityState').then(
+          (v: unknown) => (typeof v === 'string' ? v : undefined),
+          () => undefined
+        )
+      }),
+      invalidate: () => win.webContents.invalidate(),
+      hideShow: () => {
+        if (win.isDestroyed()) return
+        win.hide()
+        win.show()
+      },
+      log: (m) => console.warn(`[窗口 ${id}] ${m}`)
+    })
+      .catch((e: unknown) => console.error('[窗口] 出帧恢复失败：', e instanceof Error ? e.message : String(e)))
+      // 冷却 5 秒：恢复后仍 hidden 时不至于反复 hide/show。
+      .finally(() => setTimeout(() => (recovering = false), 5000))
+  }
+  win.on('focus', checkFrames)
+  win.on('show', checkFrames)
   win.on('resize', scheduleGeometry)
   win.on('move', scheduleGeometry)
   win.on('maximize', scheduleGeometry)
