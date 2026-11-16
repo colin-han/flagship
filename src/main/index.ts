@@ -12,6 +12,7 @@ import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlo
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
+import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppPaths } from './paths'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
@@ -24,6 +25,8 @@ function errMsg(e: unknown): string {
 
 /** windowId（webContents.id）→ 窗口；每个窗口至多绑定一个项目。 */
 const windows = new Map<number, BrowserWindow>()
+/** 成本面板窗口（单例；不在 windows 里，所以不参与项目窗口的关闭 / 停 agent / 恢复逻辑）。 */
+let costWindow: BrowserWindow | undefined
 /** 最近获得焦点的窗口，second-instance 时聚焦它。 */
 let lastFocusedId: number | undefined
 let controller: AppController | undefined
@@ -76,6 +79,37 @@ function captureGeometry(win: BrowserWindow): WindowGeometry {
   }
 }
 
+/** 遮挡误判兜底（TK-80）：获得焦点 / 显示时检查渲染器是否被判为 hidden，是则 invalidate，仍无效再 hide()/show()。所有窗口共用。 */
+function guardFrames(win: BrowserWindow, id: number): void {
+  let recovering = false // 恢复过程中 hide()/show() 会再触发 show 事件：不重入
+  const checkFrames = (): void => {
+    if (win.isDestroyed() || recovering) return
+    recovering = true
+    void recoverFrames({
+      getState: async () => ({
+        windowVisible: win.isVisible(),
+        minimized: win.isMinimized(),
+        rendererVisibility: await win.webContents.executeJavaScript('document.visibilityState').then(
+          (v: unknown) => (typeof v === 'string' ? v : undefined),
+          () => undefined
+        )
+      }),
+      invalidate: () => win.webContents.invalidate(),
+      hideShow: () => {
+        if (win.isDestroyed()) return
+        win.hide()
+        win.show()
+      },
+      log: (m) => console.warn(`[窗口 ${id}] ${m}`)
+    })
+      .catch((e: unknown) => console.error('[窗口] 出帧恢复失败：', e instanceof Error ? e.message : String(e)))
+      // 冷却 5 秒：恢复后仍 hidden 时不至于反复 hide/show。
+      .finally(() => setTimeout(() => (recovering = false), 5000))
+  }
+  win.on('focus', checkFrames)
+  win.on('show', checkFrames)
+}
+
 /** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
 function createWindow(geometry?: WindowGeometry): number {
   const placed = geometry
@@ -84,11 +118,7 @@ function createWindow(geometry?: WindowGeometry): number {
   const win = new BrowserWindow({
     ...(placed ?? { width: 1280, height: 800 }),
     title: APP_NAME,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false
-    }
+    webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
   })
   // 窗口销毁后 webContents 不可再访问，先记下编号。
   const id = win.webContents.id
@@ -106,6 +136,7 @@ function createWindow(geometry?: WindowGeometry): number {
       if (!win.isDestroyed()) controller?.setWindowGeometry(id, captureGeometry(win))
     }, 400)
   }
+  guardFrames(win, id)
   win.on('resize', scheduleGeometry)
   win.on('move', scheduleGeometry)
   win.on('maximize', scheduleGeometry)
@@ -147,8 +178,60 @@ function createWindow(geometry?: WindowGeometry): number {
     if (lastFocusedId === id) lastFocusedId = undefined
     controller?.forgetWindow(id)
     controller?.windowClosed(id)
+    // 非 macOS：最后一个项目窗口关闭后，成本面板不应单独撑住整个 app。
+    if (windows.size === 0 && process.platform !== 'darwin' && costWindow && !costWindow.isDestroyed()) costWindow.close()
   })
   return id
+}
+
+/** 打开（或聚焦）成本面板：同一个 renderer 包，用 #cost 区分；位置 / 大小单独持久化。 */
+async function openCostWindow(): Promise<void> {
+  if (costWindow && !costWindow.isDestroyed()) {
+    if (costWindow.isMinimized()) costWindow.restore()
+    costWindow.show()
+    costWindow.focus()
+    return
+  }
+  const geometry = await controller?.costWindowToRestore()
+  const placed = geometry ? fitBounds(geometry, screen.getAllDisplays().map(toDisplayInfo), toDisplayInfo(screen.getPrimaryDisplay())) : undefined
+  if (costWindow && !costWindow.isDestroyed()) return // 等待读取状态期间已被另一次调用创建
+  const win = new BrowserWindow({
+    ...(placed ?? { width: 1100, height: 760 }),
+    title: `${APP_NAME} — 成本面板`,
+    webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
+  })
+  costWindow = win
+  const id = win.webContents.id
+  guardFrames(win, id)
+  if (geometry?.isMaximized) win.maximize()
+  let geoTimer: ReturnType<typeof setTimeout> | undefined
+  const scheduleGeometry = (): void => {
+    clearTimeout(geoTimer)
+    geoTimer = setTimeout(() => {
+      if (!win.isDestroyed()) controller?.setCostWindowGeometry(captureGeometry(win))
+    }, 400)
+  }
+  win.on('resize', scheduleGeometry)
+  win.on('move', scheduleGeometry)
+  win.on('maximize', scheduleGeometry)
+  win.on('unmaximize', scheduleGeometry)
+  win.on('closed', () => {
+    clearTimeout(geoTimer)
+    if (costWindow === win) costWindow = undefined
+    controller?.windowClosed(id) // 取消成本订阅
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternally(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (isAppUrl(url)) return
+    e.preventDefault()
+    openExternally(url)
+  })
+  win.on('page-title-updated', (e) => e.preventDefault())
+  if (rendererDevUrl) void win.loadURL(`${rendererDevUrl}#cost`)
+  else void win.loadFile(rendererFile, { hash: 'cost' })
 }
 
 function focusWindow(id: number): void {
@@ -190,14 +273,15 @@ async function confirmClose(reason: 'close-window' | 'quit', infos: Parameters<t
 
 const windowHost: WindowHost = {
   send(id, channel, ...args) {
-    const win = windows.get(id)
+    const win = windows.get(id) ?? (costWindow?.webContents.id === id ? costWindow : undefined)
     if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
   },
   broadcast(channel, ...args) {
-    for (const win of windows.values()) {
+    for (const win of [...windows.values(), ...(costWindow ? [costWindow] : [])]) {
       if (!win.isDestroyed()) win.webContents.send(channel, ...args)
     }
   },
+  openCostWindow: () => void openCostWindow(),
   focus: focusWindow,
   exists: (id) => {
     const win = windows.get(id)
@@ -347,6 +431,7 @@ if (settings) {
       c.startContextMonitor()
       installAppMenu({
         onNewWindow: () => void createWindow(),
+        onOpenCost: () => void openCostWindow(),
         onRestart: () => void coordinator?.requestRestart('restart'),
         onRestartSessions: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)

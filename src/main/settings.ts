@@ -127,7 +127,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, longRunExclude } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -152,6 +152,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (gitAutoFetchMin !== undefined && (typeof gitAutoFetchMin !== 'number' || !Number.isInteger(gitAutoFetchMin) || gitAutoFetchMin < 0)) {
     throw new Error(`${file} 中 gitAutoFetchMin 必须是非负整数（分钟，0 = 关闭）`)
   }
+  if (longRunExclude !== undefined && (!Array.isArray(longRunExclude) || longRunExclude.some((x) => typeof x !== 'string' || x === ''))) {
+    throw new Error(`${file} 中 longRunExclude 必须是非空字符串数组`)
+  }
   if (autoRestartStaleSessions !== undefined && typeof autoRestartStaleSessions !== 'boolean') {
     throw new Error(`${file} 中 autoRestartStaleSessions 必须是布尔值`)
   }
@@ -172,6 +175,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     costPrices: parseCostPrices(costPrices, file),
     defaultModel,
     autoRestartStaleSessions,
+    longRunExclude,
     terminal: parseTerminal(terminal, file),
     envProfiles: parseEnvProfiles(envProfiles, file),
     sessionEnv: parseSessionEnv(sessionEnv, file)
@@ -234,6 +238,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   mcpPort: 'restart-app',
   watchdog: 'restart-app',
   autoRestartStaleSessions: 'immediate',
+  longRunExclude: 'immediate',
   contextWindow: 'restart-app',
   costPrices: 'restart-app',
   taskReviewIntervalMin: 'immediate',

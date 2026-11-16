@@ -1,0 +1,14 @@
+import { describe, expect, it } from 'vitest'
+import { longRunBadge, mergingText, overloadText, topLine } from '../../src/renderer/loadLogic'
+
+describe('loadLogic', () => {
+  it('文案', () => {
+    expect(overloadText({ load: 30.5, cores: 8, minutes: 12, top: [] })).toContain('load 30.5')
+    expect(topLine({ pid: 5, cpu: 99, summary: 'yes' })).toBe('yes（pid 5，CPU 99%）')
+    expect(mergingText({ taskId: 'TK-1', minutes: 3 })).toBe('合并进行中：TK-1（已 3 分钟）')
+    expect(mergingText({ minutes: 0 })).toBe('合并进行中（已 0 分钟）')
+    const b = longRunBadge({ pid: 7, pgid: 7, summary: 'yarn test', command: 'yarn test --all', minutes: 20, cpu: 1, startedAt: 0 })
+    expect(b.text).toBe('⏱ yarn test（20 分钟）')
+    expect(b.title).toContain('yarn test --all')
+  })
+})

@@ -12,6 +12,7 @@ import type {
   SessionRuntime,
   SettingsPatch,
   Task,
+  SystemLoadInfo,
   WatchdogThresholds,
   WorktreeSetup
 } from './types'
@@ -139,6 +140,10 @@ export interface FlagshipApi {
   /** 全量重建成本索引（可只重建一个项目）。 */
   costRebuild(project?: string): Promise<void>
   onCostUpdated(cb: () => void): Unsubscribe
+  /** 打开（或聚焦）成本面板独立窗口 */
+  openCostWindow(): Promise<void>
+  /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */
+  openTaskInProject(project: string, taskId: string): Promise<void>
   /** 保存粘贴的图片（png / jpeg / gif / webp，≤10MB）到项目附件目录，返回绝对路径 */
   saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
   /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
@@ -233,6 +238,11 @@ export interface FlagshipApi {
   /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */
   onRestartGate(cb: (view: GateView) => void): Unsubscribe
   getRestartGate(): Promise<GateView>
+  /** 系统过载状态（null = 正常） */
+  onSystemLoad(cb: (info: SystemLoadInfo | null) => void): Unsubscribe
+  getSystemLoad(): Promise<SystemLoadInfo | null>
+  /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
+  killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */
   onLoginState(cb: (v: LoginView) => void): Unsubscribe
   /** 批量重启的进度 */
@@ -300,6 +310,8 @@ export const IPC = {
   restartSessions: 'flagship:restartSessions',
   strayAction: 'flagship:strayAction',
   getLoginState: 'flagship:getLoginState',
+  getSystemLoad: 'flagship:getSystemLoad',
+  killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',
@@ -309,6 +321,8 @@ export const IPC = {
   costByTask: 'flagship:costByTask',
   costTimeline: 'flagship:costTimeline',
   costSubscribe: 'flagship:costSubscribe',
+  openCostWindow: 'flagship:openCostWindow',
+  openTaskInProject: 'flagship:openTaskInProject',
   costRebuild: 'flagship:costRebuild',
   switchToInstalled: 'flagship:switchToInstalled',
   relaunchApp: 'flagship:relaunchApp',
@@ -337,6 +351,7 @@ export const IPC_PUSH = {
   stopping: 'flagship:push:stopping',
   restartProgress: 'flagship:push:restartProgress',
   loginState: 'flagship:push:loginState',
+  systemLoad: 'flagship:push:systemLoad',
   openRestartDialog: 'flagship:push:openRestartDialog',
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',

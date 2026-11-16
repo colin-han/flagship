@@ -2,7 +2,7 @@ import { Menu, type MenuItemConstructorOptions } from 'electron'
 import { APP_NAME } from '@shared/version'
 
 /** 应用菜单：在系统默认菜单的基础上，"文件"菜单提供"新建窗口"（Cmd/Ctrl+Shift+N）。 */
-export function installAppMenu(opts: { onNewWindow: () => void; onOpenSettings: () => void; onRestart: () => void; onRestartSessions: () => void }): void {
+export function installAppMenu(opts: { onNewWindow: () => void; onOpenCost: () => void; onOpenSettings: () => void; onRestart: () => void; onRestartSessions: () => void }): void {
   const isMac = process.platform === 'darwin'
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
@@ -38,7 +38,16 @@ export function installAppMenu(opts: { onNewWindow: () => void; onOpenSettings: 
     { label: '会话', submenu: [{ label: '重启全部会话', click: () => opts.onRestartSessions() }] },
     { role: 'editMenu' },
     { role: 'viewMenu' },
-    { role: 'windowMenu' }
+    {
+      label: '窗口',
+      submenu: [
+        { label: '成本面板', accelerator: 'CmdOrCtrl+Shift+C', click: () => opts.onOpenCost() },
+        { type: 'separator' },
+        { role: 'minimize' },
+        { role: 'zoom' },
+        ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [{ role: 'close' as const }])
+      ]
+    }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

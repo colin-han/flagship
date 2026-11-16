@@ -1,7 +1,8 @@
 import { request as httpRequest } from 'node:http'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
-import { homedir } from 'node:os'
+import { cpus, homedir, loadavg } from 'node:os'
+import { stat } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../shared/attachments'
@@ -37,6 +38,7 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
+  SystemLoadInfo,
   SettingsPatch,
   Task,
   WorktreeSetup
@@ -89,6 +91,7 @@ import { loadAppState, serializeAppState, type AppState, type WindowRecord } fro
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
 import { RestartGate, type RestartGateDeps } from './restartGate'
+import { DEFAULT_LONGRUN_EXCLUDE, killPlan, scanProcesses, type ProcInfo } from './procScan'
 import { LoginFlow } from './loginFlow'
 import { StaleRestarter } from './staleRestart'
 import type { LoginAction, LoginView } from '../shared/login'
@@ -153,6 +156,8 @@ export interface WindowHost {
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
   createWindow: () => number
+  /** 打开（或聚焦）成本面板独立窗口（单例，不绑定项目） */
+  openCostWindow?: () => void
   /** 发系统通知；用户点击时调用 onClick */
   notify: (opts: { title: string; body: string; onClick: () => void }) => void
 }
@@ -191,6 +196,14 @@ export interface AppControllerDeps {
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
   probeMcp?: () => Promise<boolean>
+  /** 测试注入：进程快照、发信号、load average（缺省为真实的 ps / process.kill / os.loadavg） */
+  proc?: {
+    scan?: () => Promise<ProcInfo[]>
+    kill?: (pid: number, signal: NodeJS.Signals) => void
+    loadAvg?: () => { load1: number; cores: number }
+    /** SIGTERM 之后等多久还没退出就 SIGKILL（毫秒，默认 10 秒） */
+    killGraceMs?: number
+  }
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
   /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */
@@ -435,6 +448,20 @@ export class AppController {
       branchMerged: (slug, branch) => this.branchMerged(slug, branch),
       setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
+      mergeStartedAt: async (cwd) => {
+        try {
+          const rel = (await (deps.update?.git ?? defaultGit)(cwd, ['rev-parse', '--git-path', 'MERGE_HEAD'])).trim()
+          return (await stat(resolve(cwd, rel))).mtimeMs
+        } catch {
+          return undefined // 没有 MERGE_HEAD（或不是 git 目录）
+        }
+      },
+      processes: () => (deps.proc?.scan ?? scanProcesses)(),
+      longRunExclude: () => [...DEFAULT_LONGRUN_EXCLUDE, ...(deps.settings.longRunExclude ?? [])],
+      loadAvg: () => deps.proc?.loadAvg?.() ?? { load1: loadavg()[0], cores: Math.max(1, cpus().length) },
+      setMerging: (slug, session, info) => this.contexts.get(slug)?.sessions.setMerging(session, info),
+      setLongRunning: (slug, session, cmds) => this.contexts.get(slug)?.sessions.setLongRunning(session, cmds),
+      setOverload: (info) => this.setSystemLoad(info),
       report: (r) => this.reportWatchdog(r),
       onError: (m) => console.error(`[巡检] ${m}`)
     })
@@ -736,6 +763,37 @@ export class AppController {
     this.focusSeq.delete(windowId)
   }
 
+  // ---- 成本面板窗口（TK-73）：独立于项目，位置 / 大小单独持久化 ----
+
+  private costGeo: WindowGeometry | undefined
+
+  openCostWindow(): void {
+    this.deps.host.openCostWindow?.()
+  }
+
+  setCostWindowGeometry(geometry: WindowGeometry): void {
+    this.costGeo = geometry
+    this.saveState()
+  }
+
+  /** 上次成本面板窗口的位置 / 大小（没有记录为 undefined）。 */
+  async costWindowToRestore(): Promise<WindowGeometry | undefined> {
+    try {
+      const w = (await loadAppState(this.stateFile)).costWindow
+      if (!w) return undefined
+      this.costGeo = { bounds: w.bounds, isMaximized: w.isMaximized, isFullScreen: w.isFullScreen, ...(w.displayId === undefined ? {} : { displayId: w.displayId }) }
+      return this.costGeo
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 点击成本面板里的任务号：在对应项目的窗口里打开任务详情（项目窗口未打开就先打开）。 */
+  async openTaskInProject(slug: string, taskId: string): Promise<void> {
+    validateSlug(slug)
+    await this.revealProject(slug, taskId)
+  }
+
   /** 立即把窗口状态写盘并等待完成（重启 / 退出前调用）。 */
   async saveWindowStateNow(): Promise<void> {
     this.saveState()
@@ -830,6 +888,7 @@ export class AppController {
       state.windows = ids.map((id) => ({ slug: this.bindings.get(id) ?? null, ...(this.windowGeo.get(id) as WindowGeometry) }))
     }
     if (this.unstopped.length > 0) state.unstopped = this.unstopped
+    if (this.costGeo) state.costWindow = this.costGeo
     this.stateChain = this.stateChain
       .then(() => writeFileAtomic(this.stateFile, serializeAppState(state)))
       .catch((e: unknown) => this.reportAppError(`保存 ${this.stateFile} 失败：${errMsg(e)}`))
@@ -1321,6 +1380,72 @@ export class AppController {
     } finally {
       this.checkingContext = false
     }
+  }
+
+  // ---- 系统过载与长时间运行的命令（TK-75） ----
+
+  private systemLoad: SystemLoadInfo | undefined
+
+  /** 系统过载状态变化时推送给所有窗口（界面顶部提示）。 */
+  private setSystemLoad(info: SystemLoadInfo | undefined): void {
+    if (JSON.stringify(info) === JSON.stringify(this.systemLoad)) return
+    this.systemLoad = info
+    this.deps.host.broadcast(IPC_PUSH.systemLoad, info ?? null)
+  }
+
+  async getSystemLoad(): Promise<SystemLoadInfo | null> {
+    return this.systemLoad ?? null
+  }
+
+  /**
+   * 终止会话下一个长时间运行的命令（用户在左栏点【终止】）：确认后对该命令的进程组发 SIGTERM（与会话共用进程组时只终止该命令的进程树，
+   * 不会连会话一起杀掉），10 秒后仍在运行再 SIGKILL，并给会话注入通知。只允许终止该会话的子孙进程；不会自动终止。
+   */
+  async killCommand(windowId: WindowId, role: string, pid: number): Promise<{ ok: boolean; detail?: string }> {
+    const ctx = this.requireBound(windowId)
+    const rt = ctx.sessions.list().find((s) => s.role === role)
+    if (!rt || rt.pid === undefined) throw new Error(`会话 ${role} 没有运行中的进程`)
+    const cmd = rt.longRunning?.find((c) => c.pid === pid)
+    if (!cmd) throw new Error('该命令已经不在运行（或不再是长时间运行的命令）')
+    const ok = await this.deps.host.confirm(windowId, {
+      message: `终止 ${rt.name} 下的命令 ${cmd.summary}？`,
+      detail: `已运行 ${cmd.minutes} 分钟（CPU ${cmd.cpu}%）。\n${cmd.command}\n\n将发送 SIGTERM，10 秒后仍在运行则 SIGKILL，并通知该会话。`,
+      confirmLabel: '终止'
+    })
+    if (!ok) return { ok: false, detail: '已取消' }
+    const procs = await (this.deps.proc?.scan ?? scanProcesses)()
+    const plan = killPlan(procs, rt.pid, pid, procs.find((x) => x.pid === process.pid)?.pgid ?? 0)
+    if (plan.kind === 'refuse') throw new Error(`无法终止：${plan.reason}`)
+    const send = this.deps.proc?.kill ?? ((p: number, s: NodeJS.Signals) => void process.kill(p, s))
+    const signal = (sig: NodeJS.Signals): void => {
+      const targets = plan.kind === 'group' ? [-plan.pgid] : plan.pids
+      for (const t of targets) {
+        try {
+          send(t, sig)
+        } catch {
+          // 进程已退出
+        }
+      }
+    }
+    const alive = (): boolean => {
+      const targets = plan.kind === 'group' ? [-plan.pgid] : plan.pids
+      return targets.some((t) => {
+        try {
+          send(t, 0 as unknown as NodeJS.Signals)
+          return true
+        } catch {
+          return false
+        }
+      })
+    }
+    signal('SIGTERM')
+    const timer = setTimeout(() => {
+      if (alive()) signal('SIGKILL')
+    }, this.deps.proc?.killGraceMs ?? 10_000)
+    timer.unref?.()
+    this.injectorFor(ctx, rt.name).enqueueOnce(`cmd-killed:${pid}`, `[flagship-event] 你在后台运行的命令 ${cmd.summary} 已被用户终止（运行 ${cmd.minutes} 分钟）`)
+    await ctx.events.append({ actor: USER, kind: 'session_status', ref: rt.name, text: `已终止 ${rt.name} 下的命令 ${cmd.summary}（运行 ${cmd.minutes} 分钟）` }).catch(() => undefined)
+    return { ok: true }
   }
 
   // ---- 会话异常巡检（TK-36）与任务状态一致性（TK-49） ----

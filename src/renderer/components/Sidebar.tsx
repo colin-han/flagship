@@ -10,10 +10,12 @@ import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
+import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
 import { countNeedsUser } from '../storeLogic'
 import { progressText } from '../restartDialogLogic'
 import { isEmptyDraft } from '../mainDraft'
 import { dotStatus, staleHint, stuckLabel } from '../sessionStatusLogic'
+import { longRunBadge, mergingText } from '../loadLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
@@ -157,8 +159,9 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
   const hint = staleHint(session, autoRestart)
+  const reportError = useStore((st) => st.reportError)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [`${session.role}：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -173,26 +176,36 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
       <div className="row-body">
         <div className="row-title">
           <span className="mono row-role">{session.role}</span>
-          {chip ? (
-            <button
-              type="button"
-              className={`task-chip ${chip.tone}`}
-              title={chip.title}
-              data-testid="task-chip"
-              onClick={(e) => {
-                e.stopPropagation() // 打开任务详情，不触发选中会话
-                openDetail(chip.taskId)
-              }}
-            >
-              {chip.text}
-            </button>
-          ) : null}
-          <span className="status-text">{STATUS_LABEL[session.status]}</span>
+          <span className="row-status">
           {session.envOk === false ? (
             <span className="env-bad" title="环境自检不一致">
               环境异常
             </span>
           ) : null}
+          {session.merging ? (
+            <span className="merging-info" title="reviewer 的集成目录正在合并（不是外来改动）" data-testid="merging-info">
+              {mergingText(session.merging)}
+            </span>
+          ) : null}
+          {session.longRunning?.map((c) => {
+            const b = longRunBadge(c)
+            return (
+              <span key={c.pid} className="longrun" title={b.title} data-testid="longrun">
+                {b.text}
+                <button
+                  type="button"
+                  className="longrun-kill"
+                  title="终止该命令（确认后发送 SIGTERM，10 秒后仍在运行则 SIGKILL，并通知会话；不会自动终止）"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    window.flagship.killCommand(session.role, c.pid).catch((err: unknown) => reportError(`终止命令失败：${err instanceof Error ? err.message : String(err)}`))
+                  }}
+                >
+                  终止
+                </button>
+              </span>
+            )
+          })}
           {session.strays && session.strays.length > 0 ? (
             <span className="env-bad" title={`发现同名游离会话：${session.strays.map((s) => s.id.slice(0, 8)).join('、')}（不受 app 管理，与受管会话共用 worktree）`} data-testid="stray-badge">
               ⚠ 发现同名游离会话
@@ -260,17 +273,32 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               ⚠
             </span>
           ) : null}
+          </span>
         </div>
         <div className="row-sub mono row-subline">
-          <span className="row-subtext">
-            {session.model}
-            {specialty ? <span className="specialty"> · {specialty}</span> : null}
-          </span>
+          {chip ? (
+            <button
+              type="button"
+              className={`task-chip ${chip.tone}`}
+              title={chip.title}
+              data-testid="task-chip"
+              onClick={(e) => {
+                e.stopPropagation() // 打开任务详情，不触发选中会话
+                openDetail(chip.taskId)
+              }}
+            >
+              {chip.text}
+            </button>
+          ) : null}
           {ctx ? (
             <span className={`ctx-text ${ctx.level}`} title={ctx.title} data-testid="context-text">
               {ctx.text}
             </span>
           ) : null}
+          <span className="row-subtext">
+            {session.model}
+            {specialty ? <span className="specialty"> · {specialty}</span> : null}
+          </span>
         </div>
       </div>
       {ctx ? (
@@ -392,9 +420,45 @@ export function Sidebar(): React.JSX.Element {
   const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
+  const [width, setWidth] = useState(() => loadSidebarWidth(localStorage))
+  const [resizing, setResizing] = useState(false)
+  const asideRef = useRef<HTMLElement>(null)
+
+  const startResize = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    const left = asideRef.current?.getBoundingClientRect().left ?? 0
+    setResizing(true)
+    let latest = width
+    const onMove = (ev: MouseEvent): void => {
+      latest = widthFromSidebarPointer(ev.clientX, left)
+      setWidth(latest)
+    }
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      saveSidebarWidth(localStorage, latest)
+      setResizing(false)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+  const resetWidth = (): void => {
+    setWidth(SIDEBAR_DEFAULT_WIDTH)
+    saveSidebarWidth(localStorage, SIDEBAR_DEFAULT_WIDTH)
+  }
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" ref={asideRef} style={{ width }}>
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整左栏宽度，双击恢复默认"
+        data-testid="sidebar-resizer"
+        onMouseDown={startResize}
+        onDoubleClick={resetWidth}
+      />
+      {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="sidebar-project">
         <select
           value={currentSlug ?? ''}
@@ -466,6 +530,9 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
+        <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
+          成本面板
+        </button>
         <button type="button" className="btn" onClick={openNewProject}>
           ＋ 新项目
         </button>
