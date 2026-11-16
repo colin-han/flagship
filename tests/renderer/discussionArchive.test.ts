@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest'
+import type { Discussion, FlagshipEvent } from '../../src/shared/types'
+import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions } from '../../src/renderer/discussionArchive'
+
+const T0 = Date.parse('2026-02-01T10:00:00Z')
+const iso = (ms: number): string => new Date(ms).toISOString()
+const disc = (id: string, status: Discussion['status'], updatedAt = iso(T0)): Discussion => ({ id, title: id, status, createdBy: 'a', subscribers: [], linkedDocs: [], createdAt: iso(T0 - 1e7), updatedAt, body: '' })
+let seq = 0
+const ev = (ref: string, status: string, at: number): FlagshipEvent => ({ seq: ++seq, ts: iso(at), actor: 'a', kind: 'discussion_status', ref, text: `讨论 ${ref} 状态变为 ${status}` })
+
+describe('定论时间', () => {
+  it('取最后一次变为 settled 的事件；之后变回非 settled 则作废；没有事件退回 updatedAt', () => {
+    const times = settledTimes([ev('D-2', 'settled', T0), ev('D-3', 'settled', T0), ev('D-3', 'discussing', T0 + 1000), ev('D-4', 'discussing', T0), ev('D-4', 'settled', T0 + 5000)])
+    expect(times.get('D-2')).toBe(T0)
+    expect(times.has('D-3')).toBe(false)
+    expect(times.get('D-4')).toBe(T0 + 5000)
+    expect(settledAtOf(disc('D-9', 'settled', iso(T0 + 7)), times)).toBe(T0 + 7)
+    expect(settledAtOf(disc('D-2', 'settled', iso(T0 + 999999)), times)).toBe(T0) // 事件更准确：之后的回复不改变定论时间
+  })
+  it('忽略其他事件类型与无法解析的时间', () => {
+    const bad: FlagshipEvent = { seq: 1, ts: 'nope', actor: 'a', kind: 'discussion_status', ref: 'D-2', text: '讨论 D-2 状态变为 settled' }
+    const other: FlagshipEvent = { seq: 2, ts: iso(T0), actor: 'a', kind: 'discussion_replied', ref: 'D-2', text: '回复讨论 D-2' }
+    expect(settledTimes([bad, other]).size).toBe(0)
+  })
+})
+
+describe('归档判定', () => {
+  const times = settledTimes([ev('D-2', 'settled', T0)])
+  const d = disc('D-2', 'settled')
+  it('不足 5 分钟不归档，满 5 分钟归档', () => {
+    expect(isArchived(d, times, T0 + ARCHIVE_AFTER_MS - 1)).toBe(false)
+    expect(isArchived(d, times, T0 + ARCHIVE_AFTER_MS)).toBe(true)
+  })
+  it('非 settled 不归档（状态回退回活跃区）；D-1 永不归档；时间无法解析不归档', () => {
+    expect(isArchived(disc('D-2', 'discussing'), times, T0 + 1e9)).toBe(false)
+    expect(isArchived(disc('D-1', 'settled'), settledTimes([ev('D-1', 'settled', T0)]), T0 + 1e9)).toBe(false)
+    expect(isArchived(disc('D-5', 'settled', 'bad'), new Map(), T0 + 1e9)).toBe(false)
+  })
+})
+
+describe('splitDiscussions', () => {
+  const now = T0 + 10 * 60_000
+  const events = [ev('D-2', 'settled', T0), ev('D-3', 'settled', T0 + 60_000), ev('D-4', 'settled', now - 60_000), ev('D-1', 'settled', T0)]
+  const ds = [disc('D-1', 'settled'), disc('D-2', 'settled'), disc('D-3', 'settled'), disc('D-4', 'settled'), disc('D-5', 'needs-user'), disc('D-6', 'discussing')]
+  it('活跃：待回答 / 讨论中 / 定论不足 5 分钟，已定论的 D-1 置底；已归档按定论时间倒序', () => {
+    const r = splitDiscussions(ds, events, now)
+    expect(r.active.map((d) => d.id)).toEqual(['D-5', 'D-6', 'D-4', 'D-1'])
+    expect(r.archived.map((d) => d.id)).toEqual(['D-3', 'D-2'])
+  })
+  it('不修改入参；再次回复使状态变回 discussing 后回到活跃区', () => {
+    const copy = [...ds]
+    splitDiscussions(ds, events, now)
+    expect(ds).toEqual(copy)
+    const back = ds.map((d) => (d.id === 'D-2' ? { ...d, status: 'discussing' as const } : d))
+    const r = splitDiscussions(back, [...events, ev('D-2', 'discussing', now - 1000)], now)
+    expect(r.archived.map((d) => d.id)).toEqual(['D-3'])
+    expect(r.active.map((d) => d.id)).toContain('D-2')
+  })
+  it('随时间推移自动归档（同一份数据，now 推进）', () => {
+    expect(splitDiscussions(ds, events, now).archived.map((d) => d.id)).not.toContain('D-4')
+    expect(splitDiscussions(ds, events, now + ARCHIVE_AFTER_MS).archived.map((d) => d.id)).toContain('D-4')
+  })
+})

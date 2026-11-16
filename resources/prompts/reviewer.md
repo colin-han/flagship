@@ -31,7 +31,9 @@
    - 提示 `Already up to date`（没有待合并内容）：没有进行中的合并，不需要检查和提交；直接 `merge_result(taskId, merged=true, note="分支无新提交，无需合并")` 并通知负责人。
    - **冲突**：见下面"冲突"。
    - 无冲突：继续第 4 步（此时合并已暂存、尚未提交，集成目录处于合并状态）。
-4. **合并前检查**：读集成目录根的 `CLAUDE.md`，找"合并前必须通过的检查"（一组命令），**按顺序**在集成目录执行，任一失败就停止。`CLAUDE.md` 没有声明检查命令（或不存在）则跳过检查，并在最终 `merge_result` 的 `note` 中注明"仓库未声明检查"。
+4. **合并前检查**：读集成目录根的 `CLAUDE.md`，找"合并前必须通过的检查"（一组命令），**按顺序**在集成目录执行，任一失败就停止。
+   - **前台执行、加超时**：每条命令都在前台运行并显式设 20 分钟超时（如 Bash 工具 `timeout` 参数或 `timeout 1200 <命令>`），不要放后台轮询；超时按**检查失败**处理（`note` 写明「超时」，不要无限等）。
+   - **分档**：仅改文档/提示词/注释（`git diff --name-only HEAD...<分支>` 只涉及 `docs/`、`*.md`、`resources/prompts/`）时只跑 install + lint + typecheck；涉及代码才跑全量（含 test）。CLAUDE.md 另有分档约定的以它为准。`CLAUDE.md` 没有声明检查命令（或不存在）则跳过检查，并在最终 `merge_result` 的 `note` 中注明"仓库未声明检查"。
    - **任一检查失败**（检查失败即打回，不看需求意见）：
      1. `git merge --abort`，确认 `git status --porcelain` 为空（检查生成的、被 `.gitignore` 忽略的文件如 `node_modules` 不算）；
      2. `merge_result(taskId, merged=false, reason="checks_failed", note=<失败的命令>, checkOutput=<失败命令输出的末尾约 40 行>)`；

@@ -12,6 +12,7 @@ import type {
   SessionRuntime,
   SettingsPatch,
   Task,
+  SystemLoadInfo,
   WatchdogThresholds,
   WorktreeSetup
 } from './types'
@@ -237,6 +238,11 @@ export interface FlagshipApi {
   /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */
   onRestartGate(cb: (view: GateView) => void): Unsubscribe
   getRestartGate(): Promise<GateView>
+  /** 系统过载状态（null = 正常） */
+  onSystemLoad(cb: (info: SystemLoadInfo | null) => void): Unsubscribe
+  getSystemLoad(): Promise<SystemLoadInfo | null>
+  /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
+  killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */
   onLoginState(cb: (v: LoginView) => void): Unsubscribe
   /** 批量重启的进度 */
@@ -304,6 +310,8 @@ export const IPC = {
   restartSessions: 'flagship:restartSessions',
   strayAction: 'flagship:strayAction',
   getLoginState: 'flagship:getLoginState',
+  getSystemLoad: 'flagship:getSystemLoad',
+  killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',
@@ -343,6 +351,7 @@ export const IPC_PUSH = {
   stopping: 'flagship:push:stopping',
   restartProgress: 'flagship:push:restartProgress',
   loginState: 'flagship:push:loginState',
+  systemLoad: 'flagship:push:systemLoad',
   openRestartDialog: 'flagship:push:openRestartDialog',
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',
