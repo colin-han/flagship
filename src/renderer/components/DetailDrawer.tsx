@@ -15,11 +15,13 @@ import {
   MEMORY_REF_PREFIX,
   memoryRef,
   NEW_WORKER_REF,
-  TASK_STATUS_LABEL,
   WORKER_REF_PREFIX
 } from './labels'
 import { MemoryPanel } from './MemoryPanel'
-import { displayStatus } from '../taskDisplay'
+import { GitDetail } from './GitDetail'
+import { parseGitRef } from '../gitLogic'
+import { displayStatus, formatMergedAt, shortCommit, stageLabel } from '../taskDisplay'
+import { effectiveReleaseBranch } from '@shared/release'
 import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
@@ -158,16 +160,42 @@ function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
 
 function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const sessions = useStore((s) => s.sessions)
+  const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
+  const refreshBoard = useStore((s) => s.refreshBoard)
+  const [markError, setMarkError] = useState<string | null>(null)
+  const hasRelease = releaseBranch !== undefined
   return (
     <>
       <div className="drawer-meta">
-        <Field label="状态">{TASK_STATUS_LABEL[displayStatus(t, sessions)]}</Field>
+        <Field label="状态">{stageLabel(displayStatus(t, sessions), hasRelease)}</Field>
         <Field label="优先级">{t.priority}</Field>
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
         {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
         <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
         <Field label="发起">{person(t.createdBy)}</Field>
+        {t.mergeCommit ? <Field label="合并提交"><span className="mono">{shortCommit(t.mergeCommit)}</span>{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
+        {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
       </div>
+      {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
+        <div className="drawer-review-note">
+          <div className="field-label">无法判定合并提交</div>
+          <div className="hint">这个任务合并时没有记录提交，也回填不到，无法自动判断是否已发布。</div>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => {
+              setMarkError(null)
+              window.flagship
+                .markTaskReleased(t.id)
+                .then(() => refreshBoard())
+                .catch((e: unknown) => setMarkError(errMsg(e)))
+            }}
+          >
+            标为已完成
+          </button>
+          {markError ? <div className="composer-error">{markError}</div> : null}
+        </div>
+      ) : null}
       <RejectionCard t={t} />
       {t.reviewNote ? (
         <div className="drawer-review-note">
@@ -499,6 +527,10 @@ export function DetailDrawer(): React.JSX.Element | null {
     ) : (
       <div className="empty-hint">未找到该会话</div>
     )
+  } else if (kind === 'git') {
+    const t = parseGitRef(detailRef)
+    title = t === null ? detailRef : t.kind === 'remote' ? '主工作分支 ↔ 远端' : t.kind === 'release' ? '主工作分支 ↔ 发布分支' : t.rel ? `${t.session} / ${t.rel}` : t.session
+    content = <GitDetail key={detailRef} gitRef={detailRef} />
   } else if (kind === 'task') {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef

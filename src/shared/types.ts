@@ -23,6 +23,8 @@ export interface ProjectConfig {
   name: string
   repoPath: string
   mainBranch: string
+  /** 发布分支（release branch）：留空 = 与主工作分支相同；自更新与发布脚本以它为准，Git 状态段显示主工作分支与它的差异 */
+  releaseBranch?: string
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
@@ -62,6 +64,7 @@ export type TaskStatus =
   | 'review'
   | 'rejected'
   | 'merged'
+  | 'released'
   | 'done'
   | 'cancelled'
 export type RejectionReason = 'conflict' | 'checks_failed' | 'other'
@@ -93,6 +96,14 @@ export interface Task {
   rejectionCount?: number
   /** reviewer 合并通过时附的（非阻塞）需求一致性意见 */
   reviewNote?: string
+  /** 合并进主工作分支的提交（merge_result merged=true 时记录；存量任务由 app 回填） */
+  mergeCommit?: string
+  /** 合并时间（ISO） */
+  mergedAt?: string
+  /** 无法判定合并提交（存量任务回填不到）：留在待发布组，可手动标为已完成 */
+  mergeUnknown?: boolean
+  /** 已进入发布分支的时间（ISO；merged → released 时写入） */
+  releasedAt?: string
   createdAt: string
   updatedAt: string
   body: string
@@ -106,6 +117,8 @@ export type EventKind =
   | 'input_resent'
   | 'task_review'
   | 'worktree_setup'
+  | 'session_restart'
+  | 'login'
   | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'
@@ -153,10 +166,18 @@ export interface SessionRuntime {
   error?: string
   /** worktree 初始化钩子失败的原因；成功或重跑成功后清除 */
   setupError?: string
+  /** 疑似卡住：busy 很久且终端长时间没有输出（巡检判定），值为已无输出的分钟数；显示为错误状态，不触发自动重启 */
+  stuckMinutes?: number
+  /** 该会话输出了认证失效的错误，需要重新登录（TK-63） */
+  authRequired?: boolean
   /** 该会话运行的提示词版本落后于当前提示词文件（需要重启才会读到新规则） */
   promptStale?: boolean
   /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
+  /** 当前 context 占用（token 数）、该会话的 context 上限与数据时间（ISO）；读不到 transcript 时为空 */
+  contextTokens?: number
+  contextLimit?: number
+  contextAt?: string
 }
 export interface AgentListEntry {
   // `claude agents --json` 一行
@@ -212,8 +233,14 @@ export interface AppSettings {
   notifications?: boolean
   /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
   taskReviewIntervalMin?: number
+  /** Git 状态段自动 fetch 远端的间隔（分钟），默认 0 = 关闭（只在用户点【fetch 远端】时 fetch） */
+  gitAutoFetchMin?: number
   /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
   watchdog?: Partial<WatchdogThresholds>
+  /** context 窗口上限（token）：default 默认 200000，extended（模型名带 [1m]）默认 1000000 */
+  contextWindow?: { default?: number; extended?: number }
+  /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
+  autoRestartStaleSessions?: boolean
   /** 新建项目 / 新增 worker 时的默认模型 */
   defaultModel?: string
   /** 终端字号与行高（缺省用内置默认） */
@@ -228,3 +255,13 @@ export interface AppSettings {
 }
 
 export type SettingsPatch = { [K in keyof AppSettings]?: AppSettings[K] | null }
+
+/** app 当前运行位置（界面据此显示"非正式位置"警告与切换入口）。 */
+export interface AppLocationInfo {
+  /** 是否在正式位置（自更新只在此启用） */
+  official: boolean
+  /** 横幅文案；official 或 dev 模式时为空 */
+  message?: string
+  /** 已安装的正式版本路径；有则可切换 */
+  installedPath?: string
+}

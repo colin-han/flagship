@@ -147,6 +147,18 @@ export class PtyHub extends EventEmitter {
     }
   }
 
+  private readonly userInputAt = new Map<string, number>()
+
+  /** 记下用户在该会话终端里键入（区别于 app 自己的注入）；自动重启据此避开用户正在输入的会话。 */
+  noteUserInput(name: string): void {
+    this.userInputAt.set(name, Date.now())
+  }
+
+  /** 用户最近一次在该会话终端里键入的时间；没有记录返回 undefined。 */
+  lastUserInputAt(name: string): number | undefined {
+    return this.userInputAt.get(name)
+  }
+
   /** 会话 attach 进程最近一次输出的时间；未挂载或从未输出返回 undefined。 */
   lastOutputAt(name: string): number | undefined {
     return this.sessions.get(name)?.lastData

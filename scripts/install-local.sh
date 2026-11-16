@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 本地安装：在临时 git worktree 中构建指定 ref（默认 main），并覆盖安装 Flagship.app。
-# 用法：[INSTALL_DIR=<绝对路径>] bash scripts/install-local.sh [<git-ref>=main]
+# 用法：[INSTALL_DIR=<绝对路径>] [INSTALL_APP_NAME=<Flagship.app>] bash scripts/install-local.sh [<git-ref>=main]
 # 默认安装目录：/Applications 可写则用之，否则回退到 ~/Applications；显式 INSTALL_DIR 优先且必须可写。
 set -euo pipefail
 
@@ -28,7 +28,8 @@ else
     exit 1
   fi
 fi
-DEST="$INSTALL_DIR/Flagship.app"
+APP_NAME="${INSTALL_APP_NAME:-Flagship.app}"
+DEST="$INSTALL_DIR/$APP_NAME"
 echo "[install] 安装目录：$INSTALL_DIR"
 
 SHA="$(git -C "$REPO_ROOT" rev-parse --verify --quiet "$REF^{commit}" || true)"
@@ -62,7 +63,8 @@ if [ -n "${FLAGSHIP_INSTALL_RUN_CHECKS:-}" ]; then
   volta run yarn typecheck
   volta run yarn test
 fi
-volta run yarn dist
+# 正式安装包：appId=com.flagship.app（`yarn dist` 是 dev 构建，带 .dev 后缀，避免与正式版混淆）
+volta run yarn dist:release
 
 APP="$(find "$WORKTREE/dist" -maxdepth 2 -name 'Flagship.app' -type d | head -n 1)"
 if [ -z "$APP" ]; then
@@ -90,7 +92,7 @@ fi
 
 echo "[install] 安装到 $DEST"
 # 备份上一版（覆盖上一个备份），供启动失败时回滚；用 mv（同卷改名），正在运行的旧 app 不受影响。
-PREV="$INSTALL_DIR/.Flagship.app.prev"
+PREV="$INSTALL_DIR/.$APP_NAME.prev"
 if [ -d "$DEST" ]; then
   rm -rf "$PREV"
   mv "$DEST" "$PREV"

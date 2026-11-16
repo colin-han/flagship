@@ -104,6 +104,29 @@ describe('runInstall', () => {
     expect(await readFile(join(dir, 'logs', 'install-20260102-030405.log'), 'utf8')).toBe('')
   })
 
+  it('带 appBundlePath 时安装到它所在目录并同名替换（安装位置 = 重启位置）', async () => {
+    let env: NodeJS.ProcessEnv | undefined
+    const inner = fakeSpawn(0)
+    const spawn: SpawnFn = (cmd, args, opts) => {
+      env = opts.env
+      return inner(cmd, args, opts)
+    }
+    await runInstall({ repoPath: '/repo', branch: 'develop', logDir: dir, spawn, appBundlePath: '/Users/x/Applications/Flagship.app' })
+    expect(env?.INSTALL_DIR).toBe('/Users/x/Applications')
+    expect(env?.INSTALL_APP_NAME).toBe('Flagship.app')
+  })
+
+  it('不带 appBundlePath 时不设置 INSTALL_DIR（沿用脚本默认）', async () => {
+    let env: NodeJS.ProcessEnv | undefined
+    const inner = fakeSpawn(0)
+    const spawn: SpawnFn = (cmd, args, opts) => {
+      env = opts.env
+      return inner(cmd, args, opts)
+    }
+    await runInstall({ repoPath: '/repo', branch: 'develop', logDir: dir, spawn, env: {} })
+    expect(env?.INSTALL_DIR).toBeUndefined()
+  })
+
   it('非零退出码返回失败并带日志路径', async () => {
     const r = await runInstall({ repoPath: '/repo', branch: 'develop', logDir: dir, spawn: fakeSpawn(2) })
     expect(r).toMatchObject({ status: 'failed', error: '安装脚本退出码 2' })

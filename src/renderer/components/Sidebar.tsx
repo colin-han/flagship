@@ -7,16 +7,20 @@ import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { memoryRef } from './labels'
 import { taskChipOf } from '../currentTask'
+import { contextView } from '../contextUsage'
 import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { countNeedsUser } from '../storeLogic'
+import { progressText } from '../restartDialogLogic'
+import { isEmptyDraft } from '../mainDraft'
+import { dotStatus, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   busy: '忙碌',
   idle: '空闲',
   offline: '离线',
-  starting: '启动中',
+  starting: '连接中…',
   failed: '失败',
   waiting: '等待应答'
 }
@@ -81,18 +85,80 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
   )
 }
 
+/** 通用的小菜单（浮在最上层，position: fixed，不参与布局）：点外面 / Esc / 滚动 / 缩放关闭。 */
+function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void }>; onClose(): void }): React.JSX.Element {
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState(anchor)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el) setPos(clampMenuPosition(anchor, { width: el.offsetWidth, height: el.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }))
+  }, [anchor])
+  useEffect(() => {
+    const onDown = (e: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('resize', onClose)
+    document.addEventListener('scroll', onClose, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onClose)
+      document.removeEventListener('scroll', onClose, true)
+    }
+  }, [onClose])
+  return (
+    <div ref={ref} className="context-menu" role="menu" style={{ left: pos.x, top: pos.y }} data-testid="pop-menu">
+      {items.map((it) => (
+        <button
+          key={it.label}
+          type="button"
+          role="menuitem"
+          className="context-menu-item"
+          onClick={() => {
+            onClose()
+            it.onClick()
+          }}
+        >
+          {it.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** 批量重启进度（左栏项目头下面）：正在重启 3/5：worker-1。 */
+function RestartProgressBar(): React.JSX.Element | null {
+  const p = useStore((s) => s.restartProgress)
+  const text = p ? progressText(p) : null
+  if (!text) return null
+  return (
+    <div className="restart-progress" role="status" data-testid="restart-progress">
+      {text}
+    </div>
+  )
+}
+
 function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
   const filter = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.taskFilter)
   const specialty = taskFilterSummary(filter)
   const openDetail = useStore((s) => s.openDetail)
-  const sessionAction = useStore((s) => s.sessionAction)
+  const openRestartDialog = useStore((s) => s.openRestartDialog)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
+  const ctx = contextView(session)
+  const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
+  const sessionAction = useStore((st) => st.sessionAction)
+  const hint = staleHint(session, autoRestart)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.promptStale && '提示词已更新，需重启', filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.authRequired && '需要重新登录', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -103,7 +169,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
       }}
       title={tooltip}
     >
-      <span className={`dot dot-${session.status}`} />
+      <span className={`dot dot-${dotStatus(session)}`} />
       <div className="row-body">
         <div className="row-title">
           <span className="mono row-role">{session.role}</span>
@@ -127,19 +193,57 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               环境异常
             </span>
           ) : null}
-          {session.promptStale ? (
-            <button
-              type="button"
-              className="env-bad prompt-stale"
-              title="提示词已更新，需重启：该会话运行的提示词落后于当前规则，重启后才会读到新规则（如 triage 的 @ 转发）。点击一键重启"
-              data-testid="prompt-stale"
-              onClick={(e) => {
-                e.stopPropagation()
-                void sessionAction(session.role, 'restart')
-              }}
-            >
-              需重启
-            </button>
+          {session.authRequired ? (
+            <span className="env-bad" title="该会话输出了认证失效的错误，需要重新登录" data-testid="auth-required">
+              需要登录
+            </span>
+          ) : null}
+          {session.stuckMinutes !== undefined ? (
+            <>
+              <button
+                type="button"
+                className="env-bad stuck-badge"
+                title="疑似卡住：忙碌很久且终端长时间没有输出。点击查看终端；不会自动重启，需要你确认"
+                data-testid="stuck-badge"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  select(session.name)
+                }}
+              >
+                {stuckLabel(session.stuckMinutes)}
+              </button>
+              <button
+                type="button"
+                className="env-bad stuck-restart"
+                title="重启该会话（保留上下文）"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void sessionAction(session.role, 'restart')
+                }}
+              >
+                重启
+              </button>
+            </>
+          ) : null}
+          {hint ? (
+            hint.kind === 'manual' ? (
+              <button
+                type="button"
+                className="env-bad prompt-stale"
+                title={hint.title}
+                data-testid="prompt-stale"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openRestartDialog({ kind: 'stale' })
+                }}
+              >
+                {hint.label}
+              </button>
+            ) : (
+              <span className="stale-auto" title={hint.title} data-testid="stale-auto">
+                {hint.label}
+              </span>
+            )
           ) : null}
           {session.setupError ? (
             <span className="env-bad" title={`worktree 初始化失败：${session.setupError}`}>
@@ -152,11 +256,23 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             </span>
           ) : null}
         </div>
-        <div className="row-sub mono row-ellipsis">
-          {session.model}
-          {specialty ? <span className="specialty"> · {specialty}</span> : null}
+        <div className="row-sub mono row-subline">
+          <span className="row-subtext">
+            {session.model}
+            {specialty ? <span className="specialty"> · {specialty}</span> : null}
+          </span>
+          {ctx ? (
+            <span className={`ctx-text ${ctx.level}`} title={ctx.title} data-testid="context-text">
+              {ctx.text}
+            </span>
+          ) : null}
         </div>
       </div>
+      {ctx ? (
+        <div className="ctx-bar" aria-hidden>
+          <i className={ctx.level} style={{ width: `${ctx.barPercent}%` }} />
+        </div>
+      ) : null}
       <button
         type="button"
         className="row-menu-btn"
@@ -175,17 +291,19 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   )
 }
 
-function GroupHeader({ group, sessions, collapsed, onToggle }: {
+function GroupHeader({ group, sessions, collapsed, onToggle, onMenu }: {
   group: RoleGroup
   sessions: SessionRuntime[]
   collapsed: boolean
   onToggle(): void
+  onMenu(anchor: { x: number; y: number }): void
 }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const { total, abnormal, busy } = summarize(sessions)
   // 选中的会话藏在折叠的组里时，组头高亮，避免"选中了却看不到"。
   const holdsSelected = collapsed && sessions.some((s) => s.name === selected)
   return (
+    <div className="group-head-row">
     <button
       type="button"
       className={`group-head${holdsSelected ? ' active' : ''}`}
@@ -203,12 +321,28 @@ function GroupHeader({ group, sessions, collapsed, onToggle }: {
         </span>
       ) : null}
     </button>
+    <button
+      type="button"
+      className="group-menu-btn"
+      aria-label={`${GROUP_LABEL[group]} 组的操作菜单`}
+      aria-haspopup="menu"
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect()
+        onMenu({ x: r.right, y: r.bottom })
+      }}
+    >
+      ⋯
+    </button>
+    </div>
   )
 }
 
 function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRuntime[] }): React.JSX.Element {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
+  const [groupMenu, setGroupMenu] = useState<{ group: RoleGroup; x: number; y: number } | null>(null)
+  const closeGroupMenu = useCallback(() => setGroupMenu(null), [])
+  const openRestartDialog = useStore((st) => st.openRestartDialog)
   const [state, setState] = useState(() => ({ slug, collapsed: loadCollapsed(slug) }))
   // 切换项目（同一窗口）时按新项目重新载入折叠状态。
   const current = state.slug === slug ? state : { slug, collapsed: loadCollapsed(slug) }
@@ -224,12 +358,15 @@ function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRunt
       {GROUP_ORDER.map((g) =>
         groups[g].length === 0 ? null : (
           <div key={g} className="session-group">
-            <GroupHeader group={g} sessions={groups[g]} collapsed={current.collapsed[g]} onToggle={() => toggle(g)} />
+            <GroupHeader group={g} sessions={groups[g]} collapsed={current.collapsed[g]} onToggle={() => toggle(g)} onMenu={(a) => setGroupMenu({ group: g, ...a })} />
             {current.collapsed[g] ? null : groups[g].map((s) => <SessionRow key={s.name} session={s} menuOpen={menu?.session.name === s.name} onMenu={setMenu} />)}
           </div>
         )
       )}
       {menu ? <SessionMenu menu={menu} onClose={closeMenu} /> : null}
+      {groupMenu ? (
+        <PopMenu anchor={groupMenu} items={[{ label: '重启本组会话', onClick: () => openRestartDialog({ kind: 'group', group: groupMenu.group }) }]} onClose={closeGroupMenu} />
+      ) : null}
     </>
   )
 }
@@ -244,6 +381,10 @@ export function Sidebar(): React.JSX.Element {
   const switchProject = useStore((s) => s.switchProject)
   const openNewProject = useStore((s) => s.openNewProject)
   const openProjectSettings = useStore((s) => s.openProjectSettings)
+  const openRestartDialog = useStore((s) => s.openRestartDialog)
+  const [projectMenu, setProjectMenu] = useState<{ x: number; y: number } | null>(null)
+  const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
+  const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
 
@@ -263,18 +404,46 @@ export function Sidebar(): React.JSX.Element {
           ))}
         </select>
         {currentSlug !== null ? (
-          <button type="button" className="btn small" aria-label="项目设置" title="项目设置" onClick={openProjectSettings}>
+          <button
+            type="button"
+            className="btn small"
+            aria-label="项目菜单"
+            aria-haspopup="menu"
+            title="项目设置 / 重启全部会话"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              setProjectMenu({ x: r.right, y: r.bottom })
+            }}
+          >
             ⚙
           </button>
         ) : null}
       </div>
+      <RestartProgressBar />
+      {projectMenu ? (
+        <PopMenu
+          anchor={projectMenu}
+          items={[
+            { label: '项目设置', onClick: openProjectSettings },
+            { label: '重启全部会话', onClick: () => openRestartDialog({ kind: 'all' }) }
+          ]}
+          onClose={closeProjectMenu}
+        />
+      ) : null}
       <div className="sidebar-list">
         {currentSlug !== null ? (
           <>
             <div className={`row main-row${selected === 'main' ? ' active' : ''}`} onClick={() => select('main')}>
               <span className="star">★</span>
               <div className="row-body">
-                <div className="row-title">主入口</div>
+                <div className="row-title">
+                  主入口
+                  {hasMainDraft ? (
+                    <span className="draft-mark" title="主入口有未发送的草稿" data-testid="main-draft-mark">
+                      ✎
+                    </span>
+                  ) : null}
+                </div>
               </div>
               {abnormal > 0 ? (
                 <span className="badge badge-warn" title="异常会话数（失败、离线或环境异常）" data-testid="abnormal-badge">

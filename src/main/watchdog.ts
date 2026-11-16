@@ -67,6 +67,8 @@ export interface WatchdogDeps {
   report: (r: WatchdogReport) => void
   /** 在对应会话上显示 / 清除异常原因（左栏） */
   setAlert: (slug: string, session: string, text: string | undefined) => void
+  /** 会话是否疑似卡住（值为已无输出的分钟数，没有则 undefined）：左栏显示为错误状态 */
+  setStuck?: (slug: string, session: string, minutes: number | undefined) => void
   onError?: (message: string) => void
 }
 
@@ -298,7 +300,9 @@ export class Watchdog {
 
       const busyFor = this.busySince.has(s.name) ? now - (this.busySince.get(s.name) as number) : 0
       const last = this.deps.lastOutputAt(s.name)
-      if (s.status === 'busy' && busyFor >= t.stuckBusyMin * MIN && last !== undefined && now - last >= t.stuckSilentMin * MIN) {
+      const stuck = s.status === 'busy' && busyFor >= t.stuckBusyMin * MIN && last !== undefined && now - last >= t.stuckSilentMin * MIN
+      this.deps.setStuck?.(p.slug, s.name, stuck && last !== undefined ? Math.floor((now - last) / MIN) : undefined)
+      if (stuck && last !== undefined) {
         yield {
           key: `stuck:${s.name}`,
           session: s.name,

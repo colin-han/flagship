@@ -2,7 +2,7 @@ import { execFile, spawn as realSpawn, type ChildProcess } from 'node:child_proc
 import { mkdir, open } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { IDLE_UPDATE, type InstallOutcome, type UpdateState } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
@@ -108,9 +108,16 @@ export async function runInstall(opts: {
   spawn?: SpawnFn
   env?: NodeJS.ProcessEnv
   home?: string
+  /** 当前运行的 .app 路径：安装到它所在目录、同名替换，保证"安装位置 = 重启位置" */
+  appBundlePath?: string
   /** 日志文件创建后、脚本开始运行前回调（界面据此显示日志路径） */
   onStart?: (logFile: string) => void
 }): Promise<Exclude<InstallOutcome, { status: 'cancelled' }>> {
+  const env = installEnv(opts.env ?? process.env, opts.home ?? homedir())
+  if (opts.appBundlePath) {
+    env.INSTALL_DIR = dirname(opts.appBundlePath)
+    env.INSTALL_APP_NAME = basename(opts.appBundlePath)
+  }
   return runLogged({
     repoPath: opts.repoPath,
     script: 'scripts/install-local.sh',
@@ -118,7 +125,7 @@ export async function runInstall(opts: {
     logDir: opts.logDir,
     logPrefix: 'install',
     label: '安装脚本',
-    env: installEnv(opts.env ?? process.env, opts.home ?? homedir()),
+    env,
     now: opts.now,
     spawn: opts.spawn,
     onStart: opts.onStart
@@ -157,8 +164,10 @@ export interface SelfUpdaterDeps {
   autoUpdate: boolean
   /** 构建时注入的提交 */
   build: string
-  /** 跟踪的发布分支（settings.releaseBranch，默认 main） */
+  /** 跟踪的发布分支（回退值：settings.releaseBranch，默认 main） */
   branch: string
+  /** 按项目解析发布分支（项目配置 releaseBranch 优先）；缺省用 branch */
+  resolveBranch?: (project: ProjectConfig) => string
   getProject: () => Promise<ProjectConfig | undefined>
   dataDir: string
   logDir: string
@@ -190,6 +199,8 @@ type Failed = Extract<UpdateState, { phase: 'failed' }>
  * 启动失败被守护回滚后，下次启动 → rolledBack（该提交不再自动安装）。
  */
 export class SelfUpdater {
+  /** 最近一次检查用的发布分支 */
+  private lastBranch: string | undefined
   private current: UpdateState = IDLE_UPDATE
   private timer: ReturnType<typeof setInterval> | undefined
   private restarting = false
@@ -255,7 +266,7 @@ export class SelfUpdater {
     try {
       const project = await this.deps.getProject()
       const found = project
-        ? await checkForUpdate({ build: this.deps.build, repoPath: project.repoPath, branch: this.deps.branch, git: this.deps.git })
+        ? await checkForUpdate({ build: this.deps.build, repoPath: project.repoPath, branch: (this.lastBranch = this.deps.resolveBranch?.(project) ?? this.deps.branch), git: this.deps.git })
         : null
       this.lastError = undefined
       if (!found) {
@@ -304,6 +315,7 @@ export class SelfUpdater {
         branch,
         logDir: this.deps.logDir,
         spawn: this.deps.spawn,
+        appBundlePath: this.deps.appBundlePath,
         onStart: (logFile) => this.set({ phase: 'building', branch, head, logFile })
       })
       if (r.status === 'done') {
@@ -357,7 +369,7 @@ export class SelfUpdater {
         dataDir: this.deps.dataDir,
         commit,
         appPath,
-        prevPath: join(dirname(appPath), '.Flagship.app.prev'),
+        prevPath: join(dirname(appPath), `.${basename(appPath)}.prev`),
         timeoutSec: WATCHDOG_TIMEOUT_SEC
       })
     } catch (e) {
@@ -392,7 +404,7 @@ export class SelfUpdater {
     }
     // 重试失败的提交：解除"不再重试"。
     if (cur.phase === 'failed') this.failedCommit = undefined
-    const branch = cur.phase === 'available' ? cur.branch : this.deps.branch
+    const branch = cur.phase === 'available' ? cur.branch : (this.lastBranch ?? this.deps.branch)
     return this.build(cur.head, branch, false)
   }
 }

@@ -26,12 +26,14 @@ export async function listUnreleased(opts: { repoPath: string; source: string; t
 export interface ReleaserDeps {
   /** release 的来源分支名取自项目配置的主工作分支（develop），目标是发布分支（main） */
   releaseBranch: string
+  /** 按项目解析发布分支（项目配置 releaseBranch 优先）；缺省用 releaseBranch */
+  resolveBranch?: (project: ProjectConfig) => string
   getProject: () => Promise<ProjectConfig | undefined>
   logDir: string
   /** 状态变化时通知 */
   onChange: (state: ReleaseState) => void
   /** 发布成功后（写 release 事件等） */
-  onReleased?: (info: { version: string; level: ReleaseLevel; ahead: number }) => void
+  onReleased?: (info: { version: string; level: ReleaseLevel; ahead: number; releaseBranch: string }) => void
   /** 确认对话框：返回 false 取消 */
   confirm: (info: { level: ReleaseLevel; ahead: number; branch: string; releaseBranch: string }) => Promise<boolean>
   git?: GitRunner
@@ -74,10 +76,10 @@ export class Releaser {
     try {
       const project = await this.deps.getProject()
       const ahead = project
-        ? await countUnreleased({ repoPath: project.repoPath, source: project.mainBranch, target: this.deps.releaseBranch, git: this.deps.git })
+        ? await countUnreleased({ repoPath: project.repoPath, source: project.mainBranch, target: this.branchOf(project), git: this.deps.git })
         : 0
       this.lastError = undefined
-      if (ahead > 0) this.set({ phase: 'available', ahead, branch: project?.mainBranch ?? '', releaseBranch: this.deps.releaseBranch })
+      if (ahead > 0) this.set({ phase: 'available', ahead, branch: project?.mainBranch ?? '', releaseBranch: project ? this.branchOf(project) : this.deps.releaseBranch })
       else if (this.current.phase === 'available') this.set(IDLE)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -92,7 +94,7 @@ export class Releaser {
   async list(): Promise<string[]> {
     const project = await this.deps.getProject()
     if (!project) return []
-    return listUnreleased({ repoPath: project.repoPath, source: project.mainBranch, target: this.deps.releaseBranch, git: this.deps.git })
+    return listUnreleased({ repoPath: project.repoPath, source: project.mainBranch, target: this.branchOf(project), git: this.deps.git })
   }
 
   /** 确认后运行 scripts/release.sh <级别>；取消不做任何事；进行中拒绝重复触发。 */
@@ -111,7 +113,7 @@ export class Releaser {
     const ahead = cur.phase === 'available' ? cur.ahead : 0
     let confirmed: boolean
     try {
-      confirmed = await this.deps.confirm({ level, ahead, branch: project.mainBranch, releaseBranch: this.deps.releaseBranch })
+      confirmed = await this.deps.confirm({ level, ahead, branch: project.mainBranch, releaseBranch: this.branchOf(project) })
     } catch (e) {
       this.set(cur)
       throw e
@@ -135,16 +137,20 @@ export class Releaser {
       this.set({ phase: 'failed', error: r.error, logFile: r.logFile })
       return r
     }
-    const version = await this.readVersion(project.repoPath)
+    const version = await this.readVersion(project.repoPath, this.branchOf(project))
     this.set({ phase: 'done', version, logFile: r.logFile })
-    this.deps.onReleased?.({ version, level, ahead })
+    this.deps.onReleased?.({ version, level, ahead, releaseBranch: this.branchOf(project) })
     return { status: 'done', logFile: r.logFile, version }
   }
 
+  private branchOf(project: ProjectConfig): string {
+    return this.deps.resolveBranch?.(project) ?? this.deps.releaseBranch
+  }
+
   /** 发布成功后读取发布分支上的版本号（失败不影响结果）。 */
-  private async readVersion(repoPath: string): Promise<string> {
+  private async readVersion(repoPath: string, releaseBranch: string): Promise<string> {
     try {
-      const text = await (this.deps.git ?? defaultGit)(repoPath, ['show', `${this.deps.releaseBranch}:package.json`])
+      const text = await (this.deps.git ?? defaultGit)(repoPath, ['show', `${releaseBranch}:package.json`])
       const v: unknown = (JSON.parse(text) as { version?: unknown }).version
       return typeof v === 'string' ? v : 'unknown'
     } catch {

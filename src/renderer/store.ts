@@ -1,8 +1,13 @@
 import { create } from 'zustand'
-import type { Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import type { AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
+import type { RestartProgress, RestartScope } from '@shared/restartPlan'
+import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
+import type { BranchCompare, GitSnapshot } from '@shared/git'
+import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
+import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -21,6 +26,8 @@ interface UiState {
   detailRef: string | null
   /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
   drafts: Record<string, string>
+  /** 主入口输入框草稿（按项目 slug）：切换页面、重启后恢复，有内容时计入「未提交内容」 */
+  mainDrafts: Record<string, MainDraft>
   newProjectOpen: boolean
   /** 项目设置面板（中间区域）是否打开 */
   projectSettingsOpen: boolean
@@ -29,13 +36,39 @@ interface UiState {
   settings: SettingsView | null
   /** 关闭窗口 / 退出时正在停止 agent */
   stopping: boolean
+  /** agent 需要重新登录的流程状态（确认框 / 顶部条），由 main 推送 */
+  login: LoginView
+  /** 批量重启确认框的范围（null = 未打开） */
+  restartDialog: RestartScope | null
+  /** 批量重启进度（左栏显示） */
+  restartProgress: RestartProgress | null
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
   restartGate: GateView
   appErrors: string[]
+  /** 启动加载状态（main 按窗口推送）；null = 不显示加载页 */
+  loading: LoadingState | null
+  /** 加载页首次显示的时间（用于最短显示 / 超时判断） */
+  loadingShownAt: number | undefined
+  /** 用户点了【跳过等待】 */
+  loadingSkipped: boolean
+  /** 当前项目的看板数据（事件 / 讨论 / 任务）是否已载入；未载入时时间线显示骨架屏 */
+  boardLoaded: boolean
+  /** Git 状态段 */
+  git: { snapshot: GitSnapshot | null; error: string | null; refreshing: boolean; fetching: boolean }
+  refreshGit(): Promise<void>
+  fetchGit(): Promise<void>
+  compareGit(dir: string | null, a: string, b: string): Promise<BranchCompare>
+  skipLoading(): void
+  retryLoading(): Promise<void>
+  dismissLoading(): Promise<void>
+  openLogs(): Promise<void>
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
   /** app 自身有新版本（仅 app 自身项目的窗口会收到）。 */
   updateState: UpdateState
+  /** app 运行位置（非正式位置时显示警告横幅）；未取到为 null */
+  appLocation: AppLocationInfo | null
+  switchToInstalled(): Promise<void>
   /** 发布状态（develop 有未发布的提交 / 发布中 / 完成 / 失败），仅 app 自身项目的窗口会收到。 */
   releaseState: ReleaseState
   startRelease(level: ReleaseLevel): Promise<void>
@@ -50,12 +83,22 @@ interface UiState {
   openDetail(ref: string): void
   closeDetail(): void
   setDraft(id: string, text: string): void
+  /** 修改某项目的主入口草稿（合并字段），防抖写入 localStorage */
+  patchMainDraft(slug: string, patch: Partial<MainDraft>): void
+  /** 发送成功后清空该项目的主入口草稿（内存与 localStorage） */
+  clearMainDraft(slug: string): void
+  /** 从 localStorage 载入该项目的草稿（内存里已有则不动）；返回载入的草稿 */
+  loadMainDraft(slug: string): MainDraft | undefined
+  /** 立即写出所有待写的草稿（窗口关闭 / 重启前） */
+  flushMainDrafts(): void
   /** 回复/改状态后主动重新拉取看板（不等推送）。 */
   refreshBoard(): Promise<void>
   /** 显示新项目表单。 */
   openNewProject(): void
   openProjectSettings(): void
   openSettings(): void
+  openRestartDialog(scope: RestartScope): void
+  closeRestartDialog(): void
   closeSettings(): void
   closeProjectSettings(): void
   closeNewProject(): void
@@ -74,6 +117,24 @@ interface UiState {
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
+/** 主入口草稿的防抖写入（每个项目一个定时器）。 */
+const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
+function cancelPersist(slug: string): void {
+  const t = persistTimers.get(slug)
+  if (t !== undefined) clearTimeout(t)
+  persistTimers.delete(slug)
+}
+function schedulePersist(slug: string, get: () => UiState): void {
+  cancelPersist(slug)
+  persistTimers.set(
+    slug,
+    setTimeout(() => {
+      persistTimers.delete(slug)
+      persistDraft(localStorage, slug, get().mainDrafts[slug])
+    }, PERSIST_DEBOUNCE_MS)
+  )
+}
+
 export const useStore = create<UiState>((set, get) => {
   /** 载入当前项目的事件与讨论；失败要响。 */
   async function loadProjectData(): Promise<void> {
@@ -84,6 +145,18 @@ export const useStore = create<UiState>((set, get) => {
       set((s) => ({ discussions, tasks, boardRev: s.boardRev + 1 }))
     } catch (e) {
       get().reportError(`加载项目数据失败：${errMsg(e)}`)
+    } finally {
+      set({ boardLoaded: true })
+    }
+  }
+
+  let readyTimer: ReturnType<typeof setTimeout> | undefined
+  /** 收到加载状态：首次显示记时；ready 后补足最短显示时间再收起。 */
+  function applyLoading(state: LoadingState): void {
+    clearTimeout(readyTimer)
+    set((s) => ({ loading: state, loadingShownAt: s.loadingShownAt ?? Date.now() }))
+    if (state.stage === 'ready' && state.error === undefined) {
+      readyTimer = setTimeout(() => set({ loading: null, loadingShownAt: undefined, loadingSkipped: false }), minShowRemaining(get().loadingShownAt, Date.now()))
     }
   }
 
@@ -98,15 +171,82 @@ export const useStore = create<UiState>((set, get) => {
     selected: 'main',
     detailRef: null,
     drafts: {},
+    mainDrafts: {},
     newProjectOpen: false,
     projectSettingsOpen: false,
     settingsOpen: false,
     settings: null,
     stopping: false,
+    login: EMPTY_LOGIN_VIEW,
+    restartDialog: null,
+    restartProgress: null,
     restartGate: { gate: IDLE_GATE },
     appErrors: [],
+    loading: null,
+    loadingShownAt: undefined,
+    loadingSkipped: false,
+    boardLoaded: true,
+    git: { snapshot: null, error: null, refreshing: false, fetching: false },
+    async refreshGit() {
+      if (get().git.refreshing) return
+      set((s) => ({ git: { ...s.git, refreshing: true } }))
+      try {
+        const snapshot = await window.flagship.getGitSnapshot()
+        set((s) => ({ git: { ...s.git, snapshot, error: null, refreshing: false } }))
+      } catch (e) {
+        set((s) => ({ git: { ...s.git, error: errMsg(e), refreshing: false } }))
+      }
+    },
+    async fetchGit() {
+      if (get().git.fetching) return
+      set((s) => ({ git: { ...s.git, fetching: true } }))
+      try {
+        await window.flagship.gitFetch()
+        set((s) => ({ git: { ...s.git, fetching: false } }))
+      } catch (e) {
+        set((s) => ({ git: { ...s.git, fetching: false, error: `fetch 失败：${errMsg(e)}` } }))
+        return
+      }
+      await get().refreshGit()
+    },
+    compareGit: (dir, a, b) => window.flagship.compareGitBranches(dir, a, b),
+    skipLoading() {
+      set({ loadingSkipped: true })
+    },
+    async retryLoading() {
+      try {
+        set({ loadingSkipped: false })
+        await window.flagship.retryLoading()
+      } catch (e) {
+        get().reportError(`重试失败：${errMsg(e)}`)
+      }
+    },
+    async dismissLoading() {
+      try {
+        await window.flagship.dismissLoading()
+      } catch (e) {
+        get().reportError(errMsg(e))
+      }
+      clearTimeout(readyTimer)
+      set({ loading: null, loadingShownAt: undefined, loadingSkipped: false })
+    },
+    async openLogs() {
+      try {
+        await window.flagship.openLogs()
+      } catch (e) {
+        get().reportError(`打开日志目录失败：${errMsg(e)}`)
+      }
+    },
     rosterNotice: null,
     updateState: IDLE_UPDATE,
+    appLocation: null,
+    async switchToInstalled() {
+      try {
+        await window.flagship.switchToInstalled()
+      } catch (e) {
+        get().reportError(`切换到已安装版本失败：${errMsg(e)}`)
+      }
+    },
     releaseState: { phase: 'idle' },
     restartBlockers: new Set<string>(),
     setRestartBlocker(key, active) {
@@ -127,9 +267,10 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
+          get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
           void loadProjectData()
           // 通知点击新建的窗口：项目就绪后取走暂存的详情引用。
           void api
@@ -140,10 +281,20 @@ export const useStore = create<UiState>((set, get) => {
       }
       const unsubs = [
         api.onProjectChanged(applyProject),
+        api.onLoadingStage(applyLoading),
         api.onOpenDetail((ref) => get().openDetail(ref)),
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),
         api.onStopping((stopping) => set({ stopping })),
+        api.onRestartProgress((restartProgress) => set({ restartProgress })),
+        api.onLoginState((login) => {
+          // 流程刚进入"等待登录"：中栏切到执行登录的会话终端，用户好直接操作。
+          const before = new Set(get().login.profiles.filter((p) => p.phase === 'waiting').map((p) => p.profile))
+          const entered = login.profiles.find((p) => p.phase === 'waiting' && !before.has(p.profile))
+          set({ login })
+          if (entered?.runner) get().select(entered.runner)
+        }),
+        api.onOpenRestartDialog(() => get().openRestartDialog({ kind: 'all' })),
         api.onRestartGate((restartGate) => set({ restartGate })),
         api.onOpenSettings(() => get().openSettings()),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
@@ -161,9 +312,17 @@ export const useStore = create<UiState>((set, get) => {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
           void api
+            .getLoginState()
+            .then((login) => set({ login }))
+            .catch(() => undefined) // 窗口还没有项目时会报错，忽略
+          void api
             .getRestartGate()
             .then((restartGate) => set({ restartGate }))
             .catch(() => undefined)
+          void api
+            .getAppLocation()
+            .then((appLocation) => set({ appLocation }))
+            .catch(() => undefined) // 取不到就不显示横幅
           void api
             .getSettings()
             .then((settings) => set({ settings }))
@@ -176,6 +335,10 @@ export const useStore = create<UiState>((set, get) => {
             api.getReleaseStatus()
           ])
           set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions, updateState, releaseState }))
+          void api
+            .getLoadingState()
+            .then((state) => state && applyLoading(state))
+            .catch(() => undefined)
           if (current) applyProject(current)
         } catch (e) {
           get().reportError(`初始化失败：${errMsg(e)}`)
@@ -192,10 +355,17 @@ export const useStore = create<UiState>((set, get) => {
       // 其他窗口可能新建了项目：本窗口回到前台时刷新项目列表。
       const onFocus = (): void => void get().refreshProjects()
       window.addEventListener('focus', onFocus)
+      // 窗口关闭 / app 重启前把防抖中的草稿立即写出（TK-68）。
+      const onUnload = (): void => get().flushMainDrafts()
+      window.addEventListener('beforeunload', onUnload)
+      window.addEventListener('pagehide', onUnload)
       return () => {
+        window.removeEventListener('beforeunload', onUnload)
+        window.removeEventListener('pagehide', onUnload)
         unsubs.forEach((u) => u())
         stopBlockerSync()
         window.removeEventListener('focus', onFocus)
+        clearTimeout(readyTimer)
       }
     },
 
@@ -240,6 +410,41 @@ export const useStore = create<UiState>((set, get) => {
         return { drafts, restartBlockers: withDraftBlockers(s.restartBlockers, drafts) }
       })
     },
+    patchMainDraft(slug, patch) {
+      set((s) => {
+        const prev = s.mainDrafts[slug] ?? EMPTY_MAIN_DRAFT
+        const mainDrafts = { ...s.mainDrafts, [slug]: { ...prev, ...patch } }
+        return { mainDrafts, restartBlockers: withMainDraftBlockers(s.restartBlockers, mainDrafts) }
+      })
+      schedulePersist(slug, get)
+    },
+    clearMainDraft(slug) {
+      set((s) => {
+        const mainDrafts = { ...s.mainDrafts }
+        delete mainDrafts[slug]
+        return { mainDrafts, restartBlockers: withMainDraftBlockers(s.restartBlockers, mainDrafts) }
+      })
+      cancelPersist(slug)
+      persistDraft(localStorage, slug, undefined)
+    },
+    loadMainDraft(slug) {
+      const existing = get().mainDrafts[slug]
+      if (existing) return existing
+      const loaded = loadDraft(localStorage, slug)
+      if (loaded) {
+        set((s) => {
+          const mainDrafts = { ...s.mainDrafts, [slug]: loaded }
+          return { mainDrafts, restartBlockers: withMainDraftBlockers(s.restartBlockers, mainDrafts) }
+        })
+      }
+      return loaded ?? undefined
+    },
+    flushMainDrafts() {
+      for (const slug of [...persistTimers.keys()]) {
+        cancelPersist(slug)
+        persistDraft(localStorage, slug, get().mainDrafts[slug])
+      }
+    },
     async refreshBoard() {
       try {
         const [discussions, tasks] = await Promise.all([window.flagship.listDiscussions(), window.flagship.listTasks()])
@@ -256,6 +461,12 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeProjectSettings() {
       set({ projectSettingsOpen: false })
+    },
+    openRestartDialog(scope) {
+      set({ restartDialog: scope })
+    },
+    closeRestartDialog() {
+      set({ restartDialog: null })
     },
     openSettings() {
       set({ settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false })

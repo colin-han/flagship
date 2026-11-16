@@ -11,6 +11,7 @@ import { useRestartBlocker } from '../useRestartBlocker'
 import { imagePlaceholder, validateAttachment } from '@shared/attachments'
 import { formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
+import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage } from '../mainDraft'
 import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -23,6 +24,11 @@ function kindClass(kind: FlagshipEvent['kind'], level?: EventLevel): string {
   if (kind === 'post_to_user' || kind === 'message_to_user') return 'ev-post'
   if (kind === 'question_to_user') return 'ev-question'
   return 'ev-info' // 已解决 / 无害的 error 与 merge_result（打回后已合并）不再标色
+}
+
+/** 只回收粘贴时创建的 blob URL（恢复出来的 data URL 不需要）。 */
+function revokeUrl(url: string): void {
+  if (url.startsWith('blob:')) URL.revokeObjectURL(url)
 }
 
 function formatTime(ts: string): string {
@@ -202,6 +208,7 @@ function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem
 
 export function MainEntry(): React.JSX.Element {
   const events = useStore((s) => s.events)
+  const boardLoaded = useStore((s) => s.boardLoaded)
   // 展开状态以组首个事件的 seq 为键，仅保存在本组件中（不持久化）；新事件追加进末尾分组时键不变，状态保持。
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
   // 已关联到用户输入的 routed 事件不再单独显示，转发目标以角标形式显示在用户消息上。
@@ -214,15 +221,27 @@ export function MainEntry(): React.JSX.Element {
       return next
     })
   const sendUserInput = useStore((s) => s.sendUserInput)
-  const [draft, setDraft] = useState('')
-  // 待发送的图片（挂在输入框外面，文本里是 `[Image #n]` 占位符）；issued 是本条消息内已发出的最大编号。
-  const [images, setImages] = useState<ReadonlyArray<{ n: number; path: string; mime: string; url: string }>>([])
-  const issued = useRef(0)
+  // 草稿（文本、光标、待发送的图片）存在 store 里，按项目区分：切换到会话终端再回来、重启 app 后都还在（TK-68）。
+  const slug = useStore((s) => s.currentSlug) ?? ''
+  const mainDraft = useStore((s) => s.mainDrafts[slug]) ?? EMPTY_MAIN_DRAFT
+  const patchDraft = useStore((s) => s.patchMainDraft)
+  const clearDraft = useStore((s) => s.clearMainDraft)
+  const loadDraftFor = useStore((s) => s.loadMainDraft)
+  const draft = mainDraft.text
+  // 待发送的图片挂在输入框外面，文本里是 `[Image #n]` 占位符。
+  const images = mainDraft.images
+  const setDraft = (text: string): void => patchDraft(slug, { text })
+  /** 以 store 里最新的草稿为准修改图片列表（粘贴是异步的，不能用渲染时的快照）。 */
+  const updateImages = (fn: (prev: DraftImage[]) => DraftImage[]): void => patchDraft(slug, { images: fn(useStore.getState().mainDrafts[slug]?.images ?? []) })
   const [pasteError, setPasteError] = useState<string | null>(null)
   const sessions = useStore((s) => s.sessions)
   const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
   const taRef = useRef<HTMLTextAreaElement>(null)
-  const [caret, setCaret] = useState(0)
+  const [caret, setCaretState] = useState(mainDraft.caret)
+  const setCaret = (c: number): void => {
+    setCaretState(c)
+    patchDraft(slug, { caret: c })
+  }
   const [pickerDismissed, setPickerDismissed] = useState(false)
   const [activeIdx, setActiveIdx] = useState(0)
   const trigger: MentionTrigger | null = pickerDismissed ? null : mentionTrigger(draft, caret)
@@ -253,6 +272,48 @@ export function MainEntry(): React.JSX.Element {
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
   const dirty = draft.trim() !== '' || images.length > 0 || sending
   const blockingProps = useRestartBlocker('main-entry', dirty)
+
+  // 挂载时恢复：载入持久化的草稿（store 里没有时），把没有缩略图的图片读回（恢复自 localStorage），
+  // 文件已不存在的附件移除（连同占位符）并提示一次；光标回到上次的位置。
+  useEffect(() => {
+    if (slug === '') return
+    const draftNow = loadDraftFor(slug) ?? useStore.getState().mainDrafts[slug]
+    if (!draftNow) return
+    const ta = taRef.current
+    if (ta) {
+      ta.setSelectionRange(draftNow.caret, draftNow.caret)
+      setCaretState(draftNow.caret)
+    }
+    const pending = draftNow.images.filter((i) => i.url === '')
+    if (pending.length === 0) return
+    let live = true
+    void (async () => {
+      const exists = new Map<number, boolean>()
+      const urls = new Map<number, string>()
+      await Promise.all(
+        pending.map(async (i) => {
+          try {
+            urls.set(i.n, await window.flagship.readAttachment(i.path))
+            exists.set(i.n, true)
+          } catch {
+            exists.set(i.n, false)
+          }
+        })
+      )
+      if (!live) return
+      const cur = useStore.getState().mainDrafts[slug]
+      if (!cur) return
+      const withUrls = { ...cur, images: cur.images.map((i) => (urls.has(i.n) ? { ...i, url: urls.get(i.n) as string } : i)) }
+      const { draft: cleaned, removed } = dropMissingImages(withUrls, exists, removePlaceholder)
+      patchDraft(slug, { text: cleaned.text, images: cleaned.images })
+      if (removed.length > 0) setPasteError(`有 ${removed.length} 张图片已不存在（${removed.map((n) => `#${n}`).join('、')}），已从草稿中移除`)
+    })()
+    return () => {
+      live = false
+    }
+    // 只在挂载 / 换项目时恢复一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug])
   const listRef = useRef<HTMLDivElement>(null)
   const stickBottom = useRef(true)
 
@@ -268,19 +329,16 @@ export function MainEntry(): React.JSX.Element {
 
   /** 文本变化：同步附件（手动删掉占位符 → 对应图片移除）。 */
   function changeDraft(text: string): void {
-    setDraft(text)
-    setImages((prev) => {
-      const kept = syncAttachments(text, prev)
-      if (kept !== prev) for (const i of prev) if (!kept.includes(i)) URL.revokeObjectURL(i.url)
-      return kept
-    })
+    const prev = useStore.getState().mainDrafts[slug]?.images ?? []
+    const kept = syncAttachments(text, prev)
+    if (kept !== prev) for (const i of prev) if (!kept.includes(i)) revokeUrl(i.url)
+    patchDraft(slug, { text, images: [...kept] })
   }
 
   function removeImage(n: number): void {
     const img = images.find((i) => i.n === n)
-    if (img) URL.revokeObjectURL(img.url)
-    setImages((prev) => prev.filter((i) => i.n !== n))
-    changeDraft(removePlaceholder(draft, n))
+    if (img) revokeUrl(img.url)
+    changeDraft(removePlaceholder(useStore.getState().mainDrafts[slug]?.text ?? draft, n))
   }
 
   /** 把文本插到输入框光标 / 选区处，并把光标放到其后。 */
@@ -304,7 +362,7 @@ export function MainEntry(): React.JSX.Element {
     const blobs = files.filter((f) => window.flagship.pathForFile(f) === '' && f.type.startsWith('image/'))
     const parts: string[] = []
     if (paths.length > 0) parts.push(formatPaths(paths))
-    const saved: Array<{ n: number; path: string; mime: string; url: string }> = []
+    const saved: DraftImage[] = []
     const errors: string[] = []
     for (const f of blobs) {
       const problem = validateAttachment(f.type, f.size)
@@ -314,14 +372,15 @@ export function MainEntry(): React.JSX.Element {
       }
       try {
         const { path, mime } = await window.flagship.saveAttachment(new Uint8Array(await f.arrayBuffer()), f.type)
-        const n = ++issued.current
+        const n = (useStore.getState().mainDrafts[slug]?.issued ?? 0) + 1
+        patchDraft(slug, { issued: n })
         saved.push({ n, path, mime, url: URL.createObjectURL(f) })
         parts.push(imagePlaceholder(n))
       } catch (e) {
         errors.push(errMsg(e))
       }
     }
-    if (saved.length > 0) setImages((prev) => [...prev, ...saved])
+    if (saved.length > 0) updateImages((prev) => [...prev, ...saved])
     if (parts.length > 0) insertText(parts.join(' '))
     if (errors.length > 0) setPasteError(errors.join('；'))
     else if (files.length > 0 && parts.length === 0) setPasteError('剪贴板里的内容不是图片或文件')
@@ -336,10 +395,8 @@ export function MainEntry(): React.JSX.Element {
       // 只发送文本里仍有占位符的图片（手动删掉占位符的已同步移除）。
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
       await sendUserInput(text, attachments)
-      for (const i of images) URL.revokeObjectURL(i.url)
-      setImages([])
-      issued.current = 0
-      setDraft('')
+      for (const i of images) revokeUrl(i.url)
+      clearDraft(slug) // 发送成功才清空（内存与 localStorage）；失败保留，用户可以重试
       stickBottom.current = true
     } catch (e) {
       setSendError(`发送失败：${errMsg(e)}`)
@@ -360,7 +417,14 @@ export function MainEntry(): React.JSX.Element {
           stickBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
         }}
       >
-        {events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
+        {!boardLoaded ? (
+          <div className="skeleton-list" aria-label="加载中" data-testid="timeline-skeleton">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div className="skeleton-row" key={i} style={{ width: `${90 - i * 9}%` }} />
+            ))}
+          </div>
+        ) : null}
+        {boardLoaded && events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
         {items.map((item) =>
           item.type === 'event' ? (
             <EventRow key={item.event.seq} event={item.event} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />

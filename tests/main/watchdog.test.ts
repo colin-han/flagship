@@ -496,3 +496,46 @@ describe('任务状态一致性巡检 (TK-49)', () => {
     })
   })
 })
+
+describe('疑似卡住的会话状态 (TK-65)', () => {
+  const mk = (): { wd: Watchdog; clock: { t: number }; out: Map<string, number | undefined>; last: Map<string, number> } => {
+    const clock = { t: T0 }
+    const out = new Map<string, number | undefined>()
+    const last = new Map<string, number>()
+    const sessions = [session('worker-1', 'busy')]
+    const wd = new Watchdog({
+      thresholds: DEFAULT_WATCHDOG,
+      now: () => clock.t,
+      projects: () => [{ slug: 'p', sessions, manuallyStopped: new Set(), anchor: 'p-triage' }],
+      lastOutputAt: (n) => last.get(n),
+      probeMcp: () => Promise.resolve(true),
+      gitDirty: () => Promise.resolve(false),
+      report: () => undefined,
+      setAlert: () => undefined,
+      setStuck: (_slug, name, minutes) => void out.set(name, minutes)
+    })
+    return { wd, clock, out, last }
+  }
+
+  it('busy ≥ 20 分钟且终端 ≥ 10 分钟无输出：标为卡住并带无输出分钟数；有新输出后清除', async () => {
+    const { wd, clock, out, last } = mk()
+    last.set('p-worker-1', T0)
+    await wd.tick()
+    expect(out.get('p-worker-1')).toBeUndefined()
+    clock.t = T0 + 25 * MIN
+    await wd.tick()
+    expect(out.get('p-worker-1')).toBe(25)
+    last.set('p-worker-1', clock.t)
+    await wd.tick()
+    expect(out.get('p-worker-1')).toBeUndefined()
+  })
+
+  it('忙碌时间不够、或终端最近有输出：不算卡住', async () => {
+    const { wd, clock, out, last } = mk()
+    last.set('p-worker-1', T0)
+    await wd.tick()
+    clock.t = T0 + 15 * MIN // busy 才 15 分钟
+    await wd.tick()
+    expect(out.get('p-worker-1')).toBeUndefined()
+  })
+})

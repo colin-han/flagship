@@ -1,9 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { isWorker } from '../../shared/roles'
+import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
 import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
+import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
 import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
@@ -22,6 +24,10 @@ export interface ToolContext {
   memory: MemoryStore
   /** memory 被修改后回调（main 据此重写该角色的提示词文件，让重启后的会话读到最新内容） */
   onMemoryChanged?: (role: string) => void
+  /** merge_result merged=true 时读取主工作分支当前提交（失败 / 缺省返回 undefined，之后由 app 回填） */
+  resolveMergeCommit?: () => Promise<string | undefined>
+  /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
+  restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string }) => Promise<RestartReport>
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -47,9 +53,12 @@ const taskStatus = z.enum([
   'review',
   'rejected',
   'merged',
+  'released',
   'done',
   'cancelled'
 ])
+/** task_update 可设置的状态：released 只能由 app 根据 git 事实触发。 */
+const updatableStatus = taskStatus.exclude(['released'])
 
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
@@ -69,12 +78,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'project_info',
-    { description: '项目目标、主分支、各角色会话名与需求文档目录' },
+    { description: '项目目标、主分支、各角色会话名（实时）与需求文档目录' },
     () =>
       guarded(async () => {
-        const names = Object.entries(ctx.sessionNames)
-          .map(([role, name]) => `- ${role}: ${name}`)
-          .join('\n')
+        const agents = agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks()))
         // 专项 worker 的取任务过滤说明，供 architect / task-manager 派发任务时对号入座。
         const filters = ctx.project.sessions
           .filter((s) => s.taskFilter?.trim())
@@ -85,11 +92,50 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           `目标：${ctx.project.goal}`,
           `主分支：${ctx.project.mainBranch}`,
           `你的会话：${session}`,
-          `会话：\n${names}`,
+          `会话（实时，与 agent_list 同源）：\n${agents}`,
           ...(filters ? [`## worker 取任务范围（taskFilter）\n\n${filters}`] : []),
           '需求文档：docs/requirements/'
         ].join('\n\n')
       })
+  )
+
+  /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage。 */
+  const RESTART_CALLERS: readonly string[] = ['task-manager', 'triage']
+  const callerRole = (): string | undefined => Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
+
+  server.registerTool(
+    'session_restart',
+    {
+      description:
+        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话名或角色名数组，或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的',
+      inputSchema: { names: z.union([z.literal('all'), z.array(z.string()).min(1)]), onlyIdle: z.boolean().optional() }
+    },
+    ({ names, onlyIdle }) =>
+      guarded(async () => {
+        const me = callerRole()
+        if (!me || !RESTART_CALLERS.includes(me)) throw new Error('只有 task-manager 与 triage 可以调用 session_restart')
+        if (!ctx.restartSessions) throw new Error('当前环境不支持批量重启')
+        const known = Object.entries(ctx.sessionNames)
+        const roles =
+          names === 'all'
+            ? known.map(([role]) => role)
+            : names.map((n) => {
+                const hit = known.find(([role, name]) => n === role || n === name)
+                if (!hit) throw new Error(`未知的会话：${n}（可用：${known.map(([role]) => role).join('、')}）`)
+                return hit[0]
+              })
+        const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me })
+        return describeReport(report)
+      })
+  )
+
+  server.registerTool(
+    'agent_list',
+    {
+      description:
+        '实时列出项目全部会话（infra 与 worker）：角色、会话名、分组、职责一句话、状态（含需要登录 / 异常）、是否闲置。需要联系其他会话时先调用它查对方当前的会话名，不要凭记忆'
+    },
+    () => guarded(async () => agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks())))
   )
 
   server.registerTool(
@@ -249,7 +295,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
-        status: taskStatus.optional(),
+        status: updatableStatus.optional(),
         note: z.string().optional(),
         priority: z.enum(['P0', 'P1', 'P2']).optional(),
         title: z.string().min(1).optional(),
@@ -310,8 +356,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               ...(note?.trim() ? { note: note.trim() } : {}),
               ...(checkOutput?.trim() ? { checkOutput: truncateCheckOutput(checkOutput) } : {})
             }
+        const mergeCommit = merged ? await ctx.resolveMergeCommit?.().catch(() => undefined) : undefined
         await board.updateTask(taskId, session, {
           status: merged ? 'merged' : 'rejected',
+          ...(mergeCommit ? { mergeCommit } : {}),
           conflicts: merged ? [] : (conflicts ?? []),
           note,
           ...(rejection ? { lastRejection: rejection } : {}),

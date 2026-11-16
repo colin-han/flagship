@@ -41,6 +41,7 @@ const projectSettingsPatch = z
   .object({
     name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
     goal: z.string().max(MAX_TEXT).optional(),
+    releaseBranch: z.string().trim().max(200).nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional()
   })
@@ -55,7 +56,9 @@ const settingsPatch = z
     autoUpdate: opt(z.boolean()),
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
+    autoRestartStaleSessions: opt(z.boolean()),
     taskReviewIntervalMin: opt(z.number()),
+    gitAutoFetchMin: opt(z.number()),
     watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
     defaultModel: opt(z.string().max(100)),
     terminal: opt(z.object({ fontSize: z.number().optional(), lineHeight: z.number().optional() }).strict()),
@@ -67,12 +70,29 @@ const settingsPatch = z
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
 // IPC 传来的二进制：Electron 反序列化为 Uint8Array（Buffer 是其子类）。
 const binary = z.custom<Uint8Array>((v) => v instanceof Uint8Array, '必须是二进制数据')
+const loginActionSchema = z.object({ action: z.enum(['start', 'later', 'cancel', 'relogin', 'restart', 'ignore']), profile: z.string().min(1).max(100), runner: z.string().max(200).optional() }).transform((a, ctx) => {
+  if (a.action === 'start') {
+    if (!a.runner) {
+      ctx.addIssue({ code: 'custom', message: 'start 需要 runner' })
+      return z.NEVER
+    }
+    return { action: 'start' as const, profile: a.profile, runner: a.runner }
+  }
+  return { action: a.action, profile: a.profile }
+})
+const restartOpts = z
+  .object({
+    scope: z.union([z.object({ kind: z.literal('all') }).strict(), z.object({ kind: z.literal('group'), group: z.enum(['infra', 'worker']) }).strict(), z.object({ kind: z.literal('stale') }).strict()]),
+    onlyIdle: z.boolean().optional()
+  })
+  .strict()
 const projectConfig = z
   .object({
     slug: z.string(),
     name: z.string().trim().min(1, '项目名称不能为空').max(200),
     repoPath: absPath,
     mainBranch: z.string().min(1).max(200),
+    releaseBranch: z.string().trim().max(200).optional(),
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
@@ -167,11 +187,16 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   )
   handle(IPC.getSettings, () => c.getSettings())
   handle(IPC.getRestartGate, () => c.getRestartGate())
+  handle(IPC.getAppLocation, () => c.getAppLocation())
+  handle(IPC.switchToInstalled, () => c.switchToInstalled())
   handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
+  handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
+  handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))
+  handle(IPC.restartSessions, (e, o: unknown) => c.restartSessionsOfWindow(e.sender.id, parse(restartOpts, o, 'opts')))
   handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
   handle(IPC.installUpdate, (e) => c.installUpdate(e.sender.id))
@@ -200,5 +225,16 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.defaultSessions, () => defaultSessions())
   handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => c.defaultWorktreeRoot(parse(absPath, repo, 'repo')))
   handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
+  handle(IPC.getLoadingState, (e) => c.getLoadingState(e.sender.id))
+  handle(IPC.getGitSnapshot, (e) => c.getGitSnapshot(e.sender.id))
+  handle(IPC.listRepoBranches, (_e, repo: unknown) => c.listRepoBranches(parse(absPath, repo, 'repoPath')))
+  handle(IPC.compareGitBranches, (e, dir: unknown, a: unknown, b: unknown) =>
+    c.compareGitBranches(e.sender.id, parse(z.string().max(1000).nullable(), dir, 'dir'), parse(z.string().min(1).max(200), a, 'a'), parse(z.string().min(1).max(200), b, 'b'))
+  )
+  handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
+  handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
+  handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
+  handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))
+  handle(IPC.openLogs, () => c.openLogs())
   handle(IPC.listAppErrors, () => c.listAppErrors())
 }

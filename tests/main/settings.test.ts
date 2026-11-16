@@ -21,6 +21,19 @@ describe('parseSettings 校验', () => {
       parseSettings({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 }, f)
     ).toMatchObject({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 })
   })
+  it('contextWindow：default / extended 为正整数，其余报错（TK-54）', () => {
+    expect(parseSettings({ contextWindow: { default: 128000, extended: 2000000 } }, f).contextWindow).toEqual({ default: 128000, extended: 2000000 })
+    expect(parseSettings({}, f).contextWindow).toBeUndefined()
+    expect(() => parseSettings({ contextWindow: { default: 0 } }, f)).toThrow('contextWindow.default')
+    expect(() => parseSettings({ contextWindow: { extended: 1.5 } }, f)).toThrow('contextWindow.extended')
+    expect(() => parseSettings({ contextWindow: { huge: 1 } }, f)).toThrow('不支持字段 huge')
+    expect(() => parseSettings({ contextWindow: 3 }, f)).toThrow('contextWindow 必须是对象')
+  })
+  it('autoRestartStaleSessions：布尔值通过，非布尔报错', () => {
+    expect(parseSettings({ autoRestartStaleSessions: false }, f).autoRestartStaleSessions).toBe(false)
+    expect(parseSettings({}, f).autoRestartStaleSessions).toBeUndefined()
+    expect(() => parseSettings({ autoRestartStaleSessions: 'yes' }, f)).toThrow('autoRestartStaleSessions')
+  })
   it('非法值带字段名报错', () => {
     expect(() => parseSettings({ mcpPort: 70000 }, f)).toThrow('mcpPort')
     expect(() => parseSettings({ defaultModel: '-x' }, f)).toThrow('defaultModel')

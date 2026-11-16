@@ -75,6 +75,19 @@ function make(over: Partial<ReleaserDeps> = {}, git: GitRunner = fakeGit({ count
   return { r, states, released, confirms }
 }
 
+describe('Releaser：按项目解析发布分支', () => {
+  it('resolveBranch 优先于全局 releaseBranch：计数、确认框与状态都用它', async () => {
+    const calls: string[][] = []
+    const git: GitRunner = (_cwd, args) => (calls.push(args), Promise.resolve(args[0] === 'rev-list' ? '2' : ''))
+    const { r, confirms, states } = make({ resolveBranch: () => 'release/x' }, git)
+    await r.refresh()
+    expect(states.at(-1)).toMatchObject({ phase: 'available', releaseBranch: 'release/x' })
+    expect(calls.some((a) => a.join(' ').includes('release/x'))).toBe(true)
+    await r.release('patch')
+    expect(confirms).toEqual([{ level: 'patch', ahead: 2, branch: 'develop', releaseBranch: 'release/x' }])
+  })
+})
+
 describe('Releaser', () => {
   it('develop 有不在 main 中的提交：available；追平后回到 idle', async () => {
     let count = '4'
@@ -108,7 +121,7 @@ describe('Releaser', () => {
     expect(out).toMatchObject({ status: 'done', version: '0.2.0' })
     expect(r.state).toMatchObject({ phase: 'done', version: '0.2.0' })
     expect(states.map((s) => s.phase)).toEqual(['available', 'releasing', 'releasing', 'done'])
-    expect(released).toEqual([{ version: '0.2.0', level: 'minor', ahead: 4 }])
+    expect(released).toEqual([{ version: '0.2.0', level: 'minor', ahead: 4, releaseBranch: 'main' }])
   })
 
   it('取消确认：不运行脚本，状态回到 available', async () => {

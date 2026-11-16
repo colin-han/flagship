@@ -13,6 +13,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   review: '待审查',
   rejected: '已打回',
   merged: '已合并',
+  released: '已完成',
   done: '已完成',
   cancelled: '已取消'
 }
@@ -38,10 +39,11 @@ export function eventRefTarget(ref: string, sessionNames: readonly string[]): st
   return null
 }
 
-export type DetailKind = 'discussion' | 'task' | 'session' | 'unknown'
+export type DetailKind = 'discussion' | 'task' | 'session' | 'git' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
+  if (ref.startsWith('git:')) return 'git'
   if (TASK_RE.test(ref)) return 'task'
   if (DISCUSSION_RE.test(ref)) return 'discussion'
   return 'unknown'

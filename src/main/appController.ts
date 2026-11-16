@@ -27,6 +27,7 @@ import {
   resolveSessionCwd as realResolveSessionCwd
 } from './git/gitService'
 import type {
+  AppLocationInfo,
   Attachment,
   Discussion,
   DiscussionStatus,
@@ -51,7 +52,7 @@ import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
 import { WorktreeSetupService } from './git/worktreeSetup'
-import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, BUILTIN_PROFILES } from './session/envProfile'
+import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, resolveProfile, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
@@ -59,6 +60,7 @@ import { SessionManager, type SessionManagerDeps } from './session/sessionManage
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
+import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, type TranscriptUsage } from './session/contextUsage'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
@@ -73,12 +75,23 @@ import {
   shouldReview
 } from './project/taskReview'
 import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
+import { connectedCount, type LoadingState } from '../shared/loading'
+import { checkReleases, commitOf } from './project/releaseTracking'
+import { effectiveReleaseBranch } from '../shared/release'
+import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from './git/gitStatus'
+import type { BranchCompare, GitSnapshot } from '../shared/git'
+import path from 'node:path'
 import { Releaser } from './update/release'
+import { describeLocation, type AppLocation } from './update/appLocation'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
+import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
 import { RestartGate } from './restartGate'
+import { LoginFlow } from './loginFlow'
+import { StaleRestarter } from './staleRestart'
+import type { LoginAction, LoginView } from '../shared/login'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
@@ -89,6 +102,8 @@ const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
+const STALE_CHECK_MS = 15_000
+const CONTEXT_CHECK_MS = 15_000
 
 /** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
 export function probeLocalMcp(port: number, timeoutMs = 3000): Promise<boolean> {
@@ -122,12 +137,16 @@ export interface WindowHost {
   focus: (windowId: number) => void
   /** 窗口是否仍然存在（未销毁） */
   exists: (windowId: number) => boolean
+  /** 用系统文件管理器打开路径（日志目录） */
+  openPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
   onWindowProject: (windowId: number, project: ProjectConfig | null) => void
   /** 弹窗让用户确认（返回 false 表示取消） */
   confirm: (windowId: number, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
   /** 重启 app */
   relaunch: () => void
+  /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
+  switchTo?: (appPath: string) => void
   /** 窗口是否处于前台（获得焦点） */
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
@@ -146,6 +165,8 @@ export interface UpdateDeps {
   spawnWatchdog?: SpawnWatchdog
   /** 当前运行的 Flagship.app 路径（回滚守护用） */
   appBundlePath?: string
+  /** 启动时判定的运行位置 */
+  location?: AppLocation
   intervalMs?: number
 }
 
@@ -164,6 +185,8 @@ export interface AppControllerDeps {
   cli?: ClaudeCli
   update?: UpdateDeps
   release?: ReleaseDeps
+  /** 测试注入：读取会话 transcript 得到 context 占用（缺省读 ~/.claude/projects） */
+  readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
   probeMcp?: () => Promise<boolean>
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
@@ -174,6 +197,8 @@ export interface AppControllerDeps {
   worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
   /** 已叠加登录 shell PATH/LANG/代理的基础环境（loginEnv.mergeLoginEnv）；默认 process.env */
   baseEnv?: NodeJS.ProcessEnv
+  /** 测试注入：Git 状态采集的 git 调用与文件系统（缺省用真实实现） */
+  gitDeps?: GitDeps
 }
 
 interface ProjectContext {
@@ -192,6 +217,10 @@ interface ProjectContext {
   activated: boolean
   /** 用户在界面手动停止的会话名（巡检据此不把它当作意外离线）；启动 / 重启后移除 */
   manuallyStopped: Set<string>
+  /** agent 需要重新登录时的检测与引导流程（TK-63） */
+  login: LoginFlow
+  /** 提示词落后的会话空闲时自动重启（TK-65） */
+  stale: StaleRestarter
   /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
   injectors: Map<string, SessionInjector>
   /** 各角色的专属 memory */
@@ -254,11 +283,20 @@ export class AppController {
   private reviewTimer: ReturnType<typeof setInterval> | undefined
   private watchdogTimer: ReturnType<typeof setInterval> | undefined
   private readonly watchdog: Watchdog
+  private contextTimer: ReturnType<typeof setInterval> | undefined
+  private readonly contextReader: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
+  private checkingContext = false
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
   private readonly dispatchState = new Map<string, { signature: string; at: number }>()
   private checkingDispatch = false
+  private checkingReleased = false
+  private releasedTimer: ReturnType<typeof setInterval> | undefined
+  /** 项目 → 上次自动 fetch 的时间 */
+  private readonly lastAutoFetch = new Map<string, number>()
+  /** 窗口 → 启动加载状态（ready 后删除；失败时保留供重试） */
+  private readonly loading = new Map<WindowId, LoadingState>()
   private checkingUndelivered = false
   private readonly selfProject: string
   private readonly notifier: Notifier
@@ -314,6 +352,7 @@ export class AppController {
       autoUpdate: deps.settings.autoUpdate ?? true,
       build: deps.update?.build ?? BUILD_COMMIT,
       branch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+      resolveBranch: (p) => this.releaseBranchOf(p),
       getProject: () => this.store.get(this.selfProject),
       dataDir: deps.paths.dataDir,
       logDir: join(deps.paths.dataDir, 'logs'),
@@ -346,15 +385,20 @@ export class AppController {
     this.releaser = new Releaser({
       env: this.baseEnv,
       releaseBranch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+      resolveBranch: (p) => this.releaseBranchOf(p),
       getProject: () => this.store.get(this.selfProject),
       logDir: join(deps.paths.dataDir, 'logs'),
       git: deps.update?.git,
       spawn: deps.release?.spawn,
       onChange: (state) => this.pushProject(this.selfProject, IPC_PUSH.releaseStatus, state),
-      onReleased: (info) => this.recordRelease(info),
+      onReleased: (info) => {
+        this.recordRelease(info)
+        void this.checkReleased()
+      },
       onError: (message) => console.error(`[发布] ${message}`),
       confirm: (info) => this.confirmRelease(info)
     })
+    this.contextReader = deps.readContext ?? createContextReader()
     this.watchdog = new Watchdog({
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
@@ -369,13 +413,17 @@ export class AppController {
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.branchMerged(slug, branch),
       setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
+      setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
       report: (r) => this.reportWatchdog(r),
       onError: (m) => console.error(`[巡检] ${m}`)
     })
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
       const ctx = this.activeContextOfSession(name)
-      if (ctx) this.pushProject(ctx.cfg.slug, IPC_PUSH.ptyData, name, chunk)
+      if (ctx) {
+        this.pushProject(ctx.cfg.slug, IPC_PUSH.ptyData, name, chunk)
+        ctx.login.onOutput(name, chunk) // 检测认证失效 / 登录成功（只匹配片段，不记录输出）
+      }
     })
     this.ptyHub.on('attached', (name) => {
       const ctx = this.activeContextOfSession(name)
@@ -494,7 +542,33 @@ export class AppController {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set() }
+    // 登录流程：先占位，ctx 建好后用闭包引用（回调只会在 ctx 初始化完成后触发）。
+    const login = new LoginFlow({
+      listSessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, profile: ctx.cfg.sessions.find((c) => c.role === s.role)?.envProfile ?? '', status: s.status })),
+      write: (name, text) => this.ptyHub.write(name, text),
+      inject: (name, text) => void this.injectorFor(ctx, name).enqueueOnce('login-recovered', text),
+      probe: (profile) => this.probeProfile(profile),
+      restartSessions: async (names) => {
+        const roles = ctx.sessions.list().filter((s) => names.includes(s.name)).map((s) => s.role)
+        await this.restartSessionsOf(ctx, { roles, actor: 'flagship-app' })
+      },
+      log: (level, text) =>
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'login', text: `登录：${text}` }).catch((e: unknown) => console.error('[登录] 写入事件失败：', errMsg(e))),
+      onChange: (view, auth) => {
+        ctx.sessions.setAuthRequired(auth)
+        this.pushProject(cfg.slug, IPC_PUSH.loginState, view)
+      }
+    })
+    const stale = new StaleRestarter({
+      enabled: () => this.deps.settings.autoRestartStaleSessions ?? true,
+      sessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, status: s.status, promptStale: s.promptStale, authRequired: s.authRequired, stuckMinutes: s.stuckMinutes })),
+      lastUserInputAt: (name) => this.ptyHub.lastUserInputAt(name),
+      hasPendingInjection: (name) => (name === ctx.triageName ? ctx.bridge.pending > 0 : false) || (ctx.injectors.get(name)?.pending ?? 0) > 0,
+      restart: (role) => ctx.sessions.restart(role),
+      log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
+      onError: (m) => console.error(`[自动重启] ${m}`)
+    })
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
     return ctx
   }
 
@@ -543,6 +617,8 @@ export class AppController {
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
       if (!ctx.activated) return
       this.pushProject(slug, IPC_PUSH.sessions, list)
+      this.refreshLoadingProgress(slug, list)
+      ctx.login.onSessions()
       this.syncPty(ctx, list)
       ctx.bridge.flush()
       this.flushInjectors(ctx)
@@ -607,6 +683,7 @@ export class AppController {
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
     this.pendingDetail.delete(windowId)
+    this.loading.delete(windowId)
     if (this.restartBlocked.delete(windowId)) {
       this.restartGate.evaluate()
       void this.updater.recheck()
@@ -667,7 +744,7 @@ export class AppController {
       slug: ctx.cfg.slug,
       projectName: ctx.cfg.name,
       busy: busy.map((s) => {
-        const t = tasks.find((x) => x.assignee === s.name && !['merged', 'done', 'cancelled'].includes(x.status))
+        const t = tasks.find((x) => x.assignee === s.name && !['merged', 'released', 'done', 'cancelled'].includes(x.status))
         return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
       })
     }
@@ -795,10 +872,18 @@ export class AppController {
   /**
    * 在发起调用的窗口中打开项目。项目已在另一个窗口打开时聚焦那个窗口，不在本窗口重复打开。
    */
-  openProject(windowId: WindowId, slug: string): Promise<void> {
+  openProject(windowId: WindowId, slug: string, onStage?: (patch: Partial<LoadingState>) => void): Promise<void> {
     return this.serial(async () => {
       validateSlug(slug)
-      if (this.bindings.get(windowId) === slug) return
+      if (this.bindings.get(windowId) === slug) {
+        // 加载失败后的重试：项目已绑定时只重新对账会话。
+        const bound = this.contexts.get(slug)
+        if (onStage && bound) {
+          this.stageSessions(bound, onStage)
+          await this.startTeam(bound)
+        }
+        return
+      }
       const other = this.windowsOf(slug).find((id) => id !== windowId && this.deps.host.exists(id))
       if (other !== undefined) {
         this.deps.host.focus(other)
@@ -807,8 +892,11 @@ export class AppController {
       let ctx = this.contexts.get(slug)
       const stored = ctx ? ctx.cfg : await this.store.get(slug)
       if (!stored) throw new Error(`项目 ${slug} 不存在`)
+      onStage?.({ stage: 'restoring', projectName: stored.name })
       // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
-      const { cfg, added } = await this.fillMissingDefaults(stored)
+      const filled = await this.fillMissingDefaults(stored)
+      const added = filled.added
+      const cfg = await this.migrateReleaseBranch(filled.cfg)
       if (!ctx) ctx = this.buildContext(cfg)
       else for (const session of added) ctx.sessions.addSession(session)
       ctx.cfg = cfg
@@ -823,8 +911,74 @@ export class AppController {
       this.contexts.set(slug, ctx)
       this.bind(windowId, ctx)
       if (added.length > 0) await this.reportAddedDefaults(ctx, added)
+      if (onStage) {
+        onStage({ stage: 'loading-board' })
+        await Promise.all([ctx.events.list(), ctx.board.listDiscussions(), ctx.board.listTasks()])
+        this.stageSessions(ctx, onStage)
+      }
       await this.startTeam(ctx)
     })
+  }
+
+  private stageSessions(ctx: ProjectContext, onStage: (patch: Partial<LoadingState>) => void): void {
+    const list = ctx.sessions.list()
+    onStage({ stage: 'reconciling-sessions', total: list.length, connected: connectedCount(list.map((s) => s.status)) })
+  }
+
+  // ---- 启动加载界面（TK-60） ----
+
+  /** 更新窗口的加载状态并推送；ready 推送后清除记录。 */
+  private setLoading(windowId: WindowId, patch: Partial<LoadingState> & { stage: LoadingState['stage'] }, base?: LoadingState): void {
+    const prev = this.loading.get(windowId) ?? base
+    if (!prev) return
+    const next: LoadingState = { ...prev, ...patch }
+    if (patch.error === undefined) delete next.error
+    this.deps.host.send(windowId, IPC_PUSH.loadingStage, next)
+    if (next.stage === 'ready') this.loading.delete(windowId)
+    else this.loading.set(windowId, next)
+  }
+
+  /** 会话状态变化：加载页上的"已连接 n/总数"随之更新。 */
+  private refreshLoadingProgress(slug: string, list: SessionRuntime[]): void {
+    for (const [windowId, st] of this.loading) {
+      if (st.slug !== slug || st.stage !== 'reconciling-sessions' || st.error !== undefined) continue
+      this.setLoading(windowId, { stage: 'reconciling-sessions', total: list.length, connected: connectedCount(list.map((s) => s.status)) })
+    }
+  }
+
+  async getLoadingState(windowId: WindowId): Promise<LoadingState | null> {
+    return this.loading.get(windowId) ?? null
+  }
+
+  /** 失败后重试：沿用同一 slug 重新走一遍启动恢复。 */
+  async retryLoading(windowId: WindowId): Promise<void> {
+    const st = this.loading.get(windowId)
+    if (!st) return
+    await this.restoreProject(windowId, st.slug)
+  }
+
+  /** 放弃加载（失败页【打开其他项目】）。 */
+  async dismissLoading(windowId: WindowId): Promise<void> {
+    this.loading.delete(windowId)
+  }
+
+  async openLogs(): Promise<void> {
+    this.deps.host.openPath?.(join(this.deps.paths.dataDir, 'logs'))
+  }
+
+  /** 发布分支：项目配置优先，未设置时回退全局设置，再回退默认值（自更新与发布脚本共用）。 */
+  private releaseBranchOf(project: ProjectConfig): string {
+    return project.releaseBranch?.trim() || this.deps.settings.releaseBranch || DEFAULT_RELEASE_BRANCH
+  }
+
+  /**
+   * 迁移（TK-66）：app 自身项目没有 releaseBranch 而全局设置有时，写入项目配置一次；之后以项目配置为准。
+   * 全局设置不删除（只作为回退）。
+   */
+  private async migrateReleaseBranch(cfg: ProjectConfig): Promise<ProjectConfig> {
+    const global = this.deps.settings.releaseBranch
+    if (cfg.slug !== this.selfProject || cfg.releaseBranch || !global) return cfg
+    return this.store.update(cfg.slug, (c) => (c.releaseBranch ? c : { ...c, releaseBranch: global }))
   }
 
   /** 配置中缺少必备的默认会话时补入（写回 project.json）；返回补入后的配置与新增的会话配置。 */
@@ -888,10 +1042,15 @@ export class AppController {
 
   /** 启动恢复：在给定窗口中打开项目；失败只上报（窗口仍可选择/新建项目）。 */
   async restoreProject(windowId: WindowId, slug: string): Promise<void> {
+    const known = this.contexts.get(slug)?.cfg.name ?? slug
+    this.loading.delete(windowId)
+    this.setLoading(windowId, { stage: 'starting' }, { stage: 'starting', slug, projectName: known })
     try {
-      await this.openProject(windowId, slug)
+      await this.openProject(windowId, slug, (patch) => this.setLoading(windowId, { stage: 'restoring', ...patch }))
+      this.setLoading(windowId, { stage: 'ready' })
       console.log(`[项目] 已恢复项目 ${slug}`)
     } catch (e) {
+      this.setLoading(windowId, { stage: this.loading.get(windowId)?.stage ?? 'starting', error: errMsg(e) })
       this.reportAppError(`恢复项目 ${slug} 失败：${errMsg(e)}`)
     }
   }
@@ -936,6 +1095,7 @@ export class AppController {
 
   async ptyWrite(windowId: WindowId, name: string, data: string): Promise<void> {
     this.requireSessionName(windowId, name)
+    this.ptyHub.noteUserInput(name) // 窗口里的终端输入：用户在键入
     this.ptyHub.write(name, data)
   }
 
@@ -1090,6 +1250,35 @@ export class AppController {
     }
   }
 
+  // ---- 会话 context 占用（TK-54） ----
+
+  /** 开始低频（约 15 秒）轮询各存活会话的 context 占用（读 transcript 末尾，读不到就留空）。 */
+  startContextMonitor(): void {
+    this.contextTimer ??= setInterval(() => void this.refreshContext(), CONTEXT_CHECK_MS)
+  }
+
+  /** 立即刷新一轮（测试 / 手动触发）。 */
+  async refreshContext(): Promise<void> {
+    if (this.checkingContext) return
+    this.checkingContext = true
+    try {
+      const windows = { ...DEFAULT_CONTEXT_WINDOWS, ...this.deps.settings.contextWindow }
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        await new ContextMonitor({
+          sessions: () => ctx.sessions.list(),
+          read: this.contextReader,
+          windows,
+          set: (name, info) => ctx.sessions.setContext(name, info)
+        }).tick()
+      }
+    } catch (e) {
+      console.error('[context] 刷新 context 占用失败：', errMsg(e))
+    } finally {
+      this.checkingContext = false
+    }
+  }
+
   // ---- 会话异常巡检（TK-36）与任务状态一致性（TK-49） ----
 
   private requireContext(slug: string): ProjectContext {
@@ -1145,9 +1334,12 @@ export class AppController {
 
   /** 开始定期检查是否该让 task-manager 走查未完成任务。 */
   startTaskReviews(): void {
+    // 发布判定：与 Git 段刷新同频（约 15 秒），只检查 merged 任务，开销小。
+    this.releasedTimer ??= setInterval(() => void this.checkReleased(), 15_000)
     this.reviewTimer ??= setInterval(() => {
       void this.checkTaskReviews()
       void this.checkDispatch()
+      void this.checkAutoFetch()
     }, REVIEW_CHECK_MS)
   }
 
@@ -1235,6 +1427,104 @@ export class AppController {
       ref: name,
       text: `已向 ${name} 发送例行走查（上次走查后看板有 ${changes} 处变化，${unfinished} 个未完成任务）`
     })
+  }
+
+  // ---- 待发布 / 已发布判定（TK-67） ----
+
+  /**
+   * 对设置了发布分支的正在使用的项目：merged 任务的合并提交已进入发布分支时改为 released（批量、一条事件）。
+   * 发布分支引用变化（fetch、release.sh 之后）也会立即调用。
+   */
+  async checkReleased(): Promise<void> {
+    if (this.checkingReleased) return
+    this.checkingReleased = true
+    try {
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        const releaseBranch = effectiveReleaseBranch(ctx.cfg)
+        if (!releaseBranch) continue
+        try {
+          await checkReleases({ repo: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch, tasks: await ctx.board.listTasks(), board: ctx.board, deps: this.gitDeps() })
+        } catch (e) {
+          console.error(`[发布判定] 项目 ${ctx.cfg.slug} 失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingReleased = false
+    }
+  }
+
+  /** 手动把"无法判定合并提交"的 merged 任务标为已完成（released）。 */
+  async markTaskReleased(windowId: WindowId, taskId: string): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    const releaseBranch = effectiveReleaseBranch(ctx.cfg)
+    if (!releaseBranch) throw new Error('项目没有设置发布分支')
+    const task = await ctx.board.getTask(taskId)
+    if (task.status !== 'merged' || !task.mergeUnknown) throw new Error(`任务 ${taskId} 不是"无法判定合并提交"的已合并任务，不能手动标为已完成`)
+    await ctx.board.markReleased([taskId], USER, releaseBranch, '手动标记')
+  }
+
+  // ---- Git 状态段（TK-66，只读；唯一会写的是 fetch 更新远端跟踪引用） ----
+
+  private gitDeps(): GitDeps | undefined {
+    return this.deps.gitDeps
+  }
+
+  /** 当前项目的 Git 快照：各会话 worktree、主工作分支与远端、与 git 主分支的差异。 */
+  async getGitSnapshot(windowId: WindowId): Promise<GitSnapshot> {
+    const ctx = this.requireBound(windowId)
+    const sessions = ctx.cfg.sessions
+      .filter((s) => s.cwd === 'worktree' || s.cwd === 'integration')
+      .map((s) => ({
+        session: ctx.sessionNames[s.role] ?? s.role,
+        role: s.role,
+        cwdKind: s.cwd as 'worktree' | 'integration',
+        cwd: ctx.sessions.list().find((r) => r.role === s.role)?.cwd ?? ''
+      }))
+    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions }, this.gitDeps())
+  }
+
+  async listRepoBranches(repoPath: string): Promise<string[]> {
+    return listBranches(repoPath, this.gitDeps())
+  }
+
+  /** dir 必须是项目仓库、或某个会话 worktree（含其子目录）。 */
+  private gitDirOf(ctx: ProjectContext, dir: string | null): string {
+    if (dir === null) return ctx.cfg.repoPath
+    const allowed = [ctx.cfg.repoPath, ...ctx.sessions.list().map((r) => r.cwd).filter((p) => p !== '')]
+    const resolved = path.resolve(dir)
+    if (!allowed.some((a) => resolved === path.resolve(a) || !path.relative(path.resolve(a), resolved).startsWith('..'))) throw new Error(`目录不属于当前项目：${dir}`)
+    return resolved
+  }
+
+  async compareGitBranches(windowId: WindowId, dir: string | null, a: string, b: string): Promise<BranchCompare> {
+    const ctx = this.requireBound(windowId)
+    return compareBranches(this.gitDirOf(ctx, dir), a, b, this.gitDeps())
+  }
+
+  /** `git fetch --prune`：只更新远端跟踪引用。 */
+  async gitFetch(windowId: WindowId): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    await fetchRemote(ctx.cfg.repoPath, 'origin', this.gitDeps())
+    void this.checkReleased()
+  }
+
+  /** 设置 gitAutoFetchMin > 0 时，对正在使用的项目按间隔自动 fetch；失败只记日志。 */
+  async checkAutoFetch(now: number = Date.now()): Promise<void> {
+    const min = this.deps.settings.gitAutoFetchMin ?? 0
+    if (min <= 0) return
+    for (const ctx of this.contexts.values()) {
+      if (!ctx.activated) continue
+      const last = this.lastAutoFetch.get(ctx.cfg.slug)
+      if (last !== undefined && now - last < min * 60_000) continue
+      this.lastAutoFetch.set(ctx.cfg.slug, now)
+      try {
+        await fetchRemote(ctx.cfg.repoPath, 'origin', this.gitDeps())
+        void this.checkReleased()
+      } catch (e) {
+        console.error(`[Git] 项目 ${ctx.cfg.slug} 自动 fetch 失败：`, errMsg(e))
+      }
+    }
   }
 
   // ---- 用户输入丢失检测与重发（TK-31） ----
@@ -1375,7 +1665,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -1383,6 +1673,8 @@ export class AppController {
         const next: ProjectConfig = { ...cfg }
         if (patch.name !== undefined) next.name = patch.name
         if (patch.goal !== undefined) next.goal = patch.goal
+        if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
+        else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
         if (patch.worktreeSetup === null) delete next.worktreeSetup
         else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
         if (patch.extraPrompts !== undefined) {
@@ -1442,6 +1734,84 @@ export class AppController {
     })
   }
 
+  /**
+   * 批量重启一个项目的会话：按范围 / 角色挑选，onlyIdle 跳过忙碌的，调用者自己排最后；按会话串行，进度推送给窗口，写一条事件。
+   * 调用者（MCP 调用）自己的重启推迟到本次调用返回之后，避免在重启自己时中断执行。
+   */
+  async restartSessionsOf(
+    ctx: ProjectContext,
+    opts: { scope?: RestartScope; roles?: string[]; onlyIdle?: boolean; callerRole?: string; actor: string }
+  ): Promise<RestartReport> {
+    const candidates = ctx.sessions.list().map((s) => ({ role: s.role, name: s.name, status: s.status, promptStale: s.promptStale }))
+    const { restart, skippedBusy } = planRestart(candidates, opts)
+    const deferred = opts.callerRole && restart[restart.length - 1] === opts.callerRole ? opts.callerRole : undefined
+    const now = deferred ? restart.slice(0, -1) : restart
+    const report: RestartReport = { restarted: [], skippedBusy, failed: [], ...(deferred ? { deferred } : {}) }
+    const progress = (p: RestartProgress): void => this.pushProject(ctx.cfg.slug, IPC_PUSH.restartProgress, p)
+    progress({ active: now.length > 0, total: now.length, done: 0 })
+    for (const [i, role] of now.entries()) {
+      progress({ active: true, total: now.length, done: i, current: role })
+      try {
+        await ctx.sessions.restart(role)
+        report.restarted.push(role)
+      } catch (e) {
+        report.failed.push({ role, error: errMsg(e) })
+      }
+    }
+    progress({ active: false, total: now.length, done: now.length })
+    if (deferred) setTimeout(() => void ctx.sessions.restart(deferred).catch((e: unknown) => console.error(`[重启] 重启调用者 ${deferred} 失败：`, errMsg(e))), 300)
+    await ctx.events
+      .append({ actor: opts.actor, kind: 'session_restart', text: `批量重启会话：${describeReport(report)}` })
+      .catch((e: unknown) => console.error('[重启] 写入事件失败：', errMsg(e)))
+    return report
+  }
+
+  // ---- 提示词落后的会话自动重启（TK-65） ----
+
+  private staleTimer: ReturnType<typeof setInterval> | undefined
+
+  /** 开始定期检查：提示词落后的会话在空闲时自动重启（设置 autoRestartStaleSessions，默认开）。 */
+  startStaleRestarts(): void {
+    this.staleTimer ??= setInterval(() => void this.runStaleRestarts(), STALE_CHECK_MS)
+  }
+
+  /** 立即检查一轮（测试 / 手动触发）：对正在使用的项目各自串行地自动重启至多一个会话。 */
+  async runStaleRestarts(): Promise<void> {
+    for (const ctx of this.contexts.values()) {
+      if (!ctx.activated) continue
+      try {
+        await ctx.stale.tick()
+      } catch (e) {
+        console.error(`[自动重启] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e))
+      }
+    }
+  }
+
+  // ---- agent 需要重新登录（TK-63） ----
+
+  /** 用该 profile 的环境探测凭据是否有效；CLI 没有实现探测（测试替身）时视为有效。 */
+  private async probeProfile(profile: string): Promise<{ ok: boolean; detail?: string }> {
+    const cli = this.cli()
+    if (!cli.probe) return { ok: true }
+    const resolved = resolveProfile(profile)
+    if (!resolved) return { ok: false, detail: `未知的 env profile：${profile}` }
+    return cli.probe(resolved)
+  }
+
+  async getLoginState(windowId: WindowId): Promise<LoginView> {
+    return this.requireBound(windowId).login.view
+  }
+
+  /** 界面对登录流程的操作（确认框 / 顶部条的按钮）。 */
+  async loginAction(windowId: WindowId, action: LoginAction): Promise<void> {
+    await this.requireBound(windowId).login.act(action)
+  }
+
+  /** 界面发起的批量重启（左栏项目菜单 / 分组菜单 / 应用菜单）。 */
+  async restartSessionsOfWindow(windowId: WindowId, opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport> {
+    return this.restartSessionsOf(this.requireBound(windowId), { ...opts, actor: USER })
+  }
+
   /** 逐个重启本项目全部会话（用于名单 / 提示词变化后让每个会话读到新提示词）。 */
   async restartAllSessions(windowId: WindowId): Promise<void> {
     const ctx = this.requireBound(windowId)
@@ -1465,6 +1835,20 @@ export class AppController {
     this.releaseTimer ??= setInterval(() => void this.releaser.refresh(), RELEASE_CHECK_MS)
 
     void this.updater.start().catch((e: unknown) => console.error('[更新] 启动更新检查失败：', errMsg(e)))
+  }
+
+  getAppLocation(): AppLocationInfo {
+    const loc = this.deps.update?.location
+    if (!loc) return { official: true }
+    const message = describeLocation(loc)
+    return { official: loc.official, ...(message ? { message } : {}), ...(loc.installedPath ? { installedPath: loc.installedPath } : {}) }
+  }
+
+  async switchToInstalled(): Promise<void> {
+    const path = this.deps.update?.location?.installedPath
+    if (!path) throw new Error('没有找到已安装的正式版本')
+    if (!this.deps.host.switchTo) throw new Error('当前环境不支持切换')
+    this.deps.host.switchTo(path)
   }
 
   async getUpdateStatus(windowId: WindowId): Promise<UpdateState> {
@@ -1520,14 +1904,14 @@ export class AppController {
   }
 
   /** 发布成功：在 app 自身项目的时间线上记一条 release 事件。 */
-  private recordRelease(info: { version: string; level: ReleaseLevel; ahead: number }): void {
+  private recordRelease(info: { version: string; level: ReleaseLevel; ahead: number; releaseBranch: string }): void {
     const ctx = this.contexts.get(this.selfProject)
     if (!ctx) return
     ctx.events
       .append({
         actor: APP_EVENT_ACTOR,
         kind: 'release',
-        text: `已发布 v${info.version}（${info.level}，合入 ${info.ahead} 个提交），${this.deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH} 已快进；app 随后自动更新`
+        text: `已发布 v${info.version}（${info.level}，合入 ${info.ahead} 个提交），${info.releaseBranch} 已快进；app 随后自动更新`
       })
       .catch((e: unknown) => console.error('[发布] 写入 release 事件失败：', errMsg(e)))
   }
@@ -1622,6 +2006,7 @@ export class AppController {
         selfProject: DEFAULT_SELF_PROJECT,
         releaseBranch: DEFAULT_RELEASE_BRANCH,
         taskReviewIntervalMin: DEFAULT_TASK_REVIEW_INTERVAL_MIN,
+        gitAutoFetchMin: 0,
         watchdog: { ...DEFAULT_WATCHDOG },
         terminal: { ...DEFAULT_TERMINAL },
         defaultModel: 'sonnet'
@@ -1706,7 +2091,9 @@ export class AppController {
       events: ctx.events,
       sessions: ctx.sessions,
       memory: ctx.memory,
-      onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role)
+      onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role),
+      resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.gitDeps()),
+      restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session })
     }
   }
 
@@ -1714,12 +2101,19 @@ export class AppController {
   dispose(): void {
     this.updater.stop()
     this.restartGate.dispose()
+    for (const ctx of this.contexts.values()) ctx.login.dispose()
     if (this.undeliveredTimer) clearInterval(this.undeliveredTimer)
     this.undeliveredTimer = undefined
+    if (this.releasedTimer) clearInterval(this.releasedTimer)
+    this.releasedTimer = undefined
     if (this.reviewTimer) clearInterval(this.reviewTimer)
     this.reviewTimer = undefined
     if (this.watchdogTimer) clearInterval(this.watchdogTimer)
     this.watchdogTimer = undefined
+    if (this.staleTimer) clearInterval(this.staleTimer)
+    this.staleTimer = undefined
+    if (this.contextTimer) clearInterval(this.contextTimer)
+    this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)

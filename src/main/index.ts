@@ -1,4 +1,6 @@
-import { dirname, join } from 'node:path'
+import { spawn as spawnProcess } from 'node:child_process'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, Notification, screen, shell } from 'electron'
 import type * as NodePty from 'node-pty'
@@ -13,6 +15,7 @@ import { registerIpc } from './ipc'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppPaths } from './paths'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
+import { inspectAppLocation, bundleOf } from './update/appLocation'
 import { writeLaunchOk } from './update/launchState'
 
 function errMsg(e: unknown): string {
@@ -156,6 +159,21 @@ function focusWindow(id: number): void {
   win.focus()
 }
 
+/** 启动时判定一次运行位置。 */
+const appLocation = inspectAppLocation(
+  { packaged: app.isPackaged, bundlePath: app.isPackaged ? bundleOf(app.getPath('exe')) : '' },
+  { installDirs: ['/Applications', join(homedir(), 'Applications')] }
+)
+
+/** 退出当前实例，等它真正退出后再打开另一个 .app（单实例锁按 userData，必须先退出）。 */
+function switchToApp(appPath: string): void {
+  const opener = 'pid=$1; target=$2; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 120 ]; do sleep 0.5; i=$((i+1)); done; open -n "$target"'
+  const child = spawnProcess('/bin/sh', ['-c', opener, 'sh', String(process.pid), appPath], { detached: true, stdio: 'ignore' })
+  child.unref()
+  if (coordinator) void coordinator.requestQuit()
+  else app.quit()
+}
+
 function relaunchNow(): void {
   app.relaunch()
   app.quit()
@@ -214,6 +232,8 @@ const windowHost: WindowHost = {
     if (coordinator) void coordinator.requestRestart('update-restart')
     else relaunchNow()
   },
+  openPath: (path) => void shell.openPath(path),
+  switchTo: switchToApp,
   onWindowProject(id, project) {
     const win = windows.get(id)
     if (win && !win.isDestroyed()) win.setTitle(project ? `${APP_NAME} — ${project.name}` : APP_NAME)
@@ -273,9 +293,11 @@ if (settings) {
         settings: appSettings,
         host: windowHost,
         update: {
-          enabled: app.isPackaged,
-          // .../Flagship.app/Contents/MacOS/Flagship → .../Flagship.app
-          appBundlePath: app.isPackaged ? dirname(dirname(dirname(app.getPath('exe')))) : undefined
+          // 只有运行在正式位置（/Applications 或 ~/Applications 等）才自更新：
+          // 直接运行 worktree dist/ 里的产物时，安装位置与重启位置不一致，更新会"装了没生效"。
+          enabled: appLocation.official,
+          appBundlePath: app.isPackaged ? appLocation.bundlePath : undefined,
+          location: appLocation
         },
         spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
         baseEnv: mergeLoginEnv(process.env, login.env)
@@ -321,9 +343,15 @@ if (settings) {
       c.startUndeliveredChecks()
       c.startTaskReviews()
       c.startWatchdog()
+      c.startStaleRestarts()
+      c.startContextMonitor()
       installAppMenu({
         onNewWindow: () => void createWindow(),
         onRestart: () => void coordinator?.requestRestart('restart'),
+        onRestartSessions: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) windowHost.send(id, IPC_PUSH.openRestartDialog)
+        },
         onOpenSettings: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) windowHost.send(id, IPC_PUSH.openSettings)

@@ -14,7 +14,7 @@ import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { ProjectConfig } from '../../../src/shared/types'
 
-const TOKENS: Record<string, string> = { 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u' }
+const TOKENS: Record<string, string> = { 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u', 'p-task-manager': 'tok-tm', 'p-triage': 'tok-t' }
 const project: ProjectConfig = {
   slug: 'p',
   name: 'P',
@@ -25,7 +25,9 @@ const project: ProjectConfig = {
   sessions: [
     { role: 'worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' },
     { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', taskFilter: '只做界面' },
-    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' }
+    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' },
+    { role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
+    { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' }
   ]
 }
 
@@ -34,6 +36,7 @@ let events: EventLog
 let board: BoardStore
 let memory: MemoryStore
 let memoryChanges: string[]
+let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string }>
 let server: { close(): Promise<void> } | undefined
 let port: number
 const clients: Client[] = []
@@ -67,6 +70,7 @@ beforeEach(async () => {
   board = new BoardStore(dir, events)
   memory = new MemoryStore(dir)
   memoryChanges = []
+  restarts = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -76,12 +80,17 @@ beforeEach(async () => {
       return {
         project,
         session,
-        sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer' },
+        sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer', 'task-manager': 'p-task-manager', triage: 'p-triage' },
         board,
         events,
         sessions,
         memory,
-        onMemoryChanged: (role) => void memoryChanges.push(role)
+        onMemoryChanged: (role) => void memoryChanges.push(role),
+        resolveMergeCommit: () => Promise.resolve('cafebabe'),
+        restartSessions: async (o) => {
+          restarts.push(o)
+          return { restarted: o.roles.filter((r) => r !== o.callerRole), skippedBusy: [], failed: [], ...(o.callerRole && o.roles.includes(o.callerRole) ? { deferred: o.callerRole } : {}) }
+        }
       } satisfies ToolContext
     }
   })
@@ -169,6 +178,35 @@ describe('mcp server', () => {
     expect(text).toMatch(/### p-ui-worker[\s\S]*闲置：是[\s\S]*只做界面/)
     expect(text).toMatch(/### p-worker\n- 模型：opus\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-\d+\[in_progress\]/)
     expect(text).not.toContain('p-reviewer')
+  })
+
+  it('agent_list 实时列出全部会话：分组、职责、状态（含离线）与闲置', async () => {
+    const w = await connect('p-worker')
+    const text = (await call(w, 'agent_list')).content[0].text
+    expect(text).toMatch(/## infra[\s\S]*## worker/)
+    expect(text).toContain('- reviewer：`p-reviewer`｜职责：把任务分支合并进主工作分支；有冲突就打回｜状态：offline｜闲置：否')
+    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：只做界面｜状态：idle｜闲置：是')
+    expect(text).toContain('- worker：`p-worker`｜职责：通用｜状态：busy｜闲置：否')
+    for (const n of ['p-task-manager', 'p-triage']) expect(text).toContain(n)
+  })
+
+  it('project_info 的会话名单与 agent_list 同源（实时）', async () => {
+    const w = await connect('p-worker')
+    const text = (await call(w, 'project_info', {})).content[0].text
+    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：只做界面｜状态：idle｜闲置：是')
+  })
+
+  it('merge_result merged=true 记录合并提交；task_update 不接受 released（TK-67）', async () => {
+    const w = await connect('p-worker')
+    const r = await connect('p-reviewer')
+    await call(w, 'task_create', { title: 'x', body: 'b', priority: 'P1' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+    await call(r, 'merge_result', { taskId: 'TK-1', merged: true })
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'merged', mergeCommit: 'cafebabe' })
+    const res = await call(w, 'task_update', { id: 'TK-1', status: 'released' })
+    expect(res.isError).toBe(true)
+    expect((await board.getTask('TK-1')).status).toBe('merged')
   })
 
   it('project_info 列出专项 worker 的 taskFilter', async () => {
@@ -459,5 +497,38 @@ describe('writeMcpConfig', () => {
         }
       }
     })
+  })
+})
+
+describe('session_restart（TK-61）', () => {
+  it('只有 task-manager 与 triage 可以调用：worker / reviewer 被拒绝，且不会触发重启', async () => {
+    for (const who of ['p-worker', 'p-ui-worker', 'p-reviewer']) {
+      const r = await call(await connect(who), 'session_restart', { names: 'all' })
+      expect(r.isError).toBe(true)
+      expect(r.content[0].text).toContain('只有 task-manager 与 triage')
+    }
+    expect(restarts).toEqual([])
+  })
+
+  it('task-manager：names="all" 展开为全部角色，带上 onlyIdle 与调用者角色（调用者排最后由 main 处理）', async () => {
+    const r = await call(await connect('p-task-manager'), 'session_restart', { names: 'all', onlyIdle: true })
+    expect(r.isError).toBeFalsy()
+    expect(restarts).toHaveLength(1)
+    expect(restarts[0]).toMatchObject({ onlyIdle: true, callerRole: 'task-manager' })
+    expect(new Set(restarts[0].roles)).toEqual(new Set(['worker', 'ui-worker', 'reviewer', 'task-manager', 'triage']))
+    expect(r.content[0].text).toContain('task-manager 将在本次返回后重启')
+  })
+
+  it('triage 也可以；names 接受角色名或会话名，去重；未知名字报错并列出可用角色', async () => {
+    const t = await connect('p-triage')
+    const ok = await call(t, 'session_restart', { names: ['worker', 'p-worker', 'p-reviewer'] })
+    expect(ok.isError).toBeFalsy()
+    expect(restarts[0].roles).toEqual(['worker', 'reviewer'])
+    expect(restarts[0].callerRole).toBe('triage')
+    const bad = await call(t, 'session_restart', { names: ['nobody'] })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('未知的会话：nobody')
+    expect(bad.content[0].text).toContain('worker')
+    expect((await call(t, 'session_restart', { names: [] })).isError).toBe(true) // 至少一个
   })
 })

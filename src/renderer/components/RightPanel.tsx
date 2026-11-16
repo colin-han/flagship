@@ -7,9 +7,12 @@ import { showsRejection } from '../rejectionLogic'
 import { sessionConfigOf } from '../workerForm'
 import { formatStall, isAttention, isRejectionAlert, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
-import { displayStatus } from '../taskDisplay'
+import { displayStatus, formatMergedAt, shortCommit, stageLabel } from '../taskDisplay'
+import { effectiveReleaseBranch } from '@shared/release'
 import { useNow } from '../useNow'
-import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, TASK_STATUS_LABEL, workerRef } from './labels'
+import { GitBody, useGitRefresh } from './GitSection'
+import { gitAttention } from '../gitLogic'
+import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, workerRef } from './labels'
 
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
 
@@ -77,6 +80,8 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
   const stalledMs = stalledForMs(t, now)
   const sessions = useStore((s) => s.sessions)
   const shown = displayStatus(t, sessions) // 历史 claimed 且负责人在忙：显示为"执行中"
+  const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
+  const pendingRelease = t.status === 'merged' && hasRelease
   return (
     <div
       className={`item${active ? ' active' : ''}${isAttention(t, now) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}`}
@@ -89,8 +94,13 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
       </div>
       <div className="item-sub">
         <span className={`tag tag-${shown}${isRejectionAlert(t, now) ? ' tag-alert' : ''}`} title={isRejectionAlert(t, now) ? '连续被打回多次，或打回后很久没人处理' : undefined}>
-          {TASK_STATUS_LABEL[shown]}
+          {stageLabel(shown, hasRelease)}
         </span>
+        {pendingRelease ? (
+          <span className="mono pending-meta" title={t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : t.mergeCommit}>
+            {t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit)} {formatMergedAt(t.mergedAt ?? t.updatedAt)}
+          </span>
+        ) : null}
         {showsRejection(t) && t.lastRejection ? <span className="tag tag-neutral">{REJECTION_LABEL[t.lastRejection.reason]}</span> : null}
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
@@ -155,6 +165,8 @@ export function RightPanel(): React.JSX.Element {
   const sessions = useStore((s) => s.sessions)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const now = useNow()
+  const gitSnapshot = useStore((s) => s.git.snapshot)
+  const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
 
   const toggle = (key: SectionKey): void => {
     setCollapsed((c) => {
@@ -164,7 +176,10 @@ export function RightPanel(): React.JSX.Element {
     })
   }
 
-  const taskGroups = splitTasks(tasks, now)
+  const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined)
+  // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
+  useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
+  const behindRelease = gitSnapshot?.vsRelease?.diff?.ahead
   const workers = sessions.filter((s) => roleGroup(s.role) === 'worker')
   const currentTask = (name: string): Task | undefined => tasks.find((t) => t.assignee === name && !isTaskDone(t))
 
@@ -185,7 +200,7 @@ export function RightPanel(): React.JSX.Element {
       </Section>
       <Section
         title="任务"
-        total={taskGroups.open.length}
+        total={taskGroups.open.length + taskGroups.pending.length}
         attention={taskGroups.open.filter((t) => isAttention(t, now)).length}
         collapsed={collapsed.tasks}
         onToggle={() => toggle('tasks')}
@@ -194,6 +209,18 @@ export function RightPanel(): React.JSX.Element {
         {taskGroups.open.map((t) => (
           <TaskItem key={t.id} t={t} now={now} />
         ))}
+        {releaseBranch !== undefined && taskGroups.pending.length > 0 ? (
+          <div className={`done-group pending-group${collapsed.pending ? ' collapsed' : ''}`} data-testid="pending-group">
+            <button type="button" className="done-group-head" aria-expanded={!collapsed.pending} onClick={() => toggle('pending')}>
+              <span className="caret">{collapsed.pending ? '▸' : '▾'}</span>
+              <span>
+                待发布（{taskGroups.pending.length}）
+                {behindRelease !== undefined && behindRelease > 0 ? <span className="pending-behind"> · 距 {releaseBranch} 落后 {behindRelease} 个提交</span> : null}
+              </span>
+            </button>
+            {collapsed.pending ? null : taskGroups.pending.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
+          </div>
+        ) : null}
         {taskGroups.done.length > 0 ? (
           <div className={`done-group${collapsed.doneTasks ? ' collapsed' : ''}`}>
             <button type="button" className="done-group-head" aria-expanded={!collapsed.doneTasks} onClick={() => toggle('doneTasks')}>
@@ -212,6 +239,15 @@ export function RightPanel(): React.JSX.Element {
         {workers.map((s) => (
           <WorkerItem key={s.name} s={s} current={currentTask(s.name)} />
         ))}
+      </Section>
+      <Section
+        title="Git"
+        total={gitSnapshot?.sessions.length ?? 0}
+        attention={gitSnapshot ? gitAttention(gitSnapshot.sessions) : 0}
+        collapsed={collapsed.git}
+        onToggle={() => toggle('git')}
+      >
+        <GitBody />
       </Section>
     </div>
   )

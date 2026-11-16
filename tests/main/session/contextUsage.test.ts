@@ -1,0 +1,210 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { SessionRuntime } from '../../../src/shared/types'
+import {
+  ContextMonitor,
+  contextLimitFor,
+  createContextReader,
+  DEFAULT_CONTEXT_WINDOWS,
+  encodeProjectDir,
+  parseTranscriptTail,
+  readTail
+} from '../../../src/main/session/contextUsage'
+
+const assistant = (usage: Record<string, number>, extra: Record<string, unknown> = {}, ts = '2026-11-13T09:23:33.620Z'): string =>
+  JSON.stringify({ type: 'assistant', timestamp: ts, message: { model: 'claude-haiku-5-5', usage }, ...extra })
+const U = (input: number, read: number, create: number, output: number): Record<string, number> => ({
+  input_tokens: input,
+  cache_read_input_tokens: read,
+  cache_creation_input_tokens: create,
+  output_tokens: output
+})
+
+describe('parseTranscriptTail', () => {
+  it('取最后一条主线 assistant 消息：input + cache_read + cache_creation + output', () => {
+    const text = [assistant(U(1, 10, 100, 5)), JSON.stringify({ type: 'user', message: { content: 'x' } }), assistant(U(2, 96586, 563, 78), {}, '2026-11-13T10:00:00Z')].join('\n')
+    expect(parseTranscriptTail(text)).toEqual({ tokens: 2 + 96586 + 563 + 78, at: '2026-11-13T10:00:00Z' })
+  })
+
+  it('多条消息取最后一条（/compact 后数值下降）', () => {
+    const before = parseTranscriptTail([assistant(U(1, 150_000, 0, 10))].join('\n'))
+    const after = parseTranscriptTail([assistant(U(1, 150_000, 0, 10)), assistant(U(1, 12_000, 0, 5))].join('\n'))
+    expect(before?.tokens).toBe(150_011)
+    expect(after?.tokens).toBe(12_006)
+  })
+
+  it('跳过：截断的行、非 JSON、没有 usage、子 agent（isSidechain）、合成消息、全 0 的 usage', () => {
+    const good = assistant(U(1, 1000, 0, 4))
+    const text = [
+      good,
+      assistant(U(9, 9, 9, 9), { isSidechain: true }), // 子 agent 的 usage 不是主线 context
+      JSON.stringify({ type: 'assistant', message: { model: '<synthetic>', usage: U(5, 5, 5, 5) } }),
+      JSON.stringify({ type: 'assistant', message: { model: 'm', content: 'no usage' } }),
+      assistant(U(0, 0, 0, 0)),
+      '{"type":"assistant","message":{"usage":{"input_tokens":3', // 截断
+      'not json at all "usage"'
+    ].join('\n')
+    expect(parseTranscriptTail(text)).toEqual({ tokens: 1005, at: '2026-11-13T09:23:33.620Z' })
+  })
+
+  it('没有任何可用的 usage 返回 undefined；缺字段按 0；非法数值按 0', () => {
+    expect(parseTranscriptTail('')).toBeUndefined()
+    expect(parseTranscriptTail(JSON.stringify({ type: 'user' }))).toBeUndefined()
+    expect(parseTranscriptTail(assistant({ input_tokens: 7 }))?.tokens).toBe(7)
+    expect(parseTranscriptTail(assistant({ input_tokens: -5, cache_read_input_tokens: 10 } as Record<string, number>))?.tokens).toBe(10)
+  })
+})
+
+describe('contextLimitFor / encodeProjectDir', () => {
+  it('模型名带 [1m] 为 100 万，其余 20 万；窗口可配置', () => {
+    expect(contextLimitFor('opus[1m]')).toBe(1_000_000)
+    expect(contextLimitFor('claude-opus-4-5[1M]')).toBe(1_000_000)
+    expect(contextLimitFor('opus')).toBe(200_000)
+    expect(contextLimitFor('haiku')).toBe(DEFAULT_CONTEXT_WINDOWS.default)
+    expect(contextLimitFor('sonnet', { default: 123, extended: 456 })).toBe(123)
+    expect(contextLimitFor('sonnet[1m]', { default: 123, extended: 456 })).toBe(456)
+  })
+
+  it('transcript 目录名：cwd 中所有非字母数字字符换成 -（与真实目录一致）', () => {
+    expect(encodeProjectDir('/Users/kejinghan/projects/flagship')).toBe('-Users-kejinghan-projects-flagship')
+    expect(encodeProjectDir('/Users/a/projects/flagship-worktrees/worker-1')).toBe('-Users-a-projects-flagship-worktrees-worker-1')
+    expect(encodeProjectDir('/tmp/a.b_c d')).toBe('-tmp-a-b-c-d')
+  })
+})
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'fs-ctx-'))
+})
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+
+describe('readTail（只读末尾，不全量读取）', () => {
+  it('文件小于上限：整份读取；大于上限：只返回末尾且丢弃可能被截断的第一行', async () => {
+    const f = join(dir, 'a.jsonl')
+    await writeFile(f, 'line1\nline2\nline3\n')
+    expect(await readTail(f, 1000)).toBe('line1\nline2\nline3\n')
+    const big = Array.from({ length: 2000 }, (_, i) => `row-${i}-${'x'.repeat(40)}`).join('\n')
+    await writeFile(f, big)
+    const tail = await readTail(f, 500)
+    expect(tail.length).toBeLessThan(500)
+    expect(tail.startsWith('row-')).toBe(true) // 第一行是完整的
+    expect(tail.endsWith(`row-1999-${'x'.repeat(40)}`)).toBe(true)
+  })
+})
+
+describe('createContextReader', () => {
+  const sid = 'abc-123'
+
+  async function seed(subdir: string, lines: string[]): Promise<string> {
+    await mkdir(join(dir, subdir), { recursive: true })
+    await writeFile(join(dir, subdir, `${sid}.jsonl`), lines.join('\n'))
+    return dir
+  }
+
+  it('按 cwd 编码定位 <projectsDir>/<编码>/<sessionId>.jsonl 并读取最后一条 usage', async () => {
+    await seed('-Users-x-proj', [assistant(U(1, 100, 0, 1)), assistant(U(2, 4000, 10, 8))])
+    const read = createContextReader({ projectsDir: dir })
+    expect(await read('/Users/x/proj', sid)).toMatchObject({ tokens: 4020 })
+  })
+
+  it('编码规则对不上时，退而在各项目目录里按 sessionId 找', async () => {
+    await seed('some-other-encoding', [assistant(U(1, 777, 0, 1))])
+    const read = createContextReader({ projectsDir: dir })
+    expect(await read('/weird/path', sid)).toMatchObject({ tokens: 779 })
+  })
+
+  it('读取失败一律返回 undefined 不抛错：文件不存在、目录不存在、读取出错、没有 usage', async () => {
+    expect(await createContextReader({ projectsDir: join(dir, 'nope') })('/x', sid)).toBeUndefined()
+    await seed('-x', [JSON.stringify({ type: 'user' })])
+    expect(await createContextReader({ projectsDir: dir })('/x', sid)).toBeUndefined()
+    const boom = createContextReader({ projectsDir: dir, readTail: () => Promise.reject(new Error('EIO')) })
+    expect(await boom('/x', sid)).toBeUndefined()
+  })
+
+  it('尾部 256KB 里没有 usage（如最后全是很大的 tool 结果）时放大读取范围', async () => {
+    await seed('-x', [assistant(U(1, 5000, 0, 1)), 'y'.repeat(300 * 1024)])
+    const sizes: number[] = []
+    const read = createContextReader({
+      projectsDir: dir,
+      readTail: (f, n) => {
+        sizes.push(n)
+        return readTail(f, n)
+      }
+    })
+    expect(await read('/x', sid)).toMatchObject({ tokens: 5002 })
+    expect(sizes).toEqual([256 * 1024, 4 * 1024 * 1024])
+  })
+})
+
+describe('ContextMonitor', () => {
+  const rt = (name: string, status: SessionRuntime['status'], extra: Partial<SessionRuntime> = {}): SessionRuntime => ({
+    name,
+    role: name,
+    model: 'sonnet',
+    cwd: '/c',
+    sessionId: `sid-${name}`,
+    status,
+    ...extra
+  })
+
+  it('只读取存活会话（busy / idle / waiting），按各自模型推断上限并写回', async () => {
+    const sessions = [rt('a', 'busy'), rt('b', 'idle', { model: 'opus[1m]' }), rt('c', 'offline'), rt('d', 'starting'), rt('e', 'idle', { sessionId: undefined })]
+    const reads: string[] = []
+    const sets: [string, unknown][] = []
+    const m = new ContextMonitor({
+      sessions: () => sessions,
+      read: async (cwd, sid) => (reads.push(`${cwd}:${sid}`), { tokens: 1234, at: '2026-11-13T09:00:00Z' }),
+      now: () => 0,
+      set: (n, info) => void sets.push([n, info])
+    })
+    await m.tick()
+    expect(reads).toEqual(['/c:sid-a', '/c:sid-b'])
+    expect(sets).toEqual([
+      ['a', { tokens: 1234, limit: 200_000, at: '2026-11-13T09:00:00Z' }],
+      ['b', { tokens: 1234, limit: 1_000_000, at: '2026-11-13T09:00:00Z' }]
+    ])
+  })
+
+  it('占用超过按模型名推断的上限：说明用的是更大的窗口，按扩展窗口算（避免显示 460%）', async () => {
+    const sets: [string, { limit: number }][] = []
+    const m = new ContextMonitor({
+      sessions: () => [rt('a', 'idle'), rt('b', 'idle', { model: 'opus[1m]' })],
+      read: async () => ({ tokens: 921_461, at: '2026-11-13T09:00:00Z' }),
+      set: (n, info) => void sets.push([n, info as { limit: number }])
+    })
+    await m.tick()
+    expect(sets.map(([n, i]) => [n, i.limit])).toEqual([
+      ['a', 1_000_000],
+      ['b', 1_000_000]
+    ])
+    // 没超过时仍按模型名
+    const low: [string, { limit: number }][] = []
+    await new ContextMonitor({ sessions: () => [rt('a', 'idle')], read: async () => ({ tokens: 199_999 }), set: (n, i) => void low.push([n, i as { limit: number }]) }).tick()
+    expect(low[0][1].limit).toBe(200_000)
+  })
+
+  it('读不到时保持原值不报错；会话不再存活时清除旧数值', async () => {
+    const sets: [string, unknown][] = []
+    const m = new ContextMonitor({
+      sessions: () => [rt('a', 'idle', { contextTokens: 5 }), rt('c', 'offline', { contextTokens: 9 }), rt('d', 'offline')],
+      read: async () => undefined,
+      set: (n, info) => void sets.push([n, info])
+    })
+    await m.tick()
+    expect(sets).toEqual([['c', undefined]]) // a 读不到：不动；c 离线：清除；d 本来就没有：不动
+  })
+
+  it('没有 transcript 时间戳时用当前时间作为数据时间', async () => {
+    const sets: [string, { at: string }][] = []
+    const m = new ContextMonitor({
+      sessions: () => [rt('a', 'idle')],
+      read: async () => ({ tokens: 10 }),
+      now: () => Date.parse('2026-11-13T12:00:00Z'),
+      set: (n, info) => void sets.push([n, info as { at: string }])
+    })
+    await m.tick()
+    expect(sets[0][1].at).toBe('2026-11-13T12:00:00.000Z')
+  })
+})

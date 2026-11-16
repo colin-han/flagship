@@ -154,6 +154,46 @@ export class SessionManager extends EventEmitter {
     this.deps = { ...this.deps, project: { ...cfg, sessions: this.deps.project.sessions } }
   }
 
+  /** 设置 / 清除 context 占用（左栏显示）；没有变化不触发 change。 */
+  setContext(sessionName: string, info: { tokens: number; limit: number; at: string } | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt) return
+    if (info === undefined) {
+      if (rt.contextTokens === undefined) return
+      delete rt.contextTokens
+      delete rt.contextLimit
+      delete rt.contextAt
+    } else {
+      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextAt === info.at) return
+      rt.contextTokens = info.tokens
+      rt.contextLimit = info.limit
+      rt.contextAt = info.at
+    }
+    this.emitChange()
+  }
+
+  /** 标记疑似卡住的会话（巡检判定）及其无输出分钟数；有变化才触发 change。 */
+  setStuck(sessionName: string, minutes: number | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt || rt.stuckMinutes === minutes) return
+    if (minutes === undefined) delete rt.stuckMinutes
+    else rt.stuckMinutes = minutes
+    this.emitChange()
+  }
+
+  /** 标记需要重新登录的会话（登录流程维护；传入的是当前全部需要登录的会话名）。有变化才触发 change。 */
+  setAuthRequired(names: ReadonlySet<string>): void {
+    let changed = false
+    for (const rt of this.sessions.values()) {
+      const need = names.has(rt.name)
+      if (need === (rt.authRequired === true)) continue
+      if (need) rt.authRequired = true
+      else delete rt.authRequired
+      changed = true
+    }
+    if (changed) this.emitChange()
+  }
+
   /** 设置 / 清除巡检发现的异常原因（左栏显示）；没有变化不触发 change。 */
   setAlert(sessionName: string, text: string | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)

@@ -216,8 +216,8 @@ export function SettingsPanel(): React.JSX.Element {
               发布分支前进时自动构建、安装并重启 <Effect kind={eff('autoUpdate')} />
             </span>
           </label>
-          <Row label="发布分支" effect={eff('releaseBranch')} hint={`留空 = ${d.releaseBranch}`}>
-            <input value={form.releaseBranch} onChange={(e) => patchForm({ releaseBranch: e.target.value })} placeholder={d.releaseBranch} />
+          <Row label="发布分支" hint="已迁移到项目设置（每个项目各自配置）；这里的全局值只作为未设置时的回退">
+            <input value={form.releaseBranch === '' ? d.releaseBranch : form.releaseBranch} readOnly aria-readonly="true" />
           </Row>
           <Row label="app 自身对应的项目" effect={eff('selfProject')} hint={`留空 = ${d.selfProject}`}>
             <input value={form.selfProject} onChange={(e) => patchForm({ selfProject: e.target.value })} placeholder={d.selfProject} />
@@ -226,6 +226,12 @@ export function SettingsPanel(): React.JSX.Element {
 
         <fieldset>
           <legend>会话</legend>
+          <label className="settings-check">
+            <input type="checkbox" checked={form.autoRestartStaleSessions} onChange={(e) => patchForm({ autoRestartStaleSessions: e.target.checked })} />
+            <span>
+              提示词已更新的会话在空闲时自动重启（空闲 ≥ 1 分钟、2 分钟内没人在其终端键入；关闭后保留「需重启」提示与手动重启入口） <Effect kind={eff('autoRestartStaleSessions')} />
+            </span>
+          </label>
           <Row label="claude 可执行文件路径" effect={eff('claudePath')} hint="留空 = 自动查找">
             <input value={form.claudePath} onChange={(e) => patchForm({ claudePath: e.target.value })} placeholder="/usr/local/bin/claude" />
           </Row>
@@ -234,6 +240,9 @@ export function SettingsPanel(): React.JSX.Element {
           </Row>
           <Row label="task-manager 走查间隔（分钟，0 = 关闭）" effect={eff('taskReviewIntervalMin')} error={errors['taskReviewIntervalMin']} hint={`留空 = ${d.taskReviewIntervalMin}`}>
             <input value={form.taskReviewIntervalMin} onChange={(e) => patchForm({ taskReviewIntervalMin: e.target.value })} inputMode="numeric" placeholder={String(d.taskReviewIntervalMin)} />
+          </Row>
+          <Row label="Git 状态段自动 fetch 间隔（分钟，0 = 关闭）" effect={eff('gitAutoFetchMin')} error={errors['gitAutoFetchMin']} hint={`留空 = ${d.gitAutoFetchMin}`}>
+            <input value={form.gitAutoFetchMin} onChange={(e) => patchForm({ gitAutoFetchMin: e.target.value })} inputMode="numeric" placeholder={String(d.gitAutoFetchMin)} />
           </Row>
           <label className="settings-check">
             <input type="checkbox" checked={form.watchdogEnabled} onChange={(e) => patchForm({ watchdogEnabled: e.target.checked })} />
