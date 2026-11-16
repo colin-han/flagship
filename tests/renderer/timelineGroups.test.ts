@@ -107,7 +107,7 @@ describe('summarizeGroup', () => {
     expect(s.segments).toEqual(['讨论 D-1 回复 ×2 → settled、D-2 新建'])
   })
 
-  it('合并打回与错误带警示，并计数', () => {
+  it('合并打回不再带警示（中性），错误才带；打回仍如实计数', () => {
     reset()
     const s = summarizeGroup([
       ev('merge_result', '已合并 TK-1', 'TK-1'),
@@ -117,15 +117,18 @@ describe('summarizeGroup', () => {
     ])
     expect(s.alert).toBe(true)
     expect(s.segments).toContain('合并 1 成功 / 1 打回')
-    expect(s.segments).toContain('任务 TK-1 → 已合并、TK-2 → 被打回')
+    expect(s.segments).toContain('任务 TK-1 → 已合并、TK-2 → 已打回')
     expect(s.segments).toContain('✖ 错误 2（error、环境自检不一致）')
-    expect(s.segments).toContain('⚠ 合并打回 1（TK-2）')
+    expect(s.segments.some((x) => x.includes('⚠'))).toBe(false)
     expect(s.severity).toBe('error')
   })
 
-  it('仅含打回（无 error）也算警示；普通事件不算', () => {
+  it('仅含普通打回（无 error）不算警示；连续打回 3 次才算；普通事件不算', () => {
     reset()
-    expect(summarizeGroup([ev('merge_result', '合并 TK-2 被驳回，冲突文件：无', 'TK-2')]).alert).toBe(true)
+    expect(summarizeGroup([ev('merge_result', '合并 TK-2 被驳回，冲突文件：无', 'TK-2')]).alert).toBe(false)
+    reset()
+    const three = [1, 2, 3].map(() => ev('merge_result', '合并 TK-2 被驳回，冲突文件：无', 'TK-2'))
+    expect(summarizeGroup(three).alert).toBe(true)
     expect(summarizeGroup([ev('routed'), ev('session_status')]).alert).toBe(false)
   })
 
@@ -160,7 +163,7 @@ describe('TK-45 告警分级与口径一致', () => {
     expect(classifyEvents(events).size).toBe(0)
   })
 
-  it('合并打回：之后（哪怕在别的分组里）该任务已合并 → 不告警；尚未解决 → 橙色 warn 并写明任务号', () => {
+  it('合并打回：普通打回不告警；之后（哪怕在别的分组里）已合并 → 不告警；同一任务连续打回 3 次且未合并 → 橙色 warn 并写明任务号', () => {
     reset()
     const resolved = [
       ev('user_input'),
@@ -173,10 +176,21 @@ describe('TK-45 告警分级与口径一致', () => {
     expect(g1.summary.segments).toContain('合并 1 打回') // 计数仍如实显示，只是不再当作告警
 
     reset()
-    const open = [ev('user_input'), real('merge_result', '合并 TK-37 被驳回，冲突文件：styles.css', { ref: 'TK-37' }), ev('message_to_user')]
-    const [g] = groupsOf(open)
+    const once = [ev('user_input'), real('merge_result', '合并 TK-37 被驳回，冲突文件：styles.css', { ref: 'TK-37' }), ev('message_to_user')]
+    expect(groupsOf(once)[0].summary.severity).toBeUndefined()
+    expect(groupsOf(once)[0].summary.alert).toBe(false)
+
+    reset()
+    const reject = (): FlagshipEvent => real('merge_result', '合并 TK-37 被驳回，冲突文件：styles.css', { ref: 'TK-37' })
+    const thrice = [ev('user_input'), reject(), reject(), reject(), ev('message_to_user')]
+    const [g] = groupsOf(thrice)
     expect(g.summary.severity).toBe('warn')
-    expect(g.summary.segments).toContain('⚠ 合并打回 1（TK-37）')
+    expect(g.summary.segments).toContain('⚠ 连续打回 1（TK-37）')
+
+    // 第 3 次打回之后又合并成功：问题已解决，不告警；合并后再被打回重新计数
+    reset()
+    const healed = [ev('user_input'), reject(), reject(), reject(), real('merge_result', '已合并 TK-37', { ref: 'TK-37' }), reject(), ev('message_to_user')]
+    expect(groupsOf(healed)[0].summary.alert).toBe(false)
   })
 
   it('用户输入未送达：之后有 routed（重发成功）→ 不告警；仍未转发 → warn 并写明输入编号', () => {
@@ -209,7 +223,7 @@ describe('TK-45 告警分级与口径一致', () => {
     const [g] = groupsOf(events)
     expect(g.summary.severity).toBe('error')
     expect(g.summary.segments).toContain('✖ 错误 3（会话启动失败、环境自检不一致）')
-    expect(g.summary.segments).toContain('⚠ 合并打回 1（TK-9）')
+    expect(g.summary.segments.some((x) => x.includes('⚠'))).toBe(false) // 普通打回不再带警示
   })
 
   it('一致性：每个变色的分组，展开后都有同级别的行；没变色的分组里没有任何带级别的行', () => {
@@ -221,6 +235,10 @@ describe('TK-45 告警分级与口径一致', () => {
       real('merge_result', '合并 TK-1 被驳回，冲突文件：a', { ref: 'TK-1' }),
       real('merge_result', '已合并 TK-1', { ref: 'TK-1' }),
       real('merge_result', '合并 TK-2 被驳回，冲突文件：a', { ref: 'TK-2' }),
+      ev('message_to_user'),
+      real('merge_result', '合并 TK-5 被驳回，冲突文件：a', { ref: 'TK-5' }),
+      real('merge_result', '合并 TK-5 被驳回，冲突文件：a', { ref: 'TK-5' }),
+      real('merge_result', '合并 TK-5 被驳回，冲突文件：a', { ref: 'TK-5' }),
       ev('message_to_user'),
       real('error', '安装失败：脚本退出码 2'),
       ev('user_input')

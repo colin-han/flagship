@@ -45,9 +45,11 @@ let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
+let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] }; sessionEnv?: Record<string, string>; initialPrompt?: string }>
+let worktreeCalls: Array<{ role: string; branch?: string }>
+let ensureCalls: Array<{ dir: string; requireBranch?: boolean }>
 /** 测试里覆盖 claude stop 的行为 */
-let stopImpl: ((name: string) => Promise<void>) | undefined
-let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] } }>
+let stopImpl: ((id: string) => Promise<void>) | undefined
 let stopped: string[]
 let worktrees: string[]
 
@@ -96,14 +98,15 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     cli: {
       start: (spec) => {
         started.push({ name: spec.name, model: spec.model })
-        startSpecs.push({ name: spec.name, profile: spec.profile })
+        startSpecs.push({ name: spec.name, profile: spec.profile, sessionEnv: spec.sessionEnv, initialPrompt: spec.initialPrompt })
         alive.push(entry(spec.name))
         return Promise.resolve({ bgId: `bg-${spec.name}` })
       },
-      stop: (name) => {
-        stopped.push(name)
-        if (stopImpl) return stopImpl(name)
-        alive = alive.filter((a) => a.name !== name)
+      // 停止只按存活条目的 id（I3）
+      stop: (id) => {
+        stopped.push(id)
+        if (stopImpl) return stopImpl(id)
+        alive = alive.filter((a) => a.id !== id)
         return Promise.resolve()
       },
       listAlive: () => Promise.resolve([...alive])
@@ -111,8 +114,13 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     session: {
       pollMs: 3_600_000,
       git: {
-        resolveSessionCwd: (_cfg, s) => Promise.resolve({ dir: s.cwd === 'repo' ? '/repo' : `/wt/${s.role}`, branch: `b/${s.role}`, createFrom: 'main' }),
-        ensureWorktree: (_repo, dir) => {
+        resolveSessionCwd: (_cfg, s, opts) => {
+          const branch = opts?.worktreeBranch ? opts.worktreeBranch(s.role) : `b/${s.role}`
+          worktreeCalls.push({ role: s.role, ...(opts?.worktreeBranch ? { branch } : {}) })
+          return Promise.resolve({ dir: s.cwd === 'repo' ? '/repo' : `/wt/${s.role}`, branch, createFrom: 'main' })
+        },
+        ensureWorktree: (_repo, dir, opts) => {
+          ensureCalls.push({ dir, requireBranch: opts.requireBranch })
           // 与真实行为一致：同一目录第二次是 reused
           const result = worktrees.includes(dir) ? 'reused' : 'created'
           worktrees.push(dir)
@@ -153,6 +161,8 @@ beforeEach(async () => {
   ptyData = new Map()
   started = []
   startSpecs = []
+  worktreeCalls = []
+  ensureCalls = []
   stopImpl = undefined
   stopped = []
   worktrees = []
@@ -514,6 +524,7 @@ describe('各角色 memory (TK-34)', () => {
   it('界面读取与保存：成功后写 memory_updated 事件、重写提示词，并向该会话注入"请重新读取"', async () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     const empty = await controller.getMemory(1, 'worker-1')
     expect(empty.content).toBe('')
     const r = await controller.saveMemory(1, 'worker-1', '- 提交信息用英文\n', empty.version)
@@ -529,6 +540,7 @@ describe('各角色 memory (TK-34)', () => {
   it('并发修改不静默覆盖：agent 刚改过，用户的保存返回冲突与对方内容；不注入通知', async () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     const base = await controller.getMemory(1, 'worker-1')
     const ctx = await mcp('worker-1')
     await ctx?.memory.append('worker-1', 'agent 记的', 'alpha-worker-1')
@@ -580,6 +592,7 @@ describe('task-manager 例行走查 (TK-33)', () => {
   async function open(c: AppController = controller): Promise<void> {
     await c.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-task-manager')).toBe(true))
+    ptyData.get('bg-alpha-task-manager')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     await c.checkTaskReviews(Date.now()) // 第一次：开始计时，不触发
   }
 
@@ -672,6 +685,8 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
   async function openWithInput(text = '@architect 回顾最初的需求'): Promise<number> {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, text)
     return (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
   }
@@ -733,6 +748,8 @@ describe('用户输入注入 triage (TK-22)', () => {
   it('注入时带上 user_input 事件的 seq：[input #n]，route_note 可据此关联', async () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, '把 TK-1 提为 P0')
     const events = await controller.listEvents(1)
     const input = events.find((e) => e.kind === 'user_input')
@@ -746,6 +763,8 @@ describe('用户输入注入 triage (TK-22)', () => {
   it('@ 指名：user_input 记录 mentions，注入带 [to: ...]，不存在的角色忽略', async () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, '@reviewer @nobody 看一下 a@reviewer.com')
     const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
     expect(input?.mentions).toEqual(['alpha-reviewer'])
@@ -1121,6 +1140,82 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
   })
 })
 
+describe('图片附件 (TK-57)', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+  const attachDir = (): string => join(paths.projectDir('alpha'), 'attachments')
+
+  it('saveAttachment：校验类型与大小，保存到项目 attachments 目录（时间-短id.扩展名）', async () => {
+    await controller.openProject(1, 'alpha')
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    expect(a.mime).toBe('image/png')
+    expect(a.path.startsWith(`${attachDir()}/`)).toBe(true)
+    expect(a.path).toMatch(/\/\d{8}-\d{6}-[0-9a-f]{6}\.png$/)
+    expect(new Uint8Array(await readFile(a.path))).toEqual(png)
+    expect((await controller.saveAttachment(1, png, 'image/jpeg')).path).toMatch(/\.jpg$/)
+    await expect(controller.saveAttachment(1, png, 'application/pdf')).rejects.toThrow('不支持的图片类型')
+    await expect(controller.saveAttachment(1, new Uint8Array(0), 'image/png')).rejects.toThrow('为空')
+    await expect(controller.saveAttachment(1, new Uint8Array(10 * 1024 * 1024 + 1), 'image/png')).rejects.toThrow('超过 10MB')
+    await expect(controller.saveAttachment(9, png, 'image/png')).rejects.toThrow('尚未打开项目')
+  })
+
+  it('sendUserInput 带附件：user_input 事件记录 attachments，注入 triage 的文本在正文后追加附件小节', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    await controller.sendUserInput(1, '看这张图 [Image #1]', [{ n: 1, path: a.path, mime: a.mime }])
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input?.attachments).toEqual([{ n: 1, path: a.path, mime: 'image/png' }])
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.includes('看这张图'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('看这张图')) ?? '').toContain(`看这张图 [Image #1]\n\n附件：\n[Image #1] ${a.path}`)
+  })
+
+  it('重发沿用原消息的附件；没有附件的消息事件上没有 attachments 字段', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
+    await controller.sendUserInput(1, '普通消息')
+    expect((await controller.listEvents(1)).find((e) => e.text === '普通消息')).not.toHaveProperty('attachments')
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    await controller.sendUserInput(1, '带图 [Image #1]', [{ n: 1, path: a.path, mime: a.mime }])
+    const input = (await controller.listEvents(1)).find((e) => e.text.startsWith('带图'))
+    await vi.waitFor(() => expect(ptyWrites.filter((w) => w.includes('带图')).length).toBe(1))
+    await controller.resendInput(1, input?.seq ?? 0)
+    await vi.waitFor(() => expect(ptyWrites.filter((w) => w.includes('带图')).length).toBe(2))
+    expect(ptyWrites.filter((w) => w.includes('带图')).every((w) => w.includes(`[Image #1] ${a.path}`))).toBe(true)
+  })
+
+  it('附件校验：路径必须在本项目附件目录内、类型合法、编号唯一且为正整数、数量有上限', async () => {
+    await controller.openProject(1, 'alpha')
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    await expect(controller.sendUserInput(1, 'x', [{ n: 1, path: '/etc/passwd', mime: 'image/png' }])).rejects.toThrow('不在本项目的附件目录内')
+    await expect(controller.sendUserInput(1, 'x', [{ n: 1, path: `${attachDir()}/../../secret.png`, mime: 'image/png' }])).rejects.toThrow('不在本项目的附件目录内')
+    await expect(controller.sendUserInput(1, 'x', [{ n: 1, path: a.path, mime: 'application/pdf' }])).rejects.toThrow('不支持的图片类型')
+    await expect(controller.sendUserInput(1, 'x', [{ n: 0, path: a.path, mime: 'image/png' }])).rejects.toThrow('附件编号不合法')
+    await expect(
+      controller.sendUserInput(1, 'x', [
+        { n: 1, path: a.path, mime: 'image/png' },
+        { n: 1, path: a.path, mime: 'image/png' }
+      ])
+    ).rejects.toThrow('附件编号不合法')
+    await expect(controller.sendUserInput(1, 'x', Array.from({ length: 21 }, (_v, i) => ({ n: i + 1, path: a.path, mime: 'image/png' })))).rejects.toThrow('最多 20 张')
+    // 校验失败时不产生 user_input 事件
+    expect((await controller.listEvents(1)).filter((e) => e.kind === 'user_input')).toHaveLength(0)
+  })
+
+  it('readAttachment：返回 data URL；只允许读项目附件目录内的图片', async () => {
+    await controller.openProject(1, 'alpha')
+    const a = await controller.saveAttachment(1, png, 'image/png')
+    const url = await controller.readAttachment(1, a.path)
+    expect(url).toBe(`data:image/png;base64,${Buffer.from(png).toString('base64')}`)
+    await expect(controller.readAttachment(1, '/etc/hosts')).rejects.toThrow('只能读取本项目附件目录内的图片')
+    await mkdir(attachDir(), { recursive: true })
+    await writeFile(join(attachDir(), 'notes.txt'), 'x')
+    await expect(controller.readAttachment(1, join(attachDir(), 'notes.txt'))).rejects.toThrow('只能读取')
+    await expect(controller.readAttachment(1, `${attachDir()}/../../projects/alpha/project.json`)).rejects.toThrow('只能读取')
+  })
+})
+
 describe('关闭 / 停止项目 (TK-46)', () => {
   const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
   const setBusy = (...names: string[]): void => {
@@ -1149,7 +1244,7 @@ describe('关闭 / 停止项目 (TK-46)', () => {
     await controller.openProject(2, 'beta')
     const r = await controller.stopProject(1)
     expect(r).toEqual({ failed: [] })
-    expect([...stopped].sort()).toEqual(ROLES.map((role) => `alpha-${role}`).sort())
+    expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-alpha-${role}`).sort()) // 按存活条目的 id 停止（I3）
     expect((await controller.getSessions(1)).every((s) => s.status === 'offline')).toBe(true)
     expect((await controller.getSessions(2)).every((s) => s.status !== 'offline')).toBe(true)
   })
@@ -1318,6 +1413,27 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
   })
 
+  it('addWorker 新增的 worker 与内置会话一样：登录 shell 环境注入、按版本区分的分支名、worktree 不锁分支、首启用初始提示 (C2/I4/C1)', async () => {
+    controller.dispose()
+    controller = makeController({
+      baseEnv: { HOME: '/h', PATH: '/login/bin:/usr/bin', LANG: 'zh_CN.UTF-8', HTTPS_PROXY: 'http://proxy:8080' }
+    })
+    await controller.openProject(1, 'alpha')
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official', name: 'ui-worker' })
+    // 分支名来自 AppPaths.worktreeBranch（dev 版为 <slug>-dev/<role>），新增 worker 与删除时一致
+    expect(worktreeCalls.filter((c) => c.role === 'ui-worker').map((c) => c.branch)).toEqual([
+      paths.worktreeBranch('alpha', 'ui-worker'),
+      paths.worktreeBranch('alpha', 'ui-worker')
+    ])
+    // agent 的 worktree 可能已切到任务分支：不要求检出指定分支
+    expect(ensureCalls.filter((c) => c.dir === '/wt/ui-worker').every((c) => c.requireBranch === false)).toBe(true)
+    const spec = startSpecs.find((x) => x.name === 'alpha-ui-worker')
+    expect(spec?.sessionEnv).toEqual({ PATH: '/login/bin:/usr/bin', LANG: 'zh_CN.UTF-8', HTTPS_PROXY: 'http://proxy:8080' })
+    expect(spec?.initialPrompt).toContain('session_hello')
+    expect(spec?.initialPrompt).not.toContain('会话已恢复')
+    await controller.removeWorker(1, 'ui-worker')
+  })
+
   it('addWorker + worktreeSetup：新建 worktree 后执行钩子；失败不阻止启动，会话标"初始化失败"并写 error 事件；可手动重跑', async () => {
     const calls: Array<{ cwd: string; command: string }> = []
     let fail = true
@@ -1435,7 +1551,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await controller.resolveMcp('alpha', 'alpha-worker-2', token)).toBeDefined()
     const r = await controller.removeWorker(1, 'worker-2')
     expect(r).toEqual({ worktree: '/wt/worker-2' })
-    expect(stopped).toEqual(['alpha-worker-2'])
+    expect(stopped).toEqual(['bg-alpha-worker-2'])
     expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toEqual(ROLES)
     expect((await controller.getSessions(1)).map((s) => s.role)).not.toContain('worker-2')
     const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')

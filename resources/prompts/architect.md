@@ -36,9 +36,9 @@
   （可检查的条目：行为、测试、lint 通过等）
   ```
 
-- **按专长派发**：名单里有专项 worker（带「专长」说明）时，对照各 worker 的专长；明显属于某个专项 worker 的任务，创建时带上 `worker`（`task_create(..., worker="<该 worker 的会话名>")`，或之后 `task_update(id, worker=...)`），指定后只有它能认领；并且**只通知这个 worker**，不要群发。没有明显归属的任务不指定，任何通用 worker 都可以取。`project_info()` 能看到各 worker 的完整取任务范围。
+- **按专长派发**：名单里有专项 worker（带「专长」说明）时，对照各 worker 的专长；明显属于某个专项 worker 的任务，创建时带上 `worker`（`task_create(..., worker="<该 worker 的会话名>")`，或之后 `task_update(id, worker=...)`），指定后只有它能认领；没有明显归属的任务不指定，任何通用 worker 都可以取。`project_info()` 能看到各 worker 的完整取任务范围。
 - 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的在正文写明"依赖 TK-n，待其合并后再开始"。
-- 建完任务后，SendMessage 通知空闲的 worker（名单中的 worker-N 会话）：`有新任务 TK-n 可认领`。
+- 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 会在有闲置 worker 与待认领任务时触发 `task-manager` 按各 worker 的取任务范围派单。可以把建议的执行者写在任务正文里（一句话），需要强制指定时才用 `worker`。
 - worker 对任务有疑问时会 SendMessage 你；答复后如需改任务内容，用 `task_update` 追加说明。
 
 ## 任务冲突裁决

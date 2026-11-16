@@ -1,7 +1,8 @@
 import { create } from 'zustand'
-import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import type { Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
+import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 
 /** 'main' 表示主入口，否则为会话名。 */
@@ -32,6 +33,18 @@ interface UiState {
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
   restartGate: GateView
   appErrors: string[]
+  /** 启动加载状态（main 按窗口推送）；null = 不显示加载页 */
+  loading: LoadingState | null
+  /** 加载页首次显示的时间（用于最短显示 / 超时判断） */
+  loadingShownAt: number | undefined
+  /** 用户点了【跳过等待】 */
+  loadingSkipped: boolean
+  /** 当前项目的看板数据（事件 / 讨论 / 任务）是否已载入；未载入时时间线显示骨架屏 */
+  boardLoaded: boolean
+  skipLoading(): void
+  retryLoading(): Promise<void>
+  dismissLoading(): Promise<void>
+  openLogs(): Promise<void>
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
   rosterNotice: string | null
   /** app 自身有新版本（仅 app 自身项目的窗口会收到）。 */
@@ -67,7 +80,7 @@ interface UiState {
   relaunchApp(): Promise<void>
   dismissUpdateNotice(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
-  sendUserInput(text: string): Promise<void>
+  sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
   resendInput(inputSeq: number): Promise<void>
   refreshProjects(): Promise<void>
 }
@@ -84,6 +97,18 @@ export const useStore = create<UiState>((set, get) => {
       set((s) => ({ discussions, tasks, boardRev: s.boardRev + 1 }))
     } catch (e) {
       get().reportError(`加载项目数据失败：${errMsg(e)}`)
+    } finally {
+      set({ boardLoaded: true })
+    }
+  }
+
+  let readyTimer: ReturnType<typeof setTimeout> | undefined
+  /** 收到加载状态：首次显示记时；ready 后补足最短显示时间再收起。 */
+  function applyLoading(state: LoadingState): void {
+    clearTimeout(readyTimer)
+    set((s) => ({ loading: state, loadingShownAt: s.loadingShownAt ?? Date.now() }))
+    if (state.stage === 'ready' && state.error === undefined) {
+      readyTimer = setTimeout(() => set({ loading: null, loadingShownAt: undefined, loadingSkipped: false }), minShowRemaining(get().loadingShownAt, Date.now()))
     }
   }
 
@@ -105,6 +130,37 @@ export const useStore = create<UiState>((set, get) => {
     stopping: false,
     restartGate: { gate: IDLE_GATE },
     appErrors: [],
+    loading: null,
+    loadingShownAt: undefined,
+    loadingSkipped: false,
+    boardLoaded: true,
+    skipLoading() {
+      set({ loadingSkipped: true })
+    },
+    async retryLoading() {
+      try {
+        set({ loadingSkipped: false })
+        await window.flagship.retryLoading()
+      } catch (e) {
+        get().reportError(`重试失败：${errMsg(e)}`)
+      }
+    },
+    async dismissLoading() {
+      try {
+        await window.flagship.dismissLoading()
+      } catch (e) {
+        get().reportError(errMsg(e))
+      }
+      clearTimeout(readyTimer)
+      set({ loading: null, loadingShownAt: undefined, loadingSkipped: false })
+    },
+    async openLogs() {
+      try {
+        await window.flagship.openLogs()
+      } catch (e) {
+        get().reportError(`打开日志目录失败：${errMsg(e)}`)
+      }
+    },
     rosterNotice: null,
     updateState: IDLE_UPDATE,
     releaseState: { phase: 'idle' },
@@ -127,7 +183,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false } : {})
         }))
         if (changed) {
           void loadProjectData()
@@ -140,6 +196,7 @@ export const useStore = create<UiState>((set, get) => {
       }
       const unsubs = [
         api.onProjectChanged(applyProject),
+        api.onLoadingStage(applyLoading),
         api.onOpenDetail((ref) => get().openDetail(ref)),
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),
@@ -176,6 +233,10 @@ export const useStore = create<UiState>((set, get) => {
             api.getReleaseStatus()
           ])
           set((s) => ({ projects, sessions: s.sessions.length > 0 ? s.sessions : sessions, updateState, releaseState }))
+          void api
+            .getLoadingState()
+            .then((state) => state && applyLoading(state))
+            .catch(() => undefined)
           if (current) applyProject(current)
         } catch (e) {
           get().reportError(`初始化失败：${errMsg(e)}`)
@@ -196,6 +257,7 @@ export const useStore = create<UiState>((set, get) => {
         unsubs.forEach((u) => u())
         stopBlockerSync()
         window.removeEventListener('focus', onFocus)
+        clearTimeout(readyTimer)
       }
     },
 
@@ -348,9 +410,9 @@ export const useStore = create<UiState>((set, get) => {
       }
     },
 
-    async sendUserInput(text) {
+    async sendUserInput(text, attachments) {
       // 失败向调用方抛出，由输入框保留草稿并提示。
-      await window.flagship.sendUserInput(text)
+      await window.flagship.sendUserInput(text, attachments)
     }
   }
 })

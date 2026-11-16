@@ -6,10 +6,16 @@ import type { ProjectConfig, SessionConfig } from '../../shared/types'
 
 const execFileAsync = promisify(execFile)
 
+export type GitSetupErrorCode = 'BRANCH_MISSING' | 'NOT_A_REPO' | 'BASE_MISSING'
+
 export class GitSetupError extends Error {
-  constructor(message: string) {
+  readonly code?: GitSetupErrorCode
+  readonly branch?: string
+  constructor(message: string, extra: { code?: GitSetupErrorCode; branch?: string } = {}) {
     super(message)
     this.name = 'GitSetupError'
+    this.code = extra.code
+    this.branch = extra.branch
   }
 }
 
@@ -46,10 +52,22 @@ export async function assertRepoAndBranch(repoPath: string, branch: string): Pro
   try {
     await git(repoPath, ['rev-parse', '--git-dir'])
   } catch {
-    throw new GitSetupError(`${repoPath} 不是 git 仓库（需要分支 ${branch}）`)
+    throw new GitSetupError(`${repoPath} 不是 git 仓库（需要分支 ${branch}）`, { code: 'NOT_A_REPO', branch })
   }
   if (!(await branchExists(repoPath, branch))) {
-    throw new GitSetupError(`仓库 ${repoPath} 中不存在分支 ${branch}`)
+    throw new GitSetupError(`仓库 ${repoPath} 中不存在分支 ${branch}`, { code: 'BRANCH_MISSING', branch })
+  }
+}
+
+/** 从 `from` 创建分支 `branch`：只建分支，不检出、不改工作目录。 */
+export async function createBranch(repoPath: string, branch: string, from: string): Promise<void> {
+  if (!(await branchExists(repoPath, from))) {
+    throw new GitSetupError(`无法创建分支 ${branch}：基线分支 ${from} 不存在`, { code: 'BASE_MISSING', branch: from })
+  }
+  try {
+    await git(repoPath, ['branch', '--', branch, from])
+  } catch (e) {
+    throw new GitSetupError(`从 ${from} 创建分支 ${branch} 失败：${errText(e)}`)
   }
 }
 
@@ -78,12 +96,17 @@ export async function branchCheckedOutAt(repoPath: string, branch: string): Prom
   return entries.find((e) => e.branch === branch)?.dir
 }
 
+/**
+ * 确保 `dir` 是仓库 `repoPath` 的 worktree：不存在则按 `branch`（必要时从 `createFrom` 新建）创建。
+ * 已存在时：`requireBranch`（默认 true）要求其检出的正是 `branch`；为 false 时只要求是本仓库的
+ * worktree（任意分支）——agent 会在自己的 worktree 里切到任务分支，重启/对账不能因此失败。
+ */
 export async function ensureWorktree(
   repoPath: string,
   dir: string,
-  opts: { branch: string; createFrom?: string }
+  opts: { branch: string; createFrom?: string; requireBranch?: boolean }
 ): Promise<'created' | 'reused'> {
-  const { branch, createFrom } = opts
+  const { branch, createFrom, requireBranch = true } = opts
   let exists = true
   try {
     await fs.stat(dir)
@@ -95,7 +118,7 @@ export async function ensureWorktree(
     const real = await realpathOr(dir)
     const entry = (await listWorktrees(repoPath)).find((e) => e.dir === real)
     if (!entry) throw new GitSetupError(`目录 ${dir} 已存在，但不是仓库 ${repoPath} 的 worktree`)
-    if (entry.branch !== branch) {
+    if (requireBranch && entry.branch !== branch) {
       throw new GitSetupError(`目录 ${dir} 检出的是分支 ${entry.branch ?? '(detached)'}，期望 ${branch}`)
     }
     return 'reused'
@@ -118,9 +141,11 @@ export async function ensureWorktree(
   return 'created'
 }
 
+/** `opts.worktreeBranch`：worktree 类会话的分支名（由 AppPaths.worktreeBranch 提供，区分 dev/prod）；默认 `<slug>/<role>`。 */
 export async function resolveSessionCwd(
   cfg: ProjectConfig,
-  s: SessionConfig
+  s: SessionConfig,
+  opts: { worktreeBranch?: (role: string) => string } = {}
 ): Promise<{ dir: string; branch?: string; createFrom?: string }> {
   switch (s.cwd) {
     case 'repo':
@@ -128,7 +153,7 @@ export async function resolveSessionCwd(
     case 'worktree':
       return {
         dir: path.join(cfg.worktreeRoot, s.role),
-        branch: `${cfg.slug}/${s.role}`,
+        branch: opts.worktreeBranch ? opts.worktreeBranch(s.role) : `${cfg.slug}/${s.role}`,
         createFrom: cfg.mainBranch
       }
     case 'integration': {

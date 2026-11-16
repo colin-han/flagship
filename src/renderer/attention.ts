@@ -85,10 +85,27 @@ export function sortTasks(ts: Task[], now?: number): Task[] {
   )
 }
 
-/** 需要用户关注：待回复的讨论、被打回/待审查的任务；传入 now 时，停滞的任务也算。 */
+/** 打回后超过这个时间没人处理，才用警示色（普通的打回是常规流程，用中性样式）。 */
+export const REJECTED_NEGLECT_MS = 30 * 60 * 1000
+/** 同一任务连续被打回这么多次（及以上）才用警示色。 */
+export const REJECTED_REPEAT_ALERT = 3
+
+/**
+ * 打回的例外：只有"连续被打回 3 次以上"或"打回后超过 30 分钟无人处理"才需要提示；
+ * 其余打回（冲突、检查失败）worker 会自行处理，不显示黄 / 橙色。
+ */
+export function isRejectionAlert(t: Task, now: number): boolean {
+  if (t.status !== 'rejected' && t.status !== 'in_progress') return false
+  if ((t.rejectionCount ?? 0) >= REJECTED_REPEAT_ALERT) return true
+  if (t.status !== 'rejected') return false
+  const age = now - Date.parse(t.updatedAt)
+  return Number.isFinite(age) && age >= REJECTED_NEGLECT_MS
+}
+
+/** 需要用户关注：待回复的讨论、待审查的任务；传入 now 时，停滞的任务与需要提示的打回也算。普通打回不算。 */
 export function isAttention(item: Discussion | Task, now?: number): boolean {
   if ('subscribers' in item) return item.status === 'needs-user'
-  return item.status === 'rejected' || item.status === 'review' || (now !== undefined && isStalled(item, now))
+  return item.status === 'review' || (now !== undefined && (isStalled(item, now) || isRejectionAlert(item, now)))
 }
 
 export function isTaskDone(t: Task): boolean {

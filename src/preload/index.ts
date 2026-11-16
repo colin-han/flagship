@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { IPC, IPC_PUSH, type FlagshipApi, type Unsubscribe } from '@shared/ipc'
 
 function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => void): Unsubscribe {
@@ -11,7 +11,7 @@ function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => voi
 
 const api: FlagshipApi = {
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
-  createProject: (cfg) => ipcRenderer.invoke(IPC.createProject, cfg),
+  createProject: (cfg, opts) => ipcRenderer.invoke(IPC.createProject, cfg, opts),
   openProject: (slug) => ipcRenderer.invoke(IPC.openProject, slug),
   getSessions: () => ipcRenderer.invoke(IPC.getSessions),
   sessionAction: (role, action) => ipcRenderer.invoke(IPC.sessionAction, role, action),
@@ -26,12 +26,20 @@ const api: FlagshipApi = {
   getMemory: (role) => ipcRenderer.invoke(IPC.getMemory, role),
   saveMemory: (role, content, version) => ipcRenderer.invoke(IPC.saveMemory, role, content, version),
   resendInput: (inputSeq) => ipcRenderer.invoke(IPC.resendInput, inputSeq),
-  sendUserInput: (text) => ipcRenderer.invoke(IPC.sendUserInput, text),
+  sendUserInput: (text, attachments) => ipcRenderer.invoke(IPC.sendUserInput, text, attachments),
+  saveAttachment: (data, mime) => ipcRenderer.invoke(IPC.saveAttachment, data, mime),
+  readAttachment: (path) => ipcRenderer.invoke(IPC.readAttachment, path),
+  pathForFile: (file) => webUtils.getPathForFile(file),
   pickDirectory: () => ipcRenderer.invoke(IPC.pickDirectory),
   defaultSessions: () => ipcRenderer.invoke(IPC.defaultSessions),
   defaultWorktreeRoot: (repo) => ipcRenderer.invoke(IPC.defaultWorktreeRoot, repo),
   listAppErrors: () => ipcRenderer.invoke(IPC.listAppErrors),
   getCurrentProject: () => ipcRenderer.invoke(IPC.getCurrentProject),
+  getLoadingState: () => ipcRenderer.invoke(IPC.getLoadingState),
+  retryLoading: () => ipcRenderer.invoke(IPC.retryLoading),
+  dismissLoading: () => ipcRenderer.invoke(IPC.dismissLoading),
+  openLogs: () => ipcRenderer.invoke(IPC.openLogs),
+  onLoadingStage: (cb) => subscribe(IPC_PUSH.loadingStage, cb),
   addWorker: (input) => ipcRenderer.invoke(IPC.addWorker, input),
   updateSession: (role, patch) => ipcRenderer.invoke(IPC.updateSession, role, patch),
   removeWorker: (role) => ipcRenderer.invoke(IPC.removeWorker, role),

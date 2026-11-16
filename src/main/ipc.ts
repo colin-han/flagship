@@ -5,7 +5,7 @@ import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/envProfile'
-import { defaultSessions, defaultWorktreeRoot, validateSlug } from './store/projectStore'
+import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -64,6 +64,9 @@ const settingsPatch = z
     )
   })
   .strict()
+const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
+// IPC 传来的二进制：Electron 反序列化为 Uint8Array（Buffer 是其子类）。
+const binary = z.custom<Uint8Array>((v) => v instanceof Uint8Array, '必须是二进制数据')
 const projectConfig = z
   .object({
     slug: z.string(),
@@ -90,6 +93,11 @@ const sessionPatch = z
   .object({ model: model.optional(), envProfile: envProfile.optional(), taskFilter: taskFilter.optional() })
   .strict()
   .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.taskFilter !== undefined, '至少修改一项')
+// 作为 git branch 的基线参数：禁止以 - 开头
+const createProjectOpts = z
+  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional() })
+  .strict()
+  .optional()
 const name = z.string().min(1).max(200)
 const text = z.string().min(1).max(MAX_TEXT)
 const ptyData = z.string().max(MAX_TEXT)
@@ -124,10 +132,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     })
   }
   handle(IPC.listProjects, () => c.listProjects())
-  handle(IPC.createProject, (e, cfg: unknown) => {
+  handle(IPC.createProject, (e, cfg: unknown, opts: unknown) => {
     const parsed: ProjectConfig = parse(projectConfig, cfg, 'cfg')
     validateSlug(parsed.slug)
-    return c.createProject(e.sender.id, parsed)
+    return c.createProject(e.sender.id, parsed, parse(createProjectOpts, opts ?? undefined, 'opts'))
   })
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
   handle(IPC.getSessions, (e) => c.getSessions(e.sender.id))
@@ -180,7 +188,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
-  handle(IPC.sendUserInput, (e, t: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text')))
+  handle(IPC.sendUserInput, (e, t: unknown, a: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
+  handle(IPC.saveAttachment, (e, d: unknown, m: unknown) => c.saveAttachment(e.sender.id, parse(binary, d, 'data'), parse(z.string().max(100), m, 'mime')))
+  handle(IPC.readAttachment, (e, p: unknown) => c.readAttachment(e.sender.id, parse(z.string().min(1).max(2000), p, 'path')))
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
@@ -188,7 +198,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     return r.canceled ? undefined : r.filePaths[0]
   })
   handle(IPC.defaultSessions, () => defaultSessions())
-  handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => defaultWorktreeRoot(parse(absPath, repo, 'repo')))
+  handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => c.defaultWorktreeRoot(parse(absPath, repo, 'repo')))
   handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
+  handle(IPC.getLoadingState, (e) => c.getLoadingState(e.sender.id))
+  handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
+  handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))
+  handle(IPC.openLogs, () => c.openLogs())
   handle(IPC.listAppErrors, () => c.listAppErrors())
 }

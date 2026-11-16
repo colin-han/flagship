@@ -1,4 +1,5 @@
-import { mkdir } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import architectTpl from '../../../resources/prompts/architect.md?raw'
 import commonTpl from '../../../resources/prompts/common.md?raw'
@@ -155,12 +156,38 @@ function memorySection(role: string, content: string): string {
   return `\n## 你的 memory\n\n这是你（角色 \`${role}\`）的专属记忆文件，记录用户和其他会话给过你的**持久性指令与偏好**、被纠正过的做法、项目约定。**行动前以它为准**；有新的持久性指令时用 \`memory_append\` 记下，过时或冲突的条目用 \`memory_update\` 整理。\n\n${body}\n`
 }
 
-/** 会话启动时作为首条消息传给 claude 的初始提示（不得以 / 或 ! 开头）。 */
-export function initialPromptFor(role: string): string {
+export const RESUME_PROMPT =
+  '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作（只通过团队名单中的会话联系他人）；没有则待命。'
+export const TRIAGE_RESUME_PROMPT =
+  '会话已恢复：请调用 session_hello 自检，然后待命等待新的输入。不要重试之前的转发，也不要补发 route_note。'
+
+/**
+ * 会话启动时作为首条消息传给 claude 的初始提示（不得以 / 或 ! 开头）。
+ * 恢复（--resume）时不再重发初始任务，只要求重新自检并继续。
+ * 只按固定角色名判断（triage / architect），自定义名称的 worker 等其余角色一律走通用分支，不会因缺少模板而抛错。
+ */
+export function initialPromptFor(role: string, opts: { resumed: boolean } = { resumed: false }): string {
+  if (opts.resumed) return role === 'triage' ? TRIAGE_RESUME_PROMPT : RESUME_PROMPT
   if (role === 'architect') {
     return '请先调用 session_hello 完成启动自检，然后根据项目目标起草/完善 docs/requirements/，并在 D-1 中列出待澄清问题（文档改动走任务分支 + merge_request）。'
   }
   return '请先调用 session_hello 完成启动自检，然后待命。'
+}
+
+/** 提示词版本：规则部分（不含末尾"你的 memory"，memory 改动另有通知机制）的内容哈希。 */
+export function promptVersionOf(text: string): string {
+  const i = text.lastIndexOf('\n## 你的 memory\n')
+  return createHash('sha256').update(i >= 0 ? text.slice(0, i) : text).digest('hex').slice(0, 12)
+}
+
+/** 当前提示词文件的版本；文件不存在返回 undefined。 */
+export async function readPromptVersion(projectDir: string, role: string): Promise<string | undefined> {
+  try {
+    return promptVersionOf(await readFile(promptFilePath(projectDir, role), 'utf8'))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw e
+  }
 }
 
 export function promptFilePath(projectDir: string, role: string): string {

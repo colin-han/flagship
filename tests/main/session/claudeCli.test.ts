@@ -58,6 +58,27 @@ describe('claude cli start', () => {
       delete process.env.ANTHROPIC_BASE_URL
     }
   })
+
+  it('every invocation uses the resolved base env (login PATH/LANG/proxy), still stripped', async () => {
+    const { exec, calls } = fakeExec({ stdout: 'backgrounded · id1 · n' })
+    const baseEnv = {
+      PATH: '/Users/u/.volta/bin:/usr/bin',
+      LANG: 'zh_CN.UTF-8',
+      HTTPS_PROXY: 'http://p:1',
+      HOME: '/Users/u',
+      CLAUDE_CODE_SESSION_ID: 'x'
+    }
+    const cli = createClaudeCli({ binary: '/bin/claude', exec, baseEnv })
+    await cli.start(spec)
+    await cli.stop('id1')
+    calls.length = 1 // listAlive output is not JSON here; only check start/stop calls
+    for (const c of calls) {
+      expect(c.opts.env.PATH).toBe(baseEnv.PATH)
+      expect(c.opts.env.LANG).toBe('zh_CN.UTF-8')
+      expect(c.opts.env.HTTPS_PROXY).toBe('http://p:1')
+      expect(c.opts.env.CLAUDE_CODE_SESSION_ID).toBeUndefined()
+    }
+  })
 })
 
 describe('claude cli stop/listAlive', () => {

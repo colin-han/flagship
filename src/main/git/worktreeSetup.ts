@@ -86,7 +86,7 @@ export async function runSetupCommand(opts: {
 }
 
 export interface EnsureGit {
-  ensureWorktree(repoPath: string, dir: string, opts: { branch: string; createFrom?: string }): Promise<'created' | 'reused'>
+  ensureWorktree(repoPath: string, dir: string, opts: { branch: string; createFrom?: string; requireBranch?: boolean }): Promise<'created' | 'reused'>
 }
 
 export interface WorktreeSetupServiceOptions {
@@ -140,10 +140,15 @@ export class WorktreeSetupService {
   async ensure(
     git: EnsureGit,
     cfg: ProjectConfig,
-    session: Pick<SessionConfig, 'role'>,
+    session: Pick<SessionConfig, 'role' | 'cwd'>,
     resolved: { dir: string; branch?: string; createFrom?: string }
   ): Promise<{ created: boolean; setup?: SetupResult }> {
-    const r = await git.ensureWorktree(cfg.repoPath, resolved.dir, { branch: resolved.branch ?? cfg.mainBranch, createFrom: resolved.createFrom })
+    const r = await git.ensureWorktree(cfg.repoPath, resolved.dir, {
+      branch: resolved.branch ?? cfg.mainBranch,
+      createFrom: resolved.createFrom,
+      // agent 自己的 worktree 可能已切到任务分支（C1）；集成目录必须仍在主工作分支上。
+      requireBranch: session.cwd !== 'worktree'
+    })
     if (r !== 'created') return { created: false }
     const setup = await this.run(cfg, session, resolved.dir)
     return { created: true, ...(setup ? { setup } : {}) }

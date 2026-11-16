@@ -5,7 +5,7 @@ import { REJECTION_LABEL } from '@shared/rejection'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { sessionConfigOf } from '../workerForm'
-import { formatStall, isAttention, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
+import { formatStall, isAttention, isRejectionAlert, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { displayStatus } from '../taskDisplay'
 import { useNow } from '../useNow'
@@ -88,8 +88,10 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         <span className="item-text">{t.title}</span>
       </div>
       <div className="item-sub">
-        <span className={`tag tag-${shown}`}>{TASK_STATUS_LABEL[shown]}</span>
-        {showsRejection(t) && t.lastRejection ? <span className="tag tag-rejected">{REJECTION_LABEL[t.lastRejection.reason]}</span> : null}
+        <span className={`tag tag-${shown}${isRejectionAlert(t, now) ? ' tag-alert' : ''}`} title={isRejectionAlert(t, now) ? '连续被打回多次，或打回后很久没人处理' : undefined}>
+          {TASK_STATUS_LABEL[shown]}
+        </span>
+        {showsRejection(t) && t.lastRejection ? <span className="tag tag-neutral">{REJECTION_LABEL[t.lastRejection.reason]}</span> : null}
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
         {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}

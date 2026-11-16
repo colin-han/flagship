@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  Attachment,
   Discussion,
   DiscussionStatus,
   ExtraPrompts,
@@ -13,6 +14,7 @@ import type {
   WorktreeSetup
 } from './types'
 import type { GateView } from './restartGate'
+import type { LoadingState } from './loading'
 
 /**
  * app 自身更新状态（A1 / 自动更新）：
@@ -96,13 +98,19 @@ export type InstallOutcome =
   | { status: 'done'; logFile: string }
   | { status: 'failed'; error: string; logFile?: string }
 
+export interface CreateProjectOptions {
+  /** 主工作分支不存在且用户已确认时，从该分支创建。 */
+  createMainBranchFrom?: string
+}
+export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
+
 export type SessionAction = 'start' | 'stop' | 'restart'
 export type Unsubscribe = () => void
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
-  createProject(cfg: ProjectConfig): Promise<void>
+  createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
   openProject(slug: string): Promise<void>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
@@ -114,7 +122,13 @@ export interface FlagshipApi {
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
-  sendUserInput(text: string): Promise<void>
+  sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
+  /** 保存粘贴的图片（png / jpeg / gif / webp，≤10MB）到项目附件目录，返回绝对路径 */
+  saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
+  /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
+  readAttachment(path: string): Promise<string>
+  /** 复制的文件在磁盘上的绝对路径（Electron webUtils.getPathForFile）；剪贴板里的截图等没有路径，返回空串 */
+  pathForFile(file: File): string
   /** 重新发送一条没有被转发（未送达）的用户输入；已有转发记录的拒绝。 */
   resendInput(inputSeq: number): Promise<void>
   /** 读取某角色（本项目的会话）的 memory。 */
@@ -128,6 +142,15 @@ export interface FlagshipApi {
   listAppErrors(): Promise<string[]>
   /** 本窗口打开的项目（每个窗口至多一个项目）；本窗口尚未打开项目时为 null。 */
   getCurrentProject(): Promise<ProjectConfig | null>
+  /** 本窗口当前的启动加载状态；没有（无项目窗口 / 已就绪）为 null */
+  getLoadingState(): Promise<LoadingState | null>
+  /** 加载失败后重试 */
+  retryLoading(): Promise<void>
+  /** 放弃加载（失败页【打开其他项目】）：清除加载状态，回到项目选择界面 */
+  dismissLoading(): Promise<void>
+  /** 打开日志目录（加载页【查看日志】） */
+  openLogs(): Promise<void>
+  onLoadingStage(cb: (state: LoadingState) => void): Unsubscribe
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
   addWorker(input: { model: string; envProfile: string; name?: string; taskFilter?: string }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
@@ -202,6 +225,8 @@ export const IPC = {
   replyDiscussion: 'flagship:replyDiscussion',
   setDiscussionStatus: 'flagship:setDiscussionStatus',
   sendUserInput: 'flagship:sendUserInput',
+  saveAttachment: 'flagship:saveAttachment',
+  readAttachment: 'flagship:readAttachment',
   resendInput: 'flagship:resendInput',
   getMemory: 'flagship:getMemory',
   saveMemory: 'flagship:saveMemory',
@@ -210,6 +235,10 @@ export const IPC = {
   defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
   listAppErrors: 'flagship:listAppErrors',
   getCurrentProject: 'flagship:getCurrentProject',
+  getLoadingState: 'flagship:getLoadingState',
+  retryLoading: 'flagship:retryLoading',
+  dismissLoading: 'flagship:dismissLoading',
+  openLogs: 'flagship:openLogs',
   addWorker: 'flagship:addWorker',
   updateSession: 'flagship:updateSession',
   removeWorker: 'flagship:removeWorker',
@@ -246,5 +275,6 @@ export const IPC_PUSH = {
   settingsChanged: 'flagship:push:settingsChanged',
   stopping: 'flagship:push:stopping',
   restartGate: 'flagship:push:restartGate',
-  openSettings: 'flagship:push:openSettings'
+  openSettings: 'flagship:push:openSettings',
+  loadingStage: 'flagship:push:loadingStage'
 } as const

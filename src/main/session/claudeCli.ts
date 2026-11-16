@@ -53,10 +53,11 @@ export function resolveClaudeBinary(opts: {
 
 const BG_RE = /backgrounded · (\S+) · (.+)/
 
-export function createClaudeCli(opts: { binary: string; exec?: ExecFn }): ClaudeCli {
+/** `baseEnv`：已叠加登录 shell PATH/LANG/代理的环境（见 loginEnv.ts），默认 process.env；总会经 cleanEnv 过滤。 */
+export function createClaudeCli(opts: { binary: string; exec?: ExecFn; baseEnv?: NodeJS.ProcessEnv }): ClaudeCli {
   const exec = opts.exec ?? defaultExec
   const run = (args: string[], cwd?: string): ReturnType<ExecFn> =>
-    exec(opts.binary, args, { cwd, env: cleanEnv(process.env) })
+    exec(opts.binary, args, { cwd, env: cleanEnv(opts.baseEnv ?? process.env) })
 
   return {
     async start(spec) {

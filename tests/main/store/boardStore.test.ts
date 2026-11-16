@@ -43,6 +43,20 @@ describe('tasks', () => {
     expect((await board.getTask('TK-1')).assignee).toBe('w1')
   })
 
+  it('updateTask cannot set claimed (must go through task_claim); same-status no-ops still allowed', async () => {
+    await mk()
+    await expect(board.updateTask('TK-1', 'w', { status: 'claimed' })).rejects.toBeInstanceOf(InvalidTransitionError)
+    await expect(board.updateTask('TK-1', 'w', { status: 'claimed' })).rejects.toThrow(/task_claim/)
+    const t = await board.getTask('TK-1')
+    expect(t.status).toBe('todo')
+    expect(t.assignee).toBeUndefined()
+    await board.claimTask('TK-1', 'w', 'task/TK-1-t')
+    await expect(board.updateTask('TK-1', 'w', { status: 'claimed', note: 'n' })).rejects.toThrow(/task_claim/)
+    // 认领即开工（TK-48）：claimTask 后已是 in_progress；之后也不能经 task_update 退回 claimed
+    expect((await board.updateTask('TK-1', 'w', { note: 'progress' })).status).toBe('in_progress')
+    expect((await board.updateTask('TK-1', 'w', { status: 'in_progress', note: 'again' })).status).toBe('in_progress')
+  })
+
   it('InvalidTransitionError message names id, from and to', async () => {
     await mk()
     await expect(board.updateTask('TK-1', 'a', { status: 'merged' })).rejects.toThrow(
@@ -120,6 +134,25 @@ describe('tasks', () => {
     await board.updateTask('TK-1', 'w', { status: 'in_progress' })
     await expect(board.updateTask('TK-1', 'w', { status: 'done' })).rejects.toThrow(/merge_request/)
     expect((await board.getTask('TK-1')).status).toBe('in_progress')
+  })
+
+  it('连续被打回的次数累加（lastRejection 每次写入 +1），合并成功后清零', async () => {
+    await mk()
+    await board.claimTask('TK-1', 'w', 'b')
+    const rej = (): Promise<unknown> => board.updateTask('TK-1', 'r', { status: 'rejected', lastRejection: { reason: 'conflict', at: new Date().toISOString() } })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await rej()
+    expect((await board.getTask('TK-1')).rejectionCount).toBe(1)
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await rej()
+    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await rej()
+    expect((await board.getTask('TK-1')).rejectionCount).toBe(3)
+    await board.updateTask('TK-1', 'w', { status: 'review' })
+    await board.updateTask('TK-1', 'r', { status: 'merged' })
+    expect((await board.getTask('TK-1')).rejectionCount).toBeUndefined()
   })
 
   it('updateTask 可改优先级与标题，并写入进展记录与事件', async () => {

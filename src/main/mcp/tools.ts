@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { isWorker } from '../../shared/roles'
+import { workerListText } from '../project/dispatch'
 import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
@@ -88,6 +89,22 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...(filters ? [`## worker 取任务范围（taskFilter）\n\n${filters}`] : []),
           '需求文档：docs/requirements/'
         ].join('\n\n')
+      })
+  )
+
+  server.registerTool(
+    'worker_list',
+    { description: '实时列出项目中所有 worker：会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置（派单前先调用）' },
+    () =>
+      guarded(async () => {
+        const runtimes = ctx.sessions.list()
+        const tasks = await board.listTasks()
+        const workers = ctx.project.sessions.filter(isWorker).map((s) => {
+          const name = ctx.sessionNames[s.role] ?? s.role
+          const rt = runtimes.find((r) => r.name === name)
+          return { name, model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), taskFilter: s.taskFilter }
+        })
+        return workerListText(workers, runtimes, tasks)
       })
   )
 
@@ -229,7 +246,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: taskStatus.optional(),
