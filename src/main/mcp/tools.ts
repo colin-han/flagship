@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { isWorker } from '../../shared/roles'
+import { workerListText } from '../project/dispatch'
 import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
@@ -88,6 +89,22 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...(filters ? [`## worker 取任务范围（taskFilter）\n\n${filters}`] : []),
           '需求文档：docs/requirements/'
         ].join('\n\n')
+      })
+  )
+
+  server.registerTool(
+    'worker_list',
+    { description: '实时列出项目中所有 worker：会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置（派单前先调用）' },
+    () =>
+      guarded(async () => {
+        const runtimes = ctx.sessions.list()
+        const tasks = await board.listTasks()
+        const workers = ctx.project.sessions.filter(isWorker).map((s) => {
+          const name = ctx.sessionNames[s.role] ?? s.role
+          const rt = runtimes.find((r) => r.name === name)
+          return { name, model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), taskFilter: s.taskFilter }
+        })
+        return workerListText(workers, runtimes, tasks)
       })
   )
 

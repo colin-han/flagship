@@ -477,7 +477,7 @@ describe('任务指定执行者 (TK-17)', () => {
     expect(renderPrompt('worker-1', vars)).toContain('指定给那个 worker')
     const architect = renderPrompt('architect', vars)
     expect(architect).toContain('按专长派发')
-    expect(architect).toContain('只通知这个 worker')
+    expect(architect).toContain('不要逐个通知 worker，也不要预排顺序队列')
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
     expect(tm).toContain('指派 / 取消指派执行者')
     expect(tm).toContain('worker=""')
