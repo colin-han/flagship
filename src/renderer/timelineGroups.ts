@@ -158,6 +158,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   let rejected = 0
   let routed = 0
   let releases = 0
+  let interventions = 0
   let sessions = 0
 
   for (const e of events) {
@@ -189,6 +190,9 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
       case 'release':
         releases++
         break
+      case 'intervention':
+        interventions++
+        break
       case 'routed':
         routed++
         break
@@ -216,6 +220,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
     segments.push(`合并 ${[merged > 0 ? `${merged} 成功` : '', rejected > 0 ? `${rejected} 打回` : ''].filter(Boolean).join(' / ')}`)
   }
   if (releases > 0) segments.push(`发布 ×${releases}`)
+  if (interventions > 0) segments.push(`干预 ×${interventions}`)
   if (routed > 0) segments.push(`转发 ×${routed}`)
   if (sessions > 0) segments.push(`会话 ×${sessions}`)
   // 告警来源：按级别与分类聚合，写明具体是什么（错误类别 / 任务号 / 输入编号），不再只写"错误 N"。

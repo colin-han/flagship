@@ -123,6 +123,8 @@ export interface FlagshipApi {
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<string>
   ptyWrite(name: string, data: string): Promise<void>
+  /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
+  setIntervention(name: string | null): Promise<void>
   ptyResize(name: string, cols: number, rows: number): Promise<void>
   listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
   listDiscussions(): Promise<Discussion[]>
@@ -272,6 +274,7 @@ export const IPC = {
   sessionAction: 'flagship:sessionAction',
   ptySnapshot: 'flagship:ptySnapshot',
   ptyWrite: 'flagship:ptyWrite',
+  setIntervention: 'flagship:setIntervention',
   ptyResize: 'flagship:ptyResize',
   listEvents: 'flagship:listEvents',
   listDiscussions: 'flagship:listDiscussions',

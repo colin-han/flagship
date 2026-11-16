@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useStore } from '../store'
 import { terminalFontOf } from '../settingsLogic'
+import { interventionBar, isInterveneShortcut } from '../interventionLogic'
 
 /** 终端字体与行距；以后放进设置页（D5）时从这里取默认值。 */
 export const TERMINAL_FONT = {
@@ -19,6 +20,10 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 export function TerminalView({ name }: { name: string }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<{ term: Terminal; fit: FitAddon } | null>(null)
+  const intervening = useStore((s) => s.intervening === name)
+  const startIntervene = useStore((s) => s.startIntervene)
+  const endIntervene = useStore((s) => s.endIntervene)
+  const interveningRef = useRef(false)
   // 设置页里改字号 / 行高：立即应用到已打开的终端并重新 fit。
   const fontSize = useStore((s) => terminalFontOf(s.settings, TERMINAL_FONT).fontSize)
   const lineHeight = useStore((s) => terminalFontOf(s.settings, TERMINAL_FONT).lineHeight)
@@ -31,6 +36,36 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     t.fit.fit()
   }, [fontSize, lineHeight])
 
+  // 干预状态：默认只读（disableStdin 同时挡住键盘与粘贴 / 拖放）；进入干预才解除并聚焦。选择、复制、滚动、resize 不受影响。
+  useEffect(() => {
+    interveningRef.current = intervening
+    const t = termRef.current
+    if (!t) return
+    t.term.options.disableStdin = !intervening
+    t.term.options.cursorBlink = intervening
+    if (intervening) t.term.focus()
+  }, [intervening])
+
+  // 离开该会话（切到其他会话 / 主入口 / 其他视图都会卸载本组件）或关闭窗口时自动恢复只读；窗口失焦不退出。
+  useEffect(
+    () => () => {
+      if (useStore.getState().intervening === name) useStore.getState().endIntervene()
+    },
+    [name]
+  )
+
+  // Cmd+Shift+I：进入 / 结束干预
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!isInterveneShortcut(e)) return
+      e.preventDefault()
+      if (useStore.getState().intervening === name) useStore.getState().endIntervene()
+      else void useStore.getState().startIntervene(name)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [name])
+
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
@@ -41,7 +76,8 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     // 备用屏幕的 TUI 不产生 scrollback；保留少量即可。
     const term = new Terminal({
       scrollback: 1000,
-      cursorBlink: true,
+      cursorBlink: false,
+      disableStdin: true,
       ...TERMINAL_FONT,
       ...terminalFontOf(useStore.getState().settings, TERMINAL_FONT),
       macOptionClickForcesSelection: true,
@@ -65,6 +101,7 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     })
 
     const dataSub = term.onData((data) => {
+      if (!interveningRef.current) return // 只读：不写入 PTY（主进程另有校验兜底）
       api.ptyWrite(name, data).catch(warn('写入'))
     })
     // pty 尺寸变化做 100ms 尾部防抖；终端本身逐帧 fit。
@@ -110,7 +147,6 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
       })
     })
     observer.observe(host)
-    term.focus()
 
     return () => {
       disposed = true
@@ -125,12 +161,19 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     }
   }, [name])
 
+  const bar = interventionBar(name, intervening)
   return (
-    <div className="terminal-pane">
+    <div className={`terminal-pane${intervening ? ' intervening' : ''}`} data-testid="terminal-pane" data-mode={intervening ? 'intervene' : 'readonly'}>
       <div className="terminal-host" ref={hostRef} />
-      <div className="terminal-hint">
-        这是会话的真实终端：在输入框为空时按 ← 或连按两次 Ctrl+C 会进入 Claude 的后台会话管理界面，请谨慎操作。
+      <div className={`terminal-bar${intervening ? ' on' : ''}`} role="status">
+        <span className="terminal-bar-text">{bar.text}</span>
+        <button type="button" className={`btn small${intervening ? '' : ' primary'}`} onClick={() => (intervening ? endIntervene() : void startIntervene(name))} title="快捷键 Cmd+Shift+I">
+          {bar.button}
+        </button>
       </div>
+      {intervening ? (
+        <div className="terminal-hint">这是会话的真实终端：在输入框为空时按 ← 或连按两次 Ctrl+C 会进入 Claude 的后台会话管理界面，请谨慎操作。</div>
+      ) : null}
     </div>
   )
 }
