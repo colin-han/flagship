@@ -252,7 +252,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}`
               )
               .join('\n')
       })
@@ -271,6 +271,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.assignee) lines.push(`负责人：${t.assignee}`)
         if (t.worker) lines.push(`指定执行者：${t.worker}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
+        if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         return `${lines.join('\n')}\n\n${t.body}`
       })
@@ -278,12 +279,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'task_claim',
-    { description: '认领任务并开始执行（状态直接进入 in_progress，不需要再单独更新状态），分支名由服务端生成', inputSchema: { id: z.string() } },
+    { description: '认领任务并开始执行（状态直接进入 in_progress，不需要再单独更新状态），分支名由服务端生成；暂停后恢复的任务沿用已有分支', inputSchema: { id: z.string() } },
     ({ id }) =>
       guarded(async () => {
         const current = await board.getTask(id)
         const branch = `task/${id}-${slugify(current.title)}`
         const t = await board.claimTask(id, session, branch)
+        if (current.branch) {
+          return `已认领任务 ${t.id}（已进入 in_progress，开始执行），沿用已有分支：${t.branch}。请先 git switch 到该分支并合并主工作分支（git merge ${ctx.project.mainBranch}），在已有提交的基础上继续，不要重新切分支`
+        }
         return `已认领任务 ${t.id}（已进入 in_progress，开始执行），分支：${branch}`
       })
   )
@@ -292,19 +296,27 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
         note: z.string().optional(),
         priority: z.enum(['P0', 'P1', 'P2']).optional(),
         title: z.string().min(1).optional(),
-        worker: z.string().optional()
+        worker: z.string().optional(),
+        notBefore: z.string().optional()
       }
     },
-    ({ id, status, note, priority, title, worker }) =>
+    ({ id, status, note, priority, title, worker, notBefore }) =>
       guarded(async () => {
+        if (status === 'todo') {
+          // 释放（暂停）：负责人本人、task-manager、architect 可以做（TK-88）。
+          const cur = await board.getTask(id)
+          const me = callerRole()
+          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以释放（暂停）任务')
+        }
         const t = await board.updateTask(id, session, {
+          notBefore,
           status: status as TaskStatus | undefined,
           note,
           priority,

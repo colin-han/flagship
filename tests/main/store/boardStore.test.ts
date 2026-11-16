@@ -194,16 +194,16 @@ describe('tasks', () => {
     expect('worker' in (await board.getTask('TK-1'))).toBe(false)
   })
 
-  it('rejected can go back to review but not to todo', async () => {
+  it('rejected can go back to review; back to todo only as a release with a reason (TK-88)', async () => {
     await mk()
     await board.claimTask('TK-1', 'w', 'b')
     await board.updateTask('TK-1', 'w', { status: 'in_progress' })
     await board.updateTask('TK-1', 'w', { status: 'review' })
     await board.updateTask('TK-1', 'pm', { status: 'rejected' })
-    await expect(board.updateTask('TK-1', 'w', { status: 'todo' })).rejects.toBeInstanceOf(
-      InvalidTransitionError
-    )
+    await expect(board.updateTask('TK-1', 'w', { status: 'todo' })).rejects.toThrow('必须附原因')
     expect((await board.updateTask('TK-1', 'w', { status: 'review' })).status).toBe('review')
+    // review 不能直接退回 todo
+    await expect(board.updateTask('TK-1', 'w', { status: 'todo', note: 'x' })).rejects.toBeInstanceOf(InvalidTransitionError)
   })
 
   it('note goes under progress section; conflicts persisted; listTasks filters status', async () => {
@@ -277,6 +277,43 @@ describe('discussions', () => {
     // 显式选择优先
     await board.replyDiscussion('D-1', 'architect', 'y', 'needs-user')
     expect((await board.replyDiscussion('D-1', 'user', '定了', 'settled', { answerIfNeedsUser: true })).status).toBe('settled')
+  })
+
+  describe('任务暂停 / 释放（TK-88）', () => {
+    const start = async (worker?: string): Promise<string> => {
+      const t = await board.createTask({ title: '做按钮', body: '## 背景', priority: 'P1', createdBy: 'architect', ...(worker ? { worker } : {}) })
+      await board.claimTask(t.id, 'w1', 'task/TK-1-x')
+      return t.id
+    }
+
+    it('in_progress → todo：必须附 note；保留 branch 与 worker，清空 assignee，记录原因与 notBefore；写进展与事件', async () => {
+      const id = await start('w1')
+      await expect(board.updateTask(id, 'w1', { status: 'todo' })).rejects.toThrow('必须附原因')
+      const t = await board.updateTask(id, 'w1', { status: 'todo', note: '用户要求 18:00 后再做', notBefore: '2026-11-16T18:00:00+08:00' })
+      expect(t).toMatchObject({ status: 'todo', branch: 'task/TK-1-x', worker: 'w1', pausedReason: '用户要求 18:00 后再做', notBefore: '2026-11-16T10:00:00.000Z' })
+      expect(t.assignee).toBeUndefined()
+      expect(t.body).toContain('用户要求 18:00 后再做')
+      expect((await events.list()).at(-1)?.text).toContain('释放：用户要求 18:00 后再做')
+    })
+
+    it('notBefore 不是合法时间 → 拒绝；rejected → todo 也允许；review / merged → todo 仍然不允许', async () => {
+      const id = await start()
+      await expect(board.updateTask(id, 'w1', { status: 'todo', note: 'x', notBefore: 'soon' })).rejects.toThrow('notBefore')
+      await board.updateTask(id, 'w1', { status: 'review' })
+      await expect(board.updateTask(id, 'w1', { status: 'todo', note: 'x' })).rejects.toThrow()
+      await board.updateTask(id, 'reviewer', { status: 'rejected' })
+      expect((await board.updateTask(id, 'w1', { status: 'todo', note: '先放一放' })).status).toBe('todo')
+    })
+
+    it('恢复：再次 claim 沿用原分支，清除暂停标记', async () => {
+      const id = await start()
+      await board.updateTask(id, 'w1', { status: 'todo', note: '暂停', notBefore: '2026-11-16T18:00:00Z' })
+      const t = await board.claimTask(id, 'w2', 'task/TK-1-new-name')
+      expect(t).toMatchObject({ status: 'in_progress', assignee: 'w2', branch: 'task/TK-1-x' })
+      expect(t.pausedReason).toBeUndefined()
+      expect(t.notBefore).toBeUndefined()
+      expect((await events.list()).at(-1)?.text).toContain('沿用已有分支')
+    })
   })
 
   it('reply emits discussion_status only when status changes', async () => {

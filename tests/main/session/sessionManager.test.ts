@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeCli } from '../../../src/main/session/claudeCli'
 import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/envProfile'
+import type { AgentsFeed, AgentsResult } from '../../../src/main/session/agentsPoller'
 import { SessionManager, type SessionManagerDeps } from '../../../src/main/session/sessionManager'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { resolveAppPaths } from '../../../src/main/paths'
@@ -337,6 +338,50 @@ describe('SessionManager', () => {
     return done
   }
   const statusOf = (m: SessionManager): string | undefined => m.list().find((s) => s.role === 'triage')?.status
+
+  it('共享轮询（TK-81）：订阅 feed 的结果驱动状态；不再自己执行 listAlive；启停操作会 poke', async () => {
+    await seedRecords('flagship-triage')
+    let listener: ((r: AgentsResult) => Promise<void> | void) | undefined
+    let pokes = 0
+    let unsubscribed = 0
+    const feed: AgentsFeed = {
+      subscribe: (cb) => {
+        listener = cb
+        return () => void unsubscribed++
+      },
+      poke: () => void pokes++
+    }
+    alive = []
+    const m = make({ feed })
+    alive = [entry('flagship-triage', { status: 'busy' })]
+    m.startPolling()
+    m.startPolling() // 幂等
+    const done = new Promise<void>((resolve) => m.once('polled', resolve))
+    await listener?.({ ok: true, entries: alive })
+    await done
+    expect(statusOf(m)).toBe('busy')
+    await listener?.({ ok: true, entries: [] })
+    expect(statusOf(m)).toBe('offline')
+    // 轮询失败只记错误，不改状态
+    await listener?.({ ok: false, error: 'boom' })
+    expect(statusOf(m)).toBe('offline')
+    await m.stop('triage').catch(() => undefined)
+    expect(pokes).toBeGreaterThan(0)
+    m.stopPolling()
+    expect(unsubscribed).toBe(1)
+  })
+
+  it('isTransient：有会话 starting 或启停在途时为 true，稳定后为 false（TK-81）', async () => {
+    await seedRecords('flagship-triage')
+    alive = [entry('flagship-triage', { status: 'idle' })]
+    const m = make()
+    expect(m.isTransient()).toBe(false)
+    const p = m.stop('triage')
+    expect(m.isTransient()).toBe(true)
+    await p
+    await new Promise((r) => setTimeout(r, 0))
+    expect(m.isTransient()).toBe(false)
+  })
 
   it('polling maps status, refreshes ids, and marks offline', async () => {
     await seedRecords('flagship-triage')

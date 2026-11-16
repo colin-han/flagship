@@ -11,6 +11,7 @@ import type { EventLog } from '../store/eventLog'
 import type { ClaudeCli } from './claudeCli'
 import { profileSpec, resolveProfile, type StartSpec } from './envProfile'
 import { matchByName, toStrayInfo } from './strays'
+import type { AgentsFeed, AgentsResult } from './agentsPoller'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 
@@ -56,6 +57,8 @@ export interface SessionManagerDeps {
   /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
   initialPromptFor: (role: string, opts: { resumed: boolean }) => string
   pollMs?: number
+  /** app 级共享的会话列表轮询（TK-81）；提供时不再自己定时执行 `claude agents --json`，改为订阅共享结果 */
+  feed?: AgentsFeed
   git?: {
     resolveSessionCwd: typeof realResolveSessionCwd
     ensureWorktree: typeof realEnsureWorktree
@@ -106,6 +109,7 @@ export class SessionManager extends EventEmitter {
   /** 已写过事件的游离会话 id（每个只记一次） */
   private readonly strayLogged = new Set<string>()
   private timer: ReturnType<typeof setInterval> | undefined
+  private unsubscribe: (() => void) | undefined
   private polling = false
   private readonly chains = new Map<string, Promise<void>>()
   private readonly startFlight = new Map<string, Promise<void>>()
@@ -376,6 +380,7 @@ export class SessionManager extends EventEmitter {
 
   /** 按角色串行：同一角色的 start/stop/restart 依次执行，绝不并发。 */
   private serial<T>(role: string, fn: () => Promise<T>): Promise<T> {
+    this.deps.feed?.poke() // 启停 / 重启：轮询临时加快（TK-81）
     const prev = this.chains.get(role) ?? Promise.resolve()
     const run = prev.then(fn, fn)
     const tail = run.then(
@@ -599,8 +604,19 @@ export class SessionManager extends EventEmitter {
 
   // ---- polling ----
 
+  /** 此刻是否处于过渡态（有会话在启动 / 有启停操作在途）：共享轮询据此临时加快。 */
+  isTransient(): boolean {
+    if (this.inStart.size > 0 || this.chains.size > 0) return true
+    for (const rt of this.sessions.values()) if (rt.status === 'starting') return true
+    return false
+  }
+
   startPolling(): void {
-    if (this.timer) return
+    if (this.timer || this.unsubscribe) return
+    if (this.deps.feed) {
+      this.unsubscribe = this.deps.feed.subscribe((r) => this.pollOnce(r))
+      return
+    }
     const ms = this.deps.pollMs ?? 2000
     this.timer = setInterval(() => {
       void this.pollOnce()
@@ -610,16 +626,24 @@ export class SessionManager extends EventEmitter {
   stopPolling(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
   }
 
-  private async pollOnce(): Promise<void> {
+  /** 处理一次会话列表：result 来自共享轮询；缺省时自己执行一次 listAlive。 */
+  private async pollOnce(result?: AgentsResult): Promise<void> {
     if (this.polling) return
     this.polling = true
     try {
       await this.loadRecords()
       let alive: AgentListEntry[]
       try {
-        alive = await this.deps.cli.listAlive()
+        if (result) {
+          if (!result.ok) throw new Error(result.error)
+          alive = result.entries
+        } else {
+          alive = await this.deps.cli.listAlive()
+        }
       } catch (e) {
         await this.logPollError(`轮询会话状态失败：${errMsg(e)}`, errMsg(e))
         return

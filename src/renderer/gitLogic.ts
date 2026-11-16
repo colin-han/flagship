@@ -1,7 +1,7 @@
 import type { GitCounts, GitDiff, GitSessionEntry, RepoStatus } from '@shared/git'
 
 /** Git 段自动刷新间隔。 */
-export const GIT_POLL_MS = 15_000
+export const GIT_POLL_MS = 30_000
 
 /** 详情抽屉里的 Git 引用：`git:remote`、`git:release`、`git:<会话名>`、`git:<会话名>::<子仓库相对路径>`。 */
 export const GIT_REF_PREFIX = 'git:'

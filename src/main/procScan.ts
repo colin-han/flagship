@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { recordExec } from './execStats'
 
 /** 一个进程的快照（来自 `ps`）。 */
 export interface ProcInfo {
@@ -142,6 +143,7 @@ export function killPlan(
 /** 默认的进程快照：`ps`（macOS / Linux 通用的 BSD 风格参数）。失败时抛出。 */
 export function scanProcesses(timeoutMs = 10_000): Promise<ProcInfo[]> {
   return new Promise((resolve, reject) => {
+    recordExec('ps')
     execFile('ps', ['-axo', 'pid=,ppid=,pgid=,etime=,pcpu=,command='], { maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs }, (err, stdout) => {
       if (err) return reject(err)
       resolve(parsePs(stdout))

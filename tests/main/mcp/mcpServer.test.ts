@@ -216,6 +216,30 @@ describe('mcp server', () => {
     expect(text).toContain('只做界面')
   })
 
+  it('任务暂停 / 释放：负责人本人与 task-manager 可以，其他会话不行；原因必填；claim 沿用原分支并提示（TK-88）', async () => {
+    const w = await connect('p-worker')
+    const u = await connect('p-ui-worker')
+    const tm = await connect('p-task-manager')
+    await call(w, 'task_create', { title: '做按钮', body: 'b', priority: 'P1' })
+    expect((await call(w, 'task_claim', { id: 'TK-1' })).content[0].text).toContain('分支：task/TK-1-')
+    const other = await call(u, 'task_update', { id: 'TK-1', status: 'todo', note: '我想停' })
+    expect(other.isError).toBe(true)
+    expect(other.content[0].text).toContain('只有任务负责人本人、task-manager 和 architect')
+    const noNote = await call(w, 'task_update', { id: 'TK-1', status: 'todo' })
+    expect(noNote.isError).toBe(true)
+    expect((await call(tm, 'task_update', { id: 'TK-1', status: 'todo', note: '用户要求 18:00 后再做', notBefore: '2026-11-16T18:00:00+08:00' })).isError).toBeUndefined()
+    const list = (await call(tm, 'task_list', {})).content[0].text
+    expect(list).toContain('TK-1 [todo]')
+    expect(list).toContain('已暂停：用户要求 18:00 后再做')
+    expect((await call(tm, 'task_get', { id: 'TK-1' })).content[0].text).toContain('已暂停：用户要求 18:00 后再做')
+    const resumed = (await call(u, 'task_claim', { id: 'TK-1' })).content[0].text
+    expect(resumed).toContain('沿用已有分支')
+    expect(resumed).toContain('git switch')
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'in_progress', assignee: 'p-ui-worker' })
+    // 负责人本人也可以释放
+    expect((await call(u, 'task_update', { id: 'TK-1', status: 'todo', note: '自己放一放' })).isError).toBeUndefined()
+  })
+
   it('指定执行者：只有指定的 worker 能认领，他人被拒；未指定的任务照旧', async () => {
     const r = await connect('p-reviewer')
     const w = await connect('p-worker')

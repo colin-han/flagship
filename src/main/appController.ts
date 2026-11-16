@@ -38,6 +38,7 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
+  ExecStatsView,
   SystemLoadInfo,
   SettingsPatch,
   Task,
@@ -64,6 +65,8 @@ import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, type TranscriptUsage } from './session/contextUsage'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
+import { execSnapshot, formatExecStats, resetExecStats, takeLogWindow } from './execStats'
+import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from './session/agentsPoller'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -128,6 +131,13 @@ export function probeLocalMcp(port: number, timeoutMs = 3000): Promise<boolean> 
   })
 }
 
+/** Git 快照里各 worktree 状态的缓存时长：合并连续触发的刷新（TK-81） */
+const GIT_CACHE_MS = 8000
+/** 子进程创建次数的日志间隔 */
+const EXEC_LOG_MS = 5 * 60_000
+/** 巡检进程扫描（ps）的最小间隔 */
+const PROC_SCAN_MIN_MS = 50_000
+
 export type PtySpawner = (
   file: string,
   args: string[],
@@ -154,6 +164,8 @@ export interface WindowHost {
   relaunch: () => void
   /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
   switchTo?: (appPath: string) => void
+  /** 是否有可见（未最小化、未隐藏）的窗口；缺省视为可见 */
+  anyVisible?: () => boolean
   /** 窗口是否处于前台（获得焦点） */
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
@@ -457,7 +469,7 @@ export class AppController {
           return undefined // 没有 MERGE_HEAD（或不是 git 目录）
         }
       },
-      processes: () => (deps.proc?.scan ?? scanProcesses)(),
+      processes: () => this.throttledScan(),
       longRunExclude: () => [...DEFAULT_LONGRUN_EXCLUDE, ...(deps.settings.longRunExclude ?? [])],
       loadAvg: () => deps.proc?.loadAvg?.() ?? { load1: loadavg()[0], cores: Math.max(1, cpus().length) },
       setMerging: (slug, session, info) => this.contexts.get(slug)?.sessions.setMerging(session, info),
@@ -494,6 +506,33 @@ export class AppController {
       pathEnv: this.baseEnv.PATH ?? ''
     })
     return this.binary
+  }
+
+  private agentsPoller: AgentsPoller | undefined
+  private execLogTimer: ReturnType<typeof setInterval> | undefined
+  private procCache: { at: number; procs: ProcInfo[] } | undefined
+
+  /** 巡检用的进程快照：每 PROC_SCAN_MIN_MS 最多扫描一次（`ps` 在端点安全软件下代价高，TK-81）。终止命令用实时扫描，不走这里。 */
+  private async throttledScan(): Promise<ProcInfo[]> {
+    const now = Date.now()
+    if (this.procCache && now - this.procCache.at < PROC_SCAN_MIN_MS) return this.procCache.procs
+    const procs = await (this.deps.proc?.scan ?? scanProcesses)()
+    this.procCache = { at: now, procs }
+    return procs
+  }
+
+  /** app 级共享的会话列表轮询（TK-81）；测试用 session.pollMs 指定间隔时沿用各项目自己的定时器。 */
+  private agentsFeed(): AgentsFeed | undefined {
+    if (this.deps.session?.pollMs !== undefined) return undefined
+    this.agentsPoller ??= new AgentsPoller({
+      list: () => this.cli().listAlive(),
+      intervals: () => ({ ...DEFAULT_AGENTS_POLL, ...this.deps.settings.agentsPoll }),
+      transient: () => [...this.contexts.values()].some((c) => c.activated && (c.sessions.isTransient() || c.login.isBusy())),
+      visible: () => this.deps.host.anyVisible?.() ?? true,
+      openProjects: () => [...this.contexts.values()].filter((c) => c.activated).length,
+      onError: (m) => console.error('[轮询]', m)
+    })
+    return this.agentsPoller
   }
 
   private cli(): ClaudeCli {
@@ -572,6 +611,7 @@ export class AppController {
       ...this.deps.session,
       setup: this.setup,
       cli: this.cli(),
+      feed: this.agentsFeed(),
       events,
       paths,
       project: cfg,
@@ -1451,6 +1491,13 @@ export class AppController {
     this.deps.host.broadcast(IPC_PUSH.systemLoad, info ?? null)
   }
 
+  /** 子进程创建统计；reset 时返回后清零。 */
+  async getExecStats(reset = false): Promise<ExecStatsView> {
+    const snap = execSnapshot()
+    if (reset) resetExecStats()
+    return snap
+  }
+
   async getSystemLoad(): Promise<SystemLoadInfo | null> {
     return this.systemLoad ?? null
   }
@@ -1534,6 +1581,14 @@ export class AppController {
   }
 
   /** 开始定期巡检（只告警，不自动重启、不修改任何东西）。 */
+  /** 每 5 分钟把按来源的子进程创建次数写进日志（debug 级，不弹界面），并清零重新统计（TK-81）。 */
+  startExecStatsLog(): void {
+    this.execLogTimer ??= setInterval(() => {
+      const snap = takeLogWindow()
+      if (snap.total > 0) console.debug(`[exec] ${formatExecStats(snap)}`)
+    }, EXEC_LOG_MS)
+  }
+
   startWatchdog(): void {
     const sec = { ...DEFAULT_WATCHDOG, ...this.deps.settings.watchdog }.intervalSec
     this.watchdogTimer ??= setInterval(() => void this.runWatchdog(), sec * 1000)
@@ -1598,7 +1653,7 @@ export class AppController {
     const tasks = await ctx.board.listTasks()
     const workers = ctx.cfg.sessions.filter(isWorker).map((s) => ({ name: ctx.sessionNames[s.role], taskFilter: s.taskFilter }))
     const idle = idleWorkers(workers, ctx.sessions.list(), tasks)
-    const todos = pendingTasks(tasks)
+    const todos = pendingTasks(tasks, now)
     const signature = dispatchSignature(idle, todos)
     const last = this.dispatchState.get(ctx.cfg.slug)
     if (!shouldDispatch({ now, signature, last, idleCount: idle.length, todoCount: todos.length })) {
@@ -1708,7 +1763,7 @@ export class AppController {
         cwdKind: s.cwd as 'worktree' | 'integration',
         cwd: ctx.sessions.list().find((r) => r.role === s.role)?.cwd ?? ''
       }))
-    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions }, this.gitDeps())
+    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions, cacheMs: GIT_CACHE_MS }, this.gitDeps())
   }
 
   async listRepoBranches(repoPath: string): Promise<string[]> {
@@ -2349,6 +2404,9 @@ export class AppController {
     if (this.staleTimer) clearInterval(this.staleTimer)
     this.staleTimer = undefined
     this.cost.dispose()
+    this.agentsPoller?.dispose()
+    if (this.execLogTimer) clearInterval(this.execLogTimer)
+    this.execLogTimer = undefined
     if (this.contextTimer) clearInterval(this.contextTimer)
     this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
