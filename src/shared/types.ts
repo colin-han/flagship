@@ -64,6 +64,7 @@ export type TaskStatus =
   | 'review'
   | 'rejected'
   | 'merged'
+  | 'released'
   | 'done'
   | 'cancelled'
 export type RejectionReason = 'conflict' | 'checks_failed' | 'other'
@@ -95,6 +96,14 @@ export interface Task {
   rejectionCount?: number
   /** reviewer 合并通过时附的（非阻塞）需求一致性意见 */
   reviewNote?: string
+  /** 合并进主工作分支的提交（merge_result merged=true 时记录；存量任务由 app 回填） */
+  mergeCommit?: string
+  /** 合并时间（ISO） */
+  mergedAt?: string
+  /** 无法判定合并提交（存量任务回填不到）：留在待发布组，可手动标为已完成 */
+  mergeUnknown?: boolean
+  /** 已进入发布分支的时间（ISO；merged → released 时写入） */
+  releasedAt?: string
   createdAt: string
   updatedAt: string
   body: string

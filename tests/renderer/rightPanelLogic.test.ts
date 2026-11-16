@@ -44,13 +44,13 @@ describe('splitTasks', () => {
     expect(splitTasks(input, NOW).open).toEqual([])
     expect(input).toEqual(copy)
     expect(splitTasks([task('TK-3', 'todo')], NOW).done).toEqual([])
-    expect(splitTasks([], NOW)).toEqual({ open: [], done: [] })
+    expect(splitTasks([], NOW)).toEqual({ open: [], pending: [], done: [] })
   })
 })
 
 describe('parseCollapsed', () => {
   it('已完成默认折叠，其余默认展开', () => {
-    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, workers: false, doneTasks: true, git: true })
+    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, workers: false, doneTasks: true, pending: false, git: true })
     expect(DEFAULT_COLLAPSED.doneTasks).toBe(true)
     expect(DEFAULT_COLLAPSED.git).toBe(true) // Git 段默认折叠（展开才轮询）
   })
@@ -61,6 +61,7 @@ describe('parseCollapsed', () => {
       tasks: false,
       workers: true,
       doneTasks: false,
+      pending: false,
       git: true
     })
     expect(parseCollapsed('{"discussions":true,"tasks":true,"workers":false}')).toEqual({
@@ -68,10 +69,29 @@ describe('parseCollapsed', () => {
       tasks: true,
       workers: false,
       doneTasks: true,
+      pending: false,
       git: true
     })
     expect(parseCollapsed('{"doneTasks":"no"}').doneTasks).toBe(true)
     expect(parseCollapsed('{oops')).toEqual(DEFAULT_COLLAPSED)
     expect(parseCollapsed('3')).toEqual(DEFAULT_COLLAPSED)
+  })
+})
+
+describe('splitTasks：待发布组（TK-67）', () => {
+  const m = (id: string, mergedAt?: string, status: Task['status'] = 'merged'): Task => ({ ...task(id, status, '2026-02-01T11:00:00Z'), ...(mergedAt ? { mergedAt } : {}) })
+  it('显示规则矩阵：设置 / 未设置发布分支 × merged / released / done / cancelled', () => {
+    const all = [m('TK-1'), m('TK-2', undefined, 'released'), m('TK-3', undefined, 'done'), m('TK-4', undefined, 'cancelled'), task('TK-5', 'in_progress')]
+    const withRb = splitTasks(all, NOW, true)
+    expect(withRb.pending.map((t) => t.id)).toEqual(['TK-1'])
+    expect(withRb.done.map((t) => t.id).sort()).toEqual(['TK-2', 'TK-3', 'TK-4'])
+    expect(withRb.open.map((t) => t.id)).toEqual(['TK-5'])
+    const without = splitTasks(all, NOW, false)
+    expect(without.pending).toEqual([])
+    expect(without.done.map((t) => t.id).sort()).toEqual(['TK-1', 'TK-2', 'TK-3', 'TK-4'])
+  })
+  it('待发布按合并时间倒序，没有 mergedAt 时退回 updatedAt', () => {
+    const r = splitTasks([m('TK-1', '2026-02-01T08:00:00Z'), m('TK-2', '2026-02-01T10:00:00Z'), m('TK-3')], NOW, true)
+    expect(r.pending.map((t) => t.id)).toEqual(['TK-3', 'TK-2', 'TK-1'])
   })
 })

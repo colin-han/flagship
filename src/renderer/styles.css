@@ -433,3 +433,8 @@ button, select, textarea { font: inherit; color: inherit; }
 
 /* 主入口有未发送草稿的小标记（TK-68） */
 .draft-mark { margin-left: 6px; font-size: 11px; color: var(--text-dim); }
+
+/* 任务段：待发布组（TK-67） */
+.pending-group .done-group-head { color: var(--text); }
+.pending-behind { color: var(--text-dim); font-size: 11px; }
+.pending-meta { color: var(--text-dim); font-size: 11px; }

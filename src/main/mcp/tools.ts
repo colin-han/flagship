@@ -24,6 +24,8 @@ export interface ToolContext {
   memory: MemoryStore
   /** memory 被修改后回调（main 据此重写该角色的提示词文件，让重启后的会话读到最新内容） */
   onMemoryChanged?: (role: string) => void
+  /** merge_result merged=true 时读取主工作分支当前提交（失败 / 缺省返回 undefined，之后由 app 回填） */
+  resolveMergeCommit?: () => Promise<string | undefined>
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string }) => Promise<RestartReport>
 }
@@ -51,9 +53,12 @@ const taskStatus = z.enum([
   'review',
   'rejected',
   'merged',
+  'released',
   'done',
   'cancelled'
 ])
+/** task_update 可设置的状态：released 只能由 app 根据 git 事实触发。 */
+const updatableStatus = taskStatus.exclude(['released'])
 
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
@@ -290,7 +295,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
-        status: taskStatus.optional(),
+        status: updatableStatus.optional(),
         note: z.string().optional(),
         priority: z.enum(['P0', 'P1', 'P2']).optional(),
         title: z.string().min(1).optional(),
@@ -351,8 +356,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               ...(note?.trim() ? { note: note.trim() } : {}),
               ...(checkOutput?.trim() ? { checkOutput: truncateCheckOutput(checkOutput) } : {})
             }
+        const mergeCommit = merged ? await ctx.resolveMergeCommit?.().catch(() => undefined) : undefined
         await board.updateTask(taskId, session, {
           status: merged ? 'merged' : 'rejected',
+          ...(mergeCommit ? { mergeCommit } : {}),
           conflicts: merged ? [] : (conflicts ?? []),
           note,
           ...(rejection ? { lastRejection: rejection } : {}),
