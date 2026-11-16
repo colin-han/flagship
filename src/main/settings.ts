@@ -53,6 +53,24 @@ function parseContextWindow(raw: unknown, file: string): AppSettings['contextWin
   return out
 }
 
+/** settings.json 的 costPrices：模型 id → { input, output, cacheWrite, cacheRead }（美元 / 百万 token，非负数）；未知字段报错。 */
+function parseCostPrices(raw: unknown, file: string): AppSettings['costPrices'] {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) throw new Error(`${file} 中 costPrices 必须是对象`)
+  const out: NonNullable<AppSettings['costPrices']> = {}
+  for (const [model, v] of Object.entries(raw)) {
+    if (!isRecord(v)) throw new Error(`${file} 中 costPrices.${model} 必须是对象`)
+    const price = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }
+    for (const [k, n] of Object.entries(v)) {
+      if (!(k in price)) throw new Error(`${file} 中 costPrices.${model} 不支持字段 ${k}`)
+      if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) throw new Error(`${file} 中 costPrices.${model}.${k} 必须是非负数`)
+      price[k as keyof typeof price] = n
+    }
+    out[model] = price
+  }
+  return out
+}
+
 function parseTerminal(raw: unknown, file: string): AppSettings['terminal'] {
   if (raw === undefined) return undefined
   if (!isRecord(raw)) throw new Error(`${file} 中 terminal 必须是对象`)
@@ -109,7 +127,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -151,6 +169,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     gitAutoFetchMin,
     watchdog: parseWatchdog(watchdog, file),
     contextWindow: parseContextWindow(contextWindow, file),
+    costPrices: parseCostPrices(costPrices, file),
     defaultModel,
     autoRestartStaleSessions,
     terminal: parseTerminal(terminal, file),
@@ -216,6 +235,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   watchdog: 'restart-app',
   autoRestartStaleSessions: 'immediate',
   contextWindow: 'restart-app',
+  costPrices: 'restart-app',
   taskReviewIntervalMin: 'immediate',
   gitAutoFetchMin: 'immediate',
   defaultModel: 'immediate',

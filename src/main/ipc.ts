@@ -9,6 +9,14 @@ import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
+const costRange = z.object({ from: z.string().max(40).optional(), to: z.string().max(40).optional() }).strict()
+const costSlug = z.string().min(1).max(64)
+const costSummaryQuery = z.object({ range: costRange, projects: z.array(costSlug).max(100).optional() }).strict()
+const costByTaskQuery = z.object({ range: costRange, project: costSlug.optional() }).strict()
+const costTimelineQuery = z
+  .object({ range: costRange, groupBy: z.enum(['day', 'hour']), project: costSlug.optional(), series: z.enum(['total', 'project', 'module', 'agent']), expandWorkers: z.boolean().optional() })
+  .strict()
+
 const MAX_TEXT = 1_000_000
 const absPath = z
   .string()
@@ -188,6 +196,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getSettings, () => c.getSettings())
   handle(IPC.getRestartGate, () => c.getRestartGate())
   handle(IPC.getAppLocation, () => c.getAppLocation())
+  handle(IPC.costSummary, (_e, q: unknown) => c.costSummary(parse(costSummaryQuery, q, 'query')))
+  handle(IPC.costByTask, (_e, q: unknown) => c.costByTask(parse(costByTaskQuery, q, 'query')))
+  handle(IPC.costTimeline, (_e, q: unknown) => c.costTimeline(parse(costTimelineQuery, q, 'query')))
+  handle(IPC.costSubscribe, async (e, active: unknown) => c.costSubscribe(e.sender.id, parse(z.boolean(), active, 'active')))
+  handle(IPC.costRebuild, (_e, p: unknown) => c.costRebuild(parse(costSlug.optional(), p, 'project')))
   handle(IPC.switchToInstalled, () => c.switchToInstalled())
   handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))

@@ -1,0 +1,188 @@
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery, ModelPrice } from '../../shared/cost'
+import { roleGroup } from '../../shared/roles'
+import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
+import { encodeProjectDir } from '../session/contextUsage'
+import { ProjectCostIndex } from './costIndex'
+import { costByTask, costSummary, costTimeline, type CostProjectData } from './queries'
+
+/** sessions.json 里与成本相关的部分：当前 sessionId 与历次 sessionId 的起止时间。 */
+interface SessionsRecord {
+  sessionId?: string
+  cwd?: string
+  history?: Array<{ sessionId: string; from?: string; to?: string }>
+}
+
+export interface CostServiceDeps {
+  dataDir: string
+  projectDir: (slug: string) => string
+  listProjects: () => Promise<ProjectConfig[]>
+  sessionName: (slug: string, role: string) => string
+  /** 项目的事件与任务（缺省读磁盘上的 events.jsonl / tasks，由调用方注入） */
+  events: (slug: string) => Promise<FlagshipEvent[]>
+  tasks: (slug: string) => Promise<Task[]>
+  /** 价格覆盖（settings.costPrices） */
+  prices?: () => Readonly<Record<string, ModelPrice>> | undefined
+  /** ~/.claude/projects，默认取当前用户的 */
+  claudeProjectsDir?: string
+  /** 项目中会话的实际工作目录（repo / worktree / integration）；缺省按配置推算 */
+  sessionCwds?: (cfg: ProjectConfig) => string[]
+  /** 数据变化（有新增消息）时通知 */
+  onChange?: () => void
+  intervalMs?: number
+  setInterval?: typeof setInterval
+  clearInterval?: typeof clearInterval
+}
+
+export const COST_REFRESH_MS = 60_000
+
+/** 按配置推算各会话的 cwd：repo → repoPath；worktree → worktreeRoot/<role>；integration → worktreeRoot/integration 与 repoPath。 */
+export function defaultSessionCwds(cfg: ProjectConfig): string[] {
+  const dirs = new Set<string>()
+  for (const s of cfg.sessions) {
+    if (s.cwd === 'repo') dirs.add(cfg.repoPath)
+    else if (s.cwd === 'worktree') dirs.add(join(cfg.worktreeRoot, s.role))
+    else {
+      dirs.add(join(cfg.worktreeRoot, 'integration'))
+      dirs.add(cfg.repoPath)
+    }
+  }
+  return [...dirs]
+}
+
+/**
+ * 成本统计服务：每个项目一个 {@link ProjectCostIndex}；订阅者存在时每 60 秒增量扫描，有新增就通知。
+ * 不读取 transcript 的消息正文，不调用任何外部接口。
+ */
+export class CostService {
+  private readonly indexes = new Map<string, ProjectCostIndex>()
+  private readonly subscribers = new Set<number>()
+  private timer: ReturnType<typeof setInterval> | undefined
+  private running = false
+
+  constructor(private readonly deps: CostServiceDeps) {}
+
+  private projectsDir(): string {
+    return this.deps.claudeProjectsDir ?? join(homedir(), '.claude', 'projects')
+  }
+
+  private async readSessions(slug: string): Promise<Record<string, SessionsRecord>> {
+    try {
+      return JSON.parse(await readFile(join(this.deps.projectDir(slug), 'sessions.json'), 'utf8')) as Record<string, SessionsRecord>
+    } catch {
+      return {}
+    }
+  }
+
+  private indexFor(cfg: ProjectConfig): ProjectCostIndex {
+    let idx = this.indexes.get(cfg.slug)
+    if (!idx) {
+      const names = new Set(cfg.sessions.map((s) => this.deps.sessionName(cfg.slug, s.role)))
+      idx = new ProjectCostIndex({
+        dir: join(this.deps.dataDir, 'cost', cfg.slug),
+        transcriptDirs: async () => {
+          const rec = await this.readSessions(cfg.slug)
+          const cwds = new Set([...(this.deps.sessionCwds ?? defaultSessionCwds)(cfg), ...Object.values(rec).flatMap((r) => (r.cwd ? [r.cwd] : []))])
+          return [...cwds].map((c) => join(this.projectsDir(), encodeProjectDir(c)))
+        },
+        isManaged: (n) => names.has(n),
+        knownSessions: async () => {
+          const map = new Map<string, string>()
+          for (const [name, r] of Object.entries(await this.readSessions(cfg.slug))) {
+            if (r.sessionId) map.set(r.sessionId, name)
+            for (const h of r.history ?? []) map.set(h.sessionId, name)
+          }
+          return map
+        }
+      })
+      this.indexes.set(cfg.slug, idx)
+    }
+    return idx
+  }
+
+  /** 增量扫描全部项目；返回是否有新增。 */
+  async refresh(): Promise<boolean> {
+    let added = 0
+    for (const cfg of await this.deps.listProjects()) added += await this.indexFor(cfg).refresh()
+    return added > 0
+  }
+
+  /** 全量重建（可只重建一个项目）。 */
+  async rebuild(slug?: string): Promise<void> {
+    for (const cfg of await this.deps.listProjects()) {
+      if (slug && cfg.slug !== slug) continue
+      await this.indexFor(cfg).rebuild()
+    }
+    this.deps.onChange?.()
+  }
+
+  private async data(only?: readonly string[]): Promise<CostProjectData[]> {
+    const out: CostProjectData[] = []
+    for (const cfg of await this.deps.listProjects()) {
+      if (only && only.length > 0 && !only.includes(cfg.slug)) continue
+      const idx = this.indexFor(cfg)
+      await idx.refresh() // 查询前补一次增量：保证"当下"的数据
+      const sessions = new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role, group: roleGroup(s.role) }]))
+      out.push({
+        slug: cfg.slug,
+        name: cfg.name,
+        records: await idx.all(),
+        events: await this.deps.events(cfg.slug),
+        sessions,
+        tasks: new Map((await this.deps.tasks(cfg.slug)).map((t) => [t.id, { title: t.title, status: t.status }]))
+      })
+    }
+    return out
+  }
+
+  async summary(q: { range: CostRange; projects?: string[] }): Promise<CostSummary> {
+    return costSummary(await this.data(q.projects), q.range, this.deps.prices?.())
+  }
+
+  async byTask(q: { range: CostRange; project?: string }): Promise<CostByTask> {
+    return costByTask(await this.data(q.project ? [q.project] : undefined), q.range, this.deps.prices?.())
+  }
+
+  async timeline(q: CostTimelineQuery): Promise<CostTimeline> {
+    return costTimeline(await this.data(q.project ? [q.project] : undefined), q, this.deps.prices?.())
+  }
+
+  /** 窗口订阅 / 取消订阅；有订阅者时才定时扫描。 */
+  subscribe(windowId: number, active: boolean): void {
+    if (active) this.subscribers.add(windowId)
+    else this.subscribers.delete(windowId)
+    if (this.subscribers.size > 0) this.start()
+    else this.stop()
+  }
+
+  private start(): void {
+    if (this.timer) return
+    this.timer = (this.deps.setInterval ?? setInterval)(() => void this.tick(), this.deps.intervalMs ?? COST_REFRESH_MS)
+  }
+
+  private stop(): void {
+    if (!this.timer) return
+    ;(this.deps.clearInterval ?? clearInterval)(this.timer)
+    this.timer = undefined
+  }
+
+  /** 一次后台扫描；有新增就通知。不抛错。 */
+  async tick(): Promise<void> {
+    if (this.running) return
+    this.running = true
+    try {
+      if (await this.refresh()) this.deps.onChange?.()
+    } catch (e) {
+      console.error('[成本] 扫描失败：', e instanceof Error ? e.message : String(e))
+    } finally {
+      this.running = false
+    }
+  }
+
+  dispose(): void {
+    this.subscribers.clear()
+    this.stop()
+  }
+}
