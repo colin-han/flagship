@@ -1,7 +1,8 @@
 import { request as httpRequest } from 'node:http'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
-import { homedir } from 'node:os'
+import { cpus, homedir, loadavg } from 'node:os'
+import { stat } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../shared/attachments'
@@ -37,6 +38,7 @@ import type {
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
+  SystemLoadInfo,
   SettingsPatch,
   Task,
   WorktreeSetup
@@ -89,12 +91,15 @@ import { loadAppState, serializeAppState, type AppState, type WindowRecord } fro
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
 import { RestartGate } from './restartGate'
+import { DEFAULT_LONGRUN_EXCLUDE, killPlan, scanProcesses, type ProcInfo } from './procScan'
 import { LoginFlow } from './loginFlow'
 import { StaleRestarter } from './staleRestart'
 import type { LoginAction, LoginView } from '../shared/login'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
+import { CostService } from './cost/costService'
+import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../shared/cost'
 import { defaultSessions, defaultWorktreeRoot, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
 
 /** 用户在界面修改 memory 后注入给该会话的通知。 */
@@ -151,6 +156,8 @@ export interface WindowHost {
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
   createWindow: () => number
+  /** 打开（或聚焦）成本面板独立窗口（单例，不绑定项目） */
+  openCostWindow?: () => void
   /** 发系统通知；用户点击时调用 onClick */
   notify: (opts: { title: string; body: string; onClick: () => void }) => void
 }
@@ -189,6 +196,14 @@ export interface AppControllerDeps {
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
   probeMcp?: () => Promise<boolean>
+  /** 测试注入：进程快照、发信号、load average（缺省为真实的 ps / process.kill / os.loadavg） */
+  proc?: {
+    scan?: () => Promise<ProcInfo[]>
+    kill?: (pid: number, signal: NodeJS.Signals) => void
+    loadAvg?: () => { load1: number; cores: number }
+    /** SIGTERM 之后等多久还没退出就 SIGKILL（毫秒，默认 10 秒） */
+    killGraceMs?: number
+  }
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
   /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */
@@ -278,6 +293,7 @@ export class AppController {
   private readonly restartGate: RestartGate
   private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
+  private readonly cost: CostService
   private releaseTimer: ReturnType<typeof setInterval> | undefined
   private undeliveredTimer: ReturnType<typeof setInterval> | undefined
   private reviewTimer: ReturnType<typeof setInterval> | undefined
@@ -399,6 +415,16 @@ export class AppController {
       confirm: (info) => this.confirmRelease(info)
     })
     this.contextReader = deps.readContext ?? createContextReader()
+    this.cost = new CostService({
+      dataDir: deps.paths.dataDir,
+      projectDir: (slug) => deps.paths.projectDir(slug),
+      listProjects: () => new ProjectStore(deps.paths).list(),
+      sessionName: (slug, role) => deps.paths.sessionName(slug, role),
+      events: (slug) => new EventLog(deps.paths.projectDir(slug)).list(),
+      tasks: (slug) => new BoardStore(deps.paths.projectDir(slug), new EventLog(deps.paths.projectDir(slug))).listTasks(),
+      prices: () => deps.settings.costPrices,
+      onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
+    })
     this.watchdog = new Watchdog({
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
@@ -409,11 +435,27 @@ export class AppController {
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
+      discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
+      remindAnswered: (slug, d, minutes) => this.contexts.get(slug)?.bridge.discussionAnsweredReminder(d, minutes),
       updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.branchMerged(slug, branch),
       setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
+      mergeStartedAt: async (cwd) => {
+        try {
+          const rel = (await (deps.update?.git ?? defaultGit)(cwd, ['rev-parse', '--git-path', 'MERGE_HEAD'])).trim()
+          return (await stat(resolve(cwd, rel))).mtimeMs
+        } catch {
+          return undefined // 没有 MERGE_HEAD（或不是 git 目录）
+        }
+      },
+      processes: () => (deps.proc?.scan ?? scanProcesses)(),
+      longRunExclude: () => [...DEFAULT_LONGRUN_EXCLUDE, ...(deps.settings.longRunExclude ?? [])],
+      loadAvg: () => deps.proc?.loadAvg?.() ?? { load1: loadavg()[0], cores: Math.max(1, cpus().length) },
+      setMerging: (slug, session, info) => this.contexts.get(slug)?.sessions.setMerging(session, info),
+      setLongRunning: (slug, session, cmds) => this.contexts.get(slug)?.sessions.setLongRunning(session, cmds),
+      setOverload: (info) => this.setSystemLoad(info),
       report: (r) => this.reportWatchdog(r),
       onError: (m) => console.error(`[巡检] ${m}`)
     })
@@ -682,6 +724,7 @@ export class AppController {
 
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
+    this.cost.subscribe(windowId, false)
     this.pendingDetail.delete(windowId)
     this.loading.delete(windowId)
     if (this.restartBlocked.delete(windowId)) {
@@ -712,6 +755,37 @@ export class AppController {
   forgetWindow(windowId: WindowId): void {
     this.windowGeo.delete(windowId)
     this.focusSeq.delete(windowId)
+  }
+
+  // ---- 成本面板窗口（TK-73）：独立于项目，位置 / 大小单独持久化 ----
+
+  private costGeo: WindowGeometry | undefined
+
+  openCostWindow(): void {
+    this.deps.host.openCostWindow?.()
+  }
+
+  setCostWindowGeometry(geometry: WindowGeometry): void {
+    this.costGeo = geometry
+    this.saveState()
+  }
+
+  /** 上次成本面板窗口的位置 / 大小（没有记录为 undefined）。 */
+  async costWindowToRestore(): Promise<WindowGeometry | undefined> {
+    try {
+      const w = (await loadAppState(this.stateFile)).costWindow
+      if (!w) return undefined
+      this.costGeo = { bounds: w.bounds, isMaximized: w.isMaximized, isFullScreen: w.isFullScreen, ...(w.displayId === undefined ? {} : { displayId: w.displayId }) }
+      return this.costGeo
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 点击成本面板里的任务号：在对应项目的窗口里打开任务详情（项目窗口未打开就先打开）。 */
+  async openTaskInProject(slug: string, taskId: string): Promise<void> {
+    validateSlug(slug)
+    await this.revealProject(slug, taskId)
   }
 
   /** 立即把窗口状态写盘并等待完成（重启 / 退出前调用）。 */
@@ -808,6 +882,7 @@ export class AppController {
       state.windows = ids.map((id) => ({ slug: this.bindings.get(id) ?? null, ...(this.windowGeo.get(id) as WindowGeometry) }))
     }
     if (this.unstopped.length > 0) state.unstopped = this.unstopped
+    if (this.costGeo) state.costWindow = this.costGeo
     this.stateChain = this.stateChain
       .then(() => writeFileAtomic(this.stateFile, serializeAppState(state)))
       .catch((e: unknown) => this.reportAppError(`保存 ${this.stateFile} 失败：${errMsg(e)}`))
@@ -1118,7 +1193,7 @@ export class AppController {
 
   async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus): Promise<void> {
     const ctx = this.requireBound(windowId)
-    const d = await ctx.board.replyDiscussion(id, USER, body, status)
+    const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
     ctx.bridge.discussionReplied(d, body)
   }
 
@@ -1250,6 +1325,28 @@ export class AppController {
     }
   }
 
+  // ---- 成本统计（TK-72） ----
+
+  costSummary(q: { range: CostRange; projects?: string[] }): Promise<CostSummary> {
+    return this.cost.summary(q)
+  }
+
+  costByTask(q: { range: CostRange; project?: string }): Promise<CostByTask> {
+    return this.cost.byTask(q)
+  }
+
+  costTimeline(q: CostTimelineQuery): Promise<CostTimeline> {
+    return this.cost.timeline(q)
+  }
+
+  costSubscribe(windowId: WindowId, active: boolean): void {
+    this.cost.subscribe(windowId, active)
+  }
+
+  costRebuild(project?: string): Promise<void> {
+    return this.cost.rebuild(project)
+  }
+
   // ---- 会话 context 占用（TK-54） ----
 
   /** 开始低频（约 15 秒）轮询各存活会话的 context 占用（读 transcript 末尾，读不到就留空）。 */
@@ -1277,6 +1374,72 @@ export class AppController {
     } finally {
       this.checkingContext = false
     }
+  }
+
+  // ---- 系统过载与长时间运行的命令（TK-75） ----
+
+  private systemLoad: SystemLoadInfo | undefined
+
+  /** 系统过载状态变化时推送给所有窗口（界面顶部提示）。 */
+  private setSystemLoad(info: SystemLoadInfo | undefined): void {
+    if (JSON.stringify(info) === JSON.stringify(this.systemLoad)) return
+    this.systemLoad = info
+    this.deps.host.broadcast(IPC_PUSH.systemLoad, info ?? null)
+  }
+
+  async getSystemLoad(): Promise<SystemLoadInfo | null> {
+    return this.systemLoad ?? null
+  }
+
+  /**
+   * 终止会话下一个长时间运行的命令（用户在左栏点【终止】）：确认后对该命令的进程组发 SIGTERM（与会话共用进程组时只终止该命令的进程树，
+   * 不会连会话一起杀掉），10 秒后仍在运行再 SIGKILL，并给会话注入通知。只允许终止该会话的子孙进程；不会自动终止。
+   */
+  async killCommand(windowId: WindowId, role: string, pid: number): Promise<{ ok: boolean; detail?: string }> {
+    const ctx = this.requireBound(windowId)
+    const rt = ctx.sessions.list().find((s) => s.role === role)
+    if (!rt || rt.pid === undefined) throw new Error(`会话 ${role} 没有运行中的进程`)
+    const cmd = rt.longRunning?.find((c) => c.pid === pid)
+    if (!cmd) throw new Error('该命令已经不在运行（或不再是长时间运行的命令）')
+    const ok = await this.deps.host.confirm(windowId, {
+      message: `终止 ${rt.name} 下的命令 ${cmd.summary}？`,
+      detail: `已运行 ${cmd.minutes} 分钟（CPU ${cmd.cpu}%）。\n${cmd.command}\n\n将发送 SIGTERM，10 秒后仍在运行则 SIGKILL，并通知该会话。`,
+      confirmLabel: '终止'
+    })
+    if (!ok) return { ok: false, detail: '已取消' }
+    const procs = await (this.deps.proc?.scan ?? scanProcesses)()
+    const plan = killPlan(procs, rt.pid, pid, procs.find((x) => x.pid === process.pid)?.pgid ?? 0)
+    if (plan.kind === 'refuse') throw new Error(`无法终止：${plan.reason}`)
+    const send = this.deps.proc?.kill ?? ((p: number, s: NodeJS.Signals) => void process.kill(p, s))
+    const signal = (sig: NodeJS.Signals): void => {
+      const targets = plan.kind === 'group' ? [-plan.pgid] : plan.pids
+      for (const t of targets) {
+        try {
+          send(t, sig)
+        } catch {
+          // 进程已退出
+        }
+      }
+    }
+    const alive = (): boolean => {
+      const targets = plan.kind === 'group' ? [-plan.pgid] : plan.pids
+      return targets.some((t) => {
+        try {
+          send(t, 0 as unknown as NodeJS.Signals)
+          return true
+        } catch {
+          return false
+        }
+      })
+    }
+    signal('SIGTERM')
+    const timer = setTimeout(() => {
+      if (alive()) signal('SIGKILL')
+    }, this.deps.proc?.killGraceMs ?? 10_000)
+    timer.unref?.()
+    this.injectorFor(ctx, rt.name).enqueueOnce(`cmd-killed:${pid}`, `[flagship-event] 你在后台运行的命令 ${cmd.summary} 已被用户终止（运行 ${cmd.minutes} 分钟）`)
+    await ctx.events.append({ actor: USER, kind: 'session_status', ref: rt.name, text: `已终止 ${rt.name} 下的命令 ${cmd.summary}（运行 ${cmd.minutes} 分钟）` }).catch(() => undefined)
+    return { ok: true }
   }
 
   // ---- 会话异常巡检（TK-36）与任务状态一致性（TK-49） ----
@@ -1787,6 +1950,13 @@ export class AppController {
     }
   }
 
+  /** 处理游离会话（同名但不受 app 管理的后台会话）：停止 / 改由 app 管理 / 忽略（TK-70）。 */
+  async strayAction(windowId: WindowId, role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    if (!ctx.sessions.list().some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+    await ctx.sessions.handleStray(role, action)
+  }
+
   // ---- agent 需要重新登录（TK-63） ----
 
   /** 用该 profile 的环境探测凭据是否有效；CLI 没有实现探测（测试替身）时视为有效。 */
@@ -2112,6 +2282,7 @@ export class AppController {
     this.watchdogTimer = undefined
     if (this.staleTimer) clearInterval(this.staleTimer)
     this.staleTimer = undefined
+    this.cost.dispose()
     if (this.contextTimer) clearInterval(this.contextTimer)
     this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)

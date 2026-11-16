@@ -80,6 +80,8 @@ function entry(name: string): AgentListEntry {
 
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
   return new AppController({
+    // 不跑真实的 ps：进程快照为空、负载正常
+    proc: { scan: async () => [], loadAvg: () => ({ load1: 0, cores: 8 }) },
     ...extra,
     paths,
     settings: { claudePath: '/bin/claude', ...extra.settings },
@@ -834,6 +836,24 @@ describe('resolveMcp 不依赖窗口', () => {
   })
 })
 
+describe('讨论"已回答"状态 (TK-71)', () => {
+  it('用户在等待回答的讨论里回复 → 已回答（不发通知）；显式状态优先；agent 回复不触发', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    const d = await ctx?.board.createDiscussion({ title: '问用户', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
+    const id = d?.id ?? ''
+    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    await ctx?.board.replyDiscussion(id, 'alpha-architect', '追问')
+    expect((await controller.listDiscussions(1)).find((x) => x.id === id)?.status).toBe('needs-user')
+    await controller.replyDiscussion(1, id, '我的回答')
+    expect((await controller.listDiscussions(1)).find((x) => x.id === id)?.status).toBe('answered')
+    expect(notifications).toHaveLength(1)
+    await ctx?.board.replyDiscussion(id, 'alpha-architect', '再问', 'needs-user')
+    await controller.replyDiscussion(1, id, '定了', 'settled')
+    expect((await controller.listDiscussions(1)).find((x) => x.id === id)?.status).toBe('settled')
+  })
+})
+
 describe('系统通知 (D4)', () => {
   const mcpCtx = (): ReturnType<typeof controller.resolveMcp> => controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
 
@@ -1282,6 +1302,16 @@ describe('agent 需要重新登录 (TK-63)', () => {
   })
 })
 
+describe('游离会话（TK-70 接线）', () => {
+  it('strayAction：角色不属于当前项目 / 窗口没有项目时报错；没有游离会话时为空操作', async () => {
+    await expect(controller.strayAction(9, 'worker-1', 'stop')).rejects.toThrow('尚未打开项目')
+    await controller.openProject(1, 'alpha')
+    await expect(controller.strayAction(1, 'nobody', 'stop')).rejects.toThrow('不属于当前项目')
+    await controller.strayAction(1, 'worker-1', 'stop')
+    expect(stopped).toEqual([])
+  })
+})
+
 describe('提示词落后的会话自动重启（TK-65 接线）', () => {
   it('窗口里的终端输入被记为用户键入（自动重启据此避开）；app 自己的注入不算', async () => {
     await controller.openProject(1, 'alpha')
@@ -1560,6 +1590,36 @@ describe('state.json 持久化与恢复', () => {
     await vi.waitFor(async () =>
       expect((await readState() as { windows: Array<{ slug: string | null }> }).windows.map((w) => w.slug)).toEqual(['beta', null])
     )
+  })
+
+  it('成本面板窗口（TK-73）：位置 / 大小单独存入 state.json，不混进项目窗口；重启后可读回', async () => {
+    const geo = { bounds: { x: 10, y: 20, width: 1000, height: 700 }, isMaximized: false, isFullScreen: false, displayId: 2 }
+    controller.setCostWindowGeometry(geo)
+    await controller.saveWindowStateNow()
+    const state = (await readState()) as { costWindow?: unknown; windows?: unknown }
+    expect(state.costWindow).toEqual(geo)
+    expect(state.windows).toBeUndefined()
+    controller.dispose()
+    controller = makeController()
+    await expect(controller.costWindowToRestore()).resolves.toEqual(geo)
+    await expect(controller.windowsToRestore()).resolves.toEqual([])
+    await writeFile(stateFile(), '{oops')
+    await expect(controller.costWindowToRestore()).resolves.toBeUndefined()
+  })
+
+  it('成本面板：openCostWindow 交给宿主；点击任务号在对应项目窗口打开详情（已打开则聚焦，未打开则新建窗口并暂存引用）', async () => {
+    const opened: number[] = []
+    host.openCostWindow = () => void opened.push(1)
+    controller.openCostWindow()
+    delete host.openCostWindow
+    expect(opened).toEqual([1])
+    await controller.openProject(1, 'alpha')
+    sent = []
+    focused.length = 0
+    await controller.openTaskInProject('alpha', 'TK-5')
+    expect(focused).toContain(1)
+    expect(sentTo(1, IPC_PUSH.openDetail)[0].args).toEqual(['TK-5'])
+    await expect(controller.openTaskInProject('Bad Slug', 'TK-1')).rejects.toThrow()
   })
 
   it('windowsToRestore：按 state.json 的 windows 恢复位置与项目；旧格式按项目各开一个窗口；没有文件时为空', async () => {

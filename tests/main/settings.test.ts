@@ -21,6 +21,16 @@ describe('parseSettings 校验', () => {
       parseSettings({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 }, f)
     ).toMatchObject({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 })
   })
+  it('costPrices：模型 → 四项非负单价，其余报错（TK-72）', () => {
+    const price = { input: 1, output: 2, cacheWrite: 3, cacheRead: 0.5 }
+    expect(parseSettings({ costPrices: { 'claude-x': price } }, f).costPrices).toEqual({ 'claude-x': price })
+    expect(parseSettings({ costPrices: { 'claude-x': { input: 1 } } }, f).costPrices).toEqual({ 'claude-x': { input: 1, output: 0, cacheWrite: 0, cacheRead: 0 } })
+    expect(parseSettings({}, f).costPrices).toBeUndefined()
+    expect(() => parseSettings({ costPrices: { x: { input: -1 } } }, f)).toThrow('costPrices.x.input')
+    expect(() => parseSettings({ costPrices: { x: { bogus: 1 } } }, f)).toThrow('不支持字段 bogus')
+    expect(() => parseSettings({ costPrices: [] }, f)).toThrow('costPrices')
+  })
+
   it('contextWindow：default / extended 为正整数，其余报错（TK-54）', () => {
     expect(parseSettings({ contextWindow: { default: 128000, extended: 2000000 } }, f).contextWindow).toEqual({ default: 128000, extended: 2000000 })
     expect(parseSettings({}, f).contextWindow).toBeUndefined()

@@ -24,6 +24,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
   - **项目目标**（markdown）。
 - 项目创建后，app 按用户配置创建和管理项目所需的 git worktree。
 - 可选 **worktree 初始化命令**（`worktreeSetup`）：每次新建 worktree 后在其中执行，用于挂载嵌套子仓库等（如 elm-workspace 的 `./scripts/bootstrap.sh`，TK-40）。
+- 可选 **release branch**（发布分支，TK-66）：在新项目表单 / 项目设置中选择；留空表示与主工作分支相同。设置后任务多出"待发布"阶段，右栏 Git 段显示主工作分支与它的差异；flagship 自身为 `main`，自动更新以它为准。
 - 可选 **项目级附加提示词**（`extraPrompts`）：按通用 / worker / 角色追加项目专属约定，优先于内置通用规则，但不能覆盖 git 纪律中的禁止项（TK-44）。
 
 ### 3.1.1 agent 生命周期（2026-11-13 用户定，TK-46）
@@ -57,6 +58,32 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 - **infra 组**：triage、reviewer、task-manager、worker manager 等基础设施会话。左栏默认折叠，折叠时仍显示异常标记。
 - **worker 组**：architect 与 worker-N 等执行实质工作的会话。
+
+### 3.2.1 任务与讨论状态（2026-11-16）
+
+**任务**
+
+| 状态 | 显示 | 说明 |
+|---|---|---|
+| todo | 待认领 | 由 task-manager 派单（TK-58） |
+| in_progress | 执行中 | `task_claim` 即进入（TK-48） |
+| review / rejected | 待合并 / 已打回 | 打回为中性样式（TK-59） |
+| merged | 设置了 release branch 时显示"**待发布**"，否则显示"已完成" | 已合并到主工作分支 |
+| released | 已完成 | 合并提交已进入 release branch，由 app 按 git 自动判定，agent 不能手动设置（TK-67） |
+| done | 已完成 | 无分支任务（发布、导入等），从未进入 review（TK-35） |
+| cancelled | 已取消 | |
+
+**讨论**：needs-user 等待回答 →（用户回复后自动）**answered 已回答** →（agent 确认无后续问题）settled 已定论；需要追问时回到 needs-user，会话之间继续讨论用 discussing（TK-71）。
+
+### 3.2.2 协作约定
+
+- **派单**由 task-manager 负责：用 MCP `worker_list()` 实时查询闲置 worker，按 taskFilter 匹配；architect 建任务后不直接派单（TK-58）。
+- **协作对象实时查询**：提示词不内嵌团队名单，需要联系其他会话时先调用 `agent_list()`（TK-64）。名单变化不会让提示词版本落后；提示词因规则或配置变化落后时，会话在空闲时自动重启（TK-65）。
+- 用户需要回答的问题一律走 `question_to_user` / 讨论，知会用 `message_to_user`（TK-30）。
+
+### 3.2.3 成本面板（TK-72、TK-73，D-6）
+
+独立于项目的窗口，按项目 / agent / 任务查看消耗，含每日消耗曲线（总计及各模块：triage、architect、worker、reviewer、task-manager）。金额按 API 等价价格估算（价格表可在设置中修改），只读取 transcript 中的 token 用量、模型与时间，不读消息正文、不上传数据。任务归集按执行时间窗口；infra 会话计入"调度开销"，architect 未归属到任务的部分计入"需求与架构"。
 
 ### 3.3 项目初始化时创建的实体
 

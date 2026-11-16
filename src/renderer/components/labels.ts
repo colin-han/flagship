@@ -1,7 +1,8 @@
 import type { DiscussionStatus, TaskStatus } from '@shared/types'
 
 export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
-  'needs-user': '待你回复',
+  'needs-user': '等待回答',
+  answered: '已回答',
   discussing: '讨论中',
   settled: '已定论'
 }

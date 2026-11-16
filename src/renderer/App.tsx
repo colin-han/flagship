@@ -13,6 +13,8 @@ import { RestartNotice } from './components/RestartNotice'
 import { AppLocationBanner } from './components/AppLocationBanner'
 import { RestartDialog } from './components/RestartDialog'
 import { LoginPrompt } from './components/LoginPrompt'
+import { StrayDialog } from './components/StrayDialog'
+import { OverloadBanner } from './components/OverloadBanner'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -73,6 +75,8 @@ export function App(): React.JSX.Element {
       <AppLocationBanner />
       <RestartDialog />
       <LoginPrompt />
+      <StrayDialog />
+      <OverloadBanner />
       {stopping ? (
         <div className="stopping-overlay" role="status">
           正在停止 agent…

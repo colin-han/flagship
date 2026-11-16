@@ -1,3 +1,4 @@
+import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
   AppSettings,
@@ -11,6 +12,7 @@ import type {
   SessionRuntime,
   SettingsPatch,
   Task,
+  SystemLoadInfo,
   WatchdogThresholds,
   WorktreeSetup
 } from './types'
@@ -128,6 +130,20 @@ export interface FlagshipApi {
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
   sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
+  /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
+  costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
+  /** 按任务汇总，附调度开销 / 需求与架构 / 未归属。 */
+  costByTask(query: { range: CostRange; project?: string }): Promise<CostByTask>
+  costTimeline(query: CostTimelineQuery): Promise<CostTimeline>
+  /** 订阅 / 取消订阅成本更新（有订阅窗口时后台每 60 秒增量扫描，有新增就推送 costUpdated）。 */
+  costSubscribe(active: boolean): Promise<void>
+  /** 全量重建成本索引（可只重建一个项目）。 */
+  costRebuild(project?: string): Promise<void>
+  onCostUpdated(cb: () => void): Unsubscribe
+  /** 打开（或聚焦）成本面板独立窗口 */
+  openCostWindow(): Promise<void>
+  /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */
+  openTaskInProject(project: string, taskId: string): Promise<void>
   /** 保存粘贴的图片（png / jpeg / gif / webp，≤10MB）到项目附件目录，返回绝对路径 */
   saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
   /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
@@ -186,6 +202,8 @@ export interface FlagshipApi {
   getLoginState(): Promise<LoginView>
   /** 登录流程的用户操作：登录 / 稍后 / 取消 / 重新登录 / 重启失败会话 / 忽略 */
   loginAction(action: LoginAction): Promise<void>
+  /** 处理同名游离会话：stop 停止 / adopt 改由 app 管理并停止当前受管会话 / ignore 本次运行不再提示 */
+  strayAction(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void>
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listEnvProfiles(): Promise<string[]>
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
@@ -220,6 +238,11 @@ export interface FlagshipApi {
   /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */
   onRestartGate(cb: (view: GateView) => void): Unsubscribe
   getRestartGate(): Promise<GateView>
+  /** 系统过载状态（null = 正常） */
+  onSystemLoad(cb: (info: SystemLoadInfo | null) => void): Unsubscribe
+  getSystemLoad(): Promise<SystemLoadInfo | null>
+  /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
+  killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */
   onLoginState(cb: (v: LoginView) => void): Unsubscribe
   /** 批量重启的进度 */
@@ -285,12 +308,22 @@ export const IPC = {
   updateProjectSettings: 'flagship:updateProjectSettings',
   restartAllSessions: 'flagship:restartAllSessions',
   restartSessions: 'flagship:restartSessions',
+  strayAction: 'flagship:strayAction',
   getLoginState: 'flagship:getLoginState',
+  getSystemLoad: 'flagship:getSystemLoad',
+  killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',
+  costSummary: 'flagship:costSummary',
+  costByTask: 'flagship:costByTask',
+  costTimeline: 'flagship:costTimeline',
+  costSubscribe: 'flagship:costSubscribe',
+  openCostWindow: 'flagship:openCostWindow',
+  openTaskInProject: 'flagship:openTaskInProject',
+  costRebuild: 'flagship:costRebuild',
   switchToInstalled: 'flagship:switchToInstalled',
   relaunchApp: 'flagship:relaunchApp',
   dismissUpdateNotice: 'flagship:dismissUpdateNotice',
@@ -313,10 +346,12 @@ export const IPC_PUSH = {
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
+  costUpdated: 'flagship:push:costUpdated',
   settingsChanged: 'flagship:push:settingsChanged',
   stopping: 'flagship:push:stopping',
   restartProgress: 'flagship:push:restartProgress',
   loginState: 'flagship:push:loginState',
+  systemLoad: 'flagship:push:systemLoad',
   openRestartDialog: 'flagship:push:openRestartDialog',
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',

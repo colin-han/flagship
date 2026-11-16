@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SessionRuntime, SessionStatus, Task } from '../../src/shared/types'
+import type { LongRunningCmd, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
 import {
   DEFAULT_WATCHDOG,
   Watchdog,
@@ -9,7 +9,9 @@ import {
   type WatchdogProject,
   type WatchdogReport
 } from '../../src/main/watchdog'
+import type { ProcInfo } from '../../src/main/procScan'
 import { classifyEvent } from '../../src/main/notifier'
+import type { Discussion } from '../../src/shared/types'
 
 const MIN = 60_000
 const T0 = 1_000_000_000
@@ -537,5 +539,167 @@ describe('疑似卡住的会话状态 (TK-65)', () => {
     clock.t = T0 + 15 * MIN // busy 才 15 分钟
     await wd.tick()
     expect(out.get('p-worker-1')).toBeUndefined()
+  })
+})
+
+describe('已回答的讨论超时提醒', () => {
+  const disc = (id: string, status: Discussion['status'], updatedAt: number): Discussion => ({
+    id,
+    title: id,
+    status,
+    createdBy: 'a',
+    subscribers: ['p-architect'],
+    createdAt: new Date(T0).toISOString(),
+    updatedAt: new Date(updatedAt).toISOString(),
+    body: '',
+    linkedDocs: []
+  })
+
+  function setup(list: Discussion[]): { wd: Watchdog; clock: { t: number }; reminded: string[]; list: Discussion[] } {
+    const clock = { t: T0 }
+    const reminded: string[] = []
+    const wd = new Watchdog({
+      thresholds: DEFAULT_WATCHDOG,
+      now: () => clock.t,
+      projects: () => [{ slug: 'p', sessions: [], manuallyStopped: new Set(), anchor: 'p-triage' }],
+      lastOutputAt: () => undefined,
+      probeMcp: () => Promise.resolve(true),
+      gitDirty: () => Promise.resolve(false),
+      discussions: () => Promise.resolve(list),
+      remindAnswered: (_slug, d) => void reminded.push(d.id),
+      report: () => undefined,
+      setAlert: () => undefined
+    })
+    return { wd, clock, reminded, list }
+  }
+
+  it('answered 超过 30 分钟提醒一次；之后不重复；其他状态不提醒', async () => {
+    const h = setup([disc('D-1', 'answered', T0), disc('D-2', 'needs-user', T0), disc('D-3', 'settled', T0)])
+    h.clock.t = T0 + 29 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual([])
+    h.clock.t = T0 + 31 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual(['D-1'])
+    h.clock.t = T0 + 90 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual(['D-1']) // 同一讨论只提醒一次
+  })
+
+  it('订阅者有后续动作（updatedAt 刷新）则重新计时；离开 answered 后再次进入可再提醒', async () => {
+    const h = setup([disc('D-1', 'answered', T0)])
+    h.clock.t = T0 + 20 * MIN
+    h.list[0] = disc('D-1', 'answered', T0 + 20 * MIN) // 有人回复过
+    h.clock.t = T0 + 40 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual([]) // 距最近动作仅 20 分钟
+    h.list[0] = disc('D-1', 'settled', T0 + 41 * MIN)
+    h.clock.t = T0 + 42 * MIN
+    await h.wd.tick() // 离开 answered：清除提醒记录
+    h.list[0] = disc('D-1', 'answered', T0 + 50 * MIN)
+    h.clock.t = T0 + 90 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual(['D-1'])
+  })
+})
+
+describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () => {
+  const reviewer = (extra: Partial<SessionRuntime> = {}): SessionRuntime => session('reviewer', 'busy', { cwd: '/integration', pid: 1, ...extra })
+  const reviewTask = { id: 'TK-9', status: 'review' } as Task
+  const proc = (pid: number, ppid: number, command: string, elapsedMs = 0, cpu = 0): ProcInfo => ({ pid, ppid, pgid: ppid, elapsedMs, cpu, command })
+
+  function mh(over: Partial<WatchdogDeps> = {}) {
+    const merging: Array<{ session: string; info: { taskId?: string; minutes: number } | undefined }> = []
+    const longs: Array<LongRunningCmd[] | undefined> = []
+    const overload: Array<SystemLoadInfo | undefined> = []
+    const mergeAt = { v: undefined as number | undefined }
+    const procs = { v: [] as ProcInfo[] }
+    const load = { v: 0 }
+    const h = harness([reviewer()], {
+      tasks: () => Promise.resolve([reviewTask]),
+      mergeStartedAt: () => Promise.resolve(mergeAt.v),
+      processes: () => Promise.resolve(procs.v),
+      loadAvg: () => ({ load1: load.v, cores: 4 }),
+      setMerging: (_s, session, info) => void merging.push({ session, info }),
+      setLongRunning: (_s, _n, cmds) => void longs.push(cmds),
+      setOverload: (i) => void overload.push(i),
+      ...over
+    })
+    h.state.dirty = true
+    return { h, merging, longs, overload, mergeAt, procs, load }
+  }
+
+  it('有 MERGE_HEAD 且有 review 任务：显示合并进行中，不报"集成目录不干净"', async () => {
+    const x = mh()
+    x.mergeAt.v = T0
+    await x.h.wd.tick()
+    x.h.clock.t = T0 + 15 * MIN
+    await x.h.wd.tick()
+    expect(x.h.reports).toEqual([])
+    expect(x.merging.at(-1)?.info).toEqual({ taskId: 'TK-9', minutes: 15 })
+  })
+
+  it('合并超过 30 分钟：提示合并长时间未完成，并带上它下面运行的命令', async () => {
+    const x = mh()
+    x.mergeAt.v = T0
+    x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 25 * MIN, 80)]
+    x.h.clock.t = T0 + 31 * MIN
+    await x.h.wd.tick()
+    expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toMatch(/TK-9.*31 分钟.*yarn test/)
+  })
+
+  it('没有 MERGE_HEAD（真的不干净）：仍走原来的 dirty 逻辑', async () => {
+    const x = mh()
+    await x.h.wd.tick()
+    x.h.clock.t = T0 + 11 * MIN
+    await x.h.wd.tick()
+    expect(x.h.reports[0]).toMatchObject({ key: 'dirty:p', label: '集成目录不干净' })
+    expect(x.merging.at(-1)?.info).toBeUndefined()
+  })
+
+  it('长时间运行命令：超过 15 分钟才报，排除常驻进程，同一命令去重，不自动终止', async () => {
+    const x = mh()
+    x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN), proc(3, 1, 'node mcp-server', 99 * MIN), proc(4, 1, 'sleep 1', MIN)]
+    await x.h.wd.tick()
+    const reps = x.h.reports.filter((r) => r.label === '命令长时间运行')
+    expect(reps).toHaveLength(1)
+    expect(reps[0].key).toBe('longcmd:p-reviewer:2')
+    expect(x.longs.at(-1)?.map((c) => c.pid)).toEqual([2])
+    x.h.clock.t = T0 + MIN
+    await x.h.wd.tick()
+    expect(x.h.reports.filter((r) => r.label === '命令长时间运行')).toHaveLength(1)
+  })
+
+  it('离线会话没有长时间运行命令', async () => {
+    const x = mh()
+    x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN)]
+    set(x.h, 'reviewer', 'offline')
+    await x.h.wd.tick()
+    expect(x.longs.at(-1)).toBeUndefined()
+  })
+
+  it('系统过载：load 持续超过 核数×2 满 10 分钟才提示（附 top5），恢复后清除', async () => {
+    const x = mh()
+    x.load.v = 20
+    x.procs.v = Array.from({ length: 7 }, (_, i) => proc(100 + i, 0, `yes${i}`, 0, 100 - i))
+    await x.h.wd.tick()
+    x.h.clock.t = T0 + 5 * MIN
+    await x.h.wd.tick()
+    expect(x.overload.filter(Boolean)).toEqual([])
+    x.h.clock.t = T0 + 11 * MIN
+    await x.h.wd.tick()
+    const info = x.overload.at(-1)
+    expect(info).toMatchObject({ load: 20, cores: 4, minutes: 11 })
+    expect(info?.top).toHaveLength(5)
+    x.load.v = 1
+    await x.h.wd.tick()
+    expect(x.overload.at(-1)).toBeUndefined()
+  })
+
+  it('进程快照失败只记日志，不影响其他巡检', async () => {
+    const errors: string[] = []
+    const x = mh({ processes: () => Promise.reject(new Error('ps 坏了')), onError: (m) => void errors.push(m) })
+    await x.h.wd.tick()
+    expect(errors[0]).toContain('ps 坏了')
   })
 })

@@ -161,10 +161,13 @@ export class BoardStore {
     id: string,
     author: string,
     body: string,
-    status?: DiscussionStatus
+    status?: DiscussionStatus,
+    opts: { answerIfNeedsUser?: boolean } = {}
   ): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
+      // 用户回复且没有显式选择状态：等待回答 → 已回答（读状态与写入在同一把锁内，避免与 agent 的状态更新撞车）。
+      if (status === undefined && opts.answerIfNeedsUser && doc.status === 'needs-user') status = 'answered'
       const now = new Date()
       const entry = `### ${formatMinute(now)} · ${author}\n\n${body.trimEnd()}\n`
       doc.body = `${doc.body.trimEnd()}\n\n${entry}`

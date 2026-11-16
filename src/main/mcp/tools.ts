@@ -45,7 +45,7 @@ async function guarded(fn: () => Promise<string>): Promise<ToolResult> {
   }
 }
 
-const discussionStatus = z.enum(['needs-user', 'discussing', 'settled'])
+const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
 const taskStatus = z.enum([
   'todo',
   'claimed',

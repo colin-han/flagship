@@ -1,0 +1,150 @@
+import { execFile } from 'node:child_process'
+
+/** 一个进程的快照（来自 `ps`）。 */
+export interface ProcInfo {
+  pid: number
+  ppid: number
+  pgid: number
+  /** 已运行毫秒数 */
+  elapsedMs: number
+  /** 瞬时 CPU 占用百分比（ps 的 %cpu，多核可超过 100） */
+  cpu: number
+  command: string
+}
+
+/** `ps` 的 etime 字段：`[[dd-]hh:]mm:ss` → 毫秒；格式不对返回 undefined。 */
+export function parseEtime(s: string): number | undefined {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(s.trim())
+  if (!m) return undefined
+  const [, d, h, mi, se] = m
+  return (((Number(d ?? 0) * 24 + Number(h ?? 0)) * 60 + Number(mi)) * 60 + Number(se)) * 1000
+}
+
+/** 解析 `ps -axo pid=,ppid=,pgid=,etime=,pcpu=,command=` 的输出；坏行跳过。 */
+export function parsePs(out: string): ProcInfo[] {
+  const procs: ProcInfo[] = []
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(.*\S)\s*$/.exec(line)
+    if (!m) continue
+    const elapsedMs = parseEtime(m[4])
+    if (elapsedMs === undefined) continue
+    procs.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), elapsedMs, cpu: Number(m[5]), command: m[6] })
+  }
+  return procs
+}
+
+/** 默认排除的常驻子进程（MCP server、语言服务等）：命令里包含任一子串就不算"长时间运行的命令"。 */
+export const DEFAULT_LONGRUN_EXCLUDE: readonly string[] = [
+  'claude-mermaid',
+  'tsserver',
+  'typescript-language-server',
+  'language-server',
+  'mcp-server',
+  '@modelcontextprotocol',
+  ' --mcp',
+  'mcp-remote',
+  'playwright-mcp'
+]
+
+const matches = (command: string, patterns: readonly string[]): boolean => patterns.some((p) => p !== '' && command.includes(p))
+
+/**
+ * root 进程的子孙进程（不含 root 自己）。命中排除列表的进程连同它的整棵子树一起跳过
+ * （MCP server 启动的 helper 也不算）。
+ */
+export function descendantsOf(procs: readonly ProcInfo[], rootPid: number, exclude: readonly string[] = DEFAULT_LONGRUN_EXCLUDE): ProcInfo[] {
+  const children = new Map<number, ProcInfo[]>()
+  for (const p of procs) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p])
+  const out: ProcInfo[] = []
+  const seen = new Set<number>([rootPid])
+  const walk = (pid: number): void => {
+    for (const c of children.get(pid) ?? []) {
+      if (seen.has(c.pid)) continue
+      seen.add(c.pid)
+      if (matches(c.command, exclude)) continue
+      out.push(c)
+      walk(c.pid)
+    }
+  }
+  walk(rootPid)
+  return out
+}
+
+/** 命令摘要：前两个词（去掉路径前缀），超长截断；如 `pnpm test:changed`。 */
+export function summarizeCommand(command: string, max = 60): string {
+  const words = command.trim().split(/\s+/)
+  const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
+  let head = base(words[0] ?? '')
+  // node / python / sh 之类的解释器：摘要取脚本名
+  if (/^(node|python3?|bash|sh|zsh|ruby)$/.test(head) && words[1] && !words[1].startsWith('-')) head = `${head} ${base(words[1])}`
+  const rest = words.slice(head.includes(' ') ? 2 : 1).filter((w) => !w.startsWith('-')).slice(0, 1)
+  const s = [head, ...rest].join(' ')
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s
+}
+
+export interface LongRunning {
+  pid: number
+  pgid: number
+  summary: string
+  command: string
+  minutes: number
+  cpu: number
+  /** 开始时间（毫秒时间戳，按快照时刻推算） */
+  startedAt: number
+}
+
+/** root 的子孙进程里运行超过 minMs 的命令（按运行时间从长到短）。 */
+export function longRunning(procs: readonly ProcInfo[], rootPid: number, minMs: number, exclude: readonly string[], now: number): LongRunning[] {
+  return descendantsOf(procs, rootPid, exclude)
+    .filter((p) => p.elapsedMs >= minMs)
+    .sort((a, b) => b.elapsedMs - a.elapsedMs)
+    .map((p) => ({
+      pid: p.pid,
+      pgid: p.pgid,
+      summary: summarizeCommand(p.command),
+      command: p.command.slice(0, 2000),
+      minutes: Math.floor(p.elapsedMs / 60_000),
+      cpu: p.cpu,
+      startedAt: now - p.elapsedMs
+    }))
+}
+
+/** CPU 占用最高的 n 个进程（摘要，不含完整命令）。 */
+export function topCpu(procs: readonly ProcInfo[], n: number): Array<{ pid: number; cpu: number; summary: string }> {
+  return [...procs]
+    .filter((p) => p.cpu > 0)
+    .sort((a, b) => b.cpu - a.cpu)
+    .slice(0, n)
+    .map((p) => ({ pid: p.pid, cpu: p.cpu, summary: summarizeCommand(p.command) }))
+}
+
+/**
+ * 终止一个命令的方案：只允许终止会话进程的子孙；
+ * 命令自己有独立的进程组（pgid 不是会话进程的、也不是 app 的）时对整个进程组发信号；
+ * 否则（与会话共用进程组，对组发信号会连会话一起杀掉）只终止该命令的进程树。
+ */
+export function killPlan(
+  procs: readonly ProcInfo[],
+  sessionPid: number,
+  targetPid: number,
+  selfPgid: number
+): { kind: 'group'; pgid: number } | { kind: 'tree'; pids: number[] } | { kind: 'refuse'; reason: string } {
+  const sessionProc = procs.find((p) => p.pid === sessionPid)
+  const target = procs.find((p) => p.pid === targetPid)
+  if (!sessionProc || !target) return { kind: 'refuse', reason: '进程已经不存在' }
+  // 判断归属时不套用排除列表（用户明确要终止的就是它）。
+  const tree = descendantsOf(procs, sessionPid, [])
+  if (!tree.some((p) => p.pid === targetPid)) return { kind: 'refuse', reason: '该进程不是这个会话的子孙进程' }
+  if (target.pgid !== sessionProc.pgid && target.pgid !== selfPgid && target.pgid > 1) return { kind: 'group', pgid: target.pgid }
+  return { kind: 'tree', pids: [target.pid, ...descendantsOf(procs, target.pid, []).map((p) => p.pid)] }
+}
+
+/** 默认的进程快照：`ps`（macOS / Linux 通用的 BSD 风格参数）。失败时抛出。 */
+export function scanProcesses(timeoutMs = 10_000): Promise<ProcInfo[]> {
+  return new Promise((resolve, reject) => {
+    execFile('ps', ['-axo', 'pid=,ppid=,pgid=,etime=,pcpu=,command='], { maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs }, (err, stdout) => {
+      if (err) return reject(err)
+      resolve(parsePs(stdout))
+    })
+  })
+}

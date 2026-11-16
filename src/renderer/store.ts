@@ -3,6 +3,7 @@ import type { AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectCon
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
 import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
+import type { SystemLoadInfo } from '@shared/types'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import type { BranchCompare, GitSnapshot } from '@shared/git'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
@@ -36,6 +37,8 @@ interface UiState {
   settings: SettingsView | null
   /** 关闭窗口 / 退出时正在停止 agent */
   stopping: boolean
+  /** 系统过载（null = 正常）：界面顶部提示，由 main 推送 */
+  systemLoad: SystemLoadInfo | null
   /** agent 需要重新登录的流程状态（确认框 / 顶部条），由 main 推送 */
   login: LoginView
   /** 批量重启确认框的范围（null = 未打开） */
@@ -177,6 +180,7 @@ export const useStore = create<UiState>((set, get) => {
     settingsOpen: false,
     settings: null,
     stopping: false,
+    systemLoad: null,
     login: EMPTY_LOGIN_VIEW,
     restartDialog: null,
     restartProgress: null,
@@ -287,6 +291,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onSettingsChanged((settings) => set({ settings })),
         api.onStopping((stopping) => set({ stopping })),
         api.onRestartProgress((restartProgress) => set({ restartProgress })),
+        api.onSystemLoad((systemLoad) => set({ systemLoad })),
         api.onLoginState((login) => {
           // 流程刚进入"等待登录"：中栏切到执行登录的会话终端，用户好直接操作。
           const before = new Set(get().login.profiles.filter((p) => p.phase === 'waiting').map((p) => p.profile))
@@ -311,6 +316,10 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
+          void api
+            .getSystemLoad()
+            .then((systemLoad) => set({ systemLoad }))
+            .catch(() => undefined)
           void api
             .getLoginState()
             .then((login) => set({ login }))

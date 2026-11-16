@@ -68,6 +68,14 @@ export class TriageBridge {
     )
   }
 
+  /** 兜底提醒：讨论停在"已回答"太久、订阅者没有后续动作（不改状态，只提醒）。 */
+  discussionAnsweredReminder(d: Discussion, minutes: number): void {
+    const subs = d.subscribers.filter((s) => !NON_SESSION_ACTORS.has(s))
+    this.enqueue(
+      `[flagship-event] 提醒：${d.id}《${d.title}》用户已回答超过 ${minutes} 分钟，仍停在"已回答"。请用 SendMessage 提醒订阅者：${subs.length > 0 ? subs.join(', ') : '（无）'}（内容：${d.id} 用户已回答，请处理并更新状态——没有后续问题改 settled，还需用户回答用 needs-user，需会话间继续讨论用 discussing）。`
+    )
+  }
+
   /** 按序写出队列；不会抛出。写出失败时该条保留在队首、停止本次 flush，并通过 onError 上报。 */
   flush(): void {
     if (this.flushing) return // write 回调中同步触发的 flush（重入）由外层循环继续处理
