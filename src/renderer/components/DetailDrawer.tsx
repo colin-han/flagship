@@ -32,6 +32,7 @@ import {
   widthFromRatio
 } from '../drawerLogic'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
+import { modelView } from '../modelView'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -334,7 +335,10 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <Field label="角色">{s.role}</Field>
         <Field label="状态">{s.status}</Field>
         <Field label="模型">
-          <span className="mono">{s.model}</span>
+          <span className="mono" title={modelView(s).title}>
+            {modelView(s).text}
+            {modelView(s).mismatch ? <span className="model-mismatch"> ⚠</span> : null}
+          </span>
         </Field>
         <Field label="工作目录">
           <span className="mono">{s.cwd}</span>

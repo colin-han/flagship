@@ -9,6 +9,7 @@ import { ProjectIconView } from './ProjectIconView'
 import { memoryRef } from './labels'
 import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
+import { modelView } from '../modelView'
 import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -158,6 +159,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
   const ctx = contextView(session)
+  const modelInfo = modelView(session)
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
   const hint = staleHint(session, autoRestart)
@@ -298,7 +300,14 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             </span>
           ) : null}
           <span className="row-subtext">
-            {session.model}
+            <span className={`row-model${modelInfo.fromConfig ? ' dim' : ''}`} title={modelInfo.title} data-testid="row-model">
+              {modelInfo.text}
+            </span>
+            {modelInfo.mismatch ? (
+              <span className="model-mismatch" title={modelInfo.title} data-testid="model-mismatch">
+                ⚠
+              </span>
+            ) : null}
             {specialty ? <span className="specialty"> · {specialty}</span> : null}
           </span>
         </div>
