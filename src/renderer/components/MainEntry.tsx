@@ -202,6 +202,7 @@ function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem
 
 export function MainEntry(): React.JSX.Element {
   const events = useStore((s) => s.events)
+  const boardLoaded = useStore((s) => s.boardLoaded)
   // 展开状态以组首个事件的 seq 为键，仅保存在本组件中（不持久化）；新事件追加进末尾分组时键不变，状态保持。
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
   // 已关联到用户输入的 routed 事件不再单独显示，转发目标以角标形式显示在用户消息上。
@@ -360,7 +361,14 @@ export function MainEntry(): React.JSX.Element {
           stickBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
         }}
       >
-        {events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
+        {!boardLoaded ? (
+          <div className="skeleton-list" aria-label="加载中" data-testid="timeline-skeleton">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div className="skeleton-row" key={i} style={{ width: `${90 - i * 9}%` }} />
+            ))}
+          </div>
+        ) : null}
+        {boardLoaded && events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
         {items.map((item) =>
           item.type === 'event' ? (
             <EventRow key={item.event.seq} event={item.event} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />
