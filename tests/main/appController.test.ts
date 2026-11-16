@@ -834,6 +834,24 @@ describe('resolveMcp 不依赖窗口', () => {
   })
 })
 
+describe('讨论"已回答"状态 (TK-71)', () => {
+  it('用户在等待回答的讨论里回复 → 已回答（不发通知）；显式状态优先；agent 回复不触发', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    const d = await ctx?.board.createDiscussion({ title: '问用户', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
+    const id = d?.id ?? ''
+    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    await ctx?.board.replyDiscussion(id, 'alpha-architect', '追问')
+    expect((await controller.listDiscussions(1)).find((x) => x.id === id)?.status).toBe('needs-user')
+    await controller.replyDiscussion(1, id, '我的回答')
+    expect((await controller.listDiscussions(1)).find((x) => x.id === id)?.status).toBe('answered')
+    expect(notifications).toHaveLength(1)
+    await ctx?.board.replyDiscussion(id, 'alpha-architect', '再问', 'needs-user')
+    await controller.replyDiscussion(1, id, '定了', 'settled')
+    expect((await controller.listDiscussions(1)).find((x) => x.id === id)?.status).toBe('settled')
+  })
+})
+
 describe('系统通知 (D4)', () => {
   const mcpCtx = (): ReturnType<typeof controller.resolveMcp> => controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
 

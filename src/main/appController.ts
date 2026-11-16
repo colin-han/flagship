@@ -402,6 +402,8 @@ export class AppController {
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
+      discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
+      remindAnswered: (slug, d, minutes) => this.contexts.get(slug)?.bridge.discussionAnsweredReminder(d, minutes),
       updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.branchMerged(slug, branch),
@@ -1111,7 +1113,7 @@ export class AppController {
 
   async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus): Promise<void> {
     const ctx = this.requireBound(windowId)
-    const d = await ctx.board.replyDiscussion(id, USER, body, status)
+    const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
     ctx.bridge.discussionReplied(d, body)
   }
 

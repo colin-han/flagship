@@ -261,6 +261,24 @@ describe('discussions', () => {
     expect((await events.list()).map((e) => e.kind)).toContain('discussion_status')
   })
 
+  it('用户回复（answerIfNeedsUser）：needs-user → answered 并写事件；其他状态不变；显式状态优先；agent 回复不触发', async () => {
+    await board.createDiscussion({ title: 'q', body: 'p', needsUser: true, createdBy: 'a' })
+    // agent 回复（不带选项）：状态不变
+    expect((await board.replyDiscussion('D-1', 'architect', '追问')).status).toBe('needs-user')
+    // 用户回复：等待回答 → 已回答
+    const d = await board.replyDiscussion('D-1', 'user', '回答', undefined, { answerIfNeedsUser: true })
+    expect(d.status).toBe('answered')
+    expect((await events.list()).at(-1)).toMatchObject({ kind: 'discussion_status', actor: 'user', text: '讨论 D-1 状态变为 answered' })
+    // 已回答再回复：状态不变（不再迁移）
+    expect((await board.replyDiscussion('D-1', 'user', '补充', undefined, { answerIfNeedsUser: true })).status).toBe('answered')
+    // discussing / settled 的讨论里用户回复：状态不变
+    await board.replyDiscussion('D-1', 'architect', 'x', 'discussing')
+    expect((await board.replyDiscussion('D-1', 'user', '再说', undefined, { answerIfNeedsUser: true })).status).toBe('discussing')
+    // 显式选择优先
+    await board.replyDiscussion('D-1', 'architect', 'y', 'needs-user')
+    expect((await board.replyDiscussion('D-1', 'user', '定了', 'settled', { answerIfNeedsUser: true })).status).toBe('settled')
+  })
+
   it('reply emits discussion_status only when status changes', async () => {
     await board.createDiscussion({ title: 'q', body: 'p', needsUser: false, createdBy: 'a' })
     const count = async (): Promise<number> => (await events.list()).length

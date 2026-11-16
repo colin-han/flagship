@@ -10,6 +10,7 @@ import {
   type WatchdogReport
 } from '../../src/main/watchdog'
 import { classifyEvent } from '../../src/main/notifier'
+import type { Discussion } from '../../src/shared/types'
 
 const MIN = 60_000
 const T0 = 1_000_000_000
@@ -537,5 +538,66 @@ describe('疑似卡住的会话状态 (TK-65)', () => {
     clock.t = T0 + 15 * MIN // busy 才 15 分钟
     await wd.tick()
     expect(out.get('p-worker-1')).toBeUndefined()
+  })
+})
+
+describe('已回答的讨论超时提醒', () => {
+  const disc = (id: string, status: Discussion['status'], updatedAt: number): Discussion => ({
+    id,
+    title: id,
+    status,
+    createdBy: 'a',
+    subscribers: ['p-architect'],
+    createdAt: new Date(T0).toISOString(),
+    updatedAt: new Date(updatedAt).toISOString(),
+    body: '',
+    linkedDocs: []
+  })
+
+  function setup(list: Discussion[]): { wd: Watchdog; clock: { t: number }; reminded: string[]; list: Discussion[] } {
+    const clock = { t: T0 }
+    const reminded: string[] = []
+    const wd = new Watchdog({
+      thresholds: DEFAULT_WATCHDOG,
+      now: () => clock.t,
+      projects: () => [{ slug: 'p', sessions: [], manuallyStopped: new Set(), anchor: 'p-triage' }],
+      lastOutputAt: () => undefined,
+      probeMcp: () => Promise.resolve(true),
+      gitDirty: () => Promise.resolve(false),
+      discussions: () => Promise.resolve(list),
+      remindAnswered: (_slug, d) => void reminded.push(d.id),
+      report: () => undefined,
+      setAlert: () => undefined
+    })
+    return { wd, clock, reminded, list }
+  }
+
+  it('answered 超过 30 分钟提醒一次；之后不重复；其他状态不提醒', async () => {
+    const h = setup([disc('D-1', 'answered', T0), disc('D-2', 'needs-user', T0), disc('D-3', 'settled', T0)])
+    h.clock.t = T0 + 29 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual([])
+    h.clock.t = T0 + 31 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual(['D-1'])
+    h.clock.t = T0 + 90 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual(['D-1']) // 同一讨论只提醒一次
+  })
+
+  it('订阅者有后续动作（updatedAt 刷新）则重新计时；离开 answered 后再次进入可再提醒', async () => {
+    const h = setup([disc('D-1', 'answered', T0)])
+    h.clock.t = T0 + 20 * MIN
+    h.list[0] = disc('D-1', 'answered', T0 + 20 * MIN) // 有人回复过
+    h.clock.t = T0 + 40 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual([]) // 距最近动作仅 20 分钟
+    h.list[0] = disc('D-1', 'settled', T0 + 41 * MIN)
+    h.clock.t = T0 + 42 * MIN
+    await h.wd.tick() // 离开 answered：清除提醒记录
+    h.list[0] = disc('D-1', 'answered', T0 + 50 * MIN)
+    h.clock.t = T0 + 90 * MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual(['D-1'])
   })
 })

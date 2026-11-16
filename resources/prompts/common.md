@@ -27,6 +27,7 @@
 - 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到 triage 转来的 `[flagship-event]` 时，只按你自己的职责处理，**绝不再转发**给别人。
 - 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。
 - **不要等待**：发出请求（SendMessage、`merge_request` 等）后直接结束本轮，结果会经 SendMessage 送达并唤醒你。绝不用 `sleep`、循环或反复调用工具轮询。
+- **讨论状态**：用户回复 `needs-user` 的讨论后，app 自动把它改为 `answered`。你收到用户回复（`[flagship-event] 用户回复了 D-n…`）并处理完后，**不要让讨论停留在 `answered`**：没有后续问题 → `settled`；还需要用户回答 → `discussion_reply(status="needs-user")` 追问；需要会话之间继续讨论 → `discussing`。
 - 所有产出（讨论、任务正文、进展记录、消息）都用 markdown。
 
 ## MCP 工具（服务器 `flagship`，工具全名形如 `mcp__flagship__task_list`）
@@ -38,7 +39,7 @@
 | `agent_list()` | 实时列出全部会话：角色、会话名、分组（infra / worker）、职责、状态、是否闲置——**联系别的会话前先调它** |
 | `worker_list()` | 只列 worker 的详细版：模型、状态、取任务范围全文、名下未完成任务、是否闲置 |
 | `discussion_create(title, body, needsUser)` | 新建讨论（你自动成为订阅者） |
-| `discussion_reply(id, body, status?)` | 回复讨论；`status` 为 `needs-user` / `discussing` / `settled` |
+| `discussion_reply(id, body, status?)` | 回复讨论；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
 | `discussion_get(id)` / `discussion_list(status?)` | 读取讨论 / 列出讨论 |
 | `discussion_subscribe(id)` | 订阅讨论 |
 | `task_create(title, body, priority, worker?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`；`worker` 可选，指定执行者（worker 会话名，从 `agent_list()` 取） |
