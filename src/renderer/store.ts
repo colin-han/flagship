@@ -4,6 +4,7 @@ import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
 import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
+import type { BranchCompare, GitSnapshot } from '@shared/git'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 
@@ -49,6 +50,11 @@ interface UiState {
   loadingSkipped: boolean
   /** 当前项目的看板数据（事件 / 讨论 / 任务）是否已载入；未载入时时间线显示骨架屏 */
   boardLoaded: boolean
+  /** Git 状态段 */
+  git: { snapshot: GitSnapshot | null; error: string | null; refreshing: boolean; fetching: boolean }
+  refreshGit(): Promise<void>
+  fetchGit(): Promise<void>
+  compareGit(dir: string | null, a: string, b: string): Promise<BranchCompare>
   skipLoading(): void
   retryLoading(): Promise<void>
   dismissLoading(): Promise<void>
@@ -150,6 +156,30 @@ export const useStore = create<UiState>((set, get) => {
     loadingShownAt: undefined,
     loadingSkipped: false,
     boardLoaded: true,
+    git: { snapshot: null, error: null, refreshing: false, fetching: false },
+    async refreshGit() {
+      if (get().git.refreshing) return
+      set((s) => ({ git: { ...s.git, refreshing: true } }))
+      try {
+        const snapshot = await window.flagship.getGitSnapshot()
+        set((s) => ({ git: { ...s.git, snapshot, error: null, refreshing: false } }))
+      } catch (e) {
+        set((s) => ({ git: { ...s.git, error: errMsg(e), refreshing: false } }))
+      }
+    },
+    async fetchGit() {
+      if (get().git.fetching) return
+      set((s) => ({ git: { ...s.git, fetching: true } }))
+      try {
+        await window.flagship.gitFetch()
+        set((s) => ({ git: { ...s.git, fetching: false } }))
+      } catch (e) {
+        set((s) => ({ git: { ...s.git, fetching: false, error: `fetch 失败：${errMsg(e)}` } }))
+        return
+      }
+      await get().refreshGit()
+    },
+    compareGit: (dir, a, b) => window.flagship.compareGitBranches(dir, a, b),
     skipLoading() {
       set({ loadingSkipped: true })
     },
@@ -207,7 +237,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
           void loadProjectData()

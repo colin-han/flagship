@@ -38,10 +38,11 @@ export function eventRefTarget(ref: string, sessionNames: readonly string[]): st
   return null
 }
 
-export type DetailKind = 'discussion' | 'task' | 'session' | 'unknown'
+export type DetailKind = 'discussion' | 'task' | 'session' | 'git' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
+  if (ref.startsWith('git:')) return 'git'
   if (TASK_RE.test(ref)) return 'task'
   if (DISCUSSION_RE.test(ref)) return 'discussion'
   return 'unknown'

@@ -50,8 +50,9 @@ describe('splitTasks', () => {
 
 describe('parseCollapsed', () => {
   it('已完成默认折叠，其余默认展开', () => {
-    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, workers: false, doneTasks: true })
+    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, workers: false, doneTasks: true, git: true })
     expect(DEFAULT_COLLAPSED.doneTasks).toBe(true)
+    expect(DEFAULT_COLLAPSED.git).toBe(true) // Git 段默认折叠（展开才轮询）
   })
 
   it('读取已保存状态；旧版本没有 doneTasks 字段时用默认值；损坏时回退默认', () => {
@@ -59,13 +60,15 @@ describe('parseCollapsed', () => {
       discussions: true,
       tasks: false,
       workers: true,
-      doneTasks: false
+      doneTasks: false,
+      git: true
     })
     expect(parseCollapsed('{"discussions":true,"tasks":true,"workers":false}')).toEqual({
       discussions: true,
       tasks: true,
       workers: false,
-      doneTasks: true
+      doneTasks: true,
+      git: true
     })
     expect(parseCollapsed('{"doneTasks":"no"}').doneTasks).toBe(true)
     expect(parseCollapsed('{oops')).toEqual(DEFAULT_COLLAPSED)

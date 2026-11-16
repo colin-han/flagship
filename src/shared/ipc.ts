@@ -18,6 +18,7 @@ import type { GateView } from './restartGate'
 import type { LoginAction, LoginView } from './login'
 import type { RestartProgress, RestartReport, RestartScope } from './restartPlan'
 import type { LoadingState } from './loading'
+import type { BranchCompare, GitSnapshot } from './git'
 
 /**
  * app 自身更新状态（A1 / 自动更新）：
@@ -39,6 +40,7 @@ export interface SettingsView {
     selfProject: string
     releaseBranch: string
     taskReviewIntervalMin: number
+    gitAutoFetchMin: number
     watchdog: WatchdogThresholds
     terminal: { fontSize: number; lineHeight: number }
     defaultModel: string
@@ -147,6 +149,14 @@ export interface FlagshipApi {
   getCurrentProject(): Promise<ProjectConfig | null>
   /** 本窗口当前的启动加载状态；没有（无项目窗口 / 已就绪）为 null */
   getLoadingState(): Promise<LoadingState | null>
+  /** Git 状态段（只读）；发布分支取自项目配置 */
+  getGitSnapshot(): Promise<GitSnapshot>
+  /** 仓库的本地与远端分支名（新项目表单 / 项目设置里选择发布分支） */
+  listRepoBranches(repoPath: string): Promise<string[]>
+  /** dir 为 null 时在项目仓库里比较；否则必须是项目的会话 worktree */
+  compareGitBranches(dir: string | null, a: string, b: string): Promise<BranchCompare>
+  /** git fetch --prune origin（只更新远端跟踪引用） */
+  gitFetch(): Promise<void>
   /** 加载失败后重试 */
   retryLoading(): Promise<void>
   /** 放弃加载（失败页【打开其他项目】）：清除加载状态，回到项目选择界面 */
@@ -166,7 +176,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -255,6 +265,10 @@ export const IPC = {
   listAppErrors: 'flagship:listAppErrors',
   getCurrentProject: 'flagship:getCurrentProject',
   getLoadingState: 'flagship:getLoadingState',
+  getGitSnapshot: 'flagship:getGitSnapshot',
+  listRepoBranches: 'flagship:listRepoBranches',
+  compareGitBranches: 'flagship:compareGitBranches',
+  gitFetch: 'flagship:gitFetch',
   retryLoading: 'flagship:retryLoading',
   dismissLoading: 'flagship:dismissLoading',
   openLogs: 'flagship:openLogs',

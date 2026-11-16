@@ -164,8 +164,10 @@ export interface SelfUpdaterDeps {
   autoUpdate: boolean
   /** 构建时注入的提交 */
   build: string
-  /** 跟踪的发布分支（settings.releaseBranch，默认 main） */
+  /** 跟踪的发布分支（回退值：settings.releaseBranch，默认 main） */
   branch: string
+  /** 按项目解析发布分支（项目配置 releaseBranch 优先）；缺省用 branch */
+  resolveBranch?: (project: ProjectConfig) => string
   getProject: () => Promise<ProjectConfig | undefined>
   dataDir: string
   logDir: string
@@ -197,6 +199,8 @@ type Failed = Extract<UpdateState, { phase: 'failed' }>
  * 启动失败被守护回滚后，下次启动 → rolledBack（该提交不再自动安装）。
  */
 export class SelfUpdater {
+  /** 最近一次检查用的发布分支 */
+  private lastBranch: string | undefined
   private current: UpdateState = IDLE_UPDATE
   private timer: ReturnType<typeof setInterval> | undefined
   private restarting = false
@@ -262,7 +266,7 @@ export class SelfUpdater {
     try {
       const project = await this.deps.getProject()
       const found = project
-        ? await checkForUpdate({ build: this.deps.build, repoPath: project.repoPath, branch: this.deps.branch, git: this.deps.git })
+        ? await checkForUpdate({ build: this.deps.build, repoPath: project.repoPath, branch: (this.lastBranch = this.deps.resolveBranch?.(project) ?? this.deps.branch), git: this.deps.git })
         : null
       this.lastError = undefined
       if (!found) {
@@ -400,7 +404,7 @@ export class SelfUpdater {
     }
     // 重试失败的提交：解除"不再重试"。
     if (cur.phase === 'failed') this.failedCommit = undefined
-    const branch = cur.phase === 'available' ? cur.branch : this.deps.branch
+    const branch = cur.phase === 'available' ? cur.branch : (this.lastBranch ?? this.deps.branch)
     return this.build(cur.head, branch, false)
   }
 }

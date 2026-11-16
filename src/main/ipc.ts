@@ -41,6 +41,7 @@ const projectSettingsPatch = z
   .object({
     name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
     goal: z.string().max(MAX_TEXT).optional(),
+    releaseBranch: z.string().trim().max(200).nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional()
   })
@@ -56,6 +57,7 @@ const settingsPatch = z
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
     taskReviewIntervalMin: opt(z.number()),
+    gitAutoFetchMin: opt(z.number()),
     watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
     defaultModel: opt(z.string().max(100)),
     terminal: opt(z.object({ fontSize: z.number().optional(), lineHeight: z.number().optional() }).strict()),
@@ -89,6 +91,7 @@ const projectConfig = z
     name: z.string().trim().min(1, '项目名称不能为空').max(200),
     repoPath: absPath,
     mainBranch: z.string().min(1).max(200),
+    releaseBranch: z.string().trim().max(200).optional(),
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
@@ -222,6 +225,12 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => c.defaultWorktreeRoot(parse(absPath, repo, 'repo')))
   handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
   handle(IPC.getLoadingState, (e) => c.getLoadingState(e.sender.id))
+  handle(IPC.getGitSnapshot, (e) => c.getGitSnapshot(e.sender.id))
+  handle(IPC.listRepoBranches, (_e, repo: unknown) => c.listRepoBranches(parse(absPath, repo, 'repoPath')))
+  handle(IPC.compareGitBranches, (e, dir: unknown, a: unknown, b: unknown) =>
+    c.compareGitBranches(e.sender.id, parse(z.string().max(1000).nullable(), dir, 'dir'), parse(z.string().min(1).max(200), a, 'a'), parse(z.string().min(1).max(200), b, 'b'))
+  )
+  handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
   handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
   handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))
   handle(IPC.openLogs, () => c.openLogs())

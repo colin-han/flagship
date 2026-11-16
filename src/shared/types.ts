@@ -23,6 +23,8 @@ export interface ProjectConfig {
   name: string
   repoPath: string
   mainBranch: string
+  /** 发布分支（release branch）：留空 = 与主工作分支相同；自更新与发布脚本以它为准，Git 状态段显示主工作分支与它的差异 */
+  releaseBranch?: string
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
@@ -220,6 +222,8 @@ export interface AppSettings {
   notifications?: boolean
   /** task-manager 例行走查的间隔（分钟），默认 30，0 = 关闭 */
   taskReviewIntervalMin?: number
+  /** Git 状态段自动 fetch 远端的间隔（分钟），默认 0 = 关闭（只在用户点【fetch 远端】时 fetch） */
+  gitAutoFetchMin?: number
   /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
   watchdog?: Partial<WatchdogThresholds>
   /** context 窗口上限（token）：default 默认 200000，extended（模型名带 [1m]）默认 1000000 */

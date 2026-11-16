@@ -17,6 +17,7 @@ const view = (settings: SettingsView['settings'] = {}): SettingsView => ({
     selfProject: 'flagship',
     releaseBranch: 'main',
     taskReviewIntervalMin: 30,
+    gitAutoFetchMin: 0,
     watchdog: { enabled: true, intervalSec: 60, stuckBusyMin: 20, stuckSilentMin: 10, offlineMin: 2, dirtyMin: 10, dedupeMin: 30, mcpFailures: 2, taskClaimedMin: 3, taskOwnerOfflineMin: 10, taskMultiInProgress: 2, taskReviewStaleMin: 30 },
     terminal: { fontSize: 14, lineHeight: 1.35 },
     defaultModel: 'sonnet'
@@ -38,8 +39,8 @@ describe('buildPatch', () => {
 
   it('只提交变化的项；空串恢复默认（null）；开关回到默认值时为 null', () => {
     const v = view({ notifications: false, defaultModel: 'opus', taskReviewIntervalMin: 5 })
-    const f = { ...formOf(v), notifications: true, defaultModel: '', taskReviewIntervalMin: '10', releaseBranch: ' develop ' }
-    expect(buildPatch(v, f).patch).toEqual({ notifications: null, defaultModel: null, taskReviewIntervalMin: 10, releaseBranch: 'develop' })
+    const f = { ...formOf(v), notifications: true, defaultModel: '', taskReviewIntervalMin: '10', releaseBranch: ' develop ' } // 全局发布分支已迁移到项目设置，不再可改
+    expect(buildPatch(v, f).patch).toEqual({ notifications: null, defaultModel: null, taskReviewIntervalMin: 10 })
   })
 
   it('关闭自动更新写 false；终端字号 / 行高合并成一个 terminal 对象；清空为 null', () => {

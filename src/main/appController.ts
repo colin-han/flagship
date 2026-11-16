@@ -76,6 +76,9 @@ import {
 } from './project/taskReview'
 import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
 import { connectedCount, type LoadingState } from '../shared/loading'
+import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from './git/gitStatus'
+import type { BranchCompare, GitSnapshot } from '../shared/git'
+import path from 'node:path'
 import { Releaser } from './update/release'
 import { describeLocation, type AppLocation } from './update/appLocation'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
@@ -190,6 +193,8 @@ export interface AppControllerDeps {
   worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
   /** 已叠加登录 shell PATH/LANG/代理的基础环境（loginEnv.mergeLoginEnv）；默认 process.env */
   baseEnv?: NodeJS.ProcessEnv
+  /** 测试注入：Git 状态采集的 git 调用与文件系统（缺省用真实实现） */
+  gitDeps?: GitDeps
 }
 
 interface ProjectContext {
@@ -280,6 +285,8 @@ export class AppController {
   private checkingReviews = false
   private readonly dispatchState = new Map<string, { signature: string; at: number }>()
   private checkingDispatch = false
+  /** 项目 → 上次自动 fetch 的时间 */
+  private readonly lastAutoFetch = new Map<string, number>()
   /** 窗口 → 启动加载状态（ready 后删除；失败时保留供重试） */
   private readonly loading = new Map<WindowId, LoadingState>()
   private checkingUndelivered = false
@@ -337,6 +344,7 @@ export class AppController {
       autoUpdate: deps.settings.autoUpdate ?? true,
       build: deps.update?.build ?? BUILD_COMMIT,
       branch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+      resolveBranch: (p) => this.releaseBranchOf(p),
       getProject: () => this.store.get(this.selfProject),
       dataDir: deps.paths.dataDir,
       logDir: join(deps.paths.dataDir, 'logs'),
@@ -369,6 +377,7 @@ export class AppController {
     this.releaser = new Releaser({
       env: this.baseEnv,
       releaseBranch: deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+      resolveBranch: (p) => this.releaseBranchOf(p),
       getProject: () => this.store.get(this.selfProject),
       logDir: join(deps.paths.dataDir, 'logs'),
       git: deps.update?.git,
@@ -864,7 +873,9 @@ export class AppController {
       if (!stored) throw new Error(`项目 ${slug} 不存在`)
       onStage?.({ stage: 'restoring', projectName: stored.name })
       // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
-      const { cfg, added } = await this.fillMissingDefaults(stored)
+      const filled = await this.fillMissingDefaults(stored)
+      const added = filled.added
+      const cfg = await this.migrateReleaseBranch(filled.cfg)
       if (!ctx) ctx = this.buildContext(cfg)
       else for (const session of added) ctx.sessions.addSession(session)
       ctx.cfg = cfg
@@ -932,6 +943,21 @@ export class AppController {
 
   async openLogs(): Promise<void> {
     this.deps.host.openPath?.(join(this.deps.paths.dataDir, 'logs'))
+  }
+
+  /** 发布分支：项目配置优先，未设置时回退全局设置，再回退默认值（自更新与发布脚本共用）。 */
+  private releaseBranchOf(project: ProjectConfig): string {
+    return project.releaseBranch?.trim() || this.deps.settings.releaseBranch || DEFAULT_RELEASE_BRANCH
+  }
+
+  /**
+   * 迁移（TK-66）：app 自身项目没有 releaseBranch 而全局设置有时，写入项目配置一次；之后以项目配置为准。
+   * 全局设置不删除（只作为回退）。
+   */
+  private async migrateReleaseBranch(cfg: ProjectConfig): Promise<ProjectConfig> {
+    const global = this.deps.settings.releaseBranch
+    if (cfg.slug !== this.selfProject || cfg.releaseBranch || !global) return cfg
+    return this.store.update(cfg.slug, (c) => (c.releaseBranch ? c : { ...c, releaseBranch: global }))
   }
 
   /** 配置中缺少必备的默认会话时补入（写回 project.json）；返回补入后的配置与新增的会话配置。 */
@@ -1289,6 +1315,7 @@ export class AppController {
     this.reviewTimer ??= setInterval(() => {
       void this.checkTaskReviews()
       void this.checkDispatch()
+      void this.checkAutoFetch()
     }, REVIEW_CHECK_MS)
   }
 
@@ -1376,6 +1403,67 @@ export class AppController {
       ref: name,
       text: `已向 ${name} 发送例行走查（上次走查后看板有 ${changes} 处变化，${unfinished} 个未完成任务）`
     })
+  }
+
+  // ---- Git 状态段（TK-66，只读；唯一会写的是 fetch 更新远端跟踪引用） ----
+
+  private gitDeps(): GitDeps | undefined {
+    return this.deps.gitDeps
+  }
+
+  /** 当前项目的 Git 快照：各会话 worktree、主工作分支与远端、与 git 主分支的差异。 */
+  async getGitSnapshot(windowId: WindowId): Promise<GitSnapshot> {
+    const ctx = this.requireBound(windowId)
+    const sessions = ctx.cfg.sessions
+      .filter((s) => s.cwd === 'worktree' || s.cwd === 'integration')
+      .map((s) => ({
+        session: ctx.sessionNames[s.role] ?? s.role,
+        role: s.role,
+        cwdKind: s.cwd as 'worktree' | 'integration',
+        cwd: ctx.sessions.list().find((r) => r.role === s.role)?.cwd ?? ''
+      }))
+    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions }, this.gitDeps())
+  }
+
+  async listRepoBranches(repoPath: string): Promise<string[]> {
+    return listBranches(repoPath, this.gitDeps())
+  }
+
+  /** dir 必须是项目仓库、或某个会话 worktree（含其子目录）。 */
+  private gitDirOf(ctx: ProjectContext, dir: string | null): string {
+    if (dir === null) return ctx.cfg.repoPath
+    const allowed = [ctx.cfg.repoPath, ...ctx.sessions.list().map((r) => r.cwd).filter((p) => p !== '')]
+    const resolved = path.resolve(dir)
+    if (!allowed.some((a) => resolved === path.resolve(a) || !path.relative(path.resolve(a), resolved).startsWith('..'))) throw new Error(`目录不属于当前项目：${dir}`)
+    return resolved
+  }
+
+  async compareGitBranches(windowId: WindowId, dir: string | null, a: string, b: string): Promise<BranchCompare> {
+    const ctx = this.requireBound(windowId)
+    return compareBranches(this.gitDirOf(ctx, dir), a, b, this.gitDeps())
+  }
+
+  /** `git fetch --prune`：只更新远端跟踪引用。 */
+  async gitFetch(windowId: WindowId): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    await fetchRemote(ctx.cfg.repoPath, 'origin', this.gitDeps())
+  }
+
+  /** 设置 gitAutoFetchMin > 0 时，对正在使用的项目按间隔自动 fetch；失败只记日志。 */
+  async checkAutoFetch(now: number = Date.now()): Promise<void> {
+    const min = this.deps.settings.gitAutoFetchMin ?? 0
+    if (min <= 0) return
+    for (const ctx of this.contexts.values()) {
+      if (!ctx.activated) continue
+      const last = this.lastAutoFetch.get(ctx.cfg.slug)
+      if (last !== undefined && now - last < min * 60_000) continue
+      this.lastAutoFetch.set(ctx.cfg.slug, now)
+      try {
+        await fetchRemote(ctx.cfg.repoPath, 'origin', this.gitDeps())
+      } catch (e) {
+        console.error(`[Git] 项目 ${ctx.cfg.slug} 自动 fetch 失败：`, errMsg(e))
+      }
+    }
   }
 
   // ---- 用户输入丢失检测与重发（TK-31） ----
@@ -1516,7 +1604,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -1524,6 +1612,8 @@ export class AppController {
         const next: ProjectConfig = { ...cfg }
         if (patch.name !== undefined) next.name = patch.name
         if (patch.goal !== undefined) next.goal = patch.goal
+        if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
+        else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
         if (patch.worktreeSetup === null) delete next.worktreeSetup
         else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
         if (patch.extraPrompts !== undefined) {
@@ -1732,14 +1822,14 @@ export class AppController {
   }
 
   /** 发布成功：在 app 自身项目的时间线上记一条 release 事件。 */
-  private recordRelease(info: { version: string; level: ReleaseLevel; ahead: number }): void {
+  private recordRelease(info: { version: string; level: ReleaseLevel; ahead: number; releaseBranch: string }): void {
     const ctx = this.contexts.get(this.selfProject)
     if (!ctx) return
     ctx.events
       .append({
         actor: APP_EVENT_ACTOR,
         kind: 'release',
-        text: `已发布 v${info.version}（${info.level}，合入 ${info.ahead} 个提交），${this.deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH} 已快进；app 随后自动更新`
+        text: `已发布 v${info.version}（${info.level}，合入 ${info.ahead} 个提交），${info.releaseBranch} 已快进；app 随后自动更新`
       })
       .catch((e: unknown) => console.error('[发布] 写入 release 事件失败：', errMsg(e)))
   }
@@ -1834,6 +1924,7 @@ export class AppController {
         selfProject: DEFAULT_SELF_PROJECT,
         releaseBranch: DEFAULT_RELEASE_BRANCH,
         taskReviewIntervalMin: DEFAULT_TASK_REVIEW_INTERVAL_MIN,
+        gitAutoFetchMin: 0,
         watchdog: { ...DEFAULT_WATCHDOG },
         terminal: { ...DEFAULT_TERMINAL },
         defaultModel: 'sonnet'
