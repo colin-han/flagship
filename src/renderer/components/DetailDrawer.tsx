@@ -510,7 +510,9 @@ export function DetailDrawer(): React.JSX.Element | null {
     saveRatio(DRAWER_DEFAULT_RATIO)
   }
 
+  const setDiscussionPinned = useStore((s) => s.setDiscussionPinned)
   if (detailRef === null) return null
+  const pinTarget = detailKindOf(detailRef) === 'discussion' ? discussions.find((x) => x.id === detailRef) : undefined
 
   let title: string
   let content: React.JSX.Element
@@ -561,6 +563,11 @@ export function DetailDrawer(): React.JSX.Element | null {
       {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
         <span className="drawer-title">{title}</span>
+        {pinTarget ? (
+          <button type="button" className={`pin-btn head${pinTarget.pinned ? ' on' : ''}`} aria-pressed={pinTarget.pinned === true} title={pinTarget.pinned ? '取消 Pin' : 'Pin：置顶，不会被归档'} onClick={() => void setDiscussionPinned(pinTarget.id, !pinTarget.pinned)}>
+            📌 {pinTarget.pinned ? '取消 Pin' : 'Pin'}
+          </button>
+        ) : null}
         <button type="button" aria-label="关闭" onClick={closeDetail}>
           ✕
         </button>

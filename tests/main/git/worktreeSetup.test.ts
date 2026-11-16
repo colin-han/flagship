@@ -86,6 +86,25 @@ describe('runSetupCommand', () => {
     await expect(readFile(join(tmp, 'logs', 'x.log'), 'utf8')).resolves.toBe('')
   })
 
+  it('shellArgs 可覆盖 bash 参数（测试用非登录 shell）', async () => {
+    const f = fakeChild()
+    const calls: string[][] = []
+    const p = runSetupCommand(
+      base(
+        (_cmd, args) => {
+          calls.push(args)
+          f.markSpawned()
+          return f.child
+        },
+        { shellArgs: ['-c'] }
+      )
+    )
+    await f.spawned
+    f.close(0)
+    await p
+    expect(calls[0]).toEqual(['-c', './scripts/bootstrap.sh'])
+  })
+
   it('非 0 退出码为失败，带退出码', async () => {
     const f = fakeChild()
     const p = runSetupCommand(base(() => (f.markSpawned(), f.child)))
