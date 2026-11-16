@@ -2,17 +2,56 @@ import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionRuntime } from '../../shared/types'
+import { hasExtendedContext, isClaudeModel, normalizeModelId } from '../../shared/modelName'
 
-/** 默认 context 窗口：带 `[1m]` 后缀的模型为 100 万，其余 20 万（settings.contextWindow 可改）。 */
+/**
+ * context 窗口（settings.contextWindow 可改）：官方模型（opus / sonnet / haiku / claude-*）默认 100 万（extended），
+ * 第三方模型带 `[1m]` 后缀为 100 万，否则 20 万（default）；`models` 按模型 id 前缀覆盖。
+ */
 export interface ContextWindows {
   default: number
   extended: number
+  /** 模型 id 前缀 → 上限（如 `{"glm-5.3": 1000000}`）；最长前缀优先，按真实模型或配置值匹配 */
+  models?: Record<string, number>
 }
 export const DEFAULT_CONTEXT_WINDOWS: ContextWindows = { default: 200_000, extended: 1_000_000 }
 
-/** 按会话配置的模型推断 context 上限：模型名带 `[1m]` 视为扩展窗口（占用超过该上限时监控会改按扩展窗口算）。 */
+/** 上限的来源（悬停提示里说明）。 */
+export type ContextLimitSource = 'override' | 'official' | 'extended-suffix' | 'default'
+
+export interface ContextLimitInput {
+  /** 会话配置的模型（别名或 id，可带 `[1m]`） */
+  configured: string
+  /** transcript 里的真实模型 id（TK-89）；有则优先用它判断官方 / 第三方 */
+  actual?: string
+  /** 会话的 env profile 是否官方（没有指向第三方 base URL）；缺省视为官方 */
+  officialProfile?: boolean
+}
+
+/**
+ * 推断 context 上限。优先级：settings 的按模型前缀覆盖 > 官方模型默认 1M > 第三方带 `[1m]` 的 1M > 默认 200k。
+ * 官方 = 真实模型是 claude-*（没有真实模型时看配置：opus / sonnet / haiku 别名或 claude-*）且 profile 是官方的。
+ * 占用超过推断上限时，监控会改按扩展窗口算（见 ContextMonitor）。
+ */
+export function resolveContextLimit(input: ContextLimitInput, windows: ContextWindows = DEFAULT_CONTEXT_WINDOWS): { limit: number; source: ContextLimitSource } {
+  const names = [input.actual, input.configured].filter((n): n is string => !!n).map(normalizeModelId)
+  const prefixes = Object.entries(windows.models ?? {}).sort((a, b) => b[0].length - a[0].length)
+  for (const [prefix, limit] of prefixes) {
+    const p = normalizeModelId(prefix)
+    if (p !== '' && names.some((n) => n.startsWith(p))) return { limit, source: 'override' }
+  }
+  const cfg = normalizeModelId(input.configured)
+  const officialModel = input.actual ? isClaudeModel(input.actual) : OFFICIAL_ALIASES.has(cfg) || isClaudeModel(cfg)
+  if (officialModel && input.officialProfile !== false) return { limit: windows.extended, source: 'official' }
+  if (hasExtendedContext(input.configured)) return { limit: windows.extended, source: 'extended-suffix' }
+  return { limit: windows.default, source: 'default' }
+}
+
+const OFFICIAL_ALIASES: ReadonlySet<string> = new Set(['opus', 'sonnet', 'haiku', 'opusplan', 'default'])
+
+/** 兼容旧调用：只按配置值推断（官方 profile）。 */
 export function contextLimitFor(model: string, windows: ContextWindows = DEFAULT_CONTEXT_WINDOWS): number {
-  return /\[1m\]/i.test(model) ? windows.extended : windows.default
+  return resolveContextLimit({ configured: model }, windows).limit
 }
 
 /** Claude Code 的 transcript 目录名：cwd 中所有非字母数字字符都换成 `-`。 */
@@ -145,7 +184,9 @@ export interface ContextMonitorDeps {
   windows?: ContextWindows
   now?: () => number
   /** 写回会话运行时状态（undefined = 清除） */
-  set: (sessionName: string, info: { tokens: number; limit: number; at: string; model?: string } | undefined) => void
+  /** 会话的 env profile 是否官方（缺省视为官方） */
+  officialProfile?: (session: SessionRuntime) => boolean
+  set: (sessionName: string, info: { tokens: number; limit: number; limitSource: ContextLimitSource; at: string; model?: string } | undefined) => void
 }
 
 const ALIVE = new Set<SessionRuntime['status']>(['busy', 'idle', 'waiting'])
@@ -164,10 +205,15 @@ export class ContextMonitor {
       const usage = await this.deps.read(s.cwd, s.sessionId)
       if (!usage) continue // 读不到就保持原值（可能是刚启动还没有 transcript）
       const windows = this.deps.windows ?? DEFAULT_CONTEXT_WINDOWS
-      let limit = contextLimitFor(s.model, windows)
+      const resolved = resolveContextLimit({ configured: s.model, actual: usage.model ?? s.actualModel, officialProfile: this.deps.officialProfile?.(s) }, windows)
+      let limit = resolved.limit
+      let limitSource = resolved.source
       // 实际占用已经超过按模型名推断的上限：说明这个会话用的是更大的窗口（配置里没写 [1m]），按扩展窗口算。
-      if (usage.tokens > limit && windows.extended > limit) limit = windows.extended
-      this.deps.set(s.name, { tokens: usage.tokens, limit, at: usage.at ?? now, ...(usage.model ? { model: usage.model } : {}) })
+      if (usage.tokens > limit && windows.extended > limit) {
+        limit = windows.extended
+        limitSource = 'official'
+      }
+      this.deps.set(s.name, { tokens: usage.tokens, limit, limitSource, at: usage.at ?? now, ...(usage.model ? { model: usage.model } : {}) })
     }
   }
 }

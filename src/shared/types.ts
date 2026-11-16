@@ -233,6 +233,8 @@ export interface SessionRuntime {
   /** 当前 context 占用（token 数）、该会话的 context 上限与数据时间（ISO）；读不到 transcript 时为空 */
   contextTokens?: number
   contextLimit?: number
+  /** 上限的来源：settings 覆盖 / 官方模型默认 1M / 第三方 [1m] 后缀 / 默认值 */
+  contextLimitSource?: 'override' | 'official' | 'extended-suffix' | 'default'
   contextAt?: string
   /** transcript 中最近一条主线回复的真实模型 id（API 返回）与时间（ISO）；没有回复时为空（TK-89） */
   actualModel?: string
@@ -310,7 +312,7 @@ export interface AppSettings {
   /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
   watchdog?: Partial<WatchdogThresholds>
   /** context 窗口上限（token）：default 默认 200000，extended（模型名带 [1m]）默认 1000000 */
-  contextWindow?: { default?: number; extended?: number }
+  contextWindow?: { default?: number; extended?: number; models?: Record<string, number> }
   /** 长时间运行命令的额外排除列表（命令里包含任一子串就不算；在内置的 MCP server / 语言服务等之外追加） */
   longRunExclude?: string[]
   /** 会话列表轮询间隔（毫秒，TK-81）：稳态 steadyMs 默认 10000、过渡态 fastMs 2000、窗口不可见或无项目 idleMs 30000、过渡态结束后保持快速 fastHoldMs 30000 */

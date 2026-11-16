@@ -187,20 +187,22 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 设置 / 清除 context 占用（左栏显示）；没有变化不触发 change。 */
-  setContext(sessionName: string, info: { tokens: number; limit: number; at: string; model?: string } | undefined): void {
+  setContext(sessionName: string, info: { tokens: number; limit: number; limitSource?: SessionRuntime['contextLimitSource']; at: string; model?: string } | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) return
     if (info === undefined) {
       if (rt.contextTokens === undefined) return
       delete rt.contextTokens
       delete rt.contextLimit
+      delete rt.contextLimitSource
       delete rt.contextAt
       delete rt.actualModel
       delete rt.actualModelAt
     } else {
-      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextAt === info.at && rt.actualModel === info.model) return
+      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextLimitSource === info.limitSource && rt.contextAt === info.at && rt.actualModel === info.model) return
       rt.contextTokens = info.tokens
       rt.contextLimit = info.limit
+      if (info.limitSource) rt.contextLimitSource = info.limitSource
       rt.contextAt = info.at
       if (info.model) {
         rt.actualModel = info.model

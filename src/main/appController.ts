@@ -1445,6 +1445,19 @@ export class AppController {
     this.contextTimer ??= setInterval(() => void this.refreshContext(), CONTEXT_CHECK_MS)
   }
 
+  /** 会话的 env profile 是否官方（没有指向第三方 base URL）；解析不了时按名字判断。 */
+  private isOfficialProfile(ctx: ProjectContext, role: string): boolean {
+    const name = ctx.cfg.sessions.find((x) => x.role === role)?.envProfile
+    if (!name) return true
+    try {
+      const p = resolveProfile(name)
+      if (p) return p.set['ANTHROPIC_BASE_URL'] === undefined
+    } catch {
+      // 缺少 secret 等：退回按名字判断
+    }
+    return name === 'claude-official'
+  }
+
   /** 真实模型与配置不符：写一条事件（同一会话、同一真实模型只写一次）。 */
   private checkModelMismatch(ctx: ProjectContext): void {
     for (const s of ctx.sessions.list()) {
@@ -1473,6 +1486,7 @@ export class AppController {
           sessions: () => ctx.sessions.list(),
           read: this.contextReader,
           windows,
+          officialProfile: (s) => this.isOfficialProfile(ctx, s.role),
           set: (name, info) => ctx.sessions.setContext(name, info)
         }).tick()
         this.checkModelMismatch(ctx)

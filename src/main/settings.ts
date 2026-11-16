@@ -60,6 +60,16 @@ function parseContextWindow(raw: unknown, file: string): AppSettings['contextWin
   if (!isRecord(raw)) throw new Error(`${file} 中 contextWindow 必须是对象`)
   const out: NonNullable<AppSettings['contextWindow']> = {}
   for (const [k, v] of Object.entries(raw)) {
+    if (k === 'models') {
+      if (!isRecord(v)) throw new Error(`${file} 中 contextWindow.models 必须是对象（模型 id 前缀 → 上限）`)
+      const models: Record<string, number> = {}
+      for (const [prefix, n] of Object.entries(v)) {
+        if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) throw new Error(`${file} 中 contextWindow.models.${prefix} 必须是正整数`)
+        models[prefix] = n
+      }
+      out.models = models
+      continue
+    }
     if (k !== 'default' && k !== 'extended') throw new Error(`${file} 中 contextWindow 不支持字段 ${k}`)
     if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0) throw new Error(`${file} 中 contextWindow.${k} 必须是正整数`)
     out[k] = v
