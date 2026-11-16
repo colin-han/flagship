@@ -48,4 +48,15 @@ describe('buildAgentEntries / agentListText', () => {
   it('没有会话时给出提示', () => {
     expect(agentListText([])).toBe('（项目中没有会话）')
   })
+
+  it('任务类提示（taskAlert）只标注"提示："，不影响状态与闲置判定；会话异常仍标"异常："(TK-100)', () => {
+    const tasks = [{ id: 'TK-98', status: 'review', assignee: 'p-worker-1' }] as Task[] // review 不占用；被释放的 todo 也不计入
+    const rts = [rt('p-worker-1', { status: 'idle', taskAlert: '同时进行多个任务：TK-79、TK-95' }), rt('p-ui', { status: 'idle', alert: '会话失败' })]
+    const e = buildAgentEntries(cfg, names, rts, tasks)
+    const w1 = e.find((x) => x.role === 'worker-1')
+    expect(w1).toMatchObject({ status: 'idle', idle: true, taskAlert: '同时进行多个任务：TK-79、TK-95' })
+    const text = agentListText(e)
+    expect(text).toContain('状态：idle（提示：同时进行多个任务：TK-79、TK-95）｜闲置：是')
+    expect(text).toContain('状态：idle（异常：会话失败）')
+  })
 })

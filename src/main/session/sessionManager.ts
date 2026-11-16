@@ -255,12 +255,13 @@ export class SessionManager extends EventEmitter {
     if (changed) this.emitChange()
   }
 
-  /** 设置 / 清除巡检发现的异常原因（左栏显示）；没有变化不触发 change。 */
-  setAlert(sessionName: string, text: string | undefined): void {
+  /** 设置 / 清除巡检发现的异常原因（左栏显示）；kind=task 为任务一致性提示（TK-100，不算会话异常）。没有变化不触发 change。 */
+  setAlert(sessionName: string, text: string | undefined, kind: 'session' | 'task' = 'session'): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
-    if (!rt || rt.alert === text) return
-    if (text === undefined) delete rt.alert
-    else rt.alert = text
+    const field = kind === 'task' ? 'taskAlert' : 'alert'
+    if (!rt || rt[field] === text) return
+    if (text === undefined) delete rt[field]
+    else rt[field] = text
     this.emitChange()
   }
 

@@ -710,3 +710,79 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     expect(errors[0]).toContain('ps 坏了')
   })
 })
+
+describe('任务类告警只是提示，条件解除后自动清除 (TK-100)', () => {
+  const task = (id: string, status: Task['status'], extra: Partial<Task> = {}): Task => ({
+    id,
+    title: id,
+    status,
+    priority: 'P1',
+    createdBy: 'p-architect',
+    assignee: 'p-worker-1',
+    branch: `task/${id}`,
+    createdAt: new Date(T0).toISOString(),
+    updatedAt: new Date(T0).toISOString(),
+    body: '',
+    ...extra
+  })
+
+  function build(tasks: Task[], sessions: SessionRuntime[]) {
+    const clock = { t: T0 }
+    const calls: Array<{ session: string; text: string | undefined; kind: 'session' | 'task' }> = []
+    const h = { tasks, sessions, clock }
+    const wd = new Watchdog({
+      thresholds: DEFAULT_WATCHDOG,
+      now: () => clock.t,
+      projects: () => [{ slug: 'p', sessions: h.sessions, manuallyStopped: new Set(), anchor: 'p-triage' }],
+      lastOutputAt: () => undefined,
+      probeMcp: () => Promise.resolve(true),
+      gitDirty: () => Promise.resolve(false),
+      tasks: () => Promise.resolve(h.tasks),
+      updateTask: async () => undefined,
+      noteTask: async () => undefined,
+      branchMerged: async () => undefined,
+      report: () => undefined,
+      setAlert: (_slug, session, text, kind) => void calls.push({ session, text, kind })
+    })
+    return { h, wd, calls }
+  }
+
+  it('同时进行多个任务：作为 task 类提示发出，不改变会话状态', async () => {
+    const x = build([task('TK-1', 'in_progress'), task('TK-2', 'in_progress')], [session('worker-1', 'busy'), session('worker-2', 'idle')])
+    await x.wd.tick()
+    await x.wd.tick()
+    expect(x.calls.filter((c) => c.text !== undefined).map((c) => [c.session, c.kind])).toEqual([
+      ['p-worker-1', 'task'],
+      ['p-worker-1', 'task']
+    ])
+    expect(x.calls[0].text).toContain('同时进行多个任务')
+    expect(x.h.sessions.map((s) => s.status)).toEqual(['busy', 'idle']) // 巡检从不改会话状态
+  })
+
+  it('释放一个任务后，下一轮巡检立即清除提示（不必等 30 分钟去重窗口）', async () => {
+    const x = build([task('TK-1', 'in_progress'), task('TK-2', 'in_progress')], [session('worker-1', 'idle')])
+    await x.wd.tick()
+    expect(x.calls.at(-1)).toMatchObject({ session: 'p-worker-1', kind: 'task' })
+    expect(x.calls.at(-1)?.text).toBeDefined()
+    x.h.tasks[1].status = 'todo' // 被 TK-88 释放
+    x.h.clock.t += 1 * MIN // 远小于 30 分钟去重窗口
+    await x.wd.tick()
+    expect(x.calls.at(-1)).toEqual({ session: 'p-worker-1', text: undefined, kind: 'task' })
+  })
+
+  it('同一会话同时有任务提示与会话异常：分别设置、各自清除，互不覆盖', async () => {
+    const x = build([task('TK-1', 'in_progress'), task('TK-2', 'in_progress')], [session('worker-1', 'offline')])
+    x.h.clock.t = T0 + 20 * MIN
+    await x.wd.tick()
+    x.h.clock.t += 20 * MIN
+    await x.wd.tick() // 离线超过阈值：会话异常
+    const kinds = new Set(x.calls.filter((c) => c.text !== undefined && c.session === 'p-worker-1').map((c) => c.kind))
+    expect(kinds).toEqual(new Set(['session', 'task']))
+    x.h.tasks[0].status = 'todo'
+    x.h.tasks[1].status = 'todo' // 名下任务都释放：不再有任何任务类提示
+    await x.wd.tick()
+    const last = (kind: 'session' | 'task'): string | undefined => x.calls.filter((c) => c.kind === kind && c.session === 'p-worker-1').at(-1)?.text
+    expect(last('task')).toBeUndefined() // 提示清除
+    expect(last('session')).toContain('离线') // 会话异常仍在
+  })
+})
