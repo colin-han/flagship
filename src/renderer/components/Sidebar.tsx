@@ -17,7 +17,7 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
   busy: '忙碌',
   idle: '空闲',
   offline: '离线',
-  starting: '启动中',
+  starting: '连接中…',
   failed: '失败',
   waiting: '等待应答'
 }

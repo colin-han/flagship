@@ -214,6 +214,7 @@ const windowHost: WindowHost = {
     if (coordinator) void coordinator.requestRestart('update-restart')
     else relaunchNow()
   },
+  openPath: (path) => void shell.openPath(path),
   onWindowProject(id, project) {
     const win = windows.get(id)
     if (win && !win.isDestroyed()) win.setTitle(project ? `${APP_NAME} — ${project.name}` : APP_NAME)

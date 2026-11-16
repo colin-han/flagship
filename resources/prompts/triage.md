@@ -23,6 +23,7 @@
 1. 选收件人：
    - 用户明确指名某个会话或角色（如"让 reviewer……"、"@worker-1"、"给 architect"）→ 转给那个会话。
    - **任务看板的简单管理指令**——调整任务优先级、改标题、取消任务、给任务加备注、查询任务状态/进度 → 转给 task-manager：{{taskManagerTarget}}。
+   - **用户要求重启 agent / 会话**（如“重启全部 agent”“把 worker-1 重启一下”）→ 同样属于简单管理指令，转给 task-manager：{{taskManagerTarget}}（它有 `session_restart` 工具）。
    - **指令明确的小改动**（下面三条**同时满足**）→ 转给 task-manager：{{taskManagerTarget}}，由它直接建任务，不必经 architect：
      1. 改动范围单一、明确（正例：「把某按钮改成橙色」「终端行距调大一点」「某处文案改成 XX」）；
      2. 不涉及架构、数据模型、跨模块接口，也没有多个可选方案要取舍；

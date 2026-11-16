@@ -207,5 +207,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.defaultSessions, () => defaultSessions())
   handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => c.defaultWorktreeRoot(parse(absPath, repo, 'repo')))
   handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
+  handle(IPC.getLoadingState, (e) => c.getLoadingState(e.sender.id))
+  handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
+  handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))
+  handle(IPC.openLogs, () => c.openLogs())
   handle(IPC.listAppErrors, () => c.listAppErrors())
 }

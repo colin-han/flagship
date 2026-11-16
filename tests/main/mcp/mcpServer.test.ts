@@ -54,6 +54,10 @@ async function freePort(): Promise<number> {
 
 const hellos: { session: string; model: string }[] = []
 const sessions = {
+  list: () => [
+    { name: 'p-worker', role: 'worker', model: 'opus', cwd: '', status: 'busy' },
+    { name: 'p-ui-worker', role: 'ui-worker', model: 'sonnet', cwd: '', status: 'idle' }
+  ],
   recordHello: (session: string, r: { model: string }) => {
     hellos.push({ session, model: r.model })
     return { ok: true, mismatches: [] }
@@ -161,6 +165,18 @@ describe('mcp server', () => {
       req.end(Buffer.alloc(5 * 1024 * 1024, 120))
     })
     expect(status).toBe(413)
+  })
+
+  it('worker_list 返回自定义 worker 的实时状态、闲置判定与取任务范围', async () => {
+    const w = await connect('p-worker')
+    const t = await call(w, 'task_create', { title: '占用', body: 'x', priority: 'P1' })
+    const id = /TK-\d+/.exec(t.content[0].text)?.[0] as string
+    await call(w, 'task_claim', { id })
+    const text = (await call(w, 'worker_list')).content[0].text
+    expect(text).toContain('### p-ui-worker')
+    expect(text).toMatch(/### p-ui-worker[\s\S]*闲置：是[\s\S]*只做界面/)
+    expect(text).toMatch(/### p-worker\n- 模型：opus\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-\d+\[in_progress\]/)
+    expect(text).not.toContain('p-reviewer')
   })
 
   it('project_info 列出专项 worker 的 taskFilter', async () => {

@@ -8,6 +8,7 @@ import { DetailDrawer } from './components/DetailDrawer'
 import { NewProjectForm } from './components/NewProjectForm'
 import { ProjectSettings } from './components/ProjectSettings'
 import { SettingsPanel } from './components/SettingsPanel'
+import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
 import { RestartDialog } from './components/RestartDialog'
 
@@ -64,6 +65,7 @@ export function App(): React.JSX.Element {
 
   return (
     <div className="app" data-restart-gate={gateKind}>
+      <LoadingScreen />
       <ErrorBanner />
       <RestartNotice />
       <RestartDialog />

@@ -15,6 +15,7 @@ import type {
 } from './types'
 import type { GateView } from './restartGate'
 import type { RestartProgress, RestartReport, RestartScope } from './restartPlan'
+import type { LoadingState } from './loading'
 
 /**
  * app 自身更新状态（A1 / 自动更新）：
@@ -142,6 +143,15 @@ export interface FlagshipApi {
   listAppErrors(): Promise<string[]>
   /** 本窗口打开的项目（每个窗口至多一个项目）；本窗口尚未打开项目时为 null。 */
   getCurrentProject(): Promise<ProjectConfig | null>
+  /** 本窗口当前的启动加载状态；没有（无项目窗口 / 已就绪）为 null */
+  getLoadingState(): Promise<LoadingState | null>
+  /** 加载失败后重试 */
+  retryLoading(): Promise<void>
+  /** 放弃加载（失败页【打开其他项目】）：清除加载状态，回到项目选择界面 */
+  dismissLoading(): Promise<void>
+  /** 打开日志目录（加载页【查看日志】） */
+  openLogs(): Promise<void>
+  onLoadingStage(cb: (state: LoadingState) => void): Unsubscribe
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
   addWorker(input: { model: string; envProfile: string; name?: string; taskFilter?: string }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
@@ -232,6 +242,10 @@ export const IPC = {
   defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
   listAppErrors: 'flagship:listAppErrors',
   getCurrentProject: 'flagship:getCurrentProject',
+  getLoadingState: 'flagship:getLoadingState',
+  retryLoading: 'flagship:retryLoading',
+  dismissLoading: 'flagship:dismissLoading',
+  openLogs: 'flagship:openLogs',
   addWorker: 'flagship:addWorker',
   updateSession: 'flagship:updateSession',
   removeWorker: 'flagship:removeWorker',
@@ -271,5 +285,6 @@ export const IPC_PUSH = {
   restartProgress: 'flagship:push:restartProgress',
   openRestartDialog: 'flagship:push:openRestartDialog',
   restartGate: 'flagship:push:restartGate',
-  openSettings: 'flagship:push:openSettings'
+  openSettings: 'flagship:push:openSettings',
+  loadingStage: 'flagship:push:loadingStage'
 } as const
