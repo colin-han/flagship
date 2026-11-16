@@ -547,6 +547,9 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
     await new Promise((r) => setTimeout(r, 120))
     expect(off.calls).toEqual([])
+    // 先把第一步创建的未完成任务取消：否则下面新建的控制器一打开项目就会看到它并启动阻止器，
+    // 与稍后的取消形成时序竞争（全量并行时偶发"启动后又停止"）。
+    for (const t of await ctx!.board.listTasks()) await ctx!.board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
 
     const on = mkBlocker()
     controller.dispose()
@@ -555,8 +558,7 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     await controller.openProject(1, 'alpha')
     const later = new Date(Date.now() + 8 * 3_600_000).toISOString()
     const ctx2 = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
-    // alpha 项目里已有的未完成任务（上一步创建）先取消，再放一个今晚才开始的暂停任务
-    for (const t of await ctx2!.board.listTasks()) await ctx2!.board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
+    // 放一个今晚才开始的暂停任务（第一步创建的任务已在上面取消）
     const t2 = await ctx2?.board.createTask({ title: '今晚做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
     await ctx2?.board.claimTask(t2?.id ?? '', 'alpha-worker-1', 'task/x')
     await ctx2?.board.updateTask(t2?.id ?? '', 'alpha-worker-1', { status: 'todo', note: '用户要求晚点做', notBefore: later })
