@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import type { SessionRuntime, SessionStatus, Task } from '../../../src/shared/types'
+import { DISPATCH_FALLBACK_MS, dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch, workerListText } from '../../../src/main/project/dispatch'
+
+const task = (id: string, o: Partial<Task> = {}): Task =>
+  ({ id, title: `任务${id}`, status: 'todo', priority: 'P1', createdBy: 'a', createdAt: '', updatedAt: '', body: '', ...o }) as Task
+const sess = (name: string, status: SessionStatus): SessionRuntime => ({ name, role: name, status }) as SessionRuntime
+const workers = [{ name: 'w1' }, { name: 'ui', taskFilter: '专注于前端界面\n其他' }]
+
+describe('idleWorkers', () => {
+  it('会话 idle 且无占用任务才闲置', () => {
+    const sessions = [sess('w1', 'idle'), sess('ui', 'idle')]
+    expect(idleWorkers(workers, sessions, []).map((w) => w.name)).toEqual(['w1', 'ui'])
+    expect(idleWorkers(workers, [sess('w1', 'busy'), sess('ui', 'offline')], []).length).toBe(0)
+  })
+  it('in_progress / claimed / rejected 占用，review 不占用', () => {
+    const sessions = [sess('w1', 'idle'), sess('ui', 'idle')]
+    for (const status of ['in_progress', 'claimed', 'rejected'] as const) {
+      expect(idleWorkers(workers, sessions, [task('TK-1', { status, assignee: 'w1' })]).map((w) => w.name)).toEqual(['ui'])
+    }
+    expect(idleWorkers(workers, sessions, [task('TK-1', { status: 'review', assignee: 'w1' })]).length).toBe(2)
+  })
+})
+
+describe('pendingTasks', () => {
+  it('只取 todo，按优先级再按编号', () => {
+    const r = pendingTasks([task('TK-10', { priority: 'P2' }), task('TK-3'), task('TK-2', { status: 'merged' }), task('TK-9', { priority: 'P0' }), task('TK-4')])
+    expect(r.map((t) => t.id)).toEqual(['TK-9', 'TK-3', 'TK-4', 'TK-10'])
+  })
+})
+
+describe('shouldDispatch', () => {
+  const base = { now: 1000, signature: 's', idleCount: 1, todoCount: 1 }
+  it('缺闲置 worker 或待认领任务时不发', () => {
+    expect(shouldDispatch({ ...base, idleCount: 0 })).toBe(false)
+    expect(shouldDispatch({ ...base, todoCount: 0 })).toBe(false)
+  })
+  it('首次与状态变化立即发；相同状态到兜底间隔才再发', () => {
+    expect(shouldDispatch(base)).toBe(true)
+    expect(shouldDispatch({ ...base, last: { signature: 'x', at: 999 } })).toBe(true)
+    expect(shouldDispatch({ ...base, last: { signature: 's', at: 999 } })).toBe(false)
+    expect(shouldDispatch({ ...base, now: 999 + DISPATCH_FALLBACK_MS, last: { signature: 's', at: 999 } })).toBe(true)
+  })
+})
+
+describe('dispatchSignature / dispatchMessage', () => {
+  const idle = [{ name: 'ui', taskFilter: '专注于前端界面\n其他' }, { name: 'w1' }]
+  const todos = [task('TK-5', { priority: 'P0', worker: 'ui' }), task('TK-6')]
+  it('签名与顺序无关，指定执行者变化会改变签名', () => {
+    expect(dispatchSignature(idle, todos)).toBe(dispatchSignature([...idle].reverse(), [...todos].reverse()))
+    expect(dispatchSignature(idle, todos)).not.toBe(dispatchSignature(idle, [task('TK-5', { priority: 'P0' }), task('TK-6')]))
+  })
+  it('注入文本格式', () => {
+    expect(dispatchMessage(idle, todos)).toBe('[flagship-event] 调度：请派单（先调 worker_list 与 task_list(status="todo") 取实时数据）。触发时闲置 worker：ui（专注于前端界面）、w1（通用）；待认领任务：TK-5 P0《任务TK-5》→ ui；TK-6 P1《任务TK-6》（未指定）')
+  })
+})
+
+describe('workerListText', () => {
+  const ws = [
+    { name: 'w1', model: 'opus', status: 'busy' as const },
+    { name: 'ui', model: 'sonnet', status: 'idle' as const, taskFilter: '只做前端' },
+    { name: 'off', model: 'sonnet', status: 'offline' as const }
+  ]
+  const sessions = ws.map((w) => sess(w.name, w.status))
+  it('含自定义 worker、离线 worker 与闲置判定', () => {
+    const text = workerListText(ws, sessions, [task('TK-1', { status: 'in_progress', assignee: 'w1' })])
+    expect(text).toContain('### ui\n- 模型：sonnet\n- 状态：idle\n- 闲置：是\n- 名下未完成任务：（无）\n- 取任务范围：\n只做前端')
+    expect(text).toContain('### w1\n- 模型：opus\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-1[in_progress]')
+    expect(text).toContain('### off\n- 模型：sonnet\n- 状态：offline\n- 闲置：否')
+    expect(text).toContain('通用 worker（无限制）')
+  })
+  it('review 中的任务列出但不占用闲置', () => {
+    expect(workerListText(ws, sessions, [task('TK-2', { status: 'review', assignee: 'ui' })])).toContain('闲置：是\n- 名下未完成任务：TK-2[review]')
+  })
+})

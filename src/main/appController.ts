@@ -72,6 +72,7 @@ import {
   SessionInjector,
   shouldReview
 } from './project/taskReview'
+import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
 import { Releaser } from './update/release'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
@@ -256,6 +257,8 @@ export class AppController {
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
+  private readonly dispatchState = new Map<string, { signature: string; at: number }>()
+  private checkingDispatch = false
   private checkingUndelivered = false
   private readonly selfProject: string
   private readonly notifier: Notifier
@@ -1142,7 +1145,50 @@ export class AppController {
 
   /** 开始定期检查是否该让 task-manager 走查未完成任务。 */
   startTaskReviews(): void {
-    this.reviewTimer ??= setInterval(() => void this.checkTaskReviews(), REVIEW_CHECK_MS)
+    this.reviewTimer ??= setInterval(() => {
+      void this.checkTaskReviews()
+      void this.checkDispatch()
+    }, REVIEW_CHECK_MS)
+  }
+
+  /**
+   * 调度（TK-58）：存在闲置 worker 且有待认领任务时，向 task-manager 注入调度事件，由它按选卡提示词派单。
+   * 状态（闲置名单 + 待认领集合）变化时立即注入（新任务、worker 变闲置、任务被打回 / 取消 / 解除指定都会改变它），
+   * 不变则每 10 分钟兜底一次；task-manager 忙时排队，排队中的同类事件不重复。
+   */
+  async checkDispatch(now: number = Date.now()): Promise<void> {
+    if (this.checkingDispatch) return
+    this.checkingDispatch = true
+    try {
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          await this.dispatchOf(ctx, now)
+        } catch (e) {
+          console.error(`[调度] 项目 ${ctx.cfg.slug} 触发调度失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingDispatch = false
+    }
+  }
+
+  private async dispatchOf(ctx: ProjectContext, now: number): Promise<void> {
+    const name = ctx.sessionNames['task-manager']
+    if (!name) return
+    const tasks = await ctx.board.listTasks()
+    const workers = ctx.cfg.sessions.filter(isWorker).map((s) => ({ name: ctx.sessionNames[s.role], taskFilter: s.taskFilter }))
+    const idle = idleWorkers(workers, ctx.sessions.list(), tasks)
+    const todos = pendingTasks(tasks)
+    const signature = dispatchSignature(idle, todos)
+    const last = this.dispatchState.get(ctx.cfg.slug)
+    if (!shouldDispatch({ now, signature, last, idleCount: idle.length, todoCount: todos.length })) {
+      // 没有可派的条件：清掉记录，之后条件再次出现时立即触发。
+      if (idle.length === 0 || todos.length === 0) this.dispatchState.delete(ctx.cfg.slug)
+      return
+    }
+    this.dispatchState.set(ctx.cfg.slug, { signature, at: now })
+    this.injectorFor(ctx, name).enqueueOnce('dispatch', dispatchMessage(idle, todos))
   }
 
   /**

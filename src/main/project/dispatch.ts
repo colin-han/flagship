@@ -1,0 +1,86 @@
+import type { SessionRuntime, SessionStatus, Task } from '../../shared/types'
+import { taskFilterSummary } from '../../shared/roles'
+
+/** 兜底间隔：状态不变时，同时存在闲置 worker 与 todo 任务，每 10 分钟再提醒一次。 */
+export const DISPATCH_FALLBACK_MS = 10 * 60_000
+
+/** 占用 worker 的任务状态（review 中的不算占用）。 */
+const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'claimed', 'rejected'])
+
+export interface DispatchWorker {
+  name: string
+  /** 取任务过滤说明（专长），可为空 */
+  taskFilter?: string
+}
+
+export interface IdleWorker extends DispatchWorker {
+  taskFilter?: string
+}
+
+/** 闲置 worker：会话 idle，且名下没有 in_progress / claimed / rejected 任务。 */
+export function idleWorkers(workers: readonly DispatchWorker[], sessions: readonly SessionRuntime[], tasks: readonly Task[]): IdleWorker[] {
+  const status = new Map(sessions.map((s) => [s.name, s.status]))
+  const busyOwners = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
+  return workers.filter((w) => status.get(w.name) === 'idle' && !busyOwners.has(w.name))
+}
+
+const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
+
+/** 待认领任务（todo），按优先级、再按任务号排序。 */
+export function pendingTasks(tasks: readonly Task[]): Task[] {
+  const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
+  return tasks.filter((t) => t.status === 'todo').sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
+}
+
+/** 状态签名：闲置名单 + 待认领集合（含指定执行者）不变则视为同一状态。 */
+export function dispatchSignature(idle: readonly IdleWorker[], todos: readonly Task[]): string {
+  return `${idle.map((w) => w.name).sort().join(',')}|${todos.map((t) => `${t.id}:${t.priority}:${t.worker ?? ''}`).sort().join(',')}`
+}
+
+export interface DispatchCheck {
+  now: number
+  signature: string
+  /** 上次注入时的签名与时间；没有则从未注入 */
+  last?: { signature: string; at: number }
+  idleCount: number
+  todoCount: number
+}
+
+/** 是否注入调度事件：必须同时有闲置 worker 与待认领任务；状态变化立即发，没变化则等兜底间隔。 */
+export function shouldDispatch(c: DispatchCheck): boolean {
+  if (c.idleCount === 0 || c.todoCount === 0) return false
+  if (!c.last || c.last.signature !== c.signature) return true
+  return c.now - c.last.at >= DISPATCH_FALLBACK_MS
+}
+
+/** 调度事件文本（注入 task-manager）：只负责提醒派单并摘要触发原因；task-manager 须先 worker_list / task_list 取实时数据再派。 */
+export function dispatchMessage(idle: readonly IdleWorker[], todos: readonly Task[]): string {
+  const workers = idle.map((w) => `${w.name}（${taskFilterSummary(w.taskFilter) ?? '通用'}）`).join('、')
+  const tasks = todos.map((t) => `${t.id} ${t.priority}《${t.title}》${t.worker ? `→ ${t.worker}` : '（未指定）'}`).join('；')
+  return `[flagship-event] 调度：请派单（先调 worker_list 与 task_list(status="todo") 取实时数据）。触发时闲置 worker：${workers}；待认领任务：${tasks}`
+}
+
+export interface WorkerInfo extends DispatchWorker {
+  model: string
+  status: SessionStatus
+}
+
+/** worker_list 的输出：每个 worker 的会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置。 */
+export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[]): string {
+  if (workers.length === 0) return '（项目中还没有 worker）'
+  const idle = new Set(idleWorkers(workers, sessions, tasks).map((w) => w.name))
+  const unfinished: ReadonlySet<Task['status']> = new Set(['claimed', 'in_progress', 'review', 'rejected'])
+  return workers
+    .map((w) => {
+      const own = tasks.filter((t) => t.assignee === w.name && unfinished.has(t.status)).map((t) => `${t.id}[${t.status}]`)
+      return [
+        `### ${w.name}`,
+        `- 模型：${w.model}`,
+        `- 状态：${w.status}`,
+        `- 闲置：${idle.has(w.name) ? '是' : '否'}`,
+        `- 名下未完成任务：${own.length > 0 ? own.join('、') : '（无）'}`,
+        `- 取任务范围：${w.taskFilter?.trim() ? `\n${w.taskFilter.trim()}` : '通用 worker（无限制）'}`
+      ].join('\n')
+    })
+    .join('\n\n')
+}
