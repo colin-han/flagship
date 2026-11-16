@@ -3,6 +3,7 @@ import type { SessionConfig } from '@shared/types'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { ReleaseBranchSelect } from './ReleaseBranchSelect'
+import { IconPicker } from './IconPicker'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { isWorker } from '@shared/roles'
 import { defaultModelOf } from '../settingsLogic'
@@ -152,6 +153,11 @@ export function NewProjectForm(): React.JSX.Element {
         <ReleaseBranchSelect repoPath={form.repoPath} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />
         <em className="hint">自动更新与发布脚本以它为准；Git 状态段显示主工作分支与它的差异。留空表示与主工作分支相同。</em>
       </label>
+      <div className="field">
+        <span className="field-head">项目图标（选填）</span>
+        <IconPicker slug={form.slug} name={form.name} value={form.icon} onChange={(icon) => patch({ icon })} disabled={submitting} />
+        <em className="hint">不选则用名称首字母和按标识生成的底色自动生成，不同项目默认就能区分。</em>
+      </div>
       <label>
         <span>Worktree 根目录</span>
         <input

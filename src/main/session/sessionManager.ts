@@ -65,6 +65,8 @@ export interface SessionManagerDeps {
   setup?: WorktreeSetupService
   /** 注入每个会话 `--settings` env 的固定条目（PATH/LANG/代理）；不参与 hello 自检。 */
   sessionEnv?: Record<string, string>
+  /** 后台会话是否跟随用户配置的状态栏（settings.backgroundStatusLine，默认否；每次启动时读取）。 */
+  followUserStatusLine?: () => boolean
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -520,7 +522,8 @@ export class SessionManager extends EventEmitter {
         profile,
         initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined }),
         resumeSessionId: rec.sessionId,
-        sessionEnv: this.deps.sessionEnv
+        sessionEnv: this.deps.sessionEnv,
+        followUserStatusLine: this.deps.followUserStatusLine?.() === true
       }
       const promptVersion = await this.deps.promptVersionFor?.(role).catch(() => undefined)
       // 预防游离会话：旧的 bgId 还没确认停止（如上次启动超时判为失败但进程其实还在）时，先停掉它再启动新的，避免同名双开。

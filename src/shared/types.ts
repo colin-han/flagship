@@ -26,6 +26,8 @@ export interface ProjectConfig {
   mainBranch: string
   /** 发布分支（release branch）：留空 = 与主工作分支相同；自更新与发布脚本以它为准，Git 状态段显示主工作分支与它的差异 */
   releaseBranch?: string
+  /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
+  icon?: { name: string; color: string }
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
@@ -298,6 +300,8 @@ export interface AppSettings {
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
   autoRestartStaleSessions?: boolean
+  /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
+  backgroundStatusLine?: boolean
   /** 新建项目 / 新增 worker 时的默认模型 */
   defaultModel?: string
   /** 终端字号与行高（缺省用内置默认） */
