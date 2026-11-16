@@ -21,6 +21,27 @@ export interface SessionRecord {
   token: string
   /** 该会话启动时所用提示词的版本（内容哈希）；没有记录说明它启动于版本检测出现之前 */
   promptVersion?: string
+  /** 历次 sessionId 及其起止时间（TK-72 成本统计用：同一角色可能因重启 / 重建对应多个 transcript） */
+  history?: SessionHistoryEntry[]
+}
+
+export interface SessionHistoryEntry {
+  sessionId: string
+  /** 开始记录的时间（ISO）；该 sessionId 在历史记录出现之前就存在时没有 */
+  from?: string
+  /** 被新的 sessionId 取代的时间（ISO）；当前使用中的没有 */
+  to?: string
+}
+
+/** 在 sessionId 变化时维护历史：关闭旧条目（to），为新 sessionId 开一条（from）。 */
+export function withSessionHistory(prev: SessionRecord | undefined, next: SessionRecord, now: string): SessionRecord {
+  const history = [...(prev?.history ?? next.history ?? [])]
+  if (prev?.sessionId && !history.some((h) => h.sessionId === prev.sessionId)) history.push({ sessionId: prev.sessionId })
+  if (next.sessionId && next.sessionId !== prev?.sessionId) {
+    for (const h of history) if (h.sessionId === prev?.sessionId && h.to === undefined) h.to = now
+    if (!history.some((h) => h.sessionId === next.sessionId)) history.push({ sessionId: next.sessionId, from: now })
+  }
+  return history.length > 0 ? { ...next, history } : next
 }
 
 export interface SessionManagerDeps {
@@ -311,7 +332,8 @@ export class SessionManager extends EventEmitter {
   private async updateRecord(name: string, fn: (prev: SessionRecord | undefined) => SessionRecord): Promise<SessionRecord> {
     return withLock(this.lockFile, async () => {
       const all = await this.readRecords()
-      const next = fn(all[name])
+      const prev = all[name]
+      const next = withSessionHistory(prev, fn(prev), new Date().toISOString())
       all[name] = next
       // 含 MCP 令牌：仅本人可读写。
       await writeFileAtomic(this.sessionsFile, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 })
