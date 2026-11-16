@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
+import type { RestartProgress, RestartScope } from '@shared/restartPlan'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
@@ -30,6 +31,10 @@ interface UiState {
   settings: SettingsView | null
   /** 关闭窗口 / 退出时正在停止 agent */
   stopping: boolean
+  /** 批量重启确认框的范围（null = 未打开） */
+  restartDialog: RestartScope | null
+  /** 批量重启进度（左栏显示） */
+  restartProgress: RestartProgress | null
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
   restartGate: GateView
   appErrors: string[]
@@ -69,6 +74,8 @@ interface UiState {
   openNewProject(): void
   openProjectSettings(): void
   openSettings(): void
+  openRestartDialog(scope: RestartScope): void
+  closeRestartDialog(): void
   closeSettings(): void
   closeProjectSettings(): void
   closeNewProject(): void
@@ -128,6 +135,8 @@ export const useStore = create<UiState>((set, get) => {
     settingsOpen: false,
     settings: null,
     stopping: false,
+    restartDialog: null,
+    restartProgress: null,
     restartGate: { gate: IDLE_GATE },
     appErrors: [],
     loading: null,
@@ -201,6 +210,8 @@ export const useStore = create<UiState>((set, get) => {
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),
         api.onStopping((stopping) => set({ stopping })),
+        api.onRestartProgress((restartProgress) => set({ restartProgress })),
+        api.onOpenRestartDialog(() => get().openRestartDialog({ kind: 'all' })),
         api.onRestartGate((restartGate) => set({ restartGate })),
         api.onOpenSettings(() => get().openSettings()),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
@@ -318,6 +329,12 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeProjectSettings() {
       set({ projectSettingsOpen: false })
+    },
+    openRestartDialog(scope) {
+      set({ restartDialog: scope })
+    },
+    closeRestartDialog() {
+      set({ restartDialog: null })
     },
     openSettings() {
       set({ settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false })

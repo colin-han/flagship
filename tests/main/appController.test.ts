@@ -1140,6 +1140,69 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
   })
 })
 
+describe('批量重启会话 (TK-61)', () => {
+  const tmCtx = (): ReturnType<typeof controller.resolveMcp> => controller.resolveMcp('alpha', 'alpha-task-manager', 'tok-alpha-task-manager')
+  const progress = (): Array<{ active: boolean; total: number; done: number; current?: string }> =>
+    sentTo(1, IPC_PUSH.restartProgress).map((x) => x.args[0] as { active: boolean; total: number; done: number; current?: string })
+
+  it('界面发起（范围：全部）：按会话串行重启并推送进度，写一条 session_restart 事件', async () => {
+    await controller.openProject(1, 'alpha')
+    sent = []
+    const r = await controller.restartSessionsOfWindow(1, { scope: { kind: 'all' } })
+    expect(r.restarted).toEqual(ROLES)
+    expect(r.failed).toEqual([])
+    expect(stopped).toEqual(ROLES.map((role) => `bg-alpha-${role}`)) // 逐个停止（串行；按 bgId 停止）
+    const p = progress()
+    expect(p[0]).toMatchObject({ active: true, total: ROLES.length, done: 0 })
+    expect(p.map((x) => x.current).filter(Boolean)).toEqual(ROLES)
+    expect(p.at(-1)).toMatchObject({ active: false, total: ROLES.length, done: ROLES.length })
+    const ev = (await controller.listEvents(1)).find((e) => e.kind === 'session_restart')
+    expect(ev?.actor).toBe('user')
+    expect(ev?.text).toContain('批量重启会话')
+  })
+
+  it('范围：分组（infra / worker）与 onlyIdle（跳过忙碌的）', async () => {
+    alive = alive.map((a) => (a.name === 'alpha-architect' || a.name === 'alpha-reviewer' ? { ...a, status: 'busy' as const } : a))
+    controller.dispose()
+    controller = makeController()
+    await controller.openProject(1, 'alpha')
+    const infra = await controller.restartSessionsOfWindow(1, { scope: { kind: 'group', group: 'infra' }, onlyIdle: true })
+    expect(infra.restarted).toEqual(['triage', 'task-manager'])
+    expect(infra.skippedBusy).toEqual(['reviewer'])
+    stopped.length = 0
+    const worker = await controller.restartSessionsOfWindow(1, { scope: { kind: 'group', group: 'worker' } })
+    expect(worker.restarted).toEqual(['architect', 'worker-1'])
+    expect(stopped.sort()).toEqual(['bg-alpha-architect', 'bg-alpha-worker-1'])
+  })
+
+  it('MCP 调用（task-manager）：调用者排最后且推迟到本次返回之后；onlyIdle 跳过忙碌；事件记在调用者名下', async () => {
+    alive = alive.map((a) => (a.name === 'alpha-worker-1' ? { ...a, status: 'busy' as const } : a))
+    controller.dispose()
+    controller = makeController()
+    await controller.openProject(1, 'alpha')
+    const ctx = await tmCtx()
+    const roles = ['task-manager', 'triage', 'worker-1']
+    const r = await ctx?.restartSessions?.({ roles, onlyIdle: true, callerRole: 'task-manager' })
+    expect(r?.skippedBusy).toEqual(['worker-1'])
+    expect(r?.restarted).toEqual(['triage'])
+    expect(r?.deferred).toBe('task-manager')
+    // 调用者自己还没被重启（返回之后才重启）
+    expect(stopped).toEqual(['bg-alpha-triage'])
+    await vi.waitFor(() => expect(stopped).toEqual(['bg-alpha-triage', 'bg-alpha-task-manager']), { timeout: 2000 })
+    const ev = (await controller.listEvents(1)).find((e) => e.kind === 'session_restart')
+    expect(ev?.actor).toBe('alpha-task-manager')
+    expect(ev?.text).toContain('跳过忙碌的会话：worker-1')
+  })
+
+  it('某个会话重启失败：计入 failed，其余继续', async () => {
+    stopImpl = (name) => (name.endsWith('reviewer') ? Promise.reject(new Error('permission denied')) : Promise.resolve())
+    await controller.openProject(1, 'alpha')
+    const r = await controller.restartSessionsOfWindow(1, { scope: { kind: 'all' } })
+    expect(r.failed).toEqual([{ role: 'reviewer', error: 'permission denied' }])
+    expect(r.restarted).toEqual(ROLES.filter((x) => x !== 'reviewer'))
+  })
+})
+
 describe('图片附件 (TK-57)', () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
   const attachDir = (): string => join(paths.projectDir('alpha'), 'attachments')

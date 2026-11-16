@@ -80,6 +80,7 @@ import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchd
 import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
+import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
 import { RestartGate } from './restartGate'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
@@ -1551,6 +1552,43 @@ export class AppController {
     })
   }
 
+  /**
+   * 批量重启一个项目的会话：按范围 / 角色挑选，onlyIdle 跳过忙碌的，调用者自己排最后；按会话串行，进度推送给窗口，写一条事件。
+   * 调用者（MCP 调用）自己的重启推迟到本次调用返回之后，避免在重启自己时中断执行。
+   */
+  async restartSessionsOf(
+    ctx: ProjectContext,
+    opts: { scope?: RestartScope; roles?: string[]; onlyIdle?: boolean; callerRole?: string; actor: string }
+  ): Promise<RestartReport> {
+    const candidates = ctx.sessions.list().map((s) => ({ role: s.role, name: s.name, status: s.status, promptStale: s.promptStale }))
+    const { restart, skippedBusy } = planRestart(candidates, opts)
+    const deferred = opts.callerRole && restart[restart.length - 1] === opts.callerRole ? opts.callerRole : undefined
+    const now = deferred ? restart.slice(0, -1) : restart
+    const report: RestartReport = { restarted: [], skippedBusy, failed: [], ...(deferred ? { deferred } : {}) }
+    const progress = (p: RestartProgress): void => this.pushProject(ctx.cfg.slug, IPC_PUSH.restartProgress, p)
+    progress({ active: now.length > 0, total: now.length, done: 0 })
+    for (const [i, role] of now.entries()) {
+      progress({ active: true, total: now.length, done: i, current: role })
+      try {
+        await ctx.sessions.restart(role)
+        report.restarted.push(role)
+      } catch (e) {
+        report.failed.push({ role, error: errMsg(e) })
+      }
+    }
+    progress({ active: false, total: now.length, done: now.length })
+    if (deferred) setTimeout(() => void ctx.sessions.restart(deferred).catch((e: unknown) => console.error(`[重启] 重启调用者 ${deferred} 失败：`, errMsg(e))), 300)
+    await ctx.events
+      .append({ actor: opts.actor, kind: 'session_restart', text: `批量重启会话：${describeReport(report)}` })
+      .catch((e: unknown) => console.error('[重启] 写入事件失败：', errMsg(e)))
+    return report
+  }
+
+  /** 界面发起的批量重启（左栏项目菜单 / 分组菜单 / 应用菜单）。 */
+  async restartSessionsOfWindow(windowId: WindowId, opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport> {
+    return this.restartSessionsOf(this.requireBound(windowId), { ...opts, actor: USER })
+  }
+
   /** 逐个重启本项目全部会话（用于名单 / 提示词变化后让每个会话读到新提示词）。 */
   async restartAllSessions(windowId: WindowId): Promise<void> {
     const ctx = this.requireBound(windowId)
@@ -1815,7 +1853,8 @@ export class AppController {
       events: ctx.events,
       sessions: ctx.sessions,
       memory: ctx.memory,
-      onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role)
+      onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role),
+      restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session })
     }
   }
 

@@ -4,6 +4,7 @@ import { isWorker } from '../../shared/roles'
 import { workerListText } from '../project/dispatch'
 import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
+import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
 import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
@@ -22,6 +23,8 @@ export interface ToolContext {
   memory: MemoryStore
   /** memory 被修改后回调（main 据此重写该角色的提示词文件，让重启后的会话读到最新内容） */
   onMemoryChanged?: (role: string) => void
+  /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
+  restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string }) => Promise<RestartReport>
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -89,6 +92,36 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...(filters ? [`## worker 取任务范围（taskFilter）\n\n${filters}`] : []),
           '需求文档：docs/requirements/'
         ].join('\n\n')
+      })
+  )
+
+  /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage。 */
+  const RESTART_CALLERS: readonly string[] = ['task-manager', 'triage']
+  const callerRole = (): string | undefined => Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
+
+  server.registerTool(
+    'session_restart',
+    {
+      description:
+        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话名或角色名数组，或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的',
+      inputSchema: { names: z.union([z.literal('all'), z.array(z.string()).min(1)]), onlyIdle: z.boolean().optional() }
+    },
+    ({ names, onlyIdle }) =>
+      guarded(async () => {
+        const me = callerRole()
+        if (!me || !RESTART_CALLERS.includes(me)) throw new Error('只有 task-manager 与 triage 可以调用 session_restart')
+        if (!ctx.restartSessions) throw new Error('当前环境不支持批量重启')
+        const known = Object.entries(ctx.sessionNames)
+        const roles =
+          names === 'all'
+            ? known.map(([role]) => role)
+            : names.map((n) => {
+                const hit = known.find(([role, name]) => n === role || n === name)
+                if (!hit) throw new Error(`未知的会话：${n}（可用：${known.map(([role]) => role).join('、')}）`)
+                return hit[0]
+              })
+        const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me })
+        return describeReport(report)
       })
   )
 

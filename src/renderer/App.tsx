@@ -10,6 +10,7 @@ import { ProjectSettings } from './components/ProjectSettings'
 import { SettingsPanel } from './components/SettingsPanel'
 import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
+import { RestartDialog } from './components/RestartDialog'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -67,6 +68,7 @@ export function App(): React.JSX.Element {
       <LoadingScreen />
       <ErrorBanner />
       <RestartNotice />
+      <RestartDialog />
       {stopping ? (
         <div className="stopping-overlay" role="status">
           正在停止 agent…
