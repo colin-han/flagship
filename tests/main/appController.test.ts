@@ -8,6 +8,7 @@ import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
+import { EventLog } from '../../src/main/store/eventLog'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
 
@@ -206,6 +207,50 @@ describe('窗口与项目绑定', () => {
     await controller.openProject(2, 'beta')
     await expect(controller.ptyWrite(1, 'beta-triage', 'x')).rejects.toThrow('不属于当前项目')
     await expect(controller.ptySnapshot(2, 'alpha-triage')).rejects.toThrow('不属于当前项目')
+  })
+
+  it('终端干预（TK-87）：默认拒绝用户输入；干预中才写入 PTY；结束 / 切换 / 窗口关闭后恢复拒绝；每次变化写一条事件', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyWrites.length).toBeGreaterThanOrEqual(0))
+    const mine = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-worker-1:') && w.endsWith(':hello'))
+    // 默认只读：不抛错、不写入
+    await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
+    expect(mine()).toEqual([])
+    // 进入干预：只放行这个会话
+    await controller.setIntervention(1, 'alpha-worker-1')
+    await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
+    expect(mine()).toHaveLength(1)
+    await controller.ptyWrite(1, 'alpha-triage', 'hello')
+    expect(ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:') && w.endsWith(':hello'))).toEqual([])
+    // 别的窗口不受影响
+    await controller.openProject(2, 'beta')
+    await controller.ptyWrite(2, 'beta-worker-1', 'hello')
+    expect(ptyWrites.filter((w) => w.startsWith('bg-beta-worker-1:'))).toEqual([])
+    // 结束干预后恢复拒绝
+    await controller.setIntervention(1, null)
+    await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
+    expect(mine()).toHaveLength(1)
+    // 进入后切到另一个会话：先结束再开始
+    await controller.setIntervention(1, 'alpha-worker-1')
+    await controller.setIntervention(1, 'alpha-reviewer')
+    await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
+    expect(mine()).toHaveLength(1)
+    // 窗口关闭：干预结束（不持久化）
+    controller.windowClosed(1)
+    const interventionTexts = async (): Promise<string[]> => (await new EventLog(paths.projectDir('alpha')).list()).filter((e) => e.kind === 'intervention').map((e) => e.text)
+    await vi.waitFor(async () => expect(await interventionTexts()).toHaveLength(6))
+    const texts = await interventionTexts()
+    expect(texts).toEqual(['用户开始干预 alpha-worker-1', '用户结束干预 alpha-worker-1', '用户开始干预 alpha-worker-1', '用户结束干预 alpha-worker-1', '用户开始干预 alpha-reviewer', '用户结束干预 alpha-reviewer'])
+  })
+
+  it('终端干预：不能干预其他项目的会话；app 自身的注入不受影响', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.setIntervention(1, 'beta-triage')).rejects.toThrow('不属于当前项目')
+    await controller.setIntervention(1, null) // 结束一个不存在的干预：无副作用
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h') // triage 就绪后注入才会写入
+    await controller.sendUserInput(1, '把 TK-1 提为 P0') // 经 TriageBridge 注入，不经 ptyWrite：非干预状态下照样写入
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:') && w.includes('把 TK-1 提为 P0'))).toBe(true))
   })
 
   it('项目已在另一个窗口打开时聚焦该窗口，不重复绑定', async () => {
@@ -1121,6 +1166,7 @@ describe('release branch 项目配置（TK-66）', () => {
   const make = (settings: Record<string, unknown>): AppController =>
     makeController({ settings: { selfProject: 'alpha', ...settings }, update: { enabled: false, git } })
   const rb = async (slug: string): Promise<string | undefined> => (await new ProjectStore(paths).get(slug))?.releaseBranch
+  const rb2 = async (slug: string): Promise<unknown> => (await new ProjectStore(paths).get(slug))?.icon
 
   it('迁移：app 自身项目没有 releaseBranch 而全局设置有时写入项目配置一次；其他项目不动', async () => {
     controller.dispose()
@@ -1171,6 +1217,17 @@ describe('release branch 项目配置（TK-66）', () => {
     expect(await rb('beta')).toBe('main')
     expect((await controller.updateProjectSettings(1, { releaseBranch: null })).releaseBranch).toBeUndefined()
     expect(await rb('beta')).toBeUndefined()
+  })
+
+  it('项目图标（TK-84）：updateProjectSettings 设置 / 清除 icon 并持久化，推送给该项目窗口', async () => {
+    await controller.openProject(1, 'beta')
+    sent = []
+    const icon = { name: 'Rocket', color: '#3b6fd8' }
+    expect((await controller.updateProjectSettings(1, { icon })).icon).toEqual(icon)
+    expect(await rb2('beta')).toEqual(icon)
+    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as { icon?: unknown }).icon).toEqual(icon)
+    expect((await controller.updateProjectSettings(1, { icon: null })).icon).toBeUndefined()
+    expect(await rb2('beta')).toBeUndefined()
   })
 
   it('Git 快照：release branch 留空不比较；设置后出现 vsRelease', async () => {
@@ -1317,6 +1374,9 @@ describe('提示词落后的会话自动重启（TK-65 接线）', () => {
     await controller.openProject(1, 'alpha')
     await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
     expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeUndefined()
+    await controller.ptyWrite(1, 'alpha-worker-1', 'ls\r') // 未进入干预：被拒绝，也不算用户键入
+    expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeUndefined()
+    await controller.setIntervention(1, 'alpha-worker-1')
     await controller.ptyWrite(1, 'alpha-worker-1', 'ls\r')
     expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeGreaterThan(Date.now() - 5000)
     expect(controller.ptyHub.lastUserInputAt('alpha-reviewer')).toBeUndefined()

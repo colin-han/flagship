@@ -407,6 +407,13 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       expect(h.updates).toEqual([])
     })
 
+    it('已暂停（释放为 todo）的任务不计入"同时多个进行中"，也不占负责人（TK-88）', async () => {
+      const paused = task('TK-2', 'todo', { assignee: undefined, branch: 'task/TK-2-x', pausedReason: '用户要求 18:00 后再做' })
+      const h = th([task('TK-1', 'in_progress'), paused], [session('worker-1', 'busy')])
+      await tick(h, 1)
+      expect(labels(h)).toEqual([])
+    })
+
     it('review 任务分支已合入主工作分支：告警，任务状态不变', async () => {
       const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
       h.merged.set('task/TK-1', true)

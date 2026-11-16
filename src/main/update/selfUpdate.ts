@@ -1,9 +1,10 @@
 import { execFile, spawn as realSpawn, type ChildProcess } from 'node:child_process'
 import { mkdir, open } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, watch as realWatch } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { recordExec } from '../execStats'
 import { IDLE_UPDATE, type InstallOutcome, type UpdateState } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
 import { clearPending, clearUpdateFailed, readPending, readUpdateFailed, writePending, writeUpdateFailed } from './launchState'
@@ -13,9 +14,24 @@ const execFileAsync = promisify(execFile)
 /** 在 cwd 中运行 git，返回 stdout（可注入，便于测试）。 */
 export type GitRunner = (cwd: string, args: string[]) => Promise<string>
 
-export const defaultGit: GitRunner = async (cwd, args) => (await execFileAsync('git', args, { cwd })).stdout
+export const defaultGit: GitRunner = async (cwd, args) => {
+  recordExec(`git:${args[0] ?? ''}`)
+  return (await execFileAsync('git', args, { cwd })).stdout
+}
 
-export const DEFAULT_CHECK_INTERVAL_MS = 30 * 1000
+/** 兜底轮询间隔：主要靠 fs.watch 发布分支的 ref 文件触发检查（TK-81），轮询只防 watch 漏事件。 */
+export const DEFAULT_CHECK_INTERVAL_MS = 5 * 60 * 1000
+/** ref 文件连续变化的去抖时长 */
+const WATCH_DEBOUNCE_MS = 1000
+
+/** 监听目录变化；返回关闭函数。失败时抛出（调用方降级为只轮询）。 */
+export type WatchFn = (dir: string, onChange: () => void) => () => void
+
+const defaultWatch: WatchFn = (dir, onChange) => {
+  const w = realWatch(dir, { persistent: false }, () => onChange())
+  w.on('error', () => undefined)
+  return () => w.close()
+}
 
 /**
  * 比较 app 构建时的提交与主工作分支当前提交：分支领先时返回领先的提交数，否则（或无法比较）返回 null。
@@ -184,6 +200,8 @@ export interface SelfUpdaterDeps {
   /** 当前运行的 Flagship.app 路径（用于回滚守护）；未知则不启动守护 */
   appBundlePath?: string
   intervalMs?: number
+  /** 监听发布分支 ref 的实现（测试注入）；缺省 fs.watch */
+  watch?: WatchFn
   now?: () => number
   git?: GitRunner
   spawn?: SpawnFn
@@ -204,6 +222,8 @@ export class SelfUpdater {
   private current: UpdateState = IDLE_UPDATE
   private timer: ReturnType<typeof setInterval> | undefined
   private restarting = false
+  private closeWatchers: Array<() => void> = []
+  private watchTimer: ReturnType<typeof setTimeout> | undefined
   private flight: Promise<void> | undefined
   private busy = false
   /** 构建失败或启动失败的提交：不再自动安装，直到发布分支前进 */
@@ -226,11 +246,43 @@ export class SelfUpdater {
     this.timer = setInterval(() => void this.refresh(), this.deps.intervalMs ?? DEFAULT_CHECK_INTERVAL_MS)
     await this.init()
     void this.refresh()
+    await this.setupWatch()
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    for (const close of this.closeWatchers) close()
+    this.closeWatchers = []
+    if (this.watchTimer) clearTimeout(this.watchTimer)
+    this.watchTimer = undefined
+  }
+
+  /**
+   * 监听发布分支的 ref：`.git`（packed-refs 的改写）与 `.git/refs/heads[/<前缀>]`（松散 ref 的更新）。
+   * 变化后去抖 1 秒触发一次检查；监听失败（不是普通仓库、目录不存在等）只记日志，依靠兜底轮询。
+   */
+  private async setupWatch(): Promise<void> {
+    try {
+      const project = await this.deps.getProject()
+      if (!project) return
+      const gitDir = join(project.repoPath, '.git')
+      if (!existsSync(join(gitDir, 'refs', 'heads'))) return // worktree / 裸仓库等：不监听
+      const branch = this.deps.resolveBranch?.(project) ?? this.deps.branch
+      const dirs = new Set([gitDir, join(gitDir, 'refs', 'heads', dirname(branch) === '.' ? '' : dirname(branch))])
+      const watch = this.deps.watch ?? defaultWatch
+      for (const dir of dirs) {
+        if (!existsSync(dir)) continue
+        this.closeWatchers.push(
+          watch(dir, () => {
+            if (this.watchTimer) clearTimeout(this.watchTimer)
+            this.watchTimer = setTimeout(() => void this.refresh(), WATCH_DEBOUNCE_MS)
+          })
+        )
+      }
+    } catch (e) {
+      this.deps.onError?.(`监听发布分支失败，仅靠定时检查：${errText(e)}`)
+    }
   }
 
   /** 读取上次更新留下的 update-pending / update-failed。 */
