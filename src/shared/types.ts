@@ -219,6 +219,11 @@ export interface SessionRuntime {
   contextTokens?: number
   contextLimit?: number
   contextAt?: string
+  /** transcript 中最近一条主线回复的真实模型 id（API 返回）与时间（ISO）；没有回复时为空（TK-89） */
+  actualModel?: string
+  actualModelAt?: string
+  /** session_hello 上报的模型（transcript 暂无数据时的补充来源） */
+  reportedModel?: string
 }
 export interface AgentListEntry {
   // `claude agents --json` 一行

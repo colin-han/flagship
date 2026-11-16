@@ -100,6 +100,7 @@ import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
+import { matchesConfiguredModel } from '../shared/modelName'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../shared/cost'
 import { defaultSessions, defaultWorktreeRoot, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
 
@@ -295,6 +296,8 @@ export class AppController {
   private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
   private readonly cost: CostService
+  /** 已报告过模型不一致的会话 → 当时的真实模型（去重） */
+  private readonly modelMismatchReported = new Map<string, string>()
   private releaseTimer: ReturnType<typeof setInterval> | undefined
   private undeliveredTimer: ReturnType<typeof setInterval> | undefined
   private reviewTimer: ReturnType<typeof setInterval> | undefined
@@ -1398,6 +1401,22 @@ export class AppController {
     this.contextTimer ??= setInterval(() => void this.refreshContext(), CONTEXT_CHECK_MS)
   }
 
+  /** 真实模型与配置不符：写一条事件（同一会话、同一真实模型只写一次）。 */
+  private checkModelMismatch(ctx: ProjectContext): void {
+    for (const s of ctx.sessions.list()) {
+      const actual = s.actualModel
+      if (!actual || matchesConfiguredModel(s.model, actual)) {
+        this.modelMismatchReported.delete(s.name)
+        continue
+      }
+      if (this.modelMismatchReported.get(s.name) === actual) continue
+      this.modelMismatchReported.set(s.name, actual)
+      ctx.events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_env_mismatch', ref: s.name, text: `会话 ${s.name} 实际使用的模型（${actual}）与配置（${s.model}）不一致，可能是环境变量覆盖或 profile 错误` })
+        .catch((e: unknown) => console.error('[context] 写入模型不一致事件失败：', errMsg(e)))
+    }
+  }
+
   /** 立即刷新一轮（测试 / 手动触发）。 */
   async refreshContext(): Promise<void> {
     if (this.checkingContext) return
@@ -1412,6 +1431,7 @@ export class AppController {
           windows,
           set: (name, info) => ctx.sessions.setContext(name, info)
         }).tick()
+        this.checkModelMismatch(ctx)
       }
     } catch (e) {
       console.error('[context] 刷新 context 占用失败：', errMsg(e))
