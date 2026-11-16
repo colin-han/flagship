@@ -377,3 +377,36 @@ describe('合并信息与发布（TK-67）', () => {
     expect(ALLOWED_TRANSITIONS.released).toEqual([])
   })
 })
+
+describe('讨论 Pin（TK-91）', () => {
+  const mkDisc = (): Promise<{ id: string }> => board.createDiscussion({ title: 'D', body: 'b', createdBy: 'architect', needsUser: false })
+
+  it('Pin / 取消 Pin 持久化在 frontmatter，不改 updatedAt，各写一条 discussion_pin 事件', async () => {
+    const d = await mkDisc()
+    const before = await board.getDiscussion(d.id)
+    const pinned = await board.setDiscussionPinned(d.id, 'user', true)
+    expect(pinned.pinned).toBe(true)
+    expect(pinned.updatedAt).toBe(before.updatedAt)
+    expect((await board.listDiscussions()).find((x) => x.id === d.id)?.pinned).toBe(true)
+    expect((await board.setDiscussionPinned(d.id, 'user', false)).pinned).toBeUndefined()
+    expect((await board.getDiscussion(d.id)).pinned).toBeUndefined()
+    const pins = (await events.list()).filter((e) => e.kind === 'discussion_pin')
+    expect(pins.map((e) => [e.actor, e.ref, e.text])).toEqual([
+      ['user', d.id, `讨论 ${d.id} 已 Pin`],
+      ['user', d.id, `讨论 ${d.id} 已取消 Pin`]
+    ])
+  })
+
+  it('状态没有变化时不写事件；回复 / 改状态不会丢失 Pin', async () => {
+    const d = await mkDisc()
+    await board.setDiscussionPinned(d.id, 'user', true)
+    await board.setDiscussionPinned(d.id, 'user', true)
+    await board.setDiscussionPinned(d.id, 'user', false)
+    await board.setDiscussionPinned(d.id, 'user', false)
+    expect((await events.list()).filter((e) => e.kind === 'discussion_pin')).toHaveLength(2)
+    await board.setDiscussionPinned(d.id, 'user', true)
+    await board.replyDiscussion(d.id, 'architect', 'hello', 'settled')
+    await board.setDiscussionStatus(d.id, 'user', 'discussing')
+    expect((await board.getDiscussion(d.id)).pinned).toBe(true)
+  })
+})

@@ -213,6 +213,22 @@ export class BoardStore {
     })
   }
 
+  /**
+   * Pin / 取消 Pin（持久化在讨论 frontmatter，所有窗口一致）。加锁 + 原子写；不改 updatedAt（Pin 不是讨论内容的变化）；
+   * 状态没有变化时不写文件也不写事件。只由用户界面调用，没有对应的 MCP 工具。
+   */
+  async setDiscussionPinned(id: string, actor: string, pinned: boolean): Promise<Discussion> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readDiscussion(id)
+      if ((doc.pinned ?? false) === pinned) return doc
+      if (pinned) doc.pinned = true
+      else delete doc.pinned
+      await this.saveDiscussion(path, doc)
+      await this.events.append({ actor, kind: 'discussion_pin', ref: id, text: `讨论 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}` })
+      return doc
+    })
+  }
+
   async subscribe(id: string, session: string): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)

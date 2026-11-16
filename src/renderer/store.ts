@@ -96,6 +96,8 @@ interface UiState {
   flushMainDrafts(): void
   /** 回复/改状态后主动重新拉取看板（不等推送）。 */
   refreshBoard(): Promise<void>
+  /** Pin / 取消 Pin 讨论（TK-91）：写入后立即刷新看板 */
+  setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   /** 显示新项目表单。 */
   openNewProject(): void
   openProjectSettings(): void
@@ -452,6 +454,14 @@ export const useStore = create<UiState>((set, get) => {
       for (const slug of [...persistTimers.keys()]) {
         cancelPersist(slug)
         persistDraft(localStorage, slug, get().mainDrafts[slug])
+      }
+    },
+    async setDiscussionPinned(id, pinned) {
+      try {
+        await window.flagship.setDiscussionPinned(id, pinned)
+        await get().refreshBoard()
+      } catch (e) {
+        get().reportError(`${pinned ? 'Pin' : '取消 Pin'} 失败（${id}）：${errMsg(e)}`)
       }
     },
     async refreshBoard() {

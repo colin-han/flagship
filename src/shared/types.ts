@@ -57,6 +57,8 @@ export interface Discussion {
   createdBy: string
   subscribers: string[]
   linkedDocs: string[]
+  /** 被 Pin（TK-91）：不进入已归档组，置顶显示；只能由用户通过界面修改 */
+  pinned?: boolean
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目
@@ -127,6 +129,7 @@ export type EventKind =
   | 'discussion_created'
   | 'discussion_replied'
   | 'discussion_status'
+  | 'discussion_pin'
   | 'task_created'
   | 'task_updated'
   | 'merge_requested'

@@ -23,6 +23,7 @@ const api: FlagshipApi = {
   listTasks: () => ipcRenderer.invoke(IPC.listTasks),
   replyDiscussion: (id, body, status) => ipcRenderer.invoke(IPC.replyDiscussion, id, body, status),
   setDiscussionStatus: (id, status) => ipcRenderer.invoke(IPC.setDiscussionStatus, id, status),
+  setDiscussionPinned: (id, pinned) => ipcRenderer.invoke(IPC.setDiscussionPinned, id, pinned),
   getMemory: (role) => ipcRenderer.invoke(IPC.getMemory, role),
   saveMemory: (role, content, version) => ipcRenderer.invoke(IPC.saveMemory, role, content, version),
   resendInput: (inputSeq) => ipcRenderer.invoke(IPC.resendInput, inputSeq),

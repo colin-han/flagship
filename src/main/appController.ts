@@ -1198,6 +1198,10 @@ export class AppController {
     ctx.bridge.discussionReplied(d, body)
   }
 
+  async setDiscussionPinned(windowId: WindowId, id: string, pinned: boolean): Promise<void> {
+    await this.requireBound(windowId).board.setDiscussionPinned(id, USER, pinned)
+  }
+
   async setDiscussionStatus(windowId: WindowId, id: string, status: DiscussionStatus): Promise<void> {
     await this.requireBound(windowId).board.setDiscussionStatus(id, USER, status)
   }
