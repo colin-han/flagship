@@ -103,6 +103,17 @@ describe('终端字体与默认模型取值', () => {
   })
 })
 
+describe('backgroundStatusLine（TK-83）', () => {
+  it('默认关闭；打开写入 true，关回默认写 null', () => {
+    const v = view({})
+    expect(formOf(v).backgroundStatusLine).toBe(false)
+    expect(buildPatch(v, { ...formOf(v), backgroundStatusLine: true }).patch).toEqual({ backgroundStatusLine: true })
+    const on = view({ backgroundStatusLine: true })
+    expect(formOf(on).backgroundStatusLine).toBe(true)
+    expect(buildPatch(on, { ...formOf(on), backgroundStatusLine: false }).patch).toEqual({ backgroundStatusLine: null })
+  })
+})
+
 describe('autoRestartStaleSessions（TK-65）', () => {
   it('默认开；关闭写 false；回到默认写 null', () => {
     const v = view()

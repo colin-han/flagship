@@ -296,6 +296,8 @@ export interface AppSettings {
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
   autoRestartStaleSessions?: boolean
+  /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
+  backgroundStatusLine?: boolean
   /** 新建项目 / 新增 worker 时的默认模型 */
   defaultModel?: string
   /** 终端字号与行高（缺省用内置默认） */

@@ -39,6 +39,12 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ contextWindow: { huge: 1 } }, f)).toThrow('不支持字段 huge')
     expect(() => parseSettings({ contextWindow: 3 }, f)).toThrow('contextWindow 必须是对象')
   })
+  it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
+    expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
+    expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()
+    expect(() => parseSettings({ backgroundStatusLine: 'on' }, f)).toThrow('backgroundStatusLine')
+  })
+
   it('autoRestartStaleSessions：布尔值通过，非布尔报错', () => {
     expect(parseSettings({ autoRestartStaleSessions: false }, f).autoRestartStaleSessions).toBe(false)
     expect(parseSettings({}, f).autoRestartStaleSessions).toBeUndefined()

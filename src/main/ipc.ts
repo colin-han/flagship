@@ -71,6 +71,7 @@ const settingsPatch = z
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),
+    backgroundStatusLine: opt(z.boolean()),
     longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
     taskReviewIntervalMin: opt(z.number()),
     gitAutoFetchMin: opt(z.number()),
