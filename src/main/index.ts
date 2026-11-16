@@ -295,6 +295,7 @@ const windowHost: WindowHost = {
     const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
     return r.response === 0
   },
+  anyVisible: () => [...windows.values()].some((w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized()),
   isFocused: (id) => {
     const win = windows.get(id)
     return win !== undefined && !win.isDestroyed() && win.isFocused()

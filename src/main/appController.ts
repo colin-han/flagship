@@ -64,6 +64,7 @@ import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, type TranscriptUsage } from './session/contextUsage'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
+import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from './session/agentsPoller'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -152,6 +153,8 @@ export interface WindowHost {
   relaunch: () => void
   /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
   switchTo?: (appPath: string) => void
+  /** 是否有可见（未最小化、未隐藏）的窗口；缺省视为可见 */
+  anyVisible?: () => boolean
   /** 窗口是否处于前台（获得焦点） */
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
@@ -489,6 +492,22 @@ export class AppController {
     return this.binary
   }
 
+  private agentsPoller: AgentsPoller | undefined
+
+  /** app 级共享的会话列表轮询（TK-81）；测试用 session.pollMs 指定间隔时沿用各项目自己的定时器。 */
+  private agentsFeed(): AgentsFeed | undefined {
+    if (this.deps.session?.pollMs !== undefined) return undefined
+    this.agentsPoller ??= new AgentsPoller({
+      list: () => this.cli().listAlive(),
+      intervals: () => ({ ...DEFAULT_AGENTS_POLL, ...this.deps.settings.agentsPoll }),
+      transient: () => [...this.contexts.values()].some((c) => c.activated && (c.sessions.isTransient() || c.login.isBusy())),
+      visible: () => this.deps.host.anyVisible?.() ?? true,
+      openProjects: () => [...this.contexts.values()].filter((c) => c.activated).length,
+      onError: (m) => console.error('[轮询]', m)
+    })
+    return this.agentsPoller
+  }
+
   private cli(): ClaudeCli {
     this.cliInstance ??= this.deps.cli ?? createClaudeCli({ binary: this.claudeBinary(), baseEnv: this.baseEnv })
     return this.cliInstance
@@ -565,6 +584,7 @@ export class AppController {
       ...this.deps.session,
       setup: this.setup,
       cli: this.cli(),
+      feed: this.agentsFeed(),
       events,
       paths,
       project: cfg,
@@ -2283,6 +2303,7 @@ export class AppController {
     if (this.staleTimer) clearInterval(this.staleTimer)
     this.staleTimer = undefined
     this.cost.dispose()
+    this.agentsPoller?.dispose()
     if (this.contextTimer) clearInterval(this.contextTimer)
     this.contextTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
