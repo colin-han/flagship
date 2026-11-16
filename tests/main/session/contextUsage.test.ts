@@ -237,6 +237,21 @@ describe('ContextMonitor', () => {
     ])
   })
 
+  it('配置了会话 contextLimit（TK-95）：按它计算且不超过模型窗口，超过时不扩大窗口；来源为 config 并带模型窗口', async () => {
+    const sets: [string, { limit: number; limitSource: string; modelWindow?: number }][] = []
+    const m = new ContextMonitor({
+      sessions: () => [rt('a', 'idle'), rt('b', 'idle', { model: 'glm-5.3' }), rt('c', 'idle')],
+      configuredLimit: (s) => ({ a: 400_000, b: 500_000, c: undefined })[s.name],
+      read: async () => ({ tokens: 450_000 }),
+      set: (n, i) => void sets.push([n, i as { limit: number; limitSource: string; modelWindow?: number }])
+    })
+    await m.tick()
+    expect(sets[0]).toEqual(['a', expect.objectContaining({ limit: 400_000, limitSource: 'config', modelWindow: 1_000_000 })]) // 超过 400k 仍保持
+    // 第三方模型：实际占用 450k 超过默认 200k → 模型窗口先扩到 1M，再与配置的 500k 取小
+    expect(sets[1][1]).toMatchObject({ limit: 500_000, limitSource: 'config', modelWindow: 1_000_000 })
+    expect(sets[2][1]).toMatchObject({ limit: 1_000_000, limitSource: 'official' })
+  })
+
   it('读不到时保持原值不报错；会话不再存活时清除旧数值', async () => {
     const sets: [string, unknown][] = []
     const m = new ContextMonitor({
