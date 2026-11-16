@@ -50,6 +50,7 @@ export function describeBlocker(key: string): { label: string; target?: { kind: 
     const id = key.slice('discussion-reply:'.length)
     return { label: `讨论 ${id} 的回复框`, target: { kind: 'detail', ref: id } }
   }
+  if (key.startsWith('main-draft:')) return { label: '主入口里未发送的草稿', target: { kind: 'main' } }
   if (key.startsWith('discussion-draft:')) {
     const id = key.slice('discussion-draft:'.length)
     return { label: `讨论 ${id} 里未发送的草稿`, target: { kind: 'detail', ref: id } }
