@@ -179,6 +179,22 @@ describe('mcp server', () => {
     expect(text).not.toContain('p-reviewer')
   })
 
+  it('agent_list 实时列出全部会话：分组、职责、状态（含离线）与闲置', async () => {
+    const w = await connect('p-worker')
+    const text = (await call(w, 'agent_list')).content[0].text
+    expect(text).toMatch(/## infra[\s\S]*## worker/)
+    expect(text).toContain('- reviewer：`p-reviewer`｜职责：把任务分支合并进主工作分支；有冲突就打回｜状态：offline｜闲置：否')
+    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：只做界面｜状态：idle｜闲置：是')
+    expect(text).toContain('- worker：`p-worker`｜职责：通用｜状态：busy｜闲置：否')
+    for (const n of ['p-task-manager', 'p-triage']) expect(text).toContain(n)
+  })
+
+  it('project_info 的会话名单与 agent_list 同源（实时）', async () => {
+    const w = await connect('p-worker')
+    const text = (await call(w, 'project_info', {})).content[0].text
+    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：只做界面｜状态：idle｜闲置：是')
+  })
+
   it('project_info 列出专项 worker 的 taskFilter', async () => {
     const w = await connect('p-worker')
     const text = (await call(w, 'project_info', {})).content[0].text

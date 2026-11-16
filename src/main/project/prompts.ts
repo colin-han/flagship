@@ -7,7 +7,7 @@ import reviewerTpl from '../../../resources/prompts/reviewer.md?raw'
 import taskManagerTpl from '../../../resources/prompts/task-manager.md?raw'
 import triageTpl from '../../../resources/prompts/triage.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
-import { isWorker, taskFilterSummary } from '../../shared/roles'
+import { isWorker } from '../../shared/roles'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
 import { profileSpec } from '../session/envProfile'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -15,7 +15,7 @@ import { MemoryStore } from '../store/memoryStore'
 
 export interface PromptVars {
   slug: string
-  /** role → 会话名 */
+  /** role → 会话名（提示词只用其中**本会话自己**的名字；其他会话名一律经 agent_list 现查） */
   sessionNames: Record<string, string>
   mainBranch: string
   goal: string
@@ -84,12 +84,6 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   const tpl = `${commonTpl.trimEnd()}\n\n${TEMPLATES[templateOf(role, vars)].trim()}\n`
   const sessionName = vars.sessionNames[role]
   if (!sessionName) throw new Error(`sessionNames 中缺少角色 ${role} 的会话名`)
-  const roster = Object.entries(vars.sessionNames)
-    .map(([r, name]) => {
-      const specialty = taskFilterSummary(vars.taskFilters?.[r])
-      return `- ${r}：\`${name}\`${specialty ? `（专长：${specialty}）` : ''}`
-    })
-    .join('\n')
   const filter = vars.taskFilters?.[role]?.trim()
   const values: Record<string, string> = {
     slug: vars.slug,
@@ -97,7 +91,6 @@ export function renderPrompt(role: string, vars: PromptVars): string {
     sessionName,
     mainBranch: vars.mainBranch,
     goal: vars.goal.trim() || '（未填写）',
-    roster,
     taskFilterSection: filter
       ? `## 你的专长与取任务范围
 
@@ -108,19 +101,14 @@ ${filter}
 规则：
 
 - **只认领符合上述范围的任务**；\`task_list(status="todo")\` 里没有符合范围的任务时，不要认领别的，结束本轮等待；
-- 收到不符合范围的派发（"有新任务 TK-n"或直接指派）时，不要认领，SendMessage \`${vars.sessionNames['architect'] ?? 'architect'}\` 说明该任务不在你的范围内；
-- 范围不明确的任务，先问 \`${vars.sessionNames['architect'] ?? 'architect'}\`，不要自行扩大范围。
+- 收到不符合范围的派发（"有新任务 TK-n"或直接指派）时，不要认领，SendMessage architect 角色的会话说明该任务不在你的范围内；
+- 范围不明确的任务，先问 architect 角色的会话，不要自行扩大范围。
 `
       : '',
-    taskManagerTarget: vars.sessionNames['task-manager']
-      ? `\`${vars.sessionNames['task-manager']}\``
-      : '名单中目前没有 task-manager，这类指令也转给 architect',
     envKeys: envKeysFor(role, vars.envProfiles).join(' ')
   }
   const out = tpl.replace(PLACEHOLDER_RE, (_m, key: string) => {
-    let v: string | undefined
-    if (key.startsWith('sessionNames.')) v = vars.sessionNames[key.slice('sessionNames.'.length)]
-    else if (Object.hasOwn(values, key)) v = values[key]
+    const v = Object.hasOwn(values, key) ? values[key] : undefined
     if (v === undefined) throw new Error(`渲染 ${role} 提示词失败：占位符 {{${key}}} 无对应值`)
     return neutralize(v)
   })
@@ -157,7 +145,7 @@ function memorySection(role: string, content: string): string {
 }
 
 export const RESUME_PROMPT =
-  '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作（只通过团队名单中的会话联系他人）；没有则待命。'
+  '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作（联系他人前先用 agent_list() 查会话名，不要凭记忆）；没有则待命。'
 export const TRIAGE_RESUME_PROMPT =
   '会话已恢复：请调用 session_hello 自检，然后待命等待新的输入。不要重试之前的转发，也不要补发 route_note。'
 

@@ -1,0 +1,66 @@
+import { isWorker, roleGroup, taskFilterSummary, type RoleGroup } from '../../shared/roles'
+import type { ProjectConfig, SessionRuntime, SessionStatus, Task } from '../../shared/types'
+import { idleWorkers } from './dispatch'
+
+/** 内置角色的职责一句话；worker 用 taskFilter 首行（通用 worker 写"通用"）。 */
+const ROLE_DUTY: Record<string, string> = {
+  triage: '分诊用户输入和 app 事件，转发给合适的会话',
+  architect: '需求讨论、docs/requirements/、架构决策、任务拆解',
+  reviewer: '把任务分支合并进主工作分支；有冲突就打回',
+  'task-manager': '任务看板管理（优先级 / 标题 / 取消 / 备注 / 状态）、派单、指令明确的小任务'
+}
+
+export interface AgentEntry {
+  role: string
+  name: string
+  group: RoleGroup
+  duty: string
+  status: SessionStatus
+  /** 需要重新登录（authRequired） */
+  authRequired: boolean
+  /** 巡检异常原因（疑似卡住 / 意外离线 …） */
+  alert?: string
+  /** 会话 idle 且名下没有占用中的任务 */
+  idle: boolean
+}
+
+/** 由项目配置与实时运行状态构造全部会话的条目（agent_list 与 project_info 同源）。 */
+export function buildAgentEntries(
+  cfg: Pick<ProjectConfig, 'sessions'>,
+  sessionNames: Readonly<Record<string, string>>,
+  runtimes: readonly SessionRuntime[],
+  tasks: readonly Task[]
+): AgentEntry[] {
+  const all = cfg.sessions.map((s) => {
+    const name = sessionNames[s.role] ?? s.role
+    return { s, name, rt: runtimes.find((r) => r.name === name) }
+  })
+  const idle = new Set(idleWorkers(all.map((a) => ({ name: a.name })), runtimes, tasks).map((w) => w.name))
+  return all.map(({ s, name, rt }) => ({
+    role: s.role,
+    name,
+    group: roleGroup(s.role),
+    duty: isWorker(s) ? (taskFilterSummary(s.taskFilter) ?? '通用') : (ROLE_DUTY[s.role] ?? '—'),
+    status: rt?.status ?? 'offline',
+    authRequired: rt?.authRequired === true,
+    ...(rt?.alert ? { alert: rt.alert } : {}),
+    idle: idle.has(name)
+  }))
+}
+
+/** 状态展示：基础状态 + 需要登录 / 疑似异常标记。 */
+function statusText(e: AgentEntry): string {
+  const marks = [...(e.authRequired ? ['需要登录'] : []), ...(e.alert ? [`异常：${e.alert}`] : [])]
+  return marks.length > 0 ? `${e.status}（${marks.join('；')}）` : e.status
+}
+
+/** agent_list 的输出：分组（infra / worker）列出，每个会话一行。 */
+export function agentListText(entries: readonly AgentEntry[]): string {
+  if (entries.length === 0) return '（项目中没有会话）'
+  const section = (title: string, group: RoleGroup): string[] => {
+    const rows = entries.filter((e) => e.group === group)
+    if (rows.length === 0) return []
+    return [`## ${title}`, ...rows.map((e) => `- ${e.role}：\`${e.name}\`｜职责：${e.duty}｜状态：${statusText(e)}｜闲置：${e.idle ? '是' : '否'}`)]
+  }
+  return [...section('infra', 'infra'), ...section('worker', 'worker')].join('\n')
+}

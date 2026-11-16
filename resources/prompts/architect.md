@@ -9,7 +9,7 @@
    - `task_create` 建一个文档任务 → `task_claim` 认领并开始执行（返回分支名 `<分支>`，任务已自动进入 `in_progress`）；
    - `git switch -c <分支> {{mainBranch}}`（从主工作分支最新提交切出；`{{mainBranch}}` 检出在集成目录，不要检出它本身）；
    - 编写/修改文档，按仓库 CLAUDE.md 做检查，`git add <明确路径>`，`git commit`；
-   - `merge_request(taskId)`，然后 SendMessage `{{sessionNames.reviewer}}`：`请合并 <任务id>，分支 <分支>`。不要等合并结果，继续下一步；结果会经 SendMessage 送达。
+   - `merge_request(taskId)`，然后 SendMessage reviewer 角色的会话：`请合并 <任务id>，分支 <分支>`。不要等合并结果，继续下一步；结果会经 SendMessage 送达。
 2. 把待澄清的问题列在 D-1 中：`discussion_reply(id="D-1", body=<编号问题清单，每题给出你建议的默认答案>, status="needs-user")`。然后**结束本轮**：用户回复和合并结果都会经 SendMessage 送达，不要 sleep 或轮询。
 
 ## 恢复时的额外检查
@@ -36,7 +36,7 @@
   （可检查的条目：行为、测试、lint 通过等）
   ```
 
-- **按专长派发**：名单里有专项 worker（带「专长」说明）时，对照各 worker 的专长；明显属于某个专项 worker 的任务，创建时带上 `worker`（`task_create(..., worker="<该 worker 的会话名>")`，或之后 `task_update(id, worker=...)`），指定后只有它能认领；没有明显归属的任务不指定，任何通用 worker 都可以取。`project_info()` 能看到各 worker 的完整取任务范围。
+- **按专长派发**：`agent_list()` 里有专项 worker（带「专长」说明）时，对照各 worker 的专长；明显属于某个专项 worker 的任务，创建时带上 `worker`（`task_create(..., worker="<该 worker 的会话名，从 `agent_list()` 取>")`，或之后 `task_update(id, worker=...)`），指定后只有它能认领；没有明显归属的任务不指定，任何通用 worker 都可以取。`project_info()` 能看到各 worker 的完整取任务范围。
 - 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的在正文写明"依赖 TK-n，待其合并后再开始"。
 - 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 会在有闲置 worker 与待认领任务时触发 `task-manager` 按各 worker 的取任务范围派单。可以把建议的执行者写在任务正文里（一句话），需要强制指定时才用 `worker`。
 - worker 对任务有疑问时会 SendMessage 你；答复后如需改任务内容，用 `task_update` 追加说明。

@@ -37,7 +37,7 @@ describe('renderPrompt', () => {
     for (const role of Object.keys(sessionNames)) {
       const out = renderPrompt(role, vars)
       expect(out).not.toContain('{{')
-      expect(out).toContain('flagship-reviewer')
+      expect(out).toContain('agent_list()')
       expect(out).toContain('develop')
       expect(out).toContain(sessionNames[role as keyof typeof sessionNames])
       expect(out).toContain('session_hello')
@@ -52,11 +52,14 @@ describe('renderPrompt', () => {
     expect(renderPrompt('worker-1', vars)).toContain('# 角色：worker')
   })
 
-  it('prepends common part and lists the roster', () => {
+  it('prepends common part；不内嵌团队名单，只含本会话自己的会话名', () => {
     const out = renderPrompt('reviewer', vars)
     expect(out.indexOf('# Flagship 公共规则')).toBe(0)
     expect(out).toContain('# 角色：reviewer')
-    for (const name of Object.values(sessionNames)) expect(out).toContain(name)
+    expect(out).toContain('flagship-reviewer')
+    for (const [role, name] of Object.entries(sessionNames)) if (role !== 'reviewer') expect(out).not.toContain(name)
+    expect(out).toContain('agent_list()')
+    expect(out).not.toContain('## 团队名单')
     expect(out).toContain('做一个**桌面应用**')
   })
 
@@ -64,10 +67,11 @@ describe('renderPrompt', () => {
     expect(() => renderPrompt('janitor', vars)).toThrow(/janitor/)
   })
 
-  it('throws when a referenced role is missing from sessionNames', () => {
+  it('缺少自己的会话名时抛错；缺少其他角色的会话名不影响渲染（提示词不引用它们）', () => {
     const { reviewer: _drop, ...rest } = sessionNames
     void _drop
-    expect(() => renderPrompt('worker-1', { ...vars, sessionNames: rest })).toThrow(/sessionNames\.reviewer/)
+    expect(() => renderPrompt('worker-1', { ...vars, sessionNames: rest })).not.toThrow()
+    expect(() => renderPrompt('reviewer', { ...vars, sessionNames: rest })).toThrow(/reviewer/)
   })
 
   it('braces inside user goal do not break rendering', () => {
@@ -246,7 +250,7 @@ describe('例行走查与冲突裁决 (TK-33)', () => {
     expect(out).toContain('`[flagship-event] 例行走查：……`')
     for (const kind of ['范围重叠', '需求矛盾', '重复任务', '依赖问题', '优先级倒挂']) expect(out).toContain(`**${kind}**`)
     expect(out).toContain('`todo` / `claimed` / `in_progress` / `review` / `rejected`')
-    expect(out).toContain('SendMessage 发给 `flagship-architect`')
+    expect(out).toContain('SendMessage 发给 architect 角色的会话')
     expect(out).toContain('原文摘录')
     expect(out).toContain('建议的裁决选项')
     expect(out).toContain('走查发现与 TK-x 冲突，已提交 architect 裁决')
@@ -275,20 +279,20 @@ describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
   it('triage：明确的小改动 → task-manager 建任务；判别三条件、正反例；拿不准 → architect', () => {
     const out = renderPrompt('triage', tmVars)
     expect(out).not.toContain('{{')
-    expect(out).toContain('**指令明确的小改动**（下面三条**同时满足**）→ 转给 task-manager：`flagship-task-manager`，由它直接建任务，不必经 architect')
+    expect(out).toContain('**指令明确的小改动**（下面三条**同时满足**）→ 转给 task-manager 角色的会话（`agent_list()` 里没有 task-manager 时，这类指令也转给 architect 角色的会话），由它直接建任务，不必经 architect')
     expect(out).toContain('改动范围单一、明确')
     expect(out).toContain('不涉及架构、数据模型、跨模块接口，也没有多个可选方案要取舍')
     expect(out).toContain('用户原话已经足以写出验收条件')
     expect(out).toContain('「把某按钮改成橙色」')
     // 仍转 architect 的情形与反例
     for (const s of ['新功能', '需要取舍或设计判断的', '会影响已有规则或流程的', '可能与已有任务冲突的', '用户在提问或讨论的', '「加一个导出功能」']) expect(out).toContain(s)
-    expect(out).toContain('其他情况（包括不确定、**拿不准**）→ 默认转给 `flagship-architect`，一律如此')
+    expect(out).toContain('其他情况（包括不确定、**拿不准**）→ 默认转给 architect 角色的会话，一律如此')
   })
 
-  it('triage：名单里没有 task-manager 时退回 architect，渲染不报错', () => {
+  it('triage：agent_list 里没有 task-manager 时退回 architect，渲染不报错', () => {
     const out = renderPrompt('triage', vars)
     expect(out).not.toContain('{{')
-    expect(out).toContain('名单中目前没有 task-manager，这类指令也转给 architect')
+    expect(out).toContain('`agent_list()` 里没有 task-manager 时，这类指令也转给 architect')
   })
 
   it('task-manager：直接建任务的判别标准、三节任务正文、需要判断就停下转 architect、指定执行者、抄送与告知', () => {
@@ -301,7 +305,7 @@ describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
     expect(out).toContain('引用用户原话')
     expect(out).toContain('不做设计决定、不加用户没要求的东西')
     expect(out).toContain('写的过程中发现需要判断就停下')
-    expect(out).toContain('用 SendMessage 原样转给 `flagship-architect`')
+    expect(out).toContain('用 SendMessage 原样转给 architect 角色的会话')
     expect(out).toContain('TK-17 的指定执行者')
     expect(out).toContain('`有新任务 TK-n 可认领`')
     expect(out).toContain('**抄送一行**（任务号 + 标题）')
@@ -441,7 +445,7 @@ describe('worker 取任务过滤 (TK-16)', () => {
     expect(out).toContain('只做 src/renderer/ 下的界面调整')
     expect(out).toContain('只认领符合上述范围的任务')
     expect(out).toContain('里没有符合范围的任务时，不要认领别的，结束本轮等待')
-    expect(out).toContain('SendMessage `flagship-architect`')
+    expect(out).toContain('SendMessage architect 角色的会话')
   })
 
   it('无 taskFilter 的 worker 提示词没有专长段（通用 worker 不变）', () => {
@@ -449,10 +453,11 @@ describe('worker 取任务过滤 (TK-16)', () => {
     expect(renderPrompt('worker-1', vars)).not.toContain('你的专长与取任务范围')
   })
 
-  it('团队名单显示有过滤的 worker 的首行摘要，其余不带', () => {
+  it('architect 提示词不含 worker 的会话名与专长摘要（经 agent_list 现查）', () => {
     const out = renderPrompt('architect', customVars)
-    expect(out).toContain('- ui-worker：`flagship-ui-worker`（专长：只做 src/renderer/ 下的界面调整）')
-    expect(out).toContain('- worker-1：`flagship-worker-1`\n')
+    expect(out).not.toContain('flagship-ui-worker')
+    expect(out).not.toContain('专长：只做')
+    expect(out).toContain('`agent_list()` 里有专项 worker')
   })
 
   it('未声明为 worker 的自定义名仍然没有模板', () => {
@@ -496,7 +501,7 @@ describe('task-manager (TK-11)', () => {
     for (const s of ['priority=', 'title=', 'status="cancelled"', 'message_to_user', 'question_to_user', 'SendMessage']) expect(out).toContain(s)
     expect(out).toContain('只建指令明确的小任务')
     expect(out).toContain('不做任何 git 操作')
-    expect(out).toContain('flagship-architect')
+    expect(out).toContain('architect 角色的会话')
     // 自己没有任务：恢复步骤为空
     expect(out).toContain('不认领、不实现任何任务')
     expect(out).toContain('triage、reviewer、task-manager**：不认领任务')
@@ -506,14 +511,14 @@ describe('task-manager (TK-11)', () => {
     const out = renderPrompt('triage', tmVars)
     expect(out).not.toContain('{{')
     expect(out).toContain('任务看板的简单管理指令')
-    expect(out).toContain('转给 task-manager：`flagship-task-manager`')
-    expect(out).toContain('默认转给 `flagship-architect`')
+    expect(out).toContain('转给 task-manager 角色的会话')
+    expect(out).toContain('默认转给 architect 角色的会话')
   })
 
-  it('名单中没有 task-manager 时 triage 退回 architect，且渲染不报错', () => {
+  it('agent_list 里没有 task-manager 时 triage 退回 architect，且渲染不报错', () => {
     const out = renderPrompt('triage', vars)
     expect(out).not.toContain('{{')
-    expect(out).toContain('名单中目前没有 task-manager，这类指令也转给 architect')
+    expect(out).toContain('`agent_list()` 里没有 task-manager 时，这类指令也转给 architect')
   })
 })
 
@@ -562,22 +567,24 @@ describe('smoke-test prompt fixes (P1, P2)', () => {
     expect(out).toContain('失败的收件人不调用，改用 `message_to_user` 报告')
   })
 
-  it('common forbids ListAgents substitutes outside the roster', () => {
+  it('common 要求先 agent_list 查会话名，并禁止 ListAgents 找替代收件人', () => {
     for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
       const out = renderPrompt(role, vars)
       expect(out).toContain('绝不用 ListAgents')
-      expect(out).toContain('名单之外的替代收件人')
+      expect(out).toContain('先调用 `agent_list()` 查到对方当前的会话名')
+      expect(out).toContain('不要把会话名单写进 memory')
+      expect(out).toContain('它之外的替代收件人')
     }
   })
 
-  it('triage resume does not retry forwards; others continue only via the roster', () => {
+  it('triage resume does not retry forwards; others continue and look names up via agent_list', () => {
     const t = initialPromptFor('triage', { resumed: true })
     expect(t).toContain('不要重试之前的转发')
     expect(t).not.toContain('继续未完成的工作')
     for (const role of ['architect', 'worker-1', 'reviewer']) {
       const r = initialPromptFor(role, { resumed: true })
       expect(r).toContain('继续未完成的工作')
-      expect(r).toContain('只通过团队名单中的会话')
+      expect(r).toContain('先用 agent_list() 查会话名')
     }
   })
 })
@@ -688,6 +695,28 @@ describe('项目级附加提示词 (TK-44)', () => {
 })
 
 describe('提示词版本 (TK-55)', () => {
+  it('增删 worker 不改变其他角色的提示词版本（提示词不内嵌团队名单）', () => {
+    const withW3 = { ...vars, sessionNames: { ...sessionNames, 'worker-3': 'flagship-worker-3' }, envProfiles: { ...envProfiles, 'worker-3': 'claude-official' }, workerRoles: ['worker-1', 'worker-2', 'worker-3'] }
+    const base = { ...vars, workerRoles: ['worker-1', 'worker-2'] }
+    for (const role of ['triage', 'architect', 'reviewer', 'worker-1', 'worker-2']) {
+      expect(promptVersionOf(renderPrompt(role, withW3))).toBe(promptVersionOf(renderPrompt(role, base)))
+    }
+    // 新增带 taskFilter 的专项 worker 同样不影响别人
+    const withUi = { ...withW3, taskFilters: { 'worker-3': '只做界面' } }
+    for (const role of ['triage', 'architect', 'reviewer', 'worker-1']) {
+      expect(promptVersionOf(renderPrompt(role, withUi))).toBe(promptVersionOf(renderPrompt(role, base)))
+    }
+  })
+
+  it('各模板不含其他会话的硬编码名字', () => {
+    for (const role of Object.keys(sessionNames)) {
+      const out = renderPrompt(role, vars)
+      for (const [r, name] of Object.entries(sessionNames)) {
+        if (r !== role) expect(out).not.toContain(name)
+      }
+    }
+  })
+
   it('版本是规则部分的内容哈希：内容变化版本变；仅 memory 改动不改变版本', () => {
     const base = renderPrompt('triage', vars)
     const v = promptVersionOf(base)
@@ -726,7 +755,7 @@ describe('重启会话的提示词 (TK-61)', () => {
     const out = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
     expect(out).toContain('## 重启会话')
     expect(out).toContain('session_restart(names, onlyIdle?)')
-    expect(out).toContain('先 `worker_list()` 看各会话的忙闲')
+    expect(out).toContain('先 `agent_list()` / `worker_list()` 看各会话的忙闲')
     expect(out).toContain('`question_to_user`')
     expect(out).toContain('全部重启')
     expect(out).toContain('只重启空闲的')

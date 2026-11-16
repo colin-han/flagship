@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { isWorker } from '../../shared/roles'
+import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
 import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
@@ -72,12 +73,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'project_info',
-    { description: '项目目标、主分支、各角色会话名与需求文档目录' },
+    { description: '项目目标、主分支、各角色会话名（实时）与需求文档目录' },
     () =>
       guarded(async () => {
-        const names = Object.entries(ctx.sessionNames)
-          .map(([role, name]) => `- ${role}: ${name}`)
-          .join('\n')
+        const agents = agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks()))
         // 专项 worker 的取任务过滤说明，供 architect / task-manager 派发任务时对号入座。
         const filters = ctx.project.sessions
           .filter((s) => s.taskFilter?.trim())
@@ -88,7 +87,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           `目标：${ctx.project.goal}`,
           `主分支：${ctx.project.mainBranch}`,
           `你的会话：${session}`,
-          `会话：\n${names}`,
+          `会话（实时，与 agent_list 同源）：\n${agents}`,
           ...(filters ? [`## worker 取任务范围（taskFilter）\n\n${filters}`] : []),
           '需求文档：docs/requirements/'
         ].join('\n\n')
@@ -103,7 +102,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'session_restart',
     {
       description:
-        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话名或角色名数组，或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的',
+        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话名或角色名数组，或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的',
       inputSchema: { names: z.union([z.literal('all'), z.array(z.string()).min(1)]), onlyIdle: z.boolean().optional() }
     },
     ({ names, onlyIdle }) =>
@@ -123,6 +122,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me })
         return describeReport(report)
       })
+  )
+
+  server.registerTool(
+    'agent_list',
+    {
+      description:
+        '实时列出项目全部会话（infra 与 worker）：角色、会话名、分组、职责一句话、状态（含需要登录 / 异常）、是否闲置。需要联系其他会话时先调用它查对方当前的会话名，不要凭记忆'
+    },
+    () => guarded(async () => agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks())))
   )
 
   server.registerTool(
