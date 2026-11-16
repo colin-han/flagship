@@ -1,3 +1,4 @@
+import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
 import type { CreateProjectResult } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
@@ -13,7 +14,7 @@ export interface NewProjectFormValues {
   /** 发布分支（选填，空 = 与主工作分支相同） */
   releaseBranch?: string
   /** 项目图标（选填，缺省自动生成默认图标） */
-  icon?: { name: string; color: string }
+  icon?: ProjectIcon
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后执行的初始化命令（选填，空表示不配置） */
@@ -69,7 +70,7 @@ export interface ProjectSettingsForm {
   /** 发布分支；空 = 与主工作分支相同（清除） */
   releaseBranch: string
   /** 项目图标；undefined = 用默认图标（清除） */
-  icon: { name: string; color: string } | undefined
+  icon: ProjectIcon | undefined
   /** 空表示不配置（清除） */
   worktreeSetup: string
   /** 空表示用默认（900 秒） */
@@ -108,8 +109,8 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: { name: string; color: string } | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: { name: string; color: string } | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null

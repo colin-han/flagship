@@ -5,7 +5,7 @@ import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/envProfile'
-import { normalizeIcon } from '../shared/projectIcon'
+import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
@@ -47,9 +47,11 @@ export const worktreeSetup = z
   })
   .strict()
 const projectIconSchema = z
-  .object({ name: z.string().max(64), color: z.string().max(16) })
-  .strict()
-  .refine((i) => !normalizeIcon(i).warn, '图标名或颜色不在图标库 / 预设中')
+  .union([
+    z.object({ kind: z.literal('library').optional(), name: z.string().max(64), color: z.string().max(16) }).strict(),
+    z.object({ kind: z.literal('file'), path: z.string().max(500) }).strict()
+  ])
+  .refine((i) => !normalizeIcon(i).warn, '图标不合法：图标名 / 颜色不在图标库 / 预设中，或仓库文件路径不合法')
 const projectSettingsPatch = z
   .object({
     name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
@@ -211,6 +213,16 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.costByTask, (_e, q: unknown) => c.costByTask(parse(costByTaskQuery, q, 'query')))
   handle(IPC.costTimeline, (_e, q: unknown) => c.costTimeline(parse(costTimelineQuery, q, 'query')))
   handle(IPC.openCostWindow, () => c.openCostWindow())
+  handle(IPC.projectIconData, (_e, slug: unknown) => c.projectIconData(parse(costSlug, slug, 'slug')))
+  handle(IPC.previewIconFile, (_e, repo: unknown, p: unknown) => c.previewIconFile(parse(absPath, repo, 'repoPath'), parse(z.string().max(500), p, 'path')))
+  handle(IPC.listIconCandidates, (_e, repo: unknown) => c.listIconCandidates(parse(absPath, repo, 'repoPath')))
+  handle(IPC.pickIconFile, async (e, repo: unknown) => {
+    const repoPath = parse(absPath, repo, 'repoPath')
+    const win = BrowserWindow.fromWebContents(e.sender)
+    const opts: Electron.OpenDialogOptions = { defaultPath: repoPath, properties: ['openFile'], filters: [{ name: '图片', extensions: ICON_FILE_EXTS as string[] }] }
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled || !r.filePaths[0] ? undefined : c.relativizeIconFile(repoPath, r.filePaths[0])
+  })
   handle(IPC.openTaskInProject, (_e, p: unknown, t: unknown) => c.openTaskInProject(parse(costSlug, p, 'project'), parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
   handle(IPC.costSubscribe, async (e, active: unknown) => c.costSubscribe(e.sender.id, parse(z.boolean(), active, 'active')))
   handle(IPC.costRebuild, (_e, p: unknown) => c.costRebuild(parse(costSlug.optional(), p, 'project')))

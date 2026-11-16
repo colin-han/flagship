@@ -1,3 +1,4 @@
+import type { ProjectIcon } from './projectIcon'
 import type { ModelPrice } from './cost'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
@@ -27,7 +28,7 @@ export interface ProjectConfig {
   /** 发布分支（release branch）：留空 = 与主工作分支相同；自更新与发布脚本以它为准，Git 状态段显示主工作分支与它的差异 */
   releaseBranch?: string
   /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
-  icon?: { name: string; color: string }
+  icon?: ProjectIcon
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
