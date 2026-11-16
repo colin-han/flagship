@@ -80,33 +80,8 @@ function captureGeometry(win: BrowserWindow): WindowGeometry {
   }
 }
 
-/** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
-function createWindow(geometry?: WindowGeometry): number {
-  const placed = geometry
-    ? fitBounds(geometry, screen.getAllDisplays().map(toDisplayInfo), toDisplayInfo(screen.getPrimaryDisplay()))
-    : undefined
-  const win = new BrowserWindow({
-    ...(placed ?? { width: 1280, height: 800 }),
-    title: APP_NAME,
-    webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
-  })
-  // 窗口销毁后 webContents 不可再访问，先记下编号。
-  const id = win.webContents.id
-  windows.set(id, win)
-  lastFocusedId = id
-  if (geometry?.isMaximized) win.maximize()
-  if (geometry?.isFullScreen) win.setFullScreen(true)
-  controller?.noteWindowFocus(id)
-  controller?.setWindowGeometry(id, captureGeometry(win))
-  // 移动 / 缩放 / 最大化 / 全屏：防抖保存窗口状态（重启与崩溃后据此恢复）。
-  let geoTimer: ReturnType<typeof setTimeout> | undefined
-  const scheduleGeometry = (): void => {
-    clearTimeout(geoTimer)
-    geoTimer = setTimeout(() => {
-      if (!win.isDestroyed()) controller?.setWindowGeometry(id, captureGeometry(win))
-    }, 400)
-  }
-  // 遮挡误判兜底（TK-80）：获得焦点 / 显示时检查渲染器是否被判为 hidden，是则 invalidate，仍无效再 hide()/show()。
+/** 遮挡误判兜底（TK-80）：获得焦点 / 显示时检查渲染器是否被判为 hidden，是则 invalidate，仍无效再 hide()/show()。所有窗口共用。 */
+function guardFrames(win: BrowserWindow, id: number): void {
   let recovering = false // 恢复过程中 hide()/show() 会再触发 show 事件：不重入
   const checkFrames = (): void => {
     if (win.isDestroyed() || recovering) return
@@ -134,6 +109,35 @@ function createWindow(geometry?: WindowGeometry): number {
   }
   win.on('focus', checkFrames)
   win.on('show', checkFrames)
+}
+
+/** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
+function createWindow(geometry?: WindowGeometry): number {
+  const placed = geometry
+    ? fitBounds(geometry, screen.getAllDisplays().map(toDisplayInfo), toDisplayInfo(screen.getPrimaryDisplay()))
+    : undefined
+  const win = new BrowserWindow({
+    ...(placed ?? { width: 1280, height: 800 }),
+    title: APP_NAME,
+    webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
+  })
+  // 窗口销毁后 webContents 不可再访问，先记下编号。
+  const id = win.webContents.id
+  windows.set(id, win)
+  lastFocusedId = id
+  if (geometry?.isMaximized) win.maximize()
+  if (geometry?.isFullScreen) win.setFullScreen(true)
+  controller?.noteWindowFocus(id)
+  controller?.setWindowGeometry(id, captureGeometry(win))
+  // 移动 / 缩放 / 最大化 / 全屏：防抖保存窗口状态（重启与崩溃后据此恢复）。
+  let geoTimer: ReturnType<typeof setTimeout> | undefined
+  const scheduleGeometry = (): void => {
+    clearTimeout(geoTimer)
+    geoTimer = setTimeout(() => {
+      if (!win.isDestroyed()) controller?.setWindowGeometry(id, captureGeometry(win))
+    }, 400)
+  }
+  guardFrames(win, id)
   win.on('resize', scheduleGeometry)
   win.on('move', scheduleGeometry)
   win.on('maximize', scheduleGeometry)
@@ -195,10 +199,11 @@ async function openCostWindow(): Promise<void> {
   const win = new BrowserWindow({
     ...(placed ?? { width: 1100, height: 760 }),
     title: `${APP_NAME} — 成本面板`,
-    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false }
+    webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
   })
   costWindow = win
   const id = win.webContents.id
+  guardFrames(win, id)
   if (geometry?.isMaximized) win.maximize()
   let geoTimer: ReturnType<typeof setTimeout> | undefined
   const scheduleGeometry = (): void => {
