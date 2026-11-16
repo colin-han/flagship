@@ -683,6 +683,8 @@ describe('项目级附加提示词 (TK-44)', () => {
     const out = renderPrompt('reviewer', withExtra)
     expect(out).toContain('与上文通用规则冲突时以本节为准')
     expect(out).toContain('永不 push')
+    expect(out).toContain('scripts/release.sh')
+    expect(out).toContain('不要自行执行 `git push`')
     expect(out).toContain('--no-verify')
     expect(out).toContain('不做破坏性操作')
   })

@@ -95,16 +95,22 @@ export interface DevelopSyncResult {
   reason?: string
 }
 
+/** 发布后推送 main 与 tag 的结果（release.sh 的 FLAGSHIP_PUSH 输出）：pushed 已推送；skipped 跳过（--no-push / 无远端）；failed 失败（本地发布已完成，reason 说明原因） */
+export interface PushResult {
+  status: 'pushed' | 'skipped' | 'failed'
+  reason?: string
+}
+
 export type ReleaseState =
   | { phase: 'idle' }
   | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
   | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
-  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult }
+  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult; push?: PushResult }
   | { phase: 'failed'; error: string; logFile?: string }
 
 export type ReleaseOutcome =
   | { status: 'cancelled' }
-  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult }
+  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult; push?: PushResult }
   | { status: 'failed'; error: string; logFile?: string }
 
 export type InstallOutcome =
