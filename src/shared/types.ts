@@ -145,6 +145,10 @@ export interface SessionRuntime {
   setupError?: string
   /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
+  /** 当前 context 占用（token 数）、该会话的 context 上限与数据时间（ISO）；读不到 transcript 时为空 */
+  contextTokens?: number
+  contextLimit?: number
+  contextAt?: string
 }
 export interface AgentListEntry {
   // `claude agents --json` 一行
@@ -202,6 +206,8 @@ export interface AppSettings {
   taskReviewIntervalMin?: number
   /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
   watchdog?: Partial<WatchdogThresholds>
+  /** context 窗口上限（token）：default 默认 200000，extended（模型名带 [1m]）默认 1000000 */
+  contextWindow?: { default?: number; extended?: number }
   /** 新建项目 / 新增 worker 时的默认模型 */
   defaultModel?: string
   /** 终端字号与行高（缺省用内置默认） */
