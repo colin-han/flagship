@@ -125,12 +125,15 @@ export function cleanEnv(source: NodeJS.ProcessEnv): Record<string, string> {
  */
 export function buildSettings(
   profile: EnvProfile,
-  sessionEnv: Record<string, string> = {}
-): { env: Record<string, string>; crossSessionInbound: 'accept' } {
+  sessionEnv: Record<string, string> = {},
+  opts: { followUserStatusLine?: boolean } = {}
+): { env: Record<string, string>; crossSessionInbound: 'accept'; statusLine?: null } {
   const env: Record<string, string> = { ...sessionEnv }
   for (const k of profile.clear) env[k] = ''
   Object.assign(env, profile.set)
-  return { env, crossSessionInbound: 'accept' }
+  // 后台会话的状态栏只有用户打开终端才看得到，却每次刷新都要拉起 sh / node / ps / git 等一串进程（TK-83）。
+  // 默认用 `statusLine: null` 覆盖用户级配置（实测 --settings 的优先级高于用户 / 项目配置，null 能完全关闭，hooks 不受影响）。
+  return { env, crossSessionInbound: 'accept', ...(opts.followUserStatusLine ? {} : { statusLine: null }) }
 }
 
 export interface StartSpec {
@@ -144,6 +147,8 @@ export interface StartSpec {
   resumeSessionId?: string
   /** 注入会话 env 的固定条目（见 buildSettings） */
   sessionEnv?: Record<string, string>
+  /** true = 跟随用户配置的状态栏；缺省 / false = 关闭（settings.backgroundStatusLine） */
+  followUserStatusLine?: boolean
 }
 
 export function buildStartArgs(spec: StartSpec): string[] {
@@ -160,7 +165,7 @@ export function buildStartArgs(spec: StartSpec): string[] {
     '--append-system-prompt-file',
     spec.promptFile,
     '--settings',
-    JSON.stringify(buildSettings(spec.profile, spec.sessionEnv)),
+    JSON.stringify(buildSettings(spec.profile, spec.sessionEnv, { followUserStatusLine: spec.followUserStatusLine })),
     ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     spec.initialPrompt
   ]

@@ -573,7 +573,8 @@ export class AppController {
       promptFileFor: (role) => promptFilePath(dir, role),
       promptVersionFor: (role) => readPromptVersion(dir, role),
       initialPromptFor,
-      sessionEnv: this.sessionEnv
+      sessionEnv: this.sessionEnv,
+      followUserStatusLine: () => this.deps.settings.backgroundStatusLine === true
     })
     const bridge = new TriageBridge({
       write: (name, text) => this.ptyHub.write(name, text),
