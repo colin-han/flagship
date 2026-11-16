@@ -79,3 +79,18 @@ describe('loadAppState', () => {
     await expect(loadAppState(file)).rejects.toThrow()
   })
 })
+
+describe('parseAppState：成本面板窗口（TK-73）', () => {
+  const bounds = { x: 1, y: 2, width: 900, height: 600 }
+  it('单独一项：解析位置 / 大小，不带 slug，也不混进项目窗口列表', () => {
+    const s = parseAppState({ openProjects: ['a'], costWindow: { bounds, isMaximized: true, isFullScreen: false, displayId: 3, slug: 'ignored' } })
+    expect(s.costWindow).toEqual({ bounds, isMaximized: true, isFullScreen: false, displayId: 3 })
+    expect(s.windows).toBeUndefined()
+  })
+  it('非法 / 缺失时忽略；round-trip', () => {
+    expect(parseAppState({ openProjects: [], costWindow: { bounds: { x: 1 } } }).costWindow).toBeUndefined()
+    expect(parseAppState({ openProjects: [] }).costWindow).toBeUndefined()
+    const round = parseAppState(JSON.parse(serializeAppState({ openProjects: [], costWindow: { bounds, isMaximized: false, isFullScreen: false } })))
+    expect(round.costWindow).toEqual({ bounds, isMaximized: false, isFullScreen: false })
+  })
+})
