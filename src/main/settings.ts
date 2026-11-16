@@ -109,7 +109,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, defaultModel, terminal, envProfiles, sessionEnv } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -134,6 +134,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (gitAutoFetchMin !== undefined && (typeof gitAutoFetchMin !== 'number' || !Number.isInteger(gitAutoFetchMin) || gitAutoFetchMin < 0)) {
     throw new Error(`${file} 中 gitAutoFetchMin 必须是非负整数（分钟，0 = 关闭）`)
   }
+  if (autoRestartStaleSessions !== undefined && typeof autoRestartStaleSessions !== 'boolean') {
+    throw new Error(`${file} 中 autoRestartStaleSessions 必须是布尔值`)
+  }
   if (defaultModel !== undefined && (typeof defaultModel !== 'string' || !MODEL_RE.test(defaultModel))) {
     throw new Error(`${file} 中 defaultModel 不是合法的模型名`)
   }
@@ -149,6 +152,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     watchdog: parseWatchdog(watchdog, file),
     contextWindow: parseContextWindow(contextWindow, file),
     defaultModel,
+    autoRestartStaleSessions,
     terminal: parseTerminal(terminal, file),
     envProfiles: parseEnvProfiles(envProfiles, file),
     sessionEnv: parseSessionEnv(sessionEnv, file)
@@ -210,6 +214,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   claudePath: 'restart-app',
   mcpPort: 'restart-app',
   watchdog: 'restart-app',
+  autoRestartStaleSessions: 'immediate',
   contextWindow: 'restart-app',
   taskReviewIntervalMin: 'immediate',
   gitAutoFetchMin: 'immediate',

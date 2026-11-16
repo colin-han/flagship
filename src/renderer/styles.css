@@ -426,3 +426,7 @@ button, select, textarea { font: inherit; color: inherit; }
 
 /* 需要重新登录（TK-63）的顶部进度条 */
 .login-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 9400; display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--bg-panel); border: 1px solid var(--accent); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); font-size: 13px; }
+
+/* 疑似卡住（错误状态）、待空闲后自动重启（淡色）（TK-65） */
+.stuck-badge, .stuck-restart { background: none; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; border: 1px solid var(--red); border-radius: 9px; padding: 0 6px; }
+.stale-auto { flex: none; font-size: 11px; color: var(--text-dim); opacity: 0.8; }

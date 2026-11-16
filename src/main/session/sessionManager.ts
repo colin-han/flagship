@@ -172,6 +172,15 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /** 标记疑似卡住的会话（巡检判定）及其无输出分钟数；有变化才触发 change。 */
+  setStuck(sessionName: string, minutes: number | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt || rt.stuckMinutes === minutes) return
+    if (minutes === undefined) delete rt.stuckMinutes
+    else rt.stuckMinutes = minutes
+    this.emitChange()
+  }
+
   /** 标记需要重新登录的会话（登录流程维护；传入的是当前全部需要登录的会话名）。有变化才触发 change。 */
   setAuthRequired(names: ReadonlySet<string>): void {
     let changed = false
