@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
+import { HEAVY_GIT_TIMEOUT_MS } from '../../helpers/timeouts'
 import { WorktreeSetupService } from '../../../src/main/git/worktreeSetup'
 import { APP_ACTOR, createProject, type CreateProjectDeps } from '../../../src/main/project/createProject'
 import { promptFilePath } from '../../../src/main/project/prompts'
@@ -15,7 +15,9 @@ import { ProjectStore, defaultSessions } from '../../../src/main/store/projectSt
 import type { ProjectConfig } from '../../../src/shared/types'
 
 // 用例里 beforeEach 初始化真实 git 仓库、createProject 创建真实 worktree：见 tests/helpers/timeouts.ts。
-vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
+vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT_MS })
+// 初始化命令改走非登录 shell：登录 shell 会加载用户 profile（本机单次约 1~2 秒、随用户配置变化），曾让 worktreeSetup 用例在全量检查中间歇超时（TK-97）。
+const NON_LOGIN_SHELL = ['-c']
 
 const run = promisify(execFile)
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
@@ -90,7 +92,7 @@ describe('createProject + worktreeSetup', () => {
       ...project(),
       worktreeSetup: { command: 'echo "$FLAGSHIP_ROLE@$FLAGSHIP_PROJECT ci=$CI" > .setup-marker && echo hello-log' }
     }
-    const svc = new WorktreeSetupService({ paths, env: process.env })
+    const svc = new WorktreeSetupService({ paths, env: process.env, shellArgs: NON_LOGIN_SHELL })
     await createProject(cfg, { ...deps(), setup: svc })
     for (const role of ['architect', 'worker-1']) {
       const marker = path.join(tmp, 'wts', role, '.setup-marker')
@@ -115,7 +117,7 @@ describe('createProject + worktreeSetup', () => {
 
   it('初始化命令失败不阻止项目创建：失败结果交给 reconcile', async () => {
     const cfg: ProjectConfig = { ...project(), worktreeSetup: { command: 'echo boom; exit 7' } }
-    await createProject(cfg, { ...deps(), setup: new WorktreeSetupService({ paths, env: process.env }) })
+    await createProject(cfg, { ...deps(), setup: new WorktreeSetupService({ paths, env: process.env, shellArgs: NON_LOGIN_SHELL }) })
     expect(reconcile).toHaveBeenCalledTimes(1)
     expect(reconcile.mock.calls[0][0]?.['architect']).toMatchObject({ ok: false, error: '退出码 7' })
     expect((await store.get('demo'))?.worktreeSetup?.command).toContain('exit 7')
