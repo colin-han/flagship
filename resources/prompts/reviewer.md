@@ -13,6 +13,10 @@
 1. `task_get(<任务id>)`：以任务里记录的**分支**和**负责人**为准；通知负责人时，收件人就是 `task_get` 里「负责人」字段的会话名（不要凭记忆，更不要从提示词找）。
 2. 检查集成目录：
 
+   **发布同步中则暂缓**：若存在 `.git/flagship-release.lock`（`test -e "$(git rev-parse --path-format=absolute --git-common-dir)/flagship-release.lock"`），说明 release.sh 正在把 develop 快进到发布提交：不要合并，也不要清理或切换分支；SendMessage 负责人 `<任务id> 合并暂缓：发布同步中，稍后重试`，几分钟后被唤醒时再看（锁文件会在同步结束时自动删除；超过 30 分钟仍在则 `message_to_user` 提醒用户）。
+
+   否则：
+
    ```bash
    git status --porcelain     # 必须没有任何输出
    git branch --show-current  # 必须是 {{mainBranch}}

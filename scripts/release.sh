@@ -1,15 +1,36 @@
 #!/usr/bin/env bash
 # 发布：从 main 建发布分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布分支并打本地 tag。
-# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>]     （默认 patch）
+# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop]     （默认 patch）
 #
 # 任一步失败都不会动 main：
 #   - 冲突 / 检查失败：保留发布分支 release/v<版本> 以便排查（脚本不自动删除，提示删除命令）
 #   - main 已在某个 worktree 检出且工作区不干净：拒绝
-# 不修改 develop，不 push。
+# 不 push。develop 只会被"快进"（绝不产生新提交）：
+#   1. 发布分支合并 develop 得到合并提交 M 后（升版本号与检查之前）：develop 快进到 M，
+#      发布期间 reviewer 新合并的任务直接建立在 M 之上，不会分叉；
+#   2. main 快进并打 tag 之后：develop 再快进到 main（带上升版本号提交），使 develop == main。
+#   快进的前提：develop 是目标的祖先；develop 若在某个 worktree 检出，则该目录必须干净且没有 MERGE_HEAD。
+#   任一前提不满足就不动 develop，只输出提示（发布本身不受影响，脚本仍以 0 退出）。
+#   同步期间创建 <git 公共目录>/flagship-release.lock，reviewer 看到它应暂缓合并；退出时（trap）删除。
+#   --no-sync-develop 跳过以上两步。
+# 脚本结束时输出机器可读行：FLAGSHIP_DEVELOP_SYNC=synced|unsynced|skipped（以及 FLAGSHIP_DEVELOP_SYNC_REASON=<原因>）。
 # 测试用：RELEASE_CHECK_COMMANDS 可覆盖检查命令（每行一条，在临时 worktree 中依次执行）。
 set -euo pipefail
 
-BUMP="${1:-patch}"
+# 整个脚本包在函数里再调用：bash 会先完整解析函数体再执行，
+# 之后 develop 快进（可能改写集成目录里的本脚本文件）不会影响正在运行的脚本。
+main() {
+
+SYNC_DEVELOP=1
+BUMP=""
+for arg in "$@"; do
+  case "$arg" in
+    --no-sync-develop) SYNC_DEVELOP=0 ;;
+    -*) echo "[release] 错误：未知选项 $arg" >&2; exit 1 ;;
+    *) [ -z "$BUMP" ] || { echo "[release] 错误：多余的参数 $arg" >&2; exit 1; }; BUMP="$arg" ;;
+  esac
+done
+BUMP="${BUMP:-patch}"
 REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 g() { git -C "$REPO_ROOT" "$@"; }
 die() { echo "[release] 错误：$*" >&2; exit 1; }
@@ -77,7 +98,11 @@ info "当前版本 $CURRENT → 新版本 ${NEW}（分支 ${RELEASE_BRANCH}，ma
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/flagship-release.XXXXXX")"
 WORKTREE="$TMP_ROOT/wt"
 OK=""
+LOCK_FILE=""
+SYNC_STATE="skipped"
+SYNC_REASON=""
 cleanup() {
+  [ -z "$LOCK_FILE" ] || rm -f "$LOCK_FILE"
   if [ -d "$WORKTREE" ]; then
     g worktree remove --force "$WORKTREE" 2>/dev/null || rm -rf "$WORKTREE"
     g worktree prune || true
@@ -93,6 +118,41 @@ trap cleanup EXIT
 g worktree add -b "$RELEASE_BRANCH" "$WORKTREE" main >/dev/null
 w() { git -C "$WORKTREE" "$@"; }
 
+# 把 develop 快进到 $1（描述 $2）。只快进：不是祖先 / 目录脏 / 正在合并时不动 develop，只提示。结果写入 SYNC_STATE / SYNC_REASON。
+sync_develop() {
+  local target="$1" label="$2" cur wt
+  if [ "$SYNC_DEVELOP" != 1 ]; then SYNC_STATE="skipped"; SYNC_REASON="已指定 --no-sync-develop"; return 0; fi
+  cur="$(g rev-parse refs/heads/develop)"
+  if [ "$cur" = "$target" ]; then SYNC_STATE="synced"; SYNC_REASON=""; return 0; fi
+  if ! g merge-base --is-ancestor "$cur" "$target"; then
+    SYNC_STATE="unsynced"; SYNC_REASON="develop 在发布期间有新提交，无法快进到${label}"
+    info "提示：${SYNC_REASON}；请在下次发布时自然合并，或执行 git -C <集成目录> merge --no-ff main"
+    return 0
+  fi
+  LOCK_FILE="$(g rev-parse --path-format=absolute --git-common-dir)/flagship-release.lock"
+  echo "$$" > "$LOCK_FILE"
+  wt="$(g worktree list --porcelain | awk '/^worktree /{p=substr($0,10)} /^branch refs\/heads\/develop$/{print p; exit}')"
+  if [ -n "$wt" ]; then
+    if [ -n "$(git -C "$wt" status --porcelain)" ] || git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+      SYNC_STATE="unsynced"; SYNC_REASON="develop 所在的集成目录 $wt 不干净或正在合并，未快进到${label}"
+      info "提示：${SYNC_REASON}；清理后可执行 git -C $wt merge --ff-only ${target}"
+    elif git -C "$wt" merge --ff-only "$target" >/dev/null 2>&1; then
+      SYNC_STATE="synced"; SYNC_REASON=""
+      info "develop 已快进到${label}（$(echo "$target" | cut -c1-7)，在 ${wt}）"
+    else
+      SYNC_STATE="unsynced"; SYNC_REASON="在 $wt 快进 develop 到${label}失败"
+      info "提示：$SYNC_REASON"
+    fi
+  elif g update-ref refs/heads/develop "$target" "$cur" 2>/dev/null; then
+    SYNC_STATE="synced"; SYNC_REASON=""
+    info "develop 已快进到${label}（$(echo "$target" | cut -c1-7)，update-ref）"
+  else
+    SYNC_STATE="unsynced"; SYNC_REASON="develop 在同步时被改动，未快进到${label}"
+    info "提示：$SYNC_REASON"
+  fi
+  rm -f "$LOCK_FILE"; LOCK_FILE=""
+}
+
 # --- 3. 合并 develop ---
 info "合并 develop 到 $RELEASE_BRANCH"
 if ! w merge --no-ff --no-edit develop >/dev/null 2>&1; then
@@ -104,6 +164,9 @@ if ! w merge --no-ff --no-edit develop >/dev/null 2>&1; then
   } >&2
   exit 1
 fi
+
+# 第一步同步：develop 快进到合并提交 M（不含版本号提交；即使之后检查失败、main 不动，develop 也不会带入未发布的改动）。
+sync_develop "$(w rev-parse HEAD)" "合并提交"
 
 # --- 4. 升版本号（只改 version 字段，不重排格式） ---
 info "更新 package.json 版本号 → $NEW"
@@ -143,8 +206,9 @@ else
   g update-ref refs/heads/main "$NEW_SHA" "$OLD_MAIN"
 fi
 
-# --- 7. 本地 tag 与摘要（不 push） ---
+# --- 7. 本地 tag；第二步同步：develop 快进到 main（带上升版本号提交） ---
 g tag -a "$TAG" -m "Release $TAG" "$NEW_SHA"
+sync_develop "$NEW_SHA" " main"
 OK=1
 info "发布完成：v$NEW"
 echo "  main：$(echo "$OLD_MAIN" | cut -c1-7) → $(echo "$NEW_SHA" | cut -c1-7)"
@@ -152,3 +216,12 @@ echo "  tag： ${TAG}（仅本地，未 push）"
 echo "  发布分支 $RELEASE_BRANCH 已保留（可用 git branch -d 删除）"
 echo "  本次包含的合并提交："
 g log --oneline --merges "$OLD_MAIN..main" | sed 's/^/    /'
+if [ "$SYNC_STATE" = "synced" ]; then
+  echo "  develop：已与 main 一致（$(echo "$NEW_SHA" | cut -c1-7)）"
+elif [ "$SYNC_STATE" = "unsynced" ]; then
+  echo "[release] 警告：develop 未同步到 main —— $SYNC_REASON" >&2
+fi
+echo "FLAGSHIP_DEVELOP_SYNC=$SYNC_STATE"
+[ -z "$SYNC_REASON" ] || echo "FLAGSHIP_DEVELOP_SYNC_REASON=$SYNC_REASON"
+}
+main "$@"; exit $?
