@@ -52,7 +52,7 @@ import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
 import { WorktreeSetupService } from './git/worktreeSetup'
-import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, BUILTIN_PROFILES } from './session/envProfile'
+import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, resolveProfile, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
@@ -84,6 +84,8 @@ import { loadAppState, serializeAppState, type AppState, type WindowRecord } fro
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
 import { RestartGate } from './restartGate'
+import { LoginFlow } from './loginFlow'
+import type { LoginAction, LoginView } from '../shared/login'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
@@ -206,6 +208,8 @@ interface ProjectContext {
   activated: boolean
   /** 用户在界面手动停止的会话名（巡检据此不把它当作意外离线）；启动 / 重启后移除 */
   manuallyStopped: Set<string>
+  /** agent 需要重新登录时的检测与引导流程（TK-63） */
+  login: LoginFlow
   /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
   injectors: Map<string, SessionInjector>
   /** 各角色的专属 memory */
@@ -395,7 +399,10 @@ export class AppController {
     this.ptyHub = new PtyHub((req) => this.spawnAttach(req), { isAlive: (name, bgId) => this.isAlive(name, bgId) })
     this.ptyHub.on('data', (name, chunk) => {
       const ctx = this.activeContextOfSession(name)
-      if (ctx) this.pushProject(ctx.cfg.slug, IPC_PUSH.ptyData, name, chunk)
+      if (ctx) {
+        this.pushProject(ctx.cfg.slug, IPC_PUSH.ptyData, name, chunk)
+        ctx.login.onOutput(name, chunk) // 检测认证失效 / 登录成功（只匹配片段，不记录输出）
+      }
     })
     this.ptyHub.on('attached', (name) => {
       const ctx = this.activeContextOfSession(name)
@@ -514,7 +521,24 @@ export class AppController {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set() }
+    // 登录流程：先占位，ctx 建好后用闭包引用（回调只会在 ctx 初始化完成后触发）。
+    const login = new LoginFlow({
+      listSessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, profile: ctx.cfg.sessions.find((c) => c.role === s.role)?.envProfile ?? '', status: s.status })),
+      write: (name, text) => this.ptyHub.write(name, text),
+      inject: (name, text) => void this.injectorFor(ctx, name).enqueueOnce('login-recovered', text),
+      probe: (profile) => this.probeProfile(profile),
+      restartSessions: async (names) => {
+        const roles = ctx.sessions.list().filter((s) => names.includes(s.name)).map((s) => s.role)
+        await this.restartSessionsOf(ctx, { roles, actor: 'flagship-app' })
+      },
+      log: (level, text) =>
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'login', text: `登录：${text}` }).catch((e: unknown) => console.error('[登录] 写入事件失败：', errMsg(e))),
+      onChange: (view, auth) => {
+        ctx.sessions.setAuthRequired(auth)
+        this.pushProject(cfg.slug, IPC_PUSH.loginState, view)
+      }
+    })
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login }
     return ctx
   }
 
@@ -564,6 +588,7 @@ export class AppController {
       if (!ctx.activated) return
       this.pushProject(slug, IPC_PUSH.sessions, list)
       this.refreshLoadingProgress(slug, list)
+      ctx.login.onSessions()
       this.syncPty(ctx, list)
       ctx.bridge.flush()
       this.flushInjectors(ctx)
@@ -1590,6 +1615,26 @@ export class AppController {
     return report
   }
 
+  // ---- agent 需要重新登录（TK-63） ----
+
+  /** 用该 profile 的环境探测凭据是否有效；CLI 没有实现探测（测试替身）时视为有效。 */
+  private async probeProfile(profile: string): Promise<{ ok: boolean; detail?: string }> {
+    const cli = this.cli()
+    if (!cli.probe) return { ok: true }
+    const resolved = resolveProfile(profile)
+    if (!resolved) return { ok: false, detail: `未知的 env profile：${profile}` }
+    return cli.probe(resolved)
+  }
+
+  async getLoginState(windowId: WindowId): Promise<LoginView> {
+    return this.requireBound(windowId).login.view
+  }
+
+  /** 界面对登录流程的操作（确认框 / 顶部条的按钮）。 */
+  async loginAction(windowId: WindowId, action: LoginAction): Promise<void> {
+    await this.requireBound(windowId).login.act(action)
+  }
+
   /** 界面发起的批量重启（左栏项目菜单 / 分组菜单 / 应用菜单）。 */
   async restartSessionsOfWindow(windowId: WindowId, opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport> {
     return this.restartSessionsOf(this.requireBound(windowId), { ...opts, actor: USER })
@@ -1882,6 +1927,7 @@ export class AppController {
   dispose(): void {
     this.updater.stop()
     this.restartGate.dispose()
+    for (const ctx of this.contexts.values()) ctx.login.dispose()
     if (this.undeliveredTimer) clearInterval(this.undeliveredTimer)
     this.undeliveredTimer = undefined
     if (this.reviewTimer) clearInterval(this.reviewTimer)

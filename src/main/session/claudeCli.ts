@@ -2,12 +2,13 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { AgentListEntry } from '../../shared/types'
-import { buildStartArgs, cleanEnv, type StartSpec } from './envProfile'
+import type { EnvProfile } from '../../shared/types'
+import { buildSettings, buildStartArgs, cleanEnv, type StartSpec } from './envProfile'
 
 export type ExecFn = (
   cmd: string,
   args: string[],
-  opts: { cwd?: string; env: Record<string, string> }
+  opts: { cwd?: string; env: Record<string, string>; timeoutMs?: number }
 ) => Promise<{ stdout: string; stderr: string; code: number }>
 
 function spawnErrorText(err: { code?: string | number | null; signal?: NodeJS.Signals | null }): string {
@@ -18,7 +19,7 @@ function spawnErrorText(err: { code?: string | number | null; signal?: NodeJS.Si
 /** 默认实现：execFile（无 shell），非零退出不 reject，而是返回 code。 */
 export const defaultExec: ExecFn = (cmd, args, opts) =>
   new Promise((resolve) => {
-    execFile(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024, ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}) }, (err, stdout, stderr) => {
       if (!err) return resolve({ stdout, stderr, code: 0 })
       // 不使用 err.message：它包含完整 argv（含 --settings JSON 与提示词），可能带密钥。
       const code = typeof err.code === 'number' ? err.code : 1
@@ -31,6 +32,8 @@ export interface ClaudeCli {
   start(spec: StartSpec): Promise<{ bgId: string }>
   stop(idOrName: string): Promise<void>
   listAlive(): Promise<AgentListEntry[]>
+  /** 用该 profile 的环境跑一次轻量探测（`claude -p ping`，无副作用），确认凭据有效；缺省的实现视为有效 */
+  probe?(profile: EnvProfile): Promise<{ ok: boolean; detail?: string }>
 }
 
 export function resolveClaudeBinary(opts: {
@@ -51,13 +54,15 @@ export function resolveClaudeBinary(opts: {
   throw new Error('未找到 claude 可执行文件：请安装 Claude Code，或在设置中指定 claudePath')
 }
 
+/** 凭据探测的超时。 */
+const PROBE_TIMEOUT_MS = 90_000
 const BG_RE = /backgrounded · (\S+) · (.+)/
 
 /** `baseEnv`：已叠加登录 shell PATH/LANG/代理的环境（见 loginEnv.ts），默认 process.env；总会经 cleanEnv 过滤。 */
 export function createClaudeCli(opts: { binary: string; exec?: ExecFn; baseEnv?: NodeJS.ProcessEnv }): ClaudeCli {
   const exec = opts.exec ?? defaultExec
-  const run = (args: string[], cwd?: string): ReturnType<ExecFn> =>
-    exec(opts.binary, args, { cwd, env: cleanEnv(opts.baseEnv ?? process.env) })
+  const run = (args: string[], cwd?: string, timeoutMs?: number): ReturnType<ExecFn> =>
+    exec(opts.binary, args, { cwd, env: cleanEnv(opts.baseEnv ?? process.env), ...(timeoutMs ? { timeoutMs } : {}) })
 
   return {
     async start(spec) {
@@ -79,6 +84,13 @@ export function createClaudeCli(opts: { binary: string; exec?: ExecFn; baseEnv?:
       if (r.code !== 0) {
         throw new Error(`停止会话 ${idOrName} 失败（退出码 ${r.code}）：${(r.stderr.trim() || r.stdout.trim()).slice(0, 2000)}`)
       }
+    },
+    async probe(profile) {
+      // 与会话启动同一套 --settings env；输出只取首行摘要（不含参数，参数里可能有密钥）。
+      const r = await run(['-p', 'ping', '--settings', JSON.stringify(buildSettings(profile))], undefined, PROBE_TIMEOUT_MS)
+      if (r.code === 0) return { ok: true }
+      const first = (r.stderr.trim() || r.stdout.trim()).split('\n')[0]?.slice(0, 200)
+      return { ok: false, detail: first ? `退出码 ${r.code}：${first}` : `退出码 ${r.code}` }
     },
     async listAlive() {
       const r = await run(['agents', '--json'])

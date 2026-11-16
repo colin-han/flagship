@@ -195,3 +195,31 @@ describe('defaultExec', () => {
     expect(r.stderr).not.toContain(SECRET)
   })
 })
+
+describe('claude cli probe（TK-63）', () => {
+  it('claude -p ping 带该 profile 的 --settings env（与会话启动同一套），成功返回 ok', async () => {
+    const { exec, calls } = fakeExec({ stdout: 'pong' })
+    const cli = createClaudeCli({ binary: '/bin/claude', exec })
+    const r = await cli.probe?.({ name: 'my-proxy', set: { ANTHROPIC_BASE_URL: 'https://p.example', ANTHROPIC_AUTH_TOKEN: 'tok-1' }, clear: ['ANTHROPIC_API_KEY'] })
+    expect(r).toEqual({ ok: true })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].args.slice(0, 2)).toEqual(['-p', 'ping'])
+    const settings = JSON.parse(calls[0].args[calls[0].args.indexOf('--settings') + 1]) as { env: Record<string, string> }
+    expect(settings.env).toMatchObject({ ANTHROPIC_BASE_URL: 'https://p.example', ANTHROPIC_AUTH_TOKEN: 'tok-1', ANTHROPIC_API_KEY: '' })
+    expect((calls[0].opts as { timeoutMs?: number }).timeoutMs).toBeGreaterThan(0)
+  })
+
+  it('非零退出：返回 ok=false 与首行摘要（不包含参数里的凭据）', async () => {
+    const { exec } = fakeExec({ stderr: 'Invalid API key · Please run /login\nmore details', code: 1 })
+    const cli = createClaudeCli({ binary: '/bin/claude', exec })
+    const r = await cli.probe?.({ name: 'my-proxy', set: { ANTHROPIC_AUTH_TOKEN: 'tok-secret' }, clear: [] })
+    expect(r).toEqual({ ok: false, detail: '退出码 1：Invalid API key · Please run /login' })
+    expect(JSON.stringify(r)).not.toContain('tok-secret')
+  })
+
+  it('没有输出时只报退出码', async () => {
+    const { exec } = fakeExec({ code: 2 })
+    const r = await createClaudeCli({ binary: '/bin/claude', exec }).probe?.({ name: 'x', set: {}, clear: [] })
+    expect(r).toEqual({ ok: false, detail: '退出码 2' })
+  })
+})

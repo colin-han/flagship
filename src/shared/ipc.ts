@@ -15,6 +15,7 @@ import type {
   WorktreeSetup
 } from './types'
 import type { GateView } from './restartGate'
+import type { LoginAction, LoginView } from './login'
 import type { RestartProgress, RestartReport, RestartScope } from './restartPlan'
 import type { LoadingState } from './loading'
 
@@ -169,6 +170,10 @@ export interface FlagshipApi {
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
+  /** 当前登录流程状态（新打开窗口时拉取） */
+  getLoginState(): Promise<LoginView>
+  /** 登录流程的用户操作：登录 / 稍后 / 取消 / 重新登录 / 重启失败会话 / 忽略 */
+  loginAction(action: LoginAction): Promise<void>
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listEnvProfiles(): Promise<string[]>
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
@@ -203,6 +208,8 @@ export interface FlagshipApi {
   /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */
   onRestartGate(cb: (view: GateView) => void): Unsubscribe
   getRestartGate(): Promise<GateView>
+  /** 登录流程状态变化 */
+  onLoginState(cb: (v: LoginView) => void): Unsubscribe
   /** 批量重启的进度 */
   onRestartProgress(cb: (p: RestartProgress) => void): Unsubscribe
   /** 应用菜单“会话 → 重启全部会话”触发：打开重启确认框 */
@@ -261,6 +268,8 @@ export const IPC = {
   updateProjectSettings: 'flagship:updateProjectSettings',
   restartAllSessions: 'flagship:restartAllSessions',
   restartSessions: 'flagship:restartSessions',
+  getLoginState: 'flagship:getLoginState',
+  loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
@@ -290,6 +299,7 @@ export const IPC_PUSH = {
   settingsChanged: 'flagship:push:settingsChanged',
   stopping: 'flagship:push:stopping',
   restartProgress: 'flagship:push:restartProgress',
+  loginState: 'flagship:push:loginState',
   openRestartDialog: 'flagship:push:openRestartDialog',
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',

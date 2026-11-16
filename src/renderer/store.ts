@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
+import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
@@ -31,6 +32,8 @@ interface UiState {
   settings: SettingsView | null
   /** 关闭窗口 / 退出时正在停止 agent */
   stopping: boolean
+  /** agent 需要重新登录的流程状态（确认框 / 顶部条），由 main 推送 */
+  login: LoginView
   /** 批量重启确认框的范围（null = 未打开） */
   restartDialog: RestartScope | null
   /** 批量重启进度（左栏显示） */
@@ -138,6 +141,7 @@ export const useStore = create<UiState>((set, get) => {
     settingsOpen: false,
     settings: null,
     stopping: false,
+    login: EMPTY_LOGIN_VIEW,
     restartDialog: null,
     restartProgress: null,
     restartGate: { gate: IDLE_GATE },
@@ -203,7 +207,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW } : {})
         }))
         if (changed) {
           void loadProjectData()
@@ -222,6 +226,13 @@ export const useStore = create<UiState>((set, get) => {
         api.onSettingsChanged((settings) => set({ settings })),
         api.onStopping((stopping) => set({ stopping })),
         api.onRestartProgress((restartProgress) => set({ restartProgress })),
+        api.onLoginState((login) => {
+          // 流程刚进入"等待登录"：中栏切到执行登录的会话终端，用户好直接操作。
+          const before = new Set(get().login.profiles.filter((p) => p.phase === 'waiting').map((p) => p.profile))
+          const entered = login.profiles.find((p) => p.phase === 'waiting' && !before.has(p.profile))
+          set({ login })
+          if (entered?.runner) get().select(entered.runner)
+        }),
         api.onOpenRestartDialog(() => get().openRestartDialog({ kind: 'all' })),
         api.onRestartGate((restartGate) => set({ restartGate })),
         api.onOpenSettings(() => get().openSettings()),
@@ -239,6 +250,10 @@ export const useStore = create<UiState>((set, get) => {
         try {
           const errors = await api.listAppErrors()
           set((s) => ({ appErrors: [...errors, ...s.appErrors.filter((m) => !errors.includes(m))] }))
+          void api
+            .getLoginState()
+            .then((login) => set({ login }))
+            .catch(() => undefined) // 窗口还没有项目时会报错，忽略
           void api
             .getRestartGate()
             .then((restartGate) => set({ restartGate }))

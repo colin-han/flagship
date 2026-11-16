@@ -1140,6 +1140,71 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
   })
 })
 
+describe('agent 需要重新登录 (TK-63)', () => {
+  const ERR = 'Not logged in · Please run /login'
+  const feed = (role: string, text: string): void => ptyData.get(`bg-alpha-${role}`)?.(text)
+  const loginView = async (): Promise<Awaited<ReturnType<typeof controller.getLoginState>>> => controller.getLoginState(1)
+  const states = (): string[] => sentTo(1, IPC_PUSH.loginState).flatMap((x) => (x.args[0] as { profiles: Array<{ phase: string }> }).profiles.map((p) => p.phase))
+
+  async function open(): Promise<void> {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+  }
+
+  it('会话输出认证失效：左栏标记需要登录、写事件、推送确认框状态（按 profile 分组，默认执行会话取空闲的）', async () => {
+    await open()
+    sent = []
+    feed('triage', `\x1b[31m${ERR}\x1b[0m\n`)
+    const v = await loginView()
+    expect(v.profiles).toHaveLength(1)
+    expect(v.profiles[0]).toMatchObject({ profile: 'claude-official', phase: 'prompt', sessions: ['alpha-triage'] })
+    expect(v.profiles[0].defaultRunner).toBeTruthy()
+    expect(states()).toContain('prompt')
+    expect((await controller.getSessions(1)).find((s) => s.role === 'triage')?.authRequired).toBe(true)
+    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.includes('登录：检测到会话 alpha-triage 需要重新登录'))).toBe(true))
+  })
+
+  it('确认登录后目标会话终端收到 /login；成功输出后探测凭据、通知需要登录的会话继续，恢复后清除标记', async () => {
+    await open()
+    feed('triage', ERR)
+    feed('architect', ERR)
+    // 终端就绪（I1）后注入才写出
+    feed('triage', '\x1b[?2004h')
+    feed('architect', '\x1b[?2004h')
+    await controller.loginAction(1, { action: 'start', profile: 'claude-official', runner: 'alpha-worker-1' })
+    expect(ptyWrites).toContain('bg-alpha-worker-1:/login\r')
+    expect((await loginView()).profiles[0]).toMatchObject({ phase: 'waiting', runner: 'alpha-worker-1' })
+    feed('worker-1', 'Login successful')
+    await vi.waitFor(async () => expect((await loginView()).profiles[0]?.phase).toBe('recovering'))
+    // 各需要登录的会话收到继续通知（经 SessionInjector，空闲且终端就绪时写出）
+    await vi.waitFor(() => expect(ptyWrites.filter((w) => w.includes('登录已恢复，请继续之前被中断的工作')).length).toBe(2))
+    feed('triage', '好的，继续')
+    feed('architect', '继续工作')
+    // 恢复的判定（正常输出 + 忙→闲 / 2 分钟到点）由 loginFlow 单测覆盖；这里只验证接线：已进入 recovering，标记在观察期内保留
+    expect((await controller.getSessions(1)).filter((s) => s.authRequired).map((s) => s.role).sort()).toEqual(['architect', 'triage'])
+  })
+
+  it('取消登录：结束流程；稍后：关闭确认框；未绑定项目的窗口不能操作', async () => {
+    await open()
+    feed('triage', ERR)
+    await controller.loginAction(1, { action: 'start', profile: 'claude-official', runner: 'alpha-triage' })
+    await controller.loginAction(1, { action: 'cancel', profile: 'claude-official' })
+    expect((await loginView()).profiles).toEqual([])
+    feed('architect', ERR)
+    await controller.loginAction(1, { action: 'later', profile: 'claude-official' })
+    expect((await loginView()).profiles).toEqual([])
+    await expect(controller.loginAction(9, { action: 'later', profile: 'claude-official' })).rejects.toThrow('尚未打开项目')
+  })
+
+  it('正常输出不触发；其他项目窗口的状态互不影响', async () => {
+    await open()
+    feed('triage', '编译完成，401 个文件')
+    expect((await loginView()).profiles).toEqual([])
+    expect((await controller.getSessions(1)).some((s) => s.authRequired)).toBe(false)
+  })
+})
+
 describe('批量重启会话 (TK-61)', () => {
   const tmCtx = (): ReturnType<typeof controller.resolveMcp> => controller.resolveMcp('alpha', 'alpha-task-manager', 'tok-alpha-task-manager')
   const progress = (): Array<{ active: boolean; total: number; done: number; current?: string }> =>

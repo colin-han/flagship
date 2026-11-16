@@ -386,3 +386,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .skeleton-list { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .skeleton-row { height: 14px; border-radius: 4px; background: linear-gradient(90deg, var(--bg-hover), var(--bg-active), var(--bg-hover)); background-size: 200% 100%; animation: skeleton-shimmer 1.4s linear infinite; }
 @keyframes skeleton-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* 需要重新登录（TK-63）的顶部进度条 */
+.login-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 9400; display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--bg-panel); border: 1px solid var(--accent); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); font-size: 13px; }
