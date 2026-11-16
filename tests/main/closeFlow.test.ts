@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildCloseDialog, CloseCoordinator, policyOf, type CloseChoice, type CloseInfo, type CoordinatorDeps } from '../../src/main/closeFlow'
+import { waitFor } from '../helpers/waitFor'
 
 const info = (windowId: number, slug: string, busy: string[] = []): CloseInfo => ({
   windowId,
@@ -109,7 +110,7 @@ describe('关闭窗口', () => {
     const slowConfirm = vi.fn(() => new Promise<CloseChoice>((r) => (release = r)))
     const { c, log } = setup({ 1: info(1, 'a', ['x']), 2: info(2, 'b', ['y']) }, 'stop', { confirm: slowConfirm })
     const first = c.requestCloseWindow(1)
-    await vi.waitFor(() => expect(slowConfirm).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(slowConfirm).toHaveBeenCalledTimes(1))
     await c.requestCloseWindow(2)
     await c.requestQuit()
     expect(slowConfirm).toHaveBeenCalledTimes(1)
@@ -213,7 +214,7 @@ describe('重启 Flagship / 更新重启：绝不停止 agent，不弹确认框�
     let release: (c: CloseChoice) => void = () => undefined
     const { c, log } = setup({ 1: info(1, 'a', ['x']) }, 'stop', { confirm: () => new Promise<CloseChoice>((r) => (release = r)) })
     const closing = c.requestCloseWindow(1)
-    await vi.waitFor(() => expect(c.current).toBe('close-window'))
+    await waitFor(() => expect(c.current).toBe('close-window'))
     await c.requestRestart('update-restart')
     expect(log).toEqual([])
     release('cancel')

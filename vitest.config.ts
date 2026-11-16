@@ -1,15 +1,51 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
+/**
+ * 真实进程用例（git worktree / bash / claude CLI 探测）：机器繁忙时进程创建延迟会膨胀数百倍，
+ * 与其他用例争抢 CPU 会互相拖垮（TK-79）。它们单独成组：限制并发为 2、超时放宽，
+ * 新增这类用例时把文件加进下面的 REAL_PROCESS_FILES，并使用 tests/helpers/timeouts.ts 里的统一常量。
+ */
+const REAL_PROCESS_FILES = [
+  'tests/main/git/**/*.test.ts',
+  'tests/main/project/createProject.test.ts',
+  'tests/main/session/sessionManager.test.ts',
+  'tests/main/session/claudeCli.test.ts',
+  'tests/main/session/loginEnv.test.ts'
+]
+
+const alias = { '@shared': resolve(__dirname, 'src/shared') }
+
 export default defineConfig({
-  resolve: { alias: { '@shared': resolve(__dirname, 'src/shared') } },
+  resolve: { alias },
   test: {
-    environment: 'node',
-    include: ['tests/**/*.test.ts'],
-    // 限制并发 worker：多个会话同时跑测试时，默认的"每核一个 worker"会让机器严重超载，
-    // 使真实子进程用例的启动延迟膨胀到数秒（TK-15）。
-    maxWorkers: 4,
-    // git/createProject 用例跑真实 git（worktree add 等），整套并行或机器繁忙时 5s 默认超时会偶发不够。
-    testTimeout: 30_000
+    projects: [
+      {
+        resolve: { alias },
+        test: {
+          name: 'unit',
+          environment: 'node',
+          include: ['tests/**/*.test.ts'],
+          exclude: REAL_PROCESS_FILES,
+          // 限制并发 worker：多个会话同时跑测试时，默认的"每核一个 worker"会让机器严重超载（TK-15）。
+          maxWorkers: 4,
+          testTimeout: 30_000,
+          sequence: { groupOrder: 1 }
+        }
+      },
+      {
+        resolve: { alias },
+        test: {
+          name: 'real-process',
+          environment: 'node',
+          include: REAL_PROCESS_FILES,
+          maxWorkers: 2,
+          testTimeout: 60_000,
+          hookTimeout: 60_000,
+          // 在 unit 组全部跑完之后再执行：真实进程用例不与其余测试争抢 CPU。
+          sequence: { groupOrder: 2 }
+        }
+      }
+    ]
   }
 })

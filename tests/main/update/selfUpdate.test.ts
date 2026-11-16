@@ -19,6 +19,7 @@ import {
 } from '../../../src/main/update/selfUpdate'
 import { readPending, readUpdateFailed, writePending, writeUpdateFailed } from '../../../src/main/update/launchState'
 import { loadSettings } from '../../../src/main/appController'
+import { waitFor } from '../../helpers/waitFor'
 
 const BUILD = 'a'.repeat(40)
 const HEAD = 'b'.repeat(40)
@@ -224,7 +225,7 @@ describe('SelfUpdater：自动更新', () => {
     expect(phases(h)).toEqual(['building', 'building', 'installed'])
     expect(h.states[1]).toMatchObject({ phase: 'building', head: HEAD, logFile: expect.stringContaining('install-') })
     expect(h.u.state).toEqual({ phase: 'installed', head: HEAD, logFile: expect.stringContaining('install-'), autoRestart: true })
-    await vi.waitFor(() => expect(h.relaunch).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.relaunch).toHaveBeenCalledTimes(1))
     h.u.stop()
   })
 
@@ -232,7 +233,7 @@ describe('SelfUpdater：自动更新', () => {
     const h = harness()
     h.blocked.value = false
     await h.u.refresh()
-    await vi.waitFor(() => expect(h.relaunch).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.relaunch).toHaveBeenCalledTimes(1))
     expect(h.watchdog).toEqual([
       {
         script: join(dir, 'scripts', 'update-watchdog.sh'),
