@@ -2,7 +2,7 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, Notification, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Notification, powerMonitor, powerSaveBlocker, screen, shell } from 'electron'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
@@ -385,6 +385,9 @@ if (settings) {
           appBundlePath: app.isPackaged ? appLocation.bundlePath : undefined,
           location: appLocation
         },
+        // 有未完成任务时阻止系统空闲休眠（TK-98）：prevent-app-suspension = PreventUserIdleSystemSleep，不阻止显示器休眠。
+        sleepBlocker: powerSaveBlocker,
+        onBattery: () => powerMonitor.isOnBatteryPower(),
         spawnPty: (file, args, opts) => {
           recordExec('pty:attach')
           return pty.spawn(file, args, { name: 'xterm-256color', ...opts })
@@ -435,6 +438,18 @@ if (settings) {
       c.startExecStatsLog()
       c.startStaleRestarts()
       c.startContextMonitor()
+      c.startSleepGuard()
+      // 系统休眠恢复后：记一条时间线事件并立即触发一次巡检 / 调度（休眠期间它们都暂停了）。
+      let suspendedAt: number | undefined
+      powerMonitor.on('suspend', () => {
+        suspendedAt = Date.now()
+      })
+      powerMonitor.on('resume', () => {
+        if (suspendedAt === undefined) return
+        const slept = Date.now() - suspendedAt
+        suspendedAt = undefined
+        void c.noteSystemSleep(slept)
+      })
       installAppMenu({
         onNewWindow: () => void createWindow(),
         onOpenCost: () => void openCostWindow(),

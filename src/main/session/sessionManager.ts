@@ -187,7 +187,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 设置 / 清除 context 占用（左栏显示）；没有变化不触发 change。 */
-  setContext(sessionName: string, info: { tokens: number; limit: number; limitSource?: SessionRuntime['contextLimitSource']; at: string; model?: string } | undefined): void {
+  setContext(sessionName: string, info: { tokens: number; limit: number; limitSource?: SessionRuntime['contextLimitSource']; modelWindow?: number; at: string; model?: string } | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) return
     if (info === undefined) {
@@ -195,14 +195,17 @@ export class SessionManager extends EventEmitter {
       delete rt.contextTokens
       delete rt.contextLimit
       delete rt.contextLimitSource
+      delete rt.contextModelWindow
       delete rt.contextAt
       delete rt.actualModel
       delete rt.actualModelAt
     } else {
-      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextLimitSource === info.limitSource && rt.contextAt === info.at && rt.actualModel === info.model) return
+      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextLimitSource === info.limitSource && rt.contextModelWindow === info.modelWindow && rt.contextAt === info.at && rt.actualModel === info.model) return
       rt.contextTokens = info.tokens
       rt.contextLimit = info.limit
       if (info.limitSource) rt.contextLimitSource = info.limitSource
+      if (info.modelWindow !== undefined) rt.contextModelWindow = info.modelWindow
+      else delete rt.contextModelWindow
       rt.contextAt = info.at
       if (info.model) {
         rt.actualModel = info.model
@@ -537,7 +540,8 @@ export class SessionManager extends EventEmitter {
         initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined }),
         resumeSessionId: rec.sessionId,
         sessionEnv: this.deps.sessionEnv,
-        followUserStatusLine: this.deps.followUserStatusLine?.() === true
+        followUserStatusLine: this.deps.followUserStatusLine?.() === true,
+        ...(cfg.contextLimit !== undefined ? { contextLimit: cfg.contextLimit } : {})
       }
       const promptVersion = await this.deps.promptVersionFor?.(role).catch(() => undefined)
       // 预防游离会话：旧的 bgId 还没确认停止（如上次启动超时判为失败但进程其实还在）时，先停掉它再启动新的，避免同名双开。

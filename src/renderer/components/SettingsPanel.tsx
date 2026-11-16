@@ -206,6 +206,15 @@ export function SettingsPanel(): React.JSX.Element {
               发 macOS 系统通知（待回复讨论、合并失败、会话异常） <Effect kind={eff('notifications')} />
             </span>
           </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={form.preventIdleSleep} onChange={(e) => patchForm({ preventIdleSleep: e.target.checked })} />
+            <span>
+              有未完成任务时阻止系统空闲休眠（合盖休眠无法阻止；左栏底部显示 ☕） <Effect kind={eff('preventIdleSleep')} />
+            </span>
+          </label>
+          <Row label="暂停任务多久之后才开始的，不计入未完成（小时）" effect={eff('sleepGuardNotBeforeHours')} error={errors['sleepGuardNotBeforeHours']} hint="留空 = 2">
+            <input value={form.sleepGuardNotBeforeHours} onChange={(e) => patchForm({ sleepGuardNotBeforeHours: e.target.value })} inputMode="decimal" placeholder="2" />
+          </Row>
           <p className="hint">主题：当前跟随系统，暂不提供手动切换。</p>
         </fieldset>
 

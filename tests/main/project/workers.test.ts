@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextWorkerRole, unfinishedTasksOf, WORKER_ROLE_RE } from '../../../src/main/project/workers'
+import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, WORKER_ROLE_RE } from '../../../src/main/project/workers'
 import type { Task, TaskStatus } from '../../../src/shared/types'
 
 const task = (id: string, status: TaskStatus, assignee?: string, worker?: string): Task => ({
@@ -52,5 +52,16 @@ describe('unfinishedTasksOf', () => {
   it('指定给它、还没人认领的任务也算（删掉它会让任务没人能认领）', () => {
     const tasks = [task('TK-1', 'todo', undefined, 'p-ui'), task('TK-2', 'merged', 'p-ui', 'p-ui'), task('TK-3', 'todo', undefined, 'p-other'), task('TK-4', 'claimed', 'p-ui', 'p-ui')]
     expect(unfinishedTasksOf(tasks, 'p-ui').map((t) => t.id)).toEqual(['TK-1', 'TK-4'])
+  })
+})
+
+describe('applySessionPatch contextLimit（TK-95）', () => {
+  const base = { role: 'worker-1', model: 'sonnet', cwd: 'worktree' as const, envProfile: 'claude-official' }
+  it('设置 / 清除（null）/ 不动，且不修改入参', () => {
+    const withLimit = applySessionPatch(base, { contextLimit: 400_000 })
+    expect(withLimit.contextLimit).toBe(400_000)
+    expect(base).not.toHaveProperty('contextLimit')
+    expect(applySessionPatch(withLimit, { model: 'opus' }).contextLimit).toBe(400_000)
+    expect(applySessionPatch(withLimit, { contextLimit: null })).not.toHaveProperty('contextLimit')
   })
 })

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { validateWorkerName } from '@shared/roles'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { CUSTOM_MODEL, MODEL_PRESETS, modelChoiceOf, resolveModel } from '../workerForm'
+import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
+import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, modelChoiceOf, resolveContextLimitChoice, resolveModel } from '../workerForm'
 
 /** 模型（haiku / sonnet / opus / 自定义）与 env profile 的编辑控件，新增与修改 worker 共用。 */
 export interface WorkerConfigValue {
@@ -9,6 +10,8 @@ export interface WorkerConfigValue {
   envProfile: string
   /** 取任务过滤说明（markdown）；空 = 通用 worker */
   taskFilter: string
+  /** context 上限（tokens）；缺省 = 不限制，触达时自动压缩（TK-95） */
+  contextLimit?: number
   /** 新增时的名字（选填，缺省分配 worker-N）；编辑时不可改 */
   name?: string
 }
@@ -50,16 +53,21 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const [custom, setCustom] = useState(init.custom)
   const [envProfile, setEnvProfile] = useState(initial.envProfile)
   const [taskFilter, setTaskFilter] = useState(initial.taskFilter)
+  const initLimit = contextLimitChoiceOf(initial.contextLimit)
+  const [limitChoice, setLimitChoice] = useState(initLimit.choice)
+  const [limitCustomK, setLimitCustomK] = useState(initLimit.customK)
+  const contextLimit = resolveContextLimitChoice(limitChoice, limitCustomK)
+  const limitError = contextLimit === null ? '请输入正数（单位 k tokens）' : contextLimit !== undefined && contextLimit < CONTEXT_LIMIT_MIN ? `不能低于 ${CONTEXT_LIMIT_MIN / 1000}k` : undefined
   const [name, setName] = useState('')
   const trimmedName = name.trim()
   const nameError = nameMode && trimmedName !== '' ? validateWorkerName(trimmedName, nameMode.existingRoles) : undefined
   const model = resolveModel(choice, custom)
   const options = profiles.includes(envProfile) || envProfile === '' ? profiles : [envProfile, ...profiles]
-  const changed = model !== initial.model || envProfile !== initial.envProfile || taskFilter.trim() !== initial.taskFilter.trim()
+  const changed = model !== initial.model || envProfile !== initial.envProfile || taskFilter.trim() !== initial.taskFilter.trim() || (contextLimit ?? null) !== (initial.contextLimit ?? null)
   // 有未提交的修改或进行中的提交：新版本安装后的自动重启会等待。
   const dirty = nameMode ? trimmedName !== '' || taskFilter.trim() !== '' || changed : changed
   const blockingProps = useRestartBlocker(nameMode ? 'worker-form:new' : `worker-form:edit`, dirty || busy)
-  const disabled = busy || model === undefined || envProfile === '' || nameError !== undefined || (requireChange === true && !changed)
+  const disabled = busy || model === undefined || envProfile === '' || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
 
   return (
     <div className="worker-form" {...blockingProps}>
@@ -98,6 +106,25 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           ))}
         </select>
       </label>
+      <label>
+        <span>context 上限（触达时自动压缩；不限 = 使用模型窗口；最低 {CONTEXT_LIMIT_MIN / 1000}k，不超过模型窗口，重启会话后生效）</span>
+        <select value={limitChoice} onChange={(e) => setLimitChoice(e.target.value)}>
+          <option value={LIMIT_NONE}>不限</option>
+          {[200_000, 400_000, 600_000].map((n) => (
+            <option key={n} value={String(n)}>
+              {n / 1000}k
+            </option>
+          ))}
+          <option value={LIMIT_CUSTOM}>自定义…</option>
+        </select>
+      </label>
+      {limitChoice === LIMIT_CUSTOM ? (
+        <label>
+          <span>自定义上限（k tokens）</span>
+          <input value={limitCustomK} placeholder="如 300" aria-invalid={limitError !== undefined} onChange={(e) => setLimitCustomK(e.target.value)} />
+          {limitError ? <em className="field-error">{limitError}</em> : null}
+        </label>
+      ) : null}
       {hideTaskFilter ? null : (
       <label>
         <span>取任务过滤（选填，markdown；留空 = 通用 worker）</span>
@@ -108,7 +135,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
         type="button"
         className="btn primary"
         disabled={disabled}
-        onClick={() => model !== undefined && onSubmit({ model, envProfile, taskFilter, ...(trimmedName ? { name: trimmedName } : {}) })}
+        onClick={() => model !== undefined && onSubmit({ model, envProfile, taskFilter, ...(contextLimit ? { contextLimit } : {}), ...(trimmedName ? { name: trimmedName } : {}) })}
       >
         {busy ? '处理中…' : submitLabel}
       </button>

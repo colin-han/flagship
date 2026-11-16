@@ -10,6 +10,7 @@ import { memoryRef } from './labels'
 import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
+import { sleepGuardView } from '../sleepGuardView'
 import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -421,6 +422,7 @@ function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRunt
 }
 
 export function Sidebar(): React.JSX.Element {
+  const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
   const sessions = useStore((s) => s.sessions)
@@ -581,6 +583,12 @@ export function Sidebar(): React.JSX.Element {
         </button>
         <div className="app-version" title="版本号与构建提交">
           {versionLabel()}
+          {sleepView ? (
+            <span className="sleep-guard" title={sleepView.title} data-testid="sleep-guard">
+              {' '}
+              {sleepView.icon}
+            </span>
+          ) : null}
         </div>
       </div>
     </aside>

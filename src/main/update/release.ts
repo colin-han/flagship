@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import type { DevelopSyncResult, ReleaseLevel, ReleaseOutcome, ReleaseState } from '../../shared/ipc'
+import type { DevelopSyncResult, PushResult, ReleaseLevel, ReleaseOutcome, ReleaseState } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
 import { defaultGit, runLogged, withToolPath, type GitRunner, type SpawnFn } from './selfUpdate'
 
@@ -15,11 +15,27 @@ export function parseDevelopSync(log: string): DevelopSyncResult | undefined {
   return { status, ...(reason ? { reason } : {}) }
 }
 
-async function readDevelopSync(logFile: string): Promise<DevelopSyncResult | undefined> {
+/** 解析 `FLAGSHIP_PUSH=` / `FLAGSHIP_PUSH_REASON=` 行；没有返回 undefined。 */
+export function parsePush(log: string): PushResult | undefined {
+  const status = /^FLAGSHIP_PUSH=(pushed|skipped|failed)\s*$/m.exec(log)?.[1] as PushResult['status'] | undefined
+  if (!status) return undefined
+  const reason = /^FLAGSHIP_PUSH_REASON=(.+)$/m.exec(log)?.[1]?.trim()
+  return { status, ...(reason ? { reason } : {}) }
+}
+
+/** release.sh 日志里的机器可读标记：released = 本地发布已完成的版本号。 */
+export function parseReleaseMarkers(log: string): { released?: string; developSync?: DevelopSyncResult; push?: PushResult } {
+  const released = /^FLAGSHIP_RELEASED=(\S+)\s*$/m.exec(log)?.[1]
+  const developSync = parseDevelopSync(log)
+  const push = parsePush(log)
+  return { ...(released ? { released } : {}), ...(developSync ? { developSync } : {}), ...(push ? { push } : {}) }
+}
+
+async function readReleaseMarkers(logFile: string): Promise<ReturnType<typeof parseReleaseMarkers>> {
   try {
-    return parseDevelopSync(await readFile(logFile, 'utf8'))
+    return parseReleaseMarkers(await readFile(logFile, 'utf8'))
   } catch {
-    return undefined
+    return {}
   }
 }
 
@@ -150,15 +166,18 @@ export class Releaser {
       spawn: this.deps.spawn,
       onStart: (logFile) => this.set({ phase: 'releasing', level, logFile })
     })
-    if (r.status === 'failed') {
+    const markers = await readReleaseMarkers(r.logFile)
+    // 脚本以非零退出，但日志里有 FLAGSHIP_RELEASED：本地发布已完成，只是推送失败——按"已发布"处理（不影响自动更新）。
+    if (r.status === 'failed' && markers.released === undefined) {
       this.set({ phase: 'failed', error: r.error, logFile: r.logFile })
       return r
     }
-    const version = await this.readVersion(project.repoPath, this.branchOf(project))
-    const developSync = await readDevelopSync(r.logFile)
-    this.set({ phase: 'done', version, logFile: r.logFile, ...(developSync ? { developSync } : {}) })
+    const read = await this.readVersion(project.repoPath, this.branchOf(project))
+    const version = read === 'unknown' && markers.released ? markers.released : read
+    const extra = { ...(markers.developSync ? { developSync: markers.developSync } : {}), ...(markers.push ? { push: markers.push } : {}) }
+    this.set({ phase: 'done', version, logFile: r.logFile, ...extra })
     this.deps.onReleased?.({ version, level, ahead, releaseBranch: this.branchOf(project) })
-    return { status: 'done', logFile: r.logFile, version, ...(developSync ? { developSync } : {}) }
+    return { status: 'done', logFile: r.logFile, version, ...extra }
   }
 
   private branchOf(project: ProjectConfig): string {

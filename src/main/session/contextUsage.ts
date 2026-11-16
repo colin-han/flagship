@@ -17,7 +17,7 @@ export interface ContextWindows {
 export const DEFAULT_CONTEXT_WINDOWS: ContextWindows = { default: 200_000, extended: 1_000_000 }
 
 /** 上限的来源（悬停提示里说明）。 */
-export type ContextLimitSource = 'override' | 'official' | 'extended-suffix' | 'default'
+export type ContextLimitSource = 'override' | 'official' | 'extended-suffix' | 'default' | 'config'
 
 export interface ContextLimitInput {
   /** 会话配置的模型（别名或 id，可带 `[1m]`） */
@@ -186,7 +186,9 @@ export interface ContextMonitorDeps {
   /** 写回会话运行时状态（undefined = 清除） */
   /** 会话的 env profile 是否官方（缺省视为官方） */
   officialProfile?: (session: SessionRuntime) => boolean
-  set: (sessionName: string, info: { tokens: number; limit: number; limitSource: ContextLimitSource; at: string; model?: string } | undefined) => void
+  /** 会话配置的 contextLimit（TK-95）；有则占用百分比按它计算（不超过模型窗口） */
+  configuredLimit?: (session: SessionRuntime) => number | undefined
+  set: (sessionName: string, info: { tokens: number; limit: number; limitSource: ContextLimitSource; modelWindow?: number; at: string; model?: string } | undefined) => void
 }
 
 const ALIVE = new Set<SessionRuntime['status']>(['busy', 'idle', 'waiting'])
@@ -213,7 +215,15 @@ export class ContextMonitor {
         limit = windows.extended
         limitSource = 'official'
       }
-      this.deps.set(s.name, { tokens: usage.tokens, limit, limitSource, at: usage.at ?? now, ...(usage.model ? { model: usage.model } : {}) })
+      // 配置了会话 contextLimit：按它计算（不超过模型窗口）；超过时不再扩大窗口，百分比可以大于 100%。
+      const cfgLimit = this.deps.configuredLimit?.(s)
+      let modelWindow: number | undefined
+      if (cfgLimit !== undefined && cfgLimit > 0) {
+        modelWindow = limit
+        limit = Math.min(cfgLimit, limit)
+        limitSource = 'config'
+      }
+      this.deps.set(s.name, { tokens: usage.tokens, limit, limitSource, ...(modelWindow !== undefined ? { modelWindow } : {}), at: usage.at ?? now, ...(usage.model ? { model: usage.model } : {}) })
     }
   }
 }
