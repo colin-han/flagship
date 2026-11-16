@@ -158,7 +158,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const sessionAction = useStore((st) => st.sessionAction)
   const hint = staleHint(session, autoRestart)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.authRequired && '需要重新登录', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -191,6 +191,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
           {session.envOk === false ? (
             <span className="env-bad" title="环境自检不一致">
               环境异常
+            </span>
+          ) : null}
+          {session.strays && session.strays.length > 0 ? (
+            <span className="env-bad" title={`发现同名游离会话：${session.strays.map((s) => s.id.slice(0, 8)).join('、')}（不受 app 管理，与受管会话共用 worktree）`} data-testid="stray-badge">
+              ⚠ 发现同名游离会话
             </span>
           ) : null}
           {session.authRequired ? (

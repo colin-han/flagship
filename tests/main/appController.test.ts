@@ -1282,6 +1282,16 @@ describe('agent 需要重新登录 (TK-63)', () => {
   })
 })
 
+describe('游离会话（TK-70 接线）', () => {
+  it('strayAction：角色不属于当前项目 / 窗口没有项目时报错；没有游离会话时为空操作', async () => {
+    await expect(controller.strayAction(9, 'worker-1', 'stop')).rejects.toThrow('尚未打开项目')
+    await controller.openProject(1, 'alpha')
+    await expect(controller.strayAction(1, 'nobody', 'stop')).rejects.toThrow('不属于当前项目')
+    await controller.strayAction(1, 'worker-1', 'stop')
+    expect(stopped).toEqual([])
+  })
+})
+
 describe('提示词落后的会话自动重启（TK-65 接线）', () => {
   it('窗口里的终端输入被记为用户键入（自动重启据此避开）；app 自己的注入不算', async () => {
     await controller.openProject(1, 'alpha')

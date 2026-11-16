@@ -154,6 +154,15 @@ export interface FlagshipEvent {
 }
 
 export type SessionStatus = 'busy' | 'idle' | 'waiting' | 'offline' | 'starting' | 'failed'
+/** 游离会话（TK-70）：与受管会话同名、但不受 app 管理的后台会话。 */
+export interface StrayInfo {
+  id: string
+  cwd: string
+  status?: string
+  startedAt?: string | number
+  /** 用户选了「忽略」：本次运行不再弹框 */
+  ignored?: boolean
+}
 export interface SessionRuntime {
   name: string
   role: string
@@ -166,6 +175,8 @@ export interface SessionRuntime {
   error?: string
   /** worktree 初始化钩子失败的原因；成功或重跑成功后清除 */
   setupError?: string
+  /** 发现的同名游离会话（不受 app 管理、与本会话共用 worktree）：左栏提示，弹确认框让用户处理 */
+  strays?: StrayInfo[]
   /** 疑似卡住：busy 很久且终端长时间没有输出（巡检判定），值为已无输出的分钟数；显示为错误状态，不触发自动重启 */
   stuckMinutes?: number
   /** 该会话输出了认证失效的错误，需要重新登录（TK-63） */
@@ -189,6 +200,8 @@ export interface AgentListEntry {
   pid?: number
   status?: string
   state?: string
+  /** 启动时间（claude agents --json 提供时） */
+  startedAt?: string | number
 }
 
 /** 巡检阈值（分钟 / 次数），settings.json 的 `watchdog` 可覆盖。 */

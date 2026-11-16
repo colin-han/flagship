@@ -196,6 +196,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))
+  handle(IPC.strayAction, (e, r: unknown, a: unknown) => c.strayAction(e.sender.id, parse(role, r, 'role'), parse(z.enum(['stop', 'adopt', 'ignore']), a, 'action')))
   handle(IPC.restartSessions, (e, o: unknown) => c.restartSessionsOfWindow(e.sender.id, parse(restartOpts, o, 'opts')))
   handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
