@@ -107,6 +107,7 @@ export type EventKind =
   | 'task_review'
   | 'worktree_setup'
   | 'session_restart'
+  | 'login'
   | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'
@@ -154,6 +155,8 @@ export interface SessionRuntime {
   error?: string
   /** worktree 初始化钩子失败的原因；成功或重跑成功后清除 */
   setupError?: string
+  /** 该会话输出了认证失效的错误，需要重新登录（TK-63） */
+  authRequired?: boolean
   /** 该会话运行的提示词版本落后于当前提示词文件（需要重启才会读到新规则） */
   promptStale?: boolean
   /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */

@@ -153,7 +153,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const chip = taskChipOf(tasks, session, sessions)
   const ctx = contextView(session)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.promptStale && '提示词已更新，需重启', filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.authRequired && '需要重新登录', session.promptStale && '提示词已更新，需重启', filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -186,6 +186,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
           {session.envOk === false ? (
             <span className="env-bad" title="环境自检不一致">
               环境异常
+            </span>
+          ) : null}
+          {session.authRequired ? (
+            <span className="env-bad" title="该会话输出了认证失效的错误，需要重新登录" data-testid="auth-required">
+              需要登录
             </span>
           ) : null}
           {session.promptStale ? (

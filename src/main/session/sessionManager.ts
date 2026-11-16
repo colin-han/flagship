@@ -172,6 +172,19 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /** 标记需要重新登录的会话（登录流程维护；传入的是当前全部需要登录的会话名）。有变化才触发 change。 */
+  setAuthRequired(names: ReadonlySet<string>): void {
+    let changed = false
+    for (const rt of this.sessions.values()) {
+      const need = names.has(rt.name)
+      if (need === (rt.authRequired === true)) continue
+      if (need) rt.authRequired = true
+      else delete rt.authRequired
+      changed = true
+    }
+    if (changed) this.emitChange()
+  }
+
   /** 设置 / 清除巡检发现的异常原因（左栏显示）；没有变化不触发 change。 */
   setAlert(sessionName: string, text: string | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
