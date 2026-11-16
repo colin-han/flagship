@@ -51,6 +51,7 @@ const api: FlagshipApi = {
   updateProjectSettings: (patch) => ipcRenderer.invoke(IPC.updateProjectSettings, patch),
   restartAllSessions: () => ipcRenderer.invoke(IPC.restartAllSessions),
   restartSessions: (opts) => ipcRenderer.invoke(IPC.restartSessions, opts),
+  strayAction: (role, action) => ipcRenderer.invoke(IPC.strayAction, role, action),
   getLoginState: () => ipcRenderer.invoke(IPC.getLoginState),
   loginAction: (action) => ipcRenderer.invoke(IPC.loginAction, action),
   listEnvProfiles: () => ipcRenderer.invoke(IPC.listEnvProfiles),

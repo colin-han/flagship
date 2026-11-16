@@ -1741,6 +1741,13 @@ export class AppController {
     }
   }
 
+  /** 处理游离会话（同名但不受 app 管理的后台会话）：停止 / 改由 app 管理 / 忽略（TK-70）。 */
+  async strayAction(windowId: WindowId, role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    if (!ctx.sessions.list().some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+    await ctx.sessions.handleStray(role, action)
+  }
+
   // ---- agent 需要重新登录（TK-63） ----
 
   /** 用该 profile 的环境探测凭据是否有效；CLI 没有实现探测（测试替身）时视为有效。 */

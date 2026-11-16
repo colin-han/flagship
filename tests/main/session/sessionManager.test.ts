@@ -31,6 +31,7 @@ let alive: AgentListEntry[]
 let listError: Error | undefined
 let starts: StartSpec[]
 let startError: Error | undefined
+let stops: string[]
 let cli: ClaudeCli
 let events: EventLog
 let paths: ReturnType<typeof resolveAppPaths>
@@ -86,6 +87,7 @@ beforeEach(async () => {
   listError = undefined
   starts = []
   startError = undefined
+  stops = []
   trusted = []
   worktrees = []
   trustError = undefined
@@ -95,7 +97,9 @@ beforeEach(async () => {
       starts.push(spec)
       return { bgId: `bg-${spec.name}` }
     },
-    stop: async () => undefined,
+    stop: async (id) => {
+      stops.push(id)
+    },
     listAlive: async () => {
       if (listError) throw listError
       return alive
@@ -668,5 +672,171 @@ describe('SessionManager with real git worktrees', () => {
     expect(rt?.status).toBe('starting')
     expect(starts.filter((s) => s.name === 'flagship-worker-1')).toHaveLength(2)
     expect(await sh(wt, 'branch', '--show-current')).toBe('task/TK-1-x')
+  })
+})
+
+describe('游离会话（TK-70）', () => {
+  const strayEntry = (id: string, extra: Partial<AgentListEntry> = {}): AgentListEntry => entry('flagship-worker-1', { id, ...extra })
+  const worker = (m: SessionManager): ReturnType<SessionManager['list']>[number] | undefined => m.list().find((x) => x.role === 'worker-1')
+  const poll = async (m: SessionManager): Promise<void> => {
+    const done = new Promise<void>((resolve) => m.once('polled', resolve))
+    vi.advanceTimersByTime(1000)
+    await done
+  }
+  const fake = (): void => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+  }
+  async function seedManaged(bgId: string): Promise<void> {
+    await mkdir(paths.projectDir('flagship'), { recursive: true })
+    await writeFile(sessionsFile(), JSON.stringify({ 'flagship-worker-1': { cwd: '/wt/worker-1', token: 't', bgId } }))
+  }
+
+  it('轮询发现同名不同 id 的后台会话：标为游离（受管的按记录的 bgId 认定，不会来回切换），写一次事件', async () => {
+    await seedManaged('13bfa854')
+    fake()
+    alive = [strayEntry('69ff2f5b', { cwd: '/wt/worker-1' }), strayEntry('13bfa854', { cwd: '/wt/worker-1' })]
+    const m = make()
+    m.startPolling()
+    await poll(m)
+    expect(worker(m)?.bgId).toBe('13bfa854')
+    expect(worker(m)?.strays).toEqual([{ id: '69ff2f5b', cwd: '/wt/worker-1', status: 'idle' }])
+    await poll(m)
+    await poll(m)
+    expect(worker(m)?.bgId).toBe('13bfa854') // 不因列表顺序来回改写
+    const errs = (await events.list()).filter((e) => e.kind === 'error' && e.text.includes('发现同名游离会话'))
+    expect(errs).toHaveLength(1) // 每个游离会话只记一次
+    expect(errs[0].text).toContain('69ff2f5b')
+    m.stopPolling()
+  })
+
+  it('没有游离会话时 strays 为空；非本项目同名与交互会话不算', async () => {
+    await seedManaged('13bfa854')
+    fake()
+    alive = [strayEntry('13bfa854'), entry('other-worker-1', { id: 'zzz' }), strayEntry('iii', { kind: 'interactive' })]
+    const m = make()
+    m.startPolling()
+    await poll(m)
+    expect(worker(m)?.strays).toBeUndefined()
+    m.stopPolling()
+  })
+
+  it('停止游离会话：只停游离的（按 id），受管会话不动，标记清除并写事件', async () => {
+    await seedManaged('13bfa854')
+    fake()
+    alive = [strayEntry('13bfa854'), strayEntry('69ff2f5b')]
+    const m = make()
+    m.startPolling()
+    await poll(m)
+    await m.handleStray('worker-1', 'stop')
+    expect(stops).toEqual(['69ff2f5b'])
+    expect(worker(m)?.strays).toBeUndefined()
+    expect((await events.list()).some((e) => e.text.includes('已停止 flagship-worker-1 的同名游离会话：69ff2f5b'))).toBe(true)
+    m.stopPolling()
+  })
+
+  it('停止时 claude 说没有这个会话（本来就不在了）视为已停止；其他错误抛出且标记保留', async () => {
+    await seedManaged('13bfa854')
+    fake()
+    alive = [strayEntry('13bfa854'), strayEntry('69ff2f5b')]
+    const m = make()
+    m.startPolling()
+    await poll(m)
+    cli.stop = async () => {
+      throw new Error('No job matching "69ff2f5b"')
+    }
+    await m.handleStray('worker-1', 'stop')
+    expect(worker(m)?.strays).toBeUndefined()
+    alive = [strayEntry('13bfa854'), strayEntry('69ff2f5b')]
+    await poll(m)
+    expect(worker(m)?.strays).toHaveLength(1)
+    cli.stop = async () => {
+      throw new Error('permission denied')
+    }
+    await expect(m.handleStray('worker-1', 'stop')).rejects.toThrow('permission denied')
+    expect(worker(m)?.strays).toHaveLength(1)
+    m.stopPolling()
+  })
+
+  it('忽略：本次运行不再弹框（标记 ignored 保留在左栏），之后的轮询不会再把它当新的写事件', async () => {
+    await seedManaged('13bfa854')
+    fake()
+    alive = [strayEntry('13bfa854'), strayEntry('69ff2f5b')]
+    const m = make()
+    m.startPolling()
+    await poll(m)
+    await m.handleStray('worker-1', 'ignore')
+    expect(worker(m)?.strays).toEqual([{ id: '69ff2f5b', cwd: '/x', status: 'idle', ignored: true }])
+    expect(stops).toEqual([])
+    await poll(m)
+    expect(worker(m)?.strays?.[0].ignored).toBe(true)
+    expect((await events.list()).filter((e) => e.text.includes('发现同名游离会话'))).toHaveLength(1)
+    m.stopPolling()
+  })
+
+  it('改为由 app 管理：停止当前受管会话与其余游离会话，记录改指向被选中的游离会话', async () => {
+    await seedManaged('13bfa854')
+    fake()
+    alive = [strayEntry('13bfa854'), strayEntry('69ff2f5b'), strayEntry('77777777')]
+    const m = make()
+    m.startPolling()
+    await poll(m)
+    expect(worker(m)?.strays?.map((x) => x.id)).toEqual(['69ff2f5b', '77777777'])
+    await m.handleStray('worker-1', 'adopt')
+    expect(stops).toEqual(['13bfa854', '77777777'])
+    expect(worker(m)?.bgId).toBe('69ff2f5b')
+    expect(worker(m)?.strays).toBeUndefined()
+    const rec = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { bgId?: string }>
+    expect(rec['flagship-worker-1'].bgId).toBe('69ff2f5b')
+    m.stopPolling()
+  })
+
+  it('没有游离会话时 handleStray 为空操作；未知角色报错', async () => {
+    const m = make()
+    await m.handleStray('worker-1', 'stop')
+    expect(stops).toEqual([])
+    await expect(m.handleStray('nobody', 'stop')).rejects.toThrow('未知的会话角色')
+  })
+
+  it('启动对账：同名多个存活会话时关联的是记录里的 bgId 对应的那个，不是列表里的第一个', async () => {
+    await seedManaged('13bfa854')
+    alive = [strayEntry('69ff2f5b'), strayEntry('13bfa854')]
+    const m = make()
+    await m.start('worker-1')
+    expect(worker(m)?.bgId).toBe('13bfa854')
+    expect(starts).toEqual([]) // 没有重复启动
+  })
+
+  it('预防：旧的 bgId 还没确认停止（如启动超时判失败但进程还在）时，启动新会话前先停掉它', async () => {
+    await seedManaged('stale-id')
+    const m = make()
+    // 模拟：内存里还留着上次启动的 bgId（会话 failed，但没有确认停止）
+    ;(m as unknown as { sessions: Map<string, { bgId?: string; status: string }> }).sessions.get('worker-1')!.bgId = 'stale-id'
+    ;(m as unknown as { sessions: Map<string, { bgId?: string; status: string }> }).sessions.get('worker-1')!.status = 'failed'
+    const order: string[] = []
+    cli.stop = async (id) => void order.push(`stop:${id}`)
+    cli.start = async (spec) => {
+      order.push(`start:${spec.name}`)
+      return { bgId: `bg-${spec.name}` }
+    }
+    await m.start('worker-1')
+    expect(order).toEqual(['stop:stale-id', 'start:flagship-worker-1'])
+  })
+
+  it('预防：旧会话已经不在（No job matching）不影响启动；正常重启路径（先 stop 再 start）不会多停一次', async () => {
+    await seedManaged('stale-id')
+    const m = make()
+    ;(m as unknown as { sessions: Map<string, { bgId?: string; status: string }> }).sessions.get('worker-1')!.bgId = 'stale-id'
+    ;(m as unknown as { sessions: Map<string, { bgId?: string; status: string }> }).sessions.get('worker-1')!.status = 'failed'
+    cli.stop = async () => {
+      throw new Error('No job matching "stale-id"')
+    }
+    await m.start('worker-1')
+    expect(starts.map((x) => x.name)).toEqual(['flagship-worker-1'])
+    // 正常重启：doStop 已清掉 bgId，doStart 不会再额外停一次
+    alive = [strayEntry('bg-flagship-worker-1')]
+    stops.length = 0
+    cli.stop = async (id) => void stops.push(id)
+    await m.restart('worker-1')
+    expect(stops).toEqual(['bg-flagship-worker-1'])
   })
 })

@@ -10,6 +10,7 @@ import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { EventLog } from '../store/eventLog'
 import type { ClaudeCli } from './claudeCli'
 import { profileSpec, resolveProfile, type StartSpec } from './envProfile'
+import { matchByName, toStrayInfo } from './strays'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 
@@ -77,6 +78,10 @@ export class SessionManager extends EventEmitter {
   private records: Record<string, SessionRecord> = {}
   private recordsLoaded = false
   private readonly startedAt = new Map<string, number>()
+  /** 用户选了「忽略」的游离会话 id（本次运行不再弹框） */
+  private readonly strayIgnored = new Set<string>()
+  /** 已写过事件的游离会话 id（每个只记一次） */
+  private readonly strayLogged = new Set<string>()
   private timer: ReturnType<typeof setInterval> | undefined
   private polling = false
   private readonly chains = new Map<string, Promise<void>>()
@@ -419,9 +424,9 @@ export class SessionManager extends EventEmitter {
     this.inStart.add(role)
     this.startedAt.set(role, Date.now())
     try {
-      const existing = (await this.deps.cli.listAlive()).find((a) => a.name === name)
+      await this.loadRecords()
+      const existing = matchByName(await this.deps.cli.listAlive(), name, [rt.bgId, this.records[name]?.bgId]).managed
       if (existing) {
-        await this.loadRecords()
         await this.adopt(cfg, existing, true)
         return
       }
@@ -474,6 +479,8 @@ export class SessionManager extends EventEmitter {
         sessionEnv: this.deps.sessionEnv
       }
       const promptVersion = await this.deps.promptVersionFor?.(role).catch(() => undefined)
+      // 预防游离会话：旧的 bgId 还没确认停止（如上次启动超时判为失败但进程其实还在）时，先停掉它再启动新的，避免同名双开。
+      if (rt.bgId) await this.stopQuietly(rt.bgId)
       const { bgId } = await this.deps.cli.start(spec)
       rt.bgId = bgId
       rt.promptStale = undefined
@@ -500,7 +507,7 @@ export class SessionManager extends EventEmitter {
     const rt = this.runtimeOf(role)
     let alreadyGone = false
     try {
-      const live = (await this.deps.cli.listAlive()).find((a) => a.name === rt.name)
+      const live = matchByName(await this.deps.cli.listAlive(), rt.name, [rt.bgId, this.records[rt.name]?.bgId]).managed
       if (live) {
         // 只按 id 停止：探针只验证了按 id 停止，按名称停止未验证。
         await this.deps.cli.stop(live.id)
@@ -565,11 +572,11 @@ export class SessionManager extends EventEmitter {
         return
       }
       this.lastPollError = undefined
-      const byName = new Map(alive.map((a) => [a.name, a]))
       let changed = false
       for (const [role, rt] of this.sessions) {
         if (this.inStart.has(role)) continue // start 进行中，状态由 start 负责
-        const entry = byName.get(rt.name)
+        const { managed: entry, strays } = matchByName(alive, rt.name, [rt.bgId, this.records[rt.name]?.bgId])
+        if (await this.syncStrays(rt, strays)) changed = true
         const before = rt.status
         let next: SessionStatus
         if (entry) {
@@ -624,6 +631,87 @@ export class SessionManager extends EventEmitter {
       this.polling = false
       this.emit('polled')
     }
+  }
+
+  /**
+   * 游离会话（TK-70）：同名但不受管的后台会话。更新 rt.strays（保留「忽略」标记），每个新发现的写一条事件；
+   * 返回显示是否有变化。
+   */
+  private async syncStrays(rt: SessionRuntime, strays: AgentListEntry[]): Promise<boolean> {
+    const next = strays.map((s) => ({ ...toStrayInfo(s), ...(this.strayIgnored.has(s.id) ? { ignored: true } : {}) }))
+    for (const s of next) {
+      if (this.strayLogged.has(s.id)) continue
+      this.strayLogged.add(s.id)
+      await this.logEvent('error', rt.name, `发现同名游离会话 ${s.id}（${rt.name}，工作目录 ${s.cwd}）：它不受 app 管理，与受管会话共用 worktree，消息投递不确定，请在左栏处理`).catch(() => undefined)
+    }
+    const same = JSON.stringify(rt.strays ?? []) === JSON.stringify(next)
+    if (same) return false
+    if (next.length === 0) delete rt.strays
+    else rt.strays = next
+    return true
+  }
+
+  /** 按 id 停止；claude 说没有这个后台会话（本来就不在了）视为已停止，其他错误只记事件、不阻断。 */
+  private async stopQuietly(id: string): Promise<void> {
+    try {
+      await this.deps.cli.stop(id)
+    } catch (e) {
+      if (!NO_SUCH_JOB.test(errMsg(e))) await this.logEvent('error', 'sessions', `停止旧会话 ${id} 失败：${errMsg(e)}`).catch(() => undefined)
+    }
+  }
+
+  /**
+   * 处理游离会话：stop = 停掉全部游离会话；adopt = 改由 app 管理第一个游离会话并停止当前受管会话（其余游离会话一并停止）；
+   * ignore = 本次运行不再弹框。结果写事件；停止失败的会抛出。
+   */
+  async handleStray(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void> {
+    this.runtimeOf(role)
+    return this.serial(role, () => this.doHandleStray(role, action))
+  }
+
+  private async doHandleStray(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void> {
+    const rt = this.runtimeOf(role)
+    const strays = rt.strays ?? []
+    if (strays.length === 0) return
+    if (action === 'ignore') {
+      for (const s of strays) this.strayIgnored.add(s.id)
+      rt.strays = strays.map((s) => ({ ...s, ignored: true }))
+      await this.logEvent('session_status', rt.name, `已忽略 ${rt.name} 的同名游离会话：${strays.map((s) => s.id).join('、')}（本次运行不再提示）`).catch(() => undefined)
+      this.emitChange()
+      return
+    }
+    const failures: string[] = []
+    const stopOne = async (id: string): Promise<void> => {
+      try {
+        await this.deps.cli.stop(id)
+      } catch (e) {
+        if (!NO_SUCH_JOB.test(errMsg(e))) failures.push(`${id}：${errMsg(e)}`)
+      }
+    }
+    if (action === 'adopt') {
+      const [chosen, ...rest] = strays
+      const old = rt.bgId
+      if (old) await stopOne(old)
+      for (const s of rest) await stopOne(s.id)
+      if (failures.length === 0) {
+        rt.bgId = chosen.id
+        try {
+          await this.updateRecord(rt.name, (p) => ({ ...(p as SessionRecord), bgId: chosen.id }))
+        } catch (e) {
+          failures.push(`写入 sessions.json 失败：${errMsg(e)}`)
+        }
+      }
+      await this.logEvent('session_status', rt.name, failures.length === 0 ? `已改为由 app 管理游离会话 ${chosen.id}，并停止原受管会话 ${old ?? '（无）'}` : `改由 app 管理游离会话失败：${failures.join('；')}`).catch(() => undefined)
+    } else {
+      for (const s of strays) await stopOne(s.id)
+      await this.logEvent('session_status', rt.name, failures.length === 0 ? `已停止 ${rt.name} 的同名游离会话：${strays.map((s) => s.id).join('、')}` : `停止游离会话失败：${failures.join('；')}`).catch(() => undefined)
+    }
+    if (failures.length === 0) {
+      for (const s of strays) this.strayLogged.delete(s.id)
+      delete rt.strays
+    }
+    this.emitChange()
+    if (failures.length > 0) throw new Error(`处理游离会话失败：${failures.join('；')}`)
   }
 
   /**

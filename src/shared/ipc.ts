@@ -184,6 +184,8 @@ export interface FlagshipApi {
   getLoginState(): Promise<LoginView>
   /** 登录流程的用户操作：登录 / 稍后 / 取消 / 重新登录 / 重启失败会话 / 忽略 */
   loginAction(action: LoginAction): Promise<void>
+  /** 处理同名游离会话：stop 停止 / adopt 改由 app 管理并停止当前受管会话 / ignore 本次运行不再提示 */
+  strayAction(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void>
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listEnvProfiles(): Promise<string[]>
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
@@ -282,6 +284,7 @@ export const IPC = {
   updateProjectSettings: 'flagship:updateProjectSettings',
   restartAllSessions: 'flagship:restartAllSessions',
   restartSessions: 'flagship:restartSessions',
+  strayAction: 'flagship:strayAction',
   getLoginState: 'flagship:getLoginState',
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',
