@@ -237,3 +237,27 @@ describe('snapshotProject：release branch 留空', () => {
     }
   })
 })
+
+describe('snapshotProject：worktree 状态缓存 (TK-81)', () => {
+  const h = (_c: string, a: string[]): string => (a[0] === 'status' ? '# branch.head develop\n' : a[0] === 'rev-list' ? '0\t0\n' : '')
+  const input = (now: number, cacheMs?: number): Parameters<typeof snapshotProject>[0] => ({
+    repoPath: '/cache-r',
+    mainBranch: 'develop',
+    sessions: [{ session: 'p-a', role: 'a', cwdKind: 'worktree', cwd: '/cache-w1' }],
+    now,
+    cacheMs
+  })
+  const statusCalls = (d: { calls: string[] }): number => d.calls.filter((c) => c.startsWith('/cache-w1: status')).length
+
+  it('缓存期内的连续快照共用一次采集；过期后重新采集；不设 cacheMs 时不缓存', async () => {
+    const d = deps(h)
+    await snapshotProject(input(1000, 5000), d)
+    await snapshotProject(input(3000, 5000), d)
+    expect(statusCalls(d)).toBe(1)
+    await snapshotProject(input(7000, 5000), d)
+    expect(statusCalls(d)).toBe(2)
+    await snapshotProject(input(7001), d)
+    await snapshotProject(input(7002), d)
+    expect(statusCalls(d)).toBe(4)
+  })
+})

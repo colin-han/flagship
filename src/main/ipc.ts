@@ -220,6 +220,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
+  handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))

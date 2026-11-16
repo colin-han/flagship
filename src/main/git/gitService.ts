@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { recordExec } from '../execStats'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 
 const execFileAsync = promisify(execFile)
@@ -20,6 +21,7 @@ export class GitSetupError extends Error {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
+  recordExec(`git:${args[0] ?? ''}`)
   const { stdout } = await execFileAsync('git', args, { cwd })
   return stdout
 }
