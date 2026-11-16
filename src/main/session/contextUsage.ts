@@ -23,6 +23,8 @@ export interface TranscriptUsage {
   tokens: number
   /** 该消息的时间戳（ISO），没有则 undefined */
   at?: string
+  /** 该消息的真实模型 id（message.model） */
+  model?: string
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
@@ -52,7 +54,8 @@ export function parseTranscriptTail(text: string): TranscriptUsage | undefined {
     const usage = u as Record<string, unknown>
     const tokens = num(usage['input_tokens']) + num(usage['cache_read_input_tokens']) + num(usage['cache_creation_input_tokens']) + num(usage['output_tokens'])
     if (tokens === 0) continue
-    return { tokens, at: typeof rec.timestamp === 'string' ? rec.timestamp : undefined }
+    const model = typeof rec.message?.model === 'string' ? rec.message.model : undefined
+    return { tokens, at: typeof rec.timestamp === 'string' ? rec.timestamp : undefined, ...(model ? { model } : {}) }
   }
   return undefined
 }
@@ -142,7 +145,7 @@ export interface ContextMonitorDeps {
   windows?: ContextWindows
   now?: () => number
   /** 写回会话运行时状态（undefined = 清除） */
-  set: (sessionName: string, info: { tokens: number; limit: number; at: string } | undefined) => void
+  set: (sessionName: string, info: { tokens: number; limit: number; at: string; model?: string } | undefined) => void
 }
 
 const ALIVE = new Set<SessionRuntime['status']>(['busy', 'idle', 'waiting'])
@@ -164,7 +167,7 @@ export class ContextMonitor {
       let limit = contextLimitFor(s.model, windows)
       // 实际占用已经超过按模型名推断的上限：说明这个会话用的是更大的窗口（配置里没写 [1m]），按扩展窗口算。
       if (usage.tokens > limit && windows.extended > limit) limit = windows.extended
-      this.deps.set(s.name, { tokens: usage.tokens, limit, at: usage.at ?? now })
+      this.deps.set(s.name, { tokens: usage.tokens, limit, at: usage.at ?? now, ...(usage.model ? { model: usage.model } : {}) })
     }
   }
 }

@@ -32,6 +32,7 @@ import {
   widthFromRatio
 } from '../drawerLogic'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
+import { modelView } from '../modelView'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -334,7 +335,10 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <Field label="角色">{s.role}</Field>
         <Field label="状态">{s.status}</Field>
         <Field label="模型">
-          <span className="mono">{s.model}</span>
+          <span className="mono" title={modelView(s).title}>
+            {modelView(s).text}
+            {modelView(s).mismatch ? <span className="model-mismatch"> ⚠</span> : null}
+          </span>
         </Field>
         <Field label="工作目录">
           <span className="mono">{s.cwd}</span>
@@ -506,7 +510,9 @@ export function DetailDrawer(): React.JSX.Element | null {
     saveRatio(DRAWER_DEFAULT_RATIO)
   }
 
+  const setDiscussionPinned = useStore((s) => s.setDiscussionPinned)
   if (detailRef === null) return null
+  const pinTarget = detailKindOf(detailRef) === 'discussion' ? discussions.find((x) => x.id === detailRef) : undefined
 
   let title: string
   let content: React.JSX.Element
@@ -557,6 +563,11 @@ export function DetailDrawer(): React.JSX.Element | null {
       {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
         <span className="drawer-title">{title}</span>
+        {pinTarget ? (
+          <button type="button" className={`pin-btn head${pinTarget.pinned ? ' on' : ''}`} aria-pressed={pinTarget.pinned === true} title={pinTarget.pinned ? '取消 Pin' : 'Pin：置顶，不会被归档'} onClick={() => void setDiscussionPinned(pinTarget.id, !pinTarget.pinned)}>
+            📌 {pinTarget.pinned ? '取消 Pin' : 'Pin'}
+          </button>
+        ) : null}
         <button type="button" aria-label="关闭" onClick={closeDetail}>
           ✕
         </button>

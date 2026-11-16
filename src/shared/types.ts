@@ -57,6 +57,8 @@ export interface Discussion {
   createdBy: string
   subscribers: string[]
   linkedDocs: string[]
+  /** 被 Pin（TK-91）：不进入已归档组，置顶显示；只能由用户通过界面修改 */
+  pinned?: boolean
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目
@@ -132,6 +134,7 @@ export type EventKind =
   | 'discussion_created'
   | 'discussion_replied'
   | 'discussion_status'
+  | 'discussion_pin'
   | 'task_created'
   | 'task_updated'
   | 'merge_requested'
@@ -231,6 +234,11 @@ export interface SessionRuntime {
   contextTokens?: number
   contextLimit?: number
   contextAt?: string
+  /** transcript 中最近一条主线回复的真实模型 id（API 返回）与时间（ISO）；没有回复时为空（TK-89） */
+  actualModel?: string
+  actualModelAt?: string
+  /** session_hello 上报的模型（transcript 暂无数据时的补充来源） */
+  reportedModel?: string
 }
 export interface AgentListEntry {
   // `claude agents --json` 一行

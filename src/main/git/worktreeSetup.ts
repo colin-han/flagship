@@ -51,13 +51,18 @@ export function setupEnv(
   }
 }
 
-/** 在 cwd 中用 `bash -lc` 执行钩子命令，输出写入日志文件；超时 kill 整个进程组。不抛出。 */
+/** 默认用登录 shell：线上需要它加载用户 profile 中的 volta / homebrew 等 PATH。 */
+export const DEFAULT_SETUP_SHELL_ARGS: readonly string[] = ['-lc']
+
+/** 在 cwd 中用 `bash <shellArgs> <command>`（默认 `bash -lc`）执行钩子命令，输出写入日志文件；超时 kill 整个进程组。不抛出。 */
 export async function runSetupCommand(opts: {
   command: string
   timeoutSec: number
   cwd: string
   env: NodeJS.ProcessEnv
   logFile: string
+  /** bash 参数（命令之前）；测试传 `['-c']` 避免加载用户 profile（登录 shell 单次约 1~2 秒，且随用户配置变化）。 */
+  shellArgs?: readonly string[]
   spawn?: SetupSpawn
   kill?: KillGroup
 }): Promise<SetupResult> {
@@ -67,7 +72,7 @@ export async function runSetupCommand(opts: {
     const handle = await open(logFile, 'a')
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const child = (opts.spawn ?? defaultSpawn)('bash', ['-lc', opts.command], { cwd: opts.cwd, env: opts.env, stdout: handle.fd })
+      const child = (opts.spawn ?? defaultSpawn)('bash', [...(opts.shellArgs ?? DEFAULT_SETUP_SHELL_ARGS), opts.command], { cwd: opts.cwd, env: opts.env, stdout: handle.fd })
       let timedOut = false
       timer = setTimeout(() => {
         timedOut = true
@@ -99,6 +104,8 @@ export interface WorktreeSetupServiceOptions {
   env?: NodeJS.ProcessEnv
   home?: string
   now?: () => Date
+  /** 透传给 runSetupCommand 的 bash 参数；缺省为登录 shell（见 DEFAULT_SETUP_SHELL_ARGS）。 */
+  shellArgs?: readonly string[]
 }
 
 /** worktree 创建后的钩子脚本（worktreeSetup）：只在新建时自动执行，也可手动对已有 worktree 重跑。 */
@@ -132,7 +139,8 @@ export class WorktreeSetupService {
         timeoutSec: setup.timeoutSec ?? DEFAULT_SETUP_TIMEOUT_SEC,
         cwd: dir,
         env,
-        logFile
+        logFile,
+        ...(this.opts.shellArgs ? { shellArgs: this.opts.shellArgs } : {})
       })
     } finally {
       this.running.delete(key)
