@@ -93,6 +93,15 @@ describe('TriageBridge', () => {
     expect(unwrap(writes[1].text)).toBe('[input #31] [to: p-architect]\n没有图')
   })
 
+  it('已回答超时提醒：列出订阅者，提示更新状态', () => {
+    const { bridge, writes } = setup()
+    bridge.discussionAnsweredReminder(d1, 35)
+    const payload = unwrap(writes[0].text)
+    expect(payload).toContain('[flagship-event] 提醒：D-1《requirement》用户已回答超过 35 分钟')
+    expect(payload).toContain('请用 SendMessage 提醒订阅者：flagship-architect, flagship-worker-1')
+    expect(payload).toContain('请处理并更新状态')
+  })
+
   it('triage bridge formats discussion event', () => {
     const { bridge, writes } = setup()
     bridge.discussionReplied(d1, '同意，先做 A')

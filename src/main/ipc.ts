@@ -123,7 +123,7 @@ const text = z.string().min(1).max(MAX_TEXT)
 const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
 const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
-const discussionStatus = z.enum(['needs-user', 'discussing', 'settled'])
+const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
 const sessionAction = z.enum(['start', 'stop', 'restart'])
 const afterSeq = z.number().int().min(0).optional()
 

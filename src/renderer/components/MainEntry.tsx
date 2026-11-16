@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
-import { eventRefTarget } from './labels'
+import { DISCUSSION_STATUS_LABEL, eventRefTarget } from './labels'
 import { Markdown } from './Markdown'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
@@ -126,7 +126,7 @@ function MentionPicker({
   )
 }
 
-/** 提问卡片：标题、提问者、讨论状态；待回答时可"去回答"（打开讨论详情），已答复则标注。 */
+/** 提问卡片：标题、提问者、讨论状态；待回答时可"去回答"（打开讨论详情），其余状态按讨论状态标注（已回答 / 讨论中 / 已定论）。 */
 function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const status = useStore((s) => s.discussions.find((d) => d.id === event.ref)?.status)
@@ -136,7 +136,7 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
       <div className="question-title">{event.text}</div>
       <div className="question-meta">
         <span>提问者：{event.actor}</span>
-        <span className={`tag ${answered ? 'tag-settled' : 'tag-needs-user'}`}>{answered ? '已答复' : '待你回答'}</span>
+        <span className={`tag tag-${status ?? 'needs-user'}`}>{DISCUSSION_STATUS_LABEL[status ?? 'needs-user']}</span>
         {event.ref && !answered ? (
           <button type="button" className="btn small primary" onClick={() => openDetail(event.ref as string)}>
             去回答

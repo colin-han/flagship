@@ -1,7 +1,7 @@
 import type { Discussion, SessionRuntime, Task, TaskStatus } from '@shared/types'
 import { TASK_STATUS_LABEL } from './components/labels'
 
-const DISCUSSION_RANK: Record<Discussion['status'], number> = { 'needs-user': 0, discussing: 1, settled: 2 }
+const DISCUSSION_RANK: Record<Discussion['status'], number> = { 'needs-user': 0, answered: 1, discussing: 2, settled: 3 }
 
 const TASK_RANK: Record<TaskStatus, number> = {
   rejected: 0,
@@ -64,7 +64,7 @@ export function countAbnormalSessions(sessions: SessionRuntime[]): number {
 
 const PRIORITY_RANK: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
 
-/** needs-user 置顶，其次 discussing，settled 在后；同组按 updatedAt 倒序。不修改入参。 */
+/** 等待回答（needs-user）置顶，其次已回答（answered）、讨论中（discussing），已定论（settled）在后；同组按 updatedAt 倒序。不修改入参。 */
 export function sortDiscussions(ds: Discussion[]): Discussion[] {
   return [...ds].sort(
     (a, b) => DISCUSSION_RANK[a.status] - DISCUSSION_RANK[b.status] || b.updatedAt.localeCompare(a.updatedAt)

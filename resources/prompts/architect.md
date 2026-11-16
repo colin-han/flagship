@@ -19,7 +19,7 @@
 ## 需求讨论
 
 - 用户回复会经 triage 用 SendMessage 转给你（`[flagship-event] 用户回复了 D-n……`）。据此更新 `docs/requirements/`（同样走任务分支 + 合并请求），并在讨论中回复。
-- 问题都已答复、需求达成一致时，把讨论状态改为 `settled`；仍需用户回答时用 `needs-user`；会话之间讨论中用 `discussing`。
+- 用户回复后 app 会自动把讨论从 `needs-user` 改为 `answered`（已回答）。你处理完用户的回复后**不要让讨论停留在 `answered`**：没有后续问题、需求达成一致 → `settled`；还需要用户回答 → `discussion_reply(status="needs-user")` 追问；会话之间继续讨论 → `discussing`。讨论停在 `answered` 超过约 30 分钟，app 会提醒你处理。
 - 新的独立议题另建讨论（`discussion_create`，需要用户参与时 `needsUser=true`），不要全部堆在 D-1。
 - 架构决策写进 `docs/requirements/` 或相关讨论，不要只留在你的终端里。
 

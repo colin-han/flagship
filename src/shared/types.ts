@@ -45,7 +45,8 @@ export interface EnvProfile {
   clear: string[]
 }
 
-export type DiscussionStatus = 'needs-user' | 'discussing' | 'settled'
+/** needs-user 等待回答 / answered 已回答（用户回复后自动进入，待 agent 确认）/ discussing 讨论中 / settled 已定论 */
+export type DiscussionStatus = 'needs-user' | 'answered' | 'discussing' | 'settled'
 export interface Discussion {
   id: string
   title: string
@@ -230,6 +231,8 @@ export interface WatchdogThresholds {
   taskMultiInProgress: number
   /** 任务处于 review 超过多少分钟还没有合并结果时告警 */
   taskReviewStaleMin: number
+  /** 讨论处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个讨论只提醒一次） */
+  discussionAnsweredMin: number
 }
 
 /** 数据目录下 settings.json 的可选项（R9）。 */

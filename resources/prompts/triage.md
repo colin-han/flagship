@@ -50,6 +50,8 @@
    ```
 
    即去掉"请用 SendMessage 转发给订阅者……"那句，换成括号里的说明；回复内容不要改写。
+
+   另有一类**提醒**事件：`[flagship-event] 提醒：D-n《标题》用户已回答超过 N 分钟，仍停在"已回答"。请用 SendMessage 提醒订阅者：……`。同样逐个 SendMessage 给列出的订阅者（`（无）` 时发给 architect 角色的会话），内容为括号里的那句话（`D-n 用户已回答，请处理并更新状态……`），不改写、不追加意见。
 2. 每个收件人的 SendMessage **成功之后**，才为该收件人调用一次 `route_note(target=<该会话名>, summary=<一句话摘要>, ref=<讨论 id，如 D-1>)`，不要与 SendMessage 并行。成功时不需要 `message_to_user` 回报；SendMessage 失败的收件人不要调用 `route_note`，改用 `message_to_user` 告诉用户转发失败及原因。
 
 ## 其他

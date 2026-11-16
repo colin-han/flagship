@@ -1,4 +1,4 @@
-import type { SessionRuntime, Task, WatchdogThresholds } from '../shared/types'
+import type { Discussion, SessionRuntime, Task, WatchdogThresholds } from '../shared/types'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
 export const WATCHDOG_PREFIX = '巡检：'
@@ -17,7 +17,8 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   taskClaimedMin: 3,
   taskOwnerOfflineMin: 10,
   taskMultiInProgress: 2,
-  taskReviewStaleMin: 30
+  taskReviewStaleMin: 30,
+  discussionAnsweredMin: 30
 }
 
 /** 自动修正任务状态时记录的操作者。 */
@@ -63,6 +64,10 @@ export interface WatchdogDeps {
   noteTask?: (slug: string, id: string, note: string, actor: string) => Promise<void>
   /** 分支是否已是项目主工作分支的祖先（已合入）；分支不存在 / 无法判断返回 undefined */
   branchMerged?: (slug: string, branch: string) => Promise<boolean | undefined>
+  /** 项目的全部讨论（"已回答"超时提醒；缺省则不检查） */
+  discussions?: (slug: string) => Promise<Discussion[]>
+  /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
+  remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
   /** 写 error 事件（已去重） */
   report: (r: WatchdogReport) => void
   /** 在对应会话上显示 / 清除异常原因（左栏） */
@@ -100,6 +105,8 @@ export class Watchdog {
   private readonly noted = new Set<string>()
   /** 已确认合入主工作分支的 merged 任务（slug:id），不再重复检查 */
   private readonly mergedVerified = new Set<string>()
+  /** 已提醒过的"已回答"讨论（slug:id）；离开 answered 状态后清除 */
+  private readonly answeredReminded = new Set<string>()
   private mcpFailures = 0
 
   constructor(private readonly deps: WatchdogDeps) {}
@@ -128,6 +135,11 @@ export class Watchdog {
       } catch (e) {
         this.deps.onError?.(`检查任务状态失败：${e instanceof Error ? e.message : String(e)}`)
       }
+      try {
+        await this.checkAnswered(p.slug, now, t)
+      } catch (e) {
+        this.deps.onError?.(`检查已回答讨论失败：${e instanceof Error ? e.message : String(e)}`)
+      }
       if (mcpDown) {
         problems.push({ key: 'mcp', session: p.anchor, label: 'MCP 服务异常', detail: `本地 MCP 服务连续 ${this.mcpFailures} 次自检无响应，agent 的看板工具可能不可用` })
       }
@@ -147,6 +159,22 @@ export class Watchdog {
       this.deps.setAlert(key.slice(0, i), key.slice(i + 1), undefined)
     }
     for (const key of activeAlerts) this.alerted.add(key)
+  }
+
+  /** 讨论停在 answered 超过阈值（以 updatedAt 为准，任何后续回复 / 状态更新都会刷新）→ 提醒订阅者一次，不改状态。 */
+  private async checkAnswered(slug: string, now: number, t: WatchdogThresholds): Promise<void> {
+    if (!this.deps.discussions || !this.deps.remindAnswered) return
+    const answered = (await this.deps.discussions(slug)).filter((d) => d.status === 'answered')
+    const live = new Set(answered.map((d) => `${slug}:${d.id}`))
+    for (const key of [...this.answeredReminded]) if (key.startsWith(`${slug}:`) && !live.has(key)) this.answeredReminded.delete(key)
+    for (const d of answered) {
+      const key = `${slug}:${d.id}`
+      if (this.answeredReminded.has(key)) continue
+      const age = now - Date.parse(d.updatedAt)
+      if (!Number.isFinite(age) || age < t.discussionAnsweredMin * MIN) continue
+      this.answeredReminded.add(key)
+      this.deps.remindAnswered(slug, d, Math.floor(age / MIN))
+    }
   }
 
   /** 任务告警首次出现时在相关任务上追加备注（持续存在的问题不重复追加）。 */

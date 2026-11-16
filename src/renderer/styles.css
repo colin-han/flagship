@@ -157,6 +157,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .tag-rejected, .tag-neutral { color: var(--text-dim); border-color: var(--border); }
 .tag-rejected.tag-alert { color: var(--orange); border-color: var(--orange); }
 .tag-in_progress, .tag-discussing { color: var(--orange); }
+/* 已回答：中性强调色（蓝），提示等 agent 确认 */
+.tag-answered { color: var(--accent); border-color: var(--accent); }
 .prio-P0 { color: var(--red); }
 
 .drawer { position: absolute; top: 0; bottom: 0; right: 0; width: 480px; z-index: 10; display: flex; flex-direction: column; background: var(--bg-panel); border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(0, 0, 0, 0.4); animation: drawer-in 0.15s ease-out; }
