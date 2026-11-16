@@ -67,6 +67,12 @@ const settingsPatch = z
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
 // IPC 传来的二进制：Electron 反序列化为 Uint8Array（Buffer 是其子类）。
 const binary = z.custom<Uint8Array>((v) => v instanceof Uint8Array, '必须是二进制数据')
+const restartOpts = z
+  .object({
+    scope: z.union([z.object({ kind: z.literal('all') }).strict(), z.object({ kind: z.literal('group'), group: z.enum(['infra', 'worker']) }).strict(), z.object({ kind: z.literal('stale') }).strict()]),
+    onlyIdle: z.boolean().optional()
+  })
+  .strict()
 const projectConfig = z
   .object({
     slug: z.string(),
@@ -174,6 +180,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
+  handle(IPC.restartSessions, (e, o: unknown) => c.restartSessionsOfWindow(e.sender.id, parse(restartOpts, o, 'opts')))
   handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
   handle(IPC.installUpdate, (e) => c.installUpdate(e.sender.id))

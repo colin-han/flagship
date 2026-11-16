@@ -106,6 +106,7 @@ export type EventKind =
   | 'input_resent'
   | 'task_review'
   | 'worktree_setup'
+  | 'session_restart'
   | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'

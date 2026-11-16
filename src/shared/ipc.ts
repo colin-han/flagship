@@ -15,6 +15,7 @@ import type {
   WorktreeSetup
 } from './types'
 import type { GateView } from './restartGate'
+import type { RestartProgress, RestartReport, RestartScope } from './restartPlan'
 import type { LoadingState } from './loading'
 
 /**
@@ -167,6 +168,8 @@ export interface FlagshipApi {
   updateProjectSettings(patch: { name?: string; goal?: string; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
+  /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
+  restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listEnvProfiles(): Promise<string[]>
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
   getUpdateStatus(): Promise<UpdateState>
@@ -200,6 +203,10 @@ export interface FlagshipApi {
   /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */
   onRestartGate(cb: (view: GateView) => void): Unsubscribe
   getRestartGate(): Promise<GateView>
+  /** 批量重启的进度 */
+  onRestartProgress(cb: (p: RestartProgress) => void): Unsubscribe
+  /** 应用菜单“会话 → 重启全部会话”触发：打开重启确认框 */
+  onOpenRestartDialog(cb: () => void): Unsubscribe
   /** 关闭窗口 / 退出时正在停止 agent（true）或已结束（false） */
   onStopping(cb: (stopping: boolean) => void): Unsubscribe
   /** 应用菜单“设置…”（Cmd+,）触发 */
@@ -253,6 +260,7 @@ export const IPC = {
   updateSettings: 'flagship:updateSettings',
   updateProjectSettings: 'flagship:updateProjectSettings',
   restartAllSessions: 'flagship:restartAllSessions',
+  restartSessions: 'flagship:restartSessions',
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
@@ -281,6 +289,8 @@ export const IPC_PUSH = {
   releaseStatus: 'flagship:push:releaseStatus',
   settingsChanged: 'flagship:push:settingsChanged',
   stopping: 'flagship:push:stopping',
+  restartProgress: 'flagship:push:restartProgress',
+  openRestartDialog: 'flagship:push:openRestartDialog',
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',
   loadingStage: 'flagship:push:loadingStage'

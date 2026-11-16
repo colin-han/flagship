@@ -714,3 +714,25 @@ describe('提示词版本 (TK-55)', () => {
     expect(await readPromptVersion(dir, 'triage')).not.toBe(v1)
   })
 })
+
+describe('重启会话的提示词 (TK-61)', () => {
+  it('triage：用户要求重启 agent 时转给 task-manager（简单管理指令）', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('用户要求重启 agent / 会话')
+    expect(out).toContain('session_restart')
+  })
+
+  it('task-manager：先 worker_list 看忙闲；有忙碌会话且用户没说清时 question_to_user 询问；onlyIdle；自己最后重启先汇报', () => {
+    const out = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(out).toContain('## 重启会话')
+    expect(out).toContain('session_restart(names, onlyIdle?)')
+    expect(out).toContain('先 `worker_list()` 看各会话的忙闲')
+    expect(out).toContain('`question_to_user`')
+    expect(out).toContain('全部重启')
+    expect(out).toContain('只重启空闲的')
+    expect(out).toContain('onlyIdle=true')
+    expect(out).toContain('已经明确说"全部重启"')
+    expect(out).toContain('先 `message_to_user` 汇报结果')
+    expect(out).not.toContain('{{')
+  })
+})

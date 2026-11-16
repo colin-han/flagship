@@ -347,6 +347,10 @@ if (settings) {
       installAppMenu({
         onNewWindow: () => void createWindow(),
         onRestart: () => void coordinator?.requestRestart('restart'),
+        onRestartSessions: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) windowHost.send(id, IPC_PUSH.openRestartDialog)
+        },
         onOpenSettings: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) windowHost.send(id, IPC_PUSH.openSettings)
