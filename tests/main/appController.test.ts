@@ -8,6 +8,7 @@ import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
+import { BoardStore } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
@@ -538,33 +539,46 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     expect(controller.getSleepGuard()).toMatchObject({ active: false, count: 0 })
   })
 
-  it('settings.preventIdleSleep=false：不启动；被释放且 notBefore 在阈值之后的任务不计入', async () => {
-    const off = mkBlocker()
+  it('settings.preventIdleSleep=false：有未完成任务也一次都不启动；运行时改回开启后才启动', async () => {
+    const b = mkBlocker()
     controller.dispose()
-    controller = makeController({ settings: { preventIdleSleep: false }, sleepBlocker: off.blocker, sleepDebounceMs: 20 })
+    controller = makeController({ settings: { preventIdleSleep: false }, sleepBlocker: b.blocker, sleepDebounceMs: 20 })
     await controller.openProject(1, 'alpha')
+    controller.startSleepGuard()
     const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
     await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
-    await new Promise((r) => setTimeout(r, 120))
-    expect(off.calls).toEqual([])
-    // 先把第一步创建的未完成任务取消：否则下面新建的控制器一打开项目就会看到它并启动阻止器，
-    // 与稍后的取消形成时序竞争（全量并行时偶发"启动后又停止"）。
-    for (const t of await ctx!.board.listTasks()) await ctx!.board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
+    // 关闭时 enabled() 在 refresh 与去抖到点都检查：没有任何会启动 blocker 的路径，等待只是给"万一启动了"留出时间
+    await new Promise((r) => setTimeout(r, 150))
+    expect(b.calls).toEqual([])
+    expect(controller.getSleepGuard()).toMatchObject({ active: false, count: 1 })
+    await controller.updateSettings({ preventIdleSleep: null }) // 恢复默认（开启）
+    await vi.waitFor(() => expect(b.calls).toEqual(['start:prevent-app-suspension']), { timeout: 10_000 })
+  })
 
-    const on = mkBlocker()
+  it('被释放且 notBefore 在阈值之后的任务不计入未完成（暂停任务在 controller 加载前写好，避免中间状态）', async () => {
+    // 用独立的 BoardStore 直接在磁盘上准备数据：controller 看不到"先创建（todo）再释放"的中间状态，
+    // 否则机器很慢时去抖到点会落在释放之前，blocker 先启动再停止（TK-102）。
+    const dir = paths.projectDir('alpha')
+    const board = new BoardStore(dir, new EventLog(dir))
+    const t = await board.createTask({ title: '今晚做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await board.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    await board.updateTask(t.id, 'alpha-worker-1', { status: 'todo', note: '用户要求晚点做', notBefore: new Date(Date.now() + 8 * 3_600_000).toISOString() })
+    const b = mkBlocker()
     controller.dispose()
-    controller = makeController({ sleepBlocker: on.blocker, sleepDebounceMs: 20 })
+    controller = makeController({ sleepBlocker: b.blocker, sleepDebounceMs: 20 })
     controller.windowClosed(1)
     await controller.openProject(1, 'alpha')
-    const later = new Date(Date.now() + 8 * 3_600_000).toISOString()
-    const ctx2 = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
-    // 放一个今晚才开始的暂停任务（第一步创建的任务已在上面取消）
-    const t2 = await ctx2?.board.createTask({ title: '今晚做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
-    await ctx2?.board.claimTask(t2?.id ?? '', 'alpha-worker-1', 'task/x')
-    await ctx2?.board.updateTask(t2?.id ?? '', 'alpha-worker-1', { status: 'todo', note: '用户要求晚点做', notBefore: later })
-    await new Promise((r) => setTimeout(r, 120))
-    expect(on.calls).toEqual([])
-    expect(controller.getSleepGuard().count).toBe(0)
+    controller.startSleepGuard() // 加载后的初始判定
+    await new Promise((r) => setTimeout(r, 150))
+    expect(b.calls).toEqual([])
+    expect(controller.getSleepGuard()).toMatchObject({ active: false, count: 0 })
+    // 对照：notBefore 在阈值内（1 小时后）的暂停任务计入，blocker 启动
+    await board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
+    const t2 = await board.createTask({ title: '一小时后做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await board.claimTask(t2.id, 'alpha-worker-1', 'task/y')
+    await board.updateTask(t2.id, 'alpha-worker-1', { status: 'todo', note: '稍后', notBefore: new Date(Date.now() + 3_600_000).toISOString() })
+    controller.startSleepGuard()
+    await vi.waitFor(() => expect(b.calls).toEqual(['start:prevent-app-suspension']), { timeout: 10_000 })
   })
 
   it('系统休眠恢复：休眠 ≥ 1 分钟时间线记一条并触发巡检；不足 1 分钟忽略', async () => {
