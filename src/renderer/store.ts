@@ -7,6 +7,7 @@ import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, 
 import type { BranchCompare, GitSnapshot } from '@shared/git'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
+import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -25,6 +26,8 @@ interface UiState {
   detailRef: string | null
   /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
   drafts: Record<string, string>
+  /** 主入口输入框草稿（按项目 slug）：切换页面、重启后恢复，有内容时计入「未提交内容」 */
+  mainDrafts: Record<string, MainDraft>
   newProjectOpen: boolean
   /** 项目设置面板（中间区域）是否打开 */
   projectSettingsOpen: boolean
@@ -80,6 +83,14 @@ interface UiState {
   openDetail(ref: string): void
   closeDetail(): void
   setDraft(id: string, text: string): void
+  /** 修改某项目的主入口草稿（合并字段），防抖写入 localStorage */
+  patchMainDraft(slug: string, patch: Partial<MainDraft>): void
+  /** 发送成功后清空该项目的主入口草稿（内存与 localStorage） */
+  clearMainDraft(slug: string): void
+  /** 从 localStorage 载入该项目的草稿（内存里已有则不动）；返回载入的草稿 */
+  loadMainDraft(slug: string): MainDraft | undefined
+  /** 立即写出所有待写的草稿（窗口关闭 / 重启前） */
+  flushMainDrafts(): void
   /** 回复/改状态后主动重新拉取看板（不等推送）。 */
   refreshBoard(): Promise<void>
   /** 显示新项目表单。 */
@@ -105,6 +116,24 @@ interface UiState {
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** 主入口草稿的防抖写入（每个项目一个定时器）。 */
+const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
+function cancelPersist(slug: string): void {
+  const t = persistTimers.get(slug)
+  if (t !== undefined) clearTimeout(t)
+  persistTimers.delete(slug)
+}
+function schedulePersist(slug: string, get: () => UiState): void {
+  cancelPersist(slug)
+  persistTimers.set(
+    slug,
+    setTimeout(() => {
+      persistTimers.delete(slug)
+      persistDraft(localStorage, slug, get().mainDrafts[slug])
+    }, PERSIST_DEBOUNCE_MS)
+  )
+}
 
 export const useStore = create<UiState>((set, get) => {
   /** 载入当前项目的事件与讨论；失败要响。 */
@@ -142,6 +171,7 @@ export const useStore = create<UiState>((set, get) => {
     selected: 'main',
     detailRef: null,
     drafts: {},
+    mainDrafts: {},
     newProjectOpen: false,
     projectSettingsOpen: false,
     settingsOpen: false,
@@ -237,9 +267,10 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withDraftBlockers(s.restartBlockers, {}), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
+          get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
           void loadProjectData()
           // 通知点击新建的窗口：项目就绪后取走暂存的详情引用。
           void api
@@ -324,7 +355,13 @@ export const useStore = create<UiState>((set, get) => {
       // 其他窗口可能新建了项目：本窗口回到前台时刷新项目列表。
       const onFocus = (): void => void get().refreshProjects()
       window.addEventListener('focus', onFocus)
+      // 窗口关闭 / app 重启前把防抖中的草稿立即写出（TK-68）。
+      const onUnload = (): void => get().flushMainDrafts()
+      window.addEventListener('beforeunload', onUnload)
+      window.addEventListener('pagehide', onUnload)
       return () => {
+        window.removeEventListener('beforeunload', onUnload)
+        window.removeEventListener('pagehide', onUnload)
         unsubs.forEach((u) => u())
         stopBlockerSync()
         window.removeEventListener('focus', onFocus)
@@ -372,6 +409,41 @@ export const useStore = create<UiState>((set, get) => {
         else drafts[id] = text
         return { drafts, restartBlockers: withDraftBlockers(s.restartBlockers, drafts) }
       })
+    },
+    patchMainDraft(slug, patch) {
+      set((s) => {
+        const prev = s.mainDrafts[slug] ?? EMPTY_MAIN_DRAFT
+        const mainDrafts = { ...s.mainDrafts, [slug]: { ...prev, ...patch } }
+        return { mainDrafts, restartBlockers: withMainDraftBlockers(s.restartBlockers, mainDrafts) }
+      })
+      schedulePersist(slug, get)
+    },
+    clearMainDraft(slug) {
+      set((s) => {
+        const mainDrafts = { ...s.mainDrafts }
+        delete mainDrafts[slug]
+        return { mainDrafts, restartBlockers: withMainDraftBlockers(s.restartBlockers, mainDrafts) }
+      })
+      cancelPersist(slug)
+      persistDraft(localStorage, slug, undefined)
+    },
+    loadMainDraft(slug) {
+      const existing = get().mainDrafts[slug]
+      if (existing) return existing
+      const loaded = loadDraft(localStorage, slug)
+      if (loaded) {
+        set((s) => {
+          const mainDrafts = { ...s.mainDrafts, [slug]: loaded }
+          return { mainDrafts, restartBlockers: withMainDraftBlockers(s.restartBlockers, mainDrafts) }
+        })
+      }
+      return loaded ?? undefined
+    },
+    flushMainDrafts() {
+      for (const slug of [...persistTimers.keys()]) {
+        cancelPersist(slug)
+        persistDraft(localStorage, slug, get().mainDrafts[slug])
+      }
     },
     async refreshBoard() {
       try {
