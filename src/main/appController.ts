@@ -73,6 +73,7 @@ import {
   shouldReview
 } from './project/taskReview'
 import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
+import { connectedCount, type LoadingState } from '../shared/loading'
 import { Releaser } from './update/release'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
 import { writeFileAtomic } from './store/atomicFile'
@@ -122,6 +123,8 @@ export interface WindowHost {
   focus: (windowId: number) => void
   /** 窗口是否仍然存在（未销毁） */
   exists: (windowId: number) => boolean
+  /** 用系统文件管理器打开路径（日志目录） */
+  openPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
   onWindowProject: (windowId: number, project: ProjectConfig | null) => void
   /** 弹窗让用户确认（返回 false 表示取消） */
@@ -259,6 +262,8 @@ export class AppController {
   private checkingReviews = false
   private readonly dispatchState = new Map<string, { signature: string; at: number }>()
   private checkingDispatch = false
+  /** 窗口 → 启动加载状态（ready 后删除；失败时保留供重试） */
+  private readonly loading = new Map<WindowId, LoadingState>()
   private checkingUndelivered = false
   private readonly selfProject: string
   private readonly notifier: Notifier
@@ -543,6 +548,7 @@ export class AppController {
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
       if (!ctx.activated) return
       this.pushProject(slug, IPC_PUSH.sessions, list)
+      this.refreshLoadingProgress(slug, list)
       this.syncPty(ctx, list)
       ctx.bridge.flush()
       this.flushInjectors(ctx)
@@ -607,6 +613,7 @@ export class AppController {
   /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
   windowClosed(windowId: WindowId): void {
     this.pendingDetail.delete(windowId)
+    this.loading.delete(windowId)
     if (this.restartBlocked.delete(windowId)) {
       this.restartGate.evaluate()
       void this.updater.recheck()
@@ -795,10 +802,18 @@ export class AppController {
   /**
    * 在发起调用的窗口中打开项目。项目已在另一个窗口打开时聚焦那个窗口，不在本窗口重复打开。
    */
-  openProject(windowId: WindowId, slug: string): Promise<void> {
+  openProject(windowId: WindowId, slug: string, onStage?: (patch: Partial<LoadingState>) => void): Promise<void> {
     return this.serial(async () => {
       validateSlug(slug)
-      if (this.bindings.get(windowId) === slug) return
+      if (this.bindings.get(windowId) === slug) {
+        // 加载失败后的重试：项目已绑定时只重新对账会话。
+        const bound = this.contexts.get(slug)
+        if (onStage && bound) {
+          this.stageSessions(bound, onStage)
+          await this.startTeam(bound)
+        }
+        return
+      }
       const other = this.windowsOf(slug).find((id) => id !== windowId && this.deps.host.exists(id))
       if (other !== undefined) {
         this.deps.host.focus(other)
@@ -807,6 +822,7 @@ export class AppController {
       let ctx = this.contexts.get(slug)
       const stored = ctx ? ctx.cfg : await this.store.get(slug)
       if (!stored) throw new Error(`项目 ${slug} 不存在`)
+      onStage?.({ stage: 'restoring', projectName: stored.name })
       // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
       const { cfg, added } = await this.fillMissingDefaults(stored)
       if (!ctx) ctx = this.buildContext(cfg)
@@ -823,8 +839,59 @@ export class AppController {
       this.contexts.set(slug, ctx)
       this.bind(windowId, ctx)
       if (added.length > 0) await this.reportAddedDefaults(ctx, added)
+      if (onStage) {
+        onStage({ stage: 'loading-board' })
+        await Promise.all([ctx.events.list(), ctx.board.listDiscussions(), ctx.board.listTasks()])
+        this.stageSessions(ctx, onStage)
+      }
       await this.startTeam(ctx)
     })
+  }
+
+  private stageSessions(ctx: ProjectContext, onStage: (patch: Partial<LoadingState>) => void): void {
+    const list = ctx.sessions.list()
+    onStage({ stage: 'reconciling-sessions', total: list.length, connected: connectedCount(list.map((s) => s.status)) })
+  }
+
+  // ---- 启动加载界面（TK-60） ----
+
+  /** 更新窗口的加载状态并推送；ready 推送后清除记录。 */
+  private setLoading(windowId: WindowId, patch: Partial<LoadingState> & { stage: LoadingState['stage'] }, base?: LoadingState): void {
+    const prev = this.loading.get(windowId) ?? base
+    if (!prev) return
+    const next: LoadingState = { ...prev, ...patch }
+    if (patch.error === undefined) delete next.error
+    this.deps.host.send(windowId, IPC_PUSH.loadingStage, next)
+    if (next.stage === 'ready') this.loading.delete(windowId)
+    else this.loading.set(windowId, next)
+  }
+
+  /** 会话状态变化：加载页上的"已连接 n/总数"随之更新。 */
+  private refreshLoadingProgress(slug: string, list: SessionRuntime[]): void {
+    for (const [windowId, st] of this.loading) {
+      if (st.slug !== slug || st.stage !== 'reconciling-sessions' || st.error !== undefined) continue
+      this.setLoading(windowId, { stage: 'reconciling-sessions', total: list.length, connected: connectedCount(list.map((s) => s.status)) })
+    }
+  }
+
+  async getLoadingState(windowId: WindowId): Promise<LoadingState | null> {
+    return this.loading.get(windowId) ?? null
+  }
+
+  /** 失败后重试：沿用同一 slug 重新走一遍启动恢复。 */
+  async retryLoading(windowId: WindowId): Promise<void> {
+    const st = this.loading.get(windowId)
+    if (!st) return
+    await this.restoreProject(windowId, st.slug)
+  }
+
+  /** 放弃加载（失败页【打开其他项目】）。 */
+  async dismissLoading(windowId: WindowId): Promise<void> {
+    this.loading.delete(windowId)
+  }
+
+  async openLogs(): Promise<void> {
+    this.deps.host.openPath?.(join(this.deps.paths.dataDir, 'logs'))
   }
 
   /** 配置中缺少必备的默认会话时补入（写回 project.json）；返回补入后的配置与新增的会话配置。 */
@@ -888,10 +955,15 @@ export class AppController {
 
   /** 启动恢复：在给定窗口中打开项目；失败只上报（窗口仍可选择/新建项目）。 */
   async restoreProject(windowId: WindowId, slug: string): Promise<void> {
+    const known = this.contexts.get(slug)?.cfg.name ?? slug
+    this.loading.delete(windowId)
+    this.setLoading(windowId, { stage: 'starting' }, { stage: 'starting', slug, projectName: known })
     try {
-      await this.openProject(windowId, slug)
+      await this.openProject(windowId, slug, (patch) => this.setLoading(windowId, { stage: 'restoring', ...patch }))
+      this.setLoading(windowId, { stage: 'ready' })
       console.log(`[项目] 已恢复项目 ${slug}`)
     } catch (e) {
+      this.setLoading(windowId, { stage: this.loading.get(windowId)?.stage ?? 'starting', error: errMsg(e) })
       this.reportAppError(`恢复项目 ${slug} 失败：${errMsg(e)}`)
     }
   }
