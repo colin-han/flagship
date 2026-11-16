@@ -209,6 +209,17 @@ describe('SessionManager', () => {
     await expect(m.rerunSetup('triage')).rejects.toThrow('没有 worktree')
   })
 
+  it('followUserStatusLine：缺省 / false 时关闭后台会话状态栏，true 时跟随用户配置（每次启动时读取）（TK-83）', async () => {
+    const m = make({})
+    await m.reconcile()
+    expect(starts.every((s) => s.followUserStatusLine === false)).toBe(true)
+    starts.length = 0
+    const m2 = make({ followUserStatusLine: () => true })
+    await m2.reconcile()
+    expect(starts.length).toBeGreaterThan(0)
+    expect(starts.every((s) => s.followUserStatusLine === true)).toBe(true)
+  })
+
   it('passes the fixed session env (PATH/LANG/proxy) to every start spec', async () => {
     const sessionEnv = { PATH: '/volta/bin:/usr/bin', LANG: 'zh_CN.UTF-8' }
     const m = make({ sessionEnv })

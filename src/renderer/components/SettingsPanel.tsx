@@ -233,6 +233,12 @@ export function SettingsPanel(): React.JSX.Element {
               提示词已更新的会话在空闲时自动重启（空闲 ≥ 1 分钟、2 分钟内没人在其终端键入；关闭后保留「需重启」提示与手动重启入口） <Effect kind={eff('autoRestartStaleSessions')} />
             </span>
           </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={form.backgroundStatusLine} onChange={(e) => patchForm({ backgroundStatusLine: e.target.checked })} />
+            <span>
+              后台会话跟随用户配置的状态栏（默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到） <Effect kind={eff('backgroundStatusLine')} />
+            </span>
+          </label>
           <Row label="claude 可执行文件路径" effect={eff('claudePath')} hint="留空 = 自动查找">
             <input value={form.claudePath} onChange={(e) => patchForm({ claudePath: e.target.value })} placeholder="/usr/local/bin/claude" />
           </Row>

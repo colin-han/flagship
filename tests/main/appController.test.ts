@@ -1121,6 +1121,7 @@ describe('release branch 项目配置（TK-66）', () => {
   const make = (settings: Record<string, unknown>): AppController =>
     makeController({ settings: { selfProject: 'alpha', ...settings }, update: { enabled: false, git } })
   const rb = async (slug: string): Promise<string | undefined> => (await new ProjectStore(paths).get(slug))?.releaseBranch
+  const rb2 = async (slug: string): Promise<unknown> => (await new ProjectStore(paths).get(slug))?.icon
 
   it('迁移：app 自身项目没有 releaseBranch 而全局设置有时写入项目配置一次；其他项目不动', async () => {
     controller.dispose()
@@ -1171,6 +1172,17 @@ describe('release branch 项目配置（TK-66）', () => {
     expect(await rb('beta')).toBe('main')
     expect((await controller.updateProjectSettings(1, { releaseBranch: null })).releaseBranch).toBeUndefined()
     expect(await rb('beta')).toBeUndefined()
+  })
+
+  it('项目图标（TK-84）：updateProjectSettings 设置 / 清除 icon 并持久化，推送给该项目窗口', async () => {
+    await controller.openProject(1, 'beta')
+    sent = []
+    const icon = { name: 'Rocket', color: '#3b6fd8' }
+    expect((await controller.updateProjectSettings(1, { icon })).icon).toEqual(icon)
+    expect(await rb2('beta')).toEqual(icon)
+    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as { icon?: unknown }).icon).toEqual(icon)
+    expect((await controller.updateProjectSettings(1, { icon: null })).icon).toBeUndefined()
+    expect(await rb2('beta')).toBeUndefined()
   })
 
   it('Git 快照：release branch 留空不比较；设置后出现 vsRelease', async () => {
