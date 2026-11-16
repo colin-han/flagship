@@ -538,6 +538,29 @@ describe('会话 context 占用 (TK-54)', () => {
     expect((await find('worker-1'))?.contextTokens).toBeUndefined()
   })
 
+  it('真实模型（TK-89）：写入 actualModel；与配置不符时写一条事件（同一会话同一真实模型去重）', async () => {
+    let model = 'claude-sonnet-5-5'
+    controller.dispose()
+    controller = makeController({ readContext: async () => ({ tokens: 1000, at: new Date().toISOString(), model }) })
+    await controller.openProject(1, 'alpha')
+    const mismatches = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'session_env_mismatch' && e.text.includes('实际使用的模型')).map((e) => e.text)
+    const find = async (role: string) => (await controller.getSessions(1)).find((s) => s.role === role)
+    await controller.refreshContext()
+    expect((await find('worker-1'))?.actualModel).toBe('claude-sonnet-5-5')
+    // 配置为 haiku / opus 的会话（triage / architect 等）与真实的 sonnet 不符 → 报；同一真实模型再刷新不重复
+    await vi.waitFor(async () => expect((await mismatches()).some((t) => t.includes('claude-sonnet-5-5'))).toBe(true), { timeout: 10_000 })
+    await controller.refreshContext()
+    await controller.refreshContext()
+    const afterSonnet = await mismatches()
+    expect(new Set(afterSonnet).size).toBe(afterSonnet.length)
+    // 真实模型变了（第三方）：每个会话新写一条
+    model = 'glm-5.3'
+    await controller.refreshContext()
+    await vi.waitFor(async () => expect((await mismatches()).filter((t) => t.includes('glm-5.3')).length).toBeGreaterThan(0), { timeout: 10_000 })
+    const glm = (await mismatches()).filter((t) => t.includes('glm-5.3'))
+    expect(new Set(glm).size).toBe(glm.length)
+  })
+
   it('读不到 transcript 时留空不报错；settings.contextWindow 覆盖上限', async () => {
     controller.dispose()
     controller = makeController({ readContext: async () => undefined })
