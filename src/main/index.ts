@@ -2,7 +2,7 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, Notification, powerMonitor, powerSaveBlocker, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, Notification, powerMonitor, powerSaveBlocker, screen, shell } from 'electron'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
@@ -391,6 +391,11 @@ if (settings) {
         spawnPty: (file, args, opts) => {
           recordExec('pty:attach')
           return pty.spawn(file, args, { name: 'xterm-256color', ...opts })
+        },
+        // ico / icns 项目图标转 png（nativeImage 按路径读取，支持当前平台的原生图标格式）
+        rasterizeIcon: (file) => {
+          const img = nativeImage.createFromPath(file)
+          return img.isEmpty() ? undefined : img.toPNG()
         },
         baseEnv: mergeLoginEnv(process.env, login.env)
       })

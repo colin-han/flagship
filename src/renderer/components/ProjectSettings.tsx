@@ -55,7 +55,7 @@ export function ProjectSettings(): React.JSX.Element | null {
       </label>
       <div className="field">
         <span className="field-head">项目图标</span>
-        <IconPicker slug={project.slug} name={form.name} value={form.icon} onChange={(icon) => patch({ icon })} disabled={saving} />
+        <IconPicker slug={project.slug} name={form.name} repoPath={project.repoPath} value={form.icon} onChange={(icon) => patch({ icon })} disabled={saving} />
         <em className="hint">保存后该项目的所有窗口立即更新。</em>
       </div>
       <label>
