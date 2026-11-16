@@ -1,15 +1,16 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Discussion, SessionRuntime, Task } from '@shared/types'
 import { roleGroup, taskFilterSummary } from '@shared/roles'
 import { REJECTION_LABEL } from '@shared/rejection'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { sessionConfigOf } from '../workerForm'
-import { formatStall, isAttention, isRejectionAlert, isTaskDone, sortDiscussions, stalledForMs, stallHint } from '../attention'
+import { formatStall, isAttention, isRejectionAlert, isTaskDone, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { displayStatus, formatMergedAt, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useNow } from '../useNow'
+import { splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
 import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, workerRef } from './labels'
@@ -161,6 +162,7 @@ function RosterNotice(): React.JSX.Element | null {
 export function RightPanel(): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const discussions = useStore((s) => s.discussions)
+  const events = useStore((s) => s.events)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
@@ -176,6 +178,7 @@ export function RightPanel(): React.JSX.Element {
     })
   }
 
+  const discussionGroups = useMemo(() => splitDiscussions(discussions, events, now), [discussions, events, now])
   const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined)
   // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
   useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
@@ -188,15 +191,24 @@ export function RightPanel(): React.JSX.Element {
       <RosterNotice />
       <Section
         title="讨论"
-        total={discussions.length}
+        total={discussionGroups.active.length}
         attention={discussions.filter(isAttention).length}
         collapsed={collapsed.discussions}
         onToggle={() => toggle('discussions')}
       >
         {discussions.length === 0 ? <div className="empty-hint">暂无讨论</div> : null}
-        {sortDiscussions(discussions).map((d) => (
+        {discussionGroups.active.map((d) => (
           <DiscussionItem key={d.id} d={d} />
         ))}
+        {discussionGroups.archived.length > 0 ? (
+          <div className={`done-group archived-group${collapsed.archivedDiscussions ? ' collapsed' : ''}`} data-testid="archived-discussions">
+            <button type="button" className="done-group-head" aria-expanded={!collapsed.archivedDiscussions} onClick={() => toggle('archivedDiscussions')}>
+              <span className="caret">{collapsed.archivedDiscussions ? '▸' : '▾'}</span>
+              <span>已归档（{discussionGroups.archived.length}）</span>
+            </button>
+            {collapsed.archivedDiscussions ? null : discussionGroups.archived.map((d) => <DiscussionItem key={d.id} d={d} />)}
+          </div>
+        ) : null}
       </Section>
       <Section
         title="任务"
