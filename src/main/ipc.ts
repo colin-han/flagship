@@ -65,6 +65,7 @@ const settingsPatch = z
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),
+    longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
     taskReviewIntervalMin: opt(z.number()),
     gitAutoFetchMin: opt(z.number()),
     watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
@@ -207,6 +208,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
+  handle(IPC.getSystemLoad, () => c.getSystemLoad())
+  handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))
   handle(IPC.strayAction, (e, r: unknown, a: unknown) => c.strayAction(e.sender.id, parse(role, r, 'role'), parse(z.enum(['stop', 'adopt', 'ignore']), a, 'action')))

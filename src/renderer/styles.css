@@ -445,3 +445,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .pending-group .done-group-head { color: var(--text); }
 .pending-behind { color: var(--text-dim); font-size: 11px; }
 .pending-meta { color: var(--text-dim); font-size: 11px; }
+
+/* 合并进行中（中性）、长时间运行的命令、系统过载提示（TK-75） */
+.merging-info { flex: none; font-size: 11px; color: var(--text-dim); }
+.longrun { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--orange); border: 1px solid var(--orange); border-radius: 9px; padding: 0 6px; }
+.longrun-kill { background: none; border: none; padding: 0 2px; color: inherit; cursor: pointer; font: inherit; text-decoration: underline; }
+.overload-banner { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 9300; max-width: 640px; padding: 6px 12px; background: var(--bg-panel); border: 1px solid var(--orange); border-top: none; border-radius: 0 0 6px 6px; font-size: 12px; }
+.overload-banner ul { margin: 4px 0 0; padding-left: 16px; }

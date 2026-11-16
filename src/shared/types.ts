@@ -165,6 +165,25 @@ export interface StrayInfo {
   /** 用户选了「忽略」：本次运行不再弹框 */
   ignored?: boolean
 }
+/** 会话下长时间运行的命令（TK-75）。 */
+export interface LongRunningCmd {
+  pid: number
+  pgid: number
+  /** 命令摘要，如 `pnpm test:changed` */
+  summary: string
+  command: string
+  minutes: number
+  cpu: number
+  startedAt: number
+}
+/** 系统过载（TK-75）：1 分钟 load average 持续高于 CPU 核数 × 倍数；附 CPU 占用最高的进程。 */
+export interface SystemLoadInfo {
+  load: number
+  cores: number
+  /** 已持续过载的分钟数 */
+  minutes: number
+  top: Array<{ pid: number; cpu: number; summary: string }>
+}
 export interface SessionRuntime {
   name: string
   role: string
@@ -179,6 +198,12 @@ export interface SessionRuntime {
   setupError?: string
   /** 发现的同名游离会话（不受 app 管理、与本会话共用 worktree）：左栏提示，弹确认框让用户处理 */
   strays?: StrayInfo[]
+  /** 会话进程（claude 后台会话）的 pid；巡检据此扫描它的子孙进程 */
+  pid?: number
+  /** reviewer 的集成目录正在合并（存在 MERGE_HEAD）：任务号与已进行的分钟数；中性信息，不报错 */
+  merging?: { taskId?: string; minutes: number }
+  /** 会话下运行时间超过阈值的命令（巡检）：左栏显示 ⏱，可终止 */
+  longRunning?: LongRunningCmd[]
   /** 疑似卡住：busy 很久且终端长时间没有输出（巡检判定），值为已无输出的分钟数；显示为错误状态，不触发自动重启 */
   stuckMinutes?: number
   /** 该会话输出了认证失效的错误，需要重新登录（TK-63） */
@@ -234,6 +259,13 @@ export interface WatchdogThresholds {
   taskReviewStaleMin: number
   /** 讨论处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个讨论只提醒一次） */
   discussionAnsweredMin: number
+  /** reviewer 的合并进行超过多少分钟才提示"合并长时间未完成"（进行中的合并本身是中性信息） */
+  mergeStaleMin: number
+  /** 会话的子孙进程运行超过多少分钟，在左栏显示为长时间运行的命令 */
+  longRunMin: number
+  /** 1 分钟 load average 持续超过 CPU 核数 × 此倍数 达到 overloadMin 分钟，才提示系统过载 */
+  overloadFactor: number
+  overloadMin: number
 }
 
 /** 数据目录下 settings.json 的可选项（R9）。 */
@@ -256,6 +288,8 @@ export interface AppSettings {
   watchdog?: Partial<WatchdogThresholds>
   /** context 窗口上限（token）：default 默认 200000，extended（模型名带 [1m]）默认 1000000 */
   contextWindow?: { default?: number; extended?: number }
+  /** 长时间运行命令的额外排除列表（命令里包含任一子串就不算；在内置的 MCP server / 语言服务等之外追加） */
+  longRunExclude?: string[]
   /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
