@@ -20,7 +20,7 @@ import {
 import { MemoryPanel } from './MemoryPanel'
 import { GitDetail } from './GitDetail'
 import { parseGitRef } from '../gitLogic'
-import { displayStatus, formatMergedAt, shortCommit, stageLabel } from '../taskDisplay'
+import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import {
   DRAWER_DEFAULT_RATIO,
@@ -175,6 +175,14 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         <Field label="优先级">{t.priority}</Field>
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
         {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
+        {t.status === 'todo' && t.pausedReason ? (
+          <Field label="已暂停">
+            <span title={t.pausedReason}>
+              {t.pausedReason}
+              {t.notBefore ? `（${formatNotBefore(t.notBefore)} 之前不派）` : ''}
+            </span>
+          </Field>
+        ) : null}
         {schedule ? (
           <Field label="执行时段">
             <span title={schedule.title}>{schedule.text}</span>
