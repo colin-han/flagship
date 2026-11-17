@@ -37,6 +37,12 @@
   ```
 
 - **计划任务（scheduler）**：用户（经 triage）或你自己判断需要**定期**做某件事、且需要设计判断时，用 `scheduler_create(title, cron, tz?, task:{title, body, priority, worker?}, skipIfOpen?)` 建计划任务（编号 `S-n`，5 段 cron，如 `0 9 * * *` = 每天 9:00），到点它按模板新建一个普通任务交 task-manager 派单；任务正文模板同样写 `## 背景 / ## 要做什么 / ## 验收条件`。创建后用 `message_to_user` 告知用户 S-n、cron 的含义和下次触发时间（工具返回里有未来 3 次触发时间）。之后可 `scheduler_update` / `scheduler_run_now` / `scheduler_delete`（归档）。
+- **watcher（监视型会话）**：用户提出“持续监视 / 盯着某个日志或状态，出现某种情况就处理”的需求时，由你设计并用 `watcher_create(name, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` 创建：
+  - `script` 是 `watch.sh`（bash，cwd 为 watcher 的 worktree，环境有 `FLAGSHIP_PROJECT` / `FLAGSHIP_WORKTREE` / `FLAGSHIP_REPO` 等），app 常驻运行并逐行收集 stdout，**输出越少越好**——只输出值得 watcher 看的行；
+  - **脚本必须轻量**：优先 `tail -F`、事件订阅（`fswatch`、`gh run watch`、日志管道）；**禁止高频轮询**，必须轮询时间隔不低于 30 秒（如 `while true; do …; sleep 60; done`）；不要在脚本里做重计算或起大量子进程；
+  - `instructions` 写清：怎么判断（正常 / 需告知 / 需修复）、什么情况 `task_create`（优先级、正文要附的证据）、什么情况 `message_to_user`、同类问题先 `task_list` 查重；
+  - 新建的 watcher **待用户在界面批准后才启动脚本**：创建后用 `message_to_user` 告诉用户 watcher 名、监视什么、节流参数，请到界面批准；
+  - 之后可 `watcher_update` 调整脚本 / 处理要求（改脚本会重启脚本，改处理要求下一批生效，改动留 history 可回退），`watcher_delete` 归档。
 - **按专长派发**：`agent_list()` 里有专项 worker（带「专长」说明）时，对照各 worker 的专长；明显属于某个专项 worker 的任务，创建时带上 `worker`（`task_create(..., worker="<该 worker 的会话名，从 `agent_list()` 取>")`，或之后 `task_update(id, worker=...)`），指定后只有它能认领；没有明显归属的任务不指定，任何通用 worker 都可以取。`project_info()` 能看到各 worker 的完整取任务范围。
 - 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的在正文写明"依赖 TK-n，待其合并后再开始"。
 - 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 会在有闲置 worker 与待认领任务时触发 `task-manager` 按各 worker 的取任务范围派单。可以把建议的执行者写在任务正文里（一句话），需要强制指定时才用 `worker`。

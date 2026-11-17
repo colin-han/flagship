@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { isWorker } from '../../shared/roles'
+import { isWatcher, isWorker } from '../../shared/roles'
 import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
 import { renderQuestionBody } from './question'
@@ -13,6 +13,7 @@ import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
 import { formatInTz } from '../scheduler/cron'
 import type { SchedulerService } from '../scheduler/schedulerService'
+import type { WatcherService } from '../watcher/watcherService'
 import { splitSchedulerBody } from '../../shared/scheduler'
 import type { Scheduler } from '../../shared/types'
 
@@ -34,6 +35,8 @@ export interface ToolContext {
   autoRestartStale?: () => boolean
   /** 计划任务（scheduler）存储与引擎 */
   schedulers: SchedulerService
+  /** watcher（监视型会话）服务 */
+  watchers: WatcherService
   /** 计划任务立即运行生成了新任务后回调（main 据此马上检查派单） */
   onSchedulerFired?: () => void
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
@@ -302,6 +305,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     { description: '认领任务并开始执行（状态直接进入 in_progress，不需要再单独更新状态），分支名由服务端生成；暂停后恢复的任务沿用已有分支', inputSchema: { id: z.string() } },
     ({ id }) =>
       guarded(async () => {
+        const me = ctx.project.sessions.find((s) => s.role === callerRole())
+        if (me && isWatcher(me)) throw new Error('watcher 不认领任务：你只处理 [flagship-watch] 批次，需要修复的问题用 task_create 建任务交给 worker')
         const current = await board.getTask(id)
         const branch = `task/${id}-${slugify(current.title)}`
         const t = await board.claimTask(id, session, branch)
@@ -453,6 +458,91 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         return `已归档计划任务 ${s.id}：${s.title}`
       })
   )
+
+  // ---------- watcher（监视型会话，TK-120） ----------
+
+  /** watcher_* 只开放给 architect、worker 与 watcher；triage / reviewer / task-manager 不可用。 */
+  const assertWatcherAccess = (): void => {
+    const me = ctx.project.sessions.find((s) => s.role === callerRole())
+    if (!me || !(me.role === 'architect' || isWorker(me) || isWatcher(me))) throw new Error('只有 architect、worker 与 watcher 可以使用 watcher_* 工具')
+  }
+  const throttleInput = {
+    debounceSec: z.number().int().min(1).optional().describe('首行到达后等待多久合批（秒），默认 30'),
+    minIntervalSec: z.number().int().min(0).optional().describe('两批之间的最小间隔（秒），期间的输出并入下一批，默认 120'),
+    maxBatchLines: z.number().int().min(1).optional().describe('每批最多行数，超出只保留最新的并注明省略行数，默认 500')
+  }
+
+  server.registerTool(
+    'watcher_create',
+    {
+      description:
+        '创建 watcher（监视型会话）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为 watcher 的 worktree，环境变量含 FLAGSHIP_*），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 watcher 待用户在界面批准后才会启动脚本。仅 architect / worker / watcher 可用',
+      inputSchema: {
+        name: z.string().describe('watcher 名（小写字母开头，仅含小写字母、数字、连字符，2-31 位），也是会话名后缀'),
+        script: z.string().describe('watch.sh 全文'),
+        instructions: z.string().describe('处理要求（instructions.md）：怎么判断、什么情况建任务 / 告知用户、建任务的优先级与正文要求'),
+        model: z.string().optional().describe('默认 sonnet'),
+        ...throttleInput
+      }
+    },
+    (input) =>
+      guarded(async () => {
+        assertWatcherAccess()
+        const v = await ctx.watchers.create(session, input)
+        return `已创建 watcher ${v.name}（会话 ${v.sessionName}）：${v.summary}。节流：debounce ${v.config.debounceSec}s，最小间隔 ${v.config.minIntervalSec}s，每批最多 ${v.config.maxBatchLines} 行。请 message_to_user 告知用户到界面批准`
+      })
+  )
+
+  server.registerTool('watcher_list', { description: '列出 watcher（不含已归档）：状态、最近批次、最近错误' }, () =>
+    guarded(async () => {
+      assertWatcherAccess()
+      const list = await ctx.watchers.list()
+      return list.length === 0
+        ? '（无 watcher）'
+        : list.map((w) => `- ${w.name}（${w.sessionName}）：${w.summary}${w.status.lastBatchAt ? `；批次 ${w.status.batches}` : ''}${w.status.lastError ? `；最近错误：${w.status.lastError.slice(0, 120)}` : ''}`).join('\n')
+    })
+  )
+
+  server.registerTool('watcher_get', { description: '读取 watcher 全文：脚本、处理要求、节流参数、运行状态、最近批次、最近错误、历史版本', inputSchema: { name: z.string() } }, ({ name }) =>
+    guarded(async () => {
+      assertWatcherAccess()
+      const w = await ctx.watchers.get(name)
+      const st = w.status
+      return [
+        `# watcher ${w.name}（${w.sessionName}）：${w.summary}`,
+        `创建：${w.config.createdBy}；debounce ${w.config.debounceSec}s，最小间隔 ${w.config.minIntervalSec}s，每批最多 ${w.config.maxBatchLines} 行；enabled=${w.config.enabled} approved=${w.config.approved}`,
+        `运行：${st.state}${st.pid ? `（pid ${st.pid}）` : ''}；已注入批次 ${st.batches}；缓冲 ${st.buffered} 行${st.lastError ? `\n最近错误：${st.lastError}` : ''}`,
+        `最近批次：${w.batches.length === 0 ? '（无）' : w.batches.slice(-5).map((b) => `#${b.n}（${b.lines} 行${b.omitted ? `，省略 ${b.omitted}` : ''}）`).join('、')}`,
+        `历史版本：${w.history.length === 0 ? '（无）' : w.history.slice(0, 5).map((h) => `${h.kind}@${h.version}`).join('、')}`,
+        `## watch.sh\n\n\`\`\`bash\n${w.script.trimEnd()}\n\`\`\``,
+        `## instructions.md\n\n${w.instructions.trimEnd()}`
+      ].join('\n\n')
+    })
+  )
+
+  server.registerTool(
+    'watcher_update',
+    {
+      description:
+        '修改 watcher：script（改脚本 → app 重启脚本进程）/ instructions（下一批生效，附新版全文）/ enabled（false=停用）/ 节流参数。每次改动旧版本存入 history，时间线记录谁改了什么与 diff 摘要，用户可在界面回退。仅 architect / worker / watcher 可用',
+      inputSchema: { name: z.string(), script: z.string().optional(), instructions: z.string().optional(), enabled: z.boolean().optional(), ...throttleInput }
+    },
+    ({ name, ...patch }) =>
+      guarded(async () => {
+        assertWatcherAccess()
+        const v = await ctx.watchers.update(name, session, patch)
+        return `已更新 watcher ${v.name}：${v.summary}`
+      })
+  )
+
+  server.registerTool('watcher_delete', { description: '删除 watcher：实际是归档（停止脚本与会话，文件保留）。仅 architect / worker / watcher 可用', inputSchema: { name: z.string() } }, ({ name }) =>
+    guarded(async () => {
+      assertWatcherAccess()
+      await ctx.watchers.remove(name, session)
+      return `已归档 watcher ${name}`
+    })
+  )
+
 
   server.registerTool(
     'merge_request',

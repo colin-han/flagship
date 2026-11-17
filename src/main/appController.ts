@@ -59,7 +59,7 @@ import { isWorker, roleGroup, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
-import { WorktreeSetupService } from './git/worktreeSetup'
+import { setupEnv, WorktreeSetupService } from './git/worktreeSetup'
 import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, resolveProfile, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { buildSessionEnv } from './session/loginEnv'
@@ -115,6 +115,11 @@ import type { LoginAction, LoginView } from '../shared/login'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { SchedulerService } from './scheduler/schedulerService'
+import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from './watcher/scriptProc'
+import { WatcherRunner } from './watcher/watcherRunner'
+import { WatcherService } from './watcher/watcherService'
+import { WatcherStore } from './watcher/watcherStore'
+import type { WatcherDetail, WatcherView } from '../shared/watcher'
 import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
 import { countUnfinishedForSleep, SleepGuard, type SleepBlocker } from './sleepGuard'
@@ -231,6 +236,8 @@ export interface AppControllerDeps {
   release?: ReleaseDeps
   /** 测试注入：读取会话 transcript 得到 context 占用（缺省读 ~/.claude/projects） */
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
+  /** 测试注入：启动 watch 脚本（缺省为真实的 bash 子进程，TK-120） */
+  spawnScript?: (req: ScriptSpawnRequest) => ScriptProc
   /** 测试注入：MCP 工具定义版本（缺省按当前注册的工具计算） */
   toolsVersion?: () => Promise<string>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
@@ -274,6 +281,8 @@ interface ProjectContext {
   board: BoardStore
   /** 计划任务（scheduler）：存储与到点生成任务 */
   schedulers: SchedulerService
+  /** watcher（监视型会话，TK-120）：配置存储、脚本常驻运行与分批注入 */
+  watchers: WatcherService
   sessions: SessionManager
   bridge: TriageBridge
   lastBridgeError?: string
@@ -753,8 +762,47 @@ export class AppController {
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
       onError: (m) => console.error(`[自动重启] ${m}`)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board), sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    ctx.watchers = this.buildWatchers(ctx)
     return ctx
+  }
+
+  /** watcher 服务：脚本在 watcher 自己的 worktree 里以 bash 运行，输出分批经注入队列交给 watcher 会话。 */
+  private buildWatchers(ctx: ProjectContext): WatcherService {
+    const store = new WatcherStore(ctx.dir)
+    const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
+    const runner = new WatcherRunner({
+      spawn: async (name): Promise<ScriptProc | undefined> => {
+        const cfg = ctx.cfg.sessions.find((s) => s.role === name)
+        if (!cfg) return undefined // 会话已不在配置里
+        const cwd = (await this.gitOps().resolveSessionCwd(ctx.cfg, cfg, this.worktreeBranchOpts(ctx.cfg.slug))).dir
+        const req: ScriptSpawnRequest = {
+          scriptPath: store.scriptPath(name),
+          cwd,
+          env: setupEnv(this.baseEnv, homedir(), { project: ctx.cfg.slug, role: name, worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath })
+        }
+        recordExec(`watcher:${name}`)
+        return (this.deps.spawnScript ?? spawnScript)(req)
+      },
+      config: async (name) => {
+        const f = await store.get(name)
+        return { ...f.config, instructions: f.instructions, instructionsPath: store.instructionsPath(name) }
+      },
+      canInject: (name) => ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status === 'idle' && (ctx.injectors.get(sessionOf(name))?.pending ?? 0) === 0,
+      inject: (name, text) => void this.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text),
+      event: (name, text, level) =>
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'watcher_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[watcher] 写入事件失败：', errMsg(e))),
+      alert: (name, text) => this.reportWatchdog({ slug: ctx.cfg.slug, session: sessionOf(name), label: '监视脚本连续失败', detail: text })
+    })
+    return new WatcherService({
+      slug: ctx.cfg.slug,
+      store,
+      runner,
+      events: ctx.events,
+      roles: () => ctx.cfg.sessions.map((s) => s.role),
+      createSession: (role, model) => this.createWatcherSession(ctx, role, model),
+      removeSession: (role) => this.removeWatcherSession(ctx, role)
+    })
   }
 
   private onBridgeError(ctx: ProjectContext, e: unknown): void {
@@ -786,6 +834,7 @@ export class AppController {
     ctx.sessions.removeAllListeners('polled')
     if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
     ctx.pushListener = undefined
+    ctx.watchers.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     for (const name of Object.values(ctx.sessionNames)) this.ptyHub.detach(name)
   }
 
@@ -804,6 +853,7 @@ export class AppController {
       }
     }
     ctx.events.on('event', ctx.pushListener)
+    ctx.watchers.activate().catch((e: unknown) => console.error(`[watcher] 项目 ${slug} 启动脚本失败：`, errMsg(e)))
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
       if (!ctx.activated) return
       this.pushProject(slug, IPC_PUSH.sessions, list)
@@ -1988,6 +2038,28 @@ export class AppController {
     }
   }
 
+  // ---- watcher（TK-120）：界面 IPC ----
+
+  listWatchers(windowId: WindowId): Promise<WatcherView[]> {
+    return this.requireBound(windowId).watchers.list({ includeArchived: true })
+  }
+
+  getWatcher(windowId: WindowId, name: string): Promise<WatcherDetail> {
+    return this.requireBound(windowId).watchers.get(name)
+  }
+
+  approveWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
+    return this.requireBound(windowId).watchers.approve(name, USER)
+  }
+
+  revertWatcher(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<WatcherView> {
+    return this.requireBound(windowId).watchers.revert(name, USER, kind, version)
+  }
+
+  restartWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
+    return this.requireBound(windowId).watchers.restart(name, USER)
+  }
+
   // ---- 计划任务（scheduler）：界面 IPC ----
 
   listSchedulers(windowId: WindowId): Promise<Scheduler[]> {
@@ -2353,26 +2425,32 @@ export class AppController {
         ...(filter ? { taskFilter: filter } : {}),
         ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {})
       }
-      const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
-      // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
-      const vars = this.promptVarsOf(next)
-      for (const s of next.sessions) renderPrompt(s.role, vars)
-      const git = this.gitOps()
-      const resolved = await git.resolveSessionCwd(next, session, this.worktreeBranchOpts(next.slug))
-      // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
-      const ensured = await this.setup.ensure(git, next, session, resolved)
-      await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
-      const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
-        if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
-        return { ...cfg, sessions: [...cfg.sessions, session] }
-      })
-      ctx.sessions.addSession(session)
-      if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
-      await this.applyConfig(ctx, saved)
-      // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
-      await ctx.sessions.start(role)
+      await this.addSessionConfig(ctx, session)
       return { role }
     })
+  }
+
+  /** 新增一个带 worktree 的会话（worker / watcher 共用）：先渲染提示词并准备 worktree，失败时不改任何配置；调用方须已在 serialConfig 内。 */
+  private async addSessionConfig(ctx: ProjectContext, session: SessionConfig): Promise<void> {
+    const role = session.role
+    const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
+    // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
+    const vars = this.promptVarsOf(next)
+    for (const s of next.sessions) renderPrompt(s.role, vars)
+    const git = this.gitOps()
+    const resolved = await git.resolveSessionCwd(next, session, this.worktreeBranchOpts(next.slug))
+    // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
+    const ensured = await this.setup.ensure(git, next, session, resolved)
+    await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
+    const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
+      if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
+      return { ...cfg, sessions: [...cfg.sessions, session] }
+    })
+    ctx.sessions.addSession(session)
+    if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
+    await this.applyConfig(ctx, saved)
+    // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
+    await ctx.sessions.start(role)
   }
 
   /** 手动重新运行 worktree 初始化（对已存在的 worktree 执行同一命令；会话忙时也允许）。失败以结果返回，不抛出。 */
@@ -2449,13 +2527,42 @@ export class AppController {
       if (blocking.length > 0) {
         throw new Error(`${name} 还有未完成的任务，无法删除：${blocking.map((t) => `${t.id}（${t.status}）`).join('、')}`)
       }
-      const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session, this.worktreeBranchOpts(ctx.cfg.slug))).dir
-      await ctx.sessions.removeSession(role)
-      this.ptyHub.detach(name)
-      const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.filter((s) => s.role !== role) }))
-      await this.applyConfig(ctx, saved)
-      await rm(promptFilePath(ctx.dir, role), { force: true })
-      return { worktree }
+      return { worktree: await this.dropSession(ctx, session) }
+    })
+  }
+
+  /** 停止并从配置删除一个会话（worker / watcher 共用），worktree 与分支保留；返回 worktree 路径。调用方须已在 serialConfig 内。 */
+  private async dropSession(ctx: ProjectContext, session: SessionConfig): Promise<string> {
+    const role = session.role
+    const name = ctx.sessionNames[role]
+    const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session, this.worktreeBranchOpts(ctx.cfg.slug))).dir
+    await ctx.sessions.removeSession(role)
+    this.ptyHub.detach(name)
+    const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.filter((s) => s.role !== role) }))
+    await this.applyConfig(ctx, saved)
+    await rm(promptFilePath(ctx.dir, role), { force: true })
+    return worktree
+  }
+
+  /** 创建 watcher 会话（TK-120）：带 worktree，kind=watcher；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
+  private createWatcherSession(ctx: ProjectContext, role: string, model?: string): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const envProfile = ctx.cfg.sessions.find((s) => s.role === 'architect')?.envProfile ?? ctx.cfg.sessions[0]?.envProfile ?? 'claude-official'
+      const useModel = model?.trim() || 'sonnet'
+      let contextLimit: number | undefined = 200_000
+      try {
+        this.checkContextLimit(contextLimit, useModel, envProfile)
+      } catch {
+        contextLimit = undefined
+      }
+      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', envProfile, kind: 'watcher', ...(contextLimit === undefined ? {} : { contextLimit }) })
+    })
+  }
+
+  private removeWatcherSession(ctx: ProjectContext, role: string): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const session = ctx.cfg.sessions.find((s) => s.role === role)
+      if (session) await this.dropSession(ctx, session)
     })
   }
 
@@ -2827,6 +2934,7 @@ export class AppController {
       sessionNames: ctx.sessionNames,
       board: ctx.board,
       schedulers: ctx.schedulers,
+      watchers: ctx.watchers,
       onSchedulerFired: () => void this.checkDispatch(),
       events: ctx.events,
       sessions: ctx.sessions,

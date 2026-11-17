@@ -1,4 +1,4 @@
-import { isWorker, roleGroup, taskFilterSummary, type RoleGroup } from '../../shared/roles'
+import { groupOf, isWatcher, isWorker, taskFilterSummary, type SessionGroup } from '../../shared/roles'
 import type { ProjectConfig, SessionRuntime, SessionStatus, Task } from '../../shared/types'
 import { idleWorkers } from './dispatch'
 
@@ -13,7 +13,7 @@ const ROLE_DUTY: Record<string, string> = {
 export interface AgentEntry {
   role: string
   name: string
-  group: RoleGroup
+  group: SessionGroup
   duty: string
   status: SessionStatus
   /** 需要重新登录（authRequired） */
@@ -45,8 +45,8 @@ export function buildAgentEntries(
   return all.map(({ s, name, rt }) => ({
     role: s.role,
     name,
-    group: roleGroup(s.role),
-    duty: isWorker(s) ? (taskFilterSummary(s.taskFilter) ?? '通用') : (ROLE_DUTY[s.role] ?? '—'),
+    group: groupOf(s),
+    duty: isWatcher(s) ? '监视：只处理 watch 脚本输出的批次，不取任务' : isWorker(s) ? (taskFilterSummary(s.taskFilter) ?? '通用') : (ROLE_DUTY[s.role] ?? '—'),
     status: rt?.status ?? 'offline',
     authRequired: rt?.authRequired === true,
     ...(rt?.alert ? { alert: rt.alert } : {}),
@@ -65,10 +65,10 @@ function statusText(e: AgentEntry): string {
 /** agent_list 的输出：分组（infra / worker）列出，每个会话一行。 */
 export function agentListText(entries: readonly AgentEntry[]): string {
   if (entries.length === 0) return '（项目中没有会话）'
-  const section = (title: string, group: RoleGroup): string[] => {
+  const section = (title: string, group: SessionGroup): string[] => {
     const rows = entries.filter((e) => e.group === group)
     if (rows.length === 0) return []
     return [`## ${title}`, ...rows.map((e) => `- ${e.role}：\`${e.name}\`｜职责：${e.duty}｜状态：${statusText(e)}｜闲置：${e.idle ? '是' : '否'}`)]
   }
-  return [...section('infra', 'infra'), ...section('worker', 'worker')].join('\n')
+  return [...section('infra', 'infra'), ...section('worker', 'worker'), ...section('watcher', 'watcher')].join('\n')
 }
