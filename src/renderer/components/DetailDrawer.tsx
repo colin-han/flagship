@@ -13,6 +13,8 @@ import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
   MEMORY_REF_PREFIX,
+  NEW_WATCHER_REF,
+  WATCHER_REF_PREFIX,
   memoryRef,
   NEW_WORKER_REF,
   WORKER_REF_PREFIX
@@ -37,6 +39,7 @@ import { scheduleBadge } from '../scheduleLogic'
 import { TaskTimingEditor } from './TaskTimingEditor'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
+import { NewWatcherForm, WatcherPanel } from './WatcherPanel'
 import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
@@ -588,6 +591,15 @@ export function DetailDrawer(): React.JSX.Element | null {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
     content = task ? <TaskDetail t={task} /> : <div className="empty-hint">未找到该任务</div>
+  } else if (kind === 'watcher') {
+    if (detailRef === NEW_WATCHER_REF) {
+      title = '新增 watcher'
+      content = <NewWatcherForm />
+    } else {
+      const wname = detailRef.slice(WATCHER_REF_PREFIX.length)
+      title = `watcher ${wname}`
+      content = <WatcherPanel key={wname} name={wname} />
+    }
   } else if (kind === 'scheduler') {
     const sc = schedulers.find((x) => x.id === detailRef)
     title = sc ? `${sc.id} ${sc.title}` : detailRef

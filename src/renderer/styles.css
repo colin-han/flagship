@@ -625,3 +625,23 @@ button, select, textarea { font: inherit; color: inherit; }
 .dcard-head-toggle { cursor: pointer; user-select: none; }
 .dcard-folded { padding-bottom: 4px; }
 .dcard-preview { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.watcher-state { font-size: 11px; border-radius: 9px; padding: 0 7px; border: 1px solid var(--border); color: var(--text-dim); }
+.watcher-state.pending { color: var(--orange); border-color: var(--orange); }
+.watcher-state.running, .watcher-state.starting { color: var(--green); border-color: var(--green); }
+.watcher-state.processing { color: var(--blue); border-color: var(--blue); }
+.watcher-state.faulty { color: var(--red); border-color: var(--red); }
+.watcher-row .row-subtext .watcher-state { margin-right: 2px; }
+.watcher-approve { border: 2px solid var(--orange); border-radius: 6px; padding: 8px 10px; }
+.watcher-script-full { max-height: none; background: var(--bg); padding: 8px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 12px; margin: 6px 0; }
+.watcher-stderr { background: var(--bg); padding: 6px; border-radius: 4px; max-height: 200px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 11px; margin: 4px 0; }
+.wh-list { list-style: none; margin: 0; padding: 0; }
+.wh-row { border-bottom: 1px solid var(--border); padding: 4px 0; font-size: 12px; }
+.wh-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wh-diff { background: var(--bg); padding: 6px; border-radius: 4px; margin: 4px 0; font-family: var(--mono); font-size: 11px; overflow-x: auto; }
+.wh-line.add { color: var(--green); }
+.wh-line.del { color: var(--red); }
+.wh-line.ctx { color: var(--text-dim); }
+.watcher-throttle { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+.watcher-throttle label { display: flex; flex-direction: column; gap: 2px; }
+.watcher-throttle input { width: 9em; }
+.wf-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 12px; }

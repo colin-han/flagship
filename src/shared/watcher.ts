@@ -55,6 +55,27 @@ export interface WatcherBatch {
   text: string
 }
 
+/** 界面新建 watcher 的输入（用户亲自新建：直接视为已批准并启动）。 */
+export interface WatcherCreateInput {
+  name: string
+  model?: string
+  script: string
+  instructions: string
+  debounceSec?: number
+  minIntervalSec?: number
+  maxBatchLines?: number
+}
+
+/** 界面修改 watcher：脚本 / 处理要求 / 启停 / 节流参数（与 MCP watcher_update 同一路径，来源记为用户）。 */
+export interface WatcherUpdateInput {
+  script?: string
+  instructions?: string
+  enabled?: boolean
+  debounceSec?: number
+  minIntervalSec?: number
+  maxBatchLines?: number
+}
+
 export interface WatcherView {
   name: string
   sessionName: string

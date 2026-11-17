@@ -107,6 +107,11 @@ export class WatcherService {
     return this.view(name, r.config)
   }
 
+  /** 读取某个历史版本的全文（界面 diff 预览）。 */
+  historyText(name: string, kind: WatcherFileKind, version: string): Promise<string> {
+    return this.d.store.readHistory(name, kind, version)
+  }
+
   /** 用户批准（界面）：批准后才启动脚本。 */
   async approve(name: string, actor: string): Promise<WatcherView> {
     const before = (await this.d.store.get(name)).config

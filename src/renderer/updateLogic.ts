@@ -1,4 +1,4 @@
-import { memoryRef, NEW_WORKER_REF, workerRef } from './components/labels'
+import { memoryRef, NEW_WATCHER_REF, NEW_WORKER_REF, watcherRef, workerRef } from './components/labels'
 import type { UpdateState } from '@shared/ipc'
 
 export const shortSha = (sha: string): string => sha.slice(0, 7)
@@ -75,6 +75,11 @@ export function describeBlocker(key: string): { label: string; target?: BlockerT
     const role = key.slice('memory-save:'.length)
     return { label: `${role} 的 memory（编辑中）`, target: { kind: 'detail', ref: memoryRef(role) } }
   }
+  if (key.startsWith('watcher-edit:')) {
+    const name = key.slice('watcher-edit:'.length)
+    return { label: `watcher ${name} 的脚本 / 处理要求（编辑中）`, target: { kind: 'detail', ref: watcherRef(name) }, focusKey: key }
+  }
+  if (key === 'new-watcher') return { label: '新增 watcher 表单', target: { kind: 'detail', ref: NEW_WATCHER_REF }, focusKey: key }
   if (key === 'new-project') return { label: '新项目表单', target: { kind: 'new-project' }, focusKey: key }
   if (key === 'app-settings') return { label: '设置页（有未保存的修改）', target: { kind: 'settings' }, focusKey: key }
   return { label: key }
