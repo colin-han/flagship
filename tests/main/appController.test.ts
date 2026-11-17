@@ -1385,7 +1385,7 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     expect(triagePrompt).not.toContain('gamma-task-manager')
     const events = await controller.listEvents(1)
     const note = events.find((e) => e.text.includes('补入 task-manager'))
-    expect(note?.text).toContain('其他会话需重启')
+    expect(note?.text).not.toContain('重启')
     expect(sentTo(1, IPC_PUSH.event).some((e) => (e.args[0] as { text: string }).text.includes('补入 task-manager'))).toBe(true)
   })
 

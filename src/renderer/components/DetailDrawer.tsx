@@ -8,7 +8,7 @@ import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { rosterChangedNotice, sessionConfigOf, sessionDetailSections } from '../workerForm'
+import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
@@ -396,7 +396,6 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
 
 function NewWorkerForm(): React.JSX.Element {
   const closeDetail = useStore((st) => st.closeDetail)
-  const setNotice = useStore((st) => st.setRosterNotice)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -408,14 +407,13 @@ function NewWorkerForm(): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      const { role } = await window.flagship.addWorker({
+      await window.flagship.addWorker({
         model: v.model,
         envProfile: v.envProfile,
         ...(v.name ? { name: v.name } : {}),
         ...(v.taskFilter.trim() ? { taskFilter: v.taskFilter } : {}),
         ...(v.contextLimit ? { contextLimit: v.contextLimit } : {})
       })
-      setNotice(rosterChangedNotice(`已新增 ${role}（${v.model}）并启动会话`))
       closeDetail()
     } catch (e) {
       setError(`新增失败：${errMsg(e)}`)
@@ -442,7 +440,6 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
   const openDetail = useStore((st) => st.openDetail)
-  const setNotice = useStore((st) => st.setRosterNotice)
   const sessionAction = useStore((st) => st.sessionAction)
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
   const config = sessionConfigOf(project, s.role)
@@ -493,8 +490,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
     setBusy(true)
     setError(null)
     try {
-      const { worktree } = await window.flagship.removeWorker(s.role)
-      setNotice(rosterChangedNotice(`已删除 ${s.role}，会话已停止；其 worktree 与分支仍保留在 ${worktree}`))
+      await window.flagship.removeWorker(s.role)
       closeDetail()
     } catch (e) {
       setError(`删除失败：${errMsg(e)}`)

@@ -1228,7 +1228,7 @@ export class AppController {
       .append({
         actor: APP_EVENT_ACTOR,
         kind: 'session_status',
-        text: `已为项目补入 ${roles} 会话并启动；其他会话需重启后才能在团队名单中看到它（可在界面使用"重启全部会话"）`
+        text: `已为项目补入 ${roles} 会话并启动`
       })
       .catch((e: unknown) => console.error('[项目] 写入补入会话事件失败：', errMsg(e)))
   }
