@@ -172,6 +172,11 @@ export class WatcherStore {
       setNum('minIntervalSec', 'minIntervalSec')
       setNum('maxBatchLines', 'maxBatchLines')
       checkThrottle(next)
+      // 安全：脚本是会被执行的代码，任何改动都使既有批准失效（agent 经 watcher_update 改脚本不能绕过用户审核）；处理要求只是文本，不影响批准
+      if (result.scriptChanged && next.approved) {
+        next.approved = false
+        summary.push('脚本已变更，批准失效，需用户重新批准后才会运行')
+      }
       if (patch.enabled !== undefined && patch.enabled !== next.enabled) {
         next.enabled = patch.enabled
         summary.push(patch.enabled ? '启用' : '停用')
