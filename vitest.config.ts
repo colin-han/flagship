@@ -11,7 +11,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/project/createProject.test.ts',
   'tests/main/session/sessionManager.test.ts',
   'tests/main/session/claudeCli.test.ts',
-  'tests/main/session/loginEnv.test.ts'
+  'tests/main/session/loginEnv.test.ts',
+  'tests/main/update/releaseScript.test.ts'
 ]
 
 const alias = { '@shared': resolve(__dirname, 'src/shared') }
