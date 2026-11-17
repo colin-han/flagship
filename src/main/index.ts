@@ -442,6 +442,7 @@ if (settings) {
       c.startWatchdog()
       c.startExecStatsLog()
       c.startStaleRestarts()
+      c.startSchedulers()
       c.startContextMonitor()
       c.startSleepGuard()
       // 系统休眠恢复后：记一条时间线事件并立即触发一次巡检 / 调度（休眠期间它们都暂停了）。

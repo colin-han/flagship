@@ -123,6 +123,38 @@ export interface Task {
   updatedAt: string
   body: string
 }
+/** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
+export interface SchedulerTaskTemplate {
+  title: string
+  priority: Priority
+  /** 指定执行者（会话名） */
+  worker?: string
+}
+/**
+ * 计划任务（S-n）：按 cron 到点新建一个普通任务。
+ * body = 任务正文模板 + `## 运行记录`（见 shared/scheduler.ts 的 splitSchedulerBody）。
+ */
+export interface Scheduler {
+  id: string
+  title: string
+  enabled: boolean
+  /** 已归档（删除即归档）：不再触发，文件保留 */
+  archived?: boolean
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+  /** 5 段 cron，如 `0 9 * * *` */
+  cron: string
+  /** IANA 时区，缺省本机 */
+  tz?: string
+  task: SchedulerTaskTemplate
+  /** 上次生成的任务还没结束时，本次跳过（默认 true） */
+  skipIfOpen: boolean
+  lastRunAt?: string
+  nextRunAt?: string
+  lastTaskId?: string
+  body: string
+}
 /** 任务执行时段：window 为 `HH:MM-HH:MM`（可跨午夜）；tz 为 IANA 时区名，缺省本机 */
 export interface TaskSchedule {
   window: string
@@ -146,6 +178,9 @@ export type EventKind =
   | 'discussion_replied'
   | 'discussion_status'
   | 'discussion_pin'
+  | 'scheduler_created'
+  | 'scheduler_updated'
+  | 'scheduler_run'
   | 'task_created'
   | 'task_updated'
   | 'merge_requested'

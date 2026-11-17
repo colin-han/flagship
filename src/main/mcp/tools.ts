@@ -11,6 +11,10 @@ import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
+import { formatInTz } from '../scheduler/cron'
+import type { SchedulerService } from '../scheduler/schedulerService'
+import { splitSchedulerBody } from '../../shared/scheduler'
+import type { Scheduler } from '../../shared/types'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -28,6 +32,10 @@ export interface ToolContext {
   resolveMergeCommit?: () => Promise<string | undefined>
   /** 自动重启落后会话是否开启（缺省 true）：开启时待重启的 worker 不算闲置、不派新任务（TK-107） */
   autoRestartStale?: () => boolean
+  /** 计划任务（scheduler）存储与引擎 */
+  schedulers: SchedulerService
+  /** 计划任务立即运行生成了新任务后回调（main 据此马上检查派单） */
+  onSchedulerFired?: () => void
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string }) => Promise<RestartReport>
 }
@@ -339,6 +347,110 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           worker: worker === undefined ? undefined : (resolveWorker(worker) ?? '')
         })
         return `已更新任务 ${t.id}（${t.status}）`
+      })
+  )
+
+  // ---------- 计划任务（scheduler，S-n） ----------
+
+  /** 计划任务的建 / 改 / 运行 / 归档：triage 只转发用户的要求，不自己建（交给 task-manager 或 architect）。 */
+  const assertSchedulerWriter = (): void => {
+    if (callerRole() === 'triage') throw new Error('triage 不创建 / 修改计划任务：请把用户的要求转给 task-manager（指令明确时）或 architect（需要设计判断时）')
+  }
+  const fmtTime = (d: Date | string | undefined, tz?: string): string => (d === undefined ? '无' : formatInTz(typeof d === 'string' ? new Date(d) : d, tz))
+  const schedulerHead = (s: Scheduler): string =>
+    `${s.id} [${s.archived ? '已归档' : s.enabled ? '启用' : '停用'}] ${s.title}（cron ${s.cron}${s.tz ? ` ${s.tz}` : '，本机时区'}；下次 ${s.enabled ? fmtTime(s.nextRunAt, s.tz) : '无'}）`
+  const upcomingText = (s: Scheduler): string => {
+    const runs = s.enabled ? ctx.schedulers.upcoming(s, 3) : []
+    return runs.length === 0 ? '无' : runs.map((d) => fmtTime(d, s.tz)).join('、')
+  }
+
+  const schedulerTaskInput = z.object({
+    title: z.string().min(1).describe('生成任务的标题模板；每次生成时自动追加 " (YYYY-MM-DD HH:mm)"'),
+    body: z.string().describe('生成任务的正文模板（## 背景 / ## 要做什么 / ## 验收条件）'),
+    priority: z.enum(['P0', 'P1', 'P2']),
+    worker: z.string().optional().describe('指定执行者（worker 会话名或角色名），可选')
+  })
+
+  server.registerTool(
+    'scheduler_create',
+    {
+      description:
+        '创建计划任务（scheduler，编号 S-n）：按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，交 task-manager 派单。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+      inputSchema: { title: z.string().min(1), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
+    },
+    ({ title, cron, tz, task, skipIfOpen }) =>
+      guarded(async () => {
+        assertSchedulerWriter()
+        const s = await ctx.schedulers.create({ title, cron, tz, skipIfOpen, createdBy: session, task: { ...task, worker: resolveWorker(task.worker) } })
+        return `已创建计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}`
+      })
+  )
+
+  server.registerTool('scheduler_list', { description: '列出计划任务（不含已归档）：编号、状态、cron、下次触发时间' }, () =>
+    guarded(async () => {
+      const list = await ctx.schedulers.list()
+      return list.length === 0 ? '（无计划任务）' : list.map((s) => `- ${schedulerHead(s)}${s.lastTaskId ? `；上次生成 ${s.lastTaskId}` : ''}`).join('\n')
+    })
+  )
+
+  server.registerTool('scheduler_get', { description: '读取计划任务全文（模板、运行记录）与未来 3 次触发时间', inputSchema: { id: z.string() } }, ({ id }) =>
+    guarded(async () => {
+      const s = await ctx.schedulers.get(id)
+      const { template, log } = splitSchedulerBody(s.body)
+      return [
+        `# ${schedulerHead(s)}`,
+        `创建：${s.createdBy}；skipIfOpen：${s.skipIfOpen}；上次触发：${fmtTime(s.lastRunAt, s.tz)}${s.lastTaskId ? `（${s.lastTaskId}）` : ''}`,
+        `任务模板：${s.task.title}（${s.task.priority}${s.task.worker ? `，指定 ${s.task.worker}` : ''}）`,
+        `未来 3 次触发：${upcomingText(s)}`,
+        `## 任务正文模板\n\n${template}`,
+        `## 运行记录\n\n${log || '（尚无）'}`
+      ].join('\n\n')
+    })
+  )
+
+  server.registerTool(
+    'scheduler_update',
+    {
+      description:
+        '修改计划任务：cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、worker 空字符串清除）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+      inputSchema: {
+        id: z.string(),
+        title: z.string().min(1).optional(),
+        cron: z.string().min(1).optional(),
+        tz: z.string().optional(),
+        task: schedulerTaskInput.partial().optional(),
+        skipIfOpen: z.boolean().optional(),
+        enabled: z.boolean().optional()
+      }
+    },
+    ({ id, task, ...rest }) =>
+      guarded(async () => {
+        assertSchedulerWriter()
+        const s = await ctx.schedulers.update(id, session, {
+          ...rest,
+          ...(task ? { task: { ...task, ...(task.worker === undefined ? {} : { worker: resolveWorker(task.worker) ?? '' }) } } : {})
+        })
+        return `已更新计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}`
+      })
+  )
+
+  server.registerTool('scheduler_run_now', { description: '立即运行一次计划任务：按模板新建一个任务（不影响下次触发时间，不受 skipIfOpen 限制）。triage 不能调用', inputSchema: { id: z.string() } }, ({ id }) =>
+    guarded(async () => {
+      assertSchedulerWriter()
+      const r = await ctx.schedulers.runNow(id, session)
+      ctx.onSchedulerFired?.()
+      return r.task ? `已运行计划任务 ${id}，生成任务 ${r.task.id}` : `计划任务 ${id} 未生成任务：${r.skipped ?? ''}`
+    })
+  )
+
+  server.registerTool(
+    'scheduler_delete',
+    { description: '删除计划任务：实际是归档（停用并标记 archived，文件保留），归档后不再触发、不能修改。triage 不能调用', inputSchema: { id: z.string() } },
+    ({ id }) =>
+      guarded(async () => {
+        assertSchedulerWriter()
+        const s = await ctx.schedulers.archive(id, session)
+        return `已归档计划任务 ${s.id}：${s.title}`
       })
   )
 
