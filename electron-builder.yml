@@ -6,6 +6,7 @@ files:
   - out/**
   - package.json
 # node-pty 的原生模块与 spawn-helper 必须从 asar 中解出才能被 dlopen / posix_spawn 执行。
+afterPack: scripts/after-pack.mjs
 asarUnpack:
   - node_modules/node-pty/**
 # 角色提示词模板通过 Vite ?raw 打进主进程 bundle，无需 extraResources。
@@ -18,4 +19,5 @@ mac:
       arch: arm64
     - target: dmg
       arch: arm64
+  # 由 afterPack 钩子用稳定的本机证书签名（scripts/sign-mac.sh）；构建期不让 electron-builder 签名
   identity: null
