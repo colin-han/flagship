@@ -292,6 +292,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       )
     )
   )
+  handle(IPC.setTerminalViewed, (e, name: unknown) => c.setTerminalViewed(e.sender.id, parse(z.string().min(1).max(200).nullable(), name, 'name')))
   const schedulerId = z.string().regex(/^S-\d+$/)
   handle(IPC.listSchedulers, (e) => c.listSchedulers(e.sender.id))
   handle(IPC.getScheduler, (e, id: unknown) => c.getScheduler(e.sender.id, parse(schedulerId, id, 'id')))

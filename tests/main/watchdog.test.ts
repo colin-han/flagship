@@ -64,6 +64,19 @@ const set = (h: Harness, role: string, status: SessionStatus, extra: Partial<Ses
   h.sessions[i] = { ...h.sessions[i], status, ...extra }
 }
 
+describe('longBusy：忙碌达到门槛的会话（需要保持终端挂载，TK-116）', () => {
+  it('busy ≥ stuckBusyMin 才算；变回 idle 后不再算', async () => {
+    const h = harness([session('worker-1', 'busy')])
+    await h.wd.tick() // busy 起点
+    expect(h.wd.longBusy(T0 + 19 * MIN).size).toBe(0)
+    expect([...h.wd.longBusy(T0 + 20 * MIN)]).toEqual(['p-worker-1'])
+    set(h, 'worker-1', 'idle')
+    h.clock.t += MIN
+    await h.wd.tick()
+    expect(h.wd.longBusy(T0 + 60 * MIN).size).toBe(0)
+  })
+})
+
 describe('卡住：busy 超过 20 分钟且 PTY 10 分钟无输出', () => {
   it('三个条件同时满足才告警', async () => {
     const h = harness([session('worker-1', 'busy')])

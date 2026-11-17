@@ -345,4 +345,39 @@ describe('PtyHub', () => {
       expect(hub.isReady('p-triage')).toBe(false)
     })
   })
+
+  describe('按需挂载（TK-116）', () => {
+    it('断开后保留回放缓冲、清空最后输出时间；重新挂载继续累积，spawn 带上挂载原因', async () => {
+      const { hub, spawned } = setup()
+      hub.ensure('s', 'bg1', 'view')
+      await settle()
+      expect(spawned).toHaveLength(1)
+      expect(spawned[0].req.reason).toBe('view')
+      spawned[0].emitData('第一屏')
+      expect(hub.lastOutputAt('s')).toBeDefined()
+      expect(hub.attachedNames()).toEqual(['s'])
+
+      hub.detach('s')
+      expect(spawned[0].killed).toContain('SIGHUP')
+      expect(hub.attachedNames()).toEqual([])
+      expect(hub.snapshot('s')).toBe('第一屏') // 重新打开时先显示缓存
+      expect(hub.lastOutputAt('s')).toBeUndefined() // 巡检不会把"没挂载"当成"长时间没有输出"
+
+      hub.ensure('s', 'bg1', 'inject')
+      await settle()
+      expect(spawned).toHaveLength(2)
+      expect(spawned[1].req.reason).toBe('inject')
+      spawned[1].emitData('重绘')
+      expect(hub.snapshot('s')).toBe('第一屏重绘')
+    })
+
+    it('已挂载时重复 ensure 幂等（不重复 spawn）', async () => {
+      const { hub, spawned } = setup()
+      hub.ensure('s', 'bg1', 'view')
+      await settle()
+      hub.ensure('s', 'bg1', 'resident')
+      await settle()
+      expect(spawned).toHaveLength(1)
+    })
+  })
 })

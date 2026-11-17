@@ -21,6 +21,14 @@ describe('parseSettings 校验', () => {
       parseSettings({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 }, f)
     ).toMatchObject({ defaultModel: 'opus', terminal: { fontSize: 15, lineHeight: 1.5 }, mcpPort: 50000, taskReviewIntervalMin: 0 })
   })
+  it('terminalAttach：idleMin 不小于 1、maxResident 不小于 0 的整数，其余报错（TK-116）', () => {
+    expect(parseSettings({ terminalAttach: { idleMin: 10, maxResident: 0 } }, f).terminalAttach).toEqual({ idleMin: 10, maxResident: 0 })
+    expect(parseSettings({}, f).terminalAttach).toBeUndefined()
+    expect(() => parseSettings({ terminalAttach: { idleMin: 0 } }, f)).toThrow('terminalAttach.idleMin')
+    expect(() => parseSettings({ terminalAttach: { maxResident: -1 } }, f)).toThrow('terminalAttach.maxResident')
+    expect(() => parseSettings({ terminalAttach: { foo: 1 } }, f)).toThrow('不支持字段 foo')
+  })
+
   it('agentsPoll：四个间隔均为不小于 1000 的整数毫秒，其余报错（TK-81）', () => {
     expect(parseSettings({ agentsPoll: { steadyMs: 15_000, fastMs: 1000 } }, f).agentsPoll).toEqual({ steadyMs: 15_000, fastMs: 1000 })
     expect(parseSettings({}, f).agentsPoll).toBeUndefined()

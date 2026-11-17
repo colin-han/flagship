@@ -367,6 +367,8 @@ export interface AppSettings {
   longRunExclude?: string[]
   /** 会话列表轮询间隔（毫秒，TK-81）：稳态 steadyMs 默认 10000、过渡态 fastMs 2000、窗口不可见或无项目 idleMs 30000、过渡态结束后保持快速 fastHoldMs 30000 */
   agentsPoll?: { steadyMs?: number; fastMs?: number; idleMs?: number; fastHoldMs?: number }
+  /** 终端 attach 按需策略（TK-116）：离开可见后多久断开（分钟，默认 5）、非必须挂载的最多保留几个（默认 3，LRU） */
+  terminalAttach?: { idleMin?: number; maxResident?: number }
   /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */

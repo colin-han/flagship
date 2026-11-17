@@ -89,6 +89,9 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     fit.fit()
     termRef.current = { term, fit }
 
+    // 只有可见的终端才会建立 claude attach（TK-116）：先登记，再取快照（快照是缓存的最近输出，立即可显示）。
+    api.setTerminalViewed(name).catch(warn('登记可见'))
+
     let disposed = false
     let replayed = false
     const pending: string[] = []
@@ -150,6 +153,7 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
 
     return () => {
       disposed = true
+      api.setTerminalViewed(null).catch(() => undefined)
       termRef.current = null
       clearTimeout(resizeTimer)
       cancelAnimationFrame(frame)
