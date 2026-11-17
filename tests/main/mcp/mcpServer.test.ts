@@ -216,6 +216,25 @@ describe('mcp server', () => {
     expect(text).toContain('只做界面')
   })
 
+  it('单独修改 / 清除 notBefore：task-manager 可以，无关会话不行，非 todo 报错（TK-104）', async () => {
+    const w = await connect('p-worker')
+    const u = await connect('p-ui-worker')
+    const tm = await connect('p-task-manager')
+    await call(w, 'task_create', { title: '做按钮', body: 'b', priority: 'P1' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    const early = await call(tm, 'task_update', { id: 'TK-1', notBefore: '2026-11-17T18:00:00+08:00' })
+    expect(early.isError).toBe(true)
+    expect(early.content[0].text).toContain('只有 todo 状态的任务可以单独修改 notBefore')
+    await call(w, 'task_update', { id: 'TK-1', status: 'todo', note: '先放一放', notBefore: '2099-01-01T00:00:00+08:00' })
+    const denied = await call(u, 'task_update', { id: 'TK-1', notBefore: '2026-11-17T18:00:00+08:00' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有任务负责人本人、task-manager 和 architect')
+    expect((await call(tm, 'task_update', { id: 'TK-1', notBefore: '2026-11-17T18:00:00+08:00' })).isError).toBeUndefined()
+    expect((await board.getTask('TK-1')).notBefore).toBe('2026-11-17T10:00:00.000Z')
+    expect((await call(tm, 'task_update', { id: 'TK-1', notBefore: '' })).isError).toBeUndefined()
+    expect((await board.getTask('TK-1')).notBefore).toBeUndefined()
+  })
+
   it('任务暂停 / 释放：负责人本人与 task-manager 可以，其他会话不行；原因必填；claim 沿用原分支并提示（TK-88）', async () => {
     const w = await connect('p-worker')
     const u = await connect('p-ui-worker')

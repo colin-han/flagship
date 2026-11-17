@@ -27,6 +27,14 @@ export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   cancelled: []
 }
 
+/** 解析 notBefore：空字符串 = 不设 / 清除（返回 undefined）；合法 ISO 时间返回规范化的 ISO；否则抛错。 */
+export function parseNotBefore(raw: string | undefined): string | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined
+  const ms = Date.parse(raw)
+  if (!Number.isFinite(ms)) throw new Error(`notBefore 不是合法的 ISO 时间：${raw}`)
+  return new Date(ms).toISOString()
+}
+
 export class InvalidTransitionError extends Error {
   constructor(
     public readonly id: string,
@@ -380,9 +388,9 @@ export class BoardStore {
           // 释放（暂停）：必须附原因；保留 branch 与指定执行者，清空负责人（TK-88）。
           const reason = patch.note?.trim()
           if (!reason) throw new Error(`释放任务 ${id}（退回 todo）必须附原因 note，如“用户要求 18:00 后再做”`)
-          if (patch.notBefore !== undefined && !Number.isFinite(Date.parse(patch.notBefore))) throw new Error(`notBefore 不是合法的 ISO 时间：${patch.notBefore}`)
+          const nb = parseNotBefore(patch.notBefore) // 空字符串 = 不设
           doc.pausedReason = reason
-          if (patch.notBefore !== undefined) doc.notBefore = new Date(patch.notBefore).toISOString()
+          if (nb) doc.notBefore = nb
           else delete doc.notBefore
           delete doc.assignee
         }
@@ -392,6 +400,16 @@ export class BoardStore {
           delete doc.rejectionCount
           doc.mergedAt = new Date().toISOString()
         }
+      }
+      // 单独修改 / 清除 notBefore（TK-104）：只在任务处于 todo 时允许；空字符串清除；非 todo 明确报错，不静默忽略。
+      // 与"释放"同时传的 notBefore 已在上面处理（status 发生了 → todo 的迁移）。
+      const releasing = patch.status === 'todo' && from !== 'todo'
+      const fromNotBefore = doc.notBefore
+      if (patch.notBefore !== undefined && !releasing) {
+        if (doc.status !== 'todo') throw new Error(`任务 ${id} 当前是 ${doc.status}，只有 todo 状态的任务可以单独修改 notBefore（进行中的任务请用 status=todo 释放并附 notBefore）`)
+        const nb = parseNotBefore(patch.notBefore)
+        if (nb) doc.notBefore = nb
+        else delete doc.notBefore
       }
       if (patch.conflicts !== undefined) doc.conflicts = patch.conflicts
       if (patch.lastRejection !== undefined) {
@@ -426,6 +444,9 @@ export class BoardStore {
           trace.push(nextWorker ? `执行者 ${fromWorker ?? '未指定'} → ${nextWorker}` : `取消指定执行者（原 ${fromWorker}）`)
         }
       }
+      if (doc.notBefore !== fromNotBefore && !releasing) {
+        trace.push(`notBefore ${fromNotBefore ?? '无'} → ${doc.notBefore ?? '无'}`)
+      }
       if (patch.schedule !== undefined) {
         const fromSchedule = doc.schedule
         const next = patch.schedule === null ? undefined : normalizeSchedule(patch.schedule)
@@ -445,6 +466,7 @@ export class BoardStore {
       const parts: string[] = []
       if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}${doc.status === 'todo' ? `（释放：${doc.pausedReason ?? ''}${doc.notBefore ? `；${doc.notBefore} 之前不派` : ''}）` : ''}`)
       if (doc.priority !== fromPriority) parts.push(`优先级 ${fromPriority} → ${doc.priority}`)
+      if (doc.notBefore !== fromNotBefore && !releasing) parts.push(doc.notBefore ? `notBefore → ${doc.notBefore}` : '清除 notBefore')
       if (doc.title !== fromTitle) parts.push('修改标题')
       if (doc.worker !== fromWorker) parts.push(doc.worker ? `指定执行者 ${doc.worker}` : '取消指定执行者')
       if (patch.note !== undefined) parts.push('追加进展')

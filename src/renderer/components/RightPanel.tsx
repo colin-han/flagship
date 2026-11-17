@@ -7,7 +7,7 @@ import { showsRejection } from '../rejectionLogic'
 import { sessionConfigOf } from '../workerForm'
 import { formatStall, isAttention, isRejectionAlert, isTaskDone, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
-import { displayStatus, formatMergedAt, shortCommit, stageLabel } from '../taskDisplay'
+import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useNow } from '../useNow'
 import { scheduleBadge } from '../scheduleLogic'
@@ -111,8 +111,8 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
       </div>
       <div className="item-sub">
         {t.status === 'todo' && t.pausedReason ? (
-          <span className="tag tag-neutral" title={`已暂停：${t.pausedReason}${t.notBefore ? `（${formatMergedAt(t.notBefore)} 之前不派）` : ''}`}>
-            已暂停{t.notBefore ? ` · ${formatMergedAt(t.notBefore)} 后` : ''}
+          <span className="tag tag-neutral" title={`已暂停：${t.pausedReason}${t.notBefore ? `（${formatNotBefore(t.notBefore)} 之前不派）` : ''}`}>
+            已暂停{t.notBefore ? ` · ${formatNotBefore(t.notBefore)} 后` : ''}
           </span>
         ) : (
           <span className={`tag tag-${shown}${isRejectionAlert(t, now) ? ' tag-alert' : ''}`} title={isRejectionAlert(t, now) ? '连续被打回多次，或打回后很久没人处理' : undefined}>
