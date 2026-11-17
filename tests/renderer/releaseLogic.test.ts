@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_LEVEL, describeRelease, RELEASE_LEVELS } from '../../src/renderer/releaseLogic'
+import { DEFAULT_LEVEL, describeRelease, developSyncText, pushText, RELEASE_LEVELS } from '../../src/renderer/releaseLogic'
 
 describe('describeRelease', () => {
   it('idle 不显示；默认级别 patch', () => {
@@ -25,5 +25,30 @@ describe('describeRelease', () => {
       text: '发布失败（发布分支未改动）：检查失败',
       actions: ['retry', 'dismiss']
     })
+  })
+})
+
+describe('developSyncText (TK-85)', () => {
+  it('已同步 / 跳过 / 未同步（带原因）/ 没有结果', () => {
+    expect(developSyncText({ status: 'synced' })).toBe('；develop 已同步到 main')
+    expect(developSyncText({ status: 'skipped' })).toContain('已跳过')
+    expect(developSyncText({ status: 'unsynced', reason: '集成目录不干净' })).toBe('；⚠ develop 未同步：集成目录不干净')
+    expect(developSyncText(undefined)).toBe('')
+    const info = describeRelease({ phase: 'done', version: '1.2.3', logFile: '/l', developSync: { status: 'unsynced', reason: 'x' } })
+    expect(info?.text).toContain('已发布 v1.2.3')
+    expect(info?.text).toContain('develop 未同步：x')
+  })
+})
+
+describe('pushText (TK-86)', () => {
+  it('已推送 / 跳过 / 失败（带原因）/ 没有结果；完成提示里拼接推送状态', () => {
+    expect(pushText({ status: 'pushed' })).toBe('；main 与 tag 已推送到远端')
+    expect(pushText({ status: 'skipped', reason: '已指定 --no-push' })).toBe('；未推送（已指定 --no-push）')
+    expect(pushText({ status: 'skipped' })).toBe('；未推送')
+    expect(pushText({ status: 'failed', reason: '远端被更新过' })).toBe('；⚠ 推送失败（本地发布已完成）：远端被更新过')
+    expect(pushText(undefined)).toBe('')
+    const info = describeRelease({ phase: 'done', version: '1.0.0', logFile: '/l', push: { status: 'failed', reason: 'x' } })
+    expect(info?.text).toContain('已发布 v1.0.0')
+    expect(info?.text).toContain('推送失败')
   })
 })

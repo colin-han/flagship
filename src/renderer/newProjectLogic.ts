@@ -1,3 +1,4 @@
+import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
 import type { CreateProjectResult } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
@@ -12,6 +13,8 @@ export interface NewProjectFormValues {
   mainBranch: string
   /** 发布分支（选填，空 = 与主工作分支相同） */
   releaseBranch?: string
+  /** 项目图标（选填，缺省自动生成默认图标） */
+  icon?: ProjectIcon
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后执行的初始化命令（选填，空表示不配置） */
@@ -38,6 +41,7 @@ export function buildProjectConfig(form: NewProjectFormValues, baseSessions: Ses
     repoPath: form.repoPath.trim(),
     mainBranch: form.mainBranch.trim(),
     ...(form.releaseBranch?.trim() ? { releaseBranch: form.releaseBranch.trim() } : {}),
+    ...(form.icon ? { icon: form.icon } : {}),
     goal: form.goal,
     worktreeRoot: form.worktreeRoot.trim(),
     ...(form.worktreeSetup?.trim() ? { worktreeSetup: { command: form.worktreeSetup.trim() } } : {}),
@@ -65,6 +69,8 @@ export interface ProjectSettingsForm {
   goal: string
   /** 发布分支；空 = 与主工作分支相同（清除） */
   releaseBranch: string
+  /** 项目图标；undefined = 用默认图标（清除） */
+  icon: ProjectIcon | undefined
   /** 空表示不配置（清除） */
   worktreeSetup: string
   /** 空表示用默认（900 秒） */
@@ -78,6 +84,7 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     name: cfg.name,
     goal: cfg.goal,
     releaseBranch: cfg.releaseBranch ?? '',
+    icon: cfg.icon,
     worktreeSetup: cfg.worktreeSetup?.command ?? '',
     timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec),
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
@@ -102,10 +109,11 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
+  if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
   if (f.releaseBranch.trim() !== (cfg.releaseBranch ?? '')) patch.releaseBranch = f.releaseBranch.trim() === '' ? null : f.releaseBranch.trim()
   const command = f.worktreeSetup.trim()
   const timeout = f.timeoutSec.trim() === '' ? undefined : Number(f.timeoutSec)

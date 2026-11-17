@@ -5,9 +5,12 @@ import { taskFilterSummary } from '@shared/roles'
 import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
+import { ProjectIconView } from './ProjectIconView'
 import { memoryRef } from './labels'
 import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
+import { modelView } from '../modelView'
+import { sleepGuardView } from '../sleepGuardView'
 import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -88,7 +91,7 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
 }
 
 /** 通用的小菜单（浮在最上层，position: fixed，不参与布局）：点外面 / Esc / 滚动 / 缩放关闭。 */
-function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void }>; onClose(): void }): React.JSX.Element {
+function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void; icon?: React.ReactNode; active?: boolean }>; onClose(): void }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(anchor)
   useLayoutEffect(() => {
@@ -120,13 +123,14 @@ function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number };
           key={it.label}
           type="button"
           role="menuitem"
-          className="context-menu-item"
+          className={`context-menu-item${it.icon ? ' with-icon' : ''}${it.active ? ' active' : ''}`}
           onClick={() => {
             onClose()
             it.onClick()
           }}
         >
-          {it.label}
+          {it.icon}
+          <span className="context-menu-label">{it.label}</span>
         </button>
       ))}
     </div>
@@ -156,12 +160,13 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
   const ctx = contextView(session)
+  const modelInfo = modelView(session)
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
   const hint = staleHint(session, autoRestart)
   const reportError = useStore((st) => st.reportError)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [`${session.role}：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [`${session.role}：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? '提示词已更新，待空闲后自动重启' : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -273,6 +278,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               ⚠
             </span>
           ) : null}
+          {session.taskAlert ? (
+            <span className="session-alert-icon session-hint-icon" data-testid="session-task-alert" title={session.taskAlert}>
+              ⚠
+            </span>
+          ) : null}
           </span>
         </div>
         <div className="row-sub mono row-subline">
@@ -296,7 +306,14 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             </span>
           ) : null}
           <span className="row-subtext">
-            {session.model}
+            <span className={`row-model${modelInfo.fromConfig ? ' dim' : ''}`} title={modelInfo.title} data-testid="row-model">
+              {modelInfo.text}
+            </span>
+            {modelInfo.mismatch ? (
+              <span className="model-mismatch" title={modelInfo.title} data-testid="model-mismatch">
+                ⚠
+              </span>
+            ) : null}
             {specialty ? <span className="specialty"> · {specialty}</span> : null}
           </span>
         </div>
@@ -405,6 +422,7 @@ function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRunt
 }
 
 export function Sidebar(): React.JSX.Element {
+  const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
   const sessions = useStore((s) => s.sessions)
@@ -416,7 +434,10 @@ export function Sidebar(): React.JSX.Element {
   const openProjectSettings = useStore((s) => s.openProjectSettings)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const [projectMenu, setProjectMenu] = useState<{ x: number; y: number } | null>(null)
+  const [switchMenu, setSwitchMenu] = useState<{ x: number; y: number } | null>(null)
+  const closeSwitchMenu = useCallback(() => setSwitchMenu(null), [])
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
+  const currentProject = projects.find((p) => p.slug === currentSlug)
   const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
@@ -460,18 +481,35 @@ export function Sidebar(): React.JSX.Element {
       />
       {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="sidebar-project">
-        <select
-          value={currentSlug ?? ''}
+        <button
+          type="button"
+          className="project-switch"
+          aria-haspopup="menu"
+          aria-label="切换项目"
+          data-testid="project-switch"
           disabled={projects.length === 0}
-          onChange={(e) => void switchProject(e.target.value)}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            setSwitchMenu({ x: r.left, y: r.bottom })
+          }}
         >
-          {currentSlug === null ? <option value="">{projects.length === 0 ? '暂无项目' : '选择项目…'}</option> : null}
-          {projects.map((p) => (
-            <option key={p.slug} value={p.slug}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+          {currentProject ? (
+            <>
+              <ProjectIconView project={currentProject} size={40} />
+              <span className="project-switch-text">
+                <span className="project-switch-name" title={currentProject.name}>
+                  {currentProject.name}
+                </span>
+                <span className="project-switch-sub mono" title={`${currentProject.slug} · ${currentProject.mainBranch}`}>
+                  {currentProject.slug} · {currentProject.mainBranch}
+                </span>
+              </span>
+              <span className="caret">▾</span>
+            </>
+          ) : (
+            <span className="project-switch-name">{projects.length === 0 ? '暂无项目' : '选择项目…'}</span>
+          )}
+        </button>
         {currentSlug !== null ? (
           <button
             type="button"
@@ -488,6 +526,13 @@ export function Sidebar(): React.JSX.Element {
           </button>
         ) : null}
       </div>
+      {switchMenu ? (
+        <PopMenu
+          anchor={switchMenu}
+          items={projects.map((p) => ({ label: p.name, icon: <ProjectIconView project={p} size={22} />, active: p.slug === currentSlug, onClick: () => void switchProject(p.slug) }))}
+          onClose={closeSwitchMenu}
+        />
+      ) : null}
       <RestartProgressBar />
       {projectMenu ? (
         <PopMenu
@@ -538,6 +583,12 @@ export function Sidebar(): React.JSX.Element {
         </button>
         <div className="app-version" title="版本号与构建提交">
           {versionLabel()}
+          {sleepView ? (
+            <span className="sleep-guard" title={sleepView.title} data-testid="sleep-guard">
+              {' '}
+              {sleepView.icon}
+            </span>
+          ) : null}
         </div>
       </div>
     </aside>

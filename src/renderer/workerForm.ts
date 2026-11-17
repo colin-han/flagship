@@ -1,3 +1,4 @@
+import { CONTEXT_LIMIT_PRESETS } from '@shared/contextLimit'
 import type { ProjectConfig, SessionConfig } from '@shared/types'
 
 export const MODEL_PRESETS = ['haiku', 'sonnet', 'opus'] as const
@@ -14,6 +15,24 @@ export function resolveModel(choice: string, custom: string): string | undefined
 /** 已有模型名对应的下拉选项（非预设值落在"自定义"）。 */
 export function modelChoiceOf(model: string): { choice: string; custom: string } {
   return (MODEL_PRESETS as readonly string[]).includes(model) ? { choice: model, custom: '' } : { choice: CUSTOM_MODEL, custom: model }
+}
+
+/** context 上限下拉：不限 / 常用档位 / 自定义（TK-95）。 */
+export const LIMIT_NONE = '__none__'
+export const LIMIT_CUSTOM = '__custom__'
+
+/** 已有上限对应的下拉选项；非常用档位落在"自定义"（输入框以 k 为单位）。 */
+export function contextLimitChoiceOf(limit: number | undefined): { choice: string; customK: string } {
+  if (limit === undefined) return { choice: LIMIT_NONE, customK: '' }
+  return (CONTEXT_LIMIT_PRESETS as readonly number[]).includes(limit) ? { choice: String(limit), customK: '' } : { choice: LIMIT_CUSTOM, customK: String(limit / 1000) }
+}
+
+/** 下拉 + 自定义输入（k tokens）→ 上限；不限返回 undefined；自定义输入不是正数返回 null（非法）。 */
+export function resolveContextLimitChoice(choice: string, customK: string): number | undefined | null {
+  if (choice === LIMIT_NONE) return undefined
+  if (choice !== LIMIT_CUSTOM) return Number(choice)
+  const k = Number(customK.trim())
+  return Number.isFinite(k) && k > 0 ? Math.round(k * 1000) : null
 }
 
 export function sessionConfigOf(project: ProjectConfig | undefined, role: string): SessionConfig | undefined {

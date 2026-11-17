@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, FlagshipEvent } from '../../src/shared/types'
+import { groupTimeline } from '../../src/renderer/timelineGroups'
 import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions } from '../../src/renderer/discussionArchive'
 
 const T0 = Date.parse('2026-02-01T10:00:00Z')
@@ -27,13 +28,18 @@ describe('定论时间', () => {
 describe('归档判定', () => {
   const times = settledTimes([ev('D-2', 'settled', T0)])
   const d = disc('D-2', 'settled')
+  it('D-1 与其他讨论一视同仁：已定论满 5 分钟归档，不足不归档，状态变回非定论后回到活跃区', () => {
+    const d1Times = settledTimes([ev('D-1', 'settled', T0)])
+    expect(isArchived(disc('D-1', 'settled'), d1Times, T0 + ARCHIVE_AFTER_MS - 1)).toBe(false)
+    expect(isArchived(disc('D-1', 'settled'), d1Times, T0 + ARCHIVE_AFTER_MS)).toBe(true)
+    expect(isArchived(disc('D-1', 'discussing'), d1Times, T0 + 1e9)).toBe(false)
+  })
   it('不足 5 分钟不归档，满 5 分钟归档', () => {
     expect(isArchived(d, times, T0 + ARCHIVE_AFTER_MS - 1)).toBe(false)
     expect(isArchived(d, times, T0 + ARCHIVE_AFTER_MS)).toBe(true)
   })
-  it('非 settled 不归档（状态回退回活跃区）；D-1 永不归档；时间无法解析不归档', () => {
+  it('非 settled 不归档（状态回退回活跃区）；时间无法解析不归档', () => {
     expect(isArchived(disc('D-2', 'discussing'), times, T0 + 1e9)).toBe(false)
-    expect(isArchived(disc('D-1', 'settled'), settledTimes([ev('D-1', 'settled', T0)]), T0 + 1e9)).toBe(false)
     expect(isArchived(disc('D-5', 'settled', 'bad'), new Map(), T0 + 1e9)).toBe(false)
   })
 })
@@ -42,10 +48,10 @@ describe('splitDiscussions', () => {
   const now = T0 + 10 * 60_000
   const events = [ev('D-2', 'settled', T0), ev('D-3', 'settled', T0 + 60_000), ev('D-4', 'settled', now - 60_000), ev('D-1', 'settled', T0)]
   const ds = [disc('D-1', 'settled'), disc('D-2', 'settled'), disc('D-3', 'settled'), disc('D-4', 'settled'), disc('D-5', 'needs-user'), disc('D-6', 'discussing')]
-  it('活跃：待回答 / 讨论中 / 定论不足 5 分钟，已定论的 D-1 置底；已归档按定论时间倒序', () => {
+  it('活跃：待回答 / 讨论中 / 定论不足 5 分钟；已归档（含 D-1）按定论时间倒序', () => {
     const r = splitDiscussions(ds, events, now)
-    expect(r.active.map((d) => d.id)).toEqual(['D-5', 'D-6', 'D-4', 'D-1'])
-    expect(r.archived.map((d) => d.id)).toEqual(['D-3', 'D-2'])
+    expect(r.active.map((d) => d.id)).toEqual(['D-5', 'D-6', 'D-4'])
+    expect(r.archived.map((d) => d.id)).toEqual(['D-3', 'D-2', 'D-1'])
   })
   it('不修改入参；再次回复使状态变回 discussing 后回到活跃区', () => {
     const copy = [...ds]
@@ -53,11 +59,54 @@ describe('splitDiscussions', () => {
     expect(ds).toEqual(copy)
     const back = ds.map((d) => (d.id === 'D-2' ? { ...d, status: 'discussing' as const } : d))
     const r = splitDiscussions(back, [...events, ev('D-2', 'discussing', now - 1000)], now)
-    expect(r.archived.map((d) => d.id)).toEqual(['D-3'])
+    expect(r.archived.map((d) => d.id)).toEqual(['D-3', 'D-1'])
     expect(r.active.map((d) => d.id)).toContain('D-2')
   })
   it('随时间推移自动归档（同一份数据，now 推进）', () => {
     expect(splitDiscussions(ds, events, now).archived.map((d) => d.id)).not.toContain('D-4')
     expect(splitDiscussions(ds, events, now + ARCHIVE_AFTER_MS).archived.map((d) => d.id)).toContain('D-4')
+  })
+})
+
+describe('Pin（TK-91）', () => {
+  const pin = (d: Discussion): Discussion => ({ ...d, pinned: true })
+  const events2 = [ev('D-1', 'settled', T0), ev('D-2', 'settled', T0), ev('D-3', 'settled', T0 + 60_000)]
+  const now = T0 + 60 * 60_000
+
+  it('Pin 优先于"定论满 5 分钟"：被 Pin 的永远不归档；取消 Pin 后立即归档', () => {
+    const times = settledTimes(events2)
+    expect(isArchived(pin(disc('D-1', 'settled')), times, now)).toBe(false)
+    expect(isArchived(disc('D-1', 'settled'), times, now)).toBe(true)
+  })
+
+  it('被 Pin 的置顶在活跃区最上方，Pin 之间按更新时间倒序；其后才是等待回答 > 讨论中 > 定论不足 5 分钟', () => {
+    const ds = [
+      disc('D-5', 'needs-user'),
+      pin(disc('D-1', 'settled', iso(T0 + 1000))),
+      disc('D-6', 'discussing'),
+      pin(disc('D-2', 'settled', iso(T0 + 5000))),
+      pin(disc('D-7', 'needs-user', iso(T0 + 3000))),
+      disc('D-3', 'settled')
+    ]
+    const r = splitDiscussions(ds, events2, now)
+    expect(r.active.map((d) => d.id)).toEqual(['D-2', 'D-7', 'D-1', 'D-5', 'D-6'])
+    expect(r.archived.map((d) => d.id)).toEqual(['D-3'])
+  })
+
+  it('Pin 的讨论从归档组回到活跃区；取消 Pin 后按普通规则归档', () => {
+    const settled = [disc('D-1', 'settled'), disc('D-2', 'settled')]
+    expect(splitDiscussions(settled, events2, now).archived.map((d) => d.id)).toEqual(['D-2', 'D-1'])
+    const withPin = [pin(settled[0]), settled[1]]
+    const r = splitDiscussions(withPin, events2, now)
+    expect(r.active.map((d) => d.id)).toEqual(['D-1'])
+    expect(r.archived.map((d) => d.id)).toEqual(['D-2'])
+  })
+
+  it('时间线摘要把 Pin 事件并入讨论段', () => {
+    const e = (seq: number, kind: FlagshipEvent['kind'], text: string): FlagshipEvent => ({ seq, ts: iso(T0 + seq), actor: 'user', kind, ref: 'D-1', text })
+    const groups = groupTimeline([e(1, 'discussion_pin', '讨论 D-1 已 Pin'), e(2, 'discussion_pin', '讨论 D-1 已取消 Pin')])
+    const summary = groups.flatMap((g) => (g.type === 'group' ? g.summary.segments : [])).join(' ')
+    expect(summary).toContain('D-1')
+    expect(summary).toContain('取消 Pin')
   })
 })

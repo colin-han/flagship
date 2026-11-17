@@ -103,6 +103,29 @@ describe('终端字体与默认模型取值', () => {
   })
 })
 
+describe('阻止空闲休眠（TK-98）', () => {
+  it('默认开；关闭写 false，恢复默认写 null；阈值为非负数', () => {
+    const v = view({})
+    expect(formOf(v)).toMatchObject({ preventIdleSleep: true, sleepGuardNotBeforeHours: '' })
+    expect(buildPatch(v, { ...formOf(v), preventIdleSleep: false }).patch).toEqual({ preventIdleSleep: false })
+    expect(buildPatch(v, { ...formOf(v), sleepGuardNotBeforeHours: '3' }).patch).toEqual({ sleepGuardNotBeforeHours: 3 })
+    expect(buildPatch(v, { ...formOf(v), sleepGuardNotBeforeHours: '-1' }).errors['sleepGuardNotBeforeHours']).toBeTruthy()
+    const off = view({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 })
+    expect(buildPatch(off, { ...formOf(off), preventIdleSleep: true, sleepGuardNotBeforeHours: '' }).patch).toEqual({ preventIdleSleep: null, sleepGuardNotBeforeHours: null })
+  })
+})
+
+describe('backgroundStatusLine（TK-83）', () => {
+  it('默认关闭；打开写入 true，关回默认写 null', () => {
+    const v = view({})
+    expect(formOf(v).backgroundStatusLine).toBe(false)
+    expect(buildPatch(v, { ...formOf(v), backgroundStatusLine: true }).patch).toEqual({ backgroundStatusLine: true })
+    const on = view({ backgroundStatusLine: true })
+    expect(formOf(on).backgroundStatusLine).toBe(true)
+    expect(buildPatch(on, { ...formOf(on), backgroundStatusLine: false }).patch).toEqual({ backgroundStatusLine: null })
+  })
+})
+
 describe('autoRestartStaleSessions（TK-65）', () => {
   it('默认开；关闭写 false；回到默认写 null', () => {
     const v = view()

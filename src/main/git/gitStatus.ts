@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
+import { recordExec } from '../execStats'
 import path from 'node:path'
 import {
   GIT_COMMIT_LIMIT,
@@ -36,6 +37,7 @@ export interface GitDeps {
 
 export const realRun: GitRun = (cwd, args) =>
   new Promise((resolve, reject) => {
+    recordExec(`git:${args[0] ?? ''}`)
     execFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } }, (err, stdout, stderr) => {
       if (err) {
         const killed = (err as { killed?: boolean }).killed === true
@@ -263,17 +265,32 @@ export interface SnapshotInput {
   releaseBranch?: string
   sessions: { session: string; role: string; cwdKind: 'worktree' | 'integration'; cwd: string }[]
   now?: number
+  /** worktree 状态的缓存时长（毫秒）；缺省 0 = 不缓存 */
+  cacheMs?: number
 }
+
+const worktreeCache = new Map<string, { at: number; p: Promise<WorktreeStatus> }>()
 
 /**
  * 整个项目的 Git 快照：同一目录只采集一次，各部分错误隔离（一项失败不影响其他项）。
  */
 export async function snapshotProject(input: SnapshotInput, deps: GitDeps = realDeps): Promise<GitSnapshot> {
   const cache = new Map<string, Promise<WorktreeStatus>>()
+  const now = input.now ?? Date.now()
   const statusOf = (dir: string): Promise<WorktreeStatus> => {
     let p = cache.get(dir)
     if (!p) {
-      p = worktreeStatus(dir, input.mainBranch, deps)
+      // 按仓库缓存一小段时间：多个窗口 / 看板变化触发的连续刷新共用一次采集（TK-81）。
+      const key = `${input.mainBranch}\0${dir}`
+      const hit = input.cacheMs ? worktreeCache.get(key) : undefined
+      if (hit && now - hit.at < (input.cacheMs ?? 0)) p = hit.p
+      else {
+        p = worktreeStatus(dir, input.mainBranch, deps)
+        if (input.cacheMs) {
+          worktreeCache.set(key, { at: now, p })
+          p.catch(() => worktreeCache.delete(key))
+        }
+      }
       cache.set(dir, p)
     }
     return p

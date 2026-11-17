@@ -179,6 +179,12 @@ export class LoginFlow {
   }
 
   /** 会话状态变化：重启 / 停止的会话清除需要登录标记；恢复观察中记录状态变化与"忙→闲"。 */
+  /** 是否有进行中的登录流程（等待登录 / 验证 / 恢复会话）：轮询据此临时加快 */
+  isBusy(): boolean {
+    for (const f of this.flows.values()) if (f.state.phase === 'waiting' || f.state.phase === 'verifying' || f.state.phase === 'recovering') return true
+    return false
+  }
+
   onSessions(): void {
     let changed = false
     for (const s of this.deps.listSessions()) {

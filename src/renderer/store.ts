@@ -1,11 +1,12 @@
 import { create } from 'zustand'
-import type { AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import type { SleepGuardInfo, AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
 import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
 import type { SystemLoadInfo } from '@shared/types'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import type { BranchCompare, GitSnapshot } from '@shared/git'
+import { reduceIntervention, type InterventionState } from './interventionLogic'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
@@ -47,6 +48,8 @@ interface UiState {
   restartProgress: RestartProgress | null
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
   restartGate: GateView
+  /** 阻止系统空闲休眠的状态（TK-98）；未取到为 null */
+  sleepGuard: SleepGuardInfo | null
   appErrors: string[]
   /** 启动加载状态（main 按窗口推送）；null = 不显示加载页 */
   loading: LoadingState | null
@@ -61,6 +64,10 @@ interface UiState {
   refreshGit(): Promise<void>
   fetchGit(): Promise<void>
   compareGit(dir: string | null, a: string, b: string): Promise<BranchCompare>
+  /** 终端干预（TK-87）：正在干预的会话名；null = 全部只读。不持久化。 */
+  intervening: InterventionState
+  startIntervene(name: string): Promise<void>
+  endIntervene(): void
   skipLoading(): void
   retryLoading(): Promise<void>
   dismissLoading(): Promise<void>
@@ -96,6 +103,8 @@ interface UiState {
   flushMainDrafts(): void
   /** 回复/改状态后主动重新拉取看板（不等推送）。 */
   refreshBoard(): Promise<void>
+  /** Pin / 取消 Pin 讨论（TK-91）：写入后立即刷新看板 */
+  setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   /** 显示新项目表单。 */
   openNewProject(): void
   openProjectSettings(): void
@@ -185,10 +194,25 @@ export const useStore = create<UiState>((set, get) => {
     restartDialog: null,
     restartProgress: null,
     restartGate: { gate: IDLE_GATE },
+    sleepGuard: null,
     appErrors: [],
     loading: null,
     loadingShownAt: undefined,
     loadingSkipped: false,
+    intervening: null,
+    async startIntervene(name) {
+      try {
+        await window.flagship.setIntervention(name)
+        set((st) => ({ intervening: reduceIntervention(st.intervening, { type: 'enter', session: name }) }))
+      } catch (e) {
+        get().reportError(`进入干预失败（${name}）：${errMsg(e)}`)
+      }
+    },
+    endIntervene() {
+      if (get().intervening === null) return
+      set((st) => ({ intervening: reduceIntervention(st.intervening, { type: 'end' }) }))
+      window.flagship.setIntervention(null).catch((e: unknown) => get().reportError(`结束干预失败：${errMsg(e)}`))
+    },
     boardLoaded: true,
     git: { snapshot: null, error: null, refreshing: false, fetching: false },
     async refreshGit() {
@@ -283,6 +307,8 @@ export const useStore = create<UiState>((set, get) => {
             .catch(() => undefined)
         }
       }
+      // 窗口（重新）加载：主进程按窗口记录的干预状态不持久化，这里先复位。
+      api.setIntervention(null).catch(() => undefined)
       const unsubs = [
         api.onProjectChanged(applyProject),
         api.onLoadingStage(applyLoading),
@@ -301,6 +327,7 @@ export const useStore = create<UiState>((set, get) => {
         }),
         api.onOpenRestartDialog(() => get().openRestartDialog({ kind: 'all' })),
         api.onRestartGate((restartGate) => set({ restartGate })),
+        api.onSleepGuard((sleepGuard) => set({ sleepGuard })),
         api.onOpenSettings(() => get().openSettings()),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
@@ -324,6 +351,10 @@ export const useStore = create<UiState>((set, get) => {
             .getLoginState()
             .then((login) => set({ login }))
             .catch(() => undefined) // 窗口还没有项目时会报错，忽略
+          void api
+            .getSleepGuard()
+            .then((sleepGuard) => set({ sleepGuard }))
+            .catch(() => undefined)
           void api
             .getRestartGate()
             .then((restartGate) => set({ restartGate }))
@@ -452,6 +483,14 @@ export const useStore = create<UiState>((set, get) => {
       for (const slug of [...persistTimers.keys()]) {
         cancelPersist(slug)
         persistDraft(localStorage, slug, get().mainDrafts[slug])
+      }
+    },
+    async setDiscussionPinned(id, pinned) {
+      try {
+        await window.flagship.setDiscussionPinned(id, pinned)
+        await get().refreshBoard()
+      } catch (e) {
+        get().reportError(`${pinned ? 'Pin' : '取消 Pin'} 失败（${id}）：${errMsg(e)}`)
       }
     },
     async refreshBoard() {

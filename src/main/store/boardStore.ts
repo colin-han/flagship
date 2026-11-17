@@ -15,9 +15,9 @@ import { parseDoc, serializeDoc } from './markdownDoc'
 export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   todo: ['claimed', 'cancelled'],
   claimed: ['in_progress', 'done', 'cancelled'],
-  in_progress: ['review', 'done', 'cancelled'],
+  in_progress: ['review', 'done', 'cancelled', 'todo'],
   review: ['merged', 'rejected', 'cancelled'],
-  rejected: ['in_progress', 'review', 'cancelled'],
+  rejected: ['in_progress', 'review', 'cancelled', 'todo'],
   // merged → released 只由 app 根据 git 事实触发（markReleased）；MCP 的 task_update 不接受 released
   merged: ['released'],
   released: [],
@@ -213,6 +213,22 @@ export class BoardStore {
     })
   }
 
+  /**
+   * Pin / 取消 Pin（持久化在讨论 frontmatter，所有窗口一致）。加锁 + 原子写；不改 updatedAt（Pin 不是讨论内容的变化）；
+   * 状态没有变化时不写文件也不写事件。只由用户界面调用，没有对应的 MCP 工具。
+   */
+  async setDiscussionPinned(id: string, actor: string, pinned: boolean): Promise<Discussion> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readDiscussion(id)
+      if ((doc.pinned ?? false) === pinned) return doc
+      if (pinned) doc.pinned = true
+      else delete doc.pinned
+      await this.saveDiscussion(path, doc)
+      await this.events.append({ actor, kind: 'discussion_pin', ref: id, text: `讨论 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}` })
+      return doc
+    })
+  }
+
   async subscribe(id: string, session: string): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
@@ -301,9 +317,14 @@ export class BoardStore {
       // 认领即开工：认领的会话就是马上开始执行的会话，不再有单独的"已认领"阶段。
       // （claimed 状态保留在类型与迁移表里，只为兼容历史数据；新流程不再产生。）
       const now = new Date()
+      // 暂停后恢复：沿用原分支（不重新生成），清除暂停标记（TK-88）。
+      const resumed = doc.branch !== undefined
+      const useBranch = doc.branch ?? branch
       doc.status = 'in_progress'
       doc.assignee = session
-      doc.branch = branch
+      doc.branch = useBranch
+      delete doc.pausedReason
+      delete doc.notBefore
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${session}：认领并开始执行\n`
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc)
@@ -311,7 +332,7 @@ export class BoardStore {
         actor: session,
         kind: 'task_updated',
         ref: id,
-        text: `认领任务 ${id} 并开始执行（状态 todo → in_progress，分支 ${branch}）`
+        text: `认领任务 ${id} 并开始执行（状态 todo → in_progress，分支 ${useBranch}${resumed ? '，沿用已有分支' : ''}）`
       })
       return doc
     })
@@ -327,6 +348,8 @@ export class BoardStore {
       priority?: Priority
       title?: string
       worker?: string
+      /** 释放（in_progress / rejected → todo）时的最早调度时间（ISO） */
+      notBefore?: string
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
@@ -345,6 +368,16 @@ export class BoardStore {
         }
         if (patch.status === 'done' && doc.reviewed) {
           throw new Error(`任务 ${id} 已提交过合并请求，有代码改动的任务请走 merge_request，不能直接标为 done`)
+        }
+        if (patch.status === 'todo') {
+          // 释放（暂停）：必须附原因；保留 branch 与指定执行者，清空负责人（TK-88）。
+          const reason = patch.note?.trim()
+          if (!reason) throw new Error(`释放任务 ${id}（退回 todo）必须附原因 note，如“用户要求 18:00 后再做”`)
+          if (patch.notBefore !== undefined && !Number.isFinite(Date.parse(patch.notBefore))) throw new Error(`notBefore 不是合法的 ISO 时间：${patch.notBefore}`)
+          doc.pausedReason = reason
+          if (patch.notBefore !== undefined) doc.notBefore = new Date(patch.notBefore).toISOString()
+          else delete doc.notBefore
+          delete doc.assignee
         }
         doc.status = patch.status
         if (patch.status === 'review') doc.reviewed = true
@@ -393,7 +426,7 @@ export class BoardStore {
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc)
       const parts: string[] = []
-      if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}`)
+      if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}${doc.status === 'todo' ? `（释放：${doc.pausedReason ?? ''}${doc.notBefore ? `；${doc.notBefore} 之前不派` : ''}）` : ''}`)
       if (doc.priority !== fromPriority) parts.push(`优先级 ${fromPriority} → ${doc.priority}`)
       if (doc.title !== fromTitle) parts.push('修改标题')
       if (doc.worker !== fromWorker) parts.push(doc.worker ? `指定执行者 ${doc.worker}` : '取消指定执行者')

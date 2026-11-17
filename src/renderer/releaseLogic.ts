@@ -29,8 +29,24 @@ export function describeRelease(state: ReleaseState): ReleaseBannerInfo | null {
     case 'releasing':
       return { tone: 'info', text: `正在发布（${state.level}）：合并、升版本号、运行检查…`, logFile: state.logFile, actions: [], levelPicker: false }
     case 'done':
-      return { tone: 'info', text: `已发布 v${state.version}，app 将自动更新`, logFile: state.logFile, actions: ['dismiss'], levelPicker: false }
+      return { tone: 'info', text: `已发布 v${state.version}，app 将自动更新${developSyncText(state.developSync)}${pushText(state.push)}`, logFile: state.logFile, actions: ['dismiss'], levelPicker: false }
     case 'failed':
       return { tone: 'error', text: `发布失败（发布分支未改动）：${state.error}`, logFile: state.logFile, actions: ['retry', 'dismiss'], levelPicker: true }
   }
+}
+
+/** 发布完成提示里 develop 同步结果的文案（旧脚本没有结果时为空）。 */
+export function developSyncText(s: { status: 'synced' | 'unsynced' | 'skipped'; reason?: string } | undefined): string {
+  if (!s) return ''
+  if (s.status === 'synced') return '；develop 已同步到 main'
+  if (s.status === 'skipped') return '；develop 未同步（已跳过）'
+  return `；⚠ develop 未同步：${s.reason ?? '原因未知'}`
+}
+
+/** 发布完成提示里推送结果的文案（旧脚本没有结果时为空）。 */
+export function pushText(s: { status: 'pushed' | 'skipped' | 'failed'; reason?: string } | undefined): string {
+  if (!s) return ''
+  if (s.status === 'pushed') return '；main 与 tag 已推送到远端'
+  if (s.status === 'skipped') return `；未推送${s.reason ? `（${s.reason}）` : ''}`
+  return `；⚠ 推送失败（本地发布已完成）：${s.reason ?? '原因未知'}`
 }

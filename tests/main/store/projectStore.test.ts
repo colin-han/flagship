@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { resolveAppPaths } from '../../../src/main/paths'
 import {
   defaultSessions,
@@ -122,5 +122,48 @@ describe('projectStore', () => {
     ])
     expect(defaultWorktreeRoot('/Users/x/projects/flagship')).toBe('/Users/x/projects/flagship-worktrees')
     expect(defaultWorktreeRoot('/Users/x/projects/flagship', true)).toBe('/Users/x/projects/flagship-worktrees-dev')
+  })
+})
+
+describe('项目图标校验（TK-84）', () => {
+  it('合法 icon 原样保存与读取', async () => {
+    const { store } = await setup()
+    const icon = { name: 'Rocket', color: '#3b6fd8' }
+    await store.save({ ...cfg('ico'), icon })
+    expect((await store.get('ico'))?.icon).toEqual(icon)
+  })
+
+  it('读取时遇到未知图标名 / 颜色：回退到默认（去掉 icon）并记 warn，不影响项目其余内容', async () => {
+    const { store, projectDir } = await setup()
+    await mkdir(projectDir('bad'), { recursive: true })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    await writeFile(join(projectDir('bad'), 'project.json'), JSON.stringify({ ...cfg('bad'), icon: { name: 'Nope', color: '#3b6fd8' } }))
+    const got = await store.get('bad')
+    expect(got?.icon).toBeUndefined()
+    expect(got?.name).toBe('BAD')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Nope'))
+    await writeFile(join(projectDir('bad'), 'project.json'), JSON.stringify({ ...cfg('bad'), icon: { name: 'Rocket', color: '#000000' } }))
+    expect((await store.get('bad'))?.icon).toBeUndefined()
+    warn.mockRestore()
+  })
+
+  it('写入时拒绝不合法的 icon', async () => {
+    const { store } = await setup()
+    await expect(store.save({ ...cfg('wr'), icon: { name: 'Nope', color: '#3b6fd8' } })).rejects.toThrow('项目图标不合法')
+  })
+
+  it('仓库文件图标（TK-99）：原样保存读取；旧数据（无 kind）仍可读；不合法路径读取时回退并 warn、写入时拒绝', async () => {
+    const { store, projectDir } = await setup()
+    await store.save({ ...cfg('fic'), icon: { kind: 'file', path: 'resources/icon.png' } })
+    expect((await store.get('fic'))?.icon).toEqual({ kind: 'file', path: 'resources/icon.png' })
+    await mkdir(projectDir('old'), { recursive: true })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    await writeFile(join(projectDir('old'), 'project.json'), JSON.stringify({ ...cfg('old'), icon: { name: 'Rocket', color: '#3b6fd8' } }))
+    expect((await store.get('old'))?.icon).toEqual({ name: 'Rocket', color: '#3b6fd8' })
+    await writeFile(join(projectDir('old'), 'project.json'), JSON.stringify({ ...cfg('old'), icon: { kind: 'file', path: '../../etc/passwd.png' } }))
+    expect((await store.get('old'))?.icon).toBeUndefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('图标文件路径不合法'))
+    warn.mockRestore()
+    await expect(store.save({ ...cfg('bad'), icon: { kind: 'file', path: '/abs/x.png' } })).rejects.toThrow('项目图标不合法')
   })
 })

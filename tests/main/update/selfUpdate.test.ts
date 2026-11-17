@@ -470,3 +470,58 @@ describe('settings.autoUpdate / releaseBranch', () => {
     await expect(load('{"releaseBranch":1}')).rejects.toThrow('releaseBranch')
   })
 })
+
+describe('监听发布分支 ref (TK-81)', () => {
+  it('start 后监听 .git 与 refs/heads，变化去抖 1 秒触发检查；stop 关闭监听；默认兜底间隔 5 分钟', async () => {
+    const { mkdir: mk, mkdtemp: mt, rm: rmr } = await import('node:fs/promises')
+    const { DEFAULT_CHECK_INTERVAL_MS } = await import('../../../src/main/update/selfUpdate')
+    expect(DEFAULT_CHECK_INTERVAL_MS).toBe(5 * 60 * 1000)
+    const repo = await mt(join(tmpdir(), 'fl-watch-'))
+    await mk(join(repo, '.git', 'refs', 'heads'), { recursive: true })
+    const watched: string[] = []
+    const closed: string[] = []
+    let fire: (() => void) | undefined
+    const calls: string[][] = []
+    const git: GitRunner = (_c, args) => {
+      calls.push(args)
+      return Promise.resolve(args[0] === 'rev-parse' ? `${BUILD}\n` : '0\n')
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const u = new SelfUpdater({
+        enabled: true,
+        autoUpdate: false,
+        build: BUILD,
+        branch: 'main',
+        getProject: () => Promise.resolve({ repoPath: repo } as ProjectConfig),
+        dataDir: repo,
+        logDir: join(repo, 'logs'),
+        onChange: () => undefined,
+        confirm: () => Promise.resolve(true),
+        canRestart: () => false,
+        relaunch: () => undefined,
+        git,
+        intervalMs: 3_600_000,
+        watch: (dir, cb) => {
+          watched.push(dir)
+          fire = cb
+          return () => void closed.push(dir)
+        }
+      })
+      await u.start()
+      expect(watched).toEqual([join(repo, '.git'), join(repo, '.git', 'refs', 'heads')])
+      const before = calls.length
+      fire?.()
+      fire?.()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(calls.length).toBe(before)
+      await vi.advanceTimersByTimeAsync(2)
+      expect(calls.length).toBe(before + 1) // 连续变化只检查一次
+      u.stop()
+      expect(closed).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+      await rmr(repo, { recursive: true, force: true })
+    }
+  })
+})

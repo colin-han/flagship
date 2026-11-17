@@ -188,6 +188,25 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-71 讨论"已回答"状态 | D | P1 | — |
 | TK-72 成本统计引擎 | 成本 | P1 | — |
 | TK-73 成本面板窗口 | 成本 | P1 | TK-72 |
+| TK-74 docs：补记状态与 release branch 等 | docs | P2 | — |
+| TK-75 watchdog：合并进行中、长时间命令、系统过载，reviewer 检查超时与分档 | A | P1 | — |
+| TK-76 修复 loginEnv 不稳定用例 | F | P0 | — |
+| TK-77 左栏加宽，限制状态区宽度 | D | P1 | — |
+| TK-78 已定论讨论 5 分钟后自动归档 | D | P2 | — |
+| TK-79 测试套件抗负载加固（用户要求 18:00 后再做） | F | P2 | — |
+| TK-80 macOS 窗口被误判遮挡导致冻结 | D | P0 | — |
+| TK-81 app 级共享会话轮询，收敛周期性 exec | 性能 | P0 | — |
+| TK-82 成本面板窗口改用 baseWebPreferences | D | P1 | TK-80 |
+| TK-83 后台会话关闭状态栏 | 性能 | P0 | — |
+| TK-84 项目图标 | D | P1 | — |
+| TK-85 发布合并后 develop 快进 | 发布 | P1 | — |
+| TK-86 release.sh 推送 main 与 tag | 发布 | P1 | TK-85 |
+| TK-87 agent 终端默认只读，"我要干预"后可输入 | D | P1 | — |
+| TK-88 任务释放 / 暂停（notBefore） | C | P1 | — |
+| TK-89 左栏显示真实模型 | D | P1 | — |
+| TK-90 D-1 也归档 | D | P2 | TK-78 |
+| TK-91 讨论 Pin | D | P2 | TK-90 |
+| TK-92 context 上限：官方模型默认 1M | D | P1 | TK-89 |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 
@@ -195,7 +214,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 - task-manager 默认模型 haiku，cwd 为主仓库（只读）；只做看板简单操作，不拆任务、不写代码/文档、不做 git 操作。
 - `task_update` 新增 `priority`、`title` 参数；变更写入进展记录。
 - 已有项目打开时缺少 task-manager 则自动补入配置；其他会话需重启才能看到新名单。
-- **发布模型**（D-2 定）：`develop` 是集成分支，`main` 是发布分支。发布只用 `scripts/release.sh [patch|minor|major]`（TK-23）：从 `main` 建 `release/v<版本>` → 合并 `develop` → 升级 `package.json` 版本号并提交 → install / lint / typecheck / test / build 全部通过 → `main` 快进到发布分支并打本地 tag。不修改 develop、不 push。界面一键发布（TK-20）调用该脚本。
+- **发布模型**（D-2 定）：`develop` 是集成分支，`main` 是发布分支。发布只用 `scripts/release.sh [patch|minor|major]`（TK-23）：从 `main` 建 `release/v<版本>` → 合并 `develop` → 升级 `package.json` 版本号并提交 → install / lint / typecheck / test / build 全部通过 → `main` 快进到发布分支并打本地 tag。develop 只被快进、绝不产生新提交（TK-85）：发布分支合并 develop 得到合并提交 M 后立即把 develop 快进到 M（发布期间新合并的任务建立在 M 之上，不分叉）；main 快进并打 tag 后再把 develop 快进到 main，使 develop == main。develop 不是祖先（发布期间有新提交）、集成目录不干净或正在合并时不动 develop，只提示（发布仍成功）；同步期间创建 `.git/flagship-release.lock`，reviewer 见到则暂缓合并；`--no-sync-develop` 可跳过。**推送（TK-86）**：发布成功后脚本推送 `main:main` 与版本 tag 到远端（默认 origin，`--remote` 可改），这是仓库里唯一被授权的 push——不强推、不推 develop；远端 main 不是祖先时拒绝并报错；推送失败不回滚本地发布，退出码 3 并提示重试；`--no-push` / `FLAGSHIP_RELEASE_PUSH=0` 跳过。agent 其余场景永不 push。界面一键发布（TK-20）调用该脚本，完成提示显示 develop 同步结果与推送状态。
 - **"热加载"的实现方式**（D-2 定）：打包版无法热替换主进程，因此采用"自动构建 + 安装 + 重启"（TK-19）。agent 会话由 `claude --bg` 托管，不受影响；窗口和项目由 `openProjects` 恢复。安装前在构建目录跑检查，失败不装、不重试；安装前备份 `.Flagship.app.prev`；新版 90 秒内未写 `launch-ok` 则自动回滚。**重启时机**：任一窗口的任一输入框有未提交内容、或有进行中的提交时不重启，并在输入框上方提示；全部干净后才重启。终端输入属于 claude 会话，不纳入判定。
 - **worker 名字与专长**（TK-16）：名字即角色名（会话名 `<slug>-<名字>`），创建后不可改；`SessionConfig.kind='worker'` 标识 worker（旧的 `worker-N` 自动推断）；`taskFilter`（markdown）限定取任务范围，可修改，会话重启后生效。
 - **任务指定执行者**（TK-17）：任务可选字段 `worker`；指定后只有该 worker 能 `task_claim`；由 architect 按专长指定，或由 task-manager 按用户指令指定。

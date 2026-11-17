@@ -25,6 +25,7 @@
    ```
 
    `{{mainBranch}}` 检出在集成目录，不要检出它本身。
+   - **恢复被暂停的任务**：`task_claim` 返回「沿用已有分支」时，不要重新切分支：先 `git switch <原分支>`，再 `git merge {{mainBranch}}`，在已有提交的基础上继续。
 3. 实现。不清楚的地方 SendMessage architect 角色的会话 提问，不要自行扩大范围。
 4. 按仓库 CLAUDE.md 运行 lint 和测试，全部通过后提交：`git add <明确路径>` + `git commit`（禁止 `--no-verify`、禁止 `git add -f`）。关键进展用 `task_update(id, note=...)` 记录。
 5. `merge_request(taskId)`，然后 SendMessage reviewer 角色的会话：`请合并 <任务id>，分支 <分支>`。

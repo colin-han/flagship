@@ -14,8 +14,11 @@ describe('describeLogin：确认框 / 顶部条文案', () => {
   it('waiting / verifying / recovering：顶部条', () => {
     const w = describeLogin(st({ phase: 'waiting', runner: 'p-worker-1' }), 'p')
     expect(w.kind).toBe('bar')
-    expect(w.text).toBe('请在终端（worker-1）中完成登录（可能会打开浏览器）')
+    expect(w.text).toBe('请先点【我要干预】，再在终端（worker-1）中完成登录（可能会打开浏览器）')
+    expect(w.interveneTarget).toBe('p-worker-1') // 完整会话名：登录条据此切换并进入干预
+    expect(describeLogin(st({ phase: 'waiting' }), 'p').interveneTarget).toBeUndefined() // 没有执行登录的会话时不提供按钮
     expect(describeLogin(st({ phase: 'verifying' }), 'p')).toMatchObject({ kind: 'bar', text: '登录成功，正在验证凭据…' })
+    expect(describeLogin(st({ phase: 'verifying' }), 'p').interveneTarget).toBeUndefined()
     expect(describeLogin(st({ phase: 'recovering', sessions: ['p-a', 'p-b'] }), 'p').text).toBe('凭据有效，等待 2 个会话恢复…')
   })
   it('failed：弹框，列出仍失败的会话与错误原文；超时 / 探测失败没有失败会话时写明仍需登录的会话', () => {

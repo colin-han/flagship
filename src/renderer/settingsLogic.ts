@@ -25,6 +25,9 @@ export interface SettingsForm {
   notifications: boolean
   autoUpdate: boolean
   autoRestartStaleSessions: boolean
+  backgroundStatusLine: boolean
+  preventIdleSleep: boolean
+  sleepGuardNotBeforeHours: string
   selfProject: string
   releaseBranch: string
   claudePath: string
@@ -44,6 +47,9 @@ export function formOf(view: SettingsView): SettingsForm {
     notifications: s.notifications ?? true,
     autoUpdate: s.autoUpdate ?? true,
     autoRestartStaleSessions: s.autoRestartStaleSessions ?? true,
+    backgroundStatusLine: s.backgroundStatusLine ?? false,
+    preventIdleSleep: s.preventIdleSleep ?? true,
+    sleepGuardNotBeforeHours: s.sleepGuardNotBeforeHours === undefined ? '' : String(s.sleepGuardNotBeforeHours),
     selfProject: s.selfProject ?? '',
     releaseBranch: s.releaseBranch ?? '',
     claudePath: s.claudePath ?? '',
@@ -80,6 +86,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
 
   const mcpPort = num(f.mcpPort, '端口', errors, 'mcpPort', (n) => Number.isInteger(n) && n >= 1 && n <= 65535, '必须是 1-65535 的整数')
   const review = num(f.taskReviewIntervalMin, '走查间隔', errors, 'taskReviewIntervalMin', (n) => Number.isInteger(n) && n >= 0, '必须是非负整数（分钟，0 = 关闭）')
+  const sleepHours = num(f.sleepGuardNotBeforeHours, '暂停任务的计入阈值', errors, 'sleepGuardNotBeforeHours', (n) => n >= 0, '必须是非负数（小时）')
   const gitFetch = num(f.gitAutoFetchMin, '自动 fetch 间隔', errors, 'gitAutoFetchMin', (n) => Number.isInteger(n) && n >= 0, '必须是非负整数（分钟，0 = 关闭）')
   const fontSize = num(f.fontSize, '字号', errors, 'fontSize', (n) => n >= lim.fontSize.min && n <= lim.fontSize.max, `必须在 ${lim.fontSize.min}-${lim.fontSize.max} 之间`)
   const lineHeight = num(f.lineHeight, '行高', errors, 'lineHeight', (n) => n >= lim.lineHeight.min && n <= lim.lineHeight.max, `必须在 ${lim.lineHeight.min}-${lim.lineHeight.max} 之间`)
@@ -99,6 +106,9 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.notifications !== (cur.notifications ?? true)) patch.notifications = f.notifications === true ? null : false
   if (f.autoUpdate !== (cur.autoUpdate ?? true)) patch.autoUpdate = f.autoUpdate === true ? null : false
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
+  if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
+  if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null
+  if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null
   text('selfProject', f.selfProject)
   text('claudePath', f.claudePath)
   text('defaultModel', f.defaultModel)

@@ -153,11 +153,12 @@ function listCapped(items: string[]): string {
 /** 折叠组的一行摘要：条数、时间范围由调用方展示；这里聚合任务 / 讨论 / 合并 / 会话 / 错误要点。 */
 export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<number, EventLevelInfo> = classifyEvents(events)): GroupSummary {
   const tasks = new Map<string, string | undefined>()
-  const discussions = new Map<string, { created: boolean; replies: number; status?: string }>()
+  const discussions = new Map<string, { created: boolean; replies: number; status?: string; pin?: string }>()
   let merged = 0
   let rejected = 0
   let routed = 0
   let releases = 0
+  let interventions = 0
   let sessions = 0
 
   for (const e of events) {
@@ -176,18 +177,23 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
       }
       case 'discussion_created':
       case 'discussion_replied':
-      case 'discussion_status': {
+      case 'discussion_status':
+      case 'discussion_pin': {
         const id = refOf(e, DISCUSSION_ID)
         if (!id) break
         const d = discussions.get(id) ?? { created: false, replies: 0 }
         if (e.kind === 'discussion_created') d.created = true
         else if (e.kind === 'discussion_replied') d.replies++
+        else if (e.kind === 'discussion_pin') d.pin = e.text.endsWith('已取消 Pin') ? '取消 Pin' : 'Pin'
         else d.status = /状态变为 (\S+)/.exec(e.text)?.[1] ?? d.status
         discussions.set(id, d)
         break
       }
       case 'release':
         releases++
+        break
+      case 'intervention':
+        interventions++
         break
       case 'routed':
         routed++
@@ -207,7 +213,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   }
   if (discussions.size > 0) {
     const parts = [...discussions].map(([id, d]) => {
-      const bits = [d.created ? '新建' : '', d.replies > 0 ? `回复 ×${d.replies}` : '', d.status ? `→ ${d.status}` : ''].filter(Boolean)
+      const bits = [d.created ? '新建' : '', d.replies > 0 ? `回复 ×${d.replies}` : '', d.status ? `→ ${d.status}` : '', d.pin ?? ''].filter(Boolean)
       return bits.length > 0 ? `${id} ${bits.join(' ')}` : id
     })
     segments.push(`讨论 ${listCapped(parts)}`)
@@ -216,6 +222,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
     segments.push(`合并 ${[merged > 0 ? `${merged} 成功` : '', rejected > 0 ? `${rejected} 打回` : ''].filter(Boolean).join(' / ')}`)
   }
   if (releases > 0) segments.push(`发布 ×${releases}`)
+  if (interventions > 0) segments.push(`干预 ×${interventions}`)
   if (routed > 0) segments.push(`转发 ×${routed}`)
   if (sessions > 0) segments.push(`会话 ×${sessions}`)
   // 告警来源：按级别与分类聚合，写明具体是什么（错误类别 / 任务号 / 输入编号），不再只写"错误 N"。

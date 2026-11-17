@@ -11,6 +11,7 @@ import type { EventLog } from '../store/eventLog'
 import type { ClaudeCli } from './claudeCli'
 import { profileSpec, resolveProfile, type StartSpec } from './envProfile'
 import { matchByName, toStrayInfo } from './strays'
+import type { AgentsFeed, AgentsResult } from './agentsPoller'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 
@@ -56,6 +57,8 @@ export interface SessionManagerDeps {
   /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
   initialPromptFor: (role: string, opts: { resumed: boolean }) => string
   pollMs?: number
+  /** app 级共享的会话列表轮询（TK-81）；提供时不再自己定时执行 `claude agents --json`，改为订阅共享结果 */
+  feed?: AgentsFeed
   git?: {
     resolveSessionCwd: typeof realResolveSessionCwd
     ensureWorktree: typeof realEnsureWorktree
@@ -65,6 +68,8 @@ export interface SessionManagerDeps {
   setup?: WorktreeSetupService
   /** 注入每个会话 `--settings` env 的固定条目（PATH/LANG/代理）；不参与 hello 自检。 */
   sessionEnv?: Record<string, string>
+  /** 后台会话是否跟随用户配置的状态栏（settings.backgroundStatusLine，默认否；每次启动时读取）。 */
+  followUserStatusLine?: () => boolean
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -104,6 +109,7 @@ export class SessionManager extends EventEmitter {
   /** 已写过事件的游离会话 id（每个只记一次） */
   private readonly strayLogged = new Set<string>()
   private timer: ReturnType<typeof setInterval> | undefined
+  private unsubscribe: (() => void) | undefined
   private polling = false
   private readonly chains = new Map<string, Promise<void>>()
   private readonly startFlight = new Map<string, Promise<void>>()
@@ -181,19 +187,30 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 设置 / 清除 context 占用（左栏显示）；没有变化不触发 change。 */
-  setContext(sessionName: string, info: { tokens: number; limit: number; at: string } | undefined): void {
+  setContext(sessionName: string, info: { tokens: number; limit: number; limitSource?: SessionRuntime['contextLimitSource']; modelWindow?: number; at: string; model?: string } | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) return
     if (info === undefined) {
       if (rt.contextTokens === undefined) return
       delete rt.contextTokens
       delete rt.contextLimit
+      delete rt.contextLimitSource
+      delete rt.contextModelWindow
       delete rt.contextAt
+      delete rt.actualModel
+      delete rt.actualModelAt
     } else {
-      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextAt === info.at) return
+      if (rt.contextTokens === info.tokens && rt.contextLimit === info.limit && rt.contextLimitSource === info.limitSource && rt.contextModelWindow === info.modelWindow && rt.contextAt === info.at && rt.actualModel === info.model) return
       rt.contextTokens = info.tokens
       rt.contextLimit = info.limit
+      if (info.limitSource) rt.contextLimitSource = info.limitSource
+      if (info.modelWindow !== undefined) rt.contextModelWindow = info.modelWindow
+      else delete rt.contextModelWindow
       rt.contextAt = info.at
+      if (info.model) {
+        rt.actualModel = info.model
+        rt.actualModelAt = info.at
+      }
     }
     this.emitChange()
   }
@@ -241,12 +258,13 @@ export class SessionManager extends EventEmitter {
     if (changed) this.emitChange()
   }
 
-  /** 设置 / 清除巡检发现的异常原因（左栏显示）；没有变化不触发 change。 */
-  setAlert(sessionName: string, text: string | undefined): void {
+  /** 设置 / 清除巡检发现的异常原因（左栏显示）；kind=task 为任务一致性提示（TK-100，不算会话异常）。没有变化不触发 change。 */
+  setAlert(sessionName: string, text: string | undefined, kind: 'session' | 'task' = 'session'): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
-    if (!rt || rt.alert === text) return
-    if (text === undefined) delete rt.alert
-    else rt.alert = text
+    const field = kind === 'task' ? 'taskAlert' : 'alert'
+    if (!rt || rt[field] === text) return
+    if (text === undefined) delete rt[field]
+    else rt[field] = text
     this.emitChange()
   }
 
@@ -368,6 +386,7 @@ export class SessionManager extends EventEmitter {
 
   /** 按角色串行：同一角色的 start/stop/restart 依次执行，绝不并发。 */
   private serial<T>(role: string, fn: () => Promise<T>): Promise<T> {
+    this.deps.feed?.poke() // 启停 / 重启：轮询临时加快（TK-81）
     const prev = this.chains.get(role) ?? Promise.resolve()
     const run = prev.then(fn, fn)
     const tail = run.then(
@@ -520,7 +539,9 @@ export class SessionManager extends EventEmitter {
         profile,
         initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined }),
         resumeSessionId: rec.sessionId,
-        sessionEnv: this.deps.sessionEnv
+        sessionEnv: this.deps.sessionEnv,
+        followUserStatusLine: this.deps.followUserStatusLine?.() === true,
+        ...(cfg.contextLimit !== undefined ? { contextLimit: cfg.contextLimit } : {})
       }
       const promptVersion = await this.deps.promptVersionFor?.(role).catch(() => undefined)
       // 预防游离会话：旧的 bgId 还没确认停止（如上次启动超时判为失败但进程其实还在）时，先停掉它再启动新的，避免同名双开。
@@ -590,8 +611,19 @@ export class SessionManager extends EventEmitter {
 
   // ---- polling ----
 
+  /** 此刻是否处于过渡态（有会话在启动 / 有启停操作在途）：共享轮询据此临时加快。 */
+  isTransient(): boolean {
+    if (this.inStart.size > 0 || this.chains.size > 0) return true
+    for (const rt of this.sessions.values()) if (rt.status === 'starting') return true
+    return false
+  }
+
   startPolling(): void {
-    if (this.timer) return
+    if (this.timer || this.unsubscribe) return
+    if (this.deps.feed) {
+      this.unsubscribe = this.deps.feed.subscribe((r) => this.pollOnce(r))
+      return
+    }
     const ms = this.deps.pollMs ?? 2000
     this.timer = setInterval(() => {
       void this.pollOnce()
@@ -601,16 +633,24 @@ export class SessionManager extends EventEmitter {
   stopPolling(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
   }
 
-  private async pollOnce(): Promise<void> {
+  /** 处理一次会话列表：result 来自共享轮询；缺省时自己执行一次 listAlive。 */
+  private async pollOnce(result?: AgentsResult): Promise<void> {
     if (this.polling) return
     this.polling = true
     try {
       await this.loadRecords()
       let alive: AgentListEntry[]
       try {
-        alive = await this.deps.cli.listAlive()
+        if (result) {
+          if (!result.ok) throw new Error(result.error)
+          alive = result.entries
+        } else {
+          alive = await this.deps.cli.listAlive()
+        }
       } catch (e) {
         await this.logPollError(`轮询会话状态失败：${errMsg(e)}`, errMsg(e))
         return
@@ -818,6 +858,7 @@ export class SessionManager extends EventEmitter {
     }
     const ok = mismatches.length === 0
     rt.envOk = ok
+    rt.reportedModel = report.model
     if (!ok) {
       // 只列键名，不含任何值。
       void this.logEvent('session_env_mismatch', sessionName, `会话 ${sessionName} 环境自检不一致：${mismatches.join(', ')}`).catch(

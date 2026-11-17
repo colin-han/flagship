@@ -2,11 +2,12 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, Notification, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, Notification, powerMonitor, powerSaveBlocker, screen, shell } from 'electron'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
 import { devDockIconPath } from './appIcon'
+import { recordExec } from './execStats'
 import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
@@ -300,6 +301,7 @@ const windowHost: WindowHost = {
     const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
     return r.response === 0
   },
+  anyVisible: () => [...windows.values()].some((w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized()),
   isFocused: (id) => {
     const win = windows.get(id)
     return win !== undefined && !win.isDestroyed() && win.isFocused()
@@ -383,7 +385,18 @@ if (settings) {
           appBundlePath: app.isPackaged ? appLocation.bundlePath : undefined,
           location: appLocation
         },
-        spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
+        // 有未完成任务时阻止系统空闲休眠（TK-98）：prevent-app-suspension = PreventUserIdleSystemSleep，不阻止显示器休眠。
+        sleepBlocker: powerSaveBlocker,
+        onBattery: () => powerMonitor.isOnBatteryPower(),
+        spawnPty: (file, args, opts) => {
+          recordExec('pty:attach')
+          return pty.spawn(file, args, { name: 'xterm-256color', ...opts })
+        },
+        // ico / icns 项目图标转 png（nativeImage 按路径读取，支持当前平台的原生图标格式）
+        rasterizeIcon: (file) => {
+          const img = nativeImage.createFromPath(file)
+          return img.isEmpty() ? undefined : img.toPNG()
+        },
         baseEnv: mergeLoginEnv(process.env, login.env)
       })
       controller = c
@@ -427,8 +440,21 @@ if (settings) {
       c.startUndeliveredChecks()
       c.startTaskReviews()
       c.startWatchdog()
+      c.startExecStatsLog()
       c.startStaleRestarts()
       c.startContextMonitor()
+      c.startSleepGuard()
+      // 系统休眠恢复后：记一条时间线事件并立即触发一次巡检 / 调度（休眠期间它们都暂停了）。
+      let suspendedAt: number | undefined
+      powerMonitor.on('suspend', () => {
+        suspendedAt = Date.now()
+      })
+      powerMonitor.on('resume', () => {
+        if (suspendedAt === undefined) return
+        const slept = Date.now() - suspendedAt
+        suspendedAt = undefined
+        void c.noteSystemSleep(slept)
+      })
       installAppMenu({
         onNewWindow: () => void createWindow(),
         onOpenCost: () => void openCostWindow(),

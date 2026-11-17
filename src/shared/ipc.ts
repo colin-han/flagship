@@ -1,6 +1,8 @@
+import type { IconDataResult, ProjectIcon } from './projectIcon'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
+  SleepGuardInfo,
   AppSettings,
   Attachment,
   Discussion,
@@ -12,6 +14,7 @@ import type {
   SessionRuntime,
   SettingsPatch,
   Task,
+  ExecStatsView,
   SystemLoadInfo,
   WatchdogThresholds,
   WorktreeSetup
@@ -88,16 +91,28 @@ export type ReleaseLevel = 'patch' | 'minor' | 'major'
  * - available：有 ahead 个提交未发布；releasing：发布脚本运行中；
  * - done：已发布 version（之后由自动更新接手）；failed：发布失败（main 未动）。
  */
+/** 发布后 develop 是否快进到 main（release.sh 的 FLAGSHIP_DEVELOP_SYNC 输出）：synced 已一致；unsynced 未同步（reason 说明原因）；skipped 被跳过 */
+export interface DevelopSyncResult {
+  status: 'synced' | 'unsynced' | 'skipped'
+  reason?: string
+}
+
+/** 发布后推送 main 与 tag 的结果（release.sh 的 FLAGSHIP_PUSH 输出）：pushed 已推送；skipped 跳过（--no-push / 无远端）；failed 失败（本地发布已完成，reason 说明原因） */
+export interface PushResult {
+  status: 'pushed' | 'skipped' | 'failed'
+  reason?: string
+}
+
 export type ReleaseState =
   | { phase: 'idle' }
   | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
   | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
-  | { phase: 'done'; version: string; logFile: string }
+  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult; push?: PushResult }
   | { phase: 'failed'; error: string; logFile?: string }
 
 export type ReleaseOutcome =
   | { status: 'cancelled' }
-  | { status: 'done'; logFile: string; version: string }
+  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult; push?: PushResult }
   | { status: 'failed'; error: string; logFile?: string }
 
 export type InstallOutcome =
@@ -123,12 +138,16 @@ export interface FlagshipApi {
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<string>
   ptyWrite(name: string, data: string): Promise<void>
+  /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
+  setIntervention(name: string | null): Promise<void>
   ptyResize(name: string, cols: number, rows: number): Promise<void>
   listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
   listDiscussions(): Promise<Discussion[]>
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
+  /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
+  setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
   /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
   costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
@@ -140,6 +159,14 @@ export interface FlagshipApi {
   /** 全量重建成本索引（可只重建一个项目）。 */
   costRebuild(project?: string): Promise<void>
   onCostUpdated(cb: () => void): Unsubscribe
+  /** 项目图标文件（TK-99）：读取项目仓库中被指定为图标的文件（data URL，按 mtime 缓存）；不是文件图标时返回失败原因 */
+  projectIconData(slug: string): Promise<IconDataResult>
+  /** 预览仓库里的某个图片文件（选择器 / 新项目表单：此时项目还没有保存） */
+  previewIconFile(repoPath: string, path: string): Promise<IconDataResult>
+  /** 仓库里常见的图标候选（根目录与 resources / assets / public / docs 下文件名含 icon / logo 的图片，最多 20 个） */
+  listIconCandidates(repoPath: string): Promise<string[]>
+  /** 文件选择对话框（默认目录为仓库根目录）；选中的文件必须在仓库内。取消返回 undefined */
+  pickIconFile(repoPath: string): Promise<{ path: string } | { error: string } | undefined>
   /** 打开（或聚焦）成本面板独立窗口 */
   openCostWindow(): Promise<void>
   /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */
@@ -183,9 +210,9 @@ export interface FlagshipApi {
   openLogs(): Promise<void>
   onLoadingStage(cb: (state: LoadingState) => void): Unsubscribe
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
-  addWorker(input: { model: string; envProfile: string; name?: string; taskFilter?: string }): Promise<{ role: string }>
+  addWorker(input: { model: string; envProfile: string; name?: string; taskFilter?: string; contextLimit?: number }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
-  updateSession(role: string, patch: { model?: string; envProfile?: string; taskFilter?: string }): Promise<{ running: boolean }>
+  updateSession(role: string, patch: { model?: string; envProfile?: string; taskFilter?: string; contextLimit?: number | null }): Promise<{ running: boolean }>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
   getSettings(): Promise<SettingsView>
@@ -194,7 +221,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -212,6 +239,9 @@ export interface FlagshipApi {
   installUpdate(): Promise<InstallOutcome>
   /** 立即重启 app（安装完成后使新版本生效；有待切换的新版本时同时启动回滚守护）。 */
   relaunchApp(): Promise<void>
+  /** 阻止系统空闲休眠的当前状态（TK-98）。 */
+  getSleepGuard(): Promise<SleepGuardInfo>
+  onSleepGuard(cb: (info: SleepGuardInfo) => void): Unsubscribe
   /** 当前运行位置；非正式位置时带警告文案与可切换的已安装版本。 */
   getAppLocation(): Promise<AppLocationInfo>
   /** 退出当前实例并启动已安装的正式版本（没有已安装版本时抛错）。 */
@@ -241,6 +271,8 @@ export interface FlagshipApi {
   /** 系统过载状态（null = 正常） */
   onSystemLoad(cb: (info: SystemLoadInfo | null) => void): Unsubscribe
   getSystemLoad(): Promise<SystemLoadInfo | null>
+  /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
+  getExecStats(reset?: boolean): Promise<ExecStatsView>
   /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
   killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */
@@ -272,12 +304,14 @@ export const IPC = {
   sessionAction: 'flagship:sessionAction',
   ptySnapshot: 'flagship:ptySnapshot',
   ptyWrite: 'flagship:ptyWrite',
+  setIntervention: 'flagship:setIntervention',
   ptyResize: 'flagship:ptyResize',
   listEvents: 'flagship:listEvents',
   listDiscussions: 'flagship:listDiscussions',
   listTasks: 'flagship:listTasks',
   replyDiscussion: 'flagship:replyDiscussion',
   setDiscussionStatus: 'flagship:setDiscussionStatus',
+  setDiscussionPinned: 'flagship:setDiscussionPinned',
   sendUserInput: 'flagship:sendUserInput',
   saveAttachment: 'flagship:saveAttachment',
   readAttachment: 'flagship:readAttachment',
@@ -311,17 +345,23 @@ export const IPC = {
   strayAction: 'flagship:strayAction',
   getLoginState: 'flagship:getLoginState',
   getSystemLoad: 'flagship:getSystemLoad',
+  getExecStats: 'flagship:getExecStats',
   killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',
+  getSleepGuard: 'flagship:getSleepGuard',
   costSummary: 'flagship:costSummary',
   costByTask: 'flagship:costByTask',
   costTimeline: 'flagship:costTimeline',
   costSubscribe: 'flagship:costSubscribe',
   openCostWindow: 'flagship:openCostWindow',
+  projectIconData: 'flagship:projectIconData',
+  previewIconFile: 'flagship:previewIconFile',
+  listIconCandidates: 'flagship:listIconCandidates',
+  pickIconFile: 'flagship:pickIconFile',
   openTaskInProject: 'flagship:openTaskInProject',
   costRebuild: 'flagship:costRebuild',
   switchToInstalled: 'flagship:switchToInstalled',
@@ -346,6 +386,7 @@ export const IPC_PUSH = {
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
+  sleepGuard: 'flagship:push:sleepGuard',
   costUpdated: 'flagship:push:costUpdated',
   settingsChanged: 'flagship:push:settingsChanged',
   stopping: 'flagship:push:stopping',

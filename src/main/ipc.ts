@@ -5,6 +5,7 @@ import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/envProfile'
+import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
@@ -45,11 +46,18 @@ export const worktreeSetup = z
     timeoutSec: z.number().int().min(1).max(86_400).optional()
   })
   .strict()
+const projectIconSchema = z
+  .union([
+    z.object({ kind: z.literal('library').optional(), name: z.string().max(64), color: z.string().max(16) }).strict(),
+    z.object({ kind: z.literal('file'), path: z.string().max(500) }).strict()
+  ])
+  .refine((i) => !normalizeIcon(i).warn, '图标不合法：图标名 / 颜色不在图标库 / 预设中，或仓库文件路径不合法')
 const projectSettingsPatch = z
   .object({
     name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
     goal: z.string().max(MAX_TEXT).optional(),
     releaseBranch: z.string().trim().max(200).nullable().optional(),
+    icon: projectIconSchema.nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional()
   })
@@ -65,6 +73,9 @@ const settingsPatch = z
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),
+    backgroundStatusLine: opt(z.boolean()),
+    preventIdleSleep: opt(z.boolean()),
+    sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),
     longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
     taskReviewIntervalMin: opt(z.number()),
     gitAutoFetchMin: opt(z.number()),
@@ -102,6 +113,7 @@ const projectConfig = z
     repoPath: absPath,
     mainBranch: z.string().min(1).max(200),
     releaseBranch: z.string().trim().max(200).optional(),
+    icon: projectIconSchema.optional(),
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
@@ -117,11 +129,12 @@ const projectConfig = z
 const envProfile = z.string().refine((p) => isKnownProfile(p), '未知的 env profile')
 const taskFilter = z.string().max(20_000)
 const workerName = z.string().max(100)
-const workerInput = z.object({ model, envProfile, name: workerName.optional(), taskFilter: taskFilter.optional() }).strict()
+const contextLimit = z.number().int().positive().max(10_000_000)
+const workerInput = z.object({ model, envProfile, name: workerName.optional(), taskFilter: taskFilter.optional(), contextLimit: contextLimit.optional() }).strict()
 const sessionPatch = z
-  .object({ model: model.optional(), envProfile: envProfile.optional(), taskFilter: taskFilter.optional() })
+  .object({ model: model.optional(), envProfile: envProfile.optional(), taskFilter: taskFilter.optional(), contextLimit: contextLimit.nullable().optional() })
   .strict()
-  .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.taskFilter !== undefined, '至少修改一项')
+  .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.taskFilter !== undefined || p.contextLimit !== undefined, '至少修改一项')
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
   .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional() })
@@ -172,6 +185,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.sessionAction(e.sender.id, parse(role, r, 'role'), parse(sessionAction, a, 'action'))
   )
   handle(IPC.ptySnapshot, (e, n: unknown) => c.ptySnapshot(e.sender.id, parse(name, n, 'name')))
+  handle(IPC.setIntervention, (e, n: unknown) => c.setIntervention(e.sender.id, parse(name.nullable(), n, 'name')))
   handle(IPC.ptyWrite, (e, n: unknown, d: unknown) => c.ptyWrite(e.sender.id, parse(name, n, 'name'), parse(ptyData, d, 'data')))
   handle(IPC.ptyResize, (e, n: unknown, cols: unknown, rows: unknown) =>
     c.ptyResize(e.sender.id, parse(name, n, 'name'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
@@ -187,6 +201,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       parse(discussionStatus.optional(), status ?? undefined, 'status')
     )
   )
+  handle(IPC.setDiscussionPinned, (e, id: unknown, pinned: unknown) => c.setDiscussionPinned(e.sender.id, parse(discussionId, id, 'id'), parse(z.boolean(), pinned, 'pinned')))
   handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown) =>
     c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))
   )
@@ -197,10 +212,21 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getSettings, () => c.getSettings())
   handle(IPC.getRestartGate, () => c.getRestartGate())
   handle(IPC.getAppLocation, () => c.getAppLocation())
+  handle(IPC.getSleepGuard, () => c.getSleepGuard())
   handle(IPC.costSummary, (_e, q: unknown) => c.costSummary(parse(costSummaryQuery, q, 'query')))
   handle(IPC.costByTask, (_e, q: unknown) => c.costByTask(parse(costByTaskQuery, q, 'query')))
   handle(IPC.costTimeline, (_e, q: unknown) => c.costTimeline(parse(costTimelineQuery, q, 'query')))
   handle(IPC.openCostWindow, () => c.openCostWindow())
+  handle(IPC.projectIconData, (_e, slug: unknown) => c.projectIconData(parse(costSlug, slug, 'slug')))
+  handle(IPC.previewIconFile, (_e, repo: unknown, p: unknown) => c.previewIconFile(parse(absPath, repo, 'repoPath'), parse(z.string().max(500), p, 'path')))
+  handle(IPC.listIconCandidates, (_e, repo: unknown) => c.listIconCandidates(parse(absPath, repo, 'repoPath')))
+  handle(IPC.pickIconFile, async (e, repo: unknown) => {
+    const repoPath = parse(absPath, repo, 'repoPath')
+    const win = BrowserWindow.fromWebContents(e.sender)
+    const opts: Electron.OpenDialogOptions = { defaultPath: repoPath, properties: ['openFile'], filters: [{ name: '图片', extensions: ICON_FILE_EXTS as string[] }] }
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled || !r.filePaths[0] ? undefined : c.relativizeIconFile(repoPath, r.filePaths[0])
+  })
   handle(IPC.openTaskInProject, (_e, p: unknown, t: unknown) => c.openTaskInProject(parse(costSlug, p, 'project'), parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
   handle(IPC.costSubscribe, async (e, active: unknown) => c.costSubscribe(e.sender.id, parse(z.boolean(), active, 'active')))
   handle(IPC.costRebuild, (_e, p: unknown) => c.costRebuild(parse(costSlug.optional(), p, 'project')))
@@ -211,6 +237,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
+  handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))

@@ -8,6 +8,8 @@ import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
+import { BoardStore } from '../../src/main/store/boardStore'
+import { EventLog } from '../../src/main/store/eventLog'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
 import { manualClock } from '../helpers/clock'
@@ -47,7 +49,7 @@ let nextWindow: number
 let notifications: { title: string; body: string; onClick: () => void }[]
 let alive: AgentListEntry[]
 let started: { name: string; model: string }[]
-let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] }; sessionEnv?: Record<string, string>; initialPrompt?: string }>
+let startSpecs: Array<{ name: string; profile: { set: Record<string, string>; clear: string[] }; sessionEnv?: Record<string, string>; initialPrompt?: string; contextLimit?: number }>
 let worktreeCalls: Array<{ role: string; branch?: string }>
 let ensureCalls: Array<{ dir: string; requireBranch?: boolean }>
 /** 测试里覆盖 claude stop 的行为 */
@@ -102,7 +104,7 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     cli: {
       start: (spec) => {
         started.push({ name: spec.name, model: spec.model })
-        startSpecs.push({ name: spec.name, profile: spec.profile, sessionEnv: spec.sessionEnv, initialPrompt: spec.initialPrompt })
+        startSpecs.push({ name: spec.name, profile: spec.profile, sessionEnv: spec.sessionEnv, initialPrompt: spec.initialPrompt, contextLimit: spec.contextLimit })
         alive.push(entry(spec.name))
         return Promise.resolve({ bgId: `bg-${spec.name}` })
       },
@@ -208,6 +210,50 @@ describe('窗口与项目绑定', () => {
     await controller.openProject(2, 'beta')
     await expect(controller.ptyWrite(1, 'beta-triage', 'x')).rejects.toThrow('不属于当前项目')
     await expect(controller.ptySnapshot(2, 'alpha-triage')).rejects.toThrow('不属于当前项目')
+  })
+
+  it('终端干预（TK-87）：默认拒绝用户输入；干预中才写入 PTY；结束 / 切换 / 窗口关闭后恢复拒绝；每次变化写一条事件', async () => {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyWrites.length).toBeGreaterThanOrEqual(0))
+    const mine = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-worker-1:') && w.endsWith(':hello'))
+    // 默认只读：不抛错、不写入
+    await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
+    expect(mine()).toEqual([])
+    // 进入干预：只放行这个会话
+    await controller.setIntervention(1, 'alpha-worker-1')
+    await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
+    expect(mine()).toHaveLength(1)
+    await controller.ptyWrite(1, 'alpha-triage', 'hello')
+    expect(ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:') && w.endsWith(':hello'))).toEqual([])
+    // 别的窗口不受影响
+    await controller.openProject(2, 'beta')
+    await controller.ptyWrite(2, 'beta-worker-1', 'hello')
+    expect(ptyWrites.filter((w) => w.startsWith('bg-beta-worker-1:'))).toEqual([])
+    // 结束干预后恢复拒绝
+    await controller.setIntervention(1, null)
+    await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
+    expect(mine()).toHaveLength(1)
+    // 进入后切到另一个会话：先结束再开始
+    await controller.setIntervention(1, 'alpha-worker-1')
+    await controller.setIntervention(1, 'alpha-reviewer')
+    await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
+    expect(mine()).toHaveLength(1)
+    // 窗口关闭：干预结束（不持久化）
+    controller.windowClosed(1)
+    const interventionTexts = async (): Promise<string[]> => (await new EventLog(paths.projectDir('alpha')).list()).filter((e) => e.kind === 'intervention').map((e) => e.text)
+    await vi.waitFor(async () => expect(await interventionTexts()).toHaveLength(6))
+    const texts = await interventionTexts()
+    expect(texts).toEqual(['用户开始干预 alpha-worker-1', '用户结束干预 alpha-worker-1', '用户开始干预 alpha-worker-1', '用户结束干预 alpha-worker-1', '用户开始干预 alpha-reviewer', '用户结束干预 alpha-reviewer'])
+  })
+
+  it('终端干预：不能干预其他项目的会话；app 自身的注入不受影响', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.setIntervention(1, 'beta-triage')).rejects.toThrow('不属于当前项目')
+    await controller.setIntervention(1, null) // 结束一个不存在的干预：无副作用
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h') // triage 就绪后注入才会写入
+    await controller.sendUserInput(1, '把 TK-1 提为 P0') // 经 TriageBridge 注入，不经 ptyWrite：非干预状态下照样写入
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:') && w.includes('把 TK-1 提为 P0'))).toBe(true))
   })
 
   it('项目已在另一个窗口打开时聚焦该窗口，不重复绑定', async () => {
@@ -480,6 +526,78 @@ describe('设置页 (TK-38)', () => {
   })
 })
 
+describe('阻止系统空闲休眠（TK-98）', () => {
+  const mkBlocker = (): { calls: string[]; blocker: { start: (t: 'prevent-app-suspension') => number; stop: (id: number) => void } } => {
+    const calls: string[] = []
+    return { calls, blocker: { start: (t) => (calls.push(`start:${t}`), 7), stop: (id) => void calls.push(`stop:${id}`) } }
+  }
+
+  it('有未完成任务时 start，任务全部完成（取消）后 stop；设置关闭不启动；界面状态可取', async () => {
+    const b = mkBlocker()
+    controller.dispose()
+    controller = makeController({ sleepBlocker: b.blocker, sleepDebounceMs: 20, onBattery: () => true })
+    await controller.openProject(1, 'alpha')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    const t = await ctx?.board.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await vi.waitFor(() => expect(b.calls).toEqual(['start:prevent-app-suspension']), { timeout: 10_000 })
+    expect(controller.getSleepGuard()).toMatchObject({ active: true, count: 1, onBattery: true })
+    expect(broadcasts.some((x) => x.channel === IPC_PUSH.sleepGuard)).toBe(true)
+    await ctx?.board.updateTask(t?.id ?? '', 'alpha-architect', { status: 'cancelled' })
+    await vi.waitFor(() => expect(b.calls).toEqual(['start:prevent-app-suspension', 'stop:7']), { timeout: 10_000 })
+    expect(controller.getSleepGuard()).toMatchObject({ active: false, count: 0 })
+  })
+
+  it('settings.preventIdleSleep=false：有未完成任务也一次都不启动；运行时改回开启后才启动', async () => {
+    const b = mkBlocker()
+    controller.dispose()
+    controller = makeController({ settings: { preventIdleSleep: false }, sleepBlocker: b.blocker, sleepDebounceMs: 20 })
+    await controller.openProject(1, 'alpha')
+    controller.startSleepGuard()
+    const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    // 关闭时 enabled() 在 refresh 与去抖到点都检查：没有任何会启动 blocker 的路径，等待只是给"万一启动了"留出时间
+    await new Promise((r) => setTimeout(r, 150))
+    expect(b.calls).toEqual([])
+    expect(controller.getSleepGuard()).toMatchObject({ active: false, count: 1 })
+    await controller.updateSettings({ preventIdleSleep: null }) // 恢复默认（开启）
+    await vi.waitFor(() => expect(b.calls).toEqual(['start:prevent-app-suspension']), { timeout: 10_000 })
+  })
+
+  it('被释放且 notBefore 在阈值之后的任务不计入未完成（暂停任务在 controller 加载前写好，避免中间状态）', async () => {
+    // 用独立的 BoardStore 直接在磁盘上准备数据：controller 看不到"先创建（todo）再释放"的中间状态，
+    // 否则机器很慢时去抖到点会落在释放之前，blocker 先启动再停止（TK-102）。
+    const dir = paths.projectDir('alpha')
+    const board = new BoardStore(dir, new EventLog(dir))
+    const t = await board.createTask({ title: '今晚做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await board.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    await board.updateTask(t.id, 'alpha-worker-1', { status: 'todo', note: '用户要求晚点做', notBefore: new Date(Date.now() + 8 * 3_600_000).toISOString() })
+    const b = mkBlocker()
+    controller.dispose()
+    controller = makeController({ sleepBlocker: b.blocker, sleepDebounceMs: 20 })
+    controller.windowClosed(1)
+    await controller.openProject(1, 'alpha')
+    controller.startSleepGuard() // 加载后的初始判定
+    await new Promise((r) => setTimeout(r, 150))
+    expect(b.calls).toEqual([])
+    expect(controller.getSleepGuard()).toMatchObject({ active: false, count: 0 })
+    // 对照：notBefore 在阈值内（1 小时后）的暂停任务计入，blocker 启动
+    await board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
+    const t2 = await board.createTask({ title: '一小时后做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await board.claimTask(t2.id, 'alpha-worker-1', 'task/y')
+    await board.updateTask(t2.id, 'alpha-worker-1', { status: 'todo', note: '稍后', notBefore: new Date(Date.now() + 3_600_000).toISOString() })
+    controller.startSleepGuard()
+    await vi.waitFor(() => expect(b.calls).toEqual(['start:prevent-app-suspension']), { timeout: 10_000 })
+  })
+
+  it('系统休眠恢复：休眠 ≥ 1 分钟时间线记一条并触发巡检；不足 1 分钟忽略', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.noteSystemSleep(30_000)
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('系统曾休眠'))).toBe(false)
+    await controller.noteSystemSleep(12 * 60_000)
+    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.text.includes('系统曾休眠约 12 分钟'))).toBe(true), { timeout: 10_000 })
+  })
+})
+
 describe('会话 context 占用 (TK-54)', () => {
   it('刷新：存活会话得到占用与上限（[1m] 模型用扩展窗口），随对话增长更新，/compact 后下降；离线的会话没有', async () => {
     let tokens = 62_000
@@ -489,7 +607,7 @@ describe('会话 context 占用 (TK-54)', () => {
     const ctx = await controller.resolveMcp('alpha', 'alpha-worker-1', 'tok-alpha-worker-1')
     await controller.refreshContext()
     const find = async (role: string) => (await controller.getSessions(1)).find((s) => s.role === role)
-    expect(await find('worker-1')).toMatchObject({ contextTokens: 62_000, contextLimit: 200_000 })
+    expect(await find('worker-1')).toMatchObject({ contextTokens: 62_000, contextLimit: 1_000_000, contextLimitSource: 'official' })
     tokens = 150_000
     await controller.refreshContext()
     expect((await find('worker-1'))?.contextTokens).toBe(150_000)
@@ -501,6 +619,48 @@ describe('会话 context 占用 (TK-54)', () => {
     expect((await find('worker-1'))?.contextTokens).toBeUndefined()
   })
 
+  it('真实模型（TK-89）：写入 actualModel；与配置不符时写一条事件（同一会话同一真实模型去重）', async () => {
+    let model = 'claude-sonnet-5-5'
+    controller.dispose()
+    controller = makeController({ readContext: async () => ({ tokens: 1000, at: new Date().toISOString(), model }) })
+    await controller.openProject(1, 'alpha')
+    const mismatches = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'session_env_mismatch' && e.text.includes('实际使用的模型')).map((e) => e.text)
+    const find = async (role: string) => (await controller.getSessions(1)).find((s) => s.role === role)
+    await controller.refreshContext()
+    expect((await find('worker-1'))?.actualModel).toBe('claude-sonnet-5-5')
+    // 配置为 haiku / opus 的会话（triage / architect 等）与真实的 sonnet 不符 → 报；同一真实模型再刷新不重复
+    await vi.waitFor(async () => expect((await mismatches()).some((t) => t.includes('claude-sonnet-5-5'))).toBe(true), { timeout: 10_000 })
+    await controller.refreshContext()
+    await controller.refreshContext()
+    const afterSonnet = await mismatches()
+    expect(new Set(afterSonnet).size).toBe(afterSonnet.length)
+    // 真实模型变了（第三方）：每个会话新写一条
+    model = 'glm-5.3'
+    await controller.refreshContext()
+    await vi.waitFor(async () => expect((await mismatches()).filter((t) => t.includes('glm-5.3')).length).toBeGreaterThan(0), { timeout: 10_000 })
+    const glm = (await mismatches()).filter((t) => t.includes('glm-5.3'))
+    expect(new Set(glm).size).toBe(glm.length)
+  })
+
+  it('配置了会话上限：占用按它计算（左栏百分比），超过时不扩大窗口；占用明显回落时写一条自动压缩事件（TK-95）', async () => {
+    let tokens = 380_000
+    controller.dispose()
+    controller = makeController({ readContext: async () => ({ tokens, at: new Date().toISOString() }) })
+    await controller.openProject(1, 'alpha')
+    await controller.updateSession(1, 'worker-1', { contextLimit: 400_000 })
+    const find = async () => (await controller.getSessions(1)).find((s) => s.role === 'worker-1')
+    await controller.refreshContext()
+    expect(await find()).toMatchObject({ contextTokens: 380_000, contextLimit: 400_000, contextLimitSource: 'config', contextModelWindow: 1_000_000 })
+    tokens = 450_000 // 超过上限：保持 400k，百分比 > 100%
+    await controller.refreshContext()
+    expect(await find()).toMatchObject({ contextTokens: 450_000, contextLimit: 400_000 })
+    tokens = 60_000 // 下一轮开始时 Claude Code 自动压缩
+    await controller.refreshContext()
+    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('已自动压缩 alpha-worker-1 的上下文'))).toBe(true), { timeout: 10_000 })
+    // 没有配置上限的会话不写事件
+    expect((await controller.listEvents(1)).filter((e) => e.text.includes('已自动压缩')).every((e) => e.text.includes('alpha-worker-1'))).toBe(true)
+  })
+
   it('读不到 transcript 时留空不报错；settings.contextWindow 覆盖上限', async () => {
     controller.dispose()
     controller = makeController({ readContext: async () => undefined })
@@ -509,11 +669,11 @@ describe('会话 context 占用 (TK-54)', () => {
     expect((await controller.getSessions(1)).every((s) => s.contextTokens === undefined)).toBe(true)
 
     controller.dispose()
-    controller = makeController({ settings: { contextWindow: { default: 100_000 } }, readContext: async () => ({ tokens: 50_000 }) })
+    controller = makeController({ settings: { contextWindow: { models: { sonnet: 123_456 } } }, readContext: async () => ({ tokens: 50_000 }) })
     controller.windowClosed(1)
     await controller.openProject(1, 'alpha')
     await controller.refreshContext()
-    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')).toMatchObject({ contextTokens: 50_000, contextLimit: 100_000 })
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')).toMatchObject({ contextTokens: 50_000, contextLimit: 123_456, contextLimitSource: 'override' })
   })
 
   it('没有窗口使用的项目不读取', async () => {
@@ -1142,6 +1302,7 @@ describe('release branch 项目配置（TK-66）', () => {
   const make = (settings: Record<string, unknown>): AppController =>
     makeController({ settings: { selfProject: 'alpha', ...settings }, update: { enabled: false, git } })
   const rb = async (slug: string): Promise<string | undefined> => (await new ProjectStore(paths).get(slug))?.releaseBranch
+  const rb2 = async (slug: string): Promise<unknown> => (await new ProjectStore(paths).get(slug))?.icon
 
   it('迁移：app 自身项目没有 releaseBranch 而全局设置有时写入项目配置一次；其他项目不动', async () => {
     controller.dispose()
@@ -1192,6 +1353,17 @@ describe('release branch 项目配置（TK-66）', () => {
     expect(await rb('beta')).toBe('main')
     expect((await controller.updateProjectSettings(1, { releaseBranch: null })).releaseBranch).toBeUndefined()
     expect(await rb('beta')).toBeUndefined()
+  })
+
+  it('项目图标（TK-84）：updateProjectSettings 设置 / 清除 icon 并持久化，推送给该项目窗口', async () => {
+    await controller.openProject(1, 'beta')
+    sent = []
+    const icon = { name: 'Rocket', color: '#3b6fd8' }
+    expect((await controller.updateProjectSettings(1, { icon })).icon).toEqual(icon)
+    expect(await rb2('beta')).toEqual(icon)
+    expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as { icon?: unknown }).icon).toEqual(icon)
+    expect((await controller.updateProjectSettings(1, { icon: null })).icon).toBeUndefined()
+    expect(await rb2('beta')).toBeUndefined()
   })
 
   it('Git 快照：release branch 留空不比较；设置后出现 vsRelease', async () => {
@@ -1338,6 +1510,9 @@ describe('提示词落后的会话自动重启（TK-65 接线）', () => {
     await controller.openProject(1, 'alpha')
     await waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
     expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeUndefined()
+    await controller.ptyWrite(1, 'alpha-worker-1', 'ls\r') // 未进入干预：被拒绝，也不算用户键入
+    expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeUndefined()
+    await controller.setIntervention(1, 'alpha-worker-1')
     await controller.ptyWrite(1, 'alpha-worker-1', 'ls\r')
     expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeGreaterThan(Date.now() - 5000)
     expect(controller.ptyHub.lastUserInputAt('alpha-reviewer')).toBeUndefined()
@@ -1839,6 +2014,25 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.sessionAction(1, 'worker-1', 'restart')
     expect(started).toEqual([{ name: 'alpha-worker-1', model: 'opus' }])
     await expect(controller.updateSession(1, 'ghost', { model: 'x' })).rejects.toThrow('不属于当前项目')
+  })
+
+  it('会话 contextLimit（TK-95）：校验范围与模型窗口、写配置、重启后带入启动参数；null 清除', async () => {
+    await controller.openProject(1, 'alpha')
+    const cfgOf = async () => (await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')
+    await expect(controller.updateSession(1, 'worker-1', { contextLimit: 50_000 })).rejects.toThrow('不能低于 100k')
+    await expect(controller.updateSession(1, 'worker-1', { contextLimit: 2_000_000 })).rejects.toThrow('模型窗口')
+    expect((await cfgOf())?.contextLimit).toBeUndefined()
+    // 官方模型窗口 1M：400k 合法
+    expect(await controller.updateSession(1, 'worker-1', { contextLimit: 400_000 })).toEqual({ running: true })
+    expect((await cfgOf())?.contextLimit).toBe(400_000)
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)).toMatchObject({ name: 'alpha-worker-1', contextLimit: 400_000 })
+    // 改模型时已有上限要按新模型窗口校验：第三方模型（200k）下 400k 不合法
+    await expect(controller.updateSession(1, 'worker-1', { model: 'glm-5.3' })).rejects.toThrow('模型窗口')
+    await controller.updateSession(1, 'worker-1', { contextLimit: null })
+    expect((await cfgOf())?.contextLimit).toBeUndefined()
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)?.contextLimit).toBeUndefined()
   })
 
   it('removeWorker 有未完成任务时拒绝并列出任务', async () => {

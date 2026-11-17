@@ -10,7 +10,8 @@ import {
   DEFAULT_CONTEXT_WINDOWS,
   encodeProjectDir,
   parseTranscriptTail,
-  readTail
+  readTail,
+  resolveContextLimit
 } from '../../../src/main/session/contextUsage'
 
 const assistant = (usage: Record<string, number>, extra: Record<string, unknown> = {}, ts = '2026-11-13T09:23:33.620Z'): string =>
@@ -25,7 +26,16 @@ const U = (input: number, read: number, create: number, output: number): Record<
 describe('parseTranscriptTail', () => {
   it('取最后一条主线 assistant 消息：input + cache_read + cache_creation + output', () => {
     const text = [assistant(U(1, 10, 100, 5)), JSON.stringify({ type: 'user', message: { content: 'x' } }), assistant(U(2, 96586, 563, 78), {}, '2026-11-13T10:00:00Z')].join('\n')
-    expect(parseTranscriptTail(text)).toEqual({ tokens: 2 + 96586 + 563 + 78, at: '2026-11-13T10:00:00Z' })
+    expect(parseTranscriptTail(text)).toEqual({ tokens: 2 + 96586 + 563 + 78, at: '2026-11-13T10:00:00Z', model: 'claude-haiku-5-5' })
+  })
+
+  it('真实模型取最后一条主线消息的 message.model：跳过子 agent（sidechain）与合成消息（TK-89）', () => {
+    const main = JSON.stringify({ type: 'assistant', timestamp: '2026-11-13T10:00:00Z', message: { model: 'claude-sonnet-5-5', usage: U(1, 10, 10, 5) } })
+    const side = JSON.stringify({ type: 'assistant', isSidechain: true, timestamp: '2026-11-13T10:05:00Z', message: { model: 'claude-haiku-5-5', usage: U(1, 10, 10, 5) } })
+    const synthetic = JSON.stringify({ type: 'assistant', timestamp: '2026-11-13T10:06:00Z', message: { model: '<synthetic>', usage: U(1, 1, 1, 1) } })
+    expect(parseTranscriptTail([main, side, synthetic].join('\n'))?.model).toBe('claude-sonnet-5-5')
+    const noModel = JSON.stringify({ type: 'assistant', timestamp: '2026-11-13T10:00:00Z', message: { usage: U(1, 1, 1, 1) } })
+    expect(parseTranscriptTail(noModel)).toEqual({ tokens: 4, at: '2026-11-13T10:00:00Z' })
   })
 
   it('多条消息取最后一条（/compact 后数值下降）', () => {
@@ -46,7 +56,7 @@ describe('parseTranscriptTail', () => {
       '{"type":"assistant","message":{"usage":{"input_tokens":3', // 截断
       'not json at all "usage"'
     ].join('\n')
-    expect(parseTranscriptTail(text)).toEqual({ tokens: 1005, at: '2026-11-13T09:23:33.620Z' })
+    expect(parseTranscriptTail(text)).toEqual({ tokens: 1005, at: '2026-11-13T09:23:33.620Z', model: 'claude-haiku-5-5' })
   })
 
   it('没有任何可用的 usage 返回 undefined；缺字段按 0；非法数值按 0', () => {
@@ -58,13 +68,40 @@ describe('parseTranscriptTail', () => {
 })
 
 describe('contextLimitFor / encodeProjectDir', () => {
-  it('模型名带 [1m] 为 100 万，其余 20 万；窗口可配置', () => {
+  it('官方模型（别名 / claude-* id）默认 100 万；窗口可配置（contextLimitFor 只按配置值、官方 profile 推断）', () => {
     expect(contextLimitFor('opus[1m]')).toBe(1_000_000)
     expect(contextLimitFor('claude-opus-4-5[1M]')).toBe(1_000_000)
-    expect(contextLimitFor('opus')).toBe(200_000)
-    expect(contextLimitFor('haiku')).toBe(DEFAULT_CONTEXT_WINDOWS.default)
-    expect(contextLimitFor('sonnet', { default: 123, extended: 456 })).toBe(123)
-    expect(contextLimitFor('sonnet[1m]', { default: 123, extended: 456 })).toBe(456)
+    expect(contextLimitFor('opus')).toBe(1_000_000)
+    expect(contextLimitFor('haiku')).toBe(1_000_000)
+    expect(contextLimitFor('claude-sonnet-5-5')).toBe(1_000_000)
+    expect(contextLimitFor('sonnet', { default: 123, extended: 456 })).toBe(456)
+    expect(contextLimitFor('glm-5.3', { default: 123, extended: 456 })).toBe(123)
+    expect(contextLimitFor('glm-5.3[1m]', { default: 123, extended: 456 })).toBe(456)
+  })
+
+  describe('resolveContextLimit 规则矩阵（TK-92）', () => {
+    const W = DEFAULT_CONTEXT_WINDOWS
+    it.each([
+      ['官方别名 + 官方 profile', { configured: 'opus' }, 1_000_000, 'official'],
+      ['官方 claude-* id', { configured: 'claude-haiku-5-5', officialProfile: true }, 1_000_000, 'official'],
+      ['官方别名带 [1m]（仍是官方 1M）', { configured: 'sonnet[1m]' }, 1_000_000, 'official'],
+      ['官方别名但 profile 指向第三方 base URL：按第三方，不带后缀 → 默认', { configured: 'opus', officialProfile: false }, 200_000, 'default'],
+      ['第三方 profile + [1m] 后缀 → 1M', { configured: 'opus[1m]', officialProfile: false }, 1_000_000, 'extended-suffix'],
+      ['第三方模型名不带后缀 → 默认', { configured: 'glm-5.3' }, 200_000, 'default'],
+      ['第三方模型名带 [1m] → 1M', { configured: 'glm-5.3[1m]' }, 1_000_000, 'extended-suffix'],
+      ['真实模型优先：配置 opus 实际是第三方 → 按第三方', { configured: 'opus', actual: 'glm-5.3' }, 200_000, 'default'],
+      ['真实模型优先：配置第三方名、实际是 claude-* → 官方', { configured: 'glm-5.3', actual: 'claude-sonnet-5-5' }, 1_000_000, 'official']
+    ] as const)('%s', (_name, input, limit, source) => {
+      expect(resolveContextLimit({ ...input }, W)).toEqual({ limit, source })
+    })
+
+    it('settings 按模型 id 前缀覆盖：最长前缀优先，真实模型与配置值都参与匹配，优先于官方默认', () => {
+      const windows = { ...W, models: { 'glm-5': 500_000, 'glm-5.3': 1_000_000, 'claude-haiku': 400_000 } }
+      expect(resolveContextLimit({ configured: 'glm-5.3' }, windows)).toEqual({ limit: 1_000_000, source: 'override' })
+      expect(resolveContextLimit({ configured: 'glm-5.0' }, windows)).toEqual({ limit: 500_000, source: 'override' })
+      expect(resolveContextLimit({ configured: 'haiku', actual: 'claude-haiku-5-5' }, windows)).toEqual({ limit: 400_000, source: 'override' })
+      expect(resolveContextLimit({ configured: 'opus' }, windows)).toEqual({ limit: 1_000_000, source: 'official' })
+    })
   })
 
   it('transcript 目录名：cwd 中所有非字母数字字符换成 -（与真实目录一致）', () => {
@@ -162,15 +199,15 @@ describe('ContextMonitor', () => {
     await m.tick()
     expect(reads).toEqual(['/c:sid-a', '/c:sid-b'])
     expect(sets).toEqual([
-      ['a', { tokens: 1234, limit: 200_000, at: '2026-11-13T09:00:00Z' }],
-      ['b', { tokens: 1234, limit: 1_000_000, at: '2026-11-13T09:00:00Z' }]
+      ['a', { tokens: 1234, limit: 1_000_000, limitSource: 'official', at: '2026-11-13T09:00:00Z' }],
+      ['b', { tokens: 1234, limit: 1_000_000, limitSource: 'official', at: '2026-11-13T09:00:00Z' }]
     ])
   })
 
   it('占用超过按模型名推断的上限：说明用的是更大的窗口，按扩展窗口算（避免显示 460%）', async () => {
     const sets: [string, { limit: number }][] = []
     const m = new ContextMonitor({
-      sessions: () => [rt('a', 'idle'), rt('b', 'idle', { model: 'opus[1m]' })],
+      sessions: () => [rt('a', 'idle', { model: 'glm-5.3' }), rt('b', 'idle', { model: 'opus[1m]' })],
       read: async () => ({ tokens: 921_461, at: '2026-11-13T09:00:00Z' }),
       set: (n, info) => void sets.push([n, info as { limit: number }])
     })
@@ -181,8 +218,38 @@ describe('ContextMonitor', () => {
     ])
     // 没超过时仍按模型名
     const low: [string, { limit: number }][] = []
-    await new ContextMonitor({ sessions: () => [rt('a', 'idle')], read: async () => ({ tokens: 199_999 }), set: (n, i) => void low.push([n, i as { limit: number }]) }).tick()
+    await new ContextMonitor({ sessions: () => [rt('a', 'idle', { model: 'glm-5.3' })], read: async () => ({ tokens: 199_999 }), set: (n, i) => void low.push([n, i as { limit: number }]) }).tick()
     expect(low[0][1].limit).toBe(200_000)
+  })
+
+  it('profile 指向第三方 base URL 的会话（officialProfile=false）按第三方规则；真实模型优先判断官方 / 第三方', async () => {
+    const sets: [string, { limit: number; limitSource: string }][] = []
+    const m = new ContextMonitor({
+      sessions: () => [rt('a', 'idle', { model: 'opus' }), rt('b', 'idle', { model: 'glm-5.3' })],
+      officialProfile: (s) => s.name !== 'a',
+      read: async (_cwd, sid) => (sid === 'sid-b' ? { tokens: 10, model: 'claude-sonnet-5-5' } : { tokens: 10 }),
+      set: (n, i) => void sets.push([n, i as { limit: number; limitSource: string }])
+    })
+    await m.tick()
+    expect(sets.map(([n, i]) => [n, i.limit, i.limitSource])).toEqual([
+      ['a', 200_000, 'default'], // 配置 opus，但 profile 是第三方，且没有真实模型
+      ['b', 1_000_000, 'official'] // 真实模型是 claude-* 且 profile 官方
+    ])
+  })
+
+  it('配置了会话 contextLimit（TK-95）：按它计算且不超过模型窗口，超过时不扩大窗口；来源为 config 并带模型窗口', async () => {
+    const sets: [string, { limit: number; limitSource: string; modelWindow?: number }][] = []
+    const m = new ContextMonitor({
+      sessions: () => [rt('a', 'idle'), rt('b', 'idle', { model: 'glm-5.3' }), rt('c', 'idle')],
+      configuredLimit: (s) => ({ a: 400_000, b: 500_000, c: undefined })[s.name],
+      read: async () => ({ tokens: 450_000 }),
+      set: (n, i) => void sets.push([n, i as { limit: number; limitSource: string; modelWindow?: number }])
+    })
+    await m.tick()
+    expect(sets[0]).toEqual(['a', expect.objectContaining({ limit: 400_000, limitSource: 'config', modelWindow: 1_000_000 })]) // 超过 400k 仍保持
+    // 第三方模型：实际占用 450k 超过默认 200k → 模型窗口先扩到 1M，再与配置的 500k 取小
+    expect(sets[1][1]).toMatchObject({ limit: 500_000, limitSource: 'config', modelWindow: 1_000_000 })
+    expect(sets[2][1]).toMatchObject({ limit: 1_000_000, limitSource: 'official' })
   })
 
   it('读不到时保持原值不报错；会话不再存活时清除旧数值', async () => {

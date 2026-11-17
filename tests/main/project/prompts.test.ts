@@ -683,6 +683,8 @@ describe('项目级附加提示词 (TK-44)', () => {
     const out = renderPrompt('reviewer', withExtra)
     expect(out).toContain('与上文通用规则冲突时以本节为准')
     expect(out).toContain('永不 push')
+    expect(out).toContain('scripts/release.sh')
+    expect(out).toContain('不要自行执行 `git push`')
     expect(out).toContain('--no-verify')
     expect(out).toContain('不做破坏性操作')
   })
@@ -698,6 +700,17 @@ describe('项目级附加提示词 (TK-44)', () => {
     await writePromptFiles(dir, ['reviewer', 'architect'], { ...vars, extraPrompts: { reviewer: 'REVIEWER-ONLY' } })
     expect(await readFile(promptFilePath(dir, 'reviewer'), 'utf8')).toContain('REVIEWER-ONLY')
     expect(await readFile(promptFilePath(dir, 'architect'), 'utf8')).not.toContain('REVIEWER-ONLY')
+  })
+})
+
+describe('任务暂停 / 释放（TK-88）', () => {
+  it('worker：恢复暂停的任务沿用原分支并合并主工作分支；task-manager：释放用法与 notBefore 不派', () => {
+    const w = renderPrompt('worker-1', vars)
+    expect(w).toContain('沿用已有分支')
+    expect(w).toContain('git merge develop')
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(tm).toContain('task_update(id, status="todo", note="<原因>", notBefore=')
+    expect(tm).toContain('`notBefore` 还没到的任务')
   })
 })
 

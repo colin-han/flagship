@@ -61,12 +61,26 @@ function DiscussionItem({ d }: { d: Discussion }): React.JSX.Element {
   const active = useStore((s) => s.detailRef === d.id)
   // 面板已收起、但还保留着未发送草稿：等待重启时在条目上显示橙点（见 .restart-dot）。
   const hasDraft = useStore((s) => (s.drafts[d.id] ?? '').trim() !== '')
+  const setPinned = useStore((s) => s.setDiscussionPinned)
   return (
-    <div className={`item${active ? ' active' : ''}${isAttention(d) ? ' attention' : ''}`} onClick={() => openDetail(d.id)}>
+    <div className={`item discussion-item${active ? ' active' : ''}${isAttention(d) ? ' attention' : ''}${d.pinned ? ' pinned' : ''}`} onClick={() => openDetail(d.id)}>
       <div className="item-title">
         {hasDraft ? <span className="restart-dot" title="有未发送的草稿，会阻止更新重启" /> : null}
         <span className="mono item-id">{d.id}</span>
         <span className="item-text">{d.title}</span>
+        <button
+          type="button"
+          className={`pin-btn${d.pinned ? ' on' : ''}`}
+          aria-pressed={d.pinned === true}
+          aria-label={d.pinned ? `取消 Pin ${d.id}` : `Pin ${d.id}`}
+          title={d.pinned ? '取消 Pin：恢复按定论时间归档' : 'Pin：置顶，不会被归档'}
+          onClick={(e) => {
+            e.stopPropagation() // 不触发打开详情
+            void setPinned(d.id, !d.pinned)
+          }}
+        >
+          📌
+        </button>
       </div>
       <div className="item-sub">
         <span className={`tag tag-${d.status}`}>{DISCUSSION_STATUS_LABEL[d.status]}</span>
@@ -94,9 +108,15 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         <span className="item-text">{t.title}</span>
       </div>
       <div className="item-sub">
-        <span className={`tag tag-${shown}${isRejectionAlert(t, now) ? ' tag-alert' : ''}`} title={isRejectionAlert(t, now) ? '连续被打回多次，或打回后很久没人处理' : undefined}>
-          {stageLabel(shown, hasRelease)}
-        </span>
+        {t.status === 'todo' && t.pausedReason ? (
+          <span className="tag tag-neutral" title={`已暂停：${t.pausedReason}${t.notBefore ? `（${formatMergedAt(t.notBefore)} 之前不派）` : ''}`}>
+            已暂停{t.notBefore ? ` · ${formatMergedAt(t.notBefore)} 后` : ''}
+          </span>
+        ) : (
+          <span className={`tag tag-${shown}${isRejectionAlert(t, now) ? ' tag-alert' : ''}`} title={isRejectionAlert(t, now) ? '连续被打回多次，或打回后很久没人处理' : undefined}>
+            {stageLabel(shown, hasRelease)}
+          </span>
+        )}
         {pendingRelease ? (
           <span className="mono pending-meta" title={t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : t.mergeCommit}>
             {t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit)} {formatMergedAt(t.mergedAt ?? t.updatedAt)}
