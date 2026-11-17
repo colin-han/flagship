@@ -524,7 +524,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'watcher_update',
     {
       description:
-        '修改 watcher：script（改脚本 → app 重启脚本进程）/ instructions（下一批生效，附新版全文）/ enabled（false=停用）/ 节流参数。每次改动旧版本存入 history，时间线记录谁改了什么与 diff 摘要，用户可在界面回退。仅 architect / worker / watcher 可用',
+        '修改 watcher：script（改脚本 → 已有批准失效，脚本进程停止，需用户在界面重新批准后才重新运行）/ instructions（下一批生效，附新版全文）/ enabled（false=停用）/ 节流参数。每次改动旧版本存入 history，时间线记录谁改了什么与 diff 摘要，用户可在界面回退。仅 architect / worker / watcher 可用',
       inputSchema: { name: z.string(), script: z.string().optional(), instructions: z.string().optional(), enabled: z.boolean().optional(), ...throttleInput }
     },
     ({ name, ...patch }) =>
