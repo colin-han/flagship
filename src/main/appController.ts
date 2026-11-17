@@ -53,7 +53,7 @@ import { parseMentions } from '../shared/mentions'
 import { createProject, sessionNamesOf } from './project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
-import { isWorker, validateWorkerName } from '../shared/roles'
+import { isWorker, roleGroup, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
@@ -85,7 +85,7 @@ import {
   shouldReview
 } from './project/taskReview'
 import { formatWindow, inWindow } from '../shared/schedule'
-import { dispatchMessage, scheduleEndMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
+import { dispatchMessage, scheduleEndMessage, dispatchSignature, OCCUPYING, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
 import { connectedCount, type LoadingState } from '../shared/loading'
 import { checkReleases, commitOf } from './project/releaseTracking'
 import { effectiveReleaseBranch } from '../shared/release'
@@ -698,7 +698,21 @@ export class AppController {
     })
     const stale = new StaleRestarter({
       enabled: () => this.deps.settings.autoRestartStaleSessions ?? true,
-      sessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, status: s.status, promptStale: s.promptStale, authRequired: s.authRequired, stuckMinutes: s.stuckMinutes })),
+      sessions: async () => {
+        const tasks = await ctx.board.listTasks().catch(() => [])
+        const occupied = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
+        return ctx.sessions.list().map((s) => ({
+          name: s.name,
+          role: s.role,
+          status: s.status,
+          promptStale: s.promptStale,
+          authRequired: s.authRequired,
+          stuckMinutes: s.stuckMinutes,
+          isWorker: roleGroup(s.role) === 'worker',
+          occupied: occupied.has(s.name),
+          merging: s.merging !== undefined
+        }))
+      },
       // 正在干预的会话视为"用户刚刚在键入"：不会被自动重启（TK-65）
       lastUserInputAt: (name) => (this.interventions.isActive(name) ? Date.now() : this.ptyHub.lastUserInputAt(name)),
       hasPendingInjection: (name) => (name === ctx.triageName ? ctx.bridge.pending > 0 : false) || (ctx.injectors.get(name)?.pending ?? 0) > 0,
@@ -751,6 +765,10 @@ export class AppController {
       this.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.sleepGuard.refresh()
+      // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
+      if (e.kind === 'task_updated' && this.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {
+        ctx.stale.tick().catch((err: unknown) => console.error('[自动重启] 任务边界检查失败：', errMsg(err)))
+      }
     }
     ctx.events.on('event', ctx.pushListener)
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
@@ -1842,7 +1860,7 @@ export class AppController {
     if (!name) return
     const tasks = await ctx.board.listTasks()
     const workers = ctx.cfg.sessions.filter(isWorker).map((s) => ({ name: ctx.sessionNames[s.role], taskFilter: s.taskFilter }))
-    const idle = idleWorkers(workers, ctx.sessions.list(), tasks)
+    const idle = idleWorkers(workers, ctx.sessions.list(), tasks, this.autoRestartStale())
     const todos = pendingTasks(tasks, now)
     const signature = dispatchSignature(idle, todos)
     const last = this.dispatchState.get(ctx.cfg.slug)
@@ -2269,7 +2287,12 @@ export class AppController {
     return report
   }
 
-  // ---- 提示词落后的会话自动重启（TK-65） ----
+  // ---- 提示词落后的会话自动重启（TK-65；worker 改为任务边界 TK-107） ----
+
+  /** 自动重启落后会话是否开启（设置 autoRestartStaleSessions，默认开）。 */
+  private autoRestartStale(): boolean {
+    return this.deps.settings.autoRestartStaleSessions ?? true
+  }
 
   private staleTimer: ReturnType<typeof setInterval> | undefined
 
@@ -2604,6 +2627,7 @@ export class AppController {
       memory: ctx.memory,
       onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role),
       resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.gitDeps()),
+      autoRestartStale: () => this.autoRestartStale(),
       restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session })
     }
   }

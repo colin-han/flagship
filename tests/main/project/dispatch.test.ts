@@ -111,3 +111,23 @@ describe('执行时段（TK-103）', () => {
     expect(m).toContain('yes')
   })
 })
+
+describe('版本落后的 worker 待重启期间不派新任务（TK-107）', () => {
+  const staleSess = (name: string, status: SessionStatus, promptStale: boolean): SessionRuntime => ({ ...sess(name, status), promptStale }) as SessionRuntime
+  it('skipStale：落后的 idle worker 不算闲置；自动重启关闭时不跳过（否则永远派不出去）', () => {
+    const sessions = [staleSess('w1', 'idle', true), staleSess('ui', 'idle', false)]
+    expect(idleWorkers(workers, sessions, [], true).map((w) => w.name)).toEqual(['ui'])
+    expect(idleWorkers(workers, sessions, [], false).map((w) => w.name)).toEqual(['w1', 'ui'])
+    expect(idleWorkers(workers, sessions, []).map((w) => w.name)).toEqual(['w1', 'ui']) // 缺省不跳过
+  })
+  it('worker_list 标出"待重启"且闲置为否；重启完成（不再落后）后恢复闲置', () => {
+    const ws = [{ name: 'w1', model: 'm', status: 'idle' as SessionStatus }]
+    const stale = workerListText(ws, [staleSess('w1', 'idle', true)], [])
+    expect(stale).toContain('待重启')
+    expect(stale).toContain('闲置：否')
+    const fresh = workerListText(ws, [staleSess('w1', 'idle', false)], [])
+    expect(fresh).not.toContain('待重启')
+    expect(fresh).toContain('闲置：是')
+    expect(workerListText(ws, [staleSess('w1', 'idle', true)], [], false)).toContain('闲置：是')
+  })
+})
