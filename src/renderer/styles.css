@@ -595,3 +595,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .dcard-body.clamped { max-height: 11em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .entry-body .markdown h1, .entry-body .markdown h2, .entry-body .markdown h3, .entry-body .markdown h4, .entry-body .markdown h5, .entry-body .markdown h6,
 .dcard-question .markdown h1, .dcard-question .markdown h2, .dcard-question .markdown h3, .dcard-question .markdown h4 { font-size: 13px; font-weight: 700; margin: 8px 0 4px; }
+.restart-notice.clickable { cursor: pointer; }
+.restart-notice.clickable:hover { background: var(--bg-hover); }
+@keyframes blocker-flash { 0%, 100% { box-shadow: none; } 30%, 70% { box-shadow: 0 0 0 3px var(--orange); } }
+.blocker-flash { animation: blocker-flash 1.2s ease-in-out; }
