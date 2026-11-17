@@ -20,6 +20,7 @@ import {
   type SaveMemoryResult,
   type SessionAction,
   type SettingsView,
+  type TaskTimingPatch,
   type UpdateState
 } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
@@ -69,6 +70,7 @@ import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, resolveCo
 import { contextLimitProblem } from '../shared/contextLimit'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
 import { execSnapshot, formatExecStats, resetExecStats, takeLogWindow } from './execStats'
+import { currentToolsVersion } from './mcp/toolsVersion'
 import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from './session/agentsPoller'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
@@ -218,6 +220,8 @@ export interface AppControllerDeps {
   release?: ReleaseDeps
   /** 测试注入：读取会话 transcript 得到 context 占用（缺省读 ~/.claude/projects） */
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
+  /** 测试注入：MCP 工具定义版本（缺省按当前注册的工具计算） */
+  toolsVersion?: () => Promise<string>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
   probeMcp?: () => Promise<boolean>
   /** 阻止系统空闲休眠（Electron 的 powerSaveBlocker）；缺省不阻止（测试 / 非 Electron 环境） */
@@ -656,7 +660,12 @@ export class AppController {
       writeMcpConfig: (sessionName, token) =>
         writeMcpConfig(dir, { port: paths.mcpPort, project: cfg.slug, session: sessionName, token }),
       promptFileFor: (role) => promptFilePath(dir, role),
-      promptVersionFor: (role) => readPromptVersion(dir, role),
+      // 会话版本 = 提示词哈希 + MCP 工具定义版本（TK-106）：app 升级后工具参数变了，已运行的会话仍持有旧 schema，
+      // 按提示词落后同样处理（空闲时自动重启，--resume 后会重新拉取工具列表）。
+      promptVersionFor: async (role) => {
+        const prompt = await readPromptVersion(dir, role)
+        return prompt === undefined ? undefined : `${prompt}+${await (this.deps.toolsVersion ?? currentToolsVersion)()}`
+      },
       initialPromptFor,
       sessionEnv: this.sessionEnv,
       followUserStatusLine: () => this.deps.settings.backgroundStatusLine === true
@@ -1925,6 +1934,15 @@ export class AppController {
     const task = await ctx.board.getTask(taskId)
     if (task.status !== 'merged' || !task.mergeUnknown) throw new Error(`任务 ${taskId} 不是"无法判定合并提交"的已合并任务，不能手动标为已完成`)
     await ctx.board.markReleased([taskId], USER, releaseBranch, '手动标记')
+  }
+
+  /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：不受角色限制；校验与写进展 / 事件由 BoardStore 负责。 */
+  async updateTaskTiming(windowId: WindowId, taskId: string, patch: TaskTimingPatch): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    await ctx.board.updateTask(taskId, USER, {
+      ...(patch.schedule !== undefined ? { schedule: patch.schedule } : {}),
+      ...(patch.notBefore !== undefined ? { notBefore: patch.notBefore ?? '' } : {})
+    })
   }
 
   // ---- Git 状态段（TK-66，只读；唯一会写的是 fetch 更新远端跟踪引用） ----

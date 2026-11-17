@@ -34,6 +34,7 @@ import {
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
+import { TaskTimingEditor } from './TaskTimingEditor'
 import { useNow } from '../useNow'
 
 const APP_ACTOR = 'flagship-app'
@@ -193,6 +194,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         {t.mergeCommit ? <Field label="合并提交"><span className="mono">{shortCommit(t.mergeCommit)}</span>{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
         {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
       </div>
+      <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
       {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
         <div className="drawer-review-note">
           <div className="field-label">无法判定合并提交</div>

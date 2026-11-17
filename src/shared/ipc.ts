@@ -10,6 +10,7 @@ import type {
   ExtraPrompts,
   FlagshipEvent,
   ProjectConfig,
+  TaskSchedule,
   SessionConfig,
   SessionRuntime,
   SettingsPatch,
@@ -101,6 +102,13 @@ export interface DevelopSyncResult {
 export interface PushResult {
   status: 'pushed' | 'skipped' | 'failed'
   reason?: string
+}
+
+/** 任务详情里对执行时段 / notBefore 的修改：不传不变；null 清除 */
+export interface TaskTimingPatch {
+  schedule?: TaskSchedule | null
+  /** ISO 时间 */
+  notBefore?: string | null
 }
 
 export type ReleaseState =
@@ -202,6 +210,8 @@ export interface FlagshipApi {
   gitFetch(): Promise<void>
   /** 把"无法判定合并提交"的已合并任务手动标为已完成 */
   markTaskReleased(taskId: string): Promise<void>
+  /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
+  updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
   /** 加载失败后重试 */
   retryLoading(): Promise<void>
   /** 放弃加载（失败页【打开其他项目】）：清除加载状态，回到项目选择界面 */
@@ -329,6 +339,7 @@ export const IPC = {
   compareGitBranches: 'flagship:compareGitBranches',
   gitFetch: 'flagship:gitFetch',
   markTaskReleased: 'flagship:markTaskReleased',
+  updateTaskTiming: 'flagship:updateTaskTiming',
   retryLoading: 'flagship:retryLoading',
   dismissLoading: 'flagship:dismissLoading',
   openLogs: 'flagship:openLogs',

@@ -2162,3 +2162,52 @@ describe('任务执行时段（TK-103）', () => {
     await vi.waitFor(() => expect(tm().some((w) => w.includes('执行时段已结束'))).toBe(true))
   })
 })
+
+describe('会话版本含 MCP 工具定义版本（TK-106）', () => {
+  const recordVersion = async (): Promise<string | undefined> => {
+    const rec = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { promptVersion?: string }>
+    return rec['alpha-worker-1']?.promptVersion
+  }
+
+  it('启动时记录的版本 = 提示词哈希 + 工具版本；工具版本变化后重启记录随之变化（落后的会话会被标为需重启）', async () => {
+    controller.dispose()
+    controller = makeController({ toolsVersion: async () => 'tools-v1' })
+    controller.windowClosed(1)
+    await controller.openProject(1, 'alpha')
+    await controller.restartAllSessions(1)
+    expect(await recordVersion()).toMatch(/^[0-9a-f]+\+tools-v1$/)
+
+    controller.dispose()
+    controller = makeController({ toolsVersion: async () => 'tools-v2' })
+    controller.windowClosed(1)
+    await controller.openProject(1, 'alpha')
+    await controller.restartAllSessions(1)
+    expect(await recordVersion()).toMatch(/^[0-9a-f]+\+tools-v2$/)
+  })
+})
+
+describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
+  const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+
+  it('设置 / 清除执行时段与 notBefore，写进展与事件（actor=user）；非法窗口报错；非 todo 不能改 notBefore', async () => {
+    await controller.openProject(1, 'alpha')
+    const b = await board()
+    const t = await b?.createTask({ title: 'TK 压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    const id = t?.id ?? ''
+    const nb = new Date(2026, 10, 17, 18, 0).toISOString()
+    await controller.updateTaskTiming(1, id, { schedule: { window: '18:00-09:00' }, notBefore: nb })
+    let cur = await b?.getTask(id)
+    expect(cur).toMatchObject({ schedule: { window: '18:00-09:00' }, notBefore: nb })
+    expect(cur?.body).toContain('user：执行时段 无 → 18:00–09:00')
+    expect((await controller.listEvents(1)).some((e) => e.ref === id && e.actor === 'user' && e.text.includes('更新任务'))).toBe(true)
+    await controller.updateTaskTiming(1, id, { schedule: null, notBefore: null })
+    cur = await b?.getTask(id)
+    expect(cur?.schedule).toBeUndefined()
+    expect(cur?.notBefore).toBeUndefined()
+    await expect(controller.updateTaskTiming(1, id, { schedule: { window: 'bad' } })).rejects.toThrow('HH:MM-HH:MM')
+    await b?.claimTask(id, 'alpha-worker-1', 'task/x')
+    await expect(controller.updateTaskTiming(1, id, { notBefore: nb })).rejects.toThrow('只有 todo')
+    await controller.updateTaskTiming(1, id, { schedule: { window: '20:00-06:00' } }) // 执行中的任务仍可改执行时段
+    expect((await b?.getTask(id))?.schedule).toEqual({ window: '20:00-06:00' })
+  })
+})

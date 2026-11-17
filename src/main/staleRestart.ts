@@ -83,7 +83,7 @@ export class StaleRestarter {
     try {
       await this.deps.restart(target.role)
       this.idleSince.delete(target.name)
-      this.deps.log(`已自动重启 ${target.name}（提示词已更新）`)
+      this.deps.log(`已自动重启 ${target.name}（提示词或 MCP 工具定义已更新）`)
       return target.role
     } catch (e) {
       this.deps.onError?.(`自动重启 ${target.name} 失败：${e instanceof Error ? e.message : String(e)}`)
