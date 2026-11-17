@@ -13,6 +13,7 @@ import {
   type CreateProjectOptions,
   type CreateProjectResult,
   type InstallOutcome,
+  type ClaudeMemoryView,
   type MemoryView,
   type ReleaseLevel,
   type ReleaseOutcome,
@@ -93,7 +94,8 @@ import { isFileIcon, normalizeIcon } from '../shared/projectIcon'
 import { IconFileCache, listIconCandidates, relativeInRepo } from './project/iconFile'
 import type { IconDataResult } from '../shared/projectIcon'
 import { InterventionTracker } from './session/intervention'
-import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from './git/gitStatus'
+import { claudeMemoryDir, readClaudeMemoryDir, repoRootFromCommonDir } from './project/claudeMemory'
+import { compareBranches, fetchRemote, listBranches, realRun, snapshotProject, type GitDeps } from './git/gitStatus'
 import type { BranchCompare, GitSnapshot } from '../shared/git'
 import path from 'node:path'
 import { Releaser } from './update/release'
@@ -1468,6 +1470,36 @@ export class AppController {
 
   private requireRole(ctx: ProjectContext, role: string): void {
     if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+  }
+
+  /** 会话 cwd 对应的 git 主仓库根（worktree 也指向主仓库）；按 cwd 缓存，求不出时回退项目 repoPath。 */
+  private readonly repoRootCache = new Map<string, string>()
+
+  private async claudeMemoryDirOf(ctx: ProjectContext, role: string): Promise<string> {
+    const cwd = ctx.sessions.list().find((r) => r.role === role)?.cwd || ctx.cfg.repoPath
+    let root = this.repoRootCache.get(cwd)
+    if (root === undefined) {
+      try {
+        root = repoRootFromCommonDir(await (this.gitDeps()?.run ?? realRun)(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']))
+      } catch {
+        root = ctx.cfg.repoPath
+      }
+      this.repoRootCache.set(cwd, root)
+    }
+    return claudeMemoryDir(root)
+  }
+
+  async readClaudeMemory(windowId: WindowId, role: string): Promise<ClaudeMemoryView> {
+    const ctx = this.requireBound(windowId)
+    this.requireRole(ctx, role)
+    return readClaudeMemoryDir(await this.claudeMemoryDirOf(ctx, role))
+  }
+
+  async openClaudeMemoryDir(windowId: WindowId, role: string): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    this.requireRole(ctx, role)
+    const dir = await this.claudeMemoryDirOf(ctx, role)
+    if (await stat(dir).then((s) => s.isDirectory(), () => false)) this.deps.host.openPath?.(dir)
   }
 
   async getMemory(windowId: WindowId, role: string): Promise<MemoryView> {
