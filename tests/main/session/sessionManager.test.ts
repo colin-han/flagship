@@ -422,6 +422,88 @@ describe('SessionManager', () => {
     expect(texts.some((t) => t.includes('offline'))).toBe(true)
   })
 
+  describe('休眠：守护进程回收空闲会话（TK-125）', () => {
+    const MIN = 60_000
+    const idleThenGone = async (idleMin: number, last: 'idle' | 'busy' = 'idle'): Promise<SessionManager> => {
+      await seedRecords('flagship-triage')
+      fake()
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      const m = make()
+      m.startPolling()
+      await tick(m)
+      expect(statusOf(m)).toBe('idle')
+      if (last === 'busy') {
+        alive = [entry('flagship-triage', { status: 'busy' })]
+        await tick(m)
+      }
+      vi.setSystemTime(Date.now() + idleMin * MIN)
+      alive = []
+      await tick(m)
+      return m
+    }
+
+    it('空闲满 50 分钟后消失 → dormant（不是 offline），保留 sessionId 以便恢复', async () => {
+      const m = await idleThenGone(51)
+      expect(statusOf(m)).toBe('dormant')
+      expect(m.list().find((s) => s.role === 'triage')).toMatchObject({ bgId: undefined })
+      const texts = (await events.list()).filter((e) => e.kind === 'session_status').map((e) => e.text)
+      expect(texts.some((t) => t.includes('idle → dormant'))).toBe(true)
+      // 之后继续轮询仍是 dormant，不会变 offline
+      await tick(m)
+      await tick(m)
+      expect(statusOf(m)).toBe('dormant')
+      m.stopPolling()
+    })
+
+    it('空闲不足 50 分钟就消失（崩溃 / 外部停止）→ offline；忙碌中消失 → offline', async () => {
+      const a = await idleThenGone(10)
+      expect(statusOf(a)).toBe('offline')
+      a.stopPolling()
+      vi.useRealTimers()
+      const b = await idleThenGone(120, 'busy')
+      expect(statusOf(b)).toBe('offline')
+      b.stopPolling()
+    })
+
+    it('界面手动停止 → offline（即便空闲了很久）', async () => {
+      await seedRecords('flagship-triage')
+      fake()
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      const m = make()
+      m.startPolling()
+      await tick(m)
+      vi.setSystemTime(Date.now() + 90 * MIN)
+      await m.stop('triage')
+      alive = []
+      await tick(m)
+      expect(statusOf(m)).toBe('offline')
+      m.stopPolling()
+    })
+
+    it('wake：休眠会话以 --resume 启动（带原 sessionId）；非休眠为 no-op；唤醒失败 → failed', async () => {
+      const m = await idleThenGone(60)
+      expect(statusOf(m)).toBe('dormant')
+      await m.wake('triage')
+      expect(starts).toHaveLength(1)
+      expect(starts[0].resumeSessionId).toBe('sid-flagship-triage')
+      expect(statusOf(m)).toBe('starting')
+      const texts = (await events.list()).map((e) => e.text)
+      expect(texts.some((t) => t.includes('自动唤醒'))).toBe(true)
+      await m.wake('triage') // 已不是休眠：不会再启动
+      expect(starts).toHaveLength(1)
+      m.stopPolling()
+    })
+
+    it('唤醒失败：状态 failed 并记 error 事件', async () => {
+      const m = await idleThenGone(60)
+      startError = new Error('boom')
+      await m.wake('triage')
+      expect(statusOf(m)).toBe('failed')
+      expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('启动失败'))).toBe(true)
+      m.stopPolling()
+    })
+  })
+
   describe('提示词版本检测 (TK-55)', () => {
     let current: string | undefined
     const stale = (m: SessionManager, role: string): boolean | undefined => m.list().find((s) => s.role === role)?.promptStale

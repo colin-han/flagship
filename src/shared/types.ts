@@ -214,7 +214,8 @@ export interface FlagshipEvent {
   text: string
 }
 
-export type SessionStatus = 'busy' | 'idle' | 'waiting' | 'offline' | 'starting' | 'failed'
+/** dormant（休眠）：空闲满约 60 分钟被 Claude Code 守护进程回收；不是异常，有活时由 app 自动 --resume 唤醒 */
+export type SessionStatus = 'busy' | 'idle' | 'waiting' | 'offline' | 'starting' | 'failed' | 'dormant'
 /** 游离会话（TK-70）：与受管会话同名、但不受 app 管理的后台会话。 */
 export interface StrayInfo {
   id: string

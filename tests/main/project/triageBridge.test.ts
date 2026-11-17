@@ -254,3 +254,20 @@ describe('TriageBridge', () => {
     expect(unwrap(writes[0].text)).toContain('订阅者：（无）')
   })
 })
+
+describe('TriageBridge：triage 休眠时先唤醒（TK-125）', () => {
+  it('用户输入遇到 dormant → 触发 wake 并排队；唤醒后 flush 写出', () => {
+    let status: SessionStatus = 'dormant'
+    const writes: string[] = []
+    let wakes = 0
+    const bridge = new TriageBridge({ write: (_n, t) => void writes.push(t), triageName: 'flagship-triage', getStatus: () => status, wake: () => void (wakes += 1) })
+    bridge.userInput('你好', 1)
+    expect(wakes).toBe(1)
+    expect(writes).toEqual([])
+    expect(bridge.pending).toBe(1)
+    status = 'idle'
+    bridge.flush()
+    expect(writes).toHaveLength(1)
+    expect(unwrap(writes[0])).toBe('[input #1]\n你好')
+  })
+})

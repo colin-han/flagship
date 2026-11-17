@@ -46,6 +46,8 @@ export function withSessionHistory(prev: SessionRecord | undefined, next: Sessio
 }
 
 export interface SessionManagerDeps {
+  /** 空闲多久后消失算被守护进程回收（默认 50 分钟；测试用） */
+  dormantIdleMs?: number
   cli: ClaudeCli
   events: EventLog
   paths: AppPaths
@@ -79,6 +81,8 @@ const ACTOR = 'flagship'
 /** `claude stop` 找不到后台会话时的输出（会话本就不存在）。 */
 const NO_SUCH_JOB = /No job matching/i
 const START_GRACE_MS = 30_000
+/** 守护进程按空闲回收 bg 会话（约 60 分钟）：会话在空闲 ≥ 此时长后从列表里消失，判为休眠而非离线 */
+const DORMANT_IDLE_MS = 50 * 60_000
 const QUIET: ReadonlySet<SessionStatus> = new Set(['busy', 'idle'])
 
 function errMsg(e: unknown): string {
@@ -104,6 +108,8 @@ export class SessionManager extends EventEmitter {
   private records: Record<string, SessionRecord> = {}
   private recordsLoaded = false
   private readonly startedAt = new Map<string, number>()
+  /** 会话进入 idle 的时刻（role → ms）；用于区分守护进程的空闲回收与崩溃 */
+  private readonly idleSince = new Map<string, number>()
   /** 用户选了「忽略」的游离会话 id（本次运行不再弹框） */
   private readonly strayIgnored = new Set<string>()
   /** 已写过事件的游离会话 id（每个只记一次） */
@@ -601,6 +607,16 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /** 唤醒休眠会话（--resume 恢复上下文）；非休眠状态为 no-op。失败体现为 failed（由 watchdog 告警）。 */
+  wake(role: string): Promise<void> {
+    this.runtimeOf(role)
+    return this.serial(role, async () => {
+      if (this.runtimeOf(role).status !== 'dormant') return
+      await this.logEvent('session_status', this.runtimeOf(role).name, `会话 ${this.runtimeOf(role).name} 有工作要处理，自动唤醒（休眠 → 恢复）`).catch(() => undefined)
+      await this.doStart(role, false)
+    })
+  }
+
   restart(role: string): Promise<void> {
     this.runtimeOf(role)
     return this.serial(role, async () => {
@@ -689,7 +705,7 @@ export class SessionManager extends EventEmitter {
             changed = true
           }
           if (next !== 'starting') this.startedAt.delete(role)
-        } else if (before === 'failed') {
+        } else if (before === 'failed' || before === 'dormant') {
           continue
         } else if (before === 'starting') {
           if (Date.now() - (this.startedAt.get(role) ?? 0) < START_GRACE_MS) continue
@@ -699,12 +715,17 @@ export class SessionManager extends EventEmitter {
           changed = true
           await this.logEvent('error', rt.name, rt.error)
           continue
+        } else if (before === 'idle' && !this.chains.has(role) && Date.now() - (this.idleSince.get(role) ?? Date.now()) >= (this.deps.dormantIdleMs ?? DORMANT_IDLE_MS)) {
+          next = 'dormant' // 空闲很久后消失 = 守护进程回收（用户手动停止走 doStop，崩溃通常发生在忙碌时）
         } else {
           next = 'offline'
         }
+        if (next === 'idle') {
+          if (before !== 'idle' || !this.idleSince.has(role)) this.idleSince.set(role, Date.now())
+        } else this.idleSince.delete(role)
         if (next !== before) {
           rt.status = next
-          if (next === 'offline') {
+          if (next === 'offline' || next === 'dormant') {
             rt.bgId = undefined
             delete rt.pid
             delete rt.longRunning
