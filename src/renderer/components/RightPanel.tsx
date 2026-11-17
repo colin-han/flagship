@@ -10,6 +10,7 @@ import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '
 import { displayStatus, formatMergedAt, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useNow } from '../useNow'
+import { scheduleBadge } from '../scheduleLogic'
 import { splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
@@ -93,6 +94,7 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === t.id)
   const stalledMs = stalledForMs(t, now)
+  const badge = scheduleBadge(t, now)
   const sessions = useStore((s) => s.sessions)
   const shown = displayStatus(t, sessions) // 历史 claimed 且负责人在忙：显示为"执行中"
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
@@ -120,6 +122,11 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         {pendingRelease ? (
           <span className="mono pending-meta" title={t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : t.mergeCommit}>
             {t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit)} {formatMergedAt(t.mergedAt ?? t.updatedAt)}
+          </span>
+        ) : null}
+        {badge ? (
+          <span className={`tag tag-neutral${badge.waiting ? ' tag-waiting' : ''}`} title={badge.title} data-testid="schedule-badge">
+            {badge.text}
           </span>
         ) : null}
         {showsRejection(t) && t.lastRejection ? <span className="tag tag-neutral">{REJECTION_LABEL[t.lastRejection.reason]}</span> : null}

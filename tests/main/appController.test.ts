@@ -2104,3 +2104,61 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(started.map((s) => s.name).sort()).toEqual(ROLES.map((r) => `alpha-${r}`).sort())
   })
 })
+
+describe('任务执行时段（TK-103）', () => {
+  const MIN = 60_000
+  const tm = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-worker-1:'))
+  const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+  /** 一个本机时区 12:00 的时刻（窗口 18:00-09:00 之外）与 19:00（窗口之内） */
+  const noon = new Date(2026, 10, 17, 12, 0, 0).getTime()
+  const evening = new Date(2026, 10, 17, 19, 0, 0).getTime()
+
+  async function setup(): Promise<string> {
+    await controller.openProject(1, 'alpha')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h')
+    const b = await board()
+    const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
+    await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
+    return t?.id ?? ''
+  }
+
+  it('窗口结束时注入暂停通知给负责人一次；窗口内不打扰；review 状态不处理', async () => {
+    const id = await setup()
+    await controller.checkSchedules(evening) // 窗口内
+    expect(tm().some((w) => w.includes('执行时段已结束'))).toBe(false)
+    await controller.checkSchedules(noon) // 窗口已结束
+    await vi.waitFor(() => expect(tm().filter((w) => w.includes(`${id} 的执行时段已结束（18:00–09:00）`))).toHaveLength(1))
+    await controller.checkSchedules(noon + MIN) // 不重复
+    expect(tm().filter((w) => w.includes('执行时段已结束'))).toHaveLength(1)
+    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.ref === id && e.text.includes('执行时段已结束'))).toBe(true))
+
+    // review 中的任务：不处理
+    const b = await board()
+    await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
+    ptyWrites = []
+    await controller.checkSchedules(noon + 30 * MIN)
+    expect(tm()).toEqual([])
+  })
+
+  it('通知 10 分钟后仍是 in_progress：写一条告警事件（不强制终止），只告警一次；释放后清除记录', async () => {
+    const id = await setup()
+    await controller.checkSchedules(noon)
+    await controller.checkSchedules(noon + 9 * MIN)
+    const warns = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.text.includes('执行时段已结束仍在执行')).map((e) => e.text)
+    expect(await warns()).toEqual([])
+    await controller.checkSchedules(noon + 11 * MIN)
+    await vi.waitFor(async () => expect(await warns()).toHaveLength(1))
+    expect((await warns())[0]).toContain(id)
+    await controller.checkSchedules(noon + 40 * MIN)
+    expect(await warns()).toHaveLength(1)
+    // 释放后记录清除：下个窗口结束时重新通知
+    const b = await board()
+    await b?.updateTask(id, 'alpha-worker-1', { status: 'todo', note: '窗口结束，释放' })
+    await controller.checkSchedules(noon + 50 * MIN)
+    await b?.claimTask(id, 'alpha-worker-1', 'task/x')
+    ptyWrites = []
+    await controller.checkSchedules(noon + 60 * MIN)
+    await vi.waitFor(() => expect(tm().some((w) => w.includes('执行时段已结束'))).toBe(true))
+  })
+})

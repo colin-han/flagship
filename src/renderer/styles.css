@@ -569,3 +569,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .icon-candidate { max-width: 100%; padding: 2px 8px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; cursor: pointer; color: var(--text-dim); font: 11px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-candidate:hover:not(:disabled) { color: var(--text); background: var(--bg-hover); }
 .icon-candidate.on { color: var(--text); border-color: var(--accent); }
+
+/* 任务执行时段（TK-103）：窗口外等待执行时用灰色 */
+.tag-waiting { color: var(--text-dim); opacity: 0.8; }

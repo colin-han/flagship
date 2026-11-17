@@ -82,7 +82,8 @@ import {
   SessionInjector,
   shouldReview
 } from './project/taskReview'
-import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
+import { formatWindow, inWindow } from '../shared/schedule'
+import { dispatchMessage, scheduleEndMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from './project/dispatch'
 import { connectedCount, type LoadingState } from '../shared/loading'
 import { checkReleases, commitOf } from './project/releaseTracking'
 import { effectiveReleaseBranch } from '../shared/release'
@@ -119,6 +120,8 @@ const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
+/** 执行时段结束后，负责人仍未释放任务多久就告警 */
+const SCHEDULE_GRACE_MS = 10 * 60_000
 const STALE_CHECK_MS = 15_000
 const CONTEXT_CHECK_MS = 15_000
 
@@ -343,6 +346,9 @@ export class AppController {
   private checkingReviews = false
   private readonly dispatchState = new Map<string, { signature: string; at: number }>()
   private checkingDispatch = false
+  private checkingSchedules = false
+  /** 已通知窗口结束的任务（key = slug:任务号）：通知时刻与是否已告警 */
+  private readonly scheduleState = new Map<string, { noticeAt: number; warned: boolean }>()
   private checkingReleased = false
   private releasedTimer: ReturnType<typeof setInterval> | undefined
   /** 项目 → 上次自动 fetch 的时间 */
@@ -1747,9 +1753,57 @@ export class AppController {
     this.releasedTimer ??= setInterval(() => void this.checkReleased(), 15_000)
     this.reviewTimer ??= setInterval(() => {
       void this.checkTaskReviews()
+      void this.checkSchedules()
       void this.checkDispatch()
       void this.checkAutoFetch()
     }, REVIEW_CHECK_MS)
+  }
+
+  /**
+   * 执行时段（TK-103）：窗口已结束但仍处于 in_progress 的任务 → 经注入队列让负责人 5 分钟内找安全停点并释放（app 会在下一个窗口再派）；
+   * 通知 10 分钟后仍是 in_progress → 写一条告警并通知用户（不强制终止）。review 中的任务不处理（负责人可能正在等合并）。
+   * 窗口开始时的派单由 checkDispatch 完成（pendingTasks 会把进入窗口的 todo 纳入待派集合，签名变化立即触发）。
+   */
+  async checkSchedules(now: number = Date.now()): Promise<void> {
+    if (this.checkingSchedules) return
+    this.checkingSchedules = true
+    try {
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          await this.scheduleOf(ctx, now)
+        } catch (e) {
+          console.error(`[执行时段] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingSchedules = false
+    }
+  }
+
+  private async scheduleOf(ctx: ProjectContext, now: number): Promise<void> {
+    const slug = ctx.cfg.slug
+    const tasks = await ctx.board.listTasks()
+    const live = new Set<string>()
+    for (const t of tasks) {
+      if (!t.schedule || t.status !== 'in_progress' || !t.assignee || inWindow(t.schedule, now)) continue
+      const key = `${slug}:${t.id}`
+      live.add(key)
+      const window = `${formatWindow(t.schedule)}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}`
+      const st = this.scheduleState.get(key)
+      if (!st) {
+        this.scheduleState.set(key, { noticeAt: now, warned: false })
+        this.injectorFor(ctx, t.assignee).enqueueOnce(`schedule-end:${t.id}`, scheduleEndMessage(t.id, window))
+        ctx.events
+          .append({ actor: APP_EVENT_ACTOR, kind: 'task_updated', ref: t.id, text: `${t.id} 的执行时段已结束（${window}），已通知 ${t.assignee} 暂停并释放` })
+          .catch((e: unknown) => console.error('[执行时段] 写入事件失败：', errMsg(e)))
+      } else if (!st.warned && now - st.noticeAt >= SCHEDULE_GRACE_MS) {
+        st.warned = true
+        this.reportWatchdog({ slug, session: t.assignee, label: '执行时段已结束仍在执行', detail: `${t.id} 的执行时段（${window}）已结束超过 ${Math.round(SCHEDULE_GRACE_MS / 60_000)} 分钟，${t.assignee} 仍未释放任务；不会强制终止，请查看` })
+      }
+    }
+    // 已释放 / 完成 / 又进入窗口的任务：清除记录（下个窗口结束时重新通知）。
+    for (const key of [...this.scheduleState.keys()]) if (key.startsWith(`${slug}:`) && !live.has(key)) this.scheduleState.delete(key)
   }
 
   /**

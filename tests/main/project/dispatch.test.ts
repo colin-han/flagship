@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionRuntime, SessionStatus, Task } from '../../../src/shared/types'
-import { DISPATCH_FALLBACK_MS, dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch, workerListText } from '../../../src/main/project/dispatch'
+import { DISPATCH_FALLBACK_MS, dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, scheduleEndMessage, shouldDispatch, workerListText } from '../../../src/main/project/dispatch'
 
 const task = (id: string, o: Partial<Task> = {}): Task =>
   ({ id, title: `任务${id}`, status: 'todo', priority: 'P1', createdBy: 'a', createdAt: '', updatedAt: '', body: '', ...o }) as Task
@@ -84,5 +84,30 @@ describe('workerListText', () => {
   })
   it('review 中的任务列出但不占用闲置', () => {
     expect(workerListText(ws, sessions, [task('TK-2', { status: 'review', assignee: 'ui' })])).toContain('闲置：是\n- 名下未完成任务：TK-2[review]')
+  })
+})
+
+describe('执行时段（TK-103）', () => {
+  const night = { window: '18:00-09:00' }
+  const at = (h: number): number => new Date(2026, 10, 17, h, 0, 0).getTime()
+  it('窗口外不派，窗口开始后进入待派集合（签名随之变化，会触发一次调度）', () => {
+    const tasks = [task('TK-1', { schedule: night }), task('TK-2')]
+    expect(pendingTasks(tasks, at(12)).map((t) => t.id)).toEqual(['TK-2'])
+    expect(pendingTasks(tasks, at(18)).map((t) => t.id)).toEqual(['TK-1', 'TK-2'])
+    const idle = [{ name: 'w1' }]
+    const before = dispatchSignature(idle, pendingTasks(tasks, at(12)))
+    const after = dispatchSignature(idle, pendingTasks(tasks, at(18)))
+    expect(after).not.toBe(before)
+    expect(shouldDispatch({ now: at(18), signature: after, last: { signature: before, at: at(17) }, idleCount: 1, todoCount: 2 })).toBe(true)
+  })
+  it('窗口外且没有其他待派任务：待派集合为空，不会派单', () => {
+    expect(pendingTasks([task('TK-1', { schedule: night })], at(10))).toEqual([])
+  })
+  it('窗口结束的注入文案', () => {
+    const m = scheduleEndMessage('TK-79', '18:00–09:00')
+    expect(m).toContain('[flagship-event] TK-79 的执行时段已结束（18:00–09:00）')
+    expect(m).toContain('5 分钟内')
+    expect(m).toContain('task_update(status="todo")')
+    expect(m).toContain('yes')
   })
 })
