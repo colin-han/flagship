@@ -150,9 +150,11 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
 function EventRow({ event, routes, pending, undelivered, level }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const sessions = useStore((s) => s.sessions)
+  const watchers = useStore((s) => s.watchers)
+  const watcherNames = watchers.map((w) => w.name)
   const cls = kindClass(event.kind, level)
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
-  const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name)) : null
+  const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), watcherNames) : null
   const summary = event.text.split('\n')[0]
   return (
     <div className={`event ${cls}`}>

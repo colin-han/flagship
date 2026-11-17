@@ -135,6 +135,14 @@ describe('WatcherService（TK-120）', () => {
     expect(procs).toHaveLength(before + 1)
   })
 
+  it('historyText：读取历史版本全文供界面 diff 预览；版本号不合法拒绝', async () => {
+    await svc.create('a', input)
+    await svc.update('log-watch', 'a', { script: 'echo new' })
+    const hist = (await svc.get('log-watch')).history.find((h) => h.kind === 'script')
+    expect(await svc.historyText('log-watch', 'script', hist?.version ?? '')).toContain('tail -F x.log')
+    await expect(svc.historyText('log-watch', 'script', '../x')).rejects.toThrow('版本号不合法')
+  })
+
   it('restart：不会运行的 watcher 拒绝；remove 归档：停脚本、移除会话、文件保留', async () => {
     await svc.create('a', input)
     await expect(svc.restart('log-watch', 'user')).rejects.toThrow('不会运行')

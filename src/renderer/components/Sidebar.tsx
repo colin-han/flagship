@@ -7,6 +7,9 @@ import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { ProjectIconView } from './ProjectIconView'
 import { memoryRef, workerRef } from './labels'
+import { lastBatchText, visibleWatchers, watcherRolesOf, watcherState } from '../watcherLogic'
+import { NEW_WATCHER_REF, watcherRef } from './labels'
+import { useNow } from '../useNow'
 import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../schedulerLogic'
 import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
@@ -390,7 +393,9 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu }: {
   )
 }
 
-function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRuntime[] }): React.JSX.Element {
+function SessionGroups({ slug, sessions: all }: { slug: string; sessions: SessionRuntime[] }): React.JSX.Element {
+  const watcherRoles = watcherRolesOf(useStore((st) => st.projects.find((p) => p.slug === slug)))
+  const sessions = all.filter((s) => !watcherRoles.has(s.role))
   const [menu, setMenu] = useState<MenuState | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const [groupMenu, setGroupMenu] = useState<{ group: RoleGroup; x: number; y: number } | null>(null)
@@ -421,6 +426,96 @@ function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRunt
         <PopMenu anchor={groupMenu} items={[{ label: '重启本组会话', onClick: () => openRestartDialog({ kind: 'group', group: groupMenu.group }) }]} onClose={closeGroupMenu} />
       ) : null}
     </>
+  )
+}
+
+/** watcher 分组（TK-121）：监视型会话，每行名称 / 状态 / 最近一批；点击行打开终端，⋯ 菜单里有"详情"。 */
+function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
+  const watchers = useStore((st) => st.watchers)
+  const sessions = useStore((st) => st.sessions)
+  const selected = useStore((st) => st.selected)
+  const select = useStore((st) => st.select)
+  const detailRef = useStore((st) => st.detailRef)
+  const openDetail = useStore((st) => st.openDetail)
+  const sessionAction = useStore((st) => st.sessionAction)
+  const now = new Date(useNow())
+  const [collapsed, setCollapsed] = useState(() => loadSchedulerCollapsed(`watcher:${slug}`))
+  const [menu, setMenu] = useState<{ name: string; sessionName: string; x: number; y: number } | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
+  const list = visibleWatchers(watchers)
+  const toggle = (): void => {
+    saveSchedulerCollapsed(`watcher:${slug}`, !collapsed)
+    setCollapsed(!collapsed)
+  }
+  const pending = list.filter((w) => !w.config.approved).length
+  return (
+    <div className="session-group" data-testid="watcher-group">
+      <div className="group-head-row">
+        <button type="button" className="group-head" aria-expanded={!collapsed} data-testid="group-head-watcher" onClick={toggle}>
+          <span className="caret">{collapsed ? '▸' : '▾'}</span>
+          <span className="group-title">Watcher</span>
+          <span className="count">{list.length}</span>
+          {pending > 0 ? (
+            <span className="badge group-abnormal" title="待批准的 watcher">
+              {pending}
+            </span>
+          ) : null}
+        </button>
+        <button type="button" className="group-menu-btn" aria-label="新增 watcher" title="＋ 新增 watcher" onClick={() => openDetail(NEW_WATCHER_REF)}>
+          ＋
+        </button>
+      </div>
+      {collapsed ? null : list.length === 0 ? (
+        <div className="empty-hint">还没有 watcher：点右上角＋新增，或告诉 architect“盯着 X，出现 Y 就做 Z”</div>
+      ) : (
+        list.map((w) => {
+          const session = sessions.find((s) => s.name === w.sessionName)
+          const st = watcherState(w, session?.status)
+          return (
+            <div
+              key={w.name}
+              className={`session-row watcher-row${selected === w.sessionName ? ' active' : ''}`}
+              role="button"
+              tabIndex={0}
+              title={`${w.name}：${w.summary}`}
+              onClick={() => select(w.sessionName)}
+              onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && select(w.sessionName)}
+            >
+              <div className="row-main">
+                <div className="row-title">{w.name}</div>
+                <div className="row-subtext">
+                  <span className={`watcher-state ${st.key}${detailRef === watcherRef(w.name) ? ' open' : ''}`}>{st.text}</span> · <span>{lastBatchText(w, now)}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="row-menu-btn"
+                aria-label={`${w.name} 的操作菜单`}
+                aria-haspopup="menu"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setMenu({ name: w.name, sessionName: w.sessionName, x: r.right, y: r.bottom })
+                }}
+              >
+                ⋯
+              </button>
+            </div>
+          )
+        })
+      )}
+      {menu ? (
+        <PopMenu
+          anchor={menu}
+          items={[
+            { label: '详情', onClick: () => openDetail(watcherRef(menu.name)) },
+            { label: '配置（模型 / context 上限）', onClick: () => openDetail(workerRef(menu.sessionName)) },
+            { label: '重启会话', onClick: () => void sessionAction(menu.name, 'restart') }
+          ]}
+          onClose={closeMenu}
+        />
+      ) : null}
+    </div>
   )
 }
 
@@ -614,6 +709,7 @@ export function Sidebar(): React.JSX.Element {
               ) : null}
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
+            <WatcherGroup slug={currentSlug} />
             <SchedulerGroup slug={currentSlug} />
           </>
         ) : null}

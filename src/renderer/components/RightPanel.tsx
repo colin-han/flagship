@@ -11,6 +11,7 @@ import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel
 import { effectiveReleaseBranch } from '@shared/release'
 import { useNow } from '../useNow'
 import { scheduleBadge } from '../scheduleLogic'
+import { watcherRolesOf } from '../watcherLogic'
 import { splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
@@ -181,7 +182,8 @@ export function RightPanel(): React.JSX.Element {
   // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
   useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
   const behindRelease = gitSnapshot?.vsRelease?.diff?.ahead
-  const workers = sessions.filter((s) => roleGroup(s.role) === 'worker')
+  const watcherRoles = watcherRolesOf(useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)))
+  const workers = sessions.filter((s) => roleGroup(s.role) === 'worker' && !watcherRoles.has(s.role))
   const currentTask = (name: string): Task | undefined => tasks.find((t) => t.assignee === name && !isTaskDone(t))
 
   return (

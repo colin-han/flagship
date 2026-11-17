@@ -119,7 +119,7 @@ import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from './watcher
 import { WatcherRunner } from './watcher/watcherRunner'
 import { WatcherService } from './watcher/watcherService'
 import { WatcherStore } from './watcher/watcherStore'
-import type { WatcherDetail, WatcherView } from '../shared/watcher'
+import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../shared/watcher'
 import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
 import { countUnfinishedForSleep, SleepGuard, type SleepBlocker } from './sleepGuard'
@@ -319,7 +319,10 @@ const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
   'merge_result',
   'scheduler_created',
   'scheduler_updated',
-  'scheduler_run'
+  'scheduler_run',
+  'watcher_created',
+  'watcher_updated',
+  'watcher_run'
 ])
 
 function errMsg(e: unknown): string {
@@ -2058,6 +2061,25 @@ export class AppController {
 
   restartWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
     return this.requireBound(windowId).watchers.restart(name, USER)
+  }
+
+  /** 用户亲自新建的 watcher 直接视为已批准：创建后立即批准并启动脚本。 */
+  async createWatcher(windowId: WindowId, input: WatcherCreateInput): Promise<WatcherView> {
+    const ctx = this.requireBound(windowId)
+    await ctx.watchers.create(USER, input) // 会话的创建在服务内部已串行进配置队列，这里不能再套 serialConfig（嵌套会死锁）
+    return ctx.watchers.approve(input.name, USER)
+  }
+
+  updateWatcher(windowId: WindowId, name: string, patch: WatcherUpdateInput): Promise<WatcherView> {
+    return this.requireBound(windowId).watchers.update(name, USER, patch)
+  }
+
+  archiveWatcher(windowId: WindowId, name: string): Promise<void> {
+    return this.requireBound(windowId).watchers.remove(name, USER)
+  }
+
+  readWatcherHistory(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<string> {
+    return this.requireBound(windowId).watchers.historyText(name, kind, version)
   }
 
   // ---- 计划任务（scheduler）：界面 IPC ----

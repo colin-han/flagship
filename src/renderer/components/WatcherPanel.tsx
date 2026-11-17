@@ -1,0 +1,501 @@
+import { useEffect, useState } from 'react'
+import type { WatcherDetail, WatcherFileKind } from '@shared/watcher'
+import { validateWorkerName } from '@shared/roles'
+import { useStore } from '../store'
+import { useRestartBlocker } from '../useRestartBlocker'
+import { CUSTOM_MODEL, MODEL_PRESETS, resolveModel } from '../workerForm'
+import { diffPreview, formatVersion, parseThrottle, tasksByBatch, watcherState, WATCHER_INSTRUCTIONS_EXAMPLE, WATCHER_SCRIPT_EXAMPLE, type ThrottleInput } from '../watcherLogic'
+import { Markdown } from './Markdown'
+import { watcherRef } from './labels'
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const fmtTime = (ms: number | undefined): string => (ms === undefined ? '—' : new Date(ms).toLocaleString())
+const KIND_LABEL: Record<WatcherFileKind, string> = { script: '脚本', instructions: '处理要求' }
+
+function TaskChips({ ids }: { ids: string[] }): React.JSX.Element {
+  const openDetail = useStore((st) => st.openDetail)
+  return (
+    <>
+      {ids.map((id) => (
+        <button key={id} type="button" className="link-btn" onClick={() => openDetail(id)}>
+          {id}
+        </button>
+      ))}
+    </>
+  )
+}
+
+/** 历史版本行：展开看与当前内容的 diff，可回退到该版本（二次确认）。 */
+function HistoryRow({ name, kind, version, current, busy, onRevert }: { name: string; kind: WatcherFileKind; version: string; current: string; busy: boolean; onRevert(): void }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [old, setOld] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  const toggle = (): void => {
+    const next = !open
+    setOpen(next)
+    if (next && old === null) {
+      window.flagship
+        .readWatcherHistory(name, kind, version)
+        .then(setOld)
+        .catch((e: unknown) => setErr(`读取历史版本失败：${errMsg(e)}`))
+    }
+  }
+  const lines = old === null ? [] : diffPreview(old, current)
+  return (
+    <li className="wh-row">
+      <div className="wh-head">
+        <span className="sch-res">{KIND_LABEL[kind]}</span> <span className="mono">{formatVersion(version)}</span>
+        <button type="button" className="link-btn" aria-expanded={open} onClick={toggle}>
+          {open ? '收起 diff' : '查看 diff'}
+        </button>
+        {confirm ? (
+          <span className="confirm-bar">
+            <span>回退到此版本？当前内容会进历史。</span>
+            <button
+              type="button"
+              className="btn small danger"
+              disabled={busy}
+              onClick={() => {
+                setConfirm(false)
+                onRevert()
+              }}
+            >
+              确认回退
+            </button>
+            <button type="button" className="btn small" onClick={() => setConfirm(false)}>
+              取消
+            </button>
+          </span>
+        ) : (
+          <button type="button" className="link-btn" disabled={busy} onClick={() => setConfirm(true)}>
+            回退到此版本
+          </button>
+        )}
+      </div>
+      {open ? (
+        err ? (
+          <div className="composer-error">{err}</div>
+        ) : old === null ? (
+          <div className="empty-hint">加载中…</div>
+        ) : lines.length === 0 ? (
+          <div className="empty-hint">与当前内容相同</div>
+        ) : (
+          <pre className="wh-diff" aria-label="旧版本与当前内容的差异（-：旧版本有、当前没有；+：当前新增）">
+            {lines.map((l, i) => (
+              <div key={i} className={`wh-line ${l.type === '+' ? 'add' : l.type === '-' ? 'del' : 'ctx'}`}>
+                {l.type === '…' ? l.text : `${l.type} ${l.text}`}
+              </div>
+            ))}
+          </pre>
+        )
+      ) : null}
+    </li>
+  )
+}
+
+/** watcher 详情（TK-121）：状态与操作、（待批准时的）完整脚本、脚本 / 处理要求编辑、历史版本、运行状态、最近批次、节流参数。 */
+export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
+  const boardRev = useStore((st) => st.boardRev)
+  const refreshBoard = useStore((st) => st.refreshBoard)
+  const closeDetail = useStore((st) => st.closeDetail)
+  const select = useStore((st) => st.select)
+  const sessions = useStore((st) => st.sessions)
+  const tasks = useStore((st) => st.tasks)
+  const [detail, setDetail] = useState<WatcherDetail | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [scriptDraft, setScriptDraft] = useState<string | null>(null)
+  const [instrDraft, setInstrDraft] = useState<string | null>(null)
+  const [throttleDraft, setThrottleDraft] = useState<ThrottleInput | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const [openBatch, setOpenBatch] = useState<number | null>(null)
+  const [showAllHistory, setShowAllHistory] = useState(false)
+
+  // 首次加载与事件推送（boardRev 变化）时刷新详情；编辑中的草稿不受影响。
+  useEffect(() => {
+    let alive = true
+    window.flagship
+      .getWatcher(name)
+      .then((d) => {
+        if (!alive) return
+        setDetail(d)
+        setLoadError(null)
+      })
+      .catch((e: unknown) => alive && setLoadError(`读取 watcher 失败：${errMsg(e)}`))
+    return () => {
+      alive = false
+    }
+  }, [name, boardRev])
+
+  const dirty = detail !== null && ((scriptDraft !== null && scriptDraft !== detail.script) || (instrDraft !== null && instrDraft !== detail.instructions))
+  const blockingProps = useRestartBlocker(`watcher-edit:${name}`, dirty || busy)
+
+  if (detail === null) return <div className="drawer-scroll">{loadError ? <div className="composer-error">{loadError}</div> : <div className="empty-hint">加载中…</div>}</div>
+
+  const session = sessions.find((s) => s.name === detail.sessionName)
+  const st = watcherState(detail, session?.status)
+  const cfg = detail.config
+  const script = scriptDraft ?? detail.script
+  const instructions = instrDraft ?? detail.instructions
+  const throttle: ThrottleInput = throttleDraft ?? { debounceSec: String(cfg.debounceSec), minIntervalSec: String(cfg.minIntervalSec), maxBatchLines: String(cfg.maxBatchLines) }
+  const throttleDirty = throttleDraft !== null && (throttleDraft.debounceSec !== String(cfg.debounceSec) || throttleDraft.minIntervalSec !== String(cfg.minIntervalSec) || throttleDraft.maxBatchLines !== String(cfg.maxBatchLines))
+  const runnable = cfg.approved && cfg.enabled && !cfg.archived
+
+  const act = async (fn: () => Promise<unknown>, fail: string, ok?: string, after?: () => void): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setMsg(null)
+    try {
+      await fn()
+      after?.()
+      if (ok) setMsg(ok)
+      await refreshBoard()
+      setDetail(await window.flagship.getWatcher(name))
+    } catch (e) {
+      setError(`${fail}：${errMsg(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const history = [...detail.history].sort((a, b) => b.version.localeCompare(a.version))
+  const shownHistory = showAllHistory ? history : history.slice(0, 8)
+  const batches = [...detail.batches].sort((a, b) => b.at - a.at).slice(0, 20)
+  const batchTasks = tasksByBatch(detail.batches, tasks, [name, detail.sessionName])
+
+  return (
+    <div className="drawer-scroll" data-testid="watcher-panel">
+      <section className="dcard sch-summary" data-testid="watcher-summary">
+        <div className="sch-summary-top">
+          <span className="sch-rule">{name}</span>
+          <span className={`watcher-state ${st.key}`}>{st.text}</span>
+        </div>
+        <div className="hint">{detail.summary}</div>
+        <div className="sch-actions">
+          {!cfg.approved && !cfg.archived ? (
+            <button type="button" className="btn small primary" disabled={busy} onClick={() => void act(() => window.flagship.approveWatcher(name), '批准失败', '已批准，脚本开始运行')}>
+              批准并启动
+            </button>
+          ) : null}
+          {cfg.approved && !cfg.archived ? (
+            <button type="button" className="btn small" disabled={busy} onClick={() => void act(() => window.flagship.updateWatcher(name, { enabled: !cfg.enabled }), '切换启用状态失败')}>
+              {cfg.enabled ? '停用' : '启用'}
+            </button>
+          ) : null}
+          {runnable ? (
+            <button type="button" className="btn small" disabled={busy} onClick={() => void act(() => window.flagship.restartWatcher(name), '重启脚本失败', '已重启脚本')}>
+              重启脚本
+            </button>
+          ) : null}
+          <button type="button" className="btn small" onClick={() => select(detail.sessionName)}>
+            打开会话
+          </button>
+          {confirmArchive ? (
+            <span className="confirm-bar">
+              <span>确认归档 {name}？将停止脚本与会话（文件保留）。</span>
+              <button
+                type="button"
+                className="btn small danger"
+                disabled={busy}
+                onClick={() =>
+                  void act(() => window.flagship.archiveWatcher(name), '归档失败', undefined, () => {
+                    closeDetail()
+                  })
+                }
+              >
+                确认归档
+              </button>
+              <button type="button" className="btn small" onClick={() => setConfirmArchive(false)}>
+                取消
+              </button>
+            </span>
+          ) : cfg.archived ? null : (
+            <button type="button" className="btn small danger" disabled={busy} onClick={() => setConfirmArchive(true)}>
+              归档
+            </button>
+          )}
+        </div>
+        {msg ? <div className="hint">{msg}</div> : null}
+        {error ? <div className="composer-error">{error}</div> : null}
+      </section>
+
+      {!cfg.approved && !cfg.archived ? (
+        <section className="drawer-section watcher-approve" data-testid="watcher-approve">
+          <h4>待批准：请通读完整脚本</h4>
+          <p className="hint">脚本会在 watcher 的 worktree 里以 bash 常驻运行，批准前不会执行。批准即表示你看过下面的全部内容；批准后任何改动都会留在历史版本里。</p>
+          <pre className="watcher-script-full">{detail.script}</pre>
+          <div className="hint">创建者：{cfg.createdBy}，创建于 {new Date(cfg.createdAt).toLocaleString()}</div>
+          <button type="button" className="btn primary" disabled={busy} onClick={() => void act(() => window.flagship.approveWatcher(name), '批准失败', '已批准，脚本开始运行')}>
+            批准并启动
+          </button>
+        </section>
+      ) : null}
+
+      <section className="drawer-section">
+        <h4>脚本（watch.sh）</h4>
+        <textarea {...blockingProps} className="memory-editor mono" rows={10} value={script} aria-label="watch 脚本" disabled={cfg.archived === true} onChange={(e) => setScriptDraft(e.target.value)} />
+        <div className="sch-actions">
+          <button
+            type="button"
+            className="btn small primary"
+            disabled={busy || scriptDraft === null || scriptDraft === detail.script || script.trim() === ''}
+            onClick={() => void act(() => window.flagship.updateWatcher(name, { script }), '保存脚本失败', '脚本已保存，将重启脚本', () => setScriptDraft(null))}
+          >
+            保存脚本
+          </button>
+          {scriptDraft !== null && scriptDraft !== detail.script ? (
+            <button type="button" className="btn small" onClick={() => setScriptDraft(null)}>
+              放弃修改
+            </button>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="drawer-section">
+        <h4>处理要求（instructions.md）</h4>
+        <textarea {...blockingProps} className="memory-editor" rows={8} value={instructions} aria-label="处理要求" disabled={cfg.archived === true} onChange={(e) => setInstrDraft(e.target.value)} />
+        <div className="sch-actions">
+          <button
+            type="button"
+            className="btn small primary"
+            disabled={busy || instrDraft === null || instrDraft === detail.instructions || instructions.trim() === ''}
+            onClick={() => void act(() => window.flagship.updateWatcher(name, { instructions }), '保存处理要求失败', '处理要求已保存，下一批生效', () => setInstrDraft(null))}
+          >
+            保存处理要求
+          </button>
+          {instrDraft !== null && instrDraft !== detail.instructions ? (
+            <button type="button" className="btn small" onClick={() => setInstrDraft(null)}>
+              放弃修改
+            </button>
+          ) : null}
+        </div>
+        {instructions.trim() !== '' ? (
+          <details className="claude-memory-item">
+            <summary>预览（markdown）</summary>
+            <Markdown>{instructions}</Markdown>
+          </details>
+        ) : null}
+      </section>
+
+      <section className="drawer-section">
+        <h4>历史版本{history.length > 0 ? `（${history.length}）` : ''}</h4>
+        {history.length === 0 ? (
+          <div className="empty-hint">还没有历史版本（脚本或处理要求被修改后才会出现）</div>
+        ) : (
+          <ul className="wh-list">
+            {shownHistory.map((h) => (
+              <HistoryRow
+                key={`${h.kind}-${h.version}`}
+                name={name}
+                kind={h.kind}
+                version={h.version}
+                current={h.kind === 'script' ? detail.script : detail.instructions}
+                busy={busy}
+                onRevert={() => void act(() => window.flagship.revertWatcher(name, h.kind, h.version), '回退失败', `已回退${KIND_LABEL[h.kind]}到 ${formatVersion(h.version)}`, () => (h.kind === 'script' ? setScriptDraft(null) : setInstrDraft(null)))}
+              />
+            ))}
+          </ul>
+        )}
+        {history.length > 8 ? (
+          <button type="button" className="link-btn" onClick={() => setShowAllHistory((v) => !v)}>
+            {showAllHistory ? '只显示最近 8 条' : `显示全部（${history.length}）`}
+          </button>
+        ) : null}
+      </section>
+
+      <section className="drawer-section">
+        <h4>运行状态</h4>
+        <dl className="sch-grid" data-testid="watcher-runtime">
+          <dt>脚本进程</dt>
+          <dd>{detail.status.pid !== undefined ? `PID ${detail.status.pid}` : '未运行'}</dd>
+          <dt>启动时间</dt>
+          <dd>{fmtTime(detail.status.startedAt)}</dd>
+          <dt>连续失败 / 重启</dt>
+          <dd>{detail.status.failures} 次{detail.status.restartAt ? `（下次重启 ${fmtTime(detail.status.restartAt)}）` : ''}</dd>
+          <dt>缓冲中的行</dt>
+          <dd>{detail.status.buffered}</dd>
+          <dt>已发批次</dt>
+          <dd>{detail.status.batches}</dd>
+        </dl>
+        {detail.status.lastError ? (
+          <>
+            <div className="hint">最近错误（stderr 末尾）：</div>
+            <pre className="watcher-stderr">{detail.status.lastError}</pre>
+          </>
+        ) : null}
+      </section>
+
+      <section className="drawer-section">
+        <h4>最近批次{batches.length > 0 ? `（最近 ${batches.length} 条）` : ''}</h4>
+        {batches.length === 0 ? (
+          <div className="empty-hint">还没有批次</div>
+        ) : (
+          <table className="sch-log" data-testid="watcher-batches">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>行数</th>
+                <th>产生的任务</th>
+              </tr>
+            </thead>
+            <tbody>
+              {batches.map((b) => (
+                <tr key={b.n}>
+                  <td className="mono">{fmtTime(b.at)}</td>
+                  <td>
+                    {b.lines} 行{b.omitted > 0 ? <span className="sch-res skipped" title={`超出每批上限，只保留最新的，省略了 ${b.omitted} 行`}>截断 −{b.omitted}</span> : null}{' '}
+                    <button type="button" className="link-btn" aria-expanded={openBatch === b.n} onClick={() => setOpenBatch(openBatch === b.n ? null : b.n)}>
+                      {openBatch === b.n ? '收起' : '内容'}
+                    </button>
+                    {openBatch === b.n ? <pre className="watcher-stderr">{b.text}</pre> : null}
+                  </td>
+                  <td>{batchTasks.get(b.n) ? <TaskChips ids={batchTasks.get(b.n) as string[]} /> : <span className="sch-dim">—</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="hint">处理结果（分析与回复）在 watcher 的会话终端里；表中只列出它在该批之后创建的任务。</div>
+      </section>
+
+      <section className="drawer-section">
+        <h4>节流参数</h4>
+        <div className="watcher-throttle">
+          <label>
+            合批等待（秒）
+            <input value={throttle.debounceSec} onChange={(e) => setThrottleDraft({ ...throttle, debounceSec: e.target.value })} disabled={cfg.archived === true} />
+          </label>
+          <label>
+            两批最小间隔（秒）
+            <input value={throttle.minIntervalSec} onChange={(e) => setThrottleDraft({ ...throttle, minIntervalSec: e.target.value })} disabled={cfg.archived === true} />
+          </label>
+          <label>
+            每批最多行数
+            <input value={throttle.maxBatchLines} onChange={(e) => setThrottleDraft({ ...throttle, maxBatchLines: e.target.value })} disabled={cfg.archived === true} />
+          </label>
+        </div>
+        <button
+          type="button"
+          className="btn small primary"
+          disabled={busy || !throttleDirty}
+          onClick={() => {
+            const r = parseThrottle(throttle)
+            if (!r.ok) {
+              setError(r.error)
+              return
+            }
+            void act(() => window.flagship.updateWatcher(name, r.value), '保存节流参数失败', '节流参数已保存', () => setThrottleDraft(null))
+          }}
+        >
+          保存节流参数
+        </button>
+      </section>
+    </div>
+  )
+}
+
+/** 新增 watcher（TK-121）：用户亲自新建的直接视为已批准，保存后立即启动。 */
+export function NewWatcherForm(): React.JSX.Element {
+  const openDetail = useStore((st) => st.openDetail)
+  const refreshBoard = useStore((st) => st.refreshBoard)
+  const roles = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug)?.sessions.map((s) => s.role) ?? [])
+  const [name, setName] = useState('')
+  const [modelChoice, setModelChoice] = useState<string>('sonnet')
+  const [customModel, setCustomModel] = useState('')
+  const [script, setScript] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const [throttle, setThrottle] = useState<ThrottleInput>({ debounceSec: '30', minIntervalSec: '120', maxBatchLines: '500' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const dirty = name !== '' || script !== '' || instructions !== '' || busy
+  const blockingProps = useRestartBlocker('new-watcher', dirty)
+
+  const submit = async (): Promise<void> => {
+    const problem = validateWorkerName(name.trim(), roles)
+    if (problem) return setError(`名字不合法：${problem}`)
+    const model = resolveModel(modelChoice, customModel)
+    if (!model) return setError('模型名不合法')
+    if (script.trim() === '') return setError('watch 脚本不能为空')
+    if (instructions.trim() === '') return setError('处理要求不能为空')
+    const t = parseThrottle(throttle)
+    if (!t.ok) return setError(t.error)
+    setBusy(true)
+    setError(null)
+    try {
+      await window.flagship.createWatcher({ name: name.trim(), model, script, instructions, ...t.value })
+      await refreshBoard()
+      openDetail(watcherRef(name.trim()))
+    } catch (e) {
+      setError(`创建失败：${errMsg(e)}`)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="drawer-scroll" data-testid="new-watcher-form" {...blockingProps}>
+      <p className="hint">watcher 是监视型会话：常驻运行下面的脚本，每行输出攒成一批交给它分析，再按处理要求行动（如发现问题就建任务）。你亲自新建的直接启动，无需批准。</p>
+      <label className="wf-field">
+        名字（小写字母开头，仅含小写字母、数字、连字符）
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如 lupin-errors" />
+      </label>
+      <label className="wf-field">
+        模型
+        <select value={modelChoice} onChange={(e) => setModelChoice(e.target.value)}>
+          {MODEL_PRESETS.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+          <option value={CUSTOM_MODEL}>自定义…</option>
+        </select>
+        {modelChoice === CUSTOM_MODEL ? <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder="模型名" /> : null}
+      </label>
+      <label className="wf-field">
+        watch 脚本（bash，一直运行；stdout 的每一行都会交给 watcher）
+        <textarea className="memory-editor mono" rows={14} value={script} onChange={(e) => setScript(e.target.value)} placeholder={WATCHER_SCRIPT_EXAMPLE} spellCheck={false} />
+      </label>
+      <details className="claude-memory-item">
+        <summary>脚本示例</summary>
+        <pre className="watcher-stderr">{WATCHER_SCRIPT_EXAMPLE}</pre>
+        <button type="button" className="link-btn" onClick={() => script === '' && setScript(WATCHER_SCRIPT_EXAMPLE)}>
+          用作模板（仅在脚本为空时）
+        </button>
+      </details>
+      <label className="wf-field">
+        处理要求（markdown：收到一批输出后要做什么）
+        <textarea className="memory-editor" rows={10} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder={WATCHER_INSTRUCTIONS_EXAMPLE} />
+      </label>
+      <details className="claude-memory-item">
+        <summary>处理要求示例</summary>
+        <pre className="watcher-stderr">{WATCHER_INSTRUCTIONS_EXAMPLE}</pre>
+        <button type="button" className="link-btn" onClick={() => instructions === '' && setInstructions(WATCHER_INSTRUCTIONS_EXAMPLE)}>
+          用作模板（仅在内容为空时）
+        </button>
+      </details>
+      <details className="claude-memory-item">
+        <summary>节流参数（默认 30 / 120 / 500，可稍后在详情里改）</summary>
+        <div className="watcher-throttle">
+          <label>
+            合批等待（秒）
+            <input value={throttle.debounceSec} onChange={(e) => setThrottle({ ...throttle, debounceSec: e.target.value })} />
+          </label>
+          <label>
+            两批最小间隔（秒）
+            <input value={throttle.minIntervalSec} onChange={(e) => setThrottle({ ...throttle, minIntervalSec: e.target.value })} />
+          </label>
+          <label>
+            每批最多行数
+            <input value={throttle.maxBatchLines} onChange={(e) => setThrottle({ ...throttle, maxBatchLines: e.target.value })} />
+          </label>
+        </div>
+      </details>
+      {error ? <div className="composer-error">{error}</div> : null}
+      <button type="button" className="btn primary" disabled={busy} onClick={() => void submit()}>
+        {busy ? '创建中…' : '创建并启动'}
+      </button>
+    </div>
+  )
+}
