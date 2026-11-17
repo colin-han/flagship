@@ -89,8 +89,8 @@ export interface WatchdogDeps {
   setOverload?: (info: SystemLoadInfo | undefined) => void
   /** 写 error 事件（已去重） */
   report: (r: WatchdogReport) => void
-  /** 在对应会话上显示 / 清除异常原因（左栏） */
-  setAlert: (slug: string, session: string, text: string | undefined) => void
+  /** 在对应会话上显示 / 清除异常原因（左栏）；kind=task 为任务一致性提示（不是会话异常，不改变状态） */
+  setAlert: (slug: string, session: string, text: string | undefined, kind: 'session' | 'task') => void
   /** 会话是否疑似卡住（值为已无输出的分钟数，没有则 undefined）：左栏显示为错误状态 */
   setStuck?: (slug: string, session: string, minutes: number | undefined) => void
   onError?: (message: string) => void
@@ -104,6 +104,9 @@ interface Problem {
   /** 与任务相关的告警：首次出现时在这些任务上追加备注 */
   taskIds?: string[]
 }
+
+/** 任务一致性类告警（TK-49，key 以 task- 开头）只是提示；其余是会话 / 环境异常。 */
+export const alertKind = (p: { key: string }): 'session' | 'task' => (p.key.startsWith('task-') ? 'task' : 'session')
 
 const MIN = 60_000
 
@@ -168,11 +171,19 @@ export class Watchdog {
       if (mcpDown) {
         problems.push({ key: 'mcp', session: p.anchor, label: 'MCP 服务异常', detail: `本地 MCP 服务连续 ${this.mcpFailures} 次自检无响应，agent 的看板工具可能不可用` })
       }
+      // 同一会话同一类的多条告警合并成一条（不再互相覆盖）；任务类只是提示，会话类才是异常。
+      const texts = new Map<string, string[]>()
       for (const pr of problems) {
-        activeAlerts.add(`${p.slug}:${pr.session}`)
-        this.deps.setAlert(p.slug, pr.session, `${pr.label}：${pr.detail}`)
+        const kind = alertKind(pr)
+        const key = `${p.slug}\0${pr.session}\0${kind}`
+        texts.set(key, [...(texts.get(key) ?? []), `${pr.label}：${pr.detail}`])
         this.maybeReport(p.slug, pr, now, t)
         this.noteOnce(p.slug, pr)
+      }
+      for (const [key, list] of texts) {
+        activeAlerts.add(key)
+        const [slug, session, kind] = key.split('\0')
+        this.deps.setAlert(slug, session, list.join('\n'), kind as 'session' | 'task')
       }
       this.clearResolvedNotes(p.slug, problems)
     }
@@ -180,8 +191,8 @@ export class Watchdog {
     for (const key of [...this.alerted]) {
       if (activeAlerts.has(key)) continue
       this.alerted.delete(key)
-      const i = key.indexOf(':')
-      this.deps.setAlert(key.slice(0, i), key.slice(i + 1), undefined)
+      const [slug, session, kind] = key.split('\0')
+      this.deps.setAlert(slug, session, undefined, kind as 'session' | 'task')
     }
     for (const key of activeAlerts) this.alerted.add(key)
   }

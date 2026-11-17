@@ -41,11 +41,21 @@ describe('parseSettings 校验', () => {
   it('contextWindow：default / extended 为正整数，其余报错（TK-54）', () => {
     expect(parseSettings({ contextWindow: { default: 128000, extended: 2000000 } }, f).contextWindow).toEqual({ default: 128000, extended: 2000000 })
     expect(parseSettings({}, f).contextWindow).toBeUndefined()
+    expect(parseSettings({ contextWindow: { models: { 'glm-5.3': 1_000_000 } } }, f).contextWindow).toEqual({ models: { 'glm-5.3': 1_000_000 } })
+    expect(() => parseSettings({ contextWindow: { models: { x: 0 } } }, f)).toThrow('contextWindow.models.x')
+    expect(() => parseSettings({ contextWindow: { models: [] } }, f)).toThrow('contextWindow.models')
     expect(() => parseSettings({ contextWindow: { default: 0 } }, f)).toThrow('contextWindow.default')
     expect(() => parseSettings({ contextWindow: { extended: 1.5 } }, f)).toThrow('contextWindow.extended')
     expect(() => parseSettings({ contextWindow: { huge: 1 } }, f)).toThrow('不支持字段 huge')
     expect(() => parseSettings({ contextWindow: 3 }, f)).toThrow('contextWindow 必须是对象')
   })
+  it('preventIdleSleep / sleepGuardNotBeforeHours（TK-98）：类型校验', () => {
+    expect(parseSettings({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 }, f)).toMatchObject({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 })
+    expect(parseSettings({}, f).preventIdleSleep).toBeUndefined()
+    expect(() => parseSettings({ preventIdleSleep: 'yes' }, f)).toThrow('preventIdleSleep')
+    expect(() => parseSettings({ sleepGuardNotBeforeHours: -1 }, f)).toThrow('sleepGuardNotBeforeHours')
+  })
+
   it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
     expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
     expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()

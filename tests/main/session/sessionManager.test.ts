@@ -339,6 +339,22 @@ describe('SessionManager', () => {
   }
   const statusOf = (m: SessionManager): string | undefined => m.list().find((s) => s.role === 'triage')?.status
 
+  it('setAlert：会话异常与任务提示分开存放，都不改变会话状态（TK-100）', async () => {
+    await seedRecords('flagship-triage')
+    alive = [entry('flagship-triage', { status: 'busy' })]
+    const m = make()
+    await m.reconcile()
+    const find = (): { status: string; alert?: string; taskAlert?: string } | undefined => m.list().find((s) => s.role === 'triage')
+    const before = find()?.status
+    m.setAlert('flagship-triage', '同时进行多个任务', 'task')
+    m.setAlert('flagship-triage', '疑似卡住', 'session')
+    expect(find()).toMatchObject({ status: before, taskAlert: '同时进行多个任务', alert: '疑似卡住' })
+    m.setAlert('flagship-triage', undefined, 'task')
+    expect(find()?.taskAlert).toBeUndefined()
+    expect(find()?.alert).toBe('疑似卡住') // 清除任务提示不影响会话异常
+    expect(find()?.status).toBe(before)
+  })
+
   it('共享轮询（TK-81）：订阅 feed 的结果驱动状态；不再自己执行 listAlive；启停操作会 poke', async () => {
     await seedRecords('flagship-triage')
     let listener: ((r: AgentsResult) => Promise<void> | void) | undefined

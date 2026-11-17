@@ -1,3 +1,4 @@
+import type { ProjectIcon } from '../shared/projectIcon'
 import { request as httpRequest } from 'node:http'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
@@ -29,6 +30,7 @@ import {
 } from './git/gitService'
 import type {
   AppLocationInfo,
+  SleepGuardInfo,
   Attachment,
   Discussion,
   DiscussionStatus,
@@ -63,7 +65,8 @@ import { SessionManager, type SessionManagerDeps } from './session/sessionManage
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
-import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, type TranscriptUsage } from './session/contextUsage'
+import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, resolveContextLimit, type TranscriptUsage } from './session/contextUsage'
+import { contextLimitProblem } from '../shared/contextLimit'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
 import { execSnapshot, formatExecStats, resetExecStats, takeLogWindow } from './execStats'
 import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from './session/agentsPoller'
@@ -83,6 +86,9 @@ import { dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDi
 import { connectedCount, type LoadingState } from '../shared/loading'
 import { checkReleases, commitOf } from './project/releaseTracking'
 import { effectiveReleaseBranch } from '../shared/release'
+import { isFileIcon, normalizeIcon } from '../shared/projectIcon'
+import { IconFileCache, listIconCandidates, relativeInRepo } from './project/iconFile'
+import type { IconDataResult } from '../shared/projectIcon'
 import { InterventionTracker } from './session/intervention'
 import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from './git/gitStatus'
 import type { BranchCompare, GitSnapshot } from '../shared/git'
@@ -103,6 +109,7 @@ import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
+import { countUnfinishedForSleep, SleepGuard, type SleepBlocker } from './sleepGuard'
 import { matchesConfiguredModel } from '../shared/modelName'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../shared/cost'
 import { defaultSessions, defaultWorktreeRoot, ProjectStore, REQUIRED_DEFAULT_ROLES, validateSlug } from './store/projectStore'
@@ -210,6 +217,12 @@ export interface AppControllerDeps {
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
   probeMcp?: () => Promise<boolean>
+  /** 阻止系统空闲休眠（Electron 的 powerSaveBlocker）；缺省不阻止（测试 / 非 Electron 环境） */
+  sleepBlocker?: SleepBlocker
+  /** 是否使用电池供电（powerMonitor.isOnBatteryPower） */
+  onBattery?: () => boolean
+  /** 测试注入：阻止休眠状态变化的去抖（毫秒），缺省 10 秒 */
+  sleepDebounceMs?: number
   /** 测试注入：进程快照、发信号、load average（缺省为真实的 ps / process.kill / os.loadavg） */
   proc?: {
     scan?: () => Promise<ProcInfo[]>
@@ -228,6 +241,8 @@ export interface AppControllerDeps {
   baseEnv?: NodeJS.ProcessEnv
   /** 测试注入：Git 状态采集的 git 调用与文件系统（缺省用真实实现） */
   gitDeps?: GitDeps
+  /** ico / icns 转 png（main 里用 Electron nativeImage；缺省不支持这两种格式） */
+  rasterizeIcon?: (file: string) => Buffer | undefined
 }
 
 interface ProjectContext {
@@ -262,6 +277,9 @@ const USER = 'user'
 const MAX_APP_ERRORS = 50
 const APP_EVENT_ACTOR = 'flagship'
 const ALIVE: ReadonlySet<SessionRuntime['status']> = new Set(['busy', 'idle', 'waiting'])
+/** 影响"未完成任务数"的事件：任务创建 / 状态变化 / 合并流转。 */
+const SLEEP_GUARD_KINDS: ReadonlySet<EventKind> = new Set(['task_created', 'task_updated', 'merge_requested', 'merge_result'])
+const SLEEP_GUARD_CHECK_MS = 60_000
 const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
   'discussion_created',
   'discussion_replied',
@@ -308,6 +326,8 @@ export class AppController {
   private readonly setup: WorktreeSetupService
   private readonly releaser: Releaser
   private readonly cost: CostService
+  private readonly sleepGuard: SleepGuard
+  private sleepTimer: ReturnType<typeof setInterval> | undefined
   /** 已报告过模型不一致的会话 → 当时的真实模型（去重） */
   private readonly modelMismatchReported = new Map<string, string>()
   private releaseTimer: ReturnType<typeof setInterval> | undefined
@@ -339,6 +359,8 @@ export class AppController {
   /** 终端干预状态（TK-87） */
   private readonly interventions = new InterventionTracker()
   private interventionChain: Promise<void> = Promise.resolve()
+  /** 仓库图标文件的读取缓存（按 mtime，TK-99） */
+  private readonly iconFiles: IconFileCache
   private cliInstance: ClaudeCli | undefined
   private binary: string | undefined
   /** 打开/创建项目串行执行 */
@@ -434,6 +456,16 @@ export class AppController {
       confirm: (info) => this.confirmRelease(info)
     })
     this.contextReader = deps.readContext ?? createContextReader()
+    this.iconFiles = new IconFileCache({ rasterize: deps.rasterizeIcon })
+    this.sleepGuard = new SleepGuard({
+      blocker: deps.sleepBlocker ?? { start: () => 0, stop: () => undefined },
+      enabled: () => this.deps.settings.preventIdleSleep !== false,
+      count: () => this.countUnfinishedTasks(),
+      ...(deps.onBattery ? { onBattery: deps.onBattery } : {}),
+      ...(deps.sleepDebounceMs !== undefined ? { debounceMs: deps.sleepDebounceMs } : {}),
+      onChange: (info) => this.deps.host.broadcast(IPC_PUSH.sleepGuard, info),
+      onError: (m) => console.error(`[休眠] ${m}`)
+    })
     this.cost = new CostService({
       dataDir: deps.paths.dataDir,
       projectDir: (slug) => deps.paths.projectDir(slug),
@@ -459,7 +491,7 @@ export class AppController {
       updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.branchMerged(slug, branch),
-      setAlert: (slug, session, text) => this.contexts.get(slug)?.sessions.setAlert(session, text),
+      setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
       mergeStartedAt: async (cwd) => {
         try {
@@ -703,6 +735,7 @@ export class AppController {
     ctx.pushListener = (e: FlagshipEvent) => {
       this.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
+      if (SLEEP_GUARD_KINDS.has(e.kind)) void this.sleepGuard.refresh()
     }
     ctx.events.on('event', ctx.pushListener)
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
@@ -805,6 +838,30 @@ export class AppController {
   forgetWindow(windowId: WindowId): void {
     this.windowGeo.delete(windowId)
     this.focusSeq.delete(windowId)
+  }
+
+  // ---- 项目图标文件（TK-99） ----
+
+  /** 项目配置的图标是仓库文件时返回其 data URL；文件删除 / 超限 / 越界等失败返回原因（界面回退为默认图标并显示原因）。 */
+  async projectIconData(slug: string): Promise<IconDataResult> {
+    validateSlug(slug)
+    const cfg = this.contexts.get(slug)?.cfg ?? (await this.store.get(slug))
+    if (!cfg) return { ok: false, reason: `项目 ${slug} 不存在` }
+    const icon = normalizeIcon(cfg.icon).icon
+    if (!isFileIcon(icon)) return { ok: false, reason: '该项目没有使用仓库文件作为图标' }
+    return this.iconFiles.read(cfg.repoPath, icon.path)
+  }
+
+  previewIconFile(repoPath: string, path: string): Promise<IconDataResult> {
+    return this.iconFiles.read(repoPath, path)
+  }
+
+  listIconCandidates(repoPath: string): Promise<string[]> {
+    return listIconCandidates(repoPath)
+  }
+
+  relativizeIconFile(repoPath: string, absFile: string): Promise<{ path: string } | { error: string }> {
+    return relativeInRepo(repoPath, absFile) as Promise<{ path: string } | { error: string }>
   }
 
   // ---- 成本面板窗口（TK-73）：独立于项目，位置 / 大小单独持久化 ----
@@ -1416,6 +1473,41 @@ export class AppController {
     }
   }
 
+  // ---- 阻止系统空闲休眠（TK-98） ----
+
+  /** 所有已加载项目的未完成任务数（排除 notBefore 太久之后的暂停任务）。 */
+  private async countUnfinishedTasks(): Promise<number> {
+    const maxMs = (this.deps.settings.sleepGuardNotBeforeHours ?? 2) * 3_600_000
+    const now = Date.now()
+    let total = 0
+    for (const ctx of this.contexts.values()) total += countUnfinishedForSleep(await ctx.board.listTasks(), now, maxMs)
+    return total
+  }
+
+  getSleepGuard(): SleepGuardInfo {
+    return this.sleepGuard.info
+  }
+
+  /** 开始定时复查（notBefore 阈值、电池状态会随时间变化）并做一次初始判定。 */
+  startSleepGuard(): void {
+    void this.sleepGuard.refresh()
+    this.sleepTimer ??= setInterval(() => void this.sleepGuard.refresh(), SLEEP_GUARD_CHECK_MS)
+  }
+
+  /** 系统休眠恢复：时间线记一条，并立即触发一次巡检与调度（休眠期间它们都暂停了）。 */
+  async noteSystemSleep(sleptMs: number): Promise<void> {
+    if (sleptMs < 60_000) return
+    const minutes = Math.round(sleptMs / 60_000)
+    for (const ctx of this.contexts.values()) {
+      ctx.events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `系统曾休眠约 ${minutes} 分钟，期间 agent 暂停；已恢复并触发一次巡检与调度` })
+        .catch((e: unknown) => console.error('[休眠] 写入事件失败：', errMsg(e)))
+    }
+    await this.runWatchdog()
+    await this.checkDispatch()
+    void this.sleepGuard.refresh()
+  }
+
   // ---- 成本统计（TK-72） ----
 
   costSummary(q: { range: CostRange; projects?: string[] }): Promise<CostSummary> {
@@ -1445,6 +1537,33 @@ export class AppController {
     this.contextTimer ??= setInterval(() => void this.refreshContext(), CONTEXT_CHECK_MS)
   }
 
+  /** 配置了上限的会话：占用从接近 / 超过上限明显回落，说明 Claude Code 刚自动压缩过，在时间线写一条中性事件（TK-95）。 */
+  private noteCompactions(ctx: ProjectContext, before: ReadonlyMap<string, number | undefined>): void {
+    for (const s of ctx.sessions.list()) {
+      const limit = ctx.cfg.sessions.find((x) => x.role === s.role)?.contextLimit
+      const prev = before.get(s.name)
+      if (limit === undefined || prev === undefined || s.contextTokens === undefined) continue
+      if (prev >= limit * 0.85 && s.contextTokens < prev * 0.7) {
+        ctx.events
+          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: s.name, text: `已自动压缩 ${s.name} 的上下文（${prev.toLocaleString('en-US')} → ${s.contextTokens.toLocaleString('en-US')} tokens，上限 ${limit.toLocaleString('en-US')}）` })
+          .catch((e: unknown) => console.error('[context] 写入压缩事件失败：', errMsg(e)))
+      }
+    }
+  }
+
+  /** 会话的 env profile 是否官方（没有指向第三方 base URL）；解析不了时按名字判断。 */
+  private isOfficialProfile(ctx: ProjectContext, role: string): boolean {
+    const name = ctx.cfg.sessions.find((x) => x.role === role)?.envProfile
+    if (!name) return true
+    try {
+      const p = resolveProfile(name)
+      if (p) return p.set['ANTHROPIC_BASE_URL'] === undefined
+    } catch {
+      // 缺少 secret 等：退回按名字判断
+    }
+    return name === 'claude-official'
+  }
+
   /** 真实模型与配置不符：写一条事件（同一会话、同一真实模型只写一次）。 */
   private checkModelMismatch(ctx: ProjectContext): void {
     for (const s of ctx.sessions.list()) {
@@ -1469,13 +1588,17 @@ export class AppController {
       const windows = { ...DEFAULT_CONTEXT_WINDOWS, ...this.deps.settings.contextWindow }
       for (const ctx of this.contexts.values()) {
         if (!ctx.activated) continue
+        const before = new Map(ctx.sessions.list().map((s) => [s.name, s.contextTokens]))
         await new ContextMonitor({
           sessions: () => ctx.sessions.list(),
           read: this.contextReader,
           windows,
+          officialProfile: (s) => this.isOfficialProfile(ctx, s.role),
+          configuredLimit: (s) => ctx.cfg.sessions.find((x) => x.role === s.role)?.contextLimit,
           set: (name, info) => ctx.sessions.setContext(name, info)
         }).tick()
         this.checkModelMismatch(ctx)
+        this.noteCompactions(ctx, before)
       }
     } catch (e) {
       console.error('[context] 刷新 context 占用失败：', errMsg(e))
@@ -1888,6 +2011,21 @@ export class AppController {
     return this.deps.session?.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
   }
 
+  /** 校验会话的 contextLimit：不低于 100k，不超过该会话模型的窗口（TK-92 的推断）。 */
+  private checkContextLimit(limit: number | undefined, model: string, envProfile: string): void {
+    if (limit === undefined) return
+    const windows = { ...DEFAULT_CONTEXT_WINDOWS, ...this.deps.settings.contextWindow }
+    let official = true
+    try {
+      const p = resolveProfile(envProfile)
+      if (p) official = p.set['ANTHROPIC_BASE_URL'] === undefined
+    } catch {
+      official = envProfile === 'claude-official'
+    }
+    const problem = contextLimitProblem(limit, resolveContextLimit({ configured: model, officialProfile: official }, windows).limit)
+    if (problem) throw new Error(problem)
+  }
+
   private checkModelAndProfile(patch: { model?: string; envProfile?: string }): void {
     if (patch.envProfile !== undefined && !isKnownProfile(patch.envProfile)) {
       throw new Error(`未知的 env profile：${patch.envProfile}`)
@@ -1898,10 +2036,11 @@ export class AppController {
   /** 新增 worker：名字缺省时分配下一个 worker-N；写配置、刷新提示词、创建 worktree 并启动会话。 */
   async addWorker(
     windowId: WindowId,
-    input: { model: string; envProfile: string; name?: string; taskFilter?: string }
+    input: { model: string; envProfile: string; name?: string; taskFilter?: string; contextLimit?: number }
   ): Promise<{ role: string }> {
     const ctx = this.requireBound(windowId)
     this.checkModelAndProfile(input)
+    this.checkContextLimit(input.contextLimit, input.model, input.envProfile)
     return this.serialConfig(ctx, async () => {
       const roles = ctx.cfg.sessions.map((s) => s.role)
       const name = input.name?.trim()
@@ -1917,7 +2056,8 @@ export class AppController {
         cwd: 'worktree',
         envProfile: input.envProfile,
         kind: 'worker',
-        ...(filter ? { taskFilter: filter } : {})
+        ...(filter ? { taskFilter: filter } : {}),
+        ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {})
       }
       const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
       // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
@@ -1951,7 +2091,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: { name: string; color: string } | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -1986,6 +2126,9 @@ export class AppController {
       const target = ctx.cfg.sessions.find((s) => s.role === role)
       if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
       if (patch.taskFilter !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置取任务过滤，${role} 不是 worker`)
+      // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
+      const nextCfg = applySessionPatch(target, patch)
+      this.checkContextLimit(nextCfg.contextLimit, nextCfg.model, nextCfg.envProfile)
       const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({
         ...cfg,
         sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
@@ -2338,6 +2481,7 @@ export class AppController {
       configureProfiles({ custom: saved.envProfiles ?? {} })
       const view = await this.getSettings()
       this.deps.host.broadcast(IPC_PUSH.settingsChanged, view)
+      void this.sleepGuard.refresh() // 开关 / 阈值可能变了
       return view
     }
     const result = this.settingsChain.then(run, run)
@@ -2408,6 +2552,9 @@ export class AppController {
     if (this.staleTimer) clearInterval(this.staleTimer)
     this.staleTimer = undefined
     this.cost.dispose()
+    this.sleepGuard.dispose()
+    if (this.sleepTimer) clearInterval(this.sleepTimer)
+    this.sleepTimer = undefined
     this.agentsPoller?.dispose()
     if (this.execLogTimer) clearInterval(this.execLogTimer)
     this.execLogTimer = undefined

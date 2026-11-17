@@ -155,7 +155,7 @@ export function NewProjectForm(): React.JSX.Element {
       </label>
       <div className="field">
         <span className="field-head">项目图标（选填）</span>
-        <IconPicker slug={form.slug} name={form.name} value={form.icon} onChange={(icon) => patch({ icon })} disabled={submitting} />
+        <IconPicker slug={form.slug} name={form.name} repoPath={form.repoPath} value={form.icon} onChange={(icon) => patch({ icon })} disabled={submitting} />
         <em className="hint">不选则用名称首字母和按标识生成的底色自动生成，不同项目默认就能区分。</em>
       </div>
       <label>

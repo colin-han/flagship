@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultColorOf, defaultLetterOf, filterIcons, hashString, ICON_COLORS, ICON_LIBRARY, isIconName, normalizeIcon } from '../../src/shared/projectIcon'
+import { defaultColorOf, defaultLetterOf, filterIcons, hashString, ICON_COLORS, ICON_LIBRARY, isFileIcon, isIconName, normalizeIcon, validateIconPath } from '../../src/shared/projectIcon'
 import { PROJECT_ICON_COMPONENTS } from '../../src/renderer/projectIcons'
 
 describe('图标库', () => {
@@ -57,5 +57,39 @@ describe('选择器搜索', () => {
     expect(filterIcons('帆船 sail').map((i) => i.name)).toEqual(['Sailboat'])
     expect(filterIcons('火箭 database')).toEqual([])
     expect(filterIcons('zzzz-no-match')).toEqual([])
+  })
+})
+
+describe('validateIconPath（TK-99）', () => {
+  it('合法相对路径：规范化为正斜杠、去掉 ./ 与多余分隔符，扩展名不区分大小写', () => {
+    expect(validateIconPath('resources/icon.png')).toEqual({ path: 'resources/icon.png' })
+    expect(validateIconPath('./docs//logo.SVG')).toEqual({ path: 'docs/logo.SVG' })
+    expect(validateIconPath('a\\b\\c.webp')).toEqual({ path: 'a/b/c.webp' })
+    expect(validateIconPath('a/../b/icon.ico')).toEqual({ path: 'b/icon.ico' })
+    for (const ext of ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'icns']) expect(validateIconPath(`x.${ext}`).error).toBeUndefined()
+  })
+  it('拒绝：空、绝对路径、盘符、UNC、越界、NUL、超长、不支持的格式', () => {
+    for (const bad of ['', '  ', '/etc/x.png', 'C:\\x.png', 'c:/x.png', '\\\\h\\s\\x.png', '../x.png', 'a/../../x.png', 'x\0.png', `${'a/'.repeat(300)}x.png`, 'x.txt', 'x', 'x.png.exe', '.png']) {
+      expect(validateIconPath(bad).error, bad).toBeDefined()
+    }
+  })
+})
+
+describe('normalizeIcon：仓库文件与旧数据兼容（TK-99）', () => {
+  it('仓库文件图标：路径被规范化；kind=file', () => {
+    expect(normalizeIcon({ kind: 'file', path: './resources//icon.png' })).toEqual({ icon: { kind: 'file', path: 'resources/icon.png' } })
+    expect(isFileIcon(normalizeIcon({ kind: 'file', path: 'a.svg' }).icon)).toBe(true)
+  })
+  it('不合法的文件路径 / 缺 path / 未知 kind：回退并给出 warn', () => {
+    expect(normalizeIcon({ kind: 'file', path: '../x.png' }).warn).toContain('越出')
+    expect(normalizeIcon({ kind: 'file' }).warn).toBeDefined()
+    expect(normalizeIcon({ kind: 'file', path: 'x.txt' }).icon).toBeUndefined()
+    expect(normalizeIcon({ kind: 'url', path: 'x.png' }).warn).toContain('未知的图标类型')
+  })
+  it('旧数据（没有 kind）视为图标库图标；显式 kind=library 同样接受', () => {
+    const legacy = { name: 'Rocket', color: ICON_COLORS[1] }
+    expect(normalizeIcon(legacy)).toEqual({ icon: legacy })
+    expect(normalizeIcon({ kind: 'library', ...legacy })).toEqual({ icon: legacy })
+    expect(isFileIcon(normalizeIcon(legacy).icon)).toBe(false)
   })
 })

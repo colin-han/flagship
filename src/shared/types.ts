@@ -1,3 +1,4 @@
+import type { ProjectIcon } from './projectIcon'
 import type { ModelPrice } from './cost'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
@@ -10,6 +11,8 @@ export interface SessionConfig {
   kind?: 'worker'
   /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
   taskFilter?: string
+  /** context 上限（tokens，100k–模型窗口）：触达时由 Claude Code 自动压缩；缺省 = 不限制（TK-95） */
+  contextLimit?: number
 }
 /** 创建 worktree 后在其目录中执行的钩子脚本。 */
 export interface WorktreeSetup {
@@ -27,7 +30,7 @@ export interface ProjectConfig {
   /** 发布分支（release branch）：留空 = 与主工作分支相同；自更新与发布脚本以它为准，Git 状态段显示主工作分支与它的差异 */
   releaseBranch?: string
   /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
-  icon?: { name: string; color: string }
+  icon?: ProjectIcon
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
@@ -230,9 +233,15 @@ export interface SessionRuntime {
   promptStale?: boolean
   /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
+  /** 任务一致性提示（TK-49 / TK-100：同时进行多个任务、分支已合入但仍在 review 等）：只是橙色 ⚠ 提示，不是会话异常——不改变状态、不影响忙闲 / 闲置判定；每轮巡检重新计算，条件解除即清除 */
+  taskAlert?: string
   /** 当前 context 占用（token 数）、该会话的 context 上限与数据时间（ISO）；读不到 transcript 时为空 */
   contextTokens?: number
   contextLimit?: number
+  /** 上限的来源：settings 覆盖 / 官方模型默认 1M / 第三方 [1m] 后缀 / 默认值 */
+  contextLimitSource?: 'override' | 'official' | 'extended-suffix' | 'default' | 'config'
+  /** 配置了会话 contextLimit 时，该会话模型本身的窗口（左栏提示「上限 400k（配置）/ 模型窗口 1M」） */
+  contextModelWindow?: number
   contextAt?: string
   /** transcript 中最近一条主线回复的真实模型 id（API 返回）与时间（ISO）；没有回复时为空（TK-89） */
   actualModel?: string
@@ -310,7 +319,7 @@ export interface AppSettings {
   /** 会话异常巡检的阈值（缺省项用默认值）；enabled=false 关闭 */
   watchdog?: Partial<WatchdogThresholds>
   /** context 窗口上限（token）：default 默认 200000，extended（模型名带 [1m]）默认 1000000 */
-  contextWindow?: { default?: number; extended?: number }
+  contextWindow?: { default?: number; extended?: number; models?: Record<string, number> }
   /** 长时间运行命令的额外排除列表（命令里包含任一子串就不算；在内置的 MCP server / 语言服务等之外追加） */
   longRunExclude?: string[]
   /** 会话列表轮询间隔（毫秒，TK-81）：稳态 steadyMs 默认 10000、过渡态 fastMs 2000、窗口不可见或无项目 idleMs 30000、过渡态结束后保持快速 fastHoldMs 30000 */
@@ -321,6 +330,10 @@ export interface AppSettings {
   autoRestartStaleSessions?: boolean
   /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
   backgroundStatusLine?: boolean
+  /** 有未完成任务时阻止系统空闲休眠（默认 true）；TK-98 */
+  preventIdleSleep?: boolean
+  /** 被释放（暂停）的任务 notBefore 距现在超过多少小时就不计入"未完成"（默认 2）；TK-98 */
+  sleepGuardNotBeforeHours?: number
   /** 新建项目 / 新增 worker 时的默认模型 */
   defaultModel?: string
   /** 终端字号与行高（缺省用内置默认） */
@@ -335,6 +348,16 @@ export interface AppSettings {
 }
 
 export type SettingsPatch = { [K in keyof AppSettings]?: AppSettings[K] | null }
+
+/** 阻止系统空闲休眠的状态（TK-98）：生效时左栏显示 ☕。 */
+export interface SleepGuardInfo {
+  /** 是否正在阻止空闲休眠 */
+  active: boolean
+  /** 未完成任务数（所有已加载项目） */
+  count: number
+  /** 是否使用电池供电：合盖仍会休眠，需接电源并外接显示器 */
+  onBattery: boolean
+}
 
 /** app 当前运行位置（界面据此显示"非正式位置"警告与切换入口）。 */
 export interface AppLocationInfo {

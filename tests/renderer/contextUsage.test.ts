@@ -29,6 +29,31 @@ describe('contextLevel：超过 70% 橙、超过 90% 红（严格大于）', () 
   })
 })
 
+describe('contextView 会话上限（TK-95）', () => {
+  it('配置了上限：悬停写明「上限（配置）/ 模型窗口」；超过上限为橙色并提示空闲后压缩', () => {
+    const base = { contextLimit: 400_000, contextLimitSource: 'config' as const, contextModelWindow: 1_000_000, contextAt: '2026-11-13T09:23:33.620Z' }
+    const under = contextView({ ...base, contextTokens: 200_000 })
+    expect(under?.title).toContain('上限 400k（配置）/ 模型窗口 1M')
+    expect(under?.title).not.toContain('已超上限')
+    expect(under?.level).toBe('ok')
+    const over = contextView({ ...base, contextTokens: 450_000 })
+    expect(over?.level).toBe('warn')
+    expect(over?.title).toContain('已超上限，空闲后压缩')
+    expect(over?.text).toBe('450k · 113%')
+    expect(over?.barPercent).toBe(100)
+  })
+})
+
+describe('contextView 上限来源（TK-92）', () => {
+  it('悬停提示写明上限来源', () => {
+    const base = { contextTokens: 100, contextLimit: 1_000_000, contextAt: '2026-11-13T09:23:33.620Z' }
+    expect(contextView({ ...base, contextLimitSource: 'official' })?.title).toContain('上限来源：官方模型默认 1M')
+    expect(contextView({ ...base, contextLimitSource: 'extended-suffix' })?.title).toContain('上限来源：第三方模型，配置带 [1m]')
+    expect(contextView({ ...base, contextLimitSource: 'override' })?.title).toContain('上限来源：设置覆盖')
+    expect(contextView({ ...base })?.title).not.toContain('上限来源')
+  })
+})
+
 describe('contextView', () => {
   it('`62k · 31%`、进度条宽度、等级与悬停文本（精确 token 数、上限、更新时间）', () => {
     const v = contextView({ contextTokens: 62_345, contextLimit: 200_000, contextAt: '2026-11-13T09:23:33.620Z' })

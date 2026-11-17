@@ -1,6 +1,8 @@
+import type { IconDataResult, ProjectIcon } from './projectIcon'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
+  SleepGuardInfo,
   AppSettings,
   Attachment,
   Discussion,
@@ -95,16 +97,22 @@ export interface DevelopSyncResult {
   reason?: string
 }
 
+/** 发布后推送 main 与 tag 的结果（release.sh 的 FLAGSHIP_PUSH 输出）：pushed 已推送；skipped 跳过（--no-push / 无远端）；failed 失败（本地发布已完成，reason 说明原因） */
+export interface PushResult {
+  status: 'pushed' | 'skipped' | 'failed'
+  reason?: string
+}
+
 export type ReleaseState =
   | { phase: 'idle' }
   | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
   | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
-  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult }
+  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult; push?: PushResult }
   | { phase: 'failed'; error: string; logFile?: string }
 
 export type ReleaseOutcome =
   | { status: 'cancelled' }
-  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult }
+  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult; push?: PushResult }
   | { status: 'failed'; error: string; logFile?: string }
 
 export type InstallOutcome =
@@ -151,6 +159,14 @@ export interface FlagshipApi {
   /** 全量重建成本索引（可只重建一个项目）。 */
   costRebuild(project?: string): Promise<void>
   onCostUpdated(cb: () => void): Unsubscribe
+  /** 项目图标文件（TK-99）：读取项目仓库中被指定为图标的文件（data URL，按 mtime 缓存）；不是文件图标时返回失败原因 */
+  projectIconData(slug: string): Promise<IconDataResult>
+  /** 预览仓库里的某个图片文件（选择器 / 新项目表单：此时项目还没有保存） */
+  previewIconFile(repoPath: string, path: string): Promise<IconDataResult>
+  /** 仓库里常见的图标候选（根目录与 resources / assets / public / docs 下文件名含 icon / logo 的图片，最多 20 个） */
+  listIconCandidates(repoPath: string): Promise<string[]>
+  /** 文件选择对话框（默认目录为仓库根目录）；选中的文件必须在仓库内。取消返回 undefined */
+  pickIconFile(repoPath: string): Promise<{ path: string } | { error: string } | undefined>
   /** 打开（或聚焦）成本面板独立窗口 */
   openCostWindow(): Promise<void>
   /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */
@@ -194,9 +210,9 @@ export interface FlagshipApi {
   openLogs(): Promise<void>
   onLoadingStage(cb: (state: LoadingState) => void): Unsubscribe
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
-  addWorker(input: { model: string; envProfile: string; name?: string; taskFilter?: string }): Promise<{ role: string }>
+  addWorker(input: { model: string; envProfile: string; name?: string; taskFilter?: string; contextLimit?: number }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
-  updateSession(role: string, patch: { model?: string; envProfile?: string; taskFilter?: string }): Promise<{ running: boolean }>
+  updateSession(role: string, patch: { model?: string; envProfile?: string; taskFilter?: string; contextLimit?: number | null }): Promise<{ running: boolean }>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
   getSettings(): Promise<SettingsView>
@@ -205,7 +221,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: { name: string; color: string } | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -223,6 +239,9 @@ export interface FlagshipApi {
   installUpdate(): Promise<InstallOutcome>
   /** 立即重启 app（安装完成后使新版本生效；有待切换的新版本时同时启动回滚守护）。 */
   relaunchApp(): Promise<void>
+  /** 阻止系统空闲休眠的当前状态（TK-98）。 */
+  getSleepGuard(): Promise<SleepGuardInfo>
+  onSleepGuard(cb: (info: SleepGuardInfo) => void): Unsubscribe
   /** 当前运行位置；非正式位置时带警告文案与可切换的已安装版本。 */
   getAppLocation(): Promise<AppLocationInfo>
   /** 退出当前实例并启动已安装的正式版本（没有已安装版本时抛错）。 */
@@ -333,11 +352,16 @@ export const IPC = {
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',
+  getSleepGuard: 'flagship:getSleepGuard',
   costSummary: 'flagship:costSummary',
   costByTask: 'flagship:costByTask',
   costTimeline: 'flagship:costTimeline',
   costSubscribe: 'flagship:costSubscribe',
   openCostWindow: 'flagship:openCostWindow',
+  projectIconData: 'flagship:projectIconData',
+  previewIconFile: 'flagship:previewIconFile',
+  listIconCandidates: 'flagship:listIconCandidates',
+  pickIconFile: 'flagship:pickIconFile',
   openTaskInProject: 'flagship:openTaskInProject',
   costRebuild: 'flagship:costRebuild',
   switchToInstalled: 'flagship:switchToInstalled',
@@ -362,6 +386,7 @@ export const IPC_PUSH = {
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
+  sleepGuard: 'flagship:push:sleepGuard',
   costUpdated: 'flagship:push:costUpdated',
   settingsChanged: 'flagship:push:settingsChanged',
   stopping: 'flagship:push:stopping',
