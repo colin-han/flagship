@@ -584,3 +584,14 @@ button, select, textarea { font: inherit; color: inherit; }
 .scheduler-row.disabled .row-title { opacity: .55; }
 .scheduler-off { color: var(--muted, #888); }
 .scheduler-log { margin: 0; padding-left: 18px; font-size: 12px; }
+.dlog { display: flex; flex-direction: column; gap: 10px; }
+.dcard { border: 1px solid var(--border); border-left: 3px solid var(--gray); border-radius: 6px; padding: 6px 10px; background: var(--bg-panel); }
+.dcard-user { border-left-color: var(--accent); background: var(--bg-active); }
+.dcard-question { border-left-color: var(--yellow); }
+.dcard-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; font-size: 12px; }
+.dcard-author { font-weight: 700; }
+.dcard-user .dcard-author { color: var(--accent); }
+.dcard-time { color: var(--text-dim); }
+.dcard-body.clamped { max-height: 11em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.entry-body .markdown h1, .entry-body .markdown h2, .entry-body .markdown h3, .entry-body .markdown h4, .entry-body .markdown h5, .entry-body .markdown h6,
+.dcard-question .markdown h1, .dcard-question .markdown h2, .dcard-question .markdown h3, .dcard-question .markdown h4 { font-size: 13px; font-weight: 700; margin: 8px 0 4px; }

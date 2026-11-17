@@ -6,6 +6,7 @@ import { REJECTION_LABEL } from '@shared/rejection'
 import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
+import { DiscussionLog } from './DiscussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { rosterChangedNotice, sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
@@ -256,7 +257,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
       </div>
       <div className="drawer-scroll">
-        <Markdown>{d.body}</Markdown>
+        <DiscussionLog id={d.id} body={d.body} status={d.status} />
       </div>
       <div className="drawer-reply">
         <textarea
