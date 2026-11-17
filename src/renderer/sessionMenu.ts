@@ -11,8 +11,8 @@ export interface SessionMenuItem {
   separator?: boolean
 }
 
-/** 会话是否在运行（可停止 / 重启）：离线与失败的会话只能启动。 */
-export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.status !== 'offline' && s.status !== 'failed'
+/** 会话是否在运行（可停止 / 重启）：离线、失败与休眠的会话只能启动（休眠的有活时会自动唤醒）。 */
+export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.status !== 'offline' && s.status !== 'failed' && s.status !== 'dormant'
 
 /**
  * 行尾 ⋯ 菜单与右键菜单的条目：运行中 → 重启、Memory、配置、（分隔线）停止；

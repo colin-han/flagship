@@ -30,6 +30,8 @@ export interface TriageBridgeOptions {
   isReady?: () => boolean
   /** 写入失败时回调（该条保留在队首，待下次 flush 重试）；main 负责记录日志与事件。 */
   onError?: (e: unknown) => void
+  /** triage 休眠（空闲被守护进程回收）时唤醒它；唤醒后 flush 再次写出（TK-125） */
+  wake?: () => void
 }
 
 /**
@@ -83,6 +85,7 @@ export class TriageBridge {
     try {
       while (this.queue.length > 0) {
         const status = this.opts.getStatus()
+        if (status === 'dormant') this.opts.wake?.()
         if (status !== 'idle' && status !== 'busy') return
         if (this.opts.isReady && !this.opts.isReady()) return
         try {
