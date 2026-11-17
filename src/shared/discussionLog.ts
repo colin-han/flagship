@@ -90,7 +90,35 @@ export function relativeTime(at: string, now: Date): string {
   return days <= 30 ? `${days} 天前` : at.slice(0, 10)
 }
 
-/** 问题陈述是否长到需要默认折叠。 */
-export function isLongQuestion(text: string, maxLines = 10, maxChars = 700): boolean {
-  return text.split('\n').length > maxLines || text.length > maxChars
+/** 默认展开的记录：最后一条，以及当前等待用户回答的 agent 提问（scrollTargetIndex 指向的那条）。其余中间记录默认折叠。 */
+export function defaultExpanded(entries: readonly DiscussionEntry[], status: string): Set<number> {
+  const out = new Set<number>()
+  if (entries.length === 0) return out
+  out.add(entries.length - 1)
+  const t = scrollTargetIndex(entries, status)
+  if (t >= 0) out.add(t)
+  return out
+}
+
+/** 某条是否展开：用户手动切换过的以手动为准，否则按默认集合。 */
+export function isEntryExpanded(index: number, defaults: ReadonlySet<number>, overrides: ReadonlyMap<number, boolean>): boolean {
+  return overrides.get(index) ?? defaults.has(index)
+}
+
+/** 全部展开 / 全部折叠：对现有每一条写手动状态（之后新到的回复仍按默认规则，最后一条自动展开）。 */
+export function setAllOverrides(count: number, expanded: boolean): Map<number, boolean> {
+  return new Map(Array.from({ length: count }, (_, i) => [i, expanded] as [number, boolean]))
+}
+
+/** 折叠时的一行预览：去掉常见 markdown 标记，压成单行，超过 max 字截断加省略号。 */
+export function previewText(markdown: string, max = 80): string {
+  const text = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/[`*_~|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const chars = Array.from(text)
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : text
 }
