@@ -115,6 +115,8 @@ export interface Task {
   releasedAt?: string
   /** 暂停（释放）原因：进行中的任务被退回 todo 时记录，恢复认领时清除（TK-88） */
   pausedReason?: string
+  /** 依赖的任务号（TK-127）：全部 merged / released / done 才算满足；有依赖的任务只能由 task-manager 派给指定执行者后认领 */
+  dependsOn?: string[]
   /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
   notBefore?: string
   /** 执行时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */

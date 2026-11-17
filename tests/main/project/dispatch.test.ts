@@ -68,6 +68,18 @@ describe('pendingTasks 与暂停（TK-88）', () => {
   })
 })
 
+describe('依赖（TK-127）', () => {
+  it('pendingTasks 跳过依赖未满足 / 被取消阻塞的任务；上游合并后进入待派；message 标注 ⛓', () => {
+    const base = [task('TK-1', { status: 'in_progress' }), task('TK-2', { dependsOn: ['TK-1'] }), task('TK-3'), task('TK-4', { dependsOn: ['TK-5'] }), task('TK-5', { status: 'cancelled' })]
+    expect(pendingTasks(base).map((t) => t.id)).toEqual(['TK-3'])
+    const merged = base.map((t) => (t.id === 'TK-1' ? { ...t, status: 'merged' as const } : t))
+    const ready = pendingTasks(merged)
+    expect(ready.map((t) => t.id)).toEqual(['TK-2', 'TK-3'])
+    expect(dispatchSignature([], ready)).not.toBe(dispatchSignature([], pendingTasks(base))) // 签名变化 → 触发派单
+    expect(dispatchMessage([{ name: 'w1' }], ready)).toContain('⛓ 依赖 TK-1 已满足：须先 task_update 指定执行者')
+  })
+})
+
 describe('workerListText', () => {
   const ws = [
     { name: 'w1', model: 'opus', status: 'busy' as const },

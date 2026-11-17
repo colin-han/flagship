@@ -1,5 +1,6 @@
 import type { SessionRuntime, SessionStatus, Task } from '../../shared/types'
 import { taskFilterSummary } from '../../shared/roles'
+import { dependencyState } from '../../shared/dependencies'
 import { inWindow } from '../../shared/schedule'
 
 /** 兜底间隔：状态不变时，同时存在闲置 worker 与 todo 任务，每 10 分钟再提醒一次。 */
@@ -39,7 +40,9 @@ export function pendingTasks(tasks: readonly Task[], now: number = Date.now()): 
   const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
   // 暂停的任务（TK-88）在 notBefore 之前不派
   const due = (t: Task): boolean => (t.notBefore === undefined || !(Date.parse(t.notBefore) > now)) && inWindow(t.schedule, now) // 执行时段（TK-103）：窗口外不派
-  return tasks.filter((t) => t.status === 'todo' && due(t)).sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
+  // 依赖未满足 / 被取消阻塞的任务不派（TK-127）：上游合并 / 完成后签名变化，自然触发派单
+  const ready = (t: Task): boolean => dependencyState(t, tasks).satisfied
+  return tasks.filter((t) => t.status === 'todo' && due(t) && ready(t)).sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
 }
 
 /** 状态签名：闲置名单 + 待认领集合（含指定执行者）不变则视为同一状态。 */
@@ -66,7 +69,7 @@ export function shouldDispatch(c: DispatchCheck): boolean {
 /** 调度事件文本（注入 task-manager）：只负责提醒派单并摘要触发原因；task-manager 须先 worker_list / task_list 取实时数据再派。 */
 export function dispatchMessage(idle: readonly IdleWorker[], todos: readonly Task[]): string {
   const workers = idle.map((w) => `${w.name}（${taskFilterSummary(w.taskFilter) ?? '通用'}）`).join('、')
-  const tasks = todos.map((t) => `${t.id} ${t.priority}《${t.title}》${t.worker ? `→ ${t.worker}` : '（未指定）'}`).join('；')
+  const tasks = todos.map((t) => `${t.id} ${t.priority}《${t.title}》${t.worker ? `→ ${t.worker}` : '（未指定）'}${t.dependsOn?.length ? `（⛓ 依赖 ${t.dependsOn.join(', ')} 已满足：须先 task_update 指定执行者，worker 才能认领）` : ''}`).join('；')
   return `[flagship-event] 调度：请派单（先调 worker_list 与 task_list(status="todo") 取实时数据）。触发时闲置 worker：${workers}；待认领任务：${tasks}`
 }
 

@@ -9,6 +9,7 @@ import { formatStall, isAttention, isRejectionAlert, isTaskDone, stalledForMs, s
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
+import { dependencyLabel, dependencyState } from '@shared/dependencies'
 import { useNow } from '../useNow'
 import { scheduleBadge } from '../scheduleLogic'
 import { watcherRolesOf } from '../watcherLogic'
@@ -100,6 +101,8 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
   const shown = displayStatus(t, sessions) // 历史 claimed 且负责人在忙：显示为"执行中"
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
   const pendingRelease = t.status === 'merged' && hasRelease
+  const allTasks = useStore((s) => s.tasks)
+  const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
   return (
     <div
       className={`item${active ? ' active' : ''}${isAttention(t, now) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}`}
@@ -134,6 +137,13 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
         {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}
+        {dep && t.status === 'todo' ? (
+          <span className={`tag tag-neutral${dep.satisfied ? '' : ' tag-waiting'}`} title={dependencyLabel(t, allTasks)} data-testid="dep-badge">
+            ⛓ {dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`}
+          </span>
+        ) : dep ? (
+          <span className="tag tag-neutral" title={dependencyLabel(t, allTasks)}>⛓</span>
+        ) : null}
         {stalledMs === undefined ? null : <span className="tag tag-stalled">停滞 {formatStall(stalledMs)}</span>}
       </div>
       {stalledMs === undefined ? null : <div className="stall-hint">{stallHint(t, stalledMs)}</div>}
