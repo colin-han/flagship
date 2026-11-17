@@ -154,3 +154,30 @@ describe('SessionInjector', () => {
     expect(writes[0].text).toBe(wrapInput('› /clear'))
   })
 })
+
+describe('SessionInjector：休眠会话先唤醒（TK-125）', () => {
+  it('dormant 时入队 → 触发 wake、保留在队列；唤醒后变 idle 再 flush 才写出', () => {
+    let status: SessionStatus = 'dormant'
+    const writes: string[] = []
+    let wakes = 0
+    const inj = new SessionInjector({ write: (_n, t) => void writes.push(t), sessionName: 'p-reviewer', getStatus: () => status, wake: () => void (wakes += 1) })
+    inj.enqueueOnce('k', 'hi')
+    expect(wakes).toBe(1)
+    expect(writes).toEqual([])
+    expect(inj.pending).toBe(1)
+    status = 'starting'
+    inj.flush()
+    expect(writes).toEqual([])
+    status = 'idle'
+    inj.flush()
+    expect(writes).toEqual([wrapInput('hi')])
+    expect(wakes).toBe(1)
+  })
+
+  it('非休眠状态不会触发 wake', () => {
+    let wakes = 0
+    const inj = new SessionInjector({ write: () => undefined, sessionName: 'p-x', getStatus: () => 'busy', wake: () => void (wakes += 1) })
+    inj.enqueueOnce('k', 'hi')
+    expect(wakes).toBe(0)
+  })
+})
