@@ -117,10 +117,18 @@ export interface Task {
   pausedReason?: string
   /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
   notBefore?: string
+  /** 执行时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
+  schedule?: TaskSchedule
   createdAt: string
   updatedAt: string
   body: string
 }
+/** 任务执行时段：window 为 `HH:MM-HH:MM`（可跨午夜）；tz 为 IANA 时区名，缺省本机 */
+export interface TaskSchedule {
+  window: string
+  tz?: string
+}
+
 export type EventKind =
   | 'user_input'
   | 'routed'

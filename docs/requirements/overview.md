@@ -72,6 +72,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | released | 已完成 | 合并提交已进入 release branch，由 app 按 git 自动判定，agent 不能手动设置（TK-67） |
 | done | 已完成 | 无分支任务（发布、导入等），从未进入 review（TK-35） |
 | todo（已暂停） | 已暂停 | **释放**：in_progress / rejected → todo，必须附原因；保留分支与指定执行者，可设 `notBefore`（此前调度不派）；再次认领沿用原分支；不计入"同时多个进行中"（TK-88） |
+| 执行时段（任务字段 `schedule`） | ⏰ 窗口 | **TK-103**：`schedule = {window: "HH:MM-HH:MM"（每天重复，可跨午夜）, tz?}`，仅 task-manager / architect 可设。窗口外不派单（todo 进入窗口时触发一次调度）；窗口结束时若仍是 in_progress，app 向负责人注入暂停通知（5 分钟内找安全停点、提交、`task_update(todo)` 释放），10 分钟后仍未释放则告警并通知用户（不强制终止）；review 状态不处理。界面：任务条目 / 详情 / 左栏任务号旁显示 ⏰ 窗口，窗口外的 todo 标灰色"等待执行时段" |
 | cancelled | 已取消 | |
 
 **讨论**：needs-user 等待回答 →（用户回复后自动）**answered 已回答** →（agent 确认无后续问题）settled 已定论；需要追问时回到 needs-user，会话之间继续讨论用 discussing（TK-71）。

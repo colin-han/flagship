@@ -6,8 +6,10 @@ import type {
   Priority,
   Task,
   Rejection,
+  TaskSchedule,
   TaskStatus
 } from '../../shared/types'
+import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { withLock, writeFileAtomic } from './atomicFile'
 import type { EventLog } from './eventLog'
 import { parseDoc, serializeDoc } from './markdownDoc'
@@ -281,6 +283,8 @@ export class BoardStore {
     createdBy: string
     /** 指定执行者（会话名），可选 */
     worker?: string
+    /** 执行时段（TK-103），可选 */
+    schedule?: TaskSchedule
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -294,6 +298,7 @@ export class BoardStore {
         priority: input.priority,
         createdBy: input.createdBy,
         ...(input.worker ? { worker: input.worker } : {}),
+        ...(input.schedule ? { schedule: normalizeSchedule(input.schedule) } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n`
@@ -303,7 +308,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.worker ? `（指定 ${input.worker}）` : ''}`
+        text: `创建任务：${input.title}${input.worker ? `（指定 ${input.worker}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}`
       })
       return t
     })
@@ -350,6 +355,8 @@ export class BoardStore {
       worker?: string
       /** 释放（in_progress / rejected → todo）时的最早调度时间（ISO） */
       notBefore?: string
+      /** 执行时段（TK-103）：设置；null 清除；不传不变 */
+      schedule?: TaskSchedule | null
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
@@ -417,6 +424,16 @@ export class BoardStore {
           if (nextWorker) doc.worker = nextWorker
           else delete doc.worker
           trace.push(nextWorker ? `执行者 ${fromWorker ?? '未指定'} → ${nextWorker}` : `取消指定执行者（原 ${fromWorker}）`)
+        }
+      }
+      if (patch.schedule !== undefined) {
+        const fromSchedule = doc.schedule
+        const next = patch.schedule === null ? undefined : normalizeSchedule(patch.schedule)
+        if (JSON.stringify(next) !== JSON.stringify(fromSchedule)) {
+          if (next) doc.schedule = next
+          else delete doc.schedule
+          const show = (s: TaskSchedule | undefined): string => (s ? `${formatWindow(s)}${s.tz ? `（${s.tz}）` : ''}` : '无')
+          trace.push(`执行时段 ${show(fromSchedule)} → ${show(next)}`)
         }
       }
       if (patch.note !== undefined) trace.push(patch.note.trim())
