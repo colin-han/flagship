@@ -20,6 +20,6 @@ export const stuckLabel = (minutes: number): string => `疑似卡住（${minutes
 export function staleHint(s: StatusFields, autoRestart: boolean): { kind: 'auto' | 'manual'; label: string; title: string } | undefined {
   if (!s.promptStale || isErrorState(s)) return undefined
   return autoRestart
-    ? { kind: 'auto', label: '待空闲后自动重启', title: '提示词已更新：该会话空闲后会自动重启（保留上下文），无需手动操作' }
-    : { kind: 'manual', label: '需重启', title: '提示词已更新，需重启：该会话运行的提示词落后于当前规则，重启后才会读到新规则。点击打开重启确认' }
+    ? { kind: 'auto', label: '待空闲后自动重启', title: '提示词或 MCP 工具定义已更新：该会话空闲后会自动重启（保留上下文），无需手动操作' }
+    : { kind: 'manual', label: '需重启', title: '提示词或 MCP 工具定义已更新，需重启：该会话运行的版本落后于当前规则 / 工具参数，重启后才会读到新的。点击打开重启确认' }
 }

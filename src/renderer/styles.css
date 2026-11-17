@@ -572,3 +572,9 @@ button, select, textarea { font: inherit; color: inherit; }
 
 /* 任务执行时段（TK-103）：窗口外等待执行时用灰色 */
 .tag-waiting { color: var(--text-dim); opacity: 0.8; }
+
+/* 任务详情：执行时段 / 不早于编辑（TK-106） */
+.task-timing { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.timing-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.timing-row > span { flex: none; width: 56px; color: var(--text-dim); }
+.timing-row > input { flex: 1; min-width: 0; }

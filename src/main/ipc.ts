@@ -279,6 +279,17 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   )
   handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
   handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
+  handle(IPC.updateTaskTiming, (e, id: unknown, patch: unknown) =>
+    c.updateTaskTiming(
+      e.sender.id,
+      parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
+      parse(
+        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), notBefore: z.string().max(40).nullable().optional() }),
+        patch,
+        'patch'
+      )
+    )
+  )
   handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
   handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))
   handle(IPC.openLogs, () => c.openLogs())
