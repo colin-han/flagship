@@ -44,3 +44,22 @@ export function splitDiscussions(ds: readonly Discussion[], events: readonly Fla
   const active = [...pinned, ...sortDiscussions(live.filter((d) => !d.pinned))]
   return { active, archived }
 }
+
+/**
+ * "下一个问题"（TK-112）：在右栏显示顺序（active：Pin 置顶 + 现有排序）的 needs-user 讨论里，
+ * 取当前讨论之后的第一个，到末尾回到第一个；当前不是 needs-user 时取第一个；没有其他则 undefined。
+ */
+export function nextQuestionId(active: readonly Pick<Discussion, 'id' | 'status'>[], currentId: string): string | undefined {
+  const asks = active.filter((d) => d.status === 'needs-user')
+  const others = asks.filter((d) => d.id !== currentId)
+  if (others.length === 0) return undefined
+  const cur = active.findIndex((d) => d.id === currentId)
+  if (cur < 0) return others[0]?.id
+  const after = active.slice(cur + 1).find((d) => d.status === 'needs-user')
+  return (after ?? others[0])?.id
+}
+
+/** 快捷键 Cmd+Shift+↓（Mac 用 ⌘，其他平台兼容 Ctrl）。 */
+export function isNextQuestionKey(e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>): boolean {
+  return e.key === 'ArrowDown' && e.shiftKey && !e.altKey && (e.metaKey || e.ctrlKey)
+}

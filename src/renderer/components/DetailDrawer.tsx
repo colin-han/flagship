@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Discussion, DiscussionStatus, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { isTaskDone } from '../attention'
@@ -35,6 +35,9 @@ import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
 import { TaskTimingEditor } from './TaskTimingEditor'
 import { useNow } from '../useNow'
+import { splitSchedulerBody } from '@shared/scheduler'
+import { cronToText, nextRunText, splitTaskRefs } from '../schedulerLogic'
+import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -182,6 +185,28 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
   const dirty = draft.trim() !== '' || busy
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
+  const discussions = useStore((st) => st.discussions)
+  const events = useStore((st) => st.events)
+  const openDetail = useStore((st) => st.openDetail)
+  const now = useNow()
+  const nextId = useMemo(() => nextQuestionId(splitDiscussions(discussions, events, now).active, d.id), [discussions, events, now, d.id])
+
+  // 草稿存在 store（按讨论 id），切换不会丢。
+  const gotoNext = useCallback((): void => {
+    if (nextId !== undefined) openDetail(nextId)
+  }, [nextId, openDetail])
+
+  // Cmd+Shift+↓：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.isComposing || !isNextQuestionKey(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      gotoNext()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [gotoNext])
 
   const changeStatus = async (status: DiscussionStatus): Promise<void> => {
     setError(null)
@@ -220,6 +245,11 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
               </option>
             ))}
           </select>
+        </Field>
+        <Field label="下一个">
+          <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
+            下一个问题 ⌘⇧↓
+          </button>
         </Field>
         <Field label="发起">{person(d.createdBy)}</Field>
         {subscribers.length > 0 ? <Field label="参与">{subscribers.join('、')}</Field> : null}
