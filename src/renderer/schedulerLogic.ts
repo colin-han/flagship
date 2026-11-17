@@ -70,16 +70,77 @@ export function saveSchedulerCollapsed(slug: string, collapsed: boolean): void {
   }
 }
 
-/** 运行记录里的任务号（TK-n）→ 片段，供详情里做可点击链接。 */
-export function splitTaskRefs(text: string): Array<{ text: string; taskId?: string }> {
-  const out: Array<{ text: string; taskId?: string }> = []
-  let last = 0
-  for (const m of text.matchAll(/\bTK-\d+\b/g)) {
-    const i = m.index ?? 0
-    if (i > last) out.push({ text: text.slice(last, i) })
-    out.push({ text: m[0], taskId: m[0] })
-    last = i + m[0].length
+export type RunKind = 'trigger' | 'catchup' | 'manual'
+
+export interface RunLogEntry {
+  /** 原始行（去掉列表符号）；无法识别时只有 raw */
+  raw: string
+  at?: string
+  kind?: RunKind
+  /** 手动运行的操作者 */
+  actor?: string
+  result?: 'created' | 'skipped'
+  taskId?: string
+  reason?: string
+}
+
+const RUN_LINE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) · (触发|补跑|手动运行（(.+?)）)：(?:生成 (TK-\d+)|跳过（(.*)）)\s*$/
+
+/** 解析一行运行记录（schedulerService 写入的格式）；认不出的行只保留原文。 */
+export function parseRunLine(line: string): RunLogEntry {
+  const raw = line.trim().replace(/^[-*]\s*/, '')
+  const m = RUN_LINE.exec(raw)
+  if (!m) return { raw }
+  const kind: RunKind = m[2] === '补跑' ? 'catchup' : m[2] === '触发' ? 'trigger' : 'manual'
+  return {
+    raw,
+    at: m[1] as string,
+    kind,
+    ...(m[3] !== undefined ? { actor: m[3] } : {}),
+    ...(m[4] !== undefined ? { result: 'created' as const, taskId: m[4] } : { result: 'skipped' as const, reason: m[5] ?? '' })
   }
-  if (last < text.length) out.push({ text: text.slice(last) })
-  return out
+}
+
+/** 运行记录 → 按时间倒序（文件里是追加顺序，最新在最后）。空行忽略。 */
+export function parseRunLog(log: string): RunLogEntry[] {
+  return log
+    .split('\n')
+    .filter((l) => l.trim() !== '')
+    .map(parseRunLine)
+    .reverse()
+}
+
+export const RUN_KIND_LABEL: Record<RunKind, string> = { trigger: '定时触发', catchup: '补跑', manual: '手动运行' }
+
+/** 默认只显示最近这么多条运行记录，其余折叠。 */
+export const RUN_LOG_VISIBLE = 10
+
+/** 与 now 的相对时间：未来 "3 小时后"，过去 "3 小时前"；1 分钟内 "即将" / "刚刚"。 */
+export function relativeToNow(iso: string | undefined, now: Date): string {
+  const t = iso ? new Date(iso).getTime() : NaN
+  if (Number.isNaN(t)) return ''
+  const diff = t - now.getTime()
+  const abs = Math.abs(diff)
+  const suffix = diff >= 0 ? '后' : '前'
+  const min = Math.floor(abs / 60_000)
+  if (min < 1) return diff >= 0 ? '即将' : '刚刚'
+  if (min < 60) return `${min} 分钟${suffix}`
+  if (min < 60 * 24) return `${Math.floor(min / 60)} 小时${suffix}`
+  return `${Math.floor(min / (60 * 24))} 天${suffix}`
+}
+
+export type SchedulerState = 'enabled' | 'disabled' | 'archived'
+
+/** 摘要卡状态徽标：文字与样式后缀。 */
+export function schedulerBadge(s: Pick<Scheduler, 'enabled' | 'archived'>): { state: SchedulerState; text: string } {
+  if (s.archived) return { state: 'archived', text: '已归档' }
+  return s.enabled ? { state: 'enabled', text: '已启用' } : { state: 'disabled', text: '已停用' }
+}
+
+/** 摘要卡"上次触发"：优先取运行记录里最新一条的结果，没有记录时退回 lastRunAt / lastTaskId。 */
+export function lastRunSummary(s: Pick<Scheduler, 'lastRunAt' | 'lastTaskId'>, entries: readonly RunLogEntry[]): { when?: string; taskId?: string; skipped?: string } | undefined {
+  const e = entries.find((x) => x.result !== undefined)
+  if (e) return { ...(e.at ? { when: e.at } : {}), ...(e.taskId ? { taskId: e.taskId } : {}), ...(e.result === 'skipped' ? { skipped: e.reason ?? '' } : {}) }
+  if (!s.lastRunAt) return undefined
+  return { when: s.lastRunAt, ...(s.lastTaskId ? { taskId: s.lastTaskId } : {}) }
 }
