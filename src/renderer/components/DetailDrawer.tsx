@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
+import type { Discussion, DiscussionStatus, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
@@ -35,6 +35,8 @@ import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
 import { TaskTimingEditor } from './TaskTimingEditor'
 import { useNow } from '../useNow'
+import { splitSchedulerBody } from '@shared/scheduler'
+import { cronToText, nextRunText, splitTaskRefs } from '../schedulerLogic'
 import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
@@ -46,6 +48,129 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div className="field">
       <span className="field-label">{label}</span>
       <span className="field-value">{children}</span>
+    </div>
+  )
+}
+
+/** 计划任务详情（TK-111）：基本信息、任务模板、运行记录，可启用 / 停用、立即运行、归档。 */
+function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
+  const refreshBoard = useStore((st) => st.refreshBoard)
+  const openDetail = useStore((st) => st.openDetail)
+  const closeDetail = useStore((st) => st.closeDetail)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const { template, log } = splitSchedulerBody(sc.body)
+
+  const act = async (fn: () => Promise<void>, fail: string): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setMsg(null)
+    try {
+      await fn()
+      await refreshBoard()
+    } catch (e) {
+      setError(`${fail}：${errMsg(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="drawer-scroll" data-testid="scheduler-detail">
+      <div className="drawer-meta">
+        <Field label="状态">{sc.archived ? '已归档' : sc.enabled ? '已启用' : '已停用'}</Field>
+        <Field label="触发规则">
+          {cronToText(sc.cron)} <span className="mono">({sc.cron})</span>
+        </Field>
+        <Field label="时区">{sc.tz ?? '本机'}</Field>
+        <Field label="下次触发">{nextRunText(sc)}</Field>
+        <Field label="上次触发">{sc.lastRunAt ? new Date(sc.lastRunAt).toLocaleString() : '尚未触发'}</Field>
+        <Field label="上次未结束时">{sc.skipIfOpen ? '跳过本次（skipIfOpen）' : '照常新建'}</Field>
+        <Field label="创建者">{person(sc.createdBy)}</Field>
+      </div>
+      <section className="drawer-section">
+        <h4>任务模板</h4>
+        <div className="drawer-meta">
+          <Field label="标题">{sc.task.title}</Field>
+          <Field label="优先级">{sc.task.priority}</Field>
+          <Field label="指定执行者">{sc.task.worker ?? '未指定'}</Field>
+        </div>
+        {template ? <Markdown>{template}</Markdown> : <div className="empty-hint">（无正文）</div>}
+      </section>
+      <section className="drawer-section">
+        <h4>运行记录</h4>
+        {log === '' ? (
+          <div className="empty-hint">还没有运行记录</div>
+        ) : (
+          <ul className="scheduler-log">
+            {log.split('\n').filter((l) => l.trim() !== '').map((line, i) => (
+              <li key={i}>
+                {splitTaskRefs(line.replace(/^[-*]\s*/, '')).map((seg, j) =>
+                  seg.taskId ? (
+                    <button key={j} type="button" className="link-btn" onClick={() => openDetail(seg.taskId as string)}>
+                      {seg.text}
+                    </button>
+                  ) : (
+                    <span key={j}>{seg.text}</span>
+                  )
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {sc.archived ? null : (
+        <section className="drawer-section">
+          <h4>操作</h4>
+          <div className="confirm-bar">
+            <button type="button" className="btn" disabled={busy} onClick={() => void act(() => window.flagship.setSchedulerEnabled(sc.id, !sc.enabled).then(() => undefined), '切换启用状态失败')}>
+              {sc.enabled ? '停用' : '启用'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  const r = await window.flagship.runSchedulerNow(sc.id)
+                  setMsg(r.taskId ? `已生成任务 ${r.taskId}` : `未生成任务：${r.skipped ?? '已跳过'}`)
+                }, '立即运行失败')
+              }
+            >
+              立即运行
+            </button>
+            {confirmArchive ? (
+              <>
+                <span>确认归档 {sc.id}？归档后不再触发。</span>
+                <button
+                  type="button"
+                  className="btn small danger"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await window.flagship.archiveScheduler(sc.id)
+                      closeDetail()
+                    }, '归档失败')
+                  }
+                >
+                  确认归档
+                </button>
+                <button type="button" className="btn small" disabled={busy} onClick={() => setConfirmArchive(false)}>
+                  取消
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmArchive(true)}>
+                归档
+              </button>
+            )}
+          </div>
+          {msg ? <div className="hint">{msg}</div> : null}
+        </section>
+      )}
+      {error ? <div className="composer-error">{error}</div> : null}
     </div>
   )
 }
@@ -479,6 +604,7 @@ export function DetailDrawer(): React.JSX.Element | null {
   const discussions = useStore((s) => s.discussions)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
+  const schedulers = useStore((s) => s.schedulers)
   const closeDetail = useStore((s) => s.closeDetail)
   const open = detailRef !== null
   // 保存的是面板宽度占窗口宽度的比例；显示宽度随窗口缩放实时重算（钳制只影响显示，不改写比例）。
@@ -589,6 +715,10 @@ export function DetailDrawer(): React.JSX.Element | null {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
     content = task ? <TaskDetail t={task} /> : <div className="empty-hint">未找到该任务</div>
+  } else if (kind === 'scheduler') {
+    const sc = schedulers.find((x) => x.id === detailRef)
+    title = sc ? `${sc.id} ${sc.title}` : detailRef
+    content = sc ? <SchedulerDetail sc={sc} /> : <div className="empty-hint">未找到该计划任务</div>
   } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? `${d.id} ${d.title}` : detailRef
