@@ -7,8 +7,8 @@ export interface SessionConfig {
   model: string
   cwd: CwdKind
   envProfile: string
-  /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置） */
-  kind?: 'worker'
+  /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置）；'watcher'：监视型会话（TK-120），不取任务，只处理 watch 脚本输出的批次 */
+  kind?: 'worker' | 'watcher'
   /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
   taskFilter?: string
   /** context 上限（tokens，100k–模型窗口）：触达时由 Claude Code 自动压缩；缺省 = 不限制（TK-95） */
@@ -181,6 +181,9 @@ export type EventKind =
   | 'scheduler_created'
   | 'scheduler_updated'
   | 'scheduler_run'
+  | 'watcher_created'
+  | 'watcher_updated'
+  | 'watcher_run'
   | 'task_created'
   | 'task_updated'
   | 'merge_requested'

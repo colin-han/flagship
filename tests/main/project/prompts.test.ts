@@ -129,6 +129,34 @@ describe('计划任务（scheduler）提示词（TK-110）', () => {
   })
 })
 
+describe('watcher 提示词（TK-120）', () => {
+  const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, envProfiles: { ...envProfiles, mon: 'claude-official' }, watcherRoles: ['mon'] }
+
+  it('watcher 角色渲染 watcher.md：只处理 [flagship-watch] 批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
+    const out = renderPrompt('mon', wVars)
+    expect(out).toContain('# 角色：watcher')
+    expect(out).toContain('flagship-mon')
+    expect(out).toContain('[flagship-watch')
+    expect(out).toContain('不认领任务')
+    expect(out).toContain('task_list')
+    expect(out).toContain('task_create')
+    expect(out).toContain('message_to_user')
+    expect(out).toContain('memory_append')
+    expect(out).not.toContain('## 领任务')
+  })
+
+  it('公共规则工具表含 watcher_*；architect 说明脚本必须轻量、禁止高频轮询、新建后待用户批准；triage 把监视需求转 architect', () => {
+    const common = renderPrompt('architect', vars)
+    for (const t of ['watcher_create', 'watcher_list', 'watcher_get', 'watcher_update', 'watcher_delete']) expect(common).toContain(t)
+    expect(common).toContain('禁止高频轮询')
+    expect(common).toContain('不低于 30 秒')
+    expect(common).toContain('批准')
+    const triage = renderPrompt('triage', vars)
+    expect(triage).toContain('watcher')
+    expect(triage).toContain('转给 architect')
+  })
+})
+
 describe('env self-check keys (R19)', () => {
   it('rendered key set equals the profile clear ∪ set keys', () => {
     const profile = BUILTIN_PROFILES['claude-official']

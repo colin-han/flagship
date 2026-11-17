@@ -1,4 +1,5 @@
 import type { IconDataResult, ProjectIcon } from './projectIcon'
+import type { WatcherDetail, WatcherView } from './watcher'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
@@ -236,6 +237,12 @@ export interface FlagshipApi {
   markTaskReleased(taskId: string): Promise<void>
   /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
+  /** watcher（TK-120）：列表（含已归档）/ 详情（脚本、处理要求、历史版本、最近批次）/ 批准 / 回退到历史版本 / 立即重启脚本 */
+  listWatchers(): Promise<WatcherView[]>
+  getWatcher(name: string): Promise<WatcherDetail>
+  approveWatcher(name: string): Promise<WatcherView>
+  revertWatcher(name: string, kind: 'script' | 'instructions', version: string): Promise<WatcherView>
+  restartWatcher(name: string): Promise<WatcherView>
   /** 计划任务（scheduler）：列表（含已归档）/ 详情 / 启用·停用 / 立即运行 / 归档 */
   listSchedulers(): Promise<Scheduler[]>
   getScheduler(id: string): Promise<Scheduler>
@@ -373,6 +380,11 @@ export const IPC = {
   markTaskReleased: 'flagship:markTaskReleased',
   updateTaskTiming: 'flagship:updateTaskTiming',
   setTerminalViewed: 'flagship:setTerminalViewed',
+  listWatchers: 'flagship:listWatchers',
+  getWatcher: 'flagship:getWatcher',
+  approveWatcher: 'flagship:approveWatcher',
+  revertWatcher: 'flagship:revertWatcher',
+  restartWatcher: 'flagship:restartWatcher',
   listSchedulers: 'flagship:listSchedulers',
   getScheduler: 'flagship:getScheduler',
   setSchedulerEnabled: 'flagship:setSchedulerEnabled',

@@ -6,8 +6,9 @@ import commonTpl from '../../../resources/prompts/common.md?raw'
 import reviewerTpl from '../../../resources/prompts/reviewer.md?raw'
 import taskManagerTpl from '../../../resources/prompts/task-manager.md?raw'
 import triageTpl from '../../../resources/prompts/triage.md?raw'
+import watcherTpl from '../../../resources/prompts/watcher.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
-import { isWorker } from '../../shared/roles'
+import { isWatcher, isWorker } from '../../shared/roles'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
 import { profileSpec } from '../session/envProfile'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -23,6 +24,8 @@ export interface PromptVars {
   envProfiles: Record<string, string>
   /** worker 角色名（含自定义名）；缺省时只有 `worker-N` 视为 worker */
   workerRoles?: string[]
+  /** watcher（监视型会话）角色名（TK-120） */
+  watcherRoles?: string[]
   /** worker 角色 → 取任务过滤说明（markdown） */
   taskFilters?: Record<string, string>
   /** 项目级附加提示词（common / worker / 角色名 → markdown） */
@@ -41,6 +44,7 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     goal: cfg.goal,
     envProfiles: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.envProfile])),
     workerRoles: workers.map((s) => s.role),
+    watcherRoles: cfg.sessions.filter(isWatcher).map((s) => s.role),
     ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {}),
     taskFilters: Object.fromEntries(workers.filter((s) => s.taskFilter?.trim()).map((s) => [s.role, s.taskFilter as string]))
   }
@@ -55,12 +59,13 @@ export function envKeysFor(role: string, envProfiles: Record<string, string>): s
   return [...new Set([...spec.clear, ...spec.setKeys])]
 }
 
-type Template = 'triage' | 'architect' | 'worker' | 'reviewer' | 'task-manager'
+type Template = 'triage' | 'architect' | 'worker' | 'watcher' | 'reviewer' | 'task-manager'
 
 const TEMPLATES: Record<Template, string> = {
   triage: triageTpl,
   architect: architectTpl,
   worker: workerTpl,
+  watcher: watcherTpl,
   reviewer: reviewerTpl,
   'task-manager': taskManagerTpl
 }
@@ -69,6 +74,7 @@ const WORKER_RE = /^worker-\d+$/
 const PLACEHOLDER_RE = /\{\{\s*([\w.-]+)\s*\}\}/g
 
 function templateOf(role: string, vars?: PromptVars): Template {
+  if (vars?.watcherRoles?.includes(role)) return 'watcher'
   if (WORKER_RE.test(role) || vars?.workerRoles?.includes(role)) return 'worker'
   if (role === 'triage' || role === 'architect' || role === 'reviewer' || role === 'task-manager') return role
   throw new Error(`没有角色 ${role} 的提示词模板`)
