@@ -31,6 +31,7 @@ export default defineConfig({
           // 限制并发 worker：多个会话同时跑测试时，默认的"每核一个 worker"会让机器严重超载（TK-15）。
           maxWorkers: 4,
           testTimeout: 30_000,
+          hookTimeout: 30_000,
           sequence: { groupOrder: 1 }
         }
       },
