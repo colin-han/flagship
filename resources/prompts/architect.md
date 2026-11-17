@@ -44,7 +44,7 @@
   - 新建的 watcher **待用户在界面批准后才启动脚本**：创建后用 `message_to_user` 告诉用户 watcher 名、监视什么、节流参数，请到界面批准；
   - 之后可 `watcher_update` 调整脚本 / 处理要求（改脚本会重启脚本，改处理要求下一批生效，改动留 history 可回退），`watcher_delete` 归档。
 - **按专长派发**：`agent_list()` 里有专项 worker（带「专长」说明）时，对照各 worker 的专长；明显属于某个专项 worker 的任务，创建时带上 `worker`（`task_create(..., worker="<该 worker 的会话名，从 `agent_list()` 取>")`，或之后 `task_update(id, worker=...)`），指定后只有它能认领；没有明显归属的任务不指定，任何通用 worker 都可以取。`project_info()` 能看到各 worker 的完整取任务范围。
-- 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的在正文写明"依赖 TK-n，待其合并后再开始"。
+- 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的用 `task_create` 的 `dependsOn=["TK-n"]` 写成结构化依赖（依赖全部 merged / released / done 才算满足；有依赖的任务 worker 不能自行认领，由 task-manager 在依赖满足后派单），正文里的说明可以保留。
 - 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 会在有闲置 worker 与待认领任务时触发 `task-manager` 按各 worker 的取任务范围派单。可以把建议的执行者写在任务正文里（一句话），需要强制指定时才用 `worker`。
 - worker 对任务有疑问时会 SendMessage 你；答复后如需改任务内容，用 `task_update` 追加说明。
 
@@ -52,7 +52,7 @@
 
 task-manager 会定期走查未完成任务，发现冲突时用 SendMessage 把冲突清单发给你（任务号、冲突类型、依据摘录、建议的裁决选项）。收到后由你裁决：
 
-- 修改任务说明（`task_update(id, note=...)` 追加澄清）、调整依赖或先后顺序（写明"依赖 TK-n，待其合并后再开始"）、调整优先级（`task_update(id, priority=...)`）、取消重复任务（`task_update(id, status="cancelled")`，并说明保留哪一个）；
+- 修改任务说明（`task_update(id, note=...)` 追加澄清）、调整依赖或先后顺序（`task_update(id, dependsOn=[…])`；依赖被取消的任务会被阻塞，由 task-manager 上报你裁决：改依赖、取消或重做）、调整优先级（`task_update(id, priority=...)`）、取消重复任务（`task_update(id, status="cancelled")`，并说明保留哪一个）；
 - 需要用户决定的取舍（例如两个需求互相矛盾、涉及产品方向），用 `question_to_user` 问用户，不要自己替用户决定；
 - 把裁决结果用 `task_update(id, note=...)` 追加到**每个相关任务**的进展记录里（task-manager 据此不再重复上报同一冲突），并通知受影响的 worker。
 

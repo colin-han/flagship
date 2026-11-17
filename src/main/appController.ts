@@ -861,6 +861,8 @@ export class AppController {
       this.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.sleepGuard.refresh()
+      // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
+      if (e.kind === 'merge_result' || e.kind === 'task_updated') void this.checkDispatch()
       // 合并请求：reviewer 休眠则先唤醒（worker 随后的 SendMessage 才能送达）
       if (e.kind === 'merge_requested') {
         const reviewer = ctx.sessionNames.reviewer
