@@ -64,6 +64,7 @@ import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLo
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
+import { AttachPolicy, DEFAULT_ATTACH_POLICY, type PolicySession } from './session/attachPolicy'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
@@ -71,7 +72,7 @@ import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSet
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, resolveContextLimit, type TranscriptUsage } from './session/contextUsage'
 import { contextLimitProblem } from '../shared/contextLimit'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
-import { execSnapshot, formatExecStats, resetExecStats, takeLogWindow } from './execStats'
+import { execSnapshot, formatExecStats, recordExec, resetExecStats, takeLogWindow } from './execStats'
 import { currentToolsVersion } from './mcp/toolsVersion'
 import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from './session/agentsPoller'
 
@@ -131,6 +132,10 @@ const SCHEDULE_GRACE_MS = 10 * 60_000
 const STALE_CHECK_MS = 15_000
 /** 计划任务到期检查间隔：每次只读 schedulers 目录里的几个小文件，不开高频轮询 */
 const SCHEDULER_CHECK_MS = 30_000
+/** 终端按需挂载的定时对账间隔（到期断开）；只读内存 */
+const ATTACH_CHECK_MS = 30_000
+/** 等待终端挂载后再写出的文本（登录 /login 等）的有效期 */
+const PENDING_WRITE_TTL_MS = 60_000
 const CONTEXT_CHECK_MS = 15_000
 
 /** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
@@ -381,6 +386,19 @@ export class AppController {
   private readonly restartBlocked = new Set<WindowId>()
   /** 终端干预状态（TK-87） */
   private readonly interventions = new InterventionTracker()
+  /** 终端按需挂载（TK-116）：策略 + 各窗口正在看的会话 + 等 attach 就绪后再写的文本（登录 /login 等） */
+  private readonly attachPolicy = new AttachPolicy(
+    () => ({
+      ...DEFAULT_ATTACH_POLICY,
+      ...(this.deps.settings.terminalAttach?.idleMin === undefined ? {} : { idleMs: this.deps.settings.terminalAttach.idleMin * 60_000 }),
+      ...(this.deps.settings.terminalAttach?.maxResident === undefined ? {} : { maxResident: this.deps.settings.terminalAttach.maxResident })
+    }),
+    Date.now()
+  )
+  private readonly viewedSessions = new Map<WindowId, string>()
+  private readonly pendingWrites = new Map<string, { text: string; at: number }[]>()
+  private attachTimer: ReturnType<typeof setInterval> | undefined
+  private attachSoon = false
   private interventionChain: Promise<void> = Promise.resolve()
   /** 仓库图标文件的读取缓存（按 mtime，TK-99） */
   private readonly iconFiles: IconFileCache
@@ -548,6 +566,7 @@ export class AppController {
         ctx.bridge.flush()
       }
       ctx?.injectors.get(name)?.flush()
+      this.flushPendingWrites(name)
     })
     for (const w of sessionEnv.warnings) this.reportAppError(w)
   }
@@ -610,13 +629,14 @@ export class AppController {
     return alive.some((a) => a.name === name && a.id === bgId)
   }
 
-  private spawnAttach(req: { name: string; bgId: string; cols: number; rows: number }): PtyProcess {
+  private spawnAttach(req: { name: string; bgId: string; reason: string; cols: number; rows: number }): PtyProcess {
     const rt = this.activeContextOfSession(req.name)
       ?.sessions.list()
       .find((r) => r.name === req.name)
     if (!rt?.cwd) throw new Error(`会话 ${req.name} 的工作目录未知`)
     // 最小环境（baseEnv 已含登录 shell 的 PATH/LANG）；attach 输出给 xterm.js 渲染，固定 TERM。
     const env = { ...cleanEnv(this.baseEnv), TERM: 'xterm-256color' }
+    recordExec(`pty:attach:${req.reason}`) // 按挂载原因打标签，观察是否频繁重连（TK-116）
     return this.deps.spawnPty(this.claudeBinary(), ['attach', req.bgId], { cwd: rt.cwd, cols: req.cols, rows: req.rows, env })
   }
 
@@ -688,14 +708,14 @@ export class AppController {
       triageName,
       getStatus: () => sessions.list().find((r) => r.name === triageName)?.status,
       // attach 刚 spawn 时尚未进入 bracketed paste，注入会丢失回车；就绪后 PtyHub 发 'attached' 再 flush。
-      isReady: () => this.ptyHub.isReady(triageName),
+      isReady: () => this.readyOrAttach(triageName),
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
     // 登录流程：先占位，ctx 建好后用闭包引用（回调只会在 ctx 初始化完成后触发）。
     const login = new LoginFlow({
       listSessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, profile: ctx.cfg.sessions.find((c) => c.role === s.role)?.envProfile ?? '', status: s.status })),
-      write: (name, text) => this.ptyHub.write(name, text),
+      write: (name, text) => this.writeOrQueue(name, text),
       inject: (name, text) => void this.injectorFor(ctx, name).enqueueOnce('login-recovered', text),
       probe: (profile) => this.probeProfile(profile),
       restartSessions: async (names) => {
@@ -789,26 +809,114 @@ export class AppController {
       this.pushProject(slug, IPC_PUSH.sessions, list)
       this.refreshLoadingProgress(slug, list)
       ctx.login.onSessions()
-      this.syncPty(ctx, list)
+      this.syncPty(ctx)
       ctx.bridge.flush()
       this.flushInjectors(ctx)
     })
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
       if (!ctx.activated) return
-      this.syncPty(ctx, ctx.sessions.list())
+      this.syncPty(ctx)
       ctx.bridge.flush()
       this.flushInjectors(ctx)
     })
   }
 
-  /** 存活会话保持挂载；停止/失败的会话断开（重连前 PtyHub 仍会再次确认存活）。 */
-  private syncPty(ctx: ProjectContext, list: SessionRuntime[]): void {
+  /** 按需挂载终端（TK-116）：见 reconcileAttach。 */
+  private syncPty(ctx: ProjectContext): void {
     if (!ctx.activated) return
-    for (const rt of list) {
-      if (ALIVE.has(rt.status) && rt.bgId) this.ptyHub.ensure(rt.name, rt.bgId)
-      else if (rt.status === 'offline' || rt.status === 'failed') this.ptyHub.detach(rt.name)
+    this.reconcileAttach()
+  }
+
+  /** 终端已可输入返回 true；否则登记"需要挂载"（待注入消息会让策略挂载它）并返回 false，就绪后由 'attached' 触发 flush。 */
+  private readyOrAttach(name: string): boolean {
+    if (this.ptyHub.isReady(name)) return true
+    this.reconcileSoon()
+    return false
+  }
+
+  /** 合并同一轮里的多次触发（队列里刚加入消息 → flush → isReady）：下一个 tick 统一对账一次。 */
+  private reconcileSoon(): void {
+    if (this.attachSoon) return
+    this.attachSoon = true
+    setTimeout(() => {
+      this.attachSoon = false
+      this.reconcileAttach()
+    }, 0)
+  }
+
+  /** 登录流程等需要写终端的场景：就绪就写，否则排队、触发挂载，就绪后写出（60 秒内没就绪就丢弃并记录）。 */
+  private writeOrQueue(name: string, text: string): void {
+    if (this.ptyHub.isReady(name)) return this.ptyHub.write(name, text)
+    const q = this.pendingWrites.get(name) ?? []
+    q.push({ text, at: Date.now() })
+    this.pendingWrites.set(name, q)
+    this.reconcileSoon()
+  }
+
+  private flushPendingWrites(name: string): void {
+    const q = this.pendingWrites.get(name)
+    if (!q || !this.ptyHub.isReady(name)) return
+    this.pendingWrites.delete(name)
+    for (const w of q) {
+      if (Date.now() - w.at > PENDING_WRITE_TTL_MS) {
+        console.error(`[终端] 向 ${name} 的待写入文本等待挂载超时，已丢弃`)
+        continue
+      }
+      try {
+        this.ptyHub.write(name, w.text)
+      } catch (e) {
+        console.error(`[终端] 向 ${name} 写入失败：`, errMsg(e))
+      }
     }
+  }
+
+  /**
+   * 对账全部项目的会话终端：需要的挂载（可见 / 待注入 / 登录中 / 刚启动 / 忙很久），保留最近用过的几个，其余断开。
+   * 断开只结束 attach 进程，bg 会话继续运行；回放缓冲保留，重新挂载后先显示缓存、attach 重绘随后跟上。
+   */
+  private reconcileAttach(): void {
+    const now = Date.now()
+    const sessions: PolicySession[] = []
+    const bgIds = new Map<string, string>()
+    const injecting = new Set<string>()
+    const login = new Set<string>()
+    for (const ctx of this.contexts.values()) {
+      if (!ctx.activated) continue
+      for (const rt of ctx.sessions.list()) {
+        const alive = ALIVE.has(rt.status) && Boolean(rt.bgId)
+        sessions.push({ name: rt.name, alive, status: rt.status })
+        if (alive && rt.bgId) bgIds.set(rt.name, rt.bgId)
+        else if (rt.status === 'offline' || rt.status === 'failed') this.ptyHub.detach(rt.name)
+      }
+      if (ctx.bridge.pending > 0) injecting.add(ctx.triageName)
+      for (const [n, inj] of ctx.injectors) if (inj.pending > 0) injecting.add(n)
+      for (const n of ctx.login.activeSessions()) login.add(n)
+    }
+    for (const n of this.pendingWrites.keys()) login.add(n)
+    const decision = this.attachPolicy.decide(now, sessions, {
+      viewed: new Set(this.viewedSessions.values()),
+      injecting,
+      login,
+      probe: this.watchdog.longBusy(now)
+    })
+    for (const [name, reason] of decision) {
+      const bgId = bgIds.get(name)
+      if (bgId) this.ptyHub.ensure(name, bgId, reason)
+    }
+    const known = new Set(sessions.map((s) => s.name))
+    for (const name of this.ptyHub.attachedNames()) if (known.has(name) && !decision.has(name)) this.ptyHub.detach(name)
+    // 定时对账：到期断开不依赖会话状态变化（只读内存，不起子进程）
+    this.attachTimer ??= setInterval(() => this.reconcileAttach(), ATTACH_CHECK_MS)
+    this.attachTimer.unref?.()
+  }
+
+  /** 窗口里正在看哪个会话的终端（null = 没有）。只有可见的终端才会挂载 attach。 */
+  async setTerminalViewed(windowId: WindowId, name: string | null): Promise<void> {
+    if (name !== null) this.requireSessionName(windowId, name)
+    if (name === null) this.viewedSessions.delete(windowId)
+    else this.viewedSessions.set(windowId, name)
+    this.reconcileAttach()
   }
 
   /** 对账（关联存活会话、启动缺失会话）后开始轮询并挂载终端；对账失败仍轮询，错误向上抛出。 */
@@ -818,7 +926,7 @@ export class AppController {
     } finally {
       if (ctx.activated) {
         ctx.sessions.startPolling()
-        this.syncPty(ctx, ctx.sessions.list())
+        this.syncPty(ctx)
       }
     }
   }
@@ -854,6 +962,7 @@ export class AppController {
   windowClosed(windowId: WindowId): void {
     this.cost.subscribe(windowId, false)
     this.recordIntervention(this.interventions.clearWindow(windowId), this.contextOf(windowId))
+    this.viewedSessions.delete(windowId)
     this.pendingDetail.delete(windowId)
     this.loading.delete(windowId)
     if (this.restartBlocked.delete(windowId)) {
@@ -1465,7 +1574,7 @@ export class AppController {
         sessionName,
         getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
         // 与 triage 相同（I1）：attach 未进入 bracketed paste 前注入会丢失回车，就绪后 'attached' 再 flush。
-        isReady: () => this.ptyHub.isReady(sessionName),
+        isReady: () => this.readyOrAttach(sessionName),
         onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
       })
       ctx.injectors.set(sessionName, inj)
@@ -2746,6 +2855,8 @@ export class AppController {
     this.staleTimer = undefined
     if (this.schedulerTimer) clearInterval(this.schedulerTimer)
     this.schedulerTimer = undefined
+    if (this.attachTimer) clearInterval(this.attachTimer)
+    this.attachTimer = undefined
     this.cost.dispose()
     this.sleepGuard.dispose()
     if (this.sleepTimer) clearInterval(this.sleepTimer)

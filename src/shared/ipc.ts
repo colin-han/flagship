@@ -167,6 +167,8 @@ export interface FlagshipApi {
   /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
   setIntervention(name: string | null): Promise<void>
   ptyResize(name: string, cols: number, rows: number): Promise<void>
+  /** 本窗口正在看哪个会话的终端（null = 没有）：只有可见的终端才会建立 claude attach（TK-116） */
+  setTerminalViewed(name: string | null): Promise<void>
   listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
   listDiscussions(): Promise<Discussion[]>
   listTasks(): Promise<Task[]>
@@ -370,6 +372,7 @@ export const IPC = {
   gitFetch: 'flagship:gitFetch',
   markTaskReleased: 'flagship:markTaskReleased',
   updateTaskTiming: 'flagship:updateTaskTiming',
+  setTerminalViewed: 'flagship:setTerminalViewed',
   listSchedulers: 'flagship:listSchedulers',
   getScheduler: 'flagship:getScheduler',
   setSchedulerEnabled: 'flagship:setSchedulerEnabled',

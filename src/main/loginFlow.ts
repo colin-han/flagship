@@ -185,6 +185,16 @@ export class LoginFlow {
     return false
   }
 
+  /** 登录流程涉及的会话（等待登录的执行会话、恢复观察中的会话）：需要保持终端挂载（TK-116）。 */
+  activeSessions(): string[] {
+    const out: string[] = []
+    for (const f of this.flows.values()) {
+      if (f.state.phase === 'waiting' && f.state.runner) out.push(f.state.runner)
+      if (f.watches) out.push(...f.watches.keys())
+    }
+    return out
+  }
+
   onSessions(): void {
     let changed = false
     for (const s of this.deps.listSessions()) {

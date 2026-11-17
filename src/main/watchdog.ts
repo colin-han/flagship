@@ -117,6 +117,12 @@ const MIN = 60_000
  */
 export class Watchdog {
   private readonly busySince = new Map<string, number>()
+
+  /** 已忙碌达到"可能卡住"门槛的会话：判断卡住靠终端输出，这些会话需要保持终端挂载（TK-116）。 */
+  longBusy(now: number = Date.now()): Set<string> {
+    const min = this.deps.thresholds.stuckBusyMin * MIN
+    return new Set([...this.busySince].filter(([, since]) => now - since >= min).map(([name]) => name))
+  }
   private readonly offlineSince = new Map<string, number>()
   private readonly dirtySince = new Map<string, number>()
   private readonly lastReported = new Map<string, number>()
