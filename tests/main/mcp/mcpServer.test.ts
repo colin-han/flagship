@@ -13,9 +13,12 @@ import { BoardStore } from '../../../src/main/store/boardStore'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { SchedulerService } from '../../../src/main/scheduler/schedulerService'
+import { WatcherRunner } from '../../../src/main/watcher/watcherRunner'
+import { WatcherService } from '../../../src/main/watcher/watcherService'
+import { WatcherStore } from '../../../src/main/watcher/watcherStore'
 import type { ProjectConfig } from '../../../src/shared/types'
 
-const TOKENS: Record<string, string> = { 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u', 'p-task-manager': 'tok-tm', 'p-triage': 'tok-t' }
+const TOKENS: Record<string, string> = { 'p-mon': 'tok-mon', 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u', 'p-task-manager': 'tok-tm', 'p-triage': 'tok-t' }
 const project: ProjectConfig = {
   slug: 'p',
   name: 'P',
@@ -28,7 +31,8 @@ const project: ProjectConfig = {
     { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', taskFilter: '只做界面' },
     { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' },
     { role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
-    { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' }
+    { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
+    { role: 'mon', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'watcher' }
   ]
 }
 
@@ -37,6 +41,8 @@ let events: EventLog
 let board: BoardStore
 let memory: MemoryStore
 let schedulers: SchedulerService
+let watchers: WatcherService
+let watcherSessions: string[]
 let schedulerFired = 0
 let memoryChanges: string[]
 let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string }>
@@ -73,6 +79,16 @@ beforeEach(async () => {
   board = new BoardStore(dir, events)
   memory = new MemoryStore(dir)
   schedulers = new SchedulerService(dir, events, board)
+  watcherSessions = []
+  watchers = new WatcherService({
+    slug: 'p',
+    store: new WatcherStore(dir),
+    runner: new WatcherRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
+    events,
+    roles: () => project.sessions.map((x) => x.role),
+    createSession: async (role) => void watcherSessions.push(role),
+    removeSession: async (role) => void (watcherSessions = watcherSessions.filter((r) => r !== role))
+  })
   schedulerFired = 0
   memoryChanges = []
   restarts = []
@@ -85,9 +101,10 @@ beforeEach(async () => {
       return {
         project,
         session,
-        sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer', 'task-manager': 'p-task-manager', triage: 'p-triage' },
+        sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer', 'task-manager': 'p-task-manager', triage: 'p-triage', mon: 'p-mon' },
         board,
         schedulers,
+        watchers,
         onSchedulerFired: () => void schedulerFired++,
         events,
         sessions,
@@ -584,7 +601,7 @@ describe('session_restart（TK-61）', () => {
     expect(r.isError).toBeFalsy()
     expect(restarts).toHaveLength(1)
     expect(restarts[0]).toMatchObject({ onlyIdle: true, callerRole: 'task-manager' })
-    expect(new Set(restarts[0].roles)).toEqual(new Set(['worker', 'ui-worker', 'reviewer', 'task-manager', 'triage']))
+    expect(new Set(restarts[0].roles)).toEqual(new Set(['worker', 'ui-worker', 'reviewer', 'task-manager', 'triage', 'mon']))
     expect(r.content[0].text).toContain('task-manager 将在本次返回后重启')
   })
 
@@ -658,6 +675,69 @@ describe('session_restart（TK-61）', () => {
       expect(del.content[0].text).toContain('已归档')
       expect((await call(c, 'scheduler_list')).content[0].text).toContain('无计划任务')
       expect((await call(c, 'scheduler_update', { id: 'S-1', enabled: true })).isError).toBe(true)
+    })
+  })
+
+  describe('watcher_* 工具与 watcher 会话（TK-120）', () => {
+    const create = (c: Client, extra: Record<string, unknown> = {}): Promise<CallResult> =>
+      call(c, 'watcher_create', { name: 'log-watch', script: 'tail -F app.log', instructions: '出现 ERROR 就建任务', ...extra })
+
+    it('architect / worker / watcher 可用；triage、reviewer、task-manager 拒绝', async () => {
+      for (const who of ['p-triage', 'p-reviewer', 'p-task-manager']) {
+        const c = await connect(who)
+        for (const [tool, args] of [
+          ['watcher_create', { name: 'x-watch', script: 's', instructions: 'i' }],
+          ['watcher_list', {}],
+          ['watcher_get', { name: 'x-watch' }],
+          ['watcher_update', { name: 'x-watch', enabled: false }],
+          ['watcher_delete', { name: 'x-watch' }]
+        ] as const) {
+          const r = await call(c, tool, args)
+          expect(r.isError, `${who} ${tool}`).toBe(true)
+          expect(r.content[0].text).toContain('只有 architect、worker 与 watcher')
+        }
+      }
+      expect(watcherSessions).toEqual([])
+      expect((await create(await connect('p-worker'))).isError).toBeFalsy()
+      expect((await call(await connect('p-mon'), 'watcher_list')).content[0].text).toContain('log-watch')
+    })
+
+    it('create：返回待批准提示与节流参数；list / get 含状态与脚本；update / delete', async () => {
+      const c = await connect('p-worker')
+      const r = await create(c, { debounceSec: 10 })
+      expect(r.content[0].text).toContain('待用户批准')
+      expect(r.content[0].text).toContain('debounce 10s')
+      expect(watcherSessions).toEqual(['log-watch'])
+      const get = await call(c, 'watcher_get', { name: 'log-watch' })
+      expect(get.content[0].text).toContain('tail -F app.log')
+      expect(get.content[0].text).toContain('出现 ERROR 就建任务')
+      const upd = await call(c, 'watcher_update', { name: 'log-watch', script: 'tail -F other.log', maxBatchLines: 100 })
+      expect(upd.isError).toBeFalsy()
+      expect((await call(c, 'watcher_get', { name: 'log-watch' })).content[0].text).toContain('tail -F other.log')
+      expect((await call(c, 'watcher_update', { name: 'log-watch', debounceSec: 0 })).isError).toBe(true)
+      expect((await call(c, 'watcher_delete', { name: 'log-watch' })).content[0].text).toContain('已归档')
+      expect(watcherSessions).toEqual([])
+      expect((await call(c, 'watcher_list')).content[0].text).toContain('无 watcher')
+    })
+
+    it('watcher 会话不能认领任务；worker 可以', async () => {
+      const tm = await connect('p-task-manager')
+      await call(tm, 'task_create', { title: '修 bug', body: 'b', priority: 'P1' })
+      const rej = await call(await connect('p-mon'), 'task_claim', { id: 'TK-1' })
+      expect(rej.isError).toBe(true)
+      expect(rej.content[0].text).toContain('watcher 不认领任务')
+      expect((await board.getTask('TK-1')).status).toBe('todo')
+      expect((await call(await connect('p-worker'), 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
+    })
+
+    it('watcher 可以 task_create / message_to_user；worker_list 不含 watcher，task_create 不能把任务指定给 watcher', async () => {
+      const mon = await connect('p-mon')
+      expect((await call(mon, 'task_create', { title: '日志里发现问题', body: '证据', priority: 'P1' })).isError).toBeFalsy()
+      expect((await call(mon, 'message_to_user', { markdown: '发现异常' })).isError).toBeFalsy()
+      const wl = await call(mon, 'worker_list')
+      expect(wl.content[0].text).not.toContain('p-mon')
+      const bad = await call(mon, 'task_create', { title: 't', body: 'b', priority: 'P1', worker: 'mon' })
+      expect(bad.isError).toBe(true)
     })
   })
 })

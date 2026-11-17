@@ -59,11 +59,12 @@ import { isWorker, roleGroup, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
-import { WorktreeSetupService } from './git/worktreeSetup'
+import { setupEnv, WorktreeSetupService } from './git/worktreeSetup'
 import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, resolveProfile, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub, type PtyProcess } from './session/ptyHub'
+import { AttachPolicy, DEFAULT_ATTACH_POLICY, type PolicySession } from './session/attachPolicy'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
@@ -71,7 +72,7 @@ import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSet
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, resolveContextLimit, type TranscriptUsage } from './session/contextUsage'
 import { contextLimitProblem } from '../shared/contextLimit'
 import { DEFAULT_WATCHDOG, Watchdog, WATCHDOG_PREFIX } from './watchdog'
-import { execSnapshot, formatExecStats, resetExecStats, takeLogWindow } from './execStats'
+import { execSnapshot, formatExecStats, recordExec, resetExecStats, takeLogWindow } from './execStats'
 import { currentToolsVersion } from './mcp/toolsVersion'
 import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from './session/agentsPoller'
 
@@ -114,6 +115,11 @@ import type { LoginAction, LoginView } from '../shared/login'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
 import { SchedulerService } from './scheduler/schedulerService'
+import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from './watcher/scriptProc'
+import { WatcherRunner } from './watcher/watcherRunner'
+import { WatcherService } from './watcher/watcherService'
+import { WatcherStore } from './watcher/watcherStore'
+import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../shared/watcher'
 import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
 import { countUnfinishedForSleep, SleepGuard, type SleepBlocker } from './sleepGuard'
@@ -131,6 +137,10 @@ const SCHEDULE_GRACE_MS = 10 * 60_000
 const STALE_CHECK_MS = 15_000
 /** 计划任务到期检查间隔：每次只读 schedulers 目录里的几个小文件，不开高频轮询 */
 const SCHEDULER_CHECK_MS = 30_000
+/** 终端按需挂载的定时对账间隔（到期断开）；只读内存 */
+const ATTACH_CHECK_MS = 30_000
+/** 等待终端挂载后再写出的文本（登录 /login 等）的有效期 */
+const PENDING_WRITE_TTL_MS = 60_000
 const CONTEXT_CHECK_MS = 15_000
 
 /** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
@@ -226,6 +236,8 @@ export interface AppControllerDeps {
   release?: ReleaseDeps
   /** 测试注入：读取会话 transcript 得到 context 占用（缺省读 ~/.claude/projects） */
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
+  /** 测试注入：启动 watch 脚本（缺省为真实的 bash 子进程，TK-120） */
+  spawnScript?: (req: ScriptSpawnRequest) => ScriptProc
   /** 测试注入：MCP 工具定义版本（缺省按当前注册的工具计算） */
   toolsVersion?: () => Promise<string>
   /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
@@ -269,6 +281,8 @@ interface ProjectContext {
   board: BoardStore
   /** 计划任务（scheduler）：存储与到点生成任务 */
   schedulers: SchedulerService
+  /** watcher（监视型会话，TK-120）：配置存储、脚本常驻运行与分批注入 */
+  watchers: WatcherService
   sessions: SessionManager
   bridge: TriageBridge
   lastBridgeError?: string
@@ -305,7 +319,10 @@ const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
   'merge_result',
   'scheduler_created',
   'scheduler_updated',
-  'scheduler_run'
+  'scheduler_run',
+  'watcher_created',
+  'watcher_updated',
+  'watcher_run'
 ])
 
 function errMsg(e: unknown): string {
@@ -381,6 +398,19 @@ export class AppController {
   private readonly restartBlocked = new Set<WindowId>()
   /** 终端干预状态（TK-87） */
   private readonly interventions = new InterventionTracker()
+  /** 终端按需挂载（TK-116）：策略 + 各窗口正在看的会话 + 等 attach 就绪后再写的文本（登录 /login 等） */
+  private readonly attachPolicy = new AttachPolicy(
+    () => ({
+      ...DEFAULT_ATTACH_POLICY,
+      ...(this.deps.settings.terminalAttach?.idleMin === undefined ? {} : { idleMs: this.deps.settings.terminalAttach.idleMin * 60_000 }),
+      ...(this.deps.settings.terminalAttach?.maxResident === undefined ? {} : { maxResident: this.deps.settings.terminalAttach.maxResident })
+    }),
+    Date.now()
+  )
+  private readonly viewedSessions = new Map<WindowId, string>()
+  private readonly pendingWrites = new Map<string, { text: string; at: number }[]>()
+  private attachTimer: ReturnType<typeof setInterval> | undefined
+  private attachSoon = false
   private interventionChain: Promise<void> = Promise.resolve()
   /** 仓库图标文件的读取缓存（按 mtime，TK-99） */
   private readonly iconFiles: IconFileCache
@@ -548,6 +578,7 @@ export class AppController {
         ctx.bridge.flush()
       }
       ctx?.injectors.get(name)?.flush()
+      this.flushPendingWrites(name)
     })
     for (const w of sessionEnv.warnings) this.reportAppError(w)
   }
@@ -610,13 +641,14 @@ export class AppController {
     return alive.some((a) => a.name === name && a.id === bgId)
   }
 
-  private spawnAttach(req: { name: string; bgId: string; cols: number; rows: number }): PtyProcess {
+  private spawnAttach(req: { name: string; bgId: string; reason: string; cols: number; rows: number }): PtyProcess {
     const rt = this.activeContextOfSession(req.name)
       ?.sessions.list()
       .find((r) => r.name === req.name)
     if (!rt?.cwd) throw new Error(`会话 ${req.name} 的工作目录未知`)
     // 最小环境（baseEnv 已含登录 shell 的 PATH/LANG）；attach 输出给 xterm.js 渲染，固定 TERM。
     const env = { ...cleanEnv(this.baseEnv), TERM: 'xterm-256color' }
+    recordExec(`pty:attach:${req.reason}`) // 按挂载原因打标签，观察是否频繁重连（TK-116）
     return this.deps.spawnPty(this.claudeBinary(), ['attach', req.bgId], { cwd: rt.cwd, cols: req.cols, rows: req.rows, env })
   }
 
@@ -688,14 +720,14 @@ export class AppController {
       triageName,
       getStatus: () => sessions.list().find((r) => r.name === triageName)?.status,
       // attach 刚 spawn 时尚未进入 bracketed paste，注入会丢失回车；就绪后 PtyHub 发 'attached' 再 flush。
-      isReady: () => this.ptyHub.isReady(triageName),
+      isReady: () => this.readyOrAttach(triageName),
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e)
     })
     // 登录流程：先占位，ctx 建好后用闭包引用（回调只会在 ctx 初始化完成后触发）。
     const login = new LoginFlow({
       listSessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, profile: ctx.cfg.sessions.find((c) => c.role === s.role)?.envProfile ?? '', status: s.status })),
-      write: (name, text) => this.ptyHub.write(name, text),
+      write: (name, text) => this.writeOrQueue(name, text),
       inject: (name, text) => void this.injectorFor(ctx, name).enqueueOnce('login-recovered', text),
       probe: (profile) => this.probeProfile(profile),
       restartSessions: async (names) => {
@@ -733,8 +765,47 @@ export class AppController {
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
       onError: (m) => console.error(`[自动重启] ${m}`)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board), sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    ctx.watchers = this.buildWatchers(ctx)
     return ctx
+  }
+
+  /** watcher 服务：脚本在 watcher 自己的 worktree 里以 bash 运行，输出分批经注入队列交给 watcher 会话。 */
+  private buildWatchers(ctx: ProjectContext): WatcherService {
+    const store = new WatcherStore(ctx.dir)
+    const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
+    const runner = new WatcherRunner({
+      spawn: async (name): Promise<ScriptProc | undefined> => {
+        const cfg = ctx.cfg.sessions.find((s) => s.role === name)
+        if (!cfg) return undefined // 会话已不在配置里
+        const cwd = (await this.gitOps().resolveSessionCwd(ctx.cfg, cfg, this.worktreeBranchOpts(ctx.cfg.slug))).dir
+        const req: ScriptSpawnRequest = {
+          scriptPath: store.scriptPath(name),
+          cwd,
+          env: setupEnv(this.baseEnv, homedir(), { project: ctx.cfg.slug, role: name, worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath })
+        }
+        recordExec(`watcher:${name}`)
+        return (this.deps.spawnScript ?? spawnScript)(req)
+      },
+      config: async (name) => {
+        const f = await store.get(name)
+        return { ...f.config, instructions: f.instructions, instructionsPath: store.instructionsPath(name) }
+      },
+      canInject: (name) => ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status === 'idle' && (ctx.injectors.get(sessionOf(name))?.pending ?? 0) === 0,
+      inject: (name, text) => void this.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text),
+      event: (name, text, level) =>
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'watcher_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[watcher] 写入事件失败：', errMsg(e))),
+      alert: (name, text) => this.reportWatchdog({ slug: ctx.cfg.slug, session: sessionOf(name), label: '监视脚本连续失败', detail: text })
+    })
+    return new WatcherService({
+      slug: ctx.cfg.slug,
+      store,
+      runner,
+      events: ctx.events,
+      roles: () => ctx.cfg.sessions.map((s) => s.role),
+      createSession: (role, model) => this.createWatcherSession(ctx, role, model),
+      removeSession: (role) => this.removeWatcherSession(ctx, role)
+    })
   }
 
   private onBridgeError(ctx: ProjectContext, e: unknown): void {
@@ -766,6 +837,7 @@ export class AppController {
     ctx.sessions.removeAllListeners('polled')
     if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
     ctx.pushListener = undefined
+    ctx.watchers.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     for (const name of Object.values(ctx.sessionNames)) this.ptyHub.detach(name)
   }
 
@@ -784,31 +856,120 @@ export class AppController {
       }
     }
     ctx.events.on('event', ctx.pushListener)
+    ctx.watchers.activate().catch((e: unknown) => console.error(`[watcher] 项目 ${slug} 启动脚本失败：`, errMsg(e)))
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
       if (!ctx.activated) return
       this.pushProject(slug, IPC_PUSH.sessions, list)
       this.refreshLoadingProgress(slug, list)
       ctx.login.onSessions()
-      this.syncPty(ctx, list)
+      this.syncPty(ctx)
       ctx.bridge.flush()
       this.flushInjectors(ctx)
     })
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
       if (!ctx.activated) return
-      this.syncPty(ctx, ctx.sessions.list())
+      this.syncPty(ctx)
       ctx.bridge.flush()
       this.flushInjectors(ctx)
     })
   }
 
-  /** 存活会话保持挂载；停止/失败的会话断开（重连前 PtyHub 仍会再次确认存活）。 */
-  private syncPty(ctx: ProjectContext, list: SessionRuntime[]): void {
+  /** 按需挂载终端（TK-116）：见 reconcileAttach。 */
+  private syncPty(ctx: ProjectContext): void {
     if (!ctx.activated) return
-    for (const rt of list) {
-      if (ALIVE.has(rt.status) && rt.bgId) this.ptyHub.ensure(rt.name, rt.bgId)
-      else if (rt.status === 'offline' || rt.status === 'failed') this.ptyHub.detach(rt.name)
+    this.reconcileAttach()
+  }
+
+  /** 终端已可输入返回 true；否则登记"需要挂载"（待注入消息会让策略挂载它）并返回 false，就绪后由 'attached' 触发 flush。 */
+  private readyOrAttach(name: string): boolean {
+    if (this.ptyHub.isReady(name)) return true
+    this.reconcileSoon()
+    return false
+  }
+
+  /** 合并同一轮里的多次触发（队列里刚加入消息 → flush → isReady）：下一个 tick 统一对账一次。 */
+  private reconcileSoon(): void {
+    if (this.attachSoon) return
+    this.attachSoon = true
+    setTimeout(() => {
+      this.attachSoon = false
+      this.reconcileAttach()
+    }, 0)
+  }
+
+  /** 登录流程等需要写终端的场景：就绪就写，否则排队、触发挂载，就绪后写出（60 秒内没就绪就丢弃并记录）。 */
+  private writeOrQueue(name: string, text: string): void {
+    if (this.ptyHub.isReady(name)) return this.ptyHub.write(name, text)
+    const q = this.pendingWrites.get(name) ?? []
+    q.push({ text, at: Date.now() })
+    this.pendingWrites.set(name, q)
+    this.reconcileSoon()
+  }
+
+  private flushPendingWrites(name: string): void {
+    const q = this.pendingWrites.get(name)
+    if (!q || !this.ptyHub.isReady(name)) return
+    this.pendingWrites.delete(name)
+    for (const w of q) {
+      if (Date.now() - w.at > PENDING_WRITE_TTL_MS) {
+        console.error(`[终端] 向 ${name} 的待写入文本等待挂载超时，已丢弃`)
+        continue
+      }
+      try {
+        this.ptyHub.write(name, w.text)
+      } catch (e) {
+        console.error(`[终端] 向 ${name} 写入失败：`, errMsg(e))
+      }
     }
+  }
+
+  /**
+   * 对账全部项目的会话终端：需要的挂载（可见 / 待注入 / 登录中 / 刚启动 / 忙很久），保留最近用过的几个，其余断开。
+   * 断开只结束 attach 进程，bg 会话继续运行；回放缓冲保留，重新挂载后先显示缓存、attach 重绘随后跟上。
+   */
+  private reconcileAttach(): void {
+    const now = Date.now()
+    const sessions: PolicySession[] = []
+    const bgIds = new Map<string, string>()
+    const injecting = new Set<string>()
+    const login = new Set<string>()
+    for (const ctx of this.contexts.values()) {
+      if (!ctx.activated) continue
+      for (const rt of ctx.sessions.list()) {
+        const alive = ALIVE.has(rt.status) && Boolean(rt.bgId)
+        sessions.push({ name: rt.name, alive, status: rt.status })
+        if (alive && rt.bgId) bgIds.set(rt.name, rt.bgId)
+        else if (rt.status === 'offline' || rt.status === 'failed') this.ptyHub.detach(rt.name)
+      }
+      if (ctx.bridge.pending > 0) injecting.add(ctx.triageName)
+      for (const [n, inj] of ctx.injectors) if (inj.pending > 0) injecting.add(n)
+      for (const n of ctx.login.activeSessions()) login.add(n)
+    }
+    for (const n of this.pendingWrites.keys()) login.add(n)
+    const decision = this.attachPolicy.decide(now, sessions, {
+      viewed: new Set(this.viewedSessions.values()),
+      injecting,
+      login,
+      probe: this.watchdog.longBusy(now)
+    })
+    for (const [name, reason] of decision) {
+      const bgId = bgIds.get(name)
+      if (bgId) this.ptyHub.ensure(name, bgId, reason)
+    }
+    const known = new Set(sessions.map((s) => s.name))
+    for (const name of this.ptyHub.attachedNames()) if (known.has(name) && !decision.has(name)) this.ptyHub.detach(name)
+    // 定时对账：到期断开不依赖会话状态变化（只读内存，不起子进程）
+    this.attachTimer ??= setInterval(() => this.reconcileAttach(), ATTACH_CHECK_MS)
+    this.attachTimer.unref?.()
+  }
+
+  /** 窗口里正在看哪个会话的终端（null = 没有）。只有可见的终端才会挂载 attach。 */
+  async setTerminalViewed(windowId: WindowId, name: string | null): Promise<void> {
+    if (name !== null) this.requireSessionName(windowId, name)
+    if (name === null) this.viewedSessions.delete(windowId)
+    else this.viewedSessions.set(windowId, name)
+    this.reconcileAttach()
   }
 
   /** 对账（关联存活会话、启动缺失会话）后开始轮询并挂载终端；对账失败仍轮询，错误向上抛出。 */
@@ -818,7 +979,7 @@ export class AppController {
     } finally {
       if (ctx.activated) {
         ctx.sessions.startPolling()
-        this.syncPty(ctx, ctx.sessions.list())
+        this.syncPty(ctx)
       }
     }
   }
@@ -854,6 +1015,7 @@ export class AppController {
   windowClosed(windowId: WindowId): void {
     this.cost.subscribe(windowId, false)
     this.recordIntervention(this.interventions.clearWindow(windowId), this.contextOf(windowId))
+    this.viewedSessions.delete(windowId)
     this.pendingDetail.delete(windowId)
     this.loading.delete(windowId)
     if (this.restartBlocked.delete(windowId)) {
@@ -1228,7 +1390,7 @@ export class AppController {
       .append({
         actor: APP_EVENT_ACTOR,
         kind: 'session_status',
-        text: `已为项目补入 ${roles} 会话并启动；其他会话需重启后才能在团队名单中看到它（可在界面使用"重启全部会话"）`
+        text: `已为项目补入 ${roles} 会话并启动`
       })
       .catch((e: unknown) => console.error('[项目] 写入补入会话事件失败：', errMsg(e)))
   }
@@ -1465,7 +1627,7 @@ export class AppController {
         sessionName,
         getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
         // 与 triage 相同（I1）：attach 未进入 bracketed paste 前注入会丢失回车，就绪后 'attached' 再 flush。
-        isReady: () => this.ptyHub.isReady(sessionName),
+        isReady: () => this.readyOrAttach(sessionName),
         onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
       })
       ctx.injectors.set(sessionName, inj)
@@ -1879,6 +2041,47 @@ export class AppController {
     }
   }
 
+  // ---- watcher（TK-120）：界面 IPC ----
+
+  listWatchers(windowId: WindowId): Promise<WatcherView[]> {
+    return this.requireBound(windowId).watchers.list({ includeArchived: true })
+  }
+
+  getWatcher(windowId: WindowId, name: string): Promise<WatcherDetail> {
+    return this.requireBound(windowId).watchers.get(name)
+  }
+
+  approveWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
+    return this.requireBound(windowId).watchers.approve(name, USER)
+  }
+
+  revertWatcher(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<WatcherView> {
+    return this.requireBound(windowId).watchers.revert(name, USER, kind, version)
+  }
+
+  restartWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
+    return this.requireBound(windowId).watchers.restart(name, USER)
+  }
+
+  /** 用户亲自新建的 watcher 直接视为已批准：创建后立即批准并启动脚本。 */
+  async createWatcher(windowId: WindowId, input: WatcherCreateInput): Promise<WatcherView> {
+    const ctx = this.requireBound(windowId)
+    await ctx.watchers.create(USER, input) // 会话的创建在服务内部已串行进配置队列，这里不能再套 serialConfig（嵌套会死锁）
+    return ctx.watchers.approve(input.name, USER)
+  }
+
+  updateWatcher(windowId: WindowId, name: string, patch: WatcherUpdateInput): Promise<WatcherView> {
+    return this.requireBound(windowId).watchers.update(name, USER, patch)
+  }
+
+  archiveWatcher(windowId: WindowId, name: string): Promise<void> {
+    return this.requireBound(windowId).watchers.remove(name, USER)
+  }
+
+  readWatcherHistory(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<string> {
+    return this.requireBound(windowId).watchers.historyText(name, kind, version)
+  }
+
   // ---- 计划任务（scheduler）：界面 IPC ----
 
   listSchedulers(windowId: WindowId): Promise<Scheduler[]> {
@@ -2244,26 +2447,32 @@ export class AppController {
         ...(filter ? { taskFilter: filter } : {}),
         ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {})
       }
-      const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
-      // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
-      const vars = this.promptVarsOf(next)
-      for (const s of next.sessions) renderPrompt(s.role, vars)
-      const git = this.gitOps()
-      const resolved = await git.resolveSessionCwd(next, session, this.worktreeBranchOpts(next.slug))
-      // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
-      const ensured = await this.setup.ensure(git, next, session, resolved)
-      await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
-      const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
-        if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
-        return { ...cfg, sessions: [...cfg.sessions, session] }
-      })
-      ctx.sessions.addSession(session)
-      if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
-      await this.applyConfig(ctx, saved)
-      // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
-      await ctx.sessions.start(role)
+      await this.addSessionConfig(ctx, session)
       return { role }
     })
+  }
+
+  /** 新增一个带 worktree 的会话（worker / watcher 共用）：先渲染提示词并准备 worktree，失败时不改任何配置；调用方须已在 serialConfig 内。 */
+  private async addSessionConfig(ctx: ProjectContext, session: SessionConfig): Promise<void> {
+    const role = session.role
+    const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
+    // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
+    const vars = this.promptVarsOf(next)
+    for (const s of next.sessions) renderPrompt(s.role, vars)
+    const git = this.gitOps()
+    const resolved = await git.resolveSessionCwd(next, session, this.worktreeBranchOpts(next.slug))
+    // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
+    const ensured = await this.setup.ensure(git, next, session, resolved)
+    await (this.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
+    const saved = await this.store.update(ctx.cfg.slug, (cfg) => {
+      if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
+      return { ...cfg, sessions: [...cfg.sessions, session] }
+    })
+    ctx.sessions.addSession(session)
+    if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
+    await this.applyConfig(ctx, saved)
+    // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
+    await ctx.sessions.start(role)
   }
 
   /** 手动重新运行 worktree 初始化（对已存在的 worktree 执行同一命令；会话忙时也允许）。失败以结果返回，不抛出。 */
@@ -2340,13 +2549,42 @@ export class AppController {
       if (blocking.length > 0) {
         throw new Error(`${name} 还有未完成的任务，无法删除：${blocking.map((t) => `${t.id}（${t.status}）`).join('、')}`)
       }
-      const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session, this.worktreeBranchOpts(ctx.cfg.slug))).dir
-      await ctx.sessions.removeSession(role)
-      this.ptyHub.detach(name)
-      const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.filter((s) => s.role !== role) }))
-      await this.applyConfig(ctx, saved)
-      await rm(promptFilePath(ctx.dir, role), { force: true })
-      return { worktree }
+      return { worktree: await this.dropSession(ctx, session) }
+    })
+  }
+
+  /** 停止并从配置删除一个会话（worker / watcher 共用），worktree 与分支保留；返回 worktree 路径。调用方须已在 serialConfig 内。 */
+  private async dropSession(ctx: ProjectContext, session: SessionConfig): Promise<string> {
+    const role = session.role
+    const name = ctx.sessionNames[role]
+    const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session, this.worktreeBranchOpts(ctx.cfg.slug))).dir
+    await ctx.sessions.removeSession(role)
+    this.ptyHub.detach(name)
+    const saved = await this.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.filter((s) => s.role !== role) }))
+    await this.applyConfig(ctx, saved)
+    await rm(promptFilePath(ctx.dir, role), { force: true })
+    return worktree
+  }
+
+  /** 创建 watcher 会话（TK-120）：带 worktree，kind=watcher；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
+  private createWatcherSession(ctx: ProjectContext, role: string, model?: string): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const envProfile = ctx.cfg.sessions.find((s) => s.role === 'architect')?.envProfile ?? ctx.cfg.sessions[0]?.envProfile ?? 'claude-official'
+      const useModel = model?.trim() || 'sonnet'
+      let contextLimit: number | undefined = 200_000
+      try {
+        this.checkContextLimit(contextLimit, useModel, envProfile)
+      } catch {
+        contextLimit = undefined
+      }
+      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', envProfile, kind: 'watcher', ...(contextLimit === undefined ? {} : { contextLimit }) })
+    })
+  }
+
+  private removeWatcherSession(ctx: ProjectContext, role: string): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const session = ctx.cfg.sessions.find((s) => s.role === role)
+      if (session) await this.dropSession(ctx, session)
     })
   }
 
@@ -2718,6 +2956,7 @@ export class AppController {
       sessionNames: ctx.sessionNames,
       board: ctx.board,
       schedulers: ctx.schedulers,
+      watchers: ctx.watchers,
       onSchedulerFired: () => void this.checkDispatch(),
       events: ctx.events,
       sessions: ctx.sessions,
@@ -2746,6 +2985,8 @@ export class AppController {
     this.staleTimer = undefined
     if (this.schedulerTimer) clearInterval(this.schedulerTimer)
     this.schedulerTimer = undefined
+    if (this.attachTimer) clearInterval(this.attachTimer)
+    this.attachTimer = undefined
     this.cost.dispose()
     this.sleepGuard.dispose()
     if (this.sleepTimer) clearInterval(this.sleepTimer)

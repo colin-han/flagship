@@ -12,6 +12,19 @@ export function roleGroup(role: string): RoleGroup {
   return INFRA_ROLES.includes(role) ? 'infra' : 'worker'
 }
 
+/** 左栏 / agent_list 的分组：infra、worker，以及监视型会话 watcher（TK-120）。 */
+export type SessionGroup = RoleGroup | 'watcher'
+
+/** 是否监视型会话（watcher）：显式 `kind: 'watcher'`。watcher 不是 worker：不取任务、不参与派单。 */
+export function isWatcher(cfg: { kind?: string }): boolean {
+  return cfg.kind === 'watcher'
+}
+
+/** 会话所属分组（要看配置里的 kind，所以不能只靠角色名）。 */
+export function groupOf(cfg: { role: string; kind?: string }): SessionGroup {
+  return isWatcher(cfg) ? 'watcher' : roleGroup(cfg.role)
+}
+
 /** 默认的 worker 角色名 `worker-N`。 */
 export const DEFAULT_WORKER_RE = /^worker-[1-9]\d*$/
 

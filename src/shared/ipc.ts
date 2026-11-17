@@ -1,4 +1,5 @@
 import type { IconDataResult, ProjectIcon } from './projectIcon'
+import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from './watcher'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
@@ -167,6 +168,8 @@ export interface FlagshipApi {
   /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
   setIntervention(name: string | null): Promise<void>
   ptyResize(name: string, cols: number, rows: number): Promise<void>
+  /** 本窗口正在看哪个会话的终端（null = 没有）：只有可见的终端才会建立 claude attach（TK-116） */
+  setTerminalViewed(name: string | null): Promise<void>
   listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
   listDiscussions(): Promise<Discussion[]>
   listTasks(): Promise<Task[]>
@@ -234,6 +237,20 @@ export interface FlagshipApi {
   markTaskReleased(taskId: string): Promise<void>
   /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
+  /** watcher（TK-120）：列表（含已归档）/ 详情（脚本、处理要求、历史版本、最近批次）/ 批准 / 回退到历史版本 / 立即重启脚本 */
+  listWatchers(): Promise<WatcherView[]>
+  getWatcher(name: string): Promise<WatcherDetail>
+  approveWatcher(name: string): Promise<WatcherView>
+  revertWatcher(name: string, kind: 'script' | 'instructions', version: string): Promise<WatcherView>
+  restartWatcher(name: string): Promise<WatcherView>
+  /** 用户新建 watcher（TK-121）：直接视为已批准并启动 */
+  createWatcher(input: WatcherCreateInput): Promise<WatcherView>
+  /** 修改脚本 / 处理要求 / 启停 / 节流参数（来源记为用户，进历史版本与时间线） */
+  updateWatcher(name: string, patch: WatcherUpdateInput): Promise<WatcherView>
+  /** 归档（停止脚本与会话，文件保留） */
+  archiveWatcher(name: string): Promise<void>
+  /** 读取某个历史版本的全文（界面做 diff 预览） */
+  readWatcherHistory(name: string, kind: 'script' | 'instructions', version: string): Promise<string>
   /** 计划任务（scheduler）：列表（含已归档）/ 详情 / 启用·停用 / 立即运行 / 归档 */
   listSchedulers(): Promise<Scheduler[]>
   getScheduler(id: string): Promise<Scheduler>
@@ -370,6 +387,16 @@ export const IPC = {
   gitFetch: 'flagship:gitFetch',
   markTaskReleased: 'flagship:markTaskReleased',
   updateTaskTiming: 'flagship:updateTaskTiming',
+  setTerminalViewed: 'flagship:setTerminalViewed',
+  listWatchers: 'flagship:listWatchers',
+  getWatcher: 'flagship:getWatcher',
+  approveWatcher: 'flagship:approveWatcher',
+  revertWatcher: 'flagship:revertWatcher',
+  restartWatcher: 'flagship:restartWatcher',
+  createWatcher: 'flagship:createWatcher',
+  updateWatcher: 'flagship:updateWatcher',
+  archiveWatcher: 'flagship:archiveWatcher',
+  readWatcherHistory: 'flagship:readWatcherHistory',
   listSchedulers: 'flagship:listSchedulers',
   getScheduler: 'flagship:getScheduler',
   setSchedulerEnabled: 'flagship:setSchedulerEnabled',

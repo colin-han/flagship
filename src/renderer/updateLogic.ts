@@ -1,3 +1,4 @@
+import { memoryRef, NEW_WATCHER_REF, NEW_WORKER_REF, watcherRef, workerRef } from './components/labels'
 import type { UpdateState } from '@shared/ipc'
 
 export const shortSha = (sha: string): string => sha.slice(0, 7)
@@ -43,22 +44,66 @@ export function describeUpdate(state: UpdateState, blocked: boolean): BannerInfo
   }
 }
 
-/** 阻塞登记的键 → 右上角提示里显示的名称与点击后的定位目标。 */
-export function describeBlocker(key: string): { label: string; target?: { kind: 'main' } | { kind: 'detail'; ref: string } } {
-  if (key === 'main-entry') return { label: '主入口的输入框', target: { kind: 'main' } }
+export type BlockerTarget =
+  | { kind: 'main'; slug?: string }
+  | { kind: 'detail'; ref: string }
+  | { kind: 'settings' }
+  | { kind: 'new-project' }
+
+/**
+ * 阻塞登记的键 → 右上角提示里显示的名称、点击后要打开的视图，以及打开后要聚焦的输入框登记键（focusKey）。
+ * 收起面板里的草稿（*-draft:*）没有挂载的输入框，打开对应视图后由 `discussion-reply:` / `main-entry` 的输入框接手聚焦。
+ */
+export function describeBlocker(key: string): { label: string; target?: BlockerTarget; focusKey?: string } {
+  if (key === 'main-entry') return { label: '主入口的输入框', target: { kind: 'main' }, focusKey: key }
   if (key.startsWith('discussion-reply:')) {
     const id = key.slice('discussion-reply:'.length)
-    return { label: `讨论 ${id} 的回复框`, target: { kind: 'detail', ref: id } }
+    return { label: `讨论 ${id} 的回复框`, target: { kind: 'detail', ref: id }, focusKey: key }
   }
-  if (key.startsWith('main-draft:')) return { label: '主入口里未发送的草稿', target: { kind: 'main' } }
+  if (key.startsWith('main-draft:')) return { label: '主入口里未发送的草稿', target: { kind: 'main', slug: key.slice('main-draft:'.length) }, focusKey: 'main-entry' }
   if (key.startsWith('discussion-draft:')) {
     const id = key.slice('discussion-draft:'.length)
-    return { label: `讨论 ${id} 里未发送的草稿`, target: { kind: 'detail', ref: id } }
+    return { label: `讨论 ${id} 里未发送的草稿`, target: { kind: 'detail', ref: id }, focusKey: `discussion-reply:${id}` }
   }
-  if (key.startsWith('worker-detail:')) return { label: `${key.slice('worker-detail:'.length)} 的配置（保存中）` }
-  if (key.startsWith('worker-form')) return { label: 'worker 配置表单' }
-  if (key.startsWith('memory-save:')) return { label: `${key.slice('memory-save:'.length)} 的 memory（编辑中）` }
-  if (key === 'new-project') return { label: '新项目表单' }
-  if (key === 'app-settings') return { label: '设置页（有未保存的修改）' }
+  if (key.startsWith('worker-detail:')) {
+    const role = key.slice('worker-detail:'.length)
+    return { label: `${role} 的配置（保存中）`, target: { kind: 'detail', ref: workerRef(role) } }
+  }
+  if (key === 'worker-form:new') return { label: 'worker 配置表单', target: { kind: 'detail', ref: NEW_WORKER_REF }, focusKey: key }
+  if (key.startsWith('worker-form')) return { label: 'worker 配置表单', focusKey: key }
+  if (key.startsWith('memory-save:')) {
+    const role = key.slice('memory-save:'.length)
+    return { label: `${role} 的 memory（编辑中）`, target: { kind: 'detail', ref: memoryRef(role) } }
+  }
+  if (key.startsWith('watcher-edit:')) {
+    const name = key.slice('watcher-edit:'.length)
+    return { label: `watcher ${name} 的脚本 / 处理要求（编辑中）`, target: { kind: 'detail', ref: watcherRef(name) }, focusKey: key }
+  }
+  if (key === 'new-watcher') return { label: '新增 watcher 表单', target: { kind: 'detail', ref: NEW_WATCHER_REF }, focusKey: key }
+  if (key === 'new-project') return { label: '新项目表单', target: { kind: 'new-project' }, focusKey: key }
+  if (key === 'app-settings') return { label: '设置页（有未保存的修改）', target: { kind: 'settings' }, focusKey: key }
   return { label: key }
+}
+
+/** 点击提示框时轮转：第 n 次点击定位第 n 处（从头开始，循环）。 */
+export const blockerIndex = (clicks: number, total: number): number => (total <= 0 ? -1 : clicks % total)
+
+export interface BlockerActions {
+  selectMain(slug?: string): void
+  openDetail(ref: string): void
+  openSettings(): void
+  openNewProject(): void
+}
+
+/** 打开阻塞来源所在的视图（输入框不在界面上时先打开），返回之后要聚焦的登记键。 */
+export function openBlocker(key: string, actions: BlockerActions): string | undefined {
+  const d = describeBlocker(key)
+  const t = d.target
+  if (t) {
+    if (t.kind === 'main') actions.selectMain(t.slug)
+    else if (t.kind === 'detail') actions.openDetail(t.ref)
+    else if (t.kind === 'settings') actions.openSettings()
+    else actions.openNewProject()
+  }
+  return d.focusKey
 }

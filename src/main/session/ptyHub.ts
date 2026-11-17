@@ -28,6 +28,8 @@ export interface PtyProcess {
 export interface SpawnRequest {
   name: string
   bgId: string
+  /** 为什么挂载（view / inject / login ……，执行统计的来源标签，TK-116） */
+  reason: string
   cols: number
   rows: number
 }
@@ -42,6 +44,10 @@ export interface PtyHubOptions {
 
 interface Attachment {
   bgId: string | undefined
+  /** 断开前的 bgId：同一个会话重新挂载时保留回放缓冲，bgId 变了（重启）才清空 */
+  prevBgId?: string
+  /** 本次挂载的原因（随 spawn 传给实现方打统计标签） */
+  reason: string
   pty: PtyProcess | undefined
   /** 每次 ensure 换目标 / detach / dispose 自增，使过期的异步回调失效。 */
   gen: number
@@ -66,8 +72,8 @@ function errMsg(e: unknown): string {
 }
 
 /**
- * 每个会话一个常驻 `claude attach` 进程，多个终端视图共享它的输出与尺寸。
- * attach 退出后 3s 重连，但仅当会话仍存活（R8）。
+ * 每个会话至多一个 `claude attach` 进程，多个终端视图共享它的输出与尺寸；是否挂载由调用方按需决定（TK-116，见 AttachPolicy）。
+ * 挂载期间 attach 意外退出会在 3s 后重连，但仅当会话仍存活（R8）。
  */
 export class PtyHub extends EventEmitter {
   private readonly sessions = new Map<string, Attachment>()
@@ -90,13 +96,17 @@ export class PtyHub extends EventEmitter {
   }
 
   /** 确保会话已挂载到 bgId；幂等。bgId 变化（如重启）时断开旧连接并清空回放缓冲。 */
-  ensure(name: string, bgId: string): void {
+  ensure(name: string, bgId: string, reason = 'auto'): void {
     if (this.disposed) return
     let s = this.sessions.get(name)
-    if (s && s.bgId === bgId && (s.pty || s.checking || s.timer)) return
+    if (s && s.bgId === bgId && (s.pty || s.checking || s.timer)) {
+      s.reason = reason
+      return
+    }
     if (!s) {
       s = {
         bgId,
+        reason,
         pty: undefined,
         gen: 0,
         checking: false,
@@ -111,9 +121,10 @@ export class PtyHub extends EventEmitter {
       }
       this.sessions.set(name, s)
     } else {
-      if (s.bgId !== bgId) s.buf = ''
+      if ((s.bgId ?? s.prevBgId) !== bgId) s.buf = ''
       this.teardown(s)
       s.bgId = bgId
+      s.reason = reason
     }
     this.attach(name, s)
   }
@@ -168,12 +179,20 @@ export class PtyHub extends EventEmitter {
     return this.sessions.get(name)?.buf ?? ''
   }
 
-  /** 断开会话（会话停止/项目切换时调用）：结束 attach 进程、取消重连，保留回放缓冲。 */
+  /** 断开会话（会话停止 / 项目切换 / 按需策略到期时调用）：结束 attach 进程、取消重连，保留回放缓冲。 */
   detach(name: string): void {
     const s = this.sessions.get(name)
     if (!s) return
     this.teardown(s)
+    s.prevBgId = s.bgId ?? s.prevBgId
     s.bgId = undefined
+    // 断开后没有输出可言：不保留旧的输出时间，否则巡检会把"没挂载"误判成"长时间没有输出"
+    s.lastData = undefined
+  }
+
+  /** 此刻有 attach 进程（或正在建立）的会话。 */
+  attachedNames(): string[] {
+    return [...this.sessions].filter(([, s]) => s.pty !== undefined || s.checking || s.timer !== undefined).map(([n]) => n)
   }
 
   dispose(): void {
@@ -289,7 +308,7 @@ export class PtyHub extends EventEmitter {
     const size = this.sizes.get(name) ?? { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
     let pty: PtyProcess
     try {
-      pty = this.spawn({ name, bgId, cols: size.cols, rows: size.rows })
+      pty = this.spawn({ name, bgId, reason: s.reason, cols: size.cols, rows: size.rows })
     } catch (e) {
       console.error(`[PtyHub] 为会话 ${name} 启动 claude attach 失败，稍后重试：`, errMsg(e))
       this.scheduleRetry(name, s)

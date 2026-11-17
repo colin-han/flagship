@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Scheduler } from '../../src/shared/types'
-import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, splitTaskRefs, visibleSchedulers } from '../../src/renderer/schedulerLogic'
+import { lastRunSummary, parseRunLog, parseRunLine, relativeToNow, RUN_LOG_VISIBLE, schedulerBadge, cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../../src/renderer/schedulerLogic'
 import { detailKindOf, eventRefTarget } from '../../src/renderer/components/labels'
 
 const sc = (id: string, o: Partial<Scheduler> = {}): Scheduler => ({
@@ -52,12 +52,48 @@ describe('折叠记忆', () => {
 })
 
 describe('运行记录与引用', () => {
-  it('任务号拆成可点击片段', () => {
-    expect(splitTaskRefs('2026-11-17 09:00 生成 TK-12（P2）')).toEqual([{ text: '2026-11-17 09:00 生成 ' }, { text: 'TK-12', taskId: 'TK-12' }, { text: '（P2）' }])
-    expect(splitTaskRefs('无任务')).toEqual([{ text: '无任务' }])
-  })
   it('S-n 是计划任务详情引用', () => {
     expect(detailKindOf('S-3')).toBe('scheduler')
     expect(eventRefTarget('S-3', [])).toBe('S-3')
+  })
+})
+
+describe('运行记录解析（TK-119）', () => {
+  it('生成 / 跳过 / 补跑 / 手动运行', () => {
+    expect(parseRunLine('- 2026-11-17 09:00 · 触发：生成 TK-12')).toEqual({ raw: '2026-11-17 09:00 · 触发：生成 TK-12', at: '2026-11-17 09:00', kind: 'trigger', result: 'created', taskId: 'TK-12' })
+    expect(parseRunLine('- 2026-11-17 09:00 · 触发：跳过（上次生成的 TK-12 尚未结束）')).toMatchObject({ kind: 'trigger', result: 'skipped', reason: '上次生成的 TK-12 尚未结束' })
+    expect(parseRunLine('- 2026-11-17 10:30 · 补跑：生成 TK-13')).toMatchObject({ kind: 'catchup', result: 'created', taskId: 'TK-13' })
+    expect(parseRunLine('- 2026-11-17 11:00 · 手动运行（user）：生成 TK-14')).toMatchObject({ kind: 'manual', actor: 'user', taskId: 'TK-14' })
+  })
+  it('无法识别的行只保留原文', () => {
+    expect(parseRunLine('- 随便写的一行')).toEqual({ raw: '随便写的一行' })
+  })
+  it('按时间倒序（文件里最新在最后），忽略空行', () => {
+    const es = parseRunLog('- 2026-11-16 09:00 · 触发：生成 TK-1\n\n- 2026-11-17 09:00 · 触发：生成 TK-2\n')
+    expect(es.map((e) => e.taskId)).toEqual(['TK-2', 'TK-1'])
+    expect(parseRunLog('')).toEqual([])
+    expect(RUN_LOG_VISIBLE).toBe(10)
+  })
+})
+
+describe('摘要卡显示（TK-119）', () => {
+  it('状态徽标', () => {
+    expect(schedulerBadge({ enabled: true })).toEqual({ state: 'enabled', text: '已启用' })
+    expect(schedulerBadge({ enabled: false })).toEqual({ state: 'disabled', text: '已停用' })
+    expect(schedulerBadge({ enabled: true, archived: true })).toEqual({ state: 'archived', text: '已归档' })
+  })
+  it('相对时间：未来 / 过去 / 边界', () => {
+    const now = new Date(2026, 10, 17, 12, 0)
+    expect(relativeToNow(new Date(2026, 10, 17, 15, 0).toISOString(), now)).toBe('3 小时后')
+    expect(relativeToNow(new Date(2026, 10, 17, 11, 30).toISOString(), now)).toBe('30 分钟前')
+    expect(relativeToNow(new Date(2026, 10, 19, 12, 0).toISOString(), now)).toBe('2 天后')
+    expect(relativeToNow(now.toISOString(), now)).toBe('即将')
+    expect(relativeToNow(undefined, now)).toBe('')
+  })
+  it('上次触发：优先取运行记录最新一条，没有则退回 lastRunAt', () => {
+    const es = parseRunLog('- 2026-11-16 09:00 · 触发：生成 TK-1\n- 2026-11-17 09:00 · 触发：跳过（还没结束）')
+    expect(lastRunSummary({}, es)).toEqual({ when: '2026-11-17 09:00', skipped: '还没结束' })
+    expect(lastRunSummary({ lastRunAt: '2026-11-15T01:00:00.000Z', lastTaskId: 'TK-9' }, [])).toEqual({ when: '2026-11-15T01:00:00.000Z', taskId: 'TK-9' })
+    expect(lastRunSummary({}, [])).toBeUndefined()
   })
 })

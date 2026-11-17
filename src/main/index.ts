@@ -7,7 +7,6 @@ import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
 import { devDockIconPath } from './appIcon'
-import { recordExec } from './execStats'
 import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
@@ -388,10 +387,7 @@ if (settings) {
         // 有未完成任务时阻止系统空闲休眠（TK-98）：prevent-app-suspension = PreventUserIdleSystemSleep，不阻止显示器休眠。
         sleepBlocker: powerSaveBlocker,
         onBattery: () => powerMonitor.isOnBatteryPower(),
-        spawnPty: (file, args, opts) => {
-          recordExec('pty:attach')
-          return pty.spawn(file, args, { name: 'xterm-256color', ...opts })
-        },
+        spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
         // ico / icns 项目图标转 png（nativeImage 按路径读取，支持当前平台的原生图标格式）
         rasterizeIcon: (file) => {
           const img = nativeImage.createFromPath(file)
