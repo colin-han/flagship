@@ -13,6 +13,8 @@ import { EventLog } from '../../src/main/store/eventLog'
 import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
+import { manualClock } from '../helpers/clock'
+import { waitFor } from '../helpers/waitFor'
 
 const project = (slug: string): ProjectConfig => ({
   slug,
@@ -84,7 +86,7 @@ function entry(name: string): AgentListEntry {
 /** 终端按需挂载（TK-116）：窗口 1 选中该会话（bg-<会话名>）并等 attach 建立。 */
 async function watchTerminal(bgId: string): Promise<void> {
   await controller.setTerminalViewed(1, bgId.slice('bg-'.length))
-  await vi.waitFor(() => expect(ptyData.has(bgId)).toBe(true))
+  await waitFor(() => expect(ptyData.has(bgId)).toBe(true))
 }
 
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
@@ -300,10 +302,13 @@ describe('窗口与项目绑定', () => {
 })
 
 describe('会话异常巡检 (TK-36)', () => {
-  const tiny = { offlineMin: 0.0001, mcpFailures: 2 } // 约 6ms：测试里用真实时钟
-  const mk = (probe: () => Promise<boolean> = () => Promise.resolve(true)): AppController =>
-    makeController({ settings: { watchdog: tiny }, probeMcp: probe })
-  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const tiny = { offlineMin: 0.0001, mcpFailures: 2 } // 约 6ms：由手动时钟推进（TK-79），不依赖真实耗时
+  let clock = manualClock()
+  const mk = (probe: () => Promise<boolean> = () => Promise.resolve(true)): AppController => {
+    clock = manualClock()
+    return makeController({ settings: { watchdog: tiny }, probeMcp: probe, watchdogNow: clock.now })
+  }
+  const sleep = async (ms: number): Promise<void> => clock.advance(ms)
   const errors = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.text.startsWith('巡检：')).map((e) => e.text)
 
   it('意外离线（不是界面手动停止）：写巡检 error 事件、左栏会话显示原因、发系统通知；30 分钟内不重复', async () => {
@@ -315,9 +320,9 @@ describe('会话异常巡检 (TK-36)', () => {
     await controller.runWatchdog() // 记下离线起点
     await sleep(20)
     await controller.runWatchdog()
-    await vi.waitFor(async () => expect((await errors()).some((t) => t.startsWith('巡检：意外离线'))).toBe(true))
+    await waitFor(async () => expect((await errors()).some((t) => t.startsWith('巡检：意外离线'))).toBe(true))
     expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')?.alert).toContain('意外离线')
-    await vi.waitFor(() => expect(notifications.some((n) => n.title.includes('意外离线'))).toBe(true))
+    await waitFor(() => expect(notifications.some((n) => n.title.includes('意外离线'))).toBe(true))
     const count = (await errors()).length
     await controller.runWatchdog()
     await sleep(20)
@@ -326,11 +331,14 @@ describe('会话异常巡检 (TK-36)', () => {
 
   describe('任务状态一致性 (TK-49)', () => {
     const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
-    const mkTasks = (git: (args: string[]) => Promise<string> = () => Promise.resolve('')): AppController =>
-      makeController({
+    const mkTasks = (git: (args: string[]) => Promise<string> = () => Promise.resolve('')): AppController => {
+      clock = manualClock()
+      return makeController({
         settings: { watchdog: { taskClaimedMin: 0.0001, taskReviewStaleMin: 0.0001 } },
+        watchdogNow: clock.now,
         update: { enabled: false, git: (_cwd, args) => git(args) }
       })
+    }
 
     it('claimed 超时且负责人 busy：自动改为 in_progress（actor flagship-watchdog），进展记录写明原因', async () => {
       controller.dispose()
@@ -345,9 +353,9 @@ describe('会话异常巡检 (TK-36)', () => {
       const file = (await readdir(tasksDir)).find((f) => f.startsWith(`${t?.id}-`)) ?? ''
       await writeFile(join(tasksDir, file), (await readFile(join(tasksDir, file), 'utf8')).replace('status: in_progress', 'status: claimed'))
       expect((await b?.getTask(t?.id ?? ''))?.status).toBe('claimed')
-      await new Promise((r) => setTimeout(r, 20))
+      await sleep(60_000) // 任务的 updatedAt 是真实写入时间：推进足够久，不受真实耗时影响
       await controller.runWatchdog()
-      await vi.waitFor(async () => expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress'))
+      await waitFor(async () => expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress'))
       expect((await b?.getTask(t?.id ?? ''))?.body).toContain('flagship-watchdog：watchdog：负责人已在工作，自动标为执行中')
       const evs = await controller.listEvents(1)
       expect(evs.some((e) => e.kind === 'task_updated' && e.actor === 'flagship-watchdog' && e.text.includes('claimed → in_progress'))).toBe(true)
@@ -364,8 +372,8 @@ describe('会话异常巡检 (TK-36)', () => {
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
       await controller.runWatchdog()
-      await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.startsWith('巡检：任务已合入但仍在 review'))).toBe(true))
-      await vi.waitFor(async () => expect((await b?.getTask(id))?.body).toContain('flagship-watchdog：watchdog：任务已合入但仍在 review'))
+      await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.startsWith('巡检：任务已合入但仍在 review'))).toBe(true))
+      await waitFor(async () => expect((await b?.getTask(id))?.body).toContain('flagship-watchdog：watchdog：任务已合入但仍在 review'))
       expect((await b?.getTask(id))?.status).toBe('review')
     })
 
@@ -387,7 +395,7 @@ describe('会话异常巡检 (TK-36)', () => {
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
       await b?.updateTask(id, 'alpha-reviewer', { status: 'merged' })
       await controller.runWatchdog()
-      await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.text.startsWith('巡检：已合并的任务不在主工作分支'))).toBe(true))
+      await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.text.startsWith('巡检：已合并的任务不在主工作分支'))).toBe(true))
       // 分支被删除后无法判断：不再新增告警
       controller.dispose()
       branchExists = false
@@ -395,7 +403,7 @@ describe('会话异常巡检 (TK-36)', () => {
       await controller.openProject(1, 'alpha')
       const before = (await controller.listEvents(1)).filter((e) => e.text.startsWith('巡检：已合并')).length
       await controller.runWatchdog()
-      await new Promise((r) => setTimeout(r, 20))
+      await sleep(60_000) // 任务的 updatedAt 是真实写入时间：推进足够久，不受真实耗时影响
       expect((await controller.listEvents(1)).filter((e) => e.text.startsWith('巡检：已合并')).length).toBe(before)
     })
   })
@@ -418,7 +426,7 @@ describe('会话异常巡检 (TK-36)', () => {
     await controller.openProject(1, 'alpha')
     await controller.runWatchdog()
     await controller.runWatchdog()
-    await vi.waitFor(async () => expect((await errors()).some((t) => t.startsWith('巡检：MCP 服务异常'))).toBe(true))
+    await waitFor(async () => expect((await errors()).some((t) => t.startsWith('巡检：MCP 服务异常'))).toBe(true))
     expect((await controller.getSessions(1)).find((s) => s.role === 'triage')?.alert).toContain('MCP 服务异常')
   })
 
@@ -701,7 +709,7 @@ describe('各角色 memory (TK-34)', () => {
     expect(await controller.getMemory(1, 'worker-1')).toMatchObject({ content: '- 提交信息用英文\n', updatedBy: 'user' })
     const events = await controller.listEvents(1)
     expect(events.find((e) => e.kind === 'memory_updated')).toMatchObject({ actor: 'user', ref: 'worker-1' })
-    await vi.waitFor(() => expect(writes('worker-1').some((w) => w.includes('[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'))).toBe(true))
+    await waitFor(() => expect(writes('worker-1').some((w) => w.includes('[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'))).toBe(true))
     // 提示词文件已含新内容（重启后的会话读到）
     expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('提交信息用英文')
   })
@@ -726,7 +734,7 @@ describe('各角色 memory (TK-34)', () => {
     const ctx = await mcp('worker-1')
     await ctx?.memory.append('worker-1', '界面文案用中文', 'alpha-worker-1')
     ctx?.onMemoryChanged?.('worker-1')
-    await vi.waitFor(async () => expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('界面文案用中文'))
+    await waitFor(async () => expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('界面文案用中文'))
   })
 
   it('窗口未绑定项目 / 角色不属于当前项目时拒绝', async () => {
@@ -771,7 +779,7 @@ describe('task-manager 例行走查 (TK-33)', () => {
     await controller.checkTaskReviews(Date.now() + 10 * MIN) // 没到 30 分钟
     expect(reviewWrites()).toEqual([])
     await controller.checkTaskReviews(Date.now() + 31 * MIN)
-    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+    await waitFor(() => expect(reviewWrites()).toHaveLength(1))
     expect(reviewWrites()[0]).toContain('[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 1 处变化）')
     const r = await reviews()
     expect(r).toHaveLength(1)
@@ -783,12 +791,12 @@ describe('task-manager 例行走查 (TK-33)', () => {
     await open()
     await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
     await controller.checkTaskReviews(Date.now() + 31 * MIN)
-    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+    await waitFor(() => expect(reviewWrites()).toHaveLength(1))
     await controller.checkTaskReviews(Date.now() + 70 * MIN) // 走查事件本身不算看板变化
     expect(reviewWrites()).toHaveLength(1)
     await (await board())?.createTask({ title: 'B', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
     await controller.checkTaskReviews(Date.now() + 90 * MIN)
-    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(2))
+    await waitFor(() => expect(reviewWrites()).toHaveLength(2))
   })
 
   it('没有未完成任务：不发', async () => {
@@ -817,7 +825,7 @@ describe('task-manager 例行走查 (TK-33)', () => {
     await open()
     await (await board())?.createTask({ title: 'B', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
     await controller.checkTaskReviews(Date.now() + 6 * MIN)
-    await vi.waitFor(() => expect(reviewWrites()).toHaveLength(1))
+    await waitFor(() => expect(reviewWrites()).toHaveLength(1))
   })
 
   it('项目没有 task-manager 会话时不触发；没有窗口使用的项目不触发', async () => {
@@ -883,9 +891,9 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
   it('重新发送：沿用原编号再次注入 triage，写 input_resent 事件；重发后仍无转发则再次告警', async () => {
     const seq = await openWithInput()
     await controller.checkUndelivered(Date.now() + 3 * MIN)
-    await vi.waitFor(() => expect(triageWrites().length).toBe(1))
+    await waitFor(() => expect(triageWrites().length).toBe(1))
     await controller.resendInput(1, seq)
-    await vi.waitFor(() => expect(triageWrites().length).toBe(2))
+    await waitFor(() => expect(triageWrites().length).toBe(2))
     expect(triageWrites()[1]).toContain(`[input #${seq}] [to: alpha-architect]`) // @ 指名同样保留
     expect((await controller.listEvents(1)).some((e) => e.kind === 'input_resent' && e.inputSeq === seq)).toBe(true)
     await controller.checkUndelivered(Date.now() + MIN) // 重发后重新计时：还没到 2 分钟
@@ -923,7 +931,7 @@ describe('用户输入注入 triage (TK-22)', () => {
     const events = await controller.listEvents(1)
     const input = events.find((e) => e.kind === 'user_input')
     expect(input).toBeDefined()
-    await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:'))).toBe(true))
+    await waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:'))).toBe(true))
     const write = ptyWrites.find((w) => w.includes('把 TK-1 提为 P0')) ?? ''
     expect(write).toContain(`[input #${input?.seq}]\n把 TK-1 提为 P0`)
     expect(input?.mentions).toBeUndefined()
@@ -937,7 +945,7 @@ describe('用户输入注入 triage (TK-22)', () => {
     await controller.sendUserInput(1, '@reviewer @nobody 看一下 a@reviewer.com')
     const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
     expect(input?.mentions).toEqual(['alpha-reviewer'])
-    await vi.waitFor(() => expect(ptyWrites.some((w) => w.includes('看一下'))).toBe(true))
+    await waitFor(() => expect(ptyWrites.some((w) => w.includes('看一下'))).toBe(true))
     expect(ptyWrites.find((w) => w.includes('看一下')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-reviewer]\n`)
   })
 })
@@ -1012,7 +1020,7 @@ describe('讨论"已回答"状态 (TK-71)', () => {
     const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
     const d = await ctx?.board.createDiscussion({ title: '问用户', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
     const id = d?.id ?? ''
-    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    await waitFor(() => expect(notifications).toHaveLength(1))
     await ctx?.board.replyDiscussion(id, 'alpha-architect', '追问')
     expect((await controller.listDiscussions(1)).find((x) => x.id === id)?.status).toBe('needs-user')
     await controller.replyDiscussion(1, id, '我的回答')
@@ -1032,7 +1040,7 @@ describe('系统通知 (D4)', () => {
     const ctx = await mcpCtx()
     const d = await ctx?.board.createDiscussion({ title: '问用户', body: 'b', needsUser: false, createdBy: 'alpha-architect' })
     await ctx?.board.setDiscussionStatus(d?.id ?? '', 'alpha-architect', 'needs-user')
-    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    await waitFor(() => expect(notifications).toHaveLength(1))
     expect(notifications[0].title).toContain(d?.id ?? '')
 
     await ctx?.events.append({ actor: 'alpha-reviewer', kind: 'merge_result', ref: 'TK-3', text: '合并 TK-3 被驳回，冲突文件：a.ts' })
@@ -1049,7 +1057,7 @@ describe('系统通知 (D4)', () => {
     await controller.openProject(1, 'alpha')
     const ctx = await mcpCtx()
     await ctx?.board.createDiscussion({ title: '直接问用户', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
-    await vi.waitFor(() => expect(notifications).toHaveLength(1))
+    await waitFor(() => expect(notifications).toHaveLength(1))
     await controller.setDiscussionStatus(1, 'D-1', 'needs-user')
     await new Promise((r) => setTimeout(r, 30))
     expect(notifications).toHaveLength(1)
@@ -1073,7 +1081,7 @@ describe('系统通知 (D4)', () => {
     const ctx = await mcpCtx()
     await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-1', text: '合并 TK-1 被驳回，冲突文件：无' })
     notifications[0].onClick()
-    await vi.waitFor(() => expect(sentTo(1, IPC_PUSH.openDetail).map((x) => x.args[0])).toEqual(['TK-1']))
+    await waitFor(() => expect(sentTo(1, IPC_PUSH.openDetail).map((x) => x.args[0])).toEqual(['TK-1']))
     expect(focused).toEqual([1])
     expect(sentTo(2, IPC_PUSH.openDetail)).toHaveLength(0)
   })
@@ -1084,7 +1092,7 @@ describe('系统通知 (D4)', () => {
     controller.windowClosed(1)
     await ctx?.events.append({ actor: 'r', kind: 'merge_result', ref: 'TK-5', text: '合并 TK-5 被驳回，冲突文件：无' })
     notifications[0].onClick()
-    await vi.waitFor(async () => expect((await controller.getCurrentProject(10))?.slug).toBe('alpha'))
+    await waitFor(async () => expect((await controller.getCurrentProject(10))?.slug).toBe('alpha'))
     expect(await controller.getPendingDetail(10)).toBe('TK-5')
     expect(await controller.getPendingDetail(10)).toBeNull()
   })
@@ -1093,13 +1101,22 @@ describe('系统通知 (D4)', () => {
 describe('新版本提示与自动更新 (A1)', () => {
   const HEAD = 'b'.repeat(40)
   const git = (args: string[]): Promise<string> => Promise.resolve(args[0] === 'rev-parse' ? HEAD : '4')
-  const COUNTDOWN = 400 // 测试里把 10 秒倒计时缩短（留足余量，满载时断言“尚未重启”也不会误判）
-  const make = (enabled: boolean, settings: { autoUpdate?: boolean } = { autoUpdate: false }, update: Record<string, unknown> = {}): AppController =>
-    makeController({
+  const COUNTDOWN = 400 // 倒计时由手动时钟推进（TK-79），不依赖真实耗时
+  let clock = manualClock()
+  /** 等倒计时定时器已安排，再把时钟推过倒计时：到点复查并重启。 */
+  const fireCountdown = async (): Promise<void> => {
+    await waitFor(() => expect(clock.pending()).toBeGreaterThan(0))
+    clock.advance(COUNTDOWN + 100)
+  }
+  const make = (enabled: boolean, settings: { autoUpdate?: boolean } = { autoUpdate: false }, update: Record<string, unknown> = {}): AppController => {
+    clock = manualClock()
+    return makeController({
       settings: { selfProject: 'alpha', ...settings },
       restartCountdownMs: COUNTDOWN,
+      restartClock: clock,
       update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), ...update }
     })
+  }
   const gateKinds = (): string[] => broadcasts.filter((b) => b.channel === IPC_PUSH.restartGate).map((b) => (b.args[0] as { gate: { kind: string } }).gate.kind)
   const fakeInstall = (code: number): SpawnFn => () => {
     const child = new EventEmitter()
@@ -1113,7 +1130,7 @@ describe('新版本提示与自动更新 (A1)', () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
     const available = { phase: 'available', behind: 4, branch: 'main', head: HEAD }
-    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toEqual(available))
+    await waitFor(async () => expect(await controller.getUpdateStatus(1)).toEqual(available))
     expect(await controller.getUpdateStatus(2)).toEqual({ phase: 'idle' })
     expect(sentTo(1, IPC_PUSH.updateStatus).at(-1)?.args[0]).toEqual(available)
     expect(sentTo(2, IPC_PUSH.updateStatus)).toHaveLength(0)
@@ -1128,12 +1145,12 @@ describe('新版本提示与自动更新 (A1)', () => {
       update: { enabled: true, build: 'a'.repeat(40), git: (_c, args) => Promise.resolve(args[0] === 'rev-parse' ? head : '1') }
     })
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(() => expect(sentTo(1, IPC_PUSH.updateStatus).length).toBeGreaterThan(0))
+    await waitFor(() => expect(sentTo(1, IPC_PUSH.updateStatus).length).toBeGreaterThan(0))
     expect(await controller.getUpdateStatus(1)).toEqual({ phase: 'idle' })
     head = 'b'.repeat(40)
     const ctx = await controller.resolveMcp('alpha', 'alpha-reviewer', 'tok-alpha-reviewer')
     await ctx?.events.append({ actor: 'alpha-reviewer', kind: 'merge_result', text: '已合并' })
-    await vi.waitFor(async () => expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'available', behind: 1 }))
+    await waitFor(async () => expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'available', behind: 1 }))
   })
 
   it('dev 模式（enabled=false）没有更新状态', async () => {
@@ -1150,7 +1167,7 @@ describe('新版本提示与自动更新 (A1)', () => {
     await controller.reportRestartBlocked(2, true)
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    await waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
     const phases = sentTo(1, IPC_PUSH.updateStatus).map((x) => (x.args[0] as { phase: string }).phase)
     expect(phases).toEqual(expect.arrayContaining(['building', 'installed']))
     expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'installed', autoRestart: true })
@@ -1161,7 +1178,8 @@ describe('新版本提示与自动更新 (A1)', () => {
     await controller.reportRestartBlocked(2, false)
     expect(gateKinds()).toEqual(['blocked', 'countdown'])
     expect(relaunches).toBe(0)
-    await vi.waitFor(() => expect(relaunches).toBe(1))
+    await fireCountdown()
+    await waitFor(() => expect(relaunches).toBe(1))
     expect(gateKinds()).toEqual(['blocked', 'countdown', 'restart'])
   })
 
@@ -1169,10 +1187,11 @@ describe('新版本提示与自动更新 (A1)', () => {
     controller.dispose()
     controller = make(true, {}, { spawn: fakeInstall(0) })
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
-    await vi.waitFor(() => expect(gateKinds()).toContain('countdown'))
+    await waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    await waitFor(() => expect(gateKinds()).toContain('countdown'))
     expect(relaunches).toBe(0)
-    await vi.waitFor(() => expect(relaunches).toBe(1))
+    await fireCountdown()
+    await waitFor(() => expect(relaunches).toBe(1))
     expect(gateKinds()).toEqual(['countdown', 'restart'])
     const view = broadcasts.find((b) => b.channel === IPC_PUSH.restartGate)?.args[0] as { gate: { endsAt: number }; head?: string }
     expect(view.gate.endsAt).toBeGreaterThan(Date.now() - 5000)
@@ -1184,16 +1203,17 @@ describe('新版本提示与自动更新 (A1)', () => {
     controller = make(true, {}, { spawn: fakeInstall(0) })
     await controller.reportRestartBlocked(1, true) // 先有输入：安装完成后进入 blocked
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    await waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
     expect(gateKinds()).toEqual(['blocked'])
     await controller.reportRestartBlocked(1, false)
     expect(gateKinds()).toEqual(['blocked', 'countdown'])
     await controller.reportRestartBlocked(1, true) // 倒计时中又输入
     expect(gateKinds()).toEqual(['blocked', 'countdown', 'blocked'])
-    await new Promise((r) => setTimeout(r, COUNTDOWN + 100))
+    clock.advance(COUNTDOWN + 100)
     expect(relaunches).toBe(0) // 原倒计时的定时器已取消
     await controller.reportRestartBlocked(1, false)
-    await vi.waitFor(() => expect(relaunches).toBe(1))
+    await fireCountdown()
+    await waitFor(() => expect(relaunches).toBe(1))
   })
 
   it('getRestartGate：新开的窗口拉取当前闸门状态与新版本提交', async () => {
@@ -1201,7 +1221,7 @@ describe('新版本提示与自动更新 (A1)', () => {
     controller = make(true, {}, { spawn: fakeInstall(0) })
     await controller.reportRestartBlocked(1, true)
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(async () => expect((await controller.getRestartGate()).gate.kind).toBe('blocked'))
+    await waitFor(async () => expect((await controller.getRestartGate()).gate.kind).toBe('blocked'))
     expect((await controller.getRestartGate()).head).toBeTruthy()
   })
 
@@ -1211,18 +1231,19 @@ describe('新版本提示与自动更新 (A1)', () => {
     await controller.reportRestartBlocked(2, true)
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
+    await waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('installed'))
     expect(relaunches).toBe(0)
     controller.windowClosed(2)
     expect(gateKinds().at(-1)).toBe('countdown') // 关闭占用窗口后阻塞解除：开始倒计时
-    await vi.waitFor(() => expect(relaunches).toBe(1))
+    await fireCountdown()
+    await waitFor(() => expect(relaunches).toBe(1))
   })
 
   it('自动构建失败：发系统通知（notifications=false 时不发），状态为 failed', async () => {
     controller.dispose()
     controller = make(true, {}, { spawn: fakeInstall(1) })
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('failed'))
+    await waitFor(async () => expect((await controller.getUpdateStatus(1)).phase).toBe('failed'))
     expect(notifications.map((n) => n.title)).toEqual(['新版本构建失败'])
 
     controller.dispose()
@@ -1232,7 +1253,7 @@ describe('新版本提示与自动更新 (A1)', () => {
       update: { enabled: true, build: 'a'.repeat(40), git: (_c, args) => git(args), spawn: fakeInstall(1) }
     })
     await controller.openProject(3, 'alpha')
-    await vi.waitFor(async () => expect((await controller.getUpdateStatus(3)).phase).toBe('failed'))
+    await waitFor(async () => expect((await controller.getUpdateStatus(3)).phase).toBe('failed'))
     expect(notifications).toEqual([])
   })
 })
@@ -1252,7 +1273,7 @@ describe('一键发布 (D-2)', () => {
     controller = make()
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await vi.waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', ahead: 3, releaseBranch: 'main' }))
+    await waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', ahead: 3, releaseBranch: 'main' }))
     expect(await controller.getReleaseStatus(2)).toEqual({ phase: 'idle' })
     expect(sentTo(2, IPC_PUSH.releaseStatus)).toHaveLength(0)
     await expect(controller.startRelease(2, 'patch')).rejects.toThrow('不是 app 自身项目')
@@ -1262,10 +1283,10 @@ describe('一键发布 (D-2)', () => {
     controller.dispose()
     controller = make()
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(async () => expect((await controller.getReleaseStatus(1)).phase).toBe('available'))
+    await waitFor(async () => expect((await controller.getReleaseStatus(1)).phase).toBe('available'))
     await controller.startRelease(1, 'minor')
     expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'done', version: '0.3.0' })
-    await vi.waitFor(async () => {
+    await waitFor(async () => {
       const rel = (await controller.listEvents(1)).find((e) => e.kind === 'release')
       expect(rel?.text).toContain('已发布 v0.3.0（minor，合入 3 个提交）')
     })
@@ -1279,7 +1300,7 @@ describe('一键发布 (D-2)', () => {
     controller.dispose()
     controller = make(1)
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(async () => expect((await controller.getReleaseStatus(1)).phase).toBe('available'))
+    await waitFor(async () => expect((await controller.getReleaseStatus(1)).phase).toBe('available'))
     await controller.startRelease(1, 'patch')
     expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'failed', error: '发布脚本退出码 1' })
     expect((await controller.listEvents(1)).some((e) => e.kind === 'release')).toBe(false)
@@ -1322,7 +1343,7 @@ describe('release branch 项目配置（TK-66）', () => {
     controller.dispose()
     controller = make({ releaseBranch: 'global' })
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', releaseBranch: 'global' }))
+    await waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', releaseBranch: 'global' }))
   })
 
   it('项目配置的 releaseBranch 优先于全局设置（迁移后再改项目值）', async () => {
@@ -1333,7 +1354,7 @@ describe('release branch 项目配置（TK-66）', () => {
     controller.dispose()
     controller = make({ releaseBranch: 'global' })
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', releaseBranch: 'proj' }))
+    await waitFor(async () => expect(await controller.getReleaseStatus(1)).toMatchObject({ phase: 'available', releaseBranch: 'proj' }))
   })
 
   it('updateProjectSettings：设置、清空 releaseBranch', async () => {
@@ -1442,7 +1463,7 @@ describe('agent 需要重新登录 (TK-63)', () => {
     expect(v.profiles[0].defaultRunner).toBeTruthy()
     expect(states()).toContain('prompt')
     expect((await controller.getSessions(1)).find((s) => s.role === 'triage')?.authRequired).toBe(true)
-    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.includes('登录：检测到会话 alpha-triage 需要重新登录'))).toBe(true))
+    await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.includes('登录：检测到会话 alpha-triage 需要重新登录'))).toBe(true))
   })
 
   it('确认登录后目标会话终端收到 /login；成功输出后探测凭据、通知需要登录的会话继续，恢复后清除标记', async () => {
@@ -1457,9 +1478,9 @@ describe('agent 需要重新登录 (TK-63)', () => {
     expect(ptyWrites).toContain('bg-alpha-worker-1:/login\r')
     expect((await loginView()).profiles[0]).toMatchObject({ phase: 'waiting', runner: 'alpha-worker-1' })
     feed('worker-1', 'Login successful')
-    await vi.waitFor(async () => expect((await loginView()).profiles[0]?.phase).toBe('recovering'))
+    await waitFor(async () => expect((await loginView()).profiles[0]?.phase).toBe('recovering'))
     // 各需要登录的会话收到继续通知（经 SessionInjector，空闲且终端就绪时写出）
-    await vi.waitFor(() => expect(ptyWrites.filter((w) => w.includes('登录已恢复，请继续之前被中断的工作')).length).toBe(2))
+    await waitFor(() => expect(ptyWrites.filter((w) => w.includes('登录已恢复，请继续之前被中断的工作')).length).toBe(2))
     feed('triage', '好的，继续')
     feed('architect', '继续工作')
     // 恢复的判定（正常输出 + 忙→闲 / 2 分钟到点）由 loginFlow 单测覆盖；这里只验证接线：已进入 recovering，标记在观察期内保留
@@ -1571,7 +1592,7 @@ describe('批量重启会话 (TK-61)', () => {
     expect(r?.deferred).toBe('task-manager')
     // 调用者自己还没被重启（返回之后才重启）
     expect(stopped).toEqual(['bg-alpha-triage'])
-    await vi.waitFor(() => expect(stopped).toEqual(['bg-alpha-triage', 'bg-alpha-task-manager']), { timeout: 2000 })
+    await waitFor(() => expect(stopped).toEqual(['bg-alpha-triage', 'bg-alpha-task-manager']), { timeout: 2000 })
     const ev = (await controller.listEvents(1)).find((e) => e.kind === 'session_restart')
     expect(ev?.actor).toBe('alpha-task-manager')
     expect(ev?.text).toContain('跳过忙碌的会话：worker-1')
@@ -1612,7 +1633,7 @@ describe('图片附件 (TK-57)', () => {
     await controller.sendUserInput(1, '看这张图 [Image #1]', [{ n: 1, path: a.path, mime: a.mime }])
     const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
     expect(input?.attachments).toEqual([{ n: 1, path: a.path, mime: 'image/png' }])
-    await vi.waitFor(() => expect(ptyWrites.some((w) => w.includes('看这张图'))).toBe(true))
+    await waitFor(() => expect(ptyWrites.some((w) => w.includes('看这张图'))).toBe(true))
     expect(ptyWrites.find((w) => w.includes('看这张图')) ?? '').toContain(`看这张图 [Image #1]\n\n附件：\n[Image #1] ${a.path}`)
   })
 
@@ -1625,9 +1646,9 @@ describe('图片附件 (TK-57)', () => {
     const a = await controller.saveAttachment(1, png, 'image/png')
     await controller.sendUserInput(1, '带图 [Image #1]', [{ n: 1, path: a.path, mime: a.mime }])
     const input = (await controller.listEvents(1)).find((e) => e.text.startsWith('带图'))
-    await vi.waitFor(() => expect(ptyWrites.filter((w) => w.includes('带图')).length).toBe(1))
+    await waitFor(() => expect(ptyWrites.filter((w) => w.includes('带图')).length).toBe(1))
     await controller.resendInput(1, input?.seq ?? 0)
-    await vi.waitFor(() => expect(ptyWrites.filter((w) => w.includes('带图')).length).toBe(2))
+    await waitFor(() => expect(ptyWrites.filter((w) => w.includes('带图')).length).toBe(2))
     expect(ptyWrites.filter((w) => w.includes('带图')).every((w) => w.includes(`[Image #1] ${a.path}`))).toBe(true)
   })
 
@@ -1726,9 +1747,9 @@ describe('state.json 持久化与恢复', () => {
   it('记录各窗口打开的项目', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await vi.waitFor(async () => expect(await readState()).toEqual({ openProjects: ['alpha', 'beta'], lastProject: 'beta' }))
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['alpha', 'beta'], lastProject: 'beta' }))
     controller.windowClosed(1)
-    await vi.waitFor(async () => expect(await readState()).toEqual({ openProjects: ['beta'], lastProject: 'beta' }))
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['beta'], lastProject: 'beta' }))
   })
 
   it('全部窗口关闭后恢复最后一个项目', async () => {
@@ -1736,14 +1757,14 @@ describe('state.json 持久化与恢复', () => {
     await controller.openProject(2, 'beta')
     controller.windowClosed(2)
     controller.windowClosed(1)
-    await vi.waitFor(async () => expect(await readState()).toEqual({ openProjects: [], lastProject: 'beta' }))
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: [], lastProject: 'beta' }))
     await expect(makeController().projectsToRestore()).resolves.toEqual(['beta'])
   })
 
   it('退出过程中窗口逐个关闭不会改写 state.json', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await vi.waitFor(async () => expect(await readState()).toEqual({ openProjects: ['alpha', 'beta'], lastProject: 'beta' }))
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['alpha', 'beta'], lastProject: 'beta' }))
     controller.prepareQuit()
     controller.windowClosed(1)
     controller.windowClosed(2)
@@ -1757,7 +1778,7 @@ describe('state.json 持久化与恢复', () => {
   it('窗口几何信息写入 state.json 的 windows（按前后顺序，最后一个在最前），关闭的项目窗口被移除；没有上报几何时不写 windows', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await vi.waitFor(async () => expect(await readState()).not.toHaveProperty('windows'))
+    await waitFor(async () => expect(await readState()).not.toHaveProperty('windows'))
     controller.setWindowGeometry(1, geo(10))
     controller.setWindowGeometry(2, geo(20))
     controller.setWindowGeometry(3, geo(30)) // 没有项目的空窗口
@@ -1765,7 +1786,7 @@ describe('state.json 持久化与恢复', () => {
     controller.noteWindowFocus(3)
     controller.noteWindowFocus(1) // 窗口 1 在最前
     controller.setWindowGeometry(1, geo(11))
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect((await readState() as { windows: Array<{ slug: string | null; bounds: { x: number } }> }).windows.map((w) => [w.slug, w.bounds.x])).toEqual([
         ['beta', 20],
         [null, 30],
@@ -1774,7 +1795,7 @@ describe('state.json 持久化与恢复', () => {
     )
     controller.forgetWindow(1)
     controller.windowClosed(1)
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect((await readState() as { windows: Array<{ slug: string | null }> }).windows.map((w) => w.slug)).toEqual(['beta', null])
     )
   })
@@ -1837,7 +1858,7 @@ describe('state.json 持久化与恢复', () => {
     broadcasts = []
     await next.windowsToRestore()
     expect(broadcasts.some((b) => String(b.args[0]).includes('未能停止') && String(b.args[0]).includes('alpha-worker-1'))).toBe(true)
-    await vi.waitFor(async () => expect(await readState()).not.toHaveProperty('unstopped'))
+    await waitFor(async () => expect(await readState()).not.toHaveProperty('unstopped'))
     next.dispose()
   })
 

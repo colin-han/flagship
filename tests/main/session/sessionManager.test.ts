@@ -11,6 +11,7 @@ import { SessionManager, type SessionManagerDeps } from '../../../src/main/sessi
 import { EventLog } from '../../../src/main/store/eventLog'
 import { resolveAppPaths } from '../../../src/main/paths'
 import type { AgentListEntry, ProjectConfig } from '../../../src/shared/types'
+import { waitFor } from '../../helpers/waitFor'
 
 const project: ProjectConfig = {
   slug: 'flagship',
@@ -305,7 +306,7 @@ describe('SessionManager', () => {
     expect(r.ok).toBe(false)
     expect(r.mismatches).toContain('ANTHROPIC_BASE_URL')
     expect(m.list().find((s) => s.role === 'triage')?.envOk).toBe(false)
-    await vi.waitFor(async () => {
+    await waitFor(async () => {
       const evs = (await events.list()).filter((e) => e.kind === 'session_env_mismatch')
       expect(evs).toHaveLength(1)
       expect(evs[0].text).toContain('ANTHROPIC_BASE_URL')
@@ -756,7 +757,7 @@ describe('SessionManager', () => {
     }
     const m = make()
     const p = m.start('triage')
-    await vi.waitFor(() => expect(called).toBe(true))
+    await waitFor(() => expect(called).toBe(true))
     m.startPolling()
     await tick(m)
     await tick(m)

@@ -6,7 +6,7 @@
  * defaultExec 与 createProject 用例 5s 超时）。它们测的是真实进程的行为，没法换成 fake，
  * 所以单独放宽超时；纯逻辑用例仍使用默认的 5 秒，保持测试能尽早暴露真正的卡死。
  */
-export const REAL_PROCESS_TIMEOUT_MS = 30_000
+export const REAL_PROCESS_TIMEOUT_MS = 60_000
 
 /**
  * 一个用例里就要创建多个真实 git worktree 并多次跑 createProject 的重型用例（如 createProject.test.ts）。
