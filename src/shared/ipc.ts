@@ -82,6 +82,23 @@ export interface MemoryView {
   updatedAt?: string
 }
 
+/** Claude Code 自动 memory 的一条（只读）：frontmatter 的 name / description / metadata.type + 正文。 */
+export interface ClaudeMemoryFile {
+  file: string
+  name: string
+  description?: string
+  type?: string
+  body: string
+  mtime: number
+}
+
+/** 会话所在仓库的 Claude Code 自动 memory（目录由 git 主仓库根决定，所有会话共用）；目录不存在时 files 为空。 */
+export interface ClaudeMemoryView {
+  dir: string
+  index?: string
+  files: ClaudeMemoryFile[]
+}
+
 /** 保存 memory：ok=false 表示 version 与当前内容不符（agent 刚改过），带回当前内容。 */
 export type SaveMemoryResult = { ok: true; memory: MemoryView } | { ok: false; current: MemoryView }
 
@@ -189,6 +206,10 @@ export interface FlagshipApi {
   resendInput(inputSeq: number): Promise<void>
   /** 读取某角色（本项目的会话）的 memory。 */
   getMemory(role: string): Promise<MemoryView>
+  /** 只读：该会话所在仓库的 Claude Code 自动 memory（TK-109）。 */
+  readClaudeMemory(role: string): Promise<ClaudeMemoryView>
+  /** 在 Finder 中打开该仓库的自动 memory 目录（不存在则忽略）。 */
+  openClaudeMemoryDir(role: string): Promise<void>
   /** 保存 memory（带读取时的 version）；成功后向该会话注入"请重新读取"的通知。 */
   saveMemory(role: string, content: string, version: string): Promise<SaveMemoryResult>
   pickDirectory(): Promise<string | undefined>
@@ -327,6 +348,8 @@ export const IPC = {
   readAttachment: 'flagship:readAttachment',
   resendInput: 'flagship:resendInput',
   getMemory: 'flagship:getMemory',
+  readClaudeMemory: 'flagship:readClaudeMemory',
+  openClaudeMemoryDir: 'flagship:openClaudeMemoryDir',
   saveMemory: 'flagship:saveMemory',
   pickDirectory: 'flagship:pickDirectory',
   defaultSessions: 'flagship:defaultSessions',

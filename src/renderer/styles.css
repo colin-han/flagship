@@ -578,3 +578,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .timing-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .timing-row > span { flex: none; width: 56px; color: var(--text-dim); }
 .timing-row > input { flex: 1; min-width: 0; }
+.claude-memory-item { margin: 4px 0; border: 1px solid var(--border, rgba(128,128,128,.3)); border-radius: 4px; padding: 4px 8px; }
+.claude-memory-item > summary { cursor: pointer; }
+.link-btn { background: none; border: none; padding: 0; color: var(--accent, #4a8cff); cursor: pointer; text-decoration: underline; }

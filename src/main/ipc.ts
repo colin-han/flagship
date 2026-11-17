@@ -255,6 +255,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.dismissUpdateNotice, () => c.dismissUpdateNotice())
   handle(IPC.reportRestartBlocked, (e, b: unknown) => c.reportRestartBlocked(e.sender.id, parse(z.boolean(), b, 'blocked')))
   handle(IPC.getMemory, (e, r: unknown) => c.getMemory(e.sender.id, parse(role, r, 'role')))
+  handle(IPC.readClaudeMemory, (e, r: unknown) => c.readClaudeMemory(e.sender.id, parse(role, r, 'role')))
+  handle(IPC.openClaudeMemoryDir, (e, r: unknown) => c.openClaudeMemoryDir(e.sender.id, parse(role, r, 'role')))
   handle(IPC.saveMemory, (e, r: unknown, content: unknown, version: unknown) =>
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
