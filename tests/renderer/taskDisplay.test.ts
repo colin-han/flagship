@@ -54,8 +54,30 @@ describe('各处文案保持一致', () => {
   })
 })
 
-import { formatMergedAt, shortCommit, stageLabel } from '../../src/renderer/taskDisplay'
+import { formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../../src/renderer/taskDisplay'
 import { effectiveReleaseBranch, taskStage } from '../../src/shared/release'
+
+describe('formatNotBefore（TK-104）', () => {
+  const now = new Date(2026, 10, 17, 10, 0) // 2026-11-17 10:00 本地时间
+  const at = (y: number, m: number, d: number, h: number, mi = 0): string => new Date(y, m - 1, d, h, mi).toISOString()
+
+  it('今天 / 明天用相对说法', () => {
+    expect(formatNotBefore(at(2026, 11, 17, 18), now)).toBe('今天 18:00')
+    expect(formatNotBefore(at(2026, 11, 18, 9, 5), now)).toBe('明天 09:05')
+  })
+
+  it('今年其他日期：月-日 时:分；非今年：带年份（2099 年不再被误读成今年 1 月 1 日）', () => {
+    expect(formatNotBefore(at(2026, 11, 25, 9), now)).toBe('11-25 09:00')
+    expect(formatNotBefore(at(2099, 1, 1, 0), now)).toBe('2099-01-01 00:00')
+    expect(formatNotBefore(at(2027, 1, 2, 8), now)).toBe('2027-01-02 08:00')
+  })
+
+  it('已过去的今天时间仍显示今天；非法 / 空返回空串', () => {
+    expect(formatNotBefore(at(2026, 11, 17, 8), now)).toBe('今天 08:00')
+    expect(formatNotBefore('nope', now)).toBe('')
+    expect(formatNotBefore(undefined, now)).toBe('')
+  })
+})
 
 describe('待发布显示规则（TK-67）', () => {
   it('stageLabel：设置发布分支时 merged=待发布，released/done 已完成；未设置时 merged 直接已完成', () => {

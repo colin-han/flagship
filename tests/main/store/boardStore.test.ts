@@ -305,6 +305,53 @@ describe('discussions', () => {
     })
   })
 
+  describe('单独修改 / 清除 notBefore（TK-104）', () => {
+    const paused = async (notBefore: string): Promise<string> => {
+      const t = await board.createTask({ title: '做按钮', body: '## 背景', priority: 'P1', createdBy: 'architect' })
+      await board.claimTask(t.id, 'w1', 'task/TK-1-x')
+      await board.updateTask(t.id, 'w1', { status: 'todo', note: '用户要求晚点做', notBefore })
+      return t.id
+    }
+
+    it('todo 任务只传 notBefore：修改；写进展与事件；其余字段（pausedReason / branch）不变', async () => {
+      const id = await paused('2099-01-01T00:00:00+08:00')
+      const t = await board.updateTask(id, 'tm', { notBefore: '2026-11-17T18:00:00+08:00' })
+      expect(t).toMatchObject({ status: 'todo', notBefore: '2026-11-17T10:00:00.000Z', pausedReason: '用户要求晚点做', branch: 'task/TK-1-x' })
+      expect(t.body).toContain('notBefore 2098-12-31T16:00:00.000Z → 2026-11-17T10:00:00.000Z')
+      expect((await events.list()).at(-1)?.text).toContain('notBefore → 2026-11-17T10:00:00.000Z')
+    })
+
+    it('传空字符串：清除 notBefore，进展里写明；已经没有时再清除是无变化', async () => {
+      const id = await paused('2099-01-01T00:00:00+08:00')
+      const t = await board.updateTask(id, 'tm', { notBefore: '' })
+      expect(t.notBefore).toBeUndefined()
+      expect(t.body).toContain('→ 无')
+      expect((await events.list()).at(-1)?.text).toContain('清除 notBefore')
+      const again = await board.updateTask(id, 'tm', { notBefore: '' })
+      expect(again.body).toBe(t.body)
+    })
+
+    it('非法时间报错；非 todo 状态传 notBefore 明确报错而不是静默忽略', async () => {
+      const id = await paused('2099-01-01T00:00:00+08:00')
+      await expect(board.updateTask(id, 'tm', { notBefore: 'soon' })).rejects.toThrow('不是合法的 ISO 时间')
+      const t = await board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'a' })
+      await board.claimTask(t.id, 'w1', 'task/x')
+      await expect(board.updateTask(t.id, 'w1', { notBefore: '2026-11-17T18:00:00+08:00' })).rejects.toThrow('只有 todo 状态的任务可以单独修改 notBefore')
+      expect((await board.getTask(t.id)).notBefore).toBeUndefined()
+    })
+
+    it('释放时带空 notBefore 等于不设；释放时带 notBefore 不重复写"notBefore 变更"进展', async () => {
+      const t = await board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'a' })
+      await board.claimTask(t.id, 'w1', 'task/x')
+      const r = await board.updateTask(t.id, 'w1', { status: 'todo', note: '暂停', notBefore: '' })
+      expect(r.notBefore).toBeUndefined()
+      const t2 = await board.createTask({ title: 'y', body: 'b', priority: 'P1', createdBy: 'a' })
+      await board.claimTask(t2.id, 'w1', 'task/y')
+      const r2 = await board.updateTask(t2.id, 'w1', { status: 'todo', note: '暂停', notBefore: '2026-11-17T18:00:00+08:00' })
+      expect(r2.body.match(/notBefore /g)).toBeNull()
+    })
+  })
+
   describe('任务暂停 / 释放（TK-88）', () => {
     const start = async (worker?: string): Promise<string> => {
       const t = await board.createTask({ title: '做按钮', body: '## 背景', priority: 'P1', createdBy: 'architect', ...(worker ? { worker } : {}) })
