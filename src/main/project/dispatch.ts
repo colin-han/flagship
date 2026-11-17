@@ -6,7 +6,7 @@ import { inWindow } from '../../shared/schedule'
 export const DISPATCH_FALLBACK_MS = 10 * 60_000
 
 /** 占用 worker 的任务状态（review 中的不算占用）。 */
-const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'claimed', 'rejected'])
+export const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'claimed', 'rejected'])
 
 export interface DispatchWorker {
   name: string
@@ -19,10 +19,17 @@ export interface IdleWorker extends DispatchWorker {
 }
 
 /** 闲置 worker：会话 idle，且名下没有 in_progress / claimed / rejected 任务。 */
-export function idleWorkers(workers: readonly DispatchWorker[], sessions: readonly SessionRuntime[], tasks: readonly Task[]): IdleWorker[] {
+export function idleWorkers(
+  workers: readonly DispatchWorker[],
+  sessions: readonly SessionRuntime[],
+  tasks: readonly Task[],
+  /** 版本落后、正等待在任务边界重启的 worker 暂不接新任务（TK-107）；自动重启关闭时不应跳过（否则永远派不出去） */
+  skipStale = false
+): IdleWorker[] {
   const status = new Map(sessions.map((s) => [s.name, s.status]))
+  const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const busyOwners = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
-  return workers.filter((w) => status.get(w.name) === 'idle' && !busyOwners.has(w.name))
+  return workers.filter((w) => status.get(w.name) === 'idle' && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
 }
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
@@ -69,9 +76,10 @@ export interface WorkerInfo extends DispatchWorker {
 }
 
 /** worker_list 的输出：每个 worker 的会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置。 */
-export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[]): string {
+export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[], autoRestartStale = true): string {
   if (workers.length === 0) return '（项目中还没有 worker）'
-  const idle = new Set(idleWorkers(workers, sessions, tasks).map((w) => w.name))
+  const idle = new Set(idleWorkers(workers, sessions, tasks, autoRestartStale).map((w) => w.name))
+  const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const unfinished: ReadonlySet<Task['status']> = new Set(['claimed', 'in_progress', 'review', 'rejected'])
   return workers
     .map((w) => {
@@ -79,7 +87,7 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
       return [
         `### ${w.name}`,
         `- 模型：${w.model}`,
-        `- 状态：${w.status}`,
+        `- 状态：${w.status}${stale.has(w.name) ? '（待重启：配置 / 提示词 / 工具定义已更新，任务完成后自动重启，期间不派新任务）' : ''}`,
         `- 闲置：${idle.has(w.name) ? '是' : '否'}`,
         `- 名下未完成任务：${own.length > 0 ? own.join('、') : '（无）'}`,
         `- 取任务范围：${w.taskFilter?.trim() ? `\n${w.taskFilter.trim()}` : '通用 worker（无限制）'}`

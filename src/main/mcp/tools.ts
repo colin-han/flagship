@@ -26,6 +26,8 @@ export interface ToolContext {
   onMemoryChanged?: (role: string) => void
   /** merge_result merged=true 时读取主工作分支当前提交（失败 / 缺省返回 undefined，之后由 app 回填） */
   resolveMergeCommit?: () => Promise<string | undefined>
+  /** 自动重启落后会话是否开启（缺省 true）：开启时待重启的 worker 不算闲置、不派新任务（TK-107） */
+  autoRestartStale?: () => boolean
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string }) => Promise<RestartReport>
 }
@@ -81,7 +83,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     { description: '项目目标、主分支、各角色会话名（实时）与需求文档目录' },
     () =>
       guarded(async () => {
-        const agents = agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks()))
+        const agents = agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks(), ctx.autoRestartStale?.() ?? true))
         // 专项 worker 的取任务过滤说明，供 architect / task-manager 派发任务时对号入座。
         const filters = ctx.project.sessions
           .filter((s) => s.taskFilter?.trim())
@@ -142,7 +144,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       description:
         '实时列出项目全部会话（infra 与 worker）：角色、会话名、分组、职责一句话、状态（含需要登录 / 异常）、是否闲置。需要联系其他会话时先调用它查对方当前的会话名，不要凭记忆'
     },
-    () => guarded(async () => agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks())))
+    () => guarded(async () => agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks(), ctx.autoRestartStale?.() ?? true)))
   )
 
   server.registerTool(
@@ -157,7 +159,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const rt = runtimes.find((r) => r.name === name)
           return { name, model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), taskFilter: s.taskFilter }
         })
-        return workerListText(workers, runtimes, tasks)
+        return workerListText(workers, runtimes, tasks, ctx.autoRestartStale?.() ?? true)
       })
   )
 

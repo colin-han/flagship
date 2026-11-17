@@ -1,4 +1,5 @@
 import type { SessionRuntime } from '@shared/types'
+import { roleGroup } from '@shared/roles'
 
 type StatusFields = Pick<SessionRuntime, 'status' | 'authRequired' | 'stuckMinutes' | 'promptStale'>
 
@@ -17,8 +18,16 @@ export const stuckLabel = (minutes: number): string => `疑似卡住（${minutes
  * 提示词已更新时的提示：错误状态下不显示任何"需重启"类提示（先处理错误）；
  * 开启自动重启时显示淡色"待空闲后自动重启"；关闭时保留原来的"需重启"提示与手动入口。
  */
-export function staleHint(s: StatusFields, autoRestart: boolean): { kind: 'auto' | 'manual'; label: string; title: string } | undefined {
+export function staleHint(
+  s: StatusFields & Pick<SessionRuntime, 'role'>,
+  autoRestart: boolean,
+  /** 该会话名下有占用中的任务（in_progress / rejected / claimed）：worker 要等任务完成才重启（TK-107） */
+  occupied = false
+): { kind: 'auto' | 'manual'; label: string; title: string } | undefined {
   if (!s.promptStale || isErrorState(s)) return undefined
+  if (autoRestart && occupied && roleGroup(s.role) === 'worker') {
+    return { kind: 'auto', label: '任务完成后重启', title: '配置 / 提示词 / MCP 工具定义已更新：该 worker 正在做任务，不会中途重启；任务完成（合并请求 / 完成 / 释放）并空闲后自动重启（保留上下文），期间不会派新任务' }
+  }
   return autoRestart
     ? { kind: 'auto', label: '待空闲后自动重启', title: '提示词或 MCP 工具定义已更新：该会话空闲后会自动重启（保留上下文），无需手动操作' }
     : { kind: 'manual', label: '需重启', title: '提示词或 MCP 工具定义已更新，需重启：该会话运行的版本落后于当前规则 / 工具参数，重启后才会读到新的。点击打开重启确认' }
