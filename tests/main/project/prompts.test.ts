@@ -134,7 +134,7 @@ describe('任务依赖提示词（TK-127）', () => {
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('没有依赖')
     expect(worker).toContain('⛓')
-    const tm = renderPrompt('task-manager', vars)
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
     expect(tm).toContain('dependsOn')
     expect(tm).toContain('依赖维护')
     expect(tm).toContain('已满足')
