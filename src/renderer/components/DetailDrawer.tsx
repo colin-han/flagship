@@ -6,9 +6,8 @@ import { REJECTION_LABEL } from '@shared/rejection'
 import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
-import { isWorker } from '@shared/roles'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
+import { rosterChangedNotice, sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
@@ -299,9 +298,10 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [setupBusy, setSetupBusy] = useState(false)
   const [setupMsg, setSetupMsg] = useState<string | null>(null)
-  const removable = config !== undefined && isWorker(config)
+  const sections = sessionDetailSections(config)
+  const removable = sections.remove
   useRestartBlocker(`worker-detail:${s.role}`, busy)
-  const hasFilter = config !== undefined && isWorker(config)
+  const hasFilter = sections.taskFilter
 
   const save = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
@@ -363,7 +363,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <Field label="工作目录">
           <span className="mono">{s.cwd}</span>
         </Field>
-        <Field label="当前任务">{current ? `${current.id} ${current.title}` : '无'}</Field>
+        {sections.currentTask ? <Field label="当前任务">{current ? `${current.id} ${current.title}` : '无'}</Field> : null}
       </div>
       <button
         type="button"

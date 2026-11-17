@@ -1,6 +1,6 @@
 import type { SessionRuntime } from '@shared/types'
 
-export type SessionMenuAction = 'start' | 'stop' | 'restart' | 'memory'
+export type SessionMenuAction = 'start' | 'stop' | 'restart' | 'memory' | 'config'
 
 export interface SessionMenuItem {
   action: SessionMenuAction
@@ -15,21 +15,23 @@ export interface SessionMenuItem {
 export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.status !== 'offline' && s.status !== 'failed'
 
 /**
- * 行尾 ⋯ 菜单与右键菜单的条目：运行中 → 重启、Memory、（分隔线）停止；
- * 未运行 → 启动、重启、Memory。"停止"最危险，放最后并与其他条目隔开。
+ * 行尾 ⋯ 菜单与右键菜单的条目：运行中 → 重启、Memory、配置、（分隔线）停止；
+ * 未运行 → 启动、重启、Memory、配置。"停止"最危险，放最后并与其他条目隔开。
  */
 export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenuItem[] {
   if (isRunning(s)) {
     return [
       { action: 'restart', label: '重启' },
       { action: 'memory', label: '查看 / 编辑 Memory' },
+      { action: 'config', label: '配置（模型 / context 上限）' },
       { action: 'stop', label: '停止', danger: true, separator: true }
     ]
   }
   return [
     { action: 'start', label: '启动' },
     { action: 'restart', label: '重启' },
-    { action: 'memory', label: '查看 / 编辑 Memory' }
+    { action: 'memory', label: '查看 / 编辑 Memory' },
+    { action: 'config', label: '配置（模型 / context 上限）' }
   ]
 }
 
