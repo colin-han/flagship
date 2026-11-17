@@ -43,7 +43,7 @@ describe('自动重启条件：全部满足才重启', () => {
     const h = setup([c('worker-1')])
     expect(await h.idleFor(IDLE_MIN_MS)).toBe('worker-1')
     expect(h.restarts).toEqual(['worker-1'])
-    expect(h.logs).toEqual(['已自动重启 p-worker-1（提示词已更新）'])
+    expect(h.logs).toEqual(['已自动重启 p-worker-1（提示词或 MCP 工具定义已更新）'])
   })
 
   it('idle 不足 60 秒不重启；再等够了就重启', async () => {
