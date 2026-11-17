@@ -1,0 +1,243 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ScriptProc } from '../../../src/main/watcher/scriptProc'
+import { BUSY_RETRY_MS, MAX_FAILURES, RESTART_BACKOFF_MS, STABLE_RUN_MS, WatcherRunner, type WatcherRuntimeConfig } from '../../../src/main/watcher/watcherRunner'
+
+class FakeProc implements ScriptProc {
+  pid = 4242
+  signals: string[] = []
+  private lineCbs: ((l: string) => void)[] = []
+  private exitCbs: ((c: number | null, s: string | null) => void)[] = []
+  onLine(cb: (l: string) => void): void {
+    this.lineCbs.push(cb)
+  }
+  onStderr(): void {}
+  onExit(cb: (c: number | null, s: string | null) => void): void {
+    this.exitCbs.push(cb)
+  }
+  kill(signal: NodeJS.Signals): void {
+    this.signals.push(signal)
+  }
+  emit(...lines: string[]): void {
+    for (const l of lines) for (const cb of this.lineCbs) cb(l)
+  }
+  exit(code: number | null = 1, signal: string | null = null): void {
+    for (const cb of this.exitCbs) cb(code, signal)
+  }
+}
+
+const T0 = Date.parse('2026-11-17T10:00:00Z')
+
+function harness(over: Partial<WatcherRuntimeConfig> = {}) {
+  const procs: FakeProc[] = []
+  const injected: string[] = []
+  const events: { text: string; level: string }[] = []
+  const alerts: string[] = []
+  const state = { canInject: true, cfg: { debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '看日志', instructionsPath: '/w/instructions.md', ...over } as WatcherRuntimeConfig }
+  const runner = new WatcherRunner({
+    spawn: async () => {
+      const p = new FakeProc()
+      procs.push(p)
+      return p
+    },
+    config: async () => state.cfg,
+    canInject: () => state.canInject,
+    inject: (_n, text) => void injected.push(text),
+    event: (_n, text, level) => void events.push({ text, level }),
+    alert: (_n, text) => void alerts.push(text)
+  })
+  return { runner, procs, injected, events, alerts, state }
+}
+
+/** 推进假时钟并等待异步（config 读取）完成。 */
+async function advance(ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms)
+}
+
+describe('WatcherRunner 节流合批（TK-120）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('debounce：首行到达后等 30 秒合批，期间的行并入同一批；之后没有输出就不再发', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    h.procs[0].emit('a')
+    await advance(10_000)
+    h.procs[0].emit('b', 'c')
+    await advance(19_000)
+    expect(h.injected).toHaveLength(0)
+    await advance(1_500)
+    expect(h.injected).toHaveLength(1)
+    expect(h.injected[0]).toContain('[flagship-watch w] 批次 #1')
+    expect(h.injected[0]).toContain('（3 行）')
+    expect(h.injected[0]).toMatch(/```\na\nb\nc\n```/)
+    await advance(10 * 60_000)
+    expect(h.injected).toHaveLength(1)
+  })
+
+  it('最小间隔：两批之间至少隔 minIntervalSec，期间的输出并入下一批', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    h.procs[0].emit('1')
+    await advance(31_000) // 第 1 批
+    expect(h.injected).toHaveLength(1)
+    h.procs[0].emit('2')
+    await advance(40_000) // debounce 已过，但离上一批不足 120s
+    expect(h.injected).toHaveLength(1)
+    h.procs[0].emit('3')
+    await advance(60_000) // 距上一批 91s：仍不足 120s
+    expect(h.injected).toHaveLength(1)
+    await advance(30_000) // 距上一批 121s
+    expect(h.injected).toHaveLength(2)
+    expect(h.injected[1]).toContain('批次 #2')
+    expect(h.injected[1]).toMatch(/```\n2\n3\n```/)
+  })
+
+  it('超过 maxBatchLines 只保留最新的，注明省略行数', async () => {
+    const h = harness({ maxBatchLines: 3 })
+    await h.runner.start('w')
+    h.procs[0].emit(...Array.from({ length: 10 }, (_, i) => `L${i}`))
+    await advance(31_000)
+    expect(h.injected[0]).toContain('（3 行，省略更早的 7 行）')
+    expect(h.injected[0]).toMatch(/```\nL7\nL8\nL9\n```/)
+    expect(h.injected[0]).not.toContain('L6')
+  })
+
+  it('watcher 忙（canInject=false）时排队合并，不打断；空闲后一次发出合并的一批', async () => {
+    const h = harness()
+    h.state.canInject = false
+    await h.runner.start('w')
+    h.procs[0].emit('x')
+    await advance(31_000)
+    h.procs[0].emit('y')
+    await advance(BUSY_RETRY_MS * 3)
+    expect(h.injected).toHaveLength(0)
+    expect(h.runner.status('w').buffered).toBe(2)
+    h.state.canInject = true
+    await advance(BUSY_RETRY_MS + 1000)
+    expect(h.injected).toHaveLength(1)
+    expect(h.injected[0]).toMatch(/```\nx\ny\n```/)
+    expect(h.runner.status('w').buffered).toBe(0)
+  })
+
+  it('处理要求：首批附新版全文，之后只附路径；改动后的下一批再附新版全文', async () => {
+    const h = harness({ minIntervalSec: 0 })
+    await h.runner.start('w')
+    h.procs[0].emit('1')
+    await advance(31_000)
+    expect(h.injected[0]).toContain('新版全文')
+    expect(h.injected[0]).toContain('看日志')
+    h.procs[0].emit('2')
+    await advance(31_000)
+    expect(h.injected[1]).toContain('见 /w/instructions.md（自上次注入后无变化）')
+    expect(h.injected[1]).not.toContain('看日志')
+    h.state.cfg = { ...h.state.cfg, instructions: '改成只看 ERROR' }
+    h.procs[0].emit('3')
+    await advance(31_000)
+    expect(h.injected[2]).toContain('新版全文')
+    expect(h.injected[2]).toContain('改成只看 ERROR')
+  })
+
+  it('空行不算输出；最近批次可查询（界面用）', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    h.procs[0].emit('', '   ')
+    await advance(60_000)
+    expect(h.injected).toHaveLength(0)
+    h.procs[0].emit('real')
+    await advance(31_000)
+    expect(h.runner.recentBatches('w')).toHaveLength(1)
+    expect(h.runner.recentBatches('w')[0]).toMatchObject({ n: 1, lines: 1, omitted: 0 })
+    expect(h.runner.status('w')).toMatchObject({ state: 'running', batches: 1, pid: 4242 })
+  })
+})
+
+describe('WatcherRunner 退避重启与停住（TK-120）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('脚本很快退出：按 5s → 30s → 2min → 10min 退避重启，并在时间线记事件', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    for (const [i, delay] of RESTART_BACKOFF_MS.entries()) {
+      h.procs[i].exit(1)
+      expect(h.runner.status('w').state).toBe('backoff')
+      expect(h.events.at(-1)?.text).toContain(`${Math.round(delay / 1000)} 秒后重启`)
+      await advance(delay - 1000)
+      expect(h.procs).toHaveLength(i + 1) // 还没到
+      await advance(1500)
+      expect(h.procs).toHaveLength(i + 2)
+    }
+  })
+
+  it(`连续失败 ${MAX_FAILURES} 次停住并告警；start 重新开始计数`, async () => {
+    const h = harness()
+    await h.runner.start('w')
+    for (let i = 0; i < MAX_FAILURES - 1; i++) {
+      h.procs[i].exit(2)
+      await advance(RESTART_BACKOFF_MS[Math.min(i, RESTART_BACKOFF_MS.length - 1)] + 1000)
+    }
+    h.procs[MAX_FAILURES - 1].exit(2)
+    expect(h.runner.status('w')).toMatchObject({ state: 'failed', failures: MAX_FAILURES })
+    expect(h.alerts).toHaveLength(1)
+    expect(h.alerts[0]).toContain('连续失败')
+    expect(h.events.some((e) => e.level === 'error')).toBe(true)
+    const spawned = h.procs.length
+    await advance(60 * 60_000)
+    expect(h.procs).toHaveLength(spawned) // 不再重启
+    await h.runner.start('w')
+    expect(h.runner.status('w')).toMatchObject({ state: 'running', failures: 0 })
+    expect(h.procs).toHaveLength(spawned + 1)
+  })
+
+  it('运行足够久才退出不算失败：重置连续失败计数，仍从 5s 退避开始', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    h.procs[0].exit(1)
+    await advance(6000)
+    h.procs[1].exit(1)
+    expect(h.runner.status('w').failures).toBe(2)
+    await advance(31_000)
+    await advance(STABLE_RUN_MS + 1000)
+    h.procs[2].exit(0)
+    expect(h.runner.status('w').failures).toBe(0)
+    expect(h.events.at(-1)?.text).toContain('5 秒后重启')
+  })
+
+  it('stop：向进程组发 SIGTERM（宽限后 SIGKILL），取消待重启与缓冲；之后的退出回调被忽略', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    h.procs[0].emit('x')
+    h.runner.stop('w')
+    expect(h.procs[0].signals).toEqual(['SIGTERM'])
+    await advance(3500)
+    expect(h.procs[0].signals).toEqual(['SIGTERM', 'SIGKILL'])
+    h.procs[0].exit(null, 'SIGTERM')
+    await advance(60_000)
+    expect(h.procs).toHaveLength(1)
+    expect(h.injected).toHaveLength(0)
+    expect(h.runner.status('w').state).toBe('stopped')
+  })
+
+  it('restart：停掉旧进程再起新进程；stopAll 停全部；已在运行时 start 幂等', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    await h.runner.start('w')
+    expect(h.procs).toHaveLength(1)
+    await h.runner.restart('w')
+    expect(h.procs).toHaveLength(2)
+    expect(h.procs[0].signals).toContain('SIGTERM')
+    h.runner.stopAll()
+    expect(h.procs[1].signals).toContain('SIGTERM')
+    expect(h.runner.isRunning('w')).toBe(false)
+  })
+})

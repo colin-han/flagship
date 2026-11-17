@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { gateNotice } from '@shared/restartGate'
 import { useStore } from '../store'
-import { describeBlocker } from '../updateLogic'
+import { blockerIndex, describeBlocker, openBlocker } from '../updateLogic'
+import { focusBlockerWhenReady } from '../useRestartBlocker'
 
 /**
  * 窗口右上角的重启提示（每个窗口都显示，fixed 定位，不遮挡输入框）：
@@ -14,6 +15,10 @@ export function RestartNotice(): React.JSX.Element | null {
   const relaunch = useStore((s) => s.relaunchApp)
   const select = useStore((s) => s.select)
   const openDetail = useStore((s) => s.openDetail)
+  const openSettings = useStore((s) => s.openSettings)
+  const openNewProject = useStore((s) => s.openNewProject)
+  const switchProject = useStore((s) => s.switchProject)
+  const [clicks, setClicks] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   const counting = view.gate.kind === 'countdown'
   useEffect(() => {
@@ -29,34 +34,69 @@ export function RestartNotice(): React.JSX.Element | null {
 
   const notice = gateNotice(view, now)
   if (!notice) return null
-  const items = view.gate.kind === 'blocked' ? [...blockers].map((key) => ({ key, ...describeBlocker(key) })) : []
+  const blocked = view.gate.kind === 'blocked'
+  const items = blocked ? [...blockers].map((key) => ({ key, ...describeBlocker(key) })) : []
+
+  const locate = (key: string): void => {
+    const focusKey = openBlocker(key, {
+      selectMain: (slug) => {
+        if (slug !== undefined && slug !== useStore.getState().currentSlug) void switchProject(slug)
+        select('main')
+      },
+      openDetail,
+      openSettings,
+      openNewProject
+    })
+    if (focusKey) focusBlockerWhenReady(focusKey)
+  }
+  const locateNext = (): void => {
+    const idx = blockerIndex(clicks, items.length)
+    if (idx < 0) return
+    setClicks(idx + 1)
+    locate((items[idx] as { key: string }).key)
+  }
+
   return (
-    <div className="restart-notice" role="status" data-testid="restart-notice">
-      <div>{notice.text}</div>
+    <div
+      className={`restart-notice${items.length > 0 ? ' clickable' : ''}`}
+      role={items.length > 0 ? 'button' : 'status'}
+      tabIndex={items.length > 0 ? 0 : undefined}
+      data-testid="restart-notice"
+      title={items.length > 0 ? '点击定位到阻塞的输入框' : undefined}
+      onClick={items.length > 0 ? locateNext : undefined}
+      onKeyDown={items.length > 0 ? (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), locateNext()) : undefined}
+    >
+      <div>
+        {notice.text}
+        {items.length > 0 ? `（${items.length > 1 ? `共 ${items.length} 处，` : ''}点击定位）` : ''}
+      </div>
       {items.length > 0 ? (
         <ul>
           {items.map((i) => (
             <li key={i.key}>
-              {i.target ? (
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => {
-                    if (i.target?.kind === 'main') select('main')
-                    else if (i.target) openDetail(i.target.ref)
-                  }}
-                >
-                  {i.label}
-                </button>
-              ) : (
-                i.label
-              )}
+              <button
+                type="button"
+                className="link-button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  locate(i.key)
+                }}
+              >
+                {i.label}
+              </button>
             </li>
           ))}
         </ul>
       ) : null}
       {notice.countdown ? (
-        <button type="button" className="btn small primary" onClick={() => void relaunch()}>
+        <button
+          type="button"
+          className="btn small primary"
+          onClick={(e) => {
+            e.stopPropagation()
+            void relaunch()
+          }}
+        >
           立即重启
         </button>
       ) : null}

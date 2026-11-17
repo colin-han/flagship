@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentListText, buildAgentEntries } from '../../../src/main/project/agents'
+import { groupOf, isWatcher, isWorker } from '../../../src/shared/roles'
 import type { ProjectConfig, SessionRuntime, Task } from '../../../src/shared/types'
 
 const cfg: Pick<ProjectConfig, 'sessions'> = {
@@ -58,5 +59,31 @@ describe('buildAgentEntries / agentListText', () => {
     const text = agentListText(e)
     expect(text).toContain('状态：idle（提示：同时进行多个任务：TK-79、TK-95）｜闲置：是')
     expect(text).toContain('状态：idle（异常：会话失败）')
+  })
+
+  it('待重启的 worker：agent_list 标注"待重启"且不算闲置；自动重启关闭时仍算闲置；infra 只标"待重启"(TK-107)', () => {
+    const rts = [rt('p-worker-1', { status: 'idle', promptStale: true }), rt('p-reviewer', { status: 'idle', promptStale: true })]
+    const e = buildAgentEntries(cfg, names, rts, [])
+    expect(e.find((x) => x.role === 'worker-1')).toMatchObject({ pendingRestart: true, idle: false })
+    const text = agentListText(e)
+    expect(text).toContain('状态：idle（待重启：任务完成后自动重启，期间不派新任务）｜闲置：否')
+    expect(text).toMatch(/reviewer：.*状态：idle（待重启）/)
+    expect(buildAgentEntries(cfg, names, rts, [], false).find((x) => x.role === 'worker-1')).toMatchObject({ pendingRestart: true, idle: true })
+  })
+
+  it('watcher（监视型会话，TK-120）：分组 watcher、职责说明；不算 worker，不进入派单名单', () => {
+    const withWatcher: Pick<ProjectConfig, 'sessions'> = { sessions: [...cfg.sessions, { role: 'mon', model: 'sonnet', cwd: 'worktree', envProfile: 'e', kind: 'watcher' }] }
+    const n = { ...names, mon: 'p-mon' }
+    const e = buildAgentEntries(withWatcher, n, [rt('p-mon', { status: 'idle' })], [])
+    expect(e.find((x) => x.role === 'mon')).toMatchObject({ group: 'watcher', name: 'p-mon', status: 'idle' })
+    expect(e.find((x) => x.role === 'mon')?.duty).toContain('监视')
+    const text = agentListText(e)
+    expect(text).toContain('## watcher')
+    expect(text.indexOf('## watcher')).toBeGreaterThan(text.indexOf('## worker'))
+    // 派单只看 isWorker：watcher 不在其中
+    expect(withWatcher.sessions.filter(isWorker).map((s) => s.role)).toEqual(['worker-1', 'ui'])
+    expect(groupOf({ role: 'mon', kind: 'watcher' })).toBe('watcher')
+    expect(groupOf({ role: 'worker-3' })).toBe('worker')
+    expect(isWatcher({ kind: 'watcher' })).toBe(true)
   })
 })

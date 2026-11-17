@@ -255,6 +255,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.dismissUpdateNotice, () => c.dismissUpdateNotice())
   handle(IPC.reportRestartBlocked, (e, b: unknown) => c.reportRestartBlocked(e.sender.id, parse(z.boolean(), b, 'blocked')))
   handle(IPC.getMemory, (e, r: unknown) => c.getMemory(e.sender.id, parse(role, r, 'role')))
+  handle(IPC.readClaudeMemory, (e, r: unknown) => c.readClaudeMemory(e.sender.id, parse(role, r, 'role')))
+  handle(IPC.openClaudeMemoryDir, (e, r: unknown) => c.openClaudeMemoryDir(e.sender.id, parse(role, r, 'role')))
   handle(IPC.saveMemory, (e, r: unknown, content: unknown, version: unknown) =>
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
@@ -279,6 +281,73 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   )
   handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
   handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
+  handle(IPC.updateTaskTiming, (e, id: unknown, patch: unknown) =>
+    c.updateTaskTiming(
+      e.sender.id,
+      parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
+      parse(
+        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), notBefore: z.string().max(40).nullable().optional() }),
+        patch,
+        'patch'
+      )
+    )
+  )
+  handle(IPC.setTerminalViewed, (e, name: unknown) => c.setTerminalViewed(e.sender.id, parse(z.string().min(1).max(200).nullable(), name, 'name')))
+  const watcherName = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
+  handle(IPC.listWatchers, (e) => c.listWatchers(e.sender.id))
+  handle(IPC.getWatcher, (e, name: unknown) => c.getWatcher(e.sender.id, parse(watcherName, name, 'name')))
+  const lines = z.number().int().min(1).max(100000)
+  handle(IPC.createWatcher, (e, input: unknown) =>
+    c.createWatcher(
+      e.sender.id,
+      parse(
+        z.object({
+          name: watcherName,
+          model: z.string().regex(/^[A-Za-z0-9][\w.:[\]-]{0,99}$/).optional(),
+          script: z.string().min(1).max(200_000),
+          instructions: z.string().min(1).max(200_000),
+          debounceSec: z.number().int().min(1).max(86_400).optional(),
+          minIntervalSec: z.number().int().min(0).max(86_400).optional(),
+          maxBatchLines: lines.optional()
+        }),
+        input,
+        'input'
+      )
+    )
+  )
+  handle(IPC.updateWatcher, (e, name: unknown, patch: unknown) =>
+    c.updateWatcher(
+      e.sender.id,
+      parse(watcherName, name, 'name'),
+      parse(
+        z.object({
+          script: z.string().min(1).max(200_000).optional(),
+          instructions: z.string().min(1).max(200_000).optional(),
+          enabled: z.boolean().optional(),
+          debounceSec: z.number().int().min(1).max(86_400).optional(),
+          minIntervalSec: z.number().int().min(0).max(86_400).optional(),
+          maxBatchLines: lines.optional()
+        }),
+        patch,
+        'patch'
+      )
+    )
+  )
+  handle(IPC.archiveWatcher, (e, name: unknown) => c.archiveWatcher(e.sender.id, parse(watcherName, name, 'name')))
+  handle(IPC.readWatcherHistory, (e, name: unknown, kind: unknown, version: unknown) =>
+    c.readWatcherHistory(e.sender.id, parse(watcherName, name, 'name'), parse(z.enum(['script', 'instructions']), kind, 'kind'), parse(z.string().regex(/^\d{8}T\d+Z$/), version, 'version'))
+  )
+  handle(IPC.approveWatcher, (e, name: unknown) => c.approveWatcher(e.sender.id, parse(watcherName, name, 'name')))
+  handle(IPC.revertWatcher, (e, name: unknown, kind: unknown, version: unknown) =>
+    c.revertWatcher(e.sender.id, parse(watcherName, name, 'name'), parse(z.enum(['script', 'instructions']), kind, 'kind'), parse(z.string().regex(/^\d{8}T\d+Z$/), version, 'version'))
+  )
+  handle(IPC.restartWatcher, (e, name: unknown) => c.restartWatcher(e.sender.id, parse(watcherName, name, 'name')))
+  const schedulerId = z.string().regex(/^S-\d+$/)
+  handle(IPC.listSchedulers, (e) => c.listSchedulers(e.sender.id))
+  handle(IPC.getScheduler, (e, id: unknown) => c.getScheduler(e.sender.id, parse(schedulerId, id, 'id')))
+  handle(IPC.setSchedulerEnabled, (e, id: unknown, enabled: unknown) => c.setSchedulerEnabled(e.sender.id, parse(schedulerId, id, 'id'), parse(z.boolean(), enabled, 'enabled')))
+  handle(IPC.runSchedulerNow, (e, id: unknown) => c.runSchedulerNow(e.sender.id, parse(schedulerId, id, 'id')))
+  handle(IPC.archiveScheduler, (e, id: unknown) => c.archiveScheduler(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
   handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))
   handle(IPC.openLogs, () => c.openLogs())

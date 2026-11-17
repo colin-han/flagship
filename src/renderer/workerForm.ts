@@ -1,4 +1,5 @@
 import { CONTEXT_LIMIT_PRESETS } from '@shared/contextLimit'
+import { isWorker } from '@shared/roles'
 import type { ProjectConfig, SessionConfig } from '@shared/types'
 
 export const MODEL_PRESETS = ['haiku', 'sonnet', 'opus'] as const
@@ -39,7 +40,8 @@ export function sessionConfigOf(project: ProjectConfig | undefined, role: string
   return project?.sessions.find((s) => s.role === role)
 }
 
-/** 名单变化后的提示：其他会话读不到新名单，需要重启。 */
-export function rosterChangedNotice(summary: string): string {
-  return `${summary}。其他会话需重启才能看到新的团队名单。`
+/** 会话详情里哪些 worker 专属内容要显示：infra 会话（triage / reviewer 等）不取任务、不可删除。 */
+export function sessionDetailSections(config: Pick<SessionConfig, 'role' | 'kind'> | undefined): { taskFilter: boolean; currentTask: boolean; remove: boolean } {
+  const worker = config !== undefined && isWorker(config)
+  return { taskFilter: worker, currentTask: worker, remove: worker }
 }

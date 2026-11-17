@@ -38,4 +38,13 @@ describe('状态显示优先级：错误 > 忙闲 > 待空闲后自动重启', (
       expect(staleHint(s(), autoRestart)).toBeUndefined()
     }
   })
+
+  it('worker 正在做任务：显示"任务完成后重启"（不会中途重启）；infra 与关闭自动重启时不变；没有任务按原来的 (TK-107)', () => {
+    const w = s({ role: 'worker-1', promptStale: true, status: 'busy' })
+    expect(staleHint(w, true, true)).toMatchObject({ kind: 'auto', label: '任务完成后重启' })
+    expect(staleHint(w, true, false)).toMatchObject({ kind: 'auto', label: '待空闲后自动重启' })
+    expect(staleHint(w, false, true)).toMatchObject({ kind: 'manual', label: '需重启' })
+    expect(staleHint(s({ role: 'reviewer', promptStale: true }), true, true)).toMatchObject({ label: '待空闲后自动重启' }) // infra 不区分
+    expect(staleHint(s({ role: 'architect', promptStale: true }), true, true)).toMatchObject({ label: '任务完成后重启' }) // architect 属 worker 组
+  })
 })

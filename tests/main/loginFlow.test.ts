@@ -213,6 +213,18 @@ describe('登录与验证', () => {
     expect(h.timers.at(-1)?.cleared).toBe(true)
   })
 
+  it('activeSessions：等待登录的执行会话与恢复观察中的会话需要保持终端挂载（TK-116）', async () => {
+    const h = setup([s('triage', 'claude-official'), s('worker-1', 'claude-official')])
+    expect(h.flow.activeSessions()).toEqual([])
+    h.flow.onOutput('p-triage', ERR)
+    expect(h.flow.activeSessions()).toEqual([]) // 只是弹出确认框：还不需要
+    await startLogin(h)
+    expect(h.flow.activeSessions()).toEqual(['p-worker-1'])
+    h.flow.onOutput('p-worker-1', '… Login successful …')
+    await flush()
+    expect(h.flow.activeSessions()).toEqual(['p-triage']) // 恢复观察中的会话
+  })
+
   it('不属于该 profile 的执行会话被拒绝；非 prompt / failed 阶段的 start 忽略', async () => {
     const h = setup([s('triage', 'claude-official'), s('worker-1', 'my-proxy')])
     h.flow.onOutput('p-triage', ERR)

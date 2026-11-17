@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { isWorker } from '../../shared/roles'
+import { isWatcher, isWorker } from '../../shared/roles'
 import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
 import { renderQuestionBody } from './question'
@@ -11,6 +11,11 @@ import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
+import { formatInTz } from '../scheduler/cron'
+import type { SchedulerService } from '../scheduler/schedulerService'
+import type { WatcherService } from '../watcher/watcherService'
+import { splitSchedulerBody } from '../../shared/scheduler'
+import type { Scheduler } from '../../shared/types'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -26,6 +31,14 @@ export interface ToolContext {
   onMemoryChanged?: (role: string) => void
   /** merge_result merged=true 时读取主工作分支当前提交（失败 / 缺省返回 undefined，之后由 app 回填） */
   resolveMergeCommit?: () => Promise<string | undefined>
+  /** 自动重启落后会话是否开启（缺省 true）：开启时待重启的 worker 不算闲置、不派新任务（TK-107） */
+  autoRestartStale?: () => boolean
+  /** 计划任务（scheduler）存储与引擎 */
+  schedulers: SchedulerService
+  /** watcher（监视型会话）服务 */
+  watchers: WatcherService
+  /** 计划任务立即运行生成了新任务后回调（main 据此马上检查派单） */
+  onSchedulerFired?: () => void
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string }) => Promise<RestartReport>
 }
@@ -81,7 +94,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     { description: '项目目标、主分支、各角色会话名（实时）与需求文档目录' },
     () =>
       guarded(async () => {
-        const agents = agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks()))
+        const agents = agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks(), ctx.autoRestartStale?.() ?? true))
         // 专项 worker 的取任务过滤说明，供 architect / task-manager 派发任务时对号入座。
         const filters = ctx.project.sessions
           .filter((s) => s.taskFilter?.trim())
@@ -98,6 +111,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         ].join('\n\n')
       })
   )
+
+  const scheduleInput = z.object({ window: z.string(), tz: z.string().optional() })
+  /** 执行时段（TK-103）只有 task-manager 与 architect 能设置 / 清除。 */
+  const assertScheduleSetter = (): void => {
+    const me = callerRole()
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 task-manager 与 architect 可以设置或清除任务的执行时段')
+  }
 
   /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage。 */
   const RESTART_CALLERS: readonly string[] = ['task-manager', 'triage']
@@ -135,7 +155,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       description:
         '实时列出项目全部会话（infra 与 worker）：角色、会话名、分组、职责一句话、状态（含需要登录 / 异常）、是否闲置。需要联系其他会话时先调用它查对方当前的会话名，不要凭记忆'
     },
-    () => guarded(async () => agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks())))
+    () => guarded(async () => agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks(), ctx.autoRestartStale?.() ?? true)))
   )
 
   server.registerTool(
@@ -150,7 +170,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const rt = runtimes.find((r) => r.name === name)
           return { name, model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), taskFilter: s.taskFilter }
         })
-        return workerListText(workers, runtimes, tasks)
+        return workerListText(workers, runtimes, tasks, ctx.autoRestartStale?.() ?? true)
       })
   )
 
@@ -231,13 +251,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'task_create',
     {
-      description: '创建任务；worker（可选）指定执行者（worker 会话名或角色名），指定后只有它能认领',
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), worker: z.string().optional() }
+      description:
+        '创建任务；worker（可选）指定执行者（worker 会话名或角色名），指定后只有它能认领；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停',
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), worker: z.string().optional(), schedule: scheduleInput.optional() }
     },
-    ({ title, body, priority, worker }) =>
+    ({ title, body, priority, worker, schedule }) =>
       guarded(async () => {
-        const t = await board.createTask({ title, body, priority, createdBy: session, worker: resolveWorker(worker) })
-        return `已创建任务 ${t.id}（${t.priority}${t.worker ? `，指定 ${t.worker}` : ''}）`
+        if (schedule?.window.trim()) assertScheduleSetter()
+        const t = await board.createTask({ title, body, priority, createdBy: session, worker: resolveWorker(worker), ...(schedule?.window.trim() ? { schedule } : {}) })
+        return `已创建任务 ${t.id}（${t.priority}${t.worker ? `，指定 ${t.worker}` : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}）`
       })
   )
 
@@ -252,7 +274,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}`
               )
               .join('\n')
       })
@@ -271,6 +293,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.assignee) lines.push(`负责人：${t.assignee}`)
         if (t.worker) lines.push(`指定执行者：${t.worker}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
+        if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         return `${lines.join('\n')}\n\n${t.body}`
@@ -282,6 +305,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     { description: '认领任务并开始执行（状态直接进入 in_progress，不需要再单独更新状态），分支名由服务端生成；暂停后恢复的任务沿用已有分支', inputSchema: { id: z.string() } },
     ({ id }) =>
       guarded(async () => {
+        const me = ctx.project.sessions.find((s) => s.role === callerRole())
+        if (me && isWatcher(me)) throw new Error('watcher 不认领任务：你只处理 [flagship-watch] 批次，需要修复的问题用 task_create 建任务交给 worker')
         const current = await board.getTask(id)
         const branch = `task/${id}-${slugify(current.title)}`
         const t = await board.claimTask(id, session, branch)
@@ -296,7 +321,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -304,19 +329,22 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         priority: z.enum(['P0', 'P1', 'P2']).optional(),
         title: z.string().min(1).optional(),
         worker: z.string().optional(),
-        notBefore: z.string().optional()
+        notBefore: z.string().optional(),
+        schedule: scheduleInput.optional()
       }
     },
-    ({ id, status, note, priority, title, worker, notBefore }) =>
+    ({ id, status, note, priority, title, worker, notBefore, schedule }) =>
       guarded(async () => {
-        if (status === 'todo') {
-          // 释放（暂停）：负责人本人、task-manager、architect 可以做（TK-88）。
+        if (schedule) assertScheduleSetter()
+        if (status === 'todo' || notBefore !== undefined) {
+          // 释放（暂停）与单独修改 / 清除 notBefore（TK-104）：负责人本人、task-manager、architect 可以做（TK-88）。
           const cur = await board.getTask(id)
           const me = callerRole()
-          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以释放（暂停）任务')
+          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以释放（暂停）任务或修改 notBefore')
         }
         const t = await board.updateTask(id, session, {
           notBefore,
+          ...(schedule ? { schedule: schedule.window.trim() === '' ? null : schedule } : {}),
           status: status as TaskStatus | undefined,
           note,
           priority,
@@ -326,6 +354,195 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         return `已更新任务 ${t.id}（${t.status}）`
       })
   )
+
+  // ---------- 计划任务（scheduler，S-n） ----------
+
+  /** 计划任务的建 / 改 / 运行 / 归档：triage 只转发用户的要求，不自己建（交给 task-manager 或 architect）。 */
+  const assertSchedulerWriter = (): void => {
+    if (callerRole() === 'triage') throw new Error('triage 不创建 / 修改计划任务：请把用户的要求转给 task-manager（指令明确时）或 architect（需要设计判断时）')
+  }
+  const fmtTime = (d: Date | string | undefined, tz?: string): string => (d === undefined ? '无' : formatInTz(typeof d === 'string' ? new Date(d) : d, tz))
+  const schedulerHead = (s: Scheduler): string =>
+    `${s.id} [${s.archived ? '已归档' : s.enabled ? '启用' : '停用'}] ${s.title}（cron ${s.cron}${s.tz ? ` ${s.tz}` : '，本机时区'}；下次 ${s.enabled ? fmtTime(s.nextRunAt, s.tz) : '无'}）`
+  const upcomingText = (s: Scheduler): string => {
+    const runs = s.enabled ? ctx.schedulers.upcoming(s, 3) : []
+    return runs.length === 0 ? '无' : runs.map((d) => fmtTime(d, s.tz)).join('、')
+  }
+
+  const schedulerTaskInput = z.object({
+    title: z.string().min(1).describe('生成任务的标题模板；每次生成时自动追加 " (YYYY-MM-DD HH:mm)"'),
+    body: z.string().describe('生成任务的正文模板（## 背景 / ## 要做什么 / ## 验收条件）'),
+    priority: z.enum(['P0', 'P1', 'P2']),
+    worker: z.string().optional().describe('指定执行者（worker 会话名或角色名），可选')
+  })
+
+  server.registerTool(
+    'scheduler_create',
+    {
+      description:
+        '创建计划任务（scheduler，编号 S-n）：按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，交 task-manager 派单。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+      inputSchema: { title: z.string().min(1), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
+    },
+    ({ title, cron, tz, task, skipIfOpen }) =>
+      guarded(async () => {
+        assertSchedulerWriter()
+        const s = await ctx.schedulers.create({ title, cron, tz, skipIfOpen, createdBy: session, task: { ...task, worker: resolveWorker(task.worker) } })
+        return `已创建计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}`
+      })
+  )
+
+  server.registerTool('scheduler_list', { description: '列出计划任务（不含已归档）：编号、状态、cron、下次触发时间' }, () =>
+    guarded(async () => {
+      const list = await ctx.schedulers.list()
+      return list.length === 0 ? '（无计划任务）' : list.map((s) => `- ${schedulerHead(s)}${s.lastTaskId ? `；上次生成 ${s.lastTaskId}` : ''}`).join('\n')
+    })
+  )
+
+  server.registerTool('scheduler_get', { description: '读取计划任务全文（模板、运行记录）与未来 3 次触发时间', inputSchema: { id: z.string() } }, ({ id }) =>
+    guarded(async () => {
+      const s = await ctx.schedulers.get(id)
+      const { template, log } = splitSchedulerBody(s.body)
+      return [
+        `# ${schedulerHead(s)}`,
+        `创建：${s.createdBy}；skipIfOpen：${s.skipIfOpen}；上次触发：${fmtTime(s.lastRunAt, s.tz)}${s.lastTaskId ? `（${s.lastTaskId}）` : ''}`,
+        `任务模板：${s.task.title}（${s.task.priority}${s.task.worker ? `，指定 ${s.task.worker}` : ''}）`,
+        `未来 3 次触发：${upcomingText(s)}`,
+        `## 任务正文模板\n\n${template}`,
+        `## 运行记录\n\n${log || '（尚无）'}`
+      ].join('\n\n')
+    })
+  )
+
+  server.registerTool(
+    'scheduler_update',
+    {
+      description:
+        '修改计划任务：cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、worker 空字符串清除）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+      inputSchema: {
+        id: z.string(),
+        title: z.string().min(1).optional(),
+        cron: z.string().min(1).optional(),
+        tz: z.string().optional(),
+        task: schedulerTaskInput.partial().optional(),
+        skipIfOpen: z.boolean().optional(),
+        enabled: z.boolean().optional()
+      }
+    },
+    ({ id, task, ...rest }) =>
+      guarded(async () => {
+        assertSchedulerWriter()
+        const s = await ctx.schedulers.update(id, session, {
+          ...rest,
+          ...(task ? { task: { ...task, ...(task.worker === undefined ? {} : { worker: resolveWorker(task.worker) ?? '' }) } } : {})
+        })
+        return `已更新计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}`
+      })
+  )
+
+  server.registerTool('scheduler_run_now', { description: '立即运行一次计划任务：按模板新建一个任务（不影响下次触发时间，不受 skipIfOpen 限制）。triage 不能调用', inputSchema: { id: z.string() } }, ({ id }) =>
+    guarded(async () => {
+      assertSchedulerWriter()
+      const r = await ctx.schedulers.runNow(id, session)
+      ctx.onSchedulerFired?.()
+      return r.task ? `已运行计划任务 ${id}，生成任务 ${r.task.id}` : `计划任务 ${id} 未生成任务：${r.skipped ?? ''}`
+    })
+  )
+
+  server.registerTool(
+    'scheduler_delete',
+    { description: '删除计划任务：实际是归档（停用并标记 archived，文件保留），归档后不再触发、不能修改。triage 不能调用', inputSchema: { id: z.string() } },
+    ({ id }) =>
+      guarded(async () => {
+        assertSchedulerWriter()
+        const s = await ctx.schedulers.archive(id, session)
+        return `已归档计划任务 ${s.id}：${s.title}`
+      })
+  )
+
+  // ---------- watcher（监视型会话，TK-120） ----------
+
+  /** watcher_* 只开放给 architect、worker 与 watcher；triage / reviewer / task-manager 不可用。 */
+  const assertWatcherAccess = (): void => {
+    const me = ctx.project.sessions.find((s) => s.role === callerRole())
+    if (!me || !(me.role === 'architect' || isWorker(me) || isWatcher(me))) throw new Error('只有 architect、worker 与 watcher 可以使用 watcher_* 工具')
+  }
+  const throttleInput = {
+    debounceSec: z.number().int().min(1).optional().describe('首行到达后等待多久合批（秒），默认 30'),
+    minIntervalSec: z.number().int().min(0).optional().describe('两批之间的最小间隔（秒），期间的输出并入下一批，默认 120'),
+    maxBatchLines: z.number().int().min(1).optional().describe('每批最多行数，超出只保留最新的并注明省略行数，默认 500')
+  }
+
+  server.registerTool(
+    'watcher_create',
+    {
+      description:
+        '创建 watcher（监视型会话）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为 watcher 的 worktree，环境变量含 FLAGSHIP_*），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 watcher 待用户在界面批准后才会启动脚本。仅 architect / worker / watcher 可用',
+      inputSchema: {
+        name: z.string().describe('watcher 名（小写字母开头，仅含小写字母、数字、连字符，2-31 位），也是会话名后缀'),
+        script: z.string().describe('watch.sh 全文'),
+        instructions: z.string().describe('处理要求（instructions.md）：怎么判断、什么情况建任务 / 告知用户、建任务的优先级与正文要求'),
+        model: z.string().optional().describe('默认 sonnet'),
+        ...throttleInput
+      }
+    },
+    (input) =>
+      guarded(async () => {
+        assertWatcherAccess()
+        const v = await ctx.watchers.create(session, input)
+        return `已创建 watcher ${v.name}（会话 ${v.sessionName}）：${v.summary}。节流：debounce ${v.config.debounceSec}s，最小间隔 ${v.config.minIntervalSec}s，每批最多 ${v.config.maxBatchLines} 行。请 message_to_user 告知用户到界面批准`
+      })
+  )
+
+  server.registerTool('watcher_list', { description: '列出 watcher（不含已归档）：状态、最近批次、最近错误' }, () =>
+    guarded(async () => {
+      assertWatcherAccess()
+      const list = await ctx.watchers.list()
+      return list.length === 0
+        ? '（无 watcher）'
+        : list.map((w) => `- ${w.name}（${w.sessionName}）：${w.summary}${w.status.lastBatchAt ? `；批次 ${w.status.batches}` : ''}${w.status.lastError ? `；最近错误：${w.status.lastError.slice(0, 120)}` : ''}`).join('\n')
+    })
+  )
+
+  server.registerTool('watcher_get', { description: '读取 watcher 全文：脚本、处理要求、节流参数、运行状态、最近批次、最近错误、历史版本', inputSchema: { name: z.string() } }, ({ name }) =>
+    guarded(async () => {
+      assertWatcherAccess()
+      const w = await ctx.watchers.get(name)
+      const st = w.status
+      return [
+        `# watcher ${w.name}（${w.sessionName}）：${w.summary}`,
+        `创建：${w.config.createdBy}；debounce ${w.config.debounceSec}s，最小间隔 ${w.config.minIntervalSec}s，每批最多 ${w.config.maxBatchLines} 行；enabled=${w.config.enabled} approved=${w.config.approved}`,
+        `运行：${st.state}${st.pid ? `（pid ${st.pid}）` : ''}；已注入批次 ${st.batches}；缓冲 ${st.buffered} 行${st.lastError ? `\n最近错误：${st.lastError}` : ''}`,
+        `最近批次：${w.batches.length === 0 ? '（无）' : w.batches.slice(-5).map((b) => `#${b.n}（${b.lines} 行${b.omitted ? `，省略 ${b.omitted}` : ''}）`).join('、')}`,
+        `历史版本：${w.history.length === 0 ? '（无）' : w.history.slice(0, 5).map((h) => `${h.kind}@${h.version}`).join('、')}`,
+        `## watch.sh\n\n\`\`\`bash\n${w.script.trimEnd()}\n\`\`\``,
+        `## instructions.md\n\n${w.instructions.trimEnd()}`
+      ].join('\n\n')
+    })
+  )
+
+  server.registerTool(
+    'watcher_update',
+    {
+      description:
+        '修改 watcher：script（改脚本 → 已有批准失效，脚本进程停止，需用户在界面重新批准后才重新运行）/ instructions（下一批生效，附新版全文）/ enabled（false=停用）/ 节流参数。每次改动旧版本存入 history，时间线记录谁改了什么与 diff 摘要，用户可在界面回退。仅 architect / worker / watcher 可用',
+      inputSchema: { name: z.string(), script: z.string().optional(), instructions: z.string().optional(), enabled: z.boolean().optional(), ...throttleInput }
+    },
+    ({ name, ...patch }) =>
+      guarded(async () => {
+        assertWatcherAccess()
+        const v = await ctx.watchers.update(name, session, patch)
+        return `已更新 watcher ${v.name}：${v.summary}`
+      })
+  )
+
+  server.registerTool('watcher_delete', { description: '删除 watcher：实际是归档（停止脚本与会话，文件保留）。仅 architect / worker / watcher 可用', inputSchema: { name: z.string() } }, ({ name }) =>
+    guarded(async () => {
+      assertWatcherAccess()
+      await ctx.watchers.remove(name, session)
+      return `已归档 watcher ${name}`
+    })
+  )
+
 
   server.registerTool(
     'merge_request',

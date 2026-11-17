@@ -7,8 +7,8 @@ export interface SessionConfig {
   model: string
   cwd: CwdKind
   envProfile: string
-  /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置） */
-  kind?: 'worker'
+  /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置）；'watcher'：监视型会话（TK-120），不取任务，只处理 watch 脚本输出的批次 */
+  kind?: 'worker' | 'watcher'
   /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
   taskFilter?: string
   /** context 上限（tokens，100k–模型窗口）：触达时由 Claude Code 自动压缩；缺省 = 不限制（TK-95） */
@@ -117,10 +117,50 @@ export interface Task {
   pausedReason?: string
   /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
   notBefore?: string
+  /** 执行时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
+  schedule?: TaskSchedule
   createdAt: string
   updatedAt: string
   body: string
 }
+/** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
+export interface SchedulerTaskTemplate {
+  title: string
+  priority: Priority
+  /** 指定执行者（会话名） */
+  worker?: string
+}
+/**
+ * 计划任务（S-n）：按 cron 到点新建一个普通任务。
+ * body = 任务正文模板 + `## 运行记录`（见 shared/scheduler.ts 的 splitSchedulerBody）。
+ */
+export interface Scheduler {
+  id: string
+  title: string
+  enabled: boolean
+  /** 已归档（删除即归档）：不再触发，文件保留 */
+  archived?: boolean
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+  /** 5 段 cron，如 `0 9 * * *` */
+  cron: string
+  /** IANA 时区，缺省本机 */
+  tz?: string
+  task: SchedulerTaskTemplate
+  /** 上次生成的任务还没结束时，本次跳过（默认 true） */
+  skipIfOpen: boolean
+  lastRunAt?: string
+  nextRunAt?: string
+  lastTaskId?: string
+  body: string
+}
+/** 任务执行时段：window 为 `HH:MM-HH:MM`（可跨午夜）；tz 为 IANA 时区名，缺省本机 */
+export interface TaskSchedule {
+  window: string
+  tz?: string
+}
+
 export type EventKind =
   | 'user_input'
   | 'routed'
@@ -138,6 +178,12 @@ export type EventKind =
   | 'discussion_replied'
   | 'discussion_status'
   | 'discussion_pin'
+  | 'scheduler_created'
+  | 'scheduler_updated'
+  | 'scheduler_run'
+  | 'watcher_created'
+  | 'watcher_updated'
+  | 'watcher_run'
   | 'task_created'
   | 'task_updated'
   | 'merge_requested'
@@ -324,6 +370,8 @@ export interface AppSettings {
   longRunExclude?: string[]
   /** 会话列表轮询间隔（毫秒，TK-81）：稳态 steadyMs 默认 10000、过渡态 fastMs 2000、窗口不可见或无项目 idleMs 30000、过渡态结束后保持快速 fastHoldMs 30000 */
   agentsPoll?: { steadyMs?: number; fastMs?: number; idleMs?: number; fastHoldMs?: number }
+  /** 终端 attach 按需策略（TK-116）：离开可见后多久断开（分钟，默认 5）、非必须挂载的最多保留几个（默认 3，LRU） */
+  terminalAttach?: { idleMin?: number; maxResident?: number }
   /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */

@@ -31,21 +31,30 @@ export const WORKER_REF_PREFIX = 'session:'
 export const workerRef = (name: string): string => `${WORKER_REF_PREFIX}${name}`
 
 const DISCUSSION_RE = /^D-\d+$/
+/** 详情抽屉里 watcher 的引用形式：`watcher:<名字>`；新增表单为 `new-watcher`。 */
+export const WATCHER_REF_PREFIX = 'watcher:'
+export const watcherRef = (name: string): string => `${WATCHER_REF_PREFIX}${name}`
+export const NEW_WATCHER_REF = 'new-watcher'
+
+const SCHEDULER_RE = /^S-\d+$/
 const TASK_RE = /^TK-\d+$/
 
 /** 事件的 ref → 详情抽屉引用：讨论/任务编号原样，会话名映射为 `session:<名>`；其余（如 `sessions`）返回 null，显示为纯文本。 */
-export function eventRefTarget(ref: string, sessionNames: readonly string[]): string | null {
-  if (DISCUSSION_RE.test(ref) || TASK_RE.test(ref)) return ref
+export function eventRefTarget(ref: string, sessionNames: readonly string[], watcherNames: readonly string[] = []): string | null {
+  if (DISCUSSION_RE.test(ref) || TASK_RE.test(ref) || SCHEDULER_RE.test(ref)) return ref
+  if (watcherNames.includes(ref)) return watcherRef(ref)
   if (sessionNames.includes(ref)) return workerRef(ref)
   return null
 }
 
-export type DetailKind = 'discussion' | 'task' | 'session' | 'git' | 'unknown'
+export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'watcher' | 'session' | 'git' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
   if (ref.startsWith('git:')) return 'git'
+  if (ref.startsWith(WATCHER_REF_PREFIX) || ref === NEW_WATCHER_REF) return 'watcher'
   if (TASK_RE.test(ref)) return 'task'
   if (DISCUSSION_RE.test(ref)) return 'discussion'
+  if (SCHEDULER_RE.test(ref)) return 'scheduler'
   return 'unknown'
 }

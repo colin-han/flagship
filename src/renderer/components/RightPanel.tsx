@@ -7,9 +7,11 @@ import { showsRejection } from '../rejectionLogic'
 import { sessionConfigOf } from '../workerForm'
 import { formatStall, isAttention, isRejectionAlert, isTaskDone, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
-import { displayStatus, formatMergedAt, shortCommit, stageLabel } from '../taskDisplay'
+import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useNow } from '../useNow'
+import { scheduleBadge } from '../scheduleLogic'
+import { watcherRolesOf } from '../watcherLogic'
 import { splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
@@ -93,6 +95,7 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === t.id)
   const stalledMs = stalledForMs(t, now)
+  const badge = scheduleBadge(t, now)
   const sessions = useStore((s) => s.sessions)
   const shown = displayStatus(t, sessions) // 历史 claimed 且负责人在忙：显示为"执行中"
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
@@ -109,8 +112,8 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
       </div>
       <div className="item-sub">
         {t.status === 'todo' && t.pausedReason ? (
-          <span className="tag tag-neutral" title={`已暂停：${t.pausedReason}${t.notBefore ? `（${formatMergedAt(t.notBefore)} 之前不派）` : ''}`}>
-            已暂停{t.notBefore ? ` · ${formatMergedAt(t.notBefore)} 后` : ''}
+          <span className="tag tag-neutral" title={`已暂停：${t.pausedReason}${t.notBefore ? `（${formatNotBefore(t.notBefore)} 之前不派）` : ''}`}>
+            已暂停{t.notBefore ? ` · ${formatNotBefore(t.notBefore)} 后` : ''}
           </span>
         ) : (
           <span className={`tag tag-${shown}${isRejectionAlert(t, now) ? ' tag-alert' : ''}`} title={isRejectionAlert(t, now) ? '连续被打回多次，或打回后很久没人处理' : undefined}>
@@ -120,6 +123,11 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         {pendingRelease ? (
           <span className="mono pending-meta" title={t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : t.mergeCommit}>
             {t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit)} {formatMergedAt(t.mergedAt ?? t.updatedAt)}
+          </span>
+        ) : null}
+        {badge ? (
+          <span className={`tag tag-neutral${badge.waiting ? ' tag-waiting' : ''}`} title={badge.title} data-testid="schedule-badge">
+            {badge.text}
           </span>
         ) : null}
         {showsRejection(t) && t.lastRejection ? <span className="tag tag-neutral">{REJECTION_LABEL[t.lastRejection.reason]}</span> : null}
@@ -150,35 +158,6 @@ function WorkerItem({ s, current }: { s: SessionRuntime; current?: Task }): Reac
   )
 }
 
-function RosterNotice(): React.JSX.Element | null {
-  const notice = useStore((s) => s.rosterNotice)
-  const setNotice = useStore((s) => s.setRosterNotice)
-  const restartAll = useStore((s) => s.restartAllSessions)
-  const [busy, setBusy] = useState(false)
-  if (notice === null) return null
-  return (
-    <div className="roster-notice" role="status">
-      <div>{notice}</div>
-      <div className="roster-notice-bar">
-        <button
-          type="button"
-          className="btn small primary"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true)
-            void restartAll().finally(() => setBusy(false))
-          }}
-        >
-          {busy ? '重启中…' : '重启全部会话'}
-        </button>
-        <button type="button" className="btn small" onClick={() => setNotice(null)}>
-          忽略
-        </button>
-      </div>
-    </div>
-  )
-}
-
 export function RightPanel(): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const discussions = useStore((s) => s.discussions)
@@ -203,12 +182,12 @@ export function RightPanel(): React.JSX.Element {
   // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
   useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
   const behindRelease = gitSnapshot?.vsRelease?.diff?.ahead
-  const workers = sessions.filter((s) => roleGroup(s.role) === 'worker')
+  const watcherRoles = watcherRolesOf(useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)))
+  const workers = sessions.filter((s) => roleGroup(s.role) === 'worker' && !watcherRoles.has(s.role))
   const currentTask = (name: string): Task | undefined => tasks.find((t) => t.assignee === name && !isTaskDone(t))
 
   return (
     <div className="right-panel">
-      <RosterNotice />
       <Section
         title="讨论"
         total={discussionGroups.active.length}

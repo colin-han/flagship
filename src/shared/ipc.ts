@@ -1,4 +1,5 @@
 import type { IconDataResult, ProjectIcon } from './projectIcon'
+import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from './watcher'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
 import type {
   AppLocationInfo,
@@ -10,6 +11,7 @@ import type {
   ExtraPrompts,
   FlagshipEvent,
   ProjectConfig,
+  TaskSchedule,
   SessionConfig,
   SessionRuntime,
   SettingsPatch,
@@ -17,6 +19,7 @@ import type {
   ExecStatsView,
   SystemLoadInfo,
   WatchdogThresholds,
+  Scheduler,
   WorktreeSetup
 } from './types'
 import type { GateView } from './restartGate'
@@ -81,6 +84,23 @@ export interface MemoryView {
   updatedAt?: string
 }
 
+/** Claude Code 自动 memory 的一条（只读）：frontmatter 的 name / description / metadata.type + 正文。 */
+export interface ClaudeMemoryFile {
+  file: string
+  name: string
+  description?: string
+  type?: string
+  body: string
+  mtime: number
+}
+
+/** 会话所在仓库的 Claude Code 自动 memory（目录由 git 主仓库根决定，所有会话共用）；目录不存在时 files 为空。 */
+export interface ClaudeMemoryView {
+  dir: string
+  index?: string
+  files: ClaudeMemoryFile[]
+}
+
 /** 保存 memory：ok=false 表示 version 与当前内容不符（agent 刚改过），带回当前内容。 */
 export type SaveMemoryResult = { ok: true; memory: MemoryView } | { ok: false; current: MemoryView }
 
@@ -101,6 +121,13 @@ export interface DevelopSyncResult {
 export interface PushResult {
   status: 'pushed' | 'skipped' | 'failed'
   reason?: string
+}
+
+/** 任务详情里对执行时段 / notBefore 的修改：不传不变；null 清除 */
+export interface TaskTimingPatch {
+  schedule?: TaskSchedule | null
+  /** ISO 时间 */
+  notBefore?: string | null
 }
 
 export type ReleaseState =
@@ -141,6 +168,8 @@ export interface FlagshipApi {
   /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
   setIntervention(name: string | null): Promise<void>
   ptyResize(name: string, cols: number, rows: number): Promise<void>
+  /** 本窗口正在看哪个会话的终端（null = 没有）：只有可见的终端才会建立 claude attach（TK-116） */
+  setTerminalViewed(name: string | null): Promise<void>
   listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
   listDiscussions(): Promise<Discussion[]>
   listTasks(): Promise<Task[]>
@@ -181,6 +210,10 @@ export interface FlagshipApi {
   resendInput(inputSeq: number): Promise<void>
   /** 读取某角色（本项目的会话）的 memory。 */
   getMemory(role: string): Promise<MemoryView>
+  /** 只读：该会话所在仓库的 Claude Code 自动 memory（TK-109）。 */
+  readClaudeMemory(role: string): Promise<ClaudeMemoryView>
+  /** 在 Finder 中打开该仓库的自动 memory 目录（不存在则忽略）。 */
+  openClaudeMemoryDir(role: string): Promise<void>
   /** 保存 memory（带读取时的 version）；成功后向该会话注入"请重新读取"的通知。 */
   saveMemory(role: string, content: string, version: string): Promise<SaveMemoryResult>
   pickDirectory(): Promise<string | undefined>
@@ -202,6 +235,28 @@ export interface FlagshipApi {
   gitFetch(): Promise<void>
   /** 把"无法判定合并提交"的已合并任务手动标为已完成 */
   markTaskReleased(taskId: string): Promise<void>
+  /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
+  updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
+  /** watcher（TK-120）：列表（含已归档）/ 详情（脚本、处理要求、历史版本、最近批次）/ 批准 / 回退到历史版本 / 立即重启脚本 */
+  listWatchers(): Promise<WatcherView[]>
+  getWatcher(name: string): Promise<WatcherDetail>
+  approveWatcher(name: string): Promise<WatcherView>
+  revertWatcher(name: string, kind: 'script' | 'instructions', version: string): Promise<WatcherView>
+  restartWatcher(name: string): Promise<WatcherView>
+  /** 用户新建 watcher（TK-121）：直接视为已批准并启动 */
+  createWatcher(input: WatcherCreateInput): Promise<WatcherView>
+  /** 修改脚本 / 处理要求 / 启停 / 节流参数（来源记为用户，进历史版本与时间线） */
+  updateWatcher(name: string, patch: WatcherUpdateInput): Promise<WatcherView>
+  /** 归档（停止脚本与会话，文件保留） */
+  archiveWatcher(name: string): Promise<void>
+  /** 读取某个历史版本的全文（界面做 diff 预览） */
+  readWatcherHistory(name: string, kind: 'script' | 'instructions', version: string): Promise<string>
+  /** 计划任务（scheduler）：列表（含已归档）/ 详情 / 启用·停用 / 立即运行 / 归档 */
+  listSchedulers(): Promise<Scheduler[]>
+  getScheduler(id: string): Promise<Scheduler>
+  setSchedulerEnabled(id: string, enabled: boolean): Promise<Scheduler>
+  runSchedulerNow(id: string): Promise<{ taskId?: string; skipped?: string }>
+  archiveScheduler(id: string): Promise<Scheduler>
   /** 加载失败后重试 */
   retryLoading(): Promise<void>
   /** 放弃加载（失败页【打开其他项目】）：清除加载状态，回到项目选择界面 */
@@ -317,6 +372,8 @@ export const IPC = {
   readAttachment: 'flagship:readAttachment',
   resendInput: 'flagship:resendInput',
   getMemory: 'flagship:getMemory',
+  readClaudeMemory: 'flagship:readClaudeMemory',
+  openClaudeMemoryDir: 'flagship:openClaudeMemoryDir',
   saveMemory: 'flagship:saveMemory',
   pickDirectory: 'flagship:pickDirectory',
   defaultSessions: 'flagship:defaultSessions',
@@ -329,6 +386,22 @@ export const IPC = {
   compareGitBranches: 'flagship:compareGitBranches',
   gitFetch: 'flagship:gitFetch',
   markTaskReleased: 'flagship:markTaskReleased',
+  updateTaskTiming: 'flagship:updateTaskTiming',
+  setTerminalViewed: 'flagship:setTerminalViewed',
+  listWatchers: 'flagship:listWatchers',
+  getWatcher: 'flagship:getWatcher',
+  approveWatcher: 'flagship:approveWatcher',
+  revertWatcher: 'flagship:revertWatcher',
+  restartWatcher: 'flagship:restartWatcher',
+  createWatcher: 'flagship:createWatcher',
+  updateWatcher: 'flagship:updateWatcher',
+  archiveWatcher: 'flagship:archiveWatcher',
+  readWatcherHistory: 'flagship:readWatcherHistory',
+  listSchedulers: 'flagship:listSchedulers',
+  getScheduler: 'flagship:getScheduler',
+  setSchedulerEnabled: 'flagship:setSchedulerEnabled',
+  runSchedulerNow: 'flagship:runSchedulerNow',
+  archiveScheduler: 'flagship:archiveScheduler',
   retryLoading: 'flagship:retryLoading',
   dismissLoading: 'flagship:dismissLoading',
   openLogs: 'flagship:openLogs',

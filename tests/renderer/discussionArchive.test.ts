@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, FlagshipEvent } from '../../src/shared/types'
 import { groupTimeline } from '../../src/renderer/timelineGroups'
-import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions } from '../../src/renderer/discussionArchive'
+import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions, nextQuestionId, isNextQuestionKey } from '../../src/renderer/discussionArchive'
 
 const T0 = Date.parse('2026-02-01T10:00:00Z')
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -108,5 +108,37 @@ describe('Pin（TK-91）', () => {
     const summary = groups.flatMap((g) => (g.type === 'group' ? g.summary.segments : [])).join(' ')
     expect(summary).toContain('D-1')
     expect(summary).toContain('取消 Pin')
+  })
+})
+
+describe('下一个问题（TK-112）', () => {
+  const list = [disc('D-1', 'needs-user'), disc('D-2', 'discussing'), disc('D-3', 'needs-user'), disc('D-4', 'needs-user')]
+  it('按列表顺序取当前之后第一个 needs-user，跳过非 needs-user', () => {
+    expect(nextQuestionId(list, 'D-1')).toBe('D-3')
+    expect(nextQuestionId(list, 'D-3')).toBe('D-4')
+  })
+  it('到末尾回到第一个', () => {
+    expect(nextQuestionId(list, 'D-4')).toBe('D-1')
+  })
+  it('当前不是 needs-user：取列表中第一个 needs-user（含当前在它们之间 / 之后）', () => {
+    expect(nextQuestionId(list, 'D-2')).toBe('D-3')
+    expect(nextQuestionId([...list, disc('D-5', 'settled')], 'D-5')).toBe('D-1')
+  })
+  it('除当前外没有 needs-user：undefined', () => {
+    expect(nextQuestionId([disc('D-1', 'needs-user'), disc('D-2', 'settled')], 'D-1')).toBeUndefined()
+    expect(nextQuestionId([disc('D-1', 'discussing')], 'D-1')).toBeUndefined()
+    expect(nextQuestionId([], 'D-1')).toBeUndefined()
+  })
+})
+
+describe('快捷键 Cmd+Shift+↓', () => {
+  const k = (o: Partial<Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>>): Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'> => ({ key: 'ArrowDown', metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, ...o })
+  it('触发与不触发', () => {
+    expect(isNextQuestionKey(k({}))).toBe(true)
+    expect(isNextQuestionKey(k({ metaKey: false, ctrlKey: true }))).toBe(true)
+    expect(isNextQuestionKey(k({ shiftKey: false }))).toBe(false)
+    expect(isNextQuestionKey(k({ metaKey: false }))).toBe(false)
+    expect(isNextQuestionKey(k({ key: 'ArrowUp' }))).toBe(false)
+    expect(isNextQuestionKey(k({ altKey: true }))).toBe(false)
   })
 })

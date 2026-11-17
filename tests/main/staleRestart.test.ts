@@ -43,7 +43,7 @@ describe('自动重启条件：全部满足才重启', () => {
     const h = setup([c('worker-1')])
     expect(await h.idleFor(IDLE_MIN_MS)).toBe('worker-1')
     expect(h.restarts).toEqual(['worker-1'])
-    expect(h.logs).toEqual(['已自动重启 p-worker-1（提示词已更新）'])
+    expect(h.logs).toEqual(['已自动重启 p-worker-1（提示词或 MCP 工具定义已更新）'])
   })
 
   it('idle 不足 60 秒不重启；再等够了就重启', async () => {
@@ -154,5 +154,56 @@ describe('串行、冷却与顺序', () => {
     h.list = [c('triage')] // worker-1 重启后不再落后
     expect(await h.r.tick()).toBe('triage')
     expect(h.restarts).toEqual(['worker-1', 'triage'])
+  })
+})
+
+describe('worker 在任务边界重启（TK-107）', () => {
+  const worker = (extra: Partial<StaleCandidate> = {}): StaleCandidate => c('worker-1', { isWorker: true, occupied: false, ...extra })
+
+  it('名下有进行中任务：空闲再久也不重启；任务离开 in_progress（merge_request / 释放 / 完成）后空闲即重启，写任务边界事件', async () => {
+    const h = setup([worker({ occupied: true })])
+    expect(await h.idleFor(30 * IDLE_MIN_MS)).toBeUndefined()
+    expect(h.restarts).toEqual([])
+    h.list = [worker({ occupied: false })] // 任务提交了合并请求（review 不占用）
+    expect(await h.r.tick()).toBe('worker-1')
+    expect(h.logs).toEqual(['已在任务完成后自动重启 p-worker-1：提示词 / 模型 / env / MCP 工具定义等配置已更新（名下没有进行中的任务）'])
+  })
+
+  it('architect 与其他 worker 同样处理；占用中的 worker 不阻塞其他空闲的落后会话', async () => {
+    const h = setup([worker({ occupied: true }), c('worker-2', { isWorker: true, occupied: false }), c('reviewer')])
+    await h.r.tick()
+    h.clock.t += IDLE_MIN_MS
+    expect(await h.r.tick()).toBe('worker-2')
+    expect(await h.r.tick()).toBe('reviewer') // 一次一个：下一轮才轮到 infra
+    expect(await h.r.tick()).toBeUndefined() // worker-1 仍占用，不重启
+    expect(h.restarts).toEqual(['worker-2', 'reviewer'])
+  })
+
+  it('infra 会话仍是空闲即重启（不看任务）；reviewer 合并进行中不重启，合并结束后再重启', async () => {
+    const h = setup([c('task-manager', { occupied: true }), c('reviewer', { merging: true })])
+    expect(await h.idleFor(IDLE_MIN_MS)).toBe('task-manager') // occupied 对 infra 无效
+    expect(h.logs[0]).toBe('已自动重启 p-task-manager（提示词或 MCP 工具定义已更新）')
+    h.list = [c('reviewer', { merging: true })]
+    h.clock.t += 5 * IDLE_MIN_MS
+    expect(await h.r.tick()).toBeUndefined()
+    h.list = [c('reviewer', { merging: false })]
+    expect(await h.r.tick()).toBe('reviewer')
+  })
+
+  it('sessions 可以是异步的（读看板）', async () => {
+    const r = new StaleRestarter({
+      enabled: () => true,
+      sessions: async () => [worker()],
+      lastUserInputAt: () => undefined,
+      hasPendingInjection: () => false,
+      restart: async () => undefined,
+      log: () => undefined,
+      now: (() => {
+        let t = T0
+        return () => (t += IDLE_MIN_MS)
+      })()
+    })
+    await r.tick()
+    expect(await r.tick()).toBe('worker-1')
   })
 })

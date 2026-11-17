@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { isTaskDone } from '../attention'
@@ -6,13 +6,15 @@ import { REJECTION_LABEL } from '@shared/rejection'
 import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
-import { isWorker } from '@shared/roles'
+import { DiscussionLog } from './DiscussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { rosterChangedNotice, sessionConfigOf } from '../workerForm'
+import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
   MEMORY_REF_PREFIX,
+  NEW_WATCHER_REF,
+  WATCHER_REF_PREFIX,
   memoryRef,
   NEW_WORKER_REF,
   WORKER_REF_PREFIX
@@ -20,7 +22,7 @@ import {
 import { MemoryPanel } from './MemoryPanel'
 import { GitDetail } from './GitDetail'
 import { parseGitRef } from '../gitLogic'
-import { displayStatus, formatMergedAt, shortCommit, stageLabel } from '../taskDisplay'
+import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import {
   DRAWER_DEFAULT_RATIO,
@@ -33,6 +35,12 @@ import {
 } from '../drawerLogic'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
+import { scheduleBadge } from '../scheduleLogic'
+import { TaskTimingEditor } from './TaskTimingEditor'
+import { useNow } from '../useNow'
+import { SchedulerDetail } from './SchedulerDetail'
+import { NewWatcherForm, WatcherPanel } from './WatcherPanel'
+import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -57,6 +65,28 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
   const dirty = draft.trim() !== '' || busy
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
+  const discussions = useStore((st) => st.discussions)
+  const events = useStore((st) => st.events)
+  const openDetail = useStore((st) => st.openDetail)
+  const now = useNow()
+  const nextId = useMemo(() => nextQuestionId(splitDiscussions(discussions, events, now).active, d.id), [discussions, events, now, d.id])
+
+  // 草稿存在 store（按讨论 id），切换不会丢。
+  const gotoNext = useCallback((): void => {
+    if (nextId !== undefined) openDetail(nextId)
+  }, [nextId, openDetail])
+
+  // Cmd+Shift+↓：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.isComposing || !isNextQuestionKey(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      gotoNext()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [gotoNext])
 
   const changeStatus = async (status: DiscussionStatus): Promise<void> => {
     setError(null)
@@ -96,12 +126,17 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
             ))}
           </select>
         </Field>
+        <Field label="下一个">
+          <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
+            下一个问题 ⌘⇧↓
+          </button>
+        </Field>
         <Field label="发起">{person(d.createdBy)}</Field>
         {subscribers.length > 0 ? <Field label="参与">{subscribers.join('、')}</Field> : null}
         {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
       </div>
       <div className="drawer-scroll">
-        <Markdown>{d.body}</Markdown>
+        <DiscussionLog id={d.id} body={d.body} status={d.status} />
       </div>
       <div className="drawer-reply">
         <textarea
@@ -165,6 +200,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [markError, setMarkError] = useState<string | null>(null)
   const hasRelease = releaseBranch !== undefined
+  const schedule = scheduleBadge(t, useNow())
   return (
     <>
       <div className="drawer-meta">
@@ -172,11 +208,25 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         <Field label="优先级">{t.priority}</Field>
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
         {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
+        {t.status === 'todo' && t.pausedReason ? (
+          <Field label="已暂停">
+            <span title={t.pausedReason}>
+              {t.pausedReason}
+              {t.notBefore ? `（${formatNotBefore(t.notBefore)} 之前不派）` : ''}
+            </span>
+          </Field>
+        ) : null}
+        {schedule ? (
+          <Field label="执行时段">
+            <span title={schedule.title}>{schedule.text}</span>
+          </Field>
+        ) : null}
         <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
         <Field label="发起">{person(t.createdBy)}</Field>
         {t.mergeCommit ? <Field label="合并提交"><span className="mono">{shortCommit(t.mergeCommit)}</span>{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
         {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
       </div>
+      <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
       {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
         <div className="drawer-review-note">
           <div className="field-label">无法判定合并提交</div>
@@ -225,7 +275,6 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
 
 function NewWorkerForm(): React.JSX.Element {
   const closeDetail = useStore((st) => st.closeDetail)
-  const setNotice = useStore((st) => st.setRosterNotice)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -237,14 +286,13 @@ function NewWorkerForm(): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      const { role } = await window.flagship.addWorker({
+      await window.flagship.addWorker({
         model: v.model,
         envProfile: v.envProfile,
         ...(v.name ? { name: v.name } : {}),
         ...(v.taskFilter.trim() ? { taskFilter: v.taskFilter } : {}),
         ...(v.contextLimit ? { contextLimit: v.contextLimit } : {})
       })
-      setNotice(rosterChangedNotice(`已新增 ${role}（${v.model}）并启动会话`))
       closeDetail()
     } catch (e) {
       setError(`新增失败：${errMsg(e)}`)
@@ -271,7 +319,6 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
   const openDetail = useStore((st) => st.openDetail)
-  const setNotice = useStore((st) => st.setRosterNotice)
   const sessionAction = useStore((st) => st.sessionAction)
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
   const config = sessionConfigOf(project, s.role)
@@ -281,9 +328,10 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [setupBusy, setSetupBusy] = useState(false)
   const [setupMsg, setSetupMsg] = useState<string | null>(null)
-  const removable = config !== undefined && isWorker(config)
+  const sections = sessionDetailSections(config)
+  const removable = sections.remove
   useRestartBlocker(`worker-detail:${s.role}`, busy)
-  const hasFilter = config !== undefined && isWorker(config)
+  const hasFilter = sections.taskFilter
 
   const save = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
@@ -321,8 +369,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
     setBusy(true)
     setError(null)
     try {
-      const { worktree } = await window.flagship.removeWorker(s.role)
-      setNotice(rosterChangedNotice(`已删除 ${s.role}，会话已停止；其 worktree 与分支仍保留在 ${worktree}`))
+      await window.flagship.removeWorker(s.role)
       closeDetail()
     } catch (e) {
       setError(`删除失败：${errMsg(e)}`)
@@ -345,7 +392,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <Field label="工作目录">
           <span className="mono">{s.cwd}</span>
         </Field>
-        <Field label="当前任务">{current ? `${current.id} ${current.title}` : '无'}</Field>
+        {sections.currentTask ? <Field label="当前任务">{current ? `${current.id} ${current.title}` : '无'}</Field> : null}
       </div>
       <button
         type="button"
@@ -433,6 +480,7 @@ export function DetailDrawer(): React.JSX.Element | null {
   const discussions = useStore((s) => s.discussions)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
+  const schedulers = useStore((s) => s.schedulers)
   const closeDetail = useStore((s) => s.closeDetail)
   const open = detailRef !== null
   // 保存的是面板宽度占窗口宽度的比例；显示宽度随窗口缩放实时重算（钳制只影响显示，不改写比例）。
@@ -543,6 +591,19 @@ export function DetailDrawer(): React.JSX.Element | null {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
     content = task ? <TaskDetail t={task} /> : <div className="empty-hint">未找到该任务</div>
+  } else if (kind === 'watcher') {
+    if (detailRef === NEW_WATCHER_REF) {
+      title = '新增 watcher'
+      content = <NewWatcherForm />
+    } else {
+      const wname = detailRef.slice(WATCHER_REF_PREFIX.length)
+      title = `watcher ${wname}`
+      content = <WatcherPanel key={wname} name={wname} />
+    }
+  } else if (kind === 'scheduler') {
+    const sc = schedulers.find((x) => x.id === detailRef)
+    title = sc ? `${sc.id} ${sc.title}` : detailRef
+    content = sc ? <SchedulerDetail sc={sc} /> : <div className="empty-hint">未找到该计划任务</div>
   } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? `${d.id} ${d.title}` : detailRef

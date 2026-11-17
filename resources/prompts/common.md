@@ -46,6 +46,11 @@
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |
 | `task_claim(id)` | 认领任务，返回服务端生成的任务分支名；任务指定了执行者而你不是它时会被拒绝 |
 | `task_update(id, status?, note?, priority?, title?, worker?)` | 改任务状态（含 `done`）/ 优先级 / 标题 / 指定执行者（`worker=""` 清除），和/或追加进展记录 |
+| `scheduler_create(title, cron, tz?, task:{title, body, priority, worker?}, skipIfOpen?)` | 新建**计划任务**（编号 `S-n`）：按 5 段 cron 到点按模板新建一个普通任务交 task-manager 派单；返回 S-n、下次触发时间与未来 3 次触发时间。triage 不能建 |
+| `scheduler_list()` / `scheduler_get(id)` | 列出计划任务 / 读取模板与运行记录 |
+| `scheduler_update(id, cron?, tz?, title?, task?, skipIfOpen?, enabled?)` / `scheduler_run_now(id)` / `scheduler_delete(id)` | 改 cron / 模板 / 启停 · 立即运行一次 · 删除（实为归档，保留文件）。triage 不能调用 |
+| `watcher_create(name, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` | 新建 **watcher**（监视型会话，不取任务）：app 常驻运行 watch 脚本，输出按节流合批注入给它分析处理；新建后待用户在界面批准才启动脚本。architect / worker / watcher 可用 |
+| `watcher_list()` / `watcher_get(name)` / `watcher_update(name, script?, instructions?, enabled?, …)` / `watcher_delete(name)` | 列出 / 读取（含运行状态、最近批次与错误）/ 修改（改脚本重启脚本，改处理要求下一批生效，每次改动留 history 与时间线记录）/ 归档 watcher |
 | `merge_request(taskId)` | 请求合并：任务进入 `review` |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
 | `memory_get()` | 读取你自己的专属 memory 全文与 version |

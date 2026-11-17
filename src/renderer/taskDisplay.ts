@@ -22,6 +22,23 @@ export function stageLabel(status: TaskStatus, hasRelease: boolean): string {
 export const shortCommit = (sha: string | undefined): string => (sha ? sha.slice(0, 7) : '')
 
 /** 合并时间的简短形式 MM-DD HH:mm（本地时间）；无法解析返回空串。 */
+/**
+ * 暂停任务的 notBefore 显示（TK-104）：今天 → `今天 18:00`；明天 → `明天 09:00`；今年其他日期 → `11-20 09:00`；
+ * 非今年 → `2099-01-01 00:00`（带年份，避免 2099 年被误读成"今年 1 月 1 日"）。
+ */
+export function formatNotBefore(iso: string | undefined, now: Date = new Date()): string {
+  const d = iso ? new Date(iso) : undefined
+  if (!d || Number.isNaN(d.getTime())) return ''
+  const p = (n: number): string => String(n).padStart(2, '0')
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`
+  const dayStart = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const days = Math.round((dayStart(d) - dayStart(now)) / 86_400_000)
+  if (days === 0) return `今天 ${hm}`
+  if (days === 1) return `明天 ${hm}`
+  if (d.getFullYear() !== now.getFullYear()) return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
+}
+
 export function formatMergedAt(iso: string | undefined): string {
   const d = iso ? new Date(iso) : undefined
   if (!d || Number.isNaN(d.getTime())) return ''

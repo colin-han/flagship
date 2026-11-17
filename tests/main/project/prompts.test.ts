@@ -99,10 +99,61 @@ describe('renderPrompt', () => {
       'merge_result',
       'message_to_user',
       'question_to_user',
-      'route_note'
+      'route_note',
+      'scheduler_create',
+      'scheduler_list',
+      'scheduler_get',
+      'scheduler_update',
+      'scheduler_run_now',
+      'scheduler_delete'
     ]) {
       expect(out).toContain(tool)
     }
+  })
+})
+
+describe('计划任务（scheduler）提示词（TK-110）', () => {
+  it('triage 把"定期做某事"转给 task-manager / architect，且自己不建', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('计划任务')
+    expect(out).toContain('你不能自己建')
+  })
+
+  it('task-manager 与 architect 说明 scheduler_create 并要求创建后告知用户 S-n、cron 含义与下次触发时间', () => {
+    for (const role of ['task-manager', 'architect'] as const) {
+      const out = renderPrompt(role, { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+      expect(out).toContain('scheduler_create')
+      expect(out).toContain('下次触发时间')
+      expect(out).toContain('message_to_user')
+    }
+  })
+})
+
+describe('watcher 提示词（TK-120）', () => {
+  const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, envProfiles: { ...envProfiles, mon: 'claude-official' }, watcherRoles: ['mon'] }
+
+  it('watcher 角色渲染 watcher.md：只处理 [flagship-watch] 批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
+    const out = renderPrompt('mon', wVars)
+    expect(out).toContain('# 角色：watcher')
+    expect(out).toContain('flagship-mon')
+    expect(out).toContain('[flagship-watch')
+    expect(out).toContain('不认领任务')
+    expect(out).toContain('task_list')
+    expect(out).toContain('task_create')
+    expect(out).toContain('message_to_user')
+    expect(out).toContain('memory_append')
+    expect(out).not.toContain('## 领任务')
+  })
+
+  it('公共规则工具表含 watcher_*；architect 说明脚本必须轻量、禁止高频轮询、新建后待用户批准；triage 把监视需求转 architect', () => {
+    const common = renderPrompt('architect', vars)
+    for (const t of ['watcher_create', 'watcher_list', 'watcher_get', 'watcher_update', 'watcher_delete']) expect(common).toContain(t)
+    expect(common).toContain('禁止高频轮询')
+    expect(common).toContain('不低于 30 秒')
+    expect(common).toContain('批准')
+    const triage = renderPrompt('triage', vars)
+    expect(triage).toContain('watcher')
+    expect(triage).toContain('转给 architect')
   })
 })
 
@@ -138,6 +189,14 @@ describe('collaboration rules in prompts (R20)', () => {
       expect(out).toMatch(/绝不用 `sleep`/)
       expect(out).toContain('绝不再转发')
     }
+  })
+
+  it('worker 提示词说明带执行时段的任务：先查时间、临近窗口结束不再启动压测、收到结束事件后释放 (TK-103)', () => {
+    const out = renderPrompt('worker-1', vars)
+    expect(out).toContain('带执行时段的任务')
+    expect(out).toContain('不足 30 分钟')
+    expect(out).toContain('执行时段已结束')
+    expect(out).toContain('task_update(id, status="todo"')
   })
 
   it('reviewer 检查前台执行加 20 分钟超时并按改动分档 (TK-75)', () => {

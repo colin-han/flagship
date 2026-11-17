@@ -12,11 +12,17 @@ export interface StaleCandidate {
   promptStale?: boolean
   authRequired?: boolean
   stuckMinutes?: number
+  /** worker 组（含 architect）：重启时机是任务边界；infra 组仍是空闲即重启（TK-107） */
+  isWorker?: boolean
+  /** worker 名下有占用中的任务（in_progress / rejected / claimed；review 不算）：不重启，等任务完成 */
+  occupied?: boolean
+  /** reviewer 有合并在进行中：不重启 */
+  merging?: boolean
 }
 
 export interface StaleRestarterDeps {
   enabled: () => boolean
-  sessions: () => StaleCandidate[]
+  sessions: () => StaleCandidate[] | Promise<StaleCandidate[]>
   /** 用户最近一次在该会话终端里键入的时间 */
   lastUserInputAt: (name: string) => number | undefined
   /** 该会话是否还有排队中 / 进行中的注入（SessionBridge / 注入队列） */
@@ -32,9 +38,10 @@ export interface StaleRestarterDeps {
 const LAST_ROLE = 'triage'
 
 /**
- * 提示词落后（规则升级 / 附加提示词、模型、env profile 变化）的会话，在空闲时自动重启：
+ * 提示词落后（规则升级 / 附加提示词、模型、env profile、MCP 工具定义变化）的会话，在空闲时自动重启：
  * 条件（全部满足）——promptStale；idle 已持续 ≥ 60 秒；没有进行中的注入；用户最近 2 分钟没在其终端键入；
- * 不处于"需要登录"或"疑似卡住"。一次只重启一个，同一会话 10 分钟内最多自动重启一次；triage 排在最后。
+ * 不处于"需要登录"或"疑似卡住"。worker 类（含 architect）另需名下没有 in_progress / rejected 任务（任务边界，TK-107）；
+ * reviewer 合并进行中不重启。一次只重启一个，同一会话 10 分钟内最多自动重启一次；triage 排在最后。
  */
 export class StaleRestarter {
   private readonly idleSince = new Map<string, number>()
@@ -51,6 +58,8 @@ export class StaleRestarter {
   private eligible(s: StaleCandidate, now: number): boolean {
     if (!s.promptStale || s.status !== 'idle') return false
     if (s.authRequired || s.stuckMinutes !== undefined) return false
+    if (s.isWorker && s.occupied) return false // 任务进行中的 worker 即使空闲很久也不重启，等任务离开 in_progress（TK-107）
+    if (s.merging) return false // reviewer 合并进行中不重启
     const since = this.idleSince.get(s.name)
     if (since === undefined || now - since < IDLE_MIN_MS) return false
     if (this.deps.hasPendingInjection(s.name)) return false
@@ -63,7 +72,7 @@ export class StaleRestarter {
   /** 巡检一轮（定期调用）；返回本轮自动重启的会话角色（最多一个）。 */
   async tick(): Promise<string | undefined> {
     const now = this.now()
-    const list = this.deps.sessions()
+    const list = await this.deps.sessions()
     // 记录 idle 起点：不是 idle 就清掉，重新计时。
     for (const s of list) {
       if (s.status === 'idle') {
@@ -83,7 +92,11 @@ export class StaleRestarter {
     try {
       await this.deps.restart(target.role)
       this.idleSince.delete(target.name)
-      this.deps.log(`已自动重启 ${target.name}（提示词已更新）`)
+      this.deps.log(
+        target.isWorker
+          ? `已在任务完成后自动重启 ${target.name}：提示词 / 模型 / env / MCP 工具定义等配置已更新（名下没有进行中的任务）`
+          : `已自动重启 ${target.name}（提示词或 MCP 工具定义已更新）`
+      )
       return target.role
     } catch (e) {
       this.deps.onError?.(`自动重启 ${target.name} 失败：${e instanceof Error ? e.message : String(e)}`)

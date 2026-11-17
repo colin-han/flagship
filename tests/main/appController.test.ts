@@ -10,6 +10,7 @@ import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
 import { BoardStore } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
+import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
 import { manualClock } from '../helpers/clock'
@@ -80,6 +81,12 @@ function sentTo(windowId: number, channel: string): Sent[] {
 
 function entry(name: string): AgentListEntry {
   return { id: `bg-${name}`, sessionId: `sid-${name}`, name, cwd: '/repo', kind: 'background', pid: 1, status: 'idle' }
+}
+
+/** 终端按需挂载（TK-116）：窗口 1 选中该会话（bg-<会话名>）并等 attach 建立。 */
+async function watchTerminal(bgId: string): Promise<void> {
+  await controller.setTerminalViewed(1, bgId.slice('bg-'.length))
+  await waitFor(() => expect(ptyData.has(bgId)).toBe(true))
 }
 
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
@@ -214,7 +221,7 @@ describe('窗口与项目绑定', () => {
 
   it('终端干预（TK-87）：默认拒绝用户输入；干预中才写入 PTY；结束 / 切换 / 窗口关闭后恢复拒绝；每次变化写一条事件', async () => {
     await controller.openProject(1, 'alpha')
-    await vi.waitFor(() => expect(ptyWrites.length).toBeGreaterThanOrEqual(0))
+    await watchTerminal('bg-alpha-worker-1') // 干预必然发生在可见（已挂载）的终端上
     const mine = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-worker-1:') && w.endsWith(':hello'))
     // 默认只读：不抛错、不写入
     await controller.ptyWrite(1, 'alpha-worker-1', 'hello')
@@ -250,7 +257,7 @@ describe('窗口与项目绑定', () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.setIntervention(1, 'beta-triage')).rejects.toThrow('不属于当前项目')
     await controller.setIntervention(1, null) // 结束一个不存在的干预：无副作用
-    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await watchTerminal('bg-alpha-triage')
     ptyData.get('bg-alpha-triage')?.('\x1b[?2004h') // triage 就绪后注入才会写入
     await controller.sendUserInput(1, '把 TK-1 提为 P0') // 经 TriageBridge 注入，不经 ptyWrite：非干预状态下照样写入
     await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:') && w.includes('把 TK-1 提为 P0'))).toBe(true))
@@ -427,7 +434,7 @@ describe('会话异常巡检 (TK-36)', () => {
     controller.dispose()
     controller = makeController({ settings: { watchdog: { ...tiny, enabled: false } } })
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await watchTerminal('bg-alpha-triage')
     expect(controller.ptyHub.lastOutputAt('alpha-triage')).toBeUndefined()
     ptyData.get('bg-alpha-triage')?.('hello')
     expect(controller.ptyHub.lastOutputAt('alpha-triage')).toBeGreaterThan(Date.now() - 5000)
@@ -693,7 +700,7 @@ describe('各角色 memory (TK-34)', () => {
 
   it('界面读取与保存：成功后写 memory_updated 事件、重写提示词，并向该会话注入"请重新读取"', async () => {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    await watchTerminal('bg-alpha-worker-1')
     ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     const empty = await controller.getMemory(1, 'worker-1')
     expect(empty.content).toBe('')
@@ -709,7 +716,7 @@ describe('各角色 memory (TK-34)', () => {
 
   it('并发修改不静默覆盖：agent 刚改过，用户的保存返回冲突与对方内容；不注入通知', async () => {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    await watchTerminal('bg-alpha-worker-1')
     ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     const base = await controller.getMemory(1, 'worker-1')
     const ctx = await mcp('worker-1')
@@ -761,7 +768,7 @@ describe('task-manager 例行走查 (TK-33)', () => {
 
   async function open(c: AppController = controller): Promise<void> {
     await c.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-task-manager')).toBe(true))
+    await watchTerminal('bg-alpha-task-manager')
     ptyData.get('bg-alpha-task-manager')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     await c.checkTaskReviews(Date.now()) // 第一次：开始计时，不触发
   }
@@ -854,7 +861,7 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
 
   async function openWithInput(text = '@architect 回顾最初的需求'): Promise<number> {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await watchTerminal('bg-alpha-triage')
     // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
     ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, text)
@@ -917,7 +924,7 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
 describe('用户输入注入 triage (TK-22)', () => {
   it('注入时带上 user_input 事件的 seq：[input #n]，route_note 可据此关联', async () => {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await watchTerminal('bg-alpha-triage')
     // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
     ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, '把 TK-1 提为 P0')
@@ -932,7 +939,7 @@ describe('用户输入注入 triage (TK-22)', () => {
 
   it('@ 指名：user_input 记录 mentions，注入带 [to: ...]，不存在的角色忽略', async () => {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await watchTerminal('bg-alpha-triage')
     // attach 进入 bracketed paste 后 triage 才就绪（I1），之后注入的输入才会写入
     ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
     await controller.sendUserInput(1, '@reviewer @nobody 看一下 a@reviewer.com')
@@ -958,7 +965,10 @@ describe('推送路由', () => {
   it('终端输出按会话所属项目路由', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await waitFor(() => expect(ptyData.size).toBe(ROLES.length * 2))
+    // 只有被看的会话才挂载（TK-116）
+    await controller.setTerminalViewed(1, 'alpha-triage')
+    await controller.setTerminalViewed(2, 'beta-triage')
+    await vi.waitFor(() => expect(ptyData.size).toBe(2))
     sent = []
     ptyData.get('bg-beta-triage')?.('hello')
     expect(sentTo(2, IPC_PUSH.ptyData).map((s) => s.args)).toEqual([['beta-triage', 'hello']])
@@ -1406,7 +1416,7 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     expect(triagePrompt).not.toContain('gamma-task-manager')
     const events = await controller.listEvents(1)
     const note = events.find((e) => e.text.includes('补入 task-manager'))
-    expect(note?.text).toContain('其他会话需重启')
+    expect(note?.text).not.toContain('重启')
     expect(sentTo(1, IPC_PUSH.event).some((e) => (e.args[0] as { text: string }).text.includes('补入 task-manager'))).toBe(true)
   })
 
@@ -1438,8 +1448,9 @@ describe('agent 需要重新登录 (TK-63)', () => {
 
   async function open(): Promise<void> {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
-    await waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    await watchTerminal('bg-alpha-triage')
+    await watchTerminal('bg-alpha-architect')
+    await watchTerminal('bg-alpha-worker-1')
   }
 
   it('会话输出认证失效：左栏标记需要登录、写事件、推送确认框状态（按 profile 分组，默认执行会话取空闲的）', async () => {
@@ -1462,6 +1473,7 @@ describe('agent 需要重新登录 (TK-63)', () => {
     // 终端就绪（I1）后注入才写出
     feed('triage', '\x1b[?2004h')
     feed('architect', '\x1b[?2004h')
+    feed('worker-1', '\x1b[?2004h')
     await controller.loginAction(1, { action: 'start', profile: 'claude-official', runner: 'alpha-worker-1' })
     expect(ptyWrites).toContain('bg-alpha-worker-1:/login\r')
     expect((await loginView()).profiles[0]).toMatchObject({ phase: 'waiting', runner: 'alpha-worker-1' })
@@ -1508,7 +1520,7 @@ describe('游离会话（TK-70 接线）', () => {
 describe('提示词落后的会话自动重启（TK-65 接线）', () => {
   it('窗口里的终端输入被记为用户键入（自动重启据此避开）；app 自己的注入不算', async () => {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-worker-1')).toBe(true))
+    await watchTerminal('bg-alpha-worker-1')
     expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeUndefined()
     await controller.ptyWrite(1, 'alpha-worker-1', 'ls\r') // 未进入干预：被拒绝，也不算用户键入
     expect(controller.ptyHub.lastUserInputAt('alpha-worker-1')).toBeUndefined()
@@ -1615,7 +1627,7 @@ describe('图片附件 (TK-57)', () => {
 
   it('sendUserInput 带附件：user_input 事件记录 attachments，注入 triage 的文本在正文后追加附件小节', async () => {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await watchTerminal('bg-alpha-triage')
     ptyData.get('bg-alpha-triage')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     const a = await controller.saveAttachment(1, png, 'image/png')
     await controller.sendUserInput(1, '看这张图 [Image #1]', [{ n: 1, path: a.path, mime: a.mime }])
@@ -1627,7 +1639,7 @@ describe('图片附件 (TK-57)', () => {
 
   it('重发沿用原消息的附件；没有附件的消息事件上没有 attachments 字段', async () => {
     await controller.openProject(1, 'alpha')
-    await waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    await watchTerminal('bg-alpha-triage')
     ptyData.get('bg-alpha-triage')?.('\x1b[?2004h') // 终端就绪（I1）后注入才写出
     await controller.sendUserInput(1, '普通消息')
     expect((await controller.listEvents(1)).find((e) => e.text === '普通消息')).not.toHaveProperty('attachments')
@@ -2123,5 +2135,215 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.openProject(1, 'alpha')
     await controller.restartAllSessions(1)
     expect(started.map((s) => s.name).sort()).toEqual(ROLES.map((r) => `alpha-${r}`).sort())
+  })
+})
+
+describe('任务执行时段（TK-103）', () => {
+  const MIN = 60_000
+  const tm = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-worker-1:'))
+  const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+  /** 一个本机时区 12:00 的时刻（窗口 18:00-09:00 之外）与 19:00（窗口之内） */
+  const noon = new Date(2026, 10, 17, 12, 0, 0).getTime()
+  const evening = new Date(2026, 10, 17, 19, 0, 0).getTime()
+
+  async function setup(): Promise<string> {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-worker-1')
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h')
+    const b = await board()
+    const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
+    await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
+    return t?.id ?? ''
+  }
+
+  it('窗口结束时注入暂停通知给负责人一次；窗口内不打扰；review 状态不处理', async () => {
+    const id = await setup()
+    await controller.checkSchedules(evening) // 窗口内
+    expect(tm().some((w) => w.includes('执行时段已结束'))).toBe(false)
+    await controller.checkSchedules(noon) // 窗口已结束
+    await vi.waitFor(() => expect(tm().filter((w) => w.includes(`${id} 的执行时段已结束（18:00–09:00）`))).toHaveLength(1))
+    await controller.checkSchedules(noon + MIN) // 不重复
+    expect(tm().filter((w) => w.includes('执行时段已结束'))).toHaveLength(1)
+    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.ref === id && e.text.includes('执行时段已结束'))).toBe(true))
+
+    // review 中的任务：不处理
+    const b = await board()
+    await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
+    ptyWrites = []
+    await controller.checkSchedules(noon + 30 * MIN)
+    expect(tm()).toEqual([])
+  })
+
+  it('通知 10 分钟后仍是 in_progress：写一条告警事件（不强制终止），只告警一次；释放后清除记录', async () => {
+    const id = await setup()
+    await controller.checkSchedules(noon)
+    await controller.checkSchedules(noon + 9 * MIN)
+    const warns = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.text.includes('执行时段已结束仍在执行')).map((e) => e.text)
+    expect(await warns()).toEqual([])
+    await controller.checkSchedules(noon + 11 * MIN)
+    await vi.waitFor(async () => expect(await warns()).toHaveLength(1))
+    expect((await warns())[0]).toContain(id)
+    await controller.checkSchedules(noon + 40 * MIN)
+    expect(await warns()).toHaveLength(1)
+    // 释放后记录清除：下个窗口结束时重新通知
+    const b = await board()
+    await b?.updateTask(id, 'alpha-worker-1', { status: 'todo', note: '窗口结束，释放' })
+    await controller.checkSchedules(noon + 50 * MIN)
+    await b?.claimTask(id, 'alpha-worker-1', 'task/x')
+    ptyWrites = []
+    await controller.checkSchedules(noon + 60 * MIN)
+    await vi.waitFor(() => expect(tm().some((w) => w.includes('执行时段已结束'))).toBe(true))
+  })
+})
+
+describe('会话版本含 MCP 工具定义版本（TK-106）', () => {
+  const recordVersion = async (): Promise<string | undefined> => {
+    const rec = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { promptVersion?: string }>
+    return rec['alpha-worker-1']?.promptVersion
+  }
+
+  it('启动时记录的版本 = 提示词哈希 + 工具版本；工具版本变化后重启记录随之变化（落后的会话会被标为需重启）', async () => {
+    controller.dispose()
+    controller = makeController({ toolsVersion: async () => 'tools-v1' })
+    controller.windowClosed(1)
+    await controller.openProject(1, 'alpha')
+    await controller.restartAllSessions(1)
+    expect(await recordVersion()).toMatch(/^[0-9a-f]+\+tools-v1$/)
+
+    controller.dispose()
+    controller = makeController({ toolsVersion: async () => 'tools-v2' })
+    controller.windowClosed(1)
+    await controller.openProject(1, 'alpha')
+    await controller.restartAllSessions(1)
+    expect(await recordVersion()).toMatch(/^[0-9a-f]+\+tools-v2$/)
+  })
+})
+
+describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
+  const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+
+  it('设置 / 清除执行时段与 notBefore，写进展与事件（actor=user）；非法窗口报错；非 todo 不能改 notBefore', async () => {
+    await controller.openProject(1, 'alpha')
+    const b = await board()
+    const t = await b?.createTask({ title: 'TK 压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    const id = t?.id ?? ''
+    const nb = new Date(2026, 10, 17, 18, 0).toISOString()
+    await controller.updateTaskTiming(1, id, { schedule: { window: '18:00-09:00' }, notBefore: nb })
+    let cur = await b?.getTask(id)
+    expect(cur).toMatchObject({ schedule: { window: '18:00-09:00' }, notBefore: nb })
+    expect(cur?.body).toContain('user：执行时段 无 → 18:00–09:00')
+    expect((await controller.listEvents(1)).some((e) => e.ref === id && e.actor === 'user' && e.text.includes('更新任务'))).toBe(true)
+    await controller.updateTaskTiming(1, id, { schedule: null, notBefore: null })
+    cur = await b?.getTask(id)
+    expect(cur?.schedule).toBeUndefined()
+    expect(cur?.notBefore).toBeUndefined()
+    await expect(controller.updateTaskTiming(1, id, { schedule: { window: 'bad' } })).rejects.toThrow('HH:MM-HH:MM')
+    await b?.claimTask(id, 'alpha-worker-1', 'task/x')
+    await expect(controller.updateTaskTiming(1, id, { notBefore: nb })).rejects.toThrow('只有 todo')
+    await controller.updateTaskTiming(1, id, { schedule: { window: '20:00-06:00' } }) // 执行中的任务仍可改执行时段
+    expect((await b?.getTask(id))?.schedule).toEqual({ window: '20:00-06:00' })
+  })
+})
+
+describe('终端 attach 按需建立（TK-116）', () => {
+  const MIN = 60_000
+  const attached = (): string[] => controller.ptyHub.attachedNames().sort()
+  const roles = ['triage', 'architect', 'worker-1', 'reviewer', 'task-manager']
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('打开项目后没有终端被看：不挂载任何 attach，会话状态识别不受影响', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(attached()).toEqual([])
+    expect(ptyData.size).toBe(0)
+    // 状态来自 claude agents 轮询，与 attach 无关
+    expect((await controller.getSessions(1)).every((x) => x.status === 'idle')).toBe(true)
+  })
+
+  it('依次看 5 个会话：除正在看的外最多保留 3 个（LRU），最早的被断开', async () => {
+    await controller.openProject(1, 'alpha')
+    for (const r of roles) {
+      await controller.setTerminalViewed(1, `alpha-${r}`)
+      vi.setSystemTime(Date.now() + 1000) // 使用顺序可区分
+    }
+    await controller.setTerminalViewed(1, 'alpha-task-manager')
+    expect(attached()).toHaveLength(4)
+    expect(attached()).toContain('alpha-task-manager') // 正在看的
+    expect(attached()).not.toContain('alpha-triage') // 最早看的被淘汰
+  })
+
+  it('离开后超过 5 分钟断开；重新选中先显示缓存的内容，attach 重新建立后继续接收输出', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('第一屏')
+    await controller.setTerminalViewed(1, null)
+    vi.setSystemTime(Date.now() + 4 * MIN)
+    await controller.setTerminalViewed(1, null)
+    expect(attached()).toEqual(['alpha-triage']) // 5 分钟内仍保留（切回来秒开）
+    vi.setSystemTime(Date.now() + 2 * MIN)
+    await controller.setTerminalViewed(1, null)
+    expect(attached()).toEqual([]) // 断开（bg 会话本身不受影响）
+    expect((await controller.getSessions(1)).find((x) => x.role === 'triage')?.status).toBe('idle')
+    expect(await controller.ptySnapshot(1, 'alpha-triage')).toBe('第一屏') // 缓存的最近输出还在
+
+    ptyData.delete('bg-alpha-triage')
+    await watchTerminal('bg-alpha-triage')
+    expect(attached()).toEqual(['alpha-triage'])
+    ptyData.get('bg-alpha-triage')?.('重绘')
+    expect(await controller.ptySnapshot(1, 'alpha-triage')).toBe('第一屏重绘')
+  })
+
+  it('设置 terminalAttach.idleMin / maxResident 生效', async () => {
+    controller.dispose()
+    controller = makeController({ settings: { terminalAttach: { idleMin: 1, maxResident: 1 } } })
+    await controller.openProject(1, 'alpha')
+    for (const r of ['triage', 'architect', 'worker-1']) {
+      await controller.setTerminalViewed(1, `alpha-${r}`)
+      vi.setSystemTime(Date.now() + 1000)
+    }
+    await controller.setTerminalViewed(1, 'alpha-worker-1')
+    expect(attached()).toEqual(['alpha-architect', 'alpha-worker-1'])
+    vi.setSystemTime(Date.now() + 2 * MIN)
+    await controller.setTerminalViewed(1, null)
+    expect(attached()).toEqual([])
+  })
+
+  it('已断开的 triage 收到用户输入：按需重新挂载，就绪后写出（不丢消息）', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    await controller.setTerminalViewed(1, null)
+    vi.setSystemTime(Date.now() + 10 * MIN)
+    await controller.setTerminalViewed(1, null)
+    expect(attached()).toEqual([])
+    ptyData.delete('bg-alpha-triage')
+    await controller.sendUserInput(1, '请看一下 TK-9')
+    await vi.waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true)) // 待注入 → 挂载
+    expect(ptyWrites.some((w) => w.includes('请看一下 TK-9'))).toBe(false) // 就绪（I1）前不写
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+    await vi.waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-triage:') && w.includes('请看一下 TK-9'))).toBe(true))
+  })
+
+  it('attach 在执行统计里带来源标签（pty:attach:<原因>），便于观察是否频繁重连', async () => {
+    resetExecStats()
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-worker-1')
+    expect(execSnapshot().bySource.find((x) => x.source === 'pty:attach:view')?.count).toBe(1)
+  })
+
+  it('窗口关闭后不再算"正在看"', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-worker-1')
+    controller.windowClosed(1)
+    vi.setSystemTime(Date.now() + 10 * MIN)
+    await controller.openProject(2, 'alpha')
+    await controller.setTerminalViewed(2, null)
+    expect(attached()).toEqual([])
   })
 })

@@ -1,11 +1,12 @@
 import type { SessionRuntime, SessionStatus, Task } from '../../shared/types'
 import { taskFilterSummary } from '../../shared/roles'
+import { inWindow } from '../../shared/schedule'
 
 /** 兜底间隔：状态不变时，同时存在闲置 worker 与 todo 任务，每 10 分钟再提醒一次。 */
 export const DISPATCH_FALLBACK_MS = 10 * 60_000
 
 /** 占用 worker 的任务状态（review 中的不算占用）。 */
-const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'claimed', 'rejected'])
+export const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'claimed', 'rejected'])
 
 export interface DispatchWorker {
   name: string
@@ -18,19 +19,26 @@ export interface IdleWorker extends DispatchWorker {
 }
 
 /** 闲置 worker：会话 idle，且名下没有 in_progress / claimed / rejected 任务。 */
-export function idleWorkers(workers: readonly DispatchWorker[], sessions: readonly SessionRuntime[], tasks: readonly Task[]): IdleWorker[] {
+export function idleWorkers(
+  workers: readonly DispatchWorker[],
+  sessions: readonly SessionRuntime[],
+  tasks: readonly Task[],
+  /** 版本落后、正等待在任务边界重启的 worker 暂不接新任务（TK-107）；自动重启关闭时不应跳过（否则永远派不出去） */
+  skipStale = false
+): IdleWorker[] {
   const status = new Map(sessions.map((s) => [s.name, s.status]))
+  const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const busyOwners = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
-  return workers.filter((w) => status.get(w.name) === 'idle' && !busyOwners.has(w.name))
+  return workers.filter((w) => status.get(w.name) === 'idle' && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
 }
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
 
-/** 待认领任务（todo，且已过 notBefore），按优先级、再按任务号排序。 */
+/** 待认领任务（todo，已过 notBefore，且在执行时段内），按优先级、再按任务号排序。 */
 export function pendingTasks(tasks: readonly Task[], now: number = Date.now()): Task[] {
   const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
   // 暂停的任务（TK-88）在 notBefore 之前不派
-  const due = (t: Task): boolean => t.notBefore === undefined || !(Date.parse(t.notBefore) > now)
+  const due = (t: Task): boolean => (t.notBefore === undefined || !(Date.parse(t.notBefore) > now)) && inWindow(t.schedule, now) // 执行时段（TK-103）：窗口外不派
   return tasks.filter((t) => t.status === 'todo' && due(t)).sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
 }
 
@@ -68,9 +76,10 @@ export interface WorkerInfo extends DispatchWorker {
 }
 
 /** worker_list 的输出：每个 worker 的会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置。 */
-export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[]): string {
+export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[], autoRestartStale = true): string {
   if (workers.length === 0) return '（项目中还没有 worker）'
-  const idle = new Set(idleWorkers(workers, sessions, tasks).map((w) => w.name))
+  const idle = new Set(idleWorkers(workers, sessions, tasks, autoRestartStale).map((w) => w.name))
+  const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const unfinished: ReadonlySet<Task['status']> = new Set(['claimed', 'in_progress', 'review', 'rejected'])
   return workers
     .map((w) => {
@@ -78,11 +87,16 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
       return [
         `### ${w.name}`,
         `- 模型：${w.model}`,
-        `- 状态：${w.status}`,
+        `- 状态：${w.status}${stale.has(w.name) ? '（待重启：配置 / 提示词 / 工具定义已更新，任务完成后自动重启，期间不派新任务）' : ''}`,
         `- 闲置：${idle.has(w.name) ? '是' : '否'}`,
         `- 名下未完成任务：${own.length > 0 ? own.join('、') : '（无）'}`,
         `- 取任务范围：${w.taskFilter?.trim() ? `\n${w.taskFilter.trim()}` : '通用 worker（无限制）'}`
       ].join('\n')
     })
     .join('\n\n')
+}
+
+/** 执行时段结束时注入给负责人的事件（TK-103）。 */
+export function scheduleEndMessage(taskId: string, window: string): string {
+  return `[flagship-event] ${taskId} 的执行时段已结束（${window}）：请在 5 分钟内找安全停点，终止压测 / 长时间运行的测试（确认 yes 等进程已清理），把进度提交到任务分支，然后 task_update(status="todo") 释放（app 会在下一个窗口自动再派）。`
 }

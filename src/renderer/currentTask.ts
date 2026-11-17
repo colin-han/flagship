@@ -2,6 +2,7 @@ import type { SessionRuntime, Task, TaskStatus } from '@shared/types'
 import { TASK_STATUS_LABEL } from './components/labels'
 import { isRejectionAlert } from './attention'
 import { displayStatus } from './taskDisplay'
+import { formatWindow } from '@shared/schedule'
 
 /** 算"当前任务"的状态及优先级（小的优先）：执行中 > 被打回 > 已认领 > 待合并。 */
 const RANK: Partial<Record<TaskStatus, number>> = { in_progress: 0, rejected: 1, claimed: 2, review: 3 }
@@ -39,11 +40,11 @@ export function taskChipOf(
   if (!first) return undefined
   const shown = displayStatus(first, sessions) // 历史 claimed 且负责人在忙：按"执行中"显示
   const tone = shown === 'rejected' ? (isRejectionAlert(first, now) ? 'rejected-alert' : 'rejected') : shown === 'review' ? 'review' : 'active'
-  const base = shown === 'review' ? `${first.id} 待合并` : first.id
+  const base = `${shown === 'review' ? `${first.id} 待合并` : first.id}${first.schedule ? ' ⏰' : ''}`
   return {
     text: current.length > 1 ? `${base} +${current.length - 1}` : base,
     tone,
     taskId: first.id,
-    title: current.map((t) => `${t.id} ${TASK_STATUS_LABEL[displayStatus(t, sessions)]} · ${t.title}`).join('\n')
+    title: current.map((t) => `${t.id} ${TASK_STATUS_LABEL[displayStatus(t, sessions)]} · ${t.title}${t.schedule ? `（⏰ ${formatWindow(t.schedule)}）` : ''}`).join('\n')
   }
 }
