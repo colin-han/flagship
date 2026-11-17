@@ -75,7 +75,6 @@ interface UiState {
   dismissLoading(): Promise<void>
   openLogs(): Promise<void>
   /** 增删 worker 后的提示（其他会话需重启才能看到新名单），可一键重启全部会话。 */
-  rosterNotice: string | null
   /** app 自身有新版本（仅 app 自身项目的窗口会收到）。 */
   updateState: UpdateState
   /** app 运行位置（非正式位置时显示警告横幅）；未取到为 null */
@@ -118,7 +117,6 @@ interface UiState {
   closeNewProject(): void
   reportError(message: string): void
   dismissAppError(message: string): void
-  setRosterNotice(message: string | null): void
   restartAllSessions(): Promise<void>
   installUpdate(): Promise<void>
   relaunchApp(): Promise<void>
@@ -268,7 +266,6 @@ export const useStore = create<UiState>((set, get) => {
         get().reportError(`打开日志目录失败：${errMsg(e)}`)
       }
     },
-    rosterNotice: null,
     updateState: IDLE_UPDATE,
     appLocation: null,
     async switchToInstalled() {
@@ -298,7 +295,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
           get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
@@ -539,9 +536,6 @@ export const useStore = create<UiState>((set, get) => {
       set((s) => ({ appErrors: s.appErrors.filter((m) => m !== message) }))
     },
 
-    setRosterNotice(message) {
-      set({ rosterNotice: message })
-    },
 
     async installUpdate() {
       // 状态（building / installed / failed）由主进程推送；这里只触发，并上报调用本身的失败。
@@ -588,7 +582,6 @@ export const useStore = create<UiState>((set, get) => {
     async restartAllSessions() {
       try {
         await window.flagship.restartAllSessions()
-        set({ rosterNotice: null })
       } catch (e) {
         get().reportError(`重启全部会话失败：${errMsg(e)}`)
       }

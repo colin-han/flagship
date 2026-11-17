@@ -205,8 +205,6 @@ button, select, textarea { font: inherit; color: inherit; }
 
 /* worker 配置（C3） */
 .add-worker { align-self: flex-start; margin-bottom: 6px; }
-.roster-notice { margin: 8px; padding: 8px 10px; border: 1px solid var(--orange); border-radius: 5px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
-.roster-notice-bar { display: flex; gap: 6px; }
 .worker-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .worker-form label { display: flex; flex-direction: column; gap: 4px; }
 .worker-form label > span { color: var(--text-dim); font-size: 12px; }

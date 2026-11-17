@@ -157,35 +157,6 @@ function WorkerItem({ s, current }: { s: SessionRuntime; current?: Task }): Reac
   )
 }
 
-function RosterNotice(): React.JSX.Element | null {
-  const notice = useStore((s) => s.rosterNotice)
-  const setNotice = useStore((s) => s.setRosterNotice)
-  const restartAll = useStore((s) => s.restartAllSessions)
-  const [busy, setBusy] = useState(false)
-  if (notice === null) return null
-  return (
-    <div className="roster-notice" role="status">
-      <div>{notice}</div>
-      <div className="roster-notice-bar">
-        <button
-          type="button"
-          className="btn small primary"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true)
-            void restartAll().finally(() => setBusy(false))
-          }}
-        >
-          {busy ? '重启中…' : '重启全部会话'}
-        </button>
-        <button type="button" className="btn small" onClick={() => setNotice(null)}>
-          忽略
-        </button>
-      </div>
-    </div>
-  )
-}
-
 export function RightPanel(): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const discussions = useStore((s) => s.discussions)
@@ -215,7 +186,6 @@ export function RightPanel(): React.JSX.Element {
 
   return (
     <div className="right-panel">
-      <RosterNotice />
       <Section
         title="讨论"
         total={discussionGroups.active.length}
