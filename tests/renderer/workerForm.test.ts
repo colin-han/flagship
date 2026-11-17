@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectConfig } from '@shared/types'
-import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, modelChoiceOf, resolveContextLimitChoice, resolveModel, sessionConfigOf } from '../../src/renderer/workerForm'
+import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, modelChoiceOf, resolveContextLimitChoice, resolveModel, sessionConfigOf, sessionDetailSections } from '../../src/renderer/workerForm'
 import { upsertProject } from '../../src/renderer/storeLogic'
 
 const project = (slug: string, roles: string[]): ProjectConfig => ({
@@ -62,5 +62,15 @@ describe('context 上限下拉（TK-95）', () => {
     expect(resolveContextLimitChoice(LIMIT_CUSTOM, '1.5')).toBe(1500)
     expect(resolveContextLimitChoice(LIMIT_CUSTOM, 'abc')).toBeNull()
     expect(resolveContextLimitChoice(LIMIT_CUSTOM, '')).toBeNull()
+  })
+})
+
+describe('sessionDetailSections', () => {
+  it('infra 会话不显示取任务过滤 / 当前任务 / 删除；worker 全显示', () => {
+    expect(sessionDetailSections({ role: 'triage' })).toEqual({ taskFilter: false, currentTask: false, remove: false })
+    expect(sessionDetailSections({ role: 'reviewer' })).toEqual({ taskFilter: false, currentTask: false, remove: false })
+    expect(sessionDetailSections(undefined).remove).toBe(false)
+    expect(sessionDetailSections({ role: 'worker-ui', kind: 'worker' })).toEqual({ taskFilter: true, currentTask: true, remove: true })
+    expect(sessionDetailSections({ role: 'worker-1' }).remove).toBe(true)
   })
 })

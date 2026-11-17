@@ -6,7 +6,7 @@ import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { ProjectIconView } from './ProjectIconView'
-import { memoryRef } from './labels'
+import { memoryRef, workerRef } from './labels'
 import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
@@ -73,6 +73,7 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
   const run = (action: SessionMenuAction): void => {
     onClose()
     if (action === 'memory') openDetail(memoryRef(menu.session.role))
+    else if (action === 'config') openDetail(workerRef(menu.session.name))
     else void sessionAction(menu.session.role, action)
   }
 
