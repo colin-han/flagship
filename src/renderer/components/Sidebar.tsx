@@ -6,7 +6,8 @@ import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { ProjectIconView } from './ProjectIconView'
-import { memoryRef } from './labels'
+import { memoryRef, workerRef } from './labels'
+import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../schedulerLogic'
 import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
@@ -73,6 +74,7 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
   const run = (action: SessionMenuAction): void => {
     onClose()
     if (action === 'memory') openDetail(memoryRef(menu.session.role))
+    else if (action === 'config') openDetail(workerRef(menu.session.name))
     else void sessionAction(menu.session.role, action)
   }
 
@@ -422,6 +424,46 @@ function SessionGroups({ slug, sessions }: { slug: string; sessions: SessionRunt
   )
 }
 
+/** 计划任务分组（TK-111）：列出当前项目未归档的计划任务，点击打开详情。 */
+function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
+  const schedulers = useStore((st) => st.schedulers)
+  const detailRef = useStore((st) => st.detailRef)
+  const openDetail = useStore((st) => st.openDetail)
+  const [state, setState] = useState(() => ({ slug, collapsed: loadSchedulerCollapsed(slug) }))
+  const current = state.slug === slug ? state : { slug, collapsed: loadSchedulerCollapsed(slug) }
+  if (current !== state) setState(current)
+  const list = visibleSchedulers(schedulers)
+  const toggle = (): void => {
+    saveSchedulerCollapsed(slug, !current.collapsed)
+    setState({ slug, collapsed: !current.collapsed })
+  }
+  return (
+    <div className="session-group" data-testid="scheduler-group">
+      <div className="group-head-row">
+        <button type="button" className="group-head" aria-expanded={!current.collapsed} data-testid="group-head-scheduler" onClick={toggle}>
+          <span className="caret">{current.collapsed ? '▸' : '▾'}</span>
+          <span className="group-title">Scheduler</span>
+          <span className="count">{list.length}</span>
+        </button>
+      </div>
+      {current.collapsed ? null : list.length === 0 ? (
+        <div className="empty-hint">在主入口告诉 triage“每天 … 做 …”即可创建</div>
+      ) : (
+        list.map((sc) => (
+          <div key={sc.id} className={`session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`} role="button" tabIndex={0} onClick={() => openDetail(sc.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)} title={`${sc.id} ${sc.title}`}>
+            <div className="row-main">
+              <div className="row-title">{sc.title}</div>
+              <div className="row-subtext">
+                <span>{cronToText(sc.cron)}</span> · <span className={sc.enabled ? '' : 'scheduler-off'}>{nextRunText(sc)}</span>
+              </div>
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  )
+}
+
 export function Sidebar(): React.JSX.Element {
   const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
   const projects = useStore((s) => s.projects)
@@ -572,6 +614,7 @@ export function Sidebar(): React.JSX.Element {
               ) : null}
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
+            <SchedulerGroup slug={currentSlug} />
           </>
         ) : null}
       </div>

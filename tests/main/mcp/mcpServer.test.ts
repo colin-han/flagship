@@ -12,6 +12,7 @@ import type { SessionManager } from '../../../src/main/session/sessionManager'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
+import { SchedulerService } from '../../../src/main/scheduler/schedulerService'
 import type { ProjectConfig } from '../../../src/shared/types'
 
 const TOKENS: Record<string, string> = { 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u', 'p-task-manager': 'tok-tm', 'p-triage': 'tok-t' }
@@ -35,6 +36,8 @@ let dir: string
 let events: EventLog
 let board: BoardStore
 let memory: MemoryStore
+let schedulers: SchedulerService
+let schedulerFired = 0
 let memoryChanges: string[]
 let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string }>
 let server: { close(): Promise<void> } | undefined
@@ -69,6 +72,8 @@ beforeEach(async () => {
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
   memory = new MemoryStore(dir)
+  schedulers = new SchedulerService(dir, events, board)
+  schedulerFired = 0
   memoryChanges = []
   restarts = []
   port = await freePort()
@@ -82,6 +87,8 @@ beforeEach(async () => {
         session,
         sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer', 'task-manager': 'p-task-manager', triage: 'p-triage' },
         board,
+        schedulers,
+        onSchedulerFired: () => void schedulerFired++,
         events,
         sessions,
         memory,
@@ -592,5 +599,65 @@ describe('session_restart（TK-61）', () => {
     expect(bad.content[0].text).toContain('未知的会话：nobody')
     expect(bad.content[0].text).toContain('worker')
     expect((await call(t, 'session_restart', { names: [] })).isError).toBe(true) // 至少一个
+  })
+
+  describe('scheduler_* 工具', () => {
+    const create = (c: Client, extra: Record<string, unknown> = {}): Promise<CallResult> =>
+      call(c, 'scheduler_create', { title: '每日合并', cron: '0 9 * * *', tz: 'Asia/Shanghai', task: { title: '合并 origin/develop', body: '## 背景\n合并', priority: 'P1' }, ...extra })
+
+    it('创建返回 S-n、下次触发与未来 3 次触发；记录 createdBy', async () => {
+      const c = await connect('p-task-manager')
+      const r = await create(c)
+      expect(r.isError).toBeFalsy()
+      expect(r.content[0].text).toContain('S-1')
+      expect(r.content[0].text).toContain('未来 3 次触发')
+      expect((await schedulers.get('S-1')).createdBy).toBe('p-task-manager')
+      const list = await call(c, 'scheduler_list')
+      expect(list.content[0].text).toContain('S-1')
+      const get = await call(c, 'scheduler_get', { id: 'S-1' })
+      expect(get.content[0].text).toContain('合并 origin/develop')
+    })
+
+    it('参数校验：非法 cron / 非法时区 / 非法 worker 给出清晰错误', async () => {
+      const c = await connect('p-task-manager')
+      const bad = await create(c, { cron: '*/1 * * * * *' })
+      expect(bad.isError).toBe(true)
+      expect(bad.content[0].text).toContain('5 段')
+      expect((await create(c, { cron: '99 * * * *' })).isError).toBe(true)
+      const tz = await create(c, { tz: 'Mars/Base' })
+      expect(tz.isError).toBe(true)
+      expect(tz.content[0].text).toContain('IANA')
+      const w = await create(c, { task: { title: 't', body: '', priority: 'P1', worker: 'nobody' } })
+      expect(w.isError).toBe(true)
+      expect(await schedulers.list()).toHaveLength(0)
+    })
+
+    it('triage 不能创建 / 修改 / 运行 / 删除，但可以读', async () => {
+      const tm = await connect('p-task-manager')
+      await create(tm)
+      const t = await connect('p-triage')
+      expect((await create(t)).isError).toBe(true)
+      expect((await call(t, 'scheduler_update', { id: 'S-1', enabled: false })).isError).toBe(true)
+      expect((await call(t, 'scheduler_run_now', { id: 'S-1' })).isError).toBe(true)
+      expect((await call(t, 'scheduler_delete', { id: 'S-1' })).isError).toBe(true)
+      expect((await call(t, 'scheduler_list')).content[0].text).toContain('S-1')
+    })
+
+    it('update 改 cron / 停用；run_now 生成任务并回调；delete 归档', async () => {
+      const c = await connect('p-worker')
+      await create(c)
+      const u = await call(c, 'scheduler_update', { id: 'S-1', cron: '30 8 * * 1', enabled: false })
+      expect(u.isError).toBeFalsy()
+      expect((await schedulers.get('S-1')).enabled).toBe(false)
+      expect((await call(c, 'scheduler_update', { id: 'S-1', cron: 'bad' })).isError).toBe(true)
+      const run = await call(c, 'scheduler_run_now', { id: 'S-1' })
+      expect(run.content[0].text).toContain('TK-1')
+      expect(schedulerFired).toBe(1)
+      expect((await board.getTask('TK-1')).createdBy).toBe('scheduler:S-1')
+      const del = await call(c, 'scheduler_delete', { id: 'S-1' })
+      expect(del.content[0].text).toContain('已归档')
+      expect((await call(c, 'scheduler_list')).content[0].text).toContain('无计划任务')
+      expect((await call(c, 'scheduler_update', { id: 'S-1', enabled: true })).isError).toBe(true)
+    })
   })
 })

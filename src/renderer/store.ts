@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { SleepGuardInfo, AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import type { SleepGuardInfo, AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
 import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
@@ -21,6 +21,8 @@ interface UiState {
   events: FlagshipEvent[]
   discussions: Discussion[]
   tasks: Task[]
+  /** 当前项目的计划任务（含已归档，界面按需过滤） */
+  schedulers: Scheduler[]
   /** 每次看板数据变化 +1，供看板组件（Task 13）触发重新拉取。 */
   boardRev: number
   selected: Selected
@@ -152,9 +154,9 @@ export const useStore = create<UiState>((set, get) => {
   async function loadProjectData(): Promise<void> {
     try {
       const api = window.flagship
-      const [events, discussions, tasks] = await Promise.all([api.listEvents(), api.listDiscussions(), api.listTasks()])
+      const [events, discussions, tasks, schedulers] = await Promise.all([api.listEvents(), api.listDiscussions(), api.listTasks(), api.listSchedulers()])
       set((s) => applyEvents(s, events))
-      set((s) => ({ discussions, tasks, boardRev: s.boardRev + 1 }))
+      set((s) => ({ discussions, tasks, schedulers, boardRev: s.boardRev + 1 }))
     } catch (e) {
       get().reportError(`加载项目数据失败：${errMsg(e)}`)
     } finally {
@@ -179,6 +181,7 @@ export const useStore = create<UiState>((set, get) => {
     events: [],
     discussions: [],
     tasks: [],
+    schedulers: [],
     boardRev: 0,
     selected: 'main',
     detailRef: null,
@@ -295,7 +298,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, drafts: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], newProjectOpen: false, projectSettingsOpen: false, rosterNotice: null, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
           get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
@@ -333,8 +336,8 @@ export const useStore = create<UiState>((set, get) => {
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
         api.onBoardChanged(() => {
-          Promise.all([api.listDiscussions(), api.listTasks()])
-            .then(([discussions, tasks]) => set((s) => ({ discussions, tasks, boardRev: s.boardRev + 1 })))
+          Promise.all([api.listDiscussions(), api.listTasks(), api.listSchedulers()])
+            .then(([discussions, tasks, schedulers]) => set((s) => ({ discussions, tasks, schedulers, boardRev: s.boardRev + 1 })))
             .catch((e: unknown) => get().reportError(`刷新看板失败：${errMsg(e)}`))
         }),
         api.onAppError((message) => get().reportError(message))
@@ -495,8 +498,8 @@ export const useStore = create<UiState>((set, get) => {
     },
     async refreshBoard() {
       try {
-        const [discussions, tasks] = await Promise.all([window.flagship.listDiscussions(), window.flagship.listTasks()])
-        set((s) => ({ discussions, tasks, boardRev: s.boardRev + 1 }))
+        const [discussions, tasks, schedulers] = await Promise.all([window.flagship.listDiscussions(), window.flagship.listTasks(), window.flagship.listSchedulers()])
+        set((s) => ({ discussions, tasks, schedulers, boardRev: s.boardRev + 1 }))
       } catch (e) {
         get().reportError(`刷新看板失败：${errMsg(e)}`)
       }

@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import { describeUpdater, lastMemoryChange, MEMORY_MAX_BYTES, memoryBytes, memorySizeProblem } from '../memoryLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { Markdown } from './Markdown'
+import { ClaudeMemorySection } from './ClaudeMemorySection'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -150,6 +151,7 @@ export function MemoryPanel({ role }: { role: string }): React.JSX.Element {
         ) : (
           <Markdown>{memory.content}</Markdown>
         )}
+        <ClaudeMemorySection role={role} />
       </div>
       <div className="drawer-reply">
         {error ? <div className="composer-error">{error}</div> : null}
