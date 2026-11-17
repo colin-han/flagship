@@ -1965,6 +1965,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"croner@npm:^11.0.1":
+  version: 11.0.1
+  resolution: "croner@npm:11.0.1"
+  checksum: 10c0/566ff886955b5c9ce0f2fc6450e809bc1ba47d8b8c6ffc96b5a03edbcb7c7ed788ff824d28975204dba54994d62922de7b940f6fe19c5a3b048d131d475080fa
+  languageName: node
+  linkType: hard
+
 "cross-spawn@npm:^7.0.1, cross-spawn@npm:^7.0.5, cross-spawn@npm:^7.0.6":
   version: 7.0.6
   resolution: "cross-spawn@npm:7.0.6"
@@ -2724,6 +2731,7 @@ __metadata:
     "@xterm/addon-fit": "npm:^0.11.0"
     "@xterm/headless": "npm:^6.0.0"
     "@xterm/xterm": "npm:^6.0.0"
+    croner: "npm:^11.0.1"
     electron: "npm:^45.3.1"
     electron-builder: "npm:26.18.0"
     electron-vite: "npm:^6.0.0"

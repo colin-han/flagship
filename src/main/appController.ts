@@ -46,6 +46,7 @@ import type {
   SystemLoadInfo,
   SettingsPatch,
   Task,
+  Scheduler,
   WorktreeSetup
 } from '../shared/types'
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
@@ -112,6 +113,7 @@ import { StaleRestarter } from './staleRestart'
 import type { LoginAction, LoginView } from '../shared/login'
 import type { GateView } from '../shared/restartGate'
 import { BoardStore } from './store/boardStore'
+import { SchedulerService } from './scheduler/schedulerService'
 import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
 import { countUnfinishedForSleep, SleepGuard, type SleepBlocker } from './sleepGuard'
@@ -127,6 +129,8 @@ const REVIEW_CHECK_MS = 60_000
 /** 执行时段结束后，负责人仍未释放任务多久就告警 */
 const SCHEDULE_GRACE_MS = 10 * 60_000
 const STALE_CHECK_MS = 15_000
+/** 计划任务到期检查间隔：每次只读 schedulers 目录里的几个小文件，不开高频轮询 */
+const SCHEDULER_CHECK_MS = 30_000
 const CONTEXT_CHECK_MS = 15_000
 
 /** 本地 MCP 服务自检：服务在响应（未认证请求会得到 401）即视为正常；连接失败 / 超时视为异常。 */
@@ -263,6 +267,8 @@ interface ProjectContext {
   configChain: Promise<unknown>
   events: EventLog
   board: BoardStore
+  /** 计划任务（scheduler）：存储与到点生成任务 */
+  schedulers: SchedulerService
   sessions: SessionManager
   bridge: TriageBridge
   lastBridgeError?: string
@@ -296,7 +302,10 @@ const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
   'task_created',
   'task_updated',
   'merge_requested',
-  'merge_result'
+  'merge_result',
+  'scheduler_created',
+  'scheduler_updated',
+  'scheduler_run'
 ])
 
 function errMsg(e: unknown): string {
@@ -353,6 +362,8 @@ export class AppController {
   private readonly dispatchState = new Map<string, { signature: string; at: number }>()
   private checkingDispatch = false
   private checkingSchedules = false
+  private checkingSchedulers = false
+  private schedulerTimer: ReturnType<typeof setInterval> | undefined
   /** 已通知窗口结束的任务（key = slug:任务号）：通知时刻与是否已告警 */
   private readonly scheduleState = new Map<string, { noticeAt: number; warned: boolean }>()
   private checkingReleased = false
@@ -722,7 +733,7 @@ export class AppController {
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
       onError: (m) => console.error(`[自动重启] ${m}`)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board), sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
     return ctx
   }
 
@@ -1840,6 +1851,58 @@ export class AppController {
     }
   }
 
+  /** 开始定期检查到期的计划任务（scheduler）；第一次检查就处理 app 关闭期间错过的触发（只补一次）。 */
+  startSchedulers(): void {
+    if (this.schedulerTimer) return
+    this.schedulerTimer = setInterval(() => void this.checkSchedulers(), SCHEDULER_CHECK_MS)
+    void this.checkSchedulers()
+  }
+
+  /** 检查并触发到期的计划任务；有新任务生成时立即检查派单。 */
+  async checkSchedulers(): Promise<void> {
+    if (this.checkingSchedulers) return
+    this.checkingSchedulers = true
+    try {
+      let created = false
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          const fired = await ctx.schedulers.tick()
+          if (fired.some((f) => f.result.task)) created = true
+        } catch (e) {
+          console.error(`[计划任务] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e))
+        }
+      }
+      if (created) await this.checkDispatch()
+    } finally {
+      this.checkingSchedulers = false
+    }
+  }
+
+  // ---- 计划任务（scheduler）：界面 IPC ----
+
+  listSchedulers(windowId: WindowId): Promise<Scheduler[]> {
+    return this.requireBound(windowId).schedulers.list({ includeArchived: true })
+  }
+
+  getScheduler(windowId: WindowId, id: string): Promise<Scheduler> {
+    return this.requireBound(windowId).schedulers.get(id)
+  }
+
+  setSchedulerEnabled(windowId: WindowId, id: string, enabled: boolean): Promise<Scheduler> {
+    return this.requireBound(windowId).schedulers.update(id, USER, { enabled })
+  }
+
+  async runSchedulerNow(windowId: WindowId, id: string): Promise<{ taskId?: string; skipped?: string }> {
+    const r = await this.requireBound(windowId).schedulers.runNow(id, USER)
+    if (r.task) void this.checkDispatch()
+    return { taskId: r.task?.id, skipped: r.skipped }
+  }
+
+  archiveScheduler(windowId: WindowId, id: string): Promise<Scheduler> {
+    return this.requireBound(windowId).schedulers.archive(id, USER)
+  }
+
   private async scheduleOf(ctx: ProjectContext, now: number): Promise<void> {
     const slug = ctx.cfg.slug
     const tasks = await ctx.board.listTasks()
@@ -2654,6 +2717,8 @@ export class AppController {
       session,
       sessionNames: ctx.sessionNames,
       board: ctx.board,
+      schedulers: ctx.schedulers,
+      onSchedulerFired: () => void this.checkDispatch(),
       events: ctx.events,
       sessions: ctx.sessions,
       memory: ctx.memory,
@@ -2679,6 +2744,8 @@ export class AppController {
     this.watchdogTimer = undefined
     if (this.staleTimer) clearInterval(this.staleTimer)
     this.staleTimer = undefined
+    if (this.schedulerTimer) clearInterval(this.schedulerTimer)
+    this.schedulerTimer = undefined
     this.cost.dispose()
     this.sleepGuard.dispose()
     if (this.sleepTimer) clearInterval(this.sleepTimer)

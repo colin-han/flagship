@@ -18,6 +18,7 @@ import type {
   ExecStatsView,
   SystemLoadInfo,
   WatchdogThresholds,
+  Scheduler,
   WorktreeSetup
 } from './types'
 import type { GateView } from './restartGate'
@@ -233,6 +234,12 @@ export interface FlagshipApi {
   markTaskReleased(taskId: string): Promise<void>
   /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
+  /** 计划任务（scheduler）：列表（含已归档）/ 详情 / 启用·停用 / 立即运行 / 归档 */
+  listSchedulers(): Promise<Scheduler[]>
+  getScheduler(id: string): Promise<Scheduler>
+  setSchedulerEnabled(id: string, enabled: boolean): Promise<Scheduler>
+  runSchedulerNow(id: string): Promise<{ taskId?: string; skipped?: string }>
+  archiveScheduler(id: string): Promise<Scheduler>
   /** 加载失败后重试 */
   retryLoading(): Promise<void>
   /** 放弃加载（失败页【打开其他项目】）：清除加载状态，回到项目选择界面 */
@@ -363,6 +370,11 @@ export const IPC = {
   gitFetch: 'flagship:gitFetch',
   markTaskReleased: 'flagship:markTaskReleased',
   updateTaskTiming: 'flagship:updateTaskTiming',
+  listSchedulers: 'flagship:listSchedulers',
+  getScheduler: 'flagship:getScheduler',
+  setSchedulerEnabled: 'flagship:setSchedulerEnabled',
+  runSchedulerNow: 'flagship:runSchedulerNow',
+  archiveScheduler: 'flagship:archiveScheduler',
   retryLoading: 'flagship:retryLoading',
   dismissLoading: 'flagship:dismissLoading',
   openLogs: 'flagship:openLogs',
