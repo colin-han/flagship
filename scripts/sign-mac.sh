@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用本机自签名证书给 .app 签名（由 scripts/after-pack.cjs 在打包后调用）。
+# 用本机自签名证书给 .app 签名（由 scripts/after-pack.mjs 在打包后调用）。
 # 用法：bash scripts/sign-mac.sh <App 路径> <appId>
 # 证书不存在时保持 ad-hoc 签名并警告，绝不让构建 / 发布失败。
 # 环境变量：FLAGSHIP_SIGN_IDENTITY 证书名（默认 "Flagship Local Signing"）；
