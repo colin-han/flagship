@@ -92,3 +92,13 @@ describe('taskChipOf', () => {
     expect(taskChipOf(t, { name: W }, sess('idle'))?.title).toBe('TK-9 已认领（未开始） · title-TK-9')
   })
 })
+
+describe('执行时段标注（TK-103）', () => {
+  it('左栏任务号旁加 ⏰，悬停显示窗口', () => {
+    const t = { ...task('TK-79', 'in_progress', W), schedule: { window: '18:00-09:00' } }
+    const chip = taskChipOf([t], { name: W }, sess('busy'))
+    expect(chip?.text).toBe('TK-79 ⏰')
+    expect(chip?.title).toContain('⏰ 18:00–09:00')
+    expect(taskChipOf([task('TK-1', 'in_progress', W)], { name: W }, sess('busy'))?.text).toBe('TK-1')
+  })
+})

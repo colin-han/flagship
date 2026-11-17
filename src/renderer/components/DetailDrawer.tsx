@@ -33,6 +33,8 @@ import {
 } from '../drawerLogic'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
+import { scheduleBadge } from '../scheduleLogic'
+import { useNow } from '../useNow'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -165,6 +167,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [markError, setMarkError] = useState<string | null>(null)
   const hasRelease = releaseBranch !== undefined
+  const schedule = scheduleBadge(t, useNow())
   return (
     <>
       <div className="drawer-meta">
@@ -172,6 +175,11 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         <Field label="优先级">{t.priority}</Field>
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
         {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
+        {schedule ? (
+          <Field label="执行时段">
+            <span title={schedule.title}>{schedule.text}</span>
+          </Field>
+        ) : null}
         <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
         <Field label="发起">{person(t.createdBy)}</Field>
         {t.mergeCommit ? <Field label="合并提交"><span className="mono">{shortCommit(t.mergeCommit)}</span>{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}

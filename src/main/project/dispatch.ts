@@ -1,5 +1,6 @@
 import type { SessionRuntime, SessionStatus, Task } from '../../shared/types'
 import { taskFilterSummary } from '../../shared/roles'
+import { inWindow } from '../../shared/schedule'
 
 /** 兜底间隔：状态不变时，同时存在闲置 worker 与 todo 任务，每 10 分钟再提醒一次。 */
 export const DISPATCH_FALLBACK_MS = 10 * 60_000
@@ -26,11 +27,11 @@ export function idleWorkers(workers: readonly DispatchWorker[], sessions: readon
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
 
-/** 待认领任务（todo，且已过 notBefore），按优先级、再按任务号排序。 */
+/** 待认领任务（todo，已过 notBefore，且在执行时段内），按优先级、再按任务号排序。 */
 export function pendingTasks(tasks: readonly Task[], now: number = Date.now()): Task[] {
   const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
   // 暂停的任务（TK-88）在 notBefore 之前不派
-  const due = (t: Task): boolean => t.notBefore === undefined || !(Date.parse(t.notBefore) > now)
+  const due = (t: Task): boolean => (t.notBefore === undefined || !(Date.parse(t.notBefore) > now)) && inWindow(t.schedule, now) // 执行时段（TK-103）：窗口外不派
   return tasks.filter((t) => t.status === 'todo' && due(t)).sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
 }
 
@@ -85,4 +86,9 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
       ].join('\n')
     })
     .join('\n\n')
+}
+
+/** 执行时段结束时注入给负责人的事件（TK-103）。 */
+export function scheduleEndMessage(taskId: string, window: string): string {
+  return `[flagship-event] ${taskId} 的执行时段已结束（${window}）：请在 5 分钟内找安全停点，终止压测 / 长时间运行的测试（确认 yes 等进程已清理），把进度提交到任务分支，然后 task_update(status="todo") 释放（app 会在下一个窗口自动再派）。`
 }

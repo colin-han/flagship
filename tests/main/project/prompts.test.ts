@@ -140,6 +140,14 @@ describe('collaboration rules in prompts (R20)', () => {
     }
   })
 
+  it('worker 提示词说明带执行时段的任务：先查时间、临近窗口结束不再启动压测、收到结束事件后释放 (TK-103)', () => {
+    const out = renderPrompt('worker-1', vars)
+    expect(out).toContain('带执行时段的任务')
+    expect(out).toContain('不足 30 分钟')
+    expect(out).toContain('执行时段已结束')
+    expect(out).toContain('task_update(id, status="todo"')
+  })
+
   it('reviewer 检查前台执行加 20 分钟超时并按改动分档 (TK-75)', () => {
     const out = renderPrompt('reviewer', vars)
     expect(out).toContain('20 分钟超时')

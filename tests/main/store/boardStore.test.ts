@@ -279,6 +279,32 @@ describe('discussions', () => {
     expect((await board.replyDiscussion('D-1', 'user', '定了', 'settled', { answerIfNeedsUser: true })).status).toBe('settled')
   })
 
+  describe('执行时段（TK-103）', () => {
+    it('创建时可设（窗口规范化）；不合法的窗口 / 时区被拒绝', async () => {
+      const t = await board.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'pm', schedule: { window: '18:00-9:00', tz: 'Asia/Shanghai' } })
+      expect(t.schedule).toEqual({ window: '18:00-09:00', tz: 'Asia/Shanghai' })
+      expect((await board.getTask(t.id)).schedule).toEqual({ window: '18:00-09:00', tz: 'Asia/Shanghai' }) // 已持久化
+      expect((await events.list()).at(-1)?.text).toContain('执行时段 18:00–09:00')
+      await expect(board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'pm', schedule: { window: '25:00-09:00' } })).rejects.toThrow('HH:MM-HH:MM')
+    })
+
+    it('updateTask：设置 / 修改 / 清除（null）都写进展；不传不变；认领与释放后保留', async () => {
+      const t = await board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'pm' })
+      expect((await board.updateTask(t.id, 'pm', { schedule: { window: '18:00-09:00' } })).schedule).toEqual({ window: '18:00-09:00' })
+      const changed = await board.updateTask(t.id, 'pm', { schedule: { window: '20:00-06:00' } })
+      expect(changed.body).toContain('执行时段 18:00–09:00 → 20:00–06:00')
+      await board.claimTask(t.id, 'w1', 'task/x')
+      const released = await board.updateTask(t.id, 'w1', { status: 'todo', note: '窗口结束' })
+      expect(released.schedule).toEqual({ window: '20:00-06:00' })
+      const kept = await board.updateTask(t.id, 'pm', { priority: 'P0' })
+      expect(kept.schedule).toEqual({ window: '20:00-06:00' })
+      const cleared = await board.updateTask(t.id, 'pm', { schedule: null })
+      expect(cleared.schedule).toBeUndefined()
+      expect(cleared.body).toContain('执行时段 20:00–06:00 → 无')
+      await expect(board.updateTask(t.id, 'pm', { schedule: { window: 'bad' } })).rejects.toThrow('HH:MM-HH:MM')
+    })
+  })
+
   describe('任务暂停 / 释放（TK-88）', () => {
     const start = async (worker?: string): Promise<string> => {
       const t = await board.createTask({ title: '做按钮', body: '## 背景', priority: 'P1', createdBy: 'architect', ...(worker ? { worker } : {}) })

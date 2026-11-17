@@ -99,6 +99,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
+  const scheduleInput = z.object({ window: z.string(), tz: z.string().optional() })
+  /** 执行时段（TK-103）只有 task-manager 与 architect 能设置 / 清除。 */
+  const assertScheduleSetter = (): void => {
+    const me = callerRole()
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 task-manager 与 architect 可以设置或清除任务的执行时段')
+  }
+
   /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage。 */
   const RESTART_CALLERS: readonly string[] = ['task-manager', 'triage']
   const callerRole = (): string | undefined => Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
@@ -231,13 +238,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'task_create',
     {
-      description: '创建任务；worker（可选）指定执行者（worker 会话名或角色名），指定后只有它能认领',
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), worker: z.string().optional() }
+      description:
+        '创建任务；worker（可选）指定执行者（worker 会话名或角色名），指定后只有它能认领；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停',
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), worker: z.string().optional(), schedule: scheduleInput.optional() }
     },
-    ({ title, body, priority, worker }) =>
+    ({ title, body, priority, worker, schedule }) =>
       guarded(async () => {
-        const t = await board.createTask({ title, body, priority, createdBy: session, worker: resolveWorker(worker) })
-        return `已创建任务 ${t.id}（${t.priority}${t.worker ? `，指定 ${t.worker}` : ''}）`
+        if (schedule?.window.trim()) assertScheduleSetter()
+        const t = await board.createTask({ title, body, priority, createdBy: session, worker: resolveWorker(worker), ...(schedule?.window.trim() ? { schedule } : {}) })
+        return `已创建任务 ${t.id}（${t.priority}${t.worker ? `，指定 ${t.worker}` : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}）`
       })
   )
 
@@ -252,7 +261,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}`
               )
               .join('\n')
       })
@@ -271,6 +280,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.assignee) lines.push(`负责人：${t.assignee}`)
         if (t.worker) lines.push(`指定执行者：${t.worker}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
+        if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         return `${lines.join('\n')}\n\n${t.body}`
@@ -296,7 +306,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -304,11 +314,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         priority: z.enum(['P0', 'P1', 'P2']).optional(),
         title: z.string().min(1).optional(),
         worker: z.string().optional(),
-        notBefore: z.string().optional()
+        notBefore: z.string().optional(),
+        schedule: scheduleInput.optional()
       }
     },
-    ({ id, status, note, priority, title, worker, notBefore }) =>
+    ({ id, status, note, priority, title, worker, notBefore, schedule }) =>
       guarded(async () => {
+        if (schedule) assertScheduleSetter()
         if (status === 'todo') {
           // 释放（暂停）：负责人本人、task-manager、architect 可以做（TK-88）。
           const cur = await board.getTask(id)
@@ -317,6 +329,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         }
         const t = await board.updateTask(id, session, {
           notBefore,
+          ...(schedule ? { schedule: schedule.window.trim() === '' ? null : schedule } : {}),
           status: status as TaskStatus | undefined,
           note,
           priority,
