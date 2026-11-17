@@ -13,6 +13,11 @@ describe('idleWorkers', () => {
     expect(idleWorkers(workers, sessions, []).map((w) => w.name)).toEqual(['w1', 'ui'])
     expect(idleWorkers(workers, [sess('w1', 'busy'), sess('ui', 'offline')], []).length).toBe(0)
   })
+  it('休眠的 worker 算闲置（派单时自动唤醒）；有占用任务的休眠 worker 不算', () => {
+    const sessions = [sess('w1', 'dormant'), sess('ui', 'dormant')]
+    expect(idleWorkers(workers, sessions, []).map((w) => w.name)).toEqual(['w1', 'ui'])
+    expect(idleWorkers(workers, sessions, [task('TK-9', { status: 'in_progress', assignee: 'w1' })]).map((w) => w.name)).toEqual(['ui'])
+  })
   it('in_progress / claimed / rejected 占用，review 不占用', () => {
     const sessions = [sess('w1', 'idle'), sess('ui', 'idle')]
     for (const status of ['in_progress', 'claimed', 'rejected'] as const) {
@@ -93,6 +98,12 @@ describe('workerListText', () => {
     expect(text).toContain('### w1\n- 模型：opus\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-1[in_progress]')
     expect(text).toContain('### off\n- 模型：sonnet\n- 状态：offline\n- 闲置：否')
     expect(text).toContain('通用 worker（无限制）')
+  })
+  it('休眠的 worker：标注可派单、派单时自动唤醒，且算闲置', () => {
+    const d = [{ name: 'sleepy', model: 'sonnet', status: 'dormant' as const }]
+    const text = workerListText(d, [sess('sleepy', 'dormant')], [])
+    expect(text).toContain('状态：dormant（休眠：空闲被回收，可派单，派单时自动唤醒）')
+    expect(text).toContain('闲置：是')
   })
   it('review 中的任务列出但不占用闲置', () => {
     expect(workerListText(ws, sessions, [task('TK-2', { status: 'review', assignee: 'ui' })])).toContain('闲置：是\n- 名下未完成任务：TK-2[review]')

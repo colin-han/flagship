@@ -7,7 +7,7 @@ const at = (status: SessionStatus): { status: SessionStatus } => ({ status })
 describe('isRunning', () => {
   it('offline / failed 不算运行，其余算', () => {
     for (const s of ['busy', 'idle', 'waiting', 'starting'] as const) expect(isRunning(at(s))).toBe(true)
-    for (const s of ['offline', 'failed'] as const) expect(isRunning(at(s))).toBe(false)
+    for (const s of ['offline', 'failed', 'dormant'] as const) expect(isRunning(at(s))).toBe(false) // 休眠：有活时自动唤醒，菜单只提供启动
   })
 })
 

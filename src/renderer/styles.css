@@ -74,6 +74,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .dot-busy { background: var(--orange); }
 .dot-idle { background: var(--green); }
 .dot-offline { background: var(--gray); }
+.dot-dormant { background: var(--gray); opacity: 0.55; }
 .dot-failed { background: var(--red); }
 .dot-waiting { background: var(--blue); }
 .dot-starting { background: var(--yellow); }

@@ -46,6 +46,8 @@ export interface SessionInjectorOptions {
   isReady?: () => boolean
   /** 写入失败时回调（该条保留在队首，待下次 flush 重试） */
   onError?: (e: unknown) => void
+  /** 会话休眠（空闲被守护进程回收）时唤醒它；唤醒后状态变 idle，由 flush 再次触发写出（TK-125） */
+  wake?: () => void
 }
 
 /**
@@ -76,7 +78,9 @@ export class SessionInjector {
     this.flushing = true
     try {
       while (this.queue.length > 0) {
-        if (this.opts.getStatus() !== 'idle') return
+        const status = this.opts.getStatus()
+        if (status === 'dormant') this.opts.wake?.()
+        if (status !== 'idle') return
         if (this.opts.isReady && !this.opts.isReady()) return
         try {
           this.opts.write(this.opts.sessionName, wrapInput(this.queue[0].text))

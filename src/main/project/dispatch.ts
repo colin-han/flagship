@@ -19,7 +19,7 @@ export interface IdleWorker extends DispatchWorker {
   taskFilter?: string
 }
 
-/** 闲置 worker：会话 idle，且名下没有 in_progress / claimed / rejected 任务。 */
+/** 闲置 worker：会话 idle（或休眠：派单时自动唤醒），且名下没有 in_progress / claimed / rejected 任务。 */
 export function idleWorkers(
   workers: readonly DispatchWorker[],
   sessions: readonly SessionRuntime[],
@@ -30,7 +30,7 @@ export function idleWorkers(
   const status = new Map(sessions.map((s) => [s.name, s.status]))
   const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const busyOwners = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
-  return workers.filter((w) => status.get(w.name) === 'idle' && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
+  return workers.filter((w) => (status.get(w.name) === 'idle' || status.get(w.name) === 'dormant') && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
 }
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
@@ -90,7 +90,7 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
       return [
         `### ${w.name}`,
         `- 模型：${w.model}`,
-        `- 状态：${w.status}${stale.has(w.name) ? '（待重启：配置 / 提示词 / 工具定义已更新，任务完成后自动重启，期间不派新任务）' : ''}`,
+        `- 状态：${w.status}${w.status === 'dormant' ? '（休眠：空闲被回收，可派单，派单时自动唤醒）' : ''}${stale.has(w.name) ? '（待重启：配置 / 提示词 / 工具定义已更新，任务完成后自动重启，期间不派新任务）' : ''}`,
         `- 闲置：${idle.has(w.name) ? '是' : '否'}`,
         `- 名下未完成任务：${own.length > 0 ? own.join('、') : '（无）'}`,
         `- 取任务范围：${w.taskFilter?.trim() ? `\n${w.taskFilter.trim()}` : '通用 worker（无限制）'}`

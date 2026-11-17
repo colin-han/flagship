@@ -722,7 +722,8 @@ export class AppController {
       // attach 刚 spawn 时尚未进入 bracketed paste，注入会丢失回车；就绪后 PtyHub 发 'attached' 再 flush。
       isReady: () => this.readyOrAttach(triageName),
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
-      onError: (e) => this.onBridgeError(ctx, e)
+      onError: (e) => this.onBridgeError(ctx, e),
+      wake: () => this.wakeSession(ctx, triageName)
     })
     // 登录流程：先占位，ctx 建好后用闭包引用（回调只会在 ctx 初始化完成后触发）。
     const login = new LoginFlow({
@@ -791,7 +792,11 @@ export class AppController {
         const f = await store.get(name)
         return { ...f.config, instructions: f.instructions, instructionsPath: store.instructionsPath(name) }
       },
-      canInject: (name) => ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status === 'idle' && (ctx.injectors.get(sessionOf(name))?.pending ?? 0) === 0,
+      canInject: (name) => {
+        const status = ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status
+        if (status === 'dormant') this.wakeSession(ctx, sessionOf(name)) // 有批次要处理：先唤醒，稍后重试
+        return status === 'idle' && (ctx.injectors.get(sessionOf(name))?.pending ?? 0) === 0
+      },
       inject: (name, text) => void this.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text),
       event: (name, text, level) =>
         void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'watcher_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[watcher] 写入事件失败：', errMsg(e))),
@@ -852,6 +857,11 @@ export class AppController {
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.sleepGuard.refresh()
       // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
       if (e.kind === 'merge_result' || e.kind === 'task_updated') void this.checkDispatch()
+      // 合并请求：reviewer 休眠则先唤醒（worker 随后的 SendMessage 才能送达）
+      if (e.kind === 'merge_requested') {
+        const reviewer = ctx.sessionNames.reviewer
+        if (reviewer) this.wakeSession(ctx, reviewer)
+      }
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
       if (e.kind === 'task_updated' && this.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {
         ctx.stale.tick().catch((err: unknown) => console.error('[自动重启] 任务边界检查失败：', errMsg(err)))
@@ -1630,11 +1640,19 @@ export class AppController {
         getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
         // 与 triage 相同（I1）：attach 未进入 bracketed paste 前注入会丢失回车，就绪后 'attached' 再 flush。
         isReady: () => this.readyOrAttach(sessionName),
-        onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e))
+        onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e)),
+        wake: () => this.wakeSession(ctx, sessionName)
       })
       ctx.injectors.set(sessionName, inj)
     }
     return inj
+  }
+
+  /** 唤醒休眠会话（TK-125）：非休眠为 no-op；失败只记日志（会话会变 failed，由 watchdog 告警）。 */
+  private wakeSession(ctx: ProjectContext, sessionName: string): void {
+    const rt = ctx.sessions.list().find((r) => r.name === sessionName)
+    if (rt?.status !== 'dormant') return
+    ctx.sessions.wake(rt.role).catch((e: unknown) => console.error(`[唤醒] 唤醒 ${sessionName} 失败：`, errMsg(e)))
   }
 
   private flushInjectors(ctx: ProjectContext): void {
@@ -2170,6 +2188,8 @@ export class AppController {
       return
     }
     this.dispatchState.set(ctx.cfg.slug, { signature, at: now })
+    // 派单通知前先唤醒休眠的 worker（它们算闲置，TK-125）
+    for (const w of idle) this.wakeSession(ctx, w.name)
     this.injectorFor(ctx, name).enqueueOnce('dispatch', dispatchMessage(idle, todos))
   }
 

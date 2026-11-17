@@ -103,6 +103,8 @@ interface Problem {
   detail: string
   /** 与任务相关的告警：首次出现时在这些任务上追加备注 */
   taskIds?: string[]
+  /** 状态不变只报一次（问题消失后再出现才重新报告）；用于离线 / 失败这类不会自行变化的状态 */
+  once?: boolean
 }
 
 /** 任务一致性类告警（TK-49，key 以 task- 开头）只是提示；其余是会话 / 环境异常。 */
@@ -192,6 +194,9 @@ export class Watchdog {
         this.deps.setAlert(slug, session, list.join('\n'), kind as 'session' | 'task')
       }
       this.clearResolvedNotes(p.slug, problems)
+      // 只报一次的告警：问题消失后清除记录，再次出现时重新报告
+      const onceActive = new Set(problems.filter((pr) => pr.once).map((pr) => `${p.slug}:${pr.key}`))
+      for (const k of [...this.lastReported.keys()]) if (k.startsWith(`${p.slug}:offline:`) && !onceActive.has(k)) this.lastReported.delete(k)
     }
     // 问题已消失的会话：清除左栏的异常原因。
     for (const key of [...this.alerted]) {
@@ -385,6 +390,7 @@ export class Watchdog {
         yield {
           key: `offline:${s.name}`,
           session: s.name,
+          once: true,
           label: s.status === 'failed' ? '会话失败' : '意外离线',
           detail: `会话${s.status === 'failed' ? '处于失败状态' : '已离线'}超过 ${Math.floor(downFor / MIN)} 分钟，不是在界面手动停止的${s.error ? `（${s.error}）` : ''}`
         }
@@ -482,7 +488,7 @@ export class Watchdog {
   private maybeReport(slug: string, pr: Problem, now: number, t: WatchdogThresholds): void {
     const key = `${slug}:${pr.key}`
     const last = this.lastReported.get(key)
-    if (last !== undefined && now - last < t.dedupeMin * MIN) return
+    if (last !== undefined && (pr.once || now - last < t.dedupeMin * MIN)) return
     this.lastReported.set(key, now)
     this.deps.report({ slug, key: pr.key, session: pr.session, label: pr.label, detail: pr.detail })
   }

@@ -132,6 +132,39 @@ describe('意外离线 / 失败', () => {
     expect(h.alerts.get('p-reviewer')).toBeUndefined()
   })
 
+  it('休眠（空闲被守护进程回收）不是异常：不告警、不标异常原因（TK-125）', async () => {
+    const h = harness([session('worker-1', 'dormant'), session('reviewer', 'dormant')])
+    await h.wd.tick()
+    h.clock.t = T0 + 120 * MIN
+    await h.wd.tick()
+    h.clock.t = T0 + 240 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([])
+    expect(h.alerts.get('p-worker-1')).toBeUndefined()
+  })
+
+  it('同一会话的离线告警状态不变只报一次，不按 30 分钟重复；恢复后再离线才重新报告（TK-125）', async () => {
+    const h = harness([session('worker-1', 'offline')])
+    await h.wd.tick()
+    h.clock.t = T0 + 3 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+    for (const m of [40, 80, 200]) {
+      h.clock.t = T0 + m * MIN
+      await h.wd.tick()
+    }
+    expect(h.reports).toHaveLength(1)
+    set(h, 'worker-1', 'idle')
+    h.clock.t += MIN
+    await h.wd.tick()
+    set(h, 'worker-1', 'offline')
+    h.clock.t += MIN
+    await h.wd.tick()
+    h.clock.t += 3 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(2)
+  })
+
   it('failed 也告警（带错误原因）；恢复后清除异常原因', async () => {
     const h = harness([session('worker-1', 'failed', { error: 'boom' })])
     await h.wd.tick()
@@ -236,17 +269,18 @@ describe('reviewer 集成目录不干净', () => {
 })
 
 describe('去重与开关', () => {
-  it('同一问题 30 分钟内不重复告警，过后再告警；异常原因持续显示', async () => {
-    const h = harness([session('worker-1', 'offline')])
+  it('同一问题 30 分钟内不重复告警，过后再告警；异常原因持续显示（会随时间变化的告警，如卡住）', async () => {
+    const h = harness([session('worker-1', 'busy')])
+    h.lastOutput.set('p-worker-1', T0)
     await h.wd.tick()
-    h.clock.t = T0 + 3 * MIN
-    await h.wd.tick()
-    expect(h.reports).toHaveLength(1)
-    h.clock.t = T0 + 20 * MIN
+    h.clock.t = T0 + 60 * MIN
     await h.wd.tick()
     expect(h.reports).toHaveLength(1)
-    expect(h.alerts.get('p-worker-1')).toContain('意外离线')
-    h.clock.t = T0 + 34 * MIN // 距首次告警 31 分钟
+    h.clock.t = T0 + 80 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+    expect(h.alerts.get('p-worker-1')).toContain('可能卡住')
+    h.clock.t = T0 + 92 * MIN // 距首次告警 32 分钟
     await h.wd.tick()
     expect(h.reports).toHaveLength(2)
   })
