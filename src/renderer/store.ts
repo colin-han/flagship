@@ -129,7 +129,7 @@ interface UiState {
   relaunchApp(): Promise<void>
   dismissUpdateNotice(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
-  sendUserInput(text: string, attachments?: Attachment[], replyToSeq?: number): Promise<void>
+  sendUserInput(text: string, attachments?: Attachment[], projectConfirmed?: boolean, replyToSeq?: number): Promise<void>
   resendInput(inputSeq: number): Promise<void>
   refreshProjects(): Promise<void>
 }
@@ -619,9 +619,9 @@ export const useStore = create<UiState>((set, get) => {
       }
     },
 
-    async sendUserInput(text, attachments, replyToSeq) {
+    async sendUserInput(text, attachments, projectConfirmed, replyToSeq) {
       // 失败向调用方抛出，由输入框保留草稿并提示。
-      await window.flagship.sendUserInput(text, attachments, replyToSeq)
+      await window.flagship.sendUserInput(text, attachments, projectConfirmed, replyToSeq)
     }
   }
 })

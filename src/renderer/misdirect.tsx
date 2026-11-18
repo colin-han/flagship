@@ -45,7 +45,7 @@ export function useMisdirectGuard(): { confirmMisdirect: (text: string) => Promi
           这条消息提到了 <strong>{pending.name}</strong>，你当前在 <strong>{currentName}</strong>。
         </p>
         <div className="row actions">
-          <button type="button" className="btn" onClick={() => choose({ kind: 'send' })}>
+          <button type="button" className="btn" onClick={() => choose({ kind: 'send', confirmed: true })}>
             仍发到 {currentName}
           </button>
           <button type="button" className="btn primary" autoFocus onClick={() => choose({ kind: 'forward', slug: pending.slug, name: pending.name })}>

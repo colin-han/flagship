@@ -520,7 +520,7 @@ export function MainEntry(): React.JSX.Element {
       const result = await guardedSend({
         text,
         confirm: confirmMisdirect,
-        send: async () => {
+        send: async (confirmed) => {
           // 回复提问卡片 = 在对应讨论里回复，不走 triage
           if (reply?.kind === 'question_to_user' && reply.ref) {
             if (attachments.length > 0) throw new Error('回复提问卡片暂不支持图片')
@@ -528,7 +528,7 @@ export function MainEntry(): React.JSX.Element {
             await useStore.getState().refreshBoard()
             return
           }
-          await sendUserInput(text, attachments, reply?.seq)
+          await sendUserInput(text, attachments, confirmed, reply?.seq)
         },
         forward: (slug) => window.flagship.forwardUserInput(slug, text, attachments)
       })

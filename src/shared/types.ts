@@ -250,6 +250,8 @@ export interface FlagshipEvent {
   movedFrom?: string
   /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */
   replyTo?: ReplyTo
+  /** user_input 事件：用户发送时已确认目标项目（确认框选了"仍发到本项目"、改发 / 移来的消息）；triage 不再做防发错项目检查 */
+  projectConfirmed?: boolean
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
   text: string

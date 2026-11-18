@@ -1,5 +1,5 @@
 /** 发送前确认的选择。 */
-export type MisdirectDecision = { kind: 'send' } | { kind: 'forward'; slug: string; name: string } | { kind: 'cancel' }
+export type MisdirectDecision = { kind: 'send'; /** 弹过确认框且用户选了"仍发到本项目"；没命中检查（没弹框）时不带 */ confirmed?: boolean } | { kind: 'forward'; slug: string; name: string } | { kind: 'cancel' }
 
 export type GuardedSendResult = 'sent' | 'forwarded' | 'cancelled'
 
@@ -10,7 +10,8 @@ export type GuardedSendResult = 'sent' | 'forwarded' | 'cancelled'
 export async function guardedSend(opts: {
   text: string
   confirm: (text: string) => Promise<MisdirectDecision>
-  send: () => Promise<void>
+  /** confirmed：弹过确认框且用户选了仍发到本项目 */
+  send: (confirmed: boolean) => Promise<void>
   forward: (slug: string) => Promise<void>
 }): Promise<GuardedSendResult> {
   const decision = await opts.confirm(opts.text)
@@ -19,6 +20,6 @@ export async function guardedSend(opts: {
     await opts.forward(decision.slug)
     return 'forwarded'
   }
-  await opts.send()
+  await opts.send(decision.confirmed === true)
   return 'sent'
 }

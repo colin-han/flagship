@@ -2373,6 +2373,35 @@ describe('防发错项目 (TK-136)', () => {
     expect(focused).toContain(2)
   })
 
+  it('TK-148：确认框选"仍发到本项目" → 事件带 projectConfirmed、triage 文本带标记；没弹框不带；重发保留', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+    await controller.sendUserInput(1, '普通消息')
+    await controller.sendUserInput(1, '提到 beta 的消息', [], true)
+    const inputs = (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+    expect(inputs[0].projectConfirmed).toBeUndefined()
+    expect(inputs[1].projectConfirmed).toBe(true)
+    const tw = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
+    await waitFor(() => expect(tw().length).toBe(2))
+    expect(tw()[0]).not.toContain('[已确认本项目]')
+    expect(tw()[1]).toContain('[已确认本项目]')
+    await controller.resendInput(1, inputs[1].seq)
+    await waitFor(() => expect(tw().length).toBe(3))
+    expect(tw()[2]).toContain('[已确认本项目]')
+  })
+
+  it('TK-148：改发 / 移来的目标项目输入带 projectConfirmed', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.forwardUserInput(1, 'beta', '改发的消息')
+    await controller.sendUserInput(1, '要移走的消息')
+    const seq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await controller.moveUserInput(1, seq, 'beta')
+    const beta = (await controller.listEvents(2)).filter((e) => e.kind === 'user_input')
+    expect(beta.map((e) => e.projectConfirmed)).toEqual([true, true])
+  })
+
   it('改发的目标必须是另一个已打开的项目', async () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.forwardUserInput(1, 'beta', 'x')).rejects.toThrow('当前没有打开')
@@ -2470,7 +2499,7 @@ describe('回复主入口消息 (TK-147)', () => {
 
   it('回复 agent 的消息：默认送给发送者（并入 mentions），转发文本带引用前缀，replyTo 记快照', async () => {
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报：TK-1 已完成\n细节……')
-    await controller.sendUserInput(1, '这个改成 P2', [], seq)
+    await controller.sendUserInput(1, '这个改成 P2', [], false, seq)
     const input = await lastInput()
     expect(input?.mentions).toEqual(['alpha-architect'])
     expect(input?.replyTo).toMatchObject({ seq, actor: 'alpha-architect', excerpt: '汇报：TK-1 已完成\n细节……' })
@@ -2479,9 +2508,17 @@ describe('回复主入口消息 (TK-147)', () => {
     expect(triageText()).toContain('这个改成 P2')
   })
 
+  it('已确认本项目与回复引用并存：triage 头部同时有 [已确认本项目] 和引用前缀', async () => {
+    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
+    await controller.sendUserInput(1, '追问', [], true, seq)
+    await vi.waitFor(() => expect(triageText()).toContain('[已确认本项目]'))
+    expect(triageText()).toContain(`[回复 #${seq} alpha-architect`)
+    expect((await lastInput())?.projectConfirmed).toBe(true)
+  })
+
   it('回复 app 事件或用户自己的消息：没有默认收件人，交给 triage 分诊', async () => {
     const seq = await agentMessage('flagship-app', 'error', '某某告警')
-    await controller.sendUserInput(1, '看一下这个', [], seq)
+    await controller.sendUserInput(1, '看一下这个', [], false, seq)
     expect((await lastInput())?.mentions).toBeUndefined()
     expect((await lastInput())?.replyTo?.actor).toBe('flagship-app')
     await vi.waitFor(() => expect(triageText()).toContain('[回复 #'))
@@ -2489,22 +2526,22 @@ describe('回复主入口消息 (TK-147)', () => {
 
   it('回复时另外 @ 了别人：发送者和被 @ 的都送，发送者在前', async () => {
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
-    await controller.sendUserInput(1, '@reviewer 也看下', [], seq)
+    await controller.sendUserInput(1, '@reviewer 也看下', [], false, seq)
     expect((await lastInput())?.mentions).toEqual(['alpha-architect', 'alpha-reviewer'])
-    await controller.sendUserInput(1, '@architect 再确认', [], seq)
+    await controller.sendUserInput(1, '@architect 再确认', [], false, seq)
     expect((await lastInput())?.mentions).toEqual(['alpha-architect']) // 重复的 @ 不重复送
   })
 
   it('不能回复不存在 / 不可回复的事件', async () => {
-    await expect(controller.sendUserInput(1, 'x', [], 9999)).rejects.toThrow('不存在或不能回复')
+    await expect(controller.sendUserInput(1, 'x', [], false, 9999)).rejects.toThrow('不存在或不能回复')
     const seq = await agentMessage('alpha-architect', 'task_updated', '流水')
-    await expect(controller.sendUserInput(1, 'x', [], seq)).rejects.toThrow('不存在或不能回复')
+    await expect(controller.sendUserInput(1, 'x', [], false, seq)).rejects.toThrow('不存在或不能回复')
   })
 
   it('resend 带上引用前缀与收件人；move 把 replyTo 带到目标项目', async () => {
     await controller.openProject(2, 'beta')
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
-    await controller.sendUserInput(1, '追问', [], seq)
+    await controller.sendUserInput(1, '追问', [], false, seq)
     const input = await lastInput()
     expect(input).toBeDefined()
     ptyWrites.length = 0
