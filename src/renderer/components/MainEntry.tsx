@@ -9,7 +9,7 @@ import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { imagePlaceholder, validateAttachment } from '@shared/attachments'
-import { composerPlaceholder, formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { autoGrowHeight, composerKeyAction, composerPlaceholder, formatPaths, SEND_BUTTON_TITLE, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { canMoveInput, movedInputs } from '@shared/moveInput'
 import { isReplyable, replyIndex, replyToOf } from '@shared/reply'
 import { ProjectIconView } from './ProjectIconView'
@@ -278,7 +278,11 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         <Markdown>{event.text}</Markdown>
       ) : event.kind === 'question_to_user' ? (
         <QuestionCard event={event} />
-      ) : event.kind === 'user_input' || event.kind === 'routed' ? (
+      ) : event.kind === 'user_input' ? (
+        <div className="event-md">
+          <Markdown>{event.text}</Markdown>
+        </div>
+      ) : event.kind === 'routed' ? (
         <div className="event-text">{event.text}</div>
       ) : (
         <div className="event-text event-oneline" title={event.text}>
@@ -444,6 +448,16 @@ export function MainEntry(): React.JSX.Element {
     // 只在挂载 / 换项目时恢复一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug])
+  // 输入框随内容增高（上限 12 行，超出滚动）；发送后草稿清空，高度随之恢复。
+  useLayoutEffect(() => {
+    const ta = taRef.current
+    if (!ta) return
+    ta.style.height = 'auto'
+    const lh = parseFloat(getComputedStyle(ta).lineHeight)
+    const { height, scroll } = autoGrowHeight(ta.scrollHeight, Number.isFinite(lh) ? lh : 20)
+    ta.style.height = `${height}px`
+    ta.style.overflowY = scroll ? 'auto' : 'hidden'
+  }, [draft])
   const listRef = useRef<HTMLDivElement>(null)
   const stickBottom = useRef(true)
 
@@ -626,13 +640,14 @@ export function MainEntry(): React.JSX.Element {
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            const action = composerKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, composing: false }, pickerOpen)
             if (pickerOpen) {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault()
                 if (matches.length > 0) setActiveIdx((active + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
                 return
               }
-              if (e.key === 'Enter' || e.key === 'Tab') {
+              if (action === 'pick') {
                 e.preventDefault()
                 if (matches[active]) pick(matches[active])
                 return
@@ -643,16 +658,16 @@ export function MainEntry(): React.JSX.Element {
                 return
               }
             }
-            // 输入法选词时的 Enter 不算发送
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            // Enter 换行（默认行为），Cmd/Ctrl+Enter 发送（TK-150）
+            if (action === 'send') {
               e.preventDefault()
               void submit()
             }
           }}
         />
-        <button type="button" className="btn primary" disabled={sending || !draft.trim()} onClick={() => void submit()}>
+        <button type="button" className="btn primary" title={SEND_BUTTON_TITLE} disabled={sending || !draft.trim()} onClick={() => void submit()}>
           {project ? <ProjectIconView project={project} size={16} /> : null}
-          发送
+          发送 <span className="send-hint">Cmd+Enter</span>
         </button>
       </div>
     </div>
