@@ -1493,6 +1493,11 @@ export class AppController {
     const name = ctx.sessionNames[role]
     if (action === 'stop') ctx.manuallyStopped.add(name)
     else ctx.manuallyStopped.delete(name)
+    if (action === 'restart-fresh') {
+      await ctx.sessions.restart(role, { fresh: true })
+      await ctx.events.append({ actor: USER, kind: 'session_restart', ref: name, text: `以新会话重启 ${name}（用户）：丢弃对话历史，从头开始` }).catch((e: unknown) => console.error('[重启] 写入事件失败：', errMsg(e)))
+      return
+    }
     await ctx.sessions[action](role)
   }
 
@@ -2622,7 +2627,7 @@ export class AppController {
    */
   async restartSessionsOf(
     ctx: ProjectContext,
-    opts: { scope?: RestartScope; roles?: string[]; onlyIdle?: boolean; callerRole?: string; actor: string }
+    opts: { scope?: RestartScope; roles?: string[]; onlyIdle?: boolean; callerRole?: string; actor: string; /** 以新会话重启（不恢复对话历史，TK-129） */ fresh?: boolean }
   ): Promise<RestartReport> {
     const candidates = ctx.sessions.list().map((s) => ({ role: s.role, name: s.name, status: s.status, promptStale: s.promptStale }))
     const { restart, skippedBusy } = planRestart(candidates, opts)
@@ -2634,16 +2639,16 @@ export class AppController {
     for (const [i, role] of now.entries()) {
       progress({ active: true, total: now.length, done: i, current: role })
       try {
-        await ctx.sessions.restart(role)
+        await ctx.sessions.restart(role, { fresh: opts.fresh })
         report.restarted.push(role)
       } catch (e) {
         report.failed.push({ role, error: errMsg(e) })
       }
     }
     progress({ active: false, total: now.length, done: now.length })
-    if (deferred) setTimeout(() => void ctx.sessions.restart(deferred).catch((e: unknown) => console.error(`[重启] 重启调用者 ${deferred} 失败：`, errMsg(e))), 300)
+    if (deferred) setTimeout(() => void ctx.sessions.restart(deferred, { fresh: opts.fresh }).catch((e: unknown) => console.error(`[重启] 重启调用者 ${deferred} 失败：`, errMsg(e))), 300)
     await ctx.events
-      .append({ actor: opts.actor, kind: 'session_restart', text: `批量重启会话：${describeReport(report)}` })
+      .append({ actor: opts.actor, kind: 'session_restart', text: `批量${opts.fresh ? '以新会话' : ''}重启会话：${describeReport(report)}` })
       .catch((e: unknown) => console.error('[重启] 写入事件失败：', errMsg(e)))
     return report
   }

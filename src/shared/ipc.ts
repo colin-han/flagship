@@ -153,7 +153,8 @@ export interface CreateProjectOptions {
 }
 export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
 
-export type SessionAction = 'start' | 'stop' | 'restart'
+/** restart-fresh：以新会话重启（丢弃对话历史，不带 --resume；TK-129） */
+export type SessionAction = 'start' | 'stop' | 'restart' | 'restart-fresh'
 export type Unsubscribe = () => void
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */

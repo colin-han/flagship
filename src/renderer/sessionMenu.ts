@@ -1,6 +1,6 @@
-import type { SessionRuntime } from '@shared/types'
+import type { SessionRuntime, Task } from '@shared/types'
 
-export type SessionMenuAction = 'start' | 'stop' | 'restart' | 'memory' | 'config'
+export type SessionMenuAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'memory' | 'config'
 
 export interface SessionMenuItem {
   action: SessionMenuAction
@@ -22,6 +22,7 @@ export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenu
   if (isRunning(s)) {
     return [
       { action: 'restart', label: '重启' },
+      { action: 'restart-fresh', label: '以新会话重启…' },
       { action: 'memory', label: '查看 / 编辑 Memory' },
       { action: 'config', label: '配置（模型 / context 上限）' },
       { action: 'stop', label: '停止', danger: true, separator: true }
@@ -30,6 +31,7 @@ export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenu
   return [
     { action: 'start', label: '启动' },
     { action: 'restart', label: '重启' },
+    { action: 'restart-fresh', label: '以新会话重启…' },
     { action: 'memory', label: '查看 / 编辑 Memory' },
     { action: 'config', label: '配置（模型 / context 上限）' }
   ]
@@ -45,4 +47,14 @@ export function clampMenuPosition(
   const x = Math.max(margin, Math.min(pos.x, viewport.width - size.width - margin))
   const y = Math.max(margin, Math.min(pos.y, viewport.height - size.height - margin))
   return { x, y }
+}
+
+/**
+ * "以新会话重启"的确认文案（TK-129）：说明会丢弃对话历史；名下有进行中任务（in_progress / rejected / claimed）时列出任务号，
+ * 提示它们会通过恢复流程（task_list / task_get）接续。
+ */
+export function freshRestartConfirm(sessionName: string, tasks: readonly Pick<Task, 'id' | 'status' | 'assignee'>[]): string {
+  const own = tasks.filter((t) => t.assignee === sessionName && (t.status === 'in_progress' || t.status === 'rejected' || t.status === 'claimed')).map((t) => t.id)
+  const base = `以新会话重启 ${sessionName}？会丢弃该会话的对话历史，从头开始；名下进行中的任务会通过恢复流程（task_list / task_get）接续。`
+  return own.length > 0 ? `${base}\n\n名下进行中的任务：${own.join('、')}` : base
 }

@@ -595,7 +595,7 @@ export const useStore = create<UiState>((set, get) => {
       try {
         await window.flagship.sessionAction(role, action)
       } catch (e) {
-        get().reportError(`会话${action === 'start' ? '启动' : action === 'stop' ? '停止' : '重启'}失败（${role}）：${errMsg(e)}`)
+        get().reportError(`会话${action === 'start' ? '启动' : action === 'stop' ? '停止' : action === 'restart-fresh' ? '以新会话重启' : '重启'}失败（${role}）：${errMsg(e)}`)
       }
     },
 

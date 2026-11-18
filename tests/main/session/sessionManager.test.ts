@@ -481,12 +481,12 @@ describe('SessionManager', () => {
       m.stopPolling()
     })
 
-    it('wake：休眠会话以 --resume 启动（带原 sessionId）；非休眠为 no-op；唤醒失败 → failed', async () => {
+    it('wake：休眠的 triage 以新会话启动（TK-129：triage 不恢复对话历史）；非休眠为 no-op', async () => {
       const m = await idleThenGone(60)
       expect(statusOf(m)).toBe('dormant')
       await m.wake('triage')
       expect(starts).toHaveLength(1)
-      expect(starts[0].resumeSessionId).toBe('sid-flagship-triage')
+      expect(starts[0].resumeSessionId).toBeUndefined()
       expect(statusOf(m)).toBe('starting')
       const texts = (await events.list()).map((e) => e.text)
       expect(texts.some((t) => t.includes('自动唤醒'))).toBe(true)
@@ -502,6 +502,48 @@ describe('SessionManager', () => {
       expect(statusOf(m)).toBe('failed')
       expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('启动失败'))).toBe(true)
       m.stopPolling()
+    })
+  })
+
+  describe('新会话重启（TK-129）', () => {
+    const seedWithSession = async (): Promise<void> => {
+      await mkdir(paths.projectDir('flagship'), { recursive: true })
+      await writeFile(
+        sessionsFile(),
+        JSON.stringify({
+          'flagship-triage': { cwd: '/repo', token: 't', sessionId: 'old-triage', history: [{ sessionId: 'old-triage', from: '2026-11-13T00:00:00.000Z' }] },
+          'flagship-worker-1': { cwd: '/wt/worker-1', token: 't', sessionId: 'old-worker' }
+        })
+      )
+    }
+
+    it('triage 的重启不带 --resume（也不沿用旧 sessionId）；其他角色的普通重启仍恢复', async () => {
+      await seedWithSession()
+      const m = make()
+      await m.restart('triage')
+      await m.restart('worker-1')
+      const triage = starts.find((x) => x.name === 'flagship-triage')
+      const worker = starts.find((x) => x.name === 'flagship-worker-1')
+      expect(triage?.resumeSessionId).toBeUndefined()
+      expect(triage?.initialPrompt).toBe('hello triage')
+      expect(worker?.resumeSessionId).toBe('old-worker')
+      expect(worker?.initialPrompt).toBe('resume worker-1')
+      const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string; history?: unknown[] }>
+      expect(saved['flagship-triage'].sessionId).toBeUndefined()
+      expect(saved['flagship-triage'].history).toHaveLength(1) // 成本统计用的历史保留
+      expect(saved['flagship-worker-1'].sessionId).toBe('old-worker')
+    })
+
+    it('fresh=true：任何角色都以新会话重启（不带 --resume，清掉旧 sessionId）', async () => {
+      await seedWithSession()
+      const m = make()
+      await m.restart('worker-1', { fresh: true })
+      const worker = starts.find((x) => x.name === 'flagship-worker-1')
+      expect(worker?.resumeSessionId).toBeUndefined()
+      expect(worker?.initialPrompt).toBe('hello worker-1')
+      const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string }>
+      expect(saved['flagship-worker-1'].sessionId).toBeUndefined()
+      expect(saved['flagship-triage'].sessionId).toBe('old-triage') // 其他会话不受影响
     })
   })
 

@@ -485,8 +485,13 @@ export class SessionManager extends EventEmitter {
     return p
   }
 
-  private async doStart(role: string, force: boolean): Promise<void> {
+  /**
+   * fresh=true：以新会话启动（不带 --resume，丢弃对话历史）。triage 无需保留历史（历史里的旧规则示范会让模型沿用旧习惯，TK-129），
+   * 其任何启动（重启 / 唤醒 / 空闲重启）一律是新会话；其他角色只在显式要求时才 fresh，默认仍恢复。
+   */
+  private async doStart(role: string, force: boolean, fresh = false): Promise<void> {
     const cfg = this.configOf(role)
+    const startFresh = fresh || cfg.role === 'triage'
     const rt = this.runtimeOf(role)
     const name = rt.name
     if (!force && (rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting' || rt.status === 'starting')) return
@@ -534,7 +539,11 @@ export class SessionManager extends EventEmitter {
       rt.cwd = resolved.dir
 
       const token = this.records[name]?.token ?? randomBytes(32).toString('hex')
-      const rec = await this.updateRecord(name, (prev) => ({ ...prev, cwd: resolved.dir, token: prev?.token ?? token }))
+      const rec = await this.updateRecord(name, (prev) => {
+        const next = { ...prev, cwd: resolved.dir, token: prev?.token ?? token }
+        if (startFresh) delete next.sessionId // 新会话：不沿用旧 sessionId（history 保留，成本统计仍能归集旧 transcript）
+        return next
+      })
       const mcpConfigPath = await this.deps.writeMcpConfig(name, rec.token)
       const spec: StartSpec = {
         name,
@@ -544,7 +553,7 @@ export class SessionManager extends EventEmitter {
         promptFile: this.deps.promptFileFor(role),
         profile,
         initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined }),
-        resumeSessionId: rec.sessionId,
+        ...(rec.sessionId !== undefined ? { resumeSessionId: rec.sessionId } : {}),
         sessionEnv: this.deps.sessionEnv,
         followUserStatusLine: this.deps.followUserStatusLine?.() === true,
         ...(cfg.contextLimit !== undefined ? { contextLimit: cfg.contextLimit } : {})
@@ -617,11 +626,12 @@ export class SessionManager extends EventEmitter {
     })
   }
 
-  restart(role: string): Promise<void> {
+  /** 重启；fresh=true 以新会话重启（不恢复对话历史，TK-129）。triage 总是新会话。 */
+  restart(role: string, opts: { fresh?: boolean } = {}): Promise<void> {
     this.runtimeOf(role)
     return this.serial(role, async () => {
       await this.doStop(role)
-      await this.doStart(role, true)
+      await this.doStart(role, true, opts.fresh === true)
     })
   }
 
