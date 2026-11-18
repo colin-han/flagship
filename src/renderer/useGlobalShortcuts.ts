@@ -9,7 +9,7 @@ const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(nav
  * 全局快捷键（TK-154），挂在 App 上、每个窗口各自响应：
  * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开讨论 / 任务并聚焦输入框、⌥⌘1~9 打开 watcher / scheduler 详情；
  * 同时检测修饰键按住，驱动 {@link useStore} 的 heldMods（快捷键提示）。
- * 捕获阶段处理，终端（xterm）与输入框都不会先吃掉这些组合键。⌘B 在应用菜单里注册（见 appMenu.ts）。
+ * 捕获阶段处理，终端（xterm）与输入框都不会先吃掉这些组合键。成本面板 ⌘⇧C 在应用菜单里注册（见 appMenu.ts）。
  */
 export function useGlobalShortcuts(): void {
   useEffect(() => {
