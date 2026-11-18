@@ -1,0 +1,183 @@
+
+
+import type { FlagshipEvent, ProjectConfig } from '../../shared/types'
+import type { AppPaths } from '../paths'
+import { PendingInjectionStore } from '../project/pendingInjections'
+import { TriageBridge } from '../project/triageBridge'
+import type { ClaudeCli } from '../session/claudeCli'
+import { WorktreeSetupService } from '../git/worktreeSetup'
+import type { PtyProcess } from '../session/ptyHub'
+import { SessionManager, type SessionManagerDeps } from '../session/sessionManager'
+import type { AppSettings } from '../settings'
+import type { TranscriptUsage } from '../session/contextUsage'
+import { MemoryStore } from '../store/memoryStore'
+import { SessionInjector } from '../project/taskReview'
+import type { GitDeps } from '../git/gitStatus'
+
+import type { AppLocation } from '../update/appLocation'
+import type { GitRunner, SpawnFn, SpawnWatchdog } from '../update/selfUpdate'
+import type { WindowRecord } from '../store/appState'
+import type { RestartGateDeps } from '../restartGate'
+import type { ProcInfo } from '../procScan'
+import { LoginFlow } from '../loginFlow'
+import { StaleRestarter } from '../staleRestart'
+import { BoardStore } from '../store/boardStore'
+import { SchedulerService } from '../scheduler/schedulerService'
+import { type ScriptProc, type ScriptSpawnRequest } from '../watcher/scriptProc'
+import { WatcherService } from '../watcher/watcherService'
+import { EventLog } from '../store/eventLog'
+import type { SleepBlocker } from '../sleepGuard'
+
+/** 窗口编号：webContents.id。 */
+export type WindowId = number
+
+/** 窗口的位置 / 大小 / 显示状态（不含项目，项目取自窗口绑定）。 */
+export type WindowGeometry = Omit<WindowRecord, 'slug'>
+
+/** 启动时要恢复的一个窗口：项目（null = 空窗口）与位置。 */
+export interface RestoreWindow {
+  slug: string | null
+  geometry?: WindowGeometry
+}
+
+export type PtySpawner = (
+  file: string,
+  args: string[],
+  opts: { cwd: string; cols: number; rows: number; env: Record<string, string> }
+) => PtyProcess
+
+/** 窗口宿主：主进程对 BrowserWindow 的抽象（windowId 即 webContents.id），便于测试注入。 */
+export interface WindowHost {
+  /** 只发给指定窗口 */
+  send: (windowId: number, channel: string, ...args: unknown[]) => void
+  /** 发给全部窗口 */
+  broadcast: (channel: string, ...args: unknown[]) => void
+  /** 把窗口提到前台 */
+  focus: (windowId: number) => void
+  /** 窗口是否仍然存在（未销毁） */
+  exists: (windowId: number) => boolean
+  /** 用系统文件管理器打开路径（日志目录） */
+  openPath?: (path: string) => void
+  /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
+  onWindowProject: (windowId: number, project: ProjectConfig | null) => void
+  /** 弹窗让用户确认（返回 false 表示取消） */
+  confirm: (windowId: number, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
+  /** 重启 app */
+  relaunch: () => void
+  /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
+  switchTo?: (appPath: string) => void
+  /** 是否有可见（未最小化、未隐藏）的窗口；缺省视为可见 */
+  anyVisible?: () => boolean
+  /** 窗口是否处于前台（获得焦点） */
+  isFocused: (windowId: number) => boolean
+  /** 新建一个空窗口，返回窗口编号 */
+  createWindow: () => number
+  /** 打开（或聚焦）成本面板独立窗口（单例，不绑定项目） */
+  openCostWindow?: () => void
+  /** 发系统通知；用户点击时调用 onClick */
+  notify: (opts: { title: string; body: string; onClick: () => void }) => void
+}
+
+/** 自更新（A1）相关依赖；dev 模式 enabled 为 false。 */
+export interface UpdateDeps {
+  enabled: boolean
+  /** 构建提交，默认取构建时注入的 BUILD_COMMIT */
+  build?: string
+  git?: GitRunner
+  spawn?: SpawnFn
+  spawnWatchdog?: SpawnWatchdog
+  /** 当前运行的 Flagship.app 路径（回滚守护用） */
+  appBundlePath?: string
+  /** 启动时判定的运行位置 */
+  location?: AppLocation
+  intervalMs?: number
+}
+
+/** 一键发布（D-2）相关依赖（测试注入）。 */
+export interface ReleaseDeps {
+  spawn?: SpawnFn
+}
+
+export interface AppControllerDeps {
+  paths: AppPaths
+  settings: AppSettings
+  host: WindowHost
+  /** node-pty 的 spawn（只在 main 中加载 node-pty） */
+  spawnPty: PtySpawner
+  /** 测试注入：替代真实 claude CLI */
+  cli?: ClaudeCli
+  update?: UpdateDeps
+  release?: ReleaseDeps
+  /** 测试注入：读取会话 transcript 得到 context 占用（缺省读 ~/.claude/projects） */
+  readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
+  /** 测试注入：启动 watch 脚本（缺省为真实的 bash 子进程，TK-120） */
+  spawnScript?: (req: ScriptSpawnRequest) => ScriptProc
+  /** 测试注入：MCP 工具定义版本（缺省按当前注册的工具计算） */
+  toolsVersion?: () => Promise<string>
+  /** 测试注入：本地 MCP 服务自检（缺省为真实的 HTTP 探测） */
+  probeMcp?: () => Promise<boolean>
+  /** 阻止系统空闲休眠（Electron 的 powerSaveBlocker）；缺省不阻止（测试 / 非 Electron 环境） */
+  sleepBlocker?: SleepBlocker
+  /** 是否使用电池供电（powerMonitor.isOnBatteryPower） */
+  onBattery?: () => boolean
+  /** 测试注入：阻止休眠状态变化的去抖（毫秒），缺省 10 秒 */
+  sleepDebounceMs?: number
+  /** 测试注入：进程快照、发信号、load average（缺省为真实的 ps / process.kill / os.loadavg） */
+  proc?: {
+    scan?: () => Promise<ProcInfo[]>
+    kill?: (pid: number, signal: NodeJS.Signals) => void
+    loadAvg?: () => { load1: number; cores: number }
+    /** SIGTERM 之后等多久还没退出就 SIGKILL（毫秒，默认 10 秒） */
+    killGraceMs?: number
+  }
+  /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
+  session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
+  /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */
+  restartCountdownMs?: number
+  /** 测试注入：重启闸门使用的时钟与定时器（缺省为真实时间），让倒计时用例不依赖真实耗时 */
+  restartClock?: Pick<RestartGateDeps, 'now' | 'setTimer' | 'clearTimer'>
+  /** 测试注入：巡检使用的当前时间（毫秒），缺省为 Date.now */
+  watchdogNow?: () => number
+  /** 测试注入：替代真正执行 worktree 初始化命令 */
+  worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
+  /** 已叠加登录 shell PATH/LANG/代理的基础环境（loginEnv.mergeLoginEnv）；默认 process.env */
+  baseEnv?: NodeJS.ProcessEnv
+  /** 测试注入：Git 状态采集的 git 调用与文件系统（缺省用真实实现） */
+  gitDeps?: GitDeps
+  /** ico / icns 转 png（main 里用 Electron nativeImage；缺省不支持这两种格式） */
+  rasterizeIcon?: (file: string) => Buffer | undefined
+}
+
+export interface ProjectContext {
+  cfg: ProjectConfig
+  dir: string
+  sessionNames: Record<string, string>
+  triageName: string
+  /** 配置修改（增删改 worker）串行执行 */
+  configChain: Promise<unknown>
+  events: EventLog
+  board: BoardStore
+  /** 计划任务（scheduler）：存储与到点生成任务 */
+  schedulers: SchedulerService
+  /** watcher（监视型会话，TK-120）：配置存储、脚本常驻运行与分批注入 */
+  watchers: WatcherService
+  sessions: SessionManager
+  bridge: TriageBridge
+  lastBridgeError?: string
+  /** 是否有窗口在用：true 时才轮询、挂载 PTY、向窗口推送；false 时只用于服务 MCP。 */
+  activated: boolean
+  /** 用户在界面手动停止的会话名（巡检据此不把它当作意外离线）；启动 / 重启后移除 */
+  manuallyStopped: Set<string>
+  /** agent 需要重新登录时的检测与引导流程（TK-63） */
+  login: LoginFlow
+  /** 提示词落后的会话空闲时自动重启（TK-65） */
+  stale: StaleRestarter
+  /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
+  injectors: Map<string, SessionInjector>
+  /** wake:false 的待投递注入落盘（TK-140）：app 重启后由 activate 取回 */
+  pending: PendingInjectionStore
+  /** 各角色的专属 memory */
+  memory: MemoryStore
+  /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
+  pushListener?: (e: FlagshipEvent) => void
+}

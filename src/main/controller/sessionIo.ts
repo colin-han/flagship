@@ -1,0 +1,126 @@
+
+import type { SessionAction } from '../../shared/ipc'
+import type { Discussion, DiscussionStatus, FlagshipEvent, SessionRuntime, Task } from '../../shared/types'
+
+import type { QuestionVersion } from '../../shared/discussionLog'
+import { USER, errMsg } from './constants'
+import type { WindowId, ProjectContext } from './types'
+import type { AppController } from '../appController'
+
+/** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'requireBound' | 'requireSessionName'>
+
+/** 窗口会话 / PTY / 干预 / 事件 / 讨论的界面 IPC 操作 */
+export class SessionIoService {
+  private interventionChain: Promise<void> = Promise.resolve()
+
+  private readonly h: SessionIoServiceHost
+
+  constructor(h: SessionIoServiceHost) {
+    this.h = h
+  }
+
+  async getSessions(windowId: WindowId): Promise<SessionRuntime[]> {
+    const slug = this.h.bindings.get(windowId)
+    return (slug === undefined ? undefined : this.h.contexts.get(slug)?.sessions.list()) ?? []
+  }
+
+  async sessionAction(windowId: WindowId, role: string, action: SessionAction): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+    // 记录用户手动停止：巡检不把它当作意外离线；启动 / 重启后清除。
+    const name = ctx.sessionNames[role]
+    if (action === 'stop') ctx.manuallyStopped.add(name)
+    else ctx.manuallyStopped.delete(name)
+    if (action === 'restart-fresh') {
+      await ctx.sessions.restart(role, { fresh: true })
+      await ctx.events.append({ actor: USER, kind: 'session_restart', ref: name, text: `以新会话重启 ${name}（用户）：丢弃对话历史，从头开始` }).catch((e: unknown) => console.error('[重启] 写入事件失败：', errMsg(e)))
+      return
+    }
+    await ctx.sessions[action](role)
+  }
+
+  async ptySnapshot(windowId: WindowId, name: string): Promise<string> {
+    this.h.requireSessionName(windowId, name)
+    return this.h.ptyHub.snapshot(name)
+  }
+
+  /**
+   * 进入 / 结束终端干预（null = 结束）。进入时校验会话属于本窗口项目；每次状态变化写一条中性事件，
+   * 便于事后追溯 agent 行为被人为改变的时间点。切换到另一个会话视为先结束再开始。
+   */
+  async setIntervention(windowId: WindowId, name: string | null): Promise<void> {
+    const ctx = name === null ? undefined : this.h.requireSessionName(windowId, name)
+    this.recordIntervention(this.h.interventions.set(windowId, name), ctx ?? this.contextOf(windowId))
+  }
+
+  contextOf(windowId: WindowId): ProjectContext | undefined {
+    const slug = this.h.bindings.get(windowId)
+    return slug === undefined ? undefined : this.h.contexts.get(slug)
+  }
+
+  recordIntervention(change: { ended?: string; started?: string }, ctx: ProjectContext | undefined): void {
+    if (!ctx) return
+    const items = [
+      { text: change.ended ? `用户结束干预 ${change.ended}` : '', ref: change.ended },
+      { text: change.started ? `用户开始干预 ${change.started}` : '', ref: change.started }
+    ].filter((i) => i.text !== '')
+    // 串行写入：保证"结束 → 开始"的先后顺序，连续的状态变化也不会交错。
+    this.interventionChain = this.interventionChain.then(async () => {
+      for (const i of items) {
+        try {
+          await ctx.events.append({ actor: USER, kind: 'intervention', ref: i.ref, text: i.text })
+        } catch (e) {
+          console.error('[干预] 写入事件失败：', errMsg(e))
+        }
+      }
+    })
+  }
+
+  async ptyWrite(windowId: WindowId, name: string, data: string): Promise<void> {
+    this.h.requireSessionName(windowId, name)
+    // 只有该窗口正在干预该会话时才接受用户输入；app 自身的注入（TriageBridge / 注入队列 / 登录触发）直接走 ptyHub，不经过这里。
+    if (!this.h.interventions.allows(windowId, name)) {
+      console.debug(`[干预] 拒绝非干预状态下的终端写入（窗口 ${windowId}，会话 ${name}）`)
+      return
+    }
+    this.h.ptyHub.noteUserInput(name) // 窗口里的终端输入：用户在键入
+    this.h.ptyHub.write(name, data)
+  }
+
+  async ptyResize(windowId: WindowId, name: string, cols: number, rows: number): Promise<void> {
+    this.h.requireSessionName(windowId, name)
+    this.h.ptyHub.resize(name, cols, rows)
+  }
+
+  async listEvents(windowId: WindowId, afterSeq?: number): Promise<FlagshipEvent[]> {
+    return this.h.requireBound(windowId).events.list(afterSeq)
+  }
+
+  async listDiscussions(windowId: WindowId): Promise<Discussion[]> {
+    return this.h.requireBound(windowId).board.listDiscussions()
+  }
+
+  /** 讨论问题陈述的历史版本（TK-131，只读）。 */
+  async discussionQuestionHistory(windowId: WindowId, id: string): Promise<QuestionVersion[]> {
+    return this.h.requireBound(windowId).board.questionHistory(id)
+  }
+
+  async listTasks(windowId: WindowId): Promise<Task[]> {
+    return this.h.requireBound(windowId).board.listTasks()
+  }
+
+  async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
+    ctx.bridge.discussionReplied(d, body)
+  }
+
+  async setDiscussionPinned(windowId: WindowId, id: string, pinned: boolean): Promise<void> {
+    await this.h.requireBound(windowId).board.setDiscussionPinned(id, USER, pinned)
+  }
+
+  async setDiscussionStatus(windowId: WindowId, id: string, status: DiscussionStatus): Promise<void> {
+    await this.h.requireBound(windowId).board.setDiscussionStatus(id, USER, status)
+  }
+}
