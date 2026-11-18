@@ -495,6 +495,33 @@ describe('SessionManager', () => {
       m.stopPolling()
     })
 
+    it('主动休眠（TK-133）：只处理 idle；停止后标记 dormant、不翻成 offline，之后可 wake', async () => {
+      await seedRecords('flagship-triage')
+      fake()
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      const m = make()
+      m.startPolling()
+      await tick(m)
+      alive = [entry('flagship-triage', { status: 'busy' })]
+      await tick(m)
+      expect(await m.hibernate('triage', '项目空闲自动休眠')).toBe(false) // 忙碌：不休眠
+      expect(stops).toEqual([])
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      await tick(m)
+      expect(await m.hibernate('triage', '项目空闲自动休眠')).toBe(true)
+      expect(stops).toEqual(['bg-flagship-triage'])
+      expect(statusOf(m)).toBe('dormant')
+      alive = [] // 停止后守护进程里没有它了：保持 dormant，不变 offline
+      await tick(m)
+      await tick(m)
+      expect(statusOf(m)).toBe('dormant')
+      const texts = (await events.list()).filter((e) => e.kind === 'session_status').map((e) => e.text)
+      expect(texts.some((t) => t.includes('休眠：项目空闲自动休眠'))).toBe(true)
+      await m.wake('triage')
+      expect(statusOf(m)).toBe('starting')
+      m.stopPolling()
+    })
+
     it('唤醒失败：状态 failed 并记 error 事件', async () => {
       const m = await idleThenGone(60)
       startError = new Error('boom')

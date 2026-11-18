@@ -2347,3 +2347,94 @@ describe('终端 attach 按需建立（TK-116）', () => {
     expect(attached()).toEqual([])
   })
 })
+
+describe('项目空闲自动休眠（TK-133）', () => {
+  const MIN = 60_000
+  const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status
+  const mcp = async (): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> => {
+    const r = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    if (!r) throw new Error('resolveMcp 失败')
+    return r
+  }
+
+  it('条件持续满足 idleMin 分钟后停止全部空闲会话并标记休眠、记时间线事件；有新消息只唤醒收件人与 triage', async () => {
+    await controller.openProject(1, 'alpha')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0) // 开始计时
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 9 * MIN)
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 11 * MIN)
+    const sessions = await controller.getSessions(1)
+    expect(sessions.length).toBeGreaterThan(0)
+    expect(sessions.every((s) => s.status === 'dormant')).toBe(true)
+    expect(stopped).toHaveLength(sessions.length)
+    const texts = (await controller.listEvents(1)).map((e) => e.text)
+    expect(texts.some((t) => t.includes(`项目空闲 10 分钟，已休眠 ${sessions.length} 个会话，有新消息时自动唤醒`))).toBe(true)
+    // 用户 @ reviewer：只唤醒 triage（用户输入）与 reviewer
+    started.length = 0
+    await controller.sendUserInput(1, '@reviewer 看下合并')
+    await waitFor(async () => expect(started.map((s) => s.name).sort()).toEqual(['alpha-reviewer', 'alpha-triage']))
+    expect(await statusOf('worker-1')).toBe('dormant')
+    expect(await statusOf('task-manager')).toBe('dormant')
+  })
+
+  it('有可派的 todo 否决休眠，直到它被取消', async () => {
+    await controller.openProject(1, 'alpha')
+    const { board } = await mcp()
+    const t = await board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 20 * MIN)
+    expect(stopped).toEqual([])
+    await board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
+    await controller.checkHibernate(t0 + 21 * MIN) // 条件刚恢复：重新计时
+    await controller.checkHibernate(t0 + 25 * MIN)
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 32 * MIN)
+    expect((await controller.getSessions(1)).every((s) => s.status === 'dormant')).toBe(true)
+  })
+
+  it('用户正在干预否决休眠；关闭开关后不休眠', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-worker-1')
+    await controller.setIntervention(1, 'alpha-worker-1')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 20 * MIN)
+    expect(stopped).toEqual([])
+    await controller.setIntervention(1, null)
+    await controller.updateProjectSettings(1, { autoHibernate: { enabled: false } })
+    await controller.checkHibernate(t0 + 40 * MIN)
+    await controller.checkHibernate(t0 + 80 * MIN)
+    expect(stopped).toEqual([])
+  })
+
+  it('自定义 idleMin 生效；休眠后例行走查不唤醒任何会话', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { autoHibernate: { idleMin: 3 } })
+    const t0 = Date.now()
+    await controller.checkTaskReviews(t0) // 走查开始计时
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 4 * MIN)
+    expect((await controller.getSessions(1)).every((s) => s.status === 'dormant')).toBe(true)
+    await (await mcp()).board.createTask({ title: 'B', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    started.length = 0
+    await controller.checkTaskReviews(t0 + 40 * MIN)
+    expect(started).toEqual([])
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'task_review')).toBe(false)
+  })
+
+  it('session_wake：唤醒休眠会话并返回就绪', async () => {
+    await controller.openProject(1, 'alpha')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 11 * MIN)
+    expect(await statusOf('reviewer')).toBe('dormant')
+    const r = await mcp()
+    const text = await r.wakeSessions?.(['reviewer'], 100)
+    expect(text).toContain('alpha-reviewer')
+    expect(text).toContain('仍在唤醒中') // 测试里没有轮询，starting 不会转 idle
+    expect(await statusOf('reviewer')).not.toBe('dormant')
+  })
+})
