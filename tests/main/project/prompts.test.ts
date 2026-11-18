@@ -894,3 +894,14 @@ describe('重启会话的提示词 (TK-61)', () => {
     expect(out).not.toContain('{{')
   })
 })
+
+describe('暂停任务必须释放（TK-146）', () => {
+  it('architect / task-manager / worker 都写明禁止"暂停但保持 in_progress"，并要求 status=todo + notBefore', () => {
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    for (const out of [renderPrompt('architect', vars), renderPrompt('worker-1', vars), tm]) {
+      expect(out).toContain('暂停但保持 in_progress')
+      expect(out).toContain('notBefore')
+    }
+    expect(tm).toContain('疑似僵尸任务')
+  })
+})
