@@ -45,6 +45,7 @@ let schedulers: SchedulerService
 let watchers: WatcherService
 let watcherSessions: string[]
 let schedulerFired = 0
+let assigned: string[] = []
 let memoryChanges: string[]
 let moves: Array<[number, string]>
 let wakes: string[][]
@@ -93,6 +94,7 @@ beforeEach(async () => {
     removeSession: async (role) => void (watcherSessions = watcherSessions.filter((r) => r !== role))
   })
   schedulerFired = 0
+  assigned = []
   memoryChanges = []
   restarts = []
   wakes = []
@@ -111,6 +113,7 @@ beforeEach(async () => {
         schedulers,
         watchers,
         onSchedulerFired: () => void schedulerFired++,
+        onWorkerAssigned: (id, w) => void assigned.push(`${id}→${w}`),
         events,
         sessions,
         memory,
@@ -335,6 +338,17 @@ describe('mcp server', () => {
     expect(await board.getTask('TK-1')).toMatchObject({ status: 'in_progress', assignee: 'p-ui-worker' })
     // 未指定执行者的任务任何 worker 都能认领
     expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+  })
+
+  it('task_update 指定执行者时回调通知被派的 worker（TK-156）；清除执行者与非 todo 任务不通知', async () => {
+    const r = await connect('p-reviewer')
+    await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
+    await call(r, 'task_update', { id: 'TK-1', priority: 'P0' })
+    expect(assigned).toEqual([]) // 没有指定执行者
+    await call(r, 'task_update', { id: 'TK-1', worker: 'p-ui-worker' })
+    expect(assigned).toEqual(['TK-1→p-ui-worker'])
+    await call(r, 'task_update', { id: 'TK-1', worker: '' })
+    expect(assigned).toHaveLength(1) // 清除不通知
   })
 
   it('worker 必须是项目中存在的 worker 会话；task_update 可修改与清除并留痕', async () => {

@@ -391,6 +391,7 @@ export class AppController {
       autoRestartStale: () => this.staleLogin.autoRestartStale(),
       restartSessions: (o) => this.workers.restartSessionsOf(ctx, { ...o, actor: session }),
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
+      onWorkerAssigned: (taskId, workerName) => this.injection.notifyAssigned(ctx, taskId, workerName),
       projectPeers: () => this.userInput.peersOf(ctx),
       moveInput: async (inputSeq, targetSlug) => {
         const windowId = this.windowsOf(ctx.cfg.slug).find((w) => this.deps.host.exists(w))
