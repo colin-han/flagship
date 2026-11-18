@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { Discussion, SessionRuntime, Task } from '@shared/types'
 import { roleGroup, taskFilterSummary } from '@shared/roles'
 import { REJECTION_LABEL } from '@shared/rejection'
+import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { sessionConfigOf } from '../workerForm'
@@ -103,6 +104,7 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
   const pendingRelease = t.status === 'merged' && hasRelease
   const allTasks = useStore((s) => s.tasks)
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
+  const unread = useStore((s) => unreadBadgeCount(t, s.commentSeen, seenKey(s.currentSlug, t.id)))
   return (
     <div
       className={`item${active ? ' active' : ''}${isAttention(t, now) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}`}
@@ -135,6 +137,11 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         ) : null}
         {showsRejection(t) && t.lastRejection ? <span className="tag tag-neutral">{REJECTION_LABEL[t.lastRejection.reason]}</span> : null}
         <span className={`tag prio-${t.priority}`}>{t.priority}</span>
+        {unread > 0 ? (
+          <span className="tag tag-alert" title="有未读的留言回复" data-testid="comment-unread">
+            💬 {unread}
+          </span>
+        ) : null}
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
         {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}
         {dep && t.status === 'todo' ? (

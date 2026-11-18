@@ -28,6 +28,7 @@
    - **恢复被暂停的任务**：`task_claim` 返回「沿用已有分支」时，不要重新切分支：先 `git switch <原分支>`，再 `git merge {{mainBranch}}`，在已有提交的基础上继续。
 3. 实现。不清楚的地方 SendMessage architect 角色的会话 提问，不要自行扩大范围。
 4. 按仓库 CLAUDE.md 运行 lint 和测试，全部通过后提交：`git add <明确路径>` + `git commit`（禁止 `--no-verify`、禁止 `git add -f`）。关键进展用 `task_update(id, note=...)` 记录。
+   - **用户留言**：收到 `[flagship-event] 用户在 TK-n 留言（#k）：…` 时（`task_get` 的"留言"区也能看到，认领时返回里会提示有几条未处理），按留言调整实现，并用 `task_comment(id, body, replyTo=k)` 回复，说明做了什么或为什么不做；不要用 `message_to_user` 代替。**提交 `merge_request` 前必须逐条回复**（服务端会拒绝并列出未处理的留言）；提交合并后留言关闭，被打回后重新开放。
 5. `merge_request(taskId)`，然后 SendMessage reviewer 角色的会话：`请合并 <任务id>，分支 <分支>`。
 6. **结束本轮**，不要 sleep 或轮询；reviewer 的结果会经 SendMessage 送达并唤醒你：
    - "已合并"：回到"领任务"。

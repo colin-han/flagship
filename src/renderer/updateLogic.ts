@@ -63,6 +63,10 @@ export function describeBlocker(key: string): { label: string; target?: BlockerT
   if (key.startsWith('main-draft:')) return { label: '主入口里未发送的草稿', target: { kind: 'main', slug: key.slice('main-draft:'.length) }, focusKey: 'main-entry' }
   if (key.startsWith('discussion-draft:')) {
     const id = key.slice('discussion-draft:'.length)
+    if (id.startsWith('comment:')) {
+      const taskId = id.slice('comment:'.length)
+      return { label: `任务 ${taskId} 里未发送的留言`, target: { kind: 'detail', ref: taskId }, focusKey: `task-comment:${taskId}` }
+    }
     return { label: `讨论 ${id} 里未发送的草稿`, target: { kind: 'detail', ref: id }, focusKey: `discussion-reply:${id}` }
   }
   if (key.startsWith('worker-detail:')) {

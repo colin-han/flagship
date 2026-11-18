@@ -51,7 +51,8 @@
 | `scheduler_update(id, cron?, tz?, title?, task?, skipIfOpen?, enabled?)` / `scheduler_run_now(id)` / `scheduler_delete(id)` | 改 cron / 模板 / 启停 · 立即运行一次 · 删除（实为归档，保留文件）。triage 不能调用 |
 | `watcher_create(name, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` | 新建 **watcher**（监视型会话，不取任务）：app 常驻运行 watch 脚本，输出按节流合批注入给它分析处理；新建后待用户在界面批准才启动脚本。architect / worker / watcher 可用 |
 | `watcher_list()` / `watcher_get(name)` / `watcher_update(name, script?, instructions?, enabled?, …)` / `watcher_delete(name)` | 列出 / 读取（含运行状态、最近批次与错误）/ 修改（改脚本重启脚本，改处理要求下一批生效，每次改动留 history 与时间线记录）/ 归档 watcher |
-| `merge_request(taskId)` | 请求合并：任务进入 `review` |
+| `task_comment(id, body, replyTo?)` | 在任务上留言（用户在任务详情里看得到）；回复用户留言时传 `replyTo`=被回复的留言序号。任务进入 `review` 起留言关闭，被打回时重新开放 |
+| `merge_request(taskId)` | 请求合并：任务进入 `review`；任务上还有未回复的用户留言时会被拒绝 |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
 | `memory_get()` | 读取你自己的专属 memory 全文与 version |
 | `memory_append(note)` | 往你的 memory 追加一条持久性指令 / 偏好（自动加时间戳） |
