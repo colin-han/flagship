@@ -2634,7 +2634,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -2644,6 +2644,8 @@ export class AppController {
         if (patch.goal !== undefined) next.goal = patch.goal
         if (patch.icon === null) delete next.icon
         else if (patch.icon !== undefined) next.icon = patch.icon
+        if (patch.themeColor === null) delete next.themeColor
+        else if (patch.themeColor !== undefined) next.themeColor = patch.themeColor
         if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
         else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
         if (patch.worktreeSetup === null) delete next.worktreeSetup

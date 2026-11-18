@@ -32,6 +32,8 @@ export interface ProjectConfig {
   releaseBranch?: string
   /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
   icon?: ProjectIcon
+  /** 项目主题色（TK-135，#rrggbb）：缺省按 slug 哈希从预设色稳定分配 */
+  themeColor?: string
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */

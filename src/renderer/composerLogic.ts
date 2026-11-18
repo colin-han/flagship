@@ -42,3 +42,6 @@ export function syncAttachments<T extends { n: number }>(text: string, attachmen
 
 /** 消息内的下一个编号：只增不减（删掉 #1 后新图是 #3 而不是复用 #1，避免占位符与附件错位）。 */
 export const nextImageNumber = (issued: number): number => issued + 1
+
+/** 主入口输入框占位文字：写明目标项目，防止发错项目（TK-135）。 */
+export const composerPlaceholder = (projectName: string | undefined): string => (projectName ? `发给 ${projectName} 的消息…（Enter 发送，@ 指名会话，Shift+Enter 换行）` : '对团队说点什么（@ 指名会话；Enter 发送，Shift+Enter 换行）')

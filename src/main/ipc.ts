@@ -59,6 +59,7 @@ const projectSettingsPatch = z
     goal: z.string().max(MAX_TEXT).optional(),
     releaseBranch: z.string().trim().max(200).nullable().optional(),
     icon: projectIconSchema.nullable().optional(),
+    themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, '主题色必须是 #rrggbb').nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional()
@@ -116,6 +117,7 @@ const projectConfig = z
     mainBranch: z.string().min(1).max(200),
     releaseBranch: z.string().trim().max(200).optional(),
     icon: projectIconSchema.optional(),
+    themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
