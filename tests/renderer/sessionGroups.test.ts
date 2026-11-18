@@ -4,6 +4,7 @@ import { INFRA_ROLES, roleGroup } from '@shared/roles'
 import {
   collapsedStorageKey,
   DEFAULT_COLLAPSED,
+  groupAddRef,
   groupSessions,
   parseCollapsed,
   summarize
@@ -65,5 +66,12 @@ describe('parseCollapsed', () => {
 
   it('按项目分别存储', () => {
     expect(collapsedStorageKey('a')).not.toBe(collapsedStorageKey('b'))
+  })
+})
+
+describe('组头新增 worker 入口（TK-141）', () => {
+  it('只有 worker 组有，目标是新增 worker 表单；infra 组没有', () => {
+    expect(groupAddRef('worker')).toBe('new-worker')
+    expect(groupAddRef('infra')).toBeUndefined()
   })
 })

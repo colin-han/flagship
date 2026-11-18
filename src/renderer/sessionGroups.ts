@@ -1,6 +1,7 @@
 import type { SessionRuntime } from '@shared/types'
 import { roleGroup, type RoleGroup } from '@shared/roles'
 import { isAbnormalSession } from './attention'
+import { NEW_WORKER_REF } from './components/labels'
 
 export const GROUP_ORDER: readonly RoleGroup[] = ['worker', 'infra']
 export const GROUP_LABEL: Record<RoleGroup, string> = { worker: 'Worker', infra: 'Infra' }
@@ -66,3 +67,6 @@ export function saveCollapsed(slug: string, state: Record<RoleGroup, boolean>): 
     // 存储不可用时折叠状态仅在本次运行内有效。
   }
 }
+
+/** 组头"＋ 新增 worker"的目标详情引用：只有 worker 组有（infra 组没有）；该组即使没有会话也要显示组头。 */
+export const groupAddRef = (group: RoleGroup): string | undefined => (group === 'worker' ? NEW_WORKER_REF : undefined)

@@ -131,3 +131,43 @@ export function tasksByBatch(batches: readonly Pick<WatcherBatch, 'n' | 'at'>[],
   })
   return out
 }
+
+/** 左栏 watcher 行的状态点（沿用会话行 dot-* 的配色）：待批准=橙，运行中=绿，处理中=蓝，故障=红，启动中=黄，其余（停止 / 停用 / 归档）=灰。 */
+export function watcherDotClass(key: WatcherStateKey): string {
+  switch (key) {
+    case 'pending':
+      return 'busy'
+    case 'running':
+      return 'idle'
+    case 'processing':
+      return 'waiting'
+    case 'faulty':
+      return 'failed'
+    case 'starting':
+      return 'starting'
+    default:
+      return 'offline'
+  }
+}
+
+/** 点击左栏 watcher 行：脚本没在运行（待批准 / 未运行 / 停用 / 故障）时直接开详情去批准或排障；运行中、处理中、启动中仍打开终端。 */
+export function watcherClickTarget(key: WatcherStateKey): 'detail' | 'terminal' {
+  return key === 'pending' || key === 'stopped' || key === 'disabled' || key === 'faulty' ? 'detail' : 'terminal'
+}
+
+/** 主入口信息流里 watcher 事件的按钮：watcher_created 总有；watcher_updated 只在该 watcher 当前待批准时有（脚本变更后需重新批准，TK-124）。 */
+export function watcherEventAction(event: Pick<{ kind: string; ref?: string }, 'kind' | 'ref'>, watchers: readonly WatcherView[]): { name: string; label: string } | null {
+  if ((event.kind !== 'watcher_created' && event.kind !== 'watcher_updated') || !event.ref) return null
+  const w = watchers.find((x) => x.name === event.ref && !x.config.archived)
+  if (!w) return null
+  if (event.kind === 'watcher_updated' && w.config.approved) return null
+  return { name: w.name, label: w.config.approved ? '查看详情' : '查看并批准' }
+}
+
+/** 需要在信息流里保持展开（不被折叠组吞掉）的事件 seq：每个"待批准"watcher 最近一条 watcher_created / watcher_updated。 */
+export function pendingApprovalSeqs(events: readonly { seq: number; kind: string; ref?: string }[], watchers: readonly WatcherView[]): Set<number> {
+  const pending = new Set(watchers.filter((w) => !w.config.archived && !w.config.approved).map((w) => w.name))
+  const latest = new Map<string, number>()
+  for (const e of events) if ((e.kind === 'watcher_created' || e.kind === 'watcher_updated') && e.ref && pending.has(e.ref)) latest.set(e.ref, e.seq)
+  return new Set(latest.values())
+}

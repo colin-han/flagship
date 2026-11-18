@@ -221,6 +221,17 @@ describe('SessionManager', () => {
     expect(starts.every((s) => s.followUserStatusLine === true)).toBe(true)
   })
 
+  it('disabledPlugins：每次启动时读取并传给启动参数；未提供时不带（TK-143）', async () => {
+    const m = make({})
+    await m.reconcile()
+    expect(starts.every((s) => s.disabledPlugins === undefined)).toBe(true)
+    starts.length = 0
+    const m2 = make({ disabledPlugins: () => ['foo@bar'] })
+    await m2.reconcile()
+    expect(starts.length).toBeGreaterThan(0)
+    expect(starts.every((s) => s.disabledPlugins?.[0] === 'foo@bar')).toBe(true)
+  })
+
   it('passes the fixed session env (PATH/LANG/proxy) to every start spec', async () => {
     const sessionEnv = { PATH: '/volta/bin:/usr/bin', LANG: 'zh_CN.UTF-8' }
     const m = make({ sessionEnv })

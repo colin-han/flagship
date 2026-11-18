@@ -62,6 +62,7 @@ import { TriageBridge } from './project/triageBridge'
 import type { QuestionVersion } from '../shared/discussionLog'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
+import { disabledSessionPlugins } from '../shared/sessionPlugins'
 import { hibernateEnabled, hibernateIdleMin, isProjectHibernated, type AutoHibernate } from '../shared/hibernate'
 import { hibernateBlockers } from './project/hibernate'
 import { setupEnv, WorktreeSetupService } from './git/worktreeSetup'
@@ -110,7 +111,7 @@ import path from 'node:path'
 import { Releaser } from './update/release'
 import { describeLocation, type AppLocation } from './update/appLocation'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
-import { writeFileAtomic } from './store/atomicFile'
+import { whenLocksIdle, writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
@@ -734,7 +735,8 @@ export class AppController {
       },
       initialPromptFor,
       sessionEnv: this.sessionEnv,
-      followUserStatusLine: () => this.deps.settings.backgroundStatusLine === true
+      followUserStatusLine: () => this.deps.settings.backgroundStatusLine === true,
+      disabledPlugins: () => disabledSessionPlugins(this.deps.settings.disabledSessionPlugins)
     })
     const bridge = new TriageBridge({
       write: (name, text) => this.ptyHub.write(name, text),
@@ -3284,5 +3286,11 @@ export class AppController {
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)
     this.ptyHub.dispose()
+  }
+
+  /** dispose 之后再等后台还没结束的加锁写入（events 追加等）收尾：测试删除数据目录前必须等它（TK-142）。 */
+  async disposeAsync(): Promise<void> {
+    this.dispose()
+    await whenLocksIdle()
   }
 }

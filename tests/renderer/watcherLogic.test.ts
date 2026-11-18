@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectConfig } from '../../src/shared/types'
 import type { WatcherConfig, WatcherStatus, WatcherView } from '../../src/shared/watcher'
-import { diffLines, diffPreview, formatVersion, lastBatchText, parseThrottle, tasksByBatch, visibleWatchers, watcherRolesOf, watcherState } from '../../src/renderer/watcherLogic'
+import { diffLines, diffPreview, formatVersion, lastBatchText, parseThrottle, pendingApprovalSeqs, tasksByBatch, visibleWatchers, watcherClickTarget, watcherDotClass, watcherEventAction, watcherRolesOf, watcherState } from '../../src/renderer/watcherLogic'
 import { describeBlocker } from '../../src/renderer/updateLogic'
 import { detailKindOf, eventRefTarget, NEW_WATCHER_REF, watcherRef } from '../../src/renderer/components/labels'
 
@@ -95,5 +95,43 @@ describe('引用与阻塞登记', () => {
   it('编辑中的 watcher 与新增表单可被重启阻塞提示定位', () => {
     expect(describeBlocker('watcher-edit:lupin')).toMatchObject({ target: { kind: 'detail', ref: 'watcher:lupin' }, focusKey: 'watcher-edit:lupin' })
     expect(describeBlocker('new-watcher')).toMatchObject({ target: { kind: 'detail', ref: 'new-watcher' }, focusKey: 'new-watcher' })
+  })
+})
+
+describe('左栏行状态点与点击行为（TK-144）', () => {
+  it('状态点配色：待批准=橙(busy)，运行中=绿(idle)，处理中=蓝(waiting)，故障=红(failed)，停止 / 停用=灰(offline)', () => {
+    expect(watcherDotClass('pending')).toBe('busy')
+    expect(watcherDotClass('running')).toBe('idle')
+    expect(watcherDotClass('processing')).toBe('waiting')
+    expect(watcherDotClass('faulty')).toBe('failed')
+    expect(watcherDotClass('stopped')).toBe('offline')
+    expect(watcherDotClass('disabled')).toBe('offline')
+  })
+  it('未批准 / 未运行 / 故障的点击开详情，运行中点击选中终端', () => {
+    for (const k of ['pending', 'stopped', 'faulty', 'disabled'] as const) expect(watcherClickTarget(k)).toBe('detail')
+    for (const k of ['running', 'processing', 'starting'] as const) expect(watcherClickTarget(k)).toBe('terminal')
+    expect(watcherClickTarget(watcherState(view('a', { approved: false })).key)).toBe('detail')
+    expect(watcherClickTarget(watcherState(view('a'), 'idle').key)).toBe('terminal')
+  })
+})
+
+describe('主入口信息流的 watcher 按钮（TK-144）', () => {
+  const created = { kind: 'watcher_created', ref: 'w' }
+  it('watcher_created 总有按钮，文案随批准状态变化', () => {
+    expect(watcherEventAction(created, [view('w', { approved: false })])).toEqual({ name: 'w', label: '查看并批准' })
+    expect(watcherEventAction(created, [view('w', { approved: true })])).toEqual({ name: 'w', label: '查看详情' })
+  })
+  it('watcher_updated 只在待批准（脚本变更后需重新批准）时有按钮；已归档 / 不存在 / 其他事件没有', () => {
+    const upd = { kind: 'watcher_updated', ref: 'w' }
+    expect(watcherEventAction(upd, [view('w', { approved: false })])?.label).toBe('查看并批准')
+    expect(watcherEventAction(upd, [view('w')])).toBeNull()
+    expect(watcherEventAction(created, [view('w', { archived: true })])).toBeNull()
+    expect(watcherEventAction(created, [])).toBeNull()
+    expect(watcherEventAction({ kind: 'task_created', ref: 'w' }, [view('w')])).toBeNull()
+  })
+  it('待批准 watcher 最近一条事件保持展开，批准后不再保持', () => {
+    const evs = [{ seq: 1, kind: 'watcher_created', ref: 'w' }, { seq: 2, kind: 'watcher_updated', ref: 'w' }, { seq: 3, kind: 'watcher_created', ref: 'x' }]
+    expect([...pendingApprovalSeqs(evs, [view('w', { approved: false }), view('x')])]).toEqual([2])
+    expect(pendingApprovalSeqs(evs, [view('w'), view('x')]).size).toBe(0)
   })
 })

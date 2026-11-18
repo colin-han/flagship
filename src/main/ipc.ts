@@ -79,6 +79,7 @@ const settingsPatch = z
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),
     backgroundStatusLine: opt(z.boolean()),
+    disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
     preventIdleSleep: opt(z.boolean()),
     sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),
     longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),

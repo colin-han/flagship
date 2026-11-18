@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
-import { DISCUSSION_STATUS_LABEL, eventRefTarget } from './labels'
+import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
 import { Markdown } from './Markdown'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
@@ -13,6 +13,7 @@ import { composerPlaceholder, formatPaths, insertAtCaret, removePlaceholder, syn
 import { canMoveInput, movedInputs } from '@shared/moveInput'
 import { ProjectIconView } from './ProjectIconView'
 import { useNow } from '../useNow'
+import { pendingApprovalSeqs, watcherEventAction } from '../watcherLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
@@ -199,6 +200,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   const watchers = useStore((s) => s.watchers)
   const watcherNames = watchers.map((w) => w.name)
   const cls = kindClass(event.kind, level)
+  const watcherAction = watcherEventAction(event, watchers)
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), watcherNames) : null
   const summary = event.text.split('\n')[0]
@@ -213,6 +215,11 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         {event.kind === 'user_input' && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
         {event.kind === 'user_input' && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
         {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
+        {watcherAction ? (
+          <button type="button" className="btn small watcher-event-btn" data-testid="watcher-event-btn" onClick={() => openDetail(watcherRef(watcherAction.name))}>
+            {watcherAction.label}
+          </button>
+        ) : null}
         {target ? (
           <button type="button" className="event-ref" onClick={() => openDetail(target)}>
             {event.ref}
@@ -266,7 +273,9 @@ export function MainEntry(): React.JSX.Element {
   const routing = useMemo(() => buildRouting(events), [events])
   const moved = useMemo(() => movedInputs(events), [events])
   const nowMs = useNow()
-  const items = useMemo(() => groupTimeline(events.filter((e) => !routing.hidden.has(e.seq) && e.kind !== 'input_moved')), [events, routing])
+  const watchers = useStore((s) => s.watchers)
+  const pendingWatcher = useMemo(() => pendingApprovalSeqs(events, watchers), [events, watchers])
+  const items = useMemo(() => groupTimeline(events.filter((e) => !routing.hidden.has(e.seq) && e.kind !== 'input_moved'), (e) => pendingWatcher.has(e.seq)), [events, routing, pendingWatcher])
   const toggleGroup = (key: number): void =>
     setExpandedGroups((prev) => {
       const next = new Set(prev)

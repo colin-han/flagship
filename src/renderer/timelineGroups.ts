@@ -287,9 +287,9 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
 
 /**
  * 按 seq 顺序扫描：user_input / message_to_user（及旧 post_to_user）/ question_to_user 各自独立成项（默认展开）；
- * 它们之间连续的其他事件合成一个 group。入参需已按 seq 升序（store 保证）。
+ * 它们之间连续的其他事件合成一个 group。pinned 命中的事件（如待批准的 watcher 事件）同样独立展开。入参需已按 seq 升序（store 保证）。
  */
-export function groupTimeline(events: FlagshipEvent[]): TimelineItem[] {
+export function groupTimeline(events: FlagshipEvent[], pinned?: (e: FlagshipEvent) => boolean): TimelineItem[] {
   const items: TimelineItem[] = []
   const folded = foldedNotices(events)
   const levels = classifyEvents(events) // 先看整条时间线："是否已解决"可能取决于组外的后续事件
@@ -300,7 +300,7 @@ export function groupTimeline(events: FlagshipEvent[]): TimelineItem[] {
     run = []
   }
   for (const e of events) {
-    if (isExpandedKind(e.kind) && !folded.has(e.seq)) {
+    if ((isExpandedKind(e.kind) || pinned?.(e) === true) && !folded.has(e.seq)) {
       flush()
       items.push({ type: 'event', event: e })
     } else {
