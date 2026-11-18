@@ -2453,6 +2453,71 @@ describe('triage 的 project_peers / input_move（TK-138）', () => {
   })
 })
 
+describe('回复主入口消息 (TK-147)', () => {
+  const events = (win: number): Promise<FlagshipEvent[]> => controller.listEvents(win)
+  const triageText = (): string => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:')).join('\n')
+  const lastInput = async (): Promise<FlagshipEvent | undefined> => (await events(1)).filter((e) => e.kind === 'user_input').pop()
+  const agentMessage = async (actor: string, kind: FlagshipEvent['kind'], text: string): Promise<number> => {
+    const mcpCtx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    const e = await mcpCtx?.events.append({ actor, kind, text })
+    return e?.seq ?? 0
+  }
+  beforeEach(async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+  })
+
+  it('回复 agent 的消息：默认送给发送者（并入 mentions），转发文本带引用前缀，replyTo 记快照', async () => {
+    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报：TK-1 已完成\n细节……')
+    await controller.sendUserInput(1, '这个改成 P2', [], seq)
+    const input = await lastInput()
+    expect(input?.mentions).toEqual(['alpha-architect'])
+    expect(input?.replyTo).toMatchObject({ seq, actor: 'alpha-architect', excerpt: '汇报：TK-1 已完成\n细节……' })
+    await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
+    expect(triageText()).toContain('[to: alpha-architect]')
+    expect(triageText()).toContain('这个改成 P2')
+  })
+
+  it('回复 app 事件或用户自己的消息：没有默认收件人，交给 triage 分诊', async () => {
+    const seq = await agentMessage('flagship-app', 'error', '某某告警')
+    await controller.sendUserInput(1, '看一下这个', [], seq)
+    expect((await lastInput())?.mentions).toBeUndefined()
+    expect((await lastInput())?.replyTo?.actor).toBe('flagship-app')
+    await vi.waitFor(() => expect(triageText()).toContain('[回复 #'))
+  })
+
+  it('回复时另外 @ 了别人：发送者和被 @ 的都送，发送者在前', async () => {
+    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
+    await controller.sendUserInput(1, '@reviewer 也看下', [], seq)
+    expect((await lastInput())?.mentions).toEqual(['alpha-architect', 'alpha-reviewer'])
+    await controller.sendUserInput(1, '@architect 再确认', [], seq)
+    expect((await lastInput())?.mentions).toEqual(['alpha-architect']) // 重复的 @ 不重复送
+  })
+
+  it('不能回复不存在 / 不可回复的事件', async () => {
+    await expect(controller.sendUserInput(1, 'x', [], 9999)).rejects.toThrow('不存在或不能回复')
+    const seq = await agentMessage('alpha-architect', 'task_updated', '流水')
+    await expect(controller.sendUserInput(1, 'x', [], seq)).rejects.toThrow('不存在或不能回复')
+  })
+
+  it('resend 带上引用前缀与收件人；move 把 replyTo 带到目标项目', async () => {
+    await controller.openProject(2, 'beta')
+    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
+    await controller.sendUserInput(1, '追问', [], seq)
+    const input = await lastInput()
+    expect(input).toBeDefined()
+    ptyWrites.length = 0
+    await controller.resendInput(1, input?.seq ?? 0)
+    await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
+    expect(triageText()).toContain('[to: alpha-architect]')
+    await controller.moveUserInput(1, input?.seq ?? 0, 'beta')
+    const moved = (await events(2)).find((e) => e.kind === 'user_input')
+    expect(moved?.replyTo).toMatchObject({ seq, actor: 'alpha-architect' })
+    expect(moved?.movedFrom).toBe('Project alpha')
+  })
+})
+
 describe('项目空闲自动休眠（TK-133）', () => {
   const MIN = 60_000
   const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status

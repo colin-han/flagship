@@ -678,3 +678,16 @@ button, select, textarea { font: inherit; color: inherit; }
 .event.moved .event-text { text-decoration: line-through; }
 .route-badge.moved-to, .route-badge.moved-from { background: var(--bg-active); color: var(--text-dim); }
 .move-to-project { display: inline-flex; gap: 4px; align-items: center; margin-left: 6px; }
+
+/* 回复主入口消息（TK-147） */
+.event { position: relative; }
+.reply-btn { margin-left: auto; font-size: 11px; background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--text-dim); cursor: pointer; padding: 0 6px; opacity: 0; transition: opacity 120ms ease; }
+.event:hover .reply-btn, .reply-btn:focus-visible { opacity: 1; }
+.reply-count { font-size: 11px; background: var(--bg-active); border: none; border-radius: 9px; color: var(--text-dim); cursor: pointer; padding: 0 7px; }
+.reply-quote { display: block; width: 100%; text-align: left; margin-bottom: 4px; padding: 2px 8px; border-left: 3px solid var(--project-color, var(--accent)); background: var(--bg-active); border-top: none; border-right: none; border-bottom: none; border-radius: 0 4px 4px 0; color: var(--text-dim); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-quote-actor { font-weight: 600; }
+.event.reply-highlight { animation: reply-flash 2s ease-out; }
+@keyframes reply-flash { 0%, 70% { background: color-mix(in srgb, var(--project-color, var(--accent)) 30%, transparent); } 100% { background: transparent; } }
+.reply-bar { width: 100%; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-left: 3px solid var(--project-color, var(--accent)); background: var(--bg-active); border-radius: 0 4px 4px 0; font-size: 12px; color: var(--text-dim); }
+.reply-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-bar-close { background: none; border: none; cursor: pointer; color: var(--text-dim); font-size: 14px; line-height: 1; }

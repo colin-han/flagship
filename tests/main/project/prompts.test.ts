@@ -905,3 +905,11 @@ describe('暂停任务必须释放（TK-146）', () => {
     expect(tm).toContain('疑似僵尸任务')
   })
 })
+
+describe('triage 回复引用（TK-147）', () => {
+  it('说明带引用前缀的输入：收件人已由 app 指定，原样转发不改投', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('[回复 #<seq>')
+    expect(out).toContain('不要改投')
+  })
+})
