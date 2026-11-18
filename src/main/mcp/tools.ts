@@ -41,7 +41,7 @@ export interface ToolContext {
   /** 计划任务立即运行生成了新任务后回调（main 据此马上检查派单） */
   onSchedulerFired?: () => void
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
-  restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string }) => Promise<RestartReport>
+  restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }) => Promise<RestartReport>
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -128,10 +128,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'session_restart',
     {
       description:
-        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话名或角色名数组，或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的',
-      inputSchema: { names: z.union([z.literal('all'), z.array(z.string()).min(1)]), onlyIdle: z.boolean().optional() }
+        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话名或角色名数组，或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的。fresh=true 以新会话重启（丢弃对话历史、不带 --resume，会话需靠 task_list / task_get 接续手上的活；仅在用户明确要求时使用）；triage 无论是否 fresh 重启都是新会话',
+      inputSchema: { names: z.union([z.literal('all'), z.array(z.string()).min(1)]), onlyIdle: z.boolean().optional(), fresh: z.boolean().optional() }
     },
-    ({ names, onlyIdle }) =>
+    ({ names, onlyIdle, fresh }) =>
       guarded(async () => {
         const me = callerRole()
         if (!me || !RESTART_CALLERS.includes(me)) throw new Error('只有 task-manager 与 triage 可以调用 session_restart')
@@ -145,7 +145,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
                 if (!hit) throw new Error(`未知的会话：${n}（可用：${known.map(([role]) => role).join('、')}）`)
                 return hit[0]
               })
-        const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me })
+        const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me, ...(fresh ? { fresh } : {}) })
         return describeReport(report)
       })
   )

@@ -15,7 +15,7 @@ import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
 import { sleepGuardView } from '../sleepGuardView'
-import { clampMenuPosition, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
+import { clampMenuPosition, freshRestartConfirm, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
 import { countNeedsUser } from '../storeLogic'
@@ -79,7 +79,9 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
     onClose()
     if (action === 'memory') openDetail(memoryRef(menu.session.role))
     else if (action === 'config') openDetail(workerRef(menu.session.name))
-    else void sessionAction(menu.session.role, action)
+    else if (action === 'restart-fresh') {
+      if (window.confirm(freshRestartConfirm(menu.session.name, useStore.getState().tasks))) void sessionAction(menu.session.role, 'restart-fresh')
+    } else void sessionAction(menu.session.role, action)
   }
 
   return (
