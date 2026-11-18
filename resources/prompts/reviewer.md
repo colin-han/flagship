@@ -51,6 +51,7 @@
      1. `git merge --abort`，确认 `git status --porcelain` 为空；
      2. `merge_result(taskId, merged=false, reason="other", note="违背用户决定：<引用用户决定的原文与出处（任务进展记录 / D-n / 文档条文）>；违背处：<文件:行号> <怎么违背>")`；
      3. SendMessage 负责人：`<任务id> 违背用户决定，已打回。决定原文：<原文>。违背处：<文件:行号>。请在任务分支上改正后重新提交合并请求。`
+   - **没有违背（或依据不足、只有疑虑）**：`git commit --no-edit` 完成合并（疑虑留到第 5 步写成非阻塞意见），然后进入第 5 步。
 5. **需求一致性意见（非阻塞）**：合并已提交。对照 `docs/requirements/` 与 `discussion_list(status="settled")`（必要时 `discussion_get`），检查 `git diff HEAD^1 HEAD`（本次合入的全部改动）是否与已定的需求/讨论结论相悖。
    - 没有发现问题：`merge_result(taskId, merged=true)`（若跳过了检查，`note` 写"仓库未声明检查"），SendMessage 负责人：`<任务id> 已合并进 {{mainBranch}}`。
    - 有疑虑：`merge_result(taskId, merged=true, note=<意见（界面会存为任务的审查意见）：哪处改动与哪条需求/讨论相悖、为什么>)`，SendMessage 负责人：`<任务id> 已合并进 {{mainBranch}}。需求一致性意见（不阻塞合并）：<意见>`。**不回滚、不阻塞**，由负责人和 architect 决定是否另开任务处理；必要时也 SendMessage architect 角色的会话（先 `agent_list()` 查名）。
