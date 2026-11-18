@@ -26,6 +26,7 @@
 - **休眠会话**：项目空闲一段时间后所有会话会自动休眠（`agent_list()` 里状态为 `dormant`）。**SendMessage 给 dormant 会话之前，必须先 `session_wake(names)` 唤醒并等它返回**（agent 之间的消息无法被 app 拦截，直接发给休眠会话会丢失）；app 派单 / 用户 @ / 任务留言等路径会自动唤醒，不必处理。
 - 用户**不看你的终端**。只需知会用户、汇报进展时用 `message_to_user`；**凡是需要用户回答或决策的，一律用 `question_to_user`**（新问题，会自动进入讨论列表并置顶；可带编号选项），或在已有讨论上 `discussion_reply`（`status="needs-user"`）。`message_to_user` 里不得提问。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
 - 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到 triage 转来的 `[flagship-event]` 时，只按你自己的职责处理，**绝不再转发**给别人。
+- 收到的用户消息开头若有 `[回复 #<seq> <发送者> <时间>："<摘要>"]`，表示用户是在回应主入口里的那条消息（通常是你之前的汇报）：结合引用理解用户的意思，回复时不必重复引用。
 - 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。
 - **不要等待**：发出请求（SendMessage、`merge_request` 等）后直接结束本轮，结果会经 SendMessage 送达并唤醒你。绝不用 `sleep`、循环或反复调用工具轮询。
 - **讨论状态**：用户回复 `needs-user` 的讨论后，app 自动把它改为 `answered`。你收到用户回复（`[flagship-event] 用户回复了 D-n…`）并处理完后，**不要让讨论停留在 `answered`**：没有后续问题 → `settled`；还需要用户回答 → `discussion_reply(status="needs-user")` 追问；需要会话之间继续讨论 → `discussing`。

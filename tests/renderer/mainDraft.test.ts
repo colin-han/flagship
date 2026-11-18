@@ -105,3 +105,17 @@ describe('恢复后的附件检查', () => {
     expect(dropMissingImages(d, new Map(), removePlaceholder).removed).toEqual([])
   })
 })
+
+describe('引用回复草稿（TK-147）', () => {
+  const reply = { seq: 5, actor: 'p-architect', ts: '2026-11-18T08:30:00Z', excerpt: '汇报', kind: 'message_to_user' }
+  it('reply 随草稿序列化与恢复；只有引用没有文字也算非空草稿', () => {
+    const d = { ...EMPTY_MAIN_DRAFT, reply }
+    expect(isEmptyDraft(d)).toBe(false)
+    expect(parseDraft(serializeDraft(d))?.reply).toEqual(reply)
+    expect(parseDraft(serializeDraft({ ...d, text: '追问' }))).toMatchObject({ text: '追问', reply })
+  })
+  it('损坏的 reply 被忽略；没有 reply 的旧草稿照常恢复', () => {
+    expect(parseDraft('{"text":"a","reply":{"seq":"x"}}')?.reply).toBeUndefined()
+    expect(parseDraft('{"text":"a"}')).toMatchObject({ text: 'a' })
+  })
+})

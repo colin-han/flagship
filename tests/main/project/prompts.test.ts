@@ -174,6 +174,25 @@ describe('triage 防发错项目把关（TK-138）', () => {
     expect(out).toContain('拿不准时照常转发')
     expect(out).toContain('疑似发错项目，已询问用户')
   })
+
+  it('TK-148：带 [已确认本项目] 的输入不做此检查', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('[已确认本项目]')
+    expect(out).toContain('不做此检查')
+  })
+})
+
+describe('调整 watcher / scheduler 的提示词（TK-149）', () => {
+  it('architect 收到 [调整 watcher/scheduler] 先读现状再 update 并说明；triage 说明该头部的含义', () => {
+    const arch = renderPrompt('architect', vars)
+    expect(arch).toContain('[调整 watcher <名>]')
+    expect(arch).toContain('scheduler_get')
+    expect(arch).toContain('scheduler_update')
+    expect(arch).toContain('重新批准')
+    const triage = renderPrompt('triage', vars)
+    expect(triage).toContain('[调整 watcher <名>]')
+    expect(triage).toContain('不要转给 watcher 会话')
+  })
 })
 
 describe('watcher 提示词（TK-120）', () => {
@@ -892,5 +911,24 @@ describe('重启会话的提示词 (TK-61)', () => {
     expect(out).toContain('已经明确说"全部重启"')
     expect(out).toContain('先 `message_to_user` 汇报结果')
     expect(out).not.toContain('{{')
+  })
+})
+
+describe('暂停任务必须释放（TK-146）', () => {
+  it('architect / task-manager / worker 都写明禁止"暂停但保持 in_progress"，并要求 status=todo + notBefore', () => {
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    for (const out of [renderPrompt('architect', vars), renderPrompt('worker-1', vars), tm]) {
+      expect(out).toContain('暂停但保持 in_progress')
+      expect(out).toContain('notBefore')
+    }
+    expect(tm).toContain('疑似僵尸任务')
+  })
+})
+
+describe('triage 回复引用（TK-147）', () => {
+  it('说明带引用前缀的输入：收件人已由 app 指定，原样转发不改投', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('[回复 #<seq>')
+    expect(out).toContain('不要改投')
   })
 })

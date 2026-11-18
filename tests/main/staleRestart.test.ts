@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COOLDOWN_MS, IDLE_MIN_MS, StaleRestarter, USER_INPUT_QUIET_MS, type StaleCandidate } from '../../src/main/staleRestart'
+import { COOLDOWN_MS, IDLE_MIN_MS, OCCUPIED_IDLE_RELEASE_MS, StaleRestarter, USER_INPUT_QUIET_MS, type StaleCandidate } from '../../src/main/staleRestart'
 
 const T0 = 1_000_000_000
 const c = (role: string, extra: Partial<StaleCandidate> = {}): StaleCandidate => ({ name: `p-${role}`, role, status: 'idle', promptStale: true, ...extra })
@@ -185,13 +185,28 @@ describe('串行、冷却与顺序', () => {
 describe('worker 在任务边界重启（TK-107）', () => {
   const worker = (extra: Partial<StaleCandidate> = {}): StaleCandidate => c('worker-1', { isWorker: true, occupied: false, ...extra })
 
-  it('名下有进行中任务：空闲再久也不重启；任务离开 in_progress（merge_request / 释放 / 完成）后空闲即重启，写任务边界事件', async () => {
+  it('名下有进行中任务：空闲不足 2 小时不重启；任务离开 in_progress（merge_request / 释放 / 完成）后空闲即重启，写任务边界事件', async () => {
     const h = setup([worker({ occupied: true })])
-    expect(await h.idleFor(30 * IDLE_MIN_MS)).toBeUndefined()
+    expect(await h.idleFor(OCCUPIED_IDLE_RELEASE_MS - 1)).toBeUndefined()
     expect(h.restarts).toEqual([])
     h.list = [worker({ occupied: false })] // 任务提交了合并请求（review 不占用）
     expect(await h.r.tick()).toBe('worker-1')
     expect(h.logs).toEqual(['已在任务完成后自动重启 p-worker-1：提示词 / 模型 / env / MCP 工具定义等配置已更新（名下没有进行中的任务）'])
+  })
+
+  it('TK-146：占用中的 worker 空闲满 2 小时后可重启（防僵尸任务永久挡住重启）；忙碌打断后重新计时', async () => {
+    const h = setup([worker({ occupied: true })])
+    expect(await h.idleFor(OCCUPIED_IDLE_RELEASE_MS)).toBe('worker-1')
+    const h2 = setup([worker({ occupied: true })])
+    await h2.r.tick()
+    h2.clock.t += OCCUPIED_IDLE_RELEASE_MS - 1000
+    h2.list = [worker({ occupied: true, status: 'busy' })]
+    await h2.r.tick()
+    h2.list = [worker({ occupied: true })]
+    h2.clock.t += 1000
+    await h2.r.tick() // 重新变 idle，起点重置
+    h2.clock.t += OCCUPIED_IDLE_RELEASE_MS - 1
+    expect(await h2.r.tick()).toBeUndefined()
   })
 
   it('architect 与其他 worker 同样处理；占用中的 worker 不阻塞其他空闲的落后会话', async () => {

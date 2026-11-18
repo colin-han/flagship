@@ -1,5 +1,5 @@
 import { attachmentSection } from '../../shared/attachments'
-import type { Attachment, Discussion, SessionStatus } from '../../shared/types'
+import type { Attachment, ConfigTarget, Discussion, SessionStatus } from '../../shared/types'
 
 /** app 自身在看板上的身份（如 D-1 的创建者），不是可 SendMessage 的会话。 */
 export const APP_ACTOR = 'flagship-app'
@@ -54,13 +54,17 @@ export class TriageBridge {
    * 用户输入。seq 是该输入的 user_input 事件编号：注入时首行带 `[input #seq]`，
    * triage 转发后用 route_note(inputSeq) 把转发记录关联回这条输入。
    * mentions 是 app 解析出的 @ 指名会话：首行追加 `[to: a, b]`，triage 只照此原样转发、不判断收件人。
+   * projectConfirmed：用户发送时已确认目标项目（确认框选了"仍发到本项目"，或改发 / 移来的消息）：首行追加 `[已确认本项目]`，triage 不再做防发错项目检查。
+   * configTargets 是被 @ 的 watcher / scheduler（TK-149）：首行追加 `[调整 watcher <名>]`，收件人里已含 architect，由它按用户要求调整对象本身。
    * attachments 是随消息发送的图片：正文之后追加「附件：」小节（`[Image #n] 绝对路径`），triage 原样转发。
    */
-  userInput(text: string, seq?: number, mentions: readonly string[] = [], attachments?: readonly Attachment[]): void {
+  userInput(text: string, seq?: number, mentions: readonly string[] = [], attachments?: readonly Attachment[], projectConfirmed = false, configTargets: readonly ConfigTarget[] = []): void {
     // 同一编号的输入还在队列里（triage 暂时不可写）时，重发不再入队第二份，避免 triage 恢复后收到重复消息。
     if (seq !== undefined && this.queue.some((q) => q.seq === seq)) return
     const to = mentions.length > 0 ? ` [to: ${mentions.join(', ')}]` : ''
-    this.enqueue(seq === undefined ? text : `[input #${seq}]${to}\n${sanitizeInput(text)}${attachmentSection(attachments)}`, seq)
+    const adjust = configTargets.map((t) => ` [调整 ${t.kind} ${t.name}]`).join('')
+    const confirmed = projectConfirmed ? ' [已确认本项目]' : ''
+    this.enqueue(seq === undefined ? text : `[input #${seq}]${to}${adjust}${confirmed}\n${sanitizeInput(text)}${attachmentSection(attachments)}`, seq)
   }
 
   discussionReplied(d: Discussion, replyBody: string): void {

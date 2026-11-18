@@ -566,11 +566,12 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
         <div className="empty-hint">在主入口告诉 triage“每天 … 做 …”即可创建</div>
       ) : (
         list.map((sc) => (
-          <div key={sc.id} className={`row session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`} role="button" tabIndex={0} onClick={() => openDetail(sc.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)} title={`${sc.id} ${sc.title}`}>
+          <div key={sc.id} className={`row session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`} role="button" tabIndex={0} onClick={() => openDetail(sc.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)} title={`${sc.name}（${sc.id}）${sc.title}`}>
             <span className={`dot dot-${sc.enabled ? 'idle' : 'offline'}`} />
             <div className="row-body">
               <div className="row-title">
-                <span className="row-role">{sc.title}</span>
+                <span className="row-role">{sc.name}</span>
+                <span className="row-subtext">{sc.id}</span>
               </div>
               <div className="row-subline">
                 <span className="row-subtext">

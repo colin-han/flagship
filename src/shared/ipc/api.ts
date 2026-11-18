@@ -1,164 +1,19 @@
-import type { AutoHibernate } from './hibernate'
-import type { IconDataResult, ProjectIcon } from './projectIcon'
-import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from './watcher'
-import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from './cost'
-import type {
-  AppLocationInfo,
-  SleepGuardInfo,
-  AppSettings,
-  Attachment,
-  Discussion,
-  DiscussionStatus,
-  ExtraPrompts,
-  FlagshipEvent,
-  ProjectConfig,
-  TaskSchedule,
-  SessionConfig,
-  SessionRuntime,
-  SettingsPatch,
-  Task,
-  ExecStatsView,
-  SystemLoadInfo,
-  WatchdogThresholds,
-  Scheduler,
-  WorktreeSetup
-} from './types'
-import type { GateView } from './restartGate'
-import type { ProjectTerms } from './crossProject'
-import type { QuestionVersion } from './discussionLog'
-import type { LoginAction, LoginView } from './login'
-import type { RestartProgress, RestartReport, RestartScope } from './restartPlan'
-import type { LoadingState } from './loading'
-import type { BranchCompare, GitSnapshot } from './git'
-
-/**
- * app 自身更新状态（A1 / 自动更新）：
- * - available：有新提交，等用户点安装（autoUpdate=false）；
- * - building：正在构建并安装新版本；
- * - installed：已安装；autoRestart 时等所有窗口的输入框都提交完（没有未提交内容、没有进行中的请求）后自动重启，否则等用户重启；
- * - failed：该提交构建失败（不再自动重试，直到发布分支再前进）；
- * - rolledBack：新版本启动失败，已自动回滚到上一版。
- */
-/** 设置项修改后何时生效：immediate 立即；sessions 之后新启动 / 重启的会话；restart-app 需重启 app。 */
-export type SettingEffect = 'immediate' | 'sessions' | 'restart-app'
-
-/** 设置页所需的全部信息（不含任何密钥值）。 */
-export interface SettingsView {
-  settings: AppSettings
-  /** 各项缺省值（未设置时的实际取值） */
-  defaults: {
-    mcpPort: number
-    selfProject: string
-    releaseBranch: string
-    taskReviewIntervalMin: number
-    gitAutoFetchMin: number
-    watchdog: WatchdogThresholds
-    terminal: { fontSize: number; lineHeight: number }
-    defaultModel: string
-  }
-  limits: { terminal: { fontSize: { min: number; max: number }; lineHeight: { min: number; max: number } } }
-  /** 各设置项的生效方式（键为顶层设置名） */
-  effects: Record<string, SettingEffect>
-  dataDir: string
-  /** 数据目录下 .env.local 的路径；token 类变量放这里 */
-  envLocalPath: string
-  /** .env.local 中已配置的变量名（不含值） */
-  envLocalKeys: string[]
-  builtinProfiles: string[]
-  /** profile 名 → 正在使用它的会话（`<项目标识>/<角色>`） */
-  profileUsage: Record<string, string[]>
-}
-
-export type UpdateState =
-  | { phase: 'idle' }
-  | { phase: 'available'; behind: number; branch: string; head: string }
-  | { phase: 'building'; branch: string; head: string; logFile?: string }
-  | { phase: 'installed'; head: string; logFile: string; autoRestart?: boolean }
-  | { phase: 'failed'; head: string; error: string; logFile?: string }
-  | { phase: 'rolledBack'; commit: string; reason: string }
-
-export const IDLE_UPDATE: UpdateState = { phase: 'idle' }
-
-/** 某角色的 memory：正文、版本（内容哈希）与最后修改者 / 时间。 */
-export interface MemoryView {
-  content: string
-  version: string
-  updatedBy?: string
-  updatedAt?: string
-}
-
-/** Claude Code 自动 memory 的一条（只读）：frontmatter 的 name / description / metadata.type + 正文。 */
-export interface ClaudeMemoryFile {
-  file: string
-  name: string
-  description?: string
-  type?: string
-  body: string
-  mtime: number
-}
-
-/** 会话所在仓库的 Claude Code 自动 memory（目录由 git 主仓库根决定，所有会话共用）；目录不存在时 files 为空。 */
-export interface ClaudeMemoryView {
-  dir: string
-  index?: string
-  files: ClaudeMemoryFile[]
-}
-
-/** 保存 memory：ok=false 表示 version 与当前内容不符（agent 刚改过），带回当前内容。 */
-export type SaveMemoryResult = { ok: true; memory: MemoryView } | { ok: false; current: MemoryView }
-
-export type ReleaseLevel = 'patch' | 'minor' | 'major'
-
-/**
- * 发布（D-2）：develop 有不在 main 中的提交时可一键发布，运行 scripts/release.sh：
- * - available：有 ahead 个提交未发布；releasing：发布脚本运行中；
- * - done：已发布 version（之后由自动更新接手）；failed：发布失败（main 未动）。
- */
-/** 发布后 develop 是否快进到 main（release.sh 的 FLAGSHIP_DEVELOP_SYNC 输出）：synced 已一致；unsynced 未同步（reason 说明原因）；skipped 被跳过 */
-export interface DevelopSyncResult {
-  status: 'synced' | 'unsynced' | 'skipped'
-  reason?: string
-}
-
-/** 发布后推送 main 与 tag 的结果（release.sh 的 FLAGSHIP_PUSH 输出）：pushed 已推送；skipped 跳过（--no-push / 无远端）；failed 失败（本地发布已完成，reason 说明原因） */
-export interface PushResult {
-  status: 'pushed' | 'skipped' | 'failed'
-  reason?: string
-}
-
-/** 任务详情里对执行时段 / notBefore 的修改：不传不变；null 清除 */
-export interface TaskTimingPatch {
-  schedule?: TaskSchedule | null
-  /** ISO 时间 */
-  notBefore?: string | null
-}
-
-export type ReleaseState =
-  | { phase: 'idle' }
-  | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
-  | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
-  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult; push?: PushResult }
-  | { phase: 'failed'; error: string; logFile?: string }
-
-export type ReleaseOutcome =
-  | { status: 'cancelled' }
-  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult; push?: PushResult }
-  | { status: 'failed'; error: string; logFile?: string }
-
-export type InstallOutcome =
-  | { status: 'cancelled' }
-  | { status: 'done'; logFile: string }
-  | { status: 'failed'; error: string; logFile?: string }
-
-export interface CreateProjectOptions {
-  /** 主工作分支不存在且用户已确认时，从该分支创建。 */
-  createMainBranchFrom?: string
-}
-export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
-
-/** restart-fresh：以新会话重启（丢弃对话历史，不带 --resume；TK-129） */
-export type SessionAction = 'start' | 'stop' | 'restart' | 'restart-fresh'
-export type Unsubscribe = () => void
+import type { AutoHibernate } from '../hibernate'
+import type { IconDataResult, ProjectIcon } from '../projectIcon'
+import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../watcher'
+import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
+import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup } from '../types'
+import type { GateView } from '../restartGate'
+import type { ProjectTerms } from '../crossProject'
+import type { QuestionVersion } from '../discussionLog'
+import type { LoginAction, LoginView } from '../login'
+import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
+import type { LoadingState } from '../loading'
+import type { BranchCompare, GitSnapshot } from '../git'
+import type { SettingsView } from './settings'
+import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
+import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
+import type { TaskTimingPatch, CreateProjectOptions, CreateProjectResult, SessionAction, Unsubscribe } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 export interface FlagshipApi {
@@ -183,7 +38,8 @@ export interface FlagshipApi {
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
   /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
-  sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
+  /** projectConfirmed：用户已确认目标项目；replyToSeq：回复主入口里的某条消息（TK-147），默认送给原消息发送者 */
+  sendUserInput(text: string, attachments?: Attachment[], projectConfirmed?: boolean, replyToSeq?: number): Promise<void>
   /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
   costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
   /** 按任务汇总，附调度开销 / 需求与架构 / 未归属。 */
@@ -264,6 +120,7 @@ export interface FlagshipApi {
   getScheduler(id: string): Promise<Scheduler>
   setSchedulerEnabled(id: string, enabled: boolean): Promise<Scheduler>
   runSchedulerNow(id: string): Promise<{ taskId?: string; skipped?: string }>
+  renameScheduler(id: string, name: string): Promise<Scheduler>
   archiveScheduler(id: string): Promise<Scheduler>
   /** 加载失败后重试 */
   retryLoading(): Promise<void>
@@ -363,130 +220,3 @@ export interface FlagshipApi {
   /** 本窗口打开（或切换到）项目后推送；不会推送其他窗口的项目变化。 */
   onProjectChanged(cb: (project: ProjectConfig) => void): Unsubscribe
 }
-
-/** invoke 通道（renderer → main，请求/响应）。 */
-export const IPC = {
-  listProjects: 'flagship:listProjects',
-  createProject: 'flagship:createProject',
-  openProject: 'flagship:openProject',
-  getSessions: 'flagship:getSessions',
-  sessionAction: 'flagship:sessionAction',
-  ptySnapshot: 'flagship:ptySnapshot',
-  ptyWrite: 'flagship:ptyWrite',
-  setIntervention: 'flagship:setIntervention',
-  ptyResize: 'flagship:ptyResize',
-  listEvents: 'flagship:listEvents',
-  listDiscussions: 'flagship:listDiscussions',
-  discussionQuestionHistory: 'flagship:discussionQuestionHistory',
-  listTasks: 'flagship:listTasks',
-  replyDiscussion: 'flagship:replyDiscussion',
-  setDiscussionStatus: 'flagship:setDiscussionStatus',
-  setDiscussionPinned: 'flagship:setDiscussionPinned',
-  sendUserInput: 'flagship:sendUserInput',
-  saveAttachment: 'flagship:saveAttachment',
-  readAttachment: 'flagship:readAttachment',
-  resendInput: 'flagship:resendInput',
-  getMemory: 'flagship:getMemory',
-  readClaudeMemory: 'flagship:readClaudeMemory',
-  openClaudeMemoryDir: 'flagship:openClaudeMemoryDir',
-  saveMemory: 'flagship:saveMemory',
-  pickDirectory: 'flagship:pickDirectory',
-  defaultSessions: 'flagship:defaultSessions',
-  defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
-  listAppErrors: 'flagship:listAppErrors',
-  getCurrentProject: 'flagship:getCurrentProject',
-  getLoadingState: 'flagship:getLoadingState',
-  getGitSnapshot: 'flagship:getGitSnapshot',
-  listRepoBranches: 'flagship:listRepoBranches',
-  compareGitBranches: 'flagship:compareGitBranches',
-  gitFetch: 'flagship:gitFetch',
-  markTaskReleased: 'flagship:markTaskReleased',
-  updateTaskTiming: 'flagship:updateTaskTiming',
-  addTaskComment: 'flagship:addTaskComment',
-  setTerminalViewed: 'flagship:setTerminalViewed',
-  listWatchers: 'flagship:listWatchers',
-  getWatcher: 'flagship:getWatcher',
-  approveWatcher: 'flagship:approveWatcher',
-  revertWatcher: 'flagship:revertWatcher',
-  restartWatcher: 'flagship:restartWatcher',
-  createWatcher: 'flagship:createWatcher',
-  updateWatcher: 'flagship:updateWatcher',
-  archiveWatcher: 'flagship:archiveWatcher',
-  readWatcherHistory: 'flagship:readWatcherHistory',
-  listSchedulers: 'flagship:listSchedulers',
-  getScheduler: 'flagship:getScheduler',
-  setSchedulerEnabled: 'flagship:setSchedulerEnabled',
-  runSchedulerNow: 'flagship:runSchedulerNow',
-  archiveScheduler: 'flagship:archiveScheduler',
-  retryLoading: 'flagship:retryLoading',
-  dismissLoading: 'flagship:dismissLoading',
-  openLogs: 'flagship:openLogs',
-  addWorker: 'flagship:addWorker',
-  updateSession: 'flagship:updateSession',
-  removeWorker: 'flagship:removeWorker',
-  rerunWorktreeSetup: 'flagship:rerunWorktreeSetup',
-  getSettings: 'flagship:getSettings',
-  getRestartGate: 'flagship:getRestartGate',
-  updateSettings: 'flagship:updateSettings',
-  updateProjectSettings: 'flagship:updateProjectSettings',
-  restartAllSessions: 'flagship:restartAllSessions',
-  restartSessions: 'flagship:restartSessions',
-  strayAction: 'flagship:strayAction',
-  getLoginState: 'flagship:getLoginState',
-  getSystemLoad: 'flagship:getSystemLoad',
-  getExecStats: 'flagship:getExecStats',
-  killCommand: 'flagship:killCommand',
-  loginAction: 'flagship:loginAction',
-  listEnvProfiles: 'flagship:listEnvProfiles',
-  listOpenProjectTerms: 'flagship:listOpenProjectTerms',
-  forwardUserInput: 'flagship:forwardUserInput',
-  moveUserInput: 'flagship:moveUserInput',
-  getUpdateStatus: 'flagship:getUpdateStatus',
-  installUpdate: 'flagship:installUpdate',
-  getAppLocation: 'flagship:getAppLocation',
-  getSleepGuard: 'flagship:getSleepGuard',
-  costSummary: 'flagship:costSummary',
-  costByTask: 'flagship:costByTask',
-  costTimeline: 'flagship:costTimeline',
-  costSubscribe: 'flagship:costSubscribe',
-  openCostWindow: 'flagship:openCostWindow',
-  projectIconData: 'flagship:projectIconData',
-  previewIconFile: 'flagship:previewIconFile',
-  listIconCandidates: 'flagship:listIconCandidates',
-  pickIconFile: 'flagship:pickIconFile',
-  openTaskInProject: 'flagship:openTaskInProject',
-  costRebuild: 'flagship:costRebuild',
-  switchToInstalled: 'flagship:switchToInstalled',
-  relaunchApp: 'flagship:relaunchApp',
-  dismissUpdateNotice: 'flagship:dismissUpdateNotice',
-  reportRestartBlocked: 'flagship:reportRestartBlocked',
-  getPendingDetail: 'flagship:getPendingDetail',
-  getReleaseStatus: 'flagship:getReleaseStatus',
-  listUnreleased: 'flagship:listUnreleased',
-  startRelease: 'flagship:startRelease',
-  dismissRelease: 'flagship:dismissRelease'
-} as const
-
-/** 推送通道（main → renderer）。 */
-export const IPC_PUSH = {
-  sessions: 'flagship:push:sessions',
-  event: 'flagship:push:event',
-  ptyData: 'flagship:push:ptyData',
-  boardChanged: 'flagship:push:boardChanged',
-  appError: 'flagship:push:appError',
-  projectChanged: 'flagship:push:projectChanged',
-  updateStatus: 'flagship:push:updateStatus',
-  openDetail: 'flagship:push:openDetail',
-  releaseStatus: 'flagship:push:releaseStatus',
-  sleepGuard: 'flagship:push:sleepGuard',
-  costUpdated: 'flagship:push:costUpdated',
-  settingsChanged: 'flagship:push:settingsChanged',
-  stopping: 'flagship:push:stopping',
-  restartProgress: 'flagship:push:restartProgress',
-  loginState: 'flagship:push:loginState',
-  systemLoad: 'flagship:push:systemLoad',
-  openRestartDialog: 'flagship:push:openRestartDialog',
-  restartGate: 'flagship:push:restartGate',
-  openSettings: 'flagship:push:openSettings',
-  loadingStage: 'flagship:push:loadingStage'
-} as const

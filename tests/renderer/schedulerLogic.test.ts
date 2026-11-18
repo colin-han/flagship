@@ -4,7 +4,7 @@ import { lastRunSummary, parseRunLog, parseRunLine, relativeToNow, RUN_LOG_VISIB
 import { detailKindOf, eventRefTarget } from '../../src/renderer/components/labels'
 
 const sc = (id: string, o: Partial<Scheduler> = {}): Scheduler => ({
-  id, title: id, enabled: true, createdBy: 'triage', createdAt: '', updatedAt: '', cron: '0 9 * * *', task: { title: 't', priority: 'P2' }, skipIfOpen: true, body: '', ...o
+  id, name: `s-${id.slice(2)}`, title: id, enabled: true, createdBy: 'triage', createdAt: '', updatedAt: '', cron: '0 9 * * *', task: { title: 't', priority: 'P2' }, skipIfOpen: true, body: '', ...o
 })
 
 describe('cronToText', () => {

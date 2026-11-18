@@ -1,5 +1,6 @@
 import type { Discussion, LongRunningCmd, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
+import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
 export const WATCHDOG_PREFIX = '巡检：'
@@ -19,6 +20,7 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   taskOwnerOfflineMin: 10,
   taskMultiInProgress: 2,
   taskReviewStaleMin: 30,
+  taskReviewMergedMin: 15,
   discussionAnsweredMin: 30,
   mergeStaleMin: 30,
   longRunMin: 15,
@@ -67,6 +69,10 @@ export interface WatchdogDeps {
   updateTask?: (slug: string, id: string, patch: { status: 'in_progress'; note: string }, actor: string) => Promise<void>
   /** 在任务上追加一条备注（告警留痕） */
   noteTask?: (slug: string, id: string, note: string, actor: string) => Promise<void>
+  /** 任务分支上、主工作分支没有的最新提交时间（毫秒）；没有自己的提交 / 分支不存在返回 undefined（疑似僵尸任务判定用，TK-146） */
+  branchCommitAt?: (slug: string, branch: string) => Promise<number | undefined>
+  /** 向项目的 task-manager 注入一条事件（疑似僵尸任务提示）；没有 task-manager 时忽略 */
+  notifyTaskManager?: (slug: string, key: string, text: string) => void
   /** 分支是否已是项目主工作分支的祖先（已合入）；分支不存在 / 无法判断返回 undefined */
   branchMerged?: (slug: string, branch: string) => Promise<boolean | undefined>
   /** 项目的全部讨论（"已回答"超时提醒；缺省则不检查） */
@@ -105,6 +111,8 @@ interface Problem {
   taskIds?: string[]
   /** 状态不变只报一次（问题消失后再出现才重新报告）；用于离线 / 失败这类不会自行变化的状态 */
   once?: boolean
+  /** 覆盖默认的 error 事件去重间隔（毫秒）：长期存在、不会自行消失的问题用更长的节流（如同时多个任务，TK-146） */
+  reportIntervalMs?: number
 }
 
 /** 任务一致性类告警（TK-49，key 以 task- 开头）只是提示；其余是会话 / 环境异常。 */
@@ -131,12 +139,16 @@ export class Watchdog {
   /** 当前已显示异常原因的会话（slug:会话名），问题消失时清除 */
   private readonly alerted = new Set<string>()
   private readonly ownerDownSince = new Map<string, number>()
+  /** review 且分支已合入的起点（`slug:任务号`）：持续够久才算 reviewer 漏记 merge_result（TK-153） */
+  private readonly reviewMergedSince = new Map<string, number>()
   /** 已经在任务上追加过备注的任务告警（问题消失后清除，再次出现才会再追加） */
   private readonly noted = new Set<string>()
   /** 已确认合入主工作分支的 merged 任务（slug:id），不再重复检查 */
   private readonly mergedVerified = new Set<string>()
   /** 已提醒过的"已回答"讨论（slug:id）；离开 answered 状态后清除 */
   private readonly answeredReminded = new Set<string>()
+  /** 已向 task-manager 提示过的疑似僵尸任务（slug:id → 时间）：6 小时内不重复；不再疑似后清除 */
+  private readonly zombieNotified = new Map<string, number>()
   private mcpFailures = 0
   private overloadSince: number | undefined
   /** 本轮各会话的长时间运行命令（合并长时间未完成的提示里要带上） */
@@ -197,6 +209,9 @@ export class Watchdog {
       // 只报一次的告警：问题消失后清除记录，再次出现时重新报告
       const onceActive = new Set(problems.filter((pr) => pr.once).map((pr) => `${p.slug}:${pr.key}`))
       for (const k of [...this.lastReported.keys()]) if (k.startsWith(`${p.slug}:offline:`) && !onceActive.has(k)) this.lastReported.delete(k)
+      // 长节流的任务组告警：问题消失（任务组变了 / 都完成了）后清除记录，免得 map 随任务组无限增长
+      const multiActive = new Set(problems.filter((pr) => pr.reportIntervalMs !== undefined).map((pr) => `${p.slug}:${pr.key}`))
+      for (const k of [...this.lastReported.keys()]) if (k.startsWith(`${p.slug}:task-multi:`) && !multiActive.has(k)) this.lastReported.delete(k)
     }
     // 问题已消失的会话：清除左栏的异常原因。
     for (const key of [...this.alerted]) {
@@ -295,7 +310,9 @@ export class Watchdog {
     for (const [owner, ids] of byOwner) {
       if (ids.length < t.taskMultiInProgress) continue
       problems.push({
-        key: `task-multi:${owner}`,
+        // key 含任务组：同一组任务 6 小时内只记一次 error 事件（左栏提示仍每轮显示）；组变化才是新问题
+        key: `task-multi:${owner}:${ids.join(',')}`,
+        reportIntervalMs: MULTI_REPORT_INTERVAL_MS,
         session: owner,
         label: '同时进行多个任务',
         detail: `${owner} 同时有 ${ids.length} 个进行中的任务：${ids.join('、')}（任务应一个一个做，可能有任务忘了改状态）`,
@@ -303,11 +320,20 @@ export class Watchdog {
       })
     }
 
+    // 3b. 疑似僵尸任务（TK-146）：只通知 task-manager，不改状态
+    await this.checkZombies(p, tasks, status, now)
+
     // 4. review：分支已合入主工作分支（reviewer 漏记 merge_result），或久未出合并结果
+    const mergedInReview = new Set<string>()
     for (const x of tasks) {
       if (x.status !== 'review') continue
       const merged = x.branch ? await this.deps.branchMerged?.(p.slug, x.branch) : undefined
+      const mk = `${p.slug}:${x.id}`
       if (merged === true) {
+        const since = this.reviewMergedSince.get(mk) ?? now
+        this.reviewMergedSince.set(mk, since)
+        mergedInReview.add(mk)
+        if (now - since < t.taskReviewMergedMin * MIN) continue // 宽限期：reviewer 正常合并与记录 merge_result 之间
         problems.push({
           key: `task-review-merged:${x.id}`,
           session: x.assignee ?? p.anchor,
@@ -329,6 +355,9 @@ export class Watchdog {
       }
     }
 
+    // 状态已变（merged / 被打回等）或分支不再判定为已合入：清除宽限期起点
+    for (const k of [...this.reviewMergedSince.keys()]) if (k.startsWith(`${p.slug}:`) && !mergedInReview.has(k)) this.reviewMergedSince.delete(k)
+
     // 5. merged 但分支不在主工作分支（已确认合入的不再重复检查）
     for (const x of tasks) {
       const vk = `${p.slug}:${x.id}`
@@ -346,6 +375,36 @@ export class Watchdog {
       }
     }
     return problems
+  }
+
+  /**
+   * 同一负责人多个 in_progress 里"长时间没有活动"的任务（TK-110 那种暂停了却挂着）：向 task-manager 注入一次提示，
+   * 同一任务 6 小时内只发一次。不自动改状态——是否真的暂停由 task-manager 按暂停流程（status=todo + notBefore）确认。
+   */
+  private async checkZombies(p: WatchdogProject, tasks: readonly Task[], status: ReadonlyMap<string, string>, now: number): Promise<void> {
+    if (!this.deps.notifyTaskManager) return
+    const commitAt = new Map<string, number | undefined>()
+    const inProgress = tasks.filter((x) => x.status === 'in_progress' && x.assignee)
+    const counts = new Map<string, number>()
+    for (const x of inProgress) counts.set(x.assignee as string, (counts.get(x.assignee as string) ?? 0) + 1)
+    for (const x of inProgress) {
+      if ((counts.get(x.assignee as string) ?? 0) < 2 || !x.branch) continue
+      try {
+        commitAt.set(x.id, await this.deps.branchCommitAt?.(p.slug, x.branch))
+      } catch {
+        commitAt.set(x.id, undefined)
+      }
+    }
+    const suspects = findZombieSuspects({ tasks, now, sessionStatus: (n) => status.get(n), branchCommitAt: (x) => commitAt.get(x.id) })
+    const live = new Set(suspects.map((s) => `${p.slug}:${s.task.id}`))
+    for (const k of [...this.zombieNotified.keys()]) if (k.startsWith(`${p.slug}:`) && !live.has(k)) this.zombieNotified.delete(k)
+    for (const s of suspects) {
+      const key = `${p.slug}:${s.task.id}`
+      const last = this.zombieNotified.get(key)
+      if (last !== undefined && now - last < ZOMBIE_NOTIFY_INTERVAL_MS) continue
+      this.zombieNotified.set(key, now)
+      this.deps.notifyTaskManager(p.slug, `zombie:${s.task.id}:${now}`, zombieMessage(s))
+    }
   }
 
   private async checkMcp(t: WatchdogThresholds): Promise<boolean> {
@@ -488,7 +547,7 @@ export class Watchdog {
   private maybeReport(slug: string, pr: Problem, now: number, t: WatchdogThresholds): void {
     const key = `${slug}:${pr.key}`
     const last = this.lastReported.get(key)
-    if (last !== undefined && (pr.once || now - last < t.dedupeMin * MIN)) return
+    if (last !== undefined && (pr.once || now - last < (pr.reportIntervalMs ?? t.dedupeMin * MIN))) return
     this.lastReported.set(key, now)
     this.deps.report({ slug, key: pr.key, session: pr.session, label: pr.label, detail: pr.detail })
   }

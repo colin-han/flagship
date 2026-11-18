@@ -335,7 +335,7 @@ describe('会话异常巡检 (TK-36)', () => {
     const mkTasks = (git: (args: string[]) => Promise<string> = () => Promise.resolve('')): AppController => {
       clock = manualClock()
       return makeController({
-        settings: { watchdog: { taskClaimedMin: 0.0001, taskReviewStaleMin: 0.0001 } },
+        settings: { watchdog: { taskClaimedMin: 0.0001, taskReviewStaleMin: 0.0001, taskReviewMergedMin: 0.0001 } },
         watchdogNow: clock.now,
         update: { enabled: false, git: (_cwd, args) => git(args) }
       })
@@ -372,6 +372,8 @@ describe('会话异常巡检 (TK-36)', () => {
       await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
+      await controller.runWatchdog() // 记下"已合入"的起点（宽限期，TK-153）
+      clock.advance(60_000)
       await controller.runWatchdog()
       await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.startsWith('巡检：任务已合入但仍在 review'))).toBe(true))
       await waitFor(async () => expect((await b?.getTask(id))?.body).toContain('flagship-watchdog：watchdog：任务已合入但仍在 review'))
@@ -2373,6 +2375,35 @@ describe('防发错项目 (TK-136)', () => {
     expect(focused).toContain(2)
   })
 
+  it('TK-148：确认框选"仍发到本项目" → 事件带 projectConfirmed、triage 文本带标记；没弹框不带；重发保留', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+    await controller.sendUserInput(1, '普通消息')
+    await controller.sendUserInput(1, '提到 beta 的消息', [], true)
+    const inputs = (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+    expect(inputs[0].projectConfirmed).toBeUndefined()
+    expect(inputs[1].projectConfirmed).toBe(true)
+    const tw = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
+    await waitFor(() => expect(tw().length).toBe(2))
+    expect(tw()[0]).not.toContain('[已确认本项目]')
+    expect(tw()[1]).toContain('[已确认本项目]')
+    await controller.resendInput(1, inputs[1].seq)
+    await waitFor(() => expect(tw().length).toBe(3))
+    expect(tw()[2]).toContain('[已确认本项目]')
+  })
+
+  it('TK-148：改发 / 移来的目标项目输入带 projectConfirmed', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.forwardUserInput(1, 'beta', '改发的消息')
+    await controller.sendUserInput(1, '要移走的消息')
+    const seq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await controller.moveUserInput(1, seq, 'beta')
+    const beta = (await controller.listEvents(2)).filter((e) => e.kind === 'user_input')
+    expect(beta.map((e) => e.projectConfirmed)).toEqual([true, true])
+  })
+
   it('改发的目标必须是另一个已打开的项目', async () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.forwardUserInput(1, 'beta', 'x')).rejects.toThrow('当前没有打开')
@@ -2450,6 +2481,164 @@ describe('triage 的 project_peers / input_move（TK-138）', () => {
     await mcp?.moveInput?.(seq, 'beta')
     expect((await controller.listEvents(2)).find((e) => e.kind === 'user_input')).toMatchObject({ text: '回测报错', movedFrom: 'Project alpha' })
     expect((await controller.listEvents(1)).some((e) => e.kind === 'input_moved' && e.inputSeq === seq)).toBe(true)
+  })
+})
+
+describe('@ watcher / scheduler 交给 architect 调整（TK-149）', () => {
+  const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
+  const inputs = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+
+  async function open(): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    if (!ctx) throw new Error('resolveMcp 失败')
+    return ctx
+  }
+  const task = { title: '合并', body: 'b', priority: 'P2' as const }
+
+  it('@ scheduler 名：收件人只有 architect，事件带 configTargets，triage 头部带 [调整 scheduler <名>]', async () => {
+    const ctx = await open()
+    await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    await controller.sendUserInput(1, '@daily-merge 改成 10 点')
+    const e = (await inputs())[0]
+    expect(e.mentions).toEqual(['alpha-architect'])
+    expect(e.configTargets).toEqual([{ kind: 'scheduler', name: 'daily-merge' }])
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 scheduler daily-merge]'))).toBe(true))
+  })
+
+  it('同时 @ 会话和 scheduler：会话照常收，architect 不重复；未知名字不产生 configTargets；archived 的不识别', async () => {
+    const ctx = await open()
+    const s = await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    await controller.sendUserInput(1, '@worker-1 看下 @daily-merge')
+    await controller.sendUserInput(1, '@nobody 你好')
+    await ctx.schedulers.archive(s.id, 'alpha-architect')
+    await controller.sendUserInput(1, '@daily-merge 还在吗')
+    const [a, b, c] = await inputs()
+    expect(a.mentions).toEqual(['alpha-worker-1', 'alpha-architect'])
+    expect(a.configTargets).toEqual([{ kind: 'scheduler', name: 'daily-merge' }])
+    expect(b.configTargets).toBeUndefined()
+    expect(c.configTargets).toBeUndefined()
+  })
+
+  it('@ watcher 名：只送 architect，不送 watcher 会话；watcher 会话不出现在会话收件人里', async () => {
+    const ctx = await open()
+    await ctx.watchers.create('alpha-architect', { name: 'health-watcher', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
+    await controller.sendUserInput(1, '@health-watcher 把阈值调高一点')
+    const e = (await inputs())[0]
+    expect(e.mentions).toEqual(['alpha-architect'])
+    expect(e.configTargets).toEqual([{ kind: 'watcher', name: 'health-watcher' }])
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 watcher health-watcher]'))).toBe(true))
+    expect(ptyWrites.some((w) => w.startsWith('bg-alpha-health-watcher:'))).toBe(false)
+    // scheduler 不能与 watcher 重名
+    await expect(ctx.schedulers.create({ title: 'x', name: 'health-watcher', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })).rejects.toThrow('重名')
+  })
+
+  it('回复（TK-147）与 @ scheduler 并存：回复对象在前，architect 去重，configTargets 保留', async () => {
+    const ctx = await open()
+    await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    const msg = await ctx.events.append({ actor: 'alpha-worker-1', kind: 'message_to_user', text: '做完了' })
+    await controller.sendUserInput(1, '@daily-merge 改成 10 点', [], false, msg.seq)
+    const e = (await inputs())[0]
+    expect(e.mentions).toEqual(['alpha-worker-1', 'alpha-architect'])
+    expect(e.configTargets).toEqual([{ kind: 'scheduler', name: 'daily-merge' }])
+    expect(e.replyTo).toMatchObject({ seq: msg.seq, actor: 'alpha-worker-1' })
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[调整 scheduler daily-merge]') && w.includes('[回复 #'))).toBe(true))
+  })
+
+  it('重发沿用 configTargets 头部', async () => {
+    const ctx = await open()
+    await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    await controller.sendUserInput(1, '@daily-merge 改一下')
+    const seq = (await inputs())[0].seq
+    await waitFor(() => expect(triageWrites().length).toBeGreaterThan(0))
+    ptyWrites.length = 0
+    await controller.resendInput(1, seq)
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[调整 scheduler daily-merge]'))).toBe(true))
+  })
+
+  it('renameScheduler：改名后新名字可被 @，与会话重名被拒绝', async () => {
+    const ctx = await open()
+    const s = await ctx.schedulers.create({ title: '每日合并', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    expect(s.name).toBe('s-1')
+    await expect(controller.renameScheduler(1, s.id, 'architect')).rejects.toThrow('重名')
+    expect((await controller.renameScheduler(1, s.id, 'nightly')).name).toBe('nightly')
+    await controller.sendUserInput(1, '@nightly 停一下')
+    expect((await inputs())[0].configTargets).toEqual([{ kind: 'scheduler', name: 'nightly' }])
+  })
+})
+
+describe('回复主入口消息 (TK-147)', () => {
+  const events = (win: number): Promise<FlagshipEvent[]> => controller.listEvents(win)
+  const triageText = (): string => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:')).join('\n')
+  const lastInput = async (): Promise<FlagshipEvent | undefined> => (await events(1)).filter((e) => e.kind === 'user_input').pop()
+  const agentMessage = async (actor: string, kind: FlagshipEvent['kind'], text: string): Promise<number> => {
+    const mcpCtx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    const e = await mcpCtx?.events.append({ actor, kind, text })
+    return e?.seq ?? 0
+  }
+  beforeEach(async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+  })
+
+  it('回复 agent 的消息：默认送给发送者（并入 mentions），转发文本带引用前缀，replyTo 记快照', async () => {
+    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报：TK-1 已完成\n细节……')
+    await controller.sendUserInput(1, '这个改成 P2', [], false, seq)
+    const input = await lastInput()
+    expect(input?.mentions).toEqual(['alpha-architect'])
+    expect(input?.replyTo).toMatchObject({ seq, actor: 'alpha-architect', excerpt: '汇报：TK-1 已完成\n细节……' })
+    await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
+    expect(triageText()).toContain('[to: alpha-architect]')
+    expect(triageText()).toContain('这个改成 P2')
+  })
+
+  it('已确认本项目与回复引用并存：triage 头部同时有 [已确认本项目] 和引用前缀', async () => {
+    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
+    await controller.sendUserInput(1, '追问', [], true, seq)
+    await vi.waitFor(() => expect(triageText()).toContain('[已确认本项目]'))
+    expect(triageText()).toContain(`[回复 #${seq} alpha-architect`)
+    expect((await lastInput())?.projectConfirmed).toBe(true)
+  })
+
+  it('回复 app 事件或用户自己的消息：没有默认收件人，交给 triage 分诊', async () => {
+    const seq = await agentMessage('flagship-app', 'error', '某某告警')
+    await controller.sendUserInput(1, '看一下这个', [], false, seq)
+    expect((await lastInput())?.mentions).toBeUndefined()
+    expect((await lastInput())?.replyTo?.actor).toBe('flagship-app')
+    await vi.waitFor(() => expect(triageText()).toContain('[回复 #'))
+  })
+
+  it('回复时另外 @ 了别人：发送者和被 @ 的都送，发送者在前', async () => {
+    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
+    await controller.sendUserInput(1, '@reviewer 也看下', [], false, seq)
+    expect((await lastInput())?.mentions).toEqual(['alpha-architect', 'alpha-reviewer'])
+    await controller.sendUserInput(1, '@architect 再确认', [], false, seq)
+    expect((await lastInput())?.mentions).toEqual(['alpha-architect']) // 重复的 @ 不重复送
+  })
+
+  it('不能回复不存在 / 不可回复的事件', async () => {
+    await expect(controller.sendUserInput(1, 'x', [], false, 9999)).rejects.toThrow('不存在或不能回复')
+    const seq = await agentMessage('alpha-architect', 'task_updated', '流水')
+    await expect(controller.sendUserInput(1, 'x', [], false, seq)).rejects.toThrow('不存在或不能回复')
+  })
+
+  it('resend 带上引用前缀与收件人；move 把 replyTo 带到目标项目', async () => {
+    await controller.openProject(2, 'beta')
+    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
+    await controller.sendUserInput(1, '追问', [], false, seq)
+    const input = await lastInput()
+    expect(input).toBeDefined()
+    ptyWrites.length = 0
+    await controller.resendInput(1, input?.seq ?? 0)
+    await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
+    expect(triageText()).toContain('[to: alpha-architect]')
+    await controller.moveUserInput(1, input?.seq ?? 0, 'beta')
+    const moved = (await events(2)).find((e) => e.kind === 'user_input')
+    expect(moved?.replyTo).toMatchObject({ seq, actor: 'alpha-architect' })
+    expect(moved?.movedFrom).toBe('Project alpha')
   })
 })
 

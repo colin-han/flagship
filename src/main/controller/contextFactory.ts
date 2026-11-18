@@ -1,0 +1,214 @@
+import { homedir } from 'node:os'
+
+import { IPC_PUSH } from '../../shared/ipc'
+import type { ProjectConfig } from '../../shared/types'
+import { writeMcpConfig } from '../mcp/mcpServer'
+import { PendingInjectionStore } from '../project/pendingInjections'
+import { sessionNamesOf } from '../project/createProject'
+import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, type PromptVars } from '../project/prompts'
+import { roleGroup } from '../../shared/roles'
+import { TriageBridge } from '../project/triageBridge'
+import { disabledSessionPlugins } from '../../shared/sessionPlugins'
+import { setupEnv } from '../git/worktreeSetup'
+
+import { SessionManager } from '../session/sessionManager'
+import { classifyEvent, needsUserCandidate } from '../notifier'
+import { recordExec } from '../execStats'
+import { currentToolsVersion } from '../mcp/toolsVersion'
+import { MemoryStore } from '../store/memoryStore'
+import { OCCUPYING } from '../project/dispatch'
+import { LoginFlow } from '../loginFlow'
+import { StaleRestarter } from '../staleRestart'
+import { BoardStore } from '../store/boardStore'
+import { SchedulerService } from '../scheduler/schedulerService'
+import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from '../watcher/scriptProc'
+import { WatcherRunner } from '../watcher/watcherRunner'
+import { WatcherService } from '../watcher/watcherService'
+import { WatcherStore } from '../watcher/watcherStore'
+import { EventLog } from '../store/eventLog'
+import { USER, APP_EVENT_ACTOR, errMsg } from './constants'
+import type { ProjectContext } from './types'
+import type { AppController } from '../appController'
+
+/** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createWatcherSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeWatcherSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'updater' | 'wakeSession' | 'worktreeBranchOpts' | 'writeOrQueue'>
+
+/** 项目上下文的创建：SessionManager / TriageBridge / 登录 / watcher 的装配 */
+export class ContextFactory {
+  private readonly h: ContextFactoryHost
+
+  constructor(h: ContextFactoryHost) {
+    this.h = h
+  }
+
+  promptVarsOf(cfg: ProjectConfig): PromptVars {
+    return promptVarsFor(cfg, sessionNamesOf(this.h.deps.paths, cfg))
+  }
+
+  buildContext(cfg: ProjectConfig): ProjectContext {
+    const { paths } = this.h.deps
+    const dir = paths.projectDir(cfg.slug)
+    const sessionNames = sessionNamesOf(paths, cfg)
+    const triageName = sessionNames['triage']
+    if (!triageName) throw new Error(`项目 ${cfg.slug} 缺少 triage 会话`)
+    const events = new EventLog(dir)
+    events.on('listenerError', (err, e) => {
+      console.error(`[事件] 事件 #${e.seq}（${e.kind}）的监听器出错：`, errMsg(err))
+    })
+    // app 自身项目有新的合并结果时立即重新检查新版本（不依赖是否有窗口）。
+    if (cfg.slug === this.h.selfProject) {
+      events.on('event', (e) => {
+        if (e.kind === 'merge_result') {
+          void this.h.updater.refresh()
+          void this.h.releaser.refresh()
+        }
+      })
+    }
+    const board = new BoardStore(dir, events)
+    // 系统通知：不依赖是否有窗口，监听每个项目的事件流（用户自己的操作不通知）。
+    events.on('event', (e) => {
+      const names = new Set(Object.values(sessionNamesOf(paths, ctx.cfg)))
+      const c = classifyEvent(e, ctx.cfg.name, names)
+      if (c) {
+        this.h.notifier.notify(cfg.slug, c)
+      } else if (e.kind === 'discussion_created' && e.ref && e.actor !== USER && e.actor !== APP_EVENT_ACTOR) {
+        // 创建时是否 needs-user 事件里没有，查看板确认。
+        board
+          .getDiscussion(e.ref)
+          .then((d) => {
+            if (d.status === 'needs-user') this.h.notifier.notify(cfg.slug, needsUserCandidate(d.id, ctx.cfg.name, `新讨论：${d.title}`))
+          })
+          .catch((err: unknown) => console.error('[通知] 读取讨论失败：', errMsg(err)))
+      }
+    })
+    const sessions = new SessionManager({
+      ...this.h.deps.session,
+      setup: this.h.setup,
+      cli: this.h.cli(),
+      feed: this.h.agentsFeed(),
+      events,
+      paths,
+      project: cfg,
+      writeMcpConfig: (sessionName, token) =>
+        writeMcpConfig(dir, { port: paths.mcpPort, project: cfg.slug, session: sessionName, token }),
+      promptFileFor: (role) => promptFilePath(dir, role),
+      // 会话版本 = 提示词哈希 + MCP 工具定义版本（TK-106）：app 升级后工具参数变了，已运行的会话仍持有旧 schema，
+      // 按提示词落后同样处理（空闲时自动重启，--resume 后会重新拉取工具列表）。
+      promptVersionFor: async (role) => {
+        const prompt = await readPromptVersion(dir, role)
+        return prompt === undefined ? undefined : `${prompt}+${await (this.h.deps.toolsVersion ?? currentToolsVersion)()}`
+      },
+      initialPromptFor,
+      sessionEnv: this.h.sessionEnv,
+      followUserStatusLine: () => this.h.deps.settings.backgroundStatusLine === true,
+      disabledPlugins: () => disabledSessionPlugins(this.h.deps.settings.disabledSessionPlugins)
+    })
+    const bridge = new TriageBridge({
+      write: (name, text) => this.h.ptyHub.write(name, text),
+      triageName,
+      getStatus: () => sessions.list().find((r) => r.name === triageName)?.status,
+      // attach 刚 spawn 时尚未进入 bracketed paste，注入会丢失回车；就绪后 PtyHub 发 'attached' 再 flush。
+      isReady: () => this.h.readyOrAttach(triageName),
+      // 回调只会在构造完成之后触发，此时 ctx 已初始化。
+      onError: (e) => this.onBridgeError(ctx, e),
+      wake: () => this.h.wakeSession(ctx, triageName)
+    })
+    // 登录流程：先占位，ctx 建好后用闭包引用（回调只会在 ctx 初始化完成后触发）。
+    const login = new LoginFlow({
+      listSessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, profile: ctx.cfg.sessions.find((c) => c.role === s.role)?.envProfile ?? '', status: s.status })),
+      write: (name, text) => this.h.writeOrQueue(name, text),
+      inject: (name, text) => void this.h.injectorFor(ctx, name).enqueueOnce('login-recovered', text),
+      probe: (profile) => this.h.probeProfile(profile),
+      restartSessions: async (names) => {
+        const roles = ctx.sessions.list().filter((s) => names.includes(s.name)).map((s) => s.role)
+        await this.h.restartSessionsOf(ctx, { roles, actor: 'flagship-app' })
+      },
+      log: (level, text) =>
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'login', text: `登录：${text}` }).catch((e: unknown) => console.error('[登录] 写入事件失败：', errMsg(e))),
+      onChange: (view, auth) => {
+        ctx.sessions.setAuthRequired(auth)
+        this.h.pushProject(cfg.slug, IPC_PUSH.loginState, view)
+      }
+    })
+    const stale = new StaleRestarter({
+      enabled: () => this.h.deps.settings.autoRestartStaleSessions ?? true,
+      sessions: async () => {
+        const tasks = await ctx.board.listTasks().catch(() => [])
+        const occupied = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
+        return ctx.sessions.list().map((s) => ({
+          name: s.name,
+          role: s.role,
+          status: s.status,
+          promptStale: s.promptStale,
+          authRequired: s.authRequired,
+          stuckMinutes: s.stuckMinutes,
+          isWorker: roleGroup(s.role) === 'worker',
+          occupied: occupied.has(s.name),
+          merging: s.merging !== undefined
+        }))
+      },
+      // 正在干预的会话视为"用户刚刚在键入"：不会被自动重启（TK-65）
+      lastUserInputAt: (name) => (this.h.interventions.isActive(name) ? Date.now() : this.h.ptyHub.lastUserInputAt(name)),
+      hasPendingInjection: (name) => (name === ctx.triageName ? ctx.bridge.pending > 0 : false) || (ctx.injectors.get(name)?.pending ?? 0) > 0,
+      restart: (role) => ctx.sessions.restart(role),
+      log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
+      onError: (m) => console.error(`[自动重启] ${m}`)
+    })
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, () => ctx.cfg.sessions.map((s) => s.role)), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    ctx.watchers = this.buildWatchers(ctx)
+    return ctx
+  }
+
+  /** watcher 服务：脚本在 watcher 自己的 worktree 里以 bash 运行，输出分批经注入队列交给 watcher 会话。 */
+  private buildWatchers(ctx: ProjectContext): WatcherService {
+    const store = new WatcherStore(ctx.dir)
+    const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
+    const runner = new WatcherRunner({
+      spawn: async (name): Promise<ScriptProc | undefined> => {
+        const cfg = ctx.cfg.sessions.find((s) => s.role === name)
+        if (!cfg) return undefined // 会话已不在配置里
+        const cwd = (await this.h.gitOps().resolveSessionCwd(ctx.cfg, cfg, this.h.worktreeBranchOpts(ctx.cfg.slug))).dir
+        const req: ScriptSpawnRequest = {
+          scriptPath: store.scriptPath(name),
+          cwd,
+          env: setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: name, worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath })
+        }
+        recordExec(`watcher:${name}`)
+        return (this.h.deps.spawnScript ?? spawnScript)(req)
+      },
+      config: async (name) => {
+        const f = await store.get(name)
+        return { ...f.config, instructions: f.instructions, instructionsPath: store.instructionsPath(name) }
+      },
+      canInject: (name) => {
+        const status = ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status
+        if (status === 'dormant') this.h.wakeSession(ctx, sessionOf(name)) // 有批次要处理：先唤醒，稍后重试
+        return status === 'idle' && (ctx.injectors.get(sessionOf(name))?.pending ?? 0) === 0
+      },
+      inject: (name, text) => void this.h.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text),
+      event: (name, text, level) =>
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'watcher_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[watcher] 写入事件失败：', errMsg(e))),
+      alert: (name, text) => this.h.reportWatchdog({ slug: ctx.cfg.slug, session: sessionOf(name), label: '监视脚本连续失败', detail: text })
+    })
+    return new WatcherService({
+      slug: ctx.cfg.slug,
+      store,
+      runner,
+      events: ctx.events,
+      roles: () => ctx.cfg.sessions.map((s) => s.role),
+      schedulerNames: async () => (await ctx.schedulers.list()).map((s) => s.name),
+      createSession: (role, model) => this.h.createWatcherSession(ctx, role, model),
+      removeSession: (role) => this.h.removeWatcherSession(ctx, role)
+    })
+  }
+
+  private onBridgeError(ctx: ProjectContext, e: unknown): void {
+    const msg = errMsg(e)
+    console.error(`[TriageBridge] 向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：`, msg)
+    if (msg === ctx.lastBridgeError) return
+    ctx.lastBridgeError = msg
+    ctx.events
+      .append({ actor: APP_EVENT_ACTOR, kind: 'error', ref: ctx.triageName, text: `向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：${msg}` })
+      .catch((err: unknown) => console.error('[TriageBridge] 写入 error 事件失败：', errMsg(err)))
+  }
+}

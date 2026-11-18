@@ -81,7 +81,7 @@ beforeEach(async () => {
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
   memory = new MemoryStore(dir)
-  schedulers = new SchedulerService(dir, events, board)
+  schedulers = new SchedulerService(dir, events, board, Date.now, () => ['architect', 'mon'])
   watcherSessions = []
   watchers = new WatcherService({
     slug: 'p',
@@ -748,6 +748,18 @@ describe('session_restart（TK-61）', () => {
   describe('scheduler_* 工具', () => {
     const create = (c: Client, extra: Record<string, unknown> = {}): Promise<CallResult> =>
       call(c, 'scheduler_create', { title: '每日合并', cron: '0 9 * * *', tz: 'Asia/Shanghai', task: { title: '合并 origin/develop', body: '## 背景\n合并', priority: 'P1' }, ...extra })
+
+    it('name（TK-149）：缺省 s-<n>、可指定、可改名；与会话 / watcher 名或其他计划任务重名被拒绝', async () => {
+      const c = await connect('p-task-manager')
+      expect((await create(c)).content[0].text).toContain('名字 s-1')
+      expect((await create(c, { name: 'daily-merge' })).content[0].text).toContain('名字 daily-merge')
+      const dup = await create(c, { name: 'daily-merge' })
+      expect(dup.isError).toBe(true)
+      const clash = await create(c, { name: 'architect' })
+      expect(clash.isError).toBe(true)
+      expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'nightly' })).content[0].text).toContain('名字 nightly')
+      expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'daily-merge' })).isError).toBe(true)
+    })
 
     it('创建返回 S-n、下次触发与未来 3 次触发；记录 createdBy', async () => {
       const c = await connect('p-task-manager')

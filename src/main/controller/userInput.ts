@@ -1,0 +1,247 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { join, resolve, sep } from 'node:path'
+import { ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
+import type { Attachment, ReplyTo } from '../../shared/types'
+import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
+import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
+import { termsOfProject, type ProjectTerms } from '../../shared/crossProject'
+import { canMoveInput, inputMovedNotice, movedInputs } from '../../shared/moveInput'
+import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
+import { UNDELIVERED_CHECK_MS, USER, APP_EVENT_ACTOR, errMsg } from './constants'
+import type { ProjectContext, WindowId } from './types'
+import type { AppController } from '../appController'
+
+/** UserInputService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'injectorFor' | 'requireBound' | 'wakeSession'>
+
+/** 用户输入：发送 / 防发错项目 / 转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
+export class UserInputService {
+  private checkingUndelivered = false
+  undeliveredTimer: ReturnType<typeof setInterval> | undefined
+
+  private readonly h: UserInputServiceHost
+
+  constructor(h: UserInputServiceHost) {
+    this.h = h
+  }
+
+  /**
+   * 用户在主入口发消息。replyToSeq（TK-147）：回复主入口里的某条消息——app 生成引用快照（原文前 200 字）写进 user_input.replyTo，
+   * 原消息发送者是本项目会话时把它并入 mentions（等同于 @ 它，triage 原样转发），来自 app / 用户自己的照常交 triage 分诊；
+   * 转发给 triage 的文本带 `[回复 #seq …]` 引用前缀。
+   */
+  async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = [], projectConfirmed = false, replyToSeq?: number): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const checked = this.checkAttachments(ctx, attachments)
+    let replyTo: ReplyTo | undefined
+    if (replyToSeq !== undefined) {
+      const original = (await ctx.events.list()).find((e) => e.seq === replyToSeq)
+      if (!original || !isReplyable(original)) throw new Error(`消息 #${replyToSeq} 不存在或不能回复`)
+      replyTo = replyToOf(original)
+    }
+    // @ 解析（含 watcher / scheduler 交 architect，TK-149）；回复对象并入收件人（去重，回复对象在前，TK-147）
+    const targets = await this.mentionTargetsOf(ctx, text)
+    const configTargets = targets.configTargets
+    const mentions = mergeReplyMentions(replyTo ? replyRecipient(replyTo.actor, ctx.sessionNames) : undefined, targets.recipients)
+    const event = await ctx.events.append({
+      actor: USER,
+      kind: 'user_input',
+      text,
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(configTargets.length > 0 ? { configTargets } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      ...(projectConfirmed ? { projectConfirmed: true } : {}),
+      ...(checked.length > 0 ? { attachments: checked } : {})
+    })
+    for (const m of mentions) this.h.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
+    ctx.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, checked, projectConfirmed, configTargets)
+  }
+
+  /** 解析 @：会话收件人 + 被 @ 的 watcher / scheduler（后者改交 architect，TK-149）。 */
+  private async mentionTargetsOf(ctx: ProjectContext, text: string): Promise<MentionTargets> {
+    const [watchers, schedulers] = await Promise.all([ctx.watchers.list(), ctx.schedulers.list()])
+    return parseMentionTargets(text, ctx.sessionNames, { watchers: watchers.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'] })
+  }
+
+  private termsOf(ctx: ProjectContext): ProjectTerms {
+    return { slug: ctx.cfg.slug, name: ctx.cfg.name, terms: termsOfProject(ctx.cfg) }
+  }
+
+  /** 当前窗口的项目及"其他已打开项目"（绑定了窗口的）的匹配词；发送前据此在本地检查是否发错项目。 */
+  listOpenProjectTerms(windowId: WindowId): { current: ProjectTerms; others: ProjectTerms[] } {
+    const ctx = this.h.requireBound(windowId)
+    const openSlugs = new Set(this.h.bindings.values())
+    const others = [...this.h.contexts.values()].filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => this.termsOf(c))
+    return { current: this.termsOf(ctx), others }
+  }
+
+  /** 其他已打开项目（绑定了窗口的）的概况：名称、slug、目标摘要、keywords。 */
+  peersOf(ctx: ProjectContext): Array<{ slug: string; name: string; goal: string; keywords: string[] }> {
+    const openSlugs = new Set(this.h.bindings.values())
+    return [...this.h.contexts.values()]
+      .filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug))
+      .map((c) => ({ slug: c.cfg.slug, name: c.cfg.name, goal: c.cfg.goal.replace(/\s+/g, ' ').trim().slice(0, 300), keywords: c.cfg.keywords ?? [] }))
+  }
+
+  /**
+   * 把一条用户输入改发到另一个已打开项目的主入口：在目标项目写 user_input 事件并交给它的 triage，
+   * 并聚焦目标窗口。原项目不留 user_input。图片附件复制到目标项目的附件目录。
+   * 通用的跨项目通道：TK-137（移到其他项目）复用。
+   */
+  async forwardUserInput(windowId: WindowId, targetSlug: string, text: string, attachments: Attachment[] = [], movedFrom?: string, replyTo?: ReplyTo): Promise<void> {
+    const from = this.h.requireBound(windowId)
+    if (targetSlug === from.cfg.slug) throw new Error('目标项目就是当前项目')
+    const targetWindow = [...this.h.bindings].find(([, s]) => s === targetSlug)?.[0]
+    const target = this.h.contexts.get(targetSlug)
+    if (targetWindow === undefined || !target?.activated) throw new Error(`项目 ${targetSlug} 当前没有打开，无法改发`)
+    const copied = await this.copyAttachments(target, this.checkAttachments(from, attachments))
+    const { recipients: mentions, configTargets } = await this.mentionTargetsOf(target, text)
+    const event = await target.events.append({
+      actor: USER,
+      kind: 'user_input',
+      text,
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(configTargets.length > 0 ? { configTargets } : {}),
+      ...(movedFrom !== undefined ? { movedFrom } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      projectConfirmed: true, // 改发 / 移来：用户已明确选了目标项目
+      ...(copied.length > 0 ? { attachments: copied } : {})
+    })
+    target.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, copied, true, configTargets)
+    this.h.deps.host.focus(targetWindow)
+  }
+
+  /**
+   * 把已发出的用户消息移到另一个已打开项目（TK-137，消息发错项目后的补救）：
+   * 原文经 forwardUserInput 送到目标项目（标注"从 <原项目> 移来"）；原项目记 input_moved 事件（气泡灰显、不能重发）；
+   * triage 已转发过它的话，向每个原收件人注入作废通知（休眠的不唤醒，下次醒来时一并投递）。
+   */
+  async moveUserInput(windowId: WindowId, inputSeq: number, targetSlug: string): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const events = await ctx.events.list()
+    const check = canMoveInput(events, inputSeq, Date.now())
+    if (!check.ok) throw new Error(check.reason)
+    const input = events.find((e) => e.seq === inputSeq)
+    if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+    const target = this.h.contexts.get(targetSlug)
+    // 先改发（目标没打开会抛错，此时原项目不留任何标记）
+    await this.forwardUserInput(windowId, targetSlug, input.text, input.attachments ?? [], ctx.cfg.name, input.replyTo)
+    const targetName = target?.cfg.name ?? targetSlug
+    await ctx.events.append({ actor: USER, kind: 'input_moved', inputSeq, movedTo: targetName, text: `用户输入 #${inputSeq} 已移到 ${targetName}` })
+    const known = new Set(Object.values(ctx.sessionNames))
+    for (const r of buildRouting(events).routes.get(inputSeq) ?? []) {
+      const name = known.has(r.target) ? r.target : ctx.sessionNames[r.target]
+      if (!name) continue
+      this.h.injectorFor(ctx, name).enqueueOnce(`input-moved:${inputSeq}:${name}`, inputMovedNotice(inputSeq, targetName), { wake: false })
+    }
+  }
+
+  /** 把附件文件复制进目标项目的附件目录（编号与类型不变，路径换成目标项目内的新文件）。 */
+  private async copyAttachments(to: ProjectContext, list: Attachment[]): Promise<Attachment[]> {
+    if (list.length === 0) return []
+    const dir = this.attachmentsDir(to)
+    await mkdir(dir, { recursive: true })
+    const out: Attachment[] = []
+    for (const a of list) {
+      const data = await readFile(a.path)
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
+      const path = join(dir, `${stamp}-${randomBytes(3).toString('hex')}.${extOfMime(a.mime) ?? 'png'}`)
+      await writeFile(path, data, { flag: 'wx' })
+      out.push({ n: a.n, path, mime: a.mime })
+    }
+    return out
+  }
+
+  private attachmentsDir(ctx: ProjectContext): string {
+    return join(ctx.dir, 'attachments')
+  }
+
+  /** 路径必须落在本项目的 attachments 目录内（防止 renderer 让 main 读 / 引用任意文件）。 */
+  private insideAttachments(ctx: ProjectContext, path: string): boolean {
+    const dir = resolve(this.attachmentsDir(ctx))
+    const p = resolve(path)
+    return p.startsWith(`${dir}${sep}`)
+  }
+
+  private checkAttachments(ctx: ProjectContext, attachments: Attachment[]): Attachment[] {
+    if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new Error(`一条消息最多 ${MAX_ATTACHMENTS_PER_MESSAGE} 张图片`)
+    const seen = new Set<number>()
+    for (const a of attachments) {
+      if (!Number.isInteger(a.n) || a.n < 1 || seen.has(a.n)) throw new Error(`附件编号不合法：${String(a.n)}`)
+      seen.add(a.n)
+      if (!ALLOWED_IMAGE_MIME.includes(a.mime)) throw new Error(`不支持的图片类型：${a.mime}`)
+      if (!this.insideAttachments(ctx, a.path)) throw new Error(`附件路径不在本项目的附件目录内：${a.path}`)
+    }
+    return attachments.map((a) => ({ n: a.n, path: resolve(a.path), mime: a.mime }))
+  }
+
+  /** 保存粘贴的图片到 `<项目目录>/attachments/<时间>-<短 id>.<扩展名>`，返回绝对路径。校验类型与大小。 */
+  async saveAttachment(windowId: WindowId, data: Uint8Array, mime: string): Promise<{ path: string; mime: string }> {
+    const ctx = this.h.requireBound(windowId)
+    const problem = validateAttachment(mime, data.byteLength)
+    if (problem) throw new Error(problem)
+    const dir = this.attachmentsDir(ctx)
+    await mkdir(dir, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
+    const path = join(dir, `${stamp}-${randomBytes(3).toString('hex')}.${extOfMime(mime) ?? 'png'}`)
+    await writeFile(path, data, { flag: 'wx' })
+    return { path, mime }
+  }
+
+  /** 读取附件为 data URL（时间线缩略图 / 放大预览用）；只允许读本项目附件目录内的图片。 */
+  async readAttachment(windowId: WindowId, path: string): Promise<string> {
+    const ctx = this.h.requireBound(windowId)
+    const mime = mimeOfPath(path)
+    if (!mime || !this.insideAttachments(ctx, path)) throw new Error('只能读取本项目附件目录内的图片')
+    const buf = await readFile(resolve(path))
+    return `data:${mime};base64,${buf.toString('base64')}`
+  }
+
+  /** 开始定期检查"用户输入长时间没被转发"。 */
+  startUndeliveredChecks(): void {
+    this.undeliveredTimer ??= setInterval(() => void this.checkUndelivered(), UNDELIVERED_CHECK_MS)
+  }
+
+  /**
+   * 正在使用的项目里，user_input 超过 2 分钟没有关联的 routed（原始发送或重发之后）时，
+   * 写一条带 inputSeq 的 error 事件：界面据此把消息气泡标为"未送达"。每次发送只告警一次。
+   */
+  async checkUndelivered(now: number = Date.now()): Promise<void> {
+    if (this.checkingUndelivered) return
+    this.checkingUndelivered = true
+    try {
+      for (const ctx of this.h.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          for (const e of findUndelivered(await ctx.events.list(), now)) {
+            await ctx.events.append({
+              actor: APP_EVENT_ACTOR,
+              kind: 'error',
+              inputSeq: e.seq,
+              text: `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发（triage 可能没有处理），可在消息气泡上点"重新发送"`
+            })
+          }
+        } catch (e) {
+          console.error(`[投递] 检查项目 ${ctx.cfg.slug} 的未送达输入失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingUndelivered = false
+    }
+  }
+
+  /** 重新发送一条没有被转发的用户输入：沿用原编号再次注入 triage；已有转发记录的不允许重发。 */
+  async resendInput(windowId: WindowId, inputSeq: number): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const events = await ctx.events.list()
+    const input = events.find((e) => e.seq === inputSeq && e.kind === 'user_input')
+    if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+    if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
+    if (movedInputs(events).has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已移到其他项目，不能重发`)
+    await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
+    // 沿用发送时保存的收件人与调整对象（含回复并入的收件人）；旧事件没有 mentions 时重新解析
+    const parsed = input.mentions === undefined ? await this.mentionTargetsOf(ctx, input.text) : undefined
+    ctx.bridge.userInput(withReplyPrefix(input.text, input.replyTo), input.seq, input.mentions ?? parsed?.recipients ?? [], input.attachments, input.projectConfirmed === true, input.configTargets ?? parsed?.configTargets ?? [])
+  }
+}

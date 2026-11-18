@@ -43,5 +43,36 @@ export function syncAttachments<T extends { n: number }>(text: string, attachmen
 /** 消息内的下一个编号：只增不减（删掉 #1 后新图是 #3 而不是复用 #1，避免占位符与附件错位）。 */
 export const nextImageNumber = (issued: number): number => issued + 1
 
-/** 主入口输入框占位文字：写明目标项目，防止发错项目（TK-135）。 */
-export const composerPlaceholder = (projectName: string | undefined): string => (projectName ? `发给 ${projectName} 的消息…（Enter 发送，@ 指名会话，Shift+Enter 换行）` : '对团队说点什么（@ 指名会话；Enter 发送，Shift+Enter 换行）')
+/** 主入口输入框占位文字：写明目标项目，防止发错项目（TK-135）；Enter 换行、Cmd+Enter 发送、支持 Markdown（TK-150）。 */
+export const composerPlaceholder = (projectName: string | undefined): string =>
+  projectName ? `发给 ${projectName} 的消息…（支持 Markdown，@ 指名会话，Cmd+Enter 发送）` : '对团队说点什么（支持 Markdown，@ 指名会话，Cmd+Enter 发送）'
+
+export const SEND_BUTTON_TITLE = '发送（Cmd+Enter）'
+
+export interface ComposerKey {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  /** 输入法组合中（isComposing 或 keyCode 229） */
+  composing: boolean
+}
+
+/**
+ * 主入口输入框 Enter / Tab 的处理（TK-150）：
+ * - 输入法组合中一律忽略（选词的 Enter 不算发送）；
+ * - @ 选择列表打开时 Enter / Tab 选中候选项；
+ * - Cmd+Enter（Windows / Linux 为 Ctrl+Enter）发送；
+ * - 其余（含单独的 Enter）保持默认：Enter 插入换行。
+ */
+export function composerKeyAction(e: ComposerKey, pickerOpen: boolean): 'ignore' | 'pick' | 'send' | 'default' {
+  if (e.composing) return 'ignore'
+  if (pickerOpen && (e.key === 'Enter' || e.key === 'Tab')) return 'pick'
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return 'send'
+  return 'default'
+}
+
+/** 输入框随内容增高，最多 maxLines 行：返回应设置的像素高度与是否需要滚动。 */
+export function autoGrowHeight(scrollHeight: number, lineHeightPx: number, maxLines = 12): { height: number; scroll: boolean } {
+  const max = lineHeightPx * maxLines
+  return scrollHeight > max ? { height: max, scroll: true } : { height: scrollHeight, scroll: false }
+}
