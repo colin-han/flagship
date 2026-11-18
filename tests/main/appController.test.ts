@@ -2437,6 +2437,21 @@ describe('用户消息移到其他项目 (TK-137)', () => {
   })
 })
 
+describe('triage 的 project_peers / input_move（TK-138）', () => {
+  it('peers 只含其他已打开项目；input_move 复用移动逻辑把消息送到目标项目', async () => {
+    await controller.openProject(1, 'alpha')
+    const mcp = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    expect(mcp?.projectPeers?.()).toEqual([])
+    await controller.openProject(2, 'beta')
+    expect(mcp?.projectPeers?.().map((p) => p.slug)).toEqual(['beta'])
+    await controller.sendUserInput(1, '回测报错')
+    const seq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await mcp?.moveInput?.(seq, 'beta')
+    expect((await controller.listEvents(2)).find((e) => e.kind === 'user_input')).toMatchObject({ text: '回测报错', movedFrom: 'Project alpha' })
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'input_moved' && e.inputSeq === seq)).toBe(true)
+  })
+})
+
 describe('项目空闲自动休眠（TK-133）', () => {
   const MIN = 60_000
   const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status

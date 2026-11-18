@@ -37,6 +37,7 @@
 |---|---|
 | `session_hello(model, env)` | 启动自检：上报模型 id 与环境变量状态 |
 | `project_info()` | 项目目标、主工作分支、会话名单（实时）、需求文档目录 |
+| `project_peers()` / `input_move(inputSeq, project)` | 仅 triage：列出其他已打开项目 / 把用户输入移到另一个项目 |
 | `session_wake(names)` | 唤醒休眠（dormant）会话并等到可收消息；**给 dormant 会话 SendMessage 前必须先调用** |
 | `agent_list()` | 实时列出全部会话：角色、会话名、分组（infra / worker）、职责、状态、是否闲置——**联系别的会话前先调它** |
 | `worker_list()` | 只列 worker 的详细版：模型、状态、取任务范围全文、名下未完成任务、是否闲置 |
