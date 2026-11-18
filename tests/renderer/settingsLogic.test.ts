@@ -115,6 +115,20 @@ describe('阻止空闲休眠（TK-98）', () => {
   })
 })
 
+describe('会话中禁用的插件（TK-143）', () => {
+  it('缺省显示默认列表；改成别的写入数组，回到默认写 null，清空写 []', () => {
+    const v = view({})
+    expect(formOf(v).disabledPlugins).toBe('cc-plugin-you-should-know@builtin')
+    expect(buildPatch(v, formOf(v)).patch).toEqual({})
+    expect(buildPatch(v, { ...formOf(v), disabledPlugins: 'cc-plugin-you-should-know@builtin\nfoo@bar\n\n foo@bar ' }).patch).toEqual({ disabledSessionPlugins: ['cc-plugin-you-should-know@builtin', 'foo@bar'] })
+    expect(buildPatch(v, { ...formOf(v), disabledPlugins: '' }).patch).toEqual({ disabledSessionPlugins: [] })
+    const custom = view({ disabledSessionPlugins: ['foo@bar'] })
+    expect(formOf(custom).disabledPlugins).toBe('foo@bar')
+    expect(buildPatch(custom, { ...formOf(custom), disabledPlugins: 'cc-plugin-you-should-know@builtin' }).patch).toEqual({ disabledSessionPlugins: null })
+    expect(buildPatch(v, { ...formOf(v), disabledPlugins: 'bad' }).errors['disabledPlugins']).toContain('name@marketplace')
+  })
+})
+
 describe('backgroundStatusLine（TK-83）', () => {
   it('默认关闭；打开写入 true，关回默认写 null', () => {
     const v = view({})

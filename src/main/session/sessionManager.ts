@@ -72,6 +72,8 @@ export interface SessionManagerDeps {
   sessionEnv?: Record<string, string>
   /** 后台会话是否跟随用户配置的状态栏（settings.backgroundStatusLine，默认否；每次启动时读取）。 */
   followUserStatusLine?: () => boolean
+  /** 会话中禁用的插件全名（settings.disabledSessionPlugins，每次启动时读取；TK-143） */
+  disabledPlugins?: () => readonly string[]
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -558,6 +560,7 @@ export class SessionManager extends EventEmitter {
         ...(rec.sessionId !== undefined ? { resumeSessionId: rec.sessionId } : {}),
         sessionEnv: this.deps.sessionEnv,
         followUserStatusLine: this.deps.followUserStatusLine?.() === true,
+        ...(this.deps.disabledPlugins ? { disabledPlugins: this.deps.disabledPlugins() } : {}),
         ...(cfg.contextLimit !== undefined ? { contextLimit: cfg.contextLimit } : {})
       }
       const promptVersion = await this.deps.promptVersionFor?.(role).catch(() => undefined)

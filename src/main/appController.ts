@@ -62,6 +62,7 @@ import { TriageBridge } from './project/triageBridge'
 import type { QuestionVersion } from '../shared/discussionLog'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
+import { disabledSessionPlugins } from '../shared/sessionPlugins'
 import { hibernateEnabled, hibernateIdleMin, isProjectHibernated, type AutoHibernate } from '../shared/hibernate'
 import { hibernateBlockers } from './project/hibernate'
 import { setupEnv, WorktreeSetupService } from './git/worktreeSetup'
@@ -734,7 +735,8 @@ export class AppController {
       },
       initialPromptFor,
       sessionEnv: this.sessionEnv,
-      followUserStatusLine: () => this.deps.settings.backgroundStatusLine === true
+      followUserStatusLine: () => this.deps.settings.backgroundStatusLine === true,
+      disabledPlugins: () => disabledSessionPlugins(this.deps.settings.disabledSessionPlugins)
     })
     const bridge = new TriageBridge({
       write: (name, text) => this.ptyHub.write(name, text),

@@ -64,6 +64,14 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ sleepGuardNotBeforeHours: -1 }, f)).toThrow('sleepGuardNotBeforeHours')
   })
 
+  it('disabledSessionPlugins（TK-143）：name@marketplace 字符串数组；缺省未设置；空数组合法', () => {
+    expect(parseSettings({ disabledSessionPlugins: ['a@b', 'x-y@builtin'] }, f).disabledSessionPlugins).toEqual(['a@b', 'x-y@builtin'])
+    expect(parseSettings({ disabledSessionPlugins: [] }, f).disabledSessionPlugins).toEqual([])
+    expect(parseSettings({}, f).disabledSessionPlugins).toBeUndefined()
+    expect(() => parseSettings({ disabledSessionPlugins: ['no-at'] }, f)).toThrow('disabledSessionPlugins')
+    expect(() => parseSettings({ disabledSessionPlugins: 'a@b' }, f)).toThrow('disabledSessionPlugins')
+  })
+
   it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
     expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
     expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()

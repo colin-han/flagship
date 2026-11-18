@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SettingEffect } from '../shared/ipc'
 import type { AppSettings, CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '../shared/types'
+import { PLUGIN_ID_RE } from '../shared/sessionPlugins'
 import { validateCustomProfile } from './session/envProfile'
 import { writeFileAtomic } from './store/atomicFile'
 import { DEFAULT_WATCHDOG } from './watchdog'
@@ -165,7 +166,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -202,6 +203,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (backgroundStatusLine !== undefined && typeof backgroundStatusLine !== 'boolean') {
     throw new Error(`${file} 中 backgroundStatusLine 必须是布尔值`)
   }
+  if (disabledSessionPlugins !== undefined && (!Array.isArray(disabledSessionPlugins) || disabledSessionPlugins.some((x) => typeof x !== 'string' || !PLUGIN_ID_RE.test(x)))) {
+    throw new Error(`${file} 中 disabledSessionPlugins 必须是 name@marketplace 形式的字符串数组`)
+  }
   if (autoRestartStaleSessions !== undefined && typeof autoRestartStaleSessions !== 'boolean') {
     throw new Error(`${file} 中 autoRestartStaleSessions 必须是布尔值`)
   }
@@ -223,6 +227,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     defaultModel,
     autoRestartStaleSessions,
     backgroundStatusLine,
+    disabledSessionPlugins,
     preventIdleSleep,
     sleepGuardNotBeforeHours,
     longRunExclude,
@@ -291,6 +296,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   watchdog: 'restart-app',
   autoRestartStaleSessions: 'immediate',
   backgroundStatusLine: 'sessions',
+  disabledSessionPlugins: 'sessions',
   preventIdleSleep: 'immediate',
   sleepGuardNotBeforeHours: 'immediate',
   longRunExclude: 'immediate',
