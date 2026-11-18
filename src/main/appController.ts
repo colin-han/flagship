@@ -52,6 +52,7 @@ import type {
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { parseMentions } from '../shared/mentions'
+import { PENDING_MAX_AGE_MS, PendingInjectionStore } from './project/pendingInjections'
 import { normalizeKeywords, termsOfProject, type ProjectTerms } from '../shared/crossProject'
 import { createProject, sessionNamesOf } from './project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
@@ -308,6 +309,8 @@ interface ProjectContext {
   stale: StaleRestarter
   /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
   injectors: Map<string, SessionInjector>
+  /** wake:false 的待投递注入落盘（TK-140）：app 重启后由 activate 取回 */
+  pending: PendingInjectionStore
   /** 各角色的专属 memory */
   memory: MemoryStore
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
@@ -784,7 +787,7 @@ export class AppController {
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
       onError: (m) => console.error(`[自动重启] ${m}`)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
     ctx.watchers = this.buildWatchers(ctx)
     return ctx
   }
@@ -869,6 +872,7 @@ export class AppController {
     if (ctx.activated) return
     ctx.activated = true
     const slug = ctx.cfg.slug
+    void this.restorePendingInjections(ctx)
     ctx.pushListener = (e: FlagshipEvent) => {
       this.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
@@ -1750,11 +1754,34 @@ export class AppController {
         // 与 triage 相同（I1）：attach 未进入 bracketed paste 前注入会丢失回车，就绪后 'attached' 再 flush。
         isReady: () => this.readyOrAttach(sessionName),
         onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e)),
-        wake: () => this.wakeSession(ctx, sessionName)
+        wake: () => this.wakeSession(ctx, sessionName),
+        persist: {
+          add: (e) => void ctx.pending.add({ session: sessionName, ...e }),
+          remove: (key) => void ctx.pending.remove(sessionName, key)
+        }
       })
       ctx.injectors.set(sessionName, inj)
     }
     return inj
+  }
+
+  /**
+   * 启动 / 项目激活时取回落盘的待投递注入（TK-140）：超过 7 天或收件人已不存在的丢弃（记日志），
+   * 其余放回各收件人的内存队列——仍然不唤醒，等它因别的原因醒来再随 flush 投递。
+   */
+  private async restorePendingInjections(ctx: ProjectContext): Promise<void> {
+    try {
+      const known = new Set(Object.values(ctx.sessionNames))
+      const now = Date.now()
+      const dropped = await ctx.pending.prune((e) => now - e.createdAt > PENDING_MAX_AGE_MS || !known.has(e.session))
+      for (const e of dropped) {
+        const why = !known.has(e.session) ? '收件人已不存在' : '已超过 7 天'
+        console.error(`[待投递注入] 丢弃发给 ${e.session} 的 ${e.key}：${why}`)
+      }
+      for (const e of await ctx.pending.load()) this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt })
+    } catch (e) {
+      console.error('[待投递注入] 启动加载失败：', errMsg(e))
+    }
   }
 
   /** 唤醒休眠会话（TK-125）：非休眠为 no-op；失败只记日志（会话会变 failed，由 watchdog 告警）。 */

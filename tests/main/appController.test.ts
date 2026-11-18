@@ -2527,3 +2527,63 @@ describe('项目空闲自动休眠（TK-133）', () => {
     expect(await statusOf('reviewer')).not.toBe('dormant')
   })
 })
+
+describe('待投递注入持久化 (TK-140)', () => {
+  const pendingFile = (): string => join(paths.projectDir('alpha'), 'pending-injections.json')
+  const pendingKeys = async (): Promise<string[]> => {
+    try {
+      return (JSON.parse(await readFile(pendingFile(), 'utf8')) as { key: string }[]).map((e) => e.key)
+    } catch {
+      return []
+    }
+  }
+  const noticeWrites = (seq: number): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-worker-1:') && w.includes(`用户消息 #${seq} 发错了项目`))
+
+  async function moveRoutedInput(): Promise<number> {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.sendUserInput(1, '改一下卡片')
+    const seq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    const { events: log } = (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')) ?? {}
+    await log?.append({ actor: 'alpha-triage', kind: 'routed', inputSeq: seq, text: '→ alpha-worker-1: 改卡片' })
+    await controller.moveUserInput(1, seq, 'beta')
+    return seq
+  }
+
+  it('收件人暂时收不到（终端未就绪）：通知落盘；app 重启后取回，收件人就绪后只收到一次并清掉落盘条目', async () => {
+    const seq = await moveRoutedInput()
+    const key = `input-moved:${seq}:alpha-worker-1`
+    await waitFor(async () => expect(await pendingKeys()).toEqual([key])) // 终端没就绪，还没投递；落盘是异步的
+    expect(noticeWrites(seq)).toEqual([])
+
+    // 模拟 app 重启：重建 controller，重新打开项目
+    controller.dispose()
+    ptyWrites = []
+    ptyData = new Map()
+    controller = makeController()
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-worker-1')
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 就绪
+    await waitFor(() => expect(noticeWrites(seq)).toHaveLength(1))
+    await waitFor(async () => expect(await pendingKeys()).toEqual([]))
+    // 再 attach / 轮询也不会重复投递
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h')
+    await controller.getSessions(1)
+    expect(noticeWrites(seq)).toHaveLength(1)
+  })
+
+  it('启动时丢弃过期条目与收件人已不存在的条目', async () => {
+    await mkdir(paths.projectDir('alpha'), { recursive: true })
+    const now = Date.now()
+    await writeFile(
+      pendingFile(),
+      JSON.stringify([
+        { session: 'alpha-worker-1', key: 'stale', text: 'x', createdAt: now - 8 * 24 * 60 * 60_000 },
+        { session: 'alpha-ghost', key: 'ghost', text: 'x', createdAt: now },
+        { session: 'alpha-worker-1', key: 'fresh', text: 'fresh-notice', createdAt: now }
+      ])
+    )
+    await controller.openProject(1, 'alpha')
+    await waitFor(async () => expect(await pendingKeys()).toEqual(['fresh']))
+  })
+})
