@@ -193,6 +193,7 @@ export type EventKind =
   | 'message_to_user'
   | 'question_to_user'
   | 'input_resent'
+  | 'input_moved'
   | 'task_review'
   | 'worktree_setup'
   | 'session_restart'
@@ -235,6 +236,10 @@ export interface FlagshipEvent {
   inputSeq?: number
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
+  /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
+  movedTo?: string
+  /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
+  movedFrom?: string
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
   text: string

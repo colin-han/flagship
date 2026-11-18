@@ -71,6 +71,7 @@ import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { AttachPolicy, DEFAULT_ATTACH_POLICY, type PolicySession } from './session/attachPolicy'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
+import { canMoveInput, inputMovedNotice, movedInputs } from '../shared/moveInput'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, resolveContextLimit, type TranscriptUsage } from './session/contextUsage'
@@ -1630,7 +1631,7 @@ export class AppController {
    * 并聚焦目标窗口。原项目不留 user_input。图片附件复制到目标项目的附件目录。
    * 通用的跨项目通道：TK-137（移到其他项目）复用。
    */
-  async forwardUserInput(windowId: WindowId, targetSlug: string, text: string, attachments: Attachment[] = []): Promise<void> {
+  async forwardUserInput(windowId: WindowId, targetSlug: string, text: string, attachments: Attachment[] = [], movedFrom?: string): Promise<void> {
     const from = this.requireBound(windowId)
     if (targetSlug === from.cfg.slug) throw new Error('目标项目就是当前项目')
     const targetWindow = [...this.bindings].find(([, s]) => s === targetSlug)?.[0]
@@ -1643,10 +1644,36 @@ export class AppController {
       kind: 'user_input',
       text,
       ...(mentions.length > 0 ? { mentions } : {}),
+      ...(movedFrom !== undefined ? { movedFrom } : {}),
       ...(copied.length > 0 ? { attachments: copied } : {})
     })
     target.bridge.userInput(text, event.seq, mentions, copied)
     this.deps.host.focus(targetWindow)
+  }
+
+  /**
+   * 把已发出的用户消息移到另一个已打开项目（TK-137，消息发错项目后的补救）：
+   * 原文经 forwardUserInput 送到目标项目（标注"从 <原项目> 移来"）；原项目记 input_moved 事件（气泡灰显、不能重发）；
+   * triage 已转发过它的话，向每个原收件人注入作废通知（休眠的不唤醒，下次醒来时一并投递）。
+   */
+  async moveUserInput(windowId: WindowId, inputSeq: number, targetSlug: string): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    const events = await ctx.events.list()
+    const check = canMoveInput(events, inputSeq, Date.now())
+    if (!check.ok) throw new Error(check.reason)
+    const input = events.find((e) => e.seq === inputSeq)
+    if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+    const target = this.contexts.get(targetSlug)
+    // 先改发（目标没打开会抛错，此时原项目不留任何标记）
+    await this.forwardUserInput(windowId, targetSlug, input.text, input.attachments ?? [], ctx.cfg.name)
+    const targetName = target?.cfg.name ?? targetSlug
+    await ctx.events.append({ actor: USER, kind: 'input_moved', inputSeq, movedTo: targetName, text: `用户输入 #${inputSeq} 已移到 ${targetName}` })
+    const known = new Set(Object.values(ctx.sessionNames))
+    for (const r of buildRouting(events).routes.get(inputSeq) ?? []) {
+      const name = known.has(r.target) ? r.target : ctx.sessionNames[r.target]
+      if (!name) continue
+      this.injectorFor(ctx, name).enqueueOnce(`input-moved:${inputSeq}:${name}`, inputMovedNotice(inputSeq, targetName), { wake: false })
+    }
   }
 
   /** 把附件文件复制进目标项目的附件目录（编号与类型不变，路径换成目标项目内的新文件）。 */
@@ -2570,6 +2597,7 @@ export class AppController {
     const input = events.find((e) => e.seq === inputSeq && e.kind === 'user_input')
     if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
     if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
+    if (movedInputs(events).has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已移到其他项目，不能重发`)
     await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
     ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames), input.attachments)
   }

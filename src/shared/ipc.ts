@@ -301,6 +301,8 @@ export interface FlagshipApi {
   listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>
   /** 把一条用户输入改发到另一个已打开的项目的主入口（原文作为用户输入），并聚焦那个窗口（TK-136，TK-137 复用） */
   forwardUserInput(targetSlug: string, text: string, attachments?: Attachment[]): Promise<void>
+  /** 把已发出的用户消息移到另一个已打开项目（TK-137）：原项目标记已移走并通知原收件人作废 */
+  moveUserInput(inputSeq: number, targetSlug: string): Promise<void>
   getUpdateStatus(): Promise<UpdateState>
   /** 手动安装（autoUpdate=false，或构建失败后重试）：弹窗确认后运行安装脚本；取消返回 cancelled。 */
   installUpdate(): Promise<InstallOutcome>
@@ -438,6 +440,7 @@ export const IPC = {
   listEnvProfiles: 'flagship:listEnvProfiles',
   listOpenProjectTerms: 'flagship:listOpenProjectTerms',
   forwardUserInput: 'flagship:forwardUserInput',
+  moveUserInput: 'flagship:moveUserInput',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',
