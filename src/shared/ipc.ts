@@ -24,6 +24,7 @@ import type {
   WorktreeSetup
 } from './types'
 import type { GateView } from './restartGate'
+import type { ProjectTerms } from './crossProject'
 import type { QuestionVersion } from './discussionLog'
 import type { LoginAction, LoginView } from './login'
 import type { RestartProgress, RestartReport, RestartScope } from './restartPlan'
@@ -283,7 +284,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -296,6 +297,10 @@ export interface FlagshipApi {
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listEnvProfiles(): Promise<string[]>
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
+  /** 当前已打开的项目（含本窗口的）及其匹配词：发送前检查是否提到了别的项目（TK-136） */
+  listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>
+  /** 把一条用户输入改发到另一个已打开的项目的主入口（原文作为用户输入），并聚焦那个窗口（TK-136，TK-137 复用） */
+  forwardUserInput(targetSlug: string, text: string, attachments?: Attachment[]): Promise<void>
   getUpdateStatus(): Promise<UpdateState>
   /** 手动安装（autoUpdate=false，或构建失败后重试）：弹窗确认后运行安装脚本；取消返回 cancelled。 */
   installUpdate(): Promise<InstallOutcome>
@@ -431,6 +436,8 @@ export const IPC = {
   killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',
+  listOpenProjectTerms: 'flagship:listOpenProjectTerms',
+  forwardUserInput: 'flagship:forwardUserInput',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',

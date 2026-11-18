@@ -32,6 +32,8 @@ export interface ProjectConfig {
   releaseBranch?: string
   /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
   icon?: ProjectIcon
+  /** 防发错项目（TK-136）：除项目名与 slug 外的匹配词，其他窗口的消息提到它们时会提示"是不是发错了项目" */
+  keywords?: string[]
   /** 项目主题色（TK-135，#rrggbb）：缺省按 slug 哈希从预设色稳定分配 */
   themeColor?: string
   goal: string

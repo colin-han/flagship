@@ -6,6 +6,7 @@ import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/envProfile'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
+import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS } from '../shared/crossProject'
 import { defaultSessions, validateSlug } from './store/projectStore'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
@@ -59,6 +60,7 @@ const projectSettingsPatch = z
     goal: z.string().max(MAX_TEXT).optional(),
     releaseBranch: z.string().trim().max(200).nullable().optional(),
     icon: projectIconSchema.nullable().optional(),
+    keywords: z.array(z.string().max(MAX_KEYWORD_LENGTH)).max(MAX_KEYWORDS).nullable().optional(),
     themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, '主题色必须是 #rrggbb').nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
@@ -147,6 +149,7 @@ const createProjectOpts = z
   .optional()
 const name = z.string().min(1).max(200)
 const text = z.string().min(1).max(MAX_TEXT)
+const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
 const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
 const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
@@ -250,6 +253,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.strayAction, (e, r: unknown, a: unknown) => c.strayAction(e.sender.id, parse(role, r, 'role'), parse(z.enum(['stop', 'adopt', 'ignore']), a, 'action')))
   handle(IPC.restartSessions, (e, o: unknown) => c.restartSessionsOfWindow(e.sender.id, parse(restartOpts, o, 'opts')))
   handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
+  handle(IPC.listOpenProjectTerms, (e) => c.listOpenProjectTerms(e.sender.id))
+  handle(IPC.forwardUserInput, (e, s: unknown, t: unknown, a: unknown) =>
+    c.forwardUserInput(e.sender.id, parse(slugParam, s, 'targetSlug'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  )
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
   handle(IPC.installUpdate, (e) => c.installUpdate(e.sender.id))
   handle(IPC.getReleaseStatus, (e) => c.getReleaseStatus(e.sender.id))

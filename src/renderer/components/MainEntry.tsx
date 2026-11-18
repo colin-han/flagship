@@ -12,6 +12,8 @@ import { imagePlaceholder, validateAttachment } from '@shared/attachments'
 import { composerPlaceholder, formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { ProjectIconView } from './ProjectIconView'
 import { AttachmentStrip, SentAttachments } from './Attachments'
+import { useMisdirectGuard } from '../misdirect'
+import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage } from '../mainDraft'
 import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
@@ -224,6 +226,7 @@ export function MainEntry(): React.JSX.Element {
       return next
     })
   const sendUserInput = useStore((s) => s.sendUserInput)
+  const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   // 草稿（文本、光标、待发送的图片）存在 store 里，按项目区分：切换到会话终端再回来、重启 app 后都还在（TK-68）。
   const slug = useStore((s) => s.currentSlug) ?? ''
   const mainDraft = useStore((s) => s.mainDrafts[slug]) ?? EMPTY_MAIN_DRAFT
@@ -397,7 +400,13 @@ export function MainEntry(): React.JSX.Element {
     try {
       // 只发送文本里仍有占位符的图片（手动删掉占位符的已同步移除）。
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
-      await sendUserInput(text, attachments)
+      const result = await guardedSend({
+        text,
+        confirm: confirmMisdirect,
+        send: () => sendUserInput(text, attachments),
+        forward: (slug) => window.flagship.forwardUserInput(slug, text, attachments)
+      })
+      if (result === 'cancelled') return // 取消：保留草稿
       for (const i of images) revokeUrl(i.url)
       clearDraft(slug) // 发送成功才清空（内存与 localStorage）；失败保留，用户可以重试
       stickBottom.current = true
@@ -410,6 +419,7 @@ export function MainEntry(): React.JSX.Element {
 
   return (
     <div className="main-entry">
+      {misdirectDialog}
       <UpdateBanner />
       <ReleaseBanner />
       <div

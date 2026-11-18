@@ -2348,6 +2348,39 @@ describe('终端 attach 按需建立（TK-116）', () => {
   })
 })
 
+describe('防发错项目 (TK-136)', () => {
+  const userInputs = async (win: number): Promise<string[]> => (await controller.listEvents(win)).filter((e) => e.kind === 'user_input').map((e) => e.text)
+
+  it('列出当前项目与其他已打开项目的匹配词（名称 + slug + keywords）；没打开的项目不在列表里', async () => {
+    await controller.openProject(1, 'alpha')
+    expect((await controller.listOpenProjectTerms(1)).others).toEqual([]) // beta 没打开
+    await controller.openProject(2, 'beta')
+    await controller.updateProjectSettings(2, { keywords: ['卡片', ' 停靠 ', '卡片'] })
+    const r = await controller.listOpenProjectTerms(1)
+    expect(r.current).toEqual({ slug: 'alpha', name: 'Project alpha', terms: ['Project alpha', 'alpha'] })
+    expect(r.others).toEqual([{ slug: 'beta', name: 'Project beta', terms: ['Project beta', 'beta', '卡片', '停靠'] }])
+    await controller.updateProjectSettings(2, { keywords: null })
+    expect((await controller.listOpenProjectTerms(1)).others[0].terms).toEqual(['Project beta', 'beta'])
+  })
+
+  it('改发：目标项目收到 user_input 并聚焦其窗口，原项目没有 user_input', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.forwardUserInput(1, 'beta', 'beta 的卡片停靠有问题')
+    expect(await userInputs(2)).toEqual(['beta 的卡片停靠有问题'])
+    expect(await userInputs(1)).toEqual([])
+    expect(focused).toContain(2)
+  })
+
+  it('改发的目标必须是另一个已打开的项目', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.forwardUserInput(1, 'beta', 'x')).rejects.toThrow('当前没有打开')
+    await expect(controller.forwardUserInput(1, 'alpha', 'x')).rejects.toThrow('就是当前项目')
+    await expect(controller.forwardUserInput(3, 'beta', 'x')).rejects.toThrow('此窗口尚未打开项目')
+    expect(await userInputs(1)).toEqual([])
+  })
+})
+
 describe('项目空闲自动休眠（TK-133）', () => {
   const MIN = 60_000
   const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status
