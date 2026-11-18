@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canDockBesideBoard,
   clampDrawerWidth,
+  DRAWER_BESIDE_MIN_CENTER,
+  DRAWER_MIN_WIDTH,
   DRAWER_DEFAULT_RATIO,
   DRAWER_DEFAULT_WIDTH,
   DRAWER_RATIO_KEY,
@@ -143,5 +146,31 @@ describe('按窗口宽度比例保存面板宽度 (TK-51)', () => {
       }
       expect(loadDrawerRatio(broken, 1400)).toBe(DRAWER_DEFAULT_RATIO)
     })
+  })
+})
+
+describe('TK-134 贴右栏弹出', () => {
+  it('中间区域够宽才贴右栏，窄窗口退回覆盖', () => {
+    expect(canDockBesideBoard(DRAWER_BESIDE_MIN_CENTER)).toBe(true)
+    expect(canDockBesideBoard(DRAWER_BESIDE_MIN_CENTER - 1)).toBe(false)
+    expect(canDockBesideBoard(Infinity)).toBe(true)
+    expect(canDockBesideBoard(NaN)).toBe(false)
+  })
+  it('宽度上限不超过中间区域（但不小于最小宽度）', () => {
+    expect(clampDrawerWidth(2000, 1600, 700)).toBe(700)
+    expect(widthFromRatio(0.9, 1600, 700)).toBe(700)
+    expect(ratioOfWidth(2000, 1600, 700)).toBeCloseTo(700 / 1600)
+    expect(widthFromPointer(0, 800, 1600, 600)).toBe(600)
+    expect(clampDrawerWidth(100, 1600, 100)).toBe(DRAWER_MIN_WIDTH)
+  })
+  const el = (match: string): { closest: (s: string) => unknown } => ({ closest: (sel) => (sel.split(',').map((x) => x.trim()).includes(match) ? {} : null) })
+  it('贴右栏时点右栏任意位置不收起，点中间区域收起', () => {
+    expect(shouldCloseOnOutsideMouseDown(el('.board-slot'), false, true)).toBe(false)
+    expect(shouldCloseOnOutsideMouseDown(el('.drawer'), false, true)).toBe(false)
+    expect(shouldCloseOnOutsideMouseDown(el('.nothing'), false, true)).toBe(true)
+  })
+  it('覆盖模式仍按 TK-26：只有条目等入口不收起', () => {
+    expect(shouldCloseOnOutsideMouseDown(el('.board-slot'), false)).toBe(true)
+    expect(shouldCloseOnOutsideMouseDown(el('.board-slot .item'), false)).toBe(false)
   })
 })
