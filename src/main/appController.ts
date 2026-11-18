@@ -566,6 +566,12 @@ export class AppController {
       updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.branchMerged(slug, branch),
+      branchCommitAt: (slug, branch) => this.branchCommitAt(slug, branch),
+      notifyTaskManager: (slug, key, text) => {
+        const ctx = this.contexts.get(slug)
+        const tm = ctx?.sessionNames['task-manager']
+        if (ctx && tm) this.injectorFor(ctx, tm).enqueueOnce(key, text)
+      },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
       mergeStartedAt: async (cwd) => {
@@ -2110,6 +2116,20 @@ export class AppController {
     const ctx = this.contexts.get(slug)
     if (!ctx) throw new Error(`项目 ${slug} 未加载`)
     return ctx
+  }
+
+  /** 任务分支上、主工作分支没有的最新提交时间（毫秒）；没有自己的提交或分支不存在返回 undefined（TK-146）。 */
+  private async branchCommitAt(slug: string, branch: string): Promise<number | undefined> {
+    const ctx = this.contexts.get(slug)
+    if (!ctx) return undefined
+    const git = this.deps.update?.git ?? defaultGit
+    try {
+      const out = (await git(ctx.cfg.repoPath, ['log', '-1', '--format=%ct', `${ctx.cfg.mainBranch}..${branch}`])).trim()
+      const sec = Number(out)
+      return out !== '' && Number.isFinite(sec) ? sec * 1000 : undefined
+    } catch {
+      return undefined
+    }
   }
 
   /** 分支是否已是项目主工作分支的祖先；分支不存在（或其他 git 错误）返回 undefined。 */

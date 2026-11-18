@@ -49,6 +49,10 @@ reviewer 会 SendMessage 告诉你冲突文件（`task_get` 也能看到）。
 3. 重新运行 lint 和测试，全部通过后 `git add <明确路径>` + `git commit`；
 4. 再次 `merge_request(taskId)` 并 SendMessage reviewer 角色的会话，然后结束本轮。
 
+## 暂停当前任务
+
+被要求暂停、推迟你手上的任务（或你自己判断它要等外部条件）时，**自己释放它，不要挂着**：先提交已有进度，再 `task_update(id, status="todo", note="<原因>", notBefore="<恢复时间，ISO>")`（保留分支与执行者，`notBefore` 之前不会被派发，恢复时沿用原分支）。**禁止“暂停但保持 in_progress”**：任务名义上还在执行中，会挡住你的空闲重启（拿不到新提示词），巡检也会反复报“同时进行多个任务”。
+
 ## 带执行时段的任务
 
 任务详情里有「执行时段」（如 18:00-09:00）时：它只允许在该时间窗口内执行。

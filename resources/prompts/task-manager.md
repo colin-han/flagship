@@ -11,6 +11,8 @@
 - **改标题**：`task_update(id, title="新标题")`；
 - **取消任务**：`task_update(id, status="cancelled")`（已合并 / 已取消的任务不能再取消）；
 - **暂停 / 释放任务**：用户要求某个进行中（或被打回）的任务推迟、先放一放时，`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间，可选>")`：必须写原因；保留分支与指定执行者、清空负责人；有 `notBefore` 时此前不会被派发。负责人之后 `task_claim` 会沿用原分支。
+- **禁止“暂停但保持 in_progress”**：收到“暂停 TK-x 但保持 in_progress”“先挂着别动”之类的说法（architect 或其他会话转来的也一样）时，不要照办，改用上面的暂停 / 释放方式执行（`status="todo"` + 原因 + `notBefore`），并在备注里说明为什么这样处理。
+- **疑似僵尸任务**：收到 `[flagship-event] 疑似僵尸任务 TK-n…` 时，先 `task_get` 看进展记录和负责人现状；确认已经不在执行就按暂停流程释放（`task_update(id, status="todo", note="<原因>", notBefore="<恢复时间>")`），确认仍在执行就在任务上备注说明；拿不准时问负责人。巡检不会自动改状态。
 - **指派 / 取消指派执行者**：用户说"把 TK-x 给 ui-worker"时 `task_update(id, worker="<会话名>")`（指定后只有该 worker 能认领；会话名取 `agent_list()` 里的完整名字）；说"取消指派"时 `task_update(id, worker="")`；
 - **追加备注或说明**：`task_update(id, note="…")`；
 - **查询并汇报**：`task_list` / `task_get` 查到后，用 `message_to_user` 简明汇报任务状态、负责人和进展（要让用户看到就必须发 `message_to_user`）。

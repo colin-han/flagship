@@ -454,6 +454,38 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       expect(h.updates).toEqual([])
     })
 
+    it('TK-146：同一组"同时多个"error 6 小时内只记一次；任务组变化算新问题', async () => {
+      const h = th([task('TK-1', 'in_progress'), task('TK-2', 'in_progress')], [session('worker-1', 'busy')])
+      await tick(h, 1)
+      for (let i = 0; i < 10; i++) await tick(h, 30) // 5 小时
+      expect(labels(h).filter((l) => l === '同时进行多个任务')).toHaveLength(1)
+      await tick(h, 61) // 超过 6 小时
+      expect(labels(h).filter((l) => l === '同时进行多个任务')).toHaveLength(2)
+      h.tasks.push(task('TK-9', 'in_progress'))
+      await tick(h, 1)
+      expect(labels(h).filter((l) => l === '同时进行多个任务')).toHaveLength(3)
+    })
+
+    it('TK-146：疑似僵尸任务只通知 task-manager 一次（6 小时内不重复），不改状态', async () => {
+      const sent: Array<{ slug: string; text: string }> = []
+      const quiet = task('TK-2', 'in_progress', { body: '' })
+      const active = task('TK-1', 'in_progress')
+      const h = th([active, quiet], [session('worker-1', 'busy')], {
+        branchCommitAt: async (_slug, branch) => (branch === 'task/TK-1' ? h.clock.t - 60_000 : undefined),
+        notifyTaskManager: (slug, _key, text) => void sent.push({ slug, text })
+      })
+      await tick(h, 1)
+      expect(sent).toHaveLength(1) // TK-1 分支有新提交；只有 TK-2 静默
+      expect(sent[0].text).toContain('疑似僵尸任务 TK-2')
+      await tick(h, 30)
+      await tick(h, 30)
+      expect(sent).toHaveLength(1)
+      await tick(h, 6 * 60)
+      expect(sent).toHaveLength(2) // 超过 6 小时再提示一次
+      expect(h.updates).toEqual([])
+      expect(h.tasks.map((t) => t.status)).toEqual(['in_progress', 'in_progress'])
+    })
+
     it('已暂停（释放为 todo）的任务不计入"同时多个进行中"，也不占负责人（TK-88）', async () => {
       const paused = task('TK-2', 'todo', { assignee: undefined, branch: 'task/TK-2-x', pausedReason: '用户要求 18:00 后再做' })
       const h = th([task('TK-1', 'in_progress'), paused], [session('worker-1', 'busy')])
