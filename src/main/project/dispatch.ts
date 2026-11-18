@@ -17,6 +17,8 @@ export interface DispatchWorker {
 
 export interface IdleWorker extends DispatchWorker {
   taskFilter?: string
+  /** 会话休眠中：派单（task_update 指定执行者）时由 app 唤醒并通知，调度时不唤醒 */
+  dormant?: boolean
 }
 
 /** 闲置 worker：会话 idle（或休眠：派单时自动唤醒），且名下没有 in_progress / claimed / rejected 任务。 */
@@ -30,7 +32,9 @@ export function idleWorkers(
   const status = new Map(sessions.map((s) => [s.name, s.status]))
   const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const busyOwners = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
-  return workers.filter((w) => (status.get(w.name) === 'idle' || status.get(w.name) === 'dormant') && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
+  return workers
+    .filter((w) => (status.get(w.name) === 'idle' || status.get(w.name) === 'dormant') && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
+    .map((w) => (status.get(w.name) === 'dormant' ? { ...w, dormant: true } : w))
 }
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
@@ -68,7 +72,7 @@ export function shouldDispatch(c: DispatchCheck): boolean {
 
 /** 调度事件文本（注入 task-manager）：只负责提醒派单并摘要触发原因；task-manager 须先 worker_list / task_list 取实时数据再派。 */
 export function dispatchMessage(idle: readonly IdleWorker[], todos: readonly Task[]): string {
-  const workers = idle.map((w) => `${w.name}（${taskFilterSummary(w.taskFilter) ?? '通用'}）`).join('、')
+  const workers = idle.map((w) => `${w.name}（${taskFilterSummary(w.taskFilter) ?? '通用'}${w.dormant ? '；休眠中，派单后由 app 自动唤醒并通知' : ''}）`).join('、')
   const tasks = todos.map((t) => `${t.id} ${t.priority}《${t.title}》${t.worker ? `→ ${t.worker}` : '（未指定）'}${t.dependsOn?.length ? `（⛓ 依赖 ${t.dependsOn.join(', ')} 已满足：须先 task_update 指定执行者，worker 才能认领）` : ''}`).join('；')
   return `[flagship-event] 调度：请派单（先调 worker_list 与 task_list(status="todo") 取实时数据）。触发时闲置 worker：${workers}；待认领任务：${tasks}`
 }
@@ -97,6 +101,11 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
       ].join('\n')
     })
     .join('\n\n')
+}
+
+/** 派单通知（TK-156）：task_update 指定执行者后由 app 注入被派的 worker（它休眠时随注入唤醒），不再依赖 task-manager 的 SendMessage。 */
+export function assignedMessage(taskId: string): string {
+  return `[flagship-event] ${taskId} 已派给你，请认领`
 }
 
 /** 执行时段结束时注入给负责人的事件（TK-103）。 */

@@ -2719,6 +2719,40 @@ describe('项目空闲自动休眠（TK-133）', () => {
     expect((await controller.listEvents(1)).some((e) => e.kind === 'task_review')).toBe(false)
   })
 
+  it('调度只通知 task-manager，不唤醒休眠的 worker；派单（指定执行者）时才唤醒被派的那个并通知一次（TK-156）', async () => {
+    await controller.openProject(1, 'alpha')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 11 * MIN)
+    expect(await statusOf('worker-1')).toBe('dormant')
+    const r = await mcp()
+    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    started.length = 0
+    await controller.checkDispatch(t0 + 12 * MIN)
+    await waitFor(async () => expect(started.map((s) => s.name)).toEqual(['alpha-task-manager']))
+    expect(await statusOf('worker-1')).toBe('dormant')
+    // 派单：只唤醒被派的 worker，并注入通知
+    started.length = 0
+    r.onWorkerAssigned?.(t.id, 'alpha-worker-1')
+    await waitFor(async () => expect(started.map((s) => s.name)).toEqual(['alpha-worker-1']))
+    expect(await statusOf('worker-2')).toBeUndefined()
+    expect(await statusOf('worker-1')).not.toBe('dormant')
+  })
+
+  it('被派的 worker 本来醒着：只收到通知，不触发唤醒；派不出去时 worker 不被唤醒（TK-156）', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-worker-1')
+    const r = await mcp()
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 终端就绪
+    started.length = 0
+    r.onWorkerAssigned?.('TK-9', 'alpha-worker-1')
+    await waitFor(async () => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-worker-1:') && w.includes('TK-9 已派给你，请认领'))).toBe(true))
+    expect(started).toEqual([])
+    // 没有可派任务：调度不会触发任何唤醒
+    await controller.checkDispatch(Date.now() + 60 * MIN)
+    expect(started).toEqual([])
+  })
+
   it('session_wake：唤醒休眠会话并返回就绪', async () => {
     await controller.openProject(1, 'alpha')
     const t0 = Date.now()
