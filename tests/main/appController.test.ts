@@ -2373,6 +2373,35 @@ describe('防发错项目 (TK-136)', () => {
     expect(focused).toContain(2)
   })
 
+  it('TK-148：确认框选"仍发到本项目" → 事件带 projectConfirmed、triage 文本带标记；没弹框不带；重发保留', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+    await controller.sendUserInput(1, '普通消息')
+    await controller.sendUserInput(1, '提到 beta 的消息', [], true)
+    const inputs = (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+    expect(inputs[0].projectConfirmed).toBeUndefined()
+    expect(inputs[1].projectConfirmed).toBe(true)
+    const tw = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
+    await waitFor(() => expect(tw().length).toBe(2))
+    expect(tw()[0]).not.toContain('[已确认本项目]')
+    expect(tw()[1]).toContain('[已确认本项目]')
+    await controller.resendInput(1, inputs[1].seq)
+    await waitFor(() => expect(tw().length).toBe(3))
+    expect(tw()[2]).toContain('[已确认本项目]')
+  })
+
+  it('TK-148：改发 / 移来的目标项目输入带 projectConfirmed', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.forwardUserInput(1, 'beta', '改发的消息')
+    await controller.sendUserInput(1, '要移走的消息')
+    const seq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await controller.moveUserInput(1, seq, 'beta')
+    const beta = (await controller.listEvents(2)).filter((e) => e.kind === 'user_input')
+    expect(beta.map((e) => e.projectConfirmed)).toEqual([true, true])
+  })
+
   it('改发的目标必须是另一个已打开的项目', async () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.forwardUserInput(1, 'beta', 'x')).rejects.toThrow('当前没有打开')

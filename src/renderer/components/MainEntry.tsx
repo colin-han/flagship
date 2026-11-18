@@ -460,7 +460,7 @@ export function MainEntry(): React.JSX.Element {
       const result = await guardedSend({
         text,
         confirm: confirmMisdirect,
-        send: () => sendUserInput(text, attachments),
+        send: (confirmed) => sendUserInput(text, attachments, confirmed),
         forward: (slug) => window.flagship.forwardUserInput(slug, text, attachments)
       })
       if (result === 'cancelled') return // 取消：保留草稿
