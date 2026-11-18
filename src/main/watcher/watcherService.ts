@@ -13,6 +13,8 @@ export interface WatcherServiceDeps {
   events: EventLog
   /** 项目里已有的全部角色名（校验新 watcher 名） */
   roles: () => string[]
+  /** 未归档的 scheduler 名（watcher 名不能与之重名，@ 解析不能有歧义；TK-149） */
+  schedulerNames?: () => Promise<string[]>
   /** 创建 watcher 会话（写项目配置、worktree、启动会话；失败抛出） */
   createSession: (role: string, model?: string) => Promise<void>
   /** 移除 watcher 会话（停止并从项目配置删除；保留 worktree） */
@@ -60,6 +62,7 @@ export class WatcherService {
     const name = input.name.trim()
     const problem = validateWorkerName(name, this.d.roles())
     if (problem) throw new Error(`watcher 名字不合法：${problem}`)
+    if ((await this.d.schedulerNames?.())?.includes(name)) throw new Error(`watcher 名字不合法：${name} 与已有的计划任务重名`)
     if (!input.script.trim()) throw new Error('watch 脚本不能为空')
     if (!input.instructions.trim()) throw new Error('处理要求不能为空')
     const config = await this.d.store.create(name, {

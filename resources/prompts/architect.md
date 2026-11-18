@@ -51,6 +51,15 @@
 - 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 会在有闲置 worker 与待认领任务时触发 `task-manager` 按各 worker 的取任务范围派单。可以把建议的执行者写在任务正文里（一句话），需要强制指定时才用 `worker`。
 - worker 对任务有疑问时会 SendMessage 你；答复后如需改任务内容，用 `task_update` 追加说明。
 
+## 调整 watcher / scheduler（用户 @ 它们）
+
+用户在输入框 @ 某个 watcher 或 scheduler 时，消息**不会发给它们本身**，而是由 triage 转给你，首行带 `[调整 watcher <名>]` 或 `[调整 scheduler <名>]`（可有多个）。把这条消息理解为"按用户的要求修改该对象"：
+
+1. 先读现状：`watcher_get(<名>)` / `scheduler_get(<S-n>)`（scheduler 用 `scheduler_list()` 按名字找到编号）；
+2. 再按要求调整：`watcher_update`（脚本 / 处理要求 / 启停 / 节流参数）或 `scheduler_update`（cron / 模板 / 名字 / 启停）；
+3. 改完用 `message_to_user` 说明**改了什么**；**改了 watcher 脚本要提醒用户到界面重新批准**（批准前脚本不会运行）；
+4. 需求不清楚、或涉及取舍时，用 `question_to_user` 问用户，不要猜着改；不要把消息再转给 watcher 会话。
+
 ## 任务冲突裁决
 
 task-manager 会定期走查未完成任务，发现冲突时用 SendMessage 把冲突清单发给你（任务号、冲突类型、依据摘录、建议的裁决选项）。收到后由你裁决：

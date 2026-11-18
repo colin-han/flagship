@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -50,7 +50,7 @@ describe('SchedulerService', () => {
     events = new EventLog(dir)
     board = new BoardStore(dir, events)
     now = at('2026-11-17T08:00:00Z')
-    svc = new SchedulerService(dir, events, board, () => now)
+    svc = new SchedulerService(dir, events, board, () => now, () => ['architect', 'health-watcher'])
   })
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true })
@@ -78,7 +78,7 @@ describe('SchedulerService', () => {
     expect(t.createdBy).toBe('scheduler:S-1')
     expect(t.priority).toBe('P1')
     expect(t.status).toBe('todo')
-    expect(t.body).toContain('由计划任务 S-1 生成')
+    expect(t.body).toContain('由计划任务 S-1（s-1）生成')
     expect(t.body).toContain('## 要做什么')
     const s = await svc.get('S-1')
     expect(s.lastTaskId).toBe('TK-1')
@@ -171,5 +171,35 @@ describe('SchedulerService', () => {
   it('指定执行者写入生成的任务', async () => {
     await svc.create({ ...input, task: { ...input.task, worker: 'p-worker' } })
     expect((await svc.runNow('S-1', 'u')).task?.worker).toBe('p-worker')
+  })
+
+  describe('名字（TK-149）', () => {
+    it('缺省 s-<n>；可指定；格式 / 与会话或 watcher 重名 / 与其他计划任务重名都被拒绝', async () => {
+      expect((await svc.create(input)).name).toBe('s-1')
+      expect((await svc.create({ ...input, name: 'daily-merge' })).name).toBe('daily-merge')
+      await expect(svc.create({ ...input, name: 'Bad Name' })).rejects.toThrow('名字不合法')
+      await expect(svc.create({ ...input, name: 'x' })).rejects.toThrow('名字不合法')
+      await expect(svc.create({ ...input, name: 'health-watcher' })).rejects.toThrow('重名')
+      await expect(svc.create({ ...input, name: 'architect' })).rejects.toThrow('重名')
+      await expect(svc.create({ ...input, name: 'daily-merge' })).rejects.toThrow('已被 S-2 使用')
+    })
+    it('update 可改名（同样校验）；改回自己的名字不算冲突；归档后名字可复用', async () => {
+      await svc.create({ ...input, name: 'aa' })
+      await svc.create({ ...input, name: 'bb' })
+      expect((await svc.update('S-1', 'u', { name: 'cc' })).name).toBe('cc')
+      await expect(svc.update('S-1', 'u', { name: 'bb' })).rejects.toThrow('已被 S-2 使用')
+      await expect(svc.update('S-1', 'u', { name: 'health-watcher' })).rejects.toThrow('重名')
+      expect((await svc.update('S-1', 'u', { name: 'cc' })).name).toBe('cc')
+      await svc.archive('S-2', 'u')
+      expect((await svc.update('S-1', 'u', { name: 'bb' })).name).toBe('bb')
+      expect((await events.list()).some((e) => e.text.includes('改名 aa → cc'))).toBe(true)
+    })
+    it('旧数据缺名字：加载时补成 s-<n>', async () => {
+      await svc.create(input)
+      const file = join(dir, 'schedulers', (await readdir(join(dir, 'schedulers')))[0])
+      await writeFile(file, (await readFile(file, 'utf8')).replace(/^name: .*\n/m, ''))
+      expect((await svc.get('S-1')).name).toBe('s-1')
+      expect((await svc.list())[0].name).toBe('s-1')
+    })
   })
 })

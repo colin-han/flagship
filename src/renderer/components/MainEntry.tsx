@@ -1,11 +1,11 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FlagshipEvent } from '@shared/types'
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
 import { Markdown } from './Markdown'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
-import { buildRouting, routeBadges, shortTarget, type Route } from '../routing'
+import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { imagePlaceholder, validateAttachment } from '@shared/attachments'
@@ -19,7 +19,7 @@ import { AttachmentStrip, SentAttachments } from './Attachments'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
-import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
+import { applyMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -46,12 +46,14 @@ function formatTime(ts: string): string {
 function RouteBadges({
   seq,
   mentions,
+  configTargets,
   routes,
   pending,
   undelivered
 }: {
   seq: number
   mentions?: string[]
+  configTargets?: ConfigTarget[]
   routes: Route[]
   pending: boolean
   undelivered: boolean
@@ -59,6 +61,7 @@ function RouteBadges({
   const slug = useStore((s) => s.currentSlug)
   const resend = useStore((s) => s.resendInput)
   const badges = routeBadges(mentions, routes, undelivered)
+  const architect = useStore((s) => s.sessions.find((x) => x.role === 'architect')?.name)
   // 没有 @ 指名也没有转发：沿用原来的"分诊中…"/"未送达"；超时未转发的输入（含 @ 指名的）都可重新发送。
   if (badges.length === 0) {
     if (undelivered) {
@@ -85,6 +88,7 @@ function RouteBadges({
           title={b.state === 'pending' ? '已 @ 指名，等 triage 转发后确认' : b.state === 'undelivered' ? '超过 2 分钟没有被转发，triage 可能没有处理' : b.summary}
         >
           → {shortTarget(b.target, slug)}
+          {b.target === architect ? adjustSuffix(configTargets) : ''}
           {b.state === 'pending' ? '（待确认）' : b.state === 'undelivered' ? '（未送达）' : ''}
         </span>
       ))}
@@ -112,8 +116,9 @@ function MentionPicker({
     <div className="mention-picker" role="listbox" aria-label="选择要 @ 的会话">
       {items.length === 0 ? <div className="mention-empty">没有匹配的会话</div> : null}
       {items.map((c, i) => (
+        <Fragment key={`${c.kind}:${c.name}`}>
+          {i === 0 || items[i - 1].kind !== c.kind ? <div className="mention-group">{MENTION_GROUP_LABEL[c.kind]}</div> : null}
         <div
-          key={c.name}
           role="option"
           aria-selected={i === active}
           className={`mention-item${i === active ? ' active' : ''}`}
@@ -128,6 +133,7 @@ function MentionPicker({
           <span className="mention-role">{c.role}</span>
           {c.summary ? <span className="mention-summary">{c.summary}</span> : null}
         </div>
+        </Fragment>
       ))}
     </div>
   )
@@ -234,7 +240,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         {event.kind === 'user_input' && event.movedFrom ? <span className="route-badge moved-from">从 {event.movedFrom} 移来</span> : null}
         {event.kind === 'user_input' && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
         {event.kind === 'user_input' && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
-        {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
+        {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
         {repliedBy && repliedBy.length > 0 ? (
           <button
             type="button"
@@ -340,6 +346,7 @@ export function MainEntry(): React.JSX.Element {
   const updateImages = (fn: (prev: DraftImage[]) => DraftImage[]): void => patchDraft(slug, { images: fn(useStore.getState().mainDrafts[slug]?.images ?? []) })
   const [pasteError, setPasteError] = useState<string | null>(null)
   const sessions = useStore((s) => s.sessions)
+  const schedulers = useStore((s) => s.schedulers)
   const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
   const taRef = useRef<HTMLTextAreaElement>(null)
   const [caret, setCaretState] = useState(mainDraft.caret)
@@ -351,8 +358,8 @@ export function MainEntry(): React.JSX.Element {
   const [activeIdx, setActiveIdx] = useState(0)
   const trigger: MentionTrigger | null = pickerDismissed ? null : mentionTrigger(draft, caret)
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).map((c) => [c.role, c.taskFilter]))),
-    [sessions, project]
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).map((c) => [c.role, c.taskFilter])), watchers, schedulers),
+    [sessions, project, watchers, schedulers]
   )
   const matches = trigger ? filterCandidates(candidates, trigger.query) : []
   const pickerOpen = trigger !== null

@@ -365,6 +365,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getScheduler, (e, id: unknown) => c.getScheduler(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.setSchedulerEnabled, (e, id: unknown, enabled: unknown) => c.setSchedulerEnabled(e.sender.id, parse(schedulerId, id, 'id'), parse(z.boolean(), enabled, 'enabled')))
   handle(IPC.runSchedulerNow, (e, id: unknown) => c.runSchedulerNow(e.sender.id, parse(schedulerId, id, 'id')))
+  handle(IPC.renameScheduler, (e, id: unknown, name: unknown) => c.renameScheduler(e.sender.id, parse(schedulerId, id, 'id'), parse(z.string().trim().min(1).max(64), name, 'name')))
   handle(IPC.archiveScheduler, (e, id: unknown) => c.archiveScheduler(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
   handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))

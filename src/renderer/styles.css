@@ -123,6 +123,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .mention-item.active { background: var(--bg-active); }
 .mention-role { font-weight: 600; }
 .mention-summary { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mention-group { color: var(--text-dim); font-size: 11px; padding: 4px 8px 2px; text-transform: none; }
 .mention-empty { color: var(--text-dim); padding: 5px 8px; }
 .composer-error { width: 100%; color: var(--red); font-size: 12px; }
 

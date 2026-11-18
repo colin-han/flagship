@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { applyMention, filterCandidates, mentionTrigger, type MentionCandidate } from '../../src/renderer/mentionLogic'
+import type { Scheduler, SessionRuntime } from '@shared/types'
+import type { WatcherView } from '@shared/watcher'
+import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate } from '../../src/renderer/mentionLogic'
 
-const c = (role: string): MentionCandidate => ({ role, name: `p-${role}`, status: 'idle' })
+const c = (role: string): MentionCandidate => ({ kind: 'session', role, name: `p-${role}`, status: 'idle' })
 
 describe('mentionTrigger', () => {
   it('行首与空白后的 @ 触发，并带出查询串', () => {
@@ -40,5 +42,20 @@ describe('applyMention', () => {
     const t = mentionTrigger('请 @wor 帮忙', 6)
     if (!t) throw new Error('应触发')
     expect(applyMention('请 @wor 帮忙', 6, t, 'worker-2')).toEqual({ text: '请 @worker-2  帮忙', caret: 12 })
+  })
+})
+
+describe('toCandidates 三组（TK-149）', () => {
+  const sess = (role: string): SessionRuntime => ({ role, name: `p-${role}`, status: 'idle' }) as SessionRuntime
+  const watcher = (name: string, archived = false): WatcherView => ({ name, sessionName: `p-${name}`, config: { archived } }) as unknown as WatcherView
+  const sched = (id: string, name: string, archived = false): Scheduler => ({ id, name, archived }) as Scheduler
+
+  it('会话组不含 watcher 的会话；Watcher / Scheduler 组列名字，已归档的不列', () => {
+    const list = toCandidates([sess('architect'), sess('hw'), sess('worker-1')], {}, [watcher('hw'), watcher('old', true)], [sched('S-1', 'daily'), sched('S-2', 'gone', true)])
+    expect(list.map((x) => `${x.kind}:${x.role}`)).toEqual(['session:architect', 'session:worker-1', 'watcher:hw', 'scheduler:daily'])
+  })
+  it('过滤后仍按 会话 → Watcher → Scheduler 排序', () => {
+    const list = toCandidates([sess('daily-x'), sess('hw')], {}, [watcher('hw')], [sched('S-1', 'daily')])
+    expect(filterCandidates(list, 'd').map((x) => `${x.kind}:${x.role}`)).toEqual(['session:daily-x', 'scheduler:daily'])
   })
 })

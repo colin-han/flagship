@@ -2482,6 +2482,91 @@ describe('triage 的 project_peers / input_move（TK-138）', () => {
   })
 })
 
+describe('@ watcher / scheduler 交给 architect 调整（TK-149）', () => {
+  const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
+  const inputs = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+
+  async function open(): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    if (!ctx) throw new Error('resolveMcp 失败')
+    return ctx
+  }
+  const task = { title: '合并', body: 'b', priority: 'P2' as const }
+
+  it('@ scheduler 名：收件人只有 architect，事件带 configTargets，triage 头部带 [调整 scheduler <名>]', async () => {
+    const ctx = await open()
+    await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    await controller.sendUserInput(1, '@daily-merge 改成 10 点')
+    const e = (await inputs())[0]
+    expect(e.mentions).toEqual(['alpha-architect'])
+    expect(e.configTargets).toEqual([{ kind: 'scheduler', name: 'daily-merge' }])
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 scheduler daily-merge]'))).toBe(true))
+  })
+
+  it('同时 @ 会话和 scheduler：会话照常收，architect 不重复；未知名字不产生 configTargets；archived 的不识别', async () => {
+    const ctx = await open()
+    const s = await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    await controller.sendUserInput(1, '@worker-1 看下 @daily-merge')
+    await controller.sendUserInput(1, '@nobody 你好')
+    await ctx.schedulers.archive(s.id, 'alpha-architect')
+    await controller.sendUserInput(1, '@daily-merge 还在吗')
+    const [a, b, c] = await inputs()
+    expect(a.mentions).toEqual(['alpha-worker-1', 'alpha-architect'])
+    expect(a.configTargets).toEqual([{ kind: 'scheduler', name: 'daily-merge' }])
+    expect(b.configTargets).toBeUndefined()
+    expect(c.configTargets).toBeUndefined()
+  })
+
+  it('@ watcher 名：只送 architect，不送 watcher 会话；watcher 会话不出现在会话收件人里', async () => {
+    const ctx = await open()
+    await ctx.watchers.create('alpha-architect', { name: 'health-watcher', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
+    await controller.sendUserInput(1, '@health-watcher 把阈值调高一点')
+    const e = (await inputs())[0]
+    expect(e.mentions).toEqual(['alpha-architect'])
+    expect(e.configTargets).toEqual([{ kind: 'watcher', name: 'health-watcher' }])
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 watcher health-watcher]'))).toBe(true))
+    expect(ptyWrites.some((w) => w.startsWith('bg-alpha-health-watcher:'))).toBe(false)
+    // scheduler 不能与 watcher 重名
+    await expect(ctx.schedulers.create({ title: 'x', name: 'health-watcher', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })).rejects.toThrow('重名')
+  })
+
+  it('回复（TK-147）与 @ scheduler 并存：回复对象在前，architect 去重，configTargets 保留', async () => {
+    const ctx = await open()
+    await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    const msg = await ctx.events.append({ actor: 'alpha-worker-1', kind: 'message_to_user', text: '做完了' })
+    await controller.sendUserInput(1, '@daily-merge 改成 10 点', [], false, msg.seq)
+    const e = (await inputs())[0]
+    expect(e.mentions).toEqual(['alpha-worker-1', 'alpha-architect'])
+    expect(e.configTargets).toEqual([{ kind: 'scheduler', name: 'daily-merge' }])
+    expect(e.replyTo).toMatchObject({ seq: msg.seq, actor: 'alpha-worker-1' })
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[调整 scheduler daily-merge]') && w.includes('[回复 #'))).toBe(true))
+  })
+
+  it('重发沿用 configTargets 头部', async () => {
+    const ctx = await open()
+    await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    await controller.sendUserInput(1, '@daily-merge 改一下')
+    const seq = (await inputs())[0].seq
+    await waitFor(() => expect(triageWrites().length).toBeGreaterThan(0))
+    ptyWrites.length = 0
+    await controller.resendInput(1, seq)
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[调整 scheduler daily-merge]'))).toBe(true))
+  })
+
+  it('renameScheduler：改名后新名字可被 @，与会话重名被拒绝', async () => {
+    const ctx = await open()
+    const s = await ctx.schedulers.create({ title: '每日合并', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    expect(s.name).toBe('s-1')
+    await expect(controller.renameScheduler(1, s.id, 'architect')).rejects.toThrow('重名')
+    expect((await controller.renameScheduler(1, s.id, 'nightly')).name).toBe('nightly')
+    await controller.sendUserInput(1, '@nightly 停一下')
+    expect((await inputs())[0].configTargets).toEqual([{ kind: 'scheduler', name: 'nightly' }])
+  })
+})
+
 describe('回复主入口消息 (TK-147)', () => {
   const events = (win: number): Promise<FlagshipEvent[]> => controller.listEvents(win)
   const triageText = (): string => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:')).join('\n')

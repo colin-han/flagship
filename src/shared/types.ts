@@ -149,6 +149,12 @@ export interface Task {
   body: string
 }
 /** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
+/** 被 @ 的配置对象：watcher 或 scheduler 的名字（TK-149） */
+export interface ConfigTarget {
+  kind: 'watcher' | 'scheduler'
+  name: string
+}
+
 export interface SchedulerTaskTemplate {
   title: string
   priority: Priority
@@ -161,6 +167,8 @@ export interface SchedulerTaskTemplate {
  */
 export interface Scheduler {
   id: string
+  /** 名字（TK-149）：@ 解析用，规则同 watcher 名；项目内唯一且不与会话角色名重名；旧数据缺省补成 `s-<n>` */
+  name: string
   title: string
   enabled: boolean
   /** 已归档（删除即归档）：不再触发，文件保留 */
@@ -244,6 +252,8 @@ export interface FlagshipEvent {
   inputSeq?: number
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
+  /** @ 的是 watcher / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 watcher 会话 */
+  configTargets?: ConfigTarget[]
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
