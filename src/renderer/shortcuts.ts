@@ -25,8 +25,8 @@ export interface ShortcutTarget {
   focus: boolean
 }
 
-/** 编号用的任务状态：进行中 / 已认领 / 已打回 / 待认领（不含 review、待发布、已完成）。 */
-const NUMBERED_TASK_STATUS: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['in_progress', 'claimed', 'rejected', 'todo'])
+/** 编号用的任务状态：进行中 / 已认领 / 已打回 / 待审查 / 待认领（不含待发布、已完成；D-18：review 也算）。 */
+const NUMBERED_TASK_STATUS: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['in_progress', 'claimed', 'rejected', 'review', 'todo'])
 
 /**
  * ⌘数字的编号目标：右栏"讨论"区的活跃讨论（Pin 在前，不含已归档）在前，其后是进行中 / 待认领的任务（按右栏顺序），

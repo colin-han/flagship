@@ -760,9 +760,9 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
-        <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+B / Cmd+Shift+C）">
+        <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
           成本面板
-          <KbdHint keys="⌘B" className="kbd-hint-inline" />
+          <KbdHint keys="⇧⌘C" className="kbd-hint-inline" />
         </button>
         <button type="button" className="btn" onClick={openNewProject}>
           ＋ 新项目

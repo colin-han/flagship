@@ -26,7 +26,7 @@ const watcher = (name: string, o: Partial<WatcherConfig> = {}): WatcherView => (
 const sched = (id: string, archived = false): Scheduler => ({ id, name: `s-${id.slice(2)}`, title: id, enabled: true, archived, createdBy: 'triage', createdAt: '', updatedAt: '', cron: '0 9 * * *', task: { title: 't', priority: 'P2' }, skipIfOpen: true, body: '' })
 
 describe('primaryTargets：⌘数字编号', () => {
-  it('讨论在前、任务在后；已归档讨论与 review / 已合并 / 已完成任务不编号', () => {
+  it('讨论在前、任务在后；已归档讨论与已合并 / 已完成任务不编号；review 任务也编号', () => {
     const t = primaryTargets(
       [disc('D-1', 'needs-user'), disc('D-2', 'settled', { updatedAt: '2026-02-01T10:00:00Z' }), disc('D-3', 'discussing')],
       [],
@@ -36,9 +36,8 @@ describe('primaryTargets：⌘数字编号', () => {
     )
     const refs = t.map((x) => x.ref)
     expect(refs.slice(0, 2).sort()).toEqual(['D-1', 'D-3']) // D-2 定论超过 5 分钟：归档
-    expect(refs.slice(2).sort()).toEqual(['TK-1', 'TK-3', 'TK-6', 'TK-7'])
+    expect(refs.slice(2).sort()).toEqual(['TK-1', 'TK-2', 'TK-3', 'TK-6', 'TK-7'])
     expect(refs).not.toContain('D-2')
-    expect(refs).not.toContain('TK-2')
     expect(refs).not.toContain('TK-4')
     expect(refs).not.toContain('TK-5')
   })
@@ -58,8 +57,9 @@ describe('primaryTargets：⌘数字编号', () => {
     expect(t).toHaveLength(9)
     expect(numberMap(t).has('TK-3')).toBe(false)
   })
-  it('讨论总聚焦回复框；任务只有留言开放时才聚焦', () => {
-    const t = primaryTargets([disc('D-1')], [], [task('TK-1', 'in_progress'), task('TK-2', 'todo')], NOW, false)
+  it('讨论总聚焦回复框；任务只有留言开放时才聚焦（review 只打开面板）', () => {
+    const t = primaryTargets([disc('D-1')], [], [task('TK-1', 'in_progress'), task('TK-2', 'todo'), task('TK-3', 'review')], NOW, false)
+    expect(t.find((x) => x.ref === 'TK-3')?.focus).toBe(false)
     expect(t.find((x) => x.ref === 'D-1')?.focus).toBe(true)
     expect(t.find((x) => x.ref === 'TK-1')?.focus).toBe(true)
     expect(t.find((x) => x.ref === 'TK-2')?.focus).toBe(true)
