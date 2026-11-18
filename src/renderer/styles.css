@@ -206,7 +206,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .btn.small { padding: 1px 8px; font-size: 12px; }
 
 /* worker 配置（C3） */
-.add-worker { align-self: flex-start; margin-bottom: 6px; }
 .worker-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .worker-form label { display: flex; flex-direction: column; gap: 4px; }
 .worker-form label > span { color: var(--text-dim); font-size: 12px; }

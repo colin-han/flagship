@@ -18,13 +18,16 @@ export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.statu
  * 行尾 ⋯ 菜单与右键菜单的条目：运行中 → 重启、Memory、配置、（分隔线）停止；
  * 未运行 → 启动、重启、Memory、配置。"停止"最危险，放最后并与其他条目隔开。
  */
+/** 会话菜单里打开 WorkerDetail 的条目名（含模型 / context 上限 / 取任务范围 / 删除，按角色显示适用部分）。 */
+export const DETAIL_CONFIG_LABEL = '详情 / 配置…'
+
 export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenuItem[] {
   if (isRunning(s)) {
     return [
       { action: 'restart', label: '重启' },
       { action: 'restart-fresh', label: '以新会话重启…' },
       { action: 'memory', label: '查看 / 编辑 Memory' },
-      { action: 'config', label: '配置（模型 / context 上限）' },
+      { action: 'config', label: DETAIL_CONFIG_LABEL },
       { action: 'stop', label: '停止', danger: true, separator: true }
     ]
   }
@@ -33,7 +36,7 @@ export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenu
     { action: 'restart', label: '重启' },
     { action: 'restart-fresh', label: '以新会话重启…' },
     { action: 'memory', label: '查看 / 编辑 Memory' },
-    { action: 'config', label: '配置（模型 / context 上限）' }
+    { action: 'config', label: DETAIL_CONFIG_LABEL }
   ]
 }
 

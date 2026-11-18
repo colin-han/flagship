@@ -50,7 +50,7 @@ describe('splitTasks', () => {
 
 describe('parseCollapsed', () => {
   it('已完成默认折叠，其余默认展开', () => {
-    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, workers: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true })
+    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true })
     expect(DEFAULT_COLLAPSED.doneTasks).toBe(true)
     expect(DEFAULT_COLLAPSED.git).toBe(true) // Git 段默认折叠（展开才轮询）
   })
@@ -59,7 +59,6 @@ describe('parseCollapsed', () => {
     expect(parseCollapsed('{"discussions":true,"tasks":false,"workers":true,"doneTasks":false}')).toEqual({
       discussions: true,
       tasks: false,
-      workers: true,
       doneTasks: false,
       pending: false,
       archivedDiscussions: true,
@@ -68,12 +67,13 @@ describe('parseCollapsed', () => {
     expect(parseCollapsed('{"discussions":true,"tasks":true,"workers":false}')).toEqual({
       discussions: true,
       tasks: true,
-      workers: false,
       doneTasks: true,
       pending: false,
       archivedDiscussions: true,
       git: true
     })
+    // TK-141：旧 localStorage 里残留的 workers 键被忽略，不报错也不出现在结果里
+    expect(parseCollapsed('{"workers":true,"git":false}')).toEqual({ ...DEFAULT_COLLAPSED, git: false })
     expect(parseCollapsed('{"doneTasks":"no"}').doneTasks).toBe(true)
     expect(parseCollapsed('{oops')).toEqual(DEFAULT_COLLAPSED)
     expect(parseCollapsed('3')).toEqual(DEFAULT_COLLAPSED)
