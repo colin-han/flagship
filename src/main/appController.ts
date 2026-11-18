@@ -52,6 +52,7 @@ import type {
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { parseMentions } from '../shared/mentions'
+import { normalizeKeywords, termsOfProject, type ProjectTerms } from '../shared/crossProject'
 import { createProject, sessionNamesOf } from './project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
@@ -1602,6 +1603,60 @@ export class AppController {
     ctx.bridge.userInput(text, event.seq, mentions, checked)
   }
 
+  // ---- 防发错项目（TK-136） ----
+
+  private termsOf(ctx: ProjectContext): ProjectTerms {
+    return { slug: ctx.cfg.slug, name: ctx.cfg.name, terms: termsOfProject(ctx.cfg) }
+  }
+
+  /** 当前窗口的项目及"其他已打开项目"（绑定了窗口的）的匹配词；发送前据此在本地检查是否发错项目。 */
+  listOpenProjectTerms(windowId: WindowId): { current: ProjectTerms; others: ProjectTerms[] } {
+    const ctx = this.requireBound(windowId)
+    const openSlugs = new Set(this.bindings.values())
+    const others = [...this.contexts.values()].filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => this.termsOf(c))
+    return { current: this.termsOf(ctx), others }
+  }
+
+  /**
+   * 把一条用户输入改发到另一个已打开项目的主入口：在目标项目写 user_input 事件并交给它的 triage，
+   * 并聚焦目标窗口。原项目不留 user_input。图片附件复制到目标项目的附件目录。
+   * 通用的跨项目通道：TK-137（移到其他项目）复用。
+   */
+  async forwardUserInput(windowId: WindowId, targetSlug: string, text: string, attachments: Attachment[] = []): Promise<void> {
+    const from = this.requireBound(windowId)
+    if (targetSlug === from.cfg.slug) throw new Error('目标项目就是当前项目')
+    const targetWindow = [...this.bindings].find(([, s]) => s === targetSlug)?.[0]
+    const target = this.contexts.get(targetSlug)
+    if (targetWindow === undefined || !target?.activated) throw new Error(`项目 ${targetSlug} 当前没有打开，无法改发`)
+    const copied = await this.copyAttachments(target, this.checkAttachments(from, attachments))
+    const mentions = parseMentions(text, target.sessionNames)
+    const event = await target.events.append({
+      actor: USER,
+      kind: 'user_input',
+      text,
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(copied.length > 0 ? { attachments: copied } : {})
+    })
+    target.bridge.userInput(text, event.seq, mentions, copied)
+    this.deps.host.focus(targetWindow)
+  }
+
+  /** 把附件文件复制进目标项目的附件目录（编号与类型不变，路径换成目标项目内的新文件）。 */
+  private async copyAttachments(to: ProjectContext, list: Attachment[]): Promise<Attachment[]> {
+    if (list.length === 0) return []
+    const dir = this.attachmentsDir(to)
+    await mkdir(dir, { recursive: true })
+    const out: Attachment[] = []
+    for (const a of list) {
+      const data = await readFile(a.path)
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
+      const path = join(dir, `${stamp}-${randomBytes(3).toString('hex')}.${extOfMime(a.mime) ?? 'png'}`)
+      await writeFile(path, data, { flag: 'wx' })
+      out.push({ n: a.n, path, mime: a.mime })
+    }
+    return out
+  }
+
   // ---- 图片附件（TK-57） ----
 
   private attachmentsDir(ctx: ProjectContext): string {
@@ -2539,7 +2594,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -2549,6 +2604,11 @@ export class AppController {
         if (patch.goal !== undefined) next.goal = patch.goal
         if (patch.icon === null) delete next.icon
         else if (patch.icon !== undefined) next.icon = patch.icon
+        if (patch.keywords !== undefined) {
+          const keywords = patch.keywords === null ? [] : normalizeKeywords(patch.keywords)
+          if (keywords.length > 0) next.keywords = keywords
+          else delete next.keywords
+        }
         if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
         else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
         if (patch.worktreeSetup === null) delete next.worktreeSetup

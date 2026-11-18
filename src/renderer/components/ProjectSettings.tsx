@@ -59,6 +59,11 @@ export function ProjectSettings(): React.JSX.Element | null {
         <em className="hint">保存后该项目的所有窗口立即更新。</em>
       </div>
       <label>
+        <span>匹配词（防发错项目：用逗号 / 顿号 / 换行分隔，可留空）</span>
+        <input value={form.keywords} onChange={(e) => patch({ keywords: e.target.value })} disabled={saving} placeholder="例如 卡片、停靠" />
+        <em className="hint">在别的窗口发送的消息提到「项目名、标识或这些词」（而没提到当前项目）时，发送前会提示是否发错了项目。</em>
+      </label>
+      <label>
         <span>项目目标（Markdown，会写入各会话的提示词）</span>
         <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={saving} />
       </label>

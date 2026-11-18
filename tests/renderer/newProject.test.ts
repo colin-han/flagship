@@ -102,6 +102,12 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsPatchOf(withRb, settingsFormOf(withRb))).toBeUndefined()
     expect(settingsPatchOf(withRb, { ...settingsFormOf(withRb), releaseBranch: 'release' })).toEqual({ releaseBranch: 'release' })
     expect(settingsPatchOf(withRb, { ...settingsFormOf(withRb), releaseBranch: '' })).toEqual({ releaseBranch: null })
+    // 匹配词（TK-136）：逗号 / 顿号分隔；清空 = null；没变化不提交
+    const kw = { ...cfg, keywords: ['卡片', '停靠'] }
+    expect(settingsFormOf(kw).keywords).toBe('卡片、停靠')
+    expect(settingsPatchOf(kw, settingsFormOf(kw))).toBeUndefined()
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), keywords: 'a, b；a' })).toEqual({ keywords: ['a', 'b'] })
+    expect(settingsPatchOf(kw, { ...settingsFormOf(kw), keywords: '' })).toEqual({ keywords: null })
     const none = buildProjectConfig(form, defaults)
     expect(settingsPatchOf(none, { ...settingsFormOf(none), releaseBranch: 'main' })).toEqual({ releaseBranch: 'main' })
   })

@@ -2,6 +2,7 @@ import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
 import type { CreateProjectResult } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
+import { parseKeywordText } from '@shared/crossProject'
 
 /** 与主进程 projectStore 的 slug 规则一致，仅用于即时反馈。 */
 export const SLUG_RE = /^[a-z][a-z0-9-]{1,30}$/
@@ -71,6 +72,8 @@ export interface ProjectSettingsForm {
   releaseBranch: string
   /** 项目图标；undefined = 用默认图标（清除） */
   icon: ProjectIcon | undefined
+  /** 防发错项目的匹配词（逗号 / 换行分隔），空表示没有 */
+  keywords: string
   /** 空表示不配置（清除） */
   worktreeSetup: string
   /** 空表示用默认（900 秒） */
@@ -85,6 +88,7 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     goal: cfg.goal,
     releaseBranch: cfg.releaseBranch ?? '',
     icon: cfg.icon,
+    keywords: (cfg.keywords ?? []).join('、'),
     worktreeSetup: cfg.worktreeSetup?.command ?? '',
     timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec),
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
@@ -109,11 +113,13 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
+  const keywords = parseKeywordText(f.keywords)
+  if (JSON.stringify(keywords) !== JSON.stringify(cfg.keywords ?? [])) patch.keywords = keywords.length > 0 ? keywords : null
   if (f.releaseBranch.trim() !== (cfg.releaseBranch ?? '')) patch.releaseBranch = f.releaseBranch.trim() === '' ? null : f.releaseBranch.trim()
   const command = f.worktreeSetup.trim()
   const timeout = f.timeoutSec.trim() === '' ? undefined : Number(f.timeoutSec)
