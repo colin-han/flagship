@@ -40,6 +40,7 @@
 | `worker_list()` | 只列 worker 的详细版：模型、状态、取任务范围全文、名下未完成任务、是否闲置 |
 | `discussion_create(title, body, needsUser)` | 新建讨论（你自动成为订阅者） |
 | `discussion_reply(id, body, status?)` | 回复讨论；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
+| `discussion_edit_question(id, question, reason)` | 修改讨论的问题陈述（第一条）：问题有进展（子问题已解决 / 已不存在 / 需更正）时用它更新，reason 必填，服务端同时自动追加说明留言并保存旧版本；已有留言不可修改；已定论的讨论拒绝。仅 architect / worker / watcher 可用 |
 | `discussion_get(id)` / `discussion_list(status?)` | 读取讨论 / 列出讨论 |
 | `discussion_subscribe(id)` | 订阅讨论 |
 | `task_create(title, body, priority, worker?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`；`worker` 可选，指定执行者（worker 会话名，从 `agent_list()` 取） |

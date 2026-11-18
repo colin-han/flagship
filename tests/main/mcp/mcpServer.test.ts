@@ -18,7 +18,7 @@ import { WatcherService } from '../../../src/main/watcher/watcherService'
 import { WatcherStore } from '../../../src/main/watcher/watcherStore'
 import type { ProjectConfig } from '../../../src/shared/types'
 
-const TOKENS: Record<string, string> = { 'p-mon': 'tok-mon', 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u', 'p-task-manager': 'tok-tm', 'p-triage': 'tok-t' }
+const TOKENS: Record<string, string> = { 'p-architect': 'tok-arch', 'p-mon': 'tok-mon', 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u', 'p-task-manager': 'tok-tm', 'p-triage': 'tok-t' }
 const project: ProjectConfig = {
   slug: 'p',
   name: 'P',
@@ -32,7 +32,8 @@ const project: ProjectConfig = {
     { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' },
     { role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
     { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
-    { role: 'mon', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'watcher' }
+    { role: 'mon', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'watcher' },
+    { role: 'architect', model: 'opus', cwd: 'repo', envProfile: 'claude-official' }
   ]
 }
 
@@ -101,7 +102,7 @@ beforeEach(async () => {
       return {
         project,
         session,
-        sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer', 'task-manager': 'p-task-manager', triage: 'p-triage', mon: 'p-mon' },
+        sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer', 'task-manager': 'p-task-manager', triage: 'p-triage', mon: 'p-mon', architect: 'p-architect' },
         board,
         schedulers,
         watchers,
@@ -601,7 +602,7 @@ describe('session_restart（TK-61）', () => {
     expect(r.isError).toBeFalsy()
     expect(restarts).toHaveLength(1)
     expect(restarts[0]).toMatchObject({ onlyIdle: true, callerRole: 'task-manager' })
-    expect(new Set(restarts[0].roles)).toEqual(new Set(['worker', 'ui-worker', 'reviewer', 'task-manager', 'triage', 'mon']))
+    expect(new Set(restarts[0].roles)).toEqual(new Set(['worker', 'ui-worker', 'reviewer', 'task-manager', 'triage', 'mon', 'architect']))
     expect(r.content[0].text).toContain('task-manager 将在本次返回后重启')
   })
 
@@ -628,6 +629,40 @@ describe('session_restart（TK-61）', () => {
     expect(bad.content[0].text).toContain('未知的会话：nobody')
     expect(bad.content[0].text).toContain('worker')
     expect((await call(t, 'session_restart', { names: [] })).isError).toBe(true) // 至少一个
+  })
+
+  describe('discussion_edit_question（TK-131）', () => {
+    it('architect / worker / watcher 可用：替换问题陈述并自动追加说明留言（作者是调用者）；reason 必填', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '议题', body: '原问题', needsUser: false })
+      for (const who of ['p-worker', 'p-mon']) {
+        const c = await connect(who)
+        const r = await call(c, 'discussion_edit_question', { id: 'D-1', question: `${who} 改的问题`, reason: `${who} 的依据` })
+        expect(r.isError, who).toBeFalsy()
+      }
+      const body = (await board.getDiscussion('D-1')).body
+      expect(body.startsWith('p-mon 改的问题')).toBe(true)
+      expect(body).toContain('· p-worker\n\n已修改问题陈述（v2）：p-worker 的依据')
+      expect(body).toContain('· p-mon\n\n已修改问题陈述（v3）：p-mon 的依据')
+      const bad = await call(arch, 'discussion_edit_question', { id: 'D-1', question: '又改', reason: '  ' })
+      expect(bad.isError).toBe(true)
+      expect((await board.questionHistory('D-1')).map((v) => v.version)).toEqual([1, 2])
+    })
+
+    it('triage / reviewer / task-manager 不可用；settled 的讨论拒绝', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '议题', body: '原问题', needsUser: false })
+      for (const who of ['p-triage', 'p-reviewer', 'p-task-manager']) {
+        const r = await call(await connect(who), 'discussion_edit_question', { id: 'D-1', question: '改', reason: '原因' })
+        expect(r.isError, who).toBe(true)
+        expect(r.content[0].text).toContain('只有 architect、worker 与 watcher')
+      }
+      await call(arch, 'discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })
+      const r = await call(await connect('p-worker'), 'discussion_edit_question', { id: 'D-1', question: '改', reason: '原因' })
+      expect(r.isError).toBe(true)
+      expect(r.content[0].text).toContain('已定论')
+      expect((await board.getDiscussion('D-1')).body.startsWith('原问题')).toBe(true)
+    })
   })
 
   describe('任务依赖 dependsOn（TK-127）', () => {

@@ -62,6 +62,8 @@ export interface Discussion {
   linkedDocs: string[]
   /** 被 Pin（TK-91）：不进入已归档组，置顶显示；只能由用户通过界面修改 */
   pinned?: boolean
+  /** 问题陈述当前版本号（TK-131）：没有该字段 = v1（从未被修改）；每次 discussion_edit_question 加 1，旧版本存入 history */
+  questionVersion?: number
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目

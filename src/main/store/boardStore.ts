@@ -12,6 +12,7 @@ import type {
 } from '../../shared/types'
 import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
 import { dependencyState, validateDependsOn } from '../../shared/dependencies'
+import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { withLock, writeFileAtomic } from './atomicFile'
 import type { EventLog } from './eventLog'
@@ -204,6 +205,61 @@ export class BoardStore {
       }
       return doc
     })
+  }
+
+  private questionHistoryDir(id: string): string {
+    return join(this.discussionsDir, 'history', id)
+  }
+
+  /**
+   * 修改讨论的问题陈述（TK-131）：只替换 `## 讨论记录` 之前的部分，讨论记录区原样保留；
+   * 同一次写入里以 author 的身份追加一条「已修改问题陈述（v<n>）：<reason>」留言；旧版本先存入 history（不入仓库）。
+   * reason 必填；已定论（settled）的讨论拒绝。
+   */
+  async editQuestion(id: string, author: string, question: string, reason: string): Promise<Discussion> {
+    if (!reason.trim()) throw new Error('必须附修改原因 reason（说明改了什么、为什么）')
+    if (!question.trim()) throw new Error('问题陈述不能为空')
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readDiscussion(id)
+      if (doc.status === 'settled') throw new Error(`讨论 ${id} 已定论（settled），不能修改问题陈述；如确需修改，请先把状态改回 discussing`)
+      const parts = splitDiscussionBody(doc.body)
+      if (!parts) throw new Error(`讨论 ${id} 的正文格式异常（缺少“${DISCUSSION_LOG_HEADING}”标题），不能修改问题陈述`)
+      const next = question.trim()
+      if (next === parts.question) throw new Error('新的问题陈述与当前内容相同，没有修改')
+      const prev = doc.questionVersion ?? 1
+      const version = prev + 1
+      const now = new Date()
+      // 先保存旧版本（失败则不改讨论）：文件名 v<被替换的版本号>-<时间戳>.md，正文是该版本全文
+      const dir = this.questionHistoryDir(id)
+      await mkdir(dir, { recursive: true })
+      const stamp = now.toISOString().replace(/[-:.]/g, '')
+      await writeFileAtomic(join(dir, `v${prev}-${stamp}.md`), serializeDoc({ version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim() }, parts.question))
+      const entry = `### ${formatMinute(now)} · ${author}\n\n${questionEditedText(version, reason)}\n`
+      doc.body = `${next}\n\n${parts.log.trimEnd()}\n\n${entry}`
+      doc.questionVersion = version
+      doc.updatedAt = now.toISOString()
+      await this.saveDiscussion(path, doc)
+      await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `修改讨论 ${id} 的问题陈述（v${version}）：${reason.trim()}` })
+      return doc
+    })
+  }
+
+  /** 问题陈述的历史版本（被改掉的旧版本），按版本号升序；没有修改过返回空数组。 */
+  async questionHistory(id: string): Promise<QuestionVersion[]> {
+    await this.readDiscussion(id) // 讨论不存在时报错
+    let names: string[]
+    try {
+      names = await readdir(this.questionHistoryDir(id))
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw err
+    }
+    const out: QuestionVersion[] = []
+    for (const n of names.filter((x) => /^v\d+-.*\.md$/.test(x))) {
+      const { meta, body } = parseDoc<{ version: number; editedAt: string; editedBy: string; reason: string }>(await readFile(join(this.questionHistoryDir(id), n), 'utf8'))
+      out.push({ version: Number(meta.version), editedAt: String(meta.editedAt), editedBy: String(meta.editedBy), reason: String(meta.reason ?? ''), question: body.trim() })
+    }
+    return out.sort((a, b) => a.version - b.version)
   }
 
   async setDiscussionStatus(
