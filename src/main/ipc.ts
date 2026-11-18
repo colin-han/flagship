@@ -52,6 +52,7 @@ const projectIconSchema = z
     z.object({ kind: z.literal('file'), path: z.string().max(500) }).strict()
   ])
   .refine((i) => !normalizeIcon(i).warn, '图标不合法：图标名 / 颜色不在图标库 / 预设中，或仓库文件路径不合法')
+const autoHibernateSchema = z.object({ enabled: z.boolean().optional(), idleMin: z.number().int().min(1).max(24 * 60).optional() }).strict()
 const projectSettingsPatch = z
   .object({
     name: z.string().trim().min(1, '项目名称不能为空').max(200).optional(),
@@ -59,7 +60,8 @@ const projectSettingsPatch = z
     releaseBranch: z.string().trim().max(200).nullable().optional(),
     icon: projectIconSchema.nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
-    extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional()
+    extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
+    autoHibernate: autoHibernateSchema.nullable().optional()
   })
   .strict()
 const opt = <T extends z.ZodType>(s: T): z.ZodOptional<z.ZodNullable<T>> => s.nullable().optional()
@@ -118,6 +120,7 @@ const projectConfig = z
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).optional(),
+    autoHibernate: autoHibernateSchema.optional(),
     sessions: z.array(sessionConfig).min(1)
   })
   .strict()

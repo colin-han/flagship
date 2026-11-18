@@ -59,7 +59,8 @@ export function buildAgentEntries(
 /** 状态展示：基础状态 + 需要登录 / 疑似异常标记。 */
 function statusText(e: AgentEntry): string {
   const marks = [...(e.authRequired ? ['需要登录'] : []), ...(e.pendingRestart ? [e.group === 'worker' ? '待重启：任务完成后自动重启，期间不派新任务' : '待重启'] : []), ...(e.alert ? [`异常：${e.alert}`] : []), ...(e.taskAlert ? [`提示：${e.taskAlert}`] : [])]
-  return marks.length > 0 ? `${e.status}（${marks.join('；')}）` : e.status
+  const base = e.status === 'dormant' ? 'dormant（休眠：给它发消息前先 session_wake）' : e.status
+  return marks.length > 0 ? `${base}（${marks.join('；')}）` : base
 }
 
 /** agent_list 的输出：分组（infra / worker）列出，每个会话一行。 */
