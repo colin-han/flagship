@@ -700,3 +700,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .event-md .markdown > :last-child { margin-bottom: 0; }
 .composer .send-hint { font-size: 11px; opacity: 0.8; }
 .event-md .markdown p { white-space: pre-wrap; }
+
+/* 快捷键提示（TK-154）：按住修饰键约 0.4 秒后显示；.kbd-hint 本身只管外观，位置由变体决定。 */
+.kbd-hint { flex: none; margin-left: auto; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-active); color: var(--text); font: 600 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; pointer-events: none; }
+.kbd-hint-row { margin-left: 4px; }
+.kbd-hint-inline { margin-left: 8px; }
+.kbd-hint-float { position: absolute; top: -9px; right: 16px; z-index: 2; margin: 0; }
+.drawer-meta .kbd-hint { margin-left: 6px; }

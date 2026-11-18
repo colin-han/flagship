@@ -41,7 +41,9 @@ export function installAppMenu(opts: { onNewWindow: () => void; onOpenCost: () =
     {
       label: '窗口',
       submenu: [
-        { label: '成本面板', accelerator: 'CmdOrCtrl+Shift+C', click: () => opts.onOpenCost() },
+        { label: '成本面板', accelerator: 'CmdOrCtrl+B', click: () => opts.onOpenCost() },
+        // 原有的 Cmd+Shift+C 保留：隐藏的菜单项仍然注册 accelerator（TK-154）
+        { label: '成本面板（Cmd+Shift+C）', accelerator: 'CmdOrCtrl+Shift+C', visible: false, click: () => opts.onOpenCost() },
         { type: 'separator' },
         { role: 'minimize' },
         { role: 'zoom' },

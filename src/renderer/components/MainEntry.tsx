@@ -3,6 +3,8 @@ import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
 import { Markdown } from './Markdown'
+import { KbdHint } from './KbdHint'
+import { useFocusRequest } from '../useFocusRequest'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
@@ -353,6 +355,7 @@ export function MainEntry(): React.JSX.Element {
   const schedulers = useStore((s) => s.schedulers)
   const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
   const taRef = useRef<HTMLTextAreaElement>(null)
+  useFocusRequest('main', taRef)
   const [caret, setCaretState] = useState(mainDraft.caret)
   const setCaret = (c: number): void => {
     setCaretState(c)
@@ -595,6 +598,7 @@ export function MainEntry(): React.JSX.Element {
         )}
       </div>
       <div className="composer">
+        <KbdHint keys="⌘E" className="kbd-hint-float" />
         {reply ? (
           <div className="reply-bar" data-testid="reply-bar">
             <span className="reply-bar-text">
