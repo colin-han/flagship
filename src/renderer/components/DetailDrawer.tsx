@@ -47,6 +47,8 @@ import { SchedulerDetail } from './SchedulerDetail'
 import { NewWatcherForm, WatcherPanel } from './WatcherPanel'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
+import { KbdHint } from './KbdHint'
+import { useFocusRequest } from '../useFocusRequest'
 import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
@@ -95,6 +97,9 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   }, [gotoNext])
+
+  const replyRef = useRef<HTMLTextAreaElement>(null)
+  useFocusRequest(d.id, replyRef)
 
   const changeStatus = async (status: DiscussionStatus): Promise<void> => {
     setError(null)
@@ -146,6 +151,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
             下一个问题 ⌘⇧↓
           </button>
+          <KbdHint keys="⇧⌘↓" />
         </Field>
         <Field label="发起">{person(d.createdBy)}</Field>
         {subscribers.length > 0 ? <Field label="参与">{subscribers.join('、')}</Field> : null}
@@ -157,6 +163,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
       <div className="drawer-reply">
         <textarea
           {...blockingProps}
+          ref={replyRef}
           rows={4}
           value={draft}
           placeholder="回复（支持 Markdown，Cmd+Enter 发送）"
@@ -356,6 +363,8 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const blockingProps = useRestartBlocker(`task-comment:${t.id}`, draft.trim() !== '' || busy)
   const open = canComment(t.status)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  useFocusRequest(t.id, inputRef, open)
   if (!open) {
     return (
       <div className="drawer-reply">
@@ -384,6 +393,7 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
     <div className="drawer-reply">
       <textarea
         {...blockingProps}
+        ref={inputRef}
         rows={3}
         value={draft}
         placeholder={t.status === 'todo' ? '留言（任务尚未认领，认领后送达；Cmd+Enter 发送）' : '留言给负责的 worker（Cmd+Enter 发送）'}
