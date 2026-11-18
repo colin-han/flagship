@@ -10,6 +10,7 @@ import type { BranchCompare, GitSnapshot } from '@shared/git'
 import { reduceIntervention, type InterventionState } from './interventionLogic'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { loadSeen, saveSeen, seenKey } from './commentLogic'
+import { applyStartupIntent } from './newProjectLogic'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 
@@ -389,6 +390,8 @@ export const useStore = create<UiState>((set, get) => {
             .then((state) => state && applyLoading(state))
             .catch(() => undefined)
           if (current) applyProject(current)
+          // ⌘⇧N 新建的窗口：直接进入新建项目表单；用过即清掉 hash，刷新页面不再重复弹出。
+          if (applyStartupIntent(location.hash, current !== null, () => get().openNewProject())) history.replaceState(null, '', location.pathname + location.search)
         } catch (e) {
           get().reportError(`初始化失败：${errMsg(e)}`)
         }

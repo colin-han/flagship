@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
-import { buildProjectConfig, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { NEW_PROJECT_HASH } from '../../src/shared/startupIntent'
+import { applyStartupIntent, buildProjectConfig, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
@@ -193,5 +194,24 @@ describe('nextFormState', () => {
       message: '不是仓库'
     })
     expect(nextFormState({ ok: false, message: '失败' })).toEqual({ kind: 'error', message: '失败' })
+  })
+})
+
+describe('applyStartupIntent（TK-155）', () => {
+  it('带 new-project 意图且未绑定项目：打开新建项目表单', () => {
+    let opened = 0
+    expect(applyStartupIntent(NEW_PROJECT_HASH, false, () => opened++)).toBe(true)
+    expect(opened).toBe(1)
+  })
+  it('不带意图（恢复窗口 / 打开已有项目 / 成本面板 hash）：不打开', () => {
+    let opened = 0
+    expect(applyStartupIntent('', false, () => opened++)).toBe(false)
+    expect(applyStartupIntent('#cost', false, () => opened++)).toBe(false)
+    expect(opened).toBe(0)
+  })
+  it('窗口已绑定项目时忽略意图', () => {
+    let opened = 0
+    expect(applyStartupIntent(NEW_PROJECT_HASH, true, () => opened++)).toBe(false)
+    expect(opened).toBe(0)
   })
 })

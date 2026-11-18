@@ -117,7 +117,7 @@ export function NewProjectForm(): React.JSX.Element {
       <h2>新项目</h2>
       <label>
         <span>名称</span>
-        <input value={form.name} onChange={(e) => setName(e.target.value)} disabled={submitting} placeholder="例如 Flagship" />
+        <input autoFocus value={form.name} onChange={(e) => setName(e.target.value)} disabled={submitting} placeholder="例如 Flagship" />
       </label>
       <label>
         <span>标识（slug）</span>
