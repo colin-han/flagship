@@ -292,6 +292,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       )
     )
   )
+  handle(IPC.addTaskComment, (e, id: unknown, body: unknown) => c.addTaskComment(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId'), parse(z.string().min(1).max(20000), body, 'body')))
   handle(IPC.setTerminalViewed, (e, name: unknown) => c.setTerminalViewed(e.sender.id, parse(z.string().min(1).max(200).nullable(), name, 'name')))
   const watcherName = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
   handle(IPC.listWatchers, (e) => c.listWatchers(e.sender.id))

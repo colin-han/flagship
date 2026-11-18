@@ -46,6 +46,7 @@ const api: FlagshipApi = {
   gitFetch: () => ipcRenderer.invoke(IPC.gitFetch),
   markTaskReleased: (taskId) => ipcRenderer.invoke(IPC.markTaskReleased, taskId),
   updateTaskTiming: (taskId, patch) => ipcRenderer.invoke(IPC.updateTaskTiming, taskId, patch),
+  addTaskComment: (taskId, body) => ipcRenderer.invoke(IPC.addTaskComment, taskId, body),
   setTerminalViewed: (name) => ipcRenderer.invoke(IPC.setTerminalViewed, name),
   listWatchers: () => ipcRenderer.invoke(IPC.listWatchers),
   getWatcher: (name) => ipcRenderer.invoke(IPC.getWatcher, name),

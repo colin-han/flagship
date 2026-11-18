@@ -238,6 +238,8 @@ export interface FlagshipApi {
   markTaskReleased(taskId: string): Promise<void>
   /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
+  /** 用户在任务详情留言（TK-130）：按任务状态路由投递；review 及之后拒绝 */
+  addTaskComment(taskId: string, body: string): Promise<void>
   /** watcher（TK-120）：列表（含已归档）/ 详情（脚本、处理要求、历史版本、最近批次）/ 批准 / 回退到历史版本 / 立即重启脚本 */
   listWatchers(): Promise<WatcherView[]>
   getWatcher(name: string): Promise<WatcherDetail>
@@ -388,6 +390,7 @@ export const IPC = {
   gitFetch: 'flagship:gitFetch',
   markTaskReleased: 'flagship:markTaskReleased',
   updateTaskTiming: 'flagship:updateTaskTiming',
+  addTaskComment: 'flagship:addTaskComment',
   setTerminalViewed: 'flagship:setTerminalViewed',
   listWatchers: 'flagship:listWatchers',
   getWatcher: 'flagship:getWatcher',

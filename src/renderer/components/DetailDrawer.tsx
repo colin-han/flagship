@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
+import { commentDraftKey } from '../commentLogic'
+import { COMMENTS_CLOSED_TEXT, USER_AUTHOR, canComment, latestCommentN } from '@shared/comments'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
 import { showsRejection } from '../rejectionLogic'
@@ -289,8 +291,106 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
       ) : null}
       <div className="drawer-scroll">
         <Markdown>{t.body}</Markdown>
+        <TaskComments t={t} />
       </div>
+      <TaskCommentInput t={t} />
     </>
+  )
+}
+
+/** 留言列表：用户留言与 worker 回复，卡片样式同讨论（TK-113）；打开详情即清除右栏的未读回复角标。 */
+function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
+  const markSeen = useStore((s) => s.markCommentsSeen)
+  const comments = t.comments ?? []
+  const latest = latestCommentN(t)
+  useEffect(() => {
+    if (latest > 0) markSeen(t.id, latest)
+  }, [t.id, latest, markSeen])
+  if (comments.length === 0) return null
+  return (
+    <div className="task-comments" data-testid="task-comments">
+      <div className="field-label">留言</div>
+      {comments.map((c) => {
+        const mine = c.author === USER_AUTHOR
+        return (
+          <div key={c.n} className={`dcard${mine ? ' dcard-user' : ''}`}>
+            <div className="dcard-head">
+              <span className="dcard-author">
+                {mine ? '我' : c.author}
+                {c.replyTo ? ` · 回复 #${c.replyTo}` : ''}
+              </span>
+              <span className="dcard-time">
+                #{c.n} · {c.at}
+                {mine && c.delivery ? ` · ${c.delivery}` : ''}
+              </span>
+            </div>
+            <div className="dcard-body entry-body">
+              <Markdown>{c.body}</Markdown>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** 留言输入框：草稿存 store（切换不丢，登记重启阻塞），⌘↩ 发送；提交合并后关闭。 */
+function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
+  const key = commentDraftKey(t.id)
+  const draft = useStore((s) => s.drafts[key] ?? '')
+  const setDraftFor = useStore((s) => s.setDraft)
+  const refreshBoard = useStore((s) => s.refreshBoard)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const blockingProps = useRestartBlocker(`task-comment:${t.id}`, draft.trim() !== '' || busy)
+  const open = canComment(t.status)
+  if (!open) {
+    return (
+      <div className="drawer-reply">
+        <span className="hint" data-testid="comment-closed">
+          {COMMENTS_CLOSED_TEXT}
+        </span>
+      </div>
+    )
+  }
+  const send = async (): Promise<void> => {
+    const body = draft.trim()
+    if (!body || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await window.flagship.addTaskComment(t.id, body)
+      setDraftFor(key, '')
+      await refreshBoard()
+    } catch (e) {
+      setError(`留言失败：${errMsg(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="drawer-reply">
+      <textarea
+        {...blockingProps}
+        rows={3}
+        value={draft}
+        placeholder={t.status === 'todo' ? '留言（任务尚未认领，认领后送达；Cmd+Enter 发送）' : '留言给负责的 worker（Cmd+Enter 发送）'}
+        onChange={(e) => setDraftFor(key, e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault()
+            void send()
+          }
+        }}
+      />
+      <div className="drawer-reply-bar">
+        {error ? <span className="composer-error">{error}</span> : <span />}
+        <button type="button" className="btn primary" disabled={busy || draft.trim() === ''} onClick={() => void send()}>
+          留言
+        </button>
+      </div>
+    </div>
   )
 }
 

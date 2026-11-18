@@ -86,6 +86,18 @@ export interface Rejection {
   checkOutput?: string
 }
 export type Priority = 'P0' | 'P1' | 'P2'
+/** 任务留言（TK-130）。author 为 `user` 或会话名；replyTo 为被回复的留言序号（回复即视为该条已处理）。 */
+export interface TaskComment {
+  n: number
+  /** ISO 时间 */
+  at: string
+  author: string
+  body: string
+  replyTo?: number
+  /** 用户留言的投递状态文案，如"已送达 flagship-worker-2" / "待认领后送达" */
+  delivery?: string
+}
+
 export interface Task {
   id: string
   title: string
@@ -113,6 +125,8 @@ export interface Task {
   mergeUnknown?: boolean
   /** 已进入发布分支的时间（ISO；merged → released 时写入） */
   releasedAt?: string
+  /** 留言（TK-130）：用户与负责人 / architect 等的对话，与进展记录分开；存在元数据里，不混进正文 */
+  comments?: TaskComment[]
   /** 暂停（释放）原因：进行中的任务被退回 todo 时记录，恢复认领时清除（TK-88） */
   pausedReason?: string
   /** 依赖的任务号（TK-127）：全部 merged / released / done 才算满足；有依赖的任务只能由 task-manager 派给指定执行者后认领 */
@@ -188,6 +202,7 @@ export type EventKind =
   | 'watcher_run'
   | 'task_created'
   | 'task_updated'
+  | 'task_commented'
   | 'merge_requested'
   | 'merge_result'
   | 'session_started'
