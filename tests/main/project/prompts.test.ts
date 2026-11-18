@@ -956,6 +956,7 @@ describe('违背用户决定才打回、提交前核对最新补充（TK-160）'
     expect(out).toContain('违背用户决定：<引用用户决定的原文')
     expect(out).toContain('<文件:行号>')
     expect(out).toContain('转入第 5 步按非阻塞意见处理')
+    expect(out).toContain('**没有违背（或依据不足、只有疑虑）**：`git commit --no-edit` 完成合并')
   })
   it('worker：merge_request 前重读进展记录与关联讨论并逐条核对', () => {
     const out = renderPrompt('worker-1', vars)
