@@ -182,6 +182,19 @@ describe('triage 防发错项目把关（TK-138）', () => {
   })
 })
 
+describe('调整 watcher / scheduler 的提示词（TK-149）', () => {
+  it('architect 收到 [调整 watcher/scheduler] 先读现状再 update 并说明；triage 说明该头部的含义', () => {
+    const arch = renderPrompt('architect', vars)
+    expect(arch).toContain('[调整 watcher <名>]')
+    expect(arch).toContain('scheduler_get')
+    expect(arch).toContain('scheduler_update')
+    expect(arch).toContain('重新批准')
+    const triage = renderPrompt('triage', vars)
+    expect(triage).toContain('[调整 watcher <名>]')
+    expect(triage).toContain('不要转给 watcher 会话')
+  })
+})
+
 describe('watcher 提示词（TK-120）', () => {
   const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, envProfiles: { ...envProfiles, mon: 'claude-official' }, watcherRoles: ['mon'] }
 

@@ -1,4 +1,5 @@
-import type { SessionRuntime } from '@shared/types'
+import type { ConfigTarget, Scheduler, SessionRuntime } from '@shared/types'
+import type { WatcherView } from '@shared/watcher'
 import { roleGroup, taskFilterSummary } from '@shared/roles'
 
 export interface MentionTrigger {
@@ -16,7 +17,13 @@ export function mentionTrigger(text: string, caret: number): MentionTrigger | nu
   return { start: before.length - m[2].length - 1, query: m[2] }
 }
 
+/** 候选分组：会话 / Watcher / Scheduler（@ 后两者时消息交给 architect 调整它们，TK-149） */
+export type MentionKind = 'session' | ConfigTarget['kind']
+
+export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', watcher: 'Watcher', scheduler: 'Scheduler' }
+
 export interface MentionCandidate {
+  kind: MentionKind
   role: string
   name: string
   status: SessionRuntime['status']
@@ -24,14 +31,35 @@ export interface MentionCandidate {
   summary?: string
 }
 
-export function toCandidates(sessions: SessionRuntime[], taskFilters: Readonly<Record<string, string | undefined>>): MentionCandidate[] {
-  return sessions.map((s) => {
-    const summary = taskFilterSummary(taskFilters[s.role])
-    return { role: s.role, name: s.name, status: s.status, ...(summary ? { summary } : {}) }
-  })
+/**
+ * 候选列表：会话组（不含 watcher 对应的会话，避免同一个 watcher 出现两次）+ Watcher 组 + Scheduler 组（已归档的不列）。
+ * watcherRoles：未归档与已归档 watcher 的会话角色名；watchers / schedulers 为各自的列表。
+ */
+export function toCandidates(
+  sessions: SessionRuntime[],
+  taskFilters: Readonly<Record<string, string | undefined>>,
+  watchers: readonly WatcherView[] = [],
+  schedulers: readonly Scheduler[] = []
+): MentionCandidate[] {
+  const watcherNames = new Set(watchers.map((w) => w.name))
+  const out: MentionCandidate[] = sessions
+    .filter((s) => !watcherNames.has(s.role))
+    .map((s) => {
+      const summary = taskFilterSummary(taskFilters[s.role])
+      return { kind: 'session' as const, role: s.role, name: s.name, status: s.status, ...(summary ? { summary } : {}) }
+    })
+  for (const w of watchers.filter((x) => !x.config.archived).sort((a, b) => a.name.localeCompare(b.name))) {
+    out.push({ kind: 'watcher', role: w.name, name: w.sessionName, status: sessions.find((s) => s.role === w.name)?.status ?? 'offline', summary: '交 architect 调整' })
+  }
+  for (const s of schedulers.filter((x) => !x.archived)) {
+    out.push({ kind: 'scheduler', role: s.name, name: s.id, status: 'offline', summary: `${s.id} · 交 architect 调整` })
+  }
+  return out
 }
 
-/** 过滤并排序：前缀匹配先于子串匹配；同级内 worker 组在前、infra 组在后，其余保持原顺序。 */
+const KIND_RANK: Record<MentionKind, number> = { session: 0, watcher: 1, scheduler: 2 }
+
+/** 过滤并排序：先按分组（会话 → Watcher → Scheduler）；组内前缀匹配先于子串匹配；会话里 worker 在前、infra 在后，其余保持原顺序。 */
 export function filterCandidates(all: MentionCandidate[], query: string): MentionCandidate[] {
   const q = query.toLowerCase()
   const rank = (c: MentionCandidate): number | null => {
@@ -43,7 +71,9 @@ export function filterCandidates(all: MentionCandidate[], query: string): Mentio
     .map((c, i) => ({ c, i, r: rank(c) }))
     .filter((x): x is { c: MentionCandidate; i: number; r: number } => x.r !== null)
     .sort((a, b) => {
-      const g = Number(roleGroup(a.c.role) === 'infra') - Number(roleGroup(b.c.role) === 'infra')
+      const kind = KIND_RANK[a.c.kind] - KIND_RANK[b.c.kind]
+      if (kind !== 0) return kind
+      const g = a.c.kind === 'session' ? Number(roleGroup(a.c.role) === 'infra') - Number(roleGroup(b.c.role) === 'infra') : 0
       return g || a.r - b.r || a.i - b.i
     })
     .map((x) => x.c)

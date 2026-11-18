@@ -414,7 +414,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   }
   const fmtTime = (d: Date | string | undefined, tz?: string): string => (d === undefined ? '无' : formatInTz(typeof d === 'string' ? new Date(d) : d, tz))
   const schedulerHead = (s: Scheduler): string =>
-    `${s.id} [${s.archived ? '已归档' : s.enabled ? '启用' : '停用'}] ${s.title}（cron ${s.cron}${s.tz ? ` ${s.tz}` : '，本机时区'}；下次 ${s.enabled ? fmtTime(s.nextRunAt, s.tz) : '无'}）`
+    `${s.id}（名字 ${s.name}）[${s.archived ? '已归档' : s.enabled ? '启用' : '停用'}] ${s.title}（cron ${s.cron}${s.tz ? ` ${s.tz}` : '，本机时区'}；下次 ${s.enabled ? fmtTime(s.nextRunAt, s.tz) : '无'}）`
   const upcomingText = (s: Scheduler): string => {
     const runs = s.enabled ? ctx.schedulers.upcoming(s, 3) : []
     return runs.length === 0 ? '无' : runs.map((d) => fmtTime(d, s.tz)).join('、')
@@ -431,13 +431,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_create',
     {
       description:
-        '创建计划任务（scheduler，编号 S-n）：按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，交 task-manager 派单。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
-      inputSchema: { title: z.string().min(1), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
+        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / watcher 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，交 task-manager 派单。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+      inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
-    ({ title, cron, tz, task, skipIfOpen }) =>
+    ({ title, name, cron, tz, task, skipIfOpen }) =>
       guarded(async () => {
         assertSchedulerWriter()
-        const s = await ctx.schedulers.create({ title, cron, tz, skipIfOpen, createdBy: session, task: { ...task, worker: resolveWorker(task.worker) } })
+        const s = await ctx.schedulers.create({ title, name, cron, tz, skipIfOpen, createdBy: session, task: { ...task, worker: resolveWorker(task.worker) } })
         return `已创建计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}`
       })
   )
@@ -468,10 +468,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_update',
     {
       description:
-        '修改计划任务：cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、worker 空字符串清除）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+        '修改计划任务：name（改名；规则同 watcher 名，项目内唯一且不与会话 / watcher 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、worker 空字符串清除）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
       inputSchema: {
         id: z.string(),
         title: z.string().min(1).optional(),
+        name: z.string().optional(),
         cron: z.string().min(1).optional(),
         tz: z.string().optional(),
         task: schedulerTaskInput.partial().optional(),

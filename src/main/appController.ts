@@ -51,7 +51,7 @@ import type {
 } from '../shared/types'
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
-import { parseMentions } from '../shared/mentions'
+import { parseMentionTargets, type MentionTargets } from '../shared/mentions'
 import { PENDING_MAX_AGE_MS, PendingInjectionStore } from './project/pendingInjections'
 import { normalizeKeywords, termsOfProject, type ProjectTerms } from '../shared/crossProject'
 import { createProject, sessionNamesOf } from './project/createProject'
@@ -795,7 +795,7 @@ export class AppController {
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
       onError: (m) => console.error(`[自动重启] ${m}`)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, () => ctx.cfg.sessions.map((s) => s.role)), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
     ctx.watchers = this.buildWatchers(ctx)
     return ctx
   }
@@ -837,6 +837,7 @@ export class AppController {
       runner,
       events: ctx.events,
       roles: () => ctx.cfg.sessions.map((s) => s.role),
+      schedulerNames: async () => (await ctx.schedulers.list()).map((s) => s.name),
       createSession: (role, model) => this.createWatcherSession(ctx, role, model),
       removeSession: (role) => this.removeWatcherSession(ctx, role)
     })
@@ -1612,17 +1613,24 @@ export class AppController {
   async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = [], projectConfirmed = false): Promise<void> {
     const ctx = this.requireBound(windowId)
     const checked = this.checkAttachments(ctx, attachments)
-    const mentions = parseMentions(text, ctx.sessionNames)
+    const { recipients: mentions, configTargets } = await this.mentionTargetsOf(ctx, text)
     const event = await ctx.events.append({
       actor: USER,
       kind: 'user_input',
       text,
       ...(mentions.length > 0 ? { mentions } : {}),
+      ...(configTargets.length > 0 ? { configTargets } : {}),
       ...(projectConfirmed ? { projectConfirmed: true } : {}),
       ...(checked.length > 0 ? { attachments: checked } : {})
     })
     for (const m of mentions) this.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
-    ctx.bridge.userInput(text, event.seq, mentions, checked, projectConfirmed)
+    ctx.bridge.userInput(text, event.seq, mentions, checked, projectConfirmed, configTargets)
+  }
+
+  /** 解析 @：会话收件人 + 被 @ 的 watcher / scheduler（后者改交 architect，TK-149）。 */
+  private async mentionTargetsOf(ctx: ProjectContext, text: string): Promise<MentionTargets> {
+    const [watchers, schedulers] = await Promise.all([ctx.watchers.list(), ctx.schedulers.list()])
+    return parseMentionTargets(text, ctx.sessionNames, { watchers: watchers.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'] })
   }
 
   // ---- 防发错项目（TK-136） ----
@@ -1659,17 +1667,18 @@ export class AppController {
     const target = this.contexts.get(targetSlug)
     if (targetWindow === undefined || !target?.activated) throw new Error(`项目 ${targetSlug} 当前没有打开，无法改发`)
     const copied = await this.copyAttachments(target, this.checkAttachments(from, attachments))
-    const mentions = parseMentions(text, target.sessionNames)
+    const { recipients: mentions, configTargets } = await this.mentionTargetsOf(target, text)
     const event = await target.events.append({
       actor: USER,
       kind: 'user_input',
       text,
       ...(mentions.length > 0 ? { mentions } : {}),
+      ...(configTargets.length > 0 ? { configTargets } : {}),
       ...(movedFrom !== undefined ? { movedFrom } : {}),
       projectConfirmed: true, // 改发 / 移来：用户已明确选了目标项目
       ...(copied.length > 0 ? { attachments: copied } : {})
     })
-    target.bridge.userInput(text, event.seq, mentions, copied, true)
+    target.bridge.userInput(text, event.seq, mentions, copied, true, configTargets)
     this.deps.host.focus(targetWindow)
   }
 
@@ -2311,6 +2320,11 @@ export class AppController {
     return { taskId: r.task?.id, skipped: r.skipped }
   }
 
+  /** 改名（TK-149）：校验格式 / 唯一 / 不与会话、watcher 重名，由 SchedulerService 负责。 */
+  renameScheduler(windowId: WindowId, id: string, name: string): Promise<Scheduler> {
+    return this.requireBound(windowId).schedulers.update(id, USER, { name })
+  }
+
   archiveScheduler(windowId: WindowId, id: string): Promise<Scheduler> {
     return this.requireBound(windowId).schedulers.archive(id, USER)
   }
@@ -2658,7 +2672,8 @@ export class AppController {
     if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
     if (movedInputs(events).has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已移到其他项目，不能重发`)
     await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
-    ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames), input.attachments, input.projectConfirmed === true)
+    const { recipients, configTargets } = await this.mentionTargetsOf(ctx, input.text)
+    ctx.bridge.userInput(input.text, input.seq, recipients, input.attachments, input.projectConfirmed === true, configTargets)
   }
 
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----

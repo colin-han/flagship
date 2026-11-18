@@ -62,6 +62,7 @@ const api: FlagshipApi = {
   getScheduler: (id) => ipcRenderer.invoke(IPC.getScheduler, id),
   setSchedulerEnabled: (id, enabled) => ipcRenderer.invoke(IPC.setSchedulerEnabled, id, enabled),
   runSchedulerNow: (id) => ipcRenderer.invoke(IPC.runSchedulerNow, id),
+  renameScheduler: (id, name) => ipcRenderer.invoke(IPC.renameScheduler, id, name),
   archiveScheduler: (id) => ipcRenderer.invoke(IPC.archiveScheduler, id),
   retryLoading: () => ipcRenderer.invoke(IPC.retryLoading),
   dismissLoading: () => ipcRenderer.invoke(IPC.dismissLoading),

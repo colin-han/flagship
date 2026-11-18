@@ -56,6 +56,7 @@ describe('WatcherService（TK-120）', () => {
       runner,
       events,
       roles: () => sessions,
+      schedulerNames: async () => ['daily-merge'],
       createSession: async (role) => {
         if (failCreate) throw new Error('worktree 失败')
         sessions.push(role)
@@ -70,6 +71,10 @@ describe('WatcherService（TK-120）', () => {
 
   const input = { name: 'log-watch', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' }
   const texts = async (): Promise<string[]> => (await events.list()).map((e) => `${e.kind}:${e.text}`)
+
+  it('watcher 名字不能与计划任务重名（TK-149）', async () => {
+    await expect(svc.create('p-architect', { ...input, name: 'daily-merge' })).rejects.toThrow('与已有的计划任务重名')
+  })
 
   it('create：建会话与配置，approved=false，脚本不启动；名字校验', async () => {
     const v = await svc.create('p-architect', input)

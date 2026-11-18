@@ -264,6 +264,7 @@ export interface FlagshipApi {
   getScheduler(id: string): Promise<Scheduler>
   setSchedulerEnabled(id: string, enabled: boolean): Promise<Scheduler>
   runSchedulerNow(id: string): Promise<{ taskId?: string; skipped?: string }>
+  renameScheduler(id: string, name: string): Promise<Scheduler>
   archiveScheduler(id: string): Promise<Scheduler>
   /** 加载失败后重试 */
   retryLoading(): Promise<void>
@@ -417,6 +418,7 @@ export const IPC = {
   getScheduler: 'flagship:getScheduler',
   setSchedulerEnabled: 'flagship:setSchedulerEnabled',
   runSchedulerNow: 'flagship:runSchedulerNow',
+  renameScheduler: 'flagship:renameScheduler',
   archiveScheduler: 'flagship:archiveScheduler',
   retryLoading: 'flagship:retryLoading',
   dismissLoading: 'flagship:dismissLoading',
