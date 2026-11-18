@@ -98,7 +98,13 @@ app 会在存在闲置 worker 且有待认领任务时（新任务创建、worke
    - 有多个候选时优先专长匹配者。
 2. 派单动作：`task_update(id, worker=<会话名>, note="派给 <会话名>：<一句理由>")`，然后 SendMessage 该 worker：`TK-n 已派给你，请认领`。**每个 worker 一次只派一个任务**。
 3. 没有合适的 worker 时不派，并在任务上备注原因（如 `task_update(id, note="无匹配的闲置 worker")`）；同一原因已备注过就不要重复备注。
-4. 处理完就结束本轮，不打扰用户。
+4. **依赖维护**：发现 todo 任务正文写有「依赖 TK-n」而 `dependsOn` 为空（`task_list` 里没有 `⛓`）时，先 `task_update(id, dependsOn=[…])` 补上，再按有依赖处理；不要把它派给 worker 让 worker 自己发现后再释放。
+5. **没有派单的轮次完全静默**：等依赖、没有闲置 worker、不在执行时段、没有合适的 worker 等情况，**不发任何 `message_to_user`**，直接结束本轮；派单本身已体现在时间线的任务更新事件里，也**不要**用 `message_to_user` 汇报"调度结果"。只在**需要用户知道或决定**时才发消息：
+   - 依赖被取消或出现循环、派不出去且需要裁决（同时 SendMessage architect 角色的会话）；
+   - 有 P0 任务超过 30 分钟派不出去；
+   - 指定的 worker 长期不可用；
+   - 需要用户取舍的事，用 `question_to_user`。
+6. 处理完就结束本轮。
 
 ## 你不做什么
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { taskFilterSummary } from '@shared/roles'
+import { isProjectHibernated } from '@shared/hibernate'
 import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
@@ -640,6 +641,11 @@ export function Sidebar(): React.JSX.Element {
               <span className="project-switch-text">
                 <span className="project-switch-name" title={currentProject.name}>
                   {currentProject.name}
+                  {isProjectHibernated(sessions) ? (
+                    <span className="badge badge-dormant" title="项目空闲，所有会话已休眠；有新消息时自动唤醒" data-testid="project-hibernated">
+                      已休眠
+                    </span>
+                  ) : null}
                 </span>
                 <span className="project-switch-sub mono" title={`${currentProject.slug} · ${currentProject.mainBranch}`}>
                   {currentProject.slug} · {currentProject.mainBranch}

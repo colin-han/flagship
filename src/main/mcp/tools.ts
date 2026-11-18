@@ -43,6 +43,12 @@ export interface ToolContext {
   onSchedulerFired?: () => void
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }) => Promise<RestartReport>
+  /** 唤醒休眠会话并等到它们可接收消息（main 提供）；返回每个会话的结果说明 */
+  wakeSessions?: (roles: string[], waitMs?: number) => Promise<string>
+  /** 其他已打开项目的概况（TK-138，仅 triage 的 project_peers 用） */
+  projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
+  /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
+  moveInput?: (inputSeq: number, targetSlug: string) => Promise<string>
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -148,6 +154,26 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               })
         const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me, ...(fresh ? { fresh } : {}) })
         return describeReport(report)
+      })
+  )
+
+  server.registerTool(
+    'session_wake',
+    {
+      description:
+        '唤醒休眠（dormant）的会话并等到它能接收消息。项目空闲时所有会话会自动休眠；SendMessage 给 agent_list 里状态为 dormant 的会话之前，必须先调用它（agent 之间的消息无法被 app 拦截，直接发给休眠会话会丢失）。names 为会话名或角色名数组；非休眠的会话直接返回。任何角色都可以调用',
+      inputSchema: { names: z.array(z.string()).min(1) }
+    },
+    ({ names }) =>
+      guarded(async () => {
+        if (!ctx.wakeSessions) throw new Error('当前环境不支持唤醒会话')
+        const known = Object.entries(ctx.sessionNames)
+        const roles = names.map((n) => {
+          const hit = known.find(([role, name]) => n === role || n === name)
+          if (!hit) throw new Error(`未知的会话：${n}（可用：${known.map(([, name]) => name).join('、')}）`)
+          return hit[0]
+        })
+        return ctx.wakeSessions([...new Set(roles)])
       })
   )
 
@@ -741,6 +767,43 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       guarded(async () => {
         await events.append({ actor: session, kind: 'message_to_user', text: markdown })
         return '已发送给用户'
+      })
+  )
+
+  const requireTriage = (tool: string): void => {
+    if (callerRole() !== 'triage') throw new Error(`只有 triage 可以调用 ${tool}`)
+  }
+
+  server.registerTool(
+    'project_peers',
+    {
+      description: '（仅 triage）列出其他已打开项目的名称、slug、目标摘要与 keywords，用来判断一条用户消息是否明显属于别的项目。没有其他已打开项目时返回空'
+    },
+    () =>
+      guarded(async () => {
+        requireTriage('project_peers')
+        const peers = ctx.projectPeers?.() ?? []
+        if (peers.length === 0) return '（没有其他已打开的项目）'
+        return peers
+          .map((p) => `- ${p.name}（slug: ${p.slug}）\n  目标：${p.goal}\n  keywords：${p.keywords.length > 0 ? p.keywords.join('、') : '（无）'}`)
+          .join('\n')
+      })
+  )
+
+  server.registerTool(
+    'input_move',
+    {
+      description:
+        '（仅 triage）把用户输入 #inputSeq 移到另一个已打开项目（project 为 slug 或项目名）：原项目标记已移走，目标项目的 triage 会收到原文。只在用户明确选了"移到 <项目>"之后调用',
+      inputSchema: { inputSeq: z.number().int().positive(), project: z.string() }
+    },
+    ({ inputSeq, project }) =>
+      guarded(async () => {
+        requireTriage('input_move')
+        if (!ctx.moveInput) throw new Error('当前环境不支持移动用户输入')
+        const peer = ctx.projectPeers?.().find((p) => p.slug === project || p.name === project)
+        if (!peer) throw new Error(`项目 ${project} 不是已打开的其他项目（可用 project_peers 查看）`)
+        return ctx.moveInput(inputSeq, peer.slug)
       })
   )
 

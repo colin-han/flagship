@@ -31,6 +31,7 @@ import { TASK_STATUS_LABEL } from './labels'
 import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
+  canDockBesideBoard,
   loadDrawerRatio,
   ratioOfWidth,
   shouldCloseOnOutsideMouseDown,
@@ -44,6 +45,8 @@ import { TaskTimingEditor } from './TaskTimingEditor'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
 import { NewWatcherForm, WatcherPanel } from './WatcherPanel'
+import { useMisdirectGuard } from '../misdirect'
+import { guardedSend } from '../misdirectLogic'
 import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
@@ -66,6 +69,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const setDraft = (text: string): void => setDraftFor(d.id, text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
   const dirty = draft.trim() !== '' || busy
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
@@ -108,7 +112,14 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      await window.flagship.replyDiscussion(d.id, body)
+      // 改发：原文作为用户输入送到另一个项目的主入口，本讨论不回复
+      const result = await guardedSend({
+        text: body,
+        confirm: confirmMisdirect,
+        send: () => window.flagship.replyDiscussion(d.id, body),
+        forward: (slug) => window.flagship.forwardUserInput(slug, body)
+      })
+      if (result === 'cancelled') return // 取消：保留草稿
       setDraft('')
       await refreshBoard()
     } catch (e) {
@@ -120,6 +131,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
 
   return (
     <>
+      {misdirectDialog}
       <div className="drawer-meta">
         <Field label="状态">
           <select value={d.status} onChange={(e) => void changeStatus(e.target.value as DiscussionStatus)}>
@@ -607,7 +619,11 @@ export function DetailDrawer(): React.JSX.Element | null {
   // 保存的是面板宽度占窗口宽度的比例；显示宽度随窗口缩放实时重算（钳制只影响显示，不改写比例）。
   const [ratio, setRatio] = useState<number>(() => loadDrawerRatio(localStorage, window.innerWidth))
   const [winWidth, setWinWidth] = useState<number>(() => window.innerWidth)
-  const width = widthFromRatio(ratio, winWidth)
+  // 中间区域宽度：够宽时面板贴着右栏左侧弹出（不遮挡右栏），宽度上限为中间区域宽度；否则退回覆盖方式。
+  const [centerWidth, setCenterWidth] = useState<number>(Infinity)
+  const beside = canDockBesideBoard(centerWidth)
+  const limit = beside ? centerWidth : Infinity
+  const width = widthFromRatio(ratio, winWidth, limit)
   const [resizing, setResizing] = useState(false)
   const resizingRef = useRef(false)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -634,12 +650,25 @@ export function DetailDrawer(): React.JSX.Element | null {
     }
   }, [])
 
+  // 量取中间区域宽度（窗口缩放、左栏变化时随 ResizeObserver 更新）
+  useEffect(() => {
+    if (!open) return
+    const center = document.querySelector('.center')
+    if (!center) return
+    const measure = (): void => setCenterWidth(center.getBoundingClientRect().width)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(center)
+    return () => ro.disconnect()
+  }, [open])
+
   // 点击面板外（mousedown）或按 Esc 收起
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent): void => {
       const t = e.target instanceof Element ? e.target : null
-      if (shouldCloseOnOutsideMouseDown(t, resizingRef.current)) closeDetail()
+      if (shouldCloseOnOutsideMouseDown(t, resizingRef.current, beside)) closeDetail()
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !resizingRef.current) closeDetail()
@@ -650,7 +679,7 @@ export function DetailDrawer(): React.JSX.Element | null {
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [open, closeDetail])
+  }, [open, closeDetail, beside])
 
   const startResize = (e: React.MouseEvent): void => {
     e.preventDefault()
@@ -659,7 +688,7 @@ export function DetailDrawer(): React.JSX.Element | null {
     setResizing(true)
     let latest = ratio
     const onMove = (ev: MouseEvent): void => {
-      latest = ratioOfWidth(widthFromPointer(ev.clientX, right, window.innerWidth), window.innerWidth)
+      latest = ratioOfWidth(widthFromPointer(ev.clientX, right, window.innerWidth, limit), window.innerWidth, limit)
       setRatio(latest)
     }
     const onUp = (): void => {
@@ -735,7 +764,7 @@ export function DetailDrawer(): React.JSX.Element | null {
   }
 
   return (
-    <div className="drawer" role="dialog" aria-label="详情" data-testid="detail-drawer" ref={panelRef} style={{ width }}>
+    <div className={`drawer${beside ? ' drawer-beside' : ''}`} role="dialog" aria-label="详情" data-testid="detail-drawer" ref={panelRef} style={{ width }}>
       <div
         className="drawer-resizer"
         role="separator"

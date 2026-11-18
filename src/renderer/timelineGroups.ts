@@ -150,6 +150,36 @@ function listCapped(items: string[]): string {
   return items.length <= MAX_LISTED ? items.join('、') : `${items.slice(0, MAX_LISTED).join('、')} 等 ${items.length} 项`
 }
 
+/** 同一会话的重复通知折叠窗口：10 分钟内标题（首行 markdown 标题）相同的 message_to_user 只展开最新一条 */
+export const NOTICE_FOLD_MS = 10 * 60_000
+
+const isNotice = (e: FlagshipEvent): boolean => e.kind === 'message_to_user' || e.kind === 'post_to_user'
+
+/** 通知的标题：第一个非空行，且必须是 markdown 标题（# 开头）才参与折叠；否则返回 undefined。 */
+function noticeTitle(e: FlagshipEvent): string | undefined {
+  const first = e.text.split('\n').find((l) => l.trim() !== '')?.trim()
+  return first?.startsWith('#') ? first : undefined
+}
+
+/**
+ * 被后一条同类通知取代的 message_to_user 的 seq：同一 actor、标题相同，且与下一条间隔不超过 NOTICE_FOLD_MS
+ * （连锁成立：A→B→C 各自间隔 10 分钟内，则 A、B 都被折叠，只展开 C）。入参需按 seq 升序。
+ */
+export function foldedNotices(events: readonly FlagshipEvent[]): Set<number> {
+  const folded = new Set<number>()
+  const last = new Map<string, FlagshipEvent>()
+  for (const e of events) {
+    if (!isNotice(e)) continue
+    const title = noticeTitle(e)
+    if (!title) continue
+    const key = `${e.actor}\u0000${title}`
+    const prev = last.get(key)
+    if (prev && Date.parse(e.ts) - Date.parse(prev.ts) <= NOTICE_FOLD_MS) folded.add(prev.seq)
+    last.set(key, e)
+  }
+  return folded
+}
+
 /** 折叠组的一行摘要：条数、时间范围由调用方展示；这里聚合任务 / 讨论 / 合并 / 会话 / 错误要点。 */
 export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<number, EventLevelInfo> = classifyEvents(events)): GroupSummary {
   const tasks = new Map<string, string | undefined>()
@@ -160,9 +190,14 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   let releases = 0
   let interventions = 0
   let sessions = 0
+  let notices = 0
 
   for (const e of events) {
     switch (e.kind) {
+      case 'message_to_user':
+      case 'post_to_user':
+        notices++ // 只可能是被折叠的重复通知
+        break
       case 'task_created':
       case 'task_updated':
       case 'merge_requested':
@@ -225,6 +260,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   if (interventions > 0) segments.push(`干预 ×${interventions}`)
   if (routed > 0) segments.push(`转发 ×${routed}`)
   if (sessions > 0) segments.push(`会话 ×${sessions}`)
+  if (notices > 0) segments.push(`重复通知 ×${notices}（已折叠）`)
   // 告警来源：按级别与分类聚合，写明具体是什么（错误类别 / 任务号 / 输入编号），不再只写"错误 N"。
   const flagged = events.flatMap((e) => {
     const info = levels.get(e.seq)
@@ -255,6 +291,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
  */
 export function groupTimeline(events: FlagshipEvent[]): TimelineItem[] {
   const items: TimelineItem[] = []
+  const folded = foldedNotices(events)
   const levels = classifyEvents(events) // 先看整条时间线："是否已解决"可能取决于组外的后续事件
   let run: FlagshipEvent[] = []
   const flush = (): void => {
@@ -263,7 +300,7 @@ export function groupTimeline(events: FlagshipEvent[]): TimelineItem[] {
     run = []
   }
   for (const e of events) {
-    if (isExpandedKind(e.kind)) {
+    if (isExpandedKind(e.kind) && !folded.has(e.seq)) {
       flush()
       items.push({ type: 'event', event: e })
     } else {

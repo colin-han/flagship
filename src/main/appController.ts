@@ -52,6 +52,7 @@ import type {
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { parseMentions } from '../shared/mentions'
+import { normalizeKeywords, termsOfProject, type ProjectTerms } from '../shared/crossProject'
 import { createProject, sessionNamesOf } from './project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, renderPrompt, writePromptFiles, type PromptVars } from './project/prompts'
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
@@ -60,6 +61,8 @@ import { TriageBridge } from './project/triageBridge'
 import type { QuestionVersion } from '../shared/discussionLog'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
+import { hibernateEnabled, hibernateIdleMin, isProjectHibernated, type AutoHibernate } from '../shared/hibernate'
+import { hibernateBlockers } from './project/hibernate'
 import { setupEnv, WorktreeSetupService } from './git/worktreeSetup'
 import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, resolveProfile, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
@@ -68,6 +71,7 @@ import { PtyHub, type PtyProcess } from './session/ptyHub'
 import { AttachPolicy, DEFAULT_ATTACH_POLICY, type PolicySession } from './session/attachPolicy'
 import { SessionManager, type SessionManagerDeps } from './session/sessionManager'
 import { classifyEvent, needsUserCandidate, Notifier } from './notifier'
+import { canMoveInput, inputMovedNotice, movedInputs } from '../shared/moveInput'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../shared/routing'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, loadSettings, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type AppSettings } from './settings'
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, resolveContextLimit, type TranscriptUsage } from './session/contextUsage'
@@ -134,6 +138,8 @@ const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
+/** session_wake 等待唤醒完成的上限 */
+const WAKE_WAIT_MS = 90_000
 /** 执行时段结束后，负责人仍未释放任务多久就告警 */
 const SCHEDULE_GRACE_MS = 10 * 60_000
 const STALE_CHECK_MS = 15_000
@@ -384,6 +390,9 @@ export class AppController {
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
   private readonly dispatchState = new Map<string, { signature: string; at: number }>()
+  /** 各项目开始连续满足"空闲"条件的时间（TK-133）；条件被打破时移除 */
+  private readonly hibernateIdleSince = new Map<string, number>()
+  private checkingHibernate = false
   private checkingDispatch = false
   private checkingSchedules = false
   private checkingSchedulers = false
@@ -1599,7 +1608,96 @@ export class AppController {
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(checked.length > 0 ? { attachments: checked } : {})
     })
+    for (const m of mentions) this.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
     ctx.bridge.userInput(text, event.seq, mentions, checked)
+  }
+
+  // ---- 防发错项目（TK-136） ----
+
+  private termsOf(ctx: ProjectContext): ProjectTerms {
+    return { slug: ctx.cfg.slug, name: ctx.cfg.name, terms: termsOfProject(ctx.cfg) }
+  }
+
+  /** 当前窗口的项目及"其他已打开项目"（绑定了窗口的）的匹配词；发送前据此在本地检查是否发错项目。 */
+  listOpenProjectTerms(windowId: WindowId): { current: ProjectTerms; others: ProjectTerms[] } {
+    const ctx = this.requireBound(windowId)
+    const openSlugs = new Set(this.bindings.values())
+    const others = [...this.contexts.values()].filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => this.termsOf(c))
+    return { current: this.termsOf(ctx), others }
+  }
+
+  /** 其他已打开项目（绑定了窗口的）的概况：名称、slug、目标摘要、keywords。 */
+  private peersOf(ctx: ProjectContext): Array<{ slug: string; name: string; goal: string; keywords: string[] }> {
+    const openSlugs = new Set(this.bindings.values())
+    return [...this.contexts.values()]
+      .filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug))
+      .map((c) => ({ slug: c.cfg.slug, name: c.cfg.name, goal: c.cfg.goal.replace(/\s+/g, ' ').trim().slice(0, 300), keywords: c.cfg.keywords ?? [] }))
+  }
+
+  /**
+   * 把一条用户输入改发到另一个已打开项目的主入口：在目标项目写 user_input 事件并交给它的 triage，
+   * 并聚焦目标窗口。原项目不留 user_input。图片附件复制到目标项目的附件目录。
+   * 通用的跨项目通道：TK-137（移到其他项目）复用。
+   */
+  async forwardUserInput(windowId: WindowId, targetSlug: string, text: string, attachments: Attachment[] = [], movedFrom?: string): Promise<void> {
+    const from = this.requireBound(windowId)
+    if (targetSlug === from.cfg.slug) throw new Error('目标项目就是当前项目')
+    const targetWindow = [...this.bindings].find(([, s]) => s === targetSlug)?.[0]
+    const target = this.contexts.get(targetSlug)
+    if (targetWindow === undefined || !target?.activated) throw new Error(`项目 ${targetSlug} 当前没有打开，无法改发`)
+    const copied = await this.copyAttachments(target, this.checkAttachments(from, attachments))
+    const mentions = parseMentions(text, target.sessionNames)
+    const event = await target.events.append({
+      actor: USER,
+      kind: 'user_input',
+      text,
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(movedFrom !== undefined ? { movedFrom } : {}),
+      ...(copied.length > 0 ? { attachments: copied } : {})
+    })
+    target.bridge.userInput(text, event.seq, mentions, copied)
+    this.deps.host.focus(targetWindow)
+  }
+
+  /**
+   * 把已发出的用户消息移到另一个已打开项目（TK-137，消息发错项目后的补救）：
+   * 原文经 forwardUserInput 送到目标项目（标注"从 <原项目> 移来"）；原项目记 input_moved 事件（气泡灰显、不能重发）；
+   * triage 已转发过它的话，向每个原收件人注入作废通知（休眠的不唤醒，下次醒来时一并投递）。
+   */
+  async moveUserInput(windowId: WindowId, inputSeq: number, targetSlug: string): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    const events = await ctx.events.list()
+    const check = canMoveInput(events, inputSeq, Date.now())
+    if (!check.ok) throw new Error(check.reason)
+    const input = events.find((e) => e.seq === inputSeq)
+    if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+    const target = this.contexts.get(targetSlug)
+    // 先改发（目标没打开会抛错，此时原项目不留任何标记）
+    await this.forwardUserInput(windowId, targetSlug, input.text, input.attachments ?? [], ctx.cfg.name)
+    const targetName = target?.cfg.name ?? targetSlug
+    await ctx.events.append({ actor: USER, kind: 'input_moved', inputSeq, movedTo: targetName, text: `用户输入 #${inputSeq} 已移到 ${targetName}` })
+    const known = new Set(Object.values(ctx.sessionNames))
+    for (const r of buildRouting(events).routes.get(inputSeq) ?? []) {
+      const name = known.has(r.target) ? r.target : ctx.sessionNames[r.target]
+      if (!name) continue
+      this.injectorFor(ctx, name).enqueueOnce(`input-moved:${inputSeq}:${name}`, inputMovedNotice(inputSeq, targetName), { wake: false })
+    }
+  }
+
+  /** 把附件文件复制进目标项目的附件目录（编号与类型不变，路径换成目标项目内的新文件）。 */
+  private async copyAttachments(to: ProjectContext, list: Attachment[]): Promise<Attachment[]> {
+    if (list.length === 0) return []
+    const dir = this.attachmentsDir(to)
+    await mkdir(dir, { recursive: true })
+    const out: Attachment[] = []
+    for (const a of list) {
+      const data = await readFile(a.path)
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
+      const path = join(dir, `${stamp}-${randomBytes(3).toString('hex')}.${extOfMime(a.mime) ?? 'png'}`)
+      await writeFile(path, data, { flag: 'wx' })
+      out.push({ n: a.n, path, mime: a.mime })
+    }
+    return out
   }
 
   // ---- 图片附件（TK-57） ----
@@ -1672,6 +1770,26 @@ export class AppController {
     const rt = ctx.sessions.list().find((r) => r.name === sessionName)
     if (rt?.status !== 'dormant') return
     ctx.sessions.wake(rt.role).catch((e: unknown) => console.error(`[唤醒] 唤醒 ${sessionName} 失败：`, errMsg(e)))
+  }
+
+  /** session_wake（TK-133）：唤醒休眠会话并等到 idle（最多 WAKE_WAIT_MS）；其他状态直接报告。 */
+  private async wakeAndWait(ctx: ProjectContext, roles: string[], waitMs: number = WAKE_WAIT_MS): Promise<string> {
+    const stateOf = (role: string): SessionRuntime | undefined => ctx.sessions.list().find((r) => r.role === role)
+    for (const role of roles) {
+      const rt = stateOf(role)
+      if (rt) this.wakeSession(ctx, rt.name)
+    }
+    const deadline = Date.now() + waitMs
+    const lines: string[] = []
+    for (const role of roles) {
+      let rt = stateOf(role)
+      while (rt && (rt.status === 'dormant' || rt.status === 'starting') && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500))
+        rt = stateOf(role)
+      }
+      lines.push(rt ? `${rt.name}：${rt.status === 'dormant' || rt.status === 'starting' ? `仍在唤醒中（${rt.status}），稍后再发消息` : `已就绪（${rt.status}）`}` : `${role}：不存在`)
+    }
+    return lines.join('\n')
   }
 
   private flushInjectors(ctx: ProjectContext): void {
@@ -2027,6 +2145,7 @@ export class AppController {
       void this.checkSchedules()
       void this.checkDispatch()
       void this.checkAutoFetch()
+      void this.checkHibernate()
     }, REVIEW_CHECK_MS)
   }
 
@@ -2235,6 +2354,8 @@ export class AppController {
   }
 
   private async reviewTasksOf(ctx: ProjectContext, now: number, intervalMin: number): Promise<void> {
+    // 项目已休眠：例行走查不唤醒任何会话（有新活动时由对应路径唤醒后再走查）
+    if (isProjectHibernated(ctx.sessions.list())) return
     const name = ctx.sessionNames['task-manager']
     const events = await ctx.events.list()
     const lastSeq = events.at(-1)?.seq ?? 0
@@ -2256,6 +2377,70 @@ export class AppController {
       ref: name,
       text: `已向 ${name} 发送例行走查（上次走查后看板有 ${changes} 处变化，${unfinished} 个未完成任务）`
     })
+  }
+
+  // ---- 项目空闲自动休眠（TK-133） ----
+
+  /** 每分钟检查：全部"没活"条件连续满足 idleMin 分钟 → 停止所有空闲会话并标记休眠（唤醒走既有路径）。 */
+  async checkHibernate(now: number = Date.now()): Promise<void> {
+    if (this.checkingHibernate) return
+    this.checkingHibernate = true
+    try {
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          await this.hibernateIfIdle(ctx, now)
+        } catch (e) {
+          console.error(`[休眠] 项目 ${ctx.cfg.slug} 判定失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingHibernate = false
+    }
+  }
+
+  private async hibernateIfIdle(ctx: ProjectContext, now: number): Promise<void> {
+    const slug = ctx.cfg.slug
+    if (!hibernateEnabled(ctx.cfg.autoHibernate)) {
+      this.hibernateIdleSince.delete(slug)
+      return
+    }
+    const idleMin = hibernateIdleMin(ctx.cfg.autoHibernate)
+    const sessions = ctx.sessions.list()
+    const own = slug === this.selfProject
+    const busyOperations: string[] = []
+    if (own && this.releaser.state.phase === 'releasing') busyOperations.push('正在发布')
+    if (own && this.updater.state.phase === 'building') busyOperations.push('正在构建自动更新')
+    if (ctx.login.view.profiles.length > 0 || ctx.login.authRequired.size > 0) busyOperations.push('登录流程进行中')
+    if (ctx.sessions.list().some((r) => r.status === 'starting')) busyOperations.push('会话启动 / worktree 初始化中')
+    const discussions = await ctx.board.listDiscussions('answered')
+    const blockers = hibernateBlockers({
+      now,
+      idleMin,
+      tasks: await ctx.board.listTasks(),
+      sessions,
+      pendingInjection: ctx.bridge.pending > 0 || [...ctx.injectors.values()].some((i) => i.pending > 0),
+      lastUserInputAt: (name) => this.ptyHub.lastUserInputAt(name),
+      interventionActive: (name) => this.interventions.isActive(name),
+      busyOperations,
+      answeredDiscussions: discussions.length
+    })
+    if (blockers.length > 0) {
+      this.hibernateIdleSince.delete(slug)
+      return
+    }
+    const since = this.hibernateIdleSince.get(slug) ?? now
+    this.hibernateIdleSince.set(slug, since)
+    if (now - since < idleMin * 60_000) return
+    let n = 0
+    for (const s of sessions) {
+      if (s.status !== 'idle') continue
+      if (await ctx.sessions.hibernate(s.role, '项目空闲自动休眠')) n++
+    }
+    this.hibernateIdleSince.delete(slug)
+    if (n > 0) {
+      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目空闲 ${idleMin} 分钟，已休眠 ${n} 个会话，有新消息时自动唤醒` })
+    }
   }
 
   // ---- 待发布 / 已发布判定（TK-67） ----
@@ -2420,6 +2605,7 @@ export class AppController {
     const input = events.find((e) => e.seq === inputSeq && e.kind === 'user_input')
     if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
     if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
+    if (movedInputs(events).has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已移到其他项目，不能重发`)
     await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
     ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames), input.attachments)
   }
@@ -2539,7 +2725,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -2549,6 +2735,13 @@ export class AppController {
         if (patch.goal !== undefined) next.goal = patch.goal
         if (patch.icon === null) delete next.icon
         else if (patch.icon !== undefined) next.icon = patch.icon
+        if (patch.keywords !== undefined) {
+          const keywords = patch.keywords === null ? [] : normalizeKeywords(patch.keywords)
+          if (keywords.length > 0) next.keywords = keywords
+          else delete next.keywords
+        }
+        if (patch.themeColor === null) delete next.themeColor
+        else if (patch.themeColor !== undefined) next.themeColor = patch.themeColor
         if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
         else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
         if (patch.worktreeSetup === null) delete next.worktreeSetup
@@ -2558,6 +2751,8 @@ export class AppController {
           if (normalized) next.extraPrompts = normalized
           else delete next.extraPrompts
         }
+        if (patch.autoHibernate === null) delete next.autoHibernate
+        else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
         return next
       })
       ctx.sessions.setProjectSettings(saved)
@@ -3018,7 +3213,15 @@ export class AppController {
       onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role),
       resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.gitDeps()),
       autoRestartStale: () => this.autoRestartStale(),
-      restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session })
+      restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session }),
+      wakeSessions: (roles, waitMs) => this.wakeAndWait(ctx, roles, waitMs),
+      projectPeers: () => this.peersOf(ctx),
+      moveInput: async (inputSeq, targetSlug) => {
+        const windowId = this.windowsOf(ctx.cfg.slug).find((w) => this.deps.host.exists(w))
+        if (windowId === undefined) throw new Error('当前项目没有打开的窗口，无法移动')
+        await this.moveUserInput(windowId, inputSeq, targetSlug)
+        return `用户输入 #${inputSeq} 已移到项目 ${targetSlug}`
+      }
     }
   }
 

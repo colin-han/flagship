@@ -9,8 +9,13 @@ import { buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { imagePlaceholder, validateAttachment } from '@shared/attachments'
-import { formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { composerPlaceholder, formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { canMoveInput, movedInputs } from '@shared/moveInput'
+import { ProjectIconView } from './ProjectIconView'
+import { useNow } from '../useNow'
 import { AttachmentStrip, SentAttachments } from './Attachments'
+import { useMisdirectGuard } from '../misdirect'
+import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage } from '../mainDraft'
 import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
@@ -147,7 +152,48 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
   )
 }
 
-function EventRow({ event, routes, pending, undelivered, level }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel }): React.JSX.Element {
+/** 用户消息气泡上的"移到其他项目…"：列出其他已打开项目，选定后原文移过去（TK-137）。 */
+function MoveToProject({ seq }: { seq: number }): React.JSX.Element {
+  const [others, setOthers] = useState<Array<{ slug: string; name: string }> | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const open = (): void => {
+    setError(null)
+    window.flagship
+      .listOpenProjectTerms()
+      .then((r) => setOthers(r.others.map((o) => ({ slug: o.slug, name: o.name }))))
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }
+  const move = (slug: string, name: string): void => {
+    if (!window.confirm(`把这条消息移到「${name}」？这里会标记为已移走，已转发的收件人会收到作废通知。`)) return
+    setOthers(null)
+    window.flagship.moveUserInput(seq, slug).catch((e: unknown) => setError(`移动失败：${e instanceof Error ? e.message : String(e)}`))
+  }
+  return (
+    <span className="move-to-project">
+      {others === null ? (
+        <button type="button" className="btn small" data-testid="move-input" onClick={open} title="消息发错了项目？一键移到另一个已打开的项目">
+          移到其他项目…
+        </button>
+      ) : others.length === 0 ? (
+        <span className="hint">没有其他已打开的项目 <button type="button" className="btn small" onClick={() => setOthers(null)}>知道了</button></span>
+      ) : (
+        <>
+          {others.map((o) => (
+            <button key={o.slug} type="button" className="btn small" onClick={() => move(o.slug, o.name)}>
+              → {o.name}
+            </button>
+          ))}
+          <button type="button" className="btn small" onClick={() => setOthers(null)}>
+            取消
+          </button>
+        </>
+      )}
+      {error ? <span className="composer-error">{error}</span> : null}
+    </span>
+  )
+}
+
+function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const sessions = useStore((s) => s.sessions)
   const watchers = useStore((s) => s.watchers)
@@ -157,13 +203,16 @@ function EventRow({ event, routes, pending, undelivered, level }: { event: Flags
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), watcherNames) : null
   const summary = event.text.split('\n')[0]
   return (
-    <div className={`event ${cls}`}>
+    <div className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}`}>
       <div className="event-head">
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
         <span className="event-kind">{event.kind}</span>
         {event.kind === 'merge_result' && event.text.includes('被驳回') ? <span className="tag tag-neutral">打回</span> : null}
-        {event.kind === 'user_input' ? <RouteBadges seq={event.seq} mentions={event.mentions} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
+        {event.kind === 'user_input' && event.movedFrom ? <span className="route-badge moved-from">从 {event.movedFrom} 移来</span> : null}
+        {event.kind === 'user_input' && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
+        {event.kind === 'user_input' && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
+        {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
         {target ? (
           <button type="button" className="event-ref" onClick={() => openDetail(target)}>
             {event.ref}
@@ -215,7 +264,9 @@ export function MainEntry(): React.JSX.Element {
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
   // 已关联到用户输入的 routed 事件不再单独显示，转发目标以角标形式显示在用户消息上。
   const routing = useMemo(() => buildRouting(events), [events])
-  const items = useMemo(() => groupTimeline(events.filter((e) => !routing.hidden.has(e.seq))), [events, routing])
+  const moved = useMemo(() => movedInputs(events), [events])
+  const nowMs = useNow()
+  const items = useMemo(() => groupTimeline(events.filter((e) => !routing.hidden.has(e.seq) && e.kind !== 'input_moved')), [events, routing])
   const toggleGroup = (key: number): void =>
     setExpandedGroups((prev) => {
       const next = new Set(prev)
@@ -223,6 +274,7 @@ export function MainEntry(): React.JSX.Element {
       return next
     })
   const sendUserInput = useStore((s) => s.sendUserInput)
+  const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   // 草稿（文本、光标、待发送的图片）存在 store 里，按项目区分：切换到会话终端再回来、重启 app 后都还在（TK-68）。
   const slug = useStore((s) => s.currentSlug) ?? ''
   const mainDraft = useStore((s) => s.mainDrafts[slug]) ?? EMPTY_MAIN_DRAFT
@@ -396,7 +448,13 @@ export function MainEntry(): React.JSX.Element {
     try {
       // 只发送文本里仍有占位符的图片（手动删掉占位符的已同步移除）。
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
-      await sendUserInput(text, attachments)
+      const result = await guardedSend({
+        text,
+        confirm: confirmMisdirect,
+        send: () => sendUserInput(text, attachments),
+        forward: (slug) => window.flagship.forwardUserInput(slug, text, attachments)
+      })
+      if (result === 'cancelled') return // 取消：保留草稿
       for (const i of images) revokeUrl(i.url)
       clearDraft(slug) // 发送成功才清空（内存与 localStorage）；失败保留，用户可以重试
       stickBottom.current = true
@@ -409,6 +467,7 @@ export function MainEntry(): React.JSX.Element {
 
   return (
     <div className="main-entry">
+      {misdirectDialog}
       <UpdateBanner />
       <ReleaseBanner />
       <div
@@ -429,7 +488,7 @@ export function MainEntry(): React.JSX.Element {
         {boardLoaded && events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
         {items.map((item) =>
           item.type === 'event' ? (
-            <EventRow key={item.event.seq} event={item.event} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />
+            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />
           ) : (
             <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
           )
@@ -445,7 +504,7 @@ export function MainEntry(): React.JSX.Element {
           ref={taRef}
           value={draft}
           rows={3}
-          placeholder="对团队说点什么（@ 指名会话；Enter 发送，Shift+Enter 换行）"
+          placeholder={composerPlaceholder(project?.name)}
           onPaste={(e) => {
             const files = Array.from(e.clipboardData.files)
             if (files.length === 0) return // 纯文本：走默认粘贴
@@ -495,6 +554,7 @@ export function MainEntry(): React.JSX.Element {
           }}
         />
         <button type="button" className="btn primary" disabled={sending || !draft.trim()} onClick={() => void submit()}>
+          {project ? <ProjectIconView project={project} size={16} /> : null}
           发送
         </button>
       </div>

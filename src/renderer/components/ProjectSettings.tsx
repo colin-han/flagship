@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
+import { THEME_COLORS, themeColorOf } from '@shared/projectTheme'
 import { errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
 /** 项目设置：名称、目标、worktree 初始化命令（非破坏性字段）。修改只影响之后新建的 worktree。 */
@@ -18,7 +19,9 @@ export function ProjectSettings(): React.JSX.Element | null {
   const [preview, setPreview] = useState(false)
   const [restartRoles, setRestartRoles] = useState<string[]>([])
   const sessionAction = useStore((s) => s.sessionAction)
+  const allProjects = useStore((s) => s.projects)
   if (!project || !form) return null
+  const autoColor = themeColorOf({ slug: project.slug }, allProjects.map((p) => (p.slug === project.slug ? { slug: p.slug } : p)))
 
   const patch = (p: Partial<ProjectSettingsForm>): void => {
     setForm({ ...form, ...p })
@@ -58,6 +61,16 @@ export function ProjectSettings(): React.JSX.Element | null {
         <IconPicker slug={project.slug} name={form.name} repoPath={project.repoPath} value={form.icon} onChange={(icon) => patch({ icon })} disabled={saving} />
         <em className="hint">保存后该项目的所有窗口立即更新。</em>
       </div>
+      <div className="field">
+        <span className="field-head">主题色</span>
+        <ThemeColorPicker value={form.themeColor} auto={autoColor} onChange={(themeColor) => patch({ themeColor })} disabled={saving} />
+        <em className="hint">用于窗口顶栏、左栏色条与主入口输入框边框，帮助一眼认出当前项目；留空按项目自动分配。</em>
+      </div>
+      <label>
+        <span>匹配词（防发错项目：用逗号 / 顿号 / 换行分隔，可留空）</span>
+        <input value={form.keywords} onChange={(e) => patch({ keywords: e.target.value })} disabled={saving} placeholder="例如 卡片、停靠" />
+        <em className="hint">在别的窗口发送的消息提到「项目名、标识或这些词」（而没提到当前项目）时，发送前会提示是否发错了项目。</em>
+      </label>
       <label>
         <span>项目目标（Markdown，会写入各会话的提示词）</span>
         <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={saving} />
@@ -79,6 +92,14 @@ export function ProjectSettings(): React.JSX.Element | null {
       <label>
         <span>初始化超时（秒，留空为 900）</span>
         <input value={form.timeoutSec} onChange={(e) => patch({ timeoutSec: e.target.value })} disabled={saving} inputMode="numeric" />
+      </label>
+      <label className="row">
+        <input type="checkbox" checked={form.hibernateEnabled} onChange={(e) => patch({ hibernateEnabled: e.target.checked })} disabled={saving} />
+        <span>项目空闲自动休眠（所有会话停止，有新消息时自动唤醒）</span>
+      </label>
+      <label>
+        <span>空闲多少分钟后休眠（留空为 10）</span>
+        <input value={form.hibernateIdleMin} onChange={(e) => patch({ hibernateIdleMin: e.target.value })} disabled={saving || !form.hibernateEnabled} inputMode="numeric" />
       </label>
       <fieldset className="extra-prompts">
         <legend>附加提示词（项目约定）</legend>
@@ -155,5 +176,21 @@ export function ProjectSettings(): React.JSX.Element | null {
         </div>
       ) : null}
     </form>
+  )
+}
+
+/** 主题色选择：预设色块 + 自定义取色 + 恢复自动。value 为空表示自动，auto 是此时实际生效的颜色。 */
+function ThemeColorPicker({ value, auto, onChange, disabled }: { value: string; auto: string; onChange: (c: string) => void; disabled?: boolean }): React.JSX.Element {
+  const shown = value || auto
+  return (
+    <div className="theme-picker" data-testid="theme-picker">
+      {THEME_COLORS.map((c) => (
+        <button key={c} type="button" className={`theme-swatch${shown.toLowerCase() === c ? ' on' : ''}`} style={{ background: c }} aria-label={`主题色 ${c}`} aria-pressed={value.toLowerCase() === c} disabled={disabled} onClick={() => onChange(c)} />
+      ))}
+      <input type="color" aria-label="自定义主题色" value={shown} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      <button type="button" className="btn small" disabled={disabled || value === ''} onClick={() => onChange('')}>
+        自动
+      </button>
+    </div>
   )
 }

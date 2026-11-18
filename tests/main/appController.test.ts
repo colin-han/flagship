@@ -12,7 +12,7 @@ import { BoardStore } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
 import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
-import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
+import type { AgentListEntry, FlagshipEvent, ProjectConfig } from '../../src/shared/types'
 import { manualClock } from '../helpers/clock'
 import { waitFor } from '../helpers/waitFor'
 
@@ -2345,5 +2345,200 @@ describe('终端 attach 按需建立（TK-116）', () => {
     await controller.openProject(2, 'alpha')
     await controller.setTerminalViewed(2, null)
     expect(attached()).toEqual([])
+  })
+})
+
+describe('防发错项目 (TK-136)', () => {
+  const userInputs = async (win: number): Promise<string[]> => (await controller.listEvents(win)).filter((e) => e.kind === 'user_input').map((e) => e.text)
+
+  it('列出当前项目与其他已打开项目的匹配词（名称 + slug + keywords）；没打开的项目不在列表里', async () => {
+    await controller.openProject(1, 'alpha')
+    expect((await controller.listOpenProjectTerms(1)).others).toEqual([]) // beta 没打开
+    await controller.openProject(2, 'beta')
+    await controller.updateProjectSettings(2, { keywords: ['卡片', ' 停靠 ', '卡片'] })
+    const r = await controller.listOpenProjectTerms(1)
+    expect(r.current).toEqual({ slug: 'alpha', name: 'Project alpha', terms: ['Project alpha', 'alpha'] })
+    expect(r.others).toEqual([{ slug: 'beta', name: 'Project beta', terms: ['Project beta', 'beta', '卡片', '停靠'] }])
+    await controller.updateProjectSettings(2, { keywords: null })
+    expect((await controller.listOpenProjectTerms(1)).others[0].terms).toEqual(['Project beta', 'beta'])
+  })
+
+  it('改发：目标项目收到 user_input 并聚焦其窗口，原项目没有 user_input', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.forwardUserInput(1, 'beta', 'beta 的卡片停靠有问题')
+    expect(await userInputs(2)).toEqual(['beta 的卡片停靠有问题'])
+    expect(await userInputs(1)).toEqual([])
+    expect(focused).toContain(2)
+  })
+
+  it('改发的目标必须是另一个已打开的项目', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.forwardUserInput(1, 'beta', 'x')).rejects.toThrow('当前没有打开')
+    await expect(controller.forwardUserInput(1, 'alpha', 'x')).rejects.toThrow('就是当前项目')
+    await expect(controller.forwardUserInput(3, 'beta', 'x')).rejects.toThrow('此窗口尚未打开项目')
+    expect(await userInputs(1)).toEqual([])
+  })
+})
+
+describe('用户消息移到其他项目 (TK-137)', () => {
+  const events = (win: number): Promise<FlagshipEvent[]> => controller.listEvents(win)
+  const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:'))
+
+  it('未转发时移动：目标收到带"移来"标注的 user_input，原项目记 input_moved 且不能重发', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.sendUserInput(1, '卡片停靠有问题')
+    const seq = (await events(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await controller.moveUserInput(1, seq, 'beta')
+    const beta = (await events(2)).filter((e) => e.kind === 'user_input')
+    expect(beta).toHaveLength(1)
+    expect(beta[0]).toMatchObject({ text: '卡片停靠有问题', movedFrom: 'Project alpha' })
+    expect((await events(1)).find((e) => e.kind === 'input_moved')).toMatchObject({ inputSeq: seq, movedTo: 'Project beta' })
+    await expect(controller.resendInput(1, seq)).rejects.toThrow('已移到其他项目')
+    await expect(controller.moveUserInput(1, seq, 'beta')).rejects.toThrow('已经移走')
+    expect(focused).toContain(2)
+  })
+
+  it('目标项目没有打开：失败且原项目不留标记', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.sendUserInput(1, 'x')
+    const seq = (await events(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await expect(controller.moveUserInput(1, seq, 'beta')).rejects.toThrow('当前没有打开')
+    expect((await events(1)).some((e) => e.kind === 'input_moved')).toBe(false)
+  })
+
+  it('已转发时移动：向原收件人注入作废通知', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await watchTerminal('bg-alpha-worker-1')
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h')
+    await controller.sendUserInput(1, '改一下卡片')
+    const seq = (await events(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    const { events: log } = (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')) ?? {}
+    await log?.append({ actor: 'alpha-triage', kind: 'routed', inputSeq: seq, text: '→ alpha-worker-1: 改卡片' })
+    await controller.moveUserInput(1, seq, 'beta')
+    await waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-worker-1:') && w.includes(`用户消息 #${seq} 发错了项目，已移到 Project beta`))).toBe(true))
+    expect(triageWrites().some((w) => w.includes('发错了项目'))).toBe(false)
+  })
+
+  it('发出超过 24 小时的消息不能移动', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.sendUserInput(1, '旧消息')
+    const seq = (await events(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000)
+      await expect(controller.moveUserInput(1, seq, 'beta')).rejects.toThrow('超过 24 小时')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('triage 的 project_peers / input_move（TK-138）', () => {
+  it('peers 只含其他已打开项目；input_move 复用移动逻辑把消息送到目标项目', async () => {
+    await controller.openProject(1, 'alpha')
+    const mcp = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    expect(mcp?.projectPeers?.()).toEqual([])
+    await controller.openProject(2, 'beta')
+    expect(mcp?.projectPeers?.().map((p) => p.slug)).toEqual(['beta'])
+    await controller.sendUserInput(1, '回测报错')
+    const seq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await mcp?.moveInput?.(seq, 'beta')
+    expect((await controller.listEvents(2)).find((e) => e.kind === 'user_input')).toMatchObject({ text: '回测报错', movedFrom: 'Project alpha' })
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'input_moved' && e.inputSeq === seq)).toBe(true)
+  })
+})
+
+describe('项目空闲自动休眠（TK-133）', () => {
+  const MIN = 60_000
+  const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status
+  const mcp = async (): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> => {
+    const r = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    if (!r) throw new Error('resolveMcp 失败')
+    return r
+  }
+
+  it('条件持续满足 idleMin 分钟后停止全部空闲会话并标记休眠、记时间线事件；有新消息只唤醒收件人与 triage', async () => {
+    await controller.openProject(1, 'alpha')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0) // 开始计时
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 9 * MIN)
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 11 * MIN)
+    const sessions = await controller.getSessions(1)
+    expect(sessions.length).toBeGreaterThan(0)
+    expect(sessions.every((s) => s.status === 'dormant')).toBe(true)
+    expect(stopped).toHaveLength(sessions.length)
+    const texts = (await controller.listEvents(1)).map((e) => e.text)
+    expect(texts.some((t) => t.includes(`项目空闲 10 分钟，已休眠 ${sessions.length} 个会话，有新消息时自动唤醒`))).toBe(true)
+    // 用户 @ reviewer：只唤醒 triage（用户输入）与 reviewer
+    started.length = 0
+    await controller.sendUserInput(1, '@reviewer 看下合并')
+    await waitFor(async () => expect(started.map((s) => s.name).sort()).toEqual(['alpha-reviewer', 'alpha-triage']))
+    expect(await statusOf('worker-1')).toBe('dormant')
+    expect(await statusOf('task-manager')).toBe('dormant')
+  })
+
+  it('有可派的 todo 否决休眠，直到它被取消', async () => {
+    await controller.openProject(1, 'alpha')
+    const { board } = await mcp()
+    const t = await board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 20 * MIN)
+    expect(stopped).toEqual([])
+    await board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
+    await controller.checkHibernate(t0 + 21 * MIN) // 条件刚恢复：重新计时
+    await controller.checkHibernate(t0 + 25 * MIN)
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 32 * MIN)
+    expect((await controller.getSessions(1)).every((s) => s.status === 'dormant')).toBe(true)
+  })
+
+  it('用户正在干预否决休眠；关闭开关后不休眠', async () => {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-worker-1')
+    await controller.setIntervention(1, 'alpha-worker-1')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 20 * MIN)
+    expect(stopped).toEqual([])
+    await controller.setIntervention(1, null)
+    await controller.updateProjectSettings(1, { autoHibernate: { enabled: false } })
+    await controller.checkHibernate(t0 + 40 * MIN)
+    await controller.checkHibernate(t0 + 80 * MIN)
+    expect(stopped).toEqual([])
+  })
+
+  it('自定义 idleMin 生效；休眠后例行走查不唤醒任何会话', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { autoHibernate: { idleMin: 3 } })
+    const t0 = Date.now()
+    await controller.checkTaskReviews(t0) // 走查开始计时
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 4 * MIN)
+    expect((await controller.getSessions(1)).every((s) => s.status === 'dormant')).toBe(true)
+    await (await mcp()).board.createTask({ title: 'B', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    started.length = 0
+    await controller.checkTaskReviews(t0 + 40 * MIN)
+    expect(started).toEqual([])
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'task_review')).toBe(false)
+  })
+
+  it('session_wake：唤醒休眠会话并返回就绪', async () => {
+    await controller.openProject(1, 'alpha')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 11 * MIN)
+    expect(await statusOf('reviewer')).toBe('dormant')
+    const r = await mcp()
+    const text = await r.wakeSessions?.(['reviewer'], 100)
+    expect(text).toContain('alpha-reviewer')
+    expect(text).toContain('仍在唤醒中') // 测试里没有轮询，starting 不会转 idle
+    expect(await statusOf('reviewer')).not.toBe('dormant')
   })
 })
