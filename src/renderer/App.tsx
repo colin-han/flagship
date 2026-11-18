@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
+import { themeColorOf } from '@shared/projectTheme'
 import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
 import { MainEntry } from './components/MainEntry'
@@ -66,9 +67,15 @@ export function App(): React.JSX.Element {
   const stopping = useStore((s) => s.stopping)
   const gateKind = useStore((s) => s.restartGate.gate.kind)
   useEffect(() => init(), [init])
+  const projects = useStore((s) => s.projects)
+  const currentSlug = useStore((s) => s.currentSlug)
+  const themeStyle = useMemo(() => {
+    const cur = projects.find((p) => p.slug === currentSlug)
+    return cur ? ({ '--project-color': themeColorOf(cur, projects) } as React.CSSProperties) : undefined
+  }, [projects, currentSlug])
 
   return (
-    <div className="app" data-restart-gate={gateKind}>
+    <div className="app" data-restart-gate={gateKind} style={themeStyle}>
       <LoadingScreen />
       <ErrorBanner />
       <RestartNotice />

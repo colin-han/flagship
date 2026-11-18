@@ -1,5 +1,6 @@
 import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
+import { isThemeColor } from '@shared/projectTheme'
 import type { CreateProjectResult } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
 
@@ -71,6 +72,8 @@ export interface ProjectSettingsForm {
   releaseBranch: string
   /** 项目图标；undefined = 用默认图标（清除） */
   icon: ProjectIcon | undefined
+  /** 主题色（#rrggbb）；空 = 自动分配（清除） */
+  themeColor: string
   /** 空表示不配置（清除） */
   worktreeSetup: string
   /** 空表示用默认（900 秒） */
@@ -85,6 +88,7 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     goal: cfg.goal,
     releaseBranch: cfg.releaseBranch ?? '',
     icon: cfg.icon,
+    themeColor: cfg.themeColor ?? '',
     worktreeSetup: cfg.worktreeSetup?.command ?? '',
     timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec),
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
@@ -94,6 +98,7 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
 /** 表单校验：不合法返回原因，合法返回 null。 */
 export function settingsFormProblem(f: ProjectSettingsForm): string | null {
   if (f.name.trim() === '') return '项目名称不能为空'
+  if (f.themeColor !== '' && !isThemeColor(f.themeColor)) return '主题色必须是 #rrggbb'
   if (/[\r\n]/.test(f.worktreeSetup)) return 'worktree 初始化命令必须是单行'
   if (f.timeoutSec.trim() !== '') {
     const n = Number(f.timeoutSec)
@@ -109,12 +114,13 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
   if (f.releaseBranch.trim() !== (cfg.releaseBranch ?? '')) patch.releaseBranch = f.releaseBranch.trim() === '' ? null : f.releaseBranch.trim()
+  if (f.themeColor !== (cfg.themeColor ?? '')) patch.themeColor = f.themeColor === '' ? null : f.themeColor
   const command = f.worktreeSetup.trim()
   const timeout = f.timeoutSec.trim() === '' ? undefined : Number(f.timeoutSec)
   const before = cfg.worktreeSetup

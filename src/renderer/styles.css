@@ -658,3 +658,16 @@ button, select, textarea { font: inherit; color: inherit; }
 .qdiff { margin: 4px 0 0; padding: 6px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; background: rgba(127, 127, 127, 0.1); font-size: 12px; }
 .qdiff-add { background: rgba(60, 180, 90, 0.22); }
 .qdiff-del { background: rgba(220, 70, 70, 0.22); text-decoration: line-through; }
+
+/* 项目主题色（TK-135）：--project-color 由 App 按当前项目设置到 .app 上；只做色条 / 边框 / 淡底色，不改文字色，亮暗主题下对比度不变 */
+.app { --project-color: var(--accent); }
+.sidebar { border-top: 4px solid var(--project-color); }
+.sidebar-project { background: color-mix(in srgb, var(--project-color) 22%, var(--bg-panel)); border-bottom: 2px solid var(--project-color); }
+.composer { border-top: 2px solid var(--project-color); }
+.composer textarea { border-color: var(--project-color); }
+.composer textarea:focus { border-color: var(--project-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--project-color) 35%, transparent); }
+.composer .btn.primary { display: inline-flex; align-items: center; gap: 6px; }
+.theme-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.theme-swatch { width: 24px; height: 24px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.theme-swatch.on { border-color: var(--text); }
+.theme-picker input[type='color'] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--border); background: none; cursor: pointer; }

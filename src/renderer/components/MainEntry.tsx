@@ -9,7 +9,8 @@ import { buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { imagePlaceholder, validateAttachment } from '@shared/attachments'
-import { formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { composerPlaceholder, formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { ProjectIconView } from './ProjectIconView'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage } from '../mainDraft'
 import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
@@ -445,7 +446,7 @@ export function MainEntry(): React.JSX.Element {
           ref={taRef}
           value={draft}
           rows={3}
-          placeholder="对团队说点什么（@ 指名会话；Enter 发送，Shift+Enter 换行）"
+          placeholder={composerPlaceholder(project?.name)}
           onPaste={(e) => {
             const files = Array.from(e.clipboardData.files)
             if (files.length === 0) return // 纯文本：走默认粘贴
@@ -495,6 +496,7 @@ export function MainEntry(): React.JSX.Element {
           }}
         />
         <button type="button" className="btn primary" disabled={sending || !draft.trim()} onClick={() => void submit()}>
+          {project ? <ProjectIconView project={project} size={16} /> : null}
           发送
         </button>
       </div>
