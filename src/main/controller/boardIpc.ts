@@ -1,0 +1,84 @@
+import type { Scheduler } from '../../shared/types'
+
+import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../../shared/watcher'
+import { USER } from './constants'
+import type { WindowId } from './types'
+import type { AppController } from '../appController'
+
+/** BoardIpcService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type BoardIpcServiceHost = Pick<AppController, 'checkDispatch' | 'requireBound'>
+
+/** watcher / 计划任务（scheduler）的界面 IPC（TK-120） */
+export class BoardIpcService {
+  private readonly h: BoardIpcServiceHost
+
+  constructor(h: BoardIpcServiceHost) {
+    this.h = h
+  }
+
+  listWatchers(windowId: WindowId): Promise<WatcherView[]> {
+    return this.h.requireBound(windowId).watchers.list({ includeArchived: true })
+  }
+
+  getWatcher(windowId: WindowId, name: string): Promise<WatcherDetail> {
+    return this.h.requireBound(windowId).watchers.get(name)
+  }
+
+  approveWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
+    return this.h.requireBound(windowId).watchers.approve(name, USER)
+  }
+
+  revertWatcher(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<WatcherView> {
+    return this.h.requireBound(windowId).watchers.revert(name, USER, kind, version)
+  }
+
+  restartWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
+    return this.h.requireBound(windowId).watchers.restart(name, USER)
+  }
+
+  /** 用户亲自新建的 watcher 直接视为已批准：创建后立即批准并启动脚本。 */
+  async createWatcher(windowId: WindowId, input: WatcherCreateInput): Promise<WatcherView> {
+    const ctx = this.h.requireBound(windowId)
+    await ctx.watchers.create(USER, input) // 会话的创建在服务内部已串行进配置队列，这里不能再套 serialConfig（嵌套会死锁）
+    return ctx.watchers.approve(input.name, USER)
+  }
+
+  updateWatcher(windowId: WindowId, name: string, patch: WatcherUpdateInput): Promise<WatcherView> {
+    return this.h.requireBound(windowId).watchers.update(name, USER, patch)
+  }
+
+  archiveWatcher(windowId: WindowId, name: string): Promise<void> {
+    return this.h.requireBound(windowId).watchers.remove(name, USER)
+  }
+
+  readWatcherHistory(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<string> {
+    return this.h.requireBound(windowId).watchers.historyText(name, kind, version)
+  }
+
+  listSchedulers(windowId: WindowId): Promise<Scheduler[]> {
+    return this.h.requireBound(windowId).schedulers.list({ includeArchived: true })
+  }
+
+  getScheduler(windowId: WindowId, id: string): Promise<Scheduler> {
+    return this.h.requireBound(windowId).schedulers.get(id)
+  }
+
+  setSchedulerEnabled(windowId: WindowId, id: string, enabled: boolean): Promise<Scheduler> {
+    return this.h.requireBound(windowId).schedulers.update(id, USER, { enabled })
+  }
+
+  async runSchedulerNow(windowId: WindowId, id: string): Promise<{ taskId?: string; skipped?: string }> {
+    const r = await this.h.requireBound(windowId).schedulers.runNow(id, USER)
+    if (r.task) void this.h.checkDispatch()
+    return { taskId: r.task?.id, skipped: r.skipped }
+  }
+
+  /** 改名（TK-149）：校验格式 / 唯一 / 不与会话、watcher 重名，由 SchedulerService 负责。 */
+  renameScheduler(windowId: WindowId, id: string, name: string): Promise<Scheduler> {
+    return this.h.requireBound(windowId).schedulers.update(id, USER, { name })
+  }
+
+  archiveScheduler(windowId: WindowId, id: string): Promise<Scheduler> {
+    return this.h.requireBound(windowId).schedulers.archive(id, USER)
+  }
+}

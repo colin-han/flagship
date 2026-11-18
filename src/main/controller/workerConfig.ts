@@ -1,0 +1,335 @@
+import type { ProjectIcon } from '../../shared/projectIcon'
+import { rm } from 'node:fs/promises'
+
+import { IPC_PUSH } from '../../shared/ipc'
+import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
+import type { ExtraPrompts, ProjectConfig, SessionConfig, WorktreeSetup } from '../../shared/types'
+import { normalizeKeywords } from '../../shared/crossProject'
+import { sessionNamesOf } from '../project/createProject'
+import { promptFilePath, renderPrompt, writePromptFiles } from '../project/prompts'
+import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from '../project/workers'
+import { isWorker, validateWorkerName } from '../../shared/roles'
+import { normalizeExtraPrompts } from '../../shared/extraPrompts'
+import type { AutoHibernate } from '../../shared/hibernate'
+import { isKnownProfile, resolveProfile } from '../session/envProfile'
+import { ensureTrusted as realEnsureTrusted } from '../session/trust'
+
+import { DEFAULT_CONTEXT_WINDOWS, resolveContextLimit } from '../session/contextUsage'
+import { contextLimitProblem } from '../../shared/contextLimit'
+import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../../shared/restartPlan'
+import { defaultSessions, REQUIRED_DEFAULT_ROLES } from '../store/projectStore'
+import { USER, APP_EVENT_ACTOR, ALIVE, errMsg } from './constants'
+import type { ProjectContext, WindowId } from './types'
+import type { AppController } from '../appController'
+
+/** WorkerConfigService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type WorkerConfigServiceHost = Pick<AppController, 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'requireBound' | 'setup' | 'store'>
+
+/** worker 配置：新增 / 修改 / 删除、会话重启（C3） */
+export class WorkerConfigService {
+  private readonly h: WorkerConfigServiceHost
+
+  constructor(h: WorkerConfigServiceHost) {
+    this.h = h
+  }
+
+  private serialConfig<T>(ctx: ProjectContext, fn: () => Promise<T>): Promise<T> {
+    const run = ctx.configChain.then(fn, fn)
+    ctx.configChain = run.catch(() => undefined)
+    return run
+  }
+
+  /** 配置变化后：同步上下文里的配置与会话名单、重写全部角色提示词、通知本项目窗口。 */
+  private async applyConfig(ctx: ProjectContext, cfg: ProjectConfig): Promise<void> {
+    ctx.cfg = cfg
+    ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
+    await writePromptFiles(
+      ctx.dir,
+      cfg.sessions.map((s) => s.role),
+      this.h.promptVarsOf(cfg)
+    )
+    this.h.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
+  }
+
+  /** agent worktree 的分支名按 dev / 正式版区分（I4），与 createProject / SessionManager 一致。 */
+  worktreeBranchOpts(slug: string): { worktreeBranch: (role: string) => string } {
+    return { worktreeBranch: (role) => this.h.deps.paths.worktreeBranch(slug, role) }
+  }
+
+  gitOps(): { resolveSessionCwd: typeof realResolveSessionCwd; ensureWorktree: typeof realEnsureWorktree } {
+    return this.h.deps.session?.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
+  }
+
+  /** 校验会话的 contextLimit：不低于 100k，不超过该会话模型的窗口（TK-92 的推断）。 */
+  private checkContextLimit(limit: number | undefined, model: string, envProfile: string): void {
+    if (limit === undefined) return
+    const windows = { ...DEFAULT_CONTEXT_WINDOWS, ...this.h.deps.settings.contextWindow }
+    let official = true
+    try {
+      const p = resolveProfile(envProfile)
+      if (p) official = p.set['ANTHROPIC_BASE_URL'] === undefined
+    } catch {
+      official = envProfile === 'claude-official'
+    }
+    const problem = contextLimitProblem(limit, resolveContextLimit({ configured: model, officialProfile: official }, windows).limit)
+    if (problem) throw new Error(problem)
+  }
+
+  private checkModelAndProfile(patch: { model?: string; envProfile?: string }): void {
+    if (patch.envProfile !== undefined && !isKnownProfile(patch.envProfile)) {
+      throw new Error(`未知的 env profile：${patch.envProfile}`)
+    }
+    if (patch.model !== undefined && patch.model.trim() === '') throw new Error('模型名不能为空')
+  }
+
+  /** 新增 worker：名字缺省时分配下一个 worker-N；写配置、刷新提示词、创建 worktree 并启动会话。 */
+  async addWorker(
+    windowId: WindowId,
+    input: { model: string; envProfile: string; name?: string; taskFilter?: string; contextLimit?: number }
+  ): Promise<{ role: string }> {
+    const ctx = this.h.requireBound(windowId)
+    this.checkModelAndProfile(input)
+    this.checkContextLimit(input.contextLimit, input.model, input.envProfile)
+    return this.serialConfig(ctx, async () => {
+      const roles = ctx.cfg.sessions.map((s) => s.role)
+      const name = input.name?.trim()
+      if (name) {
+        const problem = validateWorkerName(name, roles)
+        if (problem) throw new Error(`worker 名字不合法：${problem}`)
+      }
+      const role = name || nextWorkerRole(roles)
+      const filter = input.taskFilter?.trim()
+      const session: SessionConfig = {
+        role,
+        model: input.model,
+        cwd: 'worktree',
+        envProfile: input.envProfile,
+        kind: 'worker',
+        ...(filter ? { taskFilter: filter } : {}),
+        ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {})
+      }
+      await this.addSessionConfig(ctx, session)
+      return { role }
+    })
+  }
+
+  /** 新增一个带 worktree 的会话（worker / watcher 共用）：先渲染提示词并准备 worktree，失败时不改任何配置；调用方须已在 serialConfig 内。 */
+  private async addSessionConfig(ctx: ProjectContext, session: SessionConfig): Promise<void> {
+    const role = session.role
+    const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
+    // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
+    const vars = this.h.promptVarsOf(next)
+    for (const s of next.sessions) renderPrompt(s.role, vars)
+    const git = this.gitOps()
+    const resolved = await git.resolveSessionCwd(next, session, this.worktreeBranchOpts(next.slug))
+    // 新建 worktree 后执行项目配置的初始化钩子；失败不阻止新增，结果在会话建好后记录。
+    const ensured = await this.h.setup.ensure(git, next, session, resolved)
+    await (this.h.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
+    const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
+      if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
+      return { ...cfg, sessions: [...cfg.sessions, session] }
+    })
+    ctx.sessions.addSession(session)
+    if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
+    await this.applyConfig(ctx, saved)
+    // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
+    await ctx.sessions.start(role)
+  }
+
+  /** 手动重新运行 worktree 初始化（对已存在的 worktree 执行同一命令；会话忙时也允许）。失败以结果返回，不抛出。 */
+  async rerunWorktreeSetup(windowId: WindowId, role: string): Promise<{ ok: boolean; error?: string }> {
+    const ctx = this.h.requireBound(windowId)
+    const r = await ctx.sessions.rerunSetup(role)
+    return r.ok ? { ok: true } : { ok: false, error: r.error }
+  }
+
+  /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
+  async updateProjectSettings(
+    windowId: WindowId,
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }
+  ): Promise<ProjectConfig> {
+    const ctx = this.h.requireBound(windowId)
+    return this.serialConfig(ctx, async () => {
+      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
+        const next: ProjectConfig = { ...cfg }
+        if (patch.name !== undefined) next.name = patch.name
+        if (patch.goal !== undefined) next.goal = patch.goal
+        if (patch.icon === null) delete next.icon
+        else if (patch.icon !== undefined) next.icon = patch.icon
+        if (patch.keywords !== undefined) {
+          const keywords = patch.keywords === null ? [] : normalizeKeywords(patch.keywords)
+          if (keywords.length > 0) next.keywords = keywords
+          else delete next.keywords
+        }
+        if (patch.themeColor === null) delete next.themeColor
+        else if (patch.themeColor !== undefined) next.themeColor = patch.themeColor
+        if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
+        else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
+        if (patch.worktreeSetup === null) delete next.worktreeSetup
+        else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
+        if (patch.extraPrompts !== undefined) {
+          const normalized = normalizeExtraPrompts(patch.extraPrompts)
+          if (normalized) next.extraPrompts = normalized
+          else delete next.extraPrompts
+        }
+        if (patch.autoHibernate === null) delete next.autoHibernate
+        else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
+        return next
+      })
+      ctx.sessions.setProjectSettings(saved)
+      await this.applyConfig(ctx, saved)
+      return saved
+    })
+  }
+
+  /** 修改会话的模型 / env profile / 取任务过滤；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
+  async updateSession(windowId: WindowId, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
+    const ctx = this.h.requireBound(windowId)
+    this.checkModelAndProfile(patch)
+    return this.serialConfig(ctx, async () => {
+      const target = ctx.cfg.sessions.find((s) => s.role === role)
+      if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
+      if (patch.taskFilter !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置取任务过滤，${role} 不是 worker`)
+      // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
+      const nextCfg = applySessionPatch(target, patch)
+      this.checkContextLimit(nextCfg.contextLimit, nextCfg.model, nextCfg.envProfile)
+      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({
+        ...cfg,
+        sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
+      }))
+      ctx.sessions.updateSessionConfig(role, patch)
+      await this.applyConfig(ctx, saved)
+      const rt = ctx.sessions.list().find((r) => r.role === role)
+      return { running: rt !== undefined && (ALIVE.has(rt.status) || rt.status === 'starting') }
+    })
+  }
+
+  /**
+   * 删除 worker（仅限 worker，含自定义名）：有未完成任务时拒绝；停止会话并从配置删除。
+   * worktree 与分支保留，返回其路径供界面提示。
+   */
+  async removeWorker(windowId: WindowId, role: string): Promise<{ worktree: string }> {
+    const ctx = this.h.requireBound(windowId)
+    return this.serialConfig(ctx, async () => {
+      const session = ctx.cfg.sessions.find((s) => s.role === role)
+      if (!session) throw new Error(`角色 ${role} 不属于当前项目`)
+      if (!isWorker(session)) throw new Error(`只能删除 worker，不能删除 ${role}`)
+      const name = ctx.sessionNames[role]
+      const blocking = unfinishedTasksOf(await ctx.board.listTasks(), name)
+      if (blocking.length > 0) {
+        throw new Error(`${name} 还有未完成的任务，无法删除：${blocking.map((t) => `${t.id}（${t.status}）`).join('、')}`)
+      }
+      return { worktree: await this.dropSession(ctx, session) }
+    })
+  }
+
+  /** 停止并从配置删除一个会话（worker / watcher 共用），worktree 与分支保留；返回 worktree 路径。调用方须已在 serialConfig 内。 */
+  private async dropSession(ctx: ProjectContext, session: SessionConfig): Promise<string> {
+    const role = session.role
+    const name = ctx.sessionNames[role]
+    const worktree = (await this.gitOps().resolveSessionCwd(ctx.cfg, session, this.worktreeBranchOpts(ctx.cfg.slug))).dir
+    await ctx.sessions.removeSession(role)
+    this.h.ptyHub.detach(name)
+    const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.filter((s) => s.role !== role) }))
+    await this.applyConfig(ctx, saved)
+    await rm(promptFilePath(ctx.dir, role), { force: true })
+    return worktree
+  }
+
+  /** 创建 watcher 会话（TK-120）：带 worktree，kind=watcher；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
+  createWatcherSession(ctx: ProjectContext, role: string, model?: string): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const envProfile = ctx.cfg.sessions.find((s) => s.role === 'architect')?.envProfile ?? ctx.cfg.sessions[0]?.envProfile ?? 'claude-official'
+      const useModel = model?.trim() || 'sonnet'
+      let contextLimit: number | undefined = 200_000
+      try {
+        this.checkContextLimit(contextLimit, useModel, envProfile)
+      } catch {
+        contextLimit = undefined
+      }
+      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', envProfile, kind: 'watcher', ...(contextLimit === undefined ? {} : { contextLimit }) })
+    })
+  }
+
+  removeWatcherSession(ctx: ProjectContext, role: string): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const session = ctx.cfg.sessions.find((s) => s.role === role)
+      if (session) await this.dropSession(ctx, session)
+    })
+  }
+
+  /**
+   * 批量重启一个项目的会话：按范围 / 角色挑选，onlyIdle 跳过忙碌的，调用者自己排最后；按会话串行，进度推送给窗口，写一条事件。
+   * 调用者（MCP 调用）自己的重启推迟到本次调用返回之后，避免在重启自己时中断执行。
+   */
+  async restartSessionsOf(
+    ctx: ProjectContext,
+    opts: { scope?: RestartScope; roles?: string[]; onlyIdle?: boolean; callerRole?: string; actor: string; /** 以新会话重启（不恢复对话历史，TK-129） */ fresh?: boolean }
+  ): Promise<RestartReport> {
+    const candidates = ctx.sessions.list().map((s) => ({ role: s.role, name: s.name, status: s.status, promptStale: s.promptStale }))
+    const { restart, skippedBusy } = planRestart(candidates, opts)
+    const deferred = opts.callerRole && restart[restart.length - 1] === opts.callerRole ? opts.callerRole : undefined
+    const now = deferred ? restart.slice(0, -1) : restart
+    const report: RestartReport = { restarted: [], skippedBusy, failed: [], ...(deferred ? { deferred } : {}) }
+    const progress = (p: RestartProgress): void => this.h.pushProject(ctx.cfg.slug, IPC_PUSH.restartProgress, p)
+    progress({ active: now.length > 0, total: now.length, done: 0 })
+    for (const [i, role] of now.entries()) {
+      progress({ active: true, total: now.length, done: i, current: role })
+      try {
+        await ctx.sessions.restart(role, { fresh: opts.fresh })
+        report.restarted.push(role)
+      } catch (e) {
+        report.failed.push({ role, error: errMsg(e) })
+      }
+    }
+    progress({ active: false, total: now.length, done: now.length })
+    if (deferred) setTimeout(() => void ctx.sessions.restart(deferred, { fresh: opts.fresh }).catch((e: unknown) => console.error(`[重启] 重启调用者 ${deferred} 失败：`, errMsg(e))), 300)
+    await ctx.events
+      .append({ actor: opts.actor, kind: 'session_restart', text: `批量${opts.fresh ? '以新会话' : ''}重启会话：${describeReport(report)}` })
+      .catch((e: unknown) => console.error('[重启] 写入事件失败：', errMsg(e)))
+    return report
+  }
+
+  /** 界面发起的批量重启（左栏项目菜单 / 分组菜单 / 应用菜单）。 */
+  async restartSessionsOfWindow(windowId: WindowId, opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport> {
+    return this.restartSessionsOf(this.h.requireBound(windowId), { ...opts, actor: USER })
+  }
+
+  /** 逐个重启本项目全部会话（用于名单 / 提示词变化后让每个会话读到新提示词）。 */
+  async restartAllSessions(windowId: WindowId): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const failures: string[] = []
+    for (const s of ctx.cfg.sessions) {
+      try {
+        await ctx.sessions.restart(s.role)
+      } catch (e) {
+        failures.push(`${s.role}：${errMsg(e)}`)
+      }
+    }
+    if (failures.length > 0) throw new Error(`部分会话重启失败：${failures.join('；')}`)
+  }
+
+  /** 配置中缺少必备的默认会话时补入（写回 project.json）；返回补入后的配置与新增的会话配置。 */
+  async fillMissingDefaults(cfg: ProjectConfig): Promise<{ cfg: ProjectConfig; added: SessionConfig[] }> {
+    const missing = defaultSessions().filter(
+      (d) => REQUIRED_DEFAULT_ROLES.includes(d.role) && !cfg.sessions.some((s) => s.role === d.role)
+    )
+    if (missing.length === 0) return { cfg, added: [] }
+    const saved = await this.h.store.update(cfg.slug, (c) => ({
+      ...c,
+      sessions: [...c.sessions, ...missing.filter((m) => !c.sessions.some((s) => s.role === m.role))]
+    }))
+    return { cfg: saved, added: saved.sessions.filter((s) => missing.some((m) => m.role === s.role)) }
+  }
+
+  async reportAddedDefaults(ctx: ProjectContext, added: SessionConfig[]): Promise<void> {
+    const roles = added.map((s) => s.role).join('、')
+    await ctx.events
+      .append({
+        actor: APP_EVENT_ACTOR,
+        kind: 'session_status',
+        text: `已为项目补入 ${roles} 会话并启动`
+      })
+      .catch((e: unknown) => console.error('[项目] 写入补入会话事件失败：', errMsg(e)))
+  }
+}

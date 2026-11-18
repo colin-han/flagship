@@ -1,0 +1,54 @@
+/**
+ * app 自身更新状态（A1 / 自动更新）：
+ * - available：有新提交，等用户点安装（autoUpdate=false）；
+ * - building：正在构建并安装新版本；
+ * - installed：已安装；autoRestart 时等所有窗口的输入框都提交完（没有未提交内容、没有进行中的请求）后自动重启，否则等用户重启；
+ * - failed：该提交构建失败（不再自动重试，直到发布分支再前进）；
+ * - rolledBack：新版本启动失败，已自动回滚到上一版。
+ */
+export type UpdateState =
+  | { phase: 'idle' }
+  | { phase: 'available'; behind: number; branch: string; head: string }
+  | { phase: 'building'; branch: string; head: string; logFile?: string }
+  | { phase: 'installed'; head: string; logFile: string; autoRestart?: boolean }
+  | { phase: 'failed'; head: string; error: string; logFile?: string }
+  | { phase: 'rolledBack'; commit: string; reason: string }
+
+export const IDLE_UPDATE: UpdateState = { phase: 'idle' }
+
+export type ReleaseLevel = 'patch' | 'minor' | 'major'
+
+/**
+ * 发布（D-2）：develop 有不在 main 中的提交时可一键发布，运行 scripts/release.sh：
+ * - available：有 ahead 个提交未发布；releasing：发布脚本运行中；
+ * - done：已发布 version（之后由自动更新接手）；failed：发布失败（main 未动）。
+ */
+/** 发布后 develop 是否快进到 main（release.sh 的 FLAGSHIP_DEVELOP_SYNC 输出）：synced 已一致；unsynced 未同步（reason 说明原因）；skipped 被跳过 */
+export interface DevelopSyncResult {
+  status: 'synced' | 'unsynced' | 'skipped'
+  reason?: string
+}
+
+/** 发布后推送 main 与 tag 的结果（release.sh 的 FLAGSHIP_PUSH 输出）：pushed 已推送；skipped 跳过（--no-push / 无远端）；failed 失败（本地发布已完成，reason 说明原因） */
+export interface PushResult {
+  status: 'pushed' | 'skipped' | 'failed'
+  reason?: string
+}
+
+
+export type ReleaseState =
+  | { phase: 'idle' }
+  | { phase: 'available'; ahead: number; branch: string; releaseBranch: string }
+  | { phase: 'releasing'; level: ReleaseLevel; logFile?: string }
+  | { phase: 'done'; version: string; logFile: string; developSync?: DevelopSyncResult; push?: PushResult }
+  | { phase: 'failed'; error: string; logFile?: string }
+
+export type ReleaseOutcome =
+  | { status: 'cancelled' }
+  | { status: 'done'; logFile: string; version: string; developSync?: DevelopSyncResult; push?: PushResult }
+  | { status: 'failed'; error: string; logFile?: string }
+
+export type InstallOutcome =
+  | { status: 'cancelled' }
+  | { status: 'done'; logFile: string }
+  | { status: 'failed'; error: string; logFile?: string }
