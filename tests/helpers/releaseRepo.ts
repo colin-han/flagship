@@ -55,7 +55,7 @@ export function createReleaseEnv(opts: { withRemote: boolean }): ReleaseEnv {
     remoteSha: (ref) => git(remote, 'rev-parse', '--verify', '--quiet', ref),
     commitFile,
     release: (args = [], env = {}) => {
-      const r = spawnSync('bash', ['scripts/release.sh', ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, RELEASE_CHECK_COMMANDS: ':', ...env } })
+      const r = spawnSync('bash', ['scripts/release.sh', ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, RELEASE_CHECK_COMMANDS: ':', FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK: '1', ...env } })
       return { code: r.status ?? -1, out: r.stdout, err: r.stderr }
     },
     dispose: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
