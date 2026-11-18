@@ -933,6 +933,19 @@ describe('triage 回复引用（TK-147）', () => {
   })
 })
 
+describe('任务挂起 blocked 提示词（TK-159）', () => {
+  it('architect / task-manager / worker 都说明 blocked + waitFor；task-manager 不派挂起任务；worker 等外部决定时挂起自己的任务', () => {
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    for (const out of [renderPrompt('architect', vars), renderPrompt('worker-1', vars), tm]) {
+      expect(out).toContain('status="blocked"')
+      expect(out).toContain('waitFor')
+    }
+    expect(tm).toContain('不派单')
+    expect(renderPrompt('worker-1', vars)).toContain('挂起自己的任务')
+    expect(renderPrompt('architect', vars)).toContain('要等某件事用挂起')
+  })
+})
+
 describe('违背用户决定才打回、提交前核对最新补充（TK-160）', () => {
   it('reviewer：只凭三类依据打回，note 引用原文与文件行号；其余仍为非阻塞意见', () => {
     const out = renderPrompt('reviewer', vars)

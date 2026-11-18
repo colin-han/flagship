@@ -744,7 +744,7 @@ describe('session_restart（TK-61）', () => {
       expect((await call(tm, 'task_create', { title: 'X', body: 'b', priority: 'P1', dependsOn: ['TK-9'] })).isError).toBe(true)
       const b = await call(tm, 'task_create', { title: 'B', body: 'b', priority: 'P1', dependsOn: ['TK-1'] })
       expect(b.content[0].text).toContain('依赖 TK-1')
-      expect((await call(tm, 'task_list', { status: 'todo' })).content[0].text).toContain('TK-2 [todo] P1 B ⛓ 依赖 TK-1（未满足：等待 TK-1）')
+      expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('TK-2 [blocked] P1 B ⛓ 依赖 TK-1（未满足：等待 TK-1）')
       expect((await call(tm, 'task_get', { id: 'TK-2' })).content[0].text).toContain('⛓ 依赖 TK-1（未满足：等待 TK-1）')
       const rej = await call(w, 'task_claim', { id: 'TK-2' })
       expect(rej.isError).toBe(true)
@@ -756,6 +756,34 @@ describe('session_restart（TK-61）', () => {
       expect((await call(w, 'task_claim', { id: 'TK-2' })).content[0].text).toContain('已取消')
       await call(tm, 'task_update', { id: 'TK-2', dependsOn: [] })
       expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+    })
+  })
+
+  describe('任务挂起 blocked（TK-159）', () => {
+    it('architect / task-manager 可挂起任何任务；worker 只能挂起自己名下的；挂起后 task_list 显示等什么、worker 认领被拒、解除后可认领', async () => {
+      const tm = await connect('p-task-manager')
+      const w = await connect('p-worker')
+      const other = await connect('p-ui-worker')
+      await call(tm, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
+      await call(tm, 'task_create', { title: 'B', body: 'b', priority: 'P1' })
+      // 没有认领的任务：worker 不能挂起
+      expect((await call(w, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { reason: 'x' } })).isError).toBe(true)
+      // 缺少等待条件
+      expect((await call(tm, 'task_update', { id: 'TK-1', status: 'blocked' })).isError).toBe(true)
+      const ok = await call(tm, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { reason: '等用户拍板' } })
+      expect(ok.isError).toBeFalsy()
+      expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('TK-1 [blocked]')
+      expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('挂起：等待 等用户拍板')
+      expect((await call(tm, 'task_get', { id: 'TK-1' })).content[0].text).toContain('需手动')
+      expect((await call(w, 'task_claim', { id: 'TK-1' })).isError).toBe(true)
+      // worker 自己名下的任务可以挂起；别的 worker 不行
+      await call(w, 'task_claim', { id: 'TK-2' })
+      expect((await call(other, 'task_update', { id: 'TK-2', status: 'blocked', waitFor: { reason: 'y' } })).isError).toBe(true)
+      expect((await call(w, 'task_update', { id: 'TK-2', status: 'blocked', waitFor: { reason: '等外部结论' } })).isError).toBeFalsy()
+      expect((await board.getTask('TK-2')).assignee).toBeUndefined()
+      // 解除后可认领
+      expect((await call(tm, 'task_update', { id: 'TK-1', status: 'todo' })).isError).toBeFalsy()
+      expect((await call(w, 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
     })
   })
 

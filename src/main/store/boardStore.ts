@@ -12,6 +12,7 @@ import type {
 } from '../../shared/types'
 import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
 import { dependencyState, validateDependsOn } from '../../shared/dependencies'
+import { hasWaitCondition, planBlockedReconcile, waitingFor } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { withLock, writeFileAtomic } from './atomicFile'
@@ -19,11 +20,12 @@ import type { EventLog } from './eventLog'
 import { parseDoc, serializeDoc } from './markdownDoc'
 
 export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
-  todo: ['claimed', 'cancelled'],
+  todo: ['claimed', 'blocked', 'cancelled'],
   claimed: ['in_progress', 'done', 'cancelled'],
-  in_progress: ['review', 'done', 'cancelled', 'todo'],
+  in_progress: ['review', 'done', 'cancelled', 'todo', 'blocked'],
   review: ['merged', 'rejected', 'cancelled'],
-  rejected: ['in_progress', 'review', 'cancelled', 'todo'],
+  rejected: ['in_progress', 'review', 'cancelled', 'todo', 'blocked'],
+  blocked: ['todo', 'cancelled'],
   // merged → released 只由 app 根据 git 事实触发（markReleased）；MCP 的 task_update 不接受 released
   merged: ['released'],
   released: [],
@@ -37,6 +39,12 @@ export function parseNotBefore(raw: string | undefined): string | undefined {
   const ms = Date.parse(raw)
   if (!Number.isFinite(ms)) throw new Error(`notBefore 不是合法的 ISO 时间：${raw}`)
   return new Date(ms).toISOString()
+}
+
+/** 挂起条件的一句话描述（进展记录 / 错误文案用）。 */
+export function waitingText(t: Pick<Task, 'dependsOn' | 'blockedOn'>): string {
+  const w = waitingFor(t)
+  return [w.tasks.length ? `任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `讨论 ${w.discussions.join('、')}` : '', w.reason ?? ''].filter(Boolean).join('；')
 }
 
 export class InvalidTransitionError extends Error {
@@ -171,7 +179,13 @@ export class BoardStore {
     })
   }
 
-  async replyDiscussion(
+  async replyDiscussion(...a: Parameters<BoardStore['replyDiscussionRaw']>): Promise<Discussion> {
+    const d = await this.replyDiscussionRaw(...a)
+    await this.reconcileBlocked()
+    return d
+  }
+
+  private async replyDiscussionRaw(
     id: string,
     author: string,
     body: string,
@@ -262,11 +276,13 @@ export class BoardStore {
     return out.sort((a, b) => a.version - b.version)
   }
 
-  async setDiscussionStatus(
-    id: string,
-    actor: string,
-    status: DiscussionStatus
-  ): Promise<Discussion> {
+  async setDiscussionStatus(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
+    const d = await this.setDiscussionStatusRaw(id, actor, status)
+    await this.reconcileBlocked()
+    return d
+  }
+
+  private async setDiscussionStatusRaw(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
       doc.status = status
@@ -343,7 +359,12 @@ export class BoardStore {
     await writeFileAtomic(path, serializeDoc(stripUndefined(meta), body))
   }
 
-  async createTask(input: {
+  async createTask(input: Parameters<BoardStore['createTaskRaw']>[0]): Promise<Task> {
+    const t = await this.createTaskRaw(input)
+    return this.afterChange(t)
+  }
+
+  private async createTaskRaw(input: {
     title: string
     body: string
     priority: Priority
@@ -388,6 +409,15 @@ export class BoardStore {
   async claimTask(id: string, session: string, branch: string): Promise<Task> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
+      if (doc.status === 'blocked') {
+        // 挂起的任务不可认领；依赖相关的原因沿用 TK-127 的说明
+        if (doc.dependsOn?.length) {
+          const dep = dependencyState(doc, await this.listTasks())
+          if (dep.cancelled.length > 0) throw new Error(`${id} 依赖的 ${dep.cancelled.join('、')} 已取消，任务被阻塞：请 task-manager 上报 architect 裁决，不要自行认领`)
+          if (dep.unmet.length > 0) throw new Error(`${id} 依赖 ${dep.unmet.join('、')} 尚未合并（或完成），不能认领；依赖满足后由 task-manager 派单`)
+        }
+        throw new InvalidTransitionError(id, doc.status, 'claimed', `任务 ${id} 处于挂起（等待 ${waitingText(doc)}），不能认领；条件满足后会自动解除，或由 task-manager / architect 解除挂起`)
+      }
       if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'claimed')
       if (doc.worker && doc.worker !== session) throw new Error(`${id} 指定由 ${doc.worker} 执行，${session} 不能认领`)
       if (doc.dependsOn?.length) {
@@ -421,7 +451,12 @@ export class BoardStore {
     })
   }
 
-  async updateTask(
+  async updateTask(id: string, actor: string, patch: Parameters<BoardStore['updateTaskRaw']>[2]): Promise<Task> {
+    const t = await this.updateTaskRaw(id, actor, patch)
+    return this.afterChange(t)
+  }
+
+  private async updateTaskRaw(
     id: string,
     actor: string,
     patch: {
@@ -437,6 +472,8 @@ export class BoardStore {
       schedule?: TaskSchedule | null
       /** 依赖的任务号（TK-127）：整体替换；空数组清除；不传不变 */
       dependsOn?: string[]
+      /** 挂起（status=blocked）时等待的讨论与原因；任务已是 blocked 时可单独传来整体替换（TK-159） */
+      waitFor?: { discussions?: string[]; reason?: string }
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
@@ -456,7 +493,20 @@ export class BoardStore {
         if (patch.status === 'done' && doc.reviewed) {
           throw new Error(`任务 ${id} 已提交过合并请求，有代码改动的任务请走 merge_request，不能直接标为 done`)
         }
-        if (patch.status === 'todo') {
+        if (patch.status === 'blocked') {
+          // 挂起（TK-159）：保留分支与指定执行者、清空负责人；条件至少一项（前置任务 / 讨论 / 原因）
+          const wf = await this.normalizeWaitFor(patch.waitFor)
+          const deps = patch.dependsOn !== undefined ? validateDependsOn(id, patch.dependsOn, await this.listTasks()) : (doc.dependsOn ?? [])
+          if (!hasWaitCondition({ tasks: deps, discussions: wf.discussions ?? [], reason: wf.reason })) {
+            throw new Error(`挂起任务 ${id} 必须说明等什么：前置任务（dependsOn）、待拍板的讨论（waitFor.discussions）或原因（waitFor.reason）至少一项`)
+          }
+          if (wf.discussions?.length || wf.reason) doc.blockedOn = wf
+          else delete doc.blockedOn
+          delete doc.assignee
+        } else if (from === 'blocked') {
+          delete doc.blockedOn // 解除挂起 / 取消：清除等待条件
+        }
+        if (patch.status === 'todo' && from !== 'blocked') {
           // 释放（暂停）：必须附原因；保留 branch 与指定执行者，清空负责人（TK-88）。
           const reason = patch.note?.trim()
           if (!reason) throw new Error(`释放任务 ${id}（退回 todo）必须附原因 note，如“用户要求 18:00 后再做”`)
@@ -473,9 +523,16 @@ export class BoardStore {
           doc.mergedAt = new Date().toISOString()
         }
       }
+      if (patch.waitFor !== undefined && !(patch.status === 'blocked' && from !== 'blocked')) {
+        if (doc.status !== 'blocked') throw new Error(`任务 ${id} 当前是 ${doc.status}，waitFor 只能在挂起（status=blocked）时设置`)
+        const wf = await this.normalizeWaitFor(patch.waitFor)
+        if (!hasWaitCondition({ tasks: doc.dependsOn ?? [], discussions: wf.discussions ?? [], reason: wf.reason })) throw new Error(`挂起任务 ${id} 必须至少保留一项等待条件`)
+        if (wf.discussions?.length || wf.reason) doc.blockedOn = wf
+        else delete doc.blockedOn
+      }
       // 单独修改 / 清除 notBefore（TK-104）：只在任务处于 todo 时允许；空字符串清除；非 todo 明确报错，不静默忽略。
       // 与"释放"同时传的 notBefore 已在上面处理（status 发生了 → todo 的迁移）。
-      const releasing = patch.status === 'todo' && from !== 'todo'
+      const releasing = patch.status === 'todo' && from !== 'todo' && from !== 'blocked'
       const fromNotBefore = doc.notBefore
       if (patch.notBefore !== undefined && !releasing) {
         if (doc.status !== 'todo') throw new Error(`任务 ${id} 当前是 ${doc.status}，只有 todo 状态的任务可以单独修改 notBefore（进行中的任务请用 status=todo 释放并附 notBefore）`)
@@ -545,7 +602,7 @@ export class BoardStore {
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc)
       const parts: string[] = []
-      if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}${doc.status === 'todo' ? `（释放：${doc.pausedReason ?? ''}${doc.notBefore ? `；${doc.notBefore} 之前不派` : ''}）` : ''}`)
+      if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}${doc.status === 'blocked' ? `（挂起：${waitingText(doc)}）` : ''}${doc.status === 'todo' && from !== 'blocked' ? `（释放：${doc.pausedReason ?? ''}${doc.notBefore ? `；${doc.notBefore} 之前不派` : ''}）` : ''}`)
       if (doc.priority !== fromPriority) parts.push(`优先级 ${fromPriority} → ${doc.priority}`)
       if (doc.notBefore !== fromNotBefore && !releasing) parts.push(doc.notBefore ? `notBefore → ${doc.notBefore}` : '清除 notBefore')
       if (doc.title !== fromTitle) parts.push('修改标题')
@@ -663,6 +720,49 @@ export class BoardStore {
         await this.events.append({ actor, kind: 'release', text: `${done.length} 个任务已发布到 ${releaseBranch}（${shortSha}）：${done.join('、')}` })
       }
       return done
+    })
+  }
+
+  /** 规范化 waitFor：去重、校验讨论存在；reason 去首尾空白。 */
+  private async normalizeWaitFor(wf: { discussions?: string[]; reason?: string } | undefined): Promise<{ discussions?: string[]; reason?: string }> {
+    const discussions = [...new Set((wf?.discussions ?? []).map((d) => d.trim()).filter(Boolean))]
+    if (discussions.length > 0) {
+      const known = new Set((await this.listDiscussions()).map((d) => d.id))
+      for (const d of discussions) if (!known.has(d)) throw new Error(`关联的讨论 ${d} 不存在`)
+    }
+    const reason = wf?.reason?.trim()
+    return { ...(discussions.length > 0 ? { discussions } : {}), ...(reason ? { reason } : {}) }
+  }
+
+  /** 任务 / 讨论变更后统一对账；返回最新的任务（对账可能刚刚把它挂起或解除）。 */
+  private async afterChange(t: Task): Promise<Task> {
+    const changed = await this.reconcileBlocked()
+    return changed.includes(t.id) ? this.getTask(t.id) : t
+  }
+
+  /**
+   * 自动挂起与解除（TK-159）：todo 且依赖未完成 → blocked；blocked 且依赖已合并 / 完成、关联讨论已定论 → todo。
+   * 在任务 / 讨论变更的钩子里调用，app 启动时再全量检查一次。返回状态发生变化的任务号。
+   */
+  async reconcileBlocked(actor = 'flagship'): Promise<string[]> {
+    return withLock(this.lockFile, async () => {
+      const tasks = await this.listTasks()
+      if (!tasks.some((t) => t.status === 'blocked' || (t.status === 'todo' && t.dependsOn?.length))) return []
+      const needDiscussions = tasks.some((t) => t.status === 'blocked' && t.blockedOn?.discussions?.length)
+      const actions = planBlockedReconcile(tasks, needDiscussions ? await this.listDiscussions() : [])
+      const changed: string[] = []
+      for (const a of actions) {
+        const { path, doc } = await this.readTask(a.id)
+        const now = new Date()
+        doc.status = a.to
+        if (a.to === 'todo') delete doc.blockedOn
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}\n`
+        doc.updatedAt = now.toISOString()
+        await this.saveTask(path, doc)
+        await this.events.append({ actor, kind: 'task_updated', ref: a.id, text: `更新任务 ${a.id}：状态 ${a.to === 'blocked' ? 'todo → blocked' : 'blocked → todo'}（${a.note}）` })
+        changed.push(a.id)
+      }
+      return changed
     })
   }
 

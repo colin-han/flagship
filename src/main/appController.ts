@@ -519,6 +519,7 @@ export class AppController {
   checkReleased(...a: Parameters<ReleaseGitService['checkReleased']>): ReturnType<ReleaseGitService['checkReleased']> { return this.releaseGit.checkReleased(...a) }
   markTaskReleased(...a: Parameters<ReleaseGitService['markTaskReleased']>): ReturnType<ReleaseGitService['markTaskReleased']> { return this.releaseGit.markTaskReleased(...a) }
   updateTaskTiming(...a: Parameters<ReleaseGitService['updateTaskTiming']>): ReturnType<ReleaseGitService['updateTaskTiming']> { return this.releaseGit.updateTaskTiming(...a) }
+  setTaskBlocked(...a: Parameters<ReleaseGitService['setTaskBlocked']>): ReturnType<ReleaseGitService['setTaskBlocked']> { return this.releaseGit.setTaskBlocked(...a) }
   addTaskComment(...a: Parameters<ReleaseGitService['addTaskComment']>): ReturnType<ReleaseGitService['addTaskComment']> { return this.releaseGit.addTaskComment(...a) }
   gitDeps(...a: Parameters<ReleaseGitService['gitDeps']>): ReturnType<ReleaseGitService['gitDeps']> { return this.releaseGit.gitDeps(...a) }
   getGitSnapshot(...a: Parameters<ReleaseGitService['getGitSnapshot']>): ReturnType<ReleaseGitService['getGitSnapshot']> { return this.releaseGit.getGitSnapshot(...a) }
