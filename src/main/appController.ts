@@ -111,7 +111,7 @@ import path from 'node:path'
 import { Releaser } from './update/release'
 import { describeLocation, type AppLocation } from './update/appLocation'
 import { defaultGit, SelfUpdater, type GitRunner, type SpawnFn, type SpawnWatchdog } from './update/selfUpdate'
-import { writeFileAtomic } from './store/atomicFile'
+import { whenLocksIdle, writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
@@ -3286,5 +3286,11 @@ export class AppController {
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.deactivate(ctx)
     this.ptyHub.dispose()
+  }
+
+  /** dispose 之后再等后台还没结束的加锁写入（events 追加等）收尾：测试删除数据目录前必须等它（TK-142）。 */
+  async disposeAsync(): Promise<void> {
+    this.dispose()
+    await whenLocksIdle()
   }
 }
