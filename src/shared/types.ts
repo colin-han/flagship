@@ -389,6 +389,8 @@ export interface WatchdogThresholds {
   taskMultiInProgress: number
   /** 任务处于 review 超过多少分钟还没有合并结果时告警 */
   taskReviewStaleMin: number
+  /** review 任务的分支已合入主工作分支，持续多少分钟还没有 merge_result 才告警（给 reviewer 正常合并→记录结果之间留宽限期，TK-153） */
+  taskReviewMergedMin: number
   /** 讨论处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个讨论只提醒一次） */
   discussionAnsweredMin: number
   /** reviewer 的合并进行超过多少分钟才提示"合并长时间未完成"（进行中的合并本身是中性信息） */

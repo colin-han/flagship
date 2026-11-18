@@ -20,6 +20,7 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   taskOwnerOfflineMin: 10,
   taskMultiInProgress: 2,
   taskReviewStaleMin: 30,
+  taskReviewMergedMin: 15,
   discussionAnsweredMin: 30,
   mergeStaleMin: 30,
   longRunMin: 15,
@@ -138,6 +139,8 @@ export class Watchdog {
   /** 当前已显示异常原因的会话（slug:会话名），问题消失时清除 */
   private readonly alerted = new Set<string>()
   private readonly ownerDownSince = new Map<string, number>()
+  /** review 且分支已合入的起点（`slug:任务号`）：持续够久才算 reviewer 漏记 merge_result（TK-153） */
+  private readonly reviewMergedSince = new Map<string, number>()
   /** 已经在任务上追加过备注的任务告警（问题消失后清除，再次出现才会再追加） */
   private readonly noted = new Set<string>()
   /** 已确认合入主工作分支的 merged 任务（slug:id），不再重复检查 */
@@ -321,10 +324,16 @@ export class Watchdog {
     await this.checkZombies(p, tasks, status, now)
 
     // 4. review：分支已合入主工作分支（reviewer 漏记 merge_result），或久未出合并结果
+    const mergedInReview = new Set<string>()
     for (const x of tasks) {
       if (x.status !== 'review') continue
       const merged = x.branch ? await this.deps.branchMerged?.(p.slug, x.branch) : undefined
+      const mk = `${p.slug}:${x.id}`
       if (merged === true) {
+        const since = this.reviewMergedSince.get(mk) ?? now
+        this.reviewMergedSince.set(mk, since)
+        mergedInReview.add(mk)
+        if (now - since < t.taskReviewMergedMin * MIN) continue // 宽限期：reviewer 正常合并与记录 merge_result 之间
         problems.push({
           key: `task-review-merged:${x.id}`,
           session: x.assignee ?? p.anchor,
@@ -345,6 +354,9 @@ export class Watchdog {
         })
       }
     }
+
+    // 状态已变（merged / 被打回等）或分支不再判定为已合入：清除宽限期起点
+    for (const k of [...this.reviewMergedSince.keys()]) if (k.startsWith(`${p.slug}:`) && !mergedInReview.has(k)) this.reviewMergedSince.delete(k)
 
     // 5. merged 但分支不在主工作分支（已确认合入的不再重复检查）
     for (const x of tasks) {

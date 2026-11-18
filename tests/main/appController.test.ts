@@ -335,7 +335,7 @@ describe('会话异常巡检 (TK-36)', () => {
     const mkTasks = (git: (args: string[]) => Promise<string> = () => Promise.resolve('')): AppController => {
       clock = manualClock()
       return makeController({
-        settings: { watchdog: { taskClaimedMin: 0.0001, taskReviewStaleMin: 0.0001 } },
+        settings: { watchdog: { taskClaimedMin: 0.0001, taskReviewStaleMin: 0.0001, taskReviewMergedMin: 0.0001 } },
         watchdogNow: clock.now,
         update: { enabled: false, git: (_cwd, args) => git(args) }
       })
@@ -372,6 +372,8 @@ describe('会话异常巡检 (TK-36)', () => {
       await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
+      await controller.runWatchdog() // 记下"已合入"的起点（宽限期，TK-153）
+      clock.advance(60_000)
       await controller.runWatchdog()
       await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.startsWith('巡检：任务已合入但仍在 review'))).toBe(true))
       await waitFor(async () => expect((await b?.getTask(id))?.body).toContain('flagship-watchdog：watchdog：任务已合入但仍在 review'))
