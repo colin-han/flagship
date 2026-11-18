@@ -31,6 +31,21 @@ export function parseReleaseMarkers(log: string): { released?: string; developSy
   return { ...(released ? { released } : {}), ...(developSync ? { developSync } : {}), ...(push ? { push } : {}) }
 }
 
+/** 发布脚本失败原因摘要：取日志里最后一条 `[release] 错误：…`（分支已存在 / 本机工具链无法链接 / 检查失败等）；没有则返回 undefined。 */
+export function parseReleaseFailure(log: string): string | undefined {
+  const m = [...log.matchAll(/^\[release\] 错误：(.+)$/gm)].at(-1)
+  const text = m?.[1]?.trim()
+  return text ? (text.length > 300 ? `${text.slice(0, 300)}…` : text) : undefined
+}
+
+async function readReleaseSummary(logFile: string): Promise<string | undefined> {
+  try {
+    return parseReleaseFailure(await readFile(logFile, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
 async function readReleaseMarkers(logFile: string): Promise<ReturnType<typeof parseReleaseMarkers>> {
   try {
     return parseReleaseMarkers(await readFile(logFile, 'utf8'))
@@ -169,8 +184,10 @@ export class Releaser {
     const markers = await readReleaseMarkers(r.logFile)
     // 脚本以非零退出，但日志里有 FLAGSHIP_RELEASED：本地发布已完成，只是推送失败——按"已发布"处理（不影响自动更新）。
     if (r.status === 'failed' && markers.released === undefined) {
-      this.set({ phase: 'failed', error: r.error, logFile: r.logFile })
-      return r
+      const summary = await readReleaseSummary(r.logFile)
+      const error = summary ? `${r.error}：${summary}` : r.error
+      this.set({ phase: 'failed', error, logFile: r.logFile })
+      return { ...r, error }
     }
     const read = await this.readVersion(project.repoPath, this.branchOf(project))
     const version = read === 'unknown' && markers.released ? markers.released : read

@@ -167,3 +167,79 @@ describe('release.sh：同步 develop 与推送', () => {
     T
   )
 })
+
+describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => {
+  const branches = (pattern: string): string[] => env.git(env.repo, 'branch', '--list', pattern, '--format=%(refname:short)').split('\n').filter(Boolean)
+
+  it(
+    '上次失败遗留的同名分支（未合入 main、未检出）：改名留档后照常发布；-failed- 分支最多保留 3 个',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      // 遗留分支：从 main 分出、带一个未合入 main 的提交
+      env.git(env.repo, 'branch', 'release/v0.1.1', 'main')
+      env.git(env.repo, 'checkout', '-q', 'release/v0.1.1')
+      env.commitFile('leftover.txt', 'leftover')
+      env.git(env.repo, 'checkout', '-q', 'develop')
+      const leftover = env.sha('release/v0.1.1')
+      // 已有 4 个更早的留档分支
+      for (const ts of ['20200101000001', '20200101000002', '20200101000003', '20200101000004']) env.git(env.repo, 'branch', `release/v0.0.9-failed-${ts}`, 'main')
+
+      const r = env.release(['--no-push'])
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('上次失败的发布遗留')
+      expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.1.1"')
+      const failed = branches('release/*-failed-*')
+      expect(failed).toHaveLength(3)
+      // 刚留档的那个（时间戳最新）还在，指向原遗留提交；最老的两个被清理
+      const mine = failed.find((b) => b.startsWith('release/v0.1.1-failed-'))
+      expect(mine && env.sha(mine)).toBe(leftover)
+      expect(failed).toContain('release/v0.0.9-failed-20200101000004')
+      expect(failed).toContain('release/v0.0.9-failed-20200101000003')
+      expect(failed).not.toContain('release/v0.0.9-failed-20200101000001')
+      // 成功发布后发布分支本身仍按原逻辑保留
+      expect(branches('release/v0.1.1')).toEqual(['release/v0.1.1'])
+    },
+    T
+  )
+
+  it(
+    '同名分支已合入 main 或被 worktree 检出：报错退出，不改名、不动 main',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      const mainBefore = env.sha('main')
+      env.git(env.repo, 'branch', 'release/v0.1.1', 'main') // 已合入 main（就是 main 本身）
+      const merged = env.release(['--no-push'])
+      expect(merged.code).not.toBe(0)
+      expect(merged.err).toContain('已合入 main')
+      expect(branches('release/v0.1.1')).toEqual(['release/v0.1.1'])
+      expect(branches('release/*-failed-*')).toEqual([])
+
+      env.git(env.repo, 'branch', '-D', 'release/v0.1.1')
+      env.git(env.repo, 'branch', 'release/v0.1.1', 'main')
+      env.git(env.repo, 'checkout', '-q', 'release/v0.1.1')
+      env.commitFile('leftover.txt', 'leftover')
+      env.git(env.repo, 'checkout', '-q', 'develop')
+      env.git(env.repo, 'worktree', 'add', '-q', join(env.root, 'wt-release'), 'release/v0.1.1')
+      const checkedOut = env.release(['--no-push'])
+      expect(checkedOut.code).not.toBe(0)
+      expect(checkedOut.err).toContain('已在某个 worktree 检出')
+      expect(branches('release/*-failed-*')).toEqual([])
+      expect(env.sha('main')).toBe(mainBefore)
+    },
+    T
+  )
+
+  it(
+    '本机 C 工具链无法链接：立即失败并给出可操作的提示，不创建任何发布分支',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      const r = env.release(['--no-push'], { FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK: '', FLAGSHIP_RELEASE_CC: 'false' })
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain('C 工具链无法编译并链接')
+      expect(r.err).toContain('xcode-select')
+      expect(branches('release/*')).toEqual([])
+      expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.1.0"')
+    },
+    T
+  )
+})
