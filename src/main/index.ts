@@ -6,6 +6,7 @@ import { app, BrowserWindow, dialog, nativeImage, Notification, powerMonitor, po
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
+import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import { devDockIconPath } from './appIcon'
 import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
@@ -111,7 +112,7 @@ function guardFrames(win: BrowserWindow, id: number): void {
 }
 
 /** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
-function createWindow(geometry?: WindowGeometry): number {
+function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' } = {}): number {
   const placed = geometry
     ? fitBounds(geometry, screen.getAllDisplays().map(toDisplayInfo), toDisplayInfo(screen.getPrimaryDisplay()))
     : undefined
@@ -163,10 +164,12 @@ function createWindow(geometry?: WindowGeometry): number {
     e.preventDefault()
     openExternally(url)
   })
+  // 菜单"新建窗口"带 new-project 意图：renderer 加载完项目列表后直接打开新建项目表单（恢复窗口 / 打开已有项目不带）。
+  const hash = opts.intent === 'new-project' ? NEW_PROJECT_HASH.slice(1) : undefined
   if (rendererDevUrl) {
-    void win.loadURL(rendererDevUrl)
+    void win.loadURL(hash ? `${rendererDevUrl}#${hash}` : rendererDevUrl)
   } else {
-    void win.loadFile(rendererFile)
+    void win.loadFile(rendererFile, hash ? { hash } : undefined)
   }
   win.on('page-title-updated', (e) => e.preventDefault())
   win.on('focus', () => {
@@ -453,7 +456,7 @@ if (settings) {
         void c.noteSystemSleep(slept)
       })
       installAppMenu({
-        onNewWindow: () => void createWindow(),
+        onNewWindow: () => void createWindow(undefined, { intent: 'new-project' }),
         onOpenCost: () => void openCostWindow(),
         onRestart: () => void coordinator?.requestRestart('restart'),
         onRestartSessions: () => {

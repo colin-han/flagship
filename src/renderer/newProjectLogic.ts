@@ -1,3 +1,4 @@
+import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
 import { isThemeColor } from '@shared/projectTheme'
@@ -172,4 +173,14 @@ export function nextFormState(result: CreateProjectResult): FormOutcome {
   if (result.ok) return { kind: 'done' }
   if (result.code === 'BRANCH_MISSING' && result.branch) return { kind: 'confirmBranch', branch: result.branch }
   return { kind: 'error', message: result.message }
+}
+
+/**
+ * 启动意图（TK-155）：窗口带 NEW_PROJECT_HASH 且尚未绑定项目时，打开新建项目表单。
+ * 恢复上次窗口、从项目菜单打开项目都不带该 hash，不会弹表单。返回是否打开了表单。
+ */
+export function applyStartupIntent(hash: string, hasProject: boolean, openNewProject: () => void): boolean {
+  if (hash !== NEW_PROJECT_HASH || hasProject) return false
+  openNewProject()
+  return true
 }
