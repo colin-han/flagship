@@ -9,6 +9,7 @@ import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, 
 import type { BranchCompare, GitSnapshot } from '@shared/git'
 import { reduceIntervention, type InterventionState } from './interventionLogic'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
+import { loadSeen, saveSeen, seenKey } from './commentLogic'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 
@@ -33,6 +34,9 @@ interface UiState {
   detailRef: string | null
   /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
   drafts: Record<string, string>
+  /** 任务留言已读水位（键见 commentLogic.seenKey） */
+  commentSeen: Record<string, number>
+  markCommentsSeen(taskId: string, n: number): void
   /** 主入口输入框草稿（按项目 slug）：切换页面、重启后恢复，有内容时计入「未提交内容」 */
   mainDrafts: Record<string, MainDraft>
   newProjectOpen: boolean
@@ -188,6 +192,7 @@ export const useStore = create<UiState>((set, get) => {
     selected: 'main',
     detailRef: null,
     drafts: {},
+    commentSeen: loadSeen(),
     mainDrafts: {},
     newProjectOpen: false,
     projectSettingsOpen: false,
@@ -444,6 +449,13 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeDetail() {
       set({ detailRef: null })
+    },
+    markCommentsSeen(taskId, n) {
+      const key = seenKey(get().currentSlug, taskId)
+      if ((get().commentSeen[key] ?? 0) >= n) return
+      const commentSeen = { ...get().commentSeen, [key]: n }
+      saveSeen(commentSeen)
+      set({ commentSeen })
     },
     setDraft(id, text) {
       set((s) => {

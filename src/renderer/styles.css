@@ -646,3 +646,4 @@ button, select, textarea { font: inherit; color: inherit; }
 .watcher-throttle label { display: flex; flex-direction: column; gap: 2px; }
 .watcher-throttle input { width: 9em; }
 .wf-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 12px; }
+.task-comments { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }

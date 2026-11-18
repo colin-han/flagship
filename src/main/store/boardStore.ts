@@ -5,10 +5,12 @@ import type {
   DiscussionStatus,
   Priority,
   Task,
+  TaskComment,
   Rejection,
   TaskSchedule,
   TaskStatus
 } from '../../shared/types'
+import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
 import { dependencyState, validateDependsOn } from '../../shared/dependencies'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { withLock, writeFileAtomic } from './atomicFile'
@@ -502,6 +504,70 @@ export class BoardStore {
         text: `更新任务 ${id}：${parts.join('，') || '无变化'}`
       })
       return doc
+    })
+  }
+
+  /**
+   * 追加一条留言（TK-130）：提交合并（review）及之后的状态拒绝，被打回（rejected）重新开放。
+   * replyTo 必须是已有的用户留言序号（回复即视为该条已处理）。写 task_commented 事件（界面据此刷新）。
+   */
+  async addComment(id: string, author: string, body: string, opts: { replyTo?: number; delivery?: string } = {}): Promise<{ task: Task; comment: TaskComment }> {
+    const text = body.trim()
+    if (!text) throw new Error('留言不能为空')
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      if (!canComment(doc.status)) throw new Error(commentClosedReason(id, doc.status))
+      const list = doc.comments ?? []
+      if (opts.replyTo !== undefined) {
+        const target = list.find((c) => c.n === opts.replyTo)
+        if (!target) throw new Error(`任务 ${id} 没有留言 #${opts.replyTo}`)
+        if (target.author !== USER_AUTHOR) throw new Error(`留言 #${opts.replyTo} 不是用户留言，replyTo 只能指向用户留言`)
+      }
+      const now = new Date()
+      const comment: TaskComment = {
+        n: Math.max(0, ...list.map((c) => c.n)) + 1,
+        at: formatMinute(now),
+        author,
+        body: text,
+        ...(opts.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+        ...(opts.delivery ? { delivery: opts.delivery } : {})
+      }
+      doc.comments = [...list, comment]
+      doc.updatedAt = now.toISOString()
+      await this.saveTask(path, doc)
+      await this.events.append({
+        actor: author,
+        kind: 'task_commented',
+        ref: id,
+        text: `${author === USER_AUTHOR ? '用户' : author} 在 ${id} 留言 #${comment.n}${opts.replyTo !== undefined ? `（回复 #${opts.replyTo}）` : ''}`
+      })
+      return { task: doc, comment }
+    })
+  }
+
+  /** 更新某条用户留言的投递状态文案（只改元数据，不写事件）。 */
+  async setCommentDelivery(id: string, n: number, delivery: string): Promise<void> {
+    await withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      const c = doc.comments?.find((x) => x.n === n)
+      if (!c || c.delivery === delivery) return
+      c.delivery = delivery
+      await this.saveTask(path, doc)
+    })
+  }
+
+  /** 认领时：把"待认领后送达"的留言标为已随认领送达。 */
+  async markCommentsDelivered(id: string, to: string): Promise<void> {
+    await withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      let changed = false
+      for (const c of doc.comments ?? []) {
+        if (c.author === USER_AUTHOR && c.delivery === DELIVERY_PENDING) {
+          c.delivery = `已随认领送达 ${to}`
+          changed = true
+        }
+      }
+      if (changed) await this.saveTask(path, doc)
     })
   }
 

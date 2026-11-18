@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { dependencyLabel } from '../../shared/dependencies'
+import { claimCommentHint, commentsText, unhandledCommentsError, unhandledUserComments } from '../../shared/comments'
 import { isWatcher, isWorker } from '../../shared/roles'
 import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
@@ -299,7 +300,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
-        return `${lines.join('\n')}\n\n${t.body}`
+        const comments = commentsText(t.comments)
+        return `${lines.join('\n')}\n\n${t.body}${comments ? `\n\n${comments}` : ''}`
       })
   )
 
@@ -313,10 +315,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const current = await board.getTask(id)
         const branch = `task/${id}-${slugify(current.title)}`
         const t = await board.claimTask(id, session, branch)
+        const hint = claimCommentHint(t.id, t.comments)
+        if (hint) await board.markCommentsDelivered(t.id, session).catch(() => undefined)
         if (current.branch) {
-          return `已认领任务 ${t.id}（已进入 in_progress，开始执行），沿用已有分支：${t.branch}。请先 git switch 到该分支并合并主工作分支（git merge ${ctx.project.mainBranch}），在已有提交的基础上继续，不要重新切分支`
+          return `已认领任务 ${t.id}（已进入 in_progress，开始执行），沿用已有分支：${t.branch}。请先 git switch 到该分支并合并主工作分支（git merge ${ctx.project.mainBranch}），在已有提交的基础上继续，不要重新切分支${hint}`
         }
-        return `已认领任务 ${t.id}（已进入 in_progress，开始执行），分支：${branch}`
+        return `已认领任务 ${t.id}（已进入 in_progress，开始执行），分支：${branch}${hint}`
       })
   )
 
@@ -550,10 +554,31 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
 
   server.registerTool(
+    'task_comment',
+    {
+      description:
+        '在任务上留言（与进展记录分开，用户在任务详情里能看到）。用于回复用户的留言：replyTo=被回复的用户留言序号（#n），被回复的留言视为已处理；任务有未处理的用户留言时 merge_request 会被拒绝。不要用 message_to_user 代替。负责人本人、architect、task-manager、reviewer 可用；任务进入 review（提交合并）及之后留言关闭，被打回（rejected）时重新开放',
+      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional() }
+    },
+    ({ id, body, replyTo }) =>
+      guarded(async () => {
+        const t = await board.getTask(id)
+        const me = callerRole()
+        const allowed = t.assignee === session || (me !== undefined && ['architect', 'task-manager', 'reviewer'].includes(me))
+        if (!allowed) throw new Error(`只有任务 ${id} 的负责人、architect、task-manager 与 reviewer 可以留言`)
+        const { comment } = await board.addComment(id, session, body, { ...(replyTo !== undefined ? { replyTo } : {}) })
+        return `已在 ${id} 留言 #${comment.n}${replyTo !== undefined ? `（回复 #${replyTo}）` : ''}`
+      })
+  )
+
+  server.registerTool(
     'merge_request',
     { description: '请求合并：任务进入 review', inputSchema: { taskId: z.string() } },
     ({ taskId }) =>
       guarded(async () => {
+        // 提交合并前必须处理完用户留言（TK-130）：每条用户留言要有负责人的回复。
+        const pending = unhandledUserComments((await board.getTask(taskId)).comments)
+        if (pending.length > 0) throw new Error(unhandledCommentsError(taskId, pending))
         const t = await board.updateTask(taskId, session, { status: 'review' })
         await events.append({
           actor: session,
