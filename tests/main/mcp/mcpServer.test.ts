@@ -45,7 +45,7 @@ let watchers: WatcherService
 let watcherSessions: string[]
 let schedulerFired = 0
 let memoryChanges: string[]
-let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string }>
+let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }>
 let server: { close(): Promise<void> } | undefined
 let port: number
 const clients: Client[] = []
@@ -603,6 +603,18 @@ describe('session_restart（TK-61）', () => {
     expect(restarts[0]).toMatchObject({ onlyIdle: true, callerRole: 'task-manager' })
     expect(new Set(restarts[0].roles)).toEqual(new Set(['worker', 'ui-worker', 'reviewer', 'task-manager', 'triage', 'mon']))
     expect(r.content[0].text).toContain('task-manager 将在本次返回后重启')
+  })
+
+  it('fresh=true 传给重启（以新会话重启，TK-129）；不传时不带 fresh；仍只有 task-manager / triage 可调', async () => {
+    const tm = await connect('p-task-manager')
+    expect((await call(tm, 'session_restart', { names: ['worker'], fresh: true })).isError).toBeFalsy()
+    expect(restarts[0]).toMatchObject({ roles: ['worker'], fresh: true })
+    await call(tm, 'session_restart', { names: ['worker'] })
+    expect(restarts[1]).not.toHaveProperty('fresh')
+    const w = await connect('p-worker')
+    const rej = await call(w, 'session_restart', { names: ['worker'], fresh: true })
+    expect(rej.isError).toBe(true)
+    expect(restarts).toHaveLength(2)
   })
 
   it('triage 也可以；names 接受角色名或会话名，去重；未知名字报错并列出可用角色', async () => {

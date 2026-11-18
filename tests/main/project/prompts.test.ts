@@ -497,7 +497,10 @@ describe('triage 转发不再回报用户 (TK-22)', () => {
     expect(out).toContain('inputSeq=<n>')
     expect(out).toContain('ref=<讨论 id')
     expect(out).toContain('不要把这一行带给收件人')
-    expect(out).toContain('不需要再用 `message_to_user` 告诉用户转给了谁')
+    expect(out).toContain('转发成功后禁止调用 `message_to_user`')
+    expect(out).toContain('**只**用于三种情况：SendMessage 失败、用户直接问你（triage）本人、环境自检不一致')
+    expect(out).toContain('讨论回复的转发同样适用')
+    expect(out).not.toContain('不需要再用 `message_to_user`')
     expect(out).not.toContain('简短告诉用户转给了谁')
     expect(out).not.toContain('已转给 flagship-architect：')
     // 其他会话请 triage 转告用户：知会用 message_to_user；对方在提问时提醒对方自己用 question_to_user
