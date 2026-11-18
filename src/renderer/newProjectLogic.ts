@@ -1,6 +1,7 @@
 import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
 import { isThemeColor } from '@shared/projectTheme'
+import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibernate'
 import type { CreateProjectResult } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
 
@@ -80,6 +81,10 @@ export interface ProjectSettingsForm {
   timeoutSec: string
   /** 附加提示词：common / worker / 角色名 → markdown（空白表示没有） */
   extra: Record<string, string>
+  /** 项目空闲自动休眠（TK-133） */
+  hibernateEnabled: boolean
+  /** 空闲分钟数（空 = 默认 10） */
+  hibernateIdleMin: string
 }
 
 export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
@@ -91,7 +96,9 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     themeColor: cfg.themeColor ?? '',
     worktreeSetup: cfg.worktreeSetup?.command ?? '',
     timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec),
-    extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
+    extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string')),
+    hibernateEnabled: hibernateEnabled(cfg.autoHibernate),
+    hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin)
   }
 }
 
@@ -104,6 +111,10 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
     const n = Number(f.timeoutSec)
     if (!Number.isInteger(n) || n < 1 || n > 86_400) return '超时必须是 1-86400 之间的整数（秒）'
   }
+  if (f.hibernateIdleMin.trim() !== '') {
+    const n = Number(f.hibernateIdleMin)
+    if (!Number.isInteger(n) || n < 1 || n > MAX_IDLE_MIN) return `休眠空闲时间必须是 1-${MAX_IDLE_MIN} 之间的整数（分钟）`
+  }
   for (const [k, v] of Object.entries(f.extra)) {
     if (v.length > EXTRA_PROMPT_MAX) return `附加提示词（${k}）超过 ${EXTRA_PROMPT_MAX} 字符`
   }
@@ -114,8 +125,8 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
@@ -131,6 +142,11 @@ export function settingsPatchOf(
   }
   const nextExtra = normalizeExtraPrompts(f.extra)
   if (JSON.stringify(sortKeys(nextExtra)) !== JSON.stringify(sortKeys(cfg.extraPrompts))) patch.extraPrompts = nextExtra ?? null
+  const idleMin = f.hibernateIdleMin.trim() === '' ? undefined : Number(f.hibernateIdleMin)
+  if (f.hibernateEnabled !== hibernateEnabled(cfg.autoHibernate) || idleMin !== cfg.autoHibernate?.idleMin) {
+    // 回到默认（开启 + 默认分钟）时清除配置
+    patch.autoHibernate = f.hibernateEnabled && idleMin === undefined ? null : { enabled: f.hibernateEnabled, ...(idleMin === undefined ? {} : { idleMin }) }
+  }
   return Object.keys(patch).length > 0 ? patch : undefined
 }
 

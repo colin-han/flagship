@@ -46,6 +46,7 @@ let watchers: WatcherService
 let watcherSessions: string[]
 let schedulerFired = 0
 let memoryChanges: string[]
+let wakes: string[][]
 let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }>
 let server: { close(): Promise<void> } | undefined
 let port: number
@@ -93,6 +94,7 @@ beforeEach(async () => {
   schedulerFired = 0
   memoryChanges = []
   restarts = []
+  wakes = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -112,6 +114,10 @@ beforeEach(async () => {
         memory,
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
+        wakeSessions: async (roles) => {
+          wakes.push(roles)
+          return roles.map((r) => `${r}：已就绪`).join('\n')
+        },
         restartSessions: async (o) => {
           restarts.push(o)
           return { restarted: o.roles.filter((r) => r !== o.callerRole), skippedBusy: [], failed: [], ...(o.callerRole && o.roles.includes(o.callerRole) ? { deferred: o.callerRole } : {}) }
@@ -584,6 +590,19 @@ describe('writeMcpConfig', () => {
         }
       }
     })
+  })
+})
+
+describe('session_wake（TK-133）', () => {
+  it('任何角色都能调用；names 接受角色名或会话名并去重；未知名字报错', async () => {
+    for (const who of ['p-worker', 'p-reviewer', 'p-triage']) {
+      const r = await call(await connect(who), 'session_wake', { names: ['worker', 'p-worker', 'p-reviewer'] })
+      expect(r.isError).toBeFalsy()
+    }
+    expect(wakes[0]).toEqual(['worker', 'reviewer'])
+    const bad = await call(await connect('p-worker'), 'session_wake', { names: ['nobody'] })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('未知的会话')
   })
 })
 

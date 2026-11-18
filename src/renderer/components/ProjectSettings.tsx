@@ -88,6 +88,14 @@ export function ProjectSettings(): React.JSX.Element | null {
         <span>初始化超时（秒，留空为 900）</span>
         <input value={form.timeoutSec} onChange={(e) => patch({ timeoutSec: e.target.value })} disabled={saving} inputMode="numeric" />
       </label>
+      <label className="row">
+        <input type="checkbox" checked={form.hibernateEnabled} onChange={(e) => patch({ hibernateEnabled: e.target.checked })} disabled={saving} />
+        <span>项目空闲自动休眠（所有会话停止，有新消息时自动唤醒）</span>
+      </label>
+      <label>
+        <span>空闲多少分钟后休眠（留空为 10）</span>
+        <input value={form.hibernateIdleMin} onChange={(e) => patch({ hibernateIdleMin: e.target.value })} disabled={saving || !form.hibernateEnabled} inputMode="numeric" />
+      </label>
       <fieldset className="extra-prompts">
         <legend>附加提示词（项目约定）</legend>
         <p className="hint">

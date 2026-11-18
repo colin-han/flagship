@@ -43,6 +43,8 @@ export interface ToolContext {
   onSchedulerFired?: () => void
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }) => Promise<RestartReport>
+  /** 唤醒休眠会话并等到它们可接收消息（main 提供）；返回每个会话的结果说明 */
+  wakeSessions?: (roles: string[], waitMs?: number) => Promise<string>
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -148,6 +150,26 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               })
         const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me, ...(fresh ? { fresh } : {}) })
         return describeReport(report)
+      })
+  )
+
+  server.registerTool(
+    'session_wake',
+    {
+      description:
+        '唤醒休眠（dormant）的会话并等到它能接收消息。项目空闲时所有会话会自动休眠；SendMessage 给 agent_list 里状态为 dormant 的会话之前，必须先调用它（agent 之间的消息无法被 app 拦截，直接发给休眠会话会丢失）。names 为会话名或角色名数组；非休眠的会话直接返回。任何角色都可以调用',
+      inputSchema: { names: z.array(z.string()).min(1) }
+    },
+    ({ names }) =>
+      guarded(async () => {
+        if (!ctx.wakeSessions) throw new Error('当前环境不支持唤醒会话')
+        const known = Object.entries(ctx.sessionNames)
+        const roles = names.map((n) => {
+          const hit = known.find(([role, name]) => n === role || n === name)
+          if (!hit) throw new Error(`未知的会话：${n}（可用：${known.map(([, name]) => name).join('、')}）`)
+          return hit[0]
+        })
+        return ctx.wakeSessions([...new Set(roles)])
       })
   )
 

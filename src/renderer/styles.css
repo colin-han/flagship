@@ -230,6 +230,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .tag-stalled { color: var(--orange); border-color: var(--orange); }
 .stall-hint { color: var(--orange); font-size: 11px; margin-top: 2px; }
 .badge.badge-warn { background: var(--orange); color: #1a1205; }
+.badge.badge-dormant { background: var(--border, #555); color: var(--muted, #ccc); margin-left: 6px; }
 
 /* 新版本横幅（A1） */
 .update-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 12px; background: var(--bg-active); border-bottom: 1px solid var(--accent); font-size: 12px; }

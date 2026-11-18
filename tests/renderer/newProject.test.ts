@@ -93,6 +93,18 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), worktreeSetup: './c.sh', timeoutSec: '120' })).toEqual({ worktreeSetup: { command: './c.sh', timeoutSec: 120 } })
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), worktreeSetup: '' })).toEqual({ worktreeSetup: null })
   })
+  it('autoHibernate：缺省开启；关闭 / 自定义分钟写入，回到默认清除为 null；分钟数校验', () => {
+    const f = settingsFormOf(cfg)
+    expect(f).toMatchObject({ hibernateEnabled: true, hibernateIdleMin: '' })
+    expect(settingsPatchOf(cfg, { ...f, hibernateEnabled: false })).toEqual({ autoHibernate: { enabled: false } })
+    expect(settingsPatchOf(cfg, { ...f, hibernateIdleMin: '30' })).toEqual({ autoHibernate: { enabled: true, idleMin: 30 } })
+    const custom = { ...cfg, autoHibernate: { enabled: true, idleMin: 30 } }
+    expect(settingsPatchOf(custom, settingsFormOf(custom))).toBeUndefined()
+    expect(settingsPatchOf(custom, { ...settingsFormOf(custom), hibernateIdleMin: '' })).toEqual({ autoHibernate: null })
+    expect(settingsFormProblem({ ...f, hibernateIdleMin: '0' })).toContain('休眠空闲时间')
+    expect(settingsFormProblem({ ...f, hibernateIdleMin: '1.5' })).toContain('休眠空闲时间')
+    expect(settingsFormProblem({ ...f, hibernateIdleMin: '15' })).toBeNull()
+  })
   it('发布分支：新项目填了才写入；项目设置可修改、清空为 null', () => {
     expect(buildProjectConfig({ ...form, releaseBranch: ' main ' }, defaults).releaseBranch).toBe('main')
     expect(buildProjectConfig({ ...form, releaseBranch: '  ' }, defaults)).not.toHaveProperty('releaseBranch')

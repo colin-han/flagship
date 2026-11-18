@@ -110,6 +110,8 @@ export class SessionManager extends EventEmitter {
   private readonly startedAt = new Map<string, number>()
   /** 会话进入 idle 的时刻（role → ms）；用于区分守护进程的空闲回收与崩溃 */
   private readonly idleSince = new Map<string, number>()
+  /** 正在被主动休眠的会话（停止到标记 dormant 之间，轮询不得把它判为离线，TK-133） */
+  private readonly hibernating = new Set<string>()
   /** 用户选了「忽略」的游离会话 id（本次运行不再弹框） */
   private readonly strayIgnored = new Set<string>()
   /** 已写过事件的游离会话 id（每个只记一次） */
@@ -616,6 +618,43 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /**
+   * 主动休眠（项目空闲，TK-133）：停止空闲会话并标记 dormant（不是异常），之后有活时由 wake 以 --resume 唤醒。
+   * 只处理 idle 的会话；停止失败返回 false（会话保持原状态，错误记入事件）。
+   */
+  hibernate(role: string, reason: string): Promise<boolean> {
+    this.runtimeOf(role)
+    return this.serial(role, async () => {
+      const rt = this.runtimeOf(role)
+      if (rt.status !== 'idle') return false
+      this.hibernating.add(role)
+      try {
+        const live = matchByName(await this.deps.cli.listAlive(), rt.name, [rt.bgId, this.records[rt.name]?.bgId]).managed
+        if (live) {
+          try {
+            await this.deps.cli.stop(live.id)
+          } catch (e) {
+            if (!NO_SUCH_JOB.test(errMsg(e))) {
+              await this.logEvent('error', rt.name, `休眠会话 ${rt.name} 失败（停止出错）：${errMsg(e)}`).catch(() => undefined)
+              return false
+            }
+          }
+        }
+        this.idleSince.delete(role)
+        this.startedAt.delete(role)
+        rt.status = 'dormant'
+        rt.bgId = undefined
+        delete rt.pid
+        delete rt.longRunning
+        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 休眠：${reason}`).catch(() => undefined)
+        this.emitChange()
+        return true
+      } finally {
+        this.hibernating.delete(role)
+      }
+    })
+  }
+
   /** 唤醒休眠会话（--resume 恢复上下文）；非休眠状态为 no-op。失败体现为 failed（由 watchdog 告警）。 */
   wake(role: string): Promise<void> {
     this.runtimeOf(role)
@@ -684,7 +723,7 @@ export class SessionManager extends EventEmitter {
       this.lastPollError = undefined
       let changed = false
       for (const [role, rt] of this.sessions) {
-        if (this.inStart.has(role)) continue // start 进行中，状态由 start 负责
+        if (this.inStart.has(role) || this.hibernating.has(role)) continue // start / 休眠进行中，状态由它们负责
         const { managed: entry, strays } = matchByName(alive, rt.name, [rt.bgId, this.records[rt.name]?.bgId])
         if (await this.syncStrays(rt, strays)) changed = true
         const before = rt.status
