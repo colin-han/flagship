@@ -140,7 +140,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
       </div>
       <div className="drawer-scroll">
-        <DiscussionLog id={d.id} body={d.body} status={d.status} />
+        <DiscussionLog id={d.id} body={d.body} status={d.status} questionVersion={d.questionVersion ?? 1} />
       </div>
       <div className="drawer-reply">
         <textarea

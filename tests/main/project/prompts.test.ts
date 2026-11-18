@@ -129,6 +129,18 @@ describe('计划任务（scheduler）提示词（TK-110）', () => {
   })
 })
 
+describe('修改问题陈述提示词（TK-131）', () => {
+  it('公共工具表列出 discussion_edit_question；architect / worker 被要求有进展时改问题陈述并写清依据，不得改原意', () => {
+    const arch = renderPrompt('architect', vars)
+    expect(arch).toContain('discussion_edit_question(id, question, reason)')
+    expect(arch).toContain('不要只在后面追加留言让问题陈述过时')
+    expect(arch).toContain('不得改动问题的原意')
+    const worker = renderPrompt('worker-1', vars)
+    expect(worker).toContain('discussion_edit_question')
+    expect(worker).toContain('已有留言不能修改')
+  })
+})
+
 describe('任务依赖提示词（TK-127）', () => {
   it('worker 只认领没有依赖的任务；task-manager 维护 dependsOn 并只在依赖满足后派单；architect 用 dependsOn 写依赖', () => {
     const worker = renderPrompt('worker-1', vars)

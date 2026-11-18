@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultExpanded, isEntryExpanded, parseDiscussionBody, previewText, setAllOverrides, relativeTime, scrollTargetIndex } from '../../src/shared/discussionLog'
+import { defaultExpanded, editedVersionOf, isEntryExpanded, lineDiff, parseDiscussionBody, questionEditedText, splitDiscussionBody, previewText, setAllOverrides, relativeTime, scrollTargetIndex } from '../../src/shared/discussionLog'
 
 const body = (q: string, ...entries: string[]): string => `${q}\n\n## 讨论记录\n\n${entries.join('\n\n')}\n`
 const entry = (at: string, author: string, text: string): string => `### ${at} · ${author}\n\n${text}`
@@ -102,5 +102,33 @@ describe('折叠展开（TK-123）', () => {
     expect(previewText('## 标题\n- **加粗** 与 `code` 与 [链接](http://x)\n\n```\nignored\n```\n尾')).toBe('标题 加粗 与 code 与 链接 尾')
     expect(previewText('x'.repeat(100), 10)).toBe(`${'x'.repeat(10)}…`)
     expect(previewText('')).toBe('')
+  })
+})
+
+describe('问题陈述修改相关（TK-131）', () => {
+  it('splitDiscussionBody：问题与讨论记录区分开，记录区原文保留；代码块里的标题不算；没有标题返回 null', () => {
+    const b = body('问题\n\n```\n## 讨论记录\n```\n结尾', entry('2026-11-17 10:00', 'a', '留言'))
+    const r = splitDiscussionBody(b)
+    expect(r?.question).toBe('问题\n\n```\n## 讨论记录\n```\n结尾')
+    expect(r?.log.startsWith('## 讨论记录\n')).toBe(true)
+    expect(r?.log).toContain('### 2026-11-17 10:00 · a')
+    expect(splitDiscussionBody('没有标题')).toBeNull()
+  })
+
+  it('questionEditedText / editedVersionOf 互逆；普通留言不是修改说明', () => {
+    expect(questionEditedText(3, ' 子问题已解决 ')).toBe('已修改问题陈述（v3）：子问题已解决')
+    expect(editedVersionOf(questionEditedText(3, 'x'))).toBe(3)
+    expect(editedVersionOf('我觉得已修改问题陈述（v2）：')).toBeUndefined()
+  })
+
+  it('lineDiff：新增 / 删除 / 不变，按行', () => {
+    expect(lineDiff('a\nb\nc', 'a\nc\nd')).toEqual([
+      { kind: 'same', text: 'a' },
+      { kind: 'del', text: 'b' },
+      { kind: 'same', text: 'c' },
+      { kind: 'add', text: 'd' }
+    ])
+    expect(lineDiff('x', 'x').every((l) => l.kind === 'same')).toBe(true)
+    expect(lineDiff('', 'new').map((l) => l.kind)).toEqual(['del', 'add']) // 空串按一个空行：空行被替换
   })
 })

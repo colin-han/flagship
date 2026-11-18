@@ -41,7 +41,7 @@ const LAST_ROLE = 'triage'
  * 提示词落后（规则升级 / 附加提示词、模型、env profile、MCP 工具定义变化）的会话，在空闲时自动重启：
  * 条件（全部满足）——promptStale；idle 已持续 ≥ 60 秒；没有进行中的注入；用户最近 2 分钟没在其终端键入；
  * 不处于"需要登录"或"疑似卡住"。worker 类（含 architect）另需名下没有 in_progress / rejected 任务（任务边界，TK-107）；
- * reviewer 合并进行中不重启。一次只重启一个，同一会话 10 分钟内最多自动重启一次；triage 排在最后。
+ * reviewer 合并进行中不重启。一次只重启一个，同一会话 10 分钟内最多自动重启一次；triage 在"符合条件的会话"里排在最后。
  */
 export class StaleRestarter {
   private readonly idleSince = new Map<string, number>()
@@ -82,10 +82,12 @@ export class StaleRestarter {
     if (!this.deps.enabled() || this.running) return undefined
     const stale = list.filter((s) => s.promptStale)
     if (stale.length === 0) return undefined
-    const others = stale.filter((s) => s.role !== LAST_ROLE)
-    // triage 只在没有其他落后会话时才轮到（其他的还没重启完，先让它们走）。
-    const pool = others.length > 0 ? others : stale
-    const target = pool.find((s) => this.eligible(s, now))
+    // "triage 排最后"只在符合条件的会话里排序：先找其他角色里现在能重启的；没有，再轮到 triage。
+    // 不能按"是否还有落后的其他会话"来决定，否则有任务在身的 worker、离线 / 卡住的会话会一直留在落后列表里，
+    // 把 triage 饿死（TK-132）。除 triage 外没有其他角色享有这类特殊排序，不存在别的饿死路径。
+    const target =
+      stale.find((s) => s.role !== LAST_ROLE && this.eligible(s, now)) ??
+      stale.find((s) => s.role === LAST_ROLE && this.eligible(s, now))
     if (!target) return undefined
     this.running = true
     this.lastAuto.set(target.name, now) // 冷却从尝试开始算（失败也不连环重试）

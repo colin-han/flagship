@@ -219,6 +219,22 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   )
 
   server.registerTool(
+    'discussion_edit_question',
+    {
+      description:
+        '修改讨论的问题陈述（第一条，`## 讨论记录` 之前的部分）：问题有进展（子问题已解决 / 已不存在 / 需要更正）时用它更新，不要只追加留言让问题陈述过时。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已修改问题陈述（v<n>）：<reason>」，旧版本存为历史版本供用户查看；讨论记录里已有的留言不可修改。不得改动问题的原意或删除用户写的内容，除非 reason 说明理由。已定论（settled）的讨论拒绝。仅 architect / worker / watcher 可用',
+      inputSchema: { id: z.string(), question: z.string().describe('新的问题陈述全文（替换原问题陈述，不含 `## 讨论记录` 及留言）'), reason: z.string().describe('修改原因，非空') }
+    },
+    ({ id, question, reason }) =>
+      guarded(async () => {
+        const me = ctx.project.sessions.find((s) => s.role === callerRole())
+        if (!me || !(me.role === 'architect' || isWorker(me) || isWatcher(me))) throw new Error('只有 architect、worker 与 watcher 可以修改讨论的问题陈述')
+        const d = await board.editQuestion(id, session, question, reason)
+        return `已修改讨论 ${d.id} 的问题陈述（v${d.questionVersion}），并自动追加了说明留言`
+      })
+  )
+
+  server.registerTool(
     'discussion_get',
     { description: '读取讨论全文', inputSchema: { id: z.string() } },
     ({ id }) =>
