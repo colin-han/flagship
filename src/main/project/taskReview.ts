@@ -48,6 +48,15 @@ export interface SessionInjectorOptions {
   onError?: (e: unknown) => void
   /** 会话休眠（空闲被守护进程回收）时唤醒它；唤醒后状态变 idle，由 flush 再次触发写出（TK-125） */
   wake?: () => void
+  /**
+   * 持久化钩子（TK-140）：只用于 wake=false 的条目（"等收件人醒来再投递"，app 重启不能丢）。
+   * 入队时 add、投递成功后 remove；返回的 Promise 失败由钩子自己处理，不影响队列。
+   */
+  persist?: {
+    add: (entry: { key: string; text: string; createdAt: number }) => void
+    remove: (key: string) => void
+  }
+  now?: () => number
 }
 
 /**
@@ -55,7 +64,7 @@ export interface SessionInjectorOptions {
  * （忙碌时排队，等空闲再发，不打断它手上的活）；同一 key 的消息排队中不重复入队。
  */
 export class SessionInjector {
-  private readonly queue: { key: string; text: string; wake: boolean }[] = []
+  private readonly queue: { key: string; text: string; wake: boolean; createdAt: number }[] = []
   private flushing = false
 
   constructor(private readonly opts: SessionInjectorOptions) {}
@@ -64,9 +73,18 @@ export class SessionInjector {
   enqueueOnce(key: string, text: string, opts: { wake?: boolean } = {}): boolean {
     if (this.queue.some((q) => q.key === key)) return false
     // wake=false：会话休眠时不为它唤醒，留在队列里，等会话因别的原因醒来（变 idle）后随 flush 一并投递
-    this.queue.push({ key, text: sanitizeInput(text), wake: opts.wake !== false })
+    const entry = { key, text: sanitizeInput(text), wake: opts.wake !== false, createdAt: (this.opts.now ?? Date.now)() }
+    this.queue.push(entry)
+    if (!entry.wake) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt })
     this.flush()
     return true
+  }
+
+  /** 启动时把落盘的待投递条目放回队列（不唤醒、不重复落盘；同 key 已在队列中则忽略）。 */
+  restore(entry: { key: string; text: string; createdAt: number }): void {
+    if (this.queue.some((q) => q.key === entry.key)) return
+    this.queue.push({ key: entry.key, text: entry.text, wake: false, createdAt: entry.createdAt })
+    this.flush()
   }
 
   get pending(): number {
@@ -93,7 +111,8 @@ export class SessionInjector {
           }
           return
         }
-        this.queue.shift()
+        const done = this.queue.shift()
+        if (done && !done.wake) this.opts.persist?.remove(done.key)
       }
     } finally {
       this.flushing = false
