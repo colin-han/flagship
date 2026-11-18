@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionRuntime, SessionStatus, Task } from '../../../src/shared/types'
-import { DISPATCH_FALLBACK_MS, dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, scheduleEndMessage, shouldDispatch, workerListText } from '../../../src/main/project/dispatch'
+import { DISPATCH_BACKOFF_MS, DISPATCH_FALLBACK_MS, fallbackIntervalMs, dispatchMessage, dispatchSignature, idleWorkers, pendingTasks, scheduleEndMessage, shouldDispatch, workerListText } from '../../../src/main/project/dispatch'
 
 const task = (id: string, o: Partial<Task> = {}): Task =>
   ({ id, title: `任务${id}`, status: 'todo', priority: 'P1', createdBy: 'a', createdAt: '', updatedAt: '', body: '', ...o }) as Task
@@ -53,6 +53,32 @@ describe('shouldDispatch', () => {
     expect(shouldDispatch({ ...base, last: { signature: 's', at: 999 } })).toBe(false)
     expect(shouldDispatch({ ...base, now: 999 + DISPATCH_FALLBACK_MS, last: { signature: 's', at: 999 } })).toBe(true)
   })
+  it('兜底按次数退避：10 → 20 → 40 → 60 分钟封顶（TK-164）', () => {
+    const MIN = 60_000
+    expect(DISPATCH_BACKOFF_MS.map((x) => x / MIN)).toEqual([10, 20, 40, 60])
+    expect([0, 1, 2, 3, 4, 99].map((n) => fallbackIntervalMs(n) / MIN)).toEqual([10, 20, 40, 60, 60, 60])
+    const last = { signature: 's', at: 0, repeats: 2 }
+    expect(shouldDispatch({ ...base, now: 39 * MIN, last })).toBe(false)
+    expect(shouldDispatch({ ...base, now: 40 * MIN, last })).toBe(true)
+  })
+  it('模拟 6 小时签名不变：注入时刻按退避递减，封顶后每小时 1 次；签名一变立即注入并重置退避（TK-164）', () => {
+    const MIN = 60_000
+    let last: { signature: string; at: number; repeats: number } | undefined
+    const fired: number[] = []
+    const tick = (minute: number, signature: string): void => {
+      const now = minute * MIN
+      if (!shouldDispatch({ now, signature, last, idleCount: 1, todoCount: 1 })) return
+      last = { signature, at: now, repeats: last && last.signature === signature ? last.repeats + 1 : 0 }
+      fired.push(minute)
+    }
+    for (let m = 0; m <= 360; m++) tick(m, 's')
+    expect(fired).toEqual([0, 10, 30, 70, 130, 190, 250, 310])
+    tick(361, 'changed') // 状态变化：立即注入，退避重置
+    expect(fired.at(-1)).toBe(361)
+    expect(last?.repeats).toBe(0)
+    for (let m = 362; m <= 400; m++) tick(m, 'changed')
+    expect(fired.slice(-3)).toEqual([361, 371, 391]) // 重置后从 10 分钟重新退避：+10、+20
+  })
 })
 
 describe('dispatchSignature / dispatchMessage', () => {
@@ -65,6 +91,14 @@ describe('dispatchSignature / dispatchMessage', () => {
   it('休眠的闲置 worker 在调度文本里标注"派单后由 app 自动唤醒并通知"（TK-156）', () => {
     const idleNames = idleWorkers([{ name: 'w1' }, { name: 'ui' }], [sess('w1', 'dormant'), sess('ui', 'idle')], [])
     expect(dispatchMessage(idleNames, [task('TK-6')])).toContain('w1（通用；休眠中，派单后由 app 自动唤醒并通知）、ui（通用）')
+  })
+  it('兜底提醒（repeats>0）的文案标明状态与上次相同并要求静默；状态变化触发的文案不变（TK-164）', () => {
+    const fallback = dispatchMessage(idle, todos, 2)
+    expect(fallback).toContain('状态与上次相同（兜底提醒，第 2 次）')
+    expect(fallback).toContain('不要发 message_to_user')
+    expect(fallback).toContain('不要重复汇报待用户决定的事项')
+    expect(dispatchMessage(idle, todos, 0)).toBe(dispatchMessage(idle, todos))
+    expect(dispatchMessage(idle, todos)).not.toContain('兜底')
   })
   it('注入文本格式', () => {
     expect(dispatchMessage(idle, todos)).toBe('[flagship-event] 调度：请派单（先调 worker_list 与 task_list(status="todo") 取实时数据）。触发时闲置 worker：ui（专注于前端界面）、w1（通用）；待认领任务：TK-5 P0《任务TK-5》→ ui；TK-6 P1《任务TK-6》（未指定）')

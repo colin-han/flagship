@@ -16,7 +16,7 @@ export class TaskCycleService {
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
-  private readonly dispatchState = new Map<string, { signature: string; at: number }>()
+  private readonly dispatchState = new Map<string, { signature: string; at: number; repeats: number }>()
   private checkingDispatch = false
   private checkingSchedules = false
   private checkingSchedulers = false
@@ -154,9 +154,11 @@ export class TaskCycleService {
       if (idle.length === 0 || todos.length === 0) this.dispatchState.delete(ctx.cfg.slug)
       return
     }
-    this.dispatchState.set(ctx.cfg.slug, { signature, at: now })
+    // 状态不变的兜底提醒按次数退避（TK-164）；签名一变重置
+    const repeats = last && last.signature === signature ? last.repeats + 1 : 0
+    this.dispatchState.set(ctx.cfg.slug, { signature, at: now, repeats })
     // 调度只通知 task-manager，不唤醒 worker：休眠的 worker 在被派单时才由 app 唤醒（TK-156）
-    this.h.injectorFor(ctx, name).enqueueOnce('dispatch', dispatchMessage(idle, todos))
+    this.h.injectorFor(ctx, name).enqueueOnce('dispatch', dispatchMessage(idle, todos, repeats))
   }
 
   /**
