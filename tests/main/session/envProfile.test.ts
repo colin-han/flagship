@@ -131,6 +131,15 @@ describe('后台会话状态栏（TK-83）', () => {
     expect(settingsOf(resumed).statusLine).toEqual(fresh.statusLine)
   })
 
+  it('disabledPlugins：输出 enabledPlugins {id:false}（新建与 --resume 都带）；空 / 缺省不输出该键（TK-143）', () => {
+    const ids = ['cc-plugin-you-should-know@builtin', 'foo@bar']
+    const expected = { 'cc-plugin-you-should-know@builtin': false, 'foo@bar': false }
+    expect(settingsOf(buildStartArgs({ ...baseSpec, disabledPlugins: ids })).enabledPlugins).toEqual(expected)
+    expect(settingsOf(buildStartArgs({ ...baseSpec, disabledPlugins: ids, resumeSessionId: 'abc' })).enabledPlugins).toEqual(expected)
+    expect(settingsOf(buildStartArgs({ ...baseSpec, disabledPlugins: [] }))).not.toHaveProperty('enabledPlugins')
+    expect(settingsOf(buildStartArgs(baseSpec))).not.toHaveProperty('enabledPlugins')
+  })
+
   it('followUserStatusLine=true：不写 statusLine，跟随用户配置', () => {
     const s = settingsOf(buildStartArgs({ ...baseSpec, followUserStatusLine: true }))
     expect(s).not.toHaveProperty('statusLine')

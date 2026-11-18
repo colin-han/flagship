@@ -134,8 +134,8 @@ export const QUIET_STATUS_LINE = { type: 'command', command: 'true', refreshInte
 export function buildSettings(
   profile: EnvProfile,
   sessionEnv: Record<string, string> = {},
-  opts: { followUserStatusLine?: boolean; contextLimit?: number } = {}
-): { env: Record<string, string>; crossSessionInbound: 'accept'; statusLine?: typeof QUIET_STATUS_LINE } {
+  opts: { followUserStatusLine?: boolean; contextLimit?: number; disabledPlugins?: readonly string[] } = {}
+): { env: Record<string, string>; crossSessionInbound: 'accept'; statusLine?: typeof QUIET_STATUS_LINE; enabledPlugins?: Record<string, false> } {
   const env: Record<string, string> = { ...sessionEnv }
   // 会话 context 上限（TK-95）：Claude Code 原生的自动压缩窗口；profile 的键优先，仍可覆盖。
   if (opts.contextLimit !== undefined) env[CONTEXT_LIMIT_ENV] = String(opts.contextLimit)
@@ -144,7 +144,14 @@ export function buildSettings(
   // 后台会话的状态栏只有用户打开终端才看得到，却每次刷新都要拉起 sh / node / ps / git 等一串进程（TK-83 / TK-101）。
   // 默认用一个"什么都不做"的状态栏覆盖用户级配置。注意不能写 `statusLine: null`：实测它只能压过项目级配置，
   // 压不过用户级 ~/.claude/settings.json（TK-83 当时是在项目级配置上测的，线上无效）。
-  return { env, crossSessionInbound: 'accept', ...(opts.followUserStatusLine ? {} : { statusLine: QUIET_STATUS_LINE }) }
+  // 禁用指定插件（TK-143）：`enabledPlugins: {id: false}` 按键合并进用户级配置，只关掉列出的插件，其余照常（实测新建与 --resume 都生效）。
+  const enabledPlugins = Object.fromEntries((opts.disabledPlugins ?? []).map((id) => [id, false as const]))
+  return {
+    env,
+    crossSessionInbound: 'accept',
+    ...(opts.followUserStatusLine ? {} : { statusLine: QUIET_STATUS_LINE }),
+    ...(Object.keys(enabledPlugins).length > 0 ? { enabledPlugins } : {})
+  }
 }
 
 export interface StartSpec {
@@ -162,6 +169,8 @@ export interface StartSpec {
   followUserStatusLine?: boolean
   /** 会话 context 上限（tokens）：经 CLAUDE_CODE_AUTO_COMPACT_WINDOW 注入，触达时自动压缩 */
   contextLimit?: number
+  /** 会话中禁用的插件全名（settings.disabledSessionPlugins） */
+  disabledPlugins?: readonly string[]
 }
 
 export function buildStartArgs(spec: StartSpec): string[] {
@@ -178,7 +187,7 @@ export function buildStartArgs(spec: StartSpec): string[] {
     '--append-system-prompt-file',
     spec.promptFile,
     '--settings',
-    JSON.stringify(buildSettings(spec.profile, spec.sessionEnv, { followUserStatusLine: spec.followUserStatusLine, contextLimit: spec.contextLimit })),
+    JSON.stringify(buildSettings(spec.profile, spec.sessionEnv, { followUserStatusLine: spec.followUserStatusLine, contextLimit: spec.contextLimit, disabledPlugins: spec.disabledPlugins })),
     ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     spec.initialPrompt
   ]

@@ -186,7 +186,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  controller.dispose()
+  // 先等后台还在持锁的写入（events 追加等）收尾再删目录：否则 proper-lockfile 的锁刷新发现锁文件没了，抛 ECOMPROMISED（TK-142）
+  await controller.disposeAsync()
   await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) // 后台的异步写（如 state.json）可能与清理竞争：ENOTEMPTY 时重试
 })
 
