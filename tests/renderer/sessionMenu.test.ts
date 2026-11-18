@@ -38,6 +38,7 @@ describe('配置入口', () => {
     for (const st of ['idle', 'offline'] as const) {
       const actions = sessionMenuItems(at(st)).map((i) => i.action)
       expect(actions).toContain('config')
+      expect(sessionMenuItems(at(st)).find((i) => i.action === 'config')?.label).toBe('详情 / 配置…') // TK-141
       if (actions.includes('stop')) expect(actions.indexOf('config')).toBeLessThan(actions.indexOf('stop'))
     }
   })

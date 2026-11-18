@@ -1,11 +1,9 @@
 import { useMemo, useState } from 'react'
-import type { Discussion, SessionRuntime, Task } from '@shared/types'
-import { roleGroup, taskFilterSummary } from '@shared/roles'
+import type { Discussion, Task } from '@shared/types'
 import { REJECTION_LABEL } from '@shared/rejection'
 import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
-import { sessionConfigOf } from '../workerForm'
 import { formatStall, isAttention, isRejectionAlert, isTaskDone, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
@@ -13,11 +11,10 @@ import { effectiveReleaseBranch } from '@shared/release'
 import { dependencyLabel, dependencyState } from '@shared/dependencies'
 import { useNow } from '../useNow'
 import { scheduleBadge } from '../scheduleLogic'
-import { watcherRolesOf } from '../watcherLogic'
 import { splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
-import { DISCUSSION_STATUS_LABEL, NEW_WORKER_REF, workerRef } from './labels'
+import { DISCUSSION_STATUS_LABEL } from './labels'
 
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
 
@@ -158,29 +155,10 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
   )
 }
 
-function WorkerItem({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
-  const openDetail = useStore((st) => st.openDetail)
-  const filter = useStore((st) => sessionConfigOf(st.projects.find((p) => p.slug === st.currentSlug), s.role)?.taskFilter)
-  const specialty = taskFilterSummary(filter)
-  const active = useStore((st) => st.detailRef === workerRef(s.name))
-  return (
-    <div className={`item${active ? ' active' : ''}`} onClick={() => openDetail(workerRef(s.name))} title={filter}>
-      <div className="item-title">
-        <span className={`dot dot-${s.status}`} />
-        <span className="mono">{s.name}</span>
-      </div>
-      {specialty ? <div className="item-sub specialty">{specialty}</div> : null}
-      <div className="item-sub">{current ? `${current.id} ${current.title}` : '空闲'}</div>
-    </div>
-  )
-}
-
 export function RightPanel(): React.JSX.Element {
-  const openDetail = useStore((s) => s.openDetail)
   const discussions = useStore((s) => s.discussions)
   const events = useStore((s) => s.events)
   const tasks = useStore((s) => s.tasks)
-  const sessions = useStore((s) => s.sessions)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const now = useNow()
   const gitSnapshot = useStore((s) => s.git.snapshot)
@@ -199,9 +177,6 @@ export function RightPanel(): React.JSX.Element {
   // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
   useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
   const behindRelease = gitSnapshot?.vsRelease?.diff?.ahead
-  const watcherRoles = watcherRolesOf(useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)))
-  const workers = sessions.filter((s) => roleGroup(s.role) === 'worker' && !watcherRoles.has(s.role))
-  const currentTask = (name: string): Task | undefined => tasks.find((t) => t.assignee === name && !isTaskDone(t))
 
   return (
     <div className="right-panel">
@@ -258,15 +233,6 @@ export function RightPanel(): React.JSX.Element {
             {collapsed.doneTasks ? null : taskGroups.done.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
           </div>
         ) : null}
-      </Section>
-      <Section title="Workers" total={workers.length} attention={0} collapsed={collapsed.workers} onToggle={() => toggle('workers')}>
-        <button type="button" className="btn small add-worker" onClick={() => openDetail(NEW_WORKER_REF)}>
-          ＋ 新增 worker
-        </button>
-        {workers.length === 0 ? <div className="empty-hint">暂无 Worker</div> : null}
-        {workers.map((s) => (
-          <WorkerItem key={s.name} s={s} current={currentTask(s.name)} />
-        ))}
       </Section>
       <Section
         title="Git"
