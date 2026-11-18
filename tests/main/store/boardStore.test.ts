@@ -520,3 +520,52 @@ describe('讨论 Pin（TK-91）', () => {
     expect((await board.getDiscussion(d.id)).pinned).toBe(true)
   })
 })
+
+describe('任务依赖 dependsOn（TK-127）', () => {
+  const mkDep = (title: string, dependsOn?: string[], worker?: string): Promise<{ id: string }> =>
+    board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm', ...(dependsOn ? { dependsOn } : {}), ...(worker ? { worker } : {}) })
+
+  it('创建 / 修改：写入 dependsOn 并记进展；不存在、自依赖、循环被拒；空数组清除', async () => {
+    await mkDep('A')
+    const b = await board.createTask({ title: 'B', body: 'b', priority: 'P1', createdBy: 'pm', dependsOn: ['TK-1'] })
+    expect(b.dependsOn).toEqual(['TK-1'])
+    await expect(mkDep('C', ['TK-99'])).rejects.toThrow('不存在')
+    await expect(board.updateTask('TK-2', 'pm', { dependsOn: ['TK-2'] })).rejects.toThrow('不能依赖自己')
+    await expect(board.updateTask('TK-1', 'pm', { dependsOn: ['TK-2'] })).rejects.toThrow('循环')
+    expect(await board.getTask('TK-1')).not.toHaveProperty('dependsOn')
+    await board.updateTask('TK-2', 'pm', { dependsOn: [] })
+    const cleared = await board.getTask('TK-2')
+    expect(cleared.dependsOn).toBeUndefined()
+    expect(cleared.body).toContain('依赖 TK-1 → 无')
+  })
+
+  it('claim 拒绝三种情况：依赖未满足、依赖已取消、未经派单（worker 不是认领者）；满足且已派给自己才能认领', async () => {
+    await mkDep('A') // TK-1
+    await mkDep('B', ['TK-1']) // TK-2
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('依赖 TK-1 尚未合并')
+    await board.updateTask('TK-2', 'tm', { worker: 'w1' })
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('依赖 TK-1 尚未合并') // 指定了也要等依赖
+    await board.claimTask('TK-1', 'w9', 'task/TK-1-a')
+    await board.updateTask('TK-1', 'w9', { status: 'review' })
+    await board.updateTask('TK-1', 'rv', { status: 'merged' })
+    // 依赖已满足但没派给它
+    await board.updateTask('TK-2', 'tm', { worker: '' })
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('由 task-manager 派单')
+    await board.updateTask('TK-2', 'tm', { worker: 'w2' })
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('指定由 w2')
+    await board.updateTask('TK-2', 'tm', { worker: 'w1' })
+    expect((await board.claimTask('TK-2', 'w1', 'task/TK-2-b')).status).toBe('in_progress')
+  })
+
+  it('依赖被取消：任务阻塞，即使已指派也不能认领', async () => {
+    await mkDep('A')
+    await mkDep('B', ['TK-1'], 'w1')
+    await board.updateTask('TK-1', 'pm', { status: 'cancelled' })
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('已取消')
+  })
+
+  it('没有依赖的任务认领行为不变', async () => {
+    await mkDep('A')
+    expect((await board.claimTask('TK-1', 'anyone', 'task/TK-1-a')).status).toBe('in_progress')
+  })
+})

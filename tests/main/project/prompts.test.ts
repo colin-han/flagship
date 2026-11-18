@@ -129,6 +129,20 @@ describe('计划任务（scheduler）提示词（TK-110）', () => {
   })
 })
 
+describe('任务依赖提示词（TK-127）', () => {
+  it('worker 只认领没有依赖的任务；task-manager 维护 dependsOn 并只在依赖满足后派单；architect 用 dependsOn 写依赖', () => {
+    const worker = renderPrompt('worker-1', vars)
+    expect(worker).toContain('没有依赖')
+    expect(worker).toContain('⛓')
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(tm).toContain('dependsOn')
+    expect(tm).toContain('依赖维护')
+    expect(tm).toContain('已满足')
+    const arch = renderPrompt('architect', vars)
+    expect(arch).toContain('dependsOn')
+  })
+})
+
 describe('watcher 提示词（TK-120）', () => {
   const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, envProfiles: { ...envProfiles, mon: 'claude-official' }, watcherRoles: ['mon'] }
 

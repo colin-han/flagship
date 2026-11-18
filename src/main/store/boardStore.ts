@@ -9,6 +9,7 @@ import type {
   TaskSchedule,
   TaskStatus
 } from '../../shared/types'
+import { dependencyState, validateDependsOn } from '../../shared/dependencies'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { withLock, writeFileAtomic } from './atomicFile'
 import type { EventLog } from './eventLog'
@@ -293,9 +294,12 @@ export class BoardStore {
     worker?: string
     /** 执行时段（TK-103），可选 */
     schedule?: TaskSchedule
+    /** 依赖的任务号（TK-127），可选 */
+    dependsOn?: string[]
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
+      const deps = input.dependsOn?.length ? validateDependsOn(undefined, input.dependsOn, await this.listTasks()) : []
       const n = await this.nextNumber(this.tasksDir, 'TK')
       const id = `TK-${n}`
       const now = new Date().toISOString()
@@ -307,6 +311,7 @@ export class BoardStore {
         createdBy: input.createdBy,
         ...(input.worker ? { worker: input.worker } : {}),
         ...(input.schedule ? { schedule: normalizeSchedule(input.schedule) } : {}),
+        ...(deps.length > 0 ? { dependsOn: deps } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n`
@@ -316,7 +321,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.worker ? `（指定 ${input.worker}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}`
+        text: `创建任务：${input.title}${input.worker ? `（指定 ${input.worker}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}`
       })
       return t
     })
@@ -327,6 +332,13 @@ export class BoardStore {
       const { path, doc } = await this.readTask(id)
       if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'claimed')
       if (doc.worker && doc.worker !== session) throw new Error(`${id} 指定由 ${doc.worker} 执行，${session} 不能认领`)
+      if (doc.dependsOn?.length) {
+        // 有依赖的任务（TK-127）：必须由 task-manager 派给认领者（worker 字段 = 认领者），且依赖全部满足
+        const dep = dependencyState(doc, await this.listTasks())
+        if (dep.cancelled.length > 0) throw new Error(`${id} 依赖的 ${dep.cancelled.join('、')} 已取消，任务被阻塞：请 task-manager 上报 architect 裁决，不要自行认领`)
+        if (dep.unmet.length > 0) throw new Error(`${id} 依赖 ${dep.unmet.join('、')} 尚未合并（或完成），不能认领；依赖满足后由 task-manager 派单`)
+        if (doc.worker !== session) throw new Error(`${id} 有依赖（${doc.dependsOn.join('、')}），由 task-manager 派单后才能认领：请等待派单，不要自行认领`)
+      }
       // 认领即开工：认领的会话就是马上开始执行的会话，不再有单独的"已认领"阶段。
       // （claimed 状态保留在类型与迁移表里，只为兼容历史数据；新流程不再产生。）
       const now = new Date()
@@ -365,6 +377,8 @@ export class BoardStore {
       notBefore?: string
       /** 执行时段（TK-103）：设置；null 清除；不传不变 */
       schedule?: TaskSchedule | null
+      /** 依赖的任务号（TK-127）：整体替换；空数组清除；不传不变 */
+      dependsOn?: string[]
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
@@ -457,6 +471,15 @@ export class BoardStore {
           trace.push(`执行时段 ${show(fromSchedule)} → ${show(next)}`)
         }
       }
+      if (patch.dependsOn !== undefined) {
+        const fromDeps = doc.dependsOn ?? []
+        const next = validateDependsOn(id, patch.dependsOn, await this.listTasks())
+        if (JSON.stringify(next) !== JSON.stringify(fromDeps)) {
+          if (next.length > 0) doc.dependsOn = next
+          else delete doc.dependsOn
+          trace.push(`依赖 ${fromDeps.join(', ') || '无'} → ${next.join(', ') || '无'}`)
+        }
+      }
       if (patch.note !== undefined) trace.push(patch.note.trim())
       for (const line of trace) {
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${line}\n`
@@ -469,6 +492,7 @@ export class BoardStore {
       if (doc.notBefore !== fromNotBefore && !releasing) parts.push(doc.notBefore ? `notBefore → ${doc.notBefore}` : '清除 notBefore')
       if (doc.title !== fromTitle) parts.push('修改标题')
       if (doc.worker !== fromWorker) parts.push(doc.worker ? `指定执行者 ${doc.worker}` : '取消指定执行者')
+      if (patch.dependsOn !== undefined && trace.some((l) => l.startsWith('依赖 '))) parts.push('修改依赖')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
       await this.events.append({

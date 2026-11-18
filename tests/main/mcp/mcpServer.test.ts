@@ -618,6 +618,29 @@ describe('session_restart（TK-61）', () => {
     expect((await call(t, 'session_restart', { names: [] })).isError).toBe(true) // 至少一个
   })
 
+  describe('任务依赖 dependsOn（TK-127）', () => {
+    it('task_create 带 dependsOn：校验；task_list / task_get 显示 ⛓ 与满足状态；worker 直接认领被拒，派单且依赖满足后可认领', async () => {
+      const tm = await connect('p-task-manager')
+      const w = await connect('p-worker')
+      await call(tm, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
+      expect((await call(tm, 'task_create', { title: 'X', body: 'b', priority: 'P1', dependsOn: ['TK-9'] })).isError).toBe(true)
+      const b = await call(tm, 'task_create', { title: 'B', body: 'b', priority: 'P1', dependsOn: ['TK-1'] })
+      expect(b.content[0].text).toContain('依赖 TK-1')
+      expect((await call(tm, 'task_list', { status: 'todo' })).content[0].text).toContain('TK-2 [todo] P1 B ⛓ 依赖 TK-1（未满足：等待 TK-1）')
+      expect((await call(tm, 'task_get', { id: 'TK-2' })).content[0].text).toContain('⛓ 依赖 TK-1（未满足：等待 TK-1）')
+      const rej = await call(w, 'task_claim', { id: 'TK-2' })
+      expect(rej.isError).toBe(true)
+      expect(rej.content[0].text).toContain('依赖 TK-1 尚未合并')
+      // 自循环 / 环
+      expect((await call(tm, 'task_update', { id: 'TK-1', dependsOn: ['TK-2'] })).isError).toBe(true)
+      // 上游合并后：未派单仍被拒；派给 worker 后可认领
+      await board.updateTask('TK-1', 'x', { status: 'cancelled' })
+      expect((await call(w, 'task_claim', { id: 'TK-2' })).content[0].text).toContain('已取消')
+      await call(tm, 'task_update', { id: 'TK-2', dependsOn: [] })
+      expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+    })
+  })
+
   describe('scheduler_* 工具', () => {
     const create = (c: Client, extra: Record<string, unknown> = {}): Promise<CallResult> =>
       call(c, 'scheduler_create', { title: '每日合并', cron: '0 9 * * *', tz: 'Asia/Shanghai', task: { title: '合并 origin/develop', body: '## 背景\n合并', priority: 'P1' }, ...extra })

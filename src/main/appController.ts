@@ -107,7 +107,7 @@ import { writeFileAtomic } from './store/atomicFile'
 import { loadAppState, serializeAppState, type AppState, type WindowRecord } from './store/appState'
 import { STOP_TIMEOUT_MS, type CloseInfo } from './closeFlow'
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../shared/restartPlan'
-import { RestartGate } from './restartGate'
+import { RestartGate, type RestartGateDeps } from './restartGate'
 import { DEFAULT_LONGRUN_EXCLUDE, killPlan, scanProcesses, type ProcInfo } from './procScan'
 import { LoginFlow } from './loginFlow'
 import { StaleRestarter } from './staleRestart'
@@ -260,6 +260,10 @@ export interface AppControllerDeps {
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
   /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */
   restartCountdownMs?: number
+  /** 测试注入：重启闸门使用的时钟与定时器（缺省为真实时间），让倒计时用例不依赖真实耗时 */
+  restartClock?: Pick<RestartGateDeps, 'now' | 'setTimer' | 'clearTimer'>
+  /** 测试注入：巡检使用的当前时间（毫秒），缺省为 Date.now */
+  watchdogNow?: () => number
   /** 测试注入：替代真正执行 worktree 初始化命令 */
   worktreeSetup?: ConstructorParameters<typeof WorktreeSetupService>[0]['run']
   /** 已叠加登录 shell PATH/LANG/代理的基础环境（loginEnv.mergeLoginEnv）；默认 process.env */
@@ -454,6 +458,7 @@ export class AppController {
       },
       blocked: () => this.restartBlocked.size > 0,
       countdownMs: deps.restartCountdownMs,
+      ...deps.restartClock,
       onChange: (view) => this.deps.host.broadcast(IPC_PUSH.restartGate, view),
       onCountdownEnd: () => void this.updater.recheck()
     })
@@ -530,6 +535,7 @@ export class AppController {
       onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
     })
     this.watchdog = new Watchdog({
+      ...(deps.watchdogNow ? { now: deps.watchdogNow } : {}),
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
         [...this.contexts.values()]
@@ -855,6 +861,8 @@ export class AppController {
       this.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.pushProject(slug, IPC_PUSH.boardChanged)
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.sleepGuard.refresh()
+      // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
+      if (e.kind === 'merge_result' || e.kind === 'task_updated') void this.checkDispatch()
       // 合并请求：reviewer 休眠则先唤醒（worker 随后的 SendMessage 才能送达）
       if (e.kind === 'merge_requested') {
         const reviewer = ctx.sessionNames.reviewer

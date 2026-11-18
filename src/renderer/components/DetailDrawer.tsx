@@ -24,6 +24,8 @@ import { GitDetail } from './GitDetail'
 import { parseGitRef } from '../gitLogic'
 import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
+import { dependencyState } from '@shared/dependencies'
+import { TASK_STATUS_LABEL } from './labels'
 import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
@@ -201,6 +203,9 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const [markError, setMarkError] = useState<string | null>(null)
   const hasRelease = releaseBranch !== undefined
   const schedule = scheduleBadge(t, useNow())
+  const allTasks = useStore((s) => s.tasks)
+  const openDetail = useStore((s) => s.openDetail)
+  const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
   return (
     <>
       <div className="drawer-meta">
@@ -208,6 +213,22 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         <Field label="优先级">{t.priority}</Field>
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
         {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
+        {dep ? (
+          <Field label="⛓ 依赖">
+            <span data-testid="dep-list">
+              {dep.items.map((i, n) => (
+                <span key={i.id}>
+                  {n > 0 ? '、' : ''}
+                  <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(i.id) }}>
+                    {i.id}
+                  </a>
+                  （{i.status === undefined ? '不存在' : TASK_STATUS_LABEL[i.status]}）
+                </span>
+              ))}
+              {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
+            </span>
+          </Field>
+        ) : null}
         {t.status === 'todo' && t.pausedReason ? (
           <Field label="已暂停">
             <span title={t.pausedReason}>
