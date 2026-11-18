@@ -9,6 +9,7 @@ const TASK_RANK: Record<TaskStatus, number> = {
   in_progress: 1,
   claimed: 2,
   todo: 3,
+  blocked: 3,
   merged: 4,
   released: 4,
   done: 4,

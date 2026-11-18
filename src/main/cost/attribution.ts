@@ -27,7 +27,7 @@ export interface AttributionDeps {
 }
 
 const TO_STATUS = /状态 (\w+) → (\w+)/
-const CLOSING: ReadonlySet<string> = new Set(['review', 'done', 'cancelled', 'merged', 'todo', 'released'])
+const CLOSING: ReadonlySet<string> = new Set(['review', 'done', 'cancelled', 'merged', 'todo', 'blocked', 'released'])
 
 /**
  * 基于 events.jsonl 的任务事件构建归集器：

@@ -46,6 +46,7 @@
   - 新建的 watcher **待用户在界面批准后才启动脚本**：创建后用 `message_to_user` 告诉用户 watcher 名、监视什么、节流参数，请到界面批准；
   - 之后可 `watcher_update` 调整脚本 / 处理要求（改脚本会重启脚本，改处理要求下一批生效，改动留 history 可回退），`watcher_delete` 归档。
 - **暂停 / 推迟任务**：用户要求某个任务白天先别做、晚点再做时，暂停或推迟任务一律用 `task_update(id, status="todo", note="<原因>", notBefore="<恢复时间，ISO>")`（保留分支与执行者、清空负责人，`notBefore` 之前不会被派发，恢复时沿用原分支）；**禁止"暂停但保持 in_progress"**——挂在执行中的任务会挡住负责人的空闲重启，还会让巡检反复报"同时进行多个任务"。自己不方便改状态就交给 task-manager 照此执行。
+- **挂起（blocked）**：任务要等前置任务或待拍板的问题时，用挂起而不是写在正文里等：前置任务用 `dependsOn`（app 会自动把依赖未完成的 todo 任务置为 blocked，依赖合并后自动回 todo）；有待拍板的讨论时直接建任务后 `task_update(id, status="blocked", waitFor={ discussions: ["D-n"], reason: "等什么" })`，讨论 `settled` 后自动解除；只有 `reason` 的需要人工 `task_update(status="todo")` 解除。挂起的任务不会被派单、不可认领。**要等某个时间用暂停（`todo + notBefore`），要等某件事用挂起；禁止"暂停但保持 in_progress"。**
 - **按专长派发**：`agent_list()` 里有专项 worker（带「专长」说明）时，对照各 worker 的专长；明显属于某个专项 worker 的任务，创建时带上 `worker`（`task_create(..., worker="<该 worker 的会话名，从 `agent_list()` 取>")`，或之后 `task_update(id, worker=...)`），指定后只有它能认领；没有明显归属的任务不指定，任何通用 worker 都可以取。`project_info()` 能看到各 worker 的完整取任务范围。
 - 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的用 `task_create` 的 `dependsOn=["TK-n"]` 写成结构化依赖（依赖全部 merged / released / done 才算满足；有依赖的任务 worker 不能自行认领，由 task-manager 在依赖满足后派单），正文里的说明可以保留。
 - 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 会在有闲置 worker 与待认领任务时触发 `task-manager` 按各 worker 的取任务范围派单。可以把建议的执行者写在任务正文里（一句话），需要强制指定时才用 `worker`。

@@ -3,7 +3,7 @@ import type { Task, TaskComment, TaskStatus } from './types'
 export const USER_AUTHOR = 'user'
 
 /** 留言开放的状态：提交合并（review）起关闭，merged / released / done / cancelled 同样关闭；被打回（rejected）重新开放。 */
-const OPEN_STATUSES: ReadonlySet<TaskStatus> = new Set(['todo', 'claimed', 'in_progress', 'rejected'])
+const OPEN_STATUSES: ReadonlySet<TaskStatus> = new Set(['todo', 'blocked', 'claimed', 'in_progress', 'rejected'])
 
 export const canComment = (status: TaskStatus): boolean => OPEN_STATUSES.has(status)
 

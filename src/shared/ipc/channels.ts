@@ -36,6 +36,7 @@ export const IPC = {
   gitFetch: 'flagship:gitFetch',
   markTaskReleased: 'flagship:markTaskReleased',
   updateTaskTiming: 'flagship:updateTaskTiming',
+  setTaskBlocked: 'flagship:setTaskBlocked',
   addTaskComment: 'flagship:addTaskComment',
   setTerminalViewed: 'flagship:setTerminalViewed',
   listWatchers: 'flagship:listWatchers',

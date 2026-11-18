@@ -27,6 +27,13 @@ describe('idleWorkers', () => {
   })
 })
 
+describe('pendingTasks：挂起的任务不派（TK-159）', () => {
+  it('blocked 任务不进入待认领，也不让调度信号触发', () => {
+    expect(pendingTasks([task('TK-1', { status: 'blocked' }), task('TK-2')]).map((t) => t.id)).toEqual(['TK-2'])
+    expect(pendingTasks([task('TK-1', { status: 'blocked' })])).toEqual([])
+  })
+})
+
 describe('pendingTasks', () => {
   it('只取 todo，按优先级再按编号', () => {
     const r = pendingTasks([task('TK-10', { priority: 'P2' }), task('TK-3'), task('TK-2', { status: 'merged' }), task('TK-9', { priority: 'P0' }), task('TK-4')])

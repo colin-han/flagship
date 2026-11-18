@@ -74,6 +74,28 @@ export class ReleaseGitService {
   }
 
   /**
+   * 用户在任务详情挂起 / 解除挂起（TK-159）：waitFor 为 null = 解除挂起（回 todo）；否则挂起并记录等什么。
+   * 进行中（in_progress / rejected）的任务被挂起时，同时通知原负责人提交进度、去领别的任务。
+   */
+  async setTaskBlocked(windowId: WindowId, taskId: string, waitFor: { discussions?: string[]; reason?: string } | null): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const before = await ctx.board.getTask(taskId)
+    if (waitFor === null) {
+      if (before.status !== 'blocked') throw new Error(`任务 ${taskId} 当前是 ${before.status}，不是挂起状态`)
+      await ctx.board.updateTask(taskId, USER, { status: 'todo', note: '用户解除挂起' })
+      return
+    }
+    await ctx.board.updateTask(taskId, USER, { status: 'blocked', waitFor })
+    const owner = before.assignee
+    if (owner && (before.status === 'in_progress' || before.status === 'rejected')) {
+      this.h.injectorFor(ctx, owner).enqueueOnce(
+        `task-blocked:${taskId}:${Date.now()}`,
+        `[flagship-event] 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`
+      )
+    }
+  }
+
+  /**
    * 用户在任务详情留言（TK-130）：按任务当前状态路由。
    * claimed / in_progress / rejected 且有负责人 → 立即注入给负责人（休眠由注入队列唤醒）；
    * todo（含已暂停）→ 只记录，认领时在 task_claim 的返回里提示；review 及之后 → 拒绝（留言已关闭）。

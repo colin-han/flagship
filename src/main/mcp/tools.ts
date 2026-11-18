@@ -9,7 +9,8 @@ import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
-import { type BoardStore, slugify } from '../store/boardStore'
+import { type BoardStore, slugify, waitingText } from '../store/boardStore'
+import { waitingFor } from '../../shared/blocked'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
@@ -73,6 +74,7 @@ const taskStatus = z.enum([
   'in_progress',
   'review',
   'rejected',
+  'blocked',
   'merged',
   'released',
   'done',
@@ -319,7 +321,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：等待 ${waitingText(t)}）` : ''}`
               )
               .join('\n')
       })
@@ -340,6 +342,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.branch) lines.push(`分支：${t.branch}`)
         if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
+        if (t.status === 'blocked') lines.push(`挂起：等待 ${waitingText(t)}${waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 ? '（条件满足后自动解除）' : '（只有原因，需手动 task_update(status="todo") 解除）'}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         const comments = commentsText(t.comments)
@@ -370,7 +373,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支与指定执行者、清空负责人，task-manager 不派、不可认领；有前置任务或讨论的会在它们合并 / 定论后自动解除回 todo，只有 reason 的需要 task_update(status="todo") 手动解除；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -380,10 +383,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         worker: z.string().optional(),
         notBefore: z.string().optional(),
         schedule: scheduleInput.optional(),
-        dependsOn: z.array(z.string()).optional()
+        dependsOn: z.array(z.string()).optional(),
+        waitFor: z.object({ discussions: z.array(z.string()).optional(), reason: z.string().optional() }).optional()
       }
     },
-    ({ id, status, note, priority, title, worker, notBefore, schedule, dependsOn }) =>
+    ({ id, status, note, priority, title, worker, notBefore, schedule, dependsOn, waitFor }) =>
       guarded(async () => {
         if (schedule) assertScheduleSetter()
         if (status === 'todo' || notBefore !== undefined) {
@@ -392,7 +396,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const me = callerRole()
           if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以释放（暂停）任务或修改 notBefore')
         }
+        if (status === 'blocked' || waitFor !== undefined) {
+          // 挂起（TK-159）：architect / task-manager 可挂起任何任务；worker 只能挂起自己名下的任务
+          const cur = await board.getTask(id)
+          const me = callerRole()
+          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以挂起任务或修改挂起条件')
+        }
         const t = await board.updateTask(id, session, {
+          ...(waitFor !== undefined ? { waitFor } : {}),
           notBefore,
           ...(dependsOn !== undefined ? { dependsOn } : {}),
           ...(schedule ? { schedule: schedule.window.trim() === '' ? null : schedule } : {}),

@@ -15,6 +15,7 @@ import { splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
 import { DISCUSSION_STATUS_LABEL } from './labels'
+import { waitingLabel } from '@shared/blocked'
 import { KbdHint } from './KbdHint'
 import { numberMap, primaryTargets } from '../shortcuts'
 
@@ -145,7 +146,11 @@ function TaskItem({ t, now, n }: { t: Task; now: number; n?: number }): React.JS
         ) : null}
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
         {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}
-        {dep && t.status === 'todo' ? (
+        {t.status === 'blocked' ? (
+          <span className="tag tag-neutral tag-waiting" title={`挂起：等待 ${waitingLabel(t, 200)}`} data-testid="blocked-badge">
+            {waitingLabel(t)}
+          </span>
+        ) : dep && t.status === 'todo' ? (
           <span className={`tag tag-neutral${dep.satisfied ? '' : ' tag-waiting'}`} title={dependencyLabel(t, allTasks)} data-testid="dep-badge">
             ⛓ {dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`}
           </span>
@@ -218,6 +223,15 @@ export function RightPanel(): React.JSX.Element {
         {taskGroups.open.map((t) => (
           <TaskItem key={t.id} t={t} now={now} n={numbers.get(t.id)} />
         ))}
+        {taskGroups.blocked.length > 0 ? (
+          <div className={`done-group blocked-group${collapsed.blockedTasks ? ' collapsed' : ''}`} data-testid="blocked-group">
+            <button type="button" className="done-group-head" aria-expanded={!collapsed.blockedTasks} onClick={() => toggle('blockedTasks')}>
+              <span className="caret">{collapsed.blockedTasks ? '▸' : '▾'}</span>
+              <span>挂起（{taskGroups.blocked.length}）</span>
+            </button>
+            {collapsed.blockedTasks ? null : taskGroups.blocked.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
+          </div>
+        ) : null}
         {releaseBranch !== undefined && taskGroups.pending.length > 0 ? (
           <div className={`done-group pending-group${collapsed.pending ? ' collapsed' : ''}`} data-testid="pending-group">
             <button type="button" className="done-group-head" aria-expanded={!collapsed.pending} onClick={() => toggle('pending')}>

@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import { planBlockedReconcile, waitingLabel } from '../../src/shared/blocked'
+import type { Task } from '../../src/shared/types'
+
+const task = (id: string, status: Task['status'], extra: Partial<Task> = {}): Task =>
+  ({ id, title: id, status, priority: 'P1', createdBy: 'a', createdAt: '', updatedAt: '', body: '', ...extra }) as Task
+
+describe('planBlockedReconcile（TK-159）', () => {
+  it('todo 且依赖未完成 → 自动挂起；依赖已完成 / 没有依赖的 todo 不动', () => {
+    const tasks = [task('TK-1', 'in_progress'), task('TK-2', 'todo', { dependsOn: ['TK-1'] }), task('TK-3', 'todo'), task('TK-4', 'todo', { dependsOn: ['TK-5'] }), task('TK-5', 'merged')]
+    expect(planBlockedReconcile(tasks, []).map((a) => [a.id, a.to])).toEqual([['TK-2', 'blocked']])
+  })
+
+  it('依赖已取消的 todo 不自动挂起；已挂起的任务依赖被取消也不自动解除', () => {
+    const tasks = [task('TK-1', 'cancelled'), task('TK-2', 'todo', { dependsOn: ['TK-1'] }), task('TK-3', 'blocked', { dependsOn: ['TK-1'] })]
+    expect(planBlockedReconcile(tasks, [])).toEqual([])
+  })
+
+  it('依赖合并 + 讨论定论两者都满足才解除；只满足一项不解除', () => {
+    const b = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { discussions: ['D-1'] } })
+    expect(planBlockedReconcile([task('TK-1', 'merged'), b], [{ id: 'D-1', status: 'discussing' }])).toEqual([])
+    expect(planBlockedReconcile([task('TK-1', 'review'), b], [{ id: 'D-1', status: 'settled' }])).toEqual([])
+    const r = planBlockedReconcile([task('TK-1', 'merged'), b], [{ id: 'D-1', status: 'settled' }])
+    expect(r).toEqual([{ id: 'TK-2', to: 'todo', note: '挂起解除：TK-1 已合并 / D-1 已定论' }])
+  })
+
+  it('只有讨论：定论后解除；讨论不存在视为未满足', () => {
+    const b = task('TK-2', 'blocked', { blockedOn: { discussions: ['D-3'] } })
+    expect(planBlockedReconcile([b], [])).toEqual([])
+    expect(planBlockedReconcile([b], [{ id: 'D-3', status: 'settled' }]).map((a) => a.to)).toEqual(['todo'])
+  })
+
+  it('只有 reason：永不自动解除；没有任何条件（如依赖被清空）才解除', () => {
+    expect(planBlockedReconcile([task('TK-2', 'blocked', { blockedOn: { reason: '等用户拍板' } })], [])).toEqual([])
+    expect(planBlockedReconcile([task('TK-2', 'blocked')], []).map((a) => a.to)).toEqual(['todo'])
+  })
+})
+
+describe('waitingLabel', () => {
+  it('⛓ 前置任务、💬 讨论、原因摘要', () => {
+    expect(waitingLabel(task('TK-1', 'blocked', { dependsOn: ['TK-2', 'TK-3'], blockedOn: { discussions: ['D-4'], reason: '等拍板' } }))).toBe('⛓ TK-2, TK-3；💬 D-4；等拍板')
+    expect(waitingLabel(task('TK-1', 'blocked', { blockedOn: { reason: 'x'.repeat(50) } }), 10)).toBe(`${'x'.repeat(10)}…`)
+  })
+})
