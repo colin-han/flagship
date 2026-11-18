@@ -155,6 +155,16 @@ describe('任务依赖提示词（TK-127）', () => {
   })
 })
 
+describe('task-manager 调度静默（TK-139）', () => {
+  it('没有派单的轮次静默、不汇报调度结果，只在需要用户知道 / 决定时发消息；调度时补 dependsOn', () => {
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    expect(tm).toContain('没有派单的轮次完全静默')
+    expect(tm).toContain('不要')
+    expect(tm).toContain('P0 任务超过 30 分钟')
+    expect(tm).toContain('补上')
+  })
+})
+
 describe('watcher 提示词（TK-120）', () => {
   const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, envProfiles: { ...envProfiles, mon: 'claude-official' }, watcherRoles: ['mon'] }
 
