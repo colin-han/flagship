@@ -8,7 +8,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'reportWatchdog' | 'startReleasedChecks' | 'wakeSession'>
+export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'reportWatchdog' | 'startReleasedChecks'>
 
 /** task-manager 例行走查（TK-33）、执行时段、计划任务到期与派单检查 */
 export class TaskCycleService {
@@ -155,8 +155,7 @@ export class TaskCycleService {
       return
     }
     this.dispatchState.set(ctx.cfg.slug, { signature, at: now })
-    // 派单通知前先唤醒休眠的 worker（它们算闲置，TK-125）
-    for (const w of idle) this.h.wakeSession(ctx, w.name)
+    // 调度只通知 task-manager，不唤醒 worker：休眠的 worker 在被派单时才由 app 唤醒（TK-156）
     this.h.injectorFor(ctx, name).enqueueOnce('dispatch', dispatchMessage(idle, todos))
   }
 

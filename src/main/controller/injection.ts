@@ -1,6 +1,7 @@
 
 import type { SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
+import { assignedMessage } from '../project/dispatch'
 import { SessionInjector } from '../project/taskReview'
 import { WAKE_WAIT_MS, errMsg } from './constants'
 import type { ProjectContext } from './types'
@@ -56,6 +57,12 @@ export class InjectionService {
     } catch (e) {
       console.error('[待投递注入] 启动加载失败：', errMsg(e))
     }
+  }
+
+  /** 任务被派给 worker（TK-156）：休眠则唤醒，并注入「已派给你」通知（醒着时只通知）。 */
+  notifyAssigned(ctx: ProjectContext, taskId: string, workerName: string): void {
+    this.wakeSession(ctx, workerName)
+    this.injectorFor(ctx, workerName).enqueueOnce(`assigned:${taskId}`, assignedMessage(taskId))
   }
 
   /** 唤醒休眠会话（TK-125）：非休眠为 no-op；失败只记日志（会话会变 failed，由 watchdog 告警）。 */

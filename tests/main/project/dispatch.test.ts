@@ -62,6 +62,10 @@ describe('dispatchSignature / dispatchMessage', () => {
     expect(dispatchSignature(idle, todos)).toBe(dispatchSignature([...idle].reverse(), [...todos].reverse()))
     expect(dispatchSignature(idle, todos)).not.toBe(dispatchSignature(idle, [task('TK-5', { priority: 'P0' }), task('TK-6')]))
   })
+  it('休眠的闲置 worker 在调度文本里标注"派单后由 app 自动唤醒并通知"（TK-156）', () => {
+    const idleNames = idleWorkers([{ name: 'w1' }, { name: 'ui' }], [sess('w1', 'dormant'), sess('ui', 'idle')], [])
+    expect(dispatchMessage(idleNames, [task('TK-6')])).toContain('w1（通用；休眠中，派单后由 app 自动唤醒并通知）、ui（通用）')
+  })
   it('注入文本格式', () => {
     expect(dispatchMessage(idle, todos)).toBe('[flagship-event] 调度：请派单（先调 worker_list 与 task_list(status="todo") 取实时数据）。触发时闲置 worker：ui（专注于前端界面）、w1（通用）；待认领任务：TK-5 P0《任务TK-5》→ ui；TK-6 P1《任务TK-6》（未指定）')
   })

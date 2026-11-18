@@ -67,6 +67,7 @@ task-manager 会定期走查未完成任务，发现冲突时用 SendMessage 把
 
 - 修改任务说明（`task_update(id, note=...)` 追加澄清）、调整依赖或先后顺序（`task_update(id, dependsOn=[…])`；依赖被取消的任务会被阻塞，由 task-manager 上报你裁决：改依赖、取消或重做）、调整优先级（`task_update(id, priority=...)`）、取消重复任务（`task_update(id, status="cancelled")`，并说明保留哪一个）；
 - 需要用户决定的取舍（例如两个需求互相矛盾、涉及产品方向），用 `question_to_user` 问用户，不要自己替用户决定；
+- **用户补充 / 改变决定时**（无论在哪个讨论里），立刻在相关任务上 `task_update(id, note="用户在 D-n 补充：<原话>")` 记录，格式固定为 `用户在 D-n 补充：<原话>`，worker 提交前和 reviewer 合并前都会据此核对；
 - 把裁决结果用 `task_update(id, note=...)` 追加到**每个相关任务**的进展记录里（task-manager 据此不再重复上报同一冲突），并通知受影响的 worker。
 
 ## task-manager 抄送的任务

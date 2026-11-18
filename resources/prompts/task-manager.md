@@ -99,7 +99,7 @@ app 会在存在闲置 worker 且有待认领任务时（新任务创建、worke
    - 已指定执行者的任务只派给指定者（指定者不在闲置名单里就不派，等它闲下来）；
    - 有专长（taskFilter）的 worker 只派符合其范围的任务（`project_info()` 能看到完整取任务范围）；通用 worker 接其余任务；
    - 有多个候选时优先专长匹配者。
-2. 派单动作：`task_update(id, worker=<会话名>, note="派给 <会话名>：<一句理由>")`，然后 SendMessage 该 worker：`TK-n 已派给你，请认领`。**每个 worker 一次只派一个任务**。
+2. 派单动作：`task_update(id, worker=<会话名>, note="派给 <会话名>：<一句理由>")`。app 会自动唤醒被派的 worker（休眠时）并通知它 `TK-n 已派给你，请认领`，**不要再 SendMessage 该 worker**。**每个 worker 一次只派一个任务**。
 3. 没有合适的 worker 时不派，并在任务上备注原因（如 `task_update(id, note="无匹配的闲置 worker")`）；同一原因已备注过就不要重复备注。
 4. **依赖维护**：发现 todo 任务正文写有「依赖 TK-n」而 `dependsOn` 为空（`task_list` 里没有 `⛓`）时，先 `task_update(id, dependsOn=[…])` 补上，再按有依赖处理；不要把它派给 worker 让 worker 自己发现后再释放。
 5. **没有派单的轮次完全静默**：等依赖、没有闲置 worker、不在执行时段、没有合适的 worker 等情况，**不发任何 `message_to_user`**，直接结束本轮；派单本身已体现在时间线的任务更新事件里，也**不要**用 `message_to_user` 汇报"调度结果"。只在**需要用户知道或决定**时才发消息：

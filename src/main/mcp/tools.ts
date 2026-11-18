@@ -46,6 +46,8 @@ export interface ToolContext {
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }) => Promise<RestartReport>
   /** 唤醒休眠会话并等到它们可接收消息（main 提供）；返回每个会话的结果说明 */
   wakeSessions?: (roles: string[], waitMs?: number) => Promise<string>
+  /** 任务被指定给某个 worker 后回调（TK-156）：main 唤醒休眠的它并注入「已派给你」通知 */
+  onWorkerAssigned?: (taskId: string, workerName: string) => void
   /** 其他已打开项目的概况（TK-138，仅 triage 的 project_peers 用） */
   projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
@@ -413,6 +415,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           title,
           worker: worker === undefined ? undefined : (resolveWorker(worker) ?? '')
         })
+        if (worker && t.status === 'todo' && t.worker) ctx.onWorkerAssigned?.(t.id, t.worker)
         return `已更新任务 ${t.id}（${t.status}）`
       })
   )

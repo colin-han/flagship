@@ -945,3 +945,26 @@ describe('任务挂起 blocked 提示词（TK-159）', () => {
     expect(renderPrompt('architect', vars)).toContain('要等某件事用挂起')
   })
 })
+
+describe('违背用户决定才打回、提交前核对最新补充（TK-160）', () => {
+  it('reviewer：只凭三类依据打回，note 引用原文与文件行号；其余仍为非阻塞意见', () => {
+    const out = renderPrompt('reviewer', vars)
+    expect(out).toContain('明确违背已记录的用户决定')
+    expect(out).toContain('不得凭自己对需求的理解打回')
+    expect(out).toContain('用户在 D-n 补充')
+    expect(out).toContain('`docs/requirements/` 里的**明确条文**')
+    expect(out).toContain('违背用户决定：<引用用户决定的原文')
+    expect(out).toContain('<文件:行号>')
+    expect(out).toContain('转入第 5 步按非阻塞意见处理')
+  })
+  it('worker：merge_request 前重读进展记录与关联讨论并逐条核对', () => {
+    const out = renderPrompt('worker-1', vars)
+    expect(out).toContain('提交前核对用户决定与最新补充')
+    expect(out).toContain('读完**整个进展记录**')
+    expect(out).toContain('`discussion_get`')
+    expect(out).toContain('逐条核对实现是否符合这些补充与结论')
+  })
+  it('architect：用户补充决定时按固定格式写进任务进展记录', () => {
+    expect(renderPrompt('architect', vars)).toContain('用户在 D-n 补充：<原话>')
+  })
+})
