@@ -1,5 +1,6 @@
 import type { ProjectIcon } from './projectIcon'
 import type { ModelPrice } from './cost'
+import type { AutoHibernate } from './hibernate'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -33,12 +34,16 @@ export interface ProjectConfig {
   icon?: ProjectIcon
   /** 防发错项目（TK-136）：除项目名与 slug 外的匹配词，其他窗口的消息提到它们时会提示"是不是发错了项目" */
   keywords?: string[]
+  /** 项目主题色（TK-135，#rrggbb）：缺省按 slug 哈希从预设色稳定分配 */
+  themeColor?: string
   goal: string
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
   worktreeSetup?: WorktreeSetup
   /** 项目级附加提示词（markdown）：common 给所有会话，worker 给所有 worker，其余键按角色名 */
   extraPrompts?: ExtraPrompts
+  /** 项目空闲自动休眠（TK-133）；缺省开启、10 分钟 */
+  autoHibernate?: AutoHibernate
   sessions: SessionConfig[]
 }
 /** 自定义 env profile（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自数据目录下的 .env.local。 */

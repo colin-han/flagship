@@ -61,6 +61,8 @@ import { TriageBridge } from './project/triageBridge'
 import type { QuestionVersion } from '../shared/discussionLog'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
+import { hibernateEnabled, hibernateIdleMin, isProjectHibernated, type AutoHibernate } from '../shared/hibernate'
+import { hibernateBlockers } from './project/hibernate'
 import { setupEnv, WorktreeSetupService } from './git/worktreeSetup'
 import { cleanEnv, configureProfiles, customProfiles, isKnownProfile, parseEnvLocal, profileNames, resolveProfile, BUILTIN_PROFILES } from './session/envProfile'
 import { ensureTrusted as realEnsureTrusted } from './session/trust'
@@ -135,6 +137,8 @@ const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，
 const RELEASE_CHECK_MS = 30_000
 const UNDELIVERED_CHECK_MS = 15_000
 const REVIEW_CHECK_MS = 60_000
+/** session_wake 等待唤醒完成的上限 */
+const WAKE_WAIT_MS = 90_000
 /** 执行时段结束后，负责人仍未释放任务多久就告警 */
 const SCHEDULE_GRACE_MS = 10 * 60_000
 const STALE_CHECK_MS = 15_000
@@ -385,6 +389,9 @@ export class AppController {
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
   private readonly dispatchState = new Map<string, { signature: string; at: number }>()
+  /** 各项目开始连续满足"空闲"条件的时间（TK-133）；条件被打破时移除 */
+  private readonly hibernateIdleSince = new Map<string, number>()
+  private checkingHibernate = false
   private checkingDispatch = false
   private checkingSchedules = false
   private checkingSchedulers = false
@@ -1600,6 +1607,7 @@ export class AppController {
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(checked.length > 0 ? { attachments: checked } : {})
     })
+    for (const m of mentions) this.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
     ctx.bridge.userInput(text, event.seq, mentions, checked)
   }
 
@@ -1727,6 +1735,26 @@ export class AppController {
     const rt = ctx.sessions.list().find((r) => r.name === sessionName)
     if (rt?.status !== 'dormant') return
     ctx.sessions.wake(rt.role).catch((e: unknown) => console.error(`[唤醒] 唤醒 ${sessionName} 失败：`, errMsg(e)))
+  }
+
+  /** session_wake（TK-133）：唤醒休眠会话并等到 idle（最多 WAKE_WAIT_MS）；其他状态直接报告。 */
+  private async wakeAndWait(ctx: ProjectContext, roles: string[], waitMs: number = WAKE_WAIT_MS): Promise<string> {
+    const stateOf = (role: string): SessionRuntime | undefined => ctx.sessions.list().find((r) => r.role === role)
+    for (const role of roles) {
+      const rt = stateOf(role)
+      if (rt) this.wakeSession(ctx, rt.name)
+    }
+    const deadline = Date.now() + waitMs
+    const lines: string[] = []
+    for (const role of roles) {
+      let rt = stateOf(role)
+      while (rt && (rt.status === 'dormant' || rt.status === 'starting') && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500))
+        rt = stateOf(role)
+      }
+      lines.push(rt ? `${rt.name}：${rt.status === 'dormant' || rt.status === 'starting' ? `仍在唤醒中（${rt.status}），稍后再发消息` : `已就绪（${rt.status}）`}` : `${role}：不存在`)
+    }
+    return lines.join('\n')
   }
 
   private flushInjectors(ctx: ProjectContext): void {
@@ -2082,6 +2110,7 @@ export class AppController {
       void this.checkSchedules()
       void this.checkDispatch()
       void this.checkAutoFetch()
+      void this.checkHibernate()
     }, REVIEW_CHECK_MS)
   }
 
@@ -2290,6 +2319,8 @@ export class AppController {
   }
 
   private async reviewTasksOf(ctx: ProjectContext, now: number, intervalMin: number): Promise<void> {
+    // 项目已休眠：例行走查不唤醒任何会话（有新活动时由对应路径唤醒后再走查）
+    if (isProjectHibernated(ctx.sessions.list())) return
     const name = ctx.sessionNames['task-manager']
     const events = await ctx.events.list()
     const lastSeq = events.at(-1)?.seq ?? 0
@@ -2311,6 +2342,70 @@ export class AppController {
       ref: name,
       text: `已向 ${name} 发送例行走查（上次走查后看板有 ${changes} 处变化，${unfinished} 个未完成任务）`
     })
+  }
+
+  // ---- 项目空闲自动休眠（TK-133） ----
+
+  /** 每分钟检查：全部"没活"条件连续满足 idleMin 分钟 → 停止所有空闲会话并标记休眠（唤醒走既有路径）。 */
+  async checkHibernate(now: number = Date.now()): Promise<void> {
+    if (this.checkingHibernate) return
+    this.checkingHibernate = true
+    try {
+      for (const ctx of this.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          await this.hibernateIfIdle(ctx, now)
+        } catch (e) {
+          console.error(`[休眠] 项目 ${ctx.cfg.slug} 判定失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingHibernate = false
+    }
+  }
+
+  private async hibernateIfIdle(ctx: ProjectContext, now: number): Promise<void> {
+    const slug = ctx.cfg.slug
+    if (!hibernateEnabled(ctx.cfg.autoHibernate)) {
+      this.hibernateIdleSince.delete(slug)
+      return
+    }
+    const idleMin = hibernateIdleMin(ctx.cfg.autoHibernate)
+    const sessions = ctx.sessions.list()
+    const own = slug === this.selfProject
+    const busyOperations: string[] = []
+    if (own && this.releaser.state.phase === 'releasing') busyOperations.push('正在发布')
+    if (own && this.updater.state.phase === 'building') busyOperations.push('正在构建自动更新')
+    if (ctx.login.view.profiles.length > 0 || ctx.login.authRequired.size > 0) busyOperations.push('登录流程进行中')
+    if (ctx.sessions.list().some((r) => r.status === 'starting')) busyOperations.push('会话启动 / worktree 初始化中')
+    const discussions = await ctx.board.listDiscussions('answered')
+    const blockers = hibernateBlockers({
+      now,
+      idleMin,
+      tasks: await ctx.board.listTasks(),
+      sessions,
+      pendingInjection: ctx.bridge.pending > 0 || [...ctx.injectors.values()].some((i) => i.pending > 0),
+      lastUserInputAt: (name) => this.ptyHub.lastUserInputAt(name),
+      interventionActive: (name) => this.interventions.isActive(name),
+      busyOperations,
+      answeredDiscussions: discussions.length
+    })
+    if (blockers.length > 0) {
+      this.hibernateIdleSince.delete(slug)
+      return
+    }
+    const since = this.hibernateIdleSince.get(slug) ?? now
+    this.hibernateIdleSince.set(slug, since)
+    if (now - since < idleMin * 60_000) return
+    let n = 0
+    for (const s of sessions) {
+      if (s.status !== 'idle') continue
+      if (await ctx.sessions.hibernate(s.role, '项目空闲自动休眠')) n++
+    }
+    this.hibernateIdleSince.delete(slug)
+    if (n > 0) {
+      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目空闲 ${idleMin} 分钟，已休眠 ${n} 个会话，有新消息时自动唤醒` })
+    }
   }
 
   // ---- 待发布 / 已发布判定（TK-67） ----
@@ -2594,7 +2689,7 @@ export class AppController {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }
   ): Promise<ProjectConfig> {
     const ctx = this.requireBound(windowId)
     return this.serialConfig(ctx, async () => {
@@ -2609,6 +2704,8 @@ export class AppController {
           if (keywords.length > 0) next.keywords = keywords
           else delete next.keywords
         }
+        if (patch.themeColor === null) delete next.themeColor
+        else if (patch.themeColor !== undefined) next.themeColor = patch.themeColor
         if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
         else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
         if (patch.worktreeSetup === null) delete next.worktreeSetup
@@ -2618,6 +2715,8 @@ export class AppController {
           if (normalized) next.extraPrompts = normalized
           else delete next.extraPrompts
         }
+        if (patch.autoHibernate === null) delete next.autoHibernate
+        else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
         return next
       })
       ctx.sessions.setProjectSettings(saved)
@@ -3078,7 +3177,8 @@ export class AppController {
       onMemoryChanged: (role) => void this.refreshPromptOf(ctx, role),
       resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.gitDeps()),
       autoRestartStale: () => this.autoRestartStale(),
-      restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session })
+      restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session }),
+      wakeSessions: (roles, waitMs) => this.wakeAndWait(ctx, roles, waitMs)
     }
   }
 
