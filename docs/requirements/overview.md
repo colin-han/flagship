@@ -58,6 +58,16 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 - **infra 组**：triage、reviewer、task-manager、worker manager 等基础设施会话。左栏默认折叠，折叠时仍显示异常标记。
 - **worker 组**：architect 与 worker-N 等执行实质工作的会话。
+- **watcher 组**（TK-120）：监视型会话，见 3.2.5。
+- **scheduler 组**（TK-111）：计划任务（不是会话），见 3.2.4。
+
+所有会话（含 infra）都可在左栏 ⋯ / 右键菜单的"配置"中修改模型、env profile、context 上限（TK-108）。
+
+**会话生命周期补充**：
+
+- **任务边界重启**（TK-107）：配置或版本落后的 worker（含 architect）不在任务中途重启，等名下没有进行中的任务时再重启；待重启期间不派新任务。infra 会话仍是空闲即重启，但 reviewer 合并进行中不重启。
+- **休眠与自动唤醒**（TK-125）：Claude Code 守护进程会回收空闲约 60 分钟的 bg 会话。app 把这种消失识别为 **dormant（休眠）**：左栏灰色显示，不算异常、不告警。有消息要投递、要派单、要提交合并请求、计划任务或 watcher 要找它时，先用 `--resume` 唤醒再处理；唤醒失败才告警。限制：agent 之间直接 SendMessage 给休眠会话，app 无法拦截。
+- **终端按需连接**（TK-116）：只为正在看或最近看过的会话保留 `claude attach`（设置 `terminalAttach { idleMin 默认 5, maxResident 默认 3 }`），省内存约 1.3GB。代价：没打开、也没被派活的空闲会话，登录失效要等下次投递或查看时才发现。
 
 ### 3.2.1 任务与讨论状态（2026-11-16）
 
@@ -84,6 +94,31 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - **派单**由 task-manager 负责：用 MCP `worker_list()` 实时查询闲置 worker，按 taskFilter 匹配；architect 建任务后不直接派单（TK-58）。
 - **协作对象实时查询**：提示词不内嵌团队名单，需要联系其他会话时先调用 `agent_list()`（TK-64）。名单变化不会让提示词版本落后；提示词因规则或配置变化落后时，会话在空闲时自动重启（TK-65）。
 - 用户需要回答的问题一律走 `question_to_user` / 讨论，知会用 `message_to_user`（TK-30）。
+- **任务依赖**（TK-127，2026-11-17 用户定）：
+  - 依赖写在结构化字段 `dependsOn`（任务号列表）里，系统会校验引用的任务是否存在、有没有自依赖或循环；
+  - 有依赖的任务**只能由 task-manager 在依赖全部满足（merged / released / done）后派单**，被派的 worker 才能认领，服务端强制；worker 不自行认领带 ⛓ 的任务；
+  - 依赖被取消或出现循环时，task-manager 上报 architect 裁决。
+- **发布授权**：发布默认由用户手动执行（D-9）。用户明确说"某任务完成后发布"时，architect 建发布任务并在合并后运行 `release.sh`；发布前须确认使用的是 develop 上最新的脚本。
+- **代码签名**（TK-117，详见 `docs/signing.md`）：用本机自签名证书 `Flagship Local Signing` 固定签名身份，macOS 隐私授权（网络卷等）跨版本保持。需要用户运行一次 `scripts/setup-signing.sh`；没有证书时回退为 ad-hoc 签名并警告。
+
+### 3.2.4 计划任务 scheduler（TK-110、TK-111、TK-119）
+
+- 用户或 agent 要"定期做某事"时建计划任务，编号 `S-n`，用 5 段 cron 加可选时区（IANA）描述触发规则。存于 `<dataDir>/projects/<slug>/schedulers/`。为与任务的执行时段字段 `schedule` 区分，统一称 scheduler。
+- 到点按模板新建一个普通任务（标题附时间，`createdBy = scheduler:S-n`），交 task-manager 派单。
+- `skipIfOpen`（默认开）：上次生成的任务还没结束就跳过本次。app 关闭期间错过的触发，启动时最多补跑一次。
+- MCP：`scheduler_create / list / get / update / run_now / delete`（delete 是归档）。triage 把"每天 / 每周…做某事"转给 task-manager（指令明确时）或 architect。
+- 界面：左栏 scheduler 分组；详情顶部是摘要卡（规则、状态、下次触发、操作），下面是设置、任务模板和运行记录表格。
+
+### 3.2.5 watcher（TK-120、TK-121、TK-124，D-10、D-11）
+
+- 监视型会话 `kind: watcher`：**不从任务队列取活**（不被派单，`task_claim` 拒绝），可以建任务、通知用户、提问。默认模型 sonnet，context 上限 200k（自动压缩）。
+- 文件：`<dataDir>/projects/<slug>/watchers/<名字>/`，包括 `watch.sh`、`instructions.md`（处理要求）、`watcher.json`（启用 / 批准 / 节流参数）、`history/`（旧版本）。
+- app 常驻运行脚本，按行收集 stdout 合批注入：首行到达后等 30 秒合批，两批之间至少隔 120 秒，每批最多 500 行（超出只保留最新部分并注明省略行数）。watcher 忙时排队。脚本退出按退避重启，连续失败 5 次停住并告警。
+- **审批**：
+  - agent 创建的 watcher 须用户在界面批准后才运行；用户在界面亲自新建的直接运行。
+  - **脚本内容一旦变更（含回退到历史版本），批准即失效、脚本停止，须用户重新批准**（D-11 选 1，TK-124）；只改处理要求或节流参数直接生效。
+- architect 与 worker 可用 `watcher_create / list / get / update / delete` 调整；每次改动都写 history 并在时间线留痕。
+- architect 遇到"持续盯着某日志或状态、出现某情况就处理"的需求时，设计成 watcher。脚本必须轻量：优先 `tail -F` 或事件订阅，轮询间隔不低于 30 秒。
 
 ### 3.2.3 成本面板（TK-72、TK-73，D-6）
 
@@ -107,6 +142,12 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 ### 4.2 内容格式
 
 - 整个过程的官方语言是 **markdown**：讨论、任务书等都以 markdown 保存，展示时渲染。
+- **讨论详情**（TK-112、TK-113、TK-123）：
+  - 问题陈述和每条回复各是一张卡片，用户的回复用不同底色；正文里的标题降级渲染，不比卡片头大；
+  - 默认展开问题陈述、最后一条和待回答的提问，中间各条折叠成一行预览；
+  - "下一个问题"按钮（`⌘⇧↓`）跳到下一个待回答的讨论。
+- **Memory 页面**（TK-109）：在角色 memory 下方只读显示 Claude Code 自动 memory（`~/.claude/projects/<主仓库 slug>/memory/`，按 git 主仓库存，同一仓库所有会话共用）。
+- **重启阻塞定位**（TK-114）：更新重启被未提交输入卡住时，点击右上角提示会跳到并聚焦阻塞的输入框；有多处时依次轮转。
 
 ## 5. 协作流程（目标形态）
 
