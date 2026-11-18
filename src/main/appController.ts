@@ -1630,6 +1630,14 @@ export class AppController {
     return { current: this.termsOf(ctx), others }
   }
 
+  /** 其他已打开项目（绑定了窗口的）的概况：名称、slug、目标摘要、keywords。 */
+  private peersOf(ctx: ProjectContext): Array<{ slug: string; name: string; goal: string; keywords: string[] }> {
+    const openSlugs = new Set(this.bindings.values())
+    return [...this.contexts.values()]
+      .filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug))
+      .map((c) => ({ slug: c.cfg.slug, name: c.cfg.name, goal: c.cfg.goal.replace(/\s+/g, ' ').trim().slice(0, 300), keywords: c.cfg.keywords ?? [] }))
+  }
+
   /**
    * 把一条用户输入改发到另一个已打开项目的主入口：在目标项目写 user_input 事件并交给它的 triage，
    * 并聚焦目标窗口。原项目不留 user_input。图片附件复制到目标项目的附件目录。
@@ -3233,7 +3241,14 @@ export class AppController {
       resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.gitDeps()),
       autoRestartStale: () => this.autoRestartStale(),
       restartSessions: (o) => this.restartSessionsOf(ctx, { ...o, actor: session }),
-      wakeSessions: (roles, waitMs) => this.wakeAndWait(ctx, roles, waitMs)
+      wakeSessions: (roles, waitMs) => this.wakeAndWait(ctx, roles, waitMs),
+      projectPeers: () => this.peersOf(ctx),
+      moveInput: async (inputSeq, targetSlug) => {
+        const windowId = this.windowsOf(ctx.cfg.slug).find((w) => this.deps.host.exists(w))
+        if (windowId === undefined) throw new Error('当前项目没有打开的窗口，无法移动')
+        await this.moveUserInput(windowId, inputSeq, targetSlug)
+        return `用户输入 #${inputSeq} 已移到项目 ${targetSlug}`
+      }
     }
   }
 

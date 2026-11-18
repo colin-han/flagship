@@ -165,6 +165,17 @@ describe('task-manager 调度静默（TK-139）', () => {
   })
 })
 
+describe('triage 防发错项目把关（TK-138）', () => {
+  it('明确属于其他项目时不转发而询问用户；拿不准照常转发；@ 指名与讨论回复不检查', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('project_peers()')
+    expect(out).toContain('input_move')
+    expect(out).toContain('这条消息像是发给')
+    expect(out).toContain('拿不准时照常转发')
+    expect(out).toContain('疑似发错项目，已询问用户')
+  })
+})
+
 describe('watcher 提示词（TK-120）', () => {
   const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, envProfiles: { ...envProfiles, mon: 'claude-official' }, watcherRoles: ['mon'] }
 
