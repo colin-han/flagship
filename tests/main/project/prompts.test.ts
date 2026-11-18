@@ -174,6 +174,12 @@ describe('triage 防发错项目把关（TK-138）', () => {
     expect(out).toContain('拿不准时照常转发')
     expect(out).toContain('疑似发错项目，已询问用户')
   })
+
+  it('TK-148：带 [已确认本项目] 的输入不做此检查', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('[已确认本项目]')
+    expect(out).toContain('不做此检查')
+  })
 })
 
 describe('watcher 提示词（TK-120）', () => {

@@ -183,7 +183,7 @@ export interface FlagshipApi {
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
   /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
-  sendUserInput(text: string, attachments?: Attachment[]): Promise<void>
+  sendUserInput(text: string, attachments?: Attachment[], projectConfirmed?: boolean): Promise<void>
   /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
   costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
   /** 按任务汇总，附调度开销 / 需求与架构 / 未归属。 */

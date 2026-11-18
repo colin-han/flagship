@@ -1609,7 +1609,7 @@ export class AppController {
     await this.requireBound(windowId).board.setDiscussionStatus(id, USER, status)
   }
 
-  async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = []): Promise<void> {
+  async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = [], projectConfirmed = false): Promise<void> {
     const ctx = this.requireBound(windowId)
     const checked = this.checkAttachments(ctx, attachments)
     const mentions = parseMentions(text, ctx.sessionNames)
@@ -1618,10 +1618,11 @@ export class AppController {
       kind: 'user_input',
       text,
       ...(mentions.length > 0 ? { mentions } : {}),
+      ...(projectConfirmed ? { projectConfirmed: true } : {}),
       ...(checked.length > 0 ? { attachments: checked } : {})
     })
     for (const m of mentions) this.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
-    ctx.bridge.userInput(text, event.seq, mentions, checked)
+    ctx.bridge.userInput(text, event.seq, mentions, checked, projectConfirmed)
   }
 
   // ---- 防发错项目（TK-136） ----
@@ -1665,9 +1666,10 @@ export class AppController {
       text,
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(movedFrom !== undefined ? { movedFrom } : {}),
+      projectConfirmed: true, // 改发 / 移来：用户已明确选了目标项目
       ...(copied.length > 0 ? { attachments: copied } : {})
     })
-    target.bridge.userInput(text, event.seq, mentions, copied)
+    target.bridge.userInput(text, event.seq, mentions, copied, true)
     this.deps.host.focus(targetWindow)
   }
 
@@ -2656,7 +2658,7 @@ export class AppController {
     if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
     if (movedInputs(events).has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已移到其他项目，不能重发`)
     await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
-    ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames), input.attachments)
+    ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames), input.attachments, input.projectConfirmed === true)
   }
 
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----

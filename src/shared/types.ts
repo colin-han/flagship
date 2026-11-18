@@ -240,6 +240,8 @@ export interface FlagshipEvent {
   movedTo?: string
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
   movedFrom?: string
+  /** user_input 事件：用户发送时已确认目标项目（确认框选了"仍发到本项目"、改发 / 移来的消息）；triage 不再做防发错项目检查 */
+  projectConfirmed?: boolean
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
   text: string
