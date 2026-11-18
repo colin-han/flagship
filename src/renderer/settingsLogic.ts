@@ -1,5 +1,6 @@
 import type { SettingsView } from '@shared/ipc'
 import type { CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '@shared/types'
+import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
 export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'enabled'>; label: string; unit: string }> = [
   { key: 'intervalSec', label: '巡检间隔', unit: '秒' },
@@ -26,6 +27,8 @@ export interface SettingsForm {
   autoUpdate: boolean
   autoRestartStaleSessions: boolean
   backgroundStatusLine: boolean
+  /** 会话中禁用的插件，一行一个 */
+  disabledPlugins: string
   preventIdleSleep: boolean
   sleepGuardNotBeforeHours: string
   selfProject: string
@@ -48,6 +51,7 @@ export function formOf(view: SettingsView): SettingsForm {
     autoUpdate: s.autoUpdate ?? true,
     autoRestartStaleSessions: s.autoRestartStaleSessions ?? true,
     backgroundStatusLine: s.backgroundStatusLine ?? false,
+    disabledPlugins: disabledSessionPlugins(s.disabledSessionPlugins).join('\n'),
     preventIdleSleep: s.preventIdleSleep ?? true,
     sleepGuardNotBeforeHours: s.sleepGuardNotBeforeHours === undefined ? '' : String(s.sleepGuardNotBeforeHours),
     selfProject: s.selfProject ?? '',
@@ -97,6 +101,9 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   }
   if (!f.watchdogEnabled) wd['enabled'] = false
   if (f.defaultModel.trim() !== '' && !/^[A-Za-z0-9][\w.:[\]-]{0,99}$/.test(f.defaultModel.trim())) errors['defaultModel'] = '模型名不合法'
+  const plugins = [...new Set(f.disabledPlugins.split('\n').map((l) => l.trim()).filter((l) => l !== ''))]
+  const badPlugin = plugins.find((p) => !PLUGIN_ID_RE.test(p))
+  if (badPlugin !== undefined) errors['disabledPlugins'] = `插件名 ${badPlugin} 不合法，应为 name@marketplace`
   if (Object.keys(errors).length > 0) return { patch: {}, errors }
 
   const text = (key: 'selfProject' | 'claudePath' | 'defaultModel', v: string): void => {
@@ -109,6 +116,9 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
   if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null
   if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null
+  if (JSON.stringify(plugins) !== JSON.stringify(disabledSessionPlugins(cur.disabledSessionPlugins))) {
+    patch.disabledSessionPlugins = JSON.stringify(plugins) === JSON.stringify(DEFAULT_DISABLED_SESSION_PLUGINS) ? null : plugins
+  }
   text('selfProject', f.selfProject)
   text('claudePath', f.claudePath)
   text('defaultModel', f.defaultModel)

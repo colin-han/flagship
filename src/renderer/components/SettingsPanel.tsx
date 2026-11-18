@@ -248,6 +248,9 @@ export function SettingsPanel(): React.JSX.Element {
               后台会话跟随用户配置的状态栏（默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到） <Effect kind={eff('backgroundStatusLine')} />
             </span>
           </label>
+          <Row label="会话中禁用的插件（一行一个，name@marketplace）" effect={eff('disabledSessionPlugins')} error={errors['disabledPlugins']} hint="只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；重启会话后生效。清空 = 不禁用任何插件">
+            <textarea rows={3} value={form.disabledPlugins} onChange={(e) => patchForm({ disabledPlugins: e.target.value })} placeholder="cc-plugin-you-should-know@builtin" />
+          </Row>
           <Row label="claude 可执行文件路径" effect={eff('claudePath')} hint="留空 = 自动查找">
             <input value={form.claudePath} onChange={(e) => patchForm({ claudePath: e.target.value })} placeholder="/usr/local/bin/claude" />
           </Row>

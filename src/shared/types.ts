@@ -410,6 +410,8 @@ export interface AppSettings {
   autoRestartStaleSessions?: boolean
   /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
   backgroundStatusLine?: boolean
+  /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */
+  disabledSessionPlugins?: string[]
   /** 有未完成任务时阻止系统空闲休眠（默认 true）；TK-98 */
   preventIdleSleep?: boolean
   /** 被释放（暂停）的任务 notBefore 距现在超过多少小时就不计入"未完成"（默认 2）；TK-98 */
