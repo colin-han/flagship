@@ -7,7 +7,7 @@ import { versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { ProjectIconView } from './ProjectIconView'
-import { memoryRef, workerRef } from './labels'
+import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherRolesOf, watcherState } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { useNow } from '../useNow'
@@ -16,7 +16,7 @@ import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
 import { sleepGuardView } from '../sleepGuardView'
-import { clampMenuPosition, freshRestartConfirm, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
+import { clampMenuPosition, DETAIL_CONFIG_LABEL, freshRestartConfirm, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
 import { countNeedsUser } from '../storeLogic'
@@ -24,7 +24,7 @@ import { progressText } from '../restartDialogLogic'
 import { isEmptyDraft } from '../mainDraft'
 import { dotStatus, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { longRunBadge, mergingText } from '../loadLogic'
-import { GROUP_LABEL, GROUP_ORDER, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
+import { GROUP_LABEL, GROUP_ORDER, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   busy: '忙碌',
@@ -351,12 +351,14 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   )
 }
 
-function GroupHeader({ group, sessions, collapsed, onToggle, onMenu }: {
+function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
   group: RoleGroup
   sessions: SessionRuntime[]
   collapsed: boolean
   onToggle(): void
   onMenu(anchor: { x: number; y: number }): void
+  /** 组头的＋（仅 worker 组：新增 worker） */
+  onAdd?: () => void
 }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const { total, abnormal, busy } = summarize(sessions)
@@ -381,6 +383,11 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu }: {
         </span>
       ) : null}
     </button>
+    {onAdd ? (
+      <button type="button" className="group-menu-btn" aria-label="新增 worker" title="＋ 新增 worker" data-testid="add-worker" onClick={onAdd}>
+        ＋
+      </button>
+    ) : null}
     <button
       type="button"
       className="group-menu-btn"
@@ -400,6 +407,7 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu }: {
 function SessionGroups({ slug, sessions: all }: { slug: string; sessions: SessionRuntime[] }): React.JSX.Element {
   const watcherRoles = watcherRolesOf(useStore((st) => st.projects.find((p) => p.slug === slug)))
   const sessions = all.filter((s) => !watcherRoles.has(s.role))
+  const openDetail = useStore((st) => st.openDetail)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const [groupMenu, setGroupMenu] = useState<{ group: RoleGroup; x: number; y: number } | null>(null)
@@ -418,9 +426,9 @@ function SessionGroups({ slug, sessions: all }: { slug: string; sessions: Sessio
   return (
     <>
       {GROUP_ORDER.map((g) =>
-        groups[g].length === 0 ? null : (
+        groups[g].length === 0 && groupAddRef(g) === undefined ? null : (
           <div key={g} className="session-group">
-            <GroupHeader group={g} sessions={groups[g]} collapsed={current.collapsed[g]} onToggle={() => toggle(g)} onMenu={(a) => setGroupMenu({ group: g, ...a })} />
+            <GroupHeader group={g} sessions={groups[g]} collapsed={current.collapsed[g]} onToggle={() => toggle(g)} onMenu={(a) => setGroupMenu({ group: g, ...a })} onAdd={groupAddRef(g) === undefined ? undefined : () => openDetail(NEW_WORKER_REF)} />
             {current.collapsed[g] ? null : groups[g].map((s) => <SessionRow key={s.name} session={s} menuOpen={menu?.session.name === s.name} onMenu={setMenu} />)}
           </div>
         )
@@ -513,7 +521,7 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
           anchor={menu}
           items={[
             { label: '详情', onClick: () => openDetail(watcherRef(menu.name)) },
-            { label: '配置（模型 / context 上限）', onClick: () => openDetail(workerRef(menu.sessionName)) },
+            { label: DETAIL_CONFIG_LABEL, onClick: () => openDetail(workerRef(menu.sessionName)) },
             { label: '重启会话', onClick: () => void sessionAction(menu.name, 'restart') }
           ]}
           onClose={closeMenu}

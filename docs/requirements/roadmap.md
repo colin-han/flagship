@@ -14,7 +14,7 @@ MVP0 已实现并在用自身驱动开发：
 | 会话 | `claude --bg` 托管四个会话（triage / architect / worker-1 / reviewer），`claude agents --json` 轮询忙闲，`claude attach` + node-pty 挂载终端；env profile 经 `--settings env` 注入并做启动自检 |
 | MCP | 本地 HTTP MCP 服务：讨论、任务、合并、`post_to_user`、`project_info`、`session_hello`、`route_note` |
 | 编排 | 新项目表单 → worktree → 信任预置 → D-1 → 启动会话；triageBridge 把主入口输入与讨论回复注入 triage |
-| 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏讨论/任务/Workers 三段 + 详情抽屉 |
+| 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏讨论/任务/Git 三段（Workers 已并入左栏 Worker 组，TK-141）+ 详情抽屉 |
 | 交付 | `electron-builder` macOS arm64 打包、`scripts/install-local.sh` 本地安装 |
 | 质量 | vitest 单测覆盖 main 进程存储/git/会话/MCP 与部分渲染逻辑；ESLint 0 error |
 

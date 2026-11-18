@@ -82,7 +82,7 @@ export function parseStoredWidth(raw: string | null): number | null {
 }
 
 /** 这些元素上的 mousedown 不触发"点击外部收起"：面板自身，以及会切换详情的入口。 */
-export const DRAWER_KEEP_SELECTOR = '.drawer, .board-slot .item, .board-slot .add-worker, .event-ref'
+export const DRAWER_KEEP_SELECTOR = '.drawer, [data-testid="add-worker"], .board-slot .item, .event-ref'
 
 /** 贴右栏模式：整个右栏（含空白处与分组标题）都不算"面板外"，点右栏条目直接切换内容。 */
 export const DRAWER_KEEP_SELECTOR_BESIDE = '.drawer, .board-slot, .event-ref'
