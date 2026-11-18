@@ -647,3 +647,13 @@ button, select, textarea { font: inherit; color: inherit; }
 .watcher-throttle input { width: 9em; }
 .wf-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 12px; }
 .task-comments { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+
+/* 讨论问题陈述的历史版本（TK-131） */
+.qhistory { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border, #444); font-size: 12px; }
+.qhistory-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.qhistory-list li { margin-bottom: 4px; }
+.qhistory-reason { color: var(--muted, #999); margin-left: 1.2em; }
+.qhistory .link-btn.active { font-weight: 700; text-decoration: underline; }
+.qdiff { margin: 4px 0 0; padding: 6px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; background: rgba(127, 127, 127, 0.1); font-size: 12px; }
+.qdiff-add { background: rgba(60, 180, 90, 0.22); }
+.qdiff-del { background: rgba(220, 70, 70, 0.22); text-decoration: line-through; }

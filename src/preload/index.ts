@@ -21,6 +21,7 @@ const api: FlagshipApi = {
   ptyResize: (name, cols, rows) => ipcRenderer.invoke(IPC.ptyResize, name, cols, rows),
   listEvents: (afterSeq) => ipcRenderer.invoke(IPC.listEvents, afterSeq),
   listDiscussions: () => ipcRenderer.invoke(IPC.listDiscussions),
+  discussionQuestionHistory: (id) => ipcRenderer.invoke(IPC.discussionQuestionHistory, id),
   listTasks: () => ipcRenderer.invoke(IPC.listTasks),
   replyDiscussion: (id, body, status) => ipcRenderer.invoke(IPC.replyDiscussion, id, body, status),
   setDiscussionStatus: (id, status) => ipcRenderer.invoke(IPC.setDiscussionStatus, id, status),

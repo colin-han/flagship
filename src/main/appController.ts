@@ -57,6 +57,7 @@ import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, ren
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from './project/workers'
 import { isWorker, roleGroup, validateWorkerName } from '../shared/roles'
 import { TriageBridge } from './project/triageBridge'
+import type { QuestionVersion } from '../shared/discussionLog'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from './session/claudeCli'
 import { normalizeExtraPrompts } from '../shared/extraPrompts'
 import { setupEnv, WorktreeSetupService } from './git/worktreeSetup'
@@ -1562,6 +1563,11 @@ export class AppController {
 
   async listDiscussions(windowId: WindowId): Promise<Discussion[]> {
     return this.requireBound(windowId).board.listDiscussions()
+  }
+
+  /** 讨论问题陈述的历史版本（TK-131，只读）。 */
+  async discussionQuestionHistory(windowId: WindowId, id: string): Promise<QuestionVersion[]> {
+    return this.requireBound(windowId).board.questionHistory(id)
   }
 
   async listTasks(windowId: WindowId): Promise<Task[]> {

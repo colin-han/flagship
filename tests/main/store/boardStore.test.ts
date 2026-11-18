@@ -569,3 +569,67 @@ describe('任务依赖 dependsOn（TK-127）', () => {
     expect((await board.claimTask('TK-1', 'anyone', 'task/TK-1-a')).status).toBe('in_progress')
   })
 })
+
+describe('修改问题陈述 editQuestion（TK-131）', () => {
+  const mkD = (body = '原问题第一行\n原问题第二行'): Promise<{ id: string }> => board.createDiscussion({ title: '议题', body, needsUser: false, createdBy: 'architect' })
+
+  it('只替换问题陈述，讨论记录区一字不改；同次写入追加说明留言（作者是调用者）；版本号 +1', async () => {
+    await mkD()
+    await board.replyDiscussion('D-1', 'worker-1', '我的意见 A')
+    const before = (await board.getDiscussion('D-1')).body
+    const logBefore = before.slice(before.indexOf('## 讨论记录'))
+    const d = await board.editQuestion('D-1', 'worker-1', '新问题', '第二个问题已不存在（见 TK-9）')
+    expect(d.questionVersion).toBe(2)
+    const after = (await board.getDiscussion('D-1')).body
+    expect(after.startsWith('新问题\n\n## 讨论记录')).toBe(true)
+    expect(after).toContain(logBefore.trimEnd()) // 原有留言原文保留
+    expect(after).toContain('· worker-1\n\n已修改问题陈述（v2）：第二个问题已不存在（见 TK-9）')
+    expect(after).not.toContain('原问题第一行')
+    const again = await board.editQuestion('D-1', 'architect', '更新后的问题', '再改一次')
+    expect(again.questionVersion).toBe(3)
+    expect((await board.getDiscussion('D-1')).body).toContain('已修改问题陈述（v3）：再改一次')
+  })
+
+  it('reason 为空 / 问题为空 / 内容没变 / 已定论 / 不存在的讨论：拒绝，且不改任何东西', async () => {
+    await mkD()
+    const orig = (await board.getDiscussion('D-1')).body
+    await expect(board.editQuestion('D-1', 'w', '新', '  ')).rejects.toThrow('reason')
+    await expect(board.editQuestion('D-1', 'w', '   ', '原因')).rejects.toThrow('不能为空')
+    await expect(board.editQuestion('D-1', 'w', '原问题第一行\n原问题第二行', '原因')).rejects.toThrow('相同')
+    await expect(board.editQuestion('D-9', 'w', '新', '原因')).rejects.toThrow('不存在')
+    await board.setDiscussionStatus('D-1', 'architect', 'settled')
+    await expect(board.editQuestion('D-1', 'w', '新', '原因')).rejects.toThrow('已定论')
+    const now = await board.getDiscussion('D-1')
+    expect(now.body).toBe(orig)
+    expect(now.questionVersion).toBeUndefined()
+    expect(await board.questionHistory('D-1')).toEqual([])
+  })
+
+  it('历史版本：保存被替换的旧版本全文、作者、时间、reason；按版本号升序；没改过为空', async () => {
+    await mkD('v1 的问题陈述')
+    expect(await board.questionHistory('D-1')).toEqual([])
+    await board.editQuestion('D-1', 'worker-1', 'v2 的问题陈述', '原因一')
+    await board.editQuestion('D-1', 'worker-2', 'v3 的问题陈述', '原因二')
+    const h = await board.questionHistory('D-1')
+    expect(h.map((v) => [v.version, v.editedBy, v.reason, v.question])).toEqual([
+      [1, 'worker-1', '原因一', 'v1 的问题陈述'],
+      [2, 'worker-2', '原因二', 'v2 的问题陈述']
+    ])
+    expect(Number.isNaN(Date.parse(h[0].editedAt))).toBe(false)
+    // history 目录不会被当成讨论
+    expect((await board.listDiscussions()).map((d) => d.id)).toEqual(['D-1'])
+    await expect(board.questionHistory('D-7')).rejects.toThrow('不存在')
+  })
+
+  it('没有任何接口能改已有留言：replyDiscussion 只追加；BoardStore 不暴露整体改写 body 的公开方法', async () => {
+    await mkD()
+    await board.replyDiscussion('D-1', 'user', '留言一')
+    await board.replyDiscussion('D-1', 'w', '留言二')
+    const body = (await board.getDiscussion('D-1')).body
+    expect(body.indexOf('留言一')).toBeLessThan(body.indexOf('留言二'))
+    // 没有"整体改写 body / 改某条留言"的入口：修改只能走 editQuestion（只动问题陈述）
+    const names = Object.getOwnPropertyNames(BoardStore.prototype)
+    expect(names.filter((n) => /^(update|rewrite|replace|edit|set)(Discussion(Body)?|Entry|Reply|Comment)$/.test(n) && n !== 'setDiscussionStatus' && n !== 'setDiscussionPinned')).toEqual([])
+    expect(names).toContain('editQuestion')
+  })
+})

@@ -23,6 +23,7 @@ import type {
   WorktreeSetup
 } from './types'
 import type { GateView } from './restartGate'
+import type { QuestionVersion } from './discussionLog'
 import type { LoginAction, LoginView } from './login'
 import type { RestartProgress, RestartReport, RestartScope } from './restartPlan'
 import type { LoadingState } from './loading'
@@ -173,6 +174,8 @@ export interface FlagshipApi {
   setTerminalViewed(name: string | null): Promise<void>
   listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
   listDiscussions(): Promise<Discussion[]>
+  /** 讨论问题陈述被改掉的历史版本（TK-131），按版本号升序 */
+  discussionQuestionHistory(id: string): Promise<QuestionVersion[]>
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
@@ -366,6 +369,7 @@ export const IPC = {
   ptyResize: 'flagship:ptyResize',
   listEvents: 'flagship:listEvents',
   listDiscussions: 'flagship:listDiscussions',
+  discussionQuestionHistory: 'flagship:discussionQuestionHistory',
   listTasks: 'flagship:listTasks',
   replyDiscussion: 'flagship:replyDiscussion',
   setDiscussionStatus: 'flagship:setDiscussionStatus',

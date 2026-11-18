@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { defaultExpanded, isEntryExpanded, isUserAuthor, parseDiscussionBody, previewText, relativeTime, scrollTargetIndex, setAllOverrides } from '@shared/discussionLog'
+import type { QuestionVersion } from '@shared/discussionLog'
+import { defaultExpanded, editedVersionOf, isEntryExpanded, isUserAuthor, lineDiff, parseDiscussionBody, previewText, relativeTime, scrollTargetIndex, setAllOverrides } from '@shared/discussionLog'
 import { Markdown } from './Markdown'
 import { useNow } from '../useNow'
 
@@ -14,7 +15,7 @@ export function authorHue(name: string): number {
 const manualToggles = new Map<string, Map<number, boolean>>()
 
 /** 讨论正文：问题陈述一张卡片（可折叠）+ 每条记录一张卡片，用户回复有不同底色；打开时滚到待回答的提问。 */
-export function DiscussionLog({ id, body, status }: { id: string; body: string; status: string }): React.JSX.Element {
+export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: string; body: string; status: string; questionVersion?: number }): React.JSX.Element {
   const parsed = parseDiscussionBody(body)
   const now = useNow()
   const targetRef = useRef<HTMLDivElement>(null)
@@ -22,6 +23,30 @@ export function DiscussionLog({ id, body, status }: { id: string; body: string; 
   const [, setRev] = useState(0)
   const rerender = (): void => setRev((v) => v + 1)
   const target = parsed ? scrollTargetIndex(parsed.entries, status) : -1
+  // 问题陈述的历史版本（TK-131）：被改过（v2 起）才加载；selected = 正在查看的历史版本号，null = 面板收起
+  // 加载结果带上 (讨论, 版本) 标记：切换讨论 / 版本变化后旧结果自动失效，不需要在 effect 里同步 setState
+  const [loaded, setLoaded] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
+  const [selection, setSelection] = useState<{ key: string; version: number | 'open' } | null>(null)
+  const [mode, setMode] = useState<'diff' | 'full'>('diff')
+  const questionRef = useRef<HTMLElement>(null)
+  const historyKey = `${id}:${questionVersion}`
+  useEffect(() => {
+    if (questionVersion <= 1) return
+    let alive = true
+    window.flagship
+      .discussionQuestionHistory(id)
+      .then((items) => alive && setLoaded({ key: historyKey, items }))
+      .catch(() => alive && setLoaded({ key: historyKey, items: [] }))
+    return () => {
+      alive = false
+    }
+  }, [id, questionVersion, historyKey])
+  const history = loaded?.key === historyKey ? loaded.items : []
+  const sel = selection?.key === historyKey ? selection.version : null
+  const selected = sel === 'open' ? (history.at(-1)?.version ?? null) : sel // null = 面板收起
+  const panelOpen = sel !== null
+  const setSelected = (v: number | null): void => setSelection(v === null ? null : { key: historyKey, version: v })
+  const viewing = history.find((v) => v.version === selected)
 
   // 只在打开某个讨论时滚动一次；之后新回复不抢走用户的阅读位置。
   useEffect(() => {
@@ -42,13 +67,62 @@ export function DiscussionLog({ id, body, status }: { id: string; body: string; 
 
   return (
     <div className="dlog" data-testid="discussion-log">
-      <section className="dcard dcard-question" data-testid="question-card">
+      <section ref={questionRef} className="dcard dcard-question" data-testid="question-card">
         <header className="dcard-head">
           <span className="dcard-author">问题</span>
+          {questionVersion > 1 ? (
+            <button type="button" className="link-btn" data-testid="question-edited" title="问题陈述被修改过：点击查看历史版本" onClick={() => setSelection(panelOpen ? null : { key: historyKey, version: 'open' })}>
+              已修改 · v{questionVersion}
+            </button>
+          ) : null}
         </header>
         <div className="dcard-body">
           <Markdown>{parsed.question === '' ? '（无问题陈述）' : parsed.question}</Markdown>
         </div>
+        {panelOpen ? (
+          <div className="qhistory" data-testid="question-history">
+            <ul className="qhistory-list">
+              {history.map((v) => (
+                <li key={v.version}>
+                  <button type="button" className={`link-btn${v.version === selected ? ' active' : ''}`} onClick={() => setSelected(v.version)}>
+                    v{v.version}
+                  </button>{' '}
+                  <span className="dcard-time">
+                    {new Date(v.editedAt).toLocaleString()} · {v.editedBy}
+                  </span>
+                  <div className="qhistory-reason">{v.reason}</div>
+                </li>
+              ))}
+              <li>
+                <strong>v{questionVersion}</strong> <span className="dcard-time">（当前）</span>
+              </li>
+            </ul>
+            {viewing ? (
+              <div className="qhistory-view">
+                <div className="dlog-tools">
+                  <button type="button" className={`link-btn${mode === 'diff' ? ' active' : ''}`} onClick={() => setMode('diff')}>
+                    与当前版本的差异
+                  </button>
+                  <button type="button" className={`link-btn${mode === 'full' ? ' active' : ''}`} onClick={() => setMode('full')}>
+                    v{viewing.version} 全文
+                  </button>
+                </div>
+                {mode === 'full' ? (
+                  <Markdown>{viewing.question}</Markdown>
+                ) : (
+                  <pre className="qdiff" data-testid="question-diff">
+                    {lineDiff(viewing.question, parsed.question).map((l, k) => (
+                      <div key={k} className={`qdiff-${l.kind}`}>
+                        {l.kind === 'add' ? '+ ' : l.kind === 'del' ? '- ' : '  '}
+                        {l.text}
+                      </div>
+                    ))}
+                  </pre>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </section>
       {parsed.entries.length === 0 ? <div className="empty-hint">还没有讨论记录</div> : null}
       {parsed.entries.length > 1 ? (
@@ -74,6 +148,21 @@ export function DiscussionLog({ id, body, status }: { id: string; body: string; 
             {expanded ? (
               <div className="dcard-body entry-body">
                 <Markdown>{e.body === '' ? '（空）' : e.body}</Markdown>
+                {editedVersionOf(e.body) !== undefined ? (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    data-testid="jump-to-diff"
+                    onClick={() => {
+                      // 该留言对应修改前的版本是 v<n-1>：打开历史面板并显示它与当前版本的差异，滚到问题卡片
+                      setSelected((editedVersionOf(e.body) as number) - 1)
+                      setMode('diff')
+                      questionRef.current?.scrollIntoView({ block: 'start' })
+                    }}
+                  >
+                    查看这次修改的差异
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="dcard-preview" onClick={() => toggle(i)}>
