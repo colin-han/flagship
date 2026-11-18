@@ -234,6 +234,14 @@ export interface Attachment {
   path: string
   mime: string
 }
+/** 用户回复主入口里某条消息时的引用快照（TK-147）：excerpt 是原文前 200 字，原消息之后被折叠或归档也能显示。 */
+export interface ReplyTo {
+  seq: number
+  actor: string
+  /** 原消息时间（ISO），用于引用前缀 */
+  ts?: string
+  excerpt: string
+}
 export interface FlagshipEvent {
   seq: number
   ts: string
@@ -250,6 +258,8 @@ export interface FlagshipEvent {
   movedTo?: string
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
   movedFrom?: string
+  /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */
+  replyTo?: ReplyTo
   /** user_input 事件：用户发送时已确认目标项目（确认框选了"仍发到本项目"、改发 / 移来的消息）；triage 不再做防发错项目检查 */
   projectConfirmed?: boolean
   /** user_input 事件：随消息发送的图片附件 */

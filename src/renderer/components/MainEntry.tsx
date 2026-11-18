@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
@@ -11,13 +11,14 @@ import { useRestartBlocker } from '../useRestartBlocker'
 import { imagePlaceholder, validateAttachment } from '@shared/attachments'
 import { composerPlaceholder, formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { canMoveInput, movedInputs } from '@shared/moveInput'
+import { isReplyable, replyIndex, replyToOf } from '@shared/reply'
 import { ProjectIconView } from './ProjectIconView'
 import { useNow } from '../useNow'
 import { pendingApprovalSeqs, watcherEventAction } from '../watcherLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
-import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage } from '../mainDraft'
+import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { applyMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -138,6 +139,17 @@ function MentionPicker({
   )
 }
 
+/** 回复相关的共享状态（TK-147）：消息行的"↩ 回复"、气泡引用块跳转、"N 条回复"，经 context 传给折叠组里的行。 */
+interface ReplyCtxValue {
+  onReply(e: FlagshipEvent): void
+  jumpTo(seq: number): void
+  /** 当前高亮的消息 seq（跳转后 2 秒） */
+  highlight: number | null
+  /** 原消息 seq → 回复它的 user_input seq（按时间顺序） */
+  replies: ReadonlyMap<number, number[]>
+}
+const ReplyCtx = createContext<ReplyCtxValue>({ onReply: () => undefined, jumpTo: () => undefined, highlight: null, replies: new Map() })
+
 /** 提问卡片：标题、提问者、讨论状态；待回答时可"去回答"（打开讨论详情），其余状态按讨论状态标注（已回答 / 讨论中 / 已定论）。 */
 function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
@@ -207,11 +219,19 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   const watcherNames = watchers.map((w) => w.name)
   const cls = kindClass(event.kind, level)
   const watcherAction = watcherEventAction(event, watchers)
+  const reply = useContext(ReplyCtx)
+  const repliedBy = reply.replies.get(event.seq)
+  const jumpIdx = useRef(0)
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), watcherNames) : null
   const summary = event.text.split('\n')[0]
   return (
-    <div className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}`}>
+    <div id={`ev-${event.seq}`} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}`}>
+      {event.replyTo ? (
+        <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
+          <span className="reply-quote-actor">↩ {event.replyTo.actor}</span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
+        </button>
+      ) : null}
       <div className="event-head">
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
@@ -221,6 +241,25 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         {event.kind === 'user_input' && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
         {event.kind === 'user_input' && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
         {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
+        {repliedBy && repliedBy.length > 0 ? (
+          <button
+            type="button"
+            className="reply-count"
+            data-testid="reply-count"
+            title="依次跳到这些回复"
+            onClick={() => {
+              reply.jumpTo(repliedBy[jumpIdx.current % repliedBy.length])
+              jumpIdx.current += 1
+            }}
+          >
+            {repliedBy.length} 条回复
+          </button>
+        ) : null}
+        {isReplyable(event) && movedTo === undefined ? (
+          <button type="button" className="reply-btn" data-testid="reply-btn" title="回复这条消息" onClick={() => reply.onReply(event)}>
+            ↩ 回复
+          </button>
+        ) : null}
         {watcherAction ? (
           <button type="button" className="btn small watcher-event-btn" data-testid="watcher-event-btn" onClick={() => openDetail(watcherRef(watcherAction.name))}>
             {watcherAction.label}
@@ -289,6 +328,9 @@ export function MainEntry(): React.JSX.Element {
       return next
     })
   const sendUserInput = useStore((s) => s.sendUserInput)
+  const replies = useMemo(() => replyIndex(events), [events])
+  const [highlight, setHighlight] = useState<number | null>(null)
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   // 草稿（文本、光标、待发送的图片）存在 store 里，按项目区分：切换到会话终端再回来、重启 app 后都还在（TK-68）。
   const slug = useStore((s) => s.currentSlug) ?? ''
@@ -338,9 +380,27 @@ export function MainEntry(): React.JSX.Element {
     })
   }
   const [sending, setSending] = useState(false)
+  const reply: DraftReply | undefined = mainDraft.reply
+  const startReply = (e: FlagshipEvent): void => {
+    const snap = replyToOf(e)
+    patchDraft(slug, { reply: { seq: snap.seq, actor: snap.actor, ts: snap.ts, excerpt: snap.excerpt, kind: e.kind, ...(e.kind === 'question_to_user' && e.ref ? { ref: e.ref } : {}) } })
+    requestAnimationFrame(() => taRef.current?.focus())
+  }
+  const jumpTo = (seq: number): void => {
+    const el = document.getElementById(`ev-${seq}`)
+    if (!el) return // 原消息不在当前列表（折叠组里或已不在加载范围）：只显示引用块
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    if (highlightTimer.current) clearTimeout(highlightTimer.current)
+    setHighlight(seq)
+    highlightTimer.current = setTimeout(() => setHighlight(null), 2000)
+  }
+  useEffect(() => () => {
+    if (highlightTimer.current) clearTimeout(highlightTimer.current)
+  }, [])
+  const replyCtx = useMemo<ReplyCtxValue>(() => ({ onReply: startReply, jumpTo, highlight, replies }), [highlight, replies]) // eslint-disable-line react-hooks/exhaustive-deps
   const [sendError, setSendError] = useState<string | null>(null)
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
-  const dirty = draft.trim() !== '' || images.length > 0 || sending
+  const dirty = draft.trim() !== '' || images.length > 0 || reply !== undefined || sending
   const blockingProps = useRestartBlocker('main-entry', dirty)
 
   // 挂载时恢复：载入持久化的草稿（store 里没有时），把没有缩略图的图片读回（恢复自 localStorage），
@@ -467,7 +527,16 @@ export function MainEntry(): React.JSX.Element {
       const result = await guardedSend({
         text,
         confirm: confirmMisdirect,
-        send: (confirmed) => sendUserInput(text, attachments, confirmed),
+        send: async (confirmed) => {
+          // 回复提问卡片 = 在对应讨论里回复，不走 triage
+          if (reply?.kind === 'question_to_user' && reply.ref) {
+            if (attachments.length > 0) throw new Error('回复提问卡片暂不支持图片')
+            await window.flagship.replyDiscussion(reply.ref, text)
+            await useStore.getState().refreshBoard()
+            return
+          }
+          await sendUserInput(text, attachments, confirmed, reply?.seq)
+        },
         forward: (slug) => window.flagship.forwardUserInput(slug, text, attachments)
       })
       if (result === 'cancelled') return // 取消：保留草稿
@@ -482,6 +551,7 @@ export function MainEntry(): React.JSX.Element {
   }
 
   return (
+    <ReplyCtx.Provider value={replyCtx}>
     <div className="main-entry">
       {misdirectDialog}
       <UpdateBanner />
@@ -511,6 +581,17 @@ export function MainEntry(): React.JSX.Element {
         )}
       </div>
       <div className="composer">
+        {reply ? (
+          <div className="reply-bar" data-testid="reply-bar">
+            <span className="reply-bar-text">
+              回复 <b>{reply.actor}</b> · {reply.excerpt.split('\n')[0].slice(0, 80)}
+              {reply.kind === 'question_to_user' ? '（将回复到对应讨论）' : ''}
+            </span>
+            <button type="button" className="reply-bar-close" aria-label="取消回复" onClick={() => patchDraft(slug, { reply: undefined })}>
+              ×
+            </button>
+          </div>
+        ) : null}
         {sendError ? <div className="composer-error">{sendError}</div> : null}
         {pasteError ? <div className="composer-error">{pasteError}</div> : null}
         <AttachmentStrip images={images} onRemove={removeImage} />
@@ -575,5 +656,6 @@ export function MainEntry(): React.JSX.Element {
         </button>
       </div>
     </div>
+    </ReplyCtx.Provider>
   )
 }
