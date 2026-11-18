@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '@shared/types'
-import { classifyEvents, errorLabel, groupTimeline, summarizeGroup } from '../../src/renderer/timelineGroups'
+import { classifyEvents, errorLabel, foldedNotices, groupTimeline, summarizeGroup } from '../../src/renderer/timelineGroups'
 
 let seq = 0
 const ev = (
@@ -264,5 +264,33 @@ describe('TK-45 告警分级与口径一致', () => {
     expect(l('巡检：意外离线：会话已离线')).toBe('意外离线')
     expect(l('x', 'session_env_mismatch')).toBe('环境自检不一致')
     expect(l('一个很长很长很长很长很长很长的未知错误文本')).toBe('一个很长很长很长很长很长很长的未…')
+  })
+})
+
+describe('重复通知折叠（TK-139）', () => {
+  const notice = (min: number, text: string, actor = 'tm'): FlagshipEvent => ev('message_to_user', text, undefined, `2026-02-01T12:${String(min).padStart(2, '0')}:00Z`, { actor })
+
+  it('同一 actor、10 分钟内标题相同：只展开最新一条，前面的并入折叠组', () => {
+    reset()
+    const events = [notice(0, '## 调度结果\n本次不派单'), notice(3, '## 调度结果\n仍不派单'), notice(6, '## 调度结果\n派给 w1')]
+    expect([...foldedNotices(events)]).toEqual([1, 2])
+    const items = groupTimeline(events)
+    expect(items.map((i) => i.type)).toEqual(['group', 'event'])
+    const g = items[0]
+    if (g.type !== 'group') throw new Error('应为 group')
+    expect(g.events).toHaveLength(2)
+    expect(g.summary.segments).toContain('重复通知 ×2（已折叠）')
+    expect(items[1]).toMatchObject({ type: 'event', event: { seq: 3 } })
+  })
+
+  it('超过 10 分钟、标题不同、没有 markdown 标题或 actor 不同的都不折叠', () => {
+    reset()
+    expect(foldedNotices([notice(0, '## 调度结果\na'), notice(11, '## 调度结果\nb')]).size).toBe(0)
+    reset()
+    expect(foldedNotices([notice(0, '## 调度结果\na'), notice(2, '## 走查结果\nb')]).size).toBe(0)
+    reset()
+    expect(foldedNotices([notice(0, '普通消息'), notice(2, '普通消息')]).size).toBe(0)
+    reset()
+    expect(foldedNotices([notice(0, '## 调度结果\na', 'tm'), notice(2, '## 调度结果\nb', 'other')]).size).toBe(0)
   })
 })
