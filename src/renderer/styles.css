@@ -699,3 +699,4 @@ button, select, textarea { font: inherit; color: inherit; }
 .event-md .markdown > :first-child { margin-top: 0; }
 .event-md .markdown > :last-child { margin-bottom: 0; }
 .composer .send-hint { font-size: 11px; opacity: 0.8; }
+.event-md .markdown p { white-space: pre-wrap; }
