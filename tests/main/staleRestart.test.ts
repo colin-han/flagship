@@ -143,17 +143,42 @@ describe('串行、冷却与顺序', () => {
     expect(h.restarts).toHaveLength(1)
   })
 
-  it('triage 排在最后：还有别的落后会话时 triage 等着（即使别的暂时不满足条件）；其余都处理完才轮到 triage', async () => {
-    const h = setup([c('triage'), c('worker-1', { status: 'busy' })])
-    expect(await h.idleFor(10 * IDLE_MIN_MS)).toBeUndefined() // worker-1 忙，triage 不抢先
-    expect(h.restarts).toEqual([])
-    h.list = [c('triage'), c('worker-1', { status: 'idle' })]
+  it('triage 在符合条件的会话里排最后：同一轮有别的会话可重启，先重启它，下一轮才轮到 triage', async () => {
+    const h = setup([c('triage'), c('reviewer')])
     await h.r.tick()
     h.clock.t += IDLE_MIN_MS
-    expect(await h.r.tick()).toBe('worker-1')
-    h.list = [c('triage')] // worker-1 重启后不再落后
+    expect(await h.r.tick()).toBe('reviewer')
+    h.list = [c('triage')] // reviewer 重启后不再落后
     expect(await h.r.tick()).toBe('triage')
-    expect(h.restarts).toEqual(['worker-1', 'triage'])
+    expect(h.restarts).toEqual(['reviewer', 'triage'])
+  })
+
+  it('别的落后会话暂时不符合条件（忙、离线、休眠、卡住、需登录、合并中）：不阻塞 triage（TK-132）', async () => {
+    const blockers: StaleCandidate[] = [
+      c('worker-1', { status: 'busy' }),
+      c('worker-2', { status: 'offline' }),
+      c('worker-3', { status: 'dormant' }),
+      c('worker-4', { stuckMinutes: 30 }),
+      c('worker-5', { authRequired: true }),
+      c('reviewer', { merging: true })
+    ]
+    const h = setup([c('triage'), ...blockers])
+    expect(await h.idleFor(IDLE_MIN_MS)).toBe('triage')
+    expect(h.restarts).toEqual(['triage'])
+  })
+
+  it('有任务在身的落后 worker 与空闲落后 triage 并存：triage 被重启，worker 仍等任务边界（TK-132）', async () => {
+    const h = setup([c('worker-1', { isWorker: true, occupied: true }), c('worker-2', { isWorker: true, occupied: true }), c('triage')])
+    expect(await h.idleFor(IDLE_MIN_MS)).toBe('triage')
+    h.list = [c('worker-1', { isWorker: true, occupied: true }), c('worker-2', { isWorker: true, occupied: true })]
+    expect(await h.r.tick()).toBeUndefined()
+    expect(h.restarts).toEqual(['triage'])
+  })
+
+  it('triage 自己不符合条件（忙）时不重启，别的会话照常', async () => {
+    const h = setup([c('triage', { status: 'busy' }), c('reviewer')])
+    expect(await h.idleFor(IDLE_MIN_MS)).toBe('reviewer')
+    expect(await h.r.tick()).toBeUndefined()
   })
 })
 
