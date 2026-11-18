@@ -276,8 +276,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
-  handle(IPC.sendUserInput, (e, t: unknown, a: unknown, pc: unknown) =>
-    c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean().optional(), pc, 'projectConfirmed') === true)
+  handle(IPC.sendUserInput, (e, t: unknown, a: unknown, pc: unknown, r: unknown) =>
+    c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean().optional(), pc ?? undefined, 'projectConfirmed') === true, parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))
   )
   handle(IPC.saveAttachment, (e, d: unknown, m: unknown) => c.saveAttachment(e.sender.id, parse(binary, d, 'data'), parse(z.string().max(100), m, 'mime')))
   handle(IPC.readAttachment, (e, p: unknown) => c.readAttachment(e.sender.id, parse(z.string().min(1).max(2000), p, 'path')))

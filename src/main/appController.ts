@@ -39,6 +39,7 @@ import type {
   EventKind,
   ExtraPrompts,
   FlagshipEvent,
+  ReplyTo,
   ProjectConfig,
   SessionConfig,
   SessionRuntime,
@@ -52,6 +53,7 @@ import type {
 import { tokenMatches, writeMcpConfig, type ToolContext } from './mcp/mcpServer'
 import type { AppPaths } from './paths'
 import { parseMentions } from '../shared/mentions'
+import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../shared/reply'
 import { PENDING_MAX_AGE_MS, PendingInjectionStore } from './project/pendingInjections'
 import { normalizeKeywords, termsOfProject, type ProjectTerms } from '../shared/crossProject'
 import { createProject, sessionNamesOf } from './project/createProject'
@@ -1609,20 +1611,32 @@ export class AppController {
     await this.requireBound(windowId).board.setDiscussionStatus(id, USER, status)
   }
 
-  async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = [], projectConfirmed = false): Promise<void> {
+  /**
+   * 用户在主入口发消息。replyToSeq（TK-147）：回复主入口里的某条消息——app 生成引用快照（原文前 200 字）写进 user_input.replyTo，
+   * 原消息发送者是本项目会话时把它并入 mentions（等同于 @ 它，triage 原样转发），来自 app / 用户自己的照常交 triage 分诊；
+   * 转发给 triage 的文本带 `[回复 #seq …]` 引用前缀。
+   */
+  async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = [], projectConfirmed = false, replyToSeq?: number): Promise<void> {
     const ctx = this.requireBound(windowId)
     const checked = this.checkAttachments(ctx, attachments)
-    const mentions = parseMentions(text, ctx.sessionNames)
+    let replyTo: ReplyTo | undefined
+    if (replyToSeq !== undefined) {
+      const original = (await ctx.events.list()).find((e) => e.seq === replyToSeq)
+      if (!original || !isReplyable(original)) throw new Error(`消息 #${replyToSeq} 不存在或不能回复`)
+      replyTo = replyToOf(original)
+    }
+    const mentions = mergeReplyMentions(replyTo ? replyRecipient(replyTo.actor, ctx.sessionNames) : undefined, parseMentions(text, ctx.sessionNames))
     const event = await ctx.events.append({
       actor: USER,
       kind: 'user_input',
       text,
       ...(mentions.length > 0 ? { mentions } : {}),
+      ...(replyTo ? { replyTo } : {}),
       ...(projectConfirmed ? { projectConfirmed: true } : {}),
       ...(checked.length > 0 ? { attachments: checked } : {})
     })
     for (const m of mentions) this.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
-    ctx.bridge.userInput(text, event.seq, mentions, checked, projectConfirmed)
+    ctx.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, checked, projectConfirmed)
   }
 
   // ---- 防发错项目（TK-136） ----
@@ -1652,7 +1666,7 @@ export class AppController {
    * 并聚焦目标窗口。原项目不留 user_input。图片附件复制到目标项目的附件目录。
    * 通用的跨项目通道：TK-137（移到其他项目）复用。
    */
-  async forwardUserInput(windowId: WindowId, targetSlug: string, text: string, attachments: Attachment[] = [], movedFrom?: string): Promise<void> {
+  async forwardUserInput(windowId: WindowId, targetSlug: string, text: string, attachments: Attachment[] = [], movedFrom?: string, replyTo?: ReplyTo): Promise<void> {
     const from = this.requireBound(windowId)
     if (targetSlug === from.cfg.slug) throw new Error('目标项目就是当前项目')
     const targetWindow = [...this.bindings].find(([, s]) => s === targetSlug)?.[0]
@@ -1666,10 +1680,11 @@ export class AppController {
       text,
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(movedFrom !== undefined ? { movedFrom } : {}),
+      ...(replyTo ? { replyTo } : {}),
       projectConfirmed: true, // 改发 / 移来：用户已明确选了目标项目
       ...(copied.length > 0 ? { attachments: copied } : {})
     })
-    target.bridge.userInput(text, event.seq, mentions, copied, true)
+    target.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, copied, true)
     this.deps.host.focus(targetWindow)
   }
 
@@ -1687,7 +1702,7 @@ export class AppController {
     if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
     const target = this.contexts.get(targetSlug)
     // 先改发（目标没打开会抛错，此时原项目不留任何标记）
-    await this.forwardUserInput(windowId, targetSlug, input.text, input.attachments ?? [], ctx.cfg.name)
+    await this.forwardUserInput(windowId, targetSlug, input.text, input.attachments ?? [], ctx.cfg.name, input.replyTo)
     const targetName = target?.cfg.name ?? targetSlug
     await ctx.events.append({ actor: USER, kind: 'input_moved', inputSeq, movedTo: targetName, text: `用户输入 #${inputSeq} 已移到 ${targetName}` })
     const known = new Set(Object.values(ctx.sessionNames))
@@ -2658,7 +2673,7 @@ export class AppController {
     if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
     if (movedInputs(events).has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已移到其他项目，不能重发`)
     await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
-    ctx.bridge.userInput(input.text, input.seq, parseMentions(input.text, ctx.sessionNames), input.attachments, input.projectConfirmed === true)
+    ctx.bridge.userInput(withReplyPrefix(input.text, input.replyTo), input.seq, input.mentions ?? parseMentions(input.text, ctx.sessionNames), input.attachments, input.projectConfirmed === true)
   }
 
   // ---- worker 配置：新增 / 修改 / 删除（C3） ----
