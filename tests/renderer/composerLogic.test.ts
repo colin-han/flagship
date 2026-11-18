@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatPaths, hasPlaceholder, insertAtCaret, nextImageNumber, quotePath, removePlaceholder, syncAttachments } from '../../src/renderer/composerLogic'
+import { autoGrowHeight, composerKeyAction, composerPlaceholder, formatPaths, hasPlaceholder, insertAtCaret, nextImageNumber, quotePath, removePlaceholder, syncAttachments } from '../../src/renderer/composerLogic'
 
 describe('quotePath / formatPaths：路径引号规则', () => {
   it('普通路径原样；含空格 / 引号 / 反斜杠加双引号并转义', () => {
@@ -52,5 +52,39 @@ describe('占位符编号与删除同步', () => {
     const remaining = syncAttachments('[Image #2]', [{ n: 1 }, { n: 2 }])
     expect(remaining).toEqual([{ n: 2 }])
     expect(nextImageNumber(issued)).toBe(3)
+  })
+})
+
+describe('主入口按键（TK-150）', () => {
+  const k = (key: string, o: Partial<{ metaKey: boolean; ctrlKey: boolean; composing: boolean }> = {}) => ({ key, metaKey: false, ctrlKey: false, composing: false, ...o })
+  it('单独 Enter 不发送（默认换行）；Cmd+Enter / Ctrl+Enter 发送', () => {
+    expect(composerKeyAction(k('Enter'), false)).toBe('default')
+    expect(composerKeyAction(k('Enter', { metaKey: true }), false)).toBe('send')
+    expect(composerKeyAction(k('Enter', { ctrlKey: true }), false)).toBe('send')
+    expect(composerKeyAction(k('a', { metaKey: true }), false)).toBe('default')
+  })
+  it('输入法组合中不发送、不选候选', () => {
+    expect(composerKeyAction(k('Enter', { metaKey: true, composing: true }), false)).toBe('ignore')
+    expect(composerKeyAction(k('Enter', { composing: true }), true)).toBe('ignore')
+  })
+  it('@ 选择列表打开时 Enter / Tab 选中候选项，优先于发送', () => {
+    expect(composerKeyAction(k('Enter'), true)).toBe('pick')
+    expect(composerKeyAction(k('Tab'), true)).toBe('pick')
+    expect(composerKeyAction(k('Enter', { metaKey: true }), true)).toBe('pick')
+    expect(composerKeyAction(k('Tab'), false)).toBe('default')
+  })
+  it('占位文字写明 Markdown 与 Cmd+Enter', () => {
+    expect(composerPlaceholder('Flagship')).toContain('支持 Markdown')
+    expect(composerPlaceholder('Flagship')).toContain('Cmd+Enter 发送')
+    expect(composerPlaceholder(undefined)).toContain('Cmd+Enter 发送')
+  })
+})
+
+describe('输入框自动增高', () => {
+  it('不超过 12 行时跟随内容，超出后封顶并滚动', () => {
+    expect(autoGrowHeight(60, 20)).toEqual({ height: 60, scroll: false })
+    expect(autoGrowHeight(240, 20)).toEqual({ height: 240, scroll: false })
+    expect(autoGrowHeight(500, 20)).toEqual({ height: 240, scroll: true })
+    expect(autoGrowHeight(500, 20, 5)).toEqual({ height: 100, scroll: true })
   })
 })

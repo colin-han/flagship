@@ -692,3 +692,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .reply-bar { width: 100%; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-left: 3px solid var(--project-color, var(--accent)); background: var(--bg-active); border-radius: 0 4px 4px 0; font-size: 12px; color: var(--text-dim); }
 .reply-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply-bar-close { background: none; border: none; cursor: pointer; color: var(--text-dim); font-size: 14px; line-height: 1; }
+
+/* 用户消息按 Markdown 渲染（TK-150） */
+.ev-user .event-md { color: var(--green); }
+.event.moved .event-md { text-decoration: line-through; }
+.event-md .markdown > :first-child { margin-top: 0; }
+.event-md .markdown > :last-child { margin-bottom: 0; }
+.composer .send-hint { font-size: 11px; opacity: 0.8; }
