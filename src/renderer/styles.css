@@ -633,7 +633,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .watcher-state.running, .watcher-state.starting { color: var(--green); border-color: var(--green); }
 .watcher-state.processing { color: var(--blue); border-color: var(--blue); }
 .watcher-state.faulty { color: var(--red); border-color: var(--red); }
-.watcher-row .row-subtext .watcher-state { margin-right: 2px; }
+.watcher-row .row-subline, .scheduler-row .row-subline { color: var(--text-dim); font-size: 11px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.watcher-row .watcher-state { flex: none; }
+.watcher-row .row-role, .scheduler-row .row-role { min-width: 0; }
+.watcher-event-btn { margin-left: auto; }
 .watcher-approve { border: 2px solid var(--orange); border-radius: 6px; padding: 8px 10px; }
 .watcher-script-full { max-height: none; background: var(--bg); padding: 8px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 12px; margin: 6px 0; }
 .watcher-stderr { background: var(--bg); padding: 6px; border-radius: 4px; max-height: 200px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 11px; margin: 4px 0; }

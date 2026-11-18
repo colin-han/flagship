@@ -8,7 +8,7 @@ import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { ProjectIconView } from './ProjectIconView'
 import { memoryRef, workerRef } from './labels'
-import { lastBatchText, visibleWatchers, watcherRolesOf, watcherState } from '../watcherLogic'
+import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { useNow } from '../useNow'
 import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../schedulerLogic'
@@ -452,6 +452,11 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
     setCollapsed(!collapsed)
   }
   const pending = list.filter((w) => !w.config.approved).length
+  // 脚本没在运行（待批准 / 未运行 / 停用 / 故障）的 watcher：点击直接开详情去批准或排障；运行中仍打开终端。
+  const open = (name: string, sessionName: string, key: WatcherStateKey): void => {
+    if (watcherClickTarget(key) === 'detail') openDetail(watcherRef(name))
+    else select(sessionName)
+  }
   return (
     <div className="session-group" data-testid="watcher-group">
       <div className="group-head-row">
@@ -478,17 +483,21 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
           return (
             <div
               key={w.name}
-              className={`session-row watcher-row${selected === w.sessionName ? ' active' : ''}`}
+              className={`row session-row watcher-row${selected === w.sessionName ? ' active' : ''}${detailRef === watcherRef(w.name) ? ' active' : ''}`}
               role="button"
               tabIndex={0}
               title={`${w.name}：${w.summary}`}
-              onClick={() => select(w.sessionName)}
-              onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && select(w.sessionName)}
+              onClick={() => open(w.name, w.sessionName, st.key)}
+              onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && open(w.name, w.sessionName, st.key)}
             >
-              <div className="row-main">
-                <div className="row-title">{w.name}</div>
-                <div className="row-subtext">
-                  <span className={`watcher-state ${st.key}${detailRef === watcherRef(w.name) ? ' open' : ''}`}>{st.text}</span> · <span>{lastBatchText(w, now)}</span>
+              <span className={`dot dot-${watcherDotClass(st.key)}`} />
+              <div className="row-body">
+                <div className="row-title">
+                  <span className="mono row-role">{w.name}</span>
+                </div>
+                <div className="row-subline">
+                  <span className={`watcher-state ${st.key}`}>{st.text}</span>
+                  <span className="row-subtext">{lastBatchText(w, now)}</span>
                 </div>
               </div>
               <button
@@ -549,11 +558,16 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
         <div className="empty-hint">在主入口告诉 triage“每天 … 做 …”即可创建</div>
       ) : (
         list.map((sc) => (
-          <div key={sc.id} className={`session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`} role="button" tabIndex={0} onClick={() => openDetail(sc.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)} title={`${sc.id} ${sc.title}`}>
-            <div className="row-main">
-              <div className="row-title">{sc.title}</div>
-              <div className="row-subtext">
-                <span>{cronToText(sc.cron)}</span> · <span className={sc.enabled ? '' : 'scheduler-off'}>{nextRunText(sc)}</span>
+          <div key={sc.id} className={`row session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`} role="button" tabIndex={0} onClick={() => openDetail(sc.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)} title={`${sc.id} ${sc.title}`}>
+            <span className={`dot dot-${sc.enabled ? 'idle' : 'offline'}`} />
+            <div className="row-body">
+              <div className="row-title">
+                <span className="row-role">{sc.title}</span>
+              </div>
+              <div className="row-subline">
+                <span className="row-subtext">
+                  {cronToText(sc.cron)} · <span className={sc.enabled ? '' : 'scheduler-off'}>{nextRunText(sc)}</span>
+                </span>
               </div>
             </div>
           </div>
