@@ -55,15 +55,16 @@ export interface SessionInjectorOptions {
  * （忙碌时排队，等空闲再发，不打断它手上的活）；同一 key 的消息排队中不重复入队。
  */
 export class SessionInjector {
-  private readonly queue: { key: string; text: string }[] = []
+  private readonly queue: { key: string; text: string; wake: boolean }[] = []
   private flushing = false
 
   constructor(private readonly opts: SessionInjectorOptions) {}
 
   /** 入队（同 key 已在队列中则忽略）并尝试写出；返回是否入队。 */
-  enqueueOnce(key: string, text: string): boolean {
+  enqueueOnce(key: string, text: string, opts: { wake?: boolean } = {}): boolean {
     if (this.queue.some((q) => q.key === key)) return false
-    this.queue.push({ key, text: sanitizeInput(text) })
+    // wake=false：会话休眠时不为它唤醒，留在队列里，等会话因别的原因醒来（变 idle）后随 flush 一并投递
+    this.queue.push({ key, text: sanitizeInput(text), wake: opts.wake !== false })
     this.flush()
     return true
   }
@@ -79,7 +80,7 @@ export class SessionInjector {
     try {
       while (this.queue.length > 0) {
         const status = this.opts.getStatus()
-        if (status === 'dormant') this.opts.wake?.()
+        if (status === 'dormant' && this.queue[0].wake) this.opts.wake?.()
         if (status !== 'idle') return
         if (this.opts.isReady && !this.opts.isReady()) return
         try {

@@ -257,6 +257,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.forwardUserInput, (e, s: unknown, t: unknown, a: unknown) =>
     c.forwardUserInput(e.sender.id, parse(slugParam, s, 'targetSlug'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )
+  handle(IPC.moveUserInput, (e, n: unknown, s: unknown) => c.moveUserInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq'), parse(slugParam, s, 'targetSlug')))
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
   handle(IPC.installUpdate, (e) => c.installUpdate(e.sender.id))
   handle(IPC.getReleaseStatus, (e) => c.getReleaseStatus(e.sender.id))

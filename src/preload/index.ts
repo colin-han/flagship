@@ -83,6 +83,7 @@ const api: FlagshipApi = {
   listEnvProfiles: () => ipcRenderer.invoke(IPC.listEnvProfiles),
   listOpenProjectTerms: () => ipcRenderer.invoke(IPC.listOpenProjectTerms),
   forwardUserInput: (slug, text, attachments) => ipcRenderer.invoke(IPC.forwardUserInput, slug, text, attachments),
+  moveUserInput: (seq, slug) => ipcRenderer.invoke(IPC.moveUserInput, seq, slug),
   getUpdateStatus: () => ipcRenderer.invoke(IPC.getUpdateStatus),
   installUpdate: () => ipcRenderer.invoke(IPC.installUpdate),
   getAppLocation: () => ipcRenderer.invoke(IPC.getAppLocation),

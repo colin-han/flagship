@@ -672,3 +672,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .theme-swatch { width: 24px; height: 24px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .theme-swatch.on { border-color: var(--text); }
 .theme-picker input[type='color'] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--border); background: none; cursor: pointer; }
+.event.moved { opacity: 0.55; }
+.event.moved .event-text { text-decoration: line-through; }
+.route-badge.moved-to, .route-badge.moved-from { background: var(--bg-active); color: var(--text-dim); }
+.move-to-project { display: inline-flex; gap: 4px; align-items: center; margin-left: 6px; }

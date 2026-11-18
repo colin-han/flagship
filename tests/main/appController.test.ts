@@ -12,7 +12,7 @@ import { BoardStore } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
 import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
-import type { AgentListEntry, ProjectConfig } from '../../src/shared/types'
+import type { AgentListEntry, FlagshipEvent, ProjectConfig } from '../../src/shared/types'
 import { manualClock } from '../helpers/clock'
 import { waitFor } from '../helpers/waitFor'
 
@@ -2378,6 +2378,62 @@ describe('防发错项目 (TK-136)', () => {
     await expect(controller.forwardUserInput(1, 'alpha', 'x')).rejects.toThrow('就是当前项目')
     await expect(controller.forwardUserInput(3, 'beta', 'x')).rejects.toThrow('此窗口尚未打开项目')
     expect(await userInputs(1)).toEqual([])
+  })
+})
+
+describe('用户消息移到其他项目 (TK-137)', () => {
+  const events = (win: number): Promise<FlagshipEvent[]> => controller.listEvents(win)
+  const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:'))
+
+  it('未转发时移动：目标收到带"移来"标注的 user_input，原项目记 input_moved 且不能重发', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.sendUserInput(1, '卡片停靠有问题')
+    const seq = (await events(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await controller.moveUserInput(1, seq, 'beta')
+    const beta = (await events(2)).filter((e) => e.kind === 'user_input')
+    expect(beta).toHaveLength(1)
+    expect(beta[0]).toMatchObject({ text: '卡片停靠有问题', movedFrom: 'Project alpha' })
+    expect((await events(1)).find((e) => e.kind === 'input_moved')).toMatchObject({ inputSeq: seq, movedTo: 'Project beta' })
+    await expect(controller.resendInput(1, seq)).rejects.toThrow('已移到其他项目')
+    await expect(controller.moveUserInput(1, seq, 'beta')).rejects.toThrow('已经移走')
+    expect(focused).toContain(2)
+  })
+
+  it('目标项目没有打开：失败且原项目不留标记', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.sendUserInput(1, 'x')
+    const seq = (await events(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    await expect(controller.moveUserInput(1, seq, 'beta')).rejects.toThrow('当前没有打开')
+    expect((await events(1)).some((e) => e.kind === 'input_moved')).toBe(false)
+  })
+
+  it('已转发时移动：向原收件人注入作废通知', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await watchTerminal('bg-alpha-worker-1')
+    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h')
+    await controller.sendUserInput(1, '改一下卡片')
+    const seq = (await events(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    const { events: log } = (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')) ?? {}
+    await log?.append({ actor: 'alpha-triage', kind: 'routed', inputSeq: seq, text: '→ alpha-worker-1: 改卡片' })
+    await controller.moveUserInput(1, seq, 'beta')
+    await waitFor(() => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-worker-1:') && w.includes(`用户消息 #${seq} 发错了项目，已移到 Project beta`))).toBe(true))
+    expect(triageWrites().some((w) => w.includes('发错了项目'))).toBe(false)
+  })
+
+  it('发出超过 24 小时的消息不能移动', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.sendUserInput(1, '旧消息')
+    const seq = (await events(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000)
+      await expect(controller.moveUserInput(1, seq, 'beta')).rejects.toThrow('超过 24 小时')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
