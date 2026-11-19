@@ -724,3 +724,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .shortcut-row dt { flex: none; width: 110px; }
 .shortcut-row dt .kbd-static { margin: 0; }
 .shortcut-row dd { margin: 0; }
+
+/* 确认框按钮上的快捷键标注（TK-177） */
+.btn-key { margin-left: 6px; opacity: 0.75; font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }

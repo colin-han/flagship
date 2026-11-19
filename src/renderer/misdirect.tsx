@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { findCrossProject, type CrossProjectHit } from '@shared/crossProject'
 import { useStore } from './store'
-import type { MisdirectDecision } from './misdirectLogic'
+import { MISDIRECT_FORWARD_KEY, MISDIRECT_SEND_KEY, misdirectKeyDecision, type MisdirectDecision } from './misdirectLogic'
 
 /** 本地检查消息是否像是给别的已打开项目的（TK-136）。检查失败（IPC 异常）时不拦截。 */
 export async function detectCrossProject(text: string): Promise<CrossProjectHit | undefined> {
@@ -31,11 +31,34 @@ export function useMisdirectGuard(): { confirmMisdirect: (text: string) => Promi
     })
   }, [])
 
-  const choose = (d: MisdirectDecision): void => {
-    resolver.current?.(d)
+  const choose = useCallback((d: MisdirectDecision): void => {
+    const resolve = resolver.current
+    if (!resolve) return // 已经选过：同一次按键 / 点击不会触发两次
     resolver.current = null
+    resolve(d)
     setPending(null)
-  }
+  }, [])
+
+  // 确认框显示期间：Enter 改发到推荐项目，Esc 仍发到当前项目（TK-177）。捕获阶段处理并拦下，
+  // 不让 Esc 连带关闭详情面板 / 其他弹层，也不让 Enter 落到输入框变成换行或发送。
+  useEffect(() => {
+    if (!pending) return
+    const onKey = (e: KeyboardEvent): void => {
+      const d = misdirectKeyDecision(e, pending)
+      if (d === null) {
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation() // 组合输入 / 重复事件：也不能漏给下层
+        }
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      choose(d)
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [pending, choose])
 
   const dialog = pending ? (
     <div className="modal-backdrop" role="presentation">
@@ -46,10 +69,10 @@ export function useMisdirectGuard(): { confirmMisdirect: (text: string) => Promi
         </p>
         <div className="row actions">
           <button type="button" className="btn" onClick={() => choose({ kind: 'send', confirmed: true })}>
-            仍发到 {currentName}
+            仍发到 {currentName} <span className="btn-key">{MISDIRECT_SEND_KEY}</span>
           </button>
           <button type="button" className="btn primary" autoFocus onClick={() => choose({ kind: 'forward', slug: pending.slug, name: pending.name })}>
-            改发到 {pending.name}
+            改发到 {pending.name} <span className="btn-key">{MISDIRECT_FORWARD_KEY}</span>
           </button>
           <button type="button" className="btn" onClick={() => choose({ kind: 'cancel' })}>
             取消

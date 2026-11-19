@@ -23,3 +23,20 @@ export async function guardedSend(opts: {
   await opts.send(decision.confirmed === true)
   return 'sent'
 }
+
+/** 确认框的快捷键标注（TK-177）。 */
+export const MISDIRECT_FORWARD_KEY = '↩'
+export const MISDIRECT_SEND_KEY = 'Esc'
+
+type KeyLike = { key: string; isComposing?: boolean; keyCode?: number; repeat?: boolean }
+
+/**
+ * 确认框的按键到选择的映射（TK-177）：Enter = 改发到推荐项目，Esc = 仍发到当前项目（不转发）；"取消"只能点按钮。
+ * 输入法组合中的 Enter（isComposing / keyCode 229）与按住不放的重复事件忽略，其他键返回 null。
+ */
+export function misdirectKeyDecision(e: KeyLike, target: { slug: string; name: string }): MisdirectDecision | null {
+  if (e.isComposing === true || e.keyCode === 229 || e.repeat === true) return null
+  if (e.key === 'Enter') return { kind: 'forward', slug: target.slug, name: target.name }
+  if (e.key === 'Escape') return { kind: 'send', confirmed: true }
+  return null
+}
