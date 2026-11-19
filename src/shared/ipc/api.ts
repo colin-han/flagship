@@ -2,7 +2,7 @@ import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
 import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../watcher'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
-import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup } from '../types'
+import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup } from '../types'
 import type { GateView } from '../restartGate'
 import type { ProjectTerms } from '../crossProject'
 import type { QuestionVersion } from '../discussionLog'
@@ -22,7 +22,7 @@ export interface FlagshipApi {
   openProject(slug: string): Promise<void>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
-  ptySnapshot(name: string): Promise<string>
+  ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>
   ptyWrite(name: string, data: string): Promise<void>
   /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
   setIntervention(name: string | null): Promise<void>

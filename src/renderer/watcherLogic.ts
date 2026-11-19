@@ -8,7 +8,7 @@ export function watcherRolesOf(project: Pick<ProjectConfig, 'sessions'> | undefi
   return new Set((project?.sessions ?? []).filter(isWatcher).map((s) => s.role))
 }
 
-export type WatcherStateKey = 'pending' | 'starting' | 'running' | 'processing' | 'disabled' | 'faulty' | 'stopped' | 'archived'
+export type WatcherStateKey = 'pending' | 'starting' | 'running' | 'sleeping' | 'processing' | 'disabled' | 'faulty' | 'stopped' | 'archived'
 
 /** 左栏 / 详情的状态：待批准 / 运行中 / 处理中（watcher 会话正忙）/ 已停用 / 脚本故障。 */
 export function watcherState(v: Pick<WatcherView, 'config' | 'status'>, sessionStatus?: SessionStatus): { key: WatcherStateKey; text: string } {
@@ -19,6 +19,8 @@ export function watcherState(v: Pick<WatcherView, 'config' | 'status'>, sessionS
   if (st === 'failed' || st === 'backoff') return { key: 'faulty', text: '脚本故障' }
   if (st === 'starting') return { key: 'starting', text: '启动中' }
   if (st === 'stopped') return { key: 'stopped', text: '未运行' }
+  // 脚本在跑但 watcher 会话被守护进程回收（休眠）：两件事都要写明，不能只写“运行中”
+  if (sessionStatus === 'dormant') return { key: 'sleeping', text: '脚本运行中 · 会话休眠' }
   return sessionStatus === 'busy' ? { key: 'processing', text: '处理中' } : { key: 'running', text: '运行中' }
 }
 
@@ -139,6 +141,8 @@ export function watcherDotClass(key: WatcherStateKey): string {
       return 'busy'
     case 'running':
       return 'idle'
+    case 'sleeping':
+      return 'offline'
     case 'processing':
       return 'waiting'
     case 'faulty':

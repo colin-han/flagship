@@ -519,6 +519,8 @@ button, select, textarea { font: inherit; color: inherit; }
 /* 终端只读 / 干预（TK-87）：只读时细提示条；干预中橙色醒目条 + 外框高亮 */
 .terminal-pane { position: relative; }
 .terminal-pane.intervening { outline: 2px solid var(--orange); outline-offset: -2px; }
+/* 会话休眠 / 已结束：终端显示的是最后画面（TK-167） */
+.terminal-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 10px; font-size: 12px; color: var(--text); background: var(--bg-panel); border-bottom: 1px solid var(--border); }
 .terminal-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 10px; font-size: 12px; color: var(--text-dim); border-top: 1px solid var(--border); background: var(--bg-panel); }
 .terminal-bar.on { color: #1a1205; background: var(--orange); border-top-color: var(--orange); font-weight: 600; }
 .terminal-bar.on .btn { color: #1a1205; border-color: #1a1205; background: transparent; }
@@ -631,6 +633,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .watcher-state { font-size: 11px; border-radius: 9px; padding: 0 7px; border: 1px solid var(--border); color: var(--text-dim); }
 .watcher-state.pending { color: var(--orange); border-color: var(--orange); }
 .watcher-state.running, .watcher-state.starting { color: var(--green); border-color: var(--green); }
+.watcher-state.sleeping { color: var(--text-dim); border-color: var(--green); }
 .watcher-state.processing { color: var(--blue); border-color: var(--blue); }
 .watcher-state.faulty { color: var(--red); border-color: var(--red); }
 .watcher-row .row-subline, .scheduler-row .row-subline { color: var(--text-dim); font-size: 11px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }

@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useStore } from '../store'
 import { terminalFontOf } from '../settingsLogic'
 import { interventionBar, isInterveneShortcut } from '../interventionLogic'
+import { terminalBanner } from '../terminalLogic'
 
 /** 终端字体与行距；以后放进设置页（D5）时从这里取默认值。 */
 export const TERMINAL_FONT = {
@@ -16,6 +17,14 @@ export const TERMINAL_FONT = {
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
+function BannerButton({ label, onClick }: { label: string; onClick: () => void }): React.JSX.Element {
+  return (
+    <button type="button" className="btn small primary" onClick={onClick}>
+      {label}
+    </button>
+  )
+}
+
 /** 会话的真实终端：挂载时回放快照，再接实时输出；父组件用 key={name} 保证切换会话时重建。 */
 export function TerminalView({ name }: { name: string }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -24,6 +33,11 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
   const startIntervene = useStore((s) => s.startIntervene)
   const endIntervene = useStore((s) => s.endIntervene)
   const interveningRef = useRef(false)
+  const status = useStore((s) => s.sessions.find((x) => x.name === name)?.status)
+  const sessionAction = useStore((s) => s.sessionAction)
+  const role = useStore((s) => s.sessions.find((x) => x.name === name)?.role)
+  // 最后画面的时间与是否有画面（休眠 / 已结束横幅用）
+  const [screenInfo, setScreenInfo] = useState<{ at?: number; has: boolean }>({ has: false })
   // 设置页里改字号 / 行高：立即应用到已打开的终端并重新 fit。
   const fontSize = useStore((s) => terminalFontOf(s.settings, TERMINAL_FONT).fontSize)
   const lineHeight = useStore((s) => terminalFontOf(s.settings, TERMINAL_FONT).lineHeight)
@@ -120,7 +134,14 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
       try {
         const snapshot = await api.ptySnapshot(name)
         if (disposed) return
-        if (snapshot) term.write(snapshot)
+        setScreenInfo({ at: snapshot?.at, has: snapshot !== undefined })
+        if (snapshot) {
+          // 屏幕状态与尺寸绑定：先把 xterm 调成快照尺寸再写入，然后 fit 回视图尺寸（TK-167，避免错位 / 重叠）
+          term.resize(snapshot.cols, snapshot.rows)
+          await new Promise<void>((resolve) => term.write(snapshot.data, resolve))
+          if (disposed) return
+          fit.fit()
+        }
       } catch (e) {
         warn('回放')(e)
       }
@@ -166,8 +187,15 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
   }, [name])
 
   const bar = interventionBar(name, intervening)
+  const banner = terminalBanner(status, screenInfo.at, screenInfo.has)
   return (
     <div className={`terminal-pane${intervening ? ' intervening' : ''}`} data-testid="terminal-pane" data-mode={intervening ? 'intervene' : 'readonly'}>
+      {banner ? (
+        <div className="terminal-banner" role="status" data-testid="terminal-banner">
+          <span>{banner.text}</span>
+          {banner.button && role ? <BannerButton label={banner.button.label} onClick={() => void sessionAction(role, banner.button?.action ?? 'wake')} /> : null}
+        </div>
+      ) : null}
       <div className="terminal-host" ref={hostRef} />
       <div className={`terminal-bar${intervening ? ' on' : ''}`} role="status">
         <span className="terminal-bar-text">{bar.text}</span>

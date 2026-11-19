@@ -89,6 +89,11 @@ async function watchTerminal(bgId: string): Promise<void> {
   await waitFor(() => expect(ptyData.has(bgId)).toBe(true))
 }
 
+/** 窗口 1 取会话的屏幕快照（序列化文本，TK-167）。 */
+async function screenText(name: string): Promise<string> {
+  return (await controller.ptySnapshot(1, name))?.data ?? ''
+}
+
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
   return new AppController({
     // 不跑真实的 ps：进程快照为空、负载正常
@@ -2294,13 +2299,13 @@ describe('终端 attach 按需建立（TK-116）', () => {
     await controller.setTerminalViewed(1, null)
     expect(attached()).toEqual([]) // 断开（bg 会话本身不受影响）
     expect((await controller.getSessions(1)).find((x) => x.role === 'triage')?.status).toBe('idle')
-    expect(await controller.ptySnapshot(1, 'alpha-triage')).toBe('第一屏') // 缓存的最近输出还在
+    expect(await screenText('alpha-triage')).toContain('第一屏') // 缓存的最后画面还在
 
     ptyData.delete('bg-alpha-triage')
     await watchTerminal('bg-alpha-triage')
     expect(attached()).toEqual(['alpha-triage'])
     ptyData.get('bg-alpha-triage')?.('重绘')
-    expect(await controller.ptySnapshot(1, 'alpha-triage')).toBe('第一屏重绘')
+    expect(await screenText('alpha-triage')).toContain('重绘')
   })
 
   it('设置 terminalAttach.idleMin / maxResident 生效', async () => {

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_RETRY_MS, MAX_SNAPSHOT, PtyHub, REATTACH_MS, type PtyProcess, type SpawnRequest } from '../../../src/main/session/ptyHub'
+import { Terminal } from '@xterm/headless'
+import type { ScreenSnapshot } from '../../../src/shared/types'
+import { MAX_RETRY_MS, PtyHub, REATTACH_MS, type PtyProcess, type SpawnRequest } from '../../../src/main/session/ptyHub'
 
 class FakePty implements PtyProcess {
   writes: string[] = []
@@ -47,6 +49,30 @@ function setup(alive: (name: string, bgId: string) => boolean = () => true) {
   return { hub, spawned, isAlive }
 }
 
+/** 取快照：xterm 的写入走 setTimeout，假时钟下要推进才会完成。 */
+async function snap(hub: PtyHub, name: string): Promise<ScreenSnapshot | undefined> {
+  const p = hub.snapshot(name)
+  await vi.advanceTimersByTimeAsync(20)
+  return p
+}
+
+/** 模拟 renderer 回放：新建 xterm（snapshot 尺寸）写入后调成视图尺寸；返回含 scrollback 的全部文本行（去尾空白、去尾部空行）。 */
+async function replayLines(s: ScreenSnapshot, view?: { cols: number; rows: number }): Promise<string[]> {
+  const term = new Terminal({ cols: s.cols, rows: s.rows, scrollback: 1000, allowProposedApi: true })
+  term.write(s.data)
+  await vi.advanceTimersByTimeAsync(20)
+  if (view) {
+    term.resize(view.cols, view.rows)
+    await vi.advanceTimersByTimeAsync(20)
+  }
+  const lines: string[] = []
+  const buf = term.buffer.active
+  for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? '')
+  term.dispose()
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  return lines
+}
+
 /** ensure / 重连内部有一次异步存活检查，等它完成。 */
 async function settle(): Promise<void> {
   for (let i = 0; i < 5; i++) await Promise.resolve()
@@ -61,20 +87,80 @@ describe('PtyHub', () => {
     vi.useRealTimers()
   })
 
-  it('snapshot keeps tail within 200KB', async () => {
+  it('headless 终端与 pty 同尺寸：spawn 用已记录的尺寸，resize 时一起改（含微调）', async () => {
     const { hub, spawned } = setup()
+    hub.resize('p-triage', 100, 30)
     hub.ensure('p-triage', 'bg1')
     await settle()
-    expect(spawned).toHaveLength(1)
-    const chunk = 'x'.repeat(10 * 1024)
-    for (let i = 0; i < 30; i++) spawned[0].emitData(chunk)
-    spawned[0].emitData('TAIL-END')
-    const snap = hub.snapshot('p-triage')
-    expect(snap.length).toBeLessThanOrEqual(MAX_SNAPSHOT)
-    expect(MAX_SNAPSHOT).toBe(200 * 1024)
-    expect(snap.length).toBeGreaterThan(MAX_SNAPSHOT - chunk.length)
-    expect(snap.endsWith('TAIL-END')).toBe(true)
-    expect(hub.snapshot('unknown')).toBe('')
+    spawned[0].emitData('hi')
+    expect((await snap(hub, 'p-triage'))).toMatchObject({ cols: 100, rows: 30 })
+    hub.resize('p-triage', 80, 24)
+    expect((await snap(hub, 'p-triage'))).toMatchObject({ cols: 80, rows: 24 })
+    expect(spawned[0].resizes.at(-1)).toEqual([80, 24])
+    // 相同尺寸：rows-1 再恢复，最终回到原尺寸
+    hub.resize('p-triage', 80, 24)
+    expect(spawned[0].resizes.slice(-2)).toEqual([[80, 23], [80, 24]])
+    expect((await snap(hub, 'p-triage'))).toMatchObject({ cols: 80, rows: 24 })
+    expect(await snap(hub, 'unknown')).toBeUndefined()
+  })
+
+  it('多次 attach、不同尺寸的输出：快照在 100x30 视图下不重叠、只保留最后一帧（TK-167）', async () => {
+    const { hub, spawned } = setup()
+    hub.resize('p-triage', 80, 24)
+    hub.ensure('p-triage', 'bg1')
+    await settle()
+    // 80x24 的一帧（相对光标移动画法）
+    let frame = '\x1b[2J\x1b[H'
+    for (let i = 0; i < 24; i++) frame += `OLD-${i} ${'o'.repeat(60)}\r\n`
+    spawned[0].emitData(frame)
+    // 窗口变大：120x40，TUI 整屏重绘
+    hub.resize('p-triage', 120, 40)
+    let frame2 = '\x1b[2J\x1b[H'
+    for (let i = 0; i < 40; i++) frame2 += `NEW-${i} ${'n'.repeat(90)}${i < 39 ? '\r\n' : ''}`
+    spawned[0].emitData(frame2)
+    // attach 退出后会话仍在：重新挂载（新进程，同一 bgId），旧画面不丢
+    spawned[0].emitExit(0)
+    await vi.advanceTimersByTimeAsync(REATTACH_MS)
+    await settle()
+    expect(spawned).toHaveLength(2)
+    const s = await snap(hub, 'p-triage')
+    expect(s).toMatchObject({ cols: 120, rows: 40 }) // 重新挂载后尚无输出：沿用上一次的最后画面
+    if (!s) throw new Error('应有快照')
+    const lines = await replayLines(s, { cols: 100, rows: 30 })
+    expect(lines.some((l) => l.includes('OLD'))).toBe(false)
+    const expected = Array.from({ length: 40 }, (_, i) => `NEW-${i} ${'n'.repeat(90)}`)
+    expect(lines).toEqual(expected)
+  })
+
+  it('detach 后保留最后画面并释放 headless 终端；重新挂载换新终端', async () => {
+    const { hub, spawned } = setup()
+    hub.ensure('s', 'bg1')
+    await settle()
+    spawned[0].emitData('第一屏')
+    expect(hub.screenNames()).toEqual(['s'])
+    hub.detach('s')
+    expect(hub.screenNames()).toEqual([]) // 实例已释放
+    const kept = await snap(hub, 's')
+    expect(kept && (await replayLines(kept))).toEqual(['第一屏'])
+
+    hub.ensure('s', 'bg1')
+    await settle()
+    expect(hub.screenNames()).toEqual(['s'])
+    expect(await snap(hub, 's')).toEqual(kept) // 还没有新输出：仍是最后画面
+    spawned[1].emitData('\x1b[2J\x1b[H重绘')
+    const next = await snap(hub, 's')
+    expect(next && (await replayLines(next))).toEqual(['重绘'])
+  })
+
+  it('bgId 变化（重启）时清空最后画面', async () => {
+    const { hub, spawned } = setup()
+    hub.ensure('s', 'bg1')
+    await settle()
+    spawned[0].emitData('old')
+    hub.detach('s')
+    hub.ensure('s', 'bg2')
+    await settle()
+    expect(await snap(hub, 's')).toBeUndefined()
   })
 
   it('emits data events with the session name', async () => {
@@ -111,7 +197,7 @@ describe('PtyHub', () => {
     expect(spawned).toHaveLength(2)
     expect(spawned[0].killed[0]).toBe('SIGHUP')
     expect(spawned[1].req.bgId).toBe('bg2')
-    expect(hub.snapshot('p-triage')).toBe('')
+    expect(await snap(hub, 'p-triage')).toBeUndefined()
   })
 
   it('does not attach a session that is not alive (R8)', async () => {
@@ -136,7 +222,8 @@ describe('PtyHub', () => {
     await settle()
     expect(spawned).toHaveLength(2)
     expect(spawned[1].req.bgId).toBe('bg1')
-    expect(hub.snapshot('p-triage')).toContain('before')
+    const kept = await snap(hub, 'p-triage')
+    expect(kept && (await replayLines(kept))).toEqual(['before'])
     hub.write('p-triage', 'y')
     expect(spawned[1].writes).toEqual(['y'])
 
@@ -360,7 +447,8 @@ describe('PtyHub', () => {
       hub.detach('s')
       expect(spawned[0].killed).toContain('SIGHUP')
       expect(hub.attachedNames()).toEqual([])
-      expect(hub.snapshot('s')).toBe('第一屏') // 重新打开时先显示缓存
+      const kept = await snap(hub, 's') // 重新打开时先显示缓存
+      expect(kept && (await replayLines(kept))).toEqual(['第一屏'])
       expect(hub.lastOutputAt('s')).toBeUndefined() // 巡检不会把"没挂载"当成"长时间没有输出"
 
       hub.ensure('s', 'bg1', 'inject')
@@ -368,7 +456,8 @@ describe('PtyHub', () => {
       expect(spawned).toHaveLength(2)
       expect(spawned[1].req.reason).toBe('inject')
       spawned[1].emitData('重绘')
-      expect(hub.snapshot('s')).toBe('第一屏重绘')
+      const next = await snap(hub, 's')
+      expect(next && (await replayLines(next))).toEqual(['重绘']) // 重新 attach 后是新终端，由 attach 的整屏重绘填充
     })
 
     it('已挂载时重复 ensure 幂等（不重复 spawn）', async () => {
