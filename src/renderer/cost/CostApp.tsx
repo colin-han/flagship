@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import type { CostAgentRow, CostByTask, CostSeries, CostSummary, CostTimeline, CostTotals } from '@shared/cost'
+import { PROVIDER_LABEL, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
 import {
   CATEGORY_LABEL,
   chartModel,
@@ -7,7 +7,8 @@ import {
   filterSummary,
   formatPercent,
   formatTokens,
-  formatUsd,
+  formatCost,
+  providerCostText,
   groupByOf,
   mergeByTask,
   mergeTimelines,
@@ -127,7 +128,7 @@ function Tokens({ t }: { t: CostTotals }): React.JSX.Element {
 function Money({ t }: { t: CostTotals }): React.JSX.Element {
   return (
     <span className="mono">
-      {formatUsd(t.costUsd)}
+      {formatCost(t)}
       {t.unpricedMessages > 0 ? (
         <span className="cost-unpriced" title={`${t.unpricedMessages} 条消息的模型没有价格，只统计了 tokens，金额不含这部分`}>
           {' '}
@@ -144,8 +145,10 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const t = data.summary.totals
   const costModel = useMemo(() => chartModel(data.timeline, 'cost', hidden), [data.timeline, hidden])
+  const cnyModel = useMemo(() => chartModel(data.timeline, 'costCny', hidden), [data.timeline, hidden])
+  const hasCny = t.costCny > 0
   const tokenModel = useMemo(() => chartModel(data.timeline, 'tokens', hidden), [data.timeline, hidden])
-  const model = metric === 'cost' ? costModel : tokenModel
+  const model = metric === 'cost' ? costModel : metric === 'costCny' ? cnyModel : tokenModel
   const toggle = (key: string): void =>
     setHidden((h) => {
       const next = new Set(h)
@@ -166,8 +169,20 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
         <div className="cost-card">
           <div className="cost-card-label">总金额（估算）</div>
           <div className="cost-card-value mono" data-testid="cost-total">
-            {formatUsd(t.costUsd)}
+            {formatCost(t)}
           </div>
+          {Object.keys(t.providers).length > 1 || t.providers.glm ? (
+            <div className="cost-token-parts" data-testid="cost-providers">
+              {(['claude', 'glm', 'other'] as const).map((p) => {
+                const text = providerCostText(t, p)
+                return text ? (
+                  <span key={p}>
+                    {PROVIDER_LABEL[p]} <b className="mono">{text}</b>
+                  </span>
+                ) : null
+              })}
+            </div>
+          ) : null}
           {t.unpricedMessages > 0 ? <div className="cost-unpriced">另有 {t.unpricedMessages} 条消息未定价</div> : null}
         </div>
         <div className="cost-card">
@@ -197,8 +212,13 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
         </div>
         <div className="cost-seg" role="group" aria-label="指标">
           <button type="button" className={metric === 'cost' ? 'on' : ''} onClick={() => setMetric('cost')}>
-            金额
+            {hasCny ? '金额（$）' : '金额'}
           </button>
+          {hasCny ? (
+            <button type="button" className={metric === 'costCny' ? 'on' : ''} onClick={() => setMetric('costCny')} title="GLM 国内站按人民币计价，与美元分开显示">
+              金额（¥）
+            </button>
+          ) : null}
           <button type="button" className={metric === 'tokens' ? 'on' : ''} onClick={() => setMetric('tokens')}>
             tokens
           </button>
@@ -216,7 +236,7 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
           </label>
         ) : null}
       </div>
-      <CostChart model={model} costModel={costModel} tokenModel={tokenModel} metric={metric} hidden={hidden} kind={kind} />
+      <CostChart model={model} costModel={costModel} cnyModel={cnyModel} tokenModel={tokenModel} metric={metric} hidden={hidden} kind={kind} />
       <CostLegend model={model} metric={metric} hidden={hidden} onToggle={toggle} />
     </>
   )
@@ -356,9 +376,9 @@ function TaskTable({ data, projectNames, agent, setAgent, openTask }: { data: Co
                 </td>
                 <td>{projectNames.get(r.project) ?? r.project}</td>
                 <td>{r.status}</td>
-                <td className="num mono">{formatUsd(v.shownCostUsd)}</td>
+                <td className="num mono">{formatCost({ costUsd: v.shownCostUsd, costCny: v.shownCostCny })}</td>
                 <td>
-                  <div className="cost-stack" title={r.byAgent.map((a) => `${a.role} ${formatUsd(a.totals.costUsd)}`).join('\n')}>
+                  <div className="cost-stack" title={r.byAgent.map((a) => `${a.role} ${formatCost(a.totals)}`).join('\n')}>
                     {r.byAgent.map((a, i) => (
                       <i key={a.role} style={{ width: `${shareOf(a.totals.costUsd, r.totals.costUsd) * 100}%`, background: `var(--cost-c${i % 6})` }} />
                     ))}

@@ -1,12 +1,49 @@
 /** 成本统计（TK-72）：主进程与界面共用的类型。金额是"按 API 价格估算"，订阅用户的实际支出不等于此金额。 */
 
-/** 每百万 token 的美元单价。 */
+/** 币种：缺省 USD；智谱国内站按量计费为 CNY（TK-191）。 */
+export type Currency = 'USD' | 'CNY'
+
+/** 分档价：一条消息满足条件（输入 = 本条的全部提示 tokens，含缓存；输出 = 本条输出 tokens）时用这一档；按顺序取第一个命中的。 */
+export interface PriceTier {
+  inputLt?: number
+  inputGte?: number
+  outputLt?: number
+  outputGte?: number
+  input: number
+  output: number
+  cacheWrite: number
+  cacheRead: number
+}
+
+/** 每百万 token 的单价（币种见 currency，缺省美元）。 */
 export interface ModelPrice {
   input: number
   output: number
   /** 缓存写入（5 分钟 TTL） */
   cacheWrite: number
   cacheRead: number
+  currency?: Currency
+  /** 分档价（如 glm-4.7 按输入 / 输出长度分档）；没有命中任何一档时用上面的基础价 */
+  tiers?: readonly PriceTier[]
+}
+
+/** 提供方：官方 Claude、智谱 GLM、其他（未知前缀）。 */
+export type CostProvider = 'claude' | 'glm' | 'other'
+export const PROVIDER_LABEL: Record<CostProvider, string> = { claude: '官方 Claude', glm: '智谱 GLM', other: '其他' }
+
+/** 按模型 id 判断提供方。 */
+export function providerOf(model: string): CostProvider {
+  const m = model.toLowerCase()
+  if (m.startsWith('claude-')) return 'claude'
+  if (m.startsWith('glm-')) return 'glm'
+  return 'other'
+}
+
+/** 某个提供方的汇总：各币种金额分开记。 */
+export interface ProviderTotals {
+  messages: number
+  costUsd: number
+  costCny: number
 }
 
 export interface TokenCounts {
@@ -19,8 +56,12 @@ export interface TokenCounts {
 export interface CostTotals {
   messages: number
   tokens: TokenCounts
-  /** 已定价部分的金额（美元） */
+  /** 已定价部分中美元计价的金额 */
   costUsd: number
+  /** 已定价部分中人民币计价的金额（GLM 国内站，TK-191）；默认与美元分开显示，不折算 */
+  costCny: number
+  /** 按提供方拆分（只含出现过的提供方）：总计 / 按 agent 都能看出 GLM 的花费 */
+  providers: Partial<Record<CostProvider, ProviderTotals>>
   /** 未知模型（没有价格）的消息数：只统计 tokens，金额不含这部分（界面标"未定价"） */
   unpricedMessages: number
 }
@@ -75,7 +116,7 @@ export type CostGroupBy = 'day' | 'hour'
 export interface CostTimelineSeries {
   key: string
   label: string
-  points: Array<{ bucket: string; costUsd: number; tokens: number }>
+  points: Array<{ bucket: string; costUsd: number; costCny: number; tokens: number }>
 }
 
 export interface CostTimeline {

@@ -22,11 +22,11 @@ export const GLM_MODEL_MAP = {
 
 /**
  * glm 各型号 context 上限预填（按模型 id 前缀匹配，settings.contextWindow.models 可覆盖）。
- * glm-4.7 取官方的 200k；glm-5.3 系列没有查到官方数字，按保守值 200k 预填——设置页注明，用户可改。
+ * 取自智谱定价页的"上下文"列（https://docs.bigmodel.cn/cn/guide/start/pricing）：glm-4.7 为 200K，glm-5.3 系列为 1M。用户可改。
  */
 export const GLM_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   'glm-4.7': 200_000,
-  'glm-5.3': 200_000
+  'glm-5.3': 1_000_000
 }
 
 /** 第三方 profile 要清掉的、可能和 GLM 冲突的变量（不含 profile 自己要设置的）。 */
