@@ -81,6 +81,7 @@ export type TaskStatus =
   | 'in_progress'
   | 'review'
   | 'rejected'
+  | 'blocked' // 挂起（TK-159）：等前置任务 / 待拍板的讨论 / 某件事；不派单、不可认领
   | 'merged'
   | 'released'
   | 'done'
@@ -118,6 +119,8 @@ export interface Task {
   worker?: string
   branch?: string
   conflicts?: string[]
+  /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
+  blockedOn?: { discussions?: string[]; reason?: string }
   /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
   reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */
@@ -149,6 +152,12 @@ export interface Task {
   body: string
 }
 /** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
+/** 被 @ 的配置对象：watcher 或 scheduler 的名字（TK-149） */
+export interface ConfigTarget {
+  kind: 'watcher' | 'scheduler'
+  name: string
+}
+
 export interface SchedulerTaskTemplate {
   title: string
   priority: Priority
@@ -161,6 +170,8 @@ export interface SchedulerTaskTemplate {
  */
 export interface Scheduler {
   id: string
+  /** 名字（TK-149）：@ 解析用，规则同 watcher 名；项目内唯一且不与会话角色名重名；旧数据缺省补成 `s-<n>` */
+  name: string
   title: string
   enabled: boolean
   /** 已归档（删除即归档）：不再触发，文件保留 */
@@ -226,6 +237,14 @@ export interface Attachment {
   path: string
   mime: string
 }
+/** 用户回复主入口里某条消息时的引用快照（TK-147）：excerpt 是原文前 200 字，原消息之后被折叠或归档也能显示。 */
+export interface ReplyTo {
+  seq: number
+  actor: string
+  /** 原消息时间（ISO），用于引用前缀 */
+  ts?: string
+  excerpt: string
+}
 export interface FlagshipEvent {
   seq: number
   ts: string
@@ -236,13 +255,28 @@ export interface FlagshipEvent {
   inputSeq?: number
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
+  /** @ 的是 watcher / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 watcher 会话 */
+  configTargets?: ConfigTarget[]
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
   movedFrom?: string
+  /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */
+  replyTo?: ReplyTo
+  /** user_input 事件：用户发送时已确认目标项目（确认框选了"仍发到本项目"、改发 / 移来的消息）；triage 不再做防发错项目检查 */
+  projectConfirmed?: boolean
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
   text: string
+}
+
+/** 终端屏幕快照（TK-167）：headless 终端序列化出的当前屏幕（含 scrollback），与 cols x rows 绑定；回放前 xterm 须先调成该尺寸。 */
+export interface ScreenSnapshot {
+  data: string
+  cols: number
+  rows: number
+  /** 画面最后更新的时间（毫秒）：休眠 / 结束横幅据此显示"HH:MM 起" */
+  at: number
 }
 
 /** dormant（休眠）：空闲满约 60 分钟被 Claude Code 守护进程回收；不是异常，有活时由 app 自动 --resume 唤醒 */
@@ -367,6 +401,8 @@ export interface WatchdogThresholds {
   taskMultiInProgress: number
   /** 任务处于 review 超过多少分钟还没有合并结果时告警 */
   taskReviewStaleMin: number
+  /** review 任务的分支已合入主工作分支，持续多少分钟还没有 merge_result 才告警（给 reviewer 正常合并→记录结果之间留宽限期，TK-153） */
+  taskReviewMergedMin: number
   /** 讨论处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个讨论只提醒一次） */
   discussionAnsweredMin: number
   /** reviewer 的合并进行超过多少分钟才提示"合并长时间未完成"（进行中的合并本身是中性信息） */

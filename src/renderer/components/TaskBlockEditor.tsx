@@ -1,0 +1,105 @@
+import { useState } from 'react'
+import type { Task } from '@shared/types'
+import { waitingFor } from '@shared/blocked'
+import { useStore } from '../store'
+import { errMsg } from '../newProjectLogic'
+import { canBlock, parseDiscussionIds } from '../blockLogic'
+
+/**
+ * 任务详情顶部的挂起说明与按钮（TK-159）：挂起中显示"等什么"与「解除挂起」；
+ * todo / 进行中 / 被打回的任务显示「挂起…」，填原因、可选关联讨论号。后端写进展与事件。
+ */
+export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
+  const refreshBoard = useStore((s) => s.refreshBoard)
+  const openDetail = useStore((s) => s.openDetail)
+  const [editing, setEditing] = useState(false)
+  const [reason, setReason] = useState('')
+  const [discussions, setDiscussions] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const run = (waitFor: { discussions?: string[]; reason?: string } | null): void => {
+    setError(null)
+    setBusy(true)
+    window.flagship
+      .setTaskBlocked(t.id, waitFor)
+      .then(() => {
+        setEditing(false)
+        setReason('')
+        setDiscussions('')
+        return refreshBoard()
+      })
+      .catch((e: unknown) => setError(errMsg(e)))
+      .finally(() => setBusy(false))
+  }
+
+  if (t.status === 'blocked') {
+    const w = waitingFor(t)
+    const auto = w.tasks.length > 0 || w.discussions.length > 0
+    return (
+      <div className="task-block" data-testid="task-block">
+        <div className="field-label">挂起</div>
+        <div>
+          {w.tasks.length > 0 ? (
+            <div>
+              ⛓ 等待任务{' '}
+              {w.tasks.map((id, n) => (
+                <span key={id}>
+                  {n > 0 ? '、' : ''}
+                  <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(id) }}>{id}</a>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {w.discussions.length > 0 ? <div>💬 等待讨论定论：{w.discussions.join('、')}</div> : null}
+          {w.reason ? <div>原因：{w.reason}</div> : null}
+        </div>
+        <div className="hint">{auto ? '条件满足后会自动解除挂起并回到待认领。' : '只有原因、没有可检查的条件：不会自动解除，需要手动解除。'}</div>
+        <div className="row actions">
+          <button type="button" className="btn small" disabled={busy} onClick={() => run(null)} data-testid="unblock">
+            解除挂起
+          </button>
+        </div>
+        {error ? <div className="composer-error">{error}</div> : null}
+      </div>
+    )
+  }
+  if (!canBlock(t)) return null
+  return (
+    <div className="task-block" data-testid="task-block">
+      {editing ? (
+        <>
+          <label className="timing-row">
+            <span>原因</span>
+            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="等什么（如：等用户拍板登录方案）" data-testid="block-reason" />
+          </label>
+          <label className="timing-row">
+            <span>关联讨论</span>
+            <input value={discussions} onChange={(e) => setDiscussions(e.target.value)} placeholder="可选，如 D-12, D-15：全部定论后自动解除" data-testid="block-discussions" />
+          </label>
+          <div className="row actions">
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy || (reason.trim() === '' && parseDiscussionIds(discussions).length === 0)}
+              onClick={() => run({ ...(parseDiscussionIds(discussions).length > 0 ? { discussions: parseDiscussionIds(discussions) } : {}), ...(reason.trim() ? { reason: reason.trim() } : {}) })}
+              data-testid="block-submit"
+            >
+              挂起
+            </button>
+            <button type="button" className="btn small" disabled={busy} onClick={() => setEditing(false)}>
+              取消
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="row actions">
+          <button type="button" className="btn small" onClick={() => setEditing(true)} data-testid="block-open">
+            挂起…
+          </button>
+        </div>
+      )}
+      {error ? <div className="composer-error">{error}</div> : null}
+    </div>
+  )
+}

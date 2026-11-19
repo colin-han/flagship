@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { RUN_LOG_HEADING, splitSchedulerBody } from '../../shared/scheduler'
+import { RUN_LOG_HEADING, splitSchedulerBody, validateSchedulerName } from '../../shared/scheduler'
 import type { Priority, Scheduler, SchedulerTaskTemplate, Task, TaskStatus } from '../../shared/types'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import { slugify, type BoardStore } from '../store/boardStore'
@@ -8,7 +8,10 @@ import type { EventLog } from '../store/eventLog'
 import { parseDoc, serializeDoc } from '../store/markdownDoc'
 import { formatInTz, nextRun, nextRuns, validateCron } from './cron'
 
-type SchedulerMeta = Omit<Scheduler, 'body'>
+type SchedulerMeta = Omit<Scheduler, 'body' | 'name'> & { name?: string }
+
+/** 旧数据缺名字时补成 `s-<n>`。 */
+const withName = (meta: SchedulerMeta, body: string): Scheduler => ({ ...meta, name: meta.name ?? `s-${meta.id.slice(2)}`, body })
 
 /** 已结束的任务状态：skipIfOpen 只在上次生成的任务仍未结束时跳过。 */
 const CLOSED: ReadonlySet<TaskStatus> = new Set(['merged', 'released', 'done', 'cancelled'])
@@ -26,6 +29,8 @@ export interface RunResult {
 
 export interface SchedulerCreateInput {
   title: string
+  /** 名字（可选，缺省 `s-<n>`） */
+  name?: string
   cron: string
   tz?: string
   task: { title: string; body: string; priority: Priority; worker?: string }
@@ -35,6 +40,7 @@ export interface SchedulerCreateInput {
 
 export interface SchedulerPatch {
   title?: string
+  name?: string
   cron?: string
   /** 空字符串 = 清除（回到本机时区） */
   tz?: string
@@ -62,7 +68,9 @@ export class SchedulerService {
     projectDir: string,
     private readonly events: EventLog,
     private readonly board: BoardStore,
-    private readonly clock: () => number = Date.now
+    private readonly clock: () => number = Date.now,
+    /** 会话角色名（含 watcher 名）：scheduler 名不能与之重名 */
+    private readonly reservedNames: () => readonly string[] = () => []
   ) {
     this.dir = join(projectDir, 'schedulers')
     this.lockFile = join(projectDir, 'schedulers.lock')
@@ -84,7 +92,7 @@ export class SchedulerService {
     if (name === undefined) throw new Error(`计划任务 ${id} 不存在`)
     const path = join(this.dir, name)
     const { meta, body } = parseDoc<SchedulerMeta>(await readFile(path, 'utf8'))
-    return { path, doc: { ...meta, body } }
+    return { path, doc: withName(meta, body) }
   }
 
   private async save(path: string, s: Scheduler): Promise<void> {
@@ -101,10 +109,19 @@ export class SchedulerService {
     const all = await Promise.all(
       files.map(async (f) => {
         const { meta, body } = parseDoc<SchedulerMeta>(await readFile(join(this.dir, f), 'utf8'))
-        return { ...meta, body } as Scheduler
+        return withName(meta, body)
       })
     )
     return all.filter((s) => opts.includeArchived === true || !s.archived).sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
+  }
+
+  /** 校验名字：格式、与会话角色名（含 watcher）及其他未归档 scheduler 不重名。 */
+  private async checkName(name: string, selfId?: string): Promise<void> {
+    const problem = validateSchedulerName(name)
+    if (problem) throw new Error(`计划任务名字不合法：${problem}`)
+    if (this.reservedNames().includes(name)) throw new Error(`计划任务名字 ${name} 与已有的会话 / watcher 重名`)
+    const clash = (await this.list()).find((s) => s.id !== selfId && s.name === name)
+    if (clash) throw new Error(`计划任务名字 ${name} 已被 ${clash.id} 使用`)
   }
 
   private static withLog(body: string, line: string): string {
@@ -129,10 +146,13 @@ export class SchedulerService {
     return withLock(this.lockFile, async () => {
       const max = (await this.listFiles()).reduce((m, f) => Math.max(m, Number(/^S-(\d+)-/.exec(f)?.[1] ?? 0)), 0)
       const id = `S-${max + 1}`
+      const name = input.name?.trim() || `s-${max + 1}`
+      await this.checkName(name)
       const now = new Date(this.clock())
       const first = nextRun(input.cron, tz, now)
       const s: Scheduler = {
         id,
+        name,
         title,
         enabled: true,
         createdBy: input.createdBy,
@@ -163,6 +183,11 @@ export class SchedulerService {
       const changes: string[] = []
       const now = new Date(this.clock())
       let reschedule = false
+      if (patch.name !== undefined && patch.name.trim() !== doc.name) {
+        await this.checkName(patch.name.trim(), id)
+        changes.push(`改名 ${doc.name} → ${patch.name.trim()}`)
+        doc.name = patch.name.trim()
+      }
       if (patch.title !== undefined && patch.title.trim() !== doc.title) {
         if (!patch.title.trim()) throw new Error('计划任务标题不能为空')
         doc.title = patch.title.trim()
@@ -299,7 +324,7 @@ export class SchedulerService {
       const { template } = splitSchedulerBody(doc.body)
       const task = await this.board.createTask({
         title: `${doc.task.title} (${stamp})`,
-        body: `${template}\n\n由计划任务 ${doc.id} 生成`,
+        body: `${template}\n\n由计划任务 ${doc.id}（${doc.name}）生成`,
         priority: doc.task.priority,
         createdBy: `scheduler:${doc.id}`,
         ...(doc.task.worker ? { worker: doc.task.worker } : {})

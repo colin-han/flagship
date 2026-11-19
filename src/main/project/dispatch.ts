@@ -3,8 +3,16 @@ import { taskFilterSummary } from '../../shared/roles'
 import { dependencyState } from '../../shared/dependencies'
 import { inWindow } from '../../shared/schedule'
 
-/** 兜底间隔：状态不变时，同时存在闲置 worker 与 todo 任务，每 10 分钟再提醒一次。 */
+/** 兜底间隔：状态不变时，同时存在闲置 worker 与 todo 任务，首次 10 分钟后再提醒一次。 */
 export const DISPATCH_FALLBACK_MS = 10 * 60_000
+
+/** 兜底提醒的退避序列（TK-164）：状态不变时第 1、2、3 次兜底之后分别隔 10 / 20 / 40 分钟，之后封顶 60 分钟；状态一变立即注入并重置。 */
+export const DISPATCH_BACKOFF_MS: readonly number[] = [DISPATCH_FALLBACK_MS, 20 * 60_000, 40 * 60_000, 60 * 60_000]
+
+/** 已连续兜底注入 repeats 次后，下一次兜底要等多久。 */
+export function fallbackIntervalMs(repeats: number): number {
+  return DISPATCH_BACKOFF_MS[Math.min(Math.max(0, repeats), DISPATCH_BACKOFF_MS.length - 1)]
+}
 
 /** 占用 worker 的任务状态（review 中的不算占用）。 */
 export const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'claimed', 'rejected'])
@@ -17,6 +25,8 @@ export interface DispatchWorker {
 
 export interface IdleWorker extends DispatchWorker {
   taskFilter?: string
+  /** 会话休眠中：派单（task_update 指定执行者）时由 app 唤醒并通知，调度时不唤醒 */
+  dormant?: boolean
 }
 
 /** 闲置 worker：会话 idle（或休眠：派单时自动唤醒），且名下没有 in_progress / claimed / rejected 任务。 */
@@ -30,7 +40,9 @@ export function idleWorkers(
   const status = new Map(sessions.map((s) => [s.name, s.status]))
   const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const busyOwners = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
-  return workers.filter((w) => (status.get(w.name) === 'idle' || status.get(w.name) === 'dormant') && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
+  return workers
+    .filter((w) => (status.get(w.name) === 'idle' || status.get(w.name) === 'dormant') && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
+    .map((w) => (status.get(w.name) === 'dormant' ? { ...w, dormant: true } : w))
 }
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
@@ -53,8 +65,8 @@ export function dispatchSignature(idle: readonly IdleWorker[], todos: readonly T
 export interface DispatchCheck {
   now: number
   signature: string
-  /** 上次注入时的签名与时间；没有则从未注入 */
-  last?: { signature: string; at: number }
+  /** 上次注入时的签名、时间与该签名下已连续兜底注入的次数（缺省 0）；没有则从未注入 */
+  last?: { signature: string; at: number; repeats?: number }
   idleCount: number
   todoCount: number
 }
@@ -63,14 +75,16 @@ export interface DispatchCheck {
 export function shouldDispatch(c: DispatchCheck): boolean {
   if (c.idleCount === 0 || c.todoCount === 0) return false
   if (!c.last || c.last.signature !== c.signature) return true
-  return c.now - c.last.at >= DISPATCH_FALLBACK_MS
+  return c.now - c.last.at >= fallbackIntervalMs(c.last.repeats ?? 0)
 }
 
 /** 调度事件文本（注入 task-manager）：只负责提醒派单并摘要触发原因；task-manager 须先 worker_list / task_list 取实时数据再派。 */
-export function dispatchMessage(idle: readonly IdleWorker[], todos: readonly Task[]): string {
-  const workers = idle.map((w) => `${w.name}（${taskFilterSummary(w.taskFilter) ?? '通用'}）`).join('、')
+/** repeats > 0 表示这是状态与上次相同的兜底提醒（第 repeats 次），文案里明示，让 task-manager 能派就派、派不出去就静默。 */
+export function dispatchMessage(idle: readonly IdleWorker[], todos: readonly Task[], repeats = 0): string {
+  const workers = idle.map((w) => `${w.name}（${taskFilterSummary(w.taskFilter) ?? '通用'}${w.dormant ? '；休眠中，派单后由 app 自动唤醒并通知' : ''}）`).join('、')
   const tasks = todos.map((t) => `${t.id} ${t.priority}《${t.title}》${t.worker ? `→ ${t.worker}` : '（未指定）'}${t.dependsOn?.length ? `（⛓ 依赖 ${t.dependsOn.join(', ')} 已满足：须先 task_update 指定执行者，worker 才能认领）` : ''}`).join('；')
-  return `[flagship-event] 调度：请派单（先调 worker_list 与 task_list(status="todo") 取实时数据）。触发时闲置 worker：${workers}；待认领任务：${tasks}`
+  const repeat = repeats > 0 ? `（状态与上次相同（兜底提醒，第 ${repeats} 次）：能派就派；派不出去就直接结束本轮，不要发 message_to_user，也不要重复汇报待用户决定的事项）` : ''
+  return `[flagship-event] 调度：请派单${repeat}（先调 worker_list 与 task_list(status="todo") 取实时数据）。触发时闲置 worker：${workers}；待认领任务：${tasks}`
 }
 
 export interface WorkerInfo extends DispatchWorker {
@@ -97,6 +111,11 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
       ].join('\n')
     })
     .join('\n\n')
+}
+
+/** 派单通知（TK-156）：task_update 指定执行者后由 app 注入被派的 worker（它休眠时随注入唤醒），不再依赖 task-manager 的 SendMessage。 */
+export function assignedMessage(taskId: string): string {
+  return `[flagship-event] ${taskId} 已派给你，请认领`
 }
 
 /** 执行时段结束时注入给负责人的事件（TK-103）。 */

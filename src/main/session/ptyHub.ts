@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events'
+import { Terminal } from '@xterm/headless'
+import { SerializeAddon } from '@xterm/addon-serialize'
+import type { ScreenSnapshot } from '../../shared/types'
 
-/** 每会话保留的最近输出（UTF-16 码元数），供新打开的终端视图回放。 */
-export const MAX_SNAPSHOT = 200 * 1024
+/** 快照里保留的 scrollback 行数（TK-167）。 */
+export const SNAPSHOT_SCROLLBACK = 500
 /** attach 进程退出后、确认会话仍存活再重连的等待时间。 */
 export const REATTACH_MS = 3000
 /** 存活检查或 spawn 失败后的重试间隔从 REATTACH_MS 起翻倍，上限为此值。 */
@@ -42,6 +45,27 @@ export interface PtyHubOptions {
   isAlive: (name: string, bgId: string) => Promise<boolean>
 }
 
+interface ScreenState {
+  term: Terminal
+  ser: SerializeAddon
+  cols: number
+  rows: number
+  /** 收到过输出：没有输出时快照退回 lastScreen（重新挂载后 attach 重绘前） */
+  hasOutput: boolean
+  updatedAt: number
+}
+
+function newScreen(cols: number, rows: number): ScreenState {
+  const term = new Terminal({ cols, rows, scrollback: SNAPSHOT_SCROLLBACK, allowProposedApi: true })
+  const ser = new SerializeAddon()
+  term.loadAddon(ser)
+  return { term, ser, cols, rows, hasOutput: false, updatedAt: Date.now() }
+}
+
+function serializeScreen(sc: ScreenState): ScreenSnapshot {
+  return { data: sc.ser.serialize({ scrollback: SNAPSHOT_SCROLLBACK }), cols: sc.cols, rows: sc.rows, at: sc.updatedAt }
+}
+
 interface Attachment {
   bgId: string | undefined
   /** 断开前的 bgId：同一个会话重新挂载时保留回放缓冲，bgId 变了（重启）才清空 */
@@ -55,7 +79,14 @@ interface Attachment {
   timer: ReturnType<typeof setTimeout> | undefined
   /** 连续的挂载失败次数（存活检查抛错 / spawn 抛错），决定重试退避 */
   failures: number
-  buf: string
+  /** 与 pty 同尺寸的 headless 终端：只在挂载期间存在，输出与 resize 按同一顺序写入（TK-167） */
+  screen?: ScreenState
+  /** 断开 / 释放 headless 终端前序列化的最后画面 */
+  lastScreen?: ScreenSnapshot
+  /** 正在序列化并释放旧 headless 终端（等已写入的输出解析完）；snapshot 先等它 */
+  saving?: Promise<void>
+  /** 每次清空 lastScreen（bgId 变化）自增，使过期的 saving 结果作废 */
+  saveEpoch: number
   /** 最近一次收到输出的时间（毫秒）；巡检用它判断会话是否长时间没有任何输出 */
   lastData?: number
   /** 当前 attach 进程已进入可输入状态（见 markReady） */
@@ -112,7 +143,7 @@ export class PtyHub extends EventEmitter {
         checking: false,
         timer: undefined,
         failures: 0,
-        buf: '',
+        saveEpoch: 0,
         ready: false,
         readyTimer: undefined,
         firstOutputAt: undefined,
@@ -121,7 +152,11 @@ export class PtyHub extends EventEmitter {
       }
       this.sessions.set(name, s)
     } else {
-      if ((s.bgId ?? s.prevBgId) !== bgId) s.buf = ''
+      if ((s.bgId ?? s.prevBgId) !== bgId) {
+        s.lastScreen = undefined
+        s.saveEpoch++
+        this.releaseScreen(s, false) // 换了会话：旧画面不属于新会话
+      }
       this.teardown(s)
       s.bgId = bgId
       s.reason = reason
@@ -148,14 +183,26 @@ export class PtyHub extends EventEmitter {
   resize(name: string, cols: number, rows: number): void {
     const prev = this.sizes.get(name) ?? { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
     this.sizes.set(name, { cols, rows })
-    const pty = this.sessions.get(name)?.pty
+    const s = this.sessions.get(name)
+    const pty = s?.pty
     if (!pty) return
-    if (prev.cols === cols && prev.rows === rows) {
-      if (rows > 1) pty.resize(cols, rows - 1)
-      pty.resize(cols, rows)
-    } else {
-      pty.resize(cols, rows)
+    const resizeBoth = (c: number, r: number): void => {
+      // headless 终端的 resize 排在已写入的输出之后，保证每块输出都按它被画出时的尺寸解析
+      if (s.screen) this.resizeScreen(s.screen, c, r)
+      pty.resize(c, r)
     }
+    if (prev.cols === cols && prev.rows === rows) {
+      if (rows > 1) resizeBoth(cols, rows - 1)
+      resizeBoth(cols, rows)
+    } else {
+      resizeBoth(cols, rows)
+    }
+  }
+
+  private resizeScreen(sc: ScreenState, cols: number, rows: number): void {
+    sc.cols = cols
+    sc.rows = rows
+    sc.term.write('', () => sc.term.resize(cols, rows))
   }
 
   private readonly userInputAt = new Map<string, number>()
@@ -175,15 +222,33 @@ export class PtyHub extends EventEmitter {
     return this.sessions.get(name)?.lastData
   }
 
-  snapshot(name: string): string {
-    return this.sessions.get(name)?.buf ?? ''
+  /**
+   * 当前屏幕状态（TK-167）：挂载中取 headless 终端序列化（先等已写入的输出解析完），否则取断开时保存的最后画面；
+   * 都没有返回 undefined。屏幕状态与尺寸绑定，renderer 须先把 xterm 调成该尺寸再写入。
+   */
+  async snapshot(name: string): Promise<ScreenSnapshot | undefined> {
+    const s = this.sessions.get(name)
+    if (!s) return undefined
+    await s.saving
+    const sc = s.screen
+    if (sc?.hasOutput) {
+      await new Promise<void>((resolve) => sc.term.write('', resolve))
+      return serializeScreen(sc)
+    }
+    return s.lastScreen
   }
 
-  /** 断开会话（会话停止 / 项目切换 / 按需策略到期时调用）：结束 attach 进程、取消重连，保留回放缓冲。 */
+  /** 此刻持有 headless 终端的会话名（测试与内存巡检用）。 */
+  screenNames(): string[] {
+    return [...this.sessions].filter(([, s]) => s.screen !== undefined).map(([n]) => n)
+  }
+
+  /** 断开会话（会话停止 / 项目切换 / 按需策略到期时调用）：结束 attach 进程、取消重连，序列化最后画面后释放 headless 终端。 */
   detach(name: string): void {
     const s = this.sessions.get(name)
     if (!s) return
     this.teardown(s)
+    this.releaseScreen(s)
     s.prevBgId = s.bgId ?? s.prevBgId
     s.bgId = undefined
     // 断开后没有输出可言：不保留旧的输出时间，否则巡检会把"没挂载"误判成"长时间没有输出"
@@ -197,8 +262,36 @@ export class PtyHub extends EventEmitter {
 
   dispose(): void {
     this.disposed = true
-    for (const s of this.sessions.values()) this.teardown(s)
+    for (const s of this.sessions.values()) {
+      this.teardown(s)
+      this.releaseScreen(s, false)
+    }
     this.sessions.clear()
+  }
+
+  /** 序列化最后画面（有输出时）并释放 headless 终端。 */
+  private releaseScreen(s: Attachment, save = true): void {
+    const sc = s.screen
+    if (!sc) return
+    s.screen = undefined
+    if (!save || !sc.hasOutput) {
+      sc.term.dispose()
+      return
+    }
+    // 已写入但还没解析完的输出要计入最后画面：排在它们之后序列化，再释放
+    const epoch = s.saveEpoch
+    const prev = s.saving
+    const saving: Promise<void> = new Promise<void>((resolve) => {
+      sc.term.write('', () => {
+        if (s.saveEpoch === epoch) s.lastScreen = serializeScreen(sc)
+        sc.term.dispose()
+        resolve()
+      })
+    }).then(async () => {
+      await prev
+      if (s.saving === saving) s.saving = undefined
+    })
+    s.saving = saving
   }
 
   private teardown(s: Attachment): void {
@@ -317,6 +410,9 @@ export class PtyHub extends EventEmitter {
     const gen = s.gen
     s.failures = 0
     this.resetReady(s)
+    // 重新挂载：旧画面存为 lastScreen，换一个与当前 pty 同尺寸的新终端（attach 会整屏重绘）
+    this.releaseScreen(s)
+    s.screen = newScreen(size.cols, size.rows)
     s.pty = pty
     s.readyTimer = setTimeout(() => {
       s.readyTimer = undefined
@@ -328,13 +424,10 @@ export class PtyHub extends EventEmitter {
       if (s.pty !== pty) return
       s.lastData = Date.now()
       this.trackReady(name, s, pty, chunk)
-      s.buf += chunk
-      if (s.buf.length > MAX_SNAPSHOT) {
-        let tail = s.buf.slice(-MAX_SNAPSHOT)
-        // 不从代理对中间开始
-        const c = tail.charCodeAt(0)
-        if (c >= 0xdc00 && c <= 0xdfff) tail = tail.slice(1)
-        s.buf = tail
+      if (s.screen) {
+        s.screen.hasOutput = true
+        s.screen.updatedAt = Date.now()
+        s.screen.term.write(chunk)
       }
       this.emit('data', name, chunk)
     })
@@ -344,6 +437,7 @@ export class PtyHub extends EventEmitter {
       s.pty = undefined
       this.resetReady(s)
       if (this.disposed || s.gen !== gen) return
+      // attach 退出但会话可能仍在：保留 headless 终端，直到重新挂载换成新的（画面期间照常可看）
       console.warn(`[PtyHub] 会话 ${name} 的 attach 进程已退出（退出码 ${exitCode}），${REATTACH_MS / 1000} 秒后确认存活再重连`)
       s.timer = setTimeout(() => {
         s.timer = undefined

@@ -633,3 +633,89 @@ describe('修改问题陈述 editQuestion（TK-131）', () => {
     expect(names).toContain('editQuestion')
   })
 })
+
+describe('任务挂起 blocked（TK-159）', () => {
+  const mkB = (title: string, dependsOn?: string[], worker?: string): Promise<{ id: string; status: string }> =>
+    board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm', ...(dependsOn ? { dependsOn } : {}), ...(worker ? { worker } : {}) })
+  const status = async (id: string): Promise<string> => (await board.getTask(id)).status
+
+  it('建带未完成依赖的任务 → 自动挂起并记进展；依赖合并后自动解除回 todo，指定执行者不变', async () => {
+    await mkB('A')
+    const b = await mkB('B', ['TK-1'], 'w1')
+    expect(b.status).toBe('blocked')
+    expect((await board.getTask('TK-2')).body).toContain('自动挂起：依赖 TK-1 尚未完成')
+    await board.claimTask('TK-1', 'w9', 'task/TK-1-a')
+    await board.updateTask('TK-1', 'w9', { status: 'review' })
+    await board.updateTask('TK-1', 'rv', { status: 'merged' })
+    const t = await board.getTask('TK-2')
+    expect(t.status).toBe('todo')
+    expect(t.worker).toBe('w1')
+    expect(t.body).toContain('挂起解除：TK-1 已合并')
+  })
+
+  it('挂起关联讨论：定论后自动解除；未定论不解除', async () => {
+    await board.createDiscussion({ title: '议题', body: 'q', needsUser: true, createdBy: 'architect' })
+    await mkB('A')
+    await board.updateTask('TK-1', 'architect', { status: 'blocked', waitFor: { discussions: ['D-1'], reason: '等用户拍板' } })
+    expect(await status('TK-1')).toBe('blocked')
+    await board.replyDiscussion('D-1', 'user', '选 A', 'answered')
+    expect(await status('TK-1')).toBe('blocked')
+    await board.setDiscussionStatus('D-1', 'architect', 'settled')
+    expect(await status('TK-1')).toBe('todo')
+    expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
+  })
+
+  it('只有 reason：不自动解除；必须说明等什么；讨论必须存在；人工 todo 解除不需要原因', async () => {
+    await mkB('A')
+    await expect(board.updateTask('TK-1', 'pm', { status: 'blocked' })).rejects.toThrow('必须说明等什么')
+    await expect(board.updateTask('TK-1', 'pm', { status: 'blocked', waitFor: { discussions: ['D-9'] } })).rejects.toThrow('不存在')
+    await board.updateTask('TK-1', 'pm', { status: 'blocked', waitFor: { reason: '等外部结论' } })
+    await board.reconcileBlocked()
+    expect(await status('TK-1')).toBe('blocked')
+    await board.updateTask('TK-1', 'pm', { status: 'todo' })
+    expect(await status('TK-1')).toBe('todo')
+    expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
+  })
+
+  it('进行中的任务挂起：清空负责人、保留分支与指定执行者；解除后回 todo，仍可由原执行者沿用原分支认领', async () => {
+    await mkB('A', undefined, 'w1')
+    await board.claimTask('TK-1', 'w1', 'task/TK-1-a')
+    const t = await board.updateTask('TK-1', 'w1', { status: 'blocked', waitFor: { reason: '等用户拍板登录方案' } })
+    expect(t.status).toBe('blocked')
+    expect(t.assignee).toBeUndefined()
+    expect(t.branch).toBe('task/TK-1-a')
+    expect(t.worker).toBe('w1')
+    await board.updateTask('TK-1', 'pm', { status: 'todo' })
+    const c = await board.claimTask('TK-1', 'w1', 'task/other')
+    expect(c.branch).toBe('task/TK-1-a')
+  })
+
+  it('claim 拒绝 blocked 任务；依赖被取消时不解除', async () => {
+    await mkB('A')
+    await board.updateTask('TK-1', 'pm', { status: 'blocked', waitFor: { reason: '等人' } })
+    await expect(board.claimTask('TK-1', 'w1', 'b')).rejects.toThrow('处于挂起')
+    await mkB('B')
+    await mkB('C', ['TK-2'])
+    expect(await status('TK-3')).toBe('blocked')
+    await board.updateTask('TK-2', 'pm', { status: 'cancelled' })
+    expect(await status('TK-3')).toBe('blocked')
+    await expect(board.claimTask('TK-3', 'w1', 'b')).rejects.toThrow('已取消')
+  })
+
+  it('旧数据迁移：磁盘上"todo 且依赖未满足"的任务，对账后转为 blocked 并记进展', async () => {
+    await mkB('A')
+    const raw = await mkB('B')
+    const file = (await readdir(join(dir, 'tasks'))).find((f) => f.startsWith(`${raw.id}-`)) ?? ''
+    const text = await readFile(join(dir, 'tasks', file), 'utf8')
+    await writeFile(join(dir, 'tasks', file), text.replace('status: todo', 'status: todo\ndependsOn:\n  - TK-1'))
+    expect(await status('TK-2')).toBe('todo')
+    expect(await board.reconcileBlocked()).toEqual(['TK-2'])
+    expect(await status('TK-2')).toBe('blocked')
+    expect(await board.reconcileBlocked()).toEqual([]) // 幂等
+  })
+
+  it('状态迁移表：todo / in_progress / rejected → blocked；blocked → todo / cancelled，不能直接认领或完成', () => {
+    for (const from of ['todo', 'in_progress', 'rejected'] as const) expect(ALLOWED_TRANSITIONS[from]).toContain('blocked')
+    expect(ALLOWED_TRANSITIONS.blocked).toEqual(['todo', 'cancelled'])
+  })
+})

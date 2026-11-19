@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { taskFilterSummary } from '@shared/roles'
@@ -10,6 +10,8 @@ import { ProjectIconView } from './ProjectIconView'
 import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
+import { KbdHint } from './KbdHint'
+import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
 import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../schedulerLogic'
 import { taskChipOf } from '../currentTask'
@@ -441,6 +443,11 @@ function SessionGroups({ slug, sessions: all }: { slug: string; sessions: Sessio
   )
 }
 
+/** watcher / scheduler 行右侧的快捷键提示（⌥⌘n；超过 9 个的没有编号）。 */
+function AuxHint({ n }: { n: number | undefined }): React.JSX.Element | null {
+  return n === undefined ? null : <KbdHint keys={`${AUX_PREFIX}${n}`} className="kbd-hint-row" />
+}
+
 /** watcher 分组（TK-121）：监视型会话，每行名称 / 状态 / 最近一批；点击行打开终端，⋯ 菜单里有"详情"。 */
 function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const watchers = useStore((st) => st.watchers)
@@ -455,6 +462,8 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const [menu, setMenu] = useState<{ name: string; sessionName: string; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const list = visibleWatchers(watchers)
+  const schedulersForNumbers = useStore((st) => st.schedulers)
+  const auxNumbers = useMemo(() => numberMap(auxTargets(watchers, schedulersForNumbers)), [watchers, schedulersForNumbers])
   const toggle = (): void => {
     saveSchedulerCollapsed(`watcher:${slug}`, !collapsed)
     setCollapsed(!collapsed)
@@ -508,6 +517,7 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
                   <span className="row-subtext">{lastBatchText(w, now)}</span>
                 </div>
               </div>
+              <AuxHint n={auxNumbers.get(watcherRef(w.name))} />
               <button
                 type="button"
                 className="row-menu-btn"
@@ -549,6 +559,8 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
   const current = state.slug === slug ? state : { slug, collapsed: loadSchedulerCollapsed(slug) }
   if (current !== state) setState(current)
   const list = visibleSchedulers(schedulers)
+  const watchersForNumbers = useStore((st) => st.watchers)
+  const auxNumbers = useMemo(() => numberMap(auxTargets(watchersForNumbers, schedulers)), [watchersForNumbers, schedulers])
   const toggle = (): void => {
     saveSchedulerCollapsed(slug, !current.collapsed)
     setState({ slug, collapsed: !current.collapsed })
@@ -566,11 +578,12 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
         <div className="empty-hint">在主入口告诉 triage“每天 … 做 …”即可创建</div>
       ) : (
         list.map((sc) => (
-          <div key={sc.id} className={`row session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`} role="button" tabIndex={0} onClick={() => openDetail(sc.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)} title={`${sc.id} ${sc.title}`}>
+          <div key={sc.id} className={`row session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`} role="button" tabIndex={0} onClick={() => openDetail(sc.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)} title={`${sc.name}（${sc.id}）${sc.title}`}>
             <span className={`dot dot-${sc.enabled ? 'idle' : 'offline'}`} />
             <div className="row-body">
               <div className="row-title">
-                <span className="row-role">{sc.title}</span>
+                <span className="row-role">{sc.name}</span>
+                <span className="row-subtext">{sc.id}</span>
               </div>
               <div className="row-subline">
                 <span className="row-subtext">
@@ -578,6 +591,7 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
                 </span>
               </div>
             </div>
+            <AuxHint n={auxNumbers.get(sc.id)} />
           </div>
         ))
       )}
@@ -748,6 +762,7 @@ export function Sidebar(): React.JSX.Element {
       <div className="sidebar-footer">
         <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
           成本面板
+          <KbdHint keys="⇧⌘C" className="kbd-hint-inline" />
         </button>
         <button type="button" className="btn" onClick={openNewProject}>
           ＋ 新项目

@@ -1268,6 +1268,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@xterm/addon-serialize@npm:^0.14.0":
+  version: 0.14.0
+  resolution: "@xterm/addon-serialize@npm:0.14.0"
+  checksum: 10c0/38202b715e1f0eaf56bad70a4dd3a8da41b4209cc634101eae162aab557c373261d196034921ce6183b7ec256fdf5f5133035fac7e99038d840cc04469727bd7
+  languageName: node
+  linkType: hard
+
 "@xterm/headless@npm:^6.0.0":
   version: 6.0.0
   resolution: "@xterm/headless@npm:6.0.0"
@@ -2729,6 +2736,7 @@ __metadata:
     "@types/react-dom": "npm:^19.3.0"
     "@vitejs/plugin-react": "npm:^6.3.0"
     "@xterm/addon-fit": "npm:^0.11.0"
+    "@xterm/addon-serialize": "npm:^0.14.0"
     "@xterm/headless": "npm:^6.0.0"
     "@xterm/xterm": "npm:^6.0.0"
     croner: "npm:^11.0.1"

@@ -454,6 +454,38 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       expect(h.updates).toEqual([])
     })
 
+    it('TK-146：同一组"同时多个"error 6 小时内只记一次；任务组变化算新问题', async () => {
+      const h = th([task('TK-1', 'in_progress'), task('TK-2', 'in_progress')], [session('worker-1', 'busy')])
+      await tick(h, 1)
+      for (let i = 0; i < 10; i++) await tick(h, 30) // 5 小时
+      expect(labels(h).filter((l) => l === '同时进行多个任务')).toHaveLength(1)
+      await tick(h, 61) // 超过 6 小时
+      expect(labels(h).filter((l) => l === '同时进行多个任务')).toHaveLength(2)
+      h.tasks.push(task('TK-9', 'in_progress'))
+      await tick(h, 1)
+      expect(labels(h).filter((l) => l === '同时进行多个任务')).toHaveLength(3)
+    })
+
+    it('TK-146：疑似僵尸任务只通知 task-manager 一次（6 小时内不重复），不改状态', async () => {
+      const sent: Array<{ slug: string; text: string }> = []
+      const quiet = task('TK-2', 'in_progress', { body: '' })
+      const active = task('TK-1', 'in_progress')
+      const h = th([active, quiet], [session('worker-1', 'busy')], {
+        branchCommitAt: async (_slug, branch) => (branch === 'task/TK-1' ? h.clock.t - 60_000 : undefined),
+        notifyTaskManager: (slug, _key, text) => void sent.push({ slug, text })
+      })
+      await tick(h, 1)
+      expect(sent).toHaveLength(1) // TK-1 分支有新提交；只有 TK-2 静默
+      expect(sent[0].text).toContain('疑似僵尸任务 TK-2')
+      await tick(h, 30)
+      await tick(h, 30)
+      expect(sent).toHaveLength(1)
+      await tick(h, 6 * 60)
+      expect(sent).toHaveLength(2) // 超过 6 小时再提示一次
+      expect(h.updates).toEqual([])
+      expect(h.tasks.map((t) => t.status)).toEqual(['in_progress', 'in_progress'])
+    })
+
     it('已暂停（释放为 todo）的任务不计入"同时多个进行中"，也不占负责人（TK-88）', async () => {
       const paused = task('TK-2', 'todo', { assignee: undefined, branch: 'task/TK-2-x', pausedReason: '用户要求 18:00 后再做' })
       const h = th([task('TK-1', 'in_progress'), paused], [session('worker-1', 'busy')])
@@ -461,13 +493,31 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       expect(labels(h)).toEqual([])
     })
 
-    it('review 任务分支已合入主工作分支：告警，任务状态不变', async () => {
+    it('review 任务分支已合入主工作分支：持续满 15 分钟才告警，任务状态不变（TK-153）', async () => {
       const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
       h.merged.set('task/TK-1', true)
       await tick(h, 1)
+      expect(h.reports).toEqual([]) // 宽限期内：reviewer 可能正要记录 merge_result
+      await tick(h, 13)
+      expect(h.reports).toEqual([])
+      await tick(h, 2)
       expect(labels(h)).toEqual(['任务已合入但仍在 review'])
       expect(h.tasks[0].status).toBe('review')
       expect(h.updates).toEqual([])
+    })
+
+    it('TK-153：宽限期内任务变为 merged，起点被清除、不告警；之后再次进入"已合入但仍 review"重新计时', async () => {
+      const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
+      h.merged.set('task/TK-1', true)
+      await tick(h, 1)
+      await tick(h, 10)
+      h.tasks[0].status = 'merged' // reviewer 记录了 merge_result
+      await tick(h, 10)
+      expect(h.reports).toEqual([])
+      h.tasks[0].status = 'review' // 被重新提交
+      await tick(h, 1) // 重新计时（若起点没清除，这里已超 15 分钟）
+      await tick(h, 10)
+      expect(h.reports.filter((r) => r.label === '任务已合入但仍在 review')).toEqual([])
     })
 
     it('review 超过 30 分钟没有合并结果：告警；未到 30 分钟或分支没合入则不告警', async () => {
@@ -502,6 +552,7 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
       h.merged.set('task/TK-1', true)
       await tick(h, 1)
+      await tick(h, 15)
       expect(h.notes).toEqual([{ id: 'TK-1', note: expect.stringContaining('watchdog：任务已合入但仍在 review'), actor: WATCHDOG_ACTOR }])
       await tick(h, 1)
       await tick(h, 1)
@@ -512,6 +563,7 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
       h.merged.set('task/TK-1', true)
       await tick(h, 1)
+      await tick(h, 15) // 宽限期（15 分钟）过后首次告警
       await tick(h, 10)
       expect(h.reports).toHaveLength(1)
       await tick(h, 25) // 超过去重窗口
@@ -521,7 +573,8 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       h.tasks[0].updatedAt = new Date(h.clock.t).toISOString()
       await tick(h, 1) // 问题消失
       h.merged.set('task/TK-1', true)
-      await tick(h, 1) // 再次出现
+      await tick(h, 1) // 再次出现（重新计宽限期）
+      await tick(h, 15)
       expect(h.notes).toHaveLength(2)
     })
 
@@ -529,6 +582,7 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])
       h.merged.set('task/TK-1', true)
       await tick(h, 1)
+      await tick(h, 15)
       const r = h.reports[0]
       const ev = { seq: 1, ts: 'x', actor: 'flagship', kind: 'error' as const, ref: r.session, text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}` }
       expect(classifyEvent(ev, 'P', new Set(['p-worker-1']))).toMatchObject({ ref: 'session:p-worker-1' })

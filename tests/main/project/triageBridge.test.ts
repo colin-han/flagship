@@ -73,6 +73,22 @@ describe('TriageBridge', () => {
     expect(unwrap(writes[1].text)).toBe('[input #21]\n你好')
   })
 
+  it('configTargets 追加 [调整 watcher <名>] / [调整 scheduler <名>]（TK-149）', () => {
+    const { bridge, writes } = setup()
+    bridge.userInput('阈值调高', 40, ['p-architect'], undefined, false, [{ kind: 'watcher', name: 'health-watcher' }, { kind: 'scheduler', name: 'daily' }])
+    expect(unwrap(writes[0].text)).toBe('[input #40] [to: p-architect] [调整 watcher health-watcher] [调整 scheduler daily]\n阈值调高')
+  })
+
+  it('TK-148：projectConfirmed 时追加 [已确认本项目]，与 [to: …] 并存；否则不加', () => {
+    const { bridge, writes } = setup()
+    bridge.userInput('a', 30, [], undefined, true)
+    bridge.userInput('b', 31, ['p-worker-2'], undefined, true)
+    bridge.userInput('c', 32, [], undefined, false)
+    expect(unwrap(writes[0].text)).toBe('[input #30] [已确认本项目]\na')
+    expect(unwrap(writes[1].text)).toBe('[input #31] [to: p-worker-2] [已确认本项目]\nb')
+    expect(unwrap(writes[2].text)).toBe('[input #32]\nc')
+  })
+
   it('同一编号的输入还在队列里时重发不会入队第二份；已写出后可以重发', () => {
     const { bridge, writes, setStatus } = setup('offline')
     bridge.userInput('hi', 5)

@@ -16,6 +16,7 @@ import { RestartDialog } from './components/RestartDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
 import { OverloadBanner } from './components/OverloadBanner'
+import { useGlobalShortcuts } from './useGlobalShortcuts'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -67,6 +68,7 @@ export function App(): React.JSX.Element {
   const stopping = useStore((s) => s.stopping)
   const gateKind = useStore((s) => s.restartGate.gate.kind)
   useEffect(() => init(), [init])
+  useGlobalShortcuts()
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
   const themeStyle = useMemo(() => {

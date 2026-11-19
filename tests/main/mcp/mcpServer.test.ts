@@ -45,6 +45,7 @@ let schedulers: SchedulerService
 let watchers: WatcherService
 let watcherSessions: string[]
 let schedulerFired = 0
+let assigned: string[] = []
 let memoryChanges: string[]
 let moves: Array<[number, string]>
 let wakes: string[][]
@@ -81,7 +82,7 @@ beforeEach(async () => {
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
   memory = new MemoryStore(dir)
-  schedulers = new SchedulerService(dir, events, board)
+  schedulers = new SchedulerService(dir, events, board, Date.now, () => ['architect', 'mon'])
   watcherSessions = []
   watchers = new WatcherService({
     slug: 'p',
@@ -93,6 +94,7 @@ beforeEach(async () => {
     removeSession: async (role) => void (watcherSessions = watcherSessions.filter((r) => r !== role))
   })
   schedulerFired = 0
+  assigned = []
   memoryChanges = []
   restarts = []
   wakes = []
@@ -111,6 +113,7 @@ beforeEach(async () => {
         schedulers,
         watchers,
         onSchedulerFired: () => void schedulerFired++,
+        onWorkerAssigned: (id, w) => void assigned.push(`${id}→${w}`),
         events,
         sessions,
         memory,
@@ -335,6 +338,17 @@ describe('mcp server', () => {
     expect(await board.getTask('TK-1')).toMatchObject({ status: 'in_progress', assignee: 'p-ui-worker' })
     // 未指定执行者的任务任何 worker 都能认领
     expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+  })
+
+  it('task_update 指定执行者时回调通知被派的 worker（TK-156）；清除执行者与非 todo 任务不通知', async () => {
+    const r = await connect('p-reviewer')
+    await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
+    await call(r, 'task_update', { id: 'TK-1', priority: 'P0' })
+    expect(assigned).toEqual([]) // 没有指定执行者
+    await call(r, 'task_update', { id: 'TK-1', worker: 'p-ui-worker' })
+    expect(assigned).toEqual(['TK-1→p-ui-worker'])
+    await call(r, 'task_update', { id: 'TK-1', worker: '' })
+    expect(assigned).toHaveLength(1) // 清除不通知
   })
 
   it('worker 必须是项目中存在的 worker 会话；task_update 可修改与清除并留痕', async () => {
@@ -730,7 +744,7 @@ describe('session_restart（TK-61）', () => {
       expect((await call(tm, 'task_create', { title: 'X', body: 'b', priority: 'P1', dependsOn: ['TK-9'] })).isError).toBe(true)
       const b = await call(tm, 'task_create', { title: 'B', body: 'b', priority: 'P1', dependsOn: ['TK-1'] })
       expect(b.content[0].text).toContain('依赖 TK-1')
-      expect((await call(tm, 'task_list', { status: 'todo' })).content[0].text).toContain('TK-2 [todo] P1 B ⛓ 依赖 TK-1（未满足：等待 TK-1）')
+      expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('TK-2 [blocked] P1 B ⛓ 依赖 TK-1（未满足：等待 TK-1）')
       expect((await call(tm, 'task_get', { id: 'TK-2' })).content[0].text).toContain('⛓ 依赖 TK-1（未满足：等待 TK-1）')
       const rej = await call(w, 'task_claim', { id: 'TK-2' })
       expect(rej.isError).toBe(true)
@@ -745,9 +759,49 @@ describe('session_restart（TK-61）', () => {
     })
   })
 
+  describe('任务挂起 blocked（TK-159）', () => {
+    it('architect / task-manager 可挂起任何任务；worker 只能挂起自己名下的；挂起后 task_list 显示等什么、worker 认领被拒、解除后可认领', async () => {
+      const tm = await connect('p-task-manager')
+      const w = await connect('p-worker')
+      const other = await connect('p-ui-worker')
+      await call(tm, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
+      await call(tm, 'task_create', { title: 'B', body: 'b', priority: 'P1' })
+      // 没有认领的任务：worker 不能挂起
+      expect((await call(w, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { reason: 'x' } })).isError).toBe(true)
+      // 缺少等待条件
+      expect((await call(tm, 'task_update', { id: 'TK-1', status: 'blocked' })).isError).toBe(true)
+      const ok = await call(tm, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { reason: '等用户拍板' } })
+      expect(ok.isError).toBeFalsy()
+      expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('TK-1 [blocked]')
+      expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('挂起：等待 等用户拍板')
+      expect((await call(tm, 'task_get', { id: 'TK-1' })).content[0].text).toContain('需手动')
+      expect((await call(w, 'task_claim', { id: 'TK-1' })).isError).toBe(true)
+      // worker 自己名下的任务可以挂起；别的 worker 不行
+      await call(w, 'task_claim', { id: 'TK-2' })
+      expect((await call(other, 'task_update', { id: 'TK-2', status: 'blocked', waitFor: { reason: 'y' } })).isError).toBe(true)
+      expect((await call(w, 'task_update', { id: 'TK-2', status: 'blocked', waitFor: { reason: '等外部结论' } })).isError).toBeFalsy()
+      expect((await board.getTask('TK-2')).assignee).toBeUndefined()
+      // 解除后可认领
+      expect((await call(tm, 'task_update', { id: 'TK-1', status: 'todo' })).isError).toBeFalsy()
+      expect((await call(w, 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
+    })
+  })
+
   describe('scheduler_* 工具', () => {
     const create = (c: Client, extra: Record<string, unknown> = {}): Promise<CallResult> =>
       call(c, 'scheduler_create', { title: '每日合并', cron: '0 9 * * *', tz: 'Asia/Shanghai', task: { title: '合并 origin/develop', body: '## 背景\n合并', priority: 'P1' }, ...extra })
+
+    it('name（TK-149）：缺省 s-<n>、可指定、可改名；与会话 / watcher 名或其他计划任务重名被拒绝', async () => {
+      const c = await connect('p-task-manager')
+      expect((await create(c)).content[0].text).toContain('名字 s-1')
+      expect((await create(c, { name: 'daily-merge' })).content[0].text).toContain('名字 daily-merge')
+      const dup = await create(c, { name: 'daily-merge' })
+      expect(dup.isError).toBe(true)
+      const clash = await create(c, { name: 'architect' })
+      expect(clash.isError).toBe(true)
+      expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'nightly' })).content[0].text).toContain('名字 nightly')
+      expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'daily-merge' })).isError).toBe(true)
+    })
 
     it('创建返回 S-n、下次触发与未来 3 次触发；记录 createdBy', async () => {
       const c = await connect('p-task-manager')

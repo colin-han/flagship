@@ -8,12 +8,25 @@ export interface DraftImage {
   url: string
 }
 
+/** 正在回复的消息（TK-147）：引用条显示用的快照；kind / ref 用来判断回复提问卡片（走讨论回复）。 */
+export interface DraftReply {
+  seq: number
+  actor: string
+  ts?: string
+  excerpt: string
+  kind: string
+  /** 提问卡片对应的讨论 id */
+  ref?: string
+}
+
 export interface MainDraft {
   text: string
   caret: number
   images: DraftImage[]
   /** 本条消息内已发出的最大图片编号（只增不减） */
   issued: number
+  /** 引用的消息；随草稿一起持久化，发送后清除 */
+  reply?: DraftReply
 }
 
 export const EMPTY_MAIN_DRAFT: MainDraft = { text: '', caret: 0, images: [], issued: 0 }
@@ -24,7 +37,7 @@ export const mainDraftKey = (slug: string): string => `flagship.draft.main.${slu
 export const PERSIST_DEBOUNCE_MS = 500
 
 /** 空草稿：没有文字（忽略空白）也没有图片。 */
-export const isEmptyDraft = (d: MainDraft | undefined): boolean => d === undefined || (d.text.trim() === '' && d.images.length === 0)
+export const isEmptyDraft = (d: MainDraft | undefined): boolean => d === undefined || (d.text.trim() === '' && d.images.length === 0 && d.reply === undefined)
 
 interface DraftStorage {
   getItem(key: string): string | null
@@ -34,7 +47,14 @@ interface DraftStorage {
 
 /** 序列化：只存路径与编号（缩略图地址是运行时的，不存）。 */
 export function serializeDraft(d: MainDraft): string {
-  return JSON.stringify({ text: d.text, caret: d.caret, issued: d.issued, images: d.images.map(({ n, path, mime }) => ({ n, path, mime })) })
+  return JSON.stringify({ text: d.text, caret: d.caret, issued: d.issued, ...(d.reply ? { reply: d.reply } : {}), images: d.images.map(({ n, path, mime }) => ({ n, path, mime })) })
+}
+
+function parseReply(v: unknown): DraftReply | undefined {
+  if (typeof v !== 'object' || v === null) return undefined
+  const r = v as Record<string, unknown>
+  if (typeof r['seq'] !== 'number' || !Number.isInteger(r['seq']) || r['seq'] < 1 || typeof r['actor'] !== 'string' || typeof r['excerpt'] !== 'string' || typeof r['kind'] !== 'string') return undefined
+  return { seq: r['seq'], actor: r['actor'], excerpt: r['excerpt'], kind: r['kind'], ...(typeof r['ts'] === 'string' ? { ts: r['ts'] } : {}), ...(typeof r['ref'] === 'string' ? { ref: r['ref'] } : {}) }
 }
 
 /** 解析持久化内容；格式不对（损坏 / 旧版本）返回 null。恢复出的图片 url 为空串，等待加载。 */
@@ -59,7 +79,8 @@ export function parseDraft(raw: string | null): MainDraft | null {
   }
   const caret = typeof o['caret'] === 'number' && Number.isFinite(o['caret']) && o['caret'] >= 0 ? Math.min(o['caret'], o['text'].length) : o['text'].length
   const issued = typeof o['issued'] === 'number' && Number.isInteger(o['issued']) && o['issued'] >= 0 ? o['issued'] : images.reduce((m, i) => Math.max(m, i.n), 0)
-  return { text: o['text'], caret, images, issued: Math.max(issued, images.reduce((m, i) => Math.max(m, i.n), 0)) }
+  const reply = parseReply(o['reply'])
+  return { text: o['text'], caret, images, issued: Math.max(issued, images.reduce((m, i) => Math.max(m, i.n), 0)), ...(reply ? { reply } : {}) }
 }
 
 /** 写入 storage：空草稿删除该键；存储不可用（抛错）时静默忽略。 */

@@ -1,0 +1,243 @@
+import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
+import { GitSetupError } from '../git/gitService'
+import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
+import { createProject, sessionNamesOf } from '../project/createProject'
+import { writePromptFiles } from '../project/prompts'
+import type { LoadingState } from '../../shared/loading'
+import { defaultWorktreeRoot, validateSlug } from '../store/projectStore'
+import { SLEEP_GUARD_KINDS, BOARD_KINDS, errMsg } from './constants'
+import type { WindowId, ProjectContext } from './types'
+import type { AppController } from '../appController'
+
+/** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'setup' | 'sleepGuard' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+
+/** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
+export class ProjectLifecycleService {
+  private readonly h: ProjectLifecycleServiceHost
+
+  constructor(h: ProjectLifecycleServiceHost) {
+    this.h = h
+  }
+
+  listProjects(): Promise<ProjectConfig[]> {
+    return this.h.store.list()
+  }
+
+  defaultWorktreeRoot(repo: string): string {
+    return defaultWorktreeRoot(repo, this.h.deps.paths.isDev)
+  }
+
+  /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */
+  createProject(windowId: WindowId, cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult> {
+    return this.h.windowState.serial(async (): Promise<CreateProjectResult> => {
+      try {
+        validateSlug(cfg.slug)
+        if (this.h.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
+        const ctx = this.h.contexts_.buildContext(cfg)
+        await createProject(cfg, {
+          paths: this.h.deps.paths,
+          store: this.h.store,
+          boardFor: () => ctx.board,
+          setup: this.h.setup,
+          // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
+          sessionsFor: () => ({
+            reconcile: async (setupResults) => {
+              this.h.contexts.set(cfg.slug, ctx)
+              this.bind(windowId, ctx)
+              for (const [role, r] of Object.entries(setupResults ?? {})) await ctx.sessions.reportSetup(role, r)
+              await this.startTeam(ctx)
+            }
+          })
+        }, opts)
+        return { ok: true }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e)
+        if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message }
+        // 非预期失败：记录堆栈便于排查（错误对象不含令牌等敏感值）。
+        console.error(`[项目] 创建项目 ${cfg.slug} 失败：`, e instanceof Error ? (e.stack ?? message) : message)
+        return { ok: false, message }
+      }
+    })
+  }
+
+  /**
+   * 在发起调用的窗口中打开项目。项目已在另一个窗口打开时聚焦那个窗口，不在本窗口重复打开。
+   */
+  openProject(windowId: WindowId, slug: string, onStage?: (patch: Partial<LoadingState>) => void): Promise<void> {
+    return this.h.windowState.serial(async () => {
+      validateSlug(slug)
+      if (this.h.bindings.get(windowId) === slug) {
+        // 加载失败后的重试：项目已绑定时只重新对账会话。
+        const bound = this.h.contexts.get(slug)
+        if (onStage && bound) {
+          this.h.loadingScreen.stageSessions(bound, onStage)
+          await this.startTeam(bound)
+        }
+        return
+      }
+      const other = this.h.windowsOf(slug).find((id) => id !== windowId && this.h.deps.host.exists(id))
+      if (other !== undefined) {
+        this.h.deps.host.focus(other)
+        return
+      }
+      let ctx = this.h.contexts.get(slug)
+      const stored = ctx ? ctx.cfg : await this.h.store.get(slug)
+      if (!stored) throw new Error(`项目 ${slug} 不存在`)
+      onStage?.({ stage: 'restoring', projectName: stored.name })
+      // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
+      const filled = await this.h.workers.fillMissingDefaults(stored)
+      const added = filled.added
+      const cfg = await this.h.updates.migrateReleaseBranch(filled.cfg)
+      if (!ctx) ctx = this.h.contexts_.buildContext(cfg)
+      else for (const session of added) ctx.sessions.addSession(session)
+      ctx.cfg = cfg
+      ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
+      // 提示词须在对账（可能启动会话）之前写出。
+      await writePromptFiles(
+        ctx.dir,
+        ctx.cfg.sessions.map((s) => s.role),
+        this.h.contexts_.promptVarsOf(ctx.cfg)
+      )
+      if (!this.h.deps.host.exists(windowId)) return // 打开过程中窗口已关闭
+      this.h.contexts.set(slug, ctx)
+      this.bind(windowId, ctx)
+      if (added.length > 0) await this.h.workers.reportAddedDefaults(ctx, added)
+      if (onStage) {
+        onStage({ stage: 'loading-board' })
+        await Promise.all([ctx.events.list(), ctx.board.listDiscussions(), ctx.board.listTasks()])
+        this.h.loadingScreen.stageSessions(ctx, onStage)
+      }
+      await this.startTeam(ctx)
+    })
+  }
+
+  /** 启动恢复：在给定窗口中打开项目；失败只上报（窗口仍可选择/新建项目）。 */
+  async restoreProject(windowId: WindowId, slug: string): Promise<void> {
+    const known = this.h.contexts.get(slug)?.cfg.name ?? slug
+    this.h.loadingScreen.loading.delete(windowId)
+    this.h.loadingScreen.setLoading(windowId, { stage: 'starting' }, { stage: 'starting', slug, projectName: known })
+    try {
+      await this.openProject(windowId, slug, (patch) => this.h.loadingScreen.setLoading(windowId, { stage: 'restoring', ...patch }))
+      this.h.loadingScreen.setLoading(windowId, { stage: 'ready' })
+      console.log(`[项目] 已恢复项目 ${slug}`)
+    } catch (e) {
+      this.h.loadingScreen.setLoading(windowId, { stage: this.h.loadingScreen.loading.get(windowId)?.stage ?? 'starting', error: errMsg(e) })
+      this.h.reportAppError(`恢复项目 ${slug} 失败：${errMsg(e)}`)
+    }
+  }
+
+  /** 对账（关联存活会话、启动缺失会话）后开始轮询并挂载终端；对账失败仍轮询，错误向上抛出。 */
+  private async startTeam(ctx: ProjectContext): Promise<void> {
+    try {
+      await ctx.sessions.reconcile()
+    } finally {
+      if (ctx.activated) {
+        ctx.sessions.startPolling()
+        this.h.terminals.syncPty(ctx)
+      }
+    }
+  }
+
+  /** 把窗口绑定到项目（项目上下文须已登记）：激活项目、通知该窗口、释放窗口原来的项目、保存状态。 */
+  private bind(windowId: WindowId, ctx: ProjectContext): void {
+    const slug = ctx.cfg.slug
+    const previous = this.h.bindings.get(windowId)
+    this.h.bindings.set(windowId, slug)
+    this.h.windowState.lastProject = slug
+    this.activate(ctx)
+    this.h.deps.host.onWindowProject(windowId, ctx.cfg)
+    this.h.deps.host.send(windowId, IPC_PUSH.projectChanged, ctx.cfg)
+    this.h.deps.host.send(windowId, IPC_PUSH.sessions, ctx.sessions.list())
+    if (slug === this.h.selfProject) {
+      this.h.deps.host.send(windowId, IPC_PUSH.updateStatus, this.h.updater.state)
+      void this.h.updater.refresh()
+      this.h.deps.host.send(windowId, IPC_PUSH.releaseStatus, this.h.releaser.state)
+      void this.h.releaser.refresh()
+    }
+    if (previous !== undefined && previous !== slug) this.releaseIfUnused(previous)
+    this.h.windowState.saveState()
+  }
+
+  /** 没有窗口在用该项目时停止它的轮询与终端挂载。 */
+  private releaseIfUnused(slug: string): void {
+    if (this.h.windowsOf(slug).length > 0) return
+    const ctx = this.h.contexts.get(slug)
+    if (ctx) this.deactivate(ctx)
+  }
+
+  /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
+  windowClosed(windowId: WindowId): void {
+    this.h.cost.subscribe(windowId, false)
+    this.h.recordIntervention(this.h.interventions.clearWindow(windowId), this.h.contextOf(windowId))
+    this.h.terminals.viewedSessions.delete(windowId)
+    this.h.pendingDetail.delete(windowId)
+    this.h.loadingScreen.loading.delete(windowId)
+    if (this.h.restartBlocked.delete(windowId)) {
+      this.h.restartGate.evaluate()
+      void this.h.updater.recheck()
+    }
+    const slug = this.h.bindings.get(windowId)
+    if (slug === undefined) return
+    this.h.bindings.delete(windowId)
+    this.releaseIfUnused(slug)
+    this.h.windowState.saveState()
+  }
+
+  /** 首次有窗口使用时激活（幂等）。 */
+  private activate(ctx: ProjectContext): void {
+    if (ctx.activated) return
+    ctx.activated = true
+    const slug = ctx.cfg.slug
+    void this.h.restorePendingInjections(ctx)
+    ctx.pushListener = (e: FlagshipEvent) => {
+      this.h.pushProject(slug, IPC_PUSH.event, e)
+      if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)
+      if (SLEEP_GUARD_KINDS.has(e.kind)) void this.h.sleepGuard.refresh()
+      // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
+      if (e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.taskCycle.checkDispatch()
+      // 合并请求：reviewer 休眠则先唤醒（worker 随后的 SendMessage 才能送达）
+      if (e.kind === 'merge_requested') {
+        const reviewer = ctx.sessionNames.reviewer
+        if (reviewer) this.h.wakeSession(ctx, reviewer)
+      }
+      // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
+      if (e.kind === 'task_updated' && this.h.staleLogin.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {
+        ctx.stale.tick().catch((err: unknown) => console.error('[自动重启] 任务边界检查失败：', errMsg(err)))
+      }
+    }
+    ctx.events.on('event', ctx.pushListener)
+    ctx.watchers.activate().catch((e: unknown) => console.error(`[watcher] 项目 ${slug} 启动脚本失败：`, errMsg(e)))
+    // 启动时全量对账挂起状态（TK-159）：旧数据里"todo 且依赖未满足"的任务转为 blocked；依赖 / 讨论已满足的挂起任务解除
+    ctx.board.reconcileBlocked().catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
+    ctx.sessions.on('change', (list: SessionRuntime[]) => {
+      if (!ctx.activated) return
+      this.h.pushProject(slug, IPC_PUSH.sessions, list)
+      this.h.loadingScreen.refreshLoadingProgress(slug, list)
+      ctx.login.onSessions()
+      this.h.terminals.syncPty(ctx)
+      ctx.bridge.flush()
+      this.h.flushInjectors(ctx)
+    })
+    // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
+    ctx.sessions.on('polled', () => {
+      if (!ctx.activated) return
+      this.h.terminals.syncPty(ctx)
+      ctx.bridge.flush()
+      this.h.flushInjectors(ctx)
+    })
+  }
+
+  /** 停止轮询、断开 PTY、摘掉监听；上下文本身保留以继续服务 MCP（不停止 claude 后台会话）。 */
+  deactivate(ctx: ProjectContext): void {
+    if (!ctx.activated) return
+    ctx.activated = false
+    ctx.sessions.stopPolling()
+    ctx.sessions.removeAllListeners('change')
+    ctx.sessions.removeAllListeners('polled')
+    if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
+    ctx.pushListener = undefined
+    ctx.watchers.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
+    for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
+  }
+}

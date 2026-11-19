@@ -1,0 +1,98 @@
+
+import type { SessionRuntime } from '../../shared/types'
+import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
+import { assignedMessage } from '../project/dispatch'
+import { SessionInjector } from '../project/taskReview'
+import { WAKE_WAIT_MS, errMsg } from './constants'
+import type { ProjectContext } from './types'
+import type { AppController } from '../appController'
+
+/** InjectionService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type InjectionServiceHost = Pick<AppController, 'ptyHub' | 'terminals'>
+
+/** 向会话注入 app 事件：注入队列、待投递落盘、唤醒休眠会话 */
+export class InjectionService {
+  private readonly h: InjectionServiceHost
+
+  constructor(h: InjectionServiceHost) {
+    this.h = h
+  }
+
+  /** 某会话的注入队列（按需创建）：只在会话空闲时写出，忙碌时排队。 */
+  injectorFor(ctx: ProjectContext, sessionName: string): SessionInjector {
+    let inj = ctx.injectors.get(sessionName)
+    if (!inj) {
+      inj = new SessionInjector({
+        write: (n, text) => this.h.ptyHub.write(n, text),
+        sessionName,
+        getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
+        // 与 triage 相同（I1）：attach 未进入 bracketed paste 前注入会丢失回车，就绪后 'attached' 再 flush。
+        isReady: () => this.h.terminals.readyOrAttach(sessionName),
+        onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e)),
+        wake: () => this.wakeSession(ctx, sessionName),
+        persist: {
+          add: (e) => void ctx.pending.add({ session: sessionName, ...e }),
+          remove: (key) => void ctx.pending.remove(sessionName, key)
+        }
+      })
+      ctx.injectors.set(sessionName, inj)
+    }
+    return inj
+  }
+
+  /**
+   * 启动 / 项目激活时取回落盘的待投递注入（TK-140）：超过 7 天或收件人已不存在的丢弃（记日志），
+   * 其余放回各收件人的内存队列——仍然不唤醒，等它因别的原因醒来再随 flush 投递。
+   */
+  async restorePendingInjections(ctx: ProjectContext): Promise<void> {
+    try {
+      const known = new Set(Object.values(ctx.sessionNames))
+      const now = Date.now()
+      const dropped = await ctx.pending.prune((e) => now - e.createdAt > PENDING_MAX_AGE_MS || !known.has(e.session))
+      for (const e of dropped) {
+        const why = !known.has(e.session) ? '收件人已不存在' : '已超过 7 天'
+        console.error(`[待投递注入] 丢弃发给 ${e.session} 的 ${e.key}：${why}`)
+      }
+      for (const e of await ctx.pending.load()) this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt })
+    } catch (e) {
+      console.error('[待投递注入] 启动加载失败：', errMsg(e))
+    }
+  }
+
+  /** 任务被派给 worker（TK-156）：休眠则唤醒，并注入「已派给你」通知（醒着时只通知）。 */
+  notifyAssigned(ctx: ProjectContext, taskId: string, workerName: string): void {
+    this.wakeSession(ctx, workerName)
+    this.injectorFor(ctx, workerName).enqueueOnce(`assigned:${taskId}`, assignedMessage(taskId))
+  }
+
+  /** 唤醒休眠会话（TK-125）：非休眠为 no-op；失败只记日志（会话会变 failed，由 watchdog 告警）。 */
+  wakeSession(ctx: ProjectContext, sessionName: string): void {
+    const rt = ctx.sessions.list().find((r) => r.name === sessionName)
+    if (rt?.status !== 'dormant') return
+    ctx.sessions.wake(rt.role).catch((e: unknown) => console.error(`[唤醒] 唤醒 ${sessionName} 失败：`, errMsg(e)))
+  }
+
+  /** session_wake（TK-133）：唤醒休眠会话并等到 idle（最多 WAKE_WAIT_MS）；其他状态直接报告。 */
+  async wakeAndWait(ctx: ProjectContext, roles: string[], waitMs: number = WAKE_WAIT_MS): Promise<string> {
+    const stateOf = (role: string): SessionRuntime | undefined => ctx.sessions.list().find((r) => r.role === role)
+    for (const role of roles) {
+      const rt = stateOf(role)
+      if (rt) this.wakeSession(ctx, rt.name)
+    }
+    const deadline = Date.now() + waitMs
+    const lines: string[] = []
+    for (const role of roles) {
+      let rt = stateOf(role)
+      while (rt && (rt.status === 'dormant' || rt.status === 'starting') && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500))
+        rt = stateOf(role)
+      }
+      lines.push(rt ? `${rt.name}：${rt.status === 'dormant' || rt.status === 'starting' ? `仍在唤醒中（${rt.status}），稍后再发消息` : `已就绪（${rt.status}）`}` : `${role}：不存在`)
+    }
+    return lines.join('\n')
+  }
+
+  flushInjectors(ctx: ProjectContext): void {
+    for (const inj of ctx.injectors.values()) inj.flush()
+  }
+}

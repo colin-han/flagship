@@ -4,6 +4,8 @@ import type { SessionStatus } from '../shared/types'
 export const IDLE_MIN_MS = 60_000
 export const USER_INPUT_QUIET_MS = 2 * 60_000
 export const COOLDOWN_MS = 10 * 60_000
+/** worker 空闲超过这么久，就不再因为名下有 in_progress 任务而阻止空闲重启（TK-146） */
+export const OCCUPIED_IDLE_RELEASE_MS = 2 * 60 * 60_000
 
 export interface StaleCandidate {
   name: string
@@ -58,10 +60,14 @@ export class StaleRestarter {
   private eligible(s: StaleCandidate, now: number): boolean {
     if (!s.promptStale || s.status !== 'idle') return false
     if (s.authRequired || s.stuckMinutes !== undefined) return false
-    if (s.isWorker && s.occupied) return false // 任务进行中的 worker 即使空闲很久也不重启，等任务离开 in_progress（TK-107）
     if (s.merging) return false // reviewer 合并进行中不重启
     const since = this.idleSince.get(s.name)
     if (since === undefined || now - since < IDLE_MIN_MS) return false
+    // 任务进行中的 worker 不重启，等任务离开 in_progress（TK-107）——除非它已空闲满 2 小时（TK-146）：
+    // 重启是 --resume、保留上下文；空闲 2 小时说明并不在任务中途，TK-107 要防的"中途被打断"不会发生，
+    // 而"暂停了却一直挂在 in_progress"的僵尸任务否则会让 worker 永远收不到新提示词。
+    // 取舍：idleSince 只在 app 进程内计时（app 重启后重新计 2 小时），宁可晚重启也不误重启。
+    if (s.isWorker && s.occupied && now - since < OCCUPIED_IDLE_RELEASE_MS) return false
     if (this.deps.hasPendingInjection(s.name)) return false
     const typed = this.deps.lastUserInputAt(s.name)
     if (typed !== undefined && now - typed < USER_INPUT_QUIET_MS) return false

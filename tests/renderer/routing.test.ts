@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '@shared/types'
-import { buildRouting, parseRoute, shortTarget } from '../../src/renderer/routing'
+import { adjustSuffix, buildRouting, parseRoute, shortTarget } from '../../src/renderer/routing'
 import { groupTimeline } from '../../src/renderer/timelineGroups'
 
 let seq = 0
@@ -100,5 +100,13 @@ describe('shortTarget', () => {
     expect(shortTarget('other-architect', 'flagship')).toBe('other-architect')
     expect(shortTarget('flagship-architect', null)).toBe('flagship-architect')
     expect(shortTarget('flagship-', 'flagship')).toBe('flagship-')
+  })
+})
+
+describe('adjustSuffix（TK-149）', () => {
+  it('architect 角标后追加被调整的 watcher / scheduler 名；没有则为空', () => {
+    expect(adjustSuffix([{ name: 'health-watcher' }, { name: 'daily' }])).toBe('（调整 health-watcher、daily）')
+    expect(adjustSuffix([])).toBe('')
+    expect(adjustSuffix(undefined)).toBe('')
   })
 })

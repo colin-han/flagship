@@ -34,6 +34,14 @@ describe('summarizeCommand', () => {
     expect(summarizeCommand('node /a/b/vitest.js run')).toBe('node vitest.js run')
     expect(summarizeCommand('x'.repeat(100), 10)).toHaveLength(10)
   })
+  it('Claude Code 包装壳：摘要取 eval 里的真实命令（跳过 cd），取不到退回原逻辑（TK-163）', () => {
+    const wrap = (inner: string): string => `/bin/zsh -c source /Users/u/.claude/shell-snapshots/s.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB && eval '${inner}' < /dev/null && pwd -P >| /tmp/c`
+    expect(summarizeCommand(wrap('pnpm test:e2e'))).toBe('pnpm test:e2e')
+    expect(summarizeCommand(wrap('cd /repo && yarn lint --fix'))).toBe('yarn lint')
+    expect(summarizeCommand(wrap("echo '\\''hi'\\'' && sleep 900"))).toBe("echo 'hi'")
+    expect(summarizeCommand('/bin/zsh -c source /x/s.sh')).toBe('zsh source')
+    expect(summarizeCommand('/bin/bash script.sh')).toBe('bash script.sh')
+  })
 })
 
 describe('longRunning / topCpu', () => {
@@ -45,6 +53,36 @@ describe('longRunning / topCpu', () => {
       [2, 20]
     ])
     expect(r[1].startedAt).toBe(1_000_000_000 - 20 * MIN)
+  })
+  it('同一条命令的进程链（包装壳 / pnpm / vitest / esbuild）只报最上层，并记下合并数（TK-163）', () => {
+    const wrapper = "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && eval 'pnpm test:e2e' < /dev/null && pwd -P >| /tmp/cwd"
+    const procs = [
+      p(1, 0, 'claude'),
+      p(2, 1, wrapper, { elapsedMs: 20 * MIN }),
+      p(3, 2, 'node pnpm.mjs test:e2e', { elapsedMs: 20 * MIN }),
+      p(4, 3, 'node (vitest)', { elapsedMs: 19 * MIN }),
+      p(5, 4, 'esbuild --service', { elapsedMs: 19 * MIN }),
+      p(6, 4, 'node (vitest 1)', { elapsedMs: MIN }) // 没超时的子进程不计入
+    ]
+    const r = longRunning(procs, 1, 15 * MIN, [], 1_000_000_000)
+    expect(r.map((x) => x.pid)).toEqual([2])
+    expect(r[0].summary).toBe('pnpm test:e2e')
+    expect(r[0].merged).toBe(3)
+    // 终止仍是整棵树
+    expect(killPlan(procs, 1, 2, 50)).toEqual({ kind: 'tree', pids: [2, 3, 4, 5, 6] })
+  })
+  it('互不相关的长命令各返回一条；中间一级未超时时，上下两级仍并入最上层', () => {
+    const procs = [
+      p(1, 0, 'claude'),
+      p(2, 1, 'yarn test', { elapsedMs: 20 * MIN }),
+      p(3, 2, 'node vitest.js', { elapsedMs: 20 * MIN }),
+      p(4, 1, 'yarn build', { elapsedMs: 25 * MIN }),
+      p(5, 4, 'tsc', { elapsedMs: MIN }),
+      p(6, 5, 'tsserver-helper', { elapsedMs: 25 * MIN })
+    ]
+    const r = longRunning(procs, 1, 15 * MIN, [], 1_000_000_000)
+    expect(r.map((x) => x.pid)).toEqual([4, 2])
+    expect(r.find((x) => x.pid === 4)?.merged).toBe(1)
   })
   it('topCpu 按 CPU 降序取前 n，忽略 0', () => {
     const procs = [p(1, 0, 'a', { cpu: 5 }), p(2, 0, 'b', { cpu: 90 }), p(3, 0, 'c', { cpu: 0 }), p(4, 0, 'd', { cpu: 40 })]

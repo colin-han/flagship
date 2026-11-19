@@ -37,6 +37,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [confirmArchive, setConfirmArchive] = useState(false)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [bodyOpen, setBodyOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const { template, log } = splitSchedulerBody(sc.body)
@@ -67,6 +68,34 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
           <span className={`sch-badge ${badge.state}`}>{badge.text}</span>
         </div>
         <div className="sch-lines">
+          <div data-testid="scheduler-name">
+            <span className="sch-k">名字</span>
+            {renaming === null ? (
+              <>
+                <b>{sc.name}</b> <span className="sch-dim">（{sc.id}；输入框 @ 它，消息交 architect 调整）</span>{' '}
+                {sc.archived ? null : (
+                  <button type="button" className="btn small" disabled={busy} onClick={() => setRenaming(sc.name)}>
+                    改名
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <input value={renaming} onChange={(e) => setRenaming(e.target.value)} disabled={busy} aria-label="计划任务名字" />{' '}
+                <button
+                  type="button"
+                  className="btn small primary"
+                  disabled={busy || renaming.trim() === '' || renaming.trim() === sc.name}
+                  onClick={() => void act(async () => { await window.flagship.renameScheduler(sc.id, renaming.trim()); setRenaming(null) }, '改名失败')}
+                >
+                  保存
+                </button>{' '}
+                <button type="button" className="btn small" disabled={busy} onClick={() => setRenaming(null)}>
+                  取消
+                </button>
+              </>
+            )}
+          </div>
           <div>
             <span className="sch-k">下次触发</span>
             {sc.archived || !sc.enabled ? (

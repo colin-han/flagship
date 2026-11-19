@@ -17,6 +17,8 @@ describe('watcherState', () => {
     expect(watcherState(view('a', {}, { state: 'backoff' }), 'idle').key).toBe('faulty')
     expect(watcherState(view('a'), 'busy').text).toBe('处理中')
     expect(watcherState(view('a'), 'idle').text).toBe('运行中')
+    // 会话休眠：脚本在跑但会话被回收，两件事都写明（TK-167）
+    expect(watcherState(view('a'), 'dormant')).toEqual({ key: 'sleeping', text: '脚本运行中 · 会话休眠' })
     expect(watcherState(view('a', { archived: true })).key).toBe('archived')
   })
   it('待批准优先于停用与故障', () => {

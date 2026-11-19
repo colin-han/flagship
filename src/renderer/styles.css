@@ -123,6 +123,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .mention-item.active { background: var(--bg-active); }
 .mention-role { font-weight: 600; }
 .mention-summary { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mention-group { color: var(--text-dim); font-size: 11px; padding: 4px 8px 2px; text-transform: none; }
 .mention-empty { color: var(--text-dim); padding: 5px 8px; }
 .composer-error { width: 100%; color: var(--red); font-size: 12px; }
 
@@ -518,6 +519,8 @@ button, select, textarea { font: inherit; color: inherit; }
 /* 终端只读 / 干预（TK-87）：只读时细提示条；干预中橙色醒目条 + 外框高亮 */
 .terminal-pane { position: relative; }
 .terminal-pane.intervening { outline: 2px solid var(--orange); outline-offset: -2px; }
+/* 会话休眠 / 已结束：终端显示的是最后画面（TK-167） */
+.terminal-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 10px; font-size: 12px; color: var(--text); background: var(--bg-panel); border-bottom: 1px solid var(--border); }
 .terminal-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 10px; font-size: 12px; color: var(--text-dim); border-top: 1px solid var(--border); background: var(--bg-panel); }
 .terminal-bar.on { color: #1a1205; background: var(--orange); border-top-color: var(--orange); font-weight: 600; }
 .terminal-bar.on .btn { color: #1a1205; border-color: #1a1205; background: transparent; }
@@ -574,7 +577,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .tag-waiting { color: var(--text-dim); opacity: 0.8; }
 
 /* 任务详情：执行时段 / 不早于编辑（TK-106） */
-.task-timing { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.task-timing, .task-block { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .timing-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .timing-row > span { flex: none; width: 56px; color: var(--text-dim); }
 .timing-row > input { flex: 1; min-width: 0; }
@@ -630,6 +633,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .watcher-state { font-size: 11px; border-radius: 9px; padding: 0 7px; border: 1px solid var(--border); color: var(--text-dim); }
 .watcher-state.pending { color: var(--orange); border-color: var(--orange); }
 .watcher-state.running, .watcher-state.starting { color: var(--green); border-color: var(--green); }
+.watcher-state.sleeping { color: var(--text-dim); border-color: var(--green); }
 .watcher-state.processing { color: var(--blue); border-color: var(--blue); }
 .watcher-state.faulty { color: var(--red); border-color: var(--red); }
 .watcher-row .row-subline, .scheduler-row .row-subline { color: var(--text-dim); font-size: 11px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
@@ -678,3 +682,31 @@ button, select, textarea { font: inherit; color: inherit; }
 .event.moved .event-text { text-decoration: line-through; }
 .route-badge.moved-to, .route-badge.moved-from { background: var(--bg-active); color: var(--text-dim); }
 .move-to-project { display: inline-flex; gap: 4px; align-items: center; margin-left: 6px; }
+
+/* 回复主入口消息（TK-147） */
+.event { position: relative; }
+.reply-btn { margin-left: auto; font-size: 11px; background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--text-dim); cursor: pointer; padding: 0 6px; opacity: 0; transition: opacity 120ms ease; }
+.event:hover .reply-btn, .reply-btn:focus-visible { opacity: 1; }
+.reply-count { font-size: 11px; background: var(--bg-active); border: none; border-radius: 9px; color: var(--text-dim); cursor: pointer; padding: 0 7px; }
+.reply-quote { display: block; width: 100%; text-align: left; margin-bottom: 4px; padding: 2px 8px; border-left: 3px solid var(--project-color, var(--accent)); background: var(--bg-active); border-top: none; border-right: none; border-bottom: none; border-radius: 0 4px 4px 0; color: var(--text-dim); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-quote-actor { font-weight: 600; }
+.event.reply-highlight { animation: reply-flash 2s ease-out; }
+@keyframes reply-flash { 0%, 70% { background: color-mix(in srgb, var(--project-color, var(--accent)) 30%, transparent); } 100% { background: transparent; } }
+.reply-bar { width: 100%; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-left: 3px solid var(--project-color, var(--accent)); background: var(--bg-active); border-radius: 0 4px 4px 0; font-size: 12px; color: var(--text-dim); }
+.reply-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-bar-close { background: none; border: none; cursor: pointer; color: var(--text-dim); font-size: 14px; line-height: 1; }
+
+/* 用户消息按 Markdown 渲染（TK-150） */
+.ev-user .event-md { color: var(--green); }
+.event.moved .event-md { text-decoration: line-through; }
+.event-md .markdown > :first-child { margin-top: 0; }
+.event-md .markdown > :last-child { margin-bottom: 0; }
+.composer .send-hint { font-size: 11px; opacity: 0.8; }
+.event-md .markdown p { white-space: pre-wrap; }
+
+/* 快捷键提示（TK-154）：按住修饰键约 0.4 秒后显示；.kbd-hint 本身只管外观，位置由变体决定。 */
+.kbd-hint { flex: none; margin-left: auto; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-active); color: var(--text); font: 600 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; pointer-events: none; }
+.kbd-hint-row { margin-left: 4px; }
+.kbd-hint-inline { margin-left: 8px; }
+.kbd-hint-float { position: absolute; top: -9px; right: 16px; z-index: 2; margin: 0; }
+.drawer-meta .kbd-hint { margin-left: 6px; }

@@ -15,6 +15,9 @@ import { splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
 import { DISCUSSION_STATUS_LABEL } from './labels'
+import { waitingLabel } from '@shared/blocked'
+import { KbdHint } from './KbdHint'
+import { numberMap, primaryTargets } from '../shortcuts'
 
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
 
@@ -57,7 +60,7 @@ function Section({ title, total, attention, collapsed, onToggle, children }: Sec
   )
 }
 
-function DiscussionItem({ d }: { d: Discussion }): React.JSX.Element {
+function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === d.id)
   // 面板已收起、但还保留着未发送草稿：等待重启时在条目上显示橙点（见 .restart-dot）。
@@ -69,6 +72,7 @@ function DiscussionItem({ d }: { d: Discussion }): React.JSX.Element {
         {hasDraft ? <span className="restart-dot" title="有未发送的草稿，会阻止更新重启" /> : null}
         <span className="mono item-id">{d.id}</span>
         <span className="item-text">{d.title}</span>
+        {n === undefined ? null : <KbdHint keys={`⌘${n}`} />}
         <button
           type="button"
           className={`pin-btn${d.pinned ? ' on' : ''}`}
@@ -90,7 +94,7 @@ function DiscussionItem({ d }: { d: Discussion }): React.JSX.Element {
   )
 }
 
-function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
+function TaskItem({ t, now, n }: { t: Task; now: number; n?: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === t.id)
   const stalledMs = stalledForMs(t, now)
@@ -111,6 +115,7 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
       <div className="item-title">
         <span className="mono item-id">{t.id}</span>
         <span className="item-text">{t.title}</span>
+        {n === undefined ? null : <KbdHint keys={`⌘${n}`} />}
       </div>
       <div className="item-sub">
         {t.status === 'todo' && t.pausedReason ? (
@@ -141,7 +146,11 @@ function TaskItem({ t, now }: { t: Task; now: number }): React.JSX.Element {
         ) : null}
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
         {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}
-        {dep && t.status === 'todo' ? (
+        {t.status === 'blocked' ? (
+          <span className="tag tag-neutral tag-waiting" title={`挂起：等待 ${waitingLabel(t, 200)}`} data-testid="blocked-badge">
+            {waitingLabel(t)}
+          </span>
+        ) : dep && t.status === 'todo' ? (
           <span className={`tag tag-neutral${dep.satisfied ? '' : ' tag-waiting'}`} title={dependencyLabel(t, allTasks)} data-testid="dep-badge">
             ⛓ {dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`}
           </span>
@@ -174,6 +183,8 @@ export function RightPanel(): React.JSX.Element {
 
   const discussionGroups = useMemo(() => splitDiscussions(discussions, events, now), [discussions, events, now])
   const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined)
+  // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档讨论在前、进行中 / 待认领任务在后。
+  const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined)), [discussions, events, tasks, now, releaseBranch])
   // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
   useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
   const behindRelease = gitSnapshot?.vsRelease?.diff?.ahead
@@ -189,7 +200,7 @@ export function RightPanel(): React.JSX.Element {
       >
         {discussions.length === 0 ? <div className="empty-hint">暂无讨论</div> : null}
         {discussionGroups.active.map((d) => (
-          <DiscussionItem key={d.id} d={d} />
+          <DiscussionItem key={d.id} d={d} n={numbers.get(d.id)} />
         ))}
         {discussionGroups.archived.length > 0 ? (
           <div className={`done-group archived-group${collapsed.archivedDiscussions ? ' collapsed' : ''}`} data-testid="archived-discussions">
@@ -210,8 +221,17 @@ export function RightPanel(): React.JSX.Element {
       >
         {tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : null}
         {taskGroups.open.map((t) => (
-          <TaskItem key={t.id} t={t} now={now} />
+          <TaskItem key={t.id} t={t} now={now} n={numbers.get(t.id)} />
         ))}
+        {taskGroups.blocked.length > 0 ? (
+          <div className={`done-group blocked-group${collapsed.blockedTasks ? ' collapsed' : ''}`} data-testid="blocked-group">
+            <button type="button" className="done-group-head" aria-expanded={!collapsed.blockedTasks} onClick={() => toggle('blockedTasks')}>
+              <span className="caret">{collapsed.blockedTasks ? '▸' : '▾'}</span>
+              <span>挂起（{taskGroups.blocked.length}）</span>
+            </button>
+            {collapsed.blockedTasks ? null : taskGroups.blocked.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
+          </div>
+        ) : null}
         {releaseBranch !== undefined && taskGroups.pending.length > 0 ? (
           <div className={`done-group pending-group${collapsed.pending ? ' collapsed' : ''}`} data-testid="pending-group">
             <button type="button" className="done-group-head" aria-expanded={!collapsed.pending} onClick={() => toggle('pending')}>

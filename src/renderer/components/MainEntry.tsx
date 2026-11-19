@@ -1,24 +1,27 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FlagshipEvent } from '@shared/types'
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
 import { Markdown } from './Markdown'
+import { KbdHint } from './KbdHint'
+import { useFocusRequest } from '../useFocusRequest'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
-import { buildRouting, routeBadges, shortTarget, type Route } from '../routing'
+import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { imagePlaceholder, validateAttachment } from '@shared/attachments'
-import { composerPlaceholder, formatPaths, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { autoGrowHeight, composerKeyAction, composerPlaceholder, SEND_BUTTON_TITLE, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { canMoveInput, movedInputs } from '@shared/moveInput'
+import { isReplyable, replyIndex, replyToOf } from '@shared/reply'
 import { ProjectIconView } from './ProjectIconView'
 import { useNow } from '../useNow'
 import { pendingApprovalSeqs, watcherEventAction } from '../watcherLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
+import { ingestFiles } from '../attachmentPaste'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
-import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage } from '../mainDraft'
-import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
+import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
+import { applyMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -45,12 +48,14 @@ function formatTime(ts: string): string {
 function RouteBadges({
   seq,
   mentions,
+  configTargets,
   routes,
   pending,
   undelivered
 }: {
   seq: number
   mentions?: string[]
+  configTargets?: ConfigTarget[]
   routes: Route[]
   pending: boolean
   undelivered: boolean
@@ -58,6 +63,7 @@ function RouteBadges({
   const slug = useStore((s) => s.currentSlug)
   const resend = useStore((s) => s.resendInput)
   const badges = routeBadges(mentions, routes, undelivered)
+  const architect = useStore((s) => s.sessions.find((x) => x.role === 'architect')?.name)
   // 没有 @ 指名也没有转发：沿用原来的"分诊中…"/"未送达"；超时未转发的输入（含 @ 指名的）都可重新发送。
   if (badges.length === 0) {
     if (undelivered) {
@@ -84,6 +90,7 @@ function RouteBadges({
           title={b.state === 'pending' ? '已 @ 指名，等 triage 转发后确认' : b.state === 'undelivered' ? '超过 2 分钟没有被转发，triage 可能没有处理' : b.summary}
         >
           → {shortTarget(b.target, slug)}
+          {b.target === architect ? adjustSuffix(configTargets) : ''}
           {b.state === 'pending' ? '（待确认）' : b.state === 'undelivered' ? '（未送达）' : ''}
         </span>
       ))}
@@ -111,8 +118,9 @@ function MentionPicker({
     <div className="mention-picker" role="listbox" aria-label="选择要 @ 的会话">
       {items.length === 0 ? <div className="mention-empty">没有匹配的会话</div> : null}
       {items.map((c, i) => (
+        <Fragment key={`${c.kind}:${c.name}`}>
+          {i === 0 || items[i - 1].kind !== c.kind ? <div className="mention-group">{MENTION_GROUP_LABEL[c.kind]}</div> : null}
         <div
-          key={c.name}
           role="option"
           aria-selected={i === active}
           className={`mention-item${i === active ? ' active' : ''}`}
@@ -127,10 +135,22 @@ function MentionPicker({
           <span className="mention-role">{c.role}</span>
           {c.summary ? <span className="mention-summary">{c.summary}</span> : null}
         </div>
+        </Fragment>
       ))}
     </div>
   )
 }
+
+/** 回复相关的共享状态（TK-147）：消息行的"↩ 回复"、气泡引用块跳转、"N 条回复"，经 context 传给折叠组里的行。 */
+interface ReplyCtxValue {
+  onReply(e: FlagshipEvent): void
+  jumpTo(seq: number): void
+  /** 当前高亮的消息 seq（跳转后 2 秒） */
+  highlight: number | null
+  /** 原消息 seq → 回复它的 user_input seq（按时间顺序） */
+  replies: ReadonlyMap<number, number[]>
+}
+const ReplyCtx = createContext<ReplyCtxValue>({ onReply: () => undefined, jumpTo: () => undefined, highlight: null, replies: new Map() })
 
 /** 提问卡片：标题、提问者、讨论状态；待回答时可"去回答"（打开讨论详情），其余状态按讨论状态标注（已回答 / 讨论中 / 已定论）。 */
 function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
@@ -201,11 +221,19 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   const watcherNames = watchers.map((w) => w.name)
   const cls = kindClass(event.kind, level)
   const watcherAction = watcherEventAction(event, watchers)
+  const reply = useContext(ReplyCtx)
+  const repliedBy = reply.replies.get(event.seq)
+  const jumpIdx = useRef(0)
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), watcherNames) : null
   const summary = event.text.split('\n')[0]
   return (
-    <div className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}`}>
+    <div id={`ev-${event.seq}`} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}`}>
+      {event.replyTo ? (
+        <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
+          <span className="reply-quote-actor">↩ {event.replyTo.actor}</span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
+        </button>
+      ) : null}
       <div className="event-head">
         <span className="event-time">{formatTime(event.ts)}</span>
         <span className="event-actor">{event.actor}</span>
@@ -214,7 +242,26 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         {event.kind === 'user_input' && event.movedFrom ? <span className="route-badge moved-from">从 {event.movedFrom} 移来</span> : null}
         {event.kind === 'user_input' && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
         {event.kind === 'user_input' && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
-        {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
+        {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
+        {repliedBy && repliedBy.length > 0 ? (
+          <button
+            type="button"
+            className="reply-count"
+            data-testid="reply-count"
+            title="依次跳到这些回复"
+            onClick={() => {
+              reply.jumpTo(repliedBy[jumpIdx.current % repliedBy.length])
+              jumpIdx.current += 1
+            }}
+          >
+            {repliedBy.length} 条回复
+          </button>
+        ) : null}
+        {isReplyable(event) && movedTo === undefined ? (
+          <button type="button" className="reply-btn" data-testid="reply-btn" title="回复这条消息" onClick={() => reply.onReply(event)}>
+            ↩ 回复
+          </button>
+        ) : null}
         {watcherAction ? (
           <button type="button" className="btn small watcher-event-btn" data-testid="watcher-event-btn" onClick={() => openDetail(watcherRef(watcherAction.name))}>
             {watcherAction.label}
@@ -233,7 +280,11 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         <Markdown>{event.text}</Markdown>
       ) : event.kind === 'question_to_user' ? (
         <QuestionCard event={event} />
-      ) : event.kind === 'user_input' || event.kind === 'routed' ? (
+      ) : event.kind === 'user_input' ? (
+        <div className="event-md">
+          <Markdown>{event.text}</Markdown>
+        </div>
+      ) : event.kind === 'routed' ? (
         <div className="event-text">{event.text}</div>
       ) : (
         <div className="event-text event-oneline" title={event.text}>
@@ -283,6 +334,9 @@ export function MainEntry(): React.JSX.Element {
       return next
     })
   const sendUserInput = useStore((s) => s.sendUserInput)
+  const replies = useMemo(() => replyIndex(events), [events])
+  const [highlight, setHighlight] = useState<number | null>(null)
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   // 草稿（文本、光标、待发送的图片）存在 store 里，按项目区分：切换到会话终端再回来、重启 app 后都还在（TK-68）。
   const slug = useStore((s) => s.currentSlug) ?? ''
@@ -298,8 +352,10 @@ export function MainEntry(): React.JSX.Element {
   const updateImages = (fn: (prev: DraftImage[]) => DraftImage[]): void => patchDraft(slug, { images: fn(useStore.getState().mainDrafts[slug]?.images ?? []) })
   const [pasteError, setPasteError] = useState<string | null>(null)
   const sessions = useStore((s) => s.sessions)
+  const schedulers = useStore((s) => s.schedulers)
   const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
   const taRef = useRef<HTMLTextAreaElement>(null)
+  useFocusRequest('main', taRef)
   const [caret, setCaretState] = useState(mainDraft.caret)
   const setCaret = (c: number): void => {
     setCaretState(c)
@@ -309,8 +365,8 @@ export function MainEntry(): React.JSX.Element {
   const [activeIdx, setActiveIdx] = useState(0)
   const trigger: MentionTrigger | null = pickerDismissed ? null : mentionTrigger(draft, caret)
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).map((c) => [c.role, c.taskFilter]))),
-    [sessions, project]
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).map((c) => [c.role, c.taskFilter])), watchers, schedulers),
+    [sessions, project, watchers, schedulers]
   )
   const matches = trigger ? filterCandidates(candidates, trigger.query) : []
   const pickerOpen = trigger !== null
@@ -331,9 +387,27 @@ export function MainEntry(): React.JSX.Element {
     })
   }
   const [sending, setSending] = useState(false)
+  const reply: DraftReply | undefined = mainDraft.reply
+  const startReply = (e: FlagshipEvent): void => {
+    const snap = replyToOf(e)
+    patchDraft(slug, { reply: { seq: snap.seq, actor: snap.actor, ts: snap.ts, excerpt: snap.excerpt, kind: e.kind, ...(e.kind === 'question_to_user' && e.ref ? { ref: e.ref } : {}) } })
+    requestAnimationFrame(() => taRef.current?.focus())
+  }
+  const jumpTo = (seq: number): void => {
+    const el = document.getElementById(`ev-${seq}`)
+    if (!el) return // 原消息不在当前列表（折叠组里或已不在加载范围）：只显示引用块
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    if (highlightTimer.current) clearTimeout(highlightTimer.current)
+    setHighlight(seq)
+    highlightTimer.current = setTimeout(() => setHighlight(null), 2000)
+  }
+  useEffect(() => () => {
+    if (highlightTimer.current) clearTimeout(highlightTimer.current)
+  }, [])
+  const replyCtx = useMemo<ReplyCtxValue>(() => ({ onReply: startReply, jumpTo, highlight, replies }), [highlight, replies]) // eslint-disable-line react-hooks/exhaustive-deps
   const [sendError, setSendError] = useState<string | null>(null)
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
-  const dirty = draft.trim() !== '' || images.length > 0 || sending
+  const dirty = draft.trim() !== '' || images.length > 0 || reply !== undefined || sending
   const blockingProps = useRestartBlocker('main-entry', dirty)
 
   // 挂载时恢复：载入持久化的草稿（store 里没有时），把没有缩略图的图片读回（恢复自 localStorage），
@@ -377,6 +451,16 @@ export function MainEntry(): React.JSX.Element {
     // 只在挂载 / 换项目时恢复一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug])
+  // 输入框随内容增高（上限 12 行，超出滚动）；发送后草稿清空，高度随之恢复。
+  useLayoutEffect(() => {
+    const ta = taRef.current
+    if (!ta) return
+    ta.style.height = 'auto'
+    const lh = parseFloat(getComputedStyle(ta).lineHeight)
+    const { height, scroll } = autoGrowHeight(ta.scrollHeight, Number.isFinite(lh) ? lh : 20)
+    ta.style.height = `${height}px`
+    ta.style.overflowY = scroll ? 'auto' : 'hidden'
+  }, [draft])
   const listRef = useRef<HTMLDivElement>(null)
   const stickBottom = useRef(true)
 
@@ -421,32 +505,20 @@ export function MainEntry(): React.JSX.Element {
   /** 粘贴 / 拖放文件：从 Finder 复制的文件（含图片文件）把绝对路径放进文本框；剪贴板里的截图作为图片附件。 */
   async function takeFiles(files: File[]): Promise<void> {
     setPasteError(null)
-    const paths = files.map((f) => window.flagship.pathForFile(f)).filter((p) => p !== '')
-    const blobs = files.filter((f) => window.flagship.pathForFile(f) === '' && f.type.startsWith('image/'))
-    const parts: string[] = []
-    if (paths.length > 0) parts.push(formatPaths(paths))
-    const saved: DraftImage[] = []
-    const errors: string[] = []
-    for (const f of blobs) {
-      const problem = validateAttachment(f.type, f.size)
-      if (problem) {
-        errors.push(problem)
-        continue
-      }
-      try {
-        const { path, mime } = await window.flagship.saveAttachment(new Uint8Array(await f.arrayBuffer()), f.type)
+    const r = await ingestFiles(files, {
+      pathForFile: (f) => window.flagship.pathForFile(f),
+      saveAttachment: (bytes, mime) => window.flagship.saveAttachment(bytes, mime),
+      createUrl: (f) => URL.createObjectURL(f),
+      nextNumber: () => {
         const n = (useStore.getState().mainDrafts[slug]?.issued ?? 0) + 1
         patchDraft(slug, { issued: n })
-        saved.push({ n, path, mime, url: URL.createObjectURL(f) })
-        parts.push(imagePlaceholder(n))
-      } catch (e) {
-        errors.push(errMsg(e))
+        return n
       }
-    }
-    if (saved.length > 0) updateImages((prev) => [...prev, ...saved])
-    if (parts.length > 0) insertText(parts.join(' '))
-    if (errors.length > 0) setPasteError(errors.join('；'))
-    else if (files.length > 0 && parts.length === 0) setPasteError('剪贴板里的内容不是图片或文件')
+    })
+    if (r.saved.length > 0) updateImages((prev) => [...prev, ...r.saved])
+    if (r.parts.length > 0) insertText(r.parts.join(' '))
+    if (r.errors.length > 0) setPasteError(r.errors.join('；'))
+    else if (r.notImage) setPasteError('剪贴板里的内容不是图片或文件')
   }
 
   async function submit(): Promise<void> {
@@ -460,7 +532,16 @@ export function MainEntry(): React.JSX.Element {
       const result = await guardedSend({
         text,
         confirm: confirmMisdirect,
-        send: () => sendUserInput(text, attachments),
+        send: async (confirmed) => {
+          // 回复提问卡片 = 在对应讨论里回复，不走 triage
+          if (reply?.kind === 'question_to_user' && reply.ref) {
+            if (attachments.length > 0) throw new Error('回复提问卡片暂不支持图片')
+            await window.flagship.replyDiscussion(reply.ref, text)
+            await useStore.getState().refreshBoard()
+            return
+          }
+          await sendUserInput(text, attachments, confirmed, reply?.seq)
+        },
         forward: (slug) => window.flagship.forwardUserInput(slug, text, attachments)
       })
       if (result === 'cancelled') return // 取消：保留草稿
@@ -475,6 +556,7 @@ export function MainEntry(): React.JSX.Element {
   }
 
   return (
+    <ReplyCtx.Provider value={replyCtx}>
     <div className="main-entry">
       {misdirectDialog}
       <UpdateBanner />
@@ -504,6 +586,18 @@ export function MainEntry(): React.JSX.Element {
         )}
       </div>
       <div className="composer">
+        <KbdHint keys="⌘E" className="kbd-hint-float" />
+        {reply ? (
+          <div className="reply-bar" data-testid="reply-bar">
+            <span className="reply-bar-text">
+              回复 <b>{reply.actor}</b> · {reply.excerpt.split('\n')[0].slice(0, 80)}
+              {reply.kind === 'question_to_user' ? '（将回复到对应讨论）' : ''}
+            </span>
+            <button type="button" className="reply-bar-close" aria-label="取消回复" onClick={() => patchDraft(slug, { reply: undefined })}>
+              ×
+            </button>
+          </div>
+        ) : null}
         {sendError ? <div className="composer-error">{sendError}</div> : null}
         {pasteError ? <div className="composer-error">{pasteError}</div> : null}
         <AttachmentStrip images={images} onRemove={removeImage} />
@@ -538,13 +632,14 @@ export function MainEntry(): React.JSX.Element {
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            const action = composerKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, composing: false }, pickerOpen)
             if (pickerOpen) {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault()
                 if (matches.length > 0) setActiveIdx((active + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
                 return
               }
-              if (e.key === 'Enter' || e.key === 'Tab') {
+              if (action === 'pick') {
                 e.preventDefault()
                 if (matches[active]) pick(matches[active])
                 return
@@ -555,18 +650,19 @@ export function MainEntry(): React.JSX.Element {
                 return
               }
             }
-            // 输入法选词时的 Enter 不算发送
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            // Enter 换行（默认行为），Cmd/Ctrl+Enter 发送（TK-150）
+            if (action === 'send') {
               e.preventDefault()
               void submit()
             }
           }}
         />
-        <button type="button" className="btn primary" disabled={sending || !draft.trim()} onClick={() => void submit()}>
+        <button type="button" className="btn primary" title={SEND_BUTTON_TITLE} disabled={sending || !draft.trim()} onClick={() => void submit()}>
           {project ? <ProjectIconView project={project} size={16} /> : null}
-          发送
+          发送 <span className="send-hint">Cmd+Enter</span>
         </button>
       </div>
     </div>
+    </ReplyCtx.Provider>
   )
 }

@@ -19,6 +19,9 @@
 #   --no-sync-develop 跳过以上两步。
 # 脚本结束时输出机器可读行：FLAGSHIP_RELEASED=<版本>（本地发布已完成）、FLAGSHIP_DEVELOP_SYNC=synced|unsynced|skipped（及 _REASON）、
 #   FLAGSHIP_PUSH=pushed|skipped|failed（及 _REASON）。
+# 发布前预检本机 C 工具链（cc 能否编译链接空程序，install 要重编原生模块）；失败立即退出并给出提示。
+#   FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1 跳过，FLAGSHIP_RELEASE_CC 指定编译器。
+# 同名发布分支 release/v<版本> 是上次失败的遗留（未合入 main、未被 worktree 检出）时，自动改名为 release/v<版本>-failed-<时间戳> 留档后重新发布，只保留最近 3 个。
 # 测试用：RELEASE_CHECK_COMMANDS 可覆盖检查命令（每行一条，在临时 worktree 中依次执行）。
 set -euo pipefail
 
@@ -92,11 +95,39 @@ console.log(next.join("."))
 
 RELEASE_BRANCH="release/v$NEW"
 TAG="v$NEW"
-if g rev-parse --verify --quiet "refs/heads/$RELEASE_BRANCH" >/dev/null; then
-  die "分支 $RELEASE_BRANCH 已存在（可能是上次失败的发布，确认无用后用 git branch -D $RELEASE_BRANCH 删除）"
-fi
 if g rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
   die "tag $TAG 已存在"
+fi
+
+# 本机 C 工具链预检（TK-161）：install 的 postinstall 会重编原生模块（node-pty），链接不了就别白等 install。
+# FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1 跳过；FLAGSHIP_RELEASE_CC 指定编译器（默认 cc）。
+if [ "${FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK:-}" != "1" ]; then
+  PF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/flagship-cc.XXXXXX")"
+  printf 'int main(void) { return 0; }\n' > "$PF_DIR/t.c"
+  if ! PF_OUT="$(cd "$PF_DIR" && ${FLAGSHIP_RELEASE_CC:-cc} t.c -o t 2>&1)"; then
+    rm -rf "$PF_DIR"
+    echo "$PF_OUT" | head -n 8 >&2
+    die "本机 C 工具链无法编译并链接一个空程序，install 会重编原生模块失败（常见原因：Command Line Tools 与 Xcode 版本不匹配）；可尝试 sudo xcode-select -s /Library/Developer/CommandLineTools 或更新 Xcode，编译器报错见上方"
+  fi
+  rm -rf "$PF_DIR"
+fi
+
+# 上次失败遗留的同名发布分支（TK-161）：未合入 main 且没被 worktree 检出时改名留档（release/vX-failed-<时间戳>）再重新发布；
+# 只保留最近 3 个 -failed- 分支。已合入 main（版本其实发布过）或被 worktree 检出时报错退出。
+if g rev-parse --verify --quiet "refs/heads/$RELEASE_BRANCH" >/dev/null; then
+  if g merge-base --is-ancestor "refs/heads/$RELEASE_BRANCH" "$OLD_MAIN"; then
+    die "分支 $RELEASE_BRANCH 已合入 main（该版本似乎已发布过），请确认版本号；不自动处理"
+  fi
+  if g worktree list --porcelain | grep -qx "branch refs/heads/$RELEASE_BRANCH"; then
+    die "分支 $RELEASE_BRANCH 已在某个 worktree 检出，请先处理（git worktree list 查看）"
+  fi
+  FAILED_BRANCH="$RELEASE_BRANCH-failed-$(date +%Y%m%d%H%M%S)"
+  g rev-parse --verify --quiet "refs/heads/$FAILED_BRANCH" >/dev/null && FAILED_BRANCH="$FAILED_BRANCH-$$"
+  g branch -m "$RELEASE_BRANCH" "$FAILED_BRANCH"
+  info "分支 $RELEASE_BRANCH 是上次失败的发布遗留，已改名为 $FAILED_BRANCH 留档，重新发布"
+  g for-each-ref --format='%(refname:short)' 'refs/heads/release/v*-failed-*' \
+    | awk '{ n = $0; sub(/.*-failed-/, "", n); print n, $0 }' | sort -r | awk 'NR > 3 { print $2 }' \
+    | while read -r old; do if g branch -D "$old" >/dev/null 2>&1; then info "已清理更早的失败发布分支 $old"; fi; done
 fi
 
 # main 若已在某个 worktree 检出，工作区必须干净（最后要在那里快进）。

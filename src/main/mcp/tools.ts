@@ -9,7 +9,8 @@ import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
-import { type BoardStore, slugify } from '../store/boardStore'
+import { type BoardStore, slugify, waitingText } from '../store/boardStore'
+import { waitingFor } from '../../shared/blocked'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
@@ -45,6 +46,8 @@ export interface ToolContext {
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }) => Promise<RestartReport>
   /** 唤醒休眠会话并等到它们可接收消息（main 提供）；返回每个会话的结果说明 */
   wakeSessions?: (roles: string[], waitMs?: number) => Promise<string>
+  /** 任务被指定给某个 worker 后回调（TK-156）：main 唤醒休眠的它并注入「已派给你」通知 */
+  onWorkerAssigned?: (taskId: string, workerName: string) => void
   /** 其他已打开项目的概况（TK-138，仅 triage 的 project_peers 用） */
   projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
@@ -73,6 +76,7 @@ const taskStatus = z.enum([
   'in_progress',
   'review',
   'rejected',
+  'blocked',
   'merged',
   'released',
   'done',
@@ -319,7 +323,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：等待 ${waitingText(t)}）` : ''}`
               )
               .join('\n')
       })
@@ -340,6 +344,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.branch) lines.push(`分支：${t.branch}`)
         if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
+        if (t.status === 'blocked') lines.push(`挂起：等待 ${waitingText(t)}${waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 ? '（条件满足后自动解除）' : '（只有原因，需手动 task_update(status="todo") 解除）'}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         const comments = commentsText(t.comments)
@@ -370,7 +375,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护），或追加进展记录；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支与指定执行者、清空负责人，task-manager 不派、不可认领；有前置任务或讨论的会在它们合并 / 定论后自动解除回 todo，只有 reason 的需要 task_update(status="todo") 手动解除；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -380,10 +385,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         worker: z.string().optional(),
         notBefore: z.string().optional(),
         schedule: scheduleInput.optional(),
-        dependsOn: z.array(z.string()).optional()
+        dependsOn: z.array(z.string()).optional(),
+        waitFor: z.object({ discussions: z.array(z.string()).optional(), reason: z.string().optional() }).optional()
       }
     },
-    ({ id, status, note, priority, title, worker, notBefore, schedule, dependsOn }) =>
+    ({ id, status, note, priority, title, worker, notBefore, schedule, dependsOn, waitFor }) =>
       guarded(async () => {
         if (schedule) assertScheduleSetter()
         if (status === 'todo' || notBefore !== undefined) {
@@ -392,7 +398,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const me = callerRole()
           if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以释放（暂停）任务或修改 notBefore')
         }
+        if (status === 'blocked' || waitFor !== undefined) {
+          // 挂起（TK-159）：architect / task-manager 可挂起任何任务；worker 只能挂起自己名下的任务
+          const cur = await board.getTask(id)
+          const me = callerRole()
+          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以挂起任务或修改挂起条件')
+        }
         const t = await board.updateTask(id, session, {
+          ...(waitFor !== undefined ? { waitFor } : {}),
           notBefore,
           ...(dependsOn !== undefined ? { dependsOn } : {}),
           ...(schedule ? { schedule: schedule.window.trim() === '' ? null : schedule } : {}),
@@ -402,6 +415,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           title,
           worker: worker === undefined ? undefined : (resolveWorker(worker) ?? '')
         })
+        if (worker && t.status === 'todo' && t.worker) ctx.onWorkerAssigned?.(t.id, t.worker)
         return `已更新任务 ${t.id}（${t.status}）`
       })
   )
@@ -414,7 +428,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   }
   const fmtTime = (d: Date | string | undefined, tz?: string): string => (d === undefined ? '无' : formatInTz(typeof d === 'string' ? new Date(d) : d, tz))
   const schedulerHead = (s: Scheduler): string =>
-    `${s.id} [${s.archived ? '已归档' : s.enabled ? '启用' : '停用'}] ${s.title}（cron ${s.cron}${s.tz ? ` ${s.tz}` : '，本机时区'}；下次 ${s.enabled ? fmtTime(s.nextRunAt, s.tz) : '无'}）`
+    `${s.id}（名字 ${s.name}）[${s.archived ? '已归档' : s.enabled ? '启用' : '停用'}] ${s.title}（cron ${s.cron}${s.tz ? ` ${s.tz}` : '，本机时区'}；下次 ${s.enabled ? fmtTime(s.nextRunAt, s.tz) : '无'}）`
   const upcomingText = (s: Scheduler): string => {
     const runs = s.enabled ? ctx.schedulers.upcoming(s, 3) : []
     return runs.length === 0 ? '无' : runs.map((d) => fmtTime(d, s.tz)).join('、')
@@ -431,13 +445,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_create',
     {
       description:
-        '创建计划任务（scheduler，编号 S-n）：按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，交 task-manager 派单。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
-      inputSchema: { title: z.string().min(1), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
+        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / watcher 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，交 task-manager 派单。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+      inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
-    ({ title, cron, tz, task, skipIfOpen }) =>
+    ({ title, name, cron, tz, task, skipIfOpen }) =>
       guarded(async () => {
         assertSchedulerWriter()
-        const s = await ctx.schedulers.create({ title, cron, tz, skipIfOpen, createdBy: session, task: { ...task, worker: resolveWorker(task.worker) } })
+        const s = await ctx.schedulers.create({ title, name, cron, tz, skipIfOpen, createdBy: session, task: { ...task, worker: resolveWorker(task.worker) } })
         return `已创建计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}`
       })
   )
@@ -468,10 +482,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_update',
     {
       description:
-        '修改计划任务：cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、worker 空字符串清除）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+        '修改计划任务：name（改名；规则同 watcher 名，项目内唯一且不与会话 / watcher 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、worker 空字符串清除）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
       inputSchema: {
         id: z.string(),
         title: z.string().min(1).optional(),
+        name: z.string().optional(),
         cron: z.string().min(1).optional(),
         tz: z.string().optional(),
         task: schedulerTaskInput.partial().optional(),

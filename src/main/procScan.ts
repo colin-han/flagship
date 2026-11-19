@@ -71,8 +71,24 @@ export function descendantsOf(procs: readonly ProcInfo[], rootPid: number, exclu
   return out
 }
 
-/** 命令摘要：前两个词（去掉路径前缀），超长截断；如 `pnpm test:changed`。 */
+/**
+ * Claude Code Bash 工具的包装壳：`zsh -c source <shell-snapshot> && … && eval '<真实命令>' < /dev/null && pwd -P >| …`。
+ * 取 eval 里的真实命令（跳过开头的 cd …），拿不到返回 undefined。
+ */
+export function unwrapShellCommand(command: string): string | undefined {
+  const words = command.trim().split(/\s+/)
+  if (!/^(ba|z)?sh$/.test((words[0] ?? '').slice((words[0] ?? '').lastIndexOf('/') + 1)) || !words.includes('-c')) return undefined
+  const m = /\beval\s+(?:'((?:[^']|'\\'')*)'|"((?:[^"\\]|\\.)*)")/.exec(command)
+  const inner = (m?.[1] ?? m?.[2])?.replace(/'\\''/g, "'").trim()
+  if (!inner) return undefined
+  const real = inner.split(/\s*(?:&&|;)\s*/).find((seg) => seg !== '' && !/^cd(\s|$)/.test(seg))
+  return real?.trim() || undefined
+}
+
+/** 命令摘要：前两个词（去掉路径前缀），超长截断；如 `pnpm test:changed`。包装壳取真实命令。 */
 export function summarizeCommand(command: string, max = 60): string {
+  const real = unwrapShellCommand(command)
+  if (real) return summarizeCommand(real, max)
   const words = command.trim().split(/\s+/)
   const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
   let head = base(words[0] ?? '')
@@ -92,12 +108,31 @@ export interface LongRunning {
   cpu: number
   /** 开始时间（毫秒时间戳，按快照时刻推算） */
   startedAt: number
+  /** 合并进来的子孙进程数（同一条命令的进程链只报最上层，TK-163）；没有为 0 / 缺省 */
+  merged?: number
 }
 
-/** root 的子孙进程里运行超过 minMs 的命令（按运行时间从长到短）。 */
+/**
+ * root 的子孙进程里运行超过 minMs 的命令（按运行时间从长到短）。
+ * 同一条命令的进程链（包装壳 / pnpm / vitest / esbuild）只返回每棵子树最上层的那个（TK-163）；终止它仍按整棵树走 killPlan。
+ */
 export function longRunning(procs: readonly ProcInfo[], rootPid: number, minMs: number, exclude: readonly string[], now: number): LongRunning[] {
-  return descendantsOf(procs, rootPid, exclude)
-    .filter((p) => p.elapsedMs >= minMs)
+  const long = descendantsOf(procs, rootPid, exclude).filter((p) => p.elapsedMs >= minMs)
+  const longPids = new Set(long.map((p) => p.pid))
+  const byPid = new Map(procs.map((p) => [p.pid, p]))
+  // 祖先（root 之下）也在结果里：本进程并入那棵子树，不单独返回
+  const topOf = (p: ProcInfo): number => {
+    let top = p.pid
+    for (let cur = byPid.get(p.ppid), n = 0; cur && cur.pid !== rootPid && n < 1000; cur = byPid.get(cur.ppid), n++) if (longPids.has(cur.pid)) top = cur.pid
+    return top
+  }
+  const merged = new Map<number, number>()
+  for (const p of long) {
+    const top = topOf(p)
+    if (top !== p.pid) merged.set(top, (merged.get(top) ?? 0) + 1)
+  }
+  return long
+    .filter((p) => topOf(p) === p.pid)
     .sort((a, b) => b.elapsedMs - a.elapsedMs)
     .map((p) => ({
       pid: p.pid,
@@ -106,7 +141,8 @@ export function longRunning(procs: readonly ProcInfo[], rootPid: number, minMs: 
       command: p.command.slice(0, 2000),
       minutes: Math.floor(p.elapsedMs / 60_000),
       cpu: p.cpu,
-      startedAt: now - p.elapsedMs
+      startedAt: now - p.elapsedMs,
+      ...(merged.has(p.pid) ? { merged: merged.get(p.pid) } : {})
     }))
 }
 

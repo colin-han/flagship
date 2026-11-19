@@ -155,7 +155,7 @@ const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
 const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
 const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
-const sessionAction = z.enum(['start', 'stop', 'restart', 'restart-fresh'])
+const sessionAction = z.enum(['start', 'stop', 'restart', 'restart-fresh', 'wake'])
 const afterSeq = z.number().int().min(0).optional()
 
 function parse<T>(schema: z.ZodType<T>, value: unknown, label: string): T {
@@ -276,7 +276,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
-  handle(IPC.sendUserInput, (e, t: unknown, a: unknown) => c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
+  handle(IPC.sendUserInput, (e, t: unknown, a: unknown, pc: unknown, r: unknown) =>
+    c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean().optional(), pc ?? undefined, 'projectConfirmed') === true, parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))
+  )
   handle(IPC.saveAttachment, (e, d: unknown, m: unknown) => c.saveAttachment(e.sender.id, parse(binary, d, 'data'), parse(z.string().max(100), m, 'mime')))
   handle(IPC.readAttachment, (e, p: unknown) => c.readAttachment(e.sender.id, parse(z.string().min(1).max(2000), p, 'path')))
   handle(IPC.pickDirectory, async (e) => {
@@ -305,6 +307,13 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
         patch,
         'patch'
       )
+    )
+  )
+  handle(IPC.setTaskBlocked, (e, id: unknown, wf: unknown) =>
+    c.setTaskBlocked(
+      e.sender.id,
+      parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
+      parse(z.object({ discussions: z.array(z.string().regex(/^D-\d+$/)).max(20).optional(), reason: z.string().max(500).optional() }).nullable(), wf, 'waitFor')
     )
   )
   handle(IPC.addTaskComment, (e, id: unknown, body: unknown) => c.addTaskComment(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId'), parse(z.string().min(1).max(20000), body, 'body')))
@@ -363,6 +372,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getScheduler, (e, id: unknown) => c.getScheduler(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.setSchedulerEnabled, (e, id: unknown, enabled: unknown) => c.setSchedulerEnabled(e.sender.id, parse(schedulerId, id, 'id'), parse(z.boolean(), enabled, 'enabled')))
   handle(IPC.runSchedulerNow, (e, id: unknown) => c.runSchedulerNow(e.sender.id, parse(schedulerId, id, 'id')))
+  handle(IPC.renameScheduler, (e, id: unknown, name: unknown) => c.renameScheduler(e.sender.id, parse(schedulerId, id, 'id'), parse(z.string().trim().min(1).max(64), name, 'name')))
   handle(IPC.archiveScheduler, (e, id: unknown) => c.archiveScheduler(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
   handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))

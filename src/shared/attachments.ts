@@ -38,3 +38,34 @@ export function attachmentSection(attachments: readonly Attachment[] | undefined
   if (!attachments || attachments.length === 0) return ''
   return `\n\n附件：\n${attachments.map((a) => `${imagePlaceholder(a.n)} ${a.path}`).join('\n')}`
 }
+
+/** Markdown 里本地图片的链接前缀：`![Image #1](file:///abs/path.png)`。 */
+const FILE_SCHEME = 'file://'
+
+/**
+ * 讨论回复 / 任务留言的附件小节（TK-168）：正文之后追加
+ * ```
+ * 附件：
+ * ![Image #1](file:///abs/path.png)
+ * ```
+ * 界面按 Markdown 渲染成缩略图，收件 agent 看到的文本里带着绝对路径，可以用 Read 查看。路径含空格 / 括号时用 `<…>` 包起来。
+ */
+export function attachmentMarkdown(attachments: readonly Attachment[]): string {
+  if (attachments.length === 0) return ''
+  const lines = attachments.map((a) => {
+    const url = `${FILE_SCHEME}${a.path}`
+    return `![${imagePlaceholder(a.n).slice(1, -1)}](${/[\s()<>]/.test(url) ? `<${url}>` : url})`
+  })
+  return `\n\n附件：\n${lines.join('\n')}`
+}
+
+/** 从 Markdown 图片的 src 取出本地路径；不是 `file://` 链接返回 undefined。 */
+export function fileImagePath(src: string | undefined): string | undefined {
+  if (!src?.startsWith(FILE_SCHEME)) return undefined
+  const raw = src.slice(FILE_SCHEME.length)
+  try {
+    return decodeURI(raw)
+  } catch {
+    return raw
+  }
+}

@@ -29,8 +29,12 @@
 3. 实现。不清楚的地方 SendMessage architect 角色的会话 提问，不要自行扩大范围。
 4. 按仓库 CLAUDE.md 运行 lint 和测试，全部通过后提交：`git add <明确路径>` + `git commit`（禁止 `--no-verify`、禁止 `git add -f`）。关键进展用 `task_update(id, note=...)` 记录。
    - **用户留言**：收到 `[flagship-event] 用户在 TK-n 留言（#k）：…` 时（`task_get` 的"留言"区也能看到，认领时返回里会提示有几条未处理），按留言调整实现，并用 `task_comment(id, body, replyTo=k)` 回复，说明做了什么或为什么不做；不要用 `message_to_user` 代替。**提交 `merge_request` 前必须逐条回复**（服务端会拒绝并列出未处理的留言）；提交合并后留言关闭，被打回后重新开放。
-5. `merge_request(taskId)`，然后 SendMessage reviewer 角色的会话：`请合并 <任务id>，分支 <分支>`。
-6. **结束本轮**，不要 sleep 或轮询；reviewer 的结果会经 SendMessage 送达并唤醒你：
+5. **提交前核对用户决定与最新补充**（`merge_request` 之前必须做，不能只凭认领时读到的正文）：
+   - 重新 `task_get(id)`，读完**整个进展记录**，尤其是 architect、task-manager 和用户在认领之后追加的补充 / 裁决（如 `用户在 D-n 补充：…`）；
+   - 对任务正文和进展记录里提到的每个讨论（D-n）执行 `discussion_get`，确认最新结论，以用户的原话为准；
+   - 逐条核对实现是否符合这些补充与结论，不符合的先改再提交。reviewer 会在**明确违背已记录的用户决定**时打回合并。
+6. `merge_request(taskId)`，然后 SendMessage reviewer 角色的会话：`请合并 <任务id>，分支 <分支>`。
+7. **结束本轮**，不要 sleep 或轮询；reviewer 的结果会经 SendMessage 送达并唤醒你：
    - "已合并"：回到"领任务"。
    - "合并暂缓"（集成目录异常，用户在处理）：不用做什么，结束本轮；也可以先认领下一个合适的 todo 任务。之后 reviewer 会继续处理并通知你。
    - "合并冲突，已打回"：见下一节。
@@ -48,6 +52,14 @@ reviewer 会 SendMessage 告诉你冲突文件（`task_get` 也能看到）。
 2. `git merge {{mainBranch}}`，逐个解决冲突（理解双方改动，不要简单丢弃任一方）；
 3. 重新运行 lint 和测试，全部通过后 `git add <明确路径>` + `git commit`；
 4. 再次 `merge_request(taskId)` 并 SendMessage reviewer 角色的会话，然后结束本轮。
+
+## 暂停当前任务
+
+被要求暂停、推迟你手上的任务（或你自己判断它要等外部条件）时，**自己释放它，不要挂着**：先提交已有进度，再 `task_update(id, status="todo", note="<原因>", notBefore="<恢复时间，ISO>")`（保留分支与执行者，`notBefore` 之前不会被派发，恢复时沿用原分支）。**禁止“暂停但保持 in_progress”**：任务名义上还在执行中，会挡住你的空闲重启（拿不到新提示词），巡检也会反复报“同时进行多个任务”。
+
+## 等外部决定：挂起任务
+
+做到一半发现要等外部结论（如用户拍板、另一个讨论定论、别的任务先合并）时，**挂起自己的任务**，不要挂着 in_progress 干等：先提交已有进度，再 `task_update(id, status="blocked", note="<原因>", waitFor={ discussions: ["D-n"], reason: "<等什么>" })`（等别的任务时先 `dependsOn` 设置前置任务；三者至少一项）。挂起会保留分支与你的指定执行者、清空负责人，之后你可以去领别的任务；条件满足（前置任务合并、讨论定论）后任务自动回到待认领并再次派给你，沿用原分支。只有 `reason`、没有可检查条件的，要请 task-manager 或 architect 人工解除。**要等某个时间用暂停（`task_update(status="todo", notBefore=…)`），要等某件事用挂起；禁止"暂停但保持 in_progress"。**
 
 ## 带执行时段的任务
 
