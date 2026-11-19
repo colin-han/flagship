@@ -26,6 +26,7 @@ export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'en
 export interface SettingsForm {
   notifications: boolean
   autoUpdate: boolean
+  hotUpdate: boolean
   autoRestartStaleSessions: boolean
   backgroundStatusLine: boolean
   /** 会话中禁用的插件，一行一个 */
@@ -50,6 +51,7 @@ export function formOf(view: SettingsView): SettingsForm {
   return {
     notifications: s.notifications ?? true,
     autoUpdate: s.autoUpdate ?? true,
+    hotUpdate: s.hotUpdate ?? true,
     autoRestartStaleSessions: s.autoRestartStaleSessions ?? true,
     backgroundStatusLine: s.backgroundStatusLine ?? false,
     disabledPlugins: disabledSessionPlugins(s.disabledSessionPlugins).join('\n'),
@@ -113,6 +115,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   }
   if (f.notifications !== (cur.notifications ?? true)) patch.notifications = f.notifications === true ? null : false
   if (f.autoUpdate !== (cur.autoUpdate ?? true)) patch.autoUpdate = f.autoUpdate === true ? null : false
+  if (f.hotUpdate !== (cur.hotUpdate ?? true)) patch.hotUpdate = f.hotUpdate === true ? null : false
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
   if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null

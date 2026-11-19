@@ -167,6 +167,10 @@ export class AppController {
         const s = this.updater.state
         return s.phase === 'installed' && s.autoRestart === true ? s.head : undefined
       },
+      pendingHot: () => {
+        const s = this.updater.state
+        return s.phase === 'installed' && s.hot !== undefined
+      },
       blocked: () => this.restartBlocked.size > 0,
       countdownMs: deps.restartCountdownMs,
       ...deps.restartClock,
@@ -189,6 +193,8 @@ export class AppController {
       spawnWatchdog: deps.update?.spawnWatchdog,
       canRestart: () => this.restartGate.evaluate(),
       relaunch: () => deps.host.relaunch(),
+      hotEnabled: () => this.deps.settings.hotUpdate !== false && deps.host.reloadRenderers !== undefined,
+      reloadWindows: () => deps.host.reloadRenderers?.(),
       onChange: (state) => {
         this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state)
         // 更新状态变化（装好 / 失败 / 回滚）：重新判定闸门，让各窗口的提示同步。

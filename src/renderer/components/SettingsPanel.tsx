@@ -226,6 +226,12 @@ export function SettingsPanel(): React.JSX.Element {
               发布分支前进时自动构建、安装并重启 <Effect kind={eff('autoUpdate')} />
             </span>
           </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={form.hotUpdate} onChange={(e) => patchForm({ hotUpdate: e.target.checked })} />
+            <span>
+              只改前端时热更新（只构建界面、各窗口刷新，不重启 app；含 src/main 等改动仍完整安装） <Effect kind={eff('hotUpdate')} />
+            </span>
+          </label>
           <Row label="发布分支" hint="已迁移到项目设置（每个项目各自配置）；这里的全局值只作为未设置时的回退">
             <input value={form.releaseBranch === '' ? d.releaseBranch : form.releaseBranch} readOnly aria-readonly="true" />
           </Row>

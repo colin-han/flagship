@@ -97,7 +97,7 @@ export function RestartNotice(): React.JSX.Element | null {
             void relaunch()
           }}
         >
-          立即重启
+          {view.hot ? '立即刷新' : '立即重启'}
         </button>
       ) : null}
     </div>

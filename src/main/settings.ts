@@ -166,7 +166,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -181,6 +181,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   }
   if (autoUpdate !== undefined && typeof autoUpdate !== 'boolean') {
     throw new Error(`${file} 中 autoUpdate 必须是布尔值`)
+  }
+  if (hotUpdate !== undefined && typeof hotUpdate !== 'boolean') {
+    throw new Error(`${file} 中 hotUpdate 必须是布尔值`)
   }
   if (releaseBranch !== undefined && (typeof releaseBranch !== 'string' || releaseBranch === '')) {
     throw new Error(`${file} 中 releaseBranch 必须是非空字符串`)
@@ -218,6 +221,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     selfProject,
     notifications,
     autoUpdate,
+    hotUpdate,
     releaseBranch,
     taskReviewIntervalMin,
     gitAutoFetchMin,
@@ -289,6 +293,7 @@ export async function saveSettings(dataDir: string, patch: SettingsPatch): Promi
 export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   notifications: 'restart-app',
   autoUpdate: 'restart-app',
+  hotUpdate: 'immediate',
   releaseBranch: 'restart-app',
   selfProject: 'restart-app',
   claudePath: 'restart-app',

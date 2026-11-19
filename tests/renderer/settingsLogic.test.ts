@@ -37,6 +37,15 @@ describe('buildPatch', () => {
     expect(buildPatch(v, formOf(v))).toEqual({ patch: {}, errors: {} })
   })
 
+  it('热更新开关：默认开启；关闭写 false，改回默认为 null', () => {
+    const v = view()
+    expect(formOf(v).hotUpdate).toBe(true)
+    expect(buildPatch(v, { ...formOf(v), hotUpdate: false }).patch).toEqual({ hotUpdate: false })
+    const off = view({ hotUpdate: false })
+    expect(formOf(off).hotUpdate).toBe(false)
+    expect(buildPatch(off, { ...formOf(off), hotUpdate: true }).patch).toEqual({ hotUpdate: null })
+  })
+
   it('只提交变化的项；空串恢复默认（null）；开关回到默认值时为 null', () => {
     const v = view({ notifications: false, defaultModel: 'opus', taskReviewIntervalMin: 5 })
     const f = { ...formOf(v), notifications: true, defaultModel: '', taskReviewIntervalMin: '10', releaseBranch: ' develop ' } // 全局发布分支已迁移到项目设置，不再可改
