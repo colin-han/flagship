@@ -673,7 +673,9 @@ button, select, textarea { font: inherit; color: inherit; }
 .composer { border-top: 2px solid var(--project-color); }
 .composer textarea { border-color: var(--project-color); }
 .composer textarea:focus { border-color: var(--project-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--project-color) 35%, transparent); }
-.composer .btn.primary { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* 发送按钮（TK-172）：竖排——项目图标在上、「发送 ⌘↩」在下，居中；stretch 让它始终与输入框同高（输入框自动增高时跟着变高）。 */
+.composer .btn.primary { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; align-self: stretch; white-space: nowrap; padding: 6px 12px; }
+.composer .send-label { display: inline-flex; align-items: baseline; gap: 4px; }
 .theme-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .theme-swatch { width: 24px; height: 24px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .theme-swatch.on { border-color: var(--text); }

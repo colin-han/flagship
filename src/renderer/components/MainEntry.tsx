@@ -656,8 +656,10 @@ export function MainEntry(): React.JSX.Element {
           }}
         />
         <button type="button" className="btn primary" title={SEND_BUTTON_TITLE} disabled={sending || !draft.trim()} onClick={() => void submit()}>
-          {project ? <ProjectIconView project={project} size={16} /> : null}
-          发送 <span className="send-hint">{SEND_BUTTON_KEYS}</span>
+          {project ? <ProjectIconView project={project} size={24} /> : null}
+          <span className="send-label">
+            发送 <span className="send-hint">{SEND_BUTTON_KEYS}</span>
+          </span>
         </button>
       </div>
     </div>
