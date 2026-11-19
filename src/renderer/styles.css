@@ -706,11 +706,15 @@ button, select, textarea { font: inherit; color: inherit; }
 .composer .send-hint { font-size: 13px; opacity: 0.85; }
 .event-md .markdown p { white-space: pre-wrap; }
 
-/* 快捷键提示（TK-154）：按住修饰键约 0.4 秒后显示；.kbd-hint 本身只管外观，位置由变体决定。 */
-.kbd-hint { flex: none; margin-left: auto; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-active); color: var(--text); font: 600 13px/18px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; pointer-events: none; }
-.kbd-hint-row { margin-left: 4px; }
-.kbd-hint-inline { margin-left: 8px; }
-.drawer-meta .kbd-hint { margin-left: 6px; }
+/* 快捷键提示（TK-154 / TK-175）：浮层，始终挂载，用 opacity 显隐——出现 / 消失都不占布局空间。
+   按下修饰键立即显示，200ms 淡入；隐藏时立即消失（base 无 transition，transition 只写在 .show 上）。
+   宿主（.row / .item / 按钮）需 position: relative；默认贴在宿主右侧垂直居中。 */
+.kbd-hint, .kbd-static { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-active); color: var(--text); font: 600 13px/18px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+.kbd-hint { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 5; opacity: 0; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+.kbd-hint.show { opacity: 1; transition: opacity 200ms ease-out; }
+.kbd-host { position: relative; display: inline-block; }
+.kbd-hint-above { right: 0; top: -12px; transform: none; }
+.row, .item, .sidebar-footer .btn { position: relative; }
 
 /* 快捷键列表弹层（TK-170） */
 .shortcuts-dialog { width: 560px; }
@@ -718,5 +722,5 @@ button, select, textarea { font: inherit; color: inherit; }
 .shortcut-group dl { margin: 0; }
 .shortcut-row { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; }
 .shortcut-row dt { flex: none; width: 110px; }
-.shortcut-row dt .kbd-hint { margin: 0; pointer-events: auto; }
+.shortcut-row dt .kbd-static { margin: 0; }
 .shortcut-row dd { margin: 0; }

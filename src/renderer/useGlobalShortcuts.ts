@@ -15,8 +15,6 @@ export function useGlobalShortcuts(): void {
   useEffect(() => {
     const mac = isMac()
     const tracker = createHintTracker({
-      setTimer: (fn, ms) => setTimeout(fn, ms),
-      clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
       onChange: (held) => useStore.getState().setHeldMods(held)
     })
     const onKeyDown = (e: KeyboardEvent): void => {
