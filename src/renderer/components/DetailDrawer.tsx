@@ -50,6 +50,8 @@ import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
 import { useFocusRequest } from '../useFocusRequest'
+import { useDetailAttachments } from '../useDetailAttachments'
+import { AttachmentStrip } from './Attachments'
 import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
@@ -101,6 +103,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
 
   const replyRef = useRef<HTMLTextAreaElement>(null)
   useFocusRequest(d.id, replyRef)
+  const att = useDetailAttachments(d.id, draft, setDraft, replyRef)
 
   const changeStatus = async (status: DiscussionStatus): Promise<void> => {
     setError(null)
@@ -118,14 +121,16 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
+      const full = att.build() // 带图片时，路径以 Markdown 附在末尾（TK-168）
       // 改发：原文作为用户输入送到另一个项目的主入口，本讨论不回复
       const result = await guardedSend({
         text: body,
         confirm: confirmMisdirect,
-        send: () => window.flagship.replyDiscussion(d.id, body),
-        forward: (slug) => window.flagship.forwardUserInput(slug, body)
+        send: () => window.flagship.replyDiscussion(d.id, full),
+        forward: (slug) => window.flagship.forwardUserInput(slug, full)
       })
       if (result === 'cancelled') return // 取消：保留草稿
+      att.done()
       setDraft('')
       await refreshBoard()
     } catch (e) {
@@ -162,13 +167,15 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         <DiscussionLog id={d.id} body={d.body} status={d.status} questionVersion={d.questionVersion ?? 1} />
       </div>
       <div className="drawer-reply">
+        <AttachmentStrip images={att.images} onRemove={att.remove} />
         <textarea
           {...blockingProps}
+          {...att.handlers}
           ref={replyRef}
           rows={4}
           value={draft}
-          placeholder="回复（支持 Markdown，Cmd+Enter 发送）"
-          onChange={(e) => setDraft(e.target.value)}
+          placeholder="回复（支持 Markdown，可粘贴图片，Cmd+Enter 发送）"
+          onChange={(e) => att.onTextChange(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -178,7 +185,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           }}
         />
         <div className="drawer-reply-bar">
-          {error ? <span className="composer-error">{error}</span> : <span />}
+          {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
           <button type="button" className="btn primary" disabled={busy || draft.trim() === ''} onClick={() => void send()}>
             发送
           </button>
@@ -367,6 +374,7 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const open = canComment(t.status)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useFocusRequest(t.id, inputRef, open)
+  const att = useDetailAttachments(key, draft, (text) => setDraftFor(key, text), inputRef)
   if (!open) {
     return (
       <div className="drawer-reply">
@@ -382,7 +390,8 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      await window.flagship.addTaskComment(t.id, body)
+      await window.flagship.addTaskComment(t.id, att.build()) // 带图片时，路径以 Markdown 附在末尾（TK-168）
+      att.done()
       setDraftFor(key, '')
       await refreshBoard()
     } catch (e) {
@@ -393,13 +402,15 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   }
   return (
     <div className="drawer-reply">
+      <AttachmentStrip images={att.images} onRemove={att.remove} />
       <textarea
         {...blockingProps}
+        {...att.handlers}
         ref={inputRef}
         rows={3}
         value={draft}
         placeholder={t.status === 'todo' ? '留言（任务尚未认领，认领后送达；Cmd+Enter 发送）' : '留言给负责的 worker（Cmd+Enter 发送）'}
-        onChange={(e) => setDraftFor(key, e.target.value)}
+        onChange={(e) => att.onTextChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -409,7 +420,7 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
         }}
       />
       <div className="drawer-reply-bar">
-        {error ? <span className="composer-error">{error}</span> : <span />}
+        {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
         <button type="button" className="btn primary" disabled={busy || draft.trim() === ''} onClick={() => void send()}>
           留言
         </button>
