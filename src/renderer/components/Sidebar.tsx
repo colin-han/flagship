@@ -742,6 +742,7 @@ export function Sidebar(): React.JSX.Element {
                   ) : null}
                 </div>
               </div>
+              <KbdHint keys="⌘E" className="kbd-hint-row" />
               {abnormal > 0 ? (
                 <span className="badge badge-warn" title="异常会话数（失败、离线或环境异常）" data-testid="abnormal-badge">
                   {abnormal}

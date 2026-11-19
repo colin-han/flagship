@@ -48,6 +48,8 @@ export const composerPlaceholder = (projectName: string | undefined): string =>
   projectName ? `发给 ${projectName} 的消息…（支持 Markdown，@ 指名会话，Cmd+Enter 发送）` : '对团队说点什么（支持 Markdown，@ 指名会话，Cmd+Enter 发送）'
 
 export const SEND_BUTTON_TITLE = '发送（Cmd+Enter）'
+/** 发送按钮上的快捷键图标（TK-169）：⌘ 与 ↩，一行显示。 */
+export const SEND_BUTTON_KEYS = '⌘↩'
 
 export interface ComposerKey {
   key: string

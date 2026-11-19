@@ -115,9 +115,14 @@ export function modsOfKeys(keys: string): HeldMods {
   return out
 }
 
-/** 当前按住的修饰键是否恰好等于提示要求的（⌘ 的提示在按下 ⌥⌘ 时隐藏）。 */
+/**
+ * 提示是否该显示：按住的每个修饰键都包含在提示要求的修饰键里（TK-169）。
+ * 只按 ⌘ 显示所有含 ⌘ 的提示（⌘1、⇧⌘C …）；只按 ⌥ 只显示含 ⌥ 的（⌥⌘1）；同时按 ⌥⌘ 只显示 ⌥⌘ 的组合；⌃ 目前没有对应提示。
+ */
 export function modsMatch(held: HeldMods | null, need: HeldMods): boolean {
-  return held !== null && held.meta === need.meta && held.alt === need.alt && held.ctrl === need.ctrl && held.shift === need.shift
+  if (held === null) return false
+  const keys: Array<keyof HeldMods> = ['meta', 'alt', 'ctrl', 'shift']
+  return keys.some((k) => held[k]) && keys.every((k) => !held[k] || need[k])
 }
 
 const MOD_KEYS: ReadonlySet<string> = new Set(['Meta', 'Alt', 'Control', 'Shift'])

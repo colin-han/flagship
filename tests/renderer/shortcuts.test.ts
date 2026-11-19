@@ -139,10 +139,17 @@ describe('提示匹配', () => {
     expect(modsOfKeys('⌥⌘3')).toEqual(held({ meta: true, alt: true }))
     expect(modsOfKeys('⇧⌘↓')).toEqual(held({ meta: true, shift: true }))
   })
-  it('恰好相等才匹配：按住 ⌥⌘ 时 ⌘ 的提示隐藏', () => {
+  it('按住的修饰键都包含在提示里才显示：只按 ⌘ 显示含 ⌘ 的，只按 ⌥ 只显示含 ⌥ 的，⌥⌘ 只显示该组合', () => {
     expect(modsMatch(held({ meta: true }), modsOfKeys('⌘1'))).toBe(true)
+    expect(modsMatch(held({ meta: true }), modsOfKeys('⇧⌘C'))).toBe(true)
+    expect(modsMatch(held({ meta: true }), modsOfKeys('⌥⌘1'))).toBe(true)
+    expect(modsMatch(held({ alt: true }), modsOfKeys('⌥⌘1'))).toBe(true)
+    expect(modsMatch(held({ alt: true }), modsOfKeys('⌘1'))).toBe(false)
     expect(modsMatch(held({ meta: true, alt: true }), modsOfKeys('⌘1'))).toBe(false)
     expect(modsMatch(held({ meta: true, alt: true }), modsOfKeys('⌥⌘1'))).toBe(true)
+    expect(modsMatch(held({ ctrl: true }), modsOfKeys('⌘1'))).toBe(false) // ⌃ 目前没有对应提示
+    expect(modsMatch(held({ meta: true, shift: true }), modsOfKeys('⌘1'))).toBe(false)
+    expect(modsMatch(held({}), modsOfKeys('⌘1'))).toBe(false)
     expect(modsMatch(null, modsOfKeys('⌘1'))).toBe(false)
   })
 })
