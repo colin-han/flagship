@@ -1,6 +1,7 @@
-import type { SessionRuntime, SessionStatus, Task } from '../../shared/types'
+import type { Phase, SessionRuntime, SessionStatus, Task } from '../../shared/types'
 import { taskFilterSummary } from '../../shared/roles'
 import { dependencyState } from '../../shared/dependencies'
+import { isHeldByPhase } from '../../shared/phases'
 import { inWindow } from '../../shared/schedule'
 
 /** 兜底间隔：状态不变时，同时存在闲置 worker 与 todo 任务，首次 10 分钟后再提醒一次。 */
@@ -47,14 +48,16 @@ export function idleWorkers(
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
 
-/** 待认领任务（todo，已过 notBefore，且在执行时段内），按优先级、再按任务号排序。 */
-export function pendingTasks(tasks: readonly Task[], now: number = Date.now()): Task[] {
+/** 待认领任务（todo，已过 notBefore，在执行时段内，且不属于未来阶段——P0 例外），按优先级、再按任务号排序。 */
+export function pendingTasks(tasks: readonly Task[], now: number = Date.now(), phases?: readonly Pick<Phase, 'id' | 'status'>[]): Task[] {
   const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
   // 暂停的任务（TK-88）在 notBefore 之前不派
   const due = (t: Task): boolean => (t.notBefore === undefined || !(Date.parse(t.notBefore) > now)) && inWindow(t.schedule, now) // 执行时段（TK-103）：窗口外不派
   // 依赖未满足 / 被取消阻塞的任务不派（TK-127）：上游合并 / 完成后签名变化，自然触发派单
   const ready = (t: Task): boolean => dependencyState(t, tasks).satisfied
-  return tasks.filter((t) => t.status === 'todo' && due(t) && ready(t)).sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
+  // 属于未来（planned）阶段的任务不派（TK-182），P0 例外；"随时"通道（不指定阶段）的任务照常
+  const notHeld = (t: Task): boolean => !isHeldByPhase(t, phases)
+  return tasks.filter((t) => t.status === 'todo' && due(t) && ready(t) && notHeld(t)).sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || num(a.id) - num(b.id))
 }
 
 /** 状态签名：闲置名单 + 待认领集合（含指定执行者）不变则视为同一状态。 */

@@ -608,8 +608,8 @@ describe('worker 取任务过滤 (TK-16)', () => {
 describe('任务指定执行者 (TK-17)', () => {
   it('通用工具表说明 worker 参数与认领限制', () => {
     const out = renderPrompt('worker-1', vars)
-    expect(out).toContain('task_create(title, body, priority, worker?)')
-    expect(out).toContain('task_update(id, status?, note?, priority?, title?, worker?)')
+    expect(out).toContain('task_create(title, body, priority, worker?, phase?)')
+    expect(out).toContain('task_update(id, status?, note?, priority?, title?, worker?, phase?)')
     expect(out).toContain('任务指定了执行者而你不是它时会被拒绝')
   })
 
@@ -967,5 +967,19 @@ describe('违背用户决定才打回、提交前核对最新补充（TK-160）'
   })
   it('architect：用户补充决定时按固定格式写进任务进展记录', () => {
     expect(renderPrompt('architect', vars)).toContain('用户在 D-n 补充：<原话>')
+  })
+})
+
+describe('路线图阶段 phase 提示词（TK-182）', () => {
+  it('architect：拆解时归阶段、收尾写总结并同步 roadmap；task-manager：planned 阶段不派（P0 例外）；worker：不能认领未来阶段（P0 例外）', () => {
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const architect = renderPrompt('architect', vars)
+    expect(architect).toContain('phase_create')
+    expect(architect).toContain('docs/requirements/roadmap.md')
+    expect(architect).toContain('用户没确认前不要切换阶段')
+    expect(tm).toContain('planned')
+    expect(tm).toContain('P0 例外')
+    expect(renderPrompt('worker-1', vars)).toContain('P0 任务例外')
+    for (const out of [architect, tm, renderPrompt('worker-1', vars)]) expect(out).toContain('phase_get')
   })
 })

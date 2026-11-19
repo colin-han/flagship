@@ -1,4 +1,5 @@
 import { isWorker } from '../../shared/roles'
+import { isPhaseComplete, phaseProgress, sortPhases } from '../../shared/phases'
 import { isProjectHibernated } from '../../shared/hibernate'
 import { countTaskChanges, countUnfinished, DEFAULT_TASK_REVIEW_INTERVAL_MIN, reviewMessage, shouldReview } from '../project/taskReview'
 import { formatWindow, inWindow } from '../../shared/schedule'
@@ -38,6 +39,7 @@ export class TaskCycleService {
       void this.checkTaskReviews()
       void this.checkSchedules()
       void this.checkDispatch()
+      void this.checkPhases()
       void this.h.checkAutoFetch()
       void this.h.checkHibernate()
     }, REVIEW_CHECK_MS)
@@ -140,13 +142,59 @@ export class TaskCycleService {
     }
   }
 
+  /**
+   * 阶段完成检测（TK-182）：当前 active 阶段下的任务（仅显式归属该阶段的）全部结束 → 建一条等待用户的讨论
+   * 「P-n 已完成，是否开始下一阶段」，由 architect 在用户确认后收尾；completionNotifiedAt 防止重复通知。
+   */
+  private checkingPhases = false
+  async checkPhases(): Promise<void> {
+    if (this.checkingPhases) return
+    this.checkingPhases = true
+    try {
+      for (const ctx of this.h.contexts.values()) {
+        if (!ctx.activated) continue
+        try {
+          await this.notifyPhaseComplete(ctx)
+        } catch (e) {
+          console.error(`[阶段] 项目 ${ctx.cfg.slug} 完成检测失败：`, errMsg(e))
+        }
+      }
+    } finally {
+      this.checkingPhases = false
+    }
+  }
+
+  private async notifyPhaseComplete(ctx: ProjectContext): Promise<void> {
+    const phases = await ctx.board.listPhases()
+    const active = phases.find((p) => p.status === 'active')
+    if (!active || active.completionNotifiedAt) return
+    const tasks = await ctx.board.listTasks()
+    if (!isPhaseComplete(active.id, tasks)) return
+    const next = sortPhases(phases).find((p) => p.status === 'planned')
+    const { finished: done, total } = phaseProgress(active.id, tasks)
+    const body = [
+      `阶段 **${active.id} ${active.title}** 下的 ${done}/${total} 个任务已全部结束。`,
+      '',
+      next ? `下一阶段：**${next.id} ${next.title}**。` : '当前没有后续的计划中阶段。',
+      '',
+      '请确认：',
+      next ? `1. 开始下一阶段 ${next.id}（architect 会先写 ${active.id} 总结并同步 roadmap，再切换）` : '1. 结束本阶段（architect 写总结并同步 roadmap）',
+      '2. 暂不切换，继续当前阶段'
+    ].join('\n')
+    const d = await ctx.board.createDiscussion({ title: `${active.id} 已完成，是否开始下一阶段？`, body, needsUser: true, createdBy: APP_EVENT_ACTOR })
+    const architect = ctx.sessionNames.architect
+    if (architect) await ctx.board.subscribe(d.id, architect)
+    await ctx.board.updatePhase(active.id, APP_EVENT_ACTOR, { completionNotifiedAt: new Date().toISOString() })
+    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'question_to_user', ref: d.id, text: d.title })
+  }
+
   private async dispatchOf(ctx: ProjectContext, now: number): Promise<void> {
     const name = ctx.sessionNames['task-manager']
     if (!name) return
     const tasks = await ctx.board.listTasks()
     const workers = ctx.cfg.sessions.filter(isWorker).map((s) => ({ name: ctx.sessionNames[s.role], taskFilter: s.taskFilter }))
     const idle = idleWorkers(workers, ctx.sessions.list(), tasks, this.h.autoRestartStale())
-    const todos = pendingTasks(tasks, now)
+    const todos = pendingTasks(tasks, now, await ctx.board.listPhases())
     const signature = dispatchSignature(idle, todos)
     const last = this.dispatchState.get(ctx.cfg.slug)
     if (!shouldDispatch({ now, signature, last, idleCount: idle.length, todoCount: todos.length })) {
@@ -197,7 +245,7 @@ export class TaskCycleService {
     }
     if (!name) return
     const changes = countTaskChanges(events, state.seq)
-    const unfinished = countUnfinished(await ctx.board.listTasks())
+    const unfinished = countUnfinished(await ctx.board.listTasks(), await ctx.board.listPhases())
     if (!shouldReview({ now, lastAt: state.at, intervalMin, changes, unfinished, hasTaskManager: true })) return
     this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
     this.h.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes))

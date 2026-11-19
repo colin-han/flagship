@@ -27,6 +27,20 @@ describe('idleWorkers', () => {
   })
 })
 
+describe('pendingTasks：路线图阶段（TK-182）', () => {
+  const phases = [
+    { id: 'P-1', status: 'active' as const },
+    { id: 'P-2', status: 'planned' as const }
+  ] as Parameters<typeof pendingTasks>[2]
+  it('planned 阶段的任务不派（P0 例外）；active 阶段与无阶段任务照常派', () => {
+    const tasks = [task('TK-1', { phase: 'P-2' }), task('TK-2', { phase: 'P-2', priority: 'P0' }), task('TK-3', { phase: 'P-1' }), task('TK-4')]
+    expect(pendingTasks(tasks, Date.now(), phases).map((t) => t.id).sort()).toEqual(['TK-2', 'TK-3', 'TK-4'])
+  })
+  it('不传阶段列表时行为与之前一致', () => {
+    expect(pendingTasks([task('TK-1', { phase: 'P-2' })]).map((t) => t.id)).toEqual(['TK-1'])
+  })
+})
+
 describe('pendingTasks：挂起的任务不派（TK-159）', () => {
   it('blocked 任务不进入待认领，也不让调度信号触发', () => {
     expect(pendingTasks([task('TK-1', { status: 'blocked' }), task('TK-2')]).map((t) => t.id)).toEqual(['TK-2'])

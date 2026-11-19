@@ -719,3 +719,104 @@ describe('任务挂起 blocked（TK-159）', () => {
     expect(ALLOWED_TRANSITIONS.blocked).toEqual(['todo', 'cancelled'])
   })
 })
+
+describe('路线图阶段 phase（TK-182）', () => {
+  const mkP = (title: string, o: { status?: 'planned' | 'active'; order?: number } = {}): ReturnType<BoardStore['createPhase']> => board.createPhase({ title, goal: '目标', actor: 'architect', ...o })
+  const mkT = (title: string, phase?: string, priority: 'P0' | 'P1' | 'P2' = 'P1'): Promise<{ id: string }> =>
+    board.createTask({ title, body: 'b', priority, createdBy: 'pm', ...(phase ? { phase } : {}) })
+
+  it('创建阶段：编号递增、默认 planned、order 默认排最后，落盘到 phases/ 且可重读', async () => {
+    const a = await mkP('阶段一')
+    const b = await mkP('阶段二')
+    expect([a.id, b.id]).toEqual(['P-1', 'P-2'])
+    expect(a.status).toBe('planned')
+    expect(b.order).toBeGreaterThan(a.order)
+    expect((await readdir(join(dir, 'phases'))).length).toBe(2)
+    const back = await board.getPhase('P-1')
+    expect(back.title).toBe('阶段一')
+    expect(back.goal).toBe('目标')
+    expect((await board.listPhases()).map((p) => p.id)).toEqual(['P-1', 'P-2'])
+  })
+
+  it('同一时间只能有一个 active：创建或切换第二个 active 被拒绝并提示先完成；完成后可开始下一个', async () => {
+    await mkP('一', { status: 'active' })
+    await expect(mkP('二', { status: 'active' })).rejects.toThrow('请先把它完成')
+    await mkP('二')
+    await expect(board.updatePhase('P-2', 'architect', { status: 'active' })).rejects.toThrow('已有进行中的阶段 P-1')
+    const done = await board.updatePhase('P-1', 'architect', { status: 'done', summary: '总结' })
+    expect(done.doneAt).toBeDefined()
+    expect(done.summary).toBe('总结')
+    const next = await board.updatePhase('P-2', 'architect', { status: 'active' })
+    expect(next.startedAt).toBeDefined()
+  })
+
+  it('任务带阶段：必须是存在的阶段；task_update 可改 / 清除（空字符串）并写进展', async () => {
+    await mkP('一')
+    await expect(mkT('坏', 'P-9')).rejects.toThrow()
+    const t = await mkT('任务', 'P-1')
+    expect((await board.getTask(t.id)).phase).toBe('P-1')
+    await board.updateTask(t.id, 'architect', { phase: '' })
+    const cleared = await board.getTask(t.id)
+    expect(cleared.phase).toBeUndefined()
+    expect(cleared.body).toContain('阶段')
+  })
+
+  it('planned 阶段的任务不可认领（P0 例外）；阶段开始后可认领；无阶段任务不受影响', async () => {
+    await mkP('未来')
+    const p1 = await mkT('普通', 'P-1')
+    const p0 = await mkT('紧急', 'P-1', 'P0')
+    const free = await mkT('随时')
+    await expect(board.claimTask(p1.id, 'w1', 'task/a')).rejects.toThrow('属于未来阶段')
+    await board.claimTask(p0.id, 'w1', 'task/b')
+    await board.claimTask(free.id, 'w1', 'task/c')
+    await board.updatePhase('P-1', 'architect', { status: 'active' })
+    await board.claimTask(p1.id, 'w2', 'task/a')
+    expect((await board.getTask(p1.id)).status).toBe('in_progress')
+  })
+
+  it('任务在 active 阶段期间合并 / 完成 → 记录 doneDuringPhase（计划外任务也记）；之后再变更不覆盖', async () => {
+    await mkP('一', { status: 'active' })
+    const planned = await mkT('计划内', 'P-1')
+    const extra = await mkT('计划外')
+    for (const id of [planned.id, extra.id]) {
+      await board.claimTask(id, 'w1', `task/${id}`)
+      await board.updateTask(id, 'w1', { status: 'review' })
+      await board.updateTask(id, 'rv', { status: 'merged' })
+    }
+    expect((await board.getTask(planned.id)).doneDuringPhase).toBe('P-1')
+    expect((await board.getTask(extra.id)).doneDuringPhase).toBe('P-1')
+    await board.updatePhase('P-1', 'architect', { status: 'done' })
+    await board.updateTask(planned.id, 'tm', { status: 'released' })
+    expect((await board.getTask(planned.id)).doneDuringPhase).toBe('P-1')
+  })
+
+  it('没有 active 阶段时完成任务不记 doneDuringPhase；无阶段项目的任务行为与之前一致', async () => {
+    const t = await mkT('普通')
+    await board.claimTask(t.id, 'w1', 'task/x')
+    await board.updateTask(t.id, 'w1', { status: 'review' })
+    await board.updateTask(t.id, 'rv', { status: 'merged' })
+    const got = await board.getTask(t.id)
+    expect(got.doneDuringPhase).toBeUndefined()
+    expect(got.phase).toBeUndefined()
+    expect(await board.listPhases()).toEqual([])
+  })
+
+  it('completionNotifiedAt 可写入 / 清除；重新开始阶段时重置', async () => {
+    await mkP('一', { status: 'active' })
+    const n = await board.updatePhase('P-1', 'app', { completionNotifiedAt: '2026-01-01T00:00:00.000Z' })
+    expect(n.completionNotifiedAt).toBeDefined()
+    await board.updatePhase('P-1', 'app', { status: 'planned' })
+    await board.updatePhase('P-1', 'app', { status: 'active' })
+    expect((await board.getPhase('P-1')).completionNotifiedAt).toBeUndefined()
+  })
+
+  it('修改阶段：标题 / 目标 / 目标日期（空串清除）写 phase_updated 事件', async () => {
+    await mkP('一')
+    await board.updatePhase('P-1', 'architect', { title: '新标题', targetDate: '2026-12-31' })
+    expect((await board.getPhase('P-1')).targetDate).toBe('2026-12-31')
+    await board.updatePhase('P-1', 'architect', { targetDate: '' })
+    expect((await board.getPhase('P-1')).targetDate).toBeUndefined()
+    const evs = await events.list()
+    expect(evs.filter((e) => e.kind === 'phase_updated').length).toBeGreaterThanOrEqual(3)
+  })
+})

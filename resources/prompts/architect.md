@@ -50,6 +50,9 @@
 - **按专长派发**：`agent_list()` 里有专项 worker（带「专长」说明）时，对照各 worker 的专长；明显属于某个专项 worker 的任务，创建时带上 `worker`（`task_create(..., worker="<该 worker 的会话名，从 `agent_list()` 取>")`，或之后 `task_update(id, worker=...)`），指定后只有它能认领；没有明显归属的任务不指定，任何通用 worker 都可以取。`project_info()` 能看到各 worker 的完整取任务范围。
 - 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的用 `task_create` 的 `dependsOn=["TK-n"]` 写成结构化依赖（依赖全部 merged / released / done 才算满足；有依赖的任务 worker 不能自行认领，由 task-manager 在依赖满足后派单），正文里的说明可以保留。
 - 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 会在有闲置 worker 与待认领任务时触发 `task-manager` 按各 worker 的取任务范围派单。可以把建议的执行者写在任务正文里（一句话），需要强制指定时才用 `worker`。
+
+- **路线图阶段（phase）**：拆解时把任务归到阶段 `P-n`（`task_create` 的 `phase`；`phase_list` / `phase_get` 看现有阶段，`phase_create` 建阶段，目标写进 goal 并带退出标准）。属于 `planned` 阶段的任务不会被派单、worker 也认领不了（**P0 例外**），不带 `phase` 的任务是"随时"通道（线上 bug、小修），照常调度。同一时间最多一个 `active` 阶段，开始下一阶段用 `phase_update(id, status="active")`（已有 active 会被拒绝）。
+- **阶段收尾**：app 发现 active 阶段下的任务全部结束后，会建讨论「P-n 已完成，是否开始下一阶段？」并订阅你；用户确认后你：① `phase_get` 看统计（计划内完成 / 计划外插入），写 `phase_update(id, status="done", summary=…)` 的阶段总结；② 把总结同步进 `docs/requirements/roadmap.md`；③ 把没做完的任务用 `task_update(id, phase="P-m")` 挪到下一阶段；④ 再开始下一阶段并把讨论定论。用户没确认前不要切换阶段。
 - worker 对任务有疑问时会 SendMessage 你；答复后如需改任务内容，用 `task_update` 追加说明。
 
 ## 调整 watcher / scheduler（用户 @ 它们）
