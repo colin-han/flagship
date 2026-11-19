@@ -11,15 +11,15 @@ export interface KeyInput {
 }
 
 /**
- * 是否是"打开 / 关闭快捷键列表"的按键 ⌘?（⇧⌘/，TK-173）：按下（非重复）、主修饰键（macOS 为 ⌘，其他平台为 Ctrl）、
- * 没按 ⌥ 和另一个主修饰键，并且产生的字符是 `?`（任何布局），或者是 `/` 键加 ⇧。
- * 不依赖菜单快捷键：macOS 会把 ⇧⌘/ 留给帮助菜单的搜索，菜单 accelerator 可能收不到。
+ * 是否是"打开 / 关闭快捷键列表"的按键 ⌘/（TK-174，原 ⌘? 被 macOS 帮助菜单搜索抢占）：按下（非重复）、
+ * 主修饰键（macOS 为 ⌘，其他平台为 Ctrl）、没按 ⇧ / ⌥ 和另一个主修饰键，按键是 `/`（`key` 为 / 或 `code` 为 Slash）。
+ * 在主进程直接拦截，不依赖菜单 accelerator，输入框聚焦时也能用。
  */
 export function isShortcutsKey(input: KeyInput, isMac: boolean): boolean {
   if (input.type !== 'keyDown' || input.isAutoRepeat === true) return false
   const primary = isMac ? input.meta && !input.control : input.control && !input.meta
-  if (!primary || input.alt) return false
-  return input.key === '?' || (input.code === 'Slash' && input.shift)
+  if (!primary || input.alt || input.shift) return false
+  return input.key === '/' || input.code === 'Slash'
 }
 
 /**

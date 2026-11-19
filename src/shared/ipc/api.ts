@@ -213,7 +213,7 @@ export interface FlagshipApi {
   onStopping(cb: (stopping: boolean) => void): Unsubscribe
   /** 应用菜单“设置…”（Cmd+,）触发 */
   onOpenSettings(cb: () => void): Unsubscribe
-  /** 菜单 ⌘?：显示 / 关闭快捷键列表 */
+  /** 菜单 / 按键 ⌘/：显示 / 关闭快捷键列表 */
   onToggleShortcuts(cb: () => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe

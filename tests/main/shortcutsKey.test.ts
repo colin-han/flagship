@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { createToggleGuard, isShortcutsKey, type KeyInput } from '../../src/main/shortcutsKey'
 
-const key = (o: Partial<KeyInput> = {}): KeyInput => ({ type: 'keyDown', key: '?', code: 'Slash', meta: true, control: false, alt: false, shift: true, ...o })
+const key = (o: Partial<KeyInput> = {}): KeyInput => ({ type: 'keyDown', key: '/', code: 'Slash', meta: true, control: false, alt: false, shift: false, ...o })
 
-describe('isShortcutsKey：⌘? 按键判断', () => {
-  it('macOS：⌘ 加 ? 触发（key 为 ?，或 / 键加 ⇧）', () => {
+describe('isShortcutsKey：⌘/ 按键判断', () => {
+  it('macOS：⌘ 加 /（key 为 /，或 code 为 Slash）触发', () => {
     expect(isShortcutsKey(key(), true)).toBe(true)
-    expect(isShortcutsKey(key({ key: '/', code: 'Slash', shift: true }), true)).toBe(true)
-    expect(isShortcutsKey(key({ key: '?', code: 'Minus', shift: true }), true)).toBe(true) // 其他布局：字符是 ? 即可
+    expect(isShortcutsKey(key({ key: '÷', code: 'Slash' }), true)).toBe(true)
   })
-  it('不触发：⌘/（没按 ⇧）、⌥⌘?、⌃⌘?、单独 ?、只有 ⇧?', () => {
-    expect(isShortcutsKey(key({ key: '/', shift: false }), true)).toBe(false)
+  it('不触发：⌘?（带 ⇧）、⌥⌘/、⌃⌘/、单独 /、其他键', () => {
+    expect(isShortcutsKey(key({ key: '?', shift: true }), true)).toBe(false)
     expect(isShortcutsKey(key({ alt: true }), true)).toBe(false)
     expect(isShortcutsKey(key({ control: true }), true)).toBe(false)
     expect(isShortcutsKey(key({ meta: false }), true)).toBe(false)
