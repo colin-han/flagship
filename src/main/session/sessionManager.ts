@@ -62,6 +62,8 @@ export interface SessionManagerDeps {
   /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
   initialPromptFor: (role: string, opts: { resumed: boolean }) => string
   pollMs?: number
+  /** 等待用（验证启动结果）；缺省 setTimeout。测试可注入 */
+  sleep?: (ms: number) => Promise<void>
   /** app 级共享的会话列表轮询（TK-81）；提供时不再自己定时执行 `claude agents --json`，改为订阅共享结果 */
   feed?: AgentsFeed
   git?: {
@@ -86,6 +88,11 @@ const ACTOR = 'flagship'
 /** `claude stop` 找不到后台会话时的输出（会话本就不存在）。 */
 const NO_SUCH_JOB = /No job matching/i
 const START_GRACE_MS = 30_000
+/** 刚停止的会话 id 记录的最长保留时间 */
+const STOPPED_ID_TTL_MS = 2 * 60_000
+/** 重启 / 拉起后核实会话起来的宽限期与轮询间隔 */
+export const VERIFY_GRACE_MS = 30_000
+const VERIFY_POLL_MS = 1000
 /** 守护进程按空闲回收 bg 会话（约 60 分钟）：会话在空闲 ≥ 此时长后从列表里消失，判为休眠而非离线 */
 const DORMANT_IDLE_MS = 50 * 60_000
 const QUIET: ReadonlySet<SessionStatus> = new Set(['busy', 'idle'])
@@ -118,6 +125,10 @@ export class SessionManager extends EventEmitter {
   private readonly idleSince = new Map<string, number>()
   /** 正在被主动休眠的会话（停止到标记 dormant 之间，轮询不得把它判为离线，TK-133） */
   private readonly hibernating = new Set<string>()
+  /** 刚被我们停止的后台会话 id → 停止时间：守护进程的列表可能还短暂列着它，不能当作存活会话关联 / 采纳（TK-193） */
+  private readonly stoppedIds = new Map<string, number>()
+  /** 各角色最近一次 session_started 的时间（验证重启是否真的起来了） */
+  private readonly lastStarted = new Map<string, number>()
   /** 用户选了「忽略」的游离会话 id（本次运行不再弹框） */
   private readonly strayIgnored = new Set<string>()
   /** 已写过事件的游离会话 id（每个只记一次） */
@@ -482,6 +493,47 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /** 滤掉刚被停止的会话 id；列表里已不见的 id 顺便从记录里清除（过期 2 分钟也清除）。 */
+  private excludeStopped(alive: AgentListEntry[]): AgentListEntry[] {
+    if (this.stoppedIds.size === 0) return alive
+    const now = Date.now()
+    const present = new Set(alive.map((e) => e.id))
+    for (const [id, at] of this.stoppedIds) if (!present.has(id) || now - at > STOPPED_ID_TTL_MS) this.stoppedIds.delete(id)
+    return alive.filter((e) => !this.stoppedIds.has(e.id))
+  }
+
+  /** 此刻是否有启停 / 休眠操作在途（自动拉起据此避开正在进行的操作）。 */
+  hasPendingOp(role: string): boolean {
+    return this.chains.has(role) || this.inStart.has(role) || this.hibernating.has(role)
+  }
+
+  /**
+   * 重启 / 拉起之后核实会话真的起来了（TK-193）：since 之后必须出现过 session_started（没有说明只是采纳了旧会话或根本没启动），
+   * 然后在 graceMs 内状态不得变成 failed / offline / dormant；进入 idle / busy / waiting 即确认；宽限期内一直 starting 视为通过（慢启动由启动宽限另行判定）。
+   */
+  async verifyStarted(role: string, since: number, graceMs = VERIFY_GRACE_MS): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const rt = this.runtimeOf(role)
+    if ((this.lastStarted.get(role) ?? 0) < since) return { ok: false, reason: `没有出现 session_started（会话 ${rt.name} 没有被启动，当前状态 ${rt.status}${rt.error ? `：${rt.error}` : ''}）` }
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+    const deadline = Date.now() + graceMs
+    for (;;) {
+      const st = rt.status
+      if (st === 'failed' || st === 'offline' || st === 'dormant') return { ok: false, reason: rt.error ?? `启动后会话进入 ${st} 状态` }
+      if (ACTIVE.has(st)) return { ok: true }
+      if (Date.now() >= deadline) return { ok: true }
+      await sleep(VERIFY_POLL_MS)
+    }
+  }
+
+  /** 自动拉起放弃：标记 failed 并记错误原因（左栏显示错误状态，不再自动重试）。 */
+  async markUnrecoverable(role: string, reason: string): Promise<void> {
+    const rt = this.runtimeOf(role)
+    rt.status = 'failed'
+    rt.error = reason
+    await this.logEvent('error', rt.name, reason).catch(() => undefined)
+    this.emitChange()
+  }
+
   start(role: string): Promise<void> {
     this.runtimeOf(role)
     const pending = this.startFlight.get(role)
@@ -507,7 +559,7 @@ export class SessionManager extends EventEmitter {
     this.startedAt.set(role, Date.now())
     try {
       await this.loadRecords()
-      const existing = matchByName(await this.deps.cli.listAlive(), name, [rt.bgId, this.records[name]?.bgId]).managed
+      const existing = matchByName(this.excludeStopped(await this.deps.cli.listAlive()), name, [rt.bgId, this.records[name]?.bgId]).managed
       if (existing) {
         await this.adopt(cfg, existing, true)
         return
@@ -574,6 +626,7 @@ export class SessionManager extends EventEmitter {
       rt.bgId = bgId
       rt.promptStale = undefined
       await this.updateRecord(name, (prev) => ({ ...(prev as SessionRecord), bgId, ...(promptVersion ? { promptVersion } : {}) }))
+      this.lastStarted.set(role, Date.now())
       await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : ''}`)
     } catch (e) {
       this.startedAt.delete(role)
@@ -600,9 +653,11 @@ export class SessionManager extends EventEmitter {
       if (live) {
         // 只按 id 停止：探针只验证了按 id 停止，按名称停止未验证。
         await this.deps.cli.stop(live.id)
+        this.stoppedIds.set(live.id, Date.now())
       } else if (rt.status === 'starting' && rt.bgId) {
         // 刚启动、尚无 pid（listAlive 看不到）：按 bgId 停止，保证随后的重启不会重复启动同名会话。
         await this.deps.cli.stop(rt.bgId)
+        this.stoppedIds.set(rt.bgId, Date.now())
       } else {
         return
       }
@@ -640,6 +695,7 @@ export class SessionManager extends EventEmitter {
         if (live) {
           try {
             await this.deps.cli.stop(live.id)
+            this.stoppedIds.set(live.id, Date.now())
           } catch (e) {
             if (!NO_SUCH_JOB.test(errMsg(e))) {
               await this.logEvent('error', rt.name, `休眠会话 ${rt.name} 失败（停止出错）：${errMsg(e)}`).catch(() => undefined)
@@ -723,6 +779,7 @@ export class SessionManager extends EventEmitter {
         } else {
           alive = await this.deps.cli.listAlive()
         }
+        alive = this.excludeStopped(alive)
       } catch (e) {
         await this.logPollError(`轮询会话状态失败：${errMsg(e)}`, errMsg(e))
         return

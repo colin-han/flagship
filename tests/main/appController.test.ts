@@ -2793,6 +2793,36 @@ describe('项目空闲自动休眠（TK-133）', () => {
   })
 })
 
+describe('意外离线的会话：session_wake 立即拉起（TK-193）', () => {
+  const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status
+  const mcp = async (): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> => {
+    const r = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    if (!r) throw new Error('resolveMcp 失败')
+    return r
+  }
+
+  it('会话意外离线（被外部杀掉，不是用户手动停止）：session_wake 重新启动它', async () => {
+    await controller.openProject(1, 'alpha')
+    // 直接经会话管理器停止：不经界面的 sessionAction，所以不在 manuallyStopped 里，等同"意外离线"
+    await controller.contexts.get('alpha')?.sessions.stop('task-manager')
+    expect(await statusOf('task-manager')).toBe('offline')
+    started.length = 0
+    const text = await (await mcp()).wakeSessions?.(['task-manager'], 100)
+    expect(started.map((s) => s.name)).toEqual(['alpha-task-manager'])
+    expect(text).toContain('alpha-task-manager')
+  })
+
+  it('用户手动停止的会话：session_wake 不会拉起，并说明原因', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.sessionAction(1, 'task-manager', 'stop')
+    expect(await statusOf('task-manager')).toBe('offline')
+    started.length = 0
+    const text = await (await mcp()).wakeSessions?.(['task-manager'], 100)
+    expect(started).toEqual([])
+    expect(text).toContain('手动停止或需要登录的会话不会自动拉起')
+  })
+})
+
 describe('待投递注入持久化 (TK-140)', () => {
   const pendingFile = (): string => join(paths.projectDir('alpha'), 'pending-injections.json')
   const pendingKeys = async (): Promise<string[]> => {

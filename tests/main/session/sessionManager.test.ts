@@ -767,6 +767,65 @@ describe('SessionManager', () => {
     expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('停止会话'))).toBe(true)
   })
 
+  it('TK-193：restart 时 stop 之后列表仍短暂列着刚停止的会话——不能采纳它，必须启动新会话', async () => {
+    // 复现：守护进程的 agents 列表在 stop 返回后仍列着旧会话；旧实现 doStart 把它当"已存活"采纳（status=idle、没有 session_started），
+    // 随后它消失 → offline，restart 却已记为成功。
+    alive = [entry('flagship-triage', { id: 'old-bg' })]
+    cli.stop = async (id) => {
+      stops.push(id) // 不从 alive 里移除：模拟列表滞后
+    }
+    const m = make()
+    await m.reconcile()
+    starts.length = 0
+    const since = Date.now()
+    await m.restart('triage')
+    expect(starts.map((s) => s.name)).toEqual(['flagship-triage']) // 启动了新会话，没有采纳旧的
+    expect(m.list().find((r) => r.role === 'triage')?.bgId).toBe('bg-flagship-triage')
+    expect(await m.verifyStarted('triage', since, 0)).toEqual({ ok: true })
+  })
+
+  it('TK-193 verifyStarted：没有出现 session_started（只采纳了旧会话 / 没启动）判失败；启动后状态变 offline 判失败', async () => {
+    vi.useFakeTimers()
+    alive = [entry('flagship-triage')]
+    const m = make({ sleep: (ms) => vi.advanceTimersByTimeAsync(ms).then(() => undefined) })
+    await m.reconcile() // triage 已存活：采纳，没有 session_started
+    const r = await m.verifyStarted('triage', Date.now() - 1000, 5000)
+    expect(r.ok).toBe(false)
+    expect(r.ok === false && r.reason).toContain('没有出现 session_started')
+
+    // 启动成功（有 session_started），但会话一直没出现在列表里：启动宽限（30 秒）到期判 failed → 核实失败
+    const m2 = make({ sleep: (ms) => vi.advanceTimersByTimeAsync(ms).then(() => undefined) })
+    m2.startPolling()
+    const since = Date.now()
+    await m2.restart('worker-1')
+    expect(m2.list().find((x) => x.role === 'worker-1')?.status).toBe('starting')
+    const bad = await m2.verifyStarted('worker-1', since, 120_000)
+    expect(bad.ok).toBe(false)
+    expect(bad.ok === false && bad.reason).toContain('仍未出现')
+    // 会话出现并 idle：确认通过
+    const since2 = Date.now()
+    await m2.restart('reviewer')
+    alive = [entry('flagship-reviewer')] // 新会话出现在列表里
+    expect(await m2.verifyStarted('reviewer', since2, 120_000)).toEqual({ ok: true })
+    m2.stopPolling()
+  })
+
+  it('TK-193 hasPendingOp：启停期间为 true，结束后为 false', async () => {
+    const m = make()
+    expect(m.hasPendingOp('triage')).toBe(false)
+    const p = m.restart('triage')
+    expect(m.hasPendingOp('triage')).toBe(true)
+    await p
+    await waitFor(() => expect(m.hasPendingOp('triage')).toBe(false))
+  })
+
+  it('TK-193 markUnrecoverable：标记 failed 并记错误事件', async () => {
+    const m = make()
+    await m.markUnrecoverable('triage', '自动拉起 3 次仍失败')
+    expect(m.list().find((r) => r.role === 'triage')).toMatchObject({ status: 'failed', error: '自动拉起 3 次仍失败' })
+    expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('3 次仍失败'))).toBe(true)
+  })
+
   it('restart on an offline session does not throw and starts it', async () => {
     const stops: string[] = []
     cli.stop = async (n) => {

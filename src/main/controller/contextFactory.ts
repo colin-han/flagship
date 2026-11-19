@@ -19,6 +19,7 @@ import { MemoryStore } from '../store/memoryStore'
 import { OCCUPYING } from '../project/dispatch'
 import { LoginFlow } from '../loginFlow'
 import { StaleRestarter } from '../staleRestart'
+import { OfflineRecoverer } from '../offlineRecover'
 import { BoardStore } from '../store/boardStore'
 import { SchedulerService } from '../scheduler/schedulerService'
 import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from '../watcher/scriptProc'
@@ -151,10 +152,30 @@ export class ContextFactory {
       lastUserInputAt: (name) => (this.h.interventions.isActive(name) ? Date.now() : this.h.ptyHub.lastUserInputAt(name)),
       hasPendingInjection: (name) => (name === ctx.triageName ? ctx.bridge.pending > 0 : false) || (ctx.injectors.get(name)?.pending ?? 0) > 0,
       restart: (role) => ctx.sessions.restart(role),
+      // 重启返回后核实会话真的起来了（TK-193）：没起来就记错误、不写“已自动重启”，由意外离线自动拉起接手
+      verify: (role, since) => ctx.sessions.verifyStarted(role, since),
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
+      logError: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'error', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
       onError: (m) => console.error(`[自动重启] ${m}`)
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, () => ctx.cfg.sessions.map((s) => s.role)), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale }
+    // 意外离线的受管会话自动拉起（TK-193）：不含手动停止 / 休眠 / 需要登录的会话
+    const recover = new OfflineRecoverer({
+      enabled: () => true,
+      sessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, status: s.status, authRequired: s.authRequired, busy: ctx.sessions.hasPendingOp(s.role) })),
+      isManuallyStopped: (name) => ctx.manuallyStopped.has(name),
+      restart: (role, opts) => ctx.sessions.restart(role, opts),
+      verify: (role, since) => ctx.sessions.verifyStarted(role, since),
+      log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e))),
+      logError: (text) => {
+        console.error(`[自动拉起] ${text}`)
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'error', text }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
+      },
+      giveUp: async (role, _name, reason) => {
+        await ctx.sessions.markUnrecoverable(role, reason)
+        await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text: reason }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
+      }
+    })
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, () => ctx.cfg.sessions.map((s) => s.role)), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale, recover }
     ctx.watchers = this.buildWatchers(ctx)
     return ctx
   }

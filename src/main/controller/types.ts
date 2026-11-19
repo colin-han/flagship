@@ -21,6 +21,7 @@ import type { RestartGateDeps } from '../restartGate'
 import type { ProcInfo } from '../procScan'
 import { LoginFlow } from '../loginFlow'
 import { StaleRestarter } from '../staleRestart'
+import type { OfflineRecoverer } from '../offlineRecover'
 import { BoardStore } from '../store/boardStore'
 import { SchedulerService } from '../scheduler/schedulerService'
 import { type ScriptProc, type ScriptSpawnRequest } from '../watcher/scriptProc'
@@ -174,6 +175,8 @@ export interface ProjectContext {
   login: LoginFlow
   /** 提示词落后的会话空闲时自动重启（TK-65） */
   stale: StaleRestarter
+  /** 意外离线的受管会话自动拉起（TK-193） */
+  recover: OfflineRecoverer
   /** 向各会话注入 app 事件（走查、memory 更新通知等）：会话名 → 注入队列，按需创建 */
   injectors: Map<string, SessionInjector>
   /** wake:false 的待投递注入落盘（TK-140）：app 重启后由 activate 取回 */
