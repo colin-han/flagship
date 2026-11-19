@@ -13,6 +13,7 @@ import type { RestartProgress, RestartReport, RestartScope } from '../restartPla
 import type { LoadingState } from '../loading'
 import type { BranchCompare, GitSnapshot } from '../git'
 import type { SettingsView } from './settings'
+import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
 import type { PhaseCreateInput, PhaseUpdatePatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, SessionAction, Unsubscribe } from './project'
@@ -166,6 +167,14 @@ export interface FlagshipApi {
   strayAction(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void>
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listEnvProfiles(): Promise<string[]>
+  /** 把密钥变量写进数据目录下的 .env.local（TK-189）：值只写文件，之后界面只显示"已配置" */
+  setEnvSecret(key: string, value: string): Promise<void>
+  /** 检测 ~/.config/coser/profiles/*.toml（只含文件名、端点与密钥变量名，没有值） */
+  listCoserProfiles(): Promise<CoserProfileInfo[]>
+  /** 从 coser profile 导入：非敏感项进 profile，密钥值只写 .env.local；.env.local 已有不同的同名密钥时需 overwriteSecrets */
+  importCoserProfile(file: string, opts?: { name?: string; overwriteSecrets?: boolean }): Promise<{ name: string; secretKeys: string[] }>
+  /** 测试连接：用该 profile 的 env 向 <BASE_URL>/v1/messages 发一次最小请求 */
+  testProfileConnection(name: string): Promise<ConnectionResult>
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
   /** 当前已打开的项目（含本窗口的）及其匹配词：发送前检查是否提到了别的项目（TK-136） */
   listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>

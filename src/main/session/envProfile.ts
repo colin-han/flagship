@@ -5,7 +5,7 @@ import { PROXY_KEYS } from './loginEnv'
 // claude-official：官方订阅/直连，清掉所有会改写鉴权、端点、模型的变量。
 // 前 10 项来自任务要求；其余补全项出处：Claude Code 文档 settings「Environment variables」一节
 // （https://code.claude.com/docs/en/settings），均为鉴权/端点/模型/云厂商开关类变量。
-const OFFICIAL_CLEAR = [
+export const OFFICIAL_CLEAR = [
   'ANTHROPIC_BASE_URL',
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_API_KEY',
@@ -28,7 +28,11 @@ const OFFICIAL_CLEAR = [
   'ANTHROPIC_FOUNDRY_API_KEY',
   'ANTHROPIC_FOUNDRY_BASE_URL',
   'ANTHROPIC_FOUNDRY_RESOURCE',
-  'AWS_BEARER_TOKEN_BEDROCK'
+  'AWS_BEARER_TOKEN_BEDROCK',
+  // 第三方 profile（如智谱 GLM，TK-189）会设置的变量：切回官方时不能残留
+  'ANTHROPIC_DEFAULT_FABLE_MODEL',
+  'API_TIMEOUT_MS',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'
 ]
 
 export const BUILTIN_PROFILES: Record<string, EnvProfile> = {

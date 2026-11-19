@@ -582,6 +582,10 @@ export class AppController {
   listStartedProjects(): string[] { return this.startOrder.list() }
   getSettings(...a: Parameters<SettingsService['getSettings']>): ReturnType<SettingsService['getSettings']> { return this.settingsOps.getSettings(...a) }
   updateSettings(...a: Parameters<SettingsService['updateSettings']>): ReturnType<SettingsService['updateSettings']> { return this.settingsOps.updateSettings(...a) }
+  setEnvSecret(...a: Parameters<SettingsService['setEnvSecret']>): ReturnType<SettingsService['setEnvSecret']> { return this.settingsOps.setEnvSecret(...a) }
+  listCoserProfiles(...a: Parameters<SettingsService['listCoserProfiles']>): ReturnType<SettingsService['listCoserProfiles']> { return this.settingsOps.listCoserProfiles(...a) }
+  importCoserProfile(...a: Parameters<SettingsService['importCoserProfile']>): ReturnType<SettingsService['importCoserProfile']> { return this.settingsOps.importCoserProfile(...a) }
+  testProfileConnection(...a: Parameters<SettingsService['testProfileConnection']>): ReturnType<SettingsService['testProfileConnection']> { return this.settingsOps.testProfileConnection(...a) }
   listEnvProfiles(...a: Parameters<SettingsService['listEnvProfiles']>): ReturnType<SettingsService['listEnvProfiles']> { return this.settingsOps.listEnvProfiles(...a) }
   promptVarsOf(...a: Parameters<ContextFactory['promptVarsOf']>): ReturnType<ContextFactory['promptVarsOf']> { return this.contexts_.promptVarsOf(...a) }
 

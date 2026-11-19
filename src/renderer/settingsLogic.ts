@@ -1,4 +1,4 @@
-import type { SettingsView } from '@shared/ipc'
+import type { ConnectionResult, SettingsView } from '@shared/ipc'
 import type { CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
@@ -182,6 +182,15 @@ export function parseProfileText(t: ProfileText): { profile: CustomEnvProfile } 
 export function secretStatus(profile: CustomEnvProfile, envLocalKeys: readonly string[]): Array<{ key: string; present: boolean }> {
   return profile.secretKeys.map((key) => ({ key, present: envLocalKeys.includes(key) }))
 }
+
+/** 测试连接结果的一行文字：成功带延迟与型号，失败带原因（原因里已去掉密钥）。 */
+export function connectionResultText(r: ConnectionResult): string {
+  if (r.ok) return `连接成功：${r.model}，HTTP ${r.status ?? 200}，${r.latencyMs} ms`
+  return `连接失败：${r.error ?? '未知错误'}${r.latencyMs > 0 ? `（${r.latencyMs} ms）` : ''}`
+}
+
+/** 导入时 .env.local 已有不同的同名密钥会被拒绝并要求确认覆盖：根据错误文案判断是否该弹确认。 */
+export const isSecretOverwriteError = (message: string): boolean => message.includes('确认覆盖')
 
 /** 生效方式标注。 */
 export const EFFECT_LABEL = { immediate: '立即生效', sessions: '之后启动 / 重启的会话生效', 'restart-app': '重启 app 后生效' } as const
