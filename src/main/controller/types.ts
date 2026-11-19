@@ -64,6 +64,8 @@ export interface WindowHost {
   confirm: (windowId: number, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
   /** 重启 app */
   relaunch: () => void
+  /** 热更新生效：所有窗口加载（新的）renderer，不重启 app（TK-181） */
+  reloadRenderers?: () => void
   /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
   switchTo?: (appPath: string) => void
   /** 是否有可见（未最小化、未隐藏）的窗口；缺省视为可见 */

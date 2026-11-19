@@ -33,7 +33,18 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - 同步期间脚本创建 `.git/flagship-release.lock`（退出时删除），reviewer 看到它会暂缓合并。
   - **推送（唯一被授权的 push）**：发布成功（main 快进、打 tag、同步 develop）之后脚本执行 `git push <remote> main:main` 与 `git push <remote> refs/tags/v<版本>`，不加 `--force` / `-u`，不改 git 配置，**不推 develop**。远端 main 不是本地 main 的祖先（远端被别人更新过）时拒绝，绝不强推；推送失败不回滚本地发布，脚本以退出码 3 结束并提示重试命令（`git push origin main v<版本>`）；远端不存在则跳过。`--no-push` 或环境变量 `FLAGSHIP_RELEASE_PUSH=0` 跳过推送，`--remote <名>` 指定远端（默认 `origin`）。除此之外，agent 在任何场景都**永不 push**。界面一键发布的完成提示会显示推送状态（成功 / 跳过 / 失败及原因）；推送失败不影响本地发布与 app 自动更新。
   - 版本号遵循 semver，默认 patch。
-- 界面左栏底部显示当前版本号与构建提交（如 `v0.1.0 · 82af9ab`）。
+- 界面左栏底部显示当前版本号与构建提交（如 `v0.1.0 · 82af9ab`）；界面从热更新加载时带「· 热更新」标记。
+
+### 热更新（只改前端的发布，D-24 / TK-181）
+
+app 检测到发布分支前进后，先判断能否热更新（设置页「只改前端时热更新」，默认开启，可关闭）：
+
+- **判定**：`git diff --name-only <有效版本提交>..<发布分支新提交>` 的全部改动都在 `src/renderer/**` 内，外加 `package.json` 只有 `version` 字段变化；**否则一律走完整安装**（`src/shared/**`、`src/main/**`、依赖变化、其他任何文件都算）。判定失败、构建提交未知也走完整安装。完整安装时横幅与日志写明原因，如“含 src/main 改动”。
+- **流程**：`scripts/hot-update.sh <提交> <输出目录>` 在临时 worktree 检出新提交，依次 `install --immutable` / lint / typecheck / test，再 `yarn build`，只取 `out/renderer`；产物原子地放进 `<数据目录>/renderer-overlay/<提交>/`，并写 `renderer-overlay/current.json`（`base` = 当前 app 构建提交、`commit` = overlay 提交、`version`）。日志写 `logs/hot-update-*.log`。任一步失败都退回完整安装。
+- **生效**：沿用重启闸门（TK-52）——有未提交输入时等待，清空后倒计时 10 秒，然后**所有窗口重新加载界面**（按各自当前 hash），不重启 app、不影响 claude 会话；草稿已持久化（TK-68）。界面提示「界面已更新到 vX.Y.Z（热更新）」。
+- **加载与回退**：创建 / 刷新窗口时，overlay 有效（`base` 等于当前 app 构建提交、目录里有 `index.html`）就从它加载，主窗口与成本面板都一样；`did-fail-load` 或文件缺失时清除 overlay、回退到 app 包自带的界面并记录错误。
+- **有效版本**：overlay 有效时，有效提交 = overlay 提交，检查更新以它为基准（不重复提示）。完整安装成功后清除全部 overlay；app 启动时发现 overlay 基于别的构建也会清除。
+
 
 ## 约定
 

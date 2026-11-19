@@ -17,6 +17,7 @@ import {
   type SpawnFn,
   type WatchdogArgs
 } from '../../../src/main/update/selfUpdate'
+import { overlayTmpDir, publishOverlay, readOverlayState, resolveOverlay } from '../../../src/main/update/hotUpdate'
 import { readPending, readUpdateFailed, writePending, writeUpdateFailed } from '../../../src/main/update/launchState'
 import { loadSettings } from '../../../src/main/appController'
 import { waitFor } from '../../helpers/waitFor'
@@ -523,5 +524,206 @@ describe('监听发布分支 ref (TK-81)', () => {
       vi.useRealTimers()
       await rmr(repo, { recursive: true, force: true })
     }
+  })
+})
+
+describe('SelfUpdater：热更新（D-24 / TK-181）', () => {
+  const PKG = (version: string, extra: Record<string, unknown> = {}): string => JSON.stringify({ name: 'flagship', version, ...extra })
+  interface Hot {
+    u: SelfUpdater
+    states: UpdateState[]
+    spawned: string[][]
+    reloads: { n: number }
+    relaunch: ReturnType<typeof vi.fn>
+    blocked: { value: boolean }
+    changed: { files: string[]; oldPkg: string; newPkg: string; fail?: boolean }
+    scriptCode: { value: number }
+    errors: string[]
+    enabled: { value: boolean }
+  }
+
+  function hotHarness(over: Partial<SelfUpdaterDeps> = {}): Hot {
+    const states: UpdateState[] = []
+    const spawned: string[][] = []
+    const errors: string[] = []
+    const reloads = { n: 0 }
+    const relaunch = vi.fn()
+    const blocked = { value: false }
+    const changed = { files: ['src/renderer/App.tsx'], oldPkg: PKG('0.5.0'), newPkg: PKG('0.5.1') } as Hot['changed']
+    const scriptCode = { value: 0 }
+    const enabled = { value: true }
+    const git: GitRunner = (_c, args) => {
+      if (args[0] === 'rev-parse') return Promise.resolve(HEAD)
+      if (args[0] === 'rev-list') return Promise.resolve('2')
+      if (args[0] === 'diff') return changed.fail ? Promise.reject(new Error('bad revision')) : Promise.resolve(changed.files.join('\n'))
+      if (args[0] === 'show') return Promise.resolve(args[1] === `${HEAD}:package.json` ? changed.newPkg : changed.oldPkg)
+      return Promise.resolve('')
+    }
+    const u = new SelfUpdater({
+      enabled: true,
+      autoUpdate: true,
+      build: BUILD,
+      branch: 'main',
+      getProject: () => Promise.resolve(project()),
+      dataDir: dir,
+      logDir: join(dir, 'logs'),
+      onChange: (st) => void states.push(st),
+      confirm: () => Promise.resolve(true),
+      canRestart: () => !blocked.value,
+      relaunch,
+      hotEnabled: () => enabled.value,
+      reloadWindows: () => void (reloads.n += 1),
+      appBundlePath: '/Applications/Flagship.app',
+      git,
+      spawn: (cmd, args, o) => {
+        spawned.push(args)
+        // hot-update.sh 的第 2 个参数是输出目录：脚本成功时会在那里放出 renderer 产物，写完再结束子进程
+        const child = new EventEmitter()
+        const isHot = args[0] === 'scripts/hot-update.sh'
+        const code = isHot ? scriptCode.value : 0
+        const done = isHot && code === 0 ? mkdir(args[2] as string, { recursive: true }).then(() => writeFile(join(args[2] as string, 'index.html'), '<html></html>')) : Promise.resolve()
+        void done.then(() => child.emit('close', code))
+        void cmd
+        void o
+        return child as never
+      },
+      spawnWatchdog: () => undefined,
+      onError: (m) => void errors.push(m),
+      ...over
+    })
+    return { u, states, spawned, reloads, relaunch, blocked, changed, scriptCode, errors, enabled }
+  }
+
+  beforeEach(async () => {
+    await mkdir(join(dir, 'scripts'), { recursive: true })
+    await writeFile(join(dir, 'scripts', 'update-watchdog.sh'), '#!/bin/bash\n')
+  })
+
+  it('只改 renderer：跑热更新脚本、发布 overlay，输入干净时刷新窗口而不重启 app；有效版本变为新提交', async () => {
+    const h = hotHarness()
+    await h.u.refresh()
+    expect(h.spawned.map((a) => a[0])).toEqual(['scripts/hot-update.sh']) // 没有 install-local.sh
+    expect(h.spawned[0]?.[1]).toBe(HEAD)
+    expect(h.states).toContainEqual({ phase: 'installed', head: HEAD, logFile: expect.stringContaining('hot-update-'), hot: { version: '0.5.1' }, autoRestart: true })
+    expect(resolveOverlay(dir, BUILD)).toMatchObject({ commit: HEAD, version: '0.5.1' })
+    await waitFor(() => expect(h.u.state).toEqual({ phase: 'hotUpdated', head: HEAD, version: '0.5.1' }))
+    expect(h.reloads.n).toBe(1)
+    expect(h.relaunch).not.toHaveBeenCalled() // 不重启 app
+    expect(await readPending(dir)).toBeUndefined() // 也不写切换标记 / 不启动回滚守护
+  })
+
+  it('有效版本以 overlay 为准：热更新后同一提交不再提示更新，不重复热更新', async () => {
+    const h = hotHarness()
+    await h.u.refresh()
+    await waitFor(() => expect(h.u.state.phase).toBe('hotUpdated'))
+    const n = h.spawned.length
+    await h.u.refresh()
+    await h.u.refresh()
+    expect(h.spawned).toHaveLength(n)
+    expect(h.u.state.phase).toBe('hotUpdated') // 没有退回 available / building
+  })
+
+  it('输入框有未提交内容：等输入清空（recheck）后才刷新', async () => {
+    const h = hotHarness()
+    h.blocked.value = true
+    await h.u.refresh()
+    await h.u.recheck()
+    expect(h.reloads.n).toBe(0)
+    expect(h.u.state).toMatchObject({ phase: 'installed', hot: { version: '0.5.1' } })
+    h.blocked.value = false
+    await h.u.recheck()
+    expect(h.reloads.n).toBe(1)
+    expect(h.u.state.phase).toBe('hotUpdated')
+  })
+
+  it('改了 src/main：完整安装并写明原因；安装成功后清除 overlay', async () => {
+    const h = hotHarness()
+    // 先有一个旧的 overlay（基于当前构建）
+    await publishOverlay(dir, await (async () => {
+      const t = overlayTmpDir(dir, 'e'.repeat(40))
+      await mkdir(t, { recursive: true })
+      await writeFile(join(t, 'index.html'), 'x')
+      return t
+    })(), { base: BUILD, commit: 'e'.repeat(40), version: '0.5.0', at: 't' })
+    h.changed.files = ['src/renderer/a.ts', 'src/main/index.ts']
+    h.blocked.value = true
+    await h.u.refresh()
+    expect(h.spawned.map((a) => a[0])).toEqual(['scripts/install-local.sh'])
+    expect(h.states.find((s) => s.phase === 'building')).toMatchObject({ fullReason: '含 src/main 改动' })
+    expect(h.errors.join()).toContain('含 src/main 改动')
+    expect(h.u.state).toMatchObject({ phase: 'installed', autoRestart: true })
+    expect(resolveOverlay(dir, BUILD)).toBeUndefined() // 旧 overlay 已清除
+    expect(readOverlayState(dir)).toBeUndefined()
+  })
+
+  it('改了 src/shared / package.json 依赖：都走完整安装', async () => {
+    for (const [files, newPkg] of [
+      [['src/shared/types.ts'], PKG('0.5.1')],
+      [['package.json', 'src/renderer/a.ts'], PKG('0.5.1', { dependencies: { x: '1' } })]
+    ] as const) {
+      const h = hotHarness()
+      h.changed.files = [...files]
+      h.changed.newPkg = newPkg
+      h.blocked.value = true
+      await h.u.refresh()
+      expect(h.spawned.map((a) => a[0])).toEqual(['scripts/install-local.sh'])
+      h.u.stop()
+    }
+  })
+
+  it('设置里关闭热更新：一律完整安装（不做判定）', async () => {
+    const h = hotHarness()
+    h.enabled.value = false
+    h.blocked.value = true
+    await h.u.refresh()
+    expect(h.spawned.map((a) => a[0])).toEqual(['scripts/install-local.sh'])
+    expect(h.states.find((s) => s.phase === 'building')).not.toHaveProperty('fullReason')
+  })
+
+  it('判定失败（git 报错）：退回完整安装并记下原因', async () => {
+    const h = hotHarness()
+    h.changed.fail = true
+    h.blocked.value = true
+    await h.u.refresh()
+    expect(h.spawned.map((a) => a[0])).toEqual(['scripts/install-local.sh'])
+    expect(h.states.find((s) => s.phase === 'building')).toMatchObject({ fullReason: expect.stringContaining('热更新判定失败') })
+  })
+
+  it('热更新脚本失败（检查 / 构建不过）：不发布 overlay，退回完整安装并写明原因', async () => {
+    const h = hotHarness()
+    h.scriptCode.value = 3
+    h.blocked.value = true
+    await h.u.refresh()
+    expect(h.spawned.map((a) => a[0])).toEqual(['scripts/hot-update.sh', 'scripts/install-local.sh'])
+    expect(readOverlayState(dir)).toBeUndefined()
+    expect(h.states.find((s) => s.phase === 'building' && s.fullReason)).toMatchObject({ fullReason: expect.stringContaining('热更新失败：热更新脚本退出码 3') })
+    expect(h.u.state).toMatchObject({ phase: 'installed' })
+    expect(h.u.state).not.toHaveProperty('hot')
+  })
+
+  it('手动模式（autoUpdate=false）：安装后等用户点“立即刷新”（restartNow）才刷新窗口', async () => {
+    const h = hotHarness({ autoUpdate: false })
+    await h.u.refresh()
+    expect(h.u.state).toMatchObject({ phase: 'available' })
+    await h.u.install()
+    expect(h.u.state).toMatchObject({ phase: 'installed', hot: { version: '0.5.1' } })
+    expect(h.u.state).not.toHaveProperty('autoRestart')
+    expect(h.reloads.n).toBe(0)
+    await h.u.restartNow()
+    expect(h.reloads.n).toBe(1)
+    expect(h.relaunch).not.toHaveBeenCalled()
+    expect(h.u.state.phase).toBe('hotUpdated')
+    await h.u.dismissNotice()
+    expect(h.u.state.phase).toBe('idle')
+  })
+
+  it('启动时 overlay 基于别的构建（完整安装后）：init 清除', async () => {
+    const tmp = overlayTmpDir(dir, HEAD)
+    await mkdir(tmp, { recursive: true })
+    await writeFile(join(tmp, 'index.html'), 'x')
+    await publishOverlay(dir, tmp, { base: 'f'.repeat(40), commit: HEAD, version: '0.4.0', at: 't' })
+    const h = hotHarness()
+    await h.u.init()
+    expect(readOverlayState(dir)).toBeUndefined()
   })
 })
