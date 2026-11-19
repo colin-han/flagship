@@ -10,10 +10,13 @@ import type {
   CostTimelineQuery,
   CostTimelineSeries,
   CostTotals,
+  Currency,
+  CostProvider,
   ModelPrice
 } from '../../shared/cost'
+import { providerOf } from '../../shared/cost'
 import { buildAttributor } from './attribution'
-import { addTo, costOf, emptyTotals, priceOf, totalTokens } from './pricing'
+import { addTo, costOf, currencyOf, emptyTotals, priceOf, totalTokens } from './pricing'
 import type { UsageRecord } from './transcriptReader'
 
 /** 查询用的项目快照（由 CostService 从配置 / 事件 / 看板组装）。 */
@@ -40,6 +43,8 @@ interface Priced {
   session: string
   tokens: { input: number; output: number; cacheWrite: number; cacheRead: number }
   cost: number | undefined
+  currency: Currency
+  provider: CostProvider
 }
 
 function priced(p: CostProjectData, range: CostRange, prices: Readonly<Record<string, ModelPrice>> | undefined): Priced[] {
@@ -48,7 +53,8 @@ function priced(p: CostProjectData, range: CostRange, prices: Readonly<Record<st
     if (!inRange(rec.t, range)) continue
     const info = p.sessions.get(rec.n)
     const tokens = { input: rec.i, output: rec.o, cacheWrite: rec.cw, cacheRead: rec.cr }
-    out.push({ rec, role: info?.role ?? '(未知)', group: info?.group ?? 'worker', session: rec.n, tokens, cost: costOf(tokens, priceOf(rec.m, prices)) })
+    const price = priceOf(rec.m, prices)
+    out.push({ rec, role: info?.role ?? '(未知)', group: info?.group ?? 'worker', session: rec.n, tokens, cost: costOf(tokens, price), currency: currencyOf(price), provider: providerOf(rec.m) })
   }
   return out
 }
@@ -56,6 +62,13 @@ function priced(p: CostProjectData, range: CostRange, prices: Readonly<Record<st
 function mergeTotals(into: CostTotals, from: CostTotals): void {
   into.messages += from.messages
   into.costUsd += from.costUsd
+  into.costCny += from.costCny
+  for (const [k, v] of Object.entries(from.providers) as Array<[CostProvider, NonNullable<CostTotals['providers'][CostProvider]>]>) {
+    const cur = (into.providers[k] ??= { messages: 0, costUsd: 0, costCny: 0 })
+    cur.messages += v.messages
+    cur.costUsd += v.costUsd
+    cur.costCny += v.costCny
+  }
   into.unpricedMessages += from.unpricedMessages
   for (const k of ['input', 'output', 'cacheWrite', 'cacheRead'] as const) into.tokens[k] += from.tokens[k]
 }
@@ -72,10 +85,10 @@ export function costSummary(projects: readonly CostProjectData[], range: CostRan
         a = { role: m.role, session: m.session, group: m.group, totals: emptyTotals() }
         byRole.set(m.role, a)
       }
-      addTo(a.totals, m.tokens, m.cost)
-      addTo(row.totals, m.tokens, m.cost)
+      addTo(a.totals, m.tokens, m.cost, m.currency, m.provider)
+      addTo(row.totals, m.tokens, m.cost, m.currency, m.provider)
     }
-    row.agents = [...byRole.values()].sort((x, y) => y.totals.costUsd - x.totals.costUsd || totalTokens(y.totals.tokens) - totalTokens(x.totals.tokens))
+    row.agents = [...byRole.values()].sort((x, y) => y.totals.costUsd - x.totals.costUsd || y.totals.costCny - x.totals.costCny || totalTokens(y.totals.tokens) - totalTokens(x.totals.tokens))
     mergeTotals(totals, row.totals)
     return row
   })
@@ -97,7 +110,7 @@ export function costByTask(projects: readonly CostProjectData[], range: CostRang
     for (const m of priced(p, range, prices)) {
       const a = attribute(m.rec.n, m.rec.t)
       if (a.kind === 'category') {
-        addTo(categories[a.category], m.tokens, m.cost)
+        addTo(categories[a.category], m.tokens, m.cost, m.currency, m.provider)
         continue
       }
       let row = rows.get(a.id)
@@ -106,18 +119,18 @@ export function costByTask(projects: readonly CostProjectData[], range: CostRang
         row = { project: p.slug, id: a.id, title: meta?.title ?? a.id, status: meta?.status ?? 'unknown', totals: emptyTotals(), byAgent: [] }
         rows.set(a.id, row)
       }
-      addTo(row.totals, m.tokens, m.cost)
+      addTo(row.totals, m.tokens, m.cost, m.currency, m.provider)
       let agent = row.byAgent.find((x) => x.role === m.role)
       if (!agent) {
         agent = { role: m.role, totals: emptyTotals() }
         row.byAgent.push(agent)
       }
-      addTo(agent.totals, m.tokens, m.cost)
+      addTo(agent.totals, m.tokens, m.cost, m.currency, m.provider)
     }
-    for (const row of rows.values()) row.byAgent.sort((x, y) => y.totals.costUsd - x.totals.costUsd)
+    for (const row of rows.values()) row.byAgent.sort((x, y) => y.totals.costUsd - x.totals.costUsd || y.totals.costCny - x.totals.costCny)
     tasks.push(...rows.values())
   }
-  tasks.sort((x, y) => y.totals.costUsd - x.totals.costUsd)
+  tasks.sort((x, y) => y.totals.costUsd - x.totals.costUsd || y.totals.costCny - x.totals.costCny)
   return { tasks, categories }
 }
 
@@ -143,7 +156,7 @@ export function moduleOf(role: string, group: 'infra' | 'worker', expandWorkers:
 /** 时间线：每个时间桶、每个序列（总计 / 项目 / 组件 / agent）的金额与 tokens。 */
 export function costTimeline(projects: readonly CostProjectData[], q: CostTimelineQuery, prices?: Readonly<Record<string, ModelPrice>>): CostTimeline {
   const bucketSet = new Set<string>()
-  const series = new Map<string, { label: string; points: Map<string, { costUsd: number; tokens: number }> }>()
+  const series = new Map<string, { label: string; points: Map<string, { costUsd: number; costCny: number; tokens: number }> }>()
   for (const p of projects) {
     for (const m of priced(p, q.range, prices)) {
       const bucket = bucketOf(m.rec.t, q.groupBy)
@@ -161,15 +174,16 @@ export function costTimeline(projects: readonly CostProjectData[], q: CostTimeli
         s = { label, points: new Map() }
         series.set(key, s)
       }
-      const pt = s.points.get(bucket) ?? { costUsd: 0, tokens: 0 }
-      pt.costUsd += m.cost ?? 0
+      const pt = s.points.get(bucket) ?? { costUsd: 0, costCny: 0, tokens: 0 }
+      if (m.currency === 'CNY') pt.costCny += m.cost ?? 0
+      else pt.costUsd += m.cost ?? 0
       pt.tokens += totalTokens(m.tokens)
       s.points.set(bucket, pt)
     }
   }
   const buckets = [...bucketSet].sort()
   const out: CostTimelineSeries[] = [...series.entries()]
-    .map(([key, s]) => ({ key, label: s.label, points: buckets.filter((b) => s.points.has(b)).map((b) => ({ bucket: b, ...(s.points.get(b) as { costUsd: number; tokens: number }) })) }))
+    .map(([key, s]) => ({ key, label: s.label, points: buckets.filter((b) => s.points.has(b)).map((b) => ({ bucket: b, ...(s.points.get(b) as { costUsd: number; costCny: number; tokens: number }) })) }))
     .sort((a, b) => a.key.localeCompare(b.key))
   return { buckets, series: out }
 }

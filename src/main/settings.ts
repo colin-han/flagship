@@ -92,18 +92,23 @@ function parseContextWindow(raw: unknown, file: string): AppSettings['contextWin
   return out
 }
 
-/** settings.json 的 costPrices：模型 id → { input, output, cacheWrite, cacheRead }（美元 / 百万 token，非负数）；未知字段报错。 */
+/** settings.json 的 costPrices：模型 id → { input, output, cacheWrite, cacheRead }（每百万 token 的单价，非负数；可选 currency: "USD"（缺省）或 "CNY"）；未知字段报错。 */
 function parseCostPrices(raw: unknown, file: string): AppSettings['costPrices'] {
   if (raw === undefined) return undefined
   if (!isRecord(raw)) throw new Error(`${file} 中 costPrices 必须是对象`)
   const out: NonNullable<AppSettings['costPrices']> = {}
   for (const [model, v] of Object.entries(raw)) {
     if (!isRecord(v)) throw new Error(`${file} 中 costPrices.${model} 必须是对象`)
-    const price = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }
+    const price: { input: number; output: number; cacheWrite: number; cacheRead: number; currency?: 'USD' | 'CNY' } = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }
     for (const [k, n] of Object.entries(v)) {
+      if (k === 'currency') {
+        if (n !== 'USD' && n !== 'CNY') throw new Error(`${file} 中 costPrices.${model}.currency 必须是 "USD" 或 "CNY"`)
+        price.currency = n
+        continue
+      }
       if (!(k in price)) throw new Error(`${file} 中 costPrices.${model} 不支持字段 ${k}`)
       if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) throw new Error(`${file} 中 costPrices.${model}.${k} 必须是非负数`)
-      price[k as keyof typeof price] = n
+      price[k as 'input' | 'output' | 'cacheWrite' | 'cacheRead'] = n
     }
     out[model] = price
   }

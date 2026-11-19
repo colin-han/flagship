@@ -201,7 +201,7 @@ function NewProfile({ view, onSave }: { view: SettingsView; onSave(name: string,
           ))}
         </div>
         <p className="hint">
-          选模板会预填端点、模型映射（haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3）和密钥变量名；保存后在 profile 下粘贴密钥即写入 .env.local。保存时顺带预填 glm 型号的 context 上限（glm-4.7 取官方 200k；glm-5.3 系列没有查到官方数字，按保守值 200k，可在 settings.json 的 contextWindow.models 里改，重启 app 后生效）。
+          选模板会预填端点、模型映射（haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3）和密钥变量名；保存后在 profile 下粘贴密钥即写入 .env.local。保存时顺带预填 glm 型号的 context 上限（取自智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在 settings.json 的 contextWindow.models 里改，重启 app 后生效）。
         </p>
         <ProfileEditor key={template?.key ?? 0} name={null} initial={template?.profile ?? { set: {}, clear: [], secretKeys: [] }} initialName={template?.name} view={view} onSave={onSave} />
     </>
