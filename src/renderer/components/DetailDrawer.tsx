@@ -49,6 +49,7 @@ import { NewWatcherForm, WatcherPanel } from './WatcherPanel'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
+import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
@@ -157,7 +158,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
             下一个问题 ⌘⇧↓
           </button>
-          <KbdHint keys="⇧⌘↓" />
+          <KbdHint keys={shortcutKeys('nextQuestion')} />
         </Field>
         <Field label="发起">{person(d.createdBy)}</Field>
         {subscribers.length > 0 ? <Field label="参与">{subscribers.join('、')}</Field> : null}

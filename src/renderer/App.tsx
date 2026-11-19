@@ -16,6 +16,7 @@ import { RestartDialog } from './components/RestartDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
 import { OverloadBanner } from './components/OverloadBanner'
+import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
 
 function ErrorBanner(): React.JSX.Element | null {
@@ -86,6 +87,7 @@ export function App(): React.JSX.Element {
       <LoginPrompt />
       <StrayDialog />
       <OverloadBanner />
+      <ShortcutsDialog />
       {stopping ? (
         <div className="stopping-overlay" role="status">
           正在停止 agent…
