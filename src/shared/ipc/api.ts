@@ -1,3 +1,4 @@
+import type { MisdirectDecisionKind, MisdirectHit } from '../misdirectCheck'
 import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
 import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../watcher'
@@ -158,6 +159,8 @@ export interface FlagshipApi {
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
   /** 当前已打开的项目（含本窗口的）及其匹配词：发送前检查是否提到了别的项目（TK-136） */
   listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>
+  /** 记录防发错项目确认框的选择（TK-178，写 misdirect_check 事件；失败不影响发送） */
+  logMisdirectCheck(decision: MisdirectDecisionKind, hit: MisdirectHit, text: string): Promise<void>
   /** 把一条用户输入改发到另一个已打开的项目的主入口（原文作为用户输入），并聚焦那个窗口（TK-136，TK-137 复用） */
   forwardUserInput(targetSlug: string, text: string, attachments?: Attachment[]): Promise<void>
   /** 把已发出的用户消息移到另一个已打开项目（TK-137）：原项目标记已移走并通知原收件人作废 */

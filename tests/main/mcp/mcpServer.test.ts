@@ -119,6 +119,7 @@ beforeEach(async () => {
         memory,
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
+        currentSlug: 'p',
         projectPeers: () => [{ slug: 'lupin', name: 'Lupin', goal: '量化交易系统', keywords: ['回测', 'broker'] }],
         moveInput: async (seq, slug) => {
           moves.push([seq, slug])
@@ -642,6 +643,29 @@ describe('project_peers / input_move（TK-138）', () => {
     const bad = await call(t, 'input_move', { inputSeq: 9, project: 'nope' })
     expect(bad.isError).toBe(true)
     expect(moves).toHaveLength(2)
+  })
+})
+
+describe('misdirect_log（TK-178）', () => {
+  it('只有 triage 可以调用', async () => {
+    const r = await call(await connect('p-worker'), 'misdirect_log', { inputSeq: 1, decision: 'cancel', project: 'lupin' })
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('只有 triage')
+  })
+
+  it('三种选择各写一条 source=triage 的 misdirect_check，excerpt 取自用户输入前 200 字；找不到输入时报错', async () => {
+    const input = await events.append({ actor: 'user', kind: 'user_input', text: '回测'.repeat(150) })
+    const t = await connect('p-triage')
+    for (const decision of ['send_anyway', 'forward', 'cancel'] as const) {
+      const r = await call(t, 'misdirect_log', { inputSeq: input.seq, decision, project: 'lupin', term: '回测' })
+      expect(r.isError).toBeFalsy()
+    }
+    const logged = (await events.list()).filter((e) => e.kind === 'misdirect_check')
+    expect(logged.map((e) => e.misdirect?.decision)).toEqual(['send_anyway', 'forward', 'cancel'])
+    expect(logged[0]).toMatchObject({ actor: 'p-triage', inputSeq: input.seq, misdirect: { source: 'triage', current: 'p', hit: { slug: 'lupin', name: 'Lupin', term: '回测' } } })
+    expect(Array.from(logged[0]?.misdirect?.excerpt ?? '')).toHaveLength(200)
+    const bad = await call(t, 'misdirect_log', { inputSeq: 9999, decision: 'cancel', project: 'lupin' })
+    expect(bad.isError).toBe(true)
   })
 })
 
