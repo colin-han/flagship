@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { groupShortcuts } from '@shared/shortcutRegistry'
 import { useStore } from '../store'
 
-/** 快捷键列表弹层（TK-170）：⌘? 打开，Esc、再按 ⌘? 或点遮罩关闭；内容来自快捷键注册表。 */
+/** 快捷键列表弹层（TK-170）：⌘/ 打开，Esc、再按 ⌘/ 或点遮罩关闭；内容来自快捷键注册表。 */
 export function ShortcutsDialog(): React.JSX.Element | null {
   const open = useStore((s) => s.shortcutsOpen)
   const close = useStore((s) => s.closeShortcuts)
@@ -38,7 +38,7 @@ export function ShortcutsDialog(): React.JSX.Element | null {
             </dl>
           </section>
         ))}
-        <div className="hint">Esc 或再按 ⌘? 关闭</div>
+        <div className="hint">Esc 或再按 ⌘/ 关闭</div>
       </div>
     </div>
   )

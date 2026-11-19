@@ -13,6 +13,7 @@ import { AppController, loadSettings, type AppSettings, type WindowGeometry, typ
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
+import { createToggleGuard, isShortcutsKey } from './shortcutsKey'
 import { registerIpc } from './ipc'
 import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { startMcpServer } from './mcp/mcpServer'
@@ -31,6 +32,11 @@ const windows = new Map<number, BrowserWindow>()
 let costWindow: BrowserWindow | undefined
 /** 最近获得焦点的窗口，second-instance 时聚焦它。 */
 let lastFocusedId: number | undefined
+/** 快捷键列表切换去重（按键拦截与菜单 accelerator 不会一次按键切换两次） */
+const shortcutsToggleOnce = createToggleGuard(() => Date.now())
+function toggleShortcuts(id: number): void {
+  if (shortcutsToggleOnce(id)) windowHost.send(id, IPC_PUSH.toggleShortcuts)
+}
 let controller: AppController | undefined
 /** 关闭 / 退出 / 重启的统一流程（controller 就绪后创建） */
 let coordinator: CloseCoordinator | undefined
@@ -151,6 +157,12 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
       e.preventDefault()
       void coordinator.requestCloseWindow(id)
     }
+  })
+  // ⌘/ 直接在主进程拦截（TK-173 / TK-174）：不依赖菜单 accelerator，输入框聚焦时也能用。
+  win.webContents.on('before-input-event', (e, input) => {
+    if (!isShortcutsKey(input, process.platform === 'darwin')) return
+    e.preventDefault()
+    toggleShortcuts(id)
   })
   win.webContents.once('did-finish-load', () => {
     launch.windowLoaded = true
@@ -471,7 +483,7 @@ if (settings) {
         },
         onShowShortcuts: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
-          if (id !== undefined) windowHost.send(id, IPC_PUSH.toggleShortcuts)
+          if (id !== undefined) toggleShortcuts(id)
         }
       })
       app.on('activate', () => {
