@@ -258,6 +258,16 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.strayAction, (e, r: unknown, a: unknown) => c.strayAction(e.sender.id, parse(role, r, 'role'), parse(z.enum(['stop', 'adopt', 'ignore']), a, 'action')))
   handle(IPC.restartSessions, (e, o: unknown) => c.restartSessionsOfWindow(e.sender.id, parse(restartOpts, o, 'opts')))
   handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
+  const profileNameSchema = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
+  handle(IPC.setEnvSecret, (_e, key: unknown, value: unknown) => c.setEnvSecret(parse(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), key, 'key'), parse(z.string().min(1).max(2000), value, 'value')))
+  handle(IPC.listCoserProfiles, () => c.listCoserProfiles())
+  handle(IPC.importCoserProfile, (_e, file: unknown, opts: unknown) =>
+    c.importCoserProfile(
+      parse(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,60}$/), file, 'file'),
+      parse(z.object({ name: z.string().max(60).optional(), overwriteSecrets: z.boolean().optional() }).optional(), opts, 'opts') ?? {}
+    )
+  )
+  handle(IPC.testProfileConnection, (_e, name: unknown) => c.testProfileConnection(parse(profileNameSchema, name, 'name')))
   handle(IPC.listOpenProjectTerms, (e) => c.listOpenProjectTerms(e.sender.id))
   handle(IPC.logMisdirectCheck, (e, d: unknown, h: unknown, t: unknown) => c.logMisdirectCheck(e.sender.id, parse(z.enum(MISDIRECT_DECISIONS), d, 'decision'), parse(misdirectHit, h, 'hit'), parse(z.string().max(100_000), t, 'text')))
   handle(IPC.forwardUserInput, (e, s: unknown, t: unknown, a: unknown) =>

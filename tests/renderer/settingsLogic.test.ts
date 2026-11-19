@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { SettingsView } from '../../src/shared/ipc'
 import {
   buildPatch,
+  connectionResultText,
   defaultModelOf,
+  isSecretOverwriteError,
   formOf,
   parseProfileText,
   profileToText,
@@ -158,5 +160,18 @@ describe('autoRestartStaleSessions（TK-65）', () => {
     expect(formOf(off).autoRestartStaleSessions).toBe(false)
     expect(buildPatch(off, { ...formOf(off), autoRestartStaleSessions: true }).patch).toEqual({ autoRestartStaleSessions: null })
     expect(buildPatch(off, formOf(off)).patch).toEqual({})
+  })
+})
+
+describe('第三方 profile 界面文案（TK-189）', () => {
+  it('测试连接结果：成功带型号与延迟，失败带原因', () => {
+    expect(connectionResultText({ ok: true, status: 200, latencyMs: 321, model: 'glm-4.7' })).toBe('连接成功：glm-4.7，HTTP 200，321 ms')
+    expect(connectionResultText({ ok: false, status: 401, latencyMs: 80, model: 'glm-4.7', error: 'HTTP 401：invalid key' })).toBe('连接失败：HTTP 401：invalid key（80 ms）')
+    expect(connectionResultText({ ok: false, latencyMs: 0, model: '', error: 'profile 没有可用的密钥' })).toBe('连接失败：profile 没有可用的密钥')
+  })
+
+  it('识别"需确认覆盖密钥"的导入错误', () => {
+    expect(isSecretOverwriteError('.env.local 里已有不同的 ANTHROPIC_AUTH_TOKEN（别的 profile 在用）；确认覆盖后再导入')).toBe(true)
+    expect(isSecretOverwriteError('profile glm 已存在')).toBe(false)
   })
 })

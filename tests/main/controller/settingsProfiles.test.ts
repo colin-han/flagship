@@ -1,0 +1,73 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SettingsService, type SettingsServiceHost } from '../../../src/main/controller/settingsOps'
+import { configureProfiles } from '../../../src/main/session/envProfile'
+
+const SECRET = 'sk-import-SECRET-abcdef123456'
+const TOML = `[env]\nANTHROPIC_AUTH_TOKEN = "${SECRET}"\nANTHROPIC_BASE_URL = "https://open.bigmodel.cn/api/anthropic"\nANTHROPIC_DEFAULT_HAIKU_MODEL = "glm-4.7"\n`
+
+let dir: string
+let coser: string
+let svc: SettingsService
+let settings: Record<string, unknown>
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'settingsprof-'))
+  coser = join(dir, 'coser')
+  settings = {}
+  configureProfiles({ custom: {} })
+  const host = {
+    deps: { paths: { dataDir: dir, mcpPort: 0 }, settings, host: { broadcast: () => undefined } },
+    sleepGuard: { refresh: async () => undefined },
+    store: { list: async () => [] }
+  } as unknown as SettingsServiceHost
+  svc = new SettingsService(host, { coserDir: coser })
+  const { mkdir } = await import('node:fs/promises')
+  await mkdir(coser, { recursive: true })
+  await writeFile(join(coser, 'glm.toml'), TOML)
+})
+afterEach(async () => {
+  configureProfiles({ custom: {} })
+  await rm(dir, { recursive: true, force: true })
+})
+
+describe('从 coser 导入 profile（TK-189）', () => {
+  it('密钥值只进 .env.local：settings.json / 返回值 / 设置视图里都没有', async () => {
+    const r = await svc.importCoserProfile('glm')
+    expect(r).toEqual({ name: 'glm', secretKeys: ['ANTHROPIC_AUTH_TOKEN'] })
+    expect(await readFile(join(dir, '.env.local'), 'utf8')).toContain(SECRET)
+    expect(await readFile(join(dir, 'settings.json'), 'utf8')).not.toContain(SECRET)
+    const view = await svc.getSettings()
+    expect(JSON.stringify(view)).not.toContain(SECRET)
+    expect(view.envLocalKeys).toContain('ANTHROPIC_AUTH_TOKEN')
+    expect(view.settings.envProfiles?.glm.secretKeys).toEqual(['ANTHROPIC_AUTH_TOKEN'])
+    expect(view.settings.envProfiles?.glm.set.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('glm-4.7')
+    expect(view.settings.contextWindow?.models).toMatchObject({ 'glm-4.7': 200_000 })
+  })
+
+  it('.env.local 已有不同的同名密钥时拒绝，确认覆盖后才写；同名 profile 不能重复导入', async () => {
+    await writeFile(join(dir, '.env.local'), 'ANTHROPIC_AUTH_TOKEN=other-profile-token\n')
+    await expect(svc.importCoserProfile('glm')).rejects.toThrow('已有不同的 ANTHROPIC_AUTH_TOKEN')
+    expect(await readFile(join(dir, '.env.local'), 'utf8')).toContain('other-profile-token')
+    await svc.importCoserProfile('glm', { overwriteSecrets: true })
+    expect(await readFile(join(dir, '.env.local'), 'utf8')).toContain(SECRET)
+    await expect(svc.importCoserProfile('glm')).rejects.toThrow('已存在')
+  })
+
+  it('setEnvSecret 写入 .env.local；空值被拒绝；列表不含密钥值', async () => {
+    await svc.setEnvSecret('ANTHROPIC_AUTH_TOKEN', ` ${SECRET} `)
+    expect(await readFile(join(dir, '.env.local'), 'utf8')).toBe(`ANTHROPIC_AUTH_TOKEN=${SECRET}\n`)
+    await expect(svc.setEnvSecret('ANTHROPIC_AUTH_TOKEN', '  ')).rejects.toThrow('不能为空')
+    expect(JSON.stringify(await svc.listCoserProfiles())).not.toContain(SECRET)
+  })
+
+  it('测试连接：profile 缺密钥时给出明确原因；内置 profile 不可测', async () => {
+    await svc.importCoserProfile('glm')
+    await rm(join(dir, '.env.local'))
+    const r = await svc.testProfileConnection('glm')
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('.env.local')
+    expect((await svc.testProfileConnection('claude-official')).ok).toBe(false)
+  })
+})
