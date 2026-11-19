@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+import { findNestedRepos, realDeps } from '../git/gitStatus'
 import { DEFAULT_WATCHDOG, WATCHDOG_PREFIX } from '../watchdog'
 import { defaultGit } from '../update/selfUpdate'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
@@ -5,6 +7,22 @@ import type { AppController } from '../appController'
 
 /** PatrolService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type PatrolServiceHost = Pick<AppController, 'contexts' | 'deps' | 'watchdog'>
+
+/** 单个仓库里：分支不存在 / 无法判断返回 undefined；是主工作分支的祖先 true；否则 false。 */
+async function repoBranchMerged(git: (cwd: string, args: string[]) => Promise<string>, dir: string, branch: string, mainBranch: string): Promise<boolean | undefined> {
+  try {
+    await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+  } catch {
+    return undefined // 该仓库没有这个分支：不参与判断
+  }
+  try {
+    await git(dir, ['merge-base', '--is-ancestor', branch, mainBranch])
+    return true
+  } catch (e) {
+    // 退出码 1 = 不是祖先；其他（如主工作分支不存在）无法判断
+    return (e as { code?: unknown }).code === 1 ? false : undefined
+  }
+}
 
 /** 会话异常巡检（TK-36）与任务状态一致性（TK-49）的 app 侧：分支判定、定时与上报 */
 export class PatrolService {
@@ -16,37 +34,46 @@ export class PatrolService {
     this.h = h
   }
 
-  /** 任务分支上、主工作分支没有的最新提交时间（毫秒）；没有自己的提交或分支不存在返回 undefined（TK-146）。 */
+  /** 项目的所有仓库目录：根仓库 + 嵌套子仓库（多仓库项目的代码改动常只在子仓库里，TK-166）。 */
+  private async repoDirs(repoPath: string): Promise<string[]> {
+    const nested = await findNestedRepos(repoPath, this.h.deps.gitDeps ?? realDeps).catch(() => [])
+    return [repoPath, ...nested.map((rel) => join(repoPath, rel))]
+  }
+
+  /**
+   * 任务分支上、主工作分支没有的最新提交时间（毫秒），取根仓库与各嵌套子仓库中的最大值；
+   * 都没有自己的提交或分支不存在返回 undefined（TK-146 / TK-166）。
+   */
   async branchCommitAt(slug: string, branch: string): Promise<number | undefined> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return undefined
     const git = this.h.deps.update?.git ?? defaultGit
-    try {
-      const out = (await git(ctx.cfg.repoPath, ['log', '-1', '--format=%ct', `${ctx.cfg.mainBranch}..${branch}`])).trim()
-      const sec = Number(out)
-      return out !== '' && Number.isFinite(sec) ? sec * 1000 : undefined
-    } catch {
-      return undefined
+    let latest: number | undefined
+    for (const dir of await this.repoDirs(ctx.cfg.repoPath)) {
+      try {
+        const out = (await git(dir, ['log', '-1', '--format=%ct', `${ctx.cfg.mainBranch}..${branch}`])).trim()
+        const sec = Number(out)
+        if (out !== '' && Number.isFinite(sec) && (latest === undefined || sec * 1000 > latest)) latest = sec * 1000
+      } catch {
+        // 该仓库没有这个分支（或主工作分支）：跳过
+      }
     }
+    return latest
   }
 
-  /** 分支是否已是项目主工作分支的祖先；分支不存在（或其他 git 错误）返回 undefined。 */
+  /**
+   * 任务分支是否已合入项目主工作分支（TK-166：多仓库项目要看全部仓库）：
+   * 只检查存在该任务分支的仓库（根仓库 + 嵌套子仓库）；任一仓库里的任务分支还不是同名主工作分支的祖先 → false；
+   * 都已合入 → true；所有仓库都没有该分支（或无法判断）→ undefined。
+   */
   async branchMerged(slug: string, branch: string): Promise<boolean | undefined> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return undefined
     const git = this.h.deps.update?.git ?? defaultGit
-    try {
-      await git(ctx.cfg.repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
-    } catch {
-      return undefined // 分支已不存在：无法判断
-    }
-    try {
-      await git(ctx.cfg.repoPath, ['merge-base', '--is-ancestor', branch, ctx.cfg.mainBranch])
-      return true
-    } catch (e) {
-      // 退出码 1 = 不是祖先；其他（如主工作分支不存在）无法判断
-      return (e as { code?: unknown }).code === 1 ? false : undefined
-    }
+    const results: Array<boolean | undefined> = []
+    for (const dir of await this.repoDirs(ctx.cfg.repoPath)) results.push(await repoBranchMerged(git, dir, branch, ctx.cfg.mainBranch))
+    if (results.includes(false)) return false
+    return results.includes(true) ? true : undefined
   }
 
   startWatchdog(): void {
