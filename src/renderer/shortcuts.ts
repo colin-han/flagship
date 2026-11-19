@@ -79,6 +79,16 @@ export function shortcutAction(e: KeyLike, isMac: boolean): ShortcutAction | nul
   return aux ? { kind: 'aux', n } : { kind: 'primary', n }
 }
 
+/**
+ * ⌃数字（TK-180）：切换到第 n 个已启动的项目。只在 mac 上启用（非 mac 的 Ctrl 是主修饰键，Ctrl+数字已用于打开讨论 / 任务）；
+ * 必须只按了 ⌃（⌘ / ⌥ / ⇧ 同时按下的组合不算），不影响 ⌘数字与 ⌥⌘数字。用 `code` 判断。
+ */
+export function projectSwitchIndex(e: KeyLike, isMac: boolean): number | null {
+  if (!isMac || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return null
+  const m = DIGIT.exec(e.code)
+  return m ? Number(m[1]) : null
+}
+
 export type ShortcutEffect = { kind: 'focusMain' } | { kind: 'open'; ref: string; focus: boolean }
 
 /** 把动作落到具体效果：编号没有对应条目时返回 null（什么也不做）。 */

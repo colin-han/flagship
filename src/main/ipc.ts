@@ -221,6 +221,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.updateSession, (e, r: unknown, patch: unknown) =>
     c.updateSession(e.sender.id, parse(role, r, 'role'), parse(sessionPatch, patch, 'patch'))
   )
+  handle(IPC.listStartedProjects, () => c.listStartedProjects())
   handle(IPC.getSettings, () => c.getSettings())
   handle(IPC.getRestartGate, () => c.getRestartGate())
   handle(IPC.getAppLocation, () => c.getAppLocation())

@@ -21,6 +21,8 @@ export type Selected = 'main' | string
 
 interface UiState {
   projects: ProjectConfig[]
+  /** 已启动项目的 slug，按启动顺序（TK-180） */
+  startedProjects: string[]
   currentSlug: string | null
   sessions: SessionRuntime[]
   events: FlagshipEvent[]
@@ -200,6 +202,7 @@ export const useStore = create<UiState>((set, get) => {
 
   return {
     projects: [],
+    startedProjects: [],
     currentSlug: null,
     sessions: [],
     events: [],
@@ -363,6 +366,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onOpenRestartDialog(() => get().openRestartDialog({ kind: 'all' })),
         api.onRestartGate((restartGate) => set({ restartGate })),
         api.onSleepGuard((sleepGuard) => set({ sleepGuard })),
+        api.onStartedProjects((startedProjects) => set({ startedProjects })),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
@@ -399,6 +403,10 @@ export const useStore = create<UiState>((set, get) => {
             .getAppLocation()
             .then((appLocation) => set({ appLocation }))
             .catch(() => undefined) // 取不到就不显示横幅
+          void api
+            .listStartedProjects()
+            .then((startedProjects) => set({ startedProjects }))
+            .catch(() => undefined) // 取不到就没有 ⌃数字 编号，推送到来后会补上
           void api
             .getSettings()
             .then((settings) => set({ settings }))
