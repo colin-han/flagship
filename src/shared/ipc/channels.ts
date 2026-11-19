@@ -75,6 +75,7 @@ export const IPC = {
   loginAction: 'flagship:loginAction',
   listEnvProfiles: 'flagship:listEnvProfiles',
   listOpenProjectTerms: 'flagship:listOpenProjectTerms',
+  logMisdirectCheck: 'flagship:logMisdirectCheck',
   forwardUserInput: 'flagship:forwardUserInput',
   moveUserInput: 'flagship:moveUserInput',
   getUpdateStatus: 'flagship:getUpdateStatus',

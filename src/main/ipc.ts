@@ -1,3 +1,4 @@
+import { MISDIRECT_DECISIONS } from '../shared/misdirectCheck'
 import { isAbsolute } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
@@ -150,6 +151,7 @@ const createProjectOpts = z
   .optional()
 const name = z.string().min(1).max(200)
 const text = z.string().min(1).max(MAX_TEXT)
+const misdirectHit = z.object({ slug: z.string().min(1).max(100), name: z.string().max(200), term: z.string().max(200) }).strict()
 const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
 const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
@@ -255,6 +257,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.restartSessions, (e, o: unknown) => c.restartSessionsOfWindow(e.sender.id, parse(restartOpts, o, 'opts')))
   handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
   handle(IPC.listOpenProjectTerms, (e) => c.listOpenProjectTerms(e.sender.id))
+  handle(IPC.logMisdirectCheck, (e, d: unknown, h: unknown, t: unknown) => c.logMisdirectCheck(e.sender.id, parse(z.enum(MISDIRECT_DECISIONS), d, 'decision'), parse(misdirectHit, h, 'hit'), parse(z.string().max(100_000), t, 'text')))
   handle(IPC.forwardUserInput, (e, s: unknown, t: unknown, a: unknown) =>
     c.forwardUserInput(e.sender.id, parse(slugParam, s, 'targetSlug'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )

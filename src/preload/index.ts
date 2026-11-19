@@ -84,6 +84,7 @@ const api: FlagshipApi = {
   loginAction: (action) => ipcRenderer.invoke(IPC.loginAction, action),
   listEnvProfiles: () => ipcRenderer.invoke(IPC.listEnvProfiles),
   listOpenProjectTerms: () => ipcRenderer.invoke(IPC.listOpenProjectTerms),
+  logMisdirectCheck: (decision, hit, text) => ipcRenderer.invoke(IPC.logMisdirectCheck, decision, hit, text),
   forwardUserInput: (slug, text, attachments) => ipcRenderer.invoke(IPC.forwardUserInput, slug, text, attachments),
   moveUserInput: (seq, slug) => ipcRenderer.invoke(IPC.moveUserInput, seq, slug),
   getUpdateStatus: () => ipcRenderer.invoke(IPC.getUpdateStatus),

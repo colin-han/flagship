@@ -155,10 +155,12 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           </select>
         </Field>
         <Field label="下一个">
-          <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
-            下一个问题 ⌘⇧↓
-          </button>
-          <KbdHint keys={shortcutKeys('nextQuestion')} />
+          <span className="kbd-host">
+            <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
+              下一个问题 ⌘⇧↓
+            </button>
+            <KbdHint keys={shortcutKeys('nextQuestion')} className="kbd-hint-above" />
+          </span>
         </Field>
         <Field label="发起">{person(d.createdBy)}</Field>
         {subscribers.length > 0 ? <Field label="参与">{subscribers.join('、')}</Field> : null}

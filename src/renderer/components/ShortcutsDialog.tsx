@@ -30,7 +30,7 @@ export function ShortcutsDialog(): React.JSX.Element | null {
               {items.map((s) => (
                 <div key={s.id} className="shortcut-row" data-shortcut-id={s.id}>
                   <dt>
-                    <kbd className="kbd-hint">{s.keys}</kbd>
+                    <kbd className="kbd-static">{s.keys}</kbd>
                   </dt>
                   <dd>{s.desc}</dd>
                 </div>

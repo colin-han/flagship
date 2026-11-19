@@ -2418,6 +2418,27 @@ describe('防发错项目 (TK-136)', () => {
   })
 })
 
+describe('防发错项目确认记录 (TK-178)', () => {
+  const events = (win: number): Promise<FlagshipEvent[]> => controller.listEvents(win)
+  const hit = { slug: 'beta', name: 'Project beta', term: '日志' }
+
+  it('app 端三种选择各写一条 misdirect_check，excerpt 截到 200 字', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.logMisdirectCheck(1, 'send_anyway', hit, '日志'.repeat(150))
+    await controller.logMisdirectCheck(1, 'forward', hit, 'a')
+    await controller.logMisdirectCheck(1, 'cancel', hit, 'b')
+    const checks = (await events(1)).filter((e) => e.kind === 'misdirect_check')
+    expect(checks.map((e) => e.misdirect?.decision)).toEqual(['send_anyway', 'forward', 'cancel'])
+    expect(checks[0]).toMatchObject({ actor: 'user', misdirect: { source: 'app', current: 'alpha', hit } })
+    expect(Array.from(checks[0]?.misdirect?.excerpt ?? '')).toHaveLength(200)
+    expect(checks[0]?.text).toContain('仍发到 alpha')
+  })
+
+  it('窗口没有绑定项目时记录失败（由 renderer 忽略，不阻断发送）', async () => {
+    await expect(controller.logMisdirectCheck(99, 'cancel', hit, 'x')).rejects.toThrow()
+  })
+})
+
 describe('用户消息移到其他项目 (TK-137)', () => {
   const events = (win: number): Promise<FlagshipEvent[]> => controller.listEvents(win)
   const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:'))

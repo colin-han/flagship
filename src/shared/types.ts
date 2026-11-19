@@ -1,6 +1,7 @@
 import type { ProjectIcon } from './projectIcon'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
+import type { MisdirectCheck } from './misdirectCheck'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -205,6 +206,7 @@ export type EventKind =
   | 'question_to_user'
   | 'input_resent'
   | 'input_moved'
+  | 'misdirect_check'
   | 'task_review'
   | 'worktree_setup'
   | 'session_restart'
@@ -259,6 +261,8 @@ export interface FlagshipEvent {
   configTargets?: ConfigTarget[]
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
+  /** misdirect_check 事件：防发错项目确认的结构化结果（TK-178），供 health-watcher 分析误报 */
+  misdirect?: MisdirectCheck
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
   movedFrom?: string
   /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */

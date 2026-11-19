@@ -10,9 +10,6 @@ import { watcherRef } from './components/labels'
 /** 快捷键编号只用 1~9，超出的条目没有快捷键。 */
 export const MAX_SHORTCUT_NUMBER = 9
 
-/** 按住多久（毫秒）修饰键、期间没按其他键，才显示快捷键提示。 */
-export const HINT_DELAY_MS = 400
-
 /** watcher / scheduler 的快捷键修饰键（D-18 待用户定论：⌥⌘ / ⌃⌘ / ⇧⌘）；改这里与 {@link AUX_PREFIX} 即可。 */
 export const AUX_MOD: 'alt' | 'ctrl' | 'shift' = 'alt'
 /** 与 {@link AUX_MOD} 对应的提示前缀（⌃⌥⇧⌘ 顺序）。 */
@@ -121,34 +118,24 @@ export interface HintTracker {
 }
 
 export interface HintTrackerDeps {
-  delayMs?: number
-  setTimer(fn: () => void, ms: number): unknown
-  clearTimer(handle: unknown): void
   /** 提示状态变化：null 为隐藏，否则为当前按住的修饰键。 */
   onChange(held: HeldMods | null): void
 }
 
 /**
- * 修饰键按住检测：只按修饰键、不按其他键超过 400ms 才显示；松开、按了其他键、窗口失焦时立即隐藏。
- * 按了其他键（如 ⌘C）后，要等修饰键全部松开才会再次进入检测，避免打字 / 组合键后闪现。
- * 已显示时修饰键组合变化（再按下 ⌥）立即切换。时间源经依赖注入，便于测试。
+ * 修饰键按住检测（TK-175）：按下 ⌘ / ⌥ / ⌃ 立即显示（淡入由 CSS 负责）；松开全部、按了其他键、窗口失焦时立即隐藏。
+ * 按了其他键（如 ⌘C）后，要等修饰键全部松开才会再次显示，避免组合键后又冒出来。
+ * 已显示时修饰键组合变化（再按下 ⌥）立即更新。
  */
 export function createHintTracker(deps: HintTrackerDeps): HintTracker {
-  const delay = deps.delayMs ?? HINT_DELAY_MS
-  let timer: unknown = null
   let shown: HeldMods | null = null
   let suppressed = false
 
-  const cancel = (): void => {
-    if (timer !== null) deps.clearTimer(timer)
-    timer = null
-  }
   const show = (h: HeldMods | null): void => {
     shown = h
     deps.onChange(h)
   }
   const hide = (): void => {
-    cancel()
     if (shown !== null) show(null)
   }
   const sync = (h: HeldMods): void => {
@@ -157,17 +144,7 @@ export function createHintTracker(deps: HintTrackerDeps): HintTracker {
       hide()
       return
     }
-    if (suppressed) return
-    if (shown !== null) {
-      cancel()
-      show(h)
-      return
-    }
-    cancel()
-    timer = deps.setTimer(() => {
-      timer = null
-      show(h)
-    }, delay)
+    if (!suppressed) show(h)
   }
 
   return {
@@ -187,7 +164,7 @@ export function createHintTracker(deps: HintTrackerDeps): HintTracker {
       hide()
     },
     dispose() {
-      cancel()
+      shown = null
     }
   }
 }
