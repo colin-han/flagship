@@ -11,6 +11,7 @@ import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { KbdHint } from './KbdHint'
+import { projectNumbers } from '@shared/projectOrder'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
@@ -103,7 +104,7 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
 }
 
 /** 通用的小菜单（浮在最上层，position: fixed，不参与布局）：点外面 / Esc / 滚动 / 缩放关闭。 */
-function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void; icon?: React.ReactNode; active?: boolean }>; onClose(): void }): React.JSX.Element {
+function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void; icon?: React.ReactNode; active?: boolean; /** 右侧常驻显示的快捷键提示 */ shortcut?: string }>; onClose(): void }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(anchor)
   useLayoutEffect(() => {
@@ -143,6 +144,7 @@ function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number };
         >
           {it.icon}
           <span className="context-menu-label">{it.label}</span>
+          {it.shortcut ? <span className="context-menu-shortcut">{it.shortcut}</span> : null}
         </button>
       ))}
     </div>
@@ -609,6 +611,7 @@ export function Sidebar(): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
   const switchProject = useStore((s) => s.switchProject)
+  const startedProjects = useStore((s) => s.startedProjects)
   const openNewProject = useStore((s) => s.openNewProject)
   const openProjectSettings = useStore((s) => s.openProjectSettings)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
@@ -617,6 +620,7 @@ export function Sidebar(): React.JSX.Element {
   const closeSwitchMenu = useCallback(() => setSwitchMenu(null), [])
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const currentProject = projects.find((p) => p.slug === currentSlug)
+  const numbers = projectNumbers(startedProjects)
   const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
@@ -713,7 +717,7 @@ export function Sidebar(): React.JSX.Element {
       {switchMenu ? (
         <PopMenu
           anchor={switchMenu}
-          items={projects.map((p) => ({ label: p.name, icon: <ProjectIconView project={p} size={22} />, active: p.slug === currentSlug, onClick: () => void switchProject(p.slug) }))}
+          items={projects.map((p) => ({ label: p.name, icon: <ProjectIconView project={p} size={22} />, active: p.slug === currentSlug, shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined, onClick: () => void switchProject(p.slug) }))}
           onClose={closeSwitchMenu}
         />
       ) : null}

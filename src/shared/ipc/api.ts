@@ -139,6 +139,8 @@ export interface FlagshipApi {
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
   getSettings(): Promise<SettingsView>
+  /** 已启动项目的 slug，按启动顺序（TK-180） */
+  listStartedProjects(): Promise<string[]>
   /** 合并补丁并保存（值为 null 表示恢复默认）；非法值整体拒绝。返回最新设置 */
   updateSettings(patch: SettingsPatch): Promise<SettingsView>
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
@@ -195,6 +197,7 @@ export interface FlagshipApi {
   dismissRelease(): Promise<void>
   onReleaseStatus(cb: (state: ReleaseState) => void): Unsubscribe
   /** 设置变化（来自任一窗口的保存） */
+  onStartedProjects(cb: (slugs: string[]) => void): Unsubscribe
   onSettingsChanged(cb: (view: SettingsView) => void): Unsubscribe
   /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */
   onRestartGate(cb: (view: GateView) => void): Unsubscribe
