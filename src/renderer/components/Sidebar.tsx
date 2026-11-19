@@ -11,6 +11,7 @@ import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { KbdHint } from './KbdHint'
+import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
 import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../schedulerLogic'
@@ -742,7 +743,7 @@ export function Sidebar(): React.JSX.Element {
                   ) : null}
                 </div>
               </div>
-              <KbdHint keys="⌘E" className="kbd-hint-row" />
+              <KbdHint keys={shortcutKeys('focusMain')} className="kbd-hint-row" />
               {abnormal > 0 ? (
                 <span className="badge badge-warn" title="异常会话数（失败、离线或环境异常）" data-testid="abnormal-badge">
                   {abnormal}
@@ -763,7 +764,7 @@ export function Sidebar(): React.JSX.Element {
       <div className="sidebar-footer">
         <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
           成本面板
-          <KbdHint keys="⇧⌘C" className="kbd-hint-inline" />
+          <KbdHint keys={shortcutKeys('cost')} className="kbd-hint-inline" />
         </button>
         <button type="button" className="btn" onClick={openNewProject}>
           ＋ 新项目

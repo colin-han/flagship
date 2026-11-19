@@ -1,0 +1,50 @@
+/**
+ * 快捷键注册表（TK-170）：所有快捷键的按键与说明的单一数据源。
+ * 快捷键列表弹层、KbdHint 的提示文本、应用菜单的 accelerator 都从这里取；
+ * 新增快捷键时在这里登记，列表就不会漏。真正处理按键的代码仍在各自位置（renderer 的 useGlobalShortcuts / 各输入框 / main 的菜单），
+ * 由单测校验菜单 accelerator 与注册表一致。
+ */
+
+export const SHORTCUT_GROUPS = ['全局导航', '主入口与输入框', '讨论 / 任务详情', '窗口与菜单', '终端'] as const
+export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number]
+
+export interface ShortcutDef {
+  id: string
+  group: ShortcutGroup
+  /** 显示用按键（mac 符号：⌃ ⌥ ⇧ ⌘ 顺序） */
+  keys: string
+  desc: string
+  /** 应用菜单里对应菜单项的 Electron accelerator；有则必须出现在 appMenu 的模板里 */
+  accelerator?: string
+}
+
+export const SHORTCUTS: readonly ShortcutDef[] = [
+  { id: 'focusMain', group: '全局导航', keys: '⌘E', desc: '进入主入口并聚焦输入框（光标在末尾）' },
+  { id: 'openPrimary', group: '全局导航', keys: '⌘1~9', desc: '打开右栏第 n 个讨论 / 任务的详情并聚焦输入框（先讨论、后任务）' },
+  { id: 'openAux', group: '全局导航', keys: '⌥⌘1~9', desc: '打开左栏第 n 个 watcher / scheduler 的详情（先 watcher、后 scheduler）' },
+  { id: 'showShortcuts', group: '全局导航', keys: '⇧⌘/', desc: '显示 / 关闭快捷键列表（⌘?）', accelerator: 'CmdOrCtrl+Shift+/' },
+  { id: 'hold', group: '全局导航', keys: '按住 ⌘ / ⌥', desc: '约半秒后在对应入口旁显示快捷键提示' },
+  { id: 'send', group: '主入口与输入框', keys: '⌘↩', desc: '发送消息' },
+  { id: 'newline', group: '主入口与输入框', keys: '↩', desc: '换行' },
+  { id: 'mention', group: '主入口与输入框', keys: '@', desc: '弹出会话列表，指名某个会话' },
+  { id: 'paste', group: '主入口与输入框', keys: '⌘V', desc: '粘贴截图作为图片附件（主入口、讨论回复框、任务留言框）' },
+  { id: 'replySend', group: '讨论 / 任务详情', keys: '⌘↩', desc: '发送讨论回复 / 任务留言' },
+  { id: 'nextQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↓', desc: '讨论详情：跳到下一个待回答的问题' },
+  { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板' },
+  { id: 'newWindow', group: '窗口与菜单', keys: '⇧⌘N', desc: '新建窗口（直接进入新建项目）', accelerator: 'CmdOrCtrl+Shift+N' },
+  { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开成本面板', accelerator: 'CmdOrCtrl+Shift+C' },
+  { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },
+  { id: 'intervene', group: '终端', keys: '⇧⌘I', desc: '进入 / 结束干预（终端默认只读）' }
+]
+
+/** 取某个快捷键的显示按键（KbdHint 等引用，避免文本散落各处）。 */
+export function shortcutKeys(id: string): string {
+  const def = SHORTCUTS.find((s) => s.id === id)
+  if (!def) throw new Error(`未登记的快捷键：${id}`)
+  return def.keys
+}
+
+/** 按分组整理（保持注册顺序），弹层按此渲染；没有条目的分组不出现。 */
+export function groupShortcuts(list: readonly ShortcutDef[] = SHORTCUTS): Array<{ group: ShortcutGroup; items: ShortcutDef[] }> {
+  return SHORTCUT_GROUPS.map((group) => ({ group, items: list.filter((s) => s.group === group) })).filter((g) => g.items.length > 0)
+}

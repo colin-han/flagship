@@ -37,6 +37,9 @@ interface UiState {
   detailRef: string | null
   /** 快捷键请求的聚焦（TK-154）：'main' 为主入口输入框，否则为详情引用（聚焦其回复 / 留言框）；输入框聚焦后清除。 */
   focusRequest: { ref: string; seq: number } | null
+  /** 快捷键列表弹层是否打开（TK-170） */
+  shortcutsOpen: boolean
+  closeShortcuts(): void
   /** 正在按住的修饰键（超过 400ms 才有值，用于显示快捷键提示）；null 为不显示。 */
   heldMods: HeldMods | null
   /** 讨论回复框 / 任务留言框待发送的图片（TK-168），键同 drafts；随草稿保留在内存里，发送后清除。 */
@@ -208,6 +211,10 @@ export const useStore = create<UiState>((set, get) => {
     selected: 'main',
     detailRef: null,
     focusRequest: null,
+    shortcutsOpen: false,
+    closeShortcuts() {
+      set({ shortcutsOpen: false })
+    },
     heldMods: null,
     drafts: {},
     detailImages: {},
@@ -357,6 +364,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onRestartGate((restartGate) => set({ restartGate })),
         api.onSleepGuard((sleepGuard) => set({ sleepGuard })),
         api.onOpenSettings(() => get().openSettings()),
+        api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),

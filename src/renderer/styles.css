@@ -709,3 +709,12 @@ button, select, textarea { font: inherit; color: inherit; }
 .kbd-hint-row { margin-left: 4px; }
 .kbd-hint-inline { margin-left: 8px; }
 .drawer-meta .kbd-hint { margin-left: 6px; }
+
+/* 快捷键列表弹层（TK-170） */
+.shortcuts-dialog { width: 560px; }
+.shortcut-group h4 { margin: 8px 0 4px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.shortcut-group dl { margin: 0; }
+.shortcut-row { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; }
+.shortcut-row dt { flex: none; width: 110px; }
+.shortcut-row dt .kbd-hint { margin: 0; pointer-events: auto; }
+.shortcut-row dd { margin: 0; }
