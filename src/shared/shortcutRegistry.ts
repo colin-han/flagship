@@ -22,7 +22,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'focusMain', group: '全局导航', keys: '⌘E', desc: '进入主入口并聚焦输入框（光标在末尾）' },
   { id: 'openPrimary', group: '全局导航', keys: '⌘1~9', desc: '打开右栏第 n 个讨论 / 任务的详情并聚焦输入框（先讨论、后任务）' },
   { id: 'openAux', group: '全局导航', keys: '⌥⌘1~9', desc: '打开左栏第 n 个 watcher / scheduler 的详情（先 watcher、后 scheduler）' },
-  { id: 'showShortcuts', group: '全局导航', keys: '⇧⌘/', desc: '显示 / 关闭快捷键列表（⌘?）', accelerator: 'CmdOrCtrl+Shift+/' },
+  { id: 'showShortcuts', group: '全局导航', keys: '⌘/', desc: '显示 / 关闭快捷键列表', accelerator: 'CmdOrCtrl+/' },
   { id: 'hold', group: '全局导航', keys: '按住 ⌘ / ⌥', desc: '约半秒后在对应入口旁显示快捷键提示' },
   { id: 'send', group: '主入口与输入框', keys: '⌘↩', desc: '发送消息' },
   { id: 'newline', group: '主入口与输入框', keys: '↩', desc: '换行' },

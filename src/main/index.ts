@@ -158,7 +158,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
       void coordinator.requestCloseWindow(id)
     }
   })
-  // ⌘?（⇧⌘/）直接在主进程拦截（TK-173）：不依赖菜单 accelerator（macOS 把 ⇧⌘/ 留给帮助菜单搜索），输入框聚焦时也能用。
+  // ⌘/ 直接在主进程拦截（TK-173 / TK-174）：不依赖菜单 accelerator，输入框聚焦时也能用。
   win.webContents.on('before-input-event', (e, input) => {
     if (!isShortcutsKey(input, process.platform === 'darwin')) return
     e.preventDefault()
