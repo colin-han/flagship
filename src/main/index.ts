@@ -1,3 +1,4 @@
+import { readDaemonLogTail } from './session/daemonLog'
 import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -390,6 +391,7 @@ if (settings) {
         // 有未完成任务时阻止系统空闲休眠（TK-98）：prevent-app-suspension = PreventUserIdleSystemSleep，不阻止显示器休眠。
         sleepBlocker: powerSaveBlocker,
         onBattery: () => powerMonitor.isOnBatteryPower(),
+        session: { readDaemonLog: () => readDaemonLogTail() },
         spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
         // ico / icns 项目图标转 png（nativeImage 按路径读取，支持当前平台的原生图标格式）
         rasterizeIcon: (file) => {

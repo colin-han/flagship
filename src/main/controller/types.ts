@@ -131,7 +131,7 @@ export interface AppControllerDeps {
     killGraceMs?: number
   }
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
-  session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs'>
+  session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs' | 'readDaemonLog'>
   /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */
   restartCountdownMs?: number
   /** 测试注入：重启闸门使用的时钟与定时器（缺省为真实时间），让倒计时用例不依赖真实耗时 */
