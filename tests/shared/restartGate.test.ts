@@ -90,6 +90,10 @@ describe('sameGate / secondsLeft / gateNotice', () => {
     expect(gateNotice({ gate: { kind: 'countdown', endsAt: T + 10_000 }, head }, T + 3_200)?.text).toBe('7 秒后重启以更新到 abcdef0')
     expect(gateNotice({ gate: { kind: 'countdown', endsAt: T + 10_000 } }, T)?.text).toBe('10 秒后重启以更新到新版本')
     expect(gateNotice({ gate: { kind: 'idle' } }, T)).toBeNull()
+    // 热更新（TK-181）：刷新界面而不是重启 app
+    expect(gateNotice({ gate: { kind: 'blocked' }, head, hot: true }, T)).toEqual({ text: '界面更新 abcdef0 已就绪，提交或清空输入后将刷新（不重启 app）', countdown: false })
+    expect(gateNotice({ gate: { kind: 'countdown', endsAt: T + 10_000 }, head, hot: true }, T)).toEqual({ text: '10 秒后刷新界面以更新到 abcdef0（不重启 app）', countdown: true })
+    expect(gateNotice({ gate: { kind: 'idle' }, hot: true }, T)).toBeNull()
     expect(gateNotice({ gate: { kind: 'restart' } }, T)).toBeNull()
   })
 })

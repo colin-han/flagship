@@ -76,6 +76,7 @@ const settingsPatch = z
     mcpPort: opt(z.number()),
     selfProject: opt(z.string().max(100)),
     autoUpdate: opt(z.boolean()),
+    hotUpdate: opt(z.boolean()),
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),
@@ -320,6 +321,36 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       parse(z.object({ discussions: z.array(z.string().regex(/^D-\d+$/)).max(20).optional(), reason: z.string().max(500).optional() }).nullable(), wf, 'waitFor')
     )
   )
+  const phaseId = z.string().regex(/^P-\d+$/)
+  const phaseDate = z.string().max(10)
+  handle(IPC.listPhases, (e) => c.listPhases(e.sender.id))
+  handle(IPC.getPhaseStats, (e, id: unknown) => c.getPhaseStats(e.sender.id, parse(phaseId, id, 'id')))
+  handle(IPC.createPhase, (e, input: unknown) =>
+    c.createPhase(
+      e.sender.id,
+      parse(z.object({ title: z.string().min(1).max(200), goal: z.string().max(20000).optional(), order: z.number().finite().optional(), targetDate: phaseDate.optional() }), input, 'input')
+    )
+  )
+  handle(IPC.updatePhase, (e, id: unknown, patch: unknown) =>
+    c.updatePhase(
+      e.sender.id,
+      parse(phaseId, id, 'id'),
+      parse(
+        z.object({
+          title: z.string().min(1).max(200).optional(),
+          goal: z.string().max(20000).optional(),
+          order: z.number().finite().optional(),
+          status: z.enum(['planned', 'active', 'done', 'archived']).optional(),
+          targetDate: phaseDate.optional(),
+          summary: z.string().max(20000).optional()
+        }),
+        patch,
+        'patch'
+      )
+    )
+  )
+  handle(IPC.startPhase, (e, id: unknown) => c.startPhase(e.sender.id, parse(phaseId, id, 'id')))
+  handle(IPC.setTaskPhase, (e, id: unknown, phase: unknown) => c.setTaskPhase(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId'), parse(phaseId.nullable(), phase, 'phase')))
   handle(IPC.addTaskComment, (e, id: unknown, body: unknown) => c.addTaskComment(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId'), parse(z.string().min(1).max(20000), body, 'body')))
   handle(IPC.setTerminalViewed, (e, name: unknown) => c.setTerminalViewed(e.sender.id, parse(z.string().min(1).max(200).nullable(), name, 'name')))
   const watcherName = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)

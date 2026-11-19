@@ -119,6 +119,26 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 - 全部接受建议：API 等价价格估算、按执行时间窗口归集到任务、包含历史数据、只读 usage。
 - 补充：每日消耗曲线，含各模块（组件 / 角色）曲线。
 
+### D-22（2026-11-19，Roadmap 阶段）
+
+- 项目分为多个阶段（`P-n`），同时只有一个进行中的阶段；未来阶段的任务不派单。详见 [phases.md](phases.md)。
+- 不指定阶段的任务进入"随时"通道，照常派单，不影响阶段完成判定。P0 不受阶段限制。
+- 阶段小结单独统计"计划外修复"。下一阶段由用户确认后再开始。
+- 第一版界面做阶段列表加进度条，不做甘特图。
+
+### D-23（2026-11-19，防发错项目的确认记录）
+
+- 防发错确认框的三种选择（仍发到本项目 / 改发 / 取消）都记录为 `misdirect_check` 事件，写入当前项目的 `events.jsonl`，包含命中的关键词和消息前 200 个字符。triage 把关时用 MCP 工具 `misdirect_log` 记录。
+- health-watcher 统计"仍发到本项目"的误报：同一关键词 24 小时内误报 ≥3 次时，先问用户怎么调整关键词，不自动修改。
+- 检测顺序是先匹配当前项目的关键词，命中就不拦截，不命中才匹配其他项目。
+
+### D-24（2026-11-19，只改前端时热更新）
+
+- 发布内容只涉及 `src/renderer/**`，且 `package.json` 只改了 version 时：
+  - 先跑 lint / typecheck / test，然后只构建 renderer，产物放进 `renderer-overlay`，各窗口 reload，不打包、不重启 app；
+  - 任一步失败，或判定不了，就走完整安装。
+- `src/shared/**` 有改动时一律完整安装。热更新默认开启，设置页可以关闭。
+
 ## 5. 任务索引
 
 | 任务 | 方向 | 优先级 | 依赖 |
@@ -243,6 +263,68 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-126 发布（v0.3.13；自动安装失败，v0.3.14 补上） | 发布 | P0 | TK-125 |
 | TK-127 任务依赖 dependsOn，由 task-manager 管理 | C | P1 | — |
 | TK-128 docs：补记 scheduler、watcher、休眠、依赖等 | docs | P2 | — |
+
+### 任务索引（续，TK-129 起；状态截至 2026-11-19）
+
+| 任务 | 优先级 | 依赖 | 状态 |
+|---|---|---|---|
+| TK-129 triage 转发后禁止回报；triage 重启默认开新会话；会话菜单增加"以新会话重启" | P1 | — | released |
+| TK-130 任务详情增加留言（comments）：执行中的任务留言直接送给负责的 worker，worker 可回复 | P1 | — | released |
+| TK-131 讨论的问题陈述（第一条）允许 agent 修改：须同时留言说明，保留历史版本供用户查看 | P1 | — | released |
+| TK-132 修复：有任务在身的 worker 落后时，triage 永远轮不到空闲重启（StaleRestarter 的"triage 排最后"会饿死） | P1 | — | released |
+| TK-133 项目空闲自动休眠：任务全部完成后主动停掉 agent，有消息、派单、合并时再按需唤醒 | P1 | — | released |
+| TK-134 详情面板改到右栏左侧弹出，不遮挡右栏：可直接点选其他讨论或任务切换 | P1 | — | released |
+| TK-135 防发错项目（一）：项目主题色 + 主入口输入框写明目标项目 | P1 | — | released |
+| TK-136 防发错项目（二）：发送前检查是否提到其他已打开项目，命中时确认（可改发） | P1 | — | released |
+| TK-137 防发错项目（三）：用户消息"移到其他项目"，原项目标记已移走并通知已转发的收件人作废 | P1 | — | released |
+| TK-138 防发错项目（四）：triage 把关，明显不属于本项目的消息不转发，提示用户移过去 | P2 | TK-137 | released |
+| TK-139 task-manager 调度不再逐轮向用户汇报：没派单的轮次静默，派单结果只记时间线 | P1 | — | released |
+| TK-140 休眠收件人的待投递注入持久化，app 重启后不丢（含 TK-137 的消息作废通知） | P2 | — | released |
+| TK-141 右栏 Workers 区块并入左栏 Worker 组：新增 worker 入口、详情/配置入口移到左栏 | P2 | — | released |
+| TK-142 修复 yarn test 间歇失败：proper-lockfile 锁刷新在临时目录被删后抛未处理异常（ECOMPROMISED） | P1 | — | released |
+| TK-143 Flagship 启动的会话禁用指定插件（默认禁用 cc-plugin-you-should-know），设置页可配置 | P1 | — | released |
+| TK-144 watcher 左栏行布局修正；未启动的 watcher 点击直接打开详情；主入口信息流加"打开详情 / 批准"按钮 | P1 | — | released |
+| TK-145 创建 watcher health-watcher：监视 Flagship 运行情况，发现优化点后自动建任务，没把握的先问用户 | P2 | — | done |
+| TK-146 暂停但保持执行中"的僵尸任务：提示词禁止这样暂停；watchdog 识别并交 task-manager 释放；长时间空闲的 worker 不再被它阻挡重启 | P1 | — | released |
+| TK-147 主入口支持回复某条消息：引用原文，默认送给原消息的发送者 | P1 | — | released |
+| TK-148 发送时已确认"就发本项目"的消息，triage 不再做防发错项目检查（同样跳过从别的项目移来的消息） | P1 | — | released |
+| TK-149 scheduler 增加名字；@ 列表纳入 watcher / scheduler，@ 它们时交给 architect 按需求调整 | P1 | — | released |
+| TK-150 主入口输入框改为 Enter 换行、Cmd+Enter 发送，用户消息按 Markdown 渲染（与讨论回复框一致） | P2 | — | released |
+| TK-151 重构：按领域拆分 src/main/appController.ts（3352 行冲突热点），AppController 只做组装，对外行为不变 | P2 | — | released |
+| TK-152 主入口用户消息 Markdown 渲染保留单个换行（TK-150 跟进） | P2 | — | released |
+| TK-153 watchdog 误报“任务已合入但仍在 review”：reviewer 正常合并与记录 merge_result 之间的几秒窗口被当成漏记，需加宽限期 | P2 | — | released |
+| TK-154 全局快捷键：⌘E 聚焦主入口、⌘数字 打开讨论 / 任务、⌥⌘数字 打开 watcher / scheduler、⌘B 成本面板，按住修饰键显示快捷键提示 | P2 | — | released |
+| TK-155 ⌘⇧N 新建窗口后直接进入"新建项目"表单 | P2 | — | released |
+| TK-156 按需唤醒：调度时不再唤醒全部闲置 worker，只在任务真正派给某个 worker 时唤醒它 | P1 | — | released |
+| TK-157 修正 TK-154 违背 D-18 的两处：撤掉 ⌘B，恢复成本面板 ⌘⇧C；⌘数字编号包含 review 任务 | P1 | — | released |
+| TK-158 TK-154 跟进：恢复 ⌘⇧C 成本面板（去掉 ⌘B），review 任务也参与 ⌘数字编号 | P2 | — | cancelled |
+| TK-159 任务新增"挂起"状态（blocked）：等前置任务或待拍板的讨论，task-manager 不派；条件满足后自动解除 | P1 | — | released |
+| TK-160 reviewer：明确违背已记录的用户决定时打回；worker 提交合并前重读任务进展记录和关联讨论 | P1 | — | released |
+| TK-161 release.sh：上次失败遗留的同名发布分支自动清理后重试；发布前预检本机能否编译原生模块 | P2 | — | released |
+| TK-162 reviewer.md：用户决定核对无违背时明确"commit 再进第 5 步 | P2 | — | released |
+| TK-163 >- | P2 | — | released |
+| TK-164 调度兜底提醒空转：状态不变时每 10 分钟重复注入，task-manager 一天向用户发 70+ 条“本次没有新派单” | P2 | — | released |
+| TK-165 守护进程在内存不足时提前回收空闲会话（空闲 8–41 分钟），被误判为“意外离线”，不会自动唤醒 | P2 | — | released |
+| TK-166 巡检“任务已合入但仍在 review”在多仓库项目里误报：只检查根仓库，没看嵌套子仓库 | P2 | — | released |
+| TK-167 终端花屏：快照改为保存屏幕状态（序列化），不再回放原始输出；休眠或已结束的会话显示最后画面并标明状态 | P1 | — | released |
+| TK-168 讨论回复框与任务留言框支持粘贴图片（复用主入口的附件实现） | P2 | — | released |
+| TK-169 快捷键提示优化：⌘E 提示放左栏主入口；按修饰键只显示对应提示；提示字体加大 | P2 | — | released |
+| TK-170 ⌘? 打开完整快捷键列表 | P2 | — | released |
+| TK-171 修正 TK-169：按下 ⌘ / ⌥ / ⌃ 任一修饰键时显示全部快捷键提示（TK-169 误做成只显示相关提示） | P1 | — | released |
+| TK-172 主入口发送按钮改为竖排：与输入框同高，项目图标在上、"发送 ⌘↩"在下 | P2 | — | released |
+| TK-173 修复 ⌘? 没反应：不只依赖帮助菜单的快捷键，主进程直接拦截 ⇧⌘/ 打开快捷键列表 | P1 | — | released |
+| TK-174 快捷键列表改用 ⌘/ 打开（替换 ⌘?） | P1 | TK-173 | released |
+| TK-175 快捷键提示：按下修饰键立即显示（200ms 淡入），提示改为浮层，不挤占原有布局 | P2 | — | released |
+| TK-176 主入口发送按钮上的项目图标加大（24px → 32px 左右） | P2 | — | released |
+| TK-177 防发错项目确认框支持快捷键：Enter 改发到推荐项目，Esc 不转发（仍发本项目） | P2 | — | released |
+| TK-178 防发错项目：记录每次确认结果（misdirect_check 事件），供 health-watcher 分析误报 | P2 | TK-177 | released |
+| TK-179 health-watcher 纳入防发错误报（misdirect_check / send_anyway）并补充分析规则 | P2 | — | done |
+| TK-180 ⌃数字 在已启动的项目之间切换（按启动顺序编号），左上角项目菜单显示快捷键提示 | P2 | — | released |
+| TK-181 只改前端的发布走热更新：只构建 renderer、各窗口 reload，不打包不重启 app（D-24） | P1 | — | in_progress |
+| TK-182 Roadmap 阶段（一）后端：阶段存储与 MCP 工具、任务 phase 字段、按阶段调度、阶段完成检测与小结统计、提示词 | P1 | — | in_progress |
+| TK-183 Roadmap 阶段（二）界面：右栏任务按阶段分组、Roadmap 面板（阶段列表 + 进度 + 小结）、任务详情的阶段字段 | P1 | TK-182 | blocked |
+| TK-184 docs: 补记 Roadmap 阶段功能需求（D-22），以及热更新（D-24）、防发错记录（D-23） | P2 | — | in_progress |
+
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 

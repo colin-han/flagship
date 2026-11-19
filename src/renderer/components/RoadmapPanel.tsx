@@ -1,0 +1,266 @@
+import { useState } from 'react'
+import type { Phase } from '@shared/types'
+import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases } from '@shared/phases'
+import { useStore } from '../store'
+import { completionPrompt, phaseActions, progressPercent, reorderPatches, startDisabledReason } from '../phaseLogic'
+import { TASK_STATUS_LABEL } from './labels'
+import { Markdown } from './Markdown'
+
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+function ProgressBar({ phase }: { phase: Phase }): React.JSX.Element {
+  const tasks = useStore((s) => s.tasks)
+  const pr = phaseProgress(phase.id, tasks)
+  return (
+    <div className="phase-progress" title={`已收尾 ${pr.finished} / 共 ${pr.total}（含已取消；已完成 ${pr.completed}）`}>
+      <div className="phase-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent(pr)}>
+        <div className="phase-bar-fill" style={{ width: `${progressPercent(pr)}%` }} />
+      </div>
+      <span className="phase-count" data-testid="phase-count">
+        {pr.finished}/{pr.total}
+      </span>
+    </div>
+  )
+}
+
+/** 新建 / 编辑阶段的表单：标题、目标（Markdown）、目标日期。 */
+function PhaseForm({ initial, submitLabel, onSubmit, onCancel }: { initial?: Phase; submitLabel: string; onSubmit(v: { title: string; goal: string; targetDate: string }): Promise<void>; onCancel?(): void }): React.JSX.Element {
+  const [title, setTitle] = useState(initial?.title ?? '')
+  const [goal, setGoal] = useState(initial?.goal ?? '')
+  const [targetDate, setTargetDate] = useState(initial?.targetDate ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const submit = (): void => {
+    if (title.trim() === '' || busy) return
+    setBusy(true)
+    setError(null)
+    onSubmit({ title: title.trim(), goal, targetDate })
+      .then(() => {
+        if (!initial) {
+          setTitle('')
+          setGoal('')
+          setTargetDate('')
+        }
+      })
+      .catch((e: unknown) => setError(errMsg(e)))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <div className="phase-form" data-testid="phase-form">
+      <label>
+        <span>标题</span>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="如：稳定性" />
+      </label>
+      <label>
+        <span>目标 / 退出标准（Markdown）</span>
+        <textarea value={goal} rows={4} onChange={(e) => setGoal(e.target.value)} />
+      </label>
+      <label>
+        <span>目标日期（可选）</span>
+        <input type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)} />
+      </label>
+      {error ? <div className="field-error">{error}</div> : null}
+      <div className="row actions">
+        <button type="button" className="btn small primary" disabled={busy || title.trim() === ''} onClick={submit}>
+          {submitLabel}
+        </button>
+        {onCancel ? (
+          <button type="button" className="btn small" onClick={onCancel}>
+            取消
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: readonly Phase[]; first: boolean; last: boolean }): React.JSX.Element {
+  const tasks = useStore((s) => s.tasks)
+  const refreshBoard = useStore((s) => s.refreshBoard)
+  const openDetail = useStore((s) => s.openDetail)
+  const [open, setOpen] = useState(phase.status === 'active')
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const act = phaseActions(phase.status)
+  const startBlocked = act.start ? startDisabledReason(phase, phases) : null
+  const stats = phaseSummaryStats(phase.id, tasks)
+  const own = tasks.filter((t) => t.phase === phase.id)
+
+  const run = async (fn: () => Promise<unknown>): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await fn()
+      await refreshBoard()
+    } catch (e) {
+      setError(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const move = (dir: -1 | 1): Promise<void> =>
+    run(async () => {
+      for (const p of reorderPatches(phases, phase.id, dir)) await window.flagship.updatePhase(p.id, { order: p.order })
+    })
+
+  return (
+    <div className={`phase-card phase-${phase.status}`} data-testid={`phase-${phase.id}`}>
+      <div className="phase-head">
+        <button type="button" className="phase-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="caret">{open ? '▾' : '▸'}</span>
+          <span className="mono item-id">{phase.id}</span>
+          <span className="phase-title">{phase.title}</span>
+        </button>
+        <span className={`tag phase-tag-${phase.status}`} data-testid="phase-status">
+          {PHASE_STATUS_LABEL[phase.status]}
+        </span>
+        {phase.targetDate ? <span className="hint" title="目标日期">🎯 {phase.targetDate}</span> : null}
+        <span className="phase-move">
+          <button type="button" className="btn small" aria-label={`上移 ${phase.id}`} title="上移" disabled={busy || first} onClick={() => void move(-1)}>
+            ↑
+          </button>
+          <button type="button" className="btn small" aria-label={`下移 ${phase.id}`} title="下移" disabled={busy || last} onClick={() => void move(1)}>
+            ↓
+          </button>
+        </span>
+      </div>
+      <ProgressBar phase={phase} />
+      {open ? (
+        <div className="phase-body">
+          {editing ? (
+            <PhaseForm
+              initial={phase}
+              submitLabel="保存"
+              onCancel={() => setEditing(false)}
+              onSubmit={async (v) => {
+                await window.flagship.updatePhase(phase.id, { title: v.title, goal: v.goal, targetDate: v.targetDate })
+                await refreshBoard()
+                setEditing(false)
+              }}
+            />
+          ) : (
+            <>
+              {phase.goal.trim() ? <Markdown>{phase.goal}</Markdown> : <div className="hint">暂无目标说明</div>}
+              <div className="row actions">
+                {act.start ? (
+                  <button type="button" className="btn small primary" disabled={busy || startBlocked !== null} title={startBlocked ?? '开始此阶段：其任务进入可派发状态'} onClick={() => void run(() => window.flagship.startPhase(phase.id))} data-testid="phase-start">
+                    开始此阶段
+                  </button>
+                ) : null}
+                {act.done ? (
+                  <button type="button" className="btn small" disabled={busy} onClick={() => void run(() => window.flagship.updatePhase(phase.id, { status: 'done' }))} data-testid="phase-done">
+                    标记完成
+                  </button>
+                ) : null}
+                {act.archive ? (
+                  <button type="button" className="btn small" disabled={busy} onClick={() => void run(() => window.flagship.updatePhase(phase.id, { status: 'archived' }))}>
+                    归档
+                  </button>
+                ) : null}
+                <button type="button" className="btn small" onClick={() => setEditing(true)}>
+                  编辑
+                </button>
+              </div>
+              {startBlocked ? <div className="hint" data-testid="phase-start-hint">{startBlocked}</div> : null}
+              <div className="phase-stats" data-testid="phase-stats">
+                <div className="field-label">阶段小结</div>
+                <div>
+                  计划内完成 {stats.plannedCount} 个，计划外修复 {stats.unplannedCount} 个（占 {Math.round(stats.unplannedRatio * 100)}%）
+                  {stats.leftover.length > 0 ? `，遗留 ${stats.leftover.length} 个` : ''}
+                </div>
+                {stats.unplanned.length > 0 ? (
+                  <details>
+                    <summary>计划外修复</summary>
+                    {stats.unplanned.map((t) => (
+                      <div key={t.id}>
+                        <button type="button" className="link-btn" onClick={() => openDetail(t.id)}>{t.id}</button> {t.title}
+                      </div>
+                    ))}
+                  </details>
+                ) : null}
+                {phase.summary?.trim() ? <Markdown>{phase.summary}</Markdown> : null}
+              </div>
+              <div className="field-label">任务（{own.length}）</div>
+              {own.length === 0 ? <div className="hint">还没有任务属于这个阶段</div> : null}
+              {own.map((t) => (
+                <div key={t.id} className="phase-task">
+                  <button type="button" className="link-btn mono" onClick={() => openDetail(t.id)}>{t.id}</button>
+                  <span className="phase-task-title">{t.title}</span>
+                  <span className="tag tag-neutral">{TASK_STATUS_LABEL[t.status]}</span>
+                </div>
+              ))}
+            </>
+          )}
+          {error ? <div className="field-error">{error}</div> : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Roadmap 面板（TK-183）：阶段列表（状态、目标、日期、进度）、阶段小结与阶段操作；在详情抽屉里打开。 */
+export function RoadmapPanel(): React.JSX.Element {
+  const phases = useStore((s) => s.phases)
+  const tasks = useStore((s) => s.tasks)
+  const refreshBoard = useStore((s) => s.refreshBoard)
+  const [adding, setAdding] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const sorted = sortPhases(phases)
+  const prompt = completionPrompt(tasks, phases)
+
+  const advance = async (): Promise<void> => {
+    if (!prompt) return
+    setBusy(true)
+    setError(null)
+    try {
+      await window.flagship.updatePhase(prompt.phase.id, { status: 'done' })
+      if (prompt.next) await window.flagship.startPhase(prompt.next.id)
+      await refreshBoard()
+    } catch (e) {
+      setError(errMsg(e))
+      await refreshBoard()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="roadmap-panel" data-testid="roadmap-panel">
+      {prompt ? (
+        <div className="phase-complete-prompt" data-testid="phase-complete-prompt">
+          <div>
+            <b>{prompt.phase.id} 已完成</b>
+            {prompt.next ? `，是否开始下一阶段 ${prompt.next.id}「${prompt.next.title}」？` : '，没有后续阶段。'}
+          </div>
+          <div className="row actions">
+            <button type="button" className="btn small primary" disabled={busy} onClick={() => void advance()} data-testid="phase-advance">
+              {prompt.next ? `完成 ${prompt.phase.id} 并开始 ${prompt.next.id}` : `标记 ${prompt.phase.id} 完成`}
+            </button>
+          </div>
+          {error ? <div className="field-error">{error}</div> : null}
+        </div>
+      ) : null}
+      <div className="row actions">
+        <button type="button" className="btn small" onClick={() => setAdding(!adding)} data-testid="phase-new">
+          {adding ? '收起' : '＋ 新建阶段'}
+        </button>
+      </div>
+      {adding ? (
+        <PhaseForm
+          submitLabel="创建"
+          onSubmit={async (v) => {
+            await window.flagship.createPhase({ title: v.title, goal: v.goal, targetDate: v.targetDate || undefined })
+            await refreshBoard()
+            setAdding(false)
+          }}
+        />
+      ) : null}
+      {sorted.length === 0 ? <div className="empty-hint">还没有阶段。新建阶段后，任务可以归属到阶段；未来阶段的任务暂不派发。</div> : null}
+      {sorted.map((p, i) => (
+        <PhaseCard key={p.id} phase={p} phases={phases} first={i === 0} last={i === sorted.length - 1} />
+      ))}
+    </div>
+  )
+}

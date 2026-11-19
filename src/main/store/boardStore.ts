@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import type {
   Discussion,
   DiscussionStatus,
+  Phase,
+  PhaseStatus,
   Priority,
   Task,
   TaskComment,
@@ -12,6 +14,7 @@ import type {
 } from '../../shared/types'
 import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
 import { dependencyState, validateDependsOn } from '../../shared/dependencies'
+import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
 import { hasWaitCondition, planBlockedReconcile, waitingFor } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
@@ -39,6 +42,13 @@ export function parseNotBefore(raw: string | undefined): string | undefined {
   const ms = Date.parse(raw)
   if (!Number.isFinite(ms)) throw new Error(`notBefore 不是合法的 ISO 时间：${raw}`)
   return new Date(ms).toISOString()
+}
+
+/** 目标日期规范化：YYYY-MM-DD。 */
+export function normalizeTargetDate(raw: string): string {
+  const s = raw.trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isFinite(Date.parse(s))) throw new Error(`目标日期必须是 YYYY-MM-DD：${raw}`)
+  return s
 }
 
 /** 挂起条件的一句话描述（进展记录 / 错误文案用）。 */
@@ -92,6 +102,7 @@ function formatMinute(d: Date): string {
 export class BoardStore {
   private readonly discussionsDir: string
   private readonly tasksDir: string
+  private readonly phasesDir: string
   private readonly lockFile: string
 
   constructor(
@@ -100,12 +111,13 @@ export class BoardStore {
   ) {
     this.discussionsDir = join(projectDir, 'discussions')
     this.tasksDir = join(projectDir, 'tasks')
+    this.phasesDir = join(projectDir, 'phases')
     this.lockFile = join(projectDir, 'board.lock')
   }
 
   // ---------- 通用 ----------
 
-  private async listFiles(dir: string, prefix: 'D' | 'TK'): Promise<string[]> {
+  private async listFiles(dir: string, prefix: 'D' | 'TK' | 'P'): Promise<string[]> {
     let names: string[]
     try {
       names = await readdir(dir)
@@ -116,7 +128,7 @@ export class BoardStore {
     return names.filter((n) => new RegExp(`^${prefix}-\\d+-.*\\.md$`).test(n)).sort()
   }
 
-  private async nextNumber(dir: string, prefix: 'D' | 'TK'): Promise<number> {
+  private async nextNumber(dir: string, prefix: 'D' | 'TK' | 'P'): Promise<number> {
     const files = await this.listFiles(dir, prefix)
     const max = files.reduce((m, f) => {
       const n = Number(new RegExp(`^${prefix}-(\\d+)-`).exec(f)?.[1] ?? 0)
@@ -125,7 +137,7 @@ export class BoardStore {
     return max + 1
   }
 
-  private async findFile(dir: string, prefix: 'D' | 'TK', id: string): Promise<string | undefined> {
+  private async findFile(dir: string, prefix: 'D' | 'TK' | 'P', id: string): Promise<string | undefined> {
     const files = await this.listFiles(dir, prefix)
     const name = files.find((f) => f.startsWith(`${id}-`))
     return name === undefined ? undefined : join(dir, name)
@@ -345,6 +357,130 @@ export class BoardStore {
       .sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
   }
 
+  // ---------- 阶段（Roadmap，P-n，TK-182） ----------
+
+  private async readPhase(id: string): Promise<{ path: string; doc: Phase }> {
+    const path = await this.findFile(this.phasesDir, 'P', id)
+    if (path === undefined) throw new Error(`阶段 ${id} 不存在`)
+    const { meta, body } = parseDoc<Omit<Phase, 'goal'>>(await readFile(path, 'utf8'))
+    return { path, doc: { ...meta, goal: body.trim() } }
+  }
+
+  private async savePhase(path: string, p: Phase): Promise<void> {
+    const { goal, ...meta } = p
+    await writeFileAtomic(path, serializeDoc(stripUndefined(meta), `${goal.trim()}\n`))
+  }
+
+  async listPhases(status?: PhaseStatus): Promise<Phase[]> {
+    const files = await this.listFiles(this.phasesDir, 'P')
+    const all = await Promise.all(
+      files.map(async (f) => {
+        const { meta, body } = parseDoc<Omit<Phase, 'goal'>>(await readFile(join(this.phasesDir, f), 'utf8'))
+        return { ...meta, goal: body.trim() } as Phase
+      })
+    )
+    return sortPhases(all.filter((p) => status === undefined || p.status === status))
+  }
+
+  async getPhase(id: string): Promise<Phase> {
+    return (await this.readPhase(id)).doc
+  }
+
+  async createPhase(input: { title: string; goal: string; actor: string; order?: number; targetDate?: string; status?: 'planned' | 'active' }): Promise<Phase> {
+    const title = input.title.trim()
+    if (!title) throw new Error('阶段标题不能为空')
+    await mkdir(this.phasesDir, { recursive: true })
+    return withLock(this.lockFile, async () => {
+      const existing = await this.listPhases()
+      const status = input.status ?? 'planned'
+      if (status === 'active') this.assertNoOtherActive(existing, undefined)
+      const n = await this.nextNumber(this.phasesDir, 'P')
+      const id = `P-${n}`
+      const now = new Date().toISOString()
+      const p: Phase = {
+        id,
+        title,
+        status,
+        order: input.order ?? Math.max(0, ...existing.map((x) => x.order)) + 1,
+        ...(input.targetDate ? { targetDate: normalizeTargetDate(input.targetDate) } : {}),
+        ...(status === 'active' ? { startedAt: now } : {}),
+        createdAt: now,
+        updatedAt: now,
+        goal: input.goal
+      }
+      await this.savePhase(join(this.phasesDir, `${id}-${slugify(title)}.md`), p)
+      await this.events.append({ actor: input.actor, kind: 'phase_updated', ref: id, text: `创建阶段 ${id}：${title}${status === 'active' ? '（进行中）' : ''}` })
+      return p
+    })
+  }
+
+  /** 同一时间最多一个 active 阶段：已有别的 active 阶段则拒绝，并提示先完成它。 */
+  private assertNoOtherActive(phases: readonly Phase[], selfId: string | undefined): void {
+    const other = phases.find((p) => p.status === 'active' && p.id !== selfId)
+    if (other) throw new Error(`已有进行中的阶段 ${other.id}《${other.title}》：同一时间只能有一个 active 阶段，请先把它完成（status=done）再开始新阶段`)
+  }
+
+  async updatePhase(
+    id: string,
+    actor: string,
+    patch: { title?: string; goal?: string; order?: number; status?: PhaseStatus; targetDate?: string; summary?: string; completionNotifiedAt?: string | null }
+  ): Promise<Phase> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readPhase(id)
+      const trace: string[] = []
+      const now = new Date()
+      if (patch.title !== undefined) {
+        const t = patch.title.trim()
+        if (!t) throw new Error('阶段标题不能为空')
+        if (t !== doc.title) {
+          trace.push(`标题「${doc.title}」→「${t}」`)
+          doc.title = t
+        }
+      }
+      if (patch.goal !== undefined && patch.goal.trim() !== doc.goal) {
+        doc.goal = patch.goal
+        trace.push('修改阶段目标')
+      }
+      if (patch.order !== undefined && patch.order !== doc.order) {
+        trace.push(`顺序 ${doc.order} → ${patch.order}`)
+        doc.order = patch.order
+      }
+      if (patch.targetDate !== undefined) {
+        const next = patch.targetDate === '' ? undefined : normalizeTargetDate(patch.targetDate)
+        if (next !== doc.targetDate) {
+          trace.push(`目标日期 ${doc.targetDate ?? '无'} → ${next ?? '无'}`)
+          if (next) doc.targetDate = next
+          else delete doc.targetDate
+        }
+      }
+      if (patch.summary !== undefined && patch.summary !== (doc.summary ?? '')) {
+        if (patch.summary.trim()) doc.summary = patch.summary
+        else delete doc.summary
+        trace.push('更新阶段小结')
+      }
+      if (patch.status !== undefined && patch.status !== doc.status) {
+        if (patch.status === 'active') this.assertNoOtherActive(await this.listPhases(), id)
+        trace.push(`状态 ${doc.status} → ${patch.status}`)
+        if (patch.status === 'active') {
+          doc.startedAt ??= now.toISOString()
+          delete doc.completionNotifiedAt
+        }
+        if (patch.status === 'done') doc.doneAt = now.toISOString()
+        doc.status = patch.status
+      }
+      if (patch.completionNotifiedAt !== undefined) {
+        if (patch.completionNotifiedAt === null) delete doc.completionNotifiedAt
+        else doc.completionNotifiedAt = patch.completionNotifiedAt
+      }
+      if (trace.length > 0 || patch.completionNotifiedAt !== undefined) {
+        doc.updatedAt = now.toISOString()
+        await this.savePhase(path, doc)
+      }
+      if (trace.length > 0) await this.events.append({ actor, kind: 'phase_updated', ref: id, text: `更新阶段 ${id}：${trace.join('，')}` })
+      return doc
+    })
+  }
+
   // ---------- 任务 ----------
 
   private async readTask(id: string): Promise<{ path: string; doc: Task }> {
@@ -375,10 +511,13 @@ export class BoardStore {
     schedule?: TaskSchedule
     /** 依赖的任务号（TK-127），可选 */
     dependsOn?: string[]
+    /** 所属阶段（TK-182），可选；不指定 = "随时"通道 */
+    phase?: string
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
       const deps = input.dependsOn?.length ? validateDependsOn(undefined, input.dependsOn, await this.listTasks()) : []
+      const phase = input.phase?.trim() ? await this.assertPhaseExists(input.phase.trim()) : undefined
       const n = await this.nextNumber(this.tasksDir, 'TK')
       const id = `TK-${n}`
       const now = new Date().toISOString()
@@ -391,6 +530,7 @@ export class BoardStore {
         ...(input.worker ? { worker: input.worker } : {}),
         ...(input.schedule ? { schedule: normalizeSchedule(input.schedule) } : {}),
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
+        ...(phase ? { phase } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n`
@@ -400,7 +540,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.worker ? `（指定 ${input.worker}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}`
+        text: `创建任务：${input.title}${input.worker ? `（指定 ${input.worker}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
       })
       return t
     })
@@ -419,6 +559,9 @@ export class BoardStore {
         throw new InvalidTransitionError(id, doc.status, 'claimed', `任务 ${id} 处于挂起（等待 ${waitingText(doc)}），不能认领；条件满足后会自动解除，或由 task-manager / architect 解除挂起`)
       }
       if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'claimed')
+      if (doc.phase && isHeldByPhase(doc, await this.listPhases())) {
+        throw new Error(`${id} 属于未来阶段 ${doc.phase}（planned），阶段开始后才能认领；P0 任务不受阶段限制`)
+      }
       if (doc.worker && doc.worker !== session) throw new Error(`${id} 指定由 ${doc.worker} 执行，${session} 不能认领`)
       if (doc.dependsOn?.length) {
         // 有依赖的任务（TK-127）：必须由 task-manager 派给认领者（worker 字段 = 认领者），且依赖全部满足
@@ -472,6 +615,8 @@ export class BoardStore {
       schedule?: TaskSchedule | null
       /** 依赖的任务号（TK-127）：整体替换；空数组清除；不传不变 */
       dependsOn?: string[]
+      /** 所属阶段（TK-182）：P-n；空字符串清除（= "随时"通道）；不传不变 */
+      phase?: string
       /** 挂起（status=blocked）时等待的讨论与原因；任务已是 blocked 时可单独传来整体替换（TK-159） */
       waitFor?: { discussions?: string[]; reason?: string }
       lastRejection?: Rejection
@@ -521,6 +666,11 @@ export class BoardStore {
         if (patch.status === 'merged') {
           delete doc.rejectionCount
           doc.mergedAt = new Date().toISOString()
+        }
+        if ((patch.status === 'merged' || patch.status === 'done') && doc.doneDuringPhase === undefined) {
+          // 记下完成时的 active 阶段（只用于阶段小结统计）
+          const active = activePhase(await this.listPhases())
+          if (active) doc.doneDuringPhase = active.id
         }
       }
       if (patch.waitFor !== undefined && !(patch.status === 'blocked' && from !== 'blocked')) {
@@ -593,6 +743,14 @@ export class BoardStore {
           if (next.length > 0) doc.dependsOn = next
           else delete doc.dependsOn
           trace.push(`依赖 ${fromDeps.join(', ') || '无'} → ${next.join(', ') || '无'}`)
+        }
+      }
+      if (patch.phase !== undefined) {
+        const next = patch.phase.trim() === '' ? undefined : await this.assertPhaseExists(patch.phase.trim())
+        if (next !== doc.phase) {
+          trace.push(`阶段 ${doc.phase ?? '无（随时）'} → ${next ?? '无（随时）'}`)
+          if (next) doc.phase = next
+          else delete doc.phase
         }
       }
       if (patch.note !== undefined) trace.push(patch.note.trim())
@@ -721,6 +879,13 @@ export class BoardStore {
       }
       return done
     })
+  }
+
+  /** 阶段必须存在；返回规范化的编号。 */
+  private async assertPhaseExists(id: string): Promise<string> {
+    if (!/^P-\d+$/.test(id)) throw new Error(`阶段编号格式应为 P-n：${id}`)
+    await this.readPhase(id)
+    return id
   }
 
   /** 规范化 waitFor：去重、校验讨论存在；reason 去首尾空白。 */

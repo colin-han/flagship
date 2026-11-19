@@ -167,6 +167,10 @@ export class AppController {
         const s = this.updater.state
         return s.phase === 'installed' && s.autoRestart === true ? s.head : undefined
       },
+      pendingHot: () => {
+        const s = this.updater.state
+        return s.phase === 'installed' && s.hot !== undefined
+      },
       blocked: () => this.restartBlocked.size > 0,
       countdownMs: deps.restartCountdownMs,
       ...deps.restartClock,
@@ -189,6 +193,8 @@ export class AppController {
       spawnWatchdog: deps.update?.spawnWatchdog,
       canRestart: () => this.restartGate.evaluate(),
       relaunch: () => deps.host.relaunch(),
+      hotEnabled: () => this.deps.settings.hotUpdate !== false && deps.host.reloadRenderers !== undefined,
+      reloadWindows: () => deps.host.reloadRenderers?.(),
       onChange: (state) => {
         this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state)
         // 更新状态变化（装好 / 失败 / 回滚）：重新判定闸门，让各窗口的提示同步。
@@ -521,6 +527,12 @@ export class AppController {
   runSchedulerNow(...a: Parameters<BoardIpcService['runSchedulerNow']>): ReturnType<BoardIpcService['runSchedulerNow']> { return this.boardIpc.runSchedulerNow(...a) }
   renameScheduler(...a: Parameters<BoardIpcService['renameScheduler']>): ReturnType<BoardIpcService['renameScheduler']> { return this.boardIpc.renameScheduler(...a) }
   archiveScheduler(...a: Parameters<BoardIpcService['archiveScheduler']>): ReturnType<BoardIpcService['archiveScheduler']> { return this.boardIpc.archiveScheduler(...a) }
+  listPhases(...a: Parameters<BoardIpcService['listPhases']>): ReturnType<BoardIpcService['listPhases']> { return this.boardIpc.listPhases(...a) }
+  getPhaseStats(...a: Parameters<BoardIpcService['getPhaseStats']>): ReturnType<BoardIpcService['getPhaseStats']> { return this.boardIpc.getPhaseStats(...a) }
+  createPhase(...a: Parameters<BoardIpcService['createPhase']>): ReturnType<BoardIpcService['createPhase']> { return this.boardIpc.createPhase(...a) }
+  updatePhase(...a: Parameters<BoardIpcService['updatePhase']>): ReturnType<BoardIpcService['updatePhase']> { return this.boardIpc.updatePhase(...a) }
+  startPhase(...a: Parameters<BoardIpcService['startPhase']>): ReturnType<BoardIpcService['startPhase']> { return this.boardIpc.startPhase(...a) }
+  setTaskPhase(...a: Parameters<BoardIpcService['setTaskPhase']>): ReturnType<BoardIpcService['setTaskPhase']> { return this.boardIpc.setTaskPhase(...a) }
   checkReleased(...a: Parameters<ReleaseGitService['checkReleased']>): ReturnType<ReleaseGitService['checkReleased']> { return this.releaseGit.checkReleased(...a) }
   markTaskReleased(...a: Parameters<ReleaseGitService['markTaskReleased']>): ReturnType<ReleaseGitService['markTaskReleased']> { return this.releaseGit.markTaskReleased(...a) }
   updateTaskTiming(...a: Parameters<ReleaseGitService['updateTaskTiming']>): ReturnType<ReleaseGitService['updateTaskTiming']> { return this.releaseGit.updateTaskTiming(...a) }

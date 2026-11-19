@@ -47,10 +47,12 @@
 | `discussion_edit_question(id, question, reason)` | 修改讨论的问题陈述（第一条）：问题有进展（子问题已解决 / 已不存在 / 需更正）时用它更新，reason 必填，服务端同时自动追加说明留言并保存旧版本；已有留言不可修改；已定论的讨论拒绝。仅 architect / worker / watcher 可用 |
 | `discussion_get(id)` / `discussion_list(status?)` | 读取讨论 / 列出讨论 |
 | `discussion_subscribe(id)` | 订阅讨论 |
-| `task_create(title, body, priority, worker?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`；`worker` 可选，指定执行者（worker 会话名，从 `agent_list()` 取） |
+| `task_create(title, body, priority, worker?, phase?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`；`worker` 可选，指定执行者（worker 会话名，从 `agent_list()` 取） |
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |
+| `phase_list(status?)` / `phase_get(id)` | 路线图阶段（P-n）：列表与进度 / 全文（目标、阶段内任务、计划内完成 vs 计划外插入统计、总结）；所有角色可读 |
+| `phase_create(title, goal?, order?, status?, targetDate?)` / `phase_update(id, …)` | 创建 / 修改阶段（status 切换 planned→active→done；同时最多一个 active）；**仅 architect / task-manager**，triage 不能写 |
 | `task_claim(id)` | 认领任务，返回服务端生成的任务分支名；任务指定了执行者而你不是它时会被拒绝 |
-| `task_update(id, status?, note?, priority?, title?, worker?)` | 改任务状态（含 `done`）/ 优先级 / 标题 / 指定执行者（`worker=""` 清除），和/或追加进展记录 |
+| `task_update(id, status?, note?, priority?, title?, worker?, phase?)` | 改任务状态（含 `done`）/ 优先级 / 标题 / 指定执行者（`worker=""` 清除），和/或追加进展记录 |
 | `scheduler_create(title, cron, tz?, task:{title, body, priority, worker?}, skipIfOpen?)` | 新建**计划任务**（编号 `S-n`）：按 5 段 cron 到点按模板新建一个普通任务交 task-manager 派单；返回 S-n、下次触发时间与未来 3 次触发时间。triage 不能建 |
 | `scheduler_list()` / `scheduler_get(id)` | 列出计划任务 / 读取模板与运行记录 |
 | `scheduler_update(id, cron?, tz?, title?, task?, skipIfOpen?, enabled?)` / `scheduler_run_now(id)` / `scheduler_delete(id)` | 改 cron / 模板 / 启停 · 立即运行一次 · 删除（实为归档，保留文件）。triage 不能调用 |

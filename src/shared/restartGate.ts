@@ -14,7 +14,8 @@ export type GateState =
 export const IDLE_GATE: GateState = { kind: 'idle' }
 
 /** 推给窗口的视图：状态 + 新版本提交（短哈希在界面里取）。 */
-export type GateView = { gate: GateState; head?: string }
+/** hot：待生效的是热更新（各窗口刷新，不重启 app；TK-181） */
+export type GateView = { gate: GateState; head?: string; hot?: boolean }
 
 export interface GateInput {
   /** 新版本已安装并等待自动重启 */
@@ -54,6 +55,16 @@ export const secondsLeft = (endsAt: number, now: number): number => Math.max(0, 
 /** 右上角提示文案；idle / restart 不显示。 */
 export function gateNotice(view: GateView, now: number): { text: string; countdown: boolean } | null {
   const short = view.head ? view.head.slice(0, 7) : ''
+  if (view.hot) {
+    switch (view.gate.kind) {
+      case 'blocked':
+        return { text: `界面更新${short ? ` ${short}` : ''} 已就绪，提交或清空输入后将刷新（不重启 app）`, countdown: false }
+      case 'countdown':
+        return { text: `${secondsLeft(view.gate.endsAt, now)} 秒后刷新界面以更新到${short ? ` ${short}` : '新版本'}（不重启 app）`, countdown: true }
+      default:
+        return null
+    }
+  }
   switch (view.gate.kind) {
     case 'blocked':
       return { text: `新版本${short ? ` ${short}` : ''} 已就绪，提交或清空输入后将重启`, countdown: false }

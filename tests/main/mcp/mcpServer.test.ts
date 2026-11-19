@@ -946,3 +946,62 @@ describe('session_restart（TK-61）', () => {
     })
   })
 })
+
+describe('路线图阶段 MCP 工具（TK-182）', () => {
+  it('architect / task-manager 可写阶段；worker / reviewer / triage 只读（写入被拒绝，读取可用）', async () => {
+    const arch = await connect('p-architect')
+    const tm = await connect('p-task-manager')
+    expect((await call(arch, 'phase_create', { title: '阶段一', goal: '目标 + 退出标准', status: 'active' })).content[0].text).toContain('P-1')
+    expect((await call(tm, 'phase_create', { title: '阶段二' })).isError).toBeFalsy()
+    for (const who of ['p-worker', 'p-reviewer', 'p-triage']) {
+      const c = await connect(who)
+      const denied = await call(c, 'phase_create', { title: '偷建' })
+      expect(denied.isError).toBe(true)
+      expect(denied.content[0].text).toContain('只有 architect 与 task-manager')
+      expect((await call(c, 'phase_update', { id: 'P-1', status: 'done' })).isError).toBe(true)
+      expect((await call(c, 'phase_list', {})).content[0].text).toContain('P-1')
+      expect((await call(c, 'phase_get', { id: 'P-1' })).content[0].text).toContain('阶段统计')
+    }
+    expect((await board.listPhases()).length).toBe(2)
+    expect((await board.getPhase('P-1')).status).toBe('active')
+  })
+
+  it('同时只能有一个 active：第二个 active 被拒绝；完成第一个后可开始下一个', async () => {
+    const arch = await connect('p-architect')
+    await call(arch, 'phase_create', { title: '一', status: 'active' })
+    await call(arch, 'phase_create', { title: '二' })
+    const rej = await call(arch, 'phase_update', { id: 'P-2', status: 'active' })
+    expect(rej.isError).toBe(true)
+    expect(rej.content[0].text).toContain('已有进行中的阶段 P-1')
+    expect((await call(arch, 'phase_update', { id: 'P-1', status: 'done', summary: '总结' })).isError).toBeFalsy()
+    expect((await call(arch, 'phase_update', { id: 'P-2', status: 'active' })).isError).toBeFalsy()
+  })
+
+  it('task_create / task_update 的 phase 参数只有 architect / task-manager 能用；空字符串清除；list / get 显示阶段', async () => {
+    const arch = await connect('p-architect')
+    const w = await connect('p-worker')
+    await call(arch, 'phase_create', { title: '一' })
+    const denied = await call(w, 'task_create', { title: 't', body: 'b', priority: 'P1', phase: 'P-1' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 architect 与 task-manager')
+    expect((await call(w, 'task_create', { title: '无阶段', body: 'b', priority: 'P1' })).isError).toBeFalsy()
+    expect((await call(w, 'task_update', { id: 'TK-1', phase: 'P-1' })).isError).toBe(true)
+    expect((await call(arch, 'task_create', { title: '有阶段', body: 'b', priority: 'P1', phase: 'P-1' })).content[0].text).toContain('阶段 P-1')
+    expect((await call(arch, 'task_list', {})).content[0].text).toContain('TK-2 [todo] P1 有阶段 [P-1]')
+    expect((await call(arch, 'task_get', { id: 'TK-2' })).content[0].text).toContain('所属阶段：P-1')
+    expect((await call(arch, 'task_update', { id: 'TK-2', phase: '' })).isError).toBeFalsy()
+    expect((await board.getTask('TK-2')).phase).toBeUndefined()
+  })
+
+  it('worker 不能认领 planned 阶段的任务（P0 例外）', async () => {
+    const arch = await connect('p-architect')
+    const w = await connect('p-worker')
+    await call(arch, 'phase_create', { title: '未来' })
+    await call(arch, 'task_create', { title: '普通', body: 'b', priority: 'P1', phase: 'P-1' })
+    await call(arch, 'task_create', { title: '紧急', body: 'b', priority: 'P0', phase: 'P-1' })
+    const rej = await call(w, 'task_claim', { id: 'TK-1' })
+    expect(rej.isError).toBe(true)
+    expect(rej.content[0].text).toContain('属于未来阶段')
+    expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+  })
+})

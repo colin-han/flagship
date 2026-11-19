@@ -1,4 +1,4 @@
-import type { SessionRuntime, Task } from '../../shared/types'
+import type { Phase, SessionRuntime, Task } from '../../shared/types'
 import { pendingTasks } from './dispatch'
 
 /** 判断项目当前是否"没活"所需的全部输入（由 main 采集）。 */
@@ -6,6 +6,8 @@ export interface HibernateInput {
   now: number
   idleMin: number
   tasks: readonly Task[]
+  /** 阶段（TK-182）：属于未来阶段的 todo 不算"可派出"；不传 = 不看阶段 */
+  phases?: readonly Pick<Phase, 'id' | 'status'>[]
   sessions: readonly Pick<SessionRuntime, 'name' | 'status'>[]
   /** 有排队中 / 进行中的消息注入（triage 桥与各会话注入队列） */
   pendingInjection: boolean
@@ -31,7 +33,7 @@ export function hibernateBlockers(i: HibernateInput): string[] {
   const out: string[] = []
   const busyTasks = i.tasks.filter((t) => OCCUPYING.has(t.status))
   if (busyTasks.length > 0) out.push(`有进行中的任务：${busyTasks.map((t) => t.id).join('、')}`)
-  const ready = pendingTasks(i.tasks, i.now)
+  const ready = pendingTasks(i.tasks, i.now, i.phases)
   if (ready.length > 0) out.push(`有可派出的 todo：${ready.map((t) => t.id).join('、')}`)
   const active = i.sessions.filter((s) => !QUIET.has(s.status))
   if (active.length > 0) out.push(`会话未空闲：${active.map((s) => `${s.name}(${s.status})`).join('、')}`)

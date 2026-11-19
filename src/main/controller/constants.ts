@@ -44,6 +44,7 @@ export const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
   'merge_result',
   'scheduler_created',
   'scheduler_updated',
+  'phase_updated',
   'scheduler_run',
   'watcher_created',
   'watcher_updated',
