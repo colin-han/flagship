@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, Scheduler, Task } from '../../src/shared/types'
 import type { WatcherConfig, WatcherStatus, WatcherView } from '../../src/shared/watcher'
-import { manualClock } from '../helpers/clock'
 import {
   AUX_PREFIX,
   auxTargets,
   createHintTracker,
-  HINT_DELAY_MS,
   hintsVisible,
   numberMap,
   primaryTargets,
@@ -142,80 +140,58 @@ describe('提示显示（TK-171）：任一修饰键按住就显示全部', () =
   })
 })
 
-describe('createHintTracker：修饰键按住 400ms 才显示', () => {
+describe('createHintTracker：按下修饰键立即显示（TK-175）', () => {
   const ev = (k: string, o: Partial<{ metaKey: boolean; altKey: boolean; ctrlKey: boolean; shiftKey: boolean }> = {}) => ({ key: k, metaKey: false, altKey: false, ctrlKey: false, shiftKey: false, ...o })
   function setup() {
-    const clock = manualClock(0)
     const changes: Array<HeldMods | null> = []
-    const tracker = createHintTracker({ setTimer: clock.setTimer, clearTimer: clock.clearTimer, onChange: (h) => changes.push(h) })
-    return { clock, changes, tracker }
+    const tracker = createHintTracker({ onChange: (h) => changes.push(h) })
+    return { changes, tracker }
   }
   const META = { meta: true, alt: false, ctrl: false, shift: false }
 
-  it('按住 ⌘ 不到 400ms 不显示，满 400ms 显示，松开立即隐藏', () => {
-    const { clock, changes, tracker } = setup()
+  it('按下 ⌘ 无需等待立即显示，松开立即隐藏', () => {
+    const { changes, tracker } = setup()
     tracker.keydown(ev('Meta', { metaKey: true }))
-    clock.advance(HINT_DELAY_MS - 1)
-    expect(changes).toEqual([])
-    clock.advance(1)
     expect(changes).toEqual([META])
     tracker.keyup(ev('Meta'))
     expect(changes).toEqual([META, null])
   })
-  it('400ms 内松开：从不显示', () => {
-    const { clock, changes, tracker } = setup()
+  it('按了其他键（⌘C）立即隐藏，且松开全部修饰键前不再显示', () => {
+    const { changes, tracker } = setup()
     tracker.keydown(ev('Meta', { metaKey: true }))
-    clock.advance(200)
-    tracker.keyup(ev('Meta'))
-    clock.advance(1000)
-    expect(changes).toEqual([])
-    expect(clock.pending()).toBe(0)
-  })
-  it('按了其他键（⌘C）就取消，且松开前不再显示', () => {
-    const { clock, changes, tracker } = setup()
-    tracker.keydown(ev('Meta', { metaKey: true }))
-    clock.advance(300)
     tracker.keydown(ev('c', { metaKey: true }))
-    clock.advance(1000)
-    expect(changes).toEqual([])
-    tracker.keyup(ev('c', { metaKey: true })) // 非修饰键松开：不重新计时
-    clock.advance(1000)
-    expect(changes).toEqual([])
-    tracker.keyup(ev('Meta')) // 全部松开后恢复检测
-    tracker.keydown(ev('Meta', { metaKey: true }))
-    clock.advance(HINT_DELAY_MS)
-    expect(changes).toEqual([META])
-  })
-  it('已显示时按其他键立即隐藏', () => {
-    const { clock, changes, tracker } = setup()
-    tracker.keydown(ev('Meta', { metaKey: true }))
-    clock.advance(HINT_DELAY_MS)
-    tracker.keydown(ev('1', { metaKey: true }))
     expect(changes).toEqual([META, null])
-  })
-  it('已显示时再按 ⌥：立即切到 ⌥⌘', () => {
-    const { clock, changes, tracker } = setup()
+    tracker.keyup(ev('c', { metaKey: true })) // 非修饰键松开：不重新显示
+    tracker.keydown(ev('Alt', { metaKey: true, altKey: true })) // 仍按着 ⌘ 时再按 ⌥：也不显示
+    expect(changes).toEqual([META, null])
+    tracker.keyup(ev('Alt', { metaKey: true }))
+    tracker.keyup(ev('Meta')) // 全部松开后恢复
     tracker.keydown(ev('Meta', { metaKey: true }))
-    clock.advance(HINT_DELAY_MS)
+    expect(changes).toEqual([META, null, META])
+  })
+  it('已显示时再按 ⌥：立即更新为 ⌥⌘；松开其一仍显示，松开全部隐藏', () => {
+    const { changes, tracker } = setup()
+    tracker.keydown(ev('Meta', { metaKey: true }))
     tracker.keydown(ev('Alt', { metaKey: true, altKey: true }))
     expect(changes).toEqual([META, { meta: true, alt: true, ctrl: false, shift: false }])
+    tracker.keyup(ev('Alt', { metaKey: true }))
+    expect(changes.at(-1)).toEqual(META)
+    tracker.keyup(ev('Meta'))
+    expect(changes.at(-1)).toBeNull()
   })
   it('窗口失焦立即隐藏；只按 Shift / 平时打字不触发', () => {
-    const { clock, changes, tracker } = setup()
+    const { changes, tracker } = setup()
     tracker.keydown(ev('a'))
     tracker.keydown(ev('Shift', { shiftKey: true }))
-    clock.advance(2000)
     expect(changes).toEqual([])
     tracker.keyup(ev('Shift'))
     tracker.keydown(ev('Meta', { metaKey: true }))
-    clock.advance(HINT_DELAY_MS)
     tracker.blur()
     expect(changes).toEqual([META, null])
   })
   it('⌃ 也能被检测（提示机制通用）', () => {
-    const { clock, changes, tracker } = setup()
+    const { changes, tracker } = setup()
     tracker.keydown(ev('Control', { ctrlKey: true }))
-    clock.advance(HINT_DELAY_MS)
     expect(changes).toEqual([{ meta: false, alt: false, ctrl: true, shift: false }])
   })
 })
