@@ -60,6 +60,12 @@ describe('countTaskChanges / countUnfinished', () => {
     const all: Task['status'][] = ['todo', 'claimed', 'in_progress', 'review', 'rejected', 'merged', 'cancelled']
     expect(countUnfinished(all.map(task))).toBe(5)
   })
+
+  it('属于 planned 阶段的任务不算未完成（P0 除外，TK-182）', () => {
+    const phases = [{ id: 'P-2', status: 'planned' as const }]
+    const tasks = [task('todo'), { ...task('todo'), phase: 'P-2' }, { ...task('todo'), phase: 'P-2', priority: 'P0' as const }]
+    expect(countUnfinished(tasks, phases)).toBe(2)
+  })
 })
 
 describe('reviewMessage', () => {

@@ -245,7 +245,7 @@ export class TaskCycleService {
     }
     if (!name) return
     const changes = countTaskChanges(events, state.seq)
-    const unfinished = countUnfinished(await ctx.board.listTasks())
+    const unfinished = countUnfinished(await ctx.board.listTasks(), await ctx.board.listPhases())
     if (!shouldReview({ now, lastAt: state.at, intervalMin, changes, unfinished, hasTaskManager: true })) return
     this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
     this.h.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes))
