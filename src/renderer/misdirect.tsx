@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { findCrossProject, type CrossProjectHit } from '@shared/crossProject'
 import { useStore } from './store'
-import { MISDIRECT_FORWARD_KEY, MISDIRECT_SEND_KEY, misdirectKeyDecision, type MisdirectDecision } from './misdirectLogic'
+import { decisionKindOf, MISDIRECT_FORWARD_KEY, MISDIRECT_SEND_KEY, misdirectKeyDecision, type MisdirectDecision } from './misdirectLogic'
 
 /** 本地检查消息是否像是给别的已打开项目的（TK-136）。检查失败（IPC 异常）时不拦截。 */
 export async function detectCrossProject(text: string): Promise<CrossProjectHit | undefined> {
@@ -25,16 +25,20 @@ export function useMisdirectGuard(): { confirmMisdirect: (text: string) => Promi
   const confirmMisdirect = useCallback(async (text: string): Promise<MisdirectDecision> => {
     const hit = await detectCrossProject(text)
     if (!hit) return { kind: 'send' }
+    lastText.current = text
     return new Promise<MisdirectDecision>((resolve) => {
       resolver.current = resolve
       setPending(hit)
     })
   }, [])
 
-  const choose = useCallback((d: MisdirectDecision): void => {
+  const lastText = useRef('')
+  const choose = useCallback((d: MisdirectDecision, hit: CrossProjectHit): void => {
     const resolve = resolver.current
     if (!resolve) return // 已经选过：同一次按键 / 点击不会触发两次
     resolver.current = null
+    // 三种选择都记录（TK-178）；点击与 Enter / Esc 快捷键走同一条路径，记录失败不阻断发送。
+    void window.flagship.logMisdirectCheck(decisionKindOf(d), hit, lastText.current).catch(() => undefined)
     resolve(d)
     setPending(null)
   }, [])
@@ -54,7 +58,7 @@ export function useMisdirectGuard(): { confirmMisdirect: (text: string) => Promi
       }
       e.preventDefault()
       e.stopPropagation()
-      choose(d)
+      choose(d, pending)
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
@@ -68,13 +72,13 @@ export function useMisdirectGuard(): { confirmMisdirect: (text: string) => Promi
           这条消息提到了 <strong>{pending.name}</strong>，你当前在 <strong>{currentName}</strong>。
         </p>
         <div className="row actions">
-          <button type="button" className="btn" onClick={() => choose({ kind: 'send', confirmed: true })}>
+          <button type="button" className="btn" onClick={() => choose({ kind: 'send', confirmed: true }, pending)}>
             仍发到 {currentName} <span className="btn-key">{MISDIRECT_SEND_KEY}</span>
           </button>
-          <button type="button" className="btn primary" autoFocus onClick={() => choose({ kind: 'forward', slug: pending.slug, name: pending.name })}>
+          <button type="button" className="btn primary" autoFocus onClick={() => choose({ kind: 'forward', slug: pending.slug, name: pending.name }, pending)}>
             改发到 {pending.name} <span className="btn-key">{MISDIRECT_FORWARD_KEY}</span>
           </button>
-          <button type="button" className="btn" onClick={() => choose({ kind: 'cancel' })}>
+          <button type="button" className="btn" onClick={() => choose({ kind: 'cancel' }, pending)}>
             取消
           </button>
         </div>

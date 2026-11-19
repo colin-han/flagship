@@ -1,3 +1,4 @@
+import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { dependencyLabel } from '../../shared/dependencies'
@@ -52,6 +53,8 @@ export interface ToolContext {
   projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
   moveInput?: (inputSeq: number, targetSlug: string) => Promise<string>
+  /** 当前项目 slug（TK-178，misdirect_log 记录 current 用） */
+  currentSlug?: string
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -819,6 +822,31 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const peer = ctx.projectPeers?.().find((p) => p.slug === project || p.name === project)
         if (!peer) throw new Error(`项目 ${project} 不是已打开的其他项目（可用 project_peers 查看）`)
         return ctx.moveInput(inputSeq, peer.slug)
+      })
+  )
+
+  server.registerTool(
+    'misdirect_log',
+    {
+      description:
+        '（仅 triage）记录一次防发错项目把关的结果（供 health-watcher 分析误报）：用户对"这条消息像是发给 <项目> 的"选了什么。decision：send_anyway（就是发给本项目）/ forward（移到其他项目）/ cancel；project 为被判定的目标项目 slug 或名称；term 是你判定时依据的名称 / 关键词；inputSeq 是该用户输入编号。用户做出选择后立即调用，forward 要在 input_move 之前调用',
+      inputSchema: {
+        inputSeq: z.number().int().positive(),
+        decision: z.enum(MISDIRECT_DECISIONS),
+        project: z.string(),
+        term: z.string().optional()
+      }
+    },
+    ({ inputSeq, decision, project, term }) =>
+      guarded(async () => {
+        requireTriage('misdirect_log')
+        if (!ctx.currentSlug) throw new Error('当前环境不支持记录防发错确认')
+        const input = (await events.list()).find((e) => e.seq === inputSeq && e.kind === 'user_input')
+        if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+        const peer = ctx.projectPeers?.().find((p) => p.slug === project || p.name === project)
+        const hit = { slug: peer?.slug ?? project, name: peer?.name ?? project, term: term ?? '' }
+        await events.append(buildMisdirectEvent(session, { source: 'triage', decision, current: ctx.currentSlug, hit, text: input.text, inputSeq }))
+        return `已记录防发错确认（${decision}）`
       })
   )
 

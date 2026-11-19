@@ -393,6 +393,7 @@ export class AppController {
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
       onWorkerAssigned: (taskId, workerName) => this.injection.notifyAssigned(ctx, taskId, workerName),
       projectPeers: () => this.userInput.peersOf(ctx),
+      currentSlug: ctx.cfg.slug,
       moveInput: async (inputSeq, targetSlug) => {
         const windowId = this.windowsOf(ctx.cfg.slug).find((w) => this.deps.host.exists(w))
         if (windowId === undefined) throw new Error('当前项目没有打开的窗口，无法移动')
@@ -465,6 +466,7 @@ export class AppController {
   dismissLoading(...a: Parameters<LoadingScreenService['dismissLoading']>): ReturnType<LoadingScreenService['dismissLoading']> { return this.loadingScreen.dismissLoading(...a) }
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendUserInput(...a: Parameters<UserInputService['sendUserInput']>): ReturnType<UserInputService['sendUserInput']> { return this.userInput.sendUserInput(...a) }
+  logMisdirectCheck(...a: Parameters<UserInputService['logMisdirectCheck']>): ReturnType<UserInputService['logMisdirectCheck']> { return this.userInput.logMisdirectCheck(...a) }
   listOpenProjectTerms(...a: Parameters<UserInputService['listOpenProjectTerms']>): ReturnType<UserInputService['listOpenProjectTerms']> { return this.userInput.listOpenProjectTerms(...a) }
   forwardUserInput(...a: Parameters<UserInputService['forwardUserInput']>): ReturnType<UserInputService['forwardUserInput']> { return this.userInput.forwardUserInput(...a) }
   moveUserInput(...a: Parameters<UserInputService['moveUserInput']>): ReturnType<UserInputService['moveUserInput']> { return this.userInput.moveUserInput(...a) }

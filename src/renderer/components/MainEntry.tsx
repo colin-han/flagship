@@ -18,6 +18,7 @@ import { pendingApprovalSeqs, watcherEventAction } from '../watcherLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { ingestFiles } from '../attachmentPaste'
 import { useMisdirectGuard } from '../misdirect'
+import { TIMELINE_HIDDEN_KINDS } from '@shared/misdirectCheck'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { applyMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
@@ -325,7 +326,7 @@ export function MainEntry(): React.JSX.Element {
   const nowMs = useNow()
   const watchers = useStore((s) => s.watchers)
   const pendingWatcher = useMemo(() => pendingApprovalSeqs(events, watchers), [events, watchers])
-  const items = useMemo(() => groupTimeline(events.filter((e) => !routing.hidden.has(e.seq) && e.kind !== 'input_moved'), (e) => pendingWatcher.has(e.seq)), [events, routing, pendingWatcher])
+  const items = useMemo(() => groupTimeline(events.filter((e) => !routing.hidden.has(e.seq) && !TIMELINE_HIDDEN_KINDS.has(e.kind)), (e) => pendingWatcher.has(e.seq)), [events, routing, pendingWatcher])
   const toggleGroup = (key: number): void =>
     setExpandedGroups((prev) => {
       const next = new Set(prev)

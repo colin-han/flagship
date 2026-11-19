@@ -7,6 +7,7 @@ import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
 import { termsOfProject, type ProjectTerms } from '../../shared/crossProject'
 import { canMoveInput, inputMovedNotice, movedInputs } from '../../shared/moveInput'
+import { buildMisdirectEvent, type MisdirectDecisionKind, type MisdirectHit } from '../../shared/misdirectCheck'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
 import { UNDELIVERED_CHECK_MS, USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext, WindowId } from './types'
@@ -74,6 +75,12 @@ export class UserInputService {
     const openSlugs = new Set(this.h.bindings.values())
     const others = [...this.h.contexts.values()].filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => this.termsOf(c))
     return { current: this.termsOf(ctx), others }
+  }
+
+  /** 记录防发错项目确认框的选择（TK-178，source=app）；调用方（renderer）不等待结果，失败只记日志，不阻断发送。 */
+  async logMisdirectCheck(windowId: WindowId, decision: MisdirectDecisionKind, hit: MisdirectHit, text: string): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    await ctx.events.append(buildMisdirectEvent(USER, { source: 'app', decision, current: ctx.cfg.slug, hit, text }))
   }
 
   /** 其他已打开项目（绑定了窗口的）的概况：名称、slug、目标摘要、keywords。 */
