@@ -15,5 +15,5 @@ export interface CreateProjectOptions {
 export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
 
 /** restart-fresh：以新会话重启（丢弃对话历史，不带 --resume；TK-129） */
-export type SessionAction = 'start' | 'stop' | 'restart' | 'restart-fresh'
+export type SessionAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'wake'
 export type Unsubscribe = () => void

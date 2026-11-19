@@ -270,6 +270,15 @@ export interface FlagshipEvent {
   text: string
 }
 
+/** 终端屏幕快照（TK-167）：headless 终端序列化出的当前屏幕（含 scrollback），与 cols x rows 绑定；回放前 xterm 须先调成该尺寸。 */
+export interface ScreenSnapshot {
+  data: string
+  cols: number
+  rows: number
+  /** 画面最后更新的时间（毫秒）：休眠 / 结束横幅据此显示"HH:MM 起" */
+  at: number
+}
+
 /** dormant（休眠）：空闲满约 60 分钟被 Claude Code 守护进程回收；不是异常，有活时由 app 自动 --resume 唤醒 */
 export type SessionStatus = 'busy' | 'idle' | 'waiting' | 'offline' | 'starting' | 'failed' | 'dormant'
 /** 游离会话（TK-70）：与受管会话同名、但不受 app 管理的后台会话。 */

@@ -1,6 +1,6 @@
 
 import type { SessionAction } from '../../shared/ipc'
-import type { Discussion, DiscussionStatus, FlagshipEvent, SessionRuntime, Task } from '../../shared/types'
+import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, SessionRuntime, Task } from '../../shared/types'
 
 import type { QuestionVersion } from '../../shared/discussionLog'
 import { USER, errMsg } from './constants'
@@ -40,7 +40,7 @@ export class SessionIoService {
     await ctx.sessions[action](role)
   }
 
-  async ptySnapshot(windowId: WindowId, name: string): Promise<string> {
+  async ptySnapshot(windowId: WindowId, name: string): Promise<ScreenSnapshot | undefined> {
     this.h.requireSessionName(windowId, name)
     return this.h.ptyHub.snapshot(name)
   }
