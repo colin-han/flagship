@@ -7,8 +7,7 @@ import {
   auxTargets,
   createHintTracker,
   HINT_DELAY_MS,
-  modsMatch,
-  modsOfKeys,
+  hintsVisible,
   numberMap,
   primaryTargets,
   resolveShortcut,
@@ -132,25 +131,14 @@ describe('resolveShortcut', () => {
   })
 })
 
-describe('提示匹配', () => {
+describe('提示显示（TK-171）：任一修饰键按住就显示全部', () => {
   const held = (o: Partial<HeldMods>): HeldMods => ({ meta: false, alt: false, ctrl: false, shift: false, ...o })
-  it('从文本解析修饰键', () => {
-    expect(modsOfKeys('⌘1')).toEqual(held({ meta: true }))
-    expect(modsOfKeys('⌥⌘3')).toEqual(held({ meta: true, alt: true }))
-    expect(modsOfKeys('⇧⌘↓')).toEqual(held({ meta: true, shift: true }))
-  })
-  it('按住的修饰键都包含在提示里才显示：只按 ⌘ 显示含 ⌘ 的，只按 ⌥ 只显示含 ⌥ 的，⌥⌘ 只显示该组合', () => {
-    expect(modsMatch(held({ meta: true }), modsOfKeys('⌘1'))).toBe(true)
-    expect(modsMatch(held({ meta: true }), modsOfKeys('⇧⌘C'))).toBe(true)
-    expect(modsMatch(held({ meta: true }), modsOfKeys('⌥⌘1'))).toBe(true)
-    expect(modsMatch(held({ alt: true }), modsOfKeys('⌥⌘1'))).toBe(true)
-    expect(modsMatch(held({ alt: true }), modsOfKeys('⌘1'))).toBe(false)
-    expect(modsMatch(held({ meta: true, alt: true }), modsOfKeys('⌘1'))).toBe(false)
-    expect(modsMatch(held({ meta: true, alt: true }), modsOfKeys('⌥⌘1'))).toBe(true)
-    expect(modsMatch(held({ ctrl: true }), modsOfKeys('⌘1'))).toBe(false) // ⌃ 目前没有对应提示
-    expect(modsMatch(held({ meta: true, shift: true }), modsOfKeys('⌘1'))).toBe(false)
-    expect(modsMatch(held({}), modsOfKeys('⌘1'))).toBe(false)
-    expect(modsMatch(null, modsOfKeys('⌘1'))).toBe(false)
+  it('heldMods 非空即显示，不按修饰键过滤', () => {
+    expect(hintsVisible(held({ meta: true }))).toBe(true)
+    expect(hintsVisible(held({ alt: true }))).toBe(true)
+    expect(hintsVisible(held({ ctrl: true }))).toBe(true)
+    expect(hintsVisible(held({ meta: true, alt: true }))).toBe(true)
+    expect(hintsVisible(null)).toBe(false)
   })
 })
 
