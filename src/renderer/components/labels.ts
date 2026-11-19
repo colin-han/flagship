@@ -48,11 +48,15 @@ export function eventRefTarget(ref: string, sessionNames: readonly string[], wat
   return null
 }
 
-export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'watcher' | 'session' | 'git' | 'unknown'
+/** 详情抽屉里 Roadmap 面板的引用（TK-183）。 */
+export const ROADMAP_REF = 'roadmap'
+
+export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'watcher' | 'session' | 'git' | 'roadmap' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
   if (ref.startsWith('git:')) return 'git'
+  if (ref === ROADMAP_REF) return 'roadmap'
   if (ref.startsWith(WATCHER_REF_PREFIX) || ref === NEW_WATCHER_REF) return 'watcher'
   if (TASK_RE.test(ref)) return 'task'
   if (DISCUSSION_RE.test(ref)) return 'discussion'

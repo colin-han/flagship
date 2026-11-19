@@ -2,7 +2,8 @@ import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
 import { projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
-import { auxTargets, createHintTracker, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
+import { ROADMAP_REF } from './components/labels'
+import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
 
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
@@ -29,6 +30,16 @@ export function useGlobalShortcuts(): void {
         const state = useStore.getState()
         const slug = projectAt(state.startedProjects, n)
         if (slug !== undefined && slug !== state.currentSlug) void state.switchProject(slug)
+        return
+      }
+      if (isRoadmapKey(e, mac)) {
+        // ⇧⌘M：打开 / 关闭 Roadmap 面板（TK-183）
+        e.preventDefault()
+        e.stopPropagation()
+        const st = useStore.getState()
+        if (st.currentSlug === null) return
+        if (st.detailRef === ROADMAP_REF) st.closeDetail()
+        else st.openDetail(ROADMAP_REF)
         return
       }
       const action = shortcutAction(e, mac)

@@ -22,6 +22,8 @@ import {
   WORKER_REF_PREFIX
 } from './labels'
 import { MemoryPanel } from './MemoryPanel'
+import { RoadmapPanel } from './RoadmapPanel'
+import { phaseOptions, taskPhaseNote } from '../phaseLogic'
 import { GitDetail } from './GitDetail'
 import { parseGitRef } from '../gitLogic'
 import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
@@ -238,11 +240,36 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const allTasks = useStore((s) => s.tasks)
   const openDetail = useStore((s) => s.openDetail)
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
+  const phases = useStore((s) => s.phases)
+  const phaseNote = taskPhaseNote(t, phases)
+  const [phaseError, setPhaseError] = useState<string | null>(null)
+  const changePhase = (value: string): void => {
+    setPhaseError(null)
+    window.flagship
+      .setTaskPhase(t.id, value === '' ? null : value)
+      .then(() => refreshBoard())
+      .catch((e: unknown) => setPhaseError(`修改阶段失败：${errMsg(e)}`))
+  }
   return (
     <>
       <div className="drawer-meta">
         <Field label="状态">{stageLabel(displayStatus(t, sessions), hasRelease)}</Field>
         <Field label="优先级">{t.priority}</Field>
+        {phases.length > 0 || t.phase ? (
+          <Field label="阶段">
+            <span data-testid="task-phase">
+              <select value={t.phase ?? ''} onChange={(e) => changePhase(e.target.value)} aria-label="所属阶段">
+                {phaseOptions(phases, t.phase).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              {phaseNote ? <span className={`tag ${phaseNote.kind === 'future' ? 'tag-waiting tag-neutral' : 'tag-neutral'}`} data-testid="task-phase-note"> {phaseNote.text}</span> : null}
+              {phaseError ? <span className="field-error"> {phaseError}</span> : null}
+            </span>
+          </Field>
+        ) : null}
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
         {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
         {dep ? (
@@ -759,6 +786,9 @@ export function DetailDrawer(): React.JSX.Element | null {
     ) : (
       <div className="empty-hint">未找到该会话</div>
     )
+  } else if (kind === 'roadmap') {
+    title = 'Roadmap'
+    content = <RoadmapPanel />
   } else if (kind === 'git') {
     const t = parseGitRef(detailRef)
     title = t === null ? detailRef : t.kind === 'remote' ? '主工作分支 ↔ 远端' : t.kind === 'release' ? '主工作分支 ↔ 发布分支' : t.rel ? `${t.session} / ${t.rel}` : t.session
