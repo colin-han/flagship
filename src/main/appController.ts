@@ -58,6 +58,7 @@ import { StaleLoginService } from './controller/staleLogin'
 import { UpdateReleaseService } from './controller/updateRelease'
 import { SettingsService } from './controller/settingsOps'
 import { ContextFactory } from './controller/contextFactory'
+import { StartOrder } from '../shared/projectOrder'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -97,6 +98,8 @@ export class AppController {
   readonly store: ProjectStore
   readonly stateFile: string
   readonly contexts = new Map<string, ProjectContext>()
+  /** 已启动（激活）项目的启动顺序（TK-180）：⌃数字 切换与项目菜单的编号来源 */
+  readonly startOrder = new StartOrder()
   /** windowId → slug（Map 的插入顺序即 state.json 中 openProjects 的顺序） */
   readonly bindings = new Map<WindowId, string>()
   readonly updater: SelfUpdater
@@ -563,6 +566,8 @@ export class AppController {
   dismissUpdateNotice(...a: Parameters<UpdateReleaseService['dismissUpdateNotice']>): ReturnType<UpdateReleaseService['dismissUpdateNotice']> { return this.updates.dismissUpdateNotice(...a) }
   reportRestartBlocked(...a: Parameters<UpdateReleaseService['reportRestartBlocked']>): ReturnType<UpdateReleaseService['reportRestartBlocked']> { return this.updates.reportRestartBlocked(...a) }
   getRestartGate(...a: Parameters<UpdateReleaseService['getRestartGate']>): ReturnType<UpdateReleaseService['getRestartGate']> { return this.updates.getRestartGate(...a) }
+  /** 已启动项目的 slug，按启动顺序（TK-180）。 */
+  listStartedProjects(): string[] { return this.startOrder.list() }
   getSettings(...a: Parameters<SettingsService['getSettings']>): ReturnType<SettingsService['getSettings']> { return this.settingsOps.getSettings(...a) }
   updateSettings(...a: Parameters<SettingsService['updateSettings']>): ReturnType<SettingsService['updateSettings']> { return this.settingsOps.updateSettings(...a) }
   listEnvProfiles(...a: Parameters<SettingsService['listEnvProfiles']>): ReturnType<SettingsService['listEnvProfiles']> { return this.settingsOps.listEnvProfiles(...a) }

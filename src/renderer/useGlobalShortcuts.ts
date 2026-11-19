@@ -1,13 +1,14 @@
 import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
+import { projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
-import { auxTargets, createHintTracker, primaryTargets, resolveShortcut, shortcutAction } from './shortcuts'
+import { auxTargets, createHintTracker, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
 
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
 /**
  * 全局快捷键（TK-154），挂在 App 上、每个窗口各自响应：
- * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开讨论 / 任务并聚焦输入框、⌥⌘1~9 打开 watcher / scheduler 详情；
+ * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开讨论 / 任务并聚焦输入框、⌥⌘1~9 打开 watcher / scheduler 详情、⌃1~9 切换到第 n 个已启动的项目（TK-180）；
  * 同时检测修饰键按住，驱动 {@link useStore} 的 heldMods（快捷键提示）。
  * 捕获阶段处理，终端（xterm）与输入框都不会先吃掉这些组合键。成本面板 ⌘⇧C 在应用菜单里注册（见 appMenu.ts）。
  */
@@ -20,6 +21,16 @@ export function useGlobalShortcuts(): void {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.isComposing) return
       tracker.keydown(e)
+      const n = projectSwitchIndex(e, mac)
+      if (n !== null) {
+        // ⌃数字：切换项目（输入框 / 终端聚焦时也生效，且不输入数字）；没有对应项目时也吞掉按键
+        e.preventDefault()
+        e.stopPropagation()
+        const state = useStore.getState()
+        const slug = projectAt(state.startedProjects, n)
+        if (slug !== undefined && slug !== state.currentSlug) void state.switchProject(slug)
+        return
+      }
       const action = shortcutAction(e, mac)
       if (action === null) return
       const s = useStore.getState()
