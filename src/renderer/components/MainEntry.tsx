@@ -10,14 +10,14 @@ import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { imagePlaceholder, validateAttachment } from '@shared/attachments'
-import { autoGrowHeight, composerKeyAction, composerPlaceholder, formatPaths, SEND_BUTTON_TITLE, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { autoGrowHeight, composerKeyAction, composerPlaceholder, SEND_BUTTON_TITLE, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { canMoveInput, movedInputs } from '@shared/moveInput'
 import { isReplyable, replyIndex, replyToOf } from '@shared/reply'
 import { ProjectIconView } from './ProjectIconView'
 import { useNow } from '../useNow'
 import { pendingApprovalSeqs, watcherEventAction } from '../watcherLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
+import { ingestFiles } from '../attachmentPaste'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
@@ -505,32 +505,20 @@ export function MainEntry(): React.JSX.Element {
   /** 粘贴 / 拖放文件：从 Finder 复制的文件（含图片文件）把绝对路径放进文本框；剪贴板里的截图作为图片附件。 */
   async function takeFiles(files: File[]): Promise<void> {
     setPasteError(null)
-    const paths = files.map((f) => window.flagship.pathForFile(f)).filter((p) => p !== '')
-    const blobs = files.filter((f) => window.flagship.pathForFile(f) === '' && f.type.startsWith('image/'))
-    const parts: string[] = []
-    if (paths.length > 0) parts.push(formatPaths(paths))
-    const saved: DraftImage[] = []
-    const errors: string[] = []
-    for (const f of blobs) {
-      const problem = validateAttachment(f.type, f.size)
-      if (problem) {
-        errors.push(problem)
-        continue
-      }
-      try {
-        const { path, mime } = await window.flagship.saveAttachment(new Uint8Array(await f.arrayBuffer()), f.type)
+    const r = await ingestFiles(files, {
+      pathForFile: (f) => window.flagship.pathForFile(f),
+      saveAttachment: (bytes, mime) => window.flagship.saveAttachment(bytes, mime),
+      createUrl: (f) => URL.createObjectURL(f),
+      nextNumber: () => {
         const n = (useStore.getState().mainDrafts[slug]?.issued ?? 0) + 1
         patchDraft(slug, { issued: n })
-        saved.push({ n, path, mime, url: URL.createObjectURL(f) })
-        parts.push(imagePlaceholder(n))
-      } catch (e) {
-        errors.push(errMsg(e))
+        return n
       }
-    }
-    if (saved.length > 0) updateImages((prev) => [...prev, ...saved])
-    if (parts.length > 0) insertText(parts.join(' '))
-    if (errors.length > 0) setPasteError(errors.join('；'))
-    else if (files.length > 0 && parts.length === 0) setPasteError('剪贴板里的内容不是图片或文件')
+    })
+    if (r.saved.length > 0) updateImages((prev) => [...prev, ...r.saved])
+    if (r.parts.length > 0) insertText(r.parts.join(' '))
+    if (r.errors.length > 0) setPasteError(r.errors.join('；'))
+    else if (r.notImage) setPasteError('剪贴板里的内容不是图片或文件')
   }
 
   async function submit(): Promise<void> {

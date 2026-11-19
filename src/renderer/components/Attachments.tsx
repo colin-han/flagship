@@ -56,7 +56,7 @@ export function SentAttachments({ attachments }: { attachments: readonly Attachm
   )
 }
 
-function SentThumb({ attachment }: { attachment: Attachment }): React.JSX.Element {
+export function SentThumb({ attachment }: { attachment: Attachment }): React.JSX.Element {
   const [src, setSrc] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)

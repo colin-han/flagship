@@ -8,6 +8,7 @@ import type { SystemLoadInfo } from '@shared/types'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import type { BranchCompare, GitSnapshot } from '@shared/git'
 import type { HeldMods } from './shortcuts'
+import { EMPTY_DETAIL_IMAGES, type DetailImages } from './detailAttachments'
 import { reduceIntervention, type InterventionState } from './interventionLogic'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { loadSeen, saveSeen, seenKey } from './commentLogic'
@@ -38,6 +39,8 @@ interface UiState {
   focusRequest: { ref: string; seq: number } | null
   /** 正在按住的修饰键（超过 400ms 才有值，用于显示快捷键提示）；null 为不显示。 */
   heldMods: HeldMods | null
+  /** 讨论回复框 / 任务留言框待发送的图片（TK-168），键同 drafts；随草稿保留在内存里，发送后清除。 */
+  detailImages: Record<string, DetailImages>
   /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
   drafts: Record<string, string>
   /** 任务留言已读水位（键见 commentLogic.seenKey） */
@@ -111,6 +114,9 @@ interface UiState {
   clearFocus(ref: string): void
   setHeldMods(held: HeldMods | null): void
   setDraft(id: string, text: string): void
+  /** 以最新的图片状态为准修改某输入框的待发送图片（粘贴是异步的，不能用渲染时的快照） */
+  patchDetailImages(key: string, fn: (cur: DetailImages) => DetailImages): void
+  clearDetailImages(key: string): void
   /** 修改某项目的主入口草稿（合并字段），防抖写入 localStorage */
   patchMainDraft(slug: string, patch: Partial<MainDraft>): void
   /** 发送成功后清空该项目的主入口草稿（内存与 localStorage） */
@@ -204,6 +210,7 @@ export const useStore = create<UiState>((set, get) => {
     focusRequest: null,
     heldMods: null,
     drafts: {},
+    detailImages: {},
     commentSeen: loadSeen(),
     mainDrafts: {},
     newProjectOpen: false,
@@ -316,7 +323,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], watchers: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], watchers: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
           get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
@@ -479,6 +486,20 @@ export const useStore = create<UiState>((set, get) => {
       const commentSeen = { ...get().commentSeen, [key]: n }
       saveSeen(commentSeen)
       set({ commentSeen })
+    },
+    patchDetailImages(key, fn) {
+      set((s) => {
+        const next = fn(s.detailImages[key] ?? EMPTY_DETAIL_IMAGES)
+        return { detailImages: { ...s.detailImages, [key]: next } }
+      })
+    },
+    clearDetailImages(key) {
+      set((s) => {
+        if (!(key in s.detailImages)) return s
+        const rest = { ...s.detailImages }
+        delete rest[key]
+        return { detailImages: rest }
+      })
     },
     setDraft(id, text) {
       set((s) => {
