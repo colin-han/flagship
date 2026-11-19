@@ -99,31 +99,11 @@ export interface HeldMods {
   shift: boolean
 }
 
-export const NO_MODS: HeldMods = { meta: false, alt: false, ctrl: false, shift: false }
-
-const GLYPHS: ReadonlyArray<readonly [string, keyof HeldMods]> = [
-  ['⌃', 'ctrl'],
-  ['⌥', 'alt'],
-  ['⇧', 'shift'],
-  ['⌘', 'meta']
-]
-
-/** 从提示文本（如 "⌥⌘1"）解析需要按住的修饰键。 */
-export function modsOfKeys(keys: string): HeldMods {
-  const out = { ...NO_MODS }
-  for (const [glyph, k] of GLYPHS) if (keys.includes(glyph)) out[k] = true
-  return out
-}
-
 /**
- * 提示是否该显示：按住的每个修饰键都包含在提示要求的修饰键里（TK-169）。
- * 只按 ⌘ 显示所有含 ⌘ 的提示（⌘1、⇧⌘C …）；只按 ⌥ 只显示含 ⌥ 的（⌥⌘1）；同时按 ⌥⌘ 只显示 ⌥⌘ 的组合；⌃ 目前没有对应提示。
+ * 提示是否显示（TK-171）：只要按住 ⌘ / ⌥ / ⌃ 中任意一个（或多个）超过 400ms，所有快捷键提示都显示，不按修饰键过滤；
+ * 松开全部后隐藏。heldMods 非 null 即表示已满足以上条件（见 {@link createHintTracker}）。
  */
-export function modsMatch(held: HeldMods | null, need: HeldMods): boolean {
-  if (held === null) return false
-  const keys: Array<keyof HeldMods> = ['meta', 'alt', 'ctrl', 'shift']
-  return keys.some((k) => held[k]) && keys.every((k) => !held[k] || need[k])
-}
+export const hintsVisible = (held: HeldMods | null): boolean => held !== null
 
 const MOD_KEYS: ReadonlySet<string> = new Set(['Meta', 'Alt', 'Control', 'Shift'])
 
