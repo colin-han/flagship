@@ -1,3 +1,4 @@
+import { findRetire, type DaemonRetire } from './daemonLog'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
@@ -48,6 +49,8 @@ export function withSessionHistory(prev: SessionRecord | undefined, next: Sessio
 export interface SessionManagerDeps {
   /** 空闲多久后消失算被守护进程回收（默认 50 分钟；测试用） */
   dormantIdleMs?: number
+  /** 读取守护进程日志（daemon.log）末尾，用于识别会话被守护进程回收（TK-165）；缺省不读（测试不碰真实日志），main 注入真实读取 */
+  readDaemonLog?: () => Promise<string | undefined>
   cli: ClaudeCli
   events: EventLog
   paths: AppPaths
@@ -86,6 +89,7 @@ const START_GRACE_MS = 30_000
 /** 守护进程按空闲回收 bg 会话（约 60 分钟）：会话在空闲 ≥ 此时长后从列表里消失，判为休眠而非离线 */
 const DORMANT_IDLE_MS = 50 * 60_000
 const QUIET: ReadonlySet<SessionStatus> = new Set(['busy', 'idle'])
+const ACTIVE: ReadonlySet<SessionStatus> = new Set(['busy', 'idle', 'waiting'])
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -767,10 +771,18 @@ export class SessionManager extends EventEmitter {
           changed = true
           await this.logEvent('error', rt.name, rt.error)
           continue
-        } else if (before === 'idle' && !this.chains.has(role) && Date.now() - (this.idleSince.get(role) ?? Date.now()) >= (this.deps.dormantIdleMs ?? DORMANT_IDLE_MS)) {
-          next = 'dormant' // 空闲很久后消失 = 守护进程回收（用户手动停止走 doStop，崩溃通常发生在忙碌时）
         } else {
-          next = 'offline'
+          // 守护进程回收（含内存不足时提前回收，TK-165）：日志里有该会话的 retire 行 → dormant；
+          // 否则回退到空闲时长判断（空闲很久后消失 = 回收；用户手动停止走 doStop，崩溃通常发生在忙碌时）。
+          const retire = !this.chains.has(role) && ACTIVE.has(before) ? await this.retiredByDaemon(rt) : undefined
+          if (retire) {
+            next = 'dormant'
+            if (retire.lowMemory) await this.logEvent('session_status', rt.name, `会话 ${rt.name} 因内存不足被守护进程回收（${retire.reason}），有活时自动唤醒`)
+          } else if (before === 'idle' && !this.chains.has(role) && Date.now() - (this.idleSince.get(role) ?? Date.now()) >= (this.deps.dormantIdleMs ?? DORMANT_IDLE_MS)) {
+            next = 'dormant'
+          } else {
+            next = 'offline'
+          }
         }
         if (next === 'idle') {
           if (before !== 'idle' || !this.idleSince.has(role)) this.idleSince.set(role, Date.now())
@@ -795,6 +807,17 @@ export class SessionManager extends EventEmitter {
     } finally {
       this.polling = false
       this.emit('polled')
+    }
+  }
+
+  /** 会话消失时查守护进程日志：它是否被守护进程回收（读取失败 / 没有匹配行返回 undefined）。 */
+  private async retiredByDaemon(rt: SessionRuntime): Promise<DaemonRetire | undefined> {
+    if (!this.deps.readDaemonLog) return undefined
+    try {
+      const log = await this.deps.readDaemonLog()
+      return log === undefined ? undefined : findRetire(log, [rt.sessionId ?? '', rt.bgId ?? ''], Date.now())
+    } catch {
+      return undefined
     }
   }
 

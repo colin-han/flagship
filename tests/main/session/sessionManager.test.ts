@@ -436,11 +436,11 @@ describe('SessionManager', () => {
 
   describe('休眠：守护进程回收空闲会话（TK-125）', () => {
     const MIN = 60_000
-    const idleThenGone = async (idleMin: number, last: 'idle' | 'busy' = 'idle'): Promise<SessionManager> => {
+    const idleThenGone = async (idleMin: number, last: 'idle' | 'busy' = 'idle', extra: Partial<SessionManagerDeps> = {}): Promise<SessionManager> => {
       await seedRecords('flagship-triage')
       fake()
       alive = [entry('flagship-triage', { status: 'idle' })]
-      const m = make()
+      const m = make(extra)
       m.startPolling()
       await tick(m)
       expect(statusOf(m)).toBe('idle')
@@ -475,6 +475,53 @@ describe('SessionManager', () => {
       const b = await idleThenGone(120, 'busy')
       expect(statusOf(b)).toBe('offline')
       b.stopPolling()
+    })
+
+    describe('日志识别守护进程回收（TK-165）', () => {
+      const retireLine = (agoMs: number, rest: string): string => `[${new Date(Date.now() - agoMs).toISOString()}] [bg] bg retire sid-flag: ${rest}`
+      const statusTexts = async (): Promise<string[]> => (await events.list()).filter((e) => e.kind === 'session_status').map((e) => e.text)
+
+      it('空闲仅 8 分钟但日志有 [low memory] retire 行 → dormant，时间线记一条说明（不是 error）', async () => {
+        const m = await idleThenGone(8, 'idle', { readDaemonLog: async () => retireLine(5_000, 'idle-prompt, idle 8m [low memory]') })
+        expect(statusOf(m)).toBe('dormant')
+        expect((await statusTexts()).some((t) => t.includes('因内存不足被守护进程回收') && t.includes('有活时自动唤醒'))).toBe(true)
+        expect((await events.list()).some((e) => e.kind === 'error')).toBe(false)
+        m.stopPolling()
+      })
+
+      it('没有 retire 行、空闲不足 50 分钟 → offline；只有很早以前的 retire 行、别的会话的行 → 不匹配', async () => {
+        const noLine = await idleThenGone(10, 'idle', { readDaemonLog: async () => '[2026-01-01T00:00:00.000Z] [bg] bg spare spawned host pid=1' })
+        expect(statusOf(noLine)).toBe('offline')
+        noLine.stopPolling()
+        vi.useRealTimers()
+        const old = await idleThenGone(10, 'idle', { readDaemonLog: async () => retireLine(60 * MIN, 'settled, idle 41m [low memory]') })
+        expect(statusOf(old)).toBe('offline')
+        old.stopPolling()
+        vi.useRealTimers()
+        const other = await idleThenGone(10, 'idle', { readDaemonLog: async () => retireLine(1_000, 'x').replace('sid-flag', 'deadbeef') })
+        expect(statusOf(other)).toBe('offline')
+        other.stopPolling()
+      })
+
+      it('读日志失败 / 读不到 → 回退到空闲时长判断', async () => {
+        const failing = await idleThenGone(10, 'idle', { readDaemonLog: async () => Promise.reject(new Error('EACCES')) })
+        expect(statusOf(failing)).toBe('offline')
+        failing.stopPolling()
+        vi.useRealTimers()
+        const missing = await idleThenGone(51, 'idle', { readDaemonLog: async () => undefined })
+        expect(statusOf(missing)).toBe('dormant') // 空闲满 50 分钟仍按原规则
+        missing.stopPolling()
+      })
+
+      it('忙碌中被回收（日志有 retire 行）也记 dormant，没有 retire 行的忙碌消失仍是 offline（崩溃）', async () => {
+        const retired = await idleThenGone(1, 'busy', { readDaemonLog: async () => retireLine(1_000, 'settled, idle 1m [low memory]') })
+        expect(statusOf(retired)).toBe('dormant')
+        retired.stopPolling()
+        vi.useRealTimers()
+        const crashed = await idleThenGone(1, 'busy', { readDaemonLog: async () => '' })
+        expect(statusOf(crashed)).toBe('offline')
+        crashed.stopPolling()
+      })
     })
 
     it('界面手动停止 → offline（即便空闲了很久）', async () => {
