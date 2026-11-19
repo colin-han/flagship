@@ -65,29 +65,44 @@ export class InjectionService {
     this.injectorFor(ctx, workerName).enqueueOnce(`assigned:${taskId}`, assignedMessage(taskId))
   }
 
-  /** 唤醒休眠会话（TK-125）：非休眠为 no-op；失败只记日志（会话会变 failed，由 watchdog 告警）。 */
-  wakeSession(ctx: ProjectContext, sessionName: string): void {
+  /**
+   * 唤醒休眠会话（TK-125）；意外离线（非手动停止、非需要登录）的会话立即自动拉起（TK-193，不等退避）；
+   * 其他状态为 no-op。失败只记日志（会话会变 failed，由 watchdog 告警）。返回是否触发了唤醒 / 拉起。
+   */
+  wakeSession(ctx: ProjectContext, sessionName: string): boolean {
     const rt = ctx.sessions.list().find((r) => r.name === sessionName)
-    if (rt?.status !== 'dormant') return
-    ctx.sessions.wake(rt.role).catch((e: unknown) => console.error(`[唤醒] 唤醒 ${sessionName} 失败：`, errMsg(e)))
+    if (!rt) return false
+    if (rt.status === 'dormant') {
+      ctx.sessions.wake(rt.role).catch((e: unknown) => console.error(`[唤醒] 唤醒 ${sessionName} 失败：`, errMsg(e)))
+      return true
+    }
+    const cand = { name: rt.name, role: rt.role, status: rt.status, authRequired: rt.authRequired, busy: ctx.sessions.hasPendingOp(rt.role) }
+    if (rt.status === 'offline' && !cand.busy && ctx.recover.recoverable(cand)) {
+      ctx.recover.recoverNow(cand).catch((e: unknown) => console.error(`[自动拉起] 拉起 ${sessionName} 失败：`, errMsg(e)))
+      return true
+    }
+    return false
   }
 
   /** session_wake（TK-133）：唤醒休眠会话并等到 idle（最多 WAKE_WAIT_MS）；其他状态直接报告。 */
   async wakeAndWait(ctx: ProjectContext, roles: string[], waitMs: number = WAKE_WAIT_MS): Promise<string> {
     const stateOf = (role: string): SessionRuntime | undefined => ctx.sessions.list().find((r) => r.role === role)
+    const woken = new Set<string>()
     for (const role of roles) {
       const rt = stateOf(role)
-      if (rt) this.wakeSession(ctx, rt.name)
+      if (rt && this.wakeSession(ctx, rt.name)) woken.add(role)
     }
     const deadline = Date.now() + waitMs
     const lines: string[] = []
     for (const role of roles) {
       let rt = stateOf(role)
-      while (rt && (rt.status === 'dormant' || rt.status === 'starting') && Date.now() < deadline) {
+      while (rt && (rt.status === 'dormant' || rt.status === 'starting' || (woken.has(role) && rt.status === 'offline')) && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 500))
         rt = stateOf(role)
       }
-      lines.push(rt ? `${rt.name}：${rt.status === 'dormant' || rt.status === 'starting' ? `仍在唤醒中（${rt.status}），稍后再发消息` : `已就绪（${rt.status}）`}` : `${role}：不存在`)
+      const pending = rt?.status === 'dormant' || rt?.status === 'starting' || (rt?.status === 'offline' && woken.has(role))
+      const dead = rt?.status === 'offline' || rt?.status === 'failed'
+      lines.push(rt ? `${rt.name}：${pending ? `仍在唤醒中（${rt.status}），稍后再发消息` : dead ? `未能启动（${rt.status}${rt.status === 'offline' ? '，手动停止或需要登录的会话不会自动拉起' : ''}）` : `已就绪（${rt.status}）`}` : `${role}：不存在`)
     }
     return lines.join('\n')
   }

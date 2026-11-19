@@ -33,6 +33,7 @@ export class StaleLoginService {
       if (!ctx.activated) continue
       try {
         await ctx.stale.tick()
+        await ctx.recover.tick()
       } catch (e) {
         console.error(`[自动重启] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e))
       }

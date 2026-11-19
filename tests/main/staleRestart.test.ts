@@ -15,6 +15,8 @@ function setup(initial: StaleCandidate[], over: { enabled?: boolean } = {}) {
     logs: [] as string[],
     errors: [] as string[],
     failRestart: false,
+    verifyResult: { ok: true } as { ok: true } | { ok: false; reason: string },
+    errorEvents: [] as string[],
     r: undefined as unknown as StaleRestarter
   }
   h.r = new StaleRestarter({
@@ -26,6 +28,8 @@ function setup(initial: StaleCandidate[], over: { enabled?: boolean } = {}) {
       h.restarts.push(role)
       if (h.failRestart) throw new Error('boom')
     },
+    verify: async () => h.verifyResult,
+    logError: (t) => void h.errorEvents.push(t),
     log: (t) => void h.logs.push(t),
     onError: (m) => void h.errors.push(m),
     now: () => h.clock.t
@@ -245,5 +249,23 @@ describe('worker 在任务边界重启（TK-107）', () => {
     })
     await r.tick()
     expect(await r.tick()).toBe('worker-1')
+  })
+})
+
+describe('TK-193：重启后核实', () => {
+  it('核实失败（会话没起来）：不记“已自动重启”，记 error 事件并触发 onError', async () => {
+    const h = setup([c('worker-1')])
+    h.verifyResult = { ok: false, reason: '没有出现 session_started' }
+    expect(await h.idleFor(IDLE_MIN_MS)).toBeUndefined()
+    expect(h.restarts).toEqual(['worker-1'])
+    expect(h.logs).toEqual([])
+    expect(h.errorEvents).toEqual(['自动重启 p-worker-1 后会话没有起来：没有出现 session_started'])
+    expect(h.errors).toEqual(h.errorEvents)
+  })
+  it('核实通过：照常记“已自动重启”', async () => {
+    const h = setup([c('worker-1')])
+    expect(await h.idleFor(IDLE_MIN_MS)).toBe('worker-1')
+    expect(h.logs).toHaveLength(1)
+    expect(h.errorEvents).toEqual([])
   })
 })
