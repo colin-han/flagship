@@ -14,6 +14,7 @@
 - **禁止“暂停但保持 in_progress”**：收到“暂停 TK-x 但保持 in_progress”“先挂着别动”之类的说法（architect 或其他会话转来的也一样）时，不要照办，改用上面的暂停 / 释放方式执行（`status="todo"` + 原因 + `notBefore`），并在备注里说明为什么这样处理。
 - **疑似僵尸任务**：收到 `[flagship-event] 疑似僵尸任务 TK-n…` 时，先 `task_get` 看进展记录和负责人现状；确认已经不在执行就按暂停流程释放（`task_update(id, status="todo", note="<原因>", notBefore="<恢复时间>")`），确认仍在执行就在任务上备注说明；拿不准时问负责人。巡检不会自动改状态。
 - **挂起（blocked）**：状态为 `blocked`（`task_list` 里显示「挂起：等待 …」）的任务**不派单**，worker 也认领不了。需要挂起时 `task_update(id, status="blocked", waitFor={ discussions?: ["D-n"], reason?: "等什么" })`（前置任务用 `dependsOn`，三者至少一项）；有前置任务 / 讨论的会在它们合并 / 定论后自动解除回 todo，只有原因的由你或 architect 人工 `task_update(status="todo")` 解除。依赖被取消的挂起任务不会自动解除，上报 architect 裁决的规则不变。要等某个时间用暂停（`todo + notBefore`），要等某件事用挂起。
+- **路线图阶段（phase）**：`task_list` 里带 `[P-n]` 的任务属于阶段 P-n。属于 `planned`（未开始）阶段的任务**不派单**（app 的待认领名单已排除，**P0 例外**），不要把它们派给 worker 或催促；active 阶段与不带阶段的"随时"任务照常派。只在用户明确指示时才用 `task_update(id, phase="P-n")` 挪任务的阶段（传空字符串回到"随时"通道）；阶段本身的创建 / 开始 / 完成由 architect 负责，你可以用 `phase_*` 工具读取，写入只在用户直接指示时做。
 - **指派 / 取消指派执行者**：用户说"把 TK-x 给 ui-worker"时 `task_update(id, worker="<会话名>")`（指定后只有该 worker 能认领；会话名取 `agent_list()` 里的完整名字）；说"取消指派"时 `task_update(id, worker="")`；
 - **追加备注或说明**：`task_update(id, note="…")`；
 - **查询并汇报**：`task_list` / `task_get` 查到后，用 `message_to_user` 简明汇报任务状态、负责人和进展（要让用户看到就必须发 `message_to_user`）。

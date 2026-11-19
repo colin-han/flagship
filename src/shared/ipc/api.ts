@@ -3,7 +3,8 @@ import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
 import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../watcher'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
-import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup } from '../types'
+import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
+import type { PhaseSummaryStats } from '../phases'
 import type { GateView } from '../restartGate'
 import type { ProjectTerms } from '../crossProject'
 import type { QuestionVersion } from '../discussionLog'
@@ -14,7 +15,7 @@ import type { BranchCompare, GitSnapshot } from '../git'
 import type { SettingsView } from './settings'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
-import type { TaskTimingPatch, CreateProjectOptions, CreateProjectResult, SessionAction, Unsubscribe } from './project'
+import type { PhaseCreateInput, PhaseUpdatePatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, SessionAction, Unsubscribe } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 export interface FlagshipApi {
@@ -102,6 +103,13 @@ export interface FlagshipApi {
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
   /** 用户在任务详情挂起 / 解除挂起（TK-159）：waitFor 为 null 解除；否则挂起并记录等待的讨论 / 原因 */
   setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string } | null): Promise<void>
+  /** 路线图阶段（TK-182）：列表 / 阶段统计（计划内完成 vs 计划外插入）/ 创建 / 修改 / 开始阶段（已有 active 阶段时拒绝）/ 设置任务所属阶段（null=回到"随时"通道） */
+  listPhases(): Promise<Phase[]>
+  getPhaseStats(id: string): Promise<PhaseSummaryStats>
+  createPhase(input: PhaseCreateInput): Promise<Phase>
+  updatePhase(id: string, patch: PhaseUpdatePatch): Promise<Phase>
+  startPhase(id: string): Promise<Phase>
+  setTaskPhase(taskId: string, phase: string | null): Promise<void>
   /** 用户在任务详情留言（TK-130）：按任务状态路由投递；review 及之后拒绝 */
   addTaskComment(taskId: string, body: string): Promise<void>
   /** watcher（TK-120）：列表（含已归档）/ 详情（脚本、处理要求、历史版本、最近批次）/ 批准 / 回退到历史版本 / 立即重启脚本 */

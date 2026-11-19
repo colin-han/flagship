@@ -56,6 +56,7 @@ export class HibernateService {
       now,
       idleMin,
       tasks: await ctx.board.listTasks(),
+      phases: await ctx.board.listPhases(),
       sessions,
       pendingInjection: ctx.bridge.pending > 0 || [...ctx.injectors.values()].some((i) => i.pending > 0),
       lastUserInputAt: (name) => this.h.ptyHub.lastUserInputAt(name),

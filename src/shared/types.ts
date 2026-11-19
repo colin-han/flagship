@@ -87,6 +87,27 @@ export type TaskStatus =
   | 'released'
   | 'done'
   | 'cancelled'
+/** 阶段（Roadmap，P-n）状态：planned 未来 / active 进行中（同一时间最多一个）/ done 已完成 / archived 已归档 */
+export type PhaseStatus = 'planned' | 'active' | 'done' | 'archived'
+export interface Phase {
+  id: string
+  title: string
+  status: PhaseStatus
+  /** 排序（小的在前） */
+  order: number
+  /** 目标日期（可选，YYYY-MM-DD） */
+  targetDate?: string
+  startedAt?: string
+  doneAt?: string
+  /** 完成检测已通知过用户的时间（ISO）：避免重复提示 */
+  completionNotifiedAt?: string
+  /** 阶段小结（markdown，阶段完成后由 architect 写） */
+  summary?: string
+  createdAt: string
+  updatedAt: string
+  /** 阶段目标与退出标准（markdown，文件正文） */
+  goal: string
+}
 export type RejectionReason = 'conflict' | 'checks_failed' | 'other'
 export interface Rejection {
   reason: RejectionReason
@@ -142,6 +163,10 @@ export interface Task {
   comments?: TaskComment[]
   /** 暂停（释放）原因：进行中的任务被退回 todo 时记录，恢复认领时清除（TK-88） */
   pausedReason?: string
+  /** 所属阶段（Roadmap，P-n）：属于 planned 阶段的任务不派单、不可认领（P0 例外）；不指定 = "随时"通道，照常调度 */
+  phase?: string
+  /** 任务进入 merged / done 时的 active 阶段（只用于阶段小结统计，不影响调度） */
+  doneDuringPhase?: string
   /** 依赖的任务号（TK-127）：全部 merged / released / done 才算满足；有依赖的任务只能由 task-manager 派给指定执行者后认领 */
   dependsOn?: string[]
   /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
@@ -219,6 +244,7 @@ export type EventKind =
   | 'discussion_pin'
   | 'scheduler_created'
   | 'scheduler_updated'
+  | 'phase_updated'
   | 'scheduler_run'
   | 'watcher_created'
   | 'watcher_updated'

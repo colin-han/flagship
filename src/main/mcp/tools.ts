@@ -9,7 +9,8 @@ import { workerListText } from '../project/dispatch'
 import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
-import type { ProjectConfig, Rejection, TaskStatus } from '../../shared/types'
+import type { Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
+import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText } from '../../shared/phases'
 import { type BoardStore, slugify, waitingText } from '../store/boardStore'
 import { waitingFor } from '../../shared/blocked'
 import type { EventLog } from '../store/eventLog'
@@ -303,14 +304,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        '创建任务；worker（可选）指定执行者（worker 会话名或角色名），指定后只有它能认领；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足，有依赖的任务不能由 worker 自行认领，只能由 task-manager 在依赖满足后派给指定执行者；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停',
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), worker: z.string().optional(), schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional() }
+        '创建任务；worker（可选）指定执行者（worker 会话名或角色名），指定后只有它能认领；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单、不可认领（P0 例外），不传="随时"通道照常调度，有依赖的任务不能由 worker 自行认领，只能由 task-manager 在依赖满足后派给指定执行者；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停',
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), worker: z.string().optional(), schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional() }
     },
-    ({ title, body, priority, worker, schedule, dependsOn }) =>
+    ({ title, body, priority, worker, schedule, dependsOn, phase }) =>
       guarded(async () => {
         if (schedule?.window.trim()) assertScheduleSetter()
-        const t = await board.createTask({ title, body, priority, createdBy: session, worker: resolveWorker(worker), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}) })
-        return `已创建任务 ${t.id}（${t.priority}${t.worker ? `，指定 ${t.worker}` : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}）`
+        if (phase?.trim()) assertPhaseWriter()
+        const t = await board.createTask({ title, body, priority, createdBy: session, worker: resolveWorker(worker), ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}) })
+        return `已创建任务 ${t.id}（${t.priority}${t.worker ? `，指定 ${t.worker}` : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）`
       })
   )
 
@@ -326,7 +328,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：等待 ${waitingText(t)}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''}${t.worker ? ` → ${t.worker}` : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：等待 ${waitingText(t)}）` : ''}`
               )
               .join('\n')
       })
@@ -344,6 +346,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         ]
         if (t.assignee) lines.push(`负责人：${t.assignee}`)
         if (t.worker) lines.push(`指定执行者：${t.worker}`)
+        if (t.phase) lines.push(`所属阶段：${t.phase}`)
+        if (t.doneDuringPhase) lines.push(`完成于阶段：${t.doneDuringPhase}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
         if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
@@ -378,7 +382,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支与指定执行者、清空负责人，task-manager 不派、不可认领；有前置任务或讨论的会在它们合并 / 定论后自动解除回 todo，只有 reason 的需要 task_update(status="todo") 手动解除；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、执行者的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；不能设为 claimed，认领请用 task_claim；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支与指定执行者、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、指定执行者（worker，传空字符串清除）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支与指定执行者、清空负责人，task-manager 不派、不可认领；有前置任务或讨论的会在它们合并 / 定论后自动解除回 todo，只有 reason 的需要 task_update(status="todo") 手动解除；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、执行者的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -389,12 +393,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         notBefore: z.string().optional(),
         schedule: scheduleInput.optional(),
         dependsOn: z.array(z.string()).optional(),
+        phase: z.string().optional(),
         waitFor: z.object({ discussions: z.array(z.string()).optional(), reason: z.string().optional() }).optional()
       }
     },
-    ({ id, status, note, priority, title, worker, notBefore, schedule, dependsOn, waitFor }) =>
+    ({ id, status, note, priority, title, worker, notBefore, schedule, dependsOn, phase, waitFor }) =>
       guarded(async () => {
         if (schedule) assertScheduleSetter()
+        if (phase !== undefined) assertPhaseWriter()
         if (status === 'todo' || notBefore !== undefined) {
           // 释放（暂停）与单独修改 / 清除 notBefore（TK-104）：负责人本人、task-manager、architect 可以做（TK-88）。
           const cur = await board.getTask(id)
@@ -411,6 +417,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...(waitFor !== undefined ? { waitFor } : {}),
           notBefore,
           ...(dependsOn !== undefined ? { dependsOn } : {}),
+          ...(phase !== undefined ? { phase: phase.trim() } : {}),
           ...(schedule ? { schedule: schedule.window.trim() === '' ? null : schedule } : {}),
           status: status as TaskStatus | undefined,
           note,
@@ -420,6 +427,73 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         })
         if (worker && t.status === 'todo' && t.worker) ctx.onWorkerAssigned?.(t.id, t.worker)
         return `已更新任务 ${t.id}（${t.status}）`
+      })
+  )
+
+  // ---------- 路线图阶段（phase，P-n，TK-182） ----------
+
+  /** 阶段与任务阶段归属的写入：只有 architect 与 task-manager；其他角色只读（triage 也不能写）。 */
+  const assertPhaseWriter = (): void => {
+    const me = callerRole()
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以创建 / 修改路线图阶段，或设置任务的所属阶段；其他角色只读')
+  }
+  const phaseHead = (p: Phase, tasks: Task[]): string => {
+    const g = phaseProgress(p.id, tasks)
+    return `${p.id} [${PHASE_STATUS_LABEL[p.status]}] ${p.title}（order ${p.order}${p.targetDate ? `，目标 ${p.targetDate}` : ''}；任务 ${g.finished}/${g.total} 已收尾）`
+  }
+  const phaseStatus = z.enum(['planned', 'active', 'done', 'archived'])
+
+  server.registerTool(
+    'phase_create',
+    {
+      description:
+        '创建路线图阶段 P-n（仅 architect / task-manager）：title 标题；goal 阶段目标（正文，含退出标准）；order 排序号（越小越靠前，缺省排最后）；status 缺省 planned（同一时间最多一个 active，已有 active 时设 active 会被拒绝）；targetDate（可选，YYYY-MM-DD）',
+      inputSchema: { title: z.string().min(1), goal: z.string().optional(), order: z.number().optional(), status: z.enum(['planned', 'active']).optional(), targetDate: z.string().optional() }
+    },
+    ({ title, goal, order, status, targetDate }) =>
+      guarded(async () => {
+        assertPhaseWriter()
+        const p = await board.createPhase({ title, goal: goal ?? '', order, status, targetDate, actor: session })
+        return `已创建阶段 ${p.id}（${PHASE_STATUS_LABEL[p.status]}，order ${p.order}）`
+      })
+  )
+
+  server.registerTool('phase_list', { description: '列出路线图阶段（按 order 排序）：状态、进度（已收尾任务数 / 总数）。所有角色可读', inputSchema: { status: phaseStatus.optional() } }, ({ status }) =>
+    guarded(async () => {
+      const all = await board.listPhases()
+      const tasks = await board.listTasks()
+      const list = status ? all.filter((p) => p.status === status) : all
+      return list.length === 0 ? '（无阶段）' : list.map((p) => `- ${phaseHead(p, tasks)}`).join('\n')
+    })
+  )
+
+  server.registerTool('phase_get', { description: '读取阶段全文：目标、状态、时间、总结、阶段下任务清单，以及计划内完成 / 计划外插入的统计。所有角色可读', inputSchema: { id: z.string() } }, ({ id }) =>
+    guarded(async () => {
+      const p = await board.getPhase(id)
+      const tasks = await board.listTasks()
+      const lines = [`# ${phaseHead(p, tasks)}`]
+      if (p.startedAt) lines.push(`开始：${p.startedAt}`)
+      if (p.doneAt) lines.push(`完成：${p.doneAt}`)
+      const own = tasks.filter((t) => t.phase === p.id)
+      lines.push(`## 阶段内任务\n${own.length === 0 ? '（无）' : own.map((t) => `- ${t.id} [${t.status}] ${t.priority} ${t.title}`).join('\n')}`)
+      lines.push(`## 统计\n${phaseSummaryText(phaseSummaryStats(p.id, tasks))}`)
+      if (p.summary) lines.push(`## 总结\n${p.summary}`)
+      return `${lines.join('\n\n')}\n\n## 目标\n${p.goal}`
+    })
+  )
+
+  server.registerTool(
+    'phase_update',
+    {
+      description:
+        '更新阶段（仅 architect / task-manager）：title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
+      inputSchema: { id: z.string(), title: z.string().min(1).optional(), goal: z.string().optional(), order: z.number().optional(), status: phaseStatus.optional(), targetDate: z.string().optional(), summary: z.string().optional() }
+    },
+    ({ id, ...patch }) =>
+      guarded(async () => {
+        assertPhaseWriter()
+        const p = await board.updatePhase(id, session, patch)
+        return `已更新阶段 ${p.id}（${PHASE_STATUS_LABEL[p.status]}）`
       })
   )
 
