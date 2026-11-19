@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadSettings, parseSettings, saveSettings } from '../../src/main/settings'
+import { loadSettings, parseSettings, saveSettings, SETTING_EFFECTS } from '../../src/main/settings'
 
 let dir: string
 beforeEach(async () => {
@@ -57,6 +57,13 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ contextWindow: { huge: 1 } }, f)).toThrow('不支持字段 huge')
     expect(() => parseSettings({ contextWindow: 3 }, f)).toThrow('contextWindow 必须是对象')
   })
+  it('hotUpdate（TK-181）：布尔值，未设置为 undefined（默认开启）；立即生效', () => {
+    expect(parseSettings({ hotUpdate: false }, f)).toMatchObject({ hotUpdate: false })
+    expect(parseSettings({}, f).hotUpdate).toBeUndefined()
+    expect(() => parseSettings({ hotUpdate: 'yes' }, f)).toThrow('hotUpdate')
+    expect(SETTING_EFFECTS['hotUpdate']).toBe('immediate')
+  })
+
   it('preventIdleSleep / sleepGuardNotBeforeHours（TK-98）：类型校验', () => {
     expect(parseSettings({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 }, f)).toMatchObject({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 })
     expect(parseSettings({}, f).preventIdleSleep).toBeUndefined()

@@ -426,6 +426,8 @@ export interface AppSettings {
   selfProject?: string
   /** 发布分支前进时是否自动构建、安装并重启（默认 true）；false 时只提示，用户点击后安装 */
   autoUpdate?: boolean
+  /** 只改前端（src/renderer/**）的新版本走热更新：只构建 renderer、各窗口刷新，不打包不重启（默认 true；D-24 / TK-181） */
+  hotUpdate?: boolean
   /** 自更新跟踪的发布分支，默认 "main" */
   releaseBranch?: string
   /** 是否发 macOS 系统通知，默认 true */

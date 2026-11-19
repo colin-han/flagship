@@ -5,6 +5,7 @@ const LABEL: Record<BannerAction, string> = {
   install: '安装',
   retry: '重试',
   restartNow: '立即重启',
+  reloadNow: '立即刷新',
   dismiss: '知道了'
 }
 
@@ -22,6 +23,7 @@ export function UpdateBanner(): React.JSX.Element | null {
     install: () => void install(),
     retry: () => void install(),
     restartNow: () => void relaunch(),
+    reloadNow: () => void relaunch(),
     dismiss: () => void dismiss()
   }
   return (
@@ -37,7 +39,7 @@ export function UpdateBanner(): React.JSX.Element | null {
       </span>
       <span className="update-banner-actions">
         {info.actions.map((a) => (
-          <button key={a} type="button" className={`btn small${a === 'install' || a === 'restartNow' ? ' primary' : ''}`} onClick={run[a]}>
+          <button key={a} type="button" className={`btn small${a === 'install' || a === 'restartNow' || a === 'reloadNow' ? ' primary' : ''}`} onClick={run[a]}>
             {LABEL[a]}
           </button>
         ))}

@@ -21,6 +21,7 @@ import { resolveAppPaths } from './paths'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
 import { writeLaunchOk } from './update/launchState'
+import { clearOverlays, overlayRoot, resolveOverlay } from './update/hotUpdate'
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -51,6 +52,51 @@ function maybeWriteLaunchOk(): void {
 
 const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
 const rendererFile = join(__dirname, '../renderer/index.html')
+/** 数据目录（热更新 overlay 所在）；paths 解析后设置。 */
+let dataDir: string | undefined
+
+/** 当前使用的 renderer 入口：热更新 overlay 有效就用它，否则是 app 包自带的。 */
+function rendererEntry(): { file: string; overlay: boolean } {
+  const ov = dataDir === undefined ? undefined : resolveOverlay(dataDir, BUILD_COMMIT)
+  return ov ? { file: join(ov.dir, 'index.html'), overlay: true } : { file: rendererFile, overlay: false }
+}
+
+/**
+ * 在窗口里加载 renderer（热更新 overlay 优先）。overlay 加载失败（did-fail-load / 文件缺失）时清除 overlay，
+ * 回退到 app 包自带的 renderer，并记录错误（TK-181）。
+ */
+function loadRenderer(win: BrowserWindow, hash?: string): void {
+  const { file, overlay } = rendererEntry()
+  const opts = hash ? { hash } : undefined
+  if (!overlay) {
+    void win.loadFile(file, opts)
+    return
+  }
+  const onFail = (_e: Electron.Event, code: number, desc: string, url: string, isMainFrame: boolean): void => {
+    if (!isMainFrame) return
+    win.webContents.off('did-fail-load', onFail)
+    console.error(`[热更新] overlay 加载失败（${desc}，错误码 ${code}，${url}），回退到 app 自带的界面`)
+    if (dataDir !== undefined) void clearOverlays(dataDir).catch((e: unknown) => console.error('[热更新] 清除 overlay 失败：', errMsg(e)))
+    if (!win.isDestroyed()) void win.loadFile(rendererFile, opts)
+  }
+  win.webContents.on('did-fail-load', onFail)
+  win.webContents.once('did-finish-load', () => win.webContents.off('did-fail-load', onFail))
+  win.loadFile(file, opts).catch((e: unknown) => console.error('[热更新] 加载 overlay 抛出异常：', errMsg(e)))
+}
+
+/** 热更新生效：所有窗口按各自当前的 hash 重新加载 renderer（会话与 app 都不重启；草稿已持久化，TK-68）。 */
+function reloadRenderers(): void {
+  for (const win of [...windows.values(), ...(costWindow ? [costWindow] : [])]) {
+    if (win.isDestroyed()) continue
+    let hash: string | undefined
+    try {
+      hash = new URL(win.webContents.getURL()).hash.slice(1) || undefined
+    } catch {
+      hash = undefined
+    }
+    loadRenderer(win, hash)
+  }
+}
 
 /** 是否为应用自身页面（dev 服务器同源，或打包后的 renderer/index.html）。 */
 function isAppUrl(raw: string): boolean {
@@ -61,7 +107,10 @@ function isAppUrl(raw: string): boolean {
     return false
   }
   if (rendererDevUrl) return u.origin === new URL(rendererDevUrl).origin
-  return u.protocol === 'file:' && u.pathname === pathToFileURL(rendererFile).pathname
+  if (u.protocol !== 'file:') return false
+  if (u.pathname === pathToFileURL(rendererFile).pathname) return true
+  // 热更新 overlay：<数据目录>/renderer-overlay/<提交>/index.html
+  return dataDir !== undefined && u.pathname.startsWith(pathToFileURL(overlayRoot(dataDir)).pathname + '/') && u.pathname.endsWith('/index.html')
 }
 
 /** http(s) 链接交给系统浏览器打开，绝不在带 preload 的窗口里加载外部页面。 */
@@ -182,7 +231,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   if (rendererDevUrl) {
     void win.loadURL(hash ? `${rendererDevUrl}#${hash}` : rendererDevUrl)
   } else {
-    void win.loadFile(rendererFile, hash ? { hash } : undefined)
+    loadRenderer(win, hash)
   }
   win.on('page-title-updated', (e) => e.preventDefault())
   win.on('focus', () => {
@@ -247,7 +296,7 @@ async function openCostWindow(): Promise<void> {
   })
   win.on('page-title-updated', (e) => e.preventDefault())
   if (rendererDevUrl) void win.loadURL(`${rendererDevUrl}#cost`)
-  else void win.loadFile(rendererFile, { hash: 'cost' })
+  else loadRenderer(win, 'cost')
 }
 
 function focusWindow(id: number): void {
@@ -322,6 +371,7 @@ const windowHost: WindowHost = {
     return win !== undefined && !win.isDestroyed() && win.isFocused()
   },
   createWindow,
+  reloadRenderers,
   notify: ({ title, body, onClick }) => {
     if (!Notification.isSupported()) return
     const n = new Notification({ title, body })
@@ -353,6 +403,7 @@ try {
 
 if (settings) {
   const paths = resolveAppPaths({ appDataDir, isPackaged: app.isPackaged, settings })
+  dataDir = paths.dataDir
   // 单实例锁按 userData 生效：dev/prod 数据目录不同，互不影响。必须在申请锁之前设置。
   app.setPath('userData', paths.dataDir)
 

@@ -3,7 +3,7 @@ import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { taskFilterSummary } from '@shared/roles'
 import { isProjectHibernated } from '@shared/hibernate'
-import { versionLabel } from '@shared/version'
+import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { ProjectIconView } from './ProjectIconView'
@@ -774,7 +774,7 @@ export function Sidebar(): React.JSX.Element {
           ＋ 新项目
         </button>
         <div className="app-version" title="版本号与构建提交">
-          {versionLabel()}
+          {versionLabel(undefined, undefined, isHotRenderer(window.location.pathname))}
           {sleepView ? (
             <span className="sleep-guard" title={sleepView.title} data-testid="sleep-guard">
               {' '}

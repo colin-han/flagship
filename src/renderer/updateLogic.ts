@@ -3,7 +3,7 @@ import type { UpdateState } from '@shared/ipc'
 
 export const shortSha = (sha: string): string => sha.slice(0, 7)
 
-export type BannerAction = 'install' | 'retry' | 'restartNow' | 'dismiss'
+export type BannerAction = 'install' | 'retry' | 'restartNow' | 'reloadNow' | 'dismiss'
 
 export interface BannerInfo {
   /** 样式：普通 / 失败 */
@@ -27,8 +27,22 @@ export function describeUpdate(state: UpdateState, blocked: boolean): BannerInfo
     case 'available':
       return { tone: 'info', text: `${state.branch} 有 ${state.behind} 个新提交，可安装新版本`, actions: ['install'] }
     case 'building':
-      return { tone: 'info', text: `正在构建新版本 ${shortSha(state.head)}…`, logFile: state.logFile, actions: [] }
+      return {
+        tone: 'info',
+        text: state.hot
+          ? `正在构建界面更新 ${shortSha(state.head)}（热更新，不重启 app）…`
+          : `正在构建新版本 ${shortSha(state.head)}…${state.fullReason ? `（完整安装：${state.fullReason}）` : ''}`,
+        logFile: state.logFile,
+        actions: []
+      }
+    case 'hotUpdated':
+      return { tone: 'info', text: `界面已更新到 v${state.version}（热更新）`, actions: ['dismiss'] }
     case 'installed':
+      if (state.hot) {
+        return state.autoRestart
+          ? { tone: 'info', text: blocked ? '界面更新已就绪，提交当前输入后将自动刷新（不重启 app）' : '界面更新已就绪，正在刷新…', logFile: state.logFile, actions: [] }
+          : { tone: 'info', text: '界面更新已就绪，刷新后生效（不重启 app）', logFile: state.logFile, actions: ['reloadNow'] }
+      }
       return state.autoRestart
         ? {
             tone: 'info',
