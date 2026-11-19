@@ -124,5 +124,6 @@ export const IPC_PUSH = {
   openRestartDialog: 'flagship:push:openRestartDialog',
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',
+  toggleShortcuts: 'flagship:push:toggleShortcuts',
   loadingStage: 'flagship:push:loadingStage'
 } as const

@@ -3,14 +3,13 @@ import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
 import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
 import { Markdown } from './Markdown'
-import { KbdHint } from './KbdHint'
 import { useFocusRequest } from '../useFocusRequest'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { autoGrowHeight, composerKeyAction, composerPlaceholder, SEND_BUTTON_TITLE, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { autoGrowHeight, composerKeyAction, composerPlaceholder, SEND_BUTTON_KEYS, SEND_BUTTON_TITLE, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { canMoveInput, movedInputs } from '@shared/moveInput'
 import { isReplyable, replyIndex, replyToOf } from '@shared/reply'
 import { ProjectIconView } from './ProjectIconView'
@@ -586,7 +585,6 @@ export function MainEntry(): React.JSX.Element {
         )}
       </div>
       <div className="composer">
-        <KbdHint keys="⌘E" className="kbd-hint-float" />
         {reply ? (
           <div className="reply-bar" data-testid="reply-bar">
             <span className="reply-bar-text">
@@ -659,7 +657,7 @@ export function MainEntry(): React.JSX.Element {
         />
         <button type="button" className="btn primary" title={SEND_BUTTON_TITLE} disabled={sending || !draft.trim()} onClick={() => void submit()}>
           {project ? <ProjectIconView project={project} size={16} /> : null}
-          发送 <span className="send-hint">Cmd+Enter</span>
+          发送 <span className="send-hint">{SEND_BUTTON_KEYS}</span>
         </button>
       </div>
     </div>

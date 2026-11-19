@@ -468,6 +468,10 @@ if (settings) {
         onOpenSettings: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) windowHost.send(id, IPC_PUSH.openSettings)
+        },
+        onShowShortcuts: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) windowHost.send(id, IPC_PUSH.toggleShortcuts)
         }
       })
       app.on('activate', () => {

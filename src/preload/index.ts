@@ -121,6 +121,7 @@ const api: FlagshipApi = {
   onRestartGate: (cb) => subscribe(IPC_PUSH.restartGate, cb),
   getRestartGate: () => ipcRenderer.invoke(IPC.getRestartGate),
   onOpenSettings: (cb) => subscribe(IPC_PUSH.openSettings, cb),
+  onToggleShortcuts: (cb) => subscribe(IPC_PUSH.toggleShortcuts, cb),
   getSettings: () => ipcRenderer.invoke(IPC.getSettings),
   updateSettings: (patch) => ipcRenderer.invoke(IPC.updateSettings, patch),
   getPendingDetail: () => ipcRenderer.invoke(IPC.getPendingDetail),

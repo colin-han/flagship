@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoGrowHeight, composerKeyAction, composerPlaceholder, formatPaths, hasPlaceholder, insertAtCaret, nextImageNumber, quotePath, removePlaceholder, syncAttachments } from '../../src/renderer/composerLogic'
+import { autoGrowHeight, composerKeyAction, composerPlaceholder, formatPaths, hasPlaceholder, insertAtCaret, nextImageNumber, quotePath, removePlaceholder, SEND_BUTTON_KEYS, syncAttachments } from '../../src/renderer/composerLogic'
 
 describe('quotePath / formatPaths：路径引号规则', () => {
   it('普通路径原样；含空格 / 引号 / 反斜杠加双引号并转义', () => {
@@ -72,6 +72,9 @@ describe('主入口按键（TK-150）', () => {
     expect(composerKeyAction(k('Tab'), true)).toBe('pick')
     expect(composerKeyAction(k('Enter', { metaKey: true }), true)).toBe('pick')
     expect(composerKeyAction(k('Tab'), false)).toBe('default')
+  })
+  it('发送按钮用 ⌘↩ 图标', () => {
+    expect(SEND_BUTTON_KEYS).toBe('⌘↩')
   })
   it('占位文字写明 Markdown 与 Cmd+Enter', () => {
     expect(composerPlaceholder('Flagship')).toContain('支持 Markdown')
