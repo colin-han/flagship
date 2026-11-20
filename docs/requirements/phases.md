@@ -42,7 +42,7 @@
 | 属于 `planned`（未来）阶段 | 不派单、不可认领，watchdog 不把它算作停滞任务 |
 | **P0**（不论属于哪个阶段） | 总是立即派单，排在最前 |
 
-现有的依赖（dependsOn）、挂起（blocked）、暂停（notBefore）、执行时段规则都不变，与阶段规则叠加生效。
+现有的依赖（dependsOn）、挂起（blocked）、暂停（notBefore）、执行时段规则都不变，与阶段规则叠加生效。派单规则见 [dispatch.md](dispatch.md)。
 
 未来阶段里的任务要提前做时，有两种办法：
 
