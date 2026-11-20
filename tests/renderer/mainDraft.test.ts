@@ -119,3 +119,16 @@ describe('引用回复草稿（TK-147）', () => {
     expect(parseDraft('{"text":"a"}')).toMatchObject({ text: 'a' })
   })
 })
+
+describe('草稿里的目标对象（TK-230）', () => {
+  const target = { kind: 'discussion', id: 'D-36', title: '主入口 @' } as const
+  it('只有目标对象也不是空草稿，序列化后可恢复', () => {
+    const d: MainDraft = { ...EMPTY_MAIN_DRAFT, target }
+    expect(isEmptyDraft(d)).toBe(false)
+    expect(parseDraft(serializeDraft(d))?.target).toEqual(target)
+  })
+  it('编号与类型不符 / 缺字段的目标被丢弃', () => {
+    expect(parseDraft(JSON.stringify({ text: 'x', target: { kind: 'task', id: 'D-1', title: 't' } }))?.target).toBeUndefined()
+    expect(parseDraft(JSON.stringify({ text: 'x', target: { kind: 'task', id: 'TK-1' } }))?.target).toBeUndefined()
+  })
+})

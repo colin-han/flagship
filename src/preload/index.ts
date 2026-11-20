@@ -33,6 +33,7 @@ const api: FlagshipApi = {
   openClaudeMemoryDir: (role) => ipcRenderer.invoke(IPC.openClaudeMemoryDir, role),
   saveMemory: (role, content, version) => ipcRenderer.invoke(IPC.saveMemory, role, content, version),
   resendInput: (inputSeq) => ipcRenderer.invoke(IPC.resendInput, inputSeq),
+  sendToObject: (kind, id, text, attachments) => ipcRenderer.invoke(IPC.sendToObject, kind, id, text, attachments),
   sendUserInput: (text, attachments, projectConfirmed, replyToSeq) => ipcRenderer.invoke(IPC.sendUserInput, text, attachments, projectConfirmed, replyToSeq),
   saveAttachment: (data, mime) => ipcRenderer.invoke(IPC.saveAttachment, data, mime),
   readAttachment: (path) => ipcRenderer.invoke(IPC.readAttachment, path),

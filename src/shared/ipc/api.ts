@@ -7,6 +7,7 @@ import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuer
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
+import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
 import type { ProjectTerms } from '../crossProject'
 import type { QuestionVersion } from '../discussionLog'
@@ -49,6 +50,8 @@ export interface FlagshipApi {
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   /** projectConfirmed：用户已确认目标项目；replyToSeq：回复主入口里的某条消息（TK-147），默认送给原消息发送者 */
   sendUserInput(text: string, attachments?: Attachment[], projectConfirmed?: boolean, replyToSeq?: number): Promise<void>
+  /** 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：讨论 = 以用户身份回复；任务 = 留言；阶段 = 交 architect（首行 `[关于阶段 P-n]`）；不经防发错项目检查 */
+  sendToObject(kind: MentionObjectKind, id: string, text: string, attachments?: Attachment[]): Promise<void>
   /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
   costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
   /** 按任务汇总，附调度开销 / 需求与架构 / 未归属。 */

@@ -98,6 +98,7 @@ export function findUndelivered(
   const { routes } = buildRouting(events)
   return events.filter((e) => {
     if (e.kind !== 'user_input' || routes.has(e.seq)) return false
+    if (e.targetRef !== undefined && e.mentions === undefined) return false // 直接投递到讨论 / 任务的消息（TK-230）不经 triage，没有转发记录
     const sent = Date.parse(e.ts)
     if (Number.isNaN(sent) || now - sent > windowMs) return false
     const attempt = lastAttempt(events, e)
