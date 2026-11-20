@@ -23,6 +23,8 @@ interface UiState {
   projects: ProjectConfig[]
   /** 已启动项目的 slug 集合（TK-180 / TK-186；编号顺序用 orderStartedProjects 按显示名排） */
   startedProjects: string[]
+  /** 派单引擎对 todo 任务的等待原因：项目 slug → 任务号 → 原因（D-32） */
+  dispatchWaits: Record<string, Record<string, string>>
   currentSlug: string | null
   sessions: SessionRuntime[]
   events: FlagshipEvent[]
@@ -205,6 +207,7 @@ export const useStore = create<UiState>((set, get) => {
   return {
     projects: [],
     startedProjects: [],
+    dispatchWaits: {},
     currentSlug: null,
     sessions: [],
     events: [],
@@ -370,6 +373,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onRestartGate((restartGate) => set({ restartGate })),
         api.onSleepGuard((sleepGuard) => set({ sleepGuard })),
         api.onStartedProjects((startedProjects) => set({ startedProjects })),
+        api.onDispatchWaits(({ slug, waits }) => set((s) => ({ dispatchWaits: { ...s.dispatchWaits, [slug]: waits } }))),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
@@ -406,6 +410,10 @@ export const useStore = create<UiState>((set, get) => {
             .getAppLocation()
             .then((appLocation) => set({ appLocation }))
             .catch(() => undefined) // 取不到就不显示横幅
+          void api
+            .getDispatchWaits()
+            .then((dispatchWaits) => set({ dispatchWaits }))
+            .catch(() => undefined) // 取不到就先用本地推算，推送到来后会补上
           void api
             .listStartedProjects()
             .then((startedProjects) => set({ startedProjects }))

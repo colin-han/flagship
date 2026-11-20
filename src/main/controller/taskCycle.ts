@@ -1,3 +1,4 @@
+import { IPC_PUSH } from '../../shared/ipc'
 import { isWorker } from '../../shared/roles'
 import { isPhaseComplete, phaseProgress, sortPhases } from '../../shared/phases'
 import { isProjectHibernated } from '../../shared/hibernate'
@@ -28,6 +29,11 @@ export class TaskCycleService {
   private readonly idleSince = new Map<string, number>()
   /** 项目 → 最近一轮的等待原因（任务号 → 原因），供界面显示 */
   readonly waits = new Map<string, DispatchPlan['waits']>()
+
+  /** 全部项目当前的等待原因（slug → 任务号 → 原因），给新打开的窗口取初值（D-32） */
+  allWaits(): Record<string, DispatchPlan['waits']> {
+    return Object.fromEntries(this.waits)
+  }
   private checkingSchedules = false
   private checkingSchedulers = false
   schedulerTimer: ReturnType<typeof setInterval> | undefined
@@ -238,7 +244,9 @@ export class TaskCycleService {
       }
     })
     const plan = planDispatch({ now, tasks, phases, workers, maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent })
+    const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
     this.waits.set(slug, plan.waits)
+    if (JSON.stringify(plan.waits) !== prevWaits) this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits: plan.waits })
     // 3. 派发：app 代 worker 认领，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
     for (const a of plan.assignments) {
       try {

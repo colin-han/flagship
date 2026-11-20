@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { TaskTimingPatch } from '../../shared/ipc'
+import type { TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
 import { checkReleases } from '../project/releaseTracking'
 import { effectiveReleaseBranch } from '../../shared/release'
 import { DELIVERY_PENDING, deliveredTo, userCommentMessage } from '../../shared/comments'
@@ -70,6 +70,18 @@ export class ReleaseGitService {
     await ctx.board.updateTask(taskId, USER, {
       ...(patch.schedule !== undefined ? { schedule: patch.schedule } : {}),
       ...(patch.notBefore !== undefined ? { notBefore: patch.notBefore ?? '' } : {})
+    })
+  }
+
+  /** 用户在任务详情里修改复杂度 / 确定性 / 用户在等（D-32）：校验与写进展由 BoardStore 负责；改完立即触发一轮派单。 */
+  async updateTaskDispatch(windowId: WindowId, taskId: string, patch: TaskDispatchPatch): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const t = await ctx.board.getTask(taskId)
+    if (t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled') throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改复杂度 / 确定性`)
+    await ctx.board.updateTask(taskId, USER, {
+      ...(patch.complexity !== undefined ? { complexity: patch.complexity } : {}),
+      ...(patch.clarity !== undefined ? { clarity: patch.clarity } : {}),
+      ...(patch.expedite !== undefined ? { expedite: patch.expedite } : {})
     })
   }
 

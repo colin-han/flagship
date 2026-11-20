@@ -400,6 +400,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .row-subline { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .row-subline > .task-chip, .row-subline > /* 真实模型（TK-89）：还没有数据时用淡色显示配置值；与配置不符时橙色 ⚠ */
 .row-model.dim { opacity: 0.55; }
+.tier-tag { margin-left: 4px; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; color: var(--text-dim); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
+.tier-strong { color: var(--accent); border-color: var(--accent); }
 .model-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
 .model-mismatch { color: var(--orange); margin-left: 3px; cursor: help; }
 .ctx-text { flex: none; }
@@ -636,10 +638,11 @@ button, select, textarea { font: inherit; color: inherit; }
 .tag-waiting { color: var(--text-dim); opacity: 0.8; }
 
 /* 任务详情：执行时段 / 不早于编辑（TK-106） */
-.task-timing, .task-block { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.task-timing, .task-block, .task-dispatch { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .timing-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .timing-row > span { flex: none; width: 56px; color: var(--text-dim); }
-.timing-row > input { flex: 1; min-width: 0; }
+.timing-row > input:not([type='checkbox']), .timing-row > select { flex: 1; min-width: 0; }
+.dispatch-wait { color: var(--text); }
 .claude-memory-item { margin: 4px 0; border: 1px solid var(--border, rgba(128,128,128,.3)); border-radius: 4px; padding: 4px 8px; }
 .claude-memory-item > summary { cursor: pointer; }
 .link-btn { background: none; border: none; padding: 0; color: var(--accent, #4a8cff); cursor: pointer; text-decoration: underline; }
@@ -826,6 +829,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .prio-mark.prio-P0, .prio-mark.prio-P1 { height: auto; margin-top: 1px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 15px; }
 .prio-mark.prio-P0 { background: color-mix(in srgb, var(--red) 25%, transparent); color: var(--red); }
 .prio-mark.prio-P1 { background: color-mix(in srgb, var(--orange) 22%, transparent); color: var(--orange); }
+.expedite-mark { flex: none; color: var(--orange); font-size: 12px; line-height: 15px; cursor: help; }
 .task-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 3px; color: var(--text-dim); font-size: 11px; }
 .status-alert { color: var(--red); border-color: var(--red); }
 .status-warn { color: var(--orange); border-color: var(--orange); }

@@ -17,7 +17,7 @@ import type { SettingsView } from './settings'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
-import type { PhaseCreateInput, PhaseUpdatePatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, SessionAction, Unsubscribe } from './project'
+import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, SessionAction, Unsubscribe } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 export interface FlagshipApi {
@@ -103,6 +103,10 @@ export interface FlagshipApi {
   markTaskReleased(taskId: string): Promise<void>
   /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
+  /** 用户在任务详情修改复杂度 / 确定性 / 用户在等（D-32）：不受角色限制；后端写进展与事件，并触发一轮派单 */
+  updateTaskDispatch(taskId: string, patch: TaskDispatchPatch): Promise<void>
+  /** 派单引擎当前对各项目 todo 任务的等待原因（slug → 任务号 → 原因）；之后的变化经 onDispatchWaits 推送 */
+  getDispatchWaits(): Promise<Record<string, Record<string, string>>>
   /** 用户在任务详情挂起 / 解除挂起（TK-159）：waitFor 为 null 解除；否则挂起并记录等待的讨论 / 原因 */
   setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string } | null): Promise<void>
   /** 路线图阶段（TK-182）：列表 / 阶段统计（计划内完成 vs 计划外插入）/ 创建 / 修改 / 开始阶段（已有 active 阶段时拒绝）/ 设置任务所属阶段（null=回到"随时"通道） */
@@ -216,6 +220,7 @@ export interface FlagshipApi {
   onReleaseStatus(cb: (state: ReleaseState) => void): Unsubscribe
   /** 设置变化（来自任一窗口的保存） */
   onStartedProjects(cb: (slugs: string[]) => void): Unsubscribe
+  onDispatchWaits(cb: (m: DispatchWaitsPush) => void): Unsubscribe
   onSettingsChanged(cb: (view: SettingsView) => void): Unsubscribe
   /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */
   onRestartGate(cb: (view: GateView) => void): Unsubscribe

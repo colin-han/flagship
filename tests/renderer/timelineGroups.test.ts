@@ -303,3 +303,17 @@ describe('groupTimeline pinned（TK-144）', () => {
     expect(groupTimeline(evs, (e) => e.seq === 2).map((i) => i.type)).toEqual(['group', 'event', 'group'])
   })
 })
+
+describe('派单事件按普通事件折叠显示（D-32 / TK-204）', () => {
+  it('“TK-n → worker-2（标准档，刚好够格）”不展开、不高亮：与相邻普通事件合成一个折叠组，没有告警级别', () => {
+    reset()
+    const dispatch = ev('task_updated', '派单 TK-9 → worker-2（标准档，刚好够格）', 'TK-9')
+    const events = [ev('user_input'), ev('task_created', '创建任务', 'TK-9'), dispatch, ev('post_to_user')]
+    const items = groupTimeline(events)
+    expect(items.map((i) => i.type)).toEqual(['event', 'group', 'event'])
+    const group = items[1]
+    expect(group.type === 'group' && group.events.map((e) => e.seq)).toContain(dispatch.seq)
+    expect(group.type === 'group' && group.summary.alert).toBe(false)
+    expect(classifyEvents(events).has(dispatch.seq)).toBe(false)
+  })
+})
