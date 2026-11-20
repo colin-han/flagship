@@ -76,6 +76,49 @@ export class PatrolService {
     return results.includes(true) ? true : undefined
   }
 
+  /** 任一仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：认领时检测分支撞名）。 */
+  async branchExists(slug: string, branch: string): Promise<boolean> {
+    const ctx = this.h.contexts.get(slug)
+    if (!ctx) return false
+    const git = this.h.deps.update?.git ?? defaultGit
+    for (const dir of await this.repoDirs(ctx.cfg.repoPath)) {
+      try {
+        await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+        return true
+      } catch {
+        // 该仓库没有这个分支
+      }
+    }
+    return false
+  }
+
+  /**
+   * 合并提交是否已在项目主工作分支里（TK-202）：任一仓库里该提交存在且是主工作分支的祖先 → true；
+   * 存在但都不是祖先 → false；所有仓库都没有这个提交（或无法判断）→ undefined。
+   */
+  async commitMerged(slug: string, commit: string): Promise<boolean | undefined> {
+    const ctx = this.h.contexts.get(slug)
+    if (!ctx) return undefined
+    const git = this.h.deps.update?.git ?? defaultGit
+    const results: Array<boolean | undefined> = []
+    for (const dir of await this.repoDirs(ctx.cfg.repoPath)) {
+      try {
+        await git(dir, ['cat-file', '-e', `${commit}^{commit}`])
+      } catch {
+        results.push(undefined)
+        continue
+      }
+      try {
+        await git(dir, ['merge-base', '--is-ancestor', commit, ctx.cfg.mainBranch])
+        results.push(true)
+      } catch (e) {
+        results.push((e as { code?: unknown }).code === 1 ? false : undefined)
+      }
+    }
+    if (results.includes(true)) return true
+    return results.includes(false) ? false : undefined
+  }
+
   startWatchdog(): void {
     const sec = { ...DEFAULT_WATCHDOG, ...this.h.deps.settings.watchdog }.intervalSec
     this.watchdogTimer ??= setInterval(() => void this.runWatchdog(), sec * 1000)

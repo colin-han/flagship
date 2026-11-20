@@ -265,6 +265,7 @@ export class AppController {
       updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.patrol.branchMerged(slug, branch),
+      commitMerged: (slug, commit) => this.patrol.commitMerged(slug, commit),
       branchCommitAt: (slug, branch) => this.patrol.branchCommitAt(slug, branch),
       notifyTaskManager: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
@@ -396,6 +397,7 @@ export class AppController {
       sessions: ctx.sessions,
       memory: ctx.memory,
       onMemoryChanged: (role) => void this.memories.refreshPromptOf(ctx, role),
+      branchExists: (branch) => this.patrol.branchExists(ctx.cfg.slug, branch),
       resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.releaseGit.gitDeps()),
       autoRestartStale: () => this.staleLogin.autoRestartStale(),
       restartSessions: (o) => this.workers.restartSessionsOf(ctx, { ...o, actor: session }),

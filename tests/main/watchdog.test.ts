@@ -547,6 +547,20 @@ describe('任务状态一致性巡检 (TK-49)', () => {
     })
   })
 
+  describe('merged 任务按 mergeCommit 判定（TK-202）', () => {
+    it('分支 ref 被移走 / 覆盖，但 mergeCommit 已在主工作分支里：不告警；mergeCommit 不在主分支则仍按分支判定', async () => {
+      const h = th([task('TK-1', 'merged', { mergeCommit: 'abc1234' }), task('TK-2', 'merged', { mergeCommit: 'def5678' })], [session('worker-1', 'idle')], {
+        commitMerged: async (_slug, c) => (c === 'abc1234' ? true : undefined)
+      })
+      h.merged.set('task/TK-1', false) // 分支被另一个项目的同名分支覆盖，已不是主分支的祖先
+      h.merged.set('task/TK-2', false)
+      await tick(h, 1)
+      expect(labels(h)).toEqual(['已合并的任务不在主工作分支'])
+      expect(h.reports[0].detail).toContain('TK-2')
+      expect(h.reports.some((r) => r.detail.includes('TK-1'))).toBe(false)
+    })
+  })
+
   describe('留痕与去重', () => {
     it('首次告警在相关任务上追加备注（actor 为 flagship-watchdog），持续存在不重复追加', async () => {
       const h = th([task('TK-1', 'review')], [session('worker-1', 'idle')])

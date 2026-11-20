@@ -54,6 +54,8 @@ export interface ToolContext {
   projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
   moveInput?: (inputSeq: number, targetSlug: string) => Promise<string>
+  /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
+  branchExists?: (branch: string) => Promise<boolean>
   /** 当前项目 slug（TK-178，misdirect_log 记录 current 用） */
   currentSlug?: string
 }
@@ -88,6 +90,21 @@ const taskStatus = z.enum([
 ])
 /** task_update 可设置的状态：released 只能由 app 根据 git 事实触发。 */
 const updatableStatus = taskStatus.exclude(['released'])
+
+/**
+ * 新任务的分支名（TK-202）：两个项目共用同一仓库时任务编号各自独立，中文标题的 slug 又都是 item，
+ * 会撞出同名分支并互相覆盖。基础名已存在就依次换 `<基础名>-<项目 slug>`、`…-2`、`…-3`，绝不复用别人的分支。
+ */
+export async function freeBranchName(base: string, projectSlug: string, exists?: (branch: string) => Promise<boolean>): Promise<string> {
+  if (!exists || !(await exists(base))) return base
+  const withProject = `${base}-${projectSlug}`
+  if (!(await exists(withProject))) return withProject
+  for (let i = 2; i < 100; i++) {
+    const c = `${withProject}-${i}`
+    if (!(await exists(c))) return c
+  }
+  throw new Error(`无法为 ${base} 生成不冲突的分支名`)
+}
 
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
@@ -371,7 +388,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const me = ctx.project.sessions.find((s) => s.role === callerRole())
         if (me && isWatcher(me)) throw new Error('watcher 不认领任务：你只处理 [flagship-watch] 批次，需要修复的问题用 task_create 建任务交给 worker')
         const current = await board.getTask(id)
-        const branch = `task/${id}-${slugify(current.title)}`
+        const branch = current.branch ?? (await freeBranchName(`task/${id}-${slugify(current.title)}`, ctx.project.slug, ctx.branchExists))
         const t = await board.claimTask(id, session, branch)
         const hint = claimCommentHint(t.id, t.comments)
         if (hint) await board.markCommentsDelivered(t.id, session).catch(() => undefined)
