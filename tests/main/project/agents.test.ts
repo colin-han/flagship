@@ -43,7 +43,7 @@ describe('buildAgentEntries / agentListText', () => {
     const text = agentListText(e)
     expect(text).toContain('状态：busy（异常：疑似卡住：10 分钟无输出）')
     expect(text).toContain('状态：failed（需要登录）')
-    expect(text).toContain('- ui：`p-ui`｜职责：通用（标准档）｜状态：idle｜闲置：是')
+    expect(text).toContain('- ui：`p-ui`｜职责：通用（M 档）｜状态：idle｜闲置：是')
   })
 
   it('没有会话时给出提示', () => {

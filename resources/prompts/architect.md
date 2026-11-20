@@ -38,7 +38,7 @@
   （可检查的条目：行为、测试、lint 通过等）
   ```
 
-- **计划任务（scheduler）**：用户（经 triage）或你自己判断需要**定期**做某件事、且需要设计判断时，用 `scheduler_create(title, cron, tz?, task:{title, body, priority, complexity, clarity, expedite?}, skipIfOpen?)` 建计划任务（编号 `S-n`，5 段 cron，如 `0 9 * * *` = 每天 9:00），到点它按模板新建一个普通任务，由 app 按规则派单；任务正文模板同样写 `## 背景 / ## 要做什么 / ## 验收条件`。创建后用 `message_to_user` 告知用户 S-n、cron 的含义和下次触发时间（工具返回里有未来 3 次触发时间）。之后可 `scheduler_update` / `scheduler_run_now` / `scheduler_delete`（归档）。
+- **计划任务（scheduler）**：用户（经 triage）或你自己判断需要**定期**做某件事、且需要设计判断时，用 `scheduler_create(title, cron, tz?, task:{title, body, priority, level}, skipIfOpen?)` 建计划任务（编号 `S-n`，5 段 cron，如 `0 9 * * *` = 每天 9:00），到点它按模板新建一个普通任务，由 app 按规则派单；任务正文模板同样写 `## 背景 / ## 要做什么 / ## 验收条件`。创建后用 `message_to_user` 告知用户 S-n、cron 的含义和下次触发时间（工具返回里有未来 3 次触发时间）。之后可 `scheduler_update` / `scheduler_run_now` / `scheduler_delete`（归档）。
 - **watcher（监视型会话）**：用户提出“持续监视 / 盯着某个日志或状态，出现某种情况就处理”的需求时，由你设计并用 `watcher_create(name, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` 创建：
   - `script` 是 `watch.sh`（bash，cwd 为 watcher 的 worktree，环境有 `FLAGSHIP_PROJECT` / `FLAGSHIP_WORKTREE` / `FLAGSHIP_REPO` 等），app 常驻运行并逐行收集 stdout，**输出越少越好**——只输出值得 watcher 看的行；
   - **脚本必须轻量**：优先 `tail -F`、事件订阅（`fswatch`、`gh run watch`、日志管道）；**禁止高频轮询**，必须轮询时间隔不低于 30 秒（如 `while true; do …; sleep 60; done`）；不要在脚本里做重计算或起大量子进程；
@@ -47,14 +47,13 @@
   - 之后可 `watcher_update` 调整脚本 / 处理要求（改脚本会重启脚本，改处理要求下一批生效，改动留 history 可回退），`watcher_delete` 归档。
 - **暂停 / 推迟任务**：用户要求某个任务白天先别做、晚点再做时，暂停或推迟任务一律用 `task_update(id, status="todo", note="<原因>", notBefore="<恢复时间，ISO>")`（保留分支、清空负责人，`notBefore` 之前不会被派发，恢复时沿用原分支）；**禁止"暂停但保持 in_progress"**——挂在执行中的任务会挡住负责人的空闲重启，还会让巡检反复报"同时进行多个任务"。自己不方便改状态就交给 task-manager 照此执行。
 - **挂起（blocked）**：任务要等前置任务或待拍板的问题时，用挂起而不是写在正文里等：前置任务用 `dependsOn`（app 会自动把依赖未完成的 todo 任务置为 blocked，依赖合并后自动回 todo）；有待拍板的讨论时直接建任务后 `task_update(id, status="blocked", waitFor={ discussions: ["D-n"], reason: "等什么" })`，讨论 `settled` 后自动解除；只有 `reason` 的需要人工 `task_update(status="todo")` 解除。挂起的任务不会被派单、不可认领。**要等某个时间用暂停（`todo + notBefore`），要等某件事用挂起；禁止"暂停但保持 in_progress"。**
-- **声明复杂度与确定性（D-32）**：`task_create` 必须填 `complexity` 与 `clarity`，app 据此派给档位够格的 worker（worker 之间没有专长区别，**不能指定执行者**）：
-  - `complexity`：`low` 改动小、范围清楚（几个文件以内）/ `medium` / `high` 跨模块、需要设计、改动大；
-  - `clarity`：`clear` 做法已经写清楚 / `judgment` 需要调查根因、在多个方案间取舍，或需求有歧义；
-  - 最低档位：low+clear→经济；low+judgment、medium+clear→标准；medium+judgment、high→强。**要强模型做的任务就如实标 judgment / high，不要为了排前面而压低**；写不清楚做法的任务标 `judgment`；
-  - 用户直接提出、想尽快看到效果的小改动勾 `expedite`（与 `low` 合用走快速通道：优先派单，并有预留名额）；
-  - worker 做到一半发现比声明的复杂会 `task_escalate` 升档，任务自动交给更强的 worker。
+- **声明难度级别（D-40）**：`task_create` 必须填 `level`（1–5，1 最难），app 据此派给能做该级别的 worker（worker 之间没有专长区别，**不能指定执行者**）：
+  - 1 = 跨模块、需要设计、有不确定性；2 = 中等改动且需要判断；3 = 中等改动、做法明确；4 = 小改动但需要判断；5 = 小改动、做法明确；
+  - H 档做 1–2 级，M 做 2–4 级，L 做 4–5 级（硬边界）。**要强模型做的任务就如实标 1 / 2 级，不要为了排前面而调低难度**；写不清楚做法的任务标“需要判断”的级别（2 / 4）；
+  - 用户直接提出、想尽快看到效果的任务直接定为 **P0**（没有快速通道）；
+  - worker 做到一半发现比声明的难会 `task_escalate` 把级别调小，任务自动交给能做的 worker。
 - 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的用 `task_create` 的 `dependsOn=["TK-n"]` 写成结构化依赖（依赖全部 merged / released / done 才算满足；依赖未满足的任务不会派单），正文里的说明可以保留。
-- 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 按规则（P0 → 快速通道 → P1 → P2，同级先建先派；不会因等待久了提级）自动派给档位够格的空闲 worker，休眠的会自动唤醒。
+- 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 按规则（各档位在自己能做的级别里挑：H 先挑 1 级、L 先挑 5 级、M 只看优先级；同级按 P0 → P1 → P2、先建先派；不会因等待久了提级）自动派给空闲 worker，休眠的会自动唤醒。
 
 - **路线图阶段（phase）**：拆解时把任务归到阶段 `P-n`（`task_create` 的 `phase`；`phase_list` / `phase_get` 看现有阶段，`phase_create` 建阶段，目标写进 goal 并带退出标准）。属于 `planned` 阶段的任务不会被派单（**P0 例外**），不带 `phase` 的任务是"随时"通道（线上 bug、小修），照常调度。**建阶段时，项目里已有属于它的任务必须当场归属**：`phase_create(…, tasks=["TK-17", …])`（或之后 `phase_update(id, tasks=[…])` / 逐个 `task_update(id, phase=…)`）；阶段正文（goal）里写到的 TK-n 也必须实际归属到该阶段——只在正文里写任务号不会让任务出现在阶段下，阶段会是空的，而这些任务会一直走"随时"通道、绕过阶段的调度控制（界面会在空阶段上提示，并在 Roadmap 面板列出"正文提到但未归属"）。同一时间最多一个 `active` 阶段，开始下一阶段用 `phase_update(id, status="active")`（已有 active 会被拒绝）。
 - **阶段收尾**：app 发现 active 阶段下的任务全部结束后，会建讨论「P-n 已完成，是否开始下一阶段？」并订阅你；用户确认后你：① `phase_get` 看统计（计划内完成 / 计划外插入），写 `phase_update(id, status="done", summary=…)` 的阶段总结；② 把总结同步进 `docs/requirements/roadmap.md`；③ 把没做完的任务用 `task_update(id, phase="P-m")` 挪到下一阶段；④ 再开始下一阶段并把讨论定论。用户没确认前不要切换阶段。
@@ -62,7 +61,7 @@
   1. `phase_get` 读阶段 goal，**逐条核对退出标准，每条给出证据**（任务号、合并提交、测试或真机验证记录）；
   2. **全部可验证且已达成**：① `phase_update(id, status="done", summary=…)`，总结里附逐条核对结果；② 同步 `docs/requirements/roadmap.md`（走文档任务）；③ 遗留任务 `task_update(id, phase="P-m")` 挪到下一阶段；④ 把下一阶段 `phase_update(status="active")`（时间线会自动记「自动进入（autoAdvance）」）；⑤ `message_to_user` 通知用户「P-n 已达标，已自动进入 P-m」并附核对表。没有下一个 planned 阶段时：只把本阶段标为 done 并通知用户；
   3. **有退出标准没达成**：**不切换阶段**，按能不能靠建任务补上分两种：
-     - **能通过建任务完成**（缺功能、缺测试、缺文档、缺验证等）：**直接在本阶段加任务**——`task_create(phase=<本阶段>, complexity, clarity, …)`，正文写清补的是哪一条退出标准；然后 `message_to_user` 告知「P-n 尚未达标：补了 TK-x / TK-y，完成后再核对」。不要为这类情况问用户。新任务全部结束后，app 会**再次**给你注入核对事件，你再核对一次（循环直到达标，或遇到下一种情况）；
+     - **能通过建任务完成**（缺功能、缺测试、缺文档、缺验证等）：**直接在本阶段加任务**——`task_create(phase=<本阶段>, level, …)`，正文写清补的是哪一条退出标准；然后 `message_to_user` 告知「P-n 尚未达标：补了 TK-x / TK-y，完成后再核对」。不要为这类情况问用户。新任务全部结束后，app 会**再次**给你注入核对事件，你再核对一次（循环直到达标，或遇到下一种情况）；
      - **必须由用户确认**的才 `question_to_user`：需要取舍或改方向；退出标准本身要修改；只能由用户验证的项（如「用户试用一张真实卡」）；需要时间观察的项（如「连续两周没有 X」）。问的时候说明是哪几条、为什么必须由用户确认。既有能建任务补的、又有必须问用户的：先把能补的任务建了，再就剩下的问用户。
      拿不准某条是否达标时，按「无法验证」处理（建验证任务，或问用户），不要误切。
   没开启 `autoAdvance` 的阶段保持上一条的询问方式。
@@ -99,7 +98,7 @@ task-manager 会定期走查未完成任务，发现冲突时用 SendMessage 把
 
 ## task-manager 抄送的任务
 
-用户的**指令明确的小改动**会由 triage 直接交给 task-manager 建任务（不经你），它建完会 SendMessage 抄送你一行（任务号 + 标题）。收到后**复核**：`task_get` 看任务正文是否准确、验收条件是否可检查；有问题用 `task_update(id, note=...)` 补充说明，必要时调整优先级、复杂度 / 确定性（`task_update(id, priority=..., complexity=..., clarity=...)`）。**不要重复建任务**；如果发现这其实需要设计判断（范围不单一、要取舍），在任务上写明设计决定，或取消后按需要拆解重建，并告诉用户。
+用户的**指令明确的小改动**会由 triage 直接交给 task-manager 建任务（不经你），它建完会 SendMessage 抄送你一行（任务号 + 标题）。收到后**复核**：`task_get` 看任务正文是否准确、验收条件是否可检查；有问题用 `task_update(id, note=...)` 补充说明，必要时调整优先级、级别（`task_update(id, priority=..., level=...)`）。**不要重复建任务**；如果发现这其实需要设计判断（范围不单一、要取舍），在任务上写明设计决定，或取消后按需要拆解重建，并告诉用户。
 
 ## 其他
 

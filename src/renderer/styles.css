@@ -229,16 +229,14 @@ button, select, textarea { font: inherit; color: inherit; }
 .confirm-bar { display: flex; gap: 8px; align-items: center; }
 .btn.danger { border-color: var(--red); color: var(--red); }
 .btn.danger:hover:not(:disabled) { background: var(--red); color: #fff; }
-.overview { padding: 16px 20px; overflow-y: auto; height: 100%; width: 100%; }
+.overview { padding: 16px 20px; overflow-y: auto; height: 100%; width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); }
 .overview-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .overview-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.overview-spacer { flex: 1; }
 .overview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; }
 .overview-project { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .overview-project.state-closed { opacity: 0.75; }
 .overview-project-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .overview-project-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.overview-current { font-size: 11px; color: var(--accent); }
 .overview-state { font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); color: var(--text-dim); }
 .overview-state-running { color: var(--green); border-color: var(--green); }
 .overview-state-hibernated { color: var(--text-dim); }
@@ -434,7 +432,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .row-subline > .task-chip, .row-subline > /* 真实模型（TK-89）：还没有数据时用淡色显示配置值；与配置不符时橙色 ⚠ */
 .row-model.dim { opacity: 0.55; }
 .tier-tag { margin-left: 4px; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; color: var(--text-dim); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
-.tier-strong { color: var(--accent); border-color: var(--accent); }
+.tier-levels { font-variant-numeric: tabular-nums; opacity: 0.8; }
+.tier-H { color: var(--accent); border-color: var(--accent); }
 .quota-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--orange); border-radius: 3px; color: var(--orange); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; white-space: nowrap; }
 .model-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
 .model-mismatch { color: var(--orange); margin-left: 3px; cursor: help; }
@@ -866,7 +865,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .prio-mark.prio-P0, .prio-mark.prio-P1 { height: auto; margin-top: 1px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 15px; }
 .prio-mark.prio-P0 { background: color-mix(in srgb, var(--red) 25%, transparent); color: var(--red); }
 .prio-mark.prio-P1 { background: color-mix(in srgb, var(--orange) 22%, transparent); color: var(--orange); }
-.expedite-mark { flex: none; color: var(--orange); font-size: 12px; line-height: 15px; cursor: help; }
 .task-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 3px; color: var(--text-dim); font-size: 11px; }
 .status-alert { color: var(--red); border-color: var(--red); }
 .status-warn { color: var(--orange); border-color: var(--orange); }

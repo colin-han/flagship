@@ -4,6 +4,7 @@ import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
 import { applyFixes, runPreflight, type PreflightDeps } from '../project/preflight'
+import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import type { PreflightItem } from '../../shared/projectPreflight'
 import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
@@ -42,6 +43,8 @@ export class ProjectLifecycleService {
         }
         return out
       },
+      // 与创建项目时同一个只读检查（TK-248）：提前提示，避免点了创建才报"尚未被信任"
+      trust: (dir) => (this.h.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(dir),
       // claude 探测会发一次真实请求：缓存 5 分钟，输入路径时反复预检不重复探测。
       claude: async () => {
         const c = this.claudeCache
@@ -162,6 +165,28 @@ export class ProjectLifecycleService {
       // 启动恢复（有加载界面）时不等需要拉起的会话启动完：确认在线会话后即进入 ready，其余在后台启动（TK-227）
       await this.startTeam(ctx, { background: onStage !== undefined })
     })
+  }
+
+  /**
+   * 切换项目（TK-253）：选中的就是本窗口当前项目 → 不做事；已在另一个窗口打开 → 聚焦那个窗口；
+   * 本窗口还没有项目（刚新建的空窗口）→ 本窗口打开；否则新开一个窗口打开它，本窗口保持原项目不变。
+   */
+  async switchProject(windowId: WindowId, slug: string): Promise<void> {
+    validateSlug(slug)
+    const host = this.h.deps.host
+    const current = this.h.bindings.get(windowId)
+    if (current === slug) return
+    const other = this.h.windowsOf(slug).find((id) => id !== windowId && host.exists(id))
+    if (other !== undefined) {
+      host.focus(other)
+      return
+    }
+    if (current === undefined) {
+      await this.openProject(windowId, slug)
+      return
+    }
+    const created = host.createWindow()
+    await this.openProject(created, slug)
   }
 
   /** 启动恢复：在给定窗口中打开项目；失败只上报（窗口仍可选择/新建项目）。 */

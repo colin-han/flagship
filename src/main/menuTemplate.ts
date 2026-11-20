@@ -5,6 +5,7 @@ import { APP_NAME } from '@shared/version'
 export interface MenuHandlers {
   onNewWindow: () => void
   onOpenCost: () => void
+  onOpenOverview: () => void
   onOpenSettings: () => void
   onRestart: () => void
   onRestartSessions: () => void
@@ -57,6 +58,7 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean): MenuItemC
     {
       label: '窗口',
       submenu: [
+        { label: '总览', accelerator: accel('overview'), click: () => opts.onOpenOverview() },
         { label: '成本面板', accelerator: accel('cost'), click: () => opts.onOpenCost() },
         { type: 'separator' },
         { role: 'minimize' },

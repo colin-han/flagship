@@ -24,7 +24,7 @@ describe('应用图标资源', () => {
       const svg = readFileSync(join(root, 'resources', 'icon', f), 'utf8')
       expect(svg).toContain('viewBox="0 0 1024 1024"')
       expect(svg).toContain('width="824" height="824" rx="185"')
-      expect(svg).toContain('#E4572E')
+      expect(svg).toMatch(/#(E4572E|FF6B4A)/) // 珊瑚红强调色旗：flagship.svg 用 #FF6B4A（D-42），flagship-b.svg 用 #E4572E
       expect(svg).not.toMatch(/<text[\s>]/)
     }
   })

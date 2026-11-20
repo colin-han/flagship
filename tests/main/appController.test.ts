@@ -311,6 +311,45 @@ describe('窗口与项目绑定', () => {
     expect(sentTo(2, IPC_PUSH.projectChanged)).toHaveLength(0)
   })
 
+  describe('切换项目 switchProject（TK-253）', () => {
+    it('已在另一个窗口打开 → 聚焦那个窗口，当前窗口保持原项目，不新开窗口', async () => {
+      await controller.openProject(1, 'alpha')
+      await controller.openProject(2, 'beta')
+      const next = nextWindow
+      await controller.switchProject(2, 'alpha')
+      expect(focused).toEqual([1])
+      expect(nextWindow).toBe(next)
+      expect((await controller.getCurrentProject(2))?.slug).toBe('beta')
+    })
+
+    it('没在任何窗口打开 → 新开窗口打开，当前窗口保持原项目', async () => {
+      await controller.openProject(1, 'alpha')
+      const created = nextWindow
+      await controller.switchProject(1, 'beta')
+      expect(nextWindow).toBe(created + 1)
+      expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+      expect((await controller.getCurrentProject(created))?.slug).toBe('beta')
+      expect(titles.get(created)).toBe('Project beta')
+    })
+
+    it('当前窗口还没有项目 → 本窗口直接打开，不新开窗口', async () => {
+      const created = nextWindow
+      await controller.switchProject(1, 'alpha')
+      expect(nextWindow).toBe(created)
+      expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+    })
+
+    it('选中的就是当前项目 → 什么都不做', async () => {
+      await controller.openProject(1, 'alpha')
+      const created = nextWindow
+      focused = []
+      await controller.switchProject(1, 'alpha')
+      expect(nextWindow).toBe(created)
+      expect(focused).toEqual([])
+      expect(sentTo(1, IPC_PUSH.projectChanged)).toHaveLength(1)
+    })
+  })
+
   it('同一窗口重复打开同一项目是空操作', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(1, 'alpha')
@@ -1923,8 +1962,8 @@ describe('跨项目总览 (TK-211)', () => {
       await a?.claimTask(t.id, 'alpha-worker-1', 'task/x')
     }
     const b = await boardOf('beta')
-    // 高复杂度 + 需判断：只有强档 worker 能接，beta 只有标准档 worker → 留在待派单，并带派单引擎的等待原因
-    await b?.createTask({ title: '待派的活', body: 'b', priority: 'P2', createdBy: 'beta-architect', complexity: 'high', clarity: 'judgment' })
+    // 1 级：只有 H 档 worker 能接，beta 只有 M 档 worker → 留在待派单，并带派单引擎的等待原因
+    await b?.createTask({ title: '待派的活', body: 'b', priority: 'P2', createdBy: 'beta-architect', level: 1 })
     const g = new BoardStore(paths.projectDir('gamma'), new EventLog(paths.projectDir('gamma')))
     await g.createDiscussion({ title: 'gamma 的问题', body: 'q', needsUser: true, createdBy: 'gamma-architect' })
 
@@ -1958,18 +1997,48 @@ describe('跨项目总览 (TK-211)', () => {
     expect((await controller.getOverview()).projects.find((p) => p.slug === 'alpha')?.needsUser.map((d) => d.title)).toEqual(['新问题'])
   })
 
-  it('跳转：本窗口已是该项目 → 直接打开详情；在别的窗口 → 聚焦那个窗口；未打开 → 在本窗口打开并暂存详情', async () => {
+  it('跳转（TK-252，从总览窗口）：项目已在主窗口打开 → 聚焦并打开详情，不新开窗口；没有打开 → 新开该项目的主窗口并暂存详情，不切换已有窗口', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    expect(await controller.overviewJump(1, 'alpha', 'D-1')).toBe('here')
+    const before = nextWindow
+    expect(await controller.overviewJump('alpha', 'D-1')).toBe('focused')
+    expect(focused.at(-1)).toBe(1)
     expect(sentTo(1, IPC_PUSH.openDetail).at(-1)?.args[0]).toBe('D-1')
-    expect(await controller.overviewJump(1, 'beta', 'TK-2')).toBe('other')
+    expect(await controller.overviewJump('beta', 'TK-2')).toBe('focused')
     expect(focused.at(-1)).toBe(2)
     expect(sentTo(2, IPC_PUSH.openDetail).at(-1)?.args[0]).toBe('TK-2')
+    expect(nextWindow).toBe(before) // 没有新开窗口
     await seedProject('gamma')
-    expect(await controller.overviewJump(3, 'gamma', 'session:gamma-triage')).toBe('here')
-    expect((await controller.getCurrentProject(3))?.slug).toBe('gamma')
-    expect(await controller.getPendingDetail(3)).toBe('session:gamma-triage')
+    expect(await controller.overviewJump('gamma', 'session:gamma-triage')).toBe('opened')
+    expect(nextWindow).toBe(before + 1)
+    expect((await controller.getCurrentProject(before))?.slug).toBe('gamma')
+    expect(await controller.getPendingDetail(before)).toBe('session:gamma-triage')
+    // 别的窗口当前的项目没有被切换
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+    expect((await controller.getCurrentProject(2))?.slug).toBe('beta')
+    await expect(controller.overviewJump('Bad Slug', 'D-1')).rejects.toThrow()
+  })
+
+  it('总览窗口（TK-252）：openOverviewWindow 交给宿主（单实例由宿主保证）；位置 / 大小单独存入 state.json，重启后可读回', async () => {
+    const opened: number[] = []
+    host.openOverviewWindow = () => void opened.push(1)
+    controller.openOverviewWindow()
+    controller.openOverviewWindow()
+    delete host.openOverviewWindow
+    expect(opened).toEqual([1, 1])
+    const geo = { bounds: { x: 5, y: 6, width: 1200, height: 800 }, isMaximized: false, isFullScreen: false, displayId: 1 }
+    controller.setOverviewWindowGeometry(geo)
+    await controller.saveWindowStateNow()
+    const state = (await readState()) as { overviewWindow?: unknown; costWindow?: unknown; windows?: unknown }
+    expect(state.overviewWindow).toEqual(geo)
+    expect(state.costWindow).toBeUndefined()
+    expect(state.windows).toBeUndefined()
+    controller.dispose()
+    controller = makeController()
+    await expect(controller.overviewWindowToRestore()).resolves.toEqual(geo)
+    await expect(controller.windowsToRestore()).resolves.toEqual([])
+    await writeFile(stateFile(), '{oops')
+    await expect(controller.overviewWindowToRestore()).resolves.toBeUndefined()
   })
 })
 
@@ -2306,7 +2375,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
       const all = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { freshOnNextStart?: boolean }>
       return all['alpha-worker-1']?.freshOnNextStart
     }
-    await controller.updateSession(1, 'worker-1', { tier: 'strong' })
+    await controller.updateSession(1, 'worker-1', { tier: 'H' })
     await controller.updateSession(1, 'worker-1', { contextLimit: 300_000 })
     expect(await flagged()).toBeUndefined()
     await controller.updateSession(1, 'worker-1', { model: 'haiku' })
@@ -2371,12 +2440,12 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
 
   it('自定义名字 + 档位：会话 alpha-ui-worker、worktree 用名字、配置记录档位', async () => {
     await controller.openProject(1, 'alpha')
-    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', tier: 'strong' })
+    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', tier: 'H' })
     expect(r).toEqual({ role: 'ui-worker' })
     expect(worktrees).toContain('/wt/ui-worker')
     expect(started).toEqual([{ name: 'alpha-ui-worker', model: 'sonnet' }])
     const cfg = await store().get('alpha')
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', tier: 'strong' })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', tier: 'H' })
     const own = await readFile(join(paths.projectDir('alpha'), 'prompts', 'ui-worker.md'), 'utf8')
     expect(own).toContain('# 角色：worker')
     expect(await controller.removeWorker(1, 'ui-worker')).toEqual({ worktree: '/wt/ui-worker' })
@@ -2398,10 +2467,10 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
 
   it('updateSession 可改档位；非 worker 不能设置', async () => {
     await controller.openProject(1, 'alpha')
-    const r = await controller.updateSession(1, 'worker-1', { tier: 'economy' })
+    const r = await controller.updateSession(1, 'worker-1', { tier: 'L' })
     expect(r).toEqual({ running: true })
-    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.tier).toBe('economy')
-    await expect(controller.updateSession(1, 'reviewer', { tier: 'strong' })).rejects.toThrow('不是 worker')
+    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.tier).toBe('L')
+    await expect(controller.updateSession(1, 'reviewer', { tier: 'H' })).rejects.toThrow('不是 worker')
   })
 
   it('restartAllSessions 逐个重启全部会话', async () => {
@@ -3187,7 +3256,7 @@ describe('临时禁用 worker（TK-215）', () => {
     await controller.openProject(1, 'alpha')
     await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })
     const r = await mcp('architect')
-    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', complexity: 'low', clarity: 'clear' })
+    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', level: 3 })
     await controller.checkDispatch(Date.now() + 60_000)
     expect((await r.board.getTask(t.id)).status).toBe('todo')
     expect(controller.taskCycle.allWaits().alpha?.[t.id]).toContain('够格的 worker 都已禁用')
@@ -3196,7 +3265,7 @@ describe('临时禁用 worker（TK-215）', () => {
   it('有进行中任务：禁用后继续运行，任务进入 review 后自动下线', async () => {
     await controller.openProject(1, 'alpha')
     const r = await mcp('architect')
-    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', complexity: 'low', clarity: 'clear' })
+    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', level: 3 })
     await dispatchSettled(r.board, t.id)
     await r.board.claimTask(t.id, 'alpha-worker-1', 'task/x')
     await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })

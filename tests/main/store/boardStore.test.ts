@@ -758,9 +758,9 @@ describe('路线图阶段 phase（TK-182）', () => {
   })
 })
 
-describe('任务分配 D-32：派单 / 收回 / 升档 / 迁移', () => {
+describe('任务分配 D-32 / D-40：派单 / 收回 / 升级难度 / 迁移', () => {
   const mkC = (o: Partial<Parameters<BoardStore['createTask']>[0]> = {}): Promise<Task> =>
-    board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'pm', complexity: 'low', clarity: 'clear', ...o })
+    board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'pm', level: 4, ...o })
 
   it('dispatchTask：todo → in_progress，记负责人与 dispatchedAt，未确认；claimTask 确认后写 confirmedAt', async () => {
     await mkC()
@@ -789,18 +789,60 @@ describe('任务分配 D-32：派单 / 收回 / 升档 / 迁移', () => {
     expect((await board.getTask('TK-1')).status).toBe('in_progress')
   })
 
-  it('escalateTask：只能调高；释放回 todo 并保留分支；必须有原因且至少调高一项', async () => {
+  it('escalateTask：level 只能调小（更难），不传调小一级；释放回 todo 并保留分支；必须有原因', async () => {
     await mkC()
     await claim('TK-1', 'w1', 'task/TK-1-t')
-    await expect(board.escalateTask('TK-1', 'w1', { reason: '', complexity: 'medium' })).rejects.toThrow('原因')
-    await expect(board.escalateTask('TK-1', 'w1', { reason: 'r', complexity: 'low' })).rejects.toThrow('没有调高')
-    const t = await board.escalateTask('TK-1', 'w1', { reason: '跨模块', complexity: 'medium', clarity: 'judgment' })
-    expect(t).toMatchObject({ status: 'todo', complexity: 'medium', clarity: 'judgment', branch: 'task/TK-1-t', lastAssignee: 'w1' })
+    await expect(board.escalateTask('TK-1', 'w1', { reason: '', level: 2 })).rejects.toThrow('原因')
+    await expect(board.escalateTask('TK-1', 'w1', { reason: 'r', level: 4 })).rejects.toThrow('调小')
+    await expect(board.escalateTask('TK-1', 'w1', { reason: 'r', level: 5 })).rejects.toThrow('调小')
+    const t = await board.escalateTask('TK-1', 'w1', { reason: '跨模块', level: 2 })
+    expect(t).toMatchObject({ status: 'todo', level: 2, branch: 'task/TK-1-t', lastAssignee: 'w1' })
     expect(t.assignee).toBeUndefined()
-    expect(t.body).toContain('跨模块')
-    await expect(board.escalateTask('TK-1', 'w1', { reason: 'r', complexity: 'high' })).rejects.toThrow('只有执行中')
+    expect(t.body).toContain('升级难度 4 级 → 2 级：跨模块')
+    await expect(board.escalateTask('TK-1', 'w1', { reason: 'r' })).rejects.toThrow('只有执行中')
     await board.dispatchTask('TK-1', 'w2')
-    await expect(board.escalateTask('TK-1', 'w2', { reason: 'r', complexity: 'low' })).rejects.toThrow('不能调低')
+    expect(await board.escalateTask('TK-1', 'w2', { reason: '还是难' })).toMatchObject({ level: 1 })
+    await board.dispatchTask('TK-1', 'w3')
+    await expect(board.escalateTask('TK-1', 'w3', { reason: 'r' })).rejects.toThrow('已是 1 级')
+  })
+
+  it('updateTask：修改 level 记入进展；非法值报错', async () => {
+    await mkC()
+    const t = await board.updateTask('TK-1', 'pm', { level: 2 })
+    expect(t.level).toBe(2)
+    expect(t.body).toContain('级别 4 → 2')
+    await expect(board.updateTask('TK-1', 'pm', { level: 7 as unknown as 1 })).rejects.toThrow('1–5')
+  })
+
+  it('读取旧任务：complexity / clarity 换算成 level，旧字段不再出现', async () => {
+    await mk()
+    const files = await readdir(join(dir, 'tasks'))
+    const f1 = join(dir, 'tasks', files.find((f) => f.startsWith('TK-1-')) as string)
+    await writeFile(f1, (await readFile(f1, 'utf8')).replace('status: todo', 'status: todo\ncomplexity: low\nclarity: judgment'))
+    const t = await board.getTask('TK-1')
+    expect(t.level).toBe(4)
+    expect('complexity' in t || 'clarity' in t).toBe(false)
+    expect((await board.listTasks())[0].level).toBe(4)
+  })
+
+  it('migrateDispatch（D-40）：写回 level；未结束且 expedite 的升 P0 并注明，已结束的不升；幂等', async () => {
+    await mk()
+    await mk()
+    await mk()
+    const files = await readdir(join(dir, 'tasks'))
+    const file = (id: string): string => join(dir, 'tasks', files.find((f) => f.startsWith(`${id}-`)) as string)
+    await writeFile(file('TK-1'), (await readFile(file('TK-1'), 'utf8')).replace('status: todo', 'status: todo\ncomplexity: high\nexpedite: true'))
+    await writeFile(file('TK-2'), (await readFile(file('TK-2'), 'utf8')).replace('status: todo', 'status: merged\ncomplexity: low\nclarity: clear\nexpedite: true'))
+    await writeFile(file('TK-3'), (await readFile(file('TK-3'), 'utf8')).replace('status: todo', 'status: todo\nclarity: clear'))
+    expect(await board.migrateDispatch()).toBe(3)
+    const t1 = await board.getTask('TK-1')
+    expect(t1).toMatchObject({ level: 1, priority: 'P0' })
+    expect(t1.body).toContain('D-40：用户在等 → P0（原 P1）')
+    expect(await board.getTask('TK-2')).toMatchObject({ level: 5, priority: 'P1' })
+    expect((await board.getTask('TK-3')).level).toBe(3)
+    const raw = await readFile(file('TK-1'), 'utf8')
+    expect(raw).not.toMatch(/complexity|clarity|expedite/)
+    expect(await board.migrateDispatch()).toBe(0)
   })
 
   it('migrateDispatch：清空旧 worker 字段，claimed 迁为 in_progress；幂等', async () => {

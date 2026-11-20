@@ -165,10 +165,10 @@ interface CallResult {
 async function callRaw(c: Client, name: string, args: Record<string, unknown> = {}): Promise<CallResult> {
   return (await c.callTool({ name, arguments: args })) as unknown as CallResult
 }
-/** 便捷调用：task_create 缺省补 complexity / clarity；worker 的 task_claim 先按 D-32 由 app 派给它再确认。 */
+/** 便捷调用：task_create 缺省补 level（D-40）；worker 的 task_claim 先按 D-32 由 app 派给它再确认。 */
 async function call(c: Client, name: string, args: Record<string, unknown> = {}): Promise<CallResult> {
-  if (name === 'task_create') return callRaw(c, name, { complexity: 'low', clarity: 'clear', ...args })
-  if (name === 'scheduler_create' && typeof args.task === 'object' && args.task !== null) return callRaw(c, name, { ...args, task: { complexity: 'low', clarity: 'clear', ...args.task } })
+  if (name === 'task_create') return callRaw(c, name, { level: 5, ...args })
+  if (name === 'scheduler_create' && typeof args.task === 'object' && args.task !== null) return callRaw(c, name, { ...args, task: { level: 5, ...args.task } })
   if (name === 'task_claim' && typeof args.id === 'string') {
     const me = sessionOf.get(c)
     const t = await board.getTask(args.id).catch(() => undefined)
@@ -233,7 +233,7 @@ describe('mcp server', () => {
     const text = (await call(w, 'worker_list')).content[0].text
     expect(text).toContain('### p-ui-worker')
     expect(text).toMatch(/### p-ui-worker[\s\S]*闲置：是/)
-    expect(text).toMatch(/### p-worker\n- 模型：opus\n- 档位：标准（standard）\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-\d+\[in_progress\]/)
+    expect(text).toMatch(/### p-worker\n- 模型：opus\n- 档位：M（可做 2、3、4 级）\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-\d+\[in_progress\]/)
     expect(text).not.toContain('p-reviewer')
   })
 
@@ -242,15 +242,15 @@ describe('mcp server', () => {
     const text = (await call(w, 'agent_list')).content[0].text
     expect(text).toMatch(/## infra[\s\S]*## worker/)
     expect(text).toContain('- reviewer：`p-reviewer`｜职责：把任务分支合并进主工作分支；有冲突就打回｜状态：offline｜闲置：否')
-    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：通用（标准档）｜状态：idle｜闲置：是')
-    expect(text).toContain('- worker：`p-worker`｜职责：通用（标准档）｜状态：busy｜闲置：否')
+    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：通用（M 档）｜状态：idle｜闲置：是')
+    expect(text).toContain('- worker：`p-worker`｜职责：通用（M 档）｜状态：busy｜闲置：否')
     for (const n of ['p-task-manager', 'p-triage']) expect(text).toContain(n)
   })
 
   it('project_info 的会话名单与 agent_list 同源（实时）', async () => {
     const w = await connect('p-worker')
     const text = (await call(w, 'project_info', {})).content[0].text
-    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：通用（标准档）｜状态：idle｜闲置：是')
+    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：通用（M 档）｜状态：idle｜闲置：是')
   })
 
   it('merge_result merged=true 记录合并提交；task_update 不接受 released（TK-67）', async () => {
@@ -391,6 +391,30 @@ describe('mcp server', () => {
     expect(r.isError).toBeFalsy()
     expect(await board.getTask('TK-1')).toMatchObject({ priority: 'P0', title: 'B' })
     expect((await call(w, 'task_update', { id: 'TK-1', priority: 'P9' })).isError).toBe(true)
+  })
+
+  it('任务级别（D-40）：task_create 必填 level；旧参数报错；只有 architect / task-manager 能改；task_escalate 只能调小', async () => {
+    const pm = await connect('p-task-manager')
+    const w = await connect('p-worker')
+    const noLevel = await callRaw(pm, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
+    expect(noLevel.isError).toBe(true)
+    expect(noLevel.content[0].text).toContain('缺少 level')
+    const legacy = await callRaw(pm, 'task_create', { title: 'A', body: 'b', priority: 'P1', complexity: 'low', clarity: 'clear', expedite: true })
+    expect(legacy.isError).toBe(true)
+    expect(legacy.content[0].text).toContain('已废弃（D-40）')
+    expect(legacy.content[0].text).toContain('P0')
+    const ok = await callRaw(pm, 'task_create', { title: 'A', body: 'b', priority: 'P1', level: 4 })
+    expect(ok.content[0].text).toContain('4 级')
+    expect((await board.getTask('TK-1')).level).toBe(4)
+    expect((await callRaw(pm, 'task_update', { id: 'TK-1', complexity: 'high' })).isError).toBe(true)
+    expect((await callRaw(w, 'task_update', { id: 'TK-1', level: 2 })).isError).toBe(true)
+    expect((await callRaw(pm, 'task_update', { id: 'TK-1', level: 3 })).isError).toBeFalsy()
+    expect((await call(pm, 'task_get', { id: 'TK-1' })).content[0].text).toContain('级别：3 级（可接档位：M）')
+    await call(w, 'task_claim', { id: 'TK-1' })
+    expect((await callRaw(w, 'task_escalate', { id: 'TK-1', reason: 'r', level: 4 })).isError).toBe(true)
+    const esc = await callRaw(w, 'task_escalate', { id: 'TK-1', reason: '要设计', level: 1 })
+    expect(esc.content[0].text).toContain('1 级（可接档位：H）')
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'todo', level: 1 })
   })
 
   it('merged clears stale conflicts', async () => {

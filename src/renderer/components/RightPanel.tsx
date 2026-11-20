@@ -157,11 +157,6 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         <span className={`prio-mark prio-${t.priority}`} title={`优先级 ${t.priority}`}>
           {t.priority === 'P2' ? '' : t.priority}
         </span>
-        {t.expedite ? (
-          <span className="expedite-mark" title="用户在等（expedite）" data-testid="expedite-mark">
-            ⚡
-          </span>
-        ) : null}
         <span className="mono item-id">{t.id}</span>
         <span className="task-title" title={`${t.id} ${t.title}`}>
           {t.title}

@@ -28,6 +28,8 @@ export interface AppState {
   unstopped?: string[]
   /** 成本面板窗口的位置 / 大小（单独一项：不是项目窗口，不参与恢复项目、不触发关窗停 agent） */
   costWindow?: Omit<WindowRecord, 'slug'>
+  /** 总览窗口的位置 / 大小（同成本面板：单独一项，不参与恢复项目） */
+  overviewWindow?: Omit<WindowRecord, 'slug'>
 }
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -50,14 +52,20 @@ function parseWindow(raw: unknown): WindowRecord | undefined {
 /** 解析 state.json 内容；兼容旧格式 `{ lastProject }`（视为只打开了这一个项目）。 */
 export function parseAppState(raw: unknown): AppState {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { openProjects: [] }
-  const { openProjects, lastProject, windows, unstopped, costWindow } = raw as Record<string, unknown>
+  const { openProjects, lastProject, windows, unstopped, costWindow, overviewWindow } = raw as Record<string, unknown>
   const last = typeof lastProject === 'string' && lastProject !== '' ? lastProject : undefined
-  const extra: Pick<AppState, 'windows' | 'unstopped' | 'costWindow'> = {}
+  const extra: Pick<AppState, 'windows' | 'unstopped' | 'costWindow' | 'overviewWindow'> = {}
   const cost = parseWindow(costWindow)
   if (cost) {
     const { slug: _slug, ...rest } = cost
     void _slug
     extra.costWindow = rest
+  }
+  const overview = parseWindow(overviewWindow)
+  if (overview) {
+    const { slug: _s, ...rest } = overview
+    void _s
+    extra.overviewWindow = rest
   }
   if (Array.isArray(windows)) {
     const list = windows.map(parseWindow).filter((w): w is WindowRecord => w !== undefined)

@@ -28,12 +28,16 @@ export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
   createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
   openProject(slug: string): Promise<void>
+  /** 左上角 / ⌃数字 / 提示跳转切换项目（TK-253）：就是当前项目 → 不做事；已在别的窗口打开 → 聚焦；本窗口还没有项目 → 本窗口打开；否则新开窗口打开，本窗口保持原项目 */
+  switchProject(slug: string): Promise<void>
   /** 关闭项目（TK-209）：停止全部会话、移出已打开项目，数据保留；有忙碌会话时主进程弹窗确认 */
   closeProject(slug: string): Promise<ProjectCloseResult>
   /** 跨项目总览快照（TK-211，只读） */
   getOverview(): Promise<OverviewSnapshot>
-  /** 从总览跳到项目详情：返回是否在本窗口打开（'other' = 聚焦了别的窗口） */
-  overviewJump(slug: string, ref: string): Promise<'here' | 'other'>
+  /** 从总览窗口跳到项目详情：项目已在某个主窗口打开 → 聚焦它（'focused'）；否则新开该项目的主窗口（'opened'） */
+  overviewJump(slug: string, ref: string): Promise<'focused' | 'opened'>
+  /** 打开（或聚焦）总览独立窗口。 */
+  openOverviewWindow(): Promise<void>
   /** 归档（先关闭）/ 取消归档 */
   setProjectArchived(slug: string, archived: boolean): Promise<ProjectCloseResult>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */
@@ -125,7 +129,7 @@ export interface FlagshipApi {
   markTaskReleased(taskId: string): Promise<void>
   /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
-  /** 用户在任务详情修改复杂度 / 确定性 / 用户在等（D-32）：不受角色限制；后端写进展与事件，并触发一轮派单 */
+  /** 用户在任务详情修改难度级别（D-40）：不受角色限制；后端写进展与事件，并触发一轮派单 */
   updateTaskDispatch(taskId: string, patch: TaskDispatchPatch): Promise<void>
   /** 派单引擎当前对各项目 todo 任务的等待原因（slug → 任务号 → 原因）；之后的变化经 onDispatchWaits 推送 */
   getDispatchWaits(): Promise<Record<string, Record<string, string>>>

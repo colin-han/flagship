@@ -59,12 +59,6 @@ interface UiState {
   /** 主入口输入框草稿（按项目 slug）：切换页面、重启后恢复，有内容时计入「未提交内容」 */
   mainDrafts: Record<string, MainDraft>
   newProjectOpen: boolean
-  /** 跨项目总览页（TK-211）是否打开 */
-  overviewOpen: boolean
-  toggleOverview(): void
-  closeOverview(): void
-  /** 从总览跳到项目详情：在本窗口打开时关闭总览页 */
-  overviewJump(slug: string, ref: string): Promise<void>
   /** 项目设置面板（中间区域）是否打开 */
   projectSettingsOpen: boolean
   /** 应用设置（Cmd+,）：设置页是否打开 + 最近一次从主进程取到的设置视图 */
@@ -252,21 +246,6 @@ export const useStore = create<UiState>((set, get) => {
     commentSeen: loadSeen(),
     mainDrafts: {},
     newProjectOpen: false,
-    overviewOpen: false,
-    toggleOverview() {
-      set((s) => ({ overviewOpen: !s.overviewOpen, newProjectOpen: false, projectSettingsOpen: false, settingsOpen: false }))
-    },
-    closeOverview() {
-      set({ overviewOpen: false })
-    },
-    async overviewJump(slug, ref) {
-      try {
-        const where = await window.flagship.overviewJump(slug, ref)
-        if (where === 'here') set({ overviewOpen: false })
-      } catch (e) {
-        get().reportError(`跳转到项目 ${slug} 失败：${errMsg(e)}`)
-      }
-    },
     projectSettingsOpen: false,
     settingsOpen: false,
     settings: null,
@@ -386,7 +365,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], watchers: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, overviewOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], watchers: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
           get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
@@ -542,12 +521,12 @@ export const useStore = create<UiState>((set, get) => {
 
     async switchProject(slug) {
       try {
-        await window.flagship.openProject(slug)
+        await window.flagship.switchProject(slug)
       } catch (e) {
         get().reportError(`打开项目 ${slug} 失败：${errMsg(e)}`)
         return
       }
-      // 视图重置与数据载入由 onProjectChanged 推送驱动（项目已在其他窗口打开时主进程只聚焦那个窗口，本窗口不变）；这里只兜底刷新会话。
+      // 视图重置与数据载入由 onProjectChanged 推送驱动（TK-253：项目已在其他窗口打开时主进程只聚焦那个窗口；没打开且本窗口已有项目时新开窗口，本窗口不变）；这里只兜底刷新会话。
       try {
         set({ sessions: await window.flagship.getSessions() })
       } catch (e) {
@@ -556,7 +535,7 @@ export const useStore = create<UiState>((set, get) => {
     },
 
     select(selected) {
-      set({ selected, newProjectOpen: false, projectSettingsOpen: false, settingsOpen: false, overviewOpen: false })
+      set({ selected, newProjectOpen: false, projectSettingsOpen: false, settingsOpen: false })
     },
     openDetail(ref) {
       set({ detailRef: ref })
@@ -655,10 +634,10 @@ export const useStore = create<UiState>((set, get) => {
       }
     },
     openNewProject() {
-      set({ newProjectOpen: true, projectSettingsOpen: false, overviewOpen: false })
+      set({ newProjectOpen: true, projectSettingsOpen: false })
     },
     openProjectSettings() {
-      set({ projectSettingsOpen: true, newProjectOpen: false, overviewOpen: false })
+      set({ projectSettingsOpen: true, newProjectOpen: false })
     },
     closeProjectSettings() {
       set({ projectSettingsOpen: false })
@@ -700,7 +679,7 @@ export const useStore = create<UiState>((set, get) => {
       set({ disableDialog: null })
     },
     openSettings() {
-      set({ settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false, overviewOpen: false })
+      set({ settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false })
       void window.flagship
         .getSettings()
         .then((settings) => set({ settings }))
