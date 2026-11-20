@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Flagship 图标（D-42 方案 A）：扁平化单帆旗舰。1024 画布，底板 824×824 圆角方形（rx 185，四周留 100 给系统阴影）；纯色：深海蓝底板、白色主帆、浅蓝前帆、珊瑚红顶旗、海浪。 -->
+  <!-- Flagship 图标（D-42 定稿：方案 A 加宽 80 · 帆左移 70）：扁平化单帆旗舰。1024 画布，底板 824×824 圆角方形（rx 185，四周留 100 给系统阴影）；纯色：深海蓝底板、白色主帆与船身、珊瑚红顶旗、海浪。 -->
   <defs><clipPath id="p"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath></defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="#0F2A4A"/>
+  <g transform="translate(-70 0)">
   <rect x="502" y="160" width="20" height="530" rx="10" fill="#F5F3EE"/>
   <path d="M522 232 L522 640 L760 640 Z" fill="#F5F3EE"/>
-  <path d="M492 300 L492 640 L300 640 Z" fill="#9FB8D6"/>
   <path d="M522 168 L650 206 L522 244 Z" fill="#FF6B4A"/>
-  <path d="M250 690 H790 L740 770 H300 Z" fill="#F5F3EE"/>
+  </g>
+  <path d="M210 690 H830 L780 770 H260 Z" fill="#F5F3EE"/>
   <path clip-path="url(#p)" d="M80 820 Q175 790 270 820 T460 820 T650 820 T840 820 T1030 820 V960 H80 Z" fill="#2E6FB7"/>
 </svg>
