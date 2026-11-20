@@ -513,22 +513,30 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   }
   const phaseHead = (p: Phase, tasks: Task[]): string => {
     const g = phaseProgress(p.id, tasks)
-    return `${p.id} [${PHASE_STATUS_LABEL[p.status]}] ${p.title}（order ${p.order}${p.targetDate ? `，目标 ${p.targetDate}` : ''}；任务 ${g.finished}/${g.total} 已收尾）`
+    return `${p.id} [${PHASE_STATUS_LABEL[p.status]}] ${p.title}（order ${p.order}${p.targetDate ? `，目标 ${p.targetDate}` : ''}${p.autoAdvance ? '，完成后自动进入下一阶段 ⏭' : ''}；任务 ${g.finished}/${g.total} 已收尾）`
   }
   const phaseStatus = z.enum(['planned', 'active', 'done', 'archived'])
+
+  const autoAdvanceParam = z.boolean().optional().describe('完成后自动进入下一阶段：阶段任务全部结束时 app 通知 architect 核对退出标准，达标即完成本阶段并切到下一阶段，否则仍问用户；缺省 false')
+  const tasksParam = z.array(z.string()).optional().describe('把这些任务（TK-n 列表）归属到该阶段，每个任务的进展记录各追加一条；任务号不存在则整体拒绝')
+  const assignText = (r: { moved: string[]; already: string[] }, phaseId: string): string =>
+    `归属到 ${phaseId}：${r.moved.length > 0 ? r.moved.join('、') : '无'}${r.already.length > 0 ? `（本来就在该阶段：${r.already.join('、')}）` : ''}`
 
   server.registerTool(
     'phase_create',
     {
       description:
-        '创建路线图阶段 P-n（仅 architect / task-manager）：title 标题；goal 阶段目标（正文，含退出标准）；order 排序号（越小越靠前，缺省排最后）；status 缺省 planned（同一时间最多一个 active，已有 active 时设 active 会被拒绝）；targetDate（可选，YYYY-MM-DD）',
-      inputSchema: { title: z.string().min(1), goal: z.string().optional(), order: z.number().optional(), status: z.enum(['planned', 'active']).optional(), targetDate: z.string().optional() }
+        '创建路线图阶段 P-n（仅 architect / task-manager）：title 标题；tasks（可选）把已有任务批量归属到新阶段（项目里已有属于该阶段的任务时必须传，或之后逐个 task_update(phase)）；goal 阶段目标（正文，含退出标准）；order 排序号（越小越靠前，缺省排最后）；status 缺省 planned（同一时间最多一个 active，已有 active 时设 active 会被拒绝）；targetDate（可选，YYYY-MM-DD）',
+      inputSchema: { title: z.string().min(1), goal: z.string().optional(), order: z.number().optional(), status: z.enum(['planned', 'active']).optional(), targetDate: z.string().optional(), autoAdvance: autoAdvanceParam, tasks: tasksParam }
     },
-    ({ title, goal, order, status, targetDate }) =>
+    ({ title, goal, order, status, targetDate, autoAdvance, tasks }) =>
       guarded(async () => {
         assertPhaseWriter()
-        const p = await board.createPhase({ title, goal: goal ?? '', order, status, targetDate, actor: session })
-        return `已创建阶段 ${p.id}（${PHASE_STATUS_LABEL[p.status]}，order ${p.order}）`
+        // 先校验任务号：有不存在的就不建阶段，避免建出"空阶段"
+        const ids = tasks?.length ? await board.validateTaskIds(tasks) : []
+        const p = await board.createPhase({ title, goal: goal ?? '', order, status, targetDate, ...(autoAdvance !== undefined ? { autoAdvance } : {}), actor: session })
+        const head = `已创建阶段 ${p.id}（${PHASE_STATUS_LABEL[p.status]}，order ${p.order}）`
+        return ids.length > 0 ? `${head}；${assignText(await board.assignTasksToPhase(p.id, ids, session), p.id)}` : `${head}。注意：阶段下还没有任务；已有属于该阶段的任务请用 tasks 参数或 task_update(phase="${p.id}") 归属，阶段正文里提到的 TK-n 也必须实际归属`
       })
   )
 
@@ -548,6 +556,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       const lines = [`# ${phaseHead(p, tasks)}`]
       if (p.startedAt) lines.push(`开始：${p.startedAt}`)
       if (p.doneAt) lines.push(`完成：${p.doneAt}`)
+      lines.push(`完成后自动进入下一阶段：${p.autoAdvance ? '开启' : '关闭'}`)
       const own = tasks.filter((t) => t.phase === p.id)
       lines.push(`## 阶段内任务\n${own.length === 0 ? '（无）' : own.map((t) => `- ${t.id} [${t.status}] ${t.priority} ${t.title}`).join('\n')}`)
       lines.push(`## 统计\n${phaseSummaryText(phaseSummaryStats(p.id, tasks))}`)
@@ -560,14 +569,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'phase_update',
     {
       description:
-        '更新阶段（仅 architect / task-manager）：title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
-      inputSchema: { id: z.string(), title: z.string().min(1).optional(), goal: z.string().optional(), order: z.number().optional(), status: phaseStatus.optional(), targetDate: z.string().optional(), summary: z.string().optional() }
+        '更新阶段（仅 architect / task-manager）：tasks（可选）把任务批量归属到该阶段；title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
+      inputSchema: { id: z.string(), title: z.string().min(1).optional(), goal: z.string().optional(), order: z.number().optional(), status: phaseStatus.optional(), targetDate: z.string().optional(), summary: z.string().optional(), autoAdvance: autoAdvanceParam, tasks: tasksParam }
     },
-    ({ id, ...patch }) =>
+    ({ id, tasks, ...patch }) =>
       guarded(async () => {
         assertPhaseWriter()
+        const ids = tasks?.length ? await board.validateTaskIds(tasks) : []
         const p = await board.updatePhase(id, session, patch)
-        return `已更新阶段 ${p.id}（${PHASE_STATUS_LABEL[p.status]}）`
+        const head = `已更新阶段 ${p.id}（${PHASE_STATUS_LABEL[p.status]}）`
+        return ids.length > 0 ? `${head}；${assignText(await board.assignTasksToPhase(p.id, ids, session), p.id)}` : head
       })
   )
 

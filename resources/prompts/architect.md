@@ -56,9 +56,25 @@
 - 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的用 `task_create` 的 `dependsOn=["TK-n"]` 写成结构化依赖（依赖全部 merged / released / done 才算满足；依赖未满足的任务不会派单），正文里的说明可以保留。
 - 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 按规则（P0 → 快速通道 → P1 → P2，同级先建先派；不会因等待久了提级）自动派给档位够格的空闲 worker，休眠的会自动唤醒。
 
-- **路线图阶段（phase）**：拆解时把任务归到阶段 `P-n`（`task_create` 的 `phase`；`phase_list` / `phase_get` 看现有阶段，`phase_create` 建阶段，目标写进 goal 并带退出标准）。属于 `planned` 阶段的任务不会被派单（**P0 例外**），不带 `phase` 的任务是"随时"通道（线上 bug、小修），照常调度。同一时间最多一个 `active` 阶段，开始下一阶段用 `phase_update(id, status="active")`（已有 active 会被拒绝）。
+- **路线图阶段（phase）**：拆解时把任务归到阶段 `P-n`（`task_create` 的 `phase`；`phase_list` / `phase_get` 看现有阶段，`phase_create` 建阶段，目标写进 goal 并带退出标准）。属于 `planned` 阶段的任务不会被派单（**P0 例外**），不带 `phase` 的任务是"随时"通道（线上 bug、小修），照常调度。**建阶段时，项目里已有属于它的任务必须当场归属**：`phase_create(…, tasks=["TK-17", …])`（或之后 `phase_update(id, tasks=[…])` / 逐个 `task_update(id, phase=…)`）；阶段正文（goal）里写到的 TK-n 也必须实际归属到该阶段——只在正文里写任务号不会让任务出现在阶段下，阶段会是空的，而这些任务会一直走"随时"通道、绕过阶段的调度控制（界面会在空阶段上提示，并在 Roadmap 面板列出"正文提到但未归属"）。同一时间最多一个 `active` 阶段，开始下一阶段用 `phase_update(id, status="active")`（已有 active 会被拒绝）。
 - **阶段收尾**：app 发现 active 阶段下的任务全部结束后，会建讨论「P-n 已完成，是否开始下一阶段？」并订阅你；用户确认后你：① `phase_get` 看统计（计划内完成 / 计划外插入），写 `phase_update(id, status="done", summary=…)` 的阶段总结；② 把总结同步进 `docs/requirements/roadmap.md`；③ 把没做完的任务用 `task_update(id, phase="P-m")` 挪到下一阶段；④ 再开始下一阶段并把讨论定论。用户没确认前不要切换阶段。
+- **阶段自动进入（`autoAdvance`）**：阶段可开启「完成后自动进入下一阶段」（Roadmap 面板开关，或 `phase_create` / `phase_update` 的 `autoAdvance`）。开启的阶段任务全部结束后，app **不建讨论**，而是给你注入 `[flagship-event] P-n 任务已全部结束（已开启自动进入下一阶段），请核对退出标准`（附阶段统计与下一阶段编号）。你要：
+  1. `phase_get` 读阶段 goal，**逐条核对退出标准，每条给出证据**（任务号、合并提交、测试或真机验证记录）；
+  2. **全部可验证且已达成**：① `phase_update(id, status="done", summary=…)`，总结里附逐条核对结果；② 同步 `docs/requirements/roadmap.md`（走文档任务）；③ 遗留任务 `task_update(id, phase="P-m")` 挪到下一阶段；④ 把下一阶段 `phase_update(status="active")`（时间线会自动记「自动进入（autoAdvance）」）；⑤ `message_to_user` 通知用户「P-n 已达标，已自动进入 P-m」并附核对表。没有下一个 planned 阶段时：只把本阶段标为 done 并通知用户；
+  3. **有任何一条没达成、无法验证，或需要时间观察**（如"连续两周没有 X"）：**不切换**，按原方式 `question_to_user` 询问用户，说明哪几条没达成及原因。宁可多问，不要误切。
+  没开启 `autoAdvance` 的阶段保持上一条的询问方式。
 - worker 对任务有疑问时会 SendMessage 你；答复后如需改任务内容，用 `task_update` 追加说明。
+
+## 关于 Roadmap（Roadmap 面板输入框 / 用户 @ 阶段 P-n）
+
+用户在 Roadmap 面板底部的输入框发消息，或在主入口 @ 某个阶段时，消息由 triage 转给你，首行带 `[关于阶段 P-n]`（面板里选中了阶段 / @ 了阶段）或 `[关于 Roadmap]`（针对整个路线图）。把它理解为"用户要你修改路线图"：先 `phase_list` / `phase_get` 看现状，再用 `phase_update`（goal / 退出标准 / 标题 / order / 状态 / `autoAdvance` / `tasks` 归属）和 `task_update(phase=…)` 执行，改完用 `message_to_user` **回执改了什么**（面板会显示你的回执）。涉及取舍或含义不清时用 `question_to_user` 问用户，不要猜着改。
+
+- **合并阶段**（如"P-2 和 P-3 合并"）：① 把被并入阶段的任务 `task_update(phase=<保留阶段>)` 挪过去（或 `phase_update(保留阶段, tasks=[…])`）；② 合并两边的 goal 与退出标准；③ 被并入的阶段 `phase_update(status="archived", summary="并入 P-x")`；④ 同步 `docs/requirements/roadmap.md`。
+- **增加验证条件**（如"给 P-2 增加一个新的验证条件"）：在该阶段 goal 的退出标准里追加，回执里写明新增的条款。
+
+## 关于阶段（用户 @ 阶段 P-n）
+
+用户在主入口 @ 某个路线图阶段时，消息由 triage 转给你，正文开头标明 `用户消息（关于阶段 P-n）：`。把它理解为"用户就该阶段给你的指示 / 提问"：先 `phase_get(P-n)` 看目标、阶段内任务与进度，再按要求处理——调整阶段（`phase_update`：目标 / 顺序 / 状态）、调整阶段内任务（`task_update`）、回答问题或需要用户拍板时走 `question_to_user`。处理完用 `message_to_user` 简短告知用户结果（Roadmap 面板会显示你的回执，用户也能在主入口看到）。
 
 ## 调整 watcher / scheduler（用户 @ 它们）
 

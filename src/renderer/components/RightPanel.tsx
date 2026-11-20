@@ -269,7 +269,7 @@ function loadPhaseGroups(): Record<string, boolean> {
  * 随时与未来阶段的折叠状态记在 localStorage；当前阶段默认展开且**不读写 localStorage**（groupKey 含阶段开始时间，
  * 阶段刚切换为 active 时是新的键，必然展开；用户手动折叠后本次运行内保持折叠）。
  */
-function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, persist, testId, count, percent, ...ctx }: GroupCtx & { title: string; tasks: Task[]; groupKey: string; defaultCollapsed: boolean; persist: boolean; testId: string; count: number | string; percent?: number }): React.JSX.Element {
+function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, persist, testId, count, percent, owned, activeEmptyWarn, ...ctx }: GroupCtx & { title: string; tasks: Task[]; groupKey: string; defaultCollapsed: boolean; persist: boolean; testId: string; count: number | string; percent?: number; /** 明确属于该阶段的任务总数（含已收尾）：0 时提示「此阶段还没有任务」 */ owned?: number; /** active 阶段没有任务时标题旁给橙色提示 */ activeEmptyWarn?: boolean }): React.JSX.Element {
   const [saved, setSaved] = useState<Record<string, boolean>>(() => (persist ? loadPhaseGroups() : {}))
   const isCollapsed = typeof saved[groupKey] === 'boolean' ? saved[groupKey] : defaultCollapsed
   const flip = (): void => {
@@ -284,8 +284,8 @@ function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, persist, testId,
   }
   return (
     <div className={`done-group phase-group${isCollapsed ? ' collapsed' : ''}`} data-testid={testId}>
-      <GroupHead title={title} count={count} collapsed={isCollapsed} onToggle={flip} percent={percent} />
-      {isCollapsed ? null : tasks.length === 0 ? <div className="empty-hint">暂无未收尾的任务</div> : tasks.map((t) => <TaskItem key={t.id} t={t} now={ctx.now} n={ctx.numbers.get(t.id)} />)}
+      <GroupHead title={activeEmptyWarn && owned === 0 ? `${title} ⚠` : title} count={count} collapsed={isCollapsed} onToggle={flip} percent={percent} />
+      {isCollapsed ? null : tasks.length === 0 ? owned === 0 ? <div className={`empty-hint${activeEmptyWarn ? ' phase-empty-warn' : ''}`} data-testid="phase-group-empty">此阶段还没有任务</div> : <div className="empty-hint">暂无未收尾的任务</div> : tasks.map((t) => <TaskItem key={t.id} t={t} now={ctx.now} n={ctx.numbers.get(t.id)} />)}
     </div>
   )
 }
@@ -371,9 +371,9 @@ export function RightPanel(): React.JSX.Element {
               sec.kind === 'anytime' ? (
                 <PhaseGroup key="anytime" title="随时" tasks={sec.open} {...groupCtx} groupKey="anytime" defaultCollapsed={false} persist testId="phase-group-anytime" count={sec.open.length} />
               ) : sec.kind === 'current' && sec.phase && sec.progress ? (
-                <PhaseGroup key={sec.phase.id} title={currentGroupTitle(sec.phase)} count={`${sec.progress.finished}/${sec.progress.total}`} percent={progressPercent(sec.progress)} tasks={sec.open} {...groupCtx} groupKey={`current:${sec.phase.id}:${sec.phase.startedAt ?? ''}`} defaultCollapsed={false} persist={false} testId="phase-group-current" />
+                <PhaseGroup key={sec.phase.id} title={currentGroupTitle(sec.phase)} count={`${sec.progress.finished}/${sec.progress.total}`} percent={progressPercent(sec.progress)} tasks={sec.open} {...groupCtx} groupKey={`current:${sec.phase.id}:${sec.phase.startedAt ?? ''}`} defaultCollapsed={false} persist={false} testId="phase-group-current" owned={sec.progress.total} activeEmptyWarn />
               ) : sec.phase ? (
-                <PhaseGroup key={sec.phase.id} title={futureGroupTitle(sec.phase)} count={sec.total} tasks={sec.open} {...groupCtx} groupKey={`phase:${sec.phase.id}`} defaultCollapsed persist testId="phase-group-future" />
+                <PhaseGroup key={sec.phase.id} title={futureGroupTitle(sec.phase)} count={sec.total} tasks={sec.open} {...groupCtx} groupKey={`phase:${sec.phase.id}`} defaultCollapsed persist testId="phase-group-future" owned={sec.total} />
               ) : null
             )}
             <TaskTail pending={phaseView.pending} done={phaseView.done} {...groupCtx} />

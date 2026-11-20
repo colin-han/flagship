@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Phase } from '@shared/types'
-import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases } from '@shared/phases'
+import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@shared/phases'
 import { useStore } from '../store'
-import { completionPrompt, phaseActions, progressPercent, reorderPatches, startDisabledReason } from '../phaseLogic'
+import { completionPrompt, phaseActions, progressPercent, reorderPatches, roadmapExchanges, roadmapTargetLabel, startDisabledReason } from '../phaseLogic'
+import { AttachmentStrip } from './Attachments'
+import { useDetailAttachments } from '../useDetailAttachments'
+import { useRestartBlocker } from '../useRestartBlocker'
 import { TASK_STATUS_LABEL } from './labels'
 import { Markdown } from './Markdown'
 
@@ -74,7 +77,7 @@ function PhaseForm({ initial, submitLabel, onSubmit, onCancel }: { initial?: Pha
   )
 }
 
-function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: readonly Phase[]; first: boolean; last: boolean }): React.JSX.Element {
+function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: Phase; phases: readonly Phase[]; first: boolean; last: boolean; selected: boolean; onSelect(): void }): React.JSX.Element {
   const tasks = useStore((s) => s.tasks)
   const refreshBoard = useStore((s) => s.refreshBoard)
   const openDetail = useStore((s) => s.openDetail)
@@ -86,6 +89,8 @@ function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: reado
   const startBlocked = act.start ? startDisabledReason(phase, phases) : null
   const stats = phaseSummaryStats(phase.id, tasks)
   const own = tasks.filter((t) => t.phase === phase.id)
+  const mentioned = phase.status === 'archived' || phase.status === 'done' ? [] : unassignedMentions(phase, tasks)
+  const emptyActive = phase.status === 'active' && own.length === 0
 
   const run = async (fn: () => Promise<unknown>): Promise<void> => {
     setBusy(true)
@@ -115,7 +120,20 @@ function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: reado
         <span className={`tag phase-tag-${phase.status}`} data-testid="phase-status">
           {PHASE_STATUS_LABEL[phase.status]}
         </span>
+        {emptyActive ? (
+          <span className="tag phase-empty-warn" data-testid="phase-empty-warn" title="进行中的阶段没有任何任务：任务可能没归属到阶段（task_update 的 phase / phase_update 的 tasks）">
+            ⚠ 没有任务
+          </span>
+        ) : null}
+        {phase.autoAdvance ? (
+          <span className="tag phase-auto-tag" data-testid="phase-auto-tag" title="完成后自动进入下一阶段：任务全部结束时由 architect 核对退出标准，达标即切换">
+            ⏭
+          </span>
+        ) : null}
         {phase.targetDate ? <span className="hint" title="目标日期">🎯 {phase.targetDate}</span> : null}
+        <button type="button" className={`btn small${selected ? ' primary' : ''}`} aria-pressed={selected} title="把底部输入框的消息指向这个阶段（再点取消）" onClick={onSelect} data-testid={`phase-select-${phase.id}`}>
+          💬
+        </button>
         <span className="phase-move">
           <button type="button" className="btn small" aria-label={`上移 ${phase.id}`} title="上移" disabled={busy || first} onClick={() => void move(-1)}>
             ↑
@@ -163,6 +181,19 @@ function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: reado
                 </button>
               </div>
               {startBlocked ? <div className="hint" data-testid="phase-start-hint">{startBlocked}</div> : null}
+              {phase.status !== 'done' && phase.status !== 'archived' ? (
+                <label className="phase-auto-switch">
+                  <input
+                    type="checkbox"
+                    checked={phase.autoAdvance === true}
+                    disabled={busy}
+                    onChange={(e) => void run(() => window.flagship.updatePhase(phase.id, { autoAdvance: e.target.checked }))}
+                    data-testid={`phase-auto-${phase.id}`}
+                  />
+                  <span>完成后自动进入下一阶段</span>
+                  <em className="hint">任务全部结束后由 architect 核对退出标准，达标才切换；不达标仍会问你</em>
+                </label>
+              ) : null}
               <div className="phase-stats" data-testid="phase-stats">
                 <div className="field-label">阶段小结</div>
                 <div>
@@ -182,7 +213,34 @@ function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: reado
                 {phase.summary?.trim() ? <Markdown>{phase.summary}</Markdown> : null}
               </div>
               <div className="field-label">任务（{own.length}）</div>
-              {own.length === 0 ? <div className="hint">还没有任务属于这个阶段</div> : null}
+              {own.length === 0 ? <div className={`hint${emptyActive ? ' phase-empty-warn' : ''}`} data-testid="phase-empty">此阶段还没有任务</div> : null}
+              {mentioned.length > 0 ? (
+                <div className="phase-mentioned" data-testid="phase-mentioned">
+                  <div className="field-label">正文提到但未归属（{mentioned.length}）</div>
+                  {mentioned.map((t) => (
+                    <div key={t.id} className="phase-task">
+                      <button type="button" className="link-btn mono" onClick={() => openDetail(t.id)}>{t.id}</button>
+                      <span className="phase-task-title">{t.title}{t.phase ? `（现属 ${t.phase}）` : ''}</span>
+                      <button type="button" className="btn small" disabled={busy} onClick={() => void run(() => window.flagship.setTaskPhase(t.id, phase.id))} data-testid={`assign-${t.id}`}>
+                        归属
+                      </button>
+                    </div>
+                  ))}
+                  <div className="row actions">
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={busy}
+                      onClick={() => void run(async () => {
+                        for (const t of mentioned) await window.flagship.setTaskPhase(t.id, phase.id)
+                      })}
+                      data-testid="assign-all"
+                    >
+                      全部归属到 {phase.id}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               {own.map((t) => (
                 <div key={t.id} className="phase-task">
                   <button type="button" className="link-btn mono" onClick={() => openDetail(t.id)}>{t.id}</button>
@@ -207,6 +265,7 @@ export function RoadmapPanel(): React.JSX.Element {
   const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [selectedPhase, setSelectedPhase] = useState<string | undefined>()
   const sorted = sortPhases(phases)
   const prompt = completionPrompt(tasks, phases)
 
@@ -259,8 +318,92 @@ export function RoadmapPanel(): React.JSX.Element {
       ) : null}
       {sorted.length === 0 ? <div className="empty-hint">还没有阶段。新建阶段后，任务可以归属到阶段；未来阶段的任务暂不派发。</div> : null}
       {sorted.map((p, i) => (
-        <PhaseCard key={p.id} phase={p} phases={phases} first={i === 0} last={i === sorted.length - 1} />
+        <PhaseCard key={p.id} phase={p} phases={phases} first={i === 0} last={i === sorted.length - 1} selected={selectedPhase === p.id} onSelect={() => setSelectedPhase(selectedPhase === p.id ? undefined : p.id)} />
       ))}
+      <RoadmapInput phase={selectedPhase} onClearPhase={() => setSelectedPhase(undefined)} />
+    </div>
+  )
+}
+
+const ROADMAP_DRAFT_KEY = 'roadmap'
+
+/**
+ * Roadmap 面板输入框（TK-233）：和讨论回复框同一套（Cmd+Enter 发送、粘贴图片、草稿存 store 不丢）。
+ * 发给 architect：选了阶段首行 `[关于阶段 P-n]`，否则 `[关于 Roadmap]`；下方显示最近的往来与 architect 回执。
+ */
+function RoadmapInput({ phase, onClearPhase }: { phase: string | undefined; onClearPhase(): void }): React.JSX.Element {
+  const draft = useStore((s) => s.drafts[ROADMAP_DRAFT_KEY] ?? '')
+  const setDraftFor = useStore((s) => s.setDraft)
+  const events = useStore((s) => s.events)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const att = useDetailAttachments(ROADMAP_DRAFT_KEY, draft, (t) => setDraftFor(ROADMAP_DRAFT_KEY, t), ref)
+  const blockingProps = useRestartBlocker('roadmap-input', draft.trim() !== '' || busy)
+  const exchanges = roadmapExchanges(events)
+
+  const send = async (): Promise<void> => {
+    if (draft.trim() === '' || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await window.flagship.sendToRoadmap(phase, att.build())
+      att.done()
+      setDraftFor(ROADMAP_DRAFT_KEY, '')
+    } catch (e) {
+      setError(`发送失败：${errMsg(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="roadmap-input" data-testid="roadmap-input">
+      {exchanges.length > 0 ? (
+        <div className="roadmap-exchanges" data-testid="roadmap-exchanges">
+          <div className="field-label">最近往来</div>
+          {exchanges.map((x) => (
+            <div key={x.seq} className="roadmap-exchange">
+              <div className="roadmap-ex-user">
+                <span className="tag tag-neutral">→ {x.target}</span> {x.text}
+              </div>
+              <div className="roadmap-ex-reply hint">{x.reply ? `architect：${x.reply.text}` : '等待 architect 回执…'}</div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="roadmap-target" data-testid="roadmap-target">
+        <span>{roadmapTargetLabel(phase)}</span>
+        {phase ? (
+          <button type="button" className="btn small" onClick={onClearPhase} aria-label="取消选中的阶段">
+            ✕
+          </button>
+        ) : null}
+      </div>
+      <AttachmentStrip images={att.images} onRemove={att.remove} />
+      <textarea
+        {...blockingProps}
+        {...att.handlers}
+        ref={ref}
+        rows={3}
+        value={draft}
+        placeholder="让 architect 调整路线图，例如「给 P-2 增加一个验证条件」「P-2 和 P-3 合并」（可粘贴图片，Cmd+Enter 发送）"
+        onChange={(e) => att.onTextChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault()
+            void send()
+          }
+        }}
+        data-testid="roadmap-textarea"
+      />
+      <div className="drawer-reply-bar">
+        {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
+        <button type="button" className="btn primary" disabled={busy || draft.trim() === ''} onClick={() => void send()} data-testid="roadmap-send">
+          发送
+        </button>
+      </div>
     </div>
   )
 }

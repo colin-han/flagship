@@ -397,7 +397,7 @@ export class BoardStore {
     return (await this.readPhase(id)).doc
   }
 
-  async createPhase(input: { title: string; goal: string; actor: string; order?: number; targetDate?: string; status?: 'planned' | 'active' }): Promise<Phase> {
+  async createPhase(input: { title: string; goal: string; actor: string; order?: number; targetDate?: string; status?: 'planned' | 'active'; autoAdvance?: boolean }): Promise<Phase> {
     const title = input.title.trim()
     if (!title) throw new Error('阶段标题不能为空')
     await mkdir(this.phasesDir, { recursive: true })
@@ -415,14 +415,44 @@ export class BoardStore {
         order: input.order ?? Math.max(0, ...existing.map((x) => x.order)) + 1,
         ...(input.targetDate ? { targetDate: normalizeTargetDate(input.targetDate) } : {}),
         ...(status === 'active' ? { startedAt: now } : {}),
+        ...(input.autoAdvance ? { autoAdvance: true } : {}),
         createdAt: now,
         updatedAt: now,
         goal: input.goal
       }
       await this.savePhase(join(this.phasesDir, `${id}-${slugify(title)}.md`), p)
-      await this.events.append({ actor: input.actor, kind: 'phase_updated', ref: id, text: `创建阶段 ${id}：${title}${status === 'active' ? '（进行中）' : ''}` })
+      await this.events.append({ actor: input.actor, kind: 'phase_updated', ref: id, text: `创建阶段 ${id}：${title}${status === 'active' ? '（进行中）' : ''}${input.autoAdvance ? '（完成后自动进入下一阶段）' : ''}` })
       return p
     })
+  }
+
+  /** 批量归属前的校验：整理任务号（去重、去空白）；有不存在的任务号就整体拒绝（不做部分归属）。 */
+  async validateTaskIds(ids: readonly string[]): Promise<string[]> {
+    const uniq = [...new Set(ids.map((x) => x.trim()).filter((x) => x !== ''))]
+    const known = new Set((await this.listTasks()).map((t) => t.id))
+    const missing = uniq.filter((id) => !known.has(id))
+    if (missing.length > 0) throw new Error(`任务不存在：${missing.join('、')}（整体未执行，请核对任务号）`)
+    return uniq
+  }
+
+  /**
+   * 把任务批量归属到阶段（TK-231）：每个任务的 phase 设为该阶段，进展记录各追加一条「阶段 … → P-n」。
+   * 已在该阶段的任务跳过。任务号须全部存在（先校验）。返回实际挪动的与本来就在该阶段的任务号。
+   */
+  async assignTasksToPhase(phaseId: string, ids: readonly string[], actor: string): Promise<{ moved: string[]; already: string[] }> {
+    await this.getPhase(phaseId)
+    const list = await this.validateTaskIds(ids)
+    const moved: string[] = []
+    const already: string[] = []
+    for (const id of list) {
+      if ((await this.getTask(id)).phase === phaseId) {
+        already.push(id)
+        continue
+      }
+      await this.updateTask(id, actor, { phase: phaseId })
+      moved.push(id)
+    }
+    return { moved, already }
   }
 
   /** 同一时间最多一个 active 阶段：已有别的 active 阶段则拒绝，并提示先完成它。 */
@@ -434,7 +464,7 @@ export class BoardStore {
   async updatePhase(
     id: string,
     actor: string,
-    patch: { title?: string; goal?: string; order?: number; status?: PhaseStatus; targetDate?: string; summary?: string; completionNotifiedAt?: string | null }
+    patch: { title?: string; goal?: string; order?: number; status?: PhaseStatus; targetDate?: string; summary?: string; autoAdvance?: boolean; completionNotifiedAt?: string | null }
   ): Promise<Phase> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readPhase(id)
@@ -469,12 +499,25 @@ export class BoardStore {
         else delete doc.summary
         trace.push('更新阶段小结')
       }
+      if (patch.autoAdvance !== undefined && patch.autoAdvance !== (doc.autoAdvance === true)) {
+        trace.push(`完成后自动进入下一阶段：${patch.autoAdvance ? '开启' : '关闭'}`)
+        if (patch.autoAdvance) doc.autoAdvance = true
+        else delete doc.autoAdvance
+      }
       if (patch.status !== undefined && patch.status !== doc.status) {
         if (patch.status === 'active') this.assertNoOtherActive(await this.listPhases(), id)
         trace.push(`状态 ${doc.status} → ${patch.status}`)
         if (patch.status === 'active') {
           doc.startedAt ??= now.toISOString()
           delete doc.completionNotifiedAt
+          // 接续一个"完成后自动进入下一阶段"且已通知 architect 核对的已完成阶段：记一笔 autoAdvance，并消耗该标记（避免之后手动开始被误记）
+          const prev = (await this.listPhases()).find((x) => x.id !== id && x.status === 'done' && x.autoAdvance === true && x.completionNotifiedAt !== undefined)
+          if (prev) {
+            trace.push(`自动进入（autoAdvance，接续 ${prev.id}）`)
+            const pr = await this.readPhase(prev.id)
+            delete pr.doc.completionNotifiedAt
+            await this.savePhase(pr.path, pr.doc)
+          }
         }
         if (patch.status === 'done') doc.doneAt = now.toISOString()
         doc.status = patch.status

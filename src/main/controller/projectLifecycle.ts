@@ -1,7 +1,11 @@
+import { promises as fs } from 'node:fs'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
+import { applyFixes, runPreflight, type PreflightDeps } from '../project/preflight'
+import type { PreflightItem } from '../../shared/projectPreflight'
+import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import { defaultWorktreeRoot, validateSlug } from '../store/projectStore'
@@ -10,7 +14,7 @@ import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -22,6 +26,45 @@ export class ProjectLifecycleService {
 
   listProjects(): Promise<ProjectConfig[]> {
     return this.h.store.list()
+  }
+
+  private claudeCache: { at: number; value: { available: boolean; loggedIn?: boolean; detail?: string } } | undefined
+
+  private preflightDeps(repoPath: string): PreflightDeps {
+    return {
+      usedBy: async () => {
+        const real = await fs.realpath(repoPath).catch(() => repoPath)
+        const out: Array<{ slug: string; name: string }> = []
+        for (const p of await this.h.store.list()) {
+          if (p.repoPath === repoPath || (await fs.realpath(p.repoPath).catch(() => p.repoPath)) === real) out.push({ slug: p.slug, name: p.name })
+        }
+        return out
+      },
+      // claude 探测会发一次真实请求：缓存 5 分钟，输入路径时反复预检不重复探测。
+      claude: async () => {
+        const c = this.claudeCache
+        if (c && Date.now() - c.at < 5 * 60_000) return c.value
+        let value: { available: boolean; loggedIn?: boolean; detail?: string }
+        try {
+          const r = await this.h.probeProfile('claude-official')
+          value = { available: true, loggedIn: r.ok, ...(r.detail ? { detail: r.detail } : {}) }
+        } catch (e) {
+          value = { available: false, detail: errMsg(e) }
+        }
+        this.claudeCache = { at: Date.now(), value }
+        return value
+      }
+    }
+  }
+
+  /** 新建项目预检（只读）。 */
+  projectPreflight(req: PreflightRequest): Promise<PreflightItem[]> {
+    return runPreflight(req, this.preflightDeps(req.repoPath))
+  }
+
+  /** 执行用户勾选的修复；不提交、不推送。 */
+  projectApplyFixes(req: ApplyFixesRequest): Promise<string[]> {
+    return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, this.preflightDeps(req.repoPath))
   }
 
   defaultWorktreeRoot(repo: string): string {
@@ -109,7 +152,8 @@ export class ProjectLifecycleService {
         await Promise.all([ctx.events.list(), ctx.board.listDiscussions(), ctx.board.listTasks()])
         this.h.loadingScreen.stageSessions(ctx, onStage)
       }
-      await this.startTeam(ctx)
+      // 启动恢复（有加载界面）时不等需要拉起的会话启动完：确认在线会话后即进入 ready，其余在后台启动（TK-227）
+      await this.startTeam(ctx, { background: onStage !== undefined })
     })
   }
 
@@ -119,8 +163,14 @@ export class ProjectLifecycleService {
     this.h.loadingScreen.loading.delete(windowId)
     this.h.loadingScreen.setLoading(windowId, { stage: 'starting' }, { stage: 'starting', slug, projectName: known })
     try {
-      await this.openProject(windowId, slug, (patch) => this.h.loadingScreen.setLoading(windowId, { stage: 'restoring', ...patch }))
+      const startup = this.h.deps.startup
+      startup?.mark(`${slug}: 开始恢复项目`)
+      await this.openProject(windowId, slug, (patch) => {
+        if (patch.stage) startup?.mark(`${slug}: ${patch.stage}`)
+        this.h.loadingScreen.setLoading(windowId, { stage: 'restoring', ...patch })
+      })
       this.h.loadingScreen.setLoading(windowId, { stage: 'ready' })
+      startup?.mark(`${slug}: ready（界面可用）`)
       console.log(`[项目] 已恢复项目 ${slug}`)
     } catch (e) {
       this.h.loadingScreen.setLoading(windowId, { stage: this.h.loadingScreen.loading.get(windowId)?.stage ?? 'starting', error: errMsg(e) })
@@ -129,9 +179,15 @@ export class ProjectLifecycleService {
   }
 
   /** 对账（关联存活会话、启动缺失会话）后开始轮询并挂载终端；对账失败仍轮询，错误向上抛出。 */
-  private async startTeam(ctx: ProjectContext): Promise<void> {
+  private async startTeam(ctx: ProjectContext, opts: { background?: boolean } = {}): Promise<void> {
+    const startup = this.h.deps.startup
+    const slug = ctx.cfg.slug
+    let starting: Promise<void>
     try {
-      await ctx.sessions.reconcile()
+      // 先确认在线会话（休眠 / 手动停止的保持原状）；需要拉起的会话在 starting 里后台启动（TK-227）
+      starting = (await ctx.sessions.reconcileStaged()).starting
+      for (const name of ctx.sessions.keptStopped()) ctx.manuallyStopped.add(name) // 重启前被手动停止 / 禁用下线的：巡检不当作意外离线
+      startup?.mark(`${slug}: 在线会话已确认（${ctx.sessions.list().map((s) => `${s.role}=${s.status}`).join(' ')}）`)
     } finally {
       if (ctx.activated) {
         ctx.sessions.startPolling()
@@ -139,7 +195,12 @@ export class ProjectLifecycleService {
       }
     }
     // 重启后被禁用的 worker：对账可能把它们拉起来了，这里重新落实（没有任务的下线，到期的恢复；TK-215）
-    await this.h.workers.enforceDisabled(ctx).catch((e: unknown) => console.error('[禁用] 启动落实失败：', errMsg(e)))
+    const rest = starting
+      .catch((e: unknown) => console.error(`[启动] 项目 ${slug} 后台拉起会话失败：`, errMsg(e)))
+      .then(() => startup?.mark(`${slug}: 后台拉起会话全部完成`))
+      .then(() => this.h.workers.enforceDisabled(ctx))
+      .catch((e: unknown) => console.error('[禁用] 启动落实失败：', errMsg(e)))
+    if (!opts.background) await rest
   }
 
   /** 把窗口绑定到项目（项目上下文须已登记）：激活项目、通知该窗口、释放窗口原来的项目、保存状态。 */

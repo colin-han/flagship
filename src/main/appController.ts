@@ -479,6 +479,8 @@ export class AppController {
   retryLoading(...a: Parameters<LoadingScreenService['retryLoading']>): ReturnType<LoadingScreenService['retryLoading']> { return this.loadingScreen.retryLoading(...a) }
   dismissLoading(...a: Parameters<LoadingScreenService['dismissLoading']>): ReturnType<LoadingScreenService['dismissLoading']> { return this.loadingScreen.dismissLoading(...a) }
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
+  sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
+  sendToObject(...a: Parameters<UserInputService['sendToObject']>): ReturnType<UserInputService['sendToObject']> { return this.userInput.sendToObject(...a) }
   sendUserInput(...a: Parameters<UserInputService['sendUserInput']>): ReturnType<UserInputService['sendUserInput']> { return this.userInput.sendUserInput(...a) }
   logMisdirectCheck(...a: Parameters<UserInputService['logMisdirectCheck']>): ReturnType<UserInputService['logMisdirectCheck']> { return this.userInput.logMisdirectCheck(...a) }
   listOpenProjectTerms(...a: Parameters<UserInputService['listOpenProjectTerms']>): ReturnType<UserInputService['listOpenProjectTerms']> { return this.userInput.listOpenProjectTerms(...a) }
@@ -631,6 +633,8 @@ export class AppController {
   relativizeIconFile(...a: Parameters<ProjectIconService['relativizeIconFile']>): ReturnType<ProjectIconService['relativizeIconFile']> { return this.projectIcons.relativizeIconFile(...a) }
   listProjects(...a: Parameters<ProjectLifecycleService['listProjects']>): ReturnType<ProjectLifecycleService['listProjects']> { return this.lifecycle.listProjects(...a) }
   defaultWorktreeRoot(...a: Parameters<ProjectLifecycleService['defaultWorktreeRoot']>): ReturnType<ProjectLifecycleService['defaultWorktreeRoot']> { return this.lifecycle.defaultWorktreeRoot(...a) }
+  projectPreflight(...a: Parameters<ProjectLifecycleService['projectPreflight']>): ReturnType<ProjectLifecycleService['projectPreflight']> { return this.lifecycle.projectPreflight(...a) }
+  projectApplyFixes(...a: Parameters<ProjectLifecycleService['projectApplyFixes']>): ReturnType<ProjectLifecycleService['projectApplyFixes']> { return this.lifecycle.projectApplyFixes(...a) }
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }

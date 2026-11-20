@@ -243,3 +243,29 @@ describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => 
     T
   )
 })
+
+describe('release.sh：验证标记（TK-228）', () => {
+  it(
+    '全部检查通过后写 <git common dir>/flagship-verified/<发布提交 sha>，只保留最近 20 个；检查失败不写',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      const dir = join(env.repo, '.git', 'flagship-verified')
+      execFileSync('mkdir', ['-p', dir])
+      for (let i = 0; i < 25; i++) {
+        const f = join(dir, `old${String(i).padStart(2, '0')}`)
+        writeFileSync(f, 'x')
+        execFileSync('touch', ['-t', `2020010100${String(i).padStart(2, '0')}`, f])
+      }
+      const bad = env.release([], { RELEASE_CHECK_COMMANDS: 'false' })
+      expect(bad.code).not.toBe(0)
+      expect(existsSync(join(dir, env.sha('develop')))).toBe(false)
+      const r = env.release([])
+      expect(r.code).toBe(0)
+      const marker = join(dir, env.sha('main'))
+      expect(existsSync(marker)).toBe(true)
+      expect(readFileSync(marker, 'utf8')).toContain('release.sh')
+      expect(execFileSync('ls', [dir], { encoding: 'utf8' }).trim().split('\n')).toHaveLength(20)
+    },
+    T
+  )
+})

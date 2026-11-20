@@ -2,7 +2,7 @@ import { execFile, spawn as realSpawn, type ChildProcess } from 'node:child_proc
 import { mkdir, open, rm } from 'node:fs/promises'
 import { existsSync, watch as realWatch } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import { IDLE_UPDATE, type InstallOutcome, type UpdateState } from '../../shared/ipc'
@@ -66,11 +66,28 @@ export function withToolPath(base: NodeJS.ProcessEnv, home: string): NodeJS.Proc
   return { ...base, PATH: [...current, ...extra.filter((p) => !current.includes(p))].join(':') }
 }
 
-export function installEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+export function installEnv(base: NodeJS.ProcessEnv, home: string, verified = false): NodeJS.ProcessEnv {
   const path = withToolPath(base, home).PATH
   // 当前 app 正在运行：让脚本不要先把它退出，安装完成后由 app 自己重启；
-  // 安装前先在构建目录跑 lint / typecheck / test，任一失败就不安装。
-  return { ...base, PATH: path, FLAGSHIP_INSTALL_SKIP_QUIT: '1', FLAGSHIP_INSTALL_RUN_CHECKS: '1' }
+  // 安装前先在构建目录跑 lint / typecheck / test，任一失败就不安装；
+  // 该提交已由 release.sh 验证过（TK-228）则不重复检查。
+  return { ...base, PATH: path, FLAGSHIP_INSTALL_SKIP_QUIT: '1', ...(verified ? {} : { FLAGSHIP_INSTALL_RUN_CHECKS: '1' }) }
+}
+
+/** 发布脚本验证标记所在目录：`<git common dir>/flagship-verified`；取不到返回 undefined。 */
+async function verifiedDir(repoPath: string, git: GitRunner): Promise<string | undefined> {
+  try {
+    const out = (await git(repoPath, ['rev-parse', '--git-common-dir'])).trim()
+    return out ? join(resolve(repoPath, out), 'flagship-verified') : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 该提交是否已被 release.sh 验证过（全部检查通过后写的标记，TK-228）。 */
+export async function isReleaseVerified(repoPath: string, sha: string, git: GitRunner = defaultGit): Promise<boolean> {
+  const dir = await verifiedDir(repoPath, git)
+  return dir !== undefined && /^[0-9a-f]{7,64}$/.test(sha) && existsSync(join(dir, sha))
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -129,8 +146,10 @@ export async function runInstall(opts: {
   appBundlePath?: string
   /** 日志文件创建后、脚本开始运行前回调（界面据此显示日志路径） */
   onStart?: (logFile: string) => void
+  /** 该提交已由发布脚本验证：不再重复跑 lint / typecheck / test */
+  verified?: boolean
 }): Promise<Exclude<InstallOutcome, { status: 'cancelled' }>> {
-  const env = installEnv(opts.env ?? process.env, opts.home ?? homedir())
+  const env = installEnv(opts.env ?? process.env, opts.home ?? homedir(), opts.verified === true)
   if (opts.appBundlePath) {
     env.INSTALL_DIR = dirname(opts.appBundlePath)
     env.INSTALL_APP_NAME = basename(opts.appBundlePath)
@@ -367,6 +386,8 @@ export class SelfUpdater {
   }
 
   /** 在仓库目录构建并安装 head；auto 时成功后等输入框都提交完自动重启，手动时等用户重启。 */
+  private installedAt: number | undefined
+
   private async build(head: string, branch: string, auto: boolean): Promise<InstallOutcome> {
     const project = await this.deps.getProject()
     if (!project) {
@@ -383,18 +404,25 @@ export class SelfUpdater {
         if (hot.status === 'done') return hot.outcome
         fullReason = hot.reason
       }
-      this.set({ phase: 'building', branch, head, ...(fullReason ? { fullReason } : {}) })
+      const verified = await isReleaseVerified(project.repoPath, head, this.deps.git)
+      const flags = { ...(fullReason ? { fullReason } : {}), ...(verified ? { verified: true as const } : {}) }
+      this.set({ phase: 'building', branch, head, ...flags })
       if (fullReason) this.deps.onError?.(`走完整安装（${fullReason}）：${head.slice(0, 7)}`)
+      if (verified) this.deps.onError?.(`${head.slice(0, 7)} 已由发布脚本验证，跳过重复检查`)
+      const t0 = this.now()
       const r = await runInstall({
+        verified,
         repoPath: project.repoPath,
         branch,
         logDir: this.deps.logDir,
         spawn: this.deps.spawn,
         appBundlePath: this.deps.appBundlePath,
-        onStart: (logFile) => this.set({ phase: 'building', branch, head, logFile, ...(fullReason ? { fullReason } : {}) })
+        onStart: (logFile) => this.set({ phase: 'building', branch, head, logFile, ...flags })
       })
+      this.deps.onError?.(`完整安装${r.status === 'done' ? '完成' : '失败'}：${head.slice(0, 7)}，构建安装耗时 ${Math.round((this.now() - t0) / 1000)} 秒（各阶段耗时见 ${r.logFile}）`)
       if (r.status === 'done') {
         await clearOverlays(this.deps.dataDir).catch((e: unknown) => this.deps.onError?.(`清除热更新 overlay 失败：${errText(e)}`))
+        this.installedAt = this.now()
         this.set({ phase: 'installed', head, logFile: r.logFile, ...(auto ? { autoRestart: true } : {}) })
         if (auto) void this.recheck()
         return r
@@ -429,8 +457,11 @@ export class SelfUpdater {
     } catch (e) {
       return { status: 'full', reason: `热更新判定失败：${errText(e)}` }
     }
-    this.set({ phase: 'building', branch, head, hot: true })
+    const verified = await isReleaseVerified(repoPath, head, this.deps.git)
+    this.set({ phase: 'building', branch, head, hot: true, ...(verified ? { verified: true as const } : {}) })
+    if (verified) this.deps.onError?.(`${head.slice(0, 7)} 已由发布脚本验证，热更新跳过重复检查`)
     const tmp = overlayTmpDir(this.deps.dataDir, head)
+    const t0 = this.now()
     try {
       await rm(tmp, { recursive: true, force: true })
       const r = await runLogged({
@@ -440,12 +471,14 @@ export class SelfUpdater {
         logDir: this.deps.logDir,
         logPrefix: 'hot-update',
         label: '热更新脚本',
-        env: withToolPath(process.env, homedir()),
+        env: { ...withToolPath(process.env, homedir()), ...(verified ? { FLAGSHIP_HOT_SKIP_CHECKS: '1' } : {}) },
         spawn: this.deps.spawn,
-        onStart: (logFile) => this.set({ phase: 'building', branch, head, logFile, hot: true })
+        onStart: (logFile) => this.set({ phase: 'building', branch, head, logFile, hot: true, ...(verified ? { verified: true as const } : {}) })
       })
+      this.deps.onError?.(`热更新构建${r.status === 'done' ? '完成' : '失败'}：${head.slice(0, 7)}，耗时 ${Math.round((this.now() - t0) / 1000)} 秒`)
       if (r.status !== 'done') return { status: 'full', reason: `热更新失败：${r.error}（日志 ${r.logFile}）` }
       await publishOverlay(this.deps.dataDir, tmp, { base: this.deps.build, commit: head, version, at: new Date(this.now()).toISOString() })
+      this.installedAt = this.now()
       this.set({ phase: 'installed', head, logFile: r.logFile, hot: { version }, ...(auto ? { autoRestart: true } : {}) })
       if (auto) void this.recheck()
       return { status: 'done', outcome: { status: 'done', logFile: r.logFile } }
@@ -472,6 +505,9 @@ export class SelfUpdater {
     if (this.restarting) return
     this.restarting = true
     const cur = this.current
+    if (cur.phase === 'installed' && this.installedAt !== undefined) {
+      this.deps.onError?.(`安装完成到重启生效等待 ${Math.round((this.now() - this.installedAt) / 1000)} 秒（重启闸门）：${cur.head.slice(0, 7)}`)
+    }
     if (cur.phase === 'installed' && cur.hot) {
       // 热更新生效：各窗口加载 overlay 里的新界面，app 与 claude 会话都不重启
       this.restarting = false

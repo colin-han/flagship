@@ -44,6 +44,18 @@ describe('renderPrompt', () => {
     }
   })
 
+  it('界面任务的 e2e 规则：reviewer 合并前跑、worker 提交前跑，只用无打扰模式（TK-188）', () => {
+    const reviewer = renderPrompt('reviewer', vars)
+    expect(reviewer).toContain('volta run yarn e2e')
+    expect(reviewer).toContain('src/renderer/**')
+    expect(reviewer).toContain('src/preload/**')
+    expect(reviewer).toContain('不要')
+    expect(reviewer).toContain('E2E_HEADED=1')
+    const worker = renderPrompt('worker-1', vars)
+    expect(worker).toContain('volta run yarn e2e')
+    expect(worker).toContain('截图路径')
+  })
+
   it('worker-2 uses worker template', () => {
     const out = renderPrompt('worker-2', vars)
     expect(out).toContain('# 角色：worker')
@@ -180,6 +192,17 @@ describe('triage 防发错项目把关（TK-138）', () => {
 })
 
 describe('调整 watcher / scheduler 的提示词（TK-149）', () => {
+  it('architect 说明阶段自动进入（逐条核对、达标才切、否则问用户）与 [关于 Roadmap] 消息的处理（TK-233）', () => {
+    const arch = renderPrompt('architect', vars)
+    expect(arch).toContain('autoAdvance')
+    expect(arch).toContain('请核对退出标准')
+    expect(arch).toContain('逐条核对退出标准，每条给出证据')
+    expect(arch).toContain('宁可多问，不要误切')
+    expect(arch).toContain('[关于 Roadmap]')
+    expect(arch).toContain('合并阶段')
+    expect(arch).toContain('archived')
+  })
+
   it('architect 收到 [调整 watcher/scheduler] 先读现状再 update 并说明；triage 说明该头部的含义', () => {
     const arch = renderPrompt('architect', vars)
     expect(arch).toContain('[调整 watcher <名>]')
@@ -952,5 +975,16 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
     expect(tm).toContain('P0 例外')
     expect(renderPrompt('worker-1', vars)).toContain('P0 例外')
     for (const out of [architect, tm, renderPrompt('worker-1', vars)]) expect(out).toContain('phase_get')
+  })
+
+  it('建阶段时已有任务必须归属：architect / task-manager 提示词与 common 的 tasks 参数（TK-231）', () => {
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const architect = renderPrompt('architect', vars)
+    expect(architect).toContain('tasks=[')
+    expect(architect).toContain('阶段正文')
+    expect(architect).toContain('必须实际归属')
+    expect(tm).toContain('`tasks` 参数')
+    expect(tm).toContain('必须实际归属')
+    expect(renderPrompt('worker-1', vars)).toContain('phase_create(title, goal?, order?, status?, targetDate?, tasks?)')
   })
 })

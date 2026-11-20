@@ -37,6 +37,22 @@ export interface PhaseUpdatePatch {
   status?: PhaseStatus
   targetDate?: string
   summary?: string
+  /** 完成后自动进入下一阶段（TK-233） */
+  autoAdvance?: boolean
+}
+
+export interface PreflightRequest {
+  repoPath: string
+  mainBranch: string
+  releaseBranch?: string
+  worktreeRoot: string
+  /** 项目名（CLAUDE.md 模板标题；预检本身不用） */
+  name?: string
+}
+export interface ApplyFixesRequest extends PreflightRequest {
+  fixes: Array<'createMainBranch' | 'createReleaseBranch' | 'gitignore' | 'claudeMd'>
+  /** 创建分支的基线 */
+  base?: string
 }
 
 export interface CreateProjectOptions {

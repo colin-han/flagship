@@ -100,6 +100,7 @@ export class ContextFactory {
         return prompt === undefined ? undefined : `${prompt}+${await (this.h.deps.toolsVersion ?? currentToolsVersion)()}`
       },
       initialPromptFor,
+      startup: this.h.deps.startup,
       hasActiveTasks: async (sessionName) => (await ctx.board.listTasks()).some((t) => t.assignee === sessionName && OCCUPYING.has(t.status)),
       sessionEnv: this.h.sessionEnv,
       followUserStatusLine: () => this.h.deps.settings.backgroundStatusLine === true,

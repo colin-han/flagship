@@ -1,3 +1,6 @@
+import type { MentionObject } from '@shared/mentionObject'
+import { objectKindOf } from '@shared/mentionObject'
+
 /** 主入口输入框草稿（TK-68）：文本、光标、待发送的图片（路径与编号）。按项目区分，切换页面 / 重启后恢复。 */
 
 export interface DraftImage {
@@ -27,6 +30,8 @@ export interface MainDraft {
   issued: number
   /** 引用的消息；随草稿一起持久化，发送后清除 */
   reply?: DraftReply
+  /** @ 选中的目标对象（TK-230）：发送时直接投递到该讨论 / 任务 / 阶段；随草稿持久化 */
+  target?: MentionObject
 }
 
 export const EMPTY_MAIN_DRAFT: MainDraft = { text: '', caret: 0, images: [], issued: 0 }
@@ -37,7 +42,7 @@ export const mainDraftKey = (slug: string): string => `flagship.draft.main.${slu
 export const PERSIST_DEBOUNCE_MS = 500
 
 /** 空草稿：没有文字（忽略空白）也没有图片。 */
-export const isEmptyDraft = (d: MainDraft | undefined): boolean => d === undefined || (d.text.trim() === '' && d.images.length === 0 && d.reply === undefined)
+export const isEmptyDraft = (d: MainDraft | undefined): boolean => d === undefined || (d.text.trim() === '' && d.images.length === 0 && d.reply === undefined && d.target === undefined)
 
 interface DraftStorage {
   getItem(key: string): string | null
@@ -47,7 +52,15 @@ interface DraftStorage {
 
 /** 序列化：只存路径与编号（缩略图地址是运行时的，不存）。 */
 export function serializeDraft(d: MainDraft): string {
-  return JSON.stringify({ text: d.text, caret: d.caret, issued: d.issued, ...(d.reply ? { reply: d.reply } : {}), images: d.images.map(({ n, path, mime }) => ({ n, path, mime })) })
+  return JSON.stringify({ text: d.text, caret: d.caret, issued: d.issued, ...(d.reply ? { reply: d.reply } : {}), ...(d.target ? { target: d.target } : {}), images: d.images.map(({ n, path, mime }) => ({ n, path, mime })) })
+}
+
+function parseTarget(v: unknown): MentionObject | undefined {
+  if (typeof v !== 'object' || v === null) return undefined
+  const t = v as Record<string, unknown>
+  if (typeof t['id'] !== 'string' || typeof t['title'] !== 'string' || typeof t['kind'] !== 'string') return undefined
+  const kind = objectKindOf(t['id'])
+  return kind !== undefined && kind === t['kind'] ? { kind, id: t['id'], title: t['title'] } : undefined
 }
 
 function parseReply(v: unknown): DraftReply | undefined {
@@ -80,7 +93,8 @@ export function parseDraft(raw: string | null): MainDraft | null {
   const caret = typeof o['caret'] === 'number' && Number.isFinite(o['caret']) && o['caret'] >= 0 ? Math.min(o['caret'], o['text'].length) : o['text'].length
   const issued = typeof o['issued'] === 'number' && Number.isInteger(o['issued']) && o['issued'] >= 0 ? o['issued'] : images.reduce((m, i) => Math.max(m, i.n), 0)
   const reply = parseReply(o['reply'])
-  return { text: o['text'], caret, images, issued: Math.max(issued, images.reduce((m, i) => Math.max(m, i.n), 0)), ...(reply ? { reply } : {}) }
+  const target = parseTarget(o['target'])
+  return { text: o['text'], caret, images, issued: Math.max(issued, images.reduce((m, i) => Math.max(m, i.n), 0)), ...(reply ? { reply } : {}), ...(target ? { target } : {}) }
 }
 
 /** 写入 storage：空草稿删除该键；存储不可用（抛错）时静默忽略。 */

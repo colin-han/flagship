@@ -15,6 +15,7 @@ import { matchByName, toStrayInfo } from './strays'
 import type { AgentsFeed, AgentsResult } from './agentsPoller'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
+import type { StartupMarks } from '../startupLog'
 
 export interface SessionRecord {
   sessionId?: string
@@ -27,6 +28,8 @@ export interface SessionRecord {
   history?: SessionHistoryEntry[]
   /** 模型 / env profile 被修改后置位（TK-218）：下一次启动（任何方式）以新会话启动、丢弃旧上下文，成功启动后清除；名下有进行中任务时保持 --resume 并保留标记 */
   freshOnNextStart?: boolean
+  /** 会话的“静止原因”（TK-227）：dormant = 空闲休眠 / 被守护进程回收；stopped = 用户手动停止 / 被禁用下线。app 重启对账时据此保持原状、不拉起；成功启动或关联存活会话后清除 */
+  restState?: 'dormant' | 'stopped'
 }
 
 export interface SessionHistoryEntry {
@@ -79,6 +82,8 @@ export interface SessionManagerDeps {
   sessionEnv?: Record<string, string>
   /** 后台会话是否跟随用户配置的状态栏（settings.backgroundStatusLine，默认否；每次启动时读取）。 */
   followUserStatusLine?: () => boolean
+  /** 启动耗时记录（TK-227）：对账后台拉起每个会话的耗时写入 startup 日志；缺省不记录 */
+  startup?: StartupMarks
   /** worker 名下是否有占用中的任务（in_progress / rejected）；有则 freshOnNextStart 暂不消费，保留上下文（TK-218）。缺省视为没有 */
   hasActiveTasks?: (sessionName: string) => Promise<boolean>
   /** 会话中禁用的插件全名（settings.disabledSessionPlugins，每次启动时读取；TK-143） */
@@ -149,7 +154,7 @@ export class SessionManager extends EventEmitter {
   private readonly chains = new Map<string, Promise<void>>()
   private readonly startFlight = new Map<string, Promise<void>>()
   private readonly inStart = new Set<string>()
-  private reconcileFlight: Promise<void> | undefined
+  private reconcileFlight: Promise<{ starting: Promise<void> }> | undefined
   private warnedSharedIntegration = false
   private lastPollError: string | undefined
   private lastWriteError: string | undefined
@@ -474,8 +479,16 @@ export class SessionManager extends EventEmitter {
     return run
   }
 
-  /** reconcile 单飞：并发调用共享同一次执行。 */
-  reconcile(): Promise<void> {
+  /** reconcile 单飞：并发调用共享同一次执行；返回时需要拉起的会话也已启动完。 */
+  async reconcile(): Promise<void> {
+    await (await this.reconcileStaged()).starting
+  }
+
+  /**
+   * 分阶段对账（TK-227）：先确认在线会话（关联存活的、保持休眠 / 手动停止的原状），返回时就可以进入 ready；
+   * 需要拉起的会话在 starting 里后台逐个启动（失败照常 failed → offlineRecover）。
+   */
+  reconcileStaged(): Promise<{ starting: Promise<void> }> {
     if (!this.reconcileFlight) {
       this.reconcileFlight = this.doReconcile().finally(() => {
         this.reconcileFlight = undefined
@@ -484,7 +497,14 @@ export class SessionManager extends EventEmitter {
     return this.reconcileFlight
   }
 
-  private async doReconcile(): Promise<void> {
+  /** 对账后被保持“手动停止”的会话名（调用方据此恢复 manuallyStopped，巡检不当作意外离线）。 */
+  keptStopped(): string[] {
+    return [...this.keptStoppedNames]
+  }
+
+  private readonly keptStoppedNames = new Set<string>()
+
+  private async doReconcile(): Promise<{ starting: Promise<void> }> {
     try {
       await this.loadRecords()
     } catch (e) {
@@ -500,9 +520,33 @@ export class SessionManager extends EventEmitter {
     }
     // listAlive 仅作为"能否确认存活状态"的闸门；每个角色在自己的串行链内由 doStart 重新核对并关联/启动，
     // 避免与并发的 stop/restart 互相覆盖。
+    const alive = this.excludeStopped(await this.deps.cli.listAlive().catch(() => []))
+    const toStart: string[] = []
+    this.keptStoppedNames.clear()
     for (const cfg of this.deps.project.sessions) {
-      await this.serial(cfg.role, () => this.doStart(cfg.role, false))
+      const rt = this.runtimeOf(cfg.role)
+      const rec = this.records[rt.name]
+      const live = matchByName(alive, rt.name, [rt.bgId, rec?.bgId]).managed
+      if (live) {
+        await this.serial(cfg.role, () => this.doStart(cfg.role, false)) // 关联存活会话（很快）
+      } else if (rec?.restState === 'stopped') {
+        rt.status = 'offline' // 用户手动停止 / 被禁用下线：保持停止
+        this.keptStoppedNames.add(rt.name)
+      } else if (rec?.restState === 'dormant' && !(await this.deps.hasActiveTasks?.(rt.name).catch(() => false))) {
+        rt.status = 'dormant' // 休眠会话启动时不恢复，有活时再按现有路径唤醒（名下有进行中任务的除外）
+      } else {
+        toStart.push(cfg.role)
+      }
     }
+    this.emitChange()
+    const starting = (async () => {
+      for (const role of toStart) {
+        const t = Date.now()
+        await this.serial(role, () => this.doStart(role, false))
+        this.deps.startup?.span(`会话 ${this.runtimeOf(role).name} 后台启动（状态 ${this.runtimeOf(role).status}）`, Date.now() - t)
+      }
+    })()
+    return { starting }
   }
 
   /** 关联已存活的会话（不启动）。checkCwd 时核对 cwd 是否与配置一致（R16）。 */
@@ -528,9 +572,13 @@ export class SessionManager extends EventEmitter {
     }
     const prev = this.records[name]
     if (!prev?.token) problems.push(`会话 ${name} 已在运行但缺少 MCP 令牌记录，请重启该会话`)
-    if (prev && (prev.bgId !== entry.id || prev.sessionId !== entry.sessionId)) {
+    if (prev && (prev.bgId !== entry.id || prev.sessionId !== entry.sessionId || prev.restState !== undefined)) {
       try {
-        await this.updateRecord(name, (p) => ({ ...(p as SessionRecord), bgId: entry.id, sessionId: entry.sessionId }))
+        await this.updateRecord(name, (p) => {
+          const next = { ...(p as SessionRecord), bgId: entry.id, sessionId: entry.sessionId }
+          delete next.restState // 会话在线：不再是休眠 / 手动停止状态
+          return next
+        })
       } catch (e) {
         problems.push(`写入 sessions.json 失败：${errMsg(e)}`)
       }
@@ -684,6 +732,7 @@ export class SessionManager extends EventEmitter {
       await this.updateRecord(name, (prev) => {
         const next = { ...(prev as SessionRecord), bgId, ...(promptVersion ? { promptVersion } : {}) }
         if (startFresh) delete next.freshOnNextStart // 已以新会话启动：标记完成使命（TK-218）
+        delete next.restState // 已启动：不再是休眠 / 手动停止状态（TK-227）
         return next
       })
       this.lastStarted.set(role, Date.now())
@@ -699,9 +748,25 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
-  stop(role: string): Promise<void> {
+  /** persistStopped：用户手动停止 / 被禁用下线时传入，记住“停止”状态，app 重启后不自动拉起（TK-227）；关闭项目 / 退出时的停止不记。 */
+  stop(role: string, opts: { persistStopped?: boolean } = {}): Promise<void> {
     this.runtimeOf(role)
-    return this.serial(role, () => this.doStop(role))
+    return this.serial(role, async () => {
+      await this.doStop(role)
+      if (opts.persistStopped) await this.setRestState(role, 'stopped')
+    })
+  }
+
+  /** 记录会话的静止原因（尽力而为：写失败只记日志，不影响停止 / 休眠本身）。 */
+  private async setRestState(role: string, state: 'dormant' | 'stopped'): Promise<void> {
+    const name = this.runtimeOf(role).name
+    try {
+      await this.loadRecords()
+      if (this.records[name] === undefined) return // 从未启动过的会话没有记录，也就没有“拉起”的问题
+      await this.updateRecord(name, (p) => ({ ...(p as SessionRecord), restState: state }))
+    } catch (e) {
+      await this.logEvent('error', name, `记录会话 ${name} 的${state === 'dormant' ? '休眠' : '停止'}状态失败：${errMsg(e)}`).catch(() => undefined)
+    }
   }
 
   /** 会话未存活时为 no-op（使 restart 可用于 failed/offline 会话）。 */
@@ -770,6 +835,7 @@ export class SessionManager extends EventEmitter {
         rt.bgId = undefined
         delete rt.pid
         delete rt.longRunning
+        await this.setRestState(role, 'dormant')
         await this.logEvent('session_status', rt.name, `会话 ${rt.name} 休眠：${reason}`).catch(() => undefined)
         this.emitChange()
         return true
@@ -922,6 +988,7 @@ export class SessionManager extends EventEmitter {
             delete rt.pid
             delete rt.longRunning
           }
+          if (next === 'dormant') await this.setRestState(role, 'dormant') // 守护进程回收 / 空闲消失：重启 app 后保持休眠（TK-227）
           changed = true
           if (!(QUIET.has(before) && QUIET.has(next))) {
             await this.logEvent('session_status', rt.name, `会话 ${rt.name} 状态：${before} → ${next}`)

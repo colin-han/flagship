@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
@@ -10,6 +12,13 @@ let app: AppInstance
 
 test.beforeAll(async () => {
   app = await launchApp()
+  // 播种一个没有阶段的任务 TK-1：阶段正文提到它却没归属时，Roadmap 面板要能提示并一键归属（TK-231）
+  const tasksDir = join(app.env.dataDir, 'projects', 'delta', 'tasks')
+  mkdirSync(tasksDir, { recursive: true })
+  writeFileSync(
+    join(tasksDir, 'TK-1-seed-task.md'),
+    ['---', 'id: "TK-1"', 'title: "播种任务"', 'status: "todo"', 'priority: "P2"', 'createdBy: "e2e"', 'createdAt: "2026-01-01T00:00:00.000Z"', 'updatedAt: "2026-01-01T00:00:00.000Z"', '---', '', '## 背景', '', '端到端测试播种。', '', '## 进展记录', ''].join('\n')
+  )
 })
 
 // Playwright 要求第一个参数必须是对象解构
@@ -101,5 +110,56 @@ test('Roadmap 面板：新建阶段并开始', async () => {
   // 开始此阶段
   await card.locator('[data-testid="phase-start"]').click()
   await expect(card.locator('[data-testid="phase-status"]')).toContainText('进行中', { timeout: 20_000 })
+  // 进行中的阶段没有任务：标题旁给出提示（TK-231）
+  await expect(card.locator('[data-testid="phase-empty-warn"]')).toBeVisible()
+  await expect(card.locator('[data-testid="phase-empty"]')).toContainText('此阶段还没有任务')
   await window.screenshot({ path: screenshotPath('23-roadmap-phase') })
 })
+
+test('Roadmap 面板：正文提到但未归属的任务，一键归属', async () => {
+  const { window } = app
+  const panel = window.locator('[data-testid="roadmap-panel"]')
+  await panel.locator('[data-testid="phase-new"]').click()
+  const form = panel.locator('[data-testid="phase-form"]')
+  await form.locator('input[placeholder="如：稳定性"]').fill('归属验证')
+  await form.locator('textarea').fill('阶段目标：完成 TK-1。')
+  await form.getByRole('button', { name: '创建' }).click()
+  const card = window.locator('[data-testid="phase-P-2"]')
+  await expect(card).toBeVisible({ timeout: 20_000 })
+  await card.locator('.phase-toggle').click()
+  const mentioned = card.locator('[data-testid="phase-mentioned"]')
+  await expect(mentioned).toContainText('TK-1')
+  await window.screenshot({ path: screenshotPath('24-roadmap-mentioned') })
+  await mentioned.locator('[data-testid="assign-all"]').click()
+  // 归属后：提示消失，任务出现在阶段任务里
+  await expect(mentioned).toHaveCount(0, { timeout: 20_000 })
+  await expect(card.locator('.phase-task', { hasText: 'TK-1' })).toBeVisible()
+})
+
+test('Roadmap 面板：自动进入开关与输入框发送（选中阶段 / 取消选中）', async () => {
+  const { window } = app
+  const panel = window.locator('[data-testid="roadmap-panel"]')
+  await expect(panel).toBeVisible()
+  // 自动进入开关：P-1（进行中）展开后打开，标题旁出现 ⏭，且持久化（刷新数据后仍在）
+  const card = window.locator('[data-testid="phase-P-1"]')
+  const toggle = card.locator('[data-testid="phase-auto-P-1"]')
+  if (!(await toggle.isVisible().catch(() => false))) await card.locator('.phase-toggle').click()
+  await toggle.click() // 受控复选框：状态在保存并刷新后才变，不能用 check()
+  await expect(card.locator('[data-testid="phase-auto-tag"]')).toBeVisible({ timeout: 20_000 })
+  // 输入框：默认针对整个 Roadmap
+  const input = panel.locator('[data-testid="roadmap-input"]')
+  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 Roadmap')
+  // 选中阶段 P-1：提示变成「→ 关于 P-1」，可取消
+  await card.locator('[data-testid="phase-select-P-1"]').click()
+  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 P-1')
+  await input.getByRole('button', { name: '取消选中的阶段' }).click()
+  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 Roadmap')
+  await card.locator('[data-testid="phase-select-P-1"]').click()
+  await input.locator('[data-testid="roadmap-textarea"]').fill('给 P-1 增加一个新的验证条件')
+  await input.locator('[data-testid="roadmap-textarea"]').press('Meta+Enter')
+  // 发送后：往来里出现这条消息（目标 P-1），等待 architect 回执
+  await expect(input.locator('[data-testid="roadmap-exchanges"]')).toContainText('给 P-1 增加一个新的验证条件', { timeout: 20_000 })
+  await expect(input.locator('[data-testid="roadmap-exchanges"]')).toContainText('→ P-1')
+  await window.screenshot({ path: screenshotPath('25-roadmap-input') })
+})
+

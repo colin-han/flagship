@@ -626,6 +626,24 @@ describe('SessionManager', () => {
       m.stopPolling()
     })
 
+    it('休眠 / 手动停止的状态写入 sessions.json；成功启动后清除（TK-227）', async () => {
+      await seedRecords('flagship-triage', 'flagship-worker-1')
+      fake()
+      alive = [entry('flagship-triage', { status: 'idle' })]
+      const m = make()
+      m.startPolling()
+      await tick(m)
+      expect(await m.hibernate('triage', '项目空闲自动休眠')).toBe(true)
+      const rest = async (): Promise<Record<string, { restState?: string }>> => JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { restState?: string }>
+      expect((await rest())['flagship-triage']?.restState).toBe('dormant')
+      await m.stop('worker-1', { persistStopped: true })
+      expect((await rest())['flagship-worker-1']?.restState).toBe('stopped')
+      await m.stop('reviewer') // 不带 persistStopped（关闭项目 / 退出）：不记
+      await m.wake('triage')
+      expect((await rest())['flagship-triage']?.restState).toBeUndefined()
+      m.stopPolling()
+    })
+
     it('唤醒失败：状态 failed 并记 error 事件', async () => {
       const m = await idleThenGone(60)
       startError = new Error('boom')
@@ -633,6 +651,69 @@ describe('SessionManager', () => {
       expect(statusOf(m)).toBe('failed')
       expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('启动失败'))).toBe(true)
       m.stopPolling()
+    })
+  })
+
+  describe('启动对账（TK-227）', () => {
+    const seed = async (rec: Record<string, { restState?: 'dormant' | 'stopped' }>): Promise<void> => {
+      await mkdir(paths.projectDir('flagship'), { recursive: true })
+      await writeFile(sessionsFile(), JSON.stringify(Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, { cwd: '/repo', token: 't', ...v }]))))
+    }
+    const startedNames = (): string[] => starts.map((x) => x.name).sort()
+
+    it('dormant 会话不被启动（保持休眠）；手动停止的保持停止并上报；其余照常拉起', async () => {
+      await seed({ 'flagship-architect': { restState: 'dormant' }, 'flagship-reviewer': { restState: 'stopped' }, 'flagship-triage': {}, 'flagship-worker-1': {} })
+      const m = make()
+      await m.reconcile()
+      expect(startedNames()).toEqual(['flagship-triage', 'flagship-worker-1'])
+      expect(m.list().find((s) => s.role === 'architect')?.status).toBe('dormant')
+      expect(m.list().find((s) => s.role === 'reviewer')?.status).toBe('offline')
+      expect(m.keptStopped()).toEqual(['flagship-reviewer'])
+    })
+
+    it('名下有进行中任务的休眠会话被拉起；存活的休眠 / 停止记录会话被关联并清除标记', async () => {
+      await seed({ 'flagship-worker-1': { restState: 'dormant' }, 'flagship-architect': { restState: 'dormant' }, 'flagship-reviewer': { restState: 'stopped' } })
+      alive = [entry('flagship-reviewer')]
+      const m = make({ hasActiveTasks: async (name) => name === 'flagship-worker-1' })
+      await m.reconcile()
+      expect(startedNames()).toContain('flagship-worker-1')
+      expect(startedNames()).not.toContain('flagship-architect')
+      expect(startedNames()).not.toContain('flagship-reviewer') // 已存活：关联，不启动
+      expect(m.list().find((s) => s.role === 'reviewer')?.status).toBe('idle')
+      const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { restState?: string }>
+      expect(saved['flagship-reviewer']?.restState).toBeUndefined()
+      expect(saved['flagship-architect']?.restState).toBe('dormant') // 仍休眠
+    })
+
+    it('reconcileStaged 不等待拉起完成：返回时在线会话已确认，starting 完成后会话才起来', async () => {
+      await seed({ 'flagship-worker-1': {}, 'flagship-triage': {} })
+      alive = [entry('flagship-triage')]
+      let release: () => void = () => undefined
+      const gate = new Promise<void>((r) => {
+        release = r
+      })
+      const origStart = cli.start
+      cli.start = async (spec) => {
+        await gate
+        return origStart(spec)
+      }
+      const spans: string[] = []
+      const m = make({ startup: { mark: () => undefined, span: (label) => void spans.push(label) } })
+      const { starting } = await m.reconcileStaged()
+      expect(m.list().find((s) => s.role === 'triage')?.status).toBe('idle') // 在线会话已确认
+      expect(starts).toEqual([]) // 需要拉起的还没启动
+      release()
+      await starting
+      expect(startedNames()).toContain('flagship-worker-1')
+      expect(spans.some((l) => l.includes('flagship-worker-1'))).toBe(true)
+    })
+
+    it('启动失败的会话照常 failed（不抛出）', async () => {
+      await seed({ 'flagship-worker-1': {} })
+      startError = new Error('boom')
+      const m = make()
+      await m.reconcile()
+      expect(m.list().find((s) => s.role === 'worker-1')?.status).toBe('failed')
     })
   })
 

@@ -7,6 +7,7 @@ import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuer
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
+import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
 import type { ProjectTerms } from '../crossProject'
 import type { QuestionVersion } from '../discussionLog'
@@ -18,13 +19,17 @@ import type { SettingsView } from './settings'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
-import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, SessionAction, Unsubscribe } from './project'
+import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
   createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
   openProject(slug: string): Promise<void>
+  /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */
+  projectPreflight(req: PreflightRequest): Promise<import('../projectPreflight').PreflightItem[]>
+  /** 执行用户勾选的修复（建分支 / 补 .gitignore / 生成 CLAUDE.md），不提交不推送；返回逐项结果 */
+  projectApplyFixes(req: ApplyFixesRequest): Promise<string[]>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>
@@ -45,6 +50,10 @@ export interface FlagshipApi {
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   /** projectConfirmed：用户已确认目标项目；replyToSeq：回复主入口里的某条消息（TK-147），默认送给原消息发送者 */
   sendUserInput(text: string, attachments?: Attachment[], projectConfirmed?: boolean, replyToSeq?: number): Promise<void>
+  /** 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：讨论 = 以用户身份回复；任务 = 留言；阶段 = 交 architect（首行 `[关于阶段 P-n]`）；不经防发错项目检查 */
+  /** Roadmap 面板输入框发送（TK-233）：phase 缺省 = 针对整个路线图，交 architect */
+  sendToRoadmap(phase: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
+  sendToObject(kind: MentionObjectKind, id: string, text: string, attachments?: Attachment[]): Promise<void>
   /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
   costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
   /** 按任务汇总，附调度开销 / 需求与架构 / 未归属。 */

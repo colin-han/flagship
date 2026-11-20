@@ -18,6 +18,7 @@ import type { GitDeps } from '../git/gitStatus'
 
 import type { AppLocation } from '../update/appLocation'
 import type { CodesignRunner } from '../update/signing'
+import type { StartupMarks } from '../startupLog'
 import type { GitRunner, SpawnFn, SpawnWatchdog } from '../update/selfUpdate'
 import type { WindowRecord } from '../store/appState'
 import type { RestartGateDeps } from '../restartGate'
@@ -144,12 +145,16 @@ export interface AppControllerDeps {
     /** SIGTERM 之后等多久还没退出就 SIGKILL（毫秒，默认 10 秒） */
     killGraceMs?: number
   }
+  /** 启动耗时记录（TK-227）：main 创建，各阶段打点；缺省不记录 */
+  startup?: StartupMarks
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs' | 'readDaemonLog'>
   /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */
   restartCountdownMs?: number
   /** 测试注入：重启闸门使用的时钟与定时器（缺省为真实时间），让倒计时用例不依赖真实耗时 */
   restartClock?: Pick<RestartGateDeps, 'now' | 'setTimer' | 'clearTimer'>
+  /** 测试注入：派单 / 执行时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
+  now?: () => number
   /** 测试注入：巡检使用的当前时间（毫秒），缺省为 Date.now */
   watchdogNow?: () => number
   /** 测试注入：替代真正执行 worktree 初始化命令 */

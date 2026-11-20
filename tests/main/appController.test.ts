@@ -57,6 +57,8 @@ let worktreeCalls: Array<{ role: string; branch?: string }>
 let ensureCalls: Array<{ dir: string; requireBranch?: boolean }>
 /** 测试里覆盖 claude stop 的行为 */
 let stopImpl: ((id: string) => Promise<void>) | undefined
+/** 设置后 cli.start 要等它（模拟启动很慢，TK-227） */
+let startGate: Promise<void> | undefined
 let stopped: string[]
 let worktrees: string[]
 
@@ -96,8 +98,12 @@ async function screenText(name: string): Promise<string> {
   return (await controller.ptySnapshot(1, name))?.data ?? ''
 }
 
+/** 控制器默认注入的当前时间：本机时区 2026-11-17 12:00（落在 18:00–09:00 窗口之外），派单引擎 / 执行时段检查不随真实时钟变化（TK-234） */
+const FIXED_NOW = new Date(2026, 10, 17, 12, 0, 0).getTime()
+
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
   return new AppController({
+    now: () => FIXED_NOW,
     secretCipher: fakeCipher(),
     // 不跑真实的 ps：进程快照为空、负载正常
     proc: { scan: async () => [], loadAvg: () => ({ load1: 0, cores: 8 }) },
@@ -117,11 +123,12 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     },
     // 初始时两个项目的全部会话都"已存活"：对账只关联、不启动。
     cli: {
-      start: (spec) => {
+      start: async (spec) => {
+        if (startGate) await startGate
         started.push({ name: spec.name, model: spec.model })
         startSpecs.push({ name: spec.name, profile: spec.profile, sessionEnv: spec.sessionEnv, initialPrompt: spec.initialPrompt, contextLimit: spec.contextLimit })
         alive.push(entry(spec.name))
-        return Promise.resolve({ bgId: `bg-${spec.name}` })
+        return { bgId: `bg-${spec.name}` }
       },
       // 停止只按存活条目的 id（I3）
       stop: (id) => {
@@ -185,6 +192,7 @@ beforeEach(async () => {
   worktreeCalls = []
   ensureCalls = []
   stopImpl = undefined
+  startGate = undefined
   stopped = []
   worktrees = []
   alive = ['alpha', 'beta'].flatMap((slug) => ROLES.map((role) => entry(paths.sessionName(slug, role))))
@@ -943,6 +951,65 @@ describe('用户输入注入 triage (TK-22)', () => {
     expect(input?.mentions).toEqual(['alpha-reviewer'])
     await waitFor(() => expect(ptyWrites.some((w) => w.includes('看一下'))).toBe(true))
     expect(ptyWrites.find((w) => w.includes('看一下')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-reviewer]\n`)
+  })
+})
+
+describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
+  async function ready(): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    if (!ctx) throw new Error('no ctx')
+    return ctx
+  }
+
+  it('讨论：以用户身份回复（needs-user → answered），时间线记一条带 targetRef 的 user_input，不经 triage 分诊', async () => {
+    const ctx = await ready()
+    const d = await ctx.board.createDiscussion({ title: '问题', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
+    await controller.sendToObject(1, 'discussion', d.id, '我的回答')
+    const after = await ctx.board.getDiscussion(d.id)
+    expect(after.status).toBe('answered')
+    expect(after.body).toContain('我的回答')
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input).toMatchObject({ targetRef: d.id, text: '我的回答' })
+    expect(input?.mentions).toBeUndefined()
+    expect(ptyWrites.some((w) => w.includes('[input #'))).toBe(false)
+  })
+
+  it('任务：留言交给负责人；留言已关闭（已取消）的任务被拒绝', async () => {
+    const ctx = await ready()
+    const t = await ctx.board.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.sendToObject(1, 'task', t.id, '颜色换成蓝色')
+    const got = await ctx.board.getTask(t.id)
+    expect(got.comments?.some((c) => c.author === 'user' && c.body.includes('颜色换成蓝色'))).toBe(true)
+    await ctx.board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
+    await expect(controller.sendToObject(1, 'task', t.id, '再改一下')).rejects.toThrow('留言已关闭')
+  })
+
+  it('阶段：消息交 architect，首行 [关于阶段 P-n]；编号类型不符报错', async () => {
+    const ctx = await ready()
+    const p = await ctx.board.createPhase({ title: '稳定期', goal: 'g', actor: 'alpha-architect' })
+    await controller.sendToObject(1, 'phase', p.id, '把目标改成稳定性优先')
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input).toMatchObject({ targetRef: p.id, mentions: ['alpha-architect'] })
+    await waitFor(() => expect(ptyWrites.some((w) => w.includes('把目标改成稳定性优先'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('把目标改成稳定性优先')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-architect] [已确认本项目]\n[关于阶段 ${p.id}]\n把目标改成稳定性优先`)
+    await expect(controller.sendToObject(1, 'task', p.id, 'x')).rejects.toThrow('不符')
+  })
+
+  it('Roadmap 面板输入框（TK-233）：选了阶段首行 [关于阶段 P-n]，没选首行 [关于 Roadmap]，角标 targetRef 分别为 P-n / Roadmap', async () => {
+    const ctx = await ready()
+    const p = await ctx.board.createPhase({ title: '稳定期', goal: 'g', actor: 'alpha-architect' })
+    await controller.sendToRoadmap(1, p.id, '给这个阶段加一个验证条件')
+    await controller.sendToRoadmap(1, undefined, 'P-2 和 P-3 合并')
+    const inputs = (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+    expect(inputs.map((e) => e.targetRef)).toEqual([p.id, 'Roadmap'])
+    expect(inputs[1]).toMatchObject({ mentions: ['alpha-architect'] })
+    await waitFor(() => expect(ptyWrites.some((w) => w.includes('P-2 和 P-3 合并'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('P-2 和 P-3 合并')) ?? '').toContain(`[input #${inputs[1].seq}] [to: alpha-architect] [已确认本项目]\n[关于 Roadmap]\nP-2 和 P-3 合并`)
+    expect(ptyWrites.find((w) => w.includes('加一个验证条件')) ?? '').toContain(`[关于阶段 ${p.id}]\n给这个阶段加一个验证条件`)
+    await expect(controller.sendToRoadmap(1, 'P-99', 'x')).rejects.toThrow()
   })
 })
 
@@ -1870,6 +1937,30 @@ describe('state.json 持久化与恢复', () => {
     await expect(controller.projectsToRestore()).resolves.toEqual(['alpha'])
   })
 
+  it('启动恢复不等会话拉起（TK-227）：离线会话在后台启动，ready 先到；休眠 / 手动停止的会话不拉起', async () => {
+    // 让 alpha 的 worker-1 / reviewer 不在线：worker-1 记录为休眠，reviewer 记录为手动停止，architect 普通离线
+    const own = (role: string): string => `alpha-${role}`
+    alive = alive.filter((a) => ![own('worker-1'), own('reviewer'), own('architect')].includes(a.name ?? ''))
+    const file = join(paths.projectDir('alpha'), 'sessions.json')
+    const recs = JSON.parse(await readFile(file, 'utf8')) as Record<string, { restState?: string }>
+    recs[own('worker-1')] = { ...recs[own('worker-1')], restState: 'dormant' }
+    recs[own('reviewer')] = { ...recs[own('reviewer')], restState: 'stopped' }
+    await writeFile(file, JSON.stringify(recs))
+    let release: () => void = () => undefined
+    startGate = new Promise<void>((r) => {
+      release = r
+    })
+    started.length = 0
+    await controller.restoreProject(1, 'alpha') // 不等 startGate：能返回就说明 ready 没被阻塞
+    expect(started).toEqual([])
+    expect(sent.some((m) => m.windowId === 1 && m.channel === IPC_PUSH.loadingStage && (m.args[0] as { stage?: string }).stage === 'ready')).toBe(true)
+    release()
+    await waitFor(() => expect(started.map((s) => s.name)).toEqual([own('architect')]))
+    const roles = (await controller.getSessions(1)).map((s) => [s.role, s.status])
+    expect(roles).toContainEqual(['worker-1', 'dormant'])
+    expect(roles).toContainEqual(['reviewer', 'offline'])
+  })
+
   it('restoreProject 在指定窗口打开项目，失败只上报', async () => {
     await controller.restoreProject(1, 'alpha')
     expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
@@ -2166,6 +2257,14 @@ describe('任务执行时段（TK-103）', () => {
   /** 一个本机时区 12:00 的时刻（窗口 18:00-09:00 之外）与 19:00（窗口之内） */
   const noon = new Date(2026, 10, 17, 12, 0, 0).getTime()
   const evening = new Date(2026, 10, 17, 19, 0, 0).getTime()
+  // 固定系统日期为 noon（窗口之外）：否则在真实时间落进 18:00-09:00 时，后台调度会用真实时钟自动派单，与用例抢跑
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(noon)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   async function setup(): Promise<string> {
     await controller.openProject(1, 'alpha')
@@ -2242,8 +2341,37 @@ describe('会话版本含 MCP 工具定义版本（TK-106）', () => {
   })
 })
 
+describe('执行时段用例不依赖真实时钟（TK-234）', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // 系统时间落在窗口边界两侧：派单引擎读的是注入的时钟，不会抢在测试之前把窗口内的任务派走
+  it.each(['08:59', '09:00', '17:59', '18:00', '23:00'])('系统时间 %s：带 18:00–09:00 时段的任务保持 todo，可手动派单并认领', async (hhmm) => {
+    const [h, m] = hhmm.split(':').map(Number)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 17, h, m, 0))
+    await controller.openProject(1, 'alpha')
+    const b = (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+    const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
+    await controller.checkDispatch() // 用注入的时钟（窗口外）：任务被时段挡住，不会被派走
+    expect((await b?.getTask(t?.id ?? ''))?.status).toBe('todo')
+    await b?.dispatchTask(t?.id ?? '', 'alpha-worker-1')
+    await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
+    expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress')
+  })
+})
+
 describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
   const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+  // 同 TK-103：固定系统日期，避免真实时间落进 18:00-09:00 窗口时被后台自动派单
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 17, 12, 0, 0))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('设置 / 清除执行时段与 notBefore，写进展与事件（actor=user）；非法窗口报错；非 todo 不能改 notBefore', async () => {
     await controller.openProject(1, 'alpha')

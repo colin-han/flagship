@@ -10,7 +10,7 @@
 export type UpdateState =
   | { phase: 'idle' }
   | { phase: 'available'; behind: number; branch: string; head: string }
-  | { phase: 'building'; branch: string; head: string; logFile?: string; /** 正在做热更新（只构建界面） */ hot?: boolean; /** 走完整安装而不是热更新的原因（如"含 src/main 改动"） */ fullReason?: string }
+  | { phase: 'building'; branch: string; head: string; logFile?: string; /** 正在做热更新（只构建界面） */ hot?: boolean; /** 走完整安装而不是热更新的原因（如"含 src/main 改动"） */ fullReason?: string; /** 该提交已由发布脚本验证，跳过重复检查 */ verified?: boolean }
   | { phase: 'installed'; head: string; logFile: string; autoRestart?: boolean; /** 热更新产物已就绪：生效 = 各窗口刷新，不重启 app */ hot?: { version: string } }
   | { phase: 'hotUpdated'; head: string; version: string }
   | { phase: 'failed'; head: string; error: string; logFile?: string }

@@ -69,6 +69,31 @@ test('@ 指名会话：候选列表选择后发送，出现待确认角标', asy
   await window.screenshot({ path: screenshotPath('03-mention-send') })
 })
 
+test('@ 讨论后发送（TK-230）：选中 D-1 出现目标标签，发送后时间线带 → D-1 角标', async () => {
+  const { window } = app
+  const ta = window.locator('.composer textarea')
+  await ta.click()
+  await ta.pressSequentially('@D-')
+  await expect(window.locator('.mention-picker')).toBeVisible()
+  await expect(window.locator('.mention-group', { hasText: '讨论' })).toBeVisible()
+  await window.locator('.mention-item', { hasText: 'D-1' }).first().click()
+  // 目标标签显示在输入框上方，@查询从正文里移除
+  await expect(window.locator('[data-testid="target-bar"]')).toContainText('D-1')
+  await expect(ta).toHaveValue('')
+  await ta.pressSequentially('先按这个方向推进')
+  await window.screenshot({ path: screenshotPath('03b-mention-object-target') })
+  await ta.press('Meta+Enter')
+  const bubble = window.locator('.event.ev-user', { hasText: '先按这个方向推进' })
+  await expect(bubble).toBeVisible()
+  await expect(bubble.locator('.target-badge')).toContainText('D-1')
+  await expect(window.locator('[data-testid="target-bar"]')).toHaveCount(0)
+  // 点角标打开该讨论的详情，日志里有这条回复
+  await bubble.locator('.target-badge').click()
+  await expect(window.locator('[data-testid="discussion-log"]').getByText('先按这个方向推进')).toBeVisible({ timeout: 20_000 })
+  await window.screenshot({ path: screenshotPath('03c-mention-object-sent') })
+  await window.keyboard.press('Escape')
+})
+
 test('新建第二个项目 Beta（新窗口）', async () => {
   const { electronApp } = app
   const winPromise = electronApp.waitForEvent('window')

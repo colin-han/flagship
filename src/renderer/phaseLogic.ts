@@ -122,3 +122,34 @@ export function phaseSections(tasks: readonly Task[], phases: readonly Phase[], 
   for (const f of g.future) sections.push({ kind: 'future', phase: f.phase, progress: f.progress, total: f.tasks.length, open: openOf(f.tasks) })
   return { sections, pending: global.pending, done: global.done }
 }
+
+// ---- Roadmap 面板输入框（TK-233） ----
+
+/** Roadmap 相关的一次往来：用户在面板 / @ 阶段发给 architect 的消息，以及 architect 随后的 message_to_user 回执。 */
+export interface RoadmapExchange {
+  seq: number
+  ts: string
+  /** 'Roadmap' 或阶段号 P-n */
+  target: string
+  text: string
+  reply?: { seq: number; ts: string; text: string }
+}
+
+const ROADMAP_TARGET_RE = /^(?:Roadmap|P-\d+)$/
+
+/**
+ * 从事件流里取最近 limit 条与 Roadmap 有关的往来（入参按 seq 升序）。
+ * 回执 = 该消息之后、下一条 Roadmap 消息之前，architect（会话名以 -architect 结尾）的第一条 message_to_user。
+ */
+export function roadmapExchanges(events: readonly { seq: number; ts: string; actor: string; kind: string; text: string; targetRef?: string }[], limit = 5): RoadmapExchange[] {
+  const sent = events.filter((e) => e.kind === 'user_input' && e.targetRef !== undefined && ROADMAP_TARGET_RE.test(e.targetRef))
+  const out: RoadmapExchange[] = sent.map((e, i) => {
+    const until = sent[i + 1]?.seq ?? Infinity
+    const reply = events.find((r) => r.seq > e.seq && r.seq < until && r.kind === 'message_to_user' && r.actor.endsWith('-architect'))
+    return { seq: e.seq, ts: e.ts, target: e.targetRef ?? '', text: e.text, ...(reply ? { reply: { seq: reply.seq, ts: reply.ts, text: reply.text } } : {}) }
+  })
+  return out.slice(-limit)
+}
+
+/** 输入框上方的目标提示：选了阶段 →「→ 关于 P-n」，否则「→ 关于 Roadmap」。 */
+export const roadmapTargetLabel = (phase: string | undefined): string => (phase ? `→ 关于 ${phase}` : '→ 关于 Roadmap')

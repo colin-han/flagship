@@ -13,12 +13,16 @@ volta run yarn test
 
 提交前请在任务分支上先自行跑过同样的检查。
 
-涉及 `src/renderer/` 或 `src/preload/` 的任务，额外跑端到端冒烟测试 `volta run yarn e2e`（Playwright + Electron，约 15 秒，退出码非 0 即打回；具体接入合并检查由 reviewer 规则任务落地）：
+涉及 `src/renderer/` 或 `src/preload/` 的任务，常规四项检查之后额外跑端到端冒烟测试 `volta run yarn e2e`（Playwright + Electron，约 15 秒，脚本自己会先 `yarn build`）。reviewer 合并前跑它，退出码非 0 即打回并附失败用例与截图路径；worker 提交合并前也要先跑并在进展记录附截图路径。只改文档 / 提示词 / 后端的任务不跑 e2e。
 
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
 - 隔离：临时数据目录（`FLAGSHIP_APP_DATA_DIR`）与临时 HOME，claude CLI 用 stub，不拉起真实会话；见 `e2e/helpers/env.ts`。
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
 - 产物在 `test-results/`（已在 .gitignore）：关键界面截图在 `screenshots/`，失败用例保留各窗口截图与 trace。
+
+## 本地 pre-commit 钩子
+
+`yarn install` 的 postinstall 会把 git 的 `core.hooksPath` 设为 `.githooks`（写在共享的 `.git/config`，所有 worktree 生效；各 worktree 用自己检出的 `.githooks`）。提交时 `scripts/pre-commit.mjs` 只对**暂存的** ts / tsx / mts / cts / mjs 文件跑 eslint，有 ts 类文件（或 tsconfig）变化时再跑 `typecheck`；纯文档 / 提示词 / package.json 提交直接放行；合并提交（reviewer 完成合并时）跳过。失败会拦下提交——**修好再提交，不要用 `--no-verify` 绕过**。若钩子没生效（`git config core.hooksPath` 不是 `.githooks`），运行 `node scripts/setup-hooks.mjs`。
 
 ## 发布流程
 
@@ -40,6 +44,8 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - 同步期间脚本创建 `.git/flagship-release.lock`（退出时删除），reviewer 看到它会暂缓合并。
   - **推送（唯一被授权的 push）**：发布成功（main 快进、打 tag、同步 develop）之后脚本执行 `git push <remote> main:main` 与 `git push <remote> refs/tags/v<版本>`，不加 `--force` / `-u`，不改 git 配置，**不推 develop**。远端 main 不是本地 main 的祖先（远端被别人更新过）时拒绝，绝不强推；推送失败不回滚本地发布，脚本以退出码 3 结束并提示重试命令（`git push origin main v<版本>`）；远端不存在则跳过。`--no-push` 或环境变量 `FLAGSHIP_RELEASE_PUSH=0` 跳过推送，`--remote <名>` 指定远端（默认 `origin`）。除此之外，agent 在任何场景都**永不 push**。界面一键发布的完成提示会显示推送状态（成功 / 跳过 / 失败及原因）；推送失败不影响本地发布与 app 自动更新。
   - 版本号遵循 semver，默认 patch。
+- **验证标记（TK-228）**：全部检查通过后（main 快进前）脚本写 `<git common dir>/flagship-verified/<发布提交 sha>`（内容为时间与脚本版本，保留最近 20 个）。app 自动更新安装该提交时检测到标记，就**不设** `FLAGSHIP_INSTALL_RUN_CHECKS`（`install-local.sh` 只做 `install --immutable` 与 `dist:release`），热更新同样设 `FLAGSHIP_HOT_SKIP_CHECKS=1` 跳过检查；横幅与日志写明“已由发布脚本验证，跳过重复检查”。没有标记（如有人手动推进了 main）照旧跑 lint / typecheck / test。`install-local.sh` 在日志里打印各阶段耗时（install / 检查 / 构建与签名 / 安装），app 日志记录构建安装总耗时与“安装完成到重启生效”的闸门等待。
+- bash 脚本须兼容 macOS 自带 bash 3.2：`set -u` 下可能为空的数组一律用 `${ARR[@]+"${ARR[@]}"}` 展开。
 - 界面左栏底部显示当前版本号与构建提交（如 `v0.1.0 · 82af9ab`）；界面从热更新加载时带「· 热更新」标记。
 
 ### 热更新（只改前端的发布，D-24 / TK-181）

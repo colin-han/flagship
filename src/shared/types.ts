@@ -109,6 +109,8 @@ export interface Phase {
   targetDate?: string
   startedAt?: string
   doneAt?: string
+  /** 完成后自动进入下一阶段（TK-233）：阶段任务全部结束时由 architect 核对退出标准，达标即切换，否则仍询问用户；缺省 false */
+  autoAdvance?: boolean
   /** 完成检测已通知过用户的时间（ISO）：避免重复提示 */
   completionNotifiedAt?: string
   /** 阶段小结（markdown，阶段完成后由 architect 写） */
@@ -306,6 +308,8 @@ export interface FlagshipEvent {
   mentions?: string[]
   /** @ 的是 watcher / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 watcher 会话 */
   configTargets?: ConfigTarget[]
+  /** user_input 事件：@ 选中的目标对象（D-n / TK-n / P-n，TK-230）：讨论 / 任务直接投递（不经 triage），阶段交 architect */
+  targetRef?: string
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
   /** misdirect_check 事件：防发错项目确认的结构化结果（TK-178），供 health-watcher 分析误报 */

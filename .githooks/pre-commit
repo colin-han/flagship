@@ -1,0 +1,5 @@
+#!/bin/sh
+# 本地 pre-commit 钩子（TK-188）：逻辑在 scripts/pre-commit.mjs。由 scripts/setup-hooks.mjs（postinstall）把 core.hooksPath 指向 .githooks。
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if command -v volta >/dev/null 2>&1; then exec volta run node scripts/pre-commit.mjs; fi
+exec node scripts/pre-commit.mjs

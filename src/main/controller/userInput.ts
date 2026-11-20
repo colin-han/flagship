@@ -1,8 +1,10 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { join, resolve, sep } from 'node:path'
-import { ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
+import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
 import type { Attachment, ReplyTo } from '../../shared/types'
+import { canComment, commentClosedReason } from '../../shared/comments'
+import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
 import { termsOfProject, type ProjectTerms } from '../../shared/crossProject'
@@ -14,7 +16,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** UserInputService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'injectorFor' | 'requireBound' | 'wakeSession'>
+export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'injectorFor' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment'>
 
 /** 用户输入：发送 / 防发错项目 / 转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
@@ -57,6 +59,53 @@ export class UserInputService {
     })
     for (const m of mentions) this.h.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
     ctx.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, checked, projectConfirmed, configTargets)
+  }
+
+  /**
+   * 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：一条消息只对应一个对象，不经 triage 分诊、不做防发错项目检查（目标对象就在本项目）。
+   * - 讨论：以用户身份回复（与详情面板同一路径：needs-user → answered、triage 转给订阅者）；
+   * - 任务：留言（任务已提交合并 / 收尾后留言关闭，拒绝）；
+   * - 阶段：消息交 architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ watcher / scheduler 同机制）。
+   * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标。图片以「附件：」小节附在正文后（路径供 agent 读取）。
+   */
+  async sendToObject(windowId: WindowId, kind: MentionObjectKind, id: string, text: string, attachments: Attachment[] = []): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const checked = this.checkAttachments(ctx, attachments)
+    const ref = id.toUpperCase()
+    if (objectKindOf(ref) !== kind) throw new Error(`编号 ${id} 与类型 ${kind} 不符`)
+    const body = text + attachmentMarkdown(checked)
+    if (kind === 'discussion') {
+      await ctx.board.getDiscussion(ref)
+      await this.h.replyDiscussion(windowId, ref, body)
+    } else if (kind === 'task') {
+      const task = await ctx.board.getTask(ref)
+      if (!canComment(task.status)) throw new Error(commentClosedReason(ref, task.status))
+      await this.h.addTaskComment(windowId, ref, body)
+    } else {
+      await ctx.board.getPhase(ref)
+      const architect = ctx.sessionNames['architect']
+      if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交阶段消息')
+      const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+      this.h.wakeSession(ctx, architect)
+      ctx.bridge.userInput(`${phaseMessagePrefix(ref)}\n${text}`, event.seq, [architect], checked, true, [])
+      return
+    }
+    await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, ...(checked.length > 0 ? { attachments: checked } : {}) })
+  }
+
+  /**
+   * Roadmap 面板输入框发送（TK-233）：阶段 P-n（面板里选中了阶段）走 sendToObject 的阶段分支；
+   * 没选阶段（针对整个路线图）时消息交 architect，首行 `[关于 Roadmap]`，时间线角标「→ Roadmap」。
+   */
+  async sendToRoadmap(windowId: WindowId, phase: string | undefined, text: string, attachments: Attachment[] = []): Promise<void> {
+    if (phase !== undefined) return this.sendToObject(windowId, 'phase', phase, text, attachments)
+    const ctx = this.h.requireBound(windowId)
+    const checked = this.checkAttachments(ctx, attachments)
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交 Roadmap 消息')
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ROADMAP_REF, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+    this.h.wakeSession(ctx, architect)
+    ctx.bridge.userInput(`${roadmapMessagePrefix()}\n${text}`, event.seq, [architect], checked, true, [])
   }
 
   /** 解析 @：会话收件人 + 被 @ 的 watcher / scheduler（后者改交 architect，TK-149）。 */

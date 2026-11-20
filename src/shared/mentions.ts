@@ -1,7 +1,7 @@
 import type { ConfigTarget } from './types'
 
-/** 角色名字符集：小写字母、数字、连字符。 */
-const MENTION_RE = /(^|\s)@([a-z][a-z0-9-]*)/g
+/** 角色名字符集：字母（大小写均可，匹配前转小写）、数字、连字符。 */
+const MENTION_RE = /(^|\s)@([a-zA-Z][a-zA-Z0-9-]*)/g
 
 /** @ 解析的额外上下文（TK-149）：watcher / scheduler 名与 architect 会话名。 */
 export interface MentionContext {
@@ -34,7 +34,7 @@ export function parseMentionTargets(text: string, sessionNames: Readonly<Record<
     if (!configTargets.some((t) => t.kind === kind && t.name === name)) configTargets.push({ kind, name })
   }
   for (const m of text.matchAll(MENTION_RE)) {
-    const token = m[2]
+    const token = m[2].toLowerCase()
     if (ctx.watchers?.includes(token)) addConfig('watcher', token)
     else if (Object.hasOwn(sessionNames, token)) {
       const name = sessionNames[token]

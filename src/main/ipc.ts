@@ -126,6 +126,11 @@ const createProjectOpts = z
   .strict()
   .optional()
 const name = z.string().min(1).max(200)
+const branchName = z.string().min(1).max(200).refine((b) => !b.startsWith('-'), '分支名不能以 - 开头')
+const preflightRequest = z
+  .object({ repoPath: absPath, mainBranch: branchName, releaseBranch: z.string().trim().max(200).optional(), worktreeRoot: absPath, name: z.string().max(200).optional() })
+  .strict()
+const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(4), base: branchName.optional() }).strict()
 const text = z.string().min(1).max(MAX_TEXT)
 const misdirectHit = z.object({ slug: z.string().min(1).max(100), name: z.string().max(200), term: z.string().max(200) }).strict()
 const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
@@ -166,6 +171,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     validateSlug(parsed.slug)
     return c.createProject(e.sender.id, parsed, parse(createProjectOpts, opts ?? undefined, 'opts'))
   })
+  handle(IPC.projectPreflight, (_e, req: unknown) => c.projectPreflight(parse(preflightRequest, req, 'req')))
+  handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
   handle(IPC.getSessions, (e) => c.getSessions(e.sender.id))
   handle(IPC.sessionAction, (e, r: unknown, a: unknown) =>
@@ -269,6 +276,12 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
+  handle(IPC.sendToRoadmap, (e, p: unknown, t: unknown, a: unknown) =>
+    c.sendToRoadmap(e.sender.id, parse(z.string().regex(/^P-\d+$/).optional(), p ?? undefined, 'phase'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  )
+  handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown) =>
+    c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase']), k, 'kind'), parse(z.string().regex(/^(D|TK|P)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  )
   handle(IPC.sendUserInput, (e, t: unknown, a: unknown, pc: unknown, r: unknown) =>
     c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean().optional(), pc ?? undefined, 'projectConfirmed') === true, parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))
   )
@@ -338,7 +351,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
           order: z.number().finite().optional(),
           status: z.enum(['planned', 'active', 'done', 'archived']).optional(),
           targetDate: phaseDate.optional(),
-          summary: z.string().max(20000).optional()
+          summary: z.string().max(20000).optional(),
+          autoAdvance: z.boolean().optional()
         }),
         patch,
         'patch'

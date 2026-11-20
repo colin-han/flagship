@@ -54,17 +54,26 @@ trap cleanup EXIT
 echo "[install] 在临时 worktree 构建 $REF ($SHA) -> $WORKTREE"
 git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" "$SHA"
 
+# 阶段耗时（TK-228）：每个阶段结束时打印耗时，便于对比。
+T_PHASE=$SECONDS
+phase_done() { echo "[install] 耗时：$1 $((SECONDS - T_PHASE)) 秒"; T_PHASE=$SECONDS; }
+
 cd "$WORKTREE"
 volta run yarn install --immutable
+phase_done "install"
 if [ -n "${FLAGSHIP_INSTALL_RUN_CHECKS:-}" ]; then
   # 自动更新用：检查不通过就不安装（set -e：任一失败即退出，app 按"构建失败"处理）。
   echo "[install] 运行检查：lint / typecheck / test"
   volta run yarn lint
   volta run yarn typecheck
   volta run yarn test
+  phase_done "检查（lint/typecheck/test）"
+else
+  echo "[install] 已由发布脚本验证，跳过重复检查（lint / typecheck / test）"
 fi
 # 正式安装包：appId=com.flagship.app（`yarn dist` 是 dev 构建，带 .dev 后缀，避免与正式版混淆）
 volta run yarn dist:release
+phase_done "构建与签名（dist:release）"
 
 APP="$(find "$WORKTREE/dist" -maxdepth 2 -name 'Flagship.app' -type d | head -n 1)"
 if [ -z "$APP" ]; then
@@ -99,6 +108,7 @@ if [ -d "$DEST" ]; then
   echo "[install] 已备份上一版到 $PREV"
 fi
 ditto "$APP" "$DEST"
+phase_done "安装"
 # 未签名应用：去掉隔离属性，避免 Gatekeeper 拦截
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 

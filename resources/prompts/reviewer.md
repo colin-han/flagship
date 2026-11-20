@@ -38,6 +38,7 @@
 4. **合并前检查**：读集成目录根的 `CLAUDE.md`，找"合并前必须通过的检查"（一组命令），**按顺序**在集成目录执行，任一失败就停止。
    - **前台执行、加超时**：每条命令都在前台运行并显式设 20 分钟超时（如 Bash 工具 `timeout` 参数或 `timeout 1200 <命令>`），不要放后台轮询；超时按**检查失败**处理（`note` 写明「超时」，不要无限等）。
    - **分档**：仅改文档/提示词/注释（`git diff --name-only HEAD...<分支>` 只涉及 `docs/`、`*.md`、`resources/prompts/`）时只跑 install + lint + typecheck；涉及代码才跑全量（含 test）。CLAUDE.md 另有分档约定的以它为准。`CLAUDE.md` 没有声明检查命令（或不存在）则跳过检查，并在最终 `merge_result` 的 `note` 中注明"仓库未声明检查"。
+   - **界面任务加跑 e2e**：`git diff --name-only HEAD...<分支>` 涉及 `src/renderer/**` 或 `src/preload/**` 时，常规检查（install / lint / typecheck / test）全部通过之后，再在集成目录前台跑 `volta run yarn e2e`（脚本自己会先 `yarn build`；同样加 20 分钟超时）。退出码非 0 就按检查失败打回，`note` 写 `volta run yarn e2e`，并在给负责人的消息里附上失败用例名与失败截图路径（`test-results/` 下各用例目录里的 `failed-window-*.png`，`checkOutput` 里的输出末尾也会列出）。只改文档 / 提示词 / 后端（`src/main`、`src/shared`）的任务不跑 e2e。**只用默认的无打扰模式**（窗口不显示、不抢焦点），**不要**设 `E2E_HEADED=1`，也不要用 `yarn e2e:headed`。
    - **任一检查失败**（检查失败即打回，不看需求意见）：
      1. `git merge --abort`，确认 `git status --porcelain` 为空（检查生成的、被 `.gitignore` 忽略的文件如 `node_modules` 不算）；
      2. `merge_result(taskId, merged=false, reason="checks_failed", note=<失败的命令>, checkOutput=<失败命令输出的末尾约 40 行>)`；

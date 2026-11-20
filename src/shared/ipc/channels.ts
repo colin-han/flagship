@@ -2,6 +2,8 @@
 export const IPC = {
   listProjects: 'flagship:listProjects',
   createProject: 'flagship:createProject',
+  projectPreflight: 'flagship:projectPreflight',
+  projectApplyFixes: 'flagship:projectApplyFixes',
   openProject: 'flagship:openProject',
   getSessions: 'flagship:getSessions',
   sessionAction: 'flagship:sessionAction',
@@ -17,6 +19,8 @@ export const IPC = {
   setDiscussionStatus: 'flagship:setDiscussionStatus',
   setDiscussionPinned: 'flagship:setDiscussionPinned',
   sendUserInput: 'flagship:sendUserInput',
+  sendToRoadmap: 'flagship:sendToRoadmap',
+  sendToObject: 'flagship:sendToObject',
   saveAttachment: 'flagship:saveAttachment',
   readAttachment: 'flagship:readAttachment',
   resendInput: 'flagship:resendInput',

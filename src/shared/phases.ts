@@ -71,6 +71,21 @@ export function phaseSummaryStats(phaseId: string, tasks: readonly Task[]): Phas
   return { phaseId, planned, unplanned, plannedCount: planned.length, unplannedCount: unplanned.length, unplannedRatio: all === 0 ? 0 : unplanned.length / all, leftover }
 }
 
+/**
+ * 开启 autoAdvance 的阶段任务全部结束时，交给 architect 核对退出标准的事件文本（TK-233）。
+ * 不建讨论；architect 核对后达标就切换，否则按原方式 question_to_user。
+ */
+export function autoAdvanceMessage(phase: Pick<Phase, 'id' | 'title'>, next: Pick<Phase, 'id' | 'title'> | undefined, stats: PhaseSummaryStats): string {
+  return [
+    `[flagship-event] ${phase.id} 任务已全部结束（已开启自动进入下一阶段），请核对退出标准。`,
+    `阶段：${phase.id} ${phase.title}；${next ? `下一阶段：${next.id} ${next.title}` : '没有后续的计划中阶段（达标只需把本阶段标为 done 并通知用户）'}。`,
+    '',
+    phaseSummaryText(stats),
+    '',
+    '按 architect 提示词「阶段自动进入」流程：逐条核对 phase_get 里的退出标准并给出证据；全部达成才 phase_update(done, summary) → 同步 roadmap → 挪遗留任务 → 把下一阶段设为 active → message_to_user 附核对表；有任何一条没达成 / 无法验证 / 需要观察，不切换，改用 question_to_user 询问用户。'
+  ].join('\n')
+}
+
 /** 阶段小结统计的文本（给 architect / 用户看）。 */
 export function phaseSummaryText(s: PhaseSummaryStats): string {
   const list = (xs: Array<{ id: string; title: string }>): string => (xs.length === 0 ? '（无）' : xs.map((x) => `- ${x.id} ${x.title}`).join('\n'))
@@ -87,4 +102,20 @@ export function phaseSummaryText(s: PhaseSummaryStats): string {
     '### 遗留（未收尾的计划内任务）',
     list(s.leftover)
   ].join('\n')
+}
+
+/** 文本里提到的任务号（TK-n，按出现顺序去重）。 */
+export function mentionedTaskIds(text: string): string[] {
+  return [...new Set(text.match(/\bTK-\d+\b/g) ?? [])]
+}
+
+/**
+ * 阶段正文里提到、却没有归属到该阶段的任务（TK-231）：只看确实存在的任务，按正文出现顺序。
+ * 常见成因：先有任务、后建阶段，正文写了任务号却没调用 task_update(phase) / tasks 参数。
+ */
+export function unassignedMentions<T extends Pick<Task, 'id' | 'phase'>>(phase: Pick<Phase, 'id' | 'goal'>, tasks: readonly T[]): T[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  return mentionedTaskIds(phase.goal)
+    .map((id) => byId.get(id))
+    .filter((t): t is T => t !== undefined && t.phase !== phase.id)
 }
