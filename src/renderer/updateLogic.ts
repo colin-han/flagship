@@ -30,8 +30,8 @@ export function describeUpdate(state: UpdateState, blocked: boolean): BannerInfo
       return {
         tone: 'info',
         text: state.hot
-          ? `正在构建界面更新 ${shortSha(state.head)}（热更新，不重启 app）…`
-          : `正在构建新版本 ${shortSha(state.head)}…${state.fullReason ? `（完整安装：${state.fullReason}）` : ''}`,
+          ? `正在构建界面更新 ${shortSha(state.head)}（热更新，不重启 app）…${state.verified ? '（已由发布脚本验证，跳过重复检查）' : ''}`
+          : `正在构建新版本 ${shortSha(state.head)}…${state.fullReason ? `（完整安装：${state.fullReason}）` : ''}${state.verified ? '（已由发布脚本验证，跳过重复检查）' : ''}`,
         logFile: state.logFile,
         actions: []
       }

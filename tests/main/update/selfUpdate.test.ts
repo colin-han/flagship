@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateState } from '../../../src/shared/ipc'
 import type { ProjectConfig } from '../../../src/shared/types'
 import {
+  isReleaseVerified,
   checkForUpdate,
   installEnv,
   installLogName,
@@ -74,6 +75,27 @@ describe('installEnv / installLogName', () => {
     expect(env.PATH?.split(':')).toEqual(['/usr/bin', '/Users/x/.volta/bin', '/opt/homebrew/bin', '/usr/local/bin', '/bin'])
     expect(env.FLAGSHIP_INSTALL_SKIP_QUIT).toBe('1')
     expect(env.FLAGSHIP_INSTALL_RUN_CHECKS).toBe('1')
+  })
+
+  it('提交已由发布脚本验证时不设 FLAGSHIP_INSTALL_RUN_CHECKS（TK-228）', () => {
+    expect(installEnv({ PATH: '/usr/bin' }, '/Users/x', true).FLAGSHIP_INSTALL_RUN_CHECKS).toBeUndefined()
+    expect(installEnv({ PATH: '/usr/bin' }, '/Users/x', false).FLAGSHIP_INSTALL_RUN_CHECKS).toBe('1')
+  })
+
+  it('isReleaseVerified：有标记才算已验证；git 失败视为未验证', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fl-ver-'))
+    try {
+      const sha = 'a'.repeat(40)
+      await mkdir(join(dir, '.git', 'flagship-verified'), { recursive: true })
+      const git = async (): Promise<string> => '.git\n'
+      expect(await isReleaseVerified(dir, sha, git)).toBe(false)
+      await writeFile(join(dir, '.git', 'flagship-verified', sha), 'x')
+      expect(await isReleaseVerified(dir, sha, git)).toBe(true)
+      expect(await isReleaseVerified(dir, sha, async () => { throw new Error('x') })).toBe(false)
+      expect(await isReleaseVerified(dir, '../evil', git)).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('日志文件名带时间', () => {
