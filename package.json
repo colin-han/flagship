@@ -10,6 +10,8 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
+    "e2e": "yarn build && playwright test",
+    "e2e:headed": "yarn build && E2E_HEADED=1 playwright test",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "dist": "electron-vite build && electron-builder --mac --arm64 -c.appId=com.flagship.app.dev -c.productName=\"Flagship Dev\"",
     "dist:release": "electron-vite build && electron-builder --mac --arm64",
@@ -21,6 +23,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22",
     "@types/proper-lockfile": "^4.1.4",
