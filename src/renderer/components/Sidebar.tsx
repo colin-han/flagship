@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { isWorker } from '@shared/roles'
-import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
+import { TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
 import { isProjectHibernated } from '@shared/hibernate'
 import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
@@ -354,6 +354,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             {tier ? (
               <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（H 1–2、M 2–4、L 4–5）`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
+                <span className="tier-levels">{` ${tierLevelsText(tier)}`}</span>
               </span>
             ) : null}
             {quotaInfo ? (

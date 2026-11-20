@@ -195,3 +195,25 @@ test('留言写一半任务进入 review：显示只读草稿，清除草稿后�
   await expect(window.locator('[data-restart-blocking="true"]')).toHaveCount(0)
   await window.screenshot({ path: screenshotPath('27-closed-comment-cleared') })
 })
+
+test('任务级别：条目显示 L 标识，详情里修改并保存（D-40）', async () => {
+  const { window } = app
+  const tasksDir = join(app.env.dataDir, 'projects', 'delta', 'tasks')
+  writeFileSync(
+    join(tasksDir, 'TK-3-level-task.md'),
+    ['---', 'id: "TK-3"', 'title: "级别任务"', 'status: "blocked"', 'priority: "P2"', 'level: 2', 'createdBy: "e2e"', 'createdAt: "2026-01-01T00:00:00.000Z"', 'updatedAt: "2026-01-01T00:00:00.000Z"', '---', '', '## 背景', '', 'e2e。', '', '## 进展记录', ''].join('\n')
+  )
+  await window.evaluate(() => (globalThis as unknown as { flagship: { createPhase(i: { title: string }): Promise<unknown> } }).flagship.createPhase({ title: '刷新级别' }))
+  const row = window.locator('.task-item', { hasText: 'TK-3' })
+  await expect(row).toContainText('L2', { timeout: 20_000 })
+  await row.click()
+  const drawer = window.locator('[data-testid="detail-drawer"]')
+  await expect(drawer.locator('[data-testid="dispatch-level"]')).toHaveValue('2')
+  await expect(drawer.locator('[data-testid="dispatch-min-tier"]')).toContainText('H / M')
+  await drawer.locator('[data-testid="dispatch-level"]').selectOption('4')
+  await expect(drawer.locator('[data-testid="dispatch-min-tier"]')).toContainText('M / L')
+  await window.screenshot({ path: screenshotPath('28-task-level-edit') })
+  await drawer.locator('[data-testid="dispatch-save"]').click()
+  await expect(row).toContainText('L4', { timeout: 20_000 })
+  await window.screenshot({ path: screenshotPath('29-task-level-saved') })
+})

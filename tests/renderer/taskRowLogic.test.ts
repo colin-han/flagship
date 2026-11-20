@@ -126,8 +126,8 @@ describe('次要信息折叠', () => {
 })
 
 describe('级别标识与等待原因（D-40）', () => {
-  it('requirementBadge：未声明（按默认）不显示；声明后 L1…L5，tooltip 写含义与可接档位', () => {
-    expect(requirementBadge({})).toBeUndefined()
+  it('requirementBadge：未声明按默认 3 级； L1…L5，tooltip 写含义与可接档位', () => {
+    expect(requirementBadge({}).text).toBe('L3')
     expect(requirementBadge({ level: 5 })).toEqual({ text: 'L5', title: '5 级：小改动、做法明确；可接档位 L' })
     expect(requirementBadge({ level: 2 })?.title).toContain('可接档位 H / M')
   })
