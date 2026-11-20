@@ -1907,7 +1907,8 @@ describe('跨项目总览 (TK-211)', () => {
       await a?.claimTask(t.id, 'alpha-worker-1', 'task/x')
     }
     const b = await boardOf('beta')
-    await b?.createTask({ title: '待派的活', body: 'b', priority: 'P2', createdBy: 'beta-architect' })
+    // 高复杂度 + 需判断：只有强档 worker 能接，beta 只有标准档 worker → 留在待派单，并带派单引擎的等待原因
+    await b?.createTask({ title: '待派的活', body: 'b', priority: 'P2', createdBy: 'beta-architect', complexity: 'high', clarity: 'judgment' })
     const g = new BoardStore(paths.projectDir('gamma'), new EventLog(paths.projectDir('gamma')))
     await g.createDiscussion({ title: 'gamma 的问题', body: 'q', needsUser: true, createdBy: 'gamma-architect' })
 
@@ -1918,6 +1919,9 @@ describe('跨项目总览 (TK-211)', () => {
     expect(by.alpha.needsUser.map((d) => d.title)).toEqual(['要不要上线'])
     expect(by.alpha.active).toEqual([expect.objectContaining({ title: '做按钮', status: 'in_progress', assignee: 'alpha-worker-1' })])
     expect(by.beta.pending.map((p) => p.title)).toEqual(['待派的活'])
+    // 派单引擎（注入的固定时钟 FIXED_NOW，白天）跑一轮后，待派单带上 D-32 的等待原因
+    await controller.taskCycle.checkDispatch()
+    expect((await controller.getOverview()).projects.find((p) => p.slug === 'beta')?.pending[0]?.reason).toBeTruthy()
     expect(by.gamma.state).toBe('closed')
     expect(by.gamma.needsUser.map((d) => d.title)).toEqual(['gamma 的问题'])
     expect(by.gamma.sessions).toEqual([])

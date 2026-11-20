@@ -22,6 +22,8 @@ export const OVERVIEW_PUSH_DEBOUNCE_MS = 300
 export class OverviewService {
   private readonly h: OverviewServiceHost
   private timer: ReturnType<typeof setTimeout> | undefined
+  /** 退出后不再推送：收尾中仍在写入的事件会再次触发 changed() */
+  private disposed = false
 
   constructor(h: OverviewServiceHost) {
     this.h = h
@@ -29,7 +31,7 @@ export class OverviewService {
 
   /** 某个项目的状态变了：合并后通知所有窗口。 */
   changed(): void {
-    if (this.timer) return
+    if (this.timer || this.disposed) return
     this.timer = setTimeout(() => {
       this.timer = undefined
       this.h.deps.host.broadcast(IPC_PUSH.overviewChanged)
@@ -37,6 +39,7 @@ export class OverviewService {
   }
 
   dispose(): void {
+    this.disposed = true
     if (this.timer) clearTimeout(this.timer)
     this.timer = undefined
   }
