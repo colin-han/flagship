@@ -54,6 +54,7 @@ export function useGlobalShortcuts(): void {
       if (effect === null) return
       if (effect.kind === 'focusMain') {
         s.select('main')
+        s.closeDetail() // 主入口已有焦点时不会再触发 onFocus，这里显式收起详情面板（TK-196）
         s.requestFocus('main')
         return
       }
