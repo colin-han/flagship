@@ -566,6 +566,8 @@ export class AppController {
   getLoginState(...a: Parameters<StaleLoginService['getLoginState']>): ReturnType<StaleLoginService['getLoginState']> { return this.staleLogin.getLoginState(...a) }
   loginAction(...a: Parameters<StaleLoginService['loginAction']>): ReturnType<StaleLoginService['loginAction']> { return this.staleLogin.loginAction(...a) }
   startUpdateChecks(...a: Parameters<UpdateReleaseService['startUpdateChecks']>): ReturnType<UpdateReleaseService['startUpdateChecks']> { return this.updates.startUpdateChecks(...a) }
+  getSigningStatus(...a: Parameters<UpdateReleaseService['getSigningStatus']>): ReturnType<UpdateReleaseService['getSigningStatus']> { return this.updates.getSigningStatus(...a) }
+  dismissSigningNotice(...a: Parameters<UpdateReleaseService['dismissSigningNotice']>): ReturnType<UpdateReleaseService['dismissSigningNotice']> { return this.updates.dismissSigningNotice(...a) }
   getAppLocation(...a: Parameters<UpdateReleaseService['getAppLocation']>): ReturnType<UpdateReleaseService['getAppLocation']> { return this.updates.getAppLocation(...a) }
   switchToInstalled(...a: Parameters<UpdateReleaseService['switchToInstalled']>): ReturnType<UpdateReleaseService['switchToInstalled']> { return this.updates.switchToInstalled(...a) }
   getUpdateStatus(...a: Parameters<UpdateReleaseService['getUpdateStatus']>): ReturnType<UpdateReleaseService['getUpdateStatus']> { return this.updates.getUpdateStatus(...a) }

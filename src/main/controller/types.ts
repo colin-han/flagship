@@ -16,6 +16,7 @@ import { SessionInjector } from '../project/taskReview'
 import type { GitDeps } from '../git/gitStatus'
 
 import type { AppLocation } from '../update/appLocation'
+import type { CodesignRunner } from '../update/signing'
 import type { GitRunner, SpawnFn, SpawnWatchdog } from '../update/selfUpdate'
 import type { WindowRecord } from '../store/appState'
 import type { RestartGateDeps } from '../restartGate'
@@ -94,6 +95,8 @@ export interface UpdateDeps {
   appBundlePath?: string
   /** 启动时判定的运行位置 */
   location?: AppLocation
+  /** 执行 codesign 检查签名（测试注入；缺省真实执行） */
+  codesign?: CodesignRunner
   intervalMs?: number
 }
 

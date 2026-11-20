@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { WatcherView } from '@shared/watcher'
+import type { SigningInfo } from '@shared/signing'
 import type { SleepGuardInfo, AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
@@ -104,6 +105,9 @@ interface UiState {
   updateState: UpdateState
   /** app 运行位置（非正式位置时显示警告横幅）；未取到为 null */
   appLocation: AppLocationInfo | null
+  /** app 代码签名状态（TK-220）；取不到为 null */
+  signing: SigningInfo | null
+  dismissSigningNotice(): Promise<void>
   switchToInstalled(): Promise<void>
   /** 发布状态（develop 有未发布的提交 / 发布中 / 完成 / 失败），仅 app 自身项目的窗口会收到。 */
   releaseState: ReleaseState
@@ -312,6 +316,14 @@ export const useStore = create<UiState>((set, get) => {
     },
     updateState: IDLE_UPDATE,
     appLocation: null,
+    signing: null,
+    async dismissSigningNotice() {
+      try {
+        set({ signing: await window.flagship.dismissSigningNotice() })
+      } catch (e) {
+        get().reportError(`保存“不再提醒”失败：${errMsg(e)}`)
+      }
+    },
     async switchToInstalled() {
       try {
         await window.flagship.switchToInstalled()
@@ -410,6 +422,10 @@ export const useStore = create<UiState>((set, get) => {
             .getAppLocation()
             .then((appLocation) => set({ appLocation }))
             .catch(() => undefined) // 取不到就不显示横幅
+          void api
+            .getSigningStatus()
+            .then((signing) => set({ signing }))
+            .catch(() => undefined)
           void api
             .getDispatchWaits()
             .then((dispatchWaits) => set({ dispatchWaits }))

@@ -12,6 +12,7 @@ import { SettingsPanel } from './components/SettingsPanel'
 import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
 import { AppLocationBanner } from './components/AppLocationBanner'
+import { SigningBanner } from './components/SigningBanner'
 import { RestartDialog } from './components/RestartDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
@@ -83,6 +84,7 @@ export function App(): React.JSX.Element {
       <ErrorBanner />
       <RestartNotice />
       <AppLocationBanner />
+      <SigningBanner />
       <RestartDialog />
       <LoginPrompt />
       <StrayDialog />

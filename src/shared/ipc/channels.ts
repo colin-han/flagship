@@ -94,6 +94,8 @@ export const IPC = {
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',
+  getSigningStatus: 'flagship:getSigningStatus',
+  dismissSigningNotice: 'flagship:dismissSigningNotice',
   getSleepGuard: 'flagship:getSleepGuard',
   costSummary: 'flagship:costSummary',
   costByTask: 'flagship:costByTask',

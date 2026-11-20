@@ -19,6 +19,7 @@ const UI_PATCHES = {
   selfProject: 'flagship',
   autoUpdate: true,
   hotUpdate: true,
+  signingNoticeDismissed: true,
   releaseBranch: 'main',
   notifications: true,
   taskReviewIntervalMin: 30,

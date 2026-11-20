@@ -6,6 +6,7 @@ import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { execStatsText } from '../loadLogic'
+import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
 import { ITEMS, SECTIONS, activeSectionIndex, dirtyFields, isLongHint, matchItemIds, visibleSections, type SectionId, type SettingItem } from '../settingsLayout'
 import { buildPatch, connectionResultText, contextModelsToText, EFFECT_LABEL, isSecretOverwriteError, formOf, parseContextModels, parsePrices, parseProfileText, pricesToText, profileToText, secretStatus, secretWrites, splitPastedSecrets, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 
@@ -698,6 +699,7 @@ export function SettingsPanel(): React.JSX.Element {
           <SectionBlock on={sections} id="release">
             {show('autoUpdate') ? <Check id="autoUpdate" effect={eff('autoUpdate')} checked={form.autoUpdate} onChange={(v) => patchForm({ autoUpdate: v })} /> : null}
             {show('hotUpdate') ? <Check id="hotUpdate" effect={eff('hotUpdate')} checked={form.hotUpdate} onChange={(v) => patchForm({ hotUpdate: v })} /> : null}
+            {show('signing') ? <SigningStatus /> : null}
             {show('selfProject') ? (
               <Field id="selfProject" effect={eff('selfProject')} extra={blank(d.selfProject)}>
                 <input value={form.selfProject} onChange={(e) => patchForm({ selfProject: e.target.value })} placeholder={d.selfProject} />
@@ -774,6 +776,20 @@ export function SettingsPanel(): React.JSX.Element {
           {saving ? '保存中…' : '保存'}
         </button>
       </div>
+    </div>
+  )
+}
+
+/** 当前 app 的代码签名状态（TK-220）：证书名 / ad-hoc；ad-hoc 时附设置证书的办法。 */
+function SigningStatus(): React.JSX.Element {
+  const signing = useStore((s) => s.signing)
+  const meta = metaOf('signing')
+  return (
+    <div className="settings-row" data-testid="signing-status">
+      <span className="settings-label">{meta.label}</span>
+      <Hint text={meta.hint ?? ''} />
+      <div className="hint">{signing ? signingLabel(signing) : '读取中…'}</div>
+      {signing && (signing.kind === 'adhoc' || signing.kind === 'unsigned') ? <div className="hint">在终端运行 <code className="mono">{SETUP_SIGNING_COMMAND}</code> 创建证书，之后的版本会用固定证书签名。</div> : null}
     </div>
   )
 }
