@@ -4,11 +4,12 @@ import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
 import { assignedMessage } from '../project/dispatch'
 import { SessionInjector } from '../project/taskReview'
 import { WAKE_WAIT_MS, errMsg } from './constants'
+import { quotaWaitText } from '../../shared/quota'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** InjectionService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type InjectionServiceHost = Pick<AppController, 'ptyHub' | 'terminals'>
+export type InjectionServiceHost = Pick<AppController, 'ptyHub' | 'quota' | 'terminals'>
 
 /** 向会话注入 app 事件：注入队列、待投递落盘、唤醒休眠会话 */
 export class InjectionService {
@@ -72,6 +73,8 @@ export class InjectionService {
   wakeSession(ctx: ProjectContext, sessionName: string): boolean {
     const rt = ctx.sessions.list().find((r) => r.name === sessionName)
     if (!rt) return false
+    // token 限额（TK-224）：所属账号限额期间任何自动唤醒路径都跳过（派单、@、留言、批次…），消息留在队列里，重置后由限额引擎唤醒并补送
+    if (this.h.quota.limitOf(ctx, rt.role)) return false
     if (rt.status === 'dormant') {
       ctx.sessions.wake(rt.role).catch((e: unknown) => console.error(`[唤醒] 唤醒 ${sessionName} 失败：`, errMsg(e)))
       return true
@@ -95,6 +98,11 @@ export class InjectionService {
     const deadline = Date.now() + waitMs
     const lines: string[] = []
     for (const role of roles) {
+      const limit = ctx.sessions.list().some((r) => r.role === role) ? this.h.quota.limitOf(ctx, role) : undefined
+      if (limit) {
+        lines.push(`${stateOf(role)?.name ?? role}：所属账号限额中（${quotaWaitText(limit, Date.now()).replace('限额中，', '')}），重置前不会唤醒；到点自动唤醒并补送积压消息`)
+        continue
+      }
       let rt = stateOf(role)
       while (rt && (rt.status === 'dormant' || rt.status === 'starting' || (woken.has(role) && rt.status === 'offline')) && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 500))
