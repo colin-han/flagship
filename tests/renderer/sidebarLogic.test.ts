@@ -3,6 +3,8 @@ import {
   clampSidebarWidth,
   loadSidebarWidth,
   parseStoredSidebarWidth,
+  projectSwitchHintKeys,
+  projectSwitchTitle,
   saveSidebarWidth,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_WIDTH_KEY,
@@ -49,5 +51,22 @@ describe('左栏宽度', () => {
     expect(widthFromSidebarPointer(350, 50)).toBe(300)
     expect(widthFromSidebarPointer(10, 0)).toBe(220)
     expect(widthFromSidebarPointer(900, 0)).toBe(420)
+  })
+})
+
+describe('项目名处的快捷键提示（TK-222）', () => {
+  const numbers = new Map([['alpha', 1], ['beta', 2]])
+  it('mac 上当前项目有编号 → ⌃n；换项目换编号', () => {
+    expect(projectSwitchHintKeys(numbers, 'alpha', true)).toBe('⌃1')
+    expect(projectSwitchHintKeys(numbers, 'beta', true)).toBe('⌃2')
+  })
+  it('当前项目没有编号（未启动）/ 没有当前项目 / 非 mac → 不显示', () => {
+    expect(projectSwitchHintKeys(numbers, 'gamma', true)).toBeUndefined()
+    expect(projectSwitchHintKeys(numbers, null, true)).toBeUndefined()
+    expect(projectSwitchHintKeys(numbers, 'alpha', false)).toBeUndefined()
+  })
+  it('悬停说明：mac 带 ⌃1~9，其他平台只有“切换项目”', () => {
+    expect(projectSwitchTitle(true)).toContain('⌃1~9')
+    expect(projectSwitchTitle(false)).toBe('切换项目')
   })
 })

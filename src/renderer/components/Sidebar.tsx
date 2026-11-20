@@ -12,6 +12,7 @@ import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { KbdHint } from './KbdHint'
+import { projectSwitchHintKeys, projectSwitchTitle } from '../sidebarLogic'
 import { menuProjects, orderStartedProjects, projectNumbers } from '@shared/projectOrder'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
@@ -632,6 +633,8 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
   )
 }
 
+const isMacPlatform = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+
 export function Sidebar(): React.JSX.Element {
   const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
   const projects = useStore((s) => s.projects)
@@ -651,6 +654,7 @@ export function Sidebar(): React.JSX.Element {
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const currentProject = projects.find((p) => p.slug === currentSlug)
   const numbers = projectNumbers(orderStartedProjects(startedProjects, projects))
+  const switchHint = projectSwitchHintKeys(numbers, currentSlug, isMacPlatform())
   const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
@@ -699,6 +703,7 @@ export function Sidebar(): React.JSX.Element {
           className="project-switch"
           aria-haspopup="menu"
           aria-label="切换项目"
+          title={projectSwitchTitle(isMacPlatform())}
           data-testid="project-switch"
           disabled={projects.length === 0}
           onClick={(e) => {
@@ -723,6 +728,7 @@ export function Sidebar(): React.JSX.Element {
                 </span>
               </span>
               <span className="caret">▾</span>
+              {switchHint ? <KbdHint keys={switchHint} className="kbd-hint-switch" /> : null}
             </>
           ) : (
             <span className="project-switch-name">{projects.length === 0 ? '暂无项目' : '选择项目…'}</span>
