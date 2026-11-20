@@ -1,6 +1,23 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { resolveAppPaths } from '../../src/main/paths'
+import { resolveAppDataRoot, resolveAppPaths } from '../../src/main/paths'
+
+describe('resolveAppDataRoot', () => {
+  it('没有设置 FLAGSHIP_APP_DATA_DIR 时用系统 appData', () => {
+    expect(resolveAppDataRoot({}, '/fallback')).toBe('/fallback')
+    expect(resolveAppDataRoot({ FLAGSHIP_APP_DATA_DIR: undefined }, '/fallback')).toBe('/fallback')
+  })
+
+  it('FLAGSHIP_APP_DATA_DIR 非空时覆盖（端到端测试隔离数据目录）', () => {
+    expect(resolveAppDataRoot({ FLAGSHIP_APP_DATA_DIR: '/tmp/e2e' }, '/fallback')).toBe('/tmp/e2e')
+    expect(resolveAppDataRoot({ FLAGSHIP_APP_DATA_DIR: '  /tmp/e2e  ' }, '/fallback')).toBe('/tmp/e2e')
+  })
+
+  it('FLAGSHIP_APP_DATA_DIR 为空白时视为未设置', () => {
+    expect(resolveAppDataRoot({ FLAGSHIP_APP_DATA_DIR: '' }, '/fallback')).toBe('/fallback')
+    expect(resolveAppDataRoot({ FLAGSHIP_APP_DATA_DIR: '   ' }, '/fallback')).toBe('/fallback')
+  })
+})
 
 describe('resolveAppPaths', () => {
   it('dev 环境使用 Flagship-dev、端口 47822 与 -dev- 会话名', () => {

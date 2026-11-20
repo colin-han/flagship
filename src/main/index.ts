@@ -18,7 +18,8 @@ import { createToggleGuard, isShortcutsKey } from './shortcutsKey'
 import { registerIpc } from './ipc'
 import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { startMcpServer } from './mcp/mcpServer'
-import { resolveAppPaths } from './paths'
+import { resolveAppDataRoot, resolveAppPaths } from './paths'
+import { isE2eHeadless } from './e2eMode'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
 import { writeLaunchOk } from './update/launchState'
@@ -139,6 +140,7 @@ function captureGeometry(win: BrowserWindow): WindowGeometry {
 
 /** 遮挡误判兜底（TK-80）：获得焦点 / 显示时检查渲染器是否被判为 hidden，是则 invalidate，仍无效再 hide()/show()。所有窗口共用。 */
 function guardFrames(win: BrowserWindow, id: number): void {
+  if (e2eHeadless) return // 无打扰模式窗口本就不可见：兜底的 hide()/show() 会把窗口弹出来
   let recovering = false // 恢复过程中 hide()/show() 会再触发 show 事件：不重入
   const checkFrames = (): void => {
     if (win.isDestroyed() || recovering) return
@@ -168,6 +170,9 @@ function guardFrames(win: BrowserWindow, id: number): void {
   win.on('show', checkFrames)
 }
 
+/** 端到端测试的无打扰模式（窗口不显示、不抢焦点、不发通知；见 e2eMode.ts）。 */
+const e2eHeadless = isE2eHeadless(process.env)
+
 /** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
 function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' } = {}): number {
   const placed = geometry
@@ -176,6 +181,8 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   const win = new BrowserWindow({
     ...(placed ?? { width: 1280, height: 800 }),
     title: APP_NAME,
+    show: !e2eHeadless,
+    paintWhenInitiallyHidden: true,
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
   })
   // 窗口销毁后 webContents 不可再访问，先记下编号。
@@ -254,7 +261,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
 async function openCostWindow(): Promise<void> {
   if (costWindow && !costWindow.isDestroyed()) {
     if (costWindow.isMinimized()) costWindow.restore()
-    costWindow.show()
+    if (!e2eHeadless) costWindow.show()
     costWindow.focus()
     return
   }
@@ -264,6 +271,8 @@ async function openCostWindow(): Promise<void> {
   const win = new BrowserWindow({
     ...(placed ?? { width: 1100, height: 760 }),
     title: `${APP_NAME} — 成本面板`,
+    show: !e2eHeadless,
+    paintWhenInitiallyHidden: true,
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
   })
   costWindow = win
@@ -304,7 +313,7 @@ function focusWindow(id: number): void {
   const win = windows.get(id)
   if (!win || win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
-  win.show()
+  if (!e2eHeadless) win.show() // 无打扰模式不显示窗口；focus() 对不可见窗口不会激活应用
   win.focus()
 }
 
@@ -374,7 +383,7 @@ const windowHost: WindowHost = {
   createWindow,
   reloadRenderers,
   notify: ({ title, body, onClick }) => {
-    if (!Notification.isSupported()) return
+    if (e2eHeadless || !Notification.isSupported()) return
     const n = new Notification({ title, body })
     n.on('click', onClick)
     n.show()
@@ -392,7 +401,7 @@ const windowHost: WindowHost = {
   }
 }
 
-const appDataDir = app.getPath('appData')
+const appDataDir = resolveAppDataRoot(process.env, app.getPath('appData'))
 const basePaths = resolveAppPaths({ appDataDir, isPackaged: app.isPackaged })
 let settings: AppSettings | undefined
 /** settings.json 里历史遗留的不合法 profile 变量名（TK-206）：控制器创建后迁移（值写入密钥库、清理落盘） */
@@ -431,6 +440,7 @@ if (settings) {
       // dev 模式下 Dock 显示同一个帆船图标（打包版使用 app 包里的 icon.icns）。
       const dockIcon = devDockIconPath({ isPackaged: app.isPackaged, platform: process.platform, appPath: app.getAppPath() })
       if (dockIcon) app.dock?.setIcon(dockIcon)
+      if (e2eHeadless) app.dock?.hide()
       // node-pty 是按 Electron ABI 重建的原生模块（electron-vite 已外部化）：延迟加载，ABI 不匹配时给出明确报错而不是让主进程崩溃。
       let pty: typeof NodePty
       try {

@@ -19,6 +19,15 @@ export interface ResolveAppPathsOptions {
 const PROD_MCP_PORT = 47821
 const DEV_MCP_PORT = 47822
 
+/**
+ * appData 根目录：环境变量 FLAGSHIP_APP_DATA_DIR 非空时用它（端到端测试隔离数据目录，
+ * 不碰真实安装的数据），否则用系统 appData。
+ */
+export function resolveAppDataRoot(env: { FLAGSHIP_APP_DATA_DIR?: string | undefined }, fallback: string): string {
+  const override = env.FLAGSHIP_APP_DATA_DIR?.trim()
+  return override !== undefined && override !== '' ? override : fallback
+}
+
 /** 纯函数：dev（未打包）与 prod 使用互相隔离的数据目录、MCP 端口与会话名。 */
 export function resolveAppPaths(opts: ResolveAppPathsOptions): AppPaths {
   const isDev = !opts.isPackaged

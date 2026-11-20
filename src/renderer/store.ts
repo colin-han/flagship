@@ -389,7 +389,12 @@ export const useStore = create<UiState>((set, get) => {
         api.onOpenRestartDialog(() => get().openRestartDialog({ kind: 'all' })),
         api.onRestartGate((restartGate) => set({ restartGate })),
         api.onSleepGuard((sleepGuard) => set({ sleepGuard })),
-        api.onStartedProjects((startedProjects) => set({ startedProjects })),
+        api.onStartedProjects((startedProjects) => {
+          set({ startedProjects })
+          // 别的窗口新建了项目：本窗口的项目列表里还没有它，⌃数字 与项目菜单编号会缺项，刷新一次
+          const known = new Set(get().projects.map((p) => p.slug))
+          if (startedProjects.some((slug) => !known.has(slug))) void get().refreshProjects()
+        }),
         api.onDispatchWaits(({ slug, waits }) => set((s) => ({ dispatchWaits: { ...s.dispatchWaits, [slug]: waits } }))),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
