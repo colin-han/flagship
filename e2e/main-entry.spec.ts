@@ -1,0 +1,154 @@
+import { expect, test } from '@playwright/test'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { screenshotPath } from './helpers/env'
+
+/**
+ * 主入口流程（TK-187）：发送消息、@ 指名、防发错确认框（Enter / Esc）、⌃数字 切换项目。
+ * 需要两个项目同时打开，用于防发错匹配与项目切换。
+ */
+
+let app: AppInstance
+
+test.beforeAll(async () => {
+  app = await launchApp()
+})
+
+// Playwright 要求第一个参数必须是对象解构
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  await attachFailureScreenshots(app, testInfo)
+})
+
+test.afterAll(async () => {
+  await closeApp(app)
+})
+
+test('新建项目 Alpha：主入口与左栏会话就绪', async () => {
+  const { window } = app
+  await createProjectViaUi(window, { name: 'Alpha', repoPath: app.env.repoPath, goal: '端到端测试项目' })
+  // 左栏出现项目名与 triage 会话
+  await expect(window.locator('[data-testid="project-switch"]')).toContainText('Alpha')
+  // 左栏会话列表出现（主入口行之外还有会话行）
+  await expect(window.locator('.sidebar-list .row').first()).toBeVisible({ timeout: 30_000 })
+  await window.screenshot({ path: screenshotPath('01-alpha-created'), fullPage: true })
+})
+
+test('无打扰模式：窗口全部不显示（E2E_HEADED=1 时跳过）', async () => {
+  test.skip(process.env.E2E_HEADED === '1', '有头模式下窗口可见')
+  const visible = await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isVisible()))
+  expect(visible.length).toBeGreaterThan(0)
+  expect(visible.every((v) => !v)).toBe(true)
+})
+
+test('主入口发送消息：时间线出现用户气泡', async () => {
+  const { window } = app
+  await expect(window.locator('[data-testid="timeline-skeleton"]')).toHaveCount(0)
+  await window.locator('.composer textarea').fill('请帮我整理一下本周的进展')
+  await window.locator('.composer textarea').press('Meta+Enter')
+  // 时间线出现自己的消息气泡（actor 为「我」的 user_input）
+  await expect(window.locator('.event.ev-user .event-md')).toContainText('请帮我整理一下本周的进展')
+  // 输入框被清空（草稿发送成功）
+  await expect(window.locator('.composer textarea')).toHaveValue('')
+  await window.screenshot({ path: screenshotPath('02-main-entry-send') })
+})
+
+test('@ 指名会话：候选列表选择后发送，出现待确认角标', async () => {
+  const { window } = app
+  const ta = window.locator('.composer textarea')
+  await ta.click()
+  await ta.pressSequentially('请 @arch')
+  // 候选列表出现，选 architect
+  await expect(window.locator('.mention-picker')).toBeVisible()
+  await window.locator('.mention-item', { hasText: 'architect' }).first().click()
+  await expect(ta).toHaveValue(/^请 @architect ?$/)
+  await ta.press('Meta+Enter')
+  // 气泡出现，带「→ architect（待确认）」路由角标（stub 不会转发，停在待确认）
+  const bubble = window.locator('.event.ev-user', { hasText: '请 @architect' })
+  await expect(bubble).toBeVisible()
+  await expect(bubble.locator('.route-badge').first()).toContainText('architect')
+  await window.screenshot({ path: screenshotPath('03-mention-send') })
+})
+
+test('新建第二个项目 Beta（新窗口）', async () => {
+  const { electronApp } = app
+  const winPromise = electronApp.waitForEvent('window')
+  // 说明：⇧⌘N 是原生菜单 accelerator，CDP 合成按键不会触发它，改为在主进程直接点击同一个菜单项（同一条代码路径）。
+  await electronApp.evaluate(({ Menu }, label) => {
+    const menu = Menu.getApplicationMenu()
+    const all = (menu?.items ?? []).flatMap((i) => i.submenu?.items ?? [])
+    const item = all.find((i) => i.label === label)
+    if (!item) throw new Error(`找不到菜单项 ${label}`)
+    item.click()
+  }, '新建窗口')
+  const win2 = await winPromise
+  await win2.waitForLoadState('domcontentloaded')
+  // 新窗口直接进入新建项目表单（new-project 意图）
+  await expect(win2.locator('form.new-project')).toBeVisible({ timeout: 30_000 })
+  await win2.locator('input[placeholder="例如 Flagship"]').fill('Beta')
+  await win2.locator('input[placeholder="/path/to/repo"]').fill(app.env.repoPath)
+  await win2.getByRole('button', { name: '创建项目' }).click()
+  await expect(win2.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
+  await expect(win2.locator('[data-testid="project-switch"]')).toContainText('Beta')
+  // 把第二个窗口记到实例上，供后续用例使用
+  ;(app as unknown as { window2?: typeof win2 }).window2 = win2
+  await win2.screenshot({ path: screenshotPath('04-beta-created'), fullPage: true })
+})
+
+test('防发错确认框：Esc 仍发到当前项目', async () => {
+  const { window } = app
+  // 注意：确认框只在「只命中其他项目」时弹出——消息里不能同时提到 Alpha（两边都命中不拦截）
+  await window.locator('.composer textarea').fill('这条消息提到了 Beta 项目，其实是要在那边处理的')
+  await window.locator('.composer textarea').press('Meta+Enter')
+  const dialog = window.locator('[data-testid="misdirect-dialog"]')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Beta')
+  await window.screenshot({ path: screenshotPath('05-misdirect-dialog') })
+  // Esc = 仍发到当前项目（Alpha）
+  await window.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(window.locator('.event.ev-user', { hasText: '其实是要在那边处理的' })).toBeVisible()
+})
+
+test('防发错确认框：Enter 改发到推荐项目', async () => {
+  const win1 = app.window
+  const win2 = (app as unknown as { window2?: typeof win1 }).window2
+  if (!win2) throw new Error('第二个窗口不存在（前一个用例失败）')
+  await win1.locator('.composer textarea').fill('再次提到 Beta，这次选择改发')
+  await win1.locator('.composer textarea').press('Meta+Enter')
+  await expect(win1.locator('[data-testid="misdirect-dialog"]')).toBeVisible()
+  await win1.keyboard.press('Enter') // Enter = 改发到 Beta
+  await expect(win1.locator('[data-testid="misdirect-dialog"]')).toHaveCount(0)
+  // Beta 的窗口时间线里出现这条消息
+  await expect(win2.locator('.event.ev-user', { hasText: '再次提到 Beta' })).toBeVisible()
+})
+
+test('⌃数字：切换到第 n 个已启动的项目', async () => {
+  const win1 = app.window
+  const win2 = (app as unknown as { window2?: typeof win1 }).window2
+  if (!win2 || win2.isClosed()) throw new Error('第二个窗口不存在（前一个用例失败）')
+  // 多窗口场景：win1=Alpha、win2=Beta，都处于已启动状态，编号按显示名排序 Alpha=1、Beta=2。
+  // ⌃数字 的语义（TK-180）：目标项目已在本窗口打开就切换；已在别的窗口打开则聚焦那个窗口。
+  // 说明：不依赖操作系统窗口焦点（无打扰运行时窗口不显示、不抢焦点）：
+  // 记录主进程对各窗口 focus() 的调用，再按窗口里显示的项目名判断「聚焦了哪个窗口」。
+  await app.electronApp.evaluate(({ BrowserWindow }) => {
+    const g = globalThis as unknown as { __focusCalls?: Electron.BrowserWindow[] }
+    g.__focusCalls = []
+    for (const w of BrowserWindow.getAllWindows()) {
+      // 只记录、不真的聚焦：无打扰运行时不能激活应用
+      w.focus = (): void => {
+        g.__focusCalls?.push(w)
+      }
+    }
+  })
+  const lastFocusedProject = async (): Promise<string> =>
+    app.electronApp.evaluate(async () => {
+      const calls = (globalThis as unknown as { __focusCalls?: Electron.BrowserWindow[] }).__focusCalls ?? []
+      const w = calls[calls.length - 1]
+      if (!w) return ''
+      return String(await w.webContents.executeJavaScript(`document.querySelector('[data-testid="project-switch"]')?.textContent ?? ''`))
+    })
+  await win2.keyboard.press('Control+1') // Alpha 在 win1：聚焦 Alpha 的窗口
+  await expect.poll(lastFocusedProject, { timeout: 30_000 }).toContain('Alpha')
+  await win1.keyboard.press('Control+2') // Beta 在 win2：聚焦 Beta 的窗口
+  await expect.poll(lastFocusedProject, { timeout: 30_000 }).toContain('Beta')
+})

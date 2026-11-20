@@ -6,7 +6,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ContextMonitorService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextMonitorServiceHost = Pick<AppController, 'contexts' | 'deps'>
+export type ContextMonitorServiceHost = Pick<AppController, 'contexts' | 'deps' | 'quota'>
 
 /** 会话 context 占用、压缩次数与模型不一致检测（TK-54） */
 export class ContextMonitorService {
@@ -91,6 +91,7 @@ export class ContextMonitorService {
         this.checkModelMismatch(ctx)
         this.noteCompactions(ctx, before)
       }
+      await this.h.quota.scan() // token 限额检测（TK-224）：复用同一轮低频巡检，不另开轮询
     } catch (e) {
       console.error('[context] 刷新 context 占用失败：', errMsg(e))
     } finally {

@@ -135,18 +135,13 @@ async function fileExists(file: string): Promise<boolean> {
   }
 }
 
-/**
- * 读取某会话当前的 context 占用：`<projectsDir>/<cwd 编码>/<sessionId>.jsonl` 的末尾。
- * 编码规则对不上时（路径含特殊字符）退而在各项目目录里按 sessionId 找。任何失败都返回 undefined（不报错）。
- */
-export function createContextReader(deps: ContextReaderDeps = {}): (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined> {
+/** 按 `<projectsDir>/<cwd 编码>/<sessionId>.jsonl` 定位 transcript；编码对不上时退而在各项目目录里按 sessionId 找。 */
+function createTranscriptLocator(deps: ContextReaderDeps): (cwd: string, sessionId: string) => Promise<string | undefined> {
   const projectsDir = deps.projectsDir ?? join(homedir(), '.claude', 'projects')
-  const read = deps.readTail ?? readTail
   const exists = deps.exists ?? fileExists
   const listDirs = deps.listDirs ?? ((d: string) => readdir(d))
   const found = new Map<string, string>() // sessionId → 已找到的文件，避免重复扫描
-
-  async function locate(cwd: string, sessionId: string): Promise<string | undefined> {
+  return async (cwd, sessionId) => {
     const cached = found.get(sessionId)
     if (cached && (await exists(cached))) return cached
     const direct = join(projectsDir, encodeProjectDir(cwd), `${sessionId}.jsonl`)
@@ -160,7 +155,15 @@ export function createContextReader(deps: ContextReaderDeps = {}): (cwd: string,
     }
     return undefined
   }
+}
 
+/**
+ * 读取某会话当前的 context 占用：`<projectsDir>/<cwd 编码>/<sessionId>.jsonl` 的末尾。
+ * 编码规则对不上时（路径含特殊字符）退而在各项目目录里按 sessionId 找。任何失败都返回 undefined（不报错）。
+ */
+export function createContextReader(deps: ContextReaderDeps = {}): (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined> {
+  const read = deps.readTail ?? readTail
+  const locate = createTranscriptLocator(deps)
   return async (cwd, sessionId) => {
     try {
       const file = await locate(cwd, sessionId)
@@ -171,6 +174,57 @@ export function createContextReader(deps: ContextReaderDeps = {}): (cwd: string,
         if (usage) return usage
       }
       return undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
+/** transcript 末尾最新一条主线 assistant 消息是 API 错误（`isApiErrorMessage`）时的内容（TK-224 限额检测）。 */
+export interface TranscriptApiError {
+  /** 错误文本（content 里的 text 拼接） */
+  text: string
+  /** 消息时间戳（ISO），没有则 undefined */
+  at?: string
+  /** 消息的 `error` 标记（如 `rate_limit`） */
+  error?: string
+}
+
+/**
+ * 取**最新一条**主线 assistant 消息：它是 API 错误就返回错误内容；是正常回复（说明限额已过 / 没出过错）或找不到返回 undefined。
+ * 跳过截断的行、非法 JSON、子 agent（isSidechain）与非 assistant 记录。
+ */
+export function parseApiErrorTail(text: string): TranscriptApiError | undefined {
+  const lines = text.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim()
+    if (line === '' || !line.includes('"assistant"')) continue
+    let e: unknown
+    try {
+      e = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (typeof e !== 'object' || e === null) continue
+    const rec = e as { type?: unknown; isSidechain?: unknown; isApiErrorMessage?: unknown; error?: unknown; timestamp?: unknown; message?: { content?: unknown } }
+    if (rec.type !== 'assistant' || rec.isSidechain === true) continue
+    if (rec.isApiErrorMessage !== true) return undefined // 最新的是正常回复
+    const c = rec.message?.content
+    const body = typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (typeof b === 'object' && b !== null && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join(' ') : ''
+    return { text: body.trim(), ...(typeof rec.timestamp === 'string' ? { at: rec.timestamp } : {}), ...(typeof rec.error === 'string' ? { error: rec.error } : {}) }
+  }
+  return undefined
+}
+
+/** 读某会话 transcript 末尾（256KB）里最新的 API 错误；读不到 / 没有错误返回 undefined。 */
+export function createApiErrorReader(deps: ContextReaderDeps = {}): (cwd: string, sessionId: string) => Promise<TranscriptApiError | undefined> {
+  const read = deps.readTail ?? readTail
+  const locate = createTranscriptLocator(deps)
+  return async (cwd, sessionId) => {
+    try {
+      const file = await locate(cwd, sessionId)
+      if (!file) return undefined
+      return parseApiErrorTail(await read(file, TAIL_BYTES))
     } catch {
       return undefined
     }

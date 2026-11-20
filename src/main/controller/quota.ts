@@ -1,0 +1,99 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { isWorker } from '../../shared/roles'
+import type { QuotaLimit } from '../../shared/quota'
+import { quotaWaitText } from '../../shared/quota'
+import { QuotaEngine, type QuotaFile, type QuotaTarget } from '../quota'
+import { writeFileAtomic } from '../store/atomicFile'
+import { resolveProfile } from '../session/envProfile'
+import { createApiErrorReader } from '../session/contextUsage'
+import { APP_EVENT_ACTOR, errMsg } from './constants'
+import type { ProjectContext } from './types'
+import type { AppController } from '../appController'
+
+/** QuotaService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type QuotaServiceHost = Pick<AppController, 'contexts' | 'deps' | 'injectorFor'>
+
+/** token 限额（TK-224）的 app 侧：把 {@link QuotaEngine} 接到各项目的会话 / 看板 / 注入队列 / 事件时间线。 */
+export class QuotaService {
+  readonly engine: QuotaEngine
+  private restored = false
+
+  constructor(private readonly h: QuotaServiceHost) {
+    const file = join(h.deps.paths.dataDir, 'quota.json')
+    const readError = h.deps.readApiError ?? createApiErrorReader()
+    const ctxOf = (slug: string): ProjectContext | undefined => h.contexts.get(slug)
+    this.engine = new QuotaEngine({
+      now: h.deps.quotaClock?.now ?? Date.now,
+      setTimer: h.deps.quotaClock?.setTimer ?? ((fn, ms) => setTimeout(fn, ms)),
+      clearTimer: h.deps.quotaClock?.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
+      load: async () => {
+        try {
+          return JSON.parse(await readFile(file, 'utf8')) as QuotaFile
+        } catch {
+          return undefined
+        }
+      },
+      save: (f) => writeFileAtomic(file, JSON.stringify(f, null, 2) + '\n', { mode: 0o600 }),
+      targets: () => this.targets(),
+      readError: (t) => (t.sessionId && t.cwd ? readError(t.cwd, t.sessionId) : Promise.resolve(undefined)),
+      hibernate: async (t, reason) => (await ctxOf(t.slug)?.sessions.hibernate(t.role, reason, { force: true })) === true,
+      wake: (t) => {
+        ctxOf(t.slug)?.sessions.wake(t.role).catch((e: unknown) => console.error(`[限额] 唤醒 ${t.name} 失败：`, errMsg(e)))
+      },
+      activeTasks: async (t) => (await ctxOf(t.slug)?.board.listTasks())?.filter((x) => x.assignee === t.name && (x.status === 'in_progress' || x.status === 'rejected')) ?? [],
+      noteTask: async (t, id, note) => void (await ctxOf(t.slug)?.board.updateTask(id, APP_EVENT_ACTOR, { note })),
+      releaseTask: async (t, id, note) => void (await ctxOf(t.slug)?.board.updateTask(id, APP_EVENT_ACTOR, { status: 'todo', note })),
+      continueTask: (t, taskId, text) => {
+        const ctx = ctxOf(t.slug)
+        if (ctx) this.h.injectorFor(ctx, t.name).enqueueOnce(`quota:${taskId}:${Date.now()}`, text)
+      },
+      notifyUser: async (slug, text) => void (await ctxOf(slug)?.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text })),
+      setBadge: (t, info) => ctxOf(t.slug)?.sessions.setQuota(t.name, info),
+      log: (m) => console.error(`[限额] ${m}`)
+    })
+  }
+
+  /** 会话所属账号：官方（没有指向第三方 base URL）为 `official`，否则为 env profile 名。 */
+  private profileKey(ctx: ProjectContext, role: string): string {
+    const name = ctx.cfg.sessions.find((x) => x.role === role)?.envProfile ?? 'claude-official'
+    try {
+      const p = resolveProfile(name)
+      if (p) return p.set['ANTHROPIC_BASE_URL'] === undefined ? 'official' : name
+    } catch {
+      // 缺少 secret 等：退回按名字判断
+    }
+    return name === 'claude-official' ? 'official' : name
+  }
+
+  private targets(): QuotaTarget[] {
+    const out: QuotaTarget[] = []
+    for (const ctx of this.h.contexts.values()) {
+      for (const s of ctx.sessions.list()) {
+        const cfg = ctx.cfg.sessions.find((x) => x.role === s.role)
+        out.push({ slug: ctx.cfg.slug, role: s.role, name: s.name, profile: this.profileKey(ctx, s.role), status: s.status, sessionId: s.sessionId, cwd: s.cwd, isWorker: cfg ? isWorker(cfg) : false })
+      }
+    }
+    return out
+  }
+
+  /** 随 context 监控巡检一轮；首次调用时先恢复持久化的状态与定时。 */
+  async scan(): Promise<void> {
+    if (!this.restored) {
+      this.restored = true
+      await this.engine.restore()
+    }
+    await this.engine.scan()
+  }
+
+  /** 该项目的某个角色当前所属账号的限额（没有则 undefined）：自动唤醒、派单据此跳过。 */
+  limitOf(ctx: ProjectContext, role: string): QuotaLimit | undefined {
+    return this.engine.limitOf(this.profileKey(ctx, role))
+  }
+
+  /** 派单等待原因里的「限额中，HH:MM 重置」（没有限额返回 undefined）。 */
+  waitText(ctx: ProjectContext, role: string, now: number = Date.now()): string | undefined {
+    const l = this.limitOf(ctx, role)
+    return l ? quotaWaitText(l, now) : undefined
+  }
+}

@@ -13,6 +13,7 @@ import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, wa
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { KbdHint } from './KbdHint'
 import { projectSwitchHintKeys, projectSwitchTitle } from '../sidebarLogic'
+import { quotaChip } from '../quotaLogic'
 import { menuProjects, orderStartedProjects, projectNumbers } from '@shared/projectOrder'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
@@ -189,6 +190,8 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
     return cfg && isWorker(cfg) ? workerTier(cfg, s.settings?.settings.envProfiles?.[cfg.envProfile]?.set) : undefined
   })
   const tierManual = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.tier !== undefined)
+  const nowMs = useNow()
+  const quotaInfo = quotaChip(session.quota, nowMs)
   const modelInfo = modelView(session, envProfile === undefined ? undefined : profileInfoOf(envProfile, customProfiles))
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
@@ -349,6 +352,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             {tier ? (
               <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；任务按复杂度派给够格的档位`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
+              </span>
+            ) : null}
+            {quotaInfo ? (
+              <span className="quota-badge" title={quotaInfo.title} data-testid="quota-badge">
+                {quotaInfo.text}
               </span>
             ) : null}
             {modelInfo.badge ? (

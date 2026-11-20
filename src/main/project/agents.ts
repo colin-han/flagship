@@ -3,6 +3,7 @@ import { customProfiles } from '../session/envProfile'
 import { groupOf, isWatcher, isWorker, type SessionGroup } from '../../shared/roles'
 import type { ProjectConfig, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
 import { disabledText, idleWorkers } from './dispatch'
+import { quotaWaitText } from '../../shared/quota'
 
 /** 内置角色的职责一句话；worker 写"通用（<档位>档）"。 */
 const ROLE_DUTY: Record<string, string> = {
@@ -30,6 +31,8 @@ export interface AgentEntry {
   idle: boolean
   /** worker 被临时禁用（TK-215） */
   disabled?: WorkerDisabled
+  /** 所属账号处于 token 限额（TK-224）：「限额中，HH:MM 重置」 */
+  quota?: string
 }
 
 /** 由项目配置与实时运行状态构造全部会话的条目（agent_list 与 project_info 同源）。 */
@@ -56,14 +59,15 @@ export function buildAgentEntries(
     ...(rt?.alert ? { alert: rt.alert } : {}),
     ...(rt?.taskAlert ? { taskAlert: rt.taskAlert } : {}),
     pendingRestart: rt?.promptStale === true,
-    idle: idle.has(name) && !s.disabled,
-    ...(s.disabled ? { disabled: s.disabled } : {})
+    idle: idle.has(name) && !s.disabled && !rt?.quota,
+    ...(s.disabled ? { disabled: s.disabled } : {}),
+    ...(rt?.quota ? { quota: quotaWaitText(rt.quota, Date.now()) } : {})
   }))
 }
 
 /** 状态展示：基础状态 + 需要登录 / 疑似异常标记。 */
 function statusText(e: AgentEntry): string {
-  const marks = [...(e.disabled ? [disabledText(e.disabled)] : []), ...(e.authRequired ? ['需要登录'] : []), ...(e.pendingRestart ? [e.group === 'worker' ? '待重启：任务完成后自动重启，期间不派新任务' : '待重启'] : []), ...(e.alert ? [`异常：${e.alert}`] : []), ...(e.taskAlert ? [`提示：${e.taskAlert}`] : [])]
+  const marks = [...(e.disabled ? [disabledText(e.disabled)] : []), ...(e.quota ? [`${e.quota}，期间不接单、不唤醒`] : []), ...(e.authRequired ? ['需要登录'] : []), ...(e.pendingRestart ? [e.group === 'worker' ? '待重启：任务完成后自动重启，期间不派新任务' : '待重启'] : []), ...(e.alert ? [`异常：${e.alert}`] : []), ...(e.taskAlert ? [`提示：${e.taskAlert}`] : [])]
   const base = e.status === 'dormant' ? 'dormant（休眠：给它发消息前先 session_wake）' : e.status
   return marks.length > 0 ? `${base}（${marks.join('；')}）` : base
 }

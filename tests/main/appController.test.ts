@@ -1676,6 +1676,11 @@ describe('图片附件 (TK-57)', () => {
     await writeFile(join(attachDir(), 'notes.txt'), 'x')
     await expect(controller.readAttachment(1, join(attachDir(), 'notes.txt'))).rejects.toThrow('只能读取')
     await expect(controller.readAttachment(1, `${attachDir()}/../../projects/alpha/project.json`)).rejects.toThrow('只能读取')
+    // 正文里的相对引用 attachments/<文件名>（TK-225）解析到本项目附件目录；目录穿越与非图片被拒绝
+    await writeFile(join(attachDir(), 'agent.svg'), '<svg/>')
+    expect(await controller.readAttachment(1, 'attachments/agent.svg')).toBe(`data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`)
+    await expect(controller.readAttachment(1, 'attachments/../project.json')).rejects.toThrow('只能读取')
+    await expect(controller.readAttachment(1, 'attachments/notes.txt')).rejects.toThrow('只能读取')
   })
 })
 
