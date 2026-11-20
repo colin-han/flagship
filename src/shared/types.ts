@@ -56,6 +56,8 @@ export interface ProjectConfig {
   extraPrompts?: ExtraPrompts
   /** 项目空闲自动休眠（TK-133）；缺省开启、10 分钟 */
   autoHibernate?: AutoHibernate
+  /** 已归档（TK-209）：项目列表默认隐藏，不参与 ⌃数字 编号与防发错项目检查；可取消归档 */
+  archived?: boolean
   sessions: SessionConfig[]
 }
 /** 自定义 env profile（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */

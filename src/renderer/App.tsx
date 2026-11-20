@@ -15,6 +15,7 @@ import { AppLocationBanner } from './components/AppLocationBanner'
 import { SigningBanner } from './components/SigningBanner'
 import { RestartDialog } from './components/RestartDialog'
 import { DisableWorkerDialog } from './components/DisableWorkerDialog'
+import { DeleteProjectDialog } from './components/DeleteProjectDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
 import { OverloadBanner } from './components/OverloadBanner'
@@ -88,6 +89,7 @@ export function App(): React.JSX.Element {
       <SigningBanner />
       <RestartDialog />
       <DisableWorkerDialog />
+      <DeleteProjectDialog />
       <LoginPrompt />
       <StrayDialog />
       <OverloadBanner />

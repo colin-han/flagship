@@ -637,6 +637,9 @@ export class AppController {
   projectApplyFixes(...a: Parameters<ProjectLifecycleService['projectApplyFixes']>): ReturnType<ProjectLifecycleService['projectApplyFixes']> { return this.lifecycle.projectApplyFixes(...a) }
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }
+  closeProject(...a: Parameters<ProjectLifecycleService['closeProject']>): ReturnType<ProjectLifecycleService['closeProject']> { return this.lifecycle.closeProject(...a) }
+  setProjectArchived(...a: Parameters<ProjectLifecycleService['setProjectArchived']>): ReturnType<ProjectLifecycleService['setProjectArchived']> { return this.lifecycle.setProjectArchived(...a) }
+  deleteProject(...a: Parameters<ProjectLifecycleService['deleteProject']>): ReturnType<ProjectLifecycleService['deleteProject']> { return this.lifecycle.deleteProject(...a) }
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }
   windowClosed(...a: Parameters<ProjectLifecycleService['windowClosed']>): ReturnType<ProjectLifecycleService['windowClosed']> { return this.lifecycle.windowClosed(...a) }
 }

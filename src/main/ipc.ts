@@ -174,6 +174,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.projectPreflight, (_e, req: unknown) => c.projectPreflight(parse(preflightRequest, req, 'req')))
   handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
+  handle(IPC.closeProject, (e, slug: unknown) => c.closeProject(e.sender.id, slugArg(slug)))
+  handle(IPC.setProjectArchived, (e, slug: unknown, archived: unknown) => c.setProjectArchived(e.sender.id, slugArg(slug), parse(z.boolean(), archived, 'archived')))
+  handle(IPC.deleteProject, (e, slug: unknown, confirmName: unknown, opts: unknown) =>
+    c.deleteProject(e.sender.id, slugArg(slug), parse(z.string().max(200), confirmName, 'confirmName'), parse(z.object({ worktrees: z.boolean(), branches: z.boolean() }).strict(), opts, 'opts'))
+  )
   handle(IPC.getSessions, (e) => c.getSessions(e.sender.id))
   handle(IPC.sessionAction, (e, r: unknown, a: unknown) =>
     c.sessionAction(e.sender.id, parse(role, r, 'role'), parse(sessionAction, a, 'action'))
