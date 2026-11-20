@@ -16,6 +16,7 @@ import type { AgentsFeed, AgentsResult } from './agentsPoller'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 import type { StartupMarks } from '../startupLog'
+import { isWorker } from '../../shared/roles'
 
 export interface SessionRecord {
   sessionId?: string
@@ -532,8 +533,10 @@ export class SessionManager extends EventEmitter {
       } else if (rec?.restState === 'stopped') {
         rt.status = 'offline' // 用户手动停止 / 被禁用下线：保持停止
         this.keptStoppedNames.add(rt.name)
-      } else if (rec?.restState === 'dormant' && !(await this.deps.hasActiveTasks?.(rt.name).catch(() => false))) {
-        rt.status = 'dormant' // 休眠会话启动时不恢复，有活时再按现有路径唤醒（名下有进行中任务的除外）
+      } else if ((rec?.restState === 'dormant' || isWorker(cfg)) && !(await this.deps.hasActiveTasks?.(rt.name).catch(() => false))) {
+        // 休眠会话启动时不恢复；worker 一律按需拉起（D-40，TK-245）：没有进行中任务就置为 dormant，派单 / 留言时由唤醒机制 --resume 或新建。
+        // 名下有进行中任务的照常拉起，继续手上的活。
+        rt.status = 'dormant'
       } else {
         toStart.push(cfg.role)
       }
