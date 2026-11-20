@@ -10,7 +10,7 @@
    - `git switch -c <分支> {{mainBranch}}`（从主工作分支最新提交切出；`{{mainBranch}}` 检出在集成目录，不要检出它本身）；
    - 编写/修改文档，按仓库 CLAUDE.md 做检查，`git add <明确路径>`，`git commit`；
    - `merge_request(taskId)`，然后 SendMessage reviewer 角色的会话：`请合并 <任务id>，分支 <分支>`。不要等合并结果，继续下一步；结果会经 SendMessage 送达。
-2. 把待澄清的问题列在 D-1 中：`discussion_reply(id="D-1", body=<编号问题清单，每题给出你建议的默认答案>, status="needs-user")`。然后**结束本轮**：用户回复和合并结果都会经 SendMessage 送达，不要 sleep 或轮询。
+2. 把待澄清的问题列在 D-1 中：`discussion_reply(id="D-1", body=<说明>, questions=<结构化选择题，用 recommended 给出你建议的默认答案>, status="needs-user")`（有选择题一律用 `questions`，界面会渲染成可点选的表单，不要只在正文里列编号让用户打字回复；纯开放式问题再写在 body 里）。然后**结束本轮**：用户回复和合并结果都会经 SendMessage 送达，不要 sleep 或轮询。
 
 ## 恢复时的额外检查
 

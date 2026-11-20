@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { QuestionVersion } from '@shared/discussionLog'
 import { defaultExpanded, editedVersionOf, isEntryExpanded, isUserAuthor, lineDiff, parseDiscussionBody, previewText, relativeTime, scrollTargetIndex, setAllOverrides } from '@shared/discussionLog'
+import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } from '@shared/discussionForm'
+import { DiscussionForm } from './DiscussionForm'
 import { Markdown } from './Markdown'
 import { useNow } from '../useNow'
 
@@ -55,6 +57,13 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
   }, [id])
 
   if (!parsed) return <Markdown>{body}</Markdown>
+  const answered = answeredForms(parsed.entries)
+  /** 该位置带表单时渲染表单（已作答则只读回显），否则不渲染 */
+  const formOf = (formKey: string, text: string): React.JSX.Element | null => {
+    const questions = parseForm(text)
+    if (!questions) return null
+    return <DiscussionForm key={`${id}:${formKey}`} discussionId={id} formKey={formKey} questions={questions} answered={answered.get(formKey)} />
+  }
   const overrides = manualToggles.get(id) ?? new Map<number, boolean>()
   const defaults = defaultExpanded(parsed.entries, status)
   const open = (i: number): boolean => isEntryExpanded(i, defaults, overrides)
@@ -77,7 +86,8 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
           ) : null}
         </header>
         <div className="dcard-body">
-          <Markdown>{parsed.question === '' ? '（无问题陈述）' : parsed.question}</Markdown>
+          <Markdown>{parsed.question === '' ? '（无问题陈述）' : stripForm(parsed.question) || '（无问题陈述）'}</Markdown>
+          {formOf(QUESTION_FORM_KEY, parsed.question)}
         </div>
         {panelOpen ? (
           <div className="qhistory" data-testid="question-history">
@@ -147,7 +157,8 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
             </header>
             {expanded ? (
               <div className="dcard-body entry-body">
-                <Markdown>{e.body === '' ? '（空）' : e.body}</Markdown>
+                <Markdown>{e.body === '' ? '（空）' : stripForm(e.body) || '（表单答复）'}</Markdown>
+                {formOf(entryFormKey(i), e.body)}
                 {editedVersionOf(e.body) !== undefined ? (
                   <button
                     type="button"
@@ -166,7 +177,7 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
               </div>
             ) : (
               <div className="dcard-preview" onClick={() => toggle(i)}>
-                {previewText(e.body) || '（空）'}
+                {previewText(stripForm(e.body)) || (parseForm(e.body) ? '（表单）' : '（空）')}
               </div>
             )}
           </div>

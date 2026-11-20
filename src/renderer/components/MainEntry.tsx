@@ -2,6 +2,9 @@ import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
 import { isWorker } from '@shared/roles'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
+import { answeredForms, parseForm, QUESTION_FORM_KEY } from '@shared/discussionForm'
+import { parseDiscussionBody } from '@shared/discussionLog'
+import { DiscussionForm } from './DiscussionForm'
 import { useStore } from '../store'
 import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
 import { Markdown } from './Markdown'
@@ -158,8 +161,13 @@ const ReplyCtx = createContext<ReplyCtxValue>({ onReply: () => undefined, jumpTo
 /** 提问卡片：标题、提问者、讨论状态；待回答时可"去回答"（打开讨论详情），其余状态按讨论状态标注（已回答 / 讨论中 / 已定论）。 */
 function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
-  const status = useStore((s) => s.discussions.find((d) => d.id === event.ref)?.status)
+  const discussion = useStore((s) => s.discussions.find((d) => d.id === event.ref))
+  const status = discussion?.status
   const answered = status !== undefined && status !== 'needs-user'
+  // 问题陈述带表单（TK-223）：待回答时直接在卡片里点选作答；已作答的表单不再占位（详情里只读回显）
+  const parsed = discussion ? parseDiscussionBody(discussion.body) : null
+  const questions = parsed ? parseForm(parsed.question) : null
+  const formAnswered = parsed ? answeredForms(parsed.entries).has(QUESTION_FORM_KEY) : false
   return (
     <div className={`question-card${answered ? ' answered' : ''}`} data-testid="question-card">
       <div className="question-title">{event.text}</div>
@@ -172,6 +180,7 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
           </button>
         ) : null}
       </div>
+      {questions && discussion && !answered && !formAnswered ? <DiscussionForm discussionId={discussion.id} formKey={QUESTION_FORM_KEY} questions={questions} /> : null}
     </div>
   )
 }
