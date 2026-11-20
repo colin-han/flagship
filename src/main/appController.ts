@@ -393,6 +393,7 @@ export class AppController {
       watchers: ctx.watchers,
       onSchedulerFired: () => void this.taskCycle.checkDispatch(),
       events: ctx.events,
+      attachmentsDir: join(ctx.dir, 'attachments'),
       sessions: ctx.sessions,
       memory: ctx.memory,
       onMemoryChanged: (role) => void this.memories.refreshPromptOf(ctx, role),

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, readFile, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -121,6 +121,7 @@ beforeEach(async () => {
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
+        attachmentsDir: join(dir, 'attachments'),
         projectPeers: () => [{ slug: 'lupin', name: 'Lupin', goal: '量化交易系统', keywords: ['回测', 'broker'] }],
         moveInput: async (seq, slug) => {
           moves.push([seq, slug])
@@ -526,6 +527,36 @@ describe('mcp server', () => {
     expect(parseForm((await board.getDiscussion('D-1')).body)).toHaveLength(2)
     const bad = await call(w, 'question_to_user', { title: 'Q2', body: 'x', questions: [{ id: 'q1', prompt: 'p', type: 'single', options: ['only'] }] })
     expect(bad.isError).toBe(true)
+  })
+
+  it('images 附图：复制进项目附件目录并在正文末尾追加 markdown 图片；非法路径 / 类型 / 大小被拒绝（TK-225）', async () => {
+    const w = await connect('p-worker')
+    const png = join(dir, 'a.png')
+    const svg = join(dir, 'b.svg')
+    await writeFile(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    await writeFile(svg, '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    expect((await call(w, 'discussion_create', { title: 'T', body: '看图', needsUser: false, images: [png, svg] })).isError).toBeFalsy()
+    const body = (await board.getDiscussion('D-1')).body
+    const refs = [...body.matchAll(/!\[图 (\d)\]\(attachments\/([^)]+)\)/g)]
+    expect(refs.map((m) => m[1])).toEqual(['1', '2'])
+    for (const m of refs) expect((await stat(join(dir, 'attachments', m[2] as string))).isFile()).toBe(true)
+    expect(refs[1]?.[2]).toMatch(/\.svg$/)
+    // 回复 / 提问 / 任务留言同样支持
+    expect((await call(w, 'discussion_reply', { id: 'D-1', body: '补图', images: [png] })).isError).toBeFalsy()
+    expect((await board.getDiscussion('D-1')).body).toContain('补图\n\n![图 1](attachments/')
+    expect((await call(w, 'question_to_user', { title: 'Q', body: '选哪个', images: [png] })).isError).toBeFalsy()
+    // 拒绝：不存在、相对路径、非图片扩展名、空文件、超大
+    const txt = join(dir, 'c.txt')
+    await writeFile(txt, 'x')
+    const empty = join(dir, 'empty.png')
+    await writeFile(empty, '')
+    const big = join(dir, 'big.png')
+    await writeFile(big, Buffer.alloc(10 * 1024 * 1024 + 1))
+    for (const bad of [join(dir, 'nope.png'), 'rel/a.png', txt, empty, big]) {
+      const r = await call(w, 'discussion_reply', { id: 'D-1', body: 'x', images: [bad] })
+      expect(r.isError).toBe(true)
+    }
+    expect((await board.getDiscussion('D-1')).body).not.toContain('\n\nx')
   })
 
   it('question_to_user 没有选项时正文原样；标题不能为空', async () => {

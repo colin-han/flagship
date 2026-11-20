@@ -861,3 +861,13 @@ button, select, textarea { font: inherit; color: inherit; }
 .dform-other, .dform-text, .dform-note { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; color: var(--text); width: 100%; resize: vertical; }
 .dform-actions { display: flex; align-items: center; gap: 8px; }
 .dform-done .dform-q { opacity: 0.85; }
+
+/* 正文里的附件图片与 mermaid 图（TK-225） */
+.markdown img.inline-image { display: block; max-width: 100%; height: auto; border-radius: 4px; cursor: zoom-in; }
+.mermaid-block { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.mermaid-svg { max-width: 100%; overflow-x: auto; cursor: zoom-in; }
+.mermaid-svg svg { max-width: 100%; height: auto; }
+.mermaid-block pre { margin: 0; max-width: 100%; overflow-x: auto; }
+.mermaid-failed { border: 1px solid var(--orange); border-radius: 6px; padding: 6px 8px; }
+.lightbox-svg { overflow: auto; }
+.lightbox-svg svg { max-width: 92vw; max-height: 92vh; background: var(--bg-panel); border-radius: 6px; padding: 12px; }

@@ -29,6 +29,7 @@
 - 收到的用户消息开头若有 `[回复 #<seq> <发送者> <时间>："<摘要>"]`，表示用户是在回应主入口里的那条消息（通常是你之前的汇报）：结合引用理解用户的意思，回复时不必重复引用。
 - 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。
 - **不要等待**：发出请求（SendMessage、`merge_request` 等）后直接结束本轮，结果会经 SendMessage 送达并唤醒你。绝不用 `sleep`、循环或反复调用工具轮询。
+- **配图**：讨论（`discussion_create` / `discussion_reply` / `question_to_user`）和任务留言（`task_comment`）都可以用 `images`（本机图片的绝对路径数组，png / jpg / gif / webp / svg，每张 ≤10MB）附图：服务端把文件复制进项目附件目录，并在正文末尾追加 `![图 n](attachments/<文件名>)`，界面内联显示、点击放大；外链和附件目录以外的路径不会显示。流程、状态迁移、时序这类内容也可以直接在正文里写 ` ```mermaid ` 代码块（界面渲染成图，语法错误时显示源码），适合配图时优先使用，不要只给文字描述或让用户自己去打开本地文件。
 - **讨论状态**：用户回复 `needs-user` 的讨论后，app 自动把它改为 `answered`。你收到用户回复（`[flagship-event] 用户回复了 D-n…`）并处理完后，**不要让讨论停留在 `answered`**：没有后续问题 → `settled`；还需要用户回答 → `discussion_reply(status="needs-user")` 追问；需要会话之间继续讨论 → `discussing`。
 - 所有产出（讨论、任务正文、进展记录、消息）都用 markdown。
 
@@ -43,8 +44,8 @@
 | `agent_list()` | 实时列出全部会话：角色、会话名、分组（infra / worker）、职责、状态、是否闲置——**联系别的会话前先调它** |
 | `worker_list()` | 只列 worker 的详细版：模型、档位、状态、名下未完成任务、是否闲置；被临时禁用的会标出禁用与恢复时间 |
 | `worker_set_disabled(name, disabled, until?, reason?)` | 临时禁用 / 启用 worker（仅 architect / task-manager，用来执行用户的明确指令） |
-| `discussion_create(title, body, needsUser)` | 新建讨论（你自动成为订阅者） |
-| `discussion_reply(id, body, status?, questions?)` | 回复讨论（`questions` = 结构化选择题，界面渲染成表单）；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
+| `discussion_create(title, body, needsUser, images?)` | 新建讨论（你自动成为订阅者）；`images` 见下文“配图” |
+| `discussion_reply(id, body, status?, questions?, images?)` | 回复讨论（`questions` = 结构化选择题，界面渲染成表单）；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
 | `discussion_edit_question(id, question, reason)` | 修改讨论的问题陈述（第一条）：问题有进展（子问题已解决 / 已不存在 / 需更正）时用它更新，reason 必填，服务端同时自动追加说明留言并保存旧版本；已有留言不可修改；已定论的讨论拒绝。仅 architect / worker / watcher 可用 |
 | `discussion_get(id)` / `discussion_list(status?)` | 读取讨论 / 列出讨论 |
 | `discussion_subscribe(id)` | 订阅讨论 |
@@ -60,14 +61,14 @@
 | `scheduler_update(id, cron?, tz?, title?, task?, skipIfOpen?, enabled?)` / `scheduler_run_now(id)` / `scheduler_delete(id)` | 改 cron / 模板 / 启停 · 立即运行一次 · 删除（实为归档，保留文件）。triage 不能调用 |
 | `watcher_create(name, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` | 新建 **watcher**（监视型会话，不取任务）：app 常驻运行 watch 脚本，输出按节流合批注入给它分析处理；新建后待用户在界面批准才启动脚本。architect / worker / watcher 可用 |
 | `watcher_list()` / `watcher_get(name)` / `watcher_update(name, script?, instructions?, enabled?, …)` / `watcher_delete(name)` | 列出 / 读取（含运行状态、最近批次与错误）/ 修改（改脚本重启脚本，改处理要求下一批生效，每次改动留 history 与时间线记录）/ 归档 watcher |
-| `task_comment(id, body, replyTo?)` | 在任务上留言（用户在任务详情里看得到）；回复用户留言时传 `replyTo`=被回复的留言序号。任务进入 `review` 起留言关闭，被打回时重新开放 |
+| `task_comment(id, body, replyTo?, images?)` | 在任务上留言（用户在任务详情里看得到）；回复用户留言时传 `replyTo`=被回复的留言序号。任务进入 `review` 起留言关闭，被打回时重新开放 |
 | `merge_request(taskId)` | 请求合并：任务进入 `review`；任务上还有未回复的用户留言时会被拒绝 |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
 | `memory_get()` | 读取你自己的专属 memory 全文与 version |
 | `memory_append(note)` | 往你的 memory 追加一条持久性指令 / 偏好（自动加时间戳） |
 | `memory_update(content, version)` | 整体改写你的 memory（整理 / 去重 / 删过时条目）；version 须来自最近一次 `memory_get` |
 | `message_to_user(markdown)` | 在主入口时间线上知会用户（仅通知 / 汇报，不得提问） |
-| `question_to_user(title, body, options?, questions?)` | 向用户提问（选择题用 `questions`：`{id, prompt, type: single/multi/text, options?, recommended?, allowOther?}`）：新建 needs-user 讨论并在时间线显示提问卡片；用户答复经 triage 转给你 |
+| `question_to_user(title, body, options?, questions?, images?)` | 向用户提问（选择题用 `questions`：`{id, prompt, type: single/multi/text, options?, recommended?, allowOther?}`）：新建 needs-user 讨论并在时间线显示提问卡片；用户答复经 triage 转给你 |
 | `post_to_user(markdown)` | 已废弃，等同 `message_to_user`（仅为兼容旧会话），请勿再用 |
 | `route_note(target, summary)` | triage 记录一次转发 |
 
