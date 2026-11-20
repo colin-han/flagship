@@ -366,6 +366,22 @@ describe('mcp server', () => {
     expect((await board.getTask('TK-1')).assignee).toBeUndefined()
   })
 
+  it('带 worker 参数：task_create / task_update 照常成功，返回里有废弃提示；不带则没有提示（TK-208）', async () => {
+    const r = await connect('p-reviewer')
+    const created = await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1', worker: 'p-ui-worker' })
+    expect(created.isError).toBeFalsy()
+    expect(created.content[0].text).toContain('已创建任务 TK-1')
+    expect(created.content[0].text).toContain('指定执行者已废弃（D-32），已忽略 worker 参数')
+    expect('worker' in (await board.getTask('TK-1'))).toBe(false)
+    const updated = await call(r, 'task_update', { id: 'TK-1', priority: 'P0', worker: 'p-ui-worker' })
+    expect(updated.isError).toBeFalsy()
+    expect(updated.content[0].text).toContain('指定执行者已废弃（D-32）')
+    expect(await board.getTask('TK-1')).toMatchObject({ priority: 'P0' })
+    expect('worker' in (await board.getTask('TK-1'))).toBe(false)
+    const plain = await call(r, 'task_create', { title: 'B', body: 'b', priority: 'P1' })
+    expect(plain.content[0].text).not.toContain('已废弃')
+  })
+
   it('task_update 可改 priority 与 title', async () => {
     const w = await connect('p-worker')
     await call(w, 'task_create', { title: 'A', body: 'b', priority: 'P2' })
@@ -816,6 +832,20 @@ describe('session_restart（TK-61）', () => {
       expect(clash.isError).toBe(true)
       expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'nightly' })).content[0].text).toContain('名字 nightly')
       expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'daily-merge' })).isError).toBe(true)
+    })
+
+    it('任务模板带 worker：scheduler_create / scheduler_update 成功并提示废弃，模板里不保存 worker（TK-208）', async () => {
+      const c = await connect('p-task-manager')
+      const r = await create(c, { task: { title: 't', body: 'b', priority: 'P1', worker: 'p-ui-worker' } })
+      expect(r.isError).toBeFalsy()
+      expect(r.content[0].text).toContain('指定执行者已废弃（D-32）')
+      expect('worker' in (await schedulers.get('S-1')).task).toBe(false)
+      const u = await call(c, 'scheduler_update', { id: 'S-1', task: { worker: 'p-worker', priority: 'P2' } })
+      expect(u.isError).toBeFalsy()
+      expect(u.content[0].text).toContain('指定执行者已废弃（D-32）')
+      expect((await schedulers.get('S-1')).task.priority).toBe('P2')
+      expect('worker' in (await schedulers.get('S-1')).task).toBe(false)
+      expect((await create(c)).content[0].text).not.toContain('已废弃')
     })
 
     it('创建返回 S-n、下次触发与未来 3 次触发；记录 createdBy', async () => {

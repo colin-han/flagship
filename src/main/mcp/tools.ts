@@ -108,6 +108,9 @@ export async function freeBranchName(base: string, projectSlug: string, exists?:
   throw new Error(`无法为 ${base} 生成不冲突的分支名`)
 }
 
+/** 旧调用方（旧提示词 / 计划任务模板 / 习惯）仍传 worker 时追加的废弃提示（D-32）。 */
+export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），已忽略 worker 参数；派单由 app 按复杂度、确定性和档位完成'
+
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
 
@@ -309,14 +312,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '创建任务（D-32：任务由 app 按规则派给够格的 worker，不能指定执行者）；complexity（必填）low=改动小、范围清楚 / medium / high=跨模块、需要设计；clarity（必填）clear=做法已写清楚 / judgment=需要调查根因、取舍方案或需求有歧义；二者决定最低 worker 档位（low+clear→经济，low+judgment / medium+clear→标准，medium+judgment / high→强）；expedite（可选）用户直接提出、想尽快看到效果的改动（与 low 合用走快速通道，优先派单且有预留名额）；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停',
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), complexity: complexityInput, clarity: clarityInput, expedite: z.boolean().optional(), schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional() }
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), complexity: complexityInput, clarity: clarityInput, expedite: z.boolean().optional(), schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示') }
     },
-    ({ title, body, priority, complexity, clarity, expedite, schedule, dependsOn, phase }) =>
+    ({ title, body, priority, complexity, clarity, expedite, schedule, dependsOn, phase, worker }) =>
       guarded(async () => {
         if (schedule?.window.trim()) assertScheduleSetter()
         if (phase?.trim()) assertPhaseWriter()
         const t = await board.createTask({ title, body, priority, createdBy: session, complexity, clarity, ...(expedite ? { expedite } : {}), ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}) })
-        return `已创建任务 ${t.id}（${t.priority}，${requirementText(t)}${t.expedite ? '，用户在等' : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）`
+        return `已创建任务 ${t.id}（${t.priority}，${requirementText(t)}${t.expedite ? '，用户在等' : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
 
@@ -405,10 +408,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         schedule: scheduleInput.optional(),
         dependsOn: z.array(z.string()).optional(),
         phase: z.string().optional(),
-        waitFor: z.object({ discussions: z.array(z.string()).optional(), reason: z.string().optional() }).optional()
+        waitFor: z.object({ discussions: z.array(z.string()).optional(), reason: z.string().optional() }).optional(),
+        worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示')
       }
     },
-    ({ id, status, note, priority, title, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, waitFor }) =>
+    ({ id, status, note, priority, title, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, waitFor, worker }) =>
       guarded(async () => {
         if (schedule) assertScheduleSetter()
         if (phase !== undefined) assertPhaseWriter()
@@ -442,7 +446,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           clarity,
           expedite
         })
-        return `已更新任务 ${t.id}（${t.status}）`
+        return `已更新任务 ${t.id}（${t.status}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
 
@@ -545,6 +549,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   }
 
   const schedulerTaskInput = z.object({
+    worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'),
     title: z.string().min(1).describe('生成任务的标题模板；每次生成时自动追加 " (YYYY-MM-DD HH:mm)"'),
     body: z.string().describe('生成任务的正文模板（## 背景 / ## 要做什么 / ## 验收条件）'),
     priority: z.enum(['P0', 'P1', 'P2']),
@@ -560,11 +565,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / watcher 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 complexity 与 clarity）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
       inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
-    ({ title, name, cron, tz, task, skipIfOpen }) =>
+    ({ title, name, cron, tz, task: { worker, ...task }, skipIfOpen }) =>
       guarded(async () => {
         assertSchedulerWriter()
         const s = await ctx.schedulers.create({ title, name, cron, tz, skipIfOpen, createdBy: session, task })
-        return `已创建计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}`
+        return `已创建计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
 
@@ -609,8 +614,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     ({ id, task, ...rest }) =>
       guarded(async () => {
         assertSchedulerWriter()
-        const s = await ctx.schedulers.update(id, session, { ...rest, ...(task ? { task } : {}) })
-        return `已更新计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}`
+        const { worker, ...template } = task ?? {}
+        const s = await ctx.schedulers.update(id, session, { ...rest, ...(task ? { task: template } : {}) })
+        return `已更新计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
 
