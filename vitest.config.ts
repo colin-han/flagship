@@ -13,6 +13,7 @@ const REAL_PROCESS_FILES = [
   'tests/main/session/claudeCli.test.ts',
   'tests/main/session/loginEnv.test.ts',
   'tests/main/update/releaseScript.test.ts',
+  'tests/main/update/installScripts.test.ts',
   'tests/scripts/signMac.test.ts'
 ]
 

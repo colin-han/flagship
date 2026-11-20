@@ -42,10 +42,14 @@ git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" "$SHA"
 
 cd "$WORKTREE"
 volta run yarn install --immutable
-echo "[hot] 运行检查：lint / typecheck / test"
-volta run yarn lint
-volta run yarn typecheck
-volta run yarn test
+if [ -n "${FLAGSHIP_HOT_SKIP_CHECKS:-}" ]; then
+  echo "[hot] 已由发布脚本验证，跳过重复检查（lint / typecheck / test）"
+else
+  echo "[hot] 运行检查：lint / typecheck / test"
+  volta run yarn lint
+  volta run yarn typecheck
+  volta run yarn test
+fi
 # electron-vite 一次构建 main / preload / renderer（秒级）；只取 renderer 产物，不打包。
 volta run yarn build
 

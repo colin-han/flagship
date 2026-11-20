@@ -40,6 +40,8 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - 同步期间脚本创建 `.git/flagship-release.lock`（退出时删除），reviewer 看到它会暂缓合并。
   - **推送（唯一被授权的 push）**：发布成功（main 快进、打 tag、同步 develop）之后脚本执行 `git push <remote> main:main` 与 `git push <remote> refs/tags/v<版本>`，不加 `--force` / `-u`，不改 git 配置，**不推 develop**。远端 main 不是本地 main 的祖先（远端被别人更新过）时拒绝，绝不强推；推送失败不回滚本地发布，脚本以退出码 3 结束并提示重试命令（`git push origin main v<版本>`）；远端不存在则跳过。`--no-push` 或环境变量 `FLAGSHIP_RELEASE_PUSH=0` 跳过推送，`--remote <名>` 指定远端（默认 `origin`）。除此之外，agent 在任何场景都**永不 push**。界面一键发布的完成提示会显示推送状态（成功 / 跳过 / 失败及原因）；推送失败不影响本地发布与 app 自动更新。
   - 版本号遵循 semver，默认 patch。
+- **验证标记（TK-228）**：全部检查通过后（main 快进前）脚本写 `<git common dir>/flagship-verified/<发布提交 sha>`（内容为时间与脚本版本，保留最近 20 个）。app 自动更新安装该提交时检测到标记，就**不设** `FLAGSHIP_INSTALL_RUN_CHECKS`（`install-local.sh` 只做 `install --immutable` 与 `dist:release`），热更新同样设 `FLAGSHIP_HOT_SKIP_CHECKS=1` 跳过检查；横幅与日志写明“已由发布脚本验证，跳过重复检查”。没有标记（如有人手动推进了 main）照旧跑 lint / typecheck / test。`install-local.sh` 在日志里打印各阶段耗时（install / 检查 / 构建与签名 / 安装），app 日志记录构建安装总耗时与“安装完成到重启生效”的闸门等待。
+- bash 脚本须兼容 macOS 自带 bash 3.2：`set -u` 下可能为空的数组一律用 `${ARR[@]+"${ARR[@]}"}` 展开。
 - 界面左栏底部显示当前版本号与构建提交（如 `v0.1.0 · 82af9ab`）；界面从热更新加载时带「· 热更新」标记。
 
 ### 热更新（只改前端的发布，D-24 / TK-181）

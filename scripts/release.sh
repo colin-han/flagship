@@ -241,6 +241,17 @@ done <<< "$CHECKS"
 
 # --- 6. 快进 main ---
 NEW_SHA="$(w rev-parse HEAD)"
+# 全部检查通过：写验证标记 <git common dir>/flagship-verified/<sha>（TK-228），app 自动更新 / 热更新据此跳过对同一提交的重复检查；保留最近 20 个。
+write_verified_marker() {
+  local common dir
+  common="$(g rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  dir="$common/flagship-verified"
+  mkdir -p "$dir" || return 0
+  printf '%s release.sh v%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NEW" > "$dir/$NEW_SHA" || return 0
+  ls -t "$dir" | tail -n +21 | while IFS= read -r old; do rm -f "$dir/$old"; done
+  info "已写验证标记：$(echo "$NEW_SHA" | cut -c1-7)（自动更新将跳过重复检查）"
+}
+write_verified_marker
 [ "$(g rev-parse refs/heads/main)" = "$OLD_MAIN" ] || die "发布过程中 main 前进了，请重新运行发布"
 g merge-base --is-ancestor "$OLD_MAIN" "$NEW_SHA" || die "main 不是发布分支的祖先，无法快进"
 if [ -n "$MAIN_WT" ]; then
