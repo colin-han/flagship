@@ -397,7 +397,7 @@ export class BoardStore {
     return (await this.readPhase(id)).doc
   }
 
-  async createPhase(input: { title: string; goal: string; actor: string; order?: number; targetDate?: string; status?: 'planned' | 'active' }): Promise<Phase> {
+  async createPhase(input: { title: string; goal: string; actor: string; order?: number; targetDate?: string; status?: 'planned' | 'active'; autoAdvance?: boolean }): Promise<Phase> {
     const title = input.title.trim()
     if (!title) throw new Error('阶段标题不能为空')
     await mkdir(this.phasesDir, { recursive: true })
@@ -415,12 +415,13 @@ export class BoardStore {
         order: input.order ?? Math.max(0, ...existing.map((x) => x.order)) + 1,
         ...(input.targetDate ? { targetDate: normalizeTargetDate(input.targetDate) } : {}),
         ...(status === 'active' ? { startedAt: now } : {}),
+        ...(input.autoAdvance ? { autoAdvance: true } : {}),
         createdAt: now,
         updatedAt: now,
         goal: input.goal
       }
       await this.savePhase(join(this.phasesDir, `${id}-${slugify(title)}.md`), p)
-      await this.events.append({ actor: input.actor, kind: 'phase_updated', ref: id, text: `创建阶段 ${id}：${title}${status === 'active' ? '（进行中）' : ''}` })
+      await this.events.append({ actor: input.actor, kind: 'phase_updated', ref: id, text: `创建阶段 ${id}：${title}${status === 'active' ? '（进行中）' : ''}${input.autoAdvance ? '（完成后自动进入下一阶段）' : ''}` })
       return p
     })
   }
@@ -463,7 +464,7 @@ export class BoardStore {
   async updatePhase(
     id: string,
     actor: string,
-    patch: { title?: string; goal?: string; order?: number; status?: PhaseStatus; targetDate?: string; summary?: string; completionNotifiedAt?: string | null }
+    patch: { title?: string; goal?: string; order?: number; status?: PhaseStatus; targetDate?: string; summary?: string; autoAdvance?: boolean; completionNotifiedAt?: string | null }
   ): Promise<Phase> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readPhase(id)
@@ -498,12 +499,25 @@ export class BoardStore {
         else delete doc.summary
         trace.push('更新阶段小结')
       }
+      if (patch.autoAdvance !== undefined && patch.autoAdvance !== (doc.autoAdvance === true)) {
+        trace.push(`完成后自动进入下一阶段：${patch.autoAdvance ? '开启' : '关闭'}`)
+        if (patch.autoAdvance) doc.autoAdvance = true
+        else delete doc.autoAdvance
+      }
       if (patch.status !== undefined && patch.status !== doc.status) {
         if (patch.status === 'active') this.assertNoOtherActive(await this.listPhases(), id)
         trace.push(`状态 ${doc.status} → ${patch.status}`)
         if (patch.status === 'active') {
           doc.startedAt ??= now.toISOString()
           delete doc.completionNotifiedAt
+          // 接续一个"完成后自动进入下一阶段"且已通知 architect 核对的已完成阶段：记一笔 autoAdvance，并消耗该标记（避免之后手动开始被误记）
+          const prev = (await this.listPhases()).find((x) => x.id !== id && x.status === 'done' && x.autoAdvance === true && x.completionNotifiedAt !== undefined)
+          if (prev) {
+            trace.push(`自动进入（autoAdvance，接续 ${prev.id}）`)
+            const pr = await this.readPhase(prev.id)
+            delete pr.doc.completionNotifiedAt
+            await this.savePhase(pr.path, pr.doc)
+          }
         }
         if (patch.status === 'done') doc.doneAt = now.toISOString()
         doc.status = patch.status

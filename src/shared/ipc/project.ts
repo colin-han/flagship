@@ -37,6 +37,8 @@ export interface PhaseUpdatePatch {
   status?: PhaseStatus
   targetDate?: string
   summary?: string
+  /** 完成后自动进入下一阶段（TK-233） */
+  autoAdvance?: boolean
 }
 
 export interface PreflightRequest {

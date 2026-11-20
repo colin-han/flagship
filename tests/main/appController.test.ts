@@ -997,6 +997,20 @@ describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
     expect(ptyWrites.find((w) => w.includes('把目标改成稳定性优先')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-architect] [已确认本项目]\n[关于阶段 ${p.id}]\n把目标改成稳定性优先`)
     await expect(controller.sendToObject(1, 'task', p.id, 'x')).rejects.toThrow('不符')
   })
+
+  it('Roadmap 面板输入框（TK-233）：选了阶段首行 [关于阶段 P-n]，没选首行 [关于 Roadmap]，角标 targetRef 分别为 P-n / Roadmap', async () => {
+    const ctx = await ready()
+    const p = await ctx.board.createPhase({ title: '稳定期', goal: 'g', actor: 'alpha-architect' })
+    await controller.sendToRoadmap(1, p.id, '给这个阶段加一个验证条件')
+    await controller.sendToRoadmap(1, undefined, 'P-2 和 P-3 合并')
+    const inputs = (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+    expect(inputs.map((e) => e.targetRef)).toEqual([p.id, 'Roadmap'])
+    expect(inputs[1]).toMatchObject({ mentions: ['alpha-architect'] })
+    await waitFor(() => expect(ptyWrites.some((w) => w.includes('P-2 和 P-3 合并'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('P-2 和 P-3 合并')) ?? '').toContain(`[input #${inputs[1].seq}] [to: alpha-architect] [已确认本项目]\n[关于 Roadmap]\nP-2 和 P-3 合并`)
+    expect(ptyWrites.find((w) => w.includes('加一个验证条件')) ?? '').toContain(`[关于阶段 ${p.id}]\n给这个阶段加一个验证条件`)
+    await expect(controller.sendToRoadmap(1, 'P-99', 'x')).rejects.toThrow()
+  })
 })
 
 describe('推送路由', () => {

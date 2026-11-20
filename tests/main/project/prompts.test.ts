@@ -192,6 +192,17 @@ describe('triage 防发错项目把关（TK-138）', () => {
 })
 
 describe('调整 watcher / scheduler 的提示词（TK-149）', () => {
+  it('architect 说明阶段自动进入（逐条核对、达标才切、否则问用户）与 [关于 Roadmap] 消息的处理（TK-233）', () => {
+    const arch = renderPrompt('architect', vars)
+    expect(arch).toContain('autoAdvance')
+    expect(arch).toContain('请核对退出标准')
+    expect(arch).toContain('逐条核对退出标准，每条给出证据')
+    expect(arch).toContain('宁可多问，不要误切')
+    expect(arch).toContain('[关于 Roadmap]')
+    expect(arch).toContain('合并阶段')
+    expect(arch).toContain('archived')
+  })
+
   it('architect 收到 [调整 watcher/scheduler] 先读现状再 update 并说明；triage 说明该头部的含义', () => {
     const arch = renderPrompt('architect', vars)
     expect(arch).toContain('[调整 watcher <名>]')

@@ -276,6 +276,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
+  handle(IPC.sendToRoadmap, (e, p: unknown, t: unknown, a: unknown) =>
+    c.sendToRoadmap(e.sender.id, parse(z.string().regex(/^P-\d+$/).optional(), p ?? undefined, 'phase'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  )
   handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown) =>
     c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase']), k, 'kind'), parse(z.string().regex(/^(D|TK|P)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )
@@ -348,7 +351,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
           order: z.number().finite().optional(),
           status: z.enum(['planned', 'active', 'done', 'archived']).optional(),
           targetDate: phaseDate.optional(),
-          summary: z.string().max(20000).optional()
+          summary: z.string().max(20000).optional(),
+          autoAdvance: z.boolean().optional()
         }),
         patch,
         'patch'

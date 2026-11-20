@@ -135,3 +135,31 @@ test('Roadmap 面板：正文提到但未归属的任务，一键归属', async 
   await expect(mentioned).toHaveCount(0, { timeout: 20_000 })
   await expect(card.locator('.phase-task', { hasText: 'TK-1' })).toBeVisible()
 })
+
+test('Roadmap 面板：自动进入开关与输入框发送（选中阶段 / 取消选中）', async () => {
+  const { window } = app
+  const panel = window.locator('[data-testid="roadmap-panel"]')
+  await expect(panel).toBeVisible()
+  // 自动进入开关：P-1（进行中）展开后打开，标题旁出现 ⏭，且持久化（刷新数据后仍在）
+  const card = window.locator('[data-testid="phase-P-1"]')
+  const toggle = card.locator('[data-testid="phase-auto-P-1"]')
+  if (!(await toggle.isVisible().catch(() => false))) await card.locator('.phase-toggle').click()
+  await toggle.click() // 受控复选框：状态在保存并刷新后才变，不能用 check()
+  await expect(card.locator('[data-testid="phase-auto-tag"]')).toBeVisible({ timeout: 20_000 })
+  // 输入框：默认针对整个 Roadmap
+  const input = panel.locator('[data-testid="roadmap-input"]')
+  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 Roadmap')
+  // 选中阶段 P-1：提示变成「→ 关于 P-1」，可取消
+  await card.locator('[data-testid="phase-select-P-1"]').click()
+  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 P-1')
+  await input.getByRole('button', { name: '取消选中的阶段' }).click()
+  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 Roadmap')
+  await card.locator('[data-testid="phase-select-P-1"]').click()
+  await input.locator('[data-testid="roadmap-textarea"]').fill('给 P-1 增加一个新的验证条件')
+  await input.locator('[data-testid="roadmap-textarea"]').press('Meta+Enter')
+  // 发送后：往来里出现这条消息（目标 P-1），等待 architect 回执
+  await expect(input.locator('[data-testid="roadmap-exchanges"]')).toContainText('给 P-1 增加一个新的验证条件', { timeout: 20_000 })
+  await expect(input.locator('[data-testid="roadmap-exchanges"]')).toContainText('→ P-1')
+  await window.screenshot({ path: screenshotPath('25-roadmap-input') })
+})
+
