@@ -7,7 +7,7 @@ const empty = { window: '', tz: '', notBefore: '' }
 
 describe('taskTimingLogic', () => {
   it('哪些状态能改：执行时段在未完成任务上可改；notBefore 只有 todo', () => {
-    for (const s of ['todo', 'in_progress', 'rejected', 'claimed'] as const) expect(canEditSchedule({ status: s })).toBe(true)
+    for (const s of ['todo', 'in_progress', 'rejected'] as const) expect(canEditSchedule({ status: s })).toBe(true)
     for (const s of ['review', 'merged', 'released', 'done', 'cancelled'] as const) expect(canEditSchedule({ status: s })).toBe(false)
     expect(canEditNotBefore({ status: 'todo' })).toBe(true)
     expect(canEditNotBefore({ status: 'in_progress' })).toBe(false)

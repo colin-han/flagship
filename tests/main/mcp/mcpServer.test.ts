@@ -28,7 +28,7 @@ const project: ProjectConfig = {
   worktreeRoot: '/tmp/wt',
   sessions: [
     { role: 'worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' },
-    { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', taskFilter: '只做界面' },
+    { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' },
     { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' },
     { role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
     { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
@@ -45,7 +45,6 @@ let schedulers: SchedulerService
 let watchers: WatcherService
 let watcherSessions: string[]
 let schedulerFired = 0
-let assigned: string[] = []
 let memoryChanges: string[]
 let moves: Array<[number, string]>
 let wakes: string[][]
@@ -95,7 +94,6 @@ beforeEach(async () => {
     removeSession: async (role) => void (watcherSessions = watcherSessions.filter((r) => r !== role))
   })
   schedulerFired = 0
-  assigned = []
   existingBranches.clear()
   memoryChanges = []
   restarts = []
@@ -115,7 +113,6 @@ beforeEach(async () => {
         schedulers,
         watchers,
         onSchedulerFired: () => void schedulerFired++,
-        onWorkerAssigned: (id, w) => void assigned.push(`${id}→${w}`),
         events,
         sessions,
         memory,
@@ -154,15 +151,28 @@ async function connect(session: string, token = TOKENS[session]): Promise<Client
     })
   )
   clients.push(c)
+  sessionOf.set(c, session)
   return c
 }
+const sessionOf = new WeakMap<Client, string>()
 
 interface CallResult {
   isError?: boolean
   content: { type: string; text: string }[]
 }
-async function call(c: Client, name: string, args: Record<string, unknown> = {}): Promise<CallResult> {
+async function callRaw(c: Client, name: string, args: Record<string, unknown> = {}): Promise<CallResult> {
   return (await c.callTool({ name, arguments: args })) as unknown as CallResult
+}
+/** 便捷调用：task_create 缺省补 complexity / clarity；worker 的 task_claim 先按 D-32 由 app 派给它再确认。 */
+async function call(c: Client, name: string, args: Record<string, unknown> = {}): Promise<CallResult> {
+  if (name === 'task_create') return callRaw(c, name, { complexity: 'low', clarity: 'clear', ...args })
+  if (name === 'scheduler_create' && typeof args.task === 'object' && args.task !== null) return callRaw(c, name, { ...args, task: { complexity: 'low', clarity: 'clear', ...args.task } })
+  if (name === 'task_claim' && typeof args.id === 'string') {
+    const me = sessionOf.get(c)
+    const t = await board.getTask(args.id).catch(() => undefined)
+    if (me && ['p-worker', 'p-ui-worker'].includes(me) && t?.status === 'todo' && !t.assignee && !t.dependsOn?.some(() => true)) await board.dispatchTask(args.id, me, '测试派单').catch(() => undefined)
+  }
+  return callRaw(c, name, args)
 }
 
 describe('mcp server', () => {
@@ -220,8 +230,8 @@ describe('mcp server', () => {
     await call(w, 'task_claim', { id })
     const text = (await call(w, 'worker_list')).content[0].text
     expect(text).toContain('### p-ui-worker')
-    expect(text).toMatch(/### p-ui-worker[\s\S]*闲置：是[\s\S]*只做界面/)
-    expect(text).toMatch(/### p-worker\n- 模型：opus\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-\d+\[in_progress\]/)
+    expect(text).toMatch(/### p-ui-worker[\s\S]*闲置：是/)
+    expect(text).toMatch(/### p-worker\n- 模型：opus\n- 档位：标准（standard）\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-\d+\[in_progress\]/)
     expect(text).not.toContain('p-reviewer')
   })
 
@@ -230,15 +240,15 @@ describe('mcp server', () => {
     const text = (await call(w, 'agent_list')).content[0].text
     expect(text).toMatch(/## infra[\s\S]*## worker/)
     expect(text).toContain('- reviewer：`p-reviewer`｜职责：把任务分支合并进主工作分支；有冲突就打回｜状态：offline｜闲置：否')
-    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：只做界面｜状态：idle｜闲置：是')
-    expect(text).toContain('- worker：`p-worker`｜职责：通用｜状态：busy｜闲置：否')
+    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：通用（标准档）｜状态：idle｜闲置：是')
+    expect(text).toContain('- worker：`p-worker`｜职责：通用（标准档）｜状态：busy｜闲置：否')
     for (const n of ['p-task-manager', 'p-triage']) expect(text).toContain(n)
   })
 
   it('project_info 的会话名单与 agent_list 同源（实时）', async () => {
     const w = await connect('p-worker')
     const text = (await call(w, 'project_info', {})).content[0].text
-    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：只做界面｜状态：idle｜闲置：是')
+    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：通用（标准档）｜状态：idle｜闲置：是')
   })
 
   it('merge_result merged=true 记录合并提交；task_update 不接受 released（TK-67）', async () => {
@@ -252,13 +262,6 @@ describe('mcp server', () => {
     const res = await call(w, 'task_update', { id: 'TK-1', status: 'released' })
     expect(res.isError).toBe(true)
     expect((await board.getTask('TK-1')).status).toBe('merged')
-  })
-
-  it('project_info 列出专项 worker 的 taskFilter', async () => {
-    const w = await connect('p-worker')
-    const text = (await call(w, 'project_info', {})).content[0].text
-    expect(text).toContain('## worker 取任务范围')
-    expect(text).toContain('只做界面')
   })
 
   it('单独修改 / 清除 notBefore：task-manager 可以，无关会话不行，非 todo 报错（TK-104）', async () => {
@@ -341,58 +344,26 @@ describe('mcp server', () => {
     expect((await board.getTask('TK-1')).schedule).toBeUndefined()
   })
 
-  it('指定执行者：只有指定的 worker 能认领，他人被拒；未指定的任务照旧', async () => {
+  it('task_claim（D-32）：没有派给自己的任务不能认领；已派给自己的任务确认后保持 in_progress', async () => {
     const r = await connect('p-reviewer')
     const w = await connect('p-worker')
     const u = await connect('p-ui-worker')
-    // 角色名与会话名都接受，存储为会话名
-    expect((await call(r, 'task_create', { title: 'UI', body: 'b', priority: 'P1', worker: 'ui-worker' })).content[0].text).toContain('指定 p-ui-worker')
-    await call(r, 'task_create', { title: '通用', body: 'b', priority: 'P1' })
-    expect(await board.getTask('TK-1')).toMatchObject({ worker: 'p-ui-worker' })
-    expect((await call(r, 'task_list', {})).content[0].text).toContain('TK-1 [todo] P1 UI → p-ui-worker')
-    expect((await call(r, 'task_get', { id: 'TK-1' })).content[0].text).toContain('指定执行者：p-ui-worker')
-
-    const denied = await call(w, 'task_claim', { id: 'TK-1' })
+    await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
+    const denied = await callRaw(w, 'task_claim', { id: 'TK-1' })
     expect(denied.isError).toBe(true)
-    expect(denied.content[0].text).toContain('TK-1 指定由 p-ui-worker 执行')
     expect((await board.getTask('TK-1')).status).toBe('todo')
-    expect((await call(u, 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
+    await board.dispatchTask('TK-1', 'p-ui-worker', '测试派单')
+    expect((await callRaw(w, 'task_claim', { id: 'TK-1' })).isError).toBe(true) // 派给别人
+    expect((await callRaw(u, 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
     expect(await board.getTask('TK-1')).toMatchObject({ status: 'in_progress', assignee: 'p-ui-worker' })
-    // 未指定执行者的任务任何 worker 都能认领
-    expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
   })
 
-  it('task_update 指定执行者时回调通知被派的 worker（TK-156）；清除执行者与非 todo 任务不通知', async () => {
+  it('task_create 不再有 worker 参数（D-32）：传了也被忽略，任务仍是 todo 且无负责人', async () => {
     const r = await connect('p-reviewer')
-    await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
-    await call(r, 'task_update', { id: 'TK-1', priority: 'P0' })
-    expect(assigned).toEqual([]) // 没有指定执行者
-    await call(r, 'task_update', { id: 'TK-1', worker: 'p-ui-worker' })
-    expect(assigned).toEqual(['TK-1→p-ui-worker'])
-    await call(r, 'task_update', { id: 'TK-1', worker: '' })
-    expect(assigned).toHaveLength(1) // 清除不通知
-  })
-
-  it('worker 必须是项目中存在的 worker 会话；task_update 可修改与清除并留痕', async () => {
-    const r = await connect('p-reviewer')
-    const bad = await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1', worker: 'p-reviewer' })
-    expect(bad.isError).toBe(true)
-    expect(bad.content[0].text).toContain('worker 必须是项目中存在的 worker 会话名')
-    expect(await board.listTasks()).toHaveLength(0)
-    await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1' })
-    expect((await call(r, 'task_update', { id: 'TK-1', worker: 'nobody' })).isError).toBe(true)
-
-    await call(r, 'task_update', { id: 'TK-1', worker: 'p-ui-worker' })
-    let t = await board.getTask('TK-1')
-    expect(t.worker).toBe('p-ui-worker')
-    expect(t.body).toContain('执行者 未指定 → p-ui-worker')
-    await call(r, 'task_update', { id: 'TK-1', worker: '' })
-    t = await board.getTask('TK-1')
-    expect(t.worker).toBeUndefined()
-    expect(t.body).toContain('取消指定执行者（原 p-ui-worker）')
-    expect((await events.list()).at(-1)?.text).toContain('取消指定执行者')
-    // 清除后任何 worker 都能认领
-    expect((await call(await connect('p-worker'), 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
+    const res = await call(r, 'task_create', { title: 'A', body: 'b', priority: 'P1', worker: 'p-ui-worker' })
+    expect(res.isError).toBeFalsy()
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'todo' })
+    expect((await board.getTask('TK-1')).assignee).toBeUndefined()
   })
 
   it('task_update 可改 priority 与 title', async () => {
@@ -432,7 +403,7 @@ describe('mcp server', () => {
     expect(all.filter((e) => e.kind === 'merge_requested').map((e) => e.actor)).toEqual(['p-worker'])
     expect(all.filter((e) => e.kind === 'merge_result').map((e) => e.actor)).toEqual(['p-reviewer'])
     expect(all.map((e) => e.actor)).toEqual([
-      'p-worker', 'p-worker', 'p-worker', 'p-worker', 'p-worker', 'p-reviewer', 'p-reviewer'
+      'p-worker', 'flagship', 'p-worker', 'p-worker', 'p-worker', 'p-worker', 'p-reviewer', 'p-reviewer'
     ])
   })
 
@@ -793,12 +764,11 @@ describe('session_restart（TK-61）', () => {
       expect((await call(tm, 'task_get', { id: 'TK-2' })).content[0].text).toContain('⛓ 依赖 TK-1（未满足：等待 TK-1）')
       const rej = await call(w, 'task_claim', { id: 'TK-2' })
       expect(rej.isError).toBe(true)
-      expect(rej.content[0].text).toContain('依赖 TK-1 尚未合并')
+      expect(rej.content[0].text).toContain('不是派给你的')
       // 自循环 / 环
       expect((await call(tm, 'task_update', { id: 'TK-1', dependsOn: ['TK-2'] })).isError).toBe(true)
       // 上游合并后：未派单仍被拒；派给 worker 后可认领
       await board.updateTask('TK-1', 'x', { status: 'cancelled' })
-      expect((await call(w, 'task_claim', { id: 'TK-2' })).content[0].text).toContain('已取消')
       await call(tm, 'task_update', { id: 'TK-2', dependsOn: [] })
       expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
     })
@@ -861,7 +831,7 @@ describe('session_restart（TK-61）', () => {
       expect(get.content[0].text).toContain('合并 origin/develop')
     })
 
-    it('参数校验：非法 cron / 非法时区 / 非法 worker 给出清晰错误', async () => {
+    it('参数校验：非法 cron / 非法时区给出清晰错误', async () => {
       const c = await connect('p-task-manager')
       const bad = await create(c, { cron: '*/1 * * * * *' })
       expect(bad.isError).toBe(true)
@@ -870,8 +840,6 @@ describe('session_restart（TK-61）', () => {
       const tz = await create(c, { tz: 'Mars/Base' })
       expect(tz.isError).toBe(true)
       expect(tz.content[0].text).toContain('IANA')
-      const w = await create(c, { task: { title: 't', body: '', priority: 'P1', worker: 'nobody' } })
-      expect(w.isError).toBe(true)
       expect(await schedulers.list()).toHaveLength(0)
     })
 
@@ -956,14 +924,12 @@ describe('session_restart（TK-61）', () => {
       expect((await call(await connect('p-worker'), 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
     })
 
-    it('watcher 可以 task_create / message_to_user；worker_list 不含 watcher，task_create 不能把任务指定给 watcher', async () => {
+    it('watcher 可以 task_create / message_to_user；worker_list 不含 watcher', async () => {
       const mon = await connect('p-mon')
       expect((await call(mon, 'task_create', { title: '日志里发现问题', body: '证据', priority: 'P1' })).isError).toBeFalsy()
       expect((await call(mon, 'message_to_user', { markdown: '发现异常' })).isError).toBeFalsy()
       const wl = await call(mon, 'worker_list')
       expect(wl.content[0].text).not.toContain('p-mon')
-      const bad = await call(mon, 'task_create', { title: 't', body: 'b', priority: 'P1', worker: 'mon' })
-      expect(bad.isError).toBe(true)
     })
   })
 })
@@ -1022,7 +988,6 @@ describe('路线图阶段 MCP 工具（TK-182）', () => {
     await call(arch, 'task_create', { title: '紧急', body: 'b', priority: 'P0', phase: 'P-1' })
     const rej = await call(w, 'task_claim', { id: 'TK-1' })
     expect(rej.isError).toBe(true)
-    expect(rej.content[0].text).toContain('属于未来阶段')
     expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
   })
 })

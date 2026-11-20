@@ -21,7 +21,7 @@ export interface HibernateInput {
   answeredDiscussions: number
 }
 
-const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'claimed', 'review', 'rejected'])
+const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'review', 'rejected'])
 const QUIET: ReadonlySet<SessionRuntime['status']> = new Set(['idle', 'offline', 'dormant'])
 
 /**

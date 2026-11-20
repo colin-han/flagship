@@ -36,7 +36,7 @@ const UI_PATCHES = {
   terminal: { fontSize: 13, lineHeight: 1.4 },
   envProfiles: { glm: { set: { ANTHROPIC_BASE_URL: 'https://x' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } }
 } as const
-const JSON_ONLY = ['agentsPoll', 'terminalAttach', 'sessionEnv'] as const
+const JSON_ONLY = ['agentsPoll', 'terminalAttach', 'sessionEnv', 'dispatch'] as const
 
 const ALL_KEYS = {
   ...Object.fromEntries(Object.keys(UI_PATCHES).map((k) => [k, true])),

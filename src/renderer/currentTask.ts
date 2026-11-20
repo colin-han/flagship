@@ -4,8 +4,8 @@ import { isRejectionAlert } from './attention'
 import { displayStatus } from './taskDisplay'
 import { formatWindow } from '@shared/schedule'
 
-/** 算"当前任务"的状态及优先级（小的优先）：执行中 > 被打回 > 已认领 > 待合并。 */
-const RANK: Partial<Record<TaskStatus, number>> = { in_progress: 0, rejected: 1, claimed: 2, review: 3 }
+/** 算"当前任务"的状态及优先级（小的优先）：执行中 > 被打回 > 待合并。 */
+const RANK: Partial<Record<TaskStatus, number>> = { in_progress: 0, rejected: 1, review: 2 }
 
 /**
  * 某会话当前正在处理的任务：assignee 为该会话名，且状态为 in_progress / rejected / claimed / review。
@@ -38,13 +38,13 @@ export function taskChipOf(
   const current = currentTasksOf(tasks, session.name)
   const first = current[0]
   if (!first) return undefined
-  const shown = displayStatus(first, sessions) // 历史 claimed 且负责人在忙：按"执行中"显示
+  const shown = displayStatus(first) // 历史 claimed 且负责人在忙：按"执行中"显示
   const tone = shown === 'rejected' ? (isRejectionAlert(first, now) ? 'rejected-alert' : 'rejected') : shown === 'review' ? 'review' : 'active'
   const base = `${shown === 'review' ? `${first.id} 待合并` : first.id}${first.schedule ? ' ⏰' : ''}`
   return {
     text: current.length > 1 ? `${base} +${current.length - 1}` : base,
     tone,
     taskId: first.id,
-    title: current.map((t) => `${t.id} ${TASK_STATUS_LABEL[displayStatus(t, sessions)]} · ${t.title}${t.schedule ? `（⏰ ${formatWindow(t.schedule)}）` : ''}`).join('\n')
+    title: current.map((t) => `${t.id} ${TASK_STATUS_LABEL[displayStatus(t)]} · ${t.title}${t.schedule ? `（⏰ ${formatWindow(t.schedule)}）` : ''}`).join('\n')
   }
 }

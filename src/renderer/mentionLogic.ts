@@ -1,6 +1,6 @@
 import type { ConfigTarget, Scheduler, SessionRuntime } from '@shared/types'
 import type { WatcherView } from '@shared/watcher'
-import { roleGroup, taskFilterSummary } from '@shared/roles'
+import { roleGroup } from '@shared/roles'
 
 export interface MentionTrigger {
   /** `@` 在文本中的下标 */
@@ -27,7 +27,7 @@ export interface MentionCandidate {
   role: string
   name: string
   status: SessionRuntime['status']
-  /** worker 的 taskFilter 首行摘要 */
+  /** 附加说明（如 worker 档位） */
   summary?: string
 }
 
@@ -37,7 +37,7 @@ export interface MentionCandidate {
  */
 export function toCandidates(
   sessions: SessionRuntime[],
-  taskFilters: Readonly<Record<string, string | undefined>>,
+  summaries: Readonly<Record<string, string | undefined>>,
   watchers: readonly WatcherView[] = [],
   schedulers: readonly Scheduler[] = []
 ): MentionCandidate[] {
@@ -45,7 +45,7 @@ export function toCandidates(
   const out: MentionCandidate[] = sessions
     .filter((s) => !watcherNames.has(s.role))
     .map((s) => {
-      const summary = taskFilterSummary(taskFilters[s.role])
+      const summary = summaries[s.role]
       return { kind: 'session' as const, role: s.role, name: s.name, status: s.status, ...(summary ? { summary } : {}) }
     })
   for (const w of watchers.filter((x) => !x.config.archived).sort((a, b) => a.name.localeCompare(b.name))) {

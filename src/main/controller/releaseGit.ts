@@ -97,13 +97,13 @@ export class ReleaseGitService {
 
   /**
    * 用户在任务详情留言（TK-130）：按任务当前状态路由。
-   * claimed / in_progress / rejected 且有负责人 → 立即注入给负责人（休眠由注入队列唤醒）；
+   * in_progress / rejected 且有负责人 → 立即注入给负责人（休眠由注入队列唤醒）；
    * todo（含已暂停）→ 只记录，认领时在 task_claim 的返回里提示；review 及之后 → 拒绝（留言已关闭）。
    */
   async addTaskComment(windowId: WindowId, taskId: string, body: string): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
-    const target = task.assignee && (task.status === 'claimed' || task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
+    const target = task.assignee && (task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
     const { comment } = await ctx.board.addComment(taskId, USER, body, { delivery: target ? deliveredTo(target) : DELIVERY_PENDING })
     if (target) this.h.injectorFor(ctx, target).enqueueOnce(`task-comment:${taskId}:${comment.n}`, userCommentMessage(taskId, comment))
   }

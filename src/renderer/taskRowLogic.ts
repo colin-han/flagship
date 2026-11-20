@@ -14,14 +14,14 @@ export interface MainStatus {
 
 /**
  * 每个任务只显示一个主状态，按优先级取：挂起 > 已暂停 > 打回 > 停滞 > 执行中 > 待合并 > 待派单 > 待发布 > 已完成。
- * 打回连续多次 / 久未处理（isRejectionAlert）用红色，普通打回中性；`shown` 是 displayStatus 的结果（历史 claimed 且负责人在忙 → in_progress）。
+ * 打回连续多次 / 久未处理（isRejectionAlert）用红色，普通打回中性；`shown` 是 displayStatus 的结果。
  */
 export function mainStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease: boolean): MainStatus {
   if (t.status === 'blocked') return { kind: 'blocked', label: '挂起', tone: 'blocked' }
   if (t.status === 'todo' && t.pausedReason) return { kind: 'paused', label: '已暂停', tone: 'neutral' }
   if (t.status === 'rejected') return { kind: 'rejected', label: '打回', tone: isRejectionAlert(t, now) ? 'alert' : 'neutral' }
   if (isStalled(t, now)) return { kind: 'stalled', label: '停滞', tone: 'alert' }
-  if (shown === 'in_progress' || shown === 'claimed') return { kind: 'running', label: shown === 'claimed' ? '已认领' : '执行中', tone: 'warn' }
+  if (shown === 'in_progress') return { kind: 'running', label: '执行中', tone: 'warn' }
   if (t.status === 'review') return { kind: 'review', label: '待合并', tone: 'accent' }
   if (t.status === 'todo') return { kind: 'todo', label: '待派单', tone: 'neutral' }
   if (t.status === 'merged') return hasRelease ? { kind: 'pending', label: '待发布', tone: 'accent' } : { kind: 'done', label: '已完成', tone: 'neutral' }
@@ -36,21 +36,14 @@ export const shortSessionName = (name: string): string => {
 }
 
 export interface Executor {
-  /** 显示文字：负责人直接写短名；只有指定执行者时加 `→` 前缀（表示只有它能做） */
+  /** 显示文字：负责人短名 */
   text: string
   title: string
-  /** true = 只是指定执行者（还没人认领） */
-  designated: boolean
 }
 
-/** 负责人与指定执行者合并成一处：有负责人显示负责人，否则显示指定执行者；tooltip 写完整名（两者不同时都写）。 */
-export function executorOf(t: Pick<Task, 'assignee' | 'worker'>): Executor | null {
-  if (t.assignee) {
-    const title = t.worker && t.worker !== t.assignee ? `负责人 ${t.assignee}；指定执行者 ${t.worker}` : `负责人 ${t.assignee}`
-    return { text: shortSessionName(t.assignee), title, designated: false }
-  }
-  if (t.worker) return { text: `→ ${shortSessionName(t.worker)}`, title: `指定执行者 ${t.worker}（只有它能认领）`, designated: true }
-  return null
+/** 负责人（D-32 起没有指定执行者）：有负责人显示短名，tooltip 写完整名。 */
+export function executorOf(t: Pick<Task, 'assignee'>): Executor | null {
+  return t.assignee ? { text: shortSessionName(t.assignee), title: `负责人 ${t.assignee}` } : null
 }
 
 const PRIORITY_RANK: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
@@ -60,7 +53,7 @@ export function openRank(t: Task, now: number): number {
   if (t.status === 'blocked') return 5
   if (t.status === 'todo' && t.pausedReason) return 4
   if (t.status === 'rejected' || isStalled(t, now)) return 0
-  if (t.status === 'in_progress' || t.status === 'claimed') return 1
+  if (t.status === 'in_progress') return 1
   if (t.status === 'review') return 2
   return 3
 }

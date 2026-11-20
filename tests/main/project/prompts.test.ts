@@ -142,25 +142,22 @@ describe('修改问题陈述提示词（TK-131）', () => {
 })
 
 describe('任务依赖提示词（TK-127）', () => {
-  it('worker 只认领没有依赖的任务；task-manager 维护 dependsOn 并只在依赖满足后派单；architect 用 dependsOn 写依赖', () => {
+  it('worker 只确认 app 派来的任务；task-manager 维护 dependsOn；architect 用 dependsOn 写依赖，依赖未满足不派单', () => {
     const worker = renderPrompt('worker-1', vars)
-    expect(worker).toContain('没有依赖')
-    expect(worker).toContain('⛓')
+    expect(worker).toContain('app 按规则派单')
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
     expect(tm).toContain('dependsOn')
     expect(tm).toContain('依赖维护')
-    expect(tm).toContain('已满足')
     const arch = renderPrompt('architect', vars)
     expect(arch).toContain('dependsOn')
   })
 })
 
 describe('task-manager 调度静默（TK-139）', () => {
-  it('没有派单的轮次静默、不汇报调度结果，只在需要用户知道 / 决定时发消息；调度时补 dependsOn', () => {
+  it('D-32：task-manager 不再派单，只在用户指示时调整任务；走查时补 dependsOn', () => {
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
-    expect(tm).toContain('没有派单的轮次完全静默')
-    expect(tm).toContain('不要')
-    expect(tm).toContain('P0 任务超过 30 分钟')
+    expect(tm).toContain('你**不派单**')
+    expect(tm).toContain('P0 任务长时间没人接')
     expect(tm).toContain('补上')
   })
 })
@@ -309,7 +306,7 @@ describe('恢复工作 (A4)', () => {
       const out = renderPrompt(role, vars)
       expect(out).not.toContain('{{')
       expect(out).toContain('## 恢复工作')
-      expect(out).toContain('`claimed` / `in_progress` / `rejected`')
+      expect(out).toContain('`in_progress` / `rejected`')
       expect(out).toContain('task_get')
       expect(out).toContain('不要重复')
     }
@@ -381,7 +378,7 @@ describe('例行走查与冲突裁决 (TK-33)', () => {
     expect(out).toContain('## 例行走查')
     expect(out).toContain('`[flagship-event] 例行走查：……`')
     for (const kind of ['范围重叠', '需求矛盾', '重复任务', '依赖问题', '优先级倒挂']) expect(out).toContain(`**${kind}**`)
-    expect(out).toContain('`todo` / `claimed` / `in_progress` / `review` / `rejected`')
+    expect(out).toContain('`todo` / `in_progress` / `review` / `rejected`')
     expect(out).toContain('SendMessage 发给 architect 角色的会话')
     expect(out).toContain('原文摘录')
     expect(out).toContain('建议的裁决选项')
@@ -427,19 +424,18 @@ describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
     expect(out).toContain('`agent_list()` 里没有 task-manager 时，这类指令也转给 architect')
   })
 
-  it('task-manager：直接建任务的判别标准、三节任务正文、需要判断就停下转 architect、指定执行者、抄送与告知', () => {
+  it('task-manager：直接建任务的判别标准、三节任务正文、需要判断就停下转 architect、不指定执行者、抄送与告知', () => {
     const out = renderPrompt('task-manager', tmVars)
     expect(out).not.toContain('{{')
     expect(out).toContain('## 直接建任务（指令明确的小改动）')
     expect(out).toContain('三条**同时满足**才由你建')
-    expect(out).toContain('`task_create(title, body, priority, worker?)`')
+    expect(out).toContain('`task_create(title, body, priority, complexity, clarity, expedite?)`')
     for (const h of ['## 背景', '## 要做什么', '## 验收条件']) expect(out).toContain(h)
     expect(out).toContain('引用用户原话')
     expect(out).toContain('不做设计决定、不加用户没要求的东西')
     expect(out).toContain('写的过程中发现需要判断就停下')
     expect(out).toContain('用 SendMessage 原样转给 architect 角色的会话')
-    expect(out).toContain('TK-17 的指定执行者')
-    expect(out).toContain('`有新任务 TK-n 可认领`')
+    expect(out).toContain('不要通知 worker、不要指定执行者')
     expect(out).toContain('**抄送一行**（任务号 + 标题）')
     expect(out).toContain('`message_to_user` 告诉用户任务号')
     // "你不做什么"同步：不再说不建任务
@@ -465,25 +461,21 @@ describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
   })
 })
 
-describe('认领即开工 (TK-48)', () => {
-  it('worker：task_claim 后任务已是 in_progress，不再要求单独 task_update(in_progress)', () => {
+describe('认领即开工 (TK-48) / 派单确认 (D-32)', () => {
+  it('worker：被派单后任务已是 in_progress，task_claim 只是确认，不再要求单独 task_update(in_progress)', () => {
     const out = renderPrompt('worker-1', vars)
-    expect(out).toContain('`task_claim` 成功后任务**已经是 `in_progress`（执行中）**，不需要再单独 `task_update` 改状态')
-    expect(out).not.toContain('`task_get(id)` 读全文，`task_update(id, status="in_progress")`')
-    // 被打回后仍用 in_progress 恢复工作
+    expect(out).toContain('派单后任务**已经是 `in_progress`（执行中）**，`task_claim` 只是确认接受')
+    expect(out).toContain('2 分钟内没有确认会被收回')
     expect(out).toContain('task_update(id, status="in_progress", note="处理合并冲突")')
   })
 
-  it('公共规则的状态流转与 architect 的文档任务流程同步去掉第二步', () => {
+  it('公共规则的状态流转：派单即进入 in_progress；没有 claimed', () => {
     for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
       const out = renderPrompt(role, vars)
       expect(out).toContain('`todo → in_progress → review → merged`')
-      expect(out).toContain('`task_claim` 认领即进入 `in_progress`，界面显示"执行中"')
+      expect(out).toContain('app 派单即进入 `in_progress`')
       expect(out).not.toContain('todo → claimed → in_progress')
     }
-    const arch = renderPrompt('architect', vars)
-    expect(arch).toContain('`task_claim` 认领并开始执行（返回分支名 `<分支>`，任务已自动进入 `in_progress`）')
-    expect(arch).not.toContain('→ `task_update(id, status="in_progress")`；')
   })
 })
 
@@ -562,65 +554,49 @@ describe('triage 转发不再回报用户 (TK-22)', () => {
   })
 })
 
-describe('worker 取任务过滤 (TK-16)', () => {
+describe('自定义名 worker（D-32：没有专长与取任务范围）', () => {
   const customVars = {
     ...vars,
     sessionNames: { ...sessionNames, 'ui-worker': 'flagship-ui-worker' },
     envProfiles: { ...envProfiles, 'ui-worker': 'claude-official' },
-    workerRoles: ['worker-1', 'worker-2', 'ui-worker'],
-    taskFilters: { 'ui-worker': '只做 src/renderer/ 下的界面调整\n不做存储逻辑' }
+    workerRoles: ['worker-1', 'worker-2', 'ui-worker']
   }
 
-  it('自定义名 worker 使用 worker 模板；有过滤时插入专长段与"只认领符合范围"规则', () => {
+  it('自定义名 worker 使用 worker 模板；没有专长段，由 app 按档位派单', () => {
     const out = renderPrompt('ui-worker', customVars)
     expect(out).not.toContain('{{')
     expect(out).toContain('# 角色：worker')
     expect(out).toContain('flagship-ui-worker')
-    expect(out).toContain('## 你的专长与取任务范围')
-    expect(out).toContain('只做 src/renderer/ 下的界面调整')
-    expect(out).toContain('只认领符合上述范围的任务')
-    expect(out).toContain('里没有符合范围的任务时，不要认领别的，结束本轮等待')
-    expect(out).toContain('SendMessage architect 角色的会话')
+    expect(out).not.toContain('你的专长与取任务范围')
+    expect(out).toContain('app 按规则派单')
   })
 
-  it('无 taskFilter 的 worker 提示词没有专长段（通用 worker 不变）', () => {
-    expect(renderPrompt('worker-1', customVars)).not.toContain('你的专长与取任务范围')
-    expect(renderPrompt('worker-1', vars)).not.toContain('你的专长与取任务范围')
-  })
-
-  it('architect 提示词不含 worker 的会话名与专长摘要（经 agent_list 现查）', () => {
-    const out = renderPrompt('architect', customVars)
-    expect(out).not.toContain('flagship-ui-worker')
-    expect(out).not.toContain('专长：只做')
-    expect(out).toContain('`agent_list()` 里有专项 worker')
+  it('architect 提示词不含 worker 的会话名（经 agent_list 现查）', () => {
+    expect(renderPrompt('architect', customVars)).not.toContain('flagship-ui-worker')
   })
 
   it('未声明为 worker 的自定义名仍然没有模板', () => {
     expect(() => renderPrompt('ui-worker', { ...customVars, workerRoles: [] })).toThrow(/ui-worker/)
   })
 
-  it('过滤说明里的 {{ 不会破坏渲染', () => {
-    const out = renderPrompt('ui-worker', { ...customVars, taskFilters: { 'ui-worker': '模板 {{x}} 语法' } })
-    expect(out).not.toContain('{{')
-  })
 })
 
-describe('任务指定执行者 (TK-17)', () => {
-  it('通用工具表说明 worker 参数与认领限制', () => {
+describe('任务派单 (D-32)', () => {
+  it('通用工具表：task_create 必填复杂度 / 确定性，不能指定执行者；task_claim 只确认派给自己的任务', () => {
     const out = renderPrompt('worker-1', vars)
-    expect(out).toContain('task_create(title, body, priority, worker?, phase?)')
-    expect(out).toContain('task_update(id, status?, note?, priority?, title?, worker?, phase?)')
-    expect(out).toContain('任务指定了执行者而你不是它时会被拒绝')
+    expect(out).toContain('task_create(title, body, priority, complexity, clarity, expedite?, phase?)')
+    expect(out).toContain('不能指定执行者')
+    expect(out).toContain('确认接受 app 派给你的任务')
   })
 
-  it('worker 跳过指定给别人的任务；architect 按专长派发并只通知该 worker；task-manager 支持指派 / 取消指派', () => {
-    expect(renderPrompt('worker-1', vars)).toContain('指定给那个 worker')
+  it('worker 只确认派给自己的任务；architect 声明复杂度且不通知 worker；task-manager 不派单', () => {
+    expect(renderPrompt('worker-1', vars)).toContain('`task_claim` 只接受派给你的任务')
     const architect = renderPrompt('architect', vars)
-    expect(architect).toContain('按专长派发')
+    expect(architect).toContain('声明复杂度与确定性')
     expect(architect).toContain('不要逐个通知 worker，也不要预排顺序队列')
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
-    expect(tm).toContain('指派 / 取消指派执行者')
-    expect(tm).toContain('worker=""')
+    expect(tm).toContain('你**不派单**')
+    expect(tm).not.toContain('worker=""')
   })
 })
 
@@ -660,7 +636,7 @@ describe('task-manager (TK-11)', () => {
 describe('worker prompt task-branch hygiene', () => {
   it('says one task at a time, commit before switching, switch back for rejected tasks', () => {
     const text = renderPrompt('worker-1', vars)
-    expect(text).toContain('一次只实现一个任务')
+    expect(text).toContain('一次只做一个任务')
     expect(text).toContain('切换到另一个任务分支之前，先提交')
     expect(text).toContain('切回去')
   })
@@ -838,7 +814,7 @@ describe('任务暂停 / 释放（TK-88）', () => {
     expect(w).toContain('git merge develop')
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
     expect(tm).toContain('task_update(id, status="todo", note="<原因>", notBefore=')
-    expect(tm).toContain('`notBefore` 还没到的任务')
+    expect(tm).toContain('有 `notBefore` 时此前不会被派发')
   })
 })
 
@@ -848,11 +824,6 @@ describe('提示词版本 (TK-55)', () => {
     const base = { ...vars, workerRoles: ['worker-1', 'worker-2'] }
     for (const role of ['triage', 'architect', 'reviewer', 'worker-1', 'worker-2']) {
       expect(promptVersionOf(renderPrompt(role, withW3))).toBe(promptVersionOf(renderPrompt(role, base)))
-    }
-    // 新增带 taskFilter 的专项 worker 同样不影响别人
-    const withUi = { ...withW3, taskFilters: { 'worker-3': '只做界面' } }
-    for (const role of ['triage', 'architect', 'reviewer', 'worker-1']) {
-      expect(promptVersionOf(renderPrompt(role, withUi))).toBe(promptVersionOf(renderPrompt(role, base)))
     }
   })
 
@@ -979,7 +950,7 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
     expect(architect).toContain('用户没确认前不要切换阶段')
     expect(tm).toContain('planned')
     expect(tm).toContain('P0 例外')
-    expect(renderPrompt('worker-1', vars)).toContain('P0 任务例外')
+    expect(renderPrompt('worker-1', vars)).toContain('P0 例外')
     for (const out of [architect, tm, renderPrompt('worker-1', vars)]) expect(out).toContain('phase_get')
   })
 })

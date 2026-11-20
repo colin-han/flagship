@@ -3,6 +3,7 @@ import { useStore } from '../store'
 import { groupProfiles, mappingText, profileDescription, profileInfoOf, type ProfileInfo } from '../profileView'
 import { validateWorkerName } from '@shared/roles'
 import { useRestartBlocker } from '../useRestartBlocker'
+import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
 import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, modelChoiceOf, resolveContextLimitChoice, resolveModel } from '../workerForm'
 
@@ -10,15 +11,13 @@ import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRE
 export interface WorkerConfigValue {
   model: string
   envProfile: string
-  /** 取任务过滤说明（markdown）；空 = 通用 worker */
-  taskFilter: string
+  /** 手动指定的档位；缺省 = 按模型自动推断（D-32） */
+  tier?: WorkerTier
   /** context 上限（tokens）；缺省 = 不限制，触达时自动压缩（TK-95） */
   contextLimit?: number
   /** 新增时的名字（选填，缺省分配 worker-N）；编辑时不可改 */
   name?: string
 }
-
-export const TASK_FILTER_EXAMPLE = '只做 src/renderer/ 下的界面调整：样式、布局、文案、交互；不做 main 进程和存储逻辑'
 
 export function useEnvProfiles(): string[] {
   const [profiles, setProfiles] = useState<string[]>([])
@@ -48,17 +47,17 @@ interface Props {
   /** 新增模式：显示名字输入框，并按已有角色校验 */
   nameMode?: { existingRoles: string[] }
   /** 非 worker 角色（如 architect）没有取任务过滤 */
-  hideTaskFilter?: boolean
+  hideTier?: boolean
   onSubmit(value: WorkerConfigValue): void
 }
 
-export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, nameMode, hideTaskFilter, onSubmit }: Props): React.JSX.Element {
+export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, nameMode, hideTier, onSubmit }: Props): React.JSX.Element {
   const profiles = useEnvProfiles()
   const init = modelChoiceOf(initial.model)
   const [choice, setChoice] = useState(init.choice)
   const [custom, setCustom] = useState(init.custom)
   const [envProfile, setEnvProfile] = useState(initial.envProfile)
-  const [taskFilter, setTaskFilter] = useState(initial.taskFilter)
+  const [tier, setTier] = useState<WorkerTier | ''>(initial.tier ?? '')
   const initLimit = contextLimitChoiceOf(initial.contextLimit)
   const [limitChoice, setLimitChoice] = useState(initLimit.choice)
   const [limitCustomK, setLimitCustomK] = useState(initLimit.customK)
@@ -72,9 +71,9 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const customProfiles = useStore((s) => s.settings?.settings.envProfiles)
   const groups = groupProfiles(options, customProfiles)
   const selected = envProfile === '' ? undefined : profileInfoOf(envProfile, customProfiles)
-  const changed = model !== initial.model || envProfile !== initial.envProfile || taskFilter.trim() !== initial.taskFilter.trim() || (contextLimit ?? null) !== (initial.contextLimit ?? null)
+  const changed = model !== initial.model || envProfile !== initial.envProfile || (tier || undefined) !== initial.tier || (contextLimit ?? null) !== (initial.contextLimit ?? null)
   // 有未提交的修改或进行中的提交：新版本安装后的自动重启会等待。
-  const dirty = nameMode ? trimmedName !== '' || taskFilter.trim() !== '' || changed : changed
+  const dirty = nameMode ? trimmedName !== '' || changed : changed
   const blockingProps = useRestartBlocker(nameMode ? 'worker-form:new' : `worker-form:edit`, dirty || busy)
   const disabled = busy || model === undefined || envProfile === '' || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
 
@@ -149,17 +148,24 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           {limitError ? <em className="field-error">{limitError}</em> : null}
         </label>
       ) : null}
-      {hideTaskFilter ? null : (
-      <label>
-        <span>取任务过滤（选填，markdown；留空 = 通用 worker）</span>
-        <textarea rows={4} value={taskFilter} placeholder={`如：${TASK_FILTER_EXAMPLE}`} onChange={(e) => setTaskFilter(e.target.value)} />
-      </label>
+      {hideTier ? null : (
+        <label>
+          <span>模型档位（任务按复杂度派给够格的档位；自动 = 按模型推断：{TIER_LABEL[inferTier(model ?? '')]}）</span>
+          <select value={tier} onChange={(e) => setTier(e.target.value as WorkerTier | '')}>
+            <option value="">自动（按模型）</option>
+            {TIERS.map((t) => (
+              <option key={t} value={t}>
+                {TIER_LABEL[t]}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
       <button
         type="button"
         className="btn primary"
         disabled={disabled}
-        onClick={() => model !== undefined && onSubmit({ model, envProfile, taskFilter, ...(contextLimit ? { contextLimit } : {}), ...(trimmedName ? { name: trimmedName } : {}) })}
+        onClick={() => model !== undefined && onSubmit({ model, envProfile, ...(tier ? { tier } : {}), ...(contextLimit ? { contextLimit } : {}), ...(trimmedName ? { name: trimmedName } : {}) })}
       >
         {busy ? '处理中…' : submitLabel}
       </button>

@@ -66,11 +66,11 @@ describe('context 上限下拉（TK-95）', () => {
 })
 
 describe('sessionDetailSections', () => {
-  it('infra 会话不显示取任务过滤 / 当前任务 / 删除；worker 全显示', () => {
-    expect(sessionDetailSections({ role: 'triage' })).toEqual({ taskFilter: false, currentTask: false, remove: false })
-    expect(sessionDetailSections({ role: 'reviewer' })).toEqual({ taskFilter: false, currentTask: false, remove: false })
+  it('infra 会话不显示档位 / 当前任务 / 删除；worker 全显示', () => {
+    expect(sessionDetailSections({ role: 'triage' })).toEqual({ tier: false, currentTask: false, remove: false })
+    expect(sessionDetailSections({ role: 'reviewer' })).toEqual({ tier: false, currentTask: false, remove: false })
     expect(sessionDetailSections(undefined).remove).toBe(false)
-    expect(sessionDetailSections({ role: 'worker-ui', kind: 'worker' })).toEqual({ taskFilter: true, currentTask: true, remove: true })
+    expect(sessionDetailSections({ role: 'worker-ui', kind: 'worker' })).toEqual({ tier: true, currentTask: true, remove: true })
     expect(sessionDetailSections({ role: 'worker-1' }).remove).toBe(true)
   })
 })

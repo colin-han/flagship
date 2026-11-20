@@ -2,14 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, WORKER_ROLE_RE } from '../../../src/main/project/workers'
 import type { Task, TaskStatus } from '../../../src/shared/types'
 
-const task = (id: string, status: TaskStatus, assignee?: string, worker?: string): Task => ({
+const task = (id: string, status: TaskStatus, assignee?: string): Task => ({
   id,
   title: id,
   status,
   priority: 'P1',
   createdBy: 'x',
   assignee,
-  worker,
   createdAt: '',
   updatedAt: '',
   body: ''
@@ -35,23 +34,17 @@ describe('WORKER_ROLE_RE', () => {
 })
 
 describe('unfinishedTasksOf', () => {
-  it('只统计该会话名下 claimed / in_progress / review / rejected 的任务', () => {
+  it('只统计该会话名下 in_progress / review / rejected 的任务', () => {
     const tasks = [
-      task('TK-1', 'claimed', 'p-worker-1'),
       task('TK-2', 'in_progress', 'p-worker-1'),
       task('TK-3', 'review', 'p-worker-1'),
       task('TK-4', 'rejected', 'p-worker-1'),
       task('TK-5', 'merged', 'p-worker-1'),
       task('TK-6', 'cancelled', 'p-worker-1'),
       task('TK-7', 'todo'),
-      task('TK-8', 'claimed', 'p-worker-2')
+      task('TK-8', 'in_progress', 'p-worker-2')
     ]
-    expect(unfinishedTasksOf(tasks, 'p-worker-1').map((t) => t.id)).toEqual(['TK-1', 'TK-2', 'TK-3', 'TK-4'])
-  })
-
-  it('指定给它、还没人认领的任务也算（删掉它会让任务没人能认领）', () => {
-    const tasks = [task('TK-1', 'todo', undefined, 'p-ui'), task('TK-2', 'merged', 'p-ui', 'p-ui'), task('TK-3', 'todo', undefined, 'p-other'), task('TK-4', 'claimed', 'p-ui', 'p-ui')]
-    expect(unfinishedTasksOf(tasks, 'p-ui').map((t) => t.id)).toEqual(['TK-1', 'TK-4'])
+    expect(unfinishedTasksOf(tasks, 'p-worker-1').map((t) => t.id)).toEqual(['TK-2', 'TK-3', 'TK-4'])
   })
 })
 

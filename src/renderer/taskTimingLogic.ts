@@ -29,7 +29,7 @@ export const formOfTask = (t: Pick<Task, 'schedule' | 'notBefore'>): TaskTimingF
 })
 
 /** 哪些状态能改执行时段 / notBefore：执行时段在未完成的任务上都可改；notBefore 只有 todo 才有意义（后端也只允许 todo）。 */
-export const canEditSchedule = (t: Pick<Task, 'status'>): boolean => t.status === 'todo' || t.status === 'in_progress' || t.status === 'rejected' || t.status === 'claimed'
+export const canEditSchedule = (t: Pick<Task, 'status'>): boolean => t.status === 'todo' || t.status === 'in_progress' || t.status === 'rejected'
 export const canEditNotBefore = (t: Pick<Task, 'status'>): boolean => t.status === 'todo'
 
 export type BuildResult = { ok: true; patch: TaskTimingPatch } | { ok: false; error: string }

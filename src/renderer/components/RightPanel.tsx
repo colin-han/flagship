@@ -126,8 +126,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
   const active = useStore((s) => s.detailRef === t.id)
   const stalledMs = stalledForMs(t, now)
   const badge = scheduleBadge(t, now)
-  const sessions = useStore((s) => s.sessions)
-  const shown = displayStatus(t, sessions) // 历史 claimed 且负责人在忙：显示为"执行中"
+  const shown = displayStatus(t) // 历史 claimed 且负责人在忙：显示为"执行中"
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
   const pendingRelease = t.status === 'merged' && hasRelease
   const allTasks = useStore((s) => s.tasks)
@@ -165,7 +164,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
           {status.label}
         </span>
         {executor ? (
-          <span className={`task-executor mono${executor.designated ? ' designated' : ''}`} title={executor.title} data-testid="task-executor">
+          <span className="task-executor mono" title={executor.title} data-testid="task-executor">
             {executor.text}
           </span>
         ) : null}
