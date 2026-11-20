@@ -1,6 +1,7 @@
 import { usesGlmModels, withGlmContextWindows } from '../../shared/glmProfile'
 import { IPC_PUSH, type ConnectionResult, type CoserProfileInfo, type SettingsView } from '../../shared/ipc'
 import type { SettingsPatch } from '../../shared/types'
+import { normalizeRecentCustomModels, pushRecentCustomModel } from '../../shared/modelName'
 import { configureProfiles, customProfiles, profileNames, resolveProfile, validateCustomProfile, BUILTIN_PROFILES } from '../session/envProfile'
 import { listCoserProfiles, readCoserProfile } from '../session/coserImport'
 import { testConnection } from '../session/connectionTest'
@@ -8,6 +9,7 @@ import { SecretStore } from '../session/secretStore'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type EnvProfileMigration } from '../settings'
 import { DEFAULT_WATCHDOG } from '../watchdog'
 import { DEFAULT_TASK_REVIEW_INTERVAL_MIN } from '../project/taskReview'
+import { errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** SettingsService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -167,6 +169,37 @@ export class SettingsService {
     if (Object.hasOwn(BUILTIN_PROFILES, name)) return { ok: false, latencyMs: 0, model: '', error: '内置 profile 走官方订阅，没有端点可测' }
     const secrets = Object.values(this.readSecrets())
     return testConnection(profile, secrets)
+  }
+
+  /**
+   * 记录一个刚在会话配置里使用的模型（TK-217）：非预设时进入 recentCustomModels（去重、最近使用的在前、上限 10）。
+   * 纯记忆性质，失败不影响会话配置的保存，只在日志里说明。
+   */
+  async recordCustomModel(model: string): Promise<void> {
+    try {
+      const cur = this.h.deps.settings.recentCustomModels
+      const next = pushRecentCustomModel(cur, model)
+      if (next.length === (cur?.length ?? 0) && next.every((m, i) => m === cur?.[i])) return // 无变化不写盘
+      await this.updateSettings({ recentCustomModels: next })
+    } catch (e) {
+      console.log(`[设置] 记录自定义模型失败：${errMsg(e)}`)
+    }
+  }
+
+  /**
+   * 首次补齐（TK-217）：settings 里还没有 recentCustomModels 时，从全部项目的会话配置收集正在使用的
+   * 非预设模型补进列表（空列表也落盘一次，标记已初始化，避免每次启动都扫描）。
+   */
+  async backfillRecentCustomModels(): Promise<void> {
+    try {
+      if (this.h.deps.settings.recentCustomModels !== undefined) return
+      const models = new Set<string>()
+      for (const p of await this.h.store.list()) for (const s of p.sessions) models.add(s.model)
+      // 先 normalize 再落盘：settings.json 里的内容与内存中的生效值一致（预设别名等不进盘）
+      await this.updateSettings({ recentCustomModels: normalizeRecentCustomModels([...models]) })
+    } catch (e) {
+      console.log(`[设置] 补齐自定义模型列表失败：${errMsg(e)}`)
+    }
   }
 
   listEnvProfiles(): string[] {

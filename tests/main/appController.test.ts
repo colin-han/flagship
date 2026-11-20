@@ -1907,6 +1907,24 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
   })
 
+  it('TK-217：新增 / 修改会话用非预设模型时记入"用过的自定义模型"，预设不记；首次补齐从已有项目收集', async () => {
+    const savedModels = async (): Promise<string[] | undefined> =>
+      (JSON.parse(await readFile(join(paths.dataDir, 'settings.json'), 'utf8')) as { recentCustomModels?: string[] }).recentCustomModels
+    // 首次补齐：已有项目（seedProject）的模型全是预设 → 落盘空数组（标记已初始化）
+    await controller.settingsOps.backfillRecentCustomModels()
+    expect(await savedModels()).toEqual([])
+    // addWorker 自定义模型 → 记录（fire-and-forget，waitFor 落盘）
+    await controller.openProject(1, 'alpha')
+    await controller.addWorker(1, { model: 'glm-4.7', envProfile: 'claude-official' })
+    await waitFor(async () => expect(await savedModels()).toEqual(['glm-4.7']))
+    // 预设不记
+    await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official' })
+    expect(await savedModels()).toEqual(['glm-4.7'])
+    // updateSession 改模型 → 记录，最近使用的在前
+    await controller.updateSession(1, 'worker-2', { model: 'glm-5.3-flash[1m]' })
+    await waitFor(async () => expect(await savedModels()).toEqual(['glm-5.3-flash[1m]', 'glm-4.7']))
+  })
+
   it('addWorker 新增的 worker 与内置会话一样：登录 shell 环境注入、按版本区分的分支名、worktree 不锁分支、首启用初始提示 (C2/I4/C1)', async () => {
     controller.dispose()
     controller = makeController({
