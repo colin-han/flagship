@@ -1,8 +1,9 @@
 import { CONTEXT_LIMIT_PRESETS } from '@shared/contextLimit'
+import { MODEL_PRESETS } from '@shared/modelName'
 import { isWorker } from '@shared/roles'
 import type { ProjectConfig, SessionConfig } from '@shared/types'
 
-export const MODEL_PRESETS = ['haiku', 'sonnet', 'opus'] as const
+export { MODEL_PRESETS }
 export const CUSTOM_MODEL = '__custom__'
 /** 与 main 侧 ipc.ts 的模型名校验保持一致：不能以 - 开头，避免被当作 claude 的选项。 */
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]{0,99}$/
@@ -13,9 +14,10 @@ export function resolveModel(choice: string, custom: string): string | undefined
   return MODEL_RE.test(model) ? model : undefined
 }
 
-/** 已有模型名对应的下拉选项（非预设值落在"自定义"）。 */
-export function modelChoiceOf(model: string): { choice: string; custom: string } {
-  return (MODEL_PRESETS as readonly string[]).includes(model) ? { choice: model, custom: '' } : { choice: CUSTOM_MODEL, custom: model }
+/** 已有模型名对应的下拉选项（非预设值落在"自定义"；在"用过的自定义模型"列表里的直接选中该项，TK-217）。 */
+export function modelChoiceOf(model: string, recentCustomModels?: readonly string[]): { choice: string; custom: string } {
+  const inRecent = recentCustomModels?.includes(model) ?? false
+  return (MODEL_PRESETS as readonly string[]).includes(model) || inRecent ? { choice: model, custom: '' } : { choice: CUSTOM_MODEL, custom: model }
 }
 
 /** context 上限下拉：不限 / 常用档位 / 自定义（TK-95）。 */

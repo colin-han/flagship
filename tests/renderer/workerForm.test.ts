@@ -30,6 +30,15 @@ describe('modelChoiceOf', () => {
     expect(modelChoiceOf('haiku')).toEqual({ choice: 'haiku', custom: '' })
     expect(modelChoiceOf('claude-x')).toEqual({ choice: CUSTOM_MODEL, custom: 'claude-x' })
   })
+
+  it('TK-217："用过的自定义模型"列表里的模型直接选中该项，不落"自定义"', () => {
+    expect(modelChoiceOf('glm-4.7', ['glm-4.7', 'claude-opus-4-5'])).toEqual({ choice: 'glm-4.7', custom: '' })
+    // 不在列表里的非预设模型仍落"自定义"；列表缺失（settings 未加载）不影响旧行为
+    expect(modelChoiceOf('glm-5.3-flash[1m]', ['glm-4.7'])).toEqual({ choice: CUSTOM_MODEL, custom: 'glm-5.3-flash[1m]' })
+    expect(modelChoiceOf('glm-4.7', undefined)).toEqual({ choice: CUSTOM_MODEL, custom: 'glm-4.7' })
+    // 预设优先于列表
+    expect(modelChoiceOf('sonnet', ['sonnet'])).toEqual({ choice: 'sonnet', custom: '' })
+  })
 })
 
 describe('upsertProject / sessionConfigOf', () => {

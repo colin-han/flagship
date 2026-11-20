@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasExtendedContext, isClaudeModel, matchesConfiguredModel, modelDisplayName, normalizeModelId } from '../../src/shared/modelName'
+import { hasExtendedContext, isClaudeModel, matchesConfiguredModel, modelDisplayName, normalizeModelId, normalizeRecentCustomModels, pushRecentCustomModel } from '../../src/shared/modelName'
 
 describe('modelDisplayName（TK-89）', () => {
   it('claude-* id → 易读名', () => {
@@ -47,5 +47,32 @@ describe('matchesConfiguredModel（TK-89）', () => {
     expect(matchesConfiguredModel('glm-5', 'glm-5.3')).toBe(true)
     expect(matchesConfiguredModel('glm-5.3', 'deepseek-flash')).toBe(false)
     expect(matchesConfiguredModel('', 'claude-opus-5-5')).toBe(true)
+  })
+})
+
+describe('pushRecentCustomModel / normalizeRecentCustomModels（TK-217）', () => {
+  it('新模型提到最前（最近使用的在前），去重', () => {
+    expect(pushRecentCustomModel(['glm-4.7', 'claude-opus-4-5'], 'glm-5.3-flash[1m]')).toEqual(['glm-5.3-flash[1m]', 'glm-4.7', 'claude-opus-4-5'])
+    expect(pushRecentCustomModel(['glm-4.7', 'claude-opus-4-5'], 'glm-4.7')).toEqual(['glm-4.7', 'claude-opus-4-5'])
+    expect(pushRecentCustomModel(undefined, 'glm-4.7')).toEqual(['glm-4.7'])
+  })
+
+  it('预设别名与非法模型名不记录', () => {
+    expect(pushRecentCustomModel(['glm-4.7'], 'sonnet')).toEqual(['glm-4.7'])
+    expect(pushRecentCustomModel(['glm-4.7'], '-x')).toEqual(['glm-4.7'])
+    expect(pushRecentCustomModel(['glm-4.7'], '  ')).toEqual(['glm-4.7'])
+    expect(pushRecentCustomModel(undefined, 'opus')).toEqual([])
+  })
+
+  it('超过上限时保留最近的，旧的后移出', () => {
+    const existing = ['m-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-7', 'm-8', 'm-9']
+    expect(pushRecentCustomModel(existing, 'm-10')).toEqual(['m-10', 'm-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-7', 'm-8', 'm-9'])
+    expect(pushRecentCustomModel(pushRecentCustomModel(existing, 'm-10'), 'm-11')).toEqual(['m-11', 'm-10', 'm-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-7', 'm-8'])
+  })
+
+  it('normalize：过滤预设 / 非法项与重复，截断上限（parseSettings 与补齐复用）', () => {
+    expect(normalizeRecentCustomModels(['haiku', 'glm-4.7', 'bad name', '-x', 'glm-4.7', 'claude-opus-4-5'])).toEqual(['glm-4.7', 'claude-opus-4-5'])
+    expect(normalizeRecentCustomModels(Array.from({ length: 15 }, (_, i) => `m-${i + 1}`))).toHaveLength(10)
+    expect(normalizeRecentCustomModels([])).toEqual([])
   })
 })

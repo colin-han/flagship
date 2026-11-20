@@ -476,6 +476,7 @@ if (settings) {
       })
       controller = c
       if (envMigration) void c.settingsOps.migrateEnvProfiles(envMigration)
+      void c.settingsOps.backfillRecentCustomModels() // TK-217：首次启动从已有项目补齐"用过的自定义模型"
       if (login.warning) c.reportAppError(login.warning)
       else console.log('[环境] 已从登录 shell 解析 PATH/LANG/代理变量')
       coordinator = new CloseCoordinator({

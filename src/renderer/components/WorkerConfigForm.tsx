@@ -53,7 +53,8 @@ interface Props {
 
 export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, nameMode, hideTier, onSubmit }: Props): React.JSX.Element {
   const profiles = useEnvProfiles()
-  const init = modelChoiceOf(initial.model)
+  const recentModels = useStore((s) => s.settings?.settings.recentCustomModels)
+  const init = modelChoiceOf(initial.model, recentModels)
   const [choice, setChoice] = useState(init.choice)
   const [custom, setCustom] = useState(init.custom)
   const [envProfile, setEnvProfile] = useState(initial.envProfile)
@@ -94,6 +95,15 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
               {m}
             </option>
           ))}
+          {recentModels !== undefined && recentModels.length > 0 ? (
+            <optgroup label="用过的自定义模型">
+              {recentModels.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
           <option value={CUSTOM_MODEL}>自定义…</option>
         </select>
       </label>
