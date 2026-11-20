@@ -20,12 +20,12 @@ describe('groupTasksByPhase（TK-183）', () => {
     expect(g.current?.phase.id).toBe('P-2')
     expect(g.current?.tasks.map((t) => t.id)).toEqual(['TK-2', 'TK-3'])
     expect(g.current?.progress).toEqual({ total: 2, finished: 1, completed: 1 })
-    expect(currentGroupTitle(g.current!.phase, g.current!.progress)).toBe('P-2 稳定性 · 1/2')
+    expect(currentGroupTitle(g.current!.phase)).toBe('P-2 稳定性')
   })
   it('未来阶段按 order，空阶段也保留；标题带任务数', () => {
     expect(g.future.map((f) => f.phase.id)).toEqual(['P-3', 'P-4'])
     expect(g.future.map((f) => f.tasks.length)).toEqual([1, 0])
-    expect(futureGroupTitle(g.future[0]!.phase, 1)).toBe('未来期 · P-3 多平台（1 个任务）')
+    expect(futureGroupTitle(g.future[0]!.phase)).toBe('未来期 · P-3 多平台')
   })
   it('没有 active 阶段时 current 为 null；没有阶段时不分组', () => {
     expect(groupTasksByPhase(tasks, [phase('P-3', 'planned', 0)]).current).toBeNull()

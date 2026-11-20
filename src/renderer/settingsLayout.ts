@@ -1,0 +1,124 @@
+import { WATCHDOG_FIELDS, type SettingsForm } from './settingsLogic'
+
+/** 设置页的分区、分区内的设置项清单与搜索 / 滚动联动的纯函数（TK-199）。不含存储与校验逻辑，那些在 settingsLogic.ts。 */
+
+export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'advanced'
+
+export interface SettingSection {
+  id: SectionId
+  title: string
+}
+
+export const SECTIONS: readonly SettingSection[] = [
+  { id: 'general', title: '通用' },
+  { id: 'models', title: '模型与密钥' },
+  { id: 'sessions', title: '会话' },
+  { id: 'tasks', title: '任务与巡检' },
+  { id: 'release', title: '更新与发布' },
+  { id: 'appearance', title: '外观' },
+  { id: 'advanced', title: '高级与诊断' }
+]
+
+export interface SettingItem {
+  id: string
+  section: SectionId
+  /** 短标签 */
+  label: string
+  /** 一句话说明（长了界面会收起） */
+  hint?: string
+  /** 覆盖的 SettingsForm 字段（watchdog 阈值用 `watchdog.<key>`）；不在表单里的设置项为空 */
+  fields: string[]
+  /** 设置键 / 生效标注键，供按键名搜索 */
+  keys: string[]
+  /** 额外搜索词 */
+  words?: string[]
+  /** 归入「阈值」子组（默认折叠） */
+  group?: 'thresholds'
+}
+
+const THRESHOLD_ITEMS: SettingItem[] = WATCHDOG_FIELDS.map((w) => ({
+  id: `watchdog.${w.key}`,
+  section: 'tasks',
+  label: `${w.label}（${w.unit}）`,
+  fields: [`watchdog.${w.key}`],
+  keys: ['watchdog', w.key],
+  words: ['巡检', '阈值'],
+  group: 'thresholds'
+}))
+
+export const ITEMS: readonly SettingItem[] = [
+  { id: 'notifications', section: 'general', label: '系统通知', hint: '待回复讨论、合并失败、会话异常时发 macOS 通知', fields: ['notifications'], keys: ['notifications'] },
+  { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时保持唤醒（合盖休眠无法阻止；左栏底部显示 ☕）', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
+  { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '暂停到这么久之后才开始的任务，不计入未完成；留空 = 2', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
+  { id: 'theme', section: 'general', label: '主题', hint: '当前跟随系统，暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
+
+  { id: 'defaultModel', section: 'models', label: '默认模型', hint: '新增 worker 时预选', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
+  { id: 'envProfiles', section: 'models', label: '环境配置（env profile）', hint: '内置与自定义 profile；新增 / 修改 worker 时选用，可套用智谱 GLM 模板', fields: [], keys: ['envProfiles'], words: ['profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
+  { id: 'secrets', section: 'models', label: '密钥状态', hint: 'token 类变量加密存入系统钥匙串，界面不回显', fields: [], keys: ['secretKeys', 'safeStorage'], words: ['token', 'key', '钥匙串', 'API'] },
+  { id: 'coserImport', section: 'models', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
+  { id: 'modelLimits', section: 'models', label: '模型 context 上限与价格', hint: '一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },
+
+  { id: 'autoRestartStaleSessions', section: 'sessions', label: '空闲时自动重启过期会话', hint: '提示词已更新的会话，空闲 ≥ 1 分钟且 2 分钟内没人在其终端键入时自动重启；关闭后保留「需重启」提示与手动重启入口', fields: ['autoRestartStaleSessions'], keys: ['autoRestartStaleSessions'] },
+  { id: 'backgroundStatusLine', section: 'sessions', label: '后台会话显示状态栏', hint: '默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到', fields: ['backgroundStatusLine'], keys: ['backgroundStatusLine'], words: ['statusline'] },
+  { id: 'disabledPlugins', section: 'sessions', label: '会话禁用的插件', hint: '一行一个 name@marketplace；只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；清空 = 不禁用任何插件', fields: ['disabledPlugins'], keys: ['disabledSessionPlugins'], words: ['plugin'] },
+  { id: 'claudePath', section: 'sessions', label: 'claude 路径', hint: '留空 = 自动查找', fields: ['claudePath'], keys: ['claudePath'], words: ['可执行文件'] },
+
+  { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭；留空 = 30', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
+  { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、集成目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
+  ...THRESHOLD_ITEMS,
+
+  { id: 'autoUpdate', section: 'release', label: '自动更新', hint: '发布分支前进时自动构建、安装并重启', fields: ['autoUpdate'], keys: ['autoUpdate'], words: ['发布', '升级'] },
+  { id: 'hotUpdate', section: 'release', label: '只改前端时热更新', hint: '只构建界面、各窗口刷新，不重启 app；含 src/main 等改动仍完整安装', fields: ['hotUpdate'], keys: ['hotUpdate'], words: ['热更新'] },
+  { id: 'selfProject', section: 'release', label: 'app 自身对应的项目', hint: '留空 = flagship', fields: ['selfProject'], keys: ['selfProject'] },
+  { id: 'releaseBranch', section: 'release', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
+
+  { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
+  { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
+
+  { id: 'mcpPort', section: 'advanced', label: 'MCP 端口', hint: '修改后需重启 app，且运行中的会话需重启才能连上新端口', fields: ['mcpPort'], keys: ['mcpPort'], words: ['port'] },
+  { id: 'gitAutoFetchMin', section: 'advanced', label: 'Git 自动 fetch 间隔（分钟）', hint: '0 = 关闭', fields: ['gitAutoFetchMin'], keys: ['gitAutoFetchMin'], words: ['fetch'] },
+  { id: 'execStats', section: 'advanced', label: '子进程创建统计', hint: '端点安全软件会检查每次 exec，可按来源查看次数并清零', fields: [], keys: ['execStats'], words: ['诊断', 'exec', '进程'] }
+]
+
+/** 设置项是否匹配查询：空格分隔的每个词都要出现在 标签 / 说明 / 设置键 / 额外搜索词 里（忽略大小写）。 */
+export function itemMatches(item: SettingItem, query: string): boolean {
+  const tokens = query.toLowerCase().split(/\s+/).filter((t) => t !== '')
+  if (tokens.length === 0) return true
+  const hay = [item.label, item.hint ?? '', ...item.keys, ...(item.words ?? [])].join('\n').toLowerCase()
+  return tokens.every((t) => hay.includes(t))
+}
+
+/** 匹配查询的设置项 id 集合（空查询 = 全部）。 */
+export function matchItemIds(query: string, items: readonly SettingItem[] = ITEMS): Set<string> {
+  return new Set(items.filter((i) => itemMatches(i, query)).map((i) => i.id))
+}
+
+/** 含有匹配项的分区（保持原顺序）。 */
+export function visibleSections(matched: ReadonlySet<string>, items: readonly SettingItem[] = ITEMS): SectionId[] {
+  const has = new Set(items.filter((i) => matched.has(i.id)).map((i) => i.section))
+  return SECTIONS.filter((s) => has.has(s.id)).map((s) => s.id)
+}
+
+/** 说明较长时界面默认收起成一行。 */
+export const isLongHint = (text: string): boolean => text.length > 44
+
+/** 表单里与基线不同的字段（watchdog 展开为 `watchdog.<key>`）；用于底部保存栏的“N 项未保存”。 */
+export function dirtyFields(base: SettingsForm, cur: SettingsForm): string[] {
+  const out: string[] = []
+  for (const k of Object.keys(base) as Array<keyof SettingsForm>) {
+    if (k === 'watchdog') {
+      for (const w of WATCHDOG_FIELDS) if ((base.watchdog[w.key] ?? '') !== (cur.watchdog[w.key] ?? '')) out.push(`watchdog.${w.key}`)
+    } else if (base[k] !== cur[k]) out.push(k)
+  }
+  return out
+}
+
+/** 滚动联动：给定各分区顶部相对内容区的位置（按分区顺序）与当前滚动位置，返回应高亮的分区下标（取顶部已越过 offset 线的最后一个，至少 0）；跳过 null（被搜索隐藏的分区）。 */
+export function activeSectionIndex(tops: ReadonlyArray<number | null>, scrollTop: number, offset = 32): number {
+  let active = tops.findIndex((t) => t !== null)
+  if (active < 0) return 0
+  tops.forEach((t, i) => {
+    if (t !== null && t <= scrollTop + offset) active = i
+  })
+  return active
+}

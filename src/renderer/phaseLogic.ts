@@ -31,11 +31,11 @@ export function groupTasksByPhase(tasks: readonly Task[], phases: readonly Phase
   }
 }
 
-/** 当前阶段组标题：`P-2 稳定性 · 3/5`（k = 已收尾数，含已取消；n = 阶段内任务总数）。 */
-export const currentGroupTitle = (p: Phase, pr: PhaseProgress): string => `${p.id} ${p.title} · ${pr.finished}/${pr.total}`
+/** 当前阶段组名：`P-2 稳定性`；进度（k/n，含已取消）由组头的计数徽标与进度条显示。 */
+export const currentGroupTitle = (p: Phase): string => `${p.id} ${p.title}`
 
-/** 未来阶段组标题：`未来期 · P-3 多平台（4 个任务）`。 */
-export const futureGroupTitle = (p: Phase, taskCount: number): string => `未来期 · ${p.id} ${p.title}（${taskCount} 个任务）`
+/** 未来阶段组名：`未来期 · P-3 多平台`；任务数由组头计数徽标显示。 */
+export const futureGroupTitle = (p: Phase): string => `未来期 · ${p.id} ${p.title}`
 
 /** 进度条百分比（0~100，取整）；没有任务为 0。 */
 export const progressPercent = (pr: PhaseProgress): number => (pr.total === 0 ? 0 : Math.round((pr.finished / pr.total) * 100))
