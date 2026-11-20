@@ -270,39 +270,42 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         {event.kind === 'user_input' && event.movedFrom ? <span className="route-badge moved-from">从 {event.movedFrom} 移来</span> : null}
         {event.kind === 'user_input' && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
         {event.kind === 'user_input' && !event.targetRef && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
-        {event.kind === 'user_input' && event.targetRef ? <TargetBadge ref_={event.targetRef} /> : null}
-        {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
-        {repliedBy && repliedBy.length > 0 ? (
-          <button
-            type="button"
-            className="reply-count"
-            data-testid="reply-count"
-            title="依次跳到这些回复"
-            onClick={() => {
-              reply.jumpTo(repliedBy[jumpIdx.current % repliedBy.length])
-              jumpIdx.current += 1
-            }}
-          >
-            {repliedBy.length} 条回复
-          </button>
-        ) : null}
-        {isReplyable(event) && movedTo === undefined ? (
-          <button type="button" className="reply-btn" data-testid="reply-btn" title="回复这条消息" onClick={() => reply.onReply(event)}>
-            ↩ 回复
-          </button>
-        ) : null}
-        {watcherAction ? (
-          <button type="button" className="btn small watcher-event-btn" data-testid="watcher-event-btn" onClick={() => openDetail(watcherRef(watcherAction.name))}>
-            {watcherAction.label}
-          </button>
-        ) : null}
-        {target ? (
-          <button type="button" className="event-ref" onClick={() => openDetail(target)}>
-            {event.ref}
-          </button>
-        ) : event.ref ? (
-          <span className="event-ref-text">{event.ref}</span>
-        ) : null}
+        {/* 右侧组：整体靠右（唯一的 margin-left:auto），分诊转发标记永远是最右一个（TK-241） */}
+        <span className="event-head-right">
+          {repliedBy && repliedBy.length > 0 ? (
+            <button
+              type="button"
+              className="reply-count"
+              data-testid="reply-count"
+              title="依次跳到这些回复"
+              onClick={() => {
+                reply.jumpTo(repliedBy[jumpIdx.current % repliedBy.length])
+                jumpIdx.current += 1
+              }}
+            >
+              {repliedBy.length} 条回复
+            </button>
+          ) : null}
+          {isReplyable(event) && movedTo === undefined ? (
+            <button type="button" className="reply-btn" data-testid="reply-btn" title="回复这条消息" onClick={() => reply.onReply(event)}>
+              ↩ 回复
+            </button>
+          ) : null}
+          {watcherAction ? (
+            <button type="button" className="btn small watcher-event-btn" data-testid="watcher-event-btn" onClick={() => openDetail(watcherRef(watcherAction.name))}>
+              {watcherAction.label}
+            </button>
+          ) : null}
+          {target ? (
+            <button type="button" className="event-ref" onClick={() => openDetail(target)}>
+              {event.ref}
+            </button>
+          ) : event.ref ? (
+            <span className="event-ref-text">{event.ref}</span>
+          ) : null}
+          {event.kind === 'user_input' && event.targetRef ? <TargetBadge ref_={event.targetRef} /> : null}
+          {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
+        </span>
       </div>
       {event.kind === 'user_input' && event.attachments && event.attachments.length > 0 ? <SentAttachments attachments={event.attachments} /> : null}
       {event.kind === 'post_to_user' || event.kind === 'message_to_user' ? (

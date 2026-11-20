@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
@@ -80,7 +80,7 @@ test('@ 讨论后发送（TK-230）：选中 D-1 出现目标标签，发送后�
   // 目标标签显示在输入框上方，@查询从正文里移除
   await expect(window.locator('[data-testid="target-bar"]')).toContainText('D-1')
   await expect(ta).toHaveValue('')
-  await ta.pressSequentially('先按这个方向推进')
+  await ta.fill('先按这个方向推进')
   await window.screenshot({ path: screenshotPath('03b-mention-object-target') })
   await ta.press('Meta+Enter')
   const bubble = window.locator('.event.ev-user', { hasText: '先按这个方向推进' })
@@ -92,6 +92,91 @@ test('@ 讨论后发送（TK-230）：选中 D-1 出现目标标签，发送后�
   await expect(window.locator('[data-testid="discussion-log"]').getByText('先按这个方向推进')).toBeVisible({ timeout: 20_000 })
   await window.screenshot({ path: screenshotPath('03c-mention-object-sent') })
   await window.keyboard.press('Escape')
+})
+
+/** 取 .event-head 与分诊转发标记的右边界（TK-241）。 */
+async function headEdges(bubble: Locator): Promise<{ headRight: number; badgeRight: number; badgeLeft: number; others: { name: string; right: number }[] }> {
+  const head = await bubble.locator('.event-head').boundingBox()
+  const badge = await bubble.locator('.event-head .route-badges, .event-head .route-badge.pending').first().boundingBox()
+  if (!head || !badge) throw new Error('找不到 .event-head 或路由标记')
+  const others: { name: string; right: number }[] = []
+  for (const sel of ['.reply-count', '.reply-btn', '.target-badge']) {
+    const loc = bubble.locator(`.event-head ${sel}`)
+    if ((await loc.count()) === 0) continue
+    const box = await loc.first().boundingBox()
+    if (box) others.push({ name: sel, right: box.x + box.width })
+  }
+  return { headRight: head.x + head.width, badgeRight: badge.x + badge.width, badgeLeft: badge.x, others }
+}
+
+test('分诊转发标记固定靠最右（TK-241）：分诊中 / 已转发 / @ 目标 / hover / 有回复', async () => {
+  const { window } = app
+  const ta = window.locator('.composer textarea')
+  // 自行发送三条消息，不依赖前面用例（前面的用例可能不稳定）
+  await ta.fill('TK241 普通消息')
+  await ta.press('Meta+Enter')
+  await ta.click()
+  await ta.pressSequentially('TK241 @arch')
+  await window.locator('.mention-item', { hasText: 'architect' }).first().click()
+  await ta.press('Meta+Enter')
+  await ta.click()
+  await ta.pressSequentially('@D-')
+  await window.locator('.mention-item', { hasText: 'D-1' }).first().click()
+  // 等目标标签落定、输入框清空后再输入，避免与 @ 查询清理竞态
+  await expect(window.locator('[data-testid="target-bar"]')).toContainText('D-1')
+  await expect(ta).toHaveValue('')
+  await ta.fill('TK241 带目标')
+  await ta.press('Meta+Enter')
+  // 1. 分诊中（stub 不会转发，停在待确认 / 分诊中）
+  const plainId = await window.locator('.event.ev-user', { hasText: 'TK241 普通消息' }).first().getAttribute('id')
+  // 用 id 定位，回复引用里也会出现同样的文字
+  const plain = window.locator(`#${plainId}`)
+  await expect(plain).toBeVisible()
+  await plain.hover()
+  let e = await headEdges(plain)
+  expect(Math.abs(e.headRight - e.badgeRight)).toBeLessThanOrEqual(2)
+  await window.screenshot({ path: screenshotPath('40-route-badge-pending-hover') })
+  await window.locator('.composer textarea').hover()
+  e = await headEdges(plain)
+  expect(Math.abs(e.headRight - e.badgeRight)).toBeLessThanOrEqual(2)
+  await window.screenshot({ path: screenshotPath('40-route-badge-pending-nohover') })
+
+  // 2. @ 指名（路由角标组）
+  const mention = window.locator('.event.ev-user', { hasText: 'TK241 @architect' })
+  await expect(mention).toBeVisible()
+  e = await headEdges(mention)
+  expect(Math.abs(e.headRight - e.badgeRight)).toBeLessThanOrEqual(2)
+
+  // 3. @ 目标（TargetBadge）+ 路由标记：路由标记靠最右，目标角标在它左侧
+  const target = window.locator('.event.ev-user', { hasText: 'TK241 带目标' })
+  await expect(target).toBeVisible()
+  await target.hover()
+  e = await headEdges(target)
+  expect(Math.abs(e.headRight - e.badgeRight)).toBeLessThanOrEqual(2)
+  for (const o of e.others) expect(o.right).toBeLessThanOrEqual(e.badgeLeft + 1)
+  await window.screenshot({ path: screenshotPath('41-route-badge-target-hover') })
+
+  // 4. 有回复：回复 plain 消息后，原消息出现「N 条回复」，路由标记仍靠最右
+  await plain.hover()
+  await plain.locator('[data-testid="reply-btn"]').click()
+  await window.locator('.composer textarea').fill('回复一下上面这条')
+  await window.locator('.composer textarea').press('Meta+Enter')
+  await expect(plain.locator('[data-testid="reply-count"]')).toBeVisible()
+  await plain.hover()
+  e = await headEdges(plain)
+  expect(Math.abs(e.headRight - e.badgeRight)).toBeLessThanOrEqual(2)
+  expect(e.others.length).toBeGreaterThanOrEqual(2)
+  for (const o of e.others) expect(o.right).toBeLessThanOrEqual(e.badgeLeft + 1)
+  await window.screenshot({ path: screenshotPath('42-route-badge-replied-hover') })
+
+  // 5. 非 user_input 事件（无路由标记）：「↩ 回复」仍在最右
+  const other = window.locator('.event:not(.ev-user)').filter({ has: window.locator('[data-testid="reply-btn"]') }).first()
+  if ((await other.count()) > 0) {
+    await other.hover()
+    const head = await other.locator('.event-head').boundingBox()
+    const btn = await other.locator('[data-testid="reply-btn"]').boundingBox()
+    if (head && btn) expect(Math.abs(head.x + head.width - (btn.x + btn.width))).toBeLessThanOrEqual(2)
+  }
 })
 
 test('新建第二个项目 Beta（新窗口）', async () => {
