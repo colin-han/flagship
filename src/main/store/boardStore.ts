@@ -12,7 +12,7 @@ import type {
   TaskSchedule,
   TaskStatus
 } from '../../shared/types'
-import { CLARITIES, CLARITY_LABEL, COMPLEXITIES, COMPLEXITY_LABEL, DEFAULT_CLARITY, DEFAULT_COMPLEXITY, requirementText, type Clarity, type Complexity } from '../../shared/dispatchRules'
+import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '../../shared/dispatchRules'
 import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
 import { dependencyState, validateDependsOn } from '../../shared/dependencies'
 import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
@@ -82,6 +82,22 @@ export class InvalidTransitionError extends Error {
 
 type DiscussionMeta = Omit<Discussion, 'body'>
 type TaskMeta = Omit<Task, 'body'>
+/** D-40 之前的任务字段（读取时换算成 level 后丢弃）。 */
+/** 已结束的任务：迁移 expedite 时不再升 P0。 */
+const LEGACY_FINISHED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done', 'cancelled'])
+type LegacyDispatchMeta = { complexity?: string; clarity?: string; expedite?: boolean }
+
+/** 任务文件 → Task：旧的 complexity / clarity 换算成 level（D-40），expedite 丢弃（升 P0 由 migrateDispatch 一次性完成）。 */
+function toTask(meta: TaskMeta & LegacyDispatchMeta, body: string): Task {
+  const { complexity, clarity, expedite, ...rest } = meta
+  void expedite // 已废弃（D-40）：读取时丢弃
+  const t: Task = { ...rest, body }
+  if (!isTaskLevel(t.level)) {
+    delete t.level
+    if (complexity !== undefined || clarity !== undefined) t.level = legacyLevel(complexity, clarity)
+  }
+  return t
+}
 
 const DISCUSSION_LOG_HEADING = '## 讨论记录'
 const TASK_LOG_HEADING = '## 进展记录'
@@ -540,8 +556,8 @@ export class BoardStore {
   private async readTask(id: string): Promise<{ path: string; doc: Task }> {
     const path = await this.findFile(this.tasksDir, 'TK', id)
     if (path === undefined) throw new Error(`任务 ${id} 不存在`)
-    const { meta, body } = parseDoc<TaskMeta>(await readFile(path, 'utf8'))
-    return { path, doc: { ...meta, body } }
+    const { meta, body } = parseDoc<TaskMeta & LegacyDispatchMeta>(await readFile(path, 'utf8'))
+    return { path, doc: toTask(meta, body) }
   }
 
   private async saveTask(path: string, t: Task): Promise<void> {
@@ -559,10 +575,8 @@ export class BoardStore {
     body: string
     priority: Priority
     createdBy: string
-    /** 复杂度 / 确定性 / 用户在等（D-32）：缺省按 medium + clear */
-    complexity?: Complexity
-    clarity?: Clarity
-    expedite?: boolean
+    /** 难度级别（D-40）：1 最难、5 最简单；缺省按 3 */
+    level?: TaskLevel
     /** 执行时段（TK-103），可选 */
     schedule?: TaskSchedule
     /** 依赖的任务号（TK-127），可选 */
@@ -583,9 +597,7 @@ export class BoardStore {
         status: 'todo',
         priority: input.priority,
         createdBy: input.createdBy,
-        ...(input.complexity ? { complexity: input.complexity } : {}),
-        ...(input.clarity ? { clarity: input.clarity } : {}),
-        ...(input.expedite ? { expedite: true } : {}),
+        ...(input.level !== undefined ? { level: input.level } : {}),
         ...(input.schedule ? { schedule: normalizeSchedule(input.schedule) } : {}),
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
         ...(phase ? { phase } : {}),
@@ -598,7 +610,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.complexity || input.clarity ? `（${requirementText(t)}）` : ''}${input.expedite ? '（用户在等）' : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
+        text: `创建任务：${input.title}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
       })
       return t
     })
@@ -673,40 +685,39 @@ export class BoardStore {
   }
 
   /**
-   * 升档（task_escalate，D-32）：worker 发现任务比声明的复杂，调高复杂度 / 确定性，任务释放回 todo（保留分支），之后由够格的 worker 接手。
-   * 只能调高：complexity low→medium→high，clarity clear→judgment；至少要有一项真的调高。
+   * 升级难度（task_escalate，D-40）：worker 发现任务比声明的难，把 level 调小（更难），任务释放回 todo（保留分支），之后由能做该级别的 worker 接手。
+   * 不传 level 时调小一级；只能调小，1 级不能再升。
    */
-  async escalateTask(id: string, actor: string, input: { reason: string; complexity?: Complexity; clarity?: Clarity }): Promise<Task> {
+  async escalateTask(id: string, actor: string, input: { reason: string; level?: TaskLevel }): Promise<Task> {
     const reason = input.reason.trim()
-    if (!reason) throw new Error('升档必须说明原因')
+    if (!reason) throw new Error('升级难度必须说明原因')
     const escalated = await withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
-      if (doc.status !== 'in_progress' && doc.status !== 'rejected') throw new Error(`任务 ${id} 当前是 ${doc.status}，只有执行中 / 被打回的任务可以升档`)
-      const fromC = doc.complexity ?? DEFAULT_COMPLEXITY
-      const fromK = doc.clarity ?? DEFAULT_CLARITY
-      const toC = input.complexity ?? fromC
-      const toK = input.clarity ?? fromK
-      if (COMPLEXITIES.indexOf(toC) < COMPLEXITIES.indexOf(fromC) || CLARITIES.indexOf(toK) < CLARITIES.indexOf(fromK)) throw new Error('升档只能调高复杂度 / 确定性，不能调低')
-      if (toC === fromC && toK === fromK) throw new Error(`没有调高任何一项：当前 ${requirementText(doc)}；请传 complexity（low→medium→high）或 clarity（clear→judgment）`)
+      if (doc.status !== 'in_progress' && doc.status !== 'rejected') throw new Error(`任务 ${id} 当前是 ${doc.status}，只有执行中 / 被打回的任务可以升级难度`)
+      const from = levelOf(doc)
+      if (from === 1) throw new Error(`${id} 已是 1 级（最难），不能再升级`)
+      const to = input.level ?? ((from - 1) as TaskLevel)
+      if (!isTaskLevel(to)) throw new Error('level 必须是 1–5 的整数')
+      if (to >= from) throw new Error(`升级只能把 level 调小（更难）：当前 ${from} 级，传入 ${to} 级`)
       const now = new Date()
-      doc.complexity = toC
-      doc.clarity = toK
+      doc.level = to
       unassign(doc, now)
       doc.status = 'todo'
-      doc.pausedReason = `升档：${reason}`
+      doc.pausedReason = `升级难度：${reason}`
       delete doc.notBefore
-      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：升档 ${COMPLEXITY_LABEL[fromC]}·${CLARITY_LABEL[fromK]} → ${COMPLEXITY_LABEL[toC]}·${CLARITY_LABEL[toK]}：${reason}\n`
+      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：升级难度 ${from} 级 → ${to} 级：${reason}\n`
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc)
-      await this.events.append({ actor, kind: 'task_updated', ref: id, text: `升档 ${id}：${requirementText(doc)}（${reason}）` })
+      await this.events.append({ actor, kind: 'task_updated', ref: id, text: `升级难度 ${id}：${from} 级 → ${to} 级（${reason}）` })
       return doc
     })
     return this.afterChange(escalated)
   }
 
   /**
-   * D-32 一次性迁移：清空历史任务上的 `worker`（指定执行者）并在进展记录注明；`claimed` 状态迁成 in_progress。
-   * 幂等（没有旧数据就什么都不做）；返回处理的任务数。
+   * 派单规则的一次性迁移，幂等（没有旧数据就什么都不做），返回处理的任务数：
+   * - D-32：清空历史任务上的 `worker`（指定执行者）并在进展记录注明；`claimed` 状态迁成 in_progress；
+   * - D-40：complexity / clarity 换算成 level 后删除；仍未结束且 expedite 的任务升为 P0（进展记录注明“D-40：用户在等 → P0”）。
    */
   async migrateDispatch(): Promise<number> {
     return withLock(this.lockFile, async () => {
@@ -714,24 +725,30 @@ export class BoardStore {
       let n = 0
       for (const f of files) {
         const path = join(this.tasksDir, f)
-        const { meta, body } = parseDoc<TaskMeta & { worker?: string }>(await readFile(path, 'utf8'))
-        const legacy = meta as TaskMeta & { worker?: string; status: string }
+        const { meta, body } = parseDoc<TaskMeta & LegacyDispatchMeta & { worker?: string }>(await readFile(path, 'utf8'))
+        const legacy = meta as TaskMeta & LegacyDispatchMeta & { worker?: string; status: string }
         const hasWorker = legacy.worker !== undefined
         const claimed = (legacy.status as string) === 'claimed'
-        if (!hasWorker && !claimed) continue
+        const hasLegacyLevel = legacy.complexity !== undefined || legacy.clarity !== undefined || legacy.expedite !== undefined
+        if (!hasWorker && !claimed && !hasLegacyLevel) continue
         const now = new Date()
-        const doc = { ...meta, body } as Task & { worker?: string; status: string }
         const lines: string[] = []
+        const raw = { ...meta } as TaskMeta & LegacyDispatchMeta & { worker?: string; status: string }
         if (hasWorker) {
-          lines.push(`D-32 废弃指定执行者（原 ${doc.worker}），已清空`)
-          delete doc.worker
+          lines.push(`D-32 废弃指定执行者（原 ${raw.worker}），已清空`)
+          delete raw.worker
         }
         if (claimed) {
-          doc.status = 'in_progress'
+          raw.status = 'in_progress'
           lines.push('D-32 废弃 claimed 状态，已迁为 in_progress')
         }
+        if (legacy.expedite === true && !LEGACY_FINISHED.has(raw.status as TaskStatus) && raw.priority !== 'P0') {
+          lines.push(`D-40：用户在等 → P0（原 ${raw.priority}）`)
+          raw.priority = 'P0'
+        }
+        const doc = toTask(raw, body)
         for (const l of lines) doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：${l}\n`
-        await this.saveTask(path, doc as Task)
+        await this.saveTask(path, doc)
         n += 1
       }
       return n
@@ -752,9 +769,8 @@ export class BoardStore {
       conflicts?: string[]
       priority?: Priority
       title?: string
-      complexity?: Complexity
-      clarity?: Clarity
-      expedite?: boolean
+      /** 难度级别（D-40） */
+      level?: TaskLevel
       /** 释放（in_progress / rejected → todo）时的最早调度时间（ISO） */
       notBefore?: string
       /** 执行时段（TK-103）：设置；null 清除；不传不变 */
@@ -856,18 +872,10 @@ export class BoardStore {
         doc.title = nextTitle
         trace.push(`标题「${fromTitle}」→「${nextTitle}」`)
       }
-      if (patch.complexity !== undefined && patch.complexity !== (doc.complexity ?? DEFAULT_COMPLEXITY)) {
-        trace.push(`复杂度 ${COMPLEXITY_LABEL[doc.complexity ?? DEFAULT_COMPLEXITY]} → ${COMPLEXITY_LABEL[patch.complexity]}`)
-        doc.complexity = patch.complexity
-      }
-      if (patch.clarity !== undefined && patch.clarity !== (doc.clarity ?? DEFAULT_CLARITY)) {
-        trace.push(`确定性 ${CLARITY_LABEL[doc.clarity ?? DEFAULT_CLARITY]} → ${CLARITY_LABEL[patch.clarity]}`)
-        doc.clarity = patch.clarity
-      }
-      if (patch.expedite !== undefined && patch.expedite !== (doc.expedite === true)) {
-        trace.push(patch.expedite ? '标记为用户在等（expedite）' : '取消用户在等（expedite）')
-        if (patch.expedite) doc.expedite = true
-        else delete doc.expedite
+      if (patch.level !== undefined) {
+        if (!isTaskLevel(patch.level)) throw new Error('level 必须是 1–5 的整数（1 最难）')
+        if (patch.level !== levelOf(doc)) trace.push(`级别 ${levelOf(doc)} → ${patch.level}`)
+        doc.level = patch.level
       }
       if (doc.notBefore !== fromNotBefore && !releasing) {
         trace.push(`notBefore ${fromNotBefore ?? '无'} → ${doc.notBefore ?? '无'}`)
@@ -912,7 +920,7 @@ export class BoardStore {
       if (doc.priority !== fromPriority) parts.push(`优先级 ${fromPriority} → ${doc.priority}`)
       if (doc.notBefore !== fromNotBefore && !releasing) parts.push(doc.notBefore ? `notBefore → ${doc.notBefore}` : '清除 notBefore')
       if (doc.title !== fromTitle) parts.push('修改标题')
-      if (patch.complexity !== undefined || patch.clarity !== undefined || patch.expedite !== undefined) parts.push('修改复杂度 / 确定性 / expedite')
+      if (patch.level !== undefined) parts.push('修改级别')
       if (patch.dependsOn !== undefined && trace.some((l) => l.startsWith('依赖 '))) parts.push('修改依赖')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
@@ -1087,8 +1095,8 @@ export class BoardStore {
     const files = await this.listFiles(this.tasksDir, 'TK')
     const all = await Promise.all(
       files.map(async (f) => {
-        const { meta, body } = parseDoc<TaskMeta>(await readFile(join(this.tasksDir, f), 'utf8'))
-        return { ...meta, body } as Task
+        const { meta, body } = parseDoc<TaskMeta & LegacyDispatchMeta>(await readFile(join(this.tasksDir, f), 'utf8'))
+        return toTask(meta, body)
       })
     )
     return all

@@ -1,5 +1,5 @@
 import type { Phase, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
-import { compareForDispatch, notReadyReason, OCCUPYING, TIER_LABEL, type WorkerTier } from '../../shared/dispatchRules'
+import { compareForDispatch, notReadyReason, OCCUPYING, TIER_LEVELS, type WorkerTier } from '../../shared/dispatchRules'
 
 export { OCCUPYING }
 
@@ -34,7 +34,7 @@ export function idleWorkers(
     .map((w) => (status.get(w.name) === 'dormant' ? { ...w, dormant: true } : w))
 }
 
-/** 可派任务（todo，依赖满足、过了 notBefore、在执行时段内、阶段允许——P0 例外），按派单顺序（P0 → 快速通道 → P1 → P2，同级先建先派）排序。 */
+/** 可派任务（todo，依赖满足、过了 notBefore、在执行时段内、阶段允许——P0 例外），按优先级 → 创建时间排序（实际由谁挑哪个见 planDispatch 的档位偏好，D-40）。 */
 export function pendingTasks(tasks: readonly Task[], now: number = Date.now(), phases?: readonly Pick<Phase, 'id' | 'status'>[]): Task[] {
   return tasks.filter((t) => t.status === 'todo' && notReadyReason(t, tasks, now, phases) === undefined).sort(compareForDispatch)
 }
@@ -63,7 +63,7 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
       return [
         `### ${w.name}`,
         `- 模型：${w.model}`,
-        `- 档位：${TIER_LABEL[w.tier]}（${w.tier}）`,
+        `- 档位：${w.tier}（可做 ${TIER_LEVELS[w.tier].join('、')} 级）`,
         ...(w.disabled ? [`- 禁用：${disabledText(w.disabled)}`] : []),
         `- 状态：${w.status}${w.status === 'dormant' ? '（休眠：空闲被回收，可派单，派单时自动唤醒）' : ''}${stale.has(w.name) ? '（待重启：配置 / 提示词 / 工具定义已更新，任务完成后自动重启，期间不派新任务）' : ''}`,
         `- 闲置：${idle.has(w.name) ? '是' : '否'}`,

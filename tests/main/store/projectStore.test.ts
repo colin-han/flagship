@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -168,5 +168,29 @@ describe('项目图标校验（TK-84）', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('图标文件路径不合法'))
     warn.mockRestore()
     await expect(store.save({ ...cfg('bad'), icon: { kind: 'file', path: '/abs/x.png' } })).rejects.toThrow('项目图标不合法')
+  })
+})
+
+describe('worker 档位迁移（D-40）', () => {
+  it('读取时旧档位 economy / standard / strong 迁为 L / M / H，认不出的去掉；下次保存写回', async () => {
+    const { store, projectDir } = await setup()
+    const base = cfg('flagship')
+    const legacy = {
+      ...base,
+      sessions: [
+        { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'economy' },
+        { role: 'worker-2', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'strong' },
+        { role: 'worker-3', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'standard' },
+        { role: 'worker-4', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'bogus' },
+        { role: 'worker-5', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'H' }
+      ]
+    }
+    await mkdir(projectDir('flagship'), { recursive: true })
+    await writeFile(join(projectDir('flagship'), 'project.json'), JSON.stringify(legacy))
+    const got = await store.get('flagship')
+    expect(got?.sessions.map((s) => s.tier)).toEqual(['L', 'H', 'M', undefined, 'H'])
+    expect(got?.sessions[3]).not.toHaveProperty('tier')
+    await store.update('flagship', (c) => c)
+    expect(await readFile(join(projectDir('flagship'), 'project.json'), 'utf8')).not.toMatch(/economy|strong|standard|bogus/)
   })
 })

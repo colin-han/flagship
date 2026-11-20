@@ -452,7 +452,7 @@ describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
     expect(out).not.toContain('{{')
     expect(out).toContain('## 直接建任务（指令明确的小改动）')
     expect(out).toContain('三条**同时满足**才由你建')
-    expect(out).toContain('`task_create(title, body, priority, complexity, clarity, expedite?)`')
+    expect(out).toContain('`task_create(title, body, priority, level)`')
     for (const h of ['## 背景', '## 要做什么', '## 验收条件']) expect(out).toContain(h)
     expect(out).toContain('引用用户原话')
     expect(out).toContain('不做设计决定、不加用户没要求的东西')
@@ -604,18 +604,25 @@ describe('自定义名 worker（D-32：没有专长与取任务范围）', () =>
 
 })
 
-describe('任务派单 (D-32)', () => {
-  it('通用工具表：task_create 必填复杂度 / 确定性，不能指定执行者；task_claim 只确认派给自己的任务', () => {
+describe('任务派单 (D-32 / D-40)', () => {
+  it('通用工具表：task_create 必填 level，不能指定执行者；task_claim 只确认派给自己的任务', () => {
     const out = renderPrompt('worker-1', vars)
-    expect(out).toContain('task_create(title, body, priority, complexity, clarity, expedite?, phase?)')
+    expect(out).toContain('task_create(title, body, priority, level, phase?)')
+    expect(out).toContain('**`level`（1–5，1 最难）必填**')
+    // 选级说明与用户在等 → P0
+    for (const l of ['1 = 跨模块、需要设计、有不确定性', '2 = 中等改动且需要判断', '3 = 中等改动、做法明确', '4 = 小改动但需要判断', '5 = 小改动、做法明确']) expect(out).toContain(l)
+    expect(out).toContain('**用户在等的改动直接定为 P0**')
+    expect(out).not.toMatch(/complexity|clarity|expedite|快速通道：|经济 \/ 标准 \/ 强/)
     expect(out).toContain('不能指定执行者')
     expect(out).toContain('确认接受 app 派给你的任务')
   })
 
-  it('worker 只确认派给自己的任务；architect 声明复杂度且不通知 worker；task-manager 不派单', () => {
+  it('worker 只确认派给自己的任务；architect 声明级别且不通知 worker；task-manager 不派单', () => {
     expect(renderPrompt('worker-1', vars)).toContain('`task_claim` 只接受派给你的任务')
     const architect = renderPrompt('architect', vars)
-    expect(architect).toContain('声明复杂度与确定性')
+    expect(architect).toContain('声明难度级别（D-40）')
+    expect(architect).not.toMatch(/complexity|clarity|expedite/)
+    expect(renderPrompt('worker-1', vars)).toContain('task_escalate(id, reason, level?)')
     expect(architect).toContain('不要逐个通知 worker，也不要预排顺序队列')
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
     expect(tm).toContain('你**不派单**')

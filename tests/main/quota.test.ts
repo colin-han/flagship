@@ -132,8 +132,8 @@ describe('parseApiErrorTail', () => {
 describe('派单与徽标', () => {
   it('限额中的 worker 不被派单，等待原因带重置时间', () => {
     const r = planDispatch({
-      tasks: [{ id: 'TK-2', status: 'todo', priority: 'P1', complexity: 'low', clarity: 'clear', createdAt: '2026-11-20T00:00:00Z' } as never],
-      workers: [{ name: 'w', tier: 'standard', idle: true, limited: '限额中，12:10 重置' } as never]
+      tasks: [{ id: 'TK-2', status: 'todo', priority: 'P1', level: 5, createdAt: '2026-11-20T00:00:00Z' } as never],
+      workers: [{ name: 'w', tier: 'L', idle: true, limited: '限额中，12:10 重置' } as never]
     } as never)
     expect(r.assignments).toHaveLength(0)
     expect(JSON.stringify(r.waits)).toContain('限额中')

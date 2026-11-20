@@ -111,7 +111,7 @@ const projectConfig = z
     if (!roles.includes('triage')) ctx.addIssue({ code: 'custom', message: '必须包含 triage 角色' })
   })
 const envProfile = z.string().refine((p) => isKnownProfile(p), '未知的 env profile')
-const tier = z.enum(['economy', 'standard', 'strong'])
+const tier = z.enum(['H', 'M', 'L'])
 const workerName = z.string().max(100)
 const contextLimit = z.number().int().positive().max(10_000_000)
 const workerInput = z.object({ model, envProfile, name: workerName.optional(), tier: tier.optional(), contextLimit: contextLimit.optional() }).strict()
@@ -315,7 +315,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.updateTaskDispatch(
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
-      parse(z.object({ complexity: z.enum(['low', 'medium', 'high']).optional(), clarity: z.enum(['clear', 'judgment']).optional(), expedite: z.boolean().optional() }).strict(), patch, 'patch')
+      parse(z.object({ level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional() }).strict(), patch, 'patch')
     )
   )
   handle(IPC.getDispatchWaits, () => c.getDispatchWaits())

@@ -1923,8 +1923,8 @@ describe('跨项目总览 (TK-211)', () => {
       await a?.claimTask(t.id, 'alpha-worker-1', 'task/x')
     }
     const b = await boardOf('beta')
-    // 高复杂度 + 需判断：只有强档 worker 能接，beta 只有标准档 worker → 留在待派单，并带派单引擎的等待原因
-    await b?.createTask({ title: '待派的活', body: 'b', priority: 'P2', createdBy: 'beta-architect', complexity: 'high', clarity: 'judgment' })
+    // 1 级：只有 H 档 worker 能接，beta 只有 M 档 worker → 留在待派单，并带派单引擎的等待原因
+    await b?.createTask({ title: '待派的活', body: 'b', priority: 'P2', createdBy: 'beta-architect', level: 1 })
     const g = new BoardStore(paths.projectDir('gamma'), new EventLog(paths.projectDir('gamma')))
     await g.createDiscussion({ title: 'gamma 的问题', body: 'q', needsUser: true, createdBy: 'gamma-architect' })
 
@@ -2306,7 +2306,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
       const all = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { freshOnNextStart?: boolean }>
       return all['alpha-worker-1']?.freshOnNextStart
     }
-    await controller.updateSession(1, 'worker-1', { tier: 'strong' })
+    await controller.updateSession(1, 'worker-1', { tier: 'H' })
     await controller.updateSession(1, 'worker-1', { contextLimit: 300_000 })
     expect(await flagged()).toBeUndefined()
     await controller.updateSession(1, 'worker-1', { model: 'haiku' })
@@ -2371,12 +2371,12 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
 
   it('自定义名字 + 档位：会话 alpha-ui-worker、worktree 用名字、配置记录档位', async () => {
     await controller.openProject(1, 'alpha')
-    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', tier: 'strong' })
+    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', tier: 'H' })
     expect(r).toEqual({ role: 'ui-worker' })
     expect(worktrees).toContain('/wt/ui-worker')
     expect(started).toEqual([{ name: 'alpha-ui-worker', model: 'sonnet' }])
     const cfg = await store().get('alpha')
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', tier: 'strong' })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', tier: 'H' })
     const own = await readFile(join(paths.projectDir('alpha'), 'prompts', 'ui-worker.md'), 'utf8')
     expect(own).toContain('# 角色：worker')
     expect(await controller.removeWorker(1, 'ui-worker')).toEqual({ worktree: '/wt/ui-worker' })
@@ -2398,10 +2398,10 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
 
   it('updateSession 可改档位；非 worker 不能设置', async () => {
     await controller.openProject(1, 'alpha')
-    const r = await controller.updateSession(1, 'worker-1', { tier: 'economy' })
+    const r = await controller.updateSession(1, 'worker-1', { tier: 'L' })
     expect(r).toEqual({ running: true })
-    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.tier).toBe('economy')
-    await expect(controller.updateSession(1, 'reviewer', { tier: 'strong' })).rejects.toThrow('不是 worker')
+    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.tier).toBe('L')
+    await expect(controller.updateSession(1, 'reviewer', { tier: 'H' })).rejects.toThrow('不是 worker')
   })
 
   it('restartAllSessions 逐个重启全部会话', async () => {
@@ -3187,7 +3187,7 @@ describe('临时禁用 worker（TK-215）', () => {
     await controller.openProject(1, 'alpha')
     await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })
     const r = await mcp('architect')
-    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', complexity: 'low', clarity: 'clear' })
+    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', level: 3 })
     await controller.checkDispatch(Date.now() + 60_000)
     expect((await r.board.getTask(t.id)).status).toBe('todo')
     expect(controller.taskCycle.allWaits().alpha?.[t.id]).toContain('够格的 worker 都已禁用')
@@ -3196,7 +3196,7 @@ describe('临时禁用 worker（TK-215）', () => {
   it('有进行中任务：禁用后继续运行，任务进入 review 后自动下线', async () => {
     await controller.openProject(1, 'alpha')
     const r = await mcp('architect')
-    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', complexity: 'low', clarity: 'clear' })
+    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', level: 3 })
     await dispatchSettled(r.board, t.id)
     await r.board.claimTask(t.id, 'alpha-worker-1', 'task/x')
     await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })

@@ -125,7 +125,7 @@ export interface FlagshipApi {
   markTaskReleased(taskId: string): Promise<void>
   /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
-  /** 用户在任务详情修改复杂度 / 确定性 / 用户在等（D-32）：不受角色限制；后端写进展与事件，并触发一轮派单 */
+  /** 用户在任务详情修改难度级别（D-40）：不受角色限制；后端写进展与事件，并触发一轮派单 */
   updateTaskDispatch(taskId: string, patch: TaskDispatchPatch): Promise<void>
   /** 派单引擎当前对各项目 todo 任务的等待原因（slug → 任务号 → 原因）；之后的变化经 onDispatchWaits 推送 */
   getDispatchWaits(): Promise<Record<string, Record<string, string>>>

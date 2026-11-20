@@ -88,6 +88,22 @@ describe('SchedulerService', () => {
     expect((await events.list()).some((e) => e.kind === 'scheduler_run' && e.ref === 'S-1')).toBe(true)
   })
 
+  it('任务模板的级别（D-40）：生成的任务带 level；update 可改；旧模板的 complexity / clarity 读取时换算', async () => {
+    await svc.create({ ...input, task: { ...input.task, level: 2 } })
+    expect((await svc.get('S-1')).task.level).toBe(2)
+    expect((await svc.runNow('S-1', 'tm')).task?.level).toBe(2)
+    await svc.update('S-1', 'tm', { task: { level: 5 } })
+    expect((await svc.get('S-1')).task.level).toBe(5)
+    // 旧模板
+    await svc.create(input)
+    const files = await readdir(join(dir, 'schedulers'))
+    const f = join(dir, 'schedulers', files.find((x) => x.startsWith('S-2-')) as string)
+    const raw = await readFile(f, 'utf8')
+    await writeFile(f, raw.replace('priority: P1', 'priority: P1\n  complexity: low\n  clarity: judgment\n  expedite: true'))
+    const s2 = await svc.get('S-2')
+    expect(s2.task).toEqual({ title: '合并 develop', priority: 'P1', level: 4 })
+  })
+
   it('skipIfOpen：上次生成的任务未结束则跳过并记录；结束后恢复生成；关闭 skipIfOpen 则不跳过', async () => {
     await svc.create(input)
     now = at('2026-11-17T09:00:05Z')

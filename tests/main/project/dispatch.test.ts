@@ -31,21 +31,11 @@ describe('idleWorkers', () => {
   })
 })
 
-describe('pendingTasks：可派任务与排序（D-32）', () => {
+describe('pendingTasks：可派任务与排序（D-40）', () => {
   const now = Date.parse('2026-01-01T12:00:00Z')
-  it('P0 → 快速通道（expedite+low）→ P1 → P2，同级按任务号', () => {
-    const tasks = [
-      task('TK-1', { priority: 'P2' }),
-      task('TK-2'),
-      task('TK-3', { expedite: true, complexity: 'low' }),
-      task('TK-4', { priority: 'P0' }),
-      task('TK-5')
-    ]
-    expect(pendingTasks(tasks, now).map((t) => t.id)).toEqual(['TK-4', 'TK-3', 'TK-2', 'TK-5', 'TK-1'])
-  })
-  it('expedite 但复杂度不是 low：不算快速通道', () => {
-    const tasks = [task('TK-1'), task('TK-2', { expedite: true, complexity: 'medium' })]
-    expect(pendingTasks(tasks, now).map((t) => t.id)).toEqual(['TK-1', 'TK-2'])
+  it('按优先级 → 任务号排序（谁挑哪个由 planDispatch 的档位偏好决定）', () => {
+    const tasks = [task('TK-1', { priority: 'P2' }), task('TK-2'), task('TK-3', { level: 5 }), task('TK-4', { priority: 'P0' }), task('TK-5')]
+    expect(pendingTasks(tasks, now).map((t) => t.id)).toEqual(['TK-4', 'TK-2', 'TK-3', 'TK-5', 'TK-1'])
   })
   it('不可派：依赖未满足、blocked、notBefore 未到、执行时段外', () => {
     const tasks = [
@@ -70,26 +60,26 @@ describe('pendingTasks：可派任务与排序（D-32）', () => {
 
 describe('workerListText', () => {
   const infos: WorkerInfo[] = [
-    { name: 'w1', model: 'opus', status: 'busy', tier: 'strong' },
-    { name: 'ui', model: 'haiku', status: 'idle', tier: 'economy' },
-    { name: 'off', model: 'sonnet', status: 'offline', tier: 'standard' }
+    { name: 'w1', model: 'opus', status: 'busy', tier: 'H' },
+    { name: 'ui', model: 'haiku', status: 'idle', tier: 'L' },
+    { name: 'off', model: 'sonnet', status: 'offline', tier: 'M' }
   ]
   it('列出会话名、模型、档位、状态、名下未完成任务与闲置', () => {
     const sessions = [sess('w1', 'busy'), sess('ui', 'idle'), sess('off', 'offline')]
     const text = workerListText(infos, sessions, [task('TK-1', { status: 'in_progress', assignee: 'w1' })])
-    expect(text).toMatch(/### w1\n- 模型：opus\n- 档位：强（strong）\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-1\[in_progress\]/)
-    expect(text).toMatch(/### ui\n- 模型：haiku\n- 档位：经济（economy）\n- 状态：idle\n- 闲置：是/)
+    expect(text).toMatch(/### w1\n- 模型：opus\n- 档位：H（可做 1、2 级）\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-1\[in_progress\]/)
+    expect(text).toMatch(/### ui\n- 模型：haiku\n- 档位：L（可做 4、5 级）\n- 状态：idle\n- 闲置：是/)
     expect(text).toMatch(/### off[\s\S]*闲置：否/)
   })
   it('被禁用的 worker：显示禁用与恢复时间，且不算闲置', () => {
-    const text = workerListText([{ name: 'w', model: 'sonnet', status: 'idle', tier: 'standard', disabled: { since: 'x', until: '2026-11-21T01:00:00.000Z', reason: '调试' } }], [sess('w', 'idle')], [])
+    const text = workerListText([{ name: 'w', model: 'sonnet', status: 'idle', tier: 'M', disabled: { since: 'x', until: '2026-11-21T01:00:00.000Z', reason: '调试' } }], [sess('w', 'idle')], [])
     expect(text).toContain('- 禁用：已禁用')
     expect(text).toContain('2026-11-21T01:00:00.000Z 自动恢复')
     expect(text).toContain('原因：调试')
     expect(text).toContain('- 闲置：否')
   })
   it('休眠与待重启有说明；没有 worker 时给空提示', () => {
-    const text = workerListText([{ name: 'd', model: 'sonnet', status: 'dormant', tier: 'standard' }], [sess('d', 'dormant', { promptStale: true })], [])
+    const text = workerListText([{ name: 'd', model: 'sonnet', status: 'dormant', tier: 'M' }], [sess('d', 'dormant', { promptStale: true })], [])
     expect(text).toContain('休眠')
     expect(text).toContain('待重启')
     expect(workerListText([], [], [])).toContain('还没有 worker')

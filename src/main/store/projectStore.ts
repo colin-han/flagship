@@ -1,3 +1,4 @@
+import { isWorkerTier, normalizeTier } from '../../shared/dispatchRules'
 import { normalizeIcon } from '../../shared/projectIcon'
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -89,12 +90,24 @@ export class ProjectStore {
     }
   }
 
-  /** 读取时校验 icon：不合法（未知图标名 / 颜色）回退到默认图标并记 warn，不让一个坏字段挡住整个项目。 */
+  /**
+   * 读取时规整：
+   * - icon 不合法（未知图标名 / 颜色）回退到默认图标并记 warn，不让一个坏字段挡住整个项目；
+   * - worker 档位（D-40）：旧的 economy / standard / strong 迁成 L / M / H，认不出的去掉（回到按模型推断）；下次保存时写回。
+   */
   private sanitize(cfg: ProjectConfig, file: string): ProjectConfig {
-    if (cfg.icon === undefined) return cfg
-    const { icon, warn } = normalizeIcon(cfg.icon)
+    const sessions = cfg.sessions.map((s) => {
+      if (s.tier === undefined || isWorkerTier(s.tier)) return s
+      const tier = normalizeTier(s.tier)
+      const { tier: _old, ...rest } = s
+      void _old
+      return tier ? { ...rest, tier } : rest
+    })
+    const out = { ...cfg, sessions }
+    if (out.icon === undefined) return out
+    const { icon, warn } = normalizeIcon(out.icon)
     if (warn) console.warn(`[项目] ${file}：${warn}`)
-    const { icon: _drop, ...rest } = cfg
+    const { icon: _drop, ...rest } = out
     void _drop
     return icon ? { ...rest, icon } : rest
   }
