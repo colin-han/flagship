@@ -1,5 +1,7 @@
 import { memoryRef, NEW_WATCHER_REF, NEW_WORKER_REF, watcherRef, workerRef } from './components/labels'
 import type { UpdateState } from '@shared/ipc'
+import type { Discussion, Task } from '@shared/types'
+import { canComment } from '@shared/comments'
 
 export const shortSha = (sha: string): string => sha.slice(0, 7)
 
@@ -68,19 +70,44 @@ export type BlockerTarget =
  * 阻塞登记的键 → 右上角提示里显示的名称、点击后要打开的视图，以及打开后要聚焦的输入框登记键（focusKey）。
  * 收起面板里的草稿（*-draft:*）没有挂载的输入框，打开对应视图后由 `discussion-reply:` / `main-entry` 的输入框接手聚焦。
  */
-export function describeBlocker(key: string): { label: string; target?: BlockerTarget; focusKey?: string } {
+/** 判断草稿所属对象是否还在 / 是否已关闭留言所需的看板快照（TK-239）；loaded=false（看板未加载完）时不判定孤儿。 */
+export interface BlockerContext {
+  loaded: boolean
+  tasks: readonly Pick<Task, 'id' | 'status'>[]
+  discussions: readonly Pick<Discussion, 'id'>[]
+}
+
+export interface BlockerDescription {
+  label: string
+  target?: BlockerTarget
+  focusKey?: string
+  /** 草稿对应的对象已不存在：无法在界面里找到输入框，提示里直接给预览与「清除」；draftId 是 store.drafts 里的键 */
+  orphanDraftId?: string
+}
+
+export function describeBlocker(key: string, ctx?: BlockerContext): BlockerDescription {
   if (key === 'main-entry') return { label: '主入口的输入框', target: { kind: 'main' }, focusKey: key }
   if (key.startsWith('discussion-reply:')) {
     const id = key.slice('discussion-reply:'.length)
     return { label: `讨论 ${id} 的回复框`, target: { kind: 'detail', ref: id }, focusKey: key }
+  }
+  if (key.startsWith('task-comment:')) {
+    const taskId = key.slice('task-comment:'.length)
+    const task = ctx?.tasks.find((t) => t.id === taskId)
+    const closed = task !== undefined && !canComment(task.status)
+    return { label: closed ? `任务 ${taskId} 的留言草稿（留言已关闭）` : `任务 ${taskId} 的留言输入框`, target: { kind: 'detail', ref: taskId }, focusKey: key }
   }
   if (key.startsWith('main-draft:')) return { label: '主入口里未发送的草稿', target: { kind: 'main', slug: key.slice('main-draft:'.length) }, focusKey: 'main-entry' }
   if (key.startsWith('discussion-draft:')) {
     const id = key.slice('discussion-draft:'.length)
     if (id.startsWith('comment:')) {
       const taskId = id.slice('comment:'.length)
-      return { label: `任务 ${taskId} 里未发送的留言`, target: { kind: 'detail', ref: taskId }, focusKey: `task-comment:${taskId}` }
+      const task = ctx?.tasks.find((t) => t.id === taskId)
+      if (ctx?.loaded && !task) return { label: `任务 ${taskId}（已不存在）里未发送的留言`, orphanDraftId: id }
+      const closed = task !== undefined && !canComment(task.status)
+      return { label: closed ? `任务 ${taskId} 有未发送的留言草稿（留言已关闭）` : `任务 ${taskId} 里未发送的留言`, target: { kind: 'detail', ref: taskId }, focusKey: `task-comment:${taskId}` }
     }
+    if (ctx?.loaded && !ctx.discussions.some((d) => d.id === id)) return { label: `讨论 ${id}（已不存在）里未发送的草稿`, orphanDraftId: id }
     return { label: `讨论 ${id} 里未发送的草稿`, target: { kind: 'detail', ref: id }, focusKey: `discussion-reply:${id}` }
   }
   if (key.startsWith('worker-detail:')) {

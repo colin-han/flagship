@@ -392,6 +392,48 @@ function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
   )
 }
 
+/** 留言已关闭时的提示与未发送草稿（TK-239）：草稿只读显示，可复制并清除或直接清除；有草稿时它承载重启阻塞的定位键，聚焦落在「清除草稿」。 */
+export function ClosedCommentDraft({
+  draft,
+  blockingProps,
+  attachments,
+  onCopyClear,
+  onClear
+}: {
+  draft: string
+  blockingProps: Record<string, string | undefined>
+  attachments?: React.ReactNode
+  onCopyClear(): void
+  onClear(): void
+}): React.JSX.Element {
+  const hasDraft = draft.trim() !== ''
+  return (
+    <div className="drawer-reply" {...(hasDraft ? blockingProps : {})}>
+      <span className="hint" data-testid="comment-closed">
+        {COMMENTS_CLOSED_TEXT}
+      </span>
+      {hasDraft ? (
+        <div className="closed-draft" data-testid="closed-comment-draft">
+          <div className="hint">任务已进入审查 / 已结束，留言已关闭，这段未发送的内容不会自动发送：</div>
+          <pre className="closed-draft-text" data-testid="closed-comment-draft-text">{draft}</pre>
+          {attachments}
+          <div className="drawer-reply-bar">
+            <span />
+            <span className="closed-draft-actions">
+              <button type="button" className="btn" data-testid="closed-draft-copy" onClick={onCopyClear}>
+                复制并清除
+              </button>
+              <button type="button" className="btn primary" data-blocker-focus="true" data-testid="closed-draft-clear" onClick={onClear}>
+                清除草稿
+              </button>
+            </span>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 /** 留言输入框：草稿存 store（切换不丢，登记重启阻塞），⌘↩ 发送；提交合并后关闭。 */
 function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const key = commentDraftKey(t.id)
@@ -406,12 +448,21 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   useFocusRequest(t.id, inputRef, open)
   const att = useDetailAttachments(key, draft, (text) => setDraftFor(key, text), inputRef)
   if (!open) {
+    const clearDraft = (): void => {
+      att.done()
+      setDraftFor(key, '')
+    }
     return (
-      <div className="drawer-reply">
-        <span className="hint" data-testid="comment-closed">
-          {COMMENTS_CLOSED_TEXT}
-        </span>
-      </div>
+      <ClosedCommentDraft
+        draft={draft}
+        blockingProps={blockingProps}
+        attachments={<AttachmentStrip images={att.images} onRemove={att.remove} />}
+        onCopyClear={() => {
+          void navigator.clipboard.writeText(att.build()).catch(() => undefined)
+          clearDraft()
+        }}
+        onClear={clearDraft}
+      />
     )
   }
   const send = async (): Promise<void> => {
