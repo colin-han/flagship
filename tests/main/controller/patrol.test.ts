@@ -5,7 +5,7 @@ import type { GitDeps } from '../../../src/main/git/gitStatus'
 const ROOT = '/repo'
 const SUB = '/repo/backend/elm-backend'
 
-type RepoState = { branches: Record<string, 'merged' | 'unmerged'>; commitAt?: Record<string, number> }
+type RepoState = { branches: Record<string, 'merged' | 'unmerged'>; commitAt?: Record<string, number>; commits?: Record<string, 'merged' | 'unmerged'> }
 
 /** 内存里的假 git：按 cwd 区分仓库；merge-base 对未合入分支以退出码 1 失败。 */
 function setup(repos: Record<string, RepoState>) {
@@ -17,7 +17,16 @@ function setup(repos: Record<string, RepoState>) {
       if (!(b in repo.branches)) throw Object.assign(new Error('no branch'), { code: 1 })
       return ''
     }
+    if (args[0] === 'cat-file') {
+      const c = args[2].replace('^{commit}', '')
+      if (!repo.commits || !(c in repo.commits)) throw Object.assign(new Error('no commit'), { code: 128 })
+      return ''
+    }
     if (args[0] === 'merge-base') {
+      if (repo.commits && args[2] in repo.commits) {
+        if (repo.commits[args[2]] === 'merged') return ''
+        throw Object.assign(new Error('not ancestor'), { code: 1 })
+      }
       if (repo.branches[args[2]] === 'merged') return ''
       throw Object.assign(new Error('not ancestor'), { code: 1 })
     }
@@ -85,5 +94,22 @@ describe('PatrolService.branchCommitAt（TK-166）', () => {
     expect(await onlySub.branchCommitAt('p', 'b')).toBe(3_000_000)
     const none = setup({ [ROOT]: { branches: { b: 'merged' } }, [SUB]: { branches: { b: 'unmerged' } } })
     expect(await none.branchCommitAt('p', 'b')).toBeUndefined()
+  })
+})
+
+describe('PatrolService.branchExists / commitMerged（TK-202）', () => {
+  it('branchExists：任一仓库有该分支即 true，都没有 false，未知项目 false', async () => {
+    const p = setup({ [ROOT]: { branches: {} }, [SUB]: { branches: { 'task/TK-1-item': 'merged' } } })
+    expect(await p.branchExists('p', 'task/TK-1-item')).toBe(true)
+    expect(await p.branchExists('p', 'task/TK-2-item')).toBe(false)
+    expect(await p.branchExists('nope', 'task/TK-1-item')).toBe(false)
+  })
+
+  it('commitMerged：提交在主分支里 true；存在但不在 false；仓库里没有这个提交 undefined', async () => {
+    const p = setup({ [ROOT]: { branches: {}, commits: { aaa: 'merged', bbb: 'unmerged' } } })
+    expect(await p.commitMerged('p', 'aaa')).toBe(true)
+    expect(await p.commitMerged('p', 'bbb')).toBe(false)
+    expect(await p.commitMerged('p', 'ccc')).toBeUndefined()
+    expect(await p.commitMerged('nope', 'aaa')).toBeUndefined()
   })
 })

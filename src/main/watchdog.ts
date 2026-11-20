@@ -75,6 +75,8 @@ export interface WatchdogDeps {
   notifyTaskManager?: (slug: string, key: string, text: string) => void
   /** 分支是否已是项目主工作分支的祖先（已合入）；分支不存在 / 无法判断返回 undefined */
   branchMerged?: (slug: string, branch: string) => Promise<boolean | undefined>
+  /** 合并提交是否已在主工作分支里（TK-202：分支 ref 被移走 / 删除后仍能确认合并完成） */
+  commitMerged?: (slug: string, commit: string) => Promise<boolean | undefined>
   /** 项目的全部讨论（"已回答"超时提醒；缺省则不检查） */
   discussions?: (slug: string) => Promise<Discussion[]>
   /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
@@ -362,7 +364,9 @@ export class Watchdog {
     for (const x of tasks) {
       const vk = `${p.slug}:${x.id}`
       if (x.status !== 'merged' || !x.branch || this.mergedVerified.has(vk)) continue
-      const merged = await this.deps.branchMerged?.(p.slug, x.branch)
+      // 有 mergeCommit 时以它为准：分支被删除或被别的项目的同名分支覆盖（TK-202）时，分支 ref 不再可靠
+      const viaCommit = x.mergeCommit ? await this.deps.commitMerged?.(p.slug, x.mergeCommit) : undefined
+      const merged = viaCommit === true ? true : await this.deps.branchMerged?.(p.slug, x.branch)
       if (merged === true) this.mergedVerified.add(vk)
       else if (merged === false) {
         problems.push({
