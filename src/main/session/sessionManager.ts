@@ -138,6 +138,10 @@ export class SessionManager extends EventEmitter {
   private timer: ReturnType<typeof setInterval> | undefined
   private unsubscribe: (() => void) | undefined
   private polling = false
+  /** 正在进行的 pollOnce（whenIdle 等它结束） */
+  private pollFlight: Promise<void> | undefined
+  /** 已发出、尚未完成的事件写入（whenIdle 等它们） */
+  private readonly inflightWrites = new Set<Promise<unknown>>()
   private readonly chains = new Map<string, Promise<void>>()
   private readonly startFlight = new Map<string, Promise<void>>()
   private readonly inStart = new Set<string>()
@@ -367,7 +371,23 @@ export class SessionManager extends EventEmitter {
   }
 
   private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'worktree_setup' | 'error', name: string, text: string): Promise<unknown> {
-    return this.deps.events.append({ actor: ACTOR, kind, ref: name, text })
+    const p = this.deps.events.append({ actor: ACTOR, kind, ref: name, text })
+    this.inflightWrites.add(p)
+    const done = (): void => void this.inflightWrites.delete(p)
+    p.then(done, done)
+    return p
+  }
+
+  /**
+   * 等已发出的后台写入落盘：正在进行的轮询处理（读写 sessions.json）与未被 await 的事件写入（fire-and-forget）。
+   * 只供测试 / 收尾使用（TK-205）：清理临时目录前先调用，避免与异步写竞争（ENOTEMPTY）。不改变对外行为。
+   */
+  async whenIdle(): Promise<void> {
+    for (;;) {
+      const pending = [...this.inflightWrites, ...(this.pollFlight ? [this.pollFlight] : [])]
+      if (pending.length === 0) return
+      await Promise.allSettled(pending)
+    }
   }
 
   // ---- sessions.json ----
@@ -768,9 +788,19 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 处理一次会话列表：result 来自共享轮询；缺省时自己执行一次 listAlive。 */
-  private async pollOnce(result?: AgentsResult): Promise<void> {
-    if (this.polling) return
+  private pollOnce(result?: AgentsResult): Promise<void> {
+    if (this.polling) return Promise.resolve()
     this.polling = true
+    const p = this.pollBody(result)
+    this.pollFlight = p
+    const clear = (): void => {
+      if (this.pollFlight === p) this.pollFlight = undefined
+    }
+    p.then(clear, clear)
+    return p
+  }
+
+  private async pollBody(result?: AgentsResult): Promise<void> {
     try {
       await this.loadRecords()
       let alive: AgentListEntry[]
