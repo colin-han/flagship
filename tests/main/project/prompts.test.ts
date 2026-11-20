@@ -511,7 +511,7 @@ describe('message_to_user / question_to_user (TK-30)', () => {
       expect(out).toContain('只需知会用户、汇报进展时用 `message_to_user`')
       expect(out).toContain('一律用 `question_to_user`')
       expect(out).toContain('`message_to_user` 里不得提问')
-      expect(out).toContain('question_to_user(title, body, options?)')
+      expect(out).toContain('question_to_user(title, body, options?, questions?)')
     }
   })
 
