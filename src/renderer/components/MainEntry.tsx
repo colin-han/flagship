@@ -409,33 +409,35 @@ export function MainEntry(): React.JSX.Element {
   const pickerOpen = trigger !== null
   const active = Math.min(activeIdx, Math.max(0, matches.length - 1))
 
+  /**
+   * 选中候选后下一帧把焦点与光标放回替换后的位置。
+   * 若这一帧之前用户已经接着输入（输入框内容已不是替换结果），就不再动光标：
+   * 否则光标会被拉回旧位置，快速输入的首字被挤到末尾（TK-240：「先按这个方向推进」变成「按这个方向推进先」）。
+   */
+  const restoreCaret = (text: string, pos: number): void => {
+    requestAnimationFrame(() => {
+      const ta = taRef.current
+      if (!ta) return
+      ta.focus()
+      if (ta.value === text) ta.setSelectionRange(pos, pos)
+    })
+  }
   const pick = (c: MentionCandidate): void => {
     if (!trigger || c.disabled) return
     const kind = c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? c.kind : undefined
     if (kind) {
       const r = removeMention(draft, caret, trigger)
       patchDraft(slug, { text: r.text, caret: r.caret, target: { kind, id: c.role, title: c.title ?? '' } })
+      setCaretState(r.caret)
       setActiveIdx(0)
-      requestAnimationFrame(() => {
-        const ta = taRef.current
-        if (ta) {
-          ta.focus()
-          ta.setSelectionRange(r.caret, r.caret)
-        }
-      })
+      restoreCaret(r.text, r.caret)
       return
     }
     const r = applyMention(draft, caret, trigger, c.role)
     setDraft(r.text)
     setCaret(r.caret)
     setActiveIdx(0)
-    requestAnimationFrame(() => {
-      const ta = taRef.current
-      if (ta) {
-        ta.focus()
-        ta.setSelectionRange(r.caret, r.caret)
-      }
-    })
+    restoreCaret(r.text, r.caret)
   }
   const [sending, setSending] = useState(false)
   const reply: DraftReply | undefined = mainDraft.reply
