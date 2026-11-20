@@ -1,0 +1,80 @@
+import { useState } from 'react'
+import { assembleAnswer, initialAnswers, isFormComplete, isQuestionAnswered, togglePick, type FormAnswer, type FormAnswers, type FormQuestion } from '@shared/discussionForm'
+import { errMsg } from '../newProjectLogic'
+import { useStore } from '../store'
+
+/**
+ * 表单题目的纯展示（TK-223）：受控，不碰 store / IPC，便于测试。
+ * readOnly = 已作答：按 answers 只读回显所选项。
+ */
+export function FormFields({ questions, answers, readOnly, onChange }: { questions: readonly FormQuestion[]; answers: FormAnswers; readOnly: boolean; onChange?: (id: string, next: FormAnswer) => void }): React.JSX.Element {
+  return (
+    <div className="dform-fields">
+      {questions.map((q, i) => {
+        const a = answers[q.id] ?? { picked: [], text: '' }
+        const set = (next: FormAnswer): void => onChange?.(q.id, next)
+        const missing = !readOnly && !isQuestionAnswered(q, a)
+        return (
+          <fieldset key={q.id} className="dform-q" data-testid="form-question" data-missing={missing || undefined} disabled={readOnly}>
+            <legend>
+              {i + 1}. {q.prompt}
+              {q.type === 'multi' ? <span className="dform-kind">（可多选）</span> : null}
+            </legend>
+            {q.type === 'text' ? (
+              <textarea className="dform-text" rows={2} value={a.text} placeholder="文字回答" onChange={(e) => set({ ...a, text: e.target.value })} />
+            ) : (
+              <>
+                {(q.options ?? []).map((o, k) => (
+                  <label key={k} className="dform-opt">
+                    <input type={q.type === 'multi' ? 'checkbox' : 'radio'} name={`form-${q.id}`} checked={a.picked.includes(k)} onChange={() => set(togglePick(q, a, k))} />
+                    <span>{o}</span>
+                    {q.recommended?.includes(k) ? <span className="dform-rec">建议</span> : null}
+                  </label>
+                ))}
+                {q.allowOther !== false && (!readOnly || a.text.trim() !== '') ? <input className="dform-other" type="text" value={a.text} placeholder="其他（自由输入）" onChange={(e) => set({ ...a, text: e.target.value })} /> : null}
+              </>
+            )}
+          </fieldset>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * 讨论里的一张表单：未作答可点选并提交（组装成普通讨论回复）；已作答只读回显（answered 为所选内容）。
+ * formKey 标识表单所在位置（问题陈述 / 第 i 条记录），写入答复末尾的 answer 注释。
+ */
+export function DiscussionForm({ discussionId, formKey, questions, answered }: { discussionId: string; formKey: string; questions: readonly FormQuestion[]; answered?: FormAnswers }): React.JSX.Element {
+  const reportError = useStore((s) => s.reportError)
+  const [answers, setAnswers] = useState<FormAnswers>(() => initialAnswers(questions))
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const readOnly = answered !== undefined
+  const complete = isFormComplete(questions, answers)
+  const submit = (): void => {
+    setBusy(true)
+    window.flagship
+      .replyDiscussion(discussionId, assembleAnswer(formKey, questions, answers, note))
+      .catch((e: unknown) => reportError(`提交答复失败：${errMsg(e)}`))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <div className={`dform${readOnly ? ' dform-done' : ''}`} data-testid="discussion-form" data-answered={readOnly}>
+      <FormFields questions={questions} answers={readOnly ? answered : answers} readOnly={readOnly} onChange={(id, next) => setAnswers((cur) => ({ ...cur, [id]: next }))} />
+      {readOnly ? (
+        <div className="hint">已作答</div>
+      ) : (
+        <>
+          <textarea className="dform-note" rows={2} value={note} placeholder="补充说明（可选）" onChange={(e) => setNote(e.target.value)} />
+          <div className="dform-actions">
+            <button type="button" className="btn small primary" disabled={!complete || busy} title={complete ? undefined : '还有题目没答'} onClick={submit}>
+              提交答复
+            </button>
+            {!complete ? <span className="hint">全部题目都答完才能提交</span> : null}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

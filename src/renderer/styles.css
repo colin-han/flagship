@@ -848,3 +848,16 @@ button, select, textarea { font: inherit; color: inherit; }
 
 .session-row.disabled { opacity: 0.5; }
 .session-row .disabled-badge { font-size: 11px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--border); white-space: nowrap; }
+
+/* 讨论里的选择题表单（TK-223） */
+.dform { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.dform-fields { display: flex; flex-direction: column; gap: 10px; }
+.dform-q { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dform-q[data-missing] { border-color: var(--orange); }
+.dform-q legend { padding: 0 4px; font-weight: 600; }
+.dform-kind { margin-left: 4px; color: var(--text-dim); font-weight: 400; font-size: 12px; }
+.dform-opt { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.dform-rec { color: var(--green); border: 1px solid var(--green); border-radius: 3px; padding: 0 4px; font-size: 11px; }
+.dform-other, .dform-text, .dform-note { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; color: var(--text); width: 100%; resize: vertical; }
+.dform-actions { display: flex; align-items: center; gap: 8px; }
+.dform-done .dform-q { opacity: 0.85; }

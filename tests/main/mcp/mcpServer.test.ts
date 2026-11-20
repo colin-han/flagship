@@ -10,6 +10,7 @@ import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/
 import type { ToolContext } from '../../../src/main/mcp/tools'
 import type { SessionManager } from '../../../src/main/session/sessionManager'
 import { BoardStore } from '../../../src/main/store/boardStore'
+import { parseForm } from '../../../src/shared/discussionForm'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { SchedulerService } from '../../../src/main/scheduler/schedulerService'
@@ -503,11 +504,28 @@ describe('mcp server', () => {
     const d = await board.getDiscussion('D-1')
     expect(d).toMatchObject({ status: 'needs-user', title: '先做哪个？', createdBy: 'p-worker', subscribers: ['p-worker'] })
     expect(d.body).toContain('两个方案都可行。')
-    expect(d.body).toContain('## 选项\n\n1. 方案 A\n2. 方案 B')
-    expect(d.body).toContain('请回复选项编号')
+    // TK-223：旧 options 参数转成一道单选题（可读 markdown + 隐藏表单数据）
+    expect(d.body).toContain('1. 方案 A\n2. 方案 B')
+    expect(parseForm(d.body)).toEqual([{ id: 'q1', prompt: '请选择', type: 'single', options: ['方案 A', '方案 B'] }])
     const all = await events.list()
     expect(all.find((e) => e.kind === 'question_to_user')).toMatchObject({ actor: 'p-worker', ref: 'D-1', text: '先做哪个？' })
     expect(all.some((e) => e.kind === 'discussion_created' && e.ref === 'D-1')).toBe(true)
+  })
+
+  it('question_to_user / discussion_reply 带 questions：正文含可读文本与隐藏表单数据；非法题目报错（TK-223）', async () => {
+    const w = await connect('p-worker')
+    const qs = [
+      { id: 'q1', prompt: '选哪个？', type: 'single', options: ['A', 'B'], recommended: [0] },
+      { id: 'q2', prompt: '开哪些？', type: 'multi', options: ['x', 'y'] }
+    ]
+    expect((await call(w, 'question_to_user', { title: 'Q', body: '请选择', questions: qs })).isError).toBeFalsy()
+    const d = await board.getDiscussion('D-1')
+    expect(d.body).toContain('（可多选）')
+    expect(parseForm(d.body)).toMatchObject([{ id: 'q1' }, { id: 'q2' }])
+    expect((await call(w, 'discussion_reply', { id: 'D-1', body: '追问', status: 'needs-user', questions: qs })).isError).toBeFalsy()
+    expect(parseForm((await board.getDiscussion('D-1')).body)).toHaveLength(2)
+    const bad = await call(w, 'question_to_user', { title: 'Q2', body: 'x', questions: [{ id: 'q1', prompt: 'p', type: 'single', options: ['only'] }] })
+    expect(bad.isError).toBe(true)
   })
 
   it('question_to_user 没有选项时正文原样；标题不能为空', async () => {
