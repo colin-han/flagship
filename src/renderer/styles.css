@@ -432,6 +432,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .row-subline > .task-chip, .row-subline > /* 真实模型（TK-89）：还没有数据时用淡色显示配置值；与配置不符时橙色 ⚠ */
 .row-model.dim { opacity: 0.55; }
 .tier-tag { margin-left: 4px; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; color: var(--text-dim); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
+.tier-levels { font-variant-numeric: tabular-nums; opacity: 0.8; }
 .tier-H { color: var(--accent); border-color: var(--accent); }
 .quota-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--orange); border-radius: 3px; color: var(--orange); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; white-space: nowrap; }
 .model-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }

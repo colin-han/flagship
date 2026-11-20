@@ -17,6 +17,12 @@ export const TIER_LABEL: Record<WorkerTier, string> = { H: 'H', M: 'M', L: 'L' }
 /** 各档位可做的级别（硬边界，不向上 / 向下借用）。 */
 export const TIER_LEVELS: Record<WorkerTier, readonly TaskLevel[]> = { H: [1, 2], M: [2, 3, 4], L: [4, 5] }
 /** 级别的参考含义（提示词 / 界面共用）。 */
+/** 档位可做级别的简写，如 H → `1–2`、M → `2–4`。 */
+export const tierLevelsText = (tier: WorkerTier): string => {
+  const ls = TIER_LEVELS[tier]
+  return `${ls[0]}–${ls[ls.length - 1]}`
+}
+
 export const LEVEL_HINT: Record<TaskLevel, string> = {
   1: '跨模块、需要设计、有不确定性',
   2: '中等改动且需要判断',

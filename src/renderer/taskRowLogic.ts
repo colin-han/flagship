@@ -129,11 +129,10 @@ export function foldChips(chips: readonly Chip[], max = 3): FoldedChips {
 }
 
 /**
- * 难度级别小标识（D-40）：如 `L1`；任务没有声明过级别（按默认 3 级处理）时不显示，避免每行都是噪音。
+ * 难度级别小标识（D-40）：如 `L1`；任务没有声明过级别时按默认 3 级显示。
  * tooltip 写含义与可接档位。
  */
-export function requirementBadge(t: Pick<Task, 'level'>): { text: string; title: string } | undefined {
-  if (t.level === undefined) return undefined
+export function requirementBadge(t: Pick<Task, 'level'>): { text: string; title: string } {
   const l = levelOf(t)
   return { text: `L${l}`, title: `${l} 级：${LEVEL_HINT[l]}；可接档位 ${tiersFor(l).join(' / ')}` }
 }
