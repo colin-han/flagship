@@ -479,6 +479,7 @@ export class AppController {
   retryLoading(...a: Parameters<LoadingScreenService['retryLoading']>): ReturnType<LoadingScreenService['retryLoading']> { return this.loadingScreen.retryLoading(...a) }
   dismissLoading(...a: Parameters<LoadingScreenService['dismissLoading']>): ReturnType<LoadingScreenService['dismissLoading']> { return this.loadingScreen.dismissLoading(...a) }
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
+  sendToObject(...a: Parameters<UserInputService['sendToObject']>): ReturnType<UserInputService['sendToObject']> { return this.userInput.sendToObject(...a) }
   sendUserInput(...a: Parameters<UserInputService['sendUserInput']>): ReturnType<UserInputService['sendUserInput']> { return this.userInput.sendUserInput(...a) }
   logMisdirectCheck(...a: Parameters<UserInputService['logMisdirectCheck']>): ReturnType<UserInputService['logMisdirectCheck']> { return this.userInput.logMisdirectCheck(...a) }
   listOpenProjectTerms(...a: Parameters<UserInputService['listOpenProjectTerms']>): ReturnType<UserInputService['listOpenProjectTerms']> { return this.userInput.listOpenProjectTerms(...a) }

@@ -27,7 +27,8 @@ import { useMisdirectGuard } from '../misdirect'
 import { TIMELINE_HIDDEN_KINDS } from '@shared/misdirectCheck'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
-import { applyMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
+import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
+import { applyMention, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -109,6 +110,20 @@ function RouteBadges({
   )
 }
 
+/** 用户消息的目标对象角标（TK-230）：→ D-n / TK-n / P-n，点击打开详情（阶段没有详情面板时只显示）。 */
+function TargetBadge({ ref_ }: { ref_: string }): React.JSX.Element {
+  const openDetail = useStore((s) => s.openDetail)
+  const kind = objectKindOf(ref_)
+  const clickable = kind === 'discussion' || kind === 'task'
+  return clickable ? (
+    <button type="button" className="route-badge target-badge" title={`打开 ${ref_}`} onClick={() => openDetail(ref_)}>
+      → {ref_}
+    </button>
+  ) : (
+    <span className="route-badge target-badge">→ {ref_}</span>
+  )
+}
+
 function MentionPicker({
   items,
   active,
@@ -121,15 +136,16 @@ function MentionPicker({
   onHover(i: number): void
 }): React.JSX.Element {
   return (
-    <div className="mention-picker" role="listbox" aria-label="选择要 @ 的会话">
-      {items.length === 0 ? <div className="mention-empty">没有匹配的会话</div> : null}
+    <div className="mention-picker" role="listbox" aria-label="选择要 @ 的会话或对象">
+      {items.length === 0 ? <div className="mention-empty">没有匹配的会话、讨论、任务或阶段</div> : null}
       {items.map((c, i) => (
         <Fragment key={`${c.kind}:${c.name}`}>
           {i === 0 || items[i - 1].kind !== c.kind ? <div className="mention-group">{MENTION_GROUP_LABEL[c.kind]}</div> : null}
         <div
           role="option"
           aria-selected={i === active}
-          className={`mention-item${i === active ? ' active' : ''}`}
+          className={`mention-item${i === active ? ' active' : ''}${c.disabled ? ' disabled' : ''}`}
+          aria-disabled={c.disabled === true}
           // mousedown 而非 click：避免输入框先失焦
           onMouseDown={(e) => {
             e.preventDefault()
@@ -137,7 +153,7 @@ function MentionPicker({
           }}
           onMouseEnter={() => onHover(i)}
         >
-          <span className={`dot dot-${c.status}`} />
+          {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? null : <span className={`dot dot-${c.status}`} />}
           <span className="mention-role">{c.role}</span>
           {c.summary ? <span className="mention-summary">{c.summary}</span> : null}
         </div>
@@ -253,7 +269,8 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         {event.kind === 'merge_result' && event.text.includes('被驳回') ? <span className="tag tag-neutral">打回</span> : null}
         {event.kind === 'user_input' && event.movedFrom ? <span className="route-badge moved-from">从 {event.movedFrom} 移来</span> : null}
         {event.kind === 'user_input' && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
-        {event.kind === 'user_input' && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
+        {event.kind === 'user_input' && !event.targetRef && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
+        {event.kind === 'user_input' && event.targetRef ? <TargetBadge ref_={event.targetRef} /> : null}
         {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
         {repliedBy && repliedBy.length > 0 ? (
           <button
@@ -376,16 +393,35 @@ export function MainEntry(): React.JSX.Element {
   const [pickerDismissed, setPickerDismissed] = useState(false)
   const [activeIdx, setActiveIdx] = useState(0)
   const trigger: MentionTrigger | null = pickerDismissed ? null : mentionTrigger(draft, caret)
+  const discussions = useStore((s) => s.discussions)
+  const tasks = useStore((s) => s.tasks)
+  const phases = useStore((s) => s.phases)
+  const target: MentionObject | undefined = mainDraft.target
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), watchers, schedulers),
-    [sessions, project, watchers, schedulers]
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), watchers, schedulers, { discussions, tasks, phases }),
+    [sessions, project, watchers, schedulers, discussions, tasks, phases]
   )
-  const matches = trigger ? filterCandidates(candidates, trigger.query) : []
+  // 已选定目标对象（一条消息只对应一个对象）：不能再 @ 会话，只能换选另一个对象
+  const matches = trigger ? filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase') : candidates, trigger.query) : []
   const pickerOpen = trigger !== null
   const active = Math.min(activeIdx, Math.max(0, matches.length - 1))
 
   const pick = (c: MentionCandidate): void => {
-    if (!trigger) return
+    if (!trigger || c.disabled) return
+    const kind = c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? c.kind : undefined
+    if (kind) {
+      const r = removeMention(draft, caret, trigger)
+      patchDraft(slug, { text: r.text, caret: r.caret, target: { kind, id: c.role, title: c.title ?? '' } })
+      setActiveIdx(0)
+      requestAnimationFrame(() => {
+        const ta = taRef.current
+        if (ta) {
+          ta.focus()
+          ta.setSelectionRange(r.caret, r.caret)
+        }
+      })
+      return
+    }
     const r = applyMention(draft, caret, trigger, c.role)
     setDraft(r.text)
     setCaret(r.caret)
@@ -419,7 +455,7 @@ export function MainEntry(): React.JSX.Element {
   const replyCtx = useMemo<ReplyCtxValue>(() => ({ onReply: startReply, jumpTo, highlight, replies }), [highlight, replies]) // eslint-disable-line react-hooks/exhaustive-deps
   const [sendError, setSendError] = useState<string | null>(null)
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
-  const dirty = draft.trim() !== '' || images.length > 0 || reply !== undefined || sending
+  const dirty = draft.trim() !== '' || images.length > 0 || reply !== undefined || target !== undefined || sending
   const blockingProps = useRestartBlocker('main-entry', dirty)
 
   // 挂载时恢复：载入持久化的草稿（store 里没有时），把没有缩略图的图片读回（恢复自 localStorage），
@@ -541,6 +577,15 @@ export function MainEntry(): React.JSX.Element {
     try {
       // 只发送文本里仍有占位符的图片（手动删掉占位符的已同步移除）。
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
+      if (target) {
+        // 目标对象在本项目：直接投递到讨论 / 任务 / 阶段，不经 triage、不做防发错项目检查（TK-230）
+        await window.flagship.sendToObject(target.kind, target.id, text, attachments)
+        await useStore.getState().refreshBoard()
+        for (const i of images) revokeUrl(i.url)
+        clearDraft(slug)
+        stickBottom.current = true
+        return
+      }
       const result = await guardedSend({
         text,
         confirm: confirmMisdirect,
@@ -605,6 +650,17 @@ export function MainEntry(): React.JSX.Element {
               {reply.kind === 'question_to_user' ? '（将回复到对应讨论）' : ''}
             </span>
             <button type="button" className="reply-bar-close" aria-label="取消回复" onClick={() => patchDraft(slug, { reply: undefined })}>
+              ×
+            </button>
+          </div>
+        ) : null}
+        {target ? (
+          <div className="reply-bar target-bar" data-testid="target-bar">
+            <span className="reply-bar-text">
+              → {targetLabel(target)}
+              {target.title ? ` · ${target.title.slice(0, 60)}` : ''}
+            </span>
+            <button type="button" className="reply-bar-close" aria-label="取消目标对象" onClick={() => patchDraft(slug, { target: undefined })}>
               ×
             </button>
           </div>

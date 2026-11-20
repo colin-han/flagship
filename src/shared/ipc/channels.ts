@@ -17,6 +17,7 @@ export const IPC = {
   setDiscussionStatus: 'flagship:setDiscussionStatus',
   setDiscussionPinned: 'flagship:setDiscussionPinned',
   sendUserInput: 'flagship:sendUserInput',
+  sendToObject: 'flagship:sendToObject',
   saveAttachment: 'flagship:saveAttachment',
   readAttachment: 'flagship:readAttachment',
   resendInput: 'flagship:resendInput',

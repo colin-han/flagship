@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Scheduler, SessionRuntime } from '@shared/types'
+import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import type { WatcherView } from '@shared/watcher'
-import { applyMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate } from '../../src/renderer/mentionLogic'
+import { applyMention, removeMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate } from '../../src/renderer/mentionLogic'
 
 const c = (role: string): MentionCandidate => ({ kind: 'session', role, name: `p-${role}`, status: 'idle' })
 
@@ -57,5 +57,59 @@ describe('toCandidates 三组（TK-149）', () => {
   it('过滤后仍按 会话 → Watcher → Scheduler 排序', () => {
     const list = toCandidates([sess('daily-x'), sess('hw')], {}, [watcher('hw')], [sched('S-1', 'daily')])
     expect(filterCandidates(list, 'd').map((x) => `${x.kind}:${x.role}`)).toEqual(['session:daily-x', 'scheduler:daily'])
+  })
+})
+
+describe('@ 大小写不敏感（TK-230）', () => {
+  it('大写字母也触发并带出查询串', () => {
+    expect(mentionTrigger('请 @Arch', 8)).toEqual({ start: 2, query: 'Arch' })
+    expect(mentionTrigger('@TK-22', 6)).toEqual({ start: 0, query: 'TK-22' })
+  })
+  it('查询串转小写后匹配角色 / 编号', () => {
+    expect(filterCandidates([c('architect')], 'ARCH').map((x) => x.role)).toEqual(['architect'])
+    const objs = toCandidates([], {}, [], [], { tasks: [task('TK-227', 'in_progress', 'x')] })
+    expect(filterCandidates(objs, 'tk-2').map((x) => x.role)).toEqual(['TK-227'])
+    expect(filterCandidates(objs, 'TK-2').map((x) => x.role)).toEqual(['TK-227'])
+  })
+  it('能触发中文标题查询', () => {
+    expect(mentionTrigger('@发布', 3)).toEqual({ start: 0, query: '发布' })
+  })
+})
+
+const disc = (id: string, status: Discussion['status'], title = id): Discussion => ({ id, title, status, createdBy: 'a', subscribers: [], linkedDocs: [], createdAt: '', updatedAt: '', body: '' })
+const task = (id: string, status: Task['status'], title: string): Task => ({ id, title, status, priority: 'P1', createdBy: 'a' }) as Task
+const phase = (id: string, status: Phase['status'], order: number, title = id): Phase => ({ id, title, status, order }) as Phase
+
+describe('对象候选（讨论 / 任务 / 阶段，TK-230）', () => {
+  const objs = {
+    discussions: [disc('D-1', 'settled', '旧讨论'), disc('D-2', 'discussing', '发布流程'), disc('D-3', 'needs-user')],
+    tasks: [task('TK-1', 'merged', '老任务'), task('TK-2', 'in_progress', '做发布'), task('TK-3', 'review', '审查中')],
+    phases: [phase('P-1', 'done', 1), phase('P-2', 'active', 2, '稳定期')]
+  }
+  const all = toCandidates([], {}, [], [], objs)
+  it('讨论：进行中在前（编号大的在前），已定论在后', () => {
+    expect(all.filter((x) => x.kind === 'discussion').map((x) => x.role)).toEqual(['D-3', 'D-2', 'D-1'])
+  })
+  it('任务：未收尾在前；留言已关闭的灰显不可选并注明', () => {
+    const ts = all.filter((x) => x.kind === 'task')
+    expect(ts.map((x) => x.role)).toEqual(['TK-3', 'TK-2', 'TK-1'])
+    expect(ts.find((x) => x.role === 'TK-3')).toMatchObject({ disabled: true })
+    expect(ts.find((x) => x.role === 'TK-3')?.summary).toContain('留言已关闭')
+    expect(ts.find((x) => x.role === 'TK-1')?.disabled).toBe(true)
+    expect(ts.find((x) => x.role === 'TK-2')?.disabled).toBeUndefined()
+  })
+  it('阶段：进行中 / 未来期在前', () => {
+    expect(all.filter((x) => x.kind === 'phase').map((x) => x.role)).toEqual(['P-2', 'P-1'])
+  })
+  it('按编号数字或标题模糊匹配；分组顺序 讨论 → 任务 → 阶段', () => {
+    expect(filterCandidates(all, '发布').map((x) => x.role)).toEqual(['D-2', 'TK-2'])
+    expect(filterCandidates(all, '2').map((x) => x.role)).toEqual(['D-2', 'TK-2', 'P-2'])
+  })
+  it('每组最多 8 个', () => {
+    const many = toCandidates([], {}, [], [], { discussions: Array.from({ length: 12 }, (_, i) => disc(`D-${i + 1}`, 'discussing')) })
+    expect(filterCandidates(many, '')).toHaveLength(8)
+  })
+  it('removeMention：删掉 @查询 与其后的一个空格', () => {
+    expect(removeMention('请看 @D-3 谢谢', 7, { start: 3, query: 'D-3' })).toEqual({ text: '请看 谢谢', caret: 3 })
   })
 })
