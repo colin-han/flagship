@@ -5,7 +5,7 @@ import { configureProfiles, customProfiles, profileNames, resolveProfile, valida
 import { listCoserProfiles, readCoserProfile } from '../session/coserImport'
 import { testConnection } from '../session/connectionTest'
 import { SecretStore } from '../session/secretStore'
-import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS } from '../settings'
+import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type EnvProfileMigration } from '../settings'
 import { DEFAULT_WATCHDOG } from '../watchdog'
 import { DEFAULT_TASK_REVIEW_INTERVAL_MIN } from '../project/taskReview'
 import type { AppController } from '../appController'
@@ -103,6 +103,31 @@ export class SettingsService {
     if (value.trim() === '') throw new Error('密钥不能为空')
     this.secrets.set({ [key]: value.trim() })
     this.h.deps.host.broadcast(IPC_PUSH.settingsChanged, await this.getSettings()) // 视图里的"已配置"状态随之更新
+  }
+
+  /**
+   * 迁移历史遗留的不合法 profile 变量名（TK-206）：启动时 loadSettings 已在内存里清理；这里把取出的密钥值写进密钥库
+   * （已有同名密钥不覆盖；密钥库不可用时值直接丢弃，不退回明文），再把清理后的 envProfiles 落盘。日志里没有任何值。
+   */
+  async migrateEnvProfiles(m: EnvProfileMigration): Promise<void> {
+    const existing = this.readSecrets()
+    const fresh = Object.fromEntries(Object.entries(m.secrets).filter(([k]) => existing[k] === undefined))
+    let stored = 0
+    if (Object.keys(fresh).length > 0) {
+      try {
+        this.secrets.set(fresh)
+        stored = Object.keys(fresh).length
+      } catch {
+        console.log('[设置] 密钥库不可用，profile 中误填的密钥值已丢弃，请在设置页重新填写')
+      }
+    }
+    try {
+      await this.updateSettings({ envProfiles: this.h.deps.settings.envProfiles ?? null })
+    } catch (e) {
+      console.log(`[设置] 清理 profile 中不合法的变量名后保存失败：${e instanceof Error ? e.message : String(e)}`)
+      return
+    }
+    console.log(`[设置] 已清理 ${m.profiles.join('、')} 中 ${m.dropped} 个不合法的变量名项，${stored} 个密钥值已移入密钥库`)
   }
 
   /** 检测 ~/.config/coser/profiles/*.toml：只返回文件名、端点与密钥变量名。 */

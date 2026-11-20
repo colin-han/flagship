@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadSettings, parseSettings, saveSettings, SETTING_EFFECTS } from '../../src/main/settings'
+import { loadSettings, parseSettings, sanitizeRawEnvProfiles, saveSettings, SETTING_EFFECTS, type EnvProfileMigration } from '../../src/main/settings'
 
 let dir: string
 beforeEach(async () => {
@@ -134,5 +134,58 @@ describe('saveSettings', () => {
     await write('{not json')
     await expect(saveSettings(dir, { defaultModel: 'opus' })).rejects.toThrow('JSON 损坏')
     expect(await readFile(join(dir, 'settings.json'), 'utf8')).toBe('{not json')
+  })
+})
+
+describe('profile 变量名里误填的 token（TK-206）', () => {
+  const TOKEN = 'sk-abc123SECRETtoken'
+  const bad = { set: {}, clear: [`X=${TOKEN}`], secretKeys: [`ANTHROPIC_AUTH_TOKEN=${TOKEN}`, TOKEN, 'OK'] }
+
+  it('校验报错不含值：parseSettings / saveSettings 的错误都只提变量名', async () => {
+    let msg = ''
+    try {
+      parseSettings({ envProfiles: { p1: bad } }, 'settings.json')
+    } catch (e) {
+      msg = (e as Error).message
+    }
+    expect(msg).toContain('不合法')
+    expect(msg).not.toContain(TOKEN)
+    await expect(saveSettings(dir, { envProfiles: { p1: bad } })).rejects.toThrow(/不合法/)
+    await expect(saveSettings(dir, { envProfiles: { p1: bad } }).catch((e: Error) => e.message)).resolves.not.toContain(TOKEN)
+  })
+
+  it('sanitizeRawEnvProfiles：剔除不合法项、取出 KEY=value 的值，结果里没有值', () => {
+    const { raw, migration } = sanitizeRawEnvProfiles({ envProfiles: { p1: bad, p2: { set: {}, clear: [], secretKeys: ['A'] } }, defaultModel: 'opus' })
+    expect(migration).toEqual({ profiles: ['p1'], secrets: { ANTHROPIC_AUTH_TOKEN: TOKEN }, dropped: 3 })
+    expect(JSON.stringify(raw)).not.toContain(TOKEN)
+    expect(raw['envProfiles']).toEqual({ p1: { set: {}, clear: ['X'], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'OK'] }, p2: { set: {}, clear: [], secretKeys: ['A'] } })
+    expect(raw['defaultModel']).toBe('opus')
+    // 干净的数据原样返回（同一对象），不报迁移
+    const clean = { envProfiles: { p: { set: {}, clear: [], secretKeys: ['A'] } } }
+    expect(sanitizeRawEnvProfiles(clean)).toEqual({ raw: clean, migration: undefined })
+  })
+
+  it('清理后与 secretKeys / set 重名的 clear 项被去掉（避免校验“同一变量出现在多个列表”）', () => {
+    const { raw } = sanitizeRawEnvProfiles({ envProfiles: { p1: { set: {}, clear: ['K', 'Z'], secretKeys: [`K=${TOKEN}`] } } })
+    expect(raw['envProfiles']).toEqual({ p1: { set: {}, clear: ['Z'], secretKeys: ['K'] } })
+  })
+
+  it('loadSettings：历史遗留的坏数据不再导致启动失败，内存里已清理并通过回调交出密钥值', async () => {
+    await write(JSON.stringify({ envProfiles: { p1: bad } }))
+    let got: EnvProfileMigration | undefined
+    const s = loadSettings(dir, (m) => {
+      got = m
+    })
+    expect(s.envProfiles?.['p1']).toEqual({ set: {}, clear: ['X'], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'OK'] })
+    expect(got?.secrets).toEqual({ ANTHROPIC_AUTH_TOKEN: TOKEN })
+    expect(JSON.stringify(s)).not.toContain(TOKEN)
+  })
+
+  it('saveSettings：磁盘上的坏数据不阻塞保存，保存后 settings.json 里不再有值', async () => {
+    await write(JSON.stringify({ envProfiles: { p1: bad }, defaultModel: 'sonnet' }))
+    await saveSettings(dir, { defaultModel: 'opus' })
+    const onDisk = JSON.stringify(await read())
+    expect(onDisk).not.toContain(TOKEN)
+    expect((await read())['defaultModel']).toBe('opus')
   })
 })

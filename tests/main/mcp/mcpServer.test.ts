@@ -64,6 +64,7 @@ async function freePort(): Promise<number> {
   })
 }
 
+const existingBranches = new Set<string>()
 const hellos: { session: string; model: string }[] = []
 const sessions = {
   list: () => [
@@ -93,6 +94,7 @@ beforeEach(async () => {
     removeSession: async (role) => void (watcherSessions = watcherSessions.filter((r) => r !== role))
   })
   schedulerFired = 0
+  existingBranches.clear()
   memoryChanges = []
   restarts = []
   wakes = []
@@ -116,6 +118,7 @@ beforeEach(async () => {
         memory,
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
+        branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
         projectPeers: () => [{ slug: 'lupin', name: 'Lupin', goal: '量化交易系统', keywords: ['回测', 'broker'] }],
         moveInput: async (seq, slug) => {
@@ -278,6 +281,24 @@ describe('mcp server', () => {
     expect((await board.getTask('TK-1')).notBefore).toBe('2026-11-17T10:00:00.000Z')
     expect((await call(tm, 'task_update', { id: 'TK-1', notBefore: '' })).isError).toBeUndefined()
     expect((await board.getTask('TK-1')).notBefore).toBeUndefined()
+  })
+
+  it('分支撞名（TK-202）：基础名已被别的项目占用时换名，绝不复用；暂停后恢复仍沿用自己的原分支', async () => {
+    const w = await connect('p-worker')
+    await call(w, 'task_create', { title: '中文标题', body: 'b', priority: 'P1' })
+    await call(w, 'task_create', { title: '另一个中文标题', body: 'b', priority: 'P1' })
+    existingBranches.add('task/TK-1-item')
+    expect((await call(w, 'task_claim', { id: 'TK-1' })).content[0].text).toContain('分支：task/TK-1-item-p')
+    expect((await board.getTask('TK-1')).branch).toBe('task/TK-1-item-p')
+    existingBranches.add('task/TK-2-item')
+    existingBranches.add('task/TK-2-item-p')
+    await call(w, 'task_claim', { id: 'TK-2' })
+    expect((await board.getTask('TK-2')).branch).toBe('task/TK-2-item-p-2')
+    // 暂停后恢复：沿用原分支（即使它已存在于仓库里）
+    existingBranches.add('task/TK-1-item-p')
+    const tm = await connect('p-task-manager')
+    await call(tm, 'task_update', { id: 'TK-1', status: 'todo', note: '暂停' })
+    expect((await call(w, 'task_claim', { id: 'TK-1' })).content[0].text).toContain('沿用已有分支：task/TK-1-item-p')
   })
 
   it('任务暂停 / 释放：负责人本人与 task-manager 可以，其他会话不行；原因必填；claim 沿用原分支并提示（TK-88）', async () => {

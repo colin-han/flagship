@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SettingsService, type SettingsServiceHost } from '../../../src/main/controller/settingsOps'
 import { configureProfiles } from '../../../src/main/session/envProfile'
 import { fakeCipher } from '../../helpers/fakeCipher'
+import { loadSettings, type EnvProfileMigration } from '../../../src/main/settings'
 
 const SECRET = 'sk-import-SECRET-abcdef123456'
 const TOML = `[env]\nANTHROPIC_AUTH_TOKEN = "${SECRET}"\nANTHROPIC_BASE_URL = "https://open.bigmodel.cn/api/anthropic"\nANTHROPIC_DEFAULT_HAIKU_MODEL = "glm-4.7"\n`
@@ -71,5 +72,45 @@ describe('从 coser 导入 profile（TK-189）', () => {
     expect(r.ok).toBe(false)
     expect(r.error).toContain('ANTHROPIC_AUTH_TOKEN')
     expect((await svc.testProfileConnection('claude-official')).ok).toBe(false)
+  })
+})
+
+describe('历史遗留的“KEY=token”变量名迁移（TK-206）', () => {
+  const TOKEN = 'sk-legacy-LEAKED-token-123456'
+  const corrupt = { envProfiles: { p1: { set: { ANTHROPIC_BASE_URL: 'https://x.test' }, clear: [], secretKeys: [`ANTHROPIC_AUTH_TOKEN=${TOKEN}`] } } }
+
+  async function boot(): Promise<EnvProfileMigration | undefined> {
+    await writeFile(join(dir, 'settings.json'), JSON.stringify(corrupt))
+    let m: EnvProfileMigration | undefined
+    Object.assign(settings, loadSettings(dir, (x) => (m = x)))
+    return m
+  }
+
+  it('值写入密钥库、settings.json 清理落盘，磁盘文件与设置视图里都没有值', async () => {
+    const m = await boot()
+    expect(m).toBeDefined()
+    await svc.migrateEnvProfiles(m as EnvProfileMigration)
+    expect(svc.readSecrets()).toEqual({ ANTHROPIC_AUTH_TOKEN: TOKEN })
+    expect(await readFile(join(dir, 'settings.json'), 'utf8')).not.toContain(TOKEN)
+    expect(await readFile(join(dir, 'secrets.json'), 'utf8')).not.toContain(TOKEN)
+    const view = await svc.getSettings()
+    expect(JSON.stringify(view)).not.toContain(TOKEN)
+    expect(view.settings.envProfiles?.p1.secretKeys).toEqual(['ANTHROPIC_AUTH_TOKEN'])
+  })
+
+  it('密钥库里已有同名密钥时不覆盖；日志不含值', async () => {
+    svc.secrets.set({ ANTHROPIC_AUTH_TOKEN: 'existing-token' })
+    const logs: string[] = []
+    const orig = console.log
+    console.log = (...a: unknown[]) => void logs.push(a.join(' '))
+    try {
+      await svc.migrateEnvProfiles((await boot()) as EnvProfileMigration)
+    } finally {
+      console.log = orig
+    }
+    expect(svc.readSecrets().ANTHROPIC_AUTH_TOKEN).toBe('existing-token')
+    expect(await readFile(join(dir, 'settings.json'), 'utf8')).not.toContain(TOKEN)
+    expect(logs.join('\n')).not.toContain(TOKEN)
+    expect(logs.join('\n')).toContain('已清理')
   })
 })

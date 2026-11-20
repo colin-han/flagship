@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { SettingEffect } from '../shared/ipc'
 import type { AppSettings, CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '../shared/types'
 import { PLUGIN_ID_RE } from '../shared/sessionPlugins'
+import { sanitizeEnvNameList } from '../shared/envNames'
 import { validateCustomProfile } from './session/envProfile'
 import { writeFileAtomic } from './store/atomicFile'
 import { DEFAULT_WATCHDOG } from './watchdog'
@@ -283,9 +284,57 @@ function readRaw(dataDir: string): Record<string, unknown> {
   return parsed
 }
 
-/** 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。 */
-export function loadSettings(dataDir: string): AppSettings {
-  return stripUndefined(parseSettings(readRaw(dataDir), settingsFile(dataDir)))
+/** 历史数据迁移结果（TK-206）：值只在内存里传递，用于写入密钥库，不进日志。 */
+export interface EnvProfileMigration {
+  /** 被清理的 profile 名 */
+  profiles: string[]
+  /** 从不合法的 `KEY=value` 项里取出的密钥值（变量名 → 值，仅来自 secretKeys） */
+  secrets: Record<string, string>
+  /** 清理掉的项数 */
+  dropped: number
+}
+
+/**
+ * 清理 settings.json 里 envProfiles 的 clear / secretKeys：把 `KEY=value` 之类的不合法项剔除（早期版本在“密钥变量”框误填
+ * `KEY=token` 时会把整行当变量名存下来）。`KEY=value` 保留 KEY 并把 value 交给调用方写入密钥库；其余丢弃。不修改入参。
+ */
+export function sanitizeRawEnvProfiles(raw: Record<string, unknown>): { raw: Record<string, unknown>; migration: EnvProfileMigration | undefined } {
+  const profiles = raw['envProfiles']
+  if (!isRecord(profiles)) return { raw, migration: undefined }
+  const migration: EnvProfileMigration = { profiles: [], secrets: {}, dropped: 0 }
+  const out: Record<string, unknown> = {}
+  for (const [name, p] of Object.entries(profiles)) {
+    if (!isRecord(p) || !Array.isArray(p['secretKeys'] ?? []) || !Array.isArray(p['clear'] ?? [])) {
+      out[name] = p
+      continue
+    }
+    const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+    const secrets = sanitizeEnvNameList(strs(p['secretKeys']))
+    const clear = sanitizeEnvNameList(strs(p['clear']))
+    const setKeys = isRecord(p['set']) ? Object.keys(p['set']) : []
+    // 清理后可能与另一个列表重名（校验不允许同一变量出现在多个列表里）：以密钥为准
+    const clearNames = clear.names.filter((k) => !secrets.names.includes(k) && !setKeys.includes(k))
+    const dropped = secrets.dropped + clear.dropped
+    if (dropped === 0 && clearNames.length === clear.names.length) {
+      out[name] = p
+      continue
+    }
+    migration.profiles.push(name)
+    migration.dropped += dropped
+    Object.assign(migration.secrets, secrets.moved) // clear 里的值不是密钥，直接丢弃
+    out[name] = { ...p, clear: clearNames, secretKeys: secrets.names }
+  }
+  return migration.profiles.length === 0 ? { raw, migration: undefined } : { raw: { ...raw, envProfiles: out }, migration }
+}
+
+/**
+ * 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。
+ * envProfiles 里历史遗留的不合法变量名会先清理（内存里立即生效），并通过 onMigrate 交给调用方写入密钥库与落盘（TK-206）。
+ */
+export function loadSettings(dataDir: string, onMigrate?: (m: EnvProfileMigration) => void): AppSettings {
+  const { raw, migration } = sanitizeRawEnvProfiles(readRaw(dataDir))
+  if (migration) onMigrate?.(migration)
+  return stripUndefined(parseSettings(raw, settingsFile(dataDir)))
 }
 
 function stripUndefined(s: AppSettings): AppSettings {
@@ -298,7 +347,7 @@ function stripUndefined(s: AppSettings): AppSettings {
  */
 export async function saveSettings(dataDir: string, patch: SettingsPatch): Promise<AppSettings> {
   const file = settingsFile(dataDir)
-  const merged: Record<string, unknown> = { ...readRaw(dataDir) }
+  const merged: Record<string, unknown> = { ...sanitizeRawEnvProfiles(readRaw(dataDir)).raw } // 磁盘上历史遗留的不合法项不应阻塞保存
   for (const [k, v] of Object.entries(patch)) {
     if (v === null) delete merged[k]
     else if (v !== undefined) merged[k] = v

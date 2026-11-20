@@ -1,0 +1,41 @@
+import { z } from 'zod'
+
+/**
+ * IPC `updateSettings` 的补丁入参 schema（TK-207：从 ipc.ts 拆出，便于单测；ipc.ts 依赖 electron）。
+ * 渲染进程传来的一切都视为不可信；`.strict()` 拒绝未知字段，所以界面能改的每个 AppSettings 键都必须列在这里。
+ */
+const opt = <T extends z.ZodType>(s: T): z.ZodOptional<z.ZodNullable<T>> => s.nullable().optional()
+// 只做形状校验；取值范围与 profile 规则由 settings.ts 的 parseSettings 整体校验（失败整体拒绝）。
+export const settingsPatch = z
+  .object({
+    claudePath: opt(z.string().max(1000)),
+    mcpPort: opt(z.number()),
+    selfProject: opt(z.string().max(100)),
+    autoUpdate: opt(z.boolean()),
+    hotUpdate: opt(z.boolean()),
+    releaseBranch: opt(z.string().max(200)),
+    notifications: opt(z.boolean()),
+    autoRestartStaleSessions: opt(z.boolean()),
+    backgroundStatusLine: opt(z.boolean()),
+    disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
+    preventIdleSleep: opt(z.boolean()),
+    sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),
+    longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
+    taskReviewIntervalMin: opt(z.number()),
+    gitAutoFetchMin: opt(z.number()),
+    watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
+    defaultModel: opt(z.string().max(100)),
+    terminal: opt(z.object({ fontSize: z.number().optional(), lineHeight: z.number().optional() }).strict()),
+    // 界面（设置页 / 模型 context 上限与价格编辑）会提交；取值范围仍由 settings.ts 的 parseSettings 统一校验（TK-207）
+    contextWindow: opt(z.object({ default: z.number().optional(), extended: z.number().optional(), models: z.record(z.string(), z.number()).optional() }).strict()),
+    costPrices: opt(
+      z.record(
+        z.string(),
+        z.object({ input: z.number(), output: z.number(), cacheWrite: z.number(), cacheRead: z.number(), currency: z.enum(['USD', 'CNY']).optional() }).strict()
+      )
+    ),
+    envProfiles: opt(
+      z.record(z.string(), z.object({ set: z.record(z.string(), z.string()), clear: z.array(z.string()), secretKeys: z.array(z.string()) }).strict())
+    )
+  })
+  .strict()

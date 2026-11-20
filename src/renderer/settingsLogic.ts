@@ -1,6 +1,7 @@
 import type { ConnectionResult, SettingsView } from '@shared/ipc'
 import type { ModelPrice } from '@shared/cost'
 import type { CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '@shared/types'
+import { isEnvName, maskEnvLine, splitEnvAssignment } from '@shared/envNames'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
 export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'enabled'>; label: string; unit: string }> = [
@@ -165,22 +166,66 @@ const lines = (t: string): string[] =>
     .map((l) => l.trim())
     .filter((l) => l !== '' && !l.startsWith('#'))
 
-/** 文本 → profile：set 每行 KEY=value，clear / secrets 每行一个变量名。格式错误返回 error。 */
-export function parseProfileText(t: ProfileText): { profile: CustomEnvProfile } | { error: string } {
-  const set: Record<string, string> = {}
-  for (const l of lines(t.set)) {
-    const i = l.indexOf('=')
-    if (i <= 0) return { error: `设置值格式应为 KEY=value：${l}` }
-    const k = l.slice(0, i).trim()
-    if (Object.hasOwn(set, k)) return { error: `变量 ${k} 重复` }
-    set[k] = l.slice(i + 1).trim()
+/** 变量名列表（置空 / 密钥）的校验：每行必须是合法变量名。`KEY=value` 的错误只提 KEY，其余的只提行号，绝不带出这一行的内容（可能是 token）。 */
+function nameList(t: string, what: string, valueHint: string): { names: string[] } | { error: string } {
+  const out: string[] = []
+  const ls = lines(t)
+  for (const [i, l] of ls.entries()) {
+    if (isEnvName(l)) {
+      out.push(l)
+      continue
+    }
+    const a = splitEnvAssignment(l)
+    return { error: a ? `${what}只写变量名 ${a.name}，${valueHint}` : `${what}第 ${i + 1} 行不是合法的变量名（字母、数字、下划线，不以数字开头）` }
   }
-  return { profile: { set, clear: lines(t.clear), secretKeys: lines(t.secrets) } }
+  return { names: out }
 }
 
-/** 密钥变量在密钥库中是否已配置。 */
+/** 文本 → profile：set 每行 KEY=value，clear / secrets 每行一个变量名。格式错误返回 error（错误信息不含任何输入的值）。 */
+export function parseProfileText(t: ProfileText): { profile: CustomEnvProfile } | { error: string } {
+  const set: Record<string, string> = {}
+  for (const [i, l] of lines(t.set).entries()) {
+    const eq = l.indexOf('=')
+    if (eq <= 0) return { error: `设置值第 ${i + 1} 行格式应为 KEY=value` }
+    const k = l.slice(0, eq).trim()
+    if (!isEnvName(k)) return { error: `设置值第 ${i + 1} 行的变量名不合法（字母、数字、下划线，不以数字开头）` }
+    if (Object.hasOwn(set, k)) return { error: `变量 ${k} 重复` }
+    set[k] = l.slice(eq + 1).trim()
+  }
+  const clear = nameList(t.clear, '置空变量', '这里不需要值')
+  if ('error' in clear) return clear
+  const secrets = nameList(t.secrets, '密钥变量', '值请填在下方密钥框')
+  if ('error' in secrets) return secrets
+  return { profile: { set, clear: clear.names, secretKeys: secrets.names } }
+}
+
+/**
+ * 用户在“密钥变量”框里粘贴了 `KEY=value`（TK-206）：把 KEY 留在框里、value 取出来（交给密钥值输入框，不显示、不存进设置）。
+ * 只处理 KEY 合法的行；其他行原样保留（交给 parseProfileText 报不含内容的错）。moved = 被取出值的行数。
+ */
+export function splitPastedSecrets(text: string): { text: string; values: Record<string, string>; moved: number } {
+  const values: Record<string, string> = {}
+  let moved = 0
+  const out = text.split('\n').map((raw) => {
+    const a = splitEnvAssignment(raw.trim())
+    if (!a) return raw
+    if (a.value !== '') {
+      values[a.name] = a.value
+      moved++
+    }
+    return a.name
+  })
+  return { text: out.join('\n'), values, moved }
+}
+
+/** 新建 / 保存 profile 后要写进密钥库的值：只取仍在密钥变量列表里、且非空的。 */
+export function secretWrites(names: readonly string[], values: Readonly<Record<string, string>>): Array<[string, string]> {
+  return names.flatMap((n): Array<[string, string]> => (values[n] !== undefined && values[n].trim() !== '' ? [[n, values[n].trim()]] : []))
+}
+
+/** 密钥变量在密钥库中是否已配置；展示用的名字一律经 maskEnvLine，不合法的行不会原样出现。 */
 export function secretStatus(profile: CustomEnvProfile, secretKeys: readonly string[]): Array<{ key: string; present: boolean }> {
-  return profile.secretKeys.map((key) => ({ key, present: secretKeys.includes(key) }))
+  return profile.secretKeys.map((key) => ({ key: maskEnvLine(key), present: isEnvName(key) && secretKeys.includes(key) }))
 }
 
 /** 测试连接结果的一行文字：成功带延迟与型号，失败带原因（原因里已去掉密钥）。 */

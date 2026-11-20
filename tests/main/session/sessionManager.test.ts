@@ -45,7 +45,16 @@ function entry(name: string, extra: Partial<AgentListEntry> = {}): AgentListEntr
   return { id: `bg-${name}`, sessionId: `sid-${name}`, name, cwd: '/x', kind: 'background', pid: 1, status: 'idle', ...extra }
 }
 
+/** 本用例创建的全部 SessionManager：afterEach 里先收尾再删临时目录（TK-205） */
+let managers: SessionManager[] = []
+
 function make(extra: Partial<SessionManagerDeps> = {}): SessionManager {
+  const m = makeRaw(extra)
+  managers.push(m)
+  return m
+}
+
+function makeRaw(extra: Partial<SessionManagerDeps> = {}): SessionManager {
   return new SessionManager({
     cli,
     events,
@@ -110,7 +119,11 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   vi.useRealTimers()
-  await rm(tmp, { recursive: true, force: true })
+  // 先停轮询、等后台写（轮询处理 / fire-and-forget 的事件写入）落盘，再删目录；否则与异步写竞争报 ENOTEMPTY
+  for (const m of managers) m.stopPolling()
+  await Promise.all(managers.map((m) => m.whenIdle()))
+  managers = []
+  await rm(tmp, { recursive: true, force: true, maxRetries: 3 })
 })
 
 describe('SessionManager', () => {
@@ -817,16 +830,17 @@ describe('SessionManager', () => {
   })
 
   it('TK-193 verifyStarted：没有出现 session_started（只采纳了旧会话 / 没启动）判失败；启动后状态变 offline 判失败', async () => {
-    vi.useFakeTimers()
+    fake() // 只伪造 setInterval / Date：文件 IO 与锁依赖真实 setTimeout
     alive = [entry('flagship-triage')]
-    const m = make({ sleep: (ms) => vi.advanceTimersByTimeAsync(ms).then(() => undefined) })
+    const m = make()
     await m.reconcile() // triage 已存活：采纳，没有 session_started
     const r = await m.verifyStarted('triage', Date.now() - 1000, 5000)
     expect(r.ok).toBe(false)
     expect(r.ok === false && r.reason).toContain('没有出现 session_started')
 
     // 启动成功（有 session_started），但会话一直没出现在列表里：启动宽限（30 秒）到期判 failed → 核实失败
-    const m2 = make({ sleep: (ms) => vi.advanceTimersByTimeAsync(ms).then(() => undefined) })
+    // verifyStarted 的每次等待 = 推进 1 秒假时间并等这一轮轮询处理完（不依赖真实 IO 速度，高负载下也稳定）
+    const m2: SessionManager = make({ sleep: () => tick(m2) })
     m2.startPolling()
     const since = Date.now()
     await m2.restart('worker-1')
