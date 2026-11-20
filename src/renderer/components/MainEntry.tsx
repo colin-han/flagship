@@ -1,6 +1,6 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
 import { isWorker } from '@shared/roles'
-import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { answeredForms, parseForm, QUESTION_FORM_KEY } from '@shared/discussionForm'
 import { parseDiscussionBody } from '@shared/discussionLog'
@@ -14,6 +14,8 @@ import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
+import { actorsOf, EMPTY_FILTER, filterEvents, highlightParts, isFilterActive, itemIndexOfSeq, limitToInclude, loadLastSeen, PAGE_SIZE, saveLastSeen, searchEvents, stepHit, unreadSince, windowItems, type TimelineFilter } from '../timelineView'
+import { TimelineToolbar } from './TimelineToolbar'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { autoGrowHeight, composerKeyAction, composerPlaceholder, SEND_BUTTON_KEYS, SEND_BUTTON_TITLE, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { canMoveInput, movedInputs } from '@shared/moveInput'
@@ -174,6 +176,23 @@ interface ReplyCtxValue {
 }
 const ReplyCtx = createContext<ReplyCtxValue>({ onReply: () => undefined, jumpTo: () => undefined, highlight: null, replies: new Map() })
 
+/** 时间线搜索状态（TK-212）：命中行加标记，当前命中行加强调，单行摘要里高亮命中词。 */
+interface SearchCtxValue {
+  query: string
+  hits: ReadonlySet<number>
+  current: number | null
+}
+const SearchCtx = createContext<SearchCtxValue>({ query: '', hits: new Set(), current: null })
+
+function Highlighted({ text, query }: { text: string; query: string }): React.JSX.Element {
+  if (query.trim() === '') return <>{text}</>
+  return (
+    <>
+      {highlightParts(text, query).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : <Fragment key={i}>{p.text}</Fragment>))}
+    </>
+  )
+}
+
 /** 提问卡片：标题、提问者、讨论状态；待回答时可"去回答"（打开讨论详情），其余状态按讨论状态标注（已回答 / 讨论中 / 已定论）。 */
 function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
@@ -250,13 +269,15 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   const cls = kindClass(event.kind, level)
   const watcherAction = watcherEventAction(event, watchers)
   const reply = useContext(ReplyCtx)
+  const search = useContext(SearchCtx)
+  const hitCls = search.current === event.seq ? ' search-current' : search.hits.has(event.seq) ? ' search-hit' : ''
   const repliedBy = reply.replies.get(event.seq)
   const jumpIdx = useRef(0)
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), watcherNames) : null
   const summary = event.text.split('\n')[0]
   return (
-    <div id={`ev-${event.seq}`} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}`}>
+    <div id={`ev-${event.seq}`} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
       {event.replyTo ? (
         <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
           <span className="reply-quote-actor">↩ {event.replyTo.actor}</span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
@@ -320,7 +341,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         <div className="event-text">{event.text}</div>
       ) : (
         <div className="event-text event-oneline" title={event.text}>
-          {summary}
+          <Highlighted text={summary} query={search.query} />
         </div>
       )}
     </div>
@@ -358,7 +379,25 @@ export function MainEntry(): React.JSX.Element {
   const nowMs = useNow()
   const watchers = useStore((s) => s.watchers)
   const pendingWatcher = useMemo(() => pendingApprovalSeqs(events, watchers), [events, watchers])
-  const items = useMemo(() => groupTimeline(events.filter((e) => !routing.hidden.has(e.seq) && !TIMELINE_HIDDEN_KINDS.has(e.kind)), (e) => pendingWatcher.has(e.seq)), [events, routing, pendingWatcher])
+  // 时间线可见的全量事件（不受分页影响）：搜索、过滤、未读都在它上面算（TK-212）
+  const shown = useMemo(() => events.filter((e) => !routing.hidden.has(e.seq) && !TIMELINE_HIDDEN_KINDS.has(e.kind)), [events, routing])
+  const [filter, setFilterState] = useState<TimelineFilter>(EMPTY_FILTER)
+  const filtered = useMemo(() => filterEvents(shown, filter), [shown, filter])
+  const actors = useMemo(() => actorsOf(shown), [shown])
+  const items = useMemo(() => groupTimeline([...filtered], (e) => pendingWatcher.has(e.seq)), [filtered, pendingWatcher])
+  const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
+  const hits = useMemo(() => searchEvents(filtered, deferredQuery), [filtered, deferredQuery])
+  const hitSet = useMemo(() => new Set(hits), [hits])
+  const [hitIdx, setHitIdx] = useState(-1)
+  // 分页：只渲染最后 limit 个条目，滚到顶再加载更早的（渲染量与事件总数无关）
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const { visible, hiddenBefore } = windowItems(items, limit)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const stickBottom = useRef(true)
+  // 往上加载更早的一段时记下加载前的高度，渲染后补偿 scrollTop，视口不跳
+  const growFrom = useRef<number | null>(null)
   const toggleGroup = (key: number): void =>
     setExpandedGroups((prev) => {
       const next = new Set(prev)
@@ -372,6 +411,15 @@ export function MainEntry(): React.JSX.Element {
   const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   // 草稿（文本、光标、待发送的图片）存在 store 里，按项目区分：切换到会话终端再回来、重启 app 后都还在（TK-68）。
   const slug = useStore((s) => s.currentSlug) ?? ''
+  // 换项目：搜索、过滤、分页回到初始状态（渲染期调整状态，不经 effect）
+  const [viewSlug, setViewSlug] = useState(slug)
+  if (viewSlug !== slug) {
+    setViewSlug(slug)
+    setFilterState(EMPTY_FILTER)
+    setQuery('')
+    setHitIdx(-1)
+    setLimit(PAGE_SIZE)
+  }
   const mainDraft = useStore((s) => s.mainDrafts[slug]) ?? EMPTY_MAIN_DRAFT
   const patchDraft = useStore((s) => s.patchMainDraft)
   const clearDraft = useStore((s) => s.clearMainDraft)
@@ -446,18 +494,64 @@ export function MainEntry(): React.JSX.Element {
     patchDraft(slug, { reply: { seq: snap.seq, actor: snap.actor, ts: snap.ts, excerpt: snap.excerpt, kind: e.kind, ...(e.kind === 'question_to_user' && e.ref ? { ref: e.ref } : {}) } })
     requestAnimationFrame(() => taRef.current?.focus())
   }
-  const jumpTo = (seq: number): void => {
-    const el = document.getElementById(`ev-${seq}`)
-    if (!el) return // 原消息不在当前列表（折叠组里或已不在加载范围）：只显示引用块
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    if (highlightTimer.current) clearTimeout(highlightTimer.current)
-    setHighlight(seq)
-    highlightTimer.current = setTimeout(() => setHighlight(null), 2000)
+  // 跳到某条事件：先把它所在的段加载进可见窗口、展开所在的折叠组，渲染后再滚动并高亮（TK-212；引用跳转、搜索、未读共用）
+  const jumpReq = useRef<{ seq: number; smooth: boolean } | null>(null)
+  const [jumpTick, setJumpTick] = useState(0)
+  const jumpTo = (seq: number, smooth = true): void => {
+    const idx = itemIndexOfSeq(items, seq)
+    if (idx < 0) return // 原消息不在当前列表（被过滤或已不在时间线里）：只显示引用块
+    stickBottom.current = false
+    setLimit((l) => limitToInclude(items.length, idx, l))
+    const it = items[idx]
+    if (it.type === 'group') setExpandedGroups((prev) => (prev.has(it.key) ? prev : new Set(prev).add(it.key)))
+    jumpReq.current = { seq, smooth }
+    setJumpTick((n) => n + 1)
   }
+  useLayoutEffect(() => {
+    const req = jumpReq.current
+    if (!req) return
+    jumpReq.current = null
+    const el = document.getElementById(`ev-${req.seq}`)
+    if (!el) return
+    el.scrollIntoView({ block: 'center', behavior: req.smooth ? 'smooth' : 'auto' })
+    if (highlightTimer.current) clearTimeout(highlightTimer.current)
+    highlightTimer.current = setTimeout(() => setHighlight(null), 2000)
+    // 高亮放到下一帧设置（effect 里不同步 setState）
+    requestAnimationFrame(() => setHighlight(req.seq))
+  }, [jumpTick])
   useEffect(() => () => {
     if (highlightTimer.current) clearTimeout(highlightTimer.current)
   }, [])
-  const replyCtx = useMemo<ReplyCtxValue>(() => ({ onReply: startReply, jumpTo, highlight, replies }), [highlight, replies]) // eslint-disable-line react-hooks/exhaustive-deps
+  const replyCtx = useMemo<ReplyCtxValue>(() => ({ onReply: startReply, jumpTo, highlight, replies }), [highlight, replies, items]) // eslint-disable-line react-hooks/exhaustive-deps
+  const currentHit = hitIdx >= 0 && hitIdx < hits.length ? hits[hitIdx] : null
+  const searchCtx = useMemo<SearchCtxValue>(() => ({ query: deferredQuery, hits: hitSet, current: currentHit }), [deferredQuery, hitSet, currentHit])
+  const stepSearch = (dir: 1 | -1): void => {
+    const i = stepHit(hits, hitIdx, dir)
+    setHitIdx(i)
+    if (i >= 0) jumpTo(hits[i], false)
+  }
+  // 搜索词或过滤变化：回到"尚未跳转"
+  const changeQuery = (q: string): void => {
+    setQuery(q)
+    setHitIdx(-1)
+  }
+  const setFilter = (f: TimelineFilter): void => {
+    setFilterState(f)
+    setHitIdx(-1)
+    setLimit(PAGE_SIZE)
+    stickBottom.current = true
+  }
+  // ⌘F：聚焦时间线搜索框
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.code !== 'KeyF') return
+      e.preventDefault()
+      searchRef.current?.focus()
+      searchRef.current?.select()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const [sendError, setSendError] = useState<string | null>(null)
   // 未发送的内容或进行中的发送：新版本安装后的自动重启会等待。
   const dirty = draft.trim() !== '' || images.length > 0 || reply !== undefined || target !== undefined || sending
@@ -514,13 +608,37 @@ export function MainEntry(): React.JSX.Element {
     ta.style.height = `${height}px`
     ta.style.overflowY = scroll ? 'auto' : 'hidden'
   }, [draft])
-  const listRef = useRef<HTMLDivElement>(null)
-  const stickBottom = useRef(true)
 
   useLayoutEffect(() => {
     const el = listRef.current
     if (el && stickBottom.current) el.scrollTop = el.scrollHeight
-  }, [events])
+  }, [events, filter])
+
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (!el || growFrom.current === null) return
+    el.scrollTop += el.scrollHeight - growFrom.current
+    growFrom.current = null
+  }, [limit])
+
+  // 跳到未读（TK-212）：按项目记住最后看到的事件 seq；打开项目时算一次"上次之后的新消息"，点击跳过去
+  const [unread, setUnread] = useState<{ count: number; firstSeq: number } | null>(null)
+  const unreadFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!boardLoaded || slug === '' || unreadFor.current === slug) return
+    unreadFor.current = slug
+    const storage = typeof localStorage === 'undefined' ? undefined : localStorage
+    const u = unreadSince(shown, loadLastSeen(storage, slug))
+    setUnread(u.firstSeq !== undefined ? { count: u.count, firstSeq: u.firstSeq } : null)
+  }, [boardLoaded, slug, shown])
+  const markSeen = useCallback((): void => {
+    const last = shown[shown.length - 1]
+    if (slug !== '' && last && unreadFor.current === slug) saveLastSeen(typeof localStorage === 'undefined' ? undefined : localStorage, slug, last.seq)
+  }, [shown, slug])
+  // 停在底部时（看到了最新的）推进"已看到"位置
+  useEffect(() => {
+    if (stickBottom.current) markSeen()
+  }, [markSeen])
 
   useEffect(() => {
     const el = listRef.current
@@ -623,12 +741,37 @@ export function MainEntry(): React.JSX.Element {
       {misdirectDialog}
       <UpdateBanner />
       <ReleaseBanner />
+      <TimelineToolbar ref={searchRef} query={query} onQuery={changeQuery} hits={hits.length} current={hitIdx} onStep={stepSearch} filter={filter} onFilter={setFilter} actors={actors} />
+      {unread ? (
+        <div className="timeline-unread" data-testid="timeline-unread">
+          <button
+            type="button"
+            className="btn small primary"
+            onClick={() => {
+              jumpTo(unread.firstSeq, false)
+              setUnread(null)
+            }}
+          >
+            有 {unread.count} 条新消息 · 跳到第一条未读
+          </button>
+          <button type="button" className="reply-bar-close" aria-label="关闭未读提示" onClick={() => setUnread(null)}>
+            ×
+          </button>
+        </div>
+      ) : null}
+      <SearchCtx.Provider value={searchCtx}>
       <div
         className="timeline"
         ref={listRef}
+        data-testid="timeline"
         onScroll={(e) => {
           const el = e.currentTarget
           stickBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+          if (stickBottom.current) markSeen()
+          if (el.scrollTop < 80 && hiddenBefore > 0 && growFrom.current === null) {
+            growFrom.current = el.scrollHeight
+            setLimit((l) => l + PAGE_SIZE)
+          }
         }}
       >
         {!boardLoaded ? (
@@ -639,7 +782,13 @@ export function MainEntry(): React.JSX.Element {
           </div>
         ) : null}
         {boardLoaded && events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
-        {items.map((item) =>
+        {boardLoaded && events.length > 0 && items.length === 0 && isFilterActive(filter) ? <div className="empty-hint">没有符合过滤条件的事件。</div> : null}
+        {hiddenBefore > 0 ? (
+          <button type="button" className="timeline-more" data-testid="timeline-more" onClick={() => { growFrom.current = listRef.current?.scrollHeight ?? null; setLimit((l) => l + PAGE_SIZE) }}>
+            还有 {hiddenBefore} 项更早的记录，往上滚动或点击加载
+          </button>
+        ) : null}
+        {visible.map((item) =>
           item.type === 'event' ? (
             <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />
           ) : (
@@ -647,6 +796,7 @@ export function MainEntry(): React.JSX.Element {
           )
         )}
       </div>
+      </SearchCtx.Provider>
       <div className="composer">
         {reply ? (
           <div className="reply-bar" data-testid="reply-bar">

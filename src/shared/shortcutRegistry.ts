@@ -29,6 +29,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'send', group: '主入口与输入框', keys: '⌘↩', desc: '发送消息' },
   { id: 'newline', group: '主入口与输入框', keys: '↩', desc: '换行' },
   { id: 'mention', group: '主入口与输入框', keys: '@', desc: '弹出会话列表，指名某个会话' },
+  { id: 'timelineSearch', group: '主入口与输入框', keys: '⌘F', desc: '搜索主入口时间线（↩ / ↓ 下一条命中、⇧↩ / ↑ 上一条，Esc 清空）' },
   { id: 'paste', group: '主入口与输入框', keys: '⌘V', desc: '粘贴截图作为图片附件（主入口、讨论回复框、任务留言框）' },
   { id: 'replySend', group: '讨论 / 任务详情', keys: '⌘↩', desc: '发送讨论回复 / 任务留言' },
   { id: 'nextQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↓', desc: '讨论详情：跳到下一个待回答的问题' },
