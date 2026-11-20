@@ -43,3 +43,18 @@ export function saveSidebarWidth(storage: Pick<WidthStorage, 'setItem'>, width: 
 export function widthFromSidebarPointer(pointerX: number, sidebarLeft: number): number {
   return clampSidebarWidth(pointerX - sidebarLeft)
 }
+
+/**
+ * 左栏项目名按钮上的快捷键提示（TK-222）：当前项目的 ⌃n 编号。
+ * 只有 mac 有 ⌃数字 切换项目；当前项目没有编号（未启动 / 未登记）或没有当前项目时返回 undefined（不渲染提示）。
+ */
+export function projectSwitchHintKeys(numbers: ReadonlyMap<string, number>, currentSlug: string | null, isMac: boolean): string | undefined {
+  if (!isMac || currentSlug === null) return undefined
+  const n = numbers.get(currentSlug)
+  return n === undefined ? undefined : `⌃${n}`
+}
+
+/** 项目切换按钮的悬停说明：mac 上带上 ⌃1~9 快捷键。 */
+export function projectSwitchTitle(isMac: boolean): string {
+  return isMac ? '切换项目（⌃1~9 切换已启动的项目）' : '切换项目'
+}

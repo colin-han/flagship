@@ -583,7 +583,7 @@ button, select, textarea { font: inherit; color: inherit; }
 
 /* 项目图标（TK-84）：左栏顶部大图标 + 项目名；切换菜单、选择器 */
 .project-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; color: #fff; font-weight: 700; line-height: 1; user-select: none; }
-.project-switch { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 6px; background: none; border: 1px solid transparent; border-radius: 8px; cursor: pointer; text-align: left; color: var(--text); }
+.project-switch { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 6px; background: none; border: 1px solid transparent; border-radius: 8px; cursor: pointer; text-align: left; color: var(--text); }
 .project-switch:hover:not(:disabled) { background: var(--bg-hover); }
 .project-switch-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .project-switch-name { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -778,6 +778,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .kbd-hint { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 5; opacity: 0; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
 .kbd-hint.show { opacity: 1; transition: opacity 200ms ease-out; }
 .kbd-host { position: relative; display: inline-block; }
+.kbd-hint-switch { right: 28px; top: auto; bottom: 2px; transform: none; }
 .kbd-hint-above { right: 0; top: -12px; transform: none; }
 .row, .item, .sidebar-footer .btn { position: relative; }
 
