@@ -131,12 +131,10 @@ async function onboard(c: Case): Promise<void> {
   await expect(page.locator(`[data-testid="project-item-${c.slug}"]`)).toBeVisible()
   await page.keyboard.press('Escape')
 
-  // 跨项目总览
-  await page.keyboard.press('Meta+Shift+KeyO')
-  await expect(page.locator(`[data-testid="overview-project-${c.slug}"]`)).toBeVisible()
-  await page.screenshot({ path: screenshotPath(`${c.shot}-4-overview`), fullPage: true })
-  await page.keyboard.press('Meta+Shift+KeyO')
-  await expect(page.locator(`[data-testid="overview-project-${c.slug}"]`)).toHaveCount(0)
+  // 跨项目总览（独立窗口，单实例）
+  const overview = await overviewWindow()
+  await expect(overview.locator(`[data-testid="overview-project-${c.slug}"]`)).toBeVisible({ timeout: 30_000 })
+  await overview.screenshot({ path: screenshotPath(`${c.shot}-4-overview`) })
 
   // 能建任务：architect 经 MCP 建任务，右栏出现
   const title = `${c.name} 的第一个任务`
@@ -152,6 +150,18 @@ function trustRepo(dir: string): void {
   const cfg = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> }
   cfg.projects = { ...cfg.projects, [realpathSync(dir)]: { hasTrustDialogAccepted: true } }
   writeFileSync(file, JSON.stringify(cfg))
+}
+
+/** 总览窗口：已打开就复用，否则点左栏「总览」按钮打开（单实例）。 */
+async function overviewWindow(): Promise<Page> {
+  const isOverview = (p: Page): boolean => !p.isClosed() && /#overview$/.test(p.url())
+  const existing = cur().electronApp.windows().find(isOverview)
+  if (existing) return existing
+  const opened = cur().electronApp.waitForEvent('window')
+  await cur().window.locator('[data-testid="open-overview"]').click()
+  const w = await opened
+  await w.waitForLoadState('domcontentloaded')
+  return w
 }
 
 /** stub claude 记录的全部后台会话名。 */
@@ -174,7 +184,7 @@ async function createTaskViaMcp(slug: string, title: string): Promise<string> {
   try {
     const r = (await client.callTool({
       name: 'task_create',
-      arguments: { title, body: '## 背景\ne2e\n\n## 要做什么\ne2e\n\n## 验收条件\ne2e', priority: 'P2', complexity: 'medium', clarity: 'clear' }
+      arguments: { title, body: '## 背景\ne2e\n\n## 要做什么\ne2e\n\n## 验收条件\ne2e', priority: 'P2', level: 3 }
     })) as { content: { type: string; text: string }[]; isError?: boolean }
     const text = r.content.map((x) => x.text).join('\n')
     if (r.isError) throw new Error(`task_create 失败：${text}`)
