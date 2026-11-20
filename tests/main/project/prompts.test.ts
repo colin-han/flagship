@@ -192,12 +192,12 @@ describe('triage 防发错项目把关（TK-138）', () => {
 })
 
 describe('调整 watcher / scheduler 的提示词（TK-149）', () => {
-  it('architect 说明阶段自动进入（逐条核对、达标才切、否则问用户）与 [关于 Roadmap] 消息的处理（TK-233）', () => {
+  it('architect 说明阶段自动进入（逐条核对、达标才切、未达标补任务或问用户）与 [关于 Roadmap] 消息的处理（TK-233）', () => {
     const arch = renderPrompt('architect', vars)
     expect(arch).toContain('autoAdvance')
     expect(arch).toContain('请核对退出标准')
     expect(arch).toContain('逐条核对退出标准，每条给出证据')
-    expect(arch).toContain('宁可多问，不要误切')
+    expect(arch).toContain('不要误切') // 拿不准按「无法验证」处理（TK-237 起：能建任务补的直接补，必须用户确认的才问）
     expect(arch).toContain('[关于 Roadmap]')
     expect(arch).toContain('合并阶段')
     expect(arch).toContain('archived')
@@ -975,6 +975,19 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
     expect(tm).toContain('P0 例外')
     expect(renderPrompt('worker-1', vars)).toContain('P0 例外')
     for (const out of [architect, tm, renderPrompt('worker-1', vars)]) expect(out).toContain('phase_get')
+  })
+
+  it('autoAdvance 未达标分支：能建任务补的直接加任务不切换，必须用户确认的才发问（TK-237）', () => {
+    const architect = renderPrompt('architect', vars)
+    expect(architect).toContain('直接在本阶段加任务')
+    expect(architect).toContain('task_create(phase=<本阶段>')
+    expect(architect).toContain('再次')
+    expect(architect).toContain('必须由用户确认')
+    expect(architect).toContain('需要取舍或改方向')
+    expect(architect).toContain('退出标准本身要修改')
+    expect(architect).toContain('只能由用户验证')
+    expect(architect).toContain('需要时间观察')
+    expect(architect).not.toContain('宁可多问')
   })
 
   it('建阶段时已有任务必须归属：architect / task-manager 提示词与 common 的 tasks 参数（TK-231）', () => {

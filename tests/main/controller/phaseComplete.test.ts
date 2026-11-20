@@ -97,6 +97,39 @@ describe('阶段自动进入下一阶段（TK-233）', () => {
     expect((await events.list()).some((e) => e.kind === 'phase_updated' && e.text.includes('已通知 architect 核对退出标准'))).toBe(true)
   })
 
+  it('核对未达标、architect 在本阶段补了任务：任务全部结束后再次注入核对事件（TK-237）', async () => {
+    await board.createPhase({ title: '一', goal: '退出标准', actor: 'a', status: 'active', autoAdvance: true })
+    await mkT('A', 'P-1')
+    await finish('TK-1')
+    await svc.checkPhases()
+    expect(injected).toHaveLength(1)
+    expect((await board.getPhase('P-1')).completionNotifiedAt).toBeDefined()
+    // 补了新任务（未结束）：下一轮检测清掉"已通知"标记，但还不注入
+    const added = await mkT('补测试', 'P-1')
+    await svc.checkPhases()
+    expect((await board.getPhase('P-1')).completionNotifiedAt).toBeUndefined()
+    expect(injected).toHaveLength(1)
+    // 新任务全部结束：再次注入核对事件，且只注入一次
+    await finish(added.id)
+    await svc.checkPhases()
+    await svc.checkPhases()
+    expect(injected).toHaveLength(2)
+    expect(injected[1]).toMatchObject({ to: 'p-architect', key: 'phase-auto:P-1' })
+    expect(injected[1].text).toContain('计划内完成 2 个')
+    expect((await board.getPhase('P-1')).completionNotifiedAt).toBeDefined()
+  })
+
+  it('开关关闭的阶段：通知后补任务不会清标记（保持只通知一次）', async () => {
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
+    await mkT('A', 'P-1')
+    await finish('TK-1')
+    await svc.checkPhases()
+    await mkT('补', 'P-1')
+    await svc.checkPhases()
+    expect((await board.getPhase('P-1')).completionNotifiedAt).toBeDefined()
+    expect(await board.listDiscussions()).toHaveLength(1)
+  })
+
   it('architect 核对后切换：下一阶段变 active，时间线记「自动进入（autoAdvance）」', async () => {
     await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active', autoAdvance: true })
     await board.createPhase({ title: '二', goal: 'g', actor: 'a' })
