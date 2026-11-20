@@ -44,6 +44,18 @@ describe('renderPrompt', () => {
     }
   })
 
+  it('界面任务的 e2e 规则：reviewer 合并前跑、worker 提交前跑，只用无打扰模式（TK-188）', () => {
+    const reviewer = renderPrompt('reviewer', vars)
+    expect(reviewer).toContain('volta run yarn e2e')
+    expect(reviewer).toContain('src/renderer/**')
+    expect(reviewer).toContain('src/preload/**')
+    expect(reviewer).toContain('不要')
+    expect(reviewer).toContain('E2E_HEADED=1')
+    const worker = renderPrompt('worker-1', vars)
+    expect(worker).toContain('volta run yarn e2e')
+    expect(worker).toContain('截图路径')
+  })
+
   it('worker-2 uses worker template', () => {
     const out = renderPrompt('worker-2', vars)
     expect(out).toContain('# 角色：worker')
