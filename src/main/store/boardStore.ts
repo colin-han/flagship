@@ -636,7 +636,7 @@ export class BoardStore {
   async escalateTask(id: string, actor: string, input: { reason: string; complexity?: Complexity; clarity?: Clarity }): Promise<Task> {
     const reason = input.reason.trim()
     if (!reason) throw new Error('升档必须说明原因')
-    return withLock(this.lockFile, async () => {
+    const escalated = await withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
       if (doc.status !== 'in_progress' && doc.status !== 'rejected') throw new Error(`任务 ${id} 当前是 ${doc.status}，只有执行中 / 被打回的任务可以升档`)
       const fromC = doc.complexity ?? DEFAULT_COMPLEXITY
@@ -656,8 +656,9 @@ export class BoardStore {
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc)
       await this.events.append({ actor, kind: 'task_updated', ref: id, text: `升档 ${id}：${requirementText(doc)}（${reason}）` })
-      return this.afterChange(doc)
+      return doc
     })
+    return this.afterChange(escalated)
   }
 
   /**

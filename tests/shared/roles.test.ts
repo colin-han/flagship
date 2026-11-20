@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isWorker, roleGroup, taskFilterSummary, validateWorkerName } from '../../src/shared/roles'
+import { isWorker, roleGroup, validateWorkerName } from '../../src/shared/roles'
 
 describe('isWorker', () => {
   it('显式 kind=worker，或旧配置里的 worker-N（无 kind）', () => {
@@ -35,14 +35,5 @@ describe('validateWorkerName', () => {
   it('保留名与重名被拒绝', () => {
     for (const n of ['triage', 'architect', 'reviewer', 'task-manager', 'worker-manager']) expect(validateWorkerName(n, [])).toContain('保留名')
     expect(validateWorkerName('worker-1', existing)).toContain('已存在')
-  })
-})
-
-describe('taskFilterSummary', () => {
-  it('取首个非空行并截断；空返回 undefined', () => {
-    expect(taskFilterSummary('\n  只做界面\n第二行')).toBe('只做界面')
-    expect(taskFilterSummary('x'.repeat(70), 10)).toBe(`${'x'.repeat(10)}…`)
-    expect(taskFilterSummary('  \n ')).toBeUndefined()
-    expect(taskFilterSummary(undefined)).toBeUndefined()
   })
 })

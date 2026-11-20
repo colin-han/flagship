@@ -262,7 +262,6 @@ export class AppController {
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
       discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
       remindAnswered: (slug, d, minutes) => this.contexts.get(slug)?.bridge.discussionAnsweredReminder(d, minutes),
-      updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.patrol.branchMerged(slug, branch),
       branchCommitAt: (slug, branch) => this.patrol.branchCommitAt(slug, branch),

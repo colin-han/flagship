@@ -168,11 +168,6 @@ describe('SchedulerService', () => {
     expect((await svc.get('S-1')).cron).toBe('0 10 * * *')
   })
 
-  it('指定执行者写入生成的任务', async () => {
-    await svc.create({ ...input, task: { ...input.task, worker: 'p-worker' } })
-    expect((await svc.runNow('S-1', 'u')).task?.worker).toBe('p-worker')
-  })
-
   describe('名字（TK-149）', () => {
     it('缺省 s-<n>；可指定；格式 / 与会话或 watcher 重名 / 与其他计划任务重名都被拒绝', async () => {
       expect((await svc.create(input)).name).toBe('s-1')

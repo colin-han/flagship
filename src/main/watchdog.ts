@@ -65,7 +65,6 @@ export interface WatchdogDeps {
   /** 项目的全部任务（任务状态一致性巡检；缺省则不巡检任务） */
   tasks?: (slug: string) => Promise<Task[]>
   /** 以 actor 身份修改任务状态并追加进展记录（自动修正用） */
-  updateTask?: (slug: string, id: string, patch: { status: 'in_progress'; note: string }, actor: string) => Promise<void>
   /** 在任务上追加一条备注（告警留痕） */
   noteTask?: (slug: string, id: string, note: string, actor: string) => Promise<void>
   /** 任务分支上、主工作分支没有的最新提交时间（毫秒）；没有自己的提交 / 分支不存在返回 undefined（疑似僵尸任务判定用，TK-146） */
@@ -122,7 +121,7 @@ const MIN = 60_000
 /**
  * 会话异常巡检：
  * 卡住（busy 很久且 PTY 长时间无输出）、意外离线 / 失败、MCP 服务无响应、reviewer 集成目录长时间不干净 —— 只告警。
- * 任务状态一致性（TK-49）：只有一种确定无误的情况会自动修正（claimed 超时且负责人 busy → in_progress），其余只告警、不改状态。
+ * 任务状态一致性（TK-49）：只告警、不改状态（D-32 起 claimed 已废弃，原自动修正已移除）。
  */
 export class Watchdog {
   private readonly busySince = new Map<string, number>()

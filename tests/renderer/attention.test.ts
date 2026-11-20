@@ -79,10 +79,9 @@ describe('sortTasks', () => {
       task('TK-3', 'review'),
       task('TK-4', 'in_progress'),
       task('TK-5', 'cancelled'),
-      task('TK-6', 'rejected'),
-      task('TK-7', 'claimed')
+      task('TK-6', 'rejected')
     ])
-    expect(out.map((t) => t.id)).toEqual(['TK-3', 'TK-6', 'TK-4', 'TK-7', 'TK-2', 'TK-1', 'TK-5'])
+    expect(out.map((t) => t.id)).toEqual(['TK-3', 'TK-6', 'TK-4', 'TK-2', 'TK-1', 'TK-5'])
   })
 
   it('orders by priority then creation time within a status', () => {
@@ -120,8 +119,8 @@ describe('isStalled', () => {
     expect(isStalled(taskAt('TK-1', 'review', 10 * MIN), NOW)).toBe(false)
   })
 
-  it('claimed / in_progress / rejected 超过 2 小时未更新视为停滞', () => {
-    for (const status of ['claimed', 'in_progress', 'rejected'] as const) {
+  it('in_progress / rejected 超过 2 小时未更新视为停滞', () => {
+    for (const status of ['in_progress', 'rejected'] as const) {
       expect(isStalled(taskAt('TK-1', status, STALL_ACTIVE_MS), NOW)).toBe(false)
       expect(isStalled(taskAt('TK-1', status, STALL_ACTIVE_MS + MIN), NOW)).toBe(true)
       // 45 分钟对这些状态不算停滞
@@ -153,7 +152,7 @@ describe('停滞任务的关注与排序', () => {
         taskAt('TK-2', 'in_progress', 3 * 60 * MIN, 'P2'),
         taskAt('TK-3', 'in_progress', 3 * 60 * MIN, 'P1'),
         taskAt('TK-4', 'review', 1 * MIN),
-        taskAt('TK-5', 'claimed', 5 * 60 * MIN)
+        taskAt('TK-5', 'todo', 5 * 60 * MIN)
       ],
       NOW
     )

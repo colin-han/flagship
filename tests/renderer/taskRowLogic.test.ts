@@ -38,22 +38,20 @@ describe('mainStatusOf：每个任务一个主状态', () => {
     expect(st(task('TK-1', 'rejected', { rejectionCount: 3 })).tone).toBe('alert')
     expect(st(task('TK-1', 'in_progress', { updatedAt: at(5 * 60 * MIN) })).tone).toBe('alert')
   })
-  it('merged：设置了发布分支为待发布，否则已完成；displayStatus 让历史 claimed 显示执行中', () => {
+  it('merged：设置了发布分支为待发布，否则已完成', () => {
     expect(st(task('TK-1', 'merged'), true).label).toBe('待发布')
     expect(st(task('TK-1', 'merged'), false).label).toBe('已完成')
-    expect(mainStatusOf(task('TK-1', 'claimed'), 'in_progress', NOW, false).label).toBe('执行中')
+    expect(mainStatusOf(task('TK-1', 'in_progress'), 'in_progress', NOW, false).label).toBe('执行中')
   })
 })
 
-describe('执行者：负责人与指定执行者合并为一处短名', () => {
+describe('执行者：负责人短名', () => {
   it('短名去掉项目前缀', () => {
     expect(shortSessionName('flagship-worker-ui')).toBe('worker-ui')
     expect(shortSessionName('solo')).toBe('solo')
   })
-  it('有负责人显示负责人（tooltip 里两者不同时都写）；只有指定执行者加 → 前缀', () => {
-    expect(executorOf({ assignee: 'flagship-worker-ui', worker: 'flagship-worker-ui' })).toEqual({ text: 'worker-ui', title: '负责人 flagship-worker-ui', designated: false })
-    expect(executorOf({ assignee: 'flagship-worker-1', worker: 'flagship-worker-ui' })?.title).toBe('负责人 flagship-worker-1；指定执行者 flagship-worker-ui')
-    expect(executorOf({ worker: 'flagship-worker-ui' })).toMatchObject({ text: '→ worker-ui', designated: true })
+  it('有负责人显示负责人短名，没有则为空', () => {
+    expect(executorOf({ assignee: 'flagship-worker-ui' })).toEqual({ text: 'worker-ui', title: '负责人 flagship-worker-ui' })
     expect(executorOf({})).toBeNull()
   })
 })
@@ -77,7 +75,7 @@ describe('组内排序：状态档 → 优先级 → 任务号倒序', () => {
     expect(sortOpenTasks(tasks, NOW).map((t) => t.id)).toEqual(['TK-2', 'TK-10', 'TK-9', 'TK-3'])
     expect(tasks).toEqual(copy)
     expect(taskNumber('TK-199')).toBe(199)
-    expect(openRank(task('TK-1', 'claimed'), NOW)).toBe(1)
+    expect(openRank(task('TK-1', 'in_progress'), NOW)).toBe(1)
   })
 })
 

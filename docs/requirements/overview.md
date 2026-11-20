@@ -82,7 +82,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | merged | 设置了 release branch 时显示"**待发布**"，否则显示"已完成" | 已合并到主工作分支 |
 | released | 已完成 | 合并提交已进入 release branch，由 app 按 git 自动判定，agent 不能手动设置（TK-67） |
 | done | 已完成 | 无分支任务（发布、导入等），从未进入 review（TK-35） |
-| todo（已暂停） | 已暂停 | **释放**：in_progress / rejected → todo，必须附原因；保留分支与指定执行者，可设 `notBefore`（此前调度不派）；再次认领沿用原分支；不计入"同时多个进行中"（TK-88） |
+| todo（已暂停） | 已暂停 | **释放**：in_progress / rejected → todo，必须附原因；保留分支，记原负责人（派单时优先派回，最多等 15 分钟），可设 `notBefore`（此前调度不派）；再次派单确认沿用原分支；不计入"同时多个进行中"（TK-88） |
 | 执行时段（任务字段 `schedule`） | ⏰ 窗口 | **TK-103**：`schedule = {window: "HH:MM-HH:MM"（每天重复，可跨午夜）, tz?}`，仅 task-manager / architect 可设。窗口外不派单（todo 进入窗口时触发一次调度）；窗口结束时若仍是 in_progress，app 向负责人注入暂停通知（5 分钟内找安全停点、提交、`task_update(todo)` 释放），10 分钟后仍未释放则告警并通知用户（不强制终止）；review 状态不处理。界面：任务条目 / 详情 / 左栏任务号旁显示 ⏰ 窗口，窗口外的 todo 标灰色"等待执行时段" |
 | cancelled | 已取消 | |
 
@@ -97,7 +97,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - 用户需要回答的问题一律走 `question_to_user` / 讨论，知会用 `message_to_user`（TK-30）。
 - **任务依赖**（TK-127，2026-11-17 用户定）：
   - 依赖写在结构化字段 `dependsOn`（任务号列表）里，系统会校验引用的任务是否存在、有没有自依赖或循环；
-  - 有依赖的任务**只能由 task-manager 在依赖全部满足（merged / released / done）后派单**，被派的 worker 才能认领，服务端强制；worker 不自行认领带 ⛓ 的任务；
+  - 有依赖的任务在依赖全部满足（merged / released / done）后才会被 app 派单（D-32），服务端强制；依赖未满足的任务不派、不可认领；
   - 依赖被取消或出现循环时，task-manager 上报 architect 裁决。
 - **发布授权**：发布默认由用户手动执行（D-9）。用户明确说"某任务完成后发布"时，architect 建发布任务并在合并后运行 `release.sh`；发布前须确认使用的是 develop 上最新的脚本。
 - **代码签名**（TK-117，详见 `docs/signing.md`）：用本机自签名证书 `Flagship Local Signing` 固定签名身份，macOS 隐私授权（网络卷等）跨版本保持。需要用户运行一次 `scripts/setup-signing.sh`；没有证书时回退为 ad-hoc 签名并警告。
@@ -105,7 +105,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 ### 3.2.4 计划任务 scheduler（TK-110、TK-111、TK-119）
 
 - 用户或 agent 要"定期做某事"时建计划任务，编号 `S-n`，用 5 段 cron 加可选时区（IANA）描述触发规则。存于 `<dataDir>/projects/<slug>/schedulers/`。为与任务的执行时段字段 `schedule` 区分，统一称 scheduler。
-- 到点按模板新建一个普通任务（标题附时间，`createdBy = scheduler:S-n`），交 task-manager 派单。
+- 到点按模板新建一个普通任务（标题附时间，`createdBy = scheduler:S-n`），由 app 按规则派单（D-32）。
 - `skipIfOpen`（默认开）：上次生成的任务还没结束就跳过本次。app 关闭期间错过的触发，启动时最多补跑一次。
 - MCP：`scheduler_create / list / get / update / run_now / delete`（delete 是归档）。triage 把"每天 / 每周…做某事"转给 task-manager（指令明确时）或 architect。
 - 界面：左栏 scheduler 分组；详情顶部是摘要卡（规则、状态、下次触发、操作），下面是设置、任务模板和运行记录表格。
