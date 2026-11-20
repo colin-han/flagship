@@ -6,7 +6,7 @@ import type { WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** SleepCostService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SleepCostServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'cost' | 'deps' | 'runWatchdog' | 'sleepGuard'>
+export type SleepCostServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'cost' | 'deps' | 'runWatchdog' | 'sleepGuard' | 'watchdog'>
 
 /** 阻止系统空闲休眠（TK-98）与成本统计（TK-72） */
 export class SleepCostService {
@@ -46,6 +46,7 @@ export class SleepCostService {
         .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `系统曾休眠约 ${minutes} 分钟，期间 agent 暂停；已恢复并触发一次巡检与调度` })
         .catch((e: unknown) => console.error('[休眠] 写入事件失败：', errMsg(e)))
     }
+    this.h.watchdog.noteSleep(sleptMs) // 先记下休眠时长，紧接的巡检就不会把它算进时长
     await this.h.runWatchdog()
     await this.h.checkDispatch()
     void this.h.sleepGuard.refresh()

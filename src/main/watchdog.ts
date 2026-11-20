@@ -55,6 +55,11 @@ export interface WatchdogReport {
 export interface WatchdogDeps {
   thresholds: WatchdogThresholds
   now?: () => number
+  /**
+   * 单调时钟（毫秒，系统休眠时不前进，如 performance.now）：与墙钟的差就是休眠时长（TK-256）。
+   * 不提供则不做休眠检测（测试默认；生产由 patrol 传入）。
+   */
+  monotonic?: () => number
   projects: () => WatchdogProject[]
   /** PTY 最近一次输出的时间（毫秒）；未挂载 / 从未输出返回 undefined */
   lastOutputAt: (sessionName: string) => number | undefined
@@ -125,13 +130,16 @@ const MIN = 60_000
  * 卡住（busy 很久且 PTY 长时间无输出）、意外离线 / 失败、MCP 服务无响应、reviewer 集成目录长时间不干净 —— 只告警。
  * 任务状态一致性（TK-49）：只告警、不改状态（D-32 起 claimed 已废弃，原自动修正已移除）。
  */
+/** 墙钟比单调时钟多走超过这么久才算休眠（容忍定时器抖动与时钟微调）。 */
+const SLEEP_DETECT_MS = 10_000
+
 export class Watchdog {
   private readonly busySince = new Map<string, number>()
 
   /** 已忙碌达到"可能卡住"门槛的会话：判断卡住靠终端输出，这些会话需要保持终端挂载（TK-116）。 */
   longBusy(now: number = Date.now()): Set<string> {
     const min = this.deps.thresholds.stuckBusyMin * MIN
-    return new Set([...this.busySince].filter(([, since]) => now - since >= min).map(([name]) => name))
+    return new Set([...this.busySince].filter(([, since]) => this.awake(since, now) >= min).map(([name]) => name))
   }
   private readonly offlineSince = new Map<string, number>()
   private readonly dirtySince = new Map<string, number>()
@@ -149,6 +157,10 @@ export class Watchdog {
   private readonly answeredReminded = new Set<string>()
   /** 已向 task-manager 提示过的疑似僵尸任务（slug:id → 时间）：6 小时内不重复；不再疑似后清除 */
   private readonly zombieNotified = new Map<string, number>()
+  /** 检测到的系统休眠区间 [起, 止]（墙钟毫秒，已合并重叠）：所有“已持续多久”的判断都从中扣除，休眠不算时长（TK-256）。 */
+  private sleeps: Array<[number, number]> = []
+  private lastTickAt: number | undefined
+  private lastMono: number | undefined
   private mcpFailures = 0
   private overloadSince: number | undefined
   /** 本轮各会话的长时间运行命令（合并长时间未完成的提示里要带上） */
@@ -160,14 +172,49 @@ export class Watchdog {
     return (this.deps.now ?? Date.now)()
   }
 
+  /** 记一段系统休眠（如 powerMonitor resume 报告的休眠时长）：此后的时长判断扣除它。 */
+  noteSleep(sleptMs: number): void {
+    const now = this.now()
+    this.addSleep(now - sleptMs, now)
+  }
+
+  private addSleep(from: number, to: number): void {
+    if (!(to > from)) return
+    const all = [...this.sleeps, [from, to] as [number, number]].sort((a, b) => a[0] - b[0])
+    const merged: Array<[number, number]> = []
+    for (const iv of all) {
+      const last = merged[merged.length - 1]
+      if (last && iv[0] <= last[1]) last[1] = Math.max(last[1], iv[1])
+      else merged.push([iv[0], iv[1]])
+    }
+    this.sleeps = merged.slice(-20)
+  }
+
+  /** 从 since 到 now 实际清醒的毫秒数：墙钟时长扣掉其间的系统休眠。 */
+  private awake(since: number, now: number): number {
+    let slept = 0
+    for (const [a, b] of this.sleeps) slept += Math.max(0, Math.min(b, now) - Math.max(a, since))
+    return Math.max(0, now - since - slept)
+  }
+
   async tick(): Promise<void> {
     const t = this.deps.thresholds
     if (!t.enabled) return
     const now = this.now()
+    // 时间跳变：墙钟比单调时钟多走的部分就是期间系统休眠的时长（DarkWake 时定时器会跑，powerMonitor 的 resume 不一定触发）
+    const mono = this.deps.monotonic?.()
+    if (mono !== undefined && this.lastTickAt !== undefined && this.lastMono !== undefined) {
+      const slept = now - this.lastTickAt - (mono - this.lastMono)
+      if (slept > SLEEP_DETECT_MS) this.addSleep(now - slept, now)
+    }
+    this.lastTickAt = now
+    this.lastMono = mono
     const projects = this.deps.projects()
     const mcpDown = await this.checkMcp(t)
     const activeAlerts = new Set<string>()
-    const procs = await this.snapshotProcesses()
+    const rawProcs = await this.snapshotProcesses()
+    // ps 的 etime 是墙钟时间：扣掉休眠，免得休眠期间的短命辅助进程被当成“长时间运行”
+    const procs = rawProcs?.map((x) => ({ ...x, elapsedMs: this.awake(now - x.elapsedMs, now) }))
     this.checkOverload(procs, now, t)
     for (const p of projects) {
       const problems: Problem[] = [...this.sessionProblems(p, now, t)]
@@ -232,7 +279,7 @@ export class Watchdog {
     for (const d of answered) {
       const key = `${slug}:${d.id}`
       if (this.answeredReminded.has(key)) continue
-      const age = now - Date.parse(d.updatedAt)
+      const age = this.awake(Date.parse(d.updatedAt), now)
       if (!Number.isFinite(age) || age < t.discussionAnsweredMin * MIN) continue
       this.answeredReminded.add(key)
       this.deps.remindAnswered(slug, d, Math.floor(age / MIN))
@@ -279,13 +326,13 @@ export class Watchdog {
       const key = `${p.slug}:${owner}`
       const since = this.ownerDownSince.get(key) ?? now
       this.ownerDownSince.set(key, since)
-      if (now - since < t.taskOwnerOfflineMin * MIN) continue
+      if (this.awake(since, now) < t.taskOwnerOfflineMin * MIN) continue
       const ids = tasks.filter((x) => (x.status === 'in_progress' || x.status === 'rejected') && x.assignee === owner).map((x) => x.id)
       problems.push({
         key: `task-owner-offline:${owner}`,
         session: owner,
         label: '任务负责人离线',
-        detail: `${owner} 已离线超过 ${Math.floor((now - since) / MIN)} 分钟，名下进行中 / 被打回的任务无人处理：${ids.join('、')}`,
+        detail: `${owner} 已离线超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟，名下进行中 / 被打回的任务无人处理：${ids.join('、')}`,
         taskIds: ids
       })
     }
@@ -319,7 +366,7 @@ export class Watchdog {
         const since = this.reviewMergedSince.get(mk) ?? now
         this.reviewMergedSince.set(mk, since)
         mergedInReview.add(mk)
-        if (now - since < t.taskReviewMergedMin * MIN) continue // 宽限期：reviewer 正常合并与记录 merge_result 之间
+        if (this.awake(since, now) < t.taskReviewMergedMin * MIN) continue // 宽限期：reviewer 正常合并与记录 merge_result 之间
         problems.push({
           key: `task-review-merged:${x.id}`,
           session: x.assignee ?? p.anchor,
@@ -329,7 +376,7 @@ export class Watchdog {
         })
         continue
       }
-      const age = now - Date.parse(x.updatedAt)
+      const age = this.awake(Date.parse(x.updatedAt), now)
       if (Number.isFinite(age) && age >= t.taskReviewStaleMin * MIN) {
         problems.push({
           key: `task-review-stale:${x.id}`,
@@ -420,19 +467,19 @@ export class Watchdog {
         if (!this.offlineSince.has(s.name)) this.offlineSince.set(s.name, now)
       } else this.offlineSince.delete(s.name)
 
-      const busyFor = this.busySince.has(s.name) ? now - (this.busySince.get(s.name) as number) : 0
+      const busyFor = this.busySince.has(s.name) ? this.awake(this.busySince.get(s.name) as number, now) : 0
       const last = this.deps.lastOutputAt(s.name)
-      const stuck = s.status === 'busy' && busyFor >= t.stuckBusyMin * MIN && last !== undefined && now - last >= t.stuckSilentMin * MIN
-      this.deps.setStuck?.(p.slug, s.name, stuck && last !== undefined ? Math.floor((now - last) / MIN) : undefined)
+      const stuck = s.status === 'busy' && busyFor >= t.stuckBusyMin * MIN && last !== undefined && this.awake(last, now) >= t.stuckSilentMin * MIN
+      this.deps.setStuck?.(p.slug, s.name, stuck && last !== undefined ? Math.floor(this.awake(last, now) / MIN) : undefined)
       if (stuck && last !== undefined) {
         yield {
           key: `stuck:${s.name}`,
           session: s.name,
           label: '可能卡住',
-          detail: `已忙碌 ${Math.floor(busyFor / MIN)} 分钟，且 ${Math.floor((now - last) / MIN)} 分钟没有任何输出`
+          detail: `已忙碌 ${Math.floor(busyFor / MIN)} 分钟，且 ${Math.floor(this.awake(last, now) / MIN)} 分钟没有任何输出`
         }
       }
-      const downFor = this.offlineSince.has(s.name) ? now - (this.offlineSince.get(s.name) as number) : 0
+      const downFor = this.offlineSince.has(s.name) ? this.awake(this.offlineSince.get(s.name) as number, now) : 0
       if (down && downFor >= t.offlineMin * MIN) {
         yield {
           key: `offline:${s.name}`,
@@ -488,8 +535,9 @@ export class Watchdog {
       return
     }
     this.overloadSince ??= now
-    const minutes = Math.floor((now - this.overloadSince) / MIN)
-    if (now - this.overloadSince < t.overloadMin * MIN) return
+    const overFor = this.awake(this.overloadSince, now)
+    const minutes = Math.floor(overFor / MIN)
+    if (overFor < t.overloadMin * MIN) return
     this.deps.setOverload({ load: Math.round(load1 * 10) / 10, cores, minutes, top: procs ? topCpu(procs, 5) : [] })
   }
 
@@ -513,7 +561,7 @@ export class Watchdog {
       const reviewTasks = this.deps.tasks ? (await this.deps.tasks(p.slug)).filter((x) => x.status === 'review') : []
       if (reviewTasks.length > 0) {
         this.dirtySince.delete(key)
-        const minutes = Math.max(0, Math.floor((now - mergeAt) / MIN))
+        const minutes = Math.floor(this.awake(mergeAt, now) / MIN)
         const taskId = reviewTasks[0].id
         this.deps.setMerging?.(p.slug, reviewer.name, { taskId, minutes })
         if (minutes < t.mergeStaleMin) return undefined
@@ -529,12 +577,12 @@ export class Watchdog {
     this.deps.setMerging?.(p.slug, reviewer.name, undefined)
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)
-    if (now - since < t.dirtyMin * MIN) return undefined
+    if (this.awake(since, now) < t.dirtyMin * MIN) return undefined
     return {
       key,
       session: reviewer.name,
       label: '集成目录不干净',
-      detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor((now - since) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）`
+      detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）`
     }
   }
 

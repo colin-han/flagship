@@ -261,7 +261,8 @@ export class AppController {
       onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
     })
     this.watchdog = new Watchdog({
-      ...(deps.watchdogNow ? { now: deps.watchdogNow } : {}),
+      // 注入了假时钟（测试）就不做休眠检测；真实运行用单调时钟（休眠时不前进）与墙钟之差算休眠时长（TK-256）
+      ...(deps.watchdogNow ? { now: deps.watchdogNow } : { monotonic: () => performance.now() }),
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
         [...this.contexts.values()]
