@@ -1032,6 +1032,34 @@ describe('路线图阶段 MCP 工具（TK-182）', () => {
     expect((await board.getPhase('P-1')).status).toBe('active')
   })
 
+  it('phase_create / phase_update 的 tasks 参数：批量归属、各任务进展记录各加一条；不存在的任务号整体拒绝（TK-231）', async () => {
+    const arch = await connect('p-architect')
+    const a = await board.createTask({ title: 'a', body: 'b', priority: 'P1', createdBy: 'pm' })
+    const b = await board.createTask({ title: 'b', body: 'b', priority: 'P1', createdBy: 'pm' })
+    const c = await board.createTask({ title: 'c', body: 'b', priority: 'P1', createdBy: 'pm' })
+    // 任务号不存在：整体拒绝，阶段也不创建
+    const bad = await call(arch, 'phase_create', { title: '坏', tasks: [a.id, 'TK-999'] })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('任务不存在：TK-999')
+    expect(await board.listPhases()).toHaveLength(0)
+    expect((await board.getTask(a.id)).phase).toBeUndefined()
+    // 建阶段时顺带归属
+    const ok = await call(arch, 'phase_create', { title: '好', tasks: [a.id, b.id, a.id] })
+    expect(ok.isError).toBeFalsy()
+    expect(ok.content[0].text).toContain(`归属到 P-1：${a.id}、${b.id}`)
+    expect((await board.getTask(a.id)).phase).toBe('P-1')
+    expect((await board.getTask(a.id)).body).toMatch(/阶段 无（随时） → P-1/)
+    // 没传 tasks：提示阶段下还没有任务
+    expect((await call(arch, 'phase_create', { title: '空' })).content[0].text).toContain('阶段下还没有任务')
+    // phase_update 批量归属：已在该阶段的跳过
+    const upd = await call(arch, 'phase_update', { id: 'P-1', tasks: [b.id, c.id] })
+    expect(upd.content[0].text).toContain(`归属到 P-1：${c.id}（本来就在该阶段：${b.id}）`)
+    expect((await board.getTask(c.id)).phase).toBe('P-1')
+    // 权限：非 architect / task-manager 不能用
+    const w = await connect('p-worker')
+    expect((await call(w, 'phase_update', { id: 'P-1', tasks: [c.id] })).isError).toBe(true)
+  })
+
   it('同时只能有一个 active：第二个 active 被拒绝；完成第一个后可开始下一个', async () => {
     const arch = await connect('p-architect')
     await call(arch, 'phase_create', { title: '一', status: 'active' })

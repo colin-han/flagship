@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Phase } from '@shared/types'
-import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases } from '@shared/phases'
+import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@shared/phases'
 import { useStore } from '../store'
 import { completionPrompt, phaseActions, progressPercent, reorderPatches, startDisabledReason } from '../phaseLogic'
 import { TASK_STATUS_LABEL } from './labels'
@@ -86,6 +86,8 @@ function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: reado
   const startBlocked = act.start ? startDisabledReason(phase, phases) : null
   const stats = phaseSummaryStats(phase.id, tasks)
   const own = tasks.filter((t) => t.phase === phase.id)
+  const mentioned = phase.status === 'archived' || phase.status === 'done' ? [] : unassignedMentions(phase, tasks)
+  const emptyActive = phase.status === 'active' && own.length === 0
 
   const run = async (fn: () => Promise<unknown>): Promise<void> => {
     setBusy(true)
@@ -115,6 +117,11 @@ function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: reado
         <span className={`tag phase-tag-${phase.status}`} data-testid="phase-status">
           {PHASE_STATUS_LABEL[phase.status]}
         </span>
+        {emptyActive ? (
+          <span className="tag phase-empty-warn" data-testid="phase-empty-warn" title="进行中的阶段没有任何任务：任务可能没归属到阶段（task_update 的 phase / phase_update 的 tasks）">
+            ⚠ 没有任务
+          </span>
+        ) : null}
         {phase.targetDate ? <span className="hint" title="目标日期">🎯 {phase.targetDate}</span> : null}
         <span className="phase-move">
           <button type="button" className="btn small" aria-label={`上移 ${phase.id}`} title="上移" disabled={busy || first} onClick={() => void move(-1)}>
@@ -182,7 +189,34 @@ function PhaseCard({ phase, phases, first, last }: { phase: Phase; phases: reado
                 {phase.summary?.trim() ? <Markdown>{phase.summary}</Markdown> : null}
               </div>
               <div className="field-label">任务（{own.length}）</div>
-              {own.length === 0 ? <div className="hint">还没有任务属于这个阶段</div> : null}
+              {own.length === 0 ? <div className={`hint${emptyActive ? ' phase-empty-warn' : ''}`} data-testid="phase-empty">此阶段还没有任务</div> : null}
+              {mentioned.length > 0 ? (
+                <div className="phase-mentioned" data-testid="phase-mentioned">
+                  <div className="field-label">正文提到但未归属（{mentioned.length}）</div>
+                  {mentioned.map((t) => (
+                    <div key={t.id} className="phase-task">
+                      <button type="button" className="link-btn mono" onClick={() => openDetail(t.id)}>{t.id}</button>
+                      <span className="phase-task-title">{t.title}{t.phase ? `（现属 ${t.phase}）` : ''}</span>
+                      <button type="button" className="btn small" disabled={busy} onClick={() => void run(() => window.flagship.setTaskPhase(t.id, phase.id))} data-testid={`assign-${t.id}`}>
+                        归属
+                      </button>
+                    </div>
+                  ))}
+                  <div className="row actions">
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={busy}
+                      onClick={() => void run(async () => {
+                        for (const t of mentioned) await window.flagship.setTaskPhase(t.id, phase.id)
+                      })}
+                      data-testid="assign-all"
+                    >
+                      全部归属到 {phase.id}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               {own.map((t) => (
                 <div key={t.id} className="phase-task">
                   <button type="button" className="link-btn mono" onClick={() => openDetail(t.id)}>{t.id}</button>

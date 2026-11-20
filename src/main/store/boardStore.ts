@@ -425,6 +425,35 @@ export class BoardStore {
     })
   }
 
+  /** 批量归属前的校验：整理任务号（去重、去空白）；有不存在的任务号就整体拒绝（不做部分归属）。 */
+  async validateTaskIds(ids: readonly string[]): Promise<string[]> {
+    const uniq = [...new Set(ids.map((x) => x.trim()).filter((x) => x !== ''))]
+    const known = new Set((await this.listTasks()).map((t) => t.id))
+    const missing = uniq.filter((id) => !known.has(id))
+    if (missing.length > 0) throw new Error(`任务不存在：${missing.join('、')}（整体未执行，请核对任务号）`)
+    return uniq
+  }
+
+  /**
+   * 把任务批量归属到阶段（TK-231）：每个任务的 phase 设为该阶段，进展记录各追加一条「阶段 … → P-n」。
+   * 已在该阶段的任务跳过。任务号须全部存在（先校验）。返回实际挪动的与本来就在该阶段的任务号。
+   */
+  async assignTasksToPhase(phaseId: string, ids: readonly string[], actor: string): Promise<{ moved: string[]; already: string[] }> {
+    await this.getPhase(phaseId)
+    const list = await this.validateTaskIds(ids)
+    const moved: string[] = []
+    const already: string[] = []
+    for (const id of list) {
+      if ((await this.getTask(id)).phase === phaseId) {
+        already.push(id)
+        continue
+      }
+      await this.updateTask(id, actor, { phase: phaseId })
+      moved.push(id)
+    }
+    return { moved, already }
+  }
+
   /** 同一时间最多一个 active 阶段：已有别的 active 阶段则拒绝，并提示先完成它。 */
   private assertNoOtherActive(phases: readonly Phase[], selfId: string | undefined): void {
     const other = phases.find((p) => p.status === 'active' && p.id !== selfId)

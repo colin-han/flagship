@@ -52,7 +52,7 @@
 | `task_create(title, body, priority, complexity, clarity, expedite?, phase?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`；**`complexity`（low / medium / high）与 `clarity`（clear / judgment）必填**，决定最低 worker 档位；`expedite` = 用户在等的小改动（与 low 合用走快速通道）。不能指定执行者，由 app 按规则派单 |
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |
 | `phase_list(status?)` / `phase_get(id)` | 路线图阶段（P-n）：列表与进度 / 全文（目标、阶段内任务、计划内完成 vs 计划外插入统计、总结）；所有角色可读 |
-| `phase_create(title, goal?, order?, status?, targetDate?)` / `phase_update(id, …)` | 创建 / 修改阶段（status 切换 planned→active→done；同时最多一个 active）；**仅 architect / task-manager**，triage 不能写 |
+| `phase_create(title, goal?, order?, status?, targetDate?, tasks?)` / `phase_update(id, …, tasks?)` | 创建 / 修改阶段（status 切换 planned→active→done；同时最多一个 active）；`tasks`=TK-n 列表，把这些任务批量归属到该阶段（任务号不存在则整体拒绝）；**仅 architect / task-manager**，triage 不能写 |
 | `task_claim(id)` | **确认接受 app 派给你的任务**，返回服务端生成的任务分支名；不是派给你的任务会被拒绝，派单后 2 分钟内没确认会被收回改派 |
 | `task_escalate(id, reason, complexity?, clarity?)` | 升档：发现任务比声明的复杂时调高复杂度 / 确定性，任务释放回 todo（保留分支），由档位够格的 worker 接手 |
 | `task_update(id, status?, note?, priority?, title?, complexity?, clarity?, expedite?, phase?)` | 改任务状态（含 `done`）/ 优先级 / 标题 / 复杂度·确定性·expedite（仅 architect / task-manager），和/或追加进展记录 |

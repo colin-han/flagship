@@ -816,6 +816,9 @@ button, select, textarea { font: inherit; color: inherit; }
 .phase-body { display: flex; flex-direction: column; gap: 6px; }
 .phase-stats { display: flex; flex-direction: column; gap: 2px; }
 .phase-task { display: flex; align-items: center; gap: 8px; }
+.phase-empty-warn { color: var(--orange); }
+.tag.phase-empty-warn { border: 1px solid var(--orange); border-radius: 4px; padding: 0 6px; font-size: 12px; }
+.phase-mentioned { display: flex; flex-direction: column; gap: 4px; border-left: 2px solid var(--orange); padding-left: 8px; }
 .phase-task-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phase-form { display: flex; flex-direction: column; gap: 6px; }
 .phase-form label { display: flex; flex-direction: column; gap: 2px; }
