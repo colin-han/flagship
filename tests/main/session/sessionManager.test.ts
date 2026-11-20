@@ -676,6 +676,60 @@ describe('SessionManager', () => {
       expect(saved['flagship-worker-1'].sessionId).toBeUndefined()
       expect(saved['flagship-triage'].sessionId).toBe('old-triage') // 其他会话不受影响
     })
+
+    describe('freshOnNextStart（TK-218）', () => {
+      type Rec = Record<string, { sessionId?: string; freshOnNextStart?: boolean }>
+      const readRecs = async (): Promise<Rec> => JSON.parse(await readFile(sessionsFile(), 'utf8')) as Rec
+      const worker = (): StartSpec | undefined => starts.filter((x) => x.name === 'flagship-worker-1').at(-1)
+
+      it('置位后：重启 / 普通启动都以新会话启动，成功后清除标记', async () => {
+        for (const kind of ['restart', 'start'] as const) {
+          starts = []
+          await seedWithSession()
+          const m = make()
+          await m.markFreshOnNextStart('worker-1')
+          expect((await readRecs())['flagship-worker-1'].freshOnNextStart).toBe(true)
+          if (kind === 'restart') await m.restart('worker-1')
+          else await m.start('worker-1')
+          expect(worker()?.resumeSessionId).toBeUndefined()
+          expect(worker()?.initialPrompt).toBe('hello worker-1')
+          const saved = await readRecs()
+          expect(saved['flagship-worker-1'].sessionId).toBeUndefined()
+          expect(saved['flagship-worker-1'].freshOnNextStart).toBeUndefined()
+          expect(saved['flagship-triage'].sessionId).toBe('old-triage')
+        }
+      })
+
+      it('名下有进行中任务：保持 --resume 保留上下文，标记留到任务结束后', async () => {
+        await seedWithSession()
+        let active = true
+        const m = make({ hasActiveTasks: async () => active })
+        await m.markFreshOnNextStart('worker-1')
+        await m.restart('worker-1')
+        expect(worker()?.resumeSessionId).toBe('old-worker')
+        expect((await readRecs())['flagship-worker-1'].freshOnNextStart).toBe(true)
+        active = false
+        await m.restart('worker-1')
+        expect(worker()?.resumeSessionId).toBeUndefined()
+        expect((await readRecs())['flagship-worker-1'].freshOnNextStart).toBeUndefined()
+      })
+
+      it('启动失败时不清除标记', async () => {
+        await seedWithSession()
+        const m = make()
+        await m.markFreshOnNextStart('worker-1')
+        startError = new Error('boom')
+        await m.restart('worker-1')
+        expect((await readRecs())['flagship-worker-1'].freshOnNextStart).toBe(true)
+      })
+
+      it('没置位时不影响普通重启（仍恢复）', async () => {
+        await seedWithSession()
+        const m = make()
+        await m.restart('worker-1')
+        expect(worker()?.resumeSessionId).toBe('old-worker')
+      })
+    })
   })
 
   describe('提示词版本检测 (TK-55)', () => {
