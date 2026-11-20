@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
@@ -25,6 +25,11 @@ test.beforeAll(async () => {
   git('add', '.gitignore')
   git('commit', '-q', '-m', 'init')
   writeFileSync(join(repo, 'dirty.txt'), 'uncommitted\n')
+  // 本用例不验证 Claude Code 信任（见 existing-repo-onboarding.spec）：预先标记为已信任
+  const claudeJson = join(app.env.home, '.claude.json')
+  const cfg = JSON.parse(readFileSync(claudeJson, 'utf8')) as { projects?: Record<string, unknown> }
+  cfg.projects = { ...cfg.projects, [realpathSync(repo)]: { hasTrustDialogAccepted: true } }
+  writeFileSync(claudeJson, JSON.stringify(cfg))
 })
 
 // Playwright 要求 afterEach 第一个参数必须是对象解构（与其他 spec 一致）

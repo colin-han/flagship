@@ -42,6 +42,8 @@ export interface PreflightDeps {
   usedBy: (repoPath: string) => Promise<Array<{ slug: string; name: string }>>
   /** claude CLI 是否可用 / 已登录（调用方可缓存） */
   claude: () => Promise<PreflightFacts['claude']>
+  /** 只读检查仓库是否已被 Claude Code 信任，不信任时抛错（错误信息即修复提示）；不提供则不检查 */
+  trust?: (repoRoot: string) => Promise<void>
 }
 
 /** 只读收集事实；任何一步失败都按"不满足"处理，不抛错。 */
@@ -59,6 +61,12 @@ export async function collectFacts(input: PreflightInput, deps: PreflightDeps): 
   }
   base.isRepo = true
   const repoReal = await fs.realpath(root).catch(() => root)
+  if (deps.trust) {
+    base.trust = await deps.trust(root).then(
+      () => ({ ok: true }),
+      (e: unknown) => ({ ok: false, detail: e instanceof Error ? e.message : String(e) })
+    )
+  }
   try {
     await git(repoPath, ['rev-parse', '--verify', '--quiet', 'HEAD'])
     base.hasCommits = true

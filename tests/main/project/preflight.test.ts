@@ -90,6 +90,26 @@ describe('预检与补全（真实 git）', () => {
   )
 
   it(
+    '提供 trust 检查时：传入仓库根目录，失败信息作为提示（TK-248）',
+    async () => {
+      await git(repo, 'commit', '--allow-empty', '-m', 'init')
+      const seen: string[] = []
+      const items = await runPreflight(input(), {
+        ...deps,
+        trust: async (d) => {
+          seen.push(d)
+          throw new Error('尚未被 Claude Code 信任：请运行 claude')
+        }
+      })
+      expect(seen).toHaveLength(1)
+      expect(items.find((i) => i.id === 'trust')).toMatchObject({ level: 'error', detail: '尚未被 Claude Code 信任：请运行 claude' })
+      const ok = await runPreflight(input(), { ...deps, trust: async () => undefined })
+      expect(ok.find((i) => i.id === 'trust')?.level).toBe('ok')
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
     '同一仓库已被其他项目使用时警告',
     async () => {
       await git(repo, 'commit', '--allow-empty', '-m', 'init')

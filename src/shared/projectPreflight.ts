@@ -17,7 +17,7 @@ export interface PreflightFix {
 }
 
 export interface PreflightItem {
-  id: 'repo' | 'commits' | 'clean' | 'mainBranch' | 'releaseBranch' | 'gitignore' | 'claudeMd' | 'duplicate' | 'claude'
+  id: 'repo' | 'commits' | 'clean' | 'mainBranch' | 'releaseBranch' | 'gitignore' | 'claudeMd' | 'duplicate' | 'trust' | 'claude'
   level: PreflightLevel
   title: string
   /** 修复建议 / 补充说明 */
@@ -52,6 +52,8 @@ export interface PreflightFacts {
   /** 已使用同一仓库路径的其他 Flagship 项目 */
   usedBy: Array<{ slug: string; name: string }>
   claude: { available: boolean; loggedIn?: boolean; detail?: string }
+  /** 仓库是否已被 Claude Code 信任（只读检查 ~/.claude.json，TK-248）；undefined = 没检查（不是仓库等） */
+  trust?: { ok: boolean; detail?: string }
 }
 
 /** 与 createProject 校验共用的措辞（含修复建议）。 */
@@ -160,6 +162,14 @@ export function evaluatePreflight(facts: PreflightFacts, input: PreflightInput):
       title: `该仓库已被项目 ${facts.usedBy.map((p) => p.name || p.slug).join('、')} 使用`,
       detail: '同一仓库建多个项目时，任务分支名可能冲突、worktree 目录也要错开；确认是有意为之再继续'
     })
+  }
+  if (facts.trust) {
+    // 创建项目时会做同样的检查（createProject → ensureTrusted），这里提前告诉用户，而不是点了创建才报错
+    items.push(
+      facts.trust.ok
+        ? { id: 'trust', level: 'ok', title: '仓库已被 Claude Code 信任' }
+        : { id: 'trust', level: 'error', title: '仓库尚未被 Claude Code 信任', detail: facts.trust.detail ?? '请在仓库目录运行一次 claude 并接受信任提示，然后重新检查' }
+    )
   }
   items.push(claudeItem(facts))
   return items
