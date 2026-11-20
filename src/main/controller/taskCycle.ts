@@ -193,8 +193,14 @@ export class TaskCycleService {
   private async notifyPhaseComplete(ctx: ProjectContext): Promise<void> {
     const phases = await ctx.board.listPhases()
     const active = phases.find((p) => p.status === 'active')
-    if (!active || active.completionNotifiedAt) return
+    if (!active) return
     const tasks = await ctx.board.listTasks()
+    if (active.completionNotifiedAt) {
+      // autoAdvance 阶段核对后 architect 发现未达标、在本阶段补了新任务（TK-237）：阶段又有未结束的任务，
+      // 清掉"已通知"标记，等这些任务全部结束后再次注入核对事件（开关关闭的阶段保持只通知一次）
+      if (active.autoAdvance && !isPhaseComplete(active.id, tasks)) await ctx.board.updatePhase(active.id, APP_EVENT_ACTOR, { completionNotifiedAt: null })
+      return
+    }
     if (!isPhaseComplete(active.id, tasks)) return
     const next = sortPhases(phases).find((p) => p.status === 'planned')
     const { finished: done, total } = phaseProgress(active.id, tasks)
