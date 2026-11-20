@@ -46,6 +46,12 @@ export interface FlagshipApi {
   projectPreflight(req: PreflightRequest): Promise<import('../projectPreflight').PreflightItem[]>
   /** 执行用户勾选的修复（建分支 / 补 .gitignore / 生成 CLAUDE.md），不提交不推送；返回逐项结果 */
   projectApplyFixes(req: ApplyFixesRequest): Promise<string[]>
+  /** 「去信任」（TK-254）：在仓库里拉起交互式 claude 的临时终端；已信任则直接返回 trusted、不拉起 */
+  trustTerminalStart(repoPath: string, cols: number, rows: number): Promise<import('../types').TrustTerminalStart>
+  trustTerminalWrite(id: string, data: string): Promise<void>
+  trustTerminalResize(id: string, cols: number, rows: number): Promise<void>
+  /** 关闭临时终端（结束进程）；结果经 onTrustTerminalEnd 推送 */
+  trustTerminalStop(id: string): Promise<void>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>
@@ -280,6 +286,9 @@ export interface FlagshipApi {
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
+  onTrustTerminalData(cb: (id: string, chunk: string) => void): Unsubscribe
+  /** 临时终端结束（检测到信任 / 进程退出 / 用户关闭），进程已清理 */
+  onTrustTerminalEnd(cb: (id: string, end: import('../types').TrustTerminalEnd) => void): Unsubscribe
   onBoardChanged(cb: () => void): Unsubscribe
   onAppError(cb: (message: string) => void): Unsubscribe
   /** 本窗口打开（或切换到）项目后推送；不会推送其他窗口的项目变化。 */
