@@ -10,6 +10,7 @@ import {
   DRAWER_WIDTH_KEY,
   loadDrawerRatio,
   parseStoredRatio,
+  shouldCloseDrawerOnMainFocus,
   parseStoredWidth,
   ratioOfWidth,
   widthFromRatio,
@@ -172,5 +173,14 @@ describe('TK-134 贴右栏弹出', () => {
   it('覆盖模式仍按 TK-26：只有条目等入口不收起', () => {
     expect(shouldCloseOnOutsideMouseDown(el('.board-slot'), false)).toBe(true)
     expect(shouldCloseOnOutsideMouseDown(el('.board-slot .item'), false)).toBe(false)
+  })
+})
+
+describe('shouldCloseDrawerOnMainFocus（TK-196）', () => {
+  it('面板开着（任意详情引用：讨论 / 任务 / watcher / scheduler / Roadmap）时关闭', () => {
+    for (const ref of ['D-1', 'TK-2', 'S-3', 'watcher:health-watcher', 'roadmap', 'git:remote']) expect(shouldCloseDrawerOnMainFocus(ref)).toBe(true)
+  })
+  it('面板没开：什么都不做', () => {
+    expect(shouldCloseDrawerOnMainFocus(null)).toBe(false)
   })
 })
