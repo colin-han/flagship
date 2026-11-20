@@ -67,6 +67,7 @@ export const IPC = {
   openLogs: 'flagship:openLogs',
   addWorker: 'flagship:addWorker',
   updateSession: 'flagship:updateSession',
+  setWorkerDisabled: 'flagship:setWorkerDisabled',
   removeWorker: 'flagship:removeWorker',
   rerunWorktreeSetup: 'flagship:rerunWorktreeSetup',
   getSettings: 'flagship:getSettings',

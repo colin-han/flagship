@@ -90,6 +90,8 @@ export interface DispatchWorkerState {
   stale?: boolean
   /** 刚被收回过任务 / 唤醒失败：暂不可用 */
   unavailable?: boolean
+  /** 被临时禁用（TK-215）：不参与派单，也不计入预留名额的 N */
+  disabled?: boolean
   /** 变为空闲的时间（ms）：越早越优先；缺省按 0 */
   idleSince?: number
 }
@@ -132,7 +134,10 @@ export function notReadyReason(t: Task, all: readonly Task[], now: number, phase
 
 /** 一轮派单计划（纯函数）：按 dispatch.md 第 4 节的排序、档位、亲和、预留名额与并发上限匹配。 */
 export function planDispatch(input: DispatchInput): DispatchPlan {
-  const { now, tasks, phases, workers } = input
+  const { now, tasks, phases } = input
+  // 被禁用的 worker 不参与派单与预留名额的 N（TK-215）；只在算等待原因时用来提示
+  const workers = input.workers.filter((w) => !w.disabled)
+  const disabledWorkers = input.workers.filter((w) => w.disabled)
   const waits: Record<string, string> = {}
   const assignments: Assignment[] = []
   const todos = tasks.filter((t) => t.status === 'todo')
@@ -154,6 +159,11 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   let ordinaryActive = occupying.filter((t) => !isFastLane(t)).length
 
   for (const t of ready) {
+    if (workers.length === 0) {
+      // 没有未禁用的 worker：有被禁用且够格的就说明是禁用造成的
+      waits[t.id] = disabledWorkers.some((w) => tierRank(w.tier) >= tierRank(minTier(t))) ? '够格的 worker 都已禁用' : '没有可用的 worker'
+      continue
+    }
     if (active >= limit) {
       waits[t.id] = `已达并发上限（${limit}）`
       continue
@@ -186,7 +196,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
       if (pick) how = pick.tier === need ? '刚好够格' : '借用更高档位'
     }
     if (!pick) {
-      waits[t.id] = free.length === 0 ? '没有空闲 worker' : `需要${TIER_LABEL[need]}档位，${TIER_LABEL[need]}档位及以上都在忙或不可用`
+      waits[t.id] = workers.every((w) => tierRank(w.tier) < tierRank(need)) && disabledWorkers.some((w) => tierRank(w.tier) >= tierRank(need)) ? '够格的 worker 都已禁用' : free.length === 0 ? '没有空闲 worker' : `需要${TIER_LABEL[need]}档位，${TIER_LABEL[need]}档位及以上都在忙或不可用`
       continue
     }
     free.splice(free.indexOf(pick), 1)

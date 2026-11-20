@@ -41,7 +41,8 @@
 | `project_peers()` / `input_move(inputSeq, project)` | 仅 triage：列出其他已打开项目 / 把用户输入移到另一个项目 |
 | `session_wake(names)` | 唤醒休眠（dormant）会话并等到可收消息；**给 dormant 会话 SendMessage 前必须先调用** |
 | `agent_list()` | 实时列出全部会话：角色、会话名、分组（infra / worker）、职责、状态、是否闲置——**联系别的会话前先调它** |
-| `worker_list()` | 只列 worker 的详细版：模型、档位、状态、名下未完成任务、是否闲置 |
+| `worker_list()` | 只列 worker 的详细版：模型、档位、状态、名下未完成任务、是否闲置；被临时禁用的会标出禁用与恢复时间 |
+| `worker_set_disabled(name, disabled, until?, reason?)` | 临时禁用 / 启用 worker（仅 architect / task-manager，用来执行用户的明确指令） |
 | `discussion_create(title, body, needsUser)` | 新建讨论（你自动成为订阅者） |
 | `discussion_reply(id, body, status?)` | 回复讨论；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
 | `discussion_edit_question(id, question, reason)` | 修改讨论的问题陈述（第一条）：问题有进展（子问题已解决 / 已不存在 / 需更正）时用它更新，reason 必填，服务端同时自动追加说明留言并保存旧版本；已有留言不可修改；已定论的讨论拒绝。仅 architect / worker / watcher 可用 |

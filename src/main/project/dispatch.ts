@@ -1,4 +1,4 @@
-import type { Phase, SessionRuntime, SessionStatus, Task } from '../../shared/types'
+import type { Phase, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
 import { compareForDispatch, notReadyReason, OCCUPYING, TIER_LABEL, type WorkerTier } from '../../shared/dispatchRules'
 
 export { OCCUPYING }
@@ -39,7 +39,13 @@ export function pendingTasks(tasks: readonly Task[], now: number = Date.now(), p
   return tasks.filter((t) => t.status === 'todo' && notReadyReason(t, tasks, now, phases) === undefined).sort(compareForDispatch)
 }
 
+/** 临时禁用的展示文案（TK-215）：已禁用 + 恢复时间 + 原因。 */
+export function disabledText(d: WorkerDisabled): string {
+  return `已禁用：不接受派单，手上任务做完后下线；${d.until ? `${d.until} 自动恢复` : '手动启用前一直禁用'}${d.reason ? `；原因：${d.reason}` : ''}`
+}
+
 export interface WorkerInfo extends DispatchWorker {
+  disabled?: WorkerDisabled
   model: string
   status: SessionStatus
   tier: WorkerTier
@@ -48,7 +54,7 @@ export interface WorkerInfo extends DispatchWorker {
 /** worker_list 的输出：每个 worker 的会话名、模型、档位、状态、名下未完成任务、是否闲置。 */
 export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[], autoRestartStale = true): string {
   if (workers.length === 0) return '（项目中还没有 worker）'
-  const idle = new Set(idleWorkers(workers, sessions, tasks, autoRestartStale).map((w) => w.name))
+  const idle = new Set(idleWorkers(workers.filter((w) => !w.disabled), sessions, tasks, autoRestartStale).map((w) => w.name))
   const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const unfinished: ReadonlySet<Task['status']> = new Set(['in_progress', 'review', 'rejected'])
   return workers
@@ -58,6 +64,7 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
         `### ${w.name}`,
         `- 模型：${w.model}`,
         `- 档位：${TIER_LABEL[w.tier]}（${w.tier}）`,
+        ...(w.disabled ? [`- 禁用：${disabledText(w.disabled)}`] : []),
         `- 状态：${w.status}${w.status === 'dormant' ? '（休眠：空闲被回收，可派单，派单时自动唤醒）' : ''}${stale.has(w.name) ? '（待重启：配置 / 提示词 / 工具定义已更新，任务完成后自动重启，期间不派新任务）' : ''}`,
         `- 闲置：${idle.has(w.name) ? '是' : '否'}`,
         `- 名下未完成任务：${own.length > 0 ? own.join('、') : '（无）'}`

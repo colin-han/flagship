@@ -400,6 +400,7 @@ export class AppController {
       resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.releaseGit.gitDeps()),
       autoRestartStale: () => this.staleLogin.autoRestartStale(),
       restartSessions: (o) => this.workers.restartSessionsOf(ctx, { ...o, actor: session }),
+      setWorkerDisabled: (role, input) => this.workers.setDisabled(ctx, role, input, session).then((r) => r.text),
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
       projectPeers: () => this.userInput.peersOf(ctx),
       currentSlug: ctx.cfg.slug,
@@ -552,6 +553,7 @@ export class AppController {
   rerunWorktreeSetup(...a: Parameters<WorkerConfigService['rerunWorktreeSetup']>): ReturnType<WorkerConfigService['rerunWorktreeSetup']> { return this.workers.rerunWorktreeSetup(...a) }
   updateProjectSettings(...a: Parameters<WorkerConfigService['updateProjectSettings']>): ReturnType<WorkerConfigService['updateProjectSettings']> { return this.workers.updateProjectSettings(...a) }
   updateSession(...a: Parameters<WorkerConfigService['updateSession']>): ReturnType<WorkerConfigService['updateSession']> { return this.workers.updateSession(...a) }
+  setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
   removeWorker(...a: Parameters<WorkerConfigService['removeWorker']>): ReturnType<WorkerConfigService['removeWorker']> { return this.workers.removeWorker(...a) }
   createWatcherSession(...a: Parameters<WorkerConfigService['createWatcherSession']>): ReturnType<WorkerConfigService['createWatcherSession']> { return this.workers.createWatcherSession(...a) }
   removeWatcherSession(...a: Parameters<WorkerConfigService['removeWatcherSession']>): ReturnType<WorkerConfigService['removeWatcherSession']> { return this.workers.removeWatcherSession(...a) }

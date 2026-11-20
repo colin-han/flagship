@@ -1,6 +1,6 @@
 import { DEFAULT_WORKER_RE } from '../../shared/roles'
 import type { WorkerTier } from '../../shared/dispatchRules'
-import type { SessionConfig, Task, TaskStatus } from '../../shared/types'
+import type { SessionConfig, Task, TaskStatus, WorkerDisabled } from '../../shared/types'
 
 /** 默认命名 `worker-N` 的角色。 */
 export const WORKER_ROLE_RE = DEFAULT_WORKER_RE
@@ -12,6 +12,8 @@ export interface SessionPatch {
   tier?: WorkerTier | null
   /** context 上限（tokens）；null = 清除（不限制） */
   contextLimit?: number | null
+  /** 临时禁用（TK-215）；null = 启用（清除） */
+  disabled?: WorkerDisabled | null
 }
 
 /** 把修改应用到会话配置（不修改入参）：tier 为 null 则移除该字段。 */
@@ -25,6 +27,8 @@ export function applySessionPatch(s: SessionConfig, patch: SessionPatch): Sessio
   else if (patch.tier !== undefined) next.tier = patch.tier
   if (patch.contextLimit === null) delete next.contextLimit
   else if (patch.contextLimit !== undefined) next.contextLimit = patch.contextLimit
+  if (patch.disabled === null) delete next.disabled
+  else if (patch.disabled !== undefined) next.disabled = patch.disabled
   return next
 }
 

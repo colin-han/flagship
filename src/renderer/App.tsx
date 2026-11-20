@@ -13,6 +13,7 @@ import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
 import { AppLocationBanner } from './components/AppLocationBanner'
 import { RestartDialog } from './components/RestartDialog'
+import { DisableWorkerDialog } from './components/DisableWorkerDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
 import { OverloadBanner } from './components/OverloadBanner'
@@ -84,6 +85,7 @@ export function App(): React.JSX.Element {
       <RestartNotice />
       <AppLocationBanner />
       <RestartDialog />
+      <DisableWorkerDialog />
       <LoginPrompt />
       <StrayDialog />
       <OverloadBanner />

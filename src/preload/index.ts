@@ -79,6 +79,7 @@ const api: FlagshipApi = {
   onLoadingStage: (cb) => subscribe(IPC_PUSH.loadingStage, cb),
   addWorker: (input) => ipcRenderer.invoke(IPC.addWorker, input),
   updateSession: (role, patch) => ipcRenderer.invoke(IPC.updateSession, role, patch),
+  setWorkerDisabled: (role, input) => ipcRenderer.invoke(IPC.setWorkerDisabled, role, input),
   removeWorker: (role) => ipcRenderer.invoke(IPC.removeWorker, role),
   rerunWorktreeSetup: (role) => ipcRenderer.invoke(IPC.rerunWorktreeSetup, role),
   updateProjectSettings: (patch) => ipcRenderer.invoke(IPC.updateProjectSettings, patch),
