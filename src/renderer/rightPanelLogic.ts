@@ -1,6 +1,6 @@
 import type { Task } from '@shared/types'
 import { taskStage } from '@shared/release'
-import { sortTasks } from './attention'
+import { sortOpenTasks } from './taskRowLogic'
 
 export type SectionKey = 'discussions' | 'tasks' | 'doneTasks' | 'pending' | 'archivedDiscussions' | 'git'
 
@@ -28,15 +28,23 @@ export const mergedTimeOf = (t: Task): number => {
 }
 
 /**
- * 任务拆成三组（TK-67 / TK-159 / TK-194）：未收尾（照常排序、停滞置顶；挂起 blocked 的任务**排在最后**，不再单独成子分组）、
+ * 任务拆成三组（TK-67 / TK-159 / TK-194 / TK-200）：未收尾（按 sortOpenTasks 的状态档排序，挂起排在最后）、
  * 待发布（设置了发布分支的 merged，按合并时间倒序）、已完成（released / done / cancelled，以及没设置发布分支时的 merged，按更新时间倒序）。不修改入参。
  */
 export function splitTasks(tasks: Task[], now: number, hasRelease = false): { open: Task[]; pending: Task[]; done: Task[] } {
   const stage = (t: Task): ReturnType<typeof taskStage> => taskStage(t, hasRelease)
   return {
-    // 挂起（TK-159）排在其他未收尾任务之后（TK-194）
-    open: [...sortTasks(tasks.filter((t) => stage(t) === 'open' && t.status !== 'blocked'), now), ...sortTasks(tasks.filter((t) => stage(t) === 'open' && t.status === 'blocked'), now)],
+    // 按状态档排序（需要关注 → 执行中 → 待合并 → 待派单 → 已暂停 → 挂起），同档按优先级、任务号倒序（TK-200）
+    open: sortOpenTasks(tasks.filter((t) => stage(t) === 'open'), now),
     pending: tasks.filter((t) => stage(t) === 'pending').sort((a, b) => mergedTimeOf(b) - mergedTimeOf(a) || b.id.localeCompare(a.id)),
     done: tasks.filter((t) => stage(t) === 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
   }
+}
+
+/** 已完成组每次最多显示的条数，其余点“显示更多”（TK-200）。 */
+export const DONE_PAGE_SIZE = 20
+
+/** 取前 limit 条，并给出剩余条数。 */
+export function pageSlice<T>(items: readonly T[], limit: number): { shown: T[]; rest: number } {
+  return { shown: items.slice(0, limit), rest: Math.max(0, items.length - limit) }
 }

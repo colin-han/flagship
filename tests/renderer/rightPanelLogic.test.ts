@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { DEFAULT_COLLAPSED, parseCollapsed, splitTasks } from '../../src/renderer/rightPanelLogic'
+import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks } from '../../src/renderer/rightPanelLogic'
 
 const NOW = Date.parse('2026-02-01T12:00:00Z')
 const task = (id: string, status: Task['status'], updatedAt = '2026-02-01T11:59:00Z', priority: Task['priority'] = 'P1'): Task => ({
@@ -20,7 +20,7 @@ describe('splitTasks', () => {
       [task('TK-1', 'merged'), task('TK-2', 'todo'), task('TK-3', 'cancelled'), task('TK-4', 'in_progress'), task('TK-5', 'review'), task('TK-6', 'rejected')],
       NOW
     )
-    expect(open.map((t) => t.id)).toEqual(['TK-5', 'TK-6', 'TK-4', 'TK-2'])
+    expect(open.map((t) => t.id)).toEqual(['TK-6', 'TK-4', 'TK-5', 'TK-2']) // 打回 → 执行中 → 待合并 → 待派单（TK-200）
     expect(done.map((t) => t.id).sort()).toEqual(['TK-1', 'TK-3'])
   })
 
@@ -104,5 +104,15 @@ describe('splitTasks：待发布组（TK-67）', () => {
   it('待发布按合并时间倒序，没有 mergedAt 时退回 updatedAt', () => {
     const r = splitTasks([m('TK-1', '2026-02-01T08:00:00Z'), m('TK-2', '2026-02-01T10:00:00Z'), m('TK-3')], NOW, true)
     expect(r.pending.map((t) => t.id)).toEqual(['TK-3', 'TK-2', 'TK-1'])
+  })
+})
+
+describe('已完成组分页（TK-200）', () => {
+  it('默认一次 20 条，rest 是剩余条数', () => {
+    const items = Array.from({ length: 45 }, (_, i) => i)
+    expect(DONE_PAGE_SIZE).toBe(20)
+    expect(pageSlice(items, DONE_PAGE_SIZE)).toEqual({ shown: items.slice(0, 20), rest: 25 })
+    expect(pageSlice(items, 40).rest).toBe(5)
+    expect(pageSlice(items, 60)).toEqual({ shown: items, rest: 0 })
   })
 })
