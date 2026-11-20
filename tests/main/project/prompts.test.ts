@@ -965,4 +965,15 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
     expect(renderPrompt('worker-1', vars)).toContain('P0 例外')
     for (const out of [architect, tm, renderPrompt('worker-1', vars)]) expect(out).toContain('phase_get')
   })
+
+  it('建阶段时已有任务必须归属：architect / task-manager 提示词与 common 的 tasks 参数（TK-231）', () => {
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const architect = renderPrompt('architect', vars)
+    expect(architect).toContain('tasks=[')
+    expect(architect).toContain('阶段正文')
+    expect(architect).toContain('必须实际归属')
+    expect(tm).toContain('`tasks` 参数')
+    expect(tm).toContain('必须实际归属')
+    expect(renderPrompt('worker-1', vars)).toContain('phase_create(title, goal?, order?, status?, targetDate?, tasks?)')
+  })
 })

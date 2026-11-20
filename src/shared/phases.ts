@@ -88,3 +88,19 @@ export function phaseSummaryText(s: PhaseSummaryStats): string {
     list(s.leftover)
   ].join('\n')
 }
+
+/** 文本里提到的任务号（TK-n，按出现顺序去重）。 */
+export function mentionedTaskIds(text: string): string[] {
+  return [...new Set(text.match(/\bTK-\d+\b/g) ?? [])]
+}
+
+/**
+ * 阶段正文里提到、却没有归属到该阶段的任务（TK-231）：只看确实存在的任务，按正文出现顺序。
+ * 常见成因：先有任务、后建阶段，正文写了任务号却没调用 task_update(phase) / tasks 参数。
+ */
+export function unassignedMentions<T extends Pick<Task, 'id' | 'phase'>>(phase: Pick<Phase, 'id' | 'goal'>, tasks: readonly T[]): T[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  return mentionedTaskIds(phase.goal)
+    .map((id) => byId.get(id))
+    .filter((t): t is T => t !== undefined && t.phase !== phase.id)
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isHeldByPhase, isPhaseComplete, phaseProgress, phaseSummaryStats, phaseSummaryText, sortPhases } from '../../src/shared/phases'
+import { isHeldByPhase, mentionedTaskIds, unassignedMentions, isPhaseComplete, phaseProgress, phaseSummaryStats, phaseSummaryText, sortPhases } from '../../src/shared/phases'
 import type { Task } from '../../src/shared/types'
 
 const task = (id: string, o: Partial<Task> = {}): Task =>
@@ -59,5 +59,18 @@ describe('阶段统计', () => {
 describe('sortPhases', () => {
   it('按 order 升序，同序按编号数字', () => {
     expect(sortPhases([{ id: 'P-10', order: 1 }, { id: 'P-2', order: 1 }, { id: 'P-3', order: 0 }]).map((p) => p.id)).toEqual(['P-3', 'P-2', 'P-10'])
+  })
+})
+
+describe('正文提到但未归属（TK-231）', () => {
+  it('mentionedTaskIds：按出现顺序去重，只认完整 TK-n', () => {
+    expect(mentionedTaskIds('先 TK-17、TK-19，再 TK-17；ATK-5 和 TK-x 不算，TK-20。')).toEqual(['TK-17', 'TK-19', 'TK-20'])
+    expect(mentionedTaskIds('没有任务号')).toEqual([])
+  })
+  it('unassignedMentions：只列存在且不属于该阶段的任务（含属于别的阶段的）', () => {
+    const ts = [task('TK-1', { phase: 'P-1' }), task('TK-2'), task('TK-3', { phase: 'P-2' })]
+    const p = { id: 'P-1', goal: '做 TK-1、TK-2、TK-3，还有不存在的 TK-99' }
+    expect(unassignedMentions(p, ts).map((t) => t.id)).toEqual(['TK-2', 'TK-3'])
+    expect(unassignedMentions({ id: 'P-1', goal: '' }, ts)).toEqual([])
   })
 })

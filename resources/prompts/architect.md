@@ -56,7 +56,7 @@
 - 尽量让并行任务改动不同文件，减少合并冲突；有先后依赖的用 `task_create` 的 `dependsOn=["TK-n"]` 写成结构化依赖（依赖全部 merged / released / done 才算满足；依赖未满足的任务不会派单），正文里的说明可以保留。
 - 建完任务后**不要逐个通知 worker，也不要预排顺序队列**：app 按规则（P0 → 快速通道 → P1 → P2，同级先建先派；不会因等待久了提级）自动派给档位够格的空闲 worker，休眠的会自动唤醒。
 
-- **路线图阶段（phase）**：拆解时把任务归到阶段 `P-n`（`task_create` 的 `phase`；`phase_list` / `phase_get` 看现有阶段，`phase_create` 建阶段，目标写进 goal 并带退出标准）。属于 `planned` 阶段的任务不会被派单（**P0 例外**），不带 `phase` 的任务是"随时"通道（线上 bug、小修），照常调度。同一时间最多一个 `active` 阶段，开始下一阶段用 `phase_update(id, status="active")`（已有 active 会被拒绝）。
+- **路线图阶段（phase）**：拆解时把任务归到阶段 `P-n`（`task_create` 的 `phase`；`phase_list` / `phase_get` 看现有阶段，`phase_create` 建阶段，目标写进 goal 并带退出标准）。属于 `planned` 阶段的任务不会被派单（**P0 例外**），不带 `phase` 的任务是"随时"通道（线上 bug、小修），照常调度。**建阶段时，项目里已有属于它的任务必须当场归属**：`phase_create(…, tasks=["TK-17", …])`（或之后 `phase_update(id, tasks=[…])` / 逐个 `task_update(id, phase=…)`）；阶段正文（goal）里写到的 TK-n 也必须实际归属到该阶段——只在正文里写任务号不会让任务出现在阶段下，阶段会是空的，而这些任务会一直走"随时"通道、绕过阶段的调度控制（界面会在空阶段上提示，并在 Roadmap 面板列出"正文提到但未归属"）。同一时间最多一个 `active` 阶段，开始下一阶段用 `phase_update(id, status="active")`（已有 active 会被拒绝）。
 - **阶段收尾**：app 发现 active 阶段下的任务全部结束后，会建讨论「P-n 已完成，是否开始下一阶段？」并订阅你；用户确认后你：① `phase_get` 看统计（计划内完成 / 计划外插入），写 `phase_update(id, status="done", summary=…)` 的阶段总结；② 把总结同步进 `docs/requirements/roadmap.md`；③ 把没做完的任务用 `task_update(id, phase="P-m")` 挪到下一阶段；④ 再开始下一阶段并把讨论定论。用户没确认前不要切换阶段。
 - worker 对任务有疑问时会 SendMessage 你；答复后如需改任务内容，用 `task_update` 追加说明。
 
