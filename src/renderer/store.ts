@@ -21,7 +21,7 @@ export type Selected = 'main' | string
 
 interface UiState {
   projects: ProjectConfig[]
-  /** 已启动项目的 slug，按启动顺序（TK-180） */
+  /** 已启动项目的 slug 集合（TK-180 / TK-186；编号顺序用 orderStartedProjects 按显示名排） */
   startedProjects: string[]
   currentSlug: string | null
   sessions: SessionRuntime[]

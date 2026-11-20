@@ -148,7 +148,7 @@ export interface FlagshipApi {
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
   getSettings(): Promise<SettingsView>
-  /** 已启动项目的 slug，按启动顺序（TK-180） */
+  /** 已启动项目的 slug 集合（TK-180 / TK-186，无序；编号顺序按显示名排） */
   listStartedProjects(): Promise<string[]>
   /** 合并补丁并保存（值为 null 表示恢复默认）；非法值整体拒绝。返回最新设置 */
   updateSettings(patch: SettingsPatch): Promise<SettingsView>

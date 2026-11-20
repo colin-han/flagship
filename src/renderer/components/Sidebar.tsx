@@ -11,7 +11,7 @@ import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { KbdHint } from './KbdHint'
-import { projectNumbers } from '@shared/projectOrder'
+import { menuProjects, orderStartedProjects, projectNumbers } from '@shared/projectOrder'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
@@ -620,7 +620,7 @@ export function Sidebar(): React.JSX.Element {
   const closeSwitchMenu = useCallback(() => setSwitchMenu(null), [])
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const currentProject = projects.find((p) => p.slug === currentSlug)
-  const numbers = projectNumbers(startedProjects)
+  const numbers = projectNumbers(orderStartedProjects(startedProjects, projects))
   const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
@@ -717,7 +717,7 @@ export function Sidebar(): React.JSX.Element {
       {switchMenu ? (
         <PopMenu
           anchor={switchMenu}
-          items={projects.map((p) => ({ label: p.name, icon: <ProjectIconView project={p} size={22} />, active: p.slug === currentSlug, shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined, onClick: () => void switchProject(p.slug) }))}
+          items={menuProjects(projects, startedProjects).map((p) => ({ label: p.name, icon: <ProjectIconView project={p} size={22} />, active: p.slug === currentSlug, shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined, onClick: () => void switchProject(p.slug) }))}
           onClose={closeSwitchMenu}
         />
       ) : null}

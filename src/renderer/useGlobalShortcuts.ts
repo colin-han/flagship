@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
-import { projectAt } from '@shared/projectOrder'
+import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
 import { ROADMAP_REF } from './components/labels'
 import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
@@ -28,7 +28,7 @@ export function useGlobalShortcuts(): void {
         e.preventDefault()
         e.stopPropagation()
         const state = useStore.getState()
-        const slug = projectAt(state.startedProjects, n)
+        const slug = projectAt(orderStartedProjects(state.startedProjects, state.projects), n)
         if (slug !== undefined && slug !== state.currentSlug) void state.switchProject(slug)
         return
       }
