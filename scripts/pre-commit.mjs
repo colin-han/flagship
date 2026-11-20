@@ -1,0 +1,35 @@
+// pre-commit 钩子入口（TK-188）：只对暂存的 ts / tsx 文件跑 eslint，有 ts 改动时再跑 typecheck；纯文档提交直接放行。
+// 由 .githooks/pre-commit 调用；失败（退出码非 0）会拦下提交。禁止用 --no-verify 绕过。
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import process from 'node:process'
+import { planPreCommit } from './pre-commit-plan.mjs'
+
+const git = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+const staged = git(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'])
+  .split('\0')
+  .filter((f) => f !== '')
+const mergeHead = git(['rev-parse', '--git-path', 'MERGE_HEAD'])
+const plan = planPreCommit(staged, { merging: existsSync(mergeHead) })
+
+const yarn = (args) => {
+  const useVolta = spawnSync('volta', ['--version'], { stdio: 'ignore' }).status === 0
+  const cmd = useVolta ? 'volta' : 'yarn'
+  const full = useVolta ? ['run', 'yarn', ...args] : args
+  return spawnSync(cmd, full, { stdio: 'inherit' }).status === 0
+}
+
+if (plan.lint.length > 0) {
+  process.stdout.write(`[pre-commit] eslint（${plan.lint.length} 个暂存文件）` + '\n')
+  if (!yarn(['eslint', '--no-warn-ignored', '--max-warnings=-1', ...plan.lint])) {
+    process.stderr.write('[pre-commit] eslint 未通过：请修复后再提交（不要用 --no-verify 绕过）' + '\n')
+    process.exit(1)
+  }
+}
+if (plan.typecheck) {
+  process.stdout.write('[pre-commit] typecheck' + '\n')
+  if (!yarn(['typecheck'])) {
+    process.stderr.write('[pre-commit] typecheck 未通过：请修复后再提交（不要用 --no-verify 绕过）' + '\n')
+    process.exit(1)
+  }
+}

@@ -13,12 +13,16 @@ volta run yarn test
 
 提交前请在任务分支上先自行跑过同样的检查。
 
-涉及 `src/renderer/` 或 `src/preload/` 的任务，额外跑端到端冒烟测试 `volta run yarn e2e`（Playwright + Electron，约 15 秒，退出码非 0 即打回；具体接入合并检查由 reviewer 规则任务落地）：
+涉及 `src/renderer/` 或 `src/preload/` 的任务，常规四项检查之后额外跑端到端冒烟测试 `volta run yarn e2e`（Playwright + Electron，约 15 秒，脚本自己会先 `yarn build`）。reviewer 合并前跑它，退出码非 0 即打回并附失败用例与截图路径；worker 提交合并前也要先跑并在进展记录附截图路径。只改文档 / 提示词 / 后端的任务不跑 e2e。
 
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
 - 隔离：临时数据目录（`FLAGSHIP_APP_DATA_DIR`）与临时 HOME，claude CLI 用 stub，不拉起真实会话；见 `e2e/helpers/env.ts`。
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
 - 产物在 `test-results/`（已在 .gitignore）：关键界面截图在 `screenshots/`，失败用例保留各窗口截图与 trace。
+
+## 本地 pre-commit 钩子
+
+`yarn install` 的 postinstall 会把 git 的 `core.hooksPath` 设为 `.githooks`（写在共享的 `.git/config`，所有 worktree 生效；各 worktree 用自己检出的 `.githooks`）。提交时 `scripts/pre-commit.mjs` 只对**暂存的** ts / tsx / mts / cts / mjs 文件跑 eslint，有 ts 类文件（或 tsconfig）变化时再跑 `typecheck`；纯文档 / 提示词 / package.json 提交直接放行；合并提交（reviewer 完成合并时）跳过。失败会拦下提交——**修好再提交，不要用 `--no-verify` 绕过**。若钩子没生效（`git config core.hooksPath` 不是 `.githooks`），运行 `node scripts/setup-hooks.mjs`。
 
 ## 发布流程
 

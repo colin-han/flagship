@@ -34,6 +34,7 @@
    - 重新 `task_get(id)`，读完**整个进展记录**，尤其是 architect、task-manager 和用户在认领之后追加的补充 / 裁决（如 `用户在 D-n 补充：…`）；
    - 对任务正文和进展记录里提到的每个讨论（D-n）执行 `discussion_get`，确认最新结论，以用户的原话为准；
    - 逐条核对实现是否符合这些补充与结论，不符合的先改再提交。reviewer 会在**明确违背已记录的用户决定**时打回合并。
+   - **界面任务先跑 e2e**：改动涉及 `src/renderer/**` 或 `src/preload/**` 时，提交合并前在任务分支上跑 `volta run yarn e2e`（只用默认的无打扰模式，不要设 `E2E_HEADED=1`；脚本自己会先 build）；失败先修。通过后在 `task_update` 的进展记录里附上截图路径（`test-results/screenshots/` 下与本任务相关的几张，或失败时 `test-results/` 里的 `failed-window-*.png`）。reviewer 合并前也会跑 e2e，失败会打回。
 6. `merge_request(taskId)`，然后 SendMessage reviewer 角色的会话：`请合并 <任务id>，分支 <分支>`。
 7. **结束本轮**，不要 sleep 或轮询；reviewer 的结果会经 SendMessage 送达并唤醒你：
    - "已合并"：结束本轮，等 app 派下一个任务。
