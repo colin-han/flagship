@@ -643,6 +643,7 @@ export class AppController {
   projectPreflight(...a: Parameters<ProjectLifecycleService['projectPreflight']>): ReturnType<ProjectLifecycleService['projectPreflight']> { return this.lifecycle.projectPreflight(...a) }
   projectApplyFixes(...a: Parameters<ProjectLifecycleService['projectApplyFixes']>): ReturnType<ProjectLifecycleService['projectApplyFixes']> { return this.lifecycle.projectApplyFixes(...a) }
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
+  switchProject(...a: Parameters<ProjectLifecycleService['switchProject']>): ReturnType<ProjectLifecycleService['switchProject']> { return this.lifecycle.switchProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }
   getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
   overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }

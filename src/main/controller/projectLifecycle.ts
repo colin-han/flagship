@@ -164,6 +164,28 @@ export class ProjectLifecycleService {
     })
   }
 
+  /**
+   * 切换项目（TK-253）：选中的就是本窗口当前项目 → 不做事；已在另一个窗口打开 → 聚焦那个窗口；
+   * 本窗口还没有项目（刚新建的空窗口）→ 本窗口打开；否则新开一个窗口打开它，本窗口保持原项目不变。
+   */
+  async switchProject(windowId: WindowId, slug: string): Promise<void> {
+    validateSlug(slug)
+    const host = this.h.deps.host
+    const current = this.h.bindings.get(windowId)
+    if (current === slug) return
+    const other = this.h.windowsOf(slug).find((id) => id !== windowId && host.exists(id))
+    if (other !== undefined) {
+      host.focus(other)
+      return
+    }
+    if (current === undefined) {
+      await this.openProject(windowId, slug)
+      return
+    }
+    const created = host.createWindow()
+    await this.openProject(created, slug)
+  }
+
   /** 启动恢复：在给定窗口中打开项目；失败只上报（窗口仍可选择/新建项目）。 */
   async restoreProject(windowId: WindowId, slug: string): Promise<void> {
     const known = this.h.contexts.get(slug)?.cfg.name ?? slug

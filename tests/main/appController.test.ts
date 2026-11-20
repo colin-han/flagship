@@ -311,6 +311,45 @@ describe('窗口与项目绑定', () => {
     expect(sentTo(2, IPC_PUSH.projectChanged)).toHaveLength(0)
   })
 
+  describe('切换项目 switchProject（TK-253）', () => {
+    it('已在另一个窗口打开 → 聚焦那个窗口，当前窗口保持原项目，不新开窗口', async () => {
+      await controller.openProject(1, 'alpha')
+      await controller.openProject(2, 'beta')
+      const next = nextWindow
+      await controller.switchProject(2, 'alpha')
+      expect(focused).toEqual([1])
+      expect(nextWindow).toBe(next)
+      expect((await controller.getCurrentProject(2))?.slug).toBe('beta')
+    })
+
+    it('没在任何窗口打开 → 新开窗口打开，当前窗口保持原项目', async () => {
+      await controller.openProject(1, 'alpha')
+      const created = nextWindow
+      await controller.switchProject(1, 'beta')
+      expect(nextWindow).toBe(created + 1)
+      expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+      expect((await controller.getCurrentProject(created))?.slug).toBe('beta')
+      expect(titles.get(created)).toBe('Project beta')
+    })
+
+    it('当前窗口还没有项目 → 本窗口直接打开，不新开窗口', async () => {
+      const created = nextWindow
+      await controller.switchProject(1, 'alpha')
+      expect(nextWindow).toBe(created)
+      expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+    })
+
+    it('选中的就是当前项目 → 什么都不做', async () => {
+      await controller.openProject(1, 'alpha')
+      const created = nextWindow
+      focused = []
+      await controller.switchProject(1, 'alpha')
+      expect(nextWindow).toBe(created)
+      expect(focused).toEqual([])
+      expect(sentTo(1, IPC_PUSH.projectChanged)).toHaveLength(1)
+    })
+  })
+
   it('同一窗口重复打开同一项目是空操作', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(1, 'alpha')

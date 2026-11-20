@@ -5,6 +5,7 @@ export const IPC = {
   projectPreflight: 'flagship:projectPreflight',
   projectApplyFixes: 'flagship:projectApplyFixes',
   openProject: 'flagship:openProject',
+  switchProject: 'flagship:switchProject',
   closeProject: 'flagship:closeProject',
   getOverview: 'flagship:getOverview',
   overviewJump: 'flagship:overviewJump',
