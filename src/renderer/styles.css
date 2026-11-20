@@ -257,6 +257,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .specialty { color: var(--accent); }
 .item-sub.specialty { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worker-form textarea { resize: vertical; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
+.worker-form .hint { font-style: normal; }
 .worker-form .field-error { color: var(--red); font-size: 12px; font-style: normal; }
 
 .tag-worker { color: var(--accent); border-color: var(--accent); }
@@ -347,6 +348,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .row-subline { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .row-subline > .task-chip, .row-subline > /* 真实模型（TK-89）：还没有数据时用淡色显示配置值；与配置不符时橙色 ⚠ */
 .row-model.dim { opacity: 0.55; }
+.model-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
 .model-mismatch { color: var(--orange); margin-left: 3px; cursor: help; }
 .ctx-text { flex: none; }
 .row-subtext { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

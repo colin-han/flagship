@@ -19,6 +19,7 @@ import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed
 import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
+import { profileInfoOf } from '../profileView'
 import { sleepGuardView } from '../sleepGuardView'
 import { clampMenuPosition, DETAIL_CONFIG_LABEL, freshRestartConfirm, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
@@ -174,7 +175,9 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
   const ctx = contextView(session)
-  const modelInfo = modelView(session)
+  const envProfile = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.envProfile)
+  const customProfiles = useStore((s) => s.settings?.settings.envProfiles)
+  const modelInfo = modelView(session, envProfile === undefined ? undefined : profileInfoOf(envProfile, customProfiles))
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
   const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected' || t.status === 'claimed'))
@@ -324,6 +327,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             <span className={`row-model${modelInfo.fromConfig ? ' dim' : ''}`} title={modelInfo.title} data-testid="row-model">
               {modelInfo.text}
             </span>
+            {modelInfo.badge ? (
+              <span className="model-badge" title={modelInfo.title} data-testid="model-badge">
+                {modelInfo.badge}
+              </span>
+            ) : null}
             {modelInfo.mismatch ? (
               <span className="model-mismatch" title={modelInfo.title} data-testid="model-mismatch">
                 ⚠

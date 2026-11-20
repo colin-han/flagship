@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { useStore } from '../store'
+import { groupProfiles, mappingText, profileDescription, profileInfoOf, type ProfileInfo } from '../profileView'
 import { validateWorkerName } from '@shared/roles'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
@@ -33,6 +35,10 @@ export function useEnvProfiles(): string[] {
   return profiles
 }
 
+function ProfileOption({ info }: { info: ProfileInfo }): React.JSX.Element {
+  return <option value={info.name}>{info.kind === 'third' ? `${info.name} · ${profileDescription(info)}` : info.name}</option>
+}
+
 interface Props {
   initial: WorkerConfigValue
   submitLabel: string
@@ -63,6 +69,9 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const nameError = nameMode && trimmedName !== '' ? validateWorkerName(trimmedName, nameMode.existingRoles) : undefined
   const model = resolveModel(choice, custom)
   const options = profiles.includes(envProfile) || envProfile === '' ? profiles : [envProfile, ...profiles]
+  const customProfiles = useStore((s) => s.settings?.settings.envProfiles)
+  const groups = groupProfiles(options, customProfiles)
+  const selected = envProfile === '' ? undefined : profileInfoOf(envProfile, customProfiles)
   const changed = model !== initial.model || envProfile !== initial.envProfile || taskFilter.trim() !== initial.taskFilter.trim() || (contextLimit ?? null) !== (initial.contextLimit ?? null)
   // 有未提交的修改或进行中的提交：新版本安装后的自动重启会等待。
   const dirty = nameMode ? trimmedName !== '' || taskFilter.trim() !== '' || changed : changed
@@ -99,12 +108,27 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
         <span>env profile</span>
         <select value={envProfile} onChange={(e) => setEnvProfile(e.target.value)}>
           {envProfile === '' ? <option value="">选择…</option> : null}
-          {options.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
+          {groups.official.length > 0 ? (
+            <optgroup label="官方 Claude">
+              {groups.official.map((i) => (
+                <ProfileOption key={i.name} info={i} />
+              ))}
+            </optgroup>
+          ) : null}
+          {groups.third.length > 0 ? (
+            <optgroup label="第三方">
+              {groups.third.map((i) => (
+                <ProfileOption key={i.name} info={i} />
+              ))}
+            </optgroup>
+          ) : null}
         </select>
+        {selected?.kind === 'third' ? (
+          <em className="hint" data-testid="profile-hint">
+            {profileDescription(selected)}
+            {mappingText(selected) ? `；模型映射：${mappingText(selected)}（别名按映射换成第三方型号）` : ''}
+          </em>
+        ) : null}
       </label>
       <label>
         <span>context 上限（触达时自动压缩；不限 = 使用模型窗口；最低 {CONTEXT_LIMIT_MIN / 1000}k，不超过模型窗口，重启会话后生效）</span>
