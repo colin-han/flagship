@@ -73,15 +73,13 @@ export class ReleaseGitService {
     })
   }
 
-  /** 用户在任务详情里修改复杂度 / 确定性 / 用户在等（D-32）：校验与写进展由 BoardStore 负责；改完立即触发一轮派单。 */
+  /** 用户在任务详情里修改难度级别（D-40）：校验与写进展由 BoardStore 负责；改完立即触发一轮派单。 */
   async updateTaskDispatch(windowId: WindowId, taskId: string, patch: TaskDispatchPatch): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const t = await ctx.board.getTask(taskId)
-    if (t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled') throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改复杂度 / 确定性`)
+    if (t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled') throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改级别`)
     await ctx.board.updateTask(taskId, USER, {
-      ...(patch.complexity !== undefined ? { complexity: patch.complexity } : {}),
-      ...(patch.clarity !== undefined ? { clarity: patch.clarity } : {}),
-      ...(patch.expedite !== undefined ? { expedite: patch.expedite } : {})
+      ...(patch.level !== undefined ? { level: patch.level } : {})
     })
   }
 

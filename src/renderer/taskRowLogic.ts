@@ -1,5 +1,5 @@
 import type { Phase, Task, TaskStatus } from '@shared/types'
-import { CLARITY_LABEL, COMPLEXITY_LABEL, DEFAULT_CLARITY, DEFAULT_COMPLEXITY, minTier, notReadyReason, TIER_LABEL } from '@shared/dispatchRules'
+import { LEVEL_HINT, levelOf, notReadyReason, tiersFor } from '@shared/dispatchRules'
 import { isRejectionAlert, isStalled } from './attention'
 
 /** 右栏任务条目的纯逻辑（TK-200）：主状态、执行者短名、组内排序、次要信息折叠。 */
@@ -82,7 +82,7 @@ export interface ChipInput {
   unread: number
   /** todo 任务的等待原因（短文案 + 完整原因，D-32） */
   wait?: { text: string; title: string }
-  /** 复杂度 / 确定性小标识（如 `L·明确`） */
+  /** 难度级别小标识（如 `L1`，D-40） */
   req?: { text: string; title: string }
   /** 依赖：已渲染好的短文案与完整说明 */
   dep?: { text: string; title: string; waiting: boolean }
@@ -98,7 +98,7 @@ export interface ChipInput {
   merge?: { text: string; title: string }
 }
 
-/** 次要信息，按重要性排序：未读留言 > 等待原因 > 依赖 > 执行时段 / 恢复时间 > 复杂度标识 > 打回原因 > 合并提交 > 阶段。 */
+/** 次要信息，按重要性排序：未读留言 > 等待原因 > 依赖 > 执行时段 / 恢复时间 > 级别标识 > 打回原因 > 合并提交 > 阶段。 */
 export function secondaryChips(i: ChipInput): Chip[] {
   const out: Chip[] = []
   if (i.unread > 0) out.push({ key: 'unread', text: `💬${i.unread}`, title: '有未读的留言回复', tone: 'alert' })
@@ -128,18 +128,14 @@ export function foldChips(chips: readonly Chip[], max = 3): FoldedChips {
   return { shown, hidden: rest.length, hiddenTitle: rest.map((c) => `${c.text}：${c.title}`).join('\n') }
 }
 
-/** 复杂度字母：L / M / H。 */
-const COMPLEXITY_LETTER = { low: 'L', medium: 'M', high: 'H' } as const
-
 /**
- * 复杂度 / 确定性小标识（D-32）：如 `L·明确`、`H·需判断`；任务没有声明过这两项（按默认 中 · 明确 处理）时不显示，避免每行都是噪音。
- * tooltip 写完整含义与由此推出的最低档位。
+ * 难度级别小标识（D-40）：如 `L1`；任务没有声明过级别（按默认 3 级处理）时不显示，避免每行都是噪音。
+ * tooltip 写含义与可接档位。
  */
-export function requirementBadge(t: Pick<Task, 'complexity' | 'clarity'>): { text: string; title: string } | undefined {
-  if (t.complexity === undefined && t.clarity === undefined) return undefined
-  const c = t.complexity ?? DEFAULT_COMPLEXITY
-  const k = t.clarity ?? DEFAULT_CLARITY
-  return { text: `${COMPLEXITY_LETTER[c]}·${CLARITY_LABEL[k]}`, title: `复杂度 ${COMPLEXITY_LABEL[c]} · 确定性 ${CLARITY_LABEL[k]}，最低档位 ${TIER_LABEL[minTier({ complexity: c, clarity: k })]}` }
+export function requirementBadge(t: Pick<Task, 'level'>): { text: string; title: string } | undefined {
+  if (t.level === undefined) return undefined
+  const l = levelOf(t)
+  return { text: `L${l}`, title: `${l} 级：${LEVEL_HINT[l]}；可接档位 ${tiersFor(l).join(' / ')}` }
 }
 
 /**

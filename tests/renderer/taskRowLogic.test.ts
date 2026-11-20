@@ -125,18 +125,16 @@ describe('次要信息折叠', () => {
   })
 })
 
-describe('复杂度标识与等待原因（D-32 / TK-204）', () => {
-  it('requirementBadge：未声明（按默认）不显示；声明后 L·明确 / H·需判断，tooltip 写最低档位', () => {
+describe('级别标识与等待原因（D-40）', () => {
+  it('requirementBadge：未声明（按默认）不显示；声明后 L1…L5，tooltip 写含义与可接档位', () => {
     expect(requirementBadge({})).toBeUndefined()
-    expect(requirementBadge({ complexity: 'low', clarity: 'clear' })).toEqual({ text: 'L·明确', title: '复杂度 低 · 确定性 明确，最低档位 经济' })
-    expect(requirementBadge({ complexity: 'high', clarity: 'judgment' })?.text).toBe('H·需判断')
-    expect(requirementBadge({ clarity: 'judgment' })).toMatchObject({ text: 'M·需判断' })
-    expect(requirementBadge({ clarity: 'judgment' })?.title).toContain('最低档位 强')
+    expect(requirementBadge({ level: 5 })).toEqual({ text: 'L5', title: '5 级：小改动、做法明确；可接档位 L' })
+    expect(requirementBadge({ level: 2 })?.title).toContain('可接档位 H / M')
   })
 
   it('waitReasonOf：优先用派单引擎推送的原因；没有时用同一个 notReadyReason 推算；都没有说明在等派单', () => {
     const t = task('TK-5', 'todo')
-    expect(waitReasonOf(t, { 'TK-5': '需要强档位，强档位及以上都在忙或不可用' }, [t], NOW, [])).toBe('需要强档位，强档位及以上都在忙或不可用')
+    expect(waitReasonOf(t, { 'TK-5': '需要 H 档（1 级），H 都在忙' }, [t], NOW, [])).toBe('需要 H 档（1 级），H 都在忙')
     const dep = task('TK-6', 'todo', { dependsOn: ['TK-5'] })
     expect(waitReasonOf(dep, undefined, [t, dep], NOW, [])).toBe('等依赖 TK-5')
     expect(waitReasonOf(t, {}, [t], NOW, [])).toBe('等待派单')

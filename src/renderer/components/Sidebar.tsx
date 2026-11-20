@@ -352,7 +352,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               {modelInfo.text}
             </span>
             {tier ? (
-              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；任务按复杂度派给够格的档位`} data-testid="tier-tag">
+              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（H 1–2、M 2–4、L 4–5）`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
               </span>
             ) : null}

@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RUN_LOG_HEADING, splitSchedulerBody, validateSchedulerName } from '../../shared/scheduler'
-import type { Clarity, Complexity } from '../../shared/dispatchRules'
+import { isTaskLevel, legacyLevel, levelText, type TaskLevel } from '../../shared/dispatchRules'
 import type { Priority, Scheduler, SchedulerTaskTemplate, Task, TaskStatus } from '../../shared/types'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import { slugify, type BoardStore } from '../store/boardStore'
@@ -12,7 +12,19 @@ import { formatInTz, nextRun, nextRuns, validateCron } from './cron'
 type SchedulerMeta = Omit<Scheduler, 'body' | 'name'> & { name?: string }
 
 /** 旧数据缺名字时补成 `s-<n>`。 */
-const withName = (meta: SchedulerMeta, body: string): Scheduler => ({ ...meta, name: meta.name ?? `s-${meta.id.slice(2)}`, body })
+/** 旧模板的 complexity / clarity / expedite（D-40 前）：读取时换算成 level，expedite 丢弃。 */
+type LegacyTemplate = SchedulerTaskTemplate & { complexity?: string; clarity?: string; expedite?: boolean }
+function migrateTemplate(t: LegacyTemplate): SchedulerTaskTemplate {
+  const { complexity, clarity, expedite, ...rest } = t
+  void expedite // 已废弃（D-40）：读取时丢弃
+  const out: SchedulerTaskTemplate = { ...rest }
+  if (!isTaskLevel(out.level)) {
+    delete out.level
+    if (complexity !== undefined || clarity !== undefined) out.level = legacyLevel(complexity, clarity)
+  }
+  return out
+}
+const withName = (meta: SchedulerMeta, body: string): Scheduler => ({ ...meta, task: migrateTemplate(meta.task as LegacyTemplate), name: meta.name ?? `s-${meta.id.slice(2)}`, body })
 
 /** 已结束的任务状态：skipIfOpen 只在上次生成的任务仍未结束时跳过。 */
 const CLOSED: ReadonlySet<TaskStatus> = new Set(['merged', 'released', 'done', 'cancelled'])
@@ -34,7 +46,7 @@ export interface SchedulerCreateInput {
   name?: string
   cron: string
   tz?: string
-  task: { title: string; body: string; priority: Priority; complexity?: Complexity; clarity?: Clarity; expedite?: boolean }
+  task: { title: string; body: string; priority: Priority; level?: TaskLevel }
   skipIfOpen?: boolean
   createdBy: string
 }
@@ -45,7 +57,7 @@ export interface SchedulerPatch {
   cron?: string
   /** 空字符串 = 清除（回到本机时区） */
   tz?: string
-  task?: { title?: string; body?: string; priority?: Priority; complexity?: Complexity; clarity?: Clarity; expedite?: boolean }
+  task?: { title?: string; body?: string; priority?: Priority; level?: TaskLevel }
   skipIfOpen?: boolean
   enabled?: boolean
 }
@@ -161,7 +173,7 @@ export class SchedulerService {
         updatedAt: now.toISOString(),
         cron: input.cron.trim().split(/\s+/).join(' '),
         ...(tz ? { tz } : {}),
-        task: stripUndefined<SchedulerTaskTemplate>({ title: input.task.title.trim(), priority: input.task.priority, complexity: input.task.complexity, clarity: input.task.clarity, expedite: input.task.expedite || undefined }),
+        task: stripUndefined<SchedulerTaskTemplate>({ title: input.task.title.trim(), priority: input.task.priority, level: input.task.level }),
         skipIfOpen: input.skipIfOpen ?? true,
         ...(first ? { nextRunAt: first.toISOString() } : {}),
         body: `${input.task.body.trimEnd()}\n\n${RUN_LOG_HEADING}\n`
@@ -216,18 +228,10 @@ export class SchedulerService {
           doc.task.priority = t.priority
           changes.push(`模板优先级 → ${t.priority}`)
         }
-        if (t.complexity !== undefined && t.complexity !== doc.task.complexity) {
-          doc.task.complexity = t.complexity
-          changes.push(`模板复杂度 → ${t.complexity}`)
-        }
-        if (t.clarity !== undefined && t.clarity !== doc.task.clarity) {
-          doc.task.clarity = t.clarity
-          changes.push(`模板确定性 → ${t.clarity}`)
-        }
-        if (t.expedite !== undefined && t.expedite !== (doc.task.expedite === true)) {
-          if (t.expedite) doc.task.expedite = true
-          else delete doc.task.expedite
-          changes.push(t.expedite ? '模板标记用户在等' : '模板取消用户在等')
+        if (t.level !== undefined && t.level !== doc.task.level) {
+          if (!isTaskLevel(t.level)) throw new Error('level 必须是 1–5 的整数（1 最难）')
+          doc.task.level = t.level
+          changes.push(`模板级别 → ${levelText(doc.task)}`)
         }
         if (t.body !== undefined) {
           const { template, log } = splitSchedulerBody(doc.body)
@@ -336,9 +340,7 @@ export class SchedulerService {
         body: `${template}\n\n由计划任务 ${doc.id}（${doc.name}）生成`,
         priority: doc.task.priority,
         createdBy: `scheduler:${doc.id}`,
-        ...(doc.task.complexity ? { complexity: doc.task.complexity } : {}),
-        ...(doc.task.clarity ? { clarity: doc.task.clarity } : {}),
-        ...(doc.task.expedite ? { expedite: true } : {})
+        ...(doc.task.level !== undefined ? { level: doc.task.level } : {})
       })
       doc.lastTaskId = task.id
       result = { task }

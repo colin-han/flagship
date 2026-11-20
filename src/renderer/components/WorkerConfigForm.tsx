@@ -160,7 +160,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
       ) : null}
       {hideTier ? null : (
         <label>
-          <span>模型档位（任务按复杂度派给够格的档位；自动 = 按模型推断：{TIER_LABEL[inferTier(model ?? '')]}）</span>
+          <span>档位（H 做 1–2 级、M 做 2–4 级、L 做 4–5 级；自动 = 按模型推断：{TIER_LABEL[inferTier(model ?? '')]}）</span>
           <select value={tier} onChange={(e) => setTier(e.target.value as WorkerTier | '')}>
             <option value="">自动（按模型）</option>
             {TIERS.map((t) => (
