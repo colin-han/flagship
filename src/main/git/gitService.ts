@@ -4,10 +4,11 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
+import { branchMissingMessage, noCommitsMessage, notRepoMessage } from '../../shared/projectPreflight'
 
 const execFileAsync = promisify(execFile)
 
-export type GitSetupErrorCode = 'BRANCH_MISSING' | 'NOT_A_REPO' | 'BASE_MISSING'
+export type GitSetupErrorCode = 'BRANCH_MISSING' | 'NOT_A_REPO' | 'BASE_MISSING' | 'NO_COMMITS'
 
 export class GitSetupError extends Error {
   readonly code?: GitSetupErrorCode
@@ -54,10 +55,15 @@ export async function assertRepoAndBranch(repoPath: string, branch: string): Pro
   try {
     await git(repoPath, ['rev-parse', '--git-dir'])
   } catch {
-    throw new GitSetupError(`${repoPath} 不是 git 仓库（需要分支 ${branch}）`, { code: 'NOT_A_REPO', branch })
+    throw new GitSetupError(notRepoMessage(repoPath), { code: 'NOT_A_REPO', branch })
+  }
+  try {
+    await git(repoPath, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+  } catch {
+    throw new GitSetupError(noCommitsMessage(repoPath), { code: 'NO_COMMITS', branch })
   }
   if (!(await branchExists(repoPath, branch))) {
-    throw new GitSetupError(`仓库 ${repoPath} 中不存在分支 ${branch}`, { code: 'BRANCH_MISSING', branch })
+    throw new GitSetupError(branchMissingMessage(repoPath, branch), { code: 'BRANCH_MISSING', branch })
   }
 }
 

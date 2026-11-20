@@ -14,6 +14,7 @@ const REAL_PROCESS_FILES = [
   'tests/main/session/loginEnv.test.ts',
   'tests/main/update/releaseScript.test.ts',
   'tests/main/update/installScripts.test.ts',
+  'tests/main/project/preflight.test.ts',
   'tests/scripts/signMac.test.ts'
 ]
 

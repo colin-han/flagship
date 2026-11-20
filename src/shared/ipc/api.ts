@@ -18,13 +18,17 @@ import type { SettingsView } from './settings'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
-import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, SessionAction, Unsubscribe } from './project'
+import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
   createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
   openProject(slug: string): Promise<void>
+  /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */
+  projectPreflight(req: PreflightRequest): Promise<import('../projectPreflight').PreflightItem[]>
+  /** 执行用户勾选的修复（建分支 / 补 .gitignore / 生成 CLAUDE.md），不提交不推送；返回逐项结果 */
+  projectApplyFixes(req: ApplyFixesRequest): Promise<string[]>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>

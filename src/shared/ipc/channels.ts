@@ -2,6 +2,8 @@
 export const IPC = {
   listProjects: 'flagship:listProjects',
   createProject: 'flagship:createProject',
+  projectPreflight: 'flagship:projectPreflight',
+  projectApplyFixes: 'flagship:projectApplyFixes',
   openProject: 'flagship:openProject',
   getSessions: 'flagship:getSessions',
   sessionAction: 'flagship:sessionAction',

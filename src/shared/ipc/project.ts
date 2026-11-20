@@ -39,6 +39,20 @@ export interface PhaseUpdatePatch {
   summary?: string
 }
 
+export interface PreflightRequest {
+  repoPath: string
+  mainBranch: string
+  releaseBranch?: string
+  worktreeRoot: string
+  /** 项目名（CLAUDE.md 模板标题；预检本身不用） */
+  name?: string
+}
+export interface ApplyFixesRequest extends PreflightRequest {
+  fixes: Array<'createMainBranch' | 'createReleaseBranch' | 'gitignore' | 'claudeMd'>
+  /** 创建分支的基线 */
+  base?: string
+}
+
 export interface CreateProjectOptions {
   /** 主工作分支不存在且用户已确认时，从该分支创建。 */
   createMainBranchFrom?: string
