@@ -21,10 +21,10 @@ export interface SettingsView {
   /** 各设置项的生效方式（键为顶层设置名） */
   effects: Record<string, SettingEffect>
   dataDir: string
-  /** 数据目录下 .env.local 的路径；token 类变量放这里 */
-  envLocalPath: string
-  /** .env.local 中已配置的变量名（不含值） */
-  envLocalKeys: string[]
+  /** 密钥库（safeStorage 加密）中已配置的变量名（不含值） */
+  secretKeys: string[]
+  /** 系统密钥加密（钥匙串）是否可用；false 时无法保存密钥 */
+  secretStorageAvailable: boolean
   builtinProfiles: string[]
   /** profile 名 → 正在使用它的会话（`<项目标识>/<角色>`） */
   profileUsage: Record<string, string[]>

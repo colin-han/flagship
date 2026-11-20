@@ -121,6 +121,13 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - architect 与 worker 可用 `watcher_create / list / get / update / delete` 调整；每次改动都写 history 并在时间线留痕。
 - architect 遇到"持续盯着某日志或状态、出现某情况就处理"的需求时，设计成 watcher。脚本必须轻量：优先 `tail -F` 或事件订阅，轮询间隔不低于 30 秒。
 
+### 3.2.6 设置与密钥（D-31，TK-198）
+
+- 所有可配置项都在设置页（`settings.json` 存非敏感项，每项标注"立即 / 重启 app / 重启会话"生效）；不再使用 `.env` / `.env.local`。
+- token 类变量（profile 的 `secretKeys`）经 Electron `safeStorage`（macOS 钥匙串）加密后存数据目录 `secrets.json`（权限 0600），界面只显示"已配置"，值不进设置、日志、仓库。加密不可用时设置页提示并拒绝保存，不退回明文。
+- 旧 `.env.local` 首次读取时自动导入密钥库并改名 `.env.local.migrated`（库里已有同名键以库为准）。
+- 设置页的模型配置：profile 编辑（端点 / 模型映射 / 密钥）、每个 profile 的"测试连接"、模型 context 上限（会话启动时注入）与价格覆盖（立即生效）。脚本类开关（发布推送、签名身份等）暂不进设置页。
+
 ### 3.2.3 成本面板（TK-72、TK-73，D-6）
 
 独立于项目的窗口，按项目 / agent / 任务查看消耗（左栏 context 占用的上限：官方模型 opus / sonnet / haiku 默认 1M，第三方模型带 `[1m]` 才按 1M，否则 200k，可在设置中覆盖，TK-92），含每日消耗曲线（总计及各模块：triage、architect、worker、reviewer、task-manager）。金额按 API 等价价格估算（价格表可在设置中修改），只读取 transcript 中的 token 用量、模型与时间，不读消息正文、不上传数据。任务归集按执行时间窗口；infra 会话计入"调度开销"，architect 未归属到任务的部分计入"需求与架构"。

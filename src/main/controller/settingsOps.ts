@@ -1,12 +1,10 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { usesGlmModels, withGlmContextWindows } from '../../shared/glmProfile'
 import { IPC_PUSH, type ConnectionResult, type CoserProfileInfo, type SettingsView } from '../../shared/ipc'
 import type { SettingsPatch } from '../../shared/types'
-import { configureProfiles, customProfiles, parseEnvLocal, profileNames, resolveProfile, validateCustomProfile, BUILTIN_PROFILES } from '../session/envProfile'
+import { configureProfiles, customProfiles, profileNames, resolveProfile, validateCustomProfile, BUILTIN_PROFILES } from '../session/envProfile'
 import { listCoserProfiles, readCoserProfile } from '../session/coserImport'
 import { testConnection } from '../session/connectionTest'
-import { writeEnvLocal } from '../session/envLocalFile'
+import { SecretStore } from '../session/secretStore'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS } from '../settings'
 import { DEFAULT_WATCHDOG } from '../watchdog'
 import { DEFAULT_TASK_REVIEW_INTERVAL_MIN } from '../project/taskReview'
@@ -15,7 +13,7 @@ import type { AppController } from '../appController'
 /** SettingsService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type SettingsServiceHost = Pick<AppController, 'deps' | 'sleepGuard' | 'store'>
 
-/** 设置页（D5）与 .env.local 读取 */
+/** 设置页（D5）与密钥库读取 */
 export class SettingsService {
   private settingsChain: Promise<unknown> = Promise.resolve()
 
@@ -27,19 +25,15 @@ export class SettingsService {
   constructor(h: SettingsServiceHost, opts: { coserDir?: string } = {}) {
     this.h = h
     this.coserDir = opts.coserDir
+    this.secrets = new SecretStore(h.deps.paths.dataDir, h.deps.secretCipher, (m) => console.log(m))
   }
 
-  private envLocalPath(): string {
-    return join(this.h.deps.paths.dataDir, '.env.local')
-  }
+  /** 密钥库（safeStorage 加密，D-31）；旧 .env.local 首次读取时自动迁移 */
+  readonly secrets: SecretStore
 
-  /** 读数据目录下的 .env.local（token 类变量的存放处）；不存在视为空。 */
-  readEnvLocal(): Record<string, string> {
-    try {
-      return parseEnvLocal(readFileSync(this.envLocalPath(), 'utf8'))
-    } catch {
-      return {}
-    }
+  /** 读密钥库里全部 token 类变量（变量名 → 值）；不可用时为空。 */
+  readSecrets(): Record<string, string> {
+    return this.secrets.getAll()
   }
 
   /** profile 名 → 正在使用它的会话（`<项目标识>/<角色>`），遍历磁盘上的全部项目。 */
@@ -67,8 +61,8 @@ export class SettingsService {
       limits: { terminal: TERMINAL_LIMITS },
       effects: SETTING_EFFECTS,
       dataDir: this.h.deps.paths.dataDir,
-      envLocalPath: this.envLocalPath(),
-      envLocalKeys: Object.keys(this.readEnvLocal()).sort(),
+      secretKeys: this.secrets.keys(),
+      secretStorageAvailable: this.secrets.available(),
       builtinProfiles: Object.keys(BUILTIN_PROFILES),
       profileUsage: await this.profileUsage()
     }
@@ -104,10 +98,10 @@ export class SettingsService {
     return result
   }
 
-  /** 把密钥变量写进数据目录下的 .env.local（权限 0600）；值不进日志、不进设置、不回传界面。 */
+  /** 把密钥变量加密写进密钥库；值不进日志、不进设置、不回传界面。 */
   async setEnvSecret(key: string, value: string): Promise<void> {
     if (value.trim() === '') throw new Error('密钥不能为空')
-    await writeEnvLocal(this.envLocalPath(), { [key]: value.trim() })
+    this.secrets.set({ [key]: value.trim() })
     this.h.deps.host.broadcast(IPC_PUSH.settingsChanged, await this.getSettings()) // 视图里的"已配置"状态随之更新
   }
 
@@ -117,26 +111,26 @@ export class SettingsService {
   }
 
   /**
-   * 从 coser profile 导入（TK-189）：`[env]` 的非敏感项进自定义 profile；TOKEN / KEY / SECRET 类变量的值只写 .env.local，
-   * profile 里登记键名。.env.local 里已有同名但不同值的密钥时拒绝，除非 overwriteSecrets（所有 profile 共用 .env.local 的同名变量）。
+   * 从 coser profile 导入（TK-189）：`[env]` 的非敏感项进自定义 profile；TOKEN / KEY / SECRET 类变量的值只写密钥库，
+   * profile 里登记键名。密钥库里已有同名但不同值的密钥时拒绝，除非 overwriteSecrets（所有 profile 共用密钥库的同名变量）。
    */
   async importCoserProfile(file: string, opts: { name?: string; overwriteSecrets?: boolean } = {}): Promise<{ name: string; secretKeys: string[] }> {
     const name = (opts.name ?? file).trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')
     const { profile, secrets } = await readCoserProfile(file, this.coserDir)
     if (Object.hasOwn(customProfiles(), name)) throw new Error(`profile ${name} 已存在，请换一个名字或先删除它`)
     validateCustomProfile(name, profile)
-    const existing = this.readEnvLocal()
+    const existing = this.readSecrets()
     const conflicts = Object.keys(secrets).filter((k) => existing[k] !== undefined && existing[k] !== secrets[k])
     if (conflicts.length > 0 && !opts.overwriteSecrets) {
-      throw new Error(`.env.local 里已有不同的 ${conflicts.join('、')}（别的 profile 在用）；确认覆盖后再导入`)
+      throw new Error(`密钥库里已有不同的 ${conflicts.join('、')}（别的 profile 在用）；确认覆盖后再导入`)
     }
-    if (Object.keys(secrets).length > 0) await writeEnvLocal(this.envLocalPath(), secrets)
+    if (Object.keys(secrets).length > 0) this.secrets.set(secrets)
     const windows = usesGlmModels(profile.set) ? withGlmContextWindows(this.h.deps.settings.contextWindow) : undefined
     await this.updateSettings({ envProfiles: { ...this.h.deps.settings.envProfiles, [name]: profile }, ...(windows ? { contextWindow: windows } : {}) })
     return { name, secretKeys: profile.secretKeys }
   }
 
-  /** 测试连接：用该 profile 的 env（密钥取自 .env.local）发一次最小请求；结果与错误里没有密钥值。 */
+  /** 测试连接：用该 profile 的 env（密钥取自密钥库）发一次最小请求；结果与错误里没有密钥值。 */
   async testProfileConnection(name: string): Promise<ConnectionResult> {
     let profile
     try {
@@ -146,7 +140,7 @@ export class SettingsService {
     }
     if (!profile) throw new Error(`profile ${name} 不存在`)
     if (Object.hasOwn(BUILTIN_PROFILES, name)) return { ok: false, latencyMs: 0, model: '', error: '内置 profile 走官方订阅，没有端点可测' }
-    const secrets = Object.values(this.readEnvLocal())
+    const secrets = Object.values(this.readSecrets())
     return testConnection(profile, secrets)
   }
 

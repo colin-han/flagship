@@ -3,6 +3,10 @@ import type { SettingsView } from '../../src/shared/ipc'
 import {
   buildPatch,
   connectionResultText,
+  contextModelsToText,
+  parseContextModels,
+  parsePrices,
+  pricesToText,
   defaultModelOf,
   isSecretOverwriteError,
   formOf,
@@ -27,8 +31,8 @@ const view = (settings: SettingsView['settings'] = {}): SettingsView => ({
   limits: { terminal: { fontSize: { min: 8, max: 32 }, lineHeight: { min: 1, max: 2.5 } } },
   effects: {},
   dataDir: '/d',
-  envLocalPath: '/d/.env.local',
-  envLocalKeys: ['ANTHROPIC_AUTH_TOKEN'],
+  secretKeys: ['ANTHROPIC_AUTH_TOKEN'],
+  secretStorageAvailable: true,
   builtinProfiles: ['claude-official'],
   profileUsage: {}
 })
@@ -92,7 +96,7 @@ describe('env profile 文本', () => {
     expect(parseProfileText({ set: '=x', clear: '', secrets: '' })).toHaveProperty('error')
     expect(parseProfileText({ set: 'A=1\nA=2', clear: '', secrets: '' })).toEqual({ error: '变量 A 重复' })
   })
-  it('secretStatus：按 .env.local 已配置的键名标注', () => {
+  it('secretStatus：按密钥库已配置的键名标注', () => {
     expect(secretStatus({ set: {}, clear: [], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'X'] }, ['ANTHROPIC_AUTH_TOKEN'])).toEqual([
       { key: 'ANTHROPIC_AUTH_TOKEN', present: true },
       { key: 'X', present: false }
@@ -171,7 +175,32 @@ describe('第三方 profile 界面文案（TK-189）', () => {
   })
 
   it('识别"需确认覆盖密钥"的导入错误', () => {
-    expect(isSecretOverwriteError('.env.local 里已有不同的 ANTHROPIC_AUTH_TOKEN（别的 profile 在用）；确认覆盖后再导入')).toBe(true)
+    expect(isSecretOverwriteError('密钥库里已有不同的 ANTHROPIC_AUTH_TOKEN（别的 profile 在用）；确认覆盖后再导入')).toBe(true)
     expect(isSecretOverwriteError('profile glm 已存在')).toBe(false)
+  })
+})
+
+describe('模型 context 上限与价格文本（D-31）', () => {
+  it('context 上限：往返、k / m 写法、空 = 恢复默认、错误提示', () => {
+    expect(contextModelsToText({ 'glm-4.7': 200_000 })).toBe('glm-4.7 = 200000')
+    expect(parseContextModels('glm-4.7 = 200k\n# 注释\nglm-5.3 = 1m')).toEqual({ models: { 'glm-4.7': 200_000, 'glm-5.3': 1_000_000 } })
+    expect(parseContextModels('  \n')).toEqual({})
+    expect(parseContextModels('glm-4.7')).toHaveProperty('error')
+    expect(parseContextModels('a = x')).toHaveProperty('error')
+    expect(parseContextModels('a = 0')).toHaveProperty('error')
+    expect(parseContextModels('a = 1\na = 2')).toHaveProperty('error')
+  })
+
+  it('价格：往返、缺省缓存价为 0、CNY 币种、沿用原分档价、错误提示', () => {
+    const existing = { 'glm-4.7': { input: 2, output: 8, cacheWrite: 0, cacheRead: 0.4, currency: 'CNY' as const, tiers: [{ inputLt: 32_000, input: 1, output: 4, cacheWrite: 0, cacheRead: 0.2 }] } }
+    expect(pricesToText({ 'glm-5.3': { input: 8, output: 28, cacheWrite: 0, cacheRead: 2, currency: 'CNY' }, x: { input: 1, output: 2, cacheWrite: 3, cacheRead: 4 } })).toBe('glm-5.3 = 8 28 0 2 CNY\nx = 1 2 3 4')
+    expect(parsePrices('x = 1 2')).toEqual({ prices: { x: { input: 1, output: 2, cacheWrite: 0, cacheRead: 0 } } })
+    expect(parsePrices('glm-5.3 = 8 28 0 2 cny')).toEqual({ prices: { 'glm-5.3': { input: 8, output: 28, cacheWrite: 0, cacheRead: 2, currency: 'CNY' } } })
+    expect(parsePrices('glm-4.7 = 2 8 0 0.4 CNY', existing)).toEqual({ prices: { 'glm-4.7': existing['glm-4.7'] } })
+    expect(parsePrices('')).toEqual({})
+    expect(parsePrices('x = 1')).toHaveProperty('error')
+    expect(parsePrices('x = 1 -2')).toHaveProperty('error')
+    expect(parsePrices('x = 1 2 EUR')).toHaveProperty('error')
+    expect(parsePrices('x = a b')).toHaveProperty('error')
   })
 })

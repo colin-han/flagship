@@ -1,4 +1,5 @@
 import type { ConnectionResult, SettingsView } from '@shared/ipc'
+import type { ModelPrice } from '@shared/cost'
 import type { CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
@@ -178,9 +179,9 @@ export function parseProfileText(t: ProfileText): { profile: CustomEnvProfile } 
   return { profile: { set, clear: lines(t.clear), secretKeys: lines(t.secrets) } }
 }
 
-/** 密钥变量在 .env.local 中是否已配置。 */
-export function secretStatus(profile: CustomEnvProfile, envLocalKeys: readonly string[]): Array<{ key: string; present: boolean }> {
-  return profile.secretKeys.map((key) => ({ key, present: envLocalKeys.includes(key) }))
+/** 密钥变量在密钥库中是否已配置。 */
+export function secretStatus(profile: CustomEnvProfile, secretKeys: readonly string[]): Array<{ key: string; present: boolean }> {
+  return profile.secretKeys.map((key) => ({ key, present: secretKeys.includes(key) }))
 }
 
 /** 测试连接结果的一行文字：成功带延迟与型号，失败带原因（原因里已去掉密钥）。 */
@@ -189,7 +190,7 @@ export function connectionResultText(r: ConnectionResult): string {
   return `连接失败：${r.error ?? '未知错误'}${r.latencyMs > 0 ? `（${r.latencyMs} ms）` : ''}`
 }
 
-/** 导入时 .env.local 已有不同的同名密钥会被拒绝并要求确认覆盖：根据错误文案判断是否该弹确认。 */
+/** 导入时密钥库已有不同的同名密钥会被拒绝并要求确认覆盖：根据错误文案判断是否该弹确认。 */
 export const isSecretOverwriteError = (message: string): boolean => message.includes('确认覆盖')
 
 /** 生效方式标注。 */
@@ -205,4 +206,63 @@ export function terminalFontOf(view: SettingsView | null, fallback: { fontSize: 
 /** 新增 worker / 新项目的 worker 会话预选的模型：用户设置的默认模型，其次设置视图的缺省，最后 sonnet。 */
 export function defaultModelOf(view: SettingsView | null): string {
   return view?.settings.defaultModel ?? view?.defaults.defaultModel ?? 'sonnet'
+}
+
+// ---- 模型 context 上限与价格（D-31 / TK-198）：文本编辑，一行一个模型 ----
+
+/** context 上限 → 文本：`模型前缀 = token 数`。 */
+export function contextModelsToText(models: Record<string, number> | undefined): string {
+  return Object.entries(models ?? {})
+    .map(([k, v]) => `${k} = ${v}`)
+    .join('\n')
+}
+
+/** 解析 context 上限文本；空文本 = 恢复默认（undefined）。上限必须是正整数，支持 200k / 1m 写法。 */
+export function parseContextModels(text: string): { models?: Record<string, number> } | { error: string } {
+  const models: Record<string, number> = {}
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (line === '' || line.startsWith('#')) continue
+    const i = line.indexOf('=')
+    if (i <= 0) return { error: `“${line}”格式应为 模型前缀 = token 数` }
+    const key = line.slice(0, i).trim()
+    const m = /^(\d+(?:\.\d+)?)\s*([kKmM]?)$/.exec(line.slice(i + 1).trim())
+    if (!m || key === '') return { error: `“${line}”的上限不是数字（可写 200000、200k、1m）` }
+    const n = Math.round(Number(m[1]) * (m[2] === '' ? 1 : m[2].toLowerCase() === 'k' ? 1_000 : 1_000_000))
+    if (!Number.isInteger(n) || n <= 0) return { error: `“${line}”的上限必须是正整数` }
+    if (Object.hasOwn(models, key)) return { error: `模型 ${key} 重复` }
+    models[key] = n
+  }
+  return Object.keys(models).length > 0 ? { models } : {}
+}
+
+/** 价格覆盖 → 文本：`模型 = 输入 输出 缓存写 缓存读 [CNY]`（每百万 token；缺省美元）。 */
+export function pricesToText(prices: Record<string, ModelPrice> | undefined): string {
+  return Object.entries(prices ?? {})
+    .map(([k, p]) => `${k} = ${p.input} ${p.output} ${p.cacheWrite} ${p.cacheRead}${p.currency === 'CNY' ? ' CNY' : ''}`)
+    .join('\n')
+}
+
+/** 解析价格文本；空文本 = 清除覆盖（undefined）。同名模型沿用原有的分档价（tiers）。 */
+export function parsePrices(text: string, existing?: Record<string, ModelPrice>): { prices?: Record<string, ModelPrice> } | { error: string } {
+  const prices: Record<string, ModelPrice> = {}
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (line === '' || line.startsWith('#')) continue
+    const i = line.indexOf('=')
+    if (i <= 0) return { error: `“${line}”格式应为 模型 = 输入 输出 缓存写 缓存读 [USD|CNY]` }
+    const key = line.slice(0, i).trim()
+    const parts = line.slice(i + 1).trim().split(/\s+/)
+    const last = parts[parts.length - 1].toUpperCase()
+    const currency = /^[A-Z]+$/.test(last) ? parts.pop() && last : 'USD'
+    if ((currency !== 'USD' && currency !== 'CNY') || parts.length < 2 || parts.length > 4) {
+      return { error: `“${line}”需要 2–4 个单价（输入 输出 [缓存写 缓存读]）与可选币种 USD / CNY` }
+    }
+    const nums = parts.map(Number)
+    if (nums.some((n) => !Number.isFinite(n) || n < 0)) return { error: `“${line}”的单价必须是非负数` }
+    if (Object.hasOwn(prices, key)) return { error: `模型 ${key} 重复` }
+    const tiers = existing?.[key]?.tiers
+    prices[key] = { input: nums[0], output: nums[1], cacheWrite: nums[2] ?? 0, cacheRead: nums[3] ?? 0, ...(currency === 'CNY' ? { currency: 'CNY' as const } : {}), ...(tiers ? { tiers } : {}) }
+  }
+  return Object.keys(prices).length > 0 ? { prices } : {}
 }

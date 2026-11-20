@@ -222,7 +222,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     ({ model, env }) =>
       guarded(async () => {
         const r = ctx.sessions.recordHello(session, { model, env })
-        return r.ok ? '环境自检通过' : `环境自检不一致：${r.mismatches.join(', ')}`
+        if (r.mismatches.length > 0) return `环境自检不一致：${r.mismatches.join(', ')}`
+        if (r.missing.length > 0) {
+          return `环境自检不完整：上报缺少 ${r.missing.join(', ')}。请补查这些变量（只输出 set / empty / unset，不要输出值），并按完整名单重新调用 session_hello（env 里每个变量都要上报）：${r.expected.join(', ')}`
+        }
+        return '环境自检通过'
       })
   )
 

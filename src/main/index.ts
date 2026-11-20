@@ -3,7 +3,7 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, nativeImage, Notification, powerMonitor, powerSaveBlocker, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, Notification, powerMonitor, powerSaveBlocker, safeStorage, screen, shell } from 'electron'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
@@ -444,6 +444,12 @@ if (settings) {
         paths,
         settings: appSettings,
         host: windowHost,
+        // 密钥加密走系统钥匙串（D-31）；不可用时设置页提示，不退回明文
+        secretCipher: {
+          isAvailable: () => safeStorage.isEncryptionAvailable(),
+          encrypt: (s) => safeStorage.encryptString(s),
+          decrypt: (b) => safeStorage.decryptString(b)
+        },
         update: {
           // 只有运行在正式位置（/Applications 或 ~/Applications 等）才自更新：
           // 直接运行 worktree dist/ 里的产物时，安装位置与重启位置不一致，更新会"装了没生效"。

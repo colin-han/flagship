@@ -325,6 +325,38 @@ describe('SessionManager', () => {
     })
   })
 
+  it('hello with missing keys (stale check command): no mismatch event, envOk untouched, lists missing + expected', async () => {
+    const m = make()
+    const all = BUILTIN_PROFILES['claude-official'].clear
+    const newKeys = ['ANTHROPIC_DEFAULT_FABLE_MODEL', 'API_TIMEOUT_MS', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC']
+    const env: Record<string, 'empty'> = {}
+    for (const k of all) if (!newKeys.includes(k)) env[k] = 'empty'
+    const r = m.recordHello('flagship-triage', { model: 'm', env })
+    expect(r.ok).toBe(false)
+    expect(r.mismatches).toEqual([])
+    expect(r.missing).toEqual(newKeys)
+    expect(r.expected).toEqual(expect.arrayContaining(all))
+    expect(m.list().find((s) => s.role === 'triage')?.envOk).not.toBe(false)
+    expect((await events.list()).filter((e) => e.kind === 'session_env_mismatch')).toHaveLength(0)
+    // 补报齐之后通过
+    for (const k of newKeys) env[k] = 'empty'
+    expect(m.recordHello('flagship-triage', { model: 'm', env })).toMatchObject({ ok: true, missing: [] })
+    expect(m.list().find((s) => s.role === 'triage')?.envOk).toBe(true)
+  })
+
+  it('hello with a wrong value on a newly added key still mismatches and logs', async () => {
+    const m = make()
+    const env: Record<string, 'empty' | 'set'> = {}
+    for (const k of BUILTIN_PROFILES['claude-official'].clear) env[k] = 'empty'
+    env.ANTHROPIC_DEFAULT_FABLE_MODEL = 'set'
+    const r = m.recordHello('flagship-triage', { model: 'm', env })
+    expect(r.ok).toBe(false)
+    expect(r.mismatches).toEqual(['ANTHROPIC_DEFAULT_FABLE_MODEL'])
+    await waitFor(async () => {
+      expect((await events.list()).filter((e) => e.kind === 'session_env_mismatch')).toHaveLength(1)
+    })
+  })
+
   it('hello ok when all clear keys are empty/unset', () => {
     const m = make()
     const env: Record<string, 'empty'> = {}
@@ -337,7 +369,7 @@ describe('SessionManager', () => {
       'ANTHROPIC_FOUNDRY_RESOURCE', 'AWS_BEARER_TOKEN_BEDROCK', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'API_TIMEOUT_MS',
       'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'
     ]) env[k] = 'empty'
-    expect(m.recordHello('flagship-triage', { model: 'm', env })).toEqual({ ok: true, mismatches: [] })
+    expect(m.recordHello('flagship-triage', { model: 'm', env })).toMatchObject({ ok: true, mismatches: [], missing: [] })
     expect(m.list().find((s) => s.role === 'triage')?.envOk).toBe(true)
   })
 
