@@ -16,14 +16,13 @@ const person = (name: string): string => (name === APP_ACTOR ? '系统' : name)
 function TaskLink({ id }: { id: string }): React.JSX.Element {
   const openDetail = useStore((st) => st.openDetail)
   const task = useStore((st) => st.tasks.find((t) => t.id === id))
-  const sessions = useStore((st) => st.sessions)
   const hasRelease = useStore((st) => effectiveReleaseBranch(st.projects.find((p) => p.slug === st.currentSlug)) !== undefined)
   return (
     <>
       <button type="button" className="link-btn" onClick={() => openDetail(id)}>
         {id}
       </button>
-      {task ? <span className="sch-task-status">{stageLabel(displayStatus(task, sessions), hasRelease)}</span> : null}
+      {task ? <span className="sch-task-status">{stageLabel(displayStatus(task), hasRelease)}</span> : null}
     </>
   )
 }

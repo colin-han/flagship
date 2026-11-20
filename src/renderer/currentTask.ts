@@ -38,13 +38,13 @@ export function taskChipOf(
   const current = currentTasksOf(tasks, session.name)
   const first = current[0]
   if (!first) return undefined
-  const shown = displayStatus(first, sessions) // 历史 claimed 且负责人在忙：按"执行中"显示
+  const shown = displayStatus(first) // 历史 claimed 且负责人在忙：按"执行中"显示
   const tone = shown === 'rejected' ? (isRejectionAlert(first, now) ? 'rejected-alert' : 'rejected') : shown === 'review' ? 'review' : 'active'
   const base = `${shown === 'review' ? `${first.id} 待合并` : first.id}${first.schedule ? ' ⏰' : ''}`
   return {
     text: current.length > 1 ? `${base} +${current.length - 1}` : base,
     tone,
     taskId: first.id,
-    title: current.map((t) => `${t.id} ${TASK_STATUS_LABEL[displayStatus(t, sessions)]} · ${t.title}${t.schedule ? `（⏰ ${formatWindow(t.schedule)}）` : ''}`).join('\n')
+    title: current.map((t) => `${t.id} ${TASK_STATUS_LABEL[displayStatus(t)]} · ${t.title}${t.schedule ? `（⏰ ${formatWindow(t.schedule)}）` : ''}`).join('\n')
   }
 }

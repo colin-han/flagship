@@ -231,7 +231,6 @@ function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
 }
 
 function TaskDetail({ t }: { t: Task }): React.JSX.Element {
-  const sessions = useStore((s) => s.sessions)
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [markError, setMarkError] = useState<string | null>(null)
@@ -253,7 +252,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   return (
     <>
       <div className="drawer-meta">
-        <Field label="状态">{stageLabel(displayStatus(t, sessions), hasRelease)}</Field>
+        <Field label="状态">{stageLabel(displayStatus(t), hasRelease)}</Field>
         <Field label="优先级">{t.priority}</Field>
         {phases.length > 0 || t.phase ? (
           <Field label="阶段">

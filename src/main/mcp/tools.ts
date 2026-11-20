@@ -6,7 +6,7 @@ import { claimCommentHint, commentsText, unhandledCommentsError, unhandledUserCo
 import { isWatcher, isWorker } from '../../shared/roles'
 import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
-import { CLARITIES, COMPLEXITIES, minTier, requirementText, TIER_LABEL, workerTier } from '../../shared/dispatchRules'
+import { minTier, requirementText, TIER_LABEL, workerTier } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/envProfile'
 import { renderQuestionBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
@@ -93,10 +93,6 @@ const updatableStatus = taskStatus.exclude(['released'])
 
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
-
-  /** 项目中的 worker 会话名（role → 会话名）。 */
-  const workerNames = (): Map<string, string> =>
-    new Map(ctx.project.sessions.filter(isWorker).map((s) => [s.role, ctx.sessionNames[s.role] ?? s.role]))
 
   server.registerTool(
     'project_info',
@@ -352,13 +348,18 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'task_claim',
-    { description: '确认接受 app 派给你的任务（D-32：任务由 app 按规则派单，已处于 in_progress 且负责人是你；不能自己认领没派给你的任务），返回服务端生成的分支名；暂停后恢复的任务沿用已有分支。派单后 2 分钟内没有确认会被收回、改派给别人', inputSchema: { id: z.string() } },
+    { description: '确认接受 app 派给你的任务（architect 可直接认领自己建的 todo 任务；D-32：任务由 app 按规则派单，已处于 in_progress 且负责人是你；不能自己认领没派给你的任务），返回服务端生成的分支名；暂停后恢复的任务沿用已有分支。派单后 2 分钟内没有确认会被收回、改派给别人', inputSchema: { id: z.string() } },
     ({ id }) =>
       guarded(async () => {
         const me = ctx.project.sessions.find((s) => s.role === callerRole())
         if (me && isWatcher(me)) throw new Error('watcher 不认领任务：你只处理 [flagship-watch] 批次，需要修复的问题用 task_create 建任务交给 worker')
-        const current = await board.getTask(id)
+        let current = await board.getTask(id)
         const branch = `task/${id}-${slugify(current.title)}`
+        // architect 不在派单名单里（不是 worker）：它给自己建的任务（文档 / 需求任务）自行认领，等同于自派自确认
+        if (callerRole() === 'architect' && current.status === 'todo') {
+          await board.dispatchTask(id, session, 'architect 自行认领')
+          current = await board.getTask(id)
+        }
         const t = await board.claimTask(id, session, branch)
         const hint = claimCommentHint(t.id, t.comments)
         if (hint) await board.markCommentsDelivered(t.id, session).catch(() => undefined)

@@ -1,8 +1,8 @@
-import type { SessionRuntime, Task, TaskStatus } from '@shared/types'
+import type { Task, TaskStatus } from '@shared/types'
 import { TASK_STATUS_LABEL } from './components/labels'
 
 /** 界面上展示的任务状态（仅显示层）：D-32 起 claimed 已废弃，直接是任务状态；保留函数让调用方不变。 */
-export function displayStatus(task: Pick<Task, 'status'>, _sessions?: readonly Pick<SessionRuntime, 'name' | 'status'>[]): TaskStatus {
+export function displayStatus(task: Pick<Task, 'status'>): TaskStatus {
   return task.status
 }
 
