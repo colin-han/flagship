@@ -5,7 +5,7 @@ import { loadAppState, serializeAppState, type AppState } from '../store/appStat
 import { STOP_TIMEOUT_MS, type CloseInfo } from '../closeFlow'
 import { validateSlug } from '../store/projectStore'
 import { errMsg } from './constants'
-import type { WindowId, WindowGeometry, RestoreWindow } from './types'
+import type { WindowId, WindowGeometry, RestoreWindow, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** WindowStateService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -120,6 +120,11 @@ export class WindowStateService {
     const slug = this.h.bindings.get(windowId)
     const ctx = slug === undefined ? undefined : this.h.contexts.get(slug)
     if (!ctx) return { failed: [] }
+    return this.stopContext(ctx, timeoutMs)
+  }
+
+  /** 停止项目上下文的全部会话（关窗与关闭项目 TK-209 共用）；超时后不再等待，返回未能停止的会话名。 */
+  async stopContext(ctx: ProjectContext, timeoutMs = STOP_TIMEOUT_MS): Promise<{ failed: string[] }> {
     const pending = new Set<string>()
     const failed: string[] = []
     const jobs = ctx.sessions.list().map(async (s) => {

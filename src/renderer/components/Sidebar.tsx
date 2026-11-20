@@ -15,6 +15,7 @@ import { KbdHint } from './KbdHint'
 import { projectSwitchHintKeys, projectSwitchTitle } from '../sidebarLogic'
 import { quotaChip } from '../quotaLogic'
 import { menuProjects, orderStartedProjects, projectNumbers } from '@shared/projectOrder'
+import { isArchived, visibleProjects } from '@shared/projectRemoval'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
@@ -114,7 +115,7 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
 }
 
 /** 通用的小菜单（浮在最上层，position: fixed，不参与布局）：点外面 / Esc / 滚动 / 缩放关闭。 */
-function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void; icon?: React.ReactNode; active?: boolean; /** 右侧常驻显示的快捷键提示 */ shortcut?: string }>; onClose(): void }): React.JSX.Element {
+function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void; icon?: React.ReactNode; active?: boolean; /** 右侧常驻显示的快捷键提示 */ shortcut?: string; /** React key（缺省用 label） */ key?: string; /** 点击后不关闭菜单（开关类菜单项） */ keepOpen?: boolean; danger?: boolean; testId?: string }>; onClose(): void }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(anchor)
   useLayoutEffect(() => {
@@ -143,12 +144,13 @@ function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number };
     <div ref={ref} className="context-menu" role="menu" style={{ left: pos.x, top: pos.y }} data-testid="pop-menu">
       {items.map((it) => (
         <button
-          key={it.label}
+          key={it.key ?? it.label}
           type="button"
           role="menuitem"
-          className={`context-menu-item${it.icon ? ' with-icon' : ''}${it.active ? ' active' : ''}`}
+          className={`context-menu-item${it.icon ? ' with-icon' : ''}${it.active ? ' active' : ''}${it.danger ? ' danger' : ''}`}
+          data-testid={it.testId}
           onClick={() => {
-            onClose()
+            if (!it.keepOpen) onClose()
             it.onClick()
           }}
         >
@@ -641,6 +643,23 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
   )
 }
 
+const SHOW_ARCHIVED_KEY = 'flagship:showArchivedProjects'
+/** "显示已归档"开关（TK-209）：每个窗口记住自己的选择；存储不可用时默认不显示。 */
+function loadShowArchived(): boolean {
+  try {
+    return localStorage.getItem(SHOW_ARCHIVED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+function saveShowArchived(on: boolean): void {
+  try {
+    localStorage.setItem(SHOW_ARCHIVED_KEY, on ? '1' : '0')
+  } catch {
+    // 存储不可用：只在本次会话内生效
+  }
+}
+
 const isMacPlatform = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
 export function Sidebar(): React.JSX.Element {
@@ -656,6 +675,12 @@ export function Sidebar(): React.JSX.Element {
   const openNewProject = useStore((s) => s.openNewProject)
   const openProjectSettings = useStore((s) => s.openProjectSettings)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
+  const closeProject = useStore((s) => s.closeProject)
+  const setProjectArchived = useStore((s) => s.setProjectArchived)
+  const openDeleteDialog = useStore((s) => s.openDeleteDialog)
+  const toggleOverview = useStore((s) => s.toggleOverview)
+  const [showArchived, setShowArchived] = useState(loadShowArchived)
+  const archivedCount = projects.filter(isArchived).length
   const [projectMenu, setProjectMenu] = useState<{ x: number; y: number } | null>(null)
   const [switchMenu, setSwitchMenu] = useState<{ x: number; y: number } | null>(null)
   const closeSwitchMenu = useCallback(() => setSwitchMenu(null), [])
@@ -748,7 +773,7 @@ export function Sidebar(): React.JSX.Element {
             className="btn small"
             aria-label="项目菜单"
             aria-haspopup="menu"
-            title="项目设置 / 重启全部会话"
+            title="项目设置 / 重启全部会话 / 关闭 · 归档 · 删除项目"
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect()
               setProjectMenu({ x: r.right, y: r.bottom })
@@ -761,7 +786,31 @@ export function Sidebar(): React.JSX.Element {
       {switchMenu ? (
         <PopMenu
           anchor={switchMenu}
-          items={menuProjects(projects, startedProjects).map((p) => ({ label: p.name, icon: <ProjectIconView project={p} size={22} />, active: p.slug === currentSlug, shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined, onClick: () => void switchProject(p.slug) }))}
+          items={[
+            ...menuProjects(visibleProjects(projects, showArchived), startedProjects).map((p) => ({
+              key: p.slug,
+              label: isArchived(p) ? `${p.name}（已归档 · 打开即取消归档）` : p.name,
+              icon: <ProjectIconView project={p} size={22} />,
+              active: p.slug === currentSlug,
+              shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined,
+              testId: `project-item-${p.slug}`,
+              onClick: () => void switchProject(p.slug)
+            })),
+            ...(archivedCount > 0
+              ? [
+                  {
+                    key: '__toggle-archived',
+                    label: showArchived ? '隐藏已归档' : `显示已归档（${archivedCount}）`,
+                    keepOpen: true,
+                    testId: 'toggle-archived',
+                    onClick: () => {
+                      saveShowArchived(!showArchived)
+                      setShowArchived(!showArchived)
+                    }
+                  }
+                ]
+              : [])
+          ]}
           onClose={closeSwitchMenu}
         />
       ) : null}
@@ -771,7 +820,14 @@ export function Sidebar(): React.JSX.Element {
           anchor={projectMenu}
           items={[
             { label: '项目设置', onClick: openProjectSettings },
-            { label: '重启全部会话', onClick: () => openRestartDialog({ kind: 'all' }) }
+            { label: '重启全部会话', onClick: () => openRestartDialog({ kind: 'all' }) },
+            ...(currentSlug !== null
+              ? [
+                  { label: '关闭项目', testId: 'project-close', onClick: () => void closeProject(currentSlug) },
+                  { label: '归档项目', testId: 'project-archive', onClick: () => void setProjectArchived(currentSlug, true) },
+                  { label: '删除项目…', danger: true, testId: 'project-delete', onClick: () => openDeleteDialog(currentSlug) }
+                ]
+              : [])
           ]}
           onClose={closeProjectMenu}
         />
@@ -810,6 +866,10 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
+        <button type="button" className="btn" onClick={toggleOverview} title="跨项目总览（⇧⌘O）" data-testid="open-overview">
+          总览
+          <KbdHint keys={shortcutKeys('overview')} className="kbd-hint-inline" />
+        </button>
         <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
           成本面板
           <KbdHint keys={shortcutKeys('cost')} className="kbd-hint-inline" />

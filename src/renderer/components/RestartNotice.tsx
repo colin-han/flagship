@@ -18,6 +18,12 @@ export function RestartNotice(): React.JSX.Element | null {
   const openSettings = useStore((s) => s.openSettings)
   const openNewProject = useStore((s) => s.openNewProject)
   const switchProject = useStore((s) => s.switchProject)
+  const tasks = useStore((s) => s.tasks)
+  const discussions = useStore((s) => s.discussions)
+  const boardLoaded = useStore((s) => s.boardLoaded)
+  const drafts = useStore((s) => s.drafts)
+  const setDraft = useStore((s) => s.setDraft)
+  const clearDetailImages = useStore((s) => s.clearDetailImages)
   const [clicks, setClicks] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   const counting = view.gate.kind === 'countdown'
@@ -35,7 +41,12 @@ export function RestartNotice(): React.JSX.Element | null {
   const notice = gateNotice(view, now)
   if (!notice) return null
   const blocked = view.gate.kind === 'blocked'
-  const items = blocked ? [...blockers].map((key) => ({ key, ...describeBlocker(key) })) : []
+  const ctx = { loaded: boardLoaded, tasks, discussions }
+  const items = blocked ? [...blockers].map((key) => ({ key, ...describeBlocker(key, ctx) })) : []
+  const clearOrphan = (draftId: string): void => {
+    setDraft(draftId, '')
+    clearDetailImages(draftId)
+  }
 
   const locate = (key: string): void => {
     const focusKey = openBlocker(key, {
@@ -84,6 +95,24 @@ export function RestartNotice(): React.JSX.Element | null {
               >
                 {i.label}
               </button>
+              {i.orphanDraftId !== undefined ? (
+                <>
+                  <span className="restart-draft-preview" data-testid="orphan-draft-preview">
+                    「{(drafts[i.orphanDraftId] ?? '').replace(/\s+/g, ' ').slice(0, 40)}」
+                  </span>
+                  <button
+                    type="button"
+                    className="btn small"
+                    data-testid="orphan-draft-clear"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      clearOrphan(i.orphanDraftId as string)
+                    }}
+                  >
+                    清除
+                  </button>
+                </>
+              ) : null}
             </li>
           ))}
         </ul>

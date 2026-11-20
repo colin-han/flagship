@@ -20,6 +20,9 @@ export function ProjectSettings(): React.JSX.Element | null {
   const [restartRoles, setRestartRoles] = useState<string[]>([])
   const sessionAction = useStore((s) => s.sessionAction)
   const allProjects = useStore((s) => s.projects)
+  const closeProject = useStore((s) => s.closeProject)
+  const setProjectArchived = useStore((s) => s.setProjectArchived)
+  const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   if (!project || !form) return null
   const autoColor = themeColorOf({ slug: project.slug }, allProjects.map((p) => (p.slug === project.slug ? { slug: p.slug } : p)))
 
@@ -158,6 +161,21 @@ export function ProjectSettings(): React.JSX.Element | null {
           返回
         </button>
         {saved ? <span className="hint">已保存</span> : null}
+      </div>
+      <div className="project-danger-zone" data-testid="project-danger-zone">
+        <span className="field-head">关闭 / 归档 / 删除</span>
+        <p className="hint">关闭：停止全部 agent 并移出已打开项目，数据保留、随时可重新打开。归档：关闭后在项目列表里默认隐藏。删除：关闭后删除看板、事件、memory、附件，需输入项目名确认。</p>
+        <div className="row actions">
+          <button type="button" className="btn" disabled={saving} onClick={() => void closeProject(project.slug)}>
+            关闭项目
+          </button>
+          <button type="button" className="btn" disabled={saving} onClick={() => void setProjectArchived(project.slug, true)}>
+            归档项目
+          </button>
+          <button type="button" className="btn danger" disabled={saving} onClick={() => openDeleteDialog(project.slug)}>
+            删除项目…
+          </button>
+        </div>
       </div>
       {restartRoles.length > 0 ? (
         <div className="hint" role="status">

@@ -9,7 +9,7 @@ import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
-import { BoardStore } from '../../src/main/store/boardStore'
+import { BoardStore, InvalidTransitionError } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
 import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
@@ -26,7 +26,10 @@ const project = (slug: string): ProjectConfig => ({
   goal: 'g',
   worktreeRoot: '/wt',
   // 全部在主仓库运行，避免触发 worktree 逻辑；角色须是提示词模板支持的内置角色。
-  sessions: defaultSessions().map((s) => ({ ...s, cwd: 'repo' as const }))
+  // 固定的 5 个会话（与默认新项目的 4 个 worker 无关，用例按需自己 addWorker）
+  sessions: defaultSessions()
+    .filter((s) => !['worker-2', 'worker-3', 'worker-4'].includes(s.role))
+    .map((s) => ({ ...s, model: s.role === 'worker-1' ? 'sonnet' : s.model, cwd: 'repo' as const }))
 })
 const ROLES = ['triage', 'architect', 'worker-1', 'reviewer', 'task-manager']
 
@@ -61,6 +64,9 @@ let stopImpl: ((id: string) => Promise<void>) | undefined
 let startGate: Promise<void> | undefined
 let stopped: string[]
 let worktrees: string[]
+/** host.confirm 的返回值与收到的确认文案（TK-209） */
+let confirmAnswer: boolean
+let confirms: string[]
 
 const host: WindowHost = {
   send: (windowId, channel, ...args) => void sent.push({ windowId, channel, args }),
@@ -68,7 +74,10 @@ const host: WindowHost = {
   focus: (id) => void focused.push(id),
   exists: (id) => existing.has(id),
   onWindowProject: (id, p) => void titles.set(id, p ? p.name : null),
-  confirm: () => Promise.resolve(true),
+  confirm: (_id, opts) => {
+    confirms.push(opts.message)
+    return Promise.resolve(confirmAnswer)
+  },
   relaunch: () => void relaunches++,
   isFocused: (id) => focusedWindows.has(id),
   createWindow: () => {
@@ -96,6 +105,18 @@ async function watchTerminal(bgId: string): Promise<void> {
 /** 窗口 1 取会话的屏幕快照（序列化文本，TK-167）。 */
 async function screenText(name: string): Promise<string> {
   return (await controller.ptySnapshot(1, name))?.data ?? ''
+}
+
+/**
+ * 手动派单：项目的派单引擎会在任务事件后异步自动派单，可能抢在用例的 dispatchTask 之前（TK-247）。
+ * 任务已被派走（InvalidTransitionError）视为目的已达成；其余错误照常抛出。
+ */
+async function dispatchSettled(board: BoardStore | undefined, id: string, worker = 'alpha-worker-1'): Promise<void> {
+  try {
+    await board?.dispatchTask(id, worker)
+  } catch (err) {
+    if (!(err instanceof InvalidTransitionError)) throw err
+  }
 }
 
 /** 控制器默认注入的当前时间：本机时区 2026-11-17 12:00（落在 18:00–09:00 窗口之外），派单引擎 / 执行时段检查不随真实时钟变化（TK-234） */
@@ -192,6 +213,8 @@ beforeEach(async () => {
   worktreeCalls = []
   ensureCalls = []
   stopImpl = undefined
+  confirmAnswer = true
+  confirms = []
   startGate = undefined
   stopped = []
   worktrees = []
@@ -364,7 +387,7 @@ describe('会话异常巡检 (TK-36)', () => {
       const b = await board()
       const t = await b?.createTask({ title: '改文档', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
       const id = t?.id ?? ''
-      await b?.dispatchTask(id, 'alpha-worker-1')
+      await dispatchSettled(b, id)
       await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
@@ -389,7 +412,7 @@ describe('会话异常巡检 (TK-36)', () => {
       const b = await board()
       const t = await b?.createTask({ title: '改文档', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
       const id = t?.id ?? ''
-      await b?.dispatchTask(id, 'alpha-worker-1')
+      await dispatchSettled(b, id)
       await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
@@ -578,7 +601,7 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     const dir = paths.projectDir('alpha')
     const board = new BoardStore(dir, new EventLog(dir))
     const t = await board.createTask({ title: '今晚做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
-    await board.dispatchTask(t.id, 'alpha-worker-1')
+    await dispatchSettled(board, t.id)
     await board.claimTask(t.id, 'alpha-worker-1', 'task/x')
     await board.updateTask(t.id, 'alpha-worker-1', { status: 'todo', note: '用户要求晚点做', notBefore: new Date(Date.now() + 8 * 3_600_000).toISOString() })
     const b = mkBlocker()
@@ -593,7 +616,7 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     // 对照：notBefore 在阈值内（1 小时后）的暂停任务计入，blocker 启动
     await board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
     const t2 = await board.createTask({ title: '一小时后做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
-    await board.dispatchTask(t2.id, 'alpha-worker-1')
+    await dispatchSettled(board, t2.id)
     await board.claimTask(t2.id, 'alpha-worker-1', 'task/y')
     await board.updateTask(t2.id, 'alpha-worker-1', { status: 'todo', note: '稍后', notBefore: new Date(Date.now() + 3_600_000).toISOString() })
     controller.startSleepGuard()
@@ -1768,7 +1791,7 @@ describe('关闭 / 停止项目 (TK-46)', () => {
     const b = await board()
     const t = await b?.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
     if (t) {
-      await b?.dispatchTask(t.id, 'alpha-worker-1')
+      await dispatchSettled(b, t.id)
       await b?.claimTask(t.id, 'alpha-worker-1', 'task/x')
     }
     const info = await controller.closeInfo(1)
@@ -1809,6 +1832,144 @@ describe('关闭 / 停止项目 (TK-46)', () => {
   it('窗口没有项目时 stopProject 为空操作', async () => {
     expect(await controller.stopProject(9)).toEqual({ failed: [] })
     expect(stopped).toEqual([])
+  })
+})
+
+describe('项目的关闭、归档与删除 (TK-209)', () => {
+  const setBusy = (...names: string[]): void => {
+    alive = alive.map((a) => (names.includes(a.name ?? '') ? { ...a, status: 'busy' as const } : a))
+  }
+
+  it('关闭：只停该项目的会话，窗口回到未打开项目并移出已打开项目；重新打开能恢复', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const r = await controller.closeProject(1, 'alpha')
+    expect(r).toEqual({ ok: true, failed: [] })
+    expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-alpha-${role}`).sort())
+    expect(sentTo(1, IPC_PUSH.projectClosed).map((s) => s.args[0])).toEqual(['alpha'])
+    expect(sentTo(2, IPC_PUSH.projectClosed)).toEqual([])
+    expect(titles.get(1)).toBeNull()
+    expect(await controller.getCurrentProject(1)).toBeNull()
+    expect(broadcasts.filter((b) => b.channel === IPC_PUSH.startedProjects).at(-1)?.args[0]).toEqual(['beta'])
+    expect(broadcasts.some((b) => b.channel === IPC_PUSH.projectsChanged)).toBe(true)
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['beta'], lastProject: 'beta' }))
+    // 数据保留，重新打开时 infra 会话被重新拉起；worker 按需拉起（D-40，TK-245），没有进行中任务就保持休眠
+    expect(existsSync(join(paths.projectDir('alpha'), 'project.json'))).toBe(true)
+    started = []
+    await controller.openProject(1, 'alpha')
+    expect(started.map((s) => s.name).sort()).toEqual(ROLES.filter((r) => r !== 'worker-1').map((role) => `alpha-${role}`).sort())
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')?.status).toBe('dormant')
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+  })
+
+  it('有忙碌会话时先确认：取消则什么都不做', async () => {
+    setBusy('alpha-worker-1')
+    await controller.openProject(1, 'alpha')
+    confirmAnswer = false
+    expect(await controller.closeProject(1, 'alpha')).toEqual({ ok: false, cancelled: true })
+    expect(confirms).toHaveLength(1)
+    expect(confirms[0]).toContain('关闭项目 Project alpha')
+    expect(stopped).toEqual([])
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+  })
+
+  it('归档：先关闭再标记 archived；取消归档清除标记；打开已归档项目即取消归档', async () => {
+    await controller.openProject(1, 'alpha')
+    expect(await controller.setProjectArchived(1, 'alpha', true)).toEqual({ ok: true, failed: [] })
+    expect(stopped).toHaveLength(ROLES.length)
+    expect(await controller.getCurrentProject(1)).toBeNull()
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBe(true)
+    await controller.setProjectArchived(1, 'alpha', false)
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
+    await controller.setProjectArchived(1, 'alpha', true)
+    await controller.openProject(1, 'alpha')
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
+    expect((await controller.getCurrentProject(1))?.archived).toBeUndefined()
+  })
+
+  it('删除：名称不一致拒绝；一致时关闭项目并只删除该项目的数据目录', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.deleteProject(1, 'alpha', 'alpha', { worktrees: false, branches: false })).rejects.toThrow('项目名不一致')
+    expect(stopped).toEqual([])
+    const r = await controller.deleteProject(1, 'alpha', 'Project alpha', { worktrees: false, branches: false })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.report.items).toEqual([{ kind: 'data', target: expect.stringContaining(join('projects', 'alpha')), ok: true }])
+    expect(stopped).toHaveLength(ROLES.length)
+    expect(existsSync(paths.projectDir('alpha'))).toBe(false)
+    expect(existsSync(join(paths.projectDir('beta'), 'project.json'))).toBe(true)
+    expect((await controller.listProjects()).map((p) => p.slug)).toEqual(['beta'])
+  })
+
+  it('关闭本次运行未打开过的项目：也会停止残留的后台会话', async () => {
+    const r = await controller.closeProject(1, 'beta')
+    expect(r).toEqual({ ok: true, failed: [] })
+    expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-beta-${role}`).sort())
+  })
+})
+
+describe('跨项目总览 (TK-211)', () => {
+  const boardOf = async (slug: string) => (await controller.resolveMcp(slug, `${slug}-architect`, `tok-${slug}-architect`))?.board
+
+  it('三个项目：列出等你回答、执行中、待派单与异常；未打开的项目为已关闭', async () => {
+    await seedProject('gamma')
+    // gamma 的会话不存活：本次不打开，状态应为已关闭
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const a = await boardOf('alpha')
+    await a?.createDiscussion({ title: '要不要上线', body: 'q', needsUser: true, createdBy: 'alpha-architect' })
+    const t = await a?.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    if (t) {
+      await dispatchSettled(a, t.id)
+      await a?.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    }
+    const b = await boardOf('beta')
+    // 高复杂度 + 需判断：只有强档 worker 能接，beta 只有标准档 worker → 留在待派单，并带派单引擎的等待原因
+    await b?.createTask({ title: '待派的活', body: 'b', priority: 'P2', createdBy: 'beta-architect', complexity: 'high', clarity: 'judgment' })
+    const g = new BoardStore(paths.projectDir('gamma'), new EventLog(paths.projectDir('gamma')))
+    await g.createDiscussion({ title: 'gamma 的问题', body: 'q', needsUser: true, createdBy: 'gamma-architect' })
+
+    const snap = await controller.getOverview()
+    const by = Object.fromEntries(snap.projects.map((p) => [p.slug, p]))
+    expect(Object.keys(by).sort()).toEqual(['alpha', 'beta', 'gamma'])
+    expect(by.alpha.state).toBe('running')
+    expect(by.alpha.needsUser.map((d) => d.title)).toEqual(['要不要上线'])
+    expect(by.alpha.active).toEqual([expect.objectContaining({ title: '做按钮', status: 'in_progress', assignee: 'alpha-worker-1' })])
+    expect(by.beta.pending.map((p) => p.title)).toEqual(['待派的活'])
+    // 派单引擎（注入的固定时钟 FIXED_NOW，白天）跑一轮后，待派单带上 D-32 的等待原因
+    await controller.taskCycle.checkDispatch()
+    expect((await controller.getOverview()).projects.find((p) => p.slug === 'beta')?.pending[0]?.reason).toBeTruthy()
+    expect(by.gamma.state).toBe('closed')
+    expect(by.gamma.needsUser.map((d) => d.title)).toEqual(['gamma 的问题'])
+    expect(by.gamma.sessions).toEqual([])
+  })
+
+  it('已归档的项目不出现在总览', async () => {
+    await new ProjectStore(paths).update('beta', (c) => ({ ...c, archived: true }))
+    const snap = await controller.getOverview()
+    expect(snap.projects.map((p) => p.slug)).toEqual(['alpha'])
+  })
+
+  it('讨论变成 needs-user 后推送 overviewChanged（合并推送，不轮询）', async () => {
+    await controller.openProject(1, 'alpha')
+    const a = await boardOf('alpha')
+    broadcasts = []
+    await a?.createDiscussion({ title: '新问题', body: 'q', needsUser: true, createdBy: 'alpha-architect' })
+    await waitFor(() => expect(broadcasts.filter((x) => x.channel === IPC_PUSH.overviewChanged).length).toBeGreaterThan(0))
+    expect((await controller.getOverview()).projects.find((p) => p.slug === 'alpha')?.needsUser.map((d) => d.title)).toEqual(['新问题'])
+  })
+
+  it('跳转：本窗口已是该项目 → 直接打开详情；在别的窗口 → 聚焦那个窗口；未打开 → 在本窗口打开并暂存详情', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    expect(await controller.overviewJump(1, 'alpha', 'D-1')).toBe('here')
+    expect(sentTo(1, IPC_PUSH.openDetail).at(-1)?.args[0]).toBe('D-1')
+    expect(await controller.overviewJump(1, 'beta', 'TK-2')).toBe('other')
+    expect(focused.at(-1)).toBe(2)
+    expect(sentTo(2, IPC_PUSH.openDetail).at(-1)?.args[0]).toBe('TK-2')
+    await seedProject('gamma')
+    expect(await controller.overviewJump(3, 'gamma', 'session:gamma-triage')).toBe('here')
+    expect((await controller.getCurrentProject(3))?.slug).toBe('gamma')
+    expect(await controller.getPendingDetail(3)).toBe('session:gamma-triage')
   })
 })
 
@@ -2176,7 +2337,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.openProject(1, 'alpha')
     const ctx = await mcp('alpha', 'worker-1')
     const t = await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'x' })
-    await ctx?.board.dispatchTask(t?.id ?? '', 'alpha-worker-1')
+    await dispatchSettled(ctx?.board, t?.id ?? '')
     await ctx?.board.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow(`${t?.id}（in_progress）`)
     expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toContain('worker-1')
@@ -2272,7 +2433,7 @@ describe('任务执行时段（TK-103）', () => {
     ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h')
     const b = await board()
     const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
-    await b?.dispatchTask(t?.id ?? '', 'alpha-worker-1')
+    await dispatchSettled(b, t?.id ?? '')
     await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     return t?.id ?? ''
   }
@@ -2310,7 +2471,7 @@ describe('任务执行时段（TK-103）', () => {
     const b = await board()
     await b?.updateTask(id, 'alpha-worker-1', { status: 'todo', note: '窗口结束，释放' })
     await controller.checkSchedules(noon + 50 * MIN)
-    await b?.dispatchTask(id, 'alpha-worker-1')
+    await dispatchSettled(b, id)
     await b?.claimTask(id, 'alpha-worker-1', 'task/x')
     ptyWrites = []
     await controller.checkSchedules(noon + 60 * MIN)
@@ -2356,7 +2517,7 @@ describe('执行时段用例不依赖真实时钟（TK-234）', () => {
     const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
     await controller.checkDispatch() // 用注入的时钟（窗口外）：任务被时段挡住，不会被派走
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('todo')
-    await b?.dispatchTask(t?.id ?? '', 'alpha-worker-1')
+    await dispatchSettled(b, t?.id ?? '')
     await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress')
   })
@@ -2390,7 +2551,7 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     expect(cur?.notBefore).toBeUndefined()
     await expect(controller.updateTaskTiming(1, id, { schedule: { window: 'bad' } })).rejects.toThrow('HH:MM-HH:MM')
     // D-32：app 可能已自动派单；没派就手动派给 worker-1，再由被派的 worker 确认
-    if ((await b?.getTask(id))?.status === 'todo') await b?.dispatchTask(id, 'alpha-worker-1')
+    await dispatchSettled(b, id)
     await b?.claimTask(id, (await b?.getTask(id))?.assignee ?? 'alpha-worker-1', 'task/x')
     await expect(controller.updateTaskTiming(1, id, { notBefore: nb })).rejects.toThrow('只有 todo')
     await controller.updateTaskTiming(1, id, { schedule: { window: '20:00-06:00' } }) // 执行中的任务仍可改执行时段
@@ -3036,7 +3197,7 @@ describe('临时禁用 worker（TK-215）', () => {
     await controller.openProject(1, 'alpha')
     const r = await mcp('architect')
     const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', complexity: 'low', clarity: 'clear' })
-    await r.board.dispatchTask(t.id, 'alpha-worker-1')
+    await dispatchSettled(r.board, t.id)
     await r.board.claimTask(t.id, 'alpha-worker-1', 'task/x')
     await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })
     expect(status('worker-1')).not.toBe('offline')

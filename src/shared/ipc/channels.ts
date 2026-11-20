@@ -5,6 +5,11 @@ export const IPC = {
   projectPreflight: 'flagship:projectPreflight',
   projectApplyFixes: 'flagship:projectApplyFixes',
   openProject: 'flagship:openProject',
+  closeProject: 'flagship:closeProject',
+  getOverview: 'flagship:getOverview',
+  overviewJump: 'flagship:overviewJump',
+  setProjectArchived: 'flagship:setProjectArchived',
+  deleteProject: 'flagship:deleteProject',
   getSessions: 'flagship:getSessions',
   sessionAction: 'flagship:sessionAction',
   ptySnapshot: 'flagship:ptySnapshot',
@@ -132,6 +137,12 @@ export const IPC_PUSH = {
   boardChanged: 'flagship:push:boardChanged',
   appError: 'flagship:push:appError',
   projectChanged: 'flagship:push:projectChanged',
+  /** 本窗口的项目被关闭 / 归档 / 删除（TK-209）：参数为 slug，窗口回到"未打开项目" */
+  projectClosed: 'flagship:push:projectClosed',
+  /** 项目列表变化（关闭 / 归档 / 删除，TK-209）：各窗口重新拉取项目列表 */
+  projectsChanged: 'flagship:push:projectsChanged',
+  /** 跨项目总览（TK-211）有变化：界面重新取快照 */
+  overviewChanged: 'flagship:push:overviewChanged',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',

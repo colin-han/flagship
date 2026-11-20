@@ -27,7 +27,11 @@ export function defaultSessions(): SessionConfig[] {
   return [
     { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
     { role: 'architect', model: 'opus', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
+    // 默认 4 个 worker（D-40）：1 个 opus、2 个 sonnet、1 个 haiku；只写模型（档位另由模型推出），建好后不拉起（派单时唤醒）
+    { role: 'worker-1', model: 'opus', cwd: 'worktree', envProfile: 'claude-official' },
+    { role: 'worker-2', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
+    { role: 'worker-3', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
+    { role: 'worker-4', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official' },
     { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' },
     { role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' }
   ]

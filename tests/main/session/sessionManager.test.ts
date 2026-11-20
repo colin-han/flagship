@@ -77,6 +77,8 @@ function makeRaw(extra: Partial<SessionManagerDeps> = {}): SessionManager {
       if (err) throw err
       trusted.push(dir)
     },
+    // 默认 worker-1 名下有进行中任务（worker 无任务时按需拉起、对账不启动，D-40 / TK-245；用例要覆盖时传 hasActiveTasks）
+    hasActiveTasks: async (name) => name === 'flagship-worker-1',
     ...extra
   })
 }
@@ -685,6 +687,19 @@ describe('SessionManager', () => {
       expect(saved['flagship-architect']?.restState).toBe('dormant') // 仍休眠
     })
 
+    it('worker 按需拉起（D-40，TK-245）：没有进行中任务的 worker 一律保持休眠（含没有记录 / 记录为空的），有进行中任务的照常拉起', async () => {
+      await seed({ 'flagship-triage': {}, 'flagship-worker-1': {} })
+      const m = make({ hasActiveTasks: async () => false })
+      await m.reconcile()
+      expect(startedNames()).not.toContain('flagship-worker-1')
+      expect(m.list().find((s) => s.role === 'worker-1')?.status).toBe('dormant')
+      expect(startedNames()).toContain('flagship-triage') // 非 worker 的 infra 会话照常拉起
+      starts.length = 0
+      const m2 = make({ hasActiveTasks: async (name) => name === 'flagship-worker-1' })
+      await m2.reconcile()
+      expect(startedNames()).toContain('flagship-worker-1')
+    })
+
     it('reconcileStaged 不等待拉起完成：返回时在线会话已确认，starting 完成后会话才起来', async () => {
       await seed({ 'flagship-worker-1': {}, 'flagship-triage': {} })
       alive = [entry('flagship-triage')]
@@ -767,7 +782,7 @@ describe('SessionManager', () => {
         for (const kind of ['restart', 'start'] as const) {
           starts = []
           await seedWithSession()
-          const m = make()
+          const m = make({ hasActiveTasks: async () => false })
           await m.markFreshOnNextStart('worker-1')
           expect((await readRecs())['flagship-worker-1'].freshOnNextStart).toBe(true)
           if (kind === 'restart') await m.restart('worker-1')

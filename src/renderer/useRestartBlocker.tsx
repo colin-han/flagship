@@ -25,7 +25,7 @@ const FLASH_MS = 1200
 export function focusBlocker(key: string, root: ParentNode = document): boolean {
   const host = root.querySelector<HTMLElement>(`[data-blocker-key="${CSS.escape(key)}"]`)
   if (!host) return false
-  const field = host.matches('textarea, input, select') ? host : host.querySelector<HTMLElement>('textarea, input:not([type=hidden]), select')
+  const field = host.matches('textarea, input, select') ? host : (host.querySelector<HTMLElement>('[data-blocker-focus]') ?? host.querySelector<HTMLElement>('textarea, input:not([type=hidden]), select'))
   if (!field) return false
   field.scrollIntoView({ block: 'nearest' })
   field.focus()

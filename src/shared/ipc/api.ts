@@ -7,6 +7,8 @@ import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuer
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
+import type { OverviewSnapshot } from '../overview'
+import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../projectRemoval'
 import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
 import type { ProjectTerms } from '../crossProject'
@@ -26,6 +28,16 @@ export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
   createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
   openProject(slug: string): Promise<void>
+  /** 关闭项目（TK-209）：停止全部会话、移出已打开项目，数据保留；有忙碌会话时主进程弹窗确认 */
+  closeProject(slug: string): Promise<ProjectCloseResult>
+  /** 跨项目总览快照（TK-211，只读） */
+  getOverview(): Promise<OverviewSnapshot>
+  /** 从总览跳到项目详情：返回是否在本窗口打开（'other' = 聚焦了别的窗口） */
+  overviewJump(slug: string, ref: string): Promise<'here' | 'other'>
+  /** 归档（先关闭）/ 取消归档 */
+  setProjectArchived(slug: string, archived: boolean): Promise<ProjectCloseResult>
+  /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */
+  deleteProject(slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult>
   /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */
   projectPreflight(req: PreflightRequest): Promise<import('../projectPreflight').PreflightItem[]>
   /** 执行用户勾选的修复（建分支 / 补 .gitignore / 生成 CLAUDE.md），不提交不推送；返回逐项结果 */
@@ -268,4 +280,10 @@ export interface FlagshipApi {
   onAppError(cb: (message: string) => void): Unsubscribe
   /** 本窗口打开（或切换到）项目后推送；不会推送其他窗口的项目变化。 */
   onProjectChanged(cb: (project: ProjectConfig) => void): Unsubscribe
+  /** 本窗口的项目被关闭 / 归档 / 删除（TK-209） */
+  onProjectClosed(cb: (slug: string) => void): Unsubscribe
+  /** 项目列表变化（TK-209）：重新拉取 listProjects */
+  onProjectsChanged(cb: () => void): Unsubscribe
+  /** 跨项目总览有变化（TK-211） */
+  onOverviewChanged(cb: () => void): Unsubscribe
 }
