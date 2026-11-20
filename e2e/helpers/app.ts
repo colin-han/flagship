@@ -1,6 +1,6 @@
 import { _electron, expect, type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
 import { join } from 'node:path'
-import { makeE2eEnv, type E2eEnv } from './env'
+import { disposeE2eEnv, makeE2eEnv, type E2eEnv } from './env'
 
 /** 仓库根目录（e2e/ 的上一级）。 */
 const REPO_ROOT = join(__dirname, '..', '..')
@@ -20,26 +20,47 @@ function mainEntryPath(): string {
 /** 用隔离环境启动一次 app（out/ 需已构建，`volta run yarn build`）。 */
 export async function launchApp(): Promise<AppInstance> {
   const env = await makeE2eEnv()
-  const electronApp = await _electron.launch({
-    args: [mainEntryPath()],
-    cwd: REPO_ROOT,
-    env: env.launchEnv,
-    timeout: 60_000
-  })
-  const window = await electronApp.firstWindow()
-  await window.waitForLoadState('domcontentloaded')
-  return { env, electronApp, window }
+  let electronApp: ElectronApplication | undefined
+  try {
+    electronApp = await _electron.launch({
+      args: [mainEntryPath()],
+      cwd: REPO_ROOT,
+      env: env.launchEnv,
+      timeout: 60_000
+    })
+    const window = await electronApp.firstWindow()
+    await window.waitForLoadState('domcontentloaded')
+    return { env, electronApp, window }
+  } catch (e) {
+    // 启动到一半失败：结束已拉起的进程并删除临时目录，不留给后续用例
+    electronApp?.process().kill('SIGKILL')
+    await disposeE2eEnv(env)
+    throw e
+  }
 }
 
 /**
- * 关闭 app：app 有退出确认 / 多窗口收尾逻辑，`electronApp.close()` 可能一直等不到进程退出，
- * 所以直接在主进程 `app.exit(0)`（跳过 before-quit 拦截），再等进程结束。
+ * 关闭 app 并清理：app 有退出确认 / 多窗口收尾逻辑，`electronApp.close()` 可能一直等不到进程退出，
+ * 所以直接在主进程 `app.exit(0)`（跳过 before-quit 拦截），再等进程结束；10 秒内没退出就 SIGKILL。
+ * 进程退出后删除这次运行的临时目录（TK-240），不留给下一次运行。
  */
-export async function closeApp(app: AppInstance): Promise<void> {
+export async function closeApp(app: AppInstance | undefined): Promise<void> {
+  if (!app) return
   const proc = app.electronApp.process()
-  const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()))
-  await app.electronApp.evaluate(({ app: electronApp }) => electronApp.exit(0)).catch(() => undefined)
-  await exited
+  if (proc.exitCode === null && proc.signalCode === null) {
+    const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()))
+    await app.electronApp.evaluate(({ app: electronApp }) => electronApp.exit(0)).catch(() => undefined)
+    let timer: NodeJS.Timeout | undefined
+    const timedOut = await Promise.race([
+      exited.then(() => false),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(true), 10_000)
+      })
+    ])
+    clearTimeout(timer)
+    if (timedOut) proc.kill('SIGKILL')
+  }
+  await disposeE2eEnv(app.env)
 }
 
 /**

@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /**
  * 端到端测试的隔离环境（TK-187）：
  * - 临时数据目录（FLAGSHIP_APP_DATA_DIR）：app 以 dev 模式（未打包）运行时数据目录是 <root>/Flagship-dev，
- *   与真实安装完全隔离，MCP 端口也随机；
+ *   与真实安装完全隔离；MCP 端口向系统要一个当前空闲的端口（不随机猜，避免与并行运行的实例 / 其他进程撞端口）；
+ * - 每个 app 实例一套独立的临时目录，`closeApp` 结束时整体删除（TK-240），不留给下一次运行；
  * - 临时 HOME：`~/.claude.json` 预先把测试仓库标记为已信任（trust.ts 读 os.homedir()，优先 $HOME），
  *   stub claude 二进制经 settings.json 的 claudePath 注入，任何流程都不会碰真实 claude。
  */
@@ -68,6 +70,26 @@ exit 0
 `
 }
 
+/** 向系统要一个当前空闲的本机端口：监听 0 号端口拿到分配的端口号后立即释放。 */
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.unref()
+    srv.once('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      srv.close(() => (port > 0 ? resolve(port) : reject(new Error('拿不到空闲端口'))))
+    })
+  })
+}
+
+/** 删除一次运行的全部临时文件（数据目录、HOME、测试仓库、worktree、stub）。E2E_KEEP_TMP=1 时保留以便排查。 */
+export async function disposeE2eEnv(env: E2eEnv): Promise<void> {
+  if (process.env.E2E_KEEP_TMP === '1') return
+  await rm(env.root, { recursive: true, force: true, maxRetries: 3 })
+}
+
 export async function makeE2eEnv(): Promise<E2eEnv> {
   const root = await mkdtemp(join(tmpdir(), 'flagship-e2e-'))
   const home = join(root, 'home')
@@ -82,7 +104,7 @@ export async function makeE2eEnv(): Promise<E2eEnv> {
   await mkdir(worktreeRoot, { recursive: true })
   await mkdir(bin, { recursive: true })
 
-  const mcpPort = 40000 + Math.floor(Math.random() * 20000)
+  const mcpPort = await freePort()
 
   // 测试仓库：带一次提交的普通仓库（默认主工作分支 main）
   const git = (args: string[]): void => {
@@ -104,7 +126,7 @@ export async function makeE2eEnv(): Promise<E2eEnv> {
   await writeFile(claudeStub, stubScript(join(root, 'stub-sessions.jsonl'), join(root, 'stub-count')))
   await chmod(claudeStub, 0o755)
 
-  // app 设置：claude 指向 stub、随机 MCP 端口、关掉通知 / 自动更新 / 休眠阻止
+  // app 设置：claude 指向 stub、空闲 MCP 端口、关掉通知 / 自动更新 / 休眠阻止
   await writeFile(
     join(dataDir, 'settings.json'),
     JSON.stringify({ claudePath: claudeStub, mcpPort, notifications: false, autoUpdate: false, hotUpdate: false, preventIdleSleep: false })
