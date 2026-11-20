@@ -61,6 +61,9 @@ let stopImpl: ((id: string) => Promise<void>) | undefined
 let startGate: Promise<void> | undefined
 let stopped: string[]
 let worktrees: string[]
+/** host.confirm 的返回值与收到的确认文案（TK-209） */
+let confirmAnswer: boolean
+let confirms: string[]
 
 const host: WindowHost = {
   send: (windowId, channel, ...args) => void sent.push({ windowId, channel, args }),
@@ -68,7 +71,10 @@ const host: WindowHost = {
   focus: (id) => void focused.push(id),
   exists: (id) => existing.has(id),
   onWindowProject: (id, p) => void titles.set(id, p ? p.name : null),
-  confirm: () => Promise.resolve(true),
+  confirm: (_id, opts) => {
+    confirms.push(opts.message)
+    return Promise.resolve(confirmAnswer)
+  },
   relaunch: () => void relaunches++,
   isFocused: (id) => focusedWindows.has(id),
   createWindow: () => {
@@ -192,6 +198,8 @@ beforeEach(async () => {
   worktreeCalls = []
   ensureCalls = []
   stopImpl = undefined
+  confirmAnswer = true
+  confirms = []
   startGate = undefined
   stopped = []
   worktrees = []
@@ -1809,6 +1817,77 @@ describe('关闭 / 停止项目 (TK-46)', () => {
   it('窗口没有项目时 stopProject 为空操作', async () => {
     expect(await controller.stopProject(9)).toEqual({ failed: [] })
     expect(stopped).toEqual([])
+  })
+})
+
+describe('项目的关闭、归档与删除 (TK-209)', () => {
+  const setBusy = (...names: string[]): void => {
+    alive = alive.map((a) => (names.includes(a.name ?? '') ? { ...a, status: 'busy' as const } : a))
+  }
+
+  it('关闭：只停该项目的会话，窗口回到未打开项目并移出已打开项目；重新打开能恢复', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const r = await controller.closeProject(1, 'alpha')
+    expect(r).toEqual({ ok: true, failed: [] })
+    expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-alpha-${role}`).sort())
+    expect(sentTo(1, IPC_PUSH.projectClosed).map((s) => s.args[0])).toEqual(['alpha'])
+    expect(sentTo(2, IPC_PUSH.projectClosed)).toEqual([])
+    expect(titles.get(1)).toBeNull()
+    expect(await controller.getCurrentProject(1)).toBeNull()
+    expect(broadcasts.filter((b) => b.channel === IPC_PUSH.startedProjects).at(-1)?.args[0]).toEqual(['beta'])
+    expect(broadcasts.some((b) => b.channel === IPC_PUSH.projectsChanged)).toBe(true)
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['beta'], lastProject: 'beta' }))
+    // 数据保留，重新打开时会话被重新拉起
+    expect(existsSync(join(paths.projectDir('alpha'), 'project.json'))).toBe(true)
+    started = []
+    await controller.openProject(1, 'alpha')
+    expect(started.map((s) => s.name).sort()).toEqual(ROLES.map((role) => `alpha-${role}`).sort())
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+  })
+
+  it('有忙碌会话时先确认：取消则什么都不做', async () => {
+    setBusy('alpha-worker-1')
+    await controller.openProject(1, 'alpha')
+    confirmAnswer = false
+    expect(await controller.closeProject(1, 'alpha')).toEqual({ ok: false, cancelled: true })
+    expect(confirms).toHaveLength(1)
+    expect(confirms[0]).toContain('关闭项目 Project alpha')
+    expect(stopped).toEqual([])
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+  })
+
+  it('归档：先关闭再标记 archived；取消归档清除标记；打开已归档项目即取消归档', async () => {
+    await controller.openProject(1, 'alpha')
+    expect(await controller.setProjectArchived(1, 'alpha', true)).toEqual({ ok: true, failed: [] })
+    expect(stopped).toHaveLength(ROLES.length)
+    expect(await controller.getCurrentProject(1)).toBeNull()
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBe(true)
+    await controller.setProjectArchived(1, 'alpha', false)
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
+    await controller.setProjectArchived(1, 'alpha', true)
+    await controller.openProject(1, 'alpha')
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
+    expect((await controller.getCurrentProject(1))?.archived).toBeUndefined()
+  })
+
+  it('删除：名称不一致拒绝；一致时关闭项目并只删除该项目的数据目录', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.deleteProject(1, 'alpha', 'alpha', { worktrees: false, branches: false })).rejects.toThrow('项目名不一致')
+    expect(stopped).toEqual([])
+    const r = await controller.deleteProject(1, 'alpha', 'Project alpha', { worktrees: false, branches: false })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.report.items).toEqual([{ kind: 'data', target: expect.stringContaining(join('projects', 'alpha')), ok: true }])
+    expect(stopped).toHaveLength(ROLES.length)
+    expect(existsSync(paths.projectDir('alpha'))).toBe(false)
+    expect(existsSync(join(paths.projectDir('beta'), 'project.json'))).toBe(true)
+    expect((await controller.listProjects()).map((p) => p.slug)).toEqual(['beta'])
+  })
+
+  it('关闭本次运行未打开过的项目：也会停止残留的后台会话', async () => {
+    const r = await controller.closeProject(1, 'beta')
+    expect(r).toEqual({ ok: true, failed: [] })
+    expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-beta-${role}`).sort())
   })
 })
 

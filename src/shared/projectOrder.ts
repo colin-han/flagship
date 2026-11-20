@@ -31,6 +31,8 @@ const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tr
 export interface NamedProject {
   slug: string
   name: string
+  /** 已归档（TK-209）：不参与编号 */
+  archived?: boolean
 }
 
 /** 项目显示顺序：按显示名（不区分大小写、数字按数值）排序，同名按 slug；不修改入参。 */
@@ -44,7 +46,7 @@ export function sortProjectsByName<T extends NamedProject>(projects: readonly T[
  */
 export function orderStartedProjects(started: readonly string[], projects: readonly NamedProject[]): string[] {
   const set = new Set(started)
-  return sortProjectsByName(projects.filter((p) => set.has(p.slug))).map((p) => p.slug)
+  return sortProjectsByName(projects.filter((p) => set.has(p.slug) && p.archived !== true)).map((p) => p.slug)
 }
 
 /** slug → 编号（1 起）；`ordered` 是已排好序的已启动项目，只给前 9 个编号。 */

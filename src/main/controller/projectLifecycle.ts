@@ -12,6 +12,8 @@ import { defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
+import { cleanupProject } from '../git/projectCleanup'
+import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
@@ -126,9 +128,14 @@ export class ProjectLifecycleService {
         return
       }
       let ctx = this.h.contexts.get(slug)
-      const stored = ctx ? ctx.cfg : await this.h.store.get(slug)
+      let stored = ctx ? ctx.cfg : await this.h.store.get(slug)
       if (!stored) throw new Error(`项目 ${slug} 不存在`)
       onStage?.({ stage: 'restoring', projectName: stored.name })
+      // 打开已归档的项目即取消归档（TK-209）：已打开的项目不应仍隐藏在列表里
+      if (stored.archived) {
+        await this.setArchivedFlag(slug, false)
+        stored = (await this.h.store.get(slug)) ?? stored
+      }
       // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
       const filled = await this.h.workers.fillMissingDefaults(stored)
       const added = filled.added
@@ -318,5 +325,118 @@ export class ProjectLifecycleService {
     ctx.pushListener = undefined
     ctx.watchers.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
+  }
+
+  // ---- 关闭 / 归档 / 删除（TK-209 / E1） ----
+
+  /** 有忙碌会话时弹窗确认（复用关窗停 agent 的确认语义）；返回 false 表示用户取消。 */
+  private async confirmBusy(windowId: WindowId, slug: string, action: string): Promise<boolean> {
+    const ctx = this.h.contexts.get(slug)
+    if (!ctx) return true
+    const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
+    if (busy.length === 0) return true
+    return this.h.deps.host.confirm(windowId, {
+      message: `${action}项目 ${ctx.cfg.name} 前，还有 agent 正在工作`,
+      detail: `${busy.map((s) => `• ${s.name}`).join('\n')}\n\n继续会停止该项目的全部 agent（worktree 与分支保留）。`,
+      confirmLabel: `停止并${action}`
+    })
+  }
+
+  /**
+   * 关闭项目：停止全部会话、停掉 watcher 与计划任务、解除所有窗口的绑定并移出已打开项目；数据保留，可随时重新打开。
+   * 项目没有上下文（本次运行未打开过）时临时建一个，确保残留的后台会话也被停止。
+   */
+  private async closeNow(slug: string): Promise<{ failed: string[] }> {
+    return this.h.windowState.serial(async () => {
+      let ctx = this.h.contexts.get(slug)
+      if (!ctx) {
+        const cfg = await this.h.store.get(slug)
+        if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+        ctx = this.h.contexts_.buildContext(cfg)
+      }
+      try {
+        await ctx.sessions.loadRecords()
+      } catch (e) {
+        console.error(`[项目] 关闭 ${slug}：读取会话记录失败：`, errMsg(e))
+      }
+      const { failed } = await this.h.windowState.stopContext(ctx)
+      for (const windowId of this.h.windowsOf(slug)) {
+        this.h.bindings.delete(windowId)
+        this.h.pendingDetail.delete(windowId)
+        this.h.loadingScreen.loading.delete(windowId)
+        if (this.h.deps.host.exists(windowId)) {
+          this.h.deps.host.onWindowProject(windowId, null)
+          this.h.deps.host.send(windowId, IPC_PUSH.projectClosed, slug)
+        }
+      }
+      this.deactivate(ctx)
+      ctx.login.dispose()
+      await ctx.sessions.whenIdle().catch(() => undefined)
+      this.h.contexts.delete(slug)
+      if (this.h.windowState.lastProject === slug) this.h.windowState.lastProject = undefined
+      this.h.windowState.saveState()
+      if (failed.length > 0) await this.h.windowState.recordUnstopped(failed)
+      console.log(`[项目] 已关闭项目 ${slug}${failed.length > 0 ? `（未能停止：${failed.join('、')}）` : ''}`)
+      return { failed }
+    })
+  }
+
+  private async setArchivedFlag(slug: string, archived: boolean): Promise<void> {
+    await this.h.store.update(slug, (cfg) => {
+      const next = { ...cfg }
+      if (archived) next.archived = true
+      else delete next.archived
+      return next
+    })
+    const ctx = this.h.contexts.get(slug)
+    if (ctx) {
+      if (archived) ctx.cfg = { ...ctx.cfg, archived: true }
+      else {
+        const { archived: _drop, ...rest } = ctx.cfg
+        void _drop
+        ctx.cfg = rest
+      }
+    }
+  }
+
+  /** 关闭项目（有忙碌会话时先确认）。 */
+  async closeProject(windowId: WindowId, slug: string): Promise<ProjectCloseResult> {
+    validateSlug(slug)
+    if (!(await this.confirmBusy(windowId, slug, '关闭'))) return { ok: false, cancelled: true }
+    const { failed } = await this.closeNow(slug)
+    this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+    return { ok: true, failed }
+  }
+
+  /** 归档（先关闭，再标记 archived）/ 取消归档（只清标记，不打开）。 */
+  async setProjectArchived(windowId: WindowId, slug: string, archived: boolean): Promise<ProjectCloseResult> {
+    validateSlug(slug)
+    let failed: string[] = []
+    if (archived) {
+      if (!(await this.confirmBusy(windowId, slug, '归档'))) return { ok: false, cancelled: true }
+      failed = (await this.closeNow(slug)).failed
+    }
+    await this.setArchivedFlag(slug, archived)
+    console.log(`[项目] ${archived ? '已归档' : '已取消归档'}项目 ${slug}`)
+    this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+    return { ok: true, failed }
+  }
+
+  /**
+   * 删除项目：先关闭，再按选项删除 worktree / 已合入的 task 分支，最后删除 `<数据目录>/projects/<slug>/`。
+   * 名称确认由界面完成，这里再校验一次 confirmName。主仓库目录与主分支绝不触碰。
+   */
+  async deleteProject(windowId: WindowId, slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult> {
+    validateSlug(slug)
+    const cfg = await this.h.store.get(slug)
+    if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+    if (confirmName.trim() !== cfg.name.trim()) throw new Error('输入的项目名不一致，未删除')
+    if (!(await this.confirmBusy(windowId, slug, '删除'))) return { ok: false, cancelled: true }
+    const { failed } = await this.closeNow(slug)
+    const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts))
+    const skipped = report.items.filter((i) => !i.ok)
+    console.log(`[项目] 已删除项目 ${slug}：删除 ${report.items.length - skipped.length} 项，跳过 ${skipped.length} 项${skipped.length > 0 ? `（${skipped.map((i) => `${i.target}：${i.reason ?? ''}`).join('；')}）` : ''}`)
+    this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+    return { ok: true, report, failed }
   }
 }

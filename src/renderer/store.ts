@@ -74,6 +74,8 @@ interface UiState {
   restartDialog: RestartScope | null
   /** 临时禁用 worker 对话框（TK-215）：目标 worker 的角色；null = 关闭 */
   disableDialog: string | null
+  /** 删除项目对话框（TK-209）：要删除的项目 slug；null 为关闭 */
+  deleteDialog: string | null
   /** 批量重启进度（左栏显示） */
   restartProgress: RestartProgress | null
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
@@ -152,6 +154,12 @@ interface UiState {
   closeRestartDialog(): void
   openDisableDialog(role: string): void
   closeDisableDialog(): void
+  openDeleteDialog(slug: string): void
+  closeDeleteDialog(): void
+  /** 关闭项目（TK-209）：停止会话、移出已打开项目；有忙碌会话时主进程弹窗确认 */
+  closeProject(slug: string): Promise<void>
+  /** 归档（先关闭）/ 取消归档 */
+  setProjectArchived(slug: string, archived: boolean): Promise<void>
   closeSettings(): void
   closeProjectSettings(): void
   closeNewProject(): void
@@ -246,6 +254,7 @@ export const useStore = create<UiState>((set, get) => {
     login: EMPTY_LOGIN_VIEW,
     restartDialog: null,
     disableDialog: null,
+    deleteDialog: null,
     restartProgress: null,
     restartGate: { gate: IDLE_GATE },
     sleepGuard: null,
@@ -368,10 +377,20 @@ export const useStore = create<UiState>((set, get) => {
             .catch(() => undefined)
         }
       }
+      /** 本窗口的项目被关闭 / 归档 / 删除（TK-209）：回到"未打开项目"并清空该项目的视图数据。 */
+      const applyClosed = (slug: string): void => {
+        if (get().currentSlug !== slug) return
+        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], watchers: [], phases: [], sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
+      }
       // 窗口（重新）加载：主进程按窗口记录的干预状态不持久化，这里先复位。
       api.setIntervention(null).catch(() => undefined)
       const unsubs = [
         api.onProjectChanged(applyProject),
+        api.onProjectClosed((slug) => {
+          applyClosed(slug)
+          void get().refreshProjects()
+        }),
+        api.onProjectsChanged(() => void get().refreshProjects()),
         api.onLoadingStage(applyLoading),
         api.onOpenDetail((ref) => get().openDetail(ref)),
         api.onUpdateStatus((updateState) => set({ updateState })),
@@ -628,6 +647,30 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeRestartDialog() {
       set({ restartDialog: null })
+    },
+    openDeleteDialog(slug) {
+      set({ deleteDialog: slug })
+    },
+    closeDeleteDialog() {
+      set({ deleteDialog: null })
+    },
+    async closeProject(slug) {
+      try {
+        const r = await window.flagship.closeProject(slug)
+        if (r.ok && r.failed.length > 0) get().reportError(`项目已关闭，但以下会话未能停止，请用 claude agents 检查：${r.failed.join('、')}`)
+      } catch (e) {
+        get().reportError(`关闭项目失败：${errMsg(e)}`)
+      }
+      await get().refreshProjects()
+    },
+    async setProjectArchived(slug, archived) {
+      try {
+        const r = await window.flagship.setProjectArchived(slug, archived)
+        if (r.ok && r.failed.length > 0) get().reportError(`项目已归档，但以下会话未能停止，请用 claude agents 检查：${r.failed.join('、')}`)
+      } catch (e) {
+        get().reportError(`${archived ? '归档' : '取消归档'}项目失败：${errMsg(e)}`)
+      }
+      await get().refreshProjects()
     },
     openDisableDialog(role) {
       set({ disableDialog: role })

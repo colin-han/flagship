@@ -122,7 +122,7 @@ export class UserInputService {
   listOpenProjectTerms(windowId: WindowId): { current: ProjectTerms; others: ProjectTerms[] } {
     const ctx = this.h.requireBound(windowId)
     const openSlugs = new Set(this.h.bindings.values())
-    const others = [...this.h.contexts.values()].filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => this.termsOf(c))
+    const others = [...this.h.contexts.values()].filter((c) => c.activated && !c.cfg.archived && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => this.termsOf(c))
     return { current: this.termsOf(ctx), others }
   }
 
@@ -136,7 +136,7 @@ export class UserInputService {
   peersOf(ctx: ProjectContext): Array<{ slug: string; name: string; goal: string; keywords: string[] }> {
     const openSlugs = new Set(this.h.bindings.values())
     return [...this.h.contexts.values()]
-      .filter((c) => c.activated && c !== ctx && openSlugs.has(c.cfg.slug))
+      .filter((c) => c.activated && !c.cfg.archived && c !== ctx && openSlugs.has(c.cfg.slug))
       .map((c) => ({ slug: c.cfg.slug, name: c.cfg.name, goal: c.cfg.goal.replace(/\s+/g, ' ').trim().slice(0, 300), keywords: c.cfg.keywords ?? [] }))
   }
 
