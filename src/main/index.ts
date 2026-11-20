@@ -33,7 +33,9 @@ function errMsg(e: unknown): string {
 /** windowId（webContents.id）→ 窗口；每个窗口至多绑定一个项目。 */
 const windows = new Map<number, BrowserWindow>()
 /** 成本面板窗口（单例；不在 windows 里，所以不参与项目窗口的关闭 / 停 agent / 恢复逻辑）。 */
-let costWindow: BrowserWindow | undefined
+/** 独立的辅助窗口（成本面板 / 总览）：同一个 renderer 包用 hash 区分，全局单实例，位置 / 大小单独持久化。 */
+const auxWindows = new Map<'cost' | 'overview', BrowserWindow>()
+const auxList = (): BrowserWindow[] => [...auxWindows.values()]
 /** 最近获得焦点的窗口，second-instance 时聚焦它。 */
 let lastFocusedId: number | undefined
 /** 快捷键列表切换去重（按键拦截与菜单 accelerator 不会一次按键切换两次） */
@@ -89,7 +91,7 @@ function loadRenderer(win: BrowserWindow, hash?: string): void {
 
 /** 热更新生效：所有窗口按各自当前的 hash 重新加载 renderer（会话与 app 都不重启；草稿已持久化，TK-68）。 */
 function reloadRenderers(): void {
-  for (const win of [...windows.values(), ...(costWindow ? [costWindow] : [])]) {
+  for (const win of [...windows.values(), ...auxList()]) {
     if (win.isDestroyed()) continue
     let hash: string | undefined
     try {
@@ -252,31 +254,43 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
     if (lastFocusedId === id) lastFocusedId = undefined
     controller?.forgetWindow(id)
     controller?.windowClosed(id)
-    // 非 macOS：最后一个项目窗口关闭后，成本面板不应单独撑住整个 app。
-    if (windows.size === 0 && process.platform !== 'darwin' && costWindow && !costWindow.isDestroyed()) costWindow.close()
+    // 非 macOS：最后一个项目窗口关闭后，成本面板 / 总览不应单独撑住整个 app。
+    if (windows.size === 0 && process.platform !== 'darwin') for (const w of auxList()) if (!w.isDestroyed()) w.close()
   })
   return id
 }
 
-/** 打开（或聚焦）成本面板：同一个 renderer 包，用 #cost 区分；位置 / 大小单独持久化。 */
-async function openCostWindow(): Promise<void> {
-  if (costWindow && !costWindow.isDestroyed()) {
-    if (costWindow.isMinimized()) costWindow.restore()
-    if (!e2eHeadless) costWindow.show()
-    costWindow.focus()
+interface AuxWindowSpec {
+  kind: 'cost' | 'overview'
+  title: string
+  size: { width: number; height: number }
+  restore: () => Promise<WindowGeometry | undefined>
+  save: (geometry: WindowGeometry) => void
+  /** 窗口关闭时的额外清理（成本面板要取消订阅） */
+  onClosed?: (id: number) => void
+}
+
+/** 打开（或聚焦）辅助窗口：已打开只聚焦；位置 / 大小防抖保存，下次恢复（屏幕外回落主屏）。 */
+async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
+  const existing = auxWindows.get(spec.kind)
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore()
+    if (!e2eHeadless) existing.show()
+    existing.focus()
     return
   }
-  const geometry = await controller?.costWindowToRestore()
+  const geometry = await spec.restore()
   const placed = geometry ? fitBounds(geometry, screen.getAllDisplays().map(toDisplayInfo), toDisplayInfo(screen.getPrimaryDisplay())) : undefined
-  if (costWindow && !costWindow.isDestroyed()) return // 等待读取状态期间已被另一次调用创建
+  const again = auxWindows.get(spec.kind)
+  if (again && !again.isDestroyed()) return // 等待读取状态期间已被另一次调用创建
   const win = new BrowserWindow({
-    ...(placed ?? { width: 1100, height: 760 }),
-    title: `${APP_NAME} — 成本面板`,
+    ...(placed ?? spec.size),
+    title: `${APP_NAME} — ${spec.title}`,
     show: !e2eHeadless,
     paintWhenInitiallyHidden: true,
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
   })
-  costWindow = win
+  auxWindows.set(spec.kind, win)
   const id = win.webContents.id
   guardFrames(win, id)
   if (geometry?.isMaximized) win.maximize()
@@ -284,7 +298,7 @@ async function openCostWindow(): Promise<void> {
   const scheduleGeometry = (): void => {
     clearTimeout(geoTimer)
     geoTimer = setTimeout(() => {
-      if (!win.isDestroyed()) controller?.setCostWindowGeometry(captureGeometry(win))
+      if (!win.isDestroyed()) spec.save(captureGeometry(win))
     }, 400)
   }
   win.on('resize', scheduleGeometry)
@@ -293,8 +307,8 @@ async function openCostWindow(): Promise<void> {
   win.on('unmaximize', scheduleGeometry)
   win.on('closed', () => {
     clearTimeout(geoTimer)
-    if (costWindow === win) costWindow = undefined
-    controller?.windowClosed(id) // 取消成本订阅
+    if (auxWindows.get(spec.kind) === win) auxWindows.delete(spec.kind)
+    spec.onClosed?.(id)
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternally(url)
@@ -306,9 +320,30 @@ async function openCostWindow(): Promise<void> {
     openExternally(url)
   })
   win.on('page-title-updated', (e) => e.preventDefault())
-  if (rendererDevUrl) void win.loadURL(`${rendererDevUrl}#cost`)
-  else loadRenderer(win, 'cost')
+  if (rendererDevUrl) void win.loadURL(`${rendererDevUrl}#${spec.kind}`)
+  else loadRenderer(win, spec.kind)
 }
+
+/** 打开（或聚焦）成本面板：同一个 renderer 包，用 #cost 区分；位置 / 大小单独持久化。 */
+const openCostWindow = (): Promise<void> =>
+  openAuxWindow({
+    kind: 'cost',
+    title: '成本面板',
+    size: { width: 1100, height: 760 },
+    restore: async () => controller?.costWindowToRestore(),
+    save: (g) => controller?.setCostWindowGeometry(g),
+    onClosed: (id) => controller?.windowClosed(id) // 取消成本订阅
+  })
+
+/** 打开（或聚焦）跨项目总览（TK-252）：#overview；位置 / 大小单独持久化；关闭后 broadcast 不再推送给它。 */
+const openOverviewWindow = (): Promise<void> =>
+  openAuxWindow({
+    kind: 'overview',
+    title: '总览',
+    size: { width: 1200, height: 800 },
+    restore: async () => controller?.overviewWindowToRestore(),
+    save: (g) => controller?.setOverviewWindowGeometry(g)
+  })
 
 function focusWindow(id: number): void {
   const win = windows.get(id)
@@ -349,15 +384,16 @@ async function confirmClose(reason: 'close-window' | 'quit', infos: Parameters<t
 
 const windowHost: WindowHost = {
   send(id, channel, ...args) {
-    const win = windows.get(id) ?? (costWindow?.webContents.id === id ? costWindow : undefined)
+    const win = windows.get(id) ?? auxList().find((w) => !w.isDestroyed() && w.webContents.id === id)
     if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
   },
   broadcast(channel, ...args) {
-    for (const win of [...windows.values(), ...(costWindow ? [costWindow] : [])]) {
+    for (const win of [...windows.values(), ...auxList()]) {
       if (!win.isDestroyed()) win.webContents.send(channel, ...args)
     }
   },
   openCostWindow: () => void openCostWindow(),
+  openOverviewWindow: () => void openOverviewWindow(),
   focus: focusWindow,
   exists: (id) => {
     const win = windows.get(id)
@@ -555,6 +591,7 @@ if (settings) {
       installAppMenu({
         onNewWindow: () => void createWindow(undefined, { intent: 'new-project' }),
         onOpenCost: () => void openCostWindow(),
+        onOpenOverview: () => void openOverviewWindow(),
         onRestart: () => void coordinator?.requestRestart('restart'),
         onRestartSessions: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)

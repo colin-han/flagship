@@ -32,8 +32,10 @@ export interface FlagshipApi {
   closeProject(slug: string): Promise<ProjectCloseResult>
   /** 跨项目总览快照（TK-211，只读） */
   getOverview(): Promise<OverviewSnapshot>
-  /** 从总览跳到项目详情：返回是否在本窗口打开（'other' = 聚焦了别的窗口） */
-  overviewJump(slug: string, ref: string): Promise<'here' | 'other'>
+  /** 从总览窗口跳到项目详情：项目已在某个主窗口打开 → 聚焦它（'focused'）；否则新开该项目的主窗口（'opened'） */
+  overviewJump(slug: string, ref: string): Promise<'focused' | 'opened'>
+  /** 打开（或聚焦）总览独立窗口。 */
+  openOverviewWindow(): Promise<void>
   /** 归档（先关闭）/ 取消归档 */
   setProjectArchived(slug: string, archived: boolean): Promise<ProjectCloseResult>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */

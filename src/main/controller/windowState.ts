@@ -25,6 +25,7 @@ export class WindowStateService {
   private quitting = false
   private stateChain: Promise<unknown> = Promise.resolve()
   private costGeo: WindowGeometry | undefined
+  private overviewGeo: WindowGeometry | undefined
 
   private readonly h: WindowStateServiceHost
 
@@ -65,6 +66,27 @@ export class WindowStateService {
       if (!w) return undefined
       this.costGeo = { bounds: w.bounds, isMaximized: w.isMaximized, isFullScreen: w.isFullScreen, ...(w.displayId === undefined ? {} : { displayId: w.displayId }) }
       return this.costGeo
+    } catch {
+      return undefined
+    }
+  }
+
+  openOverviewWindow(): void {
+    this.h.deps.host.openOverviewWindow?.()
+  }
+
+  setOverviewWindowGeometry(geometry: WindowGeometry): void {
+    this.overviewGeo = geometry
+    this.saveState()
+  }
+
+  /** 上次总览窗口的位置 / 大小（没有记录为 undefined）。 */
+  async overviewWindowToRestore(): Promise<WindowGeometry | undefined> {
+    try {
+      const w = (await loadAppState(this.h.stateFile)).overviewWindow
+      if (!w) return undefined
+      this.overviewGeo = { bounds: w.bounds, isMaximized: w.isMaximized, isFullScreen: w.isFullScreen, ...(w.displayId === undefined ? {} : { displayId: w.displayId }) }
+      return this.overviewGeo
     } catch {
       return undefined
     }
@@ -176,6 +198,7 @@ export class WindowStateService {
     }
     if (this.unstopped.length > 0) state.unstopped = this.unstopped
     if (this.costGeo) state.costWindow = this.costGeo
+    if (this.overviewGeo) state.overviewWindow = this.overviewGeo
     this.stateChain = this.stateChain
       .then(() => writeFileAtomic(this.h.stateFile, serializeAppState(state)))
       .catch((e: unknown) => this.h.reportAppError(`保存 ${this.h.stateFile} 失败：${errMsg(e)}`))

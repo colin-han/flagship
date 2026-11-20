@@ -678,7 +678,6 @@ export function Sidebar(): React.JSX.Element {
   const closeProject = useStore((s) => s.closeProject)
   const setProjectArchived = useStore((s) => s.setProjectArchived)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
-  const toggleOverview = useStore((s) => s.toggleOverview)
   const [showArchived, setShowArchived] = useState(loadShowArchived)
   const archivedCount = projects.filter(isArchived).length
   const [projectMenu, setProjectMenu] = useState<{ x: number; y: number } | null>(null)
@@ -866,7 +865,7 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
-        <button type="button" className="btn" onClick={toggleOverview} title="跨项目总览（⇧⌘O）" data-testid="open-overview">
+        <button type="button" className="btn" onClick={() => void window.flagship.openOverviewWindow()} title="打开总览窗口（⇧⌘O）" data-testid="open-overview">
           总览
           <KbdHint keys={shortcutKeys('overview')} className="kbd-hint-inline" />
         </button>

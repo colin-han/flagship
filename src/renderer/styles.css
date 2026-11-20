@@ -229,16 +229,14 @@ button, select, textarea { font: inherit; color: inherit; }
 .confirm-bar { display: flex; gap: 8px; align-items: center; }
 .btn.danger { border-color: var(--red); color: var(--red); }
 .btn.danger:hover:not(:disabled) { background: var(--red); color: #fff; }
-.overview { padding: 16px 20px; overflow-y: auto; height: 100%; width: 100%; }
+.overview { padding: 16px 20px; overflow-y: auto; height: 100%; width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); }
 .overview-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .overview-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.overview-spacer { flex: 1; }
 .overview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; }
 .overview-project { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .overview-project.state-closed { opacity: 0.75; }
 .overview-project-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .overview-project-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.overview-current { font-size: 11px; color: var(--accent); }
 .overview-state { font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); color: var(--text-dim); }
 .overview-state-running { color: var(--green); border-color: var(--green); }
 .overview-state-hibernated { color: var(--text-dim); }

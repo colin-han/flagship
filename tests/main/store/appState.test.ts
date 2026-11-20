@@ -92,5 +92,10 @@ describe('parseAppState：成本面板窗口（TK-73）', () => {
     expect(parseAppState({ openProjects: [] }).costWindow).toBeUndefined()
     const round = parseAppState(JSON.parse(serializeAppState({ openProjects: [], costWindow: { bounds, isMaximized: false, isFullScreen: false } })))
     expect(round.costWindow).toEqual({ bounds, isMaximized: false, isFullScreen: false })
+    // 总览窗口（TK-252）同样单独成项，忽略 slug，缺字段时丢弃
+    const ov = parseAppState({ openProjects: [], overviewWindow: { bounds, isMaximized: true, isFullScreen: false, displayId: 4, slug: 'ignored' } })
+    expect(ov.overviewWindow).toEqual({ bounds, isMaximized: true, isFullScreen: false, displayId: 4 })
+    expect(parseAppState({ openProjects: [], overviewWindow: { bounds: { x: 1 } } }).overviewWindow).toBeUndefined()
+    expect(parseAppState(JSON.parse(serializeAppState({ openProjects: [], overviewWindow: { bounds, isMaximized: false, isFullScreen: false } }))).overviewWindow).toEqual({ bounds, isMaximized: false, isFullScreen: false })
   })
 })

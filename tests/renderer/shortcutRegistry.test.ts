@@ -5,7 +5,7 @@ import { buildMenuTemplate, type MenuHandlers } from '../../src/main/menuTemplat
 import { AUX_PREFIX } from '../../src/renderer/shortcuts'
 
 const noop = (): void => undefined
-const handlers: MenuHandlers = { onNewWindow: noop, onOpenCost: noop, onOpenSettings: noop, onRestart: noop, onRestartSessions: noop, onShowShortcuts: noop }
+const handlers: MenuHandlers = { onNewWindow: noop, onOpenCost: noop, onOpenOverview: noop, onOpenSettings: noop, onRestart: noop, onRestartSessions: noop, onShowShortcuts: noop }
 
 function accelerators(items: readonly MenuItemConstructorOptions[]): string[] {
   const out: string[] = []
