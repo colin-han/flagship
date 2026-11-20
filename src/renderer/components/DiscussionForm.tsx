@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { assembleAnswer, initialAnswers, isFormComplete, isQuestionAnswered, togglePick, type FormAnswer, type FormAnswers, type FormQuestion } from '@shared/discussionForm'
 import { errMsg } from '../newProjectLogic'
 import { useStore } from '../store'
@@ -8,6 +8,9 @@ import { useStore } from '../store'
  * readOnly = 已作答：按 answers 只读回显所选项。
  */
 export function FormFields({ questions, answers, readOnly, onChange }: { questions: readonly FormQuestion[]; answers: FormAnswers; readOnly: boolean; onChange?: (id: string, next: FormAnswer) => void }): React.JSX.Element {
+  // radio 的 name 在整个页面里要唯一：只用题号（q1）时，同一页面的多张表单（主入口的多张提问卡片、卡片与详情同时显示）
+  // 会落进同一个浏览器 radio 组，浏览器只保留其中一个选中，建议项预选就被清掉（TK-249）。
+  const groupId = useId()
   return (
     <div className="dform-fields">
       {questions.map((q, i) => {
@@ -26,7 +29,7 @@ export function FormFields({ questions, answers, readOnly, onChange }: { questio
               <>
                 {(q.options ?? []).map((o, k) => (
                   <label key={k} className="dform-opt">
-                    <input type={q.type === 'multi' ? 'checkbox' : 'radio'} name={`form-${q.id}`} checked={a.picked.includes(k)} onChange={() => set(togglePick(q, a, k))} />
+                    <input type={q.type === 'multi' ? 'checkbox' : 'radio'} name={`form-${groupId}-${q.id}`} checked={a.picked.includes(k)} onChange={() => set(togglePick(q, a, k))} />
                     <span>{o}</span>
                     {q.recommended?.includes(k) ? <span className="dform-rec">建议</span> : null}
                   </label>
