@@ -1,5 +1,6 @@
 import type { Phase, PhaseStatus, Task } from '@shared/types'
 import { activePhase, phaseProgress, sortPhases, type PhaseProgress } from '@shared/phases'
+import { splitTasks } from './rightPanelLogic'
 
 /** 右栏任务分组（TK-183）：随时（没有阶段）→ 当前阶段（展开）→ 未来阶段（折叠）。 */
 export interface PhaseTaskGroups {
@@ -92,4 +93,32 @@ export function phaseOptions(phases: readonly Phase[], current: string | undefin
     .filter((p) => p.id === current || p.status === 'planned' || p.status === 'active')
     .map((p) => ({ value: p.id, label: `${p.id} ${p.title}${p.status === 'planned' ? '（未来期）' : ''}` }))
   return [{ value: '', label: '随时（不属于任何阶段）' }, ...opts]
+}
+
+/** 右栏任务区的一个阶段分组（TK-194）：只含未收尾的任务（挂起排在最后）。 */
+export interface PhaseSection {
+  kind: 'anytime' | 'current' | 'future'
+  /** 当前 / 未来阶段的阶段；随时没有 */
+  phase?: Phase
+  progress?: PhaseProgress
+  /** 阶段内全部任务数（含已收尾，未来阶段标题用） */
+  total: number
+  open: Task[]
+}
+
+/**
+ * 有阶段时右栏任务区的结构（TK-194）：随时 → 当前阶段 → 各未来阶段，每组只留未收尾任务；
+ * 待发布、已完成提到最外层（全部阶段合并，含随时）。显示顺序即 ⌘数字 的编号顺序。
+ */
+export function phaseSections(tasks: readonly Task[], phases: readonly Phase[], now: number, hasRelease: boolean): { sections: PhaseSection[]; pending: Task[]; done: Task[] } {
+  const global = splitTasks([...tasks], now, hasRelease)
+  const g = groupTasksByPhase(tasks, phases)
+  const openOf = (members: readonly Task[]): Task[] => {
+    const ids = new Set(members.map((t) => t.id))
+    return global.open.filter((t) => ids.has(t.id))
+  }
+  const sections: PhaseSection[] = [{ kind: 'anytime', total: g.anytime.length, open: openOf(g.anytime) }]
+  if (g.current) sections.push({ kind: 'current', phase: g.current.phase, progress: g.current.progress, total: g.current.tasks.length, open: openOf(g.current.tasks) })
+  for (const f of g.future) sections.push({ kind: 'future', phase: f.phase, progress: f.progress, total: f.tasks.length, open: openOf(f.tasks) })
+  return { sections, pending: global.pending, done: global.done }
 }

@@ -49,7 +49,7 @@ export function useGlobalShortcuts(): void {
       e.preventDefault()
       e.stopPropagation()
       const project = s.projects.find((p) => p.slug === s.currentSlug)
-      const primary = primaryTargets(s.discussions, s.events, s.tasks, Date.now(), effectiveReleaseBranch(project) !== undefined)
+      const primary = primaryTargets(s.discussions, s.events, s.tasks, Date.now(), effectiveReleaseBranch(project) !== undefined, s.phases)
       const effect = resolveShortcut(action, primary, auxTargets(s.watchers, s.schedulers))
       if (effect === null) return
       if (effect.kind === 'focusMain') {
