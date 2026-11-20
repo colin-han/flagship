@@ -28,6 +28,8 @@ export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
   createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
   openProject(slug: string): Promise<void>
+  /** 左上角 / ⌃数字 / 提示跳转切换项目（TK-253）：就是当前项目 → 不做事；已在别的窗口打开 → 聚焦；本窗口还没有项目 → 本窗口打开；否则新开窗口打开，本窗口保持原项目 */
+  switchProject(slug: string): Promise<void>
   /** 关闭项目（TK-209）：停止全部会话、移出已打开项目，数据保留；有忙碌会话时主进程弹窗确认 */
   closeProject(slug: string): Promise<ProjectCloseResult>
   /** 跨项目总览快照（TK-211，只读） */

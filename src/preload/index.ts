@@ -15,6 +15,7 @@ const api: FlagshipApi = {
   projectPreflight: (req) => ipcRenderer.invoke(IPC.projectPreflight, req),
   projectApplyFixes: (req) => ipcRenderer.invoke(IPC.projectApplyFixes, req),
   openProject: (slug) => ipcRenderer.invoke(IPC.openProject, slug),
+  switchProject: (slug) => ipcRenderer.invoke(IPC.switchProject, slug),
   closeProject: (slug) => ipcRenderer.invoke(IPC.closeProject, slug),
   getOverview: () => ipcRenderer.invoke(IPC.getOverview),
   overviewJump: (slug, ref) => ipcRenderer.invoke(IPC.overviewJump, slug, ref),

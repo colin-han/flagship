@@ -521,12 +521,12 @@ export const useStore = create<UiState>((set, get) => {
 
     async switchProject(slug) {
       try {
-        await window.flagship.openProject(slug)
+        await window.flagship.switchProject(slug)
       } catch (e) {
         get().reportError(`打开项目 ${slug} 失败：${errMsg(e)}`)
         return
       }
-      // 视图重置与数据载入由 onProjectChanged 推送驱动（项目已在其他窗口打开时主进程只聚焦那个窗口，本窗口不变）；这里只兜底刷新会话。
+      // 视图重置与数据载入由 onProjectChanged 推送驱动（TK-253：项目已在其他窗口打开时主进程只聚焦那个窗口；没打开且本窗口已有项目时新开窗口，本窗口不变）；这里只兜底刷新会话。
       try {
         set({ sessions: await window.flagship.getSessions() })
       } catch (e) {
