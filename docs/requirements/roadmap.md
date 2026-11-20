@@ -158,6 +158,20 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 - **观察**：计划外修复占比偏高。原因是 D-32 重构和 D-30 暴露的可靠性问题集中在这个阶段处理。
 - **下一阶段**：P-2 质量与验证（TK-187 / TK-188）已开始；P-3 / P-4 / P-5 的任务已拆好（TK-209 ~ TK-214）。
 
+### P-2 质量与验证阶段小结（2026-11-20，用户在 D-37 确认结束）
+
+- **计划内完成 2 项**：
+  - TK-187：Playwright + Electron 端到端冒烟测试。`yarn e2e` 默认无打扰：窗口隐藏、不抢焦点、Dock 不出现图标（用户补充的要求）；
+  - TK-188：本地 pre-commit 钩子跑 lint + typecheck；改了 `src/renderer` / `src/preload` 的任务，reviewer 合并前跑 e2e，失败就打回。
+- **计划外插入 14 项，占 88%**：
+  - 会话生命周期：TK-215 临时禁用 worker、TK-218 换模型 / profile 后以新会话启动、TK-224 token 限额自动挂起与恢复、TK-227 启动不恢复休眠会话并记录启动耗时；
+  - 发布与签名：TK-220 签名回退时提醒、TK-226 bash 3.2 空数组导致证书签名失效（这是"每次发布都弹权限框"的根因）、TK-228 发布后不重复跑检查；
+  - 界面：TK-217 / 219 模型下拉框、TK-222 项目快捷键提示、TK-223 选择题表单、TK-225 讨论附图与 mermaid 渲染；
+  - 其他：TK-221 成本统计、TK-216 文档。
+- **退出标准**：冒烟测试已接入 reviewer 合并检查。"连续两周没有合并后才发现交互失效"是观察项，需要持续跟踪。
+- **观察**：会话生命周期的判定分散在 dispatch / staleRestart / offlineRecover / hibernate / 限额处理几处，同一批文件反复冲突（TK-190 / 215 / 218 / 224 / 227）。D-36 提议改成统一的 worker 状态机，等用户确认。
+- **下一阶段**：P-3 多项目体验（TK-209 ~ TK-211）已开始。
+
 ## 5. 任务索引
 
 | 任务 | 方向 | 优先级 | 依赖 |
@@ -344,16 +358,16 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-183 Roadmap 阶段（二）界面：右栏任务按阶段分组、Roadmap 面板（阶段列表 + 进度 + 小结）、任务详情的阶段字段 | P1 | TK-182 | blocked |
 | TK-184 docs: 补记 Roadmap 阶段功能需求（D-22），以及热更新（D-24）、防发错记录（D-23） | P2 | — | in_progress |
 
-### 任务索引（续，TK-185 起；状态截至 2026-11-20）
+### 任务索引（续，TK-185 起；状态截至 2026-11-20 P-2 收尾）
 
 | 任务 | 优先级 | 阶段 | 依赖 | 状态 |
 |---|---|---|---|---|
 | TK-185 主入口发送按钮也用项目主题色 | P1 | — | — | released |
 | TK-186 ⌃数字 项目编号改为按显示名字母序（不再按启动顺序） | P2 | — | — | released |
-| TK-187 端到端冒烟测试：Playwright + Electron 覆盖关键界面流程，截图存档，接入 reviewer 合并检查 | P1 | P-2 | — | in_progress |
-| TK-188 本地 pre-commit 钩子跑 lint + typecheck；reviewer 对界面任务要求 e2e / 截图证据（先提醒，e2e 接入后打回） | P2 | P-2 | TK-187 | blocked |
-| TK-189 >- | P1 | P-1 | — | released |
-| TK-190 >- | P1 | — | TK-198 | todo |
+| TK-187 端到端冒烟测试：Playwright + Electron 覆盖关键界面流程，截图存档，接入 reviewer 合并检查 | P1 | P-2 | — | released |
+| TK-188 本地 pre-commit 钩子跑 lint + typecheck；reviewer 对界面任务要求 e2e / 截图证据（先提醒，e2e 接入后打回） | P2 | P-2 | TK-187 | merged |
+| TK-189 GLM 预置 profile 模板：一键配置（可从 coser profile 导入）、密钥写入 .env.local、模型映射与 context 上限预填、"测试连接" | P1 | P-1 | — | released |
+| TK-190 GLM 兼容性实测：让一个通用 worker 切到 GLM，逐项验证并修复（启动 / 自检 / MCP / 休眠唤醒 / compact / context / 模型显示） | P1 | — | TK-198 | todo |
 | TK-191 成本统计支持 GLM（按量计费）：内置 glm 型号价格，成本面板区分官方 Claude 与 GLM；可选显示智谱余额与低余额提醒 | P2 | P-1 | — | released |
 | TK-192 会话配置直接选"官方 Claude / GLM"，左栏标出使用第三方模型的会话 | P2 | P-1 | TK-189 | released |
 | TK-193 修复：空闲自动重启（StaleRestarter）后会话没起来却记为"已自动重启"；意外离线的受管会话自动拉起（带退避与上限） | P1 | — | — | released |
@@ -364,22 +378,35 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-198 密钥存储迁移到 safeStorage（废弃 .env.local）+ 设置页补充：模型配置"测试连通"、context 上限、价格表（D-31） | P1 | P-1 | — | released |
 | TK-199 设置页重新设计：分区导航 + 搜索，按用途重组设置项，长说明收进提示（用 frontend-design 技能） | P2 | P-1 | TK-198 | released |
 | TK-200 右栏任务列表重新设计：任务条目两行化、状态与执行者合并显示、组内按状态排序、统一分组样式（用 frontend-design 技能） | P2 | — | — | released |
-| TK-201 'docs: 新增任务分配设计 dispatch.md（D-32），并标注被废弃的旧规则' | P1 | — | — | released |
-| TK-202 >- | P1 | — | — | released |
-| TK-203 >- | P1 | — | TK-201 | released |
+| TK-201 docs: 新增任务分配设计 dispatch.md（D-32），并标注被废弃的旧规则 | P1 | — | — | released |
+| TK-202 两个项目共用同一仓库时任务分支同名互相覆盖（lupin / lupin-multiple-user 的 TK-15 都是 task/TK-15-item），巡检随之误报“已合并任务不在主工作分支” | P1 | — | — | released |
+| TK-203 任务分配重构（一）后端：app 规则派单引擎、模型档位、任务复杂度/确定性/expedite、预留名额、task_escalate，废弃 taskFilter / 指定执行者 / task-manager 派单（D-32） | P1 | — | TK-201 | released |
 | TK-204 任务分配重构（二）界面：任务复杂度/确定性/expedite 编辑、等待原因显示、worker 档位配置，移除指定执行者与取任务范围界面（D-32） | P1 | — | TK-203、TK-200 | released |
 | TK-205 修复测试偶发失败：sessionManager.test.ts「TK-193 verifyStarted」清理临时目录时报 ENOTEMPTY | P2 | — | — | released |
-| TK-206 >- | P1 | — | — | released |
-| TK-207 >- | P1 | — | — | released |
+| TK-206 安全修复：profile“密钥变量”框误填 KEY=value 时会回显明文 token，保存后还会把 token 当变量名写进 settings.json；新建 profile 时支持直接填密钥值 | P1 | — | — | released |
+| TK-207 修复：保存 GLM profile 报“参数 patch 不合法：Unrecognized key: contextWindow”——IPC 设置补丁 schema 漏了 contextWindow / costPrices | P1 | — | — | released |
 | TK-208 task_create / task_update 传 worker 参数时被静默忽略：应返回提示“指定执行者已废弃（D-32）” | P2 | — | — | released |
 | TK-209 项目的关闭、归档与删除（E1）：停会话、移出列表、归档隐藏、删除数据；删除 worktree / 分支需逐项确认 | P1 | P-3 | — | todo |
-| TK-210 打磨"对已有仓库新建项目"流程（E2）：仓库校验、主工作分支不存在时的处理、.gitignore / CLAUDE.md 检查与一键补全 | P1 | P-3 | — | todo |
+| TK-210 打磨"对已有仓库新建项目"流程（E2）：仓库校验、主工作分支不存在时的处理、.gitignore / CLAUDE.md 检查与一键补全 | P1 | P-3 | — | in_progress |
 | TK-211 跨项目总览：一个窗口里汇总所有项目的待回答讨论、执行中任务与异常，一键跳转 | P1 | P-3 | — | todo |
 | TK-212 主入口时间线：搜索、按会话 / 事件类型过滤、跳到未读、分页加载（D1） | P1 | P-4 | — | todo |
 | TK-213 任务详情显示分支改动摘要（diff stat）与合并提交（D2） | P2 | P-4 | — | todo |
 | TK-214 分发（F3）：Apple 公证与 Intel / universal 构建，另一台 Mac 下载即可运行 | P2 | P-5 | — | todo |
-| TK-215 临时禁用 worker：禁用后停止会话、不派单、不自动拉起，可设自动恢复时间；有进行中任务时可选“做完再禁用”或“立即释放” | P1 | — | — | todo |
-| TK-216 'docs: roadmap.md 补记 P-1 阶段小结，任务索引补到 TK-215' | P2 | — | — | in_progress |
+| TK-215 临时禁用 worker：禁用后不再接受派单，手上任务做完后下线；不自动拉起，可设自动恢复时间 | P1 | — | — | released |
+| TK-216 docs: roadmap.md 补记 P-1 阶段小结，任务索引补到 TK-215 | P2 | — | — | released |
+| TK-217 新增 / 修改 worker 的模型下拉框加入“用过的自定义模型” | P2 | — | — | released |
+| TK-218 修改 worker 的模型 / env profile 后，下一次启动（自动重启、唤醒、拉起、手动重启）以新会话启动，丢弃旧上下文，确保新模型生效 | P1 | — | — | released |
+| TK-219 模型预设加入 fable：worker / watcher 的模型下拉框可直接选 fable | P2 | — | — | released |
+| TK-220 发布/安装时未找到签名证书要在界面提醒用户（目前只写日志） | P2 | — | — | released |
+| TK-221 修复：成本统计的受管会话名单是建索引时的快照，运行中新增的 worker（如 worker-glm）成本永远统计不到 | P2 | — | — | released |
+| TK-222 左栏项目名称处显示快捷键提示（⌃n 切换项目） | P1 | — | — | released |
+| TK-223 待讨论问题的选择题以表单展示（单选 / 多选），点选作答 | P1 | — | — | released |
+| TK-224 token 限额自动处理：达到限额的会话挂起休眠，重置时自动拉起并继续未完成任务 | P1 | — | TK-215 | released |
+| TK-225 讨论支持图片：agent 可附图、正文 markdown 图片内联显示、mermaid 图渲染 | P1 | — | — | released |
+| TK-226 修复 sign-mac.sh 在 macOS bash 3.2 下空数组报错，导致证书已存在仍回退 ad-hoc 签名 | P1 | — | — | released |
+| TK-227 app 启动提速：不在启动时恢复休眠会话，加载界面不等会话逐个启动；记录启动各阶段耗时 | P1 | — | — | merged |
+| TK-228 发布后自动更新不重复跑检查：同一提交已由 release.sh 验证过时，install 跳过 lint / typecheck / test | P1 | — | — | merged |
+| TK-229 docs: roadmap.md 补记 P-2 阶段小结，任务索引补到 TK-228 | P2 | — | — | in_progress |
 
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
