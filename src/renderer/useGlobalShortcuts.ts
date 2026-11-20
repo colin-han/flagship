@@ -3,7 +3,7 @@ import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
 import { ROADMAP_REF } from './components/labels'
-import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
+import { auxTargets, createHintTracker, isOverviewKey, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
 
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
@@ -30,6 +30,13 @@ export function useGlobalShortcuts(): void {
         const state = useStore.getState()
         const slug = projectAt(orderStartedProjects(state.startedProjects, state.projects), n)
         if (slug !== undefined && slug !== state.currentSlug) void state.switchProject(slug)
+        return
+      }
+      if (isOverviewKey(e, mac)) {
+        // ⇧⌘O：打开 / 关闭跨项目总览（TK-211）；没有打开项目时也可用
+        e.preventDefault()
+        e.stopPropagation()
+        useStore.getState().toggleOverview()
         return
       }
       if (isRoadmapKey(e, mac)) {

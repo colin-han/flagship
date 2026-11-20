@@ -6,6 +6,7 @@ import {
   auxTargets,
   createHintTracker,
   hintsVisible,
+  isOverviewKey,
   numberMap,
   primaryTargets,
   resolveShortcut,
@@ -13,6 +14,7 @@ import {
   type HeldMods,
   type ShortcutTarget
 } from '../../src/renderer/shortcuts'
+import { SHORTCUTS, shortcutKeys } from '../../src/shared/shortcutRegistry'
 
 const NOW = Date.parse('2026-02-01T12:00:00Z')
 const disc = (id: string, status: Discussion['status'] = 'discussing', o: Partial<Discussion> = {}): Discussion => ({ id, title: id, status, createdBy: 'a', subscribers: [], linkedDocs: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-02-01T11:00:00Z', body: '', ...o })
@@ -193,5 +195,24 @@ describe('createHintTracker：按下修饰键立即显示（TK-175）', () => {
     const { changes, tracker } = setup()
     tracker.keydown(ev('Control', { ctrlKey: true }))
     expect(changes).toEqual([{ meta: false, alt: false, ctrl: true, shift: false }])
+  })
+})
+
+describe('isOverviewKey（TK-211，⇧⌘O 跨项目总览）', () => {
+  const key = (o: Partial<{ code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }>) => ({ code: 'KeyO', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o })
+  it('macOS：⇧⌘O 命中；缺 Shift、带 ⌥ / ⌃ 都不命中', () => {
+    expect(isOverviewKey(key({ metaKey: true, shiftKey: true }), true)).toBe(true)
+    expect(isOverviewKey(key({ metaKey: true }), true)).toBe(false)
+    expect(isOverviewKey(key({ metaKey: true, shiftKey: true, altKey: true }), true)).toBe(false)
+    expect(isOverviewKey(key({ metaKey: true, shiftKey: true, ctrlKey: true }), true)).toBe(false)
+    expect(isOverviewKey(key({ metaKey: true, shiftKey: true, code: 'KeyM' }), true)).toBe(false)
+  })
+  it('其他平台：⇧Ctrl+O 命中', () => {
+    expect(isOverviewKey(key({ ctrlKey: true, shiftKey: true }), false)).toBe(true)
+    expect(isOverviewKey(key({ metaKey: true, shiftKey: true }), false)).toBe(false)
+  })
+  it('已在注册表登记，且不与其他快捷键的按键重复', () => {
+    expect(shortcutKeys('overview')).toBe('⇧⌘O')
+    expect(SHORTCUTS.filter((s) => s.keys === '⇧⌘O')).toHaveLength(1)
   })
 })

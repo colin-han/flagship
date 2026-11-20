@@ -58,6 +58,7 @@ import { WorkerConfigService } from './controller/workerConfig'
 import { StaleLoginService } from './controller/staleLogin'
 import { UpdateReleaseService } from './controller/updateRelease'
 import { SettingsService } from './controller/settingsOps'
+import { OverviewService } from './controller/overview'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
 
@@ -95,6 +96,7 @@ export class AppController {
   readonly staleLogin: StaleLoginService
   readonly updates: UpdateReleaseService
   readonly settingsOps: SettingsService
+  readonly overview: OverviewService
   readonly contexts_: ContextFactory
   readonly ptyHub: PtyHub
   readonly store: ProjectStore
@@ -150,6 +152,7 @@ export class AppController {
     this.staleLogin = new StaleLoginService(this)
     this.updates = new UpdateReleaseService(this)
     this.settingsOps = new SettingsService(this)
+    this.overview = new OverviewService(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
@@ -419,6 +422,7 @@ export class AppController {
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
+    this.overview.dispose()
     this.updater.stop()
     this.restartGate.dispose()
     for (const ctx of this.contexts.values()) ctx.login.dispose()
@@ -637,6 +641,8 @@ export class AppController {
   projectApplyFixes(...a: Parameters<ProjectLifecycleService['projectApplyFixes']>): ReturnType<ProjectLifecycleService['projectApplyFixes']> { return this.lifecycle.projectApplyFixes(...a) }
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }
+  getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
+  overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }
   closeProject(...a: Parameters<ProjectLifecycleService['closeProject']>): ReturnType<ProjectLifecycleService['closeProject']> { return this.lifecycle.closeProject(...a) }
   setProjectArchived(...a: Parameters<ProjectLifecycleService['setProjectArchived']>): ReturnType<ProjectLifecycleService['setProjectArchived']> { return this.lifecycle.setProjectArchived(...a) }
   deleteProject(...a: Parameters<ProjectLifecycleService['deleteProject']>): ReturnType<ProjectLifecycleService['deleteProject']> { return this.lifecycle.deleteProject(...a) }

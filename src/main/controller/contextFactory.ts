@@ -32,7 +32,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createWatcherSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeWatcherSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'updater' | 'wakeSession' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createWatcherSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeWatcherSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'updater' | 'wakeSession' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / watcher 的装配 */
 export class ContextFactory {
@@ -53,6 +53,8 @@ export class ContextFactory {
     const triageName = sessionNames['triage']
     if (!triageName) throw new Error(`项目 ${cfg.slug} 缺少 triage 会话`)
     const events = new EventLog(dir)
+    // 跨项目总览（TK-211）：项目事件（讨论 / 任务 / 会话状态等）都会让总览变化；监听随上下文存在，不因窗口释放摘掉
+    events.on('event', () => this.h.overview.changed())
     events.on('listenerError', (err, e) => {
       console.error(`[事件] 事件 #${e.seq}（${e.kind}）的监听器出错：`, errMsg(err))
     })

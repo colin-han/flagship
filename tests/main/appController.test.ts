@@ -1891,6 +1891,68 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
   })
 })
 
+describe('跨项目总览 (TK-211)', () => {
+  const boardOf = async (slug: string) => (await controller.resolveMcp(slug, `${slug}-architect`, `tok-${slug}-architect`))?.board
+
+  it('三个项目：列出等你回答、执行中、待派单与异常；未打开的项目为已关闭', async () => {
+    await seedProject('gamma')
+    // gamma 的会话不存活：本次不打开，状态应为已关闭
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    const a = await boardOf('alpha')
+    await a?.createDiscussion({ title: '要不要上线', body: 'q', needsUser: true, createdBy: 'alpha-architect' })
+    const t = await a?.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    if (t) {
+      await a?.dispatchTask(t.id, 'alpha-worker-1')
+      await a?.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    }
+    const b = await boardOf('beta')
+    await b?.createTask({ title: '待派的活', body: 'b', priority: 'P2', createdBy: 'beta-architect' })
+    const g = new BoardStore(paths.projectDir('gamma'), new EventLog(paths.projectDir('gamma')))
+    await g.createDiscussion({ title: 'gamma 的问题', body: 'q', needsUser: true, createdBy: 'gamma-architect' })
+
+    const snap = await controller.getOverview()
+    const by = Object.fromEntries(snap.projects.map((p) => [p.slug, p]))
+    expect(Object.keys(by).sort()).toEqual(['alpha', 'beta', 'gamma'])
+    expect(by.alpha.state).toBe('running')
+    expect(by.alpha.needsUser.map((d) => d.title)).toEqual(['要不要上线'])
+    expect(by.alpha.active).toEqual([expect.objectContaining({ title: '做按钮', status: 'in_progress', assignee: 'alpha-worker-1' })])
+    expect(by.beta.pending.map((p) => p.title)).toEqual(['待派的活'])
+    expect(by.gamma.state).toBe('closed')
+    expect(by.gamma.needsUser.map((d) => d.title)).toEqual(['gamma 的问题'])
+    expect(by.gamma.sessions).toEqual([])
+  })
+
+  it('已归档的项目不出现在总览', async () => {
+    await new ProjectStore(paths).update('beta', (c) => ({ ...c, archived: true }))
+    const snap = await controller.getOverview()
+    expect(snap.projects.map((p) => p.slug)).toEqual(['alpha'])
+  })
+
+  it('讨论变成 needs-user 后推送 overviewChanged（合并推送，不轮询）', async () => {
+    await controller.openProject(1, 'alpha')
+    const a = await boardOf('alpha')
+    broadcasts = []
+    await a?.createDiscussion({ title: '新问题', body: 'q', needsUser: true, createdBy: 'alpha-architect' })
+    await waitFor(() => expect(broadcasts.filter((x) => x.channel === IPC_PUSH.overviewChanged).length).toBeGreaterThan(0))
+    expect((await controller.getOverview()).projects.find((p) => p.slug === 'alpha')?.needsUser.map((d) => d.title)).toEqual(['新问题'])
+  })
+
+  it('跳转：本窗口已是该项目 → 直接打开详情；在别的窗口 → 聚焦那个窗口；未打开 → 在本窗口打开并暂存详情', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    expect(await controller.overviewJump(1, 'alpha', 'D-1')).toBe('here')
+    expect(sentTo(1, IPC_PUSH.openDetail).at(-1)?.args[0]).toBe('D-1')
+    expect(await controller.overviewJump(1, 'beta', 'TK-2')).toBe('other')
+    expect(focused.at(-1)).toBe(2)
+    expect(sentTo(2, IPC_PUSH.openDetail).at(-1)?.args[0]).toBe('TK-2')
+    await seedProject('gamma')
+    expect(await controller.overviewJump(3, 'gamma', 'session:gamma-triage')).toBe('here')
+    expect((await controller.getCurrentProject(3))?.slug).toBe('gamma')
+    expect(await controller.getPendingDetail(3)).toBe('session:gamma-triage')
+  })
+})
+
 describe('state.json 持久化与恢复', () => {
   it('记录各窗口打开的项目', async () => {
     await controller.openProject(1, 'alpha')
