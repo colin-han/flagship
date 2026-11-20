@@ -9,7 +9,7 @@ import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
-import { BoardStore } from '../../src/main/store/boardStore'
+import { BoardStore, InvalidTransitionError } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
 import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
@@ -105,6 +105,18 @@ async function watchTerminal(bgId: string): Promise<void> {
 /** 窗口 1 取会话的屏幕快照（序列化文本，TK-167）。 */
 async function screenText(name: string): Promise<string> {
   return (await controller.ptySnapshot(1, name))?.data ?? ''
+}
+
+/**
+ * 手动派单：项目的派单引擎会在任务事件后异步自动派单，可能抢在用例的 dispatchTask 之前（TK-247）。
+ * 任务已被派走（InvalidTransitionError）视为目的已达成；其余错误照常抛出。
+ */
+async function dispatchSettled(board: BoardStore | undefined, id: string, worker = 'alpha-worker-1'): Promise<void> {
+  try {
+    await board?.dispatchTask(id, worker)
+  } catch (err) {
+    if (!(err instanceof InvalidTransitionError)) throw err
+  }
 }
 
 /** 控制器默认注入的当前时间：本机时区 2026-11-17 12:00（落在 18:00–09:00 窗口之外），派单引擎 / 执行时段检查不随真实时钟变化（TK-234） */
@@ -375,7 +387,7 @@ describe('会话异常巡检 (TK-36)', () => {
       const b = await board()
       const t = await b?.createTask({ title: '改文档', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
       const id = t?.id ?? ''
-      await b?.dispatchTask(id, 'alpha-worker-1')
+      await dispatchSettled(b, id)
       await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
@@ -400,7 +412,7 @@ describe('会话异常巡检 (TK-36)', () => {
       const b = await board()
       const t = await b?.createTask({ title: '改文档', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
       const id = t?.id ?? ''
-      await b?.dispatchTask(id, 'alpha-worker-1')
+      await dispatchSettled(b, id)
       await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
@@ -589,7 +601,7 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     const dir = paths.projectDir('alpha')
     const board = new BoardStore(dir, new EventLog(dir))
     const t = await board.createTask({ title: '今晚做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
-    await board.dispatchTask(t.id, 'alpha-worker-1')
+    await dispatchSettled(board, t.id)
     await board.claimTask(t.id, 'alpha-worker-1', 'task/x')
     await board.updateTask(t.id, 'alpha-worker-1', { status: 'todo', note: '用户要求晚点做', notBefore: new Date(Date.now() + 8 * 3_600_000).toISOString() })
     const b = mkBlocker()
@@ -604,7 +616,7 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     // 对照：notBefore 在阈值内（1 小时后）的暂停任务计入，blocker 启动
     await board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
     const t2 = await board.createTask({ title: '一小时后做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
-    await board.dispatchTask(t2.id, 'alpha-worker-1')
+    await dispatchSettled(board, t2.id)
     await board.claimTask(t2.id, 'alpha-worker-1', 'task/y')
     await board.updateTask(t2.id, 'alpha-worker-1', { status: 'todo', note: '稍后', notBefore: new Date(Date.now() + 3_600_000).toISOString() })
     controller.startSleepGuard()
@@ -1779,7 +1791,7 @@ describe('关闭 / 停止项目 (TK-46)', () => {
     const b = await board()
     const t = await b?.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
     if (t) {
-      await b?.dispatchTask(t.id, 'alpha-worker-1')
+      await dispatchSettled(b, t.id)
       await b?.claimTask(t.id, 'alpha-worker-1', 'task/x')
     }
     const info = await controller.closeInfo(1)
@@ -1907,7 +1919,7 @@ describe('跨项目总览 (TK-211)', () => {
     await a?.createDiscussion({ title: '要不要上线', body: 'q', needsUser: true, createdBy: 'alpha-architect' })
     const t = await a?.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
     if (t) {
-      await a?.dispatchTask(t.id, 'alpha-worker-1')
+      await dispatchSettled(a, t.id)
       await a?.claimTask(t.id, 'alpha-worker-1', 'task/x')
     }
     const b = await boardOf('beta')
@@ -2325,7 +2337,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.openProject(1, 'alpha')
     const ctx = await mcp('alpha', 'worker-1')
     const t = await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'x' })
-    await ctx?.board.dispatchTask(t?.id ?? '', 'alpha-worker-1')
+    await dispatchSettled(ctx?.board, t?.id ?? '')
     await ctx?.board.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow(`${t?.id}（in_progress）`)
     expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toContain('worker-1')
@@ -2421,7 +2433,7 @@ describe('任务执行时段（TK-103）', () => {
     ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h')
     const b = await board()
     const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
-    await b?.dispatchTask(t?.id ?? '', 'alpha-worker-1')
+    await dispatchSettled(b, t?.id ?? '')
     await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     return t?.id ?? ''
   }
@@ -2459,7 +2471,7 @@ describe('任务执行时段（TK-103）', () => {
     const b = await board()
     await b?.updateTask(id, 'alpha-worker-1', { status: 'todo', note: '窗口结束，释放' })
     await controller.checkSchedules(noon + 50 * MIN)
-    await b?.dispatchTask(id, 'alpha-worker-1')
+    await dispatchSettled(b, id)
     await b?.claimTask(id, 'alpha-worker-1', 'task/x')
     ptyWrites = []
     await controller.checkSchedules(noon + 60 * MIN)
@@ -2505,7 +2517,7 @@ describe('执行时段用例不依赖真实时钟（TK-234）', () => {
     const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
     await controller.checkDispatch() // 用注入的时钟（窗口外）：任务被时段挡住，不会被派走
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('todo')
-    await b?.dispatchTask(t?.id ?? '', 'alpha-worker-1')
+    await dispatchSettled(b, t?.id ?? '')
     await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress')
   })
@@ -2539,7 +2551,7 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     expect(cur?.notBefore).toBeUndefined()
     await expect(controller.updateTaskTiming(1, id, { schedule: { window: 'bad' } })).rejects.toThrow('HH:MM-HH:MM')
     // D-32：app 可能已自动派单；没派就手动派给 worker-1，再由被派的 worker 确认
-    if ((await b?.getTask(id))?.status === 'todo') await b?.dispatchTask(id, 'alpha-worker-1')
+    await dispatchSettled(b, id)
     await b?.claimTask(id, (await b?.getTask(id))?.assignee ?? 'alpha-worker-1', 'task/x')
     await expect(controller.updateTaskTiming(1, id, { notBefore: nb })).rejects.toThrow('只有 todo')
     await controller.updateTaskTiming(1, id, { schedule: { window: '20:00-06:00' } }) // 执行中的任务仍可改执行时段
@@ -3185,7 +3197,7 @@ describe('临时禁用 worker（TK-215）', () => {
     await controller.openProject(1, 'alpha')
     const r = await mcp('architect')
     const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', complexity: 'low', clarity: 'clear' })
-    await r.board.dispatchTask(t.id, 'alpha-worker-1')
+    await dispatchSettled(r.board, t.id)
     await r.board.claimTask(t.id, 'alpha-worker-1', 'task/x')
     await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })
     expect(status('worker-1')).not.toBe('offline')
