@@ -1,10 +1,9 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { OFFICIAL_CLEAR, parseEnvLocal } from '../../../src/main/session/envProfile'
+import { OFFICIAL_CLEAR } from '../../../src/main/session/envProfile'
 import { parseCoserToml, listCoserProfiles, readCoserProfile, splitCoserEnv } from '../../../src/main/session/coserImport'
-import { applyEnvLocal, writeEnvLocal } from '../../../src/main/session/envLocalFile'
 import { buildProbeRequest, scrub, testConnection, type FetchFn } from '../../../src/main/session/connectionTest'
 import { resolveContextLimit } from '../../../src/main/session/contextUsage'
 import { GLM_CONTEXT_WINDOWS, usesGlmModels, withGlmContextWindows } from '../../../src/shared/glmProfile'
@@ -68,26 +67,6 @@ describe('parseCoserToml / 导入拆分', () => {
     expect(await listCoserProfiles(join(dir, 'nope'))).toEqual([])
     await expect(readCoserProfile('../etc/passwd', dir)).rejects.toThrow('不合法')
     await expect(readCoserProfile('missing', dir)).rejects.toThrow('找不到')
-  })
-})
-
-describe('.env.local 写入', () => {
-  it('更新同名行、追加新行、保留注释与其他行；值含空白时加引号且可被 parseEnvLocal 读回', () => {
-    const next = applyEnvLocal('# 注释\nA=1\nexport B=2\n', { B: '3', C: 'x y' })
-    expect(next).toBe('# 注释\nA=1\nexport B=3\nC="x y"\n')
-    expect(parseEnvLocal(next)).toEqual({ A: '1', B: '3', C: 'x y' })
-  })
-
-  it('拒绝非法键名与含换行的值', () => {
-    expect(() => applyEnvLocal('', { 'a b': '1' })).toThrow('不合法')
-    expect(() => applyEnvLocal('', { A: 'x\ny' })).toThrow('换行')
-  })
-
-  it('新建文件权限为 0600，内容含密钥', async () => {
-    const p = join(dir, '.env.local')
-    await writeEnvLocal(p, { ANTHROPIC_AUTH_TOKEN: SECRET })
-    expect(await readFile(p, 'utf8')).toBe(`ANTHROPIC_AUTH_TOKEN=${SECRET}\n`)
-    expect((await stat(p)).mode & 0o777).toBe(0o600)
   })
 })
 

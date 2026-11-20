@@ -51,7 +51,7 @@ export function parseCoserToml(text: string): Record<string, Record<string, stri
 export interface CoserImport {
   /** 可直接存进 settings.json 的 profile（不含任何密钥值） */
   profile: CustomEnvProfile
-  /** 密钥变量 → 值：只能写进 .env.local，不得进 settings、日志、界面 */
+  /** 密钥变量 → 值：只能写进加密密钥库，不得进 settings、日志、界面 */
   secrets: Record<string, string>
 }
 

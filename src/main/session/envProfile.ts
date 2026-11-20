@@ -65,14 +65,14 @@ export function profileSpec(name: string): { clear: string[]; setKeys: string[] 
   return c ? { clear: c.clear, setKeys: [...new Set([...Object.keys(c.set), ...c.secretKeys])] } : undefined
 }
 
-/** 启动会话用的完整 profile：自定义 profile 的 secretKeys 从 .env.local 取值，缺失时抛出（指明缺哪些键）。 */
+/** 启动会话用的完整 profile：自定义 profile 的 secretKeys 从密钥库取值，缺失时抛出（指明缺哪些键）。 */
 export function resolveProfile(name: string): EnvProfile | undefined {
   if (isBuiltinProfile(name)) return BUILTIN_PROFILES[name]
   const c = Object.hasOwn(custom, name) ? custom[name] : undefined
   if (!c) return undefined
   const secrets = loadSecrets()
   const missing = c.secretKeys.filter((k) => !secrets[k])
-  if (missing.length > 0) throw new Error(`env profile ${name} 需要在 .env.local 中配置：${missing.join('、')}`)
+  if (missing.length > 0) throw new Error(`env profile ${name} 需要在设置页配置密钥：${missing.join('、')}`)
   const values = Object.fromEntries(c.secretKeys.map((k) => [k, secrets[k]]))
   return { name, set: { ...c.set, ...values }, clear: c.clear }
 }
@@ -105,7 +105,7 @@ export function validateCustomProfile(name: string, p: CustomEnvProfile): void {
   for (const [k, v] of Object.entries(p.set)) {
     if (typeof v !== 'string' || v.length > 2000) throw new Error(`变量 ${k} 的值必须是不超过 2000 字符的字符串`)
     if (SECRET_LIKE_RE.test(k)) {
-      throw new Error(`${k} 看起来是密钥，不能写进 settings.json：请把它加入“密钥变量”，并把值写在数据目录下的 .env.local`)
+      throw new Error(`${k} 看起来是密钥，不能写进 settings.json：请把它加入“密钥变量”，并在设置页填写它的值（存入加密密钥库）`)
     }
   }
   if (new Set(all).size !== all.length) throw new Error('同一个变量不能同时出现在多个列表（设置值 / 置空 / 密钥）里')

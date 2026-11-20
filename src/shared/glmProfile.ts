@@ -9,7 +9,7 @@ export type GlmEndpoint = keyof typeof GLM_ENDPOINTS
 
 /** 预置 profile 的建议名称 */
 export const GLM_PROFILE_NAME = 'glm'
-/** 密钥变量：值写在数据目录下的 .env.local，不进 settings.json */
+/** 密钥变量：值存入加密密钥库（safeStorage），不进 settings.json */
 export const GLM_SECRET_KEY = 'ANTHROPIC_AUTH_TOKEN'
 
 /** 模型映射：haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3（取自 coser 的 glm 配置） */

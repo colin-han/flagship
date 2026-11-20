@@ -47,7 +47,7 @@ export interface ProjectConfig {
   autoHibernate?: AutoHibernate
   sessions: SessionConfig[]
 }
-/** 自定义 env profile（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自数据目录下的 .env.local。 */
+/** 自定义 env profile（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */
 export interface CustomEnvProfile {
   set: Record<string, string>
   clear: string[]
@@ -488,7 +488,7 @@ export interface AppSettings {
   defaultModel?: string
   /** 终端字号与行高（缺省用内置默认） */
   terminal?: { fontSize?: number; lineHeight?: number }
-  /** 自定义 env profile；token 类变量只登记键名，值放 .env.local */
+  /** 自定义 env profile；token 类变量只登记键名，值放加密密钥库 */
   envProfiles?: Record<string, CustomEnvProfile>
   /**
    * 覆盖/追加注入每个会话 `--settings` env 的固定条目（默认来自登录 shell 的 PATH/LANG/代理）。
