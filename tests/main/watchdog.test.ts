@@ -787,6 +787,79 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     expect(x.overload.at(-1)).toBeUndefined()
   })
 
+  describe('系统休眠不算时长（TK-256）', () => {
+    const longReps = (x: ReturnType<typeof mh>): Array<{ key: string }> => x.h.reports.filter((r) => r.label === '命令长时间运行')
+    const staleReps = (x: ReturnType<typeof mh>): Array<{ key: string }> => x.h.reports.filter((r) => r.key === 'merge-stale:p')
+    /** 单调时钟：只在“清醒”时前进；休眠时墙钟走了而它不动。 */
+    const mono = { v: 0 }
+    const sleepMh = (): ReturnType<typeof mh> => {
+      mono.v = 0
+      return mh({ monotonic: () => mono.v })
+    }
+
+    it('两次巡检间隔远大于周期（休眠）：ps etime 与合并起点里的休眠不算，不报命令长时间运行 / 合并超时', async () => {
+      const x = sleepMh()
+      x.mergeAt.v = T0
+      x.procs.v = [proc(1, 0, 'claude')]
+      await x.h.wd.tick()
+      // 休眠 90 分钟后醒来：墙钟 etime 90 分钟，其实只跑了几秒（巡检间隔 60 秒，跳变远超 2 个周期）
+      x.h.clock.t = T0 + 90 * MIN
+      x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'sh ps', 90 * MIN)]
+      await x.h.wd.tick()
+      expect(longReps(x)).toEqual([])
+      expect(staleReps(x)).toEqual([])
+      expect(x.merging.at(-1)?.info).toEqual({ taskId: 'TK-9', minutes: 0 })
+    })
+
+    it('时间跳变后再过一个正常周期：真正超时的命令和合并仍然能报出来', async () => {
+      const x = sleepMh()
+      x.mergeAt.v = T0
+      x.procs.v = [proc(1, 0, 'claude')]
+      await x.h.wd.tick()
+      x.h.clock.t = T0 + 90 * MIN // 醒来
+      await x.h.wd.tick()
+      // 醒来后新开始的合并与命令：清醒时长够了就报
+      x.mergeAt.v = T0 + 90 * MIN
+      x.h.clock.t = T0 + 125 * MIN
+      mono.v += 35 * MIN // 醒来后这 35 分钟都是清醒的
+      x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN)]
+      await x.h.wd.tick()
+      expect(staleReps(x)).toHaveLength(1)
+      expect(longReps(x).map((r) => r.key)).toEqual(['longcmd:p-reviewer:2'])
+    })
+
+    it('休眠前就开始的命令：只算清醒的时长（etime 90 分钟里休眠 85 分钟，不报）', async () => {
+      const x = sleepMh()
+      x.procs.v = [proc(1, 0, 'claude')]
+      await x.h.wd.tick() // T0
+      x.h.clock.t = T0 + 90 * MIN // 休眠区间 [T0, T0+90]
+      x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 95 * MIN)] // 休眠前 5 分钟起的命令
+      await x.h.wd.tick()
+      expect(longReps(x)).toEqual([]) // 清醒时长 5 分钟 < 15 分钟
+    })
+
+    it('noteSystemSleep 触发的巡检：先 noteSleep 再 tick，不报“合并已进行 N 分钟”', async () => {
+      const x = mh()
+      x.mergeAt.v = T0
+      x.h.clock.t = T0 + 85 * MIN // 之前没有巡检，只靠 noteSleep 记下的 83 分钟休眠
+      x.h.wd.noteSleep(83 * MIN)
+      await x.h.wd.tick()
+      expect(staleReps(x)).toEqual([])
+      expect(x.merging.at(-1)?.info).toEqual({ taskId: 'TK-9', minutes: 2 })
+    })
+
+    it('没有休眠（正常周期）：行为不变，合并超过 30 分钟照报', async () => {
+      const x = sleepMh()
+      x.mergeAt.v = T0
+      for (let i = 0; i <= 31; i++) {
+        x.h.clock.t = T0 + i * MIN
+        mono.v = i * MIN
+        await x.h.wd.tick()
+      }
+      expect(staleReps(x)).toHaveLength(1)
+    })
+  })
+
   it('进程快照失败只记日志，不影响其他巡检', async () => {
     const errors: string[] = []
     const x = mh({ processes: () => Promise.reject(new Error('ps 坏了')), onError: (m) => void errors.push(m) })
