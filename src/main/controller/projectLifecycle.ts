@@ -4,6 +4,7 @@ import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
 import { applyFixes, runPreflight, type PreflightDeps } from '../project/preflight'
+import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import type { PreflightItem } from '../../shared/projectPreflight'
 import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
@@ -42,6 +43,8 @@ export class ProjectLifecycleService {
         }
         return out
       },
+      // 与创建项目时同一个只读检查（TK-248）：提前提示，避免点了创建才报"尚未被信任"
+      trust: (dir) => (this.h.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(dir),
       // claude 探测会发一次真实请求：缓存 5 分钟，输入路径时反复预检不重复探测。
       claude: async () => {
         const c = this.claudeCache

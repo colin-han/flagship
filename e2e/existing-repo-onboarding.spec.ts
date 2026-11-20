@@ -1,0 +1,224 @@
+import { expect, test, type Page } from '@playwright/test'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { screenshotPath } from './helpers/env'
+
+/**
+ * P-3 退出验证（TK-248）：用"已有仓库"从零建项目，全程只用界面操作（不手工改文件、不跑命令）：
+ * 新建项目 → 预检 → 一键补全 → 创建 → 团队会话启动（stub）→ 出现在项目列表与跨项目总览 → 能建任务。
+ *
+ * 三种已有仓库：
+ * 1. 只有 main、没有 develop，没有 .gitignore 也没有 CLAUDE.md（选 develop 作主工作分支，由预检补建）；
+ * 2. 已有 develop，.gitignore 缺少 Flagship 需要的条目；
+ * 3. 有未提交改动（预检给出警告、不阻止创建，改动原样保留）。
+ *
+ * Claude Code 信任：新仓库默认没被 Claude Code 信任。预检会把它列为 ✗（TK-248 新增，之前要点了创建才报错）；
+ * 目前仍需用户在终端对该仓库运行一次 `claude` 接受信任——这是流程里唯一的界面外步骤（app 约定永不写 ~/.claude.json），
+ * 用例里用写临时 HOME 的 ~/.claude.json 模拟这一步，然后点「重新检查」继续。是否改为界面内一键信任由 architect 另行决定。
+ *
+ * 每个用例自建仓库与项目，互不依赖（失败后 Playwright 换新 app 也能独立跑）。
+ * "能建任务"：任务由 agent 经 MCP 建（界面没有建任务入口），这里用 architect 会话的 MCP 配置直连 app 的 MCP 服务建一个任务，
+ * 再在界面右栏确认它出现。
+ */
+
+let app: AppInstance | undefined
+
+function cur(): AppInstance {
+  if (!app) throw new Error('app 未启动')
+  return app
+}
+
+test.beforeAll(async () => {
+  app = await launchApp()
+  // stub 会话可能处于忙碌状态：切换项目前主进程会弹原生确认框，Playwright 点不到，这里直接确认
+  await app.electronApp.evaluate(({ dialog }) => {
+    dialog.showMessageBox = () => Promise.resolve({ response: 0, checkboxChecked: false })
+  })
+})
+
+// Playwright 要求第一个参数必须是对象解构
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  if (app) await attachFailureScreenshots(app, testInfo)
+})
+
+test.afterAll(async () => {
+  await closeApp(app)
+  app = undefined
+})
+
+/** 在 app 的临时目录下建一个已有仓库：init + 一次提交，再按需加料。 */
+function makeRepo(name: string, setup: (git: (...args: string[]) => string, dir: string) => void): { dir: string; git: (...args: string[]) => string } {
+  const dir = join(cur().env.root, name)
+  mkdirSync(dir, { recursive: true })
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.email', 'e2e@example.invalid')
+  git('config', 'user.name', 'e2e')
+  writeFileSync(join(dir, 'README.md'), `# ${name}\n`)
+  git('add', 'README.md')
+  git('commit', '-q', '-m', 'init')
+  setup(git, dir)
+  return { dir, git }
+}
+
+/** 打开新建项目表单：空态页的大按钮，或左栏底部的「＋ 新项目」。 */
+async function openNewProjectForm(page: Page): Promise<void> {
+  const emptyStateBtn = page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' })
+  if (await emptyStateBtn.isVisible().catch(() => false)) await emptyStateBtn.click()
+  else await page.locator('.sidebar-footer button', { hasText: '新项目' }).click()
+  await expect(page.locator('form.new-project')).toBeVisible()
+}
+
+interface Case {
+  name: string
+  slug: string
+  repo: string
+  mainBranch: string
+  /** 预检应列出的问题（补全前） */
+  problems: string[]
+  shot: string
+}
+
+/** 完整流程：填表 → 预检 → 一键补全 → 创建 → 会话启动 → 列表 / 总览 → 建任务。 */
+async function onboard(c: Case): Promise<void> {
+  const page = cur().window
+  await openNewProjectForm(page)
+  await page.locator('input[placeholder="例如 Flagship"]').fill(c.name)
+  await page.locator('input[placeholder="/path/to/repo"]').fill(c.repo)
+  await page.locator('label', { hasText: '主工作分支' }).locator('input').fill(c.mainBranch)
+
+  // 预检：列出问题（含尚未被 Claude Code 信任）
+  const panel = page.locator('[data-testid="preflight"]')
+  for (const p of [...c.problems, '仓库尚未被 Claude Code 信任']) await expect(panel).toContainText(p, { timeout: 20_000 })
+  await expect(page.getByRole('button', { name: '创建项目' })).toBeDisabled()
+  await page.screenshot({ path: screenshotPath(`${c.shot}-1-preflight`), fullPage: true })
+
+  // 模拟用户在终端运行一次 claude 接受信任（唯一的界面外步骤，见文件头说明），然后重新检查
+  trustRepo(c.repo)
+  await panel.getByRole('button', { name: '重新检查' }).click()
+  await expect(panel).toContainText('仓库已被 Claude Code 信任', { timeout: 20_000 })
+
+  // 一键补全（有可补全项时）：补全后按钮消失（没有可补全项）
+  const apply = panel.getByRole('button', { name: '应用所选补全' })
+  if ((await apply.count()) > 0) {
+    await apply.click()
+    await expect(apply).toHaveCount(0, { timeout: 20_000 })
+  }
+  await expect(panel.locator('.preflight-item.error')).toHaveCount(0, { timeout: 20_000 })
+  const create = page.getByRole('button', { name: '创建项目' })
+  await expect(create).toBeEnabled()
+  await page.screenshot({ path: screenshotPath(`${c.shot}-2-fixed`), fullPage: true })
+
+  // 创建：窗口切到新项目，主入口可用
+  await create.click()
+  await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
+  await expect(page.locator('[data-testid="project-switch"]')).toContainText(c.name)
+  await expect(page.locator('[data-testid="timeline-skeleton"]')).toHaveCount(0)
+
+  // 团队会话启动（stub）：左栏出现会话行；stub 记下了本项目 triage 的后台会话
+  await expect(page.locator('.sidebar-list .row').first()).toBeVisible({ timeout: 30_000 })
+  // 会话名形如 <slug>-triage（未打包运行时带 -dev 后缀：<slug>-dev-triage）
+  await expect.poll(() => stubSessions(), { timeout: 30_000 }).toMatch(new RegExp(`"name":"${c.slug}(-dev)?-triage"`))
+  await page.screenshot({ path: screenshotPath(`${c.shot}-3-created`), fullPage: true })
+
+  // 项目列表
+  await page.locator('[data-testid="project-switch"]').click()
+  await expect(page.locator(`[data-testid="project-item-${c.slug}"]`)).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // 跨项目总览
+  await page.keyboard.press('Meta+Shift+KeyO')
+  await expect(page.locator(`[data-testid="overview-project-${c.slug}"]`)).toBeVisible()
+  await page.screenshot({ path: screenshotPath(`${c.shot}-4-overview`), fullPage: true })
+  await page.keyboard.press('Meta+Shift+KeyO')
+  await expect(page.locator(`[data-testid="overview-project-${c.slug}"]`)).toHaveCount(0)
+
+  // 能建任务：architect 经 MCP 建任务，右栏出现
+  const title = `${c.name} 的第一个任务`
+  const created = await createTaskViaMcp(c.slug, title)
+  expect(created).toContain('已创建任务 TK-1')
+  await expect(page.locator('.task-item', { hasText: title })).toBeVisible({ timeout: 20_000 })
+  await page.screenshot({ path: screenshotPath(`${c.shot}-5-task`), fullPage: true })
+}
+
+/** 把仓库写进临时 HOME 的 ~/.claude.json，等同用户在该目录运行 claude 并接受信任提示（trust.ts 按 realpath 查）。 */
+function trustRepo(dir: string): void {
+  const file = join(cur().env.home, '.claude.json')
+  const cfg = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> }
+  cfg.projects = { ...cfg.projects, [realpathSync(dir)]: { hasTrustDialogAccepted: true } }
+  writeFileSync(file, JSON.stringify(cfg))
+}
+
+/** stub claude 记录的全部后台会话名。 */
+function stubSessions(): string {
+  const f = join(cur().env.root, 'stub-sessions.jsonl')
+  return existsSync(f) ? readFileSync(f, 'utf8') : ''
+}
+
+/** 用 architect 会话的 MCP 配置（app 写在项目数据目录 mcp/ 下）直连 app 的 MCP 服务建任务，返回工具的文本结果。 */
+async function createTaskViaMcp(slug: string, title: string): Promise<string> {
+  // 会话名未打包运行时带 -dev 后缀：两种都认
+  const dir = join(cur().env.dataDir, 'projects', slug, 'mcp')
+  const candidates = [`${slug}-architect.json`, `${slug}-dev-architect.json`].map((f) => join(dir, f))
+  await expect.poll(() => candidates.some((f) => existsSync(f)), { timeout: 30_000 }).toBe(true)
+  const file = candidates.find((f) => existsSync(f)) as string
+  const cfg = JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: { flagship: { url: string; headers?: Record<string, string> } } }
+  const { url, headers } = cfg.mcpServers.flagship
+  const client = new Client({ name: 'e2e', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: headers ?? {} } }))
+  try {
+    const r = (await client.callTool({
+      name: 'task_create',
+      arguments: { title, body: '## 背景\ne2e\n\n## 要做什么\ne2e\n\n## 验收条件\ne2e', priority: 'P2', complexity: 'medium', clarity: 'clear' }
+    })) as { content: { type: string; text: string }[]; isError?: boolean }
+    const text = r.content.map((x) => x.text).join('\n')
+    if (r.isError) throw new Error(`task_create 失败：${text}`)
+    return text
+  } finally {
+    await client.close()
+  }
+}
+
+test('普通仓库（只有 main，无 develop / .gitignore / CLAUDE.md）：补建 develop 与文件后创建，全程无手工修复', async () => {
+  const { dir, git } = makeRepo('plain-repo', () => undefined)
+  const head = git('rev-parse', 'HEAD')
+  await onboard({ name: 'Plain', slug: 'plain', repo: dir, mainBranch: 'develop', problems: ['主工作分支 develop 不存在', '.gitignore', '根目录没有 CLAUDE.md'], shot: '60-plain' })
+  // 补全只建分支 / 写文件，不提交；develop 指向原 HEAD
+  expect(git('rev-parse', 'develop')).toBe(head)
+  expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(true)
+  expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('.env.local')
+})
+
+test('已有 develop，.gitignore 缺少条目：补全 .gitignore 后创建', async () => {
+  const { dir } = makeRepo('develop-repo', (git, d) => {
+    writeFileSync(join(d, '.gitignore'), 'node_modules\n')
+    writeFileSync(join(d, 'CLAUDE.md'), '# 约定\n')
+    git('add', '.gitignore', 'CLAUDE.md')
+    git('commit', '-q', '-m', 'docs')
+    git('branch', 'develop')
+  })
+  await onboard({ name: 'Devy', slug: 'devy', repo: dir, mainBranch: 'develop', problems: ['.gitignore 缺少 .env.local'], shot: '61-develop' })
+  const ignore = readFileSync(join(dir, '.gitignore'), 'utf8')
+  expect(ignore).toContain('node_modules')
+  expect(ignore).toContain('.env.local')
+})
+
+test('有未提交改动的仓库：预检给出警告但不阻止，创建后改动原样保留', async () => {
+  const { dir, git } = makeRepo('dirty-repo', (g, d) => {
+    writeFileSync(join(d, '.gitignore'), '.env.local\n')
+    writeFileSync(join(d, 'CLAUDE.md'), '# 约定\n')
+    g('add', '.gitignore', 'CLAUDE.md')
+    g('commit', '-q', '-m', 'docs')
+    writeFileSync(join(d, 'README.md'), '# 改了一半\n')
+    writeFileSync(join(d, 'scratch.txt'), 'uncommitted\n')
+  })
+  await onboard({ name: 'Dirty', slug: 'dirty', repo: dir, mainBranch: 'main', problems: ['工作区不干净'], shot: '62-dirty' })
+  expect(readFileSync(join(dir, 'README.md'), 'utf8')).toBe('# 改了一半\n')
+  expect(readFileSync(join(dir, 'scratch.txt'), 'utf8')).toBe('uncommitted\n')
+  expect(git('status', '--porcelain')).toContain('scratch.txt')
+})

@@ -26,6 +26,15 @@ const byId = (f: PreflightFacts, i: PreflightInput = input): Record<string, Retu
   Object.fromEntries(evaluatePreflight(f, i).map((x) => [x.id, x]))
 
 describe('evaluatePreflight', () => {
+  it('Claude Code 信任（TK-248）：未信任 → ✗ 阻止创建并给出提示；已信任 → ✓；没检查 → 不显示', () => {
+    const bad = byId({ ...good, trust: { ok: false, detail: '仓库 /r 尚未被 Claude Code 信任：请在 /r 运行一次 `claude`' } })
+    expect(bad.trust).toMatchObject({ level: 'error', title: '仓库尚未被 Claude Code 信任' })
+    expect(bad.trust.detail).toContain('运行一次 `claude`')
+    expect(hasBlockingError(evaluatePreflight({ ...good, trust: { ok: false } }, input))).toBe(true)
+    expect(byId({ ...good, trust: { ok: true } }).trust.level).toBe('ok')
+    expect(byId(good).trust).toBeUndefined()
+  })
+
   it('全部满足：没有 ✗ / ⚠', () => {
     const items = evaluatePreflight(good, input)
     expect(items.every((i) => i.level === 'ok')).toBe(true)
