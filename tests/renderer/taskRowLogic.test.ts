@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { executorOf, foldChips, mainStatusOf, openRank, secondaryChips, shortSessionName, sortOpenTasks, taskNumber } from '../../src/renderer/taskRowLogic'
+import { executorOf, foldChips, mainStatusOf, openRank, requirementBadge, secondaryChips, shortSessionName, shortWait, sortOpenTasks, taskNumber, waitReasonOf } from '../../src/renderer/taskRowLogic'
 import { splitTasks } from '../../src/renderer/rightPanelLogic'
 import { phaseSections } from '../../src/renderer/phaseLogic'
 import { numberMap, primaryTargets } from '../../src/renderer/shortcuts'
@@ -122,5 +122,40 @@ describe('次要信息折叠', () => {
     expect(f.hiddenTitle).toContain('合并冲突')
     expect(f.hiddenTitle).toContain('P-2')
     expect(foldChips(all.slice(0, 2), 3)).toMatchObject({ hidden: 0, hiddenTitle: '' })
+  })
+})
+
+describe('复杂度标识与等待原因（D-32 / TK-204）', () => {
+  it('requirementBadge：未声明（按默认）不显示；声明后 L·明确 / H·需判断，tooltip 写最低档位', () => {
+    expect(requirementBadge({})).toBeUndefined()
+    expect(requirementBadge({ complexity: 'low', clarity: 'clear' })).toEqual({ text: 'L·明确', title: '复杂度 低 · 确定性 明确，最低档位 经济' })
+    expect(requirementBadge({ complexity: 'high', clarity: 'judgment' })?.text).toBe('H·需判断')
+    expect(requirementBadge({ clarity: 'judgment' })).toMatchObject({ text: 'M·需判断' })
+    expect(requirementBadge({ clarity: 'judgment' })?.title).toContain('最低档位 强')
+  })
+
+  it('waitReasonOf：优先用派单引擎推送的原因；没有时用同一个 notReadyReason 推算；都没有说明在等派单', () => {
+    const t = task('TK-5', 'todo')
+    expect(waitReasonOf(t, { 'TK-5': '需要强档位，强档位及以上都在忙或不可用' }, [t], NOW, [])).toBe('需要强档位，强档位及以上都在忙或不可用')
+    const dep = task('TK-6', 'todo', { dependsOn: ['TK-5'] })
+    expect(waitReasonOf(dep, undefined, [t, dep], NOW, [])).toBe('等依赖 TK-5')
+    expect(waitReasonOf(t, {}, [t], NOW, [])).toBe('等待派单')
+  })
+
+  it('waitReasonOf：非 todo、已暂停（由“暂停到”标识说明）不显示', () => {
+    expect(waitReasonOf(task('TK-1', 'in_progress'), { 'TK-1': 'x' }, [], NOW, [])).toBeUndefined()
+    expect(waitReasonOf(task('TK-2', 'todo', { pausedReason: 'p' }), { 'TK-2': 'x' }, [], NOW, [])).toBeUndefined()
+  })
+
+  it('shortWait：去掉括号补充并限长', () => {
+    expect(shortWait('预留名额只接快速通道（P0 / 用户在等的小改动）')).toBe('预留名额只接快速通道')
+    expect(shortWait('等原负责人 flagship-worker-ui（最多 15 分钟，之后改派）')).toBe('等原负责人 flagship…')
+    expect(shortWait('没有空闲 worker')).toBe('没有空闲 worker')
+  })
+
+  it('secondaryChips：等待原因排在未读之后、依赖之前；复杂度标识在时间类之后', () => {
+    const chips = secondaryChips({ unread: 1, wait: { text: '没有空闲 worker', title: '没有空闲 worker' }, dep: { text: '等待 TK-1', title: 't', waiting: true }, req: { text: 'L·明确', title: 't' }, rejection: '冲突' })
+    expect(chips.map((c) => c.key)).toEqual(['unread', 'wait', 'dep', 'req', 'rejection'])
+    expect(chips[1]).toMatchObject({ text: '⏳ 没有空闲 worker', tone: 'waiting' })
   })
 })

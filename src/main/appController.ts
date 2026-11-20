@@ -534,6 +534,8 @@ export class AppController {
   startPhase(...a: Parameters<BoardIpcService['startPhase']>): ReturnType<BoardIpcService['startPhase']> { return this.boardIpc.startPhase(...a) }
   setTaskPhase(...a: Parameters<BoardIpcService['setTaskPhase']>): ReturnType<BoardIpcService['setTaskPhase']> { return this.boardIpc.setTaskPhase(...a) }
   checkReleased(...a: Parameters<ReleaseGitService['checkReleased']>): ReturnType<ReleaseGitService['checkReleased']> { return this.releaseGit.checkReleased(...a) }
+  updateTaskDispatch(...a: Parameters<ReleaseGitService['updateTaskDispatch']>): ReturnType<ReleaseGitService['updateTaskDispatch']> { return this.releaseGit.updateTaskDispatch(...a) }
+  getDispatchWaits(): Record<string, Record<string, string>> { return this.taskCycle.allWaits() }
   markTaskReleased(...a: Parameters<ReleaseGitService['markTaskReleased']>): ReturnType<ReleaseGitService['markTaskReleased']> { return this.releaseGit.markTaskReleased(...a) }
   updateTaskTiming(...a: Parameters<ReleaseGitService['updateTaskTiming']>): ReturnType<ReleaseGitService['updateTaskTiming']> { return this.releaseGit.updateTaskTiming(...a) }
   setTaskBlocked(...a: Parameters<ReleaseGitService['setTaskBlocked']>): ReturnType<ReleaseGitService['setTaskBlocked']> { return this.releaseGit.setTaskBlocked(...a) }

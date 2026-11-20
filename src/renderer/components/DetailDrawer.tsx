@@ -45,6 +45,7 @@ import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
 import { TaskBlockEditor } from './TaskBlockEditor'
 import { TaskTimingEditor } from './TaskTimingEditor'
+import { TaskDispatchEditor } from './TaskDispatchEditor'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
 import { NewWatcherForm, WatcherPanel } from './WatcherPanel'
@@ -305,6 +306,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
       </div>
       <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
+      <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
       <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
       {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
         <div className="drawer-review-note">
