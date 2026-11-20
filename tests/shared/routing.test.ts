@@ -125,3 +125,11 @@ describe('routeBadges（@ 指名角标，TK-55）', () => {
     expect(routeBadges(undefined, [], true)).toEqual([])
   })
 })
+
+describe('findUndelivered：直接投递到讨论 / 任务的消息（TK-230）', () => {
+  it('带 targetRef 且没有 mentions 的消息不经 triage，不告警；阶段消息（mentions=architect）照常检测', () => {
+    reset()
+    const events = [ev('user_input', 0, { targetRef: 'D-3' }), ev('user_input', 0, { targetRef: 'P-2', mentions: ['p-architect'] })]
+    expect(findUndelivered(events, T0 + UNDELIVERED_MS).map((e) => e.seq)).toEqual([2])
+  })
+})

@@ -276,6 +276,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
+  handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown) =>
+    c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase']), k, 'kind'), parse(z.string().regex(/^(D|TK|P)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  )
   handle(IPC.sendUserInput, (e, t: unknown, a: unknown, pc: unknown, r: unknown) =>
     c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean().optional(), pc ?? undefined, 'projectConfirmed') === true, parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))
   )

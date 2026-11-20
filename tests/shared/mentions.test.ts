@@ -48,3 +48,14 @@ describe('parseMentionTargets（TK-149）', () => {
     expect(parseMentions('@health-watcher', sn)).toEqual(['p-health-watcher'])
   })
 })
+
+describe('大小写不敏感（TK-230）', () => {
+  it('@Architect / @WORKER-1 也能解析到收件会话', () => {
+    expect(parseMentions('请 @Architect 和 @WORKER-1 看看', names)).toEqual(['p-architect', 'p-worker-1'])
+  })
+  it('@ watcher / scheduler 名同样忽略大小写', () => {
+    const r = parseMentionTargets('@Health-Watcher 调频率 @Nightly 也改', names, { watchers: ['health-watcher'], schedulers: ['nightly'], architect: 'p-architect' })
+    expect(r.configTargets).toEqual([{ kind: 'watcher', name: 'health-watcher' }, { kind: 'scheduler', name: 'nightly' }])
+    expect(r.recipients).toEqual(['p-architect'])
+  })
+})

@@ -1,4 +1,7 @@
-import type { ConfigTarget, Scheduler, SessionRuntime } from '@shared/types'
+import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
+import { canComment } from '@shared/comments'
+import { sortPhases } from '@shared/phases'
+import type { MentionObjectKind } from '@shared/mentionObject'
 import type { WatcherView } from '@shared/watcher'
 import { roleGroup } from '@shared/roles'
 
@@ -9,18 +12,21 @@ export interface MentionTrigger {
   query: string
 }
 
-/** 光标前是否处于"@查询"中：`@` 须在行首或空白之后，其后到光标只含角色名字符。邮箱样式 `a@b` 不触发。 */
+/** 光标前是否处于"@查询"中：`@` 须在行首或空白之后，其后到光标只含角色名 / 编号 / 标题字符（大小写不限、含中文）。邮箱样式 `a@b` 不触发。 */
 export function mentionTrigger(text: string, caret: number): MentionTrigger | null {
   const before = text.slice(0, caret)
-  const m = /(^|\s)@([a-z0-9-]*)$/.exec(before)
+  const m = /(^|\s)@([a-zA-Z0-9_\u4e00-\u9fff-]*)$/.exec(before)
   if (!m) return null
   return { start: before.length - m[2].length - 1, query: m[2] }
 }
 
 /** 候选分组：会话 / Watcher / Scheduler（@ 后两者时消息交给 architect 调整它们，TK-149） */
-export type MentionKind = 'session' | ConfigTarget['kind']
+export type MentionKind = 'session' | ConfigTarget['kind'] | MentionObjectKind
 
-export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', watcher: 'Watcher', scheduler: 'Scheduler' }
+/** 每个对象分组最多列出的候选数 */
+export const MAX_PER_OBJECT_GROUP = 8
+
+export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', watcher: 'Watcher', scheduler: 'Scheduler', discussion: '讨论', task: '任务', phase: '阶段' }
 
 export interface MentionCandidate {
   kind: MentionKind
@@ -29,6 +35,39 @@ export interface MentionCandidate {
   status: SessionRuntime['status']
   /** 附加说明（如 worker 档位） */
   summary?: string
+  /** 对象候选（讨论 / 任务 / 阶段）的标题，参与模糊匹配 */
+  title?: string
+  /** 不可选（如留言已关闭的任务）：灰显，附 summary 说明 */
+  disabled?: boolean
+}
+
+export interface MentionObjects {
+  discussions?: readonly Discussion[]
+  tasks?: readonly Task[]
+  phases?: readonly Phase[]
+}
+
+const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
+const TASK_FINISHED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done', 'cancelled'])
+
+/** 对象候选：讨论（进行中在前、已定论在后）、任务（未收尾在前）、阶段（进行中 / 未来期在前）；组内编号大的在前。 */
+export function objectCandidates(o: MentionObjects): MentionCandidate[] {
+  const out: MentionCandidate[] = []
+  const byNum = <T extends { id: string }>(a: T, b: T): number => num(b.id) - num(a.id)
+  const ds = [...(o.discussions ?? [])].sort(byNum)
+  for (const d of [...ds.filter((x) => x.status !== 'settled'), ...ds.filter((x) => x.status === 'settled')]) {
+    out.push({ kind: 'discussion', role: d.id, name: d.id, status: 'offline', title: d.title, summary: d.title })
+  }
+  const ts = [...(o.tasks ?? [])].sort(byNum)
+  for (const t of [...ts.filter((x) => !TASK_FINISHED.has(x.status)), ...ts.filter((x) => TASK_FINISHED.has(x.status))]) {
+    const closed = !canComment(t.status)
+    out.push({ kind: 'task', role: t.id, name: t.id, status: 'offline', title: t.title, summary: closed ? `${t.title}（留言已关闭）` : t.title, ...(closed ? { disabled: true } : {}) })
+  }
+  const ps = sortPhases(o.phases ?? [])
+  for (const p of [...ps.filter((x) => x.status === 'active' || x.status === 'planned'), ...ps.filter((x) => x.status !== 'active' && x.status !== 'planned')]) {
+    out.push({ kind: 'phase', role: p.id, name: p.id, status: 'offline', title: p.title, summary: p.title })
+  }
+  return out
 }
 
 /**
@@ -39,7 +78,8 @@ export function toCandidates(
   sessions: SessionRuntime[],
   summaries: Readonly<Record<string, string | undefined>>,
   watchers: readonly WatcherView[] = [],
-  schedulers: readonly Scheduler[] = []
+  schedulers: readonly Scheduler[] = [],
+  objects: MentionObjects = {}
 ): MentionCandidate[] {
   const watcherNames = new Set(watchers.map((w) => w.name))
   const out: MentionCandidate[] = sessions
@@ -54,10 +94,11 @@ export function toCandidates(
   for (const s of schedulers.filter((x) => !x.archived)) {
     out.push({ kind: 'scheduler', role: s.name, name: s.id, status: 'offline', summary: `${s.id} · 交 architect 调整` })
   }
+  out.push(...objectCandidates(objects))
   return out
 }
 
-const KIND_RANK: Record<MentionKind, number> = { session: 0, watcher: 1, scheduler: 2 }
+const KIND_RANK: Record<MentionKind, number> = { session: 0, watcher: 1, scheduler: 2, discussion: 3, task: 4, phase: 5 }
 
 /** 过滤并排序：先按分组（会话 → Watcher → Scheduler）；组内前缀匹配先于子串匹配；会话里 worker 在前、infra 在后，其余保持原顺序。 */
 export function filterCandidates(all: MentionCandidate[], query: string): MentionCandidate[] {
@@ -65,8 +106,10 @@ export function filterCandidates(all: MentionCandidate[], query: string): Mentio
   const rank = (c: MentionCandidate): number | null => {
     const r = c.role.toLowerCase()
     if (r.startsWith(q)) return 0
-    return r.includes(q) ? 1 : null
+    if (r.includes(q)) return 1
+    return c.title?.toLowerCase().includes(q) ? 2 : null
   }
+  const seen: Partial<Record<MentionKind, number>> = {}
   return all
     .map((c, i) => ({ c, i, r: rank(c) }))
     .filter((x): x is { c: MentionCandidate; i: number; r: number } => x.r !== null)
@@ -76,7 +119,18 @@ export function filterCandidates(all: MentionCandidate[], query: string): Mentio
       const g = a.c.kind === 'session' ? Number(roleGroup(a.c.role) === 'infra') - Number(roleGroup(b.c.role) === 'infra') : 0
       return g || a.r - b.r || a.i - b.i
     })
+    .filter((x) => {
+      if (x.c.kind !== 'discussion' && x.c.kind !== 'task' && x.c.kind !== 'phase') return true
+      seen[x.c.kind] = (seen[x.c.kind] ?? 0) + 1
+      return seen[x.c.kind] as number <= MAX_PER_OBJECT_GROUP
+    })
     .map((x) => x.c)
+}
+
+/** 选中对象后删掉触发处的 `@查询`（目标以标签显示在输入框上方，不留在正文里），返回新文本与光标。 */
+export function removeMention(text: string, caret: number, trigger: MentionTrigger): { text: string; caret: number } {
+  const after = text.slice(caret).replace(/^ /, '')
+  return { text: text.slice(0, trigger.start) + after, caret: trigger.start }
 }
 
 /** 把触发处的 `@查询` 替换为 `@<角色名> `，返回新文本与新光标位置。 */

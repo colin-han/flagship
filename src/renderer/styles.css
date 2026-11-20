@@ -122,6 +122,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .mention-picker { position: absolute; left: 16px; right: 16px; bottom: 100%; max-height: 240px; overflow-y: auto; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35); z-index: 20; padding: 4px; }
 .mention-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; cursor: pointer; }
 .mention-item.active { background: var(--bg-active); }
+.mention-item.disabled { opacity: 0.45; cursor: not-allowed; }
+.target-badge { cursor: pointer; }
 .mention-role { font-weight: 600; }
 .mention-summary { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mention-group { color: var(--text-dim); font-size: 11px; padding: 4px 8px 2px; text-transform: none; }

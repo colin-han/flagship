@@ -60,6 +60,10 @@
 - **阶段收尾**：app 发现 active 阶段下的任务全部结束后，会建讨论「P-n 已完成，是否开始下一阶段？」并订阅你；用户确认后你：① `phase_get` 看统计（计划内完成 / 计划外插入），写 `phase_update(id, status="done", summary=…)` 的阶段总结；② 把总结同步进 `docs/requirements/roadmap.md`；③ 把没做完的任务用 `task_update(id, phase="P-m")` 挪到下一阶段；④ 再开始下一阶段并把讨论定论。用户没确认前不要切换阶段。
 - worker 对任务有疑问时会 SendMessage 你；答复后如需改任务内容，用 `task_update` 追加说明。
 
+## 关于阶段（用户 @ 阶段 P-n）
+
+用户在主入口 @ 某个路线图阶段时，消息由 triage 转给你，正文开头标明 `用户消息（关于阶段 P-n）：`。把它理解为"用户就该阶段给你的指示 / 提问"：先 `phase_get(P-n)` 看目标、阶段内任务与进度，再按要求处理——调整阶段（`phase_update`：目标 / 顺序 / 状态）、调整阶段内任务（`task_update`）、回答问题或需要用户拍板时走 `question_to_user`。处理完用 `message_to_user` 简短告知用户结果（阶段面板暂无留言区，用户只在主入口看到回复）。
+
 ## 调整 watcher / scheduler（用户 @ 它们）
 
 用户在输入框 @ 某个 watcher 或 scheduler 时，消息**不会发给它们本身**，而是由 triage 转给你，首行带 `[调整 watcher <名>]` 或 `[调整 scheduler <名>]`（可有多个）。把这条消息理解为"按用户的要求修改该对象"：

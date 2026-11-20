@@ -950,6 +950,51 @@ describe('用户输入注入 triage (TK-22)', () => {
   })
 })
 
+describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
+  async function ready(): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-triage')
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    if (!ctx) throw new Error('no ctx')
+    return ctx
+  }
+
+  it('讨论：以用户身份回复（needs-user → answered），时间线记一条带 targetRef 的 user_input，不经 triage 分诊', async () => {
+    const ctx = await ready()
+    const d = await ctx.board.createDiscussion({ title: '问题', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
+    await controller.sendToObject(1, 'discussion', d.id, '我的回答')
+    const after = await ctx.board.getDiscussion(d.id)
+    expect(after.status).toBe('answered')
+    expect(after.body).toContain('我的回答')
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input).toMatchObject({ targetRef: d.id, text: '我的回答' })
+    expect(input?.mentions).toBeUndefined()
+    expect(ptyWrites.some((w) => w.includes('[input #'))).toBe(false)
+  })
+
+  it('任务：留言交给负责人；留言已关闭（已取消）的任务被拒绝', async () => {
+    const ctx = await ready()
+    const t = await ctx.board.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await controller.sendToObject(1, 'task', t.id, '颜色换成蓝色')
+    const got = await ctx.board.getTask(t.id)
+    expect(got.comments?.some((c) => c.author === 'user' && c.body.includes('颜色换成蓝色'))).toBe(true)
+    await ctx.board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
+    await expect(controller.sendToObject(1, 'task', t.id, '再改一下')).rejects.toThrow('留言已关闭')
+  })
+
+  it('阶段：消息交 architect，首行 [关于阶段 P-n]；编号类型不符报错', async () => {
+    const ctx = await ready()
+    const p = await ctx.board.createPhase({ title: '稳定期', goal: 'g', actor: 'alpha-architect' })
+    await controller.sendToObject(1, 'phase', p.id, '把目标改成稳定性优先')
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input).toMatchObject({ targetRef: p.id, mentions: ['alpha-architect'] })
+    await waitFor(() => expect(ptyWrites.some((w) => w.includes('把目标改成稳定性优先'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('把目标改成稳定性优先')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-architect] [已确认本项目]\n[关于阶段 ${p.id}]\n把目标改成稳定性优先`)
+    await expect(controller.sendToObject(1, 'task', p.id, 'x')).rejects.toThrow('不符')
+  })
+})
+
 describe('推送路由', () => {
   it('事件与看板变化只发给绑定该项目的窗口', async () => {
     await controller.openProject(1, 'alpha')

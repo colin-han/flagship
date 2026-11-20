@@ -306,6 +306,8 @@ export interface FlagshipEvent {
   mentions?: string[]
   /** @ 的是 watcher / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 watcher 会话 */
   configTargets?: ConfigTarget[]
+  /** user_input 事件：@ 选中的目标对象（D-n / TK-n / P-n，TK-230）：讨论 / 任务直接投递（不经 triage），阶段交 architect */
+  targetRef?: string
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
   /** misdirect_check 事件：防发错项目确认的结构化结果（TK-178），供 health-watcher 分析误报 */
