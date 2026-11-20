@@ -20,7 +20,7 @@ import { KbdHint } from './KbdHint'
 import { numberMap, primaryTargets } from '../shortcuts'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { activePhase } from '@shared/phases'
-import { currentGroupTitle, futureGroupTitle, groupTasksByPhase, hasPhases } from '../phaseLogic'
+import { currentGroupTitle, futureGroupTitle, groupTasksByPhase, hasPhases, phaseSections } from '../phaseLogic'
 import { ROADMAP_REF } from './labels'
 
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
@@ -98,7 +98,7 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
   )
 }
 
-function TaskItem({ t, now, n }: { t: Task; now: number; n?: number }): React.JSX.Element {
+function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; /** 待发布 / 已完成里显示所属阶段小标签（TK-194） */ showPhase?: boolean }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === t.id)
   const stalledMs = stalledForMs(t, now)
@@ -112,7 +112,7 @@ function TaskItem({ t, now, n }: { t: Task; now: number; n?: number }): React.JS
   const unread = useStore((s) => unreadBadgeCount(t, s.commentSeen, seenKey(s.currentSlug, t.id)))
   return (
     <div
-      className={`item${active ? ' active' : ''}${isAttention(t, now) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}`}
+      className={`item${active ? ' active' : ''}${isAttention(t, now) ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}${t.status === 'blocked' ? ' blocked' : ''}`}
       onClick={() => openDetail(t.id)}
       title={stalledMs === undefined ? undefined : stallHint(t, stalledMs)}
     >
@@ -122,6 +122,7 @@ function TaskItem({ t, now, n }: { t: Task; now: number; n?: number }): React.JS
         {n === undefined ? null : <KbdHint keys={`⌘${n}`} />}
       </div>
       <div className="item-sub">
+        {showPhase && t.phase ? <span className="tag tag-neutral" title={`所属阶段 ${t.phase}`} data-testid="task-phase-tag">{t.phase}</span> : null}
         {t.status === 'todo' && t.pausedReason ? (
           <span className="tag tag-neutral" title={`已暂停：${t.pausedReason}${t.notBefore ? `（${formatNotBefore(t.notBefore)} 之前不派）` : ''}`}>
             已暂停{t.notBefore ? ` · ${formatNotBefore(t.notBefore)} 后` : ''}
@@ -151,8 +152,8 @@ function TaskItem({ t, now, n }: { t: Task; now: number; n?: number }): React.JS
         {t.assignee ? <span className="mono">{t.assignee}</span> : null}
         {t.worker ? <span className="tag tag-worker" title="指定执行者，只有它能认领">→ {t.worker}</span> : null}
         {t.status === 'blocked' ? (
-          <span className="tag tag-neutral tag-waiting" title={`挂起：等待 ${waitingLabel(t, 200)}`} data-testid="blocked-badge">
-            {waitingLabel(t)}
+          <span className="tag tag-blocked" title={`挂起：等待 ${waitingLabel(t, 200)}`} data-testid="blocked-badge">
+            ⏸ 挂起
           </span>
         ) : dep && t.status === 'todo' ? (
           <span className={`tag tag-neutral${dep.satisfied ? '' : ' tag-waiting'}`} title={dependencyLabel(t, allTasks)} data-testid="dep-badge">
@@ -163,6 +164,11 @@ function TaskItem({ t, now, n }: { t: Task; now: number; n?: number }): React.JS
         ) : null}
         {stalledMs === undefined ? null : <span className="tag tag-stalled">停滞 {formatStall(stalledMs)}</span>}
       </div>
+      {t.status === 'blocked' ? (
+        <div className="blocked-reason" data-testid="blocked-reason">
+          等待：{waitingLabel(t, 60) || '（未写明原因）'}
+        </div>
+      ) : null}
       {stalledMs === undefined ? null : <div className="stall-hint">{stallHint(t, stalledMs)}</div>}
     </div>
   )
@@ -175,46 +181,35 @@ interface GroupCtx {
   toggle(key: SectionKey): void
   releaseBranch: string | undefined
   behindRelease: number | undefined
+  /** 项目有阶段时，待发布 / 已完成里的任务带阶段小标签（TK-194） */
+  showPhase: boolean
 }
 
-/** 一组任务的子分组（进行中 / 挂起 / 待发布 / 已完成）；没有阶段时就是整个任务区，有阶段时每个阶段组各渲染一份。 */
-function TaskGroupBody({ tasks, now, numbers, collapsed, toggle, releaseBranch, behindRelease }: GroupCtx & { tasks: Task[] }): React.JSX.Element {
-  const groups = splitTasks(tasks, now, releaseBranch !== undefined)
+/** 待发布、已完成两个收尾分组（TK-194：在所有阶段之后，全部阶段合并）；没有阶段时也在任务列表最后。 */
+function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, behindRelease, showPhase }: GroupCtx & { pending: Task[]; done: Task[] }): React.JSX.Element {
   return (
     <>
-        {groups.open.map((t) => (
-          <TaskItem key={t.id} t={t} now={now} n={numbers.get(t.id)} />
-        ))}
-        {groups.blocked.length > 0 ? (
-          <div className={`done-group blocked-group${collapsed.blockedTasks ? ' collapsed' : ''}`} data-testid="blocked-group">
-            <button type="button" className="done-group-head" aria-expanded={!collapsed.blockedTasks} onClick={() => toggle('blockedTasks')}>
-              <span className="caret">{collapsed.blockedTasks ? '▸' : '▾'}</span>
-              <span>挂起（{groups.blocked.length}）</span>
-            </button>
-            {collapsed.blockedTasks ? null : groups.blocked.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
-          </div>
-        ) : null}
-        {releaseBranch !== undefined && groups.pending.length > 0 ? (
-          <div className={`done-group pending-group${collapsed.pending ? ' collapsed' : ''}`} data-testid="pending-group">
-            <button type="button" className="done-group-head" aria-expanded={!collapsed.pending} onClick={() => toggle('pending')}>
-              <span className="caret">{collapsed.pending ? '▸' : '▾'}</span>
-              <span>
-                待发布（{groups.pending.length}）
-                {behindRelease !== undefined && behindRelease > 0 ? <span className="pending-behind"> · 距 {releaseBranch} 落后 {behindRelease} 个提交</span> : null}
-              </span>
-            </button>
-            {collapsed.pending ? null : groups.pending.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
-          </div>
-        ) : null}
-        {groups.done.length > 0 ? (
-          <div className={`done-group${collapsed.doneTasks ? ' collapsed' : ''}`}>
-            <button type="button" className="done-group-head" aria-expanded={!collapsed.doneTasks} onClick={() => toggle('doneTasks')}>
-              <span className="caret">{collapsed.doneTasks ? '▸' : '▾'}</span>
-              <span>已完成（{groups.done.length}）</span>
-            </button>
-            {collapsed.doneTasks ? null : groups.done.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
-          </div>
-        ) : null}
+      {releaseBranch !== undefined && pending.length > 0 ? (
+        <div className={`done-group pending-group${collapsed.pending ? ' collapsed' : ''}`} data-testid="pending-group">
+          <button type="button" className="done-group-head" aria-expanded={!collapsed.pending} onClick={() => toggle('pending')}>
+            <span className="caret">{collapsed.pending ? '▸' : '▾'}</span>
+            <span>
+              待发布（{pending.length}）
+              {behindRelease !== undefined && behindRelease > 0 ? <span className="pending-behind"> · 距 {releaseBranch} 落后 {behindRelease} 个提交</span> : null}
+            </span>
+          </button>
+          {collapsed.pending ? null : pending.map((t) => <TaskItem key={t.id} t={t} now={now} showPhase={showPhase} />)}
+        </div>
+      ) : null}
+      {done.length > 0 ? (
+        <div className={`done-group${collapsed.doneTasks ? ' collapsed' : ''}`} data-testid="done-group">
+          <button type="button" className="done-group-head" aria-expanded={!collapsed.doneTasks} onClick={() => toggle('doneTasks')}>
+            <span className="caret">{collapsed.doneTasks ? '▸' : '▾'}</span>
+            <span>已完成（{done.length}）</span>
+          </button>
+          {collapsed.doneTasks ? null : done.map((t) => <TaskItem key={t.id} t={t} now={now} showPhase={showPhase} />)}
+        </div>
+      ) : null}
     </>
   )
 }
@@ -230,13 +225,18 @@ function loadPhaseGroups(): Record<string, boolean> {
   }
 }
 
-/** 阶段分组（TK-183）：随时 / 当前阶段（展开）/ 未来阶段（折叠）；折叠状态按分组记在 localStorage。 */
-function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, testId, ...ctx }: GroupCtx & { title: string; tasks: Task[]; groupKey: string; defaultCollapsed: boolean; testId: string }): React.JSX.Element {
-  const [saved, setSaved] = useState(loadPhaseGroups)
+/**
+ * 阶段分组（TK-183 / TK-194）：随时 / 当前阶段 / 未来阶段，组内只有未收尾任务（挂起排最后）。
+ * 随时与未来阶段的折叠状态记在 localStorage；当前阶段默认展开且**不读写 localStorage**（groupKey 含阶段开始时间，
+ * 阶段刚切换为 active 时是新的键，必然展开；用户手动折叠后本次运行内保持折叠）。
+ */
+function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, persist, testId, count, ...ctx }: GroupCtx & { title: string; tasks: Task[]; groupKey: string; defaultCollapsed: boolean; persist: boolean; testId: string; count?: number }): React.JSX.Element {
+  const [saved, setSaved] = useState<Record<string, boolean>>(() => (persist ? loadPhaseGroups() : {}))
   const isCollapsed = typeof saved[groupKey] === 'boolean' ? saved[groupKey] : defaultCollapsed
   const flip = (): void => {
     const next = { ...saved, [groupKey]: !isCollapsed }
     setSaved(next)
+    if (!persist) return
     try {
       localStorage.setItem(PHASE_GROUPS_KEY, JSON.stringify(next))
     } catch {
@@ -248,9 +248,9 @@ function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, testId, ...ctx }
       <button type="button" className="done-group-head" aria-expanded={!isCollapsed} onClick={flip}>
         <span className="caret">{isCollapsed ? '▸' : '▾'}</span>
         <span>{title}</span>
-        {testId === 'phase-group-anytime' ? <span className="count">{tasks.length}</span> : null}
+        {count === undefined ? null : <span className="count">{count}</span>}
       </button>
-      {isCollapsed ? null : tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : <TaskGroupBody tasks={tasks} {...ctx} />}
+      {isCollapsed ? null : tasks.length === 0 ? <div className="empty-hint">暂无未收尾的任务</div> : tasks.map((t) => <TaskItem key={t.id} t={t} now={ctx.now} n={ctx.numbers.get(t.id)} />)}
     </div>
   )
 }
@@ -293,13 +293,13 @@ export function RightPanel(): React.JSX.Element {
 
   const discussionGroups = useMemo(() => splitDiscussions(discussions, events, now), [discussions, events, now])
   const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined)
-  const phaseGroups = useMemo(() => groupTasksByPhase(tasks, phases), [tasks, phases])
+  const phaseView = useMemo(() => phaseSections(tasks, phases, now, releaseBranch !== undefined), [tasks, phases, now, releaseBranch])
   // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档讨论在前、进行中 / 待认领任务在后。
-  const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined)), [discussions, events, tasks, now, releaseBranch])
+  const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined, phases)), [discussions, events, tasks, now, releaseBranch, phases])
   // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
   useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
   const behindRelease = gitSnapshot?.vsRelease?.diff?.ahead
-  const groupCtx: GroupCtx = { now, numbers, collapsed, toggle, releaseBranch, behindRelease }
+  const groupCtx: GroupCtx = { now, numbers, collapsed, toggle, releaseBranch, behindRelease, showPhase: hasPhases(phases) }
 
   return (
     <div className="right-panel">
@@ -335,16 +335,24 @@ export function RightPanel(): React.JSX.Element {
         {tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : null}
         {hasPhases(phases) ? (
           <>
-            <PhaseGroup title="随时" tasks={phaseGroups.anytime} {...groupCtx} groupKey="anytime" defaultCollapsed={false} testId="phase-group-anytime" />
-            {phaseGroups.current ? (
-              <PhaseGroup title={currentGroupTitle(phaseGroups.current.phase, phaseGroups.current.progress)} tasks={phaseGroups.current.tasks} {...groupCtx} groupKey={`phase:${phaseGroups.current.phase.id}`} defaultCollapsed={false} testId="phase-group-current" />
-            ) : null}
-            {phaseGroups.future.map((g) => (
-              <PhaseGroup key={g.phase.id} title={futureGroupTitle(g.phase, g.tasks.length)} tasks={g.tasks} {...groupCtx} groupKey={`phase:${g.phase.id}`} defaultCollapsed testId="phase-group-future" />
-            ))}
+            {phaseView.sections.map((sec) =>
+              sec.kind === 'anytime' ? (
+                <PhaseGroup key="anytime" title="随时" tasks={sec.open} {...groupCtx} groupKey="anytime" defaultCollapsed={false} persist testId="phase-group-anytime" count={sec.open.length} />
+              ) : sec.kind === 'current' && sec.phase && sec.progress ? (
+                <PhaseGroup key={sec.phase.id} title={currentGroupTitle(sec.phase, sec.progress)} tasks={sec.open} {...groupCtx} groupKey={`current:${sec.phase.id}:${sec.phase.startedAt ?? ''}`} defaultCollapsed={false} persist={false} testId="phase-group-current" />
+              ) : sec.phase ? (
+                <PhaseGroup key={sec.phase.id} title={futureGroupTitle(sec.phase, sec.total)} tasks={sec.open} {...groupCtx} groupKey={`phase:${sec.phase.id}`} defaultCollapsed persist testId="phase-group-future" />
+              ) : null
+            )}
+            <TaskTail pending={phaseView.pending} done={phaseView.done} {...groupCtx} />
           </>
         ) : (
-          <TaskGroupBody tasks={tasks} {...groupCtx} />
+          <>
+            {taskGroups.open.map((t) => (
+              <TaskItem key={t.id} t={t} now={now} n={numbers.get(t.id)} />
+            ))}
+            <TaskTail pending={taskGroups.pending} done={taskGroups.done} {...groupCtx} />
+          </>
         )}
       </Section>
       <Section
