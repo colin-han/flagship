@@ -2194,6 +2194,14 @@ describe('任务执行时段（TK-103）', () => {
   /** 一个本机时区 12:00 的时刻（窗口 18:00-09:00 之外）与 19:00（窗口之内） */
   const noon = new Date(2026, 10, 17, 12, 0, 0).getTime()
   const evening = new Date(2026, 10, 17, 19, 0, 0).getTime()
+  // 固定系统日期为 noon（窗口之外）：否则在真实时间落进 18:00-09:00 时，后台调度会用真实时钟自动派单，与用例抢跑
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(noon)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   async function setup(): Promise<string> {
     await controller.openProject(1, 'alpha')
@@ -2272,6 +2280,14 @@ describe('会话版本含 MCP 工具定义版本（TK-106）', () => {
 
 describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
   const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+  // 同 TK-103：固定系统日期，避免真实时间落进 18:00-09:00 窗口时被后台自动派单
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 17, 12, 0, 0))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('设置 / 清除执行时段与 notBefore，写进展与事件（actor=user）；非法窗口报错；非 todo 不能改 notBefore', async () => {
     await controller.openProject(1, 'alpha')
