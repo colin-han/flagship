@@ -42,6 +42,11 @@ export class TaskCycleService {
 
   private readonly h: TaskCycleServiceHost
 
+  /** 当前时间：测试可经 deps.now 注入，生产为 Date.now（TK-234） */
+  private now(): number {
+    return this.h.deps.now?.() ?? Date.now()
+  }
+
   constructor(h: TaskCycleServiceHost) {
     this.h = h
   }
@@ -66,7 +71,7 @@ export class TaskCycleService {
    * 通知 10 分钟后仍是 in_progress → 写一条告警并通知用户（不强制终止）。review 中的任务不处理（负责人可能正在等合并）。
    * 窗口开始时的派单由 checkDispatch 完成（pendingTasks 会把进入窗口的 todo 纳入待派集合，签名变化立即触发）。
    */
-  async checkSchedules(now: number = Date.now()): Promise<void> {
+  async checkSchedules(now: number = this.now()): Promise<void> {
     if (this.checkingSchedules) return
     this.checkingSchedules = true
     try {
@@ -140,7 +145,7 @@ export class TaskCycleService {
    * 派单（D-32）：app 按规则直接派单，不再经 task-manager。触发：状态变化 / worker 空闲 / 上下线（调用方），以及定时兜底。
    * 每轮先收回超时未确认的派单，再按计划派发；没有可派的任务时静默。检查进行中又被触发的，当前轮结束后再跑一轮。
    */
-  async checkDispatch(now: number = Date.now()): Promise<void> {
+  async checkDispatch(now: number = this.now()): Promise<void> {
     if (this.checkingDispatch) {
       this.dispatchAgain = true
       return
@@ -266,7 +271,7 @@ export class TaskCycleService {
    * 对正在使用的项目：到了走查间隔、期间看板有任务变化、且存在未完成任务时，
    * 向 task-manager 注入走查事件（它忙碌时排队到空闲再发），并在时间线记一条 task_review 事件。
    */
-  async checkTaskReviews(now: number = Date.now()): Promise<void> {
+  async checkTaskReviews(now: number = this.now()): Promise<void> {
     if (this.checkingReviews) return
     this.checkingReviews = true
     try {
