@@ -26,7 +26,10 @@ const project = (slug: string): ProjectConfig => ({
   goal: 'g',
   worktreeRoot: '/wt',
   // 全部在主仓库运行，避免触发 worktree 逻辑；角色须是提示词模板支持的内置角色。
-  sessions: defaultSessions().map((s) => ({ ...s, cwd: 'repo' as const }))
+  // 固定的 5 个会话（与默认新项目的 4 个 worker 无关，用例按需自己 addWorker）
+  sessions: defaultSessions()
+    .filter((s) => !['worker-2', 'worker-3', 'worker-4'].includes(s.role))
+    .map((s) => ({ ...s, model: s.role === 'worker-1' ? 'sonnet' : s.model, cwd: 'repo' as const }))
 })
 const ROLES = ['triage', 'architect', 'worker-1', 'reviewer', 'task-manager']
 
@@ -1838,11 +1841,12 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect(broadcasts.filter((b) => b.channel === IPC_PUSH.startedProjects).at(-1)?.args[0]).toEqual(['beta'])
     expect(broadcasts.some((b) => b.channel === IPC_PUSH.projectsChanged)).toBe(true)
     await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['beta'], lastProject: 'beta' }))
-    // 数据保留，重新打开时会话被重新拉起
+    // 数据保留，重新打开时 infra 会话被重新拉起；worker 按需拉起（D-40，TK-245），没有进行中任务就保持休眠
     expect(existsSync(join(paths.projectDir('alpha'), 'project.json'))).toBe(true)
     started = []
     await controller.openProject(1, 'alpha')
-    expect(started.map((s) => s.name).sort()).toEqual(ROLES.map((role) => `alpha-${role}`).sort())
+    expect(started.map((s) => s.name).sort()).toEqual(ROLES.filter((r) => r !== 'worker-1').map((role) => `alpha-${role}`).sort())
+    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')?.status).toBe('dormant')
     expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
   })
 
