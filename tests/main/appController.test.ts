@@ -57,6 +57,8 @@ let worktreeCalls: Array<{ role: string; branch?: string }>
 let ensureCalls: Array<{ dir: string; requireBranch?: boolean }>
 /** 测试里覆盖 claude stop 的行为 */
 let stopImpl: ((id: string) => Promise<void>) | undefined
+/** 设置后 cli.start 要等它（模拟启动很慢，TK-227） */
+let startGate: Promise<void> | undefined
 let stopped: string[]
 let worktrees: string[]
 
@@ -117,11 +119,12 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     },
     // 初始时两个项目的全部会话都"已存活"：对账只关联、不启动。
     cli: {
-      start: (spec) => {
+      start: async (spec) => {
+        if (startGate) await startGate
         started.push({ name: spec.name, model: spec.model })
         startSpecs.push({ name: spec.name, profile: spec.profile, sessionEnv: spec.sessionEnv, initialPrompt: spec.initialPrompt, contextLimit: spec.contextLimit })
         alive.push(entry(spec.name))
-        return Promise.resolve({ bgId: `bg-${spec.name}` })
+        return { bgId: `bg-${spec.name}` }
       },
       // 停止只按存活条目的 id（I3）
       stop: (id) => {
@@ -185,6 +188,7 @@ beforeEach(async () => {
   worktreeCalls = []
   ensureCalls = []
   stopImpl = undefined
+  startGate = undefined
   stopped = []
   worktrees = []
   alive = ['alpha', 'beta'].flatMap((slug) => ROLES.map((role) => entry(paths.sessionName(slug, role))))
@@ -1863,6 +1867,30 @@ describe('state.json 持久化与恢复', () => {
     await expect(controller.projectsToRestore()).resolves.toEqual([])
     await writeFile(stateFile(), JSON.stringify({ lastProject: 'alpha' }))
     await expect(controller.projectsToRestore()).resolves.toEqual(['alpha'])
+  })
+
+  it('启动恢复不等会话拉起（TK-227）：离线会话在后台启动，ready 先到；休眠 / 手动停止的会话不拉起', async () => {
+    // 让 alpha 的 worker-1 / reviewer 不在线：worker-1 记录为休眠，reviewer 记录为手动停止，architect 普通离线
+    const own = (role: string): string => `alpha-${role}`
+    alive = alive.filter((a) => ![own('worker-1'), own('reviewer'), own('architect')].includes(a.name ?? ''))
+    const file = join(paths.projectDir('alpha'), 'sessions.json')
+    const recs = JSON.parse(await readFile(file, 'utf8')) as Record<string, { restState?: string }>
+    recs[own('worker-1')] = { ...recs[own('worker-1')], restState: 'dormant' }
+    recs[own('reviewer')] = { ...recs[own('reviewer')], restState: 'stopped' }
+    await writeFile(file, JSON.stringify(recs))
+    let release: () => void = () => undefined
+    startGate = new Promise<void>((r) => {
+      release = r
+    })
+    started.length = 0
+    await controller.restoreProject(1, 'alpha') // 不等 startGate：能返回就说明 ready 没被阻塞
+    expect(started).toEqual([])
+    expect(sent.some((m) => m.windowId === 1 && m.channel === IPC_PUSH.loadingStage && (m.args[0] as { stage?: string }).stage === 'ready')).toBe(true)
+    release()
+    await waitFor(() => expect(started.map((s) => s.name)).toEqual([own('architect')]))
+    const roles = (await controller.getSessions(1)).map((s) => [s.role, s.status])
+    expect(roles).toContainEqual(['worker-1', 'dormant'])
+    expect(roles).toContainEqual(['reviewer', 'offline'])
   })
 
   it('restoreProject 在指定窗口打开项目，失败只上报', async () => {
