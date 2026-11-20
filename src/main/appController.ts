@@ -152,7 +152,7 @@ export class AppController {
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
     this.sessionEnv = sessionEnv.env
     this.store = new ProjectStore(deps.paths)
-    configureProfiles({ custom: deps.settings.envProfiles ?? {}, loadSecrets: () => this.settingsOps.readEnvLocal() })
+    configureProfiles({ custom: deps.settings.envProfiles ?? {}, loadSecrets: () => this.settingsOps.readSecrets() })
     this.stateFile = join(deps.paths.dataDir, 'state.json')
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
     this.notifier = new Notifier({

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +15,7 @@ import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, FlagshipEvent, ProjectConfig } from '../../src/shared/types'
 import { manualClock } from '../helpers/clock'
+import { fakeCipher } from '../helpers/fakeCipher'
 import { waitFor } from '../helpers/waitFor'
 
 const project = (slug: string): ProjectConfig => ({
@@ -96,6 +98,7 @@ async function screenText(name: string): Promise<string> {
 
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
   return new AppController({
+    secretCipher: fakeCipher(),
     // 不跑真实的 ps：进程快照为空、负载正常
     proc: { scan: async () => [], loadAvg: () => ({ load1: 0, cores: 8 }) },
     ...extra,
@@ -475,15 +478,17 @@ describe('设置页 (TK-38)', () => {
   const settingsJson = async (): Promise<Record<string, unknown>> =>
     JSON.parse(await readFile(join(paths.dataDir, 'settings.json'), 'utf8')) as Record<string, unknown>
 
-  it('getSettings：当前值、缺省值、生效方式、.env.local 路径与已配置键名（不含值）', async () => {
+  it('getSettings：当前值、缺省值、生效方式、密钥库已配置键名（不含值）；旧 .env.local 自动迁移并改名', async () => {
     await mkdir(paths.dataDir, { recursive: true })
     await writeFile(join(paths.dataDir, '.env.local'), 'ANTHROPIC_AUTH_TOKEN=sk-secret-value\n# c\nOTHER=1\n')
     const v = await controller.getSettings()
     expect(v.settings).toMatchObject({ claudePath: '/bin/claude' })
     expect(v.defaults).toMatchObject({ selfProject: 'flagship', releaseBranch: 'main', taskReviewIntervalMin: 30, terminal: { fontSize: 14, lineHeight: 1.35 } })
     expect(v.effects).toMatchObject({ terminal: 'immediate', envProfiles: 'sessions', mcpPort: 'restart-app' })
-    expect(v.envLocalPath).toBe(join(paths.dataDir, '.env.local'))
-    expect(v.envLocalKeys).toEqual(['ANTHROPIC_AUTH_TOKEN', 'OTHER'])
+    expect(v.secretKeys).toEqual(['ANTHROPIC_AUTH_TOKEN', 'OTHER'])
+    expect(v.secretStorageAvailable).toBe(true)
+    expect(existsSync(join(paths.dataDir, '.env.local'))).toBe(false)
+    expect(existsSync(join(paths.dataDir, '.env.local.migrated'))).toBe(true)
     expect(JSON.stringify(v)).not.toContain('sk-secret-value')
     expect(v.builtinProfiles).toEqual(['claude-official'])
   })
@@ -501,17 +506,17 @@ describe('设置页 (TK-38)', () => {
     expect((await controller.getSettings()).settings.terminal).toEqual({ fontSize: 16 })
   })
 
-  it('自定义 env profile：可新增并被 worker 选用；启动时 token 取自 .env.local，缺失时该会话启动失败；密钥不落盘', async () => {
+  it('自定义 env profile：可新增并被 worker 选用；启动时 token 取自密钥库，缺失时该会话启动失败；密钥不落盘', async () => {
     await controller.openProject(1, 'alpha')
     const profile = { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] }
     await controller.updateSettings({ envProfiles: { 'my-proxy': profile } })
     expect(controller.listEnvProfiles()).toEqual(['claude-official', 'my-proxy'])
-    // 缺 .env.local：新增 worker 虽然成功建出，但会话启动失败并说明缺哪个键
+    // 缺密钥：新增 worker 虽然成功建出，但会话启动失败并说明缺哪个键
     await controller.addWorker(1, { model: 'haiku', envProfile: 'my-proxy' })
     const failed = (await controller.getSessions(1)).find((s) => s.role === 'worker-2')
     expect(failed).toMatchObject({ status: 'failed' })
     expect(failed?.error).toContain('ANTHROPIC_AUTH_TOKEN')
-    // 补上 .env.local 后重启：profile 带上密钥值，settings.json 里没有密钥
+    // 补上密钥后重启：profile 带上密钥值，settings.json 里没有密钥
     await writeFile(join(paths.dataDir, '.env.local'), 'ANTHROPIC_AUTH_TOKEN=tok-abc\n')
     await controller.sessionAction(1, 'worker-2', 'restart')
     const spec = startSpecs.find((s) => s.name === 'alpha-worker-2')

@@ -167,11 +167,11 @@ export interface FlagshipApi {
   strayAction(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void>
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listEnvProfiles(): Promise<string[]>
-  /** 把密钥变量写进数据目录下的 .env.local（TK-189）：值只写文件，之后界面只显示"已配置" */
+  /** 把密钥变量加密写进密钥库（TK-189 / D-31）：值不落明文，之后界面只显示"已配置" */
   setEnvSecret(key: string, value: string): Promise<void>
   /** 检测 ~/.config/coser/profiles/*.toml（只含文件名、端点与密钥变量名，没有值） */
   listCoserProfiles(): Promise<CoserProfileInfo[]>
-  /** 从 coser profile 导入：非敏感项进 profile，密钥值只写 .env.local；.env.local 已有不同的同名密钥时需 overwriteSecrets */
+  /** 从 coser profile 导入：非敏感项进 profile，密钥值只写密钥库；密钥库已有不同的同名密钥时需 overwriteSecrets */
   importCoserProfile(file: string, opts?: { name?: string; overwriteSecrets?: boolean }): Promise<{ name: string; secretKeys: string[] }>
   /** 测试连接：用该 profile 的 env 向 <BASE_URL>/v1/messages 发一次最小请求 */
   testProfileConnection(name: string): Promise<ConnectionResult>

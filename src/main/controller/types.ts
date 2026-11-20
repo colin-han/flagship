@@ -5,6 +5,7 @@ import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import { TriageBridge } from '../project/triageBridge'
 import type { ClaudeCli } from '../session/claudeCli'
+import type { SecretCipher } from '../session/secretStore'
 import { WorktreeSetupService } from '../git/worktreeSetup'
 import type { PtyProcess } from '../session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from '../session/sessionManager'
@@ -102,6 +103,8 @@ export interface ReleaseDeps {
 }
 
 export interface AppControllerDeps {
+  /** 密钥加密（Electron safeStorage）；缺省 = 不可用，设置页无法保存密钥（测试注入假实现） */
+  secretCipher?: SecretCipher
   paths: AppPaths
   settings: AppSettings
   host: WindowHost

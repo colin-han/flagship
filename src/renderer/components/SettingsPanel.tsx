@@ -6,7 +6,7 @@ import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { execStatsText } from '../loadLogic'
-import { buildPatch, connectionResultText, EFFECT_LABEL, isSecretOverwriteError, formOf, parseProfileText, profileToText, secretStatus, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
+import { buildPatch, connectionResultText, contextModelsToText, EFFECT_LABEL, isSecretOverwriteError, formOf, parseContextModels, parsePrices, parseProfileText, pricesToText, profileToText, secretStatus, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 
 function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Element | null {
   if (!kind) return null
@@ -26,7 +26,7 @@ function Row({ label, effect, hint, error, children }: { label: string; effect?:
   )
 }
 
-/** 密钥框（TK-189）：粘贴后写入 .env.local，界面之后只显示"已设置"，不回显值。 */
+/** 密钥框（TK-189）：粘贴后加密存入系统钥匙串，界面之后只显示"已设置"，不回显值。 */
 function SecretField({ secretKey, present }: { secretKey: string; present: boolean }): React.JSX.Element {
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
@@ -37,7 +37,7 @@ function SecretField({ secretKey, present }: { secretKey: string; present: boole
     try {
       await window.flagship.setEnvSecret(secretKey, value)
       setValue('')
-      setMsg('已写入 .env.local')
+      setMsg('已加密保存')
     } catch (e) {
       setMsg(errMsg(e))
     } finally {
@@ -142,16 +142,16 @@ function ProfileEditor({
       <Row label="置空变量（每行一个变量名，启动时强制清空）">
         <textarea rows={2} value={text.clear} onChange={(e) => setText({ ...text, clear: e.target.value })} disabled={busy} placeholder="ANTHROPIC_API_KEY" />
       </Row>
-      <Row label="密钥变量（每行一个变量名；值写在 .env.local，不会存进 settings.json）">
+      <Row label="密钥变量（每行一个变量名；值加密存入钥匙串，不会存进 settings.json）">
         <textarea rows={2} value={text.secrets} onChange={(e) => setText({ ...text, secrets: e.target.value })} disabled={busy} placeholder="ANTHROPIC_AUTH_TOKEN" />
-        {secretStatus(profileForStatus, view.envLocalKeys).map((s) => (
+        {secretStatus(profileForStatus, view.secretKeys).map((s) => (
           <span key={s.key} className={`tag ${s.present ? 'tag-ok' : 'tag-missing'}`}>
-            {s.key}：{s.present ? '.env.local 已配置' : '.env.local 缺少'}
+            {s.key}：{s.present ? '密钥库已配置' : '密钥库缺少'}
           </span>
         ))}
       </Row>
       {name !== null
-        ? initial.secretKeys.map((k) => <SecretField key={k} secretKey={k} present={view.envLocalKeys.includes(k)} />)
+        ? initial.secretKeys.map((k) => <SecretField key={k} secretKey={k} present={view.secretKeys.includes(k)} />)
         : null}
       {name !== null && initial.set.ANTHROPIC_BASE_URL ? <ConnectionTest name={name} /> : null}
       {error ? <div className="form-error">{error}</div> : null}
@@ -201,14 +201,14 @@ function NewProfile({ view, onSave }: { view: SettingsView; onSave(name: string,
           ))}
         </div>
         <p className="hint">
-          选模板会预填端点、模型映射（haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3）和密钥变量名；保存后在 profile 下粘贴密钥即写入 .env.local。保存时顺带预填 glm 型号的 context 上限（取自智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在 settings.json 的 contextWindow.models 里改，重启 app 后生效）。
+          选模板会预填端点、模型映射（haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3）和密钥变量名；保存后在 profile 下粘贴密钥即加密存入系统钥匙串。保存时顺带预填 glm 型号的 context 上限（取自智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在下方“模型 context 上限与价格”里改）。
         </p>
         <ProfileEditor key={template?.key ?? 0} name={null} initial={template?.profile ?? { set: {}, clear: [], secretKeys: [] }} initialName={template?.name} view={view} onSave={onSave} />
     </>
   )
 }
 
-/** 从 coser 导入 profile（TK-189）：列出 ~/.config/coser/profiles/*.toml，密钥值只写 .env.local。 */
+/** 从 coser 导入 profile（TK-189）：列出 ~/.config/coser/profiles/*.toml，密钥值只写加密密钥库。 */
 function CoserImport(): React.JSX.Element | null {
   const [list, setList] = useState<CoserProfileInfo[]>([])
   const [file, setFile] = useState('')
@@ -231,11 +231,11 @@ function CoserImport(): React.JSX.Element | null {
     setMsg(null)
     try {
       const r = await window.flagship.importCoserProfile(file, { ...(name.trim() ? { name: name.trim() } : {}), overwriteSecrets })
-      setMsg({ ok: true, text: `已导入为 ${r.name}${r.secretKeys.length > 0 ? `，密钥 ${r.secretKeys.join('、')} 已写入 .env.local` : ''}` })
+      setMsg({ ok: true, text: `已导入为 ${r.name}${r.secretKeys.length > 0 ? `，密钥 ${r.secretKeys.join('、')} 已加密保存` : ''}` })
       setName('')
     } catch (e) {
       const m = errMsg(e)
-      if (!overwriteSecrets && isSecretOverwriteError(m) && window.confirm(`${m}\n\n确认用 coser 里的值覆盖 .env.local 中的同名密钥？`)) {
+      if (!overwriteSecrets && isSecretOverwriteError(m) && window.confirm(`${m}\n\n确认用 coser 里的值覆盖密钥库中的同名密钥？`)) {
         await run(true)
         return
       }
@@ -248,7 +248,7 @@ function CoserImport(): React.JSX.Element | null {
     <div className="coser-import">
       <h4>从 coser 导入</h4>
       <p className="hint">
-        检测到 ~/.config/coser/profiles 下的配置。导入时非敏感项进 profile；{picked?.secretKeys.length ? picked.secretKeys.join('、') : 'TOKEN / KEY / SECRET 类变量'}的值只写入 .env.local，不会进设置、日志或界面。
+        检测到 ~/.config/coser/profiles 下的配置。导入时非敏感项进 profile；{picked?.secretKeys.length ? picked.secretKeys.join('、') : 'TOKEN / KEY / SECRET 类变量'}的值只加密写入密钥库，不会进设置、日志或界面。
       </p>
       <div className="row">
         <select value={file} onChange={(e) => setFile(e.target.value)} disabled={busy}>
@@ -270,6 +270,55 @@ function CoserImport(): React.JSX.Element | null {
 }
 
 /** 应用设置（Cmd+,）：分组表单；每项标注生效方式。 */
+/** 模型 context 上限与价格覆盖（D-31）：一行一个模型，保存后写 settings.json；空 = 恢复默认。 */
+function ModelLimits({ view }: { view: SettingsView }): React.JSX.Element {
+  const ctxText = contextModelsToText(view.settings.contextWindow?.models)
+  const priceText = pricesToText(view.settings.costPrices)
+  const [ctx, setCtx] = useState(ctxText)
+  const [prices, setPrices] = useState(priceText)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const dirty = ctx !== ctxText || prices !== priceText
+  const save = async (): Promise<void> => {
+    const c = parseContextModels(ctx)
+    if ('error' in c) return setMsg({ ok: false, text: c.error })
+    const p = parsePrices(prices, view.settings.costPrices)
+    if ('error' in p) return setMsg({ ok: false, text: p.error })
+    setBusy(true)
+    setMsg(null)
+    try {
+      const rest = { ...view.settings.contextWindow }
+      delete rest.models
+      const next = c.models ? { ...rest, models: c.models } : rest
+      await window.flagship.updateSettings({ contextWindow: Object.keys(next).length > 0 ? next : null, costPrices: p.prices ?? null })
+      setMsg({ ok: true, text: '已保存' })
+    } catch (e) {
+      setMsg({ ok: false, text: errMsg(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <fieldset className="settings-profiles">
+      <legend>
+        模型 context 上限与价格 <Effect kind={view.effects.contextWindow} /> <Effect kind={view.effects.costPrices} />
+      </legend>
+      <Row label="context 上限（每行 模型前缀 = token 数，可写 200k / 1m；会话启动时注入，用于自动压缩与占用显示）">
+        <textarea className="mono" rows={4} value={ctx} onChange={(e) => setCtx(e.target.value)} placeholder="glm-4.7 = 200k" />
+      </Row>
+      <Row label="价格覆盖（每行 模型 = 输入 输出 [缓存写 缓存读] [USD|CNY]，每百万 token；覆盖内置价目表）">
+        <textarea className="mono" rows={4} value={prices} onChange={(e) => setPrices(e.target.value)} placeholder="glm-5.3 = 8 28 0 2 CNY" />
+      </Row>
+      <div className="row actions">
+        <button type="button" className="btn primary" disabled={busy || !dirty} onClick={() => void save()}>
+          保存
+        </button>
+        {msg ? <span className={msg.ok ? 'hint' : 'form-error'}>{msg.text}</span> : null}
+      </div>
+    </fieldset>
+  )
+}
+
 export function SettingsPanel(): React.JSX.Element {
   const view = useStore((s) => s.settings)
   const close = useStore((s) => s.closeSettings)
@@ -482,9 +531,9 @@ export function SettingsPanel(): React.JSX.Element {
           环境配置（env profile） <Effect kind={eff('envProfiles')} />
         </legend>
         <p className="hint">
-          内置：{view.builtinProfiles.join('、')}（不可修改）。自定义 profile 可在新增 / 修改 worker 时选用。<strong>token 类变量不要写进设置</strong>：把变量名列在“密钥变量”里，值写在
-          <span className="mono"> {view.envLocalPath} </span>（每行 <span className="mono">KEY=value</span>；该文件在数据目录下，不入库）。当前已配置的键：
-          {view.envLocalKeys.length > 0 ? view.envLocalKeys.join('、') : '（无）'}。
+          内置：{view.builtinProfiles.join('、')}（不可修改）。自定义 profile 可在新增 / 修改 worker 时选用。<strong>token 类变量不要写进设置</strong>：把变量名列在“密钥变量”里，在对应 profile 下粘贴值即可——值经系统钥匙串（safeStorage）加密保存，界面不回显。当前已配置的键：
+          {view.secretKeys.length > 0 ? view.secretKeys.join('、') : '（无）'}。
+          {view.secretStorageAvailable ? null : <strong> 系统密钥加密当前不可用，暂时无法保存密钥。</strong>}
         </p>
         {customNames.map((n) => (
           <ProfileEditor key={n} name={n} initial={view.settings.envProfiles?.[n] ?? { set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} onDelete={() => deleteProfile(n)} />
@@ -492,6 +541,8 @@ export function SettingsPanel(): React.JSX.Element {
         <NewProfile view={view} onSave={saveProfile} />
         <CoserImport />
       </fieldset>
+
+      <ModelLimits key={JSON.stringify([view.settings.contextWindow, view.settings.costPrices])} view={view} />
     </div>
   )
 }
