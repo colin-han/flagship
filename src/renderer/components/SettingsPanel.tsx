@@ -7,7 +7,7 @@ import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { execStatsText } from '../loadLogic'
 import { ITEMS, SECTIONS, activeSectionIndex, dirtyFields, isLongHint, matchItemIds, visibleSections, type SectionId, type SettingItem } from '../settingsLayout'
-import { buildPatch, connectionResultText, contextModelsToText, EFFECT_LABEL, isSecretOverwriteError, formOf, parseContextModels, parsePrices, parseProfileText, pricesToText, profileToText, secretStatus, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
+import { buildPatch, connectionResultText, contextModelsToText, EFFECT_LABEL, isSecretOverwriteError, formOf, parseContextModels, parsePrices, parseProfileText, pricesToText, profileToText, secretStatus, secretWrites, splitPastedSecrets, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 
 function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Element | null {
   if (!kind) return null
@@ -174,6 +174,9 @@ function ProfileEditor({
   const [text, setText] = useState(profileToText(initial))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** 待写入密钥库的值（变量名 → 值）：新建时直接填，或从“密钥变量”框里粘贴的 KEY=value 自动移来；不显示、不存进设置 */
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [notice, setNotice] = useState<string | null>(null)
   const used = name ? (view.profileUsage[name] ?? []) : []
   const parsed = parseProfileText(text)
   const profileForStatus = 'profile' in parsed ? parsed.profile : initial
@@ -187,10 +190,22 @@ function ProfileEditor({
     setError(null)
     try {
       await onSave(name ?? newName.trim(), parsed.profile)
+      // profile 已保存：再把填好的密钥值写进密钥库；失败时 profile 保留，提示在 profile 下重新填写（不显示底层错误）
+      let secretFailed = false
+      for (const [k, v] of secretWrites(parsed.profile.secretKeys, values)) {
+        try {
+          await window.flagship.setEnvSecret(k, v)
+        } catch {
+          secretFailed = true
+        }
+      }
+      setValues({})
+      setNotice(null)
       if (name === null) {
         setNewName('')
         setText(profileToText({ set: {}, clear: [], secretKeys: [] }))
       }
+      if (secretFailed) setError('密钥未保存，请在 profile 下重新填写')
     } catch (e) {
       setError(errMsg(e))
     } finally {
@@ -214,16 +229,48 @@ function ProfileEditor({
         <textarea rows={2} value={text.clear} onChange={(e) => setText({ ...text, clear: e.target.value })} disabled={busy} placeholder="ANTHROPIC_API_KEY" />
       </Row>
       <Row label="密钥变量（每行一个变量名；值加密存入钥匙串，不会存进 settings.json）">
-        <textarea rows={2} value={text.secrets} onChange={(e) => setText({ ...text, secrets: e.target.value })} disabled={busy} placeholder="ANTHROPIC_AUTH_TOKEN" />
+        <textarea
+          rows={2}
+          value={text.secrets}
+          onChange={(e) => {
+            // 误把 KEY=value 整行粘进来：KEY 留在框里，value 移到下面的密钥值输入框
+            const r = splitPastedSecrets(e.target.value)
+            if (r.moved > 0) {
+              setValues((v) => ({ ...v, ...r.values }))
+              setNotice('已把值移到密钥框，不会显示或存进设置')
+            }
+            setText({ ...text, secrets: r.text })
+          }}
+          disabled={busy}
+          placeholder="ANTHROPIC_AUTH_TOKEN"
+        />
         {secretStatus(profileForStatus, view.secretKeys).map((s) => (
           <span key={s.key} className={`tag ${s.present ? 'tag-ok' : 'tag-missing'}`}>
             {s.key}：{s.present ? '密钥库已配置' : '密钥库缺少'}
           </span>
         ))}
       </Row>
-      {name !== null
-        ? initial.secretKeys.map((k) => <SecretField key={k} secretKey={k} present={view.secretKeys.includes(k)} />)
+      {notice ? <div className="hint tag-ok">{notice}</div> : null}
+      {'profile' in parsed
+        ? parsed.profile.secretKeys
+            .filter((k) => name === null || !initial.secretKeys.includes(k))
+            .map((k) => (
+              <div key={k} className="row secret-field">
+                <span className="mono">{k}</span>
+                <span className={`tag ${view.secretKeys.includes(k) ? 'tag-ok' : 'tag-missing'}`}>{view.secretKeys.includes(k) ? '已设置' : '未设置'}</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={values[k] ?? ''}
+                  onChange={(e) => setValues({ ...values, [k]: e.target.value })}
+                  placeholder={view.secretKeys.includes(k) ? '粘贴新值以替换（留空则不改）' : '粘贴密钥值，保存 profile 时加密存入钥匙串'}
+                  disabled={busy}
+                  aria-label={`${k} 的密钥值`}
+                />
+              </div>
+            ))
         : null}
+      {name !== null ? initial.secretKeys.map((k) => <SecretField key={k} secretKey={k} present={view.secretKeys.includes(k)} />) : null}
       {name !== null && initial.set.ANTHROPIC_BASE_URL ? <ConnectionTest name={name} /> : null}
       {error ? <div className="form-error">{error}</div> : null}
       <div className="row actions">

@@ -1,3 +1,4 @@
+import type { EnvProfileMigration } from './settings'
 import { readDaemonLogTail } from './session/daemonLog'
 import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
@@ -394,8 +395,12 @@ const windowHost: WindowHost = {
 const appDataDir = app.getPath('appData')
 const basePaths = resolveAppPaths({ appDataDir, isPackaged: app.isPackaged })
 let settings: AppSettings | undefined
+/** settings.json 里历史遗留的不合法 profile 变量名（TK-206）：控制器创建后迁移（值写入密钥库、清理落盘） */
+let envMigration: EnvProfileMigration | undefined
 try {
-  settings = loadSettings(basePaths.dataDir)
+  settings = loadSettings(basePaths.dataDir, (m) => {
+    envMigration = m
+  })
 } catch (e) {
   dialog.showErrorBox(`${APP_NAME} 无法启动`, `读取设置失败：${errMsg(e)}`)
   app.exit(1)
@@ -470,6 +475,7 @@ if (settings) {
         baseEnv: mergeLoginEnv(process.env, login.env)
       })
       controller = c
+      if (envMigration) void c.settingsOps.migrateEnvProfiles(envMigration)
       if (login.warning) c.reportAppError(login.warning)
       else console.log('[环境] 已从登录 shell 解析 PATH/LANG/代理变量')
       coordinator = new CloseCoordinator({
