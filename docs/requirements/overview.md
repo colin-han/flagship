@@ -76,7 +76,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 | 状态 | 显示 | 说明 |
 |---|---|---|
-| todo | 待认领 | 由 task-manager 派单（TK-58） |
+| todo | 待认领 | 由 task-manager 派单（TK-58）。**已被 [dispatch.md](dispatch.md)（D-32）取代：改由 app 按规则派单** |
 | in_progress | 执行中 | `task_claim` 即进入（TK-48） |
 | review / rejected | 待合并 / 已打回 | 打回为中性样式（TK-59） |
 | merged | 设置了 release branch 时显示"**待发布**"，否则显示"已完成" | 已合并到主工作分支 |
@@ -92,7 +92,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ### 3.2.2 协作约定
 
-- **派单**由 task-manager 负责：用 MCP `worker_list()` 实时查询闲置 worker，按 taskFilter 匹配；architect 建任务后不直接派单（TK-58）。
+- **派单**由 task-manager 负责：用 MCP `worker_list()` 实时查询闲置 worker，按 taskFilter 匹配；architect 建任务后不直接派单（TK-58）。**已被 [dispatch.md](dispatch.md)（D-32）取代：app 按档位与复杂度 / 确定性派单，taskFilter 与指定执行者废弃。**
 - **协作对象实时查询**：提示词不内嵌团队名单，需要联系其他会话时先调用 `agent_list()`（TK-64）。名单变化不会让提示词版本落后；提示词因规则或配置变化落后时，会话在空闲时自动重启（TK-65）。
 - 用户需要回答的问题一律走 `question_to_user` / 讨论，知会用 `message_to_user`（TK-30）。
 - **任务依赖**（TK-127，2026-11-17 用户定）：
