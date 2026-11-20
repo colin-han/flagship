@@ -10,7 +10,8 @@ import { WorktreeSetupService } from '../git/worktreeSetup'
 import type { PtyProcess } from '../session/ptyHub'
 import { SessionManager, type SessionManagerDeps } from '../session/sessionManager'
 import type { AppSettings } from '../settings'
-import type { TranscriptUsage } from '../session/contextUsage'
+import type { TranscriptApiError, TranscriptUsage } from '../session/contextUsage'
+import type { QuotaDeps } from '../quota'
 import { MemoryStore } from '../store/memoryStore'
 import { SessionInjector } from '../project/taskReview'
 import type { GitDeps } from '../git/gitStatus'
@@ -120,6 +121,10 @@ export interface AppControllerDeps {
   release?: ReleaseDeps
   /** 测试注入：读取会话 transcript 得到 context 占用（缺省读 ~/.claude/projects） */
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
+  /** 测试注入：读 transcript 末尾最新的 API 错误（token 限额检测，TK-224） */
+  readApiError?: (cwd: string, sessionId: string) => Promise<TranscriptApiError | undefined>
+  /** 测试注入：限额引擎的时钟 / 定时器（缺省为真实时间），让到点唤醒的用例不依赖真实耗时 */
+  quotaClock?: Pick<QuotaDeps, 'now' | 'setTimer' | 'clearTimer'>
   /** 测试注入：启动 watch 脚本（缺省为真实的 bash 子进程，TK-120） */
   spawnScript?: (req: ScriptSpawnRequest) => ScriptProc
   /** 测试注入：MCP 工具定义版本（缺省按当前注册的工具计算） */

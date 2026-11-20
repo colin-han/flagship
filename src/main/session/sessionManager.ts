@@ -255,6 +255,20 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /** 设置 / 清除会话所属账号的限额标记（TK-224）；有变化才触发 change。 */
+  setQuota(sessionName: string, info: SessionRuntime['quota'] | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt) return
+    if (info === undefined) {
+      if (rt.quota === undefined) return
+      delete rt.quota
+    } else {
+      if (rt.quota && rt.quota.profile === info.profile && rt.quota.kind === info.kind && rt.quota.resetAt === info.resetAt && rt.quota.text === info.text) return
+      rt.quota = info
+    }
+    this.emitChange()
+  }
+
   /** 标记疑似卡住的会话（巡检判定）及其无输出分钟数；有变化才触发 change。 */
   setStuck(sessionName: string, minutes: number | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
@@ -793,13 +807,14 @@ export class SessionManager extends EventEmitter {
 
   /**
    * 主动休眠（项目空闲，TK-133）：停止空闲会话并标记 dormant（不是异常），之后有活时由 wake 以 --resume 唤醒。
-   * 只处理 idle 的会话；停止失败返回 false（会话保持原状态，错误记入事件）。
+   * 只处理 idle 的会话（opts.force 时也处理 busy / waiting）；停止失败返回 false（会话保持原状态，错误记入事件）。
    */
-  hibernate(role: string, reason: string): Promise<boolean> {
+  hibernate(role: string, reason: string, opts: { force?: boolean } = {}): Promise<boolean> {
     this.runtimeOf(role)
     return this.serial(role, async () => {
       const rt = this.runtimeOf(role)
-      if (rt.status !== 'idle') return false
+      // force（token 限额，TK-224）：忙碌 / 等待中的会话也休眠——它们正在对着限额报错空转
+      if (rt.status !== 'idle' && !(opts.force && (rt.status === 'busy' || rt.status === 'waiting'))) return false
       this.hibernating.add(role)
       try {
         const live = matchByName(await this.deps.cli.listAlive(), rt.name, [rt.bgId, this.records[rt.name]?.bgId]).managed

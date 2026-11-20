@@ -47,6 +47,7 @@ import { UserInputService } from './controller/userInput'
 import { MemoryOpsService } from './controller/memoryOps'
 import { SleepCostService } from './controller/sleepCost'
 import { ContextMonitorService } from './controller/contextMonitor'
+import { QuotaService } from './controller/quota'
 import { OverloadService } from './controller/overload'
 import { PatrolService } from './controller/patrol'
 import { TaskCycleService } from './controller/taskCycle'
@@ -83,6 +84,7 @@ export class AppController {
   readonly memories: MemoryOpsService
   readonly sleepCost: SleepCostService
   readonly contextMonitor: ContextMonitorService
+  readonly quota: QuotaService
   readonly overload: OverloadService
   readonly patrol: PatrolService
   readonly taskCycle: TaskCycleService
@@ -136,6 +138,7 @@ export class AppController {
     this.userInput = new UserInputService(this)
     this.memories = new MemoryOpsService(this)
     this.sleepCost = new SleepCostService(this)
+    this.quota = new QuotaService(this)
     this.contextMonitor = new ContextMonitorService(this)
     this.overload = new OverloadService(this)
     this.patrol = new PatrolService(this)

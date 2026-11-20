@@ -92,6 +92,8 @@ export interface DispatchWorkerState {
   unavailable?: boolean
   /** 被临时禁用（TK-215）：不参与派单，也不计入预留名额的 N */
   disabled?: boolean
+  /** 所属账号处于 token 限额（TK-224）：不参与派单；值是等待原因文案「限额中，HH:MM 重置」 */
+  limited?: string
   /** 变为空闲的时间（ms）：越早越优先；缺省按 0 */
   idleSince?: number
 }
@@ -152,7 +154,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   const occupying = tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee)
   const busy = new Set(occupying.map((t) => t.assignee as string))
   const tierOf = new Map(workers.map((w) => [w.name, w.tier]))
-  const free = workers.filter((w) => (w.status === 'idle' || w.status === 'dormant') && !busy.has(w.name) && !w.stale && !w.unavailable)
+  const free = workers.filter((w) => (w.status === 'idle' || w.status === 'dormant') && !busy.has(w.name) && !w.stale && !w.unavailable && !w.limited)
   const n = workers.length
   const limit = input.maxConcurrent ?? n
   let active = occupying.length
@@ -196,6 +198,11 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
       if (pick) how = pick.tier === need ? '刚好够格' : '借用更高档位'
     }
     if (!pick) {
+      const limitedFit = workers.find((w) => w.limited && tierRank(w.tier) >= tierRank(need))
+      if (limitedFit && free.length === 0) {
+        waits[t.id] = limitedFit.limited as string
+        continue
+      }
       waits[t.id] = workers.every((w) => tierRank(w.tier) < tierRank(need)) && disabledWorkers.some((w) => tierRank(w.tier) >= tierRank(need)) ? '够格的 worker 都已禁用' : free.length === 0 ? '没有空闲 worker' : `需要${TIER_LABEL[need]}档位，${TIER_LABEL[need]}档位及以上都在忙或不可用`
       continue
     }
