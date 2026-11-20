@@ -12,6 +12,7 @@ import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { KbdHint } from './KbdHint'
+import { projectSwitchHintKeys, projectSwitchTitle } from '../sidebarLogic'
 import { menuProjects, orderStartedProjects, projectNumbers } from '@shared/projectOrder'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
@@ -22,6 +23,7 @@ import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
 import { profileInfoOf } from '../profileView'
 import { sleepGuardView } from '../sleepGuardView'
+import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, DETAIL_CONFIG_LABEL, freshRestartConfirm, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -53,7 +55,10 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
   const sessionAction = useStore((st) => st.sessionAction)
   const openDetail = useStore((st) => st.openDetail)
   const ref = useRef<HTMLDivElement>(null)
-  const items = sessionMenuItems(menu.session)
+  const cfg = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), menu.session.role))
+  const openDisableDialog = useStore((s) => s.openDisableDialog)
+  const reportError = useStore((s) => s.reportError)
+  const items = sessionMenuItems(menu.session, cfg && isWorker(cfg) ? { disabled: cfg.disabled !== undefined } : undefined)
   const [pos, setPos] = useState({ x: menu.x, y: menu.y })
 
   useLayoutEffect(() => {
@@ -86,6 +91,8 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
     onClose()
     if (action === 'memory') openDetail(memoryRef(menu.session.role))
     else if (action === 'config') openDetail(workerRef(menu.session.name))
+    else if (action === 'disable') openDisableDialog(menu.session.role)
+    else if (action === 'enable') window.flagship.setWorkerDisabled(menu.session.role, { disabled: false }).catch((e: unknown) => reportError(`启用失败：${e instanceof Error ? e.message : String(e)}`))
     else if (action === 'restart-fresh') {
       if (window.confirm(freshRestartConfirm(menu.session.name, useStore.getState().tasks))) void sessionAction(menu.session.role, 'restart-fresh')
     } else void sessionAction(menu.session.role, action)
@@ -188,23 +195,30 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected'))
   const hint = staleHint(session, autoRestart, occupied)
   const reportError = useStore((st) => st.reportError)
+  const disabled = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.disabled)
+  const disabledView = disabled ? disabledLabel(disabled) : undefined
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
   const tooltip = [`${session.role}：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? hint.label : '提示词已更新，需重启')].filter(Boolean).join('\n') || undefined
   return (
     <div
-      className={`row session-row${selected === session.name ? ' active' : ''}`}
+      className={`row session-row${selected === session.name ? ' active' : ''}${disabled ? ' disabled' : ''}`}
       onClick={() => select(session.name)}
       onContextMenu={(e) => {
         e.preventDefault()
         onMenu({ session, x: e.clientX, y: e.clientY })
       }}
-      title={tooltip}
+      title={[disabledView?.title, tooltip].filter(Boolean).join('\n') || undefined}
     >
       <span className={`dot dot-${dotStatus(session)}`} />
       <div className="row-body">
         <div className="row-title">
           <span className="mono row-role">{session.role}</span>
           <span className="row-status">
+          {disabledView ? (
+            <span className="disabled-badge" title={disabledView.title} data-testid="disabled-badge">
+              {disabledView.text}
+            </span>
+          ) : null}
           {session.envOk === false ? (
             <span className="env-bad" title="环境自检不一致">
               环境异常
@@ -619,6 +633,8 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
   )
 }
 
+const isMacPlatform = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+
 export function Sidebar(): React.JSX.Element {
   const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
   const projects = useStore((s) => s.projects)
@@ -638,6 +654,7 @@ export function Sidebar(): React.JSX.Element {
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const currentProject = projects.find((p) => p.slug === currentSlug)
   const numbers = projectNumbers(orderStartedProjects(startedProjects, projects))
+  const switchHint = projectSwitchHintKeys(numbers, currentSlug, isMacPlatform())
   const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
@@ -686,6 +703,7 @@ export function Sidebar(): React.JSX.Element {
           className="project-switch"
           aria-haspopup="menu"
           aria-label="切换项目"
+          title={projectSwitchTitle(isMacPlatform())}
           data-testid="project-switch"
           disabled={projects.length === 0}
           onClick={(e) => {
@@ -710,6 +728,7 @@ export function Sidebar(): React.JSX.Element {
                 </span>
               </span>
               <span className="caret">▾</span>
+              {switchHint ? <KbdHint keys={switchHint} className="kbd-hint-switch" /> : null}
             </>
           ) : (
             <span className="project-switch-name">{projects.length === 0 ? '暂无项目' : '选择项目…'}</span>

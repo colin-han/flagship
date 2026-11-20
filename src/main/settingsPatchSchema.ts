@@ -13,6 +13,7 @@ export const settingsPatch = z
     selfProject: opt(z.string().max(100)),
     autoUpdate: opt(z.boolean()),
     hotUpdate: opt(z.boolean()),
+    signingNoticeDismissed: opt(z.boolean()),
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),

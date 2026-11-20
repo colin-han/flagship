@@ -16,6 +16,16 @@ export interface SessionConfig {
   tier?: WorkerTier
   /** context 上限（tokens，100k–模型窗口）：触达时由 Claude Code 自动压缩；缺省 = 不限制（TK-95） */
   contextLimit?: number
+  /** 临时禁用（TK-215）：不再接受派单，手上任务做完后下线，不自动拉起；until 到点自动恢复，缺省 = 一直禁用到手动启用 */
+  disabled?: WorkerDisabled
+}
+/** worker 临时禁用状态（TK-215）。 */
+export interface WorkerDisabled {
+  /** 禁用时间（ISO） */
+  since: string
+  /** 自动恢复时间（ISO）；缺省 = 手动启用前一直禁用 */
+  until?: string
+  reason?: string
 }
 /** 创建 worktree 后在其目录中执行的钩子脚本。 */
 export interface WorktreeSetup {
@@ -463,6 +473,8 @@ export interface AppSettings {
   autoUpdate?: boolean
   /** 只改前端（src/renderer/**）的新版本走热更新：只构建 renderer、各窗口刷新，不打包不重启（默认 true；D-24 / TK-181） */
   hotUpdate?: boolean
+  /** 用户已选择不再提醒“app 是 ad-hoc 签名”（TK-220） */
+  signingNoticeDismissed?: boolean
   /** 自更新跟踪的发布分支，默认 "main" */
   releaseBranch?: string
   /** 是否发 macOS 系统通知，默认 true */

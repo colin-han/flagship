@@ -1,6 +1,6 @@
 import type { SessionRuntime, Task } from '@shared/types'
 
-export type SessionMenuAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'memory' | 'config'
+export type SessionMenuAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'memory' | 'config' | 'disable' | 'enable'
 
 export interface SessionMenuItem {
   action: SessionMenuAction
@@ -21,7 +21,16 @@ export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.statu
 /** 会话菜单里打开 WorkerDetail 的条目名（含模型 / 档位 / context 上限 / 删除，按角色显示适用部分）。 */
 export const DETAIL_CONFIG_LABEL = '详情 / 配置…'
 
-export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenuItem[] {
+export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>, worker?: { disabled: boolean }): SessionMenuItem[] {
+  const items = baseMenuItems(s)
+  if (!worker) return items
+  // worker 多一项"临时禁用 / 启用"（TK-215），放在配置之后、停止之前
+  const extra: SessionMenuItem = worker.disabled ? { action: 'enable', label: '启用（结束临时禁用）' } : { action: 'disable', label: '临时禁用…' }
+  const at = items.findIndex((i) => i.action === 'config') + 1
+  return [...items.slice(0, at), extra, ...items.slice(at)]
+}
+
+function baseMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenuItem[] {
   if (isRunning(s)) {
     return [
       { action: 'restart', label: '重启' },

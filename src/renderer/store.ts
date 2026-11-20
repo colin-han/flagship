@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { WatcherView } from '@shared/watcher'
+import type { SigningInfo } from '@shared/signing'
 import type { SleepGuardInfo, AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
@@ -71,6 +72,8 @@ interface UiState {
   login: LoginView
   /** 批量重启确认框的范围（null = 未打开） */
   restartDialog: RestartScope | null
+  /** 临时禁用 worker 对话框（TK-215）：目标 worker 的角色；null = 关闭 */
+  disableDialog: string | null
   /** 批量重启进度（左栏显示） */
   restartProgress: RestartProgress | null
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
@@ -104,6 +107,9 @@ interface UiState {
   updateState: UpdateState
   /** app 运行位置（非正式位置时显示警告横幅）；未取到为 null */
   appLocation: AppLocationInfo | null
+  /** app 代码签名状态（TK-220）；取不到为 null */
+  signing: SigningInfo | null
+  dismissSigningNotice(): Promise<void>
   switchToInstalled(): Promise<void>
   /** 发布状态（develop 有未发布的提交 / 发布中 / 完成 / 失败），仅 app 自身项目的窗口会收到。 */
   releaseState: ReleaseState
@@ -144,6 +150,8 @@ interface UiState {
   openSettings(): void
   openRestartDialog(scope: RestartScope): void
   closeRestartDialog(): void
+  openDisableDialog(role: string): void
+  closeDisableDialog(): void
   closeSettings(): void
   closeProjectSettings(): void
   closeNewProject(): void
@@ -237,6 +245,7 @@ export const useStore = create<UiState>((set, get) => {
     systemLoad: null,
     login: EMPTY_LOGIN_VIEW,
     restartDialog: null,
+    disableDialog: null,
     restartProgress: null,
     restartGate: { gate: IDLE_GATE },
     sleepGuard: null,
@@ -312,6 +321,14 @@ export const useStore = create<UiState>((set, get) => {
     },
     updateState: IDLE_UPDATE,
     appLocation: null,
+    signing: null,
+    async dismissSigningNotice() {
+      try {
+        set({ signing: await window.flagship.dismissSigningNotice() })
+      } catch (e) {
+        get().reportError(`保存“不再提醒”失败：${errMsg(e)}`)
+      }
+    },
     async switchToInstalled() {
       try {
         await window.flagship.switchToInstalled()
@@ -410,6 +427,10 @@ export const useStore = create<UiState>((set, get) => {
             .getAppLocation()
             .then((appLocation) => set({ appLocation }))
             .catch(() => undefined) // 取不到就不显示横幅
+          void api
+            .getSigningStatus()
+            .then((signing) => set({ signing }))
+            .catch(() => undefined)
           void api
             .getDispatchWaits()
             .then((dispatchWaits) => set({ dispatchWaits }))
@@ -602,6 +623,12 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeRestartDialog() {
       set({ restartDialog: null })
+    },
+    openDisableDialog(role) {
+      set({ disableDialog: role })
+    },
+    closeDisableDialog() {
+      set({ disableDialog: null })
     },
     openSettings() {
       set({ settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false })

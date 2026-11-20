@@ -1,7 +1,7 @@
 /** 模型 id 的易读名称与"是否与配置一致"的判定（TK-89）。映射集中在这里，未知 id 原样显示。 */
 
-/** 下拉框的预设模型别名（haiku / sonnet / opus）；其余模型名都是自定义（TK-217）。 */
-export const MODEL_PRESETS = ['haiku', 'sonnet', 'opus'] as const
+/** 下拉框的预设模型别名（haiku / sonnet / opus / fable）；其余模型名都是自定义（TK-217 / TK-219）。 */
+export const MODEL_PRESETS = ['haiku', 'sonnet', 'opus', 'fable'] as const
 
 /** 与 main 侧 ipc.ts / settings.ts 的模型名校验一致：不能以 - 开头，避免被当作 claude 的选项。 */
 const MODEL_NAME_RE = /^[A-Za-z0-9][\w.:[\]-]{0,99}$/

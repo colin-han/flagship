@@ -13,6 +13,7 @@ describe('档位推断 / 最低档位矩阵', () => {
     expect(inferTier('haiku')).toBe('economy')
     expect(inferTier('glm-4.7')).toBe('economy')
     expect(inferTier('opus')).toBe('strong')
+    expect(inferTier('fable')).toBe('strong')
     expect(inferTier('sonnet')).toBe('standard')
     expect(inferTier('mystery')).toBe('standard')
     expect(workerTier({ model: 'haiku', tier: 'strong' })).toBe('strong')
@@ -111,5 +112,28 @@ describe('planDispatch：不可派任务的等待原因', () => {
     expect(p.waits['TK-2']).toContain('TK-1')
     expect(p.waits['TK-3']).toContain('暂停')
     expect(p.waits['TK-4']).toContain('P-2')
+  })
+})
+
+describe('planDispatch：临时禁用的 worker（TK-215）', () => {
+  it('被禁用的 worker 不接单；够格的都被禁用时给出专门的等待原因', () => {
+    const p = plan([task('TK-1', { complexity: 'low' })], [w('a', 'economy', { disabled: true })])
+    expect(p.assignments).toEqual([])
+    expect(p.waits['TK-1']).toBe('够格的 worker 都已禁用')
+    // 只有强档被禁用、剩下的不够格
+    const strong = plan([task('TK-1', { complexity: 'high' })], [w('s', 'strong', { disabled: true }), w('e', 'economy')])
+    expect(strong.waits['TK-1']).toBe('够格的 worker 都已禁用')
+    // 没有更高档的被禁用：仍是普通原因
+    expect(plan([task('TK-1', { complexity: 'high' })], [w('e', 'economy')]).waits['TK-1']).not.toContain('禁用')
+  })
+  it('预留名额的 N 按未禁用的 worker 数计算：3 个禁用 1 个 → N=2，只有 1 个名额做普通任务', () => {
+    const workers = [w('a', 'standard'), w('b', 'standard'), w('c', 'standard', { disabled: true })]
+    const p = plan([task('TK-1'), task('TK-2'), task('TK-3', { complexity: 'low', expedite: true })], workers)
+    expect(p.assignments.map((a) => a.taskId).sort()).toEqual(['TK-1', 'TK-3'])
+    expect(p.waits['TK-2']).toBeDefined() // 未禁用 2 个 → 并发上限 2，已被 TK-1 与快速通道占满
+  })
+  it('原负责人被禁用：不再等它（亲和失效），直接改派', () => {
+    const t = task('TK-1', { complexity: 'low', lastAssignee: 'o', unassignedAt: new Date(NOW - 1000).toISOString() })
+    expect(plan([t], [w('o', 'economy', { disabled: true }), w('x', 'economy')]).assignments[0].worker).toBe('x')
   })
 })

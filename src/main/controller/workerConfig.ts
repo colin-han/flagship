@@ -4,7 +4,8 @@ import { rm } from 'node:fs/promises'
 import { IPC_PUSH } from '../../shared/ipc'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import type { WorkerTier } from '../../shared/dispatchRules'
-import type { ExtraPrompts, ProjectConfig, SessionConfig, WorktreeSetup } from '../../shared/types'
+import type { ExtraPrompts, ProjectConfig, SessionConfig, WorkerDisabled, WorktreeSetup } from '../../shared/types'
+import { OCCUPYING } from '../../shared/dispatchRules'
 import { normalizeKeywords } from '../../shared/crossProject'
 import { sessionNamesOf } from '../project/createProject'
 import { promptFilePath, renderPrompt, writePromptFiles } from '../project/prompts'
@@ -24,7 +25,15 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** WorkerConfigService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type WorkerConfigServiceHost = Pick<AppController, 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'requireBound' | 'settingsOps' | 'setup' | 'store'>
+export type WorkerConfigServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'requireBound' | 'settingsOps' | 'setup' | 'store'>
+
+/** 临时禁用 / 启用的入参（TK-215）。 */
+export interface DisableInput {
+  disabled: boolean
+  /** 自动恢复时间（ISO），仅禁用时有效 */
+  until?: string
+  reason?: string
+}
 
 /** worker 配置：新增 / 修改 / 删除、会话重启（C3） */
 export class WorkerConfigService {
@@ -199,11 +208,103 @@ export class WorkerConfigService {
         sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
       }))
       ctx.sessions.updateSessionConfig(role, patch)
+      // 模型 / env profile 实际变了（TK-218）：下一次启动以新会话启动，确保新模型生效；档位 / context 上限等其他改动不置位
+      const modelChanged = patch.model !== undefined && patch.model !== target.model
+      const profileChanged = patch.envProfile !== undefined && patch.envProfile !== target.envProfile
+      if (modelChanged || profileChanged) {
+        await ctx.sessions.markFreshOnNextStart(role)
+        const what = [modelChanged ? `模型已改为 ${nextCfg.model}` : '', profileChanged ? `env profile 已改为 ${nextCfg.envProfile}` : ''].filter(Boolean).join('，')
+        await ctx.events
+          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${ctx.sessionNames[role]} ${what}，下次启动以新会话启动（丢弃旧上下文）` })
+          .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
+      }
       await this.applyConfig(ctx, saved)
       if (patch.model !== undefined) void this.h.settingsOps.recordCustomModel(patch.model) // TK-217
       const rt = ctx.sessions.list().find((r) => r.role === role)
       return { running: rt !== undefined && (ALIVE.has(rt.status) || rt.status === 'starting') }
     })
+  }
+
+  /** 界面入口：临时禁用 / 启用 worker（TK-215）。 */
+  async setWorkerDisabled(windowId: WindowId, role: string, input: DisableInput): Promise<void> {
+    await this.setDisabled(this.h.requireBound(windowId), role, input, USER)
+  }
+
+  /**
+   * 临时禁用 / 启用 worker（TK-215，界面与 MCP worker_set_disabled 共用）。
+   * 禁用：立即不再接受派单；手上没有任务就马上下线，有任务则做完（进入 review / 被释放 / 合并）再下线；不会被自动拉起。
+   * 启用（或到 until 自动恢复）：清除禁用、启动会话、重新参与派单。
+   */
+  async setDisabled(ctx: ProjectContext, role: string, input: DisableInput, actor: string, now: number = Date.now()): Promise<{ text: string }> {
+    const session = ctx.cfg.sessions.find((s) => s.role === role)
+    if (!session) throw new Error(`角色 ${role} 不属于当前项目`)
+    if (!isWorker(session)) throw new Error(`只有 worker 可以禁用，${role} 不是 worker`)
+    const name = ctx.sessionNames[role]
+    let disabled: WorkerDisabled | null = null
+    if (input.disabled) {
+      if (input.until !== undefined && (Number.isNaN(Date.parse(input.until)) || Date.parse(input.until) <= now)) throw new Error('自动恢复时间必须是未来的有效时间（ISO 格式）')
+      const reason = input.reason?.trim()
+      disabled = { since: new Date(now).toISOString(), ...(input.until !== undefined ? { until: new Date(Date.parse(input.until)).toISOString() } : {}), ...(reason ? { reason } : {}) }
+    }
+    await this.serialConfig(ctx, async () => {
+      const patch = { disabled }
+      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s)) }))
+      ctx.sessions.updateSessionConfig(role, patch)
+      await this.applyConfig(ctx, saved)
+    })
+    const text = disabled
+      ? `${name} 已临时禁用${disabled.until ? `（到 ${disabled.until} 自动恢复）` : '（手动启用前一直禁用）'}${disabled.reason ? `：${disabled.reason}` : ''}；不再接受派单，手上任务做完后下线`
+      : `${name} 已启用，重新参与派单`
+    await ctx.events.append({ actor, kind: 'session_status', ref: name, text }).catch((e: unknown) => console.error('[禁用] 写入事件失败：', errMsg(e)))
+    if (disabled) await this.enforceDisabled(ctx, now)
+    else await this.resumeSession(ctx, role)
+    return { text }
+  }
+
+  private async resumeSession(ctx: ProjectContext, role: string): Promise<void> {
+    ctx.manuallyStopped.delete(ctx.sessionNames[role])
+    await ctx.sessions.start(role).catch((e: unknown) => console.error(`[禁用] 启动 ${role} 失败：`, errMsg(e)))
+    void this.h.checkDispatch()
+  }
+
+  /**
+   * 落实禁用（定期 + 任务状态变化时调用）：到 until 自动恢复；其余被禁用的 worker——没有占用中的任务就停止会话并标记手动停止
+   * （不被自动拉起 / 不算意外离线），有任务则保持运行、不标记（任务离开 in_progress / rejected 后下一轮停止）。
+   */
+  async enforceDisabled(ctx: ProjectContext, now: number = Date.now()): Promise<void> {
+    const disabledSessions = ctx.cfg.sessions.filter((s) => isWorker(s) && s.disabled)
+    if (disabledSessions.length === 0) return
+    const tasks = await ctx.board.listTasks().catch(() => [])
+    for (const s of disabledSessions) {
+      const name = ctx.sessionNames[s.role]
+      const until = s.disabled?.until
+      if (until !== undefined && Date.parse(until) <= now) {
+        await this.setDisabled(ctx, s.role, { disabled: false }, APP_EVENT_ACTOR, now).catch((e: unknown) => console.error(`[禁用] 自动恢复 ${name} 失败：`, errMsg(e)))
+        continue
+      }
+      if (tasks.some((t) => t.assignee === name && OCCUPYING.has(t.status))) {
+        ctx.manuallyStopped.delete(name)
+        continue
+      }
+      ctx.manuallyStopped.add(name)
+      const rt = ctx.sessions.list().find((r) => r.name === name)
+      if (rt && rt.status !== 'offline' && rt.status !== 'dormant') {
+        try {
+          await ctx.sessions.stop(s.role)
+          await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: name, text: `${name} 已禁用且手上没有任务，已下线` }).catch(() => undefined)
+        } catch (e) {
+          console.error(`[禁用] 停止 ${name} 失败：`, errMsg(e))
+        }
+      }
+    }
+  }
+
+  /** 全部已激活项目的禁用落实（定时器调用）。 */
+  async enforceAllDisabled(now: number = Date.now()): Promise<void> {
+    for (const ctx of this.h.contexts.values()) {
+      if (!ctx.activated) continue
+      await this.enforceDisabled(ctx, now).catch((e: unknown) => console.error(`[禁用] 项目 ${ctx.cfg.slug} 落实失败：`, errMsg(e)))
+    }
   }
 
   /**

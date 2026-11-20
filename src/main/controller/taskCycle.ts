@@ -12,7 +12,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'reportWatchdog' | 'startReleasedChecks' | 'wakeSession'>
+export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'reportWatchdog' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
 
 /** task-manager 例行走查（TK-33）、执行时段、计划任务到期与派单检查 */
 export class TaskCycleService {
@@ -57,6 +57,7 @@ export class TaskCycleService {
       void this.checkPhases()
       void this.h.checkAutoFetch()
       void this.h.checkHibernate()
+      void this.h.workers.enforceAllDisabled()
     }, REVIEW_CHECK_MS)
   }
 
@@ -239,6 +240,7 @@ export class TaskCycleService {
         tier: workerTier(s, customProfiles()[s.envProfile]?.set),
         status,
         stale: autoRestart && rt?.promptStale === true,
+        disabled: s.disabled !== undefined,
         unavailable: until !== undefined && until > now,
         idleSince: this.idleSince.get(key(name))
       }

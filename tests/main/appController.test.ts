@@ -2043,6 +2043,20 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await expect(controller.updateSession(1, 'ghost', { model: 'x' })).rejects.toThrow('不属于当前项目')
   })
 
+  it('改模型 / env profile 置位 freshOnNextStart 并写时间线事件；改档位 / context 上限不置位（TK-218）', async () => {
+    await controller.openProject(1, 'alpha')
+    const flagged = async (): Promise<boolean | undefined> => {
+      const all = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { freshOnNextStart?: boolean }>
+      return all['alpha-worker-1']?.freshOnNextStart
+    }
+    await controller.updateSession(1, 'worker-1', { tier: 'strong' })
+    await controller.updateSession(1, 'worker-1', { contextLimit: 300_000 })
+    expect(await flagged()).toBeUndefined()
+    await controller.updateSession(1, 'worker-1', { model: 'haiku' })
+    expect(await flagged()).toBe(true)
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('alpha-worker-1 模型已改为 haiku，下次启动以新会话启动'))).toBe(true)
+  })
+
   it('会话 contextLimit（TK-95）：校验范围与模型窗口、写配置、重启后带入启动参数；null 清除', async () => {
     await controller.openProject(1, 'alpha')
     const cfgOf = async () => (await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')
@@ -2844,5 +2858,95 @@ describe('待投递注入持久化 (TK-140)', () => {
     )
     await controller.openProject(1, 'alpha')
     await waitFor(async () => expect(await pendingKeys()).toEqual(['fresh']))
+  })
+})
+
+describe('临时禁用 worker（TK-215）', () => {
+  const ctx = (): NonNullable<ReturnType<typeof controller.contexts.get>> => {
+    const c = controller.contexts.get('alpha')
+    if (!c) throw new Error('项目未打开')
+    return c
+  }
+  const status = (role: string): string | undefined => ctx().sessions.list().find((s) => s.role === role)?.status
+  const disabledOf = async (): Promise<unknown> => (await ctx().cfg.sessions.find((s) => s.role === 'worker-1'))?.disabled
+  const mcp = async (role: string) => {
+    const r = await controller.resolveMcp('alpha', `alpha-${role}`, `tok-alpha-${role}`)
+    if (!r) throw new Error('resolveMcp 失败')
+    return r
+  }
+
+  it('没有任务的 worker：禁用后立即下线、标记手动停止；不会被自动拉起；配置持久化', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.setWorkerDisabled(1, 'worker-1', { disabled: true, reason: '换模型调试' })
+    expect(status('worker-1')).toBe('offline')
+    expect(ctx().manuallyStopped.has('alpha-worker-1')).toBe(true)
+    expect(await disabledOf()).toMatchObject({ reason: '换模型调试' })
+    expect(((await new ProjectStore(paths).get('alpha'))?.sessions.find((s) => s.role === 'worker-1'))?.disabled?.reason).toBe('换模型调试')
+    // 意外离线自动拉起不碰它
+    started.length = 0
+    expect(await ctx().recover.tick()).toBeUndefined()
+    expect(await ctx().recover.recoverNow({ name: 'alpha-worker-1', role: 'worker-1', status: 'offline' })).toBe(false)
+    expect(started).toEqual([])
+  })
+
+  it('派单排除被禁用的 worker', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })
+    const r = await mcp('architect')
+    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', complexity: 'low', clarity: 'clear' })
+    await controller.checkDispatch(Date.now() + 60_000)
+    expect((await r.board.getTask(t.id)).status).toBe('todo')
+    expect(controller.taskCycle.allWaits().alpha?.[t.id]).toContain('够格的 worker 都已禁用')
+  })
+
+  it('有进行中任务：禁用后继续运行，任务进入 review 后自动下线', async () => {
+    await controller.openProject(1, 'alpha')
+    const r = await mcp('architect')
+    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', complexity: 'low', clarity: 'clear' })
+    await r.board.dispatchTask(t.id, 'alpha-worker-1')
+    await r.board.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })
+    expect(status('worker-1')).not.toBe('offline')
+    expect(ctx().manuallyStopped.has('alpha-worker-1')).toBe(false)
+    await r.board.updateTask(t.id, 'alpha-worker-1', { status: 'review' })
+    await controller.workers.enforceDisabled(ctx())
+    expect(status('worker-1')).toBe('offline')
+    expect(ctx().manuallyStopped.has('alpha-worker-1')).toBe(true)
+  })
+
+  it('到恢复时间自动启用并启动会话（注入时钟）；手动启用同样生效', async () => {
+    await controller.openProject(1, 'alpha')
+    const until = new Date(Date.now() + 3_600_000).toISOString()
+    await controller.setWorkerDisabled(1, 'worker-1', { disabled: true, until })
+    expect(status('worker-1')).toBe('offline')
+    started.length = 0
+    await controller.workers.enforceDisabled(ctx(), Date.now() + 30 * 60_000) // 未到时间
+    expect(started).toEqual([])
+    await controller.workers.enforceDisabled(ctx(), Date.now() + 61 * 60_000)
+    expect(await disabledOf()).toBeUndefined()
+    expect(started.map((s) => s.name)).toEqual(['alpha-worker-1'])
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('已启用，重新参与派单'))).toBe(true)
+    // 手动
+    await controller.setWorkerDisabled(1, 'worker-1', { disabled: true })
+    started.length = 0
+    await controller.setWorkerDisabled(1, 'worker-1', { disabled: false })
+    expect(await disabledOf()).toBeUndefined()
+    expect(ctx().manuallyStopped.has('alpha-worker-1')).toBe(false)
+    expect(started.map((s) => s.name)).toEqual(['alpha-worker-1'])
+  })
+
+  it('校验：非 worker 不能禁用；恢复时间必须是未来时间', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.setWorkerDisabled(1, 'reviewer', { disabled: true })).rejects.toThrow('不是 worker')
+    await expect(controller.setWorkerDisabled(1, 'worker-1', { disabled: true, until: '2020-01-01T00:00:00Z' })).rejects.toThrow('未来')
+    await expect(controller.setWorkerDisabled(1, 'worker-1', { disabled: true, until: 'soon' })).rejects.toThrow('未来')
+  })
+
+  it('MCP worker_set_disabled：只有 architect / task-manager 能用（回调存在）；agent_list 显示禁用', async () => {
+    await controller.openProject(1, 'alpha')
+    const r = await mcp('task-manager')
+    const text = await r.setWorkerDisabled?.('worker-1', { disabled: true, reason: '测试' })
+    expect(text).toContain('alpha-worker-1 已临时禁用')
+    expect(await disabledOf()).toMatchObject({ reason: '测试' })
   })
 })

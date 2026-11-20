@@ -23,6 +23,10 @@
 
 ## 重启会话
 
+## 临时禁用 / 启用 worker
+
+用户明确要求"禁用 worker-2""让 worker-2 休息到明早""把 worker-2 启用回来"时，用 `worker_set_disabled(name, disabled, until?, reason?)`（`until` 为 ISO 时间，到点自动恢复；缺省一直禁用到手动启用）。禁用后该 worker 立即不再接受派单，手上的任务做完后自动下线，不会被自动拉起；启用后自动启动并重新参与派单。只执行用户的明确指令，不自行决定禁用谁；`agent_list` / `worker_list` 能看到禁用状态与恢复时间。
+
 用户（通常经 triage 角色的会话 转来）让你**重启 agent / 会话**时（提示词、配置更新后让会话读到新内容），用 `session_restart(names, onlyIdle?)`，**只有你和 triage 能调用它**：
 
 1. **先 `agent_list()` / `worker_list()` 看各会话的忙闲**。

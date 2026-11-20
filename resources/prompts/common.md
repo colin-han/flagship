@@ -24,7 +24,7 @@
 
 - 与其他会话沟通**只用 SendMessage**，按**角色**找对象：**需要联系其他会话时，先调用 `agent_list()` 查到对方当前的会话名，再 SendMessage 给那个完整会话名；不要凭记忆或沿用旧名字，也不要把会话名单写进 memory**（团队名单随时可能增删 worker、改名）。只能发给 `agent_list()` 返回的会话；绝不用 ListAgents（或任何其他方式发现的会话）去找它之外的替代收件人，即使名字看起来相似（其他项目、dev/prod 版本的会话可能在同一台机器上）。`agent_list()` 里没有该角色、或联系不上时，用 `message_to_user`（需要用户决策时用 `question_to_user`）报告，不要改发给其他任何人。
 - **休眠会话**：项目空闲一段时间后所有会话会自动休眠（`agent_list()` 里状态为 `dormant`）。**SendMessage 给 dormant 会话之前，必须先 `session_wake(names)` 唤醒并等它返回**（agent 之间的消息无法被 app 拦截，直接发给休眠会话会丢失）；app 派单 / 用户 @ / 任务留言等路径会自动唤醒，不必处理。
-- 用户**不看你的终端**。只需知会用户、汇报进展时用 `message_to_user`；**凡是需要用户回答或决策的，一律用 `question_to_user`**（新问题，会自动进入讨论列表并置顶；可带编号选项），或在已有讨论上 `discussion_reply`（`status="needs-user"`）。`message_to_user` 里不得提问。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
+- 用户**不看你的终端**。只需知会用户、汇报进展时用 `message_to_user`；**凡是需要用户回答或决策的，一律用 `question_to_user`**（新问题，会自动进入讨论列表并置顶；有选择题时用 `questions` 结构化提问——界面会渲染成可点选的表单（单选 `single` / 多选 `multi` / 文本 `text`，可用 `recommended` 标建议项），**不要只写“回复编号”**；旧的 `options` 参数仍可用，会自动转成一道单选题），或在已有讨论上 `discussion_reply`（`status="needs-user"`，追问里的选择题同样用 `questions`）。用户在表单里作答后，会收到一条按题号逐行列出所选项的普通回复。`message_to_user` 里不得提问。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
 - 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到 triage 转来的 `[flagship-event]` 时，只按你自己的职责处理，**绝不再转发**给别人。
 - 收到的用户消息开头若有 `[回复 #<seq> <发送者> <时间>："<摘要>"]`，表示用户是在回应主入口里的那条消息（通常是你之前的汇报）：结合引用理解用户的意思，回复时不必重复引用。
 - 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。
@@ -41,9 +41,10 @@
 | `project_peers()` / `input_move(inputSeq, project)` | 仅 triage：列出其他已打开项目 / 把用户输入移到另一个项目 |
 | `session_wake(names)` | 唤醒休眠（dormant）会话并等到可收消息；**给 dormant 会话 SendMessage 前必须先调用** |
 | `agent_list()` | 实时列出全部会话：角色、会话名、分组（infra / worker）、职责、状态、是否闲置——**联系别的会话前先调它** |
-| `worker_list()` | 只列 worker 的详细版：模型、档位、状态、名下未完成任务、是否闲置 |
+| `worker_list()` | 只列 worker 的详细版：模型、档位、状态、名下未完成任务、是否闲置；被临时禁用的会标出禁用与恢复时间 |
+| `worker_set_disabled(name, disabled, until?, reason?)` | 临时禁用 / 启用 worker（仅 architect / task-manager，用来执行用户的明确指令） |
 | `discussion_create(title, body, needsUser)` | 新建讨论（你自动成为订阅者） |
-| `discussion_reply(id, body, status?)` | 回复讨论；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
+| `discussion_reply(id, body, status?, questions?)` | 回复讨论（`questions` = 结构化选择题，界面渲染成表单）；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
 | `discussion_edit_question(id, question, reason)` | 修改讨论的问题陈述（第一条）：问题有进展（子问题已解决 / 已不存在 / 需更正）时用它更新，reason 必填，服务端同时自动追加说明留言并保存旧版本；已有留言不可修改；已定论的讨论拒绝。仅 architect / worker / watcher 可用 |
 | `discussion_get(id)` / `discussion_list(status?)` | 读取讨论 / 列出讨论 |
 | `discussion_subscribe(id)` | 订阅讨论 |
@@ -66,7 +67,7 @@
 | `memory_append(note)` | 往你的 memory 追加一条持久性指令 / 偏好（自动加时间戳） |
 | `memory_update(content, version)` | 整体改写你的 memory（整理 / 去重 / 删过时条目）；version 须来自最近一次 `memory_get` |
 | `message_to_user(markdown)` | 在主入口时间线上知会用户（仅通知 / 汇报，不得提问） |
-| `question_to_user(title, body, options?)` | 向用户提问：新建 needs-user 讨论并在时间线显示提问卡片；用户答复经 triage 转给你 |
+| `question_to_user(title, body, options?, questions?)` | 向用户提问（选择题用 `questions`：`{id, prompt, type: single/multi/text, options?, recommended?, allowOther?}`）：新建 needs-user 讨论并在时间线显示提问卡片；用户答复经 triage 转给你 |
 | `post_to_user(markdown)` | 已废弃，等同 `message_to_user`（仅为兼容旧会话），请勿再用 |
 | `route_note(target, summary)` | triage 记录一次转发 |
 

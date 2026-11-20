@@ -8,7 +8,7 @@ import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
 import { minTier, requirementText, TIER_LABEL, workerTier } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/envProfile'
-import { renderQuestionBody } from './question'
+import { renderQuestionBody, renderReplyBody } from './question'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
@@ -50,6 +50,8 @@ export interface ToolContext {
   restartSessions?: (opts: { roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }) => Promise<RestartReport>
   /** 唤醒休眠会话并等到它们可接收消息（main 提供）；返回每个会话的结果说明 */
   wakeSessions?: (roles: string[], waitMs?: number) => Promise<string>
+  /** 临时禁用 / 启用 worker（TK-215；main 提供：落配置、停会话、写事件），返回结果说明 */
+  setWorkerDisabled?: (role: string, input: { disabled: boolean; until?: string; reason?: string }) => Promise<string>
   /** 其他已打开项目的概况（TK-138，仅 triage 的 project_peers 用） */
   projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
@@ -79,6 +81,18 @@ const complexityInput = z.enum(['low', 'medium', 'high'] as const)
 const clarityInput = z.enum(['clear', 'judgment'] as const)
 
 const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
+/** 结构化题目（TK-223）：与 shared/discussionForm 的 FormQuestion 一致，细节校验（选项数、建议下标）在 validateQuestions 里。 */
+const formQuestions = z.array(
+  z.object({
+    id: z.string().describe('题号，如 q1，同一表单内唯一'),
+    prompt: z.string().describe('题干'),
+    type: z.enum(['single', 'multi', 'text']).describe('single 单选 / multi 多选 / text 文本'),
+    options: z.array(z.string()).optional().describe('single / multi 必填，至少 2 项'),
+    recommended: z.array(z.number().int()).optional().describe('建议答案的下标（从 0 起），界面标“建议”并预选'),
+    allowOther: z.boolean().optional().describe('是否附“其他”自由输入，默认 true')
+  })
+)
+const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；全部题必答）。有选择题时用它，不要只写“回复编号”'
 const taskStatus = z.enum([
   'todo',
   'in_progress',
@@ -207,9 +221,27 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const workers = ctx.project.sessions.filter(isWorker).map((s) => {
           const name = ctx.sessionNames[s.role] ?? s.role
           const rt = runtimes.find((r) => r.name === name)
-          return { name, model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), tier: workerTier(s, customProfiles()[s.envProfile]?.set) }
+          return { name, model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), tier: workerTier(s, customProfiles()[s.envProfile]?.set), ...(s.disabled ? { disabled: s.disabled } : {}) }
         })
         return workerListText(workers, runtimes, tasks, ctx.autoRestartStale?.() ?? true)
+      })
+  )
+
+  server.registerTool(
+    'worker_set_disabled',
+    {
+      description:
+        '临时禁用 / 启用 worker（用户的明确指令，如"把 worker-2 禁用到明早"；仅 architect 与 task-manager 可调用）：禁用后该 worker 立即不再接受派单，手上的任务做完（进入 review / 被释放 / 合并）后下线，期间不被自动拉起；until（ISO 时间，可选）到点自动恢复，缺省一直禁用到手动启用；reason 可选。disabled=false 启用：启动会话并重新参与派单。name 为会话名或角色名',
+      inputSchema: { name: z.string(), disabled: z.boolean(), until: z.string().optional(), reason: z.string().optional() }
+    },
+    ({ name, disabled, until, reason }) =>
+      guarded(async () => {
+        const me = callerRole()
+        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 architect 与 task-manager 可以禁用 / 启用 worker')
+        if (!ctx.setWorkerDisabled) throw new Error('当前环境不支持禁用 worker')
+        const role = Object.entries(ctx.sessionNames).find(([r, n]) => n === name || r === name)?.[0]
+        if (!role) throw new Error(`没有名为 ${name} 的会话`)
+        return ctx.setWorkerDisabled(role, { disabled, ...(until !== undefined ? { until } : {}), ...(reason !== undefined ? { reason } : {}) })
       })
   )
 
@@ -250,11 +282,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_reply',
     {
       description: '回复讨论，可同时修改状态',
-      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional() }
+      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP) }
     },
-    ({ id, body, status }) =>
+    ({ id, body, status, questions }) =>
       guarded(async () => {
-        const d = await board.replyDiscussion(id, session, body, status)
+        const d = await board.replyDiscussion(id, session, renderReplyBody(body, questions), status)
         return `已回复讨论 ${d.id}（${d.status}）`
       })
   )
@@ -876,12 +908,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'question_to_user',
     {
       description:
-        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。options 可选，给出编号选项。问题属于已有讨论时改用 discussion_reply(status="needs-user")',
-      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional() }
+        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。有选择题时用 questions 结构化提问（界面渲染成可点选的表单，支持单选 / 多选 / 文本），不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论时改用 discussion_reply(status="needs-user", questions=…)',
+      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP) }
     },
-    ({ title, body, options }) =>
+    ({ title, body, options, questions }) =>
       guarded(async () => {
-        const d = await board.createDiscussion({ title, body: renderQuestionBody(body, options), needsUser: true, createdBy: session })
+        const d = await board.createDiscussion({ title, body: renderQuestionBody(body, options, questions), needsUser: true, createdBy: session })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title })
         return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
       })

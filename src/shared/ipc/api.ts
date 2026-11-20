@@ -4,6 +4,7 @@ import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
 import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../watcher'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
+import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
 import type { GateView } from '../restartGate'
@@ -150,6 +151,8 @@ export interface FlagshipApi {
   addWorker(input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
   updateSession(role: string, patch: { model?: string; envProfile?: string; tier?: WorkerTier | null; contextLimit?: number | null }): Promise<{ running: boolean }>
+  /** 临时禁用 / 启用 worker（TK-215）：禁用后不再接受派单，手上任务做完后下线；until（ISO）到点自动恢复，缺省手动启用。 */
+  setWorkerDisabled(role: string, input: { disabled: boolean; until?: string; reason?: string }): Promise<void>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
   getSettings(): Promise<SettingsView>
@@ -199,6 +202,10 @@ export interface FlagshipApi {
   onSleepGuard(cb: (info: SleepGuardInfo) => void): Unsubscribe
   /** 当前运行位置；非正式位置时带警告文案与可切换的已安装版本。 */
   getAppLocation(): Promise<AppLocationInfo>
+  /** 当前 app 的代码签名状态（ad-hoc 时界面提醒；TK-220）。 */
+  getSigningStatus(): Promise<SigningInfo>
+  /** 不再提醒“ad-hoc 签名”。 */
+  dismissSigningNotice(): Promise<SigningInfo>
   /** 退出当前实例并启动已安装的正式版本（没有已安装版本时抛错）。 */
   switchToInstalled(): Promise<void>
   /** 关闭 failed / rolledBack 提示。 */

@@ -25,6 +25,8 @@ export interface SessionRecord {
   promptVersion?: string
   /** 历次 sessionId 及其起止时间（TK-72 成本统计用：同一角色可能因重启 / 重建对应多个 transcript） */
   history?: SessionHistoryEntry[]
+  /** 模型 / env profile 被修改后置位（TK-218）：下一次启动（任何方式）以新会话启动、丢弃旧上下文，成功启动后清除；名下有进行中任务时保持 --resume 并保留标记 */
+  freshOnNextStart?: boolean
 }
 
 export interface SessionHistoryEntry {
@@ -77,6 +79,8 @@ export interface SessionManagerDeps {
   sessionEnv?: Record<string, string>
   /** 后台会话是否跟随用户配置的状态栏（settings.backgroundStatusLine，默认否；每次启动时读取）。 */
   followUserStatusLine?: () => boolean
+  /** worker 名下是否有占用中的任务（in_progress / rejected）；有则 freshOnNextStart 暂不消费，保留上下文（TK-218）。缺省视为没有 */
+  hasActiveTasks?: (sessionName: string) => Promise<boolean>
   /** 会话中禁用的插件全名（settings.disabledSessionPlugins，每次启动时读取；TK-143） */
   disabledPlugins?: () => readonly string[]
 }
@@ -315,6 +319,15 @@ export class SessionManager extends EventEmitter {
       project: { ...this.deps.project, sessions: this.deps.project.sessions.map((s) => (s.role === role ? next : s)) }
     }
     this.runtimeOf(role).model = next.model
+    this.emitChange()
+  }
+
+  /** 模型 / env profile 改动后调用（TK-218）：置位 freshOnNextStart，并让运行中的会话显示"需重启"（走空闲 / 任务边界自动重启）。 */
+  async markFreshOnNextStart(role: string): Promise<void> {
+    const rt = this.runtimeOf(role)
+    await this.loadRecords()
+    await this.updateRecord(rt.name, (prev) => ({ ...(prev ?? { cwd: '', token: randomBytes(32).toString('hex') }), freshOnNextStart: true }))
+    if (rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting') rt.promptStale = true
     this.emitChange()
   }
 
@@ -573,7 +586,7 @@ export class SessionManager extends EventEmitter {
    */
   private async doStart(role: string, force: boolean, fresh = false): Promise<void> {
     const cfg = this.configOf(role)
-    const startFresh = fresh || cfg.role === 'triage'
+    let startFresh = fresh || cfg.role === 'triage'
     const rt = this.runtimeOf(role)
     const name = rt.name
     if (!force && (rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting' || rt.status === 'starting')) return
@@ -590,6 +603,13 @@ export class SessionManager extends EventEmitter {
       rt.error = undefined
       this.emitChange()
       await this.loadRecords()
+      // 模型 / env profile 改过（TK-218）：本次启动改为新会话；名下有进行中任务时仍 --resume 保留上下文，标记留到任务结束后的那次启动
+      const flagged = this.records[name]?.freshOnNextStart === true
+      let freshForConfig = false
+      if (flagged && !startFresh && !(await this.deps.hasActiveTasks?.(name).catch(() => false))) {
+        startFresh = true
+        freshForConfig = true
+      }
       const profile = resolveProfile(cfg.envProfile)
       if (!profile) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${name}）`)
 
@@ -647,9 +667,13 @@ export class SessionManager extends EventEmitter {
       const { bgId } = await this.deps.cli.start(spec)
       rt.bgId = bgId
       rt.promptStale = undefined
-      await this.updateRecord(name, (prev) => ({ ...(prev as SessionRecord), bgId, ...(promptVersion ? { promptVersion } : {}) }))
+      await this.updateRecord(name, (prev) => {
+        const next = { ...(prev as SessionRecord), bgId, ...(promptVersion ? { promptVersion } : {}) }
+        if (startFresh) delete next.freshOnNextStart // 已以新会话启动：标记完成使命（TK-218）
+        return next
+      })
       this.lastStarted.set(role, Date.now())
-      await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : ''}`)
+      await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : freshForConfig ? `（新会话：模型 / env profile 已改为 ${cfg.model} / ${cfg.envProfile}，丢弃旧上下文）` : ''}`)
     } catch (e) {
       this.startedAt.delete(role)
       rt.status = 'failed'
@@ -1012,6 +1036,7 @@ export class SessionManager extends EventEmitter {
   private async isPromptStale(role: string, name: string): Promise<boolean> {
     try {
       const current = await this.deps.promptVersionFor?.(role)
+      if (this.records[name]?.freshOnNextStart === true) return true // 模型 / env 已改，等重启（TK-218）
       return current !== undefined && this.records[name]?.promptVersion !== current
     } catch {
       return false

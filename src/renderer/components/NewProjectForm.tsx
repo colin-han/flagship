@@ -6,12 +6,13 @@ import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { isWorker } from '@shared/roles'
+import { MODEL_PRESETS } from '@shared/modelName'
 import { defaultModelOf } from '../settingsLogic'
 import { buildProjectConfig, errMsg, missingReason, nextFormState, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
-const MODELS = ['haiku', 'sonnet', 'opus']
+const MODELS: string[] = [...MODEL_PRESETS]
 export function NewProjectForm(): React.JSX.Element {
   const closeNewProject = useStore((s) => s.closeNewProject)
   const defaultModel = useStore((s) => defaultModelOf(s.settings))

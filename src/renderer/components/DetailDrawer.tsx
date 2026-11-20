@@ -607,7 +607,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
           />
           {pendingRestart ? (
             <div className="hint">
-              配置已保存，会话正在运行，重启后生效。{' '}
+              配置已保存，会话正在运行，重启后生效；改了模型 / env profile 时，重启会以新会话启动、丢弃旧上下文（名下有进行中任务则等任务结束后再换）。{' '}
               <button
                 type="button"
                 className="btn small"
