@@ -12,7 +12,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'quota' | 'reportWatchdog' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
+export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
 
 /** task-manager 例行走查（TK-33）、执行时段、计划任务到期与派单检查 */
 export class TaskCycleService {
@@ -269,7 +269,10 @@ export class TaskCycleService {
     const plan = planDispatch({ now, tasks, phases, workers, maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent })
     const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
     this.waits.set(slug, plan.waits)
-    if (JSON.stringify(plan.waits) !== prevWaits) this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits: plan.waits })
+    if (JSON.stringify(plan.waits) !== prevWaits) {
+      this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits: plan.waits })
+      this.h.overview.changed()
+    }
     // 3. 派发：app 代 worker 认领，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
     for (const a of plan.assignments) {
       try {

@@ -16,7 +16,7 @@ import { cleanupProject } from '../git/projectCleanup'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -258,6 +258,7 @@ export class ProjectLifecycleService {
   /** 把已启动项目集合推给所有窗口（TK-180 / TK-186），各窗口的 ⌃数字 与项目菜单编号一致。 */
   private broadcastStarted(): void {
     this.h.deps.host.broadcast(IPC_PUSH.startedProjects, this.h.started.list())
+    this.h.overview.changed()
   }
 
   /** 首次有窗口使用时激活（幂等）。 */
@@ -298,6 +299,7 @@ export class ProjectLifecycleService {
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
       if (!ctx.activated) return
       this.h.pushProject(slug, IPC_PUSH.sessions, list)
+      this.h.overview.changed()
       this.h.loadingScreen.refreshLoadingProgress(slug, list)
       ctx.login.onSessions()
       this.h.terminals.syncPty(ctx)
@@ -405,6 +407,7 @@ export class ProjectLifecycleService {
     if (!(await this.confirmBusy(windowId, slug, '关闭'))) return { ok: false, cancelled: true }
     const { failed } = await this.closeNow(slug)
     this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+    this.h.overview.changed()
     return { ok: true, failed }
   }
 
@@ -419,6 +422,7 @@ export class ProjectLifecycleService {
     await this.setArchivedFlag(slug, archived)
     console.log(`[项目] ${archived ? '已归档' : '已取消归档'}项目 ${slug}`)
     this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+    this.h.overview.changed()
     return { ok: true, failed }
   }
 
@@ -437,6 +441,7 @@ export class ProjectLifecycleService {
     const skipped = report.items.filter((i) => !i.ok)
     console.log(`[项目] 已删除项目 ${slug}：删除 ${report.items.length - skipped.length} 项，跳过 ${skipped.length} 项${skipped.length > 0 ? `（${skipped.map((i) => `${i.target}：${i.reason ?? ''}`).join('；')}）` : ''}`)
     this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+    this.h.overview.changed()
     return { ok: true, report, failed }
   }
 }

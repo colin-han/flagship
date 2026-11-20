@@ -1,0 +1,154 @@
+/**
+ * 跨项目总览（TK-211）：主进程汇总各项目的看板与会话状态（只读），界面按项目分块显示，点击条目跳到对应项目的详情。
+ * 这里是主进程与界面共用的类型和纯函数（便于单测）。
+ */
+import type { Discussion, SessionRuntime, Task, TaskStatus } from './types'
+import type { WatcherView } from './watcher'
+import { isProjectHibernated } from './hibernate'
+
+/** 项目状态：运行中（有上下文且会话未全部休眠）/ 休眠 / 已关闭（本次运行没有打开或已关闭）。 */
+export type OverviewProjectState = 'running' | 'hibernated' | 'closed'
+
+export interface OverviewDiscussion {
+  id: string
+  title: string
+  /** 进入等待的时间（取 updatedAt，ISO） */
+  since: string
+}
+
+export interface OverviewTask {
+  id: string
+  title: string
+  status: TaskStatus
+  assignee?: string
+  updatedAt: string
+}
+
+export interface OverviewPending {
+  id: string
+  title: string
+  /** 开始等待派单的时间（ISO） */
+  since: string
+  /** 派单引擎给出的等待原因（D-32）；项目未运行时为"项目未运行，不派单" */
+  reason?: string
+}
+
+export interface OverviewSession {
+  name: string
+  role: string
+  status: SessionRuntime['status']
+  /** 异常说明：离线 / 失败 / 环境自检不一致 / 巡检告警原文 */
+  problem: string
+}
+
+export interface OverviewWatcher {
+  name: string
+  problem: string
+}
+
+export interface OverviewProject {
+  slug: string
+  name: string
+  state: OverviewProjectState
+  /** 等你回答：needs-user 的讨论 */
+  needsUser: OverviewDiscussion[]
+  /** 执行中：in_progress / review / rejected 的任务 */
+  active: OverviewTask[]
+  /** 待派单：todo 任务（最久的在前） */
+  pending: OverviewPending[]
+  /** 异常会话 */
+  sessions: OverviewSession[]
+  /** 未批准或出错的 watcher */
+  watchers: OverviewWatcher[]
+}
+
+export interface OverviewSnapshot {
+  projects: OverviewProject[]
+}
+
+const ACTIVE: ReadonlySet<TaskStatus> = new Set(['in_progress', 'review', 'rejected'])
+
+export const NOT_RUNNING_REASON = '项目未运行，不派单'
+
+/** 会话的异常说明；正常返回 undefined。被手动停止 / 禁用的会话离线不算异常。 */
+export function sessionProblem(s: Pick<SessionRuntime, 'status' | 'envOk' | 'alert'>, expectedOffline: boolean): string | undefined {
+  if (s.alert) return s.alert
+  if (s.status === 'failed') return '启动失败'
+  if (s.envOk === false) return '环境自检不一致'
+  if (s.status === 'offline' && !expectedOffline) return '离线'
+  return undefined
+}
+
+/** watcher 的问题说明：未批准 / 出错；已归档、已停用的不计。 */
+export function watcherProblem(w: Pick<WatcherView, 'config' | 'status'>): string | undefined {
+  if (w.config.archived || !w.config.enabled) return undefined
+  if (!w.config.approved) return '未批准，脚本未启动'
+  if (w.status.state === 'failed' || w.status.state === 'backoff') return `出错${w.status.lastError ? `：${w.status.lastError}` : ''}`
+  return undefined
+}
+
+export interface OverviewInput {
+  slug: string
+  name: string
+  /** 有项目上下文（本次运行打开过且未关闭） */
+  loaded: boolean
+  discussions: readonly Discussion[]
+  tasks: readonly Task[]
+  sessions: readonly SessionRuntime[]
+  /** 预期离线的会话名（手动停止 / 已禁用） */
+  expectedOffline: ReadonlySet<string>
+  watchers: readonly WatcherView[]
+  /** 派单等待原因：任务号 → 原因 */
+  waits: Readonly<Record<string, string>>
+}
+
+/** 由一个项目的看板与会话状态生成总览块。 */
+export function buildOverviewProject(i: OverviewInput): OverviewProject {
+  const state: OverviewProjectState = !i.loaded ? 'closed' : isProjectHibernated(i.sessions) ? 'hibernated' : i.sessions.every((s) => s.status === 'offline') ? 'closed' : 'running'
+  const needsUser = i.discussions
+    .filter((d) => d.status === 'needs-user')
+    .map((d) => ({ id: d.id, title: d.title, since: d.updatedAt }))
+    .sort((a, b) => a.since.localeCompare(b.since))
+  const active = i.tasks
+    .filter((t) => ACTIVE.has(t.status))
+    .map((t) => ({ id: t.id, title: t.title, status: t.status, ...(t.assignee ? { assignee: t.assignee } : {}), updatedAt: t.updatedAt }))
+  const pending = i.tasks
+    .filter((t) => t.status === 'todo')
+    .map((t) => {
+      const reason = state === 'closed' ? NOT_RUNNING_REASON : i.waits[t.id]
+      return { id: t.id, title: t.title, since: t.unassignedAt ?? t.createdAt, ...(reason ? { reason } : {}) }
+    })
+    .sort((a, b) => a.since.localeCompare(b.since))
+  // 已关闭的项目不期望会话在线：不报会话异常
+  const sessions =
+    state === 'closed'
+      ? []
+      : i.sessions.flatMap((s) => {
+          const problem = sessionProblem(s, i.expectedOffline.has(s.name))
+          return problem ? [{ name: s.name, role: s.role, status: s.status, problem }] : []
+        })
+  const watchers = i.watchers.flatMap((w) => {
+    const problem = watcherProblem(w)
+    return problem ? [{ name: w.name, problem }] : []
+  })
+  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, watchers }
+}
+
+/** 项目块里需要关注的条目数（等你回答 + 异常），用于排序与标记。 */
+export function attentionCount(p: OverviewProject): number {
+  return p.needsUser.length + p.sessions.length + p.watchers.length
+}
+
+/** 总览里项目的顺序：需要关注的在前，其次运行中 / 休眠 / 已关闭，同级按名称。 */
+export function sortOverview(projects: readonly OverviewProject[]): OverviewProject[] {
+  const rank: Record<OverviewProjectState, number> = { running: 0, hibernated: 1, closed: 2 }
+  return [...projects].sort((a, b) => Number(attentionCount(b) > 0) - Number(attentionCount(a) > 0) || rank[a.state] - rank[b.state] || a.name.localeCompare(b.name))
+}
+
+/** 等待 / 停滞时长的简短中文：不足 1 小时按分钟，不足 1 天按小时，否则按天。 */
+export function formatWait(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000))
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours} 小时` : `${Math.floor(hours / 24)} 天`
+}

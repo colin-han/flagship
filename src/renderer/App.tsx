@@ -8,6 +8,7 @@ import { RightPanel } from './components/RightPanel'
 import { DetailDrawer } from './components/DetailDrawer'
 import { NewProjectForm } from './components/NewProjectForm'
 import { ProjectSettings } from './components/ProjectSettings'
+import { OverviewPanel } from './components/OverviewPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
@@ -46,11 +47,13 @@ function Center(): React.JSX.Element {
   const newProjectOpen = useStore((s) => s.newProjectOpen)
   const projectSettingsOpen = useStore((s) => s.projectSettingsOpen)
   const settingsOpen = useStore((s) => s.settingsOpen)
+  const overviewOpen = useStore((s) => s.overviewOpen)
   const openNewProject = useStore((s) => s.openNewProject)
   const projectCount = useStore((s) => s.projects.length)
 
   if (settingsOpen) return <SettingsPanel />
   if (newProjectOpen) return <NewProjectForm />
+  if (overviewOpen) return <OverviewPanel />
   if (projectSettingsOpen && currentSlug !== null) return <ProjectSettings />
   if (currentSlug === null) {
     return (

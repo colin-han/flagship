@@ -95,6 +95,11 @@ export function isRoadmapKey(e: KeyLike, isMac: boolean): boolean {
   return (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyM'
 }
 
+/** ⇧⌘O（TK-211）：打开 / 关闭跨项目总览。主修饰键 + Shift，不带 ⌥ / ⌃。 */
+export function isOverviewKey(e: KeyLike, isMac: boolean): boolean {
+  return (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyO'
+}
+
 export type ShortcutEffect = { kind: 'focusMain' } | { kind: 'open'; ref: string; focus: boolean }
 
 /** 把动作落到具体效果：编号没有对应条目时返回 null（什么也不做）。 */

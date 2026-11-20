@@ -27,7 +27,7 @@ const STALL_THRESHOLD_MS: Partial<Record<TaskStatus, number>> = {
 }
 
 /** 任务自上次更新起经过的毫秒数；停滞则返回该值，否则 undefined。updatedAt 无法解析时视为未停滞。 */
-export function stalledForMs(t: Task, now: number): number | undefined {
+export function stalledForMs(t: Pick<Task, 'status' | 'updatedAt'>, now: number): number | undefined {
   const limit = STALL_THRESHOLD_MS[t.status]
   const updated = Date.parse(t.updatedAt)
   if (limit === undefined || Number.isNaN(updated)) return undefined

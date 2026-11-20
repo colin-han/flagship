@@ -6,6 +6,8 @@ export const IPC = {
   projectApplyFixes: 'flagship:projectApplyFixes',
   openProject: 'flagship:openProject',
   closeProject: 'flagship:closeProject',
+  getOverview: 'flagship:getOverview',
+  overviewJump: 'flagship:overviewJump',
   setProjectArchived: 'flagship:setProjectArchived',
   deleteProject: 'flagship:deleteProject',
   getSessions: 'flagship:getSessions',
@@ -139,6 +141,8 @@ export const IPC_PUSH = {
   projectClosed: 'flagship:push:projectClosed',
   /** 项目列表变化（关闭 / 归档 / 删除，TK-209）：各窗口重新拉取项目列表 */
   projectsChanged: 'flagship:push:projectsChanged',
+  /** 跨项目总览（TK-211）有变化：界面重新取快照 */
+  overviewChanged: 'flagship:push:overviewChanged',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
