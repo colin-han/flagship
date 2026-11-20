@@ -163,3 +163,35 @@ test('Roadmap 面板：自动进入开关与输入框发送（选中阶段 / 取
   await window.screenshot({ path: screenshotPath('25-roadmap-input') })
 })
 
+
+test('留言写一半任务进入 review：显示只读草稿，清除草稿后阻塞解除（TK-239）', async () => {
+  const { window } = app
+  const tasksDir = join(app.env.dataDir, 'projects', 'delta', 'tasks')
+  const seed = (status: string): string =>
+    ['---', 'id: "TK-2"', 'title: "留言草稿任务"', `status: "${status}"`, 'priority: "P2"', 'createdBy: "e2e"', 'createdAt: "2026-01-01T00:00:00.000Z"', 'updatedAt: "2026-01-01T00:00:00.000Z"', '---', '', '## 背景', '', 'e2e。', '', '## 进展记录', ''].join('\n')
+  // 用创建阶段触发一次看板刷新（新写的任务文件不会自己推送）
+  const refresh = async (title: string): Promise<void> => {
+    await window.evaluate((t) => (globalThis as unknown as { flagship: { createPhase(i: { title: string }): Promise<unknown> } }).flagship.createPhase({ title: t }), title)
+  }
+  writeFileSync(join(tasksDir, 'TK-2-draft-task.md'), seed('blocked')) // blocked：留言开放，且不会被派单引擎碰
+  await refresh('刷新一')
+  await window.locator('.task-item', { hasText: 'TK-2' }).click()
+  const drawer = window.locator('[data-testid="detail-drawer"]')
+  await expect(drawer).toBeVisible()
+  const input = drawer.locator('.drawer-reply textarea')
+  await input.fill('写到一半的留言')
+  await expect(window.locator('[data-restart-blocking="true"]')).not.toHaveCount(0)
+  // 任务进入 review：留言关闭
+  writeFileSync(join(tasksDir, 'TK-2-draft-task.md'), seed('review'))
+  await refresh('刷新二')
+  await expect(drawer.locator('[data-testid="comment-closed"]')).toBeVisible({ timeout: 20_000 })
+  // 草稿仍在（只读）、阻塞仍在，两个按钮可用
+  await expect(drawer.locator('[data-testid="closed-comment-draft-text"]')).toHaveText('写到一半的留言')
+  await expect(drawer.locator('[data-restart-blocking="true"]')).toHaveCount(1)
+  await expect(drawer.getByRole('button', { name: '复制并清除' })).toBeVisible()
+  await window.screenshot({ path: screenshotPath('26-closed-comment-draft') })
+  await drawer.locator('[data-testid="closed-draft-clear"]').click()
+  await expect(drawer.locator('[data-testid="closed-comment-draft"]')).toHaveCount(0)
+  await expect(window.locator('[data-restart-blocking="true"]')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('27-closed-comment-cleared') })
+})
