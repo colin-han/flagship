@@ -13,6 +13,8 @@ import {
   parseProfileText,
   profileToText,
   secretStatus,
+  secretWrites,
+  splitPastedSecrets,
   terminalFontOf
 } from '../../src/renderer/settingsLogic'
 
@@ -92,7 +94,7 @@ describe('env profile 文本', () => {
     expect(parseProfileText({ set: '# c\n\nA=1\n', clear: '\n', secrets: '' })).toEqual({ profile: { set: { A: '1' }, clear: [], secretKeys: [] } })
   })
   it('格式错误与重复键被拒绝', () => {
-    expect(parseProfileText({ set: 'novalue', clear: '', secrets: '' })).toEqual({ error: '设置值格式应为 KEY=value：novalue' })
+    expect(parseProfileText({ set: 'novalue', clear: '', secrets: '' })).toEqual({ error: '设置值第 1 行格式应为 KEY=value' })
     expect(parseProfileText({ set: '=x', clear: '', secrets: '' })).toHaveProperty('error')
     expect(parseProfileText({ set: 'A=1\nA=2', clear: '', secrets: '' })).toEqual({ error: '变量 A 重复' })
   })
@@ -202,5 +204,62 @@ describe('模型 context 上限与价格文本（D-31）', () => {
     expect(parsePrices('x = 1 -2')).toHaveProperty('error')
     expect(parsePrices('x = 1 2 EUR')).toHaveProperty('error')
     expect(parsePrices('x = a b')).toHaveProperty('error')
+  })
+})
+
+describe('profile 密钥变量不回显、不入设置（TK-206）', () => {
+  const TOKEN = 'sk-abc123SECRETtoken'
+  const text = (secrets: string, clear = ''): Parameters<typeof parseProfileText>[0] => ({ set: '', clear, secrets })
+
+  it('密钥变量框误填 KEY=value：报错只提变量名，错误里没有值', () => {
+    const r = parseProfileText(text(`ANTHROPIC_AUTH_TOKEN=${TOKEN}`))
+    expect(r).toEqual({ error: '密钥变量只写变量名 ANTHROPIC_AUTH_TOKEN，值请填在下方密钥框' })
+    expect(JSON.stringify(r)).not.toContain(TOKEN)
+  })
+
+  it('不是合法变量名的行（含整行就是 token）：只报行号，不带内容', () => {
+    for (const bad of [TOKEN.replace('sk-', 'sk-'), 'a b', '1ABC', `=${TOKEN}`, `bad-name=${TOKEN}`]) {
+      const r = parseProfileText(text(`OK\n${bad}`))
+      expect(r).toHaveProperty('error')
+      expect(JSON.stringify(r)).not.toContain(TOKEN)
+      expect(JSON.stringify(r)).not.toContain(bad)
+    }
+    expect(parseProfileText(text(TOKEN))).toEqual({ error: '密钥变量第 1 行不是合法的变量名（字母、数字、下划线，不以数字开头）' })
+  })
+
+  it('置空变量同样校验；设置值的报错不回显这一行', () => {
+    const c = parseProfileText(text('', `X=${TOKEN}`))
+    expect(c).toEqual({ error: '置空变量只写变量名 X，这里不需要值' })
+    expect(JSON.stringify(c)).not.toContain(TOKEN)
+    const s = parseProfileText({ set: TOKEN, clear: '', secrets: '' })
+    expect(s).toEqual({ error: '设置值第 1 行格式应为 KEY=value' })
+    expect(JSON.stringify(parseProfileText({ set: `bad key=${TOKEN}`, clear: '', secrets: '' }))).not.toContain(TOKEN)
+  })
+
+  it('合法变量名正常解析', () => {
+    expect(parseProfileText(text('ANTHROPIC_AUTH_TOKEN\nB_2', 'ANTHROPIC_API_KEY'))).toEqual({ profile: { set: {}, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'B_2'] } })
+  })
+
+  it('secretStatus 展示：不合法的行不原样显示，KEY=value 只显示 KEY=***，且视为未配置', () => {
+    const st = secretStatus({ set: {}, clear: [], secretKeys: [`ANTHROPIC_AUTH_TOKEN=${TOKEN}`, TOKEN, 'OK'] }, ['ANTHROPIC_AUTH_TOKEN', 'OK'])
+    expect(st).toEqual([
+      { key: 'ANTHROPIC_AUTH_TOKEN=***', present: false },
+      { key: '（不合法的变量名，内容已隐藏）', present: false },
+      { key: 'OK', present: true }
+    ])
+    expect(JSON.stringify(st)).not.toContain(TOKEN)
+  })
+
+  it('粘贴 KEY=value 自动拆分：KEY 留在框里，value 取出；其余行原样保留', () => {
+    const r = splitPastedSecrets(`ANTHROPIC_AUTH_TOKEN=${TOKEN}\nB\nC=\nbad line`)
+    expect(r.text).toBe('ANTHROPIC_AUTH_TOKEN\nB\nC\nbad line')
+    expect(r.values).toEqual({ ANTHROPIC_AUTH_TOKEN: TOKEN })
+    expect(r.moved).toBe(1)
+    expect(r.text).not.toContain(TOKEN)
+    expect(splitPastedSecrets('A\nB')).toEqual({ text: 'A\nB', values: {}, moved: 0 })
+  })
+
+  it('secretWrites：只写仍在列表里且非空的值（去首尾空白）', () => {
+    expect(secretWrites(['A', 'B', 'C'], { A: ' v1 ', B: '  ', D: 'gone' })).toEqual([['A', 'v1']])
   })
 })
