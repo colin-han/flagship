@@ -928,3 +928,20 @@ button, select, textarea { font: inherit; color: inherit; }
 .roadmap-target { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
 .roadmap-exchanges { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; font-size: 12px; }
 .roadmap-exchange { display: flex; flex-direction: column; gap: 1px; }
+
+/* 主入口时间线工具条：搜索与过滤（TK-212） */
+.timeline-toolbar { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08)); }
+.timeline-toolbar-row { display: flex; align-items: center; gap: 6px; }
+.timeline-search { flex: 1; min-width: 0; max-width: 360px; font-size: 13px; padding: 4px 8px; }
+.timeline-hit-count { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.timeline-filter { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.timeline-filter-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.timeline-filter-label { color: var(--text-dim); margin-right: 4px; }
+.timeline-filter .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border, rgba(255, 255, 255, 0.12)); cursor: pointer; user-select: none; }
+.timeline-filter .chip input { margin: 0; }
+.timeline-filter .chip.on { border-color: var(--accent, #4a8cff); background: rgba(74, 140, 255, 0.15); }
+.timeline-unread { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 12px; }
+.timeline-more { display: block; width: 100%; padding: 6px; margin-bottom: 6px; font-size: 12px; color: var(--text-dim); background: none; border: 1px dashed var(--border, rgba(255, 255, 255, 0.12)); border-radius: 6px; cursor: pointer; }
+.event.search-hit { box-shadow: inset 3px 0 0 rgba(255, 200, 60, 0.55); }
+.event.search-current { box-shadow: inset 3px 0 0 #ffc83c; background: rgba(255, 200, 60, 0.1); }
+.event mark { background: rgba(255, 200, 60, 0.45); color: inherit; border-radius: 2px; }
