@@ -4,11 +4,13 @@ import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
+import { PreflightPanel } from './PreflightPanel'
+import type { PreflightItem } from '@shared/projectPreflight'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { isWorker } from '@shared/roles'
 import { MODEL_PRESETS } from '@shared/modelName'
 import { defaultModelOf } from '../settingsLogic'
-import { buildProjectConfig, errMsg, missingReason, nextFormState, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
+import { buildProjectConfig, errMsg, missingReason, nextFormState, preflightBlockReason, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
@@ -38,6 +40,7 @@ export function NewProjectForm(): React.JSX.Element {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmBranch, setConfirmBranch] = useState<string | null>(null)
+  const [preflight, setPreflight] = useState<PreflightItem[] | null>(null)
   const rootSeq = useRef(0)
   // 填了内容还没创建，或正在创建：新版本安装后的自动重启会等待。
   const dirty = submitting || [form.name, form.slug, form.repoPath, form.goal].some((v) => v.trim() !== '')
@@ -84,7 +87,7 @@ export function NewProjectForm(): React.JSX.Element {
 
   const slugInvalid = form.slug !== '' && !SLUG_RE.test(form.slug)
   const slugEmpty = form.name.trim() !== '' && form.slug === ''
-  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : missingReason(form)
+  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : (missingReason(form) ?? preflightBlockReason(preflight))
   const ready = reason === null
 
   const run = async (createBranch: boolean): Promise<void> => {
@@ -149,6 +152,7 @@ export function NewProjectForm(): React.JSX.Element {
         <span>主工作分支</span>
         <input value={form.mainBranch} onChange={(e) => patch({ mainBranch: e.target.value })} disabled={submitting} />
       </label>
+      <PreflightPanel form={form} disabled={submitting} onItems={setPreflight} onPickMainBranch={(mainBranch) => patch({ mainBranch })} />
       <label>
         <span>发布分支（选填）</span>
         <ReleaseBranchSelect repoPath={form.repoPath} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />

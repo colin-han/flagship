@@ -1,7 +1,11 @@
+import { promises as fs } from 'node:fs'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
+import { applyFixes, runPreflight, type PreflightDeps } from '../project/preflight'
+import type { PreflightItem } from '../../shared/projectPreflight'
+import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import { defaultWorktreeRoot, validateSlug } from '../store/projectStore'
@@ -10,7 +14,7 @@ import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -22,6 +26,45 @@ export class ProjectLifecycleService {
 
   listProjects(): Promise<ProjectConfig[]> {
     return this.h.store.list()
+  }
+
+  private claudeCache: { at: number; value: { available: boolean; loggedIn?: boolean; detail?: string } } | undefined
+
+  private preflightDeps(repoPath: string): PreflightDeps {
+    return {
+      usedBy: async () => {
+        const real = await fs.realpath(repoPath).catch(() => repoPath)
+        const out: Array<{ slug: string; name: string }> = []
+        for (const p of await this.h.store.list()) {
+          if (p.repoPath === repoPath || (await fs.realpath(p.repoPath).catch(() => p.repoPath)) === real) out.push({ slug: p.slug, name: p.name })
+        }
+        return out
+      },
+      // claude 探测会发一次真实请求：缓存 5 分钟，输入路径时反复预检不重复探测。
+      claude: async () => {
+        const c = this.claudeCache
+        if (c && Date.now() - c.at < 5 * 60_000) return c.value
+        let value: { available: boolean; loggedIn?: boolean; detail?: string }
+        try {
+          const r = await this.h.probeProfile('claude-official')
+          value = { available: true, loggedIn: r.ok, ...(r.detail ? { detail: r.detail } : {}) }
+        } catch (e) {
+          value = { available: false, detail: errMsg(e) }
+        }
+        this.claudeCache = { at: Date.now(), value }
+        return value
+      }
+    }
+  }
+
+  /** 新建项目预检（只读）。 */
+  projectPreflight(req: PreflightRequest): Promise<PreflightItem[]> {
+    return runPreflight(req, this.preflightDeps(req.repoPath))
+  }
+
+  /** 执行用户勾选的修复；不提交、不推送。 */
+  projectApplyFixes(req: ApplyFixesRequest): Promise<string[]> {
+    return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, this.preflightDeps(req.repoPath))
   }
 
   defaultWorktreeRoot(repo: string): string {

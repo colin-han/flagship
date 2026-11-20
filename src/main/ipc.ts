@@ -126,6 +126,11 @@ const createProjectOpts = z
   .strict()
   .optional()
 const name = z.string().min(1).max(200)
+const branchName = z.string().min(1).max(200).refine((b) => !b.startsWith('-'), '分支名不能以 - 开头')
+const preflightRequest = z
+  .object({ repoPath: absPath, mainBranch: branchName, releaseBranch: z.string().trim().max(200).optional(), worktreeRoot: absPath, name: z.string().max(200).optional() })
+  .strict()
+const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(4), base: branchName.optional() }).strict()
 const text = z.string().min(1).max(MAX_TEXT)
 const misdirectHit = z.object({ slug: z.string().min(1).max(100), name: z.string().max(200), term: z.string().max(200) }).strict()
 const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
@@ -166,6 +171,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     validateSlug(parsed.slug)
     return c.createProject(e.sender.id, parsed, parse(createProjectOpts, opts ?? undefined, 'opts'))
   })
+  handle(IPC.projectPreflight, (_e, req: unknown) => c.projectPreflight(parse(preflightRequest, req, 'req')))
+  handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
   handle(IPC.getSessions, (e) => c.getSessions(e.sender.id))
   handle(IPC.sessionAction, (e, r: unknown, a: unknown) =>

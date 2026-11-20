@@ -6,6 +6,7 @@ import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibe
 import type { CreateProjectResult } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
 import { parseKeywordText } from '@shared/crossProject'
+import type { PreflightFixId, PreflightItem, PreflightLevel } from '@shared/projectPreflight'
 
 /** 与主进程 projectStore 的 slug 规则一致，仅用于即时反馈。 */
 export const SLUG_RE = /^[a-z][a-z0-9-]{1,30}$/
@@ -183,4 +184,31 @@ export function applyStartupIntent(hash: string, hasProject: boolean, openNewPro
   if (hash !== NEW_PROJECT_HASH || hasProject) return false
   openNewProject()
   return true
+}
+
+// ---- 预检（TK-210） ----
+
+export const PREFLIGHT_ICON: Record<PreflightLevel, string> = { ok: '✓', warn: '⚠', error: '✗' }
+
+/** 预检依赖的表单字段：任一变化就重新预检。仓库路径为空时不预检（返回 null）。 */
+export function preflightRequestOf(form: NewProjectFormValues): { repoPath: string; mainBranch: string; releaseBranch?: string; worktreeRoot: string; name?: string } | null {
+  const repoPath = form.repoPath.trim()
+  const mainBranch = form.mainBranch.trim()
+  if (repoPath === '' || !repoPath.startsWith('/') || mainBranch === '' || form.worktreeRoot.trim() === '') return null
+  const rel = form.releaseBranch?.trim()
+  return { repoPath, mainBranch, ...(rel ? { releaseBranch: rel } : {}), worktreeRoot: form.worktreeRoot.trim(), ...(form.name.trim() ? { name: form.name.trim() } : {}) }
+}
+
+/** 勾选的修复 id（默认全选，skipped 里的取消勾选）。 */
+export function selectedFixes(items: PreflightItem[], skipped: ReadonlySet<PreflightFixId>): PreflightFixId[] {
+  return items.flatMap((i) => (i.fix && !skipped.has(i.fix.id) ? [i.fix.id] : []))
+}
+
+/**
+ * 预检对"创建"按钮的影响：存在未解决的 ✗ 时返回原因（可一键补全的 ✗ 也要先补全或改选）。
+ * 预检还没结果（null）或只有 ⚠ 时不阻止——createProject 里还有最后一道校验。
+ */
+export function preflightBlockReason(items: PreflightItem[] | null): string | null {
+  const bad = items?.find((i) => i.level === 'error')
+  return bad ? `预检未通过：${bad.title}` : null
 }

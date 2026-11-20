@@ -631,6 +631,8 @@ export class AppController {
   relativizeIconFile(...a: Parameters<ProjectIconService['relativizeIconFile']>): ReturnType<ProjectIconService['relativizeIconFile']> { return this.projectIcons.relativizeIconFile(...a) }
   listProjects(...a: Parameters<ProjectLifecycleService['listProjects']>): ReturnType<ProjectLifecycleService['listProjects']> { return this.lifecycle.listProjects(...a) }
   defaultWorktreeRoot(...a: Parameters<ProjectLifecycleService['defaultWorktreeRoot']>): ReturnType<ProjectLifecycleService['defaultWorktreeRoot']> { return this.lifecycle.defaultWorktreeRoot(...a) }
+  projectPreflight(...a: Parameters<ProjectLifecycleService['projectPreflight']>): ReturnType<ProjectLifecycleService['projectPreflight']> { return this.lifecycle.projectPreflight(...a) }
+  projectApplyFixes(...a: Parameters<ProjectLifecycleService['projectApplyFixes']>): ReturnType<ProjectLifecycleService['projectApplyFixes']> { return this.lifecycle.projectApplyFixes(...a) }
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }
