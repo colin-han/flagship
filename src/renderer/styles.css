@@ -801,6 +801,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .event-md .markdown > :first-child { margin-top: 0; }
 .event-md .markdown > :last-child { margin-bottom: 0; }
 .composer .send-hint { font-size: 13px; opacity: 0.85; }
+.drawer-reply .send-hint, .dform-actions .send-hint { font-size: 12px; opacity: 0.85; margin-left: 2px; }
 .event-md .markdown p { white-space: pre-wrap; }
 
 /* 快捷键提示（TK-154 / TK-175）：浮层，始终挂载，用 opacity 显隐——出现 / 消失都不占布局空间。

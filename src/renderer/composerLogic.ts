@@ -43,34 +43,64 @@ export function syncAttachments<T extends { n: number }>(text: string, attachmen
 /** 消息内的下一个编号：只增不减（删掉 #1 后新图是 #3 而不是复用 #1，避免占位符与附件错位）。 */
 export const nextImageNumber = (issued: number): number => issued + 1
 
-/** 主入口输入框占位文字：写明目标项目，防止发错项目（TK-135）；Enter 换行、Cmd+Enter 发送、支持 Markdown（TK-150）。 */
+/** 主入口输入框占位文字：写明目标项目，防止发错项目（TK-135）；Enter 发送、Shift+Enter 换行、支持 Markdown（TK-150 / TK-255）。 */
 export const composerPlaceholder = (projectName: string | undefined): string =>
-  projectName ? `发给 ${projectName} 的消息…（支持 Markdown，@ 指名会话，Cmd+Enter 发送）` : '对团队说点什么（支持 Markdown，@ 指名会话，Cmd+Enter 发送）'
+  projectName
+    ? `发给 ${projectName} 的消息…（支持 Markdown，@ 指名会话，Enter 发送，Shift+Enter 换行）`
+    : '对团队说点什么（支持 Markdown，@ 指名会话，Enter 发送，Shift+Enter 换行）'
 
-export const SEND_BUTTON_TITLE = '发送（Cmd+Enter）'
-/** 发送按钮上的快捷键图标（TK-169）：⌘ 与 ↩，一行显示。 */
-export const SEND_BUTTON_KEYS = '⌘↩'
+/**
+ * 多行模式（TK-255）：输入内容里含换行就是多行模式（Shift+Enter 或粘贴多行文本进入；删光换行或发送后清空即回到单行模式）。
+ * 不另存隐藏状态，草稿恢复后模式自然一致。
+ */
+export const isMultiline = (value: string): boolean => value.includes('\n')
+
+/** 当前平台是否 macOS（决定提示里写 ⌘ 还是 Ctrl）。 */
+export const isMacPlatform = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+
+/** 发送按钮上的按键图标（TK-255）：单行模式 ↵（Enter 发送），多行模式 ⌘↵（非 mac 为 Ctrl↵）。 */
+export function sendKeyHint(value: string, mac: boolean): string {
+  if (!isMultiline(value)) return '↵'
+  return mac ? '⌘↵' : 'Ctrl↵'
+}
+
+/** 发送按钮的 tooltip：说明当前模式的规则。label 为按钮动作名（发送 / 留言 / 提交答复）。 */
+export function sendButtonTitle(value: string, mac: boolean, label = '发送'): string {
+  const mod = mac ? '⌘Enter' : 'Ctrl+Enter'
+  return isMultiline(value) ? `${mod} ${label}（多行模式：Enter 换行）` : `Enter ${label}，Shift+Enter 换行（${mod} 也可${label}）`
+}
 
 export interface ComposerKey {
   key: string
   metaKey: boolean
   ctrlKey: boolean
+  shiftKey: boolean
   /** 输入法组合中（isComposing 或 keyCode 229） */
   composing: boolean
 }
 
+/** 从 React 键盘事件取出 {@link ComposerKey}（输入法组合中的判定集中在这里）。 */
+export function composerKeyOf(e: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; keyCode: number; nativeEvent: { isComposing: boolean } }): ComposerKey {
+  return { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, composing: e.nativeEvent.isComposing || e.keyCode === 229 }
+}
+
 /**
- * 主入口输入框 Enter / Tab 的处理（TK-150）：
+ * 输入框的按键规则（TK-150 / TK-255）：
  * - 输入法组合中一律忽略（选词的 Enter 不算发送）；
- * - @ 选择列表打开时 Enter / Tab 选中候选项；
- * - Cmd+Enter（Windows / Linux 为 Ctrl+Enter）发送；
- * - 其余（含单独的 Enter）保持默认：Enter 插入换行。
+ * - @ 选择列表打开时 Enter / Tab 选中候选项（pick）；
+ * - ⌘Enter（Windows / Linux 为 Ctrl+Enter）在两种模式下都发送；
+ * - 单行模式：Enter 发送，内容为空时 Enter 什么也不做（swallow，避免空输入框被换行带入多行模式）；Shift+Enter 保持默认（插入换行，随即进入多行模式）；
+ * - 多行模式：Enter 与 Shift+Enter 都保持默认（插入换行）；
+ * - 其余按键保持默认。
+ * value 为当前输入内容（用来判定模式与是否为空）。
  */
-export function composerKeyAction(e: ComposerKey, pickerOpen: boolean): 'ignore' | 'pick' | 'send' | 'default' {
+export function composerKeyAction(e: ComposerKey, pickerOpen: boolean, value: string): 'ignore' | 'pick' | 'send' | 'swallow' | 'default' {
   if (e.composing) return 'ignore'
   if (pickerOpen && (e.key === 'Enter' || e.key === 'Tab')) return 'pick'
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return 'send'
-  return 'default'
+  if (e.key !== 'Enter') return 'default'
+  if (e.metaKey || e.ctrlKey) return 'send'
+  if (e.shiftKey || isMultiline(value)) return 'default'
+  return value.trim() === '' ? 'swallow' : 'send'
 }
 
 /** 输入框随内容增高，最多 maxLines 行：返回应设置的像素高度与是否需要滚动。 */

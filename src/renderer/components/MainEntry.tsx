@@ -15,7 +15,7 @@ import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { autoGrowHeight, composerKeyAction, composerPlaceholder, SEND_BUTTON_KEYS, SEND_BUTTON_TITLE, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { autoGrowHeight, composerKeyAction, composerKeyOf, composerPlaceholder, isMacPlatform, sendButtonTitle, sendKeyHint, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
 import { canMoveInput, movedInputs } from '@shared/moveInput'
 import { isReplyable, replyIndex, replyToOf } from '@shared/reply'
 import { ProjectIconView } from './ProjectIconView'
@@ -709,7 +709,7 @@ export function MainEntry(): React.JSX.Element {
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
-            const action = composerKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, composing: false }, pickerOpen)
+            const action = composerKeyAction(composerKeyOf(e), pickerOpen, draft)
             if (pickerOpen) {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault()
@@ -727,17 +727,19 @@ export function MainEntry(): React.JSX.Element {
                 return
               }
             }
-            // Enter 换行（默认行为），Cmd/Ctrl+Enter 发送（TK-150）
+            // 单行模式 Enter 发送；Shift+Enter 换行并进入多行模式，多行模式下 Enter 换行、⌘/Ctrl+Enter 发送（TK-255）
             if (action === 'send') {
               e.preventDefault()
               void submit()
+            } else if (action === 'swallow') {
+              e.preventDefault()
             }
           }}
         />
-        <button type="button" className="btn primary" title={SEND_BUTTON_TITLE} disabled={sending || !draft.trim()} onClick={() => void submit()}>
+        <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform())} disabled={sending || !draft.trim()} onClick={() => void submit()}>
           {project ? <ProjectIconView project={project} size={32} /> : null}
           <span className="send-label">
-            发送 <span className="send-hint">{SEND_BUTTON_KEYS}</span>
+            发送 <span className="send-hint" data-testid="send-hint">{sendKeyHint(draft, isMacPlatform())}</span>
           </span>
         </button>
       </div>
