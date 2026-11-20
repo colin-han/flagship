@@ -82,6 +82,8 @@ export interface SessionManagerDeps {
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
+/** 自检结果：mismatches 值不对；missing 漏报；expected 应上报的完整变量名单（只有名字）。 */
+export type HelloResult = { ok: boolean; mismatches: string[]; missing: string[]; expected: string[] }
 
 const ACTOR = 'flagship'
 /** start() 之后会话出现在 listAlive 之前允许停留在 starting 的最长时间。 */
@@ -995,30 +997,43 @@ export class SessionManager extends EventEmitter {
 
   // ---- env self-check ----
 
-  recordHello(sessionName: string, report: EnvReport): { ok: boolean; mismatches: string[] } {
+  /**
+   * 环境自检。区分两类问题：
+   * - mismatches：上报了但值不对（清除名单里的键是 set，或 setKeys 里的键不是 set）→ 记事件、标 envOk=false；
+   * - missing：根本没上报（恢复的会话沿用旧检查命令，名单后来变长了）→ 不记事件、不改 envOk，
+   *   由调用方（session_hello）把缺的键名与完整名单返回给 agent 补报。
+   * 只含键名，不含任何值。
+   */
+  recordHello(sessionName: string, report: EnvReport): HelloResult {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) throw new Error(`未知的会话：${sessionName}`)
     const cfg = this.configOf(rt.role)
     const spec = profileSpec(cfg.envProfile)
     if (!spec) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${sessionName}）`)
     const mismatches: string[] = []
+    const missing: string[] = []
     for (const k of spec.clear) {
       const v = report.env[k]
-      if (v !== 'empty' && v !== 'unset') mismatches.push(k)
+      if (v === undefined) missing.push(k)
+      else if (v !== 'empty' && v !== 'unset') mismatches.push(k)
     }
     for (const k of spec.setKeys) {
-      if (report.env[k] !== 'set') mismatches.push(k)
+      const v = report.env[k]
+      if (v === undefined) missing.push(k)
+      else if (v !== 'set') mismatches.push(k)
     }
-    const ok = mismatches.length === 0
-    rt.envOk = ok
+    const ok = mismatches.length === 0 && missing.length === 0
     rt.reportedModel = report.model
-    if (!ok) {
+    if (mismatches.length > 0) {
+      rt.envOk = false
       // 只列键名，不含任何值。
       void this.logEvent('session_env_mismatch', sessionName, `会话 ${sessionName} 环境自检不一致：${mismatches.join(', ')}`).catch(
         (e: unknown) => console.error('[SessionManager] 写入 session_env_mismatch 事件失败：', errMsg(e))
       )
+    } else if (missing.length === 0) {
+      rt.envOk = true
     }
     this.emitChange()
-    return { ok, mismatches }
+    return { ok, mismatches, missing, expected: [...spec.clear, ...spec.setKeys] }
   }
 }

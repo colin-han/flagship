@@ -73,7 +73,7 @@ const sessions = {
   ],
   recordHello: (session: string, r: { model: string }) => {
     hellos.push({ session, model: r.model })
-    return { ok: true, mismatches: [] }
+    return { ok: true, mismatches: [], missing: [], expected: [] }
   }
 } as unknown as SessionManager
 
