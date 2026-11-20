@@ -6,7 +6,6 @@ import {
   auxTargets,
   createHintTracker,
   hintsVisible,
-  isOverviewKey,
   numberMap,
   primaryTargets,
   resolveShortcut,
@@ -198,21 +197,10 @@ describe('createHintTracker：按下修饰键立即显示（TK-175）', () => {
   })
 })
 
-describe('isOverviewKey（TK-211，⇧⌘O 跨项目总览）', () => {
-  const key = (o: Partial<{ code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }>) => ({ code: 'KeyO', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o })
-  it('macOS：⇧⌘O 命中；缺 Shift、带 ⌥ / ⌃ 都不命中', () => {
-    expect(isOverviewKey(key({ metaKey: true, shiftKey: true }), true)).toBe(true)
-    expect(isOverviewKey(key({ metaKey: true }), true)).toBe(false)
-    expect(isOverviewKey(key({ metaKey: true, shiftKey: true, altKey: true }), true)).toBe(false)
-    expect(isOverviewKey(key({ metaKey: true, shiftKey: true, ctrlKey: true }), true)).toBe(false)
-    expect(isOverviewKey(key({ metaKey: true, shiftKey: true, code: 'KeyM' }), true)).toBe(false)
-  })
-  it('其他平台：⇧Ctrl+O 命中', () => {
-    expect(isOverviewKey(key({ ctrlKey: true, shiftKey: true }), false)).toBe(true)
-    expect(isOverviewKey(key({ metaKey: true, shiftKey: true }), false)).toBe(false)
-  })
-  it('已在注册表登记，且不与其他快捷键的按键重复', () => {
+describe('总览快捷键（TK-252，⇧⌘O 打开总览窗口）', () => {
+  it('已在注册表登记并带菜单 accelerator，不与其他快捷键的按键重复', () => {
     expect(shortcutKeys('overview')).toBe('⇧⌘O')
+    expect(SHORTCUTS.find((s) => s.id === 'overview')?.accelerator).toBe('CmdOrCtrl+Shift+O')
     expect(SHORTCUTS.filter((s) => s.keys === '⇧⌘O')).toHaveLength(1)
   })
 })

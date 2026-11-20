@@ -2,7 +2,7 @@ import type { ProjectIcon } from './projectIcon'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
 import type { MisdirectCheck } from './misdirectCheck'
-import type { Clarity, Complexity, WorkerTier } from './dispatchRules'
+import type { TaskLevel, WorkerTier } from './dispatchRules'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -12,7 +12,7 @@ export interface SessionConfig {
   envProfile: string
   /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置）；'watcher'：监视型会话（TK-120），不取任务，只处理 watch 脚本输出的批次 */
   kind?: 'worker' | 'watcher'
-  /** worker 模型档位（D-32）；缺省按模型自动推断 */
+  /** worker 档位（D-40：H / M / L）；缺省按模型自动推断。旧配置的 economy / standard / strong 读取时迁移 */
   tier?: WorkerTier
   /** context 上限（tokens，100k–模型窗口）：触达时由 Claude Code 自动压缩；缺省 = 不限制（TK-95） */
   contextLimit?: number
@@ -151,12 +151,8 @@ export interface Task {
   priority: Priority
   createdBy: string
   assignee?: string
-  /** 复杂度（D-32）：缺省按 medium */
-  complexity?: Complexity
-  /** 确定性（D-32）：缺省按 clear */
-  clarity?: Clarity
-  /** 用户在等（D-32）：expedite 且 complexity=low 走快速通道 */
-  expedite?: boolean
+  /** 难度级别（D-40）：1 最难、5 最简单；存量任务读取时由 complexity / clarity 换算，都没填按 3 */
+  level?: TaskLevel
   /** app 派单的时间（ISO）；worker 用 task_claim 确认后写 confirmedAt，2 分钟内没确认 / 没动静则收回 */
   dispatchedAt?: string
   confirmedAt?: string
@@ -211,9 +207,8 @@ export interface ConfigTarget {
 export interface SchedulerTaskTemplate {
   title: string
   priority: Priority
-  complexity?: Complexity
-  clarity?: Clarity
-  expedite?: boolean
+  /** 难度级别（D-40）；旧模板的 complexity / clarity 读取时换算 */
+  level?: TaskLevel
 }
 /**
  * 计划任务（S-n）：按 cron 到点新建一个普通任务。

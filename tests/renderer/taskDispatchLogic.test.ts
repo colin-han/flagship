@@ -1,38 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { buildDispatchPatch, canEditDispatch, fastLaneText, formOfDispatch, minTierText } from '../../src/renderer/taskDispatchLogic'
+import { buildDispatchPatch, canEditDispatch, formOfDispatch, levelTiersText } from '../../src/renderer/taskDispatchLogic'
 
 const task = (over: Partial<Task> = {}): Task => ({ id: 'TK-1', title: 't', status: 'todo', priority: 'P1', createdBy: 'x', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', body: '', ...over })
 
-describe('任务详情的派单要求编辑（D-32 / TK-204）', () => {
-  it('缺省按 中 · 明确 · 非 expedite', () => {
-    expect(formOfDispatch(task())).toEqual({ complexity: 'medium', clarity: 'clear', expedite: false })
-    expect(formOfDispatch(task({ complexity: 'low', clarity: 'judgment', expedite: true }))).toEqual({ complexity: 'low', clarity: 'judgment', expedite: true })
+describe('任务详情的级别编辑（D-40）', () => {
+  it('缺省按 3 级', () => {
+    expect(formOfDispatch(task())).toEqual({ level: 3 })
+    expect(formOfDispatch(task({ level: 1 }))).toEqual({ level: 1 })
   })
 
   it('补丁只含变化项；没改动为空', () => {
-    const t = task({ complexity: 'low' })
+    const t = task({ level: 5 })
     expect(buildDispatchPatch(t, formOfDispatch(t))).toEqual({})
-    expect(buildDispatchPatch(t, { complexity: 'high', clarity: 'clear', expedite: true })).toEqual({ complexity: 'high', expedite: true })
-    expect(buildDispatchPatch(task({ expedite: true }), { complexity: 'medium', clarity: 'clear', expedite: false })).toEqual({ expedite: false })
+    expect(buildDispatchPatch(t, { level: 2 })).toEqual({ level: 2 })
     // 没声明过的任务改回默认值不产生补丁
-    expect(buildDispatchPatch(task(), { complexity: 'medium', clarity: 'clear', expedite: false })).toEqual({})
+    expect(buildDispatchPatch(task(), { level: 3 })).toEqual({})
   })
 
-  it('最低档位随表单变化（复杂度 × 确定性矩阵）', () => {
-    expect(minTierText({ complexity: 'low', clarity: 'clear' })).toBe('经济档')
-    expect(minTierText({ complexity: 'low', clarity: 'judgment' })).toBe('标准档')
-    expect(minTierText({ complexity: 'medium', clarity: 'clear' })).toBe('标准档')
-    expect(minTierText({ complexity: 'medium', clarity: 'judgment' })).toBe('强档')
-    expect(minTierText({ complexity: 'high', clarity: 'clear' })).toBe('强档')
-  })
-
-  it('快速通道提示：P0；expedite + low；expedite 但复杂度不是 low 时提醒不生效', () => {
-    const f = { complexity: 'low', clarity: 'clear', expedite: true } as const
-    expect(fastLaneText('P0', { ...f, expedite: false })).toContain('P0')
-    expect(fastLaneText('P1', f)).toContain('快速通道')
-    expect(fastLaneText('P1', { ...f, complexity: 'high' })).toContain('才生效')
-    expect(fastLaneText('P1', { ...f, expedite: false })).toBeUndefined()
+  it('可接档位随级别变化', () => {
+    expect(levelTiersText({ level: 1 })).toBe('H 档')
+    expect(levelTiersText({ level: 2 })).toBe('H / M 档')
+    expect(levelTiersText({ level: 3 })).toBe('M 档')
+    expect(levelTiersText({ level: 4 })).toBe('M / L 档')
+    expect(levelTiersText({ level: 5 })).toBe('L 档')
   })
 
   it('已收尾的任务不能改', () => {

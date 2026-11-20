@@ -467,6 +467,9 @@ export class AppController {
   openCostWindow(...a: Parameters<WindowStateService['openCostWindow']>): ReturnType<WindowStateService['openCostWindow']> { return this.windowState.openCostWindow(...a) }
   setCostWindowGeometry(...a: Parameters<WindowStateService['setCostWindowGeometry']>): ReturnType<WindowStateService['setCostWindowGeometry']> { return this.windowState.setCostWindowGeometry(...a) }
   costWindowToRestore(...a: Parameters<WindowStateService['costWindowToRestore']>): ReturnType<WindowStateService['costWindowToRestore']> { return this.windowState.costWindowToRestore(...a) }
+  openOverviewWindow(...a: Parameters<WindowStateService['openOverviewWindow']>): ReturnType<WindowStateService['openOverviewWindow']> { return this.windowState.openOverviewWindow(...a) }
+  setOverviewWindowGeometry(...a: Parameters<WindowStateService['setOverviewWindowGeometry']>): ReturnType<WindowStateService['setOverviewWindowGeometry']> { return this.windowState.setOverviewWindowGeometry(...a) }
+  overviewWindowToRestore(...a: Parameters<WindowStateService['overviewWindowToRestore']>): ReturnType<WindowStateService['overviewWindowToRestore']> { return this.windowState.overviewWindowToRestore(...a) }
   openTaskInProject(...a: Parameters<WindowStateService['openTaskInProject']>): ReturnType<WindowStateService['openTaskInProject']> { return this.windowState.openTaskInProject(...a) }
   saveWindowStateNow(...a: Parameters<WindowStateService['saveWindowStateNow']>): ReturnType<WindowStateService['saveWindowStateNow']> { return this.windowState.saveWindowStateNow(...a) }
   hasUncommittedInput(...a: Parameters<WindowStateService['hasUncommittedInput']>): ReturnType<WindowStateService['hasUncommittedInput']> { return this.windowState.hasUncommittedInput(...a) }

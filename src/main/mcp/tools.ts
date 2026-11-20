@@ -6,7 +6,7 @@ import { claimCommentHint, commentsText, unhandledCommentsError, unhandledUserCo
 import { isWatcher, isWorker } from '../../shared/roles'
 import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
-import { minTier, requirementText, TIER_LABEL, workerTier } from '../../shared/dispatchRules'
+import { DEFAULT_LEVEL, levelText, tiersFor, workerTier, type TaskLevel } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/envProfile'
 import { renderQuestionBody, renderReplyBody } from './question'
 import { attachImages } from './images'
@@ -80,8 +80,26 @@ async function guarded(fn: () => Promise<string>): Promise<ToolResult> {
   }
 }
 
-const complexityInput = z.enum(['low', 'medium', 'high'] as const)
-const clarityInput = z.enum(['clear', 'judgment'] as const)
+/** 任务难度级别（D-40）：1 最难、5 最简单。 */
+const levelInput = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)])
+/** 选级说明（工具描述共用）。 */
+const LEVEL_GUIDE = 'level 1–5（1 最难）：1=跨模块、需要设计、有不确定性；2=中等改动且需要判断；3=中等改动、做法明确；4=小改动但需要判断；5=小改动、做法明确。H 档 worker 做 1–2 级，M 做 2–4 级，L 做 4–5 级'
+/** D-40 已废弃的参数：声明出来只为传了时报错（否则会被静默忽略）。 */
+const legacyLevelInputs = {
+  complexity: z.unknown().optional().describe('已废弃（D-40）：改用 level'),
+  clarity: z.unknown().optional().describe('已废弃（D-40）：改用 level'),
+  expedite: z.unknown().optional().describe('已废弃（D-40）：用户在等的任务直接定为 P0')
+}
+/** 能接该级别的档位（「H / M」）。 */
+function levelTiersText(level: TaskLevel | undefined): string {
+  return tiersFor(level ?? DEFAULT_LEVEL).join(' / ')
+}
+/** 传了 D-40 废弃的 complexity / clarity / expedite 就报错，提示改用 level / P0。 */
+function rejectLegacyLevel(args: { complexity?: unknown; clarity?: unknown; expedite?: unknown }): void {
+  const used = (['complexity', 'clarity', 'expedite'] as const).filter((k) => args[k] !== undefined)
+  if (used.length === 0) return
+  throw new Error(`参数 ${used.join(' / ')} 已废弃（D-40）：难度改用 level（1–5，1 最难）${used.includes('expedite') ? '；用户在等的任务直接把优先级定为 P0' : ''}`)
+}
 
 const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
 /** 结构化题目（TK-223）：与 shared/discussionForm 的 FormQuestion 一致，细节校验（选项数、建议下标）在 validateQuestions 里。 */
@@ -128,7 +146,7 @@ export async function freeBranchName(base: string, projectSlug: string, exists?:
 }
 
 /** 旧调用方（旧提示词 / 计划任务模板 / 习惯）仍传 worker 时追加的废弃提示（D-32）。 */
-export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），已忽略 worker 参数；派单由 app 按复杂度、确定性和档位完成'
+export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），已忽略 worker 参数；派单由 app 按任务级别和 worker 档位完成'
 
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
@@ -348,15 +366,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        '创建任务（D-32：任务由 app 按规则派给够格的 worker，不能指定执行者）；complexity（必填）low=改动小、范围清楚 / medium / high=跨模块、需要设计；clarity（必填）clear=做法已写清楚 / judgment=需要调查根因、取舍方案或需求有歧义；二者决定最低 worker 档位（low+clear→经济，low+judgment / medium+clear→标准，medium+judgment / high→强）；expedite（可选）用户直接提出、想尽快看到效果的改动（与 low 合用走快速通道，优先派单且有预留名额）；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停',
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), complexity: complexityInput, clarity: clarityInput, expedite: z.boolean().optional(), schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示') }
+        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停`,
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示') }
     },
-    ({ title, body, priority, complexity, clarity, expedite, schedule, dependsOn, phase, worker }) =>
+    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, worker }) =>
       guarded(async () => {
         if (schedule?.window.trim()) assertScheduleSetter()
         if (phase?.trim()) assertPhaseWriter()
-        const t = await board.createTask({ title, body, priority, createdBy: session, complexity, clarity, ...(expedite ? { expedite } : {}), ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}) })
-        return `已创建任务 ${t.id}（${t.priority}，${requirementText(t)}${t.expedite ? '，用户在等' : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+        rejectLegacyLevel({ complexity, clarity, expedite })
+        if (level === undefined) throw new Error(`缺少 level：建任务必须填难度级别。${LEVEL_GUIDE}`)
+        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}) })
+        return `已创建任务 ${t.id}（${t.priority}，${levelText(t)}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
 
@@ -372,7 +392,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''} ${requirementText(t)}${t.expedite ? ' ⚡' : ''}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：等待 ${waitingText(t)}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：等待 ${waitingText(t)}）` : ''}`
               )
               .join('\n')
       })
@@ -389,7 +409,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           `状态：${t.status} 优先级：${t.priority} 创建：${t.createdBy}`
         ]
         if (t.assignee) lines.push(`负责人：${t.assignee}`)
-        lines.push(`复杂度 / 确定性：${requirementText(t)}${t.expedite ? '；用户在等（expedite）' : ''}（最低档位：${TIER_LABEL[minTier(t)]}）`)
+        lines.push(`级别：${levelText(t)}（可接档位：${levelTiersText(t.level)}）`)
         if (t.phase) lines.push(`所属阶段：${t.phase}`)
         if (t.doneDuringPhase) lines.push(`完成于阶段：${t.doneDuringPhase}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
@@ -431,16 +451,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、复杂度 / 确定性 / expedite（complexity、clarity、expedite；仅 architect / task-manager 可改，worker 发现任务比声明的复杂请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支、清空负责人，不派单；有前置任务或讨论的会在它们合并 / 定论后自动解除回 todo，只有 reason 的需要 task_update(status="todo") 手动解除；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、复杂度 / 确定性的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支、清空负责人，不派单；有前置任务或讨论的会在它们合并 / 定论后自动解除回 todo，只有 reason 的需要 task_update(status="todo") 手动解除；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
         note: z.string().optional(),
         priority: z.enum(['P0', 'P1', 'P2']).optional(),
         title: z.string().min(1).optional(),
-        complexity: complexityInput.optional(),
-        clarity: clarityInput.optional(),
-        expedite: z.boolean().optional(),
+        level: levelInput.optional(),
+        ...legacyLevelInputs,
         notBefore: z.string().optional(),
         schedule: scheduleInput.optional(),
         dependsOn: z.array(z.string()).optional(),
@@ -449,13 +468,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示')
       }
     },
-    ({ id, status, note, priority, title, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, waitFor, worker }) =>
+    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, waitFor, worker }) =>
       guarded(async () => {
         if (schedule) assertScheduleSetter()
         if (phase !== undefined) assertPhaseWriter()
-        if (complexity !== undefined || clarity !== undefined || expedite !== undefined) {
+        rejectLegacyLevel({ complexity, clarity, expedite })
+        if (level !== undefined) {
           const me = callerRole()
-          if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以修改任务的复杂度 / 确定性 / expedite；worker 发现任务比声明的复杂请用 task_escalate')
+          if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以修改任务的级别；worker 发现任务比声明的难请用 task_escalate')
         }
         if (status === 'todo' || notBefore !== undefined) {
           // 释放（暂停）与单独修改 / 清除 notBefore（TK-104）：负责人本人、task-manager、architect 可以做（TK-88）。
@@ -479,9 +499,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           note,
           priority,
           title,
-          complexity,
-          clarity,
-          expedite
+          level
         })
         return `已更新任务 ${t.id}（${t.status}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
@@ -491,16 +509,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_escalate',
     {
       description:
-        '升档（D-32）：你发现自己手上的任务比声明的复杂（需要跨模块设计、要调查根因 / 取舍方案、需求有歧义）时调用——调高 complexity（low→medium→high）和 / 或 clarity（clear→judgment），任务释放回 todo（保留分支与已有提交），由档位够格的 worker 接手；reason 必填，写明为什么。先提交已有进度再调用。只能调高，不能调低；仅负责人本人、task-manager、architect 可用',
-      inputSchema: { id: z.string(), reason: z.string().min(1), complexity: complexityInput.optional(), clarity: clarityInput.optional() }
+        '升级难度（D-40）：你发现自己手上的任务比声明的难（需要跨模块设计、要调查根因 / 取舍方案、需求有歧义）时调用——把 level 调小（更难；不传则调小一级），任务释放回 todo（保留分支与已有提交），由能做新级别的 worker 接手；reason 必填，写明为什么。先提交已有进度再调用。level 只能调小，不能调大；仅负责人本人、task-manager、architect 可用',
+      inputSchema: { id: z.string(), reason: z.string().min(1), level: levelInput.optional().describe('新的级别，必须比原来小（更难）'), complexity: legacyLevelInputs.complexity, clarity: legacyLevelInputs.clarity }
     },
-    ({ id, reason, complexity, clarity }) =>
+    ({ id, reason, level, complexity, clarity }) =>
       guarded(async () => {
         const cur = await board.getTask(id)
         const me = callerRole()
-        if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以升档')
-        const t = await board.escalateTask(id, session, { reason, complexity, clarity })
-        return `已升档 ${t.id}：${requirementText(t)}（最低档位 ${TIER_LABEL[minTier(t)]}），已释放回 todo，app 会派给档位够格的 worker；你可以结束本轮或等新派单`
+        rejectLegacyLevel({ complexity, clarity })
+        if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以升级难度')
+        const t = await board.escalateTask(id, session, { reason, ...(level !== undefined ? { level } : {}) })
+        return `已升级难度 ${t.id}：${levelText(t)}（可接档位：${levelTiersText(t.level)}），已释放回 todo，app 会派给能做该级别的 worker；你可以结束本轮或等新派单`
       })
   )
 
@@ -601,21 +620,22 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     title: z.string().min(1).describe('生成任务的标题模板；每次生成时自动追加 " (YYYY-MM-DD HH:mm)"'),
     body: z.string().describe('生成任务的正文模板（## 背景 / ## 要做什么 / ## 验收条件）'),
     priority: z.enum(['P0', 'P1', 'P2']),
-    complexity: complexityInput.describe('复杂度（必填）：low / medium / high'),
-    clarity: clarityInput.describe('确定性（必填）：clear=做法已写清楚 / judgment=需要调查或取舍'),
-    expedite: z.boolean().optional().describe('用户在等的小改动（与 low 合用走快速通道）')
+    level: levelInput.optional().describe('难度级别 1–5（创建时必填，1 最难）'),
+    ...legacyLevelInputs
   })
 
   server.registerTool(
     'scheduler_create',
     {
       description:
-        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / watcher 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 complexity 与 clarity）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / watcher 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
       inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
-    ({ title, name, cron, tz, task: { worker, ...task }, skipIfOpen }) =>
+    ({ title, name, cron, tz, task: { worker, complexity, clarity, expedite, ...task }, skipIfOpen }) =>
       guarded(async () => {
         assertSchedulerWriter()
+        rejectLegacyLevel({ complexity, clarity, expedite })
+        if (task.level === undefined) throw new Error(`任务模板缺少 level。${LEVEL_GUIDE}`)
         const s = await ctx.schedulers.create({ title, name, cron, tz, skipIfOpen, createdBy: session, task })
         return `已创建计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
@@ -635,7 +655,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       return [
         `# ${schedulerHead(s)}`,
         `创建：${s.createdBy}；skipIfOpen：${s.skipIfOpen}；上次触发：${fmtTime(s.lastRunAt, s.tz)}${s.lastTaskId ? `（${s.lastTaskId}）` : ''}`,
-        `任务模板：${s.task.title}（${s.task.priority}，${requirementText(s.task)}${s.task.expedite ? '，用户在等' : ''}）`,
+        `任务模板：${s.task.title}（${s.task.priority}，${levelText(s.task)}）`,
         `未来 3 次触发：${upcomingText(s)}`,
         `## 任务正文模板\n\n${template}`,
         `## 运行记录\n\n${log || '（尚无）'}`
@@ -647,7 +667,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_update',
     {
       description:
-        '修改计划任务：name（改名；规则同 watcher 名，项目内唯一且不与会话 / watcher 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、complexity、clarity、expedite）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+        '修改计划任务：name（改名；规则同 watcher 名，项目内唯一且不与会话 / watcher 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
       inputSchema: {
         id: z.string(),
         title: z.string().min(1).optional(),
@@ -662,7 +682,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     ({ id, task, ...rest }) =>
       guarded(async () => {
         assertSchedulerWriter()
-        const { worker, ...template } = task ?? {}
+        const { worker, complexity, clarity, expedite, ...template } = task ?? {}
+        rejectLegacyLevel({ complexity, clarity, expedite })
         const s = await ctx.schedulers.update(id, session, { ...rest, ...(task ? { task: template } : {}) })
         return `已更新计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })

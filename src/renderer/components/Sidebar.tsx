@@ -352,7 +352,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               {modelInfo.text}
             </span>
             {tier ? (
-              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；任务按复杂度派给够格的档位`} data-testid="tier-tag">
+              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（H 1–2、M 2–4、L 4–5）`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
               </span>
             ) : null}
@@ -678,7 +678,6 @@ export function Sidebar(): React.JSX.Element {
   const closeProject = useStore((s) => s.closeProject)
   const setProjectArchived = useStore((s) => s.setProjectArchived)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
-  const toggleOverview = useStore((s) => s.toggleOverview)
   const [showArchived, setShowArchived] = useState(loadShowArchived)
   const archivedCount = projects.filter(isArchived).length
   const [projectMenu, setProjectMenu] = useState<{ x: number; y: number } | null>(null)
@@ -866,7 +865,7 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
-        <button type="button" className="btn" onClick={toggleOverview} title="跨项目总览（⇧⌘O）" data-testid="open-overview">
+        <button type="button" className="btn" onClick={() => void window.flagship.openOverviewWindow()} title="打开总览窗口（⇧⌘O）" data-testid="open-overview">
           总览
           <KbdHint keys={shortcutKeys('overview')} className="kbd-hint-inline" />
         </button>

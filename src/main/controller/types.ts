@@ -81,6 +81,8 @@ export interface WindowHost {
   createWindow: () => number
   /** 打开（或聚焦）成本面板独立窗口（单例，不绑定项目） */
   openCostWindow?: () => void
+  /** 打开（或聚焦）跨项目总览独立窗口（单例，不绑定项目，TK-252） */
+  openOverviewWindow?: () => void
   /** 发系统通知；用户点击时调用 onClick */
   notify: (opts: { title: string; body: string; onClick: () => void }) => void
 }
