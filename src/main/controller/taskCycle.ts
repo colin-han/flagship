@@ -1,6 +1,6 @@
 import { IPC_PUSH } from '../../shared/ipc'
 import { isWorker } from '../../shared/roles'
-import { isPhaseComplete, phaseProgress, sortPhases } from '../../shared/phases'
+import { autoAdvanceMessage, isPhaseComplete, phaseProgress, phaseSummaryStats, sortPhases } from '../../shared/phases'
 import { isProjectHibernated } from '../../shared/hibernate'
 import { countTaskChanges, countUnfinished, DEFAULT_TASK_REVIEW_INTERVAL_MIN, reviewMessage, shouldReview } from '../project/taskReview'
 import { formatWindow, inWindow } from '../../shared/schedule'
@@ -193,6 +193,15 @@ export class TaskCycleService {
     if (!isPhaseComplete(active.id, tasks)) return
     const next = sortPhases(phases).find((p) => p.status === 'planned')
     const { finished: done, total } = phaseProgress(active.id, tasks)
+    if (active.autoAdvance) {
+      // 开启了"完成后自动进入下一阶段"：不建讨论，交给 architect 核对退出标准（达标才切换，否则由 architect 询问用户）
+      const architect = ctx.sessionNames.architect
+      if (!architect) return
+      this.h.injectorFor(ctx, architect).enqueueOnce(`phase-auto:${active.id}`, autoAdvanceMessage(active, next, phaseSummaryStats(active.id, tasks)))
+      await ctx.board.updatePhase(active.id, APP_EVENT_ACTOR, { completionNotifiedAt: new Date().toISOString() })
+      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'phase_updated', ref: active.id, text: `${active.id} 任务已全部结束（${done}/${total}）：已开启自动进入下一阶段，已通知 architect 核对退出标准` })
+      return
+    }
     const body = [
       `阶段 **${active.id} ${active.title}** 下的 ${done}/${total} 个任务已全部结束。`,
       '',

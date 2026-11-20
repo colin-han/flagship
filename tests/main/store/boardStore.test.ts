@@ -652,6 +652,29 @@ describe('路线图阶段 phase（TK-182）', () => {
     expect((await board.listPhases()).map((p) => p.id)).toEqual(['P-1', 'P-2'])
   })
 
+  it('autoAdvance（TK-233）：默认关闭（旧阶段兼容）、可创建时开启 / 随时切换并持久化；接续已通知的已完成阶段开始下一阶段时记「自动进入」且只记一次', async () => {
+    const a = await board.createPhase({ title: '一', goal: 'g', actor: 'architect', status: 'active', autoAdvance: true })
+    const b = await mkP('二')
+    const c = await mkP('三')
+    expect(a.autoAdvance).toBe(true)
+    expect(b.autoAdvance).toBeUndefined() // 旧阶段 / 未设置视为关闭
+    expect((await board.updatePhase('P-2', 'user', { autoAdvance: true })).autoAdvance).toBe(true)
+    expect((await board.getPhase('P-2')).autoAdvance).toBe(true) // 落盘
+    expect((await board.updatePhase('P-2', 'user', { autoAdvance: false })).autoAdvance).toBeUndefined()
+    // P-1 完成并已通知 architect 核对 → architect 开始 P-2：记自动进入
+    await board.updatePhase('P-1', 'app', { completionNotifiedAt: new Date().toISOString() })
+    await board.updatePhase('P-1', 'architect', { status: 'done', summary: '达标' })
+    await board.updatePhase('P-2', 'architect', { status: 'active' })
+    const text = (await events.list()).filter((e) => e.kind === 'phase_updated' && e.ref === 'P-2').map((e) => e.text)
+    expect(text.some((t) => t.includes('自动进入（autoAdvance，接续 P-1）'))).toBe(true)
+    // 标记已消耗：之后手动开始 P-3 不再记自动进入
+    await board.updatePhase('P-2', 'architect', { status: 'done' })
+    await board.updatePhase('P-3', 'architect', { status: 'active' })
+    const t3 = (await events.list()).filter((e) => e.ref === 'P-3').map((e) => e.text).join('\n')
+    expect(t3).not.toContain('autoAdvance')
+    expect(c.id).toBe('P-3')
+  })
+
   it('同一时间只能有一个 active：创建或切换第二个 active 被拒绝并提示先完成；完成后可开始下一个', async () => {
     await mkP('一', { status: 'active' })
     await expect(mkP('二', { status: 'active' })).rejects.toThrow('请先把它完成')

@@ -35,7 +35,7 @@ export class BoardIpcService {
   updatePhase(
     windowId: WindowId,
     id: string,
-    patch: { title?: string; goal?: string; order?: number; status?: PhaseStatus; targetDate?: string; summary?: string }
+    patch: { title?: string; goal?: string; order?: number; status?: PhaseStatus; targetDate?: string; summary?: string; autoAdvance?: boolean }
   ): Promise<Phase> {
     return this.h.requireBound(windowId).board.updatePhase(id, USER, patch)
   }

@@ -4,7 +4,7 @@ import { join, resolve, sep } from 'node:path'
 import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
 import type { Attachment, ReplyTo } from '../../shared/types'
 import { canComment, commentClosedReason } from '../../shared/comments'
-import { phaseMessagePrefix, objectKindOf, type MentionObjectKind } from '../../shared/mentionObject'
+import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
 import { termsOfProject, type ProjectTerms } from '../../shared/crossProject'
@@ -91,6 +91,21 @@ export class UserInputService {
       return
     }
     await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, ...(checked.length > 0 ? { attachments: checked } : {}) })
+  }
+
+  /**
+   * Roadmap 面板输入框发送（TK-233）：阶段 P-n（面板里选中了阶段）走 sendToObject 的阶段分支；
+   * 没选阶段（针对整个路线图）时消息交 architect，首行 `[关于 Roadmap]`，时间线角标「→ Roadmap」。
+   */
+  async sendToRoadmap(windowId: WindowId, phase: string | undefined, text: string, attachments: Attachment[] = []): Promise<void> {
+    if (phase !== undefined) return this.sendToObject(windowId, 'phase', phase, text, attachments)
+    const ctx = this.h.requireBound(windowId)
+    const checked = this.checkAttachments(ctx, attachments)
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交 Roadmap 消息')
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ROADMAP_REF, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+    this.h.wakeSession(ctx, architect)
+    ctx.bridge.userInput(`${roadmapMessagePrefix()}\n${text}`, event.seq, [architect], checked, true, [])
   }
 
   /** 解析 @：会话收件人 + 被 @ 的 watcher / scheduler（后者改交 architect，TK-149）。 */

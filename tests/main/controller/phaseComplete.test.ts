@@ -10,12 +10,15 @@ let dir: string
 let events: EventLog
 let board: BoardStore
 let svc: TaskCycleService
+let injected: Array<{ to: string; key: string; text: string }>
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'phasecomplete-'))
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
   const ctx = { activated: true, cfg: { slug: 'p' }, board, events, sessionNames: { architect: 'p-architect' } }
-  svc = new TaskCycleService({ contexts: new Map([['p', ctx]]) } as unknown as TaskCycleServiceHost)
+  injected = []
+  const injectorFor = (_c: unknown, to: string): { enqueueOnce: (key: string, text: string) => void } => ({ enqueueOnce: (key, text) => void injected.push({ to, key, text }) })
+  svc = new TaskCycleService({ contexts: new Map([['p', ctx]]), injectorFor } as unknown as TaskCycleServiceHost)
 })
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
@@ -59,5 +62,50 @@ describe('阶段完成检测（TK-182）', () => {
     await mkT('未收尾', 'P-1')
     await svc.checkPhases()
     expect(await board.listDiscussions()).toEqual([])
+  })
+})
+
+describe('阶段自动进入下一阶段（TK-233）', () => {
+  it('开关关闭：行为不变（建讨论，不向 architect 注入核对事件）', async () => {
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
+    await board.createPhase({ title: '二', goal: 'g', actor: 'a' })
+    await mkT('A', 'P-1')
+    await finish('TK-1')
+    await svc.checkPhases()
+    expect(await board.listDiscussions()).toHaveLength(1)
+    expect(injected).toEqual([])
+  })
+
+  it('开关打开：不建讨论，向 architect 注入核对事件（含统计与下一阶段），只通知一次并记录事件', async () => {
+    await board.createPhase({ title: '一', goal: '退出标准', actor: 'a', status: 'active', autoAdvance: true })
+    await board.createPhase({ title: '二', goal: 'g', actor: 'a' })
+    await mkT('A', 'P-1')
+    await mkT('B', 'P-1')
+    await finish('TK-1')
+    await svc.checkPhases()
+    expect(injected).toEqual([]) // 还没全部结束
+    await finish('TK-2')
+    await svc.checkPhases()
+    await svc.checkPhases()
+    expect(await board.listDiscussions()).toEqual([])
+    expect(injected).toHaveLength(1)
+    expect(injected[0]).toMatchObject({ to: 'p-architect', key: 'phase-auto:P-1' })
+    expect(injected[0].text).toContain('P-1 任务已全部结束（已开启自动进入下一阶段），请核对退出标准')
+    expect(injected[0].text).toContain('下一阶段：P-2 二')
+    expect(injected[0].text).toContain('计划内完成 2 个')
+    expect((await board.getPhase('P-1')).completionNotifiedAt).toBeDefined()
+    expect((await events.list()).some((e) => e.kind === 'phase_updated' && e.text.includes('已通知 architect 核对退出标准'))).toBe(true)
+  })
+
+  it('architect 核对后切换：下一阶段变 active，时间线记「自动进入（autoAdvance）」', async () => {
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active', autoAdvance: true })
+    await board.createPhase({ title: '二', goal: 'g', actor: 'a' })
+    await mkT('A', 'P-1')
+    await finish('TK-1')
+    await svc.checkPhases()
+    await board.updatePhase('P-1', 'p-architect', { status: 'done', summary: '逐条核对：全部达成' })
+    await board.updatePhase('P-2', 'p-architect', { status: 'active' })
+    expect((await board.getPhase('P-2')).status).toBe('active')
+    expect((await events.list()).some((e) => e.ref === 'P-2' && e.text.includes('自动进入（autoAdvance，接续 P-1）'))).toBe(true)
   })
 })

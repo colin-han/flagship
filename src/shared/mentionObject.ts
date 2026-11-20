@@ -22,5 +22,9 @@ export function targetLabel(t: Pick<MentionObject, 'kind' | 'id'>): string {
   return t.kind === 'discussion' ? `回复讨论 ${t.id}` : t.kind === 'task' ? `${t.id} 留言` : `关于阶段 ${t.id}`
 }
 
+/** Roadmap 面板输入框里"针对整个路线图"的消息：targetRef 与首行标记（TK-233）。 */
+export const ROADMAP_REF = 'Roadmap'
+export const roadmapMessagePrefix = (): string => '[关于 Roadmap]'
+
 /** 交给 architect 的阶段消息首行。 */
 export const phaseMessagePrefix = (id: string): string => `[关于阶段 ${id}]`

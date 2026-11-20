@@ -109,6 +109,8 @@ export interface Phase {
   targetDate?: string
   startedAt?: string
   doneAt?: string
+  /** 完成后自动进入下一阶段（TK-233）：阶段任务全部结束时由 architect 核对退出标准，达标即切换，否则仍询问用户；缺省 false */
+  autoAdvance?: boolean
   /** 完成检测已通知过用户的时间（ISO）：避免重复提示 */
   completionNotifiedAt?: string
   /** 阶段小结（markdown，阶段完成后由 architect 写） */
