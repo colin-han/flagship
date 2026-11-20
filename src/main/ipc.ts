@@ -9,6 +9,7 @@ import { isKnownProfile } from './session/envProfile'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS } from '../shared/crossProject'
 import { defaultSessions, validateSlug } from './store/projectStore'
+import { settingsPatch } from './settingsPatchSchema'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -66,33 +67,6 @@ const projectSettingsPatch = z
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional()
-  })
-  .strict()
-const opt = <T extends z.ZodType>(s: T): z.ZodOptional<z.ZodNullable<T>> => s.nullable().optional()
-// 只做形状校验；取值范围与 profile 规则由 settings.ts 的 parseSettings 整体校验（失败整体拒绝）。
-const settingsPatch = z
-  .object({
-    claudePath: opt(z.string().max(1000)),
-    mcpPort: opt(z.number()),
-    selfProject: opt(z.string().max(100)),
-    autoUpdate: opt(z.boolean()),
-    hotUpdate: opt(z.boolean()),
-    releaseBranch: opt(z.string().max(200)),
-    notifications: opt(z.boolean()),
-    autoRestartStaleSessions: opt(z.boolean()),
-    backgroundStatusLine: opt(z.boolean()),
-    disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
-    preventIdleSleep: opt(z.boolean()),
-    sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),
-    longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
-    taskReviewIntervalMin: opt(z.number()),
-    gitAutoFetchMin: opt(z.number()),
-    watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
-    defaultModel: opt(z.string().max(100)),
-    terminal: opt(z.object({ fontSize: z.number().optional(), lineHeight: z.number().optional() }).strict()),
-    envProfiles: opt(
-      z.record(z.string(), z.object({ set: z.record(z.string(), z.string()), clear: z.array(z.string()), secretKeys: z.array(z.string()) }).strict())
-    )
   })
   .strict()
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
