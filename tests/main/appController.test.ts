@@ -2043,6 +2043,20 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await expect(controller.updateSession(1, 'ghost', { model: 'x' })).rejects.toThrow('不属于当前项目')
   })
 
+  it('改模型 / env profile 置位 freshOnNextStart 并写时间线事件；改档位 / context 上限不置位（TK-218）', async () => {
+    await controller.openProject(1, 'alpha')
+    const flagged = async (): Promise<boolean | undefined> => {
+      const all = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { freshOnNextStart?: boolean }>
+      return all['alpha-worker-1']?.freshOnNextStart
+    }
+    await controller.updateSession(1, 'worker-1', { tier: 'strong' })
+    await controller.updateSession(1, 'worker-1', { contextLimit: 300_000 })
+    expect(await flagged()).toBeUndefined()
+    await controller.updateSession(1, 'worker-1', { model: 'haiku' })
+    expect(await flagged()).toBe(true)
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('alpha-worker-1 模型已改为 haiku，下次启动以新会话启动'))).toBe(true)
+  })
+
   it('会话 contextLimit（TK-95）：校验范围与模型窗口、写配置、重启后带入启动参数；null 清除', async () => {
     await controller.openProject(1, 'alpha')
     const cfgOf = async () => (await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')

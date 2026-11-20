@@ -208,6 +208,16 @@ export class WorkerConfigService {
         sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
       }))
       ctx.sessions.updateSessionConfig(role, patch)
+      // 模型 / env profile 实际变了（TK-218）：下一次启动以新会话启动，确保新模型生效；档位 / context 上限等其他改动不置位
+      const modelChanged = patch.model !== undefined && patch.model !== target.model
+      const profileChanged = patch.envProfile !== undefined && patch.envProfile !== target.envProfile
+      if (modelChanged || profileChanged) {
+        await ctx.sessions.markFreshOnNextStart(role)
+        const what = [modelChanged ? `模型已改为 ${nextCfg.model}` : '', profileChanged ? `env profile 已改为 ${nextCfg.envProfile}` : ''].filter(Boolean).join('，')
+        await ctx.events
+          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${ctx.sessionNames[role]} ${what}，下次启动以新会话启动（丢弃旧上下文）` })
+          .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
+      }
       await this.applyConfig(ctx, saved)
       if (patch.model !== undefined) void this.h.settingsOps.recordCustomModel(patch.model) // TK-217
       const rt = ctx.sessions.list().find((r) => r.role === role)
