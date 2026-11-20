@@ -23,8 +23,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'openPrimary', group: '全局导航', keys: '⌘1~9', desc: '打开右栏第 n 个讨论 / 任务的详情并聚焦输入框（先讨论、后任务）' },
   { id: 'openAux', group: '全局导航', keys: '⌥⌘1~9', desc: '打开左栏第 n 个 watcher / scheduler 的详情（先 watcher、后 scheduler）' },
   { id: 'roadmap', group: '全局导航', keys: '⇧⌘M', desc: '打开 / 关闭 Roadmap 面板（阶段列表与进度）' },
-  { id: 'overview', group: '全局导航', keys: '⇧⌘O', desc: '打开 / 关闭跨项目总览（各项目的等你回答、执行中、待派单与异常）' },
-  { id: 'switchProject', group: '全局导航', keys: '⌃1~9', desc: '切换到第 n 个已启动的项目（按项目显示名字母序编号，未启动的不计）' },
+    { id: 'switchProject', group: '全局导航', keys: '⌃1~9', desc: '切换到第 n 个已启动的项目（按项目显示名字母序编号，未启动的不计）' },
   { id: 'showShortcuts', group: '全局导航', keys: '⌘/', desc: '显示 / 关闭快捷键列表', accelerator: 'CmdOrCtrl+/' },
   { id: 'hold', group: '全局导航', keys: '按住 ⌘ / ⌥', desc: '立即在对应入口旁显示快捷键提示（松开后消失）' },
   { id: 'send', group: '主入口与输入框', keys: '⌘↩', desc: '发送消息' },
@@ -35,6 +34,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'nextQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↓', desc: '讨论详情：跳到下一个待回答的问题' },
   { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板' },
   { id: 'newWindow', group: '窗口与菜单', keys: '⇧⌘N', desc: '新建窗口（直接进入新建项目）', accelerator: 'CmdOrCtrl+Shift+N' },
+  { id: 'overview', group: '窗口与菜单', keys: '⇧⌘O', desc: '打开总览窗口（各项目的等你回答、执行中、待派单与异常；已打开则聚焦）', accelerator: 'CmdOrCtrl+Shift+O' },
   { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开成本面板', accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },
   { id: 'intervene', group: '终端', keys: '⇧⌘I', desc: '进入 / 结束干预（终端默认只读）' }

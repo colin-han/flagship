@@ -1958,18 +1958,48 @@ describe('跨项目总览 (TK-211)', () => {
     expect((await controller.getOverview()).projects.find((p) => p.slug === 'alpha')?.needsUser.map((d) => d.title)).toEqual(['新问题'])
   })
 
-  it('跳转：本窗口已是该项目 → 直接打开详情；在别的窗口 → 聚焦那个窗口；未打开 → 在本窗口打开并暂存详情', async () => {
+  it('跳转（TK-252，从总览窗口）：项目已在主窗口打开 → 聚焦并打开详情，不新开窗口；没有打开 → 新开该项目的主窗口并暂存详情，不切换已有窗口', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    expect(await controller.overviewJump(1, 'alpha', 'D-1')).toBe('here')
+    const before = nextWindow
+    expect(await controller.overviewJump('alpha', 'D-1')).toBe('focused')
+    expect(focused.at(-1)).toBe(1)
     expect(sentTo(1, IPC_PUSH.openDetail).at(-1)?.args[0]).toBe('D-1')
-    expect(await controller.overviewJump(1, 'beta', 'TK-2')).toBe('other')
+    expect(await controller.overviewJump('beta', 'TK-2')).toBe('focused')
     expect(focused.at(-1)).toBe(2)
     expect(sentTo(2, IPC_PUSH.openDetail).at(-1)?.args[0]).toBe('TK-2')
+    expect(nextWindow).toBe(before) // 没有新开窗口
     await seedProject('gamma')
-    expect(await controller.overviewJump(3, 'gamma', 'session:gamma-triage')).toBe('here')
-    expect((await controller.getCurrentProject(3))?.slug).toBe('gamma')
-    expect(await controller.getPendingDetail(3)).toBe('session:gamma-triage')
+    expect(await controller.overviewJump('gamma', 'session:gamma-triage')).toBe('opened')
+    expect(nextWindow).toBe(before + 1)
+    expect((await controller.getCurrentProject(before))?.slug).toBe('gamma')
+    expect(await controller.getPendingDetail(before)).toBe('session:gamma-triage')
+    // 别的窗口当前的项目没有被切换
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+    expect((await controller.getCurrentProject(2))?.slug).toBe('beta')
+    await expect(controller.overviewJump('Bad Slug', 'D-1')).rejects.toThrow()
+  })
+
+  it('总览窗口（TK-252）：openOverviewWindow 交给宿主（单实例由宿主保证）；位置 / 大小单独存入 state.json，重启后可读回', async () => {
+    const opened: number[] = []
+    host.openOverviewWindow = () => void opened.push(1)
+    controller.openOverviewWindow()
+    controller.openOverviewWindow()
+    delete host.openOverviewWindow
+    expect(opened).toEqual([1, 1])
+    const geo = { bounds: { x: 5, y: 6, width: 1200, height: 800 }, isMaximized: false, isFullScreen: false, displayId: 1 }
+    controller.setOverviewWindowGeometry(geo)
+    await controller.saveWindowStateNow()
+    const state = (await readState()) as { overviewWindow?: unknown; costWindow?: unknown; windows?: unknown }
+    expect(state.overviewWindow).toEqual(geo)
+    expect(state.costWindow).toBeUndefined()
+    expect(state.windows).toBeUndefined()
+    controller.dispose()
+    controller = makeController()
+    await expect(controller.overviewWindowToRestore()).resolves.toEqual(geo)
+    await expect(controller.windowsToRestore()).resolves.toEqual([])
+    await writeFile(stateFile(), '{oops')
+    await expect(controller.overviewWindowToRestore()).resolves.toBeUndefined()
   })
 })
 

@@ -18,6 +18,7 @@ const api: FlagshipApi = {
   closeProject: (slug) => ipcRenderer.invoke(IPC.closeProject, slug),
   getOverview: () => ipcRenderer.invoke(IPC.getOverview),
   overviewJump: (slug, ref) => ipcRenderer.invoke(IPC.overviewJump, slug, ref),
+  openOverviewWindow: () => ipcRenderer.invoke(IPC.openOverviewWindow),
   setProjectArchived: (slug, archived) => ipcRenderer.invoke(IPC.setProjectArchived, slug, archived),
   deleteProject: (slug, confirmName, opts) => ipcRenderer.invoke(IPC.deleteProject, slug, confirmName, opts),
   getSessions: () => ipcRenderer.invoke(IPC.getSessions),
