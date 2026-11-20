@@ -98,8 +98,12 @@ async function screenText(name: string): Promise<string> {
   return (await controller.ptySnapshot(1, name))?.data ?? ''
 }
 
+/** 控制器默认注入的当前时间：本机时区 2026-11-17 12:00（落在 18:00–09:00 窗口之外），派单引擎 / 执行时段检查不随真实时钟变化（TK-234） */
+const FIXED_NOW = new Date(2026, 10, 17, 12, 0, 0).getTime()
+
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
   return new AppController({
+    now: () => FIXED_NOW,
     secretCipher: fakeCipher(),
     // 不跑真实的 ps：进程快照为空、负载正常
     proc: { scan: async () => [], loadAvg: () => ({ load1: 0, cores: 8 }) },
@@ -2334,6 +2338,27 @@ describe('会话版本含 MCP 工具定义版本（TK-106）', () => {
     await controller.openProject(1, 'alpha')
     await controller.restartAllSessions(1)
     expect(await recordVersion()).toMatch(/^[0-9a-f]+\+tools-v2$/)
+  })
+})
+
+describe('执行时段用例不依赖真实时钟（TK-234）', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // 系统时间落在窗口边界两侧：派单引擎读的是注入的时钟，不会抢在测试之前把窗口内的任务派走
+  it.each(['08:59', '09:00', '17:59', '18:00', '23:00'])('系统时间 %s：带 18:00–09:00 时段的任务保持 todo，可手动派单并认领', async (hhmm) => {
+    const [h, m] = hhmm.split(':').map(Number)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 17, h, m, 0))
+    await controller.openProject(1, 'alpha')
+    const b = (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
+    const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
+    await controller.checkDispatch() // 用注入的时钟（窗口外）：任务被时段挡住，不会被派走
+    expect((await b?.getTask(t?.id ?? ''))?.status).toBe('todo')
+    await b?.dispatchTask(t?.id ?? '', 'alpha-worker-1')
+    await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
+    expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress')
   })
 })
 
