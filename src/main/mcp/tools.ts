@@ -9,6 +9,7 @@ import { workerListText } from '../project/dispatch'
 import { minTier, requirementText, TIER_LABEL, workerTier } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/envProfile'
 import { renderQuestionBody, renderReplyBody } from './question'
+import { attachImages } from './images'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
@@ -58,6 +59,8 @@ export interface ToolContext {
   moveInput?: (inputSeq: number, targetSlug: string) => Promise<string>
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
   branchExists?: (branch: string) => Promise<boolean>
+  /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
+  attachmentsDir?: string
   /** 当前项目 slug（TK-178，misdirect_log 记录 current 用） */
   currentSlug?: string
 }
@@ -92,6 +95,8 @@ const formQuestions = z.array(
     allowOther: z.boolean().optional().describe('是否附“其他”自由输入，默认 true')
   })
 )
+/** 附图（TK-225）：本机图片的绝对路径，服务端校验后复制进项目附件目录，并在正文末尾追加 markdown 图片 */
+const imagesInput = z.array(z.string().min(1)).max(20).optional().describe('附图：本机图片绝对路径（png / jpg / gif / webp / svg，≤10MB），服务端复制进项目附件目录并在正文末尾追加 ![图 n](attachments/…)')
 const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；全部题必答）。有选择题时用它，不要只写“回复编号”'
 const taskStatus = z.enum([
   'todo',
@@ -268,12 +273,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'discussion_create',
     {
-      description: '创建讨论',
-      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean() }
+      description: '创建讨论（正文是 markdown，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片）',
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), images: imagesInput }
     },
-    ({ title, body, needsUser }) =>
+    ({ title, body, needsUser, images }) =>
       guarded(async () => {
-        const d = await board.createDiscussion({ title, body, needsUser, createdBy: session })
+        const d = await board.createDiscussion({ title, body: await attachImages(body, images, ctx.attachmentsDir), needsUser, createdBy: session })
         return `已创建讨论 ${d.id}（${d.status}）`
       })
   )
@@ -282,11 +287,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_reply',
     {
       description: '回复讨论，可同时修改状态',
-      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP) }
+      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
-    ({ id, body, status, questions }) =>
+    ({ id, body, status, questions, images }) =>
       guarded(async () => {
-        const d = await board.replyDiscussion(id, session, renderReplyBody(body, questions), status)
+        const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status)
         return `已回复讨论 ${d.id}（${d.status}）`
       })
   )
@@ -762,15 +767,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '在任务上留言（与进展记录分开，用户在任务详情里能看到）。用于回复用户的留言：replyTo=被回复的用户留言序号（#n），被回复的留言视为已处理；任务有未处理的用户留言时 merge_request 会被拒绝。不要用 message_to_user 代替。负责人本人、architect、task-manager、reviewer 可用；任务进入 review（提交合并）及之后留言关闭，被打回（rejected）时重新开放',
-      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional() }
+      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional(), images: imagesInput }
     },
-    ({ id, body, replyTo }) =>
+    ({ id, body, replyTo, images }) =>
       guarded(async () => {
         const t = await board.getTask(id)
         const me = callerRole()
         const allowed = t.assignee === session || (me !== undefined && ['architect', 'task-manager', 'reviewer'].includes(me))
         if (!allowed) throw new Error(`只有任务 ${id} 的负责人、architect、task-manager 与 reviewer 可以留言`)
-        const { comment } = await board.addComment(id, session, body, { ...(replyTo !== undefined ? { replyTo } : {}) })
+        const { comment } = await board.addComment(id, session, await attachImages(body, images, ctx.attachmentsDir), { ...(replyTo !== undefined ? { replyTo } : {}) })
         return `已在 ${id} 留言 #${comment.n}${replyTo !== undefined ? `（回复 #${replyTo}）` : ''}`
       })
   )
@@ -909,11 +914,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。有选择题时用 questions 结构化提问（界面渲染成可点选的表单，支持单选 / 多选 / 文本），不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论时改用 discussion_reply(status="needs-user", questions=…)',
-      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP) }
+      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
-    ({ title, body, options, questions }) =>
+    ({ title, body, options, questions, images }) =>
       guarded(async () => {
-        const d = await board.createDiscussion({ title, body: renderQuestionBody(body, options, questions), needsUser: true, createdBy: session })
+        const d = await board.createDiscussion({ title, body: await attachImages(renderQuestionBody(body, options, questions), images, ctx.attachmentsDir), needsUser: true, createdBy: session })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title })
         return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
       })

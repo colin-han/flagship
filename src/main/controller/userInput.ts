@@ -199,9 +199,11 @@ export class UserInputService {
   /** 读取附件为 data URL（时间线缩略图 / 放大预览用）；只允许读本项目附件目录内的图片。 */
   async readAttachment(windowId: WindowId, path: string): Promise<string> {
     const ctx = this.h.requireBound(windowId)
-    const mime = mimeOfPath(path)
-    if (!mime || !this.insideAttachments(ctx, path)) throw new Error('只能读取本项目附件目录内的图片')
-    const buf = await readFile(resolve(path))
+    // 正文里的相对引用 attachments/<文件名>（agent 附图，TK-225）解析到本项目附件目录；其余必须是目录内的绝对路径
+    const abs = /^attachments\/[^/\\]+$/.test(path) ? join(this.attachmentsDir(ctx), path.slice('attachments/'.length)) : path
+    const mime = mimeOfPath(abs)
+    if (!mime || !this.insideAttachments(ctx, abs)) throw new Error('只能读取本项目附件目录内的图片')
+    const buf = await readFile(resolve(abs))
     return `data:${mime};base64,${buf.toString('base64')}`
   }
 
