@@ -58,6 +58,8 @@ export function defaultSessionCwds(cfg: ProjectConfig): string[] {
  */
 export class CostService {
   private readonly indexes = new Map<string, ProjectCostIndex>()
+  /** 各项目最新的配置（indexFor 每次调用刷新） */
+  private readonly latest = new Map<string, ProjectConfig>()
   private readonly subscribers = new Set<number>()
   private timer: ReturnType<typeof setInterval> | undefined
   private running = false
@@ -77,17 +79,20 @@ export class CostService {
   }
 
   private indexFor(cfg: ProjectConfig): ProjectCostIndex {
+    // 索引按项目缓存，但会话名单 / 目录必须跟随最新配置：运行中新增 worker（如 worker-glm）后，
+    // 它的 transcript 才会被识别为受管会话（TK-190：之前用建索引时的快照，新 worker 的成本永远统计不到）。
+    this.latest.set(cfg.slug, cfg)
+    const current = (): ProjectConfig => this.latest.get(cfg.slug) ?? cfg
     let idx = this.indexes.get(cfg.slug)
     if (!idx) {
-      const names = new Set(cfg.sessions.map((s) => this.deps.sessionName(cfg.slug, s.role)))
       idx = new ProjectCostIndex({
         dir: join(this.deps.dataDir, 'cost', cfg.slug),
         transcriptDirs: async () => {
           const rec = await this.readSessions(cfg.slug)
-          const cwds = new Set([...(this.deps.sessionCwds ?? defaultSessionCwds)(cfg), ...Object.values(rec).flatMap((r) => (r.cwd ? [r.cwd] : []))])
+          const cwds = new Set([...(this.deps.sessionCwds ?? defaultSessionCwds)(current()), ...Object.values(rec).flatMap((r) => (r.cwd ? [r.cwd] : []))])
           return [...cwds].map((c) => join(this.projectsDir(), encodeProjectDir(c)))
         },
-        isManaged: (n) => names.has(n),
+        isManaged: (n) => current().sessions.some((s) => this.deps.sessionName(cfg.slug, s.role) === n),
         knownSessions: async () => {
           const map = new Map<string, string>()
           for (const [name, r] of Object.entries(await this.readSessions(cfg.slug))) {

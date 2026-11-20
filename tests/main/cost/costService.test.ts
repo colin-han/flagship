@@ -67,6 +67,29 @@ describe('CostService', () => {
     expect(s.totals.costUsd).toBeCloseTo(20, 6)
   })
 
+  it('TK-190：项目建立索引后新增的 worker（如 worker-glm）也被统计（会话名单随最新配置，不是首次建索引时的快照）', async () => {
+    let current: ProjectConfig = cfg
+    const claude = join(root, 'claude')
+    const glmDir = join(claude, encodeProjectDir('/repo/p-worktrees/worker-glm'))
+    const svc = new CostService({
+      dataDir: join(root, 'data'),
+      projectDir: (s) => join(root, 'data', 'projects', s),
+      listProjects: async () => [current],
+      sessionName: (s, r) => `${s}-${r}`,
+      events: async () => [],
+      tasks: async () => [],
+      claudeProjectsDir: claude,
+      sessionCwds: (c) => defaultSessionCwds(c)
+    })
+    expect((await svc.summary({ range: {} })).totals.messages).toBe(0) // 先用旧配置建好索引
+    current = { ...cfg, sessions: [...cfg.sessions, { role: 'worker-glm', model: 'glm-5.3-flash[1m]', cwd: 'worktree', envProfile: 'glm' }] }
+    await mkdir(glmDir, { recursive: true })
+    await writeFile(join(glmDir, 'g1.jsonl'), [JSON.stringify({ type: 'agent-name', agentName: 'p-worker-glm', sessionId: 'g1' }), line('g-1', 0)].join('\n') + '\n')
+    const s = await svc.summary({ range: {} })
+    expect(s.totals.messages).toBe(1)
+    expect(s.projects[0].agents.map((a) => a.session)).toContain('p-worker-glm')
+  })
+
   it('sessions.json 的历史 sessionId 可补认没有 agent-name 的 transcript', async () => {
     const { svc, tdir } = make()
     await mkdir(tdir, { recursive: true })
