@@ -3,13 +3,15 @@ import type { AppLocationInfo, ProjectConfig } from '../../shared/types'
 import { DEFAULT_RELEASE_BRANCH } from '../settings'
 
 import { describeLocation } from '../update/appLocation'
+import { inspectSigning } from '../update/signing'
+import type { SigningInfo } from '../../shared/signing'
 import type { GateView } from '../../shared/restartGate'
 import { RELEASE_CHECK_MS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** UpdateReleaseService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type UpdateReleaseServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'releaseTimer' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'selfProject' | 'store' | 'updater' | 'windowsOf'>
+export type UpdateReleaseServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'releaseTimer' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'selfProject' | 'settingsOps' | 'store' | 'updater' | 'windowsOf'>
 
 /** 自更新（A1）、一键发布（D-2）、重启闸门与发布分支 */
 export class UpdateReleaseService {
@@ -33,6 +35,20 @@ export class UpdateReleaseService {
     if (!loc) return { official: true }
     const message = describeLocation(loc)
     return { official: loc.official, ...(message ? { message } : {}), ...(loc.installedPath ? { installedPath: loc.installedPath } : {}) }
+  }
+
+  private signing?: Promise<Omit<SigningInfo, 'dismissed'>>
+
+  /** 签名状态：本进程只检查一次（app 更新后重启是新进程，会重新检查新 bundle）；dismissed 每次读最新设置。 */
+  async getSigningStatus(): Promise<SigningInfo> {
+    const u = this.h.deps.update
+    this.signing ??= inspectSigning(u?.appBundlePath, false, u?.codesign).then(({ kind, authority }) => ({ kind, ...(authority ? { authority } : {}) }))
+    return { ...(await this.signing), dismissed: this.h.deps.settings.signingNoticeDismissed === true }
+  }
+
+  async dismissSigningNotice(): Promise<SigningInfo> {
+    await this.h.settingsOps.updateSettings({ signingNoticeDismissed: true })
+    return this.getSigningStatus()
   }
 
   async switchToInstalled(): Promise<void> {

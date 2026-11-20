@@ -473,6 +473,8 @@ export interface AppSettings {
   autoUpdate?: boolean
   /** 只改前端（src/renderer/**）的新版本走热更新：只构建 renderer、各窗口刷新，不打包不重启（默认 true；D-24 / TK-181） */
   hotUpdate?: boolean
+  /** 用户已选择不再提醒“app 是 ad-hoc 签名”（TK-220） */
+  signingNoticeDismissed?: boolean
   /** 自更新跟踪的发布分支，默认 "main" */
   releaseBranch?: string
   /** 是否发 macOS 系统通知，默认 true */

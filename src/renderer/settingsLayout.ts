@@ -69,6 +69,7 @@ export const ITEMS: readonly SettingItem[] = [
 
   { id: 'autoUpdate', section: 'release', label: '自动更新', hint: '发布分支前进时自动构建、安装并重启', fields: ['autoUpdate'], keys: ['autoUpdate'], words: ['发布', '升级'] },
   { id: 'hotUpdate', section: 'release', label: '只改前端时热更新', hint: '只构建界面、各窗口刷新，不重启 app；含 src/main 等改动仍完整安装', fields: ['hotUpdate'], keys: ['hotUpdate'], words: ['热更新'] },
+  { id: 'signing', section: 'release', label: '代码签名', hint: '证书签名的版本更新后不会重新弹权限确认；ad-hoc 签名会', fields: [], keys: ['signing', 'codesign'], words: ['证书', 'ad-hoc', 'adhoc', '钥匙串', '权限', '签名'] },
   { id: 'selfProject', section: 'release', label: 'app 自身对应的项目', hint: '留空 = flagship', fields: ['selfProject'], keys: ['selfProject'] },
   { id: 'releaseBranch', section: 'release', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
 
