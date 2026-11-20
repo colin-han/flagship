@@ -1,0 +1,105 @@
+import { expect, test } from '@playwright/test'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { screenshotPath } from './helpers/env'
+
+/**
+ * 详情面板与讨论回复（TK-187）：详情开关与切换、讨论回复框粘贴图片、Roadmap 面板（新建 / 开始阶段）。
+ */
+
+let app: AppInstance
+
+test.beforeAll(async () => {
+  app = await launchApp()
+})
+
+// Playwright 要求第一个参数必须是对象解构
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  await attachFailureScreenshots(app, testInfo)
+})
+
+test.afterAll(async () => {
+  await closeApp(app)
+})
+
+test('创建项目 Delta', async () => {
+  await createProjectViaUi(app.window, { name: 'Delta', repoPath: app.env.repoPath })
+  await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Delta')
+})
+
+test('点击讨论条目打开详情，Esc 关闭', async () => {
+  const { window } = app
+  await window.locator('.discussion-item').first().click()
+  await expect(window.locator('[data-testid="detail-drawer"]')).toBeVisible()
+  // D-1 requirement 讨论的日志
+  await expect(window.locator('[data-testid="discussion-log"]')).toBeVisible()
+  await window.screenshot({ path: screenshotPath('20-discussion-detail') })
+  await window.keyboard.press('Escape')
+  await expect(window.locator('[data-testid="detail-drawer"]')).toHaveCount(0)
+})
+
+test('详情面板切换：讨论 → Roadmap → 讨论', async () => {
+  const { window } = app
+  await window.locator('.discussion-item').first().click()
+  await expect(window.locator('[data-testid="detail-drawer"]')).toBeVisible()
+  // 任务区组头右侧的 Roadmap 入口
+  await window.locator('[data-testid="roadmap-entry"]').click()
+  await expect(window.locator('[data-testid="roadmap-panel"]')).toBeVisible()
+  // 再点一次同一讨论条目：详情切回讨论内容
+  await window.locator('.discussion-item').first().click()
+  await expect(window.locator('[data-testid="discussion-log"]')).toBeVisible()
+  await window.keyboard.press('Escape')
+})
+
+test('讨论回复框粘贴图片：附件缩略图 + 占位符，发送后出现在讨论里', async () => {
+  const { window } = app
+  await window.locator('.discussion-item').first().click()
+  const drawer = window.locator('[data-testid="detail-drawer"]')
+  await expect(drawer).toBeVisible()
+  const reply = drawer.locator('.drawer-reply textarea')
+  await reply.click()
+  // 在页面里合成一个 paste 事件，剪贴板里带一张 1x1 PNG
+  await window.evaluate(async () => {
+    const PNG_1PX =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const bytes = Uint8Array.from(atob(PNG_1PX), (c) => c.charCodeAt(0))
+    const file = new File([bytes], 'shot.png', { type: 'image/png' })
+    const dt = new DataTransfer()
+    dt.items.add(file)
+    const target = document.querySelector('[data-testid="detail-drawer"] .drawer-reply textarea') as HTMLTextAreaElement
+    const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+    target.dispatchEvent(ev)
+  })
+  // 占位符进输入框，附件条出现缩略图
+  await expect(reply).toHaveValue(/\[Image #1\]/)
+  await expect(drawer.locator('[data-testid="attachment-strip"]')).toBeVisible()
+  await window.screenshot({ path: screenshotPath('21-paste-image') })
+  // ⌘↩ 发送
+  await reply.fill('看到这张截图了 [Image #1]')
+  await reply.press('Meta+Enter')
+  // 回复卡片出现在讨论日志里
+  await expect(window.locator('[data-testid="discussion-log"]').getByText('看到这张截图了')).toBeVisible({ timeout: 20_000 })
+  await window.screenshot({ path: screenshotPath('22-paste-image-sent') })
+})
+
+test('Roadmap 面板：新建阶段并开始', async () => {
+  const { window } = app
+  await window.locator('[data-testid="roadmap-entry"]').click()
+  const panel = window.locator('[data-testid="roadmap-panel"]')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('还没有阶段')
+  await panel.locator('[data-testid="phase-new"]').click()
+  const form = panel.locator('[data-testid="phase-form"]')
+  await expect(form).toBeVisible()
+  await form.locator('input[placeholder="如：稳定性"]').fill('冒烟验证')
+  await form.getByRole('button', { name: '创建' }).click()
+  const card = window.locator('[data-testid="phase-P-1"]')
+  await expect(card).toBeVisible({ timeout: 20_000 })
+  await expect(card.locator('[data-testid="phase-status"]')).toContainText('未来期')
+  // 未来期阶段默认折叠：先展开卡片
+  await card.locator('.phase-toggle').click()
+  // 开始此阶段
+  await card.locator('[data-testid="phase-start"]').click()
+  await expect(card.locator('[data-testid="phase-status"]')).toContainText('进行中', { timeout: 20_000 })
+  await window.screenshot({ path: screenshotPath('23-roadmap-phase') })
+})

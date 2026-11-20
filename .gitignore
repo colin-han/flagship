@@ -6,3 +6,5 @@ dist/
 .yarn/*
 !.yarn/releases
 *.log
+test-results/
+playwright-report/

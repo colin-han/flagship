@@ -87,3 +87,33 @@ export function SentThumb({ attachment }: { attachment: Attachment }): React.JSX
     </span>
   )
 }
+
+/** 正文里的附件图片（agent 附图，TK-225）：经 main 读取项目附件目录内的图片，宽度自适应，点击放大；读取失败显示“图片不可用”。 */
+export function InlineImage({ path, alt }: { path: string; alt: string }): React.JSX.Element {
+  const [src, setSrc] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    let live = true
+    let p = cache.get(path)
+    if (!p) {
+      p = window.flagship.readAttachment(path)
+      cache.set(path, p)
+    }
+    p.then((s) => live && setSrc(s)).catch(() => {
+      cache.delete(path)
+      if (live) setFailed(true)
+    })
+    return () => {
+      live = false
+    }
+  }, [path])
+  if (failed) return <span className="md-dead-link" data-testid="image-unavailable">{`图片不可用：${path}`}</span>
+  if (!src) return <span className="attachment-missing">…</span>
+  return (
+    <>
+      <img className="inline-image" src={src} alt={alt} title="点击放大" onClick={() => setOpen(true)} />
+      {open ? <ImageLightbox src={src} onClose={() => setOpen(false)} /> : null}
+    </>
+  )
+}

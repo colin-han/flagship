@@ -6,7 +6,10 @@ export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 export const MAX_ATTACHMENTS_PER_MESSAGE = 20
 
 const EXT_OF_MIME: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
-const MIME_OF_EXT: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+const MIME_OF_EXT: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }
+
+/** agent 经 MCP `images` 附图允许的类型（比用户粘贴多 svg；svg 只以 <img> 显示，脚本不会执行）。 */
+export const AGENT_IMAGE_EXTS: readonly string[] = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']
 
 export const extOfMime = (mime: string): string | undefined => EXT_OF_MIME[mime]
 
@@ -69,3 +72,36 @@ export function fileImagePath(src: string | undefined): string | undefined {
     return raw
   }
 }
+
+/** 校验 agent 要附的本机图片：绝对路径、允许的扩展名、大小 1 字节 ~ 10MB；合法返回 null，否则返回原因。 */
+export function validateAgentImage(path: string, size: number): string | null {
+  if (!path.startsWith('/')) return `图片路径必须是绝对路径：${path}`
+  const ext = /\.([A-Za-z0-9]+)$/.exec(path)?.[1]?.toLowerCase()
+  if (!ext || !AGENT_IMAGE_EXTS.includes(ext)) return `不支持的图片类型：${path}（只支持 png / jpg / gif / webp / svg）`
+  if (!Number.isFinite(size) || size <= 0) return `图片内容为空：${path}`
+  if (size > MAX_ATTACHMENT_BYTES) return `图片超过 ${MAX_ATTACHMENT_BYTES / 1024 / 1024}MB：${path}（当前 ${(size / 1024 / 1024).toFixed(1)}MB）`
+  return null
+}
+
+/** 正文里引用项目附件的相对路径：`attachments/<文件名>`（文件名不含目录分隔符 / `..`，扩展名是允许的图片类型）。 */
+const ATTACHMENT_REF = /^attachments\/([^/\\]+)$/
+
+/**
+ * Markdown 图片 src 的归类（TK-225 白名单）：
+ * - attachment：`attachments/<文件名>`，由 main 读项目附件目录；
+ * - file：旧的 `file://<绝对路径>`（用户粘贴的附件，TK-168），由 main 校验必须在附件目录内；
+ * - blocked：其他（外链、其他路径、`..`、不支持的扩展名），不加载，界面显示“图片不可用：<src>”。
+ */
+export type ImageRef = { kind: 'attachment'; path: string } | { kind: 'file'; path: string } | { kind: 'blocked'; src: string }
+export function classifyImageSrc(src: string | undefined): ImageRef {
+  const raw = src ?? ''
+  const file = fileImagePath(raw)
+  if (file !== undefined) return { kind: 'file', path: file }
+  const m = ATTACHMENT_REF.exec(raw)
+  const name = m?.[1]
+  if (name && name !== '..' && name !== '.' && mimeOfPath(name) !== undefined) return { kind: 'attachment', path: raw }
+  return { kind: 'blocked', src: raw }
+}
+
+/** 附图在正文里的 markdown：`![图 n](attachments/<文件名>)`，每张一行。 */
+export const imageMarkdown = (names: readonly string[]): string => names.map((n, i) => `![图 ${i + 1}](attachments/${n})`).join('\n')
