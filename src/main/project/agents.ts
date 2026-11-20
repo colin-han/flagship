@@ -1,8 +1,8 @@
 import { TIER_LABEL, workerTier } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/envProfile'
 import { groupOf, isWatcher, isWorker, type SessionGroup } from '../../shared/roles'
-import type { ProjectConfig, SessionRuntime, SessionStatus, Task } from '../../shared/types'
-import { idleWorkers } from './dispatch'
+import type { ProjectConfig, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
+import { disabledText, idleWorkers } from './dispatch'
 
 /** 内置角色的职责一句话；worker 写"通用（<档位>档）"。 */
 const ROLE_DUTY: Record<string, string> = {
@@ -26,8 +26,10 @@ export interface AgentEntry {
   taskAlert?: string
   /** 版本落后、等待重启（worker 在任务边界重启，期间不派新任务；TK-107） */
   pendingRestart: boolean
-  /** 会话 idle 且名下没有占用中的任务 */
+  /** 会话 idle 且名下没有占用中的任务；被临时禁用的 worker 恒为否 */
   idle: boolean
+  /** worker 被临时禁用（TK-215） */
+  disabled?: WorkerDisabled
 }
 
 /** 由项目配置与实时运行状态构造全部会话的条目（agent_list 与 project_info 同源）。 */
@@ -54,13 +56,14 @@ export function buildAgentEntries(
     ...(rt?.alert ? { alert: rt.alert } : {}),
     ...(rt?.taskAlert ? { taskAlert: rt.taskAlert } : {}),
     pendingRestart: rt?.promptStale === true,
-    idle: idle.has(name)
+    idle: idle.has(name) && !s.disabled,
+    ...(s.disabled ? { disabled: s.disabled } : {})
   }))
 }
 
 /** 状态展示：基础状态 + 需要登录 / 疑似异常标记。 */
 function statusText(e: AgentEntry): string {
-  const marks = [...(e.authRequired ? ['需要登录'] : []), ...(e.pendingRestart ? [e.group === 'worker' ? '待重启：任务完成后自动重启，期间不派新任务' : '待重启'] : []), ...(e.alert ? [`异常：${e.alert}`] : []), ...(e.taskAlert ? [`提示：${e.taskAlert}`] : [])]
+  const marks = [...(e.disabled ? [disabledText(e.disabled)] : []), ...(e.authRequired ? ['需要登录'] : []), ...(e.pendingRestart ? [e.group === 'worker' ? '待重启：任务完成后自动重启，期间不派新任务' : '待重启'] : []), ...(e.alert ? [`异常：${e.alert}`] : []), ...(e.taskAlert ? [`提示：${e.taskAlert}`] : [])]
   const base = e.status === 'dormant' ? 'dormant（休眠：给它发消息前先 session_wake）' : e.status
   return marks.length > 0 ? `${base}（${marks.join('；')}）` : base
 }

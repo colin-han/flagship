@@ -119,6 +119,7 @@ const sessionPatch = z
   .object({ model: model.optional(), envProfile: envProfile.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional() })
   .strict()
   .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.tier !== undefined || p.contextLimit !== undefined, '至少修改一项')
+const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40).optional(), reason: z.string().max(500).optional() }).strict()
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
   .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional() })
@@ -196,6 +197,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.updateSession, (e, r: unknown, patch: unknown) =>
     c.updateSession(e.sender.id, parse(role, r, 'role'), parse(sessionPatch, patch, 'patch'))
   )
+  handle(IPC.setWorkerDisabled, (e, r: unknown, input: unknown) => c.setWorkerDisabled(e.sender.id, parse(role, r, 'role'), parse(disableInput, input, 'input')))
   handle(IPC.listStartedProjects, () => c.listStartedProjects())
   handle(IPC.getSettings, () => c.getSettings())
   handle(IPC.getRestartGate, () => c.getRestartGate())

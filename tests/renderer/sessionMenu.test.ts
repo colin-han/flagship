@@ -79,3 +79,15 @@ describe('以新会话重启（TK-129）', () => {
     expect(freshRestartConfirm('p-worker-1', tasks)).toContain('名下进行中的任务：TK-1、TK-2')
   })
 })
+
+describe('worker 的临时禁用 / 启用菜单项（TK-215）', () => {
+  it('worker：配置之后多一项"临时禁用…"；已禁用则显示"启用"；非 worker 没有', () => {
+    const base = sessionMenuItems({ status: 'idle' }).map((i) => i.action)
+    expect(base).not.toContain('disable')
+    const w = sessionMenuItems({ status: 'idle' }, { disabled: false }).map((i) => i.action)
+    expect(w.indexOf('disable')).toBe(w.indexOf('config') + 1)
+    const d = sessionMenuItems({ status: 'offline' }, { disabled: true }).map((i) => i.action)
+    expect(d).toContain('enable')
+    expect(d).not.toContain('disable')
+  })
+})

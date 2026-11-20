@@ -138,6 +138,8 @@ export class ProjectLifecycleService {
         this.h.terminals.syncPty(ctx)
       }
     }
+    // 重启后被禁用的 worker：对账可能把它们拉起来了，这里重新落实（没有任务的下线，到期的恢复；TK-215）
+    await this.h.workers.enforceDisabled(ctx).catch((e: unknown) => console.error('[禁用] 启动落实失败：', errMsg(e)))
   }
 
   /** 把窗口绑定到项目（项目上下文须已登记）：激活项目、通知该窗口、释放窗口原来的项目、保存状态。 */
@@ -203,6 +205,8 @@ export class ProjectLifecycleService {
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.h.sleepGuard.refresh()
       // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
       if (e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.taskCycle.checkDispatch()
+      // 被禁用的 worker 手上任务离开 in_progress / rejected 后立即下线（TK-215）
+      if (e.kind === 'merge_requested' || e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.workers.enforceDisabled(ctx).catch((err: unknown) => console.error('[禁用] 落实失败：', errMsg(err)))
       // 合并请求：reviewer 休眠则先唤醒（worker 随后的 SendMessage 才能送达）
       if (e.kind === 'merge_requested') {
         const reviewer = ctx.sessionNames.reviewer

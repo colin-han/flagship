@@ -81,6 +81,13 @@ describe('workerListText', () => {
     expect(text).toMatch(/### ui\n- 模型：haiku\n- 档位：经济（economy）\n- 状态：idle\n- 闲置：是/)
     expect(text).toMatch(/### off[\s\S]*闲置：否/)
   })
+  it('被禁用的 worker：显示禁用与恢复时间，且不算闲置', () => {
+    const text = workerListText([{ name: 'w', model: 'sonnet', status: 'idle', tier: 'standard', disabled: { since: 'x', until: '2026-11-21T01:00:00.000Z', reason: '调试' } }], [sess('w', 'idle')], [])
+    expect(text).toContain('- 禁用：已禁用')
+    expect(text).toContain('2026-11-21T01:00:00.000Z 自动恢复')
+    expect(text).toContain('原因：调试')
+    expect(text).toContain('- 闲置：否')
+  })
   it('休眠与待重启有说明；没有 worker 时给空提示', () => {
     const text = workerListText([{ name: 'd', model: 'sonnet', status: 'dormant', tier: 'standard' }], [sess('d', 'dormant', { promptStale: true })], [])
     expect(text).toContain('休眠')

@@ -150,6 +150,8 @@ export interface FlagshipApi {
   addWorker(input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
   updateSession(role: string, patch: { model?: string; envProfile?: string; tier?: WorkerTier | null; contextLimit?: number | null }): Promise<{ running: boolean }>
+  /** 临时禁用 / 启用 worker（TK-215）：禁用后不再接受派单，手上任务做完后下线；until（ISO）到点自动恢复，缺省手动启用。 */
+  setWorkerDisabled(role: string, input: { disabled: boolean; until?: string; reason?: string }): Promise<void>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
   getSettings(): Promise<SettingsView>

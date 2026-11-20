@@ -71,6 +71,8 @@ interface UiState {
   login: LoginView
   /** 批量重启确认框的范围（null = 未打开） */
   restartDialog: RestartScope | null
+  /** 临时禁用 worker 对话框（TK-215）：目标 worker 的角色；null = 关闭 */
+  disableDialog: string | null
   /** 批量重启进度（左栏显示） */
   restartProgress: RestartProgress | null
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
@@ -144,6 +146,8 @@ interface UiState {
   openSettings(): void
   openRestartDialog(scope: RestartScope): void
   closeRestartDialog(): void
+  openDisableDialog(role: string): void
+  closeDisableDialog(): void
   closeSettings(): void
   closeProjectSettings(): void
   closeNewProject(): void
@@ -237,6 +241,7 @@ export const useStore = create<UiState>((set, get) => {
     systemLoad: null,
     login: EMPTY_LOGIN_VIEW,
     restartDialog: null,
+    disableDialog: null,
     restartProgress: null,
     restartGate: { gate: IDLE_GATE },
     sleepGuard: null,
@@ -602,6 +607,12 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeRestartDialog() {
       set({ restartDialog: null })
+    },
+    openDisableDialog(role) {
+      set({ disableDialog: role })
+    },
+    closeDisableDialog() {
+      set({ disableDialog: null })
     },
     openSettings() {
       set({ settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false })
