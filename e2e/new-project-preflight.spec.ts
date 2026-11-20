@@ -27,7 +27,9 @@ test.beforeAll(async () => {
   writeFileSync(join(repo, 'dirty.txt'), 'uncommitted\n')
 })
 
-test.afterEach(async (_fixtures, testInfo) => {
+// Playwright 要求 afterEach 第一个参数必须是对象解构（与其他 spec 一致）
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
   await attachFailureScreenshots(app, testInfo)
 })
 
