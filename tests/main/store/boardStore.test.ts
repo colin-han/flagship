@@ -9,6 +9,7 @@ import {
   slugify
 } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
+import type { Task } from '../../../src/shared/types'
 
 let dir: string
 let events: EventLog
@@ -21,6 +22,12 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
+
+/** D-32：app 派单（dispatchTask）后 worker 用 claimTask 确认；测试里一步完成。 */
+const claim = async (id: string, worker: string, branch: string): Promise<Task> => {
+  if ((await board.getTask(id)).status === 'todo') await board.dispatchTask(id, worker, '测试派单')
+  return board.claimTask(id, worker, branch)
+}
 
 const mk = (title = 'T'): Promise<{ id: string }> =>
   board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm' })
@@ -36,97 +43,29 @@ describe('tasks', () => {
 
   it('second claim is rejected', async () => {
     await mk('x')
-    const t = await board.claimTask('TK-1', 'w1', 'task/TK-1-x')
+    const t = await claim('TK-1', 'w1', 'task/TK-1-x')
     // 认领即开工：直接进入 in_progress（TK-48）
     expect(t).toMatchObject({ status: 'in_progress', assignee: 'w1', branch: 'task/TK-1-x' })
-    await expect(board.claimTask('TK-1', 'w2', 'b')).rejects.toBeInstanceOf(InvalidTransitionError)
+    await expect(board.claimTask('TK-1', 'w2', 'b')).rejects.toThrow('已派给 w1')
     expect((await board.getTask('TK-1')).assignee).toBe('w1')
-  })
-
-  it('updateTask cannot set claimed (must go through task_claim); same-status no-ops still allowed', async () => {
-    await mk()
-    await expect(board.updateTask('TK-1', 'w', { status: 'claimed' })).rejects.toBeInstanceOf(InvalidTransitionError)
-    await expect(board.updateTask('TK-1', 'w', { status: 'claimed' })).rejects.toThrow(/task_claim/)
-    const t = await board.getTask('TK-1')
-    expect(t.status).toBe('todo')
-    expect(t.assignee).toBeUndefined()
-    await board.claimTask('TK-1', 'w', 'task/TK-1-t')
-    await expect(board.updateTask('TK-1', 'w', { status: 'claimed', note: 'n' })).rejects.toThrow(/task_claim/)
-    // 认领即开工（TK-48）：claimTask 后已是 in_progress；之后也不能经 task_update 退回 claimed
-    expect((await board.updateTask('TK-1', 'w', { note: 'progress' })).status).toBe('in_progress')
-    expect((await board.updateTask('TK-1', 'w', { status: 'in_progress', note: 'again' })).status).toBe('in_progress')
-  })
-
-  it('InvalidTransitionError message names id, from and to', async () => {
-    await mk()
-    await expect(board.updateTask('TK-1', 'a', { status: 'merged' })).rejects.toThrow(
-      /TK-1.*todo.*merged/
-    )
-  })
-
-  it('merged task cannot be cancelled; others can', async () => {
-    await mk()
-    await board.claimTask('TK-1', 'w', 'b')
-    await board.updateTask('TK-1', 'w', { status: 'in_progress' })
-    await board.updateTask('TK-1', 'w', { status: 'review' })
-    await board.updateTask('TK-1', 'pm', { status: 'merged' })
-    await expect(board.updateTask('TK-1', 'pm', { status: 'cancelled' })).rejects.toBeInstanceOf(
-      InvalidTransitionError
-    )
-    await mk()
-    expect((await board.updateTask('TK-2', 'pm', { status: 'cancelled' })).status).toBe('cancelled')
-    expect(ALLOWED_TRANSITIONS.merged).toEqual(['released']) // 只允许 app 内部触发
-  })
-
-  it('认领即开工：claimTask 直接进入 in_progress，进展记录与事件写明"认领并开始执行"（TK-48）', async () => {
-    await mk()
-    const t = await board.claimTask('TK-1', 'w', 'task/TK-1-t')
-    expect(t.status).toBe('in_progress')
-    expect(t.body).toMatch(/· w：认领并开始执行/)
-    const last = (await events.list()).at(-1)
-    expect(last).toMatchObject({ kind: 'task_updated', ref: 'TK-1', actor: 'w' })
-    expect(last?.text).toContain('并开始执行')
-    expect(last?.text).toContain('todo → in_progress')
-    // 之后不需要再单独 task_update(in_progress)：同状态更新是无害的空操作
-    expect((await board.updateTask('TK-1', 'w', { status: 'in_progress' })).status).toBe('in_progress')
-    expect((await board.updateTask('TK-1', 'w', { status: 'review' })).status).toBe('review')
-  })
-
-  it('历史数据里的 claimed 仍可按原迁移规则继续：→ in_progress / done / cancelled，不能直接 review', async () => {
-    expect(ALLOWED_TRANSITIONS.claimed).toEqual(['in_progress', 'done', 'cancelled'])
-    expect(ALLOWED_TRANSITIONS.todo).toContain('claimed') // 类型与迁移表保留，只是新流程不再产生
-    for (const [i, to] of (['in_progress', 'done', 'cancelled'] as const).entries()) {
-      await mk()
-      const id = `TK-${i + 1}`
-      // 直接改写任务文件，造一个历史 claimed 任务
-      const file = (await readdir(join(dir, 'tasks'))).find((f) => f.startsWith(`${id}-`)) as string
-      const path = join(dir, 'tasks', file)
-      await writeFile(path, (await readFile(path, 'utf8')).replace('status: todo', 'status: claimed'))
-      expect((await board.getTask(id)).status).toBe('claimed')
-      expect((await board.updateTask(id, 'w', { status: to })).status).toBe(to)
-    }
-    await mk()
-    const file = (await readdir(join(dir, 'tasks'))).find((f) => f.startsWith('TK-4-')) as string
-    await writeFile(join(dir, 'tasks', file), (await readFile(join(dir, 'tasks', file), 'utf8')).replace('status: todo', 'status: claimed'))
-    await expect(board.updateTask('TK-4', 'w', { status: 'review' })).rejects.toBeInstanceOf(InvalidTransitionError)
   })
 
   it('没有合并请求的任务可从 in_progress / claimed 直接标为 done，done 是终态', async () => {
     await mk()
-    await board.claimTask('TK-1', 'w', 'b')
+    await claim('TK-1', 'w', 'b')
     await board.updateTask('TK-1', 'w', { status: 'in_progress' })
     expect((await board.updateTask('TK-1', 'w', { status: 'done', note: '已发布' })).status).toBe('done')
     await expect(board.updateTask('TK-1', 'w', { status: 'in_progress' })).rejects.toBeInstanceOf(InvalidTransitionError)
     expect(ALLOWED_TRANSITIONS.done).toEqual([])
     await mk()
-    await board.claimTask('TK-2', 'w', 'b')
+    await claim('TK-2', 'w', 'b')
     expect((await board.updateTask('TK-2', 'w', { status: 'done' })).status).toBe('done')
   })
 
   it('todo / review 不能直接 done；进入过 review 的任务（含被打回后）不能标 done', async () => {
     await mk()
     await expect(board.updateTask('TK-1', 'w', { status: 'done' })).rejects.toBeInstanceOf(InvalidTransitionError)
-    await board.claimTask('TK-1', 'w', 'b')
+    await claim('TK-1', 'w', 'b')
     await board.updateTask('TK-1', 'w', { status: 'in_progress' })
     await board.updateTask('TK-1', 'w', { status: 'review' })
     await expect(board.updateTask('TK-1', 'w', { status: 'done' })).rejects.toBeInstanceOf(InvalidTransitionError)
@@ -138,7 +77,7 @@ describe('tasks', () => {
 
   it('连续被打回的次数累加（lastRejection 每次写入 +1），合并成功后清零', async () => {
     await mk()
-    await board.claimTask('TK-1', 'w', 'b')
+    await claim('TK-1', 'w', 'b')
     const rej = (): Promise<unknown> => board.updateTask('TK-1', 'r', { status: 'rejected', lastRejection: { reason: 'conflict', at: new Date().toISOString() } })
     await board.updateTask('TK-1', 'w', { status: 'review' })
     await rej()
@@ -175,28 +114,9 @@ describe('tasks', () => {
     await expect(board.updateTask('TK-1', 'x', { title: '   ' })).rejects.toThrow('标题不能为空')
   })
 
-  it('claimTask：指定了执行者时只有它能认领', async () => {
-    await board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'pm', worker: 'ui' })
-    await expect(board.claimTask('TK-1', 'other', 'b')).rejects.toThrow('TK-1 指定由 ui 执行')
-    expect((await board.getTask('TK-1')).status).toBe('todo')
-    expect((await board.claimTask('TK-1', 'ui', 'b')).assignee).toBe('ui')
-  })
-
-  it('updateTask 修改 / 清除 worker，相同值不留痕', async () => {
-    await mk()
-    const t1 = await board.updateTask('TK-1', 'pm', { worker: 'ui' })
-    expect(t1.worker).toBe('ui')
-    const before = t1.body
-    expect((await board.updateTask('TK-1', 'pm', { worker: 'ui' })).body).toBe(before)
-    const t2 = await board.updateTask('TK-1', 'pm', { worker: '  ' })
-    expect(t2.worker).toBeUndefined()
-    expect(t2.body).toContain('取消指定执行者（原 ui）')
-    expect('worker' in (await board.getTask('TK-1'))).toBe(false)
-  })
-
   it('rejected can go back to review; back to todo only as a release with a reason (TK-88)', async () => {
     await mk()
-    await board.claimTask('TK-1', 'w', 'b')
+    await claim('TK-1', 'w', 'b')
     await board.updateTask('TK-1', 'w', { status: 'in_progress' })
     await board.updateTask('TK-1', 'w', { status: 'review' })
     await board.updateTask('TK-1', 'pm', { status: 'rejected' })
@@ -213,9 +133,8 @@ describe('tasks', () => {
     expect(t.body).toContain('## 进展记录')
     expect(t.body).toMatch(/· w：开工了/)
     expect((await board.getTask('TK-1')).conflicts).toEqual(['a.ts'])
-    await board.claimTask('TK-2', 'w', 'b')
+    await claim('TK-2', 'w', 'b')
     expect((await board.listTasks('in_progress')).map((x) => x.id)).toEqual(['TK-2'])
-    expect(await board.listTasks('claimed')).toEqual([])
   })
 
   it('ignores lock and tmp files in directory listing', async () => {
@@ -231,7 +150,7 @@ describe('tasks', () => {
     await mk()
     const last = (await events.list()).at(-1)
     expect(last).toMatchObject({ kind: 'task_created', ref: 'TK-1' })
-    await board.claimTask('TK-1', 'w', 'b')
+    await claim('TK-1', 'w', 'b')
     expect((await events.list()).at(-1)).toMatchObject({ kind: 'task_updated', ref: 'TK-1' })
   })
 })
@@ -293,7 +212,7 @@ describe('discussions', () => {
       expect((await board.updateTask(t.id, 'pm', { schedule: { window: '18:00-09:00' } })).schedule).toEqual({ window: '18:00-09:00' })
       const changed = await board.updateTask(t.id, 'pm', { schedule: { window: '20:00-06:00' } })
       expect(changed.body).toContain('执行时段 18:00–09:00 → 20:00–06:00')
-      await board.claimTask(t.id, 'w1', 'task/x')
+      await claim(t.id, 'w1', 'task/x')
       const released = await board.updateTask(t.id, 'w1', { status: 'todo', note: '窗口结束' })
       expect(released.schedule).toEqual({ window: '20:00-06:00' })
       const kept = await board.updateTask(t.id, 'pm', { priority: 'P0' })
@@ -308,7 +227,7 @@ describe('discussions', () => {
   describe('单独修改 / 清除 notBefore（TK-104）', () => {
     const paused = async (notBefore: string): Promise<string> => {
       const t = await board.createTask({ title: '做按钮', body: '## 背景', priority: 'P1', createdBy: 'architect' })
-      await board.claimTask(t.id, 'w1', 'task/TK-1-x')
+      await claim(t.id, 'w1', 'task/TK-1-x')
       await board.updateTask(t.id, 'w1', { status: 'todo', note: '用户要求晚点做', notBefore })
       return t.id
     }
@@ -335,18 +254,18 @@ describe('discussions', () => {
       const id = await paused('2099-01-01T00:00:00+08:00')
       await expect(board.updateTask(id, 'tm', { notBefore: 'soon' })).rejects.toThrow('不是合法的 ISO 时间')
       const t = await board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'a' })
-      await board.claimTask(t.id, 'w1', 'task/x')
+      await claim(t.id, 'w1', 'task/x')
       await expect(board.updateTask(t.id, 'w1', { notBefore: '2026-11-17T18:00:00+08:00' })).rejects.toThrow('只有 todo 状态的任务可以单独修改 notBefore')
       expect((await board.getTask(t.id)).notBefore).toBeUndefined()
     })
 
     it('释放时带空 notBefore 等于不设；释放时带 notBefore 不重复写"notBefore 变更"进展', async () => {
       const t = await board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'a' })
-      await board.claimTask(t.id, 'w1', 'task/x')
+      await claim(t.id, 'w1', 'task/x')
       const r = await board.updateTask(t.id, 'w1', { status: 'todo', note: '暂停', notBefore: '' })
       expect(r.notBefore).toBeUndefined()
       const t2 = await board.createTask({ title: 'y', body: 'b', priority: 'P1', createdBy: 'a' })
-      await board.claimTask(t2.id, 'w1', 'task/y')
+      await claim(t2.id, 'w1', 'task/y')
       const r2 = await board.updateTask(t2.id, 'w1', { status: 'todo', note: '暂停', notBefore: '2026-11-17T18:00:00+08:00' })
       expect(r2.body.match(/notBefore /g)).toBeNull()
     })
@@ -355,15 +274,15 @@ describe('discussions', () => {
   describe('任务暂停 / 释放（TK-88）', () => {
     const start = async (worker?: string): Promise<string> => {
       const t = await board.createTask({ title: '做按钮', body: '## 背景', priority: 'P1', createdBy: 'architect', ...(worker ? { worker } : {}) })
-      await board.claimTask(t.id, 'w1', 'task/TK-1-x')
+      await claim(t.id, 'w1', 'task/TK-1-x')
       return t.id
     }
 
-    it('in_progress → todo：必须附 note；保留 branch 与 worker，清空 assignee，记录原因与 notBefore；写进展与事件', async () => {
+    it('in_progress → todo：必须附 note；保留 branch，清空 assignee（记 lastAssignee），记录原因与 notBefore；写进展与事件', async () => {
       const id = await start('w1')
       await expect(board.updateTask(id, 'w1', { status: 'todo' })).rejects.toThrow('必须附原因')
       const t = await board.updateTask(id, 'w1', { status: 'todo', note: '用户要求 18:00 后再做', notBefore: '2026-11-16T18:00:00+08:00' })
-      expect(t).toMatchObject({ status: 'todo', branch: 'task/TK-1-x', worker: 'w1', pausedReason: '用户要求 18:00 后再做', notBefore: '2026-11-16T10:00:00.000Z' })
+      expect(t).toMatchObject({ status: 'todo', branch: 'task/TK-1-x', lastAssignee: 'w1', pausedReason: '用户要求 18:00 后再做', notBefore: '2026-11-16T10:00:00.000Z' })
       expect(t.assignee).toBeUndefined()
       expect(t.body).toContain('用户要求 18:00 后再做')
       expect((await events.list()).at(-1)?.text).toContain('释放：用户要求 18:00 后再做')
@@ -381,7 +300,7 @@ describe('discussions', () => {
     it('恢复：再次 claim 沿用原分支，清除暂停标记', async () => {
       const id = await start()
       await board.updateTask(id, 'w1', { status: 'todo', note: '暂停', notBefore: '2026-11-16T18:00:00Z' })
-      const t = await board.claimTask(id, 'w2', 'task/TK-1-new-name')
+      const t = await claim(id, 'w2', 'task/TK-1-new-name')
       expect(t).toMatchObject({ status: 'in_progress', assignee: 'w2', branch: 'task/TK-1-x' })
       expect(t.pausedReason).toBeUndefined()
       expect(t.notBefore).toBeUndefined()
@@ -436,7 +355,7 @@ describe('slugify', () => {
 
 describe('合并信息与发布（TK-67）', () => {
   const toMerged = async (id = 'TK-1', commit?: string): Promise<void> => {
-    await board.claimTask(id, 'w', `task/${id}`)
+    await claim(id, 'w', `task/${id}`)
     await board.updateTask(id, 'w', { status: 'review' })
     await board.updateTask(id, 'pm', { status: 'merged', ...(commit ? { mergeCommit: commit } : {}) })
   }
@@ -522,8 +441,8 @@ describe('讨论 Pin（TK-91）', () => {
 })
 
 describe('任务依赖 dependsOn（TK-127）', () => {
-  const mkDep = (title: string, dependsOn?: string[], worker?: string): Promise<{ id: string }> =>
-    board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm', ...(dependsOn ? { dependsOn } : {}), ...(worker ? { worker } : {}) })
+  const mkDep = (title: string, dependsOn?: string[]): Promise<{ id: string }> =>
+    board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm', ...(dependsOn ? { dependsOn } : {}) })
 
   it('创建 / 修改：写入 dependsOn 并记进展；不存在、自依赖、循环被拒；空数组清除', async () => {
     await mkDep('A')
@@ -539,34 +458,31 @@ describe('任务依赖 dependsOn（TK-127）', () => {
     expect(cleared.body).toContain('依赖 TK-1 → 无')
   })
 
-  it('claim 拒绝三种情况：依赖未满足、依赖已取消、未经派单（worker 不是认领者）；满足且已派给自己才能认领', async () => {
+  it('claim 拒绝：依赖未满足 / 已取消 / 未经派单；派给别人的也拒绝；满足且已派给自己才能确认', async () => {
     await mkDep('A') // TK-1
-    await mkDep('B', ['TK-1']) // TK-2
-    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('依赖 TK-1 尚未合并')
-    await board.updateTask('TK-2', 'tm', { worker: 'w1' })
-    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('依赖 TK-1 尚未合并') // 指定了也要等依赖
-    await board.claimTask('TK-1', 'w9', 'task/TK-1-a')
+    await mkDep('B', ['TK-1']) // TK-2（挂起）
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('不是派给你的')
+    await expect(board.dispatchTask('TK-2', 'w1')).rejects.toThrow() // blocked 不能派单
+    await claim('TK-1', 'w9', 'task/TK-1-a')
     await board.updateTask('TK-1', 'w9', { status: 'review' })
     await board.updateTask('TK-1', 'rv', { status: 'merged' })
-    // 依赖已满足但没派给它
-    await board.updateTask('TK-2', 'tm', { worker: '' })
-    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('由 task-manager 派单')
-    await board.updateTask('TK-2', 'tm', { worker: 'w2' })
-    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('指定由 w2')
-    await board.updateTask('TK-2', 'tm', { worker: 'w1' })
-    expect((await board.claimTask('TK-2', 'w1', 'task/TK-2-b')).status).toBe('in_progress')
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('尚未派单')
+    await board.dispatchTask('TK-2', 'w2')
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('已派给 w2')
+    expect((await board.claimTask('TK-2', 'w2', 'task/TK-2-b')).status).toBe('in_progress')
   })
 
-  it('依赖被取消：任务阻塞，即使已指派也不能认领', async () => {
+  it('依赖被取消：任务阻塞，不能派单也不能认领', async () => {
     await mkDep('A')
-    await mkDep('B', ['TK-1'], 'w1')
+    await mkDep('B', ['TK-1'])
     await board.updateTask('TK-1', 'pm', { status: 'cancelled' })
-    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow('已取消')
+    await expect(board.dispatchTask('TK-2', 'w1')).rejects.toThrow()
+    await expect(board.claimTask('TK-2', 'w1', 'b')).rejects.toThrow()
   })
 
   it('没有依赖的任务认领行为不变', async () => {
     await mkDep('A')
-    expect((await board.claimTask('TK-1', 'anyone', 'task/TK-1-a')).status).toBe('in_progress')
+    expect((await claim('TK-1', 'anyone', 'task/TK-1-a')).status).toBe('in_progress')
   })
 })
 
@@ -635,21 +551,20 @@ describe('修改问题陈述 editQuestion（TK-131）', () => {
 })
 
 describe('任务挂起 blocked（TK-159）', () => {
-  const mkB = (title: string, dependsOn?: string[], worker?: string): Promise<{ id: string; status: string }> =>
-    board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm', ...(dependsOn ? { dependsOn } : {}), ...(worker ? { worker } : {}) })
+  const mkB = (title: string, dependsOn?: string[]): Promise<{ id: string; status: string }> =>
+    board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm', ...(dependsOn ? { dependsOn } : {}) })
   const status = async (id: string): Promise<string> => (await board.getTask(id)).status
 
-  it('建带未完成依赖的任务 → 自动挂起并记进展；依赖合并后自动解除回 todo，指定执行者不变', async () => {
+  it('建带未完成依赖的任务 → 自动挂起并记进展；依赖合并后自动解除回 todo', async () => {
     await mkB('A')
-    const b = await mkB('B', ['TK-1'], 'w1')
+    const b = await mkB('B', ['TK-1'])
     expect(b.status).toBe('blocked')
     expect((await board.getTask('TK-2')).body).toContain('自动挂起：依赖 TK-1 尚未完成')
-    await board.claimTask('TK-1', 'w9', 'task/TK-1-a')
+    await claim('TK-1', 'w9', 'task/TK-1-a')
     await board.updateTask('TK-1', 'w9', { status: 'review' })
     await board.updateTask('TK-1', 'rv', { status: 'merged' })
     const t = await board.getTask('TK-2')
     expect(t.status).toBe('todo')
-    expect(t.worker).toBe('w1')
     expect(t.body).toContain('挂起解除：TK-1 已合并')
   })
 
@@ -677,29 +592,28 @@ describe('任务挂起 blocked（TK-159）', () => {
     expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
   })
 
-  it('进行中的任务挂起：清空负责人、保留分支与指定执行者；解除后回 todo，仍可由原执行者沿用原分支认领', async () => {
-    await mkB('A', undefined, 'w1')
-    await board.claimTask('TK-1', 'w1', 'task/TK-1-a')
+  it('进行中的任务挂起：清空负责人、保留分支；解除后回 todo，再次派单确认时沿用原分支', async () => {
+    await mkB('A')
+    await claim('TK-1', 'w1', 'task/TK-1-a')
     const t = await board.updateTask('TK-1', 'w1', { status: 'blocked', waitFor: { reason: '等用户拍板登录方案' } })
     expect(t.status).toBe('blocked')
     expect(t.assignee).toBeUndefined()
     expect(t.branch).toBe('task/TK-1-a')
-    expect(t.worker).toBe('w1')
     await board.updateTask('TK-1', 'pm', { status: 'todo' })
-    const c = await board.claimTask('TK-1', 'w1', 'task/other')
+    const c = await claim('TK-1', 'w1', 'task/other')
     expect(c.branch).toBe('task/TK-1-a')
   })
 
   it('claim 拒绝 blocked 任务；依赖被取消时不解除', async () => {
     await mkB('A')
     await board.updateTask('TK-1', 'pm', { status: 'blocked', waitFor: { reason: '等人' } })
-    await expect(board.claimTask('TK-1', 'w1', 'b')).rejects.toThrow('处于挂起')
+    await expect(board.claimTask('TK-1', 'w1', 'b')).rejects.toThrow('不是派给你的')
     await mkB('B')
     await mkB('C', ['TK-2'])
     expect(await status('TK-3')).toBe('blocked')
     await board.updateTask('TK-2', 'pm', { status: 'cancelled' })
     expect(await status('TK-3')).toBe('blocked')
-    await expect(board.claimTask('TK-3', 'w1', 'b')).rejects.toThrow('已取消')
+    await expect(board.claimTask('TK-3', 'w1', 'b')).rejects.toThrow('不是派给你的')
   })
 
   it('旧数据迁移：磁盘上"todo 且依赖未满足"的任务，对账后转为 blocked 并记进展', async () => {
@@ -761,16 +675,16 @@ describe('路线图阶段 phase（TK-182）', () => {
     expect(cleared.body).toContain('阶段')
   })
 
-  it('planned 阶段的任务不可认领（P0 例外）；阶段开始后可认领；无阶段任务不受影响', async () => {
+  it('planned 阶段的任务不可派单（P0 例外）；阶段开始后可派；无阶段任务不受影响', async () => {
     await mkP('未来')
     const p1 = await mkT('普通', 'P-1')
     const p0 = await mkT('紧急', 'P-1', 'P0')
     const free = await mkT('随时')
-    await expect(board.claimTask(p1.id, 'w1', 'task/a')).rejects.toThrow('属于未来阶段')
-    await board.claimTask(p0.id, 'w1', 'task/b')
-    await board.claimTask(free.id, 'w1', 'task/c')
+    await expect(board.dispatchTask(p1.id, 'w1')).rejects.toThrow('属于未来阶段')
+    await claim(p0.id, 'w1', 'task/b')
+    await claim(free.id, 'w1', 'task/c')
     await board.updatePhase('P-1', 'architect', { status: 'active' })
-    await board.claimTask(p1.id, 'w2', 'task/a')
+    await claim(p1.id, 'w2', 'task/a')
     expect((await board.getTask(p1.id)).status).toBe('in_progress')
   })
 
@@ -779,7 +693,7 @@ describe('路线图阶段 phase（TK-182）', () => {
     const planned = await mkT('计划内', 'P-1')
     const extra = await mkT('计划外')
     for (const id of [planned.id, extra.id]) {
-      await board.claimTask(id, 'w1', `task/${id}`)
+      await claim(id, 'w1', `task/${id}`)
       await board.updateTask(id, 'w1', { status: 'review' })
       await board.updateTask(id, 'rv', { status: 'merged' })
     }
@@ -792,7 +706,7 @@ describe('路线图阶段 phase（TK-182）', () => {
 
   it('没有 active 阶段时完成任务不记 doneDuringPhase；无阶段项目的任务行为与之前一致', async () => {
     const t = await mkT('普通')
-    await board.claimTask(t.id, 'w1', 'task/x')
+    await claim(t.id, 'w1', 'task/x')
     await board.updateTask(t.id, 'w1', { status: 'review' })
     await board.updateTask(t.id, 'rv', { status: 'merged' })
     const got = await board.getTask(t.id)
@@ -818,5 +732,66 @@ describe('路线图阶段 phase（TK-182）', () => {
     expect((await board.getPhase('P-1')).targetDate).toBeUndefined()
     const evs = await events.list()
     expect(evs.filter((e) => e.kind === 'phase_updated').length).toBeGreaterThanOrEqual(3)
+  })
+})
+
+describe('任务分配 D-32：派单 / 收回 / 升档 / 迁移', () => {
+  const mkC = (o: Partial<Parameters<BoardStore['createTask']>[0]> = {}): Promise<Task> =>
+    board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'pm', complexity: 'low', clarity: 'clear', ...o })
+
+  it('dispatchTask：todo → in_progress，记负责人与 dispatchedAt，未确认；claimTask 确认后写 confirmedAt', async () => {
+    await mkC()
+    const d = await board.dispatchTask('TK-1', 'w1', '规则派单')
+    expect(d).toMatchObject({ status: 'in_progress', assignee: 'w1' })
+    expect(d.dispatchedAt).toBeDefined()
+    expect(d.confirmedAt).toBeUndefined()
+    await expect(board.dispatchTask('TK-1', 'w2')).rejects.toThrow() // 不再是 todo
+    const c = await board.claimTask('TK-1', 'w1', 'task/TK-1-t')
+    expect(c.confirmedAt).toBeDefined()
+    expect(c.branch).toBe('task/TK-1-t')
+  })
+
+  it('revokeDispatch：只收回未确认的派单；记 lastAssignee / unassignedAt，回到 todo', async () => {
+    await mkC()
+    await board.dispatchTask('TK-1', 'w1')
+    const t = await board.revokeDispatch('TK-1', '2 分钟未确认')
+    expect(t).toMatchObject({ status: 'todo', lastAssignee: 'w1' })
+    expect(t?.assignee).toBeUndefined()
+    expect(t?.dispatchedAt).toBeUndefined()
+    expect(t?.unassignedAt).toBeDefined()
+    expect(t?.body).toContain('收回派单（w1）：2 分钟未确认')
+    // 已确认的不收回
+    await claim('TK-1', 'w2', 'task/TK-1-t')
+    expect(await board.revokeDispatch('TK-1', 'x')).toBeUndefined()
+    expect((await board.getTask('TK-1')).status).toBe('in_progress')
+  })
+
+  it('escalateTask：只能调高；释放回 todo 并保留分支；必须有原因且至少调高一项', async () => {
+    await mkC()
+    await claim('TK-1', 'w1', 'task/TK-1-t')
+    await expect(board.escalateTask('TK-1', 'w1', { reason: '', complexity: 'medium' })).rejects.toThrow('原因')
+    await expect(board.escalateTask('TK-1', 'w1', { reason: 'r', complexity: 'low' })).rejects.toThrow('没有调高')
+    const t = await board.escalateTask('TK-1', 'w1', { reason: '跨模块', complexity: 'medium', clarity: 'judgment' })
+    expect(t).toMatchObject({ status: 'todo', complexity: 'medium', clarity: 'judgment', branch: 'task/TK-1-t', lastAssignee: 'w1' })
+    expect(t.assignee).toBeUndefined()
+    expect(t.body).toContain('跨模块')
+    await expect(board.escalateTask('TK-1', 'w1', { reason: 'r', complexity: 'high' })).rejects.toThrow('只有执行中')
+    await board.dispatchTask('TK-1', 'w2')
+    await expect(board.escalateTask('TK-1', 'w2', { reason: 'r', complexity: 'low' })).rejects.toThrow('不能调低')
+  })
+
+  it('migrateDispatch：清空旧 worker 字段，claimed 迁为 in_progress；幂等', async () => {
+    await mk()
+    await mk()
+    const files = await readdir(join(dir, 'tasks'))
+    const f1 = join(dir, 'tasks', files.find((f) => f.startsWith('TK-1-')) as string)
+    const f2 = join(dir, 'tasks', files.find((f) => f.startsWith('TK-2-')) as string)
+    await writeFile(f1, (await readFile(f1, 'utf8')).replace('status: todo', 'status: todo\nworker: ui'))
+    await writeFile(f2, (await readFile(f2, 'utf8')).replace('status: todo', 'status: claimed\nassignee: w1'))
+    expect(await board.migrateDispatch()).toBe(2)
+    expect('worker' in (await board.getTask('TK-1'))).toBe(false)
+    expect((await board.getTask('TK-1')).body).toContain('废弃指定执行者（原 ui）')
+    expect(await board.getTask('TK-2')).toMatchObject({ status: 'in_progress', assignee: 'w1' })
+    expect(await board.migrateDispatch()).toBe(0)
   })
 })

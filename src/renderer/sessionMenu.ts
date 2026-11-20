@@ -18,7 +18,7 @@ export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.statu
  * 行尾 ⋯ 菜单与右键菜单的条目：运行中 → 重启、Memory、配置、（分隔线）停止；
  * 未运行 → 启动、重启、Memory、配置。"停止"最危险，放最后并与其他条目隔开。
  */
-/** 会话菜单里打开 WorkerDetail 的条目名（含模型 / context 上限 / 取任务范围 / 删除，按角色显示适用部分）。 */
+/** 会话菜单里打开 WorkerDetail 的条目名（含模型 / 档位 / context 上限 / 删除，按角色显示适用部分）。 */
 export const DETAIL_CONFIG_LABEL = '详情 / 配置…'
 
 export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenuItem[] {
@@ -53,11 +53,11 @@ export function clampMenuPosition(
 }
 
 /**
- * "以新会话重启"的确认文案（TK-129）：说明会丢弃对话历史；名下有进行中任务（in_progress / rejected / claimed）时列出任务号，
+ * "以新会话重启"的确认文案（TK-129）：说明会丢弃对话历史；名下有进行中任务（in_progress / rejected）时列出任务号，
  * 提示它们会通过恢复流程（task_list / task_get）接续。
  */
 export function freshRestartConfirm(sessionName: string, tasks: readonly Pick<Task, 'id' | 'status' | 'assignee'>[]): string {
-  const own = tasks.filter((t) => t.assignee === sessionName && (t.status === 'in_progress' || t.status === 'rejected' || t.status === 'claimed')).map((t) => t.id)
+  const own = tasks.filter((t) => t.assignee === sessionName && (t.status === 'in_progress' || t.status === 'rejected')).map((t) => t.id)
   const base = `以新会话重启 ${sessionName}？会丢弃该会话的对话历史，从头开始；名下进行中的任务会通过恢复流程（task_list / task_get）接续。`
   return own.length > 0 ? `${base}\n\n名下进行中的任务：${own.join('、')}` : base
 }

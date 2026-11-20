@@ -1,4 +1,18 @@
+import type { Clarity, Complexity } from '../dispatchRules'
 import type { PhaseStatus, TaskSchedule } from '../types'
+
+/** 任务详情里对复杂度 / 确定性 / 用户在等（expedite）的修改（D-32）：不传不变 */
+export interface TaskDispatchPatch {
+  complexity?: Complexity
+  clarity?: Clarity
+  expedite?: boolean
+}
+
+/** 派单引擎对 todo 任务的等待原因（任务号 → 原因），按项目 slug 推送 */
+export interface DispatchWaitsPush {
+  slug: string
+  waits: Record<string, string>
+}
 
 /** 任务详情里对执行时段 / notBefore 的修改：不传不变；null 清除 */
 export interface TaskTimingPatch {

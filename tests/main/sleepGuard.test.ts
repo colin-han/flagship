@@ -7,9 +7,9 @@ const H = 3_600_000
 const task = (id: string, status: Task['status'], extra: Partial<Task> = {}): Task => ({ id, title: id, status, priority: 'P1', createdBy: 'x', createdAt: '', updatedAt: '', body: '', ...extra })
 
 describe('countUnfinishedForSleep（TK-98）', () => {
-  it('todo / in_progress / review / rejected（含历史 claimed）算未完成；merged / released / done / cancelled 不算', () => {
-    const tasks = (['todo', 'claimed', 'in_progress', 'review', 'rejected', 'merged', 'released', 'done', 'cancelled'] as const).map((s, i) => task(`TK-${i}`, s))
-    expect(countUnfinishedForSleep(tasks, NOW, 2 * H)).toBe(5)
+  it('todo / in_progress / review / rejected算未完成；merged / released / done / cancelled 不算', () => {
+    const tasks = (['todo', 'in_progress', 'review', 'rejected', 'merged', 'released', 'done', 'cancelled'] as const).map((s, i) => task(`TK-${i}`, s))
+    expect(countUnfinishedForSleep(tasks, NOW, 2 * H)).toBe(4)
   })
 
   it('暂停任务的 notBefore 超过阈值（默认 2 小时）不计入；阈值内、已到点、没有 notBefore 的计入', () => {

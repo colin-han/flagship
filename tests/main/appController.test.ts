@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -343,32 +343,11 @@ describe('会话异常巡检 (TK-36)', () => {
     const mkTasks = (git: (args: string[]) => Promise<string> = () => Promise.resolve('')): AppController => {
       clock = manualClock()
       return makeController({
-        settings: { watchdog: { taskClaimedMin: 0.0001, taskReviewStaleMin: 0.0001, taskReviewMergedMin: 0.0001 } },
+        settings: { watchdog: { taskReviewStaleMin: 0.0001, taskReviewMergedMin: 0.0001 } },
         watchdogNow: clock.now,
         update: { enabled: false, git: (_cwd, args) => git(args) }
       })
     }
-
-    it('claimed 超时且负责人 busy：自动改为 in_progress（actor flagship-watchdog），进展记录写明原因', async () => {
-      controller.dispose()
-      alive = alive.map((a) => (a.name === 'alpha-worker-1' ? { ...a, status: 'busy' as const } : a))
-      controller = mkTasks()
-      await controller.openProject(1, 'alpha')
-      const b = await board()
-      const t = await b?.createTask({ title: '做按钮', body: '## 背景', priority: 'P1', createdBy: 'alpha-architect' })
-      await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
-      // 认领现在直接进入 in_progress（TK-48）；这里还原成历史数据里的 claimed。
-      const tasksDir = join(paths.projectDir('alpha'), 'tasks')
-      const file = (await readdir(tasksDir)).find((f) => f.startsWith(`${t?.id}-`)) ?? ''
-      await writeFile(join(tasksDir, file), (await readFile(join(tasksDir, file), 'utf8')).replace('status: in_progress', 'status: claimed'))
-      expect((await b?.getTask(t?.id ?? ''))?.status).toBe('claimed')
-      await sleep(60_000) // 任务的 updatedAt 是真实写入时间：推进足够久，不受真实耗时影响
-      await controller.runWatchdog()
-      await waitFor(async () => expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress'))
-      expect((await b?.getTask(t?.id ?? ''))?.body).toContain('flagship-watchdog：watchdog：负责人已在工作，自动标为执行中')
-      const evs = await controller.listEvents(1)
-      expect(evs.some((e) => e.kind === 'task_updated' && e.actor === 'flagship-watchdog' && e.text.includes('claimed → in_progress'))).toBe(true)
-    })
 
     it('review 的分支已合入主工作分支：写巡检告警事件并在任务上追加备注，状态不变', async () => {
       controller.dispose()
@@ -377,6 +356,7 @@ describe('会话异常巡检 (TK-36)', () => {
       const b = await board()
       const t = await b?.createTask({ title: '改文档', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
       const id = t?.id ?? ''
+      await b?.dispatchTask(id, 'alpha-worker-1')
       await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
@@ -401,6 +381,7 @@ describe('会话异常巡检 (TK-36)', () => {
       const b = await board()
       const t = await b?.createTask({ title: '改文档', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
       const id = t?.id ?? ''
+      await b?.dispatchTask(id, 'alpha-worker-1')
       await b?.claimTask(id, 'alpha-worker-1', 'task/docs')
       await b?.updateTask(id, 'alpha-worker-1', { status: 'in_progress' })
       await b?.updateTask(id, 'alpha-worker-1', { status: 'review' })
@@ -589,6 +570,7 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     const dir = paths.projectDir('alpha')
     const board = new BoardStore(dir, new EventLog(dir))
     const t = await board.createTask({ title: '今晚做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await board.dispatchTask(t.id, 'alpha-worker-1')
     await board.claimTask(t.id, 'alpha-worker-1', 'task/x')
     await board.updateTask(t.id, 'alpha-worker-1', { status: 'todo', note: '用户要求晚点做', notBefore: new Date(Date.now() + 8 * 3_600_000).toISOString() })
     const b = mkBlocker()
@@ -603,6 +585,7 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     // 对照：notBefore 在阈值内（1 小时后）的暂停任务计入，blocker 启动
     await board.updateTask(t.id, 'alpha-architect', { status: 'cancelled' })
     const t2 = await board.createTask({ title: '一小时后做', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await board.dispatchTask(t2.id, 'alpha-worker-1')
     await board.claimTask(t2.id, 'alpha-worker-1', 'task/y')
     await board.updateTask(t2.id, 'alpha-worker-1', { status: 'todo', note: '稍后', notBefore: new Date(Date.now() + 3_600_000).toISOString() })
     controller.startSleepGuard()
@@ -1713,6 +1696,7 @@ describe('关闭 / 停止项目 (TK-46)', () => {
     const b = await board()
     const t = await b?.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
     if (t) {
+      await b?.dispatchTask(t.id, 'alpha-worker-1')
       await b?.claimTask(t.id, 'alpha-worker-1', 'task/x')
     }
     const info = await controller.closeInfo(1)
@@ -2064,6 +2048,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.openProject(1, 'alpha')
     const ctx = await mcp('alpha', 'worker-1')
     const t = await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'x' })
+    await ctx?.board.dispatchTask(t?.id ?? '', 'alpha-worker-1')
     await ctx?.board.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow(`${t?.id}（in_progress）`)
     expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toContain('worker-1')
@@ -2095,25 +2080,16 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await expect(controller.removeWorker(1, 'worker-9')).rejects.toThrow('不属于当前项目')
   })
 
-  it('自定义名字 + 取任务过滤：会话 alpha-ui-worker、worktree 用名字、提示词含过滤说明与名单摘要', async () => {
+  it('自定义名字 + 档位：会话 alpha-ui-worker、worktree 用名字、配置记录档位', async () => {
     await controller.openProject(1, 'alpha')
-    const filter = '只做 src/renderer/ 下的界面调整\n不做 main 进程'
-    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', taskFilter: filter })
+    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', tier: 'strong' })
     expect(r).toEqual({ role: 'ui-worker' })
     expect(worktrees).toContain('/wt/ui-worker')
     expect(started).toEqual([{ name: 'alpha-ui-worker', model: 'sonnet' }])
     const cfg = await store().get('alpha')
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', taskFilter: filter })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', tier: 'strong' })
     const own = await readFile(join(paths.projectDir('alpha'), 'prompts', 'ui-worker.md'), 'utf8')
     expect(own).toContain('# 角色：worker')
-    expect(own).toContain('## 你的专长与取任务范围')
-    expect(own).toContain('只做 src/renderer/ 下的界面调整')
-    expect(own).toContain('只认领符合上述范围的任务')
-    // worker-1 的提示词不变（通用）：没有专长段，也不内嵌 ui-worker 的名字与专长
-    const w1 = await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')
-    expect(w1).not.toContain('你的专长与取任务范围')
-    expect(w1).not.toContain('alpha-ui-worker')
-    // 之后仍可删除（自定义名 worker）
     expect(await controller.removeWorker(1, 'ui-worker')).toEqual({ worktree: '/wt/ui-worker' })
   })
 
@@ -2131,17 +2107,12 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect((await store().get('alpha'))?.sessions).toHaveLength(ROLES.length)
   })
 
-  it('updateSession 可改 / 清除 taskFilter 并重写提示词；非 worker 不能设置', async () => {
+  it('updateSession 可改档位；非 worker 不能设置', async () => {
     await controller.openProject(1, 'alpha')
-    const r = await controller.updateSession(1, 'worker-1', { taskFilter: '  只做文档  ' })
+    const r = await controller.updateSession(1, 'worker-1', { tier: 'economy' })
     expect(r).toEqual({ running: true })
-    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.taskFilter).toBe('只做文档')
-    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).toContain('只做文档')
-    await controller.updateSession(1, 'worker-1', { taskFilter: '   ' })
-    const cleared = (await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')
-    expect(cleared && 'taskFilter' in cleared).toBe(false)
-    expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-1.md'), 'utf8')).not.toContain('你的专长与取任务范围')
-    await expect(controller.updateSession(1, 'reviewer', { taskFilter: 'x' })).rejects.toThrow('不是 worker')
+    expect((await store().get('alpha'))?.sessions.find((s) => s.role === 'worker-1')?.tier).toBe('economy')
+    await expect(controller.updateSession(1, 'reviewer', { tier: 'strong' })).rejects.toThrow('不是 worker')
   })
 
   it('restartAllSessions 逐个重启全部会话', async () => {
@@ -2165,6 +2136,7 @@ describe('任务执行时段（TK-103）', () => {
     ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h')
     const b = await board()
     const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
+    await b?.dispatchTask(t?.id ?? '', 'alpha-worker-1')
     await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     return t?.id ?? ''
   }
@@ -2202,6 +2174,7 @@ describe('任务执行时段（TK-103）', () => {
     const b = await board()
     await b?.updateTask(id, 'alpha-worker-1', { status: 'todo', note: '窗口结束，释放' })
     await controller.checkSchedules(noon + 50 * MIN)
+    await b?.dispatchTask(id, 'alpha-worker-1')
     await b?.claimTask(id, 'alpha-worker-1', 'task/x')
     ptyWrites = []
     await controller.checkSchedules(noon + 60 * MIN)
@@ -2251,7 +2224,9 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     expect(cur?.schedule).toBeUndefined()
     expect(cur?.notBefore).toBeUndefined()
     await expect(controller.updateTaskTiming(1, id, { schedule: { window: 'bad' } })).rejects.toThrow('HH:MM-HH:MM')
-    await b?.claimTask(id, 'alpha-worker-1', 'task/x')
+    // D-32：app 可能已自动派单；没派就手动派给 worker-1，再由被派的 worker 确认
+    if ((await b?.getTask(id))?.status === 'todo') await b?.dispatchTask(id, 'alpha-worker-1')
+    await b?.claimTask(id, (await b?.getTask(id))?.assignee ?? 'alpha-worker-1', 'task/x')
     await expect(controller.updateTaskTiming(1, id, { notBefore: nb })).rejects.toThrow('只有 todo')
     await controller.updateTaskTiming(1, id, { schedule: { window: '20:00-06:00' } }) // 执行中的任务仍可改执行时段
     expect((await b?.getTask(id))?.schedule).toEqual({ window: '20:00-06:00' })
@@ -2748,40 +2723,6 @@ describe('项目空闲自动休眠（TK-133）', () => {
     await controller.checkTaskReviews(t0 + 40 * MIN)
     expect(started).toEqual([])
     expect((await controller.listEvents(1)).some((e) => e.kind === 'task_review')).toBe(false)
-  })
-
-  it('调度只通知 task-manager，不唤醒休眠的 worker；派单（指定执行者）时才唤醒被派的那个并通知一次（TK-156）', async () => {
-    await controller.openProject(1, 'alpha')
-    const t0 = Date.now()
-    await controller.checkHibernate(t0)
-    await controller.checkHibernate(t0 + 11 * MIN)
-    expect(await statusOf('worker-1')).toBe('dormant')
-    const r = await mcp()
-    const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
-    started.length = 0
-    await controller.checkDispatch(t0 + 12 * MIN)
-    await waitFor(async () => expect(started.map((s) => s.name)).toEqual(['alpha-task-manager']))
-    expect(await statusOf('worker-1')).toBe('dormant')
-    // 派单：只唤醒被派的 worker，并注入通知
-    started.length = 0
-    r.onWorkerAssigned?.(t.id, 'alpha-worker-1')
-    await waitFor(async () => expect(started.map((s) => s.name)).toEqual(['alpha-worker-1']))
-    expect(await statusOf('worker-2')).toBeUndefined()
-    expect(await statusOf('worker-1')).not.toBe('dormant')
-  })
-
-  it('被派的 worker 本来醒着：只收到通知，不触发唤醒；派不出去时 worker 不被唤醒（TK-156）', async () => {
-    await controller.openProject(1, 'alpha')
-    await watchTerminal('bg-alpha-worker-1')
-    const r = await mcp()
-    ptyData.get('bg-alpha-worker-1')?.('\x1b[?2004h') // 终端就绪
-    started.length = 0
-    r.onWorkerAssigned?.('TK-9', 'alpha-worker-1')
-    await waitFor(async () => expect(ptyWrites.some((w) => w.startsWith('bg-alpha-worker-1:') && w.includes('TK-9 已派给你，请认领'))).toBe(true))
-    expect(started).toEqual([])
-    // 没有可派任务：调度不会触发任何唤醒
-    await controller.checkDispatch(Date.now() + 60 * MIN)
-    expect(started).toEqual([])
   })
 
   it('session_wake：唤醒休眠会话并返回就绪', async () => {

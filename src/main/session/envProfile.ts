@@ -1,5 +1,6 @@
 import type { CustomEnvProfile, EnvProfile } from '../../shared/types'
 import { CONTEXT_LIMIT_ENV } from '../../shared/contextLimit'
+import { maskEnvLine } from '../../shared/envNames'
 import { PROXY_KEYS } from './loginEnv'
 
 // claude-official：官方订阅/直连，清掉所有会改写鉴权、端点、模型的变量。
@@ -101,7 +102,7 @@ export function validateCustomProfile(name: string, p: CustomEnvProfile): void {
   if (isBuiltinProfile(name)) throw new Error(`${name} 是内置 profile，不能覆盖`)
   const all = [...Object.keys(p.set), ...p.clear, ...p.secretKeys]
   if (all.length > 100) throw new Error('变量总数不能超过 100')
-  for (const k of all) if (!KEY_RE.test(k)) throw new Error(`变量名 ${k} 不合法（字母、数字、下划线，不以数字开头）`)
+  for (const k of all) if (!KEY_RE.test(k)) throw new Error(`变量名 ${maskEnvLine(k)} 不合法（字母、数字、下划线，不以数字开头；密钥值请填在密钥框，不要写进变量名）`)
   for (const [k, v] of Object.entries(p.set)) {
     if (typeof v !== 'string' || v.length > 2000) throw new Error(`变量 ${k} 的值必须是不超过 2000 字符的字符串`)
     if (SECRET_LIKE_RE.test(k)) {

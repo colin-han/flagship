@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
-import { taskFilterSummary } from '@shared/roles'
+import { isWorker } from '@shared/roles'
+import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
 import { isProjectHibernated } from '@shared/hibernate'
 import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
@@ -167,8 +168,6 @@ function RestartProgressBar(): React.JSX.Element | null {
 function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
-  const filter = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.taskFilter)
-  const specialty = taskFilterSummary(filter)
   const openDetail = useStore((s) => s.openDetail)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const tasks = useStore((s) => s.tasks)
@@ -177,14 +176,20 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const ctx = contextView(session)
   const envProfile = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.envProfile)
   const customProfiles = useStore((s) => s.settings?.settings.envProfiles)
+  // worker 的档位（D-32）：手动设置优先，否则按模型推断；选择器只返回原始值，避免每次渲染产生新对象
+  const tier = useStore((s) => {
+    const cfg = sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)
+    return cfg && isWorker(cfg) ? workerTier(cfg, s.settings?.settings.envProfiles?.[cfg.envProfile]?.set) : undefined
+  })
+  const tierManual = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.tier !== undefined)
   const modelInfo = modelView(session, envProfile === undefined ? undefined : profileInfoOf(envProfile, customProfiles))
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
-  const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected' || t.status === 'claimed'))
+  const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected'))
   const hint = staleHint(session, autoRestart, occupied)
   const reportError = useStore((st) => st.reportError)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [`${session.role}：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? hint.label : '提示词已更新，需重启'), filter].filter(Boolean).join('\n') || undefined
+  const tooltip = [`${session.role}：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? hint.label : '提示词已更新，需重启')].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}`}
@@ -327,6 +332,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             <span className={`row-model${modelInfo.fromConfig ? ' dim' : ''}`} title={modelInfo.title} data-testid="row-model">
               {modelInfo.text}
             </span>
+            {tier ? (
+              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；任务按复杂度派给够格的档位`} data-testid="tier-tag">
+                {TIER_LABEL[tier]}
+              </span>
+            ) : null}
             {modelInfo.badge ? (
               <span className="model-badge" title={modelInfo.title} data-testid="model-badge">
                 {modelInfo.badge}
@@ -337,7 +347,6 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
                 ⚠
               </span>
             ) : null}
-            {specialty ? <span className="specialty"> · {specialty}</span> : null}
           </span>
         </div>
       </div>

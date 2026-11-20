@@ -6,7 +6,7 @@ import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
-import { executorOf, foldChips, mainStatusOf, secondaryChips } from '../taskRowLogic'
+import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
 import { displayStatus, formatMergedAt, formatNotBefore, shortCommit } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { dependencyLabel, dependencyState } from '@shared/dependencies'
@@ -126,20 +126,24 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
   const active = useStore((s) => s.detailRef === t.id)
   const stalledMs = stalledForMs(t, now)
   const badge = scheduleBadge(t, now)
-  const sessions = useStore((s) => s.sessions)
-  const shown = displayStatus(t, sessions) // 历史 claimed 且负责人在忙：显示为"执行中"
+  const shown = displayStatus(t) // 历史 claimed 且负责人在忙：显示为"执行中"
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
   const pendingRelease = t.status === 'merged' && hasRelease
   const allTasks = useStore((s) => s.tasks)
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
   const unread = useStore((s) => unreadBadgeCount(t, s.commentSeen, seenKey(s.currentSlug, t.id)))
+  const phases = useStore((s) => s.phases)
+  const waits = useStore((s) => (s.currentSlug === null ? undefined : s.dispatchWaits[s.currentSlug]))
+  const waitReason = waitReasonOf(t, waits, allTasks, now, phases)
   const status = mainStatusOf(t, shown, now, hasRelease)
   const executor = executorOf(t)
   const depText = !dep || t.status === 'blocked' ? undefined : t.status === 'todo' ? (dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`) : ''
   const chips = foldChips(
     secondaryChips({
       unread,
-      dep: depText === undefined ? undefined : { text: depText, title: dependencyLabel(t, allTasks) ?? '', waiting: dep ? !dep.satisfied : false },
+      wait: waitReason ? { text: shortWait(waitReason), title: waitReason } : undefined,
+      req: isTaskDone(t) ? undefined : requirementBadge(t),
+      dep: depText === undefined || waitReason ? undefined : { text: depText, title: dependencyLabel(t, allTasks) ?? '', waiting: dep ? !dep.satisfied : false },
       schedule: badge ?? null,
       notBefore: t.status === 'todo' && t.pausedReason && t.notBefore ? { text: `${formatNotBefore(t.notBefore)} 后`, title: `已暂停：${t.pausedReason}（${formatNotBefore(t.notBefore)} 之前不派）` } : undefined,
       rejection: showsRejection(t) && t.lastRejection ? REJECTION_LABEL[t.lastRejection.reason] : undefined,
@@ -153,6 +157,11 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         <span className={`prio-mark prio-${t.priority}`} title={`优先级 ${t.priority}`}>
           {t.priority === 'P2' ? '' : t.priority}
         </span>
+        {t.expedite ? (
+          <span className="expedite-mark" title="用户在等（expedite）" data-testid="expedite-mark">
+            ⚡
+          </span>
+        ) : null}
         <span className="mono item-id">{t.id}</span>
         <span className="task-title" title={`${t.id} ${t.title}`}>
           {t.title}
@@ -165,12 +174,12 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
           {status.label}
         </span>
         {executor ? (
-          <span className={`task-executor mono${executor.designated ? ' designated' : ''}`} title={executor.title} data-testid="task-executor">
+          <span className="task-executor mono" title={executor.title} data-testid="task-executor">
             {executor.text}
           </span>
         ) : null}
         {chips.shown.map((c) => (
-          <span key={c.key} className={`chip${c.tone ? ` chip-${c.tone}` : ''}`} title={c.title} data-testid={c.key === 'unread' ? 'comment-unread' : c.key === 'schedule' ? 'schedule-badge' : c.key === 'dep' ? 'dep-badge' : c.key === 'phase' ? 'task-phase-tag' : undefined}>
+          <span key={c.key} className={`chip${c.tone ? ` chip-${c.tone}` : ''}`} title={c.title} data-testid={c.key === 'wait' ? 'wait-reason' : c.key === 'unread' ? 'comment-unread' : c.key === 'schedule' ? 'schedule-badge' : c.key === 'dep' ? 'dep-badge' : c.key === 'phase' ? 'task-phase-tag' : undefined}>
             {c.text}
           </span>
         ))}

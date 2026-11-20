@@ -27,7 +27,7 @@ describe('hibernateBlockers：每个条件都能否决休眠', () => {
   it('全部安静时没有阻止原因', () => {
     expect(hibernateBlockers(base())).toEqual([])
   })
-  it.each(['in_progress', 'claimed', 'review', 'rejected'] as const)('有 %s 任务 → 阻止', (status) => {
+  it.each(['in_progress', 'review', 'rejected'] as const)('有 %s 任务 → 阻止', (status) => {
     expect(hibernateBlockers(base({ tasks: [task('TK-2', { status })] })).join()).toContain('TK-2')
   })
   it('有当前可派的 todo → 阻止', () => {

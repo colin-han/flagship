@@ -26,8 +26,6 @@ export interface PromptVars {
   workerRoles?: string[]
   /** watcher（监视型会话）角色名（TK-120） */
   watcherRoles?: string[]
-  /** worker 角色 → 取任务过滤说明（markdown） */
-  taskFilters?: Record<string, string>
   /** 项目级附加提示词（common / worker / 角色名 → markdown） */
   extraPrompts?: ExtraPrompts
   /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
@@ -45,8 +43,7 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     envProfiles: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.envProfile])),
     workerRoles: workers.map((s) => s.role),
     watcherRoles: cfg.sessions.filter(isWatcher).map((s) => s.role),
-    ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {}),
-    taskFilters: Object.fromEntries(workers.filter((s) => s.taskFilter?.trim()).map((s) => [s.role, s.taskFilter as string]))
+    ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {})
   }
 }
 
@@ -90,27 +87,12 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   const tpl = `${commonTpl.trimEnd()}\n\n${TEMPLATES[templateOf(role, vars)].trim()}\n`
   const sessionName = vars.sessionNames[role]
   if (!sessionName) throw new Error(`sessionNames 中缺少角色 ${role} 的会话名`)
-  const filter = vars.taskFilters?.[role]?.trim()
   const values: Record<string, string> = {
     slug: vars.slug,
     role,
     sessionName,
     mainBranch: vars.mainBranch,
     goal: vars.goal.trim() || '（未填写）',
-    taskFilterSection: filter
-      ? `## 你的专长与取任务范围
-
-你是**专项 worker**，只做符合下面范围的任务：
-
-${filter}
-
-规则：
-
-- **只认领符合上述范围的任务**；\`task_list(status="todo")\` 里没有符合范围的任务时，不要认领别的，结束本轮等待；
-- 收到不符合范围的派发（"有新任务 TK-n"或直接指派）时，不要认领，SendMessage architect 角色的会话说明该任务不在你的范围内；
-- 范围不明确的任务，先问 architect 角色的会话，不要自行扩大范围。
-`
-      : '',
     envKeys: envKeysFor(role, vars.envProfiles).join(' ')
   }
   const out = tpl.replace(PLACEHOLDER_RE, (_m, key: string) => {

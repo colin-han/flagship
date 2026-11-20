@@ -16,7 +16,6 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   dirtyMin: 10,
   dedupeMin: 30,
   mcpFailures: 2,
-  taskClaimedMin: 3,
   taskOwnerOfflineMin: 10,
   taskMultiInProgress: 2,
   taskReviewStaleMin: 30,
@@ -66,7 +65,6 @@ export interface WatchdogDeps {
   /** 项目的全部任务（任务状态一致性巡检；缺省则不巡检任务） */
   tasks?: (slug: string) => Promise<Task[]>
   /** 以 actor 身份修改任务状态并追加进展记录（自动修正用） */
-  updateTask?: (slug: string, id: string, patch: { status: 'in_progress'; note: string }, actor: string) => Promise<void>
   /** 在任务上追加一条备注（告警留痕） */
   noteTask?: (slug: string, id: string, note: string, actor: string) => Promise<void>
   /** 任务分支上、主工作分支没有的最新提交时间（毫秒）；没有自己的提交 / 分支不存在返回 undefined（疑似僵尸任务判定用，TK-146） */
@@ -75,6 +73,8 @@ export interface WatchdogDeps {
   notifyTaskManager?: (slug: string, key: string, text: string) => void
   /** 分支是否已是项目主工作分支的祖先（已合入）；分支不存在 / 无法判断返回 undefined */
   branchMerged?: (slug: string, branch: string) => Promise<boolean | undefined>
+  /** 合并提交是否已在主工作分支里（TK-202：分支 ref 被移走 / 删除后仍能确认合并完成） */
+  commitMerged?: (slug: string, commit: string) => Promise<boolean | undefined>
   /** 项目的全部讨论（"已回答"超时提醒；缺省则不检查） */
   discussions?: (slug: string) => Promise<Discussion[]>
   /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
@@ -123,7 +123,7 @@ const MIN = 60_000
 /**
  * 会话异常巡检：
  * 卡住（busy 很久且 PTY 长时间无输出）、意外离线 / 失败、MCP 服务无响应、reviewer 集成目录长时间不干净 —— 只告警。
- * 任务状态一致性（TK-49）：只有一种确定无误的情况会自动修正（claimed 超时且负责人 busy → in_progress），其余只告警、不改状态。
+ * 任务状态一致性（TK-49）：只告警、不改状态（D-32 起 claimed 已废弃，原自动修正已移除）。
  */
 export class Watchdog {
   private readonly busySince = new Map<string, number>()
@@ -257,7 +257,6 @@ export class Watchdog {
 
   /**
    * 任务状态一致性：
-   * - 自动修正（唯一）：claimed 超过 taskClaimedMin，且负责人会话 busy → in_progress（actor 为 flagship-watchdog）；
    * - 只告警：负责人离线、同一负责人多个 in_progress、review 已合入 / 久未合并、merged 但分支不在主工作分支。
    */
   private async taskProblems(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem[]> {
@@ -266,20 +265,7 @@ export class Watchdog {
     const status = new Map(p.sessions.map((s) => [s.name, s.status]))
     const problems: Problem[] = []
 
-    // 1. 确定性自动修正
-    for (const task of tasks) {
-      if (task.status !== 'claimed' || !task.assignee || status.get(task.assignee) !== 'busy') continue
-      const age = now - Date.parse(task.updatedAt)
-      if (!Number.isFinite(age) || age < t.taskClaimedMin * MIN) continue
-      try {
-        await this.deps.updateTask?.(p.slug, task.id, { status: 'in_progress', note: 'watchdog：负责人已在工作，自动标为执行中' }, WATCHDOG_ACTOR)
-      } catch (e) {
-        // 与负责人自己的更新撞车（状态已变）等：下一轮会看到最新状态，不算错误。
-        this.deps.onError?.(`自动修正 ${task.id} 失败：${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-
-    // 2. 负责人离线（in_progress / rejected）：记录会话离线起点（含用户手动停止的）
+    // 1. 负责人离线（in_progress / rejected）：记录会话离线起点（含用户手动停止的）
     const owners = new Set(tasks.filter((x) => (x.status === 'in_progress' || x.status === 'rejected') && x.assignee).map((x) => x.assignee as string))
     for (const name of [...this.ownerDownSince.keys()]) {
       if (!name.startsWith(`${p.slug}:`)) continue
@@ -362,7 +348,9 @@ export class Watchdog {
     for (const x of tasks) {
       const vk = `${p.slug}:${x.id}`
       if (x.status !== 'merged' || !x.branch || this.mergedVerified.has(vk)) continue
-      const merged = await this.deps.branchMerged?.(p.slug, x.branch)
+      // 有 mergeCommit 时以它为准：分支被删除或被别的项目的同名分支覆盖（TK-202）时，分支 ref 不再可靠
+      const viaCommit = x.mergeCommit ? await this.deps.commitMerged?.(p.slug, x.mergeCommit) : undefined
+      const merged = viaCommit === true ? true : await this.deps.branchMerged?.(p.slug, x.branch)
       if (merged === true) this.mergedVerified.add(vk)
       else if (merged === false) {
         problems.push({

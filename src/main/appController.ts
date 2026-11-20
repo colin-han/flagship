@@ -262,9 +262,9 @@ export class AppController {
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
       discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
       remindAnswered: (slug, d, minutes) => this.contexts.get(slug)?.bridge.discussionAnsweredReminder(d, minutes),
-      updateTask: async (slug, id, patch, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, patch)),
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.patrol.branchMerged(slug, branch),
+      commitMerged: (slug, commit) => this.patrol.commitMerged(slug, commit),
       branchCommitAt: (slug, branch) => this.patrol.branchCommitAt(slug, branch),
       notifyTaskManager: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
@@ -396,11 +396,11 @@ export class AppController {
       sessions: ctx.sessions,
       memory: ctx.memory,
       onMemoryChanged: (role) => void this.memories.refreshPromptOf(ctx, role),
+      branchExists: (branch) => this.patrol.branchExists(ctx.cfg.slug, branch),
       resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.releaseGit.gitDeps()),
       autoRestartStale: () => this.staleLogin.autoRestartStale(),
       restartSessions: (o) => this.workers.restartSessionsOf(ctx, { ...o, actor: session }),
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
-      onWorkerAssigned: (taskId, workerName) => this.injection.notifyAssigned(ctx, taskId, workerName),
       projectPeers: () => this.userInput.peersOf(ctx),
       currentSlug: ctx.cfg.slug,
       moveInput: async (inputSeq, targetSlug) => {
@@ -534,6 +534,8 @@ export class AppController {
   startPhase(...a: Parameters<BoardIpcService['startPhase']>): ReturnType<BoardIpcService['startPhase']> { return this.boardIpc.startPhase(...a) }
   setTaskPhase(...a: Parameters<BoardIpcService['setTaskPhase']>): ReturnType<BoardIpcService['setTaskPhase']> { return this.boardIpc.setTaskPhase(...a) }
   checkReleased(...a: Parameters<ReleaseGitService['checkReleased']>): ReturnType<ReleaseGitService['checkReleased']> { return this.releaseGit.checkReleased(...a) }
+  updateTaskDispatch(...a: Parameters<ReleaseGitService['updateTaskDispatch']>): ReturnType<ReleaseGitService['updateTaskDispatch']> { return this.releaseGit.updateTaskDispatch(...a) }
+  getDispatchWaits(): Record<string, Record<string, string>> { return this.taskCycle.allWaits() }
   markTaskReleased(...a: Parameters<ReleaseGitService['markTaskReleased']>): ReturnType<ReleaseGitService['markTaskReleased']> { return this.releaseGit.markTaskReleased(...a) }
   updateTaskTiming(...a: Parameters<ReleaseGitService['updateTaskTiming']>): ReturnType<ReleaseGitService['updateTaskTiming']> { return this.releaseGit.updateTaskTiming(...a) }
   setTaskBlocked(...a: Parameters<ReleaseGitService['setTaskBlocked']>): ReturnType<ReleaseGitService['setTaskBlocked']> { return this.releaseGit.setTaskBlocked(...a) }
@@ -610,6 +612,7 @@ export class AppController {
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }
   restorePendingInjections(...a: Parameters<InjectionService['restorePendingInjections']>): ReturnType<InjectionService['restorePendingInjections']> { return this.injection.restorePendingInjections(...a) }
+  notifyAssigned(...a: Parameters<InjectionService['notifyAssigned']>): ReturnType<InjectionService['notifyAssigned']> { return this.injection.notifyAssigned(...a) }
   wakeSession(...a: Parameters<InjectionService['wakeSession']>): ReturnType<InjectionService['wakeSession']> { return this.injection.wakeSession(...a) }
   flushInjectors(...a: Parameters<InjectionService['flushInjectors']>): ReturnType<InjectionService['flushInjectors']> { return this.injection.flushInjectors(...a) }
   agentsFeed(...a: Parameters<ClaudeRuntimeService['agentsFeed']>): ReturnType<ClaudeRuntimeService['agentsFeed']> { return this.claudeRuntime.agentsFeed(...a) }

@@ -215,7 +215,13 @@ export class ProjectLifecycleService {
     ctx.events.on('event', ctx.pushListener)
     ctx.watchers.activate().catch((e: unknown) => console.error(`[watcher] 项目 ${slug} 启动脚本失败：`, errMsg(e)))
     // 启动时全量对账挂起状态（TK-159）：旧数据里"todo 且依赖未满足"的任务转为 blocked；依赖 / 讨论已满足的挂起任务解除
-    ctx.board.reconcileBlocked().catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
+    // D-32：先一次性清掉旧的指定执行者 / claimed 状态，再对账
+    ctx.board
+      .migrateDispatch()
+      .then((n) => (n > 0 ? console.log(`[派单] 项目 ${slug}：迁移了 ${n} 个旧任务（清空指定执行者 / claimed 状态）`) : undefined))
+      .catch((e: unknown) => console.error(`[派单] 项目 ${slug} 迁移旧任务失败：`, errMsg(e)))
+      .then(() => ctx.board.reconcileBlocked())
+      .catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
     ctx.sessions.on('change', (list: SessionRuntime[]) => {
       if (!ctx.activated) return
       this.h.pushProject(slug, IPC_PUSH.sessions, list)

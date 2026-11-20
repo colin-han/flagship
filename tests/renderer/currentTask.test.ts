@@ -33,8 +33,8 @@ describe('currentTasksOf', () => {
   })
 
   it('状态优先级：执行中 > 被打回 > 已认领 > 待合并', () => {
-    const tasks = [task('TK-1', 'review', W), task('TK-2', 'claimed', W), task('TK-3', 'rejected', W), task('TK-4', 'in_progress', W)]
-    expect(currentTasksOf(tasks, W).map((t) => t.id)).toEqual(['TK-4', 'TK-3', 'TK-2', 'TK-1'])
+    const tasks = [task('TK-1', 'review', W), task('TK-3', 'rejected', W), task('TK-4', 'in_progress', W)]
+    expect(currentTasksOf(tasks, W).map((t) => t.id)).toEqual(['TK-4', 'TK-3', 'TK-1'])
   })
 
   it('同级取最近更新的；完全相同再按任务号；不修改入参', () => {
@@ -86,10 +86,9 @@ describe('taskChipOf', () => {
     expect(chip?.title.split('\n')).toEqual(['TK-1 执行中 · 甲', 'TK-3 已打回 · 丙', 'TK-2 待审查 · 乙'])
   })
 
-  it('兼容 TK-48：历史 claimed 且负责人在忙 → 按"执行中"显示（普通色）；负责人不忙仍是已认领', () => {
-    const t = [task('TK-9', 'claimed', W)]
+  it('执行中的任务：负责人忙碌时普通色', () => {
+    const t = [task('TK-9', 'in_progress', W)]
     expect(taskChipOf(t, { name: W }, sess('busy'))).toMatchObject({ tone: 'active', title: 'TK-9 执行中 · title-TK-9' })
-    expect(taskChipOf(t, { name: W }, sess('idle'))?.title).toBe('TK-9 已认领（未开始） · title-TK-9')
   })
 })
 

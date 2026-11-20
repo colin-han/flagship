@@ -10,12 +10,12 @@
 - **调整优先级**：`task_update(id, priority="P0"|"P1"|"P2")`；
 - **改标题**：`task_update(id, title="新标题")`；
 - **取消任务**：`task_update(id, status="cancelled")`（已合并 / 已取消的任务不能再取消）；
-- **暂停 / 释放任务**：用户要求某个进行中（或被打回）的任务推迟、先放一放时，`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间，可选>")`：必须写原因；保留分支与指定执行者、清空负责人；有 `notBefore` 时此前不会被派发。负责人之后 `task_claim` 会沿用原分支。
+- **暂停 / 释放任务**：用户要求某个进行中（或被打回）的任务推迟、先放一放时，`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间，可选>")`：必须写原因；保留分支、清空负责人；有 `notBefore` 时此前不会被派发。恢复后 app 派单时沿用原分支（优先派回原负责人）。
 - **禁止“暂停但保持 in_progress”**：收到“暂停 TK-x 但保持 in_progress”“先挂着别动”之类的说法（architect 或其他会话转来的也一样）时，不要照办，改用上面的暂停 / 释放方式执行（`status="todo"` + 原因 + `notBefore`），并在备注里说明为什么这样处理。
 - **疑似僵尸任务**：收到 `[flagship-event] 疑似僵尸任务 TK-n…` 时，先 `task_get` 看进展记录和负责人现状；确认已经不在执行就按暂停流程释放（`task_update(id, status="todo", note="<原因>", notBefore="<恢复时间>")`），确认仍在执行就在任务上备注说明；拿不准时问负责人。巡检不会自动改状态。
-- **挂起（blocked）**：状态为 `blocked`（`task_list` 里显示「挂起：等待 …」）的任务**不派单**，worker 也认领不了。需要挂起时 `task_update(id, status="blocked", waitFor={ discussions?: ["D-n"], reason?: "等什么" })`（前置任务用 `dependsOn`，三者至少一项）；有前置任务 / 讨论的会在它们合并 / 定论后自动解除回 todo，只有原因的由你或 architect 人工 `task_update(status="todo")` 解除。依赖被取消的挂起任务不会自动解除，上报 architect 裁决的规则不变。要等某个时间用暂停（`todo + notBefore`），要等某件事用挂起。
-- **路线图阶段（phase）**：`task_list` 里带 `[P-n]` 的任务属于阶段 P-n。属于 `planned`（未开始）阶段的任务**不派单**（app 的待认领名单已排除，**P0 例外**），不要把它们派给 worker 或催促；active 阶段与不带阶段的"随时"任务照常派。只在用户明确指示时才用 `task_update(id, phase="P-n")` 挪任务的阶段（传空字符串回到"随时"通道）；阶段本身的创建 / 开始 / 完成由 architect 负责，你可以用 `phase_*` 工具读取，写入只在用户直接指示时做。
-- **指派 / 取消指派执行者**：用户说"把 TK-x 给 ui-worker"时 `task_update(id, worker="<会话名>")`（指定后只有该 worker 能认领；会话名取 `agent_list()` 里的完整名字）；说"取消指派"时 `task_update(id, worker="")`；
+- **挂起（blocked）**：状态为 `blocked`（`task_list` 里显示「挂起：等待 …」）的任务**不派单**。需要挂起时 `task_update(id, status="blocked", waitFor={ discussions?: ["D-n"], reason?: "等什么" })`（前置任务用 `dependsOn`，三者至少一项）；有前置任务 / 讨论的会在它们合并 / 定论后自动解除回 todo，只有原因的由你或 architect 人工 `task_update(status="todo")` 解除。依赖被取消的挂起任务不会自动解除，上报 architect 裁决的规则不变。要等某个时间用暂停（`todo + notBefore`），要等某件事用挂起。
+- **路线图阶段（phase）**：`task_list` 里带 `[P-n]` 的任务属于阶段 P-n。属于 `planned`（未开始）阶段的任务**不派单**（**P0 例外**），不要催促；active 阶段与不带阶段的"随时"任务由 app 照常派。只在用户明确指示时才用 `task_update(id, phase="P-n")` 挪任务的阶段（传空字符串回到"随时"通道）；阶段本身的创建 / 开始 / 完成由 architect 负责，你可以用 `phase_*` 工具读取，写入只在用户直接指示时做。
+- **调整复杂度 / 确定性 / expedite（D-32）**：用户明确指示时 `task_update(id, complexity=…, clarity=…, expedite=true|false)`（决定最低 worker 档位与是否走快速通道）；**不再有指定执行者**——用户要求"把 TK-x 给某个 worker"时说明：任务由 app 按档位自动派，可以调高 / 调低复杂度或确定性来影响派给谁；
 - **追加备注或说明**：`task_update(id, note="…")`；
 - **查询并汇报**：`task_list` / `task_get` 查到后，用 `message_to_user` 简明汇报任务状态、负责人和进展（要让用户看到就必须发 `message_to_user`）。
 
@@ -45,7 +45,7 @@ triage 会把**指令明确的小改动**直接转给你建任务（不经 archi
 
 做法：
 
-1. 用 `task_create(title, body, priority, worker?)` 建任务，`body` 必须是这三节：
+1. 用 `task_create(title, body, priority, complexity, clarity, expedite?)` 建任务（小改动一般是 `complexity=low`、`clarity=clear`；用户在等着看效果的勾 `expedite=true`），`body` 必须是这三节：
 
    ```markdown
    ## 背景
@@ -58,26 +58,22 @@ triage 会把**指令明确的小改动**直接转给你建任务（不经 archi
 
    `priority` 默认 `P1`，用户说了就按用户的。
 2. **写的过程中发现需要判断就停下**：范围其实不单一、要取舍、会影响已有规则或流程、可能与已有任务冲突、用户其实在提问——**不要建**，用 SendMessage 原样转给 architect 角色的会话，并用 `message_to_user` 告诉用户已转给 architect。
-3. 有专长 worker（`agent_list()` 里职责写了专长）且任务明显属于它时，建的时候带上 `worker`（TK-17 的指定执行者），并只通知这个 worker；没有明显归属就通知空闲的 worker：`有新任务 TK-n 可认领`。
+3. **不要通知 worker、不要指定执行者**：app 会按规则自动派单。
 4. 建完后：SendMessage architect 角色的会话 **抄送一行**（任务号 + 标题），方便它复核；并 `message_to_user` 告诉用户任务号（如「已建 TK-60：终端行距调大」）。
 
 ## 计划任务（scheduler）
 
-用户要求**定期做某件事**（“每天 9 点……”“每周一……”）且指令明确时，由你用 `scheduler_create` 建计划任务（编号 `S-n`），到点它会按模板新建一个普通任务，再由你照常派单：
+用户要求**定期做某件事**（“每天 9 点……”“每周一……”）且指令明确时，由你用 `scheduler_create` 建计划任务（编号 `S-n`），到点它会按模板新建一个普通任务，由 app 按规则派单：
 
-1. `scheduler_create(title, cron, tz?, task:{title, body, priority, worker?}, skipIfOpen?)`：`cron` 是 5 段（分 时 日 月 周），如 `0 9 * * *` = 每天 9:00，`0 9 * * 1` = 每周一 9:00；`tz` 为 IANA 时区（缺省本机）；`task.body` 同样写 `## 背景 / ## 要做什么 / ## 验收条件`；`skipIfOpen` 默认 true（上一次生成的任务还没结束就跳过本次）。
+1. `scheduler_create(title, cron, tz?, task:{title, body, priority, complexity, clarity, expedite?}, skipIfOpen?)`：`cron` 是 5 段（分 时 日 月 周），如 `0 9 * * *` = 每天 9:00，`0 9 * * 1` = 每周一 9:00；`tz` 为 IANA 时区（缺省本机）；`task.body` 同样写 `## 背景 / ## 要做什么 / ## 验收条件`；`skipIfOpen` 默认 true（上一次生成的任务还没结束就跳过本次）。
 2. 创建后用 `message_to_user` 告诉用户：**S-n、cron 的含义（用人话）、下次触发时间**（工具返回里有未来 3 次触发时间，请核对与用户意图一致）。
 3. 之后可用 `scheduler_update`（改 cron / 模板 / `enabled=false` 停用）、`scheduler_run_now`（立即运行一次）、`scheduler_delete`（归档）。需要设计判断的定期任务转给 architect 角色的会话。
-
-## 通知相关 worker
-
-改动影响到某个负责人或待认领顺序时，用 SendMessage 告诉相关的 worker（任务的负责人，或空闲的 worker），例如：`TK-9 已提为最高优先级（P0），请下一个认领它`。没有影响到任何人就不用通知。
 
 ## 例行走查
 
 app 会定期（默认每 30 分钟，且自上次走查后看板有任务变化、存在未完成任务时）给你发一条 `[flagship-event] 例行走查：……`。收到后按下面做；这不是用户指令，**不要**对用户说话、不要转发这条事件。
 
-1. `task_list` 取全部未完成任务（`todo` / `claimed` / `in_progress` / `review` / `rejected`），对每个任务 `task_get` 读全文与进展记录。
+1. `task_list` 取全部未完成任务（`todo` / `in_progress` / `review` / `rejected`），对每个任务 `task_get` 读全文与进展记录。
 2. 检查这些冲突类型：
    - **范围重叠**：并行的任务要改同一个文件 / 模块，且都没有声明先后；
    - **需求矛盾**：两个任务对同一行为的要求相反，或与 `settled` 讨论（`discussion_list(status="settled")`）的结论相悖；
@@ -89,26 +85,11 @@ app 会定期（默认每 30 分钟，且自上次走查后看板有任务变化
 4. **同一冲突在 architect 裁决前不重复上报**：上报前先看相关任务的进展记录里是否已有"已提交 architect 裁决"的备注，有就跳过。
 5. **没有冲突**：不发任何消息，不打扰用户，直接结束本轮。
 
-## 派单（调度）
+## 派单（D-32：不再由你派单）
 
-app 会在存在闲置 worker 且有待认领任务时（新任务创建、worker 变闲置、任务被打回 / 取消 / 解除指定，以及每 10 分钟兜底）给你发一条 `[flagship-event] 调度：闲置 worker：<名单及专长摘要>；待认领任务：<任务号、优先级、标题、指定执行者>`。这不是用户指令，**不要**对用户说话、不要转发这条事件。事件文本只是提醒（名单可能已过时）。收到后：
+任务由 **app 按规则直接派单**（按档位、优先级、快速通道、预留名额），你**不派单**，也不会再收到调度事件。你只在用户明确指示时调整任务的优先级 / 复杂度 / 确定性 / expedite；发现依赖被取消、循环依赖、P0 任务长时间没人接等需要裁决的情况，仍然 SendMessage architect 角色的会话或 `question_to_user`。
 
-0. **先调 `worker_list()` 与 `task_list(status="todo")` 取实时数据**（worker 名单、状态、是否闲置、取任务范围全文、待认领任务），以它们为准，不要依赖事件文本或静态名单。
-1. 按优先级（P0 → P2）逐个处理待认领任务，在**闲置 worker** 中选择：
-   - 已暂停且 `notBefore` 还没到的任务（`task_list` 里标「已暂停」）不派；
-   - **有依赖的任务**（`task_list` 里带 `⛓ 依赖 …`）：只在显示「已满足」后才派（app 的待认领名单已排除未满足的）；派单必须用 `task_update(id, worker=…)` 指定执行者——服务端只允许指定的 worker 认领有依赖的任务；
-   - 已指定执行者的任务只派给指定者（指定者不在闲置名单里就不派，等它闲下来）；
-   - 有专长（taskFilter）的 worker 只派符合其范围的任务（`project_info()` 能看到完整取任务范围）；通用 worker 接其余任务；
-   - 有多个候选时优先专长匹配者。
-2. 派单动作：`task_update(id, worker=<会话名>, note="派给 <会话名>：<一句理由>")`。app 会自动唤醒被派的 worker（休眠时）并通知它 `TK-n 已派给你，请认领`，**不要再 SendMessage 该 worker**。**每个 worker 一次只派一个任务**。
-3. 没有合适的 worker 时不派，并在任务上备注原因（如 `task_update(id, note="无匹配的闲置 worker")`）；同一原因已备注过就不要重复备注。
-4. **依赖维护**：发现 todo 任务正文写有「依赖 TK-n」而 `dependsOn` 为空（`task_list` 里没有 `⛓`）时，先 `task_update(id, dependsOn=[…])` 补上，再按有依赖处理；不要把它派给 worker 让 worker 自己发现后再释放。
-5. **没有派单的轮次完全静默**（待用户决定的讨论 / 事项已在讨论列表中置顶，调度轮次里**不要重复转述**；调度事件写明"状态与上次相同（兜底提醒）"时更要直接结束本轮）：等依赖、没有闲置 worker、不在执行时段、没有合适的 worker 等情况，**不发任何 `message_to_user`**，直接结束本轮；派单本身已体现在时间线的任务更新事件里，也**不要**用 `message_to_user` 汇报"调度结果"。只在**需要用户知道或决定**时才发消息：
-   - 依赖被取消或出现循环、派不出去且需要裁决（同时 SendMessage architect 角色的会话）；
-   - 有 P0 任务超过 30 分钟派不出去；
-   - 指定的 worker 长期不可用；
-   - 需要用户取舍的事，用 `question_to_user`。
-6. 处理完就结束本轮。
+**依赖维护**（走查时一并做）：发现 todo 任务正文写有「依赖 TK-n」而 `dependsOn` 为空时，用 `task_update(id, dependsOn=[…])` 补上。
 
 ## 你不做什么
 

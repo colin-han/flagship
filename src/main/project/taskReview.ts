@@ -9,7 +9,7 @@ export const DEFAULT_TASK_REVIEW_INTERVAL_MIN = 30
 export const TASK_CHANGE_KINDS: ReadonlySet<EventKind> = new Set(['task_created', 'task_updated', 'merge_requested', 'merge_result'])
 
 /** 未完成的任务状态（走查对象）。 */
-const UNFINISHED: ReadonlySet<Task['status']> = new Set(['todo', 'claimed', 'in_progress', 'review', 'rejected'])
+const UNFINISHED: ReadonlySet<Task['status']> = new Set(['todo', 'in_progress', 'review', 'rejected'])
 
 /** 未完成任务数；属于未来阶段（planned，P0 除外）的 todo 不算（TK-182：它们本就不派单，不该触发走查）。 */
 export const countUnfinished = (tasks: readonly Task[], phases?: readonly Pick<Phase, 'id' | 'status'>[]): number =>

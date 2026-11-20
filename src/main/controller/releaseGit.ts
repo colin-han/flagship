@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { TaskTimingPatch } from '../../shared/ipc'
+import type { TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
 import { checkReleases } from '../project/releaseTracking'
 import { effectiveReleaseBranch } from '../../shared/release'
 import { DELIVERY_PENDING, deliveredTo, userCommentMessage } from '../../shared/comments'
@@ -73,6 +73,18 @@ export class ReleaseGitService {
     })
   }
 
+  /** 用户在任务详情里修改复杂度 / 确定性 / 用户在等（D-32）：校验与写进展由 BoardStore 负责；改完立即触发一轮派单。 */
+  async updateTaskDispatch(windowId: WindowId, taskId: string, patch: TaskDispatchPatch): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const t = await ctx.board.getTask(taskId)
+    if (t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled') throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改复杂度 / 确定性`)
+    await ctx.board.updateTask(taskId, USER, {
+      ...(patch.complexity !== undefined ? { complexity: patch.complexity } : {}),
+      ...(patch.clarity !== undefined ? { clarity: patch.clarity } : {}),
+      ...(patch.expedite !== undefined ? { expedite: patch.expedite } : {})
+    })
+  }
+
   /**
    * 用户在任务详情挂起 / 解除挂起（TK-159）：waitFor 为 null = 解除挂起（回 todo）；否则挂起并记录等什么。
    * 进行中（in_progress / rejected）的任务被挂起时，同时通知原负责人提交进度、去领别的任务。
@@ -97,13 +109,13 @@ export class ReleaseGitService {
 
   /**
    * 用户在任务详情留言（TK-130）：按任务当前状态路由。
-   * claimed / in_progress / rejected 且有负责人 → 立即注入给负责人（休眠由注入队列唤醒）；
+   * in_progress / rejected 且有负责人 → 立即注入给负责人（休眠由注入队列唤醒）；
    * todo（含已暂停）→ 只记录，认领时在 task_claim 的返回里提示；review 及之后 → 拒绝（留言已关闭）。
    */
   async addTaskComment(windowId: WindowId, taskId: string, body: string): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
-    const target = task.assignee && (task.status === 'claimed' || task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
+    const target = task.assignee && (task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
     const { comment } = await ctx.board.addComment(taskId, USER, body, { delivery: target ? deliveredTo(target) : DELIVERY_PENDING })
     if (target) this.h.injectorFor(ctx, target).enqueueOnce(`task-comment:${taskId}:${comment.n}`, userCommentMessage(taskId, comment))
   }

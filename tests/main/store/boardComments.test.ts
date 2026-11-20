@@ -40,12 +40,14 @@ describe('任务留言', () => {
 
   it('认领前的待送达留言在认领时改为随认领送达', async () => {
     await board.addComment('TK-1', USER_AUTHOR, 'q', { delivery: DELIVERY_PENDING })
+    await board.dispatchTask('TK-1', 'w1')
     await board.claimTask('TK-1', 'w1', 'task/TK-1-t')
     await board.markCommentsDelivered('TK-1', 'w1')
     expect((await board.getTask('TK-1')).comments?.[0]?.delivery).toBe('已随认领送达 w1')
   })
 
   it('留言按状态开闭：review 起关闭，打回后重新开放', async () => {
+    await board.dispatchTask('TK-1', 'w1')
     await board.claimTask('TK-1', 'w1', 'task/TK-1-t')
     await board.updateTask('TK-1', 'w1', { status: 'review' })
     await expect(board.addComment('TK-1', USER_AUTHOR, 'late')).rejects.toThrow('留言已关闭')
@@ -54,7 +56,7 @@ describe('任务留言', () => {
   })
 
   it('canComment 只对 todo / claimed / in_progress / rejected 开放', () => {
-    for (const s of ['todo', 'claimed', 'in_progress', 'rejected'] as const) expect(canComment(s)).toBe(true)
+    for (const s of ['todo', 'in_progress', 'rejected'] as const) expect(canComment(s)).toBe(true)
     for (const s of ['review', 'merged', 'done', 'cancelled'] as const) expect(canComment(s)).toBe(false)
   })
 })

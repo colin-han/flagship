@@ -9,6 +9,7 @@ import { isKnownProfile } from './session/envProfile'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS } from '../shared/crossProject'
 import { defaultSessions, validateSlug } from './store/projectStore'
+import { settingsPatch } from './settingsPatchSchema'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -68,33 +69,6 @@ const projectSettingsPatch = z
     autoHibernate: autoHibernateSchema.nullable().optional()
   })
   .strict()
-const opt = <T extends z.ZodType>(s: T): z.ZodOptional<z.ZodNullable<T>> => s.nullable().optional()
-// 只做形状校验；取值范围与 profile 规则由 settings.ts 的 parseSettings 整体校验（失败整体拒绝）。
-const settingsPatch = z
-  .object({
-    claudePath: opt(z.string().max(1000)),
-    mcpPort: opt(z.number()),
-    selfProject: opt(z.string().max(100)),
-    autoUpdate: opt(z.boolean()),
-    hotUpdate: opt(z.boolean()),
-    releaseBranch: opt(z.string().max(200)),
-    notifications: opt(z.boolean()),
-    autoRestartStaleSessions: opt(z.boolean()),
-    backgroundStatusLine: opt(z.boolean()),
-    disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
-    preventIdleSleep: opt(z.boolean()),
-    sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),
-    longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
-    taskReviewIntervalMin: opt(z.number()),
-    gitAutoFetchMin: opt(z.number()),
-    watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
-    defaultModel: opt(z.string().max(100)),
-    terminal: opt(z.object({ fontSize: z.number().optional(), lineHeight: z.number().optional() }).strict()),
-    envProfiles: opt(
-      z.record(z.string(), z.object({ set: z.record(z.string(), z.string()), clear: z.array(z.string()), secretKeys: z.array(z.string()) }).strict())
-    )
-  })
-  .strict()
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
 // IPC 传来的二进制：Electron 反序列化为 Uint8Array（Buffer 是其子类）。
 const binary = z.custom<Uint8Array>((v) => v instanceof Uint8Array, '必须是二进制数据')
@@ -137,14 +111,14 @@ const projectConfig = z
     if (!roles.includes('triage')) ctx.addIssue({ code: 'custom', message: '必须包含 triage 角色' })
   })
 const envProfile = z.string().refine((p) => isKnownProfile(p), '未知的 env profile')
-const taskFilter = z.string().max(20_000)
+const tier = z.enum(['economy', 'standard', 'strong'])
 const workerName = z.string().max(100)
 const contextLimit = z.number().int().positive().max(10_000_000)
-const workerInput = z.object({ model, envProfile, name: workerName.optional(), taskFilter: taskFilter.optional(), contextLimit: contextLimit.optional() }).strict()
+const workerInput = z.object({ model, envProfile, name: workerName.optional(), tier: tier.optional(), contextLimit: contextLimit.optional() }).strict()
 const sessionPatch = z
-  .object({ model: model.optional(), envProfile: envProfile.optional(), taskFilter: taskFilter.optional(), contextLimit: contextLimit.nullable().optional() })
+  .object({ model: model.optional(), envProfile: envProfile.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional() })
   .strict()
-  .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.taskFilter !== undefined || p.contextLimit !== undefined, '至少修改一项')
+  .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.tier !== undefined || p.contextLimit !== undefined, '至少修改一项')
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
   .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional() })
@@ -313,6 +287,14 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   )
   handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
   handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
+  handle(IPC.updateTaskDispatch, (e, id: unknown, patch: unknown) =>
+    c.updateTaskDispatch(
+      e.sender.id,
+      parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
+      parse(z.object({ complexity: z.enum(['low', 'medium', 'high']).optional(), clarity: z.enum(['clear', 'judgment']).optional(), expedite: z.boolean().optional() }).strict(), patch, 'patch')
+    )
+  )
+  handle(IPC.getDispatchWaits, () => c.getDispatchWaits())
   handle(IPC.updateTaskTiming, (e, id: unknown, patch: unknown) =>
     c.updateTaskTiming(
       e.sender.id,

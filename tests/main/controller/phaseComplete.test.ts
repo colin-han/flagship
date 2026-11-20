@@ -22,6 +22,7 @@ afterEach(async () => {
 })
 
 const finish = async (id: string): Promise<void> => {
+  await board.dispatchTask(id, 'w1')
   await board.claimTask(id, 'w1', `task/${id}`)
   await board.updateTask(id, 'w1', { status: 'review' })
   await board.updateTask(id, 'rv', { status: 'merged' })

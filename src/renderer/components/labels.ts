@@ -9,7 +9,6 @@ export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   todo: '待认领',
-  claimed: '已认领（未开始）',
   in_progress: '执行中',
   review: '待审查',
   rejected: '已打回',

@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RUN_LOG_HEADING, splitSchedulerBody, validateSchedulerName } from '../../shared/scheduler'
+import type { Clarity, Complexity } from '../../shared/dispatchRules'
 import type { Priority, Scheduler, SchedulerTaskTemplate, Task, TaskStatus } from '../../shared/types'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import { slugify, type BoardStore } from '../store/boardStore'
@@ -33,7 +34,7 @@ export interface SchedulerCreateInput {
   name?: string
   cron: string
   tz?: string
-  task: { title: string; body: string; priority: Priority; worker?: string }
+  task: { title: string; body: string; priority: Priority; complexity?: Complexity; clarity?: Clarity; expedite?: boolean }
   skipIfOpen?: boolean
   createdBy: string
 }
@@ -44,7 +45,7 @@ export interface SchedulerPatch {
   cron?: string
   /** 空字符串 = 清除（回到本机时区） */
   tz?: string
-  task?: { title?: string; body?: string; priority?: Priority; /** 空字符串 = 清除 */ worker?: string }
+  task?: { title?: string; body?: string; priority?: Priority; complexity?: Complexity; clarity?: Clarity; expedite?: boolean }
   skipIfOpen?: boolean
   enabled?: boolean
 }
@@ -160,7 +161,7 @@ export class SchedulerService {
         updatedAt: now.toISOString(),
         cron: input.cron.trim().split(/\s+/).join(' '),
         ...(tz ? { tz } : {}),
-        task: stripUndefined<SchedulerTaskTemplate>({ title: input.task.title.trim(), priority: input.task.priority, worker: input.task.worker?.trim() || undefined }),
+        task: stripUndefined<SchedulerTaskTemplate>({ title: input.task.title.trim(), priority: input.task.priority, complexity: input.task.complexity, clarity: input.task.clarity, expedite: input.task.expedite || undefined }),
         skipIfOpen: input.skipIfOpen ?? true,
         ...(first ? { nextRunAt: first.toISOString() } : {}),
         body: `${input.task.body.trimEnd()}\n\n${RUN_LOG_HEADING}\n`
@@ -215,10 +216,18 @@ export class SchedulerService {
           doc.task.priority = t.priority
           changes.push(`模板优先级 → ${t.priority}`)
         }
-        if (t.worker !== undefined && (t.worker.trim() || undefined) !== doc.task.worker) {
-          if (t.worker.trim()) doc.task.worker = t.worker.trim()
-          else delete doc.task.worker
-          changes.push(t.worker.trim() ? `模板执行者 → ${t.worker.trim()}` : '清除模板执行者')
+        if (t.complexity !== undefined && t.complexity !== doc.task.complexity) {
+          doc.task.complexity = t.complexity
+          changes.push(`模板复杂度 → ${t.complexity}`)
+        }
+        if (t.clarity !== undefined && t.clarity !== doc.task.clarity) {
+          doc.task.clarity = t.clarity
+          changes.push(`模板确定性 → ${t.clarity}`)
+        }
+        if (t.expedite !== undefined && t.expedite !== (doc.task.expedite === true)) {
+          if (t.expedite) doc.task.expedite = true
+          else delete doc.task.expedite
+          changes.push(t.expedite ? '模板标记用户在等' : '模板取消用户在等')
         }
         if (t.body !== undefined) {
           const { template, log } = splitSchedulerBody(doc.body)
@@ -327,7 +336,9 @@ export class SchedulerService {
         body: `${template}\n\n由计划任务 ${doc.id}（${doc.name}）生成`,
         priority: doc.task.priority,
         createdBy: `scheduler:${doc.id}`,
-        ...(doc.task.worker ? { worker: doc.task.worker } : {})
+        ...(doc.task.complexity ? { complexity: doc.task.complexity } : {}),
+        ...(doc.task.clarity ? { clarity: doc.task.clarity } : {}),
+        ...(doc.task.expedite ? { expedite: true } : {})
       })
       doc.lastTaskId = task.id
       result = { task }

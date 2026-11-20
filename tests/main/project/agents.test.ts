@@ -9,17 +9,17 @@ const cfg: Pick<ProjectConfig, 'sessions'> = {
     { role: 'architect', model: 'opus', cwd: 'worktree', envProfile: 'e' },
     { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'e' },
     { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'e', kind: 'worker' },
-    { role: 'ui', model: 'sonnet', cwd: 'worktree', envProfile: 'e', kind: 'worker', taskFilter: '\n专注于前端界面的修改。\n细则……' }
+    { role: 'ui', model: 'sonnet', cwd: 'worktree', envProfile: 'e', kind: 'worker' }
   ]
 }
 const names = { triage: 'p-triage', architect: 'p-architect', reviewer: 'p-reviewer', 'worker-1': 'p-worker-1', ui: 'p-ui' }
 const rt = (name: string, over: Partial<SessionRuntime>): SessionRuntime => ({ name, role: name, model: 'm', cwd: '', status: 'idle', ...over })
 
 describe('buildAgentEntries / agentListText', () => {
-  it('自定义 worker 用 taskFilter 首行，通用 worker 写"通用"；分组 infra / worker', () => {
+  it('worker 职责写通用 + 档位；分组 infra / worker', () => {
     const e = buildAgentEntries(cfg, names, [], [])
-    expect(e.find((x) => x.role === 'ui')).toMatchObject({ name: 'p-ui', group: 'worker', duty: '专注于前端界面的修改。' })
-    expect(e.find((x) => x.role === 'worker-1')).toMatchObject({ duty: '通用', group: 'worker' })
+    expect(e.find((x) => x.role === 'ui')).toMatchObject({ name: 'p-ui', group: 'worker', duty: expect.stringContaining('通用') })
+    expect(e.find((x) => x.role === 'worker-1')).toMatchObject({ duty: expect.stringContaining('通用'), group: 'worker' })
     expect(e.find((x) => x.role === 'reviewer')).toMatchObject({ group: 'infra' })
     expect(e.find((x) => x.role === 'architect')).toMatchObject({ group: 'worker' })
   })
@@ -43,7 +43,7 @@ describe('buildAgentEntries / agentListText', () => {
     const text = agentListText(e)
     expect(text).toContain('状态：busy（异常：疑似卡住：10 分钟无输出）')
     expect(text).toContain('状态：failed（需要登录）')
-    expect(text).toContain('- ui：`p-ui`｜职责：专注于前端界面的修改。｜状态：idle｜闲置：是')
+    expect(text).toContain('- ui：`p-ui`｜职责：通用（标准档）｜状态：idle｜闲置：是')
   })
 
   it('没有会话时给出提示', () => {

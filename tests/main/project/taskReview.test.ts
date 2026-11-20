@@ -56,9 +56,9 @@ describe('countTaskChanges / countUnfinished', () => {
     expect(countTaskChanges(events, 7)).toBe(0)
   })
 
-  it('未完成 = todo / claimed / in_progress / review / rejected', () => {
-    const all: Task['status'][] = ['todo', 'claimed', 'in_progress', 'review', 'rejected', 'merged', 'cancelled']
-    expect(countUnfinished(all.map(task))).toBe(5)
+  it('未完成 = todo / in_progress / review / rejected', () => {
+    const all: Task['status'][] = ['todo', 'in_progress', 'review', 'rejected', 'merged', 'cancelled']
+    expect(countUnfinished(all.map(task))).toBe(4)
   })
 
   it('属于 planned 阶段的任务不算未完成（P0 除外，TK-182）', () => {
