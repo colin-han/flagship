@@ -8,7 +8,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ClaudeRuntimeService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ClaudeRuntimeServiceHost = Pick<AppController, 'baseEnv' | 'contexts' | 'deps'>
+export type ClaudeRuntimeServiceHost = Pick<AppController, 'baseEnv' | 'contexts' | 'deps' | 'sessionEnv'>
 
 /** claude CLI / 二进制 / 会话列表轮询 / attach 子进程 */
 export class ClaudeRuntimeService {
@@ -22,7 +22,7 @@ export class ClaudeRuntimeService {
     this.h = h
   }
 
-  private claudeBinary(): string {
+  claudeBinary(): string {
     this.binary ??= resolveClaudeBinary({
       claudePath: this.h.deps.settings.claudePath,
       home: homedir(),
@@ -74,5 +74,12 @@ export class ClaudeRuntimeService {
     const env = { ...cleanEnv(this.h.baseEnv), TERM: 'xterm-256color' }
     recordExec(`pty:attach:${req.reason}`) // 按挂载原因打标签，观察是否频繁重连（TK-116）
     return this.h.deps.spawnPty(this.claudeBinary(), ['attach', req.bgId], { cwd: rt.cwd, cols: req.cols, rows: req.rows, env })
+  }
+
+  /** 「去信任」临时终端（TK-254）：在仓库里拉起交互式 claude；用会话的固定环境（最小环境 + sessionEnv），不额外注入 token。 */
+  spawnTrust(cwd: string, cols: number, rows: number): PtyProcess {
+    const env = { ...cleanEnv(this.h.baseEnv), ...this.h.sessionEnv, TERM: 'xterm-256color' }
+    recordExec('pty:trust')
+    return this.h.deps.spawnPty(this.claudeBinary(), [], { cwd, cols, rows, env })
   }
 }

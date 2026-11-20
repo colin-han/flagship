@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PreflightFixId, PreflightItem } from '@shared/projectPreflight'
+import type { TrustTerminalEnd } from '@shared/types'
+import { TrustTerminal } from './TrustTerminal'
 import { errMsg, PREFLIGHT_ICON, preflightRequestOf, selectedFixes, type NewProjectFormValues } from '../newProjectLogic'
 
 interface Props {
@@ -19,6 +21,8 @@ export function PreflightPanel({ form, disabled, onItems, onPickMainBranch }: Pr
   const [base, setBase] = useState<string | undefined>()
   const [applying, setApplying] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  // 「去信任」临时终端打开中（TK-254）
+  const [trusting, setTrusting] = useState(false)
   const seq = useRef(0)
   const req = preflightRequestOf(form)
   const key = req ? JSON.stringify(req) : ''
@@ -76,6 +80,18 @@ export function PreflightPanel({ form, disabled, onItems, onPickMainBranch }: Pr
     }
   }
 
+  const trustEnded = (end: TrustTerminalEnd): void => {
+    setTrusting(false)
+    setMessage(end.trusted ? '仓库已被 Claude Code 信任' : '没有完成信任（claude 已退出），可以再次点击「去信任」')
+    void run()
+  }
+
+  const closeTrust = (): void => {
+    // 卸载 TrustTerminal 即结束临时进程；关闭前刚接受信任也会在重新预检里体现
+    setTrusting(false)
+    void run()
+  }
+
   const toggle = (id: PreflightFixId): void =>
     setSkipped((s) => {
       const n = new Set(s)
@@ -100,6 +116,25 @@ export function PreflightPanel({ form, disabled, onItems, onPickMainBranch }: Pr
               <div className="preflight-body">
                 <div>{i.title}</div>
                 {i.detail && <em className="hint">{i.detail}</em>}
+                {i.id === 'trust' && i.level === 'error' && !trusting && (
+                  <div className="row">
+                    <button type="button" className="btn small primary" data-testid="trust-start" onClick={() => { setMessage(null); setTrusting(true) }} disabled={disabled || applying}>
+                      去信任
+                    </button>
+                    <em className="hint">在内置终端里运行 claude，按 Claude Code 的提示确认信任；确认后自动重新检查</em>
+                  </div>
+                )}
+                {i.id === 'trust' && trusting && (
+                  <div className="trust-terminal-wrap">
+                    <div className="row">
+                      <em className="hint">请在下面的终端里按 Claude Code 的提示确认信任此仓库（需要登录时按提示完成）</em>
+                      <button type="button" className="btn small" data-testid="trust-close" onClick={closeTrust}>
+                        关闭终端
+                      </button>
+                    </div>
+                    <TrustTerminal repoPath={req.repoPath} onEnd={trustEnded} onError={(m) => { setTrusting(false); setMessage(m) }} />
+                  </div>
+                )}
                 {i.fix && (
                   <label className="preflight-fix">
                     <input type="checkbox" checked={!skipped.has(i.fix.id)} onChange={() => toggle(i.fix!.id)} disabled={disabled || applying} />
