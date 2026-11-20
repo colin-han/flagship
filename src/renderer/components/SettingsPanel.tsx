@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CoserProfileInfo, SettingEffect, SettingsView } from '@shared/ipc'
 import { GLM_ENDPOINTS, GLM_PROFILE_NAME, glmProfileTemplate, usesGlmModels, withGlmContextWindows, type GlmEndpoint } from '@shared/glmProfile'
 import type { CustomEnvProfile, ExecStatsView, SettingsPatch } from '@shared/types'
@@ -6,6 +6,7 @@ import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { execStatsText } from '../loadLogic'
+import { ITEMS, SECTIONS, activeSectionIndex, dirtyFields, isLongHint, matchItemIds, visibleSections, type SectionId, type SettingItem } from '../settingsLayout'
 import { buildPatch, connectionResultText, contextModelsToText, EFFECT_LABEL, isSecretOverwriteError, formOf, parseContextModels, parsePrices, parseProfileText, pricesToText, profileToText, secretStatus, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 
 function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Element | null {
@@ -13,6 +14,76 @@ function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Elemen
   return <span className={`tag effect-${kind}`}>{EFFECT_LABEL[kind]}</span>
 }
 
+/** 说明：默认一行，较长时收起并可展开。 */
+function Hint({ text }: { text: string }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const long = isLongHint(text)
+  return (
+    <span className={`hint settings-hint${long && !open ? ' clamp' : ''}`}>
+      {text}
+      {long ? (
+        <button type="button" className="settings-hint-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? '收起' : '展开'}
+        </button>
+      ) : null}
+    </span>
+  )
+}
+
+const metaOf = (id: string): SettingItem => ITEMS.find((i) => i.id === id) ?? { id, section: 'general', label: id, fields: [], keys: [] }
+
+/** 设置项的输入行：标签与说明取自 settingsLayout 的清单，`extra` 补充随当前默认值变化的部分（如“留空 = 30”）。 */
+function Field({ id, effect, error, extra, children }: { id: string; effect?: SettingEffect; error?: string; extra?: string; children: React.ReactNode }): React.JSX.Element {
+  const m = metaOf(id)
+  const hint = [m.hint, extra].filter((t): t is string => Boolean(t)).join('；')
+  return (
+    <label className="settings-row">
+      <span className="settings-label">
+        {m.label} <Effect kind={effect} />
+      </span>
+      {children}
+      {hint ? <Hint text={hint} /> : null}
+      {error ? <em className="field-error">{error}</em> : null}
+    </label>
+  )
+}
+
+/** 开关项：复选框 + 标签 + 生效标注，说明在下一行。 */
+function Check({ id, effect, checked, onChange }: { id: string; effect?: SettingEffect; checked: boolean; onChange(v: boolean): void }): React.JSX.Element {
+  const m = metaOf(id)
+  return (
+    <label className="settings-check">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span className="settings-check-text">
+        <span className="settings-check-label">
+          {m.label} <Effect kind={effect} />
+        </span>
+        {m.hint ? <Hint text={m.hint} /> : null}
+      </span>
+    </label>
+  )
+}
+
+function Note({ id }: { id: string }): React.JSX.Element {
+  const m = metaOf(id)
+  return (
+    <p className="settings-note">
+      <span className="settings-label">{m.label}</span> <span className="hint">{m.hint}</span>
+    </p>
+  )
+}
+
+function SectionBlock({ on, id, children }: { on: readonly SectionId[]; id: SectionId; children: React.ReactNode }): React.JSX.Element | null {
+  if (!on.includes(id)) return null
+  return (
+    <section id={`settings-sec-${id}`} className="settings-section" aria-labelledby={`settings-h-${id}`}>
+      <h3 id={`settings-h-${id}`}>{SECTIONS.find((x) => x.id === id)?.title}</h3>
+      {children}
+    </section>
+  )
+}
+
+/** 表单内的一行（profile 编辑器等自带标签的场景）。 */
 function Row({ label, effect, hint, error, children }: { label: string; effect?: SettingEffect; hint?: string; error?: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <label className="settings-row">
@@ -20,7 +91,7 @@ function Row({ label, effect, hint, error, children }: { label: string; effect?:
         {label} <Effect kind={effect} />
       </span>
       {children}
-      {hint ? <em className="hint">{hint}</em> : null}
+      {hint ? <Hint text={hint} /> : null}
       {error ? <em className="field-error">{error}</em> : null}
     </label>
   )
@@ -200,9 +271,7 @@ function NewProfile({ view, onSave }: { view: SettingsView; onSave(name: string,
             </button>
           ))}
         </div>
-        <p className="hint">
-          选模板会预填端点、模型映射（haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3）和密钥变量名；保存后在 profile 下粘贴密钥即加密存入系统钥匙串。保存时顺带预填 glm 型号的 context 上限（取自智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在下方“模型 context 上限与价格”里改）。
-        </p>
+        <Hint text="选模板会预填端点、模型映射（haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3）和密钥变量名；保存后在 profile 下粘贴密钥即加密存入系统钥匙串。保存时顺带预填 glm 型号的 context 上限（取自智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在“模型 context 上限与价格”里改）。" />
         <ProfileEditor key={template?.key ?? 0} name={null} initial={template?.profile ?? { set: {}, clear: [], secretKeys: [] }} initialName={template?.name} view={view} onSave={onSave} />
     </>
   )
@@ -245,11 +314,12 @@ function CoserImport(): React.JSX.Element | null {
     }
   }
   return (
-    <div className="coser-import">
-      <h4>从 coser 导入</h4>
-      <p className="hint">
-        检测到 ~/.config/coser/profiles 下的配置。导入时非敏感项进 profile；{picked?.secretKeys.length ? picked.secretKeys.join('、') : 'TOKEN / KEY / SECRET 类变量'}的值只加密写入密钥库，不会进设置、日志或界面。
-      </p>
+    <div className="settings-own coser-import">
+      <div className="settings-own-head">
+        <h4>从 coser 导入</h4>
+        <span className="tag tag-own" title="导入立即写入，不经底部保存栏">独立保存</span>
+      </div>
+      <Hint text={`检测到 ~/.config/coser/profiles 下的配置。导入时非敏感项进 profile；${picked?.secretKeys.length ? picked.secretKeys.join('、') : 'TOKEN / KEY / SECRET 类变量'}的值只加密写入密钥库，不会进设置、日志或界面。`} />
       <div className="row">
         <select value={file} onChange={(e) => setFile(e.target.value)} disabled={busy}>
           {list.map((l) => (
@@ -269,7 +339,6 @@ function CoserImport(): React.JSX.Element | null {
   )
 }
 
-/** 应用设置（Cmd+,）：分组表单；每项标注生效方式。 */
 /** 模型 context 上限与价格覆盖（D-31）：一行一个模型，保存后写 settings.json；空 = 恢复默认。 */
 function ModelLimits({ view }: { view: SettingsView }): React.JSX.Element {
   const ctxText = contextModelsToText(view.settings.contextWindow?.models)
@@ -299,14 +368,15 @@ function ModelLimits({ view }: { view: SettingsView }): React.JSX.Element {
     }
   }
   return (
-    <fieldset className="settings-profiles">
-      <legend>
-        模型 context 上限与价格 <Effect kind={view.effects.contextWindow} /> <Effect kind={view.effects.costPrices} />
-      </legend>
-      <Row label="context 上限（每行 模型前缀 = token 数，可写 200k / 1m；会话启动时注入，用于自动压缩与占用显示）">
+    <div className="settings-own">
+      <div className="settings-own-head">
+        <h4>模型 context 上限与价格</h4> <Effect kind={view.effects.contextWindow} /> <Effect kind={view.effects.costPrices} />
+        <span className="tag tag-own" title="本块有自己的保存按钮，不经底部保存栏">独立保存</span>
+      </div>
+      <Row label="context 上限" hint="每行 模型前缀 = token 数，可写 200k / 1m；会话启动时注入，用于自动压缩与占用显示">
         <textarea className="mono" rows={4} value={ctx} onChange={(e) => setCtx(e.target.value)} placeholder="glm-4.7 = 200k" />
       </Row>
-      <Row label="价格覆盖（每行 模型 = 输入 输出 [缓存写 缓存读] [USD|CNY]，每百万 token；覆盖内置价目表）">
+      <Row label="价格覆盖" hint="每行 模型 = 输入 输出 [缓存写 缓存读] [USD|CNY]，每百万 token；覆盖内置价目表">
         <textarea className="mono" rows={4} value={prices} onChange={(e) => setPrices(e.target.value)} placeholder="glm-5.3 = 8 28 0 2 CNY" />
       </Row>
       <div className="row actions">
@@ -315,19 +385,25 @@ function ModelLimits({ view }: { view: SettingsView }): React.JSX.Element {
         </button>
         {msg ? <span className={msg.ok ? 'hint' : 'form-error'}>{msg.text}</span> : null}
       </div>
-    </fieldset>
+    </div>
   )
 }
 
 export function SettingsPanel(): React.JSX.Element {
   const view = useStore((s) => s.settings)
   const close = useStore((s) => s.closeSettings)
+  const currentSlug = useStore((s) => s.currentSlug)
+  const openProjectSettings = useStore((s) => s.openProjectSettings)
   const [form, setForm] = useState<SettingsForm | null>(null)
   const [formFor, setFormFor] = useState<SettingsView | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [errors, setErrors] = useState<Partial<Record<string, string>>>({})
   const [saved, setSaved] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState<SectionId>('general')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
 
   // 视图到达（或被别处更新）且本地没有未保存修改时，用它重置表单。
   if (view && formFor !== view && (form === null || formFor === null || JSON.stringify(formOf(formFor)) === JSON.stringify(form))) {
@@ -336,6 +412,41 @@ export function SettingsPanel(): React.JSX.Element {
   }
   const dirty = view !== null && form !== null && JSON.stringify(formOf(view)) !== JSON.stringify(form)
   const blockingProps = useRestartBlocker('app-settings', dirty || saving)
+  const matched = useMemo(() => matchItemIds(query), [query])
+  const sections = useMemo(() => visibleSections(matched), [matched])
+  const searching = query.trim() !== ''
+
+  // ⌘F：设置页打开期间聚焦搜索框
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.isComposing || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f') return
+      e.preventDefault()
+      e.stopPropagation()
+      searchRef.current?.focus()
+      searchRef.current?.select()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  // 滚动联动：按各分区顶部位置高亮左侧导航
+  const syncActive = (): void => {
+    const box = contentRef.current
+    if (!box) return
+    const tops = SECTIONS.map((s) => (sections.includes(s.id) ? (box.querySelector<HTMLElement>(`#settings-sec-${s.id}`)?.offsetTop ?? null) : null))
+    const i = activeSectionIndex(tops, box.scrollTop)
+    setActive(SECTIONS[i].id)
+  }
+  useEffect(syncActive, [sections])
+
+  const goSection = (id: SectionId): void => {
+    const box = contentRef.current
+    const el = box?.querySelector<HTMLElement>(`#settings-sec-${id}`)
+    if (!box || !el) return
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    box.scrollTo({ top: el.offsetTop - 4, behavior: reduce ? 'auto' : 'smooth' })
+    setActive(id)
+  }
 
   const save = async (patch: SettingsPatch): Promise<void> => {
     setSaving(true)
@@ -368,9 +479,10 @@ export function SettingsPanel(): React.JSX.Element {
   }
   const eff = (k: string): SettingEffect | undefined => view.effects[k]
   const d = view.defaults
+  const show = (id: string): boolean => matched.has(id)
+  const dirtyCount = dirtyFields(formOf(view), form).length
 
-  const submit = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
+  const submit = async (): Promise<void> => {
     const { patch, errors: errs } = buildPatch(view, form)
     setErrors(errs)
     if (Object.keys(errs).length > 0 || Object.keys(patch).length === 0) return
@@ -383,6 +495,12 @@ export function SettingsPanel(): React.JSX.Element {
     } catch (err) {
       setError(errMsg(err))
     }
+  }
+  const discard = (): void => {
+    setForm(formOf(view))
+    setErrors({})
+    setError(null)
+    setSaved(null)
   }
 
   const saveProfile = async (name: string, p: CustomEnvProfile): Promise<void> => {
@@ -397,152 +515,218 @@ export function SettingsPanel(): React.JSX.Element {
   }
 
   const customNames = Object.keys(view.settings.envProfiles ?? {}).sort()
+  const thresholdIds = ITEMS.filter((i) => i.group === 'thresholds' && show(i.id))
+  const blank = (v: string | number): string => `留空 = ${v}`
 
   return (
     <div className="new-project settings-panel" {...blockingProps}>
-      <h2>设置</h2>
-      <form className="settings-form" onSubmit={(e) => void submit(e)}>
-        <fieldset>
-          <legend>通用</legend>
-          <label className="settings-check">
-            <input type="checkbox" checked={form.notifications} onChange={(e) => patchForm({ notifications: e.target.checked })} />
-            <span>
-              发 macOS 系统通知（待回复讨论、合并失败、会话异常） <Effect kind={eff('notifications')} />
-            </span>
-          </label>
-          <label className="settings-check">
-            <input type="checkbox" checked={form.preventIdleSleep} onChange={(e) => patchForm({ preventIdleSleep: e.target.checked })} />
-            <span>
-              有未完成任务时阻止系统空闲休眠（合盖休眠无法阻止；左栏底部显示 ☕） <Effect kind={eff('preventIdleSleep')} />
-            </span>
-          </label>
-          <Row label="暂停任务多久之后才开始的，不计入未完成（小时）" effect={eff('sleepGuardNotBeforeHours')} error={errors['sleepGuardNotBeforeHours']} hint="留空 = 2">
-            <input value={form.sleepGuardNotBeforeHours} onChange={(e) => patchForm({ sleepGuardNotBeforeHours: e.target.value })} inputMode="decimal" placeholder="2" />
-          </Row>
-          <p className="hint">主题：当前跟随系统，暂不提供手动切换。</p>
-        </fieldset>
+      <header className="settings-head">
+        <h2>设置</h2>
+        <input
+          ref={searchRef}
+          className="settings-search"
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query !== '') {
+              e.preventDefault()
+              e.stopPropagation()
+              setQuery('')
+            }
+          }}
+          placeholder="搜索设置项（名称、说明、键名）  ⌘F"
+          aria-label="搜索设置项"
+        />
+        <button type="button" className="btn" onClick={close} disabled={saving}>
+          返回
+        </button>
+      </header>
 
-        <fieldset>
-          <legend>更新与发布</legend>
-          <label className="settings-check">
-            <input type="checkbox" checked={form.autoUpdate} onChange={(e) => patchForm({ autoUpdate: e.target.checked })} />
-            <span>
-              发布分支前进时自动构建、安装并重启 <Effect kind={eff('autoUpdate')} />
-            </span>
-          </label>
-          <label className="settings-check">
-            <input type="checkbox" checked={form.hotUpdate} onChange={(e) => patchForm({ hotUpdate: e.target.checked })} />
-            <span>
-              只改前端时热更新（只构建界面、各窗口刷新，不重启 app；含 src/main 等改动仍完整安装） <Effect kind={eff('hotUpdate')} />
-            </span>
-          </label>
-          <Row label="发布分支" hint="已迁移到项目设置（每个项目各自配置）；这里的全局值只作为未设置时的回退">
-            <input value={form.releaseBranch === '' ? d.releaseBranch : form.releaseBranch} readOnly aria-readonly="true" />
-          </Row>
-          <Row label="app 自身对应的项目" effect={eff('selfProject')} hint={`留空 = ${d.selfProject}`}>
-            <input value={form.selfProject} onChange={(e) => patchForm({ selfProject: e.target.value })} placeholder={d.selfProject} />
-          </Row>
-        </fieldset>
-
-        <fieldset>
-          <legend>会话</legend>
-          <label className="settings-check">
-            <input type="checkbox" checked={form.autoRestartStaleSessions} onChange={(e) => patchForm({ autoRestartStaleSessions: e.target.checked })} />
-            <span>
-              提示词已更新的会话在空闲时自动重启（空闲 ≥ 1 分钟、2 分钟内没人在其终端键入；关闭后保留「需重启」提示与手动重启入口） <Effect kind={eff('autoRestartStaleSessions')} />
-            </span>
-          </label>
-          <label className="settings-check">
-            <input type="checkbox" checked={form.backgroundStatusLine} onChange={(e) => patchForm({ backgroundStatusLine: e.target.checked })} />
-            <span>
-              后台会话跟随用户配置的状态栏（默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到） <Effect kind={eff('backgroundStatusLine')} />
-            </span>
-          </label>
-          <Row label="会话中禁用的插件（一行一个，name@marketplace）" effect={eff('disabledSessionPlugins')} error={errors['disabledPlugins']} hint="只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；重启会话后生效。清空 = 不禁用任何插件">
-            <textarea rows={3} value={form.disabledPlugins} onChange={(e) => patchForm({ disabledPlugins: e.target.value })} placeholder="cc-plugin-you-should-know@builtin" />
-          </Row>
-          <Row label="claude 可执行文件路径" effect={eff('claudePath')} hint="留空 = 自动查找">
-            <input value={form.claudePath} onChange={(e) => patchForm({ claudePath: e.target.value })} placeholder="/usr/local/bin/claude" />
-          </Row>
-          <Row label="默认模型（新增 worker 时预选）" effect={eff('defaultModel')} error={errors['defaultModel']} hint={`留空 = ${d.defaultModel}`}>
-            <input value={form.defaultModel} onChange={(e) => patchForm({ defaultModel: e.target.value })} placeholder={d.defaultModel} />
-          </Row>
-          <Row label="task-manager 走查间隔（分钟，0 = 关闭）" effect={eff('taskReviewIntervalMin')} error={errors['taskReviewIntervalMin']} hint={`留空 = ${d.taskReviewIntervalMin}`}>
-            <input value={form.taskReviewIntervalMin} onChange={(e) => patchForm({ taskReviewIntervalMin: e.target.value })} inputMode="numeric" placeholder={String(d.taskReviewIntervalMin)} />
-          </Row>
-          <Row label="Git 状态段自动 fetch 间隔（分钟，0 = 关闭）" effect={eff('gitAutoFetchMin')} error={errors['gitAutoFetchMin']} hint={`留空 = ${d.gitAutoFetchMin}`}>
-            <input value={form.gitAutoFetchMin} onChange={(e) => patchForm({ gitAutoFetchMin: e.target.value })} inputMode="numeric" placeholder={String(d.gitAutoFetchMin)} />
-          </Row>
-          <label className="settings-check">
-            <input type="checkbox" checked={form.watchdogEnabled} onChange={(e) => patchForm({ watchdogEnabled: e.target.checked })} />
-            <span>
-              启用会话异常巡检 <Effect kind={eff('watchdog')} />
-            </span>
-          </label>
-          {WATCHDOG_FIELDS.map((w) => (
-            <Row key={w.key} label={`${w.label}（${w.unit}）`} effect={eff('watchdog')} error={errors[`watchdog.${w.key}`]} hint={`留空 = ${d.watchdog[w.key]}`}>
-              <input
-                value={form.watchdog[w.key] ?? ''}
-                onChange={(e) => patchForm({ watchdog: { ...form.watchdog, [w.key]: e.target.value } })}
-                inputMode="decimal"
-                placeholder={String(d.watchdog[w.key])}
-                disabled={!form.watchdogEnabled}
-              />
-            </Row>
+      <div className="settings-body">
+        <nav className="settings-nav" aria-label="设置分区">
+          {SECTIONS.filter((s) => sections.includes(s.id)).map((s) => (
+            <button key={s.id} type="button" className={`settings-nav-item${active === s.id ? ' active' : ''}`} aria-current={active === s.id ? 'true' : undefined} onClick={() => goSection(s.id)}>
+              {s.title}
+            </button>
           ))}
-        </fieldset>
+        </nav>
 
-        <fieldset>
-          <legend>终端</legend>
-          <Row label="字号" effect={eff('terminal')} error={errors['fontSize']} hint={`留空 = ${d.terminal.fontSize}，范围 ${view.limits.terminal.fontSize.min}-${view.limits.terminal.fontSize.max}`}>
-            <input value={form.fontSize} onChange={(e) => patchForm({ fontSize: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.fontSize)} />
-          </Row>
-          <Row label="行高" effect={eff('terminal')} error={errors['lineHeight']} hint={`留空 = ${d.terminal.lineHeight}，范围 ${view.limits.terminal.lineHeight.min}-${view.limits.terminal.lineHeight.max}`}>
-            <input value={form.lineHeight} onChange={(e) => patchForm({ lineHeight: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.lineHeight)} />
-          </Row>
-        </fieldset>
+        <div className="settings-content" ref={contentRef} onScroll={syncActive}>
+          {sections.length === 0 ? (
+            <p className="empty-hint settings-empty">
+              没有匹配“{query.trim()}”的设置项。
+              <button type="button" className="btn" onClick={() => setQuery('')}>
+                清除搜索
+              </button>
+            </p>
+          ) : null}
 
-        <fieldset>
-          <legend>高级</legend>
-          <Row label="MCP 端口" effect={eff('mcpPort')} error={errors['mcpPort']} hint={`留空 = ${d.mcpPort}。修改后需重启 app，且运行中的会话需重启才能连上新端口`}>
-            <input value={form.mcpPort} onChange={(e) => patchForm({ mcpPort: e.target.value })} inputMode="numeric" placeholder={String(d.mcpPort)} />
-          </Row>
-          <ExecStats />
-        </fieldset>
+          <SectionBlock on={sections} id="general">
+            {show('notifications') ? <Check id="notifications" effect={eff('notifications')} checked={form.notifications} onChange={(v) => patchForm({ notifications: v })} /> : null}
+            {show('preventIdleSleep') ? <Check id="preventIdleSleep" effect={eff('preventIdleSleep')} checked={form.preventIdleSleep} onChange={(v) => patchForm({ preventIdleSleep: v })} /> : null}
+            {show('sleepGuardNotBeforeHours') ? (
+              <Field id="sleepGuardNotBeforeHours" effect={eff('sleepGuardNotBeforeHours')} error={errors['sleepGuardNotBeforeHours']} extra={blank(2)}>
+                <input value={form.sleepGuardNotBeforeHours} onChange={(e) => patchForm({ sleepGuardNotBeforeHours: e.target.value })} inputMode="decimal" placeholder="2" />
+              </Field>
+            ) : null}
+            {show('theme') ? <Note id="theme" /> : null}
+          </SectionBlock>
 
-        {error ? (
-          <div className="form-error" role="alert">
-            {error}
-          </div>
-        ) : null}
-        <div className="row actions">
-          <button type="submit" className="btn primary" disabled={saving || !dirty}>
-            {saving ? '保存中…' : '保存设置'}
-          </button>
-          <button type="button" className="btn" onClick={close} disabled={saving}>
-            返回
-          </button>
-          {saved ? <span className="hint">{saved}</span> : null}
+          <SectionBlock on={sections} id="models">
+            {show('defaultModel') ? (
+              <Field id="defaultModel" effect={eff('defaultModel')} error={errors['defaultModel']} extra={blank(d.defaultModel)}>
+                <input value={form.defaultModel} onChange={(e) => patchForm({ defaultModel: e.target.value })} placeholder={d.defaultModel} />
+              </Field>
+            ) : null}
+            {show('envProfiles') ? (
+              <div className="settings-own">
+                <div className="settings-own-head">
+                  <h4>环境配置（env profile）</h4> <Effect kind={eff('envProfiles')} />
+                  <span className="tag tag-own" title="profile 的保存 / 删除立即写入，不经底部保存栏">独立保存</span>
+                </div>
+                <p className="hint">内置：{view.builtinProfiles.join('、')}（不可修改）。自定义 profile 可在新增 / 修改 worker 时选用。</p>
+                {customNames.map((n) => (
+                  <ProfileEditor key={n} name={n} initial={view.settings.envProfiles?.[n] ?? { set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} onDelete={() => deleteProfile(n)} />
+                ))}
+                <NewProfile view={view} onSave={saveProfile} />
+              </div>
+            ) : null}
+            {show('secrets') ? (
+              <div className="settings-own">
+                <div className="settings-own-head">
+                  <h4>密钥状态</h4>
+                </div>
+                <Hint text="token 类变量不要写进设置：把变量名列在 profile 的“密钥变量”里，在对应 profile 下粘贴值即可——值经系统钥匙串（safeStorage）加密保存，界面不回显。" />
+                <p className="hint">已配置的键：{view.secretKeys.length > 0 ? view.secretKeys.join('、') : '（无）'}</p>
+                {view.secretStorageAvailable ? null : <p className="field-error">系统密钥加密当前不可用，暂时无法保存密钥。</p>}
+              </div>
+            ) : null}
+            {show('coserImport') ? <CoserImport /> : null}
+            {show('modelLimits') ? <ModelLimits key={JSON.stringify([view.settings.contextWindow, view.settings.costPrices])} view={view} /> : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="sessions">
+            {show('autoRestartStaleSessions') ? <Check id="autoRestartStaleSessions" effect={eff('autoRestartStaleSessions')} checked={form.autoRestartStaleSessions} onChange={(v) => patchForm({ autoRestartStaleSessions: v })} /> : null}
+            {show('backgroundStatusLine') ? <Check id="backgroundStatusLine" effect={eff('backgroundStatusLine')} checked={form.backgroundStatusLine} onChange={(v) => patchForm({ backgroundStatusLine: v })} /> : null}
+            {show('disabledPlugins') ? (
+              <Field id="disabledPlugins" effect={eff('disabledSessionPlugins')} error={errors['disabledPlugins']}>
+                <textarea rows={3} value={form.disabledPlugins} onChange={(e) => patchForm({ disabledPlugins: e.target.value })} placeholder="cc-plugin-you-should-know@builtin" />
+              </Field>
+            ) : null}
+            {show('claudePath') ? (
+              <Field id="claudePath" effect={eff('claudePath')}>
+                <input value={form.claudePath} onChange={(e) => patchForm({ claudePath: e.target.value })} placeholder="/usr/local/bin/claude" />
+              </Field>
+            ) : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="tasks">
+            {show('taskReviewIntervalMin') ? (
+              <Field id="taskReviewIntervalMin" effect={eff('taskReviewIntervalMin')} error={errors['taskReviewIntervalMin']} extra={blank(d.taskReviewIntervalMin)}>
+                <input value={form.taskReviewIntervalMin} onChange={(e) => patchForm({ taskReviewIntervalMin: e.target.value })} inputMode="numeric" placeholder={String(d.taskReviewIntervalMin)} />
+              </Field>
+            ) : null}
+            {show('watchdogEnabled') ? <Check id="watchdogEnabled" effect={eff('watchdog')} checked={form.watchdogEnabled} onChange={(v) => patchForm({ watchdogEnabled: v })} /> : null}
+            {thresholdIds.length > 0 ? (
+              <details className="settings-thresholds" key={searching ? 'search' : 'normal'} open={searching}>
+                <summary>
+                  阈值 <span className="hint">（{thresholdIds.length} 项，留空 = 默认值）</span>
+                </summary>
+                {WATCHDOG_FIELDS.filter((w) => show(`watchdog.${w.key}`)).map((w) => (
+                  <Field key={w.key} id={`watchdog.${w.key}`} effect={eff('watchdog')} error={errors[`watchdog.${w.key}`]} extra={blank(d.watchdog[w.key])}>
+                    <input
+                      value={form.watchdog[w.key] ?? ''}
+                      onChange={(e) => patchForm({ watchdog: { ...form.watchdog, [w.key]: e.target.value } })}
+                      inputMode="decimal"
+                      placeholder={String(d.watchdog[w.key])}
+                      disabled={!form.watchdogEnabled}
+                    />
+                  </Field>
+                ))}
+              </details>
+            ) : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="release">
+            {show('autoUpdate') ? <Check id="autoUpdate" effect={eff('autoUpdate')} checked={form.autoUpdate} onChange={(v) => patchForm({ autoUpdate: v })} /> : null}
+            {show('hotUpdate') ? <Check id="hotUpdate" effect={eff('hotUpdate')} checked={form.hotUpdate} onChange={(v) => patchForm({ hotUpdate: v })} /> : null}
+            {show('selfProject') ? (
+              <Field id="selfProject" effect={eff('selfProject')} extra={blank(d.selfProject)}>
+                <input value={form.selfProject} onChange={(e) => patchForm({ selfProject: e.target.value })} placeholder={d.selfProject} />
+              </Field>
+            ) : null}
+            {show('releaseBranch') ? (
+              <Field id="releaseBranch">
+                <div className="row">
+                  <input value={form.releaseBranch === '' ? d.releaseBranch : form.releaseBranch} readOnly aria-readonly="true" />
+                  {currentSlug !== null ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        close()
+                        openProjectSettings()
+                      }}
+                    >
+                      去项目设置
+                    </button>
+                  ) : null}
+                </div>
+              </Field>
+            ) : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="appearance">
+            {show('fontSize') ? (
+              <Field id="fontSize" effect={eff('terminal')} error={errors['fontSize']} extra={`${blank(d.terminal.fontSize)}，范围 ${view.limits.terminal.fontSize.min}-${view.limits.terminal.fontSize.max}`}>
+                <input value={form.fontSize} onChange={(e) => patchForm({ fontSize: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.fontSize)} />
+              </Field>
+            ) : null}
+            {show('lineHeight') ? (
+              <Field id="lineHeight" effect={eff('terminal')} error={errors['lineHeight']} extra={`${blank(d.terminal.lineHeight)}，范围 ${view.limits.terminal.lineHeight.min}-${view.limits.terminal.lineHeight.max}`}>
+                <input value={form.lineHeight} onChange={(e) => patchForm({ lineHeight: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.lineHeight)} />
+              </Field>
+            ) : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="advanced">
+            {show('mcpPort') ? (
+              <Field id="mcpPort" effect={eff('mcpPort')} error={errors['mcpPort']} extra={blank(d.mcpPort)}>
+                <input value={form.mcpPort} onChange={(e) => patchForm({ mcpPort: e.target.value })} inputMode="numeric" placeholder={String(d.mcpPort)} />
+              </Field>
+            ) : null}
+            {show('gitAutoFetchMin') ? (
+              <Field id="gitAutoFetchMin" effect={eff('gitAutoFetchMin')} error={errors['gitAutoFetchMin']} extra={blank(d.gitAutoFetchMin)}>
+                <input value={form.gitAutoFetchMin} onChange={(e) => patchForm({ gitAutoFetchMin: e.target.value })} inputMode="numeric" placeholder={String(d.gitAutoFetchMin)} />
+              </Field>
+            ) : null}
+            {show('execStats') ? <ExecStats /> : null}
+          </SectionBlock>
         </div>
-      </form>
+      </div>
 
-      <fieldset className="settings-profiles">
-        <legend>
-          环境配置（env profile） <Effect kind={eff('envProfiles')} />
-        </legend>
-        <p className="hint">
-          内置：{view.builtinProfiles.join('、')}（不可修改）。自定义 profile 可在新增 / 修改 worker 时选用。<strong>token 类变量不要写进设置</strong>：把变量名列在“密钥变量”里，在对应 profile 下粘贴值即可——值经系统钥匙串（safeStorage）加密保存，界面不回显。当前已配置的键：
-          {view.secretKeys.length > 0 ? view.secretKeys.join('、') : '（无）'}。
-          {view.secretStorageAvailable ? null : <strong> 系统密钥加密当前不可用，暂时无法保存密钥。</strong>}
-        </p>
-        {customNames.map((n) => (
-          <ProfileEditor key={n} name={n} initial={view.settings.envProfiles?.[n] ?? { set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} onDelete={() => deleteProfile(n)} />
-        ))}
-        <NewProfile view={view} onSave={saveProfile} />
-        <CoserImport />
-      </fieldset>
-
-      <ModelLimits key={JSON.stringify([view.settings.contextWindow, view.settings.costPrices])} view={view} />
+      <div className={`settings-savebar${dirtyCount > 0 ? ' dirty' : ''}`} role="region" aria-label="保存设置">
+        <span className="settings-savebar-state" aria-live="polite">
+          {error ? (
+            <span className="field-error" role="alert">
+              {error}
+            </span>
+          ) : dirtyCount > 0 ? (
+            <>
+              <strong>{dirtyCount}</strong> 项未保存
+            </>
+          ) : (
+            (saved ?? '没有未保存的修改')
+          )}
+        </span>
+        <button type="button" className="btn" onClick={discard} disabled={saving || dirtyCount === 0}>
+          放弃
+        </button>
+        <button type="button" className="btn primary" onClick={() => void submit()} disabled={saving || dirtyCount === 0}>
+          {saving ? '保存中…' : '保存'}
+        </button>
+      </div>
     </div>
   )
 }
@@ -557,7 +741,9 @@ function ExecStats(): React.JSX.Element {
       .catch(() => undefined)
   }
   return (
-    <div className="exec-stats">
+    <div className="exec-stats settings-row">
+      <span className="settings-label">{metaOf('execStats').label}</span>
+      <Hint text={metaOf('execStats').hint ?? ''} />
       <div className="row">
         <button type="button" className="btn" onClick={() => load(false)}>
           查看子进程创建统计
