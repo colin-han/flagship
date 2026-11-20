@@ -109,7 +109,8 @@ export class ProjectLifecycleService {
         await Promise.all([ctx.events.list(), ctx.board.listDiscussions(), ctx.board.listTasks()])
         this.h.loadingScreen.stageSessions(ctx, onStage)
       }
-      await this.startTeam(ctx)
+      // 启动恢复（有加载界面）时不等需要拉起的会话启动完：确认在线会话后即进入 ready，其余在后台启动（TK-227）
+      await this.startTeam(ctx, { background: onStage !== undefined })
     })
   }
 
@@ -119,8 +120,14 @@ export class ProjectLifecycleService {
     this.h.loadingScreen.loading.delete(windowId)
     this.h.loadingScreen.setLoading(windowId, { stage: 'starting' }, { stage: 'starting', slug, projectName: known })
     try {
-      await this.openProject(windowId, slug, (patch) => this.h.loadingScreen.setLoading(windowId, { stage: 'restoring', ...patch }))
+      const startup = this.h.deps.startup
+      startup?.mark(`${slug}: 开始恢复项目`)
+      await this.openProject(windowId, slug, (patch) => {
+        if (patch.stage) startup?.mark(`${slug}: ${patch.stage}`)
+        this.h.loadingScreen.setLoading(windowId, { stage: 'restoring', ...patch })
+      })
       this.h.loadingScreen.setLoading(windowId, { stage: 'ready' })
+      startup?.mark(`${slug}: ready（界面可用）`)
       console.log(`[项目] 已恢复项目 ${slug}`)
     } catch (e) {
       this.h.loadingScreen.setLoading(windowId, { stage: this.h.loadingScreen.loading.get(windowId)?.stage ?? 'starting', error: errMsg(e) })
@@ -129,9 +136,15 @@ export class ProjectLifecycleService {
   }
 
   /** 对账（关联存活会话、启动缺失会话）后开始轮询并挂载终端；对账失败仍轮询，错误向上抛出。 */
-  private async startTeam(ctx: ProjectContext): Promise<void> {
+  private async startTeam(ctx: ProjectContext, opts: { background?: boolean } = {}): Promise<void> {
+    const startup = this.h.deps.startup
+    const slug = ctx.cfg.slug
+    let starting: Promise<void>
     try {
-      await ctx.sessions.reconcile()
+      // 先确认在线会话（休眠 / 手动停止的保持原状）；需要拉起的会话在 starting 里后台启动（TK-227）
+      starting = (await ctx.sessions.reconcileStaged()).starting
+      for (const name of ctx.sessions.keptStopped()) ctx.manuallyStopped.add(name) // 重启前被手动停止 / 禁用下线的：巡检不当作意外离线
+      startup?.mark(`${slug}: 在线会话已确认（${ctx.sessions.list().map((s) => `${s.role}=${s.status}`).join(' ')}）`)
     } finally {
       if (ctx.activated) {
         ctx.sessions.startPolling()
@@ -139,7 +152,12 @@ export class ProjectLifecycleService {
       }
     }
     // 重启后被禁用的 worker：对账可能把它们拉起来了，这里重新落实（没有任务的下线，到期的恢复；TK-215）
-    await this.h.workers.enforceDisabled(ctx).catch((e: unknown) => console.error('[禁用] 启动落实失败：', errMsg(e)))
+    const rest = starting
+      .catch((e: unknown) => console.error(`[启动] 项目 ${slug} 后台拉起会话失败：`, errMsg(e)))
+      .then(() => startup?.mark(`${slug}: 后台拉起会话全部完成`))
+      .then(() => this.h.workers.enforceDisabled(ctx))
+      .catch((e: unknown) => console.error('[禁用] 启动落实失败：', errMsg(e)))
+    if (!opts.background) await rest
   }
 
   /** 把窗口绑定到项目（项目上下文须已登记）：激活项目、通知该窗口、释放窗口原来的项目、保存状态。 */

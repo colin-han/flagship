@@ -18,6 +18,7 @@ import type { GitDeps } from '../git/gitStatus'
 
 import type { AppLocation } from '../update/appLocation'
 import type { CodesignRunner } from '../update/signing'
+import type { StartupMarks } from '../startupLog'
 import type { GitRunner, SpawnFn, SpawnWatchdog } from '../update/selfUpdate'
 import type { WindowRecord } from '../store/appState'
 import type { RestartGateDeps } from '../restartGate'
@@ -144,6 +145,8 @@ export interface AppControllerDeps {
     /** SIGTERM 之后等多久还没退出就 SIGKILL（毫秒，默认 10 秒） */
     killGraceMs?: number
   }
+  /** 启动耗时记录（TK-227）：main 创建，各阶段打点；缺省不记录 */
+  startup?: StartupMarks
   /** 测试注入：SessionManager 的 git / 信任 / 轮询间隔 */
   session?: Pick<SessionManagerDeps, 'git' | 'ensureTrusted' | 'pollMs' | 'readDaemonLog'>
   /** 更新重启前的倒计时（毫秒），默认 10 秒；测试里缩短 */

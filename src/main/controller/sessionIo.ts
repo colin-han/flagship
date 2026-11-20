@@ -37,7 +37,8 @@ export class SessionIoService {
       await ctx.events.append({ actor: USER, kind: 'session_restart', ref: name, text: `以新会话重启 ${name}（用户）：丢弃对话历史，从头开始` }).catch((e: unknown) => console.error('[重启] 写入事件失败：', errMsg(e)))
       return
     }
-    await ctx.sessions[action](role)
+    if (action === 'stop') await ctx.sessions.stop(role, { persistStopped: true })
+    else await ctx.sessions[action](role)
   }
 
   async ptySnapshot(windowId: WindowId, name: string): Promise<ScreenSnapshot | undefined> {

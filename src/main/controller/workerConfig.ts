@@ -290,7 +290,7 @@ export class WorkerConfigService {
       const rt = ctx.sessions.list().find((r) => r.name === name)
       if (rt && rt.status !== 'offline' && rt.status !== 'dormant') {
         try {
-          await ctx.sessions.stop(s.role)
+          await ctx.sessions.stop(s.role, { persistStopped: true })
           await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: name, text: `${name} 已禁用且手上没有任务，已下线` }).catch(() => undefined)
         } catch (e) {
           console.error(`[禁用] 停止 ${name} 失败：`, errMsg(e))

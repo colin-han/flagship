@@ -22,6 +22,7 @@ import { resolveAppDataRoot, resolveAppPaths } from './paths'
 import { isE2eHeadless } from './e2eMode'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
+import { StartupLog } from './startupLog'
 import { writeLaunchOk } from './update/launchState'
 import { clearOverlays, overlayRoot, resolveOverlay } from './update/hotUpdate'
 
@@ -418,6 +419,9 @@ try {
 if (settings) {
   const paths = resolveAppPaths({ appDataDir, isPackaged: app.isPackaged, settings })
   dataDir = paths.dataDir
+  // 启动耗时记录（TK-227）：t0 = 进程启动时间；写 logs/startup-<时间>.log，只留最近 10 份
+  const startup = new StartupLog({ dir: join(paths.dataDir, 'logs'), t0: Date.now() - Math.round(process.uptime() * 1000) })
+  startup.mark('进程已启动、设置已读取')
   // 单实例锁按 userData 生效：dev/prod 数据目录不同，互不影响。必须在申请锁之前设置。
   app.setPath('userData', paths.dataDir)
 
@@ -437,6 +441,7 @@ if (settings) {
     })
 
     void app.whenReady().then(async () => {
+      startup.mark('Electron app ready')
       // dev 模式下 Dock 显示同一个帆船图标（打包版使用 app 包里的 icon.icns）。
       const dockIcon = devDockIconPath({ isPackaged: app.isPackaged, platform: process.platform, appPath: app.getAppPath() })
       if (dockIcon) app.dock?.setIcon(dockIcon)
@@ -454,9 +459,12 @@ if (settings) {
         return
       }
       // Finder 启动时 PATH/LANG 残缺：解析一次登录 shell 环境（不记录任何值），失败回退 process.env 并报错。
+      startup.mark('node-pty 已加载')
       const login = await resolveLoginEnv({ shell: process.env.SHELL })
+      startup.mark('登录 shell 环境已解析')
       const c = new AppController({
         paths,
+        startup,
         settings: appSettings,
         host: windowHost,
         // 密钥加密走系统钥匙串（D-31）；不可用时设置页提示，不退回明文
@@ -485,6 +493,7 @@ if (settings) {
         baseEnv: mergeLoginEnv(process.env, login.env)
       })
       controller = c
+      startup.mark('AppController 已创建（含读取设置 / 密钥库）')
       if (envMigration) void c.settingsOps.migrateEnvProfiles(envMigration)
       void c.settingsOps.backfillRecentCustomModels() // TK-217：首次启动从已有项目补齐"用过的自定义模型"
       if (login.warning) c.reportAppError(login.warning)
@@ -568,6 +577,7 @@ if (settings) {
       if (restore.length === 0) createWindow()
       for (const w of restore) {
         const id = createWindow(w.geometry)
+        startup.mark(`窗口 ${id} 已创建`)
         if (w.slug !== null) void c.restoreProject(id, w.slug)
       }
     })
