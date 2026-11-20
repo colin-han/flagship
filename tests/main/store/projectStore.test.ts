@@ -116,7 +116,10 @@ describe('projectStore', () => {
     expect(defaultSessions().map((s) => [s.role, s.model, s.cwd, s.envProfile])).toEqual([
       ['triage', 'haiku', 'repo', 'claude-official'],
       ['architect', 'opus', 'worktree', 'claude-official'],
-      ['worker-1', 'sonnet', 'worktree', 'claude-official'],
+      ['worker-1', 'opus', 'worktree', 'claude-official'],
+      ['worker-2', 'sonnet', 'worktree', 'claude-official'],
+      ['worker-3', 'sonnet', 'worktree', 'claude-official'],
+      ['worker-4', 'haiku', 'worktree', 'claude-official'],
       ['reviewer', 'sonnet', 'integration', 'claude-official'],
       ['task-manager', 'haiku', 'repo', 'claude-official']
     ])
