@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Phase, Task } from '@shared/types'
-import { completionPrompt, currentGroupTitle, futureGroupTitle, groupTasksByPhase, hasPhases, phaseActions, phaseOptions, progressPercent, reorderPatches, startDisabledReason, taskPhaseNote } from '../../src/renderer/phaseLogic'
+import { phaseSections, completionPrompt, currentGroupTitle, futureGroupTitle, groupTasksByPhase, hasPhases, phaseActions, phaseOptions, progressPercent, reorderPatches, startDisabledReason, taskPhaseNote } from '../../src/renderer/phaseLogic'
 import { isRoadmapKey } from '../../src/renderer/shortcuts'
 import { phaseProgress } from '@shared/phases'
+import { primaryTargets } from '../../src/renderer/shortcuts'
 
 const phase = (id: string, status: Phase['status'], order: number, title = id): Phase => ({ id, title, status, order, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', goal: '' })
 const task = (id: string, status: Task['status'], p?: string, priority: Task['priority'] = 'P1'): Task => ({ id, title: id, status, priority, createdBy: 'x', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', body: '', phase: p })
@@ -120,5 +121,41 @@ describe('isRoadmapKey：⇧⌘M', () => {
   it('非 mac：Ctrl+Shift+M', () => {
     expect(isRoadmapKey(key({ ctrlKey: true, shiftKey: true }), false)).toBe(true)
     expect(isRoadmapKey(key({ metaKey: true, shiftKey: true }), false)).toBe(false)
+  })
+})
+
+describe('phaseSections：待发布 / 已完成提到最外层，挂起排组末（TK-194）', () => {
+  const NOW = Date.parse('2026-02-01T12:00:00Z')
+  const tasks = [
+    task('TK-1', 'blocked'),
+    task('TK-2', 'todo'),
+    task('TK-3', 'blocked', 'P-2'),
+    task('TK-4', 'in_progress', 'P-2'),
+    task('TK-5', 'merged', 'P-2'),
+    task('TK-6', 'todo', 'P-3'),
+    task('TK-7', 'merged', 'P-1'),
+    task('TK-8', 'merged')
+  ]
+  it('顺序：随时 → 当前阶段 → 未来阶段；组内只有未收尾任务，挂起在最后', () => {
+    const v = phaseSections(tasks, phases, NOW, true)
+    expect(v.sections.map((s) => s.kind)).toEqual(['anytime', 'current', 'future', 'future'])
+    expect(v.sections[0]!.open.map((t) => t.id)).toEqual(['TK-2', 'TK-1'])
+    expect(v.sections[1]!.open.map((t) => t.id)).toEqual(['TK-4', 'TK-3'])
+    expect(v.sections[2]!.open.map((t) => t.id)).toEqual(['TK-6'])
+    expect(v.sections[3]!.open).toEqual([])
+  })
+  it('待发布（有发布分支时的 merged）全部阶段合并，已完成同理；标题数字仍按阶段内全部任务', () => {
+    const v = phaseSections(tasks, phases, NOW, true)
+    expect(v.pending.map((t) => t.id).sort()).toEqual(['TK-5', 'TK-7', 'TK-8'])
+    expect(v.done).toEqual([])
+    expect(v.sections[1]!.total).toBe(3)
+    expect(v.sections[1]!.progress).toEqual({ total: 3, finished: 1, completed: 1 })
+    const noRelease = phaseSections(tasks, phases, NOW, false)
+    expect(noRelease.pending).toEqual([])
+    expect(noRelease.done.map((t) => t.id).sort()).toEqual(['TK-5', 'TK-7', 'TK-8'])
+  })
+  it('⌘数字编号与显示顺序一致：随时 → 当前阶段 → 未来阶段（挂起不编号）', () => {
+    const t = primaryTargets([], [], tasks, NOW, true, phases)
+    expect(t.map((x) => x.ref)).toEqual(['TK-2', 'TK-4', 'TK-6'])
   })
 })

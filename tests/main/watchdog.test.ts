@@ -778,6 +778,40 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     expect(x.h.reports.filter((r) => r.label === '命令长时间运行')).toHaveLength(1)
   })
 
+  it('同一 pid 持续运行超过 1 小时只报 1 次；进程结束后清除记录，新 pid 重新报（TK-195）', async () => {
+    const x = mh()
+    const long = (pid: number, cmd: string): ProcInfo => proc(pid, 1, cmd, 20 * MIN)
+    x.procs.v = [proc(1, 0, 'claude'), long(2, 'yarn test')]
+    await x.h.wd.tick()
+    for (let i = 1; i <= 8; i++) {
+      x.h.clock.t = T0 + i * 10 * MIN // 80 分钟，远超 30 分钟的 dedupeMin
+      await x.h.wd.tick()
+    }
+    const reps = (): Array<{ key: string }> => x.h.reports.filter((r) => r.label === '命令长时间运行')
+    expect(reps()).toHaveLength(1)
+    // 进程结束 → 清除记录；之后又出现的新 pid 重新报
+    x.procs.v = [proc(1, 0, 'claude')]
+    x.h.clock.t = T0 + 90 * MIN
+    await x.h.wd.tick()
+    x.procs.v = [proc(1, 0, 'claude'), long(7, 'yarn lint')]
+    x.h.clock.t = T0 + 100 * MIN
+    await x.h.wd.tick()
+    expect(reps().map((r) => r.key)).toEqual(['longcmd:p-reviewer:2', 'longcmd:p-reviewer:7'])
+  })
+
+  it('语言服务器类常驻进程（lupin lsp / jdtls）不算长时间运行；普通长命令照报（TK-195）', async () => {
+    const x = mh()
+    x.procs.v = [
+      proc(1, 0, 'claude'),
+      proc(2, 1, 'node lupin.js lsp --class lsp-jdtls -- jdtls', 50 * MIN),
+      proc(3, 1, 'vitest run', 20 * MIN),
+      proc(4, 1, 'until curl -s localhost; do sleep 10; done', 20 * MIN),
+      proc(5, 1, 'vitest run tests/lsp/foo.test.ts', 20 * MIN)
+    ]
+    await x.h.wd.tick()
+    expect(x.longs.at(-1)?.map((c) => c.pid).sort()).toEqual([3, 4, 5])
+  })
+
   it('离线会话没有长时间运行命令', async () => {
     const x = mh()
     x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN)]

@@ -58,7 +58,7 @@ import { StaleLoginService } from './controller/staleLogin'
 import { UpdateReleaseService } from './controller/updateRelease'
 import { SettingsService } from './controller/settingsOps'
 import { ContextFactory } from './controller/contextFactory'
-import { StartOrder } from '../shared/projectOrder'
+import { StartedProjects } from '../shared/projectOrder'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -98,8 +98,8 @@ export class AppController {
   readonly store: ProjectStore
   readonly stateFile: string
   readonly contexts = new Map<string, ProjectContext>()
-  /** 已启动（激活）项目的启动顺序（TK-180）：⌃数字 切换与项目菜单的编号来源 */
-  readonly startOrder = new StartOrder()
+  /** 已启动（激活）项目的集合（TK-180 / TK-186）：⌃数字 切换与项目菜单编号的来源，排序在 shared 的纯函数里 */
+  readonly started = new StartedProjects()
   /** windowId → slug（Map 的插入顺序即 state.json 中 openProjects 的顺序） */
   readonly bindings = new Map<WindowId, string>()
   readonly updater: SelfUpdater
@@ -578,10 +578,14 @@ export class AppController {
   dismissUpdateNotice(...a: Parameters<UpdateReleaseService['dismissUpdateNotice']>): ReturnType<UpdateReleaseService['dismissUpdateNotice']> { return this.updates.dismissUpdateNotice(...a) }
   reportRestartBlocked(...a: Parameters<UpdateReleaseService['reportRestartBlocked']>): ReturnType<UpdateReleaseService['reportRestartBlocked']> { return this.updates.reportRestartBlocked(...a) }
   getRestartGate(...a: Parameters<UpdateReleaseService['getRestartGate']>): ReturnType<UpdateReleaseService['getRestartGate']> { return this.updates.getRestartGate(...a) }
-  /** 已启动项目的 slug，按启动顺序（TK-180）。 */
-  listStartedProjects(): string[] { return this.startOrder.list() }
+  /** 已启动项目的 slug（TK-180 / TK-186，无序集合，编号顺序由界面按显示名排）。 */
+  listStartedProjects(): string[] { return this.started.list() }
   getSettings(...a: Parameters<SettingsService['getSettings']>): ReturnType<SettingsService['getSettings']> { return this.settingsOps.getSettings(...a) }
   updateSettings(...a: Parameters<SettingsService['updateSettings']>): ReturnType<SettingsService['updateSettings']> { return this.settingsOps.updateSettings(...a) }
+  setEnvSecret(...a: Parameters<SettingsService['setEnvSecret']>): ReturnType<SettingsService['setEnvSecret']> { return this.settingsOps.setEnvSecret(...a) }
+  listCoserProfiles(...a: Parameters<SettingsService['listCoserProfiles']>): ReturnType<SettingsService['listCoserProfiles']> { return this.settingsOps.listCoserProfiles(...a) }
+  importCoserProfile(...a: Parameters<SettingsService['importCoserProfile']>): ReturnType<SettingsService['importCoserProfile']> { return this.settingsOps.importCoserProfile(...a) }
+  testProfileConnection(...a: Parameters<SettingsService['testProfileConnection']>): ReturnType<SettingsService['testProfileConnection']> { return this.settingsOps.testProfileConnection(...a) }
   listEnvProfiles(...a: Parameters<SettingsService['listEnvProfiles']>): ReturnType<SettingsService['listEnvProfiles']> { return this.settingsOps.listEnvProfiles(...a) }
   promptVarsOf(...a: Parameters<ContextFactory['promptVarsOf']>): ReturnType<ContextFactory['promptVarsOf']> { return this.contexts_.promptVarsOf(...a) }
 

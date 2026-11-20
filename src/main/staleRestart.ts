@@ -31,7 +31,14 @@ export interface StaleRestarterDeps {
   hasPendingInjection: (name: string) => boolean
   /** 与手动"重启"同一路径（--resume，上下文保留） */
   restart: (role: string) => Promise<void>
+  /**
+   * 重启返回后核实会话真的起来了（since = 重启开始时间；TK-193）。缺省不核实。
+   * 失败（没出现 session_started / 起来后立刻离线）时不记“已自动重启”，改记错误并交给意外离线自动拉起。
+   */
+  verify?: (role: string, since: number) => Promise<{ ok: true } | { ok: false; reason: string }>
   log: (text: string) => void
+  /** 记一条 error 事件（时间线上可见） */
+  logError?: (text: string) => void
   onError?: (message: string) => void
   now?: () => number
 }
@@ -98,8 +105,16 @@ export class StaleRestarter {
     this.running = true
     this.lastAuto.set(target.name, now) // 冷却从尝试开始算（失败也不连环重试）
     try {
+      const since = this.now()
       await this.deps.restart(target.role)
       this.idleSince.delete(target.name)
+      const v = await this.deps.verify?.(target.role, since)
+      if (v && !v.ok) {
+        const msg = `自动重启 ${target.name} 后会话没有起来：${v.reason}`
+        this.deps.logError?.(msg)
+        this.deps.onError?.(msg)
+        return undefined
+      }
       this.deps.log(
         target.isWorker
           ? `已在任务完成后自动重启 ${target.name}：提示词 / 模型 / env / MCP 工具定义等配置已更新（名下没有进行中的任务）`

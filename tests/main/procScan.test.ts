@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { descendantsOf, killPlan, longRunning, parseEtime, parsePs, summarizeCommand, topCpu, type ProcInfo } from '../../src/main/procScan'
+import { DEFAULT_LONGRUN_EXCLUDE, descendantsOf, killPlan, longRunning, parseEtime, parsePs, summarizeCommand, topCpu, type ProcInfo } from '../../src/main/procScan'
 
 const p = (pid: number, ppid: number, command: string, extra: Partial<ProcInfo> = {}): ProcInfo => ({ pid, ppid, pgid: ppid, elapsedMs: 0, cpu: 0, command, ...extra })
 const MIN = 60_000
@@ -41,6 +41,20 @@ describe('summarizeCommand', () => {
     expect(summarizeCommand(wrap("echo '\\''hi'\\'' && sleep 900"))).toBe("echo 'hi'")
     expect(summarizeCommand('/bin/zsh -c source /x/s.sh')).toBe('zsh source')
     expect(summarizeCommand('/bin/bash script.sh')).toBe('bash script.sh')
+  })
+})
+
+describe('语言服务器类常驻进程默认排除（TK-195）', () => {
+  const run = (command: string): number[] => longRunning([p(1, 0, 'claude'), p(2, 1, command, { elapsedMs: 50 * MIN })], 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000).map((x) => x.pid)
+  it('lupin lsp 包装进程及其 jdtls 子进程不再返回', () => {
+    expect(run('node lupin.js lsp --class lsp-jdtls -- jdtls')).toEqual([])
+    expect(run('/usr/bin/java -jar /x/plugins/org.eclipse.equinox.launcher.jar -data /w jdtls')).toEqual([])
+    for (const c of ['gopls serve', 'pylsp --check-parent-process', 'rust-analyzer', 'clangd --background-index']) expect(run(c)).toEqual([])
+    const procs = [p(1, 0, 'claude'), p(2, 1, 'node lupin.js lsp --class lsp-jdtls -- jdtls', { elapsedMs: 50 * MIN }), p(3, 2, 'java -jar launcher.jar', { elapsedMs: 50 * MIN })]
+    expect(longRunning(procs, 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000)).toEqual([])
+  })
+  it('普通长命令与路径 / 参数里恰好含 lsp 字样的命令仍会报', () => {
+    for (const c of ['vitest run', 'until curl -s localhost:80; do sleep 10; done', 'vitest run tests/lsp/foo.test.ts', 'yarn test --grep=lspec', 'node build-lsp-docs.js']) expect(run(c)).toEqual([2])
   })
 })
 

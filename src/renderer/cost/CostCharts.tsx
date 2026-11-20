@@ -1,17 +1,19 @@
 import { useRef, useState } from 'react'
-import { bucketLabel, formatTokens, formatUsd, niceMax, type ChartModel, type Metric } from '../costLogic'
+import { bucketLabel, formatCny, formatTokens, formatUsd, niceMax, type ChartModel, type Metric } from '../costLogic'
 
 const W = 860
 const H = 260
 const PAD = { l: 56, r: 12, t: 12, b: 28 }
 
-const fmt = (metric: Metric, v: number): string => (metric === 'cost' ? formatUsd(v) : formatTokens(v))
+const fmt = (metric: Metric, v: number): string => (metric === 'cost' ? formatUsd(v) : metric === 'costCny' ? formatCny(v) : formatTokens(v))
 
 interface Props {
   /** 当前指标的图表数据 */
   model: ChartModel
   /** 另一个指标的数据（用于悬停时同时显示金额与 tokens；线条 key 与 model 一致） */
   costModel: ChartModel
+  /** 人民币金额（GLM）的图表数据：悬停时与美元一起显示 */
+  cnyModel: ChartModel
   tokenModel: ChartModel
   metric: Metric
   hidden: ReadonlySet<string>
@@ -19,7 +21,7 @@ interface Props {
 }
 
 /** 轻量 SVG 图表（无第三方库）：折线图 / 堆叠柱状图；悬停显示当天各线的金额与 tokens 由外层 tooltip 提供。 */
-export function CostChart({ model, costModel, tokenModel, metric, hidden, kind }: Props): React.JSX.Element {
+export function CostChart({ model, costModel, cnyModel, tokenModel, metric, hidden, kind }: Props): React.JSX.Element {
   const [hover, setHover] = useState<number | null>(null)
   const ref = useRef<SVGSVGElement>(null)
   const n = model.buckets.length
@@ -95,7 +97,8 @@ export function CostChart({ model, costModel, tokenModel, metric, hidden, kind }
               <i style={{ background: l.color }} />
               <span className="cost-tooltip-name">{l.label}</span>
               <span className="mono">
-                {formatUsd(costModel.lines.find((c) => c.key === l.key)?.values[hover] ?? 0)} · {formatTokens(tokenModel.lines.find((c) => c.key === l.key)?.values[hover] ?? 0)}
+                {formatUsd(costModel.lines.find((c) => c.key === l.key)?.values[hover] ?? 0)}
+                {(cnyModel.lines.find((c) => c.key === l.key)?.values[hover] ?? 0) > 0 ? ` + ${formatCny(cnyModel.lines.find((c) => c.key === l.key)?.values[hover] ?? 0)}` : ''} · {formatTokens(tokenModel.lines.find((c) => c.key === l.key)?.values[hover] ?? 0)}
               </span>
             </div>
           ))}

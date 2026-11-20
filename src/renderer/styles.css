@@ -10,6 +10,7 @@
   --green: #4cc38a;
   --orange: #f0a04b;
   --red: #e5584f;
+  --blocked: #a78bfa;
   --yellow: #e2c14b;
   --blue: #5b9bf0;
   --gray: #5c6370;
@@ -257,6 +258,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .specialty { color: var(--accent); }
 .item-sub.specialty { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worker-form textarea { resize: vertical; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
+.worker-form .hint { font-style: normal; }
 .worker-form .field-error { color: var(--red); font-size: 12px; font-style: normal; }
 
 .tag-worker { color: var(--accent); border-color: var(--accent); }
@@ -347,6 +349,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .row-subline { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .row-subline > .task-chip, .row-subline > /* 真实模型（TK-89）：还没有数据时用淡色显示配置值；与配置不符时橙色 ⚠ */
 .row-model.dim { opacity: 0.55; }
+.model-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
 .model-mismatch { color: var(--orange); margin-left: 3px; cursor: help; }
 .ctx-text { flex: none; }
 .row-subtext { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -575,6 +578,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .icon-candidate.on { color: var(--text); border-color: var(--accent); }
 
 /* 任务执行时段（TK-103）：窗口外等待执行时用灰色 */
+.item.blocked { border-left: 3px solid var(--blocked); background: color-mix(in srgb, var(--blocked) 12%, transparent); }
+.item.blocked.active { background: color-mix(in srgb, var(--blocked) 22%, var(--bg-active)); }
+.tag-blocked { color: var(--blocked); border-color: var(--blocked); font-weight: 600; }
+.blocked-reason { margin-top: 2px; color: var(--blocked); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag-waiting { color: var(--text-dim); opacity: 0.8; }
 
 /* 任务详情：执行时段 / 不早于编辑（TK-106） */
@@ -676,6 +683,9 @@ button, select, textarea { font: inherit; color: inherit; }
 .composer textarea:focus { border-color: var(--project-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--project-color) 35%, transparent); }
 /* 发送按钮（TK-172）：竖排——项目图标在上、「发送 ⌘↩」在下，居中；stretch 让它始终与输入框同高（输入框自动增高时跟着变高）。 */
 .composer .btn.primary { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; align-self: stretch; white-space: nowrap; padding: 6px 14px; }
+/* 发送按钮（TK-185）：跟随项目主题色——边框用主题色、底色用主题色与面板色混合，文字保持默认色（与上面各处同一原则，亮暗主题下对比度不变） */
+.composer .btn.primary { background: color-mix(in srgb, var(--project-color) 45%, var(--bg-panel)); border-color: var(--project-color); color: var(--text); }
+.composer .btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--project-color) 60%, var(--bg-panel)); border-color: var(--project-color); }
 .composer .send-label { display: inline-flex; align-items: baseline; gap: 4px; }
 .theme-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .theme-swatch { width: 24px; height: 24px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 0; }

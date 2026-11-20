@@ -474,14 +474,20 @@ export class Watchdog {
   private checkLongRunning(p: WatchdogProject, procs: ProcInfo[] | undefined, now: number, t: WatchdogThresholds): void {
     if (!procs || !this.deps.setLongRunning) return
     const exclude = this.deps.longRunExclude?.() ?? DEFAULT_LONGRUN_EXCLUDE
+    const active = new Set<string>()
     for (const s of p.sessions) {
       const cmds = s.pid !== undefined && s.status !== 'offline' && s.status !== 'failed' ? longRunning(procs, s.pid, t.longRunMin * MIN, exclude, now) : []
       this.longByName.set(s.name, cmds)
       this.deps.setLongRunning(p.slug, s.name, cmds.length > 0 ? cmds : undefined)
       for (const c of cmds) {
-        this.maybeReport(p.slug, { key: `longcmd:${s.name}:${c.pid}`, session: s.name, label: '命令长时间运行', detail: `${s.name} 下的命令 ${c.summary} 已运行 ${c.minutes} 分钟（CPU ${c.cpu}%），可在左栏确认后终止；不会自动终止` }, now, t)
+        // 同一个 pid 只报一次（TK-195）：此前按 dedupeMin（30 分钟）去重，常驻进程会每 30 分钟重复报一次。
+        // 取舍：不再有"仍在运行"的提醒——左栏仍显示这条长时间运行的命令，用户随时可见；进程结束后记录清除，新 pid 重新报。
+        this.maybeReport(p.slug, { key: `longcmd:${s.name}:${c.pid}`, session: s.name, label: '命令长时间运行', detail: `${s.name} 下的命令 ${c.summary} 已运行 ${c.minutes} 分钟（CPU ${c.cpu}%），可在左栏确认后终止；不会自动终止`, once: true }, now, t)
+        active.add(`${p.slug}:longcmd:${s.name}:${c.pid}`)
       }
     }
+    // 已结束的命令：清除"已报告"记录，免得 map 随进程无限增长（pid 复用时也能重新报）
+    for (const k of [...this.lastReported.keys()]) if (k.startsWith(`${p.slug}:longcmd:`) && !active.has(k)) this.lastReported.delete(k)
   }
 
   /** 1 分钟 load average 持续超过 核数 × 倍数 达到 overloadMin 分钟才提示（附 CPU 占用最高的 5 个进程）；恢复后清除。 */

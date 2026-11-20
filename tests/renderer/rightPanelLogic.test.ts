@@ -44,13 +44,22 @@ describe('splitTasks', () => {
     expect(splitTasks(input, NOW).open).toEqual([])
     expect(input).toEqual(copy)
     expect(splitTasks([task('TK-3', 'todo')], NOW).done).toEqual([])
-    expect(splitTasks([], NOW)).toEqual({ open: [], blocked: [], pending: [], done: [] })
+    expect(splitTasks([], NOW)).toEqual({ open: [], pending: [], done: [] })
+  })
+})
+
+describe('splitTasks：挂起排在未收尾任务最后（TK-194）', () => {
+  it('blocked 不再单独成组，排在 open 末尾（先进行中 / todo，再挂起）', () => {
+    const { open } = splitTasks([task('TK-1', 'blocked'), task('TK-2', 'todo'), task('TK-3', 'in_progress'), task('TK-4', 'blocked')], NOW)
+    expect(open.map((t) => t.id).slice(0, 2).sort()).toEqual(['TK-2', 'TK-3'])
+    expect(open.slice(2).map((t) => t.id).sort()).toEqual(['TK-1', 'TK-4'])
+    expect(open.slice(2).every((t) => t.status === 'blocked')).toBe(true)
   })
 })
 
 describe('parseCollapsed', () => {
   it('已完成默认折叠，其余默认展开', () => {
-    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, doneTasks: true, blockedTasks: true, pending: false, archivedDiscussions: true, git: true })
+    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true })
     expect(DEFAULT_COLLAPSED.doneTasks).toBe(true)
     expect(DEFAULT_COLLAPSED.git).toBe(true) // Git 段默认折叠（展开才轮询）
   })
@@ -60,7 +69,6 @@ describe('parseCollapsed', () => {
       discussions: true,
       tasks: false,
       doneTasks: false,
-      blockedTasks: true,
       pending: false,
       archivedDiscussions: true,
       git: true
@@ -69,7 +77,6 @@ describe('parseCollapsed', () => {
       discussions: true,
       tasks: true,
       doneTasks: true,
-      blockedTasks: true,
       pending: false,
       archivedDiscussions: true,
       git: true

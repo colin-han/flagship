@@ -11,7 +11,7 @@ import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { KbdHint } from './KbdHint'
-import { projectNumbers } from '@shared/projectOrder'
+import { menuProjects, orderStartedProjects, projectNumbers } from '@shared/projectOrder'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
@@ -19,6 +19,7 @@ import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed
 import { taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
+import { profileInfoOf } from '../profileView'
 import { sleepGuardView } from '../sleepGuardView'
 import { clampMenuPosition, DETAIL_CONFIG_LABEL, freshRestartConfirm, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
 import { countAbnormalSessions } from '../attention'
@@ -174,7 +175,9 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
   const ctx = contextView(session)
-  const modelInfo = modelView(session)
+  const envProfile = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.envProfile)
+  const customProfiles = useStore((s) => s.settings?.settings.envProfiles)
+  const modelInfo = modelView(session, envProfile === undefined ? undefined : profileInfoOf(envProfile, customProfiles))
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
   const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected' || t.status === 'claimed'))
@@ -324,6 +327,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
             <span className={`row-model${modelInfo.fromConfig ? ' dim' : ''}`} title={modelInfo.title} data-testid="row-model">
               {modelInfo.text}
             </span>
+            {modelInfo.badge ? (
+              <span className="model-badge" title={modelInfo.title} data-testid="model-badge">
+                {modelInfo.badge}
+              </span>
+            ) : null}
             {modelInfo.mismatch ? (
               <span className="model-mismatch" title={modelInfo.title} data-testid="model-mismatch">
                 ⚠
@@ -620,7 +628,7 @@ export function Sidebar(): React.JSX.Element {
   const closeSwitchMenu = useCallback(() => setSwitchMenu(null), [])
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const currentProject = projects.find((p) => p.slug === currentSlug)
-  const numbers = projectNumbers(startedProjects)
+  const numbers = projectNumbers(orderStartedProjects(startedProjects, projects))
   const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
   const needsUser = countNeedsUser(discussions)
   const abnormal = countAbnormalSessions(sessions)
@@ -717,7 +725,7 @@ export function Sidebar(): React.JSX.Element {
       {switchMenu ? (
         <PopMenu
           anchor={switchMenu}
-          items={projects.map((p) => ({ label: p.name, icon: <ProjectIconView project={p} size={22} />, active: p.slug === currentSlug, shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined, onClick: () => void switchProject(p.slug) }))}
+          items={menuProjects(projects, startedProjects).map((p) => ({ label: p.name, icon: <ProjectIconView project={p} size={22} />, active: p.slug === currentSlug, shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined, onClick: () => void switchProject(p.slug) }))}
           onClose={closeSwitchMenu}
         />
       ) : null}

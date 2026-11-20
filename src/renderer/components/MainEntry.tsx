@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
 import { Markdown } from './Markdown'
 import { useFocusRequest } from '../useFocusRequest'
+import { shouldCloseDrawerOnMainFocus } from '../drawerLogic'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
@@ -606,6 +607,11 @@ export function MainEntry(): React.JSX.Element {
           ref={taRef}
           value={draft}
           rows={3}
+          onFocus={() => {
+            // 主入口输入框一获得焦点（点击 / ⌘E / Tab / 程序化聚焦）就收起已打开的详情面板（TK-196）；用 getState 读取，不订阅 detailRef
+            const st = useStore.getState()
+            if (shouldCloseDrawerOnMainFocus(st.detailRef)) st.closeDetail()
+          }}
           placeholder={composerPlaceholder(project?.name)}
           onPaste={(e) => {
             const files = Array.from(e.clipboardData.files)

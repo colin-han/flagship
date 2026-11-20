@@ -13,6 +13,12 @@ export const DRAWER_DEFAULT_RATIO = 0.38
  */
 export const DRAWER_BESIDE_MIN_CENTER = DRAWER_MIN_WIDTH + 240
 
+/**
+ * 主入口输入框获得焦点时是否关闭详情面板（TK-196）：面板开着（detailRef 非空）就关；没开则不动（不触发多余更新）。
+ * 只用于主入口输入框的 onFocus——讨论 / 任务详情面板内部的输入框获得焦点时不调用，不会关掉自己所在的面板。
+ */
+export const shouldCloseDrawerOnMainFocus = (detailRef: string | null): boolean => detailRef !== null
+
 /** 面板是否可以贴着右栏左侧弹出（中间区域够宽）。 */
 export const canDockBesideBoard = (centerWidth: number): boolean => !Number.isNaN(centerWidth) && centerWidth >= DRAWER_BESIDE_MIN_CENTER
 

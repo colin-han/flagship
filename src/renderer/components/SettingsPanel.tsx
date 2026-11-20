@@ -1,11 +1,12 @@
-import { useState } from 'react'
-import type { SettingEffect, SettingsView } from '@shared/ipc'
+import { useEffect, useState } from 'react'
+import type { CoserProfileInfo, SettingEffect, SettingsView } from '@shared/ipc'
+import { GLM_ENDPOINTS, GLM_PROFILE_NAME, glmProfileTemplate, usesGlmModels, withGlmContextWindows, type GlmEndpoint } from '@shared/glmProfile'
 import type { CustomEnvProfile, ExecStatsView, SettingsPatch } from '@shared/types'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { execStatsText } from '../loadLogic'
-import { buildPatch, EFFECT_LABEL, formOf, parseProfileText, profileToText, secretStatus, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
+import { buildPatch, connectionResultText, EFFECT_LABEL, isSecretOverwriteError, formOf, parseProfileText, profileToText, secretStatus, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 
 function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Element | null {
   if (!kind) return null
@@ -25,20 +26,80 @@ function Row({ label, effect, hint, error, children }: { label: string; effect?:
   )
 }
 
+/** 密钥框（TK-189）：粘贴后写入 .env.local，界面之后只显示"已设置"，不回显值。 */
+function SecretField({ secretKey, present }: { secretKey: string; present: boolean }): React.JSX.Element {
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await window.flagship.setEnvSecret(secretKey, value)
+      setValue('')
+      setMsg('已写入 .env.local')
+    } catch (e) {
+      setMsg(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="row secret-field">
+      <span className="mono">{secretKey}</span>
+      <span className={`tag ${present ? 'tag-ok' : 'tag-missing'}`}>{present ? '已设置' : '未设置'}</span>
+      <input type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} placeholder={present ? '粘贴新值以替换' : '粘贴密钥'} disabled={busy} />
+      <button type="button" className="btn" disabled={busy || value.trim() === ''} onClick={() => void save()}>
+        保存密钥
+      </button>
+      {msg ? <span className="hint">{msg}</span> : null}
+    </div>
+  )
+}
+
+/** 测试连接按钮：用该 profile 的 env 发一次最小请求。 */
+function ConnectionTest({ name }: { name: string }): React.JSX.Element {
+  const [busy, setBusy] = useState(false)
+  const [text, setText] = useState<{ ok: boolean; text: string } | null>(null)
+  const run = async (): Promise<void> => {
+    setBusy(true)
+    setText(null)
+    try {
+      const r = await window.flagship.testProfileConnection(name)
+      setText({ ok: r.ok, text: connectionResultText(r) })
+    } catch (e) {
+      setText({ ok: false, text: errMsg(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="row">
+      <button type="button" className="btn" disabled={busy} onClick={() => void run()}>
+        {busy ? '测试中…' : '测试连接'}
+      </button>
+      {text ? <span className={text.ok ? 'hint tag-ok' : 'field-error'}>{text.text}</span> : null}
+    </div>
+  )
+}
+
 function ProfileEditor({
   name,
   initial,
+  initialName,
   view,
   onSave,
   onDelete
 }: {
   name: string | null
   initial: CustomEnvProfile
+  /** 新建时预填的名称（套用模板） */
+  initialName?: string
   view: SettingsView
   onSave(name: string, p: CustomEnvProfile): Promise<void>
   onDelete?: () => Promise<void>
 }): React.JSX.Element {
-  const [newName, setNewName] = useState('')
+  const [newName, setNewName] = useState(initialName ?? '')
   const [text, setText] = useState(profileToText(initial))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -89,6 +150,10 @@ function ProfileEditor({
           </span>
         ))}
       </Row>
+      {name !== null
+        ? initial.secretKeys.map((k) => <SecretField key={k} secretKey={k} present={view.envLocalKeys.includes(k)} />)
+        : null}
+      {name !== null && initial.set.ANTHROPIC_BASE_URL ? <ConnectionTest name={name} /> : null}
       {error ? <div className="form-error">{error}</div> : null}
       <div className="row actions">
         <button type="button" className="btn primary" disabled={busy || (name === null && newName.trim() === '')} onClick={() => void save()}>
@@ -112,6 +177,94 @@ function ProfileEditor({
         ) : null}
         {used.length > 0 ? <span className="hint">使用中：{used.join('、')}</span> : null}
       </div>
+    </div>
+  )
+}
+
+/** 新增自定义 profile：可套用"智谱 GLM"模板（端点二选一）。 */
+function NewProfile({ view, onSave }: { view: SettingsView; onSave(name: string, p: CustomEnvProfile): Promise<void> }): React.JSX.Element {
+  const [template, setTemplate] = useState<{ key: number; name: string; profile: CustomEnvProfile } | null>(null)
+  const applyGlmTemplate = (endpoint: GlmEndpoint): void => {
+    const taken = new Set(Object.keys(view.settings.envProfiles ?? {}))
+    const base = endpoint === 'cn' ? GLM_PROFILE_NAME : `${GLM_PROFILE_NAME}-intl`
+    setTemplate((t) => ({ key: (t?.key ?? 0) + 1, name: taken.has(base) ? '' : base, profile: glmProfileTemplate(endpoint) }))
+  }
+  return (
+    <>
+        <h4>新增自定义 profile</h4>
+        <div className="row">
+          <span className="hint">模板：</span>
+          {(Object.keys(GLM_ENDPOINTS) as GlmEndpoint[]).map((ep) => (
+            <button key={ep} type="button" className="btn" onClick={() => applyGlmTemplate(ep)}>
+              智谱 GLM · {GLM_ENDPOINTS[ep].label}
+            </button>
+          ))}
+        </div>
+        <p className="hint">
+          选模板会预填端点、模型映射（haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3）和密钥变量名；保存后在 profile 下粘贴密钥即写入 .env.local。保存时顺带预填 glm 型号的 context 上限（取自智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在 settings.json 的 contextWindow.models 里改，重启 app 后生效）。
+        </p>
+        <ProfileEditor key={template?.key ?? 0} name={null} initial={template?.profile ?? { set: {}, clear: [], secretKeys: [] }} initialName={template?.name} view={view} onSave={onSave} />
+    </>
+  )
+}
+
+/** 从 coser 导入 profile（TK-189）：列出 ~/.config/coser/profiles/*.toml，密钥值只写 .env.local。 */
+function CoserImport(): React.JSX.Element | null {
+  const [list, setList] = useState<CoserProfileInfo[]>([])
+  const [file, setFile] = useState('')
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  useEffect(() => {
+    window.flagship
+      .listCoserProfiles()
+      .then((l) => {
+        setList(l)
+        setFile((f) => f || (l[0]?.file ?? ''))
+      })
+      .catch(() => setList([]))
+  }, [])
+  if (list.length === 0) return null
+  const picked = list.find((l) => l.file === file)
+  const run = async (overwriteSecrets: boolean): Promise<void> => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await window.flagship.importCoserProfile(file, { ...(name.trim() ? { name: name.trim() } : {}), overwriteSecrets })
+      setMsg({ ok: true, text: `已导入为 ${r.name}${r.secretKeys.length > 0 ? `，密钥 ${r.secretKeys.join('、')} 已写入 .env.local` : ''}` })
+      setName('')
+    } catch (e) {
+      const m = errMsg(e)
+      if (!overwriteSecrets && isSecretOverwriteError(m) && window.confirm(`${m}\n\n确认用 coser 里的值覆盖 .env.local 中的同名密钥？`)) {
+        await run(true)
+        return
+      }
+      setMsg({ ok: false, text: m })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="coser-import">
+      <h4>从 coser 导入</h4>
+      <p className="hint">
+        检测到 ~/.config/coser/profiles 下的配置。导入时非敏感项进 profile；{picked?.secretKeys.length ? picked.secretKeys.join('、') : 'TOKEN / KEY / SECRET 类变量'}的值只写入 .env.local，不会进设置、日志或界面。
+      </p>
+      <div className="row">
+        <select value={file} onChange={(e) => setFile(e.target.value)} disabled={busy}>
+          {list.map((l) => (
+            <option key={l.file} value={l.file}>
+              {l.file}
+              {l.baseUrl ? `（${l.baseUrl}）` : ''}
+            </option>
+          ))}
+        </select>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={`profile 名称（默认 ${file}）`} disabled={busy} />
+        <button type="button" className="btn" disabled={busy || file === ''} onClick={() => void run(false)}>
+          导入
+        </button>
+      </div>
+      {msg ? <div className={msg.ok ? 'hint tag-ok' : 'form-error'}>{msg.text}</div> : null}
     </div>
   )
 }
@@ -184,7 +337,9 @@ export function SettingsPanel(): React.JSX.Element {
   }
 
   const saveProfile = async (name: string, p: CustomEnvProfile): Promise<void> => {
-    await window.flagship.updateSettings({ envProfiles: { ...view.settings.envProfiles, [name]: p } })
+    // 用到 glm 型号时顺带预填它们的 context 上限（只补缺失的前缀）
+    const windows = usesGlmModels(p.set) ? withGlmContextWindows(view.settings.contextWindow) : undefined
+    await window.flagship.updateSettings({ envProfiles: { ...view.settings.envProfiles, [name]: p }, ...(windows ? { contextWindow: windows } : {}) })
   }
   const deleteProfile = async (name: string): Promise<void> => {
     const rest = { ...view.settings.envProfiles }
@@ -334,8 +489,8 @@ export function SettingsPanel(): React.JSX.Element {
         {customNames.map((n) => (
           <ProfileEditor key={n} name={n} initial={view.settings.envProfiles?.[n] ?? { set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} onDelete={() => deleteProfile(n)} />
         ))}
-        <h4>新增自定义 profile</h4>
-        <ProfileEditor name={null} initial={{ set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} />
+        <NewProfile view={view} onSave={saveProfile} />
+        <CoserImport />
       </fieldset>
     </div>
   )

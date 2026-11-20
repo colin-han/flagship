@@ -10,7 +10,7 @@ import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'setup' | 'sleepGuard' | 'startOrder' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -184,9 +184,9 @@ export class ProjectLifecycleService {
     this.h.windowState.saveState()
   }
 
-  /** 把启动顺序推给所有窗口（TK-180），各窗口的 ⌃数字 与项目菜单编号一致。 */
+  /** 把已启动项目集合推给所有窗口（TK-180 / TK-186），各窗口的 ⌃数字 与项目菜单编号一致。 */
   private broadcastStarted(): void {
-    this.h.deps.host.broadcast(IPC_PUSH.startedProjects, this.h.startOrder.list())
+    this.h.deps.host.broadcast(IPC_PUSH.startedProjects, this.h.started.list())
   }
 
   /** 首次有窗口使用时激活（幂等）。 */
@@ -194,7 +194,7 @@ export class ProjectLifecycleService {
     if (ctx.activated) return
     ctx.activated = true
     const slug = ctx.cfg.slug
-    if (this.h.startOrder.add(slug)) this.broadcastStarted()
+    if (this.h.started.add(slug)) this.broadcastStarted()
     void this.h.restorePendingInjections(ctx)
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
@@ -238,7 +238,7 @@ export class ProjectLifecycleService {
   deactivate(ctx: ProjectContext): void {
     if (!ctx.activated) return
     ctx.activated = false
-    if (this.h.startOrder.remove(ctx.cfg.slug)) this.broadcastStarted()
+    if (this.h.started.remove(ctx.cfg.slug)) this.broadcastStarted()
     ctx.sessions.stopPolling()
     ctx.sessions.removeAllListeners('change')
     ctx.sessions.removeAllListeners('polled')
