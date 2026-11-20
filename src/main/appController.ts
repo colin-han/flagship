@@ -400,7 +400,6 @@ export class AppController {
       autoRestartStale: () => this.staleLogin.autoRestartStale(),
       restartSessions: (o) => this.workers.restartSessionsOf(ctx, { ...o, actor: session }),
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
-      onWorkerAssigned: (taskId, workerName) => this.injection.notifyAssigned(ctx, taskId, workerName),
       projectPeers: () => this.userInput.peersOf(ctx),
       currentSlug: ctx.cfg.slug,
       moveInput: async (inputSeq, targetSlug) => {
@@ -610,6 +609,7 @@ export class AppController {
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }
   restorePendingInjections(...a: Parameters<InjectionService['restorePendingInjections']>): ReturnType<InjectionService['restorePendingInjections']> { return this.injection.restorePendingInjections(...a) }
+  notifyAssigned(...a: Parameters<InjectionService['notifyAssigned']>): ReturnType<InjectionService['notifyAssigned']> { return this.injection.notifyAssigned(...a) }
   wakeSession(...a: Parameters<InjectionService['wakeSession']>): ReturnType<InjectionService['wakeSession']> { return this.injection.wakeSession(...a) }
   flushInjectors(...a: Parameters<InjectionService['flushInjectors']>): ReturnType<InjectionService['flushInjectors']> { return this.injection.flushInjectors(...a) }
   agentsFeed(...a: Parameters<ClaudeRuntimeService['agentsFeed']>): ReturnType<ClaudeRuntimeService['agentsFeed']> { return this.claudeRuntime.agentsFeed(...a) }

@@ -7,7 +7,6 @@ const TASK_RANK: Record<TaskStatus, number> = {
   rejected: 0,
   review: 0,
   in_progress: 1,
-  claimed: 2,
   todo: 3,
   blocked: 3,
   merged: 4,
@@ -18,12 +17,11 @@ const TASK_RANK: Record<TaskStatus, number> = {
 
 /** review 超过此时长未更新视为停滞（reviewer 可能没收到合并请求）。 */
 export const STALL_REVIEW_MS = 30 * 60 * 1000
-/** claimed / in_progress / rejected 超过此时长未更新视为停滞（负责人可能卡住）。 */
+/** in_progress / rejected 超过此时长未更新视为停滞（负责人可能卡住）。 */
 export const STALL_ACTIVE_MS = 2 * 60 * 60 * 1000
 
 const STALL_THRESHOLD_MS: Partial<Record<TaskStatus, number>> = {
   review: STALL_REVIEW_MS,
-  claimed: STALL_ACTIVE_MS,
   in_progress: STALL_ACTIVE_MS,
   rejected: STALL_ACTIVE_MS
 }

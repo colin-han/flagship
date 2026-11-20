@@ -11,7 +11,7 @@ import type { Task, TaskStatus } from '../shared/types'
  */
 
 /** 未完成的任务状态（claimed 为历史兼容）。 */
-const UNFINISHED: ReadonlySet<TaskStatus> = new Set(['todo', 'claimed', 'in_progress', 'review', 'rejected'])
+const UNFINISHED: ReadonlySet<TaskStatus> = new Set(['todo', 'in_progress', 'review', 'rejected'])
 
 /**
  * 未完成任务数：todo / in_progress / review / rejected；

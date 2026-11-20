@@ -4,8 +4,8 @@ import { isRejectionAlert } from './attention'
 import { displayStatus } from './taskDisplay'
 import { formatWindow } from '@shared/schedule'
 
-/** 算"当前任务"的状态及优先级（小的优先）：执行中 > 被打回 > 已认领 > 待合并。 */
-const RANK: Partial<Record<TaskStatus, number>> = { in_progress: 0, rejected: 1, claimed: 2, review: 3 }
+/** 算"当前任务"的状态及优先级（小的优先）：执行中 > 被打回 > 待合并。 */
+const RANK: Partial<Record<TaskStatus, number>> = { in_progress: 0, rejected: 1, review: 2 }
 
 /**
  * 某会话当前正在处理的任务：assignee 为该会话名，且状态为 in_progress / rejected / claimed / review。

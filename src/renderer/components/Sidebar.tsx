@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
-import { taskFilterSummary } from '@shared/roles'
 import { isProjectHibernated } from '@shared/hibernate'
 import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
@@ -167,8 +166,6 @@ function RestartProgressBar(): React.JSX.Element | null {
 function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
-  const filter = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.taskFilter)
-  const specialty = taskFilterSummary(filter)
   const openDetail = useStore((s) => s.openDetail)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const tasks = useStore((s) => s.tasks)
@@ -180,7 +177,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const modelInfo = modelView(session, envProfile === undefined ? undefined : profileInfoOf(envProfile, customProfiles))
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
-  const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected' || t.status === 'claimed'))
+  const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected'))
   const hint = staleHint(session, autoRestart, occupied)
   const reportError = useStore((st) => st.reportError)
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
@@ -337,7 +334,6 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
                 ⚠
               </span>
             ) : null}
-            {specialty ? <span className="specialty"> · {specialty}</span> : null}
           </span>
         </div>
       </div>

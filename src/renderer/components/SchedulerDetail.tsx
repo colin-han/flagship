@@ -190,7 +190,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
         <div className="dcard">
           <header className="dcard-head sch-tpl-head">
             <span>
-              <span className="sch-prio">{sc.task.priority}</span> · <b>{sc.task.title}</b> · <span className="sch-dim">→ {sc.task.worker ?? '未指定'}</span>
+              <span className="sch-prio">{sc.task.priority}</span> · <b>{sc.task.title}</b>
             </span>
             {template ? (
               <button type="button" className="link-btn" aria-expanded={bodyOpen} onClick={() => setBodyOpen((v) => !v)}>

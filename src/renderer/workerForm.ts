@@ -41,7 +41,7 @@ export function sessionConfigOf(project: ProjectConfig | undefined, role: string
 }
 
 /** 会话详情里哪些 worker 专属内容要显示：infra 会话（triage / reviewer 等）不取任务、不可删除。 */
-export function sessionDetailSections(config: Pick<SessionConfig, 'role' | 'kind'> | undefined): { taskFilter: boolean; currentTask: boolean; remove: boolean } {
+export function sessionDetailSections(config: Pick<SessionConfig, 'role' | 'kind'> | undefined): { tier: boolean; currentTask: boolean; remove: boolean } {
   const worker = config !== undefined && isWorker(config)
-  return { taskFilter: worker, currentTask: worker, remove: worker }
+  return { tier: worker, currentTask: worker, remove: worker }
 }

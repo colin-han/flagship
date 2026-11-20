@@ -1,3 +1,5 @@
+import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
+import { isWorker } from '@shared/roles'
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { useStore } from '../store'
@@ -366,7 +368,7 @@ export function MainEntry(): React.JSX.Element {
   const [activeIdx, setActiveIdx] = useState(0)
   const trigger: MentionTrigger | null = pickerDismissed ? null : mentionTrigger(draft, caret)
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).map((c) => [c.role, c.taskFilter])), watchers, schedulers),
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), watchers, schedulers),
     [sessions, project, watchers, schedulers]
   )
   const matches = trigger ? filterCandidates(candidates, trigger.query) : []

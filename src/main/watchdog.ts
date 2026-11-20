@@ -16,7 +16,6 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   dirtyMin: 10,
   dedupeMin: 30,
   mcpFailures: 2,
-  taskClaimedMin: 3,
   taskOwnerOfflineMin: 10,
   taskMultiInProgress: 2,
   taskReviewStaleMin: 30,
@@ -257,7 +256,6 @@ export class Watchdog {
 
   /**
    * 任务状态一致性：
-   * - 自动修正（唯一）：claimed 超过 taskClaimedMin，且负责人会话 busy → in_progress（actor 为 flagship-watchdog）；
    * - 只告警：负责人离线、同一负责人多个 in_progress、review 已合入 / 久未合并、merged 但分支不在主工作分支。
    */
   private async taskProblems(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem[]> {
@@ -266,20 +264,7 @@ export class Watchdog {
     const status = new Map(p.sessions.map((s) => [s.name, s.status]))
     const problems: Problem[] = []
 
-    // 1. 确定性自动修正
-    for (const task of tasks) {
-      if (task.status !== 'claimed' || !task.assignee || status.get(task.assignee) !== 'busy') continue
-      const age = now - Date.parse(task.updatedAt)
-      if (!Number.isFinite(age) || age < t.taskClaimedMin * MIN) continue
-      try {
-        await this.deps.updateTask?.(p.slug, task.id, { status: 'in_progress', note: 'watchdog：负责人已在工作，自动标为执行中' }, WATCHDOG_ACTOR)
-      } catch (e) {
-        // 与负责人自己的更新撞车（状态已变）等：下一轮会看到最新状态，不算错误。
-        this.deps.onError?.(`自动修正 ${task.id} 失败：${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-
-    // 2. 负责人离线（in_progress / rejected）：记录会话离线起点（含用户手动停止的）
+    // 1. 负责人离线（in_progress / rejected）：记录会话离线起点（含用户手动停止的）
     const owners = new Set(tasks.filter((x) => (x.status === 'in_progress' || x.status === 'rejected') && x.assignee).map((x) => x.assignee as string))
     for (const name of [...this.ownerDownSince.keys()]) {
       if (!name.startsWith(`${p.slug}:`)) continue

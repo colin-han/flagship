@@ -69,6 +69,19 @@ function parseTerminalAttach(raw: unknown, file: string): AppSettings['terminalA
   return out
 }
 
+/** settings.json 的 dispatch：maxConcurrent 为不小于 1 的整数；未知字段报错。 */
+function parseDispatch(raw: unknown, file: string): AppSettings['dispatch'] {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) throw new Error(`${file} 中 dispatch 必须是对象`)
+  const out: NonNullable<AppSettings['dispatch']> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (k !== 'maxConcurrent') throw new Error(`${file} 中 dispatch 不支持字段 ${k}`)
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) throw new Error(`${file} 中 dispatch.maxConcurrent 必须是不小于 1 的整数`)
+    out.maxConcurrent = v
+  }
+  return out
+}
+
 /** settings.json 的 contextWindow：default / extended 为正整数（token 数）；未知字段报错。 */
 function parseContextWindow(raw: unknown, file: string): AppSettings['contextWindow'] {
   if (raw === undefined) return undefined
@@ -171,7 +184,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -242,6 +255,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     longRunExclude,
     agentsPoll: parseAgentsPoll(agentsPoll, file),
     terminalAttach: parseTerminalAttach(terminalAttach, file),
+    dispatch: parseDispatch(dispatch, file),
     terminal: parseTerminal(terminal, file),
     envProfiles: parseEnvProfiles(envProfiles, file),
     sessionEnv: parseSessionEnv(sessionEnv, file)
@@ -312,6 +326,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   longRunExclude: 'immediate',
   agentsPoll: 'restart-app',
   terminalAttach: 'immediate',
+  dispatch: 'immediate',
   contextWindow: 'sessions',
   costPrices: 'immediate',
   taskReviewIntervalMin: 'immediate',

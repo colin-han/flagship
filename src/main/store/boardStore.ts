@@ -12,6 +12,7 @@ import type {
   TaskSchedule,
   TaskStatus
 } from '../../shared/types'
+import { CLARITIES, CLARITY_LABEL, COMPLEXITIES, COMPLEXITY_LABEL, DEFAULT_CLARITY, DEFAULT_COMPLEXITY, requirementText, type Clarity, type Complexity } from '../../shared/dispatchRules'
 import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
 import { dependencyState, validateDependsOn } from '../../shared/dependencies'
 import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
@@ -23,8 +24,7 @@ import type { EventLog } from './eventLog'
 import { parseDoc, serializeDoc } from './markdownDoc'
 
 export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
-  todo: ['claimed', 'blocked', 'cancelled'],
-  claimed: ['in_progress', 'done', 'cancelled'],
+  todo: ['blocked', 'cancelled'],
   in_progress: ['review', 'done', 'cancelled', 'todo', 'blocked'],
   review: ['merged', 'rejected', 'cancelled'],
   rejected: ['in_progress', 'review', 'cancelled', 'todo', 'blocked'],
@@ -34,6 +34,17 @@ export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   released: [],
   done: [],
   cancelled: []
+}
+
+/** 去掉负责人（释放 / 挂起 / 收回 / 升档）：记下原负责人与时间（派单亲和），清除派单标记。 */
+function unassign(doc: Task, now: Date): void {
+  if (doc.assignee) {
+    doc.lastAssignee = doc.assignee
+    doc.unassignedAt = now.toISOString()
+  }
+  delete doc.assignee
+  delete doc.dispatchedAt
+  delete doc.confirmedAt
 }
 
 /** 解析 notBefore：空字符串 = 不设 / 清除（返回 undefined）；合法 ISO 时间返回规范化的 ISO；否则抛错。 */
@@ -505,8 +516,10 @@ export class BoardStore {
     body: string
     priority: Priority
     createdBy: string
-    /** 指定执行者（会话名），可选 */
-    worker?: string
+    /** 复杂度 / 确定性 / 用户在等（D-32）：缺省按 medium + clear */
+    complexity?: Complexity
+    clarity?: Clarity
+    expedite?: boolean
     /** 执行时段（TK-103），可选 */
     schedule?: TaskSchedule
     /** 依赖的任务号（TK-127），可选 */
@@ -527,7 +540,9 @@ export class BoardStore {
         status: 'todo',
         priority: input.priority,
         createdBy: input.createdBy,
-        ...(input.worker ? { worker: input.worker } : {}),
+        ...(input.complexity ? { complexity: input.complexity } : {}),
+        ...(input.clarity ? { clarity: input.clarity } : {}),
+        ...(input.expedite ? { expedite: true } : {}),
         ...(input.schedule ? { schedule: normalizeSchedule(input.schedule) } : {}),
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
         ...(phase ? { phase } : {}),
@@ -540,57 +555,142 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.worker ? `（指定 ${input.worker}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
+        text: `创建任务：${input.title}${input.complexity || input.clarity ? `（${requirementText(t)}）` : ''}${input.expedite ? '（用户在等）' : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
       })
       return t
     })
   }
 
+  /**
+   * 确认接受派单（D-32）：task_claim 只用于确认 app 派给自己的任务（in_progress 且负责人是自己）；幂等。
+   * 首次确认写 confirmedAt 与分支（暂停后恢复的任务沿用已有分支）。其它情况一律拒绝并说明原因。
+   */
   async claimTask(id: string, session: string, branch: string): Promise<Task> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
-      if (doc.status === 'blocked') {
-        // 挂起的任务不可认领；依赖相关的原因沿用 TK-127 的说明
-        if (doc.dependsOn?.length) {
-          const dep = dependencyState(doc, await this.listTasks())
-          if (dep.cancelled.length > 0) throw new Error(`${id} 依赖的 ${dep.cancelled.join('、')} 已取消，任务被阻塞：请 task-manager 上报 architect 裁决，不要自行认领`)
-          if (dep.unmet.length > 0) throw new Error(`${id} 依赖 ${dep.unmet.join('、')} 尚未合并（或完成），不能认领；依赖满足后由 task-manager 派单`)
-        }
-        throw new InvalidTransitionError(id, doc.status, 'claimed', `任务 ${id} 处于挂起（等待 ${waitingText(doc)}），不能认领；条件满足后会自动解除，或由 task-manager / architect 解除挂起`)
+      if (doc.status !== 'in_progress' || doc.assignee !== session) {
+        const why = doc.status === 'todo' ? '尚未派单' : doc.assignee && doc.assignee !== session ? `已派给 ${doc.assignee}` : `状态是 ${doc.status}`
+        throw new Error(`${id} 不是派给你的（${why}）：任务由 app 按规则派单，worker 不能自己认领；收到「已派给你」通知后再 task_claim 确认`)
       }
-      if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'claimed')
-      if (doc.phase && isHeldByPhase(doc, await this.listPhases())) {
-        throw new Error(`${id} 属于未来阶段 ${doc.phase}（planned），阶段开始后才能认领；P0 任务不受阶段限制`)
-      }
-      if (doc.worker && doc.worker !== session) throw new Error(`${id} 指定由 ${doc.worker} 执行，${session} 不能认领`)
-      if (doc.dependsOn?.length) {
-        // 有依赖的任务（TK-127）：必须由 task-manager 派给认领者（worker 字段 = 认领者），且依赖全部满足
-        const dep = dependencyState(doc, await this.listTasks())
-        if (dep.cancelled.length > 0) throw new Error(`${id} 依赖的 ${dep.cancelled.join('、')} 已取消，任务被阻塞：请 task-manager 上报 architect 裁决，不要自行认领`)
-        if (dep.unmet.length > 0) throw new Error(`${id} 依赖 ${dep.unmet.join('、')} 尚未合并（或完成），不能认领；依赖满足后由 task-manager 派单`)
-        if (doc.worker !== session) throw new Error(`${id} 有依赖（${doc.dependsOn.join('、')}），由 task-manager 派单后才能认领：请等待派单，不要自行认领`)
-      }
-      // 认领即开工：认领的会话就是马上开始执行的会话，不再有单独的"已认领"阶段。
-      // （claimed 状态保留在类型与迁移表里，只为兼容历史数据；新流程不再产生。）
       const now = new Date()
-      // 暂停后恢复：沿用原分支（不重新生成），清除暂停标记（TK-88）。
       const resumed = doc.branch !== undefined
-      const useBranch = doc.branch ?? branch
+      if (doc.confirmedAt === undefined) {
+        doc.confirmedAt = now.toISOString()
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${session}：确认接受派单并开始执行\n`
+        doc.updatedAt = now.toISOString()
+        doc.branch ??= branch
+        await this.saveTask(path, doc)
+        await this.events.append({ actor: session, kind: 'task_updated', ref: id, text: `确认接受派单 ${id}（分支 ${doc.branch}${resumed ? '，沿用已有分支' : ''}）` })
+      } else if (doc.branch === undefined) {
+        doc.branch = branch
+        await this.saveTask(path, doc)
+      }
+      return doc
+    })
+  }
+
+  /** 把 todo 任务派给 worker（D-32，app 代认领）：进入 in_progress、负责人设为该 worker、记 dispatchedAt；worker 用 task_claim 确认。 */
+  async dispatchTask(id: string, worker: string, note?: string): Promise<Task> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'in_progress', `任务 ${id} 当前是 ${doc.status}，不能派单`)
+      const all = await this.listTasks()
+      if (!dependencyState(doc, all).satisfied) throw new Error(`任务 ${id} 的依赖尚未满足，不能派单`)
+      if (doc.phase && isHeldByPhase(doc, await this.listPhases())) throw new Error(`任务 ${id} 属于未来阶段 ${doc.phase}，不能派单`)
+      const now = new Date()
       doc.status = 'in_progress'
-      doc.assignee = session
-      doc.branch = useBranch
+      doc.assignee = worker
+      doc.dispatchedAt = now.toISOString()
+      delete doc.confirmedAt
       delete doc.pausedReason
       delete doc.notBefore
-      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${session}：认领并开始执行\n`
+      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：派给 ${worker}${note ? `（${note}）` : ''}\n`
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc)
-      await this.events.append({
-        actor: session,
-        kind: 'task_updated',
-        ref: id,
-        text: `认领任务 ${id} 并开始执行（状态 todo → in_progress，分支 ${useBranch}${resumed ? '，沿用已有分支' : ''}）`
-      })
+      await this.events.append({ actor: 'flagship', kind: 'task_updated', ref: id, text: `派单 ${id} → ${worker}${note ? `（${note}）` : ''}` })
       return doc
+    })
+  }
+
+  /** 收回未确认的派单（D-32）：2 分钟内没开始执行或唤醒失败；任务回到 todo（保留分支），记下原负责人用于亲和。 */
+  async revokeDispatch(id: string, reason: string): Promise<Task | undefined> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      if (doc.status !== 'in_progress' || !doc.dispatchedAt || doc.confirmedAt) return undefined
+      const now = new Date()
+      const worker = doc.assignee
+      unassign(doc, now)
+      doc.status = 'todo'
+      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：收回派单（${worker ?? '?'}）：${reason}\n`
+      doc.updatedAt = now.toISOString()
+      await this.saveTask(path, doc)
+      await this.events.append({ actor: 'flagship', kind: 'task_updated', ref: id, text: `收回派单 ${id}（${worker ?? '?'}）：${reason}` })
+      return doc
+    })
+  }
+
+  /**
+   * 升档（task_escalate，D-32）：worker 发现任务比声明的复杂，调高复杂度 / 确定性，任务释放回 todo（保留分支），之后由够格的 worker 接手。
+   * 只能调高：complexity low→medium→high，clarity clear→judgment；至少要有一项真的调高。
+   */
+  async escalateTask(id: string, actor: string, input: { reason: string; complexity?: Complexity; clarity?: Clarity }): Promise<Task> {
+    const reason = input.reason.trim()
+    if (!reason) throw new Error('升档必须说明原因')
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      if (doc.status !== 'in_progress' && doc.status !== 'rejected') throw new Error(`任务 ${id} 当前是 ${doc.status}，只有执行中 / 被打回的任务可以升档`)
+      const fromC = doc.complexity ?? DEFAULT_COMPLEXITY
+      const fromK = doc.clarity ?? DEFAULT_CLARITY
+      const toC = input.complexity ?? fromC
+      const toK = input.clarity ?? fromK
+      if (COMPLEXITIES.indexOf(toC) < COMPLEXITIES.indexOf(fromC) || CLARITIES.indexOf(toK) < CLARITIES.indexOf(fromK)) throw new Error('升档只能调高复杂度 / 确定性，不能调低')
+      if (toC === fromC && toK === fromK) throw new Error(`没有调高任何一项：当前 ${requirementText(doc)}；请传 complexity（low→medium→high）或 clarity（clear→judgment）`)
+      const now = new Date()
+      doc.complexity = toC
+      doc.clarity = toK
+      unassign(doc, now)
+      doc.status = 'todo'
+      doc.pausedReason = `升档：${reason}`
+      delete doc.notBefore
+      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：升档 ${COMPLEXITY_LABEL[fromC]}·${CLARITY_LABEL[fromK]} → ${COMPLEXITY_LABEL[toC]}·${CLARITY_LABEL[toK]}：${reason}\n`
+      doc.updatedAt = now.toISOString()
+      await this.saveTask(path, doc)
+      await this.events.append({ actor, kind: 'task_updated', ref: id, text: `升档 ${id}：${requirementText(doc)}（${reason}）` })
+      return this.afterChange(doc)
+    })
+  }
+
+  /**
+   * D-32 一次性迁移：清空历史任务上的 `worker`（指定执行者）并在进展记录注明；`claimed` 状态迁成 in_progress。
+   * 幂等（没有旧数据就什么都不做）；返回处理的任务数。
+   */
+  async migrateDispatch(): Promise<number> {
+    return withLock(this.lockFile, async () => {
+      const files = await this.listFiles(this.tasksDir, 'TK')
+      let n = 0
+      for (const f of files) {
+        const path = join(this.tasksDir, f)
+        const { meta, body } = parseDoc<TaskMeta & { worker?: string }>(await readFile(path, 'utf8'))
+        const legacy = meta as TaskMeta & { worker?: string; status: string }
+        const hasWorker = legacy.worker !== undefined
+        const claimed = (legacy.status as string) === 'claimed'
+        if (!hasWorker && !claimed) continue
+        const now = new Date()
+        const doc = { ...meta, body } as Task & { worker?: string; status: string }
+        const lines: string[] = []
+        if (hasWorker) {
+          lines.push(`D-32 废弃指定执行者（原 ${doc.worker}），已清空`)
+          delete doc.worker
+        }
+        if (claimed) {
+          doc.status = 'in_progress'
+          lines.push('D-32 废弃 claimed 状态，已迁为 in_progress')
+        }
+        for (const l of lines) doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：${l}\n`
+        await this.saveTask(path, doc as Task)
+        n += 1
+      }
+      return n
     })
   }
 
@@ -608,7 +708,9 @@ export class BoardStore {
       conflicts?: string[]
       priority?: Priority
       title?: string
-      worker?: string
+      complexity?: Complexity
+      clarity?: Clarity
+      expedite?: boolean
       /** 释放（in_progress / rejected → todo）时的最早调度时间（ISO） */
       notBefore?: string
       /** 执行时段（TK-103）：设置；null 清除；不传不变 */
@@ -627,10 +729,6 @@ export class BoardStore {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
       const from = doc.status
-      // 认领必须经 claimTask（原子地设置 assignee 与 branch）；即使已是 claimed 也不接受"设为 claimed"。
-      if (patch.status === 'claimed') {
-        throw new InvalidTransitionError(id, from, 'claimed', `任务 ${id} 不能通过 task_update 设为 claimed，请使用 task_claim 认领`)
-      }
       if (patch.status !== undefined && patch.status !== from) {
         if (!ALLOWED_TRANSITIONS[from].includes(patch.status)) {
           throw new InvalidTransitionError(id, from, patch.status)
@@ -647,7 +745,7 @@ export class BoardStore {
           }
           if (wf.discussions?.length || wf.reason) doc.blockedOn = wf
           else delete doc.blockedOn
-          delete doc.assignee
+          unassign(doc, new Date())
         } else if (from === 'blocked') {
           delete doc.blockedOn // 解除挂起 / 取消：清除等待条件
         }
@@ -659,7 +757,7 @@ export class BoardStore {
           doc.pausedReason = reason
           if (nb) doc.notBefore = nb
           else delete doc.notBefore
-          delete doc.assignee
+          unassign(doc, new Date())
         }
         doc.status = patch.status
         if (patch.status === 'review') doc.reviewed = true
@@ -714,14 +812,18 @@ export class BoardStore {
         doc.title = nextTitle
         trace.push(`标题「${fromTitle}」→「${nextTitle}」`)
       }
-      const fromWorker = doc.worker
-      if (patch.worker !== undefined) {
-        const nextWorker = patch.worker.trim()
-        if ((nextWorker || undefined) !== fromWorker) {
-          if (nextWorker) doc.worker = nextWorker
-          else delete doc.worker
-          trace.push(nextWorker ? `执行者 ${fromWorker ?? '未指定'} → ${nextWorker}` : `取消指定执行者（原 ${fromWorker}）`)
-        }
+      if (patch.complexity !== undefined && patch.complexity !== (doc.complexity ?? DEFAULT_COMPLEXITY)) {
+        trace.push(`复杂度 ${COMPLEXITY_LABEL[doc.complexity ?? DEFAULT_COMPLEXITY]} → ${COMPLEXITY_LABEL[patch.complexity]}`)
+        doc.complexity = patch.complexity
+      }
+      if (patch.clarity !== undefined && patch.clarity !== (doc.clarity ?? DEFAULT_CLARITY)) {
+        trace.push(`确定性 ${CLARITY_LABEL[doc.clarity ?? DEFAULT_CLARITY]} → ${CLARITY_LABEL[patch.clarity]}`)
+        doc.clarity = patch.clarity
+      }
+      if (patch.expedite !== undefined && patch.expedite !== (doc.expedite === true)) {
+        trace.push(patch.expedite ? '标记为用户在等（expedite）' : '取消用户在等（expedite）')
+        if (patch.expedite) doc.expedite = true
+        else delete doc.expedite
       }
       if (doc.notBefore !== fromNotBefore && !releasing) {
         trace.push(`notBefore ${fromNotBefore ?? '无'} → ${doc.notBefore ?? '无'}`)
@@ -754,6 +856,8 @@ export class BoardStore {
         }
       }
       if (patch.note !== undefined) trace.push(patch.note.trim())
+      // 派单后负责人的第一次动作（更新 / 备注）也视为已开始执行（D-32）
+      if (doc.dispatchedAt && !doc.confirmedAt && doc.assignee === actor && doc.status === 'in_progress') doc.confirmedAt = now.toISOString()
       for (const line of trace) {
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${line}\n`
       }
@@ -764,7 +868,7 @@ export class BoardStore {
       if (doc.priority !== fromPriority) parts.push(`优先级 ${fromPriority} → ${doc.priority}`)
       if (doc.notBefore !== fromNotBefore && !releasing) parts.push(doc.notBefore ? `notBefore → ${doc.notBefore}` : '清除 notBefore')
       if (doc.title !== fromTitle) parts.push('修改标题')
-      if (doc.worker !== fromWorker) parts.push(doc.worker ? `指定执行者 ${doc.worker}` : '取消指定执行者')
+      if (patch.complexity !== undefined || patch.clarity !== undefined || patch.expedite !== undefined) parts.push('修改复杂度 / 确定性 / expedite')
       if (patch.dependsOn !== undefined && trace.some((l) => l.startsWith('依赖 '))) parts.push('修改依赖')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')

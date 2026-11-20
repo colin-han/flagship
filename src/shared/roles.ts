@@ -43,10 +43,3 @@ export function validateWorkerName(name: string, existingRoles: readonly string[
   if (existingRoles.includes(name)) return `${name} 已存在`
   return undefined
 }
-
-/** 过滤说明的首行摘要（用于名单与界面）；空返回 undefined。 */
-export function taskFilterSummary(taskFilter: string | undefined, max = 60): string | undefined {
-  const first = taskFilter?.split('\n').map((l) => l.trim()).find((l) => l !== '')
-  if (!first) return undefined
-  return first.length > max ? `${first.slice(0, max)}…` : first
-}

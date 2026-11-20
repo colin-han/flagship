@@ -1,3 +1,4 @@
+import type { WorkerTier } from '../dispatchRules'
 import type { MisdirectDecisionKind, MisdirectHit } from '../misdirectCheck'
 import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
@@ -142,9 +143,9 @@ export interface FlagshipApi {
   openLogs(): Promise<void>
   onLoadingStage(cb: (state: LoadingState) => void): Unsubscribe
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
-  addWorker(input: { model: string; envProfile: string; name?: string; taskFilter?: string; contextLimit?: number }): Promise<{ role: string }>
+  addWorker(input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
-  updateSession(role: string, patch: { model?: string; envProfile?: string; taskFilter?: string; contextLimit?: number | null }): Promise<{ running: boolean }>
+  updateSession(role: string, patch: { model?: string; envProfile?: string; tier?: WorkerTier | null; contextLimit?: number | null }): Promise<{ running: boolean }>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
   removeWorker(role: string): Promise<{ worktree: string }>
   getSettings(): Promise<SettingsView>

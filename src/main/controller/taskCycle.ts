@@ -3,13 +3,15 @@ import { isPhaseComplete, phaseProgress, sortPhases } from '../../shared/phases'
 import { isProjectHibernated } from '../../shared/hibernate'
 import { countTaskChanges, countUnfinished, DEFAULT_TASK_REVIEW_INTERVAL_MIN, reviewMessage, shouldReview } from '../project/taskReview'
 import { formatWindow, inWindow } from '../../shared/schedule'
-import { dispatchMessage, scheduleEndMessage, dispatchSignature, idleWorkers, pendingTasks, shouldDispatch } from '../project/dispatch'
+import { DISPATCH_CONFIRM_MS, scheduleEndMessage, UNAVAILABLE_MS } from '../project/dispatch'
+import { planDispatch, workerTier, type DispatchPlan } from '../../shared/dispatchRules'
+import { customProfiles } from '../session/envProfile'
 import { REVIEW_CHECK_MS, SCHEDULE_GRACE_MS, SCHEDULER_CHECK_MS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'reportWatchdog' | 'startReleasedChecks'>
+export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'reportWatchdog' | 'startReleasedChecks' | 'wakeSession'>
 
 /** task-manager 例行走查（TK-33）、执行时段、计划任务到期与派单检查 */
 export class TaskCycleService {
@@ -17,8 +19,15 @@ export class TaskCycleService {
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
   private readonly reviewState = new Map<string, { at: number; seq: number }>()
   private checkingReviews = false
-  private readonly dispatchState = new Map<string, { signature: string; at: number; repeats: number }>()
   private checkingDispatch = false
+  /** 派单检查进行中又收到触发：当前轮结束后再跑一轮 */
+  private dispatchAgain = false
+  /** 被收回过任务的 worker（key = slug:会话名）→ 暂不可用到何时（ms） */
+  private readonly unavailable = new Map<string, number>()
+  /** worker 变为空闲的时间（key = slug:会话名）：派单时空闲最久的优先 */
+  private readonly idleSince = new Map<string, number>()
+  /** 项目 → 最近一轮的等待原因（任务号 → 原因），供界面显示 */
+  readonly waits = new Map<string, DispatchPlan['waits']>()
   private checkingSchedules = false
   private checkingSchedulers = false
   schedulerTimer: ReturnType<typeof setInterval> | undefined
@@ -121,22 +130,27 @@ export class TaskCycleService {
   }
 
   /**
-   * 调度（TK-58）：存在闲置 worker 且有待认领任务时，向 task-manager 注入调度事件，由它按选卡提示词派单。
-   * 状态（闲置名单 + 待认领集合）变化时立即注入（新任务、worker 变闲置、任务被打回 / 取消 / 解除指定都会改变它），
-   * 不变则每 10 分钟兜底一次；task-manager 忙时排队，排队中的同类事件不重复。
+   * 派单（D-32）：app 按规则直接派单，不再经 task-manager。触发：状态变化 / worker 空闲 / 上下线（调用方），以及定时兜底。
+   * 每轮先收回超时未确认的派单，再按计划派发；没有可派的任务时静默。检查进行中又被触发的，当前轮结束后再跑一轮。
    */
   async checkDispatch(now: number = Date.now()): Promise<void> {
-    if (this.checkingDispatch) return
+    if (this.checkingDispatch) {
+      this.dispatchAgain = true
+      return
+    }
     this.checkingDispatch = true
     try {
-      for (const ctx of this.h.contexts.values()) {
-        if (!ctx.activated) continue
-        try {
-          await this.dispatchOf(ctx, now)
-        } catch (e) {
-          console.error(`[调度] 项目 ${ctx.cfg.slug} 触发调度失败：`, errMsg(e))
+      do {
+        this.dispatchAgain = false
+        for (const ctx of this.h.contexts.values()) {
+          if (!ctx.activated) continue
+          try {
+            await this.dispatchOf(ctx, now)
+          } catch (e) {
+            console.error(`[调度] 项目 ${ctx.cfg.slug} 派单失败：`, errMsg(e))
+          }
         }
-      }
+      } while (this.dispatchAgain)
     } finally {
       this.checkingDispatch = false
     }
@@ -189,24 +203,52 @@ export class TaskCycleService {
   }
 
   private async dispatchOf(ctx: ProjectContext, now: number): Promise<void> {
-    const name = ctx.sessionNames['task-manager']
-    if (!name) return
-    const tasks = await ctx.board.listTasks()
-    const workers = ctx.cfg.sessions.filter(isWorker).map((s) => ({ name: ctx.sessionNames[s.role], taskFilter: s.taskFilter }))
-    const idle = idleWorkers(workers, ctx.sessions.list(), tasks, this.h.autoRestartStale())
-    const todos = pendingTasks(tasks, now, await ctx.board.listPhases())
-    const signature = dispatchSignature(idle, todos)
-    const last = this.dispatchState.get(ctx.cfg.slug)
-    if (!shouldDispatch({ now, signature, last, idleCount: idle.length, todoCount: todos.length })) {
-      // 没有可派的条件：清掉记录，之后条件再次出现时立即触发。
-      if (idle.length === 0 || todos.length === 0) this.dispatchState.delete(ctx.cfg.slug)
-      return
+    const slug = ctx.cfg.slug
+    const key = (name: string): string => `${slug}:${name}`
+    // 1. 收回超时未确认的派单（2 分钟没确认 / 没开始执行）：任务回 todo，worker 暂标不可用并尝试拉起
+    for (const t of await ctx.board.listTasks('in_progress')) {
+      if (!t.dispatchedAt || t.confirmedAt || !t.assignee || now - Date.parse(t.dispatchedAt) < DISPATCH_CONFIRM_MS) continue
+      const worker = t.assignee
+      if (await ctx.board.revokeDispatch(t.id, `${worker} 在 ${Math.round(DISPATCH_CONFIRM_MS / 60_000)} 分钟内没有确认（唤醒失败或会话无响应），已收回并改派`)) {
+        this.unavailable.set(key(worker), now + UNAVAILABLE_MS)
+        this.h.wakeSession(ctx, worker) // 离线 / 休眠的会话交给拉起机制（TK-193）
+      }
     }
-    // 状态不变的兜底提醒按次数退避（TK-164）；签名一变重置
-    const repeats = last && last.signature === signature ? last.repeats + 1 : 0
-    this.dispatchState.set(ctx.cfg.slug, { signature, at: now, repeats })
-    // 调度只通知 task-manager，不唤醒 worker：休眠的 worker 在被派单时才由 app 唤醒（TK-156）
-    this.h.injectorFor(ctx, name).enqueueOnce('dispatch', dispatchMessage(idle, todos, repeats))
+    // 2. 规则计划
+    const tasks = await ctx.board.listTasks()
+    const phases = await ctx.board.listPhases()
+    const runtimes = ctx.sessions.list()
+    const autoRestart = this.h.autoRestartStale()
+    const workers = ctx.cfg.sessions.filter(isWorker).map((s) => {
+      const name = ctx.sessionNames[s.role]
+      const rt = runtimes.find((r) => r.name === name)
+      const status = rt?.status ?? 'offline'
+      const until = this.unavailable.get(key(name))
+      if (until !== undefined && until <= now) this.unavailable.delete(key(name))
+      if (status === 'idle' || status === 'dormant') {
+        if (!this.idleSince.has(key(name))) this.idleSince.set(key(name), now)
+      } else this.idleSince.delete(key(name))
+      return {
+        name,
+        tier: workerTier(s, customProfiles()[s.envProfile]?.set),
+        status,
+        stale: autoRestart && rt?.promptStale === true,
+        unavailable: until !== undefined && until > now,
+        idleSince: this.idleSince.get(key(name))
+      }
+    })
+    const plan = planDispatch({ now, tasks, phases, workers, maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent })
+    this.waits.set(slug, plan.waits)
+    // 3. 派发：app 代 worker 认领，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
+    for (const a of plan.assignments) {
+      try {
+        await ctx.board.dispatchTask(a.taskId, a.worker, a.text)
+        this.idleSince.delete(key(a.worker))
+        this.h.notifyAssigned(ctx, a.taskId, a.worker)
+      } catch (e) {
+        console.error(`[调度] 派发 ${a.taskId} → ${a.worker} 失败：`, errMsg(e))
+      }
+    }
   }
 
   /**

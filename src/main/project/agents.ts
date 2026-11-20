@@ -1,13 +1,15 @@
-import { groupOf, isWatcher, isWorker, taskFilterSummary, type SessionGroup } from '../../shared/roles'
+import { TIER_LABEL, workerTier } from '../../shared/dispatchRules'
+import { customProfiles } from '../session/envProfile'
+import { groupOf, isWatcher, isWorker, type SessionGroup } from '../../shared/roles'
 import type { ProjectConfig, SessionRuntime, SessionStatus, Task } from '../../shared/types'
 import { idleWorkers } from './dispatch'
 
-/** 内置角色的职责一句话；worker 用 taskFilter 首行（通用 worker 写"通用"）。 */
+/** 内置角色的职责一句话；worker 写"通用（<档位>档）"。 */
 const ROLE_DUTY: Record<string, string> = {
   triage: '分诊用户输入和 app 事件，转发给合适的会话',
   architect: '需求讨论、docs/requirements/、架构决策、任务拆解',
   reviewer: '把任务分支合并进主工作分支；有冲突就打回',
-  'task-manager': '任务看板管理（优先级 / 标题 / 取消 / 备注 / 状态）、派单、指令明确的小任务'
+  'task-manager': '任务看板管理（优先级 / 标题 / 取消 / 备注 / 状态）、指令明确的小任务'
 }
 
 export interface AgentEntry {
@@ -46,7 +48,7 @@ export function buildAgentEntries(
     role: s.role,
     name,
     group: groupOf(s),
-    duty: isWatcher(s) ? '监视：只处理 watch 脚本输出的批次，不取任务' : isWorker(s) ? (taskFilterSummary(s.taskFilter) ?? '通用') : (ROLE_DUTY[s.role] ?? '—'),
+    duty: isWatcher(s) ? '监视：只处理 watch 脚本输出的批次，不取任务' : isWorker(s) ? `通用（${TIER_LABEL[workerTier(s, customProfiles()[s.envProfile]?.set)]}档）` : (ROLE_DUTY[s.role] ?? '—'),
     status: rt?.status ?? 'offline',
     authRequired: rt?.authRequired === true,
     ...(rt?.alert ? { alert: rt.alert } : {}),

@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises'
 
 import { IPC_PUSH } from '../../shared/ipc'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
+import type { WorkerTier } from '../../shared/dispatchRules'
 import type { ExtraPrompts, ProjectConfig, SessionConfig, WorktreeSetup } from '../../shared/types'
 import { normalizeKeywords } from '../../shared/crossProject'
 import { sessionNamesOf } from '../project/createProject'
@@ -85,7 +86,7 @@ export class WorkerConfigService {
   /** 新增 worker：名字缺省时分配下一个 worker-N；写配置、刷新提示词、创建 worktree 并启动会话。 */
   async addWorker(
     windowId: WindowId,
-    input: { model: string; envProfile: string; name?: string; taskFilter?: string; contextLimit?: number }
+    input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number }
   ): Promise<{ role: string }> {
     const ctx = this.h.requireBound(windowId)
     this.checkModelAndProfile(input)
@@ -98,14 +99,13 @@ export class WorkerConfigService {
         if (problem) throw new Error(`worker 名字不合法：${problem}`)
       }
       const role = name || nextWorkerRole(roles)
-      const filter = input.taskFilter?.trim()
       const session: SessionConfig = {
         role,
         model: input.model,
         cwd: 'worktree',
         envProfile: input.envProfile,
         kind: 'worker',
-        ...(filter ? { taskFilter: filter } : {}),
+        ...(input.tier ? { tier: input.tier } : {}),
         ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {})
       }
       await this.addSessionConfig(ctx, session)
@@ -182,14 +182,14 @@ export class WorkerConfigService {
     })
   }
 
-  /** 修改会话的模型 / env profile / 取任务过滤；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
+  /** 修改会话的模型 / env profile / 档位；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
   async updateSession(windowId: WindowId, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
     const ctx = this.h.requireBound(windowId)
     this.checkModelAndProfile(patch)
     return this.serialConfig(ctx, async () => {
       const target = ctx.cfg.sessions.find((s) => s.role === role)
       if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
-      if (patch.taskFilter !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置取任务过滤，${role} 不是 worker`)
+      if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
       // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
       const nextCfg = applySessionPatch(target, patch)
       this.checkContextLimit(nextCfg.contextLimit, nextCfg.model, nextCfg.envProfile)

@@ -165,7 +165,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
           {status.label}
         </span>
         {executor ? (
-          <span className={`task-executor mono${executor.designated ? ' designated' : ''}`} title={executor.title} data-testid="task-executor">
+          <span className="task-executor mono" title={executor.title} data-testid="task-executor">
             {executor.text}
           </span>
         ) : null}

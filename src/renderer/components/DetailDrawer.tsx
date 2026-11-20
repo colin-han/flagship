@@ -271,7 +271,6 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
           </Field>
         ) : null}
         <Field label="负责人">{t.assignee ?? '未认领'}</Field>
-        {t.worker ? <Field label="指定执行者">{t.worker}</Field> : null}
         {dep ? (
           <Field label="⛓ 依赖">
             <span data-testid="dep-list">
@@ -476,7 +475,7 @@ function NewWorkerForm(): React.JSX.Element {
         model: v.model,
         envProfile: v.envProfile,
         ...(v.name ? { name: v.name } : {}),
-        ...(v.taskFilter.trim() ? { taskFilter: v.taskFilter } : {}),
+        ...(v.tier ? { tier: v.tier } : {}),
         ...(v.contextLimit ? { contextLimit: v.contextLimit } : {})
       })
       closeDetail()
@@ -490,7 +489,7 @@ function NewWorkerForm(): React.JSX.Element {
     <div className="drawer-scroll">
       <p className="hint">新增 worker 会创建它的 worktree（<span className="mono">&lt;worktreeRoot&gt;/&lt;名字&gt;</span>）并启动会话。</p>
       <WorkerConfigForm
-        initial={{ model: defaultModel, envProfile: 'claude-official', taskFilter: '' }}
+        initial={{ model: defaultModel, envProfile: 'claude-official' }}
         submitLabel="新增并启动"
         busy={busy}
         nameMode={{ existingRoles }}
@@ -517,7 +516,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const sections = sessionDetailSections(config)
   const removable = sections.remove
   useRestartBlocker(`worker-detail:${s.role}`, busy)
-  const hasFilter = sections.taskFilter
+  const hasTier = sections.tier
 
   const save = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
@@ -526,7 +525,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
       const patch = {
         ...(v.model !== config?.model ? { model: v.model } : {}),
         ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {}),
-        ...(hasFilter && v.taskFilter.trim() !== (config?.taskFilter ?? '').trim() ? { taskFilter: v.taskFilter } : {}),
+        ...(hasTier && (v.tier ?? null) !== (config?.tier ?? null) ? { tier: v.tier ?? null } : {}),
         ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {})
       }
       const { running } = await window.flagship.updateSession(s.role, patch)
@@ -597,9 +596,9 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <section className="drawer-section">
           <h4>配置</h4>
           <WorkerConfigForm
-            key={`${config.model}|${config.envProfile}|${config.taskFilter ?? ''}|${config.contextLimit ?? ''}`}
-            initial={{ model: config.model, envProfile: config.envProfile, taskFilter: config.taskFilter ?? '', ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}) }}
-            hideTaskFilter={!hasFilter}
+            key={`${config.model}|${config.envProfile}|${config.tier ?? ''}|${config.contextLimit ?? ''}`}
+            initial={{ model: config.model, envProfile: config.envProfile, ...(config.tier ? { tier: config.tier } : {}), ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}) }}
+            hideTier={!hasTier}
             submitLabel="保存配置"
             busy={busy}
             requireChange

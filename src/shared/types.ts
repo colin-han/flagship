@@ -2,6 +2,7 @@ import type { ProjectIcon } from './projectIcon'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
 import type { MisdirectCheck } from './misdirectCheck'
+import type { Clarity, Complexity, WorkerTier } from './dispatchRules'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -11,8 +12,8 @@ export interface SessionConfig {
   envProfile: string
   /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置）；'watcher'：监视型会话（TK-120），不取任务，只处理 watch 脚本输出的批次 */
   kind?: 'worker' | 'watcher'
-  /** worker 取任务的过滤说明（markdown）；空 / 缺省 = 通用 worker */
-  taskFilter?: string
+  /** worker 模型档位（D-32）；缺省按模型自动推断 */
+  tier?: WorkerTier
   /** context 上限（tokens，100k–模型窗口）：触达时由 Claude Code 自动压缩；缺省 = 不限制（TK-95） */
   contextLimit?: number
 }
@@ -78,7 +79,6 @@ export interface Discussion {
 }
 export type TaskStatus =
   | 'todo'
-  | 'claimed'
   | 'in_progress'
   | 'review'
   | 'rejected'
@@ -137,8 +137,18 @@ export interface Task {
   priority: Priority
   createdBy: string
   assignee?: string
-  /** 指定执行者（会话名）：指定后只有它能认领 */
-  worker?: string
+  /** 复杂度（D-32）：缺省按 medium */
+  complexity?: Complexity
+  /** 确定性（D-32）：缺省按 clear */
+  clarity?: Clarity
+  /** 用户在等（D-32）：expedite 且 complexity=low 走快速通道 */
+  expedite?: boolean
+  /** app 派单的时间（ISO）；worker 用 task_claim 确认后写 confirmedAt，2 分钟内没确认 / 没动静则收回 */
+  dispatchedAt?: string
+  confirmedAt?: string
+  /** 上一位负责人与释放时间：被释放 / 收回的任务优先派回原负责人，等待 15 分钟（D-32） */
+  lastAssignee?: string
+  unassignedAt?: string
   branch?: string
   conflicts?: string[]
   /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
@@ -187,8 +197,9 @@ export interface ConfigTarget {
 export interface SchedulerTaskTemplate {
   title: string
   priority: Priority
-  /** 指定执行者（会话名） */
-  worker?: string
+  complexity?: Complexity
+  clarity?: Clarity
+  expedite?: boolean
 }
 /**
  * 计划任务（S-n）：按 cron 到点新建一个普通任务。
@@ -423,8 +434,6 @@ export interface WatchdogThresholds {
   dedupeMin: number
   /** MCP 自检连续失败多少次才告警 */
   mcpFailures: number
-  /** 任务停在 claimed 超过多少分钟、且负责人正在 busy，自动改为 in_progress */
-  taskClaimedMin: number
   /** in_progress / rejected 任务的负责人会话离线超过多少分钟告警 */
   taskOwnerOfflineMin: number
   /** 同一负责人同时有这么多个（及以上）in_progress 任务时告警 */
@@ -472,6 +481,8 @@ export interface AppSettings {
   agentsPoll?: { steadyMs?: number; fastMs?: number; idleMs?: number; fastHoldMs?: number }
   /** 终端 attach 按需策略（TK-116）：离开可见后多久断开（分钟，默认 5）、非必须挂载的最多保留几个（默认 3，LRU） */
   terminalAttach?: { idleMin?: number; maxResident?: number }
+  /** 任务派单（D-32）：maxConcurrent = 同时执行任务数上限（缺省 = worker 数） */
+  dispatch?: { maxConcurrent?: number }
   /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
