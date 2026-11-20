@@ -13,6 +13,7 @@ describe('档位推断 / 最低档位矩阵', () => {
     expect(inferTier('haiku')).toBe('economy')
     expect(inferTier('glm-4.7')).toBe('economy')
     expect(inferTier('opus')).toBe('strong')
+    expect(inferTier('fable')).toBe('strong')
     expect(inferTier('sonnet')).toBe('standard')
     expect(inferTier('mystery')).toBe('standard')
     expect(workerTier({ model: 'haiku', tier: 'strong' })).toBe('strong')

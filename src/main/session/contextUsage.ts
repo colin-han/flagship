@@ -47,7 +47,7 @@ export function resolveContextLimit(input: ContextLimitInput, windows: ContextWi
   return { limit: windows.default, source: 'default' }
 }
 
-const OFFICIAL_ALIASES: ReadonlySet<string> = new Set(['opus', 'sonnet', 'haiku', 'opusplan', 'default'])
+const OFFICIAL_ALIASES: ReadonlySet<string> = new Set(['opus', 'sonnet', 'haiku', 'fable', 'opusplan', 'default'])
 
 /** 兼容旧调用：只按配置值推断（官方 profile）。 */
 export function contextLimitFor(model: string, windows: ContextWindows = DEFAULT_CONTEXT_WINDOWS): number {
