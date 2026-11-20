@@ -24,7 +24,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** WorkerConfigService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type WorkerConfigServiceHost = Pick<AppController, 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'requireBound' | 'setup' | 'store'>
+export type WorkerConfigServiceHost = Pick<AppController, 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'requireBound' | 'settingsOps' | 'setup' | 'store'>
 
 /** worker 配置：新增 / 修改 / 删除、会话重启（C3） */
 export class WorkerConfigService {
@@ -132,6 +132,7 @@ export class WorkerConfigService {
     ctx.sessions.addSession(session)
     if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
     await this.applyConfig(ctx, saved)
+    void this.h.settingsOps.recordCustomModel(session.model) // TK-217：非预设模型记入"用过的自定义模型"
     // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
     await ctx.sessions.start(role)
   }
@@ -199,6 +200,7 @@ export class WorkerConfigService {
       }))
       ctx.sessions.updateSessionConfig(role, patch)
       await this.applyConfig(ctx, saved)
+      if (patch.model !== undefined) void this.h.settingsOps.recordCustomModel(patch.model) // TK-217
       const rt = ctx.sessions.list().find((r) => r.role === role)
       return { running: rt !== undefined && (ALIVE.has(rt.status) || rt.status === 'starting') }
     })

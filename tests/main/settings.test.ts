@@ -57,6 +57,14 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ contextWindow: { huge: 1 } }, f)).toThrow('不支持字段 huge')
     expect(() => parseSettings({ contextWindow: 3 }, f)).toThrow('contextWindow 必须是对象')
   })
+  it('recentCustomModels：合法列表通过；非字符串数组报错；预设别名与非法模型名静默过滤、去重、截断（TK-217）', () => {
+    expect(parseSettings({ recentCustomModels: ['glm-4.7', 'claude-opus-4-5'] }, f).recentCustomModels).toEqual(['glm-4.7', 'claude-opus-4-5'])
+    expect(parseSettings({}, f).recentCustomModels).toBeUndefined()
+    expect(() => parseSettings({ recentCustomModels: 'glm-4.7' }, f)).toThrow('recentCustomModels 必须是字符串数组')
+    expect(() => parseSettings({ recentCustomModels: [3] }, f)).toThrow('recentCustomModels 必须是字符串数组')
+    expect(parseSettings({ recentCustomModels: ['haiku', 'glm-4.7', 'bad name', '-x', 'glm-4.7'] }, f).recentCustomModels).toEqual(['glm-4.7'])
+    expect(parseSettings({ recentCustomModels: Array.from({ length: 15 }, (_, i) => `m-${i + 1}`) }, f).recentCustomModels).toHaveLength(10)
+  })
   it('hotUpdate（TK-181）：布尔值，未设置为 undefined（默认开启）；立即生效', () => {
     expect(parseSettings({ hotUpdate: false }, f)).toMatchObject({ hotUpdate: false })
     expect(parseSettings({}, f).hotUpdate).toBeUndefined()

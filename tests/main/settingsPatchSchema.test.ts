@@ -33,6 +33,7 @@ const UI_PATCHES = {
   preventIdleSleep: true,
   sleepGuardNotBeforeHours: 2,
   defaultModel: 'opus',
+  recentCustomModels: ['glm-4.7', 'claude-opus-4-5'],
   terminal: { fontSize: 13, lineHeight: 1.4 },
   envProfiles: { glm: { set: { ANTHROPIC_BASE_URL: 'https://x' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } }
 } as const

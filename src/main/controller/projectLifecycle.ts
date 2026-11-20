@@ -10,7 +10,7 @@ import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'pendingDetail' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -50,6 +50,7 @@ export class ProjectLifecycleService {
             }
           })
         }, opts)
+        for (const s of cfg.sessions) void this.h.settingsOps.recordCustomModel(s.model) // TK-217
         return { ok: true }
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e)

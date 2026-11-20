@@ -14,15 +14,17 @@ let dir: string
 let coser: string
 let svc: SettingsService
 let settings: Record<string, unknown>
+let projects: { sessions: { model: string }[] }[]
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'settingsprof-'))
   coser = join(dir, 'coser')
   settings = {}
+  projects = []
   configureProfiles({ custom: {} })
   const host = {
     deps: { paths: { dataDir: dir, mcpPort: 0 }, secretCipher: fakeCipher(), settings, host: { broadcast: () => undefined } },
     sleepGuard: { refresh: async () => undefined },
-    store: { list: async () => [] }
+    store: { list: async () => projects }
   } as unknown as SettingsServiceHost
   svc = new SettingsService(host, { coserDir: coser })
   const { mkdir } = await import('node:fs/promises')
@@ -112,5 +114,47 @@ describe('历史遗留的“KEY=token”变量名迁移（TK-206）', () => {
     expect(await readFile(join(dir, 'settings.json'), 'utf8')).not.toContain(TOKEN)
     expect(logs.join('\n')).not.toContain(TOKEN)
     expect(logs.join('\n')).toContain('已清理')
+  })
+})
+
+describe('用过的自定义模型（TK-217）', () => {
+  it('recordCustomModel：非预设进列表、最近使用的在前、去重；预设不记；落盘 settings.json', async () => {
+    await svc.recordCustomModel('glm-4.7')
+    await svc.recordCustomModel('claude-opus-4-5')
+    await svc.recordCustomModel('glm-4.7') // 已在列表：提到最前而不是重复
+    expect((await svc.getSettings()).settings.recentCustomModels).toEqual(['glm-4.7', 'claude-opus-4-5'])
+    await svc.recordCustomModel('sonnet') // 预设别名不记
+    await svc.recordCustomModel('-x') // 非法名不记
+    expect((await svc.getSettings()).settings.recentCustomModels).toEqual(['glm-4.7', 'claude-opus-4-5'])
+    expect(JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')).recentCustomModels).toEqual(['glm-4.7', 'claude-opus-4-5'])
+  })
+
+  it('recordCustomModel：超过 10 个时截断保留最近的', async () => {
+    for (let i = 9; i >= 1; i--) await svc.recordCustomModel(`m-${i}`) // 落盘后顺序 m-1..m-9
+    await svc.recordCustomModel('m-10')
+    expect((await svc.getSettings()).settings.recentCustomModels).toEqual(['m-10', 'm-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-7', 'm-8', 'm-9'])
+    await svc.recordCustomModel('m-11')
+    expect((await svc.getSettings()).settings.recentCustomModels).toEqual(['m-11', 'm-10', 'm-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-7', 'm-8'])
+  })
+
+  it('backfillRecentCustomModels：settings 未初始化时从全部项目收集非预设模型；已初始化（含空数组）则不动', async () => {
+    projects = [
+      { sessions: [{ model: 'sonnet' }, { model: 'glm-4.7' }] },
+      { sessions: [{ model: 'glm-5.3-flash[1m]' }, { model: 'opus' }] }
+    ]
+    await svc.backfillRecentCustomModels()
+    expect((await svc.getSettings()).settings.recentCustomModels).toEqual(['glm-4.7', 'glm-5.3-flash[1m]'])
+    expect(JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')).recentCustomModels).toEqual(['glm-4.7', 'glm-5.3-flash[1m]'])
+    // 已初始化后不再覆盖
+    await svc.updateSettings({ recentCustomModels: ['glm-4.7'] })
+    await svc.backfillRecentCustomModels()
+    expect((await svc.getSettings()).settings.recentCustomModels).toEqual(['glm-4.7'])
+  })
+
+  it('backfillRecentCustomModels：没有非预设模型时也落盘空数组（标记已初始化，避免每次启动都扫描）', async () => {
+    projects = [{ sessions: [{ model: 'sonnet' }] }]
+    await svc.backfillRecentCustomModels()
+    expect((await svc.getSettings()).settings.recentCustomModels).toEqual([])
+    expect(JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')).recentCustomModels).toEqual([])
   })
 })

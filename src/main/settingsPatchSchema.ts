@@ -25,6 +25,8 @@ export const settingsPatch = z
     gitAutoFetchMin: opt(z.number()),
     watchdog: opt(z.record(z.string(), z.union([z.number(), z.boolean()]))),
     defaultModel: opt(z.string().max(100)),
+    // TK-217：形状宽松校验；内容（过滤预设 / 非法名、去重、上限）由 settings.ts 的 parseSettings 统一整理
+    recentCustomModels: opt(z.array(z.string().min(1).max(100)).max(200)),
     terminal: opt(z.object({ fontSize: z.number().optional(), lineHeight: z.number().optional() }).strict()),
     // 界面（设置页 / 模型 context 上限与价格编辑）会提交；取值范围仍由 settings.ts 的 parseSettings 统一校验（TK-207）
     contextWindow: opt(z.object({ default: z.number().optional(), extended: z.number().optional(), models: z.record(z.string(), z.number()).optional() }).strict()),

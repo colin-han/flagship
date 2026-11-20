@@ -497,6 +497,8 @@ export interface AppSettings {
   sleepGuardNotBeforeHours?: number
   /** 新建项目 / 新增 worker 时的默认模型 */
   defaultModel?: string
+  /** 用过的自定义模型（TK-217）：会话配置保存时自动记录非预设模型，模型下拉框在"自定义…"前直接列出；跨项目共享，最多 10 个，最近使用的在前 */
+  recentCustomModels?: string[]
   /** 终端字号与行高（缺省用内置默认） */
   terminal?: { fontSize?: number; lineHeight?: number }
   /** 自定义 env profile；token 类变量只登记键名，值放加密密钥库 */
