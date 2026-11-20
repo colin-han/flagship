@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasExtendedContext, isClaudeModel, matchesConfiguredModel, modelDisplayName, normalizeModelId, normalizeRecentCustomModels, pushRecentCustomModel } from '../../src/shared/modelName'
+import { MODEL_PRESETS, hasExtendedContext, isClaudeModel, matchesConfiguredModel, modelDisplayName, normalizeModelId, normalizeRecentCustomModels, pushRecentCustomModel } from '../../src/shared/modelName'
 
 describe('modelDisplayName（TK-89）', () => {
   it('claude-* id → 易读名', () => {
@@ -34,6 +34,14 @@ describe('matchesConfiguredModel（TK-89）', () => {
     expect(matchesConfiguredModel('haiku[1m]', 'claude-haiku-5-5')).toBe(true)
     expect(matchesConfiguredModel('opus', 'claude-haiku-5-5')).toBe(false)
     expect(matchesConfiguredModel('sonnet', 'glm-5.3')).toBe(false)
+    // TK-219：fable 别名对应 claude-fable-5-*，不误报
+    expect(matchesConfiguredModel('fable', 'claude-fable-5-2')).toBe(true)
+    expect(matchesConfiguredModel('fable[1m]', 'claude-fable-5-2')).toBe(true)
+    expect(matchesConfiguredModel('fable', 'claude-opus-5-5')).toBe(false)
+  })
+
+  it('预设列表（TK-219）：haiku / sonnet / opus / fable', () => {
+    expect([...MODEL_PRESETS]).toEqual(['haiku', 'sonnet', 'opus', 'fable'])
   })
 
   it('完整 id：规范化后相等或带日期后缀', () => {
@@ -62,6 +70,8 @@ describe('pushRecentCustomModel / normalizeRecentCustomModels（TK-217）', () =
     expect(pushRecentCustomModel(['glm-4.7'], '-x')).toEqual(['glm-4.7'])
     expect(pushRecentCustomModel(['glm-4.7'], '  ')).toEqual(['glm-4.7'])
     expect(pushRecentCustomModel(undefined, 'opus')).toEqual([])
+    expect(pushRecentCustomModel(['glm-4.7'], 'fable')).toEqual(['glm-4.7']) // TK-219
+    expect(normalizeRecentCustomModels(['fable', 'glm-4.7'])).toEqual(['glm-4.7']) // 已存的 fable 读取时过滤
   })
 
   it('超过上限时保留最近的，旧的后移出', () => {

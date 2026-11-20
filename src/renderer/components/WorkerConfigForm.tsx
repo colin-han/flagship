@@ -7,7 +7,7 @@ import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchR
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
 import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, modelChoiceOf, resolveContextLimitChoice, resolveModel } from '../workerForm'
 
-/** 模型（haiku / sonnet / opus / 自定义）与 env profile 的编辑控件，新增与修改 worker 共用。 */
+/** 模型（haiku / sonnet / opus / fable / 自定义）与 env profile 的编辑控件，新增与修改 worker 共用。 */
 export interface WorkerConfigValue {
   model: string
   envProfile: string

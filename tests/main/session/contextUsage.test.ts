@@ -72,6 +72,7 @@ describe('contextLimitFor / encodeProjectDir', () => {
     expect(contextLimitFor('opus[1m]')).toBe(1_000_000)
     expect(contextLimitFor('claude-opus-4-5[1M]')).toBe(1_000_000)
     expect(contextLimitFor('opus')).toBe(1_000_000)
+    expect(contextLimitFor('fable')).toBe(1_000_000) // TK-219
     expect(contextLimitFor('haiku')).toBe(1_000_000)
     expect(contextLimitFor('claude-sonnet-5-5')).toBe(1_000_000)
     expect(contextLimitFor('sonnet', { default: 123, extended: 456 })).toBe(456)
