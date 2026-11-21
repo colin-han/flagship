@@ -2621,6 +2621,10 @@ describe('执行时段用例不依赖真实时钟（TK-234）', () => {
     const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
     await controller.checkDispatch() // 用注入的时钟（窗口外）：任务被时段挡住，不会被派走
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('todo')
+    // 派单时间（dispatchedAt）取系统时钟，而派单引擎的“2 分钟未确认则收回”比较的是注入的时钟（FIXED_NOW，12:00）：
+    // 系统时间早于 12:00（08:59 / 09:00）时，引擎一轮就会把刚派出的任务当成超时收回，认领随即失败（TK-274）。
+    // 所以手动派单与认领前把系统时钟对齐到注入时钟，两者之差恒为 0。
+    vi.setSystemTime(FIXED_NOW)
     await dispatchSettled(b, t?.id ?? '')
     await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress')
