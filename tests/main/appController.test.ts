@@ -1949,6 +1949,25 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
 describe('跨项目总览 (TK-211)', () => {
   const boardOf = async (slug: string) => (await controller.resolveMcp(slug, `${slug}-architect`, `tok-${slug}-architect`))?.board
 
+  it('roadmap（TK-258）：已打开与已关闭的项目都带阶段进度；阶段 / 任务变化后推送 overviewChanged', async () => {
+    await seedProject('gamma')
+    await controller.openProject(1, 'alpha')
+    const a = await boardOf('alpha')
+    const p1 = await a?.createPhase({ title: '打底', goal: 'g', actor: 'alpha-architect', status: 'active' })
+    await a?.createTask({ title: '阶段内任务', body: 'b', priority: 'P2', createdBy: 'alpha-architect', phase: p1?.id })
+    const g = new BoardStore(paths.projectDir('gamma'), new EventLog(paths.projectDir('gamma')))
+    await g.createPhase({ title: '未开始', goal: 'g', actor: 'gamma-architect' })
+    const by = Object.fromEntries((await controller.getOverview()).projects.map((p) => [p.slug, p]))
+    expect(by.alpha.roadmap).toEqual([{ id: p1?.id, title: '打底', status: 'active', finished: 0, total: 1 }])
+    expect(by.gamma.state).toBe('closed')
+    expect(by.gamma.roadmap).toEqual([expect.objectContaining({ title: '未开始', status: 'planned', total: 0 })])
+    expect(by.beta.roadmap).toEqual([])
+    const before = broadcasts.filter((x) => x.channel === IPC_PUSH.overviewChanged).length
+    await a?.createPhase({ title: '后来的阶段', goal: 'g', actor: 'alpha-architect' })
+    await waitFor(() => expect(broadcasts.filter((x) => x.channel === IPC_PUSH.overviewChanged).length).toBeGreaterThan(before))
+    expect((await controller.getOverview()).projects.find((p) => p.slug === 'alpha')?.roadmap.map((p) => p.title)).toEqual(['打底', '后来的阶段'])
+  })
+
   it('三个项目：列出等你回答、执行中、待派单与异常；未打开的项目为已关闭', async () => {
     await seedProject('gamma')
     // gamma 的会话不存活：本次不打开，状态应为已关闭

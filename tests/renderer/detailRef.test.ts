@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detailKindOf, eventRefTarget } from '../../src/renderer/components/labels'
+import { detailKindOf, eventRefTarget, isRoadmapRef } from '../../src/renderer/components/labels'
 
 const names = ['flagship-triage', 'flagship-worker-1']
 
@@ -22,5 +22,12 @@ describe('detailKindOf', () => {
     expect(detailKindOf('TK-2')).toBe('task')
     expect(detailKindOf('session:x')).toBe('session')
     expect(detailKindOf('sessions')).toBe('unknown')
+    // 阶段引用（TK-258）：在 Roadmap 面板里选中该阶段
+    expect(detailKindOf('roadmap')).toBe('roadmap')
+    expect(detailKindOf('P-2')).toBe('roadmap')
+    expect(detailKindOf('P-')).toBe('unknown')
+    expect(isRoadmapRef('P-12')).toBe(true)
+    expect(isRoadmapRef('TK-1')).toBe(false)
+    expect(isRoadmapRef(null)).toBe(false)
   })
 })

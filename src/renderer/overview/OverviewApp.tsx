@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { formatWait, sortOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
+import { formatWait, phaseFill, roadmapSummary, sortOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
+import { PHASE_STATUS_LABEL } from '@shared/phases'
 import type { ProjectConfig } from '@shared/types'
 import { useNow } from '../useNow'
 import { stalledForMs } from '../attention'
@@ -89,6 +90,7 @@ function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: num
         <span className="overview-project-name">{p.name}</span>
         <span className={`overview-state overview-state-${p.state}`}>{STATE_LABEL[p.state]}</span>
       </div>
+      {p.roadmap.length > 0 ? <RoadmapBar roadmap={p.roadmap} onJump={onJump} /> : null}
       {p.needsUser.length > 0 ? (
         <Group title="等你回答" count={p.needsUser.length} tone="attention">
           {p.needsUser.map((d) => (
@@ -130,6 +132,45 @@ function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: num
       ) : null}
       {quiet ? <div className="empty-hint">没有需要关注的事项</div> : null}
     </section>
+  )
+}
+
+/**
+ * Roadmap 进度条（TK-258）：每个阶段一段（等宽），段首是节点（圆点），节点下标注「P-n 标题」；
+ * done 整段填满，active 按 已收尾/总数 部分填充并在末端标「当前」，planned 留空。点击节点或分段跳到该阶段。
+ */
+function RoadmapBar({ roadmap, onJump }: { roadmap: OverviewProject['roadmap']; onJump(ref: string): void }): React.JSX.Element {
+  return (
+    <div className="overview-roadmap" data-testid="overview-roadmap">
+      <div className="roadmap-summary" data-testid="roadmap-summary">
+        <span className="roadmap-summary-title">Roadmap</span>
+        <span className="roadmap-summary-text">{roadmapSummary(roadmap)}</span>
+      </div>
+      <div className="roadmap-track">
+        {roadmap.map((ph) => {
+          const fill = phaseFill(ph)
+          const full = `${ph.id} ${ph.title} · ${PHASE_STATUS_LABEL[ph.status]} · 已收尾 ${ph.finished} / ${ph.total}`
+          return (
+            <button key={ph.id} type="button" className={`roadmap-seg roadmap-${ph.status}`} title={full} aria-label={full} data-testid="roadmap-node" data-phase={ph.id} data-fill={fill} onClick={() => onJump(ph.id)}>
+              <span className="roadmap-line">
+                <span className="roadmap-dot" />
+                <span className="roadmap-bar">
+                  <span className="roadmap-fill" style={{ width: `${Math.round(fill * 100)}%` }} />
+                  {ph.status === 'active' ? (
+                    <span className="roadmap-now" style={{ left: `${Math.round(fill * 100)}%` }}>
+                      当前
+                    </span>
+                  ) : null}
+                </span>
+              </span>
+              <span className="roadmap-label">
+                {ph.id} {ph.title}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
