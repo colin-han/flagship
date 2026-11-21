@@ -13,13 +13,14 @@ const SCRIPT = resolve(__dirname, '../../scripts/sign-mac.sh')
 let dir: string
 afterEach(() => dir && rmSync(dir, { recursive: true, force: true }))
 
-function run(identities: string, env: Record<string, string> = {}): { code: number | null; out: string; calls: string[] } {
+function run(identities: string, env: Record<string, string> = {}, validIdentities: string = identities): { code: number | null; out: string; calls: string[] } {
   dir = mkdtempSync(join(tmpdir(), 'sign-mac-'))
   const bin = join(dir, 'bin')
   spawnSync('mkdir', ['-p', bin])
   const log = join(dir, 'calls.log')
-  writeFileSync(join(bin, 'security'), `#!/bin/sh\necho "security $*" >> "${log}"\ncat <<'EOF'\n${identities}\nEOF\n`)
-  writeFileSync(join(bin, 'codesign'), `#!/bin/sh\necho "codesign $*" >> "${log}"\n`)
+  // 带 -v 只返回有效身份，不带 -v 返回全部
+  writeFileSync(join(bin, 'security'), `#!/bin/sh\necho "security $*" >> "${log}"\ncase " $* " in *" -v "*) cat <<'EOF'\n${validIdentities}\nEOF\n;; *) cat <<'EOF'\n${identities}\nEOF\n;; esac\n`)
+  writeFileSync(join(bin, 'codesign'), `#!/bin/sh\necho "codesign $*" >> "${log}"\ncase " $* " in *" -dv "*) echo "TeamIdentifier=${env.STUB_TEAM ?? 'not set'}" >&2;; esac\n`)
   chmodSync(join(bin, 'security'), 0o755)
   chmodSync(join(bin, 'codesign'), 0o755)
   const r = spawnSync('/bin/bash', [SCRIPT, '/tmp/Fake.app', 'com.flagship.app'], {
@@ -64,9 +65,77 @@ describe('sign-mac.sh（/bin/bash）', () => {
     '证书不存在：警告并回退 ad-hoc，不失败',
     () => {
       const r = run('     0 valid identities found')
-      expect(r.out).toContain('未找到代码签名证书')
+      expect(r.out).toContain('未找到可用的代码签名身份')
       expect(r.calls.some((c) => c.includes('--sign -'))).toBe(true)
       expect(r.code).toBe(0)
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  const APPLE = '  1) 1111AAAA2222BBBB3333CCCC4444DDDD5555EEEE "Apple Development: Someone (TEAM123)"\n  2) 9999 "Apple Development: Other (TEAM999)"'
+  const LOCAL = '  3) ABCDEF "Flagship Local Signing"'
+  const signCalls = (r: { calls: string[] }): string[] => r.calls.filter((c) => c.startsWith('codesign') && c.includes('--sign'))
+
+  it(
+    '身份选择 1：FLAGSHIP_SIGN_IDENTITY 指定的 SHA-1 优先于 Apple Development',
+    () => {
+      const r = run(`${APPLE}\n${LOCAL}`, { FLAGSHIP_SIGN_IDENTITY: '9999' })
+      expect(signCalls(r)[0]).toContain('--sign 9999 ')
+      expect(r.out).toContain('Apple Development: Other (TEAM999)')
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '身份选择 1b：指定的身份找不到时警告，继续按默认顺序（落到 Apple Development）',
+    () => {
+      const r = run(`${APPLE}\n${LOCAL}`, { FLAGSHIP_SIGN_IDENTITY: 'nonexistent' })
+      expect(r.out).toContain('FLAGSHIP_SIGN_IDENTITY 指定的身份未在钥匙串中找到')
+      expect(signCalls(r)[0]).toContain('--sign 1111AAAA2222BBBB3333CCCC4444DDDD5555EEEE ')
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '身份选择 2：有有效的 Apple Development 时优先于自签名，取第一个并用 SHA-1 指定，日志写 TeamIdentifier',
+    () => {
+      const r = run(`${APPLE}\n${LOCAL}`, { STUB_TEAM: 'TEAM123' })
+      expect(signCalls(r)).toHaveLength(1)
+      expect(signCalls(r)[0]).toContain('--sign 1111AAAA2222BBBB3333CCCC4444DDDD5555EEEE ')
+      expect(r.out).toContain('Apple Development: Someone (TEAM123)')
+      expect(r.out).toContain('TeamIdentifier=TEAM123')
+      expect(r.out).not.toContain('没有 Team ID')
+      expect(r.code).toBe(0)
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '身份选择 2b：Apple Development 证书无效（不在 -v 列表里）时不用，退回自签名并提示没有 Team ID',
+    () => {
+      const r = run(`${APPLE}\n${LOCAL}`, {}, LOCAL)
+      expect(signCalls(r)[0]).toContain('--sign Flagship Local Signing')
+      expect(r.out).toContain('没有 Team ID')
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '身份选择 3：只有自签名证书：与之前一致',
+    () => {
+      const r = run(LOCAL)
+      expect(signCalls(r)[0]).toContain('--sign Flagship Local Signing')
+      expect(r.out).toContain('已用「Flagship Local Signing」签名')
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '身份选择 4：什么都没有：ad-hoc 并警告（含 Apple Development 提示）',
+    () => {
+      const r = run('     0 valid identities found')
+      expect(signCalls(r)[0]).toContain('--sign -')
+      expect(r.out).toContain('Apple Development')
     },
     REAL_PROCESS_TIMEOUT_MS
   )
