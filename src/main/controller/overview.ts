@@ -9,7 +9,7 @@ import { errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** OverviewService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type OverviewServiceHost = Pick<AppController, 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'store' | 'taskCycle' | 'windowsOf'>
+export type OverviewServiceHost = Pick<AppController, 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'quota' | 'store' | 'taskCycle' | 'windowsOf'>
 
 /** 状态变化后合并推送的等待时间：同一轮里的多次变化只推一次。 */
 export const OVERVIEW_PUSH_DEBOUNCE_MS = 300
@@ -23,6 +23,8 @@ export class OverviewService {
   private timer: ReturnType<typeof setTimeout> | undefined
   /** 退出后不再推送：收尾中仍在写入的事件会再次触发 changed() */
   private disposed = false
+  /** 主进程内的订阅者（手机远程上传等，TK-267）：与广播同一时机触发 */
+  private readonly listeners = new Set<() => void>()
 
   constructor(h: OverviewServiceHost) {
     this.h = h
@@ -34,11 +36,19 @@ export class OverviewService {
     this.timer = setTimeout(() => {
       this.timer = undefined
       this.h.deps.host.broadcast(IPC_PUSH.overviewChanged)
+      for (const l of this.listeners) l()
     }, OVERVIEW_PUSH_DEBOUNCE_MS)
+  }
+
+  /** 订阅变化（合并后触发）；返回取消订阅函数。 */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
   }
 
   dispose(): void {
     this.disposed = true
+    this.listeners.clear()
     if (this.timer) clearTimeout(this.timer)
     this.timer = undefined
   }
@@ -85,7 +95,8 @@ export class OverviewService {
         })
       )
     }
-    return { projects }
+    void this.h.quota.usage.refresh() // 节流读取；读到新数字后 onChange 会再推送 overviewChanged
+    return { projects, quota: this.h.quota.usage.get() }
   }
 
   /**

@@ -15,7 +15,9 @@ const REAL_PROCESS_FILES = [
   'tests/main/update/releaseScript.test.ts',
   'tests/main/update/installScripts.test.ts',
   'tests/main/project/preflight.test.ts',
-  'tests/scripts/signMac.test.ts'
+  'tests/scripts/signMac.test.ts',
+  // 手机远程端到端：本地假中继（真实 HTTP 往返，TK-267）
+  'tests/main/remote/remoteRelay.test.ts'
 ]
 
 const alias = { '@shared': resolve(__dirname, 'src/shared') }

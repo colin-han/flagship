@@ -20,6 +20,7 @@ import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
 import { isE2eHeadless } from './e2eMode'
+import { createOAuthUsageProvider } from './quotaOAuthProvider'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
 import { StartupLog } from './startupLog'
@@ -526,11 +527,14 @@ if (settings) {
           const img = nativeImage.createFromPath(file)
           return img.isEmpty() ? undefined : img.toPNG()
         },
-        baseEnv: mergeLoginEnv(process.env, login.env)
+        baseEnv: mergeLoginEnv(process.env, login.env),
+        // 额度读数（TK-266，D-49）：e2e 不读真实凭据、不联网
+        ...(process.env.FLAGSHIP_E2E === '1' ? {} : { quotaUsageProvider: createOAuthUsageProvider() })
       })
       controller = c
       startup.mark('AppController 已创建（含读取设置 / 密钥库）')
       if (envMigration) void c.settingsOps.migrateEnvProfiles(envMigration)
+      c.remote.start() // 手机远程（TK-267）：没有配对时不发任何请求
       void c.settingsOps.backfillRecentCustomModels() // TK-217：首次启动从已有项目补齐"用过的自定义模型"
       if (login.warning) c.reportAppError(login.warning)
       else console.log('[环境] 已从登录 shell 解析 PATH/LANG/代理变量')

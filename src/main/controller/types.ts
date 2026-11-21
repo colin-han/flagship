@@ -1,5 +1,7 @@
+import type { FetchFn } from '../remote/relayClient'
 
 
+import type { QuotaUsageProvider } from '../../shared/quotaUsage'
 import type { FlagshipEvent, ProjectConfig } from '../../shared/types'
 import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
@@ -112,6 +114,8 @@ export interface ReleaseDeps {
 export interface AppControllerDeps {
   /** 密钥加密（Electron safeStorage）；缺省 = 不可用，设置页无法保存密钥（测试注入假实现） */
   secretCipher?: SecretCipher
+  /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */
+  remoteFetch?: FetchFn
   paths: AppPaths
   settings: AppSettings
   host: WindowHost
@@ -126,6 +130,8 @@ export interface AppControllerDeps {
   /** 测试注入：读 transcript 末尾最新的 API 错误（token 限额检测，TK-224） */
   readApiError?: (cwd: string, sessionId: string) => Promise<TranscriptApiError | undefined>
   /** 测试注入：限额引擎的时钟 / 定时器（缺省为真实时间），让到点唤醒的用例不依赖真实耗时 */
+  /** Claude 额度数据来源（TK-266）；缺省没有接入：显示「额度未接入」 */
+  quotaUsageProvider?: QuotaUsageProvider
   quotaClock?: Pick<QuotaDeps, 'now' | 'setTimer' | 'clearTimer'>
   /** 测试注入：启动 watch 脚本（缺省为真实的 bash 子进程，TK-120） */
   spawnScript?: (req: ScriptSpawnRequest) => ScriptProc

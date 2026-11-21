@@ -43,7 +43,7 @@ function runInstall(env: Record<string, string>): { code: number | null; out: st
   const r = spawnSync('bash', ['scripts/install-local.sh', 'main'], {
     cwd: repo,
     encoding: 'utf8',
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, INSTALL_DIR: join(root, 'apps'), FLAGSHIP_INSTALL_SKIP_QUIT: '1', ...env }
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, INSTALL_DIR: join(root, 'apps'), FLAGSHIP_INSTALL_SKIP_QUIT: '1', FLAGSHIP_LSREGISTER: join(root, 'no-lsregister'), ...env }
   })
   return { code: r.status, out: r.stdout + r.stderr, calls: yarnCalls(log) }
 }
@@ -67,6 +67,48 @@ describe('install-local.sh 检查开关', () => {
       expect(r.out).toContain('已由发布脚本验证，跳过重复检查')
       expect(r.code).toBe(0)
       expect(r.calls).toEqual(['install --immutable', 'dist:release'])
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+})
+
+describe('install-local.sh 刷新图标缓存（TK-270）', () => {
+  it(
+    'lsregister 可用：安装后对安装目录执行 -f，并打印“已刷新图标注册”',
+    () => {
+      const stub = join(tmpdir(), `fl-lsreg-${process.pid}`)
+      const rec = `${stub}.log`
+      writeFileSync(stub, `#!/bin/sh\necho "$@" > "${rec}"\n`)
+      chmodSync(stub, 0o755)
+      try {
+        const r = runInstall({ FLAGSHIP_LSREGISTER: stub })
+        expect(r.code).toBe(0)
+        expect(r.out).toContain('已刷新图标注册')
+        expect(readFileSync(rec, 'utf8').trim()).toBe(`-f ${join(root, 'apps', 'Flagship.app')}`)
+      } finally {
+        rmSync(stub, { force: true })
+        rmSync(rec, { force: true })
+      }
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    'lsregister 不存在或执行失败：安装照常完成，日志写明跳过',
+    () => {
+      const missing = runInstall({})
+      expect(missing.code).toBe(0)
+      expect(missing.out).toContain('跳过图标注册')
+      const stub = join(tmpdir(), `fl-lsreg-fail-${process.pid}`)
+      writeFileSync(stub, '#!/bin/sh\nexit 1\n')
+      chmodSync(stub, 0o755)
+      try {
+        const failed = runInstall({ FLAGSHIP_LSREGISTER: stub })
+        expect(failed.code).toBe(0)
+        expect(failed.out).toContain('跳过图标注册')
+      } finally {
+        rmSync(stub, { force: true })
+      }
     },
     REAL_PROCESS_TIMEOUT_MS
   )
