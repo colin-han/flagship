@@ -8,3 +8,8 @@ dist/
 *.log
 test-results/
 playwright-report/
+
+# 手机远程中继的 FC 打包产物
+relay/dist-fc/
+relay/flagship-relay.zip
+relay/data/
