@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AFFINITY_WAIT_MS, canDo, compareForTier, inferTier, legacyLevel, levelOf, normalizeTier, planDispatch, workerTier, type DispatchWorkerState, type TaskLevel, type WorkerTier } from '../../src/shared/dispatchRules'
+import { AFFINITY_WAIT_MS, CNY_PER_USD, canDo, compareForTier, inferTier, legacyLevel, levelOf, normalizeTier, planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchWorkerState, type TaskLevel, type WorkerTier } from '../../src/shared/dispatchRules'
 import type { Task } from '../../src/shared/types'
 
 const NOW = Date.parse('2026-01-01T12:00:00Z')
@@ -95,17 +95,55 @@ describe('planDispatch：硬边界', () => {
   })
 })
 
-describe('planDispatch：多个空闲 worker 的轮序（H → L → M）', () => {
-  it('H 先拿 1 级、L 先拿 5 级，共享的 2 / 4 级留给 M', () => {
-    // M 只看优先级：若 M 先挑会拿走 P0 的 2 级；按 H → L → M，H 先拿 1 级，L 先拿 5 级
+describe('planDispatch：多个空闲 worker 的轮序（便宜优先：L → M → H，TK-263）', () => {
+  const who = (p: ReturnType<typeof plan>): string[] => p.assignments.map((a) => `${a.worker}:${a.taskId}`)
+  it('2 级任务 H、M 都空闲时给 M，H 不接', () => {
+    const p = plan([lv('TK-1', 2)], [w('h', 'H'), w('m', 'M')])
+    expect(who(p)).toEqual(['m:TK-1'])
+    expect(p.assignments[0].text).toBe('TK-1（2 级）→ m（M 档，比 H 便宜）')
+  })
+  it('4 级任务 M、L 都空闲时给 L', () => {
+    const p = plan([lv('TK-1', 4)], [w('m', 'M'), w('l', 'L')])
+    expect(who(p)).toEqual(['l:TK-1'])
+    expect(p.assignments[0].text).toBe('TK-1（4 级）→ l（L 档，比 M 便宜）')
+  })
+  it('只有 H 空闲时 2 级仍派给 H（没有更便宜的就不写「便宜」）', () => {
+    const p = plan([lv('TK-1', 2)], [w('h', 'H')])
+    expect(who(p)).toEqual(['h:TK-1'])
+    expect(p.assignments[0].text).toBe('TK-1（2 级）→ h（H 档）')
+  })
+  it('1 级只有 H 能做：即使有便宜的空闲也派给 H，且不写「便宜」', () => {
+    const p = plan([lv('TK-1', 1)], [w('l', 'L'), w('m', 'M'), w('h', 'H')])
+    expect(who(p)).toEqual(['h:TK-1'])
+    expect(p.assignments[0].text).not.toContain('便宜')
+  })
+  it('同档不同单价：先挑单价低的；没有价格的排同档最后；单价相同空闲最久的先', () => {
+    const tasks = [lv('TK-1', 3, 'P0'), lv('TK-2', 3, 'P1'), lv('TK-3', 3, 'P2')]
+    const p = plan(tasks, [w('none', 'M', { idleSince: 1 }), w('dear', 'M', { unitPrice: 12, idleSince: 1 }), w('cheap', 'M', { unitPrice: 2, idleSince: 99 })])
+    expect(who(p)).toEqual(['cheap:TK-1', 'dear:TK-2', 'none:TK-3'])
+    expect(p.assignments[0].text).toBe('TK-1（3 级）→ cheap（M 档，同档单价更低）')
+    const tie = plan([lv('TK-1', 3), lv('TK-2', 3)], [w('late', 'M', { unitPrice: 5, idleSince: 200 }), w('early', 'M', { unitPrice: 5, idleSince: 100 })])
+    expect(who(tie)).toEqual(['early:TK-1', 'late:TK-2'])
+    expect(tie.assignments[0].text).toBe('TK-1（3 级）→ early（M 档）')
+  })
+  it('亲和优先于价格：原负责人 H 空闲且能做 2 级时仍派给它，不按价格挑 M', () => {
+    const t = task('TK-1', { level: 2, lastAssignee: 'oh', unassignedAt: new Date(NOW - 1000).toISOString() })
+    const p = plan([t], [w('m', 'M', { unitPrice: 1 }), w('oh', 'H', { unitPrice: 30 })])
+    expect(who(p)).toEqual(['oh:TK-1'])
+    expect(p.assignments[0].text).toContain('原负责人')
+  })
+  it('各 worker 仍按 D-40 偏好挑：L 先拿 5 级、M 看优先级、H 拿 1 级；共享级别不被偏好占用', () => {
+    // 顺序 L → M → H：L 拿 5 级（TK-4），M 拿剩下里优先级最高的（TK-1，2 级 P0），H 拿 1 级（TK-2）
     const tasks = [lv('TK-1', 2, 'P0'), lv('TK-2', 1, 'P2'), lv('TK-3', 4, 'P0'), lv('TK-4', 5, 'P2')]
     const p = plan(tasks, [w('m', 'M'), w('l', 'L'), w('h', 'H')])
-    expect(p.assignments.map((a) => `${a.worker}:${a.taskId}`)).toEqual(['h:TK-2', 'l:TK-4', 'm:TK-1'])
+    expect(who(p)).toEqual(['l:TK-4', 'm:TK-1', 'h:TK-2'])
     expect(p.waits['TK-3']).toBe('需要 M 或 L 档（4 级），M / L 都在忙')
   })
-  it('H 没有 1 级时拿 2 级；L 没有 5 级时拿 4 级', () => {
+  it('H 没有 1 级时拿 2 级（M 已被占用）；L 没有 5 级时拿 4 级', () => {
     const p = plan([lv('TK-1', 2), lv('TK-2', 4), lv('TK-3', 3)], [w('h', 'H'), w('l', 'L'), w('m', 'M')])
-    expect(Object.fromEntries(p.assignments.map((a) => [a.worker, a.taskId]))).toEqual({ h: 'TK-1', l: 'TK-2', m: 'TK-3' })
+    // L 先拿 4 级（TK-2），M 在剩下里拿优先级 / 创建最早的 TK-1（2 级），TK-3 是 3 级 H 做不了
+    expect(Object.fromEntries(p.assignments.map((a) => [a.worker, a.taskId]))).toEqual({ l: 'TK-2', m: 'TK-1' })
+    expect(p.waits['TK-3']).toBe('需要 M 档（3 级），M 都在忙')
   })
   it('同一档位内空闲最久的先挑', () => {
     const p = plan([lv('TK-1', 3, 'P0'), lv('TK-2', 3, 'P2')], [w('a', 'M', { idleSince: 200 }), w('b', 'M', { idleSince: 100 })])
@@ -178,5 +216,19 @@ describe('planDispatch：临时禁用的 worker（TK-215）', () => {
   it('原负责人被禁用：不再等它（亲和失效），直接改派', () => {
     const t = lv('TK-1', 5, 'P1', { lastAssignee: 'o', unassignedAt: new Date(NOW - 1000).toISOString() })
     expect(plan([t], [w('o', 'L', { disabled: true }), w('x', 'L')]).assignments[0].worker).toBe('x')
+  })
+})
+
+describe('模型单价与实际模型（TK-263）', () => {
+  it('单价 = 输入 + 输出（美元 / 百万 token）；人民币按固定汇率折算；没有价格为 undefined', () => {
+    expect(unitPriceUsd({ input: 2, output: 10 })).toBe(12)
+    expect(unitPriceUsd({ input: 8, output: 28, currency: 'CNY' })).toBeCloseTo(36 / CNY_PER_USD)
+    expect(unitPriceUsd(undefined)).toBeUndefined()
+  })
+  it('workerModel：别名经 profile 的 ANTHROPIC_DEFAULT_*_MODEL 映射；没有映射用配置里的模型', () => {
+    expect(workerModel({ model: 'sonnet' }, { ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-4.7' })).toBe('glm-4.7')
+    expect(workerModel({ model: 'sonnet[1m]' }, { ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.3' })).toBe('glm-5.3')
+    expect(workerModel({ model: 'sonnet' })).toBe('sonnet')
+    expect(workerModel({ model: 'claude-opus-5-5' }, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'x' })).toBe('claude-opus-5-5')
   })
 })
