@@ -39,7 +39,9 @@ export function buildRouting(events: FlagshipEvent[]): Routing {
   const routes = new Map<number, Route[]>()
   const hidden = new Set<number>()
   const add = (input: number, e: FlagshipEvent): void => {
-    routes.set(input, [...(routes.get(input) ?? []), parseRoute(e)])
+    const list = routes.get(input)
+    if (list) list.push(parseRoute(e))
+    else routes.set(input, [parseRoute(e)])
     hidden.add(e.seq)
   }
   let legacyInput: number | undefined // 最近一条还没被旧式 routed 认领的 user_input
@@ -66,22 +68,45 @@ export const UNDELIVERED_MS = 2 * 60 * 1000
 /** 只检查最近这段时间内的输入（更早的历史不再告警，避免首次启用时刷屏）。 */
 export const UNDELIVERED_WINDOW_MS = 60 * 60 * 1000
 
+/** 按 inputSeq 预先索引重发与告警事件，把"每条输入扫一遍全部事件"的 O(n²) 降为线性（TK-259）。 */
+interface AttemptIndex {
+  /** 输入 seq → 最近一次重发事件（seq 最大者） */
+  resent: Map<number, FlagshipEvent>
+  /** 输入 seq → 最近一条"未送达"告警 error 事件的 seq */
+  alerted: Map<number, number>
+}
+
+function indexAttempts(events: FlagshipEvent[]): AttemptIndex {
+  const resent = new Map<number, FlagshipEvent>()
+  const alerted = new Map<number, number>()
+  for (const e of events) {
+    if (e.inputSeq === undefined) continue
+    if (e.kind === 'input_resent') {
+      const prev = resent.get(e.inputSeq)
+      if (!prev || e.seq > prev.seq) resent.set(e.inputSeq, e)
+    } else if (e.kind === 'error') {
+      alerted.set(e.inputSeq, Math.max(alerted.get(e.inputSeq) ?? 0, e.seq))
+    }
+  }
+  return { resent, alerted }
+}
+
 /** 某条输入最近一次"发送"：原始 user_input，或其后最近一次 input_resent。 */
-function lastAttempt(events: FlagshipEvent[], input: FlagshipEvent): FlagshipEvent {
-  let last = input
-  for (const e of events) if (e.kind === 'input_resent' && e.inputSeq === input.seq && e.seq > last.seq) last = e
-  return last
+function lastAttempt(idx: AttemptIndex, input: FlagshipEvent): FlagshipEvent {
+  const r = idx.resent.get(input.seq)
+  return r && r.seq > input.seq ? r : input
 }
 
 /** 最近一次发送之后已经写过"未送达"告警（error 事件带 inputSeq）。 */
-function alertedAfter(events: FlagshipEvent[], input: FlagshipEvent, attempt: FlagshipEvent): boolean {
-  return events.some((e) => e.kind === 'error' && e.inputSeq === input.seq && e.seq > attempt.seq)
+function alertedAfter(idx: AttemptIndex, input: FlagshipEvent, attempt: FlagshipEvent): boolean {
+  return (idx.alerted.get(input.seq) ?? 0) > attempt.seq
 }
 
 function undeliveredSeqs(events: FlagshipEvent[], routes: Map<number, Route[]>): number[] {
+  const idx = indexAttempts(events)
   return events
     .filter((e) => e.kind === 'user_input' && !routes.has(e.seq))
-    .filter((e) => alertedAfter(events, e, lastAttempt(events, e)))
+    .filter((e) => alertedAfter(idx, e, lastAttempt(idx, e)))
     .map((e) => e.seq)
 }
 
@@ -96,15 +121,16 @@ export function findUndelivered(
   windowMs: number = UNDELIVERED_WINDOW_MS
 ): FlagshipEvent[] {
   const { routes } = buildRouting(events)
+  const idx = indexAttempts(events)
   return events.filter((e) => {
     if (e.kind !== 'user_input' || routes.has(e.seq)) return false
     if (e.targetRef !== undefined && e.mentions === undefined) return false // 直接投递到讨论 / 任务的消息（TK-230）不经 triage，没有转发记录
     const sent = Date.parse(e.ts)
     if (Number.isNaN(sent) || now - sent > windowMs) return false
-    const attempt = lastAttempt(events, e)
+    const attempt = lastAttempt(idx, e)
     const t = Date.parse(attempt.ts)
     if (Number.isNaN(t) || now - t < timeoutMs) return false
-    return !alertedAfter(events, e, attempt)
+    return !alertedAfter(idx, e, attempt)
   })
 }
 
