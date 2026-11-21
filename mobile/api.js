@@ -30,12 +30,14 @@ export async function fetchSnapshot(p, key) {
   }
   const body = await res.json()
   let snapshot
+  let msg
   try {
-    snapshot = await decryptMessage(key, p.c, 'snapshot', typeof body.msg === 'string' ? JSON.parse(body.msg) : body.msg)
+    msg = typeof body.msg === 'string' ? JSON.parse(body.msg) : body.msg
+    snapshot = await decryptMessage(key, p.c, 'snapshot', msg)
   } catch {
     throw new ApiError('无法解密快照（密钥不匹配，请重新扫码配对）', -1)
   }
-  return { snapshot, seq: body.msg.seq, meta: { receivedAt: body.receivedAt, now: body.now } }
+  return { snapshot, seq: msg.seq, meta: { receivedAt: body.receivedAt, now: body.now } }
 }
 
 /** 加密并发送一条指令。 */

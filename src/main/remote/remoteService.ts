@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../store/atomicFile'
+import type { RemoteQuota } from '../../shared/quotaUsage'
 import { normalizeRelayUrl, pairingUrl, REMOTE_ACKS_MAX, type RemoteAck, type RemoteCommand } from '../../shared/remote'
 import type { RemoteDeviceView, RemotePairResult, RemoteStateView } from '../../shared/ipc/remote'
 import { decryptMessage, encryptMessage, newPairingSecrets, sha256Hex } from './remoteCrypto'
@@ -46,6 +47,8 @@ export interface RemoteServiceDeps {
   fetch: FetchFn
   /** 汇总各项目（快照的原料） */
   collect: () => Promise<SnapshotProjectInput[]>
+  /** Claude 额度读数（TK-266，只有数字）；没有数字返回 undefined，快照省略 quota */
+  quota?: () => RemoteQuota | undefined
   /** 执行一条已通过校验的指令，返回 ack 文案；失败抛错（错误信息进 ack） */
   execute: (cmd: RemoteCommand) => Promise<string>
   /** 在项目时间线记审计事件（项目不存在 / 未打开时忽略） */
@@ -311,7 +314,7 @@ export class RemoteService {
   private async upload(rt: DeviceRuntime): Promise<void> {
     if (rt.stopped) return
     try {
-      const snapshot = buildRemoteSnapshot({ projects: await this.deps.collect(), acks: this.acks, appVersion: this.deps.appVersion, now: this.now() })
+      const snapshot = buildRemoteSnapshot({ projects: await this.deps.collect(), acks: this.acks, appVersion: this.deps.appVersion, now: this.now(), quota: this.deps.quota?.() })
       const msg = encryptMessage(rt.key, rt.device.channelId, 'snapshot', this.nextSeq(rt), JSON.stringify(snapshot))
       await this.client().putSnapshot(rt.device.channelId, rt.deskToken, msg)
       rt.lastUploadAt = new Date(this.now()).toISOString()

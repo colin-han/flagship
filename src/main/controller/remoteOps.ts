@@ -21,7 +21,7 @@ import type { AppController } from '../appController'
 import type { ProjectContext } from './types'
 
 /** RemoteOps 依赖的 AppController 成员。 */
-export type RemoteOpsHost = Pick<AppController, 'contexts' | 'deps' | 'overview' | 'userInput' | 'workers'>
+export type RemoteOpsHost = Pick<AppController, 'contexts' | 'deps' | 'overview' | 'quota' | 'userInput' | 'workers'>
 
 /** 审计 / 会话操作的执行者名（事件 actor 仍是 user：手机上操作的就是用户本人）。 */
 const REMOTE_ACTOR_LABEL = '手机远程'
@@ -51,6 +51,7 @@ export class RemoteOps {
       secrets,
       fetch: fetchFn,
       collect: () => this.collect(),
+      quota: () => h.quota.usage.remote(),
       execute: (cmd) => this.execute(cmd),
       audit: (project, text) => this.audit(project, text),
       qrSvg: pairingQrSvg,

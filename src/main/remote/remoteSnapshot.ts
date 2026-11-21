@@ -1,6 +1,7 @@
 import type { OverviewProject } from '../../shared/overview'
 import type { Discussion, FlagshipEvent } from '../../shared/types'
 import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm, type FormQuestion } from '../../shared/discussionForm'
+import type { RemoteQuota } from '../../shared/quotaUsage'
 import { parseDiscussionBody } from '../../shared/discussionLog'
 import {
   REMOTE_ACKS_MAX,
@@ -136,11 +137,23 @@ function projectOf(p: SnapshotProjectInput, now: number): RemoteProject {
   }
 }
 
-export function buildRemoteSnapshot(input: { projects: readonly SnapshotProjectInput[]; acks: readonly RemoteAck[]; appVersion: string; now: number }): RemoteSnapshot {
+export function buildRemoteSnapshot(input: { projects: readonly SnapshotProjectInput[]; acks: readonly RemoteAck[]; appVersion: string; now: number; quota?: RemoteQuota }): RemoteSnapshot {
+  const q = input.quota
   return {
     v: 1,
     generatedAt: new Date(input.now).toISOString(),
     appVersion: input.appVersion,
+    // 额度（TK-266）：只取两个窗口的百分比 / 重置时间与来源、更新时间，逐字段拷贝，不带任何凭据或账号信息
+    ...(q
+      ? {
+          quota: {
+            ...(q.fiveHour ? { fiveHour: { usedPct: q.fiveHour.usedPct, ...(q.fiveHour.resetsAt ? { resetsAt: q.fiveHour.resetsAt } : {}) } } : {}),
+            ...(q.weekly ? { weekly: { usedPct: q.weekly.usedPct, ...(q.weekly.resetsAt ? { resetsAt: q.weekly.resetsAt } : {}) } } : {}),
+            updatedAt: q.updatedAt,
+            source: q.source
+          }
+        }
+      : {}),
     projects: input.projects.map((p) => projectOf(p, input.now)),
     acks: input.acks.slice(-REMOTE_ACKS_MAX).map((a) => ({ ...a }))
   }
