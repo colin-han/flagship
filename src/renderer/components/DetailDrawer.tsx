@@ -41,6 +41,7 @@ import {
   widthFromPointer,
   widthFromRatio
 } from '../drawerLogic'
+import { CommitCopy, TaskChangesSection } from './TaskChangesSection'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
@@ -301,9 +302,10 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         ) : null}
         <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
         <Field label="发起">{person(t.createdBy)}</Field>
-        {t.mergeCommit ? <Field label="合并提交"><span className="mono">{shortCommit(t.mergeCommit)}</span>{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
+        {t.mergeCommit ? <Field label="合并提交"><CommitCopy hash={t.mergeCommit} short={shortCommit(t.mergeCommit)} />{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
         {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
       </div>
+      <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
       <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
       <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
       <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />

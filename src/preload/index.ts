@@ -57,6 +57,7 @@ const api: FlagshipApi = {
   getCurrentProject: () => ipcRenderer.invoke(IPC.getCurrentProject),
   getLoadingState: () => ipcRenderer.invoke(IPC.getLoadingState),
   getGitSnapshot: () => ipcRenderer.invoke(IPC.getGitSnapshot),
+  getTaskChanges: (taskId) => ipcRenderer.invoke(IPC.getTaskChanges, taskId),
   listRepoBranches: (repoPath) => ipcRenderer.invoke(IPC.listRepoBranches, repoPath),
   compareGitBranches: (dir, a, b) => ipcRenderer.invoke(IPC.compareGitBranches, dir, a, b),
   gitFetch: () => ipcRenderer.invoke(IPC.gitFetch),

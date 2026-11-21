@@ -316,6 +316,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
   handle(IPC.getLoadingState, (e) => c.getLoadingState(e.sender.id))
   handle(IPC.getGitSnapshot, (e) => c.getGitSnapshot(e.sender.id))
+  handle(IPC.getTaskChanges, (e, taskId) => c.getTaskChanges(e.sender.id, z.string().min(1).parse(taskId)))
   handle(IPC.listRepoBranches, (_e, repo: unknown) => c.listRepoBranches(parse(absPath, repo, 'repoPath')))
   handle(IPC.compareGitBranches, (e, dir: unknown, a: unknown, b: unknown) =>
     c.compareGitBranches(e.sender.id, parse(z.string().max(1000).nullable(), dir, 'dir'), parse(z.string().min(1).max(200), a, 'a'), parse(z.string().min(1).max(200), b, 'b'))
