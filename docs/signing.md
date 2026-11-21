@@ -24,16 +24,30 @@ bash scripts/setup-signing.sh
 - 自签名证书必须设为"代码签名受信任"，codesign 才肯使用：脚本会执行 `security add-trusted-cert`，macOS 弹一次密码确认；
 - 首次签名时钥匙串若提示访问私钥，点"始终允许"。
 
+### 签名身份选择顺序（TK-261，D-47）
+
+`scripts/sign-mac.sh` 按下列顺序选身份，运行时从钥匙串查找，仓库里不写死任何个人证书名称 / Team ID：
+
+1. 环境变量 `FLAGSHIP_SIGN_IDENTITY`（SHA-1 或证书名）手动指定；找不到时警告并继续往下；
+2. 钥匙串里**有效的** `Apple Development:` 身份（`security find-identity -v -p codesigning`）；多个取第一个，用 SHA-1 指定以避免同名歧义；
+3. 自签名证书 `Flagship Local Signing`；
+4. ad-hoc（警告）。
+
+**为什么优先 Apple Development**：自签名证书没有 Team ID（`codesign -dv` 显示 `TeamIdentifier=not set`），钥匙串里
+`flagship Safe Storage` 的分区列表（partition_id）只能记 `cdhash:…`，每次发布 cdhash 都变，更新后启动要重新输入钥匙串密码。
+Apple Development 证书带 Team ID，分区固定为 `teamid:<TeamID>`，用户点一次“始终允许”后，之后的更新不再弹窗。
+日志会写用了哪个身份（证书通用名称）和签名后的 `TeamIdentifier`；没有 Team ID 时额外提示。
+
 ### 回退与覆盖
 
-- 找不到证书（或签名失败）时构建**不失败**：回退为 ad-hoc 签名（Identifier 仍设为 appId），并在日志里警告；
-- `FLAGSHIP_SIGN_IDENTITY=<证书名>` 换证书；`FLAGSHIP_SIGN_KEYCHAIN=<钥匙串>` 指定钥匙串；`FLAGSHIP_SIGN_DISABLE=1` 跳过签名。
+- 找不到可用身份（或签名失败）时构建**不失败**：回退为 ad-hoc 签名（Identifier 仍设为 appId），并在日志里警告；
+- `FLAGSHIP_SIGN_IDENTITY=<SHA-1 或证书名>` 手动指定身份；`FLAGSHIP_SIGN_KEYCHAIN=<钥匙串>` 指定钥匙串；`FLAGSHIP_SIGN_DISABLE=1` 跳过签名。
 
 ### 验证
 
 ```bash
 codesign -d -r- /Applications/Flagship.app     # 不应含 cdhash，且升级前后一致
-codesign -dv /Applications/Flagship.app 2>&1 | grep Identifier   # = com.flagship.app
+codesign -dv /Applications/Flagship.app 2>&1 | grep -E 'Identifier|Authority'   # = com.flagship.app；用 Apple Development 签名时 TeamIdentifier 应有值
 ```
 
 ## 授权方法
