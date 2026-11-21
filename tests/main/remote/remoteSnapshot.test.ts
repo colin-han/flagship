@@ -124,3 +124,25 @@ describe('watcherAlertsOf', () => {
     expect(watcherAlertsOf(many, ['alpha-watcher'], NOW)).toHaveLength(WATCHER_ALERT_MAX)
   })
 })
+
+describe('buildRemoteSnapshot：Claude 额度（TK-266 / TK-271）', () => {
+  const base = { projects: [], acks: [], appVersion: '1.0.0', now: NOW }
+  it('没有额度数字时省略 quota；有数字时只带百分比、重置时间、updatedAt 与 source', () => {
+    expect('quota' in buildRemoteSnapshot(base)).toBe(false)
+    const s = buildRemoteSnapshot({
+      ...base,
+      quota: {
+        fiveHour: { usedPct: 12, resetsAt: '2026-11-21T15:00:00.000Z' },
+        weekly: { usedPct: 61 },
+        updatedAt: '2026-11-21T09:58:00.000Z',
+        source: 'oauth-usage',
+        // 即使上游对象被塞了多余字段，也不会进快照
+        ...({ accessToken: 'sk-ant-oat01-LEAK', email: 'a@b.c' } as object)
+      } as never
+    })
+    expect(s.quota).toEqual({ fiveHour: { usedPct: 12, resetsAt: '2026-11-21T15:00:00.000Z' }, weekly: { usedPct: 61 }, updatedAt: '2026-11-21T09:58:00.000Z', source: 'oauth-usage' })
+    const dump = JSON.stringify(s)
+    expect(dump).not.toContain('LEAK')
+    expect(dump).not.toContain('a@b.c')
+  })
+})

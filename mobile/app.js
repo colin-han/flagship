@@ -159,7 +159,7 @@ function needsUserCard(project, d) {
           : null
       )
     }),
-    h('button', { class: 'btn primary', 'data-submit': key, disabled: !isFormComplete(questions, answers), 'data-testid': 'answer-send', onClick: () => void send(project.slug, answerCommand(project.slug, d.id, answers, uuid(), new Date().toISOString()), `回答 ${d.id}`) }, '提交回答')
+    h('button', { class: 'btn primary', 'data-submit': key, disabled: !isFormComplete(questions, answers), 'data-testid': 'answer-send', onClick: () => void send(project.slug, answerCommand(project.slug, d.id, answers, uuid(), new Date().toISOString(), d.formKey), `回答 ${d.id}`) }, '提交回答')
   )
 }
 

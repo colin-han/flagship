@@ -64,8 +64,8 @@ export function togglePick(q, a, index) {
 
 const base = (project, id, ts) => ({ id, ts, project })
 
-/** 回答带表单的问题：answers 与桌面端 FormAnswers 同构，电脑端走 assembleAnswer。 */
-export const answerCommand = (project, discussionId, answers, id, ts) => ({ ...base(project, id, ts), type: 'answer', discussionId, answers })
+/** 回答带表单的问题：answers 与桌面端 FormAnswers 同构，电脑端走 assembleAnswer；formKey 取自快照，表单已作答 / 已变化时电脑端拒绝（不会答到新表单上）。 */
+export const answerCommand = (project, discussionId, answers, id, ts, formKey) => ({ ...base(project, id, ts), type: 'answer', discussionId, ...(formKey ? { formKey } : {}), answers })
 /** 回答没有表单的问题：纯文字。 */
 export const answerTextCommand = (project, discussionId, text, id, ts) => ({ ...base(project, id, ts), type: 'answer', discussionId, text: text.trim() })
 export const messageCommand = (project, text, id, ts) => ({ ...base(project, id, ts), type: 'message', text: text.trim() })

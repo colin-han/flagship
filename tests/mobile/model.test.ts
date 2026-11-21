@@ -104,7 +104,8 @@ describe('指令组装（第 10 节）', () => {
   it('三类指令的字段', () => {
     expect(messageCommand('p', '  你好 ', 'i1', T)).toEqual({ id: 'i1', ts: T, project: 'p', type: 'message', text: '你好' })
     expect(sessionCommand('p', 'p-worker-1', 'pause', 'i2', T)).toEqual({ id: 'i2', ts: T, project: 'p', type: 'session', session: 'p-worker-1', action: 'pause' })
-    expect(answerCommand('p', 'D-1', { a: { picked: [0], text: '' } }, 'i3', T)).toEqual({ id: 'i3', ts: T, project: 'p', type: 'answer', discussionId: 'D-1', answers: { a: { picked: [0], text: '' } } })
+    expect(answerCommand('p', 'D-1', { a: { picked: [0], text: '' } }, 'i3', T, 'question')).toEqual({ id: 'i3', ts: T, project: 'p', type: 'answer', discussionId: 'D-1', formKey: 'question', answers: { a: { picked: [0], text: '' } } })
+    expect(answerCommand('p', 'D-1', {}, 'i4', T)).not.toHaveProperty('formKey')
     expect(answerTextCommand('p', 'D-2', ' 好 ', 'i4', T)).toMatchObject({ type: 'answer', discussionId: 'D-2', text: '好' })
   })
 

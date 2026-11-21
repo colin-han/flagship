@@ -9,6 +9,7 @@ import type { SnapshotProjectInput } from '../../../src/main/remote/remoteSnapsh
 import type { OverviewProject } from '../../../src/shared/overview'
 import type { Discussion } from '../../../src/shared/types'
 import type { RemoteCommand, RemoteSnapshot } from '../../../src/shared/remote'
+import type { RemoteQuota } from '../../../src/shared/quotaUsage'
 import { manualClock, type ManualClock } from '../../helpers/clock'
 import { fakeCipher } from '../../helpers/fakeCipher'
 import { startFakeRelay, type FakeRelay } from '../../helpers/fakeRelay'
@@ -45,6 +46,7 @@ let logs: string[]
 let qrTexts: string[]
 let executed: RemoteCommand[]
 let audits: string[]
+let quotaNow: RemoteQuota | undefined
 
 function makeService(): RemoteService {
   return new RemoteService({
@@ -52,6 +54,7 @@ function makeService(): RemoteService {
     secrets: new SecretStore(tmp, fakeCipher(), (m) => logs.push(m), 'remote-secrets.json'),
     fetch: (url, init) => fetch(url, init),
     collect: async (): Promise<SnapshotProjectInput[]> => [{ overview, discussions: [discussion] }],
+    quota: () => quotaNow,
     execute: async (cmd) => {
       executed.push(cmd)
       if (cmd.type === 'session') throw new Error('会话不存在')
@@ -102,6 +105,7 @@ beforeEach(async () => {
   qrTexts = []
   executed = []
   audits = []
+  quotaNow = undefined
   svc = makeService()
 })
 
@@ -112,6 +116,26 @@ afterEach(async () => {
 })
 
 describe('手机远程端到端（假中继，TK-267）', () => {
+  it(
+    '快照带 Claude 额度（TK-271）：加密上传后手机能读到数字，中继与日志里没有 token',
+    async () => {
+      quotaNow = { fiveHour: { usedPct: 33, resetsAt: '2026-11-21T15:00:00.000Z' }, weekly: { usedPct: 70 }, updatedAt: new Date(clock.now()).toISOString(), source: 'oauth-usage' }
+      svc.start()
+      await svc.setRelayUrl(relay.url)
+      svc.setAdminToken(relay.adminToken)
+      await svc.pair('我的手机')
+      const p = parsePairing(qrTexts[0])
+      const snap = await until(() => {
+        const s = latestSnapshot(p.c, p.k)
+        expect(s).toBeDefined()
+        return s as RemoteSnapshot
+      })
+      expect(snap.quota).toMatchObject({ fiveHour: { usedPct: 33 }, weekly: { usedPct: 70 }, source: 'oauth-usage' })
+      expect(logs.join('\n')).not.toMatch(/sk-ant|token/i)
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
   it(
     '没有配对时不发任何请求',
     async () => {

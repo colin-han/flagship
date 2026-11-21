@@ -68,7 +68,10 @@ flowchart LR
 - 算法：**AES-256-GCM**。电脑端用 Node `crypto`，手机端用 WebCrypto。
 - 每条消息都用随机 96 位 IV。
 - AAD（附加认证数据）为 `channelId|kind|seq`，`kind` 取 `snapshot` 或 `command`。这样中继无法把快照当成指令重放，也无法调换顺序。
-- 线上格式（JSON）：`{ "v": 1, "seq": <整数>, "iv": <b64url>, "ct": <b64url> }`。
+- 线上格式（JSON）：`{ "v": 1, "seq": <整数>, "iv": <b64url>, "ct": <b64url> }`；`ct` = 密文 ‖ 16 字节 GCM tag（Node 与 WebCrypto 一致）。
+- **seq 规则**（TK-271 核对，两端实现一致）：
+  - 快照：电脑端 `seq = max(该通道上次 seq + 1, Date.now())`（毫秒，单调递增）；
+  - 指令：手机端 `seq = Date.now()`；电脑端**不**用 seq 判重放（防重放靠指令里的 `id` 与 `ts`，见第 10 节），seq 只用于 AAD 绑定，使密文不能被换成别的 seq / kind / 通道。
 - WebCrypto 只能在 HTTPS 下使用，所以**中继必须提供有效的 HTTPS 证书**，见第 9 节。
 
 ## 6. 中继接口（`relay/`）
@@ -152,8 +155,8 @@ interface RemoteSnapshot {
 ## 10. 指令（手机 → 电脑，加密前的明文）
 
 ```ts
-type RemoteCommand = { id: string /* uuid */; ts: string; project: string } & (
-  | { type: 'answer'; discussionId: string; formKey?: string; answers?: FormAnswers; text?: string }
+type RemoteCommand = { id: string /* 8–64 位字母数字或 -（正则 ^[A-Za-z0-9-]{8,64}$），手机端用 crypto.randomUUID() */; ts: string; project: string } & (
+  | { type: 'answer'; discussionId: string; formKey?: string /* 取自快照 needsUser[].formKey；表单已作答 / 已变化时电脑端拒绝 */; answers?: FormAnswers /* 题目 id → { picked: number[]; text?: string } */; text?: string }
   | { type: 'message'; text: string }                                   // 发到该项目主入口，等同于在电脑上输入
   | { type: 'session'; session: string; action: 'pause' | 'resume' | 'restart' }
 )
@@ -185,6 +188,12 @@ type RemoteCommand = { id: string /* uuid */; ts: string; project: string } & (
   - 执行中任务；
   - watcher 告警；
   - 底部的消息输入框，用来发到主入口。
+- **对接约定**（TK-271 逐条核对 PWA 与电脑端实现，一致）：
+  - 鉴权：`phoneToken` 取自配对链接片段里的 `t`，放 `Authorization: Bearer` 头，页面读到后立即 `history.replaceState` 清掉片段；
+  - `GET /v1/channels/:id/snapshot` 返回 `{ msg, receivedAt, now }`（`msg` 是线上消息对象，PWA 也容忍 JSON 字符串）；
+  - `GET .../commands` 返回 `{ commands: [...] }`；
+  - 指令明文字段：`id`（见第 10 节正则）、`ts`（ISO）、`project`（slug）、`type` 及各类型字段；答复带 `formKey` 与 `answers`；
+  - ack：快照 `acks` 里 `{ cmdId, ok, message, at }`，PWA 按 `cmdId` 匹配，缺失 = 等待电脑执行。
 - **刷新**：页面可见时每 15 秒拉一次快照；发出指令后显示“已发送，等待电脑执行”，直到 `acks` 里出现结果。
 
 ## 12. 已知残留风险
