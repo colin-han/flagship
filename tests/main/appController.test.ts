@@ -1949,6 +1949,19 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
 describe('跨项目总览 (TK-211)', () => {
   const boardOf = async (slug: string) => (await controller.resolveMcp(slug, `${slug}-architect`, `tok-${slug}-architect`))?.board
 
+  it('额度（TK-266）：未接入时总览快照 source=none、手机快照无额度；注入 provider 后带数字', async () => {
+    await seedProject('gamma')
+    const snap = await controller.getOverview()
+    expect(snap.quota.source).toBe('none')
+    expect(snap.quota.fiveHour).toBeUndefined()
+    expect(controller.remoteQuota()).toBeUndefined()
+    const withProvider = makeController({ quotaUsageProvider: { name: 'stub', read: async () => ({ fiveHour: { usedPct: 30 }, weekly: { usedPct: 55 } }) } })
+    await withProvider.getOverview() // 触发一次后台读取
+    await waitFor(() => withProvider.remoteQuota() !== undefined)
+    expect(withProvider.remoteQuota()).toMatchObject({ fiveHour: { usedPct: 30 }, weekly: { usedPct: 55 }, source: 'stub' })
+    expect((await withProvider.getOverview()).quota.source).toBe('stub')
+  })
+
   it('roadmap（TK-258）：已打开与已关闭的项目都带阶段进度；阶段 / 任务变化后推送 overviewChanged', async () => {
     await seedProject('gamma')
     await controller.openProject(1, 'alpha')

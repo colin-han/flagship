@@ -496,6 +496,8 @@ export class AppController {
   openCostWindow(...a: Parameters<WindowStateService['openCostWindow']>): ReturnType<WindowStateService['openCostWindow']> { return this.windowState.openCostWindow(...a) }
   setCostWindowGeometry(...a: Parameters<WindowStateService['setCostWindowGeometry']>): ReturnType<WindowStateService['setCostWindowGeometry']> { return this.windowState.setCostWindowGeometry(...a) }
   costWindowToRestore(...a: Parameters<WindowStateService['costWindowToRestore']>): ReturnType<WindowStateService['costWindowToRestore']> { return this.windowState.costWindowToRestore(...a) }
+  /** 给 RemoteService 快照用的额度数字（只有数字与来源；没有数字为 undefined，TK-266）。 */
+  remoteQuota(): ReturnType<QuotaService['usage']['remote']> { return this.quota.usage.remote() }
   openOverviewWindow(...a: Parameters<WindowStateService['openOverviewWindow']>): ReturnType<WindowStateService['openOverviewWindow']> { return this.windowState.openOverviewWindow(...a) }
   setOverviewWindowGeometry(...a: Parameters<WindowStateService['setOverviewWindowGeometry']>): ReturnType<WindowStateService['setOverviewWindowGeometry']> { return this.windowState.setOverviewWindowGeometry(...a) }
   overviewWindowToRestore(...a: Parameters<WindowStateService['overviewWindowToRestore']>): ReturnType<WindowStateService['overviewWindowToRestore']> { return this.windowState.overviewWindowToRestore(...a) }

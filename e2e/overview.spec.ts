@@ -77,6 +77,12 @@ test('菜单「总览」（⇧⌘O）打开独立窗口：列出等你回答、�
   await expect(block.locator('.overview-group', { hasText: '执行中' })).toContainText('总览播种任务')
   await expect(block.locator('.overview-group.tone-warn')).toContainText('停滞')
   await overview.screenshot({ path: screenshotPath('50-overview-window') })
+  // 额度行（TK-266）：e2e 无凭据 provider、无限额事件 → 显示「额度未接入」
+  const quota = overview.locator('[data-testid="overview-quota"]')
+  await expect(quota).toBeVisible()
+  await expect(quota).toHaveAttribute('data-source', 'none')
+  await expect(quota.locator('[data-testid="quota-fallback"]')).toContainText('额度未接入')
+  await overview.screenshot({ path: screenshotPath('55-overview-quota') })
 })
 
 test('重复触发只聚焦，不新开窗口；主窗口左栏「总览」按钮同样只聚焦', async () => {

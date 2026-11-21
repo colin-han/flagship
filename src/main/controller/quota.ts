@@ -4,6 +4,7 @@ import { isWorker } from '../../shared/roles'
 import type { QuotaLimit } from '../../shared/quota'
 import { quotaWaitText } from '../../shared/quota'
 import { QuotaEngine, type QuotaFile, type QuotaTarget } from '../quota'
+import { QuotaUsageService } from '../quotaUsage'
 import { writeFileAtomic } from '../store/atomicFile'
 import { resolveProfile } from '../session/envProfile'
 import { createApiErrorReader } from '../session/contextUsage'
@@ -12,17 +13,30 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** QuotaService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type QuotaServiceHost = Pick<AppController, 'contexts' | 'deps' | 'injectorFor'>
+export type QuotaServiceHost = Pick<AppController, 'contexts' | 'deps' | 'injectorFor' | 'overview'>
 
 /** token 限额（TK-224）的 app 侧：把 {@link QuotaEngine} 接到各项目的会话 / 看板 / 注入队列 / 事件时间线。 */
 export class QuotaService {
   readonly engine: QuotaEngine
+  /** Claude 5 小时 / 周额度读数（TK-266）：没有 provider 时显示「额度未接入」，取不到数字退回限额事件 */
+  readonly usage: QuotaUsageService
   private restored = false
 
   constructor(private readonly h: QuotaServiceHost) {
     const file = join(h.deps.paths.dataDir, 'quota.json')
     const readError = h.deps.readApiError ?? createApiErrorReader()
     const ctxOf = (slug: string): ProjectContext | undefined => h.contexts.get(slug)
+    const now = h.deps.quotaClock?.now ?? Date.now
+    this.usage = new QuotaUsageService({
+      ...(h.deps.quotaUsageProvider ? { provider: h.deps.quotaUsageProvider } : {}),
+      now,
+      officialLimit: () => {
+        const l = this.engine.limitOf('official')
+        return l ? { kind: l.kind, ...(l.resetAt === undefined ? {} : { resetsAt: new Date(l.resetAt).toISOString() }) } : undefined
+      },
+      onChange: () => h.overview.changed(),
+      log: (m) => console.error(`[额度] ${m}`)
+    })
     this.engine = new QuotaEngine({
       now: h.deps.quotaClock?.now ?? Date.now,
       setTimer: h.deps.quotaClock?.setTimer ?? ((fn, ms) => setTimeout(fn, ms)),
@@ -84,6 +98,7 @@ export class QuotaService {
       await this.engine.restore()
     }
     await this.engine.scan()
+    void this.usage.refresh() // 额度读数：内部节流（5 分钟），没有 provider 时什么也不做
   }
 
   /** 该项目的某个角色当前所属账号的限额（没有则 undefined）：自动唤醒、派单据此跳过。 */

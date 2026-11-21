@@ -9,7 +9,7 @@ import { errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** OverviewService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type OverviewServiceHost = Pick<AppController, 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'store' | 'taskCycle' | 'windowsOf'>
+export type OverviewServiceHost = Pick<AppController, 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'quota' | 'store' | 'taskCycle' | 'windowsOf'>
 
 /** 状态变化后合并推送的等待时间：同一轮里的多次变化只推一次。 */
 export const OVERVIEW_PUSH_DEBOUNCE_MS = 300
@@ -85,7 +85,8 @@ export class OverviewService {
         })
       )
     }
-    return { projects }
+    void this.h.quota.usage.refresh() // 节流读取；读到新数字后 onChange 会再推送 overviewChanged
+    return { projects, quota: this.h.quota.usage.get() }
   }
 
   /**
