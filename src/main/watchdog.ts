@@ -143,6 +143,8 @@ export class Watchdog {
   }
   private readonly offlineSince = new Map<string, number>()
   private readonly dirtySince = new Map<string, number>()
+  /** 本轮 integrationProblem 判定“reviewer 正在合并”的项目（TK-273）：这些项目的 review 任务不报 task-review-stale，合并时长由 merge-stale 负责 */
+  private readonly mergingProjects = new Set<string>()
   private readonly lastReported = new Map<string, number>()
   /** 当前已显示异常原因的会话（slug:会话名），问题消失时清除 */
   private readonly alerted = new Set<string>()
@@ -376,6 +378,9 @@ export class Watchdog {
         })
         continue
       }
+      // reviewer 正在合并（集成目录有 MERGE_HEAD）：请求显然已收到，不报“久未合并”。当前合并的是哪个任务无法确定
+      // （只知道有 review 任务），所以压掉该项目全部 review 任务；合并时长超限由 merge-stale 报告。合并结束后照常判定。
+      if (this.mergingProjects.has(p.slug)) continue
       const age = this.awake(Date.parse(x.updatedAt), now)
       if (Number.isFinite(age) && age >= t.taskReviewStaleMin * MIN) {
         problems.push({
@@ -544,6 +549,7 @@ export class Watchdog {
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
     const key = `dirty:${p.slug}`
+    this.mergingProjects.delete(p.slug)
     if (!reviewer || !reviewer.cwd || reviewer.status === 'offline' || reviewer.status === 'failed') {
       this.dirtySince.delete(key)
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
@@ -561,6 +567,7 @@ export class Watchdog {
       const reviewTasks = this.deps.tasks ? (await this.deps.tasks(p.slug)).filter((x) => x.status === 'review') : []
       if (reviewTasks.length > 0) {
         this.dirtySince.delete(key)
+        this.mergingProjects.add(p.slug)
         const minutes = Math.floor(this.awake(mergeAt, now) / MIN)
         const taskId = reviewTasks[0].id
         this.deps.setMerging?.(p.slug, reviewer.name, { taskId, minutes })
