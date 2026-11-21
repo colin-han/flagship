@@ -26,7 +26,7 @@ export interface E2eEnv {
   launchEnv: Record<string, string>
 }
 
-/** stub claude 二进制：模拟 app 用到的子命令（--bg / agents --json / stop / attach / -p 探测），从不连网。 */
+/** stub claude 二进制：模拟 app 用到的子命令（--bg / agents --json / stop / attach / -p 探测 / 无参数的交互式信任提示），从不连网。 */
 function stubScript(stateFile: string, countFile: string): string {
   return `#!/bin/bash
 # 端到端测试用的 stub claude（TK-187）：记录启动的后台会话、报告存活列表。
@@ -62,6 +62,28 @@ case "$1" in
     ;;
   -p)
     # 凭据探测（claude -p ping ...）：直接成功
+    ;;
+  "")
+    # 交互式 claude（「去信任」临时终端，TK-254）：模拟 Claude Code 的信任提示；
+    # 选 1 = 接受，像真实 claude 一样把当前目录写进 $HOME/.claude.json（先写临时文件再改名），然后停在会话里等 app 结束它；
+    # 其他 = 拒绝并退出。写 .claude.json 的是这个 stub（代表 Claude Code），app 自己从不写。
+    echo "Do you trust the files in this folder?"
+    echo "$(pwd -P)"
+    echo " 1. Yes, proceed"
+    echo " 2. No, exit"
+    read -r ans
+    if [ "$ans" != "1" ]; then echo "已拒绝"; exit 1; fi
+    cfg="$HOME/.claude.json"
+    dir="$(pwd -P)"
+    entry="\\"$dir\\":{\\"hasTrustDialogAccepted\\":true}"
+    if [ -s "$cfg" ] && grep -q '"projects":{"' "$cfg"; then
+      sed "s|\\"projects\\":{|\\"projects\\":{$entry,|" "$cfg" > "$cfg.tmp"
+    else
+      printf '{"projects":{%s}}' "$entry" > "$cfg.tmp"
+    fi
+    mv "$cfg.tmp" "$cfg"
+    echo "Welcome to Claude Code (stub)"
+    sleep 2147483647
     ;;
   *)
     ;;

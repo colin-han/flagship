@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { commentDraftKey } from '../commentLogic'
@@ -40,6 +41,7 @@ import {
   widthFromPointer,
   widthFromRatio
 } from '../drawerLogic'
+import { CommitCopy, TaskChangesSection } from './TaskChangesSection'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
@@ -180,20 +182,18 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           ref={replyRef}
           rows={4}
           value={draft}
-          placeholder="回复（支持 Markdown，可粘贴图片，Cmd+Enter 发送）"
+          placeholder="回复（支持 Markdown，可粘贴图片，Enter 发送，Shift+Enter 换行）"
           onChange={(e) => att.onTextChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault()
-              void send()
-            }
+            const action = composerKeyAction(composerKeyOf(e), false, draft) // 单行 Enter 发送，多行 ⌘/Ctrl+Enter 发送（TK-255）
+            if (action === 'send' || action === 'swallow') e.preventDefault()
+            if (action === 'send') void send()
           }}
         />
         <div className="drawer-reply-bar">
           {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
-          <button type="button" className="btn primary" disabled={busy || draft.trim() === ''} onClick={() => void send()}>
-            发送
+          <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform())} disabled={busy || draft.trim() === ''} onClick={() => void send()}>
+            发送 <span className="send-hint" data-testid="send-hint">{sendKeyHint(draft, isMacPlatform())}</span>
           </button>
         </div>
       </div>
@@ -302,9 +302,10 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         ) : null}
         <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
         <Field label="发起">{person(t.createdBy)}</Field>
-        {t.mergeCommit ? <Field label="合并提交"><span className="mono">{shortCommit(t.mergeCommit)}</span>{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
+        {t.mergeCommit ? <Field label="合并提交"><CommitCopy hash={t.mergeCommit} short={shortCommit(t.mergeCommit)} />{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
         {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
       </div>
+      <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
       <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
       <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
       <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
@@ -434,7 +435,7 @@ export function ClosedCommentDraft({
   )
 }
 
-/** 留言输入框：草稿存 store（切换不丢，登记重启阻塞），⌘↩ 发送；提交合并后关闭。 */
+/** 留言输入框：草稿存 store（切换不丢，登记重启阻塞），Enter 发送（多行模式 ⌘↩）；提交合并后关闭。 */
 function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const key = commentDraftKey(t.id)
   const draft = useStore((s) => s.drafts[key] ?? '')
@@ -490,20 +491,18 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
         ref={inputRef}
         rows={3}
         value={draft}
-        placeholder={t.status === 'todo' ? '留言（任务尚未认领，认领后送达；Cmd+Enter 发送）' : '留言给负责的 worker（Cmd+Enter 发送）'}
+        placeholder={t.status === 'todo' ? '留言（任务尚未认领，认领后送达；Enter 发送，Shift+Enter 换行）' : '留言给负责的 worker（Enter 发送，Shift+Enter 换行）'}
         onChange={(e) => att.onTextChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing || e.keyCode === 229) return
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault()
-            void send()
-          }
+          const action = composerKeyAction(composerKeyOf(e), false, draft) // 单行 Enter 发送，多行 ⌘/Ctrl+Enter 发送（TK-255）
+          if (action === 'send' || action === 'swallow') e.preventDefault()
+          if (action === 'send') void send()
         }}
       />
       <div className="drawer-reply-bar">
         {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
-        <button type="button" className="btn primary" disabled={busy || draft.trim() === ''} onClick={() => void send()}>
-          留言
+        <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform(), '留言')} disabled={busy || draft.trim() === ''} onClick={() => void send()}>
+          留言 <span className="send-hint" data-testid="send-hint">{sendKeyHint(draft, isMacPlatform())}</span>
         </button>
       </div>
     </div>

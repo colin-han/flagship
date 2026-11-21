@@ -331,6 +331,15 @@ export interface ScreenSnapshot {
   at: number
 }
 
+/** 「去信任」临时终端（TK-254）的启动结果：已信任时不拉起进程。 */
+export type TrustTerminalStart = { trusted: true } | { id: string }
+
+/** 「去信任」临时终端结束：trusted = 结束时仓库已被信任；reason：trusted 检测到信任 / exited 进程自行退出（如拒绝信任）/ closed 用户关闭 */
+export interface TrustTerminalEnd {
+  trusted: boolean
+  reason: 'trusted' | 'exited' | 'closed'
+}
+
 /** dormant（休眠）：空闲满约 60 分钟被 Claude Code 守护进程回收；不是异常，有活时由 app 自动 --resume 唤醒 */
 export type SessionStatus = 'busy' | 'idle' | 'waiting' | 'offline' | 'starting' | 'failed' | 'dormant'
 /** 游离会话（TK-70）：与受管会话同名、但不受 app 管理的后台会话。 */

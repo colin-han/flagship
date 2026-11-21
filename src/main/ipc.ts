@@ -136,6 +136,7 @@ const misdirectHit = z.object({ slug: z.string().min(1).max(100), name: z.string
 const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
 const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
+const trustTerminalId = z.string().regex(/^trust-\d{1,9}$/, '临时终端编号不合法')
 const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
 const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
 const sessionAction = z.enum(['start', 'stop', 'restart', 'restart-fresh', 'wake'])
@@ -172,6 +173,14 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     return c.createProject(e.sender.id, parsed, parse(createProjectOpts, opts ?? undefined, 'opts'))
   })
   handle(IPC.projectPreflight, (_e, req: unknown) => c.projectPreflight(parse(preflightRequest, req, 'req')))
+  handle(IPC.trustTerminalStart, (e, p: unknown, cols: unknown, rows: unknown) =>
+    c.trustTerminals.start(e.sender.id, parse(absPath, p, 'repoPath'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
+  )
+  handle(IPC.trustTerminalWrite, (e, id: unknown, d: unknown) => c.trustTerminals.write(e.sender.id, parse(trustTerminalId, id, 'id'), parse(ptyData, d, 'data')))
+  handle(IPC.trustTerminalResize, (e, id: unknown, cols: unknown, rows: unknown) =>
+    c.trustTerminals.resize(e.sender.id, parse(trustTerminalId, id, 'id'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
+  )
+  handle(IPC.trustTerminalStop, (e, id: unknown) => c.trustTerminals.stop(e.sender.id, parse(trustTerminalId, id, 'id')))
   handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
   handle(IPC.switchProject, (e, slug: unknown) => c.switchProject(e.sender.id, slugArg(slug)))
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
@@ -307,6 +316,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
   handle(IPC.getLoadingState, (e) => c.getLoadingState(e.sender.id))
   handle(IPC.getGitSnapshot, (e) => c.getGitSnapshot(e.sender.id))
+  handle(IPC.getTaskChanges, (e, taskId) => c.getTaskChanges(e.sender.id, z.string().min(1).parse(taskId)))
   handle(IPC.listRepoBranches, (_e, repo: unknown) => c.listRepoBranches(parse(absPath, repo, 'repoPath')))
   handle(IPC.compareGitBranches, (e, dir: unknown, a: unknown, b: unknown) =>
     c.compareGitBranches(e.sender.id, parse(z.string().max(1000).nullable(), dir, 'dir'), parse(z.string().min(1).max(200), a, 'a'), parse(z.string().min(1).max(200), b, 'b'))

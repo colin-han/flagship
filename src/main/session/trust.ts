@@ -20,16 +20,10 @@ async function defaultGitCommonDir(dir: string): Promise<string> {
   return stdout.trim()
 }
 
-/**
- * 只读检查：`dir` 所属主仓库已在 ~/.claude.json 中被信任（worktree 继承主仓库信任）。
- * 永不写 ~/.claude.json。
- */
-export async function ensureTrusted(dir: string, deps: TrustDeps = {}): Promise<void> {
-  const configPath = deps.claudeConfigPath ?? path.join(os.homedir(), '.claude.json')
-  const readFile = deps.readFile ?? ((p: string) => fs.readFile(p, 'utf8'))
+/** 信任判定用的目录：`dir` 所属主仓库的真实路径（worktree 继承主仓库信任）。只读。 */
+export async function trustRoot(dir: string, deps: TrustDeps = {}): Promise<string> {
   const realpath = deps.realpath ?? ((p: string) => fs.realpath(p))
   const gitCommonDir = deps.gitCommonDir ?? defaultGitCommonDir
-
   let commonDir: string
   try {
     commonDir = await gitCommonDir(dir)
@@ -39,12 +33,26 @@ export async function ensureTrusted(dir: string, deps: TrustDeps = {}): Promise<
   if (path.basename(commonDir) !== '.git') {
     throw new Error(`不支持 bare 仓库布局（git common dir：${commonDir}），请使用带工作区的普通仓库`)
   }
-  let repo: string
   try {
-    repo = await realpath(path.dirname(commonDir))
+    return await realpath(path.dirname(commonDir))
   } catch (e) {
     throw new Error(`无法解析主仓库路径 ${path.dirname(commonDir)}：${e instanceof Error ? e.message : String(e)}`, { cause: e })
   }
+}
+
+/** ~/.claude.json 的路径（只读用）。 */
+export function claudeConfigPath(deps: TrustDeps = {}): string {
+  return deps.claudeConfigPath ?? path.join(os.homedir(), '.claude.json')
+}
+
+/**
+ * 只读检查：`dir` 所属主仓库已在 ~/.claude.json 中被信任（worktree 继承主仓库信任）。
+ * 永不写 ~/.claude.json。
+ */
+export async function ensureTrusted(dir: string, deps: TrustDeps = {}): Promise<void> {
+  const configPath = claudeConfigPath(deps)
+  const readFile = deps.readFile ?? ((p: string) => fs.readFile(p, 'utf8'))
+  const repo = await trustRoot(dir, deps)
 
   const hint = `仓库 ${repo} 尚未被 Claude Code 信任：请在 ${repo} 运行一次 \`claude\` 并接受信任提示后重试`
   let raw: string

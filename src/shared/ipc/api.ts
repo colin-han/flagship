@@ -16,7 +16,7 @@ import type { QuestionVersion } from '../discussionLog'
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
-import type { BranchCompare, GitSnapshot } from '../git'
+import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
@@ -46,6 +46,12 @@ export interface FlagshipApi {
   projectPreflight(req: PreflightRequest): Promise<import('../projectPreflight').PreflightItem[]>
   /** 执行用户勾选的修复（建分支 / 补 .gitignore / 生成 CLAUDE.md），不提交不推送；返回逐项结果 */
   projectApplyFixes(req: ApplyFixesRequest): Promise<string[]>
+  /** 「去信任」（TK-254）：在仓库里拉起交互式 claude 的临时终端；已信任则直接返回 trusted、不拉起 */
+  trustTerminalStart(repoPath: string, cols: number, rows: number): Promise<import('../types').TrustTerminalStart>
+  trustTerminalWrite(id: string, data: string): Promise<void>
+  trustTerminalResize(id: string, cols: number, rows: number): Promise<void>
+  /** 关闭临时终端（结束进程）；结果经 onTrustTerminalEnd 推送 */
+  trustTerminalStop(id: string): Promise<void>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>
@@ -119,6 +125,8 @@ export interface FlagshipApi {
   getLoadingState(): Promise<LoadingState | null>
   /** Git 状态段（只读）；发布分支取自项目配置 */
   getGitSnapshot(): Promise<GitSnapshot>
+  /** 任务详情"改动"区块（TK-213）：打开详情时按需取，主进程缓存到分支 / 提交变化；不显示时返回 null */
+  getTaskChanges(taskId: string): Promise<TaskChanges | null>
   /** 仓库的本地与远端分支名（新项目表单 / 项目设置里选择发布分支） */
   listRepoBranches(repoPath: string): Promise<string[]>
   /** dir 为 null 时在项目仓库里比较；否则必须是项目的会话 worktree */
@@ -280,6 +288,9 @@ export interface FlagshipApi {
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe
   onPtyData(cb: (name: string, chunk: string) => void): Unsubscribe
+  onTrustTerminalData(cb: (id: string, chunk: string) => void): Unsubscribe
+  /** 临时终端结束（检测到信任 / 进程退出 / 用户关闭），进程已清理 */
+  onTrustTerminalEnd(cb: (id: string, end: import('../types').TrustTerminalEnd) => void): Unsubscribe
   onBoardChanged(cb: () => void): Unsubscribe
   onAppError(cb: (message: string) => void): Unsubscribe
   /** 本窗口打开（或切换到）项目后推送；不会推送其他窗口的项目变化。 */

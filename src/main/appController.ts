@@ -1,6 +1,9 @@
 import { cpus, loadavg } from 'node:os'
 import { stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { watch } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { TrustTerminalService } from './project/trustTerminal'
+import { claudeConfigPath, ensureTrusted, trustRoot } from './session/trust'
 import { IPC_PUSH } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
 
@@ -99,6 +102,8 @@ export class AppController {
   readonly overview: OverviewService
   readonly contexts_: ContextFactory
   readonly ptyHub: PtyHub
+  /** 「去信任」临时终端（TK-254） */
+  readonly trustTerminals: TrustTerminalService
   readonly store: ProjectStore
   readonly stateFile: string
   readonly contexts = new Map<string, ProjectContext>()
@@ -256,7 +261,8 @@ export class AppController {
       onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
     })
     this.watchdog = new Watchdog({
-      ...(deps.watchdogNow ? { now: deps.watchdogNow } : {}),
+      // 注入了假时钟（测试）就不做休眠检测；真实运行用单调时钟（休眠时不前进）与墙钟之差算休眠时长（TK-256）
+      ...(deps.watchdogNow ? { now: deps.watchdogNow } : { monotonic: () => performance.now() }),
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
         [...this.contexts.values()]
@@ -312,6 +318,28 @@ export class AppController {
       }
       ctx?.injectors.get(name)?.flush()
       this.terminals.flushPendingWrites(name)
+    })
+    this.trustTerminals = new TrustTerminalService({
+      resolveRoot: (dir) => trustRoot(dir),
+      isTrusted: async (root) => {
+        try {
+          await (this.deps.session?.ensureTrusted ?? ((d) => ensureTrusted(d)))(root)
+          return true
+        } catch {
+          return false
+        }
+      },
+      spawn: (cwd, cols, rows) => this.claudeRuntime.spawnTrust(cwd, cols, rows),
+      watchConfig: (onChange) => {
+        // 监视所在目录：claude 可能以"写临时文件再改名"的方式更新 ~/.claude.json
+        const file = claudeConfigPath()
+        const w = watch(dirname(file), (_ev, name) => {
+          if (name === null || name === basename(file)) onChange()
+        })
+        return () => w.close()
+      },
+      onData: (windowId, id, chunk) => this.deps.host.send(windowId, IPC_PUSH.trustTerminalData, id, chunk),
+      onEnd: (windowId, id, end) => this.deps.host.send(windowId, IPC_PUSH.trustTerminalEnd, id, end)
     })
     for (const w of sessionEnv.warnings) this.reportAppError(w)
   }
@@ -453,6 +481,7 @@ export class AppController {
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.lifecycle.deactivate(ctx)
     this.ptyHub.dispose()
+    this.trustTerminals.dispose()
   }
 
   /** dispose 之后再等后台还没结束的加锁写入（events 追加等）收尾：测试删除数据目录前必须等它（TK-142）。 */
@@ -555,6 +584,7 @@ export class AppController {
   setTaskBlocked(...a: Parameters<ReleaseGitService['setTaskBlocked']>): ReturnType<ReleaseGitService['setTaskBlocked']> { return this.releaseGit.setTaskBlocked(...a) }
   addTaskComment(...a: Parameters<ReleaseGitService['addTaskComment']>): ReturnType<ReleaseGitService['addTaskComment']> { return this.releaseGit.addTaskComment(...a) }
   gitDeps(...a: Parameters<ReleaseGitService['gitDeps']>): ReturnType<ReleaseGitService['gitDeps']> { return this.releaseGit.gitDeps(...a) }
+  getTaskChanges(...a: Parameters<ReleaseGitService['getTaskChanges']>): ReturnType<ReleaseGitService['getTaskChanges']> { return this.releaseGit.getTaskChanges(...a) }
   getGitSnapshot(...a: Parameters<ReleaseGitService['getGitSnapshot']>): ReturnType<ReleaseGitService['getGitSnapshot']> { return this.releaseGit.getGitSnapshot(...a) }
   listRepoBranches(...a: Parameters<ReleaseGitService['listRepoBranches']>): ReturnType<ReleaseGitService['listRepoBranches']> { return this.releaseGit.listRepoBranches(...a) }
   compareGitBranches(...a: Parameters<ReleaseGitService['compareGitBranches']>): ReturnType<ReleaseGitService['compareGitBranches']> { return this.releaseGit.compareGitBranches(...a) }
@@ -651,5 +681,8 @@ export class AppController {
   setProjectArchived(...a: Parameters<ProjectLifecycleService['setProjectArchived']>): ReturnType<ProjectLifecycleService['setProjectArchived']> { return this.lifecycle.setProjectArchived(...a) }
   deleteProject(...a: Parameters<ProjectLifecycleService['deleteProject']>): ReturnType<ProjectLifecycleService['deleteProject']> { return this.lifecycle.deleteProject(...a) }
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }
-  windowClosed(...a: Parameters<ProjectLifecycleService['windowClosed']>): ReturnType<ProjectLifecycleService['windowClosed']> { return this.lifecycle.windowClosed(...a) }
+  windowClosed(...a: Parameters<ProjectLifecycleService['windowClosed']>): ReturnType<ProjectLifecycleService['windowClosed']> {
+    this.trustTerminals.windowClosed(a[0])
+    return this.lifecycle.windowClosed(...a)
+  }
 }

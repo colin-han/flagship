@@ -255,6 +255,50 @@ test('分诊转发标记固定靠最右（TK-241）：分诊中 / 已转发 / @ 
   }
 })
 
+test('输入框按键规则（TK-255）：Enter 发送；Shift+Enter 换行进入多行模式（Enter 换行、⌘Enter 发送）；按钮图标随模式变化', async () => {
+  const { window } = cur()
+  const ta = window.locator('.composer textarea')
+  const hint = window.locator('.composer [data-testid="send-hint"]')
+  const sendBtn = window.locator('.composer button.btn.primary')
+  await ta.click()
+  // 单行模式：图标 ↵；空内容 Enter 不发送也不换行
+  await expect(hint).toHaveText('↵')
+  await ta.press('Enter')
+  await expect(ta).toHaveValue('')
+  await window.screenshot({ path: screenshotPath('43-send-key-single') })
+  // Enter 发送
+  await ta.fill('TK255 单行回车发送')
+  await expect(sendBtn).toHaveAttribute('title', /Enter 发送，Shift\+Enter 换行/)
+  await ta.press('Enter')
+  await expect(window.locator('.event.ev-user', { hasText: 'TK255 单行回车发送' })).toBeVisible()
+  await expect(ta).toHaveValue('')
+  // Shift+Enter 换行并进入多行模式：图标 ⌘↵（非 mac 为 Ctrl↵），Enter 继续换行而不是发送
+  await ta.fill('TK255 多行第一行')
+  await ta.press('Shift+Enter')
+  await expect(ta).toHaveValue('TK255 多行第一行\n')
+  await expect(hint).toHaveText(/^(⌘|Ctrl)↵$/)
+  await ta.pressSequentially('第二行')
+  await ta.press('Enter')
+  await ta.pressSequentially('第三行')
+  await expect(ta).toHaveValue('TK255 多行第一行\n第二行\n第三行')
+  await expect(window.locator('.event.ev-user', { hasText: 'TK255 多行第一行' })).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('44-send-key-multiline') })
+  // ⌘Enter 发送（Meta 在 mac；其他平台 Ctrl）；发送后回到单行模式
+  await ta.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter')
+  await expect(window.locator('.event.ev-user', { hasText: 'TK255 多行第一行' })).toBeVisible()
+  await expect(ta).toHaveValue('')
+  await expect(hint).toHaveText('↵')
+  // 粘贴 / 填入多行文本直接是多行模式：Enter 不发送
+  await ta.fill('粘贴的第一行\n粘贴的第二行')
+  await expect(hint).toHaveText(/^(⌘|Ctrl)↵$/)
+  await ta.press('Enter')
+  await expect(ta).toHaveValue('粘贴的第一行\n粘贴的第二行\n')
+  // 删光换行回到单行模式
+  await ta.fill('只剩一行')
+  await expect(hint).toHaveText('↵')
+  await ta.fill('')
+})
+
 test('新建第二个项目 Beta（新窗口）', async () => {
   await ensureAlpha()
   const win2 = await createBetaWindow()

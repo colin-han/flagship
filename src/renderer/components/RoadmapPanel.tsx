@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import type { Phase } from '@shared/types'
 import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@shared/phases'
 import { useStore } from '../store'
@@ -328,7 +329,7 @@ export function RoadmapPanel(): React.JSX.Element {
 const ROADMAP_DRAFT_KEY = 'roadmap'
 
 /**
- * Roadmap 面板输入框（TK-233）：和讨论回复框同一套（Cmd+Enter 发送、粘贴图片、草稿存 store 不丢）。
+ * Roadmap 面板输入框（TK-233）：和讨论回复框同一套（Enter 发送 / 多行 ⌘Enter、粘贴图片、草稿存 store 不丢）。
  * 发给 architect：选了阶段首行 `[关于阶段 P-n]`，否则 `[关于 Roadmap]`；下方显示最近的往来与 architect 回执。
  */
 function RoadmapInput({ phase, onClearPhase }: { phase: string | undefined; onClearPhase(): void }): React.JSX.Element {
@@ -387,21 +388,19 @@ function RoadmapInput({ phase, onClearPhase }: { phase: string | undefined; onCl
         ref={ref}
         rows={3}
         value={draft}
-        placeholder="让 architect 调整路线图，例如「给 P-2 增加一个验证条件」「P-2 和 P-3 合并」（可粘贴图片，Cmd+Enter 发送）"
+        placeholder="让 architect 调整路线图，例如「给 P-2 增加一个验证条件」「P-2 和 P-3 合并」（可粘贴图片，Enter 发送，Shift+Enter 换行）"
         onChange={(e) => att.onTextChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing || e.keyCode === 229) return
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault()
-            void send()
-          }
+          const action = composerKeyAction(composerKeyOf(e), false, draft) // 单行 Enter 发送，多行 ⌘/Ctrl+Enter 发送（TK-255）
+          if (action === 'send' || action === 'swallow') e.preventDefault()
+          if (action === 'send') void send()
         }}
         data-testid="roadmap-textarea"
       />
       <div className="drawer-reply-bar">
         {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
-        <button type="button" className="btn primary" disabled={busy || draft.trim() === ''} onClick={() => void send()} data-testid="roadmap-send">
-          发送
+        <button type="button" className="btn primary" disabled={busy || draft.trim() === ''} onClick={() => void send()} title={sendButtonTitle(draft, isMacPlatform())} data-testid="roadmap-send">
+          发送 <span className="send-hint">{sendKeyHint(draft, isMacPlatform())}</span>
         </button>
       </div>
     </div>
