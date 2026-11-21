@@ -109,6 +109,15 @@ if [ -d "$DEST" ]; then
 fi
 ditto "$APP" "$DEST"
 phase_done "安装"
+# 刷新图标缓存：先 mv 旧包再 ditto 新包，LaunchServices / Dock 仍会沿用缓存的旧图标。
+# touch 更新包的修改时间，再用 lsregister 重新登记；都不需要 sudo，失败一律忽略；不 killall Dock。
+LSREGISTER="${FLAGSHIP_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
+touch "$DEST" 2>/dev/null || true
+if [ -x "$LSREGISTER" ] && "$LSREGISTER" -f "$DEST" >/dev/null 2>&1; then
+  echo "[install] 已刷新图标注册（touch + lsregister）：$DEST"
+else
+  echo "[install] 跳过图标注册（lsregister 不可用或执行失败，不影响安装）"
+fi
 # 未签名应用：去掉隔离属性，避免 Gatekeeper 拦截
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 
