@@ -584,6 +584,7 @@ export class AppController {
   setTaskBlocked(...a: Parameters<ReleaseGitService['setTaskBlocked']>): ReturnType<ReleaseGitService['setTaskBlocked']> { return this.releaseGit.setTaskBlocked(...a) }
   addTaskComment(...a: Parameters<ReleaseGitService['addTaskComment']>): ReturnType<ReleaseGitService['addTaskComment']> { return this.releaseGit.addTaskComment(...a) }
   gitDeps(...a: Parameters<ReleaseGitService['gitDeps']>): ReturnType<ReleaseGitService['gitDeps']> { return this.releaseGit.gitDeps(...a) }
+  getTaskChanges(...a: Parameters<ReleaseGitService['getTaskChanges']>): ReturnType<ReleaseGitService['getTaskChanges']> { return this.releaseGit.getTaskChanges(...a) }
   getGitSnapshot(...a: Parameters<ReleaseGitService['getGitSnapshot']>): ReturnType<ReleaseGitService['getGitSnapshot']> { return this.releaseGit.getGitSnapshot(...a) }
   listRepoBranches(...a: Parameters<ReleaseGitService['listRepoBranches']>): ReturnType<ReleaseGitService['listRepoBranches']> { return this.releaseGit.listRepoBranches(...a) }
   compareGitBranches(...a: Parameters<ReleaseGitService['compareGitBranches']>): ReturnType<ReleaseGitService['compareGitBranches']> { return this.releaseGit.compareGitBranches(...a) }

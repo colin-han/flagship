@@ -46,6 +46,7 @@ export const IPC = {
   getCurrentProject: 'flagship:getCurrentProject',
   getLoadingState: 'flagship:getLoadingState',
   getGitSnapshot: 'flagship:getGitSnapshot',
+  getTaskChanges: 'flagship:getTaskChanges',
   listRepoBranches: 'flagship:listRepoBranches',
   compareGitBranches: 'flagship:compareGitBranches',
   gitFetch: 'flagship:gitFetch',

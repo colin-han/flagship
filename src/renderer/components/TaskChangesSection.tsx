@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react'
+import { TASK_CHANGES_FOLD, type TaskChanges } from '../../shared/git'
+
+/** 复制完整哈希的按钮（点击后短暂显示"已复制"）。 */
+export function CommitCopy({ hash, short }: { hash: string; short: string }): React.JSX.Element {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      className="mono commit-copy"
+      title={`${hash}（点击复制完整哈希）`}
+      onClick={() => {
+        void navigator.clipboard
+          .writeText(hash)
+          .then(() => {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          })
+          .catch(() => undefined)
+      }}
+    >
+      {copied ? '已复制' : short}
+    </button>
+  )
+}
+
+/** 摘要行文案：分支改动带提交数，合并提交只有文件数。 */
+export function changesSummary(c: TaskChanges): string {
+  const files = `${c.files.length} 个文件`
+  const lines = `+${c.added} −${c.removed}`
+  return c.kind === 'branch' ? `${c.commits ?? 0} 个提交 · ${files} · ${lines}` : `${files} · ${lines}`
+}
+
+/** 默认只显示前 TASK_CHANGES_FOLD 个文件，expanded 时全部。 */
+export function visibleFiles(c: TaskChanges, expanded: boolean): TaskChanges['files'] {
+  return expanded ? c.files : c.files.slice(0, TASK_CHANGES_FOLD)
+}
+
+/** 纯展示：data 为 undefined = 加载中。 */
+export function TaskChangesView({ data, expanded, onToggle }: { data: TaskChanges | undefined; expanded: boolean; onToggle: () => void }): React.JSX.Element {
+  const title = data?.kind === 'merge' ? '合并提交的改动' : '分支改动'
+  return (
+    <div className="drawer-review-note task-changes" data-testid="task-changes">
+      <div className="field-label">{title}</div>
+      {data === undefined ? (
+        <div className="hint">加载中…</div>
+      ) : data.error ? (
+        <div className="hint">无法读取改动：{data.error}</div>
+      ) : data.files.length === 0 ? (
+        <div className="hint">{data.kind === 'branch' ? '分支相对主工作分支暂无改动' : '合并提交没有文件改动'}</div>
+      ) : (
+        <>
+          <div className="hint">{changesSummary(data)}</div>
+          <ul className="task-changes-files">
+            {visibleFiles(data, expanded).map((f) => (
+              <li key={f.path}>
+                <span className="mono task-changes-path" title={f.path}>{f.path}</span>
+                <span className="task-changes-stat mono">
+                  {f.added === null ? '二进制' : <><span className="stat-add">+{f.added}</span> <span className="stat-del">−{f.removed}</span></>}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {data.files.length > TASK_CHANGES_FOLD ? (
+            <button type="button" className="btn small" onClick={onToggle}>
+              {expanded ? '收起' : `展开全部 ${data.files.length} 个文件`}
+            </button>
+          ) : null}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** 任务详情"改动"区块：打开详情时才向主进程取一次（主进程缓存到分支 / 提交变化），不轮询。 */
+export function TaskChangesSection({ taskId, status, branch, mergeCommit, version }: { taskId: string; status: string; branch?: string; mergeCommit?: string; version: string }): React.JSX.Element | null {
+  const [state, setState] = useState<{ key: string; data: TaskChanges | null } | undefined>()
+  const [expandedFor, setExpandedFor] = useState<string | undefined>()
+  const key = `${taskId}|${status}|${branch ?? ''}|${mergeCommit ?? ''}|${version}`
+  useEffect(() => {
+    let alive = true
+    void window.flagship
+      .getTaskChanges(taskId)
+      .then((data) => alive && setState({ key, data }))
+      .catch(() => alive && setState({ key, data: null }))
+    return () => {
+      alive = false
+    }
+  }, [taskId, key])
+  if (!branch && !mergeCommit) return null
+  if (state && state.key === key && state.data === null) return null
+  const data = state?.data ?? undefined
+  return <TaskChangesView data={data} expanded={expandedFor === taskId} onToggle={() => setExpandedFor((v) => (v === taskId ? undefined : taskId))} />
+}

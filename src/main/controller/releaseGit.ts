@@ -4,7 +4,8 @@ import { checkReleases } from '../project/releaseTracking'
 import { effectiveReleaseBranch } from '../../shared/release'
 import { DELIVERY_PENDING, deliveredTo, userCommentMessage } from '../../shared/comments'
 import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from '../git/gitStatus'
-import type { BranchCompare, GitSnapshot } from '../../shared/git'
+import type { BranchCompare, GitSnapshot, TaskChanges } from '../../shared/git'
+import { getTaskChanges, taskChangesKey } from '../git/taskChanges'
 
 import { GIT_CACHE_MS, USER, errMsg } from './constants'
 import type { ProjectContext, WindowId } from './types'
@@ -19,6 +20,8 @@ export class ReleaseGitService {
   releasedTimer: ReturnType<typeof setInterval> | undefined
   /** 项目 → 上次自动 fetch 的时间 */
   private readonly lastAutoFetch = new Map<string, number>()
+  /** 项目:任务 → 改动摘要缓存（TK-213） */
+  private readonly changesCache = new Map<string, { key: string; value: TaskChanges }>()
 
   /** 定期检查已合并任务是否已发布（约 15 秒，只检查 merged 任务，开销小）。 */
   startReleasedChecks(): void {
@@ -134,6 +137,25 @@ export class ReleaseGitService {
         cwd: ctx.sessions.list().find((r) => r.role === s.role)?.cwd ?? ''
       }))
     return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions, cacheMs: GIT_CACHE_MS }, this.gitDeps())
+  }
+
+  /** 任务改动摘要（TK-213）：按任务缓存到分支 / 合并提交变化；git 只读，打开详情时才取。 */
+  async getTaskChanges(windowId: WindowId, taskId: string): Promise<TaskChanges | null> {
+    const ctx = this.h.requireBound(windowId)
+    const task = await ctx.board.getTask(taskId)
+    const input = { repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, status: task.status, branch: task.branch, mergeCommit: task.mergeCommit }
+    const run = this.gitDeps()?.run
+    const key = await taskChangesKey(input, run)
+    if (key === null) return null
+    const cacheKey = `${ctx.cfg.slug}:${taskId}`
+    const hit = this.changesCache.get(cacheKey)
+    if (hit?.key === key) return hit.value
+    const value = await getTaskChanges(input, run)
+    if (value && !value.error) {
+      this.changesCache.set(cacheKey, { key, value })
+      if (this.changesCache.size > 200) this.changesCache.delete(this.changesCache.keys().next().value as string)
+    }
+    return value
   }
 
   async listRepoBranches(repoPath: string): Promise<string[]> {

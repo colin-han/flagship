@@ -16,7 +16,7 @@ import type { QuestionVersion } from '../discussionLog'
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
-import type { BranchCompare, GitSnapshot } from '../git'
+import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
@@ -125,6 +125,8 @@ export interface FlagshipApi {
   getLoadingState(): Promise<LoadingState | null>
   /** Git 状态段（只读）；发布分支取自项目配置 */
   getGitSnapshot(): Promise<GitSnapshot>
+  /** 任务详情"改动"区块（TK-213）：打开详情时按需取，主进程缓存到分支 / 提交变化；不显示时返回 null */
+  getTaskChanges(taskId: string): Promise<TaskChanges | null>
   /** 仓库的本地与远端分支名（新项目表单 / 项目设置里选择发布分支） */
   listRepoBranches(repoPath: string): Promise<string[]>
   /** dir 为 null 时在项目仓库里比较；否则必须是项目的会话 worktree */

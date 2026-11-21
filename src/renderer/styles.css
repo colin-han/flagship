@@ -945,3 +945,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .event.search-hit { box-shadow: inset 3px 0 0 rgba(255, 200, 60, 0.55); }
 .event.search-current { box-shadow: inset 3px 0 0 #ffc83c; background: rgba(255, 200, 60, 0.1); }
 .event mark { background: rgba(255, 200, 60, 0.45); color: inherit; border-radius: 2px; }
+.commit-copy { background: none; border: none; padding: 0; color: inherit; cursor: pointer; text-decoration: underline dotted; }
+.task-changes-files { list-style: none; margin: 4px 0; padding: 0; font-size: 12px; }
+.task-changes-files li { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; }
+.task-changes-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-changes-stat { flex: none; color: var(--muted, #888); }
+.task-changes .stat-add { color: #2da44e; }
+.task-changes .stat-del { color: #cf222e; }

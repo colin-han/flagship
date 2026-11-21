@@ -96,3 +96,28 @@ export interface GitSnapshot {
 export const GIT_TIMEOUT_MS = 5000
 /** 提交列表上限。 */
 export const GIT_COMMIT_LIMIT = 50
+
+/** 任务改动摘要中的一个文件（git diff --numstat 一行）。二进制文件 added / removed 为 null。 */
+export interface TaskChangeFile {
+  path: string
+  added: number | null
+  removed: number | null
+}
+
+/** 任务详情"改动"区块的数据（TK-213）。 */
+export interface TaskChanges {
+  /** branch = 任务分支相对主工作分支；merge = 合并提交相对第一父 */
+  kind: 'branch' | 'merge'
+  /** branch：分支独有提交数 */
+  commits?: number
+  files: TaskChangeFile[]
+  added: number
+  removed: number
+  /** merge：完整合并提交哈希 */
+  mergeCommit?: string
+  /** 取不到时的原因（分支已删除、提交不存在等）；有 error 时 files 为空 */
+  error?: string
+}
+
+/** "改动"区块默认显示的文件数，超出折叠。 */
+export const TASK_CHANGES_FOLD = 20
