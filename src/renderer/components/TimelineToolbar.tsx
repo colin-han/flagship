@@ -1,4 +1,4 @@
-import { forwardRef, useState } from 'react'
+import { forwardRef, useEffect, useRef, useState } from 'react'
 import { CATEGORY_LABEL, EVENT_CATEGORIES, isFilterActive, type EventCategory, type TimelineFilter } from '../timelineView'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 
@@ -21,11 +21,54 @@ function toggle<T>(set: ReadonlySet<T>, v: T): Set<T> {
   return next
 }
 
+
+/** 下拉过滤按钮：点开弹出多选项；点外部或 Esc 关闭。有选中项时显示数量并高亮。 */
+function FilterDropdown({ label, testId, count, children }: { label: string; testId: string; count: number; children: React.ReactNode }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+  return (
+    <div className="timeline-dd" ref={ref}>
+      <button
+        type="button"
+        className={`btn small timeline-dd-btn${count > 0 ? ' primary' : ''}`}
+        data-testid={`${testId}-toggle`}
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => setOpen((o) => !o)}
+      >
+        {label}
+        {count > 0 ? ` · ${count}` : ''} ▾
+      </button>
+      {open ? (
+        <div className="timeline-dd-menu timeline-filter" data-testid={testId} role="group" aria-label={label}>
+          {children}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 /** 主入口时间线工具条（TK-212）：搜索（↩ / ⇧↩、↓ / ↑ 跳转命中，Esc 清空）与按会话 / 类型过滤（可组合，一键清除）。 */
 export const TimelineToolbar = forwardRef<HTMLInputElement, Props>(function TimelineToolbar({ query, onQuery, hits, current, onStep, filter, onFilter, actors }, ref) {
-  const [filterOpen, setFilterOpen] = useState(false)
   const active = isFilterActive(filter)
-  const nFilters = filter.actors.size + filter.categories.size
   return (
     <div className="timeline-toolbar" data-testid="timeline-toolbar">
       <div className="timeline-toolbar-row">
@@ -62,37 +105,29 @@ export const TimelineToolbar = forwardRef<HTMLInputElement, Props>(function Time
             </button>
           </>
         ) : null}
-        <button type="button" className={`btn small${active ? ' primary' : ''}`} data-testid="timeline-filter-toggle" aria-expanded={filterOpen} onClick={() => setFilterOpen((o) => !o)}>
-          过滤{active ? `（${nFilters}）` : ''}
-        </button>
+        <FilterDropdown label="类型" testId="timeline-filter-category" count={filter.categories.size}>
+          {EVENT_CATEGORIES.map((c: EventCategory) => (
+            <label key={c} className={`chip${filter.categories.has(c) ? ' on' : ''}`}>
+              <input type="checkbox" checked={filter.categories.has(c)} onChange={() => onFilter({ ...filter, categories: toggle(filter.categories, c) })} />
+              {CATEGORY_LABEL[c]}
+            </label>
+          ))}
+        </FilterDropdown>
+        <FilterDropdown label="会话" testId="timeline-filter-actor" count={filter.actors.size}>
+          {actors.length === 0 ? <span className="hint">暂无会话</span> : null}
+          {actors.map((a) => (
+            <label key={a} className={`chip${filter.actors.has(a) ? ' on' : ''}`}>
+              <input type="checkbox" checked={filter.actors.has(a)} onChange={() => onFilter({ ...filter, actors: toggle(filter.actors, a) })} />
+              {a}
+            </label>
+          ))}
+        </FilterDropdown>
         {active ? (
           <button type="button" className="btn small" data-testid="timeline-filter-clear" onClick={() => onFilter({ actors: new Set(), categories: new Set() })}>
             清除过滤
           </button>
         ) : null}
       </div>
-      {filterOpen ? (
-        <div className="timeline-filter" data-testid="timeline-filter">
-          <div className="timeline-filter-line">
-            <span className="timeline-filter-label">类型</span>
-            {EVENT_CATEGORIES.map((c: EventCategory) => (
-              <label key={c} className={`chip${filter.categories.has(c) ? ' on' : ''}`}>
-                <input type="checkbox" checked={filter.categories.has(c)} onChange={() => onFilter({ ...filter, categories: toggle(filter.categories, c) })} />
-                {CATEGORY_LABEL[c]}
-              </label>
-            ))}
-          </div>
-          <div className="timeline-filter-line">
-            <span className="timeline-filter-label">会话</span>
-            {actors.map((a) => (
-              <label key={a} className={`chip${filter.actors.has(a) ? ' on' : ''}`}>
-                <input type="checkbox" checked={filter.actors.has(a)} onChange={() => onFilter({ ...filter, actors: toggle(filter.actors, a) })} />
-                {a}
-              </label>
-            ))}
-          </div>
-        </div>
-      ) : null}
     </div>
   )
 })
