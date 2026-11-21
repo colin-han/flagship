@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
-import { ROADMAP_REF } from './components/labels'
+import { isRoadmapRef, ROADMAP_REF } from './components/labels'
 import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
 
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
@@ -38,7 +38,7 @@ export function useGlobalShortcuts(): void {
         e.stopPropagation()
         const st = useStore.getState()
         if (st.currentSlug === null) return
-        if (st.detailRef === ROADMAP_REF) st.closeDetail()
+        if (isRoadmapRef(st.detailRef)) st.closeDetail()
         else st.openDetail(ROADMAP_REF)
         return
       }

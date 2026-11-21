@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import type { Phase } from '@shared/types'
 import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@shared/phases'
@@ -7,7 +7,7 @@ import { completionPrompt, phaseActions, progressPercent, reorderPatches, roadma
 import { AttachmentStrip } from './Attachments'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { TASK_STATUS_LABEL } from './labels'
+import { PHASE_REF_RE, TASK_STATUS_LABEL } from './labels'
 import { Markdown } from './Markdown'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -83,6 +83,16 @@ function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: 
   const refreshBoard = useStore((s) => s.refreshBoard)
   const openDetail = useStore((s) => s.openDetail)
   const [open, setOpen] = useState(phase.status === 'active')
+  const cardRef = useRef<HTMLDivElement>(null)
+  // 被选中（含从总览点进来）：展开并滚动到可见位置。渲染期调整状态（官方推荐写法），不在 effect 里 setState。
+  const [prevSelected, setPrevSelected] = useState(selected)
+  if (prevSelected !== selected) {
+    setPrevSelected(selected)
+    if (selected) setOpen(true)
+  }
+  useEffect(() => {
+    if (selected) cardRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [selected])
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -111,7 +121,7 @@ function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: 
     })
 
   return (
-    <div className={`phase-card phase-${phase.status}`} data-testid={`phase-${phase.id}`}>
+    <div ref={cardRef} className={`phase-card phase-${phase.status}`} data-testid={`phase-${phase.id}`}>
       <div className="phase-head">
         <button type="button" className="phase-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="caret">{open ? '▾' : '▸'}</span>
@@ -266,7 +276,14 @@ export function RoadmapPanel(): React.JSX.Element {
   const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [selectedPhase, setSelectedPhase] = useState<string | undefined>()
+  const detailRef = useStore((s) => s.detailRef)
+  const [selectedPhase, setSelectedPhase] = useState<string | undefined>(() => (detailRef && PHASE_REF_RE.test(detailRef) ? detailRef : undefined))
+  // 从总览跳来的 P-n：已经打开的面板也要跟着选中那个阶段（TK-258）。渲染期调整状态，不在 effect 里 setState。
+  const [prevDetailRef, setPrevDetailRef] = useState(detailRef)
+  if (prevDetailRef !== detailRef) {
+    setPrevDetailRef(detailRef)
+    if (detailRef && PHASE_REF_RE.test(detailRef)) setSelectedPhase(detailRef)
+  }
   const sorted = sortPhases(phases)
   const prompt = completionPrompt(tasks, phases)
 

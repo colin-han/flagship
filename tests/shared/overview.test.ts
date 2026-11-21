@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { attentionCount, buildOverviewProject, formatWait, NOT_RUNNING_REASON, sessionProblem, sortOverview, watcherProblem, type OverviewInput } from '../../src/shared/overview'
-import type { Discussion, SessionRuntime, Task } from '../../src/shared/types'
+import { attentionCount, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sessionProblem, sortOverview, watcherProblem, type OverviewInput } from '../../src/shared/overview'
+import type { Discussion, Phase, SessionRuntime, Task } from '../../src/shared/types'
 import type { WatcherView } from '../../src/shared/watcher'
 
 const disc = (id: string, status: Discussion['status'], updatedAt = '2026-11-20T10:00:00.000Z'): Discussion => ({ id, title: `讨论 ${id}`, status, createdBy: 'a', subscribers: [], linkedDocs: [], createdAt: updatedAt, updatedAt, body: '' })
@@ -88,5 +88,50 @@ describe('辅助函数', () => {
     expect(formatWait(3 * 3_600_000)).toBe('3 小时')
     expect(formatWait(50 * 3_600_000)).toBe('2 天')
     expect(formatWait(-1)).toBe('0 分钟')
+  })
+})
+
+describe('Roadmap 进度（TK-258）', () => {
+  const phase = (id: string, status: Phase['status'], order: number, title = `阶段 ${id}`): Phase => ({ id, title, status, order, goal: '' }) as Phase
+  const phases = [phase('P-3', 'planned', 3), phase('P-1', 'done', 1), phase('P-2', 'active', 2), phase('P-9', 'archived', 0)]
+  const tasks = [
+    task('TK-1', 'merged', { phase: 'P-1' }),
+    task('TK-2', 'merged', { phase: 'P-2' }),
+    task('TK-3', 'cancelled', { phase: 'P-2' }),
+    task('TK-4', 'in_progress', { phase: 'P-2' }),
+    task('TK-5', 'todo', { phase: 'P-2' }),
+    task('TK-6', 'merged') // 随时通道：不计入任何阶段
+  ]
+
+  it('按 order 排序，不含 archived；进度 = 已收尾 / 总数（含 cancelled 收尾）', () => {
+    expect(buildRoadmap(phases, tasks)).toEqual([
+      { id: 'P-1', title: '阶段 P-1', status: 'done', finished: 1, total: 1 },
+      { id: 'P-2', title: '阶段 P-2', status: 'active', finished: 2, total: 4 },
+      { id: 'P-3', title: '阶段 P-3', status: 'planned', finished: 0, total: 0 }
+    ])
+  })
+
+  it('order 相同按编号数字排序（P-2 在 P-10 前）', () => {
+    expect(buildRoadmap([phase('P-10', 'planned', 5), phase('P-2', 'planned', 5)], []).map((p) => p.id)).toEqual(['P-2', 'P-10'])
+  })
+
+  it('buildOverviewProject 带上 roadmap；已关闭的项目同样有；没有阶段为空数组', () => {
+    expect(buildOverviewProject(input({ phases, tasks })).roadmap.map((p) => p.id)).toEqual(['P-1', 'P-2', 'P-3'])
+    expect(buildOverviewProject(input({ loaded: false, phases, tasks })).roadmap).toHaveLength(3)
+    expect(buildOverviewProject(input()).roadmap).toEqual([])
+    expect(buildOverviewProject(input({ phases: [phase('P-1', 'archived', 1)] })).roadmap).toEqual([])
+  })
+
+  it('摘要：有进行中阶段写当前进度与已完成数；没有则只写总数', () => {
+    expect(roadmapSummary(buildRoadmap(phases, tasks))).toBe('P-2 进行中 · 2/4 · 共 3 阶段，已完成 1')
+    expect(roadmapSummary(buildRoadmap([phase('P-1', 'done', 1), phase('P-2', 'planned', 2)], []))).toBe('共 2 阶段，已完成 1')
+  })
+
+  it('分段填充：done 满格；active 按比例（无任务为 0）；planned 为空', () => {
+    expect(phaseFill({ status: 'done', finished: 0, total: 0 })).toBe(1)
+    expect(phaseFill({ status: 'active', finished: 1, total: 4 })).toBe(0.25)
+    expect(phaseFill({ status: 'active', finished: 0, total: 0 })).toBe(0)
+    expect(phaseFill({ status: 'active', finished: 5, total: 4 })).toBe(1)
+    expect(phaseFill({ status: 'planned', finished: 0, total: 3 })).toBe(0)
   })
 })

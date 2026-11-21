@@ -236,6 +236,26 @@ button, select, textarea { font: inherit; color: inherit; }
 .overview-project { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .overview-project.state-closed { opacity: 0.75; }
 .overview-project-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* Roadmap 进度条（TK-258）：段首是节点圆点，done 填满、active 部分填充并标「当前」、planned 留空 */
+.overview-roadmap { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; }
+.roadmap-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
+.roadmap-summary-title { color: var(--text-dim); }
+.roadmap-summary-text { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roadmap-track { display: flex; gap: 0; align-items: flex-start; padding-top: 14px; }
+.roadmap-seg { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; background: none; border: none; padding: 0; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.roadmap-line { display: flex; align-items: center; min-width: 0; }
+.roadmap-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--gray); background: var(--bg-panel); box-sizing: border-box; z-index: 1; }
+.roadmap-bar { position: relative; flex: 1; height: 6px; margin-left: -1px; background: var(--bg-active); border: 1px solid var(--border); border-left: none; box-sizing: border-box; }
+.roadmap-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
+.roadmap-now { position: absolute; top: -16px; transform: translateX(-50%); font-size: 10px; color: var(--accent); white-space: nowrap; }
+.roadmap-seg:first-child .roadmap-now { transform: translateX(0); }
+.roadmap-done .roadmap-dot { border-color: var(--green); background: var(--green); }
+.roadmap-done .roadmap-fill { background: var(--green); }
+.roadmap-active .roadmap-dot { border-color: var(--accent); background: var(--accent); }
+.roadmap-label { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 6px; }
+.roadmap-active .roadmap-label { color: var(--text); }
+.roadmap-seg:hover .roadmap-label, .roadmap-seg:focus-visible .roadmap-label { color: var(--accent); }
+.roadmap-seg:hover .roadmap-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 .overview-project-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .overview-state { font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); color: var(--text-dim); }
 .overview-state-running { color: var(--green); border-color: var(--green); }
