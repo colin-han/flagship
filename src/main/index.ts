@@ -534,6 +534,7 @@ if (settings) {
       controller = c
       startup.mark('AppController 已创建（含读取设置 / 密钥库）')
       if (envMigration) void c.settingsOps.migrateEnvProfiles(envMigration)
+      c.remote.start() // 手机远程（TK-267）：没有配对时不发任何请求
       void c.settingsOps.backfillRecentCustomModels() // TK-217：首次启动从已有项目补齐"用过的自定义模型"
       if (login.warning) c.reportAppError(login.warning)
       else console.log('[环境] 已从登录 shell 解析 PATH/LANG/代理变量')

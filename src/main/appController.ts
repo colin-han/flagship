@@ -62,6 +62,7 @@ import { StaleLoginService } from './controller/staleLogin'
 import { UpdateReleaseService } from './controller/updateRelease'
 import { SettingsService } from './controller/settingsOps'
 import { OverviewService } from './controller/overview'
+import { RemoteOps } from './controller/remoteOps'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
 
@@ -100,6 +101,8 @@ export class AppController {
   readonly updates: UpdateReleaseService
   readonly settingsOps: SettingsService
   readonly overview: OverviewService
+  /** 手机远程（TK-267） */
+  readonly remoteOps: RemoteOps
   readonly contexts_: ContextFactory
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
@@ -158,6 +161,7 @@ export class AppController {
     this.updates = new UpdateReleaseService(this)
     this.settingsOps = new SettingsService(this)
     this.overview = new OverviewService(this)
+    this.remoteOps = new RemoteOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
@@ -450,6 +454,7 @@ export class AppController {
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
+    this.remoteOps.service.dispose()
     this.overview.dispose()
     this.updater.stop()
     this.restartGate.dispose()
@@ -677,6 +682,7 @@ export class AppController {
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
   switchProject(...a: Parameters<ProjectLifecycleService['switchProject']>): ReturnType<ProjectLifecycleService['switchProject']> { return this.lifecycle.switchProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }
+  get remote(): RemoteOps['service'] { return this.remoteOps.service }
   getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
   overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }
   closeProject(...a: Parameters<ProjectLifecycleService['closeProject']>): ReturnType<ProjectLifecycleService['closeProject']> { return this.lifecycle.closeProject(...a) }

@@ -19,6 +19,7 @@ import type { LoadingState } from '../loading'
 import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
+import type { RemotePairResult, RemoteStateView } from './remote'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
 import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe } from './project'
@@ -216,6 +217,19 @@ export interface FlagshipApi {
   importCoserProfile(file: string, opts?: { name?: string; overwriteSecrets?: boolean }): Promise<{ name: string; secretKeys: string[] }>
   /** 测试连接：用该 profile 的 env 向 <BASE_URL>/v1/messages 发一次最小请求 */
   testProfileConnection(name: string): Promise<ConnectionResult>
+  /** 手机远程（TK-267）：设置页状态（不含任何密钥） */
+  remoteState(): Promise<RemoteStateView>
+  /** 设置中继地址（https；空串清除）；已有配对时不允许更换 */
+  remoteSetRelay(url: string): Promise<RemoteStateView>
+  /** 中继管理口令：写入密钥库（空串清除），之后界面只显示"已配置" */
+  remoteSetAdminToken(token: string): Promise<RemoteStateView>
+  /** 配对新手机：返回二维码 SVG */
+  remotePair(label: string): Promise<RemotePairResult>
+  /** 撤销一台手机的配对 */
+  remoteRevoke(id: string): Promise<{ relayOk: boolean; message: string }>
+  /** 中继手机网页（/m/）的 SHA-256 */
+  remotePageHash(): Promise<string>
+  onRemoteState(cb: (s: RemoteStateView) => void): Unsubscribe
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
   /** 当前已打开的项目（含本窗口的）及其匹配词：发送前检查是否提到了别的项目（TK-136） */
   listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>

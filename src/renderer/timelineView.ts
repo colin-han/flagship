@@ -25,6 +25,7 @@ const KIND_CATEGORY: Partial<Record<EventKind, EventCategory>> = {
   user_input: 'user',
   input_resent: 'user',
   input_moved: 'user',
+  remote_command: 'user',
   post_to_user: 'report',
   message_to_user: 'report',
   question_to_user: 'report',

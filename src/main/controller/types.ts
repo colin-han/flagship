@@ -1,3 +1,4 @@
+import type { FetchFn } from '../remote/relayClient'
 
 
 import type { QuotaUsageProvider } from '../../shared/quotaUsage'
@@ -113,6 +114,8 @@ export interface ReleaseDeps {
 export interface AppControllerDeps {
   /** 密钥加密（Electron safeStorage）；缺省 = 不可用，设置页无法保存密钥（测试注入假实现） */
   secretCipher?: SecretCipher
+  /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */
+  remoteFetch?: FetchFn
   paths: AppPaths
   settings: AppSettings
   host: WindowHost

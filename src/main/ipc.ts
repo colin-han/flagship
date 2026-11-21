@@ -271,6 +271,12 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     )
   )
   handle(IPC.testProfileConnection, (_e, name: unknown) => c.testProfileConnection(parse(profileNameSchema, name, 'name')))
+  handle(IPC.remoteState, () => c.remote.state())
+  handle(IPC.remoteSetRelay, (_e, u: unknown) => c.remote.setRelayUrl(parse(z.string().max(500), u, 'url')))
+  handle(IPC.remoteSetAdminToken, (_e, t: unknown) => c.remote.setAdminToken(parse(z.string().max(500), t, 'token')))
+  handle(IPC.remotePair, (_e, l: unknown) => c.remote.pair(parse(z.string().max(100), l, 'label')))
+  handle(IPC.remoteRevoke, (_e, id: unknown) => c.remote.revoke(parse(z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), id, 'id')))
+  handle(IPC.remotePageHash, () => c.remote.pageHash())
   handle(IPC.listOpenProjectTerms, (e) => c.listOpenProjectTerms(e.sender.id))
   handle(IPC.logMisdirectCheck, (e, d: unknown, h: unknown, t: unknown) => c.logMisdirectCheck(e.sender.id, parse(z.enum(MISDIRECT_DECISIONS), d, 'decision'), parse(misdirectHit, h, 'hit'), parse(z.string().max(100_000), t, 'text')))
   handle(IPC.forwardUserInput, (e, s: unknown, t: unknown, a: unknown) =>

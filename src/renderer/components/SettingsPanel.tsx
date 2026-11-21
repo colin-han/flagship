@@ -5,6 +5,7 @@ import type { CustomEnvProfile, ExecStatsView, SettingsPatch } from '@shared/typ
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
+import { RemoteSettings } from './RemoteSettings'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
 import { ITEMS, SECTIONS, activeSectionIndex, dirtyFields, isLongHint, matchItemIds, visibleSections, type SectionId, type SettingItem } from '../settingsLayout'
@@ -737,6 +738,10 @@ export function SettingsPanel(): React.JSX.Element {
                 <input value={form.lineHeight} onChange={(e) => patchForm({ lineHeight: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.lineHeight)} />
               </Field>
             ) : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="remote">
+            {show('remote') ? <RemoteSettings /> : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="advanced">

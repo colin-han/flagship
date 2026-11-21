@@ -104,6 +104,12 @@ export const IPC = {
   listCoserProfiles: 'flagship:listCoserProfiles',
   importCoserProfile: 'flagship:importCoserProfile',
   testProfileConnection: 'flagship:testProfileConnection',
+  remoteState: 'flagship:remoteState',
+  remoteSetRelay: 'flagship:remoteSetRelay',
+  remoteSetAdminToken: 'flagship:remoteSetAdminToken',
+  remotePair: 'flagship:remotePair',
+  remoteRevoke: 'flagship:remoteRevoke',
+  remotePageHash: 'flagship:remotePageHash',
   listOpenProjectTerms: 'flagship:listOpenProjectTerms',
   logMisdirectCheck: 'flagship:logMisdirectCheck',
   forwardUserInput: 'flagship:forwardUserInput',
@@ -152,6 +158,8 @@ export const IPC_PUSH = {
   projectsChanged: 'flagship:push:projectsChanged',
   /** 跨项目总览（TK-211）有变化：界面重新取快照 */
   overviewChanged: 'flagship:push:overviewChanged',
+  /** 手机远程（TK-267）状态变化：设置页刷新 */
+  remoteState: 'flagship:push:remoteState',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',

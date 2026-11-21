@@ -23,7 +23,8 @@ export async function launchApp(): Promise<AppInstance> {
   let electronApp: ElectronApplication | undefined
   try {
     electronApp = await _electron.launch({
-      args: [mainEntryPath()],
+      // --use-mock-keychain：safeStorage 用 Chromium 的模拟钥匙串，用例保存密钥时不访问 / 不弹出系统钥匙串（TK-267）
+      args: [mainEntryPath(), '--use-mock-keychain'],
       cwd: REPO_ROOT,
       env: env.launchEnv,
       timeout: 60_000

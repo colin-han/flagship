@@ -27,11 +27,18 @@ export class SecretStore {
   constructor(
     private readonly dataDir: string,
     private readonly cipher: SecretCipher | undefined,
-    private readonly log: (msg: string) => void = () => undefined
+    private readonly log: (msg: string) => void = () => undefined,
+    /** 文件名（默认 secrets.json）；手机远程的密钥单独存一个文件（remote-secrets.json），不混进 profile 密钥 */
+    private readonly fileName: string = FILE
   ) {}
 
   private get file(): string {
-    return join(this.dataDir, FILE)
+    return join(this.dataDir, this.fileName)
+  }
+
+  /** 只有默认的 profile 密钥库才导入旧 .env.local。 */
+  private get migrates(): boolean {
+    return this.fileName === FILE
   }
 
   get legacyPath(): string {
@@ -74,7 +81,7 @@ export class SecretStore {
 
   /** 把旧 .env.local 导入密钥库（库里已有同名键则以库为准）；失败不改名，下次再试。 */
   private migrate(): void {
-    if (!existsSync(this.legacyPath) || !this.available()) return
+    if (!this.migrates || !existsSync(this.legacyPath) || !this.available()) return
     try {
       const legacy = parseEnvLocal(readFileSync(this.legacyPath, 'utf8'))
       const cipher = this.requireCipher()
@@ -122,5 +129,18 @@ export class SecretStore {
     const data = this.readFile()
     for (const [k, v] of Object.entries(entries)) data.entries[k] = cipher.encrypt(v).toString('base64')
     this.writeFile(data)
+  }
+
+  /** 删除若干密钥（不存在的忽略）；不需要解密，钥匙串不可用时也能删。 */
+  delete(keys: readonly string[]): void {
+    const data = this.readFile()
+    let changed = false
+    for (const k of keys) {
+      if (data.entries[k] !== undefined) {
+        delete data.entries[k]
+        changed = true
+      }
+    }
+    if (changed) this.writeFile(data)
   }
 }
