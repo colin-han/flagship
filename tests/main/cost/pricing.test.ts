@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addTo, costOf, DEFAULT_PRICES, emptyTotals, normalizeModel, priceOf } from '../../../src/main/cost/pricing'
+import { addTo, costOf, DEFAULT_PRICES, emptyTotals, modelPriceForDispatch, normalizeModel, priceOf } from '../../../src/main/cost/pricing'
 
 describe('pricing', () => {
   it('规范化模型名：去掉 [1m] 与日期后缀', () => {
@@ -33,5 +33,14 @@ describe('pricing', () => {
     expect(priceOf('claude-sonnet-5-5', override)).toEqual(override['claude-sonnet-5-5'])
     expect(priceOf('claude-sonnet-5-5[1m]', override)).toEqual(override['claude-sonnet-5-5'])
     expect(priceOf('claude-opus-5-5', override)).toEqual(DEFAULT_PRICES['claude-opus-5-5'])
+  })
+
+  it('派单比较用的价格（TK-263）：精确模型 → 内置表；未映射的别名按各系列最新内置模型估价；设置里的覆盖优先；认不出为 undefined', () => {
+    expect(modelPriceForDispatch('glm-4.7')).toEqual(DEFAULT_PRICES['glm-4.7'])
+    expect(modelPriceForDispatch('sonnet')).toEqual(DEFAULT_PRICES['claude-sonnet-5-5'])
+    expect(modelPriceForDispatch('opus[1m]')).toEqual(DEFAULT_PRICES['claude-opus-5-5'])
+    expect(modelPriceForDispatch('totally-unknown')).toBeUndefined()
+    const custom = { input: 1, output: 2, cacheWrite: 0, cacheRead: 0 }
+    expect(modelPriceForDispatch('sonnet', { 'claude-sonnet-5-5': custom })).toEqual(custom)
   })
 })

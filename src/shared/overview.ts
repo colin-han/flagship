@@ -2,7 +2,8 @@
  * 跨项目总览（TK-211）：主进程汇总各项目的看板与会话状态（只读），界面按项目分块显示，点击条目跳到对应项目的详情。
  * 这里是主进程与界面共用的类型和纯函数（便于单测）。
  */
-import type { Discussion, SessionRuntime, Task, TaskStatus } from './types'
+import type { Discussion, Phase, PhaseStatus, SessionRuntime, Task, TaskStatus } from './types'
+import { phaseProgress, sortPhases } from './phases'
 import type { WatcherView } from './watcher'
 import { isProjectHibernated } from './hibernate'
 
@@ -46,6 +47,17 @@ export interface OverviewWatcher {
   problem: string
 }
 
+/** 总览里的 Roadmap 阶段节点（TK-258）：由 phaseProgress 计算；已收尾 = merged / released / done / cancelled。 */
+export interface OverviewRoadmapPhase {
+  id: string
+  title: string
+  status: PhaseStatus
+  /** 已收尾的任务数 */
+  finished: number
+  /** 明确属于该阶段的任务数 */
+  total: number
+}
+
 export interface OverviewProject {
   slug: string
   name: string
@@ -60,6 +72,8 @@ export interface OverviewProject {
   sessions: OverviewSession[]
   /** 未批准或出错的 watcher */
   watchers: OverviewWatcher[]
+  /** Roadmap 阶段（按 sortPhases 排序，不含 archived）；没有阶段为空数组 */
+  roadmap: OverviewRoadmapPhase[]
 }
 
 export interface OverviewSnapshot {
@@ -98,8 +112,33 @@ export interface OverviewInput {
   /** 预期离线的会话名（手动停止 / 已禁用） */
   expectedOffline: ReadonlySet<string>
   watchers: readonly WatcherView[]
+  /** 路线图阶段（含 archived，这里过滤）；缺省视为没有 */
+  phases?: readonly Phase[]
   /** 派单等待原因：任务号 → 原因 */
   waits: Readonly<Record<string, string>>
+}
+
+/** 阶段节点：按 sortPhases 排序、排除 archived，进度取 phaseProgress（已收尾 / 总数）。 */
+export function buildRoadmap(phases: readonly Phase[], tasks: readonly Task[]): OverviewRoadmapPhase[] {
+  return sortPhases(phases.filter((p) => p.status !== 'archived')).map((p) => {
+    const { finished, total } = phaseProgress(p.id, tasks)
+    return { id: p.id, title: p.title, status: p.status, finished, total }
+  })
+}
+
+/** 进度条整体摘要，例如「P-4 进行中 · 0/2 · 共 5 阶段，已完成 3」；没有进行中的阶段时只写总数与已完成数。 */
+export function roadmapSummary(roadmap: readonly OverviewRoadmapPhase[]): string {
+  const done = roadmap.filter((p) => p.status === 'done').length
+  const cur = roadmap.find((p) => p.status === 'active')
+  const tail = `共 ${roadmap.length} 阶段，已完成 ${done}`
+  return cur ? `${cur.id} 进行中 · ${cur.finished}/${cur.total} · ${tail}` : tail
+}
+
+/** 进度条上一个阶段分段的填充比例（0~1）：done 满格；active 按 finished/total（没有任务为 0）；planned 为 0。 */
+export function phaseFill(p: Pick<OverviewRoadmapPhase, 'status' | 'finished' | 'total'>): number {
+  if (p.status === 'done') return 1
+  if (p.status !== 'active' || p.total === 0) return 0
+  return Math.min(1, p.finished / p.total)
 }
 
 /** 由一个项目的看板与会话状态生成总览块。 */
@@ -131,7 +170,7 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
     const problem = watcherProblem(w)
     return problem ? [{ name: w.name, problem }] : []
   })
-  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, watchers }
+  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, watchers, roadmap: buildRoadmap(i.phases ?? [], i.tasks) }
 }
 
 /** 项目块里需要关注的条目数（等你回答 + 异常），用于排序与标记。 */

@@ -67,17 +67,44 @@ test('搜索与过滤：⌘F 聚焦、命中计数与跳转、按类型过滤后
   await search.press('Escape')
   await expect(search).toHaveValue('')
 
-  // 过滤：只看"对用户的汇报"——用户消息全部隐藏；清除后恢复
-  await page.locator('[data-testid="timeline-filter-toggle"]').click()
-  await page.locator('[data-testid="timeline-filter"] label', { hasText: '对用户的汇报' }).click()
+  // 默认工具栏只占一行：搜索框与类型 / 会话两个下拉按钮在同一行，没有展开的过滤面板（TK-262）
+  const toolbar = page.locator('[data-testid="timeline-toolbar"]')
+  const catToggle = page.locator('[data-testid="timeline-filter-category-toggle"]')
+  const actorToggle = page.locator('[data-testid="timeline-filter-actor-toggle"]')
+  await expect(catToggle).toHaveText(/^类型 ▾$/)
+  await expect(actorToggle).toHaveText(/^会话 ▾$/)
+  await expect(page.locator('[data-testid="timeline-filter-category"]')).toHaveCount(0)
+  await expect(page.locator('[data-testid="timeline-filter-clear"]')).toHaveCount(0)
+  const rowH = (await page.locator('.timeline-toolbar-row').boundingBox())?.height ?? 0
+  const toolbarH = (await toolbar.boundingBox())?.height ?? 0
+  expect(rowH).toBeGreaterThan(0)
+  expect(toolbarH - rowH).toBeLessThan(20) // 只有上下 padding，没有第二行
+  await page.screenshot({ path: screenshotPath('70-timeline-toolbar-one-row') })
+
+  // 过滤：只看"对用户的汇报"——用户消息全部隐藏；按钮显示数量，清除后恢复；点外部 / Esc 关闭下拉
+  await catToggle.click()
+  await page.locator('[data-testid="timeline-filter-category"] label', { hasText: '对用户的汇报' }).click()
   await expect(page.locator('.event.ev-user')).toHaveCount(0)
+  await expect(catToggle).toHaveText(/^类型 · 1 ▾$/)
   await page.screenshot({ path: screenshotPath('71-timeline-filter') })
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="timeline-filter-category"]')).toHaveCount(0)
   await page.locator('[data-testid="timeline-filter-clear"]').click()
   await expect(page.locator('.event.ev-user')).toHaveCount(3)
+  await expect(catToggle).toHaveText(/^类型 ▾$/)
 
-  // 过滤"用户消息"：只剩用户消息
-  await page.locator('[data-testid="timeline-filter"] label', { hasText: '用户消息' }).click()
+  // 过滤"用户消息"：只剩用户消息；点下拉外部关闭
+  await catToggle.click()
+  await page.locator('[data-testid="timeline-filter-category"] label', { hasText: '用户消息' }).click()
   await expect(page.locator('.event.ev-user')).toHaveCount(3)
   await expect(page.locator('[data-testid="event-group"]')).toHaveCount(0)
+  await search.click()
+  await expect(page.locator('[data-testid="timeline-filter-category"]')).toHaveCount(0)
+  await page.locator('[data-testid="timeline-filter-clear"]').click()
+
+  // 会话下拉：勾选一个会话后按钮显示数量
+  await actorToggle.click()
+  await page.locator('[data-testid="timeline-filter-actor"] label').first().click()
+  await expect(actorToggle).toHaveText(/^会话 · 1 ▾$/)
   await page.locator('[data-testid="timeline-filter-clear"]').click()
 })

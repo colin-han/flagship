@@ -83,6 +83,14 @@ export function priceOf(model: string, overrides?: Readonly<Record<string, Model
   return overrides?.[key] ?? overrides?.[model] ?? DEFAULT_PRICES[key]
 }
 
+/** 模型别名（未经 profile 映射时）按各系列最新的内置模型估价，仅用于派单比较单价（TK-263）。 */
+const ALIAS_PRICE_MODEL: Readonly<Record<string, string>> = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2' }
+
+/** 派单比较用的价格：先 priceOf；别名按 ALIAS_PRICE_MODEL 估；都查不到返回 undefined（排同档最后）。 */
+export function modelPriceForDispatch(model: string, overrides?: Readonly<Record<string, ModelPrice>>): ModelPrice | undefined {
+  return priceOf(model, overrides) ?? priceOf(ALIAS_PRICE_MODEL[normalizeModel(model)] ?? '', overrides)
+}
+
 /** 这条消息适用的价格：先按分档（输入 = input + 缓存读 + 缓存写，输出 = output）取第一个命中的，否则用基础价。 */
 export function effectivePrice(tokens: TokenCounts, price: ModelPrice): Pick<ModelPrice, 'input' | 'output' | 'cacheWrite' | 'cacheRead'> {
   const prompt = tokens.input + tokens.cacheRead + tokens.cacheWrite

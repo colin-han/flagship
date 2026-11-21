@@ -1,4 +1,5 @@
 import type { Phase, SessionStatus, Task, TaskSchedule } from './types'
+import type { ModelPrice } from './cost'
 import { dependencyState } from './dependencies'
 import { isHeldByPhase } from './phases'
 import { formatWindow, inWindow } from './schedule'
@@ -88,6 +89,24 @@ const ALIAS_ENV: Record<string, string> = {
   fable: 'ANTHROPIC_DEFAULT_FABLE_MODEL'
 }
 
+/** worker 实际使用的模型 id：模型别名（sonnet / opus…）经 profile 的 ANTHROPIC_DEFAULT_*_MODEL 映射（如 GLM 下 sonnet → glm-4.7），没有映射就是配置里的模型。 */
+export function workerModel(cfg: { model: string }, profileSet?: Readonly<Record<string, string>>): string {
+  const alias = cfg.model.toLowerCase().replace(/\[[^\]]*\]$/, '')
+  return profileSet?.[ALIAS_ENV[alias] ?? ''] || cfg.model
+}
+
+/** 汇率（人民币 / 美元）：仅用于比较不同币种的模型单价（GLM 按人民币计价），不是结算汇率。 */
+export const CNY_PER_USD = 7.2
+
+/**
+ * 模型单价（美元 / 百万 token）：输入单价 + 输出单价（两者直接相加，不看缓存价与分档价；人民币按 CNY_PER_USD 折算）。
+ * 只用来比较「哪个 worker 更便宜」，不是成本核算。没有价格返回 undefined。
+ */
+export function unitPriceUsd(price: Pick<ModelPrice, 'input' | 'output' | 'currency'> | undefined): number | undefined {
+  if (!price) return undefined
+  return (price.input + price.output) / (price.currency === 'CNY' ? CNY_PER_USD : 1)
+}
+
 /** worker 的档位：手动设置优先（兼容旧档位名）；否则按模型推断（模型别名经 profile 的 ANTHROPIC_DEFAULT_*_MODEL 映射，如 GLM 下 sonnet → glm-4.7 = L）。 */
 export function workerTier(cfg: { model: string; tier?: string }, profileSet?: Readonly<Record<string, string>>): WorkerTier {
   const manual = normalizeTier(cfg.tier)
@@ -116,8 +135,16 @@ export function compareForTier(tier: WorkerTier): (a: Task, b: Task) => number {
 /** 不分档位的展示顺序（等待列表等）：优先级 → 创建时间。 */
 export const compareForDispatch = byPriorityThenAge
 
-/** 同一轮多个空闲 worker 的挑选顺序：H → L → M（D-40 第 4.4 节）。 */
-const PICK_ROUND: Record<WorkerTier, number> = { H: 0, L: 1, M: 2 }
+/** 同一轮多个空闲 worker 的挑选顺序：先便宜的（L → M → H，TK-263），同档按模型单价从低到高，再按空闲最久。 */
+const PICK_ROUND: Record<WorkerTier, number> = { L: 0, M: 1, H: 2 }
+/** a 比 b 严格便宜：档位更低，或同档且单价更低（空闲时长 / 名称只决定先后，不算便宜）。 */
+const cheaperThan = (a: DispatchWorkerState, b: DispatchWorkerState): boolean => PICK_ROUND[a.tier] < PICK_ROUND[b.tier] || (a.tier === b.tier && (a.unitPrice ?? Infinity) < (b.unitPrice ?? Infinity))
+/** 挑选顺序比较：档位 → 单价（没有价格排同档最后）→ 空闲最久 → 名称。 */
+const comparePick = (a: DispatchWorkerState, b: DispatchWorkerState): number =>
+  PICK_ROUND[a.tier] - PICK_ROUND[b.tier] ||
+  (a.unitPrice ?? Infinity) - (b.unitPrice ?? Infinity) || // Infinity - Infinity = NaN → 视为相同
+  (a.idleSince ?? 0) - (b.idleSince ?? 0) ||
+  a.name.localeCompare(b.name)
 
 /** 占用 worker 的任务状态（review 中的不算占用）。 */
 export const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'rejected'])
@@ -134,6 +161,8 @@ export interface DispatchWorkerState {
   disabled?: boolean
   /** 所属账号处于 token 限额（TK-224）：不参与派单；值是等待原因文案「限额中，HH:MM 重置」 */
   limited?: string
+  /** 模型单价（美元 / 百万 token，见 unitPriceUsd）：同档内越低越先挑；缺省 = 识别不出价格，排同档最后（TK-263） */
+  unitPrice?: number
   /** 变为空闲的时间（ms）：越早越优先；缺省按 0 */
   idleSince?: number
 }
@@ -192,7 +221,7 @@ function capacityReason(level: TaskLevel, workers: readonly DispatchWorkerState[
 /**
  * 一轮派单计划（纯函数，D-40）：
  * 1. 亲和：原负责人能做该级别且空闲 → 先派给他；原负责人不空闲且释放不满 15 分钟 → 留给他（等待）；
- * 2. 其余空闲 worker 按 H → L → M、同档空闲最久的先，依次在自己能做的级别里按档位偏好挑一个任务；
+ * 2. 其余空闲 worker 从便宜到贵依次挑（L → M → H，同档按模型单价从低到高，单价相同空闲最久的先；TK-263），各自在能做的级别里按档位偏好挑一个任务；
  * 3. 并发上限内派发；派不出去的写等待原因。
  */
 export function planDispatch(input: DispatchInput): DispatchPlan {
@@ -216,7 +245,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   const tierOf = new Map(workers.map((w) => [w.name, w.tier]))
   const free = workers
     .filter((w) => (w.status === 'idle' || w.status === 'dormant') && !busy.has(w.name) && !w.stale && !w.unavailable && !w.limited)
-    .sort((a, b) => PICK_ROUND[a.tier] - PICK_ROUND[b.tier] || (a.idleSince ?? 0) - (b.idleSince ?? 0) || a.name.localeCompare(b.name))
+    .sort(comparePick)
   const limit = input.maxConcurrent ?? workers.length
   let active = occupying.length
   const remaining = new Set(ready)
@@ -242,11 +271,15 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     }
   }
 
-  // 2. 按 H → L → M 轮序，各自按偏好挑
+  // 2. 从便宜到贵依次挑（L → M → H，同档按单价），各自按偏好挑；派发记录注明「比 H 便宜」
   for (const w of [...free]) {
     if (active >= limit) break
     const pick = [...remaining].filter((t) => canDo(w.tier, levelOf(t))).sort(compareForTier(w.tier))[0]
-    if (pick) assign(pick, w)
+    if (!pick) continue
+    // 当时还空闲、也能做这个任务、但排在后面（更贵）的 worker：说明优先了便宜的
+    const costlier = free.filter((x) => x !== w && canDo(x.tier, levelOf(pick)) && cheaperThan(w, x))
+    const tiers = TIERS.filter((t) => t !== w.tier && costlier.some((x) => x.tier === t))
+    assign(pick, w, tiers.length > 0 ? `比 ${tiers.join(' / ')} 便宜` : costlier.length > 0 ? '同档单价更低' : undefined)
   }
 
   // 3. 等待原因

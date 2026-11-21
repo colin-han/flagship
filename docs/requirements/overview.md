@@ -100,7 +100,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
   - 有依赖的任务在依赖全部满足（merged / released / done）后才会被 app 派单（D-32），服务端强制；依赖未满足的任务不派、不可认领；
   - 依赖被取消或出现循环时，task-manager 上报 architect 裁决。
 - **发布授权**：发布默认由用户手动执行（D-9）。用户明确说"某任务完成后发布"时，architect 建发布任务并在合并后运行 `release.sh`；发布前须确认使用的是 develop 上最新的脚本。
-- **代码签名**（TK-117，详见 `docs/signing.md`）：用本机自签名证书 `Flagship Local Signing` 固定签名身份，macOS 隐私授权（网络卷等）跨版本保持。需要用户运行一次 `scripts/setup-signing.sh`；没有证书时回退为 ad-hoc 签名并警告。
+- **代码签名**（TK-117，详见 `docs/signing.md`）：固定签名身份，macOS 隐私授权（网络卷等）跨版本保持。身份选择顺序（TK-261）：`FLAGSHIP_SIGN_IDENTITY` → 钥匙串里有效的 Apple Development 身份（带 Team ID，钥匙串分区固定，更新后不再反复弹密码）→ 自签名 `Flagship Local Signing`（需运行一次 `scripts/setup-signing.sh`）→ ad-hoc 并警告。
 
 ### 3.2.4 计划任务 scheduler（TK-110、TK-111、TK-119）
 

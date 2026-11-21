@@ -22,7 +22,7 @@ import { numberMap, primaryTargets } from '../shortcuts'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { activePhase } from '@shared/phases'
 import { currentGroupTitle, futureGroupTitle, groupTasksByPhase, hasPhases, phaseSections, progressPercent } from '../phaseLogic'
-import { ROADMAP_REF } from './labels'
+import { isRoadmapRef, ROADMAP_REF } from './labels'
 
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
 
@@ -289,7 +289,7 @@ function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, persist, testId,
 function RoadmapEntry(): React.JSX.Element {
   const phases = useStore((s) => s.phases)
   const tasks = useStore((s) => s.tasks)
-  const open = useStore((s) => s.detailRef === ROADMAP_REF)
+  const open = useStore((s) => isRoadmapRef(s.detailRef))
   const openDetail = useStore((s) => s.openDetail)
   const closeDetail = useStore((s) => s.closeDetail)
   const cur = activePhase(phases)

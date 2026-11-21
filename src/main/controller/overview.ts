@@ -1,4 +1,4 @@
-import type { Discussion, SessionRuntime, Task } from '../../shared/types'
+import type { Discussion, Phase, SessionRuntime, Task } from '../../shared/types'
 import type { WatcherView } from '../../shared/watcher'
 import { IPC_PUSH } from '../../shared/ipc'
 import { buildOverviewProject, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
@@ -50,13 +50,14 @@ export class OverviewService {
       if (cfg.archived) continue
       const ctx = this.h.contexts.get(cfg.slug)
       let discussions: Discussion[] = []
+      let phases: Phase[] = []
       let tasks: Task[] = []
       let watchers: WatcherView[] = []
       let sessions: SessionRuntime[] = []
       const expectedOffline = new Set<string>()
       try {
         if (ctx) {
-          ;[discussions, tasks, watchers] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.watchers.list()])
+          ;[discussions, tasks, watchers, phases] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.watchers.list(), ctx.board.listPhases()])
           sessions = ctx.sessions.list()
           for (const name of ctx.manuallyStopped) expectedOffline.add(name)
           for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) expectedOffline.add(ctx.sessionNames[s.role])
@@ -64,7 +65,7 @@ export class OverviewService {
           // 已关闭的项目：只读看板文件（BoardStore 只在写入时用到事件日志）
           const dir = this.h.deps.paths.projectDir(cfg.slug)
           const board = new BoardStore(dir, new EventLog(dir))
-          ;[discussions, tasks] = await Promise.all([board.listDiscussions(), board.listTasks()])
+          ;[discussions, tasks, phases] = await Promise.all([board.listDiscussions(), board.listTasks(), board.listPhases()])
         }
       } catch (e) {
         console.error(`[总览] 读取项目 ${cfg.slug} 失败：`, errMsg(e))
@@ -79,6 +80,7 @@ export class OverviewService {
           sessions,
           expectedOffline,
           watchers,
+          phases,
           waits: waits[cfg.slug] ?? {}
         })
       )

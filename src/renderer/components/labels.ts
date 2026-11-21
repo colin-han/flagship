@@ -50,12 +50,17 @@ export function eventRefTarget(ref: string, sessionNames: readonly string[], wat
 /** 详情抽屉里 Roadmap 面板的引用（TK-183）。 */
 export const ROADMAP_REF = 'roadmap'
 
+/** 阶段引用（P-n）：在详情抽屉里打开 Roadmap 面板并选中该阶段（TK-258）。 */
+export const PHASE_REF_RE = /^P-\d+$/
+/** 是 Roadmap 面板的引用（roadmap 或具体阶段 P-n）。 */
+export const isRoadmapRef = (ref: string | null | undefined): boolean => ref === ROADMAP_REF || (ref != null && PHASE_REF_RE.test(ref))
+
 export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'watcher' | 'session' | 'git' | 'roadmap' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
   if (ref.startsWith('git:')) return 'git'
-  if (ref === ROADMAP_REF) return 'roadmap'
+  if (isRoadmapRef(ref)) return 'roadmap'
   if (ref.startsWith(WATCHER_REF_PREFIX) || ref === NEW_WATCHER_REF) return 'watcher'
   if (TASK_RE.test(ref)) return 'task'
   if (DISCUSSION_RE.test(ref)) return 'discussion'

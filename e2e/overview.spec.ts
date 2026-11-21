@@ -93,6 +93,43 @@ test('看板变化后总览窗口自动更新（推送）', async () => {
   await expect(overview.locator('[data-testid="overview-project-kappa"] .overview-group.tone-attention')).toContainText('后来出现的问题')
 })
 
+const taskFile = (id: string, status: string, phase: string): string =>
+  ['---', `id: "${id}"`, `title: "阶段任务 ${id}"`, `status: "${status}"`, 'priority: "P2"', 'createdBy: "e2e"', 'createdAt: "2026-01-01T00:00:00.000Z"', 'updatedAt: "2026-01-01T00:00:00.000Z"', `phase: "${phase}"`, '---', '', '## 背景', '', 'e2e。', '', '## 进展记录', ''].join('\n')
+
+type FlagshipApi = { listPhases(): Promise<{ id: string; title: string; status: string }[]>; startPhase(id: string): Promise<unknown> }
+
+test('Roadmap 进度条（TK-258）：节点数与阶段数一致，进行中阶段按已收尾比例填充并标「当前」，点击节点在主窗口打开该阶段', async () => {
+  const main = app.window
+  const api = (): Promise<{ id: string; title: string; status: string }[]> => main.evaluate(() => (globalThis as unknown as { flagship: FlagshipApi }).flagship.listPhases())
+  const [first] = await api()
+  await main.evaluate((id) => (globalThis as unknown as { flagship: FlagshipApi }).flagship.startPhase(id), first.id)
+  // 进行中阶段 2 个任务，1 个已合并 → 1/2
+  writeFileSync(join(projectDir(), 'tasks', 'TK-2-phase.md'), taskFile('TK-2', 'merged', first.id))
+  writeFileSync(join(projectDir(), 'tasks', 'TK-3-phase.md'), taskFile('TK-3', 'in_progress', first.id))
+  await poke('触发刷新三')
+  const phases = await api()
+  const bar = overview.locator('[data-testid="overview-project-kappa"] [data-testid="overview-roadmap"]')
+  await expect(bar).toBeVisible({ timeout: 20_000 })
+  await expect(bar.locator('[data-testid="roadmap-node"]')).toHaveCount(phases.length)
+  await expect(bar.locator('[data-testid="roadmap-summary"]')).toContainText(`${first.id} 进行中 · 1/2 · 共 ${phases.length} 阶段，已完成 0`)
+  const active = bar.locator(`[data-testid="roadmap-node"][data-phase="${first.id}"]`)
+  await expect(active).toHaveAttribute('data-fill', '0.5')
+  await expect(active).toContainText('当前')
+  await expect(active).toHaveAttribute('title', new RegExp(`${first.id} .* · 进行中 · 已收尾 1 / 2`))
+  const planned = phases.find((p) => p.id !== first.id)
+  if (!planned) throw new Error('缺少第二个阶段')
+  await expect(bar.locator(`[data-testid="roadmap-node"][data-phase="${planned.id}"]`)).toHaveAttribute('data-fill', '0')
+  await overview.screenshot({ path: screenshotPath('53-overview-roadmap') })
+  // 点击未开始阶段的节点：主窗口详情抽屉打开 Roadmap，并选中该阶段；总览窗口保持打开
+  await bar.locator(`[data-testid="roadmap-node"][data-phase="${planned.id}"]`).click()
+  const drawer = main.locator('[data-testid="detail-drawer"]')
+  await expect(drawer).toBeVisible({ timeout: 20_000 })
+  await expect(drawer.locator('[data-testid="roadmap-target"]')).toContainText(planned.id)
+  expect(app.electronApp.windows()).toHaveLength(2)
+  await main.screenshot({ path: screenshotPath('54-overview-roadmap-jump-main') })
+  await main.keyboard.press('Escape')
+})
+
 test('点击条目：对应主窗口打开详情，总览窗口保持打开', async () => {
   await overview.locator('[data-testid="overview-project-kappa"] .overview-row', { hasText: '总览播种问题' }).click()
   const drawer = app.window.locator('[data-testid="detail-drawer"]')
