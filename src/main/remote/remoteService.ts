@@ -13,7 +13,7 @@ import { UploadScheduler } from './uploadScheduler'
 const POLL_BACKOFF_MS = 5_000
 const POLL_BACKOFF_MAX_MS = 60_000
 /** 中继很快返回空（不支持长轮询的部署，如云函数短轮询）时，隔这么久再拉，避免空转。 */
-export const SHORT_POLL_MS = 20_000
+export const SHORT_POLL_MS = 10_000
 const FAST_RETURN_MS = 3_000
 
 const CONFIG_FILE = 'remote.json'
