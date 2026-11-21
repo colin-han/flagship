@@ -20,6 +20,7 @@ import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
 import { isE2eHeadless } from './e2eMode'
+import { createOAuthUsageProvider } from './quotaOAuthProvider'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
 import { StartupLog } from './startupLog'
@@ -526,7 +527,9 @@ if (settings) {
           const img = nativeImage.createFromPath(file)
           return img.isEmpty() ? undefined : img.toPNG()
         },
-        baseEnv: mergeLoginEnv(process.env, login.env)
+        baseEnv: mergeLoginEnv(process.env, login.env),
+        // 额度读数（TK-266，D-49）：e2e 不读真实凭据、不联网
+        ...(process.env.FLAGSHIP_E2E === '1' ? {} : { quotaUsageProvider: createOAuthUsageProvider() })
       })
       controller = c
       startup.mark('AppController 已创建（含读取设置 / 密钥库）')

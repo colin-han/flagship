@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatWait, phaseFill, roadmapSummary, sortOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
 import { PHASE_STATUS_LABEL } from '@shared/phases'
+import { quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
 import type { ProjectConfig } from '@shared/types'
 import { useNow } from '../useNow'
 import { stalledForMs } from '../attention'
@@ -63,6 +64,7 @@ export function OverviewApp(): React.JSX.Element {
       <div className="overview-head">
         <h2>跨项目总览</h2>
       </div>
+      {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
       {error ? <div className="form-error">加载总览失败：{error}</div> : null}
       {jumpError ? <div className="form-error">打开详情失败：{jumpError}</div> : null}
       {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
@@ -132,6 +134,43 @@ function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: num
       ) : null}
       {quiet ? <div className="empty-hint">没有需要关注的事项</div> : null}
     </section>
+  )
+}
+
+/**
+ * Claude 额度条（TK-266）：5 小时与每周两条，显示已用百分比和重置时间；
+ * 取不到数字时显示原因（额度未接入 / 已触顶，预计 hh:mm 重置 / 读取失败原因）。
+ */
+function QuotaBar({ quota, now }: { quota: QuotaUsage; now: number }): React.JSX.Element {
+  const hasNumbers = quota.fiveHour !== undefined || quota.weekly !== undefined
+  return (
+    <div className="overview-quota" data-testid="overview-quota" data-source={quota.source}>
+      <span className="overview-quota-title">Claude 额度</span>
+      {hasNumbers ? (
+        <>
+          <QuotaMeter label="5 小时" w={quota.fiveHour} now={now} testid="quota-5h" />
+          <QuotaMeter label="每周" w={quota.weekly} now={now} testid="quota-weekly" />
+        </>
+      ) : (
+        <span className={`overview-quota-fallback${quota.limited ? ' limited' : ''}`} data-testid="quota-fallback">
+          {quotaFallbackText(quota, now)}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function QuotaMeter({ label, w, now, testid }: { label: string; w: QuotaWindow | undefined; now: number; testid: string }): React.JSX.Element {
+  const pct = w ? Math.round(w.usedPct) : 0
+  const tone = pct >= 90 ? ' hot' : pct >= 70 ? ' warm' : ''
+  return (
+    <span className="quota-meter" data-testid={testid} title={w ? `${label}额度 ${quotaWindowText(w, now)}` : `${label}额度：没有数据`}>
+      <span className="quota-label">{label}</span>
+      <span className={`quota-track${tone}`}>
+        <span className="quota-fill" style={{ width: `${pct}%` }} />
+      </span>
+      <span className="quota-text">{w ? quotaWindowText(w, now) : '无数据'}</span>
+    </span>
   )
 }
 

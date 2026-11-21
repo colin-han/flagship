@@ -4,6 +4,7 @@
  */
 import type { Discussion, Phase, PhaseStatus, SessionRuntime, Task, TaskStatus } from './types'
 import { phaseProgress, sortPhases } from './phases'
+import type { QuotaUsage } from './quotaUsage'
 import type { WatcherView } from './watcher'
 import { isProjectHibernated } from './hibernate'
 
@@ -78,6 +79,8 @@ export interface OverviewProject {
 
 export interface OverviewSnapshot {
   projects: OverviewProject[]
+  /** Claude 5 小时 / 周额度（TK-266）；取不到数字时带说明（额度未接入 / 已触顶 / 失败原因） */
+  quota: QuotaUsage
 }
 
 const ACTIVE: ReadonlySet<TaskStatus> = new Set(['in_progress', 'review', 'rejected'])

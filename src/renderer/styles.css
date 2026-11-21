@@ -232,6 +232,18 @@ button, select, textarea { font: inherit; color: inherit; }
 .overview { padding: 16px 20px; overflow-y: auto; height: 100%; width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); }
 .overview-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .overview-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+/* Claude 额度条（TK-266） */
+.overview-quota { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; padding: 8px 12px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.overview-quota-title { color: var(--text-dim); }
+.overview-quota-fallback { color: var(--text-dim); }
+.overview-quota-fallback.limited { color: var(--orange); }
+.quota-meter { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.quota-label { color: var(--text-dim); }
+.quota-track { width: 120px; height: 6px; background: var(--bg-active); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; box-sizing: border-box; }
+.quota-fill { display: block; height: 100%; background: var(--accent); }
+.quota-track.warm .quota-fill { background: var(--orange); }
+.quota-track.hot .quota-fill { background: var(--red); }
+.quota-text { color: var(--text); white-space: nowrap; }
 .overview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; }
 .overview-project { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .overview-project.state-closed { opacity: 0.75; }
