@@ -1,0 +1,35 @@
+# 自建服务器（file 存储 + systemd）备选部署：见 README「方案二」。
+# 安装：sudo cp flagship-relay.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now flagship-relay
+[Unit]
+Description=Flagship 手机远程中继
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=flagship-relay
+Group=flagship-relay
+WorkingDirectory=/opt/flagship-relay
+ExecStart=/usr/bin/node /opt/flagship-relay/server.mjs
+Restart=on-failure
+RestartSec=5
+
+# 配置（口令放在 600 权限的文件里，不写在这里）
+Environment=RELAY_STORAGE=file
+Environment=RELAY_DATA_DIR=/var/lib/flagship-relay
+Environment=RELAY_ADMIN_TOKEN_FILE=/etc/flagship-relay/admin-token
+# 直接监听 8443（免备案端口）：填证书路径；放在反代后面则删掉这两行，改用 HOST=127.0.0.1 PORT=8080
+Environment=RELAY_TLS_CERT=/etc/flagship-relay/fullchain.pem
+Environment=RELAY_TLS_KEY=/etc/flagship-relay/privkey.pem
+Environment=PORT=8443
+
+# 加固
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/flagship-relay
+# 监听 >1024 的端口不需要特权
+
+[Install]
+WantedBy=multi-user.target
