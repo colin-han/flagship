@@ -25,6 +25,16 @@ export default tseslint.config(
     }
   },
   {
+    // 手机远程中继（relay/，TK-265）：Node ≥ 20 ES module，零依赖
+    files: ['relay/**/*.mjs'],
+    languageOptions: {
+      sourceType: 'module',
+      globals: Object.fromEntries(
+        ['process', 'console', 'Buffer', 'URL', 'setTimeout', 'clearTimeout', 'fetch', 'Response'].map((n) => [n, 'readonly'])
+      )
+    }
+  },
+  {
     // CommonJS 脚本（Electron 宿主等）
     files: ['**/*.cjs'],
     languageOptions: { sourceType: 'commonjs', globals: { require: 'readonly', module: 'writable' } },

@@ -1,0 +1,39 @@
+# Serverless Devs（FC 3.0）部署描述，可选：不想装 s 工具就按 README 在控制台手动创建。
+# 字段名以 Serverless Devs 官方文档（fc3 组件）为准；首次使用先 `s deploy --help` / 对照控制台核对。
+# 部署前：bash relay/build-fc-package.sh（生成 relay/dist-fc/），并把下面带 <> 的值换成你自己的。
+edition: 3.0.0
+name: flagship-relay
+access: default            # s config add 配置的账号别名；用 RAM 子账号，不要用主账号 AK；AK 只在你本机，不进仓库
+
+resources:
+  relay:
+    component: fc3
+    props:
+      region: <cn-hangzhou>                 # 与 OSS Bucket 同地域
+      functionName: flagship-relay
+      description: Flagship 手机远程中继（只存密文）
+      runtime: custom.debian10              # 自定义运行时（Web 函数）；Node 版本放 layer 或用官方 nodejs20 运行时二选一，见 README
+      handler: index.handler                # Web 函数不使用，占位
+      code: ./dist-fc
+      cpu: 0.05                             # 最小档，以控制台可选值为准
+      memorySize: 128
+      timeout: 30
+      instanceConcurrency: 20
+      role: acs:ram::<账号ID>:role/<flagship-relay-role>   # 只授权该 Bucket 指定前缀，见 README 的权限策略
+      customRuntimeConfig:
+        command: ['node', 'server.mjs']
+        port: 9000
+      environmentVariables:
+        RELAY_STORAGE: oss
+        RELAY_OSS_BUCKET: <bucket 名>
+        RELAY_OSS_ENDPOINT: oss-<cn-hangzhou>-internal.aliyuncs.com   # 内网 endpoint
+        RELAY_OSS_PREFIX: flagship-relay/
+        RELAY_ADMIN_TOKEN: <gen-admin-token.sh 生成的口令>      # 只在 FC 控制台 / 你本机的部署文件里，不要提交
+      triggers:
+        - triggerName: http
+          triggerType: http
+          triggerConfig:
+            authType: anonymous             # 鉴权由中继自己做（Bearer token）
+            methods: [GET, POST, PUT, DELETE]
+      # 最大实例数 1：限流与出队加锁都在进程内，必须单实例（控制台「弹性配置 → 最大实例数」或 s 的 scalingConfig）
+      # 自定义域名（必须已备案）与 HTTPS 证书在控制台绑定，见 README
