@@ -35,7 +35,11 @@ export class UserInputService {
    * 转发给 triage 的文本带 `[回复 #seq …]` 引用前缀。
    */
   async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = [], projectConfirmed = false, replyToSeq?: number): Promise<void> {
-    const ctx = this.h.requireBound(windowId)
+    await this.sendUserInputTo(this.h.requireBound(windowId), text, attachments, projectConfirmed, replyToSeq)
+  }
+
+  /** 同 {@link sendUserInput}，按项目上下文发送（手机远程的 message 指令走这里，TK-267）；返回写入的 user_input 事件 seq。 */
+  async sendUserInputTo(ctx: ProjectContext, text: string, attachments: Attachment[] = [], projectConfirmed = false, replyToSeq?: number): Promise<number> {
     const checked = this.checkAttachments(ctx, attachments)
     let replyTo: ReplyTo | undefined
     if (replyToSeq !== undefined) {
@@ -59,6 +63,7 @@ export class UserInputService {
     })
     for (const m of mentions) this.h.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
     ctx.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, checked, projectConfirmed, configTargets)
+    return event.seq
   }
 
   /**
@@ -114,13 +119,17 @@ export class UserInputService {
     return parseMentionTargets(text, ctx.sessionNames, { watchers: watchers.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'] })
   }
 
-  private termsOf(ctx: ProjectContext): ProjectTerms {
+  termsOf(ctx: ProjectContext): ProjectTerms {
     return { slug: ctx.cfg.slug, name: ctx.cfg.name, terms: termsOfProject(ctx.cfg) }
   }
 
   /** 当前窗口的项目及"其他已打开项目"（绑定了窗口的）的匹配词；发送前据此在本地检查是否发错项目。 */
   listOpenProjectTerms(windowId: WindowId): { current: ProjectTerms; others: ProjectTerms[] } {
-    const ctx = this.h.requireBound(windowId)
+    return this.projectTermsFor(this.h.requireBound(windowId))
+  }
+
+  /** 某个项目及"其他已打开项目"的匹配词（手机远程的 message 指令据此做防发错项目检查，TK-267）。 */
+  projectTermsFor(ctx: ProjectContext): { current: ProjectTerms; others: ProjectTerms[] } {
     const openSlugs = new Set(this.h.bindings.values())
     const others = [...this.h.contexts.values()].filter((c) => c.activated && !c.cfg.archived && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => this.termsOf(c))
     return { current: this.termsOf(ctx), others }

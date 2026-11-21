@@ -2,7 +2,7 @@ import { WATCHDOG_FIELDS, type SettingsForm } from './settingsLogic'
 
 /** 设置页的分区、分区内的设置项清单与搜索 / 滚动联动的纯函数（TK-199）。不含存储与校验逻辑，那些在 settingsLogic.ts。 */
 
-export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'advanced'
+export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'advanced'
 
 export interface SettingSection {
   id: SectionId
@@ -16,6 +16,7 @@ export const SECTIONS: readonly SettingSection[] = [
   { id: 'tasks', title: '任务与巡检' },
   { id: 'release', title: '更新与发布' },
   { id: 'appearance', title: '外观' },
+  { id: 'remote', title: '手机远程' },
   { id: 'advanced', title: '高级与诊断' }
 ]
 
@@ -75,6 +76,16 @@ export const ITEMS: readonly SettingItem[] = [
 
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
   { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
+
+  {
+    id: 'remote',
+    section: 'remote',
+    label: '手机远程',
+    hint: '扫码配对手机，在手机上查看项目状态、回答讨论、发消息、暂停 / 恢复 / 重启会话；数据端到端加密，中继只存密文',
+    fields: [],
+    keys: ['remote', 'relay'],
+    words: ['手机', '中继', '二维码', '配对', '扫码', 'mobile', 'QR']
+  },
 
   { id: 'mcpPort', section: 'advanced', label: 'MCP 端口', hint: '修改后需重启 app，且运行中的会话需重启才能连上新端口', fields: ['mcpPort'], keys: ['mcpPort'], words: ['port'] },
   { id: 'gitAutoFetchMin', section: 'advanced', label: 'Git 自动 fetch 间隔（分钟）', hint: '0 = 关闭', fields: ['gitAutoFetchMin'], keys: ['gitAutoFetchMin'], words: ['fetch'] },

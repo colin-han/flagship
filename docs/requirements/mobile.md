@@ -57,6 +57,12 @@ flowchart LR
 
 `K`、`deskToken` 存在 app 密钥库（safeStorage），与其他 token 同等待遇，不写日志、界面不回显。
 
+电脑端实现说明（TK-267）：
+- 手机远程的密钥单独存在数据目录的 `remote-secrets.json`（同样经 safeStorage 加密），不混进模型 profile 的密钥列表；设置页只显示"已设置 / 未设置"。中继地址与已配对手机的名称 / 配对时间存在 `remote.json`（不含任何密钥）。
+- 二维码用 [`qrcode-generator`](https://www.npmjs.com/package/qrcode-generator)（MIT、零依赖、纯 JS，约 50KB）在主进程本地生成 SVG：二维码内容含 `K`，绝不能交给外部服务生成；自己实现 QR 编码（Reed-Solomon、掩码选择）代码量大且易错，引入这个成熟的小库更稳妥。
+- 配对链接只以二维码形式出现在设置页，不以文字显示；关闭二维码后无法再次查看（需要的话撤销后重新配对）。
+- 已有配对时不允许更换中继地址（先撤销全部配对）。
+
 ## 5. 加密
 
 - 算法：**AES-256-GCM**。电脑端用 Node `crypto`，手机端用 WebCrypto。
@@ -83,6 +89,9 @@ flowchart LR
 - **持久化**：内存 + 可选的 JSON 文件落盘，重启后能恢复通道登记。快照与指令可以丢。
 - **日志**：只记方法、路径、状态码和耗时，不记正文和 token。
 - **响应头**：严格的 CSP（`default-src 'self'`）、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
+- **指令响应格式**（TK-267 电脑端按此实现）：`GET .../commands` 返回 `{ "commands": [<线上消息>, ...] }`，取出即出队；没有指令时返回 `{ "commands": [] }`。电脑端也接受直接返回数组；结构不合法的消息丢弃。
+- **长轮询 / 短轮询都支持**：部署平台不支持挂起请求（如函数计算）时，中继可以立即返回空列表；电脑端发现"3 秒内返回且为空"就隔 20 秒再拉，否则立即发起下一次。拉取失败按 5 秒起翻倍、上限 60 秒退避。
+- 错误响应可带 `{ "error": "<原因>" }`，电脑端显示原因（不含 token）。撤销时中继返回 404（通道已不存在）视为成功。
 
 ## 7. 快照（电脑 → 手机，加密前的明文）
 
@@ -160,6 +169,7 @@ type RemoteCommand = { id: string /* uuid */; ts: string; project: string } & (
     - `pause` / `resume` 对应 worker 的临时禁用 / 启用（TK-215）；
     - `restart` 走现有的会话重启路径，非 worker 会话只支持 `restart`。
 - **审计**：每条指令都在该项目时间线记一条“来自手机：…”事件，执行结果写进下一次快照的 `acks`。
+- 电脑端补充（TK-267）：无法解密（AAD 不符 / 密钥不对）的消息直接丢弃、只记日志，不回 ack（没有可信的 `id`）；白名单 / 防重放拒绝的回失败 ack；项目未在电脑上打开时指令失败。审计事件类型为 `remote_command`，时间线归入「用户消息」分组。
 
 ## 11. 手机网页（PWA，`mobile/`）
 
