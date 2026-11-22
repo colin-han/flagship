@@ -74,7 +74,11 @@ export class InjectionService {
     const rt = ctx.sessions.list().find((r) => r.name === sessionName)
     if (!rt) return false
     // token 限额（TK-224）：所属账号限额期间任何自动唤醒路径都跳过（派单、@、留言、批次…），消息留在队列里，重置后由限额引擎唤醒并补送
-    if (this.h.quota.limitOf(ctx, rt.role)) return false
+    if (this.h.quota.limitOf(ctx, rt.role)) {
+      // 记下这次被跳过的唤醒（TK-275）：休眠的会话不在限额的 sessions 里，不登记重置后就没人唤醒它（reviewer 一直休眠、review 任务卡住）
+      if (rt.status === 'dormant') this.h.quota.deferWake(ctx, rt.role)
+      return false
+    }
     if (rt.status === 'dormant') {
       ctx.sessions.wake(rt.role).catch((e: unknown) => console.error(`[唤醒] 唤醒 ${sessionName} 失败：`, errMsg(e)))
       return true

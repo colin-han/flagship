@@ -75,9 +75,38 @@ export class QuotaEngine {
   private clearedAt = new Map<string, number>()
   private noticeAt = new Map<string, number>()
   private readonly timers = new Map<string, unknown>()
+  /** 各会话身上当前挂着的徽标属于哪个 profile（slug\0role → profile）：切换 profile 后据此清掉旧徽标（TK-276） */
+  private readonly badged = new Map<string, string>()
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly deps: QuotaDeps) {}
+
+  private static keyOf(t: { slug: string; role: string }): string {
+    return `${t.slug}\u0000${t.role}`
+  }
+
+  /** 设 / 清徽标并记下它属于哪个 profile。 */
+  private badge(t: QuotaTarget, info: Parameters<QuotaDeps['setBadge']>[1]): void {
+    if (info) this.badged.set(QuotaEngine.keyOf(t), info.profile)
+    else this.badged.delete(QuotaEngine.keyOf(t))
+    this.deps.setBadge(t, info)
+  }
+
+  /**
+   * 让每个会话的徽标与它**当前** profile 的限额一致（TK-276）：当前 profile 在限额中 → 挂上它的徽标；没有 → 清掉旧徽标
+   * （例如会话从已限额的 glm 切到官方账号后，旧徽标不会再被 glm 的解除清掉）。scan 与会话 profile 变更后都会调用。
+   */
+  private syncTargetBadge(t: QuotaTarget, lim: QuotaLimit | undefined): void {
+    if (lim) this.badge(t, { profile: lim.profile, kind: lim.kind, ...(lim.resetAt !== undefined ? { resetAt: lim.resetAt } : {}), text: lim.text })
+    else if (this.badged.has(QuotaEngine.keyOf(t))) this.badge(t, undefined)
+  }
+
+  /** 会话 profile 等配置变更后立即同步全部徽标（不用等下一轮巡检）。 */
+  syncBadges(): Promise<void> {
+    return this.serial(async () => {
+      for (const t of this.deps.targets()) this.syncTargetBadge(t, this.limits.get(t.profile))
+    })
+  }
 
   /** 串行执行：检测、解除与恢复不并发。 */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -89,6 +118,19 @@ export class QuotaEngine {
   /** 该 profile 当前的限额状态。 */
   limitOf(profile: string): QuotaLimit | undefined {
     return this.limits.get(profile)
+  }
+
+  /**
+   * 登记一个被限额跳过的自动唤醒（TK-275）：该会话没有因限额休眠（如限额前已空闲休眠），重置时 `lim.sessions` 里没有它，
+   * 不登记就没人唤醒。已登记或本来就在 `sessions` 里的忽略；该 profile 没有限额则什么也不做。持久化，重启后仍有效。
+   */
+  deferWake(profile: string, slug: string, role: string): void {
+    const lim = this.limits.get(profile)
+    if (!lim) return
+    const same = (s: { slug: string; role: string }): boolean => s.slug === slug && s.role === role
+    if (lim.sessions.some(same) || (lim.wakeLater ?? []).some(same)) return
+    lim.wakeLater = [...(lim.wakeLater ?? []), { slug, role }]
+    void this.serial(() => this.persist()).catch((e: unknown) => this.deps.log?.(`登记待唤醒失败：${e instanceof Error ? e.message : String(e)}`))
   }
 
   /** 全部生效中的限额。 */
@@ -127,8 +169,8 @@ export class QuotaEngine {
       const now = this.deps.now()
       for (const t of this.deps.targets()) {
         const lim = this.limits.get(t.profile)
+        this.syncTargetBadge(t, lim)
         if (lim) {
-          this.deps.setBadge(t, { profile: lim.profile, kind: lim.kind, ...(lim.resetAt !== undefined ? { resetAt: lim.resetAt } : {}), text: lim.text })
           // 限额期间被手动启动 / 恢复起来的会话：同样休眠，不白白报错
           if (ALIVE.has(t.status) && !lim.sessions.some((s) => s.slug === t.slug && s.role === t.role)) await this.sleepSession(lim, t)
           continue
@@ -178,7 +220,7 @@ export class QuotaEngine {
         }
       }
     }
-    for (const t of mine) this.deps.setBadge(t, { profile, kind: parsed.kind, ...(parsed.resetAt !== undefined ? { resetAt: parsed.resetAt } : {}), text })
+    for (const t of mine) this.badge(t, { profile, kind: parsed.kind, ...(parsed.resetAt !== undefined ? { resetAt: parsed.resetAt } : {}), text })
     await this.persist()
     this.arm(lim)
     // 用户只收到一条通知；重置时间未知、反复触发的限额按间隔去重
@@ -203,7 +245,13 @@ export class QuotaEngine {
       this.clearedAt.set(profile, this.deps.now())
       await this.persist()
       const byKey = new Map(this.deps.targets().map((t) => [`${t.slug}\u0000${t.role}`, t]))
-      for (const t of byKey.values()) if (t.profile === profile) this.deps.setBadge(t, undefined)
+      // 按徽标记录的 profile 清（而不是会话当前的 profile）：已切走的会话身上若还留着这个 profile 的徽标，也一并清掉；不会给任何会话新挂徽标
+      for (const [key, badgeProfile] of [...this.badged]) {
+        if (badgeProfile !== profile) continue
+        const t = byKey.get(key)
+        if (t) this.badge(t, undefined)
+        else this.badged.delete(key)
+      }
       for (const s of lim.sessions) {
         const t = byKey.get(`${s.slug}\u0000${s.role}`)
         if (!t) continue // 项目没加载：会话保持休眠，之后按需唤醒
@@ -212,6 +260,12 @@ export class QuotaEngine {
         for (const task of await this.deps.activeTasks(t)) {
           this.deps.continueTask(t, task.id, `[flagship-event] 限额已重置，继续 ${task.id}`)
         }
+      }
+      // 限额期间被跳过的自动唤醒（TK-275）：目标会话没有因限额休眠（之前就空闲休眠），不在 sessions 里，这里补唤醒；积压的注入消息随 flush 投递
+      for (const s of lim.wakeLater ?? []) {
+        if (lim.sessions.some((x) => x.slug === s.slug && x.role === s.role)) continue
+        const t = byKey.get(`${s.slug}\u0000${s.role}`)
+        if (t) this.deps.wake(t)
       }
     })
   }

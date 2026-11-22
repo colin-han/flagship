@@ -2621,6 +2621,10 @@ describe('执行时段用例不依赖真实时钟（TK-234）', () => {
     const t = await b?.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
     await controller.checkDispatch() // 用注入的时钟（窗口外）：任务被时段挡住，不会被派走
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('todo')
+    // 派单时间（dispatchedAt）取系统时钟，而派单引擎的“2 分钟未确认则收回”比较的是注入的时钟（FIXED_NOW，12:00）：
+    // 系统时间早于 12:00（08:59 / 09:00）时，引擎一轮就会把刚派出的任务当成超时收回，认领随即失败（TK-274）。
+    // 所以手动派单与认领前把系统时钟对齐到注入时钟，两者之差恒为 0。
+    vi.setSystemTime(FIXED_NOW)
     await dispatchSettled(b, t?.id ?? '')
     await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('in_progress')
@@ -3166,6 +3170,38 @@ describe('项目空闲自动休眠（TK-133）', () => {
     expect(text).toContain('alpha-reviewer')
     expect(text).toContain('仍在唤醒中') // 测试里没有轮询，starting 不会转 idle
     expect(await statusOf('reviewer')).not.toBe('dormant')
+  })
+  it('额度期间被跳过的唤醒（TK-275）：reviewer 限额前已空闲休眠，合并请求的唤醒被跳过；额度重置后 reviewer 被唤醒', async () => {
+    await controller.disposeAsync()
+    const q = manualClock(Date.parse('2026-11-20T04:00:00Z'))
+    controller = makeController({
+      quotaClock: { now: q.now, setTimer: q.setTimer, clearTimer: q.clearTimer },
+      // 只有 architect 报出 5 小时限额（上海 12:00 之前撞到，14:10 重置）
+      readApiError: async (_cwd, sessionId) =>
+        sessionId.includes('architect') ? { text: "You've hit your 5-hour limit · resets 2:10pm (Asia/Shanghai)", at: new Date(q.now() - 60_000).toISOString(), error: 'rate_limit' } : undefined
+    })
+    await controller.openProject(1, 'alpha')
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('项目未加载')
+    // reviewer 在限额之前就因空闲休眠了
+    expect(await ctx.sessions.hibernate('reviewer', '空闲休眠')).toBe(true)
+    expect(await statusOf('reviewer')).toBe('dormant')
+    await controller.quota.scan()
+    expect(controller.quota.engine.limitOf('official')).toBeDefined()
+    started.length = 0
+    // 合并请求发出：限额期间唤醒被跳过（不启动），但登记为重置后唤醒
+    expect(controller.wakeSession(ctx, 'alpha-reviewer')).toBe(false)
+    expect(controller.wakeSession(ctx, 'alpha-reviewer')).toBe(false) // 重复登记不产生重复项
+    expect(started).toEqual([])
+    expect(controller.quota.engine.limitOf('official')?.wakeLater).toEqual([{ slug: 'alpha', role: 'reviewer' }])
+    // 重置前不唤醒；重置后（到 resumeAt）reviewer 被唤醒
+    const lim = controller.quota.engine.limitOf('official')
+    if (!lim) throw new Error('没有限额')
+    q.advance(lim.resumeAt - q.now() - 1000)
+    expect(started).toEqual([])
+    q.advance(2000)
+    await waitFor(() => expect(started.map((x) => x.name)).toContain('alpha-reviewer'))
+    expect(controller.quota.engine.limitOf('official')).toBeUndefined()
   })
 })
 

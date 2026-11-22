@@ -26,6 +26,8 @@ export interface QuotaLimit {
   resumeAt: number
   /** 因限额休眠的会话：project slug + role（重置后唤醒这些） */
   sessions: { slug: string; role: string }[]
+  /** 限额期间被跳过的自动唤醒（合并请求、派单、@、留言、批次等）：目标会话在重置后一并唤醒（TK-275）；旧数据没有该字段 */
+  wakeLater?: { slug: string; role: string }[]
 }
 
 /** 重置后多等一会儿再拉起，避开边界抖动。 */

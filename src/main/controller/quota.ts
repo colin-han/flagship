@@ -101,9 +101,19 @@ export class QuotaService {
     void this.usage.refresh() // 额度读数：内部节流（5 分钟），没有 provider 时什么也不做
   }
 
+  /** 会话 env profile 变更后立即让徽标与新 profile 的限额一致（TK-276）。 */
+  syncBadges(): Promise<void> {
+    return this.engine.syncBadges()
+  }
+
   /** 该项目的某个角色当前所属账号的限额（没有则 undefined）：自动唤醒、派单据此跳过。 */
   limitOf(ctx: ProjectContext, role: string): QuotaLimit | undefined {
     return this.engine.limitOf(this.profileKey(ctx, role))
+  }
+
+  /** 登记被限额跳过的自动唤醒（TK-275）：重置后由限额引擎一并唤醒。 */
+  deferWake(ctx: ProjectContext, role: string): void {
+    this.engine.deferWake(this.profileKey(ctx, role), ctx.cfg.slug, role)
   }
 
   /** 派单等待原因里的「限额中，HH:MM 重置」（没有限额返回 undefined）。 */

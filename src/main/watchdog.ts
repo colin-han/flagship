@@ -76,6 +76,12 @@ export interface WatchdogDeps {
   branchCommitAt?: (slug: string, branch: string) => Promise<number | undefined>
   /** 向项目的 task-manager 注入一条事件（疑似僵尸任务提示）；没有 task-manager 时忽略 */
   notifyTaskManager?: (slug: string, key: string, text: string) => void
+  /** 唤醒会话（TK-275）：经 app 的统一唤醒入口——所属账号限额期间会被跳过，并登记为重置后唤醒；返回是否触发了唤醒 */
+  wakeSession?: (slug: string, sessionName: string) => boolean
+  /** 会话所属账号当前限额的提示（如「限额中，15:30 重置」）；没有限额返回 undefined */
+  quotaWait?: (slug: string, sessionName: string) => string | undefined
+  /** 向项目的 reviewer 注入一条事件（补送合并请求）；key 用于去重 */
+  notifyReviewer?: (slug: string, key: string, text: string) => void
   /** 分支是否已是项目主工作分支的祖先（已合入）；分支不存在 / 无法判断返回 undefined */
   branchMerged?: (slug: string, branch: string) => Promise<boolean | undefined>
   /** 合并提交是否已在主工作分支里（TK-202：分支 ref 被移走 / 删除后仍能确认合并完成） */
@@ -143,6 +149,8 @@ export class Watchdog {
   }
   private readonly offlineSince = new Map<string, number>()
   private readonly dirtySince = new Map<string, number>()
+  /** 本轮 integrationProblem 判定“reviewer 正在合并”的项目（TK-273）：这些项目的 review 任务不报 task-review-stale，合并时长由 merge-stale 负责 */
+  private readonly mergingProjects = new Set<string>()
   private readonly lastReported = new Map<string, number>()
   /** 当前已显示异常原因的会话（slug:会话名），问题消失时清除 */
   private readonly alerted = new Set<string>()
@@ -376,13 +384,27 @@ export class Watchdog {
         })
         continue
       }
+      // reviewer 正在合并（集成目录有 MERGE_HEAD）：请求显然已收到，不报“久未合并”。当前合并的是哪个任务无法确定
+      // （只知道有 review 任务），所以压掉该项目全部 review 任务；合并时长超限由 merge-stale 报告。合并结束后照常判定。
+      if (this.mergingProjects.has(p.slug)) continue
+      // reviewer 休眠（TK-275）：worker 发给休眠会话的消息会丢，合并请求的唤醒又可能因额度被跳过。
+      // 这里兜底：直接走统一唤醒入口（额度期间会登记为重置后唤醒）并补送合并请求；告警文案按实际原因区分
+      const reviewer = p.sessions.find((s) => s.role === 'reviewer')
+      let reviewerNote = '（reviewer 可能没收到合并请求）'
+      if (reviewer?.status === 'dormant') {
+        const quotaWait = this.deps.quotaWait?.(p.slug, reviewer.name)
+        if (quotaWait) reviewerNote = `（reviewer 所在账号额度用完，${quotaWait.replace(/^限额中，/, '')}，恢复后自动唤醒）`
+        else reviewerNote = '（reviewer 休眠，已唤醒）'
+        this.deps.wakeSession?.(p.slug, reviewer.name)
+        this.deps.notifyReviewer?.(p.slug, `review-wake:${x.id}:${x.updatedAt}`, `[flagship-event] ${x.id} 在 review，请合并${x.branch ? `，分支 ${x.branch}` : ''}（你休眠期间的合并请求没有送达）`)
+      }
       const age = this.awake(Date.parse(x.updatedAt), now)
       if (Number.isFinite(age) && age >= t.taskReviewStaleMin * MIN) {
         problems.push({
           key: `task-review-stale:${x.id}`,
           session: x.assignee ?? p.anchor,
           label: '任务久未合并',
-          detail: `${x.id} 已在 review ${Math.floor(age / MIN)} 分钟没有合并结果（reviewer 可能没收到合并请求）`,
+          detail: `${x.id} 已在 review ${Math.floor(age / MIN)} 分钟没有合并结果${reviewerNote}`,
           taskIds: [x.id]
         })
       }
@@ -544,6 +566,7 @@ export class Watchdog {
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
     const key = `dirty:${p.slug}`
+    this.mergingProjects.delete(p.slug)
     if (!reviewer || !reviewer.cwd || reviewer.status === 'offline' || reviewer.status === 'failed') {
       this.dirtySince.delete(key)
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
@@ -561,6 +584,7 @@ export class Watchdog {
       const reviewTasks = this.deps.tasks ? (await this.deps.tasks(p.slug)).filter((x) => x.status === 'review') : []
       if (reviewTasks.length > 0) {
         this.dirtySince.delete(key)
+        this.mergingProjects.add(p.slug)
         const minutes = Math.floor(this.awake(mergeAt, now) / MIN)
         const taskId = reviewTasks[0].id
         this.deps.setMerging?.(p.slug, reviewer.name, { taskId, minutes })
