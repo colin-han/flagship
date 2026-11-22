@@ -106,6 +106,11 @@ export class QuotaService {
     return this.engine.limitOf(this.profileKey(ctx, role))
   }
 
+  /** 登记被限额跳过的自动唤醒（TK-275）：重置后由限额引擎一并唤醒。 */
+  deferWake(ctx: ProjectContext, role: string): void {
+    this.engine.deferWake(this.profileKey(ctx, role), ctx.cfg.slug, role)
+  }
+
   /** 派单等待原因里的「限额中，HH:MM 重置」（没有限额返回 undefined）。 */
   waitText(ctx: ProjectContext, role: string, now: number = Date.now()): string | undefined {
     const l = this.limitOf(ctx, role)
