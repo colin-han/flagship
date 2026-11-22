@@ -91,6 +91,19 @@ export class QuotaEngine {
     return this.limits.get(profile)
   }
 
+  /**
+   * 登记一个被限额跳过的自动唤醒（TK-275）：该会话没有因限额休眠（如限额前已空闲休眠），重置时 `lim.sessions` 里没有它，
+   * 不登记就没人唤醒。已登记或本来就在 `sessions` 里的忽略；该 profile 没有限额则什么也不做。持久化，重启后仍有效。
+   */
+  deferWake(profile: string, slug: string, role: string): void {
+    const lim = this.limits.get(profile)
+    if (!lim) return
+    const same = (s: { slug: string; role: string }): boolean => s.slug === slug && s.role === role
+    if (lim.sessions.some(same) || (lim.wakeLater ?? []).some(same)) return
+    lim.wakeLater = [...(lim.wakeLater ?? []), { slug, role }]
+    void this.serial(() => this.persist()).catch((e: unknown) => this.deps.log?.(`登记待唤醒失败：${e instanceof Error ? e.message : String(e)}`))
+  }
+
   /** 全部生效中的限额。 */
   list(): QuotaLimit[] {
     return [...this.limits.values()]
@@ -212,6 +225,12 @@ export class QuotaEngine {
         for (const task of await this.deps.activeTasks(t)) {
           this.deps.continueTask(t, task.id, `[flagship-event] 限额已重置，继续 ${task.id}`)
         }
+      }
+      // 限额期间被跳过的自动唤醒（TK-275）：目标会话没有因限额休眠（之前就空闲休眠），不在 sessions 里，这里补唤醒；积压的注入消息随 flush 投递
+      for (const s of lim.wakeLater ?? []) {
+        if (lim.sessions.some((x) => x.slug === s.slug && x.role === s.role)) continue
+        const t = byKey.get(`${s.slug}\u0000${s.role}`)
+        if (t) this.deps.wake(t)
       }
     })
   }

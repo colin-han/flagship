@@ -287,6 +287,20 @@ export class AppController {
         const tm = ctx?.sessionNames['task-manager']
         if (ctx && tm) this.injection.injectorFor(ctx, tm).enqueueOnce(key, text)
       },
+      wakeSession: (slug, name) => {
+        const ctx = this.contexts.get(slug)
+        return ctx ? this.injection.wakeSession(ctx, name) : false
+      },
+      quotaWait: (slug, name) => {
+        const ctx = this.contexts.get(slug)
+        const role = ctx?.sessions.list().find((r) => r.name === name)?.role
+        return ctx && role ? this.quota.waitText(ctx, role) : undefined
+      },
+      notifyReviewer: (slug, key, text) => {
+        const ctx = this.contexts.get(slug)
+        const r = ctx?.sessionNames.reviewer
+        if (ctx && r) this.injection.injectorFor(ctx, r).enqueueOnce(key, text)
+      },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
       mergeStartedAt: async (cwd) => {

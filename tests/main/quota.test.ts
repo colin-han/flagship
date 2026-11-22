@@ -117,6 +117,50 @@ describe('QuotaEngine', () => {
   })
 })
 
+describe('限额期间被跳过的唤醒（TK-275）', () => {
+  const reviewer: QuotaTarget = { slug: 'p', role: 'reviewer', name: 'p-reviewer', profile: 'official', status: 'dormant', sessionId: 's9', cwd: '/r', isWorker: false }
+
+  it('限额前已休眠的会话：deferWake 登记后，重置时被唤醒（不是「继续任务」）；重复登记只记一次', async () => {
+    const s = setup()
+    s.targets.push(reviewer)
+    s.errors.set('p-worker-1', fiveHour(T0 - 60_000))
+    await s.engine.scan()
+    s.engine.deferWake('official', 'p', 'reviewer')
+    s.engine.deferWake('official', 'p', 'reviewer')
+    expect(s.engine.limitOf('official')?.wakeLater).toEqual([{ slug: 'p', role: 'reviewer' }])
+    s.clock.advance(s.engine.limitOf('official')!.resumeAt - s.clock.now() + 1000)
+    await s.engine.scan()
+    expect(s.log.filter((l) => l === 'wake p-reviewer')).toHaveLength(1)
+    expect(s.log.some((l) => l.startsWith('continue p-reviewer'))).toBe(false)
+  })
+
+  it('本来就在 sessions 里的不重复登记 / 重复唤醒；没有限额的 profile 什么也不做', async () => {
+    const s = setup()
+    s.errors.set('p-worker-1', fiveHour(T0 - 60_000))
+    await s.engine.scan()
+    s.engine.deferWake('official', 'p', 'architect') // 已因限额休眠，在 sessions 里
+    expect(s.engine.limitOf('official')?.wakeLater).toBeUndefined()
+    s.engine.deferWake('glm', 'p', 'reviewer') // glm 没有限额
+    expect(s.engine.limitOf('glm')).toBeUndefined()
+  })
+
+  it('登记持久化：重启后恢复限额，重置时仍唤醒登记的会话', async () => {
+    const s = setup()
+    s.targets.push(reviewer)
+    s.errors.set('p-worker-1', fiveHour(T0 - 60_000))
+    await s.engine.scan()
+    s.engine.deferWake('official', 'p', 'reviewer')
+    await s.engine.scan() // 等串行队列里的持久化完成
+    const s2 = setup({ file: s.saved()! })
+    s2.targets.push({ ...reviewer })
+    await s2.engine.restore()
+    expect(s2.engine.limitOf('official')?.wakeLater).toEqual([{ slug: 'p', role: 'reviewer' }])
+    s2.clock.advance(s2.engine.limitOf('official')!.resumeAt - s2.clock.now() + 1000)
+    await s2.engine.scan()
+    expect(s2.log).toContain('wake p-reviewer')
+  })
+})
+
 describe('parseApiErrorTail', () => {
   const rec = (o: object): string => JSON.stringify({ type: 'assistant', ...o })
   it('最新一条是限额错误时返回文本', () => {

@@ -747,6 +747,73 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
       await x.h.wd.tick()
       expect(x.h.reports.some((r) => r.key === 'task-review-stale:TK-9')).toBe(true)
     })
+
+    describe('reviewer 休眠时的兜底唤醒（TK-275）', () => {
+      const wakeDeps = (over: { quotaWait?: string } = {}) => {
+        const woken: string[] = []
+        const notes: Array<{ key: string; text: string }> = []
+        return {
+          woken,
+          notes,
+          deps: {
+            tasks: () => Promise.resolve([staleReview]),
+            wakeSession: (_slug: string, name: string) => (woken.push(name), true),
+            quotaWait: () => over.quotaWait,
+            notifyReviewer: (_slug: string, key: string, text: string) => void notes.push({ key, text })
+          } satisfies Partial<WatchdogDeps>
+        }
+      }
+
+      it('不在额度期间：reviewer dormant 且有 review 任务，巡检一轮就唤醒并补送合并请求；久未合并的告警写「休眠，已唤醒」', async () => {
+        const w = wakeDeps()
+        const x = mh(w.deps)
+        x.h.state.dirty = false
+        x.h.sessions[0].status = 'dormant'
+        x.h.clock.t = T0 + 31 * MIN
+        await x.h.wd.tick()
+        expect(w.woken).toEqual(['p-reviewer'])
+        expect(w.notes).toHaveLength(1)
+        expect(w.notes[0].text).toMatch(/TK-9.*请合并/)
+        expect(x.h.reports.find((r) => r.key === 'task-review-stale:TK-9')?.detail).toContain('reviewer 休眠，已唤醒')
+        expect(x.h.reports.find((r) => r.key === 'task-review-stale:TK-9')?.detail).not.toContain('可能没收到')
+      })
+
+      it('review 刚进入（还没到告警时间）也立即唤醒，但不报警', async () => {
+        const w = wakeDeps()
+        const x = mh(w.deps)
+        x.h.state.dirty = false
+        x.h.sessions[0].status = 'dormant'
+        x.h.clock.t = T0 + MIN
+        await x.h.wd.tick()
+        expect(w.woken).toEqual(['p-reviewer'])
+        expect(x.h.reports).toEqual([])
+      })
+
+      it('所属账号额度用完：告警文案注明额度原因与恢复时间（唤醒由统一入口登记为重置后唤醒）', async () => {
+        const w = wakeDeps({ quotaWait: '限额中，04:18 重置' })
+        const x = mh(w.deps)
+        x.h.state.dirty = false
+        x.h.sessions[0].status = 'dormant'
+        x.h.clock.t = T0 + 31 * MIN
+        await x.h.wd.tick()
+        const detail = x.h.reports.find((r) => r.key === 'task-review-stale:TK-9')?.detail ?? ''
+        expect(detail).toContain('额度用完')
+        expect(detail).toContain('04:18 重置')
+        expect(detail).not.toContain('可能没收到')
+        expect(w.woken).toEqual(['p-reviewer']) // 走 wakeSession：限额中它返回 false 并登记 deferWake
+      })
+
+      it('reviewer 不是 dormant（idle）：不唤醒、不补送，文案不变', async () => {
+        const w = wakeDeps()
+        const x = mh(w.deps)
+        x.h.state.dirty = false
+        x.h.clock.t = T0 + 31 * MIN
+        await x.h.wd.tick()
+        expect(w.woken).toEqual([])
+        expect(w.notes).toEqual([])
+        expect(x.h.reports.find((r) => r.key === 'task-review-stale:TK-9')?.detail).toContain('可能没收到合并请求')
+      })
+    })
   })
 
   it('没有 MERGE_HEAD（真的不干净）：仍走原来的 dirty 逻辑', async () => {
