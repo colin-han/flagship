@@ -21,6 +21,8 @@ function setup(opts: { file?: QuotaFile } = {}) {
   const log: string[] = []
   const tasks = new Map<string, Task[]>([['p-worker-1', [{ id: 'TK-1' } as Task]]])
   let saved: QuotaFile | undefined = opts.file
+  /** 各会话当前的徽标（name → 徽标），模拟 sessions.setQuota（TK-276） */
+  const badges = new Map<string, { profile: string; resetAt?: number; text: string }>()
   const deps: QuotaDeps = {
     now: clock.now,
     setTimer: clock.setTimer,
@@ -40,13 +42,66 @@ function setup(opts: { file?: QuotaFile } = {}) {
     releaseTask: async (t, id) => void log.push(`release ${t.name} ${id}`),
     continueTask: (t, id, text) => void log.push(`continue ${t.name} ${id} ${text}`),
     notifyUser: async (_s, text) => void log.push(`notify ${text}`),
-    setBadge: () => undefined
+    setBadge: (t, info) => void (info ? badges.set(t.name, info) : badges.delete(t.name))
   }
   const engine = new QuotaEngine(deps)
-  return { clock, targets, errors, log, engine, deps, saved: () => saved }
+  return { clock, targets, errors, log, engine, deps, badges, saved: () => saved }
 }
 
 const fiveHour = (at: number): TranscriptApiError => ({ text: "You've hit your 5-hour limit · resets 2:10pm (Asia/Shanghai)", at: new Date(at).toISOString(), error: 'rate_limit' })
+
+describe('切换 env profile 后清掉旧限额徽标（TK-276）', () => {
+  const glmError = (at: number): TranscriptApiError => ({ text: "You've hit your 5-hour limit · resets 2:10pm (Asia/Shanghai)", at: new Date(at).toISOString(), error: 'rate_limit' })
+
+  it('glm 限额挂上徽标 → 会话改用官方账号：巡检 / syncBadges 后徽标消失', async () => {
+    const s = setup()
+    s.errors.set('p-worker-glm', glmError(T0 - 60_000))
+    await s.engine.scan()
+    expect(s.badges.get('p-worker-glm')?.profile).toBe('glm')
+    expect(s.badges.has('p-worker-1')).toBe(false)
+    s.targets[3].profile = 'official' // 用户把它的 env profile 改成官方账号
+    await s.engine.syncBadges() // 配置变更后立即同步，不用等巡检
+    expect(s.badges.has('p-worker-glm')).toBe(false)
+  })
+
+  it('不调 syncBadges 时，下一轮 scan 也会清掉旧徽标', async () => {
+    const s = setup()
+    s.errors.set('p-worker-glm', glmError(T0 - 60_000))
+    await s.engine.scan()
+    s.targets[3].profile = 'official'
+    s.targets[3].status = 'idle' // 新会话启动
+    s.errors.delete('p-worker-glm') // 新会话的 transcript 里没有旧错误
+    await s.engine.scan()
+    expect(s.badges.has('p-worker-glm')).toBe(false)
+  })
+
+  it('已切走的会话：glm 限额到点解除不报错，也不会给它重新挂上徽标；仍在 glm 的会话徽标被清', async () => {
+    const s = setup()
+    s.errors.set('p-worker-glm', glmError(T0 - 60_000))
+    await s.engine.scan()
+    s.targets.push({ slug: 'p', role: 'worker-glm2', name: 'p-worker-glm2', profile: 'glm', status: 'idle', sessionId: 's5', cwd: '/e', isWorker: true })
+    await s.engine.scan() // 第二个 glm 会话也挂上徽标
+    expect(s.badges.get('p-worker-glm2')?.profile).toBe('glm')
+    s.targets[3].profile = 'official' // glm 会话切走（未同步徽标：模拟 resume 先于巡检）
+    await expect(s.engine.resume('glm')).resolves.toBeUndefined()
+    expect(s.badges.size).toBe(0) // 旧徽标按“徽标记录的 profile”清除，已切走的也清了
+    expect(s.engine.limitOf('glm')).toBeUndefined()
+    await s.engine.scan()
+    expect(s.badges.size).toBe(0) // 解除后不会重新挂徽标
+  })
+
+  it('切到的新 profile 本身正在限额中：徽标显示新 profile 的重置时间', async () => {
+    const s = setup()
+    s.errors.set('p-worker-glm', glmError(T0 - 60_000))
+    await s.engine.scan()
+    s.errors.set('p-worker-1', fiveHour(T0 - 60_000))
+    await s.engine.scan() // 官方账号也进入限额
+    const official = s.engine.limitOf('official')!
+    s.targets[3].profile = 'official'
+    await s.engine.syncBadges()
+    expect(s.badges.get('p-worker-glm')).toMatchObject({ profile: 'official', resetAt: official.resetAt, text: official.text })
+  })
+})
 
 describe('QuotaEngine', () => {
   it('检测到限额：同账号会话休眠、任务留记录、只通知一次', async () => {

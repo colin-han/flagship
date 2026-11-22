@@ -25,7 +25,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** WorkerConfigService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type WorkerConfigServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'requireBound' | 'settingsOps' | 'setup' | 'store'>
+export type WorkerConfigServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'quota' | 'requireBound' | 'settingsOps' | 'setup' | 'store'>
 
 /** 临时禁用 / 启用的入参（TK-215）。 */
 export interface DisableInput {
@@ -219,6 +219,7 @@ export class WorkerConfigService {
           .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
       }
       await this.applyConfig(ctx, saved)
+      if (profileChanged) await this.h.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e))) // TK-276：旧 profile 的限额徽标随之清掉
       if (patch.model !== undefined) void this.h.settingsOps.recordCustomModel(patch.model) // TK-217
       const rt = ctx.sessions.list().find((r) => r.role === role)
       return { running: rt !== undefined && (ALIVE.has(rt.status) || rt.status === 'starting') }
