@@ -130,6 +130,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
   const pendingRelease = t.status === 'merged' && hasRelease
   const allTasks = useStore((s) => s.tasks)
+  const allDiscussions = useStore((s) => s.discussions)
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
   const unread = useStore((s) => unreadBadgeCount(t, s.commentSeen, seenKey(s.currentSlug, t.id)))
   const phases = useStore((s) => s.phases)
@@ -185,8 +186,8 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         ) : null}
       </div>
       {t.status === 'blocked' ? (
-        <div className="task-note" title={`挂起：等待 ${waitingLabel(t, 200)}`} data-testid="blocked-reason">
-          等待：{waitingLabel(t, 60) || '（未写明原因）'}
+        <div className="task-note" title={`挂起：等待 ${waitingLabel(t, 200, { tasks: allTasks, discussions: allDiscussions })}`} data-testid="blocked-reason">
+          等待：{waitingLabel(t, 60, { tasks: allTasks, discussions: allDiscussions }) || '（未写明原因）'}
         </div>
       ) : null}
       {stalledMs === undefined ? null : (

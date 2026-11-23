@@ -10,6 +10,7 @@ import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS } from '../shared/crossProject'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
+import { MODEL_SLOTS } from '../shared/modelProfiles'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -35,7 +36,8 @@ const sessionConfig = z
     role,
     model,
     cwd: z.enum(['repo', 'worktree', 'integration']),
-    envProfile: z.string().refine((p) => isKnownProfile(p), '未知的 env profile')
+    envProfile: z.string().refine((p) => isKnownProfile(p), '未知的 env profile'),
+    profileSlot: z.enum(MODEL_SLOTS).optional()
   })
   .strict()
 export const worktreeSetup = z
@@ -66,7 +68,8 @@ const projectSettingsPatch = z
     themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, '主题色必须是 #rrggbb').nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
-    autoHibernate: autoHibernateSchema.nullable().optional()
+    autoHibernate: autoHibernateSchema.nullable().optional(),
+    modelProfile: z.string().trim().max(100).nullable().optional()
   })
   .strict()
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
@@ -91,6 +94,7 @@ const restartOpts = z
 const projectConfig = z
   .object({
     slug: z.string(),
+    modelProfile: z.string().max(100).optional(),
     name: z.string().trim().min(1, '项目名称不能为空').max(200),
     repoPath: absPath,
     mainBranch: z.string().min(1).max(200),
@@ -112,13 +116,14 @@ const projectConfig = z
   })
 const envProfile = z.string().refine((p) => isKnownProfile(p), '未知的 env profile')
 const tier = z.enum(['H', 'M', 'L'])
+const profileSlot = z.enum(MODEL_SLOTS)
 const workerName = z.string().max(100)
 const contextLimit = z.number().int().positive().max(10_000_000)
-const workerInput = z.object({ model, envProfile, name: workerName.optional(), tier: tier.optional(), contextLimit: contextLimit.optional() }).strict()
+const workerInput = z.object({ model, envProfile, name: workerName.optional(), tier: tier.optional(), contextLimit: contextLimit.optional(), profileSlot: profileSlot.optional() }).strict()
 const sessionPatch = z
-  .object({ model: model.optional(), envProfile: envProfile.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional() })
+  .object({ model: model.optional(), envProfile: envProfile.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional(), profileSlot: profileSlot.nullable().optional() })
   .strict()
-  .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.tier !== undefined || p.contextLimit !== undefined, '至少修改一项')
+  .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined, '至少修改一项')
 const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40).optional(), reason: z.string().max(500).optional() }).strict()
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
@@ -443,6 +448,29 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.setSchedulerEnabled, (e, id: unknown, enabled: unknown) => c.setSchedulerEnabled(e.sender.id, parse(schedulerId, id, 'id'), parse(z.boolean(), enabled, 'enabled')))
   handle(IPC.runSchedulerNow, (e, id: unknown) => c.runSchedulerNow(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.renameScheduler, (e, id: unknown, name: unknown) => c.renameScheduler(e.sender.id, parse(schedulerId, id, 'id'), parse(z.string().trim().min(1).max(64), name, 'name')))
+  handle(IPC.updateScheduler, (e, id: unknown, patch: unknown) =>
+    c.updateScheduler(
+      e.sender.id,
+      parse(schedulerId, id, 'id'),
+      parse(
+        z.object({
+          cron: z.string().min(1).max(64).optional(),
+          tz: z.string().max(64).optional(),
+          task: z
+            .object({
+              title: z.string().min(1).max(200).optional(),
+              body: z.string().max(100_000).optional(),
+              priority: z.enum(['P0', 'P1', 'P2']).optional(),
+              level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional()
+            })
+            .optional(),
+          skipIfOpen: z.boolean().optional()
+        }),
+        patch,
+        'patch'
+      )
+    )
+  )
   handle(IPC.archiveScheduler, (e, id: unknown) => c.archiveScheduler(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
   handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))

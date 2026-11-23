@@ -31,9 +31,11 @@ export function NewProjectForm(): React.JSX.Element {
     goal: '',
     worktreeRoot: '',
     worktreeSetup: '',
-    models: {}
+    models: {},
+    modelProfile: ''
   })
   const [defaults, setDefaults] = useState<SessionConfig[]>([])
+  const modelProfileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
   const [slugTouched, setSlugTouched] = useState(false)
   const [rootTouched, setRootTouched] = useState(false)
   const [preview, setPreview] = useState(false)
@@ -157,6 +159,18 @@ export function NewProjectForm(): React.JSX.Element {
         <span>发布分支（选填）</span>
         <ReleaseBranchSelect repoPath={form.repoPath} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />
         <em className="hint">自动更新与发布脚本以它为准；Git 状态段显示主工作分支与它的差异。留空表示与主工作分支相同。</em>
+      </label>
+      <label>
+        <span>模型 Profile（选填）</span>
+        <select value={form.modelProfile ?? ''} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={submitting} data-testid="new-project-model-profile">
+          <option value="">不使用</option>
+          {modelProfileNames.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+        <em className="hint">引用后，绑定 Profile 槽位的会话按对应槽位的模型 / envProfile 运行（在会话配置里绑定）。</em>
       </label>
       <div className="field">
         <span className="field-head">项目图标（选填）</span>

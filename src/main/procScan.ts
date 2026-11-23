@@ -61,6 +61,17 @@ export const DEFAULT_LONGRUN_EXCLUDE: readonly string[] = [
 const matches = (command: string, patterns: readonly string[]): boolean => patterns.some((p) => p !== '' && command.includes(p))
 
 /**
+ * npx 临时安装目录里启动的进程（TK-281）：claude CLI 用 `npx` 拉起 MCP 服务器时，命令行形如
+ * `node /Users/<u>/.npm/_npx/<hash>/node_modules/.bin/claude-mermaid`（有的包不带 .bin/，直接指向
+ * `node_modules/<pkg>/dist/index.js`），不含 mcp-server 等任何名单特征。`_npx/<hash>` 是 npx 的包缓存目录，
+ * 由 npx 自动生成，正常命令不会从那里跑，所以按目录特征整体视为常驻服务、排除出"命令长时间运行"。
+ */
+export const isNpxResident = (command: string): boolean => command.includes('.npm/_npx/')
+
+/** 僵尸进程（已死、等父进程回收，ps 里显示 `<defunct>`）：报"长时间运行、可终止"没有意义（TK-281）。 */
+const isZombie = (command: string): boolean => command.includes('<defunct>')
+
+/**
  * root 进程的子孙进程（不含 root 自己）。命中排除列表的进程连同它的整棵子树一起跳过
  * （MCP server 启动的 helper 也不算）。
  */
@@ -73,7 +84,7 @@ export function descendantsOf(procs: readonly ProcInfo[], rootPid: number, exclu
     for (const c of children.get(pid) ?? []) {
       if (seen.has(c.pid)) continue
       seen.add(c.pid)
-      if (matches(c.command, exclude)) continue
+      if (matches(c.command, exclude) || isNpxResident(c.command) || isZombie(c.command)) continue
       out.push(c)
       walk(c.pid)
     }
@@ -128,7 +139,7 @@ export interface LongRunning {
  * 同一条命令的进程链（包装壳 / pnpm / vitest / esbuild）只返回每棵子树最上层的那个（TK-163）；终止它仍按整棵树走 killPlan。
  */
 export function longRunning(procs: readonly ProcInfo[], rootPid: number, minMs: number, exclude: readonly string[], now: number): LongRunning[] {
-  const long = descendantsOf(procs, rootPid, exclude).filter((p) => p.elapsedMs >= minMs)
+  const long = descendantsOf(procs, rootPid, exclude).filter((p) => p.elapsedMs >= minMs && !isZombie(p.command))
   const longPids = new Set(long.map((p) => p.pid))
   const byPid = new Map(procs.map((p) => [p.pid, p]))
   // 祖先（root 之下）也在结果里：本进程并入那棵子树，不单独返回

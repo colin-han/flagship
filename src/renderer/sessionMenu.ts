@@ -1,11 +1,11 @@
 import type { SessionRuntime, Task } from '@shared/types'
 
-export type SessionMenuAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'memory' | 'config' | 'disable' | 'enable'
+export type SessionMenuAction = 'open' | 'config' | 'start' | 'stop' | 'restart' | 'restart-fresh' | 'disable' | 'enable' | 'delete'
 
 export interface SessionMenuItem {
   action: SessionMenuAction
   label: string
-  /** 危险操作（停止）：样式警示，并放在分隔线之后，避免误点 */
+  /** 危险操作（停止 / 删除）：样式警示，并放在分隔线之后，避免误点 */
   danger?: boolean
   /** 前面画分隔线 */
   separator?: boolean
@@ -15,37 +15,77 @@ export interface SessionMenuItem {
 export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.status !== 'offline' && s.status !== 'failed' && s.status !== 'dormant'
 
 /**
- * 行尾 ⋯ 菜单与右键菜单的条目：运行中 → 重启、Memory、配置、（分隔线）停止；
- * 未运行 → 启动、重启、Memory、配置。"停止"最危险，放最后并与其他条目隔开。
+ * 行尾 ⋯ 菜单与右键菜单的条目（TK-282，D-52）：按「打开 / 运行 / 危险」三组组织。
+ * 打开组：打开会话 · 设置…（唯一配置入口，Memory 并入设置的分区）；
+ * 运行组：启动（未运行时）/ 重启 / 以新会话重启…；worker 多一项临时禁用 / 启用；
+ * 危险组（分隔线之后）：停止 · 删除…（可删除的 worker）。
  */
-/** 会话菜单里打开 WorkerDetail 的条目名（含模型 / 档位 / context 上限 / 删除，按角色显示适用部分）。 */
-export const DETAIL_CONFIG_LABEL = '详情 / 配置…'
-
-export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>, worker?: { disabled: boolean }): SessionMenuItem[] {
-  const items = baseMenuItems(s)
-  if (!worker) return items
-  // worker 多一项"临时禁用 / 启用"（TK-215），放在配置之后、停止之前
-  const extra: SessionMenuItem = worker.disabled ? { action: 'enable', label: '启用（结束临时禁用）' } : { action: 'disable', label: '临时禁用…' }
-  const at = items.findIndex((i) => i.action === 'config') + 1
-  return [...items.slice(0, at), extra, ...items.slice(at)]
+export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>, worker?: { disabled: boolean; removable?: boolean }): SessionMenuItem[] {
+  const run: SessionMenuItem[] = isRunning(s)
+    ? [
+        { action: 'restart', label: '重启' },
+        { action: 'restart-fresh', label: '以新会话重启…' }
+      ]
+    : [{ action: 'start', label: '启动' }, { action: 'restart', label: '重启' }, { action: 'restart-fresh', label: '以新会话重启…' }]
+  if (worker) run.push(worker.disabled ? { action: 'enable', label: '启用（结束临时禁用）' } : { action: 'disable', label: '临时禁用…' })
+  const danger: SessionMenuItem[] = []
+  if (isRunning(s)) danger.push({ action: 'stop', label: '停止', danger: true })
+  if (worker?.removable) danger.push({ action: 'delete', label: '删除…', danger: true })
+  return [
+    { action: 'open', label: '打开会话' },
+    { action: 'config', label: '设置…' },
+    ...run,
+    ...(danger.length > 0 ? [{ ...danger[0]!, separator: true }, ...danger.slice(1)] : [])
+  ]
 }
 
-function baseMenuItems(s: Pick<SessionRuntime, 'status'>): SessionMenuItem[] {
-  if (isRunning(s)) {
-    return [
-      { action: 'restart', label: '重启' },
-      { action: 'restart-fresh', label: '以新会话重启…' },
-      { action: 'memory', label: '查看 / 编辑 Memory' },
-      { action: 'config', label: DETAIL_CONFIG_LABEL },
-      { action: 'stop', label: '停止', danger: true, separator: true }
-    ]
+// ---------- watcher 菜单（TK-282，D-52） ----------
+
+export type WatcherMenuAction = 'open' | 'config' | 'approve' | 'enable' | 'disable' | 'restart-script' | 'archive'
+
+export interface WatcherMenuItem {
+  action: WatcherMenuAction
+  label: string
+  danger?: boolean
+  separator?: boolean
+}
+
+/** watcher 的菜单条目：打开组（打开会话 · 设置…）、运行组（批准… / 启用·停用 / 重启脚本）、危险组（归档…）。 */
+export function watcherMenuItems(v: { approved: boolean; enabled: boolean; archived?: boolean }): WatcherMenuItem[] {
+  if (v.archived) return [{ action: 'open', label: '打开会话' }, { action: 'config', label: '设置…' }]
+  const run: WatcherMenuItem[] = []
+  if (!v.approved) run.push({ action: 'approve', label: '批准…' })
+  else {
+    run.push(v.enabled ? { action: 'disable', label: '停用' } : { action: 'enable', label: '启用' })
+    if (v.enabled) run.push({ action: 'restart-script', label: '重启脚本' })
   }
   return [
-    { action: 'start', label: '启动' },
-    { action: 'restart', label: '重启' },
-    { action: 'restart-fresh', label: '以新会话重启…' },
-    { action: 'memory', label: '查看 / 编辑 Memory' },
-    { action: 'config', label: DETAIL_CONFIG_LABEL }
+    { action: 'open', label: '打开会话' },
+    { action: 'config', label: '设置…' },
+    ...run,
+    { action: 'archive', label: '归档…', danger: true, separator: true }
+  ]
+}
+
+// ---------- scheduler 菜单（TK-282，D-52） ----------
+
+export type SchedulerMenuAction = 'config' | 'run-now' | 'enable' | 'disable' | 'archive'
+
+export interface SchedulerMenuItem {
+  action: SchedulerMenuAction
+  label: string
+  danger?: boolean
+  separator?: boolean
+}
+
+/** 计划任务的菜单条目：打开组（设置…）、运行组（立即运行 / 启用·停用）、危险组（归档…）。 */
+export function schedulerMenuItems(s: { enabled: boolean; archived?: boolean }): SchedulerMenuItem[] {
+  if (s.archived) return [{ action: 'config', label: '设置…' }]
+  return [
+    { action: 'config', label: '设置…' },
+    { action: 'run-now', label: '立即运行' },
+    s.enabled ? { action: 'disable', label: '停用' } : { action: 'enable', label: '启用' },
+    { action: 'archive', label: '归档…', danger: true, separator: true }
   ]
 }
 

@@ -3,6 +3,7 @@ import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
 import type { MisdirectCheck } from './misdirectCheck'
 import type { TaskLevel, WorkerTier } from './dispatchRules'
+import type { ModelProfiles, ModelSlot } from './modelProfiles'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -18,6 +19,8 @@ export interface SessionConfig {
   contextLimit?: number
   /** 临时禁用（TK-215）：不再接受派单，手上任务做完后下线，不自动拉起；until 到点自动恢复，缺省 = 一直禁用到手动启用 */
   disabled?: WorkerDisabled
+  /** 绑定的模型 Profile 槽位（TK-278）：设置后实际模型与 envProfile 跟随项目引用的 Profile 切换，model / envProfile 字段仅作回退 */
+  profileSlot?: ModelSlot
 }
 /** worker 临时禁用状态（TK-215）。 */
 export interface WorkerDisabled {
@@ -58,6 +61,8 @@ export interface ProjectConfig {
   autoHibernate?: AutoHibernate
   /** 已归档（TK-209）：项目列表默认隐藏，不参与 ⌃数字 编号与防发错项目检查；可取消归档 */
   archived?: boolean
+  /** 引用的全局模型 Profile 名（TK-278）：缺省 = 不使用（所有会话按各自配置运行）；引用被删除时项目回退为不使用 */
+  modelProfile?: string
   sessions: SessionConfig[]
 }
 /** 自定义 env profile（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */
@@ -162,7 +167,7 @@ export interface Task {
   branch?: string
   conflicts?: string[]
   /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
-  blockedOn?: { discussions?: string[]; reason?: string }
+  blockedOn?: { discussions?: string[]; reason?: string; /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */ noted?: string[] }
   /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
   reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */
@@ -513,6 +518,8 @@ export interface AppSettings {
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
   autoRestartStaleSessions?: boolean
+  /** 全局模型 Profile（TK-278）：profile 名 → 6 个槽位各自的模型与可选 envProfile */
+  modelProfiles?: ModelProfiles
   /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
   backgroundStatusLine?: boolean
   /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */

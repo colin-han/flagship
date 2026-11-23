@@ -5,6 +5,7 @@ import { IPC_PUSH } from '../../shared/ipc'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import type { WorkerTier } from '../../shared/dispatchRules'
 import type { ExtraPrompts, ProjectConfig, SessionConfig, WorkerDisabled, WorktreeSetup } from '../../shared/types'
+import { isModelSlot, resolveSessionRuntime, type ModelProfiles } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
 import { normalizeKeywords } from '../../shared/crossProject'
 import { sessionNamesOf } from '../project/createProject'
@@ -14,6 +15,15 @@ import { isWorker, validateWorkerName } from '../../shared/roles'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { AutoHibernate } from '../../shared/hibernate'
 import { isKnownProfile, resolveProfile } from '../session/envProfile'
+
+/** 槽位引用的 envProfile 是否存在（内置 + 自定义；读不了视为不存在）。 */
+const envProfileExists = (name: string): boolean => {
+  try {
+    return resolveProfile(name) !== undefined
+  } catch {
+    return false
+  }
+}
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 
 import { DEFAULT_CONTEXT_WINDOWS, resolveContextLimit } from '../session/contextUsage'
@@ -85,21 +95,68 @@ export class WorkerConfigService {
     if (problem) throw new Error(problem)
   }
 
-  private checkModelAndProfile(patch: { model?: string; envProfile?: string }): void {
+  private checkModelAndProfile(patch: { model?: string; envProfile?: string; profileSlot?: unknown }): void {
     if (patch.envProfile !== undefined && !isKnownProfile(patch.envProfile)) {
       throw new Error(`未知的 env profile：${patch.envProfile}`)
     }
     if (patch.model !== undefined && patch.model.trim() === '') throw new Error('模型名不能为空')
+    if (patch.profileSlot !== undefined && patch.profileSlot !== null && !isModelSlot(patch.profileSlot)) {
+      throw new Error(`未知的 Profile 槽位：${String(patch.profileSlot)}`)
+    }
+  }
+
+  /** 会话的有效模型 / envProfile（TK-278）：绑定槽位时按项目引用的 Profile 解析。 */
+  private effOf(ctx: ProjectContext, s: SessionConfig, profiles: ModelProfiles | undefined, projectProfile: string | undefined): { model: string; envProfile: string; fallback?: string } {
+    return resolveSessionRuntime(s, { profiles, projectProfile, envProfileExists })
+  }
+
+  /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型或 envProfile 变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */
+  async freshOnProfileChange(ctx: ProjectContext, prev: { profiles: ModelProfiles | undefined; projectProfile: string | undefined }, what: string): Promise<string[]> {
+    const changed: string[] = []
+    const profiles = this.h.deps.settings.modelProfiles
+    for (const s of ctx.cfg.sessions) {
+      if (!s.profileSlot) continue
+      const a = this.effOf(ctx, s, prev.profiles, prev.projectProfile)
+      const b = this.effOf(ctx, s, profiles, ctx.cfg.modelProfile)
+      if (a.model === b.model && a.envProfile === b.envProfile) continue
+      const rt = ctx.sessions.list().find((r) => r.role === s.role)
+      // starting 也算：它可能在旧配置读到一半，标记后下一次启动会用新配置（最多多重启一次）
+      if (!rt || (!ALIVE.has(rt.status) && rt.status !== 'starting')) continue // 休眠 / 离线的会话下次启动自然用新配置
+      await ctx.sessions.markFreshOnNextStart(s.role)
+      await ctx.events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.envProfile !== b.envProfile ? `，env profile ${a.envProfile} → ${b.envProfile}` : ''}，当前任务完成后自动应用并重启` })
+        .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
+      changed.push(rt.name)
+    }
+    return changed
+  }
+
+  /** 清除项目对已删除 Profile 的引用（TK-278）：配置回退为不使用，写时间线提示。prevProfiles 是删除前的全局 Profile 集合。 */
+  async clearModelProfileRef(ctx: ProjectContext, name: string, prevProfiles: ModelProfiles | undefined): Promise<void> {
+    await this.serialConfig(ctx, async () => {
+      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
+        const next: ProjectConfig = { ...cfg }
+        delete next.modelProfile
+        return next
+      })
+      ctx.sessions.setProjectSettings(saved)
+      await this.applyConfig(ctx, saved)
+      await ctx.events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `引用的模型 Profile ${name} 已删除，项目回退为不使用` })
+        .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
+      await this.freshOnProfileChange(ctx, { profiles: prevProfiles, projectProfile: name }, '引用的模型 Profile 已删除')
+    })
   }
 
   /** 新增 worker：名字缺省时分配下一个 worker-N；写配置、刷新提示词、创建 worktree 并启动会话。 */
   async addWorker(
     windowId: WindowId,
-    input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number }
+    input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }
   ): Promise<{ role: string }> {
     const ctx = this.h.requireBound(windowId)
     this.checkModelAndProfile(input)
-    this.checkContextLimit(input.contextLimit, input.model, input.envProfile)
+    const effAdd = this.effOf(ctx, { role: 'new', model: input.model, cwd: 'worktree', envProfile: input.envProfile, ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}) }, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+    this.checkContextLimit(input.contextLimit, effAdd.model, effAdd.envProfile)
     return this.serialConfig(ctx, async () => {
       const roles = ctx.cfg.sessions.map((s) => s.role)
       const name = input.name?.trim()
@@ -115,7 +172,8 @@ export class WorkerConfigService {
         envProfile: input.envProfile,
         kind: 'worker',
         ...(input.tier ? { tier: input.tier } : {}),
-        ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {})
+        ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {}),
+        ...(input.profileSlot ? { profileSlot: input.profileSlot } : {})
       }
       await this.addSessionConfig(ctx, session)
       return { role }
@@ -156,9 +214,17 @@ export class WorkerConfigService {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }
   ): Promise<ProjectConfig> {
-    const ctx = this.h.requireBound(windowId)
+    return this.updateProjectSettingsOnCtx(this.h.requireBound(windowId), patch)
+  }
+
+  /** 同上，但直接给上下文（MCP 工具 / 模型 Profile 引用清理用，TK-278）。 */
+  async updateProjectSettingsOnCtx(
+    ctx: ProjectContext,
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }
+  ): Promise<ProjectConfig> {
+    const prevProfile = ctx.cfg.modelProfile
     return this.serialConfig(ctx, async () => {
       const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
         const next: ProjectConfig = { ...cfg }
@@ -184,17 +250,34 @@ export class WorkerConfigService {
         }
         if (patch.autoHibernate === null) delete next.autoHibernate
         else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
+        if (patch.modelProfile === null || patch.modelProfile === '') delete next.modelProfile
+        else if (patch.modelProfile !== undefined) {
+          if (this.h.deps.settings.modelProfiles?.[patch.modelProfile] === undefined) throw new Error(`未知的模型 Profile：${patch.modelProfile}`)
+          next.modelProfile = patch.modelProfile
+        }
         return next
       })
       ctx.sessions.setProjectSettings(saved)
       await this.applyConfig(ctx, saved)
+      // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
+      if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {
+        await ctx.events
+          .append({ actor: USER, kind: 'session_status', text: patch.modelProfile === null || patch.modelProfile === '' ? `项目已取消引用模型 Profile${prevProfile ? `（原 ${prevProfile}）` : ''}` : `项目已改为引用模型 Profile ${patch.modelProfile}` })
+          .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
+        await this.freshOnProfileChange(ctx, { profiles: this.h.deps.settings.modelProfiles, projectProfile: prevProfile }, '项目引用的模型 Profile 已变更')
+        await this.h.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e)))
+      }
       return saved
     })
   }
 
   /** 修改会话的模型 / env profile / 档位；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
   async updateSession(windowId: WindowId, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
-    const ctx = this.h.requireBound(windowId)
+    return this.updateSessionOnCtx(this.h.requireBound(windowId), role, patch)
+  }
+
+  /** 同上，但直接给上下文（MCP 工具用，TK-278）。 */
+  async updateSessionOnCtx(ctx: ProjectContext, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
     this.checkModelAndProfile(patch)
     return this.serialConfig(ctx, async () => {
       const target = ctx.cfg.sessions.find((s) => s.role === role)
@@ -202,18 +285,22 @@ export class WorkerConfigService {
       if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
       // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
       const nextCfg = applySessionPatch(target, patch)
-      this.checkContextLimit(nextCfg.contextLimit, nextCfg.model, nextCfg.envProfile)
+      // 绑定槽位时按解析后的有效模型 / envProfile 校验上限（TK-278）
+      const effBefore = this.effOf(ctx, target, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+      const effNext = this.effOf(ctx, nextCfg, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+      this.checkContextLimit(nextCfg.contextLimit, effNext.model, effNext.envProfile)
       const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({
         ...cfg,
         sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
       }))
       ctx.sessions.updateSessionConfig(role, patch)
-      // 模型 / env profile 实际变了（TK-218）：下一次启动以新会话启动，确保新模型生效；档位 / context 上限等其他改动不置位
-      const modelChanged = patch.model !== undefined && patch.model !== target.model
-      const profileChanged = patch.envProfile !== undefined && patch.envProfile !== target.envProfile
+      // 模型 / env profile 实际变了（TK-218）：下一次启动以新会话启动，确保新模型生效；档位 / context 上限等其他改动不置位。
+      // 绑定槽位的会话（TK-278）：按解析后的有效值判断（改槽位 / 项目引用的 Profile 内容变化也会改有效值）
+      const modelChanged = (patch.model !== undefined && patch.model !== target.model) || effNext.model !== effBefore.model
+      const profileChanged = (patch.envProfile !== undefined && patch.envProfile !== target.envProfile) || effNext.envProfile !== effBefore.envProfile
       if (modelChanged || profileChanged) {
         await ctx.sessions.markFreshOnNextStart(role)
-        const what = [modelChanged ? `模型已改为 ${nextCfg.model}` : '', profileChanged ? `env profile 已改为 ${nextCfg.envProfile}` : ''].filter(Boolean).join('，')
+        const what = [modelChanged ? `模型已改为 ${effNext.model}` : '', profileChanged ? `env profile 已改为 ${effNext.envProfile}` : ''].filter(Boolean).join('，')
         await ctx.events
           .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${ctx.sessionNames[role]} ${what}，下次启动以新会话启动（丢弃旧上下文）` })
           .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))

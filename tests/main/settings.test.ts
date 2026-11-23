@@ -14,6 +14,37 @@ afterEach(async () => {
 const write = (json: string): Promise<void> => writeFile(join(dir, 'settings.json'), json)
 const read = async (): Promise<Record<string, unknown>> => JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')) as Record<string, unknown>
 
+describe('modelProfiles（TK-278）', () => {
+  const f = 'settings.json'
+  const slots = (): Record<string, { model: string; envProfile?: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet' }]))
+
+  it('合法内容规范化读回；生效方式 sessions', () => {
+    const s = parseSettings({ modelProfiles: { ' 性能组 ': { ...slots(), plan: { model: ' opus ', envProfile: ' glm ' } } } }, f)
+    expect(s.modelProfiles?.['性能组']?.plan).toEqual({ model: 'opus', envProfile: 'glm' })
+    expect(s.modelProfiles?.['性能组']?.triage).toEqual({ model: 'sonnet' })
+    expect(SETTING_EFFECTS.modelProfiles).toBe('sessions')
+  })
+
+  it('不合法内容抛错（缺槽位 / 坏模型名）', () => {
+    const bad = slots()
+    delete bad['reviewer']
+    expect(() => parseSettings({ modelProfiles: { 组: bad } }, f)).toThrow(/reviewer/)
+    expect(() => parseSettings({ modelProfiles: { 组: { ...slots(), plan: { model: '-x' } } } }, f)).toThrow(/plan.model/)
+  })
+
+  it('saveSettings：null 删除整个字段', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fs-settings-'))
+    try {
+      await saveSettings(dir, { modelProfiles: { 组: slots() } })
+      expect((await loadSettings(dir)).modelProfiles?.['组']).toBeDefined()
+      await saveSettings(dir, { modelProfiles: null })
+      expect((await loadSettings(dir)).modelProfiles).toBeUndefined()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('parseSettings 校验', () => {
   const f = 'settings.json'
   it('各项合法值通过', () => {

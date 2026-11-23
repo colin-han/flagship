@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionStatus } from '@shared/types'
-import { clampMenuPosition, freshRestartConfirm, isRunning, sessionMenuItems } from '../../src/renderer/sessionMenu'
+import { clampMenuPosition, freshRestartConfirm, isRunning, schedulerMenuItems, sessionMenuItems, watcherMenuItems } from '../../src/renderer/sessionMenu'
 
 const at = (status: SessionStatus): { status: SessionStatus } => ({ status })
 
@@ -11,36 +11,98 @@ describe('isRunning', () => {
   })
 })
 
-describe('sessionMenuItems', () => {
-  it('运行中：重启、Memory，停止放最后并带分隔线、标为危险', () => {
+describe('sessionMenuItems（TK-282，D-52：打开 / 运行 / 危险 三组）', () => {
+  it('打开组在最前：打开会话、设置…（唯一配置入口，取代"详情 / 配置…"）', () => {
+    for (const st of ['idle', 'offline'] as const) {
+      const items = sessionMenuItems(at(st))
+      expect(items[0]).toMatchObject({ action: 'open', label: '打开会话' })
+      expect(items[1]).toMatchObject({ action: 'config', label: '设置…' })
+      expect(items.some((i) => i.label === '详情 / 配置…' || i.label === '详情')).toBe(false)
+    }
+  })
+
+  it('运行中：重启、以新会话重启…在运行组，停止在分隔线后且标为危险', () => {
     const items = sessionMenuItems(at('idle'))
-    expect(items.map((i) => i.action)).toEqual(['restart', 'restart-fresh', 'memory', 'config', 'stop'])
+    expect(items.map((i) => i.action)).toEqual(['open', 'config', 'restart', 'restart-fresh', 'stop'])
     expect(items.at(-1)).toMatchObject({ action: 'stop', danger: true, separator: true })
     expect(items.filter((i) => i.danger)).toHaveLength(1)
   })
 
-  it('未运行：启动、重启、Memory，没有危险项', () => {
-    for (const s of ['offline', 'failed'] as const) {
+  it('未运行：启动、重启、以新会话重启…，没有停止', () => {
+    for (const s of ['offline', 'failed', 'dormant'] as const) {
       const items = sessionMenuItems(at(s))
-      expect(items.map((i) => i.action)).toEqual(['start', 'restart', 'restart-fresh', 'memory', 'config'])
+      expect(items.map((i) => i.action)).toEqual(['open', 'config', 'start', 'restart', 'restart-fresh'])
       expect(items.some((i) => i.danger || i.separator)).toBe(false)
     }
   })
 
-  it('原有的启动 / 停止 / 重启 / Memory 都能通过菜单完成', () => {
+  it('原有的启动 / 停止 / 重启 / 设置都能通过菜单完成', () => {
     const all = new Set([...sessionMenuItems(at('idle')), ...sessionMenuItems(at('offline'))].map((i) => i.action))
-    expect([...all].sort()).toEqual(['config', 'memory', 'restart', 'restart-fresh', 'start', 'stop'])
+    expect([...all].sort()).toEqual(['config', 'open', 'restart', 'restart-fresh', 'start', 'stop'])
+  })
+
+  it('可删除的 worker：危险组在停止之后多一项"删除…"；不可删除的没有', () => {
+    const worker = sessionMenuItems(at('idle'), { disabled: false, removable: true })
+    expect(worker.map((i) => i.action)).toEqual(['open', 'config', 'restart', 'restart-fresh', 'disable', 'stop', 'delete'])
+    expect(worker.at(-1)).toMatchObject({ action: 'delete', danger: true })
+    expect(worker.at(-1)?.separator).toBeUndefined() // 分隔线只在危险组第一项前
+    const infra = sessionMenuItems(at('idle'), { disabled: false, removable: false })
+    expect(infra.some((i) => i.action === 'delete')).toBe(false)
+    // 未运行的 worker：没有停止，删除仍带分隔线
+    const offline = sessionMenuItems(at('offline'), { disabled: false, removable: true })
+    expect(offline.map((i) => i.action)).toEqual(['open', 'config', 'start', 'restart', 'restart-fresh', 'disable', 'delete'])
+    expect(offline.find((i) => i.action === 'delete')?.separator).toBe(true)
   })
 })
 
-describe('配置入口', () => {
-  it('运行中与未运行的会话菜单都含"配置"，且在停止之前', () => {
-    for (const st of ['idle', 'offline'] as const) {
-      const actions = sessionMenuItems(at(st)).map((i) => i.action)
-      expect(actions).toContain('config')
-      expect(sessionMenuItems(at(st)).find((i) => i.action === 'config')?.label).toBe('详情 / 配置…') // TK-141
-      if (actions.includes('stop')) expect(actions.indexOf('config')).toBeLessThan(actions.indexOf('stop'))
-    }
+describe('worker 的临时禁用 / 启用菜单项（TK-215）', () => {
+  it('worker：运行组多一项"临时禁用…"；已禁用则显示"启用"；非 worker 没有', () => {
+    const base = sessionMenuItems({ status: 'idle' }).map((i) => i.action)
+    expect(base).not.toContain('disable')
+    const w = sessionMenuItems({ status: 'idle' }, { disabled: false }).map((i) => i.action)
+    expect(w).toContain('disable')
+    const d = sessionMenuItems({ status: 'offline' }, { disabled: true }).map((i) => i.action)
+    expect(d).toContain('enable')
+    expect(d).not.toContain('disable')
+  })
+})
+
+describe('watcherMenuItems（TK-282，D-52）', () => {
+  it('运行中的 watcher：打开会话 / 设置… / 停用 / 重启脚本 /（分隔线）归档…', () => {
+    const items = watcherMenuItems({ approved: true, enabled: true })
+    expect(items.map((i) => i.action)).toEqual(['open', 'config', 'disable', 'restart-script', 'archive'])
+    expect(items.find((i) => i.action === 'archive')).toMatchObject({ danger: true, separator: true })
+  })
+
+  it('已停用：显示"启用"，没有"重启脚本"', () => {
+    const items = watcherMenuItems({ approved: true, enabled: false })
+    expect(items.map((i) => i.action)).toEqual(['open', 'config', 'enable', 'archive'])
+  })
+
+  it('待批准：运行组只有"批准…"（跳到设置里通读脚本后批准），归档仍在危险组', () => {
+    const items = watcherMenuItems({ approved: false, enabled: false })
+    expect(items.map((i) => i.action)).toEqual(['open', 'config', 'approve', 'archive'])
+    expect(items.find((i) => i.action === 'approve')?.label).toBe('批准…')
+  })
+
+  it('已归档：只剩打开组，没有运行 / 危险项', () => {
+    expect(watcherMenuItems({ approved: true, enabled: false, archived: true }).map((i) => i.action)).toEqual(['open', 'config'])
+  })
+})
+
+describe('schedulerMenuItems（TK-282，D-52：scheduler 新增菜单）', () => {
+  it('启用的计划任务：设置… / 立即运行 / 停用 /（分隔线）归档…', () => {
+    const items = schedulerMenuItems({ enabled: true })
+    expect(items.map((i) => i.action)).toEqual(['config', 'run-now', 'disable', 'archive'])
+    expect(items.find((i) => i.action === 'archive')).toMatchObject({ danger: true, separator: true })
+  })
+
+  it('已停用：显示"启用"', () => {
+    expect(schedulerMenuItems({ enabled: false }).map((i) => i.action)).toEqual(['config', 'run-now', 'enable', 'archive'])
+  })
+
+  it('已归档：只剩设置…', () => {
+    expect(schedulerMenuItems({ enabled: false, archived: true }).map((i) => i.action)).toEqual(['config'])
   })
 })
 
@@ -77,17 +139,5 @@ describe('以新会话重启（TK-129）', () => {
       { id: 'TK-5', status: 'in_progress', assignee: 'p-worker-2' }
     ] as const
     expect(freshRestartConfirm('p-worker-1', tasks)).toContain('名下进行中的任务：TK-1、TK-2')
-  })
-})
-
-describe('worker 的临时禁用 / 启用菜单项（TK-215）', () => {
-  it('worker：配置之后多一项"临时禁用…"；已禁用则显示"启用"；非 worker 没有', () => {
-    const base = sessionMenuItems({ status: 'idle' }).map((i) => i.action)
-    expect(base).not.toContain('disable')
-    const w = sessionMenuItems({ status: 'idle' }, { disabled: false }).map((i) => i.action)
-    expect(w.indexOf('disable')).toBe(w.indexOf('config') + 1)
-    const d = sessionMenuItems({ status: 'offline' }, { disabled: true }).map((i) => i.action)
-    expect(d).toContain('enable')
-    expect(d).not.toContain('disable')
   })
 })

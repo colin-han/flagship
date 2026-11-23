@@ -1,0 +1,100 @@
+import { expect, test } from '@playwright/test'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { screenshotPath } from './helpers/env'
+
+/**
+ * 模型 Profile（TK-278）：设置页建组 → 项目引用 → 会话绑定槽位 → 切换 Profile 生效。
+ * e2e 用 stub claude CLI：会话不真实拉起模型，只验证配置、事件与界面联动。
+ */
+
+let app: AppInstance
+
+test.beforeAll(async () => {
+  app = await launchApp()
+})
+
+// Playwright 要求第一个参数必须是对象解构
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  await attachFailureScreenshots(app, testInfo)
+})
+
+test.afterAll(async () => {
+  await closeApp(app)
+})
+
+const openSettings = async (): Promise<void> => {
+  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('flagship:push:openSettings'))
+}
+
+test('创建项目 Kappa', async () => {
+  await createProjectViaUi(app.window, { name: 'Kappa', repoPath: app.env.repoPath })
+  await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Kappa')
+})
+
+test('设置页：新建模型 Profile（6 槽位，worker-middle 用自定义模型）', async () => {
+  const page = app.window
+  await openSettings()
+  const box = page.locator('[data-testid="model-profiles"]')
+  await expect(box).toBeVisible()
+  await box.getByRole('button', { name: '新建 Profile' }).click()
+  const editor = page.locator('[data-testid="model-profile-editor"]')
+  await editor.locator('> label input').fill('性能组')
+  const mid = editor.locator('fieldset').filter({ hasText: 'worker-middle' })
+  await mid.getByRole('combobox').first().selectOption('自定义…')
+  await mid.locator('input').fill('glm-5.3-flash')
+  await editor.getByRole('button', { name: '保存' }).click()
+  await expect(page.locator('[data-testid="model-profiles-msg"]')).toContainText('已保存 性能组')
+  await expect(box).toContainText('worker-middle: glm-5.3-flash')
+  await page.screenshot({ path: screenshotPath('60-model-profiles-settings') })
+  await page.getByRole('button', { name: '返回' }).click()
+  await expect(page.locator('[data-testid="model-profiles"]')).toHaveCount(0)
+})
+
+test('项目设置引用 Profile；会话绑定槽位；切换 Profile 后运行中的会话提示重启', async () => {
+  const page = app.window
+  // 上一个用例可能留下打开的设置页：先关掉
+  if (await page.locator('.settings-panel').count() > 0) await page.getByRole('button', { name: '返回' }).click()
+  // 项目设置：⚙ → 项目设置
+  await page.getByRole('button', { name: '项目菜单' }).click()
+  await page.getByText('项目设置', { exact: true }).click()
+  await page.locator('[data-testid="project-model-profile"]').selectOption('性能组')
+  await page.locator('form.new-project').getByRole('button', { name: '保存' }).click()
+  await expect(page.locator('form.new-project')).toContainText('已保存')
+  await page.screenshot({ path: screenshotPath('61-project-profile-ref') })
+  // 关闭项目设置（Esc）
+  await page.keyboard.press('Escape')
+  // worker-1 右键 → 设置…（TK-282：唯一配置入口，抽屉内顶部分区标签）
+  const row = page.locator('.session-row', { hasText: 'worker-1' }).first()
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '设置…' }).click()
+  const drawer = page.locator('[data-testid="detail-drawer"]')
+  await expect(drawer).toBeVisible()
+  await drawer.getByRole('tab', { name: '模型与运行' }).click()
+  await drawer.getByText('跟随 Profile 槽位').click()
+  await drawer.locator('[data-testid="profile-slot-select"]').selectOption('worker-middle')
+  await drawer.getByRole('button', { name: '保存配置' }).click()
+  // 有效模型随槽位解析：概览分区的模型立即变为槽位模型（e2e 下会话休眠，直接生效）
+  await drawer.getByRole('tab', { name: '概览' }).click()
+  await expect(drawer).toContainText('模型glm-5.3-flash')
+  await page.screenshot({ path: screenshotPath('62-session-bind-slot') })
+  await page.keyboard.press('Escape')
+  // 切换 Profile 内容：设置页编辑性能组，把 worker-middle 改为 haiku
+  await openSettings()
+  const box = page.locator('[data-testid="model-profiles"]')
+  await box.locator('li').filter({ hasText: '性能组' }).getByRole('button', { name: '编辑' }).click()
+  const editor = page.locator('[data-testid="model-profile-editor"]')
+  const mid = editor.locator('fieldset').filter({ hasText: 'worker-middle' })
+  await mid.getByRole('combobox').first().selectOption('haiku')
+  await editor.getByRole('button', { name: '保存' }).click()
+  await expect(page.locator('[data-testid="model-profiles-msg"]')).toContainText('已保存 性能组')
+  await page.getByRole('button', { name: '返回' }).click()
+  // 切换生效：重启 worker-1 后，详情头部的模型（配置）变为新槽位模型（休眠会话不标记重启，下次启动自然用新配置）
+  const row1 = page.locator('.session-row', { hasText: 'worker-1' }).first()
+  await row1.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '重启', exact: true }).click()
+  await row1.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '设置…' }).click()
+  await expect(page.locator('[data-testid="detail-drawer"]')).toContainText('模型haiku')
+  await page.screenshot({ path: screenshotPath('63-profile-switch-effect') })
+})

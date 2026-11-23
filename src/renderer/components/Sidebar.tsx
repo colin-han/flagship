@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { isWorker } from '@shared/roles'
@@ -8,7 +8,7 @@ import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { ProjectIconView } from './ProjectIconView'
-import { memoryRef, NEW_WORKER_REF, workerRef } from './labels'
+import { NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
 import { NEW_WATCHER_REF, watcherRef } from './labels'
 import { KbdHint } from './KbdHint'
@@ -26,7 +26,8 @@ import { modelView } from '../modelView'
 import { profileInfoOf } from '../profileView'
 import { sleepGuardView } from '../sleepGuardView'
 import { disabledLabel } from '../workerDisableLogic'
-import { clampMenuPosition, DETAIL_CONFIG_LABEL, freshRestartConfirm, sessionMenuItems, type SessionMenuAction } from '../sessionMenu'
+import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, watcherMenuItems, type SchedulerMenuAction, type SessionMenuAction, type WatcherMenuAction } from '../sessionMenu'
+import { sessionDetailSections } from '../workerForm'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
 import { countNeedsUser } from '../storeLogic'
@@ -56,11 +57,14 @@ interface MenuState {
 function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): React.JSX.Element {
   const sessionAction = useStore((st) => st.sessionAction)
   const openDetail = useStore((st) => st.openDetail)
+  const select = useStore((st) => st.select)
+  const closeDetail = useStore((st) => st.closeDetail)
   const ref = useRef<HTMLDivElement>(null)
   const cfg = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), menu.session.role))
   const openDisableDialog = useStore((s) => s.openDisableDialog)
   const reportError = useStore((s) => s.reportError)
-  const items = sessionMenuItems(menu.session, cfg && isWorker(cfg) ? { disabled: cfg.disabled !== undefined } : undefined)
+  const removable = sessionDetailSections(cfg).remove
+  const items = sessionMenuItems(menu.session, cfg && isWorker(cfg) ? { disabled: cfg.disabled !== undefined, removable } : undefined)
   const [pos, setPos] = useState({ x: menu.x, y: menu.y })
 
   useLayoutEffect(() => {
@@ -91,11 +95,18 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
 
   const run = (action: SessionMenuAction): void => {
     onClose()
-    if (action === 'memory') openDetail(memoryRef(menu.session.role))
+    if (action === 'open') select(menu.session.name)
     else if (action === 'config') openDetail(workerRef(menu.session.name))
     else if (action === 'disable') openDisableDialog(menu.session.role)
     else if (action === 'enable') window.flagship.setWorkerDisabled(menu.session.role, { disabled: false }).catch((e: unknown) => reportError(`启用失败：${e instanceof Error ? e.message : String(e)}`))
-    else if (action === 'restart-fresh') {
+    else if (action === 'delete') {
+      if (window.confirm(`确认删除 ${menu.session.role}？会停止该会话并移出团队名单；worktree 与分支会保留。有未完成任务的 worker 无法删除。`)) {
+        window.flagship
+          .removeWorker(menu.session.role)
+          .then(() => closeDetail())
+          .catch((e: unknown) => reportError(`删除失败：${e instanceof Error ? e.message : String(e)}`))
+      }
+    } else if (action === 'restart-fresh') {
       if (window.confirm(freshRestartConfirm(menu.session.name, useStore.getState().tasks))) void sessionAction(menu.session.role, 'restart-fresh')
     } else void sessionAction(menu.session.role, action)
   }
@@ -115,7 +126,7 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
 }
 
 /** 通用的小菜单（浮在最上层，position: fixed，不参与布局）：点外面 / Esc / 滚动 / 缩放关闭。 */
-function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void; icon?: React.ReactNode; active?: boolean; /** 右侧常驻显示的快捷键提示 */ shortcut?: string; /** React key（缺省用 label） */ key?: string; /** 点击后不关闭菜单（开关类菜单项） */ keepOpen?: boolean; danger?: boolean; testId?: string }>; onClose(): void }): React.JSX.Element {
+function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void; icon?: React.ReactNode; active?: boolean; /** 右侧常驻显示的快捷键提示 */ shortcut?: string; /** React key（缺省用 label） */ key?: string; /** 点击后不关闭菜单（开关类菜单项） */ keepOpen?: boolean; danger?: boolean; /** 前面画分隔线（危险操作组，TK-282） */ separator?: boolean; testId?: string }>; onClose(): void }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(anchor)
   useLayoutEffect(() => {
@@ -143,21 +154,23 @@ function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number };
   return (
     <div ref={ref} className="context-menu" role="menu" style={{ left: pos.x, top: pos.y }} data-testid="pop-menu">
       {items.map((it) => (
-        <button
-          key={it.key ?? it.label}
-          type="button"
-          role="menuitem"
-          className={`context-menu-item${it.icon ? ' with-icon' : ''}${it.active ? ' active' : ''}${it.danger ? ' danger' : ''}`}
-          data-testid={it.testId}
-          onClick={() => {
-            if (!it.keepOpen) onClose()
-            it.onClick()
-          }}
-        >
-          {it.icon}
-          <span className="context-menu-label">{it.label}</span>
-          {it.shortcut ? <span className="context-menu-shortcut">{it.shortcut}</span> : null}
-        </button>
+        <Fragment key={it.key ?? it.label}>
+          {it.separator ? <div className="context-menu-sep" role="separator" /> : null}
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu-item${it.icon ? ' with-icon' : ''}${it.active ? ' active' : ''}${it.danger ? ' danger' : ''}`}
+            data-testid={it.testId}
+            onClick={() => {
+              if (!it.keepOpen) onClose()
+              it.onClick()
+            }}
+          >
+            {it.icon}
+            <span className="context-menu-label">{it.label}</span>
+            {it.shortcut ? <span className="context-menu-shortcut">{it.shortcut}</span> : null}
+          </button>
+        </Fragment>
       ))}
     </div>
   )
@@ -493,7 +506,7 @@ function AuxHint({ n }: { n: number | undefined }): React.JSX.Element | null {
   return n === undefined ? null : <KbdHint keys={`${AUX_PREFIX}${n}`} className="kbd-hint-row" />
 }
 
-/** watcher 分组（TK-121）：监视型会话，每行名称 / 状态 / 最近一批；点击行打开终端，⋯ 菜单里有"详情"。 */
+/** watcher 分组（TK-121）：监视型会话，每行名称 / 状态 / 最近一批；点击行打开终端，右键与 ⋯ 打开同一套菜单（TK-282）。 */
 function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const watchers = useStore((st) => st.watchers)
   const sessions = useStore((st) => st.sessions)
@@ -501,10 +514,11 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const select = useStore((st) => st.select)
   const detailRef = useStore((st) => st.detailRef)
   const openDetail = useStore((st) => st.openDetail)
-  const sessionAction = useStore((st) => st.sessionAction)
+  const refreshBoard = useStore((st) => st.refreshBoard)
+  const reportError = useStore((st) => st.reportError)
   const now = new Date(useNow())
   const [collapsed, setCollapsed] = useState(() => loadSchedulerCollapsed(`watcher:${slug}`))
-  const [menu, setMenu] = useState<{ name: string; sessionName: string; x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{ name: string; sessionName: string; approved: boolean; enabled: boolean; archived?: boolean; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const list = visibleWatchers(watchers)
   const schedulersForNumbers = useStore((st) => st.schedulers)
@@ -518,6 +532,17 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const open = (name: string, sessionName: string, key: WatcherStateKey): void => {
     if (watcherClickTarget(key) === 'detail') openDetail(watcherRef(name))
     else select(sessionName)
+  }
+  const run = (m: NonNullable<typeof menu>, action: WatcherMenuAction): void => {
+    const fail = (what: string): ((e: unknown) => void) => (e: unknown) => reportError(`${what}失败：${e instanceof Error ? e.message : String(e)}`)
+    if (action === 'open') select(m.sessionName)
+    // 批准需要通读完整脚本，跳到设置的概览分区完成
+    else if (action === 'config' || action === 'approve') openDetail(watcherRef(m.name))
+    else if (action === 'enable' || action === 'disable') window.flagship.updateWatcher(m.name, { enabled: action === 'enable' }).then(refreshBoard).catch(fail('切换启用状态'))
+    else if (action === 'restart-script') window.flagship.restartWatcher(m.name).then(refreshBoard).catch(fail('重启脚本'))
+    else if (action === 'archive') {
+      if (window.confirm(`确认归档 ${m.name}？将停止脚本与会话（文件保留）。`)) window.flagship.archiveWatcher(m.name).then(refreshBoard).catch(fail('归档'))
+    }
   }
   return (
     <div className="session-group" data-testid="watcher-group">
@@ -551,6 +576,10 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
               title={`${w.name}：${w.summary}`}
               onClick={() => open(w.name, w.sessionName, st.key)}
               onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && open(w.name, w.sessionName, st.key)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setMenu({ name: w.name, sessionName: w.sessionName, approved: w.config.approved, enabled: w.config.enabled, archived: w.config.archived, x: e.clientX, y: e.clientY })
+              }}
             >
               <span className={`dot dot-${watcherDotClass(st.key)}`} />
               <div className="row-body">
@@ -571,7 +600,7 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
                 onClick={(e) => {
                   e.stopPropagation()
                   const r = e.currentTarget.getBoundingClientRect()
-                  setMenu({ name: w.name, sessionName: w.sessionName, x: r.right, y: r.bottom })
+                  setMenu({ name: w.name, sessionName: w.sessionName, approved: w.config.approved, enabled: w.config.enabled, archived: w.config.archived, x: r.right, y: r.bottom })
                 }}
               >
                 ⋯
@@ -583,11 +612,13 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
       {menu ? (
         <PopMenu
           anchor={menu}
-          items={[
-            { label: '详情', onClick: () => openDetail(watcherRef(menu.name)) },
-            { label: DETAIL_CONFIG_LABEL, onClick: () => openDetail(workerRef(menu.sessionName)) },
-            { label: '重启会话', onClick: () => void sessionAction(menu.name, 'restart') }
-          ]}
+          items={watcherMenuItems(menu).map((it) => ({
+            key: it.action,
+            label: it.label,
+            danger: it.danger,
+            separator: it.separator,
+            onClick: () => run(menu, it.action)
+          }))}
           onClose={closeMenu}
         />
       ) : null}
@@ -595,12 +626,16 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
   )
 }
 
-/** 计划任务分组（TK-111）：列出当前项目未归档的计划任务，点击打开详情。 */
+/** 计划任务分组（TK-111）：列出当前项目未归档的计划任务，点击打开设置；右键与 ⋯ 打开菜单（TK-282）。 */
 function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
   const schedulers = useStore((st) => st.schedulers)
   const detailRef = useStore((st) => st.detailRef)
   const openDetail = useStore((st) => st.openDetail)
+  const refreshBoard = useStore((st) => st.refreshBoard)
+  const reportError = useStore((st) => st.reportError)
   const [state, setState] = useState(() => ({ slug, collapsed: loadSchedulerCollapsed(slug) }))
+  const [menu, setMenu] = useState<{ id: string; enabled: boolean; archived?: boolean; x: number; y: number } | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
   const current = state.slug === slug ? state : { slug, collapsed: loadSchedulerCollapsed(slug) }
   if (current !== state) setState(current)
   const list = visibleSchedulers(schedulers)
@@ -609,6 +644,15 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
   const toggle = (): void => {
     saveSchedulerCollapsed(slug, !current.collapsed)
     setState({ slug, collapsed: !current.collapsed })
+  }
+  const run = (m: NonNullable<typeof menu>, action: SchedulerMenuAction): void => {
+    const fail = (what: string): ((e: unknown) => void) => (e: unknown) => reportError(`${what}失败：${e instanceof Error ? e.message : String(e)}`)
+    if (action === 'config') openDetail(m.id)
+    else if (action === 'run-now') window.flagship.runSchedulerNow(m.id).then(refreshBoard).catch(fail('立即运行'))
+    else if (action === 'enable' || action === 'disable') window.flagship.setSchedulerEnabled(m.id, action === 'enable').then(refreshBoard).catch(fail('切换启用状态'))
+    else if (action === 'archive') {
+      if (window.confirm(`确认归档 ${m.id}？归档后不再触发（文件保留）。`)) window.flagship.archiveScheduler(m.id).then(refreshBoard).catch(fail('归档'))
+    }
   }
   return (
     <div className="session-group" data-testid="scheduler-group">
@@ -623,7 +667,19 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
         <div className="empty-hint">在主入口告诉 triage“每天 … 做 …”即可创建</div>
       ) : (
         list.map((sc) => (
-          <div key={sc.id} className={`row session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`} role="button" tabIndex={0} onClick={() => openDetail(sc.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)} title={`${sc.name}（${sc.id}）${sc.title}`}>
+          <div
+            key={sc.id}
+            className={`row session-row scheduler-row${detailRef === sc.id ? ' active' : ''}${sc.enabled ? '' : ' disabled'}`}
+            role="button"
+            tabIndex={0}
+            onClick={() => openDetail(sc.id)}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openDetail(sc.id)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setMenu({ id: sc.id, enabled: sc.enabled, archived: sc.archived, x: e.clientX, y: e.clientY })
+            }}
+            title={`${sc.name}（${sc.id}）${sc.title}`}
+          >
             <span className={`dot dot-${sc.enabled ? 'idle' : 'offline'}`} />
             <div className="row-body">
               <div className="row-title">
@@ -637,9 +693,35 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
               </div>
             </div>
             <AuxHint n={auxNumbers.get(sc.id)} />
+            <button
+              type="button"
+              className="row-menu-btn"
+              aria-label={`${sc.name} 的操作菜单`}
+              aria-haspopup="menu"
+              onClick={(e) => {
+                e.stopPropagation()
+                const r = e.currentTarget.getBoundingClientRect()
+                setMenu({ id: sc.id, enabled: sc.enabled, archived: sc.archived, x: r.right, y: r.bottom })
+              }}
+            >
+              ⋯
+            </button>
           </div>
         ))
       )}
+      {menu ? (
+        <PopMenu
+          anchor={menu}
+          items={schedulerMenuItems(menu).map((it) => ({
+            key: it.action,
+            label: it.label,
+            danger: it.danger,
+            separator: it.separator,
+            onClick: () => run(menu, it.action)
+          }))}
+          onClose={closeMenu}
+        />
+      ) : null}
     </div>
   )
 }

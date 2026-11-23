@@ -18,10 +18,10 @@ import {
   MEMORY_REF_PREFIX,
   NEW_WATCHER_REF,
   WATCHER_REF_PREFIX,
-  memoryRef,
   NEW_WORKER_REF,
   WORKER_REF_PREFIX
 } from './labels'
+import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 import { MemoryPanel } from './MemoryPanel'
 import { RoadmapPanel } from './RoadmapPanel'
 import { phaseOptions, taskPhaseNote } from '../phaseLogic'
@@ -527,7 +527,8 @@ function NewWorkerForm(): React.JSX.Element {
         envProfile: v.envProfile,
         ...(v.name ? { name: v.name } : {}),
         ...(v.tier ? { tier: v.tier } : {}),
-        ...(v.contextLimit ? { contextLimit: v.contextLimit } : {})
+        ...(v.contextLimit ? { contextLimit: v.contextLimit } : {}),
+        ...(v.profileSlot ? { profileSlot: v.profileSlot } : {})
       })
       closeDetail()
     } catch (e) {
@@ -551,10 +552,10 @@ function NewWorkerForm(): React.JSX.Element {
   )
 }
 
+/** agent 设置（TK-282，D-52）：右侧抽屉内顶部分区标签切换——概览 / 模型与运行 / Memory / worktree / 危险操作。 */
 function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
-  const openDetail = useStore((st) => st.openDetail)
   const sessionAction = useStore((st) => st.sessionAction)
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
   const config = sessionConfigOf(project, s.role)
@@ -568,6 +569,15 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const removable = sections.remove
   useRestartBlocker(`worker-detail:${s.role}`, busy)
   const hasTier = sections.tier
+  const hasWorktree = config !== undefined && config.cwd !== 'repo' && project?.worktreeSetup !== undefined
+  const tabs: DrawerTab[] = [
+    { id: 'overview', label: '概览' },
+    ...(config ? [{ id: 'model', label: '模型与运行' }] : []),
+    { id: 'memory', label: 'Memory' },
+    ...(hasWorktree ? [{ id: 'worktree', label: 'worktree' }] : []),
+    ...(removable ? [{ id: 'danger', label: '危险操作' }] : [])
+  ]
+  const [tab, setTab] = useDrawerTab(tabs)
 
   const save = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
@@ -577,7 +587,9 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         ...(v.model !== config?.model ? { model: v.model } : {}),
         ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {}),
         ...(hasTier && (v.tier ?? null) !== (config?.tier ?? null) ? { tier: v.tier ?? null } : {}),
-        ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {})
+        ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {}),
+        // 绑定槽位（TK-278）：null = 清除绑定（写死模型）
+        ...((v.profileSlot ?? null) !== (config?.profileSlot ?? null) ? { profileSlot: v.profileSlot ?? null } : {})
       }
       const { running } = await window.flagship.updateSession(s.role, patch)
       setPendingRestart(running)
@@ -615,99 +627,118 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   }
 
   return (
-    <div className="drawer-scroll">
-      <div className="drawer-meta">
-        <Field label="角色">{s.role}</Field>
-        <Field label="状态">{s.status}</Field>
-        <Field label="模型">
-          <span className="mono" title={modelView(s).title}>
-            {modelView(s).text}
-            {modelView(s).mismatch ? <span className="model-mismatch"> ⚠</span> : null}
-          </span>
-        </Field>
-        <Field label="工作目录">
-          <span className="mono">{s.cwd}</span>
-        </Field>
-        {sections.currentTask ? <Field label="当前任务">{current ? `${current.id} ${current.title}` : '无'}</Field> : null}
-      </div>
-      <button
-        type="button"
-        className="btn primary"
-        onClick={() => {
-          select(s.name)
-          closeDetail()
-        }}
-      >
-        打开会话
-      </button>{' '}
-      <button type="button" className="btn" onClick={() => openDetail(memoryRef(s.role))}>
-        Memory
-      </button>
-      {config ? (
-        <section className="drawer-section">
-          <h4>配置</h4>
-          <WorkerConfigForm
-            key={`${config.model}|${config.envProfile}|${config.tier ?? ''}|${config.contextLimit ?? ''}`}
-            initial={{ model: config.model, envProfile: config.envProfile, ...(config.tier ? { tier: config.tier } : {}), ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}) }}
-            hideTier={!hasTier}
-            submitLabel="保存配置"
-            busy={busy}
-            requireChange
-            onSubmit={(v) => void save(v)}
-          />
-          {pendingRestart ? (
-            <div className="hint">
-              配置已保存，会话正在运行，重启后生效；改了模型 / env profile 时，重启会以新会话启动、丢弃旧上下文（名下有进行中任务则等任务结束后再换）。{' '}
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => {
-                  setPendingRestart(false)
-                  void sessionAction(s.role, 'restart')
-                }}
-              >
-                立即重启
-              </button>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-      {config !== undefined && config.cwd !== 'repo' && project?.worktreeSetup ? (
-        <section className="drawer-section">
-          <h4>worktree 初始化</h4>
-          <p className="hint">
-            命令：<span className="mono">{project.worktreeSetup.command}</span>。对已存在的 worktree 重新执行（会话忙时也可以，脚本需自行保证幂等）。
-          </p>
-          {s.setupError ? <div className="composer-error">上次初始化失败：{s.setupError}</div> : null}
-          <button type="button" className="btn" disabled={setupBusy} onClick={() => void rerunSetup()}>
-            {setupBusy ? '运行中…' : '重新运行 worktree 初始化'}
+    <>
+      <DrawerTabBar tabs={tabs} active={tab} onChange={setTab} testIdPrefix="agent" />
+      {tab === 'overview' ? (
+        <div className="drawer-scroll">
+          <div className="drawer-meta">
+            <Field label="角色">{s.role}</Field>
+            <Field label="状态">{s.status}</Field>
+            <Field label="模型">
+              <span className="mono" title={modelView(s).title}>
+                {modelView(s).text}
+                {modelView(s).mismatch ? <span className="model-mismatch"> ⚠</span> : null}
+              </span>
+            </Field>
+            <Field label="工作目录">
+              <span className="mono">{s.cwd}</span>
+            </Field>
+            {sections.currentTask ? <Field label="当前任务">{current ? `${current.id} ${current.title}` : '无'}</Field> : null}
+          </div>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => {
+              select(s.name)
+              closeDetail()
+            }}
+          >
+            打开会话
           </button>
-          {setupMsg ? <div className="hint">{setupMsg}</div> : null}
-        </section>
+          <p className="hint">模型 / Memory / worktree / 删除等在顶部分区切换。</p>
+        </div>
       ) : null}
-      {removable ? (
-        <section className="drawer-section">
-          <h4>删除</h4>
-          <p className="hint">删除会停止该会话并移出团队名单；worktree 与分支会保留。有未完成任务的 worker 无法删除。</p>
-          {confirmDelete ? (
-            <div className="confirm-bar">
-              <span>确认删除 {s.role}？</span>
-              <button type="button" className="btn small danger" disabled={busy} onClick={() => void remove()}>
-                确认删除
-              </button>
-              <button type="button" className="btn small" disabled={busy} onClick={() => setConfirmDelete(false)}>
-                取消
-              </button>
-            </div>
-          ) : (
-            <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
-              删除 {s.role}
+      {tab === 'model' && config ? (
+        <div className="drawer-scroll">
+          <section className="drawer-section">
+            <h4>
+              模型与运行 <EffectTag kind="restart" />
+            </h4>
+            <WorkerConfigForm
+              key={`${config.model}|${config.envProfile}|${config.tier ?? ''}|${config.contextLimit ?? ''}|${config.profileSlot ?? ''}`}
+              initial={{
+                model: config.model,
+                envProfile: config.envProfile,
+                ...(config.tier ? { tier: config.tier } : {}),
+                ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}),
+                ...(config.profileSlot ? { profileSlot: config.profileSlot } : {})
+              }}
+              hideTier={!hasTier}
+              submitLabel="保存配置"
+              busy={busy}
+              requireChange
+              onSubmit={(v) => void save(v)}
+            />
+            {pendingRestart ? (
+              <div className="hint">
+                配置已保存，会话正在运行，重启后生效；改了模型 / env profile 时，重启会以新会话启动、丢弃旧上下文（名下有进行中任务则等任务结束后再换）。{' '}
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    setPendingRestart(false)
+                    void sessionAction(s.role, 'restart')
+                  }}
+                >
+                  立即重启
+                </button>
+              </div>
+            ) : null}
+          </section>
+          {error ? <div className="composer-error">{error}</div> : null}
+        </div>
+      ) : null}
+      {tab === 'memory' ? <MemoryPanel key={s.role} role={s.role} /> : null}
+      {tab === 'worktree' && hasWorktree ? (
+        <div className="drawer-scroll">
+          <section className="drawer-section">
+            <h4>worktree 初始化</h4>
+            <p className="hint">
+              命令：<span className="mono">{project?.worktreeSetup?.command}</span>。对已存在的 worktree 重新执行（会话忙时也可以，脚本需自行保证幂等）。
+            </p>
+            {s.setupError ? <div className="composer-error">上次初始化失败：{s.setupError}</div> : null}
+            <button type="button" className="btn" disabled={setupBusy} onClick={() => void rerunSetup()}>
+              {setupBusy ? '运行中…' : '重新运行 worktree 初始化'}
             </button>
-          )}
-        </section>
+            {setupMsg ? <div className="hint">{setupMsg}</div> : null}
+          </section>
+        </div>
       ) : null}
-      {error ? <div className="composer-error">{error}</div> : null}
-    </div>
+      {tab === 'danger' && removable ? (
+        <div className="drawer-scroll">
+          <section className="drawer-section">
+            <h4>删除</h4>
+            <p className="hint">删除会停止该会话并移出团队名单；worktree 与分支会保留。有未完成任务的 worker 无法删除。</p>
+            {confirmDelete ? (
+              <div className="confirm-bar">
+                <span>确认删除 {s.role}？</span>
+                <button type="button" className="btn small danger" disabled={busy} onClick={() => void remove()}>
+                  确认删除
+                </button>
+                <button type="button" className="btn small" disabled={busy} onClick={() => setConfirmDelete(false)}>
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
+                删除 {s.role}
+              </button>
+            )}
+            {error ? <div className="composer-error">{error}</div> : null}
+          </section>
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -859,7 +890,7 @@ export function DetailDrawer(): React.JSX.Element | null {
   } else if (kind === 'scheduler') {
     const sc = schedulers.find((x) => x.id === detailRef)
     title = sc ? `${sc.id} ${sc.title}` : detailRef
-    content = sc ? <SchedulerDetail sc={sc} /> : <div className="empty-hint">未找到该计划任务</div>
+    content = sc ? <SchedulerDetail key={sc.id} sc={sc} /> : <div className="empty-hint">未找到该计划任务</div>
   } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? `${d.id} ${d.title}` : detailRef

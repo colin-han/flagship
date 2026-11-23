@@ -122,3 +122,38 @@ test('按住修饰键显示快捷键提示，且不挤动布局', async () => {
   // 提示用 opacity 控制显隐（不挤动布局）：以 show class 为准断言
   await expect(window.locator('[data-testid="kbd-hint"]').first()).not.toHaveClass(/show/, { timeout: 15_000 })
 })
+
+test('scheduler 行右键菜单（打开 / 运行 / 危险 三组）与设置分区（TK-282）', async () => {
+  const { window } = app
+  const row = window.locator('.scheduler-row').first()
+  await expect(row).toBeVisible({ timeout: 15_000 })
+  await row.click({ button: 'right' })
+  const menu = window.locator('[data-testid="pop-menu"]')
+  await expect(menu).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: '设置…' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: '立即运行' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: '停用' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: '归档…' })).toHaveClass(/danger/)
+  await window.screenshot({ path: screenshotPath('13-scheduler-menu') })
+  // ⋯ 按钮打开同一套菜单（右键与 ⋯ 结构一致）
+  await window.keyboard.press('Escape')
+  await row.getByRole('button', { name: 'weekly-report 的操作菜单' }).click()
+  await expect(menu.getByRole('menuitem', { name: '立即运行' })).toBeVisible()
+  await window.keyboard.press('Escape')
+  // 设置…：抽屉内顶部分区标签切换
+  await row.click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: '设置…' }).click()
+  const detail = window.locator('[data-testid="scheduler-detail"]')
+  await expect(detail).toBeVisible()
+  for (const name of ['概览', '触发规则', '任务模板', '运行记录', '危险操作']) {
+    await expect(detail.getByRole('tab', { name })).toBeVisible()
+  }
+  await window.screenshot({ path: screenshotPath('14-scheduler-settings-tabs') })
+  // 触发规则可编辑：改 cron 保存后下次触发刷新（D-52 q3）
+  await detail.getByRole('tab', { name: '触发规则' }).click()
+  await detail.locator('input.mono').fill('0 5 * * 0')
+  await detail.getByRole('button', { name: '保存触发规则' }).click()
+  await expect(detail).toContainText('已保存，下次触发')
+  await window.keyboard.press('Escape')
+  await expect(detail).toHaveCount(0)
+})

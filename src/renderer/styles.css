@@ -182,6 +182,13 @@ button, select, textarea { font: inherit; color: inherit; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .drawer-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-head button { background: none; border: none; cursor: pointer; }
+/* 详情抽屉顶部分区标签（TK-282）：抽屉较窄，用顶部标签切换分区 */
+.drawer-tabs { display: flex; gap: 2px; padding: 6px 12px 0; border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
+.drawer-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 4px 10px; cursor: pointer; color: var(--text-dim); white-space: nowrap; font-size: 12px; }
+.drawer-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.drawer-tab:hover { color: var(--text); }
+/* watcher / scheduler 设置的分区容器：占满抽屉剩余高度，内部各分区自己滚动 */
+.drawer-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .drawer-meta { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border); }
 .field { display: flex; gap: 10px; }
 .field-label { color: var(--text-dim); width: 64px; flex: none; }
@@ -424,6 +431,17 @@ button, select, textarea { font: inherit; color: inherit; }
 .remote-hash { word-break: break-all; font-size: 11px; }
 .settings-own-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .settings-own-head h4 { margin: 0; }
+/* 模型 Profile（TK-278） */
+.model-profile-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.model-profile-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.model-profile-slots { display: flex; flex-wrap: wrap; gap: 4px 12px; flex-basis: 100%; }
+.model-profile-editor { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+.slot-editor { display: flex; flex-wrap: wrap; gap: 6px 16px; border: 1px solid var(--border); border-radius: 6px; margin: 0; padding: 4px 10px; }
+.slot-editor legend { font-size: 12px; color: var(--dim, #8a8f98); padding: 0 4px; }
+.slot-editor label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.slot-mode { display: flex; gap: 16px; flex-wrap: wrap; }
+.worker-form .settings-check { flex-direction: row; align-items: center; gap: 6px; }
+
 .tag-own { color: var(--accent); border-color: var(--accent); font-size: 11px; margin-left: auto; }
 .settings-savebar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 24px; background: var(--bg-panel); border-top: 1px solid var(--border); }
 .settings-savebar.dirty { border-top-color: var(--orange); background: color-mix(in srgb, var(--orange) 8%, var(--bg-panel)); }
@@ -930,7 +948,9 @@ button, select, textarea { font: inherit; color: inherit; }
 .dform-kind { margin-left: 4px; color: var(--text-dim); font-weight: 400; font-size: 12px; }
 .dform-opt { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .dform-rec { color: var(--green); border: 1px solid var(--green); border-radius: 3px; padding: 0 4px; font-size: 11px; }
-.dform-other, .dform-text, .dform-note { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; color: var(--text); width: 100%; resize: vertical; }
+.dform-text, .dform-note { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; color: var(--text); width: 100%; resize: vertical; }
+/* 「其他」输入框（TK-279）：在带选择框的选项行里占满剩余宽度 */
+.dform-other { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; color: var(--text); flex: 1; width: auto; min-width: 0; }
 .dform-actions { display: flex; align-items: center; gap: 8px; }
 .dform-done .dform-q { opacity: 0.85; }
 
@@ -989,3 +1009,5 @@ button, select, textarea { font: inherit; color: inherit; }
 .task-changes-stat { flex: none; color: var(--muted, #888); }
 .task-changes .stat-add { color: #2da44e; }
 .task-changes .stat-del { color: #cf222e; }
+
+.wait-done { color: var(--text-dim); text-decoration: line-through; opacity: 0.7; }
