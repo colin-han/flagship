@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionStatus } from '@shared/types'
-import { clampMenuPosition, freshRestartConfirm, isRunning, schedulerMenuItems, sessionMenuItems, watcherMenuItems } from '../../src/renderer/sessionMenu'
+import { clampMenuPosition, freshRestartConfirm, isRunning, schedulerMenuItems, sessionMenuItems, monitorMenuItems } from '../../src/renderer/sessionMenu'
 
 const at = (status: SessionStatus): { status: SessionStatus } => ({ status })
 
@@ -67,26 +67,26 @@ describe('worker 的临时禁用 / 启用菜单项（TK-215）', () => {
   })
 })
 
-describe('watcherMenuItems（TK-282，D-52）', () => {
-  it('运行中的 watcher：打开会话 / 设置… / 停用 / 重启脚本 /（分隔线）归档…', () => {
-    const items = watcherMenuItems({ approved: true, enabled: true })
+describe('monitorMenuItems（TK-282，D-52）', () => {
+  it('运行中的 Monitor：打开会话 / 设置… / 停用 / 重启脚本 /（分隔线）归档…', () => {
+    const items = monitorMenuItems({ approved: true, enabled: true })
     expect(items.map((i) => i.action)).toEqual(['open', 'config', 'disable', 'restart-script', 'archive'])
     expect(items.find((i) => i.action === 'archive')).toMatchObject({ danger: true, separator: true })
   })
 
   it('已停用：显示"启用"，没有"重启脚本"', () => {
-    const items = watcherMenuItems({ approved: true, enabled: false })
+    const items = monitorMenuItems({ approved: true, enabled: false })
     expect(items.map((i) => i.action)).toEqual(['open', 'config', 'enable', 'archive'])
   })
 
   it('待批准：运行组只有"批准…"（跳到设置里通读脚本后批准），归档仍在危险组', () => {
-    const items = watcherMenuItems({ approved: false, enabled: false })
+    const items = monitorMenuItems({ approved: false, enabled: false })
     expect(items.map((i) => i.action)).toEqual(['open', 'config', 'approve', 'archive'])
     expect(items.find((i) => i.action === 'approve')?.label).toBe('批准…')
   })
 
   it('已归档：只剩打开组，没有运行 / 危险项', () => {
-    expect(watcherMenuItems({ approved: true, enabled: false, archived: true }).map((i) => i.action)).toEqual(['open', 'config'])
+    expect(monitorMenuItems({ approved: true, enabled: false, archived: true }).map((i) => i.action)).toEqual(['open', 'config'])
   })
 })
 

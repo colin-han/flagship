@@ -1,6 +1,6 @@
 import { TIER_LABEL, workerTier } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/modelProvider'
-import { groupOf, isWatcher, isWorker, type SessionGroup } from '../../shared/roles'
+import { groupOf, isMonitor, isWorker, type SessionGroup } from '../../shared/roles'
 import type { ProjectConfig, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
 import { disabledText, idleWorkers } from './dispatch'
 import { quotaWaitText } from '../../shared/quota'
@@ -57,7 +57,7 @@ export function buildAgentEntries(
     label: sessionLabel(s),
     name,
     group: groupOf(s),
-    duty: isWatcher(s) ? '监视：只处理 watch 脚本输出的批次，不取任务' : isWorker(s) ? `通用（${TIER_LABEL[workerTier(s, customProfiles()[s.modelProvider]?.set)]} 档）` : (ROLE_DUTY[s.role] ?? '—'),
+    duty: isMonitor(s) ? '监视：只处理 watch 脚本输出的批次，不取任务' : isWorker(s) ? `通用（${TIER_LABEL[workerTier(s, customProfiles()[s.modelProvider]?.set)]} 档）` : (ROLE_DUTY[s.role] ?? '—'),
     status: rt?.status ?? 'offline',
     authRequired: rt?.authRequired === true,
     ...(rt?.alert ? { alert: rt.alert } : {}),
@@ -84,5 +84,5 @@ export function agentListText(entries: readonly AgentEntry[]): string {
     if (rows.length === 0) return []
     return [`## ${title}`, ...rows.map((e) => `- ${e.label}：\`${e.name}\`｜职责：${e.duty}｜状态：${statusText(e)}｜闲置：${e.idle ? '是' : '否'}`)]
   }
-  return [...section('infra', 'infra'), ...section('worker', 'worker'), ...section('watcher', 'watcher')].join('\n')
+  return [...section('infra', 'infra'), ...section('worker', 'worker'), ...section('monitor', 'monitor')].join('\n')
 }

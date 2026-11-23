@@ -174,7 +174,7 @@ function TemplateSection({ sc }: { sc: Scheduler }): React.JSX.Element {
           标题
           <input value={title} aria-invalid={title.trim() === ''} onChange={(e) => setTitle(e.target.value)} />
         </label>
-        <div className="watcher-throttle">
+        <div className="monitor-throttle">
           <label>
             优先级
             <select value={priority} onChange={(e) => setPriority(e.target.value as Scheduler['task']['priority'])}>

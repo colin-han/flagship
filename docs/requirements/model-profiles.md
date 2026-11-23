@@ -19,7 +19,7 @@
 | `worker-middle` | M 档 worker（可做 2–4 级） |
 | `worker-low` | L 档 worker（可做 4–5 级） |
 
-**不新增 watcher 专用槽位**（D-51 q4 补充）：watcher 会话从上述 6 个槽位中选择绑定（一般为 `triage` 或 `plan`），或写死模型。
+**不新增 Monitor 专用槽位**（D-51 q4 补充）：Monitor 会话从上述 6 个槽位中选择绑定（一般为 `triage` 或 `plan`），或写死模型。
 
 ## Profile
 
@@ -53,7 +53,7 @@ profileSlot?: 'plan' | 'triage' | 'reviewer' | 'worker-high' | 'worker-middle' |
 
 - **绑定槽位**：实际模型与 modelProvider 都按槽位解析——模型 = 槽位的 `model`；modelProvider = 槽位的 `modelProvider`（必填，**不再沿用会话自身的 modelProvider**，用户 2026-11-23 补充）。worker 的档位（tier）由槽位直接决定（`worker-high` → H，`worker-middle` → M，`worker-low` → L），不再按模型推断。
 - **写死模型**（不设 `profileSlot`）：用现有 `model` / `modelProvider` 字段，完全不受 profile 影响（现状行为）。
-- watcher 会话同样支持两种模式（见上）。
+- Monitor 会话同样支持两种模式（见上）。
 - 槽位解析出的模型别名仍按解析出的 modelProvider 的 `ANTHROPIC_DEFAULT_*_MODEL` 映射——即**绑定槽位的会话，模型与 provider 都由槽位决定**（用户 2026-11-22 / 2026-11-23 补充）。
 
 ## 解析与回退
@@ -79,12 +79,12 @@ profileSlot 解析成功（项目引用的 profile 存在 且 槽位有模型 �
 
 1. **设置页——模型 Profile 管理**：组列表；新建 / 编辑 / 删除 / 复制组；每组 6 个槽位各两个选择器——**模型**（复用现有模型选择组件：预设别名 + 自定义 id，自定义 id 记入"用过的自定义模型"）与 **Model Provider**（必填，下拉列出全局 Model Provider，无空选项；新建 Profile 的槽位默认 `claude-official`）。
 2. **项目设置 / 新建项目表单**：选择引用的 profile（可空 = 不使用）。
-3. **会话表单（新建 / 编辑，含 watcher）**：模型配置二选一——「跟随 Profile 槽位」（下拉 6 槽位）或「写死模型」。**选「跟随 Profile 槽位」时只显示槽位选择，隐藏模型、自定义模型和 Model Provider；选「写死模型」时才显示模型和 Model Provider**（用户 2026-11-23 补充）。context 上限两种方式都保留。绑定 worker 槽位时显示对应档位标签（如 worker-high = H 档）。
+3. **会话表单（新建 / 编辑，含 Monitor）**：模型配置二选一——「跟随 Profile 槽位」（下拉 6 槽位）或「写死模型」。**选「跟随 Profile 槽位」时只显示槽位选择，隐藏模型、自定义模型和 Model Provider；选「写死模型」时才显示模型和 Model Provider**（用户 2026-11-23 补充）。context 上限两种方式都保留。绑定 worker 槽位时显示对应档位标签（如 worker-high = H 档）。
 
 ## 不做什么
 
 - 不改动 `modelProvider`（环境变量组）机制本身——槽位只是**引用**它。
-- 不为 watcher 增加专用槽位。
+- 不为 Monitor 增加专用槽位。
 - 不做按 profile 自动调 contextLimit / 成本预估（后续如有需要另立需求）。
 
 ## 改名：env profile → Model Provider（D-53 / TK-285）

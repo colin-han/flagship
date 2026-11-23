@@ -11,7 +11,7 @@
 | 内部角色名 `role` | `worker-1`、`w-5` | 决定会话名、worktree 目录、任务分支归属；**已有 worker 保持不变**，新 worker 为 `w-<编号>` |
 | 会话名 | `flagship-worker-1` | SendMessage 用；由 slug + 内部角色名生成 |
 
-triage / reviewer / task-manager / watcher 没有编号，继续用角色名。
+triage / reviewer / task-manager / Monitor 没有编号，继续用角色名。
 
 ## 显示名自动命名
 

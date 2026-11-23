@@ -54,7 +54,7 @@ function harness(over: Partial<TrustTerminalDeps> = {}): Harness {
   const ends: Harness['ends'] = []
   const trusted = { value: false }
   const checks = { n: 0 }
-  const watchers: (() => void)[] = []
+  const monitors: (() => void)[] = []
   const watchClosed = { n: 0 }
   const svc = new TrustTerminalService({
     resolveRoot: async (dir) => `${dir}-root`,
@@ -69,7 +69,7 @@ function harness(over: Partial<TrustTerminalDeps> = {}): Harness {
       return p
     },
     watchConfig: (cb) => {
-      watchers.push(cb)
+      monitors.push(cb)
       return () => {
         watchClosed.n++
       }
@@ -78,7 +78,7 @@ function harness(over: Partial<TrustTerminalDeps> = {}): Harness {
     onEnd: (w, id, end) => ends.push([w, id, end]),
     ...over
   })
-  return { svc, ptys, spawns, data, ends, trusted, checks, fireWatch: () => watchers.forEach((w) => w()), watchClosed }
+  return { svc, ptys, spawns, data, ends, trusted, checks, fireWatch: () => monitors.forEach((w) => w()), watchClosed }
 }
 
 /** 推进假时钟并让复查的 Promise 链跑完。 */

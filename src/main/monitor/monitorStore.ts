@@ -1,21 +1,23 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { WatcherConfig, WatcherFileKind, WatcherHistoryEntry } from '../../shared/watcher'
+import type { MonitorConfig, MonitorFileKind, MonitorHistoryEntry } from '../../shared/monitor'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
+import { backupBeforeMigration } from '../migrations/modelProviderRename'
+import { assignMonitorIdentities, nextMonitorId } from '../../shared/monitorIdentity'
 
-export type { WatcherConfig, WatcherFileKind, WatcherHistoryEntry }
+export type { MonitorConfig, MonitorFileKind, MonitorHistoryEntry }
 
-export const WATCHER_DEFAULTS = { debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500 } as const
+export const MONITOR_DEFAULTS = { debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500 } as const
 
-export interface WatcherFiles {
-  config: WatcherConfig
+export interface MonitorFiles {
+  config: MonitorConfig
   script: string
   instructions: string
 }
 
-const FILE_OF: Record<WatcherFileKind, string> = { script: 'watch.sh', instructions: 'instructions.md' }
+const FILE_OF: Record<MonitorFileKind, string> = { script: 'watch.sh', instructions: 'instructions.md' }
 
-export interface WatcherUpdate {
+export interface MonitorUpdate {
   script?: string
   instructions?: string
   enabled?: boolean
@@ -24,8 +26,8 @@ export interface WatcherUpdate {
   maxBatchLines?: number
 }
 
-export interface WatcherUpdateResult {
-  config: WatcherConfig
+export interface MonitorUpdateResult {
+  config: MonitorConfig
   scriptChanged: boolean
   instructionsChanged: boolean
   /** 人读的改动摘要（含 diff 摘要），用于时间线 */
@@ -53,10 +55,10 @@ export function diffSummary(before: string, after: string): string {
 }
 
 /**
- * `projects/<slug>/watchers/<name>/` 的文件存取：watch.sh、instructions.md、watcher.json，
- * 每次改动把旧版本留在 history/（带时间戳），供回退与对比。所有写入在 `watchers.lock` 内串行。
+ * `projects/<slug>/monitors/<name>/` 的文件存取：watch.sh、instructions.md、monitor.json，
+ * 每次改动把旧版本留在 history/（带时间戳），供回退与对比。所有写入在 `monitors.lock` 内串行。
  */
-export class WatcherStore {
+export class MonitorStore {
   private readonly root: string
   private readonly lockFile: string
 
@@ -64,8 +66,8 @@ export class WatcherStore {
     projectDir: string,
     private readonly clock: () => Date = () => new Date()
   ) {
-    this.root = join(projectDir, 'watchers')
-    this.lockFile = join(projectDir, 'watchers.lock')
+    this.root = join(projectDir, 'monitors')
+    this.lockFile = join(projectDir, 'monitors.lock')
   }
 
   dir(name: string): string {
@@ -91,43 +93,45 @@ export class WatcherStore {
     return (await this.names()).includes(name)
   }
 
-  async get(name: string): Promise<WatcherFiles> {
+  async get(name: string): Promise<MonitorFiles> {
     try {
       const [config, script, instructions] = await Promise.all([
-        readFile(join(this.dir(name), 'watcher.json'), 'utf8').then((t) => JSON.parse(t) as WatcherConfig),
+        readFile(join(this.dir(name), 'monitor.json'), 'utf8').then((t) => JSON.parse(t) as MonitorConfig),
         readFile(this.scriptPath(name), 'utf8'),
         readFile(this.instructionsPath(name), 'utf8')
       ])
       return { config, script, instructions }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`watcher ${name} 不存在`, { cause: err })
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`monitor ${name} 不存在`, { cause: err })
       throw err
     }
   }
 
-  async list(opts: { includeArchived?: boolean } = {}): Promise<Array<{ name: string } & WatcherFiles>> {
+  async list(opts: { includeArchived?: boolean } = {}): Promise<Array<{ name: string } & MonitorFiles>> {
     const all = await Promise.all((await this.names()).map(async (name) => ({ name, ...(await this.get(name)) })))
     return all.filter((w) => opts.includeArchived === true || !w.config.archived)
   }
 
-  private async saveConfig(name: string, config: WatcherConfig): Promise<void> {
-    await writeFileAtomic(join(this.dir(name), 'watcher.json'), `${JSON.stringify(config, null, 2)}\n`)
+  private async saveConfig(name: string, config: MonitorConfig): Promise<void> {
+    await writeFileAtomic(join(this.dir(name), 'monitor.json'), `${JSON.stringify(config, null, 2)}\n`)
   }
 
   /** 新建（目录已存在——含已归档——时拒绝）；approved=false，待用户批准。 */
   async create(
     name: string,
-    input: { script: string; instructions: string; createdBy: string; debounceSec?: number; minIntervalSec?: number; maxBatchLines?: number; approved?: boolean }
-  ): Promise<WatcherConfig> {
+    input: { script: string; instructions: string; createdBy: string; monitorId?: number; displayName?: string; debounceSec?: number; minIntervalSec?: number; maxBatchLines?: number; approved?: boolean }
+  ): Promise<MonitorConfig> {
     return withLock(this.lockFile, async () => {
-      if (await this.exists(name)) throw new Error(`watcher ${name} 已存在（含已归档的）`)
+      if (await this.exists(name)) throw new Error(`monitor ${name} 已存在（含已归档的）`)
       const now = this.clock().toISOString()
-      const config: WatcherConfig = {
+      const config: MonitorConfig = {
+        ...(input.monitorId !== undefined ? { monitorId: input.monitorId } : {}),
+        ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
         enabled: true,
         approved: input.approved ?? false,
-        debounceSec: input.debounceSec ?? WATCHER_DEFAULTS.debounceSec,
-        minIntervalSec: input.minIntervalSec ?? WATCHER_DEFAULTS.minIntervalSec,
-        maxBatchLines: input.maxBatchLines ?? WATCHER_DEFAULTS.maxBatchLines,
+        debounceSec: input.debounceSec ?? MONITOR_DEFAULTS.debounceSec,
+        minIntervalSec: input.minIntervalSec ?? MONITOR_DEFAULTS.minIntervalSec,
+        maxBatchLines: input.maxBatchLines ?? MONITOR_DEFAULTS.maxBatchLines,
         createdBy: input.createdBy,
         createdAt: now,
         updatedAt: now
@@ -141,16 +145,52 @@ export class WatcherStore {
     })
   }
 
-  /** 改脚本 / 处理要求 / 启停 / 节流参数；脚本与处理要求的旧版本写入 history。 */
-  async update(name: string, patch: WatcherUpdate): Promise<WatcherUpdateResult> {
+  /**
+   * Monitor 编号迁移（D-56，TK-293）：给没有 monitorId 的 Monitor（含已归档）按创建时间分配 M-n，现有名字作为显示名。
+   * 幂等；改写 monitor.json 前先备份为 `monitor.json.bak-<时间>`。返回迁移说明（空 = 无需迁移）。
+   */
+  async migrateIdentities(): Promise<string[]> {
+    return withLock(this.lockFile, async () => {
+      const all = await Promise.all((await this.names()).map(async (name) => ({ name, config: (await this.get(name)).config })))
+      const plan = assignMonitorIdentities(all)
+      const notes: string[] = []
+      for (const [name, id] of plan) {
+        const cur = all.find((x) => x.name === name)?.config as MonitorConfig
+        backupBeforeMigration(join(this.dir(name), 'monitor.json'), this.clock())
+        await this.saveConfig(name, { ...cur, monitorId: id.monitorId, displayName: id.displayName })
+        notes.push(`${name} → M-${id.monitorId}`)
+      }
+      return notes
+    })
+  }
+
+  /** 下一个可分配的 Monitor 编号（含已归档，不复用）。 */
+  async nextMonitorId(): Promise<number> {
+    return nextMonitorId(await Promise.all((await this.names()).map(async (name) => ({ config: (await this.get(name)).config }))))
+  }
+
+  /** 改显示名（不检查引用、不要求唯一；已归档的也允许改，便于整理）。返回新旧显示名。 */
+  async rename(name: string, displayName: string): Promise<{ config: MonitorConfig; before: string }> {
     return withLock(this.lockFile, async () => {
       const cur = await this.get(name)
-      if (cur.config.archived) throw new Error(`watcher ${name} 已归档，不能修改`)
+      const before = cur.config.displayName ?? name
+      if (before === displayName) return { config: cur.config, before }
+      const config = { ...cur.config, displayName, updatedAt: this.clock().toISOString() }
+      await this.saveConfig(name, config)
+      return { config, before }
+    })
+  }
+
+  /** 改脚本 / 处理要求 / 启停 / 节流参数；脚本与处理要求的旧版本写入 history。 */
+  async update(name: string, patch: MonitorUpdate): Promise<MonitorUpdateResult> {
+    return withLock(this.lockFile, async () => {
+      const cur = await this.get(name)
+      if (cur.config.archived) throw new Error(`monitor ${name} 已归档，不能修改`)
       const summary: string[] = []
-      const next: WatcherConfig = { ...cur.config }
+      const next: MonitorConfig = { ...cur.config }
       const now = this.clock()
       const result = { scriptChanged: false, instructionsChanged: false }
-      const writeText = async (kind: WatcherFileKind, before: string, after: string | undefined, label: string): Promise<boolean> => {
+      const writeText = async (kind: MonitorFileKind, before: string, after: string | undefined, label: string): Promise<boolean> => {
         if (after === undefined) return false
         const text = after.endsWith('\n') ? after : `${after}\n`
         if (text === before) return false
@@ -172,7 +212,7 @@ export class WatcherStore {
       setNum('minIntervalSec', 'minIntervalSec')
       setNum('maxBatchLines', 'maxBatchLines')
       checkThrottle(next)
-      // 安全：脚本是会被执行的代码，任何改动都使既有批准失效（agent 经 watcher_update 改脚本不能绕过用户审核）；处理要求只是文本，不影响批准
+      // 安全：脚本是会被执行的代码，任何改动都使既有批准失效（agent 经 monitor_update 改脚本不能绕过用户审核）；处理要求只是文本，不影响批准
       if (result.scriptChanged && next.approved) {
         next.approved = false
         summary.push('脚本已变更，批准失效，需用户重新批准后才会运行')
@@ -189,10 +229,10 @@ export class WatcherStore {
     })
   }
 
-  async approve(name: string): Promise<WatcherConfig> {
+  async approve(name: string): Promise<MonitorConfig> {
     return withLock(this.lockFile, async () => {
       const cur = await this.get(name)
-      if (cur.config.archived) throw new Error(`watcher ${name} 已归档，不能批准`)
+      if (cur.config.archived) throw new Error(`monitor ${name} 已归档，不能批准`)
       if (cur.config.approved) return cur.config
       const config = { ...cur.config, approved: true, updatedAt: this.clock().toISOString() }
       await this.saveConfig(name, config)
@@ -201,7 +241,7 @@ export class WatcherStore {
   }
 
   /** 归档：停用并标记 archived，文件保留。 */
-  async archive(name: string): Promise<WatcherConfig> {
+  async archive(name: string): Promise<MonitorConfig> {
     return withLock(this.lockFile, async () => {
       const cur = await this.get(name)
       if (cur.config.archived) return cur.config
@@ -211,7 +251,7 @@ export class WatcherStore {
     })
   }
 
-  async history(name: string): Promise<WatcherHistoryEntry[]> {
+  async history(name: string): Promise<MonitorHistoryEntry[]> {
     let files: string[]
     try {
       files = await readdir(join(this.dir(name), 'history'))
@@ -219,7 +259,7 @@ export class WatcherStore {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
       throw err
     }
-    const out: WatcherHistoryEntry[] = []
+    const out: MonitorHistoryEntry[] = []
     for (const f of files) {
       const m = /^(watch\.sh|instructions\.md)\.(\d{8}T\d+Z)$/.exec(f)
       if (m) out.push({ kind: m[1] === 'watch.sh' ? 'script' : 'instructions', version: m[2] })
@@ -227,7 +267,7 @@ export class WatcherStore {
     return out.sort((a, b) => b.version.localeCompare(a.version))
   }
 
-  async readHistory(name: string, kind: WatcherFileKind, version: string): Promise<string> {
+  async readHistory(name: string, kind: MonitorFileKind, version: string): Promise<string> {
     if (!/^\d{8}T\d+Z$/.test(version)) throw new Error(`版本号不合法：${version}`)
     try {
       return await readFile(join(this.dir(name), 'history', `${FILE_OF[kind]}.${version}`), 'utf8')
@@ -238,7 +278,7 @@ export class WatcherStore {
   }
 }
 
-function checkThrottle(c: Pick<WatcherConfig, 'debounceSec' | 'minIntervalSec' | 'maxBatchLines'>): void {
+function checkThrottle(c: Pick<MonitorConfig, 'debounceSec' | 'minIntervalSec' | 'maxBatchLines'>): void {
   const bad = (k: string, min: number): never => {
     throw new Error(`${k} 必须是不小于 ${min} 的整数`)
   }

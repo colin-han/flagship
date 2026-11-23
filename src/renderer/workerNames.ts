@@ -11,7 +11,7 @@ export interface NameLabel {
 
 export type NameBook = ReadonlyMap<string, NameLabel>
 
-/** 会话名（`<slug>-<role>`）→ 标签。配置里没有编号的会话（watcher 等）不入表，保持原名。 */
+/** 会话名（`<slug>-<role>`）→ 标签。配置里没有编号的会话（Monitor 等）不入表，保持原名。 */
 export function buildNameBook(sessions: readonly Pick<SessionConfig, 'role' | 'workerId' | 'displayName'>[], sessionNames: Readonly<Record<string, string>>): NameBook {
   const book = new Map<string, NameLabel>()
   for (const s of sessions) {

@@ -14,9 +14,9 @@ import { parseForm } from '../../../src/shared/discussionForm'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { SchedulerService } from '../../../src/main/scheduler/schedulerService'
-import { WatcherRunner } from '../../../src/main/watcher/watcherRunner'
-import { WatcherService } from '../../../src/main/watcher/watcherService'
-import { WatcherStore } from '../../../src/main/watcher/watcherStore'
+import { MonitorRunner } from '../../../src/main/monitor/monitorRunner'
+import { MonitorService } from '../../../src/main/monitor/monitorService'
+import { MonitorStore } from '../../../src/main/monitor/monitorStore'
 import type { ProjectConfig } from '../../../src/shared/types'
 
 const TOKENS: Record<string, string> = { 'p-architect': 'tok-arch', 'p-mon': 'tok-mon', 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u', 'p-task-manager': 'tok-tm', 'p-triage': 'tok-t' }
@@ -33,7 +33,7 @@ const project: ProjectConfig = {
     { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official' },
     { role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
     { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
-    { role: 'mon', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'watcher' },
+    { role: 'mon', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'monitor' },
     { role: 'architect', model: 'opus', cwd: 'repo', modelProvider: 'claude-official', workerId: 0, displayName: 'Architect' }
   ],
   nextWorkerId: 3
@@ -44,8 +44,8 @@ let events: EventLog
 let board: BoardStore
 let memory: MemoryStore
 let schedulers: SchedulerService
-let watchers: WatcherService
-let watcherSessions: string[]
+let monitors: MonitorService
+let monitorSessions: string[]
 let schedulerFired = 0
 let memoryChanges: string[]
 let moves: Array<[number, string]>
@@ -87,16 +87,17 @@ beforeEach(async () => {
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
   memory = new MemoryStore(dir)
-  schedulers = new SchedulerService(dir, events, board, Date.now, () => ['architect', 'mon'])
-  watcherSessions = []
-  watchers = new WatcherService({
+  schedulers = new SchedulerService(dir, events, board, Date.now)
+  monitorSessions = []
+  monitors = new MonitorService({
     slug: 'p',
-    store: new WatcherStore(dir),
-    runner: new WatcherRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
+    store: new MonitorStore(dir),
+    runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
     events,
+    foreignNames: async () => [],
     roles: () => project.sessions.map((x) => x.role),
-    createSession: async (role) => void watcherSessions.push(role),
-    removeSession: async (role) => void (watcherSessions = watcherSessions.filter((r) => r !== role))
+    createSession: async (role) => void monitorSessions.push(role),
+    removeSession: async (role) => void (monitorSessions = monitorSessions.filter((r) => r !== role))
   })
   schedulerFired = 0
   existingBranches.clear()
@@ -119,7 +120,7 @@ beforeEach(async () => {
         sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer', 'task-manager': 'p-task-manager', triage: 'p-triage', mon: 'p-mon', architect: 'p-architect' },
         board,
         schedulers,
-        watchers,
+        monitors,
         onSchedulerFired: () => void schedulerFired++,
         events,
         sessions,
@@ -264,7 +265,7 @@ describe('mcp server', () => {
     expect(text).toContain('- W-2（前端）：`p-ui-worker`｜职责：通用（M 档）｜状态：idle｜闲置：是')
     expect(text).toContain('- W-1（W-H-1）：`p-worker`｜职责：通用（M 档）｜状态：busy｜闲置：否')
     expect(text).toContain('- W-0（Architect）：`p-architect`')
-    expect(text).toContain('- mon：`p-mon`') // watcher 不编号
+    expect(text).toContain('- mon：`p-mon`') // Monitor 不编号
     for (const n of ['p-task-manager', 'p-triage']) expect(text).toContain(n)
   })
 
@@ -847,7 +848,7 @@ describe('session_restart（TK-61）', () => {
   })
 
   describe('discussion_edit_question（TK-131）', () => {
-    it('architect / worker / watcher 可用：替换问题陈述并自动追加说明留言（作者是调用者）；reason 必填', async () => {
+    it('architect / worker / Monitor 可用：替换问题陈述并自动追加说明留言（作者是调用者）；reason 必填', async () => {
       const arch = await connect('p-architect')
       await call(arch, 'discussion_create', { title: '议题', body: '原问题', needsUser: false })
       for (const who of ['p-worker', 'p-mon']) {
@@ -870,7 +871,7 @@ describe('session_restart（TK-61）', () => {
       for (const who of ['p-triage', 'p-reviewer', 'p-task-manager']) {
         const r = await call(await connect(who), 'discussion_edit_question', { id: 'D-1', question: '改', reason: '原因' })
         expect(r.isError, who).toBe(true)
-        expect(r.content[0].text).toContain('只有 architect、worker 与 watcher')
+        expect(r.content[0].text).toContain('只有 architect、worker 与 Monitor')
       }
       await call(arch, 'discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })
       const r = await call(await connect('p-worker'), 'discussion_edit_question', { id: 'D-1', question: '改', reason: '原因' })
@@ -934,16 +935,15 @@ describe('session_restart（TK-61）', () => {
     const create = (c: Client, extra: Record<string, unknown> = {}): Promise<CallResult> =>
       call(c, 'scheduler_create', { title: '每日合并', cron: '0 9 * * *', tz: 'Asia/Shanghai', task: { title: '合并 origin/develop', body: '## 背景\n合并', priority: 'P1' }, ...extra })
 
-    it('name（TK-149）：缺省 s-<n>、可指定、可改名；与会话 / watcher 名或其他计划任务重名被拒绝', async () => {
+    it('name（显示名，D-56）：缺省 s-<n>、可指定中文与特殊字符、可改名；与其他计划任务重名被拒绝', async () => {
       const c = await connect('p-task-manager')
-      expect((await create(c)).content[0].text).toContain('名字 s-1')
-      expect((await create(c, { name: 'daily-merge' })).content[0].text).toContain('名字 daily-merge')
-      const dup = await create(c, { name: 'daily-merge' })
+      expect((await create(c)).content[0].text).toContain('S-1（s-1）')
+      expect((await create(c, { name: '每日合并！' })).content[0].text).toContain('S-2（每日合并！）')
+      const dup = await create(c, { name: '每日合并！' })
       expect(dup.isError).toBe(true)
-      const clash = await create(c, { name: 'architect' })
-      expect(clash.isError).toBe(true)
-      expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'nightly' })).content[0].text).toContain('名字 nightly')
-      expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'daily-merge' })).isError).toBe(true)
+      expect((await create(c, { name: 'S-9' })).isError).toBe(true)
+      expect((await call(c, 'scheduler_update', { id: 'S-1', name: 'nightly' })).content[0].text).toContain('S-1（nightly）')
+      expect((await call(c, 'scheduler_update', { id: 'S-1', name: '每日合并！' })).isError).toBe(true)
     })
 
     it('任务模板带 worker：scheduler_create / scheduler_update 成功并提示废弃，模板里不保存 worker（TK-208）', async () => {
@@ -1014,59 +1014,75 @@ describe('session_restart（TK-61）', () => {
     })
   })
 
-  describe('watcher_* 工具与 watcher 会话（TK-120）', () => {
+  describe('monitor_* 工具与 Monitor 会话（TK-120 / TK-293）', () => {
     const create = (c: Client, extra: Record<string, unknown> = {}): Promise<CallResult> =>
-      call(c, 'watcher_create', { name: 'log-watch', script: 'tail -F app.log', instructions: '出现 ERROR 就建任务', ...extra })
+      call(c, 'monitor_create', { name: '日志监视 log-watch', script: 'tail -F app.log', instructions: '出现 ERROR 就建任务', ...extra })
 
-    it('architect / worker / watcher 可用；triage、reviewer、task-manager 拒绝', async () => {
+    it('architect / worker / Monitor 可用；triage、reviewer、task-manager 拒绝', async () => {
       for (const who of ['p-triage', 'p-reviewer', 'p-task-manager']) {
         const c = await connect(who)
         for (const [tool, args] of [
-          ['watcher_create', { name: 'x-watch', script: 's', instructions: 'i' }],
-          ['watcher_list', {}],
-          ['watcher_get', { name: 'x-watch' }],
-          ['watcher_update', { name: 'x-watch', enabled: false }],
-          ['watcher_delete', { name: 'x-watch' }]
+          ['monitor_create', { name: 'x-watch', script: 's', instructions: 'i' }],
+          ['monitor_list', {}],
+          ['monitor_get', { monitor: 'M-1' }],
+          ['monitor_update', { monitor: 'M-1', enabled: false }],
+          ['monitor_delete', { monitor: 'M-1' }]
         ] as const) {
           const r = await call(c, tool, args)
           expect(r.isError, `${who} ${tool}`).toBe(true)
-          expect(r.content[0].text).toContain('只有 architect、worker 与 watcher')
+          expect(r.content[0].text).toContain('只有 architect、worker 与 Monitor')
         }
       }
-      expect(watcherSessions).toEqual([])
+      expect(monitorSessions).toEqual([])
       expect((await create(await connect('p-worker'))).isError).toBeFalsy()
-      expect((await call(await connect('p-mon'), 'watcher_list')).content[0].text).toContain('log-watch')
+      expect((await call(await connect('p-mon'), 'monitor_list')).content[0].text).toContain('M-1（日志监视 log-watch）')
     })
 
-    it('create：返回待批准提示与节流参数；list / get 含状态与脚本；update / delete', async () => {
+    it('create：显示名必填、分配 M-n 与内部名 m-n；list / get / update / delete 可用 M-n 或显示名引用', async () => {
       const c = await connect('p-worker')
       const r = await create(c, { debounceSec: 10 })
+      expect(r.content[0].text).toContain('M-1（日志监视 log-watch）')
       expect(r.content[0].text).toContain('待用户批准')
       expect(r.content[0].text).toContain('debounce 10s')
-      expect(watcherSessions).toEqual(['log-watch'])
-      const get = await call(c, 'watcher_get', { name: 'log-watch' })
+      expect(monitorSessions).toEqual(['m-1'])
+      const get = await call(c, 'monitor_get', { monitor: 'M-1' })
       expect(get.content[0].text).toContain('tail -F app.log')
       expect(get.content[0].text).toContain('出现 ERROR 就建任务')
-      const upd = await call(c, 'watcher_update', { name: 'log-watch', script: 'tail -F other.log', maxBatchLines: 100 })
+      expect((await call(c, 'monitor_get', { monitor: '日志监视 LOG-watch' })).isError).toBeFalsy()
+      const upd = await call(c, 'monitor_update', { monitor: 'M-1', script: 'tail -F other.log', maxBatchLines: 100 })
       expect(upd.isError).toBeFalsy()
-      expect((await call(c, 'watcher_get', { name: 'log-watch' })).content[0].text).toContain('tail -F other.log')
-      expect((await call(c, 'watcher_update', { name: 'log-watch', debounceSec: 0 })).isError).toBe(true)
-      expect((await call(c, 'watcher_delete', { name: 'log-watch' })).content[0].text).toContain('已归档')
-      expect(watcherSessions).toEqual([])
-      expect((await call(c, 'watcher_list')).content[0].text).toContain('无 watcher')
+      expect((await call(c, 'monitor_get', { monitor: 'm-1' })).content[0].text).toContain('tail -F other.log')
+      expect((await call(c, 'monitor_update', { monitor: 'M-1', debounceSec: 0 })).isError).toBe(true)
+      expect((await call(c, 'monitor_delete', { monitor: 'M-1' })).content[0].text).toContain('已归档')
+      expect(monitorSessions).toEqual([])
+      expect((await call(c, 'monitor_list')).content[0].text).toContain('无 Monitor')
+      // 编号不复用
+      expect((await create(c, { name: '第二个' })).content[0].text).toContain('M-2（第二个）')
     })
 
-    it('watcher 会话不能认领任务；worker 可以', async () => {
+    it('不保留 watcher_* 旧名；monitor_rename 仅 architect / task-manager，显示名项目内唯一（不分大小写）', async () => {
+      const arch = await connect('p-architect')
+      await create(arch)
+      await create(arch, { name: '另一个' })
+      expect((await call(arch, 'watcher_list')).isError).toBe(true)
+      const w = await connect('p-worker')
+      expect((await call(w, 'monitor_rename', { monitor: 'M-1', displayName: 'x' })).content[0].text).toContain('只有 architect 与 task-manager')
+      expect((await call(arch, 'monitor_rename', { monitor: 'M-1', displayName: '另一个' })).isError).toBe(true)
+      expect((await call(arch, 'monitor_rename', { monitor: 'M-1', displayName: '  新名字！@#  ' })).content[0].text).toContain('M-1（新名字！@#）')
+      expect((await call(arch, 'monitor_get', { monitor: '新名字！@#' })).isError).toBeFalsy()
+    })
+
+    it('monitor 会话不能认领任务；worker 可以', async () => {
       const tm = await connect('p-task-manager')
       await call(tm, 'task_create', { title: '修 bug', body: 'b', priority: 'P1' })
       const rej = await call(await connect('p-mon'), 'task_claim', { id: 'TK-1' })
       expect(rej.isError).toBe(true)
-      expect(rej.content[0].text).toContain('watcher 不认领任务')
+      expect(rej.content[0].text).toContain('monitor 不认领任务')
       expect((await board.getTask('TK-1')).status).toBe('todo')
       expect((await call(await connect('p-worker'), 'task_claim', { id: 'TK-1' })).isError).toBeFalsy()
     })
 
-    it('watcher 可以 task_create / message_to_user；worker_list 不含 watcher', async () => {
+    it('monitor 可以 task_create / message_to_user；worker_list 不含 monitor', async () => {
       const mon = await connect('p-mon')
       expect((await call(mon, 'task_create', { title: '日志里发现问题', body: '证据', priority: 'P1' })).isError).toBeFalsy()
       expect((await call(mon, 'message_to_user', { markdown: '发现异常' })).isError).toBeFalsy()

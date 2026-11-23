@@ -15,7 +15,7 @@
 | 取指令 | 电脑端 **10 秒短轮询**（FC 按请求时长计费，不挂长轮询） |
 | 推送 | **不做**。用户自己打开页面查看 |
 | 第一版干预 | ① 回答待确认的问题（表单点选 / 文字）；② 给某个项目的主入口发消息；③ 暂停 / 恢复 / 重启 worker 或会话 |
-| 展示的状态 | 待确认问题、会话与 worker 状态、Claude 5 小时额度 / 周额度、各项目 roadmap 进度、**电脑在线心跳**、**health-watcher 告警** |
+| 展示的状态 | 待确认问题、会话与 worker 状态、Claude 5 小时额度 / 周额度、各项目 roadmap 进度、**电脑在线心跳**、**health-monitor 告警** |
 | 安全 | 端到端加密，中继只见密文；不传代码；指令白名单 |
 
 ## 3. 结构
@@ -125,7 +125,7 @@ interface RemoteSnapshot {
     active: Array<{ id: string; title: string; status: string; assignee?: string; level?: number }>
     pendingCount: number
     roadmap: Array<{ id: string; title: string; status: string; finished: number; total: number }>
-    watcherAlerts: Array<{ watcher: string; ts: string; text: string /* ≤ 300 字 */ }>   // 近 24 小时，最多 20 条
+    monitorAlerts: Array<{ monitor: string; ts: string; text: string /* ≤ 300 字 */ }>   // 近 24 小时，最多 20 条
   }>
   acks: Array<{ cmdId: string; ok: boolean; message: string; at: string }>   // 最近 20 条指令的执行结果
 }
@@ -210,7 +210,7 @@ type RemoteCommand = { id: string /* 8–64 位字母数字或 -（正则 ^[A-Za
   - 待确认问题：表单可点选，与桌面端同样的题型；
   - 会话列表：带暂停 / 恢复 / 重启按钮，操作前二次确认；
   - 执行中任务；
-  - watcher 告警；
+  - Monitor 告警；
   - 底部的消息输入框，用来发到主入口。
 - **对接约定**（TK-271 逐条核对 PWA 与电脑端实现，一致）：
   - 鉴权：`phoneToken` 取自配对链接片段里的 `t`，放 `Authorization: Bearer` 头，页面读到后立即 `history.replaceState` 清掉片段；

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { WatcherView } from '@shared/watcher'
+import type { MonitorView } from '@shared/monitor'
 import type { SigningInfo } from '@shared/signing'
 import type { SleepGuardInfo, AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
@@ -35,8 +35,8 @@ interface UiState {
   schedulers: Scheduler[]
   /** 路线图阶段（TK-183） */
   phases: Phase[]
-  /** 当前项目的 watcher（含已归档，界面按需过滤） */
-  watchers: WatcherView[]
+  /** 当前项目的 Monitor（含已归档，界面按需过滤） */
+  monitors: MonitorView[]
   /** 每次看板数据变化 +1，供看板组件（Task 13）触发重新拉取。 */
   boardRev: number
   selected: Selected
@@ -200,9 +200,9 @@ export const useStore = create<UiState>((set, get) => {
   async function loadProjectData(): Promise<void> {
     try {
       const api = window.flagship
-      const [events, discussions, tasks, schedulers, watchers, phases] = await Promise.all([api.listEvents(), api.listDiscussions(), api.listTasks(), api.listSchedulers(), api.listWatchers(), api.listPhases()])
+      const [events, discussions, tasks, schedulers, monitors, phases] = await Promise.all([api.listEvents(), api.listDiscussions(), api.listTasks(), api.listSchedulers(), api.listMonitors(), api.listPhases()])
       set((s) => applyEvents(s, events))
-      set((s) => ({ discussions, tasks, schedulers, watchers, phases, boardRev: s.boardRev + 1 }))
+      set((s) => ({ discussions, tasks, schedulers, monitors, phases, boardRev: s.boardRev + 1 }))
     } catch (e) {
       get().reportError(`加载项目数据失败：${errMsg(e)}`)
     } finally {
@@ -231,7 +231,7 @@ export const useStore = create<UiState>((set, get) => {
     tasks: [],
     schedulers: [],
     phases: [],
-    watchers: [],
+    monitors: [],
     boardRev: 0,
     selected: 'main',
     detailRef: null,
@@ -365,7 +365,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], watchers: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], monitors: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
           get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
@@ -380,7 +380,7 @@ export const useStore = create<UiState>((set, get) => {
       /** 本窗口的项目被关闭 / 归档 / 删除（TK-209）：回到"未打开项目"并清空该项目的视图数据。 */
       const applyClosed = (slug: string): void => {
         if (get().currentSlug !== slug) return
-        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], watchers: [], phases: [], sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
+        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], tasks: [], schedulers: [], monitors: [], phases: [], sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
       }
       // 窗口（重新）加载：主进程按窗口记录的干预状态不持久化，这里先复位。
       api.setIntervention(null).catch(() => undefined)
@@ -421,8 +421,8 @@ export const useStore = create<UiState>((set, get) => {
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
         api.onBoardChanged(() => {
-          Promise.all([api.listDiscussions(), api.listTasks(), api.listSchedulers(), api.listWatchers(), api.listPhases()])
-            .then(([discussions, tasks, schedulers, watchers, phases]) => set((s) => ({ discussions, tasks, schedulers, watchers, phases, boardRev: s.boardRev + 1 })))
+          Promise.all([api.listDiscussions(), api.listTasks(), api.listSchedulers(), api.listMonitors(), api.listPhases()])
+            .then(([discussions, tasks, schedulers, monitors, phases]) => set((s) => ({ discussions, tasks, schedulers, monitors, phases, boardRev: s.boardRev + 1 })))
             .catch((e: unknown) => get().reportError(`刷新看板失败：${errMsg(e)}`))
         }),
         api.onAppError((message) => get().reportError(message))
@@ -627,8 +627,8 @@ export const useStore = create<UiState>((set, get) => {
     },
     async refreshBoard() {
       try {
-        const [discussions, tasks, schedulers, watchers, phases] = await Promise.all([window.flagship.listDiscussions(), window.flagship.listTasks(), window.flagship.listSchedulers(), window.flagship.listWatchers(), window.flagship.listPhases()])
-        set((s) => ({ discussions, tasks, schedulers, watchers, phases, boardRev: s.boardRev + 1 }))
+        const [discussions, tasks, schedulers, monitors, phases] = await Promise.all([window.flagship.listDiscussions(), window.flagship.listTasks(), window.flagship.listSchedulers(), window.flagship.listMonitors(), window.flagship.listPhases()])
+        set((s) => ({ discussions, tasks, schedulers, monitors, phases, boardRev: s.boardRev + 1 }))
       } catch (e) {
         get().reportError(`刷新看板失败：${errMsg(e)}`)
       }

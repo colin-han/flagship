@@ -77,8 +77,8 @@ export class SchedulerService {
     private readonly events: EventLog,
     private readonly board: BoardStore,
     private readonly clock: () => number = Date.now,
-    /** 会话角色名（含 watcher 名）：scheduler 名不能与之重名 */
-    private readonly reservedNames: () => readonly string[] = () => []
+    /** 同项目内 worker 与 Monitor 的显示名：scheduler 显示名不能与之重名（D-56） */
+    private readonly foreignNames: () => Promise<readonly string[]> = async () => []
   ) {
     this.dir = join(projectDir, 'schedulers')
     this.lockFile = join(projectDir, 'schedulers.lock')
@@ -123,13 +123,11 @@ export class SchedulerService {
     return all.filter((s) => opts.includeArchived === true || !s.archived).sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
   }
 
-  /** 校验名字：格式、与会话角色名（含 watcher）及其他未归档 scheduler 不重名。 */
+  /** 校验名字：现在只是显示名（D-56），规则同 validateDisplayName，worker / Monitor / scheduler 合起来不重名；引用用 S-n。 */
   private async checkName(name: string, selfId?: string): Promise<void> {
-    const problem = validateSchedulerName(name)
+    const others = [...(await this.foreignNames()), ...(await this.list()).filter((s) => s.id !== selfId).map((s) => s.name)]
+    const problem = validateSchedulerName(name, others)
     if (problem) throw new Error(`计划任务名字不合法：${problem}`)
-    if (this.reservedNames().includes(name)) throw new Error(`计划任务名字 ${name} 与已有的会话 / watcher 重名`)
-    const clash = (await this.list()).find((s) => s.id !== selfId && s.name === name)
-    if (clash) throw new Error(`计划任务名字 ${name} 已被 ${clash.id} 使用`)
   }
 
   private static withLog(body: string, line: string): string {

@@ -191,7 +191,7 @@ describe('triage 防发错项目把关（TK-138）', () => {
   })
 })
 
-describe('调整 watcher / scheduler 的提示词（TK-149）', () => {
+describe('调整 Monitor / scheduler 的提示词（TK-149）', () => {
   it('architect 说明阶段自动进入（逐条核对、达标才切、未达标补任务或问用户）与 [关于 Roadmap] 消息的处理（TK-233）', () => {
     const arch = renderPrompt('architect', vars)
     expect(arch).toContain('autoAdvance')
@@ -203,24 +203,24 @@ describe('调整 watcher / scheduler 的提示词（TK-149）', () => {
     expect(arch).toContain('archived')
   })
 
-  it('architect 收到 [调整 watcher/scheduler] 先读现状再 update 并说明；triage 说明该头部的含义', () => {
+  it('architect 收到 [调整 monitor/scheduler] 先读现状再 update 并说明；triage 说明该头部的含义', () => {
     const arch = renderPrompt('architect', vars)
-    expect(arch).toContain('[调整 watcher <名>]')
+    expect(arch).toContain('[调整 Monitor <名>]')
     expect(arch).toContain('scheduler_get')
     expect(arch).toContain('scheduler_update')
     expect(arch).toContain('重新批准')
     const triage = renderPrompt('triage', vars)
-    expect(triage).toContain('[调整 watcher <名>]')
-    expect(triage).toContain('不要转给 watcher 会话')
+    expect(triage).toContain('[调整 Monitor <名>]')
+    expect(triage).toContain('不要转给 Monitor 会话')
   })
 })
 
-describe('watcher 提示词（TK-120）', () => {
-  const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, modelProviders: { ...modelProviders, mon: 'claude-official' }, watcherRoles: ['mon'] }
+describe('monitor 提示词（TK-120）', () => {
+  const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, modelProviders: { ...modelProviders, mon: 'claude-official' }, monitorRoles: ['mon'] }
 
-  it('watcher 角色渲染 watcher.md：只处理 [flagship-watch] 批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
+  it('monitor 角色渲染 monitor.md：只处理 [flagship-watch] 批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
     const out = renderPrompt('mon', wVars)
-    expect(out).toContain('# 角色：watcher')
+    expect(out).toContain('# 角色：monitor')
     expect(out).toContain('flagship-mon')
     expect(out).toContain('[flagship-watch')
     expect(out).toContain('不认领任务')
@@ -231,14 +231,14 @@ describe('watcher 提示词（TK-120）', () => {
     expect(out).not.toContain('## 领任务')
   })
 
-  it('公共规则工具表含 watcher_*；architect 说明脚本必须轻量、禁止高频轮询、新建后待用户批准；triage 把监视需求转 architect', () => {
+  it('公共规则工具表含 monitor_*；architect 说明脚本必须轻量、禁止高频轮询、新建后待用户批准；triage 把监视需求转 architect', () => {
     const common = renderPrompt('architect', vars)
-    for (const t of ['watcher_create', 'watcher_list', 'watcher_get', 'watcher_update', 'watcher_delete']) expect(common).toContain(t)
+    for (const t of ['monitor_create', 'monitor_list', 'monitor_get', 'monitor_update', 'monitor_delete']) expect(common).toContain(t)
     expect(common).toContain('禁止高频轮询')
     expect(common).toContain('不低于 30 秒')
     expect(common).toContain('批准')
     const triage = renderPrompt('triage', vars)
-    expect(triage).toContain('watcher')
+    expect(triage).toContain('monitor')
     expect(triage).toContain('转给 architect')
   })
 })

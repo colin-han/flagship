@@ -49,7 +49,7 @@ interface Props {
   busy: boolean
   /** 值未变化时禁用提交（修改场景） */
   requireChange?: boolean
-  /** 新增模式：显示名输入框（选填），按项目内已有的显示名与角色名校验；留空时预览自动生成的名字（D-56） */
+  /** 新增模式：显示名输入框（选填），仅用已有显示名避免自动命名重复；留空时预览自动生成的名字（D-56） */
   nameMode?: { existingNames: string[] }
   /** 非 worker 角色（如 architect）没有取任务过滤 */
   hideTier?: boolean
@@ -83,7 +83,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const limitError = contextLimit === null ? '请输入正数（单位 k tokens）' : contextLimit !== undefined && contextLimit < CONTEXT_LIMIT_MIN ? `不能低于 ${CONTEXT_LIMIT_MIN / 1000}k` : undefined
   const [name, setName] = useState('')
   const trimmedName = name.trim()
-  const nameError = nameMode && trimmedName !== '' ? validateDisplayName(trimmedName, nameMode.existingNames) : undefined
+  const nameError = nameMode && trimmedName !== '' ? validateDisplayName(trimmedName) : undefined
   const model = resolveModel(choice, custom)
   const options = profiles.includes(modelProvider) || modelProvider === '' ? profiles : [modelProvider, ...profiles]
   const customProfiles = useStore((s) => s.settings?.settings.modelProviders)

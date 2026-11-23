@@ -129,7 +129,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 ### D-23（2026-11-19，防发错项目的确认记录）
 
 - 防发错确认框的三种选择（仍发到本项目 / 改发 / 取消）都记录为 `misdirect_check` 事件，写入当前项目的 `events.jsonl`，包含命中的关键词和消息前 200 个字符。triage 把关时用 MCP 工具 `misdirect_log` 记录。
-- health-watcher 统计"仍发到本项目"的误报：同一关键词 24 小时内误报 ≥3 次时，先问用户怎么调整关键词，不自动修改。
+- health-monitor 统计"仍发到本项目"的误报：同一关键词 24 小时内误报 ≥3 次时，先问用户怎么调整关键词，不自动修改。
 - 检测顺序是先匹配当前项目的关键词，命中就不拦截，不命中才匹配其他项目。
 
 ### D-24（2026-11-19，只改前端时热更新）
@@ -320,15 +320,15 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-117 固定代码签名身份 | 发布 | P1 | — |
 | TK-118 修正 sign-mac.sh 注释 | 发布 | P2 | TK-117 |
 | TK-119 scheduler 详情重排版 | D | P2 | TK-111 |
-| TK-120 watcher 后端 | C | P1 | — |
-| TK-121 watcher 界面 | D | P1 | TK-120 |
-| TK-122 为 lupin 建 watcher（已取消：用户自己建，D-10 第 5 题） | — | P2 | TK-120 |
+| TK-120 Monitor 后端 | C | P1 | — |
+| TK-121 Monitor 界面 | D | P1 | TK-120 |
+| TK-122 为 lupin 建 Monitor（已取消：用户自己建，D-10 第 5 题） | — | P2 | TK-120 |
 | TK-123 讨论首尾默认展开，中间折叠 | D | P2 | TK-113 |
-| TK-124 watcher 改脚本须重新批准（D-11） | C | P0 | TK-120 |
+| TK-124 Monitor 改脚本须重新批准（D-11） | C | P0 | TK-120 |
 | TK-125 会话休眠与自动唤醒 | A | P0 | — |
 | TK-126 发布（v0.3.13；自动安装失败，v0.3.14 补上） | 发布 | P0 | TK-125 |
 | TK-127 任务依赖 dependsOn，由 task-manager 管理 | C | P1 | — |
-| TK-128 docs：补记 scheduler、watcher、休眠、依赖等 | docs | P2 | — |
+| TK-128 docs：补记 scheduler、monitor、休眠、依赖等 | docs | P2 | — |
 
 ### 任务索引（续，TK-129 起；状态截至 2026-11-19）
 
@@ -349,17 +349,17 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-141 右栏 Workers 区块并入左栏 Worker 组：新增 worker 入口、详情/配置入口移到左栏 | P2 | — | released |
 | TK-142 修复 yarn test 间歇失败：proper-lockfile 锁刷新在临时目录被删后抛未处理异常（ECOMPROMISED） | P1 | — | released |
 | TK-143 Flagship 启动的会话禁用指定插件（默认禁用 cc-plugin-you-should-know），设置页可配置 | P1 | — | released |
-| TK-144 watcher 左栏行布局修正；未启动的 watcher 点击直接打开详情；主入口信息流加"打开详情 / 批准"按钮 | P1 | — | released |
-| TK-145 创建 watcher health-watcher：监视 Flagship 运行情况，发现优化点后自动建任务，没把握的先问用户 | P2 | — | done |
+| TK-144 Monitor 左栏行布局修正；未启动的 Monitor 点击直接打开详情；主入口信息流加"打开详情 / 批准"按钮 | P1 | — | released |
+| TK-145 创建 Monitor health-monitor：监视 Flagship 运行情况，发现优化点后自动建任务，没把握的先问用户 | P2 | — | done |
 | TK-146 暂停但保持执行中"的僵尸任务：提示词禁止这样暂停；watchdog 识别并交 task-manager 释放；长时间空闲的 worker 不再被它阻挡重启 | P1 | — | released |
 | TK-147 主入口支持回复某条消息：引用原文，默认送给原消息的发送者 | P1 | — | released |
 | TK-148 发送时已确认"就发本项目"的消息，triage 不再做防发错项目检查（同样跳过从别的项目移来的消息） | P1 | — | released |
-| TK-149 scheduler 增加名字；@ 列表纳入 watcher / scheduler，@ 它们时交给 architect 按需求调整 | P1 | — | released |
+| TK-149 scheduler 增加名字；@ 列表纳入 Monitor / scheduler，@ 它们时交给 architect 按需求调整 | P1 | — | released |
 | TK-150 主入口输入框改为 Enter 换行、Cmd+Enter 发送，用户消息按 Markdown 渲染（与讨论回复框一致） | P2 | — | released |
 | TK-151 重构：按领域拆分 src/main/appController.ts（3352 行冲突热点），AppController 只做组装，对外行为不变 | P2 | — | released |
 | TK-152 主入口用户消息 Markdown 渲染保留单个换行（TK-150 跟进） | P2 | — | released |
 | TK-153 watchdog 误报“任务已合入但仍在 review”：reviewer 正常合并与记录 merge_result 之间的几秒窗口被当成漏记，需加宽限期 | P2 | — | released |
-| TK-154 全局快捷键：⌘E 聚焦主入口、⌘数字 打开讨论 / 任务、⌥⌘数字 打开 watcher / scheduler、⌘B 成本面板，按住修饰键显示快捷键提示 | P2 | — | released |
+| TK-154 全局快捷键：⌘E 聚焦主入口、⌘数字 打开讨论 / 任务、⌥⌘数字 打开 Monitor / scheduler、⌘B 成本面板，按住修饰键显示快捷键提示 | P2 | — | released |
 | TK-155 ⌘⇧N 新建窗口后直接进入"新建项目"表单 | P2 | — | released |
 | TK-156 按需唤醒：调度时不再唤醒全部闲置 worker，只在任务真正派给某个 worker 时唤醒它 | P1 | — | released |
 | TK-157 修正 TK-154 违背 D-18 的两处：撤掉 ⌘B，恢复成本面板 ⌘⇧C；⌘数字编号包含 review 任务 | P1 | — | released |
@@ -383,8 +383,8 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-175 快捷键提示：按下修饰键立即显示（200ms 淡入），提示改为浮层，不挤占原有布局 | P2 | — | released |
 | TK-176 主入口发送按钮上的项目图标加大（24px → 32px 左右） | P2 | — | released |
 | TK-177 防发错项目确认框支持快捷键：Enter 改发到推荐项目，Esc 不转发（仍发本项目） | P2 | — | released |
-| TK-178 防发错项目：记录每次确认结果（misdirect_check 事件），供 health-watcher 分析误报 | P2 | TK-177 | released |
-| TK-179 health-watcher 纳入防发错误报（misdirect_check / send_anyway）并补充分析规则 | P2 | — | done |
+| TK-178 防发错项目：记录每次确认结果（misdirect_check 事件），供 health-monitor 分析误报 | P2 | TK-177 | released |
+| TK-179 health-monitor 纳入防发错误报（misdirect_check / send_anyway）并补充分析规则 | P2 | — | done |
 | TK-180 ⌃数字 在已启动的项目之间切换（按启动顺序编号），左上角项目菜单显示快捷键提示 | P2 | — | released |
 | TK-181 只改前端的发布走热更新：只构建 renderer、各窗口 reload，不打包不重启 app（D-24） | P1 | — | in_progress |
 | TK-182 Roadmap 阶段（一）后端：阶段存储与 MCP 工具、任务 phase 字段、按阶段调度、阶段完成检测与小结统计、提示词 | P1 | — | in_progress |
@@ -429,7 +429,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-216 docs: roadmap.md 补记 P-1 阶段小结，任务索引补到 TK-215 | P2 | — | — | released |
 | TK-217 新增 / 修改 worker 的模型下拉框加入“用过的自定义模型” | P2 | — | — | released |
 | TK-218 修改 worker 的模型 / Model Provider 后，下一次启动（自动重启、唤醒、拉起、手动重启）以新会话启动，丢弃旧上下文，确保新模型生效 | P1 | — | — | released |
-| TK-219 模型预设加入 fable：worker / watcher 的模型下拉框可直接选 fable | P2 | — | — | released |
+| TK-219 模型预设加入 fable：worker / Monitor 的模型下拉框可直接选 fable | P2 | — | — | released |
 | TK-220 发布/安装时未找到签名证书要在界面提醒用户（目前只写日志） | P2 | — | — | released |
 | TK-221 修复：成本统计的受管会话名单是建索引时的快照，运行中新增的 worker（如 worker-glm）成本永远统计不到 | P2 | — | — | released |
 | TK-222 左栏项目名称处显示快捷键提示（⌃n 切换项目） | P1 | — | — | released |

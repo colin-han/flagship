@@ -59,7 +59,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 - **infra 组**：triage、reviewer、task-manager、worker manager 等基础设施会话。左栏默认折叠，折叠时仍显示异常标记。
 - **worker 组**：architect 与 worker-N 等执行实质工作的会话。
-- **watcher 组**（TK-120）：监视型会话，见 3.2.5。
+- **Monitor 组**（TK-120）：监视型会话，见 3.2.5。
 - **scheduler 组**（TK-111）：计划任务（不是会话），见 3.2.4。
 
 所有会话（含 infra）都可在左栏 ⋯ / 右键菜单的"配置"中修改模型、Model Provider、context 上限（TK-108）。
@@ -67,7 +67,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 **会话生命周期补充**：
 
 - **任务边界重启**（TK-107）：配置或版本落后的 worker（含 architect）不在任务中途重启，等名下没有进行中的任务时再重启；待重启期间不派新任务。infra 会话仍是空闲即重启，但 reviewer 合并进行中不重启。
-- **休眠与自动唤醒**（TK-125）：Claude Code 守护进程会回收空闲约 60 分钟的 bg 会话。app 把这种消失识别为 **dormant（休眠）**：左栏灰色显示，不算异常、不告警。有消息要投递、要派单、要提交合并请求、计划任务或 watcher 要找它时，先用 `--resume` 唤醒再处理；唤醒失败才告警。限制：agent 之间直接 SendMessage 给休眠会话，app 无法拦截。
+- **休眠与自动唤醒**（TK-125）：Claude Code 守护进程会回收空闲约 60 分钟的 bg 会话。app 把这种消失识别为 **dormant（休眠）**：左栏灰色显示，不算异常、不告警。有消息要投递、要派单、要提交合并请求、计划任务或 Monitor 要找它时，先用 `--resume` 唤醒再处理；唤醒失败才告警。限制：agent 之间直接 SendMessage 给休眠会话，app 无法拦截。
 - **终端按需连接**（TK-116）：只为正在看或最近看过的会话保留 `claude attach`（设置 `terminalAttach { idleMin 默认 5, maxResident 默认 3 }`），省内存约 1.3GB。代价：没打开、也没被派活的空闲会话，登录失效要等下次投递或查看时才发现。
 
 ### 3.2.1 任务与讨论状态（2026-11-16）
@@ -110,16 +110,16 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - MCP：`scheduler_create / list / get / update / run_now / delete`（delete 是归档）。triage 把"每天 / 每周…做某事"转给 task-manager（指令明确时）或 architect。
 - 界面：左栏 scheduler 分组；详情顶部是摘要卡（规则、状态、下次触发、操作），下面是设置、任务模板和运行记录表格。
 
-### 3.2.5 watcher（TK-120、TK-121、TK-124，D-10、D-11）
+### 3.2.5 monitor（TK-120、TK-121、TK-124，D-10、D-11）
 
-- 监视型会话 `kind: watcher`：**不从任务队列取活**（不被派单，`task_claim` 拒绝），可以建任务、通知用户、提问。默认模型 sonnet，context 上限 200k（自动压缩）。
-- 文件：`<dataDir>/projects/<slug>/watchers/<名字>/`，包括 `watch.sh`、`instructions.md`（处理要求）、`watcher.json`（启用 / 批准 / 节流参数）、`history/`（旧版本）。
-- app 常驻运行脚本，按行收集 stdout 合批注入：首行到达后等 30 秒合批，两批之间至少隔 120 秒，每批最多 500 行（超出只保留最新部分并注明省略行数）。watcher 忙时排队。脚本退出按退避重启，连续失败 5 次停住并告警。
+- 监视型会话 `kind: monitor`：**不从任务队列取活**（不被派单，`task_claim` 拒绝），可以建任务、通知用户、提问。默认模型 sonnet，context 上限 200k（自动压缩）。
+- 文件：`<dataDir>/projects/<slug>/monitors/<名字>/`，包括 `watch.sh`、`instructions.md`（处理要求）、`monitor.json`（启用 / 批准 / 节流参数）、`history/`（旧版本）。
+- app 常驻运行脚本，按行收集 stdout 合批注入：首行到达后等 30 秒合批，两批之间至少隔 120 秒，每批最多 500 行（超出只保留最新部分并注明省略行数）。Monitor 忙时排队。脚本退出按退避重启，连续失败 5 次停住并告警。
 - **审批**：
-  - agent 创建的 watcher 须用户在界面批准后才运行；用户在界面亲自新建的直接运行。
+  - agent 创建的 Monitor 须用户在界面批准后才运行；用户在界面亲自新建的直接运行。
   - **脚本内容一旦变更（含回退到历史版本），批准即失效、脚本停止，须用户重新批准**（D-11 选 1，TK-124）；只改处理要求或节流参数直接生效。
-- architect 与 worker 可用 `watcher_create / list / get / update / delete` 调整；每次改动都写 history 并在时间线留痕。
-- architect 遇到"持续盯着某日志或状态、出现某情况就处理"的需求时，设计成 watcher。脚本必须轻量：优先 `tail -F` 或事件订阅，轮询间隔不低于 30 秒。
+- architect 与 worker 可用 `monitor_create / list / get / update / delete` 调整；每次改动都写 history 并在时间线留痕。
+- architect 遇到"持续盯着某日志或状态、出现某情况就处理"的需求时，设计成 Monitor。脚本必须轻量：优先 `tail -F` 或事件订阅，轮询间隔不低于 30 秒。
 
 ### 3.2.6 设置与密钥（D-31，TK-198）
 

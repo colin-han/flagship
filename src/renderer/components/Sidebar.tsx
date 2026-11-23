@@ -9,8 +9,8 @@ import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
 import { ProjectIconView } from './ProjectIconView'
 import { NEW_WORKER_REF, workerRef } from './labels'
-import { lastBatchText, visibleWatchers, watcherClickTarget, watcherDotClass, watcherRolesOf, watcherState, type WatcherStateKey } from '../watcherLogic'
-import { NEW_WATCHER_REF, watcherRef } from './labels'
+import { lastBatchText, visibleMonitors, monitorClickTarget, monitorDotClass, monitorRolesOf, monitorState, type MonitorStateKey } from '../monitorLogic'
+import { NEW_MONITOR_REF, monitorRef } from './labels'
 import { KbdHint } from './KbdHint'
 import { projectSwitchHintKeys, projectSwitchTitle } from '../sidebarLogic'
 import { quotaChip } from '../quotaLogic'
@@ -26,7 +26,7 @@ import { modelView } from '../modelView'
 import { profileInfoOf } from '../profileView'
 import { sleepGuardView } from '../sleepGuardView'
 import { disabledLabel } from '../workerDisableLogic'
-import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, watcherMenuItems, type SchedulerMenuAction, type SessionMenuAction, type WatcherMenuAction } from '../sessionMenu'
+import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { sessionDetailSections } from '../workerForm'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -472,8 +472,8 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
 }
 
 function SessionGroups({ slug, sessions: all }: { slug: string; sessions: SessionRuntime[] }): React.JSX.Element {
-  const watcherRoles = watcherRolesOf(useStore((st) => st.projects.find((p) => p.slug === slug)))
-  const sessions = all.filter((s) => !watcherRoles.has(s.role))
+  const monitorRoles = monitorRolesOf(useStore((st) => st.projects.find((p) => p.slug === slug)))
+  const sessions = all.filter((s) => !monitorRoles.has(s.role))
   const openDetail = useStore((st) => st.openDetail)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -508,14 +508,14 @@ function SessionGroups({ slug, sessions: all }: { slug: string; sessions: Sessio
   )
 }
 
-/** watcher / scheduler 行右侧的快捷键提示（⌥⌘n；超过 9 个的没有编号）。 */
+/** monitor / scheduler 行右侧的快捷键提示（⌥⌘n；超过 9 个的没有编号）。 */
 function AuxHint({ n }: { n: number | undefined }): React.JSX.Element | null {
   return n === undefined ? null : <KbdHint keys={`${AUX_PREFIX}${n}`} className="kbd-hint-row" />
 }
 
-/** watcher 分组（TK-121）：监视型会话，每行名称 / 状态 / 最近一批；点击行打开终端，右键与 ⋯ 打开同一套菜单（TK-282）。 */
-function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
-  const watchers = useStore((st) => st.watchers)
+/** Monitor 分组（TK-121）：监视型会话，每行名称 / 状态 / 最近一批；点击行打开终端，右键与 ⋯ 打开同一套菜单（TK-282）。 */
+function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
+  const monitors = useStore((st) => st.monitors)
   const sessions = useStore((st) => st.sessions)
   const selected = useStore((st) => st.selected)
   const select = useStore((st) => st.select)
@@ -524,60 +524,60 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const refreshBoard = useStore((st) => st.refreshBoard)
   const reportError = useStore((st) => st.reportError)
   const now = new Date(useNow())
-  const [collapsed, setCollapsed] = useState(() => loadSchedulerCollapsed(`watcher:${slug}`))
+  const [collapsed, setCollapsed] = useState(() => loadSchedulerCollapsed(`monitor:${slug}`))
   const [menu, setMenu] = useState<{ name: string; sessionName: string; approved: boolean; enabled: boolean; archived?: boolean; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
-  const list = visibleWatchers(watchers)
+  const list = visibleMonitors(monitors)
   const schedulersForNumbers = useStore((st) => st.schedulers)
-  const auxNumbers = useMemo(() => numberMap(auxTargets(watchers, schedulersForNumbers)), [watchers, schedulersForNumbers])
+  const auxNumbers = useMemo(() => numberMap(auxTargets(monitors, schedulersForNumbers)), [monitors, schedulersForNumbers])
   const toggle = (): void => {
-    saveSchedulerCollapsed(`watcher:${slug}`, !collapsed)
+    saveSchedulerCollapsed(`monitor:${slug}`, !collapsed)
     setCollapsed(!collapsed)
   }
   const pending = list.filter((w) => !w.config.approved).length
-  // 脚本没在运行（待批准 / 未运行 / 停用 / 故障）的 watcher：点击直接开详情去批准或排障；运行中仍打开终端。
-  const open = (name: string, sessionName: string, key: WatcherStateKey): void => {
-    if (watcherClickTarget(key) === 'detail') openDetail(watcherRef(name))
+  // 脚本没在运行（待批准 / 未运行 / 停用 / 故障）的 Monitor：点击直接开详情去批准或排障；运行中仍打开终端。
+  const open = (name: string, sessionName: string, key: MonitorStateKey): void => {
+    if (monitorClickTarget(key) === 'detail') openDetail(monitorRef(name))
     else select(sessionName)
   }
-  const run = (m: NonNullable<typeof menu>, action: WatcherMenuAction): void => {
+  const run = (m: NonNullable<typeof menu>, action: MonitorMenuAction): void => {
     const fail = (what: string): ((e: unknown) => void) => (e: unknown) => reportError(`${what}失败：${e instanceof Error ? e.message : String(e)}`)
     if (action === 'open') select(m.sessionName)
     // 批准需要通读完整脚本，跳到设置的概览分区完成
-    else if (action === 'config' || action === 'approve') openDetail(watcherRef(m.name))
-    else if (action === 'enable' || action === 'disable') window.flagship.updateWatcher(m.name, { enabled: action === 'enable' }).then(refreshBoard).catch(fail('切换启用状态'))
-    else if (action === 'restart-script') window.flagship.restartWatcher(m.name).then(refreshBoard).catch(fail('重启脚本'))
+    else if (action === 'config' || action === 'approve') openDetail(monitorRef(m.name))
+    else if (action === 'enable' || action === 'disable') window.flagship.updateMonitor(m.name, { enabled: action === 'enable' }).then(refreshBoard).catch(fail('切换启用状态'))
+    else if (action === 'restart-script') window.flagship.restartMonitor(m.name).then(refreshBoard).catch(fail('重启脚本'))
     else if (action === 'archive') {
-      if (window.confirm(`确认归档 ${m.name}？将停止脚本与会话（文件保留）。`)) window.flagship.archiveWatcher(m.name).then(refreshBoard).catch(fail('归档'))
+      if (window.confirm(`确认归档 ${m.name}？将停止脚本与会话（文件保留）。`)) window.flagship.archiveMonitor(m.name).then(refreshBoard).catch(fail('归档'))
     }
   }
   return (
-    <div className="session-group" data-testid="watcher-group">
+    <div className="session-group" data-testid="monitor-group">
       <div className="group-head-row">
-        <button type="button" className="group-head" aria-expanded={!collapsed} data-testid="group-head-watcher" onClick={toggle}>
+        <button type="button" className="group-head" aria-expanded={!collapsed} data-testid="group-head-monitor" onClick={toggle}>
           <span className="caret">{collapsed ? '▸' : '▾'}</span>
-          <span className="group-title">Watcher</span>
+          <span className="group-title">Monitor</span>
           <span className="count">{list.length}</span>
           {pending > 0 ? (
-            <span className="badge group-abnormal" title="待批准的 watcher">
+            <span className="badge group-abnormal" title="待批准的 Monitor">
               {pending}
             </span>
           ) : null}
         </button>
-        <button type="button" className="group-menu-btn" aria-label="新增 watcher" title="＋ 新增 watcher" onClick={() => openDetail(NEW_WATCHER_REF)}>
+        <button type="button" className="group-menu-btn" aria-label="新增 Monitor" title="＋ 新增 Monitor" onClick={() => openDetail(NEW_MONITOR_REF)}>
           ＋
         </button>
       </div>
       {collapsed ? null : list.length === 0 ? (
-        <div className="empty-hint">还没有 watcher：点右上角＋新增，或告诉 architect“盯着 X，出现 Y 就做 Z”</div>
+        <div className="empty-hint">还没有 Monitor：点右上角＋新增，或告诉 architect“盯着 X，出现 Y 就做 Z”</div>
       ) : (
         list.map((w) => {
           const session = sessions.find((s) => s.name === w.sessionName)
-          const st = watcherState(w, session?.status)
+          const st = monitorState(w, session?.status)
           return (
             <div
               key={w.name}
-              className={`row session-row watcher-row${selected === w.sessionName ? ' active' : ''}${detailRef === watcherRef(w.name) ? ' active' : ''}`}
+              className={`row session-row monitor-row${selected === w.sessionName ? ' active' : ''}${detailRef === monitorRef(w.name) ? ' active' : ''}`}
               role="button"
               tabIndex={0}
               title={`${w.name}：${w.summary}`}
@@ -588,17 +588,17 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
                 setMenu({ name: w.name, sessionName: w.sessionName, approved: w.config.approved, enabled: w.config.enabled, archived: w.config.archived, x: e.clientX, y: e.clientY })
               }}
             >
-              <span className={`dot dot-${watcherDotClass(st.key)}`} />
+              <span className={`dot dot-${monitorDotClass(st.key)}`} />
               <div className="row-body">
                 <div className="row-title">
                   <span className="mono row-role">{w.name}</span>
                 </div>
                 <div className="row-subline">
-                  <span className={`watcher-state ${st.key}`}>{st.text}</span>
+                  <span className={`monitor-state ${st.key}`}>{st.text}</span>
                   <span className="row-subtext">{lastBatchText(w, now)}</span>
                 </div>
               </div>
-              <AuxHint n={auxNumbers.get(watcherRef(w.name))} />
+              <AuxHint n={auxNumbers.get(monitorRef(w.name))} />
               <button
                 type="button"
                 className="row-menu-btn"
@@ -619,7 +619,7 @@ function WatcherGroup({ slug }: { slug: string }): React.JSX.Element | null {
       {menu ? (
         <PopMenu
           anchor={menu}
-          items={watcherMenuItems(menu).map((it) => ({
+          items={monitorMenuItems(menu).map((it) => ({
             key: it.action,
             label: it.label,
             danger: it.danger,
@@ -646,8 +646,8 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
   const current = state.slug === slug ? state : { slug, collapsed: loadSchedulerCollapsed(slug) }
   if (current !== state) setState(current)
   const list = visibleSchedulers(schedulers)
-  const watchersForNumbers = useStore((st) => st.watchers)
-  const auxNumbers = useMemo(() => numberMap(auxTargets(watchersForNumbers, schedulers)), [watchersForNumbers, schedulers])
+  const monitorsForNumbers = useStore((st) => st.monitors)
+  const auxNumbers = useMemo(() => numberMap(auxTargets(monitorsForNumbers, schedulers)), [monitorsForNumbers, schedulers])
   const toggle = (): void => {
     saveSchedulerCollapsed(slug, !current.collapsed)
     setState({ slug, collapsed: !current.collapsed })
@@ -949,7 +949,7 @@ export function Sidebar(): React.JSX.Element {
               ) : null}
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
-            <WatcherGroup slug={currentSlug} />
+            <MonitorGroup slug={currentSlug} />
             <SchedulerGroup slug={currentSlug} />
           </>
         ) : null}
