@@ -38,7 +38,7 @@ const UI_PATCHES = {
   terminal: { fontSize: 13, lineHeight: 1.4 },
   modelProviders: { glm: { set: { ANTHROPIC_BASE_URL: 'https://x' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } },
   // 模型 Profile（TK-278）：schema 层形状宽松，6 槽位由 parseSettings 统一校验
-  modelProfiles: { 性能组: { plan: { model: 'opus' }, triage: { model: 'sonnet', modelProvider: 'glm' } } }
+  modelProfiles: { 性能组: { plan: { model: 'opus', modelProvider: 'claude-official' }, triage: { model: 'sonnet', modelProvider: 'glm' } } }
 } as const
 const JSON_ONLY = ['agentsPoll', 'terminalAttach', 'sessionEnv', 'dispatch'] as const
 

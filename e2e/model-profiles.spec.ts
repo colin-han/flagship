@@ -75,6 +75,16 @@ test('项目设置引用 Profile；会话绑定槽位；切换 Profile 后运行
   await drawer.getByRole('tab', { name: '模型与运行' }).click()
   await drawer.getByText('跟随 Profile 槽位').click()
   await drawer.locator('[data-testid="profile-slot-select"]').selectOption('worker-middle')
+  // TK-288：跟随槽位时只选槽位，模型与 Model Provider 都隐藏；切到「写死模型」才出现
+  const form = drawer.locator('.worker-form')
+  await expect(form.getByText('Model Provider', { exact: true })).toHaveCount(0)
+  await expect(form.getByText('模型', { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: screenshotPath('64-session-form-slot-mode') })
+  await drawer.getByText('写死模型').click()
+  await expect(form.getByText('Model Provider', { exact: true })).toHaveCount(1)
+  await expect(form.getByText('模型', { exact: true })).toHaveCount(1)
+  await page.screenshot({ path: screenshotPath('65-session-form-fixed-mode') })
+  await drawer.getByText('跟随 Profile 槽位').click()
   await drawer.getByRole('button', { name: '保存配置' }).click()
   // 有效模型随槽位解析：概览分区的模型立即变为槽位模型（e2e 下会话休眠，直接生效）
   await drawer.getByRole('tab', { name: '概览' }).click()

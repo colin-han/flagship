@@ -413,6 +413,8 @@ export interface SessionRuntime {
   promptStale?: boolean
   /** 该会话所属 Model Provider（账号）正处于 token 限额（TK-224）：显示「限额中 · HH:MM 重置」徽标；限额解除后清除 */
   quota?: { profile: string; kind: '5h' | 'weekly' | 'other'; resetAt?: number; text: string }
+  /** 绑定了 Profile 槽位但 Profile 无法解析（项目未引用 / 不存在 / 槽位 provider 不存在）：回退到默认模型 + claude-official 的说明（TK-288）；左栏显示 ⚠ */
+  profileFallback?: string
   /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
   /** 任务一致性提示（TK-49 / TK-100：同时进行多个任务、分支已合入但仍在 review 等）：只是橙色 ⚠ 提示，不是会话异常——不改变状态、不影响忙闲 / 闲置判定；每轮巡检重新计算，条件解除即清除 */

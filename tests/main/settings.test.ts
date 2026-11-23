@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ModelSlot } from '../../src/shared/modelProfiles'
 import { loadSettings, parseSettings, sanitizeRawModelProviders, saveSettings, SETTING_EFFECTS, type ModelProviderMigration } from '../../src/main/settings'
 
 let dir: string
@@ -16,18 +17,18 @@ const read = async (): Promise<Record<string, unknown>> => JSON.parse(await read
 
 describe('modelProfiles（TK-278）', () => {
   const f = 'settings.json'
-  const slots = (): Record<string, { model: string; modelProvider?: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet' }]))
+  const slots = (): Record<ModelSlot, { model: string; modelProvider: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet', modelProvider: 'claude-official' }])) as Record<ModelSlot, { model: string; modelProvider: string }>
 
   it('合法内容规范化读回；生效方式 sessions', () => {
     const s = parseSettings({ modelProfiles: { ' 性能组 ': { ...slots(), plan: { model: ' opus ', modelProvider: ' glm ' } } } }, f)
     expect(s.modelProfiles?.['性能组']?.plan).toEqual({ model: 'opus', modelProvider: 'glm' })
-    expect(s.modelProfiles?.['性能组']?.triage).toEqual({ model: 'sonnet' })
+    expect(s.modelProfiles?.['性能组']?.triage).toEqual({ model: 'sonnet', modelProvider: 'claude-official' })
     expect(SETTING_EFFECTS.modelProfiles).toBe('sessions')
   })
 
   it('不合法内容抛错（缺槽位 / 坏模型名）', () => {
     const bad = slots()
-    delete bad['reviewer']
+    delete (bad as Partial<Record<ModelSlot, unknown>>)['reviewer']
     expect(() => parseSettings({ modelProfiles: { 组: bad } }, f)).toThrow(/reviewer/)
     expect(() => parseSettings({ modelProfiles: { 组: { ...slots(), plan: { model: '-x' } } } }, f)).toThrow(/plan.model/)
   })

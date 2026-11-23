@@ -30,12 +30,12 @@
   interface ModelSlotSpec {
     /** 模型 id：别名（如 opus）或完整 id（如 glm-5.3-flash） */
     model: string
-    /** 该槽位使用的 modelProvider（环境变量组名）；缺省 = 沿用会话自身的 modelProvider（用户 2026-11-22 补充） */
-    modelProvider?: string
+    /** 该槽位使用的 modelProvider（环境变量组名），必填（用户 2026-11-23 补充：绑定槽位的会话不再自选 provider；新建默认 claude-official） */
+    modelProvider: string
   }
   ```
 
-- 支持增、删、改、复制组；每组 6 个槽位全部必填（`model` 必填，`modelProvider` 可空）。
+- 支持增、删、改、复制组；每组 6 个槽位全部必填（`model` 与 `modelProvider` 都必填）。
 
 ## 项目引用
 
@@ -47,28 +47,26 @@
 `SessionConfig` 新增：
 
 ```ts
-/** 绑定的 profile 槽位；设置后实际模型跟随项目引用的 profile 切换，写死的 model 字段仅作回退 */
+/** 绑定的 profile 槽位；设置后实际模型跟随项目引用的 profile 切换，写死的 model / modelProvider 字段保留但被忽略，仅在切回「写死模型」时作为表单初始值 */
 profileSlot?: 'plan' | 'triage' | 'reviewer' | 'worker-high' | 'worker-middle' | 'worker-low'
 ```
 
-- **绑定槽位**：实际模型与 modelProvider 都按槽位解析——模型 = 槽位的 `model`；modelProvider = 槽位的 `modelProvider`，**槽位未指定时沿用会话自身的 `modelProvider` 不变**。worker 的档位（tier）由槽位直接决定（`worker-high` → H，`worker-middle` → M，`worker-low` → L），不再按模型推断。
+- **绑定槽位**：实际模型与 modelProvider 都按槽位解析——模型 = 槽位的 `model`；modelProvider = 槽位的 `modelProvider`（必填，**不再沿用会话自身的 modelProvider**，用户 2026-11-23 补充）。worker 的档位（tier）由槽位直接决定（`worker-high` → H，`worker-middle` → M，`worker-low` → L），不再按模型推断。
 - **写死模型**（不设 `profileSlot`）：用现有 `model` / `modelProvider` 字段，完全不受 profile 影响（现状行为）。
 - watcher 会话同样支持两种模式（见上）。
-- 槽位解析出的模型别名仍按解析出的 modelProvider 的 `ANTHROPIC_DEFAULT_*_MODEL` 映射——即**槽位可覆盖 modelProvider，缺省沿用会话配置**（用户 2026-11-22 补充）。
+- 槽位解析出的模型别名仍按解析出的 modelProvider 的 `ANTHROPIC_DEFAULT_*_MODEL` 映射——即**绑定槽位的会话，模型与 provider 都由槽位决定**（用户 2026-11-22 / 2026-11-23 补充）。
 
 ## 解析与回退
 
 ```
-有效模型   = profileSlot 存在 且 项目引用的 profile 存在 且 该槽位有模型
-            ? profile[slot].model
-            : cfg.model（现状回退）
-有效 modelProvider = profileSlot 解析成功 且 槽位指定了 modelProvider
-            ? profile[slot].modelProvider
-            : cfg.modelProvider（沿用会话自身配置）
+profileSlot 解析成功（项目引用的 profile 存在 且 槽位有模型 且 槽位的 modelProvider 存在）
+  → 有效模型 = profile[slot].model；有效 modelProvider = profile[slot].modelProvider
+否则（无法解析）
+  → 有效模型 = app「默认模型」（settings.defaultModel，缺省 sonnet）；有效 modelProvider = claude-official
 ```
 
-- 回退发生时（profile 不存在 / 槽位缺失 / 模型名为空）在界面与时间线提示"Profile 槽位缺失，已回退到会话自带模型"。
-- 槽位引用的 modelProvider 名在 Model Provider 列表中不存在时同样回退到会话自身 modelProvider 并提示。
+- **不再回退到会话自带的 model / modelProvider**（用户 2026-11-23 补充：绑定槽位时这些字段对用户隐藏）。
+- 无法解析（项目未引用 profile / 引用的 profile 不存在 / 槽位缺模型 / 槽位引用的 provider 已删除）时：会话表单显示黄色提示（写明回退到「默认模型 + claude-official」，并带「去项目设置引用 Profile」入口）；运行时写时间线日志；左栏会话行显示 ⚠，悬停说明回退结果。
 
 ## 切换生效（D-51 q3 选 A + 补充）
 
@@ -79,13 +77,13 @@ profileSlot?: 'plan' | 'triage' | 'reviewer' | 'worker-high' | 'worker-middle' |
 
 ## 界面
 
-1. **设置页——模型 Profile 管理**：组列表；新建 / 编辑 / 删除 / 复制组；每组 6 个槽位各两个选择器——**模型**（复用现有模型选择组件：预设别名 + 自定义 id，自定义 id 记入"用过的自定义模型"）与 **Model Provider**（下拉列出全局Model Provider，含空选项"沿用会话配置"，默认空）。
+1. **设置页——模型 Profile 管理**：组列表；新建 / 编辑 / 删除 / 复制组；每组 6 个槽位各两个选择器——**模型**（复用现有模型选择组件：预设别名 + 自定义 id，自定义 id 记入"用过的自定义模型"）与 **Model Provider**（必填，下拉列出全局 Model Provider，无空选项；新建 Profile 的槽位默认 `claude-official`）。
 2. **项目设置 / 新建项目表单**：选择引用的 profile（可空 = 不使用）。
-3. **会话表单（新建 / 编辑，含 watcher）**：模型配置二选一——「跟随 Profile 槽位」（下拉 6 槽位）或「写死模型」（现有输入框）。绑定 worker 槽位时显示对应档位标签（如 worker-high = H 档）。
+3. **会话表单（新建 / 编辑，含 watcher）**：模型配置二选一——「跟随 Profile 槽位」（下拉 6 槽位）或「写死模型」。**选「跟随 Profile 槽位」时只显示槽位选择，隐藏模型、自定义模型和 Model Provider；选「写死模型」时才显示模型和 Model Provider**（用户 2026-11-23 补充）。context 上限两种方式都保留。绑定 worker 槽位时显示对应档位标签（如 worker-high = H 档）。
 
 ## 不做什么
 
-- 不改动 `modelProvider`（环境变量组）机制本身——槽位只是**引用**它，可覆盖会话默认值。
+- 不改动 `modelProvider`（环境变量组）机制本身——槽位只是**引用**它。
 - 不为 watcher 增加专用槽位。
 - 不做按 profile 自动调 contextLimit / 成本预估（后续如有需要另立需求）。
 
@@ -94,3 +92,10 @@ profileSlot?: 'plan' | 'triage' | 'reviewer' | 'worker-high' | 'worker-middle' |
 - 内部字段 `envProfile(s)` 一律改为 `modelProvider(s)`（settings.json 的 `modelProviders`、project.json 会话的 `modelProvider`、Model Profile 槽位的 `modelProvider`、IPC / MCP 参数）；内置 id（如 `claude-official`）不变。
 - 启动加载时自动迁移（幂等）：旧数据先备份为 `<文件>.bak-<时间>` 再改写；新旧键同时存在时以新键为准。迁移代码见 `src/main/migrations/modelProviderRename.ts`。
 - MCP `profile_set` 的槽位参数旧名 `envProfile` 保留一个版本作别名，返回里提示改用 `modelProvider`。
+
+## 迁移：槽位 modelProvider 改为必填（TK-288，用户 2026-11-23 补充）
+
+- 启动加载 settings.json 时执行（幂等，先备份为 `settings.json.bak-<时间>`，写日志）。已有 Profile 中没填 `modelProvider` 的槽位：所有引用该 Profile 的项目里、绑定该槽位的会话都用同一个 provider → 填这个 provider（现有会话行为不变）；不一致或没有会话绑定 → 填 `claude-official`，不一致时日志列出受影响的会话。
+- MCP `profile_set` 缺少槽位 provider 时报错，提示必填。
+- 绑定槽位的会话，其写死的 `model` / `modelProvider` 字段保留不删，切回「写死模型」时作为初始值。
+- 迁移代码：`src/main/migrations/slotProvider.ts`。

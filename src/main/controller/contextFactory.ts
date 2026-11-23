@@ -110,6 +110,7 @@ export class ContextFactory {
       disabledPlugins: () => disabledSessionPlugins(this.h.deps.settings.disabledSessionPlugins),
       // 模型 Profile（TK-278）：全局 profiles 每次启动时读取；modelProvider 存在性按内置 + 自定义 profile 判断
       modelProfiles: () => this.h.deps.settings.modelProfiles,
+      defaultModel: () => this.h.deps.settings.defaultModel ?? 'sonnet',
       modelProviderExists: (name) => {
         try {
           return resolveProfile(name) !== undefined
