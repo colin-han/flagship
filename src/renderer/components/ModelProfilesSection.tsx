@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ModelProfiles, ModelSlot, ModelSlotSpec } from '@shared/modelProfiles'
-import { MODEL_SLOTS, SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
+import { DEFAULT_SLOT_PROVIDER, MODEL_SLOTS, SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
 import type { SettingsView } from '@shared/ipc'
 import { errMsg } from '../newProjectLogic'
 import { useModelProviders } from '../components/WorkerConfigForm'
@@ -8,7 +8,7 @@ import { CUSTOM_MODEL, MODEL_PRESETS, modelChoiceOf, resolveModel } from '../wor
 
 /**
  * 设置页——模型 Profile 管理（TK-278）：组列表；新建 / 编辑 / 删除 / 复制组；
- * 每组 6 个槽位各两个选择器——模型（预设别名 + 用过的自定义模型 + 自定义 id）与 Model Provider（空 = 沿用会话自身配置）。
+ * 每组 6 个槽位各两个选择器——模型（预设别名 + 用过的自定义模型 + 自定义 id）与 Model Provider（必填）。
  * 独立保存（改完即写 settings.json，不经底部保存栏），引用它的项目里绑定槽位的运行中会话在当前任务完成后自动应用并重启。
  */
 export function ModelProfilesSection({ view }: { view: SettingsView }): React.JSX.Element {
@@ -25,7 +25,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
     setEditing({
       name,
       isNew,
-      slots: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { ...(src?.[slot] ?? { model: 'sonnet' }) }])) as Record<ModelSlot, ModelSlotSpec>
+      slots: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { ...(src?.[slot] ?? { model: 'sonnet', modelProvider: DEFAULT_SLOT_PROVIDER }) }])) as Record<ModelSlot, ModelSlotSpec>
     })
     setMsg(null)
   }
@@ -56,7 +56,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
     setBusy(true)
     setMsg(null)
     try {
-      const next: ModelProfiles = { ...profiles, [name]: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { model: editing.slots[slot].model.trim(), ...(editing.slots[slot].modelProvider ? { modelProvider: editing.slots[slot].modelProvider } : {}) }])) as Record<ModelSlot, ModelSlotSpec> }
+      const next: ModelProfiles = { ...profiles, [name]: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { model: editing.slots[slot].model.trim(), modelProvider: editing.slots[slot].modelProvider }])) as Record<ModelSlot, ModelSlotSpec> }
       await window.flagship.updateSettings({ modelProfiles: next })
       setMsg({ ok: true, text: `已保存 ${name}${editing.isNew ? '' : '（运行中的会话在当前任务完成后自动应用）'}` })
       setEditing(null)
@@ -69,7 +69,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
 
   const remove = async (name: string): Promise<void> => {
     const users = usage[name] ?? []
-    if (users.length > 0 && !window.confirm(`Profile ${name} 正被项目引用（${users.join('、')}）。删除后这些项目回退为不使用，绑定槽位的会话回退到自带模型。确定删除？`)) return
+    if (users.length > 0 && !window.confirm(`Profile ${name} 正被项目引用（${users.join('、')}）。删除后这些项目回退为不使用，绑定槽位的会话回退到默认模型 + claude-official。确定删除？`)) return
     setBusy(true)
     setMsg(null)
     try {
@@ -92,7 +92,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
         <span className="tag effect-immediate">独立保存</span>
       </div>
       <p className="hint">
-        一组 Profile 给 6 个角色槽位各配一个模型（可带 modelProvider）。项目在项目设置里引用后，绑定槽位的会话跟随它切换；没绑槽位（写死模型）的会话不受影响。
+        一组 Profile 给 6 个角色槽位各配一个模型和 Model Provider（都必填）。项目在项目设置里引用后，绑定槽位的会话跟随它切换；没绑槽位（写死模型）的会话不受影响。
       </p>
       {names.length === 0 ? <p className="hint">还没有 Profile。</p> : null}
       <ul className="model-profile-list">
@@ -115,7 +115,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
               {MODEL_SLOTS.map((slot) => (
                 <span key={slot} className="mono">
                   {slot}: {profiles[n][slot].model}
-                  {profiles[n][slot].modelProvider ? ` @${profiles[n][slot].modelProvider}` : ''}
+                  {` @${profiles[n][slot].modelProvider}`}
                 </span>
               ))}
             </div>
@@ -161,7 +161,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
   )
 }
 
-/** 一个槽位：模型（预设 + 用过的自定义 + 自定义 id）与 modelProvider（空 = 沿用会话自身配置）。 */
+/** 一个槽位：模型（预设 + 用过的自定义 + 自定义 id）与 Model Provider（必填）。 */
 function SlotEditor({ slot, spec, recent, modelProviders, disabled, onChange }: { slot: ModelSlot; spec: ModelSlotSpec; recent?: readonly string[]; modelProviders: string[]; disabled: boolean; onChange(p: Partial<ModelSlotSpec>): void }): React.JSX.Element {
   const init = modelChoiceOf(spec.model, recent)
   const [choice, setChoice] = useState(init.choice)
@@ -208,15 +208,14 @@ function SlotEditor({ slot, spec, recent, modelProviders, disabled, onChange }: 
         </label>
       ) : null}
       <label>
-        <span>Model Provider（空 = 沿用会话自身配置）</span>
-        <select value={spec.modelProvider ?? ''} onChange={(e) => onChange({ modelProvider: e.target.value === '' ? undefined : e.target.value })} disabled={disabled}>
-          <option value="">沿用会话配置</option>
+        <span>Model Provider（必填）</span>
+        <select value={spec.modelProvider} onChange={(e) => onChange({ modelProvider: e.target.value })} disabled={disabled}>
           {modelProviders.map((n) => (
             <option key={n} value={n}>
               {n}
             </option>
           ))}
-          {spec.modelProvider !== undefined && !modelProviders.includes(spec.modelProvider) ? <option value={spec.modelProvider}>{spec.modelProvider}（已删除）</option> : null}
+          {modelProviders.length > 0 && !modelProviders.includes(spec.modelProvider) ? <option value={spec.modelProvider}>{spec.modelProvider}（已删除）</option> : null}
         </select>
       </label>
     </fieldset>

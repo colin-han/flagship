@@ -9,6 +9,7 @@ import { normalizeModelProfiles } from '../shared/modelProfiles'
 import { validateCustomProfile } from './session/modelProvider'
 import { writeFileAtomic } from './store/atomicFile'
 import { backupBeforeMigration, migrateSettingsRaw } from './migrations/modelProviderRename'
+import { migrateSlotProviders, readProjectSlotInfos } from './migrations/slotProvider'
 import { DEFAULT_WATCHDOG } from './watchdog'
 import { DEFAULT_AGENTS_POLL, type AgentsPollIntervals } from './session/agentsPoller'
 
@@ -295,14 +296,18 @@ function readRaw(dataDir: string): Record<string, unknown> {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  // env profile → Model Provider 改名迁移（TK-285）：先备份再原子改写，幂等
-  const { raw: migrated, changed } = migrateSettingsRaw(parsed)
-  if (changed) {
+  // 数据迁移（先备份再原子改写，幂等）：env profile → Model Provider 改名（TK-285）；槽位 modelProvider 必填（TK-288）
+  const renamed = migrateSettingsRaw(parsed)
+  const slotted = migrateSlotProviders(renamed.raw, readProjectSlotInfos(dataDir))
+  const migrated = slotted.raw
+  if (renamed.changed || slotted.changed) {
     const backup = backupBeforeMigration(file)
     const tmp = `${file}.migrating`
     writeFileSync(tmp, `${JSON.stringify(migrated, null, 2)}\n`)
     renameSync(tmp, file)
-    console.log(`[迁移] ${file}：envProfiles / envProfile 已迁移为 modelProviders / modelProvider（备份 ${backup}）`)
+    if (renamed.changed) console.log(`[迁移] ${file}：envProfiles / envProfile 已迁移为 modelProviders / modelProvider（备份 ${backup}）`)
+    if (slotted.changed) console.log(`[迁移] ${file}：Profile 槽位缺少的 modelProvider 已补全（备份 ${backup}）`)
+    for (const n of slotted.notes) console.warn(`[迁移] ${n}`)
   }
   return migrated
 }

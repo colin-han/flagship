@@ -275,7 +275,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'profile_list',
-    { description: '列出全局模型 Profile（TK-278）：每个 Profile 的 6 个槽位（模型 + 可选 modelProvider）与本项目引用的 Profile。所有角色可读', inputSchema: {} },
+    { description: '列出全局模型 Profile（TK-278）：每个 Profile 的 6 个槽位（模型 + modelProvider）与本项目引用的 Profile。所有角色可读', inputSchema: {} },
     () =>
       guarded(async () => {
         if (!ctx.modelProfiles) throw new Error('当前环境不支持模型 Profile')
@@ -286,7 +286,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...names.map((n) =>
             MODEL_SLOTS.map((slot) => {
               const spec = profiles[n][slot]
-              return `${slot}=${spec.model}${spec.modelProvider ? `@${spec.modelProvider}` : ''}`
+              return `${slot}=${spec.model}@${spec.modelProvider}`
             }).join('，')
           ).map((line, i) => `${names[i]}${names[i] === projectProfile ? '（本项目引用）' : ''}：${line}`),
           `本项目引用：${projectProfile ?? '（不使用）'}`
@@ -298,7 +298,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'profile_set',
     {
       description:
-        '新建或覆盖一个模型 Profile（TK-278；仅 architect 与 task-manager）：slots 的 6 个槽位（plan / triage / reviewer / worker-high / worker-middle / worker-low）各给 { model, modelProvider? }。model 为模型别名（opus / sonnet…）或完整 id；modelProvider 可选（该槽位使用的环境变量组名，缺省沿用会话自身配置）。保存后引用它的项目里绑定槽位的运行中会话会在当前任务完成后自动应用并重启',
+        '新建或覆盖一个模型 Profile（TK-278；仅 architect 与 task-manager）：slots 的 6 个槽位（plan / triage / reviewer / worker-high / worker-middle / worker-low）各给 { model, modelProvider }（两者都必填）。model 为模型别名（opus / sonnet…）或完整 id；modelProvider 是该槽位使用的 Model Provider 名（官方订阅用 claude-official；绑定槽位的会话不再自选 provider）。保存后引用它的项目里绑定槽位的运行中会话会在当前任务完成后自动应用并重启',
       inputSchema: { name: z.string().min(1).max(100), slots: slotsSchema }
     },
     ({ name, slots }) =>
@@ -312,7 +312,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             const { envProfile, ...spec } = slots[slot]
             if (envProfile !== undefined) legacy = true
             const provider = spec.modelProvider ?? envProfile
-            return [slot, { model: spec.model, ...(provider !== undefined ? { modelProvider: provider } : {}) }]
+            if (provider === undefined || provider.trim() === '') throw new Error(`槽位 ${slot} 缺少 modelProvider：每个槽位必须指定 Model Provider（绑定槽位的会话不再自选 provider；用 claude-official 表示官方订阅）`)
+            return [slot, { model: spec.model, modelProvider: provider }]
           })
         ) as Record<ModelSlot, ModelSlotSpec>
         const result = await ctx.setModelProfile(name.trim(), normalized)
@@ -323,7 +324,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'profile_delete',
     {
-      description: '删除一个模型 Profile（TK-278；仅 architect 与 task-manager）：引用它的项目回退为不使用（时间线有提示），绑定槽位的会话回退到自带模型',
+      description: '删除一个模型 Profile（TK-278；仅 architect 与 task-manager）：引用它的项目回退为不使用（时间线有提示），绑定槽位的会话回退到默认模型 + claude-official',
       inputSchema: { name: z.string().min(1).max(100) }
     },
     ({ name }) =>

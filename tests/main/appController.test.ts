@@ -3439,20 +3439,21 @@ describe('模型 Profile（TK-278）', () => {
   const cfgOf = async (): Promise<ProjectConfig | undefined> => new ProjectStore(paths).get('alpha')
   /** 6 槽位齐全的 Profile（worker-middle 用完整 id，triage 带 modelProvider 覆盖）。 */
   const slots = (triageEnv?: string): ModelProfiles[string] => ({
-    plan: { model: 'opus' },
-    triage: { model: 'sonnet', ...(triageEnv ? { modelProvider: triageEnv } : {}) },
-    reviewer: { model: 'opus' },
-    'worker-high': { model: 'opus' },
-    'worker-middle': { model: 'glm-5.3-flash' },
-    'worker-low': { model: 'haiku' }
+    plan: { model: 'opus', modelProvider: 'claude-official' },
+    triage: { model: 'sonnet', modelProvider: triageEnv ?? 'claude-official' },
+    reviewer: { model: 'opus', modelProvider: 'claude-official' },
+    'worker-high': { model: 'opus', modelProvider: 'claude-official' },
+    'worker-middle': { model: 'glm-5.3-flash', modelProvider: 'claude-official' },
+    'worker-low': { model: 'haiku', modelProvider: 'claude-official' }
   })
 
   it('写入校验：缺槽位 / 未知槽位拒绝；合法的持久化并可读回', async () => {
-    await expect(controller.updateSettings({ modelProfiles: { 组: { plan: { model: 'opus' } } } as never })).rejects.toThrow(/triage/)
-    await expect(controller.updateSettings({ modelProfiles: { 组: { ...slots(), extra: { model: 'x' } } } as never })).rejects.toThrow(/未知槽位/)
+    await expect(controller.updateSettings({ modelProfiles: { 组: { plan: { model: 'opus', modelProvider: 'claude-official' } } } as never })).rejects.toThrow(/triage/)
+    await expect(controller.updateSettings({ modelProfiles: { 组: { ...slots(), extra: { model: 'x', modelProvider: 'claude-official' } } } as never })).rejects.toThrow(/未知槽位/)
+    await expect(controller.updateSettings({ modelProfiles: { 组: { ...slots(), plan: { model: 'opus' } } } as never })).rejects.toThrow(/plan.modelProvider 必填/)
     await controller.updateSettings({ modelProfiles: { 性能组: slots() } })
-    expect((await controller.getSettings()).settings.modelProfiles?.['性能组']?.['worker-middle']).toEqual({ model: 'glm-5.3-flash' })
-    expect(JSON.parse(await readFile(join(paths.dataDir, 'settings.json'), 'utf8'))['modelProfiles']['性能组']['plan']).toEqual({ model: 'opus' })
+    expect((await controller.getSettings()).settings.modelProfiles?.['性能组']?.['worker-middle']).toEqual({ model: 'glm-5.3-flash', modelProvider: 'claude-official' })
+    expect(JSON.parse(await readFile(join(paths.dataDir, 'settings.json'), 'utf8'))['modelProfiles']['性能组']['plan']).toEqual({ model: 'opus', modelProvider: 'claude-official' })
   })
 
   it('项目引用 + 会话绑定槽位：运行中会话标记重启并写事件；重启后用槽位模型；写死模型不受影响', async () => {
@@ -3481,18 +3482,18 @@ describe('模型 Profile（TK-278）', () => {
     await controller.openProject(1, 'alpha')
     await controller.updateProjectSettings(1, { modelProfile: '性能组' })
     await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' })
-    await controller.updateSettings({ modelProfiles: { 性能组: { ...slots(), 'worker-middle': { model: 'glm-4.7' } } } })
+    await controller.updateSettings({ modelProfiles: { 性能组: { ...slots(), 'worker-middle': { model: 'glm-4.7', modelProvider: 'claude-official' } } } })
     expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-worker-1 引用的模型 Profile 内容已变更：模型 glm-5.3-flash → glm-4.7'))).toBe(true)
     await controller.sessionAction(1, 'worker-1', 'restart')
     expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'glm-4.7' })
     // 项目引用切到另一组（新建组），槽位模型随之变化
-    await controller.updateSettings({ modelProfiles: { 性能组: slots(), 性价比组: { ...slots(), 'worker-middle': { model: 'haiku' } } } })
+    await controller.updateSettings({ modelProfiles: { 性能组: slots(), 性价比组: { ...slots(), 'worker-middle': { model: 'haiku', modelProvider: 'claude-official' } } } })
     await controller.updateProjectSettings(1, { modelProfile: '性价比组' })
     await controller.sessionAction(1, 'worker-1', 'restart')
     expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'haiku' })
   })
 
-  it('删除被引用的 Profile：项目回退为不使用（写事件），绑定槽位的会话回退到自带模型', async () => {
+  it('删除被引用的 Profile：项目回退为不使用（写事件），绑定槽位的会话回退到默认模型 + claude-official', async () => {
     await controller.updateSettings({ modelProfiles: { 性能组: slots() } })
     await controller.openProject(1, 'alpha')
     await controller.updateProjectSettings(1, { modelProfile: '性能组' })
@@ -3501,33 +3502,32 @@ describe('模型 Profile（TK-278）', () => {
     await controller.updateSettings({ modelProfiles: null })
     expect((await cfgOf())?.modelProfile).toBeUndefined()
     expect((await controller.listEvents(1)).some((e) => e.text.includes('引用的模型 Profile 性能组 已删除，项目回退为不使用'))).toBe(true)
-    // 回退：重启后用会话自带模型（seed 里 worker-1 配置是 sonnet），时间线有回退说明
+    // 回退：重启后用 app 默认模型（sonnet）+ claude-official，时间线有回退说明
     await controller.sessionAction(1, 'worker-1', 'restart')
     expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'sonnet' })
-    expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-worker-1：项目未引用模型 Profile，已回退到会话自带模型'))).toBe(true)
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-worker-1：项目未引用模型 Profile，已回退到默认模型 sonnet + claude-official'))).toBe(true)
   })
 
-  it('槽位的 modelProvider 覆盖会话自身；未指定时沿用；引用不存在的 modelProvider 回退并提示', async () => {
+  it('绑定槽位的会话 modelProvider 由槽位决定；槽位引用不存在的 modelProvider 回退到默认模型 + claude-official 并提示', async () => {
     await controller.updateSettings({ modelProviders: { 'my-proxy': { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: [], secretKeys: [] } } })
     await controller.updateSettings({ modelProfiles: { 性能组: slots('my-proxy') } })
     await controller.openProject(1, 'alpha')
     await controller.updateProjectSettings(1, { modelProfile: '性能组' })
-    // triage 绑 plan 槽位（无 modelProvider）：沿用自身 claude-official
+    // triage 绑 plan 槽位（modelProvider=claude-official）
     await controller.updateSession(1, 'triage', { profileSlot: 'plan' })
     await controller.sessionAction(1, 'triage', 'restart')
     expect(startSpecs.at(-1)).toMatchObject({ name: 'alpha-triage', model: 'opus' })
     expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined()
-    // reviewer 绑 triage 槽位（modelProvider=my-proxy）：modelProvider 被槽位覆盖
+    // reviewer 绑 triage 槽位（modelProvider=my-proxy）：modelProvider 取槽位
     await controller.updateSession(1, 'reviewer', { profileSlot: 'triage' })
     await controller.sessionAction(1, 'reviewer', 'restart')
     expect(startSpecs.at(-1)).toMatchObject({ name: 'alpha-reviewer', model: 'sonnet' })
     expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBe('https://proxy.example')
-    // 槽位引用不存在的 modelProvider：模型生效，modelProvider 回退到自身（reviewer 绑的是 triage 槽位，改它的 modelProvider）
+    // 槽位引用不存在的 modelProvider：整体回退到默认模型 + claude-official（reviewer 绑的是 triage 槽位，改它的 modelProvider）
     await controller.updateSettings({ modelProfiles: { 性能组: { ...slots('gone') } } })
-    console.error('DBG', JSON.stringify((await controller.listEvents(1)).map((e) => e.text).filter((t) => t.includes('内容已变更') || t.includes('alpha-reviewer'))))
     expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-reviewer 引用的模型 Profile 内容已变更：模型 sonnet → sonnet，Model Provider my-proxy → claude-official'))).toBe(true)
     await controller.sessionAction(1, 'reviewer', 'restart')
     expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined()
-    expect((await controller.listEvents(1)).some((e) => e.text.includes('会话 alpha-reviewer：槽位引用的 Model Provider gone 不存在，沿用会话自身 modelProvider'))).toBe(true)
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('会话 alpha-reviewer：Profile 性能组 的槽位 triage 引用的 Model Provider gone 不存在，已回退到默认模型 sonnet + claude-official'))).toBe(true)
   })
 })

@@ -94,6 +94,8 @@ export interface SessionManagerDeps {
   modelProfiles?: () => ModelProfiles | undefined
   /** 槽位引用的 modelProvider 是否存在（TK-278）；缺省视为存在 */
   modelProviderExists?: (name: string) => boolean
+  /** app 默认模型（settings.defaultModel，缺省 sonnet）：Profile 无法解析时绑定槽位的会话回退到它 + claude-official */
+  defaultModel?: () => string
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -350,7 +352,13 @@ export class SessionManager extends EventEmitter {
   /** 会话的有效模型（TK-278）：绑定槽位时按项目引用的 Profile 解析；未启用解析（缺 deps）时按配置原样。 */
   private effectiveModel(cfg: SessionConfig): string {
     if (!this.deps.modelProfiles) return cfg.model
-    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true) }).model
+    return this.resolveRuntime(cfg).model
+  }
+
+  /** 按项目引用的 Profile 解析会话的有效模型 / modelProvider（TK-278 / TK-288）。 */
+  private resolveRuntime(cfg: SessionConfig): { model: string; modelProvider: string; fallback?: string } {
+    if (!this.deps.modelProfiles) return { model: cfg.model, modelProvider: cfg.modelProvider }
+    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true), defaultModel: this.deps.defaultModel?.() ?? 'sonnet' })
   }
 
   /** 模型 / Model Provider 改动后调用（TK-218）：置位 freshOnNextStart，并让运行中的会话显示"需重启"（走空闲 / 任务边界自动重启）。 */
@@ -403,7 +411,12 @@ export class SessionManager extends EventEmitter {
   }
 
   list(): SessionRuntime[] {
-    return [...this.sessions.values()].map((s) => ({ ...s }))
+    return [...this.sessions.values()].map((s) => {
+      // 绑定槽位但 Profile 无法解析（TK-288）：左栏显示 ⚠，说明回退结果
+      const cfg = this.deps.project.sessions.find((c) => c.role === s.role)
+      const fallback = cfg?.profileSlot ? this.resolveRuntime(cfg).fallback : undefined
+      return fallback ? { ...s, profileFallback: fallback } : { ...s }
+    })
   }
 
   tokenFor(name: string): string | undefined {
@@ -687,9 +700,7 @@ export class SessionManager extends EventEmitter {
         freshForConfig = true
       }
       // 模型 Profile（TK-278）：绑定槽位的会话按项目引用的 Profile 解析出实际模型与 modelProvider；回退时写时间线说明
-      const eff = this.deps.modelProfiles
-        ? resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true) })
-        : { model: cfg.model, modelProvider: cfg.modelProvider, fallback: undefined }
+      const eff = this.resolveRuntime(cfg)
       const profile = resolveProfile(eff.modelProvider)
       if (!profile) throw new Error(`未知的 Model Provider：${eff.modelProvider}（会话 ${name}）`)
       if (eff.fallback) await this.logEvent('session_status', name, `会话 ${name}：${eff.fallback}`).catch(() => undefined)

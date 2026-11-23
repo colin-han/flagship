@@ -107,7 +107,7 @@ export class WorkerConfigService {
 
   /** 会话的有效模型 / modelProvider（TK-278）：绑定槽位时按项目引用的 Profile 解析。 */
   private effOf(ctx: ProjectContext, s: SessionConfig, profiles: ModelProfiles | undefined, projectProfile: string | undefined): { model: string; modelProvider: string; fallback?: string } {
-    return resolveSessionRuntime(s, { profiles, projectProfile, modelProviderExists })
+    return resolveSessionRuntime(s, { profiles, projectProfile, modelProviderExists, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet' })
   }
 
   /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型或 modelProvider 变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */

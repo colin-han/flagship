@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
+import { defaultModelOf } from '../settingsLogic'
 import { groupProfiles, mappingText, profileDescription, profileInfoOf, type ProfileInfo } from '../profileView'
 import { validateWorkerName } from '@shared/roles'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
 import type { ModelSlot } from '@shared/modelProfiles'
-import { SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
+import { resolveSessionRuntime, SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
 import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
 
 /** 模型（haiku / sonnet / opus / fable / 自定义）与 Model Provider 的编辑控件，新增与修改 worker 共用。 */
@@ -61,6 +62,11 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   // 项目引用的模型 Profile（TK-278）：绑定槽位但项目没引用或引用不存在时提示会回退
   const projectProfile = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.modelProfile)
   const profileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
+  const defaultModel = useStore((s) => defaultModelOf(s.settings))
+  const openProjectSettings = useStore((s) => s.openProjectSettings)
+  const allProfiles = useStore((s) => s.settings?.settings.modelProfiles)
+  const builtinProviders = useStore((s) => s.settings?.builtinProfiles)
+  const customProviders = useStore((s) => s.settings?.settings.modelProviders)
   const profileOk = projectProfile !== undefined && profileNames.includes(projectProfile)
   const init = modelChoiceOf(initial.model, recentModels)
   const [choice, setChoice] = useState(init.choice)
@@ -90,7 +96,19 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   // 有未提交的修改或进行中的提交：新版本安装后的自动重启会等待。
   const dirty = nameMode ? trimmedName !== '' || changed : changed
   const blockingProps = useRestartBlocker(nameMode ? 'worker-form:new' : `worker-form:edit`, dirty || busy)
-  const disabled = busy || slotInvalid || model === undefined || modelProvider === '' || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
+  // 跟随槽位时模型与 provider 由槽位决定（隐藏，沿用初始值仅作切回「写死模型」时的起点）；写死模型时才校验它们
+  const fixedInvalid = slotMode === FIXED_MODE && (model === undefined || modelProvider === '')
+  // 当前项目下该会话实际使用的模型与 Model Provider（TK-288 用户留言）：写死模型取表单里选的，绑定槽位按项目引用的 Profile 解析
+  const effective =
+    model === undefined && slotMode === FIXED_MODE
+      ? undefined
+      : slotMode === SLOT_MODE && !boundSlot
+        ? undefined
+        : resolveSessionRuntime(
+            { ...(boundSlot ? { profileSlot: boundSlot } : {}), model: model ?? initial.model, modelProvider },
+            { profiles: allProfiles, projectProfile, modelProviderExists: (n) => (builtinProviders ?? []).includes(n) || Object.hasOwn(customProviders ?? {}, n), defaultModel }
+          )
+  const disabled = busy || slotInvalid || fixedInvalid || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
 
   return (
     <div className="worker-form" {...blockingProps}>
@@ -114,9 +132,15 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           </label>
         </span>
       </label>
+      {effective ? (
+        <div className="hint" data-testid="effective-runtime">
+          当前项目下实际使用：模型 <code className="mono">{effective.model}</code> · Model Provider <code className="mono">{effective.modelProvider}</code>
+          {effective.fallback ? `（${effective.fallback}）` : boundSlot && projectProfile ? `（来自 Profile ${projectProfile} 的 ${boundSlot} 槽位）` : ''}
+        </div>
+      ) : null}
       {slotMode === SLOT_MODE ? (
         <label>
-          <span>Profile 槽位（模型与 modelProvider 跟随项目引用的 Profile 切换{boundSlot && slotTierLabel(boundSlot) ? `；档位固定为 ${slotTierLabel(boundSlot)}` : ''}）</span>
+          <span>Profile 槽位（模型与 Model Provider 都由项目引用的 Profile 的该槽位决定{boundSlot && slotTierLabel(boundSlot) ? `；档位固定为 ${slotTierLabel(boundSlot)}` : ''}）</span>
           <select value={slot} onChange={(e) => setSlot(e.target.value as ModelSlot | '')} data-testid="profile-slot-select">
             <option value="">选择槽位…</option>
             {MODEL_SLOTS.map((m) => (
@@ -125,11 +149,14 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
               </option>
             ))}
           </select>
-          {projectProfile === undefined ? (
-            <em className="hint">项目未引用模型 Profile：绑定槽位将回退到上面的写死模型（可在项目设置里引用）。</em>
-          ) : profileOk ? null : (
-            <em className="hint">项目引用的 Profile {projectProfile} 不存在：绑定槽位将回退到上面的写死模型。</em>
-          )}
+          {projectProfile === undefined || !profileOk ? (
+            <em className="hint" data-testid="slot-fallback-hint">
+              {projectProfile === undefined ? '项目未引用模型 Profile' : `项目引用的 Profile ${projectProfile} 不存在`}：绑定槽位将回退到默认模型 {defaultModel} + claude-official。{' '}
+              <button type="button" className="btn small" onClick={openProjectSettings}>
+                去项目设置引用 Profile
+              </button>
+            </em>
+          ) : null}
         </label>
       ) : (
         <>
@@ -161,8 +188,9 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           ) : null}
         </>
       )}
+      {slotMode === FIXED_MODE ? (
       <label>
-        <span>Model Provider{boundSlot ? '（回退：槽位未指定 modelProvider 时使用）' : ''}</span>
+        <span>Model Provider</span>
         <select value={modelProvider} onChange={(e) => setModelProvider(e.target.value)}>
           {modelProvider === '' ? <option value="">选择…</option> : null}
           {groups.official.length > 0 ? (
@@ -187,6 +215,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           </em>
         ) : null}
       </label>
+      ) : null}
       <label>
         <span>context 上限（触达时自动压缩；不限 = 使用模型窗口；最低 {CONTEXT_LIMIT_MIN / 1000}k，不超过模型窗口，重启会话后生效）</span>
         <select value={limitChoice} onChange={(e) => setLimitChoice(e.target.value)}>
