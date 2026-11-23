@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, FlagshipEvent } from '../../src/shared/types'
 import { groupTimeline } from '../../src/renderer/timelineGroups'
-import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions, nextQuestionId, isNextQuestionKey } from '../../src/renderer/discussionArchive'
+import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions, nextQuestionId, isNextQuestionKey, prevQuestionId, isPrevQuestionKey } from '../../src/renderer/discussionArchive'
 
 const T0 = Date.parse('2026-02-01T10:00:00Z')
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -140,5 +140,41 @@ describe('快捷键 Cmd+Shift+↓', () => {
     expect(isNextQuestionKey(k({ metaKey: false }))).toBe(false)
     expect(isNextQuestionKey(k({ key: 'ArrowUp' }))).toBe(false)
     expect(isNextQuestionKey(k({ altKey: true }))).toBe(false)
+  })
+})
+
+describe('上一个问题（TK-287，与下一个对称）', () => {
+  const list = [disc('D-1', 'needs-user'), disc('D-2', 'discussing'), disc('D-3', 'needs-user'), disc('D-4', 'needs-user')]
+  it('取当前之前第一个 needs-user，跳过非 needs-user', () => {
+    expect(prevQuestionId(list, 'D-4')).toBe('D-3')
+    expect(prevQuestionId(list, 'D-3')).toBe('D-1')
+  })
+  it('在开头时回到最后一个 needs-user', () => {
+    expect(prevQuestionId(list, 'D-1')).toBe('D-4')
+  })
+  it('当前不是 needs-user：取最后一个 needs-user', () => {
+    expect(prevQuestionId(list, 'D-2')).toBe('D-4')
+    expect(prevQuestionId([...list, disc('D-5', 'settled')], 'D-5')).toBe('D-4')
+  })
+  it('与下一个互逆：上一个再下一个回到原讨论', () => {
+    const p = prevQuestionId(list, 'D-3')
+    expect(p).toBeDefined()
+    expect(nextQuestionId(list, p ?? '')).toBe('D-3')
+  })
+  it('除当前外没有 needs-user：undefined', () => {
+    expect(prevQuestionId([disc('D-1', 'needs-user'), disc('D-2', 'settled')], 'D-1')).toBeUndefined()
+    expect(prevQuestionId([disc('D-1', 'discussing')], 'D-1')).toBeUndefined()
+    expect(prevQuestionId([], 'D-1')).toBeUndefined()
+  })
+})
+
+describe('快捷键 Cmd+Shift+↑', () => {
+  const k = (o: Partial<Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>>): Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'> => ({ key: 'ArrowUp', metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, ...o })
+  it('触发与不触发', () => {
+    expect(isPrevQuestionKey(k({}))).toBe(true)
+    expect(isPrevQuestionKey(k({ metaKey: false, ctrlKey: true }))).toBe(true)
+    expect(isPrevQuestionKey(k({ shiftKey: false }))).toBe(false)
+    expect(isPrevQuestionKey(k({ key: 'ArrowDown' }))).toBe(false)
+    expect(isPrevQuestionKey(k({ altKey: true }))).toBe(false)
   })
 })
