@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
 import { useStore } from './store'
+import { monitorRef } from '@shared/monitorIdentity'
+import { workerRef } from '@shared/workerIdentity'
 import { buildNameBook, labelOf, type NameBook, type NameLabel } from './workerNames'
 
 /** 当前项目的名字表（会话名 / 角色名 → 显示名与 W-n）。 */
@@ -49,4 +51,19 @@ export function Who({ name, plain }: { name: string; plain?: boolean }): React.J
       {l.text} <span className="worker-ref">{l.ref}</span>
     </span>
   )
+}
+
+/** 编号（`W-n` / `M-n` / `S-n`）→ 当前显示名：时间线 / 讨论里把 `@W-1` 渲染成 `@显示名 (W-1)`（TK-294）。 */
+export function useMentionDisplay(): (id: string) => string | undefined {
+  const projects = useStore((s) => s.projects)
+  const slug = useStore((s) => s.currentSlug)
+  const monitors = useStore((s) => s.monitors)
+  const schedulers = useStore((s) => s.schedulers)
+  return useMemo(() => {
+    const map = new Map<string, string>()
+    for (const x of projects.find((p) => p.slug === slug)?.sessions ?? []) if (x.workerId !== undefined && x.displayName) map.set(workerRef(x.workerId), x.displayName)
+    for (const m of monitors) if (m.config.monitorId !== undefined && m.config.displayName) map.set(monitorRef(m.config.monitorId), m.config.displayName)
+    for (const x of schedulers) if (x.name) map.set(x.id.toUpperCase(), x.name)
+    return (id: string) => map.get(id)
+  }, [projects, slug, monitors, schedulers])
 }

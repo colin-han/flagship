@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
-import { applyMention, removeMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate } from '../../src/renderer/mentionLogic'
+import { applyMention, decorateMentions, mentionToken, serializeMentions, tokenBeforeCaret, tokenTable, removeMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate } from '../../src/renderer/mentionLogic'
 
 const c = (role: string): MentionCandidate => ({ kind: 'session', role, name: `p-${role}`, status: 'idle' })
 
@@ -111,5 +111,51 @@ describe('对象候选（讨论 / 任务 / 阶段，TK-230）', () => {
   })
   it('removeMention：删掉 @查询 与其后的一个空格', () => {
     expect(removeMention('请看 @D-3 谢谢', 7, { start: 3, query: 'D-3' })).toEqual({ text: '请看 谢谢', caret: 3 })
+  })
+})
+
+describe('标签：插入 / 序列化 / 整体删除 / 时间线显示（TK-294）', () => {
+  const sess = (role: string): SessionRuntime => ({ role, name: `p-${role}`, status: 'busy' }) as SessionRuntime
+  const cfgs = [{ role: 'worker-1', workerId: 1, displayName: 'W-H-1' }, { role: 'worker-2', workerId: 2 }] as never
+  const monitor = { name: 'm-1', sessionName: 'p-m-1', summary: '运行中', config: { monitorId: 1, displayName: '日志 (lupin)' } } as unknown as MonitorView
+  const sched = { id: 'S-2', name: '每日合并', title: 't', cron: '0 9 * * *', task: { title: '合并 develop' } } as unknown as Scheduler
+  const list = toCandidates([sess('worker-1'), sess('worker-2'), sess('triage'), sess('m-1')], { 'worker-1': 'H档' }, [monitor], [sched], {}, cfgs)
+
+  it('候选带显示名 / 编号 / 描述；infra 会话没有编号', () => {
+    const by = (r: string): MentionCandidate => list.find((x) => x.role === r) as MentionCandidate
+    expect(by('worker-1')).toMatchObject({ display: 'W-H-1', ref: 'W-1', summary: 'H档 · 忙碌' })
+    expect(by('m-1')).toMatchObject({ kind: 'monitor', display: '日志 (lupin)', ref: 'M-1', summary: '运行中' })
+    expect(by('每日合并')).toMatchObject({ kind: 'scheduler', display: '每日合并', ref: 'S-2', summary: '每天 09:00 · 合并 develop' })
+    expect(by('triage').ref).toBeUndefined()
+    expect(by('triage').summary).toContain('分诊')
+  })
+  it('可按显示名 / 编号 / 描述搜索', () => {
+    expect(filterCandidates(list, 'w-h').map((x) => x.role)).toContain('worker-1')
+    expect(filterCandidates(list, 'm-1').map((x) => x.role)).toContain('m-1')
+    expect(filterCandidates(list, 's-2').map((x) => x.role)).toEqual(['每日合并'])
+    expect(filterCandidates(list, '合并').map((x) => x.role)).toEqual(['每日合并'])
+  })
+  it('标签文本：显示名 (编号)；没有显示名或没有编号时只写编号 / 角色名', () => {
+    const by = (r: string): MentionCandidate => list.find((x) => x.role === r) as MentionCandidate
+    expect(mentionToken(by('worker-1'))).toBe('@W-H-1 (W-1)')
+    expect(mentionToken(by('worker-2'))).toBe('@W-2')
+    expect(mentionToken(by('triage'))).toBe('@triage')
+    expect(mentionToken(by('m-1'))).toBe('@日志 (lupin) (M-1)')
+  })
+  it('提交时标签序列化为 @编号；标签前须是行首或空白，后须是结尾 / 空白 / 标点', () => {
+    const table = tokenTable(list)
+    expect(serializeMentions('@W-H-1 (W-1) 帮忙看下 @日志 (lupin) (M-1)，谢谢\n@每日合并 (S-2)', table)).toBe('@W-1 帮忙看下 @M-1，谢谢\n@S-2')
+    expect(serializeMentions('x@W-H-1 (W-1) 与 @W-H-1 (W-1)x 不替换', table)).toBe('x@W-H-1 (W-1) 与 @W-H-1 (W-1)x 不替换')
+  })
+  it('退格：光标紧跟标签时返回整个标签区间；标签后有空格时先不命中', () => {
+    const tokens = [...tokenTable(list).keys()]
+    const text = '请 @W-H-1 (W-1)'
+    expect(tokenBeforeCaret(text, text.length, tokens)).toEqual({ start: 2, end: text.length })
+    expect(tokenBeforeCaret(`${text} `, text.length + 1, tokens)).toBeNull()
+    expect(tokenBeforeCaret('a@W-H-1 (W-1)', 13, tokens)).toBeNull()
+  })
+  it('时间线：@编号 显示成加粗的 @显示名 (编号)，查不到或无显示名的保持原样', () => {
+    const d = (id: string): string | undefined => ({ 'W-1': 'W-H-1', 'M-1': '日志 (lupin)' })[id]
+    expect(decorateMentions('@W-1 看下 @m-1，@W-9 @W-1x', d)).toBe('**@W-H-1 (W-1)** 看下 **@日志 \\(lupin\\) (M-1)**，@W-9 @W-1x')
   })
 })

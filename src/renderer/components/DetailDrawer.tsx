@@ -58,7 +58,8 @@ import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
-import { Who, useOtherDisplayNames } from '../useNames'
+import { Who, useMentionDisplay, useOtherDisplayNames } from '../useNames'
+import { decorateMentions } from '../mentionLogic'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
 import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
@@ -387,6 +388,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
 /** 留言列表：用户留言与 worker 回复，卡片样式同讨论（TK-113）；打开详情即清除右栏的未读回复角标。 */
 function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
   const markSeen = useStore((s) => s.markCommentsSeen)
+  const mentionDisplay = useMentionDisplay()
   const comments = t.comments ?? []
   const latest = latestCommentN(t)
   useEffect(() => {
@@ -411,7 +413,7 @@ function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
               </span>
             </div>
             <div className="dcard-body entry-body">
-              <Markdown>{c.body}</Markdown>
+              <Markdown>{mine ? decorateMentions(c.body, mentionDisplay) : c.body}</Markdown>
             </div>
           </div>
         )
