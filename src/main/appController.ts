@@ -475,6 +475,11 @@ export class AppController {
         await this.workers.updateSessionOnCtx(ctx, role, { profileSlot: slot })
         return slot === null ? `${role} 已改为写死模型（不跟随 Profile）` : `${role} 已绑定槽位 ${slot}`
       },
+      renameWorker: async (role, displayName) => {
+        const before = ctx.cfg.sessions.find((s) => s.role === role)?.displayName
+        await this.workers.updateSessionOnCtx(ctx, role, { displayName })
+        return `${role} 的显示名已改为 ${displayName}（原 ${before ?? '无'}）；编号与会话名不变`
+      },
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
       projectPeers: () => this.userInput.peersOf(ctx),
       currentSlug: ctx.cfg.slug,

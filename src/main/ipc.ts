@@ -121,9 +121,9 @@ const workerName = z.string().max(100)
 const contextLimit = z.number().int().positive().max(10_000_000)
 const workerInput = z.object({ model, modelProvider, name: workerName.optional(), tier: tier.optional(), contextLimit: contextLimit.optional(), profileSlot: profileSlot.optional() }).strict()
 const sessionPatch = z
-  .object({ model: model.optional(), modelProvider: modelProvider.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional(), profileSlot: profileSlot.nullable().optional() })
+  .object({ model: model.optional(), modelProvider: modelProvider.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional(), profileSlot: profileSlot.nullable().optional(), displayName: z.string().max(100).optional() })
   .strict()
-  .refine((p) => p.model !== undefined || p.modelProvider !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined, '至少修改一项')
+  .refine((p) => p.model !== undefined || p.modelProvider !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined || p.displayName !== undefined, '至少修改一项')
 const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40).optional(), reason: z.string().max(500).optional() }).strict()
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z

@@ -9,6 +9,7 @@ import triageTpl from '../../../resources/prompts/triage.md?raw'
 import watcherTpl from '../../../resources/prompts/watcher.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
 import { isWatcher, isWorker } from '../../shared/roles'
+import { sessionLabel } from '../../shared/workerIdentity'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
 import { profileSpec } from '../session/modelProvider'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -28,6 +29,8 @@ export interface PromptVars {
   watcherRoles?: string[]
   /** 项目级附加提示词（common / worker / 角色名 → markdown） */
   extraPrompts?: ExtraPrompts
+  /** role → 对外标识（D-56）：architect / worker 为 `W-n（显示名）`，缺省用角色名 */
+  identities?: Record<string, string>
   /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
   memories?: Record<string, string>
 }
@@ -43,6 +46,7 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     modelProviders: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.modelProvider])),
     workerRoles: workers.map((s) => s.role),
     watcherRoles: cfg.sessions.filter(isWatcher).map((s) => s.role),
+    identities: Object.fromEntries(cfg.sessions.map((s) => [s.role, sessionLabel(s)])),
     ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {})
   }
 }
@@ -90,6 +94,7 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   const values: Record<string, string> = {
     slug: vars.slug,
     role,
+    identity: vars.identities?.[role] ?? role,
     sessionName,
     mainBranch: vars.mainBranch,
     goal: vars.goal.trim() || '（未填写）',

@@ -10,8 +10,9 @@ import { OCCUPYING } from '../../shared/dispatchRules'
 import { normalizeKeywords } from '../../shared/crossProject'
 import { sessionNamesOf } from '../project/createProject'
 import { promptFilePath, renderPrompt, writePromptFiles } from '../project/prompts'
-import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch } from '../project/workers'
-import { isWorker, validateWorkerName } from '../../shared/roles'
+import { applySessionPatch, unfinishedTasksOf, type SessionPatch } from '../project/workers'
+import { isWorker } from '../../shared/roles'
+import { autoDisplayName, internalRoleOf, nextWorkerIdOf, validateDisplayName, workerRef } from '../../shared/workerIdentity'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { AutoHibernate } from '../../shared/hibernate'
 import { isKnownProfile, resolveProfile } from '../session/modelProvider'
@@ -148,7 +149,10 @@ export class WorkerConfigService {
     })
   }
 
-  /** 新增 worker：名字缺省时分配下一个 worker-N；写配置、刷新提示词、创建 worktree 并启动会话。 */
+  /**
+   * 新增 worker（D-56，TK-290）：分配下一个编号 n（项目内自增、删除后不复用），内部角色 / 会话 / 目录名为 `w-<n>`；
+   * `name` 是显示名（项目内唯一），缺省按槽位 / 模型自动生成。
+   */
   async addWorker(
     windowId: WindowId,
     input: { model: string; modelProvider: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }
@@ -159,31 +163,39 @@ export class WorkerConfigService {
     this.checkContextLimit(input.contextLimit, effAdd.model, effAdd.modelProvider)
     return this.serialConfig(ctx, async () => {
       const roles = ctx.cfg.sessions.map((s) => s.role)
+      const names = ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
+      const workerId = nextWorkerIdOf(ctx.cfg)
+      let role = internalRoleOf(workerId)
+      // 极端情况：手工建过同名角色（w-n）——编号继续往后找，保证内部名不撞
+      let id = workerId
+      while (roles.includes(role)) role = internalRoleOf(++id)
       const name = input.name?.trim()
       if (name) {
-        const problem = validateWorkerName(name, roles)
-        if (problem) throw new Error(`worker 名字不合法：${problem}`)
+        const problem = validateDisplayName(name, names)
+        if (problem) throw new Error(`显示名不合法：${problem}`)
       }
-      const role = name || nextWorkerRole(roles)
+      const displayName = name || autoDisplayName({ ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}), model: input.model }, names)
       const session: SessionConfig = {
         role,
         model: input.model,
         cwd: 'worktree',
         modelProvider: input.modelProvider,
         kind: 'worker',
+        workerId: id,
+        displayName,
         ...(input.tier ? { tier: input.tier } : {}),
         ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {}),
         ...(input.profileSlot ? { profileSlot: input.profileSlot } : {})
       }
-      await this.addSessionConfig(ctx, session)
+      await this.addSessionConfig(ctx, session, { nextWorkerId: id + 1 })
       return { role }
     })
   }
 
   /** 新增一个带 worktree 的会话（worker / watcher 共用）：先渲染提示词并准备 worktree，失败时不改任何配置；调用方须已在 serialConfig 内。 */
-  private async addSessionConfig(ctx: ProjectContext, session: SessionConfig): Promise<void> {
+  private async addSessionConfig(ctx: ProjectContext, session: SessionConfig, extra: Partial<Pick<ProjectConfig, 'nextWorkerId'>> = {}): Promise<void> {
     const role = session.role
-    const next: ProjectConfig = { ...ctx.cfg, sessions: [...ctx.cfg.sessions, session] }
+    const next: ProjectConfig = { ...ctx.cfg, ...extra, sessions: [...ctx.cfg.sessions, session] }
     // 先渲染一遍提示词并准备 worktree：失败时不改任何配置。
     const vars = this.h.promptVarsOf(next)
     for (const s of next.sessions) renderPrompt(s.role, vars)
@@ -194,7 +206,7 @@ export class WorkerConfigService {
     await (this.h.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
-      return { ...cfg, sessions: [...cfg.sessions, session] }
+      return { ...cfg, ...extra, sessions: [...cfg.sessions, session] }
     })
     ctx.sessions.addSession(session)
     if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
@@ -283,6 +295,11 @@ export class WorkerConfigService {
       const target = ctx.cfg.sessions.find((s) => s.role === role)
       if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
       if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
+      if (patch.displayName !== undefined) {
+        if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 architect 与 worker 有）`)
+        const problem = validateDisplayName(patch.displayName, ctx.cfg.sessions.filter((s) => s.role !== role).flatMap((s) => (s.displayName ? [s.displayName] : [])))
+        if (problem) throw new Error(`显示名不合法：${problem}`)
+      }
       // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
       const nextCfg = applySessionPatch(target, patch)
       // 绑定槽位时按解析后的有效模型 / modelProvider 校验上限（TK-278）
@@ -303,6 +320,11 @@ export class WorkerConfigService {
         const what = [modelChanged ? `模型已改为 ${effNext.model}` : '', profileChanged ? `Model Provider 已改为 ${effNext.modelProvider}` : ''].filter(Boolean).join('，')
         await ctx.events
           .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${ctx.sessionNames[role]} ${what}，下次启动以新会话启动（丢弃旧上下文）` })
+          .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
+      }
+      if (patch.displayName !== undefined && patch.displayName !== target.displayName) {
+        await ctx.events
+          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${workerRef(target.workerId ?? 0)} 显示名：${target.displayName ?? '（无）'} → ${patch.displayName}` })
           .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
       }
       await this.applyConfig(ctx, saved)

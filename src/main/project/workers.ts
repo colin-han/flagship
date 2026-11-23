@@ -17,6 +17,8 @@ export interface SessionPatch {
   disabled?: WorkerDisabled | null
   /** 绑定的模型 Profile 槽位（TK-278）；null = 写死模型（清除绑定） */
   profileSlot?: ModelSlot | null
+  /** 显示名（D-56）：只有带编号的会话可改；调用方负责校验唯一 */
+  displayName?: string
 }
 
 /** 把修改应用到会话配置（不修改入参）：tier 为 null 则移除该字段。 */
@@ -34,23 +36,12 @@ export function applySessionPatch(s: SessionConfig, patch: SessionPatch): Sessio
   else if (patch.disabled !== undefined) next.disabled = patch.disabled
   if (patch.profileSlot === null) delete next.profileSlot
   else if (patch.profileSlot !== undefined) next.profileSlot = patch.profileSlot
+  if (patch.displayName !== undefined) next.displayName = patch.displayName
   return next
 }
 
 /** 有这些状态任务的 worker 不能删除。 */
 export const UNFINISHED_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set(['in_progress', 'review', 'rejected'])
-
-/**
- * 下一个 worker 角色名：现有最大编号 + 1。
- * 不回填空缺编号：已删除 worker 的 worktree 与分支会保留，复用旧编号会接管它们。
- */
-export function nextWorkerRole(roles: readonly string[]): string {
-  let max = 0
-  for (const r of roles) {
-    if (WORKER_ROLE_RE.test(r)) max = Math.max(max, Number(r.slice('worker-'.length)))
-  }
-  return `worker-${max + 1}`
-}
 
 /** 该会话名名下尚未完成的任务（执行中 / 待审查 / 被打回）。 */
 export function unfinishedTasksOf(tasks: readonly Task[], sessionName: string): Task[] {

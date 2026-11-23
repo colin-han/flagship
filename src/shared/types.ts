@@ -21,6 +21,10 @@ export interface SessionConfig {
   disabled?: WorkerDisabled
   /** 绑定的模型 Profile 槽位（TK-278）：设置后实际模型与 modelProvider 跟随项目引用的 Profile 切换，model / modelProvider 字段仅作回退 */
   profileSlot?: ModelSlot
+  /** worker 编号（D-56，TK-290）：项目内自增、删除后不复用；对外引用写成 `W-n`。只有 architect（固定 0）与 worker 有 */
+  workerId?: number
+  /** 显示名（D-56）：创建时生成一次（之后改槽位 / 模型不变），可手动改，项目内唯一。只有带编号的会话有 */
+  displayName?: string
 }
 /** worker 临时禁用状态（TK-215）。 */
 export interface WorkerDisabled {
@@ -63,6 +67,8 @@ export interface ProjectConfig {
   archived?: boolean
   /** 引用的全局模型 Profile 名（TK-278）：缺省 = 不使用（所有会话按各自配置运行）；引用被删除时项目回退为不使用 */
   modelProfile?: string
+  /** 下一个 worker 编号（D-56，TK-290）：只增不减，删除 worker 后不复用；存在即表示已完成编号迁移 */
+  nextWorkerId?: number
   sessions: SessionConfig[]
 }
 /** 自定义 Model Provider（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */

@@ -186,9 +186,11 @@ export interface FlagshipApi {
   openLogs(): Promise<void>
   onLoadingStage(cb: (state: LoadingState) => void): Unsubscribe
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
+  /** name：显示名（D-56；缺省按槽位 / 模型自动生成），内部角色名由 app 分配为 w-<编号> */
   addWorker(input: { model: string; modelProvider: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: ModelSlot }): Promise<{ role: string }>
   /** 修改会话的模型 / Model Provider；running 为 true 表示会话正在运行，需重启后生效。 */
-  updateSession(role: string, patch: { model?: string; modelProvider?: string; tier?: WorkerTier | null; contextLimit?: number | null; profileSlot?: ModelSlot | null }): Promise<{ running: boolean }>
+  /** displayName：带编号会话的显示名（D-56，项目内唯一） */
+  updateSession(role: string, patch: { model?: string; modelProvider?: string; tier?: WorkerTier | null; contextLimit?: number | null; profileSlot?: ModelSlot | null; displayName?: string }): Promise<{ running: boolean }>
   /** 临时禁用 / 启用 worker（TK-215）：禁用后不再接受派单，手上任务做完后下线；until（ISO）到点自动恢复，缺省手动启用。 */
   setWorkerDisabled(role: string, input: { disabled: boolean; until?: string; reason?: string }): Promise<void>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
