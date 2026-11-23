@@ -991,3 +991,5 @@ button, select, textarea { font: inherit; color: inherit; }
 .task-changes-stat { flex: none; color: var(--muted, #888); }
 .task-changes .stat-add { color: #2da44e; }
 .task-changes .stat-del { color: #cf222e; }
+
+.wait-done { color: var(--text-dim); text-decoration: line-through; opacity: 0.7; }

@@ -14,12 +14,36 @@ export const waitingFor = (t: Pick<Task, 'dependsOn' | 'blockedOn'>): WaitingFor
   ...(t.blockedOn?.reason ? { reason: t.blockedOn.reason } : {})
 })
 
+/** 挂起条件的逐条满足情况（实时计算，不改存储）。 */
+export interface WaitingStatus {
+  /** 仍在等的前置任务（含已取消 / 不存在的） */
+  pendingTasks: string[]
+  doneTasks: string[]
+  pendingDiscussions: string[]
+  doneDiscussions: string[]
+  reason?: string
+}
+
+export function waitingStatus(t: Pick<Task, 'dependsOn' | 'blockedOn'>, tasks: readonly Pick<Task, 'id' | 'status'>[], discussions: readonly Pick<Discussion, 'id' | 'status'>[]): WaitingStatus {
+  const w = waitingFor(t)
+  const dep = dependencyState(t, tasks)
+  const dStatus = new Map(discussions.map((d) => [d.id, d.status]))
+  const unmet = new Set([...dep.unmet, ...dep.cancelled])
+  return {
+    pendingTasks: w.tasks.filter((id) => unmet.has(id)),
+    doneTasks: w.tasks.filter((id) => !unmet.has(id)),
+    pendingDiscussions: w.discussions.filter((d) => dStatus.get(d) !== 'settled'),
+    doneDiscussions: w.discussions.filter((d) => dStatus.get(d) === 'settled'),
+    ...(w.reason ? { reason: w.reason } : {})
+  }
+}
+
 /** 挂起条件是否至少有一项（前置任务 / 讨论 / 原因）。 */
 export const hasWaitCondition = (w: WaitingFor): boolean => w.tasks.length > 0 || w.discussions.length > 0 || !!w.reason?.trim()
 
 /** 列表 / 详情里的"等什么"文案：⛓ TK-x、💬 D-n、原因摘要。 */
-export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'>, max = 40): string {
-  const w = waitingFor(t)
+export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'>, max = 40, ctx?: { tasks: readonly Pick<Task, 'id' | 'status'>[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
+  const w: WaitingFor = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, ...(t.blockedOn?.reason ? { reason: t.blockedOn.reason } : {}) } : waitingFor(t)
   const parts: string[] = []
   if (w.tasks.length > 0) parts.push(`⛓ ${w.tasks.join(', ')}`)
   if (w.discussions.length > 0) parts.push(`💬 ${w.discussions.join(', ')}`)
@@ -29,7 +53,9 @@ export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'>, max = 40)
 
 export interface BlockedAction {
   id: string
-  to: 'blocked' | 'todo'
+  to: 'blocked' | 'todo' | 'note'
+  /** to='note'（部分满足，仍保持 blocked）：本次新提示过的条件号，写入 blockedOn.noted 防止重复记录 */
+  noted?: string[]
   /** 写进进展记录的说明 */
   note: string
 }
@@ -58,8 +84,18 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
     }
     if (w.tasks.length === 0 && w.discussions.length === 0) continue // 只有原因：人工解除
     const dep = dependencyState(t, tasks)
-    if (!dep.satisfied) continue // 含已取消的依赖：不自动解除
-    if (w.discussions.some((d) => dStatus.get(d) !== 'settled')) continue
+    if (!dep.satisfied || w.discussions.some((d) => dStatus.get(d) !== 'settled')) {
+      // 部分满足：保持 blocked（含已取消的依赖也不自动解除），对新满足的条件追加一条说明（TK-283）
+      const st = waitingStatus(t, tasks, discussions)
+      const noted = new Set(t.blockedOn?.noted ?? [])
+      const fresh = [...st.doneTasks, ...st.doneDiscussions].filter((id) => !noted.has(id))
+      if (fresh.length > 0) {
+        const still = [...st.pendingTasks, ...st.pendingDiscussions]
+        const verb = (id: string): string => (id.startsWith('D-') ? '已定论' : byId.get(id)?.status === 'merged' ? '已合并' : '已完成')
+        out.push({ id: t.id, to: 'note', noted: fresh, note: `${fresh.map((id) => `${id} ${verb(id)}`).join('；')}；仍在等 ${still.join('、')}` })
+      }
+      continue
+    }
     const done = w.tasks.map((id) => `${id} 已${byId.get(id)?.status === 'merged' ? '合并' : '完成'}`)
     const settled = w.discussions.map((d) => `${d} 已定论`)
     out.push({ id: t.id, to: 'todo', note: `挂起解除：${[...done, ...settled].join(' / ')}` })

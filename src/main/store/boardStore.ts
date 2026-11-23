@@ -16,7 +16,7 @@ import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '..
 import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
 import { dependencyState, validateDependsOn } from '../../shared/dependencies'
 import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
-import { hasWaitCondition, planBlockedReconcile, waitingFor } from '../../shared/blocked'
+import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { withLock, writeFileAtomic } from './atomicFile'
@@ -63,8 +63,8 @@ export function normalizeTargetDate(raw: string): string {
 }
 
 /** 挂起条件的一句话描述（进展记录 / 错误文案用）。 */
-export function waitingText(t: Pick<Task, 'dependsOn' | 'blockedOn'>): string {
-  const w = waitingFor(t)
+export function waitingText(t: Pick<Task, 'dependsOn' | 'blockedOn'>, ctx?: { tasks: readonly Pick<Task, 'id' | 'status'>[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
+  const w = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, reason: t.blockedOn?.reason } : waitingFor(t)
   return [w.tasks.length ? `任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `讨论 ${w.discussions.join('、')}` : '', w.reason ?? ''].filter(Boolean).join('；')
 }
 
@@ -1075,13 +1075,17 @@ export class BoardStore {
       for (const a of actions) {
         const { path, doc } = await this.readTask(a.id)
         const now = new Date()
-        doc.status = a.to
-        if (a.to === 'todo') delete doc.blockedOn
+        if (a.to === 'note') {
+          doc.blockedOn = { ...doc.blockedOn, noted: [...new Set([...(doc.blockedOn?.noted ?? []), ...(a.noted ?? [])])] }
+        } else {
+          doc.status = a.to
+          if (a.to === 'todo') delete doc.blockedOn
+        }
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}\n`
         doc.updatedAt = now.toISOString()
         await this.saveTask(path, doc)
-        await this.events.append({ actor, kind: 'task_updated', ref: a.id, text: `更新任务 ${a.id}：状态 ${a.to === 'blocked' ? 'todo → blocked' : 'blocked → todo'}（${a.note}）` })
-        changed.push(a.id)
+        await this.events.append({ actor, kind: 'task_updated', ref: a.id, text: a.to === 'note' ? `任务 ${a.id} 挂起条件部分满足（${a.note}）` : `更新任务 ${a.id}：状态 ${a.to === 'blocked' ? 'todo → blocked' : 'blocked → todo'}（${a.note}）` })
+        if (a.to !== 'note') changed.push(a.id)
       }
       return changed
     })

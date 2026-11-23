@@ -580,6 +580,23 @@ describe('任务挂起 blocked（TK-159）', () => {
     expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
   })
 
+  it('挂起同时等讨论 + 依赖：讨论定论后仍 blocked，追加进展且只记一次；依赖合并后解除（TK-283）', async () => {
+    await board.createDiscussion({ title: '议题', body: 'q', needsUser: true, createdBy: 'architect' })
+    await mkB('A')
+    await mkB('B')
+    await board.updateTask('TK-2', 'architect', { status: 'blocked', dependsOn: ['TK-1'], waitFor: { discussions: ['D-1'] } })
+    await board.setDiscussionStatus('D-1', 'architect', 'settled')
+    await board.reconcileBlocked()
+    await board.reconcileBlocked()
+    const t = await board.getTask('TK-2')
+    expect(t.status).toBe('blocked')
+    expect(t.body.match(/D-1 已定论；仍在等 TK-1/g)).toHaveLength(1)
+    await claim('TK-1', 'w9', 'task/TK-1-a')
+    await board.updateTask('TK-1', 'w9', { status: 'review' })
+    await board.updateTask('TK-1', 'rv', { status: 'merged' })
+    expect(await status('TK-2')).toBe('todo')
+  })
+
   it('只有 reason：不自动解除；必须说明等什么；讨论必须存在；人工 todo 解除不需要原因', async () => {
     await mkB('A')
     await expect(board.updateTask('TK-1', 'pm', { status: 'blocked' })).rejects.toThrow('必须说明等什么')
