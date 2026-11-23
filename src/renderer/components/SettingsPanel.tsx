@@ -6,6 +6,7 @@ import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { RemoteSettings } from './RemoteSettings'
+import { ModelProfilesSection } from './ModelProfilesSection'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
 import { ITEMS, SECTIONS, activeSectionIndex, dirtyFields, isLongHint, matchItemIds, visibleSections, type SectionId, type SettingItem } from '../settingsLayout'
@@ -641,6 +642,7 @@ export function SettingsPanel(): React.JSX.Element {
                 <NewProfile view={view} onSave={saveProfile} />
               </div>
             ) : null}
+            {show('modelProfiles') ? <ModelProfilesSection view={view} /> : null}
             {show('secrets') ? (
               <div className="settings-own">
                 <div className="settings-own-head">

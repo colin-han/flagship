@@ -26,6 +26,8 @@ export interface NewProjectFormValues {
   worktreeSetup?: string
   /** 角色 → 模型；缺省沿用默认会话配置。 */
   models: Record<string, string>
+  /** 引用的模型 Profile（TK-278，选填，空 = 不使用） */
+  modelProfile?: string
 }
 
 /** 名称 → slug：小写 ASCII，非字母数字转 '-'，合并并去掉首尾 '-'，须以字母开头，最长 31。 */
@@ -50,6 +52,7 @@ export function buildProjectConfig(form: NewProjectFormValues, baseSessions: Ses
     goal: form.goal,
     worktreeRoot: form.worktreeRoot.trim(),
     ...(form.worktreeSetup?.trim() ? { worktreeSetup: { command: form.worktreeSetup.trim() } } : {}),
+    ...(form.modelProfile?.trim() ? { modelProfile: form.modelProfile.trim() } : {}),
     sessions: baseSessions.map((s) => ({ ...s, model: form.models[s.role] ?? s.model }))
   }
 }
@@ -90,6 +93,8 @@ export interface ProjectSettingsForm {
   hibernateEnabled: boolean
   /** 空闲分钟数（空 = 默认 10） */
   hibernateIdleMin: string
+  /** 引用的模型 Profile（TK-278）；空 = 不使用 */
+  modelProfile: string
 }
 
 export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
@@ -104,7 +109,8 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec),
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string')),
     hibernateEnabled: hibernateEnabled(cfg.autoHibernate),
-    hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin)
+    hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin),
+    modelProfile: cfg.modelProfile ?? ''
   }
 }
 
@@ -121,6 +127,7 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
     const n = Number(f.hibernateIdleMin)
     if (!Number.isInteger(n) || n < 1 || n > MAX_IDLE_MIN) return `休眠空闲时间必须是 1-${MAX_IDLE_MIN} 之间的整数（分钟）`
   }
+  void f.modelProfile // 存在性在保存时由 main 校验（可能刚被删）
   for (const [k, v] of Object.entries(f.extra)) {
     if (v.length > EXTRA_PROMPT_MAX) return `附加提示词（${k}）超过 ${EXTRA_PROMPT_MAX} 字符`
   }
@@ -131,8 +138,8 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
@@ -155,6 +162,7 @@ export function settingsPatchOf(
     // 回到默认（开启 + 默认分钟）时清除配置
     patch.autoHibernate = f.hibernateEnabled && idleMin === undefined ? null : { enabled: f.hibernateEnabled, ...(idleMin === undefined ? {} : { idleMin }) }
   }
+  if (f.modelProfile !== (cfg.modelProfile ?? '')) patch.modelProfile = f.modelProfile === '' ? null : f.modelProfile
   return Object.keys(patch).length > 0 ? patch : undefined
 }
 

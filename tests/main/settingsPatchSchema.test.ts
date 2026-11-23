@@ -36,7 +36,9 @@ const UI_PATCHES = {
   defaultModel: 'opus',
   recentCustomModels: ['glm-4.7', 'claude-opus-4-5'],
   terminal: { fontSize: 13, lineHeight: 1.4 },
-  envProfiles: { glm: { set: { ANTHROPIC_BASE_URL: 'https://x' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } }
+  envProfiles: { glm: { set: { ANTHROPIC_BASE_URL: 'https://x' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } },
+  // 模型 Profile（TK-278）：schema 层形状宽松，6 槽位由 parseSettings 统一校验
+  modelProfiles: { 性能组: { plan: { model: 'opus' }, triage: { model: 'sonnet', envProfile: 'glm' } } }
 } as const
 const JSON_ONLY = ['agentsPoll', 'terminalAttach', 'sessionEnv', 'dispatch'] as const
 

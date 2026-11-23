@@ -5,7 +5,9 @@ import { validateWorkerName } from '@shared/roles'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
-import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, modelChoiceOf, resolveContextLimitChoice, resolveModel } from '../workerForm'
+import type { ModelSlot } from '@shared/modelProfiles'
+import { SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
+import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
 
 /** 模型（haiku / sonnet / opus / fable / 自定义）与 env profile 的编辑控件，新增与修改 worker 共用。 */
 export interface WorkerConfigValue {
@@ -15,6 +17,8 @@ export interface WorkerConfigValue {
   tier?: WorkerTier
   /** context 上限（tokens）；缺省 = 不限制，触达时自动压缩（TK-95） */
   contextLimit?: number
+  /** 绑定的模型 Profile 槽位（TK-278）；null = 写死模型（清除绑定） */
+  profileSlot?: ModelSlot | null
   /** 新增时的名字（选填，缺省分配 worker-N）；编辑时不可改 */
   name?: string
 }
@@ -54,10 +58,17 @@ interface Props {
 export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, nameMode, hideTier, onSubmit }: Props): React.JSX.Element {
   const profiles = useEnvProfiles()
   const recentModels = useStore((s) => s.settings?.settings.recentCustomModels)
+  // 项目引用的模型 Profile（TK-278）：绑定槽位但项目没引用或引用不存在时提示会回退
+  const projectProfile = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.modelProfile)
+  const profileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
+  const profileOk = projectProfile !== undefined && profileNames.includes(projectProfile)
   const init = modelChoiceOf(initial.model, recentModels)
   const [choice, setChoice] = useState(init.choice)
   const [custom, setCustom] = useState(init.custom)
   const [envProfile, setEnvProfile] = useState(initial.envProfile)
+  const initSlot = slotModeOf(initial.profileSlot)
+  const [slotMode, setSlotMode] = useState(initSlot.mode)
+  const [slot, setSlot] = useState<ModelSlot | ''>(initSlot.slot)
   const [tier, setTier] = useState<WorkerTier | ''>(initial.tier ?? '')
   const initLimit = contextLimitChoiceOf(initial.contextLimit)
   const [limitChoice, setLimitChoice] = useState(initLimit.choice)
@@ -72,11 +83,14 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const customProfiles = useStore((s) => s.settings?.settings.envProfiles)
   const groups = groupProfiles(options, customProfiles)
   const selected = envProfile === '' ? undefined : profileInfoOf(envProfile, customProfiles)
-  const changed = model !== initial.model || envProfile !== initial.envProfile || (tier || undefined) !== initial.tier || (contextLimit ?? null) !== (initial.contextLimit ?? null)
+  const boundSlot = slotMode === SLOT_MODE && slot !== '' ? (slot as ModelSlot) : undefined
+  const changed = model !== initial.model || envProfile !== initial.envProfile || (tier || undefined) !== initial.tier || (contextLimit ?? null) !== (initial.contextLimit ?? null) || (boundSlot ?? null) !== (initial.profileSlot ?? null)
+  const slotInvalid = slotMode === SLOT_MODE && slot === ''
+  const tierHidden = hideTier || slotDecidesTier(boundSlot)
   // 有未提交的修改或进行中的提交：新版本安装后的自动重启会等待。
   const dirty = nameMode ? trimmedName !== '' || changed : changed
   const blockingProps = useRestartBlocker(nameMode ? 'worker-form:new' : `worker-form:edit`, dirty || busy)
-  const disabled = busy || model === undefined || envProfile === '' || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
+  const disabled = busy || slotInvalid || model === undefined || envProfile === '' || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
 
   return (
     <div className="worker-form" {...blockingProps}>
@@ -88,8 +102,40 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
         </label>
       ) : null}
       <label>
-        <span>模型</span>
-        <select value={choice} onChange={(e) => setChoice(e.target.value)}>
+        <span>模型配置</span>
+        <span role="radiogroup" aria-label="模型配置方式" className="slot-mode">
+          <label className="settings-check">
+            <input type="radio" name="slot-mode" checked={slotMode === SLOT_MODE} onChange={() => setSlotMode(SLOT_MODE)} />
+            <span>跟随 Profile 槽位</span>
+          </label>
+          <label className="settings-check">
+            <input type="radio" name="slot-mode" checked={slotMode === FIXED_MODE} onChange={() => setSlotMode(FIXED_MODE)} />
+            <span>写死模型</span>
+          </label>
+        </span>
+      </label>
+      {slotMode === SLOT_MODE ? (
+        <label>
+          <span>Profile 槽位（模型与 envProfile 跟随项目引用的 Profile 切换{boundSlot && slotTierLabel(boundSlot) ? `；档位固定为 ${slotTierLabel(boundSlot)}` : ''}）</span>
+          <select value={slot} onChange={(e) => setSlot(e.target.value as ModelSlot | '')} data-testid="profile-slot-select">
+            <option value="">选择槽位…</option>
+            {MODEL_SLOTS.map((m) => (
+              <option key={m} value={m}>
+                {m} · {SLOT_LABEL[m]}
+              </option>
+            ))}
+          </select>
+          {projectProfile === undefined ? (
+            <em className="hint">项目未引用模型 Profile：绑定槽位将回退到上面的写死模型（可在项目设置里引用）。</em>
+          ) : profileOk ? null : (
+            <em className="hint">项目引用的 Profile {projectProfile} 不存在：绑定槽位将回退到上面的写死模型。</em>
+          )}
+        </label>
+      ) : (
+        <>
+          <label>
+            <span>模型</span>
+            <select value={choice} onChange={(e) => setChoice(e.target.value)}>
           {MODEL_PRESETS.map((m) => (
             <option key={m} value={m}>
               {m}
@@ -105,16 +151,18 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
             </optgroup>
           ) : null}
           <option value={CUSTOM_MODEL}>自定义…</option>
-        </select>
-      </label>
-      {choice === CUSTOM_MODEL ? (
-        <label>
-          <span>自定义模型名</span>
-          <input value={custom} placeholder="如 claude-opus-4-5" aria-invalid={model === undefined} onChange={(e) => setCustom(e.target.value)} />
-        </label>
-      ) : null}
+            </select>
+          </label>
+          {choice === CUSTOM_MODEL ? (
+            <label>
+              <span>自定义模型名</span>
+              <input value={custom} placeholder="如 claude-opus-4-5" aria-invalid={model === undefined} onChange={(e) => setCustom(e.target.value)} />
+            </label>
+          ) : null}
+        </>
+      )}
       <label>
-        <span>env profile</span>
+        <span>env profile{boundSlot ? '（回退：槽位未指定 envProfile 时使用）' : ''}</span>
         <select value={envProfile} onChange={(e) => setEnvProfile(e.target.value)}>
           {envProfile === '' ? <option value="">选择…</option> : null}
           {groups.official.length > 0 ? (
@@ -158,7 +206,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           {limitError ? <em className="field-error">{limitError}</em> : null}
         </label>
       ) : null}
-      {hideTier ? null : (
+      {tierHidden ? null : (
         <label>
           <span>档位（H 做 1–2 级、M 做 2–4 级、L 做 4–5 级；自动 = 按模型推断：{TIER_LABEL[inferTier(model ?? '')]}）</span>
           <select value={tier} onChange={(e) => setTier(e.target.value as WorkerTier | '')}>
@@ -175,7 +223,16 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
         type="button"
         className="btn primary"
         disabled={disabled}
-        onClick={() => model !== undefined && onSubmit({ model, envProfile, ...(tier ? { tier } : {}), ...(contextLimit ? { contextLimit } : {}), ...(trimmedName ? { name: trimmedName } : {}) })}
+        onClick={() =>
+          model !== undefined &&
+          onSubmit({
+            model,
+            envProfile,
+            ...(tier && !slotDecidesTier(boundSlot) ? { tier } : {}),
+            ...(contextLimit ? { contextLimit } : {}),
+            ...(trimmedName ? { name: trimmedName } : {}),
+            profileSlot: boundSlot ?? null
+          })}
       >
         {busy ? '处理中…' : submitLabel}
       </button>

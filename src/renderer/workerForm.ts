@@ -1,7 +1,23 @@
 import { CONTEXT_LIMIT_PRESETS } from '@shared/contextLimit'
 import { MODEL_PRESETS } from '@shared/modelName'
 import { isWorker } from '@shared/roles'
+import { MODEL_SLOTS, SLOT_LABEL, SLOT_TIER, slotTierLabel, type ModelSlot } from '@shared/modelProfiles'
 import type { ProjectConfig, SessionConfig } from '@shared/types'
+
+export { MODEL_SLOTS, SLOT_LABEL, slotTierLabel }
+export type { ModelSlot }
+
+/** 槽位绑定模式（TK-278）：跟随 Profile 槽位 / 写死模型。 */
+export const SLOT_MODE = '__slot__'
+export const FIXED_MODE = '__fixed__'
+
+/** 已绑定的槽位（null = 写死）→ 表单的模式与选中值。 */
+export function slotModeOf(slot: ModelSlot | null | undefined): { mode: string; slot: ModelSlot | '' } {
+  return slot === undefined || slot === null ? { mode: FIXED_MODE, slot: '' } : { mode: SLOT_MODE, slot }
+}
+
+/** 绑定 worker-* 槽位时档位由槽位直接决定（表单隐藏档位选择）。 */
+export const slotDecidesTier = (slot: ModelSlot | undefined): boolean => slot !== undefined && SLOT_TIER[slot] !== undefined
 
 export { MODEL_PRESETS }
 export const CUSTOM_MODEL = '__custom__'

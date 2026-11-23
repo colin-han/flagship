@@ -36,7 +36,8 @@ const view = (settings: SettingsView['settings'] = {}): SettingsView => ({
   secretKeys: ['ANTHROPIC_AUTH_TOKEN'],
   secretStorageAvailable: true,
   builtinProfiles: ['claude-official'],
-  profileUsage: {}
+  profileUsage: {},
+  modelProfileUsage: {}
 })
 
 describe('buildPatch', () => {
