@@ -1,4 +1,17 @@
+import type { Priority } from './types'
+import type { TaskLevel } from './dispatchRules'
 import { WORKER_NAME_RE } from './roles'
+
+/** 触发规则 / 任务模板的界面修改（TK-282，D-52 q3）：字段缺省 = 不改；cron 非法由服务端校验并报错。 */
+export interface SchedulerUpdateInput {
+  /** 5 段 cron */
+  cron?: string
+  /** IANA 时区；空字符串 = 清除（回到本机时区） */
+  tz?: string
+  task?: { title?: string; body?: string; priority?: Priority; level?: TaskLevel }
+  /** 上次生成的任务还没结束时跳过本次 */
+  skipIfOpen?: boolean
+}
 
 /** 计划任务文件正文 = 任务正文模板 + `## 运行记录`（每次触发追加一行）。 */
 export const RUN_LOG_HEADING = '## 运行记录'

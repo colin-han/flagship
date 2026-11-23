@@ -131,6 +131,12 @@ export function relativeToNow(iso: string | undefined, now: Date): string {
 
 export type SchedulerState = 'enabled' | 'disabled' | 'archived'
 
+/** 触发规则编辑的界面预校验（TK-282）：只查段数；完整校验（各段取值 / 时区）交给后端，错误原样显示。 */
+export function cronFormatProblem(cron: string): string | undefined {
+  const f = cron.trim().split(/\s+/)
+  if (f.length !== 5 || f.some((x) => x === '')) return 'cron 需为 5 段（分 时 日 月 周），如 `0 9 * * 1-5`'
+  return undefined
+}
 /** 摘要卡状态徽标：文字与样式后缀。 */
 export function schedulerBadge(s: Pick<Scheduler, 'enabled' | 'archived'>): { state: SchedulerState; text: string } {
   if (s.archived) return { state: 'archived', text: '已归档' }

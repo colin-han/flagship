@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { RUN_LOG_HEADING, splitSchedulerBody, validateSchedulerName } from '../../shared/scheduler'
+import { RUN_LOG_HEADING, splitSchedulerBody, validateSchedulerName, type SchedulerUpdateInput } from '../../shared/scheduler'
 import { isTaskLevel, legacyLevel, levelText, type TaskLevel } from '../../shared/dispatchRules'
 import type { Priority, Scheduler, SchedulerTaskTemplate, Task, TaskStatus } from '../../shared/types'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
@@ -51,14 +51,9 @@ export interface SchedulerCreateInput {
   createdBy: string
 }
 
-export interface SchedulerPatch {
+export interface SchedulerPatch extends SchedulerUpdateInput {
   title?: string
   name?: string
-  cron?: string
-  /** 空字符串 = 清除（回到本机时区） */
-  tz?: string
-  task?: { title?: string; body?: string; priority?: Priority; level?: TaskLevel }
-  skipIfOpen?: boolean
   enabled?: boolean
 }
 

@@ -643,6 +643,7 @@ export class AppController {
   setSchedulerEnabled(...a: Parameters<BoardIpcService['setSchedulerEnabled']>): ReturnType<BoardIpcService['setSchedulerEnabled']> { return this.boardIpc.setSchedulerEnabled(...a) }
   runSchedulerNow(...a: Parameters<BoardIpcService['runSchedulerNow']>): ReturnType<BoardIpcService['runSchedulerNow']> { return this.boardIpc.runSchedulerNow(...a) }
   renameScheduler(...a: Parameters<BoardIpcService['renameScheduler']>): ReturnType<BoardIpcService['renameScheduler']> { return this.boardIpc.renameScheduler(...a) }
+  updateScheduler(...a: Parameters<BoardIpcService['updateScheduler']>): ReturnType<BoardIpcService['updateScheduler']> { return this.boardIpc.updateScheduler(...a) }
   archiveScheduler(...a: Parameters<BoardIpcService['archiveScheduler']>): ReturnType<BoardIpcService['archiveScheduler']> { return this.boardIpc.archiveScheduler(...a) }
   listPhases(...a: Parameters<BoardIpcService['listPhases']>): ReturnType<BoardIpcService['listPhases']> { return this.boardIpc.listPhases(...a) }
   getPhaseStats(...a: Parameters<BoardIpcService['getPhaseStats']>): ReturnType<BoardIpcService['getPhaseStats']> { return this.boardIpc.getPhaseStats(...a) }

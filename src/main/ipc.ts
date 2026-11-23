@@ -448,6 +448,29 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.setSchedulerEnabled, (e, id: unknown, enabled: unknown) => c.setSchedulerEnabled(e.sender.id, parse(schedulerId, id, 'id'), parse(z.boolean(), enabled, 'enabled')))
   handle(IPC.runSchedulerNow, (e, id: unknown) => c.runSchedulerNow(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.renameScheduler, (e, id: unknown, name: unknown) => c.renameScheduler(e.sender.id, parse(schedulerId, id, 'id'), parse(z.string().trim().min(1).max(64), name, 'name')))
+  handle(IPC.updateScheduler, (e, id: unknown, patch: unknown) =>
+    c.updateScheduler(
+      e.sender.id,
+      parse(schedulerId, id, 'id'),
+      parse(
+        z.object({
+          cron: z.string().min(1).max(64).optional(),
+          tz: z.string().max(64).optional(),
+          task: z
+            .object({
+              title: z.string().min(1).max(200).optional(),
+              body: z.string().max(100_000).optional(),
+              priority: z.enum(['P0', 'P1', 'P2']).optional(),
+              level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional()
+            })
+            .optional(),
+          skipIfOpen: z.boolean().optional()
+        }),
+        patch,
+        'patch'
+      )
+    )
+  )
   handle(IPC.archiveScheduler, (e, id: unknown) => c.archiveScheduler(e.sender.id, parse(schedulerId, id, 'id')))
   handle(IPC.retryLoading, (e) => c.retryLoading(e.sender.id))
   handle(IPC.dismissLoading, (e) => c.dismissLoading(e.sender.id))

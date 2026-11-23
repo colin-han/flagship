@@ -77,6 +77,7 @@ export const IPC = {
   setSchedulerEnabled: 'flagship:setSchedulerEnabled',
   runSchedulerNow: 'flagship:runSchedulerNow',
   renameScheduler: 'flagship:renameScheduler',
+  updateScheduler: 'flagship:updateScheduler',
   archiveScheduler: 'flagship:archiveScheduler',
   retryLoading: 'flagship:retryLoading',
   dismissLoading: 'flagship:dismissLoading',

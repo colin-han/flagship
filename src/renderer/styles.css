@@ -182,6 +182,13 @@ button, select, textarea { font: inherit; color: inherit; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .drawer-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-head button { background: none; border: none; cursor: pointer; }
+/* 详情抽屉顶部分区标签（TK-282）：抽屉较窄，用顶部标签切换分区 */
+.drawer-tabs { display: flex; gap: 2px; padding: 6px 12px 0; border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
+.drawer-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 4px 10px; cursor: pointer; color: var(--text-dim); white-space: nowrap; font-size: 12px; }
+.drawer-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.drawer-tab:hover { color: var(--text); }
+/* watcher / scheduler 设置的分区容器：占满抽屉剩余高度，内部各分区自己滚动 */
+.drawer-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .drawer-meta { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border); }
 .field { display: flex; gap: 10px; }
 .field-label { color: var(--text-dim); width: 64px; flex: none; }
