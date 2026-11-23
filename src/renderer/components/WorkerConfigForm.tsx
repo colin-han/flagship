@@ -7,7 +7,7 @@ import { useRestartBlocker } from '../useRestartBlocker'
 import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
 import type { ModelSlot } from '@shared/modelProfiles'
-import { SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
+import { resolveSessionRuntime, SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
 import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
 
 /** 模型（haiku / sonnet / opus / fable / 自定义）与 Model Provider 的编辑控件，新增与修改 worker 共用。 */
@@ -64,6 +64,9 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const profileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
   const defaultModel = useStore((s) => defaultModelOf(s.settings))
   const openProjectSettings = useStore((s) => s.openProjectSettings)
+  const allProfiles = useStore((s) => s.settings?.settings.modelProfiles)
+  const builtinProviders = useStore((s) => s.settings?.builtinProfiles)
+  const customProviders = useStore((s) => s.settings?.settings.modelProviders)
   const profileOk = projectProfile !== undefined && profileNames.includes(projectProfile)
   const init = modelChoiceOf(initial.model, recentModels)
   const [choice, setChoice] = useState(init.choice)
@@ -95,6 +98,16 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const blockingProps = useRestartBlocker(nameMode ? 'worker-form:new' : `worker-form:edit`, dirty || busy)
   // 跟随槽位时模型与 provider 由槽位决定（隐藏，沿用初始值仅作切回「写死模型」时的起点）；写死模型时才校验它们
   const fixedInvalid = slotMode === FIXED_MODE && (model === undefined || modelProvider === '')
+  // 当前项目下该会话实际使用的模型与 Model Provider（TK-288 用户留言）：写死模型取表单里选的，绑定槽位按项目引用的 Profile 解析
+  const effective =
+    model === undefined && slotMode === FIXED_MODE
+      ? undefined
+      : slotMode === SLOT_MODE && !boundSlot
+        ? undefined
+        : resolveSessionRuntime(
+            { ...(boundSlot ? { profileSlot: boundSlot } : {}), model: model ?? initial.model, modelProvider },
+            { profiles: allProfiles, projectProfile, modelProviderExists: (n) => (builtinProviders ?? []).includes(n) || Object.hasOwn(customProviders ?? {}, n), defaultModel }
+          )
   const disabled = busy || slotInvalid || fixedInvalid || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
 
   return (
@@ -119,6 +132,12 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           </label>
         </span>
       </label>
+      {effective ? (
+        <div className="hint" data-testid="effective-runtime">
+          当前项目下实际使用：模型 <code className="mono">{effective.model}</code> · Model Provider <code className="mono">{effective.modelProvider}</code>
+          {effective.fallback ? `（${effective.fallback}）` : boundSlot && projectProfile ? `（来自 Profile ${projectProfile} 的 ${boundSlot} 槽位）` : ''}
+        </div>
+      ) : null}
       {slotMode === SLOT_MODE ? (
         <label>
           <span>Profile 槽位（模型与 Model Provider 都由项目引用的 Profile 的该槽位决定{boundSlot && slotTierLabel(boundSlot) ? `；档位固定为 ${slotTierLabel(boundSlot)}` : ''}）</span>
