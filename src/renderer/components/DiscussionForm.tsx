@@ -3,6 +3,7 @@ import { assembleAnswer, hasOther, initialAnswers, isFormComplete, isQuestionAns
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import { errMsg } from '../newProjectLogic'
 import { useStore } from '../store'
+import { MultilineHint, useMultilineHint } from './MultilineHint'
 
 /**
  * 表单题目的纯展示（TK-223）：受控，不碰 store / IPC，便于测试。
@@ -64,6 +65,7 @@ export function DiscussionForm({ discussionId, formKey, questions, answered }: {
   const reportError = useStore((s) => s.reportError)
   const [answers, setAnswers] = useState<FormAnswers>(() => initialAnswers(questions))
   const [note, setNote] = useState('')
+  const hint = useMultilineHint()
   const [busy, setBusy] = useState(false)
   const readOnly = answered !== undefined
   const complete = isFormComplete(questions, answers)
@@ -81,19 +83,23 @@ export function DiscussionForm({ discussionId, formKey, questions, answered }: {
         <div className="hint">已作答</div>
       ) : (
         <>
-          <textarea
-            className="dform-note"
-            rows={2}
-            value={note}
-            placeholder="补充说明（可选，Enter 提交答复，Shift+Enter 换行）"
-            onChange={(e) => setNote(e.target.value)}
-            onKeyDown={(e) => {
-              // 单行 Enter 提交（题目没答完 / 提交中时只吞掉回车；补充说明为空时 Enter 不提交）；多行 ⌘/Ctrl+Enter 提交（TK-255）
-              const action = composerKeyAction(composerKeyOf(e), false, note)
-              if (action === 'send' || action === 'swallow') e.preventDefault()
-              if (action === 'send' && complete && !busy) submit()
-            }}
-          />
+          <div className="composer-field">
+            <MultilineHint hint={hint} />
+            <textarea
+              className="dform-note"
+              rows={2}
+              value={note}
+              placeholder="补充说明（可选，Enter 提交答复，Shift+Enter 换行）"
+              onChange={(e) => setNote(e.target.value)}
+              onKeyDown={(e) => {
+                hint.noteKey(composerKeyOf(e), note)
+                // 单行 Enter 提交（题目没答完 / 提交中时只吞掉回车；补充说明为空时 Enter 不提交）；多行 ⌘/Ctrl+Enter 提交（TK-255）
+                const action = composerKeyAction(composerKeyOf(e), false, note)
+                if (action === 'send' || action === 'swallow') e.preventDefault()
+                if (action === 'send' && complete && !busy) submit()
+              }}
+            />
+          </div>
           <div className="dform-actions">
             <button type="button" className="btn small primary" disabled={!complete || busy} title={complete ? sendButtonTitle(note, isMacPlatform(), '提交答复') : '还有题目没答'} onClick={submit}>
               提交答复 <span className="send-hint">{sendKeyHint(note, isMacPlatform())}</span>
