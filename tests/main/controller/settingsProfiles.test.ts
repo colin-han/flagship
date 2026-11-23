@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SettingsService, type SettingsServiceHost } from '../../../src/main/controller/settingsOps'
-import { configureProfiles } from '../../../src/main/session/envProfile'
+import { configureProfiles } from '../../../src/main/session/modelProvider'
 import { fakeCipher } from '../../helpers/fakeCipher'
-import { loadSettings, type EnvProfileMigration } from '../../../src/main/settings'
+import { loadSettings, type ModelProviderMigration } from '../../../src/main/settings'
 
 const SECRET = 'sk-import-SECRET-abcdef123456'
 const TOML = `[env]\nANTHROPIC_AUTH_TOKEN = "${SECRET}"\nANTHROPIC_BASE_URL = "https://open.bigmodel.cn/api/anthropic"\nANTHROPIC_DEFAULT_HAIKU_MODEL = "glm-4.7"\n`
@@ -46,8 +46,8 @@ describe('从 coser 导入 profile（TK-189）', () => {
     const view = await svc.getSettings()
     expect(JSON.stringify(view)).not.toContain(SECRET)
     expect(view.secretKeys).toContain('ANTHROPIC_AUTH_TOKEN')
-    expect(view.settings.envProfiles?.glm.secretKeys).toEqual(['ANTHROPIC_AUTH_TOKEN'])
-    expect(view.settings.envProfiles?.glm.set.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('glm-4.7')
+    expect(view.settings.modelProviders?.glm.secretKeys).toEqual(['ANTHROPIC_AUTH_TOKEN'])
+    expect(view.settings.modelProviders?.glm.set.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('glm-4.7')
     expect(view.settings.contextWindow?.models).toMatchObject({ 'glm-4.7': 200_000 })
   })
 
@@ -79,11 +79,11 @@ describe('从 coser 导入 profile（TK-189）', () => {
 
 describe('历史遗留的“KEY=token”变量名迁移（TK-206）', () => {
   const TOKEN = 'sk-legacy-LEAKED-token-123456'
-  const corrupt = { envProfiles: { p1: { set: { ANTHROPIC_BASE_URL: 'https://x.test' }, clear: [], secretKeys: [`ANTHROPIC_AUTH_TOKEN=${TOKEN}`] } } }
+  const corrupt = { modelProviders: { p1: { set: { ANTHROPIC_BASE_URL: 'https://x.test' }, clear: [], secretKeys: [`ANTHROPIC_AUTH_TOKEN=${TOKEN}`] } } }
 
-  async function boot(): Promise<EnvProfileMigration | undefined> {
+  async function boot(): Promise<ModelProviderMigration | undefined> {
     await writeFile(join(dir, 'settings.json'), JSON.stringify(corrupt))
-    let m: EnvProfileMigration | undefined
+    let m: ModelProviderMigration | undefined
     Object.assign(settings, loadSettings(dir, (x) => (m = x)))
     return m
   }
@@ -91,13 +91,13 @@ describe('历史遗留的“KEY=token”变量名迁移（TK-206）', () => {
   it('值写入密钥库、settings.json 清理落盘，磁盘文件与设置视图里都没有值', async () => {
     const m = await boot()
     expect(m).toBeDefined()
-    await svc.migrateEnvProfiles(m as EnvProfileMigration)
+    await svc.migrateModelProviders(m as ModelProviderMigration)
     expect(svc.readSecrets()).toEqual({ ANTHROPIC_AUTH_TOKEN: TOKEN })
     expect(await readFile(join(dir, 'settings.json'), 'utf8')).not.toContain(TOKEN)
     expect(await readFile(join(dir, 'secrets.json'), 'utf8')).not.toContain(TOKEN)
     const view = await svc.getSettings()
     expect(JSON.stringify(view)).not.toContain(TOKEN)
-    expect(view.settings.envProfiles?.p1.secretKeys).toEqual(['ANTHROPIC_AUTH_TOKEN'])
+    expect(view.settings.modelProviders?.p1.secretKeys).toEqual(['ANTHROPIC_AUTH_TOKEN'])
   })
 
   it('密钥库里已有同名密钥时不覆盖；日志不含值', async () => {
@@ -106,7 +106,7 @@ describe('历史遗留的“KEY=token”变量名迁移（TK-206）', () => {
     const orig = console.log
     console.log = (...a: unknown[]) => void logs.push(a.join(' '))
     try {
-      await svc.migrateEnvProfiles((await boot()) as EnvProfileMigration)
+      await svc.migrateModelProviders((await boot()) as ModelProviderMigration)
     } finally {
       console.log = orig
     }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { changedExtraKeys, normalizeExtraPrompts, rolesAffectedBy } from '../../src/shared/extraPrompts'
 import type { SessionConfig } from '../../src/shared/types'
 
-const s = (role: string, kind?: 'worker'): SessionConfig => ({ role, model: 'm', cwd: 'repo', envProfile: 'claude-official', ...(kind ? { kind } : {}) })
+const s = (role: string, kind?: 'worker'): SessionConfig => ({ role, model: 'm', cwd: 'repo', modelProvider: 'claude-official', ...(kind ? { kind } : {}) })
 const sessions = [s('triage'), s('architect'), s('worker-1'), s('ui-worker', 'worker'), s('reviewer')]
 
 describe('normalizeExtraPrompts', () => {

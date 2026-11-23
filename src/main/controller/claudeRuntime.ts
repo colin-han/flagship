@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from '../session/claudeCli'
-import { cleanEnv } from '../session/envProfile'
+import { cleanEnv } from '../session/modelProvider'
 import type { PtyProcess } from '../session/ptyHub'
 import { recordExec } from '../execStats'
 import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from '../session/agentsPoller'

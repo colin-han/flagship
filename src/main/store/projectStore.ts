@@ -6,6 +6,7 @@ import type { AppPaths } from '../paths'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import { withLock, writeFileAtomic } from './atomicFile'
+import { backupBeforeMigration, migrateProjectRaw } from '../migrations/modelProviderRename'
 
 const SLUG_RE = /^[a-z][a-z0-9-]{1,30}$/
 
@@ -26,15 +27,15 @@ export function validateWorktreeSetup(setup: ProjectConfig['worktreeSetup']): vo
 
 export function defaultSessions(): SessionConfig[] {
   return [
-    { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
-    { role: 'architect', model: 'opus', cwd: 'worktree', envProfile: 'claude-official' },
+    { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
+    { role: 'architect', model: 'opus', cwd: 'worktree', modelProvider: 'claude-official' },
     // 默认 4 个 worker（D-40）：1 个 opus、2 个 sonnet、1 个 haiku；只写模型（档位另由模型推出），建好后不拉起（派单时唤醒）
-    { role: 'worker-1', model: 'opus', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'worker-2', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'worker-3', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'worker-4', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' },
-    { role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' }
+    { role: 'worker-1', model: 'opus', cwd: 'worktree', modelProvider: 'claude-official' },
+    { role: 'worker-2', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
+    { role: 'worker-3', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
+    { role: 'worker-4', model: 'haiku', cwd: 'worktree', modelProvider: 'claude-official' },
+    { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official' },
+    { role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' }
   ]
 }
 
@@ -84,7 +85,14 @@ export class ProjectStore {
       throw err
     }
     try {
-      return this.sanitize(JSON.parse(raw) as ProjectConfig, file)
+      // env profile → Model Provider 改名迁移（TK-285）：先备份再原子改写，幂等
+      const { raw: migrated, changed } = migrateProjectRaw(JSON.parse(raw))
+      if (changed) {
+        const backup = backupBeforeMigration(file)
+        await writeFileAtomic(file, `${JSON.stringify(migrated, null, 2)}\n`)
+        console.log(`[迁移] ${file}：sessions[].envProfile 已迁移为 modelProvider（备份 ${backup}）`)
+      }
+      return this.sanitize(migrated as ProjectConfig, file)
     } catch (err) {
       throw new Error(`解析项目配置文件失败 ${file}：${(err as Error).message}`, { cause: err })
     }

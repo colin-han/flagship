@@ -197,17 +197,17 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
   const ctx = contextView(session)
-  const envProfile = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.envProfile)
-  const customProfiles = useStore((s) => s.settings?.settings.envProfiles)
+  const modelProvider = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.modelProvider)
+  const customProfiles = useStore((s) => s.settings?.settings.modelProviders)
   // worker 的档位（D-32）：手动设置优先，否则按模型推断；选择器只返回原始值，避免每次渲染产生新对象
   const tier = useStore((s) => {
     const cfg = sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)
-    return cfg && isWorker(cfg) ? workerTier(cfg, s.settings?.settings.envProfiles?.[cfg.envProfile]?.set) : undefined
+    return cfg && isWorker(cfg) ? workerTier(cfg, s.settings?.settings.modelProviders?.[cfg.modelProvider]?.set) : undefined
   })
   const tierManual = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.tier !== undefined)
   const nowMs = useNow()
   const quotaInfo = quotaChip(session.quota, nowMs)
-  const modelInfo = modelView(session, envProfile === undefined ? undefined : profileInfoOf(envProfile, customProfiles))
+  const modelInfo = modelView(session, modelProvider === undefined ? undefined : profileInfoOf(modelProvider, customProfiles))
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
   const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected'))

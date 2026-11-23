@@ -3,19 +3,19 @@ import type { ModelProfiles, ModelSlot, ModelSlotSpec } from '@shared/modelProfi
 import { MODEL_SLOTS, SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
 import type { SettingsView } from '@shared/ipc'
 import { errMsg } from '../newProjectLogic'
-import { useEnvProfiles } from '../components/WorkerConfigForm'
+import { useModelProviders } from '../components/WorkerConfigForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, modelChoiceOf, resolveModel } from '../workerForm'
 
 /**
  * 设置页——模型 Profile 管理（TK-278）：组列表；新建 / 编辑 / 删除 / 复制组；
- * 每组 6 个槽位各两个选择器——模型（预设别名 + 用过的自定义模型 + 自定义 id）与 env profile（空 = 沿用会话自身配置）。
+ * 每组 6 个槽位各两个选择器——模型（预设别名 + 用过的自定义模型 + 自定义 id）与 Model Provider（空 = 沿用会话自身配置）。
  * 独立保存（改完即写 settings.json，不经底部保存栏），引用它的项目里绑定槽位的运行中会话在当前任务完成后自动应用并重启。
  */
 export function ModelProfilesSection({ view }: { view: SettingsView }): React.JSX.Element {
   const profiles = view.settings.modelProfiles ?? {}
   const usage = view.modelProfileUsage ?? {}
   const names = Object.keys(profiles)
-  const envProfileNames = useEnvProfiles()
+  const modelProviderNames = useModelProviders()
   const [editing, setEditing] = useState<{ name: string; slots: Record<ModelSlot, ModelSlotSpec>; isNew: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -56,7 +56,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
     setBusy(true)
     setMsg(null)
     try {
-      const next: ModelProfiles = { ...profiles, [name]: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { model: editing.slots[slot].model.trim(), ...(editing.slots[slot].envProfile ? { envProfile: editing.slots[slot].envProfile } : {}) }])) as Record<ModelSlot, ModelSlotSpec> }
+      const next: ModelProfiles = { ...profiles, [name]: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { model: editing.slots[slot].model.trim(), ...(editing.slots[slot].modelProvider ? { modelProvider: editing.slots[slot].modelProvider } : {}) }])) as Record<ModelSlot, ModelSlotSpec> }
       await window.flagship.updateSettings({ modelProfiles: next })
       setMsg({ ok: true, text: `已保存 ${name}${editing.isNew ? '' : '（运行中的会话在当前任务完成后自动应用）'}` })
       setEditing(null)
@@ -92,7 +92,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
         <span className="tag effect-immediate">独立保存</span>
       </div>
       <p className="hint">
-        一组 Profile 给 6 个角色槽位各配一个模型（可带 envProfile）。项目在项目设置里引用后，绑定槽位的会话跟随它切换；没绑槽位（写死模型）的会话不受影响。
+        一组 Profile 给 6 个角色槽位各配一个模型（可带 modelProvider）。项目在项目设置里引用后，绑定槽位的会话跟随它切换；没绑槽位（写死模型）的会话不受影响。
       </p>
       {names.length === 0 ? <p className="hint">还没有 Profile。</p> : null}
       <ul className="model-profile-list">
@@ -115,7 +115,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
               {MODEL_SLOTS.map((slot) => (
                 <span key={slot} className="mono">
                   {slot}: {profiles[n][slot].model}
-                  {profiles[n][slot].envProfile ? ` @${profiles[n][slot].envProfile}` : ''}
+                  {profiles[n][slot].modelProvider ? ` @${profiles[n][slot].modelProvider}` : ''}
                 </span>
               ))}
             </div>
@@ -132,7 +132,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
             <input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} disabled={busy} />
           </label>
           {MODEL_SLOTS.map((slot) => (
-            <SlotEditor key={slot} slot={slot} spec={editing.slots[slot]} recent={view.settings.recentCustomModels} envProfiles={envProfileNames} disabled={busy} onChange={(p) => patchSlot(slot, p)} />
+            <SlotEditor key={slot} slot={slot} spec={editing.slots[slot]} recent={view.settings.recentCustomModels} modelProviders={modelProviderNames} disabled={busy} onChange={(p) => patchSlot(slot, p)} />
           ))}
           <div className="row actions">
             <button type="button" className="btn primary" onClick={() => void save()} disabled={busy}>
@@ -161,8 +161,8 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
   )
 }
 
-/** 一个槽位：模型（预设 + 用过的自定义 + 自定义 id）与 envProfile（空 = 沿用会话自身配置）。 */
-function SlotEditor({ slot, spec, recent, envProfiles, disabled, onChange }: { slot: ModelSlot; spec: ModelSlotSpec; recent?: readonly string[]; envProfiles: string[]; disabled: boolean; onChange(p: Partial<ModelSlotSpec>): void }): React.JSX.Element {
+/** 一个槽位：模型（预设 + 用过的自定义 + 自定义 id）与 modelProvider（空 = 沿用会话自身配置）。 */
+function SlotEditor({ slot, spec, recent, modelProviders, disabled, onChange }: { slot: ModelSlot; spec: ModelSlotSpec; recent?: readonly string[]; modelProviders: string[]; disabled: boolean; onChange(p: Partial<ModelSlotSpec>): void }): React.JSX.Element {
   const init = modelChoiceOf(spec.model, recent)
   const [choice, setChoice] = useState(init.choice)
   const [custom, setCustom] = useState(init.custom)
@@ -208,15 +208,15 @@ function SlotEditor({ slot, spec, recent, envProfiles, disabled, onChange }: { s
         </label>
       ) : null}
       <label>
-        <span>env profile（空 = 沿用会话自身配置）</span>
-        <select value={spec.envProfile ?? ''} onChange={(e) => onChange({ envProfile: e.target.value === '' ? undefined : e.target.value })} disabled={disabled}>
+        <span>Model Provider（空 = 沿用会话自身配置）</span>
+        <select value={spec.modelProvider ?? ''} onChange={(e) => onChange({ modelProvider: e.target.value === '' ? undefined : e.target.value })} disabled={disabled}>
           <option value="">沿用会话配置</option>
-          {envProfiles.map((n) => (
+          {modelProviders.map((n) => (
             <option key={n} value={n}>
               {n}
             </option>
           ))}
-          {spec.envProfile !== undefined && !envProfiles.includes(spec.envProfile) ? <option value={spec.envProfile}>{spec.envProfile}（已删除）</option> : null}
+          {spec.modelProvider !== undefined && !modelProviders.includes(spec.modelProvider) ? <option value={spec.modelProvider}>{spec.modelProvider}（已删除）</option> : null}
         </select>
       </label>
     </fieldset>

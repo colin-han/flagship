@@ -49,7 +49,7 @@ describe('unfinishedTasksOf', () => {
 })
 
 describe('applySessionPatch contextLimit（TK-95）', () => {
-  const base = { role: 'worker-1', model: 'sonnet', cwd: 'worktree' as const, envProfile: 'claude-official' }
+  const base = { role: 'worker-1', model: 'sonnet', cwd: 'worktree' as const, modelProvider: 'claude-official' }
   it('设置 / 清除（null）/ 不动，且不修改入参', () => {
     const withLimit = applySessionPatch(base, { contextLimit: 400_000 })
     expect(withLimit.contextLimit).toBe(400_000)

@@ -1,6 +1,6 @@
 import type { ConnectionResult, SettingsView } from '@shared/ipc'
 import type { ModelPrice } from '@shared/cost'
-import type { CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '@shared/types'
+import type { CustomModelProvider, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { isEnvName, maskEnvLine, splitEnvAssignment } from '@shared/envNames'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
@@ -142,7 +142,7 @@ function sorted(o: Record<string, unknown>): Array<[string, unknown]> {
     .sort(([a], [b]) => a.localeCompare(b))
 }
 
-// ---- env profile 文本编辑 ----
+// ---- Model Provider 文本编辑 ----
 
 export interface ProfileText {
   set: string
@@ -150,7 +150,7 @@ export interface ProfileText {
   secrets: string
 }
 
-export function profileToText(p: CustomEnvProfile): ProfileText {
+export function profileToText(p: CustomModelProvider): ProfileText {
   return {
     set: Object.entries(p.set)
       .map(([k, v]) => `${k}=${v}`)
@@ -182,7 +182,7 @@ function nameList(t: string, what: string, valueHint: string): { names: string[]
 }
 
 /** 文本 → profile：set 每行 KEY=value，clear / secrets 每行一个变量名。格式错误返回 error（错误信息不含任何输入的值）。 */
-export function parseProfileText(t: ProfileText): { profile: CustomEnvProfile } | { error: string } {
+export function parseProfileText(t: ProfileText): { profile: CustomModelProvider } | { error: string } {
   const set: Record<string, string> = {}
   for (const [i, l] of lines(t.set).entries()) {
     const eq = l.indexOf('=')
@@ -224,7 +224,7 @@ export function secretWrites(names: readonly string[], values: Readonly<Record<s
 }
 
 /** 密钥变量在密钥库中是否已配置；展示用的名字一律经 maskEnvLine，不合法的行不会原样出现。 */
-export function secretStatus(profile: CustomEnvProfile, secretKeys: readonly string[]): Array<{ key: string; present: boolean }> {
+export function secretStatus(profile: CustomModelProvider, secretKeys: readonly string[]): Array<{ key: string; present: boolean }> {
   return profile.secretKeys.map((key) => ({ key: maskEnvLine(key), present: isEnvName(key) && secretKeys.includes(key) }))
 }
 

@@ -186,9 +186,9 @@ export interface FlagshipApi {
   openLogs(): Promise<void>
   onLoadingStage(cb: (state: LoadingState) => void): Unsubscribe
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
-  addWorker(input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: ModelSlot }): Promise<{ role: string }>
-  /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
-  updateSession(role: string, patch: { model?: string; envProfile?: string; tier?: WorkerTier | null; contextLimit?: number | null; profileSlot?: ModelSlot | null }): Promise<{ running: boolean }>
+  addWorker(input: { model: string; modelProvider: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: ModelSlot }): Promise<{ role: string }>
+  /** 修改会话的模型 / Model Provider；running 为 true 表示会话正在运行，需重启后生效。 */
+  updateSession(role: string, patch: { model?: string; modelProvider?: string; tier?: WorkerTier | null; contextLimit?: number | null; profileSlot?: ModelSlot | null }): Promise<{ running: boolean }>
   /** 临时禁用 / 启用 worker（TK-215）：禁用后不再接受派单，手上任务做完后下线；until（ISO）到点自动恢复，缺省手动启用。 */
   setWorkerDisabled(role: string, input: { disabled: boolean; until?: string; reason?: string }): Promise<void>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
@@ -212,7 +212,7 @@ export interface FlagshipApi {
   /** 处理同名游离会话：stop 停止 / adopt 改由 app 管理并停止当前受管会话 / ignore 本次运行不再提示 */
   strayAction(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void>
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
-  listEnvProfiles(): Promise<string[]>
+  listModelProviders(): Promise<string[]>
   /** 把密钥变量加密写进密钥库（TK-189 / D-31）：值不落明文，之后界面只显示"已配置" */
   setEnvSecret(key: string, value: string): Promise<void>
   /** 检测 ~/.config/coser/profiles/*.toml（只含文件名、端点与密钥变量名，没有值） */

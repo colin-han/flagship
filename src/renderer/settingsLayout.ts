@@ -55,7 +55,7 @@ export const ITEMS: readonly SettingItem[] = [
 
   { id: 'defaultModel', section: 'models', label: '默认模型', hint: '新增 worker 时预选', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
   { id: 'modelProfiles', section: 'models', label: '模型 Profile', hint: '全局多组模型配置，项目引用后一键切换多会话模型；会话可绑定槽位或写死模型', fields: [], keys: ['modelProfiles'], words: ['模型 Profile', '槽位', '切换模型', 'worker-high', '跟随'] },
-  { id: 'envProfiles', section: 'models', label: '环境配置（env profile）', hint: '内置与自定义 profile；新增 / 修改 worker 时选用，可套用智谱 GLM 模板', fields: [], keys: ['envProfiles'], words: ['profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
+  { id: 'modelProviders', section: 'models', label: 'Model Provider', hint: '内置与自定义 profile；新增 / 修改 worker 时选用，可套用智谱 GLM 模板', fields: [], keys: ['modelProviders'], words: ['profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
   { id: 'secrets', section: 'models', label: '密钥状态', hint: 'token 类变量加密存入系统钥匙串，界面不回显', fields: [], keys: ['secretKeys', 'safeStorage'], words: ['token', 'key', '钥匙串', 'API'] },
   { id: 'coserImport', section: 'models', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
   { id: 'modelLimits', section: 'models', label: '模型 context 上限与价格', hint: '一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },

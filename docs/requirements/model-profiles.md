@@ -1,6 +1,6 @@
 # 模型 Profile（快速切换多会话模型）
 
-> 来源：用户 2026-11-22 需求；设计确认讨论 D-51（4 项确认 + 2 条补充）；2026-11-22 用户补充：每个槽位的模型还应能指定使用哪个 envProfile。本文档是实现任务的唯一依据。
+> 来源：用户 2026-11-22 需求；设计确认讨论 D-51（4 项确认 + 2 条补充）；2026-11-22 用户补充：每个槽位的模型还应能指定使用哪个 modelProvider。本文档是实现任务的唯一依据。
 
 ## 目标
 
@@ -30,12 +30,12 @@
   interface ModelSlotSpec {
     /** 模型 id：别名（如 opus）或完整 id（如 glm-5.3-flash） */
     model: string
-    /** 该槽位使用的 envProfile（环境变量组名）；缺省 = 沿用会话自身的 envProfile（用户 2026-11-22 补充） */
-    envProfile?: string
+    /** 该槽位使用的 modelProvider（环境变量组名）；缺省 = 沿用会话自身的 modelProvider（用户 2026-11-22 补充） */
+    modelProvider?: string
   }
   ```
 
-- 支持增、删、改、复制组；每组 6 个槽位全部必填（`model` 必填，`envProfile` 可空）。
+- 支持增、删、改、复制组；每组 6 个槽位全部必填（`model` 必填，`modelProvider` 可空）。
 
 ## 项目引用
 
@@ -51,10 +51,10 @@
 profileSlot?: 'plan' | 'triage' | 'reviewer' | 'worker-high' | 'worker-middle' | 'worker-low'
 ```
 
-- **绑定槽位**：实际模型与 envProfile 都按槽位解析——模型 = 槽位的 `model`；envProfile = 槽位的 `envProfile`，**槽位未指定时沿用会话自身的 `envProfile` 不变**。worker 的档位（tier）由槽位直接决定（`worker-high` → H，`worker-middle` → M，`worker-low` → L），不再按模型推断。
-- **写死模型**（不设 `profileSlot`）：用现有 `model` / `envProfile` 字段，完全不受 profile 影响（现状行为）。
+- **绑定槽位**：实际模型与 modelProvider 都按槽位解析——模型 = 槽位的 `model`；modelProvider = 槽位的 `modelProvider`，**槽位未指定时沿用会话自身的 `modelProvider` 不变**。worker 的档位（tier）由槽位直接决定（`worker-high` → H，`worker-middle` → M，`worker-low` → L），不再按模型推断。
+- **写死模型**（不设 `profileSlot`）：用现有 `model` / `modelProvider` 字段，完全不受 profile 影响（现状行为）。
 - watcher 会话同样支持两种模式（见上）。
-- 槽位解析出的模型别名仍按解析出的 envProfile 的 `ANTHROPIC_DEFAULT_*_MODEL` 映射——即**槽位可覆盖 envProfile，缺省沿用会话配置**（用户 2026-11-22 补充）。
+- 槽位解析出的模型别名仍按解析出的 modelProvider 的 `ANTHROPIC_DEFAULT_*_MODEL` 映射——即**槽位可覆盖 modelProvider，缺省沿用会话配置**（用户 2026-11-22 补充）。
 
 ## 解析与回退
 
@@ -62,29 +62,35 @@ profileSlot?: 'plan' | 'triage' | 'reviewer' | 'worker-high' | 'worker-middle' |
 有效模型   = profileSlot 存在 且 项目引用的 profile 存在 且 该槽位有模型
             ? profile[slot].model
             : cfg.model（现状回退）
-有效 envProfile = profileSlot 解析成功 且 槽位指定了 envProfile
-            ? profile[slot].envProfile
-            : cfg.envProfile（沿用会话自身配置）
+有效 modelProvider = profileSlot 解析成功 且 槽位指定了 modelProvider
+            ? profile[slot].modelProvider
+            : cfg.modelProvider（沿用会话自身配置）
 ```
 
 - 回退发生时（profile 不存在 / 槽位缺失 / 模型名为空）在界面与时间线提示"Profile 槽位缺失，已回退到会话自带模型"。
-- 槽位引用的 envProfile 名在环境 Profile 列表中不存在时同样回退到会话自身 envProfile 并提示。
+- 槽位引用的 modelProvider 名在 Model Provider 列表中不存在时同样回退到会话自身 modelProvider 并提示。
 
 ## 切换生效（D-51 q3 选 A + 补充）
 
-- profile 内容（模型或 envProfile）或项目引用变更**即时保存**。
-- **新拉起的会话**直接用新的模型与 envProfile。
-- **运行中的会话**沿用现有单会话改模型/改 envProfile 的机制：界面提示"配置已变更"，**当前执行中的任务完成后自动应用新配置并重启**，不提供手动一键重启按钮。
+- profile 内容（模型或 modelProvider）或项目引用变更**即时保存**。
+- **新拉起的会话**直接用新的模型与 modelProvider。
+- **运行中的会话**沿用现有单会话改模型/改 modelProvider 的机制：界面提示"配置已变更"，**当前执行中的任务完成后自动应用新配置并重启**，不提供手动一键重启按钮。
 - 写死模型的会话不受任何影响。
 
 ## 界面
 
-1. **设置页——模型 Profile 管理**：组列表；新建 / 编辑 / 删除 / 复制组；每组 6 个槽位各两个选择器——**模型**（复用现有模型选择组件：预设别名 + 自定义 id，自定义 id 记入"用过的自定义模型"）与 **env profile**（下拉列出全局环境 Profile，含空选项"沿用会话配置"，默认空）。
+1. **设置页——模型 Profile 管理**：组列表；新建 / 编辑 / 删除 / 复制组；每组 6 个槽位各两个选择器——**模型**（复用现有模型选择组件：预设别名 + 自定义 id，自定义 id 记入"用过的自定义模型"）与 **Model Provider**（下拉列出全局Model Provider，含空选项"沿用会话配置"，默认空）。
 2. **项目设置 / 新建项目表单**：选择引用的 profile（可空 = 不使用）。
 3. **会话表单（新建 / 编辑，含 watcher）**：模型配置二选一——「跟随 Profile 槽位」（下拉 6 槽位）或「写死模型」（现有输入框）。绑定 worker 槽位时显示对应档位标签（如 worker-high = H 档）。
 
 ## 不做什么
 
-- 不改动 `envProfile`（环境变量组）机制本身——槽位只是**引用**它，可覆盖会话默认值。
+- 不改动 `modelProvider`（环境变量组）机制本身——槽位只是**引用**它，可覆盖会话默认值。
 - 不为 watcher 增加专用槽位。
 - 不做按 profile 自动调 contextLimit / 成本预估（后续如有需要另立需求）。
+
+## 改名：env profile → Model Provider（D-53 / TK-285）
+
+- 内部字段 `envProfile(s)` 一律改为 `modelProvider(s)`（settings.json 的 `modelProviders`、project.json 会话的 `modelProvider`、Model Profile 槽位的 `modelProvider`、IPC / MCP 参数）；内置 id（如 `claude-official`）不变。
+- 启动加载时自动迁移（幂等）：旧数据先备份为 `<文件>.bak-<时间>` 再改写；新旧键同时存在时以新键为准。迁移代码见 `src/main/migrations/modelProviderRename.ts`。
+- MCP `profile_set` 的槽位参数旧名 `envProfile` 保留一个版本作别名，返回里提示改用 `modelProvider`。

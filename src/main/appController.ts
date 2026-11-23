@@ -11,7 +11,7 @@ import type { ProjectConfig } from '../shared/types'
 import { tokenMatches, type ToolContext } from './mcp/mcpServer'
 
 import { WorktreeSetupService } from './git/worktreeSetup'
-import { configureProfiles } from './session/envProfile'
+import { configureProfiles } from './session/modelProvider'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub } from './session/ptyHub'
 import { Notifier } from './notifier'
@@ -168,7 +168,7 @@ export class AppController {
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
     this.sessionEnv = sessionEnv.env
     this.store = new ProjectStore(deps.paths)
-    configureProfiles({ custom: deps.settings.envProfiles ?? {}, loadSecrets: () => this.settingsOps.readSecrets() })
+    configureProfiles({ custom: deps.settings.modelProviders ?? {}, loadSecrets: () => this.settingsOps.readSecrets() })
     this.stateFile = join(deps.paths.dataDir, 'state.json')
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
     this.notifier = new Notifier({
@@ -539,7 +539,7 @@ export class AppController {
   /**
    * 全局模型 Profile 变化后（TK-278，settingsOps 调用）：
    * ① 被删除的 profile 清除项目引用（配置回退为不使用，写时间线）；
-   * ② 运行中且绑定槽位、有效模型或 envProfile 变了的会话标记「任务完成后自动重启」；envProfile 可能变，同步限额徽标。
+   * ② 运行中且绑定槽位、有效模型或 modelProvider 变了的会话标记「任务完成后自动重启」；modelProvider 可能变，同步限额徽标。
    */
   async applyModelProfilesChange(prev: ModelProfiles | undefined): Promise<void> {
     const next = this.deps.settings.modelProfiles
@@ -710,7 +710,7 @@ export class AppController {
   listCoserProfiles(...a: Parameters<SettingsService['listCoserProfiles']>): ReturnType<SettingsService['listCoserProfiles']> { return this.settingsOps.listCoserProfiles(...a) }
   importCoserProfile(...a: Parameters<SettingsService['importCoserProfile']>): ReturnType<SettingsService['importCoserProfile']> { return this.settingsOps.importCoserProfile(...a) }
   testProfileConnection(...a: Parameters<SettingsService['testProfileConnection']>): ReturnType<SettingsService['testProfileConnection']> { return this.settingsOps.testProfileConnection(...a) }
-  listEnvProfiles(...a: Parameters<SettingsService['listEnvProfiles']>): ReturnType<SettingsService['listEnvProfiles']> { return this.settingsOps.listEnvProfiles(...a) }
+  listModelProviders(...a: Parameters<SettingsService['listModelProviders']>): ReturnType<SettingsService['listModelProviders']> { return this.settingsOps.listModelProviders(...a) }
   promptVarsOf(...a: Parameters<ContextFactory['promptVarsOf']>): ReturnType<ContextFactory['promptVarsOf']> { return this.contexts_.promptVarsOf(...a) }
 
   startReleasedChecks(): void {

@@ -14,9 +14,9 @@ describe('设置项分区清单', () => {
     expect(required.filter((k) => !covered.has(k))).toEqual([])
   })
 
-  it('不在表单里的设置（env profile / 密钥 / coser / context 与价格 / 子进程统计 / 主题）也各有设置项', () => {
+  it('不在表单里的设置（Model Provider / 密钥 / coser / context 与价格 / 子进程统计 / 主题）也各有设置项', () => {
     const keys = new Set(ITEMS.flatMap((i) => i.keys))
-    for (const k of ['envProfiles', 'secretKeys', 'coser', 'contextWindow', 'costPrices', 'execStats', 'theme']) expect(keys.has(k)).toBe(true)
+    for (const k of ['modelProviders', 'secretKeys', 'coser', 'contextWindow', 'costPrices', 'execStats', 'theme']) expect(keys.has(k)).toBe(true)
   })
 
   it('设置项 id 唯一，且都属于已定义的分区；每个分区至少一项', () => {
@@ -46,10 +46,10 @@ describe('搜索过滤', () => {
     expect(visibleSections(ids)).toEqual(['tasks'])
   })
 
-  it('“字号”→ 终端字号；“端口”→ MCP 端口；“GLM”→ env profile 与 context 价格', () => {
+  it('“字号”→ 终端字号；“端口”→ MCP 端口；“GLM”→ Model Provider 与 context 价格', () => {
     expect(labelsOf('字号')).toEqual(['终端字号'])
     expect(labelsOf('端口')).toEqual(['MCP 端口'])
-    expect(labelsOf('GLM')).toEqual(['环境配置（env profile）', '模型 context 上限与价格'])
+    expect(labelsOf('GLM')).toEqual(['Model Provider', '模型 context 上限与价格'])
   })
 
   it('也能按设置键名搜索，忽略大小写，多个词需同时满足', () => {

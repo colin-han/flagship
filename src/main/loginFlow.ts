@@ -82,7 +82,7 @@ interface Flow {
 
 /**
  * agent 需要重新登录：检测（PTY 输出匹配认证错误）→ 确认框 → 在选定会话的终端执行 /login → 监视成功 →
- * 探测凭据 → 通知各会话继续并观察恢复 → 仍失败的再次确认。每个 env profile 一条流程（同一 profile 进行中不重复触发）。
+ * 探测凭据 → 通知各会话继续并观察恢复 → 仍失败的再次确认。每个 Model Provider 一条流程（同一 profile 进行中不重复触发）。
  * app 不代填、不读取、不记录任何凭据：只处理匹配到的错误片段与登录成功的标志文本。
  */
 export class LoginFlow {

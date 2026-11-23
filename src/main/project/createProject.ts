@@ -65,7 +65,7 @@ export async function createProject(
   }
   const sessionNames = sessionNamesOf(deps.paths, input)
   const promptVars = promptVarsFor(input, sessionNames)
-  // 先渲染一遍提示词：未知角色/env profile 在写任何文件之前失败。
+  // 先渲染一遍提示词：未知角色/Model Provider 在写任何文件之前失败。
   for (const s of input.sessions) renderPrompt(s.role, promptVars)
   let branchToCreate = false
   try {

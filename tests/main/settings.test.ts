@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadSettings, parseSettings, sanitizeRawEnvProfiles, saveSettings, SETTING_EFFECTS, type EnvProfileMigration } from '../../src/main/settings'
+import { loadSettings, parseSettings, sanitizeRawModelProviders, saveSettings, SETTING_EFFECTS, type ModelProviderMigration } from '../../src/main/settings'
 
 let dir: string
 beforeEach(async () => {
@@ -16,11 +16,11 @@ const read = async (): Promise<Record<string, unknown>> => JSON.parse(await read
 
 describe('modelProfiles（TK-278）', () => {
   const f = 'settings.json'
-  const slots = (): Record<string, { model: string; envProfile?: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet' }]))
+  const slots = (): Record<string, { model: string; modelProvider?: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet' }]))
 
   it('合法内容规范化读回；生效方式 sessions', () => {
-    const s = parseSettings({ modelProfiles: { ' 性能组 ': { ...slots(), plan: { model: ' opus ', envProfile: ' glm ' } } } }, f)
-    expect(s.modelProfiles?.['性能组']?.plan).toEqual({ model: 'opus', envProfile: 'glm' })
+    const s = parseSettings({ modelProfiles: { ' 性能组 ': { ...slots(), plan: { model: ' opus ', modelProvider: ' glm ' } } } }, f)
+    expect(s.modelProfiles?.['性能组']?.plan).toEqual({ model: 'opus', modelProvider: 'glm' })
     expect(s.modelProfiles?.['性能组']?.triage).toEqual({ model: 'sonnet' })
     expect(SETTING_EFFECTS.modelProfiles).toBe('sessions')
   })
@@ -140,14 +140,14 @@ describe('parseSettings 校验', () => {
   })
   it('自定义 profile：合法通过；token 类变量写进 set、重名、内置名、变量重复被拒绝', () => {
     const ok = { 'my-proxy': { set: { ANTHROPIC_BASE_URL: 'https://x.example', ANTHROPIC_MODEL: 'm' }, clear: ['CLAUDE_CODE_USE_BEDROCK'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } }
-    expect(parseSettings({ envProfiles: ok }, f).envProfiles).toEqual(ok)
-    expect(() => parseSettings({ envProfiles: { p1: { set: { ANTHROPIC_AUTH_TOKEN: 'sk-xxx' }, clear: [], secretKeys: [] } } }, f)).toThrow('密钥')
-    expect(() => parseSettings({ envProfiles: { p1: { set: { MY_API_KEY: 'x' }, clear: [], secretKeys: [] } } }, f)).toThrow('密钥')
-    expect(() => parseSettings({ envProfiles: { 'claude-official': { set: {}, clear: [], secretKeys: [] } } }, f)).toThrow('内置')
-    expect(() => parseSettings({ envProfiles: { P1: { set: {}, clear: [], secretKeys: [] } } }, f)).toThrow('profile 名')
-    expect(() => parseSettings({ envProfiles: { p1: { set: { A: '1' }, clear: ['A'], secretKeys: [] } } }, f)).toThrow('多个列表')
-    expect(() => parseSettings({ envProfiles: { p1: { set: { '1bad': '1' }, clear: [], secretKeys: [] } } }, f)).toThrow('不合法')
-    expect(() => parseSettings({ envProfiles: { p1: { set: 3, clear: [], secretKeys: [] } } }, f)).toThrow('set')
+    expect(parseSettings({ modelProviders: ok }, f).modelProviders).toEqual(ok)
+    expect(() => parseSettings({ modelProviders: { p1: { set: { ANTHROPIC_AUTH_TOKEN: 'sk-xxx' }, clear: [], secretKeys: [] } } }, f)).toThrow('密钥')
+    expect(() => parseSettings({ modelProviders: { p1: { set: { MY_API_KEY: 'x' }, clear: [], secretKeys: [] } } }, f)).toThrow('密钥')
+    expect(() => parseSettings({ modelProviders: { 'claude-official': { set: {}, clear: [], secretKeys: [] } } }, f)).toThrow('内置')
+    expect(() => parseSettings({ modelProviders: { P1: { set: {}, clear: [], secretKeys: [] } } }, f)).toThrow('profile 名')
+    expect(() => parseSettings({ modelProviders: { p1: { set: { A: '1' }, clear: ['A'], secretKeys: [] } } }, f)).toThrow('多个列表')
+    expect(() => parseSettings({ modelProviders: { p1: { set: { '1bad': '1' }, clear: [], secretKeys: [] } } }, f)).toThrow('不合法')
+    expect(() => parseSettings({ modelProviders: { p1: { set: 3, clear: [], secretKeys: [] } } }, f)).toThrow('set')
   })
 })
 
@@ -183,45 +183,45 @@ describe('profile 变量名里误填的 token（TK-206）', () => {
   it('校验报错不含值：parseSettings / saveSettings 的错误都只提变量名', async () => {
     let msg = ''
     try {
-      parseSettings({ envProfiles: { p1: bad } }, 'settings.json')
+      parseSettings({ modelProviders: { p1: bad } }, 'settings.json')
     } catch (e) {
       msg = (e as Error).message
     }
     expect(msg).toContain('不合法')
     expect(msg).not.toContain(TOKEN)
-    await expect(saveSettings(dir, { envProfiles: { p1: bad } })).rejects.toThrow(/不合法/)
-    await expect(saveSettings(dir, { envProfiles: { p1: bad } }).catch((e: Error) => e.message)).resolves.not.toContain(TOKEN)
+    await expect(saveSettings(dir, { modelProviders: { p1: bad } })).rejects.toThrow(/不合法/)
+    await expect(saveSettings(dir, { modelProviders: { p1: bad } }).catch((e: Error) => e.message)).resolves.not.toContain(TOKEN)
   })
 
-  it('sanitizeRawEnvProfiles：剔除不合法项、取出 KEY=value 的值，结果里没有值', () => {
-    const { raw, migration } = sanitizeRawEnvProfiles({ envProfiles: { p1: bad, p2: { set: {}, clear: [], secretKeys: ['A'] } }, defaultModel: 'opus' })
+  it('sanitizeRawModelProviders：剔除不合法项、取出 KEY=value 的值，结果里没有值', () => {
+    const { raw, migration } = sanitizeRawModelProviders({ modelProviders: { p1: bad, p2: { set: {}, clear: [], secretKeys: ['A'] } }, defaultModel: 'opus' })
     expect(migration).toEqual({ profiles: ['p1'], secrets: { ANTHROPIC_AUTH_TOKEN: TOKEN }, dropped: 3 })
     expect(JSON.stringify(raw)).not.toContain(TOKEN)
-    expect(raw['envProfiles']).toEqual({ p1: { set: {}, clear: ['X'], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'OK'] }, p2: { set: {}, clear: [], secretKeys: ['A'] } })
+    expect(raw['modelProviders']).toEqual({ p1: { set: {}, clear: ['X'], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'OK'] }, p2: { set: {}, clear: [], secretKeys: ['A'] } })
     expect(raw['defaultModel']).toBe('opus')
     // 干净的数据原样返回（同一对象），不报迁移
-    const clean = { envProfiles: { p: { set: {}, clear: [], secretKeys: ['A'] } } }
-    expect(sanitizeRawEnvProfiles(clean)).toEqual({ raw: clean, migration: undefined })
+    const clean = { modelProviders: { p: { set: {}, clear: [], secretKeys: ['A'] } } }
+    expect(sanitizeRawModelProviders(clean)).toEqual({ raw: clean, migration: undefined })
   })
 
   it('清理后与 secretKeys / set 重名的 clear 项被去掉（避免校验“同一变量出现在多个列表”）', () => {
-    const { raw } = sanitizeRawEnvProfiles({ envProfiles: { p1: { set: {}, clear: ['K', 'Z'], secretKeys: [`K=${TOKEN}`] } } })
-    expect(raw['envProfiles']).toEqual({ p1: { set: {}, clear: ['Z'], secretKeys: ['K'] } })
+    const { raw } = sanitizeRawModelProviders({ modelProviders: { p1: { set: {}, clear: ['K', 'Z'], secretKeys: [`K=${TOKEN}`] } } })
+    expect(raw['modelProviders']).toEqual({ p1: { set: {}, clear: ['Z'], secretKeys: ['K'] } })
   })
 
   it('loadSettings：历史遗留的坏数据不再导致启动失败，内存里已清理并通过回调交出密钥值', async () => {
-    await write(JSON.stringify({ envProfiles: { p1: bad } }))
-    let got: EnvProfileMigration | undefined
+    await write(JSON.stringify({ modelProviders: { p1: bad } }))
+    let got: ModelProviderMigration | undefined
     const s = loadSettings(dir, (m) => {
       got = m
     })
-    expect(s.envProfiles?.['p1']).toEqual({ set: {}, clear: ['X'], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'OK'] })
+    expect(s.modelProviders?.['p1']).toEqual({ set: {}, clear: ['X'], secretKeys: ['ANTHROPIC_AUTH_TOKEN', 'OK'] })
     expect(got?.secrets).toEqual({ ANTHROPIC_AUTH_TOKEN: TOKEN })
     expect(JSON.stringify(s)).not.toContain(TOKEN)
   })
 
   it('saveSettings：磁盘上的坏数据不阻塞保存，保存后 settings.json 里不再有值', async () => {
-    await write(JSON.stringify({ envProfiles: { p1: bad }, defaultModel: 'sonnet' }))
+    await write(JSON.stringify({ modelProviders: { p1: bad }, defaultModel: 'sonnet' }))
     await saveSettings(dir, { defaultModel: 'opus' })
     const onDisk = JSON.stringify(await read())
     expect(onDisk).not.toContain(TOKEN)

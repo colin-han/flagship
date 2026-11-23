@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CoserProfileInfo, SettingEffect, SettingsView } from '@shared/ipc'
 import { GLM_ENDPOINTS, GLM_PROFILE_NAME, glmProfileTemplate, usesGlmModels, withGlmContextWindows, type GlmEndpoint } from '@shared/glmProfile'
-import type { CustomEnvProfile, ExecStatsView, SettingsPatch } from '@shared/types'
+import type { CustomModelProvider, ExecStatsView, SettingsPatch } from '@shared/types'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
@@ -166,11 +166,11 @@ function ProfileEditor({
   onDelete
 }: {
   name: string | null
-  initial: CustomEnvProfile
+  initial: CustomModelProvider
   /** 新建时预填的名称（套用模板） */
   initialName?: string
   view: SettingsView
-  onSave(name: string, p: CustomEnvProfile): Promise<void>
+  onSave(name: string, p: CustomModelProvider): Promise<void>
   onDelete?: () => Promise<void>
 }): React.JSX.Element {
   const [newName, setNewName] = useState(initialName ?? '')
@@ -303,10 +303,10 @@ function ProfileEditor({
 }
 
 /** 新增自定义 profile：可套用"智谱 GLM"模板（端点二选一）。 */
-function NewProfile({ view, onSave }: { view: SettingsView; onSave(name: string, p: CustomEnvProfile): Promise<void> }): React.JSX.Element {
-  const [template, setTemplate] = useState<{ key: number; name: string; profile: CustomEnvProfile } | null>(null)
+function NewProfile({ view, onSave }: { view: SettingsView; onSave(name: string, p: CustomModelProvider): Promise<void> }): React.JSX.Element {
+  const [template, setTemplate] = useState<{ key: number; name: string; profile: CustomModelProvider } | null>(null)
   const applyGlmTemplate = (endpoint: GlmEndpoint): void => {
-    const taken = new Set(Object.keys(view.settings.envProfiles ?? {}))
+    const taken = new Set(Object.keys(view.settings.modelProviders ?? {}))
     const base = endpoint === 'cn' ? GLM_PROFILE_NAME : `${GLM_PROFILE_NAME}-intl`
     setTemplate((t) => ({ key: (t?.key ?? 0) + 1, name: taken.has(base) ? '' : base, profile: glmProfileTemplate(endpoint) }))
   }
@@ -553,18 +553,18 @@ export function SettingsPanel(): React.JSX.Element {
     setSaved(null)
   }
 
-  const saveProfile = async (name: string, p: CustomEnvProfile): Promise<void> => {
+  const saveProfile = async (name: string, p: CustomModelProvider): Promise<void> => {
     // 用到 glm 型号时顺带预填它们的 context 上限（只补缺失的前缀）
     const windows = usesGlmModels(p.set) ? withGlmContextWindows(view.settings.contextWindow) : undefined
-    await window.flagship.updateSettings({ envProfiles: { ...view.settings.envProfiles, [name]: p }, ...(windows ? { contextWindow: windows } : {}) })
+    await window.flagship.updateSettings({ modelProviders: { ...view.settings.modelProviders, [name]: p }, ...(windows ? { contextWindow: windows } : {}) })
   }
   const deleteProfile = async (name: string): Promise<void> => {
-    const rest = { ...view.settings.envProfiles }
+    const rest = { ...view.settings.modelProviders }
     delete rest[name]
-    await window.flagship.updateSettings({ envProfiles: Object.keys(rest).length > 0 ? rest : null })
+    await window.flagship.updateSettings({ modelProviders: Object.keys(rest).length > 0 ? rest : null })
   }
 
-  const customNames = Object.keys(view.settings.envProfiles ?? {}).sort()
+  const customNames = Object.keys(view.settings.modelProviders ?? {}).sort()
   const thresholdIds = ITEMS.filter((i) => i.group === 'thresholds' && show(i.id))
   const blank = (v: string | number): string => `留空 = ${v}`
 
@@ -629,15 +629,15 @@ export function SettingsPanel(): React.JSX.Element {
                 <input value={form.defaultModel} onChange={(e) => patchForm({ defaultModel: e.target.value })} placeholder={d.defaultModel} />
               </Field>
             ) : null}
-            {show('envProfiles') ? (
+            {show('modelProviders') ? (
               <div className="settings-own">
                 <div className="settings-own-head">
-                  <h4>环境配置（env profile）</h4> <Effect kind={eff('envProfiles')} />
+                  <h4>Model Provider</h4> <Effect kind={eff('modelProviders')} />
                   <span className="tag tag-own" title="profile 的保存 / 删除立即写入，不经底部保存栏">独立保存</span>
                 </div>
                 <p className="hint">内置：{view.builtinProfiles.join('、')}（不可修改）。自定义 profile 可在新增 / 修改 worker 时选用。</p>
                 {customNames.map((n) => (
-                  <ProfileEditor key={n} name={n} initial={view.settings.envProfiles?.[n] ?? { set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} onDelete={() => deleteProfile(n)} />
+                  <ProfileEditor key={n} name={n} initial={view.settings.modelProviders?.[n] ?? { set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} onDelete={() => deleteProfile(n)} />
                 ))}
                 <NewProfile view={view} onSave={saveProfile} />
               </div>

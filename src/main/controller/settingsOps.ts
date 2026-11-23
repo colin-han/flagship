@@ -3,11 +3,11 @@ import type { ModelProfiles } from '../../shared/modelProfiles'
 import { IPC_PUSH, type ConnectionResult, type CoserProfileInfo, type SettingsView } from '../../shared/ipc'
 import type { SettingsPatch } from '../../shared/types'
 import { normalizeRecentCustomModels, pushRecentCustomModel } from '../../shared/modelName'
-import { configureProfiles, customProfiles, profileNames, resolveProfile, validateCustomProfile, BUILTIN_PROFILES } from '../session/envProfile'
+import { configureProfiles, customProfiles, profileNames, resolveProfile, validateCustomProfile, BUILTIN_PROFILES } from '../session/modelProvider'
 import { listCoserProfiles, readCoserProfile } from '../session/coserImport'
 import { testConnection } from '../session/connectionTest'
 import { SecretStore } from '../session/secretStore'
-import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type EnvProfileMigration } from '../settings'
+import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type ModelProviderMigration } from '../settings'
 import { DEFAULT_WATCHDOG } from '../watchdog'
 import { DEFAULT_TASK_REVIEW_INTERVAL_MIN } from '../project/taskReview'
 import { errMsg } from './constants'
@@ -43,7 +43,7 @@ export class SettingsService {
   private async profileUsage(): Promise<Record<string, string[]>> {
     const usage: Record<string, string[]> = {}
     for (const p of await this.h.store.list()) {
-      for (const s of p.sessions) (usage[s.envProfile] ??= []).push(`${p.slug}/${s.role}`)
+      for (const s of p.sessions) (usage[s.modelProvider] ??= []).push(`${p.slug}/${s.role}`)
     }
     return usage
   }
@@ -92,20 +92,20 @@ export class SettingsService {
         prevModelProfiles = structuredClone(this.h.deps.settings.modelProfiles)
         // 删除被项目引用的 Profile 不拦截：applyModelProfilesChange 会清除引用并让项目回退为不使用（TK-278 设计）
       }
-      if (patch.envProfiles !== undefined) {
-        const next = patch.envProfiles ?? {}
+      if (patch.modelProviders !== undefined) {
+        const next = patch.modelProviders ?? {}
         const usage = await this.profileUsage()
         for (const name of Object.keys(customProfiles())) {
           if (Object.hasOwn(next, name)) continue
           const users = usage[name] ?? []
-          if (users.length > 0) throw new Error(`env profile ${name} 正被会话使用，不能删除：${users.join('、')}`)
+          if (users.length > 0) throw new Error(`Model Provider ${name} 正被会话使用，不能删除：${users.join('、')}`)
         }
       }
       const saved = await saveSettings(this.h.deps.paths.dataDir, patch)
       const live = this.h.deps.settings as Record<string, unknown>
       for (const k of Object.keys(live)) delete live[k]
       Object.assign(live, saved)
-      configureProfiles({ custom: saved.envProfiles ?? {} })
+      configureProfiles({ custom: saved.modelProviders ?? {} })
       // 模型 Profile（TK-278）：删除的项目引用清理 + 运行中会话的「任务完成后自动重启」标记
       if (patch.modelProfiles !== undefined) await this.h.applyModelProfilesChange(prevModelProfiles)
       const view = await this.getSettings()
@@ -127,9 +127,9 @@ export class SettingsService {
 
   /**
    * 迁移历史遗留的不合法 profile 变量名（TK-206）：启动时 loadSettings 已在内存里清理；这里把取出的密钥值写进密钥库
-   * （已有同名密钥不覆盖；密钥库不可用时值直接丢弃，不退回明文），再把清理后的 envProfiles 落盘。日志里没有任何值。
+   * （已有同名密钥不覆盖；密钥库不可用时值直接丢弃，不退回明文），再把清理后的 modelProviders 落盘。日志里没有任何值。
    */
-  async migrateEnvProfiles(m: EnvProfileMigration): Promise<void> {
+  async migrateModelProviders(m: ModelProviderMigration): Promise<void> {
     const existing = this.readSecrets()
     const fresh = Object.fromEntries(Object.entries(m.secrets).filter(([k]) => existing[k] === undefined))
     let stored = 0
@@ -142,7 +142,7 @@ export class SettingsService {
       }
     }
     try {
-      await this.updateSettings({ envProfiles: this.h.deps.settings.envProfiles ?? null })
+      await this.updateSettings({ modelProviders: this.h.deps.settings.modelProviders ?? null })
     } catch (e) {
       console.log(`[设置] 清理 profile 中不合法的变量名后保存失败：${e instanceof Error ? e.message : String(e)}`)
       return
@@ -171,7 +171,7 @@ export class SettingsService {
     }
     if (Object.keys(secrets).length > 0) this.secrets.set(secrets)
     const windows = usesGlmModels(profile.set) ? withGlmContextWindows(this.h.deps.settings.contextWindow) : undefined
-    await this.updateSettings({ envProfiles: { ...this.h.deps.settings.envProfiles, [name]: profile }, ...(windows ? { contextWindow: windows } : {}) })
+    await this.updateSettings({ modelProviders: { ...this.h.deps.settings.modelProviders, [name]: profile }, ...(windows ? { contextWindow: windows } : {}) })
     return { name, secretKeys: profile.secretKeys }
   }
 
@@ -220,7 +220,7 @@ export class SettingsService {
     }
   }
 
-  listEnvProfiles(): string[] {
+  listModelProviders(): string[] {
     return profileNames()
   }
 }

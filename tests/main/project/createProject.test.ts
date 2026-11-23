@@ -198,9 +198,9 @@ describe('createProject', () => {
     expect(reconcile).toHaveBeenCalledTimes(1)
   })
 
-  it('unknown env profile fails before writing anything', async () => {
+  it('unknown Model Provider fails before writing anything', async () => {
     const cfg = project()
-    cfg.sessions = cfg.sessions.map((s) => (s.role === 'reviewer' ? { ...s, envProfile: 'nope' } : s))
+    cfg.sessions = cfg.sessions.map((s) => (s.role === 'reviewer' ? { ...s, modelProvider: 'nope' } : s))
     await expect(createProject(cfg, deps())).rejects.toThrow(/nope/)
     expect(await store.list()).toEqual([])
     expect(await exists(path.join(tmp, 'wts'))).toBe(false)

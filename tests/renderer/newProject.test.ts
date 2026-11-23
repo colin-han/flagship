@@ -4,10 +4,10 @@ import { NEW_PROJECT_HASH } from '../../src/shared/startupIntent'
 import { applyStartupIntent, buildProjectConfig, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
-  { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
-  { role: 'architect', model: 'opus', cwd: 'worktree', envProfile: 'claude-official' },
-  { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
-  { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' }
+  { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
+  { role: 'architect', model: 'opus', cwd: 'worktree', modelProvider: 'claude-official' },
+  { role: 'worker-1', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
+  { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official' }
 ]
 
 const form = {
@@ -29,7 +29,7 @@ describe('buildProjectConfig', () => {
       ['worker-1', 'opus'],
       ['reviewer', 'sonnet']
     ])
-    expect(cfg.sessions.every((s) => s.envProfile === 'claude-official')).toBe(true)
+    expect(cfg.sessions.every((s) => s.modelProvider === 'claude-official')).toBe(true)
     expect(cfg.sessions.map((s) => s.cwd)).toEqual(['repo', 'worktree', 'worktree', 'integration'])
     expect(cfg).toMatchObject({ slug: 'flagship', name: 'Flagship', repoPath: '/repo/flagship', mainBranch: 'develop' })
   })

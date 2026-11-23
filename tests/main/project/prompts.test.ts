@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BUILTIN_PROFILES } from '../../../src/main/session/envProfile'
+import { BUILTIN_PROFILES } from '../../../src/main/session/modelProvider'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import {
   envKeysFor,
@@ -23,8 +23,8 @@ const sessionNames = {
   'worker-2': 'flagship-worker-2',
   reviewer: 'flagship-reviewer'
 }
-const envProfiles = Object.fromEntries(Object.keys(sessionNames).map((r) => [r, 'claude-official']))
-const vars = { slug: 'flagship', sessionNames, mainBranch: 'develop', goal: '做一个**桌面应用**', envProfiles }
+const modelProviders = Object.fromEntries(Object.keys(sessionNames).map((r) => [r, 'claude-official']))
+const vars = { slug: 'flagship', sessionNames, mainBranch: 'develop', goal: '做一个**桌面应用**', modelProviders }
 
 let dir: string | undefined
 afterEach(async () => {
@@ -133,7 +133,7 @@ describe('计划任务（scheduler）提示词（TK-110）', () => {
 
   it('task-manager 与 architect 说明 scheduler_create 并要求创建后告知用户 S-n、cron 含义与下次触发时间', () => {
     for (const role of ['task-manager', 'architect'] as const) {
-      const out = renderPrompt(role, { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+      const out = renderPrompt(role, { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
       expect(out).toContain('scheduler_create')
       expect(out).toContain('下次触发时间')
       expect(out).toContain('message_to_user')
@@ -157,7 +157,7 @@ describe('任务依赖提示词（TK-127）', () => {
   it('worker 只确认 app 派来的任务；task-manager 维护 dependsOn；architect 用 dependsOn 写依赖，依赖未满足不派单', () => {
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('app 按规则派单')
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(tm).toContain('dependsOn')
     expect(tm).toContain('依赖维护')
     const arch = renderPrompt('architect', vars)
@@ -167,7 +167,7 @@ describe('任务依赖提示词（TK-127）', () => {
 
 describe('task-manager 调度静默（TK-139）', () => {
   it('D-32：task-manager 不再派单，只在用户指示时调整任务；走查时补 dependsOn', () => {
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(tm).toContain('你**不派单**')
     expect(tm).toContain('P0 任务长时间没人接')
     expect(tm).toContain('补上')
@@ -216,7 +216,7 @@ describe('调整 watcher / scheduler 的提示词（TK-149）', () => {
 })
 
 describe('watcher 提示词（TK-120）', () => {
-  const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, envProfiles: { ...envProfiles, mon: 'claude-official' }, watcherRoles: ['mon'] }
+  const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, modelProviders: { ...modelProviders, mon: 'claude-official' }, watcherRoles: ['mon'] }
 
   it('watcher 角色渲染 watcher.md：只处理 [flagship-watch] 批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
     const out = renderPrompt('mon', wVars)
@@ -255,15 +255,15 @@ describe('env self-check keys (R19)', () => {
     expect(rendered).toHaveLength(expected.size)
     expect(rendered).toContain('AWS_BEARER_TOKEN_BEDROCK')
     expect(rendered).toContain('CLAUDE_CODE_OAUTH_TOKEN')
-    expect(envKeysFor('worker-1', envProfiles)).toEqual(rendered)
+    expect(envKeysFor('worker-1', modelProviders)).toEqual(rendered)
     expect(out).not.toContain("grep -E '^(ANTHROPIC")
   })
 
-  it('unknown or missing env profile throws', () => {
-    expect(() => renderPrompt('triage', { ...vars, envProfiles: { ...envProfiles, triage: 'nope' } })).toThrow(/nope/)
-    const { triage: _t, ...rest } = envProfiles
+  it('unknown or missing Model Provider throws', () => {
+    expect(() => renderPrompt('triage', { ...vars, modelProviders: { ...modelProviders, triage: 'nope' } })).toThrow(/nope/)
+    const { triage: _t, ...rest } = modelProviders
     void _t
-    expect(() => renderPrompt('triage', { ...vars, envProfiles: rest })).toThrow(/env profile/)
+    expect(() => renderPrompt('triage', { ...vars, modelProviders: rest })).toThrow(/Model Provider/)
   })
 })
 
@@ -393,7 +393,7 @@ describe('memory (TK-34)', () => {
 })
 
 describe('例行走查与冲突裁决 (TK-33)', () => {
-  const tmVars = { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }
+  const tmVars = { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } }
 
   it('task-manager：走查步骤、五类冲突、上报格式、不自己改任务、不重复上报、无冲突不打扰', () => {
     const out = renderPrompt('task-manager', tmVars)
@@ -426,7 +426,7 @@ describe('例行走查与冲突裁决 (TK-33)', () => {
 })
 
 describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
-  const tmVars = { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }
+  const tmVars = { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } }
 
   it('triage：明确的小改动 → task-manager 建任务；判别三条件、正反例；拿不准 → architect', () => {
     const out = renderPrompt('triage', tmVars)
@@ -545,13 +545,13 @@ describe('message_to_user / question_to_user (TK-30)', () => {
       expect(lines).toHaveLength(1)
       expect(lines[0]).toContain('已废弃')
     }
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(tm.split('\n').filter((l) => l.includes('post_to_user'))).toHaveLength(1)
   })
 
   it('reviewer 集成目录异常用 message_to_user 报告；task-manager 含糊指令用 question_to_user 问清楚', () => {
     expect(renderPrompt('reviewer', vars)).toContain('`message_to_user` 报告（目录')
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(tm).toContain('用 `question_to_user` 向用户问清楚')
   })
 })
@@ -581,7 +581,7 @@ describe('自定义名 worker（D-32：没有专长与取任务范围）', () =>
   const customVars = {
     ...vars,
     sessionNames: { ...sessionNames, 'ui-worker': 'flagship-ui-worker' },
-    envProfiles: { ...envProfiles, 'ui-worker': 'claude-official' },
+    modelProviders: { ...modelProviders, 'ui-worker': 'claude-official' },
     workerRoles: ['worker-1', 'worker-2', 'ui-worker']
   }
 
@@ -624,7 +624,7 @@ describe('任务派单 (D-32 / D-40)', () => {
     expect(architect).not.toMatch(/complexity|clarity|expedite/)
     expect(renderPrompt('worker-1', vars)).toContain('task_escalate(id, reason, level?)')
     expect(architect).toContain('不要逐个通知 worker，也不要预排顺序队列')
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(tm).toContain('你**不派单**')
     expect(tm).not.toContain('worker=""')
   })
@@ -632,7 +632,7 @@ describe('任务派单 (D-32 / D-40)', () => {
 
 describe('task-manager (TK-11)', () => {
   const withTm = { ...sessionNames, 'task-manager': 'flagship-task-manager' }
-  const tmVars = { ...vars, sessionNames: withTm, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } }
+  const tmVars = { ...vars, sessionNames: withTm, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } }
 
   it('渲染 task-manager 提示词：职责、不做的事、转 architect', () => {
     const out = renderPrompt('task-manager', tmVars)
@@ -807,7 +807,7 @@ describe('项目级附加提示词 (TK-44)', () => {
     expect(arch).not.toContain('REVIEWER-RULE')
     // 自定义名的 worker（workerRoles 里声明）：拿到 worker 与自己角色名的附加提示词
     const names = { ...sessionNames, 'ui-worker': 'flagship-ui-worker' }
-    const ui = renderPrompt('ui-worker', { ...withExtra, sessionNames: names, envProfiles: { ...envProfiles, 'ui-worker': 'claude-official' }, workerRoles: ['worker-1', 'ui-worker'] })
+    const ui = renderPrompt('ui-worker', { ...withExtra, sessionNames: names, modelProviders: { ...modelProviders, 'ui-worker': 'claude-official' }, workerRoles: ['worker-1', 'ui-worker'] })
     expect(ui).toContain('WORKER-RULE')
     expect(ui).toContain('UI-RULE')
     expect(ui).not.toContain('REVIEWER-RULE')
@@ -842,7 +842,7 @@ describe('任务暂停 / 释放（TK-88）', () => {
     const w = renderPrompt('worker-1', vars)
     expect(w).toContain('沿用已有分支')
     expect(w).toContain('git merge develop')
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(tm).toContain('task_update(id, status="todo", note="<原因>", notBefore=')
     expect(tm).toContain('有 `notBefore` 时此前不会被派发')
   })
@@ -850,7 +850,7 @@ describe('任务暂停 / 释放（TK-88）', () => {
 
 describe('提示词版本 (TK-55)', () => {
   it('增删 worker 不改变其他角色的提示词版本（提示词不内嵌团队名单）', () => {
-    const withW3 = { ...vars, sessionNames: { ...sessionNames, 'worker-3': 'flagship-worker-3' }, envProfiles: { ...envProfiles, 'worker-3': 'claude-official' }, workerRoles: ['worker-1', 'worker-2', 'worker-3'] }
+    const withW3 = { ...vars, sessionNames: { ...sessionNames, 'worker-3': 'flagship-worker-3' }, modelProviders: { ...modelProviders, 'worker-3': 'claude-official' }, workerRoles: ['worker-1', 'worker-2', 'worker-3'] }
     const base = { ...vars, workerRoles: ['worker-1', 'worker-2'] }
     for (const role of ['triage', 'architect', 'reviewer', 'worker-1', 'worker-2']) {
       expect(promptVersionOf(renderPrompt(role, withW3))).toBe(promptVersionOf(renderPrompt(role, base)))
@@ -901,7 +901,7 @@ describe('重启会话的提示词 (TK-61)', () => {
   })
 
   it('task-manager：先 worker_list 看忙闲；有忙碌会话且用户没说清时 question_to_user 询问；onlyIdle；自己最后重启先汇报', () => {
-    const out = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const out = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(out).toContain('## 重启会话')
     expect(out).toContain('session_restart(names, onlyIdle?)')
     expect(out).toContain('先 `agent_list()` / `worker_list()` 看各会话的忙闲')
@@ -917,7 +917,7 @@ describe('重启会话的提示词 (TK-61)', () => {
 
 describe('暂停任务必须释放（TK-146）', () => {
   it('architect / task-manager / worker 都写明禁止"暂停但保持 in_progress"，并要求 status=todo + notBefore', () => {
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     for (const out of [renderPrompt('architect', vars), renderPrompt('worker-1', vars), tm]) {
       expect(out).toContain('暂停但保持 in_progress')
       expect(out).toContain('notBefore')
@@ -936,7 +936,7 @@ describe('triage 回复引用（TK-147）', () => {
 
 describe('任务挂起 blocked 提示词（TK-159）', () => {
   it('architect / task-manager / worker 都说明 blocked + waitFor；task-manager 不派挂起任务；worker 等外部决定时挂起自己的任务', () => {
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     for (const out of [renderPrompt('architect', vars), renderPrompt('worker-1', vars), tm]) {
       expect(out).toContain('status="blocked"')
       expect(out).toContain('waitFor')
@@ -973,7 +973,7 @@ describe('违背用户决定才打回、提交前核对最新补充（TK-160）'
 
 describe('路线图阶段 phase 提示词（TK-182）', () => {
   it('architect：拆解时归阶段、收尾写总结并同步 roadmap；task-manager：planned 阶段不派（P0 例外）；worker：不能认领未来阶段（P0 例外）', () => {
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     const architect = renderPrompt('architect', vars)
     expect(architect).toContain('phase_create')
     expect(architect).toContain('docs/requirements/roadmap.md')
@@ -998,7 +998,7 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
   })
 
   it('建阶段时已有任务必须归属：architect / task-manager 提示词与 common 的 tasks 参数（TK-231）', () => {
-    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, envProfiles: { ...envProfiles, 'task-manager': 'claude-official' } })
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     const architect = renderPrompt('architect', vars)
     expect(architect).toContain('tasks=[')
     expect(architect).toContain('阶段正文')

@@ -88,7 +88,7 @@ describe('buildPatch', () => {
   })
 })
 
-describe('env profile 文本', () => {
+describe('Model Provider 文本', () => {
   it('文本 ⇄ profile 往返；忽略空行与注释', () => {
     const p = { set: { A: '1', B: 'x=y' }, clear: ['C'], secretKeys: ['T'] }
     expect(parseProfileText(profileToText(p))).toEqual({ profile: p })

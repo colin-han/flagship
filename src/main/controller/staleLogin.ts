@@ -1,4 +1,4 @@
-import { resolveProfile } from '../session/envProfile'
+import { resolveProfile } from '../session/modelProvider'
 import type { LoginAction, LoginView } from '../../shared/login'
 import { STALE_CHECK_MS, errMsg } from './constants'
 import type { WindowId } from './types'
@@ -52,7 +52,7 @@ export class StaleLoginService {
     const cli = this.h.cli()
     if (!cli.probe) return { ok: true }
     const resolved = resolveProfile(profile)
-    if (!resolved) return { ok: false, detail: `未知的 env profile：${profile}` }
+    if (!resolved) return { ok: false, detail: `未知的 Model Provider：${profile}` }
     return cli.probe(resolved)
   }
 

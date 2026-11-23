@@ -51,10 +51,10 @@ const project = (over: Partial<ProjectConfig> = {}): ProjectConfig => ({
   goal: '',
   worktreeRoot: wtRoot,
   sessions: [
-    { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
-    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'worker-2', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' }
+    { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
+    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
+    { role: 'worker-2', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
+    { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official' }
   ],
   ...over
 })

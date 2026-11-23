@@ -53,7 +53,7 @@ const session = (cwd: SessionConfig['cwd'], role = 'architect'): SessionConfig =
   role,
   model: 'm',
   cwd,
-  envProfile: 'default'
+  modelProvider: 'default'
 })
 
 describe('assertRepoAndBranch', () => {

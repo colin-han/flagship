@@ -524,7 +524,7 @@ function NewWorkerForm(): React.JSX.Element {
     try {
       await window.flagship.addWorker({
         model: v.model,
-        envProfile: v.envProfile,
+        modelProvider: v.modelProvider,
         ...(v.name ? { name: v.name } : {}),
         ...(v.tier ? { tier: v.tier } : {}),
         ...(v.contextLimit ? { contextLimit: v.contextLimit } : {}),
@@ -541,7 +541,7 @@ function NewWorkerForm(): React.JSX.Element {
     <div className="drawer-scroll">
       <p className="hint">新增 worker 会创建它的 worktree（<span className="mono">&lt;worktreeRoot&gt;/&lt;名字&gt;</span>）并启动会话。</p>
       <WorkerConfigForm
-        initial={{ model: defaultModel, envProfile: 'claude-official' }}
+        initial={{ model: defaultModel, modelProvider: 'claude-official' }}
         submitLabel="新增并启动"
         busy={busy}
         nameMode={{ existingRoles }}
@@ -585,7 +585,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
     try {
       const patch = {
         ...(v.model !== config?.model ? { model: v.model } : {}),
-        ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {}),
+        ...(v.modelProvider !== config?.modelProvider ? { modelProvider: v.modelProvider } : {}),
         ...(hasTier && (v.tier ?? null) !== (config?.tier ?? null) ? { tier: v.tier ?? null } : {}),
         ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {}),
         // 绑定槽位（TK-278）：null = 清除绑定（写死模型）
@@ -665,10 +665,10 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
               模型与运行 <EffectTag kind="restart" />
             </h4>
             <WorkerConfigForm
-              key={`${config.model}|${config.envProfile}|${config.tier ?? ''}|${config.contextLimit ?? ''}|${config.profileSlot ?? ''}`}
+              key={`${config.model}|${config.modelProvider}|${config.tier ?? ''}|${config.contextLimit ?? ''}|${config.profileSlot ?? ''}`}
               initial={{
                 model: config.model,
-                envProfile: config.envProfile,
+                modelProvider: config.modelProvider,
                 ...(config.tier ? { tier: config.tier } : {}),
                 ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}),
                 ...(config.profileSlot ? { profileSlot: config.profileSlot } : {})
@@ -681,7 +681,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
             />
             {pendingRestart ? (
               <div className="hint">
-                配置已保存，会话正在运行，重启后生效；改了模型 / env profile 时，重启会以新会话启动、丢弃旧上下文（名下有进行中任务则等任务结束后再换）。{' '}
+                配置已保存，会话正在运行，重启后生效；改了模型 / Model Provider 时，重启会以新会话启动、丢弃旧上下文（名下有进行中任务则等任务结束后再换）。{' '}
                 <button
                   type="button"
                   className="btn small"

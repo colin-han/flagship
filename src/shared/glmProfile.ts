@@ -1,4 +1,4 @@
-import type { CustomEnvProfile } from './types'
+import type { CustomModelProvider } from './types'
 
 /** 智谱 GLM 的 Anthropic 兼容端点（TK-189）：国内为默认。 */
 export const GLM_ENDPOINTS = {
@@ -33,7 +33,7 @@ export const GLM_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
 const GLM_CLEAR = ['ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_OAUTH_TOKEN']
 
 /** "智谱 GLM" 预置模板：非敏感 env + 模型映射 + 密钥变量名。 */
-export function glmProfileTemplate(endpoint: GlmEndpoint = 'cn'): CustomEnvProfile {
+export function glmProfileTemplate(endpoint: GlmEndpoint = 'cn'): CustomModelProvider {
   return {
     set: {
       ANTHROPIC_BASE_URL: GLM_ENDPOINTS[endpoint].baseUrl,

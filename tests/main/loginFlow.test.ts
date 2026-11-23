@@ -147,7 +147,7 @@ describe('检测与确认框', () => {
     expect(h.logs.filter((l) => l.level === 'error')).toHaveLength(2) // 每个会话只记一次
   })
 
-  it('按 env profile 分组：不同 profile 各自独立的流程', () => {
+  it('按 Model Provider 分组：不同 profile 各自独立的流程', () => {
     const h = setup([s('triage', 'claude-official'), s('worker-1', 'my-proxy')])
     h.flow.onOutput('p-triage', ERR)
     h.flow.onOutput('p-worker-1', ERR)

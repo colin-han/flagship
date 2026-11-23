@@ -24,7 +24,7 @@ export interface ContextLimitInput {
   configured: string
   /** transcript 里的真实模型 id（TK-89）；有则优先用它判断官方 / 第三方 */
   actual?: string
-  /** 会话的 env profile 是否官方（没有指向第三方 base URL）；缺省视为官方 */
+  /** 会话的 Model Provider 是否官方（没有指向第三方 base URL）；缺省视为官方 */
   officialProfile?: boolean
 }
 
@@ -238,7 +238,7 @@ export interface ContextMonitorDeps {
   windows?: ContextWindows
   now?: () => number
   /** 写回会话运行时状态（undefined = 清除） */
-  /** 会话的 env profile 是否官方（缺省视为官方） */
+  /** 会话的 Model Provider 是否官方（缺省视为官方） */
   officialProfile?: (session: SessionRuntime) => boolean
   /** 会话配置的 contextLimit（TK-95）；有则占用百分比按它计算（不超过模型窗口） */
   configuredLimit?: (session: SessionRuntime) => number | undefined

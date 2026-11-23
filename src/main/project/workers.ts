@@ -8,7 +8,7 @@ export const WORKER_ROLE_RE = DEFAULT_WORKER_RE
 
 export interface SessionPatch {
   model?: string
-  envProfile?: string
+  modelProvider?: string
   /** worker 模型档位；null = 清除（回到按模型自动推断） */
   tier?: WorkerTier | null
   /** context 上限（tokens）；null = 清除（不限制） */
@@ -24,7 +24,7 @@ export function applySessionPatch(s: SessionConfig, patch: SessionPatch): Sessio
   const next: SessionConfig = {
     ...s,
     ...(patch.model !== undefined ? { model: patch.model } : {}),
-    ...(patch.envProfile !== undefined ? { envProfile: patch.envProfile } : {})
+    ...(patch.modelProvider !== undefined ? { modelProvider: patch.modelProvider } : {})
   }
   if (patch.tier === null) delete next.tier
   else if (patch.tier !== undefined) next.tier = patch.tier

@@ -3,8 +3,8 @@ import { execLabel, recordExec } from '../execStats'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { AgentListEntry } from '../../shared/types'
-import type { EnvProfile } from '../../shared/types'
-import { buildSettings, buildStartArgs, cleanEnv, type StartSpec } from './envProfile'
+import type { ModelProvider } from '../../shared/types'
+import { buildSettings, buildStartArgs, cleanEnv, type StartSpec } from './modelProvider'
 
 export type ExecFn = (
   cmd: string,
@@ -35,7 +35,7 @@ export interface ClaudeCli {
   stop(idOrName: string): Promise<void>
   listAlive(): Promise<AgentListEntry[]>
   /** 用该 profile 的环境跑一次轻量探测（`claude -p ping`，无副作用），确认凭据有效；缺省的实现视为有效 */
-  probe?(profile: EnvProfile): Promise<{ ok: boolean; detail?: string }>
+  probe?(profile: ModelProvider): Promise<{ ok: boolean; detail?: string }>
 }
 
 export function resolveClaudeBinary(opts: {
