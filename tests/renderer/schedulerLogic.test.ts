@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Scheduler } from '../../src/shared/types'
-import { lastRunSummary, parseRunLog, parseRunLine, relativeToNow, RUN_LOG_VISIBLE, schedulerBadge, cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../../src/renderer/schedulerLogic'
+import { lastRunSummary, parseRunLog, parseRunLine, relativeToNow, RUN_LOG_VISIBLE, schedulerBadge, cronFormatProblem, cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../../src/renderer/schedulerLogic'
 import { detailKindOf, eventRefTarget } from '../../src/renderer/components/labels'
 
 const sc = (id: string, o: Partial<Scheduler> = {}): Scheduler => ({
@@ -95,5 +95,16 @@ describe('摘要卡显示（TK-119）', () => {
     expect(lastRunSummary({}, es)).toEqual({ when: '2026-11-17 09:00', skipped: '还没结束' })
     expect(lastRunSummary({ lastRunAt: '2026-11-15T01:00:00.000Z', lastTaskId: 'TK-9' }, [])).toEqual({ when: '2026-11-15T01:00:00.000Z', taskId: 'TK-9' })
     expect(lastRunSummary({}, [])).toBeUndefined()
+  })
+})
+
+describe('触发规则的 cron 预校验（TK-282，D-52 q3）', () => {
+  it('5 段通过；段数不对 / 空段给出提示；完整校验交给后端', () => {
+    expect(cronFormatProblem('0 9 * * 1-5')).toBeUndefined()
+    expect(cronFormatProblem('*/10 * * * *')).toBeUndefined()
+    expect(cronFormatProblem('0 9 * *')).toContain('5 段')
+    expect(cronFormatProblem('0 9 * * * *')).toContain('5 段')
+    expect(cronFormatProblem('0 9  * *')).toContain('5 段')
+    expect(cronFormatProblem('  0 9 * * *  '.trim())).toBeUndefined()
   })
 })

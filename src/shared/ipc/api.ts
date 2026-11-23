@@ -3,6 +3,7 @@ import type { MisdirectDecisionKind, MisdirectHit } from '../misdirectCheck'
 import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
 import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../watcher'
+import type { SchedulerUpdateInput } from '../scheduler'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
@@ -174,6 +175,8 @@ export interface FlagshipApi {
   setSchedulerEnabled(id: string, enabled: boolean): Promise<Scheduler>
   runSchedulerNow(id: string): Promise<{ taskId?: string; skipped?: string }>
   renameScheduler(id: string, name: string): Promise<Scheduler>
+  /** 修改触发规则（cron / 时区 / 跳过）与任务模板（标题 / 优先级 / 级别 / 正文），cron 非法时抛错；返回更新后的计划任务（含重算的下次触发） */
+  updateScheduler(id: string, patch: SchedulerUpdateInput): Promise<Scheduler>
   archiveScheduler(id: string): Promise<Scheduler>
   /** 加载失败后重试 */
   retryLoading(): Promise<void>

@@ -2,6 +2,7 @@ import type { Phase, PhaseStatus, Scheduler } from '../../shared/types'
 import { phaseSummaryStats, type PhaseSummaryStats } from '../../shared/phases'
 
 import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../../shared/watcher'
+import type { SchedulerUpdateInput } from '../../shared/scheduler'
 import { USER } from './constants'
 import type { WindowId } from './types'
 import type { AppController } from '../appController'
@@ -113,6 +114,11 @@ export class BoardIpcService {
   /** 改名（TK-149）：校验格式 / 唯一 / 不与会话、watcher 重名，由 SchedulerService 负责。 */
   renameScheduler(windowId: WindowId, id: string, name: string): Promise<Scheduler> {
     return this.h.requireBound(windowId).schedulers.update(id, USER, { name })
+  }
+
+  /** 修改触发规则 / 任务模板（TK-282，D-52 q3）：cron 校验与重算下次触发由 SchedulerService 负责。 */
+  updateScheduler(windowId: WindowId, id: string, patch: SchedulerUpdateInput): Promise<Scheduler> {
+    return this.h.requireBound(windowId).schedulers.update(id, USER, patch)
   }
 
   archiveScheduler(windowId: WindowId, id: string): Promise<Scheduler> {
