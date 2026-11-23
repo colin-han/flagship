@@ -63,3 +63,22 @@ export function nextQuestionId(active: readonly Pick<Discussion, 'id' | 'status'
 export function isNextQuestionKey(e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>): boolean {
   return e.key === 'ArrowDown' && e.shiftKey && !e.altKey && (e.metaKey || e.ctrlKey)
 }
+
+/**
+ * "上一个问题"（TK-287，与 {@link nextQuestionId} 对称）：在右栏显示顺序里，取当前讨论之前的第一个 needs-user（向前找），
+ * 到开头时回到最后一个；当前讨论不是 needs-user 时直接取最后一个；除当前外没有 needs-user 时 undefined。
+ */
+export function prevQuestionId(active: readonly Pick<Discussion, 'id' | 'status'>[], currentId: string): string | undefined {
+  const others = active.filter((d) => d.status === 'needs-user' && d.id !== currentId)
+  const last = others[others.length - 1]?.id
+  if (others.length === 0) return undefined
+  const cur = active.findIndex((d) => d.id === currentId)
+  if (cur < 0 || active[cur]?.status !== 'needs-user') return last
+  const before = active.slice(0, cur).filter((d) => d.status === 'needs-user').pop()
+  return (before ?? others[others.length - 1])?.id
+}
+
+/** 快捷键 Cmd+Shift+↑（Mac 用 ⌘，其他平台兼容 Ctrl），与 {@link isNextQuestionKey} 对称。 */
+export function isPrevQuestionKey(e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>): boolean {
+  return e.key === 'ArrowUp' && e.shiftKey && !e.altKey && (e.metaKey || e.ctrlKey)
+}

@@ -58,7 +58,7 @@ import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
-import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
+import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -88,24 +88,35 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const events = useStore((st) => st.events)
   const openDetail = useStore((st) => st.openDetail)
   const now = useNow()
-  const nextId = useMemo(() => nextQuestionId(splitDiscussions(discussions, events, now).active, d.id), [discussions, events, now, d.id])
+  const questionOrder = useMemo(() => splitDiscussions(discussions, events, now).active, [discussions, events, now])
+  const nextId = useMemo(() => nextQuestionId(questionOrder, d.id), [questionOrder, d.id])
+  const prevId = useMemo(() => prevQuestionId(questionOrder, d.id), [questionOrder, d.id])
 
   // 草稿存在 store（按讨论 id），切换不会丢。
   const gotoNext = useCallback((): void => {
     if (nextId !== undefined) openDetail(nextId)
   }, [nextId, openDetail])
+  const gotoPrev = useCallback((): void => {
+    if (prevId !== undefined) openDetail(prevId)
+  }, [prevId, openDetail])
 
-  // Cmd+Shift+↓：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
+  // Cmd+Shift+↓ / ↑：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.isComposing || !isNextQuestionKey(e)) return
-      e.preventDefault()
-      e.stopPropagation()
-      gotoNext()
+      if (e.isComposing) return
+      if (isNextQuestionKey(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+        gotoNext()
+      } else if (isPrevQuestionKey(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+        gotoPrev()
+      }
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [gotoNext])
+  }, [gotoNext, gotoPrev])
 
   const replyRef = useRef<HTMLTextAreaElement>(null)
   useFocusRequest(d.id, replyRef)
@@ -159,7 +170,13 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
             ))}
           </select>
         </Field>
-        <Field label="下一个">
+        <Field label="切换">
+          <span className="kbd-host">
+            <button type="button" className="btn small" disabled={prevId === undefined} title={prevId === undefined ? '没有其他待回答的问题' : '跳到上一个待回答的问题（⌘⇧↑）'} onClick={gotoPrev}>
+              上一个问题 ⌘⇧↑
+            </button>
+            <KbdHint keys={shortcutKeys('prevQuestion')} className="kbd-hint-above" />
+          </span>
           <span className="kbd-host">
             <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
               下一个问题 ⌘⇧↓

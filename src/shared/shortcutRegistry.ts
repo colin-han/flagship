@@ -33,6 +33,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'timelineSearch', group: '主入口与输入框', keys: '⌘F', desc: '搜索主入口时间线（↩ / ↓ 下一条命中、⇧↩ / ↑ 上一条，Esc 清空）' },
   { id: 'paste', group: '主入口与输入框', keys: '⌘V', desc: '粘贴截图作为图片附件（主入口、讨论回复框、任务留言框）' },
   { id: 'replySend', group: '讨论 / 任务详情', keys: '↩ / ⌘↩', desc: '发送讨论回复 / 任务留言（规则同主入口：单行 ↩ 发送，多行 ⌘↩ 发送）' },
+  { id: 'prevQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↑', desc: '讨论详情：跳到上一个待回答的问题' },
   { id: 'nextQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↓', desc: '讨论详情：跳到下一个待回答的问题' },
   { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板' },
   { id: 'newWindow', group: '窗口与菜单', keys: '⇧⌘N', desc: '新建窗口（直接进入新建项目）', accelerator: 'CmdOrCtrl+Shift+N' },
