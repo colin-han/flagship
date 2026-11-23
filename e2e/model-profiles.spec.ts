@@ -67,7 +67,7 @@ test('项目设置引用 Profile；会话绑定槽位；切换 Profile 后运行
   // 关闭项目设置（Esc）
   await page.keyboard.press('Escape')
   // worker-1 右键 → 设置…（TK-282：唯一配置入口，抽屉内顶部分区标签）
-  const row = page.locator('.session-row', { hasText: 'worker-1' }).first()
+  const row = page.locator('.session-row').filter({ has: page.locator('[data-role="worker-1"]') }).first()
   await row.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '设置…' }).click()
   const drawer = page.locator('[data-testid="detail-drawer"]')
@@ -105,7 +105,7 @@ test('项目设置引用 Profile；会话绑定槽位；切换 Profile 后运行
   await expect(page.locator('[data-testid="model-profiles-msg"]')).toContainText('已保存 性能组')
   await page.getByRole('button', { name: '返回' }).click()
   // 切换生效：重启 worker-1 后，详情头部的模型（配置）变为新槽位模型（休眠会话不标记重启，下次启动自然用新配置）
-  const row1 = page.locator('.session-row', { hasText: 'worker-1' }).first()
+  const row1 = page.locator('.session-row').filter({ has: page.locator('[data-role="worker-1"]') }).first()
   await row1.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '重启', exact: true }).click()
   await row1.click({ button: 'right' })

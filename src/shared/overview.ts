@@ -73,6 +73,8 @@ export interface OverviewProject {
   sessions: OverviewSession[]
   /** 未批准或出错的 watcher */
   watchers: OverviewWatcher[]
+  /** 会话名 → 对外标签 `W-n（显示名）`（只含带编号的会话，D-56）；界面按它显示负责人 / 会话 */
+  labels?: Record<string, string>
   /** Roadmap 阶段（按 sortPhases 排序，不含 archived）；没有阶段为空数组 */
   roadmap: OverviewRoadmapPhase[]
 }
@@ -112,6 +114,8 @@ export interface OverviewInput {
   discussions: readonly Discussion[]
   tasks: readonly Task[]
   sessions: readonly SessionRuntime[]
+  /** 会话名 → 对外标签（见 OverviewProject.labels） */
+  labels?: Readonly<Record<string, string>>
   /** 预期离线的会话名（手动停止 / 已禁用） */
   expectedOffline: ReadonlySet<string>
   watchers: readonly WatcherView[]
@@ -173,7 +177,8 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
     const problem = watcherProblem(w)
     return problem ? [{ name: w.name, problem }] : []
   })
-  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, watchers, roadmap: buildRoadmap(i.phases ?? [], i.tasks) }
+  const labels = i.labels && Object.keys(i.labels).length > 0 ? { labels: { ...i.labels } } : {}
+  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, watchers, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks) }
 }
 
 /** 项目块里需要关注的条目数（等你回答 + 异常），用于排序与标记。 */

@@ -38,6 +38,8 @@ export interface RemoteNeedsUser {
 
 export interface RemoteSession {
   name: string
+  /** 对外标签 `W-n（显示名）`（带编号的会话） */
+  label?: string
   role: string
   status: string
   tier?: 'H' | 'M' | 'L'
@@ -52,7 +54,7 @@ export interface RemoteProject {
   state: 'running' | 'hibernated' | 'closed'
   needsUser: RemoteNeedsUser[]
   sessions: RemoteSession[]
-  active: Array<{ id: string; title: string; status: string; assignee?: string; level?: number }>
+  active: Array<{ id: string; title: string; status: string; assignee?: string; assigneeLabel?: string; level?: number }>
   pendingCount: number
   roadmap: Array<{ id: string; title: string; status: string; finished: number; total: number }>
   watcherAlerts: Array<{ watcher: string; ts: string; text: string }>
