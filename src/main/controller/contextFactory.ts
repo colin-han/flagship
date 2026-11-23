@@ -10,6 +10,7 @@ import { roleGroup } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { setupEnv } from '../git/worktreeSetup'
+import { resolveProfile } from '../session/envProfile'
 
 import { SessionManager } from '../session/sessionManager'
 import { classifyEvent, needsUserCandidate } from '../notifier'
@@ -106,7 +107,16 @@ export class ContextFactory {
       hasActiveTasks: async (sessionName) => (await ctx.board.listTasks()).some((t) => t.assignee === sessionName && OCCUPYING.has(t.status)),
       sessionEnv: this.h.sessionEnv,
       followUserStatusLine: () => this.h.deps.settings.backgroundStatusLine === true,
-      disabledPlugins: () => disabledSessionPlugins(this.h.deps.settings.disabledSessionPlugins)
+      disabledPlugins: () => disabledSessionPlugins(this.h.deps.settings.disabledSessionPlugins),
+      // 模型 Profile（TK-278）：全局 profiles 每次启动时读取；envProfile 存在性按内置 + 自定义 profile 判断
+      modelProfiles: () => this.h.deps.settings.modelProfiles,
+      envProfileExists: (name) => {
+        try {
+          return resolveProfile(name) !== undefined
+        } catch {
+          return false
+        }
+      }
     })
     const bridge = new TriageBridge({
       write: (name, text) => this.h.ptyHub.write(name, text),

@@ -13,6 +13,7 @@ import { attachImages } from './images'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { Discussion, Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
+import { MODEL_SLOTS, type ModelProfiles, type ModelSlot, type ModelSlotSpec } from '../../shared/modelProfiles'
 import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText } from '../../shared/phases'
 import { type BoardStore, slugify, waitingText } from '../store/boardStore'
 import { waitingFor, waitingStatus } from '../../shared/blocked'
@@ -63,6 +64,16 @@ export interface ToolContext {
   attachmentsDir?: string
   /** 当前项目 slug（TK-178，misdirect_log 记录 current 用） */
   currentSlug?: string
+  /** 全局模型 Profile 与本项目的引用（TK-278）；缺省时相关工具不可用 */
+  modelProfiles?: () => { profiles: ModelProfiles; projectProfile: string | undefined }
+  /** 新建 / 覆盖一个模型 Profile（main：经 updateSettings 落盘并让运行中会话标记重启） */
+  setModelProfile?: (name: string, slots: Record<ModelSlot, ModelSlotSpec>) => Promise<string>
+  /** 删除模型 Profile（main：清除项目引用并落盘） */
+  deleteModelProfile?: (name: string) => Promise<string>
+  /** 设置本项目引用的模型 Profile（null = 不使用） */
+  setProjectModelProfile?: (name: string | null) => Promise<string>
+  /** 设置会话绑定的 Profile 槽位（null = 写死模型） */
+  setSessionSlot?: (role: string, slot: ModelSlot | null) => Promise<string>
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -247,6 +258,97 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           return { name, model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), tier: workerTier(s, customProfiles()[s.envProfile]?.set), ...(s.disabled ? { disabled: s.disabled } : {}) }
         })
         return workerListText(workers, runtimes, tasks, ctx.autoRestartStale?.() ?? true)
+      })
+  )
+
+  // ---- 模型 Profile（TK-278）----
+
+  /** 配置类工具只开放给 architect 与 task-manager（改模型影响所有会话）。 */
+  const configCaller = (): string => {
+    const me = callerRole()
+    if (!me || !['architect', 'task-manager'].includes(me)) throw new Error('只有 architect 与 task-manager 可以修改模型 Profile 配置')
+    return me
+  }
+
+  const slotSpecSchema = z.object({ model: z.string().min(1).max(100), envProfile: z.string().max(100).optional() }).strict()
+  const slotsSchema = z.object(Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, slotSpecSchema])) as Record<ModelSlot, typeof slotSpecSchema>)
+
+  server.registerTool(
+    'profile_list',
+    { description: '列出全局模型 Profile（TK-278）：每个 Profile 的 6 个槽位（模型 + 可选 envProfile）与本项目引用的 Profile。所有角色可读', inputSchema: {} },
+    () =>
+      guarded(async () => {
+        if (!ctx.modelProfiles) throw new Error('当前环境不支持模型 Profile')
+        const { profiles, projectProfile } = ctx.modelProfiles()
+        const names = Object.keys(profiles)
+        if (names.length === 0) return '还没有模型 Profile（设置页或 profile_set 可创建）'
+        return [
+          ...names.map((n) =>
+            MODEL_SLOTS.map((slot) => {
+              const spec = profiles[n][slot]
+              return `${slot}=${spec.model}${spec.envProfile ? `@${spec.envProfile}` : ''}`
+            }).join('，')
+          ).map((line, i) => `${names[i]}${names[i] === projectProfile ? '（本项目引用）' : ''}：${line}`),
+          `本项目引用：${projectProfile ?? '（不使用）'}`
+        ].join('\n')
+      })
+  )
+
+  server.registerTool(
+    'profile_set',
+    {
+      description:
+        '新建或覆盖一个模型 Profile（TK-278；仅 architect 与 task-manager）：slots 的 6 个槽位（plan / triage / reviewer / worker-high / worker-middle / worker-low）各给 { model, envProfile? }。model 为模型别名（opus / sonnet…）或完整 id；envProfile 可选（该槽位使用的环境变量组名，缺省沿用会话自身配置）。保存后引用它的项目里绑定槽位的运行中会话会在当前任务完成后自动应用并重启',
+      inputSchema: { name: z.string().min(1).max(100), slots: slotsSchema }
+    },
+    ({ name, slots }) =>
+      guarded(async () => {
+        configCaller()
+        if (!ctx.setModelProfile) throw new Error('当前环境不支持模型 Profile')
+        return await ctx.setModelProfile(name.trim(), slots as Record<ModelSlot, ModelSlotSpec>)
+      })
+  )
+
+  server.registerTool(
+    'profile_delete',
+    {
+      description: '删除一个模型 Profile（TK-278；仅 architect 与 task-manager）：引用它的项目回退为不使用（时间线有提示），绑定槽位的会话回退到自带模型',
+      inputSchema: { name: z.string().min(1).max(100) }
+    },
+    ({ name }) =>
+      guarded(async () => {
+        configCaller()
+        if (!ctx.deleteModelProfile) throw new Error('当前环境不支持模型 Profile')
+        return await ctx.deleteModelProfile(name.trim())
+      })
+  )
+
+  server.registerTool(
+    'project_profile_set',
+    {
+      description: '设置本项目引用的模型 Profile（TK-278；仅 architect 与 task-manager）：name 为 null 或空串 = 不使用（所有会话按各自配置运行）',
+      inputSchema: { name: z.string().max(100).nullable() }
+    },
+    ({ name }) =>
+      guarded(async () => {
+        configCaller()
+        if (!ctx.setProjectModelProfile) throw new Error('当前环境不支持模型 Profile')
+        return await ctx.setProjectModelProfile(name === null || name.trim() === '' ? null : name.trim())
+      })
+  )
+
+  server.registerTool(
+    'session_slot_set',
+    {
+      description:
+        '设置会话绑定的模型 Profile 槽位（TK-278；仅 architect 与 task-manager）：slot 取 plan / triage / reviewer / worker-high / worker-middle / worker-low，null = 写死模型（不跟随 Profile）。绑定 worker-* 槽位的 worker 档位由槽位直接决定（H/M/L）。运行中的会话在有效配置变化后于当前任务完成时自动应用并重启',
+      inputSchema: { role: z.string().min(1), slot: z.enum(MODEL_SLOTS).nullable() }
+    },
+    ({ role, slot }) =>
+      guarded(async () => {
+        configCaller()
+        if (!ctx.setSessionSlot) throw new Error('当前环境不支持模型 Profile')
+        return await ctx.setSessionSlot(role, slot)
       })
   )
 

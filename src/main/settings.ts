@@ -5,6 +5,7 @@ import type { AppSettings, CustomEnvProfile, SettingsPatch, WatchdogThresholds }
 import { PLUGIN_ID_RE } from '../shared/sessionPlugins'
 import { sanitizeEnvNameList } from '../shared/envNames'
 import { normalizeRecentCustomModels } from '../shared/modelName'
+import { normalizeModelProfiles } from '../shared/modelProfiles'
 import { validateCustomProfile } from './session/envProfile'
 import { writeFileAtomic } from './store/atomicFile'
 import { DEFAULT_WATCHDOG } from './watchdog'
@@ -186,7 +187,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, modelProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -269,7 +270,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     dispatch: parseDispatch(dispatch, file),
     terminal: parseTerminal(terminal, file),
     envProfiles: parseEnvProfiles(envProfiles, file),
-    sessionEnv: parseSessionEnv(sessionEnv, file)
+    sessionEnv: parseSessionEnv(sessionEnv, file),
+    // 模型 Profile（TK-278）：加载时整体校验，不合法直接报错（配置损坏应让用户看到，而不是静默回退）
+    modelProfiles: modelProfiles === undefined ? undefined : normalizeModelProfiles(modelProfiles, `${file} 中 modelProfiles`)
   } as AppSettings
 }
 
@@ -395,6 +398,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   recentCustomModels: 'immediate',
   terminal: 'immediate',
   envProfiles: 'sessions',
+  modelProfiles: 'sessions',
   // 登录 shell 环境与 sessionEnv 只在 app 启动时合并一次
   sessionEnv: 'restart-app'
 }

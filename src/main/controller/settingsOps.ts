@@ -1,4 +1,5 @@
 import { usesGlmModels, withGlmContextWindows } from '../../shared/glmProfile'
+import type { ModelProfiles } from '../../shared/modelProfiles'
 import { IPC_PUSH, type ConnectionResult, type CoserProfileInfo, type SettingsView } from '../../shared/ipc'
 import type { SettingsPatch } from '../../shared/types'
 import { normalizeRecentCustomModels, pushRecentCustomModel } from '../../shared/modelName'
@@ -13,7 +14,7 @@ import { errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** SettingsService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SettingsServiceHost = Pick<AppController, 'deps' | 'sleepGuard' | 'store'>
+export type SettingsServiceHost = Pick<AppController, 'applyModelProfilesChange' | 'deps' | 'sleepGuard' | 'store'>
 
 /** 设置页（D5）与密钥库读取 */
 export class SettingsService {
@@ -47,6 +48,15 @@ export class SettingsService {
     return usage
   }
 
+  /** 模型 Profile 名 → 引用它的项目 slug（TK-278），遍历磁盘上的全部项目。 */
+  private async modelProfileUsage(): Promise<Record<string, string[]>> {
+    const usage: Record<string, string[]> = {}
+    for (const p of await this.h.store.list()) {
+      if (p.modelProfile !== undefined) (usage[p.modelProfile] ??= []).push(p.slug)
+    }
+    return usage
+  }
+
   async getSettings(): Promise<SettingsView> {
     return {
       settings: structuredClone(this.h.deps.settings),
@@ -66,7 +76,8 @@ export class SettingsService {
       secretKeys: this.secrets.keys(),
       secretStorageAvailable: this.secrets.available(),
       builtinProfiles: Object.keys(BUILTIN_PROFILES),
-      profileUsage: await this.profileUsage()
+      profileUsage: await this.profileUsage(),
+      modelProfileUsage: await this.modelProfileUsage()
     }
   }
 
@@ -76,6 +87,11 @@ export class SettingsService {
    */
   updateSettings(patch: SettingsPatch): Promise<SettingsView> {
     const run = async (): Promise<SettingsView> => {
+      let prevModelProfiles: ModelProfiles | undefined
+      if (patch.modelProfiles !== undefined) {
+        prevModelProfiles = structuredClone(this.h.deps.settings.modelProfiles)
+        // 删除被项目引用的 Profile 不拦截：applyModelProfilesChange 会清除引用并让项目回退为不使用（TK-278 设计）
+      }
       if (patch.envProfiles !== undefined) {
         const next = patch.envProfiles ?? {}
         const usage = await this.profileUsage()
@@ -90,6 +106,8 @@ export class SettingsService {
       for (const k of Object.keys(live)) delete live[k]
       Object.assign(live, saved)
       configureProfiles({ custom: saved.envProfiles ?? {} })
+      // 模型 Profile（TK-278）：删除的项目引用清理 + 运行中会话的「任务完成后自动重启」标记
+      if (patch.modelProfiles !== undefined) await this.h.applyModelProfilesChange(prevModelProfiles)
       const view = await this.getSettings()
       this.h.deps.host.broadcast(IPC_PUSH.settingsChanged, view)
       void this.h.sleepGuard.refresh() // 开关 / 阈值可能变了
