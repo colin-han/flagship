@@ -18,7 +18,7 @@ export const PROXY_KEYS = [
   'all_proxy'
 ] as const
 
-/** 注入到每个会话 `--settings` env 的固定键（不属于 env profile，不参与 hello 自检的 clear 判断）。 */
+/** 注入到每个会话 `--settings` env 的固定键（不属于 Model Provider，不参与 hello 自检的 clear 判断）。 */
 export const SESSION_ENV_KEYS: readonly string[] = ['PATH', 'LANG', ...PROXY_KEYS]
 
 export const DEFAULT_LANG = 'en_US.UTF-8'

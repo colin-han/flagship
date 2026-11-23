@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
+import { MultilineHint, useMultilineHint } from './MultilineHint'
 import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { commentDraftKey } from '../commentLogic'
@@ -58,7 +59,7 @@ import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
-import { isNextQuestionKey, nextQuestionId, splitDiscussions } from '../discussionArchive'
+import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -88,26 +89,38 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const events = useStore((st) => st.events)
   const openDetail = useStore((st) => st.openDetail)
   const now = useNow()
-  const nextId = useMemo(() => nextQuestionId(splitDiscussions(discussions, events, now).active, d.id), [discussions, events, now, d.id])
+  const questionOrder = useMemo(() => splitDiscussions(discussions, events, now).active, [discussions, events, now])
+  const nextId = useMemo(() => nextQuestionId(questionOrder, d.id), [questionOrder, d.id])
+  const prevId = useMemo(() => prevQuestionId(questionOrder, d.id), [questionOrder, d.id])
 
   // 草稿存在 store（按讨论 id），切换不会丢。
   const gotoNext = useCallback((): void => {
     if (nextId !== undefined) openDetail(nextId)
   }, [nextId, openDetail])
+  const gotoPrev = useCallback((): void => {
+    if (prevId !== undefined) openDetail(prevId)
+  }, [prevId, openDetail])
 
-  // Cmd+Shift+↓：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
+  // Cmd+Shift+↓ / ↑：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.isComposing || !isNextQuestionKey(e)) return
-      e.preventDefault()
-      e.stopPropagation()
-      gotoNext()
+      if (e.isComposing) return
+      if (isNextQuestionKey(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+        gotoNext()
+      } else if (isPrevQuestionKey(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+        gotoPrev()
+      }
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [gotoNext])
+  }, [gotoNext, gotoPrev])
 
   const replyRef = useRef<HTMLTextAreaElement>(null)
+  const replyHint = useMultilineHint()
   useFocusRequest(d.id, replyRef)
   const att = useDetailAttachments(d.id, draft, setDraft, replyRef)
 
@@ -159,7 +172,13 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
             ))}
           </select>
         </Field>
-        <Field label="下一个">
+        <Field label="切换">
+          <span className="kbd-host">
+            <button type="button" className="btn small" disabled={prevId === undefined} title={prevId === undefined ? '没有其他待回答的问题' : '跳到上一个待回答的问题（⌘⇧↑）'} onClick={gotoPrev}>
+              上一个问题 ⌘⇧↑
+            </button>
+            <KbdHint keys={shortcutKeys('prevQuestion')} className="kbd-hint-above" />
+          </span>
           <span className="kbd-host">
             <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
               下一个问题 ⌘⇧↓
@@ -176,20 +195,24 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
       </div>
       <div className="drawer-reply">
         <AttachmentStrip images={att.images} onRemove={att.remove} />
-        <textarea
-          {...blockingProps}
-          {...att.handlers}
-          ref={replyRef}
-          rows={4}
-          value={draft}
-          placeholder="回复（支持 Markdown，可粘贴图片，Enter 发送，Shift+Enter 换行）"
-          onChange={(e) => att.onTextChange(e.target.value)}
-          onKeyDown={(e) => {
-            const action = composerKeyAction(composerKeyOf(e), false, draft) // 单行 Enter 发送，多行 ⌘/Ctrl+Enter 发送（TK-255）
-            if (action === 'send' || action === 'swallow') e.preventDefault()
-            if (action === 'send') void send()
-          }}
-        />
+        <div className="composer-field">
+          <MultilineHint hint={replyHint} />
+          <textarea
+            {...blockingProps}
+            {...att.handlers}
+            ref={replyRef}
+            rows={4}
+            value={draft}
+            placeholder="回复（支持 Markdown，可粘贴图片，Enter 发送，Shift+Enter 换行）"
+            onChange={(e) => att.onTextChange(e.target.value)}
+            onKeyDown={(e) => {
+              replyHint.noteKey(composerKeyOf(e), draft)
+              const action = composerKeyAction(composerKeyOf(e), false, draft) // 单行 Enter 发送，多行 ⌘/Ctrl+Enter 发送（TK-255）
+              if (action === 'send' || action === 'swallow') e.preventDefault()
+              if (action === 'send') void send()
+            }}
+          />
+        </div>
         <div className="drawer-reply-bar">
           {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
           <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform())} disabled={busy || draft.trim() === ''} onClick={() => void send()}>
@@ -446,6 +469,7 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const blockingProps = useRestartBlocker(`task-comment:${t.id}`, draft.trim() !== '' || busy)
   const open = canComment(t.status)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const commentHint = useMultilineHint()
   useFocusRequest(t.id, inputRef, open)
   const att = useDetailAttachments(key, draft, (text) => setDraftFor(key, text), inputRef)
   if (!open) {
@@ -485,20 +509,24 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   return (
     <div className="drawer-reply">
       <AttachmentStrip images={att.images} onRemove={att.remove} />
-      <textarea
-        {...blockingProps}
-        {...att.handlers}
-        ref={inputRef}
-        rows={3}
-        value={draft}
-        placeholder={t.status === 'todo' ? '留言（任务尚未认领，认领后送达；Enter 发送，Shift+Enter 换行）' : '留言给负责的 worker（Enter 发送，Shift+Enter 换行）'}
-        onChange={(e) => att.onTextChange(e.target.value)}
-        onKeyDown={(e) => {
-          const action = composerKeyAction(composerKeyOf(e), false, draft) // 单行 Enter 发送，多行 ⌘/Ctrl+Enter 发送（TK-255）
-          if (action === 'send' || action === 'swallow') e.preventDefault()
-          if (action === 'send') void send()
-        }}
-      />
+      <div className="composer-field">
+        <MultilineHint hint={commentHint} />
+        <textarea
+          {...blockingProps}
+          {...att.handlers}
+          ref={inputRef}
+          rows={3}
+          value={draft}
+          placeholder={t.status === 'todo' ? '留言（任务尚未认领，认领后送达；Enter 发送，Shift+Enter 换行）' : '留言给负责的 worker（Enter 发送，Shift+Enter 换行）'}
+          onChange={(e) => att.onTextChange(e.target.value)}
+          onKeyDown={(e) => {
+            commentHint.noteKey(composerKeyOf(e), draft)
+            const action = composerKeyAction(composerKeyOf(e), false, draft) // 单行 Enter 发送，多行 ⌘/Ctrl+Enter 发送（TK-255）
+            if (action === 'send' || action === 'swallow') e.preventDefault()
+            if (action === 'send') void send()
+          }}
+        />
+      </div>
       <div className="drawer-reply-bar">
         {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
         <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform(), '留言')} disabled={busy || draft.trim() === ''} onClick={() => void send()}>
@@ -524,7 +552,7 @@ function NewWorkerForm(): React.JSX.Element {
     try {
       await window.flagship.addWorker({
         model: v.model,
-        envProfile: v.envProfile,
+        modelProvider: v.modelProvider,
         ...(v.name ? { name: v.name } : {}),
         ...(v.tier ? { tier: v.tier } : {}),
         ...(v.contextLimit ? { contextLimit: v.contextLimit } : {}),
@@ -541,7 +569,7 @@ function NewWorkerForm(): React.JSX.Element {
     <div className="drawer-scroll">
       <p className="hint">新增 worker 会创建它的 worktree（<span className="mono">&lt;worktreeRoot&gt;/&lt;名字&gt;</span>）并启动会话。</p>
       <WorkerConfigForm
-        initial={{ model: defaultModel, envProfile: 'claude-official' }}
+        initial={{ model: defaultModel, modelProvider: 'claude-official' }}
         submitLabel="新增并启动"
         busy={busy}
         nameMode={{ existingRoles }}
@@ -585,7 +613,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
     try {
       const patch = {
         ...(v.model !== config?.model ? { model: v.model } : {}),
-        ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {}),
+        ...(v.modelProvider !== config?.modelProvider ? { modelProvider: v.modelProvider } : {}),
         ...(hasTier && (v.tier ?? null) !== (config?.tier ?? null) ? { tier: v.tier ?? null } : {}),
         ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {}),
         // 绑定槽位（TK-278）：null = 清除绑定（写死模型）
@@ -665,10 +693,10 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
               模型与运行 <EffectTag kind="restart" />
             </h4>
             <WorkerConfigForm
-              key={`${config.model}|${config.envProfile}|${config.tier ?? ''}|${config.contextLimit ?? ''}|${config.profileSlot ?? ''}`}
+              key={`${config.model}|${config.modelProvider}|${config.tier ?? ''}|${config.contextLimit ?? ''}|${config.profileSlot ?? ''}`}
               initial={{
                 model: config.model,
-                envProfile: config.envProfile,
+                modelProvider: config.modelProvider,
                 ...(config.tier ? { tier: config.tier } : {}),
                 ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}),
                 ...(config.profileSlot ? { profileSlot: config.profileSlot } : {})
@@ -681,7 +709,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
             />
             {pendingRestart ? (
               <div className="hint">
-                配置已保存，会话正在运行，重启后生效；改了模型 / env profile 时，重启会以新会话启动、丢弃旧上下文（名下有进行中任务则等任务结束后再换）。{' '}
+                配置已保存，会话正在运行，重启后生效；改了模型 / Model Provider 时，重启会以新会话启动、丢弃旧上下文（名下有进行中任务则等任务结束后再换）。{' '}
                 <button
                   type="button"
                   className="btn small"

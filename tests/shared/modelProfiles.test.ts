@@ -4,48 +4,50 @@ import { workerTier } from '../../src/shared/dispatchRules'
 
 const PROFILES = {
   性能组: {
-    plan: { model: 'opus' },
-    triage: { model: 'sonnet', envProfile: 'glm' },
-    reviewer: { model: 'opus' },
-    'worker-high': { model: 'opus', envProfile: 'glm' },
-    'worker-middle': { model: 'sonnet' },
-    'worker-low': { model: 'haiku' }
+    plan: { model: 'opus', modelProvider: 'claude-official' },
+    triage: { model: 'sonnet', modelProvider: 'glm' },
+    reviewer: { model: 'opus', modelProvider: 'claude-official' },
+    'worker-high': { model: 'opus', modelProvider: 'glm' },
+    'worker-middle': { model: 'sonnet', modelProvider: 'claude-official' },
+    'worker-low': { model: 'haiku', modelProvider: 'claude-official' }
   }
 }
 
 const exists = (n: string): boolean => n === 'glm' || n === 'claude-official'
 
-const resolve = (s: { profileSlot?: never; model: string; envProfile: string }, projectProfile?: string): ReturnType<typeof resolveSessionRuntime> =>
-  resolveSessionRuntime(s, { profiles: PROFILES as never, projectProfile, envProfileExists: exists })
+const resolve = (s: { profileSlot?: never; model: string; modelProvider: string }, projectProfile?: string): ReturnType<typeof resolveSessionRuntime> =>
+  resolveSessionRuntime(s, { profiles: PROFILES as never, projectProfile, modelProviderExists: exists, defaultModel: 'sonnet' })
 
-describe('resolveSessionRuntime（TK-278）', () => {
-  it('未绑定槽位：按配置原样，无回退说明', () => {
-    expect(resolve({ model: 'haiku', envProfile: 'glm' }, '性能组')).toEqual({ model: 'haiku', envProfile: 'glm' })
-    expect(resolve({ model: 'haiku', envProfile: 'glm' }, undefined)).toEqual({ model: 'haiku', envProfile: 'glm' })
+describe('resolveSessionRuntime（TK-278 / TK-288）', () => {
+  it('未绑定槽位（写死模型）：按配置原样，无回退说明', () => {
+    expect(resolve({ model: 'haiku', modelProvider: 'glm' }, '性能组')).toEqual({ model: 'haiku', modelProvider: 'glm' })
+    expect(resolve({ model: 'haiku', modelProvider: 'glm' }, undefined)).toEqual({ model: 'haiku', modelProvider: 'glm' })
   })
 
-  it('绑定槽位：模型与 envProfile 都按槽位解析', () => {
-    expect(resolve({ profileSlot: 'worker-high' as never, model: 'haiku', envProfile: 'claude-official' }, '性能组')).toEqual({ model: 'opus', envProfile: 'glm' })
-    // 槽位未指定 envProfile：沿用会话自身配置
-    expect(resolve({ profileSlot: 'plan' as never, model: 'haiku', envProfile: 'glm' }, '性能组')).toEqual({ model: 'opus', envProfile: 'glm' })
+  it('绑定槽位：模型与 modelProvider 都取槽位，不再看会话自身的 model / modelProvider', () => {
+    expect(resolve({ profileSlot: 'worker-high' as never, model: 'haiku', modelProvider: 'claude-official' }, '性能组')).toEqual({ model: 'opus', modelProvider: 'glm' })
+    expect(resolve({ profileSlot: 'plan' as never, model: 'haiku', modelProvider: 'glm' }, '性能组')).toEqual({ model: 'opus', modelProvider: 'claude-official' })
   })
 
-  it('回退：项目未引用 / 引用不存在 / 槽位缺模型 → 回退 cfg.model 与自身 envProfile，带说明', () => {
-    const s = { profileSlot: 'plan' as never, model: 'haiku', envProfile: 'glm' }
-    expect(resolve(s, undefined).model).toBe('haiku')
+  it('回退：项目未引用 / 引用不存在 / 槽位缺模型 → 默认模型 + claude-official，带说明', () => {
+    const s = { profileSlot: 'plan' as never, model: 'haiku', modelProvider: 'glm' }
+    expect(resolve(s, undefined)).toMatchObject({ model: 'sonnet', modelProvider: 'claude-official' })
     expect(resolve(s, undefined).fallback).toContain('未引用模型 Profile')
-    expect(resolve(s, '不存在组').model).toBe('haiku')
+    expect(resolve(s, undefined).fallback).toContain('默认模型 sonnet + claude-official')
+    expect(resolve(s, '不存在组')).toMatchObject({ model: 'sonnet', modelProvider: 'claude-official' })
     expect(resolve(s, '不存在组').fallback).toContain('不存在')
-    const empty = { 性能组: { ...PROFILES.性能组, plan: { model: '' } } } as never
-    const r = resolveSessionRuntime(s, { profiles: empty, projectProfile: '性能组', envProfileExists: exists })
-    expect(r.model).toBe('haiku')
+    const empty = { 性能组: { ...PROFILES.性能组, plan: { model: '', modelProvider: 'glm' } } } as never
+    const r = resolveSessionRuntime(s, { profiles: empty, projectProfile: '性能组', modelProviderExists: exists, defaultModel: 'opus' })
+    expect(r).toMatchObject({ model: 'opus', modelProvider: 'claude-official' })
     expect(r.fallback).toContain('缺模型')
   })
 
-  it('槽位引用的 envProfile 不存在：模型生效，envProfile 沿用自身，带说明', () => {
-    const bad = { 性能组: { ...PROFILES.性能组, plan: { model: 'opus', envProfile: 'gone' } } } as never
-    const r = resolveSessionRuntime({ profileSlot: 'plan' as never, model: 'haiku', envProfile: 'glm' }, { profiles: bad, projectProfile: '性能组', envProfileExists: exists })
-    expect(r).toEqual({ model: 'opus', envProfile: 'glm', fallback: '槽位引用的 env profile gone 不存在，沿用会话自身 envProfile' })
+  it('槽位引用的 modelProvider 不存在：整体回退到默认模型 + claude-official，带说明', () => {
+    const bad = { 性能组: { ...PROFILES.性能组, plan: { model: 'opus', modelProvider: 'gone' } } } as never
+    const r = resolveSessionRuntime({ profileSlot: 'plan' as never, model: 'haiku', modelProvider: 'glm' }, { profiles: bad, projectProfile: '性能组', modelProviderExists: exists, defaultModel: 'sonnet' })
+    expect(r.model).toBe('sonnet')
+    expect(r.modelProvider).toBe('claude-official')
+    expect(r.fallback).toContain('Model Provider gone 不存在')
   })
 })
 
@@ -62,25 +64,25 @@ describe('档位由槽位直接决定（TK-278）', () => {
 })
 
 describe('normalizeModelProfiles（写入校验）', () => {
-  const full = (): Record<string, { model: string; envProfile?: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet' }]))
+  const full = (): Record<string, { model: string; modelProvider: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet', modelProvider: 'claude-official' }]))
 
-  it('合法输入规范化：trim 名字、去掉空 envProfile', () => {
-    const raw = { ' 性能组 ': Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: ' sonnet ', envProfile: s === 'plan' ? ' glm ' : '' }])) }
+  it('合法输入规范化：trim 名字、模型名与 modelProvider', () => {
+    const raw = { ' 性能组 ': Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: ' sonnet ', modelProvider: s === 'plan' ? ' glm ' : 'claude-official' }])) }
     const out = normalizeModelProfiles(raw)
     expect(Object.keys(out)).toEqual(['性能组'])
-    expect(out['性能组'].plan).toEqual({ model: 'sonnet', envProfile: 'glm' })
-    expect(out['性能组'].triage).toEqual({ model: 'sonnet' })
+    expect(out['性能组'].plan).toEqual({ model: 'sonnet', modelProvider: 'glm' })
+    expect(out['性能组'].triage).toEqual({ model: 'sonnet', modelProvider: 'claude-official' })
   })
 
-  it('不合法输入抛错：缺槽位、空名、坏模型名、未知槽位、坏 envProfile', () => {
+  it('不合法输入抛错：缺槽位、空名、坏模型名、未知槽位、modelProvider 缺失 / 为空 / 类型不对', () => {
     const missing = full()
     delete (missing as Record<string, unknown>)['reviewer']
     expect(() => normalizeModelProfiles({ 组: missing })).toThrow(/reviewer/)
     expect(() => normalizeModelProfiles({ ' ': full() })).toThrow(/profile 名/)
-    expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: '-bad' } } })).toThrow(/plan.model/)
-    expect(() => normalizeModelProfiles({ 组: { ...full(), extra: { model: 'x' } } as never })).toThrow(/未知槽位/)
-    expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus', envProfile: 3 } } })).toThrow(/envProfile/)
-    // 空串 / 纯空白 = 留空（沿用会话自身配置）
-    expect(normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus', envProfile: ' ' } } })['组'].plan).toEqual({ model: 'opus' })
+    expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: '-bad', modelProvider: 'glm' } } })).toThrow(/plan.model/)
+    expect(() => normalizeModelProfiles({ 组: { ...full(), extra: { model: 'x', modelProvider: 'glm' } } as never })).toThrow(/未知槽位/)
+    expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus', modelProvider: 3 } } as never })).toThrow(/modelProvider/)
+    expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus' } } as never })).toThrow(/plan.modelProvider 必填/)
+    expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus', modelProvider: ' ' } } })).toThrow(/必填/)
   })
 })

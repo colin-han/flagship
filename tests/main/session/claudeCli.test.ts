@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { createClaudeCli, defaultExec, resolveClaudeBinary, type ExecFn } from '../../../src/main/session/claudeCli'
-import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/envProfile'
+import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/modelProvider'
 import { ensureTrusted } from '../../../src/main/session/trust'
 
 const spec: StartSpec = {

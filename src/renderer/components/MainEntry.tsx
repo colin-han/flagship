@@ -5,6 +5,7 @@ import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { answeredForms, parseForm, QUESTION_FORM_KEY } from '@shared/discussionForm'
 import { parseDiscussionBody } from '@shared/discussionLog'
 import { DiscussionForm } from './DiscussionForm'
+import { MultilineHint, useMultilineHint } from './MultilineHint'
 import { useStore } from '../store'
 import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
 import { Markdown } from './Markdown'
@@ -435,6 +436,7 @@ export function MainEntry(): React.JSX.Element {
   const schedulers = useStore((s) => s.schedulers)
   const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
   const taRef = useRef<HTMLTextAreaElement>(null)
+  const multilineHint = useMultilineHint()
   useFocusRequest('main', taRef)
   const [caret, setCaretState] = useState(mainDraft.caret)
   const setCaret = (c: number): void => {
@@ -824,68 +826,72 @@ export function MainEntry(): React.JSX.Element {
         {pasteError ? <div className="composer-error">{pasteError}</div> : null}
         <AttachmentStrip images={images} onRemove={removeImage} />
         {pickerOpen ? <MentionPicker items={matches} active={active} onPick={pick} onHover={setActiveIdx} /> : null}
-        <textarea
-          {...blockingProps}
-          ref={taRef}
-          value={draft}
-          rows={3}
-          onFocus={() => {
-            // 主入口输入框一获得焦点（点击 / ⌘E / Tab / 程序化聚焦）就收起已打开的详情面板（TK-196）；用 getState 读取，不订阅 detailRef
-            const st = useStore.getState()
-            if (shouldCloseDrawerOnMainFocus(st.detailRef)) st.closeDetail()
-          }}
-          placeholder={composerPlaceholder(project?.name)}
-          onPaste={(e) => {
-            const files = Array.from(e.clipboardData.files)
-            if (files.length === 0) return // 纯文本：走默认粘贴
-            e.preventDefault()
-            void takeFiles(files)
-          }}
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes('Files')) e.preventDefault()
-          }}
-          onDrop={(e) => {
-            const files = Array.from(e.dataTransfer.files)
-            if (files.length === 0) return
-            e.preventDefault()
-            void takeFiles(files)
-          }}
-          onChange={(e) => {
-            changeDraft(e.target.value)
-            setCaret(e.target.selectionStart)
-            setPickerDismissed(false)
-            setActiveIdx(0)
-          }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return
-            const action = composerKeyAction(composerKeyOf(e), pickerOpen, draft)
-            if (pickerOpen) {
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault()
-                if (matches.length > 0) setActiveIdx((active + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
-                return
-              }
-              if (action === 'pick') {
-                e.preventDefault()
-                if (matches[active]) pick(matches[active])
-                return
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                setPickerDismissed(true)
-                return
-              }
-            }
-            // 单行模式 Enter 发送；Shift+Enter 换行并进入多行模式，多行模式下 Enter 换行、⌘/Ctrl+Enter 发送（TK-255）
-            if (action === 'send') {
+        <div className="composer-field">
+          <MultilineHint hint={multilineHint} />
+          <textarea
+            {...blockingProps}
+            ref={taRef}
+            value={draft}
+            rows={3}
+            onFocus={() => {
+              // 主入口输入框一获得焦点（点击 / ⌘E / Tab / 程序化聚焦）就收起已打开的详情面板（TK-196）；用 getState 读取，不订阅 detailRef
+              const st = useStore.getState()
+              if (shouldCloseDrawerOnMainFocus(st.detailRef)) st.closeDetail()
+            }}
+            placeholder={composerPlaceholder(project?.name)}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files)
+              if (files.length === 0) return // 纯文本：走默认粘贴
               e.preventDefault()
-              void submit()
-            } else if (action === 'swallow') {
+              void takeFiles(files)
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+            }}
+            onDrop={(e) => {
+              const files = Array.from(e.dataTransfer.files)
+              if (files.length === 0) return
               e.preventDefault()
-            }
-          }}
-        />
+              void takeFiles(files)
+            }}
+            onChange={(e) => {
+              changeDraft(e.target.value)
+              setCaret(e.target.selectionStart)
+              setPickerDismissed(false)
+              setActiveIdx(0)
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              multilineHint.noteKey(composerKeyOf(e), draft)
+              const action = composerKeyAction(composerKeyOf(e), pickerOpen, draft)
+              if (pickerOpen) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  if (matches.length > 0) setActiveIdx((active + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+                  return
+                }
+                if (action === 'pick') {
+                  e.preventDefault()
+                  if (matches[active]) pick(matches[active])
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setPickerDismissed(true)
+                  return
+                }
+              }
+              // 单行模式 Enter 发送；Shift+Enter 换行并进入多行模式，多行模式下 Enter 换行、⌘/Ctrl+Enter 发送（TK-255）
+              if (action === 'send') {
+                e.preventDefault()
+                void submit()
+              } else if (action === 'swallow') {
+                e.preventDefault()
+              }
+            }}
+          />
+        </div>
         <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform())} disabled={sending || !draft.trim()} onClick={() => void submit()}>
           {project ? <ProjectIconView project={project} size={32} /> : null}
           <span className="send-label">

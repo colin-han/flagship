@@ -1,13 +1,15 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SettingEffect } from '../shared/ipc'
-import type { AppSettings, CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '../shared/types'
+import type { AppSettings, CustomModelProvider, SettingsPatch, WatchdogThresholds } from '../shared/types'
 import { PLUGIN_ID_RE } from '../shared/sessionPlugins'
 import { sanitizeEnvNameList } from '../shared/envNames'
 import { normalizeRecentCustomModels } from '../shared/modelName'
 import { normalizeModelProfiles } from '../shared/modelProfiles'
-import { validateCustomProfile } from './session/envProfile'
+import { validateCustomProfile } from './session/modelProvider'
 import { writeFileAtomic } from './store/atomicFile'
+import { backupBeforeMigration, migrateSettingsRaw } from './migrations/modelProviderRename'
+import { migrateSlotProviders, readProjectSlotInfos } from './migrations/slotProvider'
 import { DEFAULT_WATCHDOG } from './watchdog'
 import { DEFAULT_AGENTS_POLL, type AgentsPollIntervals } from './session/agentsPoller'
 
@@ -149,18 +151,18 @@ const stringList = (v: unknown, label: string): string[] => {
   return v as string[]
 }
 
-function parseEnvProfiles(raw: unknown, file: string): Record<string, CustomEnvProfile> | undefined {
+function parseModelProviders(raw: unknown, file: string): Record<string, CustomModelProvider> | undefined {
   if (raw === undefined) return undefined
-  if (!isRecord(raw)) throw new Error(`${file} 中 envProfiles 必须是对象`)
-  const out: Record<string, CustomEnvProfile> = {}
+  if (!isRecord(raw)) throw new Error(`${file} 中 modelProviders 必须是对象`)
+  const out: Record<string, CustomModelProvider> = {}
   for (const [name, p] of Object.entries(raw)) {
-    if (!isRecord(p)) throw new Error(`${file} 中 envProfiles.${name} 必须是对象`)
+    if (!isRecord(p)) throw new Error(`${file} 中 modelProviders.${name} 必须是对象`)
     const set = p['set'] === undefined ? {} : p['set']
-    if (!isRecord(set) || Object.values(set).some((v) => typeof v !== 'string')) throw new Error(`${file} 中 envProfiles.${name}.set 必须是字符串到字符串的对象`)
-    const profile: CustomEnvProfile = {
+    if (!isRecord(set) || Object.values(set).some((v) => typeof v !== 'string')) throw new Error(`${file} 中 modelProviders.${name}.set 必须是字符串到字符串的对象`)
+    const profile: CustomModelProvider = {
       set: set as Record<string, string>,
-      clear: p['clear'] === undefined ? [] : stringList(p['clear'], `${file} 中 envProfiles.${name}.clear`),
-      secretKeys: p['secretKeys'] === undefined ? [] : stringList(p['secretKeys'], `${file} 中 envProfiles.${name}.secretKeys`)
+      clear: p['clear'] === undefined ? [] : stringList(p['clear'], `${file} 中 modelProviders.${name}.clear`),
+      secretKeys: p['secretKeys'] === undefined ? [] : stringList(p['secretKeys'], `${file} 中 modelProviders.${name}.secretKeys`)
     }
     validateCustomProfile(name, profile)
     out[name] = profile
@@ -187,7 +189,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, envProfiles, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, modelProfiles } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, modelProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -269,7 +271,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     terminalAttach: parseTerminalAttach(terminalAttach, file),
     dispatch: parseDispatch(dispatch, file),
     terminal: parseTerminal(terminal, file),
-    envProfiles: parseEnvProfiles(envProfiles, file),
+    modelProviders: parseModelProviders(modelProviders, file),
     sessionEnv: parseSessionEnv(sessionEnv, file),
     // 模型 Profile（TK-278）：加载时整体校验，不合法直接报错（配置损坏应让用户看到，而不是静默回退）
     modelProfiles: modelProfiles === undefined ? undefined : normalizeModelProfiles(modelProfiles, `${file} 中 modelProfiles`)
@@ -294,11 +296,24 @@ function readRaw(dataDir: string): Record<string, unknown> {
     throw new Error(`解析 ${file} 失败（JSON 损坏）：${errMsg(e)}`, { cause: e })
   }
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  return parsed
+  // 数据迁移（先备份再原子改写，幂等）：env profile → Model Provider 改名（TK-285）；槽位 modelProvider 必填（TK-288）
+  const renamed = migrateSettingsRaw(parsed)
+  const slotted = migrateSlotProviders(renamed.raw, readProjectSlotInfos(dataDir))
+  const migrated = slotted.raw
+  if (renamed.changed || slotted.changed) {
+    const backup = backupBeforeMigration(file)
+    const tmp = `${file}.migrating`
+    writeFileSync(tmp, `${JSON.stringify(migrated, null, 2)}\n`)
+    renameSync(tmp, file)
+    if (renamed.changed) console.log(`[迁移] ${file}：envProfiles / envProfile 已迁移为 modelProviders / modelProvider（备份 ${backup}）`)
+    if (slotted.changed) console.log(`[迁移] ${file}：Profile 槽位缺少的 modelProvider 已补全（备份 ${backup}）`)
+    for (const n of slotted.notes) console.warn(`[迁移] ${n}`)
+  }
+  return migrated
 }
 
 /** 历史数据迁移结果（TK-206）：值只在内存里传递，用于写入密钥库，不进日志。 */
-export interface EnvProfileMigration {
+export interface ModelProviderMigration {
   /** 被清理的 profile 名 */
   profiles: string[]
   /** 从不合法的 `KEY=value` 项里取出的密钥值（变量名 → 值，仅来自 secretKeys） */
@@ -308,13 +323,13 @@ export interface EnvProfileMigration {
 }
 
 /**
- * 清理 settings.json 里 envProfiles 的 clear / secretKeys：把 `KEY=value` 之类的不合法项剔除（早期版本在“密钥变量”框误填
+ * 清理 settings.json 里 modelProviders 的 clear / secretKeys：把 `KEY=value` 之类的不合法项剔除（早期版本在“密钥变量”框误填
  * `KEY=token` 时会把整行当变量名存下来）。`KEY=value` 保留 KEY 并把 value 交给调用方写入密钥库；其余丢弃。不修改入参。
  */
-export function sanitizeRawEnvProfiles(raw: Record<string, unknown>): { raw: Record<string, unknown>; migration: EnvProfileMigration | undefined } {
-  const profiles = raw['envProfiles']
+export function sanitizeRawModelProviders(raw: Record<string, unknown>): { raw: Record<string, unknown>; migration: ModelProviderMigration | undefined } {
+  const profiles = raw['modelProviders']
   if (!isRecord(profiles)) return { raw, migration: undefined }
-  const migration: EnvProfileMigration = { profiles: [], secrets: {}, dropped: 0 }
+  const migration: ModelProviderMigration = { profiles: [], secrets: {}, dropped: 0 }
   const out: Record<string, unknown> = {}
   for (const [name, p] of Object.entries(profiles)) {
     if (!isRecord(p) || !Array.isArray(p['secretKeys'] ?? []) || !Array.isArray(p['clear'] ?? [])) {
@@ -337,15 +352,15 @@ export function sanitizeRawEnvProfiles(raw: Record<string, unknown>): { raw: Rec
     Object.assign(migration.secrets, secrets.moved) // clear 里的值不是密钥，直接丢弃
     out[name] = { ...p, clear: clearNames, secretKeys: secrets.names }
   }
-  return migration.profiles.length === 0 ? { raw, migration: undefined } : { raw: { ...raw, envProfiles: out }, migration }
+  return migration.profiles.length === 0 ? { raw, migration: undefined } : { raw: { ...raw, modelProviders: out }, migration }
 }
 
 /**
  * 同步读取 settings.json（启动早期、app ready 之前调用）；不存在返回 {}，格式错误抛出。
- * envProfiles 里历史遗留的不合法变量名会先清理（内存里立即生效），并通过 onMigrate 交给调用方写入密钥库与落盘（TK-206）。
+ * modelProviders 里历史遗留的不合法变量名会先清理（内存里立即生效），并通过 onMigrate 交给调用方写入密钥库与落盘（TK-206）。
  */
-export function loadSettings(dataDir: string, onMigrate?: (m: EnvProfileMigration) => void): AppSettings {
-  const { raw, migration } = sanitizeRawEnvProfiles(readRaw(dataDir))
+export function loadSettings(dataDir: string, onMigrate?: (m: ModelProviderMigration) => void): AppSettings {
+  const { raw, migration } = sanitizeRawModelProviders(readRaw(dataDir))
   if (migration) onMigrate?.(migration)
   return stripUndefined(parseSettings(raw, settingsFile(dataDir)))
 }
@@ -360,7 +375,7 @@ function stripUndefined(s: AppSettings): AppSettings {
  */
 export async function saveSettings(dataDir: string, patch: SettingsPatch): Promise<AppSettings> {
   const file = settingsFile(dataDir)
-  const merged: Record<string, unknown> = { ...sanitizeRawEnvProfiles(readRaw(dataDir)).raw } // 磁盘上历史遗留的不合法项不应阻塞保存
+  const merged: Record<string, unknown> = { ...sanitizeRawModelProviders(readRaw(dataDir)).raw } // 磁盘上历史遗留的不合法项不应阻塞保存
   for (const [k, v] of Object.entries(patch)) {
     if (v === null) delete merged[k]
     else if (v !== undefined) merged[k] = v
@@ -397,7 +412,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   defaultModel: 'immediate',
   recentCustomModels: 'immediate',
   terminal: 'immediate',
-  envProfiles: 'sessions',
+  modelProviders: 'sessions',
   modelProfiles: 'sessions',
   // 登录 shell 环境与 sessionEnv 只在 app 启动时合并一次
   sessionEnv: 'restart-app'

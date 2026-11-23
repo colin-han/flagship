@@ -10,7 +10,7 @@ import { roleGroup } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { setupEnv } from '../git/worktreeSetup'
-import { resolveProfile } from '../session/envProfile'
+import { resolveProfile } from '../session/modelProvider'
 
 import { SessionManager } from '../session/sessionManager'
 import { classifyEvent, needsUserCandidate } from '../notifier'
@@ -108,9 +108,10 @@ export class ContextFactory {
       sessionEnv: this.h.sessionEnv,
       followUserStatusLine: () => this.h.deps.settings.backgroundStatusLine === true,
       disabledPlugins: () => disabledSessionPlugins(this.h.deps.settings.disabledSessionPlugins),
-      // 模型 Profile（TK-278）：全局 profiles 每次启动时读取；envProfile 存在性按内置 + 自定义 profile 判断
+      // 模型 Profile（TK-278）：全局 profiles 每次启动时读取；modelProvider 存在性按内置 + 自定义 profile 判断
       modelProfiles: () => this.h.deps.settings.modelProfiles,
-      envProfileExists: (name) => {
+      defaultModel: () => this.h.deps.settings.defaultModel ?? 'sonnet',
+      modelProviderExists: (name) => {
         try {
           return resolveProfile(name) !== undefined
         } catch {
@@ -130,7 +131,7 @@ export class ContextFactory {
     })
     // 登录流程：先占位，ctx 建好后用闭包引用（回调只会在 ctx 初始化完成后触发）。
     const login = new LoginFlow({
-      listSessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, profile: ctx.cfg.sessions.find((c) => c.role === s.role)?.envProfile ?? '', status: s.status })),
+      listSessions: () => ctx.sessions.list().map((s) => ({ name: s.name, role: s.role, profile: ctx.cfg.sessions.find((c) => c.role === s.role)?.modelProvider ?? '', status: s.status })),
       write: (name, text) => this.h.writeOrQueue(name, text),
       inject: (name, text) => void this.h.injectorFor(ctx, name).enqueueOnce('login-recovered', text),
       probe: (profile) => this.h.probeProfile(profile),

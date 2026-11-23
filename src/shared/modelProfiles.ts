@@ -1,6 +1,6 @@
 /**
  * 模型 Profile（TK-278，docs/requirements/model-profiles.md）：全局多组模型配置，项目引用后一键切换多会话模型。
- * 会话可绑定槽位（跟随 Profile 切换，模型与 envProfile 都按槽位解析）或写死模型（不受影响）。
+ * 会话可绑定槽位（跟随 Profile 切换，模型与 modelProvider 都按槽位解析）或写死模型（不受影响）。
  * 纯类型与解析逻辑，主进程、渲染进程共用；不含任何凭据。
  */
 import type { WorkerTier } from './dispatchRules'
@@ -11,11 +11,16 @@ export type ModelSlot = (typeof MODEL_SLOTS)[number]
 
 export const isModelSlot = (v: unknown): v is ModelSlot => typeof v === 'string' && (MODEL_SLOTS as readonly string[]).includes(v)
 
-/** 一个槽位的规格：模型（别名或完整 id）+ 可选的 envProfile（缺省沿用会话自身的 envProfile，用户 2026-11-22 补充）。 */
+/** 一个槽位的规格：模型（别名或完整 id）+ 必填的 modelProvider（用户 2026-11-23 补充：绑定槽位的会话不再选 provider，由槽位决定）。 */
 export interface ModelSlotSpec {
   model: string
-  envProfile?: string
+  modelProvider: string
 }
+
+/** 新建 Profile 槽位的默认 provider。 */
+export const DEFAULT_SLOT_PROVIDER = 'claude-official'
+/** Profile 无法解析时回退用的 provider（模型回退到 app 默认模型）。 */
+export const FALLBACK_PROVIDER = 'claude-official'
 
 /** profile 名 → 6 个槽位的规格；settings.json 的 `modelProfiles`。 */
 export type ModelProfiles = Record<string, Record<ModelSlot, ModelSlotSpec>>
@@ -42,7 +47,7 @@ export const slotTierLabel = (slot: ModelSlot): string | undefined => {
 const MODEL_NAME_RE = /^[A-Za-z0-9][\w.:[\]-]{0,99}$/
 const PROFILE_NAME_MAX = 100
 
-/** 校验并规范化 modelProfiles（settings.json 加载与界面 / MCP 保存共用）：每组 6 槽位齐全、model 合法、envProfile 可空。不合法抛出带路径的错误。 */
+/** 校验并规范化 modelProfiles（settings.json 加载与界面 / MCP 保存共用）：每组 6 槽位齐全、model 合法、modelProvider 必填。不合法抛出带路径的错误。 */
 export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): ModelProfiles {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error(`${prefix} 必须是对象（profile 名 → 槽位规格）`)
   const out: ModelProfiles = {}
@@ -54,15 +59,13 @@ export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): 
     const filled: Record<ModelSlot, ModelSlotSpec> = {} as Record<ModelSlot, ModelSlotSpec>
     for (const slot of MODEL_SLOTS) {
       const spec = rec[slot]
-      if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) throw new Error(`${prefix}.${name}.${slot} 必须是 { model, envProfile? }`)
+      if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) throw new Error(`${prefix}.${name}.${slot} 必须是 { model, modelProvider }`)
       const model = String((spec as Record<string, unknown>)['model'] ?? '').trim()
       if (!MODEL_NAME_RE.test(model)) throw new Error(`${prefix}.${name}.${slot}.model 不是合法的模型名`)
-      const envRaw = (spec as Record<string, unknown>)['envProfile']
-      // 空串 / 纯空白 / null / undefined = 留空（沿用会话自身配置）；写了别的类型才算不合法
-      const env = typeof envRaw === 'string' && envRaw.trim() !== '' ? envRaw.trim() : undefined
-      if (envRaw !== undefined && envRaw !== null && typeof envRaw !== 'string') throw new Error(`${prefix}.${name}.${slot}.envProfile 必须是非空环境 Profile 名（留空 = 沿用会话自身配置）`)
-      if (env !== undefined && env.length > PROFILE_NAME_MAX) throw new Error(`${prefix}.${name}.${slot}.envProfile 必须是非空环境 Profile 名（留空 = 沿用会话自身配置）`)
-      filled[slot] = env === undefined ? { model } : { model, envProfile: env }
+      const providerRaw = (spec as Record<string, unknown>)['modelProvider']
+      const provider = typeof providerRaw === 'string' ? providerRaw.trim() : ''
+      if (provider === '' || provider.length > PROFILE_NAME_MAX) throw new Error(`${prefix}.${name}.${slot}.modelProvider 必填：必须是非空的 Model Provider 名`)
+      filled[slot] = { model, modelProvider: provider }
     }
     const extra = Object.keys(rec).filter((k) => !isModelSlot(k))
     if (extra.length > 0) throw new Error(`${prefix}.${name} 有未知槽位：${extra.join('、')}（固定 6 个：${MODEL_SLOTS.join(' / ')}）`)
@@ -73,33 +76,31 @@ export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): 
 
 export interface SessionRuntimeResolution {
   model: string
-  envProfile: string
-  /** 回退 / 沿用说明（时间线与界面提示用）；undefined = 按槽位解析成功或未绑定槽位 */
+  modelProvider: string
+  /** 回退说明（时间线与界面提示用）；undefined = 按槽位解析成功或未绑定槽位 */
   fallback?: string
 }
 
 /**
- * 解析会话的有效模型与 envProfile（docs/requirements/model-profiles.md「解析与回退」）：
- * - 未绑定槽位：按配置原样（现状行为）；
- * - 绑定槽位但项目未引用 / 引用的 profile 不存在 / 槽位缺失：模型回退到 cfg.model 并说明；
- * - 槽位指定 envProfile 且存在：覆盖；槽位未指定或引用的 envProfile 不存在：沿用会话自身 envProfile（后者说明）。
- * 解析出的模型别名仍按解析出的 envProfile 的 ANTHROPIC_DEFAULT_*_MODEL 映射（正交叠加，由调用方继续处理）。
+ * 解析会话的有效模型与 modelProvider（docs/requirements/model-profiles.md「解析与回退」）：
+ * - 未绑定槽位（写死模型）：按配置原样；
+ * - 绑定槽位：模型与 provider 都取项目引用的 Profile 的该槽位，不再使用会话自身的 model / modelProvider（它们只在切回「写死模型」时作初始值）；
+ * - 项目未引用 / 引用的 Profile 不存在 / 槽位缺模型 / 槽位引用的 provider 不存在：回退到 app 默认模型 + claude-official，并给出说明。
+ * 解析出的模型别名仍按解析出的 modelProvider 的 ANTHROPIC_DEFAULT_*_MODEL 映射（正交叠加，由调用方继续处理）。
  */
 export function resolveSessionRuntime(
-  session: { profileSlot?: ModelSlot; model: string; envProfile: string },
-  opts: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; envProfileExists: (name: string) => boolean }
+  session: { profileSlot?: ModelSlot; model: string; modelProvider: string },
+  opts: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; modelProviderExists: (name: string) => boolean; defaultModel: string }
 ): SessionRuntimeResolution {
-  const { profileSlot, model, envProfile } = session
-  if (!profileSlot) return { model, envProfile }
+  const { profileSlot, model, modelProvider } = session
+  if (!profileSlot) return { model, modelProvider }
+  const fallbackTo = (why: string): SessionRuntimeResolution => ({ model: opts.defaultModel, modelProvider: FALLBACK_PROVIDER, fallback: `${why}，已回退到默认模型 ${opts.defaultModel} + ${FALLBACK_PROVIDER}` })
   const name = opts.projectProfile
-  const profile = name !== undefined ? opts.profiles?.[name] : undefined
-  if (name === undefined) return { model, envProfile, fallback: '项目未引用模型 Profile，已回退到会话自带模型' }
-  if (!profile) return { model, envProfile, fallback: `引用的模型 Profile ${name} 不存在，已回退到会话自带模型` }
+  if (name === undefined) return fallbackTo('项目未引用模型 Profile')
+  const profile = opts.profiles?.[name]
+  if (!profile) return fallbackTo(`引用的模型 Profile ${name} 不存在`)
   const spec = profile[profileSlot]
-  if (!spec || spec.model.trim() === '') return { model, envProfile, fallback: `Profile ${name} 的槽位 ${profileSlot} 缺模型，已回退到会话自带模型` }
-  if (spec.envProfile === undefined) return { model: spec.model, envProfile }
-  if (!opts.envProfileExists(spec.envProfile)) {
-    return { model: spec.model, envProfile, fallback: `槽位引用的 env profile ${spec.envProfile} 不存在，沿用会话自身 envProfile` }
-  }
-  return { model: spec.model, envProfile: spec.envProfile }
+  if (!spec || spec.model.trim() === '') return fallbackTo(`Profile ${name} 的槽位 ${profileSlot} 缺模型`)
+  if (!spec.modelProvider || !opts.modelProviderExists(spec.modelProvider)) return fallbackTo(`Profile ${name} 的槽位 ${profileSlot} 引用的 Model Provider ${spec.modelProvider ?? ''} 不存在`)
+  return { model: spec.model, modelProvider: spec.modelProvider }
 }

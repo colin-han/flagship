@@ -28,13 +28,13 @@ const project: ProjectConfig = {
   goal: 'ship it',
   worktreeRoot: '/tmp/wt',
   sessions: [
-    { role: 'worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' },
-    { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' },
-    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'claude-official' },
-    { role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
-    { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' },
-    { role: 'mon', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'watcher' },
-    { role: 'architect', model: 'opus', cwd: 'repo', envProfile: 'claude-official' }
+    { role: 'worker', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker' },
+    { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker' },
+    { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official' },
+    { role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
+    { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
+    { role: 'mon', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'watcher' },
+    { role: 'architect', model: 'opus', cwd: 'repo', modelProvider: 'claude-official' }
   ]
 }
 
@@ -48,6 +48,7 @@ let watcherSessions: string[]
 let schedulerFired = 0
 let memoryChanges: string[]
 let moves: Array<[number, string]>
+let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let wakes: string[][]
 let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }>
 let server: { close(): Promise<void> } | undefined
@@ -100,6 +101,7 @@ beforeEach(async () => {
   restarts = []
   wakes = []
   moves = []
+  profileSets = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -130,6 +132,10 @@ beforeEach(async () => {
         wakeSessions: async (roles) => {
           wakes.push(roles)
           return roles.map((r) => `${r}：已就绪`).join('\n')
+        },
+        setModelProfile: async (_name, slots) => {
+          profileSets.push(slots)
+          return '已保存'
         },
         restartSessions: async (o) => {
           restarts.push(o)
@@ -597,6 +603,20 @@ describe('mcp server', () => {
     const tools = (await w.listTools()).tools
     expect(tools.find((t) => t.name === 'post_to_user')?.description).toContain('已废弃')
     expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['message_to_user', 'question_to_user']))
+  })
+
+  it('profile_set：新参数 modelProvider 正常；旧参数名 envProfile 仍生效并提示改名（TK-285）', async () => {
+    const a = await connect('p-architect')
+    const slotsOf = (key: 'modelProvider' | 'envProfile'): Record<string, unknown> =>
+      Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((slot) => [slot, { model: 'opus', [key]: 'glm' }]))
+    const fresh = await call(a, 'profile_set', { name: '组', slots: slotsOf('modelProvider') })
+    expect(fresh.isError).toBeFalsy()
+    expect(fresh.content[0].text).not.toContain('已改名')
+    const legacy = await call(a, 'profile_set', { name: '组', slots: slotsOf('envProfile') })
+    expect(legacy.isError).toBeFalsy()
+    expect(legacy.content[0].text).toContain('envProfile 已改名为 modelProvider')
+    expect(profileSets).toHaveLength(2)
+    expect(profileSets[1]['plan']).toEqual({ model: 'opus', modelProvider: 'glm' })
   })
 
   it('memory_get / memory_append / memory_update：按角色存取，写 memory_updated 事件并触发提示词刷新回调', async () => {

@@ -120,6 +120,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .composer textarea { flex: 1; min-width: 0; resize: none; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
 .composer textarea:focus { outline: none; border-color: var(--accent); }
 .composer { position: relative; }
+/* 输入框包裹层：多行提示以它为定位基准，浮在输入框左上角（TK-286） */
+.composer-field { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.multiline-hint { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 25; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 8px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); font-size: 12px; white-space: nowrap; }
+.multiline-hint-dismiss { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
 .mention-picker { position: absolute; left: 16px; right: 16px; bottom: 100%; max-height: 240px; overflow-y: auto; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35); z-index: 20; padding: 4px; }
 .mention-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; cursor: pointer; }
 .mention-item.active { background: var(--bg-active); }
@@ -422,7 +426,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .settings-thresholds[open] { gap: 10px; }
 .settings-thresholds > summary { cursor: pointer; }
 .settings-thresholds[open] > summary { margin-bottom: 8px; }
-/* 自带保存按钮的块（env profile / context 与价格 / coser 导入）：虚线框 + “独立保存”标签，与底部保存栏管辖的设置项区分 */
+/* 自带保存按钮的块（Model Provider / context 与价格 / coser 导入）：虚线框 + “独立保存”标签，与底部保存栏管辖的设置项区分 */
 .settings-own { border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
 .remote-qr { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 6px; }
 .remote-qr img { background: #fff; border-radius: 4px; padding: 4px; }
@@ -1011,3 +1015,23 @@ button, select, textarea { font: inherit; color: inherit; }
 .task-changes .stat-del { color: #cf222e; }
 
 .wait-done { color: var(--text-dim); text-decoration: line-through; opacity: 0.7; }
+
+/* 设置页分页（D-53）：导航小圆点、搜索结果列表、模型页标签、provider 卡片、跳转后高亮 */
+.settings-nav-item { position: relative; }
+.settings-nav-item.matched { color: var(--text); }
+.settings-nav-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
+.settings-results { list-style: none; margin: 0; padding: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+.settings-result { width: 100%; text-align: left; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; background: none; border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; color: var(--text); cursor: pointer; font: inherit; }
+.settings-result:hover { background: var(--bg-hover); }
+.settings-result:focus-visible { outline: 2px solid var(--accent); }
+.settings-result-label { font-weight: 600; }
+.settings-result-hint { flex-basis: 100%; }
+.settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.settings-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-dim); padding: 8px 14px; cursor: pointer; font: inherit; }
+.settings-tab:hover { color: var(--text); }
+.settings-tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.settings-tab:focus-visible { outline: 2px solid var(--accent); }
+.provider-toolbar { flex-wrap: wrap; align-items: center; gap: 8px; }
+.provider-card { gap: 10px; }
+.settings-flash { animation: settings-flash 1.8s ease-out; }
+@keyframes settings-flash { 0%, 40% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }

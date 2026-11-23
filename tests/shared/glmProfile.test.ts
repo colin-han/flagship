@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { GLM_CONTEXT_WINDOWS, GLM_ENDPOINTS, GLM_SECRET_KEY, glmProfileTemplate } from '../../src/shared/glmProfile'
-import { SECRET_LIKE_RE, validateCustomProfile } from '../../src/main/session/envProfile'
+import { SECRET_LIKE_RE, validateCustomProfile } from '../../src/main/session/modelProvider'
 
 describe('智谱 GLM 预置模板（TK-189）', () => {
   it('默认国内端点；国际端点只换 BASE_URL', () => {

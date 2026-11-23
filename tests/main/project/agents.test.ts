@@ -5,11 +5,11 @@ import type { ProjectConfig, SessionRuntime, Task } from '../../../src/shared/ty
 
 const cfg: Pick<ProjectConfig, 'sessions'> = {
   sessions: [
-    { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'e' },
-    { role: 'architect', model: 'opus', cwd: 'worktree', envProfile: 'e' },
-    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'e' },
-    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'e', kind: 'worker' },
-    { role: 'ui', model: 'sonnet', cwd: 'worktree', envProfile: 'e', kind: 'worker' }
+    { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'e' },
+    { role: 'architect', model: 'opus', cwd: 'worktree', modelProvider: 'e' },
+    { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'e' },
+    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', modelProvider: 'e', kind: 'worker' },
+    { role: 'ui', model: 'sonnet', cwd: 'worktree', modelProvider: 'e', kind: 'worker' }
   ]
 }
 const names = { triage: 'p-triage', architect: 'p-architect', reviewer: 'p-reviewer', 'worker-1': 'p-worker-1', ui: 'p-ui' }
@@ -72,7 +72,7 @@ describe('buildAgentEntries / agentListText', () => {
   })
 
   it('watcher（监视型会话，TK-120）：分组 watcher、职责说明；不算 worker，不进入派单名单', () => {
-    const withWatcher: Pick<ProjectConfig, 'sessions'> = { sessions: [...cfg.sessions, { role: 'mon', model: 'sonnet', cwd: 'worktree', envProfile: 'e', kind: 'watcher' }] }
+    const withWatcher: Pick<ProjectConfig, 'sessions'> = { sessions: [...cfg.sessions, { role: 'mon', model: 'sonnet', cwd: 'worktree', modelProvider: 'e', kind: 'watcher' }] }
     const n = { ...names, mon: 'p-mon' }
     const e = buildAgentEntries(withWatcher, n, [rt('p-mon', { status: 'idle' })], [])
     expect(e.find((x) => x.role === 'mon')).toMatchObject({ group: 'watcher', name: 'p-mon', status: 'idle' })

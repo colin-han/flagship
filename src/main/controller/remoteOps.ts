@@ -12,7 +12,7 @@ import { IPC_PUSH } from '../../shared/ipc'
 import { BoardStore } from '../store/boardStore'
 import { EventLog } from '../store/eventLog'
 import { SecretStore } from '../session/secretStore'
-import { customProfiles } from '../session/envProfile'
+import { customProfiles } from '../session/modelProvider'
 import { pendingForm, type SnapshotProjectInput, type SnapshotSessionInput } from '../remote/remoteSnapshot'
 import { RemoteService } from '../remote/remoteService'
 import type { FetchFn } from '../remote/relayClient'
@@ -89,7 +89,7 @@ export class RemoteOps {
               name,
               role: s.role,
               status: runtime.get(name)?.status ?? 'offline',
-              ...(isWorker(s) ? { tier: workerTier(s, customProfiles()[s.envProfile]?.set) } : {}),
+              ...(isWorker(s) ? { tier: workerTier(s, customProfiles()[s.modelProvider]?.set) } : {}),
               ...(s.disabled ? { disabled: true } : {})
             }
           })

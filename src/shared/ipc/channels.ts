@@ -100,7 +100,7 @@ export const IPC = {
   getExecStats: 'flagship:getExecStats',
   killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
-  listEnvProfiles: 'flagship:listEnvProfiles',
+  listModelProviders: 'flagship:listModelProviders',
   setEnvSecret: 'flagship:setEnvSecret',
   listCoserProfiles: 'flagship:listCoserProfiles',
   importCoserProfile: 'flagship:importCoserProfile',

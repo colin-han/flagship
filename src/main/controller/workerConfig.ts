@@ -14,10 +14,10 @@ import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, type SessionPatch
 import { isWorker, validateWorkerName } from '../../shared/roles'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { AutoHibernate } from '../../shared/hibernate'
-import { isKnownProfile, resolveProfile } from '../session/envProfile'
+import { isKnownProfile, resolveProfile } from '../session/modelProvider'
 
-/** 槽位引用的 envProfile 是否存在（内置 + 自定义；读不了视为不存在）。 */
-const envProfileExists = (name: string): boolean => {
+/** 槽位引用的 modelProvider 是否存在（内置 + 自定义；读不了视为不存在）。 */
+const modelProviderExists = (name: string): boolean => {
   try {
     return resolveProfile(name) !== undefined
   } catch {
@@ -81,23 +81,23 @@ export class WorkerConfigService {
   }
 
   /** 校验会话的 contextLimit：不低于 100k，不超过该会话模型的窗口（TK-92 的推断）。 */
-  private checkContextLimit(limit: number | undefined, model: string, envProfile: string): void {
+  private checkContextLimit(limit: number | undefined, model: string, modelProvider: string): void {
     if (limit === undefined) return
     const windows = { ...DEFAULT_CONTEXT_WINDOWS, ...this.h.deps.settings.contextWindow }
     let official = true
     try {
-      const p = resolveProfile(envProfile)
+      const p = resolveProfile(modelProvider)
       if (p) official = p.set['ANTHROPIC_BASE_URL'] === undefined
     } catch {
-      official = envProfile === 'claude-official'
+      official = modelProvider === 'claude-official'
     }
     const problem = contextLimitProblem(limit, resolveContextLimit({ configured: model, officialProfile: official }, windows).limit)
     if (problem) throw new Error(problem)
   }
 
-  private checkModelAndProfile(patch: { model?: string; envProfile?: string; profileSlot?: unknown }): void {
-    if (patch.envProfile !== undefined && !isKnownProfile(patch.envProfile)) {
-      throw new Error(`未知的 env profile：${patch.envProfile}`)
+  private checkModelAndProfile(patch: { model?: string; modelProvider?: string; profileSlot?: unknown }): void {
+    if (patch.modelProvider !== undefined && !isKnownProfile(patch.modelProvider)) {
+      throw new Error(`未知的 Model Provider：${patch.modelProvider}`)
     }
     if (patch.model !== undefined && patch.model.trim() === '') throw new Error('模型名不能为空')
     if (patch.profileSlot !== undefined && patch.profileSlot !== null && !isModelSlot(patch.profileSlot)) {
@@ -105,12 +105,12 @@ export class WorkerConfigService {
     }
   }
 
-  /** 会话的有效模型 / envProfile（TK-278）：绑定槽位时按项目引用的 Profile 解析。 */
-  private effOf(ctx: ProjectContext, s: SessionConfig, profiles: ModelProfiles | undefined, projectProfile: string | undefined): { model: string; envProfile: string; fallback?: string } {
-    return resolveSessionRuntime(s, { profiles, projectProfile, envProfileExists })
+  /** 会话的有效模型 / modelProvider（TK-278）：绑定槽位时按项目引用的 Profile 解析。 */
+  private effOf(ctx: ProjectContext, s: SessionConfig, profiles: ModelProfiles | undefined, projectProfile: string | undefined): { model: string; modelProvider: string; fallback?: string } {
+    return resolveSessionRuntime(s, { profiles, projectProfile, modelProviderExists, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet' })
   }
 
-  /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型或 envProfile 变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */
+  /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型或 modelProvider 变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */
   async freshOnProfileChange(ctx: ProjectContext, prev: { profiles: ModelProfiles | undefined; projectProfile: string | undefined }, what: string): Promise<string[]> {
     const changed: string[] = []
     const profiles = this.h.deps.settings.modelProfiles
@@ -118,13 +118,13 @@ export class WorkerConfigService {
       if (!s.profileSlot) continue
       const a = this.effOf(ctx, s, prev.profiles, prev.projectProfile)
       const b = this.effOf(ctx, s, profiles, ctx.cfg.modelProfile)
-      if (a.model === b.model && a.envProfile === b.envProfile) continue
+      if (a.model === b.model && a.modelProvider === b.modelProvider) continue
       const rt = ctx.sessions.list().find((r) => r.role === s.role)
       // starting 也算：它可能在旧配置读到一半，标记后下一次启动会用新配置（最多多重启一次）
       if (!rt || (!ALIVE.has(rt.status) && rt.status !== 'starting')) continue // 休眠 / 离线的会话下次启动自然用新配置
       await ctx.sessions.markFreshOnNextStart(s.role)
       await ctx.events
-        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.envProfile !== b.envProfile ? `，env profile ${a.envProfile} → ${b.envProfile}` : ''}，当前任务完成后自动应用并重启` })
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}，当前任务完成后自动应用并重启` })
         .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
       changed.push(rt.name)
     }
@@ -151,12 +151,12 @@ export class WorkerConfigService {
   /** 新增 worker：名字缺省时分配下一个 worker-N；写配置、刷新提示词、创建 worktree 并启动会话。 */
   async addWorker(
     windowId: WindowId,
-    input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }
+    input: { model: string; modelProvider: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }
   ): Promise<{ role: string }> {
     const ctx = this.h.requireBound(windowId)
     this.checkModelAndProfile(input)
-    const effAdd = this.effOf(ctx, { role: 'new', model: input.model, cwd: 'worktree', envProfile: input.envProfile, ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}) }, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
-    this.checkContextLimit(input.contextLimit, effAdd.model, effAdd.envProfile)
+    const effAdd = this.effOf(ctx, { role: 'new', model: input.model, cwd: 'worktree', modelProvider: input.modelProvider, ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}) }, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+    this.checkContextLimit(input.contextLimit, effAdd.model, effAdd.modelProvider)
     return this.serialConfig(ctx, async () => {
       const roles = ctx.cfg.sessions.map((s) => s.role)
       const name = input.name?.trim()
@@ -169,7 +169,7 @@ export class WorkerConfigService {
         role,
         model: input.model,
         cwd: 'worktree',
-        envProfile: input.envProfile,
+        modelProvider: input.modelProvider,
         kind: 'worker',
         ...(input.tier ? { tier: input.tier } : {}),
         ...(input.contextLimit !== undefined ? { contextLimit: input.contextLimit } : {}),
@@ -271,7 +271,7 @@ export class WorkerConfigService {
     })
   }
 
-  /** 修改会话的模型 / env profile / 档位；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
+  /** 修改会话的模型 / Model Provider / 档位；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
   async updateSession(windowId: WindowId, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
     return this.updateSessionOnCtx(this.h.requireBound(windowId), role, patch)
   }
@@ -285,22 +285,22 @@ export class WorkerConfigService {
       if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
       // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
       const nextCfg = applySessionPatch(target, patch)
-      // 绑定槽位时按解析后的有效模型 / envProfile 校验上限（TK-278）
+      // 绑定槽位时按解析后的有效模型 / modelProvider 校验上限（TK-278）
       const effBefore = this.effOf(ctx, target, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
       const effNext = this.effOf(ctx, nextCfg, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
-      this.checkContextLimit(nextCfg.contextLimit, effNext.model, effNext.envProfile)
+      this.checkContextLimit(nextCfg.contextLimit, effNext.model, effNext.modelProvider)
       const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({
         ...cfg,
         sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
       }))
       ctx.sessions.updateSessionConfig(role, patch)
-      // 模型 / env profile 实际变了（TK-218）：下一次启动以新会话启动，确保新模型生效；档位 / context 上限等其他改动不置位。
+      // 模型 / Model Provider 实际变了（TK-218）：下一次启动以新会话启动，确保新模型生效；档位 / context 上限等其他改动不置位。
       // 绑定槽位的会话（TK-278）：按解析后的有效值判断（改槽位 / 项目引用的 Profile 内容变化也会改有效值）
       const modelChanged = (patch.model !== undefined && patch.model !== target.model) || effNext.model !== effBefore.model
-      const profileChanged = (patch.envProfile !== undefined && patch.envProfile !== target.envProfile) || effNext.envProfile !== effBefore.envProfile
+      const profileChanged = (patch.modelProvider !== undefined && patch.modelProvider !== target.modelProvider) || effNext.modelProvider !== effBefore.modelProvider
       if (modelChanged || profileChanged) {
         await ctx.sessions.markFreshOnNextStart(role)
-        const what = [modelChanged ? `模型已改为 ${effNext.model}` : '', profileChanged ? `env profile 已改为 ${effNext.envProfile}` : ''].filter(Boolean).join('，')
+        const what = [modelChanged ? `模型已改为 ${effNext.model}` : '', profileChanged ? `Model Provider 已改为 ${effNext.modelProvider}` : ''].filter(Boolean).join('，')
         await ctx.events
           .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${ctx.sessionNames[role]} ${what}，下次启动以新会话启动（丢弃旧上下文）` })
           .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
@@ -430,15 +430,15 @@ export class WorkerConfigService {
   /** 创建 watcher 会话（TK-120）：带 worktree，kind=watcher；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
   createWatcherSession(ctx: ProjectContext, role: string, model?: string): Promise<void> {
     return this.serialConfig(ctx, async () => {
-      const envProfile = ctx.cfg.sessions.find((s) => s.role === 'architect')?.envProfile ?? ctx.cfg.sessions[0]?.envProfile ?? 'claude-official'
+      const modelProvider = ctx.cfg.sessions.find((s) => s.role === 'architect')?.modelProvider ?? ctx.cfg.sessions[0]?.modelProvider ?? 'claude-official'
       const useModel = model?.trim() || 'sonnet'
       let contextLimit: number | undefined = 200_000
       try {
-        this.checkContextLimit(contextLimit, useModel, envProfile)
+        this.checkContextLimit(contextLimit, useModel, modelProvider)
       } catch {
         contextLimit = undefined
       }
-      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', envProfile, kind: 'watcher', ...(contextLimit === undefined ? {} : { contextLimit }) })
+      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', modelProvider, kind: 'watcher', ...(contextLimit === undefined ? {} : { contextLimit }) })
     })
   }
 

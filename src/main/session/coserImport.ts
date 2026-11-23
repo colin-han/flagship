@@ -2,8 +2,8 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { CoserProfileInfo } from '../../shared/ipc/thirdParty'
-import type { CustomEnvProfile } from '../../shared/types'
-import { SECRET_LIKE_RE } from './envProfile'
+import type { CustomModelProvider } from '../../shared/types'
+import { SECRET_LIKE_RE } from './modelProvider'
 
 /** coser 的 profile 目录（TK-189）：~/.config/coser/profiles/*.toml */
 export const coserProfilesDir = (home: string = homedir()): string => join(home, '.config', 'coser', 'profiles')
@@ -50,7 +50,7 @@ export function parseCoserToml(text: string): Record<string, Record<string, stri
 
 export interface CoserImport {
   /** 可直接存进 settings.json 的 profile（不含任何密钥值） */
-  profile: CustomEnvProfile
+  profile: CustomModelProvider
   /** 密钥变量 → 值：只能写进加密密钥库，不得进 settings、日志、界面 */
   secrets: Record<string, string>
 }

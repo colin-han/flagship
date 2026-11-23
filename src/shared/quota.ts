@@ -11,7 +11,7 @@ export interface ParsedQuota {
   resetAt?: number
 }
 
-/** 一个 env profile（账号）当前的限额状态；官方账号的 profile 键为 `official`。 */
+/** 一个 Model Provider（账号）当前的限额状态；官方账号的 profile 键为 `official`。 */
 export interface QuotaLimit {
   profile: string
   kind: QuotaKind

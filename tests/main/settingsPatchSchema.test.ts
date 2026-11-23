@@ -36,9 +36,9 @@ const UI_PATCHES = {
   defaultModel: 'opus',
   recentCustomModels: ['glm-4.7', 'claude-opus-4-5'],
   terminal: { fontSize: 13, lineHeight: 1.4 },
-  envProfiles: { glm: { set: { ANTHROPIC_BASE_URL: 'https://x' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } },
+  modelProviders: { glm: { set: { ANTHROPIC_BASE_URL: 'https://x' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } },
   // 模型 Profile（TK-278）：schema 层形状宽松，6 槽位由 parseSettings 统一校验
-  modelProfiles: { 性能组: { plan: { model: 'opus' }, triage: { model: 'sonnet', envProfile: 'glm' } } }
+  modelProfiles: { 性能组: { plan: { model: 'opus', modelProvider: 'claude-official' }, triage: { model: 'sonnet', modelProvider: 'glm' } } }
 } as const
 const JSON_ONLY = ['agentsPoll', 'terminalAttach', 'sessionEnv', 'dispatch'] as const
 
@@ -62,9 +62,9 @@ describe('IPC settingsPatch schema（TK-207）', () => {
     expect(Object.keys(ALL_KEYS)).toHaveLength(Object.keys(UI_PATCHES).length + JSON_ONLY.length)
   })
 
-  it('GLM profile 保存的补丁（envProfiles + contextWindow.models）通过', () => {
+  it('GLM profile 保存的补丁（modelProviders + contextWindow.models）通过', () => {
     const r = settingsPatch.safeParse({
-      envProfiles: { 'glm-main': { set: { ANTHROPIC_BASE_URL: 'https://open.bigmodel.cn/api/anthropic', ANTHROPIC_MODEL: 'glm-5.3' }, clear: [], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } },
+      modelProviders: { 'glm-main': { set: { ANTHROPIC_BASE_URL: 'https://open.bigmodel.cn/api/anthropic', ANTHROPIC_MODEL: 'glm-5.3' }, clear: [], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } },
       contextWindow: { models: { 'glm-5.3': 1000000, 'glm-4.7': 200000 } }
     })
     expect(r.success).toBe(true)

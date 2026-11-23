@@ -170,7 +170,7 @@ export function NewProjectForm(): React.JSX.Element {
             </option>
           ))}
         </select>
-        <em className="hint">引用后，绑定 Profile 槽位的会话按对应槽位的模型 / envProfile 运行（在会话配置里绑定）。</em>
+        <em className="hint">引用后，绑定 Profile 槽位的会话按对应槽位的模型 / modelProvider 运行（在会话配置里绑定）。</em>
       </label>
       <div className="field">
         <span className="field-head">项目图标（选填）</span>

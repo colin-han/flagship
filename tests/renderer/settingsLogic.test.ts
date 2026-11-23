@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { SettingsView } from '../../src/shared/ipc'
 import {
   buildPatch,
+  foreignKeys,
+  limitOwner,
+  mergeScoped,
+  providerModels,
+  scopedEntries,
   connectionResultText,
   contextModelsToText,
   parseContextModels,
@@ -88,7 +93,7 @@ describe('buildPatch', () => {
   })
 })
 
-describe('env profile 文本', () => {
+describe('Model Provider 文本', () => {
   it('文本 ⇄ profile 往返；忽略空行与注释', () => {
     const p = { set: { A: '1', B: 'x=y' }, clear: ['C'], secretKeys: ['T'] }
     expect(parseProfileText(profileToText(p))).toEqual({ profile: p })
@@ -262,5 +267,37 @@ describe('profile 密钥变量不回显、不入设置（TK-206）', () => {
 
   it('secretWrites：只写仍在列表里且非空的值（去首尾空白）', () => {
     expect(secretWrites(['A', 'B', 'C'], { A: ' v1 ', B: '  ', D: 'gone' })).toEqual([['A', 'v1']])
+  })
+})
+
+describe('context 上限与价格按 Model Provider 归属（D-53）', () => {
+  const glm = { set: { ANTHROPIC_BASE_URL: 'https://x', ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-4.7', ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.3-flash', ANTHROPIC_MODEL: 'glm-4.7' }, clear: [], secretKeys: [] }
+  const other = { set: { ANTHROPIC_DEFAULT_SONNET_MODEL: 'kimi-k2' }, clear: [], secretKeys: [] }
+  const providers = { glm, other }
+
+  it('providerModels：取模型映射里的模型名，去重去空', () => {
+    expect(providerModels(glm)).toEqual(['glm-4.7', 'glm-5.3-flash'])
+    expect(providerModels({ set: {} })).toEqual([])
+  })
+
+  it('limitOwner：模型名与键互为前缀即归属；都不匹配归「其他」（null）', () => {
+    expect(limitOwner('glm-4.7', providers)).toBe('glm')
+    expect(limitOwner('glm-5', providers)).toBe('glm')
+    expect(limitOwner('kimi-k2-0905', providers)).toBe('other')
+    expect(limitOwner('claude-opus-4', providers)).toBeNull()
+  })
+
+  it('scopedEntries / mergeScoped：卡片只看自己的条目，保存时并回全量且不动别处', () => {
+    const all = { 'glm-4.7': 200_000, 'kimi-k2': 128_000, 'claude-opus-4': 1_000_000 }
+    expect(scopedEntries(all, 'glm', providers)).toEqual({ 'glm-4.7': 200_000 })
+    expect(scopedEntries(all, null, providers)).toEqual({ 'claude-opus-4': 1_000_000 })
+    expect(mergeScoped(all, { 'glm-4.7': 300_000, 'glm-5.3-flash': 1_000_000 }, 'glm', providers)).toEqual({ 'kimi-k2': 128_000, 'claude-opus-4': 1_000_000, 'glm-4.7': 300_000, 'glm-5.3-flash': 1_000_000 })
+    expect(mergeScoped({ 'glm-4.7': 1 }, undefined, 'glm', providers)).toBeUndefined()
+  })
+
+  it('foreignKeys：编辑出不属于当前卡片的键会被指出', () => {
+    expect(foreignKeys({ 'glm-4.7': 1, 'kimi-k2': 2 }, 'glm', providers)).toEqual(['kimi-k2'])
+    expect(foreignKeys({ 'claude-x': 1 }, null, providers)).toEqual([])
+    expect(foreignKeys({ 'glm-4.7': 1 }, null, providers)).toEqual(['glm-4.7'])
   })
 })

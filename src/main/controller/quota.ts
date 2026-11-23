@@ -6,7 +6,7 @@ import { quotaWaitText } from '../../shared/quota'
 import { QuotaEngine, type QuotaFile, type QuotaTarget } from '../quota'
 import { QuotaUsageService } from '../quotaUsage'
 import { writeFileAtomic } from '../store/atomicFile'
-import { resolveProfile } from '../session/envProfile'
+import { resolveProfile } from '../session/modelProvider'
 import { createApiErrorReader } from '../session/contextUsage'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
@@ -68,9 +68,9 @@ export class QuotaService {
     })
   }
 
-  /** 会话所属账号：官方（没有指向第三方 base URL）为 `official`，否则为 env profile 名。 */
+  /** 会话所属账号：官方（没有指向第三方 base URL）为 `official`，否则为 Model Provider 名。 */
   private profileKey(ctx: ProjectContext, role: string): string {
-    const name = ctx.cfg.sessions.find((x) => x.role === role)?.envProfile ?? 'claude-official'
+    const name = ctx.cfg.sessions.find((x) => x.role === role)?.modelProvider ?? 'claude-official'
     try {
       const p = resolveProfile(name)
       if (p) return p.set['ANTHROPIC_BASE_URL'] === undefined ? 'official' : name
@@ -101,7 +101,7 @@ export class QuotaService {
     void this.usage.refresh() // 额度读数：内部节流（5 分钟），没有 provider 时什么也不做
   }
 
-  /** 会话 env profile 变更后立即让徽标与新 profile 的限额一致（TK-276）。 */
+  /** 会话 Model Provider 变更后立即让徽标与新 profile 的限额一致（TK-276）。 */
   syncBadges(): Promise<void> {
     return this.engine.syncBadges()
   }

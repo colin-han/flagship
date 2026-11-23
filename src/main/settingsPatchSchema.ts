@@ -37,10 +37,10 @@ export const settingsPatch = z
         z.object({ input: z.number(), output: z.number(), cacheWrite: z.number(), cacheRead: z.number(), currency: z.enum(['USD', 'CNY']).optional() }).strict()
       )
     ),
-    envProfiles: opt(
+    modelProviders: opt(
       z.record(z.string(), z.object({ set: z.record(z.string(), z.string()), clear: z.array(z.string()), secretKeys: z.array(z.string()) }).strict())
     ),
     // 模型 Profile（TK-278）：形状宽松校验；6 槽位齐全 / 模型名合法性由 settings.ts 的 parseSettings 统一校验
-    modelProfiles: opt(z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), envProfile: z.string().optional() }).strict())))
+    modelProfiles: opt(z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), modelProvider: z.string().min(1) }).strict())))
   })
   .strict()

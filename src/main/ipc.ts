@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
-import { isKnownProfile } from './session/envProfile'
+import { isKnownProfile } from './session/modelProvider'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS } from '../shared/crossProject'
 import { defaultSessions, validateSlug } from './store/projectStore'
@@ -36,7 +36,7 @@ const sessionConfig = z
     role,
     model,
     cwd: z.enum(['repo', 'worktree', 'integration']),
-    envProfile: z.string().refine((p) => isKnownProfile(p), '未知的 env profile'),
+    modelProvider: z.string().refine((p) => isKnownProfile(p), '未知的 Model Provider'),
     profileSlot: z.enum(MODEL_SLOTS).optional()
   })
   .strict()
@@ -114,16 +114,16 @@ const projectConfig = z
     if (new Set(roles).size !== roles.length) ctx.addIssue({ code: 'custom', message: '角色名不能重复' })
     if (!roles.includes('triage')) ctx.addIssue({ code: 'custom', message: '必须包含 triage 角色' })
   })
-const envProfile = z.string().refine((p) => isKnownProfile(p), '未知的 env profile')
+const modelProvider = z.string().refine((p) => isKnownProfile(p), '未知的 Model Provider')
 const tier = z.enum(['H', 'M', 'L'])
 const profileSlot = z.enum(MODEL_SLOTS)
 const workerName = z.string().max(100)
 const contextLimit = z.number().int().positive().max(10_000_000)
-const workerInput = z.object({ model, envProfile, name: workerName.optional(), tier: tier.optional(), contextLimit: contextLimit.optional(), profileSlot: profileSlot.optional() }).strict()
+const workerInput = z.object({ model, modelProvider, name: workerName.optional(), tier: tier.optional(), contextLimit: contextLimit.optional(), profileSlot: profileSlot.optional() }).strict()
 const sessionPatch = z
-  .object({ model: model.optional(), envProfile: envProfile.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional(), profileSlot: profileSlot.nullable().optional() })
+  .object({ model: model.optional(), modelProvider: modelProvider.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional(), profileSlot: profileSlot.nullable().optional() })
   .strict()
-  .refine((p) => p.model !== undefined || p.envProfile !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined, '至少修改一项')
+  .refine((p) => p.model !== undefined || p.modelProvider !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined, '至少修改一项')
 const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40).optional(), reason: z.string().max(500).optional() }).strict()
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
@@ -265,7 +265,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))
   handle(IPC.strayAction, (e, r: unknown, a: unknown) => c.strayAction(e.sender.id, parse(role, r, 'role'), parse(z.enum(['stop', 'adopt', 'ignore']), a, 'action')))
   handle(IPC.restartSessions, (e, o: unknown) => c.restartSessionsOfWindow(e.sender.id, parse(restartOpts, o, 'opts')))
-  handle(IPC.listEnvProfiles, () => c.listEnvProfiles())
+  handle(IPC.listModelProviders, () => c.listModelProviders())
   const profileNameSchema = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
   handle(IPC.setEnvSecret, (_e, key: unknown, value: unknown) => c.setEnvSecret(parse(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), key, 'key'), parse(z.string().min(1).max(2000), value, 'value')))
   handle(IPC.listCoserProfiles, () => c.listCoserProfiles())

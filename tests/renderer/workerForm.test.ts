@@ -10,7 +10,7 @@ const project = (slug: string, roles: string[]): ProjectConfig => ({
   mainBranch: 'main',
   goal: '',
   worktreeRoot: '/w',
-  sessions: roles.map((role) => ({ role, model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' }))
+  sessions: roles.map((role) => ({ role, model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }))
 })
 
 describe('resolveModel', () => {

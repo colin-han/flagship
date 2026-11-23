@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseEnvLocal } from './envProfile'
+import { parseEnvLocal } from './modelProvider'
 
 /** 加解密实现：生产环境由 Electron safeStorage（macOS 钥匙串）提供，测试注入假实现。 */
 export interface SecretCipher {

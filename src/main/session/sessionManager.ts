@@ -11,7 +11,7 @@ import type { AppPaths } from '../paths'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { EventLog } from '../store/eventLog'
 import type { ClaudeCli } from './claudeCli'
-import { profileSpec, resolveProfile, type StartSpec } from './envProfile'
+import { profileSpec, resolveProfile, type StartSpec } from './modelProvider'
 import { matchByName, toStrayInfo } from './strays'
 import type { AgentsFeed, AgentsResult } from './agentsPoller'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
@@ -28,7 +28,7 @@ export interface SessionRecord {
   promptVersion?: string
   /** 历次 sessionId 及其起止时间（TK-72 成本统计用：同一角色可能因重启 / 重建对应多个 transcript） */
   history?: SessionHistoryEntry[]
-  /** 模型 / env profile 被修改后置位（TK-218）：下一次启动（任何方式）以新会话启动、丢弃旧上下文，成功启动后清除；名下有进行中任务时保持 --resume 并保留标记 */
+  /** 模型 / Model Provider 被修改后置位（TK-218）：下一次启动（任何方式）以新会话启动、丢弃旧上下文，成功启动后清除；名下有进行中任务时保持 --resume 并保留标记 */
   freshOnNextStart?: boolean
   /** 会话的“静止原因”（TK-227）：dormant = 空闲休眠 / 被守护进程回收；stopped = 用户手动停止 / 被禁用下线。app 重启对账时据此保持原状、不拉起；成功启动或关联存活会话后清除 */
   restState?: 'dormant' | 'stopped'
@@ -92,8 +92,10 @@ export interface SessionManagerDeps {
   disabledPlugins?: () => readonly string[]
   /** 全局模型 Profile（TK-278，settings.modelProfiles，每次启动时读取）；缺省不解析（按配置原样） */
   modelProfiles?: () => ModelProfiles | undefined
-  /** 槽位引用的 envProfile 是否存在（TK-278）；缺省视为存在 */
-  envProfileExists?: (name: string) => boolean
+  /** 槽位引用的 modelProvider 是否存在（TK-278）；缺省视为存在 */
+  modelProviderExists?: (name: string) => boolean
+  /** app 默认模型（settings.defaultModel，缺省 sonnet）：Profile 无法解析时绑定槽位的会话回退到它 + claude-official */
+  defaultModel?: () => string
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -336,7 +338,7 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
-  /** 修改会话的模型 / env profile 配置；运行中的会话保持原样，重启后生效。 */
+  /** 修改会话的模型 / Model Provider 配置；运行中的会话保持原样，重启后生效。 */
   updateSessionConfig(role: string, patch: SessionPatch): void {
     const next = applySessionPatch(this.configOf(role), patch)
     this.deps = {
@@ -350,10 +352,16 @@ export class SessionManager extends EventEmitter {
   /** 会话的有效模型（TK-278）：绑定槽位时按项目引用的 Profile 解析；未启用解析（缺 deps）时按配置原样。 */
   private effectiveModel(cfg: SessionConfig): string {
     if (!this.deps.modelProfiles) return cfg.model
-    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, envProfileExists: this.deps.envProfileExists ?? (() => true) }).model
+    return this.resolveRuntime(cfg).model
   }
 
-  /** 模型 / env profile 改动后调用（TK-218）：置位 freshOnNextStart，并让运行中的会话显示"需重启"（走空闲 / 任务边界自动重启）。 */
+  /** 按项目引用的 Profile 解析会话的有效模型 / modelProvider（TK-278 / TK-288）。 */
+  private resolveRuntime(cfg: SessionConfig): { model: string; modelProvider: string; fallback?: string } {
+    if (!this.deps.modelProfiles) return { model: cfg.model, modelProvider: cfg.modelProvider }
+    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true), defaultModel: this.deps.defaultModel?.() ?? 'sonnet' })
+  }
+
+  /** 模型 / Model Provider 改动后调用（TK-218）：置位 freshOnNextStart，并让运行中的会话显示"需重启"（走空闲 / 任务边界自动重启）。 */
   async markFreshOnNextStart(role: string): Promise<void> {
     const rt = this.runtimeOf(role)
     await this.loadRecords()
@@ -403,7 +411,12 @@ export class SessionManager extends EventEmitter {
   }
 
   list(): SessionRuntime[] {
-    return [...this.sessions.values()].map((s) => ({ ...s }))
+    return [...this.sessions.values()].map((s) => {
+      // 绑定槽位但 Profile 无法解析（TK-288）：左栏显示 ⚠，说明回退结果
+      const cfg = this.deps.project.sessions.find((c) => c.role === s.role)
+      const fallback = cfg?.profileSlot ? this.resolveRuntime(cfg).fallback : undefined
+      return fallback ? { ...s, profileFallback: fallback } : { ...s }
+    })
   }
 
   tokenFor(name: string): string | undefined {
@@ -679,19 +692,17 @@ export class SessionManager extends EventEmitter {
       rt.error = undefined
       this.emitChange()
       await this.loadRecords()
-      // 模型 / env profile 改过（TK-218）：本次启动改为新会话；名下有进行中任务时仍 --resume 保留上下文，标记留到任务结束后的那次启动
+      // 模型 / Model Provider 改过（TK-218）：本次启动改为新会话；名下有进行中任务时仍 --resume 保留上下文，标记留到任务结束后的那次启动
       const flagged = this.records[name]?.freshOnNextStart === true
       let freshForConfig = false
       if (flagged && !startFresh && !(await this.deps.hasActiveTasks?.(name).catch(() => false))) {
         startFresh = true
         freshForConfig = true
       }
-      // 模型 Profile（TK-278）：绑定槽位的会话按项目引用的 Profile 解析出实际模型与 envProfile；回退时写时间线说明
-      const eff = this.deps.modelProfiles
-        ? resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, envProfileExists: this.deps.envProfileExists ?? (() => true) })
-        : { model: cfg.model, envProfile: cfg.envProfile, fallback: undefined }
-      const profile = resolveProfile(eff.envProfile)
-      if (!profile) throw new Error(`未知的 env profile：${eff.envProfile}（会话 ${name}）`)
+      // 模型 Profile（TK-278）：绑定槽位的会话按项目引用的 Profile 解析出实际模型与 modelProvider；回退时写时间线说明
+      const eff = this.resolveRuntime(cfg)
+      const profile = resolveProfile(eff.modelProvider)
+      if (!profile) throw new Error(`未知的 Model Provider：${eff.modelProvider}（会话 ${name}）`)
       if (eff.fallback) await this.logEvent('session_status', name, `会话 ${name}：${eff.fallback}`).catch(() => undefined)
       rt.model = eff.model // 显示跟随有效模型（Profile 切换后不用等配置变更）
 
@@ -756,7 +767,7 @@ export class SessionManager extends EventEmitter {
         return next
       })
       this.lastStarted.set(role, Date.now())
-      await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : freshForConfig ? `（新会话：模型 / env profile 已改为 ${eff.model} / ${eff.envProfile}，丢弃旧上下文）` : ''}`)
+      await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : freshForConfig ? `（新会话：模型 / Model Provider 已改为 ${eff.model} / ${eff.modelProvider}，丢弃旧上下文）` : ''}`)
     } catch (e) {
       this.startedAt.delete(role)
       rt.status = 'failed'
@@ -1165,8 +1176,8 @@ export class SessionManager extends EventEmitter {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) throw new Error(`未知的会话：${sessionName}`)
     const cfg = this.configOf(rt.role)
-    const spec = profileSpec(cfg.envProfile)
-    if (!spec) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${sessionName}）`)
+    const spec = profileSpec(cfg.modelProvider)
+    if (!spec) throw new Error(`未知的 Model Provider：${cfg.modelProvider}（会话 ${sessionName}）`)
     const mismatches: string[] = []
     const missing: string[] = []
     for (const k of spec.clear) {

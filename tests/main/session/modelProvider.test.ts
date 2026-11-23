@@ -12,7 +12,7 @@ import {
   profileSpec,
   resolveProfile,
   type StartSpec
-} from '../../../src/main/session/envProfile'
+} from '../../../src/main/session/modelProvider'
 
 const baseSpec: StartSpec = {
   name: 'flagship-triage',

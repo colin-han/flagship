@@ -20,9 +20,9 @@ const cfg: ProjectConfig = {
   goal: 'g',
   worktreeRoot: '/repo/p-worktrees',
   sessions: [
-    { role: 'triage', model: 'haiku', cwd: 'repo', envProfile: 'e' },
-    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'e' },
-    { role: 'reviewer', model: 'sonnet', cwd: 'integration', envProfile: 'e' }
+    { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'e' },
+    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', modelProvider: 'e' },
+    { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'e' }
   ]
 }
 
@@ -82,7 +82,7 @@ describe('CostService', () => {
       sessionCwds: (c) => defaultSessionCwds(c)
     })
     expect((await svc.summary({ range: {} })).totals.messages).toBe(0) // 先用旧配置建好索引
-    current = { ...cfg, sessions: [...cfg.sessions, { role: 'worker-glm', model: 'glm-5.3-flash[1m]', cwd: 'worktree', envProfile: 'glm' }] }
+    current = { ...cfg, sessions: [...cfg.sessions, { role: 'worker-glm', model: 'glm-5.3-flash[1m]', cwd: 'worktree', modelProvider: 'glm' }] }
     await mkdir(glmDir, { recursive: true })
     await writeFile(join(glmDir, 'g1.jsonl'), [JSON.stringify({ type: 'agent-name', agentName: 'p-worker-glm', sessionId: 'g1' }), line('g-1', 0)].join('\n') + '\n')
     const s = await svc.summary({ range: {} })

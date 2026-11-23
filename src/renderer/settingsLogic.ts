@@ -1,6 +1,6 @@
 import type { ConnectionResult, SettingsView } from '@shared/ipc'
 import type { ModelPrice } from '@shared/cost'
-import type { CustomEnvProfile, SettingsPatch, WatchdogThresholds } from '@shared/types'
+import type { CustomModelProvider, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { isEnvName, maskEnvLine, splitEnvAssignment } from '@shared/envNames'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
@@ -142,7 +142,7 @@ function sorted(o: Record<string, unknown>): Array<[string, unknown]> {
     .sort(([a], [b]) => a.localeCompare(b))
 }
 
-// ---- env profile 文本编辑 ----
+// ---- Model Provider 文本编辑 ----
 
 export interface ProfileText {
   set: string
@@ -150,7 +150,7 @@ export interface ProfileText {
   secrets: string
 }
 
-export function profileToText(p: CustomEnvProfile): ProfileText {
+export function profileToText(p: CustomModelProvider): ProfileText {
   return {
     set: Object.entries(p.set)
       .map(([k, v]) => `${k}=${v}`)
@@ -182,7 +182,7 @@ function nameList(t: string, what: string, valueHint: string): { names: string[]
 }
 
 /** 文本 → profile：set 每行 KEY=value，clear / secrets 每行一个变量名。格式错误返回 error（错误信息不含任何输入的值）。 */
-export function parseProfileText(t: ProfileText): { profile: CustomEnvProfile } | { error: string } {
+export function parseProfileText(t: ProfileText): { profile: CustomModelProvider } | { error: string } {
   const set: Record<string, string> = {}
   for (const [i, l] of lines(t.set).entries()) {
     const eq = l.indexOf('=')
@@ -224,7 +224,7 @@ export function secretWrites(names: readonly string[], values: Readonly<Record<s
 }
 
 /** 密钥变量在密钥库中是否已配置；展示用的名字一律经 maskEnvLine，不合法的行不会原样出现。 */
-export function secretStatus(profile: CustomEnvProfile, secretKeys: readonly string[]): Array<{ key: string; present: boolean }> {
+export function secretStatus(profile: CustomModelProvider, secretKeys: readonly string[]): Array<{ key: string; present: boolean }> {
   return profile.secretKeys.map((key) => ({ key: maskEnvLine(key), present: isEnvName(key) && secretKeys.includes(key) }))
 }
 
@@ -309,4 +309,36 @@ export function parsePrices(text: string, existing?: Record<string, ModelPrice>)
     prices[key] = { input: nums[0], output: nums[1], cacheWrite: nums[2] ?? 0, cacheRead: nums[3] ?? 0, ...(currency === 'CNY' ? { currency: 'CNY' as const } : {}), ...(tiers ? { tiers } : {}) }
   }
   return Object.keys(prices).length > 0 ? { prices } : {}
+}
+
+
+// ---- 模型 context 上限与价格：按 Model Provider 归属（D-53） ----
+
+const PROVIDER_MODEL_KEYS = ['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']
+
+/** 一个 provider 的模型映射里出现的模型名（去重、去空）。 */
+export function providerModels(p: Pick<CustomModelProvider, 'set'>): string[] {
+  return [...new Set(PROVIDER_MODEL_KEYS.map((k) => p.set[k]?.trim() ?? '').filter((v) => v !== ''))]
+}
+
+/** 上限 / 价格的键（模型前缀）归属哪个 provider：模型名以键开头或键以模型名开头；多个匹配取名字排序靠前的；都不匹配返回 null（归「其他模型」）。 */
+export function limitOwner(key: string, providers: Readonly<Record<string, CustomModelProvider>>): string | null {
+  for (const name of Object.keys(providers).sort()) {
+    if (providerModels(providers[name]).some((m) => m.startsWith(key) || key.startsWith(m))) return name
+  }
+  return null
+}
+
+/** 取出归属 owner 的条目 / 把编辑后的条目并回全量（owner 之外的条目原样保留）。 */
+export function scopedEntries<T>(all: Readonly<Record<string, T>> | undefined, owner: string | null, providers: Readonly<Record<string, CustomModelProvider>>): Record<string, T> {
+  return Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => limitOwner(k, providers) === owner))
+}
+export function mergeScoped<T>(all: Readonly<Record<string, T>> | undefined, edited: Readonly<Record<string, T>> | undefined, owner: string | null, providers: Readonly<Record<string, CustomModelProvider>>): Record<string, T> | undefined {
+  const kept = Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => limitOwner(k, providers) !== owner))
+  const out = { ...kept, ...(edited ?? {}) }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+/** 编辑后的键里不归属当前卡片的（保存后会跑到别的卡片，先拦住并提示）。 */
+export function foreignKeys(edited: Readonly<Record<string, unknown>> | undefined, owner: string | null, providers: Readonly<Record<string, CustomModelProvider>>): string[] {
+  return Object.keys(edited ?? {}).filter((k) => limitOwner(k, providers) !== owner)
 }

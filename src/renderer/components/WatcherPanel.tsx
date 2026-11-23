@@ -96,7 +96,7 @@ function HistoryRow({ name, kind, version, current, busy, onRevert }: { name: st
   )
 }
 
-/** watcher 的「会话」分区（TK-282，D-52）：复用 agent 的模型 / env profile / context 表单（含 Profile 槽位），附会话操作。 */
+/** watcher 的「会话」分区（TK-282，D-52）：复用 agent 的模型 / Model Provider / context 表单（含 Profile 槽位），附会话操作。 */
 function WatcherSessionSection({ sessionName, archived }: { sessionName: string; archived: boolean }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
@@ -115,7 +115,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
     try {
       const patch = {
         ...(v.model !== config?.model ? { model: v.model } : {}),
-        ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {}),
+        ...(v.modelProvider !== config?.modelProvider ? { modelProvider: v.modelProvider } : {}),
         ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {}),
         ...((v.profileSlot ?? null) !== (config?.profileSlot ?? null) ? { profileSlot: v.profileSlot ?? null } : {})
       }
@@ -136,10 +136,10 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
           会话配置 <EffectTag kind="restart" />
         </h4>
         <WorkerConfigForm
-          key={`${config.model}|${config.envProfile}|${config.contextLimit ?? ''}|${config.profileSlot ?? ''}`}
+          key={`${config.model}|${config.modelProvider}|${config.contextLimit ?? ''}|${config.profileSlot ?? ''}`}
           initial={{
             model: config.model,
-            envProfile: config.envProfile,
+            modelProvider: config.modelProvider,
             ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}),
             ...(config.profileSlot ? { profileSlot: config.profileSlot } : {})
           }}
@@ -151,7 +151,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
         />
         {pendingRestart ? (
           <div className="hint">
-            配置已保存，会话正在运行，重启后生效；改了模型 / env profile 时，重启会以新会话启动、丢弃旧上下文。{' '}
+            配置已保存，会话正在运行，重启后生效；改了模型 / Model Provider 时，重启会以新会话启动、丢弃旧上下文。{' '}
             <button
               type="button"
               className="btn small"
