@@ -140,9 +140,10 @@ describe('迁移（D-56 第 3 条）', () => {
     expect(r.notes.some((n) => n.includes('改为引用 Claude Official'))).toBe(true)
   })
 
-  it('没有 Profile 且 Claude Official 不存在：保持不引用并说明', () => {
-    const r = migrateWorkerIdentity({ sessions: [s('worker-1')] }, { profileExists: () => false })
+  it('没有 Profile 且 Claude Official 不存在：保持不引用，只分配编号与显示名（不绑槽位、保留档位）', () => {
+    const r = migrateWorkerIdentity({ sessions: [s('worker-1', { tier: 'M' })] }, { profileExists: () => false })
     expect(r.raw['modelProfile']).toBeUndefined()
+    expect(rows(r.raw)).toEqual([{ role: 'worker-1', workerId: 1, displayName: 'W-H-1', profileSlot: undefined, tier: 'M' }])
     expect(r.notes.some((n) => n.includes('不存在'))).toBe(true)
   })
 

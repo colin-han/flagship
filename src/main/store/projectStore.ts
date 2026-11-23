@@ -1,5 +1,6 @@
 import { isWorkerTier, normalizeTier } from '../../shared/dispatchRules'
 import { normalizeIcon } from '../../shared/projectIcon'
+import { readFileSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { AppPaths } from '../paths'
@@ -7,6 +8,7 @@ import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import { withLock, writeFileAtomic } from './atomicFile'
 import { backupBeforeMigration, migrateProjectRaw } from '../migrations/modelProviderRename'
+import { migrateWorkerIdentity } from '../../shared/workerIdentity'
 
 const SLUG_RE = /^[a-z][a-z0-9-]{1,30}$/
 
@@ -86,13 +88,19 @@ export class ProjectStore {
     }
     try {
       // env profile → Model Provider 改名迁移（TK-285）：先备份再原子改写，幂等
-      const { raw: migrated, changed } = migrateProjectRaw(JSON.parse(raw))
-      if (changed) {
+      const renamed = migrateProjectRaw(JSON.parse(raw))
+      // worker 编号 W-n + 显示名（D-56，TK-290）：有 nextWorkerId 即已迁移，之后只给缺编号的会话补号
+      const identity = migrateWorkerIdentity(renamed.raw, { profileExists: (name) => this.profileExists(name) })
+      if (renamed.changed || identity.changed) {
         const backup = backupBeforeMigration(file)
-        await writeFileAtomic(file, `${JSON.stringify(migrated, null, 2)}\n`)
-        console.log(`[迁移] ${file}：sessions[].envProfile 已迁移为 modelProvider（备份 ${backup}）`)
+        await writeFileAtomic(file, `${JSON.stringify(identity.raw, null, 2)}\n`)
+        if (renamed.changed) console.log(`[迁移] ${file}：sessions[].envProfile 已迁移为 modelProvider（备份 ${backup}）`)
+        if (identity.changed) {
+          console.log(`[迁移] ${file}：worker 编号 / 显示名（D-56，备份 ${backup}）`)
+          for (const n of identity.notes) console.log(`[迁移]   ${n}`)
+        }
       }
-      return this.sanitize(migrated as ProjectConfig, file)
+      return this.sanitize(identity.raw as unknown as ProjectConfig, file)
     } catch (err) {
       throw new Error(`解析项目配置文件失败 ${file}：${(err as Error).message}`, { cause: err })
     }
@@ -136,6 +144,17 @@ export class ProjectStore {
       await this.write(next)
       return next
     })
+  }
+
+  /** 全局设置里是否有这个 Model Profile（迁移给没引用 Profile 的项目补 Claude Official 时用；读不到按不存在） */
+  private profileExists(name: string): boolean {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(join(this.paths.dataDir, 'settings.json'), 'utf8'))
+      const profiles = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>)['modelProfiles'] : undefined
+      return typeof profiles === 'object' && profiles !== null && Object.prototype.hasOwnProperty.call(profiles, name)
+    } catch {
+      return false
+    }
   }
 
   private lockFile(slug: string): string {

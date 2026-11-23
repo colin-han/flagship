@@ -117,6 +117,11 @@ export function labelOfSessionName(sessionName: string, sessions: readonly Pick<
 
 // ---------- 补号（新建项目 / 新增会话 / 迁移后的兜底） ----------
 
+/** 下一个可分配的编号：nextWorkerId 与已有最大编号 + 1 取大（删除后不复用，最小 1） */
+export function nextWorkerIdOf(cfg: Pick<ProjectConfig, 'sessions' | 'nextWorkerId'>): number {
+  return Math.max(cfg.nextWorkerId ?? 1, 1, ...cfg.sessions.map((s) => (s.workerId ?? 0) + 1))
+}
+
 /**
  * 给缺编号的带编号会话补上编号与显示名（不改槽位、模型与 Profile 引用）：
  * architect → 0 / Architect；`worker-N` 在编号未被占用时用 N；其余按 nextWorkerId 依次分配。显示名按自动命名规则。
@@ -189,6 +194,10 @@ export function migrateWorkerIdentity(raw: unknown, opts: { profileExists(name: 
 
   const notes: string[] = []
   const roles = new Set(sessions.map((s) => s.role))
+  // 迁移后项目是否引用 Profile：引用不到时不绑定槽位、不去掉手动档位（槽位没有 Profile 可解析，会悄悄改变档位）
+  const hasProfile = typeof raw['modelProfile'] === 'string' && raw['modelProfile'].trim() !== ''
+  const setDefaultProfile = !hasProfile && opts.profileExists(MIGRATION_DEFAULT_PROFILE)
+  const bindSlots = hasProfile || setDefaultProfile
   const fixedOf = (s: SessionConfig): (typeof FIXED)[string] | undefined => {
     if (!isNumbered(s)) return undefined
     if (FIXED[s.role]) return FIXED[s.role]
@@ -199,7 +208,12 @@ export function migrateWorkerIdentity(raw: unknown, opts: { profileExists(name: 
   const out: SessionConfig[] = sessions.map((s) => {
     const f = fixedOf(s)
     if (!f) return s
-    const next: SessionConfig = { ...s, workerId: f.id, displayName: f.displayName, profileSlot: f.slot as SessionConfig['profileSlot'] }
+    const next: SessionConfig = { ...s, workerId: f.id, displayName: f.displayName }
+    if (!bindSlots) {
+      notes.push(`${s.role} → ${sessionLabel(next)}（无 Profile，不绑定槽位）`)
+      return next
+    }
+    next.profileSlot = f.slot as SessionConfig['profileSlot']
     if (TIER_SLOTS.has(f.slot)) delete next.tier
     notes.push(`${s.role} → ${sessionLabel(next)}，槽位 ${f.slot}${s.profileSlot && s.profileSlot !== f.slot ? `（原 ${s.profileSlot}）` : ''}${s.tier && TIER_SLOTS.has(f.slot) ? `，去掉手动档位 ${s.tier}（由槽位决定）` : ''}`)
     return next
@@ -227,11 +241,9 @@ export function migrateWorkerIdentity(raw: unknown, opts: { profileExists(name: 
   }
 
   const migrated: Record<string, unknown> = { ...raw, sessions: out, nextWorkerId: next }
-  if (typeof raw['modelProfile'] !== 'string' || raw['modelProfile'].trim() === '') {
-    if (opts.profileExists(MIGRATION_DEFAULT_PROFILE)) {
-      migrated['modelProfile'] = MIGRATION_DEFAULT_PROFILE
-      notes.push(`项目原本没引用模型 Profile，改为引用 ${MIGRATION_DEFAULT_PROFILE}`)
-    } else notes.push(`项目没引用模型 Profile，且 ${MIGRATION_DEFAULT_PROFILE} 不存在：保持不引用（绑定的槽位会回退到各自写死的模型）`)
-  }
+  if (setDefaultProfile) {
+    migrated['modelProfile'] = MIGRATION_DEFAULT_PROFILE
+    notes.push(`项目原本没引用模型 Profile，改为引用 ${MIGRATION_DEFAULT_PROFILE}`)
+  } else if (!hasProfile) notes.push(`项目没引用模型 Profile，且 ${MIGRATION_DEFAULT_PROFILE} 不存在：保持不引用，只分配编号与显示名（不绑定槽位、保留手动档位）`)
   return { raw: migrated, changed: true, notes }
 }

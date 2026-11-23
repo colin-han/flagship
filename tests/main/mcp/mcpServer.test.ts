@@ -28,14 +28,15 @@ const project: ProjectConfig = {
   goal: 'ship it',
   worktreeRoot: '/tmp/wt',
   sessions: [
-    { role: 'worker', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker' },
-    { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker' },
+    { role: 'worker', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker', workerId: 1, displayName: 'W-H-1' },
+    { role: 'ui-worker', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker', workerId: 2, displayName: '前端' },
     { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official' },
     { role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
     { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
     { role: 'mon', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'watcher' },
-    { role: 'architect', model: 'opus', cwd: 'repo', modelProvider: 'claude-official' }
-  ]
+    { role: 'architect', model: 'opus', cwd: 'repo', modelProvider: 'claude-official', workerId: 0, displayName: 'Architect' }
+  ],
+  nextWorkerId: 3
 }
 
 let dir: string
@@ -50,6 +51,8 @@ let memoryChanges: string[]
 let moves: Array<[number, string]>
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let wakes: string[][]
+let renames: Array<[string, string]>
+let disables: string[]
 let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }>
 let server: { close(): Promise<void> } | undefined
 let port: number
@@ -100,6 +103,8 @@ beforeEach(async () => {
   memoryChanges = []
   restarts = []
   wakes = []
+  renames = []
+  disables = []
   moves = []
   profileSets = []
   port = await freePort()
@@ -128,6 +133,14 @@ beforeEach(async () => {
         moveInput: async (seq, slug) => {
           moves.push([seq, slug])
           return `已移到 ${slug}`
+        },
+        renameWorker: async (role, name) => {
+          renames.push([role, name])
+          return `${role} → ${name}`
+        },
+        setWorkerDisabled: async (role) => {
+          disables.push(role)
+          return `${role} 已禁用`
         },
         wakeSessions: async (roles) => {
           wakes.push(roles)
@@ -237,9 +250,9 @@ describe('mcp server', () => {
     const id = /TK-\d+/.exec(t.content[0].text)?.[0] as string
     await call(w, 'task_claim', { id })
     const text = (await call(w, 'worker_list')).content[0].text
-    expect(text).toContain('### p-ui-worker')
-    expect(text).toMatch(/### p-ui-worker[\s\S]*闲置：是/)
-    expect(text).toMatch(/### p-worker\n- 模型：opus\n- 档位：M（可做 2、3、4 级）\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-\d+\[in_progress\]/)
+    expect(text).toContain('### W-2（前端）\n- 会话名（SendMessage 用）：`p-ui-worker`')
+    expect(text).toMatch(/### W-2（前端）[\s\S]*闲置：是/)
+    expect(text).toMatch(/### W-1（W-H-1）\n- 会话名（SendMessage 用）：`p-worker`\n- 模型：opus\n- 档位：M（可做 2、3、4 级）\n- 状态：busy\n- 闲置：否\n- 名下未完成任务：TK-\d+\[in_progress\]/)
     expect(text).not.toContain('p-reviewer')
   })
 
@@ -248,15 +261,17 @@ describe('mcp server', () => {
     const text = (await call(w, 'agent_list')).content[0].text
     expect(text).toMatch(/## infra[\s\S]*## worker/)
     expect(text).toContain('- reviewer：`p-reviewer`｜职责：把任务分支合并进主工作分支；有冲突就打回｜状态：offline｜闲置：否')
-    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：通用（M 档）｜状态：idle｜闲置：是')
-    expect(text).toContain('- worker：`p-worker`｜职责：通用（M 档）｜状态：busy｜闲置：否')
+    expect(text).toContain('- W-2（前端）：`p-ui-worker`｜职责：通用（M 档）｜状态：idle｜闲置：是')
+    expect(text).toContain('- W-1（W-H-1）：`p-worker`｜职责：通用（M 档）｜状态：busy｜闲置：否')
+    expect(text).toContain('- W-0（Architect）：`p-architect`')
+    expect(text).toContain('- mon：`p-mon`') // watcher 不编号
     for (const n of ['p-task-manager', 'p-triage']) expect(text).toContain(n)
   })
 
   it('project_info 的会话名单与 agent_list 同源（实时）', async () => {
     const w = await connect('p-worker')
     const text = (await call(w, 'project_info', {})).content[0].text
-    expect(text).toContain('- ui-worker：`p-ui-worker`｜职责：通用（M 档）｜状态：idle｜闲置：是')
+    expect(text).toContain('- W-2（前端）：`p-ui-worker`｜职责：通用（M 档）｜状态：idle｜闲置：是')
   })
 
   it('merge_result merged=true 记录合并提交；task_update 不接受 released（TK-67）', async () => {
@@ -777,6 +792,9 @@ describe('session_wake（TK-133）', () => {
       expect(r.isError).toBeFalsy()
     }
     expect(wakes[0]).toEqual(['worker', 'reviewer'])
+    // D-56：W-n、显示名（大小写不敏感）也认
+    await call(await connect('p-worker'), 'session_wake', { names: ['W-2', 'w-h-1', 'W-0', '前端'] })
+    expect(wakes.at(-1)).toEqual(['ui-worker', 'worker', 'architect'])
     const bad = await call(await connect('p-worker'), 'session_wake', { names: ['nobody'] })
     expect(bad.isError).toBe(true)
     expect(bad.content[0].text).toContain('未知的会话')
@@ -823,7 +841,8 @@ describe('session_restart（TK-61）', () => {
     const bad = await call(t, 'session_restart', { names: ['nobody'] })
     expect(bad.isError).toBe(true)
     expect(bad.content[0].text).toContain('未知的会话：nobody')
-    expect(bad.content[0].text).toContain('worker')
+    expect(bad.content[0].text).toContain('W-1（W-H-1）')
+    expect(bad.content[0].text).toContain('reviewer')
     expect((await call(t, 'session_restart', { names: [] })).isError).toBe(true) // 至少一个
   })
 
@@ -1140,5 +1159,34 @@ describe('路线图阶段 MCP 工具（TK-182）', () => {
     const rej = await call(w, 'task_claim', { id: 'TK-1' })
     expect(rej.isError).toBe(true)
     expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+  })
+})
+
+describe('worker 编号与显示名（D-56）', () => {
+  it('task_list / task_get 的负责人显示 W-n（显示名），task_get 附会话名', async () => {
+    const w = await connect('p-worker')
+    const id = /TK-\d+/.exec((await call(w, 'task_create', { title: '活', body: 'x', priority: 'P1' })).content[0].text)?.[0] as string
+    await call(w, 'task_claim', { id })
+    expect((await call(w, 'task_list', {})).content[0].text).toContain(`${id} [in_progress] P1 活（W-1（W-H-1））`)
+    const got = (await call(w, 'task_get', { id })).content[0].text
+    expect(got).toContain('负责人：W-1（W-H-1）（会话名 `p-worker`）')
+    expect(got).toContain('创建：W-1（W-H-1）')
+  })
+
+  it('worker_set_disabled / worker_rename 接受 W-n、显示名、角色名；worker_rename 只开放给 architect 与 task-manager', async () => {
+    const tm = await connect('p-task-manager')
+    for (const name of ['W-2', '前端', 'ui-worker', 'p-ui-worker']) expect((await call(tm, 'worker_set_disabled', { name, disabled: true })).isError).toBeFalsy()
+    expect(disables).toEqual(['ui-worker', 'ui-worker', 'ui-worker', 'ui-worker'])
+    expect((await call(tm, 'worker_rename', { worker: 'W-1', displayName: ' 后端 ' })).isError).toBeFalsy()
+    expect((await call(await connect('p-architect'), 'worker_rename', { worker: 'W-H-1', displayName: 'X' })).isError).toBeFalsy()
+    expect(renames).toEqual([
+      ['worker', '后端'],
+      ['worker', 'X']
+    ])
+    const denied = await call(await connect('p-worker'), 'worker_rename', { worker: 'W-1', displayName: 'Y' })
+    expect(denied.isError).toBe(true)
+    const noId = await call(tm, 'worker_rename', { worker: 'reviewer', displayName: 'Y' })
+    expect(noId.content[0].text).toContain('没有编号')
+    expect(renames).toHaveLength(2)
   })
 })

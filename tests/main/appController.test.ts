@@ -568,18 +568,18 @@ describe('设置页 (TK-38)', () => {
     expect(controller.listModelProviders()).toEqual(['claude-official', 'my-proxy'])
     // 缺密钥：新增 worker 虽然成功建出，但会话启动失败并说明缺哪个键
     await controller.addWorker(1, { model: 'haiku', modelProvider: 'my-proxy' })
-    const failed = (await controller.getSessions(1)).find((s) => s.role === 'worker-2')
+    const failed = (await controller.getSessions(1)).find((s) => s.role === 'w-2')
     expect(failed).toMatchObject({ status: 'failed' })
     expect(failed?.error).toContain('ANTHROPIC_AUTH_TOKEN')
     // 补上密钥后重启：profile 带上密钥值，settings.json 里没有密钥
     await writeFile(join(paths.dataDir, '.env.local'), 'ANTHROPIC_AUTH_TOKEN=tok-abc\n')
-    await controller.sessionAction(1, 'worker-2', 'restart')
-    const spec = startSpecs.find((s) => s.name === 'alpha-worker-2')
+    await controller.sessionAction(1, 'w-2', 'restart')
+    const spec = startSpecs.find((s) => s.name === 'alpha-w-2')
     expect(spec?.profile.set).toEqual({ ANTHROPIC_BASE_URL: 'https://proxy.example', ANTHROPIC_AUTH_TOKEN: 'tok-abc' })
     expect(JSON.stringify(await settingsJson())).not.toContain('tok-abc')
     // 自检：缺 token 上报 unset 会判不一致
-    const hello = await controller.resolveMcp('alpha', 'alpha-worker-2', 'tok-alpha-worker-2')
-    expect(hello).toBeUndefined() // worker-2 是新建的，没有预置 token：只验证上面的启动参数
+    const hello = await controller.resolveMcp('alpha', 'alpha-w-2', 'tok-alpha-w-2')
+    expect(hello).toBeUndefined() // w-2 是新建的，没有预置 token：只验证上面的启动参数
   })
 
   it('被会话使用中的自定义 profile 不能删除；不再使用后可删除；写入 token 类键到 set 被拒绝', async () => {
@@ -588,10 +588,10 @@ describe('设置页 (TK-38)', () => {
     await controller.updateSettings({ modelProviders: { 'my-proxy': { set: {}, clear: [], secretKeys: [] } } })
     await controller.addWorker(1, { model: 'haiku', modelProvider: 'my-proxy' })
     await expect(controller.updateSettings({ modelProviders: null })).rejects.toThrow('正被会话使用')
-    await expect(controller.updateSettings({ modelProviders: {} })).rejects.toThrow('alpha/worker-2')
+    await expect(controller.updateSettings({ modelProviders: {} })).rejects.toThrow('alpha/w-2')
     expect(controller.listModelProviders()).toContain('my-proxy')
     // 改回内置 profile 后可以删
-    await controller.updateSession(1, 'worker-2', { modelProvider: 'claude-official' })
+    await controller.updateSession(1, 'w-2', { modelProvider: 'claude-official' })
     await controller.updateSettings({ modelProviders: null })
     expect(controller.listModelProviders()).toEqual(['claude-official'])
     await expect(
@@ -2244,29 +2244,33 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow('此窗口尚未打开项目')
   })
 
-  it('addWorker 分配 worker-2：写配置、刷新全部提示词、创建 worktree、启动会话', async () => {
+  it('addWorker 分配下一个编号 w-2（D-56）：写配置（编号、自动显示名、nextWorkerId）、刷新全部提示词、创建 worktree、启动会话', async () => {
     await controller.openProject(1, 'alpha')
     sent = []
     const r = await controller.addWorker(1, { model: 'haiku', modelProvider: 'claude-official' })
-    expect(r).toEqual({ role: 'worker-2' })
+    expect(r).toEqual({ role: 'w-2' })
     // 配置
     const cfg = await store().get('alpha')
-    expect(cfg?.sessions.map((s) => s.role)).toEqual([...ROLES, 'worker-2'])
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker' })
+    expect(cfg?.sessions.map((s) => s.role)).toEqual([...ROLES, 'w-2'])
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'w-2', model: 'haiku', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker', workerId: 2, displayName: 'W-HAIKU-1' })
+    expect(cfg?.nextWorkerId).toBe(3)
     // worktree 与会话启动
-    expect(worktrees).toContain('/wt/worker-2')
-    expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
+    expect(worktrees).toContain('/wt/w-2')
+    expect(started).toEqual([{ name: 'alpha-w-2', model: 'haiku' }])
     // 其他会话的提示词不内嵌名单（不含新 worker 的名字），新 worker 有自己的提示词
     const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
-    expect(reviewerPrompt).not.toContain('alpha-worker-2')
-    const workerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-2.md'), 'utf8')
-    expect(workerPrompt).toContain('`alpha-worker-2`')
+    expect(reviewerPrompt).not.toContain('alpha-w-2')
+    const workerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'w-2.md'), 'utf8')
+    expect(workerPrompt).toContain('`alpha-w-2`')
     // 本窗口看到新会话与新配置；另一个项目的窗口不受影响
-    expect((await controller.getSessions(1)).map((s) => s.role)).toContain('worker-2')
+    expect((await controller.getSessions(1)).map((s) => s.role)).toContain('w-2')
     expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).sessions).toHaveLength(ROLES.length + 1)
     expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(ROLES.length + 1)
     // 再加一个继续递增
-    expect((await controller.addWorker(1, { model: 'opus', modelProvider: 'claude-official' })).role).toBe('worker-3')
+    expect((await controller.addWorker(1, { model: 'opus', modelProvider: 'claude-official' })).role).toBe('w-3')
+    // 删除后编号不复用
+    await controller.removeWorker(1, 'w-3')
+    expect((await controller.addWorker(1, { model: 'opus', modelProvider: 'claude-official' })).role).toBe('w-4')
   })
 
   it('TK-217：新增 / 修改会话用非预设模型时记入"用过的自定义模型"，预设不记；首次补齐从已有项目收集', async () => {
@@ -2283,7 +2287,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.addWorker(1, { model: 'haiku', modelProvider: 'claude-official' })
     expect(await savedModels()).toEqual(['glm-4.7'])
     // updateSession 改模型 → 记录，最近使用的在前
-    await controller.updateSession(1, 'worker-2', { model: 'glm-5.3-flash[1m]' })
+    await controller.updateSession(1, 'w-2', { model: 'glm-5.3-flash[1m]' })
     await waitFor(async () => expect(await savedModels()).toEqual(['glm-5.3-flash[1m]', 'glm-4.7']))
   })
 
@@ -2294,18 +2298,19 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     })
     await controller.openProject(1, 'alpha')
     await controller.addWorker(1, { model: 'haiku', modelProvider: 'claude-official', name: 'ui-worker' })
+    // name 是显示名（D-56）：内部角色名仍为 w-<编号>
     // 分支名来自 AppPaths.worktreeBranch（dev 版为 <slug>-dev/<role>），新增 worker 与删除时一致
-    expect(worktreeCalls.filter((c) => c.role === 'ui-worker').map((c) => c.branch)).toEqual([
-      paths.worktreeBranch('alpha', 'ui-worker'),
-      paths.worktreeBranch('alpha', 'ui-worker')
+    expect(worktreeCalls.filter((c) => c.role === 'w-2').map((c) => c.branch)).toEqual([
+      paths.worktreeBranch('alpha', 'w-2'),
+      paths.worktreeBranch('alpha', 'w-2')
     ])
     // agent 的 worktree 可能已切到任务分支：不要求检出指定分支
-    expect(ensureCalls.filter((c) => c.dir === '/wt/ui-worker').every((c) => c.requireBranch === false)).toBe(true)
-    const spec = startSpecs.find((x) => x.name === 'alpha-ui-worker')
+    expect(ensureCalls.filter((c) => c.dir === '/wt/w-2').every((c) => c.requireBranch === false)).toBe(true)
+    const spec = startSpecs.find((x) => x.name === 'alpha-w-2')
     expect(spec?.sessionEnv).toEqual({ PATH: '/login/bin:/usr/bin', LANG: 'zh_CN.UTF-8', HTTPS_PROXY: 'http://proxy:8080' })
     expect(spec?.initialPrompt).toContain('session_hello')
     expect(spec?.initialPrompt).not.toContain('会话已恢复')
-    await controller.removeWorker(1, 'ui-worker')
+    await controller.removeWorker(1, 'w-2')
   })
 
   it('addWorker + worktreeSetup：新建 worktree 后执行钩子；失败不阻止启动，会话标"初始化失败"并写 error 事件；可手动重跑', async () => {
@@ -2320,17 +2325,17 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.openProject(1, 'alpha')
     await controller.updateProjectSettings(1, { worktreeSetup: { command: './scripts/bootstrap.sh' } })
     await controller.addWorker(1, { model: 'haiku', modelProvider: 'claude-official' })
-    expect(calls).toEqual([{ cwd: '/wt/worker-2', command: './scripts/bootstrap.sh' }])
+    expect(calls).toEqual([{ cwd: '/wt/w-2', command: './scripts/bootstrap.sh' }])
     // 会话照常启动，但标记初始化失败
-    expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
-    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-2')?.setupError).toBe('退出码 1')
+    expect(started).toEqual([{ name: 'alpha-w-2', model: 'haiku' }])
+    expect((await controller.getSessions(1)).find((s) => s.role === 'w-2')?.setupError).toBe('退出码 1')
     const evs = await controller.listEvents(1)
-    expect(evs.some((e) => e.kind === 'error' && e.ref === 'alpha-worker-2' && e.text.includes('worktree 初始化失败'))).toBe(true)
+    expect(evs.some((e) => e.kind === 'error' && e.ref === 'alpha-w-2' && e.text.includes('worktree 初始化失败'))).toBe(true)
     // 手动重跑成功后清除标记
     fail = false
-    expect(await controller.rerunWorktreeSetup(1, 'worker-2')).toEqual({ ok: true })
+    expect(await controller.rerunWorktreeSetup(1, 'w-2')).toEqual({ ok: true })
     expect(calls).toHaveLength(2)
-    expect((await controller.getSessions(1)).find((s) => s.role === 'worker-2')?.setupError).toBeUndefined()
+    expect((await controller.getSessions(1)).find((s) => s.role === 'w-2')?.setupError).toBeUndefined()
     // 使用仓库目录的会话没有 worktree 可初始化
     await expect(controller.rerunWorktreeSetup(1, 'triage')).rejects.toThrow('没有 worktree')
   })
@@ -2454,18 +2459,18 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official' })
     // 新会话的令牌由启动流程生成并写入 sessions.json
     const records = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { token: string }>
-    const token = records['alpha-worker-2']?.token ?? ''
+    const token = records['alpha-w-2']?.token ?? ''
     expect(token).not.toBe('')
-    expect(await controller.resolveMcp('alpha', 'alpha-worker-2', token)).toBeDefined()
-    const r = await controller.removeWorker(1, 'worker-2')
-    expect(r).toEqual({ worktree: '/wt/worker-2' })
-    expect(stopped).toEqual(['bg-alpha-worker-2'])
+    expect(await controller.resolveMcp('alpha', 'alpha-w-2', token)).toBeDefined()
+    const r = await controller.removeWorker(1, 'w-2')
+    expect(r).toEqual({ worktree: '/wt/w-2' })
+    expect(stopped).toEqual(['bg-alpha-w-2'])
     expect((await store().get('alpha'))?.sessions.map((s) => s.role)).toEqual(ROLES)
-    expect((await controller.getSessions(1)).map((s) => s.role)).not.toContain('worker-2')
+    expect((await controller.getSessions(1)).map((s) => s.role)).not.toContain('w-2')
     const reviewerPrompt = await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')
-    expect(reviewerPrompt).not.toContain('alpha-worker-2')
-    await expect(readFile(join(paths.projectDir('alpha'), 'prompts', 'worker-2.md'), 'utf8')).rejects.toThrow()
-    expect(await controller.resolveMcp('alpha', 'alpha-worker-2', token)).toBeUndefined()
+    expect(reviewerPrompt).not.toContain('alpha-w-2')
+    await expect(readFile(join(paths.projectDir('alpha'), 'prompts', 'w-2.md'), 'utf8')).rejects.toThrow()
+    expect(await controller.resolveMcp('alpha', 'alpha-w-2', token)).toBeUndefined()
   })
 
   it('removeWorker 只能删除 worker-N', async () => {
@@ -2474,27 +2479,33 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await expect(controller.removeWorker(1, 'worker-9')).rejects.toThrow('不属于当前项目')
   })
 
-  it('自定义名字 + 档位：会话 alpha-ui-worker、worktree 用名字、配置记录档位', async () => {
+  it('显示名 + 档位（D-56）：name 作为显示名，内部角色 / 会话 / worktree 用 w-<编号>，配置记录档位', async () => {
     await controller.openProject(1, 'alpha')
-    const r = await controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official', name: 'ui-worker', tier: 'H' })
-    expect(r).toEqual({ role: 'ui-worker' })
-    expect(worktrees).toContain('/wt/ui-worker')
-    expect(started).toEqual([{ name: 'alpha-ui-worker', model: 'sonnet' }])
+    const r = await controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official', name: '前端小王', tier: 'H' })
+    expect(r).toEqual({ role: 'w-2' })
+    expect(worktrees).toContain('/wt/w-2')
+    expect(started).toEqual([{ name: 'alpha-w-2', model: 'sonnet' }])
     const cfg = await store().get('alpha')
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker', tier: 'H' })
-    const own = await readFile(join(paths.projectDir('alpha'), 'prompts', 'ui-worker.md'), 'utf8')
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'w-2', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker', workerId: 2, displayName: '前端小王', tier: 'H' })
+    const own = await readFile(join(paths.projectDir('alpha'), 'prompts', 'w-2.md'), 'utf8')
     expect(own).toContain('# 角色：worker')
-    expect(await controller.removeWorker(1, 'ui-worker')).toEqual({ worktree: '/wt/ui-worker' })
+    expect(own).toContain('**W-2（前端小王）**')
+    // 改名：唯一性校验、写事件；编号与会话名不变
+    await expect(controller.updateSession(1, 'w-2', { displayName: 'w-h-1' })).rejects.toThrow('已被')
+    await controller.updateSession(1, 'w-2', { displayName: 'UI' })
+    expect((await store().get('alpha'))?.sessions.at(-1)).toMatchObject({ role: 'w-2', workerId: 2, displayName: 'UI' })
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('W-2 显示名：前端小王 → UI'))).toBe(true)
+    await expect(controller.updateSession(1, 'reviewer', { displayName: 'R' })).rejects.toThrow('没有编号')
+    expect(await controller.removeWorker(1, 'w-2')).toEqual({ worktree: '/wt/w-2' })
   })
 
-  it('自定义名字校验：格式、重名、保留名都拒绝且不改配置', async () => {
+  it('显示名校验：重名（大小写不敏感）、W-n 形式、特殊字符都拒绝且不改配置', async () => {
     await controller.openProject(1, 'alpha')
     for (const [name, msg] of [
-      ['UI', '名字需以小写字母开头'],
-      ['a', '名字需以小写字母开头'],
-      ['worker-1', '已存在'],
-      ['architect', '保留名'],
-      ['task-manager', '保留名']
+      ['w-h-1', '已被'],
+      ['architect', '已被'],
+      ['W-7', '编号引用'],
+      ['a|b', '不能包含']
     ] as const) {
       await expect(controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official', name })).rejects.toThrow(msg)
     }

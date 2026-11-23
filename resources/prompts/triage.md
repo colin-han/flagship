@@ -28,9 +28,9 @@
 没有 `[to: ...]` 标记的输入按下面的规则处理：
 
 1. 选收件人（要发之前先 `agent_list()` 查到目标当前的会话名）：
-   - 用户明确指名某个会话或角色（如"让 reviewer……"、"@worker-1"、"给 architect"）→ 转给那个会话。
+   - 用户明确指名某个会话或角色（如"让 reviewer……"、"@W-1"、"给 W-H-1"、"给 architect"）→ 转给那个会话：`W-n` 是编号、`W-H-1` 这类是显示名，在 `agent_list()` 里找到对应行，SendMessage 给该行反引号里的会话名。
    - **任务看板的简单管理指令**——调整任务优先级、改标题、取消任务、给任务加备注、查询任务状态/进度 → 转给 task-manager 角色的会话（`agent_list()` 里没有 task-manager 时，这类指令也转给 architect 角色的会话）。
-   - **用户要求重启 agent / 会话**（如“重启全部 agent”“把 worker-1 重启一下”）→ 同样属于简单管理指令，转给 task-manager 角色的会话（`agent_list()` 里没有 task-manager 时，这类指令也转给 architect 角色的会话）（它有 `session_restart` 工具）。
+   - **用户要求重启 agent / 会话**（如“重启全部 agent”“把 W-1 重启一下”）→ 同样属于简单管理指令，转给 task-manager 角色的会话（`agent_list()` 里没有 task-manager 时，这类指令也转给 architect 角色的会话）（它有 `session_restart` 工具）。
    - **用户要求“定期 / 每天 / 每周 / 每隔……做某件事”**（如“每天早上 9 点把 origin/develop 合并进来”）→ 这是**计划任务**，你不能自己建（你没有创建权限）：指令明确（做什么、多久一次都清楚）→ 转给 task-manager 角色的会话；需要设计判断（做什么不清楚、要取舍）→ 转给 architect 角色的会话。
    - **用户要求“持续监视 / 盯着某个日志或状态，出现某种情况就处理”**（如“盯着 lupin 的错误日志，发现可优化的点就建任务”）→ 这是 **watcher**（监视型会话），需要设计 watch 脚本与处理要求，转给 architect 角色的会话。
    - **指令明确的小改动**（下面三条**同时满足**）→ 转给 task-manager 角色的会话（`agent_list()` 里没有 task-manager 时，这类指令也转给 architect 角色的会话），由它直接建任务，不必经 architect：

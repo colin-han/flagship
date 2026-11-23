@@ -14,6 +14,7 @@ import type { CreateProjectOptions } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
 import { promptVarsFor, renderPrompt, writePromptFiles } from './prompts'
 import { APP_ACTOR } from './triageBridge'
+import { fillMissingIdentities } from '../../shared/workerIdentity'
 
 export { APP_ACTOR }
 
@@ -44,7 +45,7 @@ export function sessionNamesOf(paths: AppPaths, cfg: ProjectConfig): Record<stri
  * 然后保存配置、写角色提示词、确保 D-1 存在，最后对账启动会话。重复调用是幂等的。
  */
 export async function createProject(
-  input: ProjectConfig,
+  rawInput: ProjectConfig,
   deps: CreateProjectDeps,
   opts: CreateProjectOptions = {}
 ): Promise<void> {
@@ -55,6 +56,9 @@ export async function createProject(
     ensureWorktree: realEnsureWorktree
   }
   const ensureTrusted = deps.ensureTrusted ?? ((dir: string) => realEnsureTrusted(dir))
+  // 新项目直接分配 worker 编号与显示名（D-56）：architect → W-0，worker-N → W-N；写入 nextWorkerId，读取时不再走旧项目迁移
+  const ids = fillMissingIdentities(rawInput)
+  const input: ProjectConfig = { ...rawInput, sessions: ids.sessions, nextWorkerId: ids.nextWorkerId }
 
   validateSlug(input.slug)
   const prev = await deps.store.get(input.slug)
