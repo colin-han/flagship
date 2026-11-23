@@ -138,11 +138,33 @@ export function togglePick(q: FormQuestion, a: FormAnswer, index: number): FormA
   return { ...a, picked: a.picked.includes(index) ? a.picked.filter((n) => n !== index) : [...a.picked, index].sort((x, y) => x - y) }
 }
 
+/**
+ * 「其他」自由输入的虚拟选项下标 = options.length（超出真实选项，不会与之冲突）。
+ * 「其他」行的选中状态就存在 picked 里（TK-279），answer 注释与只读回显无需新字段。
+ */
+export const otherIndex = (q: FormQuestion): number => q.options?.length ?? 0
+
+/** 「其他」行是否处于选中状态（picked 含虚拟下标）。 */
+export const hasOther = (q: FormQuestion, a: FormAnswer): boolean => a.picked.includes(otherIndex(q))
+
+/**
+ * 「其他」输入框的文字变化：输入即自动选中「其他」行（single 替换掉之前所选，multi 追加勾选），
+ * 清空文字不取消选中（选中与否由选择框控制）。
+ */
+export function setOtherText(q: FormQuestion, a: FormAnswer, text: string): FormAnswer {
+  const i = otherIndex(q)
+  if (q.type === 'single') return { picked: [i], text }
+  return hasOther(q, a) ? { ...a, text } : { ...a, picked: [...a.picked, i].sort((x, y) => x - y), text }
+}
+
 /** 一道题的答复文字：`选 B`、`选 A、C`、`选 A；其他：xxx`、文本题直接是文本。 */
 function answerText(q: FormQuestion, a: FormAnswer): string {
   if (q.type === 'text') return a.text.trim()
-  const letters = a.picked.map((n) => `${String.fromCharCode(65 + n)}（${q.options?.[n] ?? ''}）`)
-  const other = q.allowOther !== false && a.text.trim() !== '' ? `其他：${a.text.trim()}` : ''
+  const t = a.text.trim()
+  const oi = otherIndex(q)
+  const letters = a.picked.filter((n) => n !== oi).map((n) => `${String.fromCharCode(65 + n)}（${q.options?.[n] ?? ''}）`)
+  // 「其他」两种表达：选中其它行（可无文字，TK-279），或手机端旧式仅文字非空（picked 无虚拟下标）
+  const other = q.allowOther === false ? '' : t !== '' ? `其他：${t}` : hasOther(q, a) ? '其他' : ''
   const chosen = letters.length > 0 ? `选 ${letters.join('、')}` : ''
   return [chosen, other].filter((s) => s !== '').join('；')
 }

@@ -74,3 +74,22 @@ test('主入口两张同题号表单：各自的建议项都是预选，点一�
   await expect(radios(second).nth(1)).toBeChecked()
   await window.screenshot({ path: screenshotPath('31-discussion-form-independent') })
 })
+
+/** 「其他」与其他选项一样是一行带选择框的选项，输入文字自动选中（TK-279）。 */
+test('「其他」行带选择框：输入文字自动选中，替换之前所选', async () => {
+  const { window } = app
+  const first = window.locator('[data-testid="question-card"]', { has: window.locator('[data-testid="discussion-form"]') }).filter({ hasText: '第一张表单' }).first()
+  const radios = first.locator('input[type="radio"]')
+  const other = first.locator('.dform-other')
+  // 自建前置：选中选项丙（不依赖上一用例的状态）；在「其他」输入 → 「其他」自动选中、选项丙取消（single 互斥）
+  await expect(radios).toHaveCount(4) // 3 个选项 + 「其他」行
+  await radios.nth(2).check()
+  await expect(radios.nth(2)).toBeChecked()
+  await other.fill('自定义方案')
+  await expect(radios.nth(3)).toBeChecked()
+  await expect(radios.nth(2)).not.toBeChecked()
+  // 清空输入不取消「其他」的选中
+  await other.fill('')
+  await expect(radios.nth(3)).toBeChecked()
+  await window.screenshot({ path: screenshotPath('32-discussion-form-other') })
+})
