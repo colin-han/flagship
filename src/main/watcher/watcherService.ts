@@ -13,6 +13,8 @@ export interface WatcherServiceDeps {
   events: EventLog
   /** 项目里已有的全部角色名（校验新 watcher 名） */
   roles: () => string[]
+  /** 角色名 → 会话名（与运行时会话的命名一致：dev / prod 前缀不同，TK-292） */
+  sessionName: (role: string) => string
   /** 未归档的 scheduler 名（watcher 名不能与之重名，@ 解析不能有歧义；TK-149） */
   schedulerNames?: () => Promise<string[]>
   /** 创建 watcher 会话（写项目配置、worktree、启动会话；失败抛出） */
@@ -38,7 +40,7 @@ export class WatcherService {
   constructor(private readonly d: WatcherServiceDeps) {}
 
   private sessionName(name: string): string {
-    return `${this.d.slug}-${name}`
+    return this.d.sessionName(name)
   }
 
   /** 应运行：已启用、已批准、未归档。 */

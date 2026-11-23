@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { WatcherDetail, WatcherFileKind } from '@shared/watcher'
 import { validateWorkerName } from '@shared/roles'
 import { useStore } from '../store'
@@ -97,13 +97,17 @@ function HistoryRow({ name, kind, version, current, busy, onRevert }: { name: st
 }
 
 /** watcher 的「会话」分区（TK-282，D-52）：复用 agent 的模型 / Model Provider / context 表单（含 Profile 槽位），附会话操作。 */
-function WatcherSessionSection({ sessionName, archived }: { sessionName: string; archived: boolean }): React.JSX.Element {
+/**
+ * 配置、保存与重启按**角色名**（watcher 名）走：IPC `updateSession` / `sessionAction` 与 `sessionConfigOf` 都以角色为键，
+ * 会话名（`<slug>-<角色>`）只用于查运行状态与切换终端（TK-292）。
+ */
+function WatcherSessionSection({ role, sessionName, archived }: { role: string; sessionName: string; archived: boolean }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
   const sessionAction = useStore((st) => st.sessionAction)
   const session = useStore((st) => st.sessions.find((s) => s.name === sessionName))
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
-  const config = sessionConfigOf(project, sessionName)
+  const config = sessionConfigOf(project, role)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pendingRestart, setPendingRestart] = useState(false)
@@ -119,7 +123,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
         ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {}),
         ...((v.profileSlot ?? null) !== (config?.profileSlot ?? null) ? { profileSlot: v.profileSlot ?? null } : {})
       }
-      const { running } = await window.flagship.updateSession(sessionName, patch)
+      const { running } = await window.flagship.updateSession(role, patch)
       setPendingRestart(running)
     } catch (e) {
       setError(`保存失败：${errMsg(e)}`)
@@ -157,7 +161,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
               className="btn small"
               onClick={() => {
                 setPendingRestart(false)
-                void sessionAction(sessionName, 'restart')
+                void sessionAction(role, 'restart')
               }}
             >
               立即重启
@@ -179,7 +183,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
           >
             打开会话
           </button>
-          <button type="button" className="btn small" disabled={archived} onClick={() => void sessionAction(sessionName, 'restart')}>
+          <button type="button" className="btn small" disabled={archived} onClick={() => void sessionAction(role, 'restart')}>
             重启会话
           </button>
         </div>
@@ -471,7 +475,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
         </div>
       ) : null}
 
-      {tab === 'session' ? <WatcherSessionSection sessionName={detail.sessionName} archived={cfg.archived === true} /> : null}
+      {tab === 'session' ? <WatcherSessionSection role={name} sessionName={detail.sessionName} archived={cfg.archived === true} /> : null}
 
       {tab === 'history' ? (
         <div className="drawer-scroll">
@@ -555,7 +559,9 @@ const WATCHER_TABS: DrawerTab[] = [
 export function NewWatcherForm(): React.JSX.Element {
   const openDetail = useStore((st) => st.openDetail)
   const refreshBoard = useStore((st) => st.refreshBoard)
-  const roles = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug)?.sessions.map((s) => s.role) ?? [])
+  // 选择器只取稳定引用（sessions 数组），不在选择器里 map / ?? []：每次返回新数组会让 zustand 判为状态变化，无限重渲染（React #185）
+  const sessions = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug)?.sessions)
+  const roles = useMemo(() => (sessions ?? []).map((s) => s.role), [sessions])
   const [name, setName] = useState('')
   const [modelChoice, setModelChoice] = useState<string>('sonnet')
   const [customModel, setCustomModel] = useState('')
