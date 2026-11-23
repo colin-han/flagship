@@ -120,6 +120,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .composer textarea { flex: 1; min-width: 0; resize: none; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
 .composer textarea:focus { outline: none; border-color: var(--accent); }
 .composer { position: relative; }
+/* 输入框包裹层：多行提示以它为定位基准，浮在输入框左上角（TK-286） */
+.composer-field { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.multiline-hint { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 25; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 8px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); font-size: 12px; white-space: nowrap; }
+.multiline-hint-dismiss { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
 .mention-picker { position: absolute; left: 16px; right: 16px; bottom: 100%; max-height: 240px; overflow-y: auto; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35); z-index: 20; padding: 4px; }
 .mention-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; cursor: pointer; }
 .mention-item.active { background: var(--bg-active); }
