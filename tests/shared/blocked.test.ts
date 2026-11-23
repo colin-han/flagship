@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { planBlockedReconcile, waitingLabel } from '../../src/shared/blocked'
+import { planBlockedReconcile, waitingLabel, waitingStatus } from '../../src/shared/blocked'
 import type { Task } from '../../src/shared/types'
 
 const task = (id: string, status: Task['status'], extra: Partial<Task> = {}): Task =>
@@ -18,8 +18,8 @@ describe('planBlockedReconcile（TK-159）', () => {
 
   it('依赖合并 + 讨论定论两者都满足才解除；只满足一项不解除', () => {
     const b = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { discussions: ['D-1'] } })
-    expect(planBlockedReconcile([task('TK-1', 'merged'), b], [{ id: 'D-1', status: 'discussing' }])).toEqual([])
-    expect(planBlockedReconcile([task('TK-1', 'review'), b], [{ id: 'D-1', status: 'settled' }])).toEqual([])
+    expect(planBlockedReconcile([task('TK-1', 'merged'), b], [{ id: 'D-1', status: 'discussing' }]).map((a) => a.to)).toEqual(['note'])
+    expect(planBlockedReconcile([task('TK-1', 'review'), b], [{ id: 'D-1', status: 'settled' }]).map((a) => a.to)).toEqual(['note'])
     const r = planBlockedReconcile([task('TK-1', 'merged'), b], [{ id: 'D-1', status: 'settled' }])
     expect(r).toEqual([{ id: 'TK-2', to: 'todo', note: '挂起解除：TK-1 已合并 / D-1 已定论' }])
   })
@@ -33,6 +33,27 @@ describe('planBlockedReconcile（TK-159）', () => {
   it('只有 reason：永不自动解除；没有任何条件（如依赖被清空）才解除', () => {
     expect(planBlockedReconcile([task('TK-2', 'blocked', { blockedOn: { reason: '等用户拍板' } })], [])).toEqual([])
     expect(planBlockedReconcile([task('TK-2', 'blocked')], []).map((a) => a.to)).toEqual(['todo'])
+  })
+})
+
+describe('部分满足（TK-283）', () => {
+  const b = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { discussions: ['D-1'] } })
+  it('讨论定论、依赖未完成：保持 blocked，产生一条 note 动作且记录 noted', () => {
+    const r = planBlockedReconcile([task('TK-1', 'in_progress'), b], [{ id: 'D-1', status: 'settled' }])
+    expect(r).toEqual([{ id: 'TK-2', to: 'note', noted: ['D-1'], note: 'D-1 已定论；仍在等 TK-1' }])
+  })
+  it('已 noted 的条件不再重复记录；依赖满足同理', () => {
+    const noted = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { discussions: ['D-1'], noted: ['D-1'] } })
+    expect(planBlockedReconcile([task('TK-1', 'in_progress'), noted], [{ id: 'D-1', status: 'settled' }])).toEqual([])
+    const r = planBlockedReconcile([task('TK-1', 'merged'), b], [{ id: 'D-1', status: 'discussing' }])
+    expect(r).toEqual([{ id: 'TK-2', to: 'note', noted: ['TK-1'], note: 'TK-1 已合并；仍在等 D-1' }])
+  })
+  it('只有 reason 时没有部分满足动作；waitingStatus / waitingLabel 只列未满足', () => {
+    expect(planBlockedReconcile([task('TK-2', 'blocked', { blockedOn: { reason: 'x' } })], [])).toEqual([])
+    const tasks = [task('TK-1', 'in_progress'), b]
+    const ds = [{ id: 'D-1', status: 'settled' as const }]
+    expect(waitingStatus(b, tasks, ds)).toEqual({ pendingTasks: ['TK-1'], doneTasks: [], pendingDiscussions: [], doneDiscussions: ['D-1'] })
+    expect(waitingLabel(b, 40, { tasks, discussions: ds })).toBe('⛓ TK-1')
   })
 })
 

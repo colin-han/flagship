@@ -12,11 +12,11 @@ import { renderQuestionBody, renderReplyBody } from './question'
 import { attachImages } from './images'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
-import type { Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
+import type { Discussion, Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
 import { MODEL_SLOTS, type ModelProfiles, type ModelSlot, type ModelSlotSpec } from '../../shared/modelProfiles'
 import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText } from '../../shared/phases'
 import { type BoardStore, slugify, waitingText } from '../store/boardStore'
-import { waitingFor } from '../../shared/blocked'
+import { waitingFor, waitingStatus } from '../../shared/blocked'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
@@ -489,12 +489,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       guarded(async () => {
         const list = await board.listTasks(status)
         const all = status === undefined ? list : await board.listTasks()
+        const discussions = list.some((t) => t.status === 'blocked') ? await board.listDiscussions() : []
         return list.length === 0
           ? '（无任务）'
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：等待 ${waitingText(t)}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
               )
               .join('\n')
       })
@@ -517,7 +518,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.branch) lines.push(`分支：${t.branch}`)
         if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
-        if (t.status === 'blocked') lines.push(`挂起：等待 ${waitingText(t)}${waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 ? '（条件满足后自动解除）' : '（只有原因，需手动 task_update(status="todo") 解除）'}`)
+        if (t.status === 'blocked') lines.push(`挂起：${blockedSummary(t, await board.listTasks(), await board.listDiscussions())}${waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 ? '（条件全部满足后自动解除）' : '（只有原因，需手动 task_update(status="todo") 解除）'}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         const comments = commentsText(t.comments)
@@ -1157,4 +1158,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         return '已记录转发'
       })
   )
+}
+
+/** 挂起摘要：正在等什么 + 已满足的条件（TK-283）。 */
+function blockedSummary(t: Task, tasks: readonly Task[], discussions: readonly Discussion[]): string {
+  const st = waitingStatus(t, tasks, discussions)
+  const waiting = waitingText(t, { tasks, discussions })
+  const done = [...st.doneTasks, ...st.doneDiscussions]
+  return `等待 ${waiting || '（无）'}${done.length > 0 ? `；已满足：${done.join('、')}` : ''}`
 }

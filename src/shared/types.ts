@@ -167,7 +167,7 @@ export interface Task {
   branch?: string
   conflicts?: string[]
   /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
-  blockedOn?: { discussions?: string[]; reason?: string }
+  blockedOn?: { discussions?: string[]; reason?: string; /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */ noted?: string[] }
   /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
   reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */

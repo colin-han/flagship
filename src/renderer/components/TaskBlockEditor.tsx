@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Task } from '@shared/types'
-import { waitingFor } from '@shared/blocked'
+import { waitingFor, waitingStatus } from '@shared/blocked'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { canBlock, parseDiscussionIds } from '../blockLogic'
@@ -12,6 +12,8 @@ import { canBlock, parseDiscussionIds } from '../blockLogic'
 export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
   const refreshBoard = useStore((s) => s.refreshBoard)
   const openDetail = useStore((s) => s.openDetail)
+  const allTasks = useStore((s) => s.tasks)
+  const allDiscussions = useStore((s) => s.discussions)
   const [editing, setEditing] = useState(false)
   const [reason, setReason] = useState('')
   const [discussions, setDiscussions] = useState('')
@@ -35,26 +37,33 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
 
   if (t.status === 'blocked') {
     const w = waitingFor(t)
+    const st = waitingStatus(t, allTasks, allDiscussions)
     const auto = w.tasks.length > 0 || w.discussions.length > 0
     return (
       <div className="task-block" data-testid="task-block">
         <div className="field-label">挂起</div>
         <div>
-          {w.tasks.length > 0 ? (
-            <div>
-              ⛓ 等待任务{' '}
-              {w.tasks.map((id, n) => (
-                <span key={id}>
-                  {n > 0 ? '、' : ''}
-                  <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(id) }}>{id}</a>
-                </span>
-              ))}
-            </div>
-          ) : null}
-          {w.discussions.length > 0 ? <div>💬 等待讨论定论：{w.discussions.join('、')}</div> : null}
+          {w.tasks.map((id) => {
+            const done = st.doneTasks.includes(id)
+            return (
+              <div key={id} className={done ? 'wait-item wait-done' : 'wait-item'} data-testid={done ? 'wait-done' : 'wait-pending'}>
+                {done ? '✓' : '⏳'} 前置任务{' '}
+                <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(id) }}>{id}</a>
+                {done ? '（已满足）' : ''}
+              </div>
+            )
+          })}
+          {w.discussions.map((d) => {
+            const done = st.doneDiscussions.includes(d)
+            return (
+              <div key={d} className={done ? 'wait-item wait-done' : 'wait-item'} data-testid={done ? 'wait-done' : 'wait-pending'}>
+                {done ? '✓' : '⏳'} 讨论 <span className="mono">{d}</span>{done ? '（已定论）' : ' 等待定论'}
+              </div>
+            )
+          })}
           {w.reason ? <div>原因：{w.reason}</div> : null}
         </div>
-        <div className="hint">{auto ? '条件满足后会自动解除挂起并回到待认领。' : '只有原因、没有可检查的条件：不会自动解除，需要手动解除。'}</div>
+        <div className="hint">{auto ? '全部条件满足后会自动解除挂起并回到待认领。' : '只有原因、没有可检查的条件：不会自动解除，需要手动解除。'}</div>
         <div className="row actions">
           <button type="button" className="btn small" disabled={busy} onClick={() => run(null)} data-testid="unblock">
             解除挂起
