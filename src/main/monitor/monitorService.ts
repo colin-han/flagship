@@ -16,6 +16,8 @@ export interface MonitorServiceDeps {
   foreignNames: () => Promise<readonly string[]>
   /** 项目里已有的全部角色名（新 Monitor 的内部名 m-<n> 不能撞） */
   roles: () => string[]
+  /** 角色名 → 会话名（与运行时会话的命名一致：dev / prod 前缀不同，TK-292） */
+  sessionName: (role: string) => string
   /** 创建 Monitor 会话（写项目配置、worktree、启动会话；失败抛出） */
   createSession: (role: string, model?: string) => Promise<void>
   /** 移除 Monitor 会话（停止并从项目配置删除；保留 worktree） */
@@ -66,7 +68,7 @@ export class MonitorService {
   }
 
   private sessionName(name: string): string {
-    return `${this.d.slug}-${name}`
+    return this.d.sessionName(name)
   }
 
   /** 应运行：已启用、已批准、未归档。 */

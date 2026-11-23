@@ -96,6 +96,7 @@ beforeEach(async () => {
     events,
     foreignNames: async () => [],
     roles: () => project.sessions.map((x) => x.role),
+    sessionName: (role) => `p-${role}`,
     createSession: async (role) => void monitorSessions.push(role),
     removeSession: async (role) => void (monitorSessions = monitorSessions.filter((r) => r !== role))
   })

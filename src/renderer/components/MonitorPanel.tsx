@@ -98,13 +98,13 @@ function HistoryRow({ name, kind, version, current, busy, onRevert }: { name: st
 }
 
 /** Monitor 的「会话」分区（TK-282，D-52）：复用 agent 的模型 / Model Provider / context 表单（含 Profile 槽位），附会话操作。 */
-function MonitorSessionSection({ sessionName, archived }: { sessionName: string; archived: boolean }): React.JSX.Element {
+function MonitorSessionSection({ role, sessionName, archived }: { role: string; sessionName: string; archived: boolean }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
   const sessionAction = useStore((st) => st.sessionAction)
   const session = useStore((st) => st.sessions.find((s) => s.name === sessionName))
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
-  const config = sessionConfigOf(project, sessionName)
+  const config = sessionConfigOf(project, role)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pendingRestart, setPendingRestart] = useState(false)
@@ -120,7 +120,7 @@ function MonitorSessionSection({ sessionName, archived }: { sessionName: string;
         ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {}),
         ...((v.profileSlot ?? null) !== (config?.profileSlot ?? null) ? { profileSlot: v.profileSlot ?? null } : {})
       }
-      const { running } = await window.flagship.updateSession(sessionName, patch)
+      const { running } = await window.flagship.updateSession(role, patch)
       setPendingRestart(running)
     } catch (e) {
       setError(`保存失败：${errMsg(e)}`)
@@ -158,7 +158,7 @@ function MonitorSessionSection({ sessionName, archived }: { sessionName: string;
               className="btn small"
               onClick={() => {
                 setPendingRestart(false)
-                void sessionAction(sessionName, 'restart')
+                void sessionAction(role, 'restart')
               }}
             >
               立即重启
@@ -180,7 +180,7 @@ function MonitorSessionSection({ sessionName, archived }: { sessionName: string;
           >
             打开会话
           </button>
-          <button type="button" className="btn small" disabled={archived} onClick={() => void sessionAction(sessionName, 'restart')}>
+          <button type="button" className="btn small" disabled={archived} onClick={() => void sessionAction(role, 'restart')}>
             重启会话
           </button>
         </div>
@@ -473,7 +473,7 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
         </div>
       ) : null}
 
-      {tab === 'session' ? <MonitorSessionSection sessionName={detail.sessionName} archived={cfg.archived === true} /> : null}
+      {tab === 'session' ? <MonitorSessionSection role={name} sessionName={detail.sessionName} archived={cfg.archived === true} /> : null}
 
       {tab === 'history' ? (
         <div className="drawer-scroll">

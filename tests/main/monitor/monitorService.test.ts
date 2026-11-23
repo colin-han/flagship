@@ -56,6 +56,7 @@ describe('MonitorService（TK-120）', () => {
       runner,
       events,
       roles: () => sessions,
+      sessionName: (role) => `p-${role}`,
       foreignNames: async () => ['daily-merge'],
       createSession: async (role) => {
         if (failCreate) throw new Error('worktree 失败')
@@ -71,6 +72,23 @@ describe('MonitorService（TK-120）', () => {
 
   const input = { name: '日志监视', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' }
   const texts = async (): Promise<string[]> => (await events.list()).map((e) => `${e.kind}:${e.text}`)
+
+  it('会话名由注入的映射决定：与运行时会话命名一致（dev 带 -dev 前缀），不自己拼接（TK-292）', async () => {
+    const devSessions: string[] = []
+    const dev = new MonitorService({
+      slug: 'p',
+      sessionName: (role) => `p-dev-${role}`,
+      store,
+      runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
+      events,
+      roles: () => devSessions,
+      foreignNames: async () => [],
+      createSession: async (role) => void devSessions.push(role),
+      removeSession: async () => undefined
+    })
+    const v = await dev.create('p-architect', input)
+    expect(v.sessionName).toBe(`p-dev-${v.name}`)
+  })
 
   it('显示名：与 worker / 计划任务（foreignNames）及其他 Monitor 重名被拒绝（不分大小写）；改名也校验，改回自己的不算重名', async () => {
     await expect(svc.create('p-architect', { ...input, name: 'Daily-Merge' })).rejects.toThrow('已被')
