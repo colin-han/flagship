@@ -4,6 +4,9 @@ import { sortPhases } from '@shared/phases'
 import type { MentionObjectKind } from '@shared/mentionObject'
 import type { WatcherView } from '@shared/watcher'
 import { roleGroup } from '@shared/roles'
+import type { SessionConfig } from '@shared/types'
+import { searchKeysOf } from './workerNames'
+import { workerRef } from '@shared/workerIdentity'
 
 export interface MentionTrigger {
   /** `@` 在文本中的下标 */
@@ -37,6 +40,10 @@ export interface MentionCandidate {
   summary?: string
   /** 对象候选（讨论 / 任务 / 阶段）的标题，参与模糊匹配 */
   title?: string
+  /** 会话的显示名与 `W-n`（D-56）：列表主文本用显示名、弱标签用 W-n，搜索也匹配二者；插入的仍是内部角色名 */
+  display?: string
+  ref?: string
+  keys?: string[]
   /** 不可选（如留言已关闭的任务）：灰显，附 summary 说明 */
   disabled?: boolean
 }
@@ -79,14 +86,24 @@ export function toCandidates(
   summaries: Readonly<Record<string, string | undefined>>,
   watchers: readonly WatcherView[] = [],
   schedulers: readonly Scheduler[] = [],
-  objects: MentionObjects = {}
+  objects: MentionObjects = {},
+  configs: readonly SessionConfig[] = []
 ): MentionCandidate[] {
   const watcherNames = new Set(watchers.map((w) => w.name))
   const out: MentionCandidate[] = sessions
     .filter((s) => !watcherNames.has(s.role))
     .map((s) => {
       const summary = summaries[s.role]
-      return { kind: 'session' as const, role: s.role, name: s.name, status: s.status, ...(summary ? { summary } : {}) }
+      const cfg = configs.find((c) => c.role === s.role)
+      const id = cfg?.workerId
+      return {
+        kind: 'session' as const,
+        role: s.role,
+        name: s.name,
+        status: s.status,
+        ...(summary ? { summary } : {}),
+        ...(cfg && id !== undefined ? { display: cfg.displayName || workerRef(id), ...(cfg.displayName ? { ref: workerRef(id) } : {}), keys: searchKeysOf(cfg) } : {})
+      }
     })
   for (const w of watchers.filter((x) => !x.config.archived).sort((a, b) => a.name.localeCompare(b.name))) {
     out.push({ kind: 'watcher', role: w.name, name: w.sessionName, status: sessions.find((s) => s.role === w.name)?.status ?? 'offline', summary: '交 architect 调整' })
@@ -107,6 +124,8 @@ export function filterCandidates(all: MentionCandidate[], query: string): Mentio
     const r = c.role.toLowerCase()
     if (r.startsWith(q)) return 0
     if (r.includes(q)) return 1
+    if (c.keys?.some((k) => k.startsWith(q))) return 1
+    if (c.keys?.some((k) => k.includes(q))) return 2
     return c.title?.toLowerCase().includes(q) ? 2 : null
   }
   const seen: Partial<Record<MentionKind, number>> = {}

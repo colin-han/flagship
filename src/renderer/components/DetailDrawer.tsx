@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DISPLAY_NAME_MAX, validateDisplayName, workerRef } from '@shared/workerIdentity'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
-import type { Discussion, DiscussionStatus, SessionRuntime, Task } from '@shared/types'
+import type { Discussion, DiscussionStatus, SessionConfig, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
 import { commentDraftKey } from '../commentLogic'
 import { COMMENTS_CLOSED_TEXT, USER_AUTHOR, canComment, latestCommentN } from '@shared/comments'
@@ -57,13 +58,14 @@ import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
+import { Who } from '../useNames'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
 import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
 
 const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const person = (name: string): string => (name === APP_ACTOR ? '系统' : name)
+const person = (name: string): React.JSX.Element => (name === APP_ACTOR ? <>系统</> : <Who name={name} />)
 
 function Field({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
   return (
@@ -187,7 +189,9 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           </span>
         </Field>
         <Field label="发起">{person(d.createdBy)}</Field>
-        {subscribers.length > 0 ? <Field label="参与">{subscribers.join('、')}</Field> : null}
+        {subscribers.length > 0 ? <Field label="参与">{subscribers.map((n, i) => (
+          <Fragment key={n}>{i > 0 ? '、' : null}<Who name={n} /></Fragment>
+        ))}</Field> : null}
         {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
       </div>
       <div className="drawer-scroll">
@@ -293,7 +297,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             </span>
           </Field>
         ) : null}
-        <Field label="负责人">{t.assignee ?? '未认领'}</Field>
+        <Field label="负责人">{t.assignee ? <Who name={t.assignee} /> : '未认领'}</Field>
         {dep ? (
           <Field label="⛓ 依赖">
             <span data-testid="dep-list">
@@ -398,7 +402,7 @@ function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
           <div key={c.n} className={`dcard${mine ? ' dcard-user' : ''}`}>
             <div className="dcard-head">
               <span className="dcard-author">
-                {mine ? '我' : c.author}
+                {mine ? '我' : <Who name={c.author} />}
                 {c.replyTo ? ` · 回复 #${c.replyTo}` : ''}
               </span>
               <span className="dcard-time">
@@ -544,7 +548,7 @@ function NewWorkerForm(): React.JSX.Element {
 
   const defaultModel = useStore((st) => defaultModelOf(st.settings))
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
-  const existingRoles = project?.sessions.map((s) => s.role) ?? []
+  const existingNames = project?.sessions.flatMap((s) => (s.displayName ? [s.displayName] : [])) ?? []
 
   const submit = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
@@ -567,16 +571,54 @@ function NewWorkerForm(): React.JSX.Element {
 
   return (
     <div className="drawer-scroll">
-      <p className="hint">新增 worker 会创建它的 worktree（<span className="mono">&lt;worktreeRoot&gt;/&lt;名字&gt;</span>）并启动会话。</p>
+      <p className="hint">新增 worker 会分配编号 W-n、创建它的 worktree 并启动会话。</p>
       <WorkerConfigForm
         initial={{ model: defaultModel, modelProvider: 'claude-official' }}
         submitLabel="新增并启动"
         busy={busy}
-        nameMode={{ existingRoles }}
+        nameMode={{ existingNames }}
         onSubmit={(v) => void submit(v)}
       />
       {error ? <div className="composer-error">{error}</div> : null}
     </div>
+  )
+}
+
+/** 概览里的显示名编辑（D-56）：W-n 只读，显示名可改（项目内唯一，规则同 validateDisplayName）。 */
+function DisplayNameField({ role, config, others }: { role: string; config: SessionConfig; others: string[] }): React.JSX.Element {
+  const [value, setValue] = useState(config.displayName ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const trimmed = value.trim()
+  const problem = validateDisplayName(trimmed, others)
+  const unchanged = trimmed === (config.displayName ?? '')
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await window.flagship.updateSession(role, { displayName: trimmed })
+    } catch (e) {
+      setError(`保存失败：${errMsg(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Field label="编号">
+        <span className="mono" data-testid="worker-ref">{workerRef(config.workerId ?? 0)}</span>
+      </Field>
+      <Field label="显示名">
+        <span className="display-name-edit">
+          <input value={value} maxLength={DISPLAY_NAME_MAX} aria-invalid={!unchanged && problem !== undefined} data-testid="display-name-input" onChange={(e) => setValue(e.target.value)} />{' '}
+          <button type="button" className="btn small" disabled={busy || unchanged || problem !== undefined} data-testid="display-name-save" onClick={() => void save()}>
+            保存
+          </button>
+          {!unchanged && problem ? <em className="field-error"> {problem}</em> : null}
+          {error ? <em className="field-error"> {error}</em> : null}
+        </span>
+      </Field>
+    </>
   )
 }
 
@@ -661,6 +703,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <div className="drawer-scroll">
           <div className="drawer-meta">
             <Field label="角色">{s.role}</Field>
+            {config && config.workerId !== undefined ? <DisplayNameField role={s.role} config={config} others={(project?.sessions ?? []).filter((x) => x.role !== s.role).flatMap((x) => (x.displayName ? [x.displayName] : []))} /> : null}
             <Field label="状态">{s.status}</Field>
             <Field label="模型">
               <span className="mono" title={modelView(s).title}>

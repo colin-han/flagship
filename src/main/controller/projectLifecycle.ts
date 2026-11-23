@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs'
+import { fillMissingIdentities } from '../../shared/workerIdentity'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
@@ -82,7 +83,9 @@ export class ProjectLifecycleService {
       try {
         validateSlug(cfg.slug)
         if (this.h.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
-        const ctx = this.h.contexts_.buildContext(cfg)
+        // 上下文里的配置必须已带 worker 编号与显示名（createProject 里也会补，这里先补一遍保证 ctx.cfg 与落盘一致）
+        const ids = fillMissingIdentities(cfg)
+        const ctx = this.h.contexts_.buildContext({ ...cfg, sessions: ids.sessions, nextWorkerId: ids.nextWorkerId })
         await createProject(cfg, {
           paths: this.h.deps.paths,
           store: this.h.store,

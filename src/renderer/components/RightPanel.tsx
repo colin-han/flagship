@@ -6,6 +6,7 @@ import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
 import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
+import { useNameBook } from '../useNames'
 import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
 import { displayStatus, formatMergedAt, formatNotBefore, shortCommit } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
@@ -137,7 +138,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
   const waits = useStore((s) => (s.currentSlug === null ? undefined : s.dispatchWaits[s.currentSlug]))
   const waitReason = waitReasonOf(t, waits, allTasks, now, phases)
   const status = mainStatusOf(t, shown, now, hasRelease)
-  const executor = executorOf(t)
+  const executor = executorOf(t, useNameBook())
   const depText = !dep || t.status === 'blocked' ? undefined : t.status === 'todo' ? (dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`) : ''
   const chips = foldChips(
     secondaryChips({
@@ -172,6 +173,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         {executor ? (
           <span className="task-executor mono" title={executor.title} data-testid="task-executor">
             {executor.text}
+            {executor.ref ? <span className="worker-ref"> {executor.ref}</span> : null}
           </span>
         ) : null}
         {chips.shown.map((c) => (

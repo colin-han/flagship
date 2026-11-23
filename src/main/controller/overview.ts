@@ -6,6 +6,8 @@ import { BoardStore } from '../store/boardStore'
 import { EventLog } from '../store/eventLog'
 import { validateSlug } from '../store/projectStore'
 import { errMsg } from './constants'
+import { sessionNamesOf } from '../project/createProject'
+import { sessionLabel } from '../../shared/workerIdentity'
 import type { AppController } from '../appController'
 
 /** OverviewService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -65,6 +67,7 @@ export class OverviewService {
       let watchers: WatcherView[] = []
       let sessions: SessionRuntime[] = []
       const expectedOffline = new Set<string>()
+      const labels: Record<string, string> = {}
       try {
         if (ctx) {
           ;[discussions, tasks, watchers, phases] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.watchers.list(), ctx.board.listPhases()])
@@ -80,6 +83,11 @@ export class OverviewService {
       } catch (e) {
         console.error(`[总览] 读取项目 ${cfg.slug} 失败：`, errMsg(e))
       }
+      const names = ctx?.sessionNames ?? sessionNamesOf(this.h.deps.paths, cfg)
+      for (const sc of cfg.sessions) {
+        const n = names[sc.role]
+        if (n !== undefined && sc.workerId !== undefined) labels[n] = sessionLabel(sc)
+      }
       projects.push(
         buildOverviewProject({
           slug: cfg.slug,
@@ -89,6 +97,7 @@ export class OverviewService {
           tasks,
           sessions,
           expectedOffline,
+          labels,
           watchers,
           phases,
           waits: waits[cfg.slug] ?? {}

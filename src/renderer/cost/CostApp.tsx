@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
+import { sessionLabel } from '@shared/workerIdentity'
 import { PROVIDER_LABEL, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
 import {
   CATEGORY_LABEL,
@@ -242,13 +243,19 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
   )
 }
 
+/** agent 行名称：带编号的会话显示 `W-n（显示名）`，其余保持会话名。 */
+function agentLabel(cfg: ProjectConfig | undefined, a: CostAgentRow): string {
+  const sc = cfg?.sessions.find((x) => x.role === a.role)
+  return sc && sc.workerId !== undefined ? sessionLabel(sc) : a.session
+}
+
 function AgentTable({ summary, configs, onPickAgent }: { summary: CostSummary; configs: ReadonlyMap<string, ProjectConfig>; onPickAgent: (role: string) => void }): React.JSX.Element {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const total = summary.totals.costUsd
   if (summary.projects.length === 0) return <div className="empty-hint">没有项目数据</div>
-  const row = (a: CostAgentRow, projectTotal: number): React.JSX.Element => (
+  const row = (a: CostAgentRow, projectTotal: number, slug: string): React.JSX.Element => (
     <tr key={a.session} className="cost-agent-row" onClick={() => onPickAgent(a.role)} title="点击查看该 agent 参与的任务">
-      <td className="cost-indent">{a.session}</td>
+      <td className="cost-indent" title={a.session}>{agentLabel(configs.get(slug), a)}</td>
       <td className="mono">{a.group === 'infra' ? 'infra' : 'worker'}</td>
       <td className="num">
         <Money t={a.totals} />
@@ -300,7 +307,7 @@ function AgentTable({ summary, configs, onPickAgent }: { summary: CostSummary; c
                 </td>
                 <td className="num mono">{formatPercent(shareOf(p.totals.costUsd, total))}</td>
               </tr>
-              {expanded ? [...g.worker, ...g.infra].map((a) => row(a, p.totals.costUsd)) : null}
+              {expanded ? [...g.worker, ...g.infra].map((a) => row(a, p.totals.costUsd, p.slug)) : null}
             </Fragment>
           )
         })}
