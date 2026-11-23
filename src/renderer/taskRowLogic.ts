@@ -1,3 +1,4 @@
+import type { NameBook } from './workerNames'
 import type { Phase, Task, TaskStatus } from '@shared/types'
 import { LEVEL_HINT, levelOf, notReadyReason, tiersFor } from '@shared/dispatchRules'
 import { isRejectionAlert, isStalled } from './attention'
@@ -39,12 +40,16 @@ export const shortSessionName = (name: string): string => {
 export interface Executor {
   /** 显示文字：负责人短名 */
   text: string
+  /** 弱标签 `W-n`（有显示名时） */
+  ref?: string
   title: string
 }
 
-/** 负责人（D-32 起没有指定执行者）：有负责人显示短名，tooltip 写完整名。 */
-export function executorOf(t: Pick<Task, 'assignee'>): Executor | null {
-  return t.assignee ? { text: shortSessionName(t.assignee), title: `负责人 ${t.assignee}` } : null
+/** 负责人（D-32 起没有指定执行者）：名字表里有（带编号的会话）显示显示名 + W-n，否则显示短名；tooltip 写完整名。 */
+export function executorOf(t: Pick<Task, 'assignee'>, book?: NameBook): Executor | null {
+  if (!t.assignee) return null
+  const l = book?.get(t.assignee)
+  return l ? { text: l.text, ref: l.ref, title: `负责人 ${l.full}` } : { text: shortSessionName(t.assignee), title: `负责人 ${t.assignee}` }
 }
 
 const PRIORITY_RANK: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }

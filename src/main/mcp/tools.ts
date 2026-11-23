@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { dependencyLabel } from '../../shared/dependencies'
 import { claimCommentHint, commentsText, unhandledCommentsError, unhandledUserComments } from '../../shared/comments'
 import { isWatcher, isWorker } from '../../shared/roles'
+import { labelOfSessionName, resolveSession, sessionLabel } from '../../shared/workerIdentity'
 import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
 import { DEFAULT_LEVEL, levelText, tiersFor, workerTier, type TaskLevel } from '../../shared/dispatchRules'
@@ -74,6 +75,8 @@ export interface ToolContext {
   setProjectModelProfile?: (name: string | null) => Promise<string>
   /** 设置会话绑定的 Profile 槽位（null = 写死模型） */
   setSessionSlot?: (role: string, slot: ModelSlot | null) => Promise<string>
+  /** 修改 worker / architect 的显示名（D-56；main：校验唯一、落配置、写事件、刷新提示词） */
+  renameWorker?: (role: string, displayName: string) => Promise<string>
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -189,12 +192,23 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage。 */
   const RESTART_CALLERS: readonly string[] = ['task-manager', 'triage']
   const callerRole = (): string | undefined => Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
+  /** 会话参数解析（D-56）：W-n、显示名、角色名、会话名都认；返回内部角色名 */
+  const resolveRole = (n: string): string => {
+    const hit = resolveSession(n, ctx.project.sessions, ctx.sessionNames)
+    if (!hit) {
+      const avail = ctx.project.sessions.map((x) => (x.workerId !== undefined ? `${sessionLabel(x)}` : x.role)).join('、')
+      throw new Error(`未知的会话：${n}（可用：${avail}；W-n、显示名、角色名、会话名均可）`)
+    }
+    return hit.role
+  }
+  /** 会话名 → 对外标签 `W-n（显示名）`（任务负责人等存的是会话名，输出时映射） */
+  const labelOf = (sessionName: string): string => labelOfSessionName(sessionName, ctx.project.sessions, ctx.sessionNames)
 
   server.registerTool(
     'session_restart',
     {
       description:
-        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话名或角色名数组，或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的。fresh=true 以新会话重启（丢弃对话历史、不带 --resume，会话需靠 task_list / task_get 接续手上的活；仅在用户明确要求时使用）；triage 无论是否 fresh 重启都是新会话',
+        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话数组（W-n、显示名、角色名或会话名均可），或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的。fresh=true 以新会话重启（丢弃对话历史、不带 --resume，会话需靠 task_list / task_get 接续手上的活；仅在用户明确要求时使用）；triage 无论是否 fresh 重启都是新会话',
       inputSchema: { names: z.union([z.literal('all'), z.array(z.string()).min(1)]), onlyIdle: z.boolean().optional(), fresh: z.boolean().optional() }
     },
     ({ names, onlyIdle, fresh }) =>
@@ -202,15 +216,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const me = callerRole()
         if (!me || !RESTART_CALLERS.includes(me)) throw new Error('只有 task-manager 与 triage 可以调用 session_restart')
         if (!ctx.restartSessions) throw new Error('当前环境不支持批量重启')
-        const known = Object.entries(ctx.sessionNames)
-        const roles =
-          names === 'all'
-            ? known.map(([role]) => role)
-            : names.map((n) => {
-                const hit = known.find(([role, name]) => n === role || n === name)
-                if (!hit) throw new Error(`未知的会话：${n}（可用：${known.map(([role]) => role).join('、')}）`)
-                return hit[0]
-              })
+        const roles = names === 'all' ? Object.keys(ctx.sessionNames) : names.map(resolveRole)
         const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me, ...(fresh ? { fresh } : {}) })
         return describeReport(report)
       })
@@ -220,19 +226,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'session_wake',
     {
       description:
-        '唤醒休眠（dormant）的会话并等到它能接收消息。项目空闲时所有会话会自动休眠；SendMessage 给 agent_list 里状态为 dormant 的会话之前，必须先调用它（agent 之间的消息无法被 app 拦截，直接发给休眠会话会丢失）。names 为会话名或角色名数组；非休眠的会话直接返回。任何角色都可以调用',
+        '唤醒休眠（dormant）的会话并等到它能接收消息。项目空闲时所有会话会自动休眠；SendMessage 给 agent_list 里状态为 dormant 的会话之前，必须先调用它（agent 之间的消息无法被 app 拦截，直接发给休眠会话会丢失）。names 为会话数组（W-n、显示名、角色名或会话名均可）；非休眠的会话直接返回。任何角色都可以调用',
       inputSchema: { names: z.array(z.string()).min(1) }
     },
     ({ names }) =>
       guarded(async () => {
         if (!ctx.wakeSessions) throw new Error('当前环境不支持唤醒会话')
-        const known = Object.entries(ctx.sessionNames)
-        const roles = names.map((n) => {
-          const hit = known.find(([role, name]) => n === role || n === name)
-          if (!hit) throw new Error(`未知的会话：${n}（可用：${known.map(([, name]) => name).join('、')}）`)
-          return hit[0]
-        })
-        return ctx.wakeSessions([...new Set(roles)])
+        return ctx.wakeSessions([...new Set(names.map(resolveRole))])
       })
   )
 
@@ -240,14 +240,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'agent_list',
     {
       description:
-        '实时列出项目全部会话（infra 与 worker）：角色、会话名、分组、职责一句话、状态（含需要登录 / 异常）、是否闲置。需要联系其他会话时先调用它查对方当前的会话名，不要凭记忆'
+        '实时列出项目全部会话（infra 与 worker）：architect / worker 显示为 W-n（显示名），其余为角色名；附 SendMessage 用的会话名、分组、职责一句话、状态（含需要登录 / 异常）、是否闲置。需要联系其他会话时先调用它查对方当前的会话名，不要凭记忆'
     },
     () => guarded(async () => agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks(), ctx.autoRestartStale?.() ?? true)))
   )
 
   server.registerTool(
     'worker_list',
-    { description: '实时列出项目中所有 worker：会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置（派单前先调用）' },
+    { description: '实时列出项目中所有 worker：W-n（显示名）、SendMessage 用的会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置（派单前先调用）' },
     () =>
       guarded(async () => {
         const runtimes = ctx.sessions.list()
@@ -255,7 +255,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const workers = ctx.project.sessions.filter(isWorker).map((s) => {
           const name = ctx.sessionNames[s.role] ?? s.role
           const rt = runtimes.find((r) => r.name === name)
-          return { name, model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), tier: workerTier(s, customProfiles()[s.modelProvider]?.set), ...(s.disabled ? { disabled: s.disabled } : {}) }
+          return { name, ...(s.workerId !== undefined ? { label: sessionLabel(s) } : {}), model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), tier: workerTier(s, customProfiles()[s.modelProvider]?.set), ...(s.disabled ? { disabled: s.disabled } : {}) }
         })
         return workerListText(workers, runtimes, tasks, ctx.autoRestartStale?.() ?? true)
       })
@@ -353,14 +353,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'session_slot_set',
     {
       description:
-        '设置会话绑定的模型 Profile 槽位（TK-278；仅 architect 与 task-manager）：slot 取 plan / triage / reviewer / worker-high / worker-middle / worker-low，null = 写死模型（不跟随 Profile）。绑定 worker-* 槽位的 worker 档位由槽位直接决定（H/M/L）。运行中的会话在有效配置变化后于当前任务完成时自动应用并重启',
+        '设置会话绑定的模型 Profile 槽位（TK-278；仅 architect 与 task-manager）：role 为会话（W-n、显示名、角色名或会话名均可）；slot 取 plan / triage / reviewer / worker-high / worker-middle / worker-low，null = 写死模型（不跟随 Profile）。绑定 worker-* 槽位的 worker 档位由槽位直接决定（H/M/L）。运行中的会话在有效配置变化后于当前任务完成时自动应用并重启',
       inputSchema: { role: z.string().min(1), slot: z.enum(MODEL_SLOTS).nullable() }
     },
     ({ role, slot }) =>
       guarded(async () => {
         configCaller()
         if (!ctx.setSessionSlot) throw new Error('当前环境不支持模型 Profile')
-        return await ctx.setSessionSlot(role, slot)
+        return await ctx.setSessionSlot(resolveRole(role), slot)
       })
   )
 
@@ -368,7 +368,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'worker_set_disabled',
     {
       description:
-        '临时禁用 / 启用 worker（用户的明确指令，如"把 worker-2 禁用到明早"；仅 architect 与 task-manager 可调用）：禁用后该 worker 立即不再接受派单，手上的任务做完（进入 review / 被释放 / 合并）后下线，期间不被自动拉起；until（ISO 时间，可选）到点自动恢复，缺省一直禁用到手动启用；reason 可选。disabled=false 启用：启动会话并重新参与派单。name 为会话名或角色名',
+        '临时禁用 / 启用 worker（用户的明确指令，如"把 W-2 禁用到明早"；仅 architect 与 task-manager 可调用）：禁用后该 worker 立即不再接受派单，手上的任务做完（进入 review / 被释放 / 合并）后下线，期间不被自动拉起；until（ISO 时间，可选）到点自动恢复，缺省一直禁用到手动启用；reason 可选。disabled=false 启用：启动会话并重新参与派单。name 为 W-n、显示名、角色名或会话名',
       inputSchema: { name: z.string(), disabled: z.boolean(), until: z.string().optional(), reason: z.string().optional() }
     },
     ({ name, disabled, until, reason }) =>
@@ -376,9 +376,26 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const me = callerRole()
         if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 architect 与 task-manager 可以禁用 / 启用 worker')
         if (!ctx.setWorkerDisabled) throw new Error('当前环境不支持禁用 worker')
-        const role = Object.entries(ctx.sessionNames).find(([r, n]) => n === name || r === name)?.[0]
-        if (!role) throw new Error(`没有名为 ${name} 的会话`)
-        return ctx.setWorkerDisabled(role, { disabled, ...(until !== undefined ? { until } : {}), ...(reason !== undefined ? { reason } : {}) })
+        return ctx.setWorkerDisabled(resolveRole(name), { disabled, ...(until !== undefined ? { until } : {}), ...(reason !== undefined ? { reason } : {}) })
+      })
+  )
+
+  server.registerTool(
+    'worker_rename',
+    {
+      description:
+        '修改 worker（或 architect）的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 项目内唯一（大小写不敏感），≤40 字符，不能含换行、反引号、|、括号，不能写成 W-n 形式。编号 W-n 与会话名不变，运行中的会话不受影响',
+      inputSchema: { worker: z.string().min(1), displayName: z.string() }
+    },
+    ({ worker, displayName }) =>
+      guarded(async () => {
+        const me = callerRole()
+        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 architect 与 task-manager 可以修改显示名')
+        if (!ctx.renameWorker) throw new Error('当前环境不支持修改显示名')
+        const role = resolveRole(worker)
+        const target = ctx.project.sessions.find((x) => x.role === role)
+        if (target?.workerId === undefined) throw new Error(`${worker} 没有编号（只有 architect 与 worker 有显示名）`)
+        return ctx.renameWorker(role, displayName.trim())
       })
   )
 
@@ -507,7 +524,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${t.assignee}）` : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
               )
               .join('\n')
       })
@@ -521,9 +538,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const t = await board.getTask(id)
         const lines = [
           `# ${t.id} ${t.title}`,
-          `状态：${t.status} 优先级：${t.priority} 创建：${t.createdBy}`
+          `状态：${t.status} 优先级：${t.priority} 创建：${labelOf(t.createdBy)}`
         ]
-        if (t.assignee) lines.push(`负责人：${t.assignee}`)
+        if (t.assignee) lines.push(`负责人：${labelOf(t.assignee)}${labelOf(t.assignee) !== t.assignee ? `（会话名 \`${t.assignee}\`）` : ''}`)
+        else if (t.lastAssignee) lines.push(`上一任负责人：${labelOf(t.lastAssignee)}`)
         lines.push(`级别：${levelText(t)}（可接档位：${levelTiersText(t.level)}）`)
         if (t.phase) lines.push(`所属阶段：${t.phase}`)
         if (t.doneDuringPhase) lines.push(`完成于阶段：${t.doneDuringPhase}`)

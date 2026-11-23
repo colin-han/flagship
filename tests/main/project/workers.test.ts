@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applySessionPatch, nextWorkerRole, unfinishedTasksOf, WORKER_ROLE_RE } from '../../../src/main/project/workers'
+import { applySessionPatch, unfinishedTasksOf, WORKER_ROLE_RE } from '../../../src/main/project/workers'
 import type { Task, TaskStatus } from '../../../src/shared/types'
 
 const task = (id: string, status: TaskStatus, assignee?: string): Task => ({
@@ -12,18 +12,6 @@ const task = (id: string, status: TaskStatus, assignee?: string): Task => ({
   createdAt: '',
   updatedAt: '',
   body: ''
-})
-
-describe('nextWorkerRole', () => {
-  it('从 worker-1 之后递增', () => {
-    expect(nextWorkerRole(['triage', 'architect', 'reviewer'])).toBe('worker-1')
-    expect(nextWorkerRole(['triage', 'worker-1', 'reviewer'])).toBe('worker-2')
-  })
-
-  it('不回填空缺编号，也忽略非 worker 角色', () => {
-    expect(nextWorkerRole(['worker-1', 'worker-3', 'worker-x', 'workers-9'])).toBe('worker-4')
-    expect(nextWorkerRole(['worker-10', 'worker-2'])).toBe('worker-11')
-  })
 })
 
 describe('WORKER_ROLE_RE', () => {

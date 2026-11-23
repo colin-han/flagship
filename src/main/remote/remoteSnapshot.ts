@@ -103,6 +103,7 @@ function projectOf(p: SnapshotProjectInput, now: number): RemoteProject {
     const d = discussions.get(n.id)
     return d ? needsUserOf(d, n.since) : { id: n.id, title: n.title, body: '', since: n.since }
   })
+  const labels = o.labels ?? {}
   const problems = new Map(o.sessions.map((s) => [s.name, s.problem]))
   const taskOf = new Map<string, string>()
   for (const t of o.active) if (t.assignee && !taskOf.has(t.assignee)) taskOf.set(t.assignee, t.id)
@@ -112,6 +113,7 @@ function projectOf(p: SnapshotProjectInput, now: number): RemoteProject {
         const task = taskOf.get(s.name)
         return {
           name: s.name,
+          ...(labels[s.name] ? { label: labels[s.name] } : {}),
           role: s.role,
           status: s.status,
           ...(s.tier ? { tier: s.tier } : {}),
@@ -120,7 +122,7 @@ function projectOf(p: SnapshotProjectInput, now: number): RemoteProject {
           ...(problem ? { problem } : {})
         }
       })
-    : o.sessions.map((s) => ({ name: s.name, role: s.role, status: s.status, ...(s.problem ? { problem: s.problem } : {}) }))
+    : o.sessions.map((s) => ({ name: s.name, ...(labels[s.name] ? { label: labels[s.name] } : {}), role: s.role, status: s.status, ...(s.problem ? { problem: s.problem } : {}) }))
   return {
     slug: o.slug,
     name: o.name,
@@ -129,7 +131,7 @@ function projectOf(p: SnapshotProjectInput, now: number): RemoteProject {
     sessions,
     active: o.active.map((t) => {
       const level = p.taskLevels?.get(t.id)
-      return { id: t.id, title: t.title, status: t.status, ...(t.assignee ? { assignee: t.assignee } : {}), ...(level !== undefined ? { level } : {}) }
+      return { id: t.id, title: t.title, status: t.status, ...(t.assignee ? { assignee: t.assignee, ...(labels[t.assignee] ? { assigneeLabel: labels[t.assignee] } : {}) } : {}), ...(level !== undefined ? { level } : {}) }
     }),
     pendingCount: o.pending.length,
     roadmap: o.roadmap.map((r) => ({ id: r.id, title: r.title, status: r.status, finished: r.finished, total: r.total })),

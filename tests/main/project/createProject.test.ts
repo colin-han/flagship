@@ -13,6 +13,7 @@ import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { ProjectStore, defaultSessions } from '../../../src/main/store/projectStore'
 import type { ProjectConfig } from '../../../src/shared/types'
+import { fillMissingIdentities } from '../../../src/shared/workerIdentity'
 
 // 用例里 beforeEach 初始化真实 git 仓库、createProject 创建真实 worktree：见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT_MS })
@@ -58,6 +59,12 @@ const project = (mainBranch = 'develop'): ProjectConfig => ({
   worktreeRoot: path.join(tmp, 'wts'),
   sessions: defaultSessions()
 })
+
+/** createProject 写入的配置 = 输入 + worker 编号与显示名（D-56） */
+const saved = (cfg: ProjectConfig): ProjectConfig => {
+  const ids = fillMissingIdentities(cfg)
+  return { ...cfg, sessions: ids.sessions, nextWorkerId: ids.nextWorkerId }
+}
 
 const boards = new Map<string, BoardStore>()
 const boardFor = (cfg: ProjectConfig): BoardStore => {
@@ -153,7 +160,17 @@ describe('createProject', () => {
     const cfg = project()
     await createProject(cfg, deps())
     expect(trusted).toEqual([repo])
-    expect(await store.get('demo')).toEqual(cfg)
+    const got = await store.get('demo')
+    expect(got).toEqual(saved(cfg))
+    // 新项目直接分配编号：architect → W-0，worker-N → W-N；显示名按模型
+    expect(got?.sessions.filter((s) => s.workerId !== undefined).map((s) => [s.role, s.workerId, s.displayName])).toEqual([
+      ['architect', 0, 'Architect'],
+      ['worker-1', 1, 'W-OPUS-1'],
+      ['worker-2', 2, 'W-SONNET-1'],
+      ['worker-3', 3, 'W-SONNET-2'],
+      ['worker-4', 4, 'W-HAIKU-1']
+    ])
+    expect(got?.nextWorkerId).toBe(5)
     expect(await git(path.join(tmp, 'wts', 'architect'), 'branch', '--show-current')).toBe('demo/architect')
     expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
     expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe('develop')
@@ -194,7 +211,7 @@ describe('createProject', () => {
     await expect(createProject(project('other'), deps())).rejects.toThrow(/已存在/)
     const otherRepo = { ...project(), repoPath: path.join(tmp, 'elsewhere') }
     await expect(createProject(otherRepo, deps())).rejects.toThrow(/已存在/)
-    expect(await store.get('demo')).toEqual(project())
+    expect(await store.get('demo')).toEqual(saved(project()))
     expect(reconcile).toHaveBeenCalledTimes(1)
   })
 
@@ -238,7 +255,7 @@ describe('createProject', () => {
     it('with the option creates the branch from main and the project', async () => {
       await createProject(project('newbranch'), deps(), { createMainBranchFrom: 'main' })
       expect(await git(repo, 'rev-parse', 'newbranch')).toBe(await git(repo, 'rev-parse', 'main'))
-      expect(await store.get('demo')).toEqual(project('newbranch'))
+      expect(await store.get('demo')).toEqual(saved(project('newbranch')))
       expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe('newbranch')
       expect(reconcile).toHaveBeenCalledTimes(1)
     })

@@ -739,7 +739,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .claude-memory-item > summary { cursor: pointer; }
 .link-btn { background: none; border: none; padding: 0; color: var(--accent, #4a8cff); cursor: pointer; text-decoration: underline; }
 .scheduler-row.disabled .row-title { opacity: .55; }
-.scheduler-off { color: var(--muted, #888); }
+.scheduler-off { color: var(--text-dim); }
 .dlog { display: flex; flex-direction: column; gap: 10px; }
 .dcard { border: 1px solid var(--border); border-left: 3px solid var(--gray); border-radius: 6px; padding: 6px 10px; background: var(--bg-panel); }
 .dcard-user { border-left-color: var(--accent); background: var(--bg-active); }
@@ -1010,7 +1010,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .task-changes-files { list-style: none; margin: 4px 0; padding: 0; font-size: 12px; }
 .task-changes-files li { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; }
 .task-changes-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-changes-stat { flex: none; color: var(--muted, #888); }
+.task-changes-stat { flex: none; color: var(--text-dim); }
 .task-changes .stat-add { color: #2da44e; }
 .task-changes .stat-del { color: #cf222e; }
 
@@ -1035,3 +1035,6 @@ button, select, textarea { font: inherit; color: inherit; }
 .provider-card { gap: 10px; }
 .settings-flash { animation: settings-flash 1.8s ease-out; }
 @keyframes settings-flash { 0%, 40% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
+
+/* W-n 弱标签（D-56）：显示名旁的编号 */
+.worker-ref { color: var(--text-dim); font-size: 0.85em; font-weight: normal; opacity: 0.8; }

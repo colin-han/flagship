@@ -45,13 +45,15 @@ export function disabledText(d: WorkerDisabled): string {
 }
 
 export interface WorkerInfo extends DispatchWorker {
+  /** 对外标签 `W-n（显示名）`（D-56）；缺省用会话名 */
+  label?: string
   disabled?: WorkerDisabled
   model: string
   status: SessionStatus
   tier: WorkerTier
 }
 
-/** worker_list 的输出：每个 worker 的会话名、模型、档位、状态、名下未完成任务、是否闲置。 */
+/** worker_list 的输出：每个 worker 的 W-n（显示名）、会话名、模型、档位、状态、名下未完成任务、是否闲置。 */
 export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[], autoRestartStale = true): string {
   if (workers.length === 0) return '（项目中还没有 worker）'
   const idle = new Set(idleWorkers(workers.filter((w) => !w.disabled), sessions, tasks, autoRestartStale).map((w) => w.name))
@@ -61,7 +63,8 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
     .map((w) => {
       const own = tasks.filter((t) => t.assignee === w.name && unfinished.has(t.status)).map((t) => `${t.id}[${t.status}]`)
       return [
-        `### ${w.name}`,
+        w.label ? `### ${w.label}` : `### ${w.name}`,
+        ...(w.label ? [`- 会话名（SendMessage 用）：\`${w.name}\``] : []),
         `- 模型：${w.model}`,
         `- 档位：${w.tier}（可做 ${TIER_LEVELS[w.tier].join('、')} 级）`,
         ...(w.disabled ? [`- 禁用：${disabledText(w.disabled)}`] : []),

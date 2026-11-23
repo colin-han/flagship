@@ -103,7 +103,7 @@ function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: num
       {p.sessions.length + p.watchers.length + stalled.length > 0 ? (
         <Group title="异常" count={p.sessions.length + p.watchers.length + stalled.length} tone="warn">
           {p.sessions.map((s) => (
-            <Row key={`s:${s.name}`} id={s.role} title={s.problem} meta={s.name} onClick={() => onJump(workerRef(s.name))} />
+            <Row key={`s:${s.name}`} id={p.labels?.[s.name] ?? s.role} title={s.problem} meta={s.name} onClick={() => onJump(workerRef(s.name))} />
           ))}
           {stalled.map(({ t, ms }) => (
             <Row key={`st:${t.id}`} id={t.id} title={t.title} meta={`停滞 ${formatWait(ms)}（${TASK_STATUS_LABEL[t.status]}）`} onClick={() => onJump(t.id)} />
@@ -116,7 +116,7 @@ function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: num
       {p.active.length > 0 ? (
         <Group title="执行中" count={p.active.length}>
           {p.active.map((t) => (
-            <Row key={t.id} id={t.id} title={t.title} meta={`${TASK_STATUS_LABEL[t.status]}${t.assignee ? ` · ${t.assignee}` : ''}`} onClick={() => onJump(t.id)} />
+            <Row key={t.id} id={t.id} title={t.title} meta={`${TASK_STATUS_LABEL[t.status]}${t.assignee ? ` · ${p.labels?.[t.assignee] ?? t.assignee}` : ''}`} onClick={() => onJump(t.id)} />
           ))}
         </Group>
       ) : null}

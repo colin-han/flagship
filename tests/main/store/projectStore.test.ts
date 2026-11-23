@@ -10,6 +10,8 @@ import {
   validateSlug
 } from '../../../src/main/store/projectStore'
 import type { ProjectConfig } from '../../../src/shared/types'
+import { fillMissingIdentities } from '../../../src/shared/workerIdentity'
+import { readdir } from 'node:fs/promises'
 
 async function setup(): Promise<{ store: ProjectStore; projectDir: (s: string) => string }> {
   const appDataDir = await mkdtemp(join(tmpdir(), 'flagship-proj-'))
@@ -17,7 +19,17 @@ async function setup(): Promise<{ store: ProjectStore; projectDir: (s: string) =
   return { store: new ProjectStore(paths), projectDir: paths.projectDir }
 }
 
+/** 新式配置（已分配 worker 编号，与 createProject 写入的一致），读取时不触发迁移 */
 function cfg(slug: string): ProjectConfig {
+  const ids = fillMissingIdentities({ sessions: defaultSessions() })
+  return {
+    ...legacyCfg(slug),
+    sessions: ids.sessions,
+    nextWorkerId: ids.nextWorkerId
+  }
+}
+
+function legacyCfg(slug: string): ProjectConfig {
   return {
     slug,
     name: slug.toUpperCase(),
@@ -192,5 +204,37 @@ describe('worker 档位迁移（D-40）', () => {
     expect(got?.sessions[3]).not.toHaveProperty('tier')
     await store.update('flagship', (c) => c)
     expect(await readFile(join(projectDir('flagship'), 'project.json'), 'utf8')).not.toMatch(/economy|strong|standard|bogus/)
+  })
+})
+
+describe('worker 编号迁移（D-56）', () => {
+  it('旧项目首次读取：按映射表编号、备份原文件；再次读取不再迁移', async () => {
+    const { store, projectDir } = await setup()
+    await mkdir(projectDir('flagship'), { recursive: true })
+    const file = join(projectDir('flagship'), 'project.json')
+    await writeFile(file, JSON.stringify(legacyCfg('flagship')))
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    try {
+      const got = await store.get('flagship')
+      expect(got?.sessions.filter((s) => s.workerId !== undefined).map((s) => [s.role, s.workerId, s.displayName])).toEqual([
+        ['architect', 0, 'Architect'],
+        ['worker-1', 1, 'W-H-1'],
+        ['worker-2', 2, 'W-M-1'],
+        ['worker-3', 3, 'W-M-2'],
+        ['worker-4', 4, 'W-L-1']
+      ])
+      expect(got?.nextWorkerId).toBe(5)
+      const backups = (await readdir(projectDir('flagship'))).filter((f) => f.startsWith('project.json.bak-'))
+      expect(backups).toHaveLength(1)
+      expect(JSON.parse(await readFile(join(projectDir('flagship'), backups[0]), 'utf8'))).not.toHaveProperty('nextWorkerId')
+      expect(log.mock.calls.some(([m]) => String(m).includes('worker 编号'))).toBe(true)
+
+      const written = await readFile(file, 'utf8')
+      expect(await store.get('flagship')).toEqual(got)
+      expect(await readFile(file, 'utf8')).toBe(written)
+      expect((await readdir(projectDir('flagship'))).filter((f) => f.startsWith('project.json.bak-'))).toHaveLength(1)
+    } finally {
+      log.mockRestore()
+    }
   })
 })

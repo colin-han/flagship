@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { defaultModelOf } from '../settingsLogic'
 import { groupProfiles, mappingText, profileDescription, profileInfoOf, type ProfileInfo } from '../profileView'
-import { validateWorkerName } from '@shared/roles'
+import { autoDisplayName, DISPLAY_NAME_MAX, validateDisplayName } from '@shared/workerIdentity'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
@@ -49,8 +49,8 @@ interface Props {
   busy: boolean
   /** 值未变化时禁用提交（修改场景） */
   requireChange?: boolean
-  /** 新增模式：显示名字输入框，并按已有角色校验 */
-  nameMode?: { existingRoles: string[] }
+  /** 新增模式：显示名输入框（选填），按项目内已有的显示名与角色名校验；留空时预览自动生成的名字（D-56） */
+  nameMode?: { existingNames: string[] }
   /** 非 worker 角色（如 architect）没有取任务过滤 */
   hideTier?: boolean
   onSubmit(value: WorkerConfigValue): void
@@ -83,7 +83,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const limitError = contextLimit === null ? '请输入正数（单位 k tokens）' : contextLimit !== undefined && contextLimit < CONTEXT_LIMIT_MIN ? `不能低于 ${CONTEXT_LIMIT_MIN / 1000}k` : undefined
   const [name, setName] = useState('')
   const trimmedName = name.trim()
-  const nameError = nameMode && trimmedName !== '' ? validateWorkerName(trimmedName, nameMode.existingRoles) : undefined
+  const nameError = nameMode && trimmedName !== '' ? validateDisplayName(trimmedName, nameMode.existingNames) : undefined
   const model = resolveModel(choice, custom)
   const options = profiles.includes(modelProvider) || modelProvider === '' ? profiles : [modelProvider, ...profiles]
   const customProfiles = useStore((s) => s.settings?.settings.modelProviders)
@@ -92,6 +92,8 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const boundSlot = slotMode === SLOT_MODE && slot !== '' ? (slot as ModelSlot) : undefined
   const changed = model !== initial.model || modelProvider !== initial.modelProvider || (tier || undefined) !== initial.tier || (contextLimit ?? null) !== (initial.contextLimit ?? null) || (boundSlot ?? null) !== (initial.profileSlot ?? null)
   const slotInvalid = slotMode === SLOT_MODE && slot === ''
+  // 自动命名预览：与后端 addWorker 用同一函数、同一输入（槽位 / 模型 + 项目内已有显示名）
+  const autoName = nameMode ? autoDisplayName({ ...(boundSlot ? { profileSlot: boundSlot } : {}), model: model ?? initial.model }, nameMode.existingNames) : ''
   const tierHidden = hideTier || slotDecidesTier(boundSlot)
   // 有未提交的修改或进行中的提交：新版本安装后的自动重启会等待。
   const dirty = nameMode ? trimmedName !== '' || changed : changed
@@ -114,8 +116,9 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
     <div className="worker-form" {...blockingProps}>
       {nameMode ? (
         <label>
-          <span>名字（选填，如 ui-worker；不填则分配下一个 worker-N，创建后不可改名）</span>
-          <input value={name} placeholder="worker-N" aria-invalid={nameError !== undefined} onChange={(e) => setName(e.target.value)} />
+          <span>显示名（选填；不填则按下面的模型配置自动命名，创建后可在「概览」里改）</span>
+          <input value={name} maxLength={DISPLAY_NAME_MAX} placeholder={autoName} aria-invalid={nameError !== undefined} data-testid="worker-name-input" onChange={(e) => setName(e.target.value)} />
+          {trimmedName === '' ? <span className="hint" data-testid="worker-name-preview">将命名为 <b>{autoName}</b></span> : null}
           {nameError ? <em className="field-error">{nameError}</em> : null}
         </label>
       ) : null}

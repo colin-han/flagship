@@ -116,7 +116,7 @@ export class UserInputService {
   /** 解析 @：会话收件人 + 被 @ 的 watcher / scheduler（后者改交 architect，TK-149）。 */
   private async mentionTargetsOf(ctx: ProjectContext, text: string): Promise<MentionTargets> {
     const [watchers, schedulers] = await Promise.all([ctx.watchers.list(), ctx.schedulers.list()])
-    return parseMentionTargets(text, ctx.sessionNames, { watchers: watchers.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'] })
+    return parseMentionTargets(text, ctx.sessionNames, { watchers: watchers.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'], sessions: ctx.cfg.sessions })
   }
 
   termsOf(ctx: ProjectContext): ProjectTerms {

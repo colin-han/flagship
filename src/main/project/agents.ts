@@ -4,6 +4,7 @@ import { groupOf, isWatcher, isWorker, type SessionGroup } from '../../shared/ro
 import type { ProjectConfig, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
 import { disabledText, idleWorkers } from './dispatch'
 import { quotaWaitText } from '../../shared/quota'
+import { sessionLabel } from '../../shared/workerIdentity'
 
 /** 内置角色的职责一句话；worker 写"通用（<档位>档）"。 */
 const ROLE_DUTY: Record<string, string> = {
@@ -15,6 +16,8 @@ const ROLE_DUTY: Record<string, string> = {
 
 export interface AgentEntry {
   role: string
+  /** 对外标签（D-56）：architect / worker 为 `W-n（显示名）`，其余为角色名 */
+  label: string
   name: string
   group: SessionGroup
   duty: string
@@ -51,6 +54,7 @@ export function buildAgentEntries(
   const idle = new Set(idleWorkers(all.map((a) => ({ name: a.name })), runtimes, tasks, autoRestartStale).map((w) => w.name))
   return all.map(({ s, name, rt }) => ({
     role: s.role,
+    label: sessionLabel(s),
     name,
     group: groupOf(s),
     duty: isWatcher(s) ? '监视：只处理 watch 脚本输出的批次，不取任务' : isWorker(s) ? `通用（${TIER_LABEL[workerTier(s, customProfiles()[s.modelProvider]?.set)]} 档）` : (ROLE_DUTY[s.role] ?? '—'),
@@ -72,13 +76,13 @@ function statusText(e: AgentEntry): string {
   return marks.length > 0 ? `${base}（${marks.join('；')}）` : base
 }
 
-/** agent_list 的输出：分组（infra / worker）列出，每个会话一行。 */
+/** agent_list 的输出：分组（infra / worker）列出，每个会话一行：`W-n（显示名）` 或角色名 + SendMessage 用的会话名。 */
 export function agentListText(entries: readonly AgentEntry[]): string {
   if (entries.length === 0) return '（项目中没有会话）'
   const section = (title: string, group: SessionGroup): string[] => {
     const rows = entries.filter((e) => e.group === group)
     if (rows.length === 0) return []
-    return [`## ${title}`, ...rows.map((e) => `- ${e.role}：\`${e.name}\`｜职责：${e.duty}｜状态：${statusText(e)}｜闲置：${e.idle ? '是' : '否'}`)]
+    return [`## ${title}`, ...rows.map((e) => `- ${e.label}：\`${e.name}\`｜职责：${e.duty}｜状态：${statusText(e)}｜闲置：${e.idle ? '是' : '否'}`)]
   }
   return [...section('infra', 'infra'), ...section('worker', 'worker'), ...section('watcher', 'watcher')].join('\n')
 }

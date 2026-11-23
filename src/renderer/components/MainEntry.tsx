@@ -1,4 +1,5 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
+import { Who } from '../useNames'
 import { isWorker } from '@shared/roles'
 import { createContext, Fragment, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
@@ -157,7 +158,8 @@ function MentionPicker({
           onMouseEnter={() => onHover(i)}
         >
           {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? null : <span className={`dot dot-${c.status}`} />}
-          <span className="mention-role">{c.role}</span>
+          <span className="mention-role">{c.display ?? c.role}</span>
+          {c.ref ? <span className="worker-ref">{c.ref}</span> : null}
           {c.summary ? <span className="mention-summary">{c.summary}</span> : null}
         </div>
         </Fragment>
@@ -208,7 +210,7 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
     <div className={`question-card${answered ? ' answered' : ''}`} data-testid="question-card">
       <div className="question-title">{event.text}</div>
       <div className="question-meta">
-        <span>提问者：{event.actor}</span>
+        <span>提问者：<Who name={event.actor} /></span>
         <span className={`tag tag-${status ?? 'needs-user'}`}>{DISCUSSION_STATUS_LABEL[status ?? 'needs-user']}</span>
         {event.ref && !answered ? (
           <button type="button" className="btn small primary" onClick={() => openDetail(event.ref as string)}>
@@ -281,12 +283,12 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
     <div id={`ev-${event.seq}`} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
       {event.replyTo ? (
         <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
-          <span className="reply-quote-actor">↩ {event.replyTo.actor}</span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
+          <span className="reply-quote-actor">↩ <Who name={event.replyTo.actor} plain /></span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
         </button>
       ) : null}
       <div className="event-head">
         <span className="event-time">{formatTime(event.ts)}</span>
-        <span className="event-actor">{event.actor}</span>
+        <span className="event-actor"><Who name={event.actor} /></span>
         <span className="event-kind">{event.kind}</span>
         {event.kind === 'merge_result' && event.text.includes('被驳回') ? <span className="tag tag-neutral">打回</span> : null}
         {event.kind === 'user_input' && event.movedFrom ? <span className="route-badge moved-from">从 {event.movedFrom} 移来</span> : null}
@@ -451,7 +453,7 @@ export function MainEntry(): React.JSX.Element {
   const phases = useStore((s) => s.phases)
   const target: MentionObject | undefined = mainDraft.target
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), watchers, schedulers, { discussions, tasks, phases }),
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), watchers, schedulers, { discussions, tasks, phases }, project?.sessions ?? []),
     [sessions, project, watchers, schedulers, discussions, tasks, phases]
   )
   // 已选定目标对象（一条消息只对应一个对象）：不能再 @ 会话，只能换选另一个对象
@@ -803,7 +805,7 @@ export function MainEntry(): React.JSX.Element {
         {reply ? (
           <div className="reply-bar" data-testid="reply-bar">
             <span className="reply-bar-text">
-              回复 <b>{reply.actor}</b> · {reply.excerpt.split('\n')[0].slice(0, 80)}
+              回复 <b><Who name={reply.actor} plain /></b> · {reply.excerpt.split('\n')[0].slice(0, 80)}
               {reply.kind === 'question_to_user' ? '（将回复到对应讨论）' : ''}
             </span>
             <button type="button" className="reply-bar-close" aria-label="取消回复" onClick={() => patchDraft(slug, { reply: undefined })}>

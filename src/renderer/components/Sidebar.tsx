@@ -33,6 +33,7 @@ import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSid
 import { countNeedsUser } from '../storeLogic'
 import { progressText } from '../restartDialogLogic'
 import { isEmptyDraft } from '../mainDraft'
+import { Who, useLabel } from '../useNames'
 import { dotStatus, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { longRunBadge, mergingText } from '../loadLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
@@ -216,7 +217,8 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const disabled = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.disabled)
   const disabledView = disabled ? disabledLabel(disabled) : undefined
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
-  const tooltip = [`${session.role}：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.profileFallback && `⚠ ${session.profileFallback}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? hint.label : '提示词已更新，需重启')].filter(Boolean).join('\n') || undefined
+  const labelOfName = useLabel()
+  const tooltip = [`${labelOfName(session.role).full}（${session.role}）：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.profileFallback && `⚠ ${session.profileFallback}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? hint.label : '提示词已更新，需重启')].filter(Boolean).join('\n') || undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}${disabled ? ' disabled' : ''}`}
@@ -230,7 +232,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
       <span className={`dot dot-${dotStatus(session)}`} />
       <div className="row-body">
         <div className="row-title">
-          <span className="mono row-role">{session.role}</span>
+          <span className="mono row-role" data-testid="row-role" data-role={session.role}><Who name={session.role} /></span>
           <span className="row-status">
           {disabledView ? (
             <span className="disabled-badge" title={disabledView.title} data-testid="disabled-badge">

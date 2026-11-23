@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Who } from '../useNames'
 import type { QuestionVersion } from '@shared/discussionLog'
 import { defaultExpanded, editedVersionOf, isEntryExpanded, isUserAuthor, lineDiff, parseDiscussionBody, previewText, relativeTime, scrollTargetIndex, setAllOverrides } from '@shared/discussionLog'
 import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } from '@shared/discussionForm'
@@ -149,7 +150,7 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
           <div key={i} ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}`} data-testid="entry-card" data-author={e.author} data-expanded={expanded}>
             <header className="dcard-head dcard-head-toggle" role="button" tabIndex={0} aria-expanded={expanded} onClick={() => toggle(i)} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle(i))}>
               <span className="dcard-author" style={user ? undefined : { color: `hsl(${authorHue(e.author)} 60% 68%)` }}>
-                <span className="caret">{expanded ? '▾' : '▸'}</span> {user ? '你' : e.author}
+                <span className="caret">{expanded ? '▾' : '▸'}</span> {user ? '你' : <Who name={e.author} />}
               </span>
               <time className="dcard-time" title={e.at}>
                 {relativeTime(e.at, new Date(now))}

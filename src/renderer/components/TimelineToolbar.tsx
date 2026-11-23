@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef, useState } from 'react'
+import { Who } from '../useNames'
 import { CATEGORY_LABEL, EVENT_CATEGORIES, isFilterActive, type EventCategory, type TimelineFilter } from '../timelineView'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 
@@ -118,7 +119,7 @@ export const TimelineToolbar = forwardRef<HTMLInputElement, Props>(function Time
           {actors.map((a) => (
             <label key={a} className={`chip${filter.actors.has(a) ? ' on' : ''}`}>
               <input type="checkbox" checked={filter.actors.has(a)} onChange={() => onFilter({ ...filter, actors: toggle(filter.actors, a) })} />
-              {a}
+              <Who name={a} plain />
             </label>
           ))}
         </FilterDropdown>
