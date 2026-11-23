@@ -82,6 +82,8 @@ export function isKnownModel(model: string): boolean {
   return ['haiku', 'sonnet', 'opus', 'fable', 'mythos', 'glm-4.7', 'glm-5.3'].some((k) => m.includes(k))
 }
 
+import { SLOT_TIER, isModelSlot } from './modelProfiles'
+
 const ALIAS_ENV: Record<string, string> = {
   haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
@@ -107,8 +109,10 @@ export function unitPriceUsd(price: Pick<ModelPrice, 'input' | 'output' | 'curre
   return (price.input + price.output) / (price.currency === 'CNY' ? CNY_PER_USD : 1)
 }
 
-/** worker 的档位：手动设置优先（兼容旧档位名）；否则按模型推断（模型别名经 profile 的 ANTHROPIC_DEFAULT_*_MODEL 映射，如 GLM 下 sonnet → glm-4.7 = L）。 */
-export function workerTier(cfg: { model: string; tier?: string }, profileSet?: Readonly<Record<string, string>>): WorkerTier {
+/** worker 的档位：绑定 worker-* 槽位时由槽位直接决定（TK-278，不经模型推断）；否则手动设置优先（兼容旧档位名）；再否则按模型推断（模型别名经 profile 的 ANTHROPIC_DEFAULT_*_MODEL 映射，如 GLM 下 sonnet → glm-4.7 = L）。 */
+export function workerTier(cfg: { model: string; tier?: string; profileSlot?: string }, profileSet?: Readonly<Record<string, string>>): WorkerTier {
+  const slotTier = isModelSlot(cfg.profileSlot) ? SLOT_TIER[cfg.profileSlot] : undefined
+  if (slotTier) return slotTier
   const manual = normalizeTier(cfg.tier)
   if (manual) return manual
   const alias = cfg.model.toLowerCase().replace(/\[[^\]]*\]$/, '')

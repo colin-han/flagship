@@ -28,4 +28,6 @@ export interface SettingsView {
   builtinProfiles: string[]
   /** profile 名 → 正在使用它的会话（`<项目标识>/<角色>`） */
   profileUsage: Record<string, string[]>
+  /** 模型 Profile 名 → 引用它的项目 slug（TK-278） */
+  modelProfileUsage: Record<string, string[]>
 }

@@ -527,7 +527,8 @@ function NewWorkerForm(): React.JSX.Element {
         envProfile: v.envProfile,
         ...(v.name ? { name: v.name } : {}),
         ...(v.tier ? { tier: v.tier } : {}),
-        ...(v.contextLimit ? { contextLimit: v.contextLimit } : {})
+        ...(v.contextLimit ? { contextLimit: v.contextLimit } : {}),
+        ...(v.profileSlot ? { profileSlot: v.profileSlot } : {})
       })
       closeDetail()
     } catch (e) {
@@ -577,7 +578,9 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         ...(v.model !== config?.model ? { model: v.model } : {}),
         ...(v.envProfile !== config?.envProfile ? { envProfile: v.envProfile } : {}),
         ...(hasTier && (v.tier ?? null) !== (config?.tier ?? null) ? { tier: v.tier ?? null } : {}),
-        ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {})
+        ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {}),
+        // 绑定槽位（TK-278）：null = 清除绑定（写死模型）
+        ...((v.profileSlot ?? null) !== (config?.profileSlot ?? null) ? { profileSlot: v.profileSlot ?? null } : {})
       }
       const { running } = await window.flagship.updateSession(s.role, patch)
       setPendingRestart(running)
@@ -647,8 +650,14 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <section className="drawer-section">
           <h4>配置</h4>
           <WorkerConfigForm
-            key={`${config.model}|${config.envProfile}|${config.tier ?? ''}|${config.contextLimit ?? ''}`}
-            initial={{ model: config.model, envProfile: config.envProfile, ...(config.tier ? { tier: config.tier } : {}), ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}) }}
+            key={`${config.model}|${config.envProfile}|${config.tier ?? ''}|${config.contextLimit ?? ''}|${config.profileSlot ?? ''}`}
+            initial={{
+              model: config.model,
+              envProfile: config.envProfile,
+              ...(config.tier ? { tier: config.tier } : {}),
+              ...(config.contextLimit !== undefined ? { contextLimit: config.contextLimit } : {}),
+              ...(config.profileSlot ? { profileSlot: config.profileSlot } : {})
+            }}
             hideTier={!hasTier}
             submitLabel="保存配置"
             busy={busy}

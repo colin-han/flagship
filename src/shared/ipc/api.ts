@@ -18,6 +18,7 @@ import type { RestartProgress, RestartReport, RestartScope } from '../restartPla
 import type { LoadingState } from '../loading'
 import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
+import type { ModelSlot } from '../modelProfiles'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { RemotePairResult, RemoteStateView } from './remote'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
@@ -182,9 +183,9 @@ export interface FlagshipApi {
   openLogs(): Promise<void>
   onLoadingStage(cb: (state: LoadingState) => void): Unsubscribe
   /** 新增 worker：分配下一个 worker-N，写配置、创建 worktree、启动会话。 */
-  addWorker(input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number }): Promise<{ role: string }>
+  addWorker(input: { model: string; envProfile: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: ModelSlot }): Promise<{ role: string }>
   /** 修改会话的模型 / env profile；running 为 true 表示会话正在运行，需重启后生效。 */
-  updateSession(role: string, patch: { model?: string; envProfile?: string; tier?: WorkerTier | null; contextLimit?: number | null }): Promise<{ running: boolean }>
+  updateSession(role: string, patch: { model?: string; envProfile?: string; tier?: WorkerTier | null; contextLimit?: number | null; profileSlot?: ModelSlot | null }): Promise<{ running: boolean }>
   /** 临时禁用 / 启用 worker（TK-215）：禁用后不再接受派单，手上任务做完后下线；until（ISO）到点自动恢复，缺省手动启用。 */
   setWorkerDisabled(role: string, input: { disabled: boolean; until?: string; reason?: string }): Promise<void>
   /** 删除 worker-N（有未完成任务时拒绝）；worktree 与分支保留，返回 worktree 路径。 */
@@ -197,7 +198,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */

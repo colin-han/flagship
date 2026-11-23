@@ -51,6 +51,7 @@ import { MemoryOpsService } from './controller/memoryOps'
 import { SleepCostService } from './controller/sleepCost'
 import { ContextMonitorService } from './controller/contextMonitor'
 import { QuotaService } from './controller/quota'
+import type { ModelProfiles } from '../shared/modelProfiles'
 import { OverloadService } from './controller/overload'
 import { PatrolService } from './controller/patrol'
 import { TaskCycleService } from './controller/taskCycle'
@@ -454,6 +455,26 @@ export class AppController {
       autoRestartStale: () => this.staleLogin.autoRestartStale(),
       restartSessions: (o) => this.workers.restartSessionsOf(ctx, { ...o, actor: session }),
       setWorkerDisabled: (role, input) => this.workers.setDisabled(ctx, role, input, session).then((r) => r.text),
+      // 模型 Profile（TK-278）
+      modelProfiles: () => ({ profiles: this.deps.settings.modelProfiles ?? {}, projectProfile: ctx.cfg.modelProfile }),
+      setModelProfile: async (name, slots) => {
+        await this.updateSettings({ modelProfiles: { ...(this.deps.settings.modelProfiles ?? {}), [name]: slots } })
+        return `已保存模型 Profile ${name}（引用它的项目里绑定槽位的会话将跟随切换）`
+      },
+      deleteModelProfile: async (name) => {
+        const cur = this.deps.settings.modelProfiles
+        if (cur?.[name] === undefined) throw new Error(`模型 Profile ${name} 不存在`)
+        const next = { ...cur }
+        delete next[name]
+        await this.updateSettings({ modelProfiles: next })
+        return `已删除模型 Profile ${name}（引用它的项目已回退为不使用）`
+      },
+      setProjectModelProfile: (name) =>
+        this.workers.updateProjectSettingsOnCtx(ctx, { modelProfile: name }).then((cfg) => (cfg.modelProfile === undefined ? '本项目已取消引用模型 Profile' : `本项目已引用模型 Profile ${cfg.modelProfile}`)),
+      setSessionSlot: async (role, slot) => {
+        await this.workers.updateSessionOnCtx(ctx, role, { profileSlot: slot })
+        return slot === null ? `${role} 已改为写死模型（不跟随 Profile）` : `${role} 已绑定槽位 ${slot}`
+      },
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
       projectPeers: () => this.userInput.peersOf(ctx),
       currentSlug: ctx.cfg.slug,
@@ -515,6 +536,38 @@ export class AppController {
   openCostWindow(...a: Parameters<WindowStateService['openCostWindow']>): ReturnType<WindowStateService['openCostWindow']> { return this.windowState.openCostWindow(...a) }
   setCostWindowGeometry(...a: Parameters<WindowStateService['setCostWindowGeometry']>): ReturnType<WindowStateService['setCostWindowGeometry']> { return this.windowState.setCostWindowGeometry(...a) }
   costWindowToRestore(...a: Parameters<WindowStateService['costWindowToRestore']>): ReturnType<WindowStateService['costWindowToRestore']> { return this.windowState.costWindowToRestore(...a) }
+  /**
+   * 全局模型 Profile 变化后（TK-278，settingsOps 调用）：
+   * ① 被删除的 profile 清除项目引用（配置回退为不使用，写时间线）；
+   * ② 运行中且绑定槽位、有效模型或 envProfile 变了的会话标记「任务完成后自动重启」；envProfile 可能变，同步限额徽标。
+   */
+  async applyModelProfilesChange(prev: ModelProfiles | undefined): Promise<void> {
+    const next = this.deps.settings.modelProfiles
+    const removed = prev === undefined ? [] : Object.keys(prev).filter((n) => next?.[n] === undefined)
+    const cleared = new Set<string>()
+    for (const name of removed) {
+      for (const p of await this.store.list()) {
+        if (p.modelProfile !== name) continue
+        const ctx = this.contexts.get(p.slug)
+        if (ctx && ctx.activated) {
+          cleared.add(p.slug)
+          await this.workers.clearModelProfileRef(ctx, name, prev)
+        } else {
+          await this.store.update(p.slug, (cfg) => {
+            const nextCfg: ProjectConfig = { ...cfg }
+            delete nextCfg.modelProfile
+            return nextCfg
+          })
+        }
+      }
+    }
+    for (const ctx of this.contexts.values()) {
+      if (!ctx.activated || cleared.has(ctx.cfg.slug)) continue
+      await this.workers.freshOnProfileChange(ctx, { profiles: prev, projectProfile: ctx.cfg.modelProfile }, '引用的模型 Profile 内容已变更')
+    }
+    await this.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e)))
+  }
+
   /** 给 RemoteService 快照用的额度数字（只有数字与来源；没有数字为 undefined，TK-266）。 */
   remoteQuota(): ReturnType<QuotaService['usage']['remote']> { return this.quota.usage.remote() }
   openOverviewWindow(...a: Parameters<WindowStateService['openOverviewWindow']>): ReturnType<WindowStateService['openOverviewWindow']> { return this.windowState.openOverviewWindow(...a) }

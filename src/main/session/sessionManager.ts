@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { resolveSessionRuntime, type ModelProfiles } from '../../shared/modelProfiles'
 import type { AgentListEntry, LongRunningCmd, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
@@ -89,6 +90,10 @@ export interface SessionManagerDeps {
   hasActiveTasks?: (sessionName: string) => Promise<boolean>
   /** 会话中禁用的插件全名（settings.disabledSessionPlugins，每次启动时读取；TK-143） */
   disabledPlugins?: () => readonly string[]
+  /** 全局模型 Profile（TK-278，settings.modelProfiles，每次启动时读取）；缺省不解析（按配置原样） */
+  modelProfiles?: () => ModelProfiles | undefined
+  /** 槽位引用的 envProfile 是否存在（TK-278）；缺省视为存在 */
+  envProfileExists?: (name: string) => boolean
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -327,7 +332,7 @@ export class SessionManager extends EventEmitter {
   addSession(cfg: SessionConfig): void {
     if (this.sessions.has(cfg.role)) throw new Error(`会话角色 ${cfg.role} 已存在`)
     this.deps = { ...this.deps, project: { ...this.deps.project, sessions: [...this.deps.project.sessions, cfg] } }
-    this.sessions.set(cfg.role, { name: this.nameOf(cfg.role), role: cfg.role, model: cfg.model, cwd: '', status: 'offline' })
+    this.sessions.set(cfg.role, { name: this.nameOf(cfg.role), role: cfg.role, model: this.effectiveModel(cfg), cwd: '', status: 'offline' })
     this.emitChange()
   }
 
@@ -338,8 +343,14 @@ export class SessionManager extends EventEmitter {
       ...this.deps,
       project: { ...this.deps.project, sessions: this.deps.project.sessions.map((s) => (s.role === role ? next : s)) }
     }
-    this.runtimeOf(role).model = next.model
+    this.runtimeOf(role).model = this.effectiveModel(next)
     this.emitChange()
+  }
+
+  /** 会话的有效模型（TK-278）：绑定槽位时按项目引用的 Profile 解析；未启用解析（缺 deps）时按配置原样。 */
+  private effectiveModel(cfg: SessionConfig): string {
+    if (!this.deps.modelProfiles) return cfg.model
+    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, envProfileExists: this.deps.envProfileExists ?? (() => true) }).model
   }
 
   /** 模型 / env profile 改动后调用（TK-218）：置位 freshOnNextStart，并让运行中的会话显示"需重启"（走空闲 / 任务边界自动重启）。 */
@@ -675,8 +686,14 @@ export class SessionManager extends EventEmitter {
         startFresh = true
         freshForConfig = true
       }
-      const profile = resolveProfile(cfg.envProfile)
-      if (!profile) throw new Error(`未知的 env profile：${cfg.envProfile}（会话 ${name}）`)
+      // 模型 Profile（TK-278）：绑定槽位的会话按项目引用的 Profile 解析出实际模型与 envProfile；回退时写时间线说明
+      const eff = this.deps.modelProfiles
+        ? resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, envProfileExists: this.deps.envProfileExists ?? (() => true) })
+        : { model: cfg.model, envProfile: cfg.envProfile, fallback: undefined }
+      const profile = resolveProfile(eff.envProfile)
+      if (!profile) throw new Error(`未知的 env profile：${eff.envProfile}（会话 ${name}）`)
+      if (eff.fallback) await this.logEvent('session_status', name, `会话 ${name}：${eff.fallback}`).catch(() => undefined)
+      rt.model = eff.model // 显示跟随有效模型（Profile 切换后不用等配置变更）
 
       const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
       const ensureTrusted = this.deps.ensureTrusted ?? ((d: string) => realEnsureTrusted(d))
@@ -714,7 +731,7 @@ export class SessionManager extends EventEmitter {
       const mcpConfigPath = await this.deps.writeMcpConfig(name, rec.token)
       const spec: StartSpec = {
         name,
-        model: cfg.model,
+        model: eff.model,
         cwd: resolved.dir,
         mcpConfigPath,
         promptFile: this.deps.promptFileFor(role),
@@ -739,7 +756,7 @@ export class SessionManager extends EventEmitter {
         return next
       })
       this.lastStarted.set(role, Date.now())
-      await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : freshForConfig ? `（新会话：模型 / env profile 已改为 ${cfg.model} / ${cfg.envProfile}，丢弃旧上下文）` : ''}`)
+      await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : freshForConfig ? `（新会话：模型 / env profile 已改为 ${eff.model} / ${eff.envProfile}，丢弃旧上下文）` : ''}`)
     } catch (e) {
       this.startedAt.delete(role)
       rt.status = 'failed'
