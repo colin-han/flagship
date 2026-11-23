@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { MonitorDetail, MonitorFileKind } from '@shared/monitor'
-import { validateWorkerName } from '@shared/roles'
+import { DISPLAY_NAME_MAX, validateDisplayName } from '@shared/workerIdentity'
+import { useOtherDisplayNames } from '../useNames'
 import { useStore } from '../store'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { CUSTOM_MODEL, MODEL_PRESETS, resolveModel, sessionConfigOf, sessionDetailSections } from '../workerForm'
@@ -277,10 +278,11 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
         <div className="drawer-scroll">
           <section className="dcard sch-summary" data-testid="monitor-summary">
             <div className="sch-summary-top">
-              <span className="sch-rule">{name}</span>
+              <span className="sch-rule" data-testid="monitor-title">{detail.label}</span>
               <span className={`monitor-state ${st.key}`}>{st.text}</span>
             </div>
             <div className="hint">{detail.summary}</div>
+            <MonitorNameEditor key={detail.config.displayName ?? name} name={name} detail={detail} onSaved={() => void act(async () => window.flagship.getMonitor(name), '刷新失败')} />
             <div className="sch-actions">
               {!cfg.approved && !cfg.archived ? (
                 <button type="button" className="btn small primary" disabled={busy} onClick={() => void act(() => window.flagship.approveMonitor(name), '批准失败', '已批准，脚本开始运行')}>
@@ -512,7 +514,7 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
               <p className="hint">已归档。</p>
             ) : confirmArchive ? (
               <span className="confirm-bar">
-                <span>确认归档 {name}？将停止脚本与会话（文件保留）。</span>
+                <span>确认归档 {detail.label}？将停止脚本与会话（文件保留）。</span>
                 <button
                   type="button"
                   className="btn small danger"
@@ -531,7 +533,7 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
               </span>
             ) : (
               <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmArchive(true)}>
-                归档 {name}
+                归档 {detail.label}
               </button>
             )}
           </section>
@@ -551,11 +553,46 @@ const MONITOR_TABS: DrawerTab[] = [
   { id: 'danger', label: '危险操作' }
 ]
 
+/** 显示名编辑（D-56）：M-n 只读，显示名项目内唯一（worker / Monitor / 计划任务合起来），不检查引用。 */
+function MonitorNameEditor({ name, detail, onSaved }: { name: string; detail: MonitorDetail; onSaved(): void }): React.JSX.Element {
+  const others = useOtherDisplayNames({ monitor: name })
+  const current = detail.config.displayName ?? name
+  const [value, setValue] = useState(current)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const trimmed = value.trim()
+  const problem = validateDisplayName(trimmed, others)
+  const unchanged = trimmed === current
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await window.flagship.updateMonitor(name, { displayName: trimmed })
+      onSaved()
+    } catch (e) {
+      setError(`保存失败：${errMsg(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="display-name-edit" data-testid="monitor-name-editor">
+      <span className="field-label">显示名</span>{' '}
+      <input value={value} maxLength={DISPLAY_NAME_MAX} aria-invalid={!unchanged && problem !== undefined} data-testid="display-name-input" onChange={(e) => setValue(e.target.value)} />{' '}
+      <button type="button" className="btn small" disabled={busy || unchanged || problem !== undefined} data-testid="display-name-save" onClick={() => void save()}>
+        保存
+      </button>
+      {!unchanged && problem ? <em className="field-error"> {problem}</em> : null}
+      {error ? <em className="field-error"> {error}</em> : null}
+    </div>
+  )
+}
+
 /** 新增 Monitor（TK-121）：用户亲自新建的直接视为已批准，保存后立即启动。 */
 export function NewMonitorForm(): React.JSX.Element {
   const openDetail = useStore((st) => st.openDetail)
   const refreshBoard = useStore((st) => st.refreshBoard)
-  const roles = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug)?.sessions.map((s) => s.role) ?? [])
+  const others = useOtherDisplayNames()
   const [name, setName] = useState('')
   const [modelChoice, setModelChoice] = useState<string>('sonnet')
   const [customModel, setCustomModel] = useState('')
@@ -568,8 +605,8 @@ export function NewMonitorForm(): React.JSX.Element {
   const blockingProps = useRestartBlocker('new-monitor', dirty)
 
   const submit = async (): Promise<void> => {
-    const problem = validateWorkerName(name.trim(), roles)
-    if (problem) return setError(`名字不合法：${problem}`)
+    const problem = validateDisplayName(name.trim(), others)
+    if (problem) return setError(`显示名不合法：${problem}`)
     const model = resolveModel(modelChoice, customModel)
     if (!model) return setError('模型名不合法')
     if (script.trim() === '') return setError('watch 脚本不能为空')
@@ -579,9 +616,9 @@ export function NewMonitorForm(): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      await window.flagship.createMonitor({ name: name.trim(), model, script, instructions, ...t.value })
+      const created = await window.flagship.createMonitor({ name: name.trim(), model, script, instructions, ...t.value })
       await refreshBoard()
-      openDetail(monitorRef(name.trim()))
+      openDetail(monitorRef(created.name))
     } catch (e) {
       setError(`创建失败：${errMsg(e)}`)
       setBusy(false)
@@ -592,8 +629,8 @@ export function NewMonitorForm(): React.JSX.Element {
     <div className="drawer-scroll" data-testid="new-monitor-form" {...blockingProps}>
       <p className="hint">Monitor 是监视型会话：常驻运行下面的脚本，每行输出攒成一批交给它分析，再按处理要求行动（如发现问题就建任务）。你亲自新建的直接启动，无需批准。</p>
       <label className="wf-field">
-        名字（小写字母开头，仅含小写字母、数字、连字符）
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如 lupin-errors" />
+        显示名（可用中文和特殊字符，≤40 字；创建后自动分配编号 M-n，之后可改名）
+        <input value={name} maxLength={DISPLAY_NAME_MAX} onChange={(e) => setName(e.target.value)} placeholder="例如 lupin 错误日志" data-testid="monitor-name-input" />
       </label>
       <label className="wf-field">
         模型

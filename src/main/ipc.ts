@@ -402,7 +402,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       e.sender.id,
       parse(
         z.object({
-          name: monitorName,
+          name: z.string().min(1).max(100), // 显示名（规则由服务端 validateDisplayName 校验）
           model: z.string().regex(/^[A-Za-z0-9][\w.:[\]-]{0,99}$/).optional(),
           script: z.string().min(1).max(200_000),
           instructions: z.string().min(1).max(200_000),
@@ -421,6 +421,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       parse(monitorName, name, 'name'),
       parse(
         z.object({
+          displayName: z.string().max(100).optional(),
           script: z.string().min(1).max(200_000).optional(),
           instructions: z.string().min(1).max(200_000).optional(),
           enabled: z.boolean().optional(),

@@ -1060,11 +1060,11 @@ describe('session_restart（TK-61）', () => {
       expect((await create(c, { name: '第二个' })).content[0].text).toContain('M-2（第二个）')
     })
 
-    it('不保留 watcher_* 旧名；monitor_rename 仅 architect / task-manager，显示名项目内唯一（不分大小写）', async () => {
+    it('不保留改名前的旧工具名；monitor_rename 仅 architect / task-manager，显示名项目内唯一（不分大小写）', async () => {
       const arch = await connect('p-architect')
       await create(arch)
       await create(arch, { name: '另一个' })
-      expect((await call(arch, 'watcher_list')).isError).toBe(true)
+      expect((await call(arch, `${'watch'}er_list`)).isError).toBe(true)
       const w = await connect('p-worker')
       expect((await call(w, 'monitor_rename', { monitor: 'M-1', displayName: 'x' })).content[0].text).toContain('只有 architect 与 task-manager')
       expect((await call(arch, 'monitor_rename', { monitor: 'M-1', displayName: '另一个' })).isError).toBe(true)

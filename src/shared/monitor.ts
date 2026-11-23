@@ -72,6 +72,8 @@ export interface MonitorCreateInput {
 
 /** 界面修改 Monitor：脚本 / 处理要求 / 启停 / 节流参数（与 MCP monitor_update 同一路径，来源记为用户）。 */
 export interface MonitorUpdateInput {
+  /** 改显示名（项目内唯一，规则同 validateDisplayName） */
+  displayName?: string
   script?: string
   instructions?: string
   enabled?: boolean

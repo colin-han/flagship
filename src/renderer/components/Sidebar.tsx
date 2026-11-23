@@ -11,6 +11,7 @@ import { ProjectIconView } from './ProjectIconView'
 import { NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleMonitors, monitorClickTarget, monitorDotClass, monitorRolesOf, monitorState, type MonitorStateKey } from '../monitorLogic'
 import { NEW_MONITOR_REF, monitorRef } from './labels'
+import { monitorRef as monitorTag } from '@shared/monitorIdentity'
 import { KbdHint } from './KbdHint'
 import { projectSwitchHintKeys, projectSwitchTitle } from '../sidebarLogic'
 import { quotaChip } from '../quotaLogic'
@@ -548,7 +549,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
     else if (action === 'enable' || action === 'disable') window.flagship.updateMonitor(m.name, { enabled: action === 'enable' }).then(refreshBoard).catch(fail('切换启用状态'))
     else if (action === 'restart-script') window.flagship.restartMonitor(m.name).then(refreshBoard).catch(fail('重启脚本'))
     else if (action === 'archive') {
-      if (window.confirm(`确认归档 ${m.name}？将停止脚本与会话（文件保留）。`)) window.flagship.archiveMonitor(m.name).then(refreshBoard).catch(fail('归档'))
+      if (window.confirm(`确认归档 ${list.find((x) => x.name === m.name)?.label ?? m.name}？将停止脚本与会话（文件保留）。`)) window.flagship.archiveMonitor(m.name).then(refreshBoard).catch(fail('归档'))
     }
   }
   return (
@@ -580,7 +581,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
               className={`row session-row monitor-row${selected === w.sessionName ? ' active' : ''}${detailRef === monitorRef(w.name) ? ' active' : ''}`}
               role="button"
               tabIndex={0}
-              title={`${w.name}：${w.summary}`}
+              title={`${w.label}：${w.summary}`}
               onClick={() => open(w.name, w.sessionName, st.key)}
               onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && open(w.name, w.sessionName, st.key)}
               onContextMenu={(e) => {
@@ -591,7 +592,15 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
               <span className={`dot dot-${monitorDotClass(st.key)}`} />
               <div className="row-body">
                 <div className="row-title">
-                  <span className="mono row-role">{w.name}</span>
+                  <span className="mono row-role" data-testid="monitor-row-name" title={w.label}>
+                    {w.config.displayName ?? w.name}
+                    {w.config.monitorId !== undefined ? (
+                      <>
+                        {' '}
+                        <span className="worker-ref">{monitorTag(w.config.monitorId)}</span>
+                      </>
+                    ) : null}
+                  </span>
                 </div>
                 <div className="row-subline">
                   <span className={`monitor-state ${st.key}`}>{st.text}</span>

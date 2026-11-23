@@ -47,3 +47,19 @@ triage / reviewer / task-manager / Monitor 没有编号，继续用角色名。
 - MCP 输入：`session_wake`、`session_restart`、`worker_set_disabled`、`session_slot_set`、`worker_rename` 的会话参数接受 `W-n`、显示名（大小写不敏感）、内部角色名、会话名。
 - 改名：MCP `worker_rename(worker, displayName)`（仅 architect / task-manager）；界面经 `updateSession(role, { displayName })`。改名写一条时间线事件，编号与会话名不变。
 - 共享解析模块：`src/shared/workerIdentity.ts`（`workerRef` / `parseWorkerRef` / `resolveSession` / `labelOfSessionName` / `autoDisplayName` / `validateDisplayName` / `migrateWorkerIdentity`）。
+
+## Monitor 与 Scheduler（TK-293）
+
+Monitor（改名自早期的监视型会话叫法，代码、存储、界面、MCP 已全部改名，无遗留）和 scheduler 采用同样的「编号 + 显示名」约定。
+
+- **Monitor 编号 `M-n`**：项目内自增，删除（归档）后不复用。已有 Monitor 在启动加载时按创建时间分配 `M-1`、`M-2`…，原名字作显示名；会话名与 worktree 目录（如旧 Monitor 的 `<slug>-health-…`）保持不变，只是内部字段。新建的 Monitor 内部名为 `m-<编号>`，显示名必填（`monitor_create` 的 `name`）。存放在 `monitors/<内部名>/monitor.json` 的 `monitorId` / `displayName`。
+- **Scheduler 编号 `S-n`**：本来就有；`name` 字段退化为显示名，引用一律用 `S-n`，输出写成 `S-n（显示名）`。
+- **统一的显示名规则**（worker、Monitor、scheduler）：去掉首尾空白后非空、不超过 40 字；允许中文和任意特殊字符，仅禁止换行 / 制表符等控制字符，也不能写成 `W-n` / `M-n` / `S-n` 的形式；**三类合起来在项目内唯一，不分大小写**；改名不检查引用。
+- **迁移**（启动时，幂等，改写前备份）：
+  - `project.json` 里 `sessions[].kind` 的旧值改为 `monitor`；
+  - 项目数据目录里旧名的 Monitor 目录改为 `monitors/`、其中的旧配置文件名改为 `monitor.json`、旧锁文件改为 `monitors.lock`（新旧目录同时存在时以 `monitors/` 为准并写日志）；
+  - `events.jsonl` 中事件类型的旧前缀改为 `monitor_*`，`configTargets[].kind` 的旧值同步改写（备份 `events.jsonl.bak-<时间>`）；具体旧名常量只出现在迁移代码里；
+  - 显示名去重：按 worker（编号）→ Monitor（编号）→ scheduler（`S-n`）的顺序保留先出现的，给后面重名的追加 ` (2)`、` (3)`…，写日志。
+- **MCP**：`monitor_create` / `monitor_list` / `monitor_get` / `monitor_update` / `monitor_delete`（参数 `monitor` 接受 `M-n`、显示名、内部名、会话名；不再保留旧工具名），`monitor_rename(monitor, displayName)` 与 `scheduler_update(id, name)` 仅 architect / task-manager 可改名。
+- **@**：输入框里 `@M-n` / `@S-n` 与原来的名字写法等价（消息交 architect 调整对象本身）；@ 列表的显示格式由 TK-294 调整。
+- 共享模块：`src/shared/monitorIdentity.ts`（`monitorRef` / `parseMonitorRef` / `resolveMonitor` / `assignMonitorIdentities`）与 `workerIdentity.ts` 里的 `validateDisplayName` / `dedupeDisplayNames`；迁移代码 `src/main/migrations/monitorRename.ts`（仓库里唯一允许出现旧名的地方）。

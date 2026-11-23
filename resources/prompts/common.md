@@ -22,7 +22,9 @@
 
 ### 编号与显示名（W-n）
 
-- architect 与每个 worker 有项目内唯一的**编号**，对外写成 `W-n`（architect 固定 `W-0`；编号自增、删除后不复用），另有一个**显示名**（如 `W-H-1`、`W-M-2`，可被用户改名，项目内唯一）。界面、`agent_list` / `worker_list` / `task_list` / `task_get` 里显示为 `W-n（显示名）`；triage / reviewer / task-manager / Monitor 仍用角色名。
+- architect 与每个 worker 有项目内唯一的**编号**，对外写成 `W-n`（architect 固定 `W-0`；编号自增、删除后不复用），另有一个**显示名**（如 `W-H-1`、`W-M-2`，可被用户改名）。界面、`agent_list` / `worker_list` / `task_list` / `task_get` 里显示为 `W-n（显示名）`；triage / reviewer / task-manager 仍用角色名。
+- **Monitor**（监视型会话）同样有项目内自增、删除后不复用的编号 `M-n`；**scheduler**（计划任务）的编号就是 `S-n`。它们都另有显示名，输出写成 `M-n（显示名）`、`S-n（显示名）`。引用它们（工具参数、@、讨论里）优先用编号。
+- **显示名规则**（worker / Monitor / scheduler 统一）：可用中文和特殊字符，≤40 字，不能写成 `W-n` / `M-n` / `S-n` 的形式；**三类合起来在项目内唯一**（不分大小写）；改名不检查引用。
 - **提到某个 worker 时写 `W-n`**（显示名会变，编号不会）；不要写内部角色名（如 `worker-1`、`w-5`）。
 - `W-n` 和显示名**不能**用来 SendMessage：SendMessage 一律用 `agent_list()` 里反引号中的**会话名**。接受会话参数的 MCP 工具（`session_wake`、`session_restart`、`worker_set_disabled`、`session_slot_set`、`worker_rename`）里 `W-n`、显示名、角色名、会话名都认。
 
@@ -50,6 +52,7 @@
 | `agent_list()` | 实时列出全部会话：`W-n（显示名）`或角色名、会话名、分组（infra / worker）、职责、状态、是否闲置——**联系别的会话前先调它** |
 | `worker_list()` | 只列 worker 的详细版：模型、档位（H / M / L 与可做级别）、状态、名下未完成任务、是否闲置；被临时禁用的会标出禁用与恢复时间 |
 | `worker_set_disabled(name, disabled, until?, reason?)` | 临时禁用 / 启用 worker（仅 architect / task-manager，用来执行用户的明确指令） |
+| `monitor_rename(monitor, displayName)` | 修改 Monitor 的显示名（仅 architect / task-manager，执行用户的明确指令；编号 M-n 与会话名不变）；计划任务改名用 `scheduler_update(id, name)` |
 | `worker_rename(worker, displayName)` | 修改 worker / architect 的显示名（仅 architect / task-manager，执行用户的明确指令；编号与会话名不变） |
 | `discussion_create(title, body, needsUser, images?)` | 新建讨论（你自动成为订阅者）；`images` 见下文“配图” |
 | `discussion_reply(id, body, status?, questions?, images?)` | 回复讨论（`questions` = 结构化选择题，界面渲染成表单）；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
@@ -66,8 +69,8 @@
 | `scheduler_create(title, cron, tz?, task:{title, body, priority, level}, skipIfOpen?)` | 新建**计划任务**（编号 `S-n`）：按 5 段 cron 到点按模板新建一个普通任务，由 app 派单；返回 S-n、下次触发时间与未来 3 次触发时间。triage 不能建 |
 | `scheduler_list()` / `scheduler_get(id)` | 列出计划任务 / 读取模板与运行记录 |
 | `scheduler_update(id, cron?, tz?, title?, task?, skipIfOpen?, enabled?)` / `scheduler_run_now(id)` / `scheduler_delete(id)` | 改 cron / 模板 / 启停 · 立即运行一次 · 删除（实为归档，保留文件）。triage 不能调用 |
-| `monitor_create(name, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` | 新建 **monitor**（监视型会话，不取任务）：app 常驻运行 watch 脚本，输出按节流合批注入给它分析处理；新建后待用户在界面批准才启动脚本。architect / worker / Monitor 可用 |
-| `monitor_list()` / `monitor_get(name)` / `monitor_update(name, script?, instructions?, enabled?, …)` / `monitor_delete(name)` | 列出 / 读取（含运行状态、最近批次与错误）/ 修改（改脚本重启脚本，改处理要求下一批生效，每次改动留 history 与时间线记录）/ 归档 Monitor |
+| `monitor_create(name, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` | 新建 **Monitor**（监视型会话，不取任务）：name 是**显示名**（必填），编号 M-n 自动分配；app 常驻运行 watch 脚本，输出按节流合批注入给它分析处理；新建后待用户在界面批准才启动脚本。architect / worker / Monitor 可用 |
+| `monitor_list()` / `monitor_get(monitor)` / `monitor_update(monitor, script?, instructions?, enabled?, …)` / `monitor_delete(monitor)`（monitor 为 `M-n`、显示名、内部名或会话名） | 列出 / 读取（含运行状态、最近批次与错误）/ 修改（改脚本重启脚本，改处理要求下一批生效，每次改动留 history 与时间线记录）/ 归档 Monitor |
 | `task_comment(id, body, replyTo?, images?)` | 在任务上留言（用户在任务详情里看得到）；回复用户留言时传 `replyTo`=被回复的留言序号。任务进入 `review` 起留言关闭，被打回时重新开放 |
 | `merge_request(taskId)` | 请求合并：任务进入 `review`；任务上还有未回复的用户留言时会被拒绝 |
 | `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |

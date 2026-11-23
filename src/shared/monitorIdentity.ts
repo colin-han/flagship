@@ -1,7 +1,7 @@
 import { ambiguousNameMessage, matchDisplayName } from './workerIdentity'
 
 /**
- * Monitor（原 watcher）与 scheduler 的编号和显示名（D-56 补充，TK-293）。
+ * Monitor 与 scheduler 的编号和显示名（D-56 补充，TK-293）。
  * 存储里的内部名（目录名 / 会话角色名 / scheduler 的 name 字段）不变，对外引用用编号 `M-n` / `S-n`，界面与输出显示 `M-n（显示名）`。
  */
 

@@ -110,7 +110,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - MCP：`scheduler_create / list / get / update / run_now / delete`（delete 是归档）。triage 把"每天 / 每周…做某事"转给 task-manager（指令明确时）或 architect。
 - 界面：左栏 scheduler 分组；详情顶部是摘要卡（规则、状态、下次触发、操作），下面是设置、任务模板和运行记录表格。
 
-### 3.2.5 monitor（TK-120、TK-121、TK-124，D-10、D-11）
+### 3.2.5 Monitor（TK-120、TK-121、TK-124，D-10、D-11）
 
 - 监视型会话 `kind: monitor`：**不从任务队列取活**（不被派单，`task_claim` 拒绝），可以建任务、通知用户、提问。默认模型 sonnet，context 上限 200k（自动压缩）。
 - 文件：`<dataDir>/projects/<slug>/monitors/<名字>/`，包括 `watch.sh`、`instructions.md`（处理要求）、`monitor.json`（启用 / 批准 / 节流参数）、`history/`（旧版本）。

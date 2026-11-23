@@ -147,7 +147,13 @@ export class MonitorService {
   }
 
   /** 改脚本 / 处理要求 / 启停 / 节流参数：写 history、时间线记"谁改了什么"（含 diff 摘要）；改脚本重启脚本进程，改处理要求下一批生效。 */
-  async update(name: string, actor: string, patch: MonitorUpdate): Promise<MonitorView> {
+  async update(name: string, actor: string, patch: MonitorUpdate & { displayName?: string }): Promise<MonitorView> {
+    if (patch.displayName !== undefined) {
+      const { displayName, ...rest } = patch
+      await this.rename(name, actor, displayName)
+      if (Object.keys(rest).length === 0) return this.view(name, (await this.d.store.get(name)).config)
+      return this.update(name, actor, rest)
+    }
     if (patch.script !== undefined && !patch.script.trim()) throw new Error('watch 脚本不能为空')
     if (patch.instructions !== undefined && !patch.instructions.trim()) throw new Error('处理要求不能为空')
     const r = await this.d.store.update(name, patch)

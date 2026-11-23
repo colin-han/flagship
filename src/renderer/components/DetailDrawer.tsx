@@ -58,7 +58,7 @@ import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
-import { Who } from '../useNames'
+import { Who, useOtherDisplayNames } from '../useNames'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
 import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
@@ -547,8 +547,7 @@ function NewWorkerForm(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
 
   const defaultModel = useStore((st) => defaultModelOf(st.settings))
-  const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
-  const existingNames = project?.sessions.flatMap((s) => (s.displayName ? [s.displayName] : [])) ?? []
+  const existingNames = useOtherDisplayNames()
 
   const submit = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
@@ -584,13 +583,13 @@ function NewWorkerForm(): React.JSX.Element {
   )
 }
 
-/** 概览里的显示名编辑（D-56）：W-n 只读，显示名可改（不要求唯一，规则见 validateDisplayName）。 */
+/** 概览里的显示名编辑（D-56）：W-n 只读，显示名可改（worker / Monitor / 计划任务合起来项目内唯一，规则见 validateDisplayName）。 */
 function DisplayNameField({ role, config }: { role: string; config: SessionConfig }): React.JSX.Element {
   const [value, setValue] = useState(config.displayName ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const trimmed = value.trim()
-  const problem = validateDisplayName(trimmed)
+  const problem = validateDisplayName(trimmed, useOtherDisplayNames({ role }))
   const unchanged = trimmed === (config.displayName ?? '')
   const save = async (): Promise<void> => {
     setBusy(true)

@@ -220,7 +220,7 @@ describe('monitor 提示词（TK-120）', () => {
 
   it('monitor 角色渲染 monitor.md：只处理 [flagship-watch] 批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
     const out = renderPrompt('mon', wVars)
-    expect(out).toContain('# 角色：monitor')
+    expect(out).toContain('# 角色：Monitor')
     expect(out).toContain('flagship-mon')
     expect(out).toContain('[flagship-watch')
     expect(out).toContain('不认领任务')
