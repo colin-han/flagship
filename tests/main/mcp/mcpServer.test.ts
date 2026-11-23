@@ -91,6 +91,7 @@ beforeEach(async () => {
   watcherSessions = []
   watchers = new WatcherService({
     slug: 'p',
+    sessionName: (role) => `p-${role}`,
     store: new WatcherStore(dir),
     runner: new WatcherRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
     events,

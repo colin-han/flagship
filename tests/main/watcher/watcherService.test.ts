@@ -52,6 +52,7 @@ describe('WatcherService（TK-120）', () => {
     })
     svc = new WatcherService({
       slug: 'p',
+      sessionName: (role) => `p-${role}`,
       store,
       runner,
       events,
@@ -74,6 +75,22 @@ describe('WatcherService（TK-120）', () => {
 
   it('watcher 名字不能与计划任务重名（TK-149）', async () => {
     await expect(svc.create('p-architect', { ...input, name: 'daily-merge' })).rejects.toThrow('与已有的计划任务重名')
+  })
+
+  it('会话名由注入的映射决定：与运行时会话命名一致（dev 带 -dev 前缀），不自己拼接（TK-292）', async () => {
+    const devSessions: string[] = []
+    const dev = new WatcherService({
+      slug: 'p',
+      sessionName: (role) => `p-dev-${role}`,
+      store,
+      runner: new WatcherRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
+      events,
+      roles: () => devSessions,
+      createSession: async (role) => void devSessions.push(role),
+      removeSession: async () => undefined
+    })
+    const v = await dev.create('p-architect', input)
+    expect(v.sessionName).toBe('p-dev-log-watch')
   })
 
   it('create：建会话与配置，approved=false，脚本不启动；名字校验', async () => {

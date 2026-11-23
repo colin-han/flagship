@@ -232,6 +232,7 @@ export class ContextFactory {
       runner,
       events: ctx.events,
       roles: () => ctx.cfg.sessions.map((s) => s.role),
+      sessionName: (role) => this.h.deps.paths.sessionName(ctx.cfg.slug, role),
       schedulerNames: async () => (await ctx.schedulers.list()).map((s) => s.name),
       createSession: (role, model) => this.h.createWatcherSession(ctx, role, model),
       removeSession: (role) => this.h.removeWatcherSession(ctx, role)
