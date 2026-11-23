@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeCli } from '../../../src/main/session/claudeCli'
-import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/envProfile'
+import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/modelProvider'
 import type { AgentsFeed, AgentsResult } from '../../../src/main/session/agentsPoller'
 import { SessionManager, type SessionManagerDeps } from '../../../src/main/session/sessionManager'
 import { EventLog } from '../../../src/main/store/eventLog'
@@ -21,10 +21,10 @@ const project: ProjectConfig = {
   goal: 'g',
   worktreeRoot: '/wt',
   sessions: [
-    { role: 'triage', model: 'sonnet', cwd: 'repo', envProfile: 'claude-official' },
-    { role: 'architect', model: 'opus', cwd: 'repo', envProfile: 'claude-official' },
-    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official' },
-    { role: 'reviewer', model: 'opus', cwd: 'integration', envProfile: 'claude-official' }
+    { role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'claude-official' },
+    { role: 'architect', model: 'opus', cwd: 'repo', modelProvider: 'claude-official' },
+    { role: 'worker-1', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
+    { role: 'reviewer', model: 'opus', cwd: 'integration', modelProvider: 'claude-official' }
   ]
 }
 
@@ -314,8 +314,8 @@ describe('SessionManager', () => {
     expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('未信任'))).toBe(true)
   })
 
-  it('unknown env profile fails with a clear error', async () => {
-    const m = make({ project: { ...project, sessions: [{ ...project.sessions[0], envProfile: 'nope' }] } })
+  it('unknown Model Provider fails with a clear error', async () => {
+    const m = make({ project: { ...project, sessions: [{ ...project.sessions[0], modelProvider: 'nope' }] } })
     await m.start('triage')
     const s = m.list()[0]
     expect(s.status).toBe('failed')

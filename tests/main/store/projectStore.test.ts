@@ -57,7 +57,7 @@ describe('projectStore', () => {
     await store.save(cfg('flagship'))
     await Promise.all(
       [1, 2, 3, 4, 5].map((n) =>
-        store.update('flagship', (c) => ({ ...c, sessions: [...c.sessions, { role: `worker-${n + 1}`, model: 'm', cwd: 'worktree', envProfile: 'claude-official' }] }))
+        store.update('flagship', (c) => ({ ...c, sessions: [...c.sessions, { role: `worker-${n + 1}`, model: 'm', cwd: 'worktree', modelProvider: 'claude-official' }] }))
       )
     )
     const roles = (await store.get('flagship'))?.sessions.map((s) => s.role) ?? []
@@ -113,7 +113,7 @@ describe('projectStore', () => {
   })
 
   it('defaultSessions 与 defaultWorktreeRoot', () => {
-    expect(defaultSessions().map((s) => [s.role, s.model, s.cwd, s.envProfile])).toEqual([
+    expect(defaultSessions().map((s) => [s.role, s.model, s.cwd, s.modelProvider])).toEqual([
       ['triage', 'haiku', 'repo', 'claude-official'],
       ['architect', 'opus', 'worktree', 'claude-official'],
       ['worker-1', 'opus', 'worktree', 'claude-official'],
@@ -178,11 +178,11 @@ describe('worker 档位迁移（D-40）', () => {
     const legacy = {
       ...base,
       sessions: [
-        { role: 'worker-1', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'economy' },
-        { role: 'worker-2', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'strong' },
-        { role: 'worker-3', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'standard' },
-        { role: 'worker-4', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'bogus' },
-        { role: 'worker-5', model: 'sonnet', cwd: 'worktree', envProfile: 'x', kind: 'worker', tier: 'H' }
+        { role: 'worker-1', model: 'sonnet', cwd: 'worktree', modelProvider: 'x', kind: 'worker', tier: 'economy' },
+        { role: 'worker-2', model: 'sonnet', cwd: 'worktree', modelProvider: 'x', kind: 'worker', tier: 'strong' },
+        { role: 'worker-3', model: 'sonnet', cwd: 'worktree', modelProvider: 'x', kind: 'worker', tier: 'standard' },
+        { role: 'worker-4', model: 'sonnet', cwd: 'worktree', modelProvider: 'x', kind: 'worker', tier: 'bogus' },
+        { role: 'worker-5', model: 'sonnet', cwd: 'worktree', modelProvider: 'x', kind: 'worker', tier: 'H' }
       ]
     }
     await mkdir(projectDir('flagship'), { recursive: true })

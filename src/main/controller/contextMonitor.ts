@@ -1,4 +1,4 @@
-import { resolveProfile } from '../session/envProfile'
+import { resolveProfile } from '../session/modelProvider'
 import { ContextMonitor, createContextReader, DEFAULT_CONTEXT_WINDOWS, type TranscriptUsage } from '../session/contextUsage'
 import { matchesConfiguredModel } from '../../shared/modelName'
 import { CONTEXT_CHECK_MS, APP_EVENT_ACTOR, errMsg } from './constants'
@@ -42,9 +42,9 @@ export class ContextMonitorService {
     }
   }
 
-  /** 会话的 env profile 是否官方（没有指向第三方 base URL）；解析不了时按名字判断。 */
+  /** 会话的 Model Provider 是否官方（没有指向第三方 base URL）；解析不了时按名字判断。 */
   private isOfficialProfile(ctx: ProjectContext, role: string): boolean {
-    const name = ctx.cfg.sessions.find((x) => x.role === role)?.envProfile
+    const name = ctx.cfg.sessions.find((x) => x.role === role)?.modelProvider
     if (!name) return true
     try {
       const p = resolveProfile(name)

@@ -1,4 +1,4 @@
-import type { AppSettings, CustomEnvProfile } from '@shared/types'
+import type { AppSettings, CustomModelProvider } from '@shared/types'
 import { GLM_ENDPOINTS } from '@shared/glmProfile'
 
 /** 模型档位 → 环境变量名（第三方 profile 的模型映射）。 */
@@ -9,7 +9,7 @@ const TIERS: ReadonlyArray<readonly [string, string]> = [
   ['fable', 'ANTHROPIC_DEFAULT_FABLE_MODEL']
 ]
 
-/** env profile 的展示信息（TK-192）：官方 Claude / 第三方分组、端点域名、模型映射。 */
+/** Model Provider 的展示信息（TK-192）：官方 Claude / 第三方分组、端点域名、模型映射。 */
 export interface ProfileInfo {
   name: string
   kind: 'official' | 'third'
@@ -41,7 +41,7 @@ const isAnthropicHost = (host: string | undefined): boolean => host === undefine
  * 判定一个 profile：内置 profile 与没有自定义端点（或端点在 anthropic.com）的自定义 profile 归"官方 Claude"；
  * 设置了第三方 `ANTHROPIC_BASE_URL` 的归"第三方"，域名命中智谱端点时认作"智谱 GLM（国内 / 国际）"。
  */
-export function profileInfoOf(name: string, custom: Record<string, CustomEnvProfile> | undefined): ProfileInfo {
+export function profileInfoOf(name: string, custom: Record<string, CustomModelProvider> | undefined): ProfileInfo {
   const p = custom?.[name]
   const host = hostOf(p?.set.ANTHROPIC_BASE_URL)
   if (!p || isAnthropicHost(host)) return { name, kind: 'official', label: '官方 Claude', mapping: [] }
@@ -61,10 +61,10 @@ export function mappingText(info: Pick<ProfileInfo, 'mapping'>): string {
 export const profileDescription = (info: ProfileInfo): string => (info.kind === 'third' ? [info.label, info.host].filter(Boolean).join(' · ') : info.label)
 
 /** 把 profile 名分成"官方 Claude"与"第三方"两组（组内保持传入顺序）。 */
-export function groupProfiles(names: readonly string[], custom: Record<string, CustomEnvProfile> | undefined): { official: ProfileInfo[]; third: ProfileInfo[] } {
+export function groupProfiles(names: readonly string[], custom: Record<string, CustomModelProvider> | undefined): { official: ProfileInfo[]; third: ProfileInfo[] } {
   const infos = names.map((n) => profileInfoOf(n, custom))
   return { official: infos.filter((i) => i.kind === 'official'), third: infos.filter((i) => i.kind === 'third') }
 }
 
 /** 从设置里取自定义 profile 表（设置未载入时为 undefined）。 */
-export const customProfilesOf = (settings: Pick<AppSettings, 'envProfiles'> | undefined): Record<string, CustomEnvProfile> | undefined => settings?.envProfiles
+export const customProfilesOf = (settings: Pick<AppSettings, 'modelProviders'> | undefined): Record<string, CustomModelProvider> | undefined => settings?.modelProviders

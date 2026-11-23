@@ -10,7 +10,7 @@ export interface SessionConfig {
   role: string
   model: string
   cwd: CwdKind
-  envProfile: string
+  modelProvider: string
   /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置）；'watcher'：监视型会话（TK-120），不取任务，只处理 watch 脚本输出的批次 */
   kind?: 'worker' | 'watcher'
   /** worker 档位（D-40：H / M / L）；缺省按模型自动推断。旧配置的 economy / standard / strong 读取时迁移 */
@@ -19,7 +19,7 @@ export interface SessionConfig {
   contextLimit?: number
   /** 临时禁用（TK-215）：不再接受派单，手上任务做完后下线，不自动拉起；until 到点自动恢复，缺省 = 一直禁用到手动启用 */
   disabled?: WorkerDisabled
-  /** 绑定的模型 Profile 槽位（TK-278）：设置后实际模型与 envProfile 跟随项目引用的 Profile 切换，model / envProfile 字段仅作回退 */
+  /** 绑定的模型 Profile 槽位（TK-278）：设置后实际模型与 modelProvider 跟随项目引用的 Profile 切换，model / modelProvider 字段仅作回退 */
   profileSlot?: ModelSlot
 }
 /** worker 临时禁用状态（TK-215）。 */
@@ -65,13 +65,13 @@ export interface ProjectConfig {
   modelProfile?: string
   sessions: SessionConfig[]
 }
-/** 自定义 env profile（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */
-export interface CustomEnvProfile {
+/** 自定义 Model Provider（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */
+export interface CustomModelProvider {
   set: Record<string, string>
   clear: string[]
   secretKeys: string[]
 }
-export interface EnvProfile {
+export interface ModelProvider {
   name: string
   set: Record<string, string>
   clear: string[]
@@ -411,7 +411,7 @@ export interface SessionRuntime {
   authRequired?: boolean
   /** 该会话运行的提示词版本落后于当前提示词文件（需要重启才会读到新规则） */
   promptStale?: boolean
-  /** 该会话所属 env profile（账号）正处于 token 限额（TK-224）：显示「限额中 · HH:MM 重置」徽标；限额解除后清除 */
+  /** 该会话所属 Model Provider（账号）正处于 token 限额（TK-224）：显示「限额中 · HH:MM 重置」徽标；限额解除后清除 */
   quota?: { profile: string; kind: '5h' | 'weekly' | 'other'; resetAt?: number; text: string }
   /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
@@ -518,7 +518,7 @@ export interface AppSettings {
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */
   autoRestartStaleSessions?: boolean
-  /** 全局模型 Profile（TK-278）：profile 名 → 6 个槽位各自的模型与可选 envProfile */
+  /** 全局模型 Profile（TK-278）：profile 名 → 6 个槽位各自的模型与可选 modelProvider */
   modelProfiles?: ModelProfiles
   /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
   backgroundStatusLine?: boolean
@@ -534,11 +534,11 @@ export interface AppSettings {
   recentCustomModels?: string[]
   /** 终端字号与行高（缺省用内置默认） */
   terminal?: { fontSize?: number; lineHeight?: number }
-  /** 自定义 env profile；token 类变量只登记键名，值放加密密钥库 */
-  envProfiles?: Record<string, CustomEnvProfile>
+  /** 自定义 Model Provider；token 类变量只登记键名，值放加密密钥库 */
+  modelProviders?: Record<string, CustomModelProvider>
   /**
    * 覆盖/追加注入每个会话 `--settings` env 的固定条目（默认来自登录 shell 的 PATH/LANG/代理）。
-   * 只放非敏感值：ANTHROPIC_* / CLAUDE_*（属于 env profile）与名称含 TOKEN/SECRET/KEY/PASSWORD 的键会被拒绝。
+   * 只放非敏感值：ANTHROPIC_* / CLAUDE_*（属于 Model Provider）与名称含 TOKEN/SECRET/KEY/PASSWORD 的键会被拒绝。
    */
   sessionEnv?: Record<string, string>
 }

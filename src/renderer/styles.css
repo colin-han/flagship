@@ -422,7 +422,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .settings-thresholds[open] { gap: 10px; }
 .settings-thresholds > summary { cursor: pointer; }
 .settings-thresholds[open] > summary { margin-bottom: 8px; }
-/* 自带保存按钮的块（env profile / context 与价格 / coser 导入）：虚线框 + “独立保存”标签，与底部保存栏管辖的设置项区分 */
+/* 自带保存按钮的块（Model Provider / context 与价格 / coser 导入）：虚线框 + “独立保存”标签，与底部保存栏管辖的设置项区分 */
 .settings-own { border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
 .remote-qr { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 6px; }
 .remote-qr img { background: #fff; border-radius: 4px; padding: 4px; }

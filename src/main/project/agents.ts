@@ -1,5 +1,5 @@
 import { TIER_LABEL, workerTier } from '../../shared/dispatchRules'
-import { customProfiles } from '../session/envProfile'
+import { customProfiles } from '../session/modelProvider'
 import { groupOf, isWatcher, isWorker, type SessionGroup } from '../../shared/roles'
 import type { ProjectConfig, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
 import { disabledText, idleWorkers } from './dispatch'
@@ -53,7 +53,7 @@ export function buildAgentEntries(
     role: s.role,
     name,
     group: groupOf(s),
-    duty: isWatcher(s) ? '监视：只处理 watch 脚本输出的批次，不取任务' : isWorker(s) ? `通用（${TIER_LABEL[workerTier(s, customProfiles()[s.envProfile]?.set)]} 档）` : (ROLE_DUTY[s.role] ?? '—'),
+    duty: isWatcher(s) ? '监视：只处理 watch 脚本输出的批次，不取任务' : isWorker(s) ? `通用（${TIER_LABEL[workerTier(s, customProfiles()[s.modelProvider]?.set)]} 档）` : (ROLE_DUTY[s.role] ?? '—'),
     status: rt?.status ?? 'offline',
     authRequired: rt?.authRequired === true,
     ...(rt?.alert ? { alert: rt.alert } : {}),

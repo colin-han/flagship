@@ -10,7 +10,7 @@ import watcherTpl from '../../../resources/prompts/watcher.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
 import { isWatcher, isWorker } from '../../shared/roles'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
-import { profileSpec } from '../session/envProfile'
+import { profileSpec } from '../session/modelProvider'
 import { writeFileAtomic } from '../store/atomicFile'
 import { MemoryStore } from '../store/memoryStore'
 
@@ -20,8 +20,8 @@ export interface PromptVars {
   sessionNames: Record<string, string>
   mainBranch: string
   goal: string
-  /** role → env profile 名（决定启动自检要上报的变量） */
-  envProfiles: Record<string, string>
+  /** role → Model Provider 名（决定启动自检要上报的变量） */
+  modelProviders: Record<string, string>
   /** worker 角色名（含自定义名）；缺省时只有 `worker-N` 视为 worker */
   workerRoles?: string[]
   /** watcher（监视型会话）角色名（TK-120） */
@@ -40,7 +40,7 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     sessionNames,
     mainBranch: cfg.mainBranch,
     goal: cfg.goal,
-    envProfiles: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.envProfile])),
+    modelProviders: Object.fromEntries(cfg.sessions.map((s) => [s.role, s.modelProvider])),
     workerRoles: workers.map((s) => s.role),
     watcherRoles: cfg.sessions.filter(isWatcher).map((s) => s.role),
     ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {})
@@ -48,11 +48,11 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
 }
 
 /** 该会话 profile 涉及的全部变量（clear ∪ set），即 session_hello 必须逐个上报的键。 */
-export function envKeysFor(role: string, envProfiles: Record<string, string>): string[] {
-  const name = envProfiles[role]
-  if (!name) throw new Error(`envProfiles 中缺少角色 ${role} 的 env profile`)
+export function envKeysFor(role: string, modelProviders: Record<string, string>): string[] {
+  const name = modelProviders[role]
+  if (!name) throw new Error(`modelProviders 中缺少角色 ${role} 的 Model Provider`)
   const spec = profileSpec(name)
-  if (!spec) throw new Error(`未知的 env profile：${name}（角色 ${role}）`)
+  if (!spec) throw new Error(`未知的 Model Provider：${name}（角色 ${role}）`)
   return [...new Set([...spec.clear, ...spec.setKeys])]
 }
 
@@ -93,7 +93,7 @@ export function renderPrompt(role: string, vars: PromptVars): string {
     sessionName,
     mainBranch: vars.mainBranch,
     goal: vars.goal.trim() || '（未填写）',
-    envKeys: envKeysFor(role, vars.envProfiles).join(' ')
+    envKeys: envKeysFor(role, vars.modelProviders).join(' ')
   }
   const out = tpl.replace(PLACEHOLDER_RE, (_m, key: string) => {
     const v = Object.hasOwn(values, key) ? values[key] : undefined

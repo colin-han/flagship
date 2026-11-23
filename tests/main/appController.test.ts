@@ -539,7 +539,7 @@ describe('设置页 (TK-38)', () => {
     const v = await controller.getSettings()
     expect(v.settings).toMatchObject({ claudePath: '/bin/claude' })
     expect(v.defaults).toMatchObject({ selfProject: 'flagship', releaseBranch: 'main', taskReviewIntervalMin: 30, terminal: { fontSize: 14, lineHeight: 1.35 } })
-    expect(v.effects).toMatchObject({ terminal: 'immediate', envProfiles: 'sessions', mcpPort: 'restart-app' })
+    expect(v.effects).toMatchObject({ terminal: 'immediate', modelProviders: 'sessions', mcpPort: 'restart-app' })
     expect(v.secretKeys).toEqual(['ANTHROPIC_AUTH_TOKEN', 'OTHER'])
     expect(v.secretStorageAvailable).toBe(true)
     expect(existsSync(join(paths.dataDir, '.env.local'))).toBe(false)
@@ -561,13 +561,13 @@ describe('设置页 (TK-38)', () => {
     expect((await controller.getSettings()).settings.terminal).toEqual({ fontSize: 16 })
   })
 
-  it('自定义 env profile：可新增并被 worker 选用；启动时 token 取自密钥库，缺失时该会话启动失败；密钥不落盘', async () => {
+  it('自定义 Model Provider：可新增并被 worker 选用；启动时 token 取自密钥库，缺失时该会话启动失败；密钥不落盘', async () => {
     await controller.openProject(1, 'alpha')
     const profile = { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: ['ANTHROPIC_API_KEY'], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] }
-    await controller.updateSettings({ envProfiles: { 'my-proxy': profile } })
-    expect(controller.listEnvProfiles()).toEqual(['claude-official', 'my-proxy'])
+    await controller.updateSettings({ modelProviders: { 'my-proxy': profile } })
+    expect(controller.listModelProviders()).toEqual(['claude-official', 'my-proxy'])
     // 缺密钥：新增 worker 虽然成功建出，但会话启动失败并说明缺哪个键
-    await controller.addWorker(1, { model: 'haiku', envProfile: 'my-proxy' })
+    await controller.addWorker(1, { model: 'haiku', modelProvider: 'my-proxy' })
     const failed = (await controller.getSessions(1)).find((s) => s.role === 'worker-2')
     expect(failed).toMatchObject({ status: 'failed' })
     expect(failed?.error).toContain('ANTHROPIC_AUTH_TOKEN')
@@ -585,17 +585,17 @@ describe('设置页 (TK-38)', () => {
   it('被会话使用中的自定义 profile 不能删除；不再使用后可删除；写入 token 类键到 set 被拒绝', async () => {
     await controller.openProject(1, 'alpha')
     await writeFile(join(paths.dataDir, '.env.local'), 'T=1\n')
-    await controller.updateSettings({ envProfiles: { 'my-proxy': { set: {}, clear: [], secretKeys: [] } } })
-    await controller.addWorker(1, { model: 'haiku', envProfile: 'my-proxy' })
-    await expect(controller.updateSettings({ envProfiles: null })).rejects.toThrow('正被会话使用')
-    await expect(controller.updateSettings({ envProfiles: {} })).rejects.toThrow('alpha/worker-2')
-    expect(controller.listEnvProfiles()).toContain('my-proxy')
+    await controller.updateSettings({ modelProviders: { 'my-proxy': { set: {}, clear: [], secretKeys: [] } } })
+    await controller.addWorker(1, { model: 'haiku', modelProvider: 'my-proxy' })
+    await expect(controller.updateSettings({ modelProviders: null })).rejects.toThrow('正被会话使用')
+    await expect(controller.updateSettings({ modelProviders: {} })).rejects.toThrow('alpha/worker-2')
+    expect(controller.listModelProviders()).toContain('my-proxy')
     // 改回内置 profile 后可以删
-    await controller.updateSession(1, 'worker-2', { envProfile: 'claude-official' })
-    await controller.updateSettings({ envProfiles: null })
-    expect(controller.listEnvProfiles()).toEqual(['claude-official'])
+    await controller.updateSession(1, 'worker-2', { modelProvider: 'claude-official' })
+    await controller.updateSettings({ modelProviders: null })
+    expect(controller.listModelProviders()).toEqual(['claude-official'])
     await expect(
-      controller.updateSettings({ envProfiles: { p1: { set: { ANTHROPIC_AUTH_TOKEN: 'sk-xxx' }, clear: [], secretKeys: [] } } })
+      controller.updateSettings({ modelProviders: { p1: { set: { ANTHROPIC_AUTH_TOKEN: 'sk-xxx' }, clear: [], secretKeys: [] } } })
     ).rejects.toThrow('密钥')
     expect(JSON.stringify(await settingsJson())).not.toContain('sk-xxx')
   })
@@ -1536,7 +1536,7 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     await controller.openProject(1, 'gamma')
     const cfg = await new ProjectStore(paths).get('gamma')
     expect(cfg?.sessions.map((s) => s.role)).toEqual([...legacyRoles, 'task-manager'])
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'task-manager', model: 'haiku', cwd: 'repo', envProfile: 'claude-official' })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' })
     expect((await controller.getSessions(1)).map((s) => s.role)).toContain('task-manager')
     expect(started.map((s) => s.name)).toContain('gamma-task-manager')
     const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
@@ -2240,19 +2240,19 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
   const mcp = (slug: string, role: string) => controller.resolveMcp(slug, `${slug}-${role}`, `tok-${slug}-${role}`)
 
   it('未绑定项目的窗口不能增删改 worker', async () => {
-    await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official' })).rejects.toThrow('此窗口尚未打开项目')
+    await expect(controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official' })).rejects.toThrow('此窗口尚未打开项目')
     await expect(controller.removeWorker(1, 'worker-1')).rejects.toThrow('此窗口尚未打开项目')
   })
 
   it('addWorker 分配 worker-2：写配置、刷新全部提示词、创建 worktree、启动会话', async () => {
     await controller.openProject(1, 'alpha')
     sent = []
-    const r = await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official' })
+    const r = await controller.addWorker(1, { model: 'haiku', modelProvider: 'claude-official' })
     expect(r).toEqual({ role: 'worker-2' })
     // 配置
     const cfg = await store().get('alpha')
     expect(cfg?.sessions.map((s) => s.role)).toEqual([...ROLES, 'worker-2'])
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker' })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'worker-2', model: 'haiku', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker' })
     // worktree 与会话启动
     expect(worktrees).toContain('/wt/worker-2')
     expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
@@ -2266,7 +2266,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect((sentTo(1, IPC_PUSH.projectChanged).at(-1)?.args[0] as ProjectConfig).sessions).toHaveLength(ROLES.length + 1)
     expect((await controller.getCurrentProject(1))?.sessions).toHaveLength(ROLES.length + 1)
     // 再加一个继续递增
-    expect((await controller.addWorker(1, { model: 'opus', envProfile: 'claude-official' })).role).toBe('worker-3')
+    expect((await controller.addWorker(1, { model: 'opus', modelProvider: 'claude-official' })).role).toBe('worker-3')
   })
 
   it('TK-217：新增 / 修改会话用非预设模型时记入"用过的自定义模型"，预设不记；首次补齐从已有项目收集', async () => {
@@ -2277,10 +2277,10 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await savedModels()).toEqual([])
     // addWorker 自定义模型 → 记录（fire-and-forget，waitFor 落盘）
     await controller.openProject(1, 'alpha')
-    await controller.addWorker(1, { model: 'glm-4.7', envProfile: 'claude-official' })
+    await controller.addWorker(1, { model: 'glm-4.7', modelProvider: 'claude-official' })
     await waitFor(async () => expect(await savedModels()).toEqual(['glm-4.7']))
     // 预设不记
-    await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official' })
+    await controller.addWorker(1, { model: 'haiku', modelProvider: 'claude-official' })
     expect(await savedModels()).toEqual(['glm-4.7'])
     // updateSession 改模型 → 记录，最近使用的在前
     await controller.updateSession(1, 'worker-2', { model: 'glm-5.3-flash[1m]' })
@@ -2293,7 +2293,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
       baseEnv: { HOME: '/h', PATH: '/login/bin:/usr/bin', LANG: 'zh_CN.UTF-8', HTTPS_PROXY: 'http://proxy:8080' }
     })
     await controller.openProject(1, 'alpha')
-    await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official', name: 'ui-worker' })
+    await controller.addWorker(1, { model: 'haiku', modelProvider: 'claude-official', name: 'ui-worker' })
     // 分支名来自 AppPaths.worktreeBranch（dev 版为 <slug>-dev/<role>），新增 worker 与删除时一致
     expect(worktreeCalls.filter((c) => c.role === 'ui-worker').map((c) => c.branch)).toEqual([
       paths.worktreeBranch('alpha', 'ui-worker'),
@@ -2319,7 +2319,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     })
     await controller.openProject(1, 'alpha')
     await controller.updateProjectSettings(1, { worktreeSetup: { command: './scripts/bootstrap.sh' } })
-    await controller.addWorker(1, { model: 'haiku', envProfile: 'claude-official' })
+    await controller.addWorker(1, { model: 'haiku', modelProvider: 'claude-official' })
     expect(calls).toEqual([{ cwd: '/wt/worker-2', command: './scripts/bootstrap.sh' }])
     // 会话照常启动，但标记初始化失败
     expect(started).toEqual([{ name: 'alpha-worker-2', model: 'haiku' }])
@@ -2362,9 +2362,9 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')).not.toContain('## 本项目约定')
   })
 
-  it('addWorker 拒绝未知 env profile，且不改配置', async () => {
+  it('addWorker 拒绝未知 Model Provider，且不改配置', async () => {
     await controller.openProject(1, 'alpha')
-    await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'nope' })).rejects.toThrow('未知的 env profile')
+    await expect(controller.addWorker(1, { model: 'sonnet', modelProvider: 'nope' })).rejects.toThrow('未知的 Model Provider')
     expect((await store().get('alpha'))?.sessions).toHaveLength(ROLES.length)
   })
 
@@ -2389,7 +2389,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     })
     existing.add(9)
     await c2.openProject(9, 'beta')
-    await expect(c2.addWorker(9, { model: 'sonnet', envProfile: 'claude-official' })).rejects.toThrow('worktree 创建失败')
+    await expect(c2.addWorker(9, { model: 'sonnet', modelProvider: 'claude-official' })).rejects.toThrow('worktree 创建失败')
     expect((await store().get('beta'))?.sessions).toHaveLength(ROLES.length)
     c2.dispose()
   })
@@ -2405,7 +2405,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await expect(controller.updateSession(1, 'ghost', { model: 'x' })).rejects.toThrow('不属于当前项目')
   })
 
-  it('改模型 / env profile 置位 freshOnNextStart 并写时间线事件；改档位 / context 上限不置位（TK-218）', async () => {
+  it('改模型 / Model Provider 置位 freshOnNextStart 并写时间线事件；改档位 / context 上限不置位（TK-218）', async () => {
     await controller.openProject(1, 'alpha')
     const flagged = async (): Promise<boolean | undefined> => {
       const all = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { freshOnNextStart?: boolean }>
@@ -2451,7 +2451,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
 
   it('removeWorker 无任务：停止会话、删配置与提示词、保留 worktree，令牌失效', async () => {
     await controller.openProject(1, 'alpha')
-    await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official' })
+    await controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official' })
     // 新会话的令牌由启动流程生成并写入 sessions.json
     const records = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'sessions.json'), 'utf8')) as Record<string, { token: string }>
     const token = records['alpha-worker-2']?.token ?? ''
@@ -2476,12 +2476,12 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
 
   it('自定义名字 + 档位：会话 alpha-ui-worker、worktree 用名字、配置记录档位', async () => {
     await controller.openProject(1, 'alpha')
-    const r = await controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name: 'ui-worker', tier: 'H' })
+    const r = await controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official', name: 'ui-worker', tier: 'H' })
     expect(r).toEqual({ role: 'ui-worker' })
     expect(worktrees).toContain('/wt/ui-worker')
     expect(started).toEqual([{ name: 'alpha-ui-worker', model: 'sonnet' }])
     const cfg = await store().get('alpha')
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', envProfile: 'claude-official', kind: 'worker', tier: 'H' })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'ui-worker', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official', kind: 'worker', tier: 'H' })
     const own = await readFile(join(paths.projectDir('alpha'), 'prompts', 'ui-worker.md'), 'utf8')
     expect(own).toContain('# 角色：worker')
     expect(await controller.removeWorker(1, 'ui-worker')).toEqual({ worktree: '/wt/ui-worker' })
@@ -2496,7 +2496,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
       ['architect', '保留名'],
       ['task-manager', '保留名']
     ] as const) {
-      await expect(controller.addWorker(1, { model: 'sonnet', envProfile: 'claude-official', name })).rejects.toThrow(msg)
+      await expect(controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official', name })).rejects.toThrow(msg)
     }
     expect((await store().get('alpha'))?.sessions).toHaveLength(ROLES.length)
   })
@@ -3437,10 +3437,10 @@ describe('手机远程指令路由（TK-267）', () => {
 
 describe('模型 Profile（TK-278）', () => {
   const cfgOf = async (): Promise<ProjectConfig | undefined> => new ProjectStore(paths).get('alpha')
-  /** 6 槽位齐全的 Profile（worker-middle 用完整 id，triage 带 envProfile 覆盖）。 */
+  /** 6 槽位齐全的 Profile（worker-middle 用完整 id，triage 带 modelProvider 覆盖）。 */
   const slots = (triageEnv?: string): ModelProfiles[string] => ({
     plan: { model: 'opus' },
-    triage: { model: 'sonnet', ...(triageEnv ? { envProfile: triageEnv } : {}) },
+    triage: { model: 'sonnet', ...(triageEnv ? { modelProvider: triageEnv } : {}) },
     reviewer: { model: 'opus' },
     'worker-high': { model: 'opus' },
     'worker-middle': { model: 'glm-5.3-flash' },
@@ -3507,27 +3507,27 @@ describe('模型 Profile（TK-278）', () => {
     expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-worker-1：项目未引用模型 Profile，已回退到会话自带模型'))).toBe(true)
   })
 
-  it('槽位的 envProfile 覆盖会话自身；未指定时沿用；引用不存在的 envProfile 回退并提示', async () => {
-    await controller.updateSettings({ envProfiles: { 'my-proxy': { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: [], secretKeys: [] } } })
+  it('槽位的 modelProvider 覆盖会话自身；未指定时沿用；引用不存在的 modelProvider 回退并提示', async () => {
+    await controller.updateSettings({ modelProviders: { 'my-proxy': { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: [], secretKeys: [] } } })
     await controller.updateSettings({ modelProfiles: { 性能组: slots('my-proxy') } })
     await controller.openProject(1, 'alpha')
     await controller.updateProjectSettings(1, { modelProfile: '性能组' })
-    // triage 绑 plan 槽位（无 envProfile）：沿用自身 claude-official
+    // triage 绑 plan 槽位（无 modelProvider）：沿用自身 claude-official
     await controller.updateSession(1, 'triage', { profileSlot: 'plan' })
     await controller.sessionAction(1, 'triage', 'restart')
     expect(startSpecs.at(-1)).toMatchObject({ name: 'alpha-triage', model: 'opus' })
     expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined()
-    // reviewer 绑 triage 槽位（envProfile=my-proxy）：envProfile 被槽位覆盖
+    // reviewer 绑 triage 槽位（modelProvider=my-proxy）：modelProvider 被槽位覆盖
     await controller.updateSession(1, 'reviewer', { profileSlot: 'triage' })
     await controller.sessionAction(1, 'reviewer', 'restart')
     expect(startSpecs.at(-1)).toMatchObject({ name: 'alpha-reviewer', model: 'sonnet' })
     expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBe('https://proxy.example')
-    // 槽位引用不存在的 envProfile：模型生效，envProfile 回退到自身（reviewer 绑的是 triage 槽位，改它的 envProfile）
+    // 槽位引用不存在的 modelProvider：模型生效，modelProvider 回退到自身（reviewer 绑的是 triage 槽位，改它的 modelProvider）
     await controller.updateSettings({ modelProfiles: { 性能组: { ...slots('gone') } } })
     console.error('DBG', JSON.stringify((await controller.listEvents(1)).map((e) => e.text).filter((t) => t.includes('内容已变更') || t.includes('alpha-reviewer'))))
-    expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-reviewer 引用的模型 Profile 内容已变更：模型 sonnet → sonnet，env profile my-proxy → claude-official'))).toBe(true)
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-reviewer 引用的模型 Profile 内容已变更：模型 sonnet → sonnet，Model Provider my-proxy → claude-official'))).toBe(true)
     await controller.sessionAction(1, 'reviewer', 'restart')
     expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined()
-    expect((await controller.listEvents(1)).some((e) => e.text.includes('会话 alpha-reviewer：槽位引用的 env profile gone 不存在，沿用会话自身 envProfile'))).toBe(true)
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('会话 alpha-reviewer：槽位引用的 Model Provider gone 不存在，沿用会话自身 modelProvider'))).toBe(true)
   })
 })

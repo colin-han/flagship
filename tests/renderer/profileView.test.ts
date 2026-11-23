@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { CustomEnvProfile } from '@shared/types'
+import type { CustomModelProvider } from '@shared/types'
 import { glmProfileTemplate } from '@shared/glmProfile'
 import { groupProfiles, mappingText, profileDescription, profileInfoOf } from '../../src/renderer/profileView'
 import { modelView } from '../../src/renderer/modelView'
 
-const custom: Record<string, CustomEnvProfile> = {
+const custom: Record<string, CustomModelProvider> = {
   glm: glmProfileTemplate('cn'),
   'glm-intl': glmProfileTemplate('intl'),
   other: { set: { ANTHROPIC_BASE_URL: 'https://proxy.example.com/v1' }, clear: [], secretKeys: [] },

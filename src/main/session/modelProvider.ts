@@ -1,4 +1,4 @@
-import type { CustomEnvProfile, EnvProfile } from '../../shared/types'
+import type { CustomModelProvider, ModelProvider } from '../../shared/types'
 import { CONTEXT_LIMIT_ENV } from '../../shared/contextLimit'
 import { maskEnvLine } from '../../shared/envNames'
 import { PROXY_KEYS } from './loginEnv'
@@ -36,7 +36,7 @@ export const OFFICIAL_CLEAR = [
   'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'
 ]
 
-export const BUILTIN_PROFILES: Record<string, EnvProfile> = {
+export const BUILTIN_PROFILES: Record<string, ModelProvider> = {
   'claude-official': { name: 'claude-official', set: {}, clear: OFFICIAL_CLEAR }
 }
 
@@ -44,10 +44,10 @@ export const BUILTIN_PROFILES: Record<string, EnvProfile> = {
 // 内置 profile 之外，用户可在设置页定义自定义 profile（存 settings.json）。
 // 模块级注册表：由 AppController 在启动与设置变化时 configureProfiles 刷新，sessionManager / prompts / 校验共用。
 
-let custom: Record<string, CustomEnvProfile> = {}
+let custom: Record<string, CustomModelProvider> = {}
 let loadSecrets: () => Record<string, string> = () => ({})
 
-export function configureProfiles(opts: { custom?: Record<string, CustomEnvProfile>; loadSecrets?: () => Record<string, string> }): void {
+export function configureProfiles(opts: { custom?: Record<string, CustomModelProvider>; loadSecrets?: () => Record<string, string> }): void {
   if (opts.custom) custom = opts.custom
   if (opts.loadSecrets) loadSecrets = opts.loadSecrets
 }
@@ -56,7 +56,7 @@ export const isBuiltinProfile = (name: string): boolean => Object.hasOwn(BUILTIN
 export const isKnownProfile = (name: string): boolean => isBuiltinProfile(name) || Object.hasOwn(custom, name)
 /** 内置在前、自定义在后（按名字排序）。 */
 export const profileNames = (): string[] => [...Object.keys(BUILTIN_PROFILES), ...Object.keys(custom).sort()]
-export const customProfiles = (): Record<string, CustomEnvProfile> => custom
+export const customProfiles = (): Record<string, CustomModelProvider> => custom
 
 /** 自检要核对的变量：clear 必须为空 / 未设，setKeys 必须已设（不含值）。 */
 export function profileSpec(name: string): { clear: string[]; setKeys: string[] } | undefined {
@@ -67,13 +67,13 @@ export function profileSpec(name: string): { clear: string[]; setKeys: string[] 
 }
 
 /** 启动会话用的完整 profile：自定义 profile 的 secretKeys 从密钥库取值，缺失时抛出（指明缺哪些键）。 */
-export function resolveProfile(name: string): EnvProfile | undefined {
+export function resolveProfile(name: string): ModelProvider | undefined {
   if (isBuiltinProfile(name)) return BUILTIN_PROFILES[name]
   const c = Object.hasOwn(custom, name) ? custom[name] : undefined
   if (!c) return undefined
   const secrets = loadSecrets()
   const missing = c.secretKeys.filter((k) => !secrets[k])
-  if (missing.length > 0) throw new Error(`env profile ${name} 需要在设置页配置密钥：${missing.join('、')}`)
+  if (missing.length > 0) throw new Error(`Model Provider ${name} 需要在设置页配置密钥：${missing.join('、')}`)
   const values = Object.fromEntries(c.secretKeys.map((k) => [k, secrets[k]]))
   return { name, set: { ...c.set, ...values }, clear: c.clear }
 }
@@ -97,7 +97,7 @@ const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/
 export const SECRET_LIKE_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|PRIVATE_?KEY|BEARER)/i
 
 /** 校验自定义 profile；不合法抛出带原因的错误。 */
-export function validateCustomProfile(name: string, p: CustomEnvProfile): void {
+export function validateCustomProfile(name: string, p: CustomModelProvider): void {
   if (!NAME_RE.test(name)) throw new Error('profile 名需以小写字母开头，仅含小写字母、数字、连字符，长度 2-31')
   if (isBuiltinProfile(name)) throw new Error(`${name} 是内置 profile，不能覆盖`)
   const all = [...Object.keys(p.set), ...p.clear, ...p.secretKeys]
@@ -137,7 +137,7 @@ export const QUIET_STATUS_LINE = { type: 'command', command: 'true', refreshInte
  * 再按 profile 清除/设置——profile 的键总是优先。
  */
 export function buildSettings(
-  profile: EnvProfile,
+  profile: ModelProvider,
   sessionEnv: Record<string, string> = {},
   opts: { followUserStatusLine?: boolean; contextLimit?: number; disabledPlugins?: readonly string[] } = {}
 ): { env: Record<string, string>; crossSessionInbound: 'accept'; statusLine?: typeof QUIET_STATUS_LINE; enabledPlugins?: Record<string, false> } {
@@ -165,7 +165,7 @@ export interface StartSpec {
   cwd: string
   mcpConfigPath: string
   promptFile: string
-  profile: EnvProfile
+  profile: ModelProvider
   initialPrompt: string
   resumeSessionId?: string
   /** 注入会话 env 的固定条目（见 buildSettings） */

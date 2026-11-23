@@ -50,7 +50,7 @@ function setup(opts: { file?: QuotaFile } = {}) {
 
 const fiveHour = (at: number): TranscriptApiError => ({ text: "You've hit your 5-hour limit · resets 2:10pm (Asia/Shanghai)", at: new Date(at).toISOString(), error: 'rate_limit' })
 
-describe('切换 env profile 后清掉旧限额徽标（TK-276）', () => {
+describe('切换 Model Provider 后清掉旧限额徽标（TK-276）', () => {
   const glmError = (at: number): TranscriptApiError => ({ text: "You've hit your 5-hour limit · resets 2:10pm (Asia/Shanghai)", at: new Date(at).toISOString(), error: 'rate_limit' })
 
   it('glm 限额挂上徽标 → 会话改用官方账号：巡检 / syncBadges 后徽标消失', async () => {
@@ -59,7 +59,7 @@ describe('切换 env profile 后清掉旧限额徽标（TK-276）', () => {
     await s.engine.scan()
     expect(s.badges.get('p-worker-glm')?.profile).toBe('glm')
     expect(s.badges.has('p-worker-1')).toBe(false)
-    s.targets[3].profile = 'official' // 用户把它的 env profile 改成官方账号
+    s.targets[3].profile = 'official' // 用户把它的 Model Provider 改成官方账号
     await s.engine.syncBadges() // 配置变更后立即同步，不用等巡检
     expect(s.badges.has('p-worker-glm')).toBe(false)
   })

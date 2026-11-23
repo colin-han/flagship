@@ -72,7 +72,7 @@ export function ProjectSettings(): React.JSX.Element | null {
         <em className="hint">用于窗口顶栏、左栏色条与主入口输入框边框，帮助一眼认出当前项目；留空按项目自动分配。</em>
       </div>
       <label>
-        <span>模型 Profile（绑定槽位的会话跟随它切换模型与 envProfile；不使用 = 各会话按自身配置）</span>
+        <span>模型 Profile（绑定槽位的会话跟随它切换模型与 modelProvider；不使用 = 各会话按自身配置）</span>
         <select value={form.modelProfile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={saving} data-testid="project-model-profile">
           <option value="">不使用</option>
           {profileNames.map((n) => (
@@ -82,7 +82,7 @@ export function ProjectSettings(): React.JSX.Element | null {
           ))}
           {form.modelProfile !== '' && !profileNames.includes(form.modelProfile) ? <option value={form.modelProfile}>{form.modelProfile}（已删除）</option> : null}
         </select>
-        <em className="hint">引用后，绑定 Profile 槽位的会话按对应槽位的模型 / envProfile 运行；Profile 内容或引用变更即时保存，运行中的会话在当前任务完成后自动应用并重启。</em>
+        <em className="hint">引用后，绑定 Profile 槽位的会话按对应槽位的模型 / modelProvider 运行；Profile 内容或引用变更即时保存，运行中的会话在当前任务完成后自动应用并重启。</em>
       </label>
       <label>
         <span>匹配词（防发错项目：用逗号 / 顿号 / 换行分隔，可留空）</span>

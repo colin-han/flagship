@@ -65,7 +65,7 @@ const ALIVE: ReadonlySet<SessionStatus> = new Set(['busy', 'idle', 'waiting'])
 const PROFILE_LABEL = (p: string): string => (p === 'official' ? '官方 Claude 账号' : `profile ${p}`)
 
 /**
- * token 限额处理（TK-224）：限额按"账号"（env profile）生效——同一 profile 下所有会话共用一个。
+ * token 限额处理（TK-224）：限额按"账号"（Model Provider）生效——同一 profile 下所有会话共用一个。
  * 检测到某会话 transcript 最新一条是限额错误 → 该 profile 下所有在跑的会话休眠、派单与自动唤醒跳过；
  * 到 resetAt + 1 分钟（时间未知则每 30 分钟）解除并唤醒，有进行中任务的 worker 注入「继续 TK-n」。
  * 状态持久化，重启后按状态恢复定时。时间、定时器、transcript 与会话操作全部注入，测试不依赖真实耗时。

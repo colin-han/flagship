@@ -11,7 +11,7 @@ MVP0 已实现并在用自身驱动开发：
 | 模块 | 现状 |
 |---|---|
 | 存储 | ProjectStore（JSON）、BoardStore（讨论/任务 markdown + frontmatter）、EventLog（events.jsonl），原子写入 + 文件锁 |
-| 会话 | `claude --bg` 托管四个会话（triage / architect / worker-1 / reviewer），`claude agents --json` 轮询忙闲，`claude attach` + node-pty 挂载终端；env profile 经 `--settings env` 注入并做启动自检 |
+| 会话 | `claude --bg` 托管四个会话（triage / architect / worker-1 / reviewer），`claude agents --json` 轮询忙闲，`claude attach` + node-pty 挂载终端；Model Provider 经 `--settings env` 注入并做启动自检 |
 | MCP | 本地 HTTP MCP 服务：讨论、任务、合并、`post_to_user`、`project_info`、`session_hello`、`route_note` |
 | 编排 | 新项目表单 → worktree → 信任预置 → D-1 → 启动会话；triageBridge 把主入口输入与讨论回复注入 triage |
 | 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏讨论/任务/Git 三段（Workers 已并入左栏 Worker 组，TK-141）+ 详情抽屉 |
@@ -42,7 +42,7 @@ flagship 用自己开发自己，闭环任何一环卡住都会让开发停摆�
 ### C. watchdog 与 worker manager（C3 为 P1，其余延后）
 
 - C1 watchdog：周期巡检会话状态、MCP 服务、worktree 脏状态、卡住的任务，异常 `post_to_user`；是否允许自动重启会话 [待定]。
-- C2 worker manager：通过主入口指令增删 worker、改模型/env profile，对应 worktree 与会话的创建与回收。
+- C2 worker manager：通过主入口指令增删 worker、改模型/Model Provider，对应 worktree 与会话的创建与回收。
 - C3 界面上直接增删 worker（不经 agent）。
 
 ### D. 界面与体验（P1，已定）
@@ -51,7 +51,7 @@ flagship 用自己开发自己，闭环任何一环卡住都会让开发停摆�
 - D2 任务详情：显示分支 diff 摘要、合并提交链接、进展记录时间线。
 - D3 讨论详情：引用回复、`needs-user` 讨论的待答问题清单化。
 - D4 系统通知：有 `needs-user` 讨论或合并失败时发 macOS 通知。
-- D5 设置页：MCP 端口、env profile 管理（自定义供应商/模型映射）、默认模型。
+- D5 设置页：MCP 端口、Model Provider 管理（自定义供应商/模型映射）、默认模型。
 
 ### E. 多项目（多窗口 P1；其余延后）
 
@@ -428,7 +428,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-215 临时禁用 worker：禁用后不再接受派单，手上任务做完后下线；不自动拉起，可设自动恢复时间 | P1 | — | — | released |
 | TK-216 docs: roadmap.md 补记 P-1 阶段小结，任务索引补到 TK-215 | P2 | — | — | released |
 | TK-217 新增 / 修改 worker 的模型下拉框加入“用过的自定义模型” | P2 | — | — | released |
-| TK-218 修改 worker 的模型 / env profile 后，下一次启动（自动重启、唤醒、拉起、手动重启）以新会话启动，丢弃旧上下文，确保新模型生效 | P1 | — | — | released |
+| TK-218 修改 worker 的模型 / Model Provider 后，下一次启动（自动重启、唤醒、拉起、手动重启）以新会话启动，丢弃旧上下文，确保新模型生效 | P1 | — | — | released |
 | TK-219 模型预设加入 fable：worker / watcher 的模型下拉框可直接选 fable | P2 | — | — | released |
 | TK-220 发布/安装时未找到签名证书要在界面提醒用户（目前只写日志） | P2 | — | — | released |
 | TK-221 修复：成本统计的受管会话名单是建索引时的快照，运行中新增的 worker（如 worker-glm）成本永远统计不到 | P2 | — | — | released |

@@ -7,7 +7,7 @@ import { formatWindow, inWindow } from '../../shared/schedule'
 import { DISPATCH_CONFIRM_MS, scheduleEndMessage, UNAVAILABLE_MS } from '../project/dispatch'
 import { planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchPlan } from '../../shared/dispatchRules'
 import { modelPriceForDispatch } from '../cost/pricing'
-import { customProfiles } from '../session/envProfile'
+import { customProfiles } from '../session/modelProvider'
 import { REVIEW_CHECK_MS, SCHEDULE_GRACE_MS, SCHEDULER_CHECK_MS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
@@ -248,7 +248,7 @@ export class TaskCycleService {
     const runtimes = ctx.sessions.list()
     const autoRestart = this.h.autoRestartStale()
     // 同档内按模型单价挑便宜的（TK-263）：别名经 profile 映射成实际模型，再查价格表（设置里的 costPrices 优先）
-    const unitPrice = (s: { model: string; envProfile: string }): number | undefined => unitPriceUsd(modelPriceForDispatch(workerModel(s, customProfiles()[s.envProfile]?.set), this.h.deps.settings.costPrices))
+    const unitPrice = (s: { model: string; modelProvider: string }): number | undefined => unitPriceUsd(modelPriceForDispatch(workerModel(s, customProfiles()[s.modelProvider]?.set), this.h.deps.settings.costPrices))
     const workers = ctx.cfg.sessions.filter(isWorker).map((s) => {
       const name = ctx.sessionNames[s.role]
       const rt = runtimes.find((r) => r.name === name)
@@ -260,7 +260,7 @@ export class TaskCycleService {
       } else this.idleSince.delete(key(name))
       return {
         name,
-        tier: workerTier(s, customProfiles()[s.envProfile]?.set),
+        tier: workerTier(s, customProfiles()[s.modelProvider]?.set),
         ...(unitPrice(s) === undefined ? {} : { unitPrice: unitPrice(s) as number }),
         status,
         stale: autoRestart && rt?.promptStale === true,

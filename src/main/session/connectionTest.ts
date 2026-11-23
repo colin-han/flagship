@@ -1,5 +1,5 @@
 import type { ConnectionResult } from '../../shared/ipc/thirdParty'
-import type { EnvProfile } from '../../shared/types'
+import type { ModelProvider } from '../../shared/types'
 
 export type { ConnectionResult }
 
@@ -21,7 +21,7 @@ export function probeModel(set: Record<string, string>): string {
  * 构造 `<BASE_URL>/v1/messages` 的最小请求（max_tokens=1）。
  * 鉴权与 Claude Code 一致：ANTHROPIC_AUTH_TOKEN → `Authorization: Bearer`，ANTHROPIC_API_KEY → `x-api-key`。
  */
-export function buildProbeRequest(profile: Pick<EnvProfile, 'set'>): ProbeRequest {
+export function buildProbeRequest(profile: Pick<ModelProvider, 'set'>): ProbeRequest {
   const base = profile.set.ANTHROPIC_BASE_URL?.trim()
   if (!base) throw new Error('profile 没有设置 ANTHROPIC_BASE_URL，无法测试连接')
   let url: URL
@@ -58,7 +58,7 @@ export function scrub(text: string, secrets: readonly string[]): string {
 export type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{ status: number; ok: boolean; text(): Promise<string> }>
 
 /** 发一次最小请求并报告结果；失败原因里的密钥值一律替换。fetch / 时钟可注入以便测试。 */
-export async function testConnection(profile: EnvProfile, secretValues: readonly string[], fetchFn: FetchFn = fetch as unknown as FetchFn, now: () => number = Date.now): Promise<ConnectionResult> {
+export async function testConnection(profile: ModelProvider, secretValues: readonly string[], fetchFn: FetchFn = fetch as unknown as FetchFn, now: () => number = Date.now): Promise<ConnectionResult> {
   let req: ProbeRequest
   try {
     req = buildProbeRequest(profile)

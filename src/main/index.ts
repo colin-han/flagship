@@ -1,4 +1,4 @@
-import type { EnvProfileMigration } from './settings'
+import type { ModelProviderMigration } from './settings'
 import { readDaemonLogTail } from './session/daemonLog'
 import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
@@ -443,7 +443,7 @@ const appDataDir = resolveAppDataRoot(process.env, app.getPath('appData'))
 const basePaths = resolveAppPaths({ appDataDir, isPackaged: app.isPackaged })
 let settings: AppSettings | undefined
 /** settings.json 里历史遗留的不合法 profile 变量名（TK-206）：控制器创建后迁移（值写入密钥库、清理落盘） */
-let envMigration: EnvProfileMigration | undefined
+let envMigration: ModelProviderMigration | undefined
 try {
   settings = loadSettings(basePaths.dataDir, (m) => {
     envMigration = m
@@ -533,7 +533,7 @@ if (settings) {
       })
       controller = c
       startup.mark('AppController 已创建（含读取设置 / 密钥库）')
-      if (envMigration) void c.settingsOps.migrateEnvProfiles(envMigration)
+      if (envMigration) void c.settingsOps.migrateModelProviders(envMigration)
       c.remote.start() // 手机远程（TK-267）：没有配对时不发任何请求
       void c.settingsOps.backfillRecentCustomModels() // TK-217：首次启动从已有项目补齐"用过的自定义模型"
       if (login.warning) c.reportAppError(login.warning)
