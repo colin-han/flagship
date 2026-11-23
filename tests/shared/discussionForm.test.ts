@@ -6,11 +6,14 @@ import {
   appendForm,
   assembleAnswer,
   entryFormKey,
+  hasOther,
   initialAnswers,
   isFormComplete,
+  otherIndex,
   parseAnswer,
   parseForm,
   QUESTION_FORM_KEY,
+  setOtherText,
   stripForm,
   togglePick,
   validateQuestions,
@@ -101,6 +104,44 @@ describe('作答', () => {
     expect(parseAnswer('随便回复')).toBeNull()
   })
 
+  it('「其他」虚拟选项：输入自动选中（single 替换 / multi 追加），清空不取消；点选择框切换', () => {
+    const q1 = QS[0] as FormQuestion // single，options 3 个 → otherIndex 3
+    const q2 = QS[1] as FormQuestion // multi
+    expect(otherIndex(q1)).toBe(3)
+    expect(hasOther(q1, { picked: [1], text: '' })).toBe(false)
+    // single：输入文字自动选中「其他」，替换之前所选（含建议预选）
+    let a = setOtherText(q1, { picked: [1], text: '' }, '自定义')
+    expect(a).toEqual({ picked: [3], text: '自定义' })
+    // 再选普通选项 → 「其他」被替换；再点「其他」选择框 → 回到选中，文字保留
+    a = togglePick(q1, a, 0)
+    expect(a).toEqual({ picked: [0], text: '自定义' })
+    a = togglePick(q1, a, otherIndex(q1))
+    expect(a).toEqual({ picked: [3], text: '自定义' })
+    // multi：输入文字追加勾选并保持排序；已选中时继续输入不重复；清空不取消选中
+    const m1 = setOtherText(q2, { picked: [0, 2], text: '' }, '另外')
+    expect(m1).toEqual({ picked: [0, 2, 3], text: '另外' })
+    expect(setOtherText(q2, m1, '另外再改').picked).toEqual([0, 2, 3])
+    expect(setOtherText(q2, m1, '').picked).toEqual([0, 2, 3])
+    // multi 点「其他」选择框可取消勾选；只选「其他」没输入文字也算已答（不强制非空）
+    expect(togglePick(q2, m1, otherIndex(q2)).picked).toEqual([0, 2])
+    expect(isFormComplete(QS, { q1: { picked: [3], text: '' }, q2: { picked: [0], text: '' }, q3: { picked: [], text: '没有' } })).toBe(true)
+  })
+
+  it('答复组装兼容两种「其他」表达：选中其它（可无文字）；手机端旧式仅填文字', () => {
+    // 新桌面端交互：选中「其他」+ 文字
+    const picked = { q1: { picked: [3], text: '自定义' }, q2: { picked: [0, 2, 3], text: '另外 w' }, q3: { picked: [], text: '没有' } }
+    const text = assembleAnswer(QUESTION_FORM_KEY, QS, picked, '')
+    expect(text).toContain('1. 用哪个方案？：其他：自定义')
+    expect(text).toContain('2. 启用哪些功能？：选 A（x）、C（z）；其他：另外 w')
+    // 选中「其他」但没输入文字：只写「其他」
+    expect(assembleAnswer(QUESTION_FORM_KEY, QS, { ...picked, q1: { picked: [3], text: '' } }, '')).toContain('1. 用哪个方案？：其他')
+    // 手机端旧式：picked 无虚拟下标、仅文字非空，组装不变
+    const legacy = { q1: { picked: [1], text: '' }, q2: { picked: [0, 2], text: '另外 w' }, q3: { picked: [], text: '没有' } }
+    const legacyText = assembleAnswer(QUESTION_FORM_KEY, QS, legacy, '')
+    expect(legacyText).toContain('1. 用哪个方案？：选 B（B）')
+    expect(legacyText).toContain('2. 启用哪些功能？：选 A（x）、C（z）；其他：另外 w')
+  })
+
   it('answeredForms：只认用户的答复，按表单位置归集', () => {
     const body = `${appendForm('问题', QS)}\n\n## 讨论记录\n\n### 2026-11-20 10:00 · flagship-architect\n\n${appendForm('追问', QS)}\n\n### 2026-11-20 10:05 · user\n\n${assembleAnswer(entryFormKey(0), QS, initialAnswers(QS), '')}\n`
     const parsed = parseDiscussionBody(body)
@@ -131,5 +172,21 @@ describe('FormFields 渲染', () => {
     expect((h.match(/checked=""/g) ?? []).length).toBe(2)
     expect(h).not.toContain('data-missing')
     expect(h).not.toContain('其他（自由输入）') // 没填“其他”就不显示输入框
+  })
+  it('「其他」是带选择框的一行选项：单选 radio / 多选 checkbox，编辑态默认未选中', () => {
+    const h = html(false)
+    expect((h.match(/type="radio"/g) ?? []).length).toBe(4) // q1 的 3 个选项 + 「其他」
+    expect((h.match(/type="checkbox"/g) ?? []).length).toBe(4) // q2 的 3 个选项 + 「其他」
+    expect((h.match(/checked=""/g) ?? []).length).toBe(3) // 「其他」行未选中
+    expect(h).toContain('dform-other-row')
+  })
+  it('已作答含「其他」：选择框回显选中；旧式仅文字的答复也回显选中', () => {
+    const withOther = { q1: { picked: [3], text: '自定义' }, q2: { picked: [0, 2, 3], text: '' }, q3: { picked: [], text: '没有' } }
+    const h = html(true, withOther)
+    expect(h).toContain('其他（自由输入）')
+    expect((h.match(/checked=""/g) ?? []).length).toBe(4) // q1 的「其他」、q2 的 A / C / 「其他」
+    // 手机端旧式答复：picked 无虚拟下标、text 非空 → 「其他」行也显示为选中
+    const legacy = { q1: { picked: [2], text: '' }, q2: { picked: [1], text: '旧答复' }, q3: { picked: [], text: '没有' } }
+    expect(html(true, legacy)).toContain('其他（自由输入）')
   })
 })

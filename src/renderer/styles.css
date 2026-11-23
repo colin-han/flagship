@@ -941,7 +941,9 @@ button, select, textarea { font: inherit; color: inherit; }
 .dform-kind { margin-left: 4px; color: var(--text-dim); font-weight: 400; font-size: 12px; }
 .dform-opt { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .dform-rec { color: var(--green); border: 1px solid var(--green); border-radius: 3px; padding: 0 4px; font-size: 11px; }
-.dform-other, .dform-text, .dform-note { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; color: var(--text); width: 100%; resize: vertical; }
+.dform-text, .dform-note { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; color: var(--text); width: 100%; resize: vertical; }
+/* 「其他」输入框（TK-279）：在带选择框的选项行里占满剩余宽度 */
+.dform-other { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; color: var(--text); flex: 1; width: auto; min-width: 0; }
 .dform-actions { display: flex; align-items: center; gap: 8px; }
 .dform-done .dform-q { opacity: 0.85; }
 

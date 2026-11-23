@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { assembleAnswer, initialAnswers, isFormComplete, isQuestionAnswered, togglePick, type FormAnswer, type FormAnswers, type FormQuestion } from '@shared/discussionForm'
+import { assembleAnswer, hasOther, initialAnswers, isFormComplete, isQuestionAnswered, otherIndex, setOtherText, togglePick, type FormAnswer, type FormAnswers, type FormQuestion } from '@shared/discussionForm'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import { errMsg } from '../newProjectLogic'
 import { useStore } from '../store'
@@ -35,7 +35,18 @@ export function FormFields({ questions, answers, readOnly, onChange }: { questio
                     {q.recommended?.includes(k) ? <span className="dform-rec">建议</span> : null}
                   </label>
                 ))}
-                {q.allowOther !== false && (!readOnly || a.text.trim() !== '') ? <input className="dform-other" type="text" value={a.text} placeholder="其他（自由输入）" onChange={(e) => set({ ...a, text: e.target.value })} /> : null}
+                {/* 「其他」与普通选项一样是一行带选择框的选项（TK-279）：选中状态存 picked 的虚拟下标，输入文字即自动选中 */}
+                {q.allowOther !== false && (!readOnly || a.text.trim() !== '' || hasOther(q, a)) ? (
+                  <label className="dform-opt dform-other-row">
+                    <input
+                      type={q.type === 'multi' ? 'checkbox' : 'radio'}
+                      name={`form-${groupId}-${q.id}`}
+                      checked={hasOther(q, a) || (readOnly && a.text.trim() !== '')}
+                      onChange={() => set(togglePick(q, a, otherIndex(q)))}
+                    />
+                    <input className="dform-other" type="text" value={a.text} placeholder="其他（自由输入）" onChange={(e) => set(setOtherText(q, a, e.target.value))} />
+                  </label>
+                ) : null}
               </>
             )}
           </fieldset>

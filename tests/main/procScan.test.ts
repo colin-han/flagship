@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_LONGRUN_EXCLUDE, descendantsOf, killPlan, longRunning, parseEtime, parsePs, summarizeCommand, topCpu, type ProcInfo } from '../../src/main/procScan'
+import { DEFAULT_LONGRUN_EXCLUDE, descendantsOf, isNpxResident, killPlan, longRunning, parseEtime, parsePs, summarizeCommand, topCpu, type ProcInfo } from '../../src/main/procScan'
 
 const p = (pid: number, ppid: number, command: string, extra: Partial<ProcInfo> = {}): ProcInfo => ({ pid, ppid, pgid: ppid, elapsedMs: 0, cpu: 0, command, ...extra })
 const MIN = 60_000
@@ -123,5 +123,35 @@ describe('killPlan', () => {
     expect(killPlan(procs, 1, 9, 50).kind).toBe('refuse')
     expect(killPlan(procs, 1, 77, 50).kind).toBe('refuse')
     expect(killPlan(procs, 1, 2, 50).kind).toBe('group')
+  })
+})
+
+describe('npx 安装的 MCP 服务器与僵尸进程不报长时间运行（TK-281）', () => {
+  const NOW = 1_000_000_000_000
+  const proc = (pid: number, ppid: number, command: string, elapsedMs = 30 * MIN): ProcInfo => ({ pid, ppid, pgid: ppid, elapsedMs, cpu: 0, command })
+  const procs = (): ProcInfo[] => [
+    proc(1, 0, 'claude'),
+    // npx 拉起的 MCP 服务器（不含 mcp-server 等名单特征）
+    proc(2, 1, 'node /Users/u/.npm/_npx/a1b2/node_modules/.bin/claude-mermaid'),
+    proc(3, 1, 'node /Users/u/.npm/_npx/c3d4/node_modules/some-mcp/dist/index.js'),
+    // 僵尸进程
+    proc(4, 1, '(zsh) <defunct>'),
+    // 仍应报的普通长命令
+    proc(5, 1, 'yarn test', 20 * MIN)
+  ]
+
+  it('命令行含 .npm/_npx/（无论是否经 .bin/）与 <defunct> 都不返回', () => {
+    expect(longRunning(procs(), 1, 10 * MIN, DEFAULT_LONGRUN_EXCLUDE, NOW).map((x) => x.pid)).toEqual([5])
+    expect(isNpxResident('node /Users/u/.npm/_npx/h/node_modules/.bin/x')).toBe(true)
+    expect(isNpxResident('yarn test')).toBe(false)
+  })
+
+  it('TK-195 不回归：lupin lsp / jdtls 仍被排除，普通长命令仍会报', () => {
+    const ps: ProcInfo[] = [
+      proc(1, 0, 'claude'),
+      proc(2, 1, 'node lupin.js lsp --class lsp-jdtls -- jdtls', 50 * MIN),
+      proc(3, 1, 'vitest run tests/lsp/x.test.ts', 20 * MIN)
+    ]
+    expect(longRunning(ps, 1, 10 * MIN, DEFAULT_LONGRUN_EXCLUDE, NOW).map((x) => x.pid)).toEqual([3])
   })
 })
