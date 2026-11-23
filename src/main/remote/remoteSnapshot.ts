@@ -8,9 +8,9 @@ import {
   REMOTE_BODY_LIMIT,
   truncateChars,
   truncateUtf8,
-  WATCHER_ALERT_CHARS,
-  WATCHER_ALERT_MAX,
-  WATCHER_ALERT_WINDOW_MS,
+  MONITOR_ALERT_CHARS,
+  MONITOR_ALERT_MAX,
+  MONITOR_ALERT_WINDOW_MS,
   type RemoteAck,
   type RemoteNeedsUser,
   type RemoteProject,
@@ -20,7 +20,7 @@ import {
 
 /**
  * 手机远程快照（mobile.md 第 7 节）：以总览窗口的汇总（OverviewService，TK-211 / TK-258）为底，补上讨论正文与表单、
- * 全部会话（档位 / 禁用）、任务级别、watcher 告警。只取白名单字段，**不含**代码、diff、终端输出、文件内容、事件全文、token、环境变量。
+ * 全部会话（档位 / 禁用）、任务级别、Monitor 告警。只取白名单字段，**不含**代码、diff、终端输出、文件内容、事件全文、token、环境变量。
  */
 
 export interface SnapshotSessionInput {
@@ -39,10 +39,10 @@ export interface SnapshotProjectInput {
   sessions?: readonly SnapshotSessionInput[]
   /** 任务号 → 级别（1–5） */
   taskLevels?: ReadonlyMap<string, number>
-  /** 该项目近期事件（用于 watcher 告警）；只读 actor / kind / ref / ts / text 首段 */
+  /** 该项目近期事件（用于 Monitor 告警）；只读 actor / kind / ref / ts / text 首段 */
   events?: readonly FlagshipEvent[]
-  /** watcher 会话名（告警来源） */
-  watcherSessions?: readonly string[]
+  /** Monitor 会话名（告警来源） */
+  monitorSessions?: readonly string[]
 }
 
 /** 讨论里最后一个尚未作答的表单（问题陈述或某条记录里的），没有返回 undefined。 */
@@ -78,20 +78,20 @@ function needsUserOf(d: Discussion, since: string): RemoteNeedsUser {
 
 const ALERT_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set(['message_to_user', 'post_to_user', 'question_to_user', 'error'])
 
-/** watcher 告警：近 24 小时、watcher 会话对用户的汇报 / 提问，及与 watcher 相关的错误；最新的在前，最多 20 条，每条 ≤300 字。 */
-export function watcherAlertsOf(events: readonly FlagshipEvent[], watcherSessions: readonly string[], now: number): RemoteProject['watcherAlerts'] {
-  if (watcherSessions.length === 0) return []
-  const names = new Set(watcherSessions)
-  const out: RemoteProject['watcherAlerts'] = []
-  for (let i = events.length - 1; i >= 0 && out.length < WATCHER_ALERT_MAX; i--) {
+/** Monitor 告警：近 24 小时、Monitor 会话对用户的汇报 / 提问，及与 Monitor 相关的错误；最新的在前，最多 20 条，每条 ≤300 字。 */
+export function monitorAlertsOf(events: readonly FlagshipEvent[], monitorSessions: readonly string[], now: number): RemoteProject['monitorAlerts'] {
+  if (monitorSessions.length === 0) return []
+  const names = new Set(monitorSessions)
+  const out: RemoteProject['monitorAlerts'] = []
+  for (let i = events.length - 1; i >= 0 && out.length < MONITOR_ALERT_MAX; i--) {
     const e = events[i]
     const t = Date.parse(e.ts)
     if (Number.isNaN(t)) continue
-    if (now - t > WATCHER_ALERT_WINDOW_MS) break
+    if (now - t > MONITOR_ALERT_WINDOW_MS) break
     if (!ALERT_KINDS.has(e.kind)) continue
-    const watcher = names.has(e.actor) ? e.actor : e.ref !== undefined && names.has(e.ref) ? e.ref : undefined
-    if (!watcher) continue
-    out.push({ watcher, ts: e.ts, text: truncateChars(e.text.trim(), WATCHER_ALERT_CHARS) })
+    const monitor = names.has(e.actor) ? e.actor : e.ref !== undefined && names.has(e.ref) ? e.ref : undefined
+    if (!monitor) continue
+    out.push({ monitor, ts: e.ts, text: truncateChars(e.text.trim(), MONITOR_ALERT_CHARS) })
   }
   return out
 }
@@ -135,7 +135,7 @@ function projectOf(p: SnapshotProjectInput, now: number): RemoteProject {
     }),
     pendingCount: o.pending.length,
     roadmap: o.roadmap.map((r) => ({ id: r.id, title: r.title, status: r.status, finished: r.finished, total: r.total })),
-    watcherAlerts: watcherAlertsOf(p.events ?? [], p.watcherSessions ?? [], now)
+    monitorAlerts: monitorAlertsOf(p.events ?? [], p.monitorSessions ?? [], now)
   }
 }
 

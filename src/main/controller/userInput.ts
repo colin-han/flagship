@@ -47,7 +47,7 @@ export class UserInputService {
       if (!original || !isReplyable(original)) throw new Error(`消息 #${replyToSeq} 不存在或不能回复`)
       replyTo = replyToOf(original)
     }
-    // @ 解析（含 watcher / scheduler 交 architect，TK-149）；回复对象并入收件人（去重，回复对象在前，TK-147）
+    // @ 解析（含 Monitor / scheduler 交 architect，TK-149）；回复对象并入收件人（去重，回复对象在前，TK-147）
     const targets = await this.mentionTargetsOf(ctx, text)
     const configTargets = targets.configTargets
     const mentions = mergeReplyMentions(replyTo ? replyRecipient(replyTo.actor, ctx.sessionNames) : undefined, targets.recipients)
@@ -70,7 +70,7 @@ export class UserInputService {
    * 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：一条消息只对应一个对象，不经 triage 分诊、不做防发错项目检查（目标对象就在本项目）。
    * - 讨论：以用户身份回复（与详情面板同一路径：needs-user → answered、triage 转给订阅者）；
    * - 任务：留言（任务已提交合并 / 收尾后留言关闭，拒绝）；
-   * - 阶段：消息交 architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ watcher / scheduler 同机制）。
+   * - 阶段：消息交 architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ monitor / scheduler 同机制）。
    * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标。图片以「附件：」小节附在正文后（路径供 agent 读取）。
    */
   async sendToObject(windowId: WindowId, kind: MentionObjectKind, id: string, text: string, attachments: Attachment[] = []): Promise<void> {
@@ -113,10 +113,10 @@ export class UserInputService {
     ctx.bridge.userInput(`${roadmapMessagePrefix()}\n${text}`, event.seq, [architect], checked, true, [])
   }
 
-  /** 解析 @：会话收件人 + 被 @ 的 watcher / scheduler（后者改交 architect，TK-149）。 */
+  /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */
   private async mentionTargetsOf(ctx: ProjectContext, text: string): Promise<MentionTargets> {
-    const [watchers, schedulers] = await Promise.all([ctx.watchers.list(), ctx.schedulers.list()])
-    return parseMentionTargets(text, ctx.sessionNames, { watchers: watchers.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'], sessions: ctx.cfg.sessions })
+    const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
+    return parseMentionTargets(text, ctx.sessionNames, { monitors: monitors.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'], sessions: ctx.cfg.sessions, monitorRefs: new Map(monitors.flatMap((w) => (w.config.monitorId === undefined ? [] : [[w.config.monitorId, w.name] as const]))), schedulerRefs: new Map(schedulers.map((s) => [Number(s.id.slice(2)), s.name] as const)) })
   }
 
   termsOf(ctx: ProjectContext): ProjectTerms {

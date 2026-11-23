@@ -9,7 +9,7 @@ const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(nav
 
 /**
  * 全局快捷键（TK-154），挂在 App 上、每个窗口各自响应：
- * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开讨论 / 任务并聚焦输入框、⌥⌘1~9 打开 watcher / scheduler 详情、⌃1~9 切换到第 n 个已启动的项目（TK-180）；
+ * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开讨论 / 任务并聚焦输入框、⌥⌘1~9 打开 Monitor / scheduler 详情、⌃1~9 切换到第 n 个已启动的项目（TK-180）；
  * 同时检测修饰键按住，驱动 {@link useStore} 的 heldMods（快捷键提示）。
  * 捕获阶段处理，终端（xterm）与输入框都不会先吃掉这些组合键。成本面板 ⌘⇧C 在应用菜单里注册（见 appMenu.ts）。
  */
@@ -50,7 +50,7 @@ export function useGlobalShortcuts(): void {
       e.stopPropagation()
       const project = s.projects.find((p) => p.slug === s.currentSlug)
       const primary = primaryTargets(s.discussions, s.events, s.tasks, Date.now(), effectiveReleaseBranch(project) !== undefined, s.phases)
-      const effect = resolveShortcut(action, primary, auxTargets(s.watchers, s.schedulers))
+      const effect = resolveShortcut(action, primary, auxTargets(s.monitors, s.schedulers))
       if (effect === null) return
       if (effect.kind === 'focusMain') {
         s.select('main')

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { buildRemoteSnapshot, pendingForm, watcherAlertsOf } from '../../../src/main/remote/remoteSnapshot'
+import { buildRemoteSnapshot, pendingForm, monitorAlertsOf } from '../../../src/main/remote/remoteSnapshot'
 import { appendForm, assembleAnswer, type FormQuestion } from '../../../src/shared/discussionForm'
 import type { OverviewProject } from '../../../src/shared/overview'
 import type { Discussion, FlagshipEvent } from '../../../src/shared/types'
-import { REMOTE_ACKS_MAX, REMOTE_BODY_LIMIT, WATCHER_ALERT_CHARS, WATCHER_ALERT_MAX } from '../../../src/shared/remote'
+import { REMOTE_ACKS_MAX, REMOTE_BODY_LIMIT, MONITOR_ALERT_CHARS, MONITOR_ALERT_MAX } from '../../../src/shared/remote'
 
 const NOW = Date.parse('2026-11-21T10:00:00Z')
 const qs: FormQuestion[] = [{ id: 'q1', prompt: '选哪个', type: 'single', options: ['甲', '乙'] }]
@@ -16,13 +16,13 @@ const overview = (over: Partial<OverviewProject> = {}): OverviewProject => ({
   active: [],
   pending: [],
   sessions: [],
-  watchers: [],
+  monitors: [],
   roadmap: [],
   ...over
 })
 
 const disc = (id: string, body: string): Discussion => ({ id, title: `讨论 ${id}`, status: 'needs-user', body }) as unknown as Discussion
-const ev = (over: Partial<FlagshipEvent>): FlagshipEvent => ({ seq: 1, ts: new Date(NOW - 60_000).toISOString(), actor: 'alpha-watcher', kind: 'message_to_user', text: '告警', ...over }) as FlagshipEvent
+const ev = (over: Partial<FlagshipEvent>): FlagshipEvent => ({ seq: 1, ts: new Date(NOW - 60_000).toISOString(), actor: 'alpha-monitor', kind: 'message_to_user', text: '告警', ...over }) as FlagshipEvent
 
 describe('pendingForm：讨论里最后一个未作答的表单', () => {
   it('问题陈述的表单；作答后不再返回；追问里的表单优先', () => {
@@ -75,7 +75,7 @@ describe('buildRemoteSnapshot：只取白名单字段并裁剪', () => {
               { id: 'TK-3', title: 't', since: '2026-11-21T09:00:00Z' }
             ],
             sessions: [{ name: 'alpha-worker-2', role: 'worker-2', status: 'offline', problem: '离线' }],
-            watchers: [{ name: 'alpha-watcher', problem: '未批准，脚本未启动' }],
+            monitors: [{ name: 'alpha-monitor', problem: '未批准，脚本未启动' }],
             roadmap: [{ id: 'P-1', title: '阶段一', status: 'active', finished: 1, total: 3 }]
           }),
           sessions: [
@@ -99,7 +99,7 @@ describe('buildRemoteSnapshot：只取白名单字段并裁剪', () => {
     expect(p.active).toEqual([{ id: 'TK-1', title: '任务一', status: 'in_progress', assignee: 'alpha-worker-1', level: 2 }])
     expect(p.pendingCount).toBe(2)
     expect(p.roadmap).toEqual([{ id: 'P-1', title: '阶段一', status: 'active', finished: 1, total: 3 }])
-    expect(Object.keys(p).sort()).toEqual(['active', 'name', 'needsUser', 'pendingCount', 'roadmap', 'sessions', 'slug', 'state', 'watcherAlerts'])
+    expect(Object.keys(p).sort()).toEqual(['active', 'monitorAlerts', 'name', 'needsUser', 'pendingCount', 'roadmap', 'sessions', 'slug', 'state'])
     expect(JSON.stringify(s)).not.toContain('机密的待派单标题')
     expect(s.acks).toHaveLength(REMOTE_ACKS_MAX)
     expect(s.acks[0].cmdId).toBe('cmd-5')
@@ -107,21 +107,21 @@ describe('buildRemoteSnapshot：只取白名单字段并裁剪', () => {
   })
 })
 
-describe('watcherAlertsOf', () => {
-  it('只取 watcher 会话的汇报 / 提问与相关错误；24 小时内、最新在前、最多 20 条、每条 ≤300 字', () => {
+describe('monitorAlertsOf', () => {
+  it('只取 Monitor 会话的汇报 / 提问与相关错误；24 小时内、最新在前、最多 20 条、每条 ≤300 字', () => {
     const events: FlagshipEvent[] = [
       ev({ seq: 1, ts: new Date(NOW - 25 * 3600_000).toISOString(), text: '太旧' }),
-      ev({ seq: 2, actor: 'alpha-worker-1', text: '不是 watcher' }),
+      ev({ seq: 2, actor: 'alpha-worker-1', text: '不是 monitor' }),
       ev({ seq: 3, kind: 'task_updated', text: '不是告警类' }),
-      ev({ seq: 4, actor: 'flagship', kind: 'error', ref: 'alpha-watcher', text: '脚本退出' }),
+      ev({ seq: 4, actor: 'flagship', kind: 'error', ref: 'alpha-monitor', text: '脚本退出' }),
       ev({ seq: 5, text: '长'.repeat(500) })
     ]
-    const alerts = watcherAlertsOf(events, ['alpha-watcher'], NOW)
+    const alerts = monitorAlertsOf(events, ['alpha-monitor'], NOW)
     expect(alerts.map((a) => a.text.slice(0, 4))).toEqual(['长长长长', '脚本退出'])
-    expect([...alerts[0].text].length).toBeLessThanOrEqual(WATCHER_ALERT_CHARS)
-    expect(watcherAlertsOf(events, [], NOW)).toEqual([])
+    expect([...alerts[0].text].length).toBeLessThanOrEqual(MONITOR_ALERT_CHARS)
+    expect(monitorAlertsOf(events, [], NOW)).toEqual([])
     const many = Array.from({ length: 30 }, (_, i) => ev({ seq: i + 10, text: `第 ${i} 条` }))
-    expect(watcherAlertsOf(many, ['alpha-watcher'], NOW)).toHaveLength(WATCHER_ALERT_MAX)
+    expect(monitorAlertsOf(many, ['alpha-monitor'], NOW)).toHaveLength(MONITOR_ALERT_MAX)
   })
 })
 

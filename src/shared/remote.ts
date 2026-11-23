@@ -57,7 +57,7 @@ export interface RemoteProject {
   active: Array<{ id: string; title: string; status: string; assignee?: string; assigneeLabel?: string; level?: number }>
   pendingCount: number
   roadmap: Array<{ id: string; title: string; status: string; finished: number; total: number }>
-  watcherAlerts: Array<{ watcher: string; ts: string; text: string }>
+  monitorAlerts: Array<{ monitor: string; ts: string; text: string }>
 }
 
 export interface RemoteAck {
@@ -92,10 +92,10 @@ export type RemoteCommand = { id: string; ts: string; project: string } & (
 
 /** needsUser 正文的上限（UTF-8 字节）。 */
 export const REMOTE_BODY_LIMIT = 4096
-/** watcher 告警：近 24 小时、最多 20 条、每条不超过 300 字。 */
-export const WATCHER_ALERT_WINDOW_MS = 24 * 3600_000
-export const WATCHER_ALERT_MAX = 20
-export const WATCHER_ALERT_CHARS = 300
+/** Monitor 告警：近 24 小时、最多 20 条、每条不超过 300 字。 */
+export const MONITOR_ALERT_WINDOW_MS = 24 * 3600_000
+export const MONITOR_ALERT_MAX = 20
+export const MONITOR_ALERT_CHARS = 300
 /** 快照里保留的最近指令结果条数。 */
 export const REMOTE_ACKS_MAX = 20
 /** 指令时间戳早于这么久就拒绝（防重放）。 */

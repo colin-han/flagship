@@ -104,8 +104,8 @@ describe('shortTarget', () => {
 })
 
 describe('adjustSuffix（TK-149）', () => {
-  it('architect 角标后追加被调整的 watcher / scheduler 名；没有则为空', () => {
-    expect(adjustSuffix([{ name: 'health-watcher' }, { name: 'daily' }])).toBe('（调整 health-watcher、daily）')
+  it('architect 角标后追加被调整的 Monitor / scheduler 名；没有则为空', () => {
+    expect(adjustSuffix([{ name: 'health-monitor' }, { name: 'daily' }])).toBe('（调整 health-monitor、daily）')
     expect(adjustSuffix([])).toBe('')
     expect(adjustSuffix(undefined)).toBe('')
   })

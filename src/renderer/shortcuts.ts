@@ -1,17 +1,17 @@
 import type { Discussion, FlagshipEvent, Phase, Scheduler, Task, TaskStatus } from '@shared/types'
-import type { WatcherView } from '@shared/watcher'
+import type { MonitorView } from '@shared/monitor'
 import { canComment } from '@shared/comments'
 import { splitDiscussions } from './discussionArchive'
 import { splitTasks } from './rightPanelLogic'
 import { hasPhases, phaseSections } from './phaseLogic'
 import { visibleSchedulers } from './schedulerLogic'
-import { visibleWatchers } from './watcherLogic'
-import { watcherRef } from './components/labels'
+import { visibleMonitors } from './monitorLogic'
+import { monitorRef } from './components/labels'
 
 /** 快捷键编号只用 1~9，超出的条目没有快捷键。 */
 export const MAX_SHORTCUT_NUMBER = 9
 
-/** watcher / scheduler 的快捷键修饰键（D-18 待用户定论：⌥⌘ / ⌃⌘ / ⇧⌘）；改这里与 {@link AUX_PREFIX} 即可。 */
+/** monitor / scheduler 的快捷键修饰键（D-18 待用户定论：⌥⌘ / ⌃⌘ / ⇧⌘）；改这里与 {@link AUX_PREFIX} 即可。 */
 export const AUX_MOD: 'alt' | 'ctrl' | 'shift' = 'alt'
 /** 与 {@link AUX_MOD} 对应的提示前缀（⌃⌥⇧⌘ 顺序）。 */
 export const AUX_PREFIX = '⌥⌘'
@@ -40,9 +40,9 @@ export function primaryTargets(discussions: readonly Discussion[], events: reado
   return out.slice(0, MAX_SHORTCUT_NUMBER)
 }
 
-/** ⌥⌘数字的编号目标：未归档的 watcher 在前、scheduler 在后（与左栏顺序一致），前 9 个；只打开详情，不聚焦。 */
-export function auxTargets(watchers: readonly WatcherView[], schedulers: readonly Scheduler[]): ShortcutTarget[] {
-  const out: ShortcutTarget[] = [...visibleWatchers(watchers).map((w) => ({ ref: watcherRef(w.name), focus: false })), ...visibleSchedulers(schedulers).map((s) => ({ ref: s.id, focus: false }))]
+/** ⌥⌘数字的编号目标：未归档的 Monitor 在前、scheduler 在后（与左栏顺序一致），前 9 个；只打开详情，不聚焦。 */
+export function auxTargets(monitors: readonly MonitorView[], schedulers: readonly Scheduler[]): ShortcutTarget[] {
+  const out: ShortcutTarget[] = [...visibleMonitors(monitors).map((w) => ({ ref: monitorRef(w.name), focus: false })), ...visibleSchedulers(schedulers).map((s) => ({ ref: s.id, focus: false }))]
   return out.slice(0, MAX_SHORTCUT_NUMBER)
 }
 

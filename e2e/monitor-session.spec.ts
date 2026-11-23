@@ -3,7 +3,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * watcher 详情的「会话」分区（TK-292）：watcher 的会话名是 `<项目 slug>-<watcher 名>`，角色名是 watcher 名本身，
+ * Monitor 详情的「会话」分区（TK-292）：Monitor 的会话名是 `<项目 slug>-<内部名>`，角色名是内部名（m-<n>），
  * 两者不同。分区必须按角色名查配置与保存，否则会显示「会话不存在或已停止」，模型配置表单出不来。
  */
 
@@ -28,16 +28,16 @@ test('创建项目 Theta', async () => {
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Theta')
 })
 
-test('新建 watcher 后「会话」分区显示模型配置表单（会话名与角色名不同）', async () => {
+test('新建 Monitor 后「会话」分区显示模型配置表单（会话名与角色名不同）', async () => {
   const { window } = app
-  await window.getByLabel('新增 watcher').click()
-  await window.getByPlaceholder('例如 lupin-errors').fill('wlog')
+  await window.getByLabel('新增 Monitor').click()
+  await window.locator('[data-testid="monitor-name-input"]').fill('日志监视')
   await window.locator('textarea.memory-editor.mono').first().fill('sleep 600')
   await window.getByPlaceholder('收到一批日志后').fill('收到输出时：什么都不做')
   await window.getByRole('button', { name: '创建并启动' }).click()
 
   await window.getByRole('tab', { name: '会话' }).click()
-  await expect(window.getByText('watcher 的会话不存在或已停止')).toHaveCount(0)
+  await expect(window.getByText('Monitor 的会话不存在或已停止')).toHaveCount(0)
   await expect(window.getByRole('radiogroup', { name: '模型配置方式' })).toBeVisible({ timeout: 30_000 })
-  await window.screenshot({ path: screenshotPath('50-watcher-session-config') })
+  await window.screenshot({ path: screenshotPath('50-monitor-session-config') })
 })

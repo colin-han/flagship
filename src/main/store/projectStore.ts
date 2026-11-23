@@ -1,4 +1,5 @@
 import { isWorkerTier, normalizeTier } from '../../shared/dispatchRules'
+import { migrateProjectKind } from '../migrations/monitorRename'
 import { normalizeIcon } from '../../shared/projectIcon'
 import { readFileSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
@@ -88,12 +89,14 @@ export class ProjectStore {
     }
     try {
       // env profile → Model Provider 改名迁移（TK-285）：先备份再原子改写，幂等
-      const renamed = migrateProjectRaw(JSON.parse(raw))
+      const kindFixed = migrateProjectKind(JSON.parse(raw))
+      const renamed = migrateProjectRaw(kindFixed.raw)
       // worker 编号 W-n + 显示名（D-56，TK-290）：有 nextWorkerId 即已迁移，之后只给缺编号的会话补号
       const identity = migrateWorkerIdentity(renamed.raw, { profileExists: (name) => this.profileExists(name) })
-      if (renamed.changed || identity.changed) {
+      if (kindFixed.changed || renamed.changed || identity.changed) {
         const backup = backupBeforeMigration(file)
         await writeFileAtomic(file, `${JSON.stringify(identity.raw, null, 2)}\n`)
+        if (kindFixed.changed) console.log(`[迁移] ${file}：sessions[].kind 旧值 → 'monitor'（备份 ${backup}）`)
         if (renamed.changed) console.log(`[迁移] ${file}：sessions[].envProfile 已迁移为 modelProvider（备份 ${backup}）`)
         if (identity.changed) {
           console.log(`[迁移] ${file}：worker 编号 / 显示名（D-56，备份 ${backup}）`)

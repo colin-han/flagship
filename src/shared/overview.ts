@@ -5,7 +5,7 @@
 import type { Discussion, Phase, PhaseStatus, SessionRuntime, Task, TaskStatus } from './types'
 import { phaseProgress, sortPhases } from './phases'
 import type { QuotaUsage } from './quotaUsage'
-import type { WatcherView } from './watcher'
+import type { MonitorView } from './monitor'
 import { isProjectHibernated } from './hibernate'
 
 /** 项目状态：运行中（有上下文且会话未全部休眠）/ 休眠 / 已关闭（本次运行没有打开或已关闭）。 */
@@ -43,7 +43,7 @@ export interface OverviewSession {
   problem: string
 }
 
-export interface OverviewWatcher {
+export interface OverviewMonitor {
   name: string
   problem: string
 }
@@ -71,8 +71,8 @@ export interface OverviewProject {
   pending: OverviewPending[]
   /** 异常会话 */
   sessions: OverviewSession[]
-  /** 未批准或出错的 watcher */
-  watchers: OverviewWatcher[]
+  /** 未批准或出错的 Monitor */
+  monitors: OverviewMonitor[]
   /** 会话名 → 对外标签 `W-n（显示名）`（只含带编号的会话，D-56）；界面按它显示负责人 / 会话 */
   labels?: Record<string, string>
   /** Roadmap 阶段（按 sortPhases 排序，不含 archived）；没有阶段为空数组 */
@@ -98,8 +98,8 @@ export function sessionProblem(s: Pick<SessionRuntime, 'status' | 'envOk' | 'ale
   return undefined
 }
 
-/** watcher 的问题说明：未批准 / 出错；已归档、已停用的不计。 */
-export function watcherProblem(w: Pick<WatcherView, 'config' | 'status'>): string | undefined {
+/** Monitor 的问题说明：未批准 / 出错；已归档、已停用的不计。 */
+export function monitorProblem(w: Pick<MonitorView, 'config' | 'status'>): string | undefined {
   if (w.config.archived || !w.config.enabled) return undefined
   if (!w.config.approved) return '未批准，脚本未启动'
   if (w.status.state === 'failed' || w.status.state === 'backoff') return `出错${w.status.lastError ? `：${w.status.lastError}` : ''}`
@@ -118,7 +118,7 @@ export interface OverviewInput {
   labels?: Readonly<Record<string, string>>
   /** 预期离线的会话名（手动停止 / 已禁用） */
   expectedOffline: ReadonlySet<string>
-  watchers: readonly WatcherView[]
+  monitors: readonly MonitorView[]
   /** 路线图阶段（含 archived，这里过滤）；缺省视为没有 */
   phases?: readonly Phase[]
   /** 派单等待原因：任务号 → 原因 */
@@ -173,17 +173,17 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
           const problem = sessionProblem(s, i.expectedOffline.has(s.name))
           return problem ? [{ name: s.name, role: s.role, status: s.status, problem }] : []
         })
-  const watchers = i.watchers.flatMap((w) => {
-    const problem = watcherProblem(w)
+  const monitors = i.monitors.flatMap((w) => {
+    const problem = monitorProblem(w)
     return problem ? [{ name: w.name, problem }] : []
   })
   const labels = i.labels && Object.keys(i.labels).length > 0 ? { labels: { ...i.labels } } : {}
-  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, watchers, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks) }
+  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, monitors, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks) }
 }
 
 /** 项目块里需要关注的条目数（等你回答 + 异常），用于排序与标记。 */
 export function attentionCount(p: OverviewProject): number {
-  return p.needsUser.length + p.sessions.length + p.watchers.length
+  return p.needsUser.length + p.sessions.length + p.monitors.length
 }
 
 /** 总览里项目的顺序：需要关注的在前，其次运行中 / 休眠 / 已关闭，同级按名称。 */

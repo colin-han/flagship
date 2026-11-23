@@ -7,7 +7,7 @@ const ev = (o: Partial<FlagshipEvent> & Pick<FlagshipEvent, 'seq' | 'kind'>): Fl
 describe('可回复的消息', () => {
   it('agent 消息 / 提问卡片 / 用户输入 / 错误可回复，流水事件不可', () => {
     for (const kind of ['message_to_user', 'post_to_user', 'question_to_user', 'user_input', 'error'] as const) expect(isReplyable({ kind })).toBe(true)
-    for (const kind of ['task_updated', 'session_status', 'routed', 'watcher_created'] as const) expect(isReplyable({ kind })).toBe(false)
+    for (const kind of ['task_updated', 'session_status', 'routed', 'monitor_created'] as const) expect(isReplyable({ kind })).toBe(false)
   })
 })
 

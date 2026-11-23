@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ScriptProc } from '../../../src/main/watcher/scriptProc'
-import { BUSY_RETRY_MS, MAX_FAILURES, RESTART_BACKOFF_MS, STABLE_RUN_MS, WatcherRunner, type WatcherRuntimeConfig } from '../../../src/main/watcher/watcherRunner'
+import type { ScriptProc } from '../../../src/main/monitor/scriptProc'
+import { BUSY_RETRY_MS, MAX_FAILURES, RESTART_BACKOFF_MS, STABLE_RUN_MS, MonitorRunner, type MonitorRuntimeConfig } from '../../../src/main/monitor/monitorRunner'
 
 class FakeProc implements ScriptProc {
   pid = 4242
@@ -27,13 +27,13 @@ class FakeProc implements ScriptProc {
 
 const T0 = Date.parse('2026-11-17T10:00:00Z')
 
-function harness(over: Partial<WatcherRuntimeConfig> = {}) {
+function harness(over: Partial<MonitorRuntimeConfig> = {}) {
   const procs: FakeProc[] = []
   const injected: string[] = []
   const events: { text: string; level: string }[] = []
   const alerts: string[] = []
-  const state = { canInject: true, cfg: { debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '看日志', instructionsPath: '/w/instructions.md', ...over } as WatcherRuntimeConfig }
-  const runner = new WatcherRunner({
+  const state = { canInject: true, cfg: { debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '看日志', instructionsPath: '/w/instructions.md', ...over } as MonitorRuntimeConfig }
+  const runner = new MonitorRunner({
     spawn: async () => {
       const p = new FakeProc()
       procs.push(p)
@@ -53,7 +53,7 @@ async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
 }
 
-describe('WatcherRunner 节流合批（TK-120）', () => {
+describe('MonitorRunner 节流合批（TK-120）', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
@@ -107,7 +107,7 @@ describe('WatcherRunner 节流合批（TK-120）', () => {
     expect(h.injected[0]).not.toContain('L6')
   })
 
-  it('watcher 忙（canInject=false）时排队合并，不打断；空闲后一次发出合并的一批', async () => {
+  it('monitor 忙（canInject=false）时排队合并，不打断；空闲后一次发出合并的一批', async () => {
     const h = harness()
     h.state.canInject = false
     await h.runner.start('w')
@@ -156,7 +156,7 @@ describe('WatcherRunner 节流合批（TK-120）', () => {
   })
 })
 
-describe('WatcherRunner 退避重启与停住（TK-120）', () => {
+describe('MonitorRunner 退避重启与停住（TK-120）', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)

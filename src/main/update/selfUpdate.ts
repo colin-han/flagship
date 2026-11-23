@@ -249,7 +249,7 @@ export class SelfUpdater {
   private current: UpdateState = IDLE_UPDATE
   private timer: ReturnType<typeof setInterval> | undefined
   private restarting = false
-  private closeWatchers: Array<() => void> = []
+  private closeMonitors: Array<() => void> = []
   private watchTimer: ReturnType<typeof setTimeout> | undefined
   private flight: Promise<void> | undefined
   private busy = false
@@ -284,8 +284,8 @@ export class SelfUpdater {
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
-    for (const close of this.closeWatchers) close()
-    this.closeWatchers = []
+    for (const close of this.closeMonitors) close()
+    this.closeMonitors = []
     if (this.watchTimer) clearTimeout(this.watchTimer)
     this.watchTimer = undefined
   }
@@ -305,7 +305,7 @@ export class SelfUpdater {
       const watch = this.deps.watch ?? defaultWatch
       for (const dir of dirs) {
         if (!existsSync(dir)) continue
-        this.closeWatchers.push(
+        this.closeMonitors.push(
           watch(dir, () => {
             if (this.watchTimer) clearTimeout(this.watchTimer)
             this.watchTimer = setTimeout(() => void this.refresh(), WATCH_DEBOUNCE_MS)

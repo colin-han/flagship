@@ -2,7 +2,7 @@ import type { WorkerTier } from '../dispatchRules'
 import type { MisdirectDecisionKind, MisdirectHit } from '../misdirectCheck'
 import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
-import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../watcher'
+import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
 import type { SchedulerUpdateInput } from '../scheduler'
 import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
@@ -155,20 +155,20 @@ export interface FlagshipApi {
   setTaskPhase(taskId: string, phase: string | null): Promise<void>
   /** 用户在任务详情留言（TK-130）：按任务状态路由投递；review 及之后拒绝 */
   addTaskComment(taskId: string, body: string): Promise<void>
-  /** watcher（TK-120）：列表（含已归档）/ 详情（脚本、处理要求、历史版本、最近批次）/ 批准 / 回退到历史版本 / 立即重启脚本 */
-  listWatchers(): Promise<WatcherView[]>
-  getWatcher(name: string): Promise<WatcherDetail>
-  approveWatcher(name: string): Promise<WatcherView>
-  revertWatcher(name: string, kind: 'script' | 'instructions', version: string): Promise<WatcherView>
-  restartWatcher(name: string): Promise<WatcherView>
-  /** 用户新建 watcher（TK-121）：直接视为已批准并启动 */
-  createWatcher(input: WatcherCreateInput): Promise<WatcherView>
+  /** monitor（TK-120）：列表（含已归档）/ 详情（脚本、处理要求、历史版本、最近批次）/ 批准 / 回退到历史版本 / 立即重启脚本 */
+  listMonitors(): Promise<MonitorView[]>
+  getMonitor(name: string): Promise<MonitorDetail>
+  approveMonitor(name: string): Promise<MonitorView>
+  revertMonitor(name: string, kind: 'script' | 'instructions', version: string): Promise<MonitorView>
+  restartMonitor(name: string): Promise<MonitorView>
+  /** 用户新建 Monitor（TK-121）：直接视为已批准并启动 */
+  createMonitor(input: MonitorCreateInput): Promise<MonitorView>
   /** 修改脚本 / 处理要求 / 启停 / 节流参数（来源记为用户，进历史版本与时间线） */
-  updateWatcher(name: string, patch: WatcherUpdateInput): Promise<WatcherView>
+  updateMonitor(name: string, patch: MonitorUpdateInput): Promise<MonitorView>
   /** 归档（停止脚本与会话，文件保留） */
-  archiveWatcher(name: string): Promise<void>
+  archiveMonitor(name: string): Promise<void>
   /** 读取某个历史版本的全文（界面做 diff 预览） */
-  readWatcherHistory(name: string, kind: 'script' | 'instructions', version: string): Promise<string>
+  readMonitorHistory(name: string, kind: 'script' | 'instructions', version: string): Promise<string>
   /** 计划任务（scheduler）：列表（含已归档）/ 详情 / 启用·停用 / 立即运行 / 归档 */
   listSchedulers(): Promise<Scheduler[]>
   getScheduler(id: string): Promise<Scheduler>

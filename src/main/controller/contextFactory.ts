@@ -23,19 +23,23 @@ import { StaleRestarter } from '../staleRestart'
 import { OfflineRecoverer } from '../offlineRecover'
 import { BoardStore } from '../store/boardStore'
 import { SchedulerService } from '../scheduler/schedulerService'
-import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from '../watcher/scriptProc'
-import { WatcherRunner } from '../watcher/watcherRunner'
-import { WatcherService } from '../watcher/watcherService'
-import { WatcherStore } from '../watcher/watcherStore'
+import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from '../monitor/scriptProc'
+import { MonitorRunner } from '../monitor/monitorRunner'
+import { MonitorService } from '../monitor/monitorService'
+import { MonitorStore } from '../monitor/monitorStore'
 import { EventLog } from '../store/eventLog'
 import { USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
+import { migrateLegacyMonitorData } from '../migrations/monitorRename'
 import type { AppController } from '../appController'
 
-/** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createWatcherSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeWatcherSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'updater' | 'wakeSession' | 'worktreeBranchOpts' | 'writeOrQueue'>
+/** 项目内 worker / architect 的显示名（Monitor 与 scheduler 的显示名由各自服务提供）。 */
+const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
-/** 项目上下文的创建：SessionManager / TriageBridge / 登录 / watcher 的装配 */
+/** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'updater' | 'wakeSession' | 'worktreeBranchOpts' | 'writeOrQueue'>
+
+/** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
   private readonly h: ContextFactoryHost
 
@@ -50,6 +54,8 @@ export class ContextFactory {
   buildContext(cfg: ProjectConfig): ProjectContext {
     const { paths } = this.h.deps
     const dir = paths.projectDir(cfg.slug)
+    // Monitor 改名迁移（目录 / 事件流；幂等，事件流改写前备份）
+    for (const n of migrateLegacyMonitorData(dir)) console.log(`[迁移] 项目 ${cfg.slug}：${n}`)
     const sessionNames = sessionNamesOf(paths, cfg)
     const triageName = sessionNames['triage']
     if (!triageName) throw new Error(`项目 ${cfg.slug} 缺少 triage 会话`)
@@ -190,16 +196,16 @@ export class ContextFactory {
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text: reason }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
       }
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, () => ctx.cfg.sessions.map((s) => s.role)), watchers: undefined as unknown as WatcherService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale, recover }
-    ctx.watchers = this.buildWatchers(ctx)
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale, recover }
+    ctx.monitors = this.buildMonitors(ctx)
     return ctx
   }
 
-  /** watcher 服务：脚本在 watcher 自己的 worktree 里以 bash 运行，输出分批经注入队列交给 watcher 会话。 */
-  private buildWatchers(ctx: ProjectContext): WatcherService {
-    const store = new WatcherStore(ctx.dir)
+  /** Monitor 服务：脚本在 Monitor 自己的 worktree 里以 bash 运行，输出分批经注入队列交给 Monitor 会话。 */
+  private buildMonitors(ctx: ProjectContext): MonitorService {
+    const store = new MonitorStore(ctx.dir)
     const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
-    const runner = new WatcherRunner({
+    const runner = new MonitorRunner({
       spawn: async (name): Promise<ScriptProc | undefined> => {
         const cfg = ctx.cfg.sessions.find((s) => s.role === name)
         if (!cfg) return undefined // 会话已不在配置里
@@ -209,7 +215,7 @@ export class ContextFactory {
           cwd,
           env: setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: name, worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath })
         }
-        recordExec(`watcher:${name}`)
+        recordExec(`monitor:${name}`)
         return (this.h.deps.spawnScript ?? spawnScript)(req)
       },
       config: async (name) => {
@@ -223,19 +229,19 @@ export class ContextFactory {
       },
       inject: (name, text) => void this.h.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text),
       event: (name, text, level) =>
-        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'watcher_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[watcher] 写入事件失败：', errMsg(e))),
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'monitor_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[monitor] 写入事件失败：', errMsg(e))),
       alert: (name, text) => this.h.reportWatchdog({ slug: ctx.cfg.slug, session: sessionOf(name), label: '监视脚本连续失败', detail: text })
     })
-    return new WatcherService({
+    return new MonitorService({
       slug: ctx.cfg.slug,
       store,
       runner,
       events: ctx.events,
       roles: () => ctx.cfg.sessions.map((s) => s.role),
+      foreignNames: async () => [...workerDisplayNames(ctx), ...(await ctx.schedulers.list()).map((s) => s.name)],
       sessionName: (role) => this.h.deps.paths.sessionName(ctx.cfg.slug, role),
-      schedulerNames: async () => (await ctx.schedulers.list()).map((s) => s.name),
-      createSession: (role, model) => this.h.createWatcherSession(ctx, role, model),
-      removeSession: (role) => this.h.removeWatcherSession(ctx, role)
+      createSession: (role, model) => this.h.createMonitorSession(ctx, role, model),
+      removeSession: (role) => this.h.removeMonitorSession(ctx, role)
     })
   }
 

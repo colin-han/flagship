@@ -5,7 +5,7 @@ import { quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow }
 import type { ProjectConfig } from '@shared/types'
 import { useNow } from '../useNow'
 import { stalledForMs } from '../attention'
-import { TASK_STATUS_LABEL, watcherRef, workerRef } from '../components/labels'
+import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 
 const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', hibernated: '休眠', closed: '已关闭' }
@@ -84,7 +84,7 @@ function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: num
     return ms === undefined ? [] : [{ t, ms }]
   })
   const oldest = p.pending[0]
-  const quiet = p.needsUser.length === 0 && p.sessions.length === 0 && p.watchers.length === 0 && stalled.length === 0 && p.active.length === 0 && p.pending.length === 0
+  const quiet = p.needsUser.length === 0 && p.sessions.length === 0 && p.monitors.length === 0 && stalled.length === 0 && p.active.length === 0 && p.pending.length === 0
   return (
     <section className={`overview-project state-${p.state}`} data-testid={`overview-project-${p.slug}`}>
       <div className="overview-project-head">
@@ -100,16 +100,16 @@ function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: num
           ))}
         </Group>
       ) : null}
-      {p.sessions.length + p.watchers.length + stalled.length > 0 ? (
-        <Group title="异常" count={p.sessions.length + p.watchers.length + stalled.length} tone="warn">
+      {p.sessions.length + p.monitors.length + stalled.length > 0 ? (
+        <Group title="异常" count={p.sessions.length + p.monitors.length + stalled.length} tone="warn">
           {p.sessions.map((s) => (
             <Row key={`s:${s.name}`} id={p.labels?.[s.name] ?? s.role} title={s.problem} meta={s.name} onClick={() => onJump(workerRef(s.name))} />
           ))}
           {stalled.map(({ t, ms }) => (
             <Row key={`st:${t.id}`} id={t.id} title={t.title} meta={`停滞 ${formatWait(ms)}（${TASK_STATUS_LABEL[t.status]}）`} onClick={() => onJump(t.id)} />
           ))}
-          {p.watchers.map((w) => (
-            <Row key={`w:${w.name}`} id={w.name} title={w.problem} meta="watcher" onClick={() => onJump(watcherRef(w.name))} />
+          {p.monitors.map((w) => (
+            <Row key={`w:${w.name}`} id={w.name} title={w.problem} meta="monitor" onClick={() => onJump(monitorRef(w.name))} />
           ))}
         </Group>
       ) : null}

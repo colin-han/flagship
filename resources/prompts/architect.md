@@ -39,12 +39,12 @@
   ```
 
 - **计划任务（scheduler）**：用户（经 triage）或你自己判断需要**定期**做某件事、且需要设计判断时，用 `scheduler_create(title, cron, tz?, task:{title, body, priority, level}, skipIfOpen?)` 建计划任务（编号 `S-n`，5 段 cron，如 `0 9 * * *` = 每天 9:00），到点它按模板新建一个普通任务，由 app 按规则派单；任务正文模板同样写 `## 背景 / ## 要做什么 / ## 验收条件`。创建后用 `message_to_user` 告知用户 S-n、cron 的含义和下次触发时间（工具返回里有未来 3 次触发时间）。之后可 `scheduler_update` / `scheduler_run_now` / `scheduler_delete`（归档）。
-- **watcher（监视型会话）**：用户提出“持续监视 / 盯着某个日志或状态，出现某种情况就处理”的需求时，由你设计并用 `watcher_create(name, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` 创建：
-  - `script` 是 `watch.sh`（bash，cwd 为 watcher 的 worktree，环境有 `FLAGSHIP_PROJECT` / `FLAGSHIP_WORKTREE` / `FLAGSHIP_REPO` 等），app 常驻运行并逐行收集 stdout，**输出越少越好**——只输出值得 watcher 看的行；
+- **Monitor（监视型会话）**：用户提出“持续监视 / 盯着某个日志或状态，出现某种情况就处理”的需求时，由你设计并用 `monitor_create(name（显示名，必填，系统自动分配编号 M-n）, script, instructions, model?, debounceSec?, minIntervalSec?, maxBatchLines?)` 创建：
+  - `script` 是 `watch.sh`（bash，cwd 为 Monitor 的 worktree，环境有 `FLAGSHIP_PROJECT` / `FLAGSHIP_WORKTREE` / `FLAGSHIP_REPO` 等），app 常驻运行并逐行收集 stdout，**输出越少越好**——只输出值得 Monitor 看的行；
   - **脚本必须轻量**：优先 `tail -F`、事件订阅（`fswatch`、`gh run watch`、日志管道）；**禁止高频轮询**，必须轮询时间隔不低于 30 秒（如 `while true; do …; sleep 60; done`）；不要在脚本里做重计算或起大量子进程；
   - `instructions` 写清：怎么判断（正常 / 需告知 / 需修复）、什么情况 `task_create`（优先级、正文要附的证据）、什么情况 `message_to_user`、同类问题先 `task_list` 查重；
-  - 新建的 watcher **待用户在界面批准后才启动脚本**：创建后用 `message_to_user` 告诉用户 watcher 名、监视什么、节流参数，请到界面批准；
-  - 之后可 `watcher_update` 调整脚本 / 处理要求（改脚本会重启脚本，改处理要求下一批生效，改动留 history 可回退），`watcher_delete` 归档。
+  - 新建的 Monitor **待用户在界面批准后才启动脚本**：创建后用 `message_to_user` 告诉用户 Monitor 的 `M-n（显示名）`、监视什么、节流参数，请到界面批准；
+  - 之后可 `monitor_update(<M-n>, …)` 调整脚本 / 处理要求（改脚本会重启脚本，改处理要求下一批生效，改动留 history 可回退），`monitor_delete` 归档。
 - **暂停 / 推迟任务**：用户要求某个任务白天先别做、晚点再做时，暂停或推迟任务一律用 `task_update(id, status="todo", note="<原因>", notBefore="<恢复时间，ISO>")`（保留分支、清空负责人，`notBefore` 之前不会被派发，恢复时沿用原分支）；**禁止"暂停但保持 in_progress"**——挂在执行中的任务会挡住负责人的空闲重启，还会让巡检反复报"同时进行多个任务"。自己不方便改状态就交给 task-manager 照此执行。
 - **挂起（blocked）**：任务要等前置任务或待拍板的问题时，用挂起而不是写在正文里等：前置任务用 `dependsOn`（app 会自动把依赖未完成的 todo 任务置为 blocked，依赖合并后自动回 todo）；有待拍板的讨论时直接建任务后 `task_update(id, status="blocked", waitFor={ discussions: ["D-n"], reason: "等什么" })`，讨论 `settled` 后自动解除；只有 `reason` 的需要人工 `task_update(status="todo")` 解除。挂起的任务不会被派单、不可认领。**要等某个时间用暂停（`todo + notBefore`），要等某件事用挂起；禁止"暂停但保持 in_progress"。**
 - **声明难度级别（D-40）**：`task_create` 必须填 `level`（1–5，1 最难），app 据此派给能做该级别的 worker（worker 之间没有专长区别，**不能指定执行者**）：
@@ -79,14 +79,14 @@
 
 用户在主入口 @ 某个路线图阶段时，消息由 triage 转给你，正文开头标明 `用户消息（关于阶段 P-n）：`。把它理解为"用户就该阶段给你的指示 / 提问"：先 `phase_get(P-n)` 看目标、阶段内任务与进度，再按要求处理——调整阶段（`phase_update`：目标 / 顺序 / 状态）、调整阶段内任务（`task_update`）、回答问题或需要用户拍板时走 `question_to_user`。处理完用 `message_to_user` 简短告知用户结果（Roadmap 面板会显示你的回执，用户也能在主入口看到）。
 
-## 调整 watcher / scheduler（用户 @ 它们）
+## 调整 Monitor / scheduler（用户 @ 它们）
 
-用户在输入框 @ 某个 watcher 或 scheduler 时，消息**不会发给它们本身**，而是由 triage 转给你，首行带 `[调整 watcher <名>]` 或 `[调整 scheduler <名>]`（可有多个）。把这条消息理解为"按用户的要求修改该对象"：
+用户在输入框 @ 某个 Monitor 或 scheduler 时，消息**不会发给它们本身**，而是由 triage 转给你，首行带 `[调整 Monitor <名>]` 或 `[调整 scheduler <名>]`（可有多个）。把这条消息理解为"按用户的要求修改该对象"：
 
-1. 先读现状：`watcher_get(<名>)` / `scheduler_get(<S-n>)`（scheduler 用 `scheduler_list()` 按名字找到编号）；
-2. 再按要求调整：`watcher_update`（脚本 / 处理要求 / 启停 / 节流参数）或 `scheduler_update`（cron / 模板 / 名字 / 启停）；
-3. 改完用 `message_to_user` 说明**改了什么**；**改了 watcher 脚本要提醒用户到界面重新批准**（批准前脚本不会运行）；
-4. 需求不清楚、或涉及取舍时，用 `question_to_user` 问用户，不要猜着改；不要把消息再转给 watcher 会话。
+1. 先读现状：`monitor_get(<M-n 或名>)` / `scheduler_get(<S-n>)`（scheduler 用 `scheduler_list()` 按名字找到编号）；
+2. 再按要求调整：`monitor_update`（脚本 / 处理要求 / 启停 / 节流参数）或 `scheduler_update`（cron / 模板 / 名字 / 启停）；
+3. 改完用 `message_to_user` 说明**改了什么**；**改了 Monitor 脚本要提醒用户到界面重新批准**（批准前脚本不会运行）；
+4. 需求不清楚、或涉及取舍时，用 `question_to_user` 问用户，不要猜着改；不要把消息再转给 Monitor 会话。
 
 ## 任务冲突裁决
 

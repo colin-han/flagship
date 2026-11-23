@@ -62,9 +62,9 @@ const snapshot = (acks: unknown[]): unknown => ({
       active: [{ id: 'TK-9', title: '做点事情', status: 'in_progress', assignee: 'demo-worker-1', level: 3 }],
       pendingCount: 1,
       roadmap: [{ id: 'P-1', title: '稳定性', status: 'active', finished: 3, total: 8 }],
-      watcherAlerts: [{ watcher: 'health-watcher', ts: new Date(Date.now() - 3600_000).toISOString(), text: '巡检：某个会话长时间无输出' }]
+      monitorAlerts: [{ monitor: 'health-monitor', ts: new Date(Date.now() - 3600_000).toISOString(), text: '巡检：某个会话长时间无输出' }]
     },
-    { slug: 'quiet', name: '安静项目', state: 'hibernated', needsUser: [], sessions: [], active: [], pendingCount: 0, roadmap: [], watcherAlerts: [] }
+    { slug: 'quiet', name: '安静项目', state: 'hibernated', needsUser: [], sessions: [], active: [], pendingCount: 0, roadmap: [], monitorAlerts: [] }
   ],
   acks
 })
@@ -172,7 +172,7 @@ test('配对：片段存进 IndexedDB 并立即从地址栏清掉；首页显示
   await page.screenshot({ path: screenshotPath('41-mobile-home') })
 })
 
-test('项目页：待确认表单、会话、任务、watcher 告警；回答后“已发送，等待电脑执行”→ 收到 ack 变“已执行”', async () => {
+test('项目页：待确认表单、会话、任务、Monitor 告警；回答后“已发送，等待电脑执行”→ 收到 ack 变“已执行”', async () => {
   await page.locator('[data-testid="project-demo"]').click()
   await expect(page.locator('[data-testid="question-D-7"]')).toBeVisible()
   await expect(page.locator('[data-testid="session-demo-worker-1"]')).toBeVisible()

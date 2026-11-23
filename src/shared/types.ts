@@ -11,8 +11,8 @@ export interface SessionConfig {
   model: string
   cwd: CwdKind
   modelProvider: string
-  /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置）；'watcher'：监视型会话（TK-120），不取任务，只处理 watch 脚本输出的批次 */
-  kind?: 'worker' | 'watcher'
+  /** 'worker'：干活的会话。缺省时 `worker-N` 推断为 worker（兼容旧配置）；'monitor'：监视型会话（TK-120），不取任务，只处理 watch 脚本输出的批次 */
+  kind?: 'worker' | 'monitor'
   /** worker 档位（D-40：H / M / L）；缺省按模型自动推断。旧配置的 economy / standard / strong 读取时迁移 */
   tier?: WorkerTier
   /** context 上限（tokens，100k–模型窗口）：触达时由 Claude Code 自动压缩；缺省 = 不限制（TK-95） */
@@ -209,9 +209,9 @@ export interface Task {
   body: string
 }
 /** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
-/** 被 @ 的配置对象：watcher 或 scheduler 的名字（TK-149） */
+/** 被 @ 的配置对象：Monitor 或 scheduler 的名字（TK-149） */
 export interface ConfigTarget {
-  kind: 'watcher' | 'scheduler'
+  kind: 'monitor' | 'scheduler'
   name: string
 }
 
@@ -227,7 +227,7 @@ export interface SchedulerTaskTemplate {
  */
 export interface Scheduler {
   id: string
-  /** 名字（TK-149）：@ 解析用，规则同 watcher 名；项目内唯一且不与会话角色名重名；旧数据缺省补成 `s-<n>` */
+  /** 名字（TK-149）：@ 解析用，规则同 Monitor 名；项目内唯一且不与会话角色名重名；旧数据缺省补成 `s-<n>` */
   name: string
   title: string
   enabled: boolean
@@ -279,9 +279,9 @@ export type EventKind =
   | 'scheduler_updated'
   | 'phase_updated'
   | 'scheduler_run'
-  | 'watcher_created'
-  | 'watcher_updated'
-  | 'watcher_run'
+  | 'monitor_created'
+  | 'monitor_updated'
+  | 'monitor_run'
   | 'task_created'
   | 'task_updated'
   | 'task_commented'
@@ -316,13 +316,13 @@ export interface FlagshipEvent {
   inputSeq?: number
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
-  /** @ 的是 watcher / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 watcher 会话 */
+  /** @ 的是 Monitor / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 Monitor 会话 */
   configTargets?: ConfigTarget[]
   /** user_input 事件：@ 选中的目标对象（D-n / TK-n / P-n，TK-230）：讨论 / 任务直接投递（不经 triage），阶段交 architect */
   targetRef?: string
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
-  /** misdirect_check 事件：防发错项目确认的结构化结果（TK-178），供 health-watcher 分析误报 */
+  /** misdirect_check 事件：防发错项目确认的结构化结果（TK-178），供 health-monitor 分析误报 */
   misdirect?: MisdirectCheck
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
   movedFrom?: string

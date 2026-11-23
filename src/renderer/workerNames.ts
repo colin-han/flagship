@@ -1,4 +1,6 @@
 import type { SessionConfig } from '@shared/types'
+import type { MonitorView } from '@shared/monitor'
+import { monitorRef } from '@shared/monitorIdentity'
 import { workerRef } from '@shared/workerIdentity'
 
 /** 对外显示：`text` 为主文本（显示名，没有则 `W-n`），`ref` 为弱标签 `W-n`；非会话名（用户、系统等）原样返回、没有 ref。 */
@@ -11,9 +13,21 @@ export interface NameLabel {
 
 export type NameBook = ReadonlyMap<string, NameLabel>
 
-/** 会话名（`<slug>-<role>`）→ 标签。配置里没有编号的会话（watcher 等）不入表，保持原名。 */
-export function buildNameBook(sessions: readonly Pick<SessionConfig, 'role' | 'workerId' | 'displayName'>[], sessionNames: Readonly<Record<string, string>>): NameBook {
+/** 会话名（`<slug>-<role>`）→ 标签。配置里没有编号的会话（Monitor 等）不入表，保持原名。 */
+export function buildNameBook(
+  sessions: readonly Pick<SessionConfig, 'role' | 'workerId' | 'displayName'>[],
+  sessionNames: Readonly<Record<string, string>>,
+  monitors: readonly Pick<MonitorView, 'name' | 'sessionName' | 'config'>[] = []
+): NameBook {
   const book = new Map<string, NameLabel>()
+  // Monitor：会话名 / 内部名 → 显示名 + M-n（D-56）
+  for (const m of monitors) {
+    if (m.config.monitorId === undefined) continue
+    const ref = monitorRef(m.config.monitorId)
+    const l: NameLabel = { text: m.config.displayName || ref, ref: m.config.displayName ? ref : undefined, full: m.config.displayName ? `${ref}（${m.config.displayName}）` : ref }
+    book.set(m.sessionName, l)
+    book.set(m.name, l)
+  }
   for (const s of sessions) {
     const name = sessionNames[s.role]
     if (name === undefined || s.workerId === undefined) continue

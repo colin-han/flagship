@@ -227,8 +227,8 @@ function projectView() {
     h('section', { class: 'card' }, p.sessions.map((s) => sessionRow(p, s))),
     h('h2', null, `执行中任务（${p.active.length}）`),
     p.active.length === 0 ? h('p', { class: 'dim pad small' }, '没有执行中的任务') : h('section', { class: 'card' }, p.active.map((t) => h('div', { class: 'row task' }, h('span', null, `${t.id} ${t.title}`), h('span', { class: 'dim small' }, [t.level ? `L${t.level}` : '', t.assignee ?? ''].filter(Boolean).join(' · '))))),
-    p.watcherAlerts.length > 0 ? h('h2', null, `watcher 告警（${p.watcherAlerts.length}）`) : null,
-    p.watcherAlerts.map((a) => h('div', { class: 'card alert-card' }, h('div', { class: 'dim small' }, `${a.watcher} · ${ago(a.ts)}`), h('div', null, a.text))),
+    p.monitorAlerts.length > 0 ? h('h2', null, `monitor 告警（${p.monitorAlerts.length}）`) : null,
+    p.monitorAlerts.map((a) => h('div', { class: 'card alert-card' }, h('div', { class: 'dim small' }, `${a.monitor} · ${ago(a.ts)}`), h('div', null, a.text))),
     h(
       'form',
       { class: 'composer', onSubmit: (e) => { e.preventDefault(); const text = msg.v.trim(); if (text) void send(p.slug, messageCommand(p.slug, text, uuid(), new Date().toISOString()), `消息：${text.slice(0, 20)}`, () => (msg.v = '')) } },

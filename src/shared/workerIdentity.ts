@@ -1,13 +1,13 @@
 /**
  * Worker 编号与显示名（D-56，TK-290，docs/requirements/worker-identity.md）。
  *
- * - 只有 architect（固定 `W-0`）和各 worker 有编号；triage / reviewer / task-manager / watcher 仍用角色名。
+ * - 只有 architect（固定 `W-0`）和各 worker 有编号；triage / reviewer / task-manager / Monitor 仍用角色名。
  * - 编号项目内自增（`ProjectConfig.nextWorkerId`），删除后不复用；对外引用一律写 `W-n`，界面显示显示名。
  * - 内部角色名 / 会话名 / worktree 目录不变（旧 worker 保留 `worker-1` 等，新 worker 用 `w-<编号>`）。
  *
  * 纯函数，主进程、渲染进程共用。
  */
-import { isWatcher, isWorker } from './roles'
+import { isMonitor, isWorker } from './roles'
 import type { ProjectConfig, SessionConfig } from './types'
 
 /** architect 的固定编号与显示名。 */
@@ -28,8 +28,8 @@ export function parseWorkerRef(ref: string): number | undefined {
   return m ? Number(m[1]) : undefined
 }
 
-/** 是否带编号的会话（architect 与 worker；watcher 不算）。 */
-export const isNumbered = (s: Pick<SessionConfig, 'role' | 'kind'>): boolean => !isWatcher(s) && (s.role === 'architect' || isWorker(s))
+/** 是否带编号的会话（architect 与 worker；Monitor 不算）。 */
+export const isNumbered = (s: Pick<SessionConfig, 'role' | 'kind'>): boolean => !isMonitor(s) && (s.role === 'architect' || isWorker(s))
 
 /** 新 worker 的内部角色名（同时是会话名后缀与 worktree 目录名）。 */
 export const internalRoleOf = (id: number): string => `w-${id}`
@@ -74,23 +74,75 @@ export function autoDisplayName(input: { profileSlot?: string; model: string }, 
 
 export const DISPLAY_NAME_MAX = 40
 
-/** 校验显示名；合法返回 undefined。`others` 为项目内其他会话（不含自己）的显示名与角色名。 */
-export function validateDisplayName(name: string, others: readonly string[]): string | undefined {
+/** 对外引用的形式（W-n / M-n / S-n）：显示名不能写成这种形式，免得和编号混淆。 */
+const ANY_REF_RE = /^[WMS]-(0|[1-9]\d*)$/
+
+/**
+ * 校验显示名（worker / Monitor / scheduler 统一，D-56 补充）；合法返回 undefined。
+ * 允许中文与任意特殊字符，只要求去掉首尾空白后非空、不超过 DISPLAY_NAME_MAX，不含换行 / 制表符等控制字符（会破坏单行输出），
+ * 且不写成 W-n / M-n / S-n 的形式。改名不检查引用。
+ * `others` 为同项目内其他 worker / Monitor / scheduler 的显示名：三类合起来不能重名（大小写不敏感）。
+ */
+export function validateDisplayName(name: string, others: readonly string[] = []): string | undefined {
   const n = name.trim()
   if (n === '') return '显示名不能为空'
   if (n.length > DISPLAY_NAME_MAX) return `显示名不能超过 ${DISPLAY_NAME_MAX} 个字符`
-  if (/[\r\n\t`|（）()]/.test(n)) return '显示名不能包含换行、制表符、反引号、竖线或括号'
-  if (parseWorkerRef(n) !== undefined) return `显示名不能写成编号引用的形式（${n}）`
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(n)) return '显示名不能包含换行、制表符等控制字符'
+  if (ANY_REF_RE.test(n)) return `显示名不能写成编号引用的形式（${n}）`
   const lower = n.toLowerCase()
-  if (others.some((o) => o.toLowerCase() === lower)) return `显示名 ${n} 已被项目内其他会话使用`
+  if (others.some((o) => o.trim().toLowerCase() === lower)) return `显示名 ${n} 已被项目内其他 worker / Monitor / 计划任务使用`
   return undefined
+}
+
+/** 按显示名（大小写不敏感）找匹配项：唯一返回它，重名（旧数据）返回 'ambiguous'，没有返回 undefined。 */
+export function matchDisplayName<T>(input: string, items: readonly T[], displayOf: (t: T) => string | undefined): T | 'ambiguous' | undefined {
+  const lower = input.trim().toLowerCase()
+  const hits = items.filter((t) => displayOf(t)?.toLowerCase() === lower)
+  return hits.length === 0 ? undefined : hits.length === 1 ? hits[0] : 'ambiguous'
+}
+
+/** 重名时的报错文案：列出各自的编号，提示改用编号。 */
+export const ambiguousNameMessage = (input: string, refs: readonly string[]): string => `显示名 ${input} 对应多个（${refs.join('、')}），请改用编号`
+
+export interface NameHolder {
+  /** 稳定标识（仅用于回传结果） */
+  key: string
+  name: string
+}
+
+/**
+ * 迁移：按给定顺序（先出现的优先保留）检查显示名，大小写不敏感地发现重名，给后面的追加 ` (2)`、` (3)`…（超长时截断本名保证总长不超过 40）。
+ * 返回需要改名的条目 key → 新名字；没有重名返回空表。
+ */
+export function dedupeDisplayNames(holders: readonly NameHolder[]): Map<string, string> {
+  const used = new Set(holders.map((h) => h.name.trim().toLowerCase()))
+  const seen = new Set<string>()
+  const out = new Map<string, string>()
+  for (const h of holders) {
+    const lower = h.name.trim().toLowerCase()
+    if (!seen.has(lower)) {
+      seen.add(lower)
+      continue
+    }
+    let n = 2
+    let next: string
+    do {
+      const suffix = ` (${n++})`
+      next = `${h.name.trim().slice(0, DISPLAY_NAME_MAX - suffix.length)}${suffix}`
+    } while (used.has(next.toLowerCase()))
+    used.add(next.toLowerCase())
+    seen.add(next.toLowerCase())
+    out.set(h.key, next)
+  }
+  return out
 }
 
 // ---------- 三向解析：W-n / 显示名 / 内部角色名（或会话名） ----------
 
 /**
  * 把工具参数（`W-n`、显示名、内部角色名或完整会话名）解析成会话配置。
- * 依次匹配：角色名 → 会话名 → `W-n` → 显示名（大小写不敏感）。找不到返回 undefined。
+ * 依次匹配：角色名 → 会话名 → `W-n` → 显示名（大小写不敏感）。找不到返回 undefined；显示名重名（不要求唯一）时抛错，提示改用编号。
  */
 export function resolveSession<T extends Pick<SessionConfig, 'role' | 'workerId' | 'displayName'>>(
   input: string,
@@ -105,8 +157,12 @@ export function resolveSession<T extends Pick<SessionConfig, 'role' | 'workerId'
   if (byName) return byName
   const id = parseWorkerRef(q)
   if (id !== undefined) return sessions.find((s) => s.workerId === id)
-  const lower = q.toLowerCase()
-  return sessions.find((s) => s.displayName !== undefined && s.displayName.toLowerCase() === lower)
+  const hit = matchDisplayName(q, sessions, (s) => s.displayName)
+  if (hit === 'ambiguous') {
+    const lower = q.toLowerCase()
+    throw new Error(ambiguousNameMessage(q, sessions.filter((s) => s.displayName?.toLowerCase() === lower).map((s) => workerRef(s.workerId ?? 0))))
+  }
+  return hit
 }
 
 /** 会话名 → 对外标签（任务负责人、事件会话字段的输出层映射）；不是本项目的会话原样返回。 */

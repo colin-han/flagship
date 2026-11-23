@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 快捷键流程（TK-187）：⌘/ 列表、⌘E、⌘数字、⌥⌘数字、修饰键提示（不挤动布局）。
- * ⌥⌘数字 需要左栏有 watcher / scheduler：启动前给项目播种一个计划任务（scheduler markdown 文档）。
+ * ⌥⌘数字 需要左栏有 Monitor / scheduler：启动前给项目播种一个计划任务（scheduler markdown 文档）。
  */
 
 let app: AppInstance

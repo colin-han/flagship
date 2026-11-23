@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, Scheduler, Task } from '../../src/shared/types'
-import type { WatcherConfig, WatcherStatus, WatcherView } from '../../src/shared/watcher'
+import type { MonitorConfig, MonitorStatus, MonitorView } from '../../src/shared/monitor'
 import {
   AUX_PREFIX,
   auxTargets,
@@ -18,9 +18,9 @@ import { SHORTCUTS, shortcutKeys } from '../../src/shared/shortcutRegistry'
 const NOW = Date.parse('2026-02-01T12:00:00Z')
 const disc = (id: string, status: Discussion['status'] = 'discussing', o: Partial<Discussion> = {}): Discussion => ({ id, title: id, status, createdBy: 'a', subscribers: [], linkedDocs: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-02-01T11:00:00Z', body: '', ...o })
 const task = (id: string, status: Task['status'], priority: Task['priority'] = 'P1'): Task => ({ id, title: id, status, priority, createdBy: 'x', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-02-01T11:59:00Z', body: '' })
-const cfg = (o: Partial<WatcherConfig> = {}): WatcherConfig => ({ enabled: true, approved: true, debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, createdBy: 'architect', createdAt: '', updatedAt: '', ...o })
-const status = (): WatcherStatus => ({ state: 'running', failures: 0, buffered: 0, batches: 0 })
-const watcher = (name: string, o: Partial<WatcherConfig> = {}): WatcherView => ({ name, sessionName: `p-${name}`, config: cfg(o), status: status(), summary: '' })
+const cfg = (o: Partial<MonitorConfig> = {}): MonitorConfig => ({ enabled: true, approved: true, debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, createdBy: 'architect', createdAt: '', updatedAt: '', ...o })
+const status = (): MonitorStatus => ({ state: 'running', failures: 0, buffered: 0, batches: 0 })
+const monitor = (name: string, o: Partial<MonitorConfig> = {}): MonitorView => ({ name, label: name, sessionName: `p-${name}`, config: cfg(o), status: status(), summary: '' })
 const sched = (id: string, archived = false): Scheduler => ({ id, name: `s-${id.slice(2)}`, title: id, enabled: true, archived, createdBy: 'triage', createdAt: '', updatedAt: '', cron: '0 9 * * *', task: { title: 't', priority: 'P2' }, skipIfOpen: true, body: '' })
 
 describe('primaryTargets：⌘数字编号', () => {
@@ -71,14 +71,14 @@ describe('primaryTargets：⌘数字编号', () => {
 })
 
 describe('auxTargets：⌥⌘数字编号', () => {
-  it('watcher 在前、scheduler 在后，跳过已归档，只打开详情不聚焦', () => {
-    const t = auxTargets([watcher('b'), watcher('a'), watcher('old', { archived: true })], [sched('S-2'), sched('S-1'), sched('S-3', true)])
-    expect(t.map((x) => x.ref)).toEqual(['watcher:a', 'watcher:b', 'S-1', 'S-2'])
+  it('monitor 在前、scheduler 在后，跳过已归档，只打开详情不聚焦', () => {
+    const t = auxTargets([monitor('b'), monitor('a'), monitor('old', { archived: true })], [sched('S-2'), sched('S-1'), sched('S-3', true)])
+    expect(t.map((x) => x.ref)).toEqual(['monitor:a', 'monitor:b', 'S-1', 'S-2'])
     expect(t.every((x) => !x.focus)).toBe(true)
   })
   it('超过 9 个截断', () => {
     const t = auxTargets(
-      Array.from({ length: 6 }, (_, i) => watcher(`w${i}`)),
+      Array.from({ length: 6 }, (_, i) => monitor(`w${i}`)),
       Array.from({ length: 6 }, (_, i) => sched(`S-${i + 1}`))
     )
     expect(t).toHaveLength(9)
@@ -119,12 +119,12 @@ describe('resolveShortcut', () => {
     { ref: 'D-1', focus: true },
     { ref: 'TK-1', focus: false }
   ]
-  const aux: ShortcutTarget[] = [{ ref: 'watcher:a', focus: false }]
+  const aux: ShortcutTarget[] = [{ ref: 'monitor:a', focus: false }]
   it('编号落到对应条目；超出范围无效果', () => {
     expect(resolveShortcut({ kind: 'primary', n: 1 }, primary, aux)).toEqual({ kind: 'open', ref: 'D-1', focus: true })
     expect(resolveShortcut({ kind: 'primary', n: 2 }, primary, aux)).toEqual({ kind: 'open', ref: 'TK-1', focus: false })
     expect(resolveShortcut({ kind: 'primary', n: 3 }, primary, aux)).toBeNull()
-    expect(resolveShortcut({ kind: 'aux', n: 1 }, primary, aux)).toEqual({ kind: 'open', ref: 'watcher:a', focus: false })
+    expect(resolveShortcut({ kind: 'aux', n: 1 }, primary, aux)).toEqual({ kind: 'open', ref: 'monitor:a', focus: false })
     expect(resolveShortcut({ kind: 'aux', n: 2 }, primary, aux)).toBeNull()
     expect(resolveShortcut({ kind: 'focusMain' }, [], [])).toEqual({ kind: 'focusMain' })
   })

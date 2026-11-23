@@ -39,21 +39,21 @@ export function sessionMenuItems(s: Pick<SessionRuntime, 'status'>, worker?: { d
   ]
 }
 
-// ---------- watcher 菜单（TK-282，D-52） ----------
+// ---------- Monitor 菜单（TK-282，D-52） ----------
 
-export type WatcherMenuAction = 'open' | 'config' | 'approve' | 'enable' | 'disable' | 'restart-script' | 'archive'
+export type MonitorMenuAction = 'open' | 'config' | 'approve' | 'enable' | 'disable' | 'restart-script' | 'archive'
 
-export interface WatcherMenuItem {
-  action: WatcherMenuAction
+export interface MonitorMenuItem {
+  action: MonitorMenuAction
   label: string
   danger?: boolean
   separator?: boolean
 }
 
-/** watcher 的菜单条目：打开组（打开会话 · 设置…）、运行组（批准… / 启用·停用 / 重启脚本）、危险组（归档…）。 */
-export function watcherMenuItems(v: { approved: boolean; enabled: boolean; archived?: boolean }): WatcherMenuItem[] {
+/** Monitor 的菜单条目：打开组（打开会话 · 设置…）、运行组（批准… / 启用·停用 / 重启脚本）、危险组（归档…）。 */
+export function monitorMenuItems(v: { approved: boolean; enabled: boolean; archived?: boolean }): MonitorMenuItem[] {
   if (v.archived) return [{ action: 'open', label: '打开会话' }, { action: 'config', label: '设置…' }]
-  const run: WatcherMenuItem[] = []
+  const run: MonitorMenuItem[] = []
   if (!v.approved) run.push({ action: 'approve', label: '批准…' })
   else {
     run.push(v.enabled ? { action: 'disable', label: '停用' } : { action: 'enable', label: '启用' })

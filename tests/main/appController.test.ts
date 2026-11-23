@@ -2499,17 +2499,19 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await controller.removeWorker(1, 'w-2')).toEqual({ worktree: '/wt/w-2' })
   })
 
-  it('显示名校验：重名（大小写不敏感）、W-n 形式、特殊字符都拒绝且不改配置', async () => {
+  it('显示名校验：重名（大小写不敏感）、W-n 形式、控制字符都拒绝且不改配置；中文与特殊字符允许', async () => {
     await controller.openProject(1, 'alpha')
     for (const [name, msg] of [
       ['w-h-1', '已被'],
       ['architect', '已被'],
       ['W-7', '编号引用'],
-      ['a|b', '不能包含']
+      ['a\nb', '控制字符']
     ] as const) {
       await expect(controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official', name })).rejects.toThrow(msg)
     }
     expect((await store().get('alpha'))?.sessions).toHaveLength(ROLES.length)
+    await controller.addWorker(1, { model: 'sonnet', modelProvider: 'claude-official', name: '前端 (小王)|#1' })
+    expect((await store().get('alpha'))?.sessions.at(-1)?.displayName).toBe('前端 (小王)|#1')
   })
 
   it('updateSession 可改档位；非 worker 不能设置', async () => {
@@ -2936,7 +2938,7 @@ describe('triage 的 project_peers / input_move（TK-138）', () => {
   })
 })
 
-describe('@ watcher / scheduler 交给 architect 调整（TK-149）', () => {
+describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
   const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
   const inputs = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
 
@@ -2974,17 +2976,17 @@ describe('@ watcher / scheduler 交给 architect 调整（TK-149）', () => {
     expect(c.configTargets).toBeUndefined()
   })
 
-  it('@ watcher 名：只送 architect，不送 watcher 会话；watcher 会话不出现在会话收件人里', async () => {
+  it('@ Monitor 名：只送 architect，不送 Monitor 会话；Monitor 会话不出现在会话收件人里', async () => {
     const ctx = await open()
-    await ctx.watchers.create('alpha-architect', { name: 'health-watcher', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
-    await controller.sendUserInput(1, '@health-watcher 把阈值调高一点')
+    await ctx.monitors.create('alpha-architect', { name: '健康监视', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
+    await controller.sendUserInput(1, '@M-1 把阈值调高一点')
     const e = (await inputs())[0]
     expect(e.mentions).toEqual(['alpha-architect'])
-    expect(e.configTargets).toEqual([{ kind: 'watcher', name: 'health-watcher' }])
-    await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 watcher health-watcher]'))).toBe(true))
-    expect(ptyWrites.some((w) => w.startsWith('bg-alpha-health-watcher:'))).toBe(false)
-    // scheduler 不能与 watcher 重名
-    await expect(ctx.schedulers.create({ title: 'x', name: 'health-watcher', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })).rejects.toThrow('重名')
+    expect(e.configTargets).toEqual([{ kind: 'monitor', name: 'm-1' }])
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 Monitor m-1]'))).toBe(true))
+    expect(ptyWrites.some((w) => w.startsWith('bg-alpha-m-1:'))).toBe(false)
+    // 显示名 worker / Monitor / scheduler 合起来不能重名（大小写不敏感）
+    await expect(ctx.schedulers.create({ title: 'x', name: '健康监视', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })).rejects.toThrow('已被')
   })
 
   it('回复（TK-147）与 @ scheduler 并存：回复对象在前，architect 去重，configTargets 保留', async () => {
@@ -3010,11 +3012,11 @@ describe('@ watcher / scheduler 交给 architect 调整（TK-149）', () => {
     await waitFor(() => expect(triageWrites().some((w) => w.includes('[调整 scheduler daily-merge]'))).toBe(true))
   })
 
-  it('renameScheduler：改名后新名字可被 @，与会话重名被拒绝', async () => {
+  it('renameScheduler：改名后新名字可被 @，与 worker 显示名重名被拒绝；@S-n 也能引用', async () => {
     const ctx = await open()
     const s = await ctx.schedulers.create({ title: '每日合并', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
     expect(s.name).toBe('s-1')
-    await expect(controller.renameScheduler(1, s.id, 'architect')).rejects.toThrow('重名')
+    await expect(controller.renameScheduler(1, s.id, 'architect')).rejects.toThrow('已被')
     expect((await controller.renameScheduler(1, s.id, 'nightly')).name).toBe('nightly')
     await controller.sendUserInput(1, '@nightly 停一下')
     expect((await inputs())[0].configTargets).toEqual([{ kind: 'scheduler', name: 'nightly' }])

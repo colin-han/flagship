@@ -30,8 +30,8 @@ import { StaleRestarter } from '../staleRestart'
 import type { OfflineRecoverer } from '../offlineRecover'
 import { BoardStore } from '../store/boardStore'
 import { SchedulerService } from '../scheduler/schedulerService'
-import { type ScriptProc, type ScriptSpawnRequest } from '../watcher/scriptProc'
-import { WatcherService } from '../watcher/watcherService'
+import { type ScriptProc, type ScriptSpawnRequest } from '../monitor/scriptProc'
+import { MonitorService } from '../monitor/monitorService'
 import { EventLog } from '../store/eventLog'
 import type { SleepBlocker } from '../sleepGuard'
 
@@ -186,8 +186,8 @@ export interface ProjectContext {
   board: BoardStore
   /** 计划任务（scheduler）：存储与到点生成任务 */
   schedulers: SchedulerService
-  /** watcher（监视型会话，TK-120）：配置存储、脚本常驻运行与分批注入 */
-  watchers: WatcherService
+  /** monitor（监视型会话，TK-120）：配置存储、脚本常驻运行与分批注入 */
+  monitors: MonitorService
   sessions: SessionManager
   bridge: TriageBridge
   lastBridgeError?: string

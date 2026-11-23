@@ -1,17 +1,17 @@
 import type { ProjectConfig, SessionStatus, Task } from '@shared/types'
-import type { WatcherBatch, WatcherView } from '@shared/watcher'
-import { isWatcher } from '@shared/roles'
+import type { MonitorBatch, MonitorView } from '@shared/monitor'
+import { isMonitor } from '@shared/roles'
 import { relativeToNow } from './schedulerLogic'
 
-/** 项目里的 watcher 会话角色（配置里 kind=watcher）：左栏 / 右栏 Workers 据此把它们从 worker 组里分出去。 */
-export function watcherRolesOf(project: Pick<ProjectConfig, 'sessions'> | undefined): ReadonlySet<string> {
-  return new Set((project?.sessions ?? []).filter(isWatcher).map((s) => s.role))
+/** 项目里的 Monitor 会话角色（配置里 kind=monitor）：左栏 / 右栏 Workers 据此把它们从 worker 组里分出去。 */
+export function monitorRolesOf(project: Pick<ProjectConfig, 'sessions'> | undefined): ReadonlySet<string> {
+  return new Set((project?.sessions ?? []).filter(isMonitor).map((s) => s.role))
 }
 
-export type WatcherStateKey = 'pending' | 'starting' | 'running' | 'sleeping' | 'processing' | 'disabled' | 'faulty' | 'stopped' | 'archived'
+export type MonitorStateKey = 'pending' | 'starting' | 'running' | 'sleeping' | 'processing' | 'disabled' | 'faulty' | 'stopped' | 'archived'
 
-/** 左栏 / 详情的状态：待批准 / 运行中 / 处理中（watcher 会话正忙）/ 已停用 / 脚本故障。 */
-export function watcherState(v: Pick<WatcherView, 'config' | 'status'>, sessionStatus?: SessionStatus): { key: WatcherStateKey; text: string } {
+/** 左栏 / 详情的状态：待批准 / 运行中 / 处理中（Monitor 会话正忙）/ 已停用 / 脚本故障。 */
+export function monitorState(v: Pick<MonitorView, 'config' | 'status'>, sessionStatus?: SessionStatus): { key: MonitorStateKey; text: string } {
   if (v.config.archived) return { key: 'archived', text: '已归档' }
   if (!v.config.approved) return { key: 'pending', text: '待批准' }
   if (!v.config.enabled) return { key: 'disabled', text: '已停用' }
@@ -19,18 +19,18 @@ export function watcherState(v: Pick<WatcherView, 'config' | 'status'>, sessionS
   if (st === 'failed' || st === 'backoff') return { key: 'faulty', text: '脚本故障' }
   if (st === 'starting') return { key: 'starting', text: '启动中' }
   if (st === 'stopped') return { key: 'stopped', text: '未运行' }
-  // 脚本在跑但 watcher 会话被守护进程回收（休眠）：两件事都要写明，不能只写“运行中”
+  // 脚本在跑但 Monitor 会话被守护进程回收（休眠）：两件事都要写明，不能只写“运行中”
   if (sessionStatus === 'dormant') return { key: 'sleeping', text: '脚本运行中 · 会话休眠' }
   return sessionStatus === 'busy' ? { key: 'processing', text: '处理中' } : { key: 'running', text: '运行中' }
 }
 
-/** 左栏列出的 watcher：不含已归档，按名字排序。 */
-export function visibleWatchers(list: readonly WatcherView[]): WatcherView[] {
+/** 左栏列出的 Monitor：不含已归档，按名字排序。 */
+export function visibleMonitors(list: readonly MonitorView[]): MonitorView[] {
   return list.filter((w) => !w.config.archived).sort((a, b) => a.name.localeCompare(b.name))
 }
 
 /** 最近一批的相对时间；没有批次返回"暂无批次"。 */
-export function lastBatchText(v: Pick<WatcherView, 'status'>, now: Date): string {
+export function lastBatchText(v: Pick<MonitorView, 'status'>, now: Date): string {
   const at = v.status.lastBatchAt
   return at === undefined ? '暂无批次' : `最近一批 ${relativeToNow(new Date(at).toISOString(), now)}`
 }
@@ -115,11 +115,11 @@ export function parseThrottle(v: ThrottleInput): { ok: true; value: { debounceSe
   return { ok: true, value: { debounceSec: d, minIntervalSec: m, maxBatchLines: l } }
 }
 
-export const WATCHER_SCRIPT_EXAMPLE = '# 每行输出会被攒成一批交给 watcher 分析。例：盯着应用日志里的错误\ntail -F "$HOME/app/logs/app.log" | grep --line-buffered -i "error"'
-export const WATCHER_INSTRUCTIONS_EXAMPLE = '# 收到一批日志后：\n- 判断是否是新的、需要处理的问题（忽略已知噪音）\n- 是：用 task_create 建一个任务，写清楚现象、日志片段和排查方向\n- 否：不用做任何事，也不用回复'
+export const MONITOR_SCRIPT_EXAMPLE = '# 每行输出会被攒成一批交给 Monitor 分析。例：盯着应用日志里的错误\ntail -F "$HOME/app/logs/app.log" | grep --line-buffered -i "error"'
+export const MONITOR_INSTRUCTIONS_EXAMPLE = '# 收到一批日志后：\n- 判断是否是新的、需要处理的问题（忽略已知噪音）\n- 是：用 task_create 建一个任务，写清楚现象、日志片段和排查方向\n- 否：不用做任何事，也不用回复'
 
-/** 每个批次之后 watcher 建的任务：createdBy 是该 watcher（名字或会话名），创建于本批注入时间到下一批注入之前。 */
-export function tasksByBatch(batches: readonly Pick<WatcherBatch, 'n' | 'at'>[], tasks: readonly Pick<Task, 'id' | 'createdBy' | 'createdAt'>[], owners: readonly string[]): Map<number, string[]> {
+/** 每个批次之后 Monitor 建的任务：createdBy 是该 Monitor（名字或会话名），创建于本批注入时间到下一批注入之前。 */
+export function tasksByBatch(batches: readonly Pick<MonitorBatch, 'n' | 'at'>[], tasks: readonly Pick<Task, 'id' | 'createdBy' | 'createdAt'>[], owners: readonly string[]): Map<number, string[]> {
   const sorted = [...batches].sort((a, b) => a.at - b.at)
   const out = new Map<number, string[]>()
   const mine = tasks.filter((t) => owners.includes(t.createdBy))
@@ -134,8 +134,8 @@ export function tasksByBatch(batches: readonly Pick<WatcherBatch, 'n' | 'at'>[],
   return out
 }
 
-/** 左栏 watcher 行的状态点（沿用会话行 dot-* 的配色）：待批准=橙，运行中=绿，处理中=蓝，故障=红，启动中=黄，其余（停止 / 停用 / 归档）=灰。 */
-export function watcherDotClass(key: WatcherStateKey): string {
+/** 左栏 Monitor 行的状态点（沿用会话行 dot-* 的配色）：待批准=橙，运行中=绿，处理中=蓝，故障=红，启动中=黄，其余（停止 / 停用 / 归档）=灰。 */
+export function monitorDotClass(key: MonitorStateKey): string {
   switch (key) {
     case 'pending':
       return 'busy'
@@ -154,24 +154,24 @@ export function watcherDotClass(key: WatcherStateKey): string {
   }
 }
 
-/** 点击左栏 watcher 行：脚本没在运行（待批准 / 未运行 / 停用 / 故障）时直接开详情去批准或排障；运行中、处理中、启动中仍打开终端。 */
-export function watcherClickTarget(key: WatcherStateKey): 'detail' | 'terminal' {
+/** 点击左栏 Monitor 行：脚本没在运行（待批准 / 未运行 / 停用 / 故障）时直接开详情去批准或排障；运行中、处理中、启动中仍打开终端。 */
+export function monitorClickTarget(key: MonitorStateKey): 'detail' | 'terminal' {
   return key === 'pending' || key === 'stopped' || key === 'disabled' || key === 'faulty' ? 'detail' : 'terminal'
 }
 
-/** 主入口信息流里 watcher 事件的按钮：watcher_created 总有；watcher_updated 只在该 watcher 当前待批准时有（脚本变更后需重新批准，TK-124）。 */
-export function watcherEventAction(event: Pick<{ kind: string; ref?: string }, 'kind' | 'ref'>, watchers: readonly WatcherView[]): { name: string; label: string } | null {
-  if ((event.kind !== 'watcher_created' && event.kind !== 'watcher_updated') || !event.ref) return null
-  const w = watchers.find((x) => x.name === event.ref && !x.config.archived)
+/** 主入口信息流里 Monitor 事件的按钮：monitor_created 总有；monitor_updated 只在该 Monitor 当前待批准时有（脚本变更后需重新批准，TK-124）。 */
+export function monitorEventAction(event: Pick<{ kind: string; ref?: string }, 'kind' | 'ref'>, monitors: readonly MonitorView[]): { name: string; label: string } | null {
+  if ((event.kind !== 'monitor_created' && event.kind !== 'monitor_updated') || !event.ref) return null
+  const w = monitors.find((x) => x.name === event.ref && !x.config.archived)
   if (!w) return null
-  if (event.kind === 'watcher_updated' && w.config.approved) return null
+  if (event.kind === 'monitor_updated' && w.config.approved) return null
   return { name: w.name, label: w.config.approved ? '查看详情' : '查看并批准' }
 }
 
-/** 需要在信息流里保持展开（不被折叠组吞掉）的事件 seq：每个"待批准"watcher 最近一条 watcher_created / watcher_updated。 */
-export function pendingApprovalSeqs(events: readonly { seq: number; kind: string; ref?: string }[], watchers: readonly WatcherView[]): Set<number> {
-  const pending = new Set(watchers.filter((w) => !w.config.archived && !w.config.approved).map((w) => w.name))
+/** 需要在信息流里保持展开（不被折叠组吞掉）的事件 seq：每个"待批准"Monitor 最近一条 monitor_created / monitor_updated。 */
+export function pendingApprovalSeqs(events: readonly { seq: number; kind: string; ref?: string }[], monitors: readonly MonitorView[]): Set<number> {
+  const pending = new Set(monitors.filter((w) => !w.config.archived && !w.config.approved).map((w) => w.name))
   const latest = new Map<string, number>()
-  for (const e of events) if ((e.kind === 'watcher_created' || e.kind === 'watcher_updated') && e.ref && pending.has(e.ref)) latest.set(e.ref, e.seq)
+  for (const e of events) if ((e.kind === 'monitor_created' || e.kind === 'monitor_updated') && e.ref && pending.has(e.ref)) latest.set(e.ref, e.seq)
   return new Set(latest.values())
 }

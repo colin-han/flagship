@@ -32,7 +32,7 @@ const overview: OverviewProject = {
   active: [],
   pending: [],
   sessions: [],
-  watchers: [],
+  monitors: [],
   roadmap: []
 } as unknown as OverviewProject
 

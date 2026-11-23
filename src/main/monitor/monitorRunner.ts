@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import type { WatcherBatch, WatcherStatus, WatcherRunState } from '../../shared/watcher'
+import type { MonitorBatch, MonitorStatus, MonitorRunState } from '../../shared/monitor'
 import type { ScriptProc, ScriptSpawnRequest } from './scriptProc'
 
-export type Batch = WatcherBatch
-export type RunState = WatcherRunState
-export type { WatcherStatus }
+export type Batch = MonitorBatch
+export type RunState = MonitorRunState
+export type { MonitorStatus }
 
 /** 脚本异常退出后的重启退避：5s → 30s → 2min → 10min。 */
 export const RESTART_BACKOFF_MS: readonly number[] = [5_000, 30_000, 120_000, 600_000]
@@ -12,31 +12,31 @@ export const RESTART_BACKOFF_MS: readonly number[] = [5_000, 30_000, 120_000, 60
 export const MAX_FAILURES = 5
 /** 脚本运行超过这么久才退出，不算"失败"（重置连续失败计数）。 */
 export const STABLE_RUN_MS = 60_000
-/** watcher 忙（或已有排队注入）时，隔多久再检查能否注入。 */
+/** Monitor 忙（或已有排队注入）时，隔多久再检查能否注入。 */
 export const BUSY_RETRY_MS = 10_000
 /** 记住最近的批次数（供界面查看）。 */
 export const RECENT_BATCHES = 10
 /** 保留的 stderr 末尾行数。 */
 const STDERR_KEEP = 5
 
-export interface WatcherThrottle {
+export interface MonitorThrottle {
   debounceSec: number
   minIntervalSec: number
   maxBatchLines: number
 }
 
-export interface WatcherRuntimeConfig extends WatcherThrottle {
+export interface MonitorRuntimeConfig extends MonitorThrottle {
   /** 处理要求全文 */
   instructions: string
   instructionsPath: string
 }
 
-export interface WatcherRunnerDeps {
+export interface MonitorRunnerDeps {
   /** 启动脚本；返回 undefined 表示条件不满足（如还没有 worktree） */
   spawn: (name: string) => Promise<ScriptProc | undefined>
   /** 当前配置（节流参数与处理要求；每次发批次时现读，改动即时生效） */
-  config: (name: string) => Promise<WatcherRuntimeConfig>
-  /** watcher 会话空闲且没有排队中的注入 */
+  config: (name: string) => Promise<MonitorRuntimeConfig>
+  /** Monitor 会话空闲且没有排队中的注入 */
   canInject: (name: string) => boolean
   inject: (name: string, text: string) => void
   /** 时间线事件 */
@@ -82,14 +82,14 @@ const clock = (ms: number): string => {
 }
 
 /**
- * watch 脚本的常驻运行与输出分批（TK-120）：每个 watcher 一个脚本进程（独立进程组），逐行读 stdout，
- * 首行到达后等 debounce 合批、两批至少隔 minInterval、超过 maxBatchLines 只留最新的；watcher 忙时合并到下一批，不打断；
+ * watch 脚本的常驻运行与输出分批（TK-120）：每个 Monitor 一个脚本进程（独立进程组），逐行读 stdout，
+ * 首行到达后等 debounce 合批、两批至少隔 minInterval、超过 maxBatchLines 只留最新的；Monitor 忙时合并到下一批，不打断；
  * 脚本退出按 5s → 30s → 2min → 10min 退避重启，连续失败 5 次停住并告警。
  */
-export class WatcherRunner {
+export class MonitorRunner {
   private readonly runs = new Map<string, Run>()
 
-  constructor(private readonly deps: WatcherRunnerDeps) {}
+  constructor(private readonly deps: MonitorRunnerDeps) {}
 
   private now(): number {
     return (this.deps.now ?? Date.now)()
@@ -101,7 +101,7 @@ export class WatcherRunner {
     if (t !== undefined) (this.deps.clearTimer ?? ((x) => clearTimeout(x as ReturnType<typeof setTimeout>)))(t)
   }
 
-  status(name: string): WatcherStatus {
+  status(name: string): MonitorStatus {
     const r = this.runs.get(name)
     if (!r) return { state: 'stopped', failures: 0, buffered: 0, batches: 0 }
     return {
@@ -190,14 +190,14 @@ export class WatcherRunner {
     run.lastError = reason
     if (run.failures >= MAX_FAILURES) {
       run.state = 'failed'
-      this.deps.event(name, `watcher ${name} 连续失败 ${run.failures} 次，已停止重启：${reason}`, 'error')
-      this.deps.alert(name, `watcher ${name} 的脚本连续失败 ${run.failures} 次，已停止重启：${reason}。修复脚本后在界面点"重启脚本"`)
+      this.deps.event(name, `monitor ${name} 连续失败 ${run.failures} 次，已停止重启：${reason}`, 'error')
+      this.deps.alert(name, `monitor ${name} 的脚本连续失败 ${run.failures} 次，已停止重启：${reason}。修复脚本后在界面点"重启脚本"`)
       return
     }
     const delay = RESTART_BACKOFF_MS[Math.min(Math.max(run.failures, 1) - 1, RESTART_BACKOFF_MS.length - 1)]
     run.state = 'backoff'
     run.restartAt = this.now() + delay
-    this.deps.event(name, `watcher ${name}：${reason}，${Math.round(delay / 1000)} 秒后重启（连续失败 ${run.failures} 次）`, 'info')
+    this.deps.event(name, `monitor ${name}：${reason}，${Math.round(delay / 1000)} 秒后重启（连续失败 ${run.failures} 次）`, 'info')
     this.clearTimer(run.restartTimer)
     const gen = run.gen
     run.restartTimer = this.setTimer(() => {
@@ -226,14 +226,14 @@ export class WatcherRunner {
     run.omitted += drop
   }
 
-  private async safeConfig(name: string): Promise<WatcherRuntimeConfig | undefined> {
+  private async safeConfig(name: string): Promise<MonitorRuntimeConfig | undefined> {
     try {
       const cfg = await this.deps.config(name)
       const run = this.runs.get(name)
       if (run) run.maxLines = cfg.maxBatchLines
       return cfg
     } catch (e) {
-      this.deps.event(name, `watcher ${name} 读取配置失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      this.deps.event(name, `monitor ${name} 读取配置失败：${e instanceof Error ? e.message : String(e)}`, 'error')
       return undefined
     }
   }
