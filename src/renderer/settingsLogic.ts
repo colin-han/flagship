@@ -310,3 +310,35 @@ export function parsePrices(text: string, existing?: Record<string, ModelPrice>)
   }
   return Object.keys(prices).length > 0 ? { prices } : {}
 }
+
+
+// ---- 模型 context 上限与价格：按 Model Provider 归属（D-53） ----
+
+const PROVIDER_MODEL_KEYS = ['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']
+
+/** 一个 provider 的模型映射里出现的模型名（去重、去空）。 */
+export function providerModels(p: Pick<CustomModelProvider, 'set'>): string[] {
+  return [...new Set(PROVIDER_MODEL_KEYS.map((k) => p.set[k]?.trim() ?? '').filter((v) => v !== ''))]
+}
+
+/** 上限 / 价格的键（模型前缀）归属哪个 provider：模型名以键开头或键以模型名开头；多个匹配取名字排序靠前的；都不匹配返回 null（归「其他模型」）。 */
+export function limitOwner(key: string, providers: Readonly<Record<string, CustomModelProvider>>): string | null {
+  for (const name of Object.keys(providers).sort()) {
+    if (providerModels(providers[name]).some((m) => m.startsWith(key) || key.startsWith(m))) return name
+  }
+  return null
+}
+
+/** 取出归属 owner 的条目 / 把编辑后的条目并回全量（owner 之外的条目原样保留）。 */
+export function scopedEntries<T>(all: Readonly<Record<string, T>> | undefined, owner: string | null, providers: Readonly<Record<string, CustomModelProvider>>): Record<string, T> {
+  return Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => limitOwner(k, providers) === owner))
+}
+export function mergeScoped<T>(all: Readonly<Record<string, T>> | undefined, edited: Readonly<Record<string, T>> | undefined, owner: string | null, providers: Readonly<Record<string, CustomModelProvider>>): Record<string, T> | undefined {
+  const kept = Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => limitOwner(k, providers) !== owner))
+  const out = { ...kept, ...(edited ?? {}) }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+/** 编辑后的键里不归属当前卡片的（保存后会跑到别的卡片，先拦住并提示）。 */
+export function foreignKeys(edited: Readonly<Record<string, unknown>> | undefined, owner: string | null, providers: Readonly<Record<string, CustomModelProvider>>): string[] {
+  return Object.keys(edited ?? {}).filter((k) => limitOwner(k, providers) !== owner)
+}

@@ -35,6 +35,8 @@ test('创建项目 Kappa', async () => {
 test('设置页：新建模型 Profile（6 槽位，worker-middle 用自定义模型）', async () => {
   const page = app.window
   await openSettings()
+  await page.locator('.settings-nav-item', { hasText: '模型' }).click()
+  await page.locator('[data-testid="models-tab-profile"]').click()
   const box = page.locator('[data-testid="model-profiles"]')
   await expect(box).toBeVisible()
   await box.getByRole('button', { name: '新建 Profile' }).click()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SettingsView } from '../../src/shared/ipc'
-import { ITEMS, SECTIONS, activeSectionIndex, dirtyFields, isLongHint, itemMatches, matchItemIds, visibleSections } from '../../src/renderer/settingsLayout'
+import { ITEMS, MODELS_TABS, SECTIONS, dirtyFields, dirtySections, pageLabel, restorePage, isLongHint, itemMatches, matchItemIds, visibleSections } from '../../src/renderer/settingsLayout'
 import { WATCHDOG_FIELDS, formOf } from '../../src/renderer/settingsLogic'
 
 const emptyView = { settings: {} } as unknown as SettingsView
@@ -49,7 +49,7 @@ describe('搜索过滤', () => {
   it('“字号”→ 终端字号；“端口”→ MCP 端口；“GLM”→ Model Provider 与 context 价格', () => {
     expect(labelsOf('字号')).toEqual(['终端字号'])
     expect(labelsOf('端口')).toEqual(['MCP 端口'])
-    expect(labelsOf('GLM')).toEqual(['Model Provider', '模型 context 上限与价格'])
+    expect(labelsOf('GLM')).toEqual(['Model Provider', 'context 上限与价格'])
   })
 
   it('也能按设置键名搜索，忽略大小写，多个词需同时满足', () => {
@@ -83,22 +83,36 @@ describe('未保存项计数', () => {
   })
 })
 
-describe('滚动联动与说明收起', () => {
-  it('取顶部已越过阈值线的最后一个分区', () => {
-    const tops = [0, 300, 700, 1200]
-    expect(activeSectionIndex(tops, 0)).toBe(0)
-    expect(activeSectionIndex(tops, 280)).toBe(1)
-    expect(activeSectionIndex(tops, 1200)).toBe(3)
-  })
-
-  it('跳过被隐藏的分区（null）', () => {
-    expect(activeSectionIndex([null, 0, null, 400], 0)).toBe(1)
-    expect(activeSectionIndex([null, 0, null, 400], 500)).toBe(3)
-    expect(activeSectionIndex([null, null], 10)).toBe(0)
-  })
-
-  it('长说明才收起', () => {
+describe('分页（D-53）', () => {
+  it('说明较长时才收起', () => {
     expect(isLongHint('留空 = 自动查找')).toBe(false)
     expect(isLongHint(ITEMS.find((i) => i.id === 'autoRestartStaleSessions')?.hint ?? '')).toBe(true)
+  })
+
+  it('模型页的设置项都标了所在标签；其余分区的项没有标签', () => {
+    for (const i of ITEMS) expect(i.tab !== undefined).toBe(i.section === 'models')
+    expect(ITEMS.find((i) => i.id === 'defaultModel')?.tab).toBe('profile')
+    expect(ITEMS.find((i) => i.id === 'modelProfiles')?.tab).toBe('profile')
+    for (const id of ['modelProviders', 'secrets', 'coserImport', 'modelLimits']) expect(ITEMS.find((i) => i.id === id)?.tab).toBe('provider')
+    expect(MODELS_TABS.map((t) => t.title)).toEqual(['Model Provider', 'Model Profile'])
+  })
+
+  it('搜索结果注明所属页（模型页带标签名）', () => {
+    expect(pageLabel(ITEMS.find((i) => i.id === 'mcpPort') as (typeof ITEMS)[number])).toBe('高级与诊断')
+    expect(pageLabel(ITEMS.find((i) => i.id === 'defaultModel') as (typeof ITEMS)[number])).toBe('模型 › Model Profile')
+    expect(labelsOf('测试连接')).toEqual(['Model Provider'])
+  })
+
+  it('未保存的修改归属到对应分区（导航小圆点）', () => {
+    expect([...dirtySections(['mcpPort', 'defaultModel', 'watchdog.stuckBusyMin'])].sort()).toEqual(['advanced', 'models', 'tasks'])
+    expect(dirtySections([]).size).toBe(0)
+  })
+
+  it('记住的页：合法值恢复；缺失 / 不合法 / 存储抛错都回到第一页', () => {
+    expect(restorePage(() => 'models:profile')).toEqual({ section: 'models', tab: 'profile' })
+    expect(restorePage(() => 'release')).toEqual({ section: 'release', tab: 'provider' })
+    expect(restorePage(() => null)).toEqual({ section: 'general', tab: 'provider' })
+    expect(restorePage(() => 'nope:zzz')).toEqual({ section: 'general', tab: 'provider' })
+    expect(restorePage(() => { throw new Error('denied') })).toEqual({ section: 'general', tab: 'provider' })
   })
 })
