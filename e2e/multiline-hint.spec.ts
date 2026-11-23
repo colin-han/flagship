@@ -36,7 +36,8 @@ test('第一次 Shift+Enter 切入多行时提示出现，约 2 秒后自动消�
   await ta.click()
   await ta.press('Shift+Enter')
   await expect(hint).toBeVisible()
-  await expect(hint).toContainText('进入多行模式')
+  await expect(hint).toContainText('进入多行模式，↵ 输入回车')
+  await expect(hint).toContainText('提交')
   await expect(hint).toContainText('不再显示')
   await window.screenshot({ path: screenshotPath('40-multiline-hint-shown') })
   // 2 秒后自动淡出

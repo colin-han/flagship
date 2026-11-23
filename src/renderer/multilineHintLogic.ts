@@ -1,4 +1,4 @@
-import { isMacPlatform, isMultiline, type ComposerKey } from './composerLogic'
+import { isMacPlatform, isMultiline, sendKeyHint, type ComposerKey } from './composerLogic'
 
 /** 「不再显示」偏好的 localStorage 键（所有窗口、所有输入框共用）。 */
 export const MULTILINE_HINT_KEY = 'flagship.multilineHintDismissed'
@@ -46,5 +46,5 @@ export function shouldShowHint(key: ComposerKey, value: string, dismissed: boole
   return !dismissed && !key.composing && key.key === 'Enter' && key.shiftKey && !isMultiline(value)
 }
 
-/** 提示文字：写明多行模式下的按键（TK-286）。 */
-export const multilineHintText = (): string => `进入多行模式，Enter 输入回车，${isMacPlatform() ? 'Cmd' : 'Ctrl'}+Enter 提交。`
+/** 提示文字：写明多行模式下的按键，用按键符号（↵ / ⌘↵，与发送按钮的按键提示一致，TK-286 用户留言）。 */
+export const multilineHintText = (): string => `进入多行模式，↵ 输入回车，${sendKeyHint('\n', isMacPlatform())} 提交。`
