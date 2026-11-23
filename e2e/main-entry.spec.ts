@@ -134,11 +134,14 @@ test('@ 指名会话：候选列表选择后发送，出现待确认角标', asy
   await ta.pressSequentially('请 @arch')
   // 候选列表出现，选 architect
   await expect(window.locator('.mention-picker')).toBeVisible()
+  // 列表项格式：显示名 (编号) - 描述；选中后输入框里是标签 `@显示名 (编号)`
+  await expect(window.locator('.mention-item', { hasText: 'architect' }).first()).toContainText(/Architect.*\(W-0\).*-/i)
   await window.locator('.mention-item', { hasText: 'architect' }).first().click()
-  await expect(ta).toHaveValue(/^请 @architect ?$/)
+  await expect(ta).toHaveValue(/^请 @Architect \(W-0\) ?$/)
+  await window.screenshot({ path: screenshotPath('03a-mention-token') })
   await ta.press('Meta+Enter')
-  // 气泡出现，带「→ architect（待确认）」路由角标（stub 不会转发，停在待确认）
-  const bubble = window.locator('.event.ev-user', { hasText: '请 @architect' })
+  // 气泡出现：提交的是 @W-0，时间线显示成 @显示名 (W-0)；带「→ architect（待确认）」路由角标（stub 不会转发，停在待确认）
+  const bubble = window.locator('.event.ev-user', { hasText: '请 @Architect (W-0)' })
   await expect(bubble).toBeVisible()
   await expect(bubble.locator('.route-badge').first()).toContainText('architect')
   await window.screenshot({ path: screenshotPath('03-mention-send') })
@@ -168,6 +171,25 @@ test('@ 讨论后发送（TK-230）：选中 D-1 出现目标标签，发送后�
   await expect(window.locator('[data-testid="discussion-log"]').getByText('先按这个方向推进')).toBeVisible({ timeout: 20_000 })
   await window.screenshot({ path: screenshotPath('03c-mention-object-sent') })
   await window.keyboard.press('Escape')
+})
+
+test('@ 标签：退格整体删除；手打 @W-1 也能识别并显示为 @显示名 (W-1)（TK-294）', async () => {
+  const window = await ensureAlpha()
+  const ta = window.locator('.composer textarea')
+  await ta.click()
+  await ta.pressSequentially('@arch')
+  await window.locator('.mention-item', { hasText: 'architect' }).first().click()
+  await expect(ta).toHaveValue(/@Architect \(W-0\) $/)
+  await ta.press('Backspace') // 先删标签后的空格
+  await expect(ta).toHaveValue(/@Architect \(W-0\)$/)
+  await ta.press('Backspace') // 整个标签一次删掉
+  await expect(ta).toHaveValue('')
+  await ta.fill('TK294 手打 @W-0 你好')
+  await ta.press('Meta+Enter')
+  const bubble = window.locator('.event.ev-user', { hasText: 'TK294 手打 @Architect (W-0) 你好' })
+  await expect(bubble).toBeVisible()
+  await expect(bubble.locator('.route-badge').first()).toContainText('architect')
+  await window.screenshot({ path: screenshotPath('03d-mention-typed-id') })
 })
 
 /** 取 .event-head 与分诊转发标记的右边界（TK-241）。 */
@@ -218,7 +240,7 @@ test('分诊转发标记固定靠最右（TK-241）：分诊中 / 已转发 / @ 
   await window.screenshot({ path: screenshotPath('40-route-badge-pending-nohover') })
 
   // 2. @ 指名（路由角标组）
-  const mention = window.locator('.event.ev-user', { hasText: 'TK241 @architect' })
+  const mention = window.locator('.event.ev-user', { hasText: 'TK241 @Architect (W-0)' })
   await expect(mention).toBeVisible()
   e = await headEdges(mention)
   expect(Math.abs(e.headRight - e.badgeRight)).toBeLessThanOrEqual(2)

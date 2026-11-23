@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { sessionLabel } from '@shared/workerIdentity'
+import { sessionLabel, workerRef } from '@shared/workerIdentity'
 import { PROVIDER_LABEL, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
 import {
   CATEGORY_LABEL,
@@ -249,6 +249,15 @@ function agentLabel(cfg: ProjectConfig | undefined, a: CostAgentRow): string {
   return sc && sc.workerId !== undefined ? sessionLabel(sc) : a.session
 }
 
+/** agent 筛选下拉的文案：带编号的会话显示 `显示名 (W-n)`（取第一个有该角色的项目），其余保持角色名（TK-294）。 */
+function agentOption(role: string, cfgs: readonly (ProjectConfig | undefined)[]): string {
+  for (const cfg of cfgs) {
+    const sc = cfg?.sessions.find((x) => x.role === role)
+    if (sc && sc.workerId !== undefined) return sc.displayName ? `${sc.displayName} (${workerRef(sc.workerId)})` : workerRef(sc.workerId)
+  }
+  return role
+}
+
 function AgentTable({ summary, configs, onPickAgent }: { summary: CostSummary; configs: ReadonlyMap<string, ProjectConfig>; onPickAgent: (role: string) => void }): React.JSX.Element {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const total = summary.totals.costUsd
@@ -316,11 +325,12 @@ function AgentTable({ summary, configs, onPickAgent }: { summary: CostSummary; c
   )
 }
 
-function TaskTable({ data, projectNames, agent, setAgent, openTask }: { data: CostByTask; projectNames: Map<string, string>; agent: string | null; setAgent: (a: string | null) => void; openTask: (project: string, id: string) => void }): React.JSX.Element {
+function TaskTable({ data, configs, projectNames, agent, setAgent, openTask }: { data: CostByTask; configs: ReadonlyMap<string, ProjectConfig>; projectNames: Map<string, string>; agent: string | null; setAgent: (a: string | null) => void; openTask: (project: string, id: string) => void }): React.JSX.Element {
   const [status, setStatus] = useState<string | null>(null)
   const [sort, setSort] = useState<TaskSort>('cost')
   const views = useMemo(() => taskRows(data.tasks, { status, agent }, sort), [data.tasks, status, agent, sort])
   const roles = useMemo(() => [...new Set(data.tasks.flatMap((t) => t.byAgent.map((a) => a.role)))].sort(), [data.tasks])
+  const roleOption = (role: string): string => agentOption(role, data.tasks.map((t) => configs.get(t.project)))
   return (
     <>
       <div className="cost-toolbar">
@@ -351,7 +361,7 @@ function TaskTable({ data, projectNames, agent, setAgent, openTask }: { data: Co
             <option value="">全部</option>
             {roles.map((r) => (
               <option key={r} value={r}>
-                {r}
+                {roleOption(r)}
               </option>
             ))}
           </select>
@@ -364,7 +374,7 @@ function TaskTable({ data, projectNames, agent, setAgent, openTask }: { data: Co
             <th>标题</th>
             <th>项目</th>
             <th>状态</th>
-            <th className="num">{agent ? `${agent} 金额` : '金额'}</th>
+            <th className="num">{agent ? `${roleOption(agent)} 金额` : '金额'}</th>
             <th>agent 拆分</th>
           </tr>
         </thead>
@@ -538,7 +548,7 @@ export function CostApp(): React.JSX.Element {
           ) : tab === 'agents' ? (
             <AgentTable summary={visible} configs={configs} onPickAgent={(role) => { setAgentFilter(role); setTab('tasks') }} />
           ) : (
-            <TaskTable data={data.byTask} projectNames={names} agent={agentFilter} setAgent={setAgentFilter} openTask={openTask} />
+            <TaskTable data={data.byTask} configs={configs} projectNames={names} agent={agentFilter} setAgent={setAgentFilter} openTask={openTask} />
           )
         ) : null}
       </main>

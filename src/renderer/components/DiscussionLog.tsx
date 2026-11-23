@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Who } from '../useNames'
+import { Who, useMentionDisplay } from '../useNames'
+import { decorateMentions } from '../mentionLogic'
 import type { QuestionVersion } from '@shared/discussionLog'
 import { defaultExpanded, editedVersionOf, isEntryExpanded, isUserAuthor, lineDiff, parseDiscussionBody, previewText, relativeTime, scrollTargetIndex, setAllOverrides } from '@shared/discussionLog'
 import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } from '@shared/discussionForm'
@@ -20,6 +21,7 @@ const manualToggles = new Map<string, Map<number, boolean>>()
 /** 讨论正文：问题陈述一张卡片（可折叠）+ 每条记录一张卡片，用户回复有不同底色；打开时滚到待回答的提问。 */
 export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: string; body: string; status: string; questionVersion?: number }): React.JSX.Element {
   const parsed = parseDiscussionBody(body)
+  const mentionDisplay = useMentionDisplay()
   const now = useNow()
   const targetRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
@@ -158,7 +160,7 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
             </header>
             {expanded ? (
               <div className="dcard-body entry-body">
-                <Markdown>{e.body === '' ? '（空）' : stripForm(e.body) || '（表单答复）'}</Markdown>
+                <Markdown>{e.body === '' ? '（空）' : user ? decorateMentions(stripForm(e.body), mentionDisplay) || '（表单答复）' : stripForm(e.body) || '（表单答复）'}</Markdown>
                 {formOf(entryFormKey(i), e.body)}
                 {editedVersionOf(e.body) !== undefined ? (
                   <button

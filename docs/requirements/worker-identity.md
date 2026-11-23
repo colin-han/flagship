@@ -63,3 +63,10 @@ Monitor（改名自早期的监视型会话叫法，代码、存储、界面、M
 - **MCP**：`monitor_create` / `monitor_list` / `monitor_get` / `monitor_update` / `monitor_delete`（参数 `monitor` 接受 `M-n`、显示名、内部名、会话名；不再保留旧工具名），`monitor_rename(monitor, displayName)` 与 `scheduler_update(id, name)` 仅 architect / task-manager 可改名。
 - **@**：输入框里 `@M-n` / `@S-n` 与原来的名字写法等价（消息交 architect 调整对象本身）；@ 列表的显示格式由 TK-294 调整。
 - 共享模块：`src/shared/monitorIdentity.ts`（`monitorRef` / `parseMonitorRef` / `resolveMonitor` / `assignMonitorIdentities`）与 `workerIdentity.ts` 里的 `validateDisplayName` / `dedupeDisplayNames`；迁移代码 `src/main/migrations/monitorRename.ts`（仓库里唯一允许出现旧名的地方）。
+
+## @ 列表与标签（TK-294）
+
+- 主入口 @ 列表统一显示 `{显示名} ({编号}) - {描述}`：worker / architect 为 `W-n`（描述 = 档位 · 状态），Monitor 为 `M-n`（描述 = summary），scheduler 为 `S-n`（描述 = cron 文字 · 任务标题），讨论 / 任务 / 阶段为 `D-n` / `TK-n` / `P-n`（显示名用标题，描述 = 状态）；infra 会话没有编号，写角色名与职责。可按显示名、编号、描述搜索。
+- 选中后输入框里插入文本标签 `@显示名 (编号)`（光标紧跟标签时退格整体删除）；**提交时序列化为 `@编号`**（`@W-1`、`@M-1`、`@S-2`），后端按编号解析收件人。用户手打 `@W-1` 同样识别。
+- 时间线 / 讨论 / 任务留言里渲染用户消息时，把 `@W-n` / `@M-n` / `@S-n` 显示成加粗的 `@显示名 (编号)`，显示名取当前值，改名后历史消息同步变化。
+- 成本面板「任务」页的 agent 筛选下拉显示 `显示名 (W-n)`。

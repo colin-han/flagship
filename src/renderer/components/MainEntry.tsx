@@ -1,5 +1,5 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
-import { Who } from '../useNames'
+import { Who, useMentionDisplay } from '../useNames'
 import { isWorker } from '@shared/roles'
 import { createContext, Fragment, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
@@ -32,7 +32,7 @@ import { TIMELINE_HIDDEN_KINDS } from '@shared/misdirectCheck'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
-import { applyMention, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
+import { applyMention, decorateMentions, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -159,8 +159,8 @@ function MentionPicker({
         >
           {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? null : <span className={`dot dot-${c.status}`} />}
           <span className="mention-role">{c.display ?? c.role}</span>
-          {c.ref ? <span className="worker-ref">{c.ref}</span> : null}
-          {c.summary ? <span className="mention-summary">{c.summary}</span> : null}
+          {c.ref && c.ref !== (c.display ?? c.role) ? <span className="worker-ref">({c.ref})</span> : null}
+          {c.summary ? <span className="mention-summary">- {c.summary}</span> : null}
         </div>
         </Fragment>
       ))}
@@ -269,6 +269,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   const sessions = useStore((s) => s.sessions)
   const monitors = useStore((s) => s.monitors)
   const monitorNames = monitors.map((w) => w.name)
+  const mentionDisplay = useMentionDisplay()
   const cls = kindClass(event.kind, level)
   const monitorAction = monitorEventAction(event, monitors)
   const reply = useContext(ReplyCtx)
@@ -338,7 +339,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         <QuestionCard event={event} />
       ) : event.kind === 'user_input' ? (
         <div className="event-md">
-          <Markdown>{event.text}</Markdown>
+          <Markdown>{decorateMentions(event.text, mentionDisplay)}</Markdown>
         </div>
       ) : event.kind === 'routed' ? (
         <div className="event-text">{event.text}</div>
@@ -459,6 +460,8 @@ export function MainEntry(): React.JSX.Element {
   // 已选定目标对象（一条消息只对应一个对象）：不能再 @ 会话，只能换选另一个对象
   const matches = trigger ? filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase') : candidates, trigger.query) : []
   const pickerOpen = trigger !== null
+  // 输入框里的标签（`@显示名 (编号)`）：退格整体删除，提交时序列化为 `@编号`
+  const tokens = useMemo(() => tokenTable(candidates), [candidates])
   const active = Math.min(activeIdx, Math.max(0, matches.length - 1))
 
   /**
@@ -485,7 +488,7 @@ export function MainEntry(): React.JSX.Element {
       restoreCaret(r.text, r.caret)
       return
     }
-    const r = applyMention(draft, caret, trigger, c.role)
+    const r = applyMention(draft, caret, trigger, mentionToken(c))
     setDraft(r.text)
     setCaret(r.caret)
     setActiveIdx(0)
@@ -697,8 +700,8 @@ export function MainEntry(): React.JSX.Element {
   }
 
   async function submit(): Promise<void> {
-    const text = draft.trim()
-    if (!text || sending) return
+    const text = serializeMentions(draft.trim(), tokens)
+    if (!draft.trim() || sending) return
     setSending(true)
     setSendError(null)
     try {
@@ -865,6 +868,18 @@ export function MainEntry(): React.JSX.Element {
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.key === 'Backspace' && !e.metaKey && !e.altKey && !e.ctrlKey) {
+                const ta = e.currentTarget
+                const hit = ta.selectionStart === ta.selectionEnd ? tokenBeforeCaret(draft, ta.selectionStart, tokens.keys()) : null
+                if (hit) {
+                  e.preventDefault()
+                  const next = draft.slice(0, hit.start) + draft.slice(hit.end)
+                  changeDraft(next)
+                  setCaret(hit.start)
+                  restoreCaret(next, hit.start)
+                  return
+                }
+              }
               multilineHint.noteKey(composerKeyOf(e), draft)
               const action = composerKeyAction(composerKeyOf(e), pickerOpen, draft)
               if (pickerOpen) {
