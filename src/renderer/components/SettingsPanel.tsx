@@ -9,8 +9,8 @@ import { RemoteSettings } from './RemoteSettings'
 import { ModelProfilesSection } from './ModelProfilesSection'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
-import { ITEMS, SECTIONS, activeSectionIndex, dirtyFields, isLongHint, matchItemIds, visibleSections, type SectionId, type SettingItem } from '../settingsLayout'
-import { buildPatch, connectionResultText, contextModelsToText, EFFECT_LABEL, isSecretOverwriteError, formOf, parseContextModels, parsePrices, parseProfileText, pricesToText, profileToText, secretStatus, secretWrites, splitPastedSecrets, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
+import { ITEMS, MODELS_TABS, SECTIONS, SETTINGS_PAGE_KEY, dirtyFields, dirtySections, isLongHint, matchItemIds, pageLabel, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
+import { buildPatch, connectionResultText, contextModelsToText, EFFECT_LABEL, foreignKeys, isSecretOverwriteError, formOf, mergeScoped, scopedEntries, parseContextModels, parsePrices, parseProfileText, pricesToText, profileToText, secretStatus, secretWrites, splitPastedSecrets, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 
 function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Element | null {
   if (!kind) return null
@@ -40,7 +40,7 @@ function Field({ id, effect, error, extra, children }: { id: string; effect?: Se
   const m = metaOf(id)
   const hint = [m.hint, extra].filter((t): t is string => Boolean(t)).join('；')
   return (
-    <label className="settings-row">
+    <label className="settings-row" data-setting-id={id}>
       <span className="settings-label">
         {m.label} <Effect kind={effect} />
       </span>
@@ -55,7 +55,7 @@ function Field({ id, effect, error, extra, children }: { id: string; effect?: Se
 function Check({ id, effect, checked, onChange }: { id: string; effect?: SettingEffect; checked: boolean; onChange(v: boolean): void }): React.JSX.Element {
   const m = metaOf(id)
   return (
-    <label className="settings-check">
+    <label className="settings-check" data-setting-id={id}>
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span className="settings-check-text">
         <span className="settings-check-label">
@@ -70,7 +70,7 @@ function Check({ id, effect, checked, onChange }: { id: string; effect?: Setting
 function Note({ id }: { id: string }): React.JSX.Element {
   const m = metaOf(id)
   return (
-    <p className="settings-note">
+    <p className="settings-note" data-setting-id={id}>
       <span className="settings-label">{m.label}</span> <span className="hint">{m.hint}</span>
     </p>
   )
@@ -193,7 +193,7 @@ function ProfileEditor({
     setError(null)
     try {
       await onSave(name ?? newName.trim(), parsed.profile)
-      // profile 已保存：再把填好的密钥值写进密钥库；失败时 profile 保留，提示在 profile 下重新填写（不显示底层错误）
+      // provider 已保存：再把填好的密钥值写进密钥库；失败时 provider 保留，提示在 provider 下重新填写（不显示底层错误）
       let secretFailed = false
       for (const [k, v] of secretWrites(parsed.profile.secretKeys, values)) {
         try {
@@ -208,7 +208,7 @@ function ProfileEditor({
         setNewName('')
         setText(profileToText({ set: {}, clear: [], secretKeys: [] }))
       }
-      if (secretFailed) setError('密钥未保存，请在 profile 下重新填写')
+      if (secretFailed) setError('密钥未保存，请在 provider 下重新填写')
     } catch (e) {
       setError(errMsg(e))
     } finally {
@@ -219,11 +219,14 @@ function ProfileEditor({
   return (
     <div className="profile-editor">
       {name === null ? (
-        <Row label="新 profile 名称" hint="小写字母开头，仅含小写字母、数字、连字符">
+        <Row label="新 provider 名称" hint="小写字母开头，仅含小写字母、数字、连字符">
           <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="例如 my-proxy" disabled={busy} />
         </Row>
       ) : (
-        <h4 className="mono">{name}</h4>
+        <div className="settings-own-head">
+          <h4 className="mono">{name}</h4>
+          <span className="tag tag-own" title="provider 的保存 / 删除立即写入，不经底部保存栏">独立保存</span>
+        </div>
       )}
       <Row label="设置值（每行 KEY=value，只放非敏感值）">
         <textarea rows={3} value={text.set} onChange={(e) => setText({ ...text, set: e.target.value })} disabled={busy} placeholder="ANTHROPIC_BASE_URL=https://…" />
@@ -266,7 +269,7 @@ function ProfileEditor({
                   autoComplete="off"
                   value={values[k] ?? ''}
                   onChange={(e) => setValues({ ...values, [k]: e.target.value })}
-                  placeholder={view.secretKeys.includes(k) ? '粘贴新值以替换（留空则不改）' : '粘贴密钥值，保存 profile 时加密存入钥匙串'}
+                  placeholder={view.secretKeys.includes(k) ? '粘贴新值以替换（留空则不改）' : '粘贴密钥值，保存 provider 时加密存入钥匙串'}
                   disabled={busy}
                   aria-label={`${k} 的密钥值`}
                 />
@@ -278,7 +281,7 @@ function ProfileEditor({
       {error ? <div className="form-error">{error}</div> : null}
       <div className="row actions">
         <button type="button" className="btn primary" disabled={busy || (name === null && newName.trim() === '')} onClick={() => void save()}>
-          {name === null ? '添加 profile' : '保存 profile'}
+          {name === null ? '添加 provider' : '保存 provider'}
         </button>
         {name !== null && onDelete ? (
           <button
@@ -302,33 +305,8 @@ function ProfileEditor({
   )
 }
 
-/** 新增自定义 profile：可套用"智谱 GLM"模板（端点二选一）。 */
-function NewProfile({ view, onSave }: { view: SettingsView; onSave(name: string, p: CustomModelProvider): Promise<void> }): React.JSX.Element {
-  const [template, setTemplate] = useState<{ key: number; name: string; profile: CustomModelProvider } | null>(null)
-  const applyGlmTemplate = (endpoint: GlmEndpoint): void => {
-    const taken = new Set(Object.keys(view.settings.modelProviders ?? {}))
-    const base = endpoint === 'cn' ? GLM_PROFILE_NAME : `${GLM_PROFILE_NAME}-intl`
-    setTemplate((t) => ({ key: (t?.key ?? 0) + 1, name: taken.has(base) ? '' : base, profile: glmProfileTemplate(endpoint) }))
-  }
-  return (
-    <>
-        <h4>新增自定义 profile</h4>
-        <div className="row">
-          <span className="hint">模板：</span>
-          {(Object.keys(GLM_ENDPOINTS) as GlmEndpoint[]).map((ep) => (
-            <button key={ep} type="button" className="btn" onClick={() => applyGlmTemplate(ep)}>
-              智谱 GLM · {GLM_ENDPOINTS[ep].label}
-            </button>
-          ))}
-        </div>
-        <Hint text="选模板会预填端点、模型映射（haiku / sonnet → glm-4.7，opus → glm-5.3-flash，fable → glm-5.3）和密钥变量名；保存后在 profile 下粘贴密钥即加密存入系统钥匙串。保存时顺带预填 glm 型号的 context 上限（取自智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在“模型 context 上限与价格”里改）。" />
-        <ProfileEditor key={template?.key ?? 0} name={null} initial={template?.profile ?? { set: {}, clear: [], secretKeys: [] }} initialName={template?.name} view={view} onSave={onSave} />
-    </>
-  )
-}
-
-/** 从 coser 导入 profile（TK-189）：列出 ~/.config/coser/profiles/*.toml，密钥值只写加密密钥库。 */
-function CoserImport(): React.JSX.Element | null {
+/** 从 coser 导入 provider（TK-189）：列出 ~/.config/coser/profiles/*.toml，密钥值只写加密密钥库。 */
+function CoserImport({ showEmpty = false }: { showEmpty?: boolean }): React.JSX.Element | null {
   const [list, setList] = useState<CoserProfileInfo[]>([])
   const [file, setFile] = useState('')
   const [name, setName] = useState('')
@@ -343,7 +321,14 @@ function CoserImport(): React.JSX.Element | null {
       })
       .catch(() => setList([]))
   }, [])
-  if (list.length === 0) return null
+  if (list.length === 0) {
+    return showEmpty ? (
+      <div className="settings-own coser-import">
+        <h4>从 coser 导入</h4>
+        <p className="hint">没有检测到 ~/.config/coser/profiles 下的配置。</p>
+      </div>
+    ) : null
+  }
   const picked = list.find((l) => l.file === file)
   const run = async (overwriteSecrets: boolean): Promise<void> => {
     setBusy(true)
@@ -364,12 +349,12 @@ function CoserImport(): React.JSX.Element | null {
     }
   }
   return (
-    <div className="settings-own coser-import">
+    <div className="settings-own coser-import" data-setting-id="coserImport">
       <div className="settings-own-head">
         <h4>从 coser 导入</h4>
         <span className="tag tag-own" title="导入立即写入，不经底部保存栏">独立保存</span>
       </div>
-      <Hint text={`检测到 ~/.config/coser/profiles 下的配置。导入时非敏感项进 profile；${picked?.secretKeys.length ? picked.secretKeys.join('、') : 'TOKEN / KEY / SECRET 类变量'}的值只加密写入密钥库，不会进设置、日志或界面。`} />
+      <Hint text={`检测到 ~/.config/coser/profiles 下的配置。导入时非敏感项进 provider；${picked?.secretKeys.length ? picked.secretKeys.join('、') : 'TOKEN / KEY / SECRET 类变量'}的值只加密写入密钥库，不会进设置、日志或界面。`} />
       <div className="row">
         <select value={file} onChange={(e) => setFile(e.target.value)} disabled={busy}>
           {list.map((l) => (
@@ -379,7 +364,7 @@ function CoserImport(): React.JSX.Element | null {
             </option>
           ))}
         </select>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={`profile 名称（默认 ${file}）`} disabled={busy} />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={`provider 名称（默认 ${file}）`} disabled={busy} />
         <button type="button" className="btn" disabled={busy || file === ''} onClick={() => void run(false)}>
           导入
         </button>
@@ -389,27 +374,37 @@ function CoserImport(): React.JSX.Element | null {
   )
 }
 
-/** 模型 context 上限与价格覆盖（D-31）：一行一个模型，保存后写 settings.json；空 = 恢复默认。 */
-function ModelLimits({ view }: { view: SettingsView }): React.JSX.Element {
-  const ctxText = contextModelsToText(view.settings.contextWindow?.models)
-  const priceText = pricesToText(view.settings.costPrices)
+/**
+ * 模型 context 上限与价格覆盖（D-31）：一行一个模型，保存后写 settings.json；空 = 恢复默认。
+ * D-53：按 Model Provider 归属——provider 卡片里只显示 / 编辑属于它的模型（模型映射里出现的模型名），owner=null 是不属于任何 provider 的「其他模型」。
+ */
+function ModelLimits({ view, owner }: { view: SettingsView; owner: string | null }): React.JSX.Element {
+  const providers = view.settings.modelProviders ?? {}
+  const scopedCtx = scopedEntries(view.settings.contextWindow?.models, owner, providers)
+  const scopedPrices = scopedEntries(view.settings.costPrices, owner, providers)
+  const ctxText = contextModelsToText(scopedCtx)
+  const priceText = pricesToText(scopedPrices)
   const [ctx, setCtx] = useState(ctxText)
   const [prices, setPrices] = useState(priceText)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const dirty = ctx !== ctxText || prices !== priceText
+  const mismatch = (keys: string[]): string => `模型 ${keys.join('、')} ${owner ? `不在 ${owner} 的模型映射里` : '属于某个 Model Provider 的模型映射'}，请在${owner ? '对应' : '该 provider 的'}卡片里编辑`
   const save = async (): Promise<void> => {
     const c = parseContextModels(ctx)
     if ('error' in c) return setMsg({ ok: false, text: c.error })
-    const p = parsePrices(prices, view.settings.costPrices)
+    const p = parsePrices(prices, scopedPrices)
     if ('error' in p) return setMsg({ ok: false, text: p.error })
+    const bad = [...foreignKeys(c.models, owner, providers), ...foreignKeys(p.prices, owner, providers)]
+    if (bad.length > 0) return setMsg({ ok: false, text: mismatch([...new Set(bad)]) })
     setBusy(true)
     setMsg(null)
     try {
       const rest = { ...view.settings.contextWindow }
       delete rest.models
-      const next = c.models ? { ...rest, models: c.models } : rest
-      await window.flagship.updateSettings({ contextWindow: Object.keys(next).length > 0 ? next : null, costPrices: p.prices ?? null })
+      const models = mergeScoped(view.settings.contextWindow?.models, c.models, owner, providers)
+      const next = models ? { ...rest, models } : rest
+      await window.flagship.updateSettings({ contextWindow: Object.keys(next).length > 0 ? next : null, costPrices: mergeScoped(view.settings.costPrices, p.prices, owner, providers) ?? null })
       setMsg({ ok: true, text: '已保存' })
     } catch (e) {
       setMsg({ ok: false, text: errMsg(e) })
@@ -418,16 +413,17 @@ function ModelLimits({ view }: { view: SettingsView }): React.JSX.Element {
     }
   }
   return (
-    <div className="settings-own">
+    <div className="settings-own" data-setting-id={owner === null ? 'modelLimits' : undefined} data-testid={owner === null ? 'model-limits-others' : `model-limits-${owner}`}>
       <div className="settings-own-head">
-        <h4>模型 context 上限与价格</h4> <Effect kind={view.effects.contextWindow} /> <Effect kind={view.effects.costPrices} />
+        <h4>{owner === null ? '其他模型的 context 上限与价格' : 'context 上限与价格'}</h4> <Effect kind={view.effects.contextWindow} /> <Effect kind={view.effects.costPrices} />
         <span className="tag tag-own" title="本块有自己的保存按钮，不经底部保存栏">独立保存</span>
       </div>
+      {owner === null ? <p className="hint">不属于任何 Model Provider 的模型（如官方模型）；各 provider 的模型在它自己的卡片里。</p> : null}
       <Row label="context 上限" hint="每行 模型前缀 = token 数，可写 200k / 1m；会话启动时注入，用于自动压缩与占用显示">
-        <textarea className="mono" rows={4} value={ctx} onChange={(e) => setCtx(e.target.value)} placeholder="glm-4.7 = 200k" />
+        <textarea className="mono" rows={3} value={ctx} onChange={(e) => setCtx(e.target.value)} placeholder="glm-4.7 = 200k" />
       </Row>
       <Row label="价格覆盖" hint="每行 模型 = 输入 输出 [缓存写 缓存读] [USD|CNY]，每百万 token；覆盖内置价目表">
-        <textarea className="mono" rows={4} value={prices} onChange={(e) => setPrices(e.target.value)} placeholder="glm-5.3 = 8 28 0 2 CNY" />
+        <textarea className="mono" rows={3} value={prices} onChange={(e) => setPrices(e.target.value)} placeholder="glm-5.3 = 8 28 0 2 CNY" />
       </Row>
       <div className="row actions">
         <button type="button" className="btn primary" disabled={busy || !dirty} onClick={() => void save()}>
@@ -438,6 +434,71 @@ function ModelLimits({ view }: { view: SettingsView }): React.JSX.Element {
     </div>
   )
 }
+
+/** 模型页「Model Provider」标签（D-53）：顶部三个入口 + 每个 provider 一张卡片（配置 / 密钥 / 测试连接 / 该 provider 模型的 context 与价格）+ 其他模型。 */
+function ProviderTab({ view, eff, onSave, onDelete }: { view: SettingsView; eff(k: string): SettingEffect | undefined; onSave(name: string, p: CustomModelProvider): Promise<void>; onDelete(name: string): Promise<void> }): React.JSX.Element {
+  const [creating, setCreating] = useState<{ key: number; name: string; profile: CustomModelProvider } | null>(null)
+  const [coser, setCoser] = useState(false)
+  const providers = view.settings.modelProviders ?? {}
+  const customNames = Object.keys(providers).sort()
+  const blankProvider: CustomModelProvider = { set: {}, clear: [], secretKeys: [] }
+  const openNew = (name: string, profile: CustomModelProvider): void => setCreating((c) => ({ key: (c?.key ?? 0) + 1, name, profile }))
+  const applyGlmTemplate = (endpoint: GlmEndpoint): void => {
+    const base = endpoint === 'cn' ? GLM_PROFILE_NAME : `${GLM_PROFILE_NAME}-intl`
+    openNew(Object.hasOwn(providers, base) ? '' : base, glmProfileTemplate(endpoint))
+  }
+  return (
+    <>
+      <div className="row provider-toolbar" data-setting-id="modelProviders">
+        <button type="button" className="btn primary" onClick={() => openNew('', blankProvider)} data-testid="provider-new">
+          新增 provider
+        </button>
+        {(Object.keys(GLM_ENDPOINTS) as GlmEndpoint[]).map((ep) => (
+          <button key={ep} type="button" className="btn" onClick={() => applyGlmTemplate(ep)}>
+            套用 GLM 模板 · {GLM_ENDPOINTS[ep].label}
+          </button>
+        ))}
+        <button type="button" className="btn" aria-pressed={coser} onClick={() => setCoser(!coser)}>
+          从 coser 导入
+        </button>
+        <Effect kind={eff('modelProviders')} />
+      </div>
+      <p className="hint">内置：{view.builtinProfiles.join('、')}（不可修改）。自定义 provider 可在新增 / 修改 worker 与 Model Profile 槽位里选用。</p>
+      <div className="settings-own" data-setting-id="secrets">
+        <div className="settings-own-head">
+          <h4>密钥状态</h4>
+        </div>
+        <Hint text="token 类变量不要写进设置：把变量名列在 provider 的“密钥变量”里，在对应 provider 卡片下粘贴值即可——值经系统钥匙串（safeStorage）加密保存，界面不回显。" />
+        <p className="hint">已配置的键：{view.secretKeys.length > 0 ? view.secretKeys.join('、') : '（无）'}</p>
+        {view.secretStorageAvailable ? null : <p className="field-error">系统密钥加密当前不可用，暂时无法保存密钥。</p>}
+      </div>
+      {coser ? <CoserImport showEmpty /> : null}
+      {creating ? (
+        <div className="settings-own provider-card" data-testid="provider-new-card">
+          <div className="settings-own-head">
+            <h4>新增 provider</h4>
+            <span className="tag tag-own" title="provider 的保存 / 删除立即写入，不经底部保存栏">独立保存</span>
+            <button type="button" className="btn" onClick={() => setCreating(null)}>
+              收起
+            </button>
+          </div>
+          {creating.name !== '' || creating.profile.secretKeys.length > 0 ? <Hint text="模板已预填端点、模型映射和密钥变量名；保存后在卡片里粘贴密钥即加密存入系统钥匙串。保存时顺带预填 glm 型号的 context 上限（智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在 provider 卡片里改）。" /> : null}
+          <ProfileEditor key={creating.key} name={null} initial={creating.profile} initialName={creating.name} view={view} onSave={onSave} />
+        </div>
+      ) : null}
+      {customNames.map((n) => (
+        <div key={n} className="settings-own provider-card" data-testid={`provider-card-${n}`}>
+          <ProfileEditor name={n} initial={providers[n]} view={view} onSave={onSave} onDelete={() => onDelete(n)} />
+          <ModelLimits key={`${n}:${JSON.stringify([view.settings.contextWindow, view.settings.costPrices, providerSig(providers)])}`} view={view} owner={n} />
+        </div>
+      ))}
+      <ModelLimits key={`others:${JSON.stringify([view.settings.contextWindow, view.settings.costPrices, providerSig(providers)])}`} view={view} owner={null} />
+    </>
+  )
+}
+
+/** 影响限额归属的部分（provider 名 + 模型映射），用来在变化时重置各卡片里的编辑框。 */
+const providerSig = (providers: Readonly<Record<string, CustomModelProvider>>): string[] => Object.keys(providers).sort().map((n) => `${n}:${Object.keys(providers[n].set).filter((k) => k.endsWith('MODEL')).map((k) => providers[n].set[k]).join(',')}`)
 
 export function SettingsPanel(): React.JSX.Element {
   const view = useStore((s) => s.settings)
@@ -451,7 +512,11 @@ export function SettingsPanel(): React.JSX.Element {
   const [errors, setErrors] = useState<Partial<Record<string, string>>>({})
   const [saved, setSaved] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [active, setActive] = useState<SectionId>('general')
+  const restored = useMemo(() => restorePage(() => window.sessionStorage.getItem(SETTINGS_PAGE_KEY)), [])
+  const [active, setActive] = useState<SectionId>(restored.section)
+  const [tab, setTab] = useState<ModelsTab>(restored.tab)
+  const flashRef = useRef<string | null>(null)
+  const [thresholdsOpen, setThresholdsOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
@@ -463,8 +528,34 @@ export function SettingsPanel(): React.JSX.Element {
   const dirty = view !== null && form !== null && JSON.stringify(formOf(view)) !== JSON.stringify(form)
   const blockingProps = useRestartBlocker('app-settings', dirty || saving)
   const matched = useMemo(() => matchItemIds(query), [query])
-  const sections = useMemo(() => visibleSections(matched), [matched])
+  const matchedSections = useMemo(() => visibleSections(matched), [matched])
   const searching = query.trim() !== ''
+  // 分页（D-53）：一次只渲染当前分区；搜索时显示跨页的结果列表
+  const sections: SectionId[] = searching ? [] : [active]
+
+  // 当前页记在本窗口（sessionStorage 不可用时静默忽略，下次回到第一页）
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(SETTINGS_PAGE_KEY, `${active}:${tab}`)
+    } catch {
+      /* 存储不可用：不记住 */
+    }
+  }, [active, tab])
+  // 换页回到顶部
+  useEffect(() => {
+    contentRef.current?.scrollTo?.({ top: 0 })
+  }, [active, tab])
+  // 从搜索结果跳转后：滚到并高亮对应设置项
+  useEffect(() => {
+    const id = flashRef.current
+    if (id === null || searching) return
+    flashRef.current = null
+    const el = contentRef.current?.querySelector<HTMLElement>(`[data-setting-id="${id}"]`)
+    if (!el) return
+    el.scrollIntoView?.({ block: 'center' })
+    el.classList.add('settings-flash')
+    window.setTimeout(() => el.classList.remove('settings-flash'), 1800)
+  }, [searching, active, tab])
 
   // ⌘F：设置页打开期间聚焦搜索框
   useEffect(() => {
@@ -479,23 +570,16 @@ export function SettingsPanel(): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
-  // 滚动联动：按各分区顶部位置高亮左侧导航
-  const syncActive = (): void => {
-    const box = contentRef.current
-    if (!box) return
-    const tops = SECTIONS.map((s) => (sections.includes(s.id) ? (box.querySelector<HTMLElement>(`#settings-sec-${s.id}`)?.offsetTop ?? null) : null))
-    const i = activeSectionIndex(tops, box.scrollTop)
-    setActive(SECTIONS[i].id)
-  }
-  useEffect(syncActive, [sections])
-
   const goSection = (id: SectionId): void => {
-    const box = contentRef.current
-    const el = box?.querySelector<HTMLElement>(`#settings-sec-${id}`)
-    if (!box || !el) return
-    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    box.scrollTo({ top: el.offsetTop - 4, behavior: reduce ? 'auto' : 'smooth' })
     setActive(id)
+    setQuery('')
+  }
+  const jumpTo = (it: SettingItem): void => {
+    setActive(it.section)
+    if (it.tab) setTab(it.tab)
+    if (it.group === 'thresholds') setThresholdsOpen(true)
+    setQuery('')
+    flashRef.current = it.id
   }
 
   const save = async (patch: SettingsPatch): Promise<void> => {
@@ -529,8 +613,10 @@ export function SettingsPanel(): React.JSX.Element {
   }
   const eff = (k: string): SettingEffect | undefined => view.effects[k]
   const d = view.defaults
-  const show = (id: string): boolean => matched.has(id)
-  const dirtyCount = dirtyFields(formOf(view), form).length
+  const show = (id: string): boolean => !searching || matched.has(id)
+  const dirtyList = dirtyFields(formOf(view), form)
+  const dirtyCount = dirtyList.length
+  const dirtyPages = dirtySections(dirtyList)
 
   const submit = async (): Promise<void> => {
     const { patch, errors: errs } = buildPatch(view, form)
@@ -564,7 +650,6 @@ export function SettingsPanel(): React.JSX.Element {
     await window.flagship.updateSettings({ modelProviders: Object.keys(rest).length > 0 ? rest : null })
   }
 
-  const customNames = Object.keys(view.settings.modelProviders ?? {}).sort()
   const thresholdIds = ITEMS.filter((i) => i.group === 'thresholds' && show(i.id))
   const blank = (v: string | number): string => `留空 = ${v}`
 
@@ -595,21 +680,50 @@ export function SettingsPanel(): React.JSX.Element {
 
       <div className="settings-body">
         <nav className="settings-nav" aria-label="设置分区">
-          {SECTIONS.filter((s) => sections.includes(s.id)).map((s) => (
-            <button key={s.id} type="button" className={`settings-nav-item${active === s.id ? ' active' : ''}`} aria-current={active === s.id ? 'true' : undefined} onClick={() => goSection(s.id)}>
+          {SECTIONS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`settings-nav-item${active === s.id && !searching ? ' active' : ''}${searching && matchedSections.includes(s.id) ? ' matched' : ''}`}
+              aria-current={active === s.id && !searching ? 'page' : undefined}
+              onClick={() => goSection(s.id)}
+            >
               {s.title}
+              {dirtyPages.has(s.id) ? <span className="settings-nav-dot" role="img" aria-label="有未保存的修改" title="有未保存的修改" /> : null}
             </button>
           ))}
         </nav>
 
-        <div className="settings-content" ref={contentRef} onScroll={syncActive}>
-          {sections.length === 0 ? (
-            <p className="empty-hint settings-empty">
-              没有匹配“{query.trim()}”的设置项。
-              <button type="button" className="btn" onClick={() => setQuery('')}>
-                清除搜索
-              </button>
-            </p>
+        <div className="settings-content" ref={contentRef}>
+          {searching ? (
+            matchedSections.length === 0 ? (
+              <p className="empty-hint settings-empty">
+                没有匹配“{query.trim()}”的设置项。
+                <button type="button" className="btn" onClick={() => setQuery('')}>
+                  清除搜索
+                </button>
+              </p>
+            ) : (
+              <ul className="settings-results" aria-label="搜索结果">
+                {ITEMS.filter((i) => matched.has(i.id) && i.group !== 'thresholds').map((it) => (
+                  <li key={it.id}>
+                    <button type="button" className="settings-result" onClick={() => jumpTo(it)} data-testid="settings-result">
+                      <span className="settings-result-label">{it.label}</span>
+                      <span className="tag">{pageLabel(it)}</span>
+                      {it.hint ? <span className="hint settings-result-hint">{it.hint}</span> : null}
+                    </button>
+                  </li>
+                ))}
+                {ITEMS.some((i) => matched.has(i.id) && i.group === 'thresholds') ? (
+                  <li>
+                    <button type="button" className="settings-result" onClick={() => jumpTo(ITEMS.find((i) => matched.has(i.id) && i.group === 'thresholds') as SettingItem)} data-testid="settings-result">
+                      <span className="settings-result-label">巡检阈值（{ITEMS.filter((i) => matched.has(i.id) && i.group === 'thresholds').length} 项）</span>
+                      <span className="tag">任务与巡检</span>
+                    </button>
+                  </li>
+                ) : null}
+              </ul>
+            )
           ) : null}
 
           <SectionBlock on={sections} id="general">
@@ -624,37 +738,25 @@ export function SettingsPanel(): React.JSX.Element {
           </SectionBlock>
 
           <SectionBlock on={sections} id="models">
-            {show('defaultModel') ? (
-              <Field id="defaultModel" effect={eff('defaultModel')} error={errors['defaultModel']} extra={blank(d.defaultModel)}>
-                <input value={form.defaultModel} onChange={(e) => patchForm({ defaultModel: e.target.value })} placeholder={d.defaultModel} />
-              </Field>
-            ) : null}
-            {show('modelProviders') ? (
-              <div className="settings-own">
-                <div className="settings-own-head">
-                  <h4>Model Provider</h4> <Effect kind={eff('modelProviders')} />
-                  <span className="tag tag-own" title="profile 的保存 / 删除立即写入，不经底部保存栏">独立保存</span>
+            <div className="settings-tabs" role="tablist" aria-label="模型页">
+              {MODELS_TABS.map((t) => (
+                <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`settings-tab${tab === t.id ? ' active' : ''}`} onClick={() => setTab(t.id)} data-testid={`models-tab-${t.id}`}>
+                  {t.title}
+                </button>
+              ))}
+            </div>
+            {tab === 'provider' ? (
+              <ProviderTab view={view} eff={eff} onSave={saveProfile} onDelete={deleteProfile} />
+            ) : (
+              <>
+                <Field id="defaultModel" effect={eff('defaultModel')} error={errors['defaultModel']} extra={blank(d.defaultModel)}>
+                  <input value={form.defaultModel} onChange={(e) => patchForm({ defaultModel: e.target.value })} placeholder={d.defaultModel} />
+                </Field>
+                <div data-setting-id="modelProfiles">
+                  <ModelProfilesSection view={view} />
                 </div>
-                <p className="hint">内置：{view.builtinProfiles.join('、')}（不可修改）。自定义 profile 可在新增 / 修改 worker 时选用。</p>
-                {customNames.map((n) => (
-                  <ProfileEditor key={n} name={n} initial={view.settings.modelProviders?.[n] ?? { set: {}, clear: [], secretKeys: [] }} view={view} onSave={saveProfile} onDelete={() => deleteProfile(n)} />
-                ))}
-                <NewProfile view={view} onSave={saveProfile} />
-              </div>
-            ) : null}
-            {show('modelProfiles') ? <ModelProfilesSection view={view} /> : null}
-            {show('secrets') ? (
-              <div className="settings-own">
-                <div className="settings-own-head">
-                  <h4>密钥状态</h4>
-                </div>
-                <Hint text="token 类变量不要写进设置：把变量名列在 profile 的“密钥变量”里，在对应 profile 下粘贴值即可——值经系统钥匙串（safeStorage）加密保存，界面不回显。" />
-                <p className="hint">已配置的键：{view.secretKeys.length > 0 ? view.secretKeys.join('、') : '（无）'}</p>
-                {view.secretStorageAvailable ? null : <p className="field-error">系统密钥加密当前不可用，暂时无法保存密钥。</p>}
-              </div>
-            ) : null}
-            {show('coserImport') ? <CoserImport /> : null}
-            {show('modelLimits') ? <ModelLimits key={JSON.stringify([view.settings.contextWindow, view.settings.costPrices])} view={view} /> : null}
+              </>
+            )}
           </SectionBlock>
 
           <SectionBlock on={sections} id="sessions">
@@ -680,7 +782,7 @@ export function SettingsPanel(): React.JSX.Element {
             ) : null}
             {show('watchdogEnabled') ? <Check id="watchdogEnabled" effect={eff('watchdog')} checked={form.watchdogEnabled} onChange={(v) => patchForm({ watchdogEnabled: v })} /> : null}
             {thresholdIds.length > 0 ? (
-              <details className="settings-thresholds" key={searching ? 'search' : 'normal'} open={searching}>
+              <details className="settings-thresholds" open={thresholdsOpen} onToggle={(e) => setThresholdsOpen(e.currentTarget.open)}>
                 <summary>
                   阈值 <span className="hint">（{thresholdIds.length} 项，留空 = 默认值）</span>
                 </summary>
@@ -792,7 +894,7 @@ function SigningStatus(): React.JSX.Element {
   const signing = useStore((s) => s.signing)
   const meta = metaOf('signing')
   return (
-    <div className="settings-row" data-testid="signing-status">
+    <div className="settings-row" data-testid="signing-status" data-setting-id="signing">
       <span className="settings-label">{meta.label}</span>
       <Hint text={meta.hint ?? ''} />
       <div className="hint">{signing ? signingLabel(signing) : '读取中…'}</div>
@@ -811,7 +913,7 @@ function ExecStats(): React.JSX.Element {
       .catch(() => undefined)
   }
   return (
-    <div className="exec-stats settings-row">
+    <div className="exec-stats settings-row" data-setting-id="execStats">
       <span className="settings-label">{metaOf('execStats').label}</span>
       <Hint text={metaOf('execStats').hint ?? ''} />
       <div className="row">

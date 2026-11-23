@@ -1011,3 +1011,23 @@ button, select, textarea { font: inherit; color: inherit; }
 .task-changes .stat-del { color: #cf222e; }
 
 .wait-done { color: var(--text-dim); text-decoration: line-through; opacity: 0.7; }
+
+/* 设置页分页（D-53）：导航小圆点、搜索结果列表、模型页标签、provider 卡片、跳转后高亮 */
+.settings-nav-item { position: relative; }
+.settings-nav-item.matched { color: var(--text); }
+.settings-nav-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
+.settings-results { list-style: none; margin: 0; padding: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+.settings-result { width: 100%; text-align: left; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; background: none; border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; color: var(--text); cursor: pointer; font: inherit; }
+.settings-result:hover { background: var(--bg-hover); }
+.settings-result:focus-visible { outline: 2px solid var(--accent); }
+.settings-result-label { font-weight: 600; }
+.settings-result-hint { flex-basis: 100%; }
+.settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.settings-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-dim); padding: 8px 14px; cursor: pointer; font: inherit; }
+.settings-tab:hover { color: var(--text); }
+.settings-tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.settings-tab:focus-visible { outline: 2px solid var(--accent); }
+.provider-toolbar { flex-wrap: wrap; align-items: center; gap: 8px; }
+.provider-card { gap: 10px; }
+.settings-flash { animation: settings-flash 1.8s ease-out; }
+@keyframes settings-flash { 0%, 40% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }

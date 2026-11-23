@@ -4,6 +4,13 @@ import { WATCHDOG_FIELDS, type SettingsForm } from './settingsLogic'
 
 export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'advanced'
 
+/** 模型页内的两个标签（D-53）：Model Provider（卡片）/ Model Profile。 */
+export type ModelsTab = 'provider' | 'profile'
+export const MODELS_TABS: ReadonlyArray<{ id: ModelsTab; title: string }> = [
+  { id: 'provider', title: 'Model Provider' },
+  { id: 'profile', title: 'Model Profile' }
+]
+
 export interface SettingSection {
   id: SectionId
   title: string
@@ -11,7 +18,7 @@ export interface SettingSection {
 
 export const SECTIONS: readonly SettingSection[] = [
   { id: 'general', title: '通用' },
-  { id: 'models', title: '模型与密钥' },
+  { id: 'models', title: '模型' },
   { id: 'sessions', title: '会话' },
   { id: 'tasks', title: '任务与巡检' },
   { id: 'release', title: '更新与发布' },
@@ -33,6 +40,8 @@ export interface SettingItem {
   keys: string[]
   /** 额外搜索词 */
   words?: string[]
+  /** 模型页内所在标签（仅 models 分区的项有） */
+  tab?: ModelsTab
   /** 归入「阈值」子组（默认折叠） */
   group?: 'thresholds'
 }
@@ -53,12 +62,12 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '暂停到这么久之后才开始的任务，不计入未完成；留空 = 2', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
   { id: 'theme', section: 'general', label: '主题', hint: '当前跟随系统，暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
 
-  { id: 'defaultModel', section: 'models', label: '默认模型', hint: '新增 worker 时预选', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
-  { id: 'modelProfiles', section: 'models', label: '模型 Profile', hint: '全局多组模型配置，项目引用后一键切换多会话模型；会话可绑定槽位或写死模型', fields: [], keys: ['modelProfiles'], words: ['模型 Profile', '槽位', '切换模型', 'worker-high', '跟随'] },
-  { id: 'modelProviders', section: 'models', label: 'Model Provider', hint: '内置与自定义 profile；新增 / 修改 worker 时选用，可套用智谱 GLM 模板', fields: [], keys: ['modelProviders'], words: ['profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
-  { id: 'secrets', section: 'models', label: '密钥状态', hint: 'token 类变量加密存入系统钥匙串，界面不回显', fields: [], keys: ['secretKeys', 'safeStorage'], words: ['token', 'key', '钥匙串', 'API'] },
-  { id: 'coserImport', section: 'models', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
-  { id: 'modelLimits', section: 'models', label: '模型 context 上限与价格', hint: '一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },
+  { id: 'defaultModel', section: 'models', tab: 'profile', label: '默认模型', hint: '新增 worker 时预选', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
+  { id: 'modelProfiles', section: 'models', tab: 'profile', label: '模型 Profile', hint: '全局多组模型配置，项目引用后一键切换多会话模型；会话可绑定槽位或写死模型', fields: [], keys: ['modelProfiles'], words: ['模型 Profile', '槽位', '切换模型', 'worker-high', '跟随'] },
+  { id: 'modelProviders', section: 'models', tab: 'provider', label: 'Model Provider', hint: '每个 provider 一张卡片：端点与模型映射、密钥、测试连接、context 上限与价格；新增 / 修改 worker 时选用，可套用智谱 GLM 模板', fields: [], keys: ['modelProviders'], words: ['provider', '供应商', 'profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
+  { id: 'secrets', section: 'models', tab: 'provider', label: '密钥状态', hint: 'token 类变量加密存入系统钥匙串，界面不回显', fields: [], keys: ['secretKeys', 'safeStorage'], words: ['token', 'key', '钥匙串', 'API'] },
+  { id: 'coserImport', section: 'models', tab: 'provider', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
+  { id: 'modelLimits', section: 'models', tab: 'provider', label: 'context 上限与价格', hint: '在各 Model Provider 卡片里按模型编辑，一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },
 
   { id: 'autoRestartStaleSessions', section: 'sessions', label: '空闲时自动重启过期会话', hint: '提示词已更新的会话，空闲 ≥ 1 分钟且 2 分钟内没人在其终端键入时自动重启；关闭后保留「需重启」提示与手动重启入口', fields: ['autoRestartStaleSessions'], keys: ['autoRestartStaleSessions'] },
   { id: 'backgroundStatusLine', section: 'sessions', label: '后台会话显示状态栏', hint: '默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到', fields: ['backgroundStatusLine'], keys: ['backgroundStatusLine'], words: ['statusline'] },
@@ -126,12 +135,34 @@ export function dirtyFields(base: SettingsForm, cur: SettingsForm): string[] {
   return out
 }
 
-/** 滚动联动：给定各分区顶部相对内容区的位置（按分区顺序）与当前滚动位置，返回应高亮的分区下标（取顶部已越过 offset 线的最后一个，至少 0）；跳过 null（被搜索隐藏的分区）。 */
-export function activeSectionIndex(tops: ReadonlyArray<number | null>, scrollTop: number, offset = 32): number {
-  let active = tops.findIndex((t) => t !== null)
-  if (active < 0) return 0
-  tops.forEach((t, i) => {
-    if (t !== null && t <= scrollTop + offset) active = i
-  })
-  return active
+/** 有未保存改动的分区（用于导航上的小圆点）：按字段 → 设置项 → 分区归属。 */
+export function dirtySections(dirty: readonly string[], items: readonly SettingItem[] = ITEMS): Set<SectionId> {
+  const out = new Set<SectionId>()
+  for (const f of dirty) {
+    const it = items.find((i) => i.fields.includes(f))
+    if (it) out.add(it.section)
+  }
+  return out
+}
+
+/** 搜索结果注明的「所属页」：分区标题，模型页再带标签名。 */
+export function pageLabel(item: SettingItem): string {
+  const sec = SECTIONS.find((s) => s.id === item.section)?.title ?? item.section
+  const tab = item.tab ? MODELS_TABS.find((t) => t.id === item.tab)?.title : undefined
+  return tab ? `${sec} › ${tab}` : sec
+}
+
+/** 当前窗口记住的设置页（sessionStorage 不可用 / 值不合法时回到第一页）。 */
+export const SETTINGS_PAGE_KEY = 'flagship.settings.page'
+export function restorePage(read: () => string | null): { section: SectionId; tab: ModelsTab } {
+  let raw: string | null
+  try {
+    raw = read()
+  } catch {
+    raw = null
+  }
+  const [sec, tab] = (raw ?? '').split(':')
+  const section = SECTIONS.find((s) => s.id === sec)?.id ?? SECTIONS[0].id
+  const t = MODELS_TABS.find((x) => x.id === tab)?.id ?? 'provider'
+  return { section, tab: t }
 }
