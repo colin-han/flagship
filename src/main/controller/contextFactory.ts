@@ -133,7 +133,12 @@ export class ContextFactory {
       isReady: () => this.h.readyOrAttach(triageName),
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e),
-      wake: () => this.h.wakeSession(ctx, triageName)
+      wake: () => this.h.wakeSession(ctx, triageName),
+      // 没能立即写出的消息落盘（TK-296）：限额 / 休眠期间排队的用户输入，app 重启后不丢
+      persist: {
+        add: (e) => void ctx.pending.add({ session: triageName, ...e }),
+        remove: (key) => void ctx.pending.remove(triageName, key)
+      }
     })
     // 登录流程：先占位，ctx 建好后用闭包引用（回调只会在 ctx 初始化完成后触发）。
     const login = new LoginFlow({

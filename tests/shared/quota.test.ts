@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseQuotaError, quotaBadgeText, quotaResetText, quotaResumeAt, QUOTA_RESUME_DELAY_MS, QUOTA_RETRY_MS } from '../../src/shared/quota'
+import { parseQuotaError, quotaBadgeText, quotaQueuedText,quotaResetText, quotaResumeAt, QUOTA_RESUME_DELAY_MS, QUOTA_RETRY_MS } from '../../src/shared/quota'
 
 // 北京时间 2026-11-20 10:00 = UTC 02:00
 const NOW = Date.UTC(2026, 10, 20, 2, 0, 0)
@@ -77,5 +77,7 @@ describe('展示与恢复时间', () => {
     expect(quotaResetText(new Date(2026, 10, 25, 9, 0).getTime(), now)).toBe('11-25 09:00')
     expect(quotaBadgeText({ resetAt: d.getTime() }, now)).toBe('限额中 · 14:10 重置')
     expect(quotaBadgeText({}, now)).toBe('限额中 · 重置时间未知')
+    expect(quotaQueuedText({ resetAt: d.getTime() }, now)).toBe('排队中 · 预计 14:10 恢复（额度重置）')
+    expect(quotaQueuedText({}, now)).toBe('排队中 · 额度恢复后补送（重置时间未知）')
   })
 })

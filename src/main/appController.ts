@@ -604,6 +604,7 @@ export class AppController {
   saveAttachment(...a: Parameters<UserInputService['saveAttachment']>): ReturnType<UserInputService['saveAttachment']> { return this.userInput.saveAttachment(...a) }
   readAttachment(...a: Parameters<UserInputService['readAttachment']>): ReturnType<UserInputService['readAttachment']> { return this.userInput.readAttachment(...a) }
   startUndeliveredChecks(...a: Parameters<UserInputService['startUndeliveredChecks']>): ReturnType<UserInputService['startUndeliveredChecks']> { return this.userInput.startUndeliveredChecks(...a) }
+  requeueUnroutedInputs(...a: Parameters<UserInputService['requeueUnrouted']>): ReturnType<UserInputService['requeueUnrouted']> { return this.userInput.requeueUnrouted(...a) }
   checkUndelivered(...a: Parameters<UserInputService['checkUndelivered']>): ReturnType<UserInputService['checkUndelivered']> { return this.userInput.checkUndelivered(...a) }
   resendInput(...a: Parameters<UserInputService['resendInput']>): ReturnType<UserInputService['resendInput']> { return this.userInput.resendInput(...a) }
   readClaudeMemory(...a: Parameters<MemoryOpsService['readClaudeMemory']>): ReturnType<MemoryOpsService['readClaudeMemory']> { return this.memories.readClaudeMemory(...a) }

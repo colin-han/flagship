@@ -3253,7 +3253,7 @@ describe('待投递注入持久化 (TK-140)', () => {
   const pendingFile = (): string => join(paths.projectDir('alpha'), 'pending-injections.json')
   const pendingKeys = async (): Promise<string[]> => {
     try {
-      return (JSON.parse(await readFile(pendingFile(), 'utf8')) as { key: string }[]).map((e) => e.key)
+      return (JSON.parse(await readFile(pendingFile(), 'utf8')) as { key: string }[]).map((e) => e.key).filter((k) => !k.startsWith('bridge:')) // triage 桥队列（TK-296）不在本组关心范围
     } catch {
       return []
     }
@@ -3542,5 +3542,143 @@ describe('模型 Profile（TK-278）', () => {
     await controller.sessionAction(1, 'reviewer', 'restart')
     expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined()
     expect((await controller.listEvents(1)).some((e) => e.text.includes('会话 alpha-reviewer：Profile 性能组 的槽位 triage 引用的 Model Provider gone 不存在，已回退到默认模型 sonnet + claude-official'))).toBe(true)
+  })
+})
+
+describe('triage 限额：用户输入排队与补送（TK-296）', () => {
+  const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:')).map((w) => w.slice('bg-alpha-triage:'.length))
+  const MIN = 60_000
+  const LIMIT_TEXT = "You've hit your 5-hour limit · resets 2:10pm (Asia/Shanghai)"
+  let q: ReturnType<typeof manualClock>
+  /** 哪个会话（角色名）的 transcript 末尾出现了限额错误（用例控制） */
+  let errorOf: { role: string; at: string } | undefined
+
+  const nowAt = (offsetMs = 0): string => new Date(q.now() + offsetMs).toISOString()
+  const pollSessions = (c: ProjectContextT): Promise<void> => (c.sessions as unknown as { pollOnce: () => Promise<void> }).pollOnce()
+  const alerts = async (): Promise<number[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.inputSeq !== undefined).map((e) => e.inputSeq as number)
+  const ctxOf = (): ProjectContextT => {
+    const c = controller.contexts.get('alpha')
+    if (!c) throw new Error('项目未加载')
+    return c
+  }
+
+  /** 以注入时钟新建控制器并打开 alpha；quota 持久化在数据目录里，换控制器等同 app 重启。 */
+  async function boot(): Promise<ProjectContextT> {
+    await controller.disposeAsync()
+    controller = makeController({
+      quotaClock: { now: q.now, setTimer: q.setTimer, clearTimer: q.clearTimer },
+      readApiError: async (_cwd, sessionId) => (errorOf && sessionId.includes(errorOf.role) ? { text: LIMIT_TEXT, at: errorOf.at, error: 'rate_limit' } : undefined)
+    })
+    await controller.openProject(1, 'alpha')
+    return ctxOf()
+  }
+
+  /** 终端就绪（bracketed paste）：attach 建立后才能写入。 */
+  async function triageReady(): Promise<void> {
+    await waitFor(() => expect(ptyData.has('bg-alpha-triage')).toBe(true))
+    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
+  }
+
+  /** 推进到额度重置：triage 被唤醒、轮询转 idle、终端就绪。 */
+  async function resetAndWakeTriage(): Promise<void> {
+    const lim = controller.quota.engine.limitOf('official')
+    if (!lim) throw new Error('没有限额')
+    errorOf = undefined
+    q.advance(lim.resumeAt - q.now() + 1000)
+    await waitFor(() => expect(started.map((x) => x.name)).toContain('alpha-triage'))
+    await waitFor(async () => {
+      await pollSessions(ctxOf())
+      expect(ctxOf().sessions.list().find((r) => r.role === 'triage')?.status).toBe('idle')
+    })
+    await triageReady()
+  }
+
+  beforeEach(() => {
+    q = manualClock(Date.parse('2026-11-20T04:00:00Z'))
+    errorOf = undefined
+  })
+
+  it('A 休眠 + 限额：3 条消息排队、不唤醒 triage、不误报未送达；重置后按序补送', async () => {
+    const ctx = await boot()
+    errorOf = { role: 'architect', at: nowAt(-60_000) } // architect 撞限额，引擎把同账号会话（含 triage）全部休眠
+    await controller.quota.scan()
+    expect(controller.quota.engine.limitOf('official')).toBeDefined()
+    expect(ctx.sessions.list().find((r) => r.role === 'triage')?.status).toBe('dormant')
+    started.length = 0
+    ptyWrites.length = 0
+    for (const t of ['一', '二', '三']) await controller.sendUserInput(1, `消息${t}`)
+    expect(started).toEqual([]) // 限额期间不唤醒
+    expect(triageWrites()).toEqual([])
+    expect(ctx.bridge.pending).toBe(3)
+    // 排队期间不告警「未送达」（即使超过 2 分钟）
+    await controller.checkUndelivered(Date.now() + 5 * MIN)
+    expect(await alerts()).toEqual([])
+    // 重置后唤醒 triage，3 条按原顺序写出
+    await resetAndWakeTriage()
+    await waitFor(() => expect(triageWrites()).toHaveLength(3))
+    expect(triageWrites().map((w) => /消息(.)/.exec(w)?.[1])).toEqual(['一', '二', '三'])
+    expect(ctx.bridge.pending).toBe(0)
+    // 刚补送、triage 还没来得及转发：不告警；2 分钟后仍无转发才告警
+    await controller.checkUndelivered(Date.now() + 30_000)
+    expect(await alerts()).toEqual([])
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    expect((await alerts()).length).toBe(3)
+  })
+
+  it('B 运行中 + 限额：刚写给 triage 还没转发的输入被「吃掉」，休眠时重新入队，重置后补送；已转发的不重发', async () => {
+    const ctx = await boot()
+    await controller.sendUserInput(1, '已经转发的')
+    await triageReady()
+    await waitFor(() => expect(triageWrites()).toHaveLength(1))
+    const routedSeq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq as number
+    await ctx.events.append({ actor: 'alpha-triage', kind: 'routed', inputSeq: routedSeq, ref: 'alpha-architect', text: '转发给 architect' })
+    await controller.sendUserInput(1, '写进终端后撞限额')
+    await waitFor(() => expect(triageWrites()).toHaveLength(2))
+    // triage 自己撞限额
+    q.advance(5000)
+    errorOf = { role: 'triage', at: nowAt(-1000) }
+    await controller.quota.scan()
+    expect(ctx.sessions.list().find((r) => r.role === 'triage')?.status).toBe('dormant')
+    expect(ctx.bridge.pending).toBe(1) // 只有没转发的那条
+    ptyWrites.length = 0
+    await resetAndWakeTriage()
+    await waitFor(() => expect(triageWrites()).toHaveLength(1))
+    expect(triageWrites()[0]).toContain('写进终端后撞限额')
+    expect(triageWrites()[0]).not.toContain('已经转发的')
+  })
+
+  it('C app 重启：限额期间排队的消息落盘，重启后按序补送；重复重发不产生第二份', async () => {
+    let ctx = await boot()
+    errorOf = { role: 'architect', at: nowAt(-60_000) }
+    await controller.quota.scan()
+    for (const t of ['一', '二', '三']) await controller.sendUserInput(1, `消息${t}`)
+    expect(ctx.bridge.pending).toBe(3)
+    await waitFor(async () => expect(JSON.parse(await readFile(join(paths.projectDir('alpha'), 'pending-injections.json'), 'utf8'))).toHaveLength(3))
+    // 重启：新控制器恢复落盘的队列与限额状态
+    ptyWrites.length = 0
+    started.length = 0
+    ctx = await boot()
+    await waitFor(() => expect(ctx.bridge.pending).toBe(3))
+    await controller.quota.scan() // 恢复持久化的限额与定时
+    expect(controller.quota.engine.limitOf('official')).toBeDefined()
+    expect(triageWrites()).toEqual([])
+    // 重启后用户对其中一条点「重新发送」：不会多出一份
+    const first = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    await controller.resendInput(1, first?.seq as number)
+    expect(ctx.bridge.pending).toBe(3)
+    await resetAndWakeTriage()
+    await waitFor(() => expect(triageWrites()).toHaveLength(3))
+    expect(triageWrites().map((w) => /消息(.)/.exec(w)?.[1])).toEqual(['一', '二', '三'])
+    await waitFor(async () => expect(JSON.parse(await readFile(join(paths.projectDir('alpha'), 'pending-injections.json'), 'utf8'))).toHaveLength(0))
+  })
+
+  it('没有限额时行为不变：triage 空闲时写出；超过 2 分钟没转发照常告警', async () => {
+    await boot()
+    await controller.sendUserInput(1, '普通消息')
+    await triageReady()
+    await waitFor(() => expect(triageWrites()).toHaveLength(1))
+    expect(await alerts()).toEqual([])
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    expect((await alerts()).length).toBe(1)
   })
 })
