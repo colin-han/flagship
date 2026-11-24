@@ -6,6 +6,7 @@ import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibe
 import type { CreateProjectResult } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
 import { parseKeywordText } from '@shared/crossProject'
+import { defaultSlotOfRole, MIGRATION_DEFAULT_PROFILE } from '@shared/workerIdentity'
 import type { PreflightFixId, PreflightItem, PreflightLevel } from '@shared/projectPreflight'
 
 /** 与主进程 projectStore 的 slug 规则一致，仅用于即时反馈。 */
@@ -24,10 +25,13 @@ export interface NewProjectFormValues {
   worktreeRoot: string
   /** 创建 worktree 后执行的初始化命令（选填，空表示不配置） */
   worktreeSetup?: string
-  /** 角色 → 模型；缺省沿用默认会话配置。 */
-  models: Record<string, string>
-  /** 引用的模型 Profile（TK-278，选填，空 = 不使用） */
+  /** 引用的模型 Profile（TK-298 起必选；空串 = 还没选，表单按 {@link defaultProfileName} 取默认） */
   modelProfile?: string
+}
+
+/** 新项目默认引用的 Profile：`Claude Official` 存在就用它，否则第一个；一个都没有返回 undefined。 */
+export function defaultProfileName(names: readonly string[]): string | undefined {
+  return names.includes(MIGRATION_DEFAULT_PROFILE) ? MIGRATION_DEFAULT_PROFILE : names[0]
 }
 
 /** 名称 → slug：小写 ASCII，非字母数字转 '-'，合并并去掉首尾 '-'，须以字母开头，最长 31。 */
@@ -53,7 +57,11 @@ export function buildProjectConfig(form: NewProjectFormValues, baseSessions: Ses
     worktreeRoot: form.worktreeRoot.trim(),
     ...(form.worktreeSetup?.trim() ? { worktreeSetup: { command: form.worktreeSetup.trim() } } : {}),
     ...(form.modelProfile?.trim() ? { modelProfile: form.modelProfile.trim() } : {}),
-    sessions: baseSessions.map((s) => ({ ...s, model: form.models[s.role] ?? s.model }))
+    // 会话全部绑定槽位（TK-298）：写死的 model / modelProvider 保持默认值，只作槽位无法解析时的回退；显示名与编号由主进程按槽位生成
+    sessions: baseSessions.map((s) => {
+      const slot = form.modelProfile?.trim() ? defaultSlotOfRole(s.role) : undefined
+      return slot ? { ...s, profileSlot: slot } : { ...s }
+    })
   }
 }
 
@@ -69,6 +77,7 @@ export function missingReason(form: NewProjectFormValues): string | null {
   if (form.repoPath.trim() === '') return '请填写仓库路径'
   if (form.mainBranch.trim() === '') return '请填写主工作分支'
   if (form.worktreeRoot.trim() === '') return '请填写 worktree 根目录'
+  if ((form.modelProfile ?? '').trim() === '') return '请先在设置页创建模型 Profile'
   return null
 }
 

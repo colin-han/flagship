@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
+import { fillMissingIdentities } from '../../src/shared/workerIdentity'
 import { NEW_PROJECT_HASH } from '../../src/shared/startupIntent'
-import { applyStartupIntent, buildProjectConfig, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { applyStartupIntent, buildProjectConfig, defaultProfileName, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
@@ -17,28 +18,73 @@ const form = {
   mainBranch: 'develop',
   goal: '# 目标',
   worktreeRoot: '/repo/flagship-worktrees',
-  models: { triage: 'haiku', architect: 'opus', 'worker-1': 'opus', reviewer: 'sonnet' }
+  modelProfile: 'Claude Official'
 }
 
 describe('buildProjectConfig', () => {
-  it('maps models onto default sessions', () => {
+  it('保留默认会话的模型与 provider（只作回退），全部绑定槽位（TK-298）', () => {
     const cfg = buildProjectConfig(form, defaults)
     expect(cfg.sessions.map((s) => [s.role, s.model])).toEqual([
       ['triage', 'haiku'],
       ['architect', 'opus'],
-      ['worker-1', 'opus'],
+      ['worker-1', 'sonnet'],
       ['reviewer', 'sonnet']
     ])
     expect(cfg.sessions.every((s) => s.modelProvider === 'claude-official')).toBe(true)
     expect(cfg.sessions.map((s) => s.cwd)).toEqual(['repo', 'worktree', 'worktree', 'integration'])
-    expect(cfg).toMatchObject({ slug: 'flagship', name: 'Flagship', repoPath: '/repo/flagship', mainBranch: 'develop' })
+    expect(cfg.sessions.map((s) => [s.role, s.profileSlot])).toEqual([
+      ['triage', 'triage'],
+      ['architect', 'plan'],
+      ['worker-1', 'worker-high'],
+      ['reviewer', 'reviewer']
+    ])
+    expect(cfg).toMatchObject({ slug: 'flagship', name: 'Flagship', repoPath: '/repo/flagship', mainBranch: 'develop', modelProfile: 'Claude Official' })
   })
 
-  it('keeps default model when none chosen and trims text fields', () => {
-    const cfg = buildProjectConfig({ ...form, name: ' X ', mainBranch: ' main ', models: {} }, defaults)
+  it('完整默认会话的槽位：task-manager → triage，worker-2/3 → middle，worker-4 → low', () => {
+    const all: SessionConfig[] = ['triage', 'architect', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'reviewer', 'task-manager'].map((role) => ({ role, model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }))
+    expect(buildProjectConfig(form, all).sessions.map((s) => `${s.role}:${s.profileSlot}`)).toEqual([
+      'triage:triage',
+      'architect:plan',
+      'worker-1:worker-high',
+      'worker-2:worker-middle',
+      'worker-3:worker-middle',
+      'worker-4:worker-low',
+      'reviewer:reviewer',
+      'task-manager:triage'
+    ])
+  })
+
+  it('trims text fields；没有 Profile 时不绑定槽位', () => {
+    const cfg = buildProjectConfig({ ...form, name: ' X ', mainBranch: ' main ', modelProfile: '' }, defaults)
     expect(cfg.name).toBe('X')
     expect(cfg.mainBranch).toBe('main')
     expect(cfg.sessions[1].model).toBe('opus')
+    expect(cfg.sessions.some((s) => s.profileSlot !== undefined)).toBe(false)
+    expect(cfg.modelProfile).toBeUndefined()
+  })
+})
+
+describe('新项目的会话编号与显示名（TK-298）', () => {
+  it('绑定槽位后 fillMissingIdentities 生成 W-0 Architect、W-H-1、W-M-1、W-M-2、W-L-1', () => {
+    const all: SessionConfig[] = ['triage', 'architect', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'reviewer', 'task-manager'].map((role) => ({ role, model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }))
+    const cfg = buildProjectConfig(form, all)
+    const { sessions } = fillMissingIdentities(cfg)
+    expect(sessions.filter((x) => x.workerId !== undefined).map((x) => `${x.role}=W-${x.workerId}（${x.displayName}）`)).toEqual([
+      'architect=W-0（Architect）',
+      'worker-1=W-1（W-H-1）',
+      'worker-2=W-2（W-M-1）',
+      'worker-3=W-3（W-M-2）',
+      'worker-4=W-4（W-L-1）'
+    ])
+  })
+})
+
+describe('defaultProfileName', () => {
+  it('Claude Official 存在就用它，否则第一个，都没有返回 undefined', () => {
+    expect(defaultProfileName(['GLM', 'Claude Official'])).toBe('Claude Official')
+    expect(defaultProfileName(['GLM', 'Other'])).toBe('GLM')
+    expect(defaultProfileName([])).toBeUndefined()
   })
 })
 
@@ -77,6 +123,7 @@ describe('missingReason', () => {
     expect(missingReason({ ...form, name: '' })).toMatch(/名称/)
     expect(missingReason({ ...form, slug: '' })).toMatch(/slug/)
     expect(missingReason({ ...form, repoPath: ' ' })).toMatch(/仓库/)
+    expect(missingReason({ ...form, modelProfile: '' })).toMatch(/Profile/)
   })
 })
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PreflightItem } from '../../src/shared/projectPreflight'
 import { preflightBlockReason, preflightRequestOf, selectedFixes, type NewProjectFormValues } from '../../src/renderer/newProjectLogic'
 
-const form = (p: Partial<NewProjectFormValues> = {}): NewProjectFormValues => ({ name: 'X', slug: 'x', repoPath: '/r', mainBranch: 'develop', goal: '', worktreeRoot: '/w', models: {}, ...p })
+const form = (p: Partial<NewProjectFormValues> = {}): NewProjectFormValues => ({ name: 'X', slug: 'x', repoPath: '/r', mainBranch: 'develop', goal: '', worktreeRoot: '/w', ...p })
 
 describe('预检表单逻辑', () => {
   it('路径为空 / 非绝对路径时不预检', () => {
