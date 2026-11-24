@@ -127,6 +127,34 @@ test('主入口发送消息：时间线出现用户气泡', async () => {
   await window.screenshot({ path: screenshotPath('02-main-entry-send') })
 })
 
+test('开始输入通知主进程预唤醒（TK-295）：草稿空 → 非空触发一次，继续输入不重复，清空后再输入再次触发', async () => {
+  const window = await ensureAlpha()
+  const ta = window.locator('.composer textarea')
+  await ta.fill('')
+  // 包一层主进程的 IPC 处理函数计数（节流在主进程，这里只验证渲染进程的触发时机；claude 为 stub，不会真的拉会话）
+  await cur().electronApp.evaluate(({ ipcMain }) => {
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
+    const ch = 'flagship:userTyping'
+    const orig = handlers.get(ch)
+    if (!orig) throw new Error('userTyping 未注册')
+    const g = globalThis as unknown as { __typing?: number }
+    g.__typing = 0
+    handlers.set(ch, (...a) => {
+      g.__typing = (g.__typing ?? 0) + 1
+      return orig(...a)
+    })
+  })
+  const count = (): Promise<number> => cur().electronApp.evaluate(() => (globalThis as unknown as { __typing?: number }).__typing ?? 0)
+  await ta.pressSequentially('开始')
+  await expect.poll(count).toBe(1)
+  await ta.pressSequentially('输入')
+  await expect.poll(count).toBe(1)
+  await ta.fill('')
+  await ta.fill('粘贴的一段文本') // 整段写入等同粘贴：也算开始输入
+  await expect.poll(count).toBe(2)
+  await ta.fill('')
+})
+
 test('@ 指名会话：候选列表选择后发送，出现待确认角标', async () => {
   const window = await ensureAlpha()
   const ta = window.locator('.composer textarea')

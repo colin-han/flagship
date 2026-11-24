@@ -105,6 +105,8 @@ export interface FlagshipApi {
   saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
   /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
   readAttachment(path: string): Promise<string>
+  /** 用户开始输入（草稿从空变非空）：主进程预唤醒休眠中的 triage / architect / task-manager（TK-295；节流在主进程） */
+  userTyping(): Promise<void>
   /** 复制的文件在磁盘上的绝对路径（Electron webUtils.getPathForFile）；剪贴板里的截图等没有路径，返回空串 */
   pathForFile(file: File): string
   /** 重新发送一条没有被转发（未送达）的用户输入；已有转发记录的拒绝。 */
