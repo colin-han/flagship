@@ -32,7 +32,18 @@ export interface TriageBridgeOptions {
   onError?: (e: unknown) => void
   /** triage 休眠（空闲被守护进程回收）时唤醒它；唤醒后 flush 再次写出（TK-125） */
   wake?: () => void
+  /**
+   * 没能立即写出的消息落盘（TK-296）：限额 / 休眠 / 离线期间排队的用户输入，app 重启后由 restore 取回、不丢；写出后删除。
+   * key 形如 `bridge:<n>`，与收件人是 triage 的 SessionInjector 条目共用同一个存储（以前缀区分）。
+   */
+  persist?: { add: (e: { key: string; text: string; createdAt: number }) => void; remove: (key: string) => void }
+  now?: () => number
 }
+
+/** 落盘条目的 key 前缀（与 SessionInjector 的 enqueueOnce key 区分）。 */
+export const BRIDGE_KEY_PREFIX = 'bridge:'
+/** 记住"刚写给 triage"的输入这么久（未送达检测据此给它留出转发时间）。 */
+const WRITTEN_KEEP_MS = 10 * 60_000
 
 /**
  * app 唯一的注入点：把用户输入和 app 事件写入 triage 的 PTY。
@@ -40,7 +51,10 @@ export interface TriageBridgeOptions {
  * 由 main 在会话状态变化时调用 flush() 按序写出。
  */
 export class TriageBridge {
-  private readonly queue: { text: string; seq?: number }[] = []
+  private readonly queue: { text: string; seq?: number; /** 已落盘时的 key */ key?: string }[] = []
+  /** 用户输入 seq → 最近一次写给 triage 的时间 */
+  private readonly written = new Map<number, number>()
+  private counter = 0
   private flushing = false
 
   constructor(private readonly opts: TriageBridgeOptions) {}
@@ -48,6 +62,39 @@ export class TriageBridge {
   /** 排队中还没写出的消息数。 */
   get pending(): number {
     return this.queue.length
+  }
+
+  /** 排队中还没写出的用户输入编号（TK-296：未送达检测与界面「排队中」据此判断）。 */
+  queuedSeqs(): Set<number> {
+    return new Set(this.queue.flatMap((q) => (q.seq === undefined ? [] : [q.seq])))
+  }
+
+  /** 该用户输入最近一次写给 triage 的时间（epoch ms）；没写过或已过保留期返回 undefined。 */
+  writtenAt(seq: number): number | undefined {
+    const t = this.written.get(seq)
+    if (t === undefined) return undefined
+    if (this.now() - t > WRITTEN_KEEP_MS) {
+      this.written.delete(seq)
+      return undefined
+    }
+    return t
+  }
+
+  /** 启动时把落盘的待投递消息按原顺序放回队列（不重复落盘），并尝试写出（triage 休眠会触发唤醒）。 */
+  restore(entry: { key: string; text: string }): void {
+    if (this.queue.some((q) => q.key === entry.key)) return
+    const seq = /^\[input #(\d+)\]/.exec(entry.text)?.[1]
+    // 同一编号的输入已在队列里（启动前用户已重发）：丢弃落盘的那份，避免 triage 收到重复消息
+    if (seq !== undefined && this.queue.some((q) => q.seq === Number(seq))) {
+      this.opts.persist?.remove(entry.key)
+      return
+    }
+    this.queue.push({ text: entry.text, ...(seq !== undefined ? { seq: Number(seq) } : {}), key: entry.key })
+    this.flush()
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)()
   }
 
   /**
@@ -102,7 +149,9 @@ export class TriageBridge {
           }
           return
         }
-        this.queue.shift()
+        const done = this.queue.shift()
+        if (done?.seq !== undefined) this.written.set(done.seq, this.now())
+        if (done?.key) this.opts.persist?.remove(done.key)
       }
     } finally {
       this.flushing = false
@@ -110,7 +159,13 @@ export class TriageBridge {
   }
 
   private enqueue(text: string, seq?: number): void {
-    this.queue.push({ text: sanitizeInput(text), seq })
+    const entry: (typeof this.queue)[number] = { text: sanitizeInput(text), seq }
+    this.queue.push(entry)
     this.flush()
+    // 没能立即写出（triage 休眠 / 限额 / 离线 / 终端未就绪）：落盘，app 重启后也不丢
+    if (this.opts.persist && this.queue.includes(entry) && entry.key === undefined) {
+      entry.key = `${BRIDGE_KEY_PREFIX}${this.now()}-${++this.counter}-${Math.random().toString(36).slice(2, 8)}` // 随机后缀：重启后计数器归零，避免与落盘的旧条目撞 key
+      this.opts.persist.add({ key: entry.key, text: entry.text, createdAt: this.now() })
+    }
   }
 }

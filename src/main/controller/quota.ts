@@ -13,7 +13,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** QuotaService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type QuotaServiceHost = Pick<AppController, 'contexts' | 'deps' | 'injectorFor' | 'overview'>
+export type QuotaServiceHost = Pick<AppController, 'contexts' | 'deps' | 'injectorFor' | 'overview' | 'requeueUnroutedInputs'>
 
 /** token 限额（TK-224）的 app 侧：把 {@link QuotaEngine} 接到各项目的会话 / 看板 / 注入队列 / 事件时间线。 */
 export class QuotaService {
@@ -51,7 +51,13 @@ export class QuotaService {
       save: (f) => writeFileAtomic(file, JSON.stringify(f, null, 2) + '\n', { mode: 0o600 }),
       targets: () => this.targets(),
       readError: (t) => (t.sessionId && t.cwd ? readError(t.cwd, t.sessionId) : Promise.resolve(undefined)),
-      hibernate: async (t, reason) => (await ctxOf(t.slug)?.sessions.hibernate(t.role, reason, { force: true })) === true,
+      hibernate: async (t, reason) => {
+        const ctx = ctxOf(t.slug)
+        const ok = (await ctx?.sessions.hibernate(t.role, reason, { force: true })) === true
+        // triage 因限额休眠（TK-296）：刚写给它、还没转发的用户输入被「吃掉」了，重新入队，额度恢复后补送
+        if (ok && ctx && t.name === ctx.triageName) await h.requeueUnroutedInputs(ctx).catch((e: unknown) => console.error('[限额] 重新入队未转发的用户输入失败：', errMsg(e)))
+        return ok
+      },
       wake: (t) => {
         ctxOf(t.slug)?.sessions.wake(t.role).catch((e: unknown) => console.error(`[限额] 唤醒 ${t.name} 失败：`, errMsg(e)))
       },

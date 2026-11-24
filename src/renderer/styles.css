@@ -372,6 +372,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .question-meta { display: flex; gap: 8px; align-items: center; color: var(--text-dim); font-size: 12px; }
 
 .route-badge.undelivered { color: var(--red); border-color: var(--red); }
+.route-badge.queued { color: var(--text-dim); border-color: var(--border); border-style: dashed; }
 
 /* 任务详情：打回卡片与审查意见 */
 .drawer-rejection { padding: 8px 12px; border-bottom: 1px solid var(--border); }

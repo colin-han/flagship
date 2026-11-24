@@ -287,3 +287,69 @@ describe('TriageBridge：triage 休眠时先唤醒（TK-125）', () => {
     expect(unwrap(writes[0])).toBe('[input #1]\n你好')
   })
 })
+
+describe('TriageBridge：排队消息落盘与恢复（TK-296）', () => {
+  function persistSetup(initial: SessionStatus = 'dormant') {
+    let status: SessionStatus = initial
+    let t = 1000
+    const writes: string[] = []
+    const stored = new Map<string, { text: string; createdAt: number }>()
+    const bridge = new TriageBridge({
+      write: (_n, text) => void writes.push(text),
+      triageName: 'flagship-triage',
+      getStatus: () => status,
+      now: () => t,
+      persist: { add: (e) => void stored.set(e.key, { text: e.text, createdAt: e.createdAt }), remove: (key) => void stored.delete(key) }
+    })
+    return { bridge, writes, stored, setStatus: (s: SessionStatus) => (status = s), tick: (ms: number) => (t += ms) }
+  }
+
+  it('立即写出的消息不落盘；排队的落盘，写出后删除；按入队顺序写出', () => {
+    const { bridge, writes, stored, setStatus } = persistSetup('idle')
+    bridge.userInput('立即写出', 1)
+    expect(writes).toHaveLength(1)
+    expect(stored.size).toBe(0)
+    setStatus('dormant')
+    bridge.userInput('排队一', 2)
+    bridge.userInput('排队二', 3)
+    bridge.discussionReplied(d1, '回复内容')
+    expect(stored.size).toBe(3)
+    expect([...stored.keys()].every((k) => k.startsWith('bridge:'))).toBe(true)
+    setStatus('idle')
+    bridge.flush()
+    expect(writes.slice(1).map(unwrap)).toEqual(['[input #2]\n排队一', '[input #3]\n排队二', expect.stringContaining('用户回复了 D-1')])
+    expect(stored.size).toBe(0)
+  })
+
+  it('app 重启：从落盘内容恢复到新实例，按原顺序补送；已重发的同编号输入不重复', () => {
+    const first = persistSetup('dormant')
+    first.bridge.userInput('甲', 1)
+    first.bridge.userInput('乙', 2)
+    const saved = [...first.stored].map(([key, v]) => ({ key, text: v.text }))
+    expect(saved).toHaveLength(2)
+
+    const second = persistSetup('dormant')
+    second.bridge.userInput('乙', 2) // 重启后用户先点了"重新发送"
+    for (const e of saved) second.bridge.restore(e)
+    expect(second.bridge.pending).toBe(2) // 乙只有一份
+    expect(second.bridge.queuedSeqs()).toEqual(new Set([1, 2]))
+    second.setStatus('idle')
+    second.bridge.flush()
+    expect(second.writes.map(unwrap).sort()).toEqual(['[input #1]\n甲', '[input #2]\n乙'])
+    expect(second.stored.size).toBe(0)
+  })
+
+  it('queuedSeqs 只含排队中的用户输入；writtenAt 记录写出时间，过了保留期返回 undefined', () => {
+    const { bridge, setStatus, tick } = persistSetup('dormant')
+    bridge.userInput('甲', 7)
+    bridge.discussionReplied(d1, 'x')
+    expect(bridge.queuedSeqs()).toEqual(new Set([7]))
+    expect(bridge.writtenAt(7)).toBeUndefined()
+    setStatus('idle')
+    bridge.flush()
+    expect(bridge.queuedSeqs().size).toBe(0)
+    expect(bridge.writtenAt(7)).toBe(1000)
+    tick(11 * 60_000)
+    expect(bridge.writtenAt(7)).toBeUndefined()
+  })
+})

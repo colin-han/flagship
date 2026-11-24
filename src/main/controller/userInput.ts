@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { join, resolve, sep } from 'node:path'
 import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
-import type { Attachment, ReplyTo } from '../../shared/types'
+import type { Attachment, FlagshipEvent, ReplyTo } from '../../shared/types'
 import { canComment, commentClosedReason } from '../../shared/comments'
 import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
@@ -12,6 +12,9 @@ import { canMoveInput, inputMovedNotice, movedInputs } from '../../shared/moveIn
 import { buildMisdirectEvent, type MisdirectDecisionKind, type MisdirectHit } from '../../shared/misdirectCheck'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
 import { UNDELIVERED_CHECK_MS, USER, APP_EVENT_ACTOR, errMsg } from './constants'
+
+/** 限额休眠 triage 时，只重新入队这段时间内发出的未转发输入（更早的由「未送达」告警与手动重发处理）。 */
+export const REQUEUE_WINDOW_MS = 30 * 60_000
 import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
@@ -281,7 +284,12 @@ export class UserInputService {
       for (const ctx of this.h.contexts.values()) {
         if (!ctx.activated) continue
         try {
+          const queued = ctx.bridge.queuedSeqs()
           for (const e of findUndelivered(await ctx.events.list(), now)) {
+            // 仍在 triage 的待投递队列里（限额 / 休眠 / 离线期间，TK-296），或刚写给 triage 还没来得及转发：不算未送达
+            if (queued.has(e.seq)) continue
+            const writtenAt = ctx.bridge.writtenAt(e.seq)
+            if (writtenAt !== undefined && now - writtenAt < UNDELIVERED_MS) continue
             await ctx.events.append({
               actor: APP_EVENT_ACTOR,
               kind: 'error',
@@ -307,8 +315,37 @@ export class UserInputService {
     if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
     if (movedInputs(events).has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已移到其他项目，不能重发`)
     await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
-    // 沿用发送时保存的收件人与调整对象（含回复并入的收件人）；旧事件没有 mentions 时重新解析
+    await this.reinject(ctx, input)
+  }
+
+  /** 沿用发送时保存的收件人与调整对象（含回复并入的收件人）；旧事件没有 mentions 时重新解析。同编号已在队列里则不重复入队。 */
+  private async reinject(ctx: ProjectContext, input: FlagshipEvent): Promise<void> {
     const parsed = input.mentions === undefined ? await this.mentionTargetsOf(ctx, input.text) : undefined
     ctx.bridge.userInput(withReplyPrefix(input.text, input.replyTo), input.seq, input.mentions ?? parsed?.recipients ?? [], input.attachments, input.projectConfirmed === true, input.configTargets ?? parsed?.configTargets ?? [])
+  }
+
+  /**
+   * triage 因账号限额被休眠时调用（TK-296）：最近 {@link REQUEUE_WINDOW_MS} 内发出、至今没有转发记录的用户输入，
+   * 要么刚写进 triage 终端就撞上限额、被它「吃掉」没处理，要么还在处理中被强制休眠——都重新放回待投递队列，额度重置唤醒 triage 后按原顺序补送。
+   * 不写 input_resent 事件（用户没有操作）；已在队列里的（同编号）不重复入队。返回重新入队的条数。
+   */
+  async requeueUnrouted(ctx: ProjectContext, now: number = Date.now()): Promise<number> {
+    const events = await ctx.events.list()
+    const { routes } = buildRouting(events)
+    const moved = movedInputs(events)
+    const lastResent = new Map<number, number>()
+    for (const e of events) if (e.kind === 'input_resent' && e.inputSeq !== undefined) lastResent.set(e.inputSeq, Date.parse(e.ts))
+    const queued = ctx.bridge.queuedSeqs()
+    let n = 0
+    for (const e of events) {
+      if (e.kind !== 'user_input' || routes.has(e.seq) || moved.has(e.seq) || queued.has(e.seq)) continue
+      if (e.targetRef !== undefined && e.mentions === undefined) continue // 直接投递到讨论 / 任务的消息不经 triage
+      const sentAt = Math.max(Date.parse(e.ts), lastResent.get(e.seq) ?? 0)
+      if (Number.isNaN(sentAt) || now - sentAt > REQUEUE_WINDOW_MS) continue
+      await this.reinject(ctx, e)
+      n++
+    }
+    if (n > 0) console.log(`[限额] triage 休眠：${n} 条已发出但未转发的用户输入重新入队，额度恢复后补送`)
+    return n
   }
 }
