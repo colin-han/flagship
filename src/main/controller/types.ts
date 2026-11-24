@@ -85,6 +85,8 @@ export interface WindowHost {
   openCostWindow?: () => void
   /** 打开（或聚焦）跨项目总览独立窗口（单例，不绑定项目，TK-252） */
   openOverviewWindow?: () => void
+  /** 新开一个窗口并直接进入新建项目表单（与 ⇧⌘N 相同，TK-299） */
+  openNewProjectWindow?: () => void
   /** 发系统通知；用户点击时调用 onClick */
   notify: (opts: { title: string; body: string; onClick: () => void }) => void
 }

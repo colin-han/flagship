@@ -75,6 +75,10 @@ export class WindowStateService {
     this.h.deps.host.openOverviewWindow?.()
   }
 
+  openNewProjectWindow(): void {
+    this.h.deps.host.openNewProjectWindow?.()
+  }
+
   setOverviewWindowGeometry(geometry: WindowGeometry): void {
     this.overviewGeo = geometry
     this.saveState()

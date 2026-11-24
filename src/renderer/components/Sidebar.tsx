@@ -972,7 +972,13 @@ export function Sidebar(): React.JSX.Element {
           成本面板
           <KbdHint keys={shortcutKeys('cost')} className="kbd-hint-inline" />
         </button>
-        <button type="button" className="btn" onClick={openNewProject}>
+        {/* 已打开项目的窗口：新开一个窗口直接进入新建项目表单（与 ⇧⌘N 相同），原窗口不变；空窗口仍在本窗口打开（TK-299） */}
+        <button
+          type="button"
+          className="btn"
+          title={currentSlug !== null ? '在新窗口中新建项目（⌘⇧N）' : '新建项目'}
+          onClick={() => (currentSlug !== null ? void window.flagship.openNewProjectWindow().catch(() => undefined) : openNewProject())}
+        >
           ＋ 新项目
         </button>
         <div className="app-version" title="版本号与构建提交">

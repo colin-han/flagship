@@ -67,12 +67,22 @@ function makeRepo(name: string, setup: (git: (...args: string[]) => string, dir:
   return { dir, git }
 }
 
-/** 打开新建项目表单：空态页的大按钮，或左栏底部的「＋ 新项目」。 */
-async function openNewProjectForm(page: Page): Promise<void> {
+/**
+ * 打开新建项目表单，返回承载表单的窗口：空态页的大按钮在本窗口打开；
+ * 已打开项目的窗口点左栏「＋ 新项目」会新开一个窗口直接进入表单（TK-299），此时返回新窗口。
+ */
+async function openNewProjectForm(page: Page): Promise<Page> {
   const emptyStateBtn = page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' })
-  if (await emptyStateBtn.isVisible().catch(() => false)) await emptyStateBtn.click()
-  else await page.locator('.sidebar-footer button', { hasText: '新项目' }).click()
-  await expect(page.locator('form.new-project')).toBeVisible()
+  if (await emptyStateBtn.isVisible().catch(() => false)) {
+    await emptyStateBtn.click()
+    await expect(page.locator('form.new-project')).toBeVisible()
+    return page
+  }
+  const opened = cur().electronApp.waitForEvent('window')
+  await page.locator('.sidebar-footer button', { hasText: '新项目' }).click()
+  const form = await opened
+  await expect(form.locator('form.new-project')).toBeVisible({ timeout: 30_000 })
+  return form
 }
 
 interface Case {
@@ -89,8 +99,7 @@ interface Case {
 
 /** 完整流程：填表 → 预检 → 一键补全 → 创建 → 会话启动 → 列表 / 总览 → 建任务。 */
 async function onboard(c: Case): Promise<void> {
-  const page = cur().window
-  await openNewProjectForm(page)
+  const page = await openNewProjectForm(cur().window)
   await page.locator('input[placeholder="例如 Flagship"]').fill(c.name)
   await page.locator('input[placeholder="/path/to/repo"]').fill(c.repo)
   await page.locator('label', { hasText: '主工作分支' }).locator('input').fill(c.mainBranch)
