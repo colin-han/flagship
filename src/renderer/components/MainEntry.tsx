@@ -1,5 +1,6 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
 import { Who, useMentionDisplay } from '../useNames'
+import { useTypingPing } from '../useTypingPing'
 import { isWorker } from '@shared/roles'
 import { createContext, Fragment, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
@@ -429,6 +430,7 @@ export function MainEntry(): React.JSX.Element {
   const clearDraft = useStore((s) => s.clearMainDraft)
   const loadDraftFor = useStore((s) => s.loadMainDraft)
   const draft = mainDraft.text
+  useTypingPing(draft)
   // 待发送的图片挂在输入框外面，文本里是 `[Image #n]` 占位符。
   const images = mainDraft.images
   const setDraft = (text: string): void => patchDraft(slug, { text })

@@ -3,15 +3,21 @@ import { hibernateBlockers } from '../project/hibernate'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
+import type { WindowId } from './types'
+import { isDisabledNow, PREWAKE_IGNORE_MS, PREWAKE_ROLES, PREWAKE_THROTTLE_MS } from '../project/prewake'
 
 /** HibernateService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type HibernateServiceHost = Pick<AppController, 'contexts' | 'interventions' | 'ptyHub' | 'releaser' | 'selfProject' | 'updater'>
+export type HibernateServiceHost = Pick<AppController, 'contexts' | 'injection' | 'interventions' | 'ptyHub' | 'quota' | 'releaser' | 'requireBound' | 'selfProject' | 'updater'>
 
 /** 项目空闲自动休眠（TK-133） */
 export class HibernateService {
   /** 各项目开始连续满足"空闲"条件的时间（TK-133）；条件被打破时移除 */
   private readonly hibernateIdleSince = new Map<string, number>()
   private checkingHibernate = false
+  /** 各项目上次「开始输入预唤醒」的时间（节流，TK-295） */
+  private readonly lastPreWake = new Map<string, number>()
+  /** 各项目被预唤醒的会话角色 → 唤醒时间：预唤醒的启动过程不算「有活」，不延长空闲计时（TK-295） */
+  private readonly preWoken = new Map<string, Map<string, number>>()
 
   private readonly h: HibernateServiceHost
 
@@ -44,13 +50,20 @@ export class HibernateService {
       return
     }
     const idleMin = hibernateIdleMin(ctx.cfg.autoHibernate)
-    const sessions = ctx.sessions.list()
+    const preWoken = this.preWoken.get(slug)
+    const ignored = (role: string): boolean => {
+      const at = preWoken?.get(role)
+      return at !== undefined && now - at < PREWAKE_IGNORE_MS
+    }
+    const all = ctx.sessions.list()
+    // 预唤醒的会话在启动 / 就绪阶段的状态（starting / busy）不阻止休眠，也不打断空闲计时
+    const sessions = all.filter((s) => !(ignored(s.role) && (s.status === 'starting' || s.status === 'busy')))
     const own = slug === this.h.selfProject
     const busyOperations: string[] = []
     if (own && this.h.releaser.state.phase === 'releasing') busyOperations.push('正在发布')
     if (own && this.h.updater.state.phase === 'building') busyOperations.push('正在构建自动更新')
     if (ctx.login.view.profiles.length > 0 || ctx.login.authRequired.size > 0) busyOperations.push('登录流程进行中')
-    if (ctx.sessions.list().some((r) => r.status === 'starting')) busyOperations.push('会话启动 / worktree 初始化中')
+    if (sessions.some((r) => r.status === 'starting')) busyOperations.push('会话启动 / worktree 初始化中')
     const discussions = await ctx.board.listDiscussions('answered')
     const blockers = hibernateBlockers({
       now,
@@ -72,13 +85,73 @@ export class HibernateService {
     this.hibernateIdleSince.set(slug, since)
     if (now - since < idleMin * 60_000) return
     let n = 0
-    for (const s of sessions) {
+    for (const s of all) {
       if (s.status !== 'idle') continue
       if (await ctx.sessions.hibernate(s.role, '项目空闲自动休眠')) n++
     }
     this.hibernateIdleSince.delete(slug)
     if (n > 0) {
       await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目空闲 ${idleMin} 分钟，已休眠 ${n} 个会话，有新消息时自动唤醒` })
+    }
+  }
+
+  /**
+   * 用户在主入口 / 讨论回复框开始输入（窗口 → 项目）：预唤醒休眠中的 triage / architect / task-manager（TK-295）。
+   * 同项目 2 分钟内只触发一次；已在运行、被临时禁用、因额度限制挂起的会话不处理；失败只写日志。
+   * 返回被唤醒的会话名。
+   */
+  async preWakeOnTyping(windowId: WindowId, now: number = Date.now()): Promise<string[]> {
+    return this.preWakeProject(this.h.requireBound(windowId), now)
+  }
+
+  async preWakeProject(ctx: ProjectContext, now: number = Date.now()): Promise<string[]> {
+    const slug = ctx.cfg.slug
+    const last = this.lastPreWake.get(slug)
+    if (last !== undefined && now - last < PREWAKE_THROTTLE_MS) return []
+    this.lastPreWake.set(slug, now)
+    const woken: string[] = []
+    for (const role of PREWAKE_ROLES) {
+      const rt = ctx.sessions.list().find((r) => r.role === role)
+      if (!rt || rt.status !== 'dormant') continue
+      const disabled = ctx.cfg.sessions.find((c) => c.role === role)?.disabled
+      if (disabled && isDisabledNow(disabled, now)) continue
+      // 额度限制期间不唤醒，也不登记「重置后唤醒」（wakeSession 会 deferWake，这里在它之前拦掉）
+      if (this.h.quota.limitOf(ctx, role)) continue
+      try {
+        if (this.h.injection.wakeSession(ctx, rt.name)) {
+          woken.push(rt.name)
+          const m = this.preWoken.get(slug) ?? new Map<string, number>()
+          m.set(role, now)
+          this.preWoken.set(slug, m)
+          void this.logWakeLatency(ctx, role, rt.name, now)
+        }
+      } catch (e) {
+        console.error(`[预唤醒] 唤醒 ${rt.name} 失败：`, errMsg(e))
+      }
+    }
+    if (woken.length > 0) {
+      await ctx.events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `用户开始输入，预唤醒 ${woken.map((n) => ctx.sessions.list().find((r) => r.name === n)?.role ?? n).join(' / ')}` })
+        .catch((e: unknown) => console.error('[预唤醒] 写时间线事件失败：', errMsg(e)))
+    }
+    return woken
+  }
+
+  /** 记录会话从唤醒到就绪（离开 dormant / starting）的耗时；最多等 2 分钟。 */
+  private async logWakeLatency(ctx: ProjectContext, role: string, name: string, t0: number): Promise<void> {
+    const deadline = Date.now() + 120_000
+    for (;;) {
+      const rt = ctx.sessions.list().find((r) => r.role === role)
+      if (!rt) return
+      if (rt.status !== 'dormant' && rt.status !== 'starting') {
+        console.error(`[预唤醒] ${name} 就绪（${rt.status}），耗时 ${Math.max(0, Date.now() - t0)}ms`)
+        return
+      }
+      if (Date.now() > deadline) {
+        console.error(`[预唤醒] ${name} 2 分钟内仍未就绪（${rt.status}）`)
+        return
+      }
+      await new Promise((r) => setTimeout(r, 500))
     }
   }
 }

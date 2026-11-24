@@ -49,6 +49,7 @@ const api: FlagshipApi = {
   sendUserInput: (text, attachments, projectConfirmed, replyToSeq) => ipcRenderer.invoke(IPC.sendUserInput, text, attachments, projectConfirmed, replyToSeq),
   saveAttachment: (data, mime) => ipcRenderer.invoke(IPC.saveAttachment, data, mime),
   readAttachment: (path) => ipcRenderer.invoke(IPC.readAttachment, path),
+  userTyping: () => ipcRenderer.invoke(IPC.userTyping),
   pathForFile: (file) => webUtils.getPathForFile(file),
   pickDirectory: () => ipcRenderer.invoke(IPC.pickDirectory),
   defaultSessions: () => ipcRenderer.invoke(IPC.defaultSessions),

@@ -633,6 +633,7 @@ export class AppController {
   checkSchedulers(...a: Parameters<TaskCycleService['checkSchedulers']>): ReturnType<TaskCycleService['checkSchedulers']> { return this.taskCycle.checkSchedulers(...a) }
   checkDispatch(...a: Parameters<TaskCycleService['checkDispatch']>): ReturnType<TaskCycleService['checkDispatch']> { return this.taskCycle.checkDispatch(...a) }
   checkTaskReviews(...a: Parameters<TaskCycleService['checkTaskReviews']>): ReturnType<TaskCycleService['checkTaskReviews']> { return this.taskCycle.checkTaskReviews(...a) }
+  preWakeOnTyping(...a: Parameters<HibernateService['preWakeOnTyping']>): ReturnType<HibernateService['preWakeOnTyping']> { return this.hibernate.preWakeOnTyping(...a) }
   checkHibernate(...a: Parameters<HibernateService['checkHibernate']>): ReturnType<HibernateService['checkHibernate']> { return this.hibernate.checkHibernate(...a) }
   listMonitors(...a: Parameters<BoardIpcService['listMonitors']>): ReturnType<BoardIpcService['listMonitors']> { return this.boardIpc.listMonitors(...a) }
   getMonitor(...a: Parameters<BoardIpcService['getMonitor']>): ReturnType<BoardIpcService['getMonitor']> { return this.boardIpc.getMonitor(...a) }

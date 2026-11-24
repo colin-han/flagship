@@ -3219,6 +3219,79 @@ describe('项目空闲自动休眠（TK-133）', () => {
   })
 })
 
+describe('开始输入预唤醒（TK-295）', () => {
+  const MIN = 60_000
+  const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status
+  const hibernateAll = async (): Promise<void> => {
+    await controller.openProject(1, 'alpha')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 11 * MIN)
+    expect(await statusOf('triage')).toBe('dormant')
+  }
+
+  it('全部休眠时开始输入：只唤醒 triage / architect / task-manager，worker 与 reviewer 保持休眠；时间线记一条事件', async () => {
+    await hibernateAll()
+    started.length = 0
+    const woken = await controller.preWakeOnTyping(1)
+    expect(woken.sort()).toEqual(['alpha-architect', 'alpha-task-manager', 'alpha-triage'])
+    await waitFor(() => expect(started.map((s) => s.name).sort()).toEqual(['alpha-architect', 'alpha-task-manager', 'alpha-triage']))
+    expect(await statusOf('reviewer')).toBe('dormant')
+    expect(await statusOf('worker-1')).toBe('dormant')
+    const texts = (await controller.listEvents(1)).map((e) => e.text)
+    expect(texts).toContain('用户开始输入，预唤醒 triage / architect / task-manager')
+  })
+
+  it('同一项目 2 分钟内只触发一次；已在运行的会话不处理', async () => {
+    await hibernateAll()
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('项目未加载')
+    const t = Date.now()
+    // 唤醒调用本身打桩成"没唤醒"：会话保持休眠，才能观察节流
+    const spy = vi.spyOn(controller.injection, 'wakeSession').mockReturnValue(false)
+    try {
+      await controller.hibernate.preWakeProject(ctx, t)
+      expect(spy).toHaveBeenCalledTimes(3) // triage / architect / task-manager
+      await controller.hibernate.preWakeProject(ctx, t + 119_000)
+      expect(spy).toHaveBeenCalledTimes(3) // 节流期内不再触发
+      await controller.hibernate.preWakeProject(ctx, t + 121_000)
+      expect(spy).toHaveBeenCalledTimes(6)
+    } finally {
+      spy.mockRestore()
+    }
+    // 已经醒着的会话不处理
+    started.length = 0
+    expect(await controller.hibernate.preWakeProject(ctx, t + 300_000)).toHaveLength(3)
+    await waitFor(async () => {
+      for (const r of ['triage', 'architect', 'task-manager']) expect(await statusOf(r)).not.toBe('dormant')
+    })
+    expect(await controller.hibernate.preWakeProject(ctx, t + 600_000)).toEqual([])
+  })
+
+  it('被临时禁用的会话与额度限制中的会话不唤醒；禁用到期后恢复', async () => {
+    await hibernateAll()
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('项目未加载')
+    const t = Date.now()
+    const tm = ctx.cfg.sessions.find((c) => c.role === 'task-manager')
+    if (!tm) throw new Error('没有 task-manager')
+    tm.disabled = { since: new Date(t - MIN).toISOString(), until: new Date(t + 10 * MIN).toISOString() }
+    const spy = vi.spyOn(controller.quota, 'limitOf').mockImplementation((_c, role) => (role === 'architect' ? ({} as never) : undefined))
+    try {
+      started.length = 0
+      expect(await controller.hibernate.preWakeProject(ctx, t)).toEqual(['alpha-triage'])
+      await waitFor(async () => expect(await statusOf('triage')).not.toBe('dormant'))
+      expect(await statusOf('architect')).toBe('dormant')
+      expect(await statusOf('task-manager')).toBe('dormant')
+      // 禁用到期（until 已过）：不再算禁用
+      spy.mockImplementation(() => undefined)
+      expect(await controller.hibernate.preWakeProject(ctx, t + 11 * MIN)).toEqual(['alpha-architect', 'alpha-task-manager'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 describe('意外离线的会话：session_wake 立即拉起（TK-193）', () => {
   const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status
   const mcp = async (): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> => {
