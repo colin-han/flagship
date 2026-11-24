@@ -41,6 +41,8 @@ export interface FlagshipApi {
   overviewJump(slug: string, ref: string): Promise<'focused' | 'opened'>
   /** 打开（或聚焦）总览独立窗口。 */
   openOverviewWindow(): Promise<void>
+  /** 新开一个窗口并直接进入新建项目表单（与 ⇧⌘N 相同，TK-299）。 */
+  openNewProjectWindow(): Promise<void>
   /** 归档（先关闭）/ 取消归档 */
   setProjectArchived(slug: string, archived: boolean): Promise<ProjectCloseResult>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */

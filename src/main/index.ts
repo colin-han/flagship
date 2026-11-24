@@ -395,6 +395,7 @@ const windowHost: WindowHost = {
   },
   openCostWindow: () => void openCostWindow(),
   openOverviewWindow: () => void openOverviewWindow(),
+  openNewProjectWindow: () => void createWindow(undefined, { intent: 'new-project' }),
   focus: focusWindow,
   exists: (id) => {
     const win = windows.get(id)

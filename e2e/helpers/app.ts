@@ -76,6 +76,14 @@ export async function createProjectViaUi(page: Page, opts: { name: string; repoP
   } else {
     await page.locator('.sidebar-footer button', { hasText: '新项目' }).click()
   }
+  await fillNewProjectInWindow(page, opts)
+}
+
+/**
+ * 在已打开的新建项目表单里填写并创建，等主入口输入框出现（窗口就绪）。
+ * 表单所在窗口可以是新开的窗口（左栏「＋ 新项目」，TK-299）。
+ */
+export async function fillNewProjectInWindow(page: Page, opts: { name: string; repoPath: string; goal?: string }): Promise<void> {
   await page.locator('input[placeholder="例如 Flagship"]').fill(opts.name)
   await page.locator('input[placeholder="/path/to/repo"]').fill(opts.repoPath)
   if (opts.goal !== undefined) {

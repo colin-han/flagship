@@ -2055,6 +2055,15 @@ describe('跨项目总览 (TK-211)', () => {
     await expect(controller.overviewJump('Bad Slug', 'D-1')).rejects.toThrow()
   })
 
+  it('新建项目窗口（TK-299）：openNewProjectWindow 交给宿主新开窗口（与 ⇧⌘N 同一路径）；宿主未提供时不抛错', () => {
+    const opened: number[] = []
+    host.openNewProjectWindow = () => void opened.push(1)
+    controller.openNewProjectWindow()
+    delete host.openNewProjectWindow
+    expect(() => controller.openNewProjectWindow()).not.toThrow()
+    expect(opened).toEqual([1])
+  })
+
   it('总览窗口（TK-252）：openOverviewWindow 交给宿主（单实例由宿主保证）；位置 / 大小单独存入 state.json，重启后可读回', async () => {
     const opened: number[] = []
     host.openOverviewWindow = () => void opened.push(1)
