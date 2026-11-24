@@ -8,6 +8,7 @@
  * 纯函数，主进程、渲染进程共用。
  */
 import { isMonitor, isWorker } from './roles'
+import type { ModelSlot } from './modelProfiles'
 import type { ProjectConfig, SessionConfig } from './types'
 
 /** architect 的固定编号与显示名。 */
@@ -217,6 +218,21 @@ const FIXED: Record<string, { id: number; displayName: string; slot: string }> =
   'worker-2': { id: 2, displayName: 'W-M-1', slot: 'worker-middle' },
   'worker-3': { id: 3, displayName: 'W-M-2', slot: 'worker-middle' },
   'worker-4': { id: 4, displayName: 'W-L-1', slot: 'worker-low' }
+}
+
+/** 新建项目时各默认会话绑定的 Profile 槽位（TK-298，与迁移映射一致）：architect → plan，triage / task-manager → triage，reviewer → reviewer，worker-1 / 2·3 / 4 → worker-high / middle / low。其他角色返回 undefined（不绑定）。 */
+export function defaultSlotOfRole(role: string): ModelSlot | undefined {
+  switch (role) {
+    case 'architect': return 'plan'
+    case 'triage':
+    case 'task-manager': return 'triage'
+    case 'reviewer': return 'reviewer'
+    case 'worker-1': return 'worker-high'
+    case 'worker-2':
+    case 'worker-3': return 'worker-middle'
+    case 'worker-4': return 'worker-low'
+    default: return undefined
+  }
 }
 
 /** 绑定这些槽位时档位由槽位决定，迁移时去掉旧的手动档位。 */
