@@ -60,6 +60,7 @@ import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
 import { Who, useMentionDisplay, useOtherDisplayNames } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
+import { useTypingPing } from '../useTypingPing'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
 import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
@@ -80,6 +81,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const refreshBoard = useStore((s) => s.refreshBoard)
   const draft = useStore((s) => s.drafts[d.id] ?? '')
+  useTypingPing(draft)
   const setDraftFor = useStore((s) => s.setDraft)
   const setDraft = (text: string): void => setDraftFor(d.id, text)
   const [busy, setBusy] = useState(false)

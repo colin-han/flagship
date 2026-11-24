@@ -315,6 +315,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean().optional(), pc ?? undefined, 'projectConfirmed') === true, parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))
   )
   handle(IPC.saveAttachment, (e, d: unknown, m: unknown) => c.saveAttachment(e.sender.id, parse(binary, d, 'data'), parse(z.string().max(100), m, 'mime')))
+  handle(IPC.userTyping, async (e) => void (await c.preWakeOnTyping(e.sender.id)))
   handle(IPC.readAttachment, (e, p: unknown) => c.readAttachment(e.sender.id, parse(z.string().min(1).max(2000), p, 'path')))
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)

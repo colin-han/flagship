@@ -1,6 +1,8 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
 import { Who, useMentionDisplay } from '../useNames'
+import { useTypingPing } from '../useTypingPing'
 import { isWorker } from '@shared/roles'
+import { quotaQueuedText } from '@shared/quota'
 import { createContext, Fragment, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
 import { answeredForms, parseForm, QUESTION_FORM_KEY } from '@shared/discussionForm'
@@ -75,8 +77,18 @@ function RouteBadges({
   const resend = useStore((s) => s.resendInput)
   const badges = routeBadges(mentions, routes, undelivered)
   const architect = useStore((s) => s.sessions.find((x) => x.role === 'architect')?.name)
+  // triage 所属账号限额中、这条输入还没转发：它在待投递队列里排队，额度恢复后按序补送（TK-296）
+  const triageQuota = useStore((s) => s.sessions.find((x) => x.role === 'triage')?.quota)
+  const now = useNow()
+  const queuedBadge =
+    pending && routes.length === 0 && triageQuota ? (
+      <span className="route-badge queued" data-testid="route-queued" title="triage 所属账号限额中，消息已进入队列，额度恢复后按顺序补送">
+        {quotaQueuedText(triageQuota, now)}
+      </span>
+    ) : null
   // 没有 @ 指名也没有转发：沿用原来的"分诊中…"/"未送达"；超时未转发的输入（含 @ 指名的）都可重新发送。
   if (badges.length === 0) {
+    if (queuedBadge) return <span className="route-badges">{queuedBadge}</span>
     if (undelivered) {
       return (
         <span className="route-badges">
@@ -91,9 +103,10 @@ function RouteBadges({
     }
     return pending ? <span className="route-badge pending">分诊中…</span> : null
   }
-  const stuck = routes.length === 0 && undelivered
+  const stuck = routes.length === 0 && undelivered && !queuedBadge
   return (
     <span className="route-badges">
+      {queuedBadge}
       {badges.map((b) => (
         <span
           key={`${b.state}:${b.target}`}
@@ -429,6 +442,7 @@ export function MainEntry(): React.JSX.Element {
   const clearDraft = useStore((s) => s.clearMainDraft)
   const loadDraftFor = useStore((s) => s.loadMainDraft)
   const draft = mainDraft.text
+  useTypingPing(draft)
   // 待发送的图片挂在输入框外面，文本里是 `[Image #n]` 占位符。
   const images = mainDraft.images
   const setDraft = (text: string): void => patchDraft(slug, { text })

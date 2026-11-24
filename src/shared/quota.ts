@@ -162,6 +162,11 @@ export function quotaWaitText(q: { resetAt?: number }, now: number): string {
   return q.resetAt === undefined ? '限额中，重置时间未知' : `限额中，${quotaResetText(q.resetAt, now)} 重置`
 }
 
+/** 用户消息气泡上的排队提示（TK-296）：triage 所属账号限额、消息在待投递队列里等额度恢复后补送。 */
+export function quotaQueuedText(q: { resetAt?: number }, now: number): string {
+  return q.resetAt === undefined ? '排队中 · 额度恢复后补送（重置时间未知）' : `排队中 · 预计 ${quotaResetText(q.resetAt, now)} 恢复（额度重置）`
+}
+
 /** 状态的恢复时间：有重置时间 → resetAt + 1 分钟；没有 → now + 30 分钟。 */
 export function quotaResumeAt(resetAt: number | undefined, now: number): number {
   return resetAt === undefined ? now + QUOTA_RETRY_MS : Math.max(now, resetAt) + QUOTA_RESUME_DELAY_MS

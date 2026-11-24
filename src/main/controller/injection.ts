@@ -1,6 +1,7 @@
 
 import type { SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
+import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
 import { SessionInjector } from '../project/taskReview'
 import { WAKE_WAIT_MS, errMsg } from './constants'
@@ -54,7 +55,11 @@ export class InjectionService {
         const why = !known.has(e.session) ? '收件人已不存在' : '已超过 7 天'
         console.error(`[待投递注入] 丢弃发给 ${e.session} 的 ${e.key}：${why}`)
       }
-      for (const e of await ctx.pending.load()) this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt })
+      for (const e of await ctx.pending.load()) {
+        // triage 的用户输入 / app 事件（TK-296）进 TriageBridge 的队列，其余进各会话的 SessionInjector
+        if (e.session === ctx.triageName && e.key.startsWith(BRIDGE_KEY_PREFIX)) ctx.bridge.restore({ key: e.key, text: e.text })
+        else this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt })
+      }
     } catch (e) {
       console.error('[待投递注入] 启动加载失败：', errMsg(e))
     }

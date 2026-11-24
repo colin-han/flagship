@@ -604,6 +604,7 @@ export class AppController {
   saveAttachment(...a: Parameters<UserInputService['saveAttachment']>): ReturnType<UserInputService['saveAttachment']> { return this.userInput.saveAttachment(...a) }
   readAttachment(...a: Parameters<UserInputService['readAttachment']>): ReturnType<UserInputService['readAttachment']> { return this.userInput.readAttachment(...a) }
   startUndeliveredChecks(...a: Parameters<UserInputService['startUndeliveredChecks']>): ReturnType<UserInputService['startUndeliveredChecks']> { return this.userInput.startUndeliveredChecks(...a) }
+  requeueUnroutedInputs(...a: Parameters<UserInputService['requeueUnrouted']>): ReturnType<UserInputService['requeueUnrouted']> { return this.userInput.requeueUnrouted(...a) }
   checkUndelivered(...a: Parameters<UserInputService['checkUndelivered']>): ReturnType<UserInputService['checkUndelivered']> { return this.userInput.checkUndelivered(...a) }
   resendInput(...a: Parameters<UserInputService['resendInput']>): ReturnType<UserInputService['resendInput']> { return this.userInput.resendInput(...a) }
   readClaudeMemory(...a: Parameters<MemoryOpsService['readClaudeMemory']>): ReturnType<MemoryOpsService['readClaudeMemory']> { return this.memories.readClaudeMemory(...a) }
@@ -633,6 +634,7 @@ export class AppController {
   checkSchedulers(...a: Parameters<TaskCycleService['checkSchedulers']>): ReturnType<TaskCycleService['checkSchedulers']> { return this.taskCycle.checkSchedulers(...a) }
   checkDispatch(...a: Parameters<TaskCycleService['checkDispatch']>): ReturnType<TaskCycleService['checkDispatch']> { return this.taskCycle.checkDispatch(...a) }
   checkTaskReviews(...a: Parameters<TaskCycleService['checkTaskReviews']>): ReturnType<TaskCycleService['checkTaskReviews']> { return this.taskCycle.checkTaskReviews(...a) }
+  preWakeOnTyping(...a: Parameters<HibernateService['preWakeOnTyping']>): ReturnType<HibernateService['preWakeOnTyping']> { return this.hibernate.preWakeOnTyping(...a) }
   checkHibernate(...a: Parameters<HibernateService['checkHibernate']>): ReturnType<HibernateService['checkHibernate']> { return this.hibernate.checkHibernate(...a) }
   listMonitors(...a: Parameters<BoardIpcService['listMonitors']>): ReturnType<BoardIpcService['listMonitors']> { return this.boardIpc.listMonitors(...a) }
   getMonitor(...a: Parameters<BoardIpcService['getMonitor']>): ReturnType<BoardIpcService['getMonitor']> { return this.boardIpc.getMonitor(...a) }

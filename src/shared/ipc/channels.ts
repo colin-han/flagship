@@ -34,6 +34,7 @@ export const IPC = {
   sendToObject: 'flagship:sendToObject',
   saveAttachment: 'flagship:saveAttachment',
   readAttachment: 'flagship:readAttachment',
+  userTyping: 'flagship:userTyping',
   resendInput: 'flagship:resendInput',
   getMemory: 'flagship:getMemory',
   readClaudeMemory: 'flagship:readClaudeMemory',

@@ -372,6 +372,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .question-meta { display: flex; gap: 8px; align-items: center; color: var(--text-dim); font-size: 12px; }
 
 .route-badge.undelivered { color: var(--red); border-color: var(--red); }
+.route-badge.queued { color: var(--text-dim); border-color: var(--border); border-style: dashed; }
 
 /* 任务详情：打回卡片与审查意见 */
 .drawer-rejection { padding: 8px 12px; border-bottom: 1px solid var(--border); }
@@ -809,15 +810,32 @@ button, select, textarea { font: inherit; color: inherit; }
 .wf-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 12px; }
 .task-comments { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 
-/* 讨论问题陈述的历史版本（TK-131） */
-.qhistory { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border, #444); font-size: 12px; }
-.qhistory-list { list-style: none; margin: 0 0 8px; padding: 0; }
-.qhistory-list li { margin-bottom: 4px; }
-.qhistory-reason { color: var(--muted, #999); margin-left: 1.2em; }
-.qhistory .link-btn.active { font-weight: 700; text-decoration: underline; }
-.qdiff { margin: 4px 0 0; padding: 6px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; background: rgba(127, 127, 127, 0.1); font-size: 12px; }
-.qdiff-add { background: rgba(60, 180, 90, 0.22); }
-.qdiff-del { background: rgba(220, 70, 70, 0.22); text-decoration: line-through; }
+/* 讨论问题陈述的修改记录（TK-131 / TK-297）：颜色只用主题变量与半透明叠色，亮暗主题都可读 */
+.qedited { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 6px; padding: 4px 8px; border-radius: 4px; font-size: 12px; color: var(--text-dim); background: color-mix(in srgb, var(--yellow) 12%, transparent); }
+.qedited-text { min-width: 0; overflow-wrap: anywhere; }
+.qedited .btn { flex: none; }
+.qhistory { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 12px; }
+.qhistory-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.qh-list { list-style: none; margin: 0 0 8px; padding: 0 0 0 6px; border-left: 2px solid var(--border); }
+.qh-item { position: relative; margin: 0 0 2px; padding-left: 12px; }
+.qh-btn { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; width: 100%; padding: 3px 6px; border: 0; border-radius: 4px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.qh-btn:hover { background: var(--bg-hover); }
+.qh-item.active .qh-btn { background: var(--bg-active); font-weight: 700; }
+.qh-dot { position: absolute; left: -5px; top: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--gray); border: 2px solid var(--bg-panel); }
+.qh-item.active .qh-dot { background: var(--accent); }
+.qh-meta { color: var(--text-dim); font-weight: 400; }
+.qh-reason { margin: 0 0 4px 6px; padding-left: 6px; color: var(--text-dim); }
+.qhistory-view { padding-top: 4px; }
+.qhistory-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.qh-tab { padding: 2px 10px; border: 1px solid var(--border); border-radius: 12px; background: none; color: var(--text-dim); font: inherit; cursor: pointer; }
+.qh-tab.active { color: var(--text); border-color: var(--accent); background: var(--bg-active); }
+.qdiff-legend { margin-bottom: 4px; color: var(--text-dim); }
+.qdiff { padding: 6px 8px; border-radius: 4px; overflow-x: auto; background: color-mix(in srgb, var(--text) 6%, transparent); font-size: 12px; line-height: 1.6; }
+.qdiff-row { white-space: pre-wrap; word-break: break-word; }
+ins.qdiff-add { text-decoration: none; background: color-mix(in srgb, var(--green) 28%, transparent); border-radius: 2px; }
+del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, var(--red) 24%, transparent); border-radius: 2px; }
+.dlog-sysnote { display: flex; align-items: baseline; gap: 6px; padding: 2px 8px; font-size: 12px; color: var(--text-dim); }
+.dlog-sysnote-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 
 /* 项目主题色（TK-135）：--project-color 由 App 按当前项目设置到 .app 上；只做色条 / 边框 / 淡底色，不改文字色，亮暗主题下对比度不变 */
 .app { --project-color: var(--accent); }
