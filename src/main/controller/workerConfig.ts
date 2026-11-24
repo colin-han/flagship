@@ -171,7 +171,7 @@ export class WorkerConfigService {
       while (roles.includes(role)) role = internalRoleOf(++id)
       const name = input.name?.trim()
       if (name) {
-        const problem = validateDisplayName(name, names)
+        const problem = validateDisplayName(name, await this.otherDisplayNames(ctx))
         if (problem) throw new Error(`显示名不合法：${problem}`)
       }
       const displayName = name || autoDisplayName({ ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}), model: input.model }, names)
@@ -192,7 +192,7 @@ export class WorkerConfigService {
     })
   }
 
-  /** 新增一个带 worktree 的会话（worker / watcher 共用）：先渲染提示词并准备 worktree，失败时不改任何配置；调用方须已在 serialConfig 内。 */
+  /** 新增一个带 worktree 的会话（worker / Monitor 共用）：先渲染提示词并准备 worktree，失败时不改任何配置；调用方须已在 serialConfig 内。 */
   private async addSessionConfig(ctx: ProjectContext, session: SessionConfig, extra: Partial<Pick<ProjectConfig, 'nextWorkerId'>> = {}): Promise<void> {
     const role = session.role
     const next: ProjectConfig = { ...ctx.cfg, ...extra, sessions: [...ctx.cfg.sessions, session] }
@@ -288,6 +288,13 @@ export class WorkerConfigService {
     return this.updateSessionOnCtx(this.h.requireBound(windowId), role, patch)
   }
 
+  /** 同项目内其他 worker / Monitor / scheduler 的显示名（排除 exceptRole 这个会话自己）。 */
+  private async otherDisplayNames(ctx: ProjectContext, exceptRole?: string): Promise<string[]> {
+    const workers = ctx.cfg.sessions.filter((s) => s.role !== exceptRole).flatMap((s) => (s.displayName ? [s.displayName] : []))
+    const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
+    return [...workers, ...monitors.map((m) => m.config.displayName ?? m.name), ...schedulers.map((x) => x.name)]
+  }
+
   /** 同上，但直接给上下文（MCP 工具用，TK-278）。 */
   async updateSessionOnCtx(ctx: ProjectContext, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
     this.checkModelAndProfile(patch)
@@ -297,7 +304,7 @@ export class WorkerConfigService {
       if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
       if (patch.displayName !== undefined) {
         if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 architect 与 worker 有）`)
-        const problem = validateDisplayName(patch.displayName, ctx.cfg.sessions.filter((s) => s.role !== role).flatMap((s) => (s.displayName ? [s.displayName] : [])))
+        const problem = validateDisplayName(patch.displayName, await this.otherDisplayNames(ctx, role))
         if (problem) throw new Error(`显示名不合法：${problem}`)
       }
       // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
@@ -436,7 +443,7 @@ export class WorkerConfigService {
     })
   }
 
-  /** 停止并从配置删除一个会话（worker / watcher 共用），worktree 与分支保留；返回 worktree 路径。调用方须已在 serialConfig 内。 */
+  /** 停止并从配置删除一个会话（worker / Monitor 共用），worktree 与分支保留；返回 worktree 路径。调用方须已在 serialConfig 内。 */
   private async dropSession(ctx: ProjectContext, session: SessionConfig): Promise<string> {
     const role = session.role
     const name = ctx.sessionNames[role]
@@ -449,8 +456,8 @@ export class WorkerConfigService {
     return worktree
   }
 
-  /** 创建 watcher 会话（TK-120）：带 worktree，kind=watcher；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
-  createWatcherSession(ctx: ProjectContext, role: string, model?: string): Promise<void> {
+  /** 创建 Monitor 会话（TK-120）：带 worktree，kind=monitor；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
+  createMonitorSession(ctx: ProjectContext, role: string, model?: string): Promise<void> {
     return this.serialConfig(ctx, async () => {
       const modelProvider = ctx.cfg.sessions.find((s) => s.role === 'architect')?.modelProvider ?? ctx.cfg.sessions[0]?.modelProvider ?? 'claude-official'
       const useModel = model?.trim() || 'sonnet'
@@ -460,11 +467,11 @@ export class WorkerConfigService {
       } catch {
         contextLimit = undefined
       }
-      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', modelProvider, kind: 'watcher', ...(contextLimit === undefined ? {} : { contextLimit }) })
+      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', modelProvider, kind: 'monitor', ...(contextLimit === undefined ? {} : { contextLimit }) })
     })
   }
 
-  removeWatcherSession(ctx: ProjectContext, role: string): Promise<void> {
+  removeMonitorSession(ctx: ProjectContext, role: string): Promise<void> {
     return this.serialConfig(ctx, async () => {
       const session = ctx.cfg.sessions.find((s) => s.role === role)
       if (session) await this.dropSession(ctx, session)

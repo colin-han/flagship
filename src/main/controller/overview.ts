@@ -1,5 +1,5 @@
 import type { Discussion, Phase, SessionRuntime, Task } from '../../shared/types'
-import type { WatcherView } from '../../shared/watcher'
+import type { MonitorView } from '../../shared/monitor'
 import { IPC_PUSH } from '../../shared/ipc'
 import { buildOverviewProject, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
 import { BoardStore } from '../store/boardStore'
@@ -17,7 +17,7 @@ export type OverviewServiceHost = Pick<AppController, 'contexts' | 'deps' | 'ope
 export const OVERVIEW_PUSH_DEBOUNCE_MS = 300
 
 /**
- * 跨项目总览（TK-211）：只读汇总所有（未归档）项目的看板、会话与 watcher 状态。
+ * 跨项目总览（TK-211）：只读汇总所有（未归档）项目的看板、会话与 Monitor 状态。
  * 不轮询：项目事件、会话状态、派单等待原因、项目开关变化时调用 {@link changed}，合并后广播 overviewChanged，界面再来取快照。
  */
 export class OverviewService {
@@ -64,13 +64,13 @@ export class OverviewService {
       let discussions: Discussion[] = []
       let phases: Phase[] = []
       let tasks: Task[] = []
-      let watchers: WatcherView[] = []
+      let monitors: MonitorView[] = []
       let sessions: SessionRuntime[] = []
       const expectedOffline = new Set<string>()
       const labels: Record<string, string> = {}
       try {
         if (ctx) {
-          ;[discussions, tasks, watchers, phases] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.watchers.list(), ctx.board.listPhases()])
+          ;[discussions, tasks, monitors, phases] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.monitors.list(), ctx.board.listPhases()])
           sessions = ctx.sessions.list()
           for (const name of ctx.manuallyStopped) expectedOffline.add(name)
           for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) expectedOffline.add(ctx.sessionNames[s.role])
@@ -98,7 +98,7 @@ export class OverviewService {
           sessions,
           expectedOffline,
           labels,
-          watchers,
+          monitors,
           phases,
           waits: waits[cfg.slug] ?? {}
         })

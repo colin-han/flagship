@@ -62,14 +62,14 @@ describe('自动命名（D-56 第 4 条）', () => {
   })
 })
 
-describe('显示名校验', () => {
-  it('非空、长度、特殊字符、不能像 W-n、项目内唯一（大小写不敏感）', () => {
-    expect(validateDisplayName('前端小王', ['W-H-1'])).toBeUndefined()
-    expect(validateDisplayName('  ', [])).toContain('不能为空')
-    expect(validateDisplayName('x'.repeat(41), [])).toContain('不能超过')
-    expect(validateDisplayName('a|b', [])).toContain('不能包含')
-    expect(validateDisplayName('W-3', [])).toContain('编号引用')
-    expect(validateDisplayName('w-h-1', ['W-H-1'])).toContain('已被')
+describe('显示名校验（不要求唯一）', () => {
+  it('非空、长度、控制字符、不能像 W-n / M-n / S-n；中文与特殊字符都允许', () => {
+    expect(validateDisplayName('前端小王')).toBeUndefined()
+    expect(validateDisplayName('a|b `x` (y)（z）')).toBeUndefined()
+    expect(validateDisplayName('  ')).toContain('不能为空')
+    expect(validateDisplayName('x'.repeat(41))).toContain('不能超过')
+    expect(validateDisplayName('a\nb')).toContain('控制字符')
+    for (const n of ['W-3', 'M-1', 'S-12']) expect(validateDisplayName(n)).toContain('编号引用')
   })
 })
 
@@ -91,6 +91,12 @@ describe('三向解析：W-n / 显示名 / 内部角色名', () => {
     expect(resolveSession('', sessions, names)).toBeUndefined()
   })
 
+  it('显示名重名：按名字解析报错并提示改用编号，编号仍可用', () => {
+    const dup = [s('w-1', { workerId: 1, displayName: '小王', kind: 'worker' }), s('w-2', { workerId: 2, displayName: '小王', kind: 'worker' })]
+    expect(() => resolveSession('小王', dup, {})).toThrow(/W-1、W-2.*改用编号/)
+    expect(resolveSession('W-2', dup, {})?.role).toBe('w-2')
+  })
+
   it('会话名 → 对外标签（输出层映射）；非编号会话 / 外部名原样', () => {
     expect(labelOfSessionName('p-worker-1', sessions, names)).toBe('W-1（W-H-1）')
     expect(labelOfSessionName('p-triage', sessions, names)).toBe('p-triage')
@@ -99,7 +105,7 @@ describe('三向解析：W-n / 显示名 / 内部角色名', () => {
 })
 
 describe('迁移（D-56 第 3 条）', () => {
-  it('标准形态 + worker-ui 当作 worker-4（flagship）：编号、显示名、槽位与映射表一致；手动档位被槽位取代；watcher 不编号', () => {
+  it('标准形态 + worker-ui 当作 worker-4（flagship）：编号、显示名、槽位与映射表一致；手动档位被槽位取代；Monitor 不编号', () => {
     const raw = {
       modelProfile: 'Claude Official',
       sessions: [
@@ -108,7 +114,7 @@ describe('迁移（D-56 第 3 条）', () => {
         s('worker-1', { profileSlot: 'worker-high' }),
         s('worker-2', { profileSlot: 'worker-middle' }),
         s('worker-ui', { kind: 'worker', profileSlot: 'worker-low', tier: 'L' }),
-        s('health-watcher', { kind: 'watcher', profileSlot: 'worker-middle' }),
+        s('health-monitor', { kind: 'monitor', profileSlot: 'worker-middle' }),
         s('worker-3', { kind: 'worker', model: 'opus', profileSlot: 'worker-middle', tier: 'H' })
       ]
     }
@@ -121,14 +127,14 @@ describe('迁移（D-56 第 3 条）', () => {
       { role: 'worker-ui', workerId: 4, displayName: 'W-L-1', profileSlot: 'worker-low' },
       { role: 'worker-3', workerId: 3, displayName: 'W-M-2', profileSlot: 'worker-middle' }
     ])
-    expect(rows(r.raw).find((x) => x.role === 'health-watcher')?.workerId).toBeUndefined()
+    expect(rows(r.raw).find((x) => x.role === 'health-monitor')?.workerId).toBeUndefined()
     expect(rows(r.raw).find((x) => x.role === 'triage')?.workerId).toBeUndefined()
     expect(r.raw['nextWorkerId']).toBe(5)
     expect(r.raw['modelProfile']).toBe('Claude Official')
   })
 
   it('只有 2 个 worker、没有 Profile（lupin）：W-H-1、W-M-1，改为引用 Claude Official', () => {
-    const raw = { sessions: [...infra(), s('architect', { model: 'opus' }), s('worker-1', { model: 'opus' }), s('worker-2', { kind: 'worker', model: 'opus' }), s('lupin-log', { kind: 'watcher' })] }
+    const raw = { sessions: [...infra(), s('architect', { model: 'opus' }), s('worker-1', { model: 'opus' }), s('worker-2', { kind: 'worker', model: 'opus' }), s('lupin-log', { kind: 'monitor' })] }
     const r = migrateWorkerIdentity(raw, { profileExists })
     expect(rows(r.raw).filter((x) => x.workerId !== undefined).map((x) => [x.role, x.workerId, x.displayName, x.profileSlot])).toEqual([
       ['architect', 0, 'Architect', 'plan'],

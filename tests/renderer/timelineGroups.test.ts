@@ -298,7 +298,7 @@ describe('重复通知折叠（TK-139）', () => {
 describe('groupTimeline pinned（TK-144）', () => {
   it('pinned 命中的事件独立展开，不被折叠组吞掉', () => {
     const mk = (seq: number, kind: FlagshipEvent['kind']): FlagshipEvent => ({ seq, ts: '2026-01-01T00:00:00Z', actor: 'a', kind, text: 't' })
-    const evs = [mk(1, 'task_created'), mk(2, 'watcher_created'), mk(3, 'task_created')]
+    const evs = [mk(1, 'task_created'), mk(2, 'monitor_created'), mk(3, 'task_created')]
     expect(groupTimeline(evs).map((i) => i.type)).toEqual(['group'])
     expect(groupTimeline(evs, (e) => e.seq === 2).map((i) => i.type)).toEqual(['group', 'event', 'group'])
   })

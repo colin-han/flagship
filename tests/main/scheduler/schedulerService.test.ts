@@ -50,7 +50,7 @@ describe('SchedulerService', () => {
     events = new EventLog(dir)
     board = new BoardStore(dir, events)
     now = at('2026-11-17T08:00:00Z')
-    svc = new SchedulerService(dir, events, board, () => now, () => ['architect', 'health-watcher'])
+    svc = new SchedulerService(dir, events, board, () => now, async () => ['architect', 'health-monitor'])
   })
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true })
@@ -185,21 +185,20 @@ describe('SchedulerService', () => {
   })
 
   describe('名字（TK-149）', () => {
-    it('缺省 s-<n>；可指定；格式 / 与会话或 watcher 重名 / 与其他计划任务重名都被拒绝', async () => {
+    it('缺省 s-<n>；可指定（中文与特殊字符）；S-n 形式 / 与 worker、Monitor、其他计划任务重名（不分大小写）都被拒绝', async () => {
       expect((await svc.create(input)).name).toBe('s-1')
-      expect((await svc.create({ ...input, name: 'daily-merge' })).name).toBe('daily-merge')
-      await expect(svc.create({ ...input, name: 'Bad Name' })).rejects.toThrow('名字不合法')
-      await expect(svc.create({ ...input, name: 'x' })).rejects.toThrow('名字不合法')
-      await expect(svc.create({ ...input, name: 'health-watcher' })).rejects.toThrow('重名')
-      await expect(svc.create({ ...input, name: 'architect' })).rejects.toThrow('重名')
-      await expect(svc.create({ ...input, name: 'daily-merge' })).rejects.toThrow('已被 S-2 使用')
+      expect((await svc.create({ ...input, name: '每日合并 (a)|！' })).name).toBe('每日合并 (a)|！')
+      await expect(svc.create({ ...input, name: 'S-5' })).rejects.toThrow('编号引用')
+      await expect(svc.create({ ...input, name: 'health-monitor' })).rejects.toThrow('已被')
+      await expect(svc.create({ ...input, name: 'ARCHITECT' })).rejects.toThrow('已被')
+      await expect(svc.create({ ...input, name: '每日合并 (A)|！' })).rejects.toThrow('已被')
     })
     it('update 可改名（同样校验）；改回自己的名字不算冲突；归档后名字可复用', async () => {
       await svc.create({ ...input, name: 'aa' })
       await svc.create({ ...input, name: 'bb' })
       expect((await svc.update('S-1', 'u', { name: 'cc' })).name).toBe('cc')
-      await expect(svc.update('S-1', 'u', { name: 'bb' })).rejects.toThrow('已被 S-2 使用')
-      await expect(svc.update('S-1', 'u', { name: 'health-watcher' })).rejects.toThrow('重名')
+      await expect(svc.update('S-1', 'u', { name: 'BB' })).rejects.toThrow('已被')
+      await expect(svc.update('S-1', 'u', { name: 'health-monitor' })).rejects.toThrow('已被')
       expect((await svc.update('S-1', 'u', { name: 'cc' })).name).toBe('cc')
       await svc.archive('S-2', 'u')
       expect((await svc.update('S-1', 'u', { name: 'bb' })).name).toBe('bb')

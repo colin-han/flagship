@@ -45,7 +45,7 @@ test('概览里改显示名：重名被拦住，改名后左栏立即更新', as
   const input = drawer.locator('[data-testid="display-name-input"]')
   await input.fill('Architect')
   await expect(drawer.locator('[data-testid="display-name-save"]')).toBeDisabled()
-  await expect(drawer).toContainText('已被项目内其他会话使用')
+  await expect(drawer).toContainText('已被项目内其他')
   await input.fill('界面组')
   await drawer.locator('[data-testid="display-name-save"]').click()
   await expect(rowOf('worker-1')).toContainText('界面组')

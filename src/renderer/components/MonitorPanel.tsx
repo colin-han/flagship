@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react'
-import type { WatcherDetail, WatcherFileKind } from '@shared/watcher'
-import { validateWorkerName } from '@shared/roles'
+import type { MonitorDetail, MonitorFileKind } from '@shared/monitor'
+import { DISPLAY_NAME_MAX, validateDisplayName } from '@shared/workerIdentity'
+import { useOtherDisplayNames } from '../useNames'
 import { useStore } from '../store'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { CUSTOM_MODEL, MODEL_PRESETS, resolveModel, sessionConfigOf, sessionDetailSections } from '../workerForm'
-import { diffPreview, formatVersion, parseThrottle, tasksByBatch, watcherState, WATCHER_INSTRUCTIONS_EXAMPLE, WATCHER_SCRIPT_EXAMPLE, type ThrottleInput } from '../watcherLogic'
+import { diffPreview, formatVersion, parseThrottle, tasksByBatch, monitorState, MONITOR_INSTRUCTIONS_EXAMPLE, MONITOR_SCRIPT_EXAMPLE, type ThrottleInput } from '../monitorLogic'
 import { Markdown } from './Markdown'
-import { watcherRef } from './labels'
+import { monitorRef } from './labels'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const fmtTime = (ms: number | undefined): string => (ms === undefined ? '—' : new Date(ms).toLocaleString())
-const KIND_LABEL: Record<WatcherFileKind, string> = { script: '脚本', instructions: '处理要求' }
+const KIND_LABEL: Record<MonitorFileKind, string> = { script: '脚本', instructions: '处理要求' }
 
 function TaskChips({ ids }: { ids: string[] }): React.JSX.Element {
   const openDetail = useStore((st) => st.openDetail)
@@ -28,7 +29,7 @@ function TaskChips({ ids }: { ids: string[] }): React.JSX.Element {
 }
 
 /** 历史版本行：展开看与当前内容的 diff，可回退到该版本（二次确认）。 */
-function HistoryRow({ name, kind, version, current, busy, onRevert }: { name: string; kind: WatcherFileKind; version: string; current: string; busy: boolean; onRevert(): void }): React.JSX.Element {
+function HistoryRow({ name, kind, version, current, busy, onRevert }: { name: string; kind: MonitorFileKind; version: string; current: string; busy: boolean; onRevert(): void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [old, setOld] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -38,7 +39,7 @@ function HistoryRow({ name, kind, version, current, busy, onRevert }: { name: st
     setOpen(next)
     if (next && old === null) {
       window.flagship
-        .readWatcherHistory(name, kind, version)
+        .readMonitorHistory(name, kind, version)
         .then(setOld)
         .catch((e: unknown) => setErr(`读取历史版本失败：${errMsg(e)}`))
     }
@@ -96,14 +97,14 @@ function HistoryRow({ name, kind, version, current, busy, onRevert }: { name: st
   )
 }
 
-/** watcher 的「会话」分区（TK-282，D-52）：复用 agent 的模型 / Model Provider / context 表单（含 Profile 槽位），附会话操作。 */
-function WatcherSessionSection({ sessionName, archived }: { sessionName: string; archived: boolean }): React.JSX.Element {
+/** Monitor 的「会话」分区（TK-282，D-52）：复用 agent 的模型 / Model Provider / context 表单（含 Profile 槽位），附会话操作。 */
+function MonitorSessionSection({ role, sessionName, archived }: { role: string; sessionName: string; archived: boolean }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
   const sessionAction = useStore((st) => st.sessionAction)
   const session = useStore((st) => st.sessions.find((s) => s.name === sessionName))
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
-  const config = sessionConfigOf(project, sessionName)
+  const config = sessionConfigOf(project, role)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pendingRestart, setPendingRestart] = useState(false)
@@ -119,7 +120,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
         ...((v.contextLimit ?? null) !== (config?.contextLimit ?? null) ? { contextLimit: v.contextLimit ?? null } : {}),
         ...((v.profileSlot ?? null) !== (config?.profileSlot ?? null) ? { profileSlot: v.profileSlot ?? null } : {})
       }
-      const { running } = await window.flagship.updateSession(sessionName, patch)
+      const { running } = await window.flagship.updateSession(role, patch)
       setPendingRestart(running)
     } catch (e) {
       setError(`保存失败：${errMsg(e)}`)
@@ -128,7 +129,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
     }
   }
 
-  if (!session || !config) return <div className="empty-hint">watcher 的会话不存在或已停止</div>
+  if (!session || !config) return <div className="empty-hint">Monitor 的会话不存在或已停止</div>
   return (
     <div className="drawer-scroll">
       <section className="drawer-section">
@@ -157,7 +158,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
               className="btn small"
               onClick={() => {
                 setPendingRestart(false)
-                void sessionAction(sessionName, 'restart')
+                void sessionAction(role, 'restart')
               }}
             >
               立即重启
@@ -179,7 +180,7 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
           >
             打开会话
           </button>
-          <button type="button" className="btn small" disabled={archived} onClick={() => void sessionAction(sessionName, 'restart')}>
+          <button type="button" className="btn small" disabled={archived} onClick={() => void sessionAction(role, 'restart')}>
             重启会话
           </button>
         </div>
@@ -189,15 +190,15 @@ function WatcherSessionSection({ sessionName, archived }: { sessionName: string;
   )
 }
 
-/** watcher 设置（TK-282，D-52）：顶部分区标签切换——概览 / 脚本 / 处理要求 / 节流参数 / 会话 / 历史版本 / 危险操作。 */
-export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
+/** Monitor 设置（TK-282，D-52）：顶部分区标签切换——概览 / 脚本 / 处理要求 / 节流参数 / 会话 / 历史版本 / 危险操作。 */
+export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
   const boardRev = useStore((st) => st.boardRev)
   const refreshBoard = useStore((st) => st.refreshBoard)
   const closeDetail = useStore((st) => st.closeDetail)
   const select = useStore((st) => st.select)
   const sessions = useStore((st) => st.sessions)
   const tasks = useStore((st) => st.tasks)
-  const [detail, setDetail] = useState<WatcherDetail | null>(null)
+  const [detail, setDetail] = useState<MonitorDetail | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [scriptDraft, setScriptDraft] = useState<string | null>(null)
   const [instrDraft, setInstrDraft] = useState<string | null>(null)
@@ -208,31 +209,31 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [openBatch, setOpenBatch] = useState<number | null>(null)
   const [showAllHistory, setShowAllHistory] = useState(false)
-  const [tab, setTab] = useDrawerTab(WATCHER_TABS)
+  const [tab, setTab] = useDrawerTab(MONITOR_TABS)
 
   // 首次加载与事件推送（boardRev 变化）时刷新详情；编辑中的草稿不受影响。
   useEffect(() => {
     let alive = true
     window.flagship
-      .getWatcher(name)
+      .getMonitor(name)
       .then((d) => {
         if (!alive) return
         setDetail(d)
         setLoadError(null)
       })
-      .catch((e: unknown) => alive && setLoadError(`读取 watcher 失败：${errMsg(e)}`))
+      .catch((e: unknown) => alive && setLoadError(`读取 Monitor 失败：${errMsg(e)}`))
     return () => {
       alive = false
     }
   }, [name, boardRev])
 
   const dirty = detail !== null && ((scriptDraft !== null && scriptDraft !== detail.script) || (instrDraft !== null && instrDraft !== detail.instructions))
-  const blockingProps = useRestartBlocker(`watcher-edit:${name}`, dirty || busy)
+  const blockingProps = useRestartBlocker(`monitor-edit:${name}`, dirty || busy)
 
   if (detail === null)
     return (
       <>
-        <DrawerTabBar tabs={WATCHER_TABS} active={tab} onChange={setTab} testIdPrefix="watcher" />
+        <DrawerTabBar tabs={MONITOR_TABS} active={tab} onChange={setTab} testIdPrefix="monitor" />
         <div className="drawer-body">
           <div className="drawer-scroll">{loadError ? <div className="composer-error">{loadError}</div> : <div className="empty-hint">加载中…</div>}</div>
         </div>
@@ -240,7 +241,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
     )
 
   const session = sessions.find((s) => s.name === detail.sessionName)
-  const st = watcherState(detail, session?.status)
+  const st = monitorState(detail, session?.status)
   const cfg = detail.config
   const script = scriptDraft ?? detail.script
   const instructions = instrDraft ?? detail.instructions
@@ -257,7 +258,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
       after?.()
       if (ok) setMsg(ok)
       await refreshBoard()
-      setDetail(await window.flagship.getWatcher(name))
+      setDetail(await window.flagship.getMonitor(name))
     } catch (e) {
       setError(`${fail}：${errMsg(e)}`)
     } finally {
@@ -271,29 +272,30 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
   const batchTasks = tasksByBatch(detail.batches, tasks, [name, detail.sessionName])
 
   return (
-    <div className="drawer-body" data-testid="watcher-panel">
-      <DrawerTabBar tabs={WATCHER_TABS} active={tab} onChange={setTab} testIdPrefix="watcher" />
+    <div className="drawer-body" data-testid="monitor-panel">
+      <DrawerTabBar tabs={MONITOR_TABS} active={tab} onChange={setTab} testIdPrefix="monitor" />
       {tab === 'overview' ? (
         <div className="drawer-scroll">
-          <section className="dcard sch-summary" data-testid="watcher-summary">
+          <section className="dcard sch-summary" data-testid="monitor-summary">
             <div className="sch-summary-top">
-              <span className="sch-rule">{name}</span>
-              <span className={`watcher-state ${st.key}`}>{st.text}</span>
+              <span className="sch-rule" data-testid="monitor-title">{detail.label}</span>
+              <span className={`monitor-state ${st.key}`}>{st.text}</span>
             </div>
             <div className="hint">{detail.summary}</div>
+            <MonitorNameEditor key={detail.config.displayName ?? name} name={name} detail={detail} onSaved={() => void act(async () => window.flagship.getMonitor(name), '刷新失败')} />
             <div className="sch-actions">
               {!cfg.approved && !cfg.archived ? (
-                <button type="button" className="btn small primary" disabled={busy} onClick={() => void act(() => window.flagship.approveWatcher(name), '批准失败', '已批准，脚本开始运行')}>
+                <button type="button" className="btn small primary" disabled={busy} onClick={() => void act(() => window.flagship.approveMonitor(name), '批准失败', '已批准，脚本开始运行')}>
                   批准并启动
                 </button>
               ) : null}
               {cfg.approved && !cfg.archived ? (
-                <button type="button" className="btn small" disabled={busy} onClick={() => void act(() => window.flagship.updateWatcher(name, { enabled: !cfg.enabled }), '切换启用状态失败')}>
+                <button type="button" className="btn small" disabled={busy} onClick={() => void act(() => window.flagship.updateMonitor(name, { enabled: !cfg.enabled }), '切换启用状态失败')}>
                   {cfg.enabled ? '停用' : '启用'}
                 </button>
               ) : null}
               {runnable ? (
-                <button type="button" className="btn small" disabled={busy} onClick={() => void act(() => window.flagship.restartWatcher(name), '重启脚本失败', '已重启脚本')}>
+                <button type="button" className="btn small" disabled={busy} onClick={() => void act(() => window.flagship.restartMonitor(name), '重启脚本失败', '已重启脚本')}>
                   重启脚本
                 </button>
               ) : null}
@@ -306,12 +308,12 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
           </section>
 
           {!cfg.approved && !cfg.archived ? (
-            <section className="drawer-section watcher-approve" data-testid="watcher-approve">
+            <section className="drawer-section monitor-approve" data-testid="monitor-approve">
               <h4>待批准：请通读完整脚本</h4>
-              <p className="hint">脚本会在 watcher 的 worktree 里以 bash 常驻运行，批准前不会执行。批准即表示你看过下面的全部内容；批准后任何改动都会留在历史版本里。</p>
-              <pre className="watcher-script-full">{detail.script}</pre>
+              <p className="hint">脚本会在 Monitor 的 worktree 里以 bash 常驻运行，批准前不会执行。批准即表示你看过下面的全部内容；批准后任何改动都会留在历史版本里。</p>
+              <pre className="monitor-script-full">{detail.script}</pre>
               <div className="hint">创建者：{cfg.createdBy}，创建于 {new Date(cfg.createdAt).toLocaleString()}</div>
-              <button type="button" className="btn primary" disabled={busy} onClick={() => void act(() => window.flagship.approveWatcher(name), '批准失败', '已批准，脚本开始运行')}>
+              <button type="button" className="btn primary" disabled={busy} onClick={() => void act(() => window.flagship.approveMonitor(name), '批准失败', '已批准，脚本开始运行')}>
                 批准并启动
               </button>
             </section>
@@ -319,7 +321,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
 
           <section className="drawer-section">
             <h4>运行状态</h4>
-            <dl className="sch-grid" data-testid="watcher-runtime">
+            <dl className="sch-grid" data-testid="monitor-runtime">
               <dt>脚本进程</dt>
               <dd>{detail.status.pid !== undefined ? `PID ${detail.status.pid}` : '未运行'}</dd>
               <dt>启动时间</dt>
@@ -334,7 +336,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
             {detail.status.lastError ? (
               <>
                 <div className="hint">最近错误（stderr 末尾）：</div>
-                <pre className="watcher-stderr">{detail.status.lastError}</pre>
+                <pre className="monitor-stderr">{detail.status.lastError}</pre>
               </>
             ) : null}
           </section>
@@ -344,7 +346,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
             {batches.length === 0 ? (
               <div className="empty-hint">还没有批次</div>
             ) : (
-              <table className="sch-log" data-testid="watcher-batches">
+              <table className="sch-log" data-testid="monitor-batches">
                 <thead>
                   <tr>
                     <th>时间</th>
@@ -361,7 +363,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
                         <button type="button" className="link-btn" aria-expanded={openBatch === b.n} onClick={() => setOpenBatch(openBatch === b.n ? null : b.n)}>
                           {openBatch === b.n ? '收起' : '内容'}
                         </button>
-                        {openBatch === b.n ? <pre className="watcher-stderr">{b.text}</pre> : null}
+                        {openBatch === b.n ? <pre className="monitor-stderr">{b.text}</pre> : null}
                       </td>
                       <td>{batchTasks.get(b.n) ? <TaskChips ids={batchTasks.get(b.n) as string[]} /> : <span className="sch-dim">—</span>}</td>
                     </tr>
@@ -369,7 +371,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
                 </tbody>
               </table>
             )}
-            <div className="hint">处理结果（分析与回复）在 watcher 的会话终端里；表中只列出它在该批之后创建的任务。</div>
+            <div className="hint">处理结果（分析与回复）在 Monitor 的会话终端里；表中只列出它在该批之后创建的任务。</div>
           </section>
         </div>
       ) : null}
@@ -386,7 +388,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
                 type="button"
                 className="btn small primary"
                 disabled={busy || scriptDraft === null || scriptDraft === detail.script || script.trim() === ''}
-                onClick={() => void act(() => window.flagship.updateWatcher(name, { script }), '保存脚本失败', '脚本已保存，将重启脚本', () => setScriptDraft(null))}
+                onClick={() => void act(() => window.flagship.updateMonitor(name, { script }), '保存脚本失败', '脚本已保存，将重启脚本', () => setScriptDraft(null))}
               >
                 保存脚本
               </button>
@@ -412,7 +414,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
                 type="button"
                 className="btn small primary"
                 disabled={busy || instrDraft === null || instrDraft === detail.instructions || instructions.trim() === ''}
-                onClick={() => void act(() => window.flagship.updateWatcher(name, { instructions }), '保存处理要求失败', '处理要求已保存，下一批生效', () => setInstrDraft(null))}
+                onClick={() => void act(() => window.flagship.updateMonitor(name, { instructions }), '保存处理要求失败', '处理要求已保存，下一批生效', () => setInstrDraft(null))}
               >
                 保存处理要求
               </button>
@@ -438,7 +440,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
             <h4>
               节流参数 <EffectTag kind="independent" />
             </h4>
-            <div className="watcher-throttle">
+            <div className="monitor-throttle">
               <label>
                 合批等待（秒）
                 <input value={throttle.debounceSec} onChange={(e) => setThrottleDraft({ ...throttle, debounceSec: e.target.value })} disabled={cfg.archived === true} />
@@ -462,7 +464,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
                   setError(r.error)
                   return
                 }
-                void act(() => window.flagship.updateWatcher(name, r.value), '保存节流参数失败', '节流参数已保存', () => setThrottleDraft(null))
+                void act(() => window.flagship.updateMonitor(name, r.value), '保存节流参数失败', '节流参数已保存', () => setThrottleDraft(null))
               }}
             >
               保存节流参数
@@ -471,7 +473,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
         </div>
       ) : null}
 
-      {tab === 'session' ? <WatcherSessionSection sessionName={detail.sessionName} archived={cfg.archived === true} /> : null}
+      {tab === 'session' ? <MonitorSessionSection role={name} sessionName={detail.sessionName} archived={cfg.archived === true} /> : null}
 
       {tab === 'history' ? (
         <div className="drawer-scroll">
@@ -489,7 +491,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
                     version={h.version}
                     current={h.kind === 'script' ? detail.script : detail.instructions}
                     busy={busy}
-                    onRevert={() => void act(() => window.flagship.revertWatcher(name, h.kind, h.version), '回退失败', `已回退${KIND_LABEL[h.kind]}到 ${formatVersion(h.version)}`, () => (h.kind === 'script' ? setScriptDraft(null) : setInstrDraft(null)))}
+                    onRevert={() => void act(() => window.flagship.revertMonitor(name, h.kind, h.version), '回退失败', `已回退${KIND_LABEL[h.kind]}到 ${formatVersion(h.version)}`, () => (h.kind === 'script' ? setScriptDraft(null) : setInstrDraft(null)))}
                   />
                 ))}
               </ul>
@@ -507,18 +509,18 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
         <div className="drawer-scroll">
           <section className="drawer-section">
             <h4>归档</h4>
-            <p className="hint">归档会停止脚本与会话（文件保留），左栏不再显示；watcher 创建的普通任务不受影响。</p>
+            <p className="hint">归档会停止脚本与会话（文件保留），左栏不再显示；Monitor 创建的普通任务不受影响。</p>
             {cfg.archived ? (
               <p className="hint">已归档。</p>
             ) : confirmArchive ? (
               <span className="confirm-bar">
-                <span>确认归档 {name}？将停止脚本与会话（文件保留）。</span>
+                <span>确认归档 {detail.label}？将停止脚本与会话（文件保留）。</span>
                 <button
                   type="button"
                   className="btn small danger"
                   disabled={busy}
                   onClick={() =>
-                    void act(() => window.flagship.archiveWatcher(name), '归档失败', undefined, () => {
+                    void act(() => window.flagship.archiveMonitor(name), '归档失败', undefined, () => {
                       closeDetail()
                     })
                   }
@@ -531,7 +533,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
               </span>
             ) : (
               <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmArchive(true)}>
-                归档 {name}
+                归档 {detail.label}
               </button>
             )}
           </section>
@@ -541,7 +543,7 @@ export function WatcherPanel({ name }: { name: string }): React.JSX.Element {
   )
 }
 
-const WATCHER_TABS: DrawerTab[] = [
+const MONITOR_TABS: DrawerTab[] = [
   { id: 'overview', label: '概览' },
   { id: 'script', label: '脚本' },
   { id: 'instructions', label: '处理要求' },
@@ -551,11 +553,46 @@ const WATCHER_TABS: DrawerTab[] = [
   { id: 'danger', label: '危险操作' }
 ]
 
-/** 新增 watcher（TK-121）：用户亲自新建的直接视为已批准，保存后立即启动。 */
-export function NewWatcherForm(): React.JSX.Element {
+/** 显示名编辑（D-56）：M-n 只读，显示名项目内唯一（worker / Monitor / 计划任务合起来），不检查引用。 */
+function MonitorNameEditor({ name, detail, onSaved }: { name: string; detail: MonitorDetail; onSaved(): void }): React.JSX.Element {
+  const others = useOtherDisplayNames({ monitor: name })
+  const current = detail.config.displayName ?? name
+  const [value, setValue] = useState(current)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const trimmed = value.trim()
+  const problem = validateDisplayName(trimmed, others)
+  const unchanged = trimmed === current
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await window.flagship.updateMonitor(name, { displayName: trimmed })
+      onSaved()
+    } catch (e) {
+      setError(`保存失败：${errMsg(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="display-name-edit" data-testid="monitor-name-editor">
+      <span className="field-label">显示名</span>{' '}
+      <input value={value} maxLength={DISPLAY_NAME_MAX} aria-invalid={!unchanged && problem !== undefined} data-testid="display-name-input" onChange={(e) => setValue(e.target.value)} />{' '}
+      <button type="button" className="btn small" disabled={busy || unchanged || problem !== undefined} data-testid="display-name-save" onClick={() => void save()}>
+        保存
+      </button>
+      {!unchanged && problem ? <em className="field-error"> {problem}</em> : null}
+      {error ? <em className="field-error"> {error}</em> : null}
+    </div>
+  )
+}
+
+/** 新增 Monitor（TK-121）：用户亲自新建的直接视为已批准，保存后立即启动。 */
+export function NewMonitorForm(): React.JSX.Element {
   const openDetail = useStore((st) => st.openDetail)
   const refreshBoard = useStore((st) => st.refreshBoard)
-  const roles = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug)?.sessions.map((s) => s.role) ?? [])
+  const others = useOtherDisplayNames()
   const [name, setName] = useState('')
   const [modelChoice, setModelChoice] = useState<string>('sonnet')
   const [customModel, setCustomModel] = useState('')
@@ -565,11 +602,11 @@ export function NewWatcherForm(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const dirty = name !== '' || script !== '' || instructions !== '' || busy
-  const blockingProps = useRestartBlocker('new-watcher', dirty)
+  const blockingProps = useRestartBlocker('new-monitor', dirty)
 
   const submit = async (): Promise<void> => {
-    const problem = validateWorkerName(name.trim(), roles)
-    if (problem) return setError(`名字不合法：${problem}`)
+    const problem = validateDisplayName(name.trim(), others)
+    if (problem) return setError(`显示名不合法：${problem}`)
     const model = resolveModel(modelChoice, customModel)
     if (!model) return setError('模型名不合法')
     if (script.trim() === '') return setError('watch 脚本不能为空')
@@ -579,9 +616,9 @@ export function NewWatcherForm(): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      await window.flagship.createWatcher({ name: name.trim(), model, script, instructions, ...t.value })
+      const created = await window.flagship.createMonitor({ name: name.trim(), model, script, instructions, ...t.value })
       await refreshBoard()
-      openDetail(watcherRef(name.trim()))
+      openDetail(monitorRef(created.name))
     } catch (e) {
       setError(`创建失败：${errMsg(e)}`)
       setBusy(false)
@@ -589,11 +626,11 @@ export function NewWatcherForm(): React.JSX.Element {
   }
 
   return (
-    <div className="drawer-scroll" data-testid="new-watcher-form" {...blockingProps}>
-      <p className="hint">watcher 是监视型会话：常驻运行下面的脚本，每行输出攒成一批交给它分析，再按处理要求行动（如发现问题就建任务）。你亲自新建的直接启动，无需批准。</p>
+    <div className="drawer-scroll" data-testid="new-monitor-form" {...blockingProps}>
+      <p className="hint">Monitor 是监视型会话：常驻运行下面的脚本，每行输出攒成一批交给它分析，再按处理要求行动（如发现问题就建任务）。你亲自新建的直接启动，无需批准。</p>
       <label className="wf-field">
-        名字（小写字母开头，仅含小写字母、数字、连字符）
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如 lupin-errors" />
+        显示名（可用中文和特殊字符，≤40 字；创建后自动分配编号 M-n，之后可改名）
+        <input value={name} maxLength={DISPLAY_NAME_MAX} onChange={(e) => setName(e.target.value)} placeholder="例如 lupin 错误日志" data-testid="monitor-name-input" />
       </label>
       <label className="wf-field">
         模型
@@ -608,30 +645,30 @@ export function NewWatcherForm(): React.JSX.Element {
         {modelChoice === CUSTOM_MODEL ? <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder="模型名" /> : null}
       </label>
       <label className="wf-field">
-        watch 脚本（bash，一直运行；stdout 的每一行都会交给 watcher）
-        <textarea className="memory-editor mono" rows={14} value={script} onChange={(e) => setScript(e.target.value)} placeholder={WATCHER_SCRIPT_EXAMPLE} spellCheck={false} />
+        watch 脚本（bash，一直运行；stdout 的每一行都会交给 Monitor）
+        <textarea className="memory-editor mono" rows={14} value={script} onChange={(e) => setScript(e.target.value)} placeholder={MONITOR_SCRIPT_EXAMPLE} spellCheck={false} />
       </label>
       <details className="claude-memory-item">
         <summary>脚本示例</summary>
-        <pre className="watcher-stderr">{WATCHER_SCRIPT_EXAMPLE}</pre>
-        <button type="button" className="link-btn" onClick={() => script === '' && setScript(WATCHER_SCRIPT_EXAMPLE)}>
+        <pre className="monitor-stderr">{MONITOR_SCRIPT_EXAMPLE}</pre>
+        <button type="button" className="link-btn" onClick={() => script === '' && setScript(MONITOR_SCRIPT_EXAMPLE)}>
           用作模板（仅在脚本为空时）
         </button>
       </details>
       <label className="wf-field">
         处理要求（markdown：收到一批输出后要做什么）
-        <textarea className="memory-editor" rows={10} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder={WATCHER_INSTRUCTIONS_EXAMPLE} />
+        <textarea className="memory-editor" rows={10} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder={MONITOR_INSTRUCTIONS_EXAMPLE} />
       </label>
       <details className="claude-memory-item">
         <summary>处理要求示例</summary>
-        <pre className="watcher-stderr">{WATCHER_INSTRUCTIONS_EXAMPLE}</pre>
-        <button type="button" className="link-btn" onClick={() => instructions === '' && setInstructions(WATCHER_INSTRUCTIONS_EXAMPLE)}>
+        <pre className="monitor-stderr">{MONITOR_INSTRUCTIONS_EXAMPLE}</pre>
+        <button type="button" className="link-btn" onClick={() => instructions === '' && setInstructions(MONITOR_INSTRUCTIONS_EXAMPLE)}>
           用作模板（仅在内容为空时）
         </button>
       </details>
       <details className="claude-memory-item">
         <summary>节流参数（默认 30 / 120 / 500，可稍后在详情里改）</summary>
-        <div className="watcher-throttle">
+        <div className="monitor-throttle">
           <label>
             合批等待（秒）
             <input value={throttle.debounceSec} onChange={(e) => setThrottle({ ...throttle, debounceSec: e.target.value })} />

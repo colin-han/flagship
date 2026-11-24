@@ -1,5 +1,5 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
-import { Who } from '../useNames'
+import { Who, useMentionDisplay } from '../useNames'
 import { isWorker } from '@shared/roles'
 import { createContext, Fragment, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
@@ -8,7 +8,7 @@ import { parseDiscussionBody } from '@shared/discussionLog'
 import { DiscussionForm } from './DiscussionForm'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 import { useStore } from '../store'
-import { DISCUSSION_STATUS_LABEL, eventRefTarget, watcherRef } from './labels'
+import { DISCUSSION_STATUS_LABEL, eventRefTarget, monitorRef } from './labels'
 import { Markdown } from './Markdown'
 import { useFocusRequest } from '../useFocusRequest'
 import { shouldCloseDrawerOnMainFocus } from '../drawerLogic'
@@ -24,7 +24,7 @@ import { canMoveInput, movedInputs } from '@shared/moveInput'
 import { isReplyable, replyIndex, replyToOf } from '@shared/reply'
 import { ProjectIconView } from './ProjectIconView'
 import { useNow } from '../useNow'
-import { pendingApprovalSeqs, watcherEventAction } from '../watcherLogic'
+import { pendingApprovalSeqs, monitorEventAction } from '../monitorLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { ingestFiles } from '../attachmentPaste'
 import { useMisdirectGuard } from '../misdirect'
@@ -32,7 +32,7 @@ import { TIMELINE_HIDDEN_KINDS } from '@shared/misdirectCheck'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
-import { applyMention, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
+import { applyMention, decorateMentions, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -159,8 +159,8 @@ function MentionPicker({
         >
           {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? null : <span className={`dot dot-${c.status}`} />}
           <span className="mention-role">{c.display ?? c.role}</span>
-          {c.ref ? <span className="worker-ref">{c.ref}</span> : null}
-          {c.summary ? <span className="mention-summary">{c.summary}</span> : null}
+          {c.ref && c.ref !== (c.display ?? c.role) ? <span className="worker-ref">({c.ref})</span> : null}
+          {c.summary ? <span className="mention-summary">- {c.summary}</span> : null}
         </div>
         </Fragment>
       ))}
@@ -267,17 +267,18 @@ function MoveToProject({ seq }: { seq: number }): React.JSX.Element {
 function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const sessions = useStore((s) => s.sessions)
-  const watchers = useStore((s) => s.watchers)
-  const watcherNames = watchers.map((w) => w.name)
+  const monitors = useStore((s) => s.monitors)
+  const monitorNames = monitors.map((w) => w.name)
+  const mentionDisplay = useMentionDisplay()
   const cls = kindClass(event.kind, level)
-  const watcherAction = watcherEventAction(event, watchers)
+  const monitorAction = monitorEventAction(event, monitors)
   const reply = useContext(ReplyCtx)
   const search = useContext(SearchCtx)
   const hitCls = search.current === event.seq ? ' search-current' : search.hits.has(event.seq) ? ' search-hit' : ''
   const repliedBy = reply.replies.get(event.seq)
   const jumpIdx = useRef(0)
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
-  const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), watcherNames) : null
+  const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), monitorNames) : null
   const summary = event.text.split('\n')[0]
   return (
     <div id={`ev-${event.seq}`} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
@@ -315,9 +316,9 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
               ↩ 回复
             </button>
           ) : null}
-          {watcherAction ? (
-            <button type="button" className="btn small watcher-event-btn" data-testid="watcher-event-btn" onClick={() => openDetail(watcherRef(watcherAction.name))}>
-              {watcherAction.label}
+          {monitorAction ? (
+            <button type="button" className="btn small monitor-event-btn" data-testid="monitor-event-btn" onClick={() => openDetail(monitorRef(monitorAction.name))}>
+              {monitorAction.label}
             </button>
           ) : null}
           {target ? (
@@ -338,7 +339,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         <QuestionCard event={event} />
       ) : event.kind === 'user_input' ? (
         <div className="event-md">
-          <Markdown>{event.text}</Markdown>
+          <Markdown>{decorateMentions(event.text, mentionDisplay)}</Markdown>
         </div>
       ) : event.kind === 'routed' ? (
         <div className="event-text">{event.text}</div>
@@ -380,14 +381,14 @@ export function MainEntry(): React.JSX.Element {
   const routing = useMemo(() => buildRouting(events), [events])
   const moved = useMemo(() => movedInputs(events), [events])
   const nowMs = useNow()
-  const watchers = useStore((s) => s.watchers)
-  const pendingWatcher = useMemo(() => pendingApprovalSeqs(events, watchers), [events, watchers])
+  const monitors = useStore((s) => s.monitors)
+  const pendingMonitor = useMemo(() => pendingApprovalSeqs(events, monitors), [events, monitors])
   // 时间线可见的全量事件（不受分页影响）：搜索、过滤、未读都在它上面算（TK-212）
   const shown = useMemo(() => events.filter((e) => !routing.hidden.has(e.seq) && !TIMELINE_HIDDEN_KINDS.has(e.kind)), [events, routing])
   const [filter, setFilterState] = useState<TimelineFilter>(EMPTY_FILTER)
   const filtered = useMemo(() => filterEvents(shown, filter), [shown, filter])
   const actors = useMemo(() => actorsOf(shown), [shown])
-  const items = useMemo(() => groupTimeline([...filtered], (e) => pendingWatcher.has(e.seq)), [filtered, pendingWatcher])
+  const items = useMemo(() => groupTimeline([...filtered], (e) => pendingMonitor.has(e.seq)), [filtered, pendingMonitor])
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
   const hits = useMemo(() => searchEvents(filtered, deferredQuery), [filtered, deferredQuery])
@@ -453,12 +454,14 @@ export function MainEntry(): React.JSX.Element {
   const phases = useStore((s) => s.phases)
   const target: MentionObject | undefined = mainDraft.target
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), watchers, schedulers, { discussions, tasks, phases }, project?.sessions ?? []),
-    [sessions, project, watchers, schedulers, discussions, tasks, phases]
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases }, project?.sessions ?? []),
+    [sessions, project, monitors, schedulers, discussions, tasks, phases]
   )
   // 已选定目标对象（一条消息只对应一个对象）：不能再 @ 会话，只能换选另一个对象
   const matches = trigger ? filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase') : candidates, trigger.query) : []
   const pickerOpen = trigger !== null
+  // 输入框里的标签（`@显示名 (编号)`）：退格整体删除，提交时序列化为 `@编号`
+  const tokens = useMemo(() => tokenTable(candidates), [candidates])
   const active = Math.min(activeIdx, Math.max(0, matches.length - 1))
 
   /**
@@ -485,7 +488,7 @@ export function MainEntry(): React.JSX.Element {
       restoreCaret(r.text, r.caret)
       return
     }
-    const r = applyMention(draft, caret, trigger, c.role)
+    const r = applyMention(draft, caret, trigger, mentionToken(c))
     setDraft(r.text)
     setCaret(r.caret)
     setActiveIdx(0)
@@ -697,8 +700,8 @@ export function MainEntry(): React.JSX.Element {
   }
 
   async function submit(): Promise<void> {
-    const text = draft.trim()
-    if (!text || sending) return
+    const text = serializeMentions(draft.trim(), tokens)
+    if (!draft.trim() || sending) return
     setSending(true)
     setSendError(null)
     try {
@@ -865,6 +868,18 @@ export function MainEntry(): React.JSX.Element {
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.key === 'Backspace' && !e.metaKey && !e.altKey && !e.ctrlKey) {
+                const ta = e.currentTarget
+                const hit = ta.selectionStart === ta.selectionEnd ? tokenBeforeCaret(draft, ta.selectionStart, tokens.keys()) : null
+                if (hit) {
+                  e.preventDefault()
+                  const next = draft.slice(0, hit.start) + draft.slice(hit.end)
+                  changeDraft(next)
+                  setCaret(hit.start)
+                  restoreCaret(next, hit.start)
+                  return
+                }
+              }
               multilineHint.noteKey(composerKeyOf(e), draft)
               const action = composerKeyAction(composerKeyOf(e), pickerOpen, draft)
               if (pickerOpen) {

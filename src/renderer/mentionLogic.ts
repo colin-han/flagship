@@ -1,12 +1,15 @@
 import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { canComment } from '@shared/comments'
-import { sortPhases } from '@shared/phases'
+import { PHASE_STATUS_LABEL, sortPhases } from '@shared/phases'
 import type { MentionObjectKind } from '@shared/mentionObject'
-import type { WatcherView } from '@shared/watcher'
+import type { MonitorView } from '@shared/monitor'
 import { roleGroup } from '@shared/roles'
 import type { SessionConfig } from '@shared/types'
 import { searchKeysOf } from './workerNames'
 import { workerRef } from '@shared/workerIdentity'
+import { monitorRef } from '@shared/monitorIdentity'
+import { cronToText } from './schedulerLogic'
+import { DISCUSSION_STATUS_LABEL, TASK_STATUS_LABEL } from './components/labels'
 
 export interface MentionTrigger {
   /** `@` 在文本中的下标 */
@@ -23,13 +26,13 @@ export function mentionTrigger(text: string, caret: number): MentionTrigger | nu
   return { start: before.length - m[2].length - 1, query: m[2] }
 }
 
-/** 候选分组：会话 / Watcher / Scheduler（@ 后两者时消息交给 architect 调整它们，TK-149） */
+/** 候选分组：会话 / Monitor / Scheduler（@ 后两者时消息交给 architect 调整它们，TK-149） */
 export type MentionKind = 'session' | ConfigTarget['kind'] | MentionObjectKind
 
 /** 每个对象分组最多列出的候选数 */
 export const MAX_PER_OBJECT_GROUP = 8
 
-export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', watcher: 'Watcher', scheduler: 'Scheduler', discussion: '讨论', task: '任务', phase: '阶段' }
+export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', monitor: 'Monitor', scheduler: 'Scheduler', discussion: '讨论', task: '任务', phase: '阶段' }
 
 export interface MentionCandidate {
   kind: MentionKind
@@ -40,7 +43,7 @@ export interface MentionCandidate {
   summary?: string
   /** 对象候选（讨论 / 任务 / 阶段）的标题，参与模糊匹配 */
   title?: string
-  /** 会话的显示名与 `W-n`（D-56）：列表主文本用显示名、弱标签用 W-n，搜索也匹配二者；插入的仍是内部角色名 */
+  /** 显示名与编号（`W-n` / `M-n` / `S-n` / `D-n` / `TK-n` / `P-n`，D-56、TK-294）：列表按 `显示名 (编号) - 描述` 显示，搜索匹配三者；选中后插入标签 `@显示名 (编号)`，提交时序列化为 `@编号`。infra 会话没有编号，只用角色名 */
   display?: string
   ref?: string
   keys?: string[]
@@ -54,6 +57,21 @@ export interface MentionObjects {
   phases?: readonly Phase[]
 }
 
+const STATUS_TEXT: Record<SessionRuntime['status'], string> = { busy: '忙碌', idle: '空闲', waiting: '等待中', offline: '离线', starting: '启动中', failed: '失败', dormant: '休眠' }
+/** 内置 infra 角色的职责一句话（没有编号，描述写职责）。 */
+const ROLE_DUTY: Record<string, string> = {
+  triage: '分诊用户输入，转发给合适的会话',
+  reviewer: '合并任务分支',
+  'task-manager': '任务看板管理',
+  architect: '需求讨论与任务拆解'
+}
+
+/** 会话候选的描述：infra 写职责；worker / architect 写档位（或 architect 的职责）与当前状态。 */
+function sessionDescription(tier: string | undefined, status: SessionRuntime['status'], role: string): string {
+  const first = tier ?? (role === 'architect' ? ROLE_DUTY.architect : roleGroup(role) === 'infra' ? ROLE_DUTY[role] : undefined)
+  return [first, STATUS_TEXT[status]].filter((x): x is string => !!x).join(' · ')
+}
+
 const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
 const TASK_FINISHED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done', 'cancelled'])
 
@@ -63,35 +81,35 @@ export function objectCandidates(o: MentionObjects): MentionCandidate[] {
   const byNum = <T extends { id: string }>(a: T, b: T): number => num(b.id) - num(a.id)
   const ds = [...(o.discussions ?? [])].sort(byNum)
   for (const d of [...ds.filter((x) => x.status !== 'settled'), ...ds.filter((x) => x.status === 'settled')]) {
-    out.push({ kind: 'discussion', role: d.id, name: d.id, status: 'offline', title: d.title, summary: d.title })
+    out.push({ kind: 'discussion', role: d.id, name: d.id, status: 'offline', title: d.title, display: d.title, ref: d.id, summary: DISCUSSION_STATUS_LABEL[d.status] })
   }
   const ts = [...(o.tasks ?? [])].sort(byNum)
   for (const t of [...ts.filter((x) => !TASK_FINISHED.has(x.status)), ...ts.filter((x) => TASK_FINISHED.has(x.status))]) {
     const closed = !canComment(t.status)
-    out.push({ kind: 'task', role: t.id, name: t.id, status: 'offline', title: t.title, summary: closed ? `${t.title}（留言已关闭）` : t.title, ...(closed ? { disabled: true } : {}) })
+    out.push({ kind: 'task', role: t.id, name: t.id, status: 'offline', title: t.title, display: t.title, ref: t.id, summary: closed ? `${TASK_STATUS_LABEL[t.status]}（留言已关闭）` : TASK_STATUS_LABEL[t.status], ...(closed ? { disabled: true } : {}) })
   }
   const ps = sortPhases(o.phases ?? [])
   for (const p of [...ps.filter((x) => x.status === 'active' || x.status === 'planned'), ...ps.filter((x) => x.status !== 'active' && x.status !== 'planned')]) {
-    out.push({ kind: 'phase', role: p.id, name: p.id, status: 'offline', title: p.title, summary: p.title })
+    out.push({ kind: 'phase', role: p.id, name: p.id, status: 'offline', title: p.title, display: p.title, ref: p.id, summary: PHASE_STATUS_LABEL[p.status] })
   }
   return out
 }
 
 /**
- * 候选列表：会话组（不含 watcher 对应的会话，避免同一个 watcher 出现两次）+ Watcher 组 + Scheduler 组（已归档的不列）。
- * watcherRoles：未归档与已归档 watcher 的会话角色名；watchers / schedulers 为各自的列表。
+ * 候选列表：会话组（不含 Monitor 对应的会话，避免同一个 Monitor 出现两次）+ Monitor 组 + Scheduler 组（已归档的不列）。
+ * monitorRoles：未归档与已归档 Monitor 的会话角色名；monitors / schedulers 为各自的列表。
  */
 export function toCandidates(
   sessions: SessionRuntime[],
   summaries: Readonly<Record<string, string | undefined>>,
-  watchers: readonly WatcherView[] = [],
+  monitors: readonly MonitorView[] = [],
   schedulers: readonly Scheduler[] = [],
   objects: MentionObjects = {},
   configs: readonly SessionConfig[] = []
 ): MentionCandidate[] {
-  const watcherNames = new Set(watchers.map((w) => w.name))
+  const monitorNames = new Set(monitors.map((w) => w.name))
   const out: MentionCandidate[] = sessions
-    .filter((s) => !watcherNames.has(s.role))
+    .filter((s) => !monitorNames.has(s.role))
     .map((s) => {
       const summary = summaries[s.role]
       const cfg = configs.find((c) => c.role === s.role)
@@ -101,23 +119,23 @@ export function toCandidates(
         role: s.role,
         name: s.name,
         status: s.status,
-        ...(summary ? { summary } : {}),
-        ...(cfg && id !== undefined ? { display: cfg.displayName || workerRef(id), ...(cfg.displayName ? { ref: workerRef(id) } : {}), keys: searchKeysOf(cfg) } : {})
+        summary: sessionDescription(summary, s.status, s.role),
+        ...(cfg && id !== undefined ? { display: cfg.displayName || workerRef(id), ref: workerRef(id), keys: searchKeysOf(cfg) } : {})
       }
     })
-  for (const w of watchers.filter((x) => !x.config.archived).sort((a, b) => a.name.localeCompare(b.name))) {
-    out.push({ kind: 'watcher', role: w.name, name: w.sessionName, status: sessions.find((s) => s.role === w.name)?.status ?? 'offline', summary: '交 architect 调整' })
+  for (const w of monitors.filter((x) => !x.config.archived).sort((a, b) => a.name.localeCompare(b.name))) {
+    out.push({ kind: 'monitor', role: w.name, name: w.sessionName, status: sessions.find((s) => s.role === w.name)?.status ?? 'offline', summary: w.summary || '交 architect 调整', ...(w.config.monitorId !== undefined ? { display: w.config.displayName || monitorRef(w.config.monitorId), ref: monitorRef(w.config.monitorId) } : {}) })
   }
   for (const s of schedulers.filter((x) => !x.archived)) {
-    out.push({ kind: 'scheduler', role: s.name, name: s.id, status: 'offline', summary: `${s.id} · 交 architect 调整` })
+    out.push({ kind: 'scheduler', role: s.name, name: s.id, status: 'offline', display: s.name || s.id, ref: s.id, summary: [cronToText(s.cron ?? ''), s.task?.title ?? s.title].filter((x) => x).join(' · ') })
   }
   out.push(...objectCandidates(objects))
   return out
 }
 
-const KIND_RANK: Record<MentionKind, number> = { session: 0, watcher: 1, scheduler: 2, discussion: 3, task: 4, phase: 5 }
+const KIND_RANK: Record<MentionKind, number> = { session: 0, monitor: 1, scheduler: 2, discussion: 3, task: 4, phase: 5 }
 
-/** 过滤并排序：先按分组（会话 → Watcher → Scheduler）；组内前缀匹配先于子串匹配；会话里 worker 在前、infra 在后，其余保持原顺序。 */
+/** 过滤并排序：先按分组（会话 → Monitor → Scheduler）；组内前缀匹配先于子串匹配；会话里 worker 在前、infra 在后，其余保持原顺序。 */
 export function filterCandidates(all: MentionCandidate[], query: string): MentionCandidate[] {
   const q = query.toLowerCase()
   const rank = (c: MentionCandidate): number | null => {
@@ -125,8 +143,11 @@ export function filterCandidates(all: MentionCandidate[], query: string): Mentio
     if (r.startsWith(q)) return 0
     if (r.includes(q)) return 1
     if (c.keys?.some((k) => k.startsWith(q))) return 1
-    if (c.keys?.some((k) => k.includes(q))) return 2
-    return c.title?.toLowerCase().includes(q) ? 2 : null
+    const ref = c.ref?.toLowerCase()
+    const display = c.display?.toLowerCase()
+    if (ref?.startsWith(q) || display?.startsWith(q)) return 1
+    if (c.keys?.some((k) => k.includes(q)) || ref?.includes(q) || display?.includes(q)) return 2
+    return c.title?.toLowerCase().includes(q) || c.summary?.toLowerCase().includes(q) ? 2 : null
   }
   const seen: Partial<Record<MentionKind, number>> = {}
   return all
@@ -152,9 +173,71 @@ export function removeMention(text: string, caret: number, trigger: MentionTrigg
   return { text: text.slice(0, trigger.start) + after, caret: trigger.start }
 }
 
-/** 把触发处的 `@查询` 替换为 `@<角色名> `，返回新文本与新光标位置。 */
-export function applyMention(text: string, caret: number, trigger: MentionTrigger, role: string): { text: string; caret: number } {
-  const insert = `@${role} `
+/** 候选的编号（提交时的 `@编号`）：有编号用编号，infra 会话用角色名。 */
+export const mentionId = (c: Pick<MentionCandidate, 'ref' | 'role'>): string => c.ref ?? c.role
+
+/** 输入框里的标签文本 `@显示名 (编号)`；显示名与编号相同（没有显示名）或没有编号时只写 `@编号`。 */
+export function mentionToken(c: Pick<MentionCandidate, 'ref' | 'role' | 'display'>): string {
+  const id = mentionId(c)
+  return c.display && c.display !== id ? `@${c.display} (${id})` : `@${id}`
+}
+
+/** 把触发处的 `@查询` 替换为标签文本加空格，返回新文本与新光标位置。 */
+export function applyMention(text: string, caret: number, trigger: MentionTrigger, token: string): { text: string; caret: number } {
+  const insert = `${token.startsWith('@') ? token : `@${token}`} `
   const next = text.slice(0, trigger.start) + insert + text.slice(caret)
   return { text: next, caret: trigger.start + insert.length }
+}
+
+/** 标签文本 → 提交文字（`@显示名 (编号)` → `@编号`）的映射表；只含带括号的标签（`@编号` 本身不需要转换）。 */
+export function tokenTable(cands: readonly MentionCandidate[]): Map<string, string> {
+  const table = new Map<string, string>()
+  for (const c of cands) {
+    const token = mentionToken(c)
+    const id = `@${mentionId(c)}`
+    if (token !== id) table.set(token, id)
+  }
+  return table
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * 提交前把文本里的标签序列化成 `@编号`：标签须在行首或空白之后，其后是结尾、空白或常见标点（避免误替换正文里碰巧相同的字符串）。
+ * 显示名可含空格、中文与括号，所以按候选表精确匹配（长的优先），不用通用正则猜。
+ */
+export function serializeMentions(text: string, table: ReadonlyMap<string, string>): string {
+  if (table.size === 0) return text
+  const tokens = [...table.keys()].sort((a, b) => b.length - a.length).map(escapeRe)
+  const re = new RegExp(`(^|\\s)(${tokens.join('|')})(?=$|[\\s,，.。!！?？:：;；)）])`, 'g')
+  return text.replace(re, (_m, pre: string, tok: string) => `${pre}${table.get(tok) ?? tok}`)
+}
+
+/**
+ * 退格整体删除标签：光标紧跟在某个标签之后（标签后没有空格）、且标签前是行首或空白时，返回要删掉的区间；否则 null（走默认的删一个字符）。
+ * 标签后带着插入时的空格时，第一次退格只删这个空格，第二次才删整个标签。
+ */
+export function tokenBeforeCaret(text: string, caret: number, tokens: Iterable<string>): { start: number; end: number } | null {
+  const before = text.slice(0, caret)
+  for (const t of [...tokens].sort((a, b) => b.length - a.length)) {
+    if (!before.endsWith(t)) continue
+    const start = before.length - t.length
+    if (start === 0 || /\s/.test(before[start - 1])) return { start, end: caret }
+  }
+  return null
+}
+
+/** Markdown 里需要转义的字符（显示名可含任意字符）。 */
+const escapeMd = (s: string): string => s.replace(/[\\`*_{}[\]()<>#+!|~]/g, '\\$&')
+
+/**
+ * 时间线 / 讨论里渲染用户消息：把 `@W-1` / `@M-1` / `@S-1` 显示成加粗的 `@显示名 (W-1)`，显示名取当前值；
+ * 查不到的编号（已删除、不在本项目）和没有显示名（显示名就是编号）的原样保留。
+ */
+export function decorateMentions(text: string, displayOf: (id: string) => string | undefined): string {
+  return text.replace(/(^|\s)@((?:W|M|S)-\d+)(?![\w-])/gi, (m, pre: string, id: string) => {
+    const key = id.toUpperCase()
+    const d = displayOf(key)
+    return d && d !== key ? `${pre}**@${escapeMd(d)} (${key})**` : m
+  })
 }

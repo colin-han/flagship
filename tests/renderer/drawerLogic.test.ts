@@ -177,8 +177,8 @@ describe('TK-134 贴右栏弹出', () => {
 })
 
 describe('shouldCloseDrawerOnMainFocus（TK-196）', () => {
-  it('面板开着（任意详情引用：讨论 / 任务 / watcher / scheduler / Roadmap）时关闭', () => {
-    for (const ref of ['D-1', 'TK-2', 'S-3', 'watcher:health-watcher', 'roadmap', 'git:remote']) expect(shouldCloseDrawerOnMainFocus(ref)).toBe(true)
+  it('面板开着（任意详情引用：讨论 / 任务 / monitor / scheduler / Roadmap）时关闭', () => {
+    for (const ref of ['D-1', 'TK-2', 'S-3', 'monitor:health-monitor', 'roadmap', 'git:remote']) expect(shouldCloseDrawerOnMainFocus(ref)).toBe(true)
   })
   it('面板没开：什么都不做', () => {
     expect(shouldCloseDrawerOnMainFocus(null)).toBe(false)

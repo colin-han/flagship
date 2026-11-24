@@ -443,7 +443,7 @@ export class AppController {
       sessionNames: ctx.sessionNames,
       board: ctx.board,
       schedulers: ctx.schedulers,
-      watchers: ctx.watchers,
+      monitors: ctx.monitors,
       onSchedulerFired: () => void this.taskCycle.checkDispatch(),
       events: ctx.events,
       attachmentsDir: join(ctx.dir, 'attachments'),
@@ -634,15 +634,15 @@ export class AppController {
   checkDispatch(...a: Parameters<TaskCycleService['checkDispatch']>): ReturnType<TaskCycleService['checkDispatch']> { return this.taskCycle.checkDispatch(...a) }
   checkTaskReviews(...a: Parameters<TaskCycleService['checkTaskReviews']>): ReturnType<TaskCycleService['checkTaskReviews']> { return this.taskCycle.checkTaskReviews(...a) }
   checkHibernate(...a: Parameters<HibernateService['checkHibernate']>): ReturnType<HibernateService['checkHibernate']> { return this.hibernate.checkHibernate(...a) }
-  listWatchers(...a: Parameters<BoardIpcService['listWatchers']>): ReturnType<BoardIpcService['listWatchers']> { return this.boardIpc.listWatchers(...a) }
-  getWatcher(...a: Parameters<BoardIpcService['getWatcher']>): ReturnType<BoardIpcService['getWatcher']> { return this.boardIpc.getWatcher(...a) }
-  approveWatcher(...a: Parameters<BoardIpcService['approveWatcher']>): ReturnType<BoardIpcService['approveWatcher']> { return this.boardIpc.approveWatcher(...a) }
-  revertWatcher(...a: Parameters<BoardIpcService['revertWatcher']>): ReturnType<BoardIpcService['revertWatcher']> { return this.boardIpc.revertWatcher(...a) }
-  restartWatcher(...a: Parameters<BoardIpcService['restartWatcher']>): ReturnType<BoardIpcService['restartWatcher']> { return this.boardIpc.restartWatcher(...a) }
-  createWatcher(...a: Parameters<BoardIpcService['createWatcher']>): ReturnType<BoardIpcService['createWatcher']> { return this.boardIpc.createWatcher(...a) }
-  updateWatcher(...a: Parameters<BoardIpcService['updateWatcher']>): ReturnType<BoardIpcService['updateWatcher']> { return this.boardIpc.updateWatcher(...a) }
-  archiveWatcher(...a: Parameters<BoardIpcService['archiveWatcher']>): ReturnType<BoardIpcService['archiveWatcher']> { return this.boardIpc.archiveWatcher(...a) }
-  readWatcherHistory(...a: Parameters<BoardIpcService['readWatcherHistory']>): ReturnType<BoardIpcService['readWatcherHistory']> { return this.boardIpc.readWatcherHistory(...a) }
+  listMonitors(...a: Parameters<BoardIpcService['listMonitors']>): ReturnType<BoardIpcService['listMonitors']> { return this.boardIpc.listMonitors(...a) }
+  getMonitor(...a: Parameters<BoardIpcService['getMonitor']>): ReturnType<BoardIpcService['getMonitor']> { return this.boardIpc.getMonitor(...a) }
+  approveMonitor(...a: Parameters<BoardIpcService['approveMonitor']>): ReturnType<BoardIpcService['approveMonitor']> { return this.boardIpc.approveMonitor(...a) }
+  revertMonitor(...a: Parameters<BoardIpcService['revertMonitor']>): ReturnType<BoardIpcService['revertMonitor']> { return this.boardIpc.revertMonitor(...a) }
+  restartMonitor(...a: Parameters<BoardIpcService['restartMonitor']>): ReturnType<BoardIpcService['restartMonitor']> { return this.boardIpc.restartMonitor(...a) }
+  createMonitor(...a: Parameters<BoardIpcService['createMonitor']>): ReturnType<BoardIpcService['createMonitor']> { return this.boardIpc.createMonitor(...a) }
+  updateMonitor(...a: Parameters<BoardIpcService['updateMonitor']>): ReturnType<BoardIpcService['updateMonitor']> { return this.boardIpc.updateMonitor(...a) }
+  archiveMonitor(...a: Parameters<BoardIpcService['archiveMonitor']>): ReturnType<BoardIpcService['archiveMonitor']> { return this.boardIpc.archiveMonitor(...a) }
+  readMonitorHistory(...a: Parameters<BoardIpcService['readMonitorHistory']>): ReturnType<BoardIpcService['readMonitorHistory']> { return this.boardIpc.readMonitorHistory(...a) }
   listSchedulers(...a: Parameters<BoardIpcService['listSchedulers']>): ReturnType<BoardIpcService['listSchedulers']> { return this.boardIpc.listSchedulers(...a) }
   getScheduler(...a: Parameters<BoardIpcService['getScheduler']>): ReturnType<BoardIpcService['getScheduler']> { return this.boardIpc.getScheduler(...a) }
   setSchedulerEnabled(...a: Parameters<BoardIpcService['setSchedulerEnabled']>): ReturnType<BoardIpcService['setSchedulerEnabled']> { return this.boardIpc.setSchedulerEnabled(...a) }
@@ -678,8 +678,8 @@ export class AppController {
   updateSession(...a: Parameters<WorkerConfigService['updateSession']>): ReturnType<WorkerConfigService['updateSession']> { return this.workers.updateSession(...a) }
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
   removeWorker(...a: Parameters<WorkerConfigService['removeWorker']>): ReturnType<WorkerConfigService['removeWorker']> { return this.workers.removeWorker(...a) }
-  createWatcherSession(...a: Parameters<WorkerConfigService['createWatcherSession']>): ReturnType<WorkerConfigService['createWatcherSession']> { return this.workers.createWatcherSession(...a) }
-  removeWatcherSession(...a: Parameters<WorkerConfigService['removeWatcherSession']>): ReturnType<WorkerConfigService['removeWatcherSession']> { return this.workers.removeWatcherSession(...a) }
+  createMonitorSession(...a: Parameters<WorkerConfigService['createMonitorSession']>): ReturnType<WorkerConfigService['createMonitorSession']> { return this.workers.createMonitorSession(...a) }
+  removeMonitorSession(...a: Parameters<WorkerConfigService['removeMonitorSession']>): ReturnType<WorkerConfigService['removeMonitorSession']> { return this.workers.removeMonitorSession(...a) }
   restartSessionsOf(...a: Parameters<WorkerConfigService['restartSessionsOf']>): ReturnType<WorkerConfigService['restartSessionsOf']> { return this.workers.restartSessionsOf(...a) }
   restartSessionsOfWindow(...a: Parameters<WorkerConfigService['restartSessionsOfWindow']>): ReturnType<WorkerConfigService['restartSessionsOfWindow']> { return this.workers.restartSessionsOfWindow(...a) }
   restartAllSessions(...a: Parameters<WorkerConfigService['restartAllSessions']>): ReturnType<WorkerConfigService['restartAllSessions']> { return this.workers.restartAllSessions(...a) }

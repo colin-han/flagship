@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { attentionCount, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sessionProblem, sortOverview, watcherProblem, type OverviewInput } from '../../src/shared/overview'
+import { attentionCount, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sessionProblem, sortOverview, monitorProblem, type OverviewInput } from '../../src/shared/overview'
 import type { Discussion, Phase, SessionRuntime, Task } from '../../src/shared/types'
-import type { WatcherView } from '../../src/shared/watcher'
+import type { MonitorView } from '../../src/shared/monitor'
 
 const disc = (id: string, status: Discussion['status'], updatedAt = '2026-11-20T10:00:00.000Z'): Discussion => ({ id, title: `讨论 ${id}`, status, createdBy: 'a', subscribers: [], linkedDocs: [], createdAt: updatedAt, updatedAt, body: '' })
 const task = (id: string, status: Task['status'], extra: Partial<Task> = {}): Task => ({ id, title: `任务 ${id}`, status, priority: 'P1', createdBy: 'a', createdAt: '2026-11-20T09:00:00.000Z', updatedAt: '2026-11-20T09:00:00.000Z', body: '', ...extra })
 const sess = (name: string, status: SessionRuntime['status'], extra: Partial<SessionRuntime> = {}): SessionRuntime => ({ name, role: name.split('-').slice(1).join('-'), status, ...extra }) as SessionRuntime
-const watcher = (name: string, cfg: Partial<WatcherView['config']>, state: WatcherView['status']['state'] = 'running', lastError?: string): WatcherView => ({
+const monitor = (name: string, cfg: Partial<MonitorView['config']>, state: MonitorView['status']['state'] = 'running', lastError?: string): MonitorView => ({
   name,
+  label: name,
   sessionName: `p-${name}`,
   config: { enabled: true, approved: true, debounceSec: 1, minIntervalSec: 1, maxBatchLines: 10, createdBy: 'a', createdAt: '', updatedAt: '', ...cfg },
   status: { state, failures: 0, buffered: 0, batches: 0, ...(lastError ? { lastError } : {}) },
   summary: ''
 })
 
-const input = (o: Partial<OverviewInput> = {}): OverviewInput => ({ slug: 'p', name: 'P', loaded: true, discussions: [], tasks: [], sessions: [sess('p-triage', 'idle')], expectedOffline: new Set(), watchers: [], waits: {}, ...o })
+const input = (o: Partial<OverviewInput> = {}): OverviewInput => ({ slug: 'p', name: 'P', loaded: true, discussions: [], tasks: [], sessions: [sess('p-triage', 'idle')], expectedOffline: new Set(), monitors: [], waits: {}, ...o })
 
 describe('buildOverviewProject', () => {
   it('等你回答只含 needs-user（最久的在前）；执行中含 in_progress / review / rejected', () => {
@@ -61,9 +62,9 @@ describe('buildOverviewProject', () => {
     ])
   })
 
-  it('watcher：未批准 / 出错列出；已停用、已归档、正常运行的不列', () => {
-    const p = buildOverviewProject(input({ watchers: [watcher('a', { approved: false }), watcher('b', {}, 'failed', 'exit 1'), watcher('c', {}), watcher('d', { enabled: false }, 'failed'), watcher('e', { archived: true, approved: false })] }))
-    expect(p.watchers).toEqual([
+  it('monitor：未批准 / 出错列出；已停用、已归档、正常运行的不列', () => {
+    const p = buildOverviewProject(input({ monitors: [monitor('a', { approved: false }), monitor('b', {}, 'failed', 'exit 1'), monitor('c', {}), monitor('d', { enabled: false }, 'failed'), monitor('e', { archived: true, approved: false })] }))
+    expect(p.monitors).toEqual([
       { name: 'a', problem: '未批准，脚本未启动' },
       { name: 'b', problem: '出错：exit 1' }
     ])
@@ -71,10 +72,10 @@ describe('buildOverviewProject', () => {
 })
 
 describe('辅助函数', () => {
-  it('sessionProblem / watcherProblem 正常时为 undefined', () => {
+  it('sessionProblem / monitorProblem 正常时为 undefined', () => {
     expect(sessionProblem({ status: 'idle' }, false)).toBeUndefined()
     expect(sessionProblem({ status: 'offline' }, true)).toBeUndefined()
-    expect(watcherProblem(watcher('x', {}))).toBeUndefined()
+    expect(monitorProblem(monitor('x', {}))).toBeUndefined()
   })
   it('sortOverview：需要关注的在前，其次按状态与名称', () => {
     const a = buildOverviewProject(input({ slug: 'a', name: 'A' }))

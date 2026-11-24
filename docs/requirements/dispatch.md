@@ -36,7 +36,7 @@
 
 ## 3. 任务：声明难度级别 level
 
-建任务时**必须填写** `level`（1–5，**1 最难、5 最简单**；architect、task-manager、health-watcher 和计划任务模板都要填）。`level` **取代**原来的复杂度 `complexity` 与确定性 `clarity`（D-32）：
+建任务时**必须填写** `level`（1–5，**1 最难、5 最简单**；architect、task-manager、health-monitor 和计划任务模板都要填）。`level` **取代**原来的复杂度 `complexity` 与确定性 `clarity`（D-32）：
 
 | level | 含义（参考） | 谁来做 |
 |---|---|---|
@@ -187,7 +187,7 @@ worker 开工后如果发现任务比声明的难，调用 `task_escalate(id, re
 
 ## 7. 角色分工的变化
 
-- **architect / task-manager / health-watcher**：建任务时填写 `level`（1–5）；用户直接提出、想马上看到效果的任务直接定为 P0；不再指定执行者，也不再有 `expedite`。
+- **architect / task-manager / health-monitor**：建任务时填写 `level`（1–5）；用户直接提出、想马上看到效果的任务直接定为 P0；不再指定执行者，也不再有 `expedite`。
 - **task-manager**：不再派单；在用户明确指示时可以修改任务的 `level` 和优先级。
 - **worker**：不再自己挑任务；收到派单后 `task_claim` 确认；发现任务比声明的难时调用 `task_escalate`（把 `level` 调小）。
 - **用户**：可以在任务详情里修改 `level`，在 worker 配置里修改档位（H / M / L）。

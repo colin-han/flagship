@@ -1,7 +1,7 @@
 import type { Phase, PhaseStatus, Scheduler } from '../../shared/types'
 import { phaseSummaryStats, type PhaseSummaryStats } from '../../shared/phases'
 
-import type { WatcherCreateInput, WatcherDetail, WatcherUpdateInput, WatcherView } from '../../shared/watcher'
+import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../../shared/monitor'
 import type { SchedulerUpdateInput } from '../../shared/scheduler'
 import { USER } from './constants'
 import type { WindowId } from './types'
@@ -10,7 +10,7 @@ import type { AppController } from '../appController'
 /** BoardIpcService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type BoardIpcServiceHost = Pick<AppController, 'checkDispatch' | 'requireBound'>
 
-/** watcher / 计划任务（scheduler）的界面 IPC（TK-120） */
+/** monitor / 计划任务（scheduler）的界面 IPC（TK-120） */
 export class BoardIpcService {
   private readonly h: BoardIpcServiceHost
 
@@ -54,43 +54,43 @@ export class BoardIpcService {
     await this.h.checkDispatch()
   }
 
-  listWatchers(windowId: WindowId): Promise<WatcherView[]> {
-    return this.h.requireBound(windowId).watchers.list({ includeArchived: true })
+  listMonitors(windowId: WindowId): Promise<MonitorView[]> {
+    return this.h.requireBound(windowId).monitors.list({ includeArchived: true })
   }
 
-  getWatcher(windowId: WindowId, name: string): Promise<WatcherDetail> {
-    return this.h.requireBound(windowId).watchers.get(name)
+  getMonitor(windowId: WindowId, name: string): Promise<MonitorDetail> {
+    return this.h.requireBound(windowId).monitors.get(name)
   }
 
-  approveWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
-    return this.h.requireBound(windowId).watchers.approve(name, USER)
+  approveMonitor(windowId: WindowId, name: string): Promise<MonitorView> {
+    return this.h.requireBound(windowId).monitors.approve(name, USER)
   }
 
-  revertWatcher(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<WatcherView> {
-    return this.h.requireBound(windowId).watchers.revert(name, USER, kind, version)
+  revertMonitor(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<MonitorView> {
+    return this.h.requireBound(windowId).monitors.revert(name, USER, kind, version)
   }
 
-  restartWatcher(windowId: WindowId, name: string): Promise<WatcherView> {
-    return this.h.requireBound(windowId).watchers.restart(name, USER)
+  restartMonitor(windowId: WindowId, name: string): Promise<MonitorView> {
+    return this.h.requireBound(windowId).monitors.restart(name, USER)
   }
 
-  /** 用户亲自新建的 watcher 直接视为已批准：创建后立即批准并启动脚本。 */
-  async createWatcher(windowId: WindowId, input: WatcherCreateInput): Promise<WatcherView> {
+  /** 用户亲自新建的 Monitor 直接视为已批准：创建后立即批准并启动脚本。 */
+  async createMonitor(windowId: WindowId, input: MonitorCreateInput): Promise<MonitorView> {
     const ctx = this.h.requireBound(windowId)
-    await ctx.watchers.create(USER, input) // 会话的创建在服务内部已串行进配置队列，这里不能再套 serialConfig（嵌套会死锁）
-    return ctx.watchers.approve(input.name, USER)
+    const created = await ctx.monitors.create(USER, input) // 会话的创建在服务内部已串行进配置队列，这里不能再套 serialConfig（嵌套会死锁）
+    return ctx.monitors.approve(created.name, USER)
   }
 
-  updateWatcher(windowId: WindowId, name: string, patch: WatcherUpdateInput): Promise<WatcherView> {
-    return this.h.requireBound(windowId).watchers.update(name, USER, patch)
+  updateMonitor(windowId: WindowId, name: string, patch: MonitorUpdateInput): Promise<MonitorView> {
+    return this.h.requireBound(windowId).monitors.update(name, USER, patch)
   }
 
-  archiveWatcher(windowId: WindowId, name: string): Promise<void> {
-    return this.h.requireBound(windowId).watchers.remove(name, USER)
+  archiveMonitor(windowId: WindowId, name: string): Promise<void> {
+    return this.h.requireBound(windowId).monitors.remove(name, USER)
   }
 
-  readWatcherHistory(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<string> {
-    return this.h.requireBound(windowId).watchers.historyText(name, kind, version)
+  readMonitorHistory(windowId: WindowId, name: string, kind: 'script' | 'instructions', version: string): Promise<string> {
+    return this.h.requireBound(windowId).monitors.historyText(name, kind, version)
   }
 
   listSchedulers(windowId: WindowId): Promise<Scheduler[]> {
@@ -111,7 +111,7 @@ export class BoardIpcService {
     return { taskId: r.task?.id, skipped: r.skipped }
   }
 
-  /** 改名（TK-149）：校验格式 / 唯一 / 不与会话、watcher 重名，由 SchedulerService 负责。 */
+  /** 改名（TK-149）：校验格式 / 唯一 / 不与会话、Monitor 重名，由 SchedulerService 负责。 */
   renameScheduler(windowId: WindowId, id: string, name: string): Promise<Scheduler> {
     return this.h.requireBound(windowId).schedulers.update(id, USER, { name })
   }

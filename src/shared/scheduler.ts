@@ -1,6 +1,6 @@
 import type { Priority } from './types'
+import { validateDisplayName } from './workerIdentity'
 import type { TaskLevel } from './dispatchRules'
-import { WORKER_NAME_RE } from './roles'
 
 /** 触发规则 / 任务模板的界面修改（TK-282，D-52 q3）：字段缺省 = 不改；cron 非法由服务端校验并报错。 */
 export interface SchedulerUpdateInput {
@@ -23,7 +23,7 @@ export function splitSchedulerBody(body: string): { template: string; log: strin
   return { template: body.slice(0, i).trim(), log: body.slice(i + 1 + RUN_LOG_HEADING.length).trim() }
 }
 
-/** scheduler 名规则同 watcher / worker 名：小写字母开头，仅含小写字母、数字、连字符，长度 2-31。合法返回 undefined。 */
-export function validateSchedulerName(name: string): string | undefined {
-  return WORKER_NAME_RE.test(name) ? undefined : '名字需以小写字母开头，仅含小写字母、数字、连字符，长度 2-31'
+/** scheduler 名只是显示名，规则同 worker / Monitor（validateDisplayName）。合法返回 undefined。 */
+export function validateSchedulerName(name: string, others: readonly string[] = []): string | undefined {
+  return validateDisplayName(name, others)
 }

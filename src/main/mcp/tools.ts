@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { dependencyLabel } from '../../shared/dependencies'
 import { claimCommentHint, commentsText, unhandledCommentsError, unhandledUserComments } from '../../shared/comments'
-import { isWatcher, isWorker } from '../../shared/roles'
+import { isMonitor, isWorker } from '../../shared/roles'
 import { labelOfSessionName, resolveSession, sessionLabel } from '../../shared/workerIdentity'
 import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
@@ -23,7 +23,7 @@ import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
 import { formatInTz } from '../scheduler/cron'
 import type { SchedulerService } from '../scheduler/schedulerService'
-import type { WatcherService } from '../watcher/watcherService'
+import type { MonitorService } from '../monitor/monitorService'
 import { splitSchedulerBody } from '../../shared/scheduler'
 import type { Scheduler } from '../../shared/types'
 
@@ -45,8 +45,8 @@ export interface ToolContext {
   autoRestartStale?: () => boolean
   /** 计划任务（scheduler）存储与引擎 */
   schedulers: SchedulerService
-  /** watcher（监视型会话）服务 */
-  watchers: WatcherService
+  /** monitor（监视型会话）服务 */
+  monitors: MonitorService
   /** 计划任务立即运行生成了新任务后回调（main 据此马上检查派单） */
   onSchedulerFired?: () => void
   /** 批量重启会话（main 提供：串行、调用者排最后、写事件）；缺省时 session_restart 不可用 */
@@ -449,13 +449,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_edit_question',
     {
       description:
-        '修改讨论的问题陈述（第一条，`## 讨论记录` 之前的部分）：问题有进展（子问题已解决 / 已不存在 / 需要更正）时用它更新，不要只追加留言让问题陈述过时。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已修改问题陈述（v<n>）：<reason>」，旧版本存为历史版本供用户查看；讨论记录里已有的留言不可修改。不得改动问题的原意或删除用户写的内容，除非 reason 说明理由。已定论（settled）的讨论拒绝。仅 architect / worker / watcher 可用',
+        '修改讨论的问题陈述（第一条，`## 讨论记录` 之前的部分）：问题有进展（子问题已解决 / 已不存在 / 需要更正）时用它更新，不要只追加留言让问题陈述过时。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已修改问题陈述（v<n>）：<reason>」，旧版本存为历史版本供用户查看；讨论记录里已有的留言不可修改。不得改动问题的原意或删除用户写的内容，除非 reason 说明理由。已定论（settled）的讨论拒绝。仅 architect / worker / Monitor 可用',
       inputSchema: { id: z.string(), question: z.string().describe('新的问题陈述全文（替换原问题陈述，不含 `## 讨论记录` 及留言）'), reason: z.string().describe('修改原因，非空') }
     },
     ({ id, question, reason }) =>
       guarded(async () => {
         const me = ctx.project.sessions.find((s) => s.role === callerRole())
-        if (!me || !(me.role === 'architect' || isWorker(me) || isWatcher(me))) throw new Error('只有 architect、worker 与 watcher 可以修改讨论的问题陈述')
+        if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 architect、worker 与 Monitor 可以修改讨论的问题陈述')
         const d = await board.editQuestion(id, session, question, reason)
         return `已修改讨论 ${d.id} 的问题陈述（v${d.questionVersion}），并自动追加了说明留言`
       })
@@ -562,7 +562,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     ({ id }) =>
       guarded(async () => {
         const me = ctx.project.sessions.find((s) => s.role === callerRole())
-        if (me && isWatcher(me)) throw new Error('watcher 不认领任务：你只处理 [flagship-watch] 批次，需要修复的问题用 task_create 建任务交给 worker')
+        if (me && isMonitor(me)) throw new Error('monitor 不认领任务：你只处理 [flagship-watch] 批次，需要修复的问题用 task_create 建任务交给 worker')
         let current = await board.getTask(id)
         const branch = current.branch ?? (await freeBranchName(`task/${id}-${slugify(current.title)}`, ctx.project.slug, ctx.branchExists))
         // architect 不在派单名单里（不是 worker）：它给自己建的任务（文档 / 需求任务）自行认领，等同于自派自确认
@@ -742,7 +742,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   }
   const fmtTime = (d: Date | string | undefined, tz?: string): string => (d === undefined ? '无' : formatInTz(typeof d === 'string' ? new Date(d) : d, tz))
   const schedulerHead = (s: Scheduler): string =>
-    `${s.id}（名字 ${s.name}）[${s.archived ? '已归档' : s.enabled ? '启用' : '停用'}] ${s.title}（cron ${s.cron}${s.tz ? ` ${s.tz}` : '，本机时区'}；下次 ${s.enabled ? fmtTime(s.nextRunAt, s.tz) : '无'}）`
+    `${s.id}（${s.name}）[${s.archived ? '已归档' : s.enabled ? '启用' : '停用'}] ${s.title}（cron ${s.cron}${s.tz ? ` ${s.tz}` : '，本机时区'}；下次 ${s.enabled ? fmtTime(s.nextRunAt, s.tz) : '无'}）`
   const upcomingText = (s: Scheduler): string => {
     const runs = s.enabled ? ctx.schedulers.upcoming(s, 3) : []
     return runs.length === 0 ? '无' : runs.map((d) => fmtTime(d, s.tz)).join('、')
@@ -761,7 +761,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_create',
     {
       description:
-        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / watcher 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / Monitor 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
       inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
     ({ title, name, cron, tz, task: { worker, complexity, clarity, expedite, ...task }, skipIfOpen }) =>
@@ -800,7 +800,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_update',
     {
       description:
-        '修改计划任务：name（改名；规则同 watcher 名，项目内唯一且不与会话 / watcher 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+        '修改计划任务：name（改名；规则同 Monitor 名，项目内唯一且不与会话 / Monitor 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
       inputSchema: {
         id: z.string(),
         title: z.string().min(1).optional(),
@@ -842,90 +842,118 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
-  // ---------- watcher（监视型会话，TK-120） ----------
+  // ---------- Monitor（原 Monitor，监视型会话，TK-120 / TK-293） ----------
 
-  /** watcher_* 只开放给 architect、worker 与 watcher；triage / reviewer / task-manager 不可用。 */
-  const assertWatcherAccess = (): void => {
+  /** monitor_* 只开放给 architect、worker 与 Monitor；triage / reviewer / task-manager 不可用（改名 monitor_rename 另有规则）。 */
+  const assertMonitorAccess = (): void => {
     const me = ctx.project.sessions.find((s) => s.role === callerRole())
-    if (!me || !(me.role === 'architect' || isWorker(me) || isWatcher(me))) throw new Error('只有 architect、worker 与 watcher 可以使用 watcher_* 工具')
+    if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 architect、worker 与 Monitor 可以使用 monitor_* 工具')
   }
   const throttleInput = {
     debounceSec: z.number().int().min(1).optional().describe('首行到达后等待多久合批（秒），默认 30'),
     minIntervalSec: z.number().int().min(0).optional().describe('两批之间的最小间隔（秒），期间的输出并入下一批，默认 120'),
     maxBatchLines: z.number().int().min(1).optional().describe('每批最多行数，超出只保留最新的并注明省略行数，默认 500')
   }
+  const MONITOR_REF_HINT = 'M-n 编号（推荐）、显示名、内部名或会话名均可'
+
+  /** 注册 Monitor 工具 monitor_*（旧名已移除，不保留别名）。 */
+  const registerMonitorTools = (): void => {
+    const prefix = 'monitor'
+    const refKey = 'monitor'
+    const refInput = { monitor: z.string().describe(MONITOR_REF_HINT) }
+    const refOf = (input: Record<string, unknown>): string => String(input[refKey] ?? '')
+
+    server.registerTool(
+      `${prefix}_create`,
+      {
+        description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为 Monitor 的 worktree，环境变量含 FLAGSHIP_*），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 architect / worker / Monitor 可用',
+        inputSchema: {
+          name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不要求唯一，之后可用 monitor_rename 改）；内部名按编号自动生成'),
+          script: z.string().describe('watch.sh 全文'),
+          instructions: z.string().describe('处理要求（instructions.md）：怎么判断、什么情况建任务 / 告知用户、建任务的优先级与正文要求'),
+          model: z.string().optional().describe('默认 sonnet'),
+          ...throttleInput
+        }
+      },
+      (input) =>
+        guarded(async () => {
+          assertMonitorAccess()
+          const v = await ctx.monitors.create(session, input)
+          return `已创建 Monitor ${v.label}（会话 ${v.sessionName}）：${v.summary}。节流：debounce ${v.config.debounceSec}s，最小间隔 ${v.config.minIntervalSec}s，每批最多 ${v.config.maxBatchLines} 行。请 message_to_user 告知用户到界面批准`
+        })
+    )
+
+    server.registerTool(`${prefix}_list`, { description: '列出 Monitor（不含已归档）：编号、显示名、状态、最近批次、最近错误' }, () =>
+      guarded(async () => {
+        assertMonitorAccess()
+        const list = await ctx.monitors.list()
+        return (
+          (list.length === 0
+            ? '（无 Monitor）'
+            : list.map((w) => `- ${w.label}（${w.sessionName}）：${w.summary}${w.status.lastBatchAt ? `；批次 ${w.status.batches}` : ''}${w.status.lastError ? `；最近错误：${w.status.lastError.slice(0, 120)}` : ''}`).join('\n'))
+        )
+      })
+    )
+
+    server.registerTool(`${prefix}_get`, { description: '读取 Monitor 全文：脚本、处理要求、节流参数、运行状态、最近批次、最近错误、历史版本', inputSchema: refInput }, (input) =>
+      guarded(async () => {
+        assertMonitorAccess()
+        const w = await ctx.monitors.get(await ctx.monitors.resolve(refOf(input)))
+        const st = w.status
+        return [
+          `# Monitor ${w.label}（${w.sessionName}）：${w.summary}`,
+          `创建：${w.config.createdBy}；debounce ${w.config.debounceSec}s，最小间隔 ${w.config.minIntervalSec}s，每批最多 ${w.config.maxBatchLines} 行；enabled=${w.config.enabled} approved=${w.config.approved}`,
+          `运行：${st.state}${st.pid ? `（pid ${st.pid}）` : ''}；已注入批次 ${st.batches}；缓冲 ${st.buffered} 行${st.lastError ? `\n最近错误：${st.lastError}` : ''}`,
+          `最近批次：${w.batches.length === 0 ? '（无）' : w.batches.slice(-5).map((b) => `#${b.n}（${b.lines} 行${b.omitted ? `，省略 ${b.omitted}` : ''}）`).join('、')}`,
+          `历史版本：${w.history.length === 0 ? '（无）' : w.history.slice(0, 5).map((h) => `${h.kind}@${h.version}`).join('、')}`,
+          `## watch.sh\n\n\`\`\`bash\n${w.script.trimEnd()}\n\`\`\``,
+          `## instructions.md\n\n${w.instructions.trimEnd()}`
+        ].join('\n\n')
+      })
+    )
+
+    server.registerTool(
+      `${prefix}_update`,
+      {
+        description: '修改 Monitor：script（改脚本 → 已有批准失效，脚本进程停止，需用户在界面重新批准后才重新运行）/ instructions（下一批生效，附新版全文）/ enabled（false=停用）/ 节流参数。每次改动旧版本存入 history，时间线记录谁改了什么与 diff 摘要，用户可在界面回退。改显示名用 monitor_rename。仅 architect / worker / Monitor 可用',
+        inputSchema: { ...refInput, script: z.string().optional(), instructions: z.string().optional(), enabled: z.boolean().optional(), ...throttleInput }
+      },
+      (input) =>
+        guarded(async () => {
+          assertMonitorAccess()
+          const { [refKey]: ref, ...patch } = input as Record<string, unknown> & Parameters<typeof ctx.monitors.update>[2]
+          const v = await ctx.monitors.update(await ctx.monitors.resolve(String(ref)), session, patch)
+          return `已更新 Monitor ${v.label}：${v.summary}`
+        })
+    )
+
+    server.registerTool(`${prefix}_delete`, { description: '删除 Monitor：实际是归档（停止脚本与会话，文件保留，编号不复用）。仅 architect / worker / Monitor 可用', inputSchema: refInput }, (input) =>
+      guarded(async () => {
+        assertMonitorAccess()
+        const name = await ctx.monitors.resolve(refOf(input))
+        const label = (await ctx.monitors.get(name)).label
+        await ctx.monitors.remove(name, session)
+        return `已归档 Monitor ${label}`
+      })
+    )
+  }
+  registerMonitorTools()
 
   server.registerTool(
-    'watcher_create',
+    'monitor_rename',
     {
       description:
-        '创建 watcher（监视型会话）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为 watcher 的 worktree，环境变量含 FLAGSHIP_*），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 watcher 待用户在界面批准后才会启动脚本。仅 architect / worker / watcher 可用',
-      inputSchema: {
-        name: z.string().describe('watcher 名（小写字母开头，仅含小写字母、数字、连字符，2-31 位），也是会话名后缀'),
-        script: z.string().describe('watch.sh 全文'),
-        instructions: z.string().describe('处理要求（instructions.md）：怎么判断、什么情况建任务 / 告知用户、建任务的优先级与正文要求'),
-        model: z.string().optional().describe('默认 sonnet'),
-        ...throttleInput
-      }
+        '修改 Monitor 的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不要求唯一，不能写成 W-n / M-n / S-n 形式。改名不检查引用，编号 M-n 与会话名不变',
+      inputSchema: { monitor: z.string().min(1), displayName: z.string() }
     },
-    (input) =>
+    ({ monitor, displayName }) =>
       guarded(async () => {
-        assertWatcherAccess()
-        const v = await ctx.watchers.create(session, input)
-        return `已创建 watcher ${v.name}（会话 ${v.sessionName}）：${v.summary}。节流：debounce ${v.config.debounceSec}s，最小间隔 ${v.config.minIntervalSec}s，每批最多 ${v.config.maxBatchLines} 行。请 message_to_user 告知用户到界面批准`
+        const me = callerRole()
+        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 architect 与 task-manager 可以修改显示名')
+        const v = await ctx.monitors.rename(await ctx.monitors.resolve(monitor), session, displayName)
+        return `已把 Monitor 显示名改为 ${v.label}`
       })
   )
-
-  server.registerTool('watcher_list', { description: '列出 watcher（不含已归档）：状态、最近批次、最近错误' }, () =>
-    guarded(async () => {
-      assertWatcherAccess()
-      const list = await ctx.watchers.list()
-      return list.length === 0
-        ? '（无 watcher）'
-        : list.map((w) => `- ${w.name}（${w.sessionName}）：${w.summary}${w.status.lastBatchAt ? `；批次 ${w.status.batches}` : ''}${w.status.lastError ? `；最近错误：${w.status.lastError.slice(0, 120)}` : ''}`).join('\n')
-    })
-  )
-
-  server.registerTool('watcher_get', { description: '读取 watcher 全文：脚本、处理要求、节流参数、运行状态、最近批次、最近错误、历史版本', inputSchema: { name: z.string() } }, ({ name }) =>
-    guarded(async () => {
-      assertWatcherAccess()
-      const w = await ctx.watchers.get(name)
-      const st = w.status
-      return [
-        `# watcher ${w.name}（${w.sessionName}）：${w.summary}`,
-        `创建：${w.config.createdBy}；debounce ${w.config.debounceSec}s，最小间隔 ${w.config.minIntervalSec}s，每批最多 ${w.config.maxBatchLines} 行；enabled=${w.config.enabled} approved=${w.config.approved}`,
-        `运行：${st.state}${st.pid ? `（pid ${st.pid}）` : ''}；已注入批次 ${st.batches}；缓冲 ${st.buffered} 行${st.lastError ? `\n最近错误：${st.lastError}` : ''}`,
-        `最近批次：${w.batches.length === 0 ? '（无）' : w.batches.slice(-5).map((b) => `#${b.n}（${b.lines} 行${b.omitted ? `，省略 ${b.omitted}` : ''}）`).join('、')}`,
-        `历史版本：${w.history.length === 0 ? '（无）' : w.history.slice(0, 5).map((h) => `${h.kind}@${h.version}`).join('、')}`,
-        `## watch.sh\n\n\`\`\`bash\n${w.script.trimEnd()}\n\`\`\``,
-        `## instructions.md\n\n${w.instructions.trimEnd()}`
-      ].join('\n\n')
-    })
-  )
-
-  server.registerTool(
-    'watcher_update',
-    {
-      description:
-        '修改 watcher：script（改脚本 → 已有批准失效，脚本进程停止，需用户在界面重新批准后才重新运行）/ instructions（下一批生效，附新版全文）/ enabled（false=停用）/ 节流参数。每次改动旧版本存入 history，时间线记录谁改了什么与 diff 摘要，用户可在界面回退。仅 architect / worker / watcher 可用',
-      inputSchema: { name: z.string(), script: z.string().optional(), instructions: z.string().optional(), enabled: z.boolean().optional(), ...throttleInput }
-    },
-    ({ name, ...patch }) =>
-      guarded(async () => {
-        assertWatcherAccess()
-        const v = await ctx.watchers.update(name, session, patch)
-        return `已更新 watcher ${v.name}：${v.summary}`
-      })
-  )
-
-  server.registerTool('watcher_delete', { description: '删除 watcher：实际是归档（停止脚本与会话，文件保留）。仅 architect / worker / watcher 可用', inputSchema: { name: z.string() } }, ({ name }) =>
-    guarded(async () => {
-      assertWatcherAccess()
-      await ctx.watchers.remove(name, session)
-      return `已归档 watcher ${name}`
-    })
-  )
-
 
   server.registerTool(
     'task_comment',
@@ -1143,7 +1171,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'misdirect_log',
     {
       description:
-        '（仅 triage）记录一次防发错项目把关的结果（供 health-watcher 分析误报）：用户对"这条消息像是发给 <项目> 的"选了什么。decision：send_anyway（就是发给本项目）/ forward（移到其他项目）/ cancel；project 为被判定的目标项目 slug 或名称；term 是你判定时依据的名称 / 关键词；inputSeq 是该用户输入编号。用户做出选择后立即调用，forward 要在 input_move 之前调用',
+        '（仅 triage）记录一次防发错项目把关的结果（供 health-monitor 分析误报）：用户对"这条消息像是发给 <项目> 的"选了什么。decision：send_anyway（就是发给本项目）/ forward（移到其他项目）/ cancel；project 为被判定的目标项目 slug 或名称；term 是你判定时依据的名称 / 关键词；inputSeq 是该用户输入编号。用户做出选择后立即调用，forward 要在 input_move 之前调用',
       inputSchema: {
         inputSeq: z.number().int().positive(),
         decision: z.enum(MISDIRECT_DECISIONS),

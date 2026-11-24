@@ -31,18 +31,18 @@ export const WORKER_REF_PREFIX = 'session:'
 export const workerRef = (name: string): string => `${WORKER_REF_PREFIX}${name}`
 
 const DISCUSSION_RE = /^D-\d+$/
-/** 详情抽屉里 watcher 的引用形式：`watcher:<名字>`；新增表单为 `new-watcher`。 */
-export const WATCHER_REF_PREFIX = 'watcher:'
-export const watcherRef = (name: string): string => `${WATCHER_REF_PREFIX}${name}`
-export const NEW_WATCHER_REF = 'new-watcher'
+/** 详情抽屉里 Monitor 的引用形式：`monitor:<名字>`；新增表单为 `new-monitor`。 */
+export const MONITOR_REF_PREFIX = 'monitor:'
+export const monitorRef = (name: string): string => `${MONITOR_REF_PREFIX}${name}`
+export const NEW_MONITOR_REF = 'new-monitor'
 
 const SCHEDULER_RE = /^S-\d+$/
 const TASK_RE = /^TK-\d+$/
 
 /** 事件的 ref → 详情抽屉引用：讨论/任务编号原样，会话名映射为 `session:<名>`；其余（如 `sessions`）返回 null，显示为纯文本。 */
-export function eventRefTarget(ref: string, sessionNames: readonly string[], watcherNames: readonly string[] = []): string | null {
+export function eventRefTarget(ref: string, sessionNames: readonly string[], monitorNames: readonly string[] = []): string | null {
   if (DISCUSSION_RE.test(ref) || TASK_RE.test(ref) || SCHEDULER_RE.test(ref)) return ref
-  if (watcherNames.includes(ref)) return watcherRef(ref)
+  if (monitorNames.includes(ref)) return monitorRef(ref)
   if (sessionNames.includes(ref)) return workerRef(ref)
   return null
 }
@@ -55,13 +55,13 @@ export const PHASE_REF_RE = /^P-\d+$/
 /** 是 Roadmap 面板的引用（roadmap 或具体阶段 P-n）。 */
 export const isRoadmapRef = (ref: string | null | undefined): boolean => ref === ROADMAP_REF || (ref != null && PHASE_REF_RE.test(ref))
 
-export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'watcher' | 'session' | 'git' | 'roadmap' | 'unknown'
+export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'monitor' | 'session' | 'git' | 'roadmap' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
   if (ref.startsWith('git:')) return 'git'
   if (isRoadmapRef(ref)) return 'roadmap'
-  if (ref.startsWith(WATCHER_REF_PREFIX) || ref === NEW_WATCHER_REF) return 'watcher'
+  if (ref.startsWith(MONITOR_REF_PREFIX) || ref === NEW_MONITOR_REF) return 'monitor'
   if (TASK_RE.test(ref)) return 'task'
   if (DISCUSSION_RE.test(ref)) return 'discussion'
   if (SCHEDULER_RE.test(ref)) return 'scheduler'

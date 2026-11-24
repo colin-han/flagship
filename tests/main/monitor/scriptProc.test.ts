@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { spawnScript } from '../../../src/main/watcher/scriptProc'
+import { spawnScript } from '../../../src/main/monitor/scriptProc'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 
 const alive = (pid: number): boolean => {

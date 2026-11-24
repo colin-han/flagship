@@ -1,6 +1,6 @@
 /**
  * 防发错项目确认结果的记录（TK-178）：每次确认都写一条 misdirect_check 事件，
- * 供 health-watcher 分析误报（用户选"仍发到本项目"），进而优化项目关键词或检测规则。
+ * 供 health-monitor 分析误报（用户选"仍发到本项目"），进而优化项目关键词或检测规则。
  */
 
 export const MISDIRECT_SOURCES = ['app', 'triage'] as const

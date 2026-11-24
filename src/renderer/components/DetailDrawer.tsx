@@ -18,8 +18,8 @@ import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
   MEMORY_REF_PREFIX,
-  NEW_WATCHER_REF,
-  WATCHER_REF_PREFIX,
+  NEW_MONITOR_REF,
+  MONITOR_REF_PREFIX,
   NEW_WORKER_REF,
   WORKER_REF_PREFIX
 } from './labels'
@@ -52,13 +52,14 @@ import { TaskTimingEditor } from './TaskTimingEditor'
 import { TaskDispatchEditor } from './TaskDispatchEditor'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
-import { NewWatcherForm, WatcherPanel } from './WatcherPanel'
+import { NewMonitorForm, MonitorPanel } from './MonitorPanel'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
-import { Who } from '../useNames'
+import { Who, useMentionDisplay, useOtherDisplayNames } from '../useNames'
+import { decorateMentions } from '../mentionLogic'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
 import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
@@ -387,6 +388,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
 /** 留言列表：用户留言与 worker 回复，卡片样式同讨论（TK-113）；打开详情即清除右栏的未读回复角标。 */
 function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
   const markSeen = useStore((s) => s.markCommentsSeen)
+  const mentionDisplay = useMentionDisplay()
   const comments = t.comments ?? []
   const latest = latestCommentN(t)
   useEffect(() => {
@@ -411,7 +413,7 @@ function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
               </span>
             </div>
             <div className="dcard-body entry-body">
-              <Markdown>{c.body}</Markdown>
+              <Markdown>{mine ? decorateMentions(c.body, mentionDisplay) : c.body}</Markdown>
             </div>
           </div>
         )
@@ -547,8 +549,7 @@ function NewWorkerForm(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
 
   const defaultModel = useStore((st) => defaultModelOf(st.settings))
-  const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
-  const existingNames = project?.sessions.flatMap((s) => (s.displayName ? [s.displayName] : [])) ?? []
+  const existingNames = useOtherDisplayNames()
 
   const submit = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
@@ -584,13 +585,13 @@ function NewWorkerForm(): React.JSX.Element {
   )
 }
 
-/** 概览里的显示名编辑（D-56）：W-n 只读，显示名可改（项目内唯一，规则同 validateDisplayName）。 */
-function DisplayNameField({ role, config, others }: { role: string; config: SessionConfig; others: string[] }): React.JSX.Element {
+/** 概览里的显示名编辑（D-56）：W-n 只读，显示名可改（worker / Monitor / 计划任务合起来项目内唯一，规则见 validateDisplayName）。 */
+function DisplayNameField({ role, config }: { role: string; config: SessionConfig }): React.JSX.Element {
   const [value, setValue] = useState(config.displayName ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const trimmed = value.trim()
-  const problem = validateDisplayName(trimmed, others)
+  const problem = validateDisplayName(trimmed, useOtherDisplayNames({ role }))
   const unchanged = trimmed === (config.displayName ?? '')
   const save = async (): Promise<void> => {
     setBusy(true)
@@ -703,7 +704,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
         <div className="drawer-scroll">
           <div className="drawer-meta">
             <Field label="角色">{s.role}</Field>
-            {config && config.workerId !== undefined ? <DisplayNameField role={s.role} config={config} others={(project?.sessions ?? []).filter((x) => x.role !== s.role).flatMap((x) => (x.displayName ? [x.displayName] : []))} /> : null}
+            {config && config.workerId !== undefined ? <DisplayNameField role={s.role} config={config} /> : null}
             <Field label="状态">{s.status}</Field>
             <Field label="模型">
               <span className="mono" title={modelView(s).title}>
@@ -949,14 +950,14 @@ export function DetailDrawer(): React.JSX.Element | null {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
     content = task ? <TaskDetail t={task} /> : <div className="empty-hint">未找到该任务</div>
-  } else if (kind === 'watcher') {
-    if (detailRef === NEW_WATCHER_REF) {
-      title = '新增 watcher'
-      content = <NewWatcherForm />
+  } else if (kind === 'monitor') {
+    if (detailRef === NEW_MONITOR_REF) {
+      title = '新增 monitor'
+      content = <NewMonitorForm />
     } else {
-      const wname = detailRef.slice(WATCHER_REF_PREFIX.length)
-      title = `watcher ${wname}`
-      content = <WatcherPanel key={wname} name={wname} />
+      const wname = detailRef.slice(MONITOR_REF_PREFIX.length)
+      title = `monitor ${wname}`
+      content = <MonitorPanel key={wname} name={wname} />
     }
   } else if (kind === 'scheduler') {
     const sc = schedulers.find((x) => x.id === detailRef)

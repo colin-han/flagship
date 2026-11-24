@@ -49,7 +49,7 @@ interface Props {
   busy: boolean
   /** 值未变化时禁用提交（修改场景） */
   requireChange?: boolean
-  /** 新增模式：显示名输入框（选填），按项目内已有的显示名与角色名校验；留空时预览自动生成的名字（D-56） */
+  /** 新增模式：显示名输入框（选填），按项目内已有显示名校验唯一；留空时预览自动生成的名字（D-56） */
   nameMode?: { existingNames: string[] }
   /** 非 worker 角色（如 architect）没有取任务过滤 */
   hideTier?: boolean

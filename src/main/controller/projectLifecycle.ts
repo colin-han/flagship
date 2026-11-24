@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs'
-import { fillMissingIdentities } from '../../shared/workerIdentity'
+import { dedupeDisplayNames, fillMissingIdentities } from '../../shared/workerIdentity'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
@@ -11,7 +11,7 @@ import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import { defaultWorktreeRoot, validateSlug } from '../store/projectStore'
-import { SLEEP_GUARD_KINDS, BOARD_KINDS, errMsg } from './constants'
+import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 import { cleanupProject } from '../git/projectCleanup'
@@ -111,6 +111,28 @@ export class ProjectLifecycleService {
         return { ok: false, message }
       }
     })
+  }
+
+  /**
+   * 显示名去重迁移（D-56 补充）：worker / Monitor / scheduler 三类合起来显示名不能重名（大小写不敏感）。
+   * 旧数据有重名时，按 worker（编号）→ Monitor（编号）→ scheduler（S-n）的顺序保留先出现的，给后面的追加 ` (2)`，写日志。幂等。
+   */
+  async dedupeDisplayNames(ctx: ProjectContext): Promise<void> {
+    const workers = ctx.cfg.sessions.filter((x) => x.workerId !== undefined && x.displayName).sort((a, b) => (a.workerId ?? 0) - (b.workerId ?? 0))
+    const monitors = (await ctx.monitors.list()).sort((a, b) => (a.config.monitorId ?? 0) - (b.config.monitorId ?? 0))
+    const schedulers = await ctx.schedulers.list()
+    const renames = dedupeDisplayNames([
+      ...workers.map((x) => ({ key: `w:${x.role}`, name: x.displayName as string })),
+      ...monitors.map((m) => ({ key: `m:${m.name}`, name: m.config.displayName ?? m.name })),
+      ...schedulers.map((x) => ({ key: `s:${x.id}`, name: x.name }))
+    ])
+    for (const [key, name] of renames) {
+      const id = key.slice(2)
+      console.log(`[迁移] 项目 ${ctx.cfg.slug}：显示名重名，${key} 改为「${name}」`)
+      if (key.startsWith('w:')) await this.h.workers.updateSessionOnCtx(ctx, id, { displayName: name })
+      else if (key.startsWith('m:')) await ctx.monitors.rename(id, APP_EVENT_ACTOR, name)
+      else await ctx.schedulers.update(id, APP_EVENT_ACTOR, { name })
+    }
   }
 
   /**
@@ -315,7 +337,10 @@ export class ProjectLifecycleService {
       }
     }
     ctx.events.on('event', ctx.pushListener)
-    ctx.watchers.activate().catch((e: unknown) => console.error(`[watcher] 项目 ${slug} 启动脚本失败：`, errMsg(e)))
+    void this.dedupeDisplayNames(ctx)
+      .catch((e: unknown) => console.error(`[迁移] 项目 ${slug} 显示名去重失败：`, errMsg(e)))
+      .then(() => ctx.monitors.activate())
+      .catch((e: unknown) => console.error(`[monitor] 项目 ${slug} 启动脚本失败：`, errMsg(e)))
     // 启动时全量对账挂起状态（TK-159）：旧数据里"todo 且依赖未满足"的任务转为 blocked；依赖 / 讨论已满足的挂起任务解除
     // D-32：先一次性清掉旧的指定执行者 / claimed 状态，再对账
     ctx.board
@@ -353,7 +378,7 @@ export class ProjectLifecycleService {
     ctx.sessions.removeAllListeners('polled')
     if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
     ctx.pushListener = undefined
-    ctx.watchers.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
+    ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
   }
 
@@ -373,7 +398,7 @@ export class ProjectLifecycleService {
   }
 
   /**
-   * 关闭项目：停止全部会话、停掉 watcher 与计划任务、解除所有窗口的绑定并移出已打开项目；数据保留，可随时重新打开。
+   * 关闭项目：停止全部会话、停掉 Monitor 与计划任务、解除所有窗口的绑定并移出已打开项目；数据保留，可随时重新打开。
    * 项目没有上下文（本次运行未打开过）时临时建一个，确保残留的后台会话也被停止。
    */
   private async closeNow(slug: string): Promise<{ failed: string[] }> {

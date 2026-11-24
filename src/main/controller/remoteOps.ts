@@ -6,7 +6,7 @@ import { assembleAnswer } from '../../shared/discussionForm'
 import { findCrossProject } from '../../shared/crossProject'
 import { buildMisdirectEvent } from '../../shared/misdirectCheck'
 import { workerTier } from '../../shared/dispatchRules'
-import { isWatcher, isWorker } from '../../shared/roles'
+import { isMonitor, isWorker } from '../../shared/roles'
 import { APP_VERSION } from '../../shared/version'
 import { IPC_PUSH } from '../../shared/ipc'
 import { BoardStore } from '../store/boardStore'
@@ -25,7 +25,7 @@ export type RemoteOpsHost = Pick<AppController, 'contexts' | 'deps' | 'overview'
 
 /** 审计 / 会话操作的执行者名（事件 actor 仍是 user：手机上操作的就是用户本人）。 */
 const REMOTE_ACTOR_LABEL = '手机远程'
-/** 快照只看最近这么多条事件（watcher 告警只取近 24 小时） */
+/** 快照只看最近这么多条事件（Monitor 告警只取近 24 小时） */
 const EVENT_TAIL = 2000
 
 /** 二维码：qrcode-generator（MIT、零依赖、纯 JS）在本地生成 SVG，配对链接不经任何外部服务。 */
@@ -67,7 +67,7 @@ export class RemoteOps {
     return ctx
   }
 
-  /** 快照原料：总览汇总 + 各项目的 needs-user 讨论、会话（档位 / 禁用）、任务级别、近期事件与 watcher 名。 */
+  /** 快照原料：总览汇总 + 各项目的 needs-user 讨论、会话（档位 / 禁用）、任务级别、近期事件与 Monitor 名。 */
   async collect(): Promise<SnapshotProjectInput[]> {
     const { projects } = await this.h.overview.snapshot()
     const out: SnapshotProjectInput[] = []
@@ -78,7 +78,7 @@ export class RemoteOps {
         let tasks: Task[]
         let events: FlagshipEvent[] = []
         let sessions: SnapshotSessionInput[] | undefined
-        let watcherSessions: string[] = []
+        let monitorSessions: string[] = []
         if (ctx) {
           ;[discussions, tasks] = await Promise.all([ctx.board.listDiscussions('needs-user'), ctx.board.listTasks()])
           events = (await ctx.events.list()).slice(-EVENT_TAIL)
@@ -93,7 +93,7 @@ export class RemoteOps {
               ...(s.disabled ? { disabled: true } : {})
             }
           })
-          watcherSessions = ctx.cfg.sessions.filter((s) => isWatcher(s)).map((s) => ctx.sessionNames[s.role] ?? s.role)
+          monitorSessions = ctx.cfg.sessions.filter((s) => isMonitor(s)).map((s) => ctx.sessionNames[s.role] ?? s.role)
         } else {
           const dir = this.h.deps.paths.projectDir(overview.slug)
           const board = new BoardStore(dir, new EventLog(dir))
@@ -101,7 +101,7 @@ export class RemoteOps {
         }
         const levels = new Map<string, number>()
         for (const t of tasks) if (t.level !== undefined) levels.set(t.id, t.level)
-        out.push({ overview, discussions, taskLevels: levels, events, watcherSessions, ...(sessions ? { sessions } : {}) })
+        out.push({ overview, discussions, taskLevels: levels, events, monitorSessions, ...(sessions ? { sessions } : {}) })
       } catch (e) {
         console.error(`[手机远程] 汇总项目 ${overview.slug} 失败：`, errMsg(e))
         out.push({ overview })

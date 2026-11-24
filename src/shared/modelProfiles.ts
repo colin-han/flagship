@@ -5,7 +5,7 @@
  */
 import type { WorkerTier } from './dispatchRules'
 
-/** 固定 6 个槽位，与角色对应（D-51 q1 选 A）；watcher 不新增槽位，从这 6 个里选。 */
+/** 固定 6 个槽位，与角色对应（D-51 q1 选 A）；Monitor 不新增槽位，从这 6 个里选。 */
 export const MODEL_SLOTS = ['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'] as const
 export type ModelSlot = (typeof MODEL_SLOTS)[number]
 

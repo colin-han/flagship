@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentListText, buildAgentEntries } from '../../../src/main/project/agents'
-import { groupOf, isWatcher, isWorker } from '../../../src/shared/roles'
+import { groupOf, isMonitor, isWorker } from '../../../src/shared/roles'
 import type { ProjectConfig, SessionRuntime, Task } from '../../../src/shared/types'
 
 const cfg: Pick<ProjectConfig, 'sessions'> = {
@@ -71,19 +71,19 @@ describe('buildAgentEntries / agentListText', () => {
     expect(buildAgentEntries(cfg, names, rts, [], false).find((x) => x.role === 'worker-1')).toMatchObject({ pendingRestart: true, idle: true })
   })
 
-  it('watcher（监视型会话，TK-120）：分组 watcher、职责说明；不算 worker，不进入派单名单', () => {
-    const withWatcher: Pick<ProjectConfig, 'sessions'> = { sessions: [...cfg.sessions, { role: 'mon', model: 'sonnet', cwd: 'worktree', modelProvider: 'e', kind: 'watcher' }] }
+  it('monitor（监视型会话，TK-120）：分组 Monitor、职责说明；不算 worker，不进入派单名单', () => {
+    const withMonitor: Pick<ProjectConfig, 'sessions'> = { sessions: [...cfg.sessions, { role: 'mon', model: 'sonnet', cwd: 'worktree', modelProvider: 'e', kind: 'monitor' }] }
     const n = { ...names, mon: 'p-mon' }
-    const e = buildAgentEntries(withWatcher, n, [rt('p-mon', { status: 'idle' })], [])
-    expect(e.find((x) => x.role === 'mon')).toMatchObject({ group: 'watcher', name: 'p-mon', status: 'idle' })
+    const e = buildAgentEntries(withMonitor, n, [rt('p-mon', { status: 'idle' })], [])
+    expect(e.find((x) => x.role === 'mon')).toMatchObject({ group: 'monitor', name: 'p-mon', status: 'idle' })
     expect(e.find((x) => x.role === 'mon')?.duty).toContain('监视')
     const text = agentListText(e)
-    expect(text).toContain('## watcher')
-    expect(text.indexOf('## watcher')).toBeGreaterThan(text.indexOf('## worker'))
-    // 派单只看 isWorker：watcher 不在其中
-    expect(withWatcher.sessions.filter(isWorker).map((s) => s.role)).toEqual(['worker-1', 'ui'])
-    expect(groupOf({ role: 'mon', kind: 'watcher' })).toBe('watcher')
+    expect(text).toContain('## monitor')
+    expect(text.indexOf('## monitor')).toBeGreaterThan(text.indexOf('## worker'))
+    // 派单只看 isWorker：Monitor 不在其中
+    expect(withMonitor.sessions.filter(isWorker).map((s) => s.role)).toEqual(['worker-1', 'ui'])
+    expect(groupOf({ role: 'mon', kind: 'monitor' })).toBe('monitor')
     expect(groupOf({ role: 'worker-3' })).toBe('worker')
-    expect(isWatcher({ kind: 'watcher' })).toBe(true)
+    expect(isMonitor({ kind: 'monitor' })).toBe(true)
   })
 })
