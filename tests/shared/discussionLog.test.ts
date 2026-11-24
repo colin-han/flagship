@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultExpanded, editedVersionOf, isEntryExpanded, lineDiff, parseDiscussionBody, questionEditedText, splitDiscussionBody, previewText, setAllOverrides, relativeTime, scrollTargetIndex } from '../../src/shared/discussionLog'
+import { diffRows, questionEditedReason, questionRevisions, shortTime, wordDiff, defaultExpanded, editedVersionOf, isEntryExpanded, lineDiff, parseDiscussionBody, questionEditedText, splitDiscussionBody, previewText, setAllOverrides, relativeTime, scrollTargetIndex } from '../../src/shared/discussionLog'
 
 const body = (q: string, ...entries: string[]): string => `${q}\n\n## 讨论记录\n\n${entries.join('\n\n')}\n`
 const entry = (at: string, author: string, text: string): string => `### ${at} · ${author}\n\n${text}`
@@ -130,5 +130,49 @@ describe('问题陈述修改相关（TK-131）', () => {
     ])
     expect(lineDiff('x', 'x').every((l) => l.kind === 'same')).toBe(true)
     expect(lineDiff('', 'new').map((l) => l.kind)).toEqual(['del', 'add']) // 空串按一个空行：空行被替换
+  })
+})
+
+describe('问题陈述修改记录（TK-297）', () => {
+  const h = (version: number, question: string, reason = `原因${version}`) => ({ version, editedAt: '2026-11-24T02:05:00.000Z', editedBy: 'p-architect', reason, question })
+
+  it('questionRevisions：每次修改的前后两版——「修改后」是下一个历史版本，最后一次是当前版本', () => {
+    const r = questionRevisions([h(2, 'B'), h(1, 'A')], 'C')
+    expect(r.map((x) => [x.n, x.before, x.after, x.reason])).toEqual([
+      [1, 'A', 'B', '原因1'],
+      [2, 'B', 'C', '原因2']
+    ])
+  })
+  it('questionRevisions：没有历史（未修改 / 未加载）返回空；只有一次修改时 after 是当前版本', () => {
+    expect(questionRevisions([], 'X')).toEqual([])
+    expect(questionRevisions([h(1, 'A')], 'B')).toMatchObject([{ n: 1, before: 'A', after: 'B' }])
+  })
+  it('questionEditedReason：取出留言里的原因；其他留言返回 undefined', () => {
+    expect(questionEditedReason(questionEditedText(3, '  子问题 2 已解决 '))).toBe('子问题 2 已解决')
+    expect(questionEditedReason('普通留言')).toBeUndefined()
+  })
+  it('shortTime：本地 MM-DD HH:mm；非法时间原样返回', () => {
+    expect(shortTime('2026-11-24T02:05:00.000Z')).toMatch(/^11-2[34] \d{2}:05$/)
+    expect(shortTime('not-a-date')).toBe('not-a-date')
+  })
+  it('wordDiff：词级差异，中文逐字、英文按词；拼接还原新旧文本', () => {
+    const parts = wordDiff('子问题 2 未解决', '子问题 2 已解决')
+    expect(parts.filter((p) => p.kind === 'del').map((p) => p.text)).toEqual(['未'])
+    expect(parts.filter((p) => p.kind === 'add').map((p) => p.text)).toEqual(['已'])
+    expect(parts.filter((p) => p.kind !== 'add').map((p) => p.text).join('')).toBe('子问题 2 未解决')
+    expect(parts.filter((p) => p.kind !== 'del').map((p) => p.text).join('')).toBe('子问题 2 已解决')
+    expect(wordDiff('same', 'same')).toEqual([{ kind: 'same', text: 'same' }])
+  })
+  it('diffRows：整行新增 / 删除、同一行改了几个词配成 mod；相差太大的两行不配对', () => {
+    const rows = diffRows('标题\n1. 方案 A 可行吗\n删掉这行', '标题\n1. 方案 B 可行吗\n新增这行')
+    expect(rows.map((r) => r.kind)).toEqual(['same', 'mod', 'mod'])
+    expect(rows[1]).toMatchObject({ kind: 'mod' })
+    expect(diffRows('完全不同的一行内容', 'xyz').map((r) => r.kind)).toEqual(['del', 'add'])
+    expect(diffRows('a\nb', 'a\nb\nc').map((r) => r.kind)).toEqual(['same', 'same', 'add'])
+    expect(diffRows('a\nb\nc', 'a\nc').map((r) => r.kind)).toEqual(['same', 'del', 'same'])
+  })
+  it('diffRows：没有改动全是 same；空串边界不报错', () => {
+    expect(diffRows('x\ny', 'x\ny').every((r) => r.kind === 'same')).toBe(true)
+    expect(diffRows('', '').map((r) => r.kind)).toEqual(['same'])
   })
 })

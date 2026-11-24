@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Who, useMentionDisplay } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
-import type { QuestionVersion } from '@shared/discussionLog'
-import { defaultExpanded, editedVersionOf, isEntryExpanded, isUserAuthor, lineDiff, parseDiscussionBody, previewText, relativeTime, scrollTargetIndex, setAllOverrides } from '@shared/discussionLog'
+import type { DiffRow, QuestionVersion } from '@shared/discussionLog'
+import { defaultExpanded, diffRows, editedVersionOf, isEntryExpanded, isUserAuthor, parseDiscussionBody, previewText, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime } from '@shared/discussionLog'
 import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } from '@shared/discussionForm'
 import { DiscussionForm } from './DiscussionForm'
 import { Markdown } from './Markdown'
@@ -28,10 +28,11 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
   const [, setRev] = useState(0)
   const rerender = (): void => setRev((v) => v + 1)
   const target = parsed ? scrollTargetIndex(parsed.entries, status) : -1
-  // 问题陈述的历史版本（TK-131）：被改过（v2 起）才加载；selected = 正在查看的历史版本号，null = 面板收起
+  // 问题陈述的修改记录（TK-131 / TK-297）：被改过（版本号 > 1）才加载历史版本；
   // 加载结果带上 (讨论, 版本) 标记：切换讨论 / 版本变化后旧结果自动失效，不需要在 effect 里同步 setState
   const [loaded, setLoaded] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
-  const [selection, setSelection] = useState<{ key: string; version: number | 'open' } | null>(null)
+  // 查看的是哪一项：数字 = 第 n 次修改，'initial' = 最初版本，'current' = 当前版本；null = 面板收起
+  const [selection, setSelection] = useState<{ key: string; sel: HistorySel } | null>(null)
   const [mode, setMode] = useState<'diff' | 'full'>('diff')
   const questionRef = useRef<HTMLElement>(null)
   const historyKey = `${id}:${questionVersion}`
@@ -47,11 +48,27 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
     }
   }, [id, questionVersion, historyKey])
   const history = loaded?.key === historyKey ? loaded.items : []
-  const sel = selection?.key === historyKey ? selection.version : null
-  const selected = sel === 'open' ? (history.at(-1)?.version ?? null) : sel // null = 面板收起
+  const sel = selection?.key === historyKey ? selection.sel : null // null = 面板收起
   const panelOpen = sel !== null
-  const setSelected = (v: number | null): void => setSelection(v === null ? null : { key: historyKey, version: v })
-  const viewing = history.find((v) => v.version === selected)
+  const revisions = questionRevisions(history, parsed?.question ?? '')
+  const latest = revisions.at(-1)
+  const select = (v: HistorySel | null): void => setSelection(v === null ? null : { key: historyKey, sel: v })
+  const openRevision = (n: number): void => {
+    select(n)
+    setMode('diff')
+    questionRef.current?.scrollIntoView({ block: 'start' })
+  }
+  // Esc 先收起修改记录（捕获阶段拦下，不让详情面板跟着关闭）
+  useEffect(() => {
+    if (!panelOpen) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setSelection(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [panelOpen])
 
   // 只在打开某个讨论时滚动一次；之后新回复不抢走用户的阅读位置。
   useEffect(() => {
@@ -82,59 +99,29 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
       <section ref={questionRef} className="dcard dcard-question" data-testid="question-card">
         <header className="dcard-head">
           <span className="dcard-author">问题</span>
-          {questionVersion > 1 ? (
-            <button type="button" className="link-btn" data-testid="question-edited" title="问题陈述被修改过：点击查看历史版本" onClick={() => setSelection(panelOpen ? null : { key: historyKey, version: 'open' })}>
-              已修改 · v{questionVersion}
-            </button>
-          ) : null}
         </header>
+        {questionVersion > 1 ? (
+          <div className="qedited" data-testid="question-edited">
+            <span className="qedited-text">
+              问题陈述已更新 {questionVersion - 1} 次
+              {latest ? (
+                <>
+                  {' · 最近：'}
+                  {shortTime(latest.editedAt)} <Who name={latest.editedBy} plain />：{latest.reason}
+                </>
+              ) : null}
+            </span>
+            <button type="button" className="btn small" data-testid="question-history-toggle" aria-expanded={panelOpen} onClick={() => select(panelOpen ? null : questionVersion - 1)}>
+              {panelOpen ? '收起修改记录' : '查看修改记录'}
+            </button>
+          </div>
+        ) : null}
         <div className="dcard-body">
           <Markdown>{parsed.question === '' ? '（无问题陈述）' : stripForm(parsed.question) || '（无问题陈述）'}</Markdown>
           {formOf(QUESTION_FORM_KEY, parsed.question)}
         </div>
         {panelOpen ? (
-          <div className="qhistory" data-testid="question-history">
-            <ul className="qhistory-list">
-              {history.map((v) => (
-                <li key={v.version}>
-                  <button type="button" className={`link-btn${v.version === selected ? ' active' : ''}`} onClick={() => setSelected(v.version)}>
-                    v{v.version}
-                  </button>{' '}
-                  <span className="dcard-time">
-                    {new Date(v.editedAt).toLocaleString()} · {v.editedBy}
-                  </span>
-                  <div className="qhistory-reason">{v.reason}</div>
-                </li>
-              ))}
-              <li>
-                <strong>v{questionVersion}</strong> <span className="dcard-time">（当前）</span>
-              </li>
-            </ul>
-            {viewing ? (
-              <div className="qhistory-view">
-                <div className="dlog-tools">
-                  <button type="button" className={`link-btn${mode === 'diff' ? ' active' : ''}`} onClick={() => setMode('diff')}>
-                    与当前版本的差异
-                  </button>
-                  <button type="button" className={`link-btn${mode === 'full' ? ' active' : ''}`} onClick={() => setMode('full')}>
-                    v{viewing.version} 全文
-                  </button>
-                </div>
-                {mode === 'full' ? (
-                  <Markdown>{viewing.question}</Markdown>
-                ) : (
-                  <pre className="qdiff" data-testid="question-diff">
-                    {lineDiff(viewing.question, parsed.question).map((l, k) => (
-                      <div key={k} className={`qdiff-${l.kind}`}>
-                        {l.kind === 'add' ? '+ ' : l.kind === 'del' ? '- ' : '  '}
-                        {l.text}
-                      </div>
-                    ))}
-                  </pre>
-                )}
-              </div>
-            ) : null}
-          </div>
+          <QuestionHistory revisions={revisions} initial={revisions[0]?.before} current={parsed.question} total={questionVersion - 1} sel={sel} mode={mode} onSelect={select} onMode={setMode} loading={history.length === 0} />
         ) : null}
       </section>
       {parsed.entries.length === 0 ? <div className="empty-hint">还没有讨论记录</div> : null}
@@ -148,6 +135,24 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
       {parsed.entries.map((e, i) => {
         const user = isUserAuthor(e.author)
         const expanded = open(i)
+        const editedV = editedVersionOf(e.body)
+        // 自动生成的「已修改问题陈述」留言：渲染成一行系统提示，点击跳到问题卡片并打开那次修改（TK-297）
+        if (editedV !== undefined) {
+          return (
+            <div key={i} className="dlog-sysnote" data-testid="question-edit-note" data-author={e.author}>
+              <span aria-hidden>✎</span>
+              <span className="dlog-sysnote-text">
+                <Who name={e.author} plain /> 更新了问题陈述：{questionEditedReason(e.body) ?? ''}
+              </span>
+              <time className="dcard-time" title={e.at}>
+                {relativeTime(e.at, new Date(now))}
+              </time>
+              <button type="button" className="link-btn" data-testid="jump-to-diff" onClick={() => openRevision(editedV - 1)}>
+                查看改动
+              </button>
+            </div>
+          )
+        }
         return (
           <div key={i} ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}`} data-testid="entry-card" data-author={e.author} data-expanded={expanded}>
             <header className="dcard-head dcard-head-toggle" role="button" tabIndex={0} aria-expanded={expanded} onClick={() => toggle(i)} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle(i))}>
@@ -162,21 +167,6 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
               <div className="dcard-body entry-body">
                 <Markdown>{e.body === '' ? '（空）' : user ? decorateMentions(stripForm(e.body), mentionDisplay) || '（表单答复）' : stripForm(e.body) || '（表单答复）'}</Markdown>
                 {formOf(entryFormKey(i), e.body)}
-                {editedVersionOf(e.body) !== undefined ? (
-                  <button
-                    type="button"
-                    className="link-btn"
-                    data-testid="jump-to-diff"
-                    onClick={() => {
-                      // 该留言对应修改前的版本是 v<n-1>：打开历史面板并显示它与当前版本的差异，滚到问题卡片
-                      setSelected((editedVersionOf(e.body) as number) - 1)
-                      setMode('diff')
-                      questionRef.current?.scrollIntoView({ block: 'start' })
-                    }}
-                  >
-                    查看这次修改的差异
-                  </button>
-                ) : null}
               </div>
             ) : (
               <div className="dcard-preview" onClick={() => toggle(i)}>
@@ -187,6 +177,127 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
         )
       })}
       <div ref={endRef} />
+    </div>
+  )
+}
+
+type HistorySel = number | 'initial' | 'current'
+
+/** 差异的一行：新增绿底、删除红色删除线；同一行内改了几个词（mod）时只标出变化的词。 */
+function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
+  if (row.kind === 'mod' && row.parts) {
+    return (
+      <div className="qdiff-row">
+        {row.parts.map((p, k) => (p.kind === 'same' ? <span key={k}>{p.text}</span> : p.kind === 'add' ? <ins key={k} className="qdiff-add">{p.text}</ins> : <del key={k} className="qdiff-del">{p.text}</del>))}
+      </div>
+    )
+  }
+  if (row.kind === 'add') return <div className="qdiff-row"><ins className="qdiff-add">{row.text || ' '}</ins></div>
+  if (row.kind === 'del') return <div className="qdiff-row"><del className="qdiff-del">{row.text || ' '}</del></div>
+  return <div className="qdiff-row">{row.text || ' '}</div>
+}
+
+/**
+ * 问题陈述的修改记录（TK-297）：按时间倒序的竖向时间线——当前版本 → 第 N 次修改 … 第 1 次修改 → 最初版本；
+ * 选中某次修改默认显示「这次改了什么」（该次前后两版的差异，高亮新增 / 删除），可切到「这一版全文」。
+ */
+function QuestionHistory({
+  revisions,
+  initial,
+  current,
+  total,
+  sel,
+  mode,
+  onSelect,
+  onMode,
+  loading
+}: {
+  revisions: ReturnType<typeof questionRevisions>
+  initial: string | undefined
+  current: string
+  total: number
+  sel: HistorySel
+  mode: 'diff' | 'full'
+  onSelect(v: HistorySel | null): void
+  onMode(m: 'diff' | 'full'): void
+  loading: boolean
+}): React.JSX.Element {
+  const rev = typeof sel === 'number' ? revisions.find((r) => r.n === sel) : undefined
+  const item = (key: string, active: boolean, onClick: () => void, title: string, meta?: React.ReactNode, reason?: string, testid?: string): React.JSX.Element => (
+    <li key={key} className={`qh-item${active ? ' active' : ''}`}>
+      <button type="button" className="qh-btn" aria-current={active} data-testid={testid} onClick={onClick}>
+        <span className="qh-dot" aria-hidden />
+        <span className="qh-title">{title}</span>
+        {meta ? <span className="qh-meta">{meta}</span> : null}
+      </button>
+      {reason ? <div className="qh-reason">{reason}</div> : null}
+    </li>
+  )
+  return (
+    <div className="qhistory" data-testid="question-history">
+      <div className="qhistory-head">
+        <strong>修改记录</strong>
+        <button type="button" className="link-btn" data-testid="question-history-close" onClick={() => onSelect(null)}>
+          关闭（Esc）
+        </button>
+      </div>
+      {loading ? <div className="hint">加载中…</div> : null}
+      <ol className="qh-list" data-testid="question-history-list">
+        {item('current', sel === 'current', () => onSelect('current'), '当前版本', undefined, undefined, 'qh-current')}
+        {[...revisions].reverse().map((r) =>
+          item(
+            `r${r.n}`,
+            sel === r.n,
+            () => onSelect(r.n),
+            `第 ${r.n} 次修改`,
+            <>
+              {shortTime(r.editedAt)} · <Who name={r.editedBy} plain />
+            </>,
+            r.reason,
+            `qh-rev-${r.n}`
+          )
+        )}
+        {initial !== undefined ? item('initial', sel === 'initial', () => onSelect('initial'), '最初版本', undefined, undefined, 'qh-initial') : null}
+      </ol>
+      {rev ? (
+        <div className="qhistory-view" data-testid="question-history-view">
+          <div className="qhistory-tabs" role="tablist" aria-label="查看方式">
+            <button type="button" role="tab" aria-selected={mode === 'diff'} className={`qh-tab${mode === 'diff' ? ' active' : ''}`} data-testid="qh-mode-diff" onClick={() => onMode('diff')}>
+              这次改了什么
+            </button>
+            <button type="button" role="tab" aria-selected={mode === 'full'} className={`qh-tab${mode === 'full' ? ' active' : ''}`} data-testid="qh-mode-full" onClick={() => onMode('full')}>
+              查看这一版全文
+            </button>
+          </div>
+          {mode === 'diff' ? (
+            <>
+              <div className="qdiff-legend">
+                <ins className="qdiff-add">新增</ins> <del className="qdiff-del">删除</del> · 第 {rev.n} 次修改前后两版的差异
+              </div>
+              <div className="qdiff" data-testid="question-diff">
+                {diffRows(rev.before, rev.after).map((row, k) => (
+                  <DiffRowView key={k} row={row} />
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="qdiff-legend">第 {rev.n} 次修改之后的全文{rev.n === total ? '（即当前版本）' : ''}</div>
+              <Markdown>{rev.after}</Markdown>
+            </>
+          )}
+        </div>
+      ) : sel === 'initial' && initial !== undefined ? (
+        <div className="qhistory-view" data-testid="question-history-view">
+          <div className="qdiff-legend">最初版本全文</div>
+          <Markdown>{initial}</Markdown>
+        </div>
+      ) : sel === 'current' ? (
+        <div className="qhistory-view" data-testid="question-history-view">
+          <div className="qdiff-legend">当前版本全文（即上方卡片里的内容）</div>
+          <Markdown>{current}</Markdown>
+        </div>
+      ) : null}
     </div>
   )
 }
