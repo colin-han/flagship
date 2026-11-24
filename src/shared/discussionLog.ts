@@ -190,3 +190,133 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   while (j < b.length) out.push({ kind: 'add', text: b[j++] as string })
   return out
 }
+
+/** 问题陈述的一次修改（TK-297）：第 n 次修改把 before 改成 after；n 即被替换版本的版本号（历史版本 v1 → 第 1 次修改）。 */
+export interface QuestionRevision {
+  n: number
+  editedAt: string
+  editedBy: string
+  reason: string
+  before: string
+  after: string
+}
+
+/**
+ * 由历史版本（升序）与当前问题陈述算出每次修改的前后两版，按修改次数升序。
+ * 第 k 次修改的「修改后」是下一个历史版本的全文，最后一次修改的「修改后」是当前版本。
+ * 历史为空（未修改过 / 还没加载）返回空数组。
+ */
+export function questionRevisions(history: readonly QuestionVersion[], current: string): QuestionRevision[] {
+  const sorted = [...history].sort((a, b) => a.version - b.version)
+  return sorted.map((h, k) => ({ n: h.version, editedAt: h.editedAt, editedBy: h.editedBy, reason: h.reason, before: h.question, after: sorted[k + 1]?.question ?? current }))
+}
+
+/** 「已修改问题陈述（v<n>）：<原因>」留言里的原因；不是这种留言返回 undefined。 */
+export function questionEditedReason(entryBody: string): string | undefined {
+  const m = EDITED_RE.exec(entryBody)
+  return m ? entryBody.slice(m[0].length).trim() : undefined
+}
+
+/** ISO 时间 → 本地 `MM-DD HH:mm`（修改记录里显示）；解析失败原样返回。 */
+export function shortTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** 行内差异片段：same 不变 / add 新增 / del 删除。 */
+export interface DiffPart {
+  kind: 'same' | 'add' | 'del'
+  text: string
+}
+
+/** 差异的一行：same 不变、add 新增整行、del 删除整行、mod 同一行内有改动（parts 标出新增 / 删除的词）。 */
+export interface DiffRow {
+  kind: 'same' | 'add' | 'del' | 'mod'
+  text: string
+  parts?: DiffPart[]
+}
+
+/** 分词：连续的字母数字 / 空白各成一个词，汉字与其他符号逐字成词。 */
+function tokenize(s: string): string[] {
+  return s.match(/[A-Za-z0-9_]+|\s+|[一-鿿]|[^\s]/gu) ?? []
+}
+
+/** 词级 diff（LCS），相邻同类片段合并；返回的片段拼起来：del 与 same 是旧文，add 与 same 是新文。 */
+export function wordDiff(before: string, after: string): DiffPart[] {
+  const a = tokenize(before)
+  const b = tokenize(after)
+  const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1])
+    }
+  }
+  const parts: DiffPart[] = []
+  const push = (kind: DiffPart['kind'], text: string): void => {
+    const last = parts.at(-1)
+    if (last && last.kind === kind) last.text += text
+    else parts.push({ kind, text })
+  }
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      push('same', a[i] as string)
+      i++
+      j++
+    } else if (lcs[i + 1][j] >= lcs[i][j + 1]) push('del', a[i++] as string)
+    else push('add', b[j++] as string)
+  }
+  while (i < a.length) push('del', a[i++] as string)
+  while (j < b.length) push('add', b[j++] as string)
+  return parts
+}
+
+/** 行内词级 diff 的上限：词数乘积过大时不做（退回整行删除 + 整行新增），避免长文本卡界面。 */
+const WORD_DIFF_LIMIT = 40_000
+/** 两行至少这么多比例相同才当作「同一行改了几个词」，否则当作整行删除 + 整行新增。 */
+const MOD_SIMILARITY = 0.35
+
+/**
+ * 「这次改了什么」：行级 diff，再把相邻的「删一行 + 增一行」配成同一行内的词级改动（mod）。
+ * 一个版本都没变返回全 same；before 为空串按一个空行处理（同 lineDiff）。
+ */
+export function diffRows(before: string, after: string): DiffRow[] {
+  const lines = lineDiff(before, after)
+  const rows: DiffRow[] = []
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i] as DiffLine
+    if (line.kind === 'same') {
+      rows.push({ kind: 'same', text: line.text })
+      i++
+      continue
+    }
+    const dels: string[] = []
+    const adds: string[] = []
+    while (i < lines.length && (lines[i] as DiffLine).kind !== 'same') {
+      const l = lines[i++] as DiffLine
+      ;(l.kind === 'del' ? dels : adds).push(l.text)
+    }
+    const used = new Set<number>()
+    const paired: Array<DiffRow | undefined> = []
+    for (let k = 0; k < Math.min(dels.length, adds.length); k++) {
+      const d = dels[k] as string
+      const a = adds[k] as string
+      if (d.trim() === '' || a.trim() === '' || tokenize(d).length * tokenize(a).length > WORD_DIFF_LIMIT) continue
+      const parts = wordDiff(d, a)
+      const same = parts.filter((p) => p.kind === 'same').reduce((n, p) => n + p.text.length, 0)
+      if (same / Math.max(d.length, a.length) < MOD_SIMILARITY) continue
+      paired[k] = { kind: 'mod', text: a, parts }
+      used.add(k)
+    }
+    // 保持阅读顺序：配成 mod 的就地一行；其余的先列删除、再列新增
+    for (let k = 0; k < dels.length; k++) {
+      if (used.has(k)) rows.push(paired[k] as DiffRow)
+      else rows.push({ kind: 'del', text: dels[k] as string })
+    }
+    for (let k = 0; k < adds.length; k++) if (!used.has(k)) rows.push({ kind: 'add', text: adds[k] as string })
+  }
+  return rows
+}
