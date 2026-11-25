@@ -7,6 +7,9 @@ import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } 
 import { DiscussionForm } from './DiscussionForm'
 import { Markdown } from './Markdown'
 import { useNow } from '../useNow'
+import { useStore } from '../store'
+import { appendQuote, discussionEntryItems } from '../boardMenu'
+import { MenuZone } from './BoardMenu'
 
 /** 按作者名稳定地取一个色相，同一个会话在各处颜色一致。 */
 export function authorHue(name: string): number {
@@ -53,6 +56,12 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
   const revisions = questionRevisions(history, parsed?.question ?? '')
   const latest = revisions.at(-1)
   const select = (v: HistorySel | null): void => setSelection(v === null ? null : { key: historyKey, sel: v })
+  // 右键菜单里的「引用回复」：把该条记录引用进回复框并聚焦
+  const quoteIntoReply = (text: string): void => {
+    const st = useStore.getState()
+    st.setDraft(id, appendQuote(st.drafts[id] ?? '', text))
+    st.requestFocus(id)
+  }
   const openRevision = (n: number): void => {
     select(n)
     setMode('diff')
@@ -96,6 +105,10 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
 
   return (
     <div className="dlog" data-testid="discussion-log">
+      <MenuZone
+        build={() => discussionEntryItems({ body: parsed.question, isQuestion: true, edited: questionVersion > 1 })}
+        extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : a.type === 'history' ? (select(questionVersion - 1), true) : false)}
+      >
       <section ref={questionRef} className="dcard dcard-question" data-testid="question-card">
         <header className="dcard-head">
           <span className="dcard-author">问题</span>
@@ -124,6 +137,7 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
           <QuestionHistory revisions={revisions} initial={revisions[0]?.before} current={parsed.question} total={questionVersion - 1} sel={sel} mode={mode} onSelect={select} onMode={setMode} loading={history.length === 0} />
         ) : null}
       </section>
+      </MenuZone>
       {parsed.entries.length === 0 ? <div className="empty-hint">还没有讨论记录</div> : null}
       {parsed.entries.length > 1 ? (
         <div className="dlog-tools">
@@ -154,7 +168,8 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
           )
         }
         return (
-          <div key={i} ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}`} data-testid="entry-card" data-author={e.author} data-expanded={expanded}>
+          <MenuZone key={i} build={() => discussionEntryItems({ body: e.body, isQuestion: false, edited: false })} extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : false)}>
+          <div ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}`} data-testid="entry-card" data-author={e.author} data-expanded={expanded}>
             <header className="dcard-head dcard-head-toggle" role="button" tabIndex={0} aria-expanded={expanded} onClick={() => toggle(i)} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle(i))}>
               <span className="dcard-author" style={user ? undefined : { color: `hsl(${authorHue(e.author)} 60% 68%)` }}>
                 <span className="caret">{expanded ? '▾' : '▸'}</span> {user ? '你' : <Who name={e.author} />}
@@ -174,6 +189,7 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
               </div>
             )}
           </div>
+          </MenuZone>
         )
       })}
       <div ref={endRef} />
