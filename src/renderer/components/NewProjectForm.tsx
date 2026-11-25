@@ -7,19 +7,12 @@ import { IconPicker } from './IconPicker'
 import { PreflightPanel } from './PreflightPanel'
 import type { PreflightItem } from '@shared/projectPreflight'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { isWorker } from '@shared/roles'
-import { MODEL_PRESETS } from '@shared/modelName'
-import { defaultModelOf } from '../settingsLogic'
-import { buildProjectConfig, errMsg, missingReason, nextFormState, preflightBlockReason, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
+import { buildProjectConfig, defaultProfileName, errMsg, missingReason, nextFormState, preflightBlockReason, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
-const MODELS: string[] = [...MODEL_PRESETS]
 export function NewProjectForm(): React.JSX.Element {
   const closeNewProject = useStore((s) => s.closeNewProject)
-  const defaultModel = useStore((s) => defaultModelOf(s.settings))
-  // worker 会话的预选模型取设置里的默认模型；用户在下拉里改过的以用户为准。
-  const modelOf = (s: SessionConfig, models: Record<string, string>): string => models[s.role] ?? (isWorker(s) ? defaultModel : s.model)
   const hasProject = useStore((s) => s.currentSlug !== null)
 
   const [form, setForm] = useState<NewProjectFormValues>({
@@ -31,11 +24,13 @@ export function NewProjectForm(): React.JSX.Element {
     goal: '',
     worktreeRoot: '',
     worktreeSetup: '',
-    models: {},
     modelProfile: ''
   })
   const [defaults, setDefaults] = useState<SessionConfig[]>([])
   const modelProfileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
+  // 模型 Profile 必选（TK-298）：没选过取默认（Claude Official，没有则第一个）；一个都没有时禁用创建
+  const profile = form.modelProfile && modelProfileNames.includes(form.modelProfile) ? form.modelProfile : (defaultProfileName(modelProfileNames) ?? '')
+  const formValues: NewProjectFormValues = { ...form, modelProfile: profile }
   const [slugTouched, setSlugTouched] = useState(false)
   const [rootTouched, setRootTouched] = useState(false)
   const [preview, setPreview] = useState(false)
@@ -89,7 +84,7 @@ export function NewProjectForm(): React.JSX.Element {
 
   const slugInvalid = form.slug !== '' && !SLUG_RE.test(form.slug)
   const slugEmpty = form.name.trim() !== '' && form.slug === ''
-  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : (missingReason(form) ?? preflightBlockReason(preflight))
+  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : (missingReason(formValues) ?? preflightBlockReason(preflight))
   const ready = reason === null
 
   const run = async (createBranch: boolean): Promise<void> => {
@@ -100,7 +95,7 @@ export function NewProjectForm(): React.JSX.Element {
     try {
       // 成功后由 onProjectChanged 推送切换到新项目并关闭表单。
       const result = await window.flagship.createProject(
-        buildProjectConfig({ ...form, models: Object.fromEntries(defaults.map((s) => [s.role, modelOf(s, form.models)])) }, defaults),
+        buildProjectConfig(formValues, defaults),
         createBranch ? { createMainBranchFrom: 'main' } : undefined
       )
       const next = nextFormState(result)
@@ -161,16 +156,19 @@ export function NewProjectForm(): React.JSX.Element {
         <em className="hint">自动更新与发布脚本以它为准；Git 状态段显示主工作分支与它的差异。留空表示与主工作分支相同。</em>
       </label>
       <label>
-        <span>模型 Profile（选填）</span>
-        <select value={form.modelProfile ?? ''} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={submitting} data-testid="new-project-model-profile">
-          <option value="">不使用</option>
+        <span>模型 Profile</span>
+        <select value={profile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={submitting || modelProfileNames.length === 0} data-testid="new-project-model-profile">
           {modelProfileNames.map((n) => (
             <option key={n} value={n}>
               {n}
             </option>
           ))}
         </select>
-        <em className="hint">引用后，绑定 Profile 槽位的会话按对应槽位的模型 / modelProvider 运行（在会话配置里绑定）。</em>
+        {modelProfileNames.length === 0 ? (
+          <em className="hint" data-testid="new-project-no-profile">还没有模型 Profile：请先在设置页的「模型」页创建，才能新建项目。</em>
+        ) : (
+          <em className="hint">所有会话自动绑定该 Profile 的对应槽位（architect → plan，triage / task-manager → triage，reviewer → reviewer，worker 按 H / M / L 档）；想单独改某个会话的模型，建好后到会话设置里改。</em>
+        )}
       </label>
       <div className="field">
         <span className="field-head">项目图标（选填）</span>
@@ -212,25 +210,6 @@ export function NewProjectForm(): React.JSX.Element {
           <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={submitting} />
         )}
       </div>
-      <fieldset>
-        <legend>会话模型</legend>
-        {defaults.map((s) => (
-          <label key={s.role} className="model-row">
-            <span>{s.role}</span>
-            <select
-              value={modelOf(s, form.models)}
-              onChange={(e) => patch({ models: { ...form.models, [s.role]: e.target.value } })}
-              disabled={submitting}
-            >
-              {(MODELS.includes(modelOf(s, form.models)) ? MODELS : [modelOf(s, form.models), ...MODELS]).map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </label>
-        ))}
-      </fieldset>
       {confirmBranch && (
         <div className="form-error" role="alertdialog">
           <p>

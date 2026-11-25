@@ -78,7 +78,7 @@ profileSlot 解析成功（项目引用的 profile 存在 且 槽位有模型 �
 ## 界面
 
 1. **设置页——模型 Profile 管理**：组列表；新建 / 编辑 / 删除 / 复制组；每组 6 个槽位各两个选择器——**模型**（复用现有模型选择组件：预设别名 + 自定义 id，自定义 id 记入"用过的自定义模型"）与 **Model Provider**（必填，下拉列出全局 Model Provider，无空选项；新建 Profile 的槽位默认 `claude-official`）。
-2. **项目设置 / 新建项目表单**：选择引用的 profile（可空 = 不使用）。
+2. **项目设置 / 新建项目表单**：项目设置里选择引用的 profile（可空 = 不使用）。**新建项目（TK-298）**：表单不再逐个选会话模型，只有一个**必选**的模型 Profile 下拉（默认 `Claude Official`，不存在则第一个；一个 Profile 都没有时提示先去设置页创建并禁用「创建」）；新项目的会话全部绑定槽位（architect → plan，triage / task-manager → triage，reviewer → reviewer，worker-1 → worker-high，worker-2 / 3 → worker-middle，worker-4 → worker-low），显示名自动为 W-H-1 / W-M-1 / W-M-2 / W-L-1；写死的 model / modelProvider 保持默认值，只作槽位无法解析时的回退，界面不展示。想单独改某个会话的模型，建好后到会话设置里改。
 3. **会话表单（新建 / 编辑，含 Monitor）**：模型配置二选一——「跟随 Profile 槽位」（下拉 6 槽位）或「写死模型」。**选「跟随 Profile 槽位」时只显示槽位选择，隐藏模型、自定义模型和 Model Provider；选「写死模型」时才显示模型和 Model Provider**（用户 2026-11-23 补充）。context 上限两种方式都保留。绑定 worker 槽位时显示对应档位标签（如 worker-high = H 档）。
 
 ## 不做什么

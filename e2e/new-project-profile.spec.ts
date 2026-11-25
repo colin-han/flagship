@@ -1,0 +1,68 @@
+import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { screenshotPath } from './helpers/env'
+
+/**
+ * 新建项目不再逐个选会话模型（TK-298）：表单只有一个必选的「模型 Profile」（默认 Claude Official），
+ * 建好的项目引用它，所有会话按角色绑定槽位，worker 显示名为 W-H-1 / W-M-1 / W-M-2 / W-L-1。
+ */
+
+let app: AppInstance
+
+test.beforeAll(async () => {
+  app = await launchApp()
+})
+
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  await attachFailureScreenshots(app, testInfo)
+})
+
+test.afterAll(async () => {
+  await closeApp(app)
+})
+
+test('新项目表单：没有逐个会话的模型选择，只有一个默认 Claude Official 的模型 Profile 下拉', async () => {
+  const page = app.window
+  await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  const form = page.locator('form.new-project')
+  await expect(form.getByText('会话模型')).toHaveCount(0)
+  await expect(form.locator('.model-row')).toHaveCount(0)
+  const select = form.locator('[data-testid="new-project-model-profile"]')
+  await expect(select).toHaveValue('Claude Official')
+  await expect(select).toBeEnabled()
+  await expect(form).toContainText('所有会话自动绑定该 Profile 的对应槽位')
+  await page.screenshot({ path: screenshotPath('95-new-project-profile'), fullPage: true })
+})
+
+test('创建项目后：引用所选 Profile，会话按角色绑定槽位，显示名正确', async () => {
+  const page = app.window
+  await page.locator('input[placeholder="例如 Flagship"]').fill('Sigma')
+  await page.locator('input[placeholder="/path/to/repo"]').fill(app.env.repoPath)
+  await page.getByRole('button', { name: '创建项目' }).click()
+  await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
+  await expect(page.locator('[data-testid="project-switch"]')).toContainText('Sigma')
+
+  const cfg = JSON.parse(readFileSync(join(app.env.dataDir, 'projects', 'sigma', 'project.json'), 'utf8')) as {
+    modelProfile?: string
+    sessions: Array<{ role: string; profileSlot?: string; displayName?: string; workerId?: number }>
+  }
+  expect(cfg.modelProfile).toBe('Claude Official')
+  expect(Object.fromEntries(cfg.sessions.map((s) => [s.role, s.profileSlot]))).toEqual({
+    triage: 'triage',
+    architect: 'plan',
+    'worker-1': 'worker-high',
+    'worker-2': 'worker-middle',
+    'worker-3': 'worker-middle',
+    'worker-4': 'worker-low',
+    reviewer: 'reviewer',
+    'task-manager': 'triage'
+  })
+  expect(cfg.sessions.filter((s) => s.displayName).map((s) => `${s.role}=${s.displayName}`)).toEqual(['architect=Architect', 'worker-1=W-H-1', 'worker-2=W-M-1', 'worker-3=W-M-2', 'worker-4=W-L-1'])
+  const row = (role: string) => page.locator('.session-row').filter({ has: page.locator(`[data-role="${role}"]`) })
+  await expect(row('worker-1')).toContainText('W-H-1')
+  await expect(row('worker-4')).toContainText('W-L-1')
+  await page.screenshot({ path: screenshotPath('96-new-project-slots') })
+})

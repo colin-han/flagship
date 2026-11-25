@@ -14,6 +14,7 @@ export const IPC = {
   getOverview: 'flagship:getOverview',
   overviewJump: 'flagship:overviewJump',
   openOverviewWindow: 'flagship:openOverviewWindow',
+  openNewProjectWindow: 'flagship:openNewProjectWindow',
   setProjectArchived: 'flagship:setProjectArchived',
   deleteProject: 'flagship:deleteProject',
   getSessions: 'flagship:getSessions',

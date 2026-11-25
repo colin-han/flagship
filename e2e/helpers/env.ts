@@ -151,7 +151,7 @@ export async function makeE2eEnv(): Promise<E2eEnv> {
   // app 设置：claude 指向 stub、空闲 MCP 端口、关掉通知 / 自动更新 / 休眠阻止
   await writeFile(
     join(dataDir, 'settings.json'),
-    JSON.stringify({ claudePath: claudeStub, mcpPort, notifications: false, autoUpdate: false, hotUpdate: false, preventIdleSleep: false })
+    JSON.stringify({ claudePath: claudeStub, mcpPort, notifications: false, autoUpdate: false, hotUpdate: false, preventIdleSleep: false, modelProfiles: { 'Claude Official': officialProfile() } })
   )
 
   const launchEnv: Record<string, string> = {}
@@ -166,4 +166,10 @@ export async function makeE2eEnv(): Promise<E2eEnv> {
 /** 截图存档目录（test-results/ 已加入 .gitignore）。 */
 export function screenshotPath(name: string): string {
   return join('test-results', 'screenshots', `${name}.png`)
+}
+
+/** 默认模型 Profile `Claude Official`（新建项目必须引用一个 Profile，TK-298）：6 个槽位，provider 都是 claude-official。 */
+function officialProfile(): Record<string, { model: string; modelProvider: string }> {
+  const slot = (model: string): { model: string; modelProvider: string } => ({ model, modelProvider: 'claude-official' })
+  return { plan: slot('opus'), triage: slot('haiku'), reviewer: slot('sonnet'), 'worker-high': slot('opus'), 'worker-middle': slot('sonnet'), 'worker-low': slot('haiku') }
 }
