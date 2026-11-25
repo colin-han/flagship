@@ -1,4 +1,4 @@
-import type { Discussion, Phase, SessionRuntime, Task } from '../../shared/types'
+import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '../../shared/types'
 import type { MonitorView } from '../../shared/monitor'
 import { IPC_PUSH } from '../../shared/ipc'
 import { buildOverviewProject, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
@@ -11,7 +11,7 @@ import { sessionLabel } from '../../shared/workerIdentity'
 import type { AppController } from '../appController'
 
 /** OverviewService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type OverviewServiceHost = Pick<AppController, 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'quota' | 'store' | 'taskCycle' | 'windowsOf'>
+export type OverviewServiceHost = Pick<AppController, 'backgroundProjects' | 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'quota' | 'store' | 'taskCycle' | 'windowsOf'>
 
 /** 状态变化后合并推送的等待时间：同一轮里的多次变化只推一次。 */
 export const OVERVIEW_PUSH_DEBOUNCE_MS = 300
@@ -58,6 +58,7 @@ export class OverviewService {
   async snapshot(): Promise<OverviewSnapshot> {
     const projects: OverviewProject[] = []
     const waits = this.h.taskCycle.allWaits()
+    const background = new Set(this.h.backgroundProjects())
     for (const cfg of await this.h.store.list()) {
       if (cfg.archived) continue
       const ctx = this.h.contexts.get(cfg.slug)
@@ -66,11 +67,12 @@ export class OverviewService {
       let tasks: Task[] = []
       let monitors: MonitorView[] = []
       let sessions: SessionRuntime[] = []
+      let schedulers: Scheduler[] = []
       const expectedOffline = new Set<string>()
       const labels: Record<string, string> = {}
       try {
         if (ctx) {
-          ;[discussions, tasks, monitors, phases] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.monitors.list(), ctx.board.listPhases()])
+          ;[discussions, tasks, monitors, phases, schedulers] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.monitors.list(), ctx.board.listPhases(), background.has(cfg.slug) ? ctx.schedulers.list() : Promise.resolve([])])
           sessions = ctx.sessions.list()
           for (const name of ctx.manuallyStopped) expectedOffline.add(name)
           for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) expectedOffline.add(ctx.sessionNames[s.role])
@@ -93,6 +95,8 @@ export class OverviewService {
           slug: cfg.slug,
           name: cfg.name,
           loaded: ctx !== undefined,
+          background: background.has(cfg.slug),
+          schedulers,
           discussions,
           tasks,
           sessions,

@@ -126,7 +126,8 @@ function projectOf(p: SnapshotProjectInput, now: number): RemoteProject {
   return {
     slug: o.slug,
     name: o.name,
-    state: o.state,
+    // 手机协议（D-48）没有“后台运行”：后台项目照常运行，按 running 上报
+    state: o.state === 'background' ? 'running' : o.state,
     needsUser,
     sessions,
     active: o.active.map((t) => {

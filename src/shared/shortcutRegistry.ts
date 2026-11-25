@@ -38,6 +38,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板' },
   { id: 'newWindow', group: '窗口与菜单', keys: '⇧⌘N', desc: '新建窗口（直接进入新建项目）', accelerator: 'CmdOrCtrl+Shift+N' },
   { id: 'overview', group: '窗口与菜单', keys: '⇧⌘O', desc: '打开总览窗口（各项目的等你回答、执行中、待派单与异常；已打开则聚焦）', accelerator: 'CmdOrCtrl+Shift+O' },
+  { id: 'stopProjectAndClose', group: '窗口与菜单', keys: '⌥⌘W', desc: '停止项目并关闭窗口（⌘W 只关窗口，项目在后台继续运行）', accelerator: 'CmdOrCtrl+Alt+W' },
   { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开成本面板', accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },
   { id: 'intervene', group: '终端', keys: '⇧⌘I', desc: '进入 / 结束干预（终端默认只读）' }

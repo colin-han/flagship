@@ -721,6 +721,8 @@ export function Sidebar(): React.JSX.Element {
   const select = useStore((s) => s.select)
   const switchProject = useStore((s) => s.switchProject)
   const startedProjects = useStore((s) => s.startedProjects)
+  const backgroundProjects = useStore((s) => s.backgroundProjects)
+  const stopProjectAndClose = useStore((s) => s.stopProjectAndClose)
   const openNewProject = useStore((s) => s.openNewProject)
   const openProjectSettings = useStore((s) => s.openProjectSettings)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
@@ -837,7 +839,7 @@ export function Sidebar(): React.JSX.Element {
           items={[
             ...menuProjects(visibleProjects(projects, showArchived), startedProjects).map((p) => ({
               key: p.slug,
-              label: isArchived(p) ? `${p.name}（已归档 · 打开即取消归档）` : p.name,
+              label: isArchived(p) ? `${p.name}（已归档 · 打开即取消归档）` : backgroundProjects.includes(p.slug) ? `${p.name}（后台运行中）` : p.name,
               icon: <ProjectIconView project={p} size={22} />,
               active: p.slug === currentSlug,
               shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined,
@@ -871,7 +873,8 @@ export function Sidebar(): React.JSX.Element {
             { label: '重启全部会话', onClick: () => openRestartDialog({ kind: 'all' }) },
             ...(currentSlug !== null
               ? [
-                  { label: '关闭项目', testId: 'project-close', onClick: () => void closeProject(currentSlug) },
+                  { label: '停止项目并关闭窗口', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
+                  { label: '关闭项目（保留窗口）', testId: 'project-close', onClick: () => void closeProject(currentSlug) },
                   { label: '归档项目', testId: 'project-archive', onClick: () => void setProjectArchived(currentSlug, true) },
                   { label: '删除项目…', danger: true, testId: 'project-delete', onClick: () => openDeleteDialog(currentSlug) }
                 ]

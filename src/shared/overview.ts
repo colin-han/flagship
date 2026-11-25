@@ -2,14 +2,28 @@
  * 跨项目总览（TK-211）：主进程汇总各项目的看板与会话状态（只读），界面按项目分块显示，点击条目跳到对应项目的详情。
  * 这里是主进程与界面共用的类型和纯函数（便于单测）。
  */
-import type { Discussion, Phase, PhaseStatus, SessionRuntime, Task, TaskStatus } from './types'
+import type { Discussion, Phase, PhaseStatus, Scheduler, SessionRuntime, Task, TaskStatus } from './types'
 import { phaseProgress, sortPhases } from './phases'
 import type { QuotaUsage } from './quotaUsage'
 import type { MonitorView } from './monitor'
 import { isProjectHibernated } from './hibernate'
 
-/** 项目状态：运行中（有上下文且会话未全部休眠）/ 休眠 / 已关闭（本次运行没有打开或已关闭）。 */
-export type OverviewProjectState = 'running' | 'hibernated' | 'closed'
+/**
+ * 项目状态：运行中（有窗口打开、会话未全部休眠）/ 后台运行（已启动但没有窗口，D-57）/ 休眠 / 已关闭（本次运行没有打开或已关闭）。
+ */
+export type OverviewProjectState = 'running' | 'background' | 'hibernated' | 'closed'
+
+/** 后台运行的项目里还在跑的东西（D-57）：总览据此提示，并提供「打开」与「彻底关闭」。 */
+export interface OverviewBackgroundRun {
+  /** 在线（非离线）的会话：worker 带 W-n 标签，其余为角色名 */
+  sessions: Array<{ name: string; label: string; status: SessionRuntime['status'] }>
+  /** 运行中的 Monitor（脚本在跑：starting / running / backoff） */
+  monitors: Array<{ name: string; label: string; state: MonitorView['status']['state'] }>
+  /** 启用的 scheduler（附下次触发时间） */
+  schedulers: Array<{ id: string; name: string; title: string; nextRunAt?: string }>
+  /** 执行中（in_progress / review / rejected）的任务数 */
+  activeTasks: number
+}
 
 export interface OverviewDiscussion {
   id: string
@@ -77,6 +91,8 @@ export interface OverviewProject {
   labels?: Record<string, string>
   /** Roadmap 阶段（按 sortPhases 排序，不含 archived）；没有阶段为空数组 */
   roadmap: OverviewRoadmapPhase[]
+  /** 后台运行时（state = background）还在跑的东西 */
+  backgroundRun?: OverviewBackgroundRun
 }
 
 export interface OverviewSnapshot {
@@ -111,6 +127,10 @@ export interface OverviewInput {
   name: string
   /** 有项目上下文（本次运行打开过且未关闭） */
   loaded: boolean
+  /** 已启动但没有窗口：后台运行中（D-57） */
+  background?: boolean
+  /** 计划任务（含停用 / 归档，这里过滤）；缺省视为没有 */
+  schedulers?: readonly Scheduler[]
   discussions: readonly Discussion[]
   tasks: readonly Task[]
   sessions: readonly SessionRuntime[]
@@ -148,9 +168,21 @@ export function phaseFill(p: Pick<OverviewRoadmapPhase, 'status' | 'finished' | 
   return Math.min(1, p.finished / p.total)
 }
 
+const MONITOR_LIVE: ReadonlySet<MonitorView['status']['state']> = new Set(['starting', 'running', 'backoff'])
+
+/** 后台运行的项目里还在跑的东西：在线会话、脚本在跑的 Monitor、启用的 scheduler、执行中的任务数。 */
+export function buildBackgroundRun(i: Pick<OverviewInput, 'sessions' | 'labels' | 'monitors' | 'schedulers' | 'tasks'>): OverviewBackgroundRun {
+  return {
+    sessions: i.sessions.filter((s) => s.status !== 'offline').map((s) => ({ name: s.name, label: i.labels?.[s.name] ?? s.role, status: s.status })),
+    monitors: i.monitors.filter((m) => !m.config.archived && m.config.enabled && MONITOR_LIVE.has(m.status.state)).map((m) => ({ name: m.name, label: m.label, state: m.status.state })),
+    schedulers: (i.schedulers ?? []).filter((x) => x.enabled && !x.archived).map((x) => ({ id: x.id, name: x.name, title: x.title, ...(x.nextRunAt ? { nextRunAt: x.nextRunAt } : {}) })),
+    activeTasks: i.tasks.filter((t) => ACTIVE.has(t.status)).length
+  }
+}
+
 /** 由一个项目的看板与会话状态生成总览块。 */
 export function buildOverviewProject(i: OverviewInput): OverviewProject {
-  const state: OverviewProjectState = !i.loaded ? 'closed' : isProjectHibernated(i.sessions) ? 'hibernated' : i.sessions.every((s) => s.status === 'offline') ? 'closed' : 'running'
+  const state: OverviewProjectState = !i.loaded ? 'closed' : i.background ? 'background' : isProjectHibernated(i.sessions) ? 'hibernated' : i.sessions.every((s) => s.status === 'offline') ? 'closed' : 'running'
   const needsUser = i.discussions
     .filter((d) => d.status === 'needs-user')
     .map((d) => ({ id: d.id, title: d.title, since: d.updatedAt }))
@@ -178,7 +210,8 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
     return problem ? [{ name: w.name, problem }] : []
   })
   const labels = i.labels && Object.keys(i.labels).length > 0 ? { labels: { ...i.labels } } : {}
-  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, monitors, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks) }
+  const backgroundRun = state === 'background' ? { backgroundRun: buildBackgroundRun(i) } : {}
+  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, monitors, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks), ...backgroundRun }
 }
 
 /** 项目块里需要关注的条目数（等你回答 + 异常），用于排序与标记。 */
@@ -186,9 +219,9 @@ export function attentionCount(p: OverviewProject): number {
   return p.needsUser.length + p.sessions.length + p.monitors.length
 }
 
-/** 总览里项目的顺序：需要关注的在前，其次运行中 / 休眠 / 已关闭，同级按名称。 */
+/** 总览里项目的顺序：需要关注的在前，其次运行中（含后台运行）/ 休眠 / 已关闭，同级按名称。 */
 export function sortOverview(projects: readonly OverviewProject[]): OverviewProject[] {
-  const rank: Record<OverviewProjectState, number> = { running: 0, hibernated: 1, closed: 2 }
+  const rank: Record<OverviewProjectState, number> = { running: 0, background: 0, hibernated: 1, closed: 2 }
   return [...projects].sort((a, b) => Number(attentionCount(b) > 0) - Number(attentionCount(a) > 0) || rank[a.state] - rank[b.state] || a.name.localeCompare(b.name))
 }
 

@@ -1,11 +1,11 @@
 import type { MenuItemConstructorOptions } from 'electron'
 import { describe, expect, it } from 'vitest'
 import { groupShortcuts, SHORTCUT_GROUPS, SHORTCUTS, shortcutKeys } from '../../src/shared/shortcutRegistry'
-import { buildMenuTemplate, type MenuHandlers } from '../../src/main/menuTemplate'
+import { buildDockMenuTemplate, buildMenuTemplate, type MenuHandlers } from '../../src/main/menuTemplate'
 import { AUX_PREFIX } from '../../src/renderer/shortcuts'
 
 const noop = (): void => undefined
-const handlers: MenuHandlers = { onNewWindow: noop, onOpenCost: noop, onOpenOverview: noop, onOpenSettings: noop, onRestart: noop, onRestartSessions: noop, onShowShortcuts: noop }
+const handlers: MenuHandlers = { onNewWindow: noop, onOpenCost: noop, onOpenOverview: noop, onOpenSettings: noop, onRestart: noop, onRestartSessions: noop, onShowShortcuts: noop, onStopProjectAndClose: noop, onOpenBackground: noop, onStopBackground: noop }
 
 function accelerators(items: readonly MenuItemConstructorOptions[]): string[] {
   const out: string[] = []
@@ -56,5 +56,34 @@ describe('菜单 accelerator 与注册表一致', () => {
     expect(item?.accelerator).toBe(SHORTCUTS.find((s) => s.id === 'showShortcuts')?.accelerator)
     ;(item?.click as () => void)()
     expect(shown).toBe(1)
+  })
+})
+
+describe('「项目」菜单与 Dock 菜单（D-57）', () => {
+  const click = (item: MenuItemConstructorOptions | undefined): void => (item?.click as () => void)()
+  const sub = (item: MenuItemConstructorOptions | undefined): MenuItemConstructorOptions[] => (item?.submenu as MenuItemConstructorOptions[]) ?? []
+
+  it('「项目」菜单有「停止项目并关闭窗口」⌥⌘W；后台项目各有「打开」与「停止项目…」', () => {
+    const log: string[] = []
+    const h: MenuHandlers = { ...handlers, onStopProjectAndClose: () => log.push('stop-close'), onOpenBackground: (s) => log.push(`open:${s}`), onStopBackground: (s) => log.push(`stop:${s}`) }
+    const project = sub(buildMenuTemplate(h, true, [{ slug: 'a', name: 'Alpha' }]).find((m) => m.label === '项目'))
+    const stop = project.find((i) => i.label === '停止项目并关闭窗口')
+    expect(stop?.accelerator).toBe('CmdOrCtrl+Alt+W')
+    click(stop)
+    const bg = project.find((i) => i.label === 'Alpha（后台运行中）')
+    click(sub(bg).find((i) => i.label === '打开'))
+    click(sub(bg).find((i) => i.label === '停止项目…'))
+    expect(log).toEqual(['stop-close', 'open:a', 'stop:a'])
+  })
+
+  it('没有后台项目时显示禁用的提示项', () => {
+    const project = sub(buildMenuTemplate(handlers, true).find((m) => m.label === '项目'))
+    expect(project.find((i) => i.label === '没有后台运行中的项目')?.enabled).toBe(false)
+  })
+
+  it('Dock 菜单：后台项目在前，最后是新建窗口；没有后台项目时只有新建窗口', () => {
+    expect(buildDockMenuTemplate(handlers, []).map((i) => i.label)).toEqual(['新建窗口'])
+    const labels = buildDockMenuTemplate(handlers, [{ slug: 'a', name: 'Alpha' }]).map((i) => i.label ?? i.type)
+    expect(labels).toEqual(['后台运行中的项目', 'Alpha（后台运行中）', 'separator', '新建窗口'])
   })
 })
