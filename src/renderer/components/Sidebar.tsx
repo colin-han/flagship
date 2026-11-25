@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { isWorker } from '@shared/roles'
@@ -28,6 +28,7 @@ import { profileInfoOf } from '../profileView'
 import { sleepGuardView } from '../sleepGuardView'
 import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
+import { PopMenu } from './PopMenu'
 import { sessionDetailSections } from '../workerForm'
 import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -122,57 +123,6 @@ function SessionMenu({ menu, onClose }: { menu: MenuState; onClose(): void }): R
             {it.label}
           </button>
         </div>
-      ))}
-    </div>
-  )
-}
-
-/** 通用的小菜单（浮在最上层，position: fixed，不参与布局）：点外面 / Esc / 滚动 / 缩放关闭。 */
-function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: Array<{ label: string; onClick(): void; icon?: React.ReactNode; active?: boolean; /** 右侧常驻显示的快捷键提示 */ shortcut?: string; /** React key（缺省用 label） */ key?: string; /** 点击后不关闭菜单（开关类菜单项） */ keepOpen?: boolean; danger?: boolean; /** 前面画分隔线（危险操作组，TK-282） */ separator?: boolean; testId?: string }>; onClose(): void }): React.JSX.Element {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState(anchor)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el) setPos(clampMenuPosition(anchor, { width: el.offsetWidth, height: el.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }))
-  }, [anchor])
-  useEffect(() => {
-    const onDown = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
-    }
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    window.addEventListener('resize', onClose)
-    document.addEventListener('scroll', onClose, true)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-      window.removeEventListener('resize', onClose)
-      document.removeEventListener('scroll', onClose, true)
-    }
-  }, [onClose])
-  return (
-    <div ref={ref} className="context-menu" role="menu" style={{ left: pos.x, top: pos.y }} data-testid="pop-menu">
-      {items.map((it) => (
-        <Fragment key={it.key ?? it.label}>
-          {it.separator ? <div className="context-menu-sep" role="separator" /> : null}
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu-item${it.icon ? ' with-icon' : ''}${it.active ? ' active' : ''}${it.danger ? ' danger' : ''}`}
-            data-testid={it.testId}
-            onClick={() => {
-              if (!it.keepOpen) onClose()
-              it.onClick()
-            }}
-          >
-            {it.icon}
-            <span className="context-menu-label">{it.label}</span>
-            {it.shortcut ? <span className="context-menu-shortcut">{it.shortcut}</span> : null}
-          </button>
-        </Fragment>
       ))}
     </div>
   )

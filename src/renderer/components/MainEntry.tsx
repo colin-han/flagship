@@ -30,6 +30,7 @@ import { pendingApprovalSeqs, monitorEventAction } from '../monitorLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { ingestFiles } from '../attachmentPaste'
 import { useMisdirectGuard } from '../misdirect'
+import { MessageMenu } from './MessageMenu'
 import { TIMELINE_HIDDEN_KINDS } from '@shared/misdirectCheck'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
@@ -293,8 +294,25 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), monitorNames) : null
   const summary = event.text.split('\n')[0]
+  // 右键菜单（TK-301）：选中了文字时交给原生编辑菜单（拷贝 / 全选）；输入控件里交给原生菜单；其余弹消息菜单
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
+  const canMove = event.kind === 'user_input' && !event.targetRef && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok
+  const resendable = event.kind === 'user_input' && movedTo === undefined && undelivered === true && (routes ?? []).length === 0
+  // macOS 上右键会先选中光标下的词：在 mousedown 捕获阶段记下「右键前是否已有选区」，据此判断用户是不是在选中文字上右键
+  const hadSelection = useRef(false)
+  const onMouseDownCapture = (e: React.MouseEvent): void => {
+    if (e.button === 2) hadSelection.current = (window.getSelection()?.toString().trim() ?? '') !== ''
+  }
+  const onContextMenu = (e: React.MouseEvent): void => {
+    if (hadSelection.current) return
+    if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')) return
+    e.preventDefault()
+    window.getSelection()?.removeAllRanges()
+    setMenu({ x: e.clientX, y: e.clientY })
+  }
   return (
-    <div id={`ev-${event.seq}`} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
+    <div id={`ev-${event.seq}`} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
       {event.replyTo ? (
         <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
           <span className="reply-quote-actor">↩ <Who name={event.replyTo.actor} plain /></span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
@@ -307,7 +325,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         {event.kind === 'merge_result' && event.text.includes('被驳回') ? <span className="tag tag-neutral">打回</span> : null}
         {event.kind === 'user_input' && event.movedFrom ? <span className="route-badge moved-from">从 {event.movedFrom} 移来</span> : null}
         {event.kind === 'user_input' && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
-        {event.kind === 'user_input' && !event.targetRef && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok ? <MoveToProject seq={event.seq} /> : null}
+        {canMove ? <MoveToProject seq={event.seq} /> : null}
         {/* 右侧组：整体靠右（唯一的 margin-left:auto），分诊转发标记永远是最右一个（TK-241） */}
         <span className="event-head-right">
           {repliedBy && repliedBy.length > 0 ? (
@@ -361,6 +379,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
           <Highlighted text={summary} query={search.query} />
         </div>
       )}
+      {menu ? <MessageMenu anchor={menu} event={event} moved={movedTo !== undefined} canMove={canMove} resendable={resendable} onReply={reply.onReply} onClose={closeMenu} /> : null}
     </div>
   )
 }
