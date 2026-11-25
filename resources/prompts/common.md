@@ -81,6 +81,7 @@
 | `question_to_user(title, body, options?, questions?, images?)` | 向用户提问（选择题用 `questions`：`{id, prompt, type: single/multi/text, options?, recommended?, allowOther?}`）：新建 needs-user 讨论并在时间线显示提问卡片；用户答复经 triage 转给你 |
 | `post_to_user(markdown)` | 已废弃，等同 `message_to_user`（仅为兼容旧会话），请勿再用 |
 | `route_note(target, summary)` | triage 记录一次转发 |
+| `input_handoff(inputSeq, to, reason)` | 除 triage 外：把**你收到的**用户输入转交给更合适的会话（如超出你的职责、你的记录不足以回答时转 architect）：app 直接投递用户原文（注明"由你转交、原因"）、在时间线上显示转发链，并把纠错经验反馈给 triage；转交后不要再自己回答用户 |
 
 ## 你的 memory
 

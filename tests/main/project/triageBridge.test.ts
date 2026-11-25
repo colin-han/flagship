@@ -271,6 +271,14 @@ describe('TriageBridge', () => {
   })
 })
 
+describe('TriageBridge.notice（TK-300）', () => {
+  it('把 app 通知原样写给 triage', () => {
+    const { bridge, writes } = setup()
+    bridge.notice('[flagship-event] 分诊反馈：#3 被 task-manager 转交给 architect')
+    expect(unwrap(writes[0].text)).toBe('[flagship-event] 分诊反馈：#3 被 task-manager 转交给 architect')
+  })
+})
+
 describe('TriageBridge：triage 休眠时先唤醒（TK-125）', () => {
   it('用户输入遇到 dormant → 触发 wake 并排队；唤醒后 flush 写出', () => {
     let status: SessionStatus = 'dormant'

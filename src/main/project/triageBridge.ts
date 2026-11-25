@@ -114,6 +114,11 @@ export class TriageBridge {
     this.enqueue(seq === undefined ? text : `[input #${seq}]${to}${adjust}${confirmed}\n${sanitizeInput(text)}${attachmentSection(attachments)}`, seq)
   }
 
+  /** app 给 triage 的通知（TK-300：转交纠错反馈等）：与用户输入走同一队列，triage 不可写时排队并落盘。 */
+  notice(text: string): void {
+    this.enqueue(text)
+  }
+
   discussionReplied(d: Discussion, replyBody: string): void {
     const subs = d.subscribers.filter((s) => !NON_SESSION_ACTORS.has(s))
     this.enqueue(

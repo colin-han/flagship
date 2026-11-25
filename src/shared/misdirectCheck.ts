@@ -56,4 +56,4 @@ export function buildMisdirectEvent(
 }
 
 /** 时间线默认不显示的事件类型（不算告警，只供分析）。 */
-export const TIMELINE_HIDDEN_KINDS: ReadonlySet<string> = new Set(['input_moved', 'misdirect_check'])
+export const TIMELINE_HIDDEN_KINDS: ReadonlySet<string> = new Set(['input_moved', 'misdirect_check', 'misroute'])
