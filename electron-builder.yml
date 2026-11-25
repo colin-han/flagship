@@ -14,10 +14,10 @@ mac:
   category: public.app-category.developer-tools
   # 由 scripts/build-icon.sh 从 resources/icon/flagship.svg 生成
   icon: resources/icon.icns
+  # 不指定 arch：跟随运行构建的 Node 的 process.arch（即本机 CPU），输出到 dist/mac（arm64 为 dist/mac-arm64）。
+  # 需要交叉打包时在命令行指定，如 `yarn electron-builder --mac --arm64`。
   target:
     - target: dir
-      arch: arm64
     - target: dmg
-      arch: arm64
   # 由 afterPack 钩子用稳定的本机证书签名（scripts/sign-mac.sh）；构建期不让 electron-builder 签名
   identity: null
