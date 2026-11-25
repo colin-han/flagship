@@ -174,6 +174,29 @@ describe('task-manager 调度静默（TK-139）', () => {
   })
 })
 
+describe('triage 区分看板查询与业务问题（TK-300）', () => {
+  it('看板查询只限看板对象；产品自身对象 / 调查类问题转 architect，附反例', () => {
+    const out = renderPrompt('triage', vars)
+    expect(out).toContain('查询**看板对象**（TK-n、D-n、S-n、P-n 或任务标题）')
+    expect(out).toContain('产品自身对象 / 运行情况的问题 → architect')
+    expect(out).toContain('「5104为什么显示暂停中？」')
+    expect(out).toContain('不在、或拿不准 → architect')
+  })
+
+  it('triage 提示词解释转交反馈并要求用 memory_append 记录盲区；其他角色提示词提到 input_handoff', () => {
+    const triage = renderPrompt('triage', vars)
+    expect(triage).toContain('分诊反馈')
+    expect(triage).toContain('memory_append')
+    expect(triage).toContain('不要再转发')
+    const tmVars = { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } }
+    const tm = renderPrompt('task-manager', tmVars)
+    expect(tm).toContain('input_handoff')
+    expect(tm).toContain('不要猜')
+    expect(renderPrompt('worker-1', vars)).toContain('input_handoff')
+    expect(triage).toContain('`input_handoff(inputSeq, to, reason)`')
+  })
+})
+
 describe('triage 防发错项目把关（TK-138）', () => {
   it('明确属于其他项目时不转发而询问用户；拿不准照常转发；@ 指名与讨论回复不检查', () => {
     const out = renderPrompt('triage', vars)
