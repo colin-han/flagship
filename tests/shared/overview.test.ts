@@ -136,3 +136,40 @@ describe('Roadmap 进度（TK-258）', () => {
     expect(phaseFill({ status: 'planned', finished: 0, total: 3 })).toBe(0)
   })
 })
+
+describe('后台运行的项目（D-57）', () => {
+  const sched = (id: string, enabled: boolean, extra: Record<string, unknown> = {}) =>
+    ({ id, name: `s-${id}`, title: `计划 ${id}`, enabled, createdBy: 'a', createdAt: '', updatedAt: '', cron: '0 9 * * *', task: { title: 't', body: 'b', priority: 'P2' }, skipIfOpen: true, body: '', ...extra }) as unknown as NonNullable<OverviewInput['schedulers']>[number]
+
+  it('已启动但没有窗口 = 后台运行（优先于休眠判定），列出在线会话、运行中的 Monitor、启用的 scheduler 与执行中任务数', () => {
+    const p = buildOverviewProject(
+      input({
+        background: true,
+        sessions: [sess('p-triage', 'idle'), sess('p-worker-1', 'busy'), sess('p-worker-2', 'offline'), sess('p-reviewer', 'dormant')],
+        labels: { 'p-worker-1': 'W-1（Alice）' },
+        monitors: [monitor('m1', {}, 'running'), monitor('m2', { enabled: false }), monitor('m3', {}, 'stopped')],
+        schedulers: [sched('S-1', true, { nextRunAt: '2026-11-21T09:00:00.000Z' }), sched('S-2', false), sched('S-3', true, { archived: true })],
+        tasks: [task('TK-1', 'in_progress'), task('TK-2', 'review'), task('TK-3', 'todo')]
+      })
+    )
+    expect(p.state).toBe('background')
+    expect(p.backgroundRun?.sessions.map((s) => [s.label, s.status])).toEqual([
+      ['triage', 'idle'],
+      ['W-1（Alice）', 'busy'],
+      ['reviewer', 'dormant']
+    ])
+    expect(p.backgroundRun?.monitors.map((m) => m.name)).toEqual(['m1'])
+    expect(p.backgroundRun?.schedulers).toEqual([{ id: 'S-1', name: 's-S-1', title: '计划 S-1', nextRunAt: '2026-11-21T09:00:00.000Z' }])
+    expect(p.backgroundRun?.activeTasks).toBe(2)
+    expect(p.pending[0].reason).toBeUndefined() // 后台项目照常派单
+  })
+
+  it('有窗口的项目不是后台运行，也没有 backgroundRun；排序与运行中同级', () => {
+    const running = buildOverviewProject(input({ name: 'B' }))
+    expect(running.state).toBe('running')
+    expect(running.backgroundRun).toBeUndefined()
+    const bg = buildOverviewProject(input({ slug: 'a', name: 'A', background: true }))
+    const closed = buildOverviewProject(input({ slug: 'c', name: '0', loaded: false, sessions: [] }))
+    expect(sortOverview([closed, running, bg]).map((p) => p.state)).toEqual(['background', 'running', 'closed'])
+  })
+})

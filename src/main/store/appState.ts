@@ -24,6 +24,8 @@ export interface AppState {
   lastProject?: string
   /** 各窗口的位置 / 大小 / 项目，按前后顺序（最后一个在最前）；旧文件没有该字段 */
   windows?: WindowRecord[]
+  /** 后台运行中（已启动、没有窗口，D-57）的项目；下次启动时以后台方式恢复 */
+  backgroundProjects?: string[]
   /** 上次关闭时未能停止的会话名；下次启动时提示 */
   unstopped?: string[]
   /** 成本面板窗口的位置 / 大小（单独一项：不是项目窗口，不参与恢复项目、不触发关窗停 agent） */
@@ -52,9 +54,9 @@ function parseWindow(raw: unknown): WindowRecord | undefined {
 /** 解析 state.json 内容；兼容旧格式 `{ lastProject }`（视为只打开了这一个项目）。 */
 export function parseAppState(raw: unknown): AppState {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { openProjects: [] }
-  const { openProjects, lastProject, windows, unstopped, costWindow, overviewWindow } = raw as Record<string, unknown>
+  const { openProjects, lastProject, windows, unstopped, costWindow, overviewWindow, backgroundProjects } = raw as Record<string, unknown>
   const last = typeof lastProject === 'string' && lastProject !== '' ? lastProject : undefined
-  const extra: Pick<AppState, 'windows' | 'unstopped' | 'costWindow' | 'overviewWindow'> = {}
+  const extra: Pick<AppState, 'windows' | 'unstopped' | 'costWindow' | 'overviewWindow' | 'backgroundProjects'> = {}
   const cost = parseWindow(costWindow)
   if (cost) {
     const { slug: _slug, ...rest } = cost
@@ -70,6 +72,10 @@ export function parseAppState(raw: unknown): AppState {
   if (Array.isArray(windows)) {
     const list = windows.map(parseWindow).filter((w): w is WindowRecord => w !== undefined)
     if (list.length > 0) extra.windows = list
+  }
+  if (Array.isArray(backgroundProjects)) {
+    const slugs = [...new Set(backgroundProjects.filter((s): s is string => typeof s === 'string' && s !== ''))]
+    if (slugs.length > 0) extra.backgroundProjects = slugs
   }
   if (Array.isArray(unstopped)) {
     const names = unstopped.filter((n): n is string => typeof n === 'string' && n !== '')

@@ -2,22 +2,25 @@ import { describe, expect, it, vi } from 'vitest'
 import { buildCloseDialog, CloseCoordinator, policyOf, type CloseChoice, type CloseInfo, type CoordinatorDeps } from '../../src/main/closeFlow'
 import { waitFor } from '../helpers/waitFor'
 
-const info = (windowId: number, slug: string, busy: string[] = []): CloseInfo => ({
-  windowId,
+const info = (windowId: number | undefined, slug: string, busy: string[] = []): CloseInfo => ({
+  ...(windowId === undefined ? {} : { windowId }),
   slug,
   projectName: slug.toUpperCase(),
-  busy: busy.map((session) => ({ session, task: `TK-${windowId} 做事` }))
+  busy: busy.map((session) => ({ session, task: `TK-${windowId ?? 0} 做事` }))
 })
 
-function setup(infos: Record<number, CloseInfo | null>, choice: CloseChoice = 'stop', overrides: Partial<CoordinatorDeps> = {}) {
+function setup(infos: Record<number, CloseInfo | null>, choice: CloseChoice = 'stop', overrides: Partial<CoordinatorDeps> = {}, background: CloseInfo[] = []) {
   const log: string[] = []
   const confirm = vi.fn<CoordinatorDeps['confirm']>(async () => choice)
   const deps: CoordinatorDeps = {
     windowIds: () => Object.keys(infos).map(Number),
     closeInfo: async (id) => infos[id] ?? null,
+    backgroundInfos: async () => background,
+    hasBackground: () => background.length > 0,
+    openOverview: () => void log.push('overview'),
     confirm,
-    stopProject: async (id) => {
-      log.push(`stop:${id}`)
+    stopProject: async (slug) => {
+      log.push(`stop:${slug}`)
       return { failed: [] }
     },
     setStopping: (id, on) => void log.push(`stopping:${id}:${on}`),
@@ -35,47 +38,26 @@ function setup(infos: Record<number, CloseInfo | null>, choice: CloseChoice = 's
 }
 
 describe('policyOf：各来源是否停 agent / 是否弹窗', () => {
-  it('关窗与退出停止 agent 且（忙碌时）确认；重启与更新重启绝不停 agent、不弹窗', () => {
-    expect(policyOf('close-window')).toEqual({ stopAgents: true, confirmWhenBusy: true })
+  it('只有退出停止 agent 且（忙碌时）确认；关窗（D-57 后台继续运行）、重启与更新重启都不停 agent、不弹窗', () => {
+    expect(policyOf('close-window')).toEqual({ stopAgents: false, confirmWhenBusy: false })
     expect(policyOf('quit')).toEqual({ stopAgents: true, confirmWhenBusy: true })
     expect(policyOf('restart')).toEqual({ stopAgents: false, confirmWhenBusy: false })
     expect(policyOf('update-restart')).toEqual({ stopAgents: false, confirmWhenBusy: false })
   })
 })
 
-describe('关闭窗口', () => {
-  it('空窗口（没有项目）直接关闭，不弹窗不停 agent', async () => {
+describe('关闭窗口（D-57：项目在后台继续运行）', () => {
+  it('空窗口直接关闭，不弹窗不停 agent', async () => {
     const { c, log, confirm } = setup({ 1: null })
     await c.requestCloseWindow(1)
     expect(log).toEqual(['close:1'])
     expect(confirm).not.toHaveBeenCalled()
   })
 
-  it('项目没有忙碌 agent：不弹窗，停止全部 agent 后关闭，期间显示"正在停止"', async () => {
-    const { c, log, confirm } = setup({ 1: info(1, 'a') })
+  it('有忙碌 agent 也不弹窗、不停止，只关闭窗口', async () => {
+    const { c, log, confirm } = setup({ 1: info(1, 'a', ['a-worker-1']), 2: info(2, 'b') })
     await c.requestCloseWindow(1)
     expect(confirm).not.toHaveBeenCalled()
-    expect(log).toEqual(['stopping:1:true', 'stop:1', 'stopping:1:false', 'close:1'])
-  })
-
-  it('有忙碌 agent：弹窗；选"停止并关闭"→ 停止后关闭', async () => {
-    const { c, log, confirm } = setup({ 1: info(1, 'a', ['a-worker-1']) }, 'stop')
-    await c.requestCloseWindow(1)
-    expect(confirm).toHaveBeenCalledWith('close-window', [expect.objectContaining({ slug: 'a' })])
-    expect(log).toEqual(['stopping:1:true', 'stop:1', 'stopping:1:false', 'close:1'])
-  })
-
-  it('选"取消"：什么都不做，窗口保持打开，之后可再次发起', async () => {
-    const { c, log } = setup({ 1: info(1, 'a', ['a-worker-1']) }, 'cancel')
-    await c.requestCloseWindow(1)
-    expect(log).toEqual([])
-    expect(c.shouldIntercept(1)).toBe(true)
-    expect(c.current).toBeNull()
-  })
-
-  it('选"关闭窗口但保留 agent"：不停止，直接关闭', async () => {
-    const { c, log } = setup({ 1: info(1, 'a', ['a-worker-1']) }, 'keep')
-    await c.requestCloseWindow(1)
     expect(log).toEqual(['close:1'])
   })
 
@@ -85,39 +67,61 @@ describe('关闭窗口', () => {
     await c.requestCloseWindow(1)
     expect(c.shouldIntercept(1)).toBe(false)
     expect(c.shouldIntercept(2)).toBe(true)
+    expect(c.current).toBeNull()
   })
 
-  it('停不掉的会话记入 unstopped，仍然关闭窗口', async () => {
-    const { c, log } = setup({ 1: info(1, 'a', ['a-w']) }, 'stop', { stopProject: async () => ({ failed: ['a-w'] }) })
+  it('最后一个项目窗口关闭且仍有后台项目：自动打开总览', async () => {
+    const { c, log } = setup({ 1: info(1, 'a') }, 'stop', {}, [info(undefined, 'a')])
     await c.requestCloseWindow(1)
-    expect(log).toEqual(['stopping:1:true', 'unstopped:a-w', 'stopping:1:false', 'close:1'])
+    expect(log).toEqual(['close:1', 'overview'])
   })
 
-  it('停止抛错：上报错误、记入 unstopped，仍然关闭', async () => {
-    const { c, log } = setup({ 1: info(1, 'a', ['a-w']) }, 'stop', {
-      stopProject: async () => {
-        throw new Error('boom')
-      }
-    })
-    await c.requestCloseWindow(1)
-    expect(log.some((l) => l.startsWith('error:') && l.includes('boom'))).toBe(true)
-    expect(log).toContain('unstopped:a-w')
-    expect(log.at(-1)).toBe('close:1')
+  it('还有其他窗口、或没有后台项目时不打开总览', async () => {
+    const other = setup({ 1: info(1, 'a'), 2: info(2, 'b') }, 'stop', {}, [info(undefined, 'c')])
+    await other.c.requestCloseWindow(1)
+    expect(other.log).toEqual(['close:1'])
+    const none = setup({ 1: null })
+    await none.c.requestCloseWindow(1)
+    expect(none.log).toEqual(['close:1'])
   })
 
-  it('同一时刻只处理一个请求：确认框未关闭时再次关窗 / 退出不会重复弹窗', async () => {
+  it('退出确认框未关闭时再次关窗 / 退出不会重复处理', async () => {
     let release: (c: CloseChoice) => void = () => undefined
     const slowConfirm = vi.fn(() => new Promise<CloseChoice>((r) => (release = r)))
     const { c, log } = setup({ 1: info(1, 'a', ['x']), 2: info(2, 'b', ['y']) }, 'stop', { confirm: slowConfirm })
-    const first = c.requestCloseWindow(1)
+    const quitting = c.requestQuit()
     await waitFor(() => expect(slowConfirm).toHaveBeenCalledTimes(1))
     await c.requestCloseWindow(2)
     await c.requestQuit()
     expect(slowConfirm).toHaveBeenCalledTimes(1)
     release('cancel')
-    await first
+    await quitting
     expect(log).toEqual([])
     expect(c.current).toBeNull()
+  })
+})
+
+describe('关闭总览窗口（D-57 补充）', () => {
+  it('项目窗口都已关闭、仍有后台项目：拦截，等同 Cmd+Q（总是确认，列出后台项目）', async () => {
+    const { c, log, confirm } = setup({}, 'stop', {}, [info(undefined, 'a'), info(undefined, 'b', ['b-w'])])
+    expect(c.shouldInterceptOverviewClose()).toBe(true)
+    await c.requestQuit({ alwaysConfirm: true })
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm.mock.calls[0][0].map((i) => i.slug)).toEqual(['a', 'b'])
+    expect(log).toEqual(['save', 'stop:a', 'stop:b', 'quit'])
+    expect(c.shouldInterceptOverviewClose()).toBe(false) // 退出中放行
+  })
+
+  it('取消：不停止不退出，总览保留（之后仍拦截）', async () => {
+    const { c, log } = setup({}, 'cancel', {}, [info(undefined, 'a')])
+    await c.requestQuit({ alwaysConfirm: true })
+    expect(log).toEqual([])
+    expect(c.shouldInterceptOverviewClose()).toBe(true)
+  })
+
+  it('还有项目窗口开着、或没有后台项目时只关总览本身', () => {
+    expect(setup({ 1: info(1, 'a') }, 'stop', {}, [info(undefined, 'b')]).c.shouldInterceptOverviewClose()).toBe(false)
+    expect(setup({}).c.shouldInterceptOverviewClose()).toBe(false)
   })
 })
 
@@ -127,9 +131,9 @@ describe('退出 app（Cmd+Q）', () => {
     await c.requestQuit()
     expect(confirm).not.toHaveBeenCalled()
     expect(log[0]).toBe('save')
-    expect(log).toContain('stop:1')
-    expect(log).toContain('stop:2')
-    expect(log).not.toContain('stop:3')
+    expect(log).toContain('stop:a')
+    expect(log).toContain('stop:b')
+    expect(log.filter((l) => l.startsWith('stop:'))).toHaveLength(2)
     expect(log.at(-1)).toBe('quit')
   })
 
@@ -137,9 +141,17 @@ describe('退出 app（Cmd+Q）', () => {
     const { c, confirm } = setup({ 1: info(1, 'a', ['a-w']), 2: info(2, 'b'), 3: info(3, 'c', ['c-w']) }, 'stop')
     await c.requestQuit()
     expect(confirm).toHaveBeenCalledTimes(1)
-    const [reason, infos] = confirm.mock.calls[0]
-    expect(reason).toBe('quit')
+    const [infos] = confirm.mock.calls[0]
     expect(infos.map((i) => i.slug)).toEqual(['a', 'c'])
+  })
+
+  it('后台运行的项目（没有窗口）一并停止，忙碌的计入确认框（D-57）', async () => {
+    const { c, log, confirm } = setup({ 1: info(1, 'a') }, 'stop', {}, [info(undefined, 'bg', ['bg-w']), info(undefined, 'idle')])
+    await c.requestQuit()
+    expect(confirm.mock.calls[0][0].map((i) => i.slug)).toEqual(['bg'])
+    expect(log).toEqual(expect.arrayContaining(['stop:a', 'stop:bg', 'stop:idle']))
+    expect(log.filter((l) => l.startsWith('stopping:'))).toEqual(['stopping:1:true', 'stopping:1:false']) // 后台项目没有窗口
+    expect(log.at(-1)).toBe('quit')
   })
 
   it('选"取消"：不停止、不退出，之后仍可拦截 before-quit', async () => {
@@ -160,10 +172,10 @@ describe('退出 app（Cmd+Q）', () => {
 
   it('未能停止的会话（含多个项目）合并记录一次', async () => {
     const { c, log } = setup({ 1: info(1, 'a'), 2: info(2, 'b') }, 'stop', {
-      stopProject: async (id) => ({ failed: [`s${id}`] })
+      stopProject: async (slug) => ({ failed: [`s-${slug}`] })
     })
     await c.requestQuit()
-    expect(log.filter((l) => l.startsWith('unstopped:'))).toEqual(['unstopped:s1,s2'])
+    expect(log.filter((l) => l.startsWith('unstopped:'))).toEqual(['unstopped:s-a,s-b'])
     expect(log.at(-1)).toBe('quit')
   })
 })
@@ -212,30 +224,32 @@ describe('重启 Flagship / 更新重启：绝不停止 agent，不弹确认框�
 
   it('已有请求处理中时忽略新的重启请求', async () => {
     let release: (c: CloseChoice) => void = () => undefined
-    const { c, log } = setup({ 1: info(1, 'a', ['x']) }, 'stop', { confirm: () => new Promise<CloseChoice>((r) => (release = r)) })
-    const closing = c.requestCloseWindow(1)
-    await waitFor(() => expect(c.current).toBe('close-window'))
+    const confirm = vi.fn(() => new Promise<CloseChoice>((r) => (release = r)))
+    const { c, log } = setup({ 1: info(1, 'a', ['x']) }, 'stop', { confirm })
+    const quitting = c.requestQuit()
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
     await c.requestRestart('update-restart')
     expect(log).toEqual([])
     release('cancel')
-    await closing
+    await quitting
   })
 })
 
-describe('buildCloseDialog', () => {
+describe('buildCloseDialog（退出确认）', () => {
   it('列出忙碌会话与当前任务；三个按钮顺序固定，取消为默认', () => {
-    const d = buildCloseDialog('close-window', [info(1, 'alpha', ['alpha-worker-1'])])
-    expect(d.buttons).toEqual(['停止并关闭', '取消', '关闭窗口但保留 agent 运行'])
+    const d = buildCloseDialog([info(1, 'alpha', ['alpha-worker-1'])])
+    expect(d.buttons).toEqual(['停止并退出', '取消', '退出但保留 agent 运行'])
     expect(d.defaultId).toBe(1)
     expect(d.cancelId).toBe(1)
-    expect(d.message).toContain('ALPHA')
+    expect(d.message).toContain('退出 Flagship')
     expect(d.detail).toContain('alpha-worker-1（TK-1 做事）')
   })
-  it('退出时汇总多个项目，按钮文案改为"退出但保留 agent 运行"', () => {
-    const d = buildCloseDialog('quit', [info(1, 'a', ['a-w']), info(2, 'b', ['b-w'])])
-    expect(d.message).toContain('退出 Flagship')
-    expect(d.buttons[2]).toBe('退出但保留 agent 运行')
+  it('汇总多个项目；后台运行的项目标注“后台运行中”；都不忙时换一句提示', () => {
+    const d = buildCloseDialog([info(1, 'a', ['a-w']), info(undefined, 'b', ['b-w'])])
     expect(d.detail).toContain('A：')
-    expect(d.detail).toContain('B：')
+    expect(d.detail).toContain('B（后台运行中）：')
+    const idle = buildCloseDialog([info(undefined, 'c')])
+    expect(idle.message).toBe('退出 Flagship 将停止以下项目')
+    expect(idle.detail).toContain('C（后台运行中）')
   })
 })

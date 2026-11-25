@@ -753,12 +753,16 @@ describe('会话 context 占用 (TK-54)', () => {
     expect((await controller.getSessions(1)).find((s) => s.role === 'worker-1')).toMatchObject({ contextTokens: 50_000, contextLimit: 123_456, contextLimitSource: 'override' })
   })
 
-  it('没有窗口使用的项目不读取', async () => {
+  it('关窗后在后台运行的项目照常读取（D-57）；关闭（停止）的项目不读取', async () => {
     let reads = 0
     controller.dispose()
     controller = makeController({ readContext: async () => (reads++, { tokens: 1 }) })
     await controller.openProject(1, 'alpha')
     controller.windowClosed(1)
+    await controller.refreshContext()
+    expect(reads).toBeGreaterThan(0)
+    await controller.closeProject(2, 'alpha')
+    reads = 0
     await controller.refreshContext()
     expect(reads).toBe(0)
   })
@@ -898,10 +902,10 @@ describe('task-manager 例行走查 (TK-33)', () => {
     await waitFor(() => expect(reviewWrites()).toHaveLength(1))
   })
 
-  it('项目没有 task-manager 会话时不触发；没有窗口使用的项目不触发', async () => {
+  it('项目没有 task-manager 会话时不触发；关闭（停止）的项目不触发', async () => {
     await open()
     await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
-    controller.windowClosed(1)
+    await controller.closeProject(1, 'alpha')
     await controller.checkTaskReviews(Date.now() + 31 * MIN)
     expect(reviewWrites()).toEqual([])
   })
@@ -982,9 +986,9 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
     expect(triageWrites()).toHaveLength(1)
   })
 
-  it('没有窗口使用的项目不检查', async () => {
+  it('关闭（停止）的项目不检查', async () => {
     const seq = await openWithInput()
-    controller.windowClosed(1)
+    await controller.closeProject(1, 'alpha')
     await controller.checkUndelivered(Date.now() + 10 * MIN)
     const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
     expect((await ctx?.events.list())?.some((e) => e.inputSeq === seq && e.kind === 'error')).toBe(false)
@@ -2087,22 +2091,132 @@ describe('跨项目总览 (TK-211)', () => {
   })
 })
 
+describe('关窗后项目在后台继续运行（D-57 / TK-303）', () => {
+  const bgPushes = (): unknown[] => broadcasts.filter((b) => b.channel === IPC_PUSH.backgroundProjects).map((b) => b.args[0])
+
+  it('关窗：不停 agent、不停用项目，项目转入后台运行并广播', async () => {
+    await controller.openProject(1, 'alpha')
+    expect(controller.backgroundProjects()).toEqual([])
+    expect(controller.backgroundProjects(1)).toEqual(['alpha']) // 关窗过程中（closed 之前）把正在关的窗口视为已关闭
+    controller.windowClosed(1)
+    expect(stopped).toEqual([])
+    expect(controller.backgroundProjects()).toEqual(['alpha'])
+    expect(controller.listStartedProjects()).toEqual(['alpha']) // 仍是已启动项目（派单、scheduler、Monitor 照常）
+    expect(bgPushes().at(-1)).toEqual(['alpha'])
+    // MCP 与看板照常服务，事件不推给已关闭的窗口也不报错
+    const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
+    await expect(ctx?.board.createDiscussion({ title: 'T', body: 'b', needsUser: false, createdBy: 'flagship' })).resolves.toBeDefined()
+  })
+
+  it('重新打开后台项目：直接挂回窗口，不重新对账、不启动会话', async () => {
+    await controller.openProject(1, 'alpha')
+    controller.windowClosed(1)
+    alive = [] // 若重新对账，会把会话当作离线重新启动
+    const before = started.length
+    await controller.reopenProject('alpha')
+    expect(started.length).toBe(before)
+    expect((await controller.getCurrentProject(10))?.slug).toBe('alpha') // 新开窗口 10
+    expect(controller.backgroundProjects()).toEqual([])
+    expect(bgPushes().at(-1)).toEqual([])
+  })
+
+  it('总览：关窗后项目显示为后台运行，带后台在跑的会话明细；有窗口的照常是运行中', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    controller.windowClosed(1)
+    const snap = await controller.getOverview()
+    const alpha = snap.projects.find((p) => p.slug === 'alpha')
+    expect(alpha?.state).toBe('background')
+    expect(alpha?.backgroundRun?.sessions.length).toBeGreaterThan(0)
+    expect(snap.projects.find((p) => p.slug === 'beta')?.state).toBe('running')
+  })
+
+  it('reopenProject：项目已有窗口时只聚焦', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.reopenProject('alpha')
+    expect(focused).toContain(1)
+    expect(nextWindow).toBe(10)
+  })
+
+  it('停止项目并关闭窗口：有忙碌 agent 时确认；确认后停止全部 agent、停用项目、关闭窗口', async () => {
+    const closed: number[] = []
+    host.closeWindow = (id) => void closed.push(id)
+    try {
+      alive = alive.map((a) => (a.name === 'alpha-worker-1' ? { ...a, status: 'busy' as const } : a))
+      await controller.openProject(1, 'alpha')
+      confirmAnswer = false
+      expect(await controller.stopProjectAndClose(1, 'alpha')).toEqual({ ok: false, cancelled: true })
+      expect(stopped).toEqual([])
+      expect(closed).toEqual([])
+      confirmAnswer = true
+      const r = await controller.stopProjectAndClose(1, 'alpha')
+      expect(r.ok).toBe(true)
+      expect(confirms.at(-1)).toContain('alpha')
+      expect(stopped.length).toBeGreaterThan(0)
+      expect(closed).toEqual([1])
+      expect(controller.listStartedProjects()).toEqual([])
+      expect(controller.backgroundProjects()).toEqual([])
+    } finally {
+      delete host.closeWindow
+    }
+  })
+
+  it('后台项目也能彻底关闭（总览 / 菜单，没有窗口）：停止后从后台列表消失', async () => {
+    await controller.openProject(1, 'alpha')
+    controller.windowClosed(1)
+    const r = await controller.stopProjectAndClose(undefined, 'alpha')
+    expect(r.ok).toBe(true)
+    expect(stopped.length).toBeGreaterThan(0)
+    expect(controller.backgroundProjects()).toEqual([])
+    expect(bgPushes().at(-1)).toEqual([])
+  })
+
+  it('退出时后台项目计入关闭信息（Cmd+Q 确认框）', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    controller.windowClosed(1)
+    const infos = await controller.backgroundCloseInfos()
+    expect(infos.map((i) => [i.slug, i.windowId])).toEqual([['alpha', undefined]])
+    await controller.stopProjectBySlug('alpha')
+    expect(stopped.some((id) => id.includes('alpha'))).toBe(true)
+  })
+})
+
 describe('state.json 持久化与恢复', () => {
   it('记录各窗口打开的项目', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
     await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['alpha', 'beta'], lastProject: 'beta' }))
     controller.windowClosed(1)
-    await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['beta'], lastProject: 'beta' }))
+    // 关窗后 alpha 在后台继续运行（D-57），记入 backgroundProjects
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: ['beta'], lastProject: 'beta', backgroundProjects: ['alpha'] }))
   })
 
   it('全部窗口关闭后恢复最后一个项目', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    controller.windowClosed(2)
+    await controller.closeProject(2, 'beta')
+    await controller.closeProject(1, 'alpha')
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: [], lastProject: undefined }))
+    await controller.openProject(1, 'beta')
     controller.windowClosed(1)
-    await waitFor(async () => expect(await readState()).toEqual({ openProjects: [], lastProject: 'beta' }))
+    await waitFor(async () => expect(await readState()).toMatchObject({ openProjects: [], lastProject: 'beta' }))
     await expect(makeController().projectsToRestore()).resolves.toEqual(['beta'])
+  })
+
+  it('后台运行的项目（D-57）重启后以后台方式恢复：不为它开窗口，backgroundToRestore 返回它', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    controller.windowClosed(1)
+    controller.windowClosed(2)
+    await waitFor(async () => expect(await readState()).toEqual({ openProjects: [], lastProject: 'beta', backgroundProjects: ['alpha', 'beta'] }))
+    const next = makeController()
+    await expect(next.windowsToRestore()).resolves.toEqual([]) // lastProject 在后台恢复，不再为它开窗口
+    await expect(next.backgroundToRestore()).resolves.toEqual(['alpha', 'beta'])
+    await next.startInBackground('alpha')
+    expect(next.backgroundProjects()).toEqual(['alpha'])
+    expect(next.listStartedProjects()).toEqual(['alpha'])
+    next.dispose()
   })
 
   it('退出过程中窗口逐个关闭不会改写 state.json', async () => {

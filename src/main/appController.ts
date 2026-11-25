@@ -591,6 +591,9 @@ export class AppController {
   hasUncommittedInput(...a: Parameters<WindowStateService['hasUncommittedInput']>): ReturnType<WindowStateService['hasUncommittedInput']> { return this.windowState.hasUncommittedInput(...a) }
   closeInfo(...a: Parameters<WindowStateService['closeInfo']>): ReturnType<WindowStateService['closeInfo']> { return this.windowState.closeInfo(...a) }
   stopProject(...a: Parameters<WindowStateService['stopProject']>): ReturnType<WindowStateService['stopProject']> { return this.windowState.stopProject(...a) }
+  stopProjectBySlug(...a: Parameters<WindowStateService['stopProjectBySlug']>): ReturnType<WindowStateService['stopProjectBySlug']> { return this.windowState.stopProjectBySlug(...a) }
+  backgroundCloseInfos(...a: Parameters<WindowStateService['backgroundCloseInfos']>): ReturnType<WindowStateService['backgroundCloseInfos']> { return this.windowState.backgroundCloseInfos(...a) }
+  backgroundToRestore(...a: Parameters<WindowStateService['backgroundToRestore']>): ReturnType<WindowStateService['backgroundToRestore']> { return this.windowState.backgroundToRestore(...a) }
   recordUnstopped(...a: Parameters<WindowStateService['recordUnstopped']>): ReturnType<WindowStateService['recordUnstopped']> { return this.windowState.recordUnstopped(...a) }
   prepareQuit(...a: Parameters<WindowStateService['prepareQuit']>): ReturnType<WindowStateService['prepareQuit']> { return this.windowState.prepareQuit(...a) }
   projectsToRestore(...a: Parameters<WindowStateService['projectsToRestore']>): ReturnType<WindowStateService['projectsToRestore']> { return this.windowState.projectsToRestore(...a) }
@@ -719,6 +722,10 @@ export class AppController {
   getRestartGate(...a: Parameters<UpdateReleaseService['getRestartGate']>): ReturnType<UpdateReleaseService['getRestartGate']> { return this.updates.getRestartGate(...a) }
   /** 已启动项目的 slug（TK-180 / TK-186，无序集合，编号顺序由界面按显示名排）。 */
   listStartedProjects(): string[] { return this.started.list() }
+  /** 后台运行中的项目（D-57）：已启动（activated）但没有窗口绑定。ignoreWindow：视为已关闭的窗口（关窗过程中，绑定要到 closed 才解除）。 */
+  backgroundProjects(ignoreWindow?: WindowId): string[] {
+    return [...this.contexts.values()].filter((ctx) => ctx.activated && this.windowsOf(ctx.cfg.slug).every((id) => id === ignoreWindow)).map((ctx) => ctx.cfg.slug)
+  }
   getSettings(...a: Parameters<SettingsService['getSettings']>): ReturnType<SettingsService['getSettings']> { return this.settingsOps.getSettings(...a) }
   updateSettings(...a: Parameters<SettingsService['updateSettings']>): ReturnType<SettingsService['updateSettings']> { return this.settingsOps.updateSettings(...a) }
   setEnvSecret(...a: Parameters<SettingsService['setEnvSecret']>): ReturnType<SettingsService['setEnvSecret']> { return this.settingsOps.setEnvSecret(...a) }
@@ -769,6 +776,9 @@ export class AppController {
   getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
   overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }
   closeProject(...a: Parameters<ProjectLifecycleService['closeProject']>): ReturnType<ProjectLifecycleService['closeProject']> { return this.lifecycle.closeProject(...a) }
+  stopProjectAndClose(...a: Parameters<ProjectLifecycleService['stopProjectAndClose']>): ReturnType<ProjectLifecycleService['stopProjectAndClose']> { return this.lifecycle.stopProjectAndClose(...a) }
+  reopenProject(...a: Parameters<ProjectLifecycleService['reopenProject']>): ReturnType<ProjectLifecycleService['reopenProject']> { return this.lifecycle.reopenProject(...a) }
+  startInBackground(...a: Parameters<ProjectLifecycleService['startInBackground']>): ReturnType<ProjectLifecycleService['startInBackground']> { return this.lifecycle.startInBackground(...a) }
   setProjectArchived(...a: Parameters<ProjectLifecycleService['setProjectArchived']>): ReturnType<ProjectLifecycleService['setProjectArchived']> { return this.lifecycle.setProjectArchived(...a) }
   deleteProject(...a: Parameters<ProjectLifecycleService['deleteProject']>): ReturnType<ProjectLifecycleService['deleteProject']> { return this.lifecycle.deleteProject(...a) }
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }

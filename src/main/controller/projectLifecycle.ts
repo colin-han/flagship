@@ -18,7 +18,7 @@ import { cleanupProject } from '../git/projectCleanup'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -137,6 +137,7 @@ export class ProjectLifecycleService {
 
   /**
    * 在发起调用的窗口中打开项目。项目已在另一个窗口打开时聚焦那个窗口，不在本窗口重复打开。
+   * 项目在后台运行（D-57：已启动、没有窗口）时直接挂回本窗口，不重新对账、不重启会话。
    */
   openProject(windowId: WindowId, slug: string, onStage?: (patch: Partial<LoadingState>) => void): Promise<void> {
     return this.h.windowState.serial(async () => {
@@ -155,29 +156,15 @@ export class ProjectLifecycleService {
         this.h.deps.host.focus(other)
         return
       }
-      let ctx = this.h.contexts.get(slug)
-      let stored = ctx ? ctx.cfg : await this.h.store.get(slug)
-      if (!stored) throw new Error(`项目 ${slug} 不存在`)
-      onStage?.({ stage: 'restoring', projectName: stored.name })
-      // 打开已归档的项目即取消归档（TK-209）：已打开的项目不应仍隐藏在列表里
-      if (stored.archived) {
-        await this.setArchivedFlag(slug, false)
-        stored = (await this.h.store.get(slug)) ?? stored
+      const running = this.h.contexts.get(slug)
+      if (running?.activated) {
+        if (!this.h.deps.host.exists(windowId)) return
+        onStage?.({ stage: 'restoring', projectName: running.cfg.name })
+        this.bind(windowId, running)
+        console.log(`[项目] 后台运行中的项目 ${slug} 已挂回窗口`)
+        return
       }
-      // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
-      const filled = await this.h.workers.fillMissingDefaults(stored)
-      const added = filled.added
-      const cfg = await this.h.updates.migrateReleaseBranch(filled.cfg)
-      if (!ctx) ctx = this.h.contexts_.buildContext(cfg)
-      else for (const session of added) ctx.sessions.addSession(session)
-      ctx.cfg = cfg
-      ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
-      // 提示词须在对账（可能启动会话）之前写出。
-      await writePromptFiles(
-        ctx.dir,
-        ctx.cfg.sessions.map((s) => s.role),
-        this.h.contexts_.promptVarsOf(ctx.cfg)
-      )
+      const { ctx, added } = await this.loadContext(slug, onStage)
       if (!this.h.deps.host.exists(windowId)) return // 打开过程中窗口已关闭
       this.h.contexts.set(slug, ctx)
       this.bind(windowId, ctx)
@@ -190,6 +177,66 @@ export class ProjectLifecycleService {
       // 启动恢复（有加载界面）时不等需要拉起的会话启动完：确认在线会话后即进入 ready，其余在后台启动（TK-227）
       await this.startTeam(ctx, { background: onStage !== undefined })
     })
+  }
+
+  /** 载入项目上下文（还没有则新建）：取消归档、补默认会话、迁移配置、写出提示词；不绑定窗口、不激活。 */
+  private async loadContext(slug: string, onStage?: (patch: Partial<LoadingState>) => void): Promise<{ ctx: ProjectContext; added: ProjectConfig['sessions'] }> {
+    let ctx = this.h.contexts.get(slug)
+    let stored = ctx ? ctx.cfg : await this.h.store.get(slug)
+    if (!stored) throw new Error(`项目 ${slug} 不存在`)
+    onStage?.({ stage: 'restoring', projectName: stored.name })
+    // 打开已归档的项目即取消归档（TK-209）：已打开的项目不应仍隐藏在列表里
+    if (stored.archived) {
+      await this.setArchivedFlag(slug, false)
+      stored = (await this.h.store.get(slug)) ?? stored
+    }
+    // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
+    const filled = await this.h.workers.fillMissingDefaults(stored)
+    const added = filled.added
+    const cfg = await this.h.updates.migrateReleaseBranch(filled.cfg)
+    if (!ctx) ctx = this.h.contexts_.buildContext(cfg)
+    else for (const session of added) ctx.sessions.addSession(session)
+    ctx.cfg = cfg
+    ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
+    // 提示词须在对账（可能启动会话）之前写出。
+    await writePromptFiles(
+      ctx.dir,
+      ctx.cfg.sessions.map((s) => s.role),
+      this.h.contexts_.promptVarsOf(ctx.cfg)
+    )
+    return { ctx, added }
+  }
+
+  /**
+   * 启动恢复：以后台方式（没有窗口，D-57）启动项目——激活（派单、scheduler、Monitor、注入照常）并对账会话。
+   * 已启动则不做事；失败只上报。
+   */
+  startInBackground(slug: string): Promise<void> {
+    return this.h.windowState
+      .serial(async () => {
+        validateSlug(slug)
+        if (this.h.contexts.get(slug)?.activated) return
+        const { ctx, added } = await this.loadContext(slug)
+        this.h.contexts.set(slug, ctx)
+        this.activate(ctx)
+        this.h.windowState.saveState()
+        if (added.length > 0) await this.h.workers.reportAddedDefaults(ctx, added)
+        await this.startTeam(ctx, { background: true })
+        console.log(`[项目] 已在后台恢复项目 ${slug}`)
+      })
+      .catch((e: unknown) => this.h.reportAppError(`在后台恢复项目 ${slug} 失败：${errMsg(e)}`))
+  }
+
+  /** 打开后台运行中的项目（Dock / 应用菜单、总览）：已有窗口则聚焦，否则新开一个窗口挂回。 */
+  async reopenProject(slug: string): Promise<void> {
+    validateSlug(slug)
+    const host = this.h.deps.host
+    const open = this.h.windowsOf(slug).find((id) => host.exists(id))
+    if (open !== undefined) {
+      host.focus(open)
+      return
+    }
+    await this.openProject(host.createWindow(), slug)
   }
 
   /**
@@ -276,18 +323,16 @@ export class ProjectLifecycleService {
       this.h.deps.host.send(windowId, IPC_PUSH.releaseStatus, this.h.releaser.state)
       void this.h.releaser.refresh()
     }
-    if (previous !== undefined && previous !== slug) this.releaseIfUnused(previous)
+    // 窗口原来的项目不释放：没有其他窗口时转入后台继续运行（D-57）
+    if (previous !== undefined && previous !== slug) console.log(`[项目] 窗口改开 ${slug}，项目 ${previous} 转入后台运行`)
+    this.broadcastRunning()
     this.h.windowState.saveState()
   }
 
-  /** 没有窗口在用该项目时停止它的轮询与终端挂载。 */
-  private releaseIfUnused(slug: string): void {
-    if (this.h.windowsOf(slug).length > 0) return
-    const ctx = this.h.contexts.get(slug)
-    if (ctx) this.deactivate(ctx)
-  }
-
-  /** 窗口关闭：解除绑定，并在没有其他窗口使用时释放项目。 */
+  /**
+   * 窗口关闭：只解除绑定与窗口相关的资源（干预、正在看的终端、成本订阅等）；
+   * 项目本身不停用，没有其他窗口时在后台继续运行（D-57）。停止项目走「停止项目并关闭窗口」/ 关闭项目。
+   */
   windowClosed(windowId: WindowId): void {
     this.h.cost.subscribe(windowId, false)
     this.h.recordIntervention(this.h.interventions.clearWindow(windowId), this.h.contextOf(windowId))
@@ -301,13 +346,23 @@ export class ProjectLifecycleService {
     const slug = this.h.bindings.get(windowId)
     if (slug === undefined) return
     this.h.bindings.delete(windowId)
-    this.releaseIfUnused(slug)
+    if (this.h.windowsOf(slug).length === 0 && this.h.contexts.get(slug)?.activated) console.log(`[项目] 窗口已关闭，项目 ${slug} 在后台继续运行`)
+    this.broadcastRunning()
     this.h.windowState.saveState()
   }
 
-  /** 把已启动项目集合推给所有窗口（TK-180 / TK-186），各窗口的 ⌃数字 与项目菜单编号一致。 */
-  private broadcastStarted(): void {
+  /**
+   * 把已启动项目集合（TK-180 / TK-186）与其中后台运行的项目（D-57）推给所有窗口，
+   * 各窗口的 ⌃数字、项目菜单与“后台运行中”标记一致；同时刷新总览与 Dock / 应用菜单。
+   */
+  private broadcastRunning(): void {
+    const background = this.h.backgroundProjects()
     this.h.deps.host.broadcast(IPC_PUSH.startedProjects, this.h.started.list())
+    this.h.deps.host.broadcast(IPC_PUSH.backgroundProjects, background)
+    this.h.deps.host.onBackgroundProjects?.(background.flatMap((slug) => {
+      const ctx = this.h.contexts.get(slug)
+      return ctx ? [{ slug, name: ctx.cfg.name }] : []
+    }))
     this.h.overview.changed()
   }
 
@@ -316,7 +371,7 @@ export class ProjectLifecycleService {
     if (ctx.activated) return
     ctx.activated = true
     const slug = ctx.cfg.slug
-    if (this.h.started.add(slug)) this.broadcastStarted()
+    if (this.h.started.add(slug)) this.broadcastRunning()
     void this.h.restorePendingInjections(ctx)
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
@@ -372,7 +427,7 @@ export class ProjectLifecycleService {
   deactivate(ctx: ProjectContext): void {
     if (!ctx.activated) return
     ctx.activated = false
-    if (this.h.started.remove(ctx.cfg.slug)) this.broadcastStarted()
+    if (this.h.started.remove(ctx.cfg.slug)) this.broadcastRunning()
     ctx.sessions.stopPolling()
     ctx.sessions.removeAllListeners('change')
     ctx.sessions.removeAllListeners('polled')
@@ -385,7 +440,7 @@ export class ProjectLifecycleService {
   // ---- 关闭 / 归档 / 删除（TK-209 / E1） ----
 
   /** 有忙碌会话时弹窗确认（复用关窗停 agent 的确认语义）；返回 false 表示用户取消。 */
-  private async confirmBusy(windowId: WindowId, slug: string, action: string): Promise<boolean> {
+  private async confirmBusy(windowId: WindowId | undefined, slug: string, action: string): Promise<boolean> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
@@ -459,6 +514,21 @@ export class ProjectLifecycleService {
     validateSlug(slug)
     if (!(await this.confirmBusy(windowId, slug, '关闭'))) return { ok: false, cancelled: true }
     const { failed } = await this.closeNow(slug)
+    this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+    this.h.overview.changed()
+    return { ok: true, failed }
+  }
+
+  /**
+   * 停止项目并关闭窗口（D-57；总览里后台项目的「彻底关闭」同此）：有忙碌 agent 时确认，
+   * 确认后停止全部 agent、kill Monitor 脚本、停用项目，并关闭该项目的全部窗口。windowId 是发起请求的窗口（确认框挂在它上面）。
+   */
+  async stopProjectAndClose(windowId: WindowId | undefined, slug: string): Promise<ProjectCloseResult> {
+    validateSlug(slug)
+    if (!(await this.confirmBusy(windowId, slug, '停止'))) return { ok: false, cancelled: true }
+    const windows = this.h.windowsOf(slug)
+    const { failed } = await this.closeNow(slug)
+    for (const id of windows) if (this.h.deps.host.exists(id)) this.h.deps.host.closeWindow?.(id)
     this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
     this.h.overview.changed()
     return { ok: true, failed }

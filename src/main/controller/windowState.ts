@@ -9,7 +9,7 @@ import type { WindowId, WindowGeometry, RestoreWindow, ProjectContext } from './
 import type { AppController } from '../appController'
 
 /** WindowStateService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type WindowStateServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'opChain' | 'reportAppError' | 'restartBlocked' | 'revealProject' | 'stateFile'>
+export type WindowStateServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contexts' | 'deps' | 'opChain' | 'reportAppError' | 'restartBlocked' | 'revealProject' | 'stateFile'>
 
 /** 窗口状态（位置 / 焦点 / 成本面板窗口）、state.json 持久化、关闭 / 退出流程（TK-46 / TK-73） */
 export class WindowStateService {
@@ -117,7 +117,20 @@ export class WindowStateService {
   async closeInfo(windowId: WindowId): Promise<CloseInfo | null> {
     const slug = this.h.bindings.get(windowId)
     const ctx = slug === undefined ? undefined : this.h.contexts.get(slug)
-    if (!ctx) return null
+    return ctx ? this.infoOf(ctx, windowId) : null
+  }
+
+  /** 后台运行（已启动、没有窗口，D-57）的各项目的关闭信息：退出时一并停止、忙碌的计入确认框。 */
+  async backgroundCloseInfos(): Promise<CloseInfo[]> {
+    const out: CloseInfo[] = []
+    for (const slug of this.h.backgroundProjects()) {
+      const ctx = this.h.contexts.get(slug)
+      if (ctx) out.push(await this.infoOf(ctx))
+    }
+    return out
+  }
+
+  private async infoOf(ctx: ProjectContext, windowId?: WindowId): Promise<CloseInfo> {
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
     let tasks: Task[] = []
     if (busy.length > 0) {
@@ -128,7 +141,7 @@ export class WindowStateService {
       }
     }
     return {
-      windowId,
+      ...(windowId === undefined ? {} : { windowId }),
       slug: ctx.cfg.slug,
       projectName: ctx.cfg.name,
       busy: busy.map((s) => {
@@ -145,6 +158,13 @@ export class WindowStateService {
   async stopProject(windowId: WindowId, timeoutMs = STOP_TIMEOUT_MS): Promise<{ failed: string[] }> {
     const slug = this.h.bindings.get(windowId)
     const ctx = slug === undefined ? undefined : this.h.contexts.get(slug)
+    if (!ctx) return { failed: [] }
+    return this.stopContext(ctx, timeoutMs)
+  }
+
+  /** 按项目停止全部会话（退出时用，含后台运行的项目）；项目没有上下文时为空操作。 */
+  async stopProjectBySlug(slug: string, timeoutMs = STOP_TIMEOUT_MS): Promise<{ failed: string[] }> {
+    const ctx = this.h.contexts.get(slug)
     if (!ctx) return { failed: [] }
     return this.stopContext(ctx, timeoutMs)
   }
@@ -200,6 +220,8 @@ export class WindowStateService {
       const ids = [...this.windowGeo.keys()].sort((a, b) => (this.focusSeq.get(a) ?? 0) - (this.focusSeq.get(b) ?? 0))
       state.windows = ids.map((id) => ({ slug: this.h.bindings.get(id) ?? null, ...(this.windowGeo.get(id) as WindowGeometry) }))
     }
+    const background = this.h.backgroundProjects()
+    if (background.length > 0) state.backgroundProjects = background
     if (this.unstopped.length > 0) state.unstopped = this.unstopped
     if (this.costGeo) state.costWindow = this.costGeo
     if (this.overviewGeo) state.overviewWindow = this.overviewGeo
@@ -220,6 +242,17 @@ export class WindowStateService {
     }
   }
 
+  /** 启动时要以后台方式恢复的项目（D-57：上次退出 / 重启时在后台运行、没有窗口）；已有窗口要恢复的项目不重复。读取失败只记录日志。 */
+  async backgroundToRestore(): Promise<string[]> {
+    try {
+      const state = await loadAppState(this.h.stateFile)
+      const windowed = new Set([...(state.windows ?? []).map((w) => w.slug), ...state.openProjects])
+      return (state.backgroundProjects ?? []).filter((slug) => !windowed.has(slug))
+    } catch {
+      return [] // windowsToRestore 已上报读取失败
+    }
+  }
+
   /**
    * 启动时要恢复的窗口：state.json 的 windows（带位置，按前后顺序）；旧文件只有项目列表时按项目各开一个窗口。
    * 同时提示上次未能停止的会话。读取失败只记录日志。
@@ -235,7 +268,9 @@ export class WindowStateService {
       if (state.windows && state.windows.length > 0) {
         return state.windows.map((w) => ({ slug: w.slug, geometry: { bounds: w.bounds, isMaximized: w.isMaximized, isFullScreen: w.isFullScreen, ...(w.displayId === undefined ? {} : { displayId: w.displayId }) } }))
       }
-      const slugs = state.openProjects.length > 0 ? state.openProjects : state.lastProject ? [state.lastProject] : []
+      // 最后一个项目在后台运行（D-57）时它会以后台方式恢复，不再为它开窗口
+      const bg = new Set(state.backgroundProjects ?? [])
+      const slugs = state.openProjects.length > 0 ? state.openProjects : state.lastProject && !bg.has(state.lastProject) ? [state.lastProject] : []
       return slugs.map((slug) => ({ slug }))
     } catch (e) {
       this.h.reportAppError(`读取 ${this.h.stateFile} 失败：${errMsg(e)}`)

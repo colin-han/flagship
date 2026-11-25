@@ -48,6 +48,10 @@ function Center(): React.JSX.Element {
   const settingsOpen = useStore((s) => s.settingsOpen)
   const openNewProject = useStore((s) => s.openNewProject)
   const projectCount = useStore((s) => s.projects.length)
+  const projects = useStore((s) => s.projects)
+  const backgroundProjects = useStore((s) => s.backgroundProjects)
+  const switchProject = useStore((s) => s.switchProject)
+  const background = projects.filter((p) => backgroundProjects.includes(p.slug))
 
   if (settingsOpen) return <SettingsPanel />
   if (newProjectOpen) return <NewProjectForm />
@@ -60,6 +64,16 @@ function Center(): React.JSX.Element {
         <button type="button" className="btn primary" onClick={openNewProject}>
           ＋ 新项目
         </button>
+        {background.length > 0 ? (
+          <div className="empty-background" data-testid="empty-background">
+            <h3>后台运行中的项目</h3>
+            {background.map((p) => (
+              <button key={p.slug} type="button" className="btn" onClick={() => void switchProject(p.slug)} data-testid={`empty-background-${p.slug}`}>
+                {p.name} · 后台运行中，点击打开
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     )
   }

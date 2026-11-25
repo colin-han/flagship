@@ -24,6 +24,8 @@ interface UiState {
   projects: ProjectConfig[]
   /** 已启动项目的 slug 集合（TK-180 / TK-186；编号顺序用 orderStartedProjects 按显示名排） */
   startedProjects: string[]
+  /** 后台运行中（已启动、没有窗口，D-57）的项目 slug */
+  backgroundProjects: string[]
   /** 派单引擎对 todo 任务的等待原因：项目 slug → 任务号 → 原因（D-32） */
   dispatchWaits: Record<string, Record<string, string>>
   currentSlug: string | null
@@ -158,6 +160,8 @@ interface UiState {
   closeDeleteDialog(): void
   /** 关闭项目（TK-209）：停止会话、移出已打开项目；有忙碌会话时主进程弹窗确认 */
   closeProject(slug: string): Promise<void>
+  /** 停止项目并关闭窗口（D-57）：有忙碌会话时主进程弹窗确认；本窗口随后被主进程关闭 */
+  stopProjectAndClose(slug: string): Promise<void>
   /** 归档（先关闭）/ 取消归档 */
   setProjectArchived(slug: string, archived: boolean): Promise<void>
   closeSettings(): void
@@ -223,6 +227,7 @@ export const useStore = create<UiState>((set, get) => {
   return {
     projects: [],
     startedProjects: [],
+    backgroundProjects: [],
     dispatchWaits: {},
     currentSlug: null,
     sessions: [],
@@ -414,6 +419,7 @@ export const useStore = create<UiState>((set, get) => {
           const known = new Set(get().projects.map((p) => p.slug))
           if (startedProjects.some((slug) => !known.has(slug))) void get().refreshProjects()
         }),
+        api.onBackgroundProjects((backgroundProjects) => set({ backgroundProjects })),
         api.onDispatchWaits(({ slug, waits }) => set((s) => ({ dispatchWaits: { ...s.dispatchWaits, [slug]: waits } }))),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
@@ -459,6 +465,10 @@ export const useStore = create<UiState>((set, get) => {
             .getDispatchWaits()
             .then((dispatchWaits) => set({ dispatchWaits }))
             .catch(() => undefined) // 取不到就先用本地推算，推送到来后会补上
+          void api
+            .listBackgroundProjects()
+            .then((backgroundProjects) => set({ backgroundProjects }))
+            .catch(() => undefined) // 取不到就不标“后台运行中”，推送到来后会补上
           void api
             .listStartedProjects()
             .then((startedProjects) => set({ startedProjects }))
@@ -662,6 +672,14 @@ export const useStore = create<UiState>((set, get) => {
         get().reportError(`关闭项目失败：${errMsg(e)}`)
       }
       await get().refreshProjects()
+    },
+    async stopProjectAndClose(slug) {
+      try {
+        const r = await window.flagship.stopProjectAndClose(slug)
+        if (r.ok && r.failed.length > 0) get().reportError(`项目已停止，但以下会话未能停止，请用 claude agents 检查：${r.failed.join('、')}`)
+      } catch (e) {
+        get().reportError(`停止项目失败：${errMsg(e)}`)
+      }
     },
     async setProjectArchived(slug, archived) {
       try {
