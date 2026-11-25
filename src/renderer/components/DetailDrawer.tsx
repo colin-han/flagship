@@ -4,6 +4,8 @@ import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendK
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 import type { Discussion, DiscussionStatus, SessionConfig, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
+import { appendQuote, copyValueItems, taskBodyItems, taskCommentItems } from '../boardMenu'
+import { MenuZone } from './BoardMenu'
 import { commentDraftKey } from '../commentLogic'
 import { COMMENTS_CLOSED_TEXT, USER_AUTHOR, canComment, latestCommentN } from '@shared/comments'
 import { isTaskDone } from '../attention'
@@ -330,7 +332,15 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             <span title={schedule.title}>{schedule.text}</span>
           </Field>
         ) : null}
-        <Field label="分支">{t.branch ? <span className="mono">{t.branch}</span> : '—'}</Field>
+        <Field label="分支">
+          {t.branch ? (
+            <MenuZone build={() => copyValueItems('分支名', t.branch ?? '')}>
+              <span className="mono">{t.branch}</span>
+            </MenuZone>
+          ) : (
+            '—'
+          )}
+        </Field>
         <Field label="发起">{person(t.createdBy)}</Field>
         {t.mergeCommit ? <Field label="合并提交"><CommitCopy hash={t.mergeCommit} short={shortCommit(t.mergeCommit)} />{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
         {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
@@ -379,7 +389,9 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         </div>
       ) : null}
       <div className="drawer-scroll">
-        <Markdown>{t.body}</Markdown>
+        <MenuZone build={() => taskBodyItems(t.body)}>
+          <Markdown>{t.body}</Markdown>
+        </MenuZone>
         <TaskComments t={t} />
       </div>
       <TaskCommentInput t={t} />
@@ -393,6 +405,13 @@ function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
   const mentionDisplay = useMentionDisplay()
   const comments = t.comments ?? []
   const latest = latestCommentN(t)
+  // 右键菜单「回复」：把该条留言引用进留言框并聚焦（留言已关闭时只写草稿，与原有留言框行为一致）
+  const quoteIntoComment = (text: string): void => {
+    const st = useStore.getState()
+    const key = commentDraftKey(t.id)
+    st.setDraft(key, appendQuote(st.drafts[key] ?? '', text))
+    st.requestFocus(t.id)
+  }
   useEffect(() => {
     if (latest > 0) markSeen(t.id, latest)
   }, [t.id, latest, markSeen])
@@ -403,7 +422,8 @@ function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
       {comments.map((c) => {
         const mine = c.author === USER_AUTHOR
         return (
-          <div key={c.n} className={`dcard${mine ? ' dcard-user' : ''}`}>
+          <MenuZone key={c.n} build={() => taskCommentItems(c)} extra={(a) => (a.type === 'quote' ? (quoteIntoComment(a.text), true) : false)}>
+          <div className={`dcard${mine ? ' dcard-user' : ''}`}>
             <div className="dcard-head">
               <span className="dcard-author">
                 {mine ? '我' : <Who name={c.author} />}
@@ -418,6 +438,7 @@ function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
               <Markdown>{mine ? decorateMentions(c.body, mentionDisplay) : c.body}</Markdown>
             </div>
           </div>
+          </MenuZone>
         )
       })}
     </div>

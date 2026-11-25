@@ -17,6 +17,7 @@ import { installAppMenu } from './appMenu'
 import { createToggleGuard, isShortcutsKey } from './shortcutsKey'
 import { registerIpc } from './ipc'
 import { baseWebPreferences, recoverFrames } from './windowFrames'
+import { attachContextMenu } from './contextMenu'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
 import { isE2eHeadless } from './e2eMode'
@@ -206,6 +207,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
     }, 400)
   }
   guardFrames(win, id)
+  attachContextMenu(win)
   win.on('resize', scheduleGeometry)
   win.on('move', scheduleGeometry)
   win.on('maximize', scheduleGeometry)
@@ -294,6 +296,7 @@ async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
   auxWindows.set(spec.kind, win)
   const id = win.webContents.id
   guardFrames(win, id)
+  attachContextMenu(win)
   if (geometry?.isMaximized) win.maximize()
   let geoTimer: ReturnType<typeof setTimeout> | undefined
   const scheduleGeometry = (): void => {

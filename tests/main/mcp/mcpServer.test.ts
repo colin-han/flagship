@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { buildRouting } from '../../../src/shared/routing'
 import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/mcp/mcpServer'
 import type { ToolContext } from '../../../src/main/mcp/tools'
 import type { SessionManager } from '../../../src/main/session/sessionManager'
@@ -49,6 +50,8 @@ let monitorSessions: string[]
 let schedulerFired = 0
 let memoryChanges: string[]
 let moves: Array<[number, string]>
+let delivered: Array<{ role: string; key: string; text: string }>
+let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let wakes: string[][]
 let renames: Array<[string, string]>
@@ -108,6 +111,8 @@ beforeEach(async () => {
   renames = []
   disables = []
   moves = []
+  delivered = []
+  triageNotices = []
   profileSets = []
   port = await freePort()
   server = await startMcpServer({
@@ -132,6 +137,8 @@ beforeEach(async () => {
         currentSlug: 'p',
         attachmentsDir: join(dir, 'attachments'),
         projectPeers: () => [{ slug: 'lupin', name: 'Lupin', goal: '量化交易系统', keywords: ['回测', 'broker'] }],
+        deliverToSession: (role, key, text) => void delivered.push({ role, key, text }),
+        notifyTriage: (text) => void triageNotices.push(text),
         moveInput: async (seq, slug) => {
           moves.push([seq, slug])
           return `已移到 ${slug}`
@@ -784,6 +791,67 @@ describe('misdirect_log（TK-178）', () => {
     expect(Array.from(logged[0]?.misdirect?.excerpt ?? '')).toHaveLength(200)
     const bad = await call(t, 'misdirect_log', { inputSeq: 9999, decision: 'cancel', project: 'lupin' })
     expect(bad.isError).toBe(true)
+  })
+})
+
+describe('input_handoff（TK-300）', () => {
+  async function routedInput(text: string, target: string, extra: { mentions?: string[] } = {}): Promise<number> {
+    const input = await events.append({ actor: 'user', kind: 'user_input', text, ...extra })
+    await events.append({ actor: 'p-triage', kind: 'routed', text: `→ ${target}: 摘要`, inputSeq: input.seq })
+    return input.seq
+  }
+
+  it('triage 不能调用', async () => {
+    const seq = await routedInput('x', 'p-task-manager')
+    const r = await call(await connect('p-triage'), 'input_handoff', { inputSeq: seq, to: 'architect', reason: '测试' })
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('triage 不能')
+    expect(delivered).toEqual([])
+  })
+
+  it('只能转交自己收到的输入（route_note 目标或 @ 指名），别人的输入被拒绝', async () => {
+    const seq = await routedInput('5104为什么显示暂停中？', 'p-reviewer')
+    const r = await call(await connect('p-task-manager'), 'input_handoff', { inputSeq: seq, to: 'architect', reason: '不是看板对象' })
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('不是转给你的')
+    const missing = await call(await connect('p-task-manager'), 'input_handoff', { inputSeq: 9999, to: 'architect', reason: 'x' })
+    expect(missing.isError).toBe(true)
+    // 用户 @ 指名也算收到
+    const mentioned = await events.append({ actor: 'user', kind: 'user_input', text: '问你', mentions: ['p-task-manager'] })
+    expect((await call(await connect('p-task-manager'), 'input_handoff', { inputSeq: mentioned.seq, to: 'architect', reason: 'x' })).isError).toBeFalsy()
+  })
+
+  it('投递原文给目标、写 routed 与 misroute 事件、反馈 triage；重复转交与转给自己 / triage 被拒绝', async () => {
+    const seq = await routedInput('5104为什么显示暂停中？', 'p-task-manager')
+    const tm = await connect('p-task-manager')
+    const r = await call(tm, 'input_handoff', { inputSeq: seq, to: 'W-0', reason: '5104 不是看板对象，需要调查' })
+    expect(r.isError).toBeFalsy()
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0]).toMatchObject({ role: 'architect' })
+    expect(delivered[0].text).toContain('由 task-manager 转交，原因：5104 不是看板对象，需要调查')
+    expect(delivered[0].text).toContain('5104为什么显示暂停中？')
+    const all = await events.list()
+    const routed = all.filter((e) => e.kind === 'routed' && e.actor === 'p-task-manager')
+    expect(routed).toHaveLength(1)
+    expect(routed[0]).toMatchObject({ inputSeq: seq, text: '→ p-architect: 由 task-manager 转交，原因：5104 不是看板对象，需要调查' })
+    const mis = all.filter((e) => e.kind === 'misroute')
+    expect(mis).toHaveLength(1)
+    expect(mis[0]).toMatchObject({ actor: 'p-task-manager', inputSeq: seq, misroute: { from: 'task-manager', to: 'architect', reason: '5104 不是看板对象，需要调查', excerpt: '5104为什么显示暂停中？' } })
+    expect(triageNotices).toHaveLength(1)
+    expect(triageNotices[0]).toContain(`#${seq} 被 task-manager 转交给 architect`)
+    expect(triageNotices[0]).toContain('memory_append')
+    // 重复 / 自己 / triage
+    expect((await call(tm, 'input_handoff', { inputSeq: seq, to: 'architect', reason: 'x' })).isError).toBe(true)
+    expect((await call(tm, 'input_handoff', { inputSeq: seq, to: 'task-manager', reason: 'x' })).isError).toBe(true)
+    expect((await call(tm, 'input_handoff', { inputSeq: seq, to: 'triage', reason: 'x' })).isError).toBe(true)
+    expect(delivered).toHaveLength(1)
+  })
+
+  it('转交链在时间线上归属同一条用户输入：triage → task-manager → architect', async () => {
+    const seq = await routedInput('q', 'p-task-manager')
+    await call(await connect('p-task-manager'), 'input_handoff', { inputSeq: seq, to: 'architect', reason: 'r' })
+    const routing = buildRouting(await events.list())
+    expect(routing.routes.get(seq)?.map((r) => r.target)).toEqual(['p-task-manager', 'p-architect'])
   })
 })
 

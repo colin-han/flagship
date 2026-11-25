@@ -482,6 +482,13 @@ export class AppController {
       },
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
       projectPeers: () => this.userInput.peersOf(ctx),
+      deliverToSession: (role, key, text) => {
+        const name = ctx.sessionNames[role]
+        if (name === undefined) return
+        this.injection.wakeSession(ctx, name)
+        this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
+      },
+      notifyTriage: (text) => ctx.bridge.notice(text),
       currentSlug: ctx.cfg.slug,
       moveInput: async (inputSeq, targetSlug) => {
         const windowId = this.windowsOf(ctx.cfg.slug).find((w) => this.deps.host.exists(w))

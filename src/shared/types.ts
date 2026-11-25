@@ -2,6 +2,7 @@ import type { ProjectIcon } from './projectIcon'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
 import type { MisdirectCheck } from './misdirectCheck'
+import type { Misroute } from './misroute'
 import type { TaskLevel, WorkerTier } from './dispatchRules'
 import type { ModelProfiles, ModelSlot } from './modelProfiles'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
@@ -263,6 +264,7 @@ export type EventKind =
   | 'input_resent'
   | 'input_moved'
   | 'misdirect_check'
+  | 'misroute'
   | 'task_review'
   | 'worktree_setup'
   | 'session_restart'
@@ -324,6 +326,8 @@ export interface FlagshipEvent {
   movedTo?: string
   /** misdirect_check 事件：防发错项目确认的结构化结果（TK-178），供 health-monitor 分析误报 */
   misdirect?: MisdirectCheck
+  /** misroute 事件：收件人把用户输入转交给别的会话（TK-300），供 health-monitor 统计分诊盲区 */
+  misroute?: Misroute
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
   movedFrom?: string
   /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */

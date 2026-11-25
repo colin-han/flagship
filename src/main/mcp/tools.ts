@@ -1,4 +1,7 @@
 import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
+import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
+import { attachmentSection } from '../../shared/attachments'
+import { parseRoute } from '../../shared/routing'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { dependencyLabel } from '../../shared/dependencies'
@@ -59,6 +62,10 @@ export interface ToolContext {
   projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
   moveInput?: (inputSeq: number, targetSlug: string) => Promise<string>
+  /** 把转交的用户消息投递给目标会话（TK-300 input_handoff；main：休眠则唤醒，忙碌时排队，写 PTY） */
+  deliverToSession?: (role: string, key: string, text: string) => void
+  /** 向 triage 注入一条 app 反馈（TK-300：转交纠错经验；走 triage 的待投递队列） */
+  notifyTriage?: (text: string) => void
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
   branchExists?: (branch: string) => Promise<boolean>
   /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
@@ -1189,6 +1196,41 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const hit = { slug: peer?.slug ?? project, name: peer?.name ?? project, term: term ?? '' }
         await events.append(buildMisdirectEvent(session, { source: 'triage', decision, current: ctx.currentSlug, hit, text: input.text, inputSeq }))
         return `已记录防发错确认（${decision}）`
+      })
+  )
+
+  server.registerTool(
+    'input_handoff',
+    {
+      description:
+        '（除 triage 外的会话可用）把你收到的用户输入 #inputSeq 转交给更合适的会话（to：W-n、显示名、角色名或会话名；通常是 architect）。适用于：收到的消息超出你的职责范围、或依据你手头的记录不足以回答（不要猜）。app 会把用户原文连同「由你转交、原因」直接投递给目标，时间线上给用户消息补一个转发角标，并把纠错经验反馈给 triage。只能转交你自己收到的输入（triage 转给你的、或用户 @ 你的）；转交后不要再自己回答用户',
+      inputSchema: { inputSeq: z.number().int().positive(), to: z.string(), reason: z.string().min(1) }
+    },
+    ({ inputSeq, to, reason }) =>
+      guarded(async () => {
+        const me = callerRole()
+        if (me === undefined) throw new Error('未知的调用者会话')
+        if (me === 'triage') throw new Error('triage 不能调用 input_handoff（请直接用 SendMessage + route_note 转发）')
+        if (!ctx.deliverToSession) throw new Error('当前环境不支持转交用户输入')
+        const targetRole = resolveRole(to)
+        if (targetRole === me) throw new Error('不能转交给自己')
+        if (targetRole === 'triage') throw new Error('不能把输入转交回 triage')
+        const all = await events.list()
+        const input = all.find((e) => e.seq === inputSeq && e.kind === 'user_input')
+        if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+        // 只能转交自己收到的输入：triage 的 route_note（或此前的转交）记录里目标是我，或用户直接 @ 了我
+        const received = (input.mentions ?? []).includes(session) || all.some((e) => e.kind === 'routed' && e.inputSeq === inputSeq && parseRoute(e).target === session)
+        if (!received) throw new Error(`用户输入 #${inputSeq} 不是转给你的，不能转交（triage 的 route_note 还没落账时，稍后重试）`)
+        const targetName = ctx.sessionNames[targetRole]
+        if (targetName === undefined) throw new Error(`会话 ${to} 不存在`)
+        // 去重：已经转交过给同一目标则不再重复投递
+        if (all.some((e) => e.kind === 'routed' && e.inputSeq === inputSeq && e.actor === session && parseRoute(e).target === targetName)) throw new Error(`#${inputSeq} 已经转交给 ${targetName}`)
+        const original = `${input.text}${attachmentSection(input.attachments)}`
+        ctx.deliverToSession(targetRole, `handoff:${inputSeq}:${me}:${targetRole}`, handoffMessage(me, reason, original))
+        await events.append({ actor: session, kind: 'routed', text: `→ ${targetName}: 由 ${me} 转交，原因：${reason}`, inputSeq })
+        await events.append(buildMisrouteEvent(session, { inputSeq, from: me, to: targetRole, reason, text: input.text }))
+        ctx.notifyTriage?.(handoffFeedback(inputSeq, me, targetRole, reason))
+        return `已把用户输入 #${inputSeq} 转交给 ${targetName}；已反馈给 triage。不要再自己回答用户。`
       })
   )
 
