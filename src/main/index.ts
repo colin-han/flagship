@@ -4,7 +4,7 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, nativeImage, Notification, powerMonitor, powerSaveBlocker, safeStorage, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, safeStorage, screen, shell } from 'electron'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
@@ -14,6 +14,7 @@ import { AppController, loadSettings, type AppSettings, type WindowGeometry, typ
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
+import { buildDockMenuTemplate, type BackgroundProject, type MenuHandlers } from './menuTemplate'
 import { createToggleGuard, isShortcutsKey } from './shortcutsKey'
 import { registerIpc } from './ipc'
 import { baseWebPreferences, recoverFrames } from './windowFrames'
@@ -214,7 +215,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   win.on('unmaximize', scheduleGeometry)
   win.on('enter-full-screen', scheduleGeometry)
   win.on('leave-full-screen', scheduleGeometry)
-  // 关闭窗口 = 关闭该项目：由 coordinator 统一处理确认与停止 agent，处理完再真正关闭。
+  // 关闭窗口只关窗口，项目在后台继续运行（D-57）；经 coordinator 统一处理（退出 / 重启进行中时直接放行）。
   win.on('close', (e) => {
     if (coordinator?.shouldIntercept(id)) {
       e.preventDefault()
@@ -271,6 +272,8 @@ interface AuxWindowSpec {
   save: (geometry: WindowGeometry) => void
   /** 窗口关闭时的额外清理（成本面板要取消订阅） */
   onClosed?: (id: number) => void
+  /** close 事件：返回 true 表示拦截（总览在项目窗口都关闭后等同退出，D-57） */
+  onClose?: () => boolean
 }
 
 /** 打开（或聚焦）辅助窗口：已打开只聚焦；位置 / 大小防抖保存，下次恢复（屏幕外回落主屏）。 */
@@ -309,6 +312,9 @@ async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
   win.on('move', scheduleGeometry)
   win.on('maximize', scheduleGeometry)
   win.on('unmaximize', scheduleGeometry)
+  win.on('close', (e) => {
+    if (spec.onClose?.()) e.preventDefault()
+  })
   win.on('closed', () => {
     clearTimeout(geoTimer)
     if (auxWindows.get(spec.kind) === win) auxWindows.delete(spec.kind)
@@ -346,7 +352,13 @@ const openOverviewWindow = (): Promise<void> =>
     title: '总览',
     size: { width: 1200, height: 800 },
     restore: async () => controller?.overviewWindowToRestore(),
-    save: (g) => controller?.setOverviewWindowGeometry(g)
+    save: (g) => controller?.setOverviewWindowGeometry(g),
+    // 项目窗口都关了、仍有后台项目：关闭总览等同 Cmd+Q（总是确认；取消则保留总览）
+    onClose: () => {
+      if (!coordinator?.shouldInterceptOverviewClose()) return false
+      void coordinator.requestQuit({ alwaysConfirm: true })
+      return true
+    }
   })
 
 function focusWindow(id: number): void {
@@ -377,9 +389,9 @@ function relaunchNow(): void {
   app.quit()
 }
 
-/** 汇总确认框（关窗 / 退出时有 agent 忙碌）。 */
-async function confirmClose(reason: 'close-window' | 'quit', infos: Parameters<typeof buildCloseDialog>[1]): Promise<CloseChoice> {
-  const d = buildCloseDialog(reason, infos)
+/** 退出时有 agent 忙碌的汇总确认框（含后台运行的项目）。 */
+async function confirmClose(infos: Parameters<typeof buildCloseDialog>[0]): Promise<CloseChoice> {
+  const d = buildCloseDialog(infos)
   const win = BrowserWindow.getFocusedWindow() ?? (lastFocusedId === undefined ? undefined : windows.get(lastFocusedId))
   const options: Electron.MessageBoxOptions = { type: 'warning', message: d.message, detail: d.detail, buttons: d.buttons, defaultId: d.defaultId, cancelId: d.cancelId }
   const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
@@ -405,7 +417,7 @@ const windowHost: WindowHost = {
     return win !== undefined && !win.isDestroyed()
   },
   confirm: async (id, opts) => {
-    const win = windows.get(id)
+    const win = id === undefined ? undefined : (windows.get(id) ?? auxList().find((w) => !w.isDestroyed() && w.webContents.id === id))
     const options: Electron.MessageBoxOptions = {
       type: 'question',
       message: opts.message,
@@ -436,11 +448,30 @@ const windowHost: WindowHost = {
     else relaunchNow()
   },
   openPath: (path) => void shell.openPath(path),
+  closeWindow: (id) => {
+    const win = windows.get(id)
+    if (!win || win.isDestroyed()) return
+    if (coordinator) void coordinator.requestCloseWindow(id)
+    else win.close()
+  },
+  onBackgroundProjects: (projects) => {
+    backgroundList = projects
+    refreshMenus()
+  },
   switchTo: switchToApp,
   onWindowProject(id, project) {
     const win = windows.get(id)
     if (win && !win.isDestroyed()) win.setTitle(project ? `${APP_NAME} — ${project.name}` : APP_NAME)
   }
+}
+
+/** 应用菜单的处理函数（controller 就绪后设置）与当前后台运行中的项目：变化时重建应用菜单与 Dock 菜单（D-57）。 */
+let menuHandlers: MenuHandlers | undefined
+let backgroundList: BackgroundProject[] = []
+function refreshMenus(): void {
+  if (!menuHandlers) return
+  installAppMenu(menuHandlers, backgroundList)
+  if (process.platform === 'darwin' && !e2eHeadless) app.dock?.setMenu(Menu.buildFromTemplate(buildDockMenuTemplate(menuHandlers, backgroundList)))
 }
 
 const appDataDir = resolveAppDataRoot(process.env, app.getPath('appData'))
@@ -545,8 +576,11 @@ if (settings) {
       coordinator = new CloseCoordinator({
         windowIds: () => [...windows.keys()],
         closeInfo: (id) => c.closeInfo(id),
+        backgroundInfos: () => c.backgroundCloseInfos(),
+        hasBackground: (closing) => c.backgroundProjects(closing).length > 0,
+        openOverview: () => void openOverviewWindow(),
         confirm: confirmClose,
-        stopProject: (id) => c.stopProject(id),
+        stopProject: (slug) => c.stopProjectBySlug(slug),
         setStopping: (id, on) => windowHost.send(id, IPC_PUSH.stopping, on),
         closeWindow: (id) => windows.get(id)?.close(),
         quit: () => app.quit(),
@@ -596,8 +630,16 @@ if (settings) {
         suspendedAt = undefined
         void c.noteSystemSleep(slept)
       })
-      installAppMenu({
+      menuHandlers = {
         onNewWindow: () => void createWindow(undefined, { intent: 'new-project' }),
+        onStopProjectAndClose: () => {
+          const id = BrowserWindow.getFocusedWindow()?.webContents.id ?? lastFocusedId
+          const slug = id === undefined ? undefined : c.bindings.get(id)
+          if (id === undefined || slug === undefined || !windows.has(id)) return
+          void c.stopProjectAndClose(id, slug).catch((e: unknown) => c.reportAppError(`停止项目 ${slug} 失败：${errMsg(e)}`))
+        },
+        onOpenBackground: (slug) => void c.reopenProject(slug).catch((e: unknown) => c.reportAppError(`打开项目 ${slug} 失败：${errMsg(e)}`)),
+        onStopBackground: (slug) => void c.stopProjectAndClose(undefined, slug).catch((e: unknown) => c.reportAppError(`停止项目 ${slug} 失败：${errMsg(e)}`)),
         onOpenCost: () => void openCostWindow(),
         onOpenOverview: () => void openOverviewWindow(),
         onRestart: () => void coordinator?.requestRestart('restart'),
@@ -613,17 +655,24 @@ if (settings) {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) toggleShortcuts(id)
         }
-      })
+      }
+      refreshMenus()
       app.on('activate', () => {
         if (windows.size === 0) createWindow()
       })
-      // 恢复上次各窗口打开的项目；没有可恢复的就开一个空窗口。
+      // 恢复上次各窗口打开的项目；没有可恢复的就开一个空窗口（项目选择页会列出后台运行中的项目）。
       const restore = await c.windowsToRestore()
+      const background = await c.backgroundToRestore()
       if (restore.length === 0) createWindow()
       for (const w of restore) {
         const id = createWindow(w.geometry)
         startup.mark(`窗口 ${id} 已创建`)
         if (w.slug !== null) void c.restoreProject(id, w.slug)
+      }
+      // 上次在后台运行（没有窗口）的项目仍以后台方式恢复（D-57）
+      for (const slug of background) {
+        startup.mark(`${slug}: 以后台方式恢复`)
+        void c.startInBackground(slug)
       }
     })
 

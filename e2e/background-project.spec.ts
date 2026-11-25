@@ -1,0 +1,105 @@
+import { expect, test, type Page } from '@playwright/test'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { screenshotPath } from './helpers/env'
+
+/**
+ * 关窗后项目在后台继续运行（D-57 / TK-303）：关闭最后一个项目窗口 → 自动打开总览，顶部列出后台项目；
+ * 项目窗口都关了时关闭总览等同 Cmd+Q（取消则保留总览）；「打开」直接挂回；「彻底关闭」停止项目。
+ */
+
+let app: AppInstance
+let overview: Page
+
+/** 原生确认框 Playwright 点不到：替换 dialog.showMessageBox，按 globalThis.__e2eDialogResponse 应答并计数。 */
+const answerDialogs = async (response: number): Promise<void> => {
+  await app.electronApp.evaluate(({ dialog }, r) => {
+    const g = globalThis as unknown as { __e2eDialogResponse: number; __e2eDialogCount: number }
+    g.__e2eDialogResponse = r
+    g.__e2eDialogCount ??= 0
+    dialog.showMessageBox = () => {
+      g.__e2eDialogCount++
+      return Promise.resolve({ response: g.__e2eDialogResponse, checkboxChecked: false })
+    }
+  }, response)
+}
+const dialogCount = (): Promise<number> => app.electronApp.evaluate(() => (globalThis as unknown as { __e2eDialogCount: number }).__e2eDialogCount)
+
+/** 在主进程关闭窗口（走 BrowserWindow 的 close 事件，与点关闭按钮 / ⌘W 一致）。overview=true 关总览，否则关项目窗口。 */
+const closeWindow = async (which: 'main' | 'overview'): Promise<void> => {
+  await app.electronApp.evaluate(({ BrowserWindow }, w) => {
+    const win = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('#overview') === (w === 'overview'))
+    if (!win) throw new Error(`找不到窗口 ${w}`)
+    win.close()
+  }, which)
+}
+
+test.beforeAll(async () => {
+  app = await launchApp()
+})
+
+// Playwright 要求第一个参数必须是对象解构
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  await attachFailureScreenshots(app, testInfo)
+})
+
+test.afterAll(async () => {
+  await closeApp(app)
+})
+
+test('创建项目 Kappa', async () => {
+  await createProjectViaUi(app.window, { name: 'Kappa', repoPath: app.env.repoPath })
+  await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Kappa')
+})
+
+test('关闭最后一个项目窗口：不确认，项目转入后台，自动打开总览并列出后台项目', async () => {
+  await answerDialogs(1)
+  const opened = app.electronApp.waitForEvent('window')
+  await closeWindow('main')
+  overview = await opened
+  await expect(overview).toHaveURL(/#overview$/)
+  const banner = overview.locator('[data-testid="overview-background"]')
+  await expect(banner).toBeVisible({ timeout: 30_000 })
+  const item = banner.locator('[data-testid="overview-background-kappa"]')
+  await expect(item).toContainText('Kappa')
+  await expect(item).toContainText('会话')
+  await expect(item).toContainText('执行中任务')
+  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('后台运行')
+  expect(await dialogCount()).toBe(0) // 关窗不弹确认框
+  expect(app.electronApp.windows()).toHaveLength(1)
+  await overview.screenshot({ path: screenshotPath('60-overview-background') })
+})
+
+test('项目窗口都关了时关闭总览等同 Cmd+Q：弹退出确认，取消则保留总览', async () => {
+  await closeWindow('overview')
+  await expect.poll(dialogCount).toBe(1)
+  await expect.poll(() => app.electronApp.windows().length).toBe(1)
+  await expect(overview.locator('[data-testid="overview-background-kappa"]')).toBeVisible()
+})
+
+test('「打开」：新开窗口直接挂回后台项目', async () => {
+  const opened = app.electronApp.waitForEvent('window')
+  await overview.locator('[data-testid="overview-open-kappa"]').click()
+  const main = await opened
+  await expect(main.locator('[data-testid="project-switch"]')).toContainText('Kappa', { timeout: 30_000 })
+  await expect(overview.locator('[data-testid="overview-background"]')).toHaveCount(0)
+  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('运行中')
+  await main.screenshot({ path: screenshotPath('61-background-reopened') })
+})
+
+test('还有项目窗口时关闭总览只关它自己；「彻底关闭」停止后台项目', async () => {
+  const before = await dialogCount()
+  await closeWindow('overview')
+  await expect.poll(() => app.electronApp.windows().length).toBe(1)
+  expect(await dialogCount()).toBe(before)
+  // 再关项目窗口 → 后台 → 总览自动打开
+  const opened = app.electronApp.waitForEvent('window')
+  await closeWindow('main')
+  overview = await opened
+  await expect(overview.locator('[data-testid="overview-background-kappa"]')).toBeVisible({ timeout: 30_000 })
+  await answerDialogs(0) // 有忙碌 agent 时的确认：停止
+  await overview.locator('[data-testid="overview-stop-kappa"]').click()
+  await expect(overview.locator('[data-testid="overview-background"]')).toHaveCount(0, { timeout: 30_000 })
+  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('已关闭')
+  await overview.screenshot({ path: screenshotPath('62-overview-background-stopped') })
+})

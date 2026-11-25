@@ -202,6 +202,12 @@ export interface FlagshipApi {
   getSettings(): Promise<SettingsView>
   /** 已启动项目的 slug 集合（TK-180 / TK-186，无序；编号顺序按显示名排） */
   listStartedProjects(): Promise<string[]>
+  /** 后台运行中（已启动、没有窗口，D-57）的项目 slug */
+  listBackgroundProjects(): Promise<string[]>
+  /** 停止项目并关闭窗口（D-57；总览的「彻底关闭」同此）：有忙碌会话时主进程弹窗确认；停止全部 agent、kill Monitor、关闭该项目的窗口 */
+  stopProjectAndClose(slug: string): Promise<ProjectCloseResult>
+  /** 打开后台运行中的项目：已有窗口则聚焦，否则新开窗口直接挂回（会话不重启） */
+  reopenProject(slug: string): Promise<void>
   /** 合并补丁并保存（值为 null 表示恢复默认）；非法值整体拒绝。返回最新设置 */
   updateSettings(patch: SettingsPatch): Promise<SettingsView>
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
@@ -284,6 +290,8 @@ export interface FlagshipApi {
   onReleaseStatus(cb: (state: ReleaseState) => void): Unsubscribe
   /** 设置变化（来自任一窗口的保存） */
   onStartedProjects(cb: (slugs: string[]) => void): Unsubscribe
+  /** 后台运行中的项目变化（D-57） */
+  onBackgroundProjects(cb: (slugs: string[]) => void): Unsubscribe
   onDispatchWaits(cb: (m: DispatchWaitsPush) => void): Unsubscribe
   onSettingsChanged(cb: (view: SettingsView) => void): Unsubscribe
   /** 重启闸门状态（被输入阻塞 / 倒计时）；所有窗口同步 */

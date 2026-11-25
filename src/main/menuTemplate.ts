@@ -2,8 +2,20 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { SHORTCUTS } from '@shared/shortcutRegistry'
 import { APP_NAME } from '@shared/version'
 
+/** 后台运行中（已启动、没有窗口，D-57）的项目 */
+export interface BackgroundProject {
+  slug: string
+  name: string
+}
+
 export interface MenuHandlers {
   onNewWindow: () => void
+  /** 停止当前窗口的项目并关闭窗口（D-57） */
+  onStopProjectAndClose: () => void
+  /** 打开后台运行中的项目（新开窗口直接挂回） */
+  onOpenBackground: (slug: string) => void
+  /** 停止后台运行中的项目（有忙碌 agent 时确认） */
+  onStopBackground: (slug: string) => void
   onOpenCost: () => void
   onOpenOverview: () => void
   onOpenSettings: () => void
@@ -19,8 +31,26 @@ function accel(id: string): string {
   return a
 }
 
-/** 应用菜单模板（纯数据，便于测试）：文件 / 会话 / 编辑 / 视图 / 窗口 / 帮助。 */
-export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean): MenuItemConstructorOptions[] {
+/** 后台项目的菜单项：每个项目一个子菜单（打开 / 停止项目），标“后台运行中”。 */
+function backgroundItems(opts: MenuHandlers, background: readonly BackgroundProject[]): MenuItemConstructorOptions[] {
+  return background.map((p) => ({
+    label: `${p.name}（后台运行中）`,
+    submenu: [
+      { label: '打开', click: () => opts.onOpenBackground(p.slug) },
+      { label: '停止项目…', click: () => opts.onStopBackground(p.slug) }
+    ]
+  }))
+}
+
+/** Dock 右键菜单（macOS，D-57）：后台运行中的项目 + 新建窗口。 */
+export function buildDockMenuTemplate(opts: MenuHandlers, background: readonly BackgroundProject[]): MenuItemConstructorOptions[] {
+  const items = backgroundItems(opts, background)
+  return [...(items.length > 0 ? [{ label: '后台运行中的项目', enabled: false }, ...items, { type: 'separator' as const }] : []), { label: '新建窗口', click: () => opts.onNewWindow() }]
+}
+
+/** 应用菜单模板（纯数据，便于测试）：文件 / 项目 / 会话 / 编辑 / 视图 / 窗口 / 帮助。 */
+export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background: readonly BackgroundProject[] = []): MenuItemConstructorOptions[] {
+  const bg = backgroundItems(opts, background)
   return [
     ...(isMac
       ? [
@@ -50,6 +80,14 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean): MenuItemC
         ...(isMac ? [] : [{ label: '设置…', accelerator: accel('settings'), click: () => opts.onOpenSettings() }, { label: '重启 Flagship', click: () => opts.onRestart() }]),
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' }
+      ]
+    },
+    {
+      label: '项目',
+      submenu: [
+        { label: '停止项目并关闭窗口', accelerator: accel('stopProjectAndClose'), click: () => opts.onStopProjectAndClose() },
+        { type: 'separator' },
+        ...(bg.length > 0 ? [{ label: '后台运行中的项目', enabled: false }, ...bg] : [{ label: '没有后台运行中的项目', enabled: false }])
       ]
     },
     { label: '会话', submenu: [{ label: '重启全部会话', click: () => opts.onRestartSessions() }] },

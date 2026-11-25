@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { formatWait, phaseFill, roadmapSummary, sortOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
+import { formatWait, phaseFill, roadmapSummary, sortOverview, type OverviewBackgroundRun, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
 import { PHASE_STATUS_LABEL } from '@shared/phases'
 import { quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
 import type { ProjectConfig } from '@shared/types'
@@ -8,7 +8,7 @@ import { stalledForMs } from '../attention'
 import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 
-const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', hibernated: '休眠', closed: '已关闭' }
+const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '已关闭' }
 /** 待派单最多列出的条数（其余只计数） */
 const PENDING_SHOWN = 5
 
@@ -58,7 +58,25 @@ export function OverviewApp(): React.JSX.Element {
     return () => offs.forEach((off) => off())
   }, [load])
 
+  const [busySlug, setBusySlug] = useState<string | null>(null)
+  const reopen = useCallback((slug: string): void => {
+    window.flagship
+      .reopenProject(slug)
+      .then(() => setJumpError(null))
+      .catch((e: unknown) => setJumpError(e instanceof Error ? e.message : String(e)))
+  }, [])
+  /** 彻底关闭后台项目（D-57）：有忙碌 agent 时主进程弹窗确认；停止全部 agent、kill Monitor 脚本、停用项目 */
+  const stop = useCallback((slug: string): void => {
+    setBusySlug(slug)
+    window.flagship
+      .stopProjectAndClose(slug)
+      .then((r) => setJumpError(r.ok && r.failed.length > 0 ? `项目已停止，但以下会话未能停止，请用 claude agents 检查：${r.failed.join('、')}` : null))
+      .catch((e: unknown) => setJumpError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusySlug(null))
+  }, [])
+
   const list = snapshot ? sortOverview(snapshot.projects) : []
+  const background = list.filter((p) => p.state === 'background')
   return (
     <div className="overview" data-testid="overview">
       <div className="overview-head">
@@ -66,7 +84,8 @@ export function OverviewApp(): React.JSX.Element {
       </div>
       {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
       {error ? <div className="form-error">加载总览失败：{error}</div> : null}
-      {jumpError ? <div className="form-error">打开详情失败：{jumpError}</div> : null}
+      {jumpError ? <div className="form-error">操作失败：{jumpError}</div> : null}
+      {background.length > 0 ? <BackgroundBanner projects={background} now={now} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
       {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
       {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
       <div className="overview-grid">
@@ -75,6 +94,92 @@ export function OverviewApp(): React.JSX.Element {
         ))}
       </div>
     </div>
+  )
+}
+
+/**
+ * 后台运行中的项目（D-57）：窗口已关闭、仍在运行的项目醒目列在顶部，列出后台还在跑的会话 / Monitor / scheduler 与执行中任务数，
+ * 每个项目可「打开」（新窗口直接挂回，会话不重启）或「彻底关闭」（停止全部 agent、kill Monitor 脚本、停用项目）。
+ */
+function BackgroundBanner({ projects, now, busySlug, onOpen, onStop }: { projects: readonly OverviewProject[]; now: number; busySlug: string | null; onOpen(slug: string): void; onStop(slug: string): void }): React.JSX.Element {
+  return (
+    <div className="overview-background" data-testid="overview-background">
+      <div className="overview-background-title">
+        后台运行中的项目 <span className="count">{projects.length}</span>
+        <span className="overview-background-hint">窗口已关闭，agent、派单、Monitor、scheduler 仍在运行</span>
+      </div>
+      {projects.map((p) => (
+        <div key={p.slug} className="overview-background-item" data-testid={`overview-background-${p.slug}`}>
+          <div className="overview-background-head">
+            <span className="overview-project-name">{p.name}</span>
+            <button type="button" className="btn small" onClick={() => onOpen(p.slug)} data-testid={`overview-open-${p.slug}`}>
+              打开
+            </button>
+            <button type="button" className="btn small danger" disabled={busySlug === p.slug} onClick={() => onStop(p.slug)} data-testid={`overview-stop-${p.slug}`} title="停止该项目的全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）">
+              {busySlug === p.slug ? '正在关闭…' : '彻底关闭'}
+            </button>
+          </div>
+          {p.backgroundRun ? <BackgroundDetail run={p.backgroundRun} now={now} /> : null}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const SESSION_STATUS_TEXT: Partial<Record<string, string>> = { busy: '忙碌', idle: '空闲', starting: '启动中', dormant: '休眠', failed: '失败' }
+
+function BackgroundDetail({ run, now }: { run: OverviewBackgroundRun; now: number }): React.JSX.Element {
+  const busy = run.sessions.filter((s) => s.status === 'busy')
+  const other = run.sessions.filter((s) => s.status !== 'busy')
+  const nextIn = (iso: string): string => {
+    const ms = Date.parse(iso) - now
+    return ms <= 0 ? '即将触发' : `${formatWait(ms)}后`
+  }
+  return (
+    <ul className="overview-background-detail">
+      <li>
+        <span className="k">会话</span>
+        {run.sessions.length === 0 ? (
+          <span className="v dim">全部离线</span>
+        ) : (
+          <span className="v">
+            {[...busy, ...other].map((s) => (
+              <span key={s.name} className={`chip${s.status === 'busy' ? ' chip-busy' : ''}`} title={s.name}>
+                {s.label} · {SESSION_STATUS_TEXT[s.status] ?? s.status}
+              </span>
+            ))}
+          </span>
+        )}
+      </li>
+      {run.monitors.length > 0 ? (
+        <li>
+          <span className="k">Monitor</span>
+          <span className="v">
+            {run.monitors.map((m) => (
+              <span key={m.name} className="chip">
+                {m.label}
+              </span>
+            ))}
+          </span>
+        </li>
+      ) : null}
+      {run.schedulers.length > 0 ? (
+        <li>
+          <span className="k">Scheduler</span>
+          <span className="v">
+            {run.schedulers.map((x) => (
+              <span key={x.id} className="chip" title={x.title}>
+                {x.id}（{x.name}）{x.nextRunAt ? ` · ${nextIn(x.nextRunAt)}` : ''}
+              </span>
+            ))}
+          </span>
+        </li>
+      ) : null}
+      <li>
+        <span className="k">执行中任务</span>
+        <span className="v">{run.activeTasks}</span>
+      </li>
+    </ul>
   )
 }
 

@@ -67,8 +67,8 @@ export interface WindowHost {
   openPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
   onWindowProject: (windowId: number, project: ProjectConfig | null) => void
-  /** 弹窗让用户确认（返回 false 表示取消） */
-  confirm: (windowId: number, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
+  /** 弹窗让用户确认（返回 false 表示取消）；windowId 为 undefined 或窗口不存在时弹应用级对话框 */
+  confirm: (windowId: number | undefined, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
   /** 重启 app */
   relaunch: () => void
   /** 热更新生效：所有窗口加载（新的）renderer，不重启 app（TK-181） */
@@ -87,6 +87,10 @@ export interface WindowHost {
   openOverviewWindow?: () => void
   /** 新开一个窗口并直接进入新建项目表单（与 ⇧⌘N 相同，TK-299） */
   openNewProjectWindow?: () => void
+  /** 关闭窗口（「停止项目并关闭窗口」在项目停止后关闭它的窗口，D-57） */
+  closeWindow?: (windowId: number) => void
+  /** 后台运行中（已启动、没有窗口）的项目变化（D-57）：main 据此更新 Dock 菜单与应用菜单 */
+  onBackgroundProjects?: (projects: Array<{ slug: string; name: string }>) => void
   /** 发系统通知；用户点击时调用 onClick */
   notify: (opts: { title: string; body: string; onClick: () => void }) => void
 }
