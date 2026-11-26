@@ -797,6 +797,11 @@ button, select, textarea { font: inherit; color: inherit; }
 .sch-res.skipped { color: var(--orange); border-color: var(--orange); }
 .sch-res.catchup { color: var(--blue); border-color: var(--blue); }
 .sch-task-status { margin-left: 6px; font-size: 11px; color: var(--text-dim); }
+/* 运行记录里「已生成」的任务（TK-309）：任务号 · 标题（单行省略）· 状态 · 优先级 / 级别，标题过长时不挤压后面的信息 */
+.sch-task-link { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
+.sch-task-link > .link-btn { flex: none; }
+.sch-task-title { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sch-task-link .sch-task-status, .sch-task-link .sch-dim { flex: none; margin-left: 0; white-space: nowrap; }
 .scheduler-row .row-title, .scheduler-row .row-subtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dlog-tools { display: flex; justify-content: flex-end; margin-bottom: -4px; font-size: 12px; }
 .dcard-head-toggle { cursor: pointer; user-select: none; }
