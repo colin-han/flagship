@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
+import { NO_WINDOW_RESTORE_ARGS } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -127,7 +128,7 @@ let page: Page
 
 test.beforeAll(async () => {
   relay = await startRelay()
-  host = await electron.launch({ args: [join(__dirname, 'helpers/mobileHost.cjs')] })
+  host = await electron.launch({ args: [join(__dirname, 'helpers/mobileHost.cjs'), ...NO_WINDOW_RESTORE_ARGS] })
   page = await host.firstWindow()
 })
 
