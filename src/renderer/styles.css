@@ -295,6 +295,10 @@ button, select, textarea { font: inherit; color: inherit; }
 .roadmap-seg:hover .roadmap-label, .roadmap-seg:focus-visible .roadmap-label { color: var(--accent); }
 .roadmap-seg:hover .roadmap-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 .overview-project-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+/* 项目标题按钮（TK-311）：外观与原来的纯文本一致，悬停显示下划线与手型，键盘焦点有描边 */
+.overview-project-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0; margin: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.overview-project-title:hover .overview-project-name { text-decoration: underline; }
+.overview-project-title:focus-visible { outline: 2px solid var(--accent); }
 .overview-state { font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); color: var(--text-dim); }
 .overview-state-running { color: var(--green); border-color: var(--green); }
 .overview-state-hibernated { color: var(--text-dim); }

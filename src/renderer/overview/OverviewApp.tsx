@@ -90,7 +90,7 @@ export function OverviewApp(): React.JSX.Element {
       {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
       <div className="overview-grid">
         {list.map((p) => (
-          <ProjectBlock key={p.slug} p={p} now={now} config={projects.find((c) => c.slug === p.slug)} onJump={(ref) => jump(p.slug, ref)} />
+          <ProjectBlock key={p.slug} p={p} now={now} config={projects.find((c) => c.slug === p.slug)} onJump={(ref) => jump(p.slug, ref)} onOpenProject={() => reopen(p.slug)} />
         ))}
       </div>
     </div>
@@ -111,7 +111,7 @@ function BackgroundBanner({ projects, now, busySlug, onOpen, onStop }: { project
       {projects.map((p) => (
         <div key={p.slug} className="overview-background-item" data-testid={`overview-background-${p.slug}`}>
           <div className="overview-background-head">
-            <span className="overview-project-name">{p.name}</span>
+            <ProjectTitleButton name={p.name} onOpen={() => onOpen(p.slug)} />
             <button type="button" className="btn small" onClick={() => onOpen(p.slug)} data-testid={`overview-open-${p.slug}`}>
               打开
             </button>
@@ -183,7 +183,20 @@ function BackgroundDetail({ run, now }: { run: OverviewBackgroundRun; now: numbe
   )
 }
 
-function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: number; config: Parameters<typeof ProjectIconView>[0]['project'] | undefined; onJump(ref: string): void }): React.JSX.Element {
+/**
+ * 项目标题按钮（TK-311）：点击打开 / 切换到该项目窗口（已有窗口聚焦、后台挂回、已关闭新开），原生按钮自带 Enter / Space 键盘操作。
+ * 图标与名字都在按钮里；悬停显示下划线与手型光标。
+ */
+function ProjectTitleButton({ name, icon, onOpen }: { name: string; icon?: React.JSX.Element; onOpen(): void }): React.JSX.Element {
+  return (
+    <button type="button" className="overview-project-title" onClick={onOpen} title="打开 / 切换到项目窗口" data-testid="overview-project-title">
+      {icon}
+      <span className="overview-project-name">{name}</span>
+    </button>
+  )
+}
+
+function ProjectBlock({ p, now, config, onJump, onOpenProject }: { p: OverviewProject; now: number; config: Parameters<typeof ProjectIconView>[0]['project'] | undefined; onJump(ref: string): void; onOpenProject(): void }): React.JSX.Element {
   const stalled = p.active.flatMap((t) => {
     const ms = stalledForMs(t, now)
     return ms === undefined ? [] : [{ t, ms }]
@@ -193,8 +206,7 @@ function ProjectBlock({ p, now, config, onJump }: { p: OverviewProject; now: num
   return (
     <section className={`overview-project state-${p.state}`} data-testid={`overview-project-${p.slug}`}>
       <div className="overview-project-head">
-        {config ? <ProjectIconView project={config} size={24} /> : null}
-        <span className="overview-project-name">{p.name}</span>
+        <ProjectTitleButton name={p.name} icon={config ? <ProjectIconView project={config} size={24} /> : undefined} onOpen={onOpenProject} />
         <span className={`overview-state overview-state-${p.state}`}>{STATE_LABEL[p.state]}</span>
       </div>
       {p.roadmap.length > 0 ? <RoadmapBar roadmap={p.roadmap} onJump={onJump} /> : null}
