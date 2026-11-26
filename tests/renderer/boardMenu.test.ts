@@ -44,6 +44,13 @@ describe('右栏行菜单（TK-302）', () => {
     expect(items.find((i) => i.key === 'status-needs-user')?.separator).toBe(true)
   })
 
+  it('讨论行：传入已读信息时，有 agent 消息才有「标为已读 / 标为未读」（TK-306）', () => {
+    const base = { id: 'D-5', status: 'discussing' as const, pinned: false }
+    expect(discussionRowItems(base, { hasAgentMessage: false, unread: false }).some((i) => i.key === 'mark-read')).toBe(false)
+    expect(discussionRowItems(base, { hasAgentMessage: true, unread: true })[2]).toMatchObject({ label: '标为已读', action: { type: 'mark-read', id: 'D-5', read: true } })
+    expect(discussionRowItems(base, { hasAgentMessage: true, unread: false })[2]).toMatchObject({ label: '标为未读', action: { type: 'mark-read', id: 'D-5', read: false } })
+  })
+
   it('任务行：仅挂起中的任务有「解除挂起」；拷贝编号与标题', () => {
     expect(keys(taskRowItems({ id: 'TK-1', title: '标题', status: 'todo' }))).toEqual(['open', 'copy-id', 'copy-id-title'])
     const blocked = taskRowItems({ id: 'TK-1', title: '标题', status: 'blocked' })

@@ -18,6 +18,7 @@ import { dependencyState, validateDependsOn } from '../../shared/dependencies'
 import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
 import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
+import { DISCUSSION_READS_FILE, initialReads, parseReadsFile, readValueAfterMarkRead, readValueAfterMarkUnread, serializeReadsFile, type DiscussionReads } from '../../shared/discussionReads'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { withLock, writeFileAtomic } from './atomicFile'
 import type { EventLog } from './eventLog'
@@ -131,6 +132,7 @@ export class BoardStore {
   private readonly tasksDir: string
   private readonly phasesDir: string
   private readonly lockFile: string
+  private readonly readsFile: string
 
   constructor(
     projectDir: string,
@@ -140,6 +142,7 @@ export class BoardStore {
     this.tasksDir = join(projectDir, 'tasks')
     this.phasesDir = join(projectDir, 'phases')
     this.lockFile = join(projectDir, 'board.lock')
+    this.readsFile = join(projectDir, DISCUSSION_READS_FILE)
   }
 
   // ---------- 通用 ----------
@@ -367,6 +370,45 @@ export class BoardStore {
 
   async getDiscussion(id: string): Promise<Discussion> {
     return (await this.readDiscussion(id)).doc
+  }
+
+  // ---------- 讨论已读状态（TK-306） ----------
+
+  /** 读已读状态；文件不存在或损坏（首次启用）时按迁移规则初始化并落盘：现有讨论除 needs-user 外都视为已读。须在锁内调用。 */
+  private async loadReads(): Promise<DiscussionReads> {
+    const text = await readFile(this.readsFile, 'utf8').catch(() => undefined)
+    const parsed = text === undefined ? null : parseReadsFile(text)
+    if (parsed) return parsed
+    const reads = initialReads(await this.listDiscussions())
+    await writeFileAtomic(this.readsFile, serializeReadsFile(reads))
+    return reads
+  }
+
+  async discussionReads(): Promise<DiscussionReads> {
+    await mkdir(this.discussionsDir, { recursive: true })
+    return withLock(this.lockFile, () => this.loadReads())
+  }
+
+  /** 标为已读（读到当前最新 agent 消息，不回退）；返回状态是否变化。 */
+  async markDiscussionRead(id: string): Promise<boolean> {
+    return this.updateRead(id, readValueAfterMarkRead)
+  }
+
+  /** 标为未读（退回到最新 agent 消息之前）；返回状态是否变化。 */
+  async markDiscussionUnread(id: string): Promise<boolean> {
+    return this.updateRead(id, (d) => readValueAfterMarkUnread(d))
+  }
+
+  private async updateRead(id: string, next: (d: Discussion, current: number | undefined) => number): Promise<boolean> {
+    await mkdir(this.discussionsDir, { recursive: true })
+    return withLock(this.lockFile, async () => {
+      const { doc } = await this.readDiscussion(id)
+      const reads = await this.loadReads()
+      const value = next(doc, reads[id])
+      if (reads[id] === value) return false
+      await writeFileAtomic(this.readsFile, serializeReadsFile({ ...reads, [id]: value }))
+      return true
+    })
   }
 
   async listDiscussions(status?: DiscussionStatus): Promise<Discussion[]> {

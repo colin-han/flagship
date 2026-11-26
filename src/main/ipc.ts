@@ -220,6 +220,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       parse(discussionStatus.optional(), status ?? undefined, 'status')
     )
   )
+  handle(IPC.discussionReads, (e) => c.discussionReads(e.sender.id))
+  handle(IPC.discussionMarkRead, (e, id: unknown) => c.discussionMarkRead(e.sender.id, parse(discussionId, id, 'id')))
+  handle(IPC.discussionMarkUnread, (e, id: unknown) => c.discussionMarkUnread(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.setDiscussionPinned, (e, id: unknown, pinned: unknown) => c.setDiscussionPinned(e.sender.id, parse(discussionId, id, 'id'), parse(z.boolean(), pinned, 'pinned')))
   handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown) =>
     c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))

@@ -24,6 +24,7 @@ import { shortcutKeys } from '@shared/shortcutRegistry'
 import { activePhase } from '@shared/phases'
 import { currentGroupTitle, futureGroupTitle, groupTasksByPhase, hasPhases, phaseSections, progressPercent } from '../phaseLogic'
 import { isRoadmapRef, ROADMAP_REF } from './labels'
+import { countUnreadDiscussions, isDiscussionUnread, latestAgentMarker } from '@shared/discussionReads'
 import { discussionRowItems, phaseRowItems, taskRowItems } from '../boardMenu'
 import { MenuZone } from './BoardMenu'
 
@@ -96,11 +97,15 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
   // 面板已收起、但还保留着未发送草稿：等待重启时在条目上显示橙点（见 .restart-dot）。
   const hasDraft = useStore((s) => (s.drafts[d.id] ?? '').trim() !== '')
   const setPinned = useStore((s) => s.setDiscussionPinned)
+  // 已读状态（TK-306）：最新 agent 消息未读时，标题前加蓝点、标题加粗
+  const unread = useStore((s) => isDiscussionUnread(d, s.discussionReads))
+  const hasAgentMessage = latestAgentMarker(d) >= 0
   return (
-    <MenuZone build={() => discussionRowItems(d)}>
-    <div className={`item discussion-item${active ? ' active' : ''}${isAttention(d) ? ' attention' : ''}${d.pinned ? ' pinned' : ''}`} onClick={() => openDetail(d.id)}>
+    <MenuZone build={() => discussionRowItems(d, { hasAgentMessage, unread })}>
+    <div className={`item discussion-item${active ? ' active' : ''}${unread ? ' unread' : ''}${isAttention(d) ? ' attention' : ''}${d.pinned ? ' pinned' : ''}`} onClick={() => openDetail(d.id)}>
       <div className="item-title">
         {hasDraft ? <span className="restart-dot" title="有未发送的草稿，会阻止更新重启" /> : null}
+        {unread ? <span className="unread-dot" role="img" aria-label="有未读的 agent 消息" title="有未读的 agent 消息" data-testid="discussion-unread" /> : null}
         <span className="mono item-id">{d.id}</span>
         <span className="item-text">{d.title}</span>
         {n === undefined ? null : <KbdHint keys={`⌘${n}`} />}
@@ -319,6 +324,7 @@ function RoadmapEntry(): React.JSX.Element {
 
 export function RightPanel(): React.JSX.Element {
   const discussions = useStore((s) => s.discussions)
+  const discussionReads = useStore((s) => s.discussionReads)
   const events = useStore((s) => s.events)
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
@@ -350,7 +356,7 @@ export function RightPanel(): React.JSX.Element {
       <Section
         title="讨论"
         total={discussionGroups.active.length}
-        attention={discussions.filter(isAttention).length}
+        attention={countUnreadDiscussions(discussionGroups.active, discussionReads)}
         collapsed={collapsed.discussions}
         onToggle={() => toggle('discussions')}
       >

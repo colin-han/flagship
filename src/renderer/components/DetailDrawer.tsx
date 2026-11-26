@@ -7,6 +7,7 @@ import { useStore } from '../store'
 import { appendQuote, copyValueItems, taskBodyItems, taskCommentItems } from '../boardMenu'
 import { MenuZone } from './BoardMenu'
 import { commentDraftKey } from '../commentLogic'
+import { isDiscussionUnread } from '@shared/discussionReads'
 import { COMMENTS_CLOSED_TEXT, USER_AUTHOR, canComment, latestCommentN } from '@shared/comments'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
@@ -837,6 +838,29 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   )
 }
 
+/**
+ * 自动已读（TK-306）：详情抽屉里打开着某个讨论、窗口可见时，把它标为读到最新的 agent 消息；
+ * 打开期间来了新 agent 消息也立即标为已读。窗口不可见（最小化 / 被遮挡）时不标，回到可见再标。
+ */
+function useAutoMarkRead(detailRef: string | null): void {
+  const unread = useStore((s) => {
+    if (detailRef === null || detailKindOf(detailRef) !== 'discussion') return false
+    const d = s.discussions.find((x) => x.id === detailRef)
+    return d !== undefined && isDiscussionUnread(d, s.discussionReads)
+  })
+  const reportError = useStore((s) => s.reportError)
+  const [visible, setVisible] = useState(() => document.visibilityState === 'visible')
+  useEffect(() => {
+    const onVis = (): void => setVisible(document.visibilityState === 'visible')
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [])
+  useEffect(() => {
+    if (detailRef === null || !unread || !visible) return
+    window.flagship.discussionMarkRead(detailRef).catch((e: unknown) => reportError(`标记已读失败：${e instanceof Error ? e.message : String(e)}`))
+  }, [detailRef, unread, visible, reportError])
+}
+
 export function DetailDrawer(): React.JSX.Element | null {
   const detailRef = useStore((s) => s.detailRef)
   const discussions = useStore((s) => s.discussions)
@@ -940,6 +964,7 @@ export function DetailDrawer(): React.JSX.Element | null {
   }
 
   const setDiscussionPinned = useStore((s) => s.setDiscussionPinned)
+  useAutoMarkRead(detailRef)
   if (detailRef === null) return null
   const pinTarget = detailKindOf(detailRef) === 'discussion' ? discussions.find((x) => x.id === detailRef) : undefined
 
