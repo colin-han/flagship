@@ -439,6 +439,97 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       expect(h.tasks.map((t) => t.status)).toEqual(['in_progress', 'in_progress'])
     })
 
+    describe('TK-308：执行中任务的负责人闲置 / 休眠', () => {
+      interface Idle {
+        nudges: Array<{ name: string; text: string }>
+        escalations: string[]
+        events: Array<{ kind: string; ref: string }>
+        wakes: string[]
+      }
+      function idleHarness(tasks: Task[], sessions: SessionRuntime[], over: Partial<WatchdogDeps> = {}): TH & Idle {
+        const rec: Idle = { nudges: [], escalations: [], events: [], wakes: [] }
+        const h = th(tasks, sessions, {
+          nudgeSession: (_slug, name, _key, text) => void rec.nudges.push({ name, text }),
+          notifyArchitect: (_slug, _key, text) => void rec.escalations.push(text),
+          recordEvent: (_slug, e) => void rec.events.push({ kind: e.kind, ref: e.ref }),
+          ...over
+        })
+        return Object.assign(h, rec)
+      }
+
+      it('闲置满 15 分钟催办一次（含 dormant）；再过 30 分钟无变化通知 architect 并写事件，只升级一次', async () => {
+        const h = idleHarness([task('TK-1', 'in_progress', { body: '- 2026-11-26 11:14 · p-worker-1：等 architect 通知恢复后再压测' })], [session('worker-1', 'dormant')])
+        await tick(h, 1)
+        await tick(h, 10)
+        expect(h.nudges).toHaveLength(0) // 才 10 分钟
+        await tick(h, 5)
+        expect(h.nudges).toHaveLength(1)
+        expect(h.nudges[0].name).toBe('p-worker-1')
+        expect(h.nudges[0].text).toContain('TK-1（执行中）已闲置')
+        expect(h.nudges[0].text).toContain('blocked')
+        expect(h.events.map((e) => e.kind)).toEqual(['task_nudged'])
+        await tick(h, 20)
+        expect(h.escalations).toHaveLength(0)
+        await tick(h, 10)
+        expect(h.escalations).toHaveLength(1)
+        expect(h.escalations[0]).toContain('TK-1')
+        expect(h.escalations[0]).toContain('等 architect 通知恢复后再压测')
+        expect(h.events.map((e) => e.kind)).toEqual(['task_nudged', 'task_stall_escalated'])
+        await tick(h, 120)
+        expect(h.nudges).toHaveLength(1)
+        expect(h.escalations).toHaveLength(1)
+      })
+
+      it('任务有更新（updatedAt 变了）后计数清零，重新计时', async () => {
+        const h = idleHarness([task('TK-1', 'in_progress')], [session('worker-1', 'idle')])
+        await tick(h, 1)
+        await tick(h, 16)
+        expect(h.nudges).toHaveLength(1)
+        h.tasks[0] = { ...h.tasks[0], updatedAt: new Date(h.clock.t).toISOString() } // 负责人写了进展
+        await tick(h, 1)
+        await tick(h, 29)
+        expect(h.escalations).toHaveLength(0) // 清零了：不升级
+        await tick(h, 5)
+        expect(h.nudges).toHaveLength(2) // 重新闲置满 15 分钟再催办
+      })
+
+      it('负责人忙碌时清零；催办后它去干活又闲置，不会直接升级', async () => {
+        const h = idleHarness([task('TK-1', 'in_progress')], [session('worker-1', 'idle')])
+        await tick(h, 1)
+        await tick(h, 16)
+        expect(h.nudges).toHaveLength(1)
+        set1(h, 'worker-1', 'busy')
+        await tick(h, 5)
+        set1(h, 'worker-1', 'idle')
+        await tick(h, 40)
+        expect(h.escalations).toHaveLength(0)
+      })
+
+      it('额度限制期间、有待投递注入、blocked / todo / review 的任务都不触发', async () => {
+        const quota = idleHarness([task('TK-1', 'in_progress')], [session('worker-1', 'dormant')], { quotaWait: () => '限额中，15:30 重置' })
+        await tick(quota, 1)
+        await tick(quota, 60)
+        expect(quota.nudges).toHaveLength(0)
+        const pending = idleHarness([task('TK-1', 'in_progress')], [session('worker-1', 'idle')], { pendingInjections: () => 1 })
+        await tick(pending, 1)
+        await tick(pending, 60)
+        expect(pending.nudges).toHaveLength(0)
+        for (const status of ['blocked', 'todo', 'review'] as const) {
+          const h = idleHarness([task('TK-1', status)], [session('worker-1', 'idle')])
+          await tick(h, 1)
+          await tick(h, 60)
+          expect(h.nudges).toHaveLength(0)
+        }
+      })
+
+      it('被打回（rejected）的任务同样催办', async () => {
+        const h = idleHarness([task('TK-1', 'rejected')], [session('worker-1', 'idle')])
+        await tick(h, 1)
+        await tick(h, 16)
+        expect(h.nudges).toHaveLength(1)
+      })
+    })
+
     it('已暂停（释放为 todo）的任务不计入"同时多个进行中"，也不占负责人（TK-88）', async () => {
       const paused = task('TK-2', 'todo', { assignee: undefined, branch: 'task/TK-2-x', pausedReason: '用户要求 18:00 后再做' })
       const h = th([task('TK-1', 'in_progress'), paused], [session('worker-1', 'busy')])

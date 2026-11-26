@@ -162,6 +162,15 @@ worker 开工后如果发现任务比声明的难，调用 `task_escalate(id, re
   - "暂停到 18:00"。
 - 每次派单都在时间线上记一条，例如"TK-n（3 级）→ worker-2（M 档）"。这条只记录、不通知。
 
+### 4.9 闲置负责人巡检（TK-308）
+
+派出去的任务不能无声停摆。watchdog 每轮检查**执行中**（`in_progress` / `rejected`）的任务：
+
+- **条件**：负责人会话处于闲置（idle）或休眠（dormant）已持续 ≥ **15 分钟**（`IDLE_NUDGE_MS`，扣除系统休眠）；这段时间任务没有更新（`updatedAt` 没变）；没有待投递给该会话的注入；所属账号不在额度限制期。负责人忙碌、任务有更新、任务不再是执行中，都会清零重新计时。
+- **第一次（催办）**：休眠则先唤醒，然后注入 `[flagship-event] 你名下 TK-n（执行中）已闲置 N 分钟……`，说明三种出路——等某件事 → `blocked + waitFor`；等某个时间 → `todo + notBefore`；做不下去 → `task_escalate` 或联系 architect。写时间线事件 `task_nudged`。
+- **第二次（升级）**：催办后又过 ≥ **30 分钟**（`IDLE_ESCALATE_MS`）仍无变化，向 architect 注入 `[flagship-event] TK-n《…》停摆……`（任务号、负责人、最后一条进展摘要），并写 `task_stall_escalated` 事件（时间线显示为警示「⚠ 任务停摆」）。同一任务同一轮停摆只升级一次，任务有更新后计数清零。
+- 配套的提示词规则：worker 结束本轮前自查（要等别人 / 环境 / 用户的先 `blocked + waitFor`）；architect 对「全局暂停某类操作」把受影响任务改成 `blocked`；task-manager 走查把「执行中但负责人闲置」列入检查项。
+
 ## 5. 保留不变的规则
 
 - 依赖（`dependsOn`）与挂起（blocked）。

@@ -48,6 +48,11 @@ export function useBoardMenu(
           .then(() => refreshBoard())
           .catch((err: unknown) => reportError(`修改状态失败：${errMsg(err)}`))
         return
+      case 'mark-read':
+        // 正打开着的讨论会被自动标为已读：标为未读时先收起详情，否则立刻又变回已读
+        if (!a.read && useStore.getState().detailRef === a.id) useStore.getState().closeDetail()
+        window.flagship[a.read ? 'discussionMarkRead' : 'discussionMarkUnread'](a.id).catch((err: unknown) => reportError(`标记${a.read ? '已读' : '未读'}失败：${errMsg(err)}`))
+        return
       case 'unblock':
         window.flagship
           .setTaskBlocked(a.id, null)

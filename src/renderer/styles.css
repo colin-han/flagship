@@ -323,7 +323,6 @@ button, select, textarea { font: inherit; color: inherit; }
 /* 停滞与异常（A3） */
 
 
-.badge.badge-warn { background: var(--orange); color: #1a1205; }
 .badge.badge-dormant { background: var(--border, #555); color: var(--muted, #ccc); margin-left: 6px; }
 
 /* 新版本横幅（A1） */
@@ -721,6 +720,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .pin-btn.on { opacity: 1; filter: none; }
 .pin-btn:hover { background: var(--bg-active); opacity: 1; }
 .pin-btn.head { width: auto; padding: 0 8px; height: 24px; opacity: 1; font-size: 12px; color: var(--text); border: 1px solid var(--border); }
+.unread-dot { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.discussion-item.unread .item-text { font-weight: 700; }
 .discussion-item.pinned { border-left-color: var(--accent); }
 
 /* 项目图标：仓库文件（TK-99）——按圆角方块裁切，保留透明背景 */
@@ -796,6 +797,11 @@ button, select, textarea { font: inherit; color: inherit; }
 .sch-res.skipped { color: var(--orange); border-color: var(--orange); }
 .sch-res.catchup { color: var(--blue); border-color: var(--blue); }
 .sch-task-status { margin-left: 6px; font-size: 11px; color: var(--text-dim); }
+/* 运行记录里「已生成」的任务（TK-309）：任务号 · 标题（单行省略）· 状态 · 优先级 / 级别，标题过长时不挤压后面的信息 */
+.sch-task-link { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
+.sch-task-link > .link-btn { flex: none; }
+.sch-task-title { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sch-task-link .sch-task-status, .sch-task-link .sch-dim { flex: none; margin-left: 0; white-space: nowrap; }
 .scheduler-row .row-title, .scheduler-row .row-subtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dlog-tools { display: flex; justify-content: flex-end; margin-bottom: -4px; font-size: 12px; }
 .dcard-head-toggle { cursor: pointer; user-select: none; }
@@ -1072,3 +1078,9 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 
 /* W-n 弱标签（D-56）：显示名旁的编号 */
 .worker-ref { color: var(--text-dim); font-size: 0.85em; font-weight: normal; opacity: 0.8; }
+
+/* 概览里「创建的任务」（TK-304） */
+.created-tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.created-task-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.created-task-row:hover { background: var(--hover, rgba(255, 255, 255, 0.06)); }
+.created-task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

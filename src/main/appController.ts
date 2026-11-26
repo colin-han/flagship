@@ -292,6 +292,19 @@ export class AppController {
         const ctx = this.contexts.get(slug)
         return ctx ? this.injection.wakeSession(ctx, name) : false
       },
+      nudgeSession: (slug, name, key, text) => {
+        const ctx = this.contexts.get(slug)
+        if (!ctx) return
+        this.injection.wakeSession(ctx, name)
+        this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
+      },
+      notifyArchitect: (slug, key, text) => {
+        const ctx = this.contexts.get(slug)
+        const a = ctx?.sessionNames.architect
+        if (ctx && a) this.injection.injectorFor(ctx, a).enqueueOnce(key, text)
+      },
+      pendingInjections: (slug, name) => this.contexts.get(slug)?.injectors.get(name)?.pending ?? 0,
+      recordEvent: (slug, e) => void this.contexts.get(slug)?.events.append(e).catch((err: unknown) => console.error('[巡检] 写事件失败：', errMsg(err))),
       quotaWait: (slug, name) => {
         const ctx = this.contexts.get(slug)
         const role = ctx?.sessions.list().find((r) => r.name === name)?.role
@@ -752,6 +765,9 @@ export class AppController {
   discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
   listTasks(...a: Parameters<SessionIoService['listTasks']>): ReturnType<SessionIoService['listTasks']> { return this.sessionIo.listTasks(...a) }
   replyDiscussion(...a: Parameters<SessionIoService['replyDiscussion']>): ReturnType<SessionIoService['replyDiscussion']> { return this.sessionIo.replyDiscussion(...a) }
+  discussionReads(...a: Parameters<SessionIoService['discussionReads']>): ReturnType<SessionIoService['discussionReads']> { return this.sessionIo.discussionReads(...a) }
+  discussionMarkRead(...a: Parameters<SessionIoService['discussionMarkRead']>): ReturnType<SessionIoService['discussionMarkRead']> { return this.sessionIo.discussionMarkRead(...a) }
+  discussionMarkUnread(...a: Parameters<SessionIoService['discussionMarkUnread']>): ReturnType<SessionIoService['discussionMarkUnread']> { return this.sessionIo.discussionMarkUnread(...a) }
   setDiscussionPinned(...a: Parameters<SessionIoService['setDiscussionPinned']>): ReturnType<SessionIoService['setDiscussionPinned']> { return this.sessionIo.setDiscussionPinned(...a) }
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }

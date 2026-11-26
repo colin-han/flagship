@@ -9,6 +9,7 @@ import { diffPreview, formatVersion, parseThrottle, tasksByBatch, monitorState, 
 import { Markdown } from './Markdown'
 import { monitorRef } from './labels'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
+import { CreatedTasksSection } from './CreatedTasksSection'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -340,6 +341,8 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
               </>
             ) : null}
           </section>
+
+          <CreatedTasksSection owners={[name, detail.sessionName]} testId="monitor-created-tasks" />
 
           <section className="drawer-section">
             <h4>最近批次{batches.length > 0 ? `（最近 ${batches.length} 条）` : ''}</h4>

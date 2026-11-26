@@ -17,6 +17,25 @@ function mainEntryPath(): string {
   return join(REPO_ROOT, 'out', 'main', 'index.js')
 }
 
+/**
+ * 禁用 macOS 窗口状态恢复（TK-307）：这两项以命令行参数传给 AppKit（NSUserDefaults 的参数域，只对这个进程生效，不写任何全局 defaults）。
+ * 否则 e2e 进程被 SIGKILL / 崩溃后，下次启动同一个 Electron.app（bundle id com.github.Electron）时 macOS 会弹出系统模态框
+ * “The last time you opened Electron, it unexpectedly quit while reopening windows…”，抢焦点，违反 e2e“默认无打扰”约定。
+ * mobile.spec 的 host 进程同样要带上。
+ */
+export const NO_WINDOW_RESTORE_ARGS = ['-ApplePersistenceIgnoreState', 'YES', '-NSQuitAlwaysKeepsWindows', 'NO'] as const
+
+/** 结束进程：先 SIGTERM 让 Electron 走正常退出流程，graceMs 内没退出才 SIGKILL（尽量避免非正常退出记录）。 */
+export async function terminateProcess(proc: { exitCode: number | null; signalCode: NodeJS.Signals | null; once(e: 'exit', cb: () => void): unknown; kill(s?: NodeJS.Signals): boolean }, graceMs = 3_000): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return
+  const exited = new Promise<boolean>((resolve) => proc.once('exit', () => resolve(true)))
+  proc.kill('SIGTERM')
+  let timer: NodeJS.Timeout | undefined
+  const ok = await Promise.race([exited, new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), graceMs)))])
+  clearTimeout(timer)
+  if (!ok) proc.kill('SIGKILL')
+}
+
 /** 用隔离环境启动一次 app（out/ 需已构建，`volta run yarn build`）。 */
 export async function launchApp(): Promise<AppInstance> {
   const env = await makeE2eEnv()
@@ -24,7 +43,7 @@ export async function launchApp(): Promise<AppInstance> {
   try {
     electronApp = await _electron.launch({
       // --use-mock-keychain：safeStorage 用 Chromium 的模拟钥匙串，用例保存密钥时不访问 / 不弹出系统钥匙串（TK-267）
-      args: [mainEntryPath(), '--use-mock-keychain'],
+      args: [mainEntryPath(), '--use-mock-keychain', ...NO_WINDOW_RESTORE_ARGS],
       cwd: REPO_ROOT,
       env: env.launchEnv,
       timeout: 60_000
@@ -34,7 +53,7 @@ export async function launchApp(): Promise<AppInstance> {
     return { env, electronApp, window }
   } catch (e) {
     // 启动到一半失败：结束已拉起的进程并删除临时目录，不留给后续用例
-    electronApp?.process().kill('SIGKILL')
+    if (electronApp) await terminateProcess(electronApp.process())
     await disposeE2eEnv(env)
     throw e
   }
@@ -42,7 +61,7 @@ export async function launchApp(): Promise<AppInstance> {
 
 /**
  * 关闭 app 并清理：app 有退出确认 / 多窗口收尾逻辑，`electronApp.close()` 可能一直等不到进程退出，
- * 所以直接在主进程 `app.exit(0)`（跳过 before-quit 拦截），再等进程结束；10 秒内没退出就 SIGKILL。
+ * 所以直接在主进程 `app.exit(0)`（跳过 before-quit 拦截），再等进程结束；10 秒内没退出就 SIGTERM，再 3 秒不退才 SIGKILL。
  * 进程退出后删除这次运行的临时目录（TK-240），不留给下一次运行。
  */
 export async function closeApp(app: AppInstance | undefined): Promise<void> {
@@ -59,7 +78,7 @@ export async function closeApp(app: AppInstance | undefined): Promise<void> {
       })
     ])
     clearTimeout(timer)
-    if (timedOut) proc.kill('SIGKILL')
+    if (timedOut) await terminateProcess(proc) // 先 SIGTERM 给 3 秒正常退出，仍不退才 SIGKILL
   }
   await disposeE2eEnv(app.env)
 }

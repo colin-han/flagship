@@ -14,6 +14,7 @@ import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
 import type { ProjectTerms } from '../crossProject'
 import type { QuestionVersion } from '../discussionLog'
+import type { DiscussionReads } from '../discussionReads'
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
@@ -70,6 +71,11 @@ export interface FlagshipApi {
   listDiscussions(): Promise<Discussion[]>
   /** 讨论问题陈述被改掉的历史版本（TK-131），按版本号升序 */
   discussionQuestionHistory(id: string): Promise<QuestionVersion[]>
+  /** 讨论已读状态快照（TK-306）：讨论 id → 已读到的最新 agent 消息序号；首次读取时按迁移规则初始化 */
+  discussionReads(): Promise<DiscussionReads>
+  /** 标为已读 / 未读；状态变化时推送 boardChanged 给该项目的所有窗口 */
+  discussionMarkRead(id: string): Promise<void>
+  discussionMarkUnread(id: string): Promise<void>
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>

@@ -287,6 +287,10 @@ export type EventKind =
   | 'task_created'
   | 'task_updated'
   | 'task_commented'
+  /** 执行中任务的负责人闲置，app 已催办（TK-308） */
+  | 'task_nudged'
+  /** 催办后仍无进展，已通知 architect（TK-308，时间线告警） */
+  | 'task_stall_escalated'
   | 'merge_requested'
   | 'merge_result'
   | 'session_started'

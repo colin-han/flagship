@@ -174,6 +174,21 @@ describe('task-manager 调度静默（TK-139）', () => {
   })
 })
 
+describe('任务停摆防护的提示词（TK-308）', () => {
+  it('worker / common：结束本轮前自查；architect：全局暂停改 blocked；task-manager：走查看闲置负责人', () => {
+    const worker = renderPrompt('worker-1', vars)
+    expect(worker).toContain('结束本轮前自查')
+    expect(worker).toContain('status="blocked"')
+    expect(worker).toContain('notBefore')
+    expect(worker).toContain('闲置 15 分钟')
+    const architect = renderPrompt('architect', vars)
+    expect(architect).toContain('全局暂停某类操作')
+    expect(architect).toContain('停摆')
+    const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
+    expect(tm).toContain('执行中但负责人闲置')
+  })
+})
+
 describe('triage 区分看板查询与业务问题（TK-300）', () => {
   it('看板查询只限看板对象；产品自身对象 / 调查类问题转 architect，附反例', () => {
     const out = renderPrompt('triage', vars)
