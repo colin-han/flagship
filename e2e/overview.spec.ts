@@ -148,6 +148,17 @@ test('点击条目：对应主窗口打开详情，总览窗口保持打开', as
   await overview.screenshot({ path: screenshotPath('52-overview-window-after-jump') })
 })
 
+test('键盘 Enter 点击项目标题（运行中）：聚焦已有的项目窗口，不新开项目窗口（TK-311）', async () => {
+  // 只数项目窗口（非总览）：总览窗口是否保持打开不在本任务验收范围（见 TK-312）
+  const projectWindows = (): number => app.electronApp.windows().filter((w) => !w.url().endsWith('#overview')).length
+  const title = overview.locator('[data-testid="overview-project-kappa"] [data-testid="overview-project-title"]')
+  await expect(title).toHaveAttribute('title', '打开 / 切换到项目窗口')
+  await title.focus()
+  await overview.keyboard.press('Enter')
+  await expect.poll(projectWindows, { timeout: 5_000 }).toBe(1)
+  await app.window.screenshot({ path: screenshotPath('56-overview-title-running') })
+})
+
 test('关闭总览窗口后可再次打开', async () => {
   await overview.close()
   await expect.poll(() => app.electronApp.windows().length).toBe(1)

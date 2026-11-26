@@ -228,10 +228,14 @@ export class ProjectLifecycleService {
   }
 
   /** 打开后台运行中的项目（Dock / 应用菜单、总览）：已有窗口则聚焦，否则新开一个窗口挂回。 */
+  /**
+   * 打开 / 切换到项目窗口（总览标题点击、后台「打开」，TK-311）：有窗口 → 聚焦最近聚焦的那个（最小化的会还原）；
+   * 没有窗口 → 新开窗口挂回（后台项目会话不重启）或打开（已关闭项目）。
+   */
   async reopenProject(slug: string): Promise<void> {
     validateSlug(slug)
     const host = this.h.deps.host
-    const open = this.h.windowsOf(slug).find((id) => host.exists(id))
+    const open = this.h.windowState.mostRecentlyFocused(this.h.windowsOf(slug).filter((id) => host.exists(id)))
     if (open !== undefined) {
       host.focus(open)
       return

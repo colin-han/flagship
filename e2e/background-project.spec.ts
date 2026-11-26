@@ -77,9 +77,9 @@ test('项目窗口都关了时关闭总览等同 Cmd+Q：弹退出确认，取�
   await expect(overview.locator('[data-testid="overview-background-kappa"]')).toBeVisible()
 })
 
-test('「打开」：新开窗口直接挂回后台项目', async () => {
+test('点击后台项目的名字（或「打开」）：新开窗口直接挂回后台项目', async () => {
   const opened = app.electronApp.waitForEvent('window')
-  await overview.locator('[data-testid="overview-open-kappa"]').click()
+  await overview.locator('[data-testid="overview-background-kappa"] [data-testid="overview-project-title"]').click()
   const main = await opened
   await expect(main.locator('[data-testid="project-switch"]')).toContainText('Kappa', { timeout: 30_000 })
   await expect(overview.locator('[data-testid="overview-background"]')).toHaveCount(0)
@@ -102,4 +102,13 @@ test('还有项目窗口时关闭总览只关它自己；「彻底关闭」停�
   await expect(overview.locator('[data-testid="overview-background"]')).toHaveCount(0, { timeout: 30_000 })
   await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('已关闭')
   await overview.screenshot({ path: screenshotPath('62-overview-background-stopped') })
+})
+
+test('点击已关闭项目的标题：从总览新开窗口打开该项目（TK-311）', async () => {
+  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('已关闭')
+  const opened = app.electronApp.waitForEvent('window')
+  await overview.locator('[data-testid="overview-project-kappa"] [data-testid="overview-project-title"]').click()
+  const main = await opened
+  await expect(main.locator('[data-testid="project-switch"]')).toContainText('Kappa', { timeout: 30_000 })
+  await main.screenshot({ path: screenshotPath('63-overview-title-closed-opened') })
 })

@@ -2138,6 +2138,18 @@ describe('关窗后项目在后台继续运行（D-57 / TK-303）', () => {
     expect(nextWindow).toBe(10)
   })
 
+  it('reopenProject：同一项目有多个窗口时聚焦最近聚焦的那个，不新开窗口（TK-311）', async () => {
+    await controller.openProject(1, 'alpha')
+    controller.bindings.set(2, 'alpha') // 同一项目的第二个窗口（模拟：窗口恢复 / 绑定到已打开项目）
+    expect(controller.windowsOf('alpha')).toEqual([1, 2])
+    controller.noteWindowFocus(2)
+    controller.noteWindowFocus(1) // 1 最近获得焦点
+    focused = []
+    await controller.reopenProject('alpha')
+    expect(focused).toEqual([1])
+    expect(nextWindow).toBe(10)
+  })
+
   it('停止项目并关闭窗口：有忙碌 agent 时确认；确认后停止全部 agent、停用项目、关闭窗口', async () => {
     const closed: number[] = []
     host.closeWindow = (id) => void closed.push(id)
