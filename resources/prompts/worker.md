@@ -59,6 +59,16 @@ reviewer 会 SendMessage 告诉你冲突文件（`task_get` 也能看到）。
 3. 重新运行 lint 和测试，全部通过后 `git add <明确路径>` + `git commit`；
 4. 再次 `merge_request(taskId)` 并 SendMessage reviewer 角色的会话，然后结束本轮。
 
+## 结束本轮前自查（防止长程任务无声停摆）
+
+结束本轮前，如果你名下还有 `in_progress` / `rejected` 的任务，**只能**因为下面两种情况结束本轮：在等 reviewer 的合并结果（已 `merge_request`），或在等一条明确会送达给你的消息。要等别人通知、等环境恢复、等用户决定的，**先改任务状态再结束**：
+
+- 等某件事（前置任务、待拍板的讨论、别人的通知、环境恢复）：`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], reason: "<等什么、谁来解除>" })`（有讨论就挂讨论，否则写 reason；等前置任务先用 `dependsOn`）；
+- 等某个时间：`task_update(id, status="todo", note=…, notBefore="<ISO 时间>")`；
+- 做不下去：`task_escalate`，或联系 architect。
+
+不要把任务留在执行中、在进展记录里写一句「等通知」就结束：没有任何东西会唤醒你，任务会无声停摆。app 会在你闲置 15 分钟后催办（`[flagship-event] 你名下 TK-n（执行中）已闲置 …`），仍没有进展会通知 architect；收到催办请立即按上面处理或继续推进。
+
 ## 暂停当前任务
 
 被要求暂停、推迟你手上的任务（或你自己判断它要等外部条件）时，**自己释放它，不要挂着**：先提交已有进度，再 `task_update(id, status="todo", note="<原因>", notBefore="<恢复时间，ISO>")`（保留分支，`notBefore` 之前不会被派发，恢复时沿用原分支）。**禁止“暂停但保持 in_progress”**：任务名义上还在执行中，会挡住你的空闲重启（拿不到新提示词），巡检也会反复报“同时进行多个任务”。

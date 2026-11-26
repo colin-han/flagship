@@ -31,7 +31,7 @@ export type EventLevel = 'error' | 'warn'
 export interface EventLevelInfo {
   level: EventLevel
   /** 摘要里的来源分类 */
-  category: 'error' | 'merge_rejected' | 'undelivered'
+  category: 'error' | 'merge_rejected' | 'undelivered' | 'task_stalled'
   /** 摘要里的具体来源：错误类别 / 任务号 / 输入编号 */
   detail: string
 }
@@ -134,6 +134,9 @@ export function classifyEvents(events: readonly FlagshipEvent[]): Map<number, Ev
     } else if (e.kind === 'error') {
       if (HARMLESS_ERROR.test(e.text)) continue
       out.set(e.seq, { level: 'error', category: 'error', detail: errorLabel(e) })
+    } else if (e.kind === 'task_stall_escalated') {
+      // 负责人闲置、催办后仍无进展（TK-308）：警示，但不算错误
+      out.set(e.seq, { level: 'warn', category: 'task_stalled', detail: e.ref ?? '?' })
     } else if (e.kind === 'session_env_mismatch') {
       out.set(e.seq, { level: 'error', category: 'error', detail: errorLabel(e) })
     }
@@ -273,6 +276,8 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   if (rej.length > 0) segments.push(`⚠ 连续打回 ${rej.length}（${listCapped(uniq(rej.map((f) => f.detail)))}）`)
   const und = flagged.filter((f) => f.category === 'undelivered')
   if (und.length > 0) segments.push(`⚠ 未送达 ${und.length}（${listCapped(uniq(und.map((f) => f.detail)))}）`)
+  const stalled = flagged.filter((f) => f.category === 'task_stalled')
+  if (stalled.length > 0) segments.push(`⚠ 任务停摆 ${stalled.length}（${listCapped(uniq(stalled.map((f) => f.detail)))}）`)
   const severity: EventLevel | undefined = errs.length > 0 ? 'error' : flagged.length > 0 ? 'warn' : undefined
 
   return {

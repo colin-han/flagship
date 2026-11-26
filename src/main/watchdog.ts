@@ -1,5 +1,6 @@
 import type { Discussion, LongRunningCmd, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
+import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
@@ -76,6 +77,14 @@ export interface WatchdogDeps {
   branchCommitAt?: (slug: string, branch: string) => Promise<number | undefined>
   /** 向项目的 task-manager 注入一条事件（疑似僵尸任务提示）；没有 task-manager 时忽略 */
   notifyTaskManager?: (slug: string, key: string, text: string) => void
+  /** 向某会话注入一条事件并在它休眠时唤醒（TK-308 闲置负责人催办）；没有则不催办 */
+  nudgeSession?: (slug: string, sessionName: string, key: string, text: string) => void
+  /** 向项目的 architect 注入一条事件（TK-308 停摆升级） */
+  notifyArchitect?: (slug: string, key: string, text: string) => void
+  /** 该会话排队中、还没写出的注入数（TK-308：有待投递的消息说明它马上有活，不催办） */
+  pendingInjections?: (slug: string, sessionName: string) => number
+  /** 写时间线事件（TK-308：task_nudged / task_stall_escalated） */
+  recordEvent?: (slug: string, e: { kind: 'task_nudged' | 'task_stall_escalated'; actor: string; text: string; ref: string }) => void
   /** 唤醒会话（TK-275）：经 app 的统一唤醒入口——所属账号限额期间会被跳过，并登记为重置后唤醒；返回是否触发了唤醒 */
   wakeSession?: (slug: string, sessionName: string) => boolean
   /** 会话所属账号当前限额的提示（如「限额中，15:30 重置」）；没有限额返回 undefined */
@@ -165,6 +174,10 @@ export class Watchdog {
   private readonly answeredReminded = new Set<string>()
   /** 已向 task-manager 提示过的疑似僵尸任务（slug:id → 时间）：6 小时内不重复；不再疑似后清除 */
   private readonly zombieNotified = new Map<string, number>()
+  /** 会话开始闲置 / 休眠的时间（slug:会话名）：忙碌时清除（TK-308） */
+  private readonly idleSince = new Map<string, number>()
+  /** 已催办过的任务（slug:任务号）：催办时间、当时任务的 updatedAt（变了 = 任务有更新，清零）、是否已升级（TK-308） */
+  private readonly idleNudged = new Map<string, { at: number; taskUpdatedAt: string; escalated: boolean }>()
   /** 检测到的系统休眠区间 [起, 止]（墙钟毫秒，已合并重叠）：所有“已持续多久”的判断都从中扣除，休眠不算时长（TK-256）。 */
   private sleeps: Array<[number, number]> = []
   private lastTickAt: number | undefined
@@ -364,6 +377,9 @@ export class Watchdog {
     // 3b. 疑似僵尸任务（TK-146）：只通知 task-manager，不改状态
     await this.checkZombies(p, tasks, status, now)
 
+    // 3c. 执行中任务的负责人闲置 / 休眠：催办，仍无进展再通知 architect（TK-308）
+    this.checkIdleOwners(p, tasks, now)
+
     // 4. review：分支已合入主工作分支（reviewer 漏记 merge_result），或久未出合并结果
     const mergedInReview = new Set<string>()
     for (const x of tasks) {
@@ -462,6 +478,59 @@ export class Watchdog {
       this.zombieNotified.set(key, now)
       this.deps.notifyTaskManager(p.slug, `zombie:${s.task.id}:${now}`, zombieMessage(s))
     }
+  }
+
+  /**
+   * 执行中（in_progress / rejected）任务的负责人闲置或休眠 ≥ 15 分钟、任务这段时间没有更新、也没有待投递给它的注入：
+   * 第一次唤醒并注入催办；催办后再过 30 分钟没有变化，通知 architect 并写一条事件（同一轮停摆只升级一次）。
+   * 负责人忙碌、任务有更新、任务不再执行中都会清零；所属账号限额期间不触发。时长扣除系统休眠。
+   */
+  private checkIdleOwners(p: WatchdogProject, tasks: readonly Task[], now: number): void {
+    const d = this.deps
+    if (!d.nudgeSession) return
+    const statusOf = new Map(p.sessions.map((s) => [s.name, s.status]))
+    for (const s of p.sessions) {
+      const k = `${p.slug}:${s.name}`
+      if (s.status === 'idle' || s.status === 'dormant') {
+        if (!this.idleSince.has(k)) this.idleSince.set(k, now)
+      } else if (s.status === 'busy' || s.status === 'waiting') this.idleSince.delete(k)
+    }
+    const live = new Set<string>()
+    for (const x of tasks) {
+      if ((x.status !== 'in_progress' && x.status !== 'rejected') || !x.assignee) continue
+      const key = `${p.slug}:${x.id}`
+      const st = statusOf.get(x.assignee)
+      if (st === 'busy' || st === 'waiting') continue // 负责人在干活：清零（不加入 live）
+      if (st !== 'idle' && st !== 'dormant') {
+        if (this.idleNudged.has(key)) live.add(key) // starting 等过渡状态：保留已催办的记录
+        continue
+      }
+      live.add(key)
+      if (d.quotaWait?.(p.slug, x.assignee)) continue
+      if ((d.pendingInjections?.(p.slug, x.assignee) ?? 0) > 0) continue
+      const nudged = this.idleNudged.get(key)
+      if (nudged && nudged.taskUpdatedAt !== x.updatedAt) {
+        this.idleNudged.delete(key) // 任务有更新：清零，重新计时
+        live.delete(key)
+        continue
+      }
+      if (!nudged) {
+        const updated = Date.parse(x.updatedAt)
+        const since = Math.max(this.idleSince.get(`${p.slug}:${x.assignee}`) ?? now, Number.isFinite(updated) ? updated : 0)
+        const idleMs = this.awake(since, now)
+        if (idleMs < IDLE_NUDGE_MS) continue
+        const minutes = Math.floor(idleMs / MIN)
+        this.idleNudged.set(key, { at: now, taskUpdatedAt: x.updatedAt, escalated: false })
+        d.nudgeSession(p.slug, x.assignee, `idle-nudge:${x.id}:${now}`, nudgeMessage(x, minutes))
+        d.recordEvent?.(p.slug, { kind: 'task_nudged', actor: WATCHDOG_ACTOR, ref: x.id, text: `${x.id} 的负责人 ${x.assignee} 已闲置 ${minutes} 分钟，已催办` })
+      } else if (!nudged.escalated && this.awake(nudged.at, now) >= IDLE_ESCALATE_MS) {
+        nudged.escalated = true
+        const minutes = Math.floor((IDLE_NUDGE_MS + this.awake(nudged.at, now)) / MIN)
+        d.notifyArchitect?.(p.slug, `idle-escalate:${x.id}:${now}`, escalateMessage(x, x.assignee, minutes))
+        d.recordEvent?.(p.slug, { kind: 'task_stall_escalated', actor: WATCHDOG_ACTOR, ref: x.id, text: `${x.id} 停摆：负责人 ${x.assignee} 催办后仍无进展，已通知 architect` })
+      }
+    }
+    for (const k of [...this.idleNudged.keys()]) if (k.startsWith(`${p.slug}:`) && !live.has(k)) this.idleNudged.delete(k)
   }
 
   private async checkMcp(t: WatchdogThresholds): Promise<boolean> {

@@ -33,6 +33,8 @@ const KIND_CATEGORY: Partial<Record<EventKind, EventCategory>> = {
   task_updated: 'task',
   task_commented: 'task',
   task_review: 'task',
+  task_nudged: 'task',
+  task_stall_escalated: 'alert',
   discussion_created: 'discussion',
   discussion_replied: 'discussion',
   discussion_status: 'discussion',
