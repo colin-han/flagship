@@ -4,6 +4,8 @@ import type { TaskLevel } from '@shared/dispatchRules'
 import { splitSchedulerBody, type SchedulerUpdateInput } from '@shared/scheduler'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useStore } from '../store'
+import { schedulerOwner } from '@shared/createdTasks'
+import { CreatedTasksSection } from './CreatedTasksSection'
 import { displayStatus, stageLabel } from '../taskDisplay'
 import { cronFormatProblem, cronToText, lastRunSummary, nextRunText, parseRunLog, relativeToNow, RUN_KIND_LABEL, RUN_LOG_VISIBLE, schedulerBadge } from '../schedulerLogic'
 import { formatNotBefore } from '../taskDisplay'
@@ -352,6 +354,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
             {msg ? <div className="hint">{msg}</div> : null}
             {error ? <div className="composer-error">{error}</div> : null}
           </section>
+          <CreatedTasksSection owners={[schedulerOwner(sc.id)]} testId="scheduler-created-tasks" />
         </div>
       ) : null}
       {tab === 'trigger' && !sc.archived ? <TriggerSection sc={sc} /> : null}
