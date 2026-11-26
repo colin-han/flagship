@@ -721,6 +721,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .pin-btn.on { opacity: 1; filter: none; }
 .pin-btn:hover { background: var(--bg-active); opacity: 1; }
 .pin-btn.head { width: auto; padding: 0 8px; height: 24px; opacity: 1; font-size: 12px; color: var(--text); border: 1px solid var(--border); }
+.unread-dot { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.discussion-item.unread .item-text { font-weight: 700; }
 .discussion-item.pinned { border-left-color: var(--accent); }
 
 /* 项目图标：仓库文件（TK-99）——按圆角方块裁切，保留透明背景 */

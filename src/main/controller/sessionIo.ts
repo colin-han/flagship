@@ -3,12 +3,14 @@ import type { SessionAction } from '../../shared/ipc'
 import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, SessionRuntime, Task } from '../../shared/types'
 
 import type { QuestionVersion } from '../../shared/discussionLog'
+import type { DiscussionReads } from '../../shared/discussionReads'
+import { IPC_PUSH } from '../../shared/ipc'
 import { USER, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'requireBound' | 'requireSessionName'>
+export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName'>
 
 /** 窗口会话 / PTY / 干预 / 事件 / 讨论的界面 IPC 操作 */
 export class SessionIoService {
@@ -115,6 +117,21 @@ export class SessionIoService {
     const ctx = this.h.requireBound(windowId)
     const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
     ctx.bridge.discussionReplied(d, body)
+  }
+
+  /** 讨论已读状态快照（TK-306）。 */
+  async discussionReads(windowId: WindowId): Promise<DiscussionReads> {
+    return this.h.requireBound(windowId).board.discussionReads()
+  }
+
+  async discussionMarkRead(windowId: WindowId, id: string): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    if (await ctx.board.markDiscussionRead(id)) this.h.pushProject(ctx.cfg.slug, IPC_PUSH.boardChanged)
+  }
+
+  async discussionMarkUnread(windowId: WindowId, id: string): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    if (await ctx.board.markDiscussionUnread(id)) this.h.pushProject(ctx.cfg.slug, IPC_PUSH.boardChanged)
   }
 
   async setDiscussionPinned(windowId: WindowId, id: string, pinned: boolean): Promise<void> {

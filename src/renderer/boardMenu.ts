@@ -12,6 +12,8 @@ export type BoardMenuAction =
   | { type: 'pin'; id: string; pinned: boolean }
   | { type: 'set-status'; id: string; status: DiscussionStatus }
   | { type: 'unblock'; id: string }
+  /** 讨论标为已读 / 未读（TK-306） */
+  | { type: 'mark-read'; id: string; read: boolean }
   /** 把一段文字引用进回复框 / 留言框（草稿里追加 `> ` 引用） */
   | { type: 'quote'; text: string }
   | { type: 'history' }
@@ -73,11 +75,13 @@ export function copyValueItems(label: string, value: string): BoardMenuItem[] {
   return [{ key: 'copy-value', label: `拷贝${label}`, action: { type: 'copy', text: value } }]
 }
 
-/** 右栏讨论行：打开、Pin / 取消 Pin、改状态（当前状态不列）、拷贝编号。 */
-export function discussionRowItems(d: Pick<Discussion, 'id' | 'status' | 'pinned'>): BoardMenuItem[] {
+/** 右栏讨论行：打开、Pin / 取消 Pin、标为已读 / 未读（传入已读信息时）、改状态（当前状态不列）、拷贝编号。 */
+export function discussionRowItems(d: Pick<Discussion, 'id' | 'status' | 'pinned'>, read?: { hasAgentMessage: boolean; unread: boolean }): BoardMenuItem[] {
   return [
     { key: 'open', label: '打开', action: { type: 'open', ref: d.id } },
     { key: 'pin', label: d.pinned ? '取消 Pin' : 'Pin（置顶，不归档）', action: { type: 'pin', id: d.id, pinned: d.pinned !== true } },
+    // 已读状态（TK-306）：有 agent 消息才有意义；未读时给「标为已读」，已读时给「标为未读」
+    ...(read?.hasAgentMessage ? [{ key: 'mark-read', label: read.unread ? '标为已读' : '标为未读', action: { type: 'mark-read', id: d.id, read: read.unread } satisfies BoardMenuAction }] : []),
     ...DISCUSSION_STATUSES.filter(([s]) => s !== d.status).map(([s, label], i): BoardMenuItem => ({ key: `status-${s}`, label: `改状态：${label}`, action: { type: 'set-status', id: d.id, status: s }, ...(i === 0 ? { separator: true } : {}) })),
     { key: 'copy-id', label: '拷贝编号', action: { type: 'copy', text: d.id }, separator: true }
   ]
