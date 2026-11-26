@@ -323,7 +323,6 @@ button, select, textarea { font: inherit; color: inherit; }
 /* 停滞与异常（A3） */
 
 
-.badge.badge-warn { background: var(--orange); color: #1a1205; }
 .badge.badge-dormant { background: var(--border, #555); color: var(--muted, #ccc); margin-left: 6px; }
 
 /* 新版本横幅（A1） */
