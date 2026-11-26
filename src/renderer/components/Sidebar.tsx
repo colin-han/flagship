@@ -30,9 +30,7 @@ import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { PopMenu } from './PopMenu'
 import { sessionDetailSections } from '../workerForm'
-import { countAbnormalSessions } from '../attention'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
-import { countNeedsUser } from '../storeLogic'
 import { progressText } from '../restartDialogLogic'
 import { isEmptyDraft } from '../mainDraft'
 import { Who, useLabel } from '../useNames'
@@ -716,7 +714,6 @@ export function Sidebar(): React.JSX.Element {
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
   const sessions = useStore((s) => s.sessions)
-  const discussions = useStore((s) => s.discussions)
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
   const switchProject = useStore((s) => s.switchProject)
@@ -739,8 +736,6 @@ export function Sidebar(): React.JSX.Element {
   const numbers = projectNumbers(orderStartedProjects(startedProjects, projects))
   const switchHint = projectSwitchHintKeys(numbers, currentSlug, isMacPlatform())
   const hasMainDraft = useStore((s) => !isEmptyDraft(s.mainDrafts[s.currentSlug ?? '']))
-  const needsUser = countNeedsUser(discussions)
-  const abnormal = countAbnormalSessions(sessions)
   const [width, setWidth] = useState(() => loadSidebarWidth(localStorage))
   const [resizing, setResizing] = useState(false)
   const asideRef = useRef<HTMLElement>(null)
@@ -899,16 +894,6 @@ export function Sidebar(): React.JSX.Element {
                 </div>
               </div>
               <KbdHint keys={shortcutKeys('focusMain')} className="kbd-hint-row" />
-              {abnormal > 0 ? (
-                <span className="badge badge-warn" title="异常会话数（失败、离线或环境异常）" data-testid="abnormal-badge">
-                  {abnormal}
-                </span>
-              ) : null}
-              {needsUser > 0 ? (
-                <span className="badge" title="待你决策的讨论">
-                  {needsUser}
-                </span>
-              ) : null}
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
             <MonitorGroup slug={currentSlug} />
