@@ -292,6 +292,19 @@ export class AppController {
         const ctx = this.contexts.get(slug)
         return ctx ? this.injection.wakeSession(ctx, name) : false
       },
+      nudgeSession: (slug, name, key, text) => {
+        const ctx = this.contexts.get(slug)
+        if (!ctx) return
+        this.injection.wakeSession(ctx, name)
+        this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
+      },
+      notifyArchitect: (slug, key, text) => {
+        const ctx = this.contexts.get(slug)
+        const a = ctx?.sessionNames.architect
+        if (ctx && a) this.injection.injectorFor(ctx, a).enqueueOnce(key, text)
+      },
+      pendingInjections: (slug, name) => this.contexts.get(slug)?.injectors.get(name)?.pending ?? 0,
+      recordEvent: (slug, e) => void this.contexts.get(slug)?.events.append(e).catch((err: unknown) => console.error('[巡检] 写事件失败：', errMsg(err))),
       quotaWait: (slug, name) => {
         const ctx = this.contexts.get(slug)
         const role = ctx?.sessions.list().find((r) => r.name === name)?.role

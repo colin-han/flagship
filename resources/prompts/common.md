@@ -103,6 +103,7 @@
   H 档 worker 做 1–2 级，M 做 2–4 级，L 做 4–5 级（硬边界，不借用）。**用户在等的改动直接定为 P0**（没有单独的快速通道）。
 
 - **任何工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并，二者不建任务；task-manager 只在"指令明确的小任务"时直接建）。
+- **结束本轮前自查**：名下有 `in_progress` 任务时，只能因为在等 merge 结果或明确会送达的消息而结束本轮；要等别人通知、环境恢复、用户决定的，先 `blocked` + `waitFor`（有讨论挂讨论，否则写 reason），等时间的用 `todo + notBefore`，再结束。app 会对闲置 15 分钟的负责人催办，仍无进展则通知 architect。
 - 任务状态：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，界面显示"执行中"，worker 用 `task_claim` 确认接受）；被打回：`review → rejected → in_progress → review`。
 - **没有代码改动、没有任务分支提交的任务**（如发布、数据导入）做完后用 `task_update(id, status="done")` 直接关闭；曾提交过合并请求（进入过 review）的任务不能标 done，有代码改动的任务一律走 `merge_request`。
 - 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。

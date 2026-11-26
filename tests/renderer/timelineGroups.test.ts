@@ -317,3 +317,16 @@ describe('派单事件按普通事件折叠显示（D-32 / TK-204）', () => {
     expect(classifyEvents(events).has(dispatch.seq)).toBe(false)
   })
 })
+
+describe('任务停摆告警（TK-308）', () => {
+  it('task_stall_escalated 是 warn：摘要标出任务号；task_nudged 只是普通任务事件', () => {
+    reset()
+    const events = [ev('task_nudged', 'TK-1 已催办', 'TK-1'), ev('task_stall_escalated', 'TK-1 停摆', 'TK-1')]
+    const levels = classifyEvents(events)
+    expect(levels.get(1)).toBeUndefined()
+    expect(levels.get(2)).toMatchObject({ level: 'warn', category: 'task_stalled', detail: 'TK-1' })
+    const s = summarizeGroup(events, levels)
+    expect(s.severity).toBe('warn')
+    expect(s.segments.join(' ')).toContain('任务停摆 1（TK-1）')
+  })
+})
