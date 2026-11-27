@@ -2150,6 +2150,43 @@ describe('关窗后项目在后台继续运行（D-57 / TK-303）', () => {
     expect(nextWindow).toBe(10)
   })
 
+  describe('后台项目无事可做自动关闭（TK-331）', () => {
+    let idleClock = manualClock()
+    const makeIdle = (): AppController => {
+      idleClock = manualClock()
+      return makeController({ backgroundIdleClock: { setTimer: idleClock.setTimer, clearTimer: idleClock.clearTimer, graceMs: 60_000 } })
+    }
+
+    it('关窗后无任务 / scheduler / Monitor、会话都不忙：宽限期后自动关闭，时间线留事件', async () => {
+      controller.dispose()
+      controller = makeIdle()
+      await controller.openProject(1, 'alpha')
+      const ctx = controller.contexts.get('alpha')
+      controller.windowClosed(1)
+      await waitFor(() => expect(idleClock.pending()).toBeGreaterThan(0))
+      expect(controller.backgroundProjects()).toEqual(['alpha'])
+      idleClock.advance(60_000)
+      await waitFor(() => expect(controller.contexts.has('alpha')).toBe(false))
+      expect(stopped.length).toBeGreaterThan(0)
+      const events = await ctx?.events.list()
+      expect(events?.some((e) => e.text.includes('在后台已无任务、scheduler、Monitor，已自动关闭'))).toBe(true)
+    })
+
+    it('宽限期内出现新任务：不关闭', async () => {
+      controller.dispose()
+      controller = makeIdle()
+      await controller.openProject(1, 'alpha')
+      const ctx = controller.contexts.get('alpha')
+      controller.windowClosed(1)
+      await waitFor(() => expect(idleClock.pending()).toBeGreaterThan(0))
+      await ctx?.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+      idleClock.advance(60_000)
+      await new Promise((r) => setImmediate(r))
+      expect(controller.contexts.has('alpha')).toBe(true)
+      expect(stopped).toEqual([])
+    })
+  })
+
   it('停止项目并关闭窗口：有忙碌 agent 时确认；确认后停止全部 agent、停用项目、关闭窗口', async () => {
     const closed: number[] = []
     host.closeWindow = (id) => void closed.push(id)

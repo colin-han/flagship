@@ -93,6 +93,8 @@ export function App(): React.JSX.Element {
   useGlobalShortcuts()
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
+  // 全局设置页占满中栏与右栏（TK-327）：讨论 / 任务 / Git 与设置无关，隐藏后内容区放得下键值表格
+  const settingsOpen = useStore((s) => s.settingsOpen)
   const themeStyle = useMemo(() => {
     const cur = projects.find((p) => p.slug === currentSlug)
     return cur ? ({ '--project-color': themeColorOf(cur, projects) } as React.CSSProperties) : undefined
@@ -123,10 +125,12 @@ export function App(): React.JSX.Element {
         <main className="center">
           <Center />
         </main>
-        <aside className="board-slot" data-testid="board-slot">
-          <RightPanel />
-          <DetailDrawer />
-        </aside>
+        {settingsOpen ? null : (
+          <aside className="board-slot" data-testid="board-slot">
+            <RightPanel />
+            <DetailDrawer />
+          </aside>
+        )}
       </div>
     </div>
   )

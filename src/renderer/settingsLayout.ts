@@ -59,13 +59,13 @@ const THRESHOLD_ITEMS: SettingItem[] = WATCHDOG_FIELDS.map((w) => ({
 export const ITEMS: readonly SettingItem[] = [
   { id: 'notifications', section: 'general', label: '系统通知', hint: '待回复讨论、合并失败、会话异常时发 macOS 通知', fields: ['notifications'], keys: ['notifications'] },
   { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时保持唤醒（合盖休眠无法阻止；左栏底部显示 ☕）', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
-  { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '暂停到这么久之后才开始的任务，不计入未完成；留空 = 2', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
-  { id: 'theme', section: 'general', label: '主题', hint: '当前跟随系统，暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
+  { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '暂停到这么久之后才开始的任务，不计入未完成', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
+  { id: 'theme', section: 'general', label: '主题', hint: '暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
 
-  { id: 'defaultModel', section: 'models', tab: 'profile', label: '默认模型', hint: '新增 worker 时预选', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
+  { id: 'defaultModel', section: 'sessions', label: '默认模型', hint: '新增 worker、或会话不绑 Profile 槽位（写死模型）时预选的模型；与 Model Profile 无关', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
   { id: 'modelProfiles', section: 'models', tab: 'profile', label: '模型 Profile', hint: '全局多组模型配置，项目引用后一键切换多会话模型；会话可绑定槽位或写死模型', fields: [], keys: ['modelProfiles'], words: ['模型 Profile', '槽位', '切换模型', 'worker-high', '跟随'] },
-  { id: 'modelProviders', section: 'models', tab: 'provider', label: 'Model Provider', hint: '每个 provider 一张卡片：端点与模型映射、密钥、测试连接、context 上限与价格；新增 / 修改 worker 时选用，可套用智谱 GLM 模板', fields: [], keys: ['modelProviders'], words: ['provider', '供应商', 'profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
-  { id: 'secrets', section: 'models', tab: 'provider', label: '密钥状态', hint: 'token 类变量加密存入系统钥匙串，界面不回显', fields: [], keys: ['secretKeys', 'safeStorage'], words: ['token', 'key', '钥匙串', 'API'] },
+  { id: 'modelProviders', section: 'models', tab: 'provider', label: 'Model Provider', hint: '每个 provider 一张卡片：状态与引用方、端点与模型映射、密钥、测试连接、context 上限与价格；可套用智谱 GLM 模板', fields: [], keys: ['modelProviders'], words: ['provider', '供应商', 'profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
+  { id: 'secrets', section: 'models', tab: 'provider', label: '密钥', hint: 'token 类变量在 provider 卡片里逐个粘贴，加密存入系统钥匙串，界面不回显', fields: [], keys: ['secretKeys', 'safeStorage'], words: ['token', 'key', '钥匙串', 'API'] },
   { id: 'coserImport', section: 'models', tab: 'provider', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
   { id: 'modelLimits', section: 'models', tab: 'provider', label: 'context 上限与价格', hint: '在各 Model Provider 卡片里按模型编辑，一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },
 
@@ -74,14 +74,14 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'disabledPlugins', section: 'sessions', label: '会话禁用的插件', hint: '一行一个 name@marketplace；只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；清空 = 不禁用任何插件', fields: ['disabledPlugins'], keys: ['disabledSessionPlugins'], words: ['plugin'] },
   { id: 'claudePath', section: 'sessions', label: 'claude 路径', hint: '留空 = 自动查找', fields: ['claudePath'], keys: ['claudePath'], words: ['可执行文件'] },
 
-  { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭；留空 = 30', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
+  { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
   { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、集成目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
   ...THRESHOLD_ITEMS,
 
   { id: 'autoUpdate', section: 'release', label: '自动更新', hint: '发布分支前进时自动构建、安装并重启', fields: ['autoUpdate'], keys: ['autoUpdate'], words: ['发布', '升级'] },
   { id: 'hotUpdate', section: 'release', label: '只改前端时热更新', hint: '只构建界面、各窗口刷新，不重启 app；含 src/main 等改动仍完整安装', fields: ['hotUpdate'], keys: ['hotUpdate'], words: ['热更新'] },
   { id: 'signing', section: 'release', label: '代码签名', hint: '证书签名的版本更新后不会重新弹权限确认；ad-hoc 签名会', fields: [], keys: ['signing', 'codesign'], words: ['证书', 'ad-hoc', 'adhoc', '钥匙串', '权限', '签名'] },
-  { id: 'selfProject', section: 'release', label: 'app 自身对应的项目', hint: '留空 = flagship', fields: ['selfProject'], keys: ['selfProject'] },
+  { id: 'selfProject', section: 'release', label: 'app 自身对应的项目', hint: '自动更新与一键发布以这个项目为准', fields: ['selfProject'], keys: ['selfProject'] },
   { id: 'releaseBranch', section: 'release', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
 
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
@@ -165,4 +165,15 @@ export function restorePage(read: () => string | null): { section: SectionId; ta
   const section = SECTIONS.find((s) => s.id === sec)?.id ?? SECTIONS[0].id
   const t = MODELS_TABS.find((x) => x.id === tab)?.id ?? 'provider'
   return { section, tab: t }
+}
+
+/** 本页是否有底部保存栏管辖的表单项（模型页、手机远程页的设置都在卡片内保存）。 */
+export function pageHasForm(section: SectionId, items: readonly SettingItem[] = ITEMS): boolean {
+  return items.some((i) => i.section === section && i.fields.length > 0)
+}
+
+/** 保存后需重启 app 才生效的设置项名称（按补丁里的顶层键，经清单换成标签，去重）。 */
+export function restartNeeded(keys: readonly string[], effects: Readonly<Record<string, string>>, items: readonly SettingItem[] = ITEMS): string[] {
+  const labels = keys.filter((k) => effects[k] === 'restart-app').map((k) => items.find((i) => i.keys.includes(k) && i.fields.length > 0)?.label ?? k)
+  return [...new Set(labels)]
 }

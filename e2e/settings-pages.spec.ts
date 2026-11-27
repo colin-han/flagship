@@ -26,10 +26,16 @@ const openSettings = async (): Promise<void> => {
   await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('flagship:push:openSettings'))
 }
 
-test('分页：一次只显示一个分区，导航切页', async () => {
+test('分页：一次只显示一个分区，导航切页；设置页不显示右栏', async () => {
   const page = app.window
   await openSettings()
   await expect(page.locator('.settings-panel')).toBeVisible()
+  // 右栏（讨论 / 任务 / Git）隐藏，内容区占满（TK-327）
+  await expect(page.locator('[data-testid="board-slot"]')).toHaveCount(0)
+  // 说明不再重复「留空 = 2；留空 = 2」
+  await expect(page.locator('[data-setting-id="sleepGuardNotBeforeHours"]')).not.toContainText('留空 = 2；留空 = 2')
+  // 主题是一个（只读的）选择框，而不是一行纯文本
+  await expect(page.locator('[data-setting-id="theme"] select')).toBeDisabled()
   await expect(page.locator('.settings-section')).toHaveCount(1)
   await expect(page.locator('.settings-section h3')).toHaveText('通用')
   await page.screenshot({ path: screenshotPath('70-settings-page-general') })
@@ -65,23 +71,44 @@ test('搜索跨页：结果注明所属页，点击跳到该页', async () => {
   await expect(page.locator('.settings-row', { hasText: 'MCP 端口' })).toBeVisible()
 })
 
-test('模型页：Model Provider 卡片（套用 GLM 模板新增，带 context 与价格）与 Model Profile 标签', async () => {
+test('模型页：Model Provider 卡片（列表在前、新增表单默认收起、键值表格、密钥只出现一处、显示引用方）与 Model Profile 卡片', async () => {
   const page = app.window
   await page.locator('.settings-nav-item', { hasText: '模型' }).click()
   await page.locator('[data-testid="models-tab-provider"]').click()
+  // 首屏是已有 provider（内置只读）；新增表单默认收起；没有「独立保存」标签；本页底部保存栏只说明在卡片内保存
+  await expect(page.locator('[data-testid="provider-card-claude-official"]')).toContainText('内置 · 只读')
+  await expect(page.locator('[data-testid="provider-new-card"]')).toHaveCount(0)
+  await expect(page.getByText('独立保存')).toHaveCount(0)
+  await expect(page.locator('.settings-savebar')).toContainText('在各卡片内保存')
   await page.getByRole('button', { name: /套用 GLM 模板/ }).first().click()
   const card = page.locator('[data-testid="provider-new-card"]')
   await expect(card).toBeVisible()
+  // 设置值是键值表格；密钥变量逐行
+  await expect(card.locator('[data-testid="kv-table"] tbody tr').first().locator('input').first()).toHaveValue('ANTHROPIC_BASE_URL')
+  await expect(card.locator('[data-testid="secret-edit-ANTHROPIC_AUTH_TOKEN"]')).toHaveCount(1)
+  await page.screenshot({ path: screenshotPath('75-settings-provider-new') })
   await card.getByRole('button', { name: '添加 provider' }).click()
   const saved = page.locator('[data-testid="provider-card-glm"]')
   await expect(saved).toBeVisible()
-  await expect(saved.getByText('context 上限与价格')).toBeVisible()
-  await expect(saved.locator('textarea.mono').first()).toHaveValue(/glm-4\.7/)
+  await expect(saved.locator('[data-testid="provider-health"]')).toHaveText('缺少密钥')
+  await expect(saved.locator('[data-testid="provider-usage"]')).toHaveText('未被使用')
+  // 每个密钥只出现一处
+  await expect(page.getByText('ANTHROPIC_AUTH_TOKEN', { exact: true })).toHaveCount(1)
+  await saved.locator('[data-testid="model-limits-glm"] summary').click()
+  await expect(saved.locator('[data-testid="model-limits-glm"] textarea.mono').first()).toHaveValue(/glm-4\.7/)
+  // 编辑：结构化表单在卡片内展开
+  await saved.getByRole('button', { name: '编辑' }).click()
+  await expect(saved.locator('[data-testid="provider-editor-glm"] [data-testid="chip-input"]')).toContainText('ANTHROPIC_API_KEY')
   await page.screenshot({ path: screenshotPath('73-settings-models-provider') })
+  await saved.getByRole('button', { name: '取消' }).click()
   await page.locator('[data-testid="models-tab-profile"]').click()
   await expect(page.locator('[data-testid="model-profiles"]')).toBeVisible()
-  await expect(page.getByText('默认模型').first()).toBeVisible()
+  await expect(page.locator('[data-testid="model-profile-Claude Official"] tr[data-slot="worker-middle"]')).toContainText('M 档 worker')
   await page.screenshot({ path: screenshotPath('74-settings-models-profile') })
+  // 默认模型移到会话页
+  await page.locator('.settings-nav-item', { hasText: '会话' }).click()
+  await expect(page.locator('[data-setting-id="defaultModel"]')).toBeVisible()
+  await page.locator('.settings-nav-item', { hasText: '模型' }).click()
   // 离开再打开：记住在模型页
   await page.getByRole('button', { name: '返回' }).click()
   await openSettings()

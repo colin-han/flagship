@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CoserProfileInfo, SettingEffect, SettingsView } from '@shared/ipc'
-import { GLM_ENDPOINTS, GLM_PROFILE_NAME, glmProfileTemplate, usesGlmModels, withGlmContextWindows, type GlmEndpoint } from '@shared/glmProfile'
+import type { SettingEffect, SettingsView } from '@shared/ipc'
+import { usesGlmModels, withGlmContextWindows } from '@shared/glmProfile'
 import type { CustomModelProvider, ExecStatsView, SettingsPatch } from '@shared/types'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
@@ -9,31 +9,10 @@ import { RemoteSettings } from './RemoteSettings'
 import { ModelProfilesSection } from './ModelProfilesSection'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
-import { ITEMS, MODELS_TABS, SECTIONS, SETTINGS_PAGE_KEY, dirtyFields, dirtySections, isLongHint, matchItemIds, pageLabel, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
-import { buildPatch, connectionResultText, contextModelsToText, EFFECT_LABEL, foreignKeys, isSecretOverwriteError, formOf, mergeScoped, scopedEntries, parseContextModels, parsePrices, parseProfileText, pricesToText, profileToText, secretStatus, secretWrites, splitPastedSecrets, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
-
-function Effect({ kind }: { kind: SettingEffect | undefined }): React.JSX.Element | null {
-  if (!kind) return null
-  return <span className={`tag effect-${kind}`}>{EFFECT_LABEL[kind]}</span>
-}
-
-/** 说明：默认一行，较长时收起并可展开。 */
-function Hint({ text }: { text: string }): React.JSX.Element {
-  const [open, setOpen] = useState(false)
-  const long = isLongHint(text)
-  return (
-    <span className={`hint settings-hint${long && !open ? ' clamp' : ''}`}>
-      {text}
-      {long ? (
-        <button type="button" className="settings-hint-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? '收起' : '展开'}
-        </button>
-      ) : null}
-    </span>
-  )
-}
-
-const metaOf = (id: string): SettingItem => ITEMS.find((i) => i.id === id) ?? { id, section: 'general', label: id, fields: [], keys: [] }
+import { ITEMS, MODELS_TABS, SECTIONS, SETTINGS_PAGE_KEY, dirtyFields, dirtySections, matchItemIds, pageHasForm, pageLabel, restartNeeded, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
+import { buildPatch, formOf, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
+import { Effect, Hint, metaOf } from './settingsParts'
+import { ProviderTab } from './ProviderSettings'
 
 /** 设置项的输入行：标签与说明取自 settingsLayout 的清单，`extra` 补充随当前默认值变化的部分（如“留空 = 30”）。 */
 function Field({ id, effect, error, extra, children }: { id: string; effect?: SettingEffect; error?: string; extra?: string; children: React.ReactNode }): React.JSX.Element {
@@ -67,12 +46,17 @@ function Check({ id, effect, checked, onChange }: { id: string; effect?: Setting
   )
 }
 
-function Note({ id }: { id: string }): React.JSX.Element {
-  const m = metaOf(id)
+/** 主题：目前只跟随系统，给出不可改的选择框，让它看起来是一个设置项而不是一行说明。 */
+function ThemeRow(): React.JSX.Element {
+  const m = metaOf('theme')
   return (
-    <p className="settings-note" data-setting-id={id}>
-      <span className="settings-label">{m.label}</span> <span className="hint">{m.hint}</span>
-    </p>
+    <label className="settings-row" data-setting-id="theme">
+      <span className="settings-label">{m.label}</span>
+      <select value="system" disabled aria-label="主题">
+        <option value="system">跟随系统</option>
+      </select>
+      {m.hint ? <Hint text={m.hint} /> : null}
+    </label>
   )
 }
 
@@ -85,420 +69,6 @@ function SectionBlock({ on, id, children }: { on: readonly SectionId[]; id: Sect
     </section>
   )
 }
-
-/** 表单内的一行（profile 编辑器等自带标签的场景）。 */
-function Row({ label, effect, hint, error, children }: { label: string; effect?: SettingEffect; hint?: string; error?: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <label className="settings-row">
-      <span className="settings-label">
-        {label} <Effect kind={effect} />
-      </span>
-      {children}
-      {hint ? <Hint text={hint} /> : null}
-      {error ? <em className="field-error">{error}</em> : null}
-    </label>
-  )
-}
-
-/** 密钥框（TK-189）：粘贴后加密存入系统钥匙串，界面之后只显示"已设置"，不回显值。 */
-function SecretField({ secretKey, present }: { secretKey: string; present: boolean }): React.JSX.Element {
-  const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
-  const save = async (): Promise<void> => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      await window.flagship.setEnvSecret(secretKey, value)
-      setValue('')
-      setMsg('已加密保存')
-    } catch (e) {
-      setMsg(errMsg(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="row secret-field">
-      <span className="mono">{secretKey}</span>
-      <span className={`tag ${present ? 'tag-ok' : 'tag-missing'}`}>{present ? '已设置' : '未设置'}</span>
-      <input type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} placeholder={present ? '粘贴新值以替换' : '粘贴密钥'} disabled={busy} />
-      <button type="button" className="btn" disabled={busy || value.trim() === ''} onClick={() => void save()}>
-        保存密钥
-      </button>
-      {msg ? <span className="hint">{msg}</span> : null}
-    </div>
-  )
-}
-
-/** 测试连接按钮：用该 profile 的 env 发一次最小请求。 */
-function ConnectionTest({ name }: { name: string }): React.JSX.Element {
-  const [busy, setBusy] = useState(false)
-  const [text, setText] = useState<{ ok: boolean; text: string } | null>(null)
-  const run = async (): Promise<void> => {
-    setBusy(true)
-    setText(null)
-    try {
-      const r = await window.flagship.testProfileConnection(name)
-      setText({ ok: r.ok, text: connectionResultText(r) })
-    } catch (e) {
-      setText({ ok: false, text: errMsg(e) })
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="row">
-      <button type="button" className="btn" disabled={busy} onClick={() => void run()}>
-        {busy ? '测试中…' : '测试连接'}
-      </button>
-      {text ? <span className={text.ok ? 'hint tag-ok' : 'field-error'}>{text.text}</span> : null}
-    </div>
-  )
-}
-
-function ProfileEditor({
-  name,
-  initial,
-  initialName,
-  view,
-  onSave,
-  onDelete
-}: {
-  name: string | null
-  initial: CustomModelProvider
-  /** 新建时预填的名称（套用模板） */
-  initialName?: string
-  view: SettingsView
-  onSave(name: string, p: CustomModelProvider): Promise<void>
-  onDelete?: () => Promise<void>
-}): React.JSX.Element {
-  const [newName, setNewName] = useState(initialName ?? '')
-  const [text, setText] = useState(profileToText(initial))
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  /** 待写入密钥库的值（变量名 → 值）：新建时直接填，或从“密钥变量”框里粘贴的 KEY=value 自动移来；不显示、不存进设置 */
-  const [values, setValues] = useState<Record<string, string>>({})
-  const [notice, setNotice] = useState<string | null>(null)
-  const used = name ? (view.profileUsage[name] ?? []) : []
-  const parsed = parseProfileText(text)
-  const profileForStatus = 'profile' in parsed ? parsed.profile : initial
-
-  const save = async (): Promise<void> => {
-    if (!('profile' in parsed)) {
-      setError(parsed.error)
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      await onSave(name ?? newName.trim(), parsed.profile)
-      // provider 已保存：再把填好的密钥值写进密钥库；失败时 provider 保留，提示在 provider 下重新填写（不显示底层错误）
-      let secretFailed = false
-      for (const [k, v] of secretWrites(parsed.profile.secretKeys, values)) {
-        try {
-          await window.flagship.setEnvSecret(k, v)
-        } catch {
-          secretFailed = true
-        }
-      }
-      setValues({})
-      setNotice(null)
-      if (name === null) {
-        setNewName('')
-        setText(profileToText({ set: {}, clear: [], secretKeys: [] }))
-      }
-      if (secretFailed) setError('密钥未保存，请在 provider 下重新填写')
-    } catch (e) {
-      setError(errMsg(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="profile-editor">
-      {name === null ? (
-        <Row label="新 provider 名称" hint="小写字母开头，仅含小写字母、数字、连字符">
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="例如 my-proxy" disabled={busy} />
-        </Row>
-      ) : (
-        <div className="settings-own-head">
-          <h4 className="mono">{name}</h4>
-          <span className="tag tag-own" title="provider 的保存 / 删除立即写入，不经底部保存栏">独立保存</span>
-        </div>
-      )}
-      <Row label="设置值（每行 KEY=value，只放非敏感值）">
-        <textarea rows={3} value={text.set} onChange={(e) => setText({ ...text, set: e.target.value })} disabled={busy} placeholder="ANTHROPIC_BASE_URL=https://…" />
-      </Row>
-      <Row label="置空变量（每行一个变量名，启动时强制清空）">
-        <textarea rows={2} value={text.clear} onChange={(e) => setText({ ...text, clear: e.target.value })} disabled={busy} placeholder="ANTHROPIC_API_KEY" />
-      </Row>
-      <Row label="密钥变量（每行一个变量名；值加密存入钥匙串，不会存进 settings.json）">
-        <textarea
-          rows={2}
-          value={text.secrets}
-          onChange={(e) => {
-            // 误把 KEY=value 整行粘进来：KEY 留在框里，value 移到下面的密钥值输入框
-            const r = splitPastedSecrets(e.target.value)
-            if (r.moved > 0) {
-              setValues((v) => ({ ...v, ...r.values }))
-              setNotice('已把值移到密钥框，不会显示或存进设置')
-            }
-            setText({ ...text, secrets: r.text })
-          }}
-          disabled={busy}
-          placeholder="ANTHROPIC_AUTH_TOKEN"
-        />
-        {secretStatus(profileForStatus, view.secretKeys).map((s) => (
-          <span key={s.key} className={`tag ${s.present ? 'tag-ok' : 'tag-missing'}`}>
-            {s.key}：{s.present ? '密钥库已配置' : '密钥库缺少'}
-          </span>
-        ))}
-      </Row>
-      {notice ? <div className="hint tag-ok">{notice}</div> : null}
-      {'profile' in parsed
-        ? parsed.profile.secretKeys
-            .filter((k) => name === null || !initial.secretKeys.includes(k))
-            .map((k) => (
-              <div key={k} className="row secret-field">
-                <span className="mono">{k}</span>
-                <span className={`tag ${view.secretKeys.includes(k) ? 'tag-ok' : 'tag-missing'}`}>{view.secretKeys.includes(k) ? '已设置' : '未设置'}</span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={values[k] ?? ''}
-                  onChange={(e) => setValues({ ...values, [k]: e.target.value })}
-                  placeholder={view.secretKeys.includes(k) ? '粘贴新值以替换（留空则不改）' : '粘贴密钥值，保存 provider 时加密存入钥匙串'}
-                  disabled={busy}
-                  aria-label={`${k} 的密钥值`}
-                />
-              </div>
-            ))
-        : null}
-      {name !== null ? initial.secretKeys.map((k) => <SecretField key={k} secretKey={k} present={view.secretKeys.includes(k)} />) : null}
-      {name !== null && initial.set.ANTHROPIC_BASE_URL ? <ConnectionTest name={name} /> : null}
-      {error ? <div className="form-error">{error}</div> : null}
-      <div className="row actions">
-        <button type="button" className="btn primary" disabled={busy || (name === null && newName.trim() === '')} onClick={() => void save()}>
-          {name === null ? '添加 provider' : '保存 provider'}
-        </button>
-        {name !== null && onDelete ? (
-          <button
-            type="button"
-            className="btn danger"
-            disabled={busy || used.length > 0}
-            title={used.length > 0 ? `正被使用：${used.join('、')}` : undefined}
-            onClick={() => {
-              setBusy(true)
-              onDelete()
-                .catch((e: unknown) => setError(errMsg(e)))
-                .finally(() => setBusy(false))
-            }}
-          >
-            删除
-          </button>
-        ) : null}
-        {used.length > 0 ? <span className="hint">使用中：{used.join('、')}</span> : null}
-      </div>
-    </div>
-  )
-}
-
-/** 从 coser 导入 provider（TK-189）：列出 ~/.config/coser/profiles/*.toml，密钥值只写加密密钥库。 */
-function CoserImport({ showEmpty = false }: { showEmpty?: boolean }): React.JSX.Element | null {
-  const [list, setList] = useState<CoserProfileInfo[]>([])
-  const [file, setFile] = useState('')
-  const [name, setName] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  useEffect(() => {
-    window.flagship
-      .listCoserProfiles()
-      .then((l) => {
-        setList(l)
-        setFile((f) => f || (l[0]?.file ?? ''))
-      })
-      .catch(() => setList([]))
-  }, [])
-  if (list.length === 0) {
-    return showEmpty ? (
-      <div className="settings-own coser-import">
-        <h4>从 coser 导入</h4>
-        <p className="hint">没有检测到 ~/.config/coser/profiles 下的配置。</p>
-      </div>
-    ) : null
-  }
-  const picked = list.find((l) => l.file === file)
-  const run = async (overwriteSecrets: boolean): Promise<void> => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      const r = await window.flagship.importCoserProfile(file, { ...(name.trim() ? { name: name.trim() } : {}), overwriteSecrets })
-      setMsg({ ok: true, text: `已导入为 ${r.name}${r.secretKeys.length > 0 ? `，密钥 ${r.secretKeys.join('、')} 已加密保存` : ''}` })
-      setName('')
-    } catch (e) {
-      const m = errMsg(e)
-      if (!overwriteSecrets && isSecretOverwriteError(m) && window.confirm(`${m}\n\n确认用 coser 里的值覆盖密钥库中的同名密钥？`)) {
-        await run(true)
-        return
-      }
-      setMsg({ ok: false, text: m })
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="settings-own coser-import" data-setting-id="coserImport">
-      <div className="settings-own-head">
-        <h4>从 coser 导入</h4>
-        <span className="tag tag-own" title="导入立即写入，不经底部保存栏">独立保存</span>
-      </div>
-      <Hint text={`检测到 ~/.config/coser/profiles 下的配置。导入时非敏感项进 provider；${picked?.secretKeys.length ? picked.secretKeys.join('、') : 'TOKEN / KEY / SECRET 类变量'}的值只加密写入密钥库，不会进设置、日志或界面。`} />
-      <div className="row">
-        <select value={file} onChange={(e) => setFile(e.target.value)} disabled={busy}>
-          {list.map((l) => (
-            <option key={l.file} value={l.file}>
-              {l.file}
-              {l.baseUrl ? `（${l.baseUrl}）` : ''}
-            </option>
-          ))}
-        </select>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={`provider 名称（默认 ${file}）`} disabled={busy} />
-        <button type="button" className="btn" disabled={busy || file === ''} onClick={() => void run(false)}>
-          导入
-        </button>
-      </div>
-      {msg ? <div className={msg.ok ? 'hint tag-ok' : 'form-error'}>{msg.text}</div> : null}
-    </div>
-  )
-}
-
-/**
- * 模型 context 上限与价格覆盖（D-31）：一行一个模型，保存后写 settings.json；空 = 恢复默认。
- * D-53：按 Model Provider 归属——provider 卡片里只显示 / 编辑属于它的模型（模型映射里出现的模型名），owner=null 是不属于任何 provider 的「其他模型」。
- */
-function ModelLimits({ view, owner }: { view: SettingsView; owner: string | null }): React.JSX.Element {
-  const providers = view.settings.modelProviders ?? {}
-  const scopedCtx = scopedEntries(view.settings.contextWindow?.models, owner, providers)
-  const scopedPrices = scopedEntries(view.settings.costPrices, owner, providers)
-  const ctxText = contextModelsToText(scopedCtx)
-  const priceText = pricesToText(scopedPrices)
-  const [ctx, setCtx] = useState(ctxText)
-  const [prices, setPrices] = useState(priceText)
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const dirty = ctx !== ctxText || prices !== priceText
-  const mismatch = (keys: string[]): string => `模型 ${keys.join('、')} ${owner ? `不在 ${owner} 的模型映射里` : '属于某个 Model Provider 的模型映射'}，请在${owner ? '对应' : '该 provider 的'}卡片里编辑`
-  const save = async (): Promise<void> => {
-    const c = parseContextModels(ctx)
-    if ('error' in c) return setMsg({ ok: false, text: c.error })
-    const p = parsePrices(prices, scopedPrices)
-    if ('error' in p) return setMsg({ ok: false, text: p.error })
-    const bad = [...foreignKeys(c.models, owner, providers), ...foreignKeys(p.prices, owner, providers)]
-    if (bad.length > 0) return setMsg({ ok: false, text: mismatch([...new Set(bad)]) })
-    setBusy(true)
-    setMsg(null)
-    try {
-      const rest = { ...view.settings.contextWindow }
-      delete rest.models
-      const models = mergeScoped(view.settings.contextWindow?.models, c.models, owner, providers)
-      const next = models ? { ...rest, models } : rest
-      await window.flagship.updateSettings({ contextWindow: Object.keys(next).length > 0 ? next : null, costPrices: mergeScoped(view.settings.costPrices, p.prices, owner, providers) ?? null })
-      setMsg({ ok: true, text: '已保存' })
-    } catch (e) {
-      setMsg({ ok: false, text: errMsg(e) })
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="settings-own" data-setting-id={owner === null ? 'modelLimits' : undefined} data-testid={owner === null ? 'model-limits-others' : `model-limits-${owner}`}>
-      <div className="settings-own-head">
-        <h4>{owner === null ? '其他模型的 context 上限与价格' : 'context 上限与价格'}</h4> <Effect kind={view.effects.contextWindow} /> <Effect kind={view.effects.costPrices} />
-        <span className="tag tag-own" title="本块有自己的保存按钮，不经底部保存栏">独立保存</span>
-      </div>
-      {owner === null ? <p className="hint">不属于任何 Model Provider 的模型（如官方模型）；各 provider 的模型在它自己的卡片里。</p> : null}
-      <Row label="context 上限" hint="每行 模型前缀 = token 数，可写 200k / 1m；会话启动时注入，用于自动压缩与占用显示">
-        <textarea className="mono" rows={3} value={ctx} onChange={(e) => setCtx(e.target.value)} placeholder="glm-4.7 = 200k" />
-      </Row>
-      <Row label="价格覆盖" hint="每行 模型 = 输入 输出 [缓存写 缓存读] [USD|CNY]，每百万 token；覆盖内置价目表">
-        <textarea className="mono" rows={3} value={prices} onChange={(e) => setPrices(e.target.value)} placeholder="glm-5.3 = 8 28 0 2 CNY" />
-      </Row>
-      <div className="row actions">
-        <button type="button" className="btn primary" disabled={busy || !dirty} onClick={() => void save()}>
-          保存
-        </button>
-        {msg ? <span className={msg.ok ? 'hint' : 'form-error'}>{msg.text}</span> : null}
-      </div>
-    </div>
-  )
-}
-
-/** 模型页「Model Provider」标签（D-53）：顶部三个入口 + 每个 provider 一张卡片（配置 / 密钥 / 测试连接 / 该 provider 模型的 context 与价格）+ 其他模型。 */
-function ProviderTab({ view, eff, onSave, onDelete }: { view: SettingsView; eff(k: string): SettingEffect | undefined; onSave(name: string, p: CustomModelProvider): Promise<void>; onDelete(name: string): Promise<void> }): React.JSX.Element {
-  const [creating, setCreating] = useState<{ key: number; name: string; profile: CustomModelProvider } | null>(null)
-  const [coser, setCoser] = useState(false)
-  const providers = view.settings.modelProviders ?? {}
-  const customNames = Object.keys(providers).sort()
-  const blankProvider: CustomModelProvider = { set: {}, clear: [], secretKeys: [] }
-  const openNew = (name: string, profile: CustomModelProvider): void => setCreating((c) => ({ key: (c?.key ?? 0) + 1, name, profile }))
-  const applyGlmTemplate = (endpoint: GlmEndpoint): void => {
-    const base = endpoint === 'cn' ? GLM_PROFILE_NAME : `${GLM_PROFILE_NAME}-intl`
-    openNew(Object.hasOwn(providers, base) ? '' : base, glmProfileTemplate(endpoint))
-  }
-  return (
-    <>
-      <div className="row provider-toolbar" data-setting-id="modelProviders">
-        <button type="button" className="btn primary" onClick={() => openNew('', blankProvider)} data-testid="provider-new">
-          新增 provider
-        </button>
-        {(Object.keys(GLM_ENDPOINTS) as GlmEndpoint[]).map((ep) => (
-          <button key={ep} type="button" className="btn" onClick={() => applyGlmTemplate(ep)}>
-            套用 GLM 模板 · {GLM_ENDPOINTS[ep].label}
-          </button>
-        ))}
-        <button type="button" className="btn" aria-pressed={coser} onClick={() => setCoser(!coser)}>
-          从 coser 导入
-        </button>
-        <Effect kind={eff('modelProviders')} />
-      </div>
-      <p className="hint">内置：{view.builtinProfiles.join('、')}（不可修改）。自定义 provider 可在新增 / 修改 worker 与 Model Profile 槽位里选用。</p>
-      <div className="settings-own" data-setting-id="secrets">
-        <div className="settings-own-head">
-          <h4>密钥状态</h4>
-        </div>
-        <Hint text="token 类变量不要写进设置：把变量名列在 provider 的“密钥变量”里，在对应 provider 卡片下粘贴值即可——值经系统钥匙串（safeStorage）加密保存，界面不回显。" />
-        <p className="hint">已配置的键：{view.secretKeys.length > 0 ? view.secretKeys.join('、') : '（无）'}</p>
-        {view.secretStorageAvailable ? null : <p className="field-error">系统密钥加密当前不可用，暂时无法保存密钥。</p>}
-      </div>
-      {coser ? <CoserImport showEmpty /> : null}
-      {creating ? (
-        <div className="settings-own provider-card" data-testid="provider-new-card">
-          <div className="settings-own-head">
-            <h4>新增 provider</h4>
-            <span className="tag tag-own" title="provider 的保存 / 删除立即写入，不经底部保存栏">独立保存</span>
-            <button type="button" className="btn" onClick={() => setCreating(null)}>
-              收起
-            </button>
-          </div>
-          {creating.name !== '' || creating.profile.secretKeys.length > 0 ? <Hint text="模板已预填端点、模型映射和密钥变量名；保存后在卡片里粘贴密钥即加密存入系统钥匙串。保存时顺带预填 glm 型号的 context 上限（智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M；可在 provider 卡片里改）。" /> : null}
-          <ProfileEditor key={creating.key} name={null} initial={creating.profile} initialName={creating.name} view={view} onSave={onSave} />
-        </div>
-      ) : null}
-      {customNames.map((n) => (
-        <div key={n} className="settings-own provider-card" data-testid={`provider-card-${n}`}>
-          <ProfileEditor name={n} initial={providers[n]} view={view} onSave={onSave} onDelete={() => onDelete(n)} />
-          <ModelLimits key={`${n}:${JSON.stringify([view.settings.contextWindow, view.settings.costPrices, providerSig(providers)])}`} view={view} owner={n} />
-        </div>
-      ))}
-      <ModelLimits key={`others:${JSON.stringify([view.settings.contextWindow, view.settings.costPrices, providerSig(providers)])}`} view={view} owner={null} />
-    </>
-  )
-}
-
-/** 影响限额归属的部分（provider 名 + 模型映射），用来在变化时重置各卡片里的编辑框。 */
-const providerSig = (providers: Readonly<Record<string, CustomModelProvider>>): string[] => Object.keys(providers).sort().map((n) => `${n}:${Object.keys(providers[n].set).filter((k) => k.endsWith('MODEL')).map((k) => providers[n].set[k]).join(',')}`)
 
 export function SettingsPanel(): React.JSX.Element {
   const view = useStore((s) => s.settings)
@@ -617,6 +187,8 @@ export function SettingsPanel(): React.JSX.Element {
   const dirtyList = dirtyFields(formOf(view), form)
   const dirtyCount = dirtyList.length
   const dirtyPages = dirtySections(dirtyList)
+  // 底部保存栏只管表单项；本页没有表单项（模型、手机远程）且没有别页的未保存修改时，只说明本页在卡片内保存
+  const barIdle = dirtyCount === 0 && !searching && !pageHasForm(active)
 
   const submit = async (): Promise<void> => {
     const { patch, errors: errs } = buildPatch(view, form)
@@ -624,10 +196,8 @@ export function SettingsPanel(): React.JSX.Element {
     if (Object.keys(errs).length > 0 || Object.keys(patch).length === 0) return
     try {
       await save(patch)
-      const touched = Object.keys(patch)
-      const needsRestart = touched.some((k) => view.effects[k] === 'restart-app')
-      setSaved(needsRestart ? '已保存。部分项需重启 app 后生效（见各项标注）。' : '已保存。')
-      if (touched.includes('mcpPort')) setSaved('已保存。MCP 端口修改后需重启 app，且运行中的会话需重启才能连上新端口。')
+      const restart = restartNeeded(Object.keys(patch), view.effects)
+      setSaved(restart.length > 0 ? `已保存。重启 app 后生效：${restart.join('、')}${restart.includes(metaOf('mcpPort').label) ? '（运行中的会话也需重启才能连上新端口）' : ''}` : '已保存，已生效。')
     } catch (err) {
       setError(errMsg(err))
     }
@@ -734,7 +304,7 @@ export function SettingsPanel(): React.JSX.Element {
                 <input value={form.sleepGuardNotBeforeHours} onChange={(e) => patchForm({ sleepGuardNotBeforeHours: e.target.value })} inputMode="decimal" placeholder="2" />
               </Field>
             ) : null}
-            {show('theme') ? <Note id="theme" /> : null}
+            {show('theme') ? <ThemeRow /> : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="models">
@@ -748,18 +318,18 @@ export function SettingsPanel(): React.JSX.Element {
             {tab === 'provider' ? (
               <ProviderTab view={view} eff={eff} onSave={saveProfile} onDelete={deleteProfile} />
             ) : (
-              <>
-                <Field id="defaultModel" effect={eff('defaultModel')} error={errors['defaultModel']} extra={blank(d.defaultModel)}>
-                  <input value={form.defaultModel} onChange={(e) => patchForm({ defaultModel: e.target.value })} placeholder={d.defaultModel} />
-                </Field>
-                <div data-setting-id="modelProfiles">
-                  <ModelProfilesSection view={view} />
-                </div>
-              </>
+              <div data-setting-id="modelProfiles">
+                <ModelProfilesSection view={view} />
+              </div>
             )}
           </SectionBlock>
 
           <SectionBlock on={sections} id="sessions">
+            {show('defaultModel') ? (
+              <Field id="defaultModel" effect={eff('defaultModel')} error={errors['defaultModel']} extra={blank(d.defaultModel)}>
+                <input value={form.defaultModel} onChange={(e) => patchForm({ defaultModel: e.target.value })} placeholder={d.defaultModel} />
+              </Field>
+            ) : null}
             {show('autoRestartStaleSessions') ? <Check id="autoRestartStaleSessions" effect={eff('autoRestartStaleSessions')} checked={form.autoRestartStaleSessions} onChange={(v) => patchForm({ autoRestartStaleSessions: v })} /> : null}
             {show('backgroundStatusLine') ? <Check id="backgroundStatusLine" effect={eff('backgroundStatusLine')} checked={form.backgroundStatusLine} onChange={(v) => patchForm({ backgroundStatusLine: v })} /> : null}
             {show('disabledPlugins') ? (
@@ -872,18 +442,25 @@ export function SettingsPanel(): React.JSX.Element {
             </span>
           ) : dirtyCount > 0 ? (
             <>
-              <strong>{dirtyCount}</strong> 项未保存
+              表单设置 <strong>{dirtyCount}</strong> 项未保存
+              {[...dirtyPages].some((p) => p !== active) ? <span className="hint">（含其他页，见左侧圆点）</span> : null}
             </>
+          ) : barIdle ? (
+            <span className="hint">本页的修改在各卡片内保存，保存即写入</span>
           ) : (
-            (saved ?? '没有未保存的修改')
+            (saved ?? '没有未保存的表单设置')
           )}
         </span>
-        <button type="button" className="btn" onClick={discard} disabled={saving || dirtyCount === 0}>
-          放弃
-        </button>
-        <button type="button" className="btn primary" onClick={() => void submit()} disabled={saving || dirtyCount === 0}>
-          {saving ? '保存中…' : '保存'}
-        </button>
+        {barIdle ? null : (
+          <>
+            <button type="button" className="btn" onClick={discard} disabled={saving || dirtyCount === 0}>
+              放弃
+            </button>
+            <button type="button" className="btn primary" onClick={() => void submit()} disabled={saving || dirtyCount === 0} title="保存各页表单里的设置项（不含卡片内单独保存的内容）">
+              {saving ? '保存中…' : '保存表单设置'}
+            </button>
+          </>
+        )}
       </div>
     </div>
   )
