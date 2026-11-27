@@ -813,8 +813,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .dcard-preview { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .monitor-state { font-size: 11px; border-radius: 9px; padding: 0 7px; border: 1px solid var(--border); color: var(--text-dim); }
 .monitor-state.pending { color: var(--orange); border-color: var(--orange); }
-.monitor-state.running, .monitor-state.starting { color: var(--green); border-color: var(--green); }
-.monitor-state.sleeping { color: var(--text-dim); border-color: var(--green); }
+.monitor-state.listening, .monitor-state.starting { color: var(--green); border-color: var(--green); }
 .monitor-state.processing { color: var(--blue); border-color: var(--blue); }
 .monitor-state.faulty { color: var(--red); border-color: var(--red); }
 .monitor-row .row-subline, .scheduler-row .row-subline { color: var(--text-dim); font-size: 11px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }

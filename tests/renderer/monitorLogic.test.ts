@@ -10,16 +10,24 @@ const status = (o: Partial<MonitorStatus> = {}): MonitorStatus => ({ state: 'run
 const view = (name: string, c: Partial<MonitorConfig> = {}, s: Partial<MonitorStatus> = {}): MonitorView => ({ name, label: name, sessionName: `p-${name}`, config: cfg(c), status: status(s), summary: '' })
 
 describe('monitorState', () => {
-  it('待批准 / 已停用 / 脚本故障 / 处理中 / 运行中 / 归档', () => {
+  it('待批准 / 已停用 / 脚本故障 / 处理中 / 监听中 / 归档', () => {
     expect(monitorState(view('a', { approved: false }), 'idle').text).toBe('待批准')
     expect(monitorState(view('a', { enabled: false }), 'idle').text).toBe('已停用')
     expect(monitorState(view('a', {}, { state: 'failed' }), 'idle').text).toBe('脚本故障')
     expect(monitorState(view('a', {}, { state: 'backoff' }), 'idle').key).toBe('faulty')
     expect(monitorState(view('a'), 'busy').text).toBe('处理中')
-    expect(monitorState(view('a'), 'idle').text).toBe('运行中')
-    // 会话休眠：脚本在跑但会话被回收，两件事都写明（TK-167）
-    expect(monitorState(view('a'), 'dormant')).toEqual({ key: 'sleeping', text: '脚本运行中 · 会话休眠' })
+    expect(monitorState(view('a'), 'idle').text).toBe('监听中')
+    expect(monitorState(view('a'), 'idle').key).toBe('listening')
     expect(monitorState(view('a', { archived: true })).key).toBe('archived')
+  })
+  it('脚本在跑、会话未处理（空闲或休眠）都是监听中；休眠时悬停提示说明会自动唤醒（TK-316）', () => {
+    expect(monitorState(view('a'), 'idle')).toEqual({ key: 'listening', text: '监听中' })
+    expect(monitorState(view('a'), 'starting')).toEqual({ key: 'listening', text: '监听中' })
+    expect(monitorState(view('a'), 'dormant')).toEqual({ key: 'listening', text: '监听中', hint: '会话休眠，下一批到来时自动唤醒' })
+  })
+  it('脚本停止显示未运行，即使会话忙也不算处理中', () => {
+    expect(monitorState(view('a', {}, { state: 'stopped' }), 'busy')).toEqual({ key: 'stopped', text: '未运行' })
+    expect(monitorState(view('a', {}, { state: 'stopped' }), 'idle').text).toBe('未运行')
   })
   it('待批准优先于停用与故障', () => {
     expect(monitorState(view('a', { approved: false, enabled: false }, { state: 'failed' })).key).toBe('pending')
@@ -101,17 +109,17 @@ describe('引用与阻塞登记', () => {
 })
 
 describe('左栏行状态点与点击行为（TK-144）', () => {
-  it('状态点配色：待批准=橙(busy)，运行中=绿(idle)，处理中=蓝(waiting)，故障=红(failed)，停止 / 停用=灰(offline)', () => {
+  it('状态点配色：待批准=橙(busy)，监听中=绿(idle)，处理中=蓝(waiting)，故障=红(failed)，停止 / 停用=灰(offline)', () => {
     expect(monitorDotClass('pending')).toBe('busy')
-    expect(monitorDotClass('running')).toBe('idle')
+    expect(monitorDotClass('listening')).toBe('idle')
     expect(monitorDotClass('processing')).toBe('waiting')
     expect(monitorDotClass('faulty')).toBe('failed')
     expect(monitorDotClass('stopped')).toBe('offline')
     expect(monitorDotClass('disabled')).toBe('offline')
   })
-  it('未批准 / 未运行 / 故障的点击开详情，运行中点击选中终端', () => {
+  it('未批准 / 未运行 / 故障的点击开详情，监听中点击选中终端', () => {
     for (const k of ['pending', 'stopped', 'faulty', 'disabled'] as const) expect(monitorClickTarget(k)).toBe('detail')
-    for (const k of ['running', 'processing', 'starting'] as const) expect(monitorClickTarget(k)).toBe('terminal')
+    for (const k of ['listening', 'processing', 'starting'] as const) expect(monitorClickTarget(k)).toBe('terminal')
     expect(monitorClickTarget(monitorState(view('a', { approved: false })).key)).toBe('detail')
     expect(monitorClickTarget(monitorState(view('a'), 'idle').key)).toBe('terminal')
   })

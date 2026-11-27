@@ -280,7 +280,7 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
           <section className="dcard sch-summary" data-testid="monitor-summary">
             <div className="sch-summary-top">
               <span className="sch-rule" data-testid="monitor-title">{detail.label}</span>
-              <span className={`monitor-state ${st.key}`}>{st.text}</span>
+              <span className={`monitor-state ${st.key}`} title={st.hint}>{st.text}</span>
             </div>
             <div className="hint">{detail.summary}</div>
             <MonitorNameEditor key={detail.config.displayName ?? name} name={name} detail={detail} onSaved={() => void act(async () => window.flagship.getMonitor(name), '刷新失败')} />
