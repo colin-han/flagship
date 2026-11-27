@@ -8,10 +8,13 @@ export function monitorRolesOf(project: Pick<ProjectConfig, 'sessions'> | undefi
   return new Set((project?.sessions ?? []).filter(isMonitor).map((s) => s.role))
 }
 
-export type MonitorStateKey = 'pending' | 'starting' | 'running' | 'sleeping' | 'processing' | 'disabled' | 'faulty' | 'stopped' | 'archived'
+export type MonitorStateKey = 'pending' | 'starting' | 'listening' | 'processing' | 'disabled' | 'faulty' | 'stopped' | 'archived'
 
-/** 左栏 / 详情的状态：待批准 / 运行中 / 处理中（Monitor 会话正忙）/ 已停用 / 脚本故障。 */
-export function monitorState(v: Pick<MonitorView, 'config' | 'status'>, sessionStatus?: SessionStatus): { key: MonitorStateKey; text: string } {
+/**
+ * 左栏 / 详情的状态（TK-316）：待批准 / 启动中 / 监听中（脚本在跑、会话没在处理：空闲或休眠）/ 处理中（会话正忙）/ 未运行 / 已停用 / 脚本故障 / 已归档。
+ * hint 是悬停提示的补充说明。
+ */
+export function monitorState(v: Pick<MonitorView, 'config' | 'status'>, sessionStatus?: SessionStatus): { key: MonitorStateKey; text: string; hint?: string } {
   if (v.config.archived) return { key: 'archived', text: '已归档' }
   if (!v.config.approved) return { key: 'pending', text: '待批准' }
   if (!v.config.enabled) return { key: 'disabled', text: '已停用' }
@@ -19,9 +22,9 @@ export function monitorState(v: Pick<MonitorView, 'config' | 'status'>, sessionS
   if (st === 'failed' || st === 'backoff') return { key: 'faulty', text: '脚本故障' }
   if (st === 'starting') return { key: 'starting', text: '启动中' }
   if (st === 'stopped') return { key: 'stopped', text: '未运行' }
-  // 脚本在跑但 Monitor 会话被守护进程回收（休眠）：两件事都要写明，不能只写“运行中”
-  if (sessionStatus === 'dormant') return { key: 'sleeping', text: '脚本运行中 · 会话休眠' }
-  return sessionStatus === 'busy' ? { key: 'processing', text: '处理中' } : { key: 'running', text: '运行中' }
+  if (sessionStatus === 'busy') return { key: 'processing', text: '处理中' }
+  // 会话休眠时下一批到来会自动唤醒，对用户来说仍是在监听，只在悬停提示里说明
+  return sessionStatus === 'dormant' ? { key: 'listening', text: '监听中', hint: '会话休眠，下一批到来时自动唤醒' } : { key: 'listening', text: '监听中' }
 }
 
 /** 左栏列出的 Monitor：不含已归档，按名字排序。 */
@@ -134,15 +137,13 @@ export function tasksByBatch(batches: readonly Pick<MonitorBatch, 'n' | 'at'>[],
   return out
 }
 
-/** 左栏 Monitor 行的状态点（沿用会话行 dot-* 的配色）：待批准=橙，运行中=绿，处理中=蓝，故障=红，启动中=黄，其余（停止 / 停用 / 归档）=灰。 */
+/** 左栏 Monitor 行的状态点（沿用会话行 dot-* 的配色）：待批准=橙，监听中=绿，处理中=蓝，故障=红，启动中=黄，其余（未运行 / 停用 / 归档）=灰。 */
 export function monitorDotClass(key: MonitorStateKey): string {
   switch (key) {
     case 'pending':
       return 'busy'
-    case 'running':
+    case 'listening':
       return 'idle'
-    case 'sleeping':
-      return 'offline'
     case 'processing':
       return 'waiting'
     case 'faulty':

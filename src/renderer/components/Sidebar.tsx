@@ -551,7 +551,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
                   </span>
                 </div>
                 <div className="row-subline">
-                  <span className={`monitor-state ${st.key}`}>{st.text}</span>
+                  <span className={`monitor-state ${st.key}`} title={st.hint}>{st.text}</span>
                   <span className="row-subtext">{lastBatchText(w, now)}</span>
                 </div>
               </div>
