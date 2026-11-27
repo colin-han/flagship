@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SettingsView } from '../../src/shared/ipc'
-import { ITEMS, MODELS_TABS, SECTIONS, dirtyFields, dirtySections, pageLabel, restorePage, isLongHint, itemMatches, matchItemIds, visibleSections } from '../../src/renderer/settingsLayout'
+import { ITEMS, MODELS_TABS, SECTIONS, dirtyFields, dirtySections, pageHasForm, pageLabel, restartNeeded, restorePage, isLongHint, itemMatches, matchItemIds, visibleSections } from '../../src/renderer/settingsLayout'
 import { WATCHDOG_FIELDS, formOf } from '../../src/renderer/settingsLogic'
 
 const emptyView = { settings: {} } as unknown as SettingsView
@@ -91,7 +91,9 @@ describe('分页（D-53）', () => {
 
   it('模型页的设置项都标了所在标签；其余分区的项没有标签', () => {
     for (const i of ITEMS) expect(i.tab !== undefined).toBe(i.section === 'models')
-    expect(ITEMS.find((i) => i.id === 'defaultModel')?.tab).toBe('profile')
+    expect(ITEMS.find((i) => i.id === 'modelProfiles')?.tab).toBe('profile')
+    // 默认模型与 Profile 无关，移到会话页（TK-327）
+    expect(ITEMS.find((i) => i.id === 'defaultModel')?.section).toBe('sessions')
     expect(ITEMS.find((i) => i.id === 'modelProfiles')?.tab).toBe('profile')
     for (const id of ['modelProviders', 'secrets', 'coserImport', 'modelLimits']) expect(ITEMS.find((i) => i.id === id)?.tab).toBe('provider')
     expect(MODELS_TABS.map((t) => t.title)).toEqual(['Model Provider', 'Model Profile'])
@@ -99,12 +101,13 @@ describe('分页（D-53）', () => {
 
   it('搜索结果注明所属页（模型页带标签名）', () => {
     expect(pageLabel(ITEMS.find((i) => i.id === 'mcpPort') as (typeof ITEMS)[number])).toBe('高级与诊断')
-    expect(pageLabel(ITEMS.find((i) => i.id === 'defaultModel') as (typeof ITEMS)[number])).toBe('模型 › Model Profile')
+    expect(pageLabel(ITEMS.find((i) => i.id === 'modelProfiles') as (typeof ITEMS)[number])).toBe('模型 › Model Profile')
+    expect(pageLabel(ITEMS.find((i) => i.id === 'defaultModel') as (typeof ITEMS)[number])).toBe('会话')
     expect(labelsOf('测试连接')).toEqual(['Model Provider'])
   })
 
   it('未保存的修改归属到对应分区（导航小圆点）', () => {
-    expect([...dirtySections(['mcpPort', 'defaultModel', 'watchdog.stuckBusyMin'])].sort()).toEqual(['advanced', 'models', 'tasks'])
+    expect([...dirtySections(['mcpPort', 'defaultModel', 'watchdog.stuckBusyMin'])].sort()).toEqual(['advanced', 'sessions', 'tasks'])
     expect(dirtySections([]).size).toBe(0)
   })
 
@@ -114,5 +117,23 @@ describe('分页（D-53）', () => {
     expect(restorePage(() => null)).toEqual({ section: 'general', tab: 'provider' })
     expect(restorePage(() => 'nope:zzz')).toEqual({ section: 'general', tab: 'provider' })
     expect(restorePage(() => { throw new Error('denied') })).toEqual({ section: 'general', tab: 'provider' })
+  })
+})
+
+describe('保存语义（TK-327）', () => {
+  it('底部保存栏只管表单项：模型页、手机远程页没有表单项', () => {
+    expect(pageHasForm('models')).toBe(false)
+    expect(pageHasForm('remote')).toBe(false)
+    expect(pageHasForm('general')).toBe(true)
+    expect(pageHasForm('sessions')).toBe(true)
+  })
+  it('保存后列出需重启 app 才生效的项（按名称、去重）', () => {
+    expect(restartNeeded(['mcpPort', 'notifications'], { mcpPort: 'restart-app', notifications: 'immediate' })).toEqual(['MCP 端口'])
+    expect(restartNeeded(['notifications'], { notifications: 'immediate' })).toEqual([])
+  })
+  it('说明里不再重复「留空 = 默认值」（界面另行补上当前默认值）', () => {
+    for (const id of ['sleepGuardNotBeforeHours', 'taskReviewIntervalMin', 'selfProject', 'defaultModel']) {
+      expect(ITEMS.find((i) => i.id === id)?.hint ?? '').not.toContain('留空')
+    }
   })
 })

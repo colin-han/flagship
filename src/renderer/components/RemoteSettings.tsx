@@ -48,10 +48,10 @@ export function RemoteSettings(): React.JSX.Element {
   const canPair = Boolean(state.relayUrl) && state.adminTokenSet && state.secretsAvailable && !relayDirty
 
   return (
-    <div className="settings-own remote-settings" data-testid="remote-settings">
-      <div className="settings-own-head">
+    <div className="settings-card remote-settings" data-testid="remote-settings">
+      <div className="card-head">
         <h4>手机远程</h4>
-        <span className="tag tag-own" title="这里的修改立即生效，不经底部保存栏">独立保存</span>
+        <span className="hint card-usage">各项用自己的按钮保存，立即生效</span>
       </div>
       <p className="hint">
         扫码配对后，可在手机上查看各项目状态、回答讨论、发消息、暂停 / 恢复 / 重启会话。数据在电脑上用每台手机独立的密钥加密（AES-256-GCM），中继只存密文；

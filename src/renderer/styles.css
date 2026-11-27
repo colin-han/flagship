@@ -416,7 +416,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .extra-prompts textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 
 /* 应用设置（TK-199）：顶部搜索 + 左侧分区导航 + 右侧滚动内容 + 底部通用保存栏；沿用现有主题色变量 */
-.new-project.settings-panel { max-width: 1000px; height: 100%; padding: 0; gap: 0; overflow: hidden; box-sizing: border-box; }
+.new-project.settings-panel { max-width: 1180px; height: 100%; padding: 0; gap: 0; overflow: hidden; box-sizing: border-box; }
 .settings-head { display: flex; align-items: center; gap: 12px; padding: 14px 24px 10px; flex: none; }
 .settings-head h2 { flex: none; }
 .settings-panel input.settings-search { flex: 1; min-width: 0; max-width: 420px; margin-left: auto; }
@@ -446,27 +446,15 @@ button, select, textarea { font: inherit; color: inherit; }
 .settings-thresholds[open] { gap: 10px; }
 .settings-thresholds > summary { cursor: pointer; }
 .settings-thresholds[open] > summary { margin-bottom: 8px; }
-/* 自带保存按钮的块（Model Provider / context 与价格 / coser 导入）：虚线框 + “独立保存”标签，与底部保存栏管辖的设置项区分 */
-.settings-own { border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
 .remote-qr { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 6px; }
 .remote-qr img { background: #fff; border-radius: 4px; padding: 4px; }
 .remote-devices, .remote-acks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .remote-devices li { gap: 8px; flex-wrap: wrap; }
 .remote-hash { word-break: break-all; font-size: 11px; }
-.settings-own-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.settings-own-head h4 { margin: 0; }
 /* 模型 Profile（TK-278） */
-.model-profile-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.model-profile-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.model-profile-slots { display: flex; flex-wrap: wrap; gap: 4px 12px; flex-basis: 100%; }
-.model-profile-editor { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
-.slot-editor { display: flex; flex-wrap: wrap; gap: 6px 16px; border: 1px solid var(--border); border-radius: 6px; margin: 0; padding: 4px 10px; }
-.slot-editor legend { font-size: 12px; color: var(--dim, #8a8f98); padding: 0 4px; }
-.slot-editor label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .slot-mode { display: flex; gap: 16px; flex-wrap: wrap; }
 .worker-form .settings-check { flex-direction: row; align-items: center; gap: 6px; }
 
-.tag-own { color: var(--accent); border-color: var(--accent); font-size: 11px; margin-left: auto; }
 .settings-savebar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 24px; background: var(--bg-panel); border-top: 1px solid var(--border); }
 .settings-savebar.dirty { border-top-color: var(--orange); background: color-mix(in srgb, var(--orange) 8%, var(--bg-panel)); }
 .settings-savebar-state { margin-right: auto; color: var(--text-dim); min-width: 0; }
@@ -481,10 +469,6 @@ button, select, textarea { font: inherit; color: inherit; }
   .settings-content { padding: 4px 16px 16px; }
   .settings-savebar { padding: 10px 16px; flex-wrap: wrap; }
 }
-.effect-immediate { color: var(--green); border-color: var(--green); }
-.effect-sessions { color: var(--accent); border-color: var(--accent); }
-.effect-restart-app { color: var(--orange); border-color: var(--orange); }
-.profile-editor { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .tag-ok { color: var(--green); border-color: var(--green); }
 .tag-missing { color: var(--red); border-color: var(--red); }
 
@@ -1074,8 +1058,6 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .settings-tab:hover { color: var(--text); }
 .settings-tab.active { color: var(--text); border-bottom-color: var(--accent); }
 .settings-tab:focus-visible { outline: 2px solid var(--accent); }
-.provider-toolbar { flex-wrap: wrap; align-items: center; gap: 8px; }
-.provider-card { gap: 10px; }
 .settings-flash { animation: settings-flash 1.8s ease-out; }
 @keyframes settings-flash { 0%, 40% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
 
@@ -1128,3 +1110,61 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .search-row { flex-wrap: wrap; }
 .search-row-snippet { flex-basis: 100%; padding-left: 60px; font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-row-snippet mark { background: rgba(226, 193, 75, 0.35); color: inherit; border-radius: 2px; }
+
+/* 设置页卡片与结构化编辑（TK-327）：统一实线卡片；生效时机是灰色小字，与保存按钮区分 */
+.settings-panel .row { padding: 0; cursor: auto; }
+.settings-panel .row:hover { background: none; }
+.settings-card { border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--bg-panel) 60%, var(--bg)); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 26px; }
+.card-head h4 { margin: 0; font-size: 14px; }
+.card-usage { font-size: 12px; }
+.card-head-actions { margin-left: auto; display: flex; gap: 6px; }
+.card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.card-actions > :first-child { margin-right: auto; }
+.card-dirty { color: var(--orange); font-size: 12px; }
+.card-dirty::before { content: '● '; }
+.card-sub { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.card-sub > summary { cursor: pointer; color: var(--text-dim); font-size: 12px; }
+.card-sub[open] > summary { margin-bottom: 4px; }
+.effect-note { color: var(--text-dim); font-size: 11px; font-weight: normal; white-space: nowrap; margin-left: 6px; opacity: 0.85; cursor: help; }
+.effect-note-restart-app { opacity: 1; }
+.row-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn-icon { flex: none; width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px; color: var(--text-dim); cursor: pointer; font-size: 15px; line-height: 1; }
+.btn-icon:hover:not(:disabled) { background: var(--bg-hover); color: var(--red); border-color: var(--border); }
+.provider-tab, .profile-tab { display: flex; flex-direction: column; gap: 12px; }
+.provider-intro { margin: 0; }
+.provider-add { display: flex; flex-wrap: wrap; gap: 8px; }
+.provider-card.builtin { opacity: 0.9; }
+.provider-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 12px; }
+.provider-facts dt { color: var(--text-dim); }
+.provider-facts dd { margin: 0; min-width: 0; word-break: break-all; }
+.provider-secrets, .secret-editor, .provider-editor { display: flex; flex-direction: column; gap: 6px; }
+.provider-editor { gap: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.secret-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.secret-row > .mono { min-width: 200px; }
+.secret-row input { flex: 1; min-width: 180px; }
+.health-ok { color: var(--green); border-color: var(--green); }
+.health-missing-secret, .health-failed { color: var(--red); border-color: var(--red); }
+.health-untested { color: var(--text-dim); }
+.kv-table-wrap, .kv-text { display: flex; flex-direction: column; gap: 6px; }
+.kv-table, .slot-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.kv-table th, .slot-table th { text-align: left; font-weight: normal; color: var(--text-dim); padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.kv-table td, .slot-table td { padding: 3px 6px; vertical-align: middle; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+.kv-table td:nth-child(1) { width: 38%; }
+.kv-table td:last-child { width: 28px; }
+.kv-table input { width: 100%; box-sizing: border-box; }
+.settings-panel .kv-text textarea { width: 100%; box-sizing: border-box; }
+.slot-table td:nth-child(1) { width: 110px; }
+.slot-table td:nth-child(2) { width: 170px; }
+.slot-table select { max-width: 100%; }
+.model-picker { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.model-picker input { width: 150px; }
+.profile-name-input { font-weight: 600; }
+.chip-input { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
+.chip-input:focus-within { border-color: var(--accent); }
+.settings-panel .chip-input input { flex: 1; min-width: 160px; border: 0; padding: 2px 4px; background: none; }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px 1px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-hover); font-size: 12px; }
+.chip button { background: none; border: 0; color: var(--text-dim); cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1; }
+.chip button:hover { color: var(--red); }
+.chip-input .field-error { flex-basis: 100%; }
+.remote-settings .btn { white-space: nowrap; }
