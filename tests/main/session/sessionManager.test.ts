@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeCli } from '../../../src/main/session/claudeCli'
-import { BUILTIN_PROFILES, type StartSpec } from '../../../src/main/session/modelProvider'
+import { BUILTIN_PROFILES, configureProfiles, type StartSpec } from '../../../src/main/session/modelProvider'
 import type { AgentsFeed, AgentsResult } from '../../../src/main/session/agentsPoller'
 import { SessionManager, type SessionManagerDeps } from '../../../src/main/session/sessionManager'
 import { EventLog } from '../../../src/main/store/eventLog'
@@ -262,6 +262,46 @@ describe('SessionManager', () => {
     const r = m.recordHello('flagship-triage', { model: 'm', env })
     expect(r.ok).toBe(true)
     expect(r.mismatches).toEqual([])
+  })
+
+  describe('TK-325：绑定 Profile 槽位的会话以解析后的有效配置为准', () => {
+    const slotSpec = { model: 'sonnet', modelProvider: 'claude-official' }
+    const profiles = { 'Claude Official': { plan: slotSpec, triage: slotSpec, reviewer: slotSpec, 'worker-high': slotSpec, 'worker-middle': slotSpec, 'worker-low': slotSpec } }
+    /** 原始字段是建会话时留下的 glm，槽位解析为 claude-official / sonnet */
+    const stale = { ...project, modelProfile: 'Claude Official', sessions: [{ role: 'triage', model: 'glm-5.3-flash[1m]', cwd: 'repo' as const, modelProvider: 'glm', profileSlot: 'triage' as const }] }
+    const resolving = { modelProfiles: () => profiles, project: stale }
+
+    it('按 claude-official 上报的 env 不产生 session_env_mismatch（不再用原始 glm 的 setKeys 比对）', async () => {
+      const m = make(resolving)
+      const env: Record<string, 'set' | 'empty' | 'unset'> = {}
+      for (const k of BUILTIN_PROFILES['claude-official'].clear) env[k] = 'unset'
+      const r = m.recordHello('flagship-triage', { model: 'claude-sonnet-5-5', env })
+      expect(r).toMatchObject({ ok: true, mismatches: [], missing: [] })
+      expect((await events.list()).filter((e) => e.kind === 'session_env_mismatch')).toHaveLength(0)
+    })
+
+    it('回归：解析结果是 glm 而 env 没设置时仍然报警', async () => {
+      const glmSpec = { model: 'glm-5.3-flash[1m]', modelProvider: 'glm' }
+      const glm = { 'Claude Official': { plan: glmSpec, triage: glmSpec, reviewer: glmSpec, 'worker-high': glmSpec, 'worker-middle': glmSpec, 'worker-low': glmSpec } }
+      configureProfiles({ custom: { glm: { set: { ANTHROPIC_BASE_URL: 'https://glm.example' }, clear: [], secretKeys: ['ANTHROPIC_AUTH_TOKEN'] } } })
+      try {
+        const m = make({ modelProfiles: () => glm, project: stale })
+        const env: Record<string, 'set' | 'empty' | 'unset'> = {}
+        for (const k of BUILTIN_PROFILES['claude-official'].clear) env[k] = 'unset'
+        const r = m.recordHello('flagship-triage', { model: 'm', env })
+        expect(r.mismatches).toEqual(expect.arrayContaining(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN']))
+        expect(r.ok).toBe(false)
+      } finally {
+        configureProfiles({ custom: {} })
+      }
+    })
+
+    it('新建 SessionManager（模拟 app 重启）后 runtime.model 即为解析出的有效模型，有效 provider 同样按解析结果', () => {
+      const m = make(resolving)
+      expect(m.list().find((x) => x.role === 'triage')?.model).toBe('sonnet')
+      expect(m.effectiveProviderOf('triage')).toBe('claude-official')
+      expect(m.effectiveProviderOf('nope')).toBeUndefined()
+    })
   })
 
   it('dev mode: worktree branch comes from AppPaths; shared integration dir is warned about', async () => {

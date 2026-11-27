@@ -44,7 +44,7 @@ export class ContextMonitorService {
 
   /** 会话的 Model Provider 是否官方（没有指向第三方 base URL）；解析不了时按名字判断。 */
   private isOfficialProfile(ctx: ProjectContext, role: string): boolean {
-    const name = ctx.cfg.sessions.find((x) => x.role === role)?.modelProvider
+    const name = ctx.sessions.effectiveProviderOf(role) // 绑定槽位的会话按 Profile 解析后的 provider（TK-325）
     if (!name) return true
     try {
       const p = resolveProfile(name)

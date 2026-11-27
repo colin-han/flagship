@@ -76,7 +76,7 @@ export class QuotaService {
 
   /** 会话所属账号：官方（没有指向第三方 base URL）为 `official`，否则为 Model Provider 名。 */
   private profileKey(ctx: ProjectContext, role: string): string {
-    const name = ctx.cfg.sessions.find((x) => x.role === role)?.modelProvider ?? 'claude-official'
+    const name = ctx.sessions.effectiveProviderOf(role) ?? 'claude-official' // 按 Profile 解析后的 provider（TK-325）
     try {
       const p = resolveProfile(name)
       if (p) return p.set['ANTHROPIC_BASE_URL'] === undefined ? 'official' : name
