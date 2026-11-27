@@ -3790,6 +3790,101 @@ describe('模型 Profile（TK-278）', () => {
   })
 })
 
+describe('默认 Model Provider 与默认 Profile（TK-332）', () => {
+  const cfgOf = async (): Promise<ProjectConfig | undefined> => new ProjectStore(paths).get('alpha')
+  /** 6 槽位齐全；worker-middle 的 provider 可指定（含 @default），其余槽位固定为 claude-official */
+  const slots = (middleProvider: string, middleModel = 'glm-5.3-flash'): ModelProfiles[string] => ({
+    plan: { model: 'opus', modelProvider: 'claude-official' },
+    triage: { model: 'sonnet', modelProvider: 'claude-official' },
+    reviewer: { model: 'opus', modelProvider: 'claude-official' },
+    'worker-high': { model: 'opus', modelProvider: 'claude-official' },
+    'worker-middle': { model: middleModel, modelProvider: middleProvider },
+    'worker-low': { model: 'haiku', modelProvider: 'claude-official' }
+  })
+  const PROXY = { 'my-proxy': { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: [], secretKeys: [] } }
+
+  it('槽位用「默认 provider」：解析为默认 provider；切换默认后只有依赖它的会话被标记并重启，显式 provider 的会话不受影响', async () => {
+    await controller.updateSettings({ modelProviders: PROXY })
+    await controller.updateSettings({ modelProfiles: { 性能组: slots('@default') } })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '性能组' })
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' }) // 依赖默认 provider
+    await controller.updateSession(1, 'reviewer', { profileSlot: 'plan' }) // 槽位显式 claude-official
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined() // 默认 provider 缺省 claude-official
+    await controller.updateSettings({ defaultModelProvider: 'my-proxy' })
+    const events = (await controller.listEvents(1)).map((e) => e.text)
+    expect(events.some((t) => t.includes('alpha-worker-1 默认模型 Profile / Model Provider 已变更：模型 glm-5.3-flash → glm-5.3-flash，Model Provider claude-official → my-proxy'))).toBe(true)
+    expect(events.some((t) => t.includes('alpha-reviewer 默认模型 Profile'))).toBe(false)
+    expect(events.some((t) => t.includes('alpha-architect 默认模型 Profile'))).toBe(false)
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBe('https://proxy.example')
+    // 切回 claude-official（在 claude-official 与 claude-through-proxy 之间切换只需改默认 provider）
+    await controller.updateSettings({ defaultModelProvider: 'claude-official' })
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined()
+  })
+
+  it('项目用「默认 Profile」：解析为默认 Profile；与槽位 @default 可叠加；换默认 Profile 后会话跟随', async () => {
+    await controller.updateSettings({ modelProviders: PROXY })
+    await controller.updateSettings({ modelProfiles: { 甲组: slots('@default', 'glm-5.3-flash'), 乙组: slots('@default', 'haiku') }, defaultModelProfile: '甲组', defaultModelProvider: 'my-proxy' })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '@default' })
+    expect((await cfgOf())?.modelProfile).toBe('@default')
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('项目已改为使用默认模型 Profile'))).toBe(true)
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' })
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'glm-5.3-flash' })
+    expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBe('https://proxy.example') // 两层 @default 叠加
+    await controller.updateSettings({ defaultModelProfile: '乙组' })
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-worker-1 默认模型 Profile / Model Provider 已变更：模型 glm-5.3-flash → haiku'))).toBe(true)
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'haiku' })
+  })
+
+  it('项目用默认 Profile 但没设置默认 Profile：回退到默认模型 + claude-official，并说明原因', async () => {
+    await controller.updateSettings({ modelProfiles: { 甲组: slots('claude-official') } })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '@default' })
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' })
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'sonnet' })
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('项目使用默认 Profile，但未设置默认 Profile，已回退到默认模型 sonnet + claude-official'))).toBe(true)
+  })
+
+  it('校验：默认值必须存在；默认 Profile / 默认 provider 不可删除；名称不能以 @ 开头', async () => {
+    await controller.updateSettings({ modelProviders: PROXY })
+    await expect(controller.updateSettings({ defaultModelProfile: '没有的组' })).rejects.toThrow('默认模型 Profile 没有的组 不存在')
+    await expect(controller.updateSettings({ defaultModelProvider: 'ghost' })).rejects.toThrow('默认 Model Provider ghost 不存在')
+    await controller.updateSettings({ modelProfiles: { 甲组: slots('claude-official'), 乙组: slots('claude-official') }, defaultModelProfile: '甲组', defaultModelProvider: 'my-proxy' })
+    await expect(controller.updateSettings({ modelProfiles: { 乙组: slots('claude-official') } })).rejects.toThrow('默认模型 Profile 甲组 不能删除')
+    await expect(controller.updateSettings({ modelProviders: null })).rejects.toThrow('默认 Model Provider my-proxy 不能删除')
+    await expect(controller.updateSettings({ modelProfiles: { 甲组: slots('claude-official'), '@x': slots('claude-official') } })).rejects.toThrow('不能以 @ 开头')
+    await expect(controller.updateSettings({ modelProviders: { ...PROXY, '@proxy': PROXY['my-proxy'] } })).rejects.toThrow('不能以 @ 开头')
+    // 改设其他为默认后可以删除
+    await controller.updateSettings({ defaultModelProfile: '乙组' })
+    await controller.updateSettings({ modelProfiles: { 乙组: slots('claude-official') } })
+    expect((await controller.getSettings()).settings.modelProfiles?.['甲组']).toBeUndefined()
+    await controller.updateSettings({ defaultModelProvider: null })
+    await controller.updateSettings({ modelProviders: null })
+    expect((await controller.getSettings()).settings.modelProviders).toBeUndefined()
+  })
+
+  it('删除被引用的 Profile：一键把引用它的项目改为使用默认 Profile，之后删除成功；默认 Profile 本身无法迁移', async () => {
+    await controller.updateSettings({ modelProfiles: { 甲组: slots('claude-official'), 乙组: slots('claude-official', 'haiku') } })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '甲组' })
+    await expect(controller.migrateProfileRefsToDefault('甲组')).rejects.toThrow('还没有设置默认模型 Profile')
+    await controller.updateSettings({ defaultModelProfile: '乙组' })
+    await expect(controller.migrateProfileRefsToDefault('乙组')).rejects.toThrow('本身就是默认 Profile')
+    await expect(controller.migrateProfileRefsToDefault('甲组')).resolves.toEqual(['alpha'])
+    expect((await cfgOf())?.modelProfile).toBe('@default')
+    await controller.updateSettings({ modelProfiles: { 乙组: slots('claude-official', 'haiku') } })
+    expect((await cfgOf())?.modelProfile).toBe('@default') // 删除 甲组 不影响改用默认的项目
+    expect((await controller.getSettings()).settings.modelProfiles?.['甲组']).toBeUndefined()
+  })
+})
+
 describe('triage 限额：用户输入排队与补送（TK-296）', () => {
   const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:')).map((w) => w.slice('bg-alpha-triage:'.length))
   const MIN = 60_000

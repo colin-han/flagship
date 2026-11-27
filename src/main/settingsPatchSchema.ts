@@ -41,6 +41,9 @@ export const settingsPatch = z
       z.record(z.string(), z.object({ set: z.record(z.string(), z.string()), clear: z.array(z.string()), secretKeys: z.array(z.string()) }).strict())
     ),
     // 模型 Profile（TK-278）：形状宽松校验；6 槽位齐全 / 模型名合法性由 settings.ts 的 parseSettings 统一校验
-    modelProfiles: opt(z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), modelProvider: z.string().min(1) }).strict())))
+    modelProfiles: opt(z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), modelProvider: z.string().min(1) }).strict()))),
+    // 默认 Model Provider / 默认 Profile（TK-332）：存在性在保存前由 settingsOps 校验
+    defaultModelProvider: opt(z.string().min(1).max(100)),
+    defaultModelProfile: opt(z.string().min(1).max(100))
   })
   .strict()

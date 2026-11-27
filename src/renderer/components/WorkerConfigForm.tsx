@@ -7,7 +7,7 @@ import { useRestartBlocker } from '../useRestartBlocker'
 import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
 import type { ModelSlot } from '@shared/modelProfiles'
-import { resolveSessionRuntime, SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
+import { effectiveProfileName, resolveSessionRuntime, SLOT_LABEL, slotTierLabel, USE_DEFAULT } from '@shared/modelProfiles'
 import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
 
 /** 模型（haiku / sonnet / opus / fable / 自定义）与 Model Provider 的编辑控件，新增与修改 worker 共用。 */
@@ -67,7 +67,11 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const allProfiles = useStore((s) => s.settings?.settings.modelProfiles)
   const builtinProviders = useStore((s) => s.settings?.builtinProfiles)
   const customProviders = useStore((s) => s.settings?.settings.modelProviders)
-  const profileOk = projectProfile !== undefined && profileNames.includes(projectProfile)
+  const defaultProfile = useStore((s) => s.settings?.settings.defaultModelProfile)
+  const defaultProvider = useStore((s) => s.settings?.settings.defaultModelProvider)
+  const modelDefaults = { profile: defaultProfile, provider: defaultProvider }
+  const resolvedProfile = effectiveProfileName(projectProfile, modelDefaults)
+  const profileOk = resolvedProfile !== undefined && profileNames.includes(resolvedProfile)
   const init = modelChoiceOf(initial.model, recentModels)
   const [choice, setChoice] = useState(init.choice)
   const [custom, setCustom] = useState(init.custom)
@@ -108,7 +112,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
         ? undefined
         : resolveSessionRuntime(
             { ...(boundSlot ? { profileSlot: boundSlot } : {}), model: model ?? initial.model, modelProvider },
-            { profiles: allProfiles, projectProfile, modelProviderExists: (n) => (builtinProviders ?? []).includes(n) || Object.hasOwn(customProviders ?? {}, n), defaultModel }
+            { profiles: allProfiles, projectProfile, modelProviderExists: (n) => (builtinProviders ?? []).includes(n) || Object.hasOwn(customProviders ?? {}, n), defaultModel, defaults: modelDefaults }
           )
   const disabled = busy || slotInvalid || fixedInvalid || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
 
@@ -144,7 +148,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
             Provider <code className="mono">{effective.modelProvider}</code>
           </div>
           <div className="effective-source">
-            来源：{effective.fallback ? effective.fallback : boundSlot && projectProfile ? `跟随 Profile ${projectProfile} 的 ${boundSlot} 槽位` : '写死模型（本会话单独指定）'}
+            来源：{effective.fallback ? effective.fallback : boundSlot && projectProfile ? `跟随${projectProfile === USE_DEFAULT ? '默认 ' : ' '}Profile ${resolvedProfile ?? ''} 的 ${boundSlot} 槽位` : '写死模型（本会话单独指定）'}
           </div>
         </div>
       ) : null}
@@ -163,7 +167,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           </select>
           {projectProfile === undefined || !profileOk ? (
             <em className="hint" data-testid="slot-fallback-hint">
-              {projectProfile === undefined ? '项目未引用模型 Profile' : `项目引用的 Profile ${projectProfile} 不存在`}：绑定槽位将回退到默认模型 {defaultModel} + claude-official。{' '}
+              {projectProfile === undefined ? '项目未引用模型 Profile' : projectProfile === USE_DEFAULT && resolvedProfile === undefined ? '项目使用默认 Profile，但未设置默认 Profile' : `项目${projectProfile === USE_DEFAULT ? '使用的默认' : '引用的'} Profile ${resolvedProfile ?? ''} 不存在`}：绑定槽位将回退到默认模型 {defaultModel} + claude-official。{' '}
               <button type="button" className="btn small" onClick={openProjectSettings}>
                 去项目设置引用 Profile
               </button>

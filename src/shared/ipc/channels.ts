@@ -112,6 +112,7 @@ export const IPC = {
   killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listModelProviders: 'flagship:listModelProviders',
+  migrateProfileRefsToDefault: 'flagship:migrateProfileRefsToDefault',
   setEnvSecret: 'flagship:setEnvSecret',
   listCoserProfiles: 'flagship:listCoserProfiles',
   importCoserProfile: 'flagship:importCoserProfile',

@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { resolveSessionRuntime, type ModelProfiles } from '../../shared/modelProfiles'
+import { resolveSessionRuntime, type ModelDefaults, type ModelProfiles } from '../../shared/modelProfiles'
 import type { AgentListEntry, LongRunningCmd, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
@@ -94,6 +94,8 @@ export interface SessionManagerDeps {
   modelProfiles?: () => ModelProfiles | undefined
   /** 槽位引用的 modelProvider 是否存在（TK-278）；缺省视为存在 */
   modelProviderExists?: (name: string) => boolean
+  /** 默认 Model Provider / 默认 Profile（TK-332，settings.defaultModelProvider / defaultModelProfile，每次读取）：解析 @default 用；缺省视为未设置 */
+  modelDefaults?: () => ModelDefaults
   /** app 默认模型（settings.defaultModel，缺省 sonnet）：Profile 无法解析时绑定槽位的会话回退到它 + claude-official */
   defaultModel?: () => string
 }
@@ -364,7 +366,7 @@ export class SessionManager extends EventEmitter {
   /** 按项目引用的 Profile 解析会话的有效模型 / modelProvider（TK-278 / TK-288）。 */
   private resolveRuntime(cfg: SessionConfig): { model: string; modelProvider: string; fallback?: string } {
     if (!this.deps.modelProfiles) return { model: cfg.model, modelProvider: cfg.modelProvider }
-    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true), defaultModel: this.deps.defaultModel?.() ?? 'sonnet' })
+    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true), defaultModel: this.deps.defaultModel?.() ?? 'sonnet', defaults: this.deps.modelDefaults?.() ?? {} })
   }
 
   /** 模型 / Model Provider 改动后调用（TK-218）：置位 freshOnNextStart，并让运行中的会话显示"需重启"（走空闲 / 任务边界自动重启）。 */

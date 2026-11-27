@@ -22,6 +22,13 @@ export const DEFAULT_SLOT_PROVIDER = 'claude-official'
 /** Profile 无法解析时回退用的 provider（模型回退到 app 默认模型）。 */
 export const FALLBACK_PROVIDER = 'claude-official'
 
+/** 哨兵值（TK-332）：槽位的 modelProvider 取它 = 使用默认 Model Provider；项目的 modelProfile 取它 = 使用默认 Profile。 */
+export const USE_DEFAULT = '@default'
+/** 默认 Model Provider 的缺省值（settings.defaultModelProvider 未设置时）。 */
+export const DEFAULT_MODEL_PROVIDER = 'claude-official'
+/** provider / profile 命名以 @ 开头保留给哨兵值。 */
+export const isReservedName = (name: string): boolean => name.trim().startsWith('@')
+
 /** profile 名 → 6 个槽位的规格；settings.json 的 `modelProfiles`。 */
 export type ModelProfiles = Record<string, Record<ModelSlot, ModelSlotSpec>>
 
@@ -54,6 +61,7 @@ export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): 
   for (const [name, slots] of Object.entries(raw as Record<string, unknown>)) {
     const trimmed = name.trim()
     if (trimmed === '' || trimmed.length > PROFILE_NAME_MAX) throw new Error(`${prefix} 的 profile 名不能为空且不超过 ${PROFILE_NAME_MAX} 个字符`)
+    if (isReservedName(trimmed)) throw new Error(`${prefix} 的 profile 名不能以 @ 开头（保留给「使用默认」）：${trimmed}`)
     if (typeof slots !== 'object' || slots === null || Array.isArray(slots)) throw new Error(`${prefix}.${name} 必须是对象`)
     const rec = slots as Record<string, unknown>
     const filled: Record<ModelSlot, ModelSlotSpec> = {} as Record<ModelSlot, ModelSlotSpec>
@@ -74,6 +82,24 @@ export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): 
   return out
 }
 
+/** 默认值上下文：解析 @default 用（TK-332）。 */
+export interface ModelDefaults {
+  /** 默认 Profile 名（settings.defaultModelProfile）；未设置 = undefined */
+  profile?: string | undefined
+  /** 默认 Model Provider（settings.defaultModelProvider）；未设置按 {@link DEFAULT_MODEL_PROVIDER} */
+  provider?: string | undefined
+}
+
+/** 项目引用解析成实际 Profile 名：@default → 默认 Profile（未设置返回 undefined）。 */
+export function effectiveProfileName(projectProfile: string | undefined, defaults: ModelDefaults | undefined): string | undefined {
+  return projectProfile === USE_DEFAULT ? defaults?.profile : projectProfile
+}
+
+/** 槽位 provider 解析成实际 provider 名：@default → 默认 provider。 */
+export function effectiveSlotProvider(provider: string, defaults: ModelDefaults | undefined): string {
+  return provider === USE_DEFAULT ? (defaults?.provider ?? DEFAULT_MODEL_PROVIDER) : provider
+}
+
 export interface SessionRuntimeResolution {
   model: string
   modelProvider: string
@@ -85,22 +111,29 @@ export interface SessionRuntimeResolution {
  * 解析会话的有效模型与 modelProvider（docs/requirements/model-profiles.md「解析与回退」）：
  * - 未绑定槽位（写死模型）：按配置原样；
  * - 绑定槽位：模型与 provider 都取项目引用的 Profile 的该槽位，不再使用会话自身的 model / modelProvider（它们只在切回「写死模型」时作初始值）；
- * - 项目未引用 / 引用的 Profile 不存在 / 槽位缺模型 / 槽位引用的 provider 不存在：回退到 app 默认模型 + claude-official，并给出说明。
+ * - 项目引用 @default 先解析成默认 Profile，槽位 provider 为 @default 再解析成默认 provider（TK-332，可叠加）；
+ * - 项目未引用 / 引用的 Profile 不存在 / 槽位缺模型 / 槽位引用的 provider 不存在 / 默认值未设置：回退到 app 默认模型 + claude-official，并给出说明。
  * 解析出的模型别名仍按解析出的 modelProvider 的 ANTHROPIC_DEFAULT_*_MODEL 映射（正交叠加，由调用方继续处理）。
  */
 export function resolveSessionRuntime(
   session: { profileSlot?: ModelSlot; model: string; modelProvider: string },
-  opts: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; modelProviderExists: (name: string) => boolean; defaultModel: string }
+  opts: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; modelProviderExists: (name: string) => boolean; defaultModel: string; defaults?: ModelDefaults }
 ): SessionRuntimeResolution {
   const { profileSlot, model, modelProvider } = session
   if (!profileSlot) return { model, modelProvider }
   const fallbackTo = (why: string): SessionRuntimeResolution => ({ model: opts.defaultModel, modelProvider: FALLBACK_PROVIDER, fallback: `${why}，已回退到默认模型 ${opts.defaultModel} + ${FALLBACK_PROVIDER}` })
-  const name = opts.projectProfile
-  if (name === undefined) return fallbackTo('项目未引用模型 Profile')
+  const ref = opts.projectProfile
+  if (ref === undefined) return fallbackTo('项目未引用模型 Profile')
+  const viaDefault = ref === USE_DEFAULT
+  const name = effectiveProfileName(ref, opts.defaults)
+  if (name === undefined) return fallbackTo('项目使用默认 Profile，但未设置默认 Profile')
   const profile = opts.profiles?.[name]
-  if (!profile) return fallbackTo(`引用的模型 Profile ${name} 不存在`)
+  if (!profile) return fallbackTo(viaDefault ? `项目使用的默认模型 Profile ${name} 不存在` : `引用的模型 Profile ${name} 不存在`)
   const spec = profile[profileSlot]
   if (!spec || spec.model.trim() === '') return fallbackTo(`Profile ${name} 的槽位 ${profileSlot} 缺模型`)
-  if (!spec.modelProvider || !opts.modelProviderExists(spec.modelProvider)) return fallbackTo(`Profile ${name} 的槽位 ${profileSlot} 引用的 Model Provider ${spec.modelProvider ?? ''} 不存在`)
-  return { model: spec.model, modelProvider: spec.modelProvider }
+  const provider = effectiveSlotProvider(spec.modelProvider ?? '', opts.defaults)
+  if (!provider || !opts.modelProviderExists(provider)) {
+    return fallbackTo(spec.modelProvider === USE_DEFAULT ? `Profile ${name} 的槽位 ${profileSlot} 使用默认 Model Provider，但默认 Model Provider ${provider} 不存在` : `Profile ${name} 的槽位 ${profileSlot} 引用的 Model Provider ${provider} 不存在`)
+  }
+  return { model: spec.model, modelProvider: provider }
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
 import { fillMissingIdentities } from '../../src/shared/workerIdentity'
 import { NEW_PROJECT_HASH } from '../../src/shared/startupIntent'
-import { applyStartupIntent, buildProjectConfig, defaultProfileName, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { applyStartupIntent, buildProjectConfig, defaultProfileName, defaultProfileOptionText, profileChoiceOf, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
@@ -260,5 +260,33 @@ describe('applyStartupIntent（TK-155）', () => {
     let opened = 0
     expect(applyStartupIntent(NEW_PROJECT_HASH, true, () => opened++)).toBe(false)
     expect(opened).toBe(0)
+  })
+})
+
+describe('默认 Profile（TK-332）', () => {
+  const names = ['Claude Official', '性能组']
+  it('profileChoiceOf：已设置默认 Profile 时新建项目默认选中 @default；没设置沿用 Claude Official / 第一个', () => {
+    expect(profileChoiceOf('', names, '性能组')).toBe('@default')
+    expect(profileChoiceOf('', names, undefined)).toBe('Claude Official')
+    expect(profileChoiceOf('', ['A'], undefined)).toBe('A')
+    expect(profileChoiceOf('', [], undefined)).toBe('')
+  })
+  it('profileChoiceOf：用户的选择保留（存在的 Profile / 有效的 @default）；默认 Profile 已不存在时 @default 失效', () => {
+    expect(profileChoiceOf('性能组', names, '性能组')).toBe('性能组')
+    expect(profileChoiceOf('@default', names, '性能组')).toBe('@default')
+    expect(profileChoiceOf('@default', names, undefined)).toBe('Claude Official')
+    expect(profileChoiceOf('@default', names, '已删除')).toBe('Claude Official')
+    expect(profileChoiceOf('不存在', names, undefined)).toBe('Claude Official')
+  })
+  it('defaultProfileOptionText', () => {
+    expect(defaultProfileOptionText('性能组')).toBe('默认 Profile（当前：性能组）')
+    expect(defaultProfileOptionText(undefined)).toBe('默认 Profile（未设置）')
+  })
+  it('项目设置表单：@default 作为普通值保存 / 比较', () => {
+    const cfg = buildProjectConfig({ name: 'F', slug: 'f', repoPath: '/r', mainBranch: 'main', goal: '', worktreeRoot: '/w', modelProfile: '@default' }, [])
+    expect(cfg.modelProfile).toBe('@default')
+    expect(settingsFormOf(cfg).modelProfile).toBe('@default')
+    expect(settingsPatchOf(cfg, settingsFormOf(cfg))).toBeUndefined()
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), modelProfile: 'A' })).toEqual({ modelProfile: 'A' })
   })
 })

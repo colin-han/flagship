@@ -98,6 +98,7 @@ export const SECRET_LIKE_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL
 
 /** 校验自定义 profile；不合法抛出带原因的错误。 */
 export function validateCustomProfile(name: string, p: CustomModelProvider): void {
+  if (name.startsWith('@')) throw new Error('Model Provider 名不能以 @ 开头（保留给「使用默认」）')
   if (!NAME_RE.test(name)) throw new Error('profile 名需以小写字母开头，仅含小写字母、数字、连字符，长度 2-31')
   if (isBuiltinProfile(name)) throw new Error(`${name} 是内置 profile，不能覆盖`)
   const all = [...Object.keys(p.set), ...p.clear, ...p.secretKeys]
