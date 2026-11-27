@@ -132,6 +132,7 @@ export const IPC = {
   costSummary: 'flagship:costSummary',
   costByTask: 'flagship:costByTask',
   costTimeline: 'flagship:costTimeline',
+  costRealtime: 'flagship:costRealtime',
   costSubscribe: 'flagship:costSubscribe',
   openCostWindow: 'flagship:openCostWindow',
   projectIconData: 'flagship:projectIconData',

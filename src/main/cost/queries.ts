@@ -4,6 +4,9 @@ import type {
   CostCategory,
   CostProjectRow,
   CostRange,
+  CostRealtime,
+  CostRealtimeQuery,
+  CostRealtimeRecent,
   CostSummary,
   CostTaskRow,
   CostTimeline,
@@ -14,9 +17,10 @@ import type {
   CostProvider,
   ModelPrice
 } from '../../shared/cost'
-import { providerOf } from '../../shared/cost'
+import { providerOf, REALTIME_BUCKET_MS, REALTIME_RANGE_MS } from '../../shared/cost'
+import type { MinuteRow } from './minuteStore'
 import { buildAttributor } from './attribution'
-import { addTo, costOf, currencyOf, emptyTotals, priceOf, totalTokens } from './pricing'
+import { addTo, costOf, currencyOf, effectivePrice, emptyTotals, priceOf, totalTokens } from './pricing'
 import type { UsageRecord } from './transcriptReader'
 
 /** 查询用的项目快照（由 CostService 从配置 / 事件 / 看板组装）。 */
@@ -186,4 +190,92 @@ export function costTimeline(projects: readonly CostProjectData[], q: CostTimeli
     .map(([key, s]) => ({ key, label: s.label, points: buckets.filter((b) => s.points.has(b)).map((b) => ({ bucket: b, ...(s.points.get(b) as { costUsd: number; costCny: number; tokens: number }) })) }))
     .sort((a, b) => a.key.localeCompare(b.key))
   return { buckets, series: out }
+}
+
+// ---- 实时（10 分钟桶，TK-317） ----
+
+/** 实时查询用的项目快照：分钟行 + 会话名 → 角色。 */
+export interface CostRealtimeProject {
+  slug: string
+  name: string
+  rows: readonly MinuteRow[]
+  sessions: ReadonlyMap<string, { role: string }>
+}
+
+/** 本地时间对齐到整 10 分钟的桶起点（毫秒）。 */
+export function tenMinuteStart(t: number): number {
+  const d = new Date(t)
+  d.setMinutes(Math.floor(d.getMinutes() / 10) * 10, 0, 0)
+  return d.getTime()
+}
+
+/** 10 分钟桶标签（本地时区）：`YYYY-MM-DD HH:MM`。 */
+export function tenMinuteLabel(t: number): string {
+  const d = new Date(t)
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+/**
+ * 分钟行的等效金额：用当前价格表折算（所以改价格后曲线随之变化）。
+ * 分档价按"每条消息"的 token 数取档，分钟行只有合计，这里用本行的平均每条消息 token 数选档（messages 为 0 当 1），再乘合计。
+ */
+export function minuteRowCost(r: MinuteRow, prices: Readonly<Record<string, ModelPrice>> | undefined): { cost: number | undefined; currency: Currency; tokens: number } {
+  const price = priceOf(r.model, prices)
+  const tokens = { input: r.input, output: r.output, cacheWrite: r.cacheWrite, cacheRead: r.cacheRead }
+  const total = totalTokens(tokens)
+  if (!price) return { cost: undefined, currency: 'USD', tokens: total }
+  const n = Math.max(1, r.messages)
+  const p = effectivePrice({ input: r.input / n, output: r.output / n, cacheWrite: r.cacheWrite / n, cacheRead: r.cacheRead / n }, price)
+  const cost = (tokens.input * p.input + tokens.output * p.output + tokens.cacheWrite * p.cacheWrite + tokens.cacheRead * p.cacheRead) / 1e6
+  return { cost, currency: currencyOf(price), tokens: total }
+}
+
+/** 实时曲线：最近 range 内每个 10 分钟桶（含正在进行的当前桶）、每个系列的金额与 tokens；没有消耗的桶补 0。 */
+export function costRealtime(projects: readonly CostRealtimeProject[], q: CostRealtimeQuery, prices: Readonly<Record<string, ModelPrice>> | undefined, now: number): CostRealtime {
+  const currentStart = tenMinuteStart(now)
+  const count = Math.round(REALTIME_RANGE_MS[q.range] / REALTIME_BUCKET_MS)
+  const firstStart = currentStart - (count - 1) * REALTIME_BUCKET_MS
+  const labels: string[] = []
+  const indexOf = new Map<number, number>()
+  for (let i = 0; i < count; i++) {
+    const start = firstStart + i * REALTIME_BUCKET_MS
+    labels.push(tenMinuteLabel(start))
+    indexOf.set(start, i)
+  }
+  type Acc = { label: string; usd: number[]; cny: number[]; tokens: number[] }
+  const series = new Map<string, Acc>()
+  const zeros = (): number[] => new Array<number>(count).fill(0)
+  const tenMin: CostRealtimeRecent = { costUsd: 0, costCny: 0, tokens: 0 }
+  const hour: CostRealtimeRecent = { costUsd: 0, costCny: 0, tokens: 0 }
+  for (const p of projects) {
+    for (const r of p.rows) {
+      const t = Date.parse(r.minute)
+      if (!(t <= now)) continue
+      const { cost, currency, tokens } = minuteRowCost(r, prices)
+      const add = (into: CostRealtimeRecent): void => {
+        if (currency === 'CNY') into.costCny += cost ?? 0
+        else into.costUsd += cost ?? 0
+        into.tokens += tokens
+      }
+      if (t > now - 3_600_000) add(hour)
+      if (t > now - REALTIME_BUCKET_MS) add(tenMin)
+      const idx = indexOf.get(tenMinuteStart(t))
+      if (idx === undefined) continue
+      const role = p.sessions.get(r.agent)?.role ?? r.agent
+      const [key, label] = q.series === 'total' ? ['total', '总计'] : q.series === 'project' ? [p.slug, p.name] : [`${p.slug}/${role}`, `${p.name} / ${role}`]
+      let s = series.get(key)
+      if (!s) {
+        s = { label, usd: zeros(), cny: zeros(), tokens: zeros() }
+        series.set(key, s)
+      }
+      if (currency === 'CNY') s.cny[idx] += cost ?? 0
+      else s.usd[idx] += cost ?? 0
+      s.tokens[idx] += tokens
+    }
+  }
+  if (q.series === 'total' && !series.has('total')) series.set('total', { label: '总计', usd: zeros(), cny: zeros(), tokens: zeros() })
+  const out: CostTimelineSeries[] = [...series.entries()]
+    .map(([key, s]) => ({ key, label: s.label, points: labels.map((bucket, i) => ({ bucket, costUsd: s.usd[i], costCny: s.cny[i], tokens: s.tokens[i] })) }))
+    .sort((a, b) => a.key.localeCompare(b.key))
+  return { timeline: { buckets: labels, series: out }, currentBucket: labels[count - 1], tenMin, hour }
 }

@@ -263,6 +263,7 @@ export class AppController {
       events: (slug) => new EventLog(deps.paths.projectDir(slug)).list(),
       tasks: (slug) => new BoardStore(deps.paths.projectDir(slug), new EventLog(deps.paths.projectDir(slug))).listTasks(),
       prices: () => deps.settings.costPrices,
+      activeSlugs: () => new Set([...this.contexts.values()].filter((ctx) => ctx.activated).map((ctx) => ctx.cfg.slug)),
       onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
     })
     this.watchdog = new Watchdog({
@@ -640,6 +641,8 @@ export class AppController {
   noteSystemSleep(...a: Parameters<SleepCostService['noteSystemSleep']>): ReturnType<SleepCostService['noteSystemSleep']> { return this.sleepCost.noteSystemSleep(...a) }
   costSummary(...a: Parameters<SleepCostService['costSummary']>): ReturnType<SleepCostService['costSummary']> { return this.sleepCost.costSummary(...a) }
   costByTask(...a: Parameters<SleepCostService['costByTask']>): ReturnType<SleepCostService['costByTask']> { return this.sleepCost.costByTask(...a) }
+  costRealtime(...a: Parameters<SleepCostService['costRealtime']>): ReturnType<SleepCostService['costRealtime']> { return this.sleepCost.costRealtime(...a) }
+  startCost(...a: Parameters<SleepCostService['startCost']>): ReturnType<SleepCostService['startCost']> { return this.sleepCost.startCost(...a) }
   costTimeline(...a: Parameters<SleepCostService['costTimeline']>): ReturnType<SleepCostService['costTimeline']> { return this.sleepCost.costTimeline(...a) }
   costSubscribe(...a: Parameters<SleepCostService['costSubscribe']>): ReturnType<SleepCostService['costSubscribe']> { return this.sleepCost.costSubscribe(...a) }
   costRebuild(...a: Parameters<SleepCostService['costRebuild']>): ReturnType<SleepCostService['costRebuild']> { return this.sleepCost.costRebuild(...a) }

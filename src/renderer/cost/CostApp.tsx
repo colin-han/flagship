@@ -28,11 +28,12 @@ import {
   type TaskSort
 } from '../costLogic'
 import { CostChart, CostLegend } from './CostCharts'
+import { CostRealtimeView } from './CostRealtimeView'
 import { ProjectIconView } from '../components/ProjectIconView'
 import type { ProjectConfig } from '@shared/types'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-type Tab = 'overview' | 'agents' | 'tasks'
+type Tab = 'overview' | 'realtime' | 'agents' | 'tasks'
 type SeriesMode = 'module' | 'project' | 'agent'
 const SERIES_LABEL: Record<SeriesMode, string> = { module: '按模块', project: '按项目', agent: '按 agent' }
 
@@ -486,14 +487,16 @@ export function CostApp(): React.JSX.Element {
           <span className="cost-disclaimer">按 API 价格估算，订阅用户的实际支出可能不同</span>
         </div>
         <div className="cost-filters">
-          <div className="cost-seg" role="group" aria-label="时间范围">
-            {(Object.keys(RANGE_LABEL) as RangePreset[]).map((p) => (
-              <button type="button" key={p} className={preset === p ? 'on' : ''} onClick={() => setPreset(p)}>
-                {RANGE_LABEL[p]}
-              </button>
-            ))}
-          </div>
-          {preset === 'custom' ? (
+          {tab !== 'realtime' ? (
+            <div className="cost-seg" role="group" aria-label="时间范围">
+              {(Object.keys(RANGE_LABEL) as RangePreset[]).map((p) => (
+                <button type="button" key={p} className={preset === p ? 'on' : ''} onClick={() => setPreset(p)}>
+                  {RANGE_LABEL[p]}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {preset === 'custom' && tab !== 'realtime' ? (
             <span className="cost-custom">
               <input type="date" value={custom.from ?? ''} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} aria-label="开始日期" />
               <span>至</span>
@@ -518,12 +521,12 @@ export function CostApp(): React.JSX.Element {
               </div>
             ) : null}
           </div>
-          <button type="button" className="btn small" onClick={exportCsv} disabled={!data || tab === 'overview'} title={tab === 'overview' ? '切到"按项目 / agent"或"按任务"后可导出当前视图' : '导出当前视图为 CSV'}>
+          <button type="button" className="btn small" onClick={exportCsv} disabled={!data || tab === 'overview' || tab === 'realtime'} title={tab === 'overview' ? '切到"按项目 / agent"或"按任务"后可导出当前视图' : '导出当前视图为 CSV'}>
             导出 CSV
           </button>
         </div>
         <nav className="cost-tabs" role="tablist">
-          {([['overview', '总览'], ['agents', '按项目 / agent'], ['tasks', '按任务']] as Array<[Tab, string]>).map(([k, label]) => (
+          {([['overview', '总览'], ['realtime', '实时'], ['agents', '按项目 / agent'], ['tasks', '按任务']] as Array<[Tab, string]>).map(([k, label]) => (
             <button type="button" role="tab" key={k} aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
               {label}
             </button>
@@ -540,7 +543,9 @@ export function CostApp(): React.JSX.Element {
           </div>
         ) : null}
         {actionError !== null ? <div className="git-error">{actionError}</div> : null}
-        {loading && !data ? (
+        {tab === 'realtime' ? (
+          <CostRealtimeView projects={selected === null ? null : [...selected]} />
+        ) : loading && !data ? (
           <Skeleton />
         ) : data && visible ? (
           tab === 'overview' ? (

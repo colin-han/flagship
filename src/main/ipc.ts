@@ -22,6 +22,10 @@ const costTimelineQuery = z
   .object({ range: costRange, groupBy: z.enum(['day', 'hour']), project: costSlug.optional(), series: z.enum(['total', 'project', 'module', 'agent']), expandWorkers: z.boolean().optional() })
   .strict()
 
+const costRealtimeQuery = z
+  .object({ range: z.enum(['6h', '24h', '3d']), series: z.enum(['total', 'project', 'agent']), projects: z.array(costSlug).max(100).optional() })
+  .strict()
+
 const MAX_TEXT = 1_000_000
 const absPath = z
   .string()
@@ -257,6 +261,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     return r.canceled || !r.filePaths[0] ? undefined : c.relativizeIconFile(repoPath, r.filePaths[0])
   })
   handle(IPC.openTaskInProject, (_e, p: unknown, t: unknown) => c.openTaskInProject(parse(costSlug, p, 'project'), parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
+  handle(IPC.costRealtime, (_e, q: unknown) => c.costRealtime(parse(costRealtimeQuery, q, 'query')))
   handle(IPC.costSubscribe, async (e, active: unknown) => c.costSubscribe(e.sender.id, parse(z.boolean(), active, 'active')))
   handle(IPC.costRebuild, (_e, p: unknown) => c.costRebuild(parse(costSlug.optional(), p, 'project')))
   handle(IPC.switchToInstalled, () => c.switchToInstalled())
