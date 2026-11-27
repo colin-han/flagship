@@ -141,7 +141,7 @@ describe('后台运行的项目（D-57）', () => {
   const sched = (id: string, enabled: boolean, extra: Record<string, unknown> = {}) =>
     ({ id, name: `s-${id}`, title: `计划 ${id}`, enabled, createdBy: 'a', createdAt: '', updatedAt: '', cron: '0 9 * * *', task: { title: 't', body: 'b', priority: 'P2' }, skipIfOpen: true, body: '', ...extra }) as unknown as NonNullable<OverviewInput['schedulers']>[number]
 
-  it('已启动但没有窗口 = 后台运行（优先于休眠判定），列出在线会话、运行中的 Monitor、启用的 scheduler 与执行中任务数', () => {
+  it('已启动但没有窗口 = 后台运行（优先于休眠判定），列出运行中的会话（不含休眠 / 离线）、运行中的 Monitor、启用的 scheduler 与执行中任务数', () => {
     const p = buildOverviewProject(
       input({
         background: true,
@@ -155,9 +155,8 @@ describe('后台运行的项目（D-57）', () => {
     expect(p.state).toBe('background')
     expect(p.backgroundRun?.sessions.map((s) => [s.label, s.status])).toEqual([
       ['triage', 'idle'],
-      ['W-1（Alice）', 'busy'],
-      ['reviewer', 'dormant']
-    ])
+      ['W-1（Alice）', 'busy']
+    ]) // 休眠 / 离线的会话不列出（TK-331）
     expect(p.backgroundRun?.monitors.map((m) => m.name)).toEqual(['m1'])
     expect(p.backgroundRun?.schedulers).toEqual([{ id: 'S-1', name: 's-S-1', title: '计划 S-1', nextRunAt: '2026-11-21T09:00:00.000Z' }])
     expect(p.backgroundRun?.activeTasks).toBe(2)
