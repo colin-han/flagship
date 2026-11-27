@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createToggleGuard, isShortcutsKey, type KeyInput } from '../../src/main/shortcutsKey'
+import { createToggleGuard, isSearchKey, isShortcutsKey, type KeyInput } from '../../src/main/shortcutsKey'
 
 const key = (o: Partial<KeyInput> = {}): KeyInput => ({ type: 'keyDown', key: '/', code: 'Slash', meta: true, control: false, alt: false, shift: false, ...o })
 
@@ -35,5 +35,22 @@ describe('createToggleGuard：一次按键只切换一次', () => {
     expect(once(2)).toBe(true)
     t += 300
     expect(once(1)).toBe(true)
+  })
+})
+
+describe('isSearchKey：⌘P 全局搜索（TK-320）', () => {
+  const p = (o: Partial<KeyInput> = {}): KeyInput => key({ key: 'p', code: 'KeyP', ...o })
+  it('macOS ⌘P、其他平台 Ctrl+P 触发；非英文布局按 code 判断', () => {
+    expect(isSearchKey(p(), true)).toBe(true)
+    expect(isSearchKey(p({ key: 'π' }), true)).toBe(true)
+    expect(isSearchKey(p({ meta: false, control: true }), false)).toBe(true)
+  })
+  it('不触发：⇧⌘P、⌥⌘P、重复按键、松开、单独 P', () => {
+    expect(isSearchKey(p({ shift: true }), true)).toBe(false)
+    expect(isSearchKey(p({ alt: true }), true)).toBe(false)
+    expect(isSearchKey(p({ isAutoRepeat: true }), true)).toBe(false)
+    expect(isSearchKey(p({ type: 'keyUp' }), true)).toBe(false)
+    expect(isSearchKey(p({ meta: false }), true)).toBe(false)
+    expect(isSearchKey(key(), true)).toBe(false)
   })
 })

@@ -226,6 +226,7 @@ interface GroupCtx {
 /** 待发布、已完成两个收尾分组（TK-194：在所有阶段之后，全部阶段合并）；没有阶段时也在任务列表最后。已完成默认只显示最近 20 条（TK-200）。 */
 function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, behindRelease, showPhase }: GroupCtx & { pending: Task[]; done: Task[] }): React.JSX.Element {
   const [doneLimit, setDoneLimit] = useState(DONE_PAGE_SIZE)
+  const openSearch = useStore((s) => s.openSearch)
   const doneView = pageSlice(done, doneLimit)
   return (
     <>
@@ -243,7 +244,12 @@ function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, behind
       ) : null}
       {done.length > 0 ? (
         <div className={`done-group${collapsed.doneTasks ? ' collapsed' : ''}`} data-testid="done-group">
-          <GroupHead title="已完成" count={done.length} collapsed={collapsed.doneTasks} onToggle={() => toggle('doneTasks')} />
+          <div className="group-head-row">
+            <GroupHead title="已完成" count={done.length} collapsed={collapsed.doneTasks} onToggle={() => toggle('doneTasks')} />
+            <button type="button" className="group-search" title="搜索任务（⌘P）" aria-label="搜索任务" data-testid="done-search" onClick={() => openSearch('task')}>
+              🔍
+            </button>
+          </div>
           {collapsed.doneTasks ? null : (
             <>
               {doneView.shown.map((t) => (

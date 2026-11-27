@@ -8,6 +8,7 @@ import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummar
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
+import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../projectRemoval'
 import type { MentionObjectKind } from '../mentionObject'
@@ -159,6 +160,10 @@ export interface FlagshipApi {
   setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string } | null): Promise<void>
   /** 路线图阶段（TK-182）：列表 / 阶段统计（计划内完成 vs 计划外插入）/ 创建 / 修改 / 开始阶段（已有 active 阶段时拒绝）/ 设置任务所属阶段（null=回到"随时"通道） */
   listPhases(): Promise<Phase[]>
+  /** ⌘P 全局搜索（TK-320）：查当前项目的内存索引；最近访问按项目存在主进程（跨窗口共享），ref 为详情 ref 或 `term:<会话名>` */
+  search(query: string, tab: SearchTab): Promise<SearchResult>
+  searchRecent(): Promise<SearchHit[]>
+  searchRecordRecent(ref: string): Promise<void>
   getPhaseStats(id: string): Promise<PhaseSummaryStats>
   createPhase(input: PhaseCreateInput): Promise<Phase>
   updatePhase(id: string, patch: PhaseUpdatePatch): Promise<Phase>
@@ -323,6 +328,7 @@ export interface FlagshipApi {
   onOpenSettings(cb: () => void): Unsubscribe
   /** 菜单 / 按键 ⌘/：显示 / 关闭快捷键列表 */
   onToggleShortcuts(cb: () => void): Unsubscribe
+  onOpenSearch(cb: () => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe

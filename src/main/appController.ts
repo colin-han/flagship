@@ -57,6 +57,7 @@ import { PatrolService } from './controller/patrol'
 import { TaskCycleService } from './controller/taskCycle'
 import { HibernateService } from './controller/hibernate'
 import { BoardIpcService } from './controller/boardIpc'
+import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
 import { WorkerConfigService } from './controller/workerConfig'
 import { StaleLoginService } from './controller/staleLogin'
@@ -96,6 +97,8 @@ export class AppController {
   readonly taskCycle: TaskCycleService
   readonly hibernate: HibernateService
   readonly boardIpc: BoardIpcService
+  /** ⌘P 全局搜索（TK-320） */
+  readonly search: SearchService
   readonly releaseGit: ReleaseGitService
   readonly workers: WorkerConfigService
   readonly staleLogin: StaleLoginService
@@ -156,6 +159,7 @@ export class AppController {
     this.taskCycle = new TaskCycleService(this)
     this.hibernate = new HibernateService(this)
     this.boardIpc = new BoardIpcService(this)
+    this.search = new SearchService(this)
     this.releaseGit = new ReleaseGitService(this)
     this.workers = new WorkerConfigService(this)
     this.staleLogin = new StaleLoginService(this)
