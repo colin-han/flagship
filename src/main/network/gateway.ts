@@ -63,7 +63,12 @@ export async function readDefaultGateway(run: RunCmd = runCmd): Promise<GatewayI
 export async function readGatewayFile(file: string): Promise<GatewayInfo | undefined> {
   const text = await readFile(file, 'utf8').catch(() => '')
   if (text.trim() === '' || text.trim() === 'null') return undefined
-  const raw = JSON.parse(text) as Partial<GatewayInfo>
+  let raw: Partial<GatewayInfo>
+  try {
+    raw = JSON.parse(text) as Partial<GatewayInfo>
+  } catch {
+    return undefined // 写到一半 / 格式错：按读不到处理（断网不算变化）
+  }
   if (typeof raw.ip !== 'string' || !isGatewayIp(raw.ip)) return undefined
   const mac = normalizeMac(raw.mac)
   return { ip: raw.ip, ...(mac ? { mac } : {}), ...(typeof raw.interface === 'string' ? { interface: raw.interface } : {}) }
