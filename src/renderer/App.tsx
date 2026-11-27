@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { themeColorOf } from '@shared/projectTheme'
+import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
 import { MainEntry } from './components/MainEntry'
@@ -21,6 +22,7 @@ import { StrayDialog } from './components/StrayDialog'
 import { OverloadBanner } from './components/OverloadBanner'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
+import { KbdHint } from './components/KbdHint'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -61,8 +63,9 @@ function Center(): React.JSX.Element {
       <div className="empty-state">
         <h2>还没有打开的项目</h2>
         <p>{projectCount > 0 ? '从左上角选择一个项目，或创建新项目。' : '创建第一个项目，让一队 Claude 会话开始工作。'}</p>
-        <button type="button" className="btn primary" onClick={openNewProject}>
+        <button type="button" className="btn primary" onClick={openNewProject} title="新建项目（⇧⌘N）">
           ＋ 新项目
+          <KbdHint keys={shortcutKeys('newWindow')} className="kbd-hint-inline" />
         </button>
         {background.length > 0 ? (
           <div className="empty-background" data-testid="empty-background">
