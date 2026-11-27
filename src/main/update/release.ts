@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import type { DevelopSyncResult, PushResult, ReleaseLevel, ReleaseOutcome, ReleaseState } from '../../shared/ipc'
+import type { DevelopSyncResult, PushRemoteResult, PushResult, ReleaseLevel, ReleaseOutcome, ReleaseState } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
 import { defaultGit, runLogged, withToolPath, type GitRunner, type SpawnFn } from './selfUpdate'
 
@@ -20,7 +20,19 @@ export function parsePush(log: string): PushResult | undefined {
   const status = /^FLAGSHIP_PUSH=(pushed|skipped|failed)\s*$/m.exec(log)?.[1] as PushResult['status'] | undefined
   if (!status) return undefined
   const reason = /^FLAGSHIP_PUSH_REASON=(.+)$/m.exec(log)?.[1]?.trim()
-  return { status, ...(reason ? { reason } : {}) }
+  const remotes = parsePushRemotes(/^FLAGSHIP_PUSH_REMOTES=(.*)$/m.exec(log)?.[1])
+  return { status, ...(reason ? { reason } : {}), ...(remotes.length > 0 ? { remotes } : {}) }
+}
+
+/** 解析 `origin:pushed,github:failed`；格式不对的项忽略。 */
+function parsePushRemotes(text: string | undefined): PushRemoteResult[] {
+  if (!text) return []
+  const out: PushRemoteResult[] = []
+  for (const item of text.split(',')) {
+    const m = /^(.+):(pushed|failed)$/.exec(item.trim())
+    if (m) out.push({ name: m[1], status: m[2] as PushRemoteResult['status'] })
+  }
+  return out
 }
 
 /** release.sh 日志里的机器可读标记：released = 本地发布已完成的版本号。 */

@@ -47,6 +47,11 @@ describe('pushText (TK-86)', () => {
     expect(pushText({ status: 'skipped' })).toBe('；未推送')
     expect(pushText({ status: 'failed', reason: '远端被更新过' })).toBe('；⚠ 推送失败（本地发布已完成）：远端被更新过')
     expect(pushText(undefined)).toBe('')
+    // TK-313：按远端分别显示
+    expect(pushText({ status: 'pushed', remotes: [{ name: 'origin', status: 'pushed' }, { name: 'github', status: 'pushed' }] })).toBe('；main 与 tag 已推送到 origin、github')
+    expect(
+      pushText({ status: 'failed', reason: 'github：被拒', remotes: [{ name: 'github', status: 'failed' }, { name: 'origin', status: 'pushed' }] })
+    ).toBe('；⚠ 推送失败（已推送到 origin；失败：github）：github：被拒')
     const info = describeRelease({ phase: 'done', version: '1.0.0', logFile: '/l', push: { status: 'failed', reason: 'x' } })
     expect(info?.text).toContain('已发布 v1.0.0')
     expect(info?.text).toContain('推送失败')

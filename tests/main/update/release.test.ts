@@ -202,6 +202,17 @@ describe('推送结果 (TK-86)', () => {
     expect(parsePush('FLAGSHIP_PUSH=pushed\n')).toEqual({ status: 'pushed' })
     expect(parsePush('FLAGSHIP_PUSH=failed\nFLAGSHIP_PUSH_REASON=远端被更新过\n')).toEqual({ status: 'failed', reason: '远端被更新过' })
     expect(parsePush('FLAGSHIP_PUSH=weird')).toBeUndefined()
+    // TK-313：REMOTES 行；旧输出（没有该行）仍兼容；坏项忽略
+    expect(parsePush('FLAGSHIP_PUSH=failed\nFLAGSHIP_PUSH_REASON=github：被拒\nFLAGSHIP_PUSH_REMOTES=github:failed,origin:pushed\n')).toEqual({
+      status: 'failed',
+      reason: 'github：被拒',
+      remotes: [
+        { name: 'github', status: 'failed' },
+        { name: 'origin', status: 'pushed' }
+      ]
+    })
+    expect(parsePush('FLAGSHIP_PUSH=pushed\nFLAGSHIP_PUSH_REMOTES=origin:pushed,bad,x:weird\n')).toEqual({ status: 'pushed', remotes: [{ name: 'origin', status: 'pushed' }] })
+    expect(parsePush('FLAGSHIP_PUSH=skipped\nFLAGSHIP_PUSH_REMOTES=\n')).toEqual({ status: 'skipped' })
     expect(parseReleaseMarkers('FLAGSHIP_RELEASED=1.2.3\nFLAGSHIP_DEVELOP_SYNC=synced\nFLAGSHIP_PUSH=skipped\nFLAGSHIP_PUSH_REASON=无远端\n')).toEqual({
       released: '1.2.3',
       developSync: { status: 'synced' },
