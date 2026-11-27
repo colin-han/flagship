@@ -33,7 +33,7 @@ import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
 import { SleepGuard } from './sleepGuard'
 import { ProjectStore, validateSlug } from './store/projectStore'
-import { MAX_APP_ERRORS, errMsg } from './controller/constants'
+import { APP_EVENT_ACTOR, MAX_APP_ERRORS, errMsg } from './controller/constants'
 export type { PtySpawner, WindowHost, UpdateDeps, ReleaseDeps, AppControllerDeps, WindowId, WindowGeometry, RestoreWindow } from './controller/types'
 import type { AppControllerDeps, ProjectContext, WindowId } from './controller/types'
 import { SessionIoService } from './controller/sessionIo'
@@ -64,6 +64,7 @@ import { StaleLoginService } from './controller/staleLogin'
 import { UpdateReleaseService } from './controller/updateRelease'
 import { SettingsService } from './controller/settingsOps'
 import { OverviewService } from './controller/overview'
+import { BackgroundIdleCloser, inspectBackground } from './controller/backgroundIdleClose'
 import { RemoteOps } from './controller/remoteOps'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
@@ -105,6 +106,8 @@ export class AppController {
   readonly updates: UpdateReleaseService
   readonly settingsOps: SettingsService
   readonly overview: OverviewService
+  /** 后台项目无事可做时自动关闭（TK-331） */
+  readonly backgroundIdle: BackgroundIdleCloser
   /** 手机远程（TK-267） */
   readonly remoteOps: RemoteOps
   readonly contexts_: ContextFactory
@@ -166,6 +169,26 @@ export class AppController {
     this.updates = new UpdateReleaseService(this)
     this.settingsOps = new SettingsService(this)
     this.overview = new OverviewService(this)
+    this.backgroundIdle = new BackgroundIdleCloser({
+      backgroundSlugs: () => this.backgroundProjects(),
+      inspect: async (slug) => {
+        const ctx = this.contexts.get(slug)
+        return ctx ? inspectBackground(ctx) : undefined
+      },
+      close: async (slug) => {
+        const ctx = this.contexts.get(slug)
+        if (!ctx) return
+        const text = `项目 ${ctx.cfg.name} 在后台已无任务、scheduler、Monitor，已自动关闭`
+        await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text })
+        console.log(`[项目] ${text}`)
+        await this.lifecycle.stopProjectAndClose(undefined, slug)
+      },
+      setTimer: deps.backgroundIdleClock?.setTimer ?? ((fn, ms) => setTimeout(fn, ms).unref()),
+      clearTimer: deps.backgroundIdleClock?.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
+      ...(deps.backgroundIdleClock?.graceMs !== undefined ? { graceMs: deps.backgroundIdleClock.graceMs } : {})
+    })
+    // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
+    this.overview.onChange(() => void this.backgroundIdle.check())
     this.remoteOps = new RemoteOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
@@ -521,6 +544,7 @@ export class AppController {
   dispose(): void {
     this.remoteOps.service.dispose()
     this.overview.dispose()
+    this.backgroundIdle.dispose()
     this.updater.stop()
     this.restartGate.dispose()
     for (const ctx of this.contexts.values()) ctx.login.dispose()

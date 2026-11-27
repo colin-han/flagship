@@ -140,7 +140,7 @@ function BackgroundDetail({ run, now }: { run: OverviewBackgroundRun; now: numbe
       <li>
         <span className="k">会话</span>
         {run.sessions.length === 0 ? (
-          <span className="v dim">全部离线</span>
+          <span className="v dim">会话均已休眠</span>
         ) : (
           <span className="v">
             {[...busy, ...other].map((s) => (
@@ -175,10 +175,12 @@ function BackgroundDetail({ run, now }: { run: OverviewBackgroundRun; now: numbe
           </span>
         </li>
       ) : null}
-      <li>
-        <span className="k">执行中任务</span>
-        <span className="v">{run.activeTasks}</span>
-      </li>
+      {run.activeTasks > 0 ? (
+        <li>
+          <span className="k">执行中任务</span>
+          <span className="v">{run.activeTasks}</span>
+        </li>
+      ) : null}
     </ul>
   )
 }

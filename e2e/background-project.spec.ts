@@ -81,7 +81,10 @@ test('关闭最后一个项目窗口：不确认，项目转入后台，自动�
   const item = banner.locator('[data-testid="overview-background-kappa"]')
   await expect(item).toContainText('Kappa')
   await expect(item).toContainText('会话')
-  await expect(item).toContainText('执行中任务')
+  // TK-331：只列仍在运行的组件——没有执行中任务时整行不显示，休眠 / 离线会话不列出
+  await expect(item).not.toContainText('执行中任务')
+  await expect(item).not.toContainText('休眠 ')
+  await expect(item).not.toContainText('离线')
   await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('后台运行')
   expect(await dialogCount()).toBe(0) // 关窗不弹确认框
   expect(app.electronApp.windows()).toHaveLength(1)

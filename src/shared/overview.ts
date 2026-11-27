@@ -15,7 +15,7 @@ export type OverviewProjectState = 'running' | 'background' | 'hibernated' | 'cl
 
 /** 后台运行的项目里还在跑的东西（D-57）：总览据此提示，并提供「打开」与「彻底关闭」。 */
 export interface OverviewBackgroundRun {
-  /** 在线（非离线）的会话：worker 带 W-n 标签，其余为角色名 */
+  /** 运行中的会话（不含休眠 / 离线）：worker 带 W-n 标签，其余为角色名 */
   sessions: Array<{ name: string; label: string; status: SessionRuntime['status'] }>
   /** 运行中的 Monitor（脚本在跑：starting / running / backoff） */
   monitors: Array<{ name: string; label: string; state: MonitorView['status']['state'] }>
@@ -170,10 +170,10 @@ export function phaseFill(p: Pick<OverviewRoadmapPhase, 'status' | 'finished' | 
 
 const MONITOR_LIVE: ReadonlySet<MonitorView['status']['state']> = new Set(['starting', 'running', 'backoff'])
 
-/** 后台运行的项目里还在跑的东西：在线会话、脚本在跑的 Monitor、启用的 scheduler、执行中的任务数。 */
+/** 后台运行的项目里还在跑的东西：运行中的会话（不含休眠 / 离线）、脚本在跑的 Monitor、启用的 scheduler、执行中的任务数。 */
 export function buildBackgroundRun(i: Pick<OverviewInput, 'sessions' | 'labels' | 'monitors' | 'schedulers' | 'tasks'>): OverviewBackgroundRun {
   return {
-    sessions: i.sessions.filter((s) => s.status !== 'offline').map((s) => ({ name: s.name, label: i.labels?.[s.name] ?? s.role, status: s.status })),
+    sessions: i.sessions.filter((s) => s.status !== 'offline' && s.status !== 'dormant').map((s) => ({ name: s.name, label: i.labels?.[s.name] ?? s.role, status: s.status })),
     monitors: i.monitors.filter((m) => !m.config.archived && m.config.enabled && MONITOR_LIVE.has(m.status.state)).map((m) => ({ name: m.name, label: m.label, state: m.status.state })),
     schedulers: (i.schedulers ?? []).filter((x) => x.enabled && !x.archived).map((x) => ({ id: x.id, name: x.name, title: x.title, ...(x.nextRunAt ? { nextRunAt: x.nextRunAt } : {}) })),
     activeTasks: i.tasks.filter((t) => ACTIVE.has(t.status)).length
