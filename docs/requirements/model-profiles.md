@@ -99,3 +99,44 @@ profileSlot 解析成功（项目引用的 profile 存在 且 槽位有模型 �
 - MCP `profile_set` 缺少槽位 provider 时报错，提示必填。
 - 绑定槽位的会话，其写死的 `model` / `modelProvider` 字段保留不删，切回「写死模型」时作为初始值。
 - 迁移代码：`src/main/migrations/slotProvider.ts`。
+
+## 默认 Model Provider 与默认 Profile（TK-332 / D-61）
+
+用途：在 `claude-official` 与 `claude-through-proxy` 之间切换时，只改「默认 provider」，不必逐个改 Profile；也可以删掉不再需要的 Profile。
+
+### 数据模型
+
+- `settings.defaultModelProvider`：默认 Model Provider 名，缺省 `claude-official`（内置 provider 也可设为默认）。
+- `settings.defaultModelProfile`：默认模型 Profile 名，缺省未设置。
+- 哨兵值 `@default`（shared 常量 `USE_DEFAULT`）：
+  - Profile 槽位的 `modelProvider` 取它 = 使用默认 provider；
+  - 项目的 `modelProfile` 取它 = 使用默认 Profile。
+- provider 名与 Profile 名**禁止以 `@` 开头**（保存时校验，保留给哨兵值）。
+
+### 解析顺序
+
+`resolveSessionRuntime`（`src/shared/modelProfiles.ts`）：
+
+1. 项目引用 `@default` → 解析成默认 Profile；未设置 / 不存在则回退并说明原因（「项目使用默认 Profile，但未设置默认 Profile」「项目使用的默认模型 Profile X 不存在」）；
+2. 槽位 provider 为 `@default` → 解析成默认 provider（缺省 claude-official）；默认 provider 不存在则回退并说明原因；
+3. 两层可叠加；其余回退规则不变（默认模型 + claude-official）。
+
+所有使用有效配置的地方（启动参数、环境自检 / 模型一致性检查、限额徽标、会话表单「当前生效」）都走这条解析，传入当前默认值。
+
+### 切换生效
+
+修改默认 provider / 默认 Profile 后，与「Profile 内容或引用变更」同一机制：对比变化前后每个绑定槽位会话的**有效**模型与 provider，真的变了的才标记 freshOnNextStart（任务边界 / 空闲时自动重启），并写时间线「默认模型 Profile / Model Provider 已变更」；不依赖默认值的会话（写死模型、槽位显式指定 provider 的）不受影响。
+
+### 删除规则
+
+- 默认 Profile 不可删除，默认 provider 不可删除（保存前校验，提示先改设其他为默认）；
+- 默认值必须存在（保存前校验）；
+- 删除仍被项目引用的 Profile：设置页给出确认面板，可「改为使用默认 Profile 并删除」（一键迁移，需已设置默认 Profile；IPC `migrateProfileRefsToDefault`），或「直接删除」（沿用旧规则：项目回退为不使用）；
+- **不自动迁移**用户已有的 Profile 和项目引用，由用户在界面自行切换。
+
+### 界面
+
+- Provider 页：每张卡片「设为默认」，当前默认标「默认」徽标（内置 claude-official 同）；默认 provider 的「删除」禁用；Profile 引用统计把选了「默认 provider」的槽位计入当前默认 provider。
+- Profile 页：槽位 provider 下拉第一项「默认 provider（当前：xxx）」；卡片菜单「设为默认 Profile / 取消默认」，默认标徽标。
+- 项目设置：Profile 下拉有「默认 Profile（当前：xxx）」；新建项目：已设置默认 Profile 时默认选中它（未设置沿用 Claude Official / 第一个）。
+- MCP：`profile_set` 的槽位 provider、`project_profile_set` 的 name 均可传 `@default`。
