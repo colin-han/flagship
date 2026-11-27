@@ -13,9 +13,17 @@ export type RunCmd = (file: string, args: readonly string[]) => Promise<string>
 
 const CMD_TIMEOUT_MS = 5000
 
+/**
+ * 执行命令取 stdout。非 0 退出但 stdout 有内容时仍返回 stdout：实测由 Electron / node 子进程调用 `arp -n <ip>`
+ * 会以退出码 1 结束、却照常输出 ARP 记录（终端里退出码为 0）；没有默认路由时 `route` 的 stdout 为空，仍按失败处理。
+ */
 export const runCmd: RunCmd = (file, args) =>
   new Promise((resolve, reject) => {
-    execFile(file, [...args], { timeout: CMD_TIMEOUT_MS }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))))
+    execFile(file, [...args], { timeout: CMD_TIMEOUT_MS }, (err, stdout) => {
+      const out = String(stdout)
+      if (err && out.trim() === '') reject(err)
+      else resolve(out)
+    })
   })
 
 /** 解析 `route -n get default`：gateway 必须是 IP（VPN 等只有网卡、没有网关 IP 时返回 undefined）。 */
