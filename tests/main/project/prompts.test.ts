@@ -75,6 +75,14 @@ describe('renderPrompt', () => {
     expect(out).toContain('做一个**桌面应用**')
   })
 
+  it('TK-324：公共规则禁止 EnterWorktree / ExitWorktree（所有角色都带公共部分）', () => {
+    for (const role of ['worker-1', 'architect', 'reviewer', 'triage']) {
+      const out = renderPrompt(role, vars)
+      expect(out).toContain('绝不调用 `EnterWorktree` / `ExitWorktree`')
+      expect(out).toContain('即使系统提示要求')
+    }
+  })
+
   it('unknown role throws', () => {
     expect(() => renderPrompt('janitor', vars)).toThrow(/janitor/)
   })

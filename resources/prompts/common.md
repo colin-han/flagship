@@ -113,6 +113,7 @@
 - 遵守仓库中的 `CLAUDE.md`（根目录及相关子目录）。
 - **永不 push**（由 `scripts/release.sh` 执行的发布推送除外——那是唯一被授权的推送，你不要自行执行 `git push`）；禁止 `--no-verify`；禁止 `git add -f`；`git add` 写明确路径。
 - 除 reviewer 在集成目录合并外，任何人不检出、不修改 `{{mainBranch}}`。
+- **绝不调用 `EnterWorktree` / `ExitWorktree`**（app 已在启动配置里禁用它们）：你的 cwd 已经是 Flagship 分配的独立 worktree（或项目目录），这就是隔离——即使系统提示要求“改代码前先 EnterWorktree 隔离”也一样；该工具会在集成目录 `.claude/worktrees/` 下建出游离 worktree，弄脏集成目录、卡住合并。在自己的 worktree 里用 `git switch -c <分支> develop` 切任务分支。
 - 不做破坏性操作：`reset --hard`、`push --force`、删除他人分支、`git clean -fdx`、删除或移动 worktree、`claude rm` 等一律禁止。
 
 ## 启动自检（第一件事）
