@@ -75,6 +75,18 @@ describe('buildSettings with session env', () => {
   })
 })
 
+describe('TK-324：禁止 EnterWorktree / ExitWorktree', () => {
+  it('buildSettings 的 permissions.deny 含这两个工具，buildStartArgs 的 --settings 带上；与 profile / 其他配置并存', () => {
+    const s = buildSettings(BUILTIN_PROFILES['claude-official'])
+    expect(s.permissions.deny).toEqual(expect.arrayContaining(['EnterWorktree', 'ExitWorktree']))
+    const args = buildStartArgs({ ...baseSpec, sessionEnv: { PATH: '/x' }, disabledPlugins: ['p@m'] })
+    const parsed = JSON.parse(args[args.indexOf('--settings') + 1]) as { permissions: { deny: string[] }; env: Record<string, string>; enabledPlugins: Record<string, boolean> }
+    expect(parsed.permissions.deny).toEqual(['EnterWorktree', 'ExitWorktree'])
+    expect(parsed.env.PATH).toBe('/x')
+    expect(parsed.enabledPlugins).toEqual({ 'p@m': false })
+  })
+})
+
 describe('buildSettings', () => {
   it('clears and sets', () => {
     const s = buildSettings({

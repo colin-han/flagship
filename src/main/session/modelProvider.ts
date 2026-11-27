@@ -133,6 +133,15 @@ export function cleanEnv(source: NodeJS.ProcessEnv): Record<string, string> {
 export const QUIET_STATUS_LINE = { type: 'command', command: 'true', refreshInterval: 600 } as const
 
 /**
+ * 禁止会话调用的内置工具（TK-324）：Claude Code 后台会话的系统提示要求"改代码前先 EnterWorktree 隔离"，
+ * 但该工具固定在主仓库根目录（= reviewer 的集成目录）的 `.claude/worktrees/` 下建游离 worktree，会弄脏集成目录、卡住合并。
+ * Flagship 的 worktree 本身就是隔离，所以对所有会话（worker / architect / triage / reviewer / task-manager / Monitor）一律禁用。
+ * 实测（Claude Code 2.1.330，`--permission-mode bypassPermissions` + `--settings`）：deny 生效时 init 的工具列表里没有这两个工具（不加则有）；
+ * `--settings` 的 deny 与用户级 / 项目级 settings 的 deny 取并集，不会覆盖用户原有配置。
+ */
+export const DENIED_TOOLS = ['EnterWorktree', 'ExitWorktree'] as const
+
+/**
  * 会话 `--settings`：先放固定的会话环境（PATH/LANG/代理，使会话环境不取决于谁拉起了 claude 守护进程），
  * 再按 profile 清除/设置——profile 的键总是优先。
  */
@@ -140,7 +149,7 @@ export function buildSettings(
   profile: ModelProvider,
   sessionEnv: Record<string, string> = {},
   opts: { followUserStatusLine?: boolean; contextLimit?: number; disabledPlugins?: readonly string[] } = {}
-): { env: Record<string, string>; crossSessionInbound: 'accept'; statusLine?: typeof QUIET_STATUS_LINE; enabledPlugins?: Record<string, false> } {
+): { env: Record<string, string>; crossSessionInbound: 'accept'; permissions: { deny: string[] }; statusLine?: typeof QUIET_STATUS_LINE; enabledPlugins?: Record<string, false> } {
   const env: Record<string, string> = { ...sessionEnv }
   // 会话 context 上限（TK-95）：Claude Code 原生的自动压缩窗口；profile 的键优先，仍可覆盖。
   if (opts.contextLimit !== undefined) env[CONTEXT_LIMIT_ENV] = String(opts.contextLimit)
@@ -154,6 +163,7 @@ export function buildSettings(
   return {
     env,
     crossSessionInbound: 'accept',
+    permissions: { deny: [...DENIED_TOOLS] },
     ...(opts.followUserStatusLine ? {} : { statusLine: QUIET_STATUS_LINE }),
     ...(Object.keys(enabledPlugins).length > 0 ? { enabledPlugins } : {})
   }
