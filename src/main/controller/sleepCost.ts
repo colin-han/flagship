@@ -1,6 +1,6 @@
 import type { SleepGuardInfo } from '../../shared/types'
 import { countUnfinishedForSleep } from '../sleepGuard'
-import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../../shared/cost'
+import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery } from '../../shared/cost'
 import { APP_EVENT_ACTOR, SLEEP_GUARD_CHECK_MS, errMsg } from './constants'
 import type { WindowId } from './types'
 import type { AppController } from '../appController'
@@ -62,6 +62,15 @@ export class SleepCostService {
 
   costTimeline(q: CostTimelineQuery): Promise<CostTimeline> {
     return this.h.cost.timeline(q)
+  }
+
+  costRealtime(q: CostRealtimeQuery): Promise<CostRealtime> {
+    return this.h.cost.realtime(q)
+  }
+
+  /** 启动常驻的每分钟成本统计（TK-317）。 */
+  startCost(): void {
+    this.h.cost.startAuto()
   }
 
   costSubscribe(windowId: WindowId, active: boolean): void {

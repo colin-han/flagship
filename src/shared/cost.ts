@@ -133,3 +133,37 @@ export interface CostTimelineQuery {
   /** series=module 时，把 worker 合计展开为各个 worker */
   expandWorkers?: boolean
 }
+
+// ---- 实时（10 分钟）曲线（TK-317） ----
+
+/** 实时视图的范围：最近 6 小时 / 24 小时 / 3 天。 */
+export type CostRealtimeRange = '6h' | '24h' | '3d'
+/** 实时视图的系列：总计 / 按项目 / 按 agent。 */
+export type CostRealtimeSeries = 'total' | 'project' | 'agent'
+
+export const REALTIME_BUCKET_MS = 10 * 60_000
+/** 范围 → 毫秒 */
+export const REALTIME_RANGE_MS: Record<CostRealtimeRange, number> = { '6h': 6 * 3_600_000, '24h': 24 * 3_600_000, '3d': 3 * 24 * 3_600_000 }
+
+export interface CostRealtimeQuery {
+  range: CostRealtimeRange
+  series: CostRealtimeSeries
+  /** 只看这些项目（缺省全部） */
+  projects?: string[]
+}
+
+export interface CostRealtimeRecent {
+  costUsd: number
+  costCny: number
+  tokens: number
+}
+
+export interface CostRealtime {
+  /** 10 分钟桶（本地时区，标签 `YYYY-MM-DD HH:MM`，升序、连续、没有消耗补 0；每个系列都有全部桶的点） */
+  timeline: CostTimeline
+  /** 正在进行的桶（最右侧，标签与 buckets 最后一项相同） */
+  currentBucket: string
+  /** 最近 10 分钟 / 最近 1 小时的等效金额与 tokens（与系列无关） */
+  tenMin: CostRealtimeRecent
+  hour: CostRealtimeRecent
+}

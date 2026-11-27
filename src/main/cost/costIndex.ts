@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../store/atomicFile'
+import { MinuteStore, type MinuteRow } from './minuteStore'
 import { parseTranscriptLine, readNewLines, type UsageRecord } from './transcriptReader'
 
 /**
@@ -28,6 +29,8 @@ export interface CostIndexDeps {
   isManaged: (sessionName: string) => boolean
   /** sessions.json 历史里的 sessionId → 会话名（补 agent-name 缺失的情况） */
   knownSessions: () => Promise<ReadonlyMap<string, string>>
+  /** 当前时间（分钟数据裁剪用，测试注入） */
+  now?: () => number
 }
 
 export class ProjectCostIndex {
@@ -36,8 +39,11 @@ export class ProjectCostIndex {
   private offsets: Record<string, FileOffset> = {}
   private loaded = false
   private chain: Promise<unknown> = Promise.resolve()
+  private readonly minutes: MinuteStore
 
-  constructor(private readonly deps: CostIndexDeps) {}
+  constructor(private readonly deps: CostIndexDeps) {
+    this.minutes = new MinuteStore(deps.dir, deps.now)
+  }
 
   private get usageFile(): string {
     return join(this.deps.dir, 'usage.jsonl')
@@ -70,6 +76,12 @@ export class ProjectCostIndex {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.offsets = {}
     }
+    // 分钟级数据（TK-317）：minutes.jsonl 不存在（首次上线）时用 usage.jsonl 回填；失败不影响日 / 小时统计
+    try {
+      await this.minutes.load(() => this.records)
+    } catch (e) {
+      console.error('[成本] 载入分钟数据失败：', e instanceof Error ? e.message : String(e))
+    }
   }
 
   /** 串行执行（扫描与重建不并发）。 */
@@ -93,6 +105,7 @@ export class ProjectCostIndex {
       this.loaded = true
       await rm(this.usageFile, { force: true })
       await rm(this.offsetsFile, { force: true })
+      await this.minutes.reset()
       return this.scan()
     })
   }
@@ -101,6 +114,12 @@ export class ProjectCostIndex {
   async all(): Promise<readonly UsageRecord[]> {
     await this.serial(() => this.load())
     return this.records
+  }
+
+  /** 分钟级用量行（已合并；只含最近 30 天）。 */
+  async minuteRows(): Promise<MinuteRow[]> {
+    await this.serial(() => this.load())
+    return this.minutes.all()
   }
 
   private async scan(): Promise<number> {
@@ -144,6 +163,17 @@ export class ProjectCostIndex {
       await mkdir(this.deps.dir, { recursive: true })
       await appendFile(this.usageFile, fresh.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
       this.records.push(...fresh)
+      // 分钟汇总（增量行）；失败只记日志，不影响原始用量入库
+      try {
+        await this.minutes.append(fresh)
+      } catch (e) {
+        console.error('[成本] 写入分钟数据失败：', e instanceof Error ? e.message : String(e))
+      }
+    }
+    try {
+      await this.minutes.prune()
+    } catch (e) {
+      console.error('[成本] 裁剪分钟数据失败：', e instanceof Error ? e.message : String(e))
     }
     const changed = JSON.stringify(nextOffsets) !== JSON.stringify(this.offsets)
     this.offsets = nextOffsets

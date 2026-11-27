@@ -1,4 +1,4 @@
-import type { CostAgentRow, CostByTask, CostCategory, CostProvider, CostRange, CostSummary, CostTaskRow, CostTimeline, CostTimelineSeries, CostTotals, TokenCounts } from '@shared/cost'
+import type { CostAgentRow, CostByTask, CostCategory, CostProvider, CostRange, CostRealtimeRange, CostRealtimeSeries, CostSummary, CostTaskRow, CostTimeline, CostTimelineSeries, CostTotals, TokenCounts } from '@shared/cost'
 
 // ---- 时间范围 ----
 
@@ -196,6 +196,9 @@ export function niceMax(v: number): number {
 
 /** 桶标签：day → MM-DD；hour → HH:00。 */
 export function bucketLabel(bucket: string): string {
+  // 10 分钟桶（TK-317）：HH:MM；跨天时 0 点的桶带日期
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(bucket) && !bucket.endsWith(':00')) return bucket.slice(11)
+  if (/^\d{4}-\d{2}-\d{2} 00:00$/.test(bucket)) return bucket.slice(5)
   if (/^\d{4}-\d{2}-\d{2} \d{2}:00$/.test(bucket)) return bucket.slice(11)
   return /^\d{4}-\d{2}-\d{2}$/.test(bucket) ? bucket.slice(5) : bucket
 }
@@ -283,3 +286,13 @@ export function tasksCsv(views: readonly TaskView[], categories: CostByTask['cat
   for (const c of Object.keys(CATEGORY_LABEL) as CostCategory[]) rows.push(['', '', CATEGORY_LABEL[c], '', categories[c].costUsd.toFixed(4), categories[c].costCny.toFixed(4), tokensOf(categories[c]), ''])
   return toCsv(rows)
 }
+
+// ---- 实时（10 分钟）视图（TK-317） ----
+
+export const REALTIME_RANGE_LABEL: Record<CostRealtimeRange, string> = { '6h': '最近 6 小时', '24h': '最近 24 小时', '3d': '最近 3 天' }
+export const REALTIME_SERIES_LABEL: Record<CostRealtimeSeries, string> = { total: '总计', project: '按项目', agent: '按 agent' }
+/** 实时视图自动刷新间隔：主进程每分钟统计一次，这里同步每分钟取一次（右边缘随时间前进）。 */
+export const REALTIME_REFRESH_MS = 60_000
+
+/** 顶部「最近 10 分钟 / 最近 1 小时」的金额文案：美元与人民币分开，都为 0 时显示 $0.00。 */
+export const recentCostText = (r: { costUsd: number; costCny: number }): string => formatCost(r)

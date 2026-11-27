@@ -18,10 +18,12 @@ interface Props {
   metric: Metric
   hidden: ReadonlySet<string>
   kind: 'line' | 'bar'
+  /** 正在进行的桶（实时视图最右侧）：折线用虚线与空心点区分，悬停标题带「进行中」 */
+  currentBucket?: string
 }
 
 /** 轻量 SVG 图表（无第三方库）：折线图 / 堆叠柱状图；悬停显示当天各线的金额与 tokens 由外层 tooltip 提供。 */
-export function CostChart({ model, costModel, cnyModel, tokenModel, metric, hidden, kind }: Props): React.JSX.Element {
+export function CostChart({ model, costModel, cnyModel, tokenModel, metric, hidden, kind, currentBucket }: Props): React.JSX.Element {
   const [hover, setHover] = useState<number | null>(null)
   const ref = useRef<SVGSVGElement>(null)
   const n = model.buckets.length
@@ -36,6 +38,8 @@ export function CostChart({ model, costModel, cnyModel, tokenModel, metric, hidd
   const y = (v: number): number => PAD.t + innerH - (v / top) * innerH
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((r) => r * top)
   const labelEvery = Math.max(1, Math.ceil(n / 10))
+  // 进行中的桶必须是最后一个才画虚线段
+  const liveLast = currentBucket !== undefined && n >= 2 && model.buckets[n - 1] === currentBucket
 
   const onMove = (e: React.MouseEvent): void => {
     const rect = ref.current?.getBoundingClientRect()
@@ -83,15 +87,16 @@ export function CostChart({ model, costModel, cnyModel, tokenModel, metric, hidd
             })
           : visible.map((l) => (
               <g key={l.key}>
-                <polyline fill="none" stroke={l.color} strokeWidth={l.key === 'total' ? 2.5 : 1.8} strokeLinejoin="round" points={l.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')} />
-                {n <= 40 ? l.values.map((v, i) => <circle key={model.buckets[i]} cx={x(i)} cy={y(v)} r={hover === i ? 4 : 2.2} fill={l.color} />) : null}
+                <polyline fill="none" stroke={l.color} strokeWidth={l.key === 'total' ? 2.5 : 1.8} strokeLinejoin="round" points={(liveLast ? l.values.slice(0, n - 1) : l.values).map((v, i) => `${x(i)},${y(v)}`).join(' ')} />
+                {liveLast ? <line data-testid="cost-live-segment" x1={x(n - 2)} y1={y(l.values[n - 2])} x2={x(n - 1)} y2={y(l.values[n - 1])} stroke={l.color} strokeWidth={l.key === 'total' ? 2.5 : 1.8} strokeDasharray="5 4" opacity={0.7} /> : null}
+                {n <= 40 || liveLast ? l.values.map((v, i) => (n <= 40 || i === n - 1 ? <circle key={model.buckets[i]} cx={x(i)} cy={y(v)} r={hover === i ? 4 : 2.2} fill={liveLast && i === n - 1 ? 'var(--bg, #fff)' : l.color} stroke={l.color} strokeWidth={liveLast && i === n - 1 ? 1.5 : 0} /> : null)) : null}
               </g>
             ))}
         {hover !== null ? <line x1={isStack ? bx(hover) + slot * 0.35 : x(hover)} x2={isStack ? bx(hover) + slot * 0.35 : x(hover)} y1={PAD.t} y2={PAD.t + innerH} className="cost-hover-line" /> : null}
       </svg>
       {hover !== null ? (
         <div className="cost-tooltip" style={{ left: `${(((isStack ? bx(hover) + slot * 0.35 : x(hover)) / W) * 100).toFixed(1)}%` }} role="tooltip">
-          <div className="cost-tooltip-title">{model.buckets[hover]}</div>
+          <div className="cost-tooltip-title">{model.buckets[hover]}{currentBucket !== undefined && model.buckets[hover] === currentBucket ? '（进行中）' : ''}</div>
           {visible.map((l) => (
             <div className="cost-tooltip-row" key={l.key}>
               <i style={{ background: l.color }} />
