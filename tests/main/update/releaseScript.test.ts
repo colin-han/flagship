@@ -8,7 +8,7 @@ import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 /**
  * release.sh 的脚本测试（TK-85 同步 develop、TK-86 推送）：在临时仓库里真实运行脚本，
  * 检查命令用 `:` 假命令代替（不跑 install / lint / typecheck / test / build）。
- * 每次真实发布约 35 次 git 调用（机器繁忙时 20~30 秒），是最重的一类用例，所以场景合并、总共只发布 7 次；单个用例超时放宽到 4 分钟，远大于正常耗时。
+ * 每次真实发布约 35 次 git 调用（机器繁忙时 20~30 秒），是最重的一类用例，所以场景合并、总共只发布 11 次；单个用例超时放宽到 4 分钟，远大于正常耗时。
  */
 const T = REAL_PROCESS_TIMEOUT_MS * 8
 
@@ -143,6 +143,7 @@ describe('release.sh：同步 develop 与推送', () => {
       expect(r.code).toBe(0)
       expect(marker(r.out, 'FLAGSHIP_DEVELOP_SYNC')).toBe('skipped')
       expect(marker(r.out, 'FLAGSHIP_PUSH')).toBe('skipped')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('')
       expect(env.sha('develop')).toBe(before)
       expect(env.remoteHas('refs/heads/main')).toBe(false)
       expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.2.0"')
@@ -154,15 +155,111 @@ describe('release.sh：同步 develop 与推送', () => {
   )
 
   it(
-    '--remote 指定的远端不存在：跳过推送并提示，退出码 0',
+    '默认推送到全部远端：origin 与 github 都收到 main 与 tag，FLAGSHIP_PUSH_REMOTES 按名字排序列出（github 在 origin 之前）',
     () => {
-      env = createReleaseEnv({ withRemote: true })
-      const r = env.release(['--remote', 'nope'])
+      env = createReleaseEnv({ withRemote: true, secondRemote: true })
+      const r = env.release()
+      expect(r.code).toBe(0)
+      expect(marker(r.out, 'FLAGSHIP_PUSH')).toBe('pushed')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).toBe('')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('github:pushed,origin:pushed')
+      for (const [has, sha] of [
+        [env.remoteHas, env.remoteSha],
+        [env.remote2Has, env.remote2Sha]
+      ] as const) {
+        expect(sha('refs/heads/main')).toBe(env.sha('main'))
+        expect(sha('refs/tags/v0.1.1^{commit}')).toBe(env.sha('main'))
+        expect(has('refs/heads/develop')).toBe(false)
+      }
+      expect(r.out).toContain('github 已推送；origin 已推送')
+    },
+    T
+  )
+
+  it(
+    '一个远端 main 已被别人更新：该远端失败、另一个仍推送成功；退出码 3，REASON 指明远端，REMOTES 逐个列出，并逐个远端提示重试',
+    () => {
+      env = createReleaseEnv({ withRemote: true, secondRemote: true })
+      // 先让两个远端都有 main，再让 github 被别人更新
+      env.git(env.repo, 'push', '-q', 'origin', 'main:main')
+      env.git(env.repo, 'push', '-q', 'github', 'main:main')
+      const other = join(env.root, 'other')
+      env.git(env.root, 'clone', '-q', env.remote2, other)
+      env.git(other, 'config', 'user.email', 'o@o')
+      env.git(other, 'config', 'user.name', 'o')
+      writeFileSync(join(other, 'theirs.txt'), 't\n')
+      env.git(other, 'add', 'theirs.txt')
+      env.git(other, 'commit', '-q', '-m', 'theirs')
+      env.git(other, 'push', '-q', 'origin', 'main')
+      const githubBefore = env.remote2Sha('refs/heads/main')
+      const r = env.release()
+      expect(r.code).toBe(3)
+      expect(marker(r.out, 'FLAGSHIP_PUSH')).toBe('failed')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).toMatch(/^github：.*不会强推/)
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).not.toContain('origin')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('github:failed,origin:pushed')
+      // github 未被改动、没收到 tag；origin 正常收到
+      expect(env.remote2Sha('refs/heads/main')).toBe(githubBefore)
+      expect(env.remote2Has('refs/tags/v0.1.1')).toBe(false)
+      expect(env.remoteSha('refs/heads/main')).toBe(env.sha('main'))
+      expect(env.remoteHas('refs/tags/v0.1.1')).toBe(true)
+      expect(r.err).toContain('git push github main v0.1.1')
+      expect(r.err).not.toContain('git push origin')
+      // 本地发布保留
+      expect(marker(r.out, 'FLAGSHIP_RELEASED')).toBe('0.1.1')
+    },
+    T
+  )
+
+  it(
+    '--remote 可重复、只推指定的远端；没指定的远端不动',
+    () => {
+      env = createReleaseEnv({ withRemote: true, secondRemote: true })
+      const r = env.release(['--remote', 'github'])
+      expect(r.code).toBe(0)
+      expect(marker(r.out, 'FLAGSHIP_PUSH')).toBe('pushed')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('github:pushed')
+      expect(env.remote2Sha('refs/heads/main')).toBe(env.sha('main'))
+      expect(env.remoteHas('refs/heads/main')).toBe(false)
+      expect(env.remoteHas('refs/tags/v0.1.1')).toBe(false)
+      // 重复指定两个：都推（顺序按给定，重复的去重）
+      env.commitFile('more.txt', 'more')
+      const both = env.release(['--remote', 'origin', '--remote', 'github', '--remote', 'origin'])
+      expect(both.code).toBe(0)
+      expect(marker(both.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('origin:pushed,github:pushed')
+      expect(env.remoteSha('refs/heads/main')).toBe(env.sha('main'))
+    },
+    T
+  )
+
+  it(
+    '--remote 指定了不存在的远端：发布开始前报错退出，什么都不动（main / tag / 发布分支 / 远端）',
+    () => {
+      env = createReleaseEnv({ withRemote: true, secondRemote: true })
+      const mainBefore = env.sha('main')
+      const r = env.release(['--remote', 'github', '--remote', 'nope'])
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain('远端 nope 不存在')
+      expect(env.sha('main')).toBe(mainBefore)
+      expect(env.git(env.repo, 'tag', '--list')).toBe('')
+      expect(env.git(env.repo, 'branch', '--list', 'release/*')).toBe('')
+      expect(env.remote2Has('refs/heads/main')).toBe(false)
+      // --no-push 时不检查远端
+      expect(env.release(['--no-push', '--remote', 'nope'], { RELEASE_CHECK_COMMANDS: 'false' }).err).not.toContain('远端 nope 不存在')
+    },
+    T
+  )
+
+  it(
+    '仓库没有任何远端：skipped，不输出 REMOTES，退出码 0',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      const r = env.release()
       expect(r.code).toBe(0)
       expect(marker(r.out, 'FLAGSHIP_PUSH')).toBe('skipped')
-      expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).toContain('nope 不存在')
-      expect(env.remoteHas('refs/heads/main')).toBe(false)
-      expect(execFileSync('git', ['tag', '--list', 'v0.1.1'], { cwd: env.repo, encoding: 'utf8' }).trim()).toBe('v0.1.1')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).toContain('没有配置远端')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('')
+      expect(env.git(env.repo, 'tag', '--list', 'v0.1.1')).toBe('v0.1.1')
     },
     T
   )

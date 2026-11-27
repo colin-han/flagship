@@ -15,7 +15,7 @@ MVP0 已实现并在用自身驱动开发：
 | MCP | 本地 HTTP MCP 服务：讨论、任务、合并、`post_to_user`、`project_info`、`session_hello`、`route_note` |
 | 编排 | 新项目表单 → worktree → 信任预置 → D-1 → 启动会话；triageBridge 把主入口输入与讨论回复注入 triage |
 | 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏讨论/任务/Git 三段（Workers 已并入左栏 Worker 组，TK-141）+ 详情抽屉 |
-| 交付 | `electron-builder` macOS arm64 打包、`scripts/install-local.sh` 本地安装 |
+| 交付 | `electron-builder` macOS 打包（架构跟随本机 CPU）、`scripts/install-local.sh` 本地安装 |
 | 质量 | vitest 单测覆盖 main 进程存储/git/会话/MCP 与部分渲染逻辑；ESLint 0 error |
 
 MVP0 明确不包含：watchdog、worker manager、reviewer 质量/策略审查、多平台、签名/公证、自动更新、系统通知、完善的多项目体验。
@@ -484,7 +484,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 - task-manager 默认模型 haiku，cwd 为主仓库（只读）；只做看板简单操作，不拆任务、不写代码/文档、不做 git 操作。
 - `task_update` 新增 `priority`、`title` 参数；变更写入进展记录。
 - 已有项目打开时缺少 task-manager 则自动补入配置（TK-64 之后提示词不含名单，其他会话无需重启，TK-115）。
-- **发布模型**（D-2 定）：`develop` 是集成分支，`main` 是发布分支。发布只用 `scripts/release.sh [patch|minor|major]`（TK-23）：从 `main` 建 `release/v<版本>` → 合并 `develop` → 升级 `package.json` 版本号并提交 → install / lint / typecheck / test / build 全部通过 → `main` 快进到发布分支并打本地 tag。develop 只被快进、绝不产生新提交（TK-85）：发布分支合并 develop 得到合并提交 M 后立即把 develop 快进到 M（发布期间新合并的任务建立在 M 之上，不分叉）；main 快进并打 tag 后再把 develop 快进到 main，使 develop == main。develop 不是祖先（发布期间有新提交）、集成目录不干净或正在合并时不动 develop，只提示（发布仍成功）；同步期间创建 `.git/flagship-release.lock`，reviewer 见到则暂缓合并；`--no-sync-develop` 可跳过。**推送（TK-86）**：发布成功后脚本推送 `main:main` 与版本 tag 到远端（默认 origin，`--remote` 可改），这是仓库里唯一被授权的 push——不强推、不推 develop；远端 main 不是祖先时拒绝并报错；推送失败不回滚本地发布，退出码 3 并提示重试；`--no-push` / `FLAGSHIP_RELEASE_PUSH=0` 跳过。agent 其余场景永不 push。界面一键发布（TK-20）调用该脚本，完成提示显示 develop 同步结果与推送状态。
+- **发布模型**（D-2 定）：`develop` 是集成分支，`main` 是发布分支。发布只用 `scripts/release.sh [patch|minor|major]`（TK-23）：从 `main` 建 `release/v<版本>` → 合并 `develop` → 升级 `package.json` 版本号并提交 → install / lint / typecheck / test / build 全部通过 → `main` 快进到发布分支并打本地 tag。develop 只被快进、绝不产生新提交（TK-85）：发布分支合并 develop 得到合并提交 M 后立即把 develop 快进到 M（发布期间新合并的任务建立在 M 之上，不分叉）；main 快进并打 tag 后再把 develop 快进到 main，使 develop == main。develop 不是祖先（发布期间有新提交）、集成目录不干净或正在合并时不动 develop，只提示（发布仍成功）；同步期间创建 `.git/flagship-release.lock`，reviewer 见到则暂缓合并；`--no-sync-develop` 可跳过。**推送（TK-86）**：发布成功后脚本推送 `main:main` 与版本 tag 到 `git remote` 列出的全部远端（TK-313；按名字排序逐个推，某个远端失败不影响其他；`--remote` 可重复、只推指定的远端，不存在则发布前报错；`FLAGSHIP_PUSH_REMOTES` 列出每个远端的结果），这是仓库里唯一被授权的 push——不强推、不推 develop；某远端 main 不是祖先时该远端拒绝并报错；推送失败不回滚本地发布，退出码 3 并逐个远端提示重试；`--no-push` / `FLAGSHIP_RELEASE_PUSH=0` 跳过。agent 其余场景永不 push。界面一键发布（TK-20）调用该脚本，完成提示显示 develop 同步结果与推送状态。
 - **"热加载"的实现方式**（D-2 定）：打包版无法热替换主进程，因此采用"自动构建 + 安装 + 重启"（TK-19）。agent 会话由 `claude --bg` 托管，不受影响；窗口和项目由 `openProjects` 恢复。安装前在构建目录跑检查，失败不装、不重试；安装前备份 `.Flagship.app.prev`；新版 90 秒内未写 `launch-ok` 则自动回滚。**重启时机**：任一窗口的任一输入框有未提交内容、或有进行中的提交时不重启，并在输入框上方提示；全部干净后才重启。终端输入属于 claude 会话，不纳入判定。
 - **worker 名字与专长**（TK-16）：名字即角色名（会话名 `<slug>-<名字>`），创建后不可改；`SessionConfig.kind='worker'` 标识 worker（旧的 `worker-N` 自动推断）；`taskFilter`（markdown）限定取任务范围，可修改，会话重启后生效。**（taskFilter 已由 [dispatch.md](dispatch.md) / D-32 废弃）**
 - **任务指定执行者**（TK-17）：任务可选字段 `worker`；指定后只有该 worker 能 `task_claim`；由 architect 按专长指定，或由 task-manager 按用户指令指定。**（已由 [dispatch.md](dispatch.md) / D-32 废弃）**

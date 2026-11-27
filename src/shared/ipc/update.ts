@@ -35,6 +35,13 @@ export interface DevelopSyncResult {
 export interface PushResult {
   status: 'pushed' | 'skipped' | 'failed'
   reason?: string
+  /** 每个远端的推送结果（FLAGSHIP_PUSH_REMOTES，TK-313）；旧脚本没有此行时省略 */
+  remotes?: PushRemoteResult[]
+}
+
+export interface PushRemoteResult {
+  name: string
+  status: 'pushed' | 'failed'
 }
 
 
