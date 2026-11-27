@@ -489,9 +489,12 @@ export class Watchdog {
     const d = this.deps
     if (!d.nudgeSession) return
     const statusOf = new Map(p.sessions.map((s) => [s.name, s.status]))
+    // 等待网络确认而暂停的会话（TK-333）：不算闲置、不催办，确认后重新计时
+    const held = new Set(p.sessions.filter((s) => s.networkHold !== undefined).map((s) => s.name))
     for (const s of p.sessions) {
       const k = `${p.slug}:${s.name}`
-      if (s.status === 'idle' || s.status === 'dormant') {
+      if (held.has(s.name)) this.idleSince.delete(k)
+      else if (s.status === 'idle' || s.status === 'dormant') {
         if (!this.idleSince.has(k)) this.idleSince.set(k, now)
       } else if (s.status === 'busy' || s.status === 'waiting') this.idleSince.delete(k)
     }
@@ -500,7 +503,7 @@ export class Watchdog {
       if ((x.status !== 'in_progress' && x.status !== 'rejected') || !x.assignee) continue
       const key = `${p.slug}:${x.id}`
       const st = statusOf.get(x.assignee)
-      if (st === 'busy' || st === 'waiting') continue // 负责人在干活：清零（不加入 live）
+      if (st === 'busy' || st === 'waiting' || held.has(x.assignee)) continue // 负责人在干活 / 等待网络确认：清零（不加入 live）
       if (st !== 'idle' && st !== 'dormant') {
         if (this.idleNudged.has(key)) live.add(key) // starting 等过渡状态：保留已催办的记录
         continue

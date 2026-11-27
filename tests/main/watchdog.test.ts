@@ -522,6 +522,14 @@ describe('任务状态一致性巡检 (TK-49)', () => {
         }
       })
 
+      it('负责人因智能 Profile 等待网络确认而暂停（TK-333）：不算闲置、不催办', async () => {
+        const h = idleHarness([task('TK-1', 'in_progress')], [{ ...session('worker-1', 'dormant'), networkHold: '自动' }])
+        await tick(h, 1)
+        await tick(h, 60)
+        expect(h.nudges).toHaveLength(0)
+        expect(h.escalations).toHaveLength(0)
+      })
+
       it('被打回（rejected）的任务同样催办', async () => {
         const h = idleHarness([task('TK-1', 'rejected')], [session('worker-1', 'idle')])
         await tick(h, 1)

@@ -17,6 +17,7 @@ import { PtyHub } from './session/ptyHub'
 import { Notifier } from './notifier'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings } from './settings'
 import { probeLocalMcp } from './controller/mcpProbe'
+import { SmartNetworkService } from './controller/smartNetwork'
 
 import { DEFAULT_WATCHDOG, Watchdog } from './watchdog'
 
@@ -105,6 +106,8 @@ export class AppController {
   readonly staleLogin: StaleLoginService
   readonly updates: UpdateReleaseService
   readonly settingsOps: SettingsService
+  /** 智能 Profile 的网络检测与确认（TK-333） */
+  readonly smartNetwork: SmartNetworkService
   readonly overview: OverviewService
   /** 后台项目无事可做时自动关闭（TK-331） */
   readonly backgroundIdle: BackgroundIdleCloser
@@ -168,6 +171,7 @@ export class AppController {
     this.staleLogin = new StaleLoginService(this)
     this.updates = new UpdateReleaseService(this)
     this.settingsOps = new SettingsService(this)
+    this.smartNetwork = new SmartNetworkService(this)
     this.overview = new OverviewService(this)
     this.backgroundIdle = new BackgroundIdleCloser({
       backgroundSlugs: () => this.backgroundProjects(),
@@ -543,6 +547,7 @@ export class AppController {
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
     this.remoteOps.service.dispose()
+    this.smartNetwork.dispose()
     this.overview.dispose()
     this.backgroundIdle.dispose()
     this.updater.stop()
@@ -598,7 +603,10 @@ export class AppController {
    */
   async applyModelProfilesChange(prev: ModelProfiles | undefined, prevDefaults?: ModelDefaults): Promise<void> {
     const next = this.deps.settings.modelProfiles
-    const removed = prev === undefined ? [] : Object.keys(prev).filter((n) => next?.[n] === undefined)
+    const nextSmart = this.deps.settings.smartProfiles
+    // 删掉的静态 Profile 与智能 Profile（TK-333）都要清除项目引用
+    const prevNames = [...Object.keys(prev ?? {}), ...Object.keys(prevDefaults?.smart?.profiles ?? {})]
+    const removed = prevNames.filter((n) => next?.[n] === undefined && nextSmart?.[n] === undefined)
     const cleared = new Set<string>()
     for (const name of removed) {
       for (const p of await this.store.list()) {

@@ -34,6 +34,7 @@ import { type ScriptProc, type ScriptSpawnRequest } from '../monitor/scriptProc'
 import { MonitorService } from '../monitor/monitorService'
 import { EventLog } from '../store/eventLog'
 import type { SleepBlocker } from '../sleepGuard'
+import type { GatewayInfo } from '../../shared/smartProfiles'
 
 /** 窗口编号：webContents.id。 */
 export type WindowId = number
@@ -181,6 +182,10 @@ export interface AppControllerDeps {
   gitDeps?: GitDeps
   /** ico / icns 转 png（main 里用 Electron nativeImage；缺省不支持这两种格式） */
   rasterizeIcon?: (file: string) => Buffer | undefined
+  /** 智能 Profile 的网关检测（TK-333）：测试注入读取函数与间隔；缺省读真实默认网关（或 FLAGSHIP_GATEWAY_FILE），轮询 60 秒 */
+  gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
+  /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
+  quitStopAll?: () => void
 }
 
 export interface ProjectContext {
