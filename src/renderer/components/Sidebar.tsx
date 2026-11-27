@@ -551,7 +551,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
                   </span>
                 </div>
                 <div className="row-subline">
-                  <span className={`monitor-state ${st.key}`}>{st.text}</span>
+                  <span className={`monitor-state ${st.key}`} title={st.hint}>{st.text}</span>
                   <span className="row-subtext">{lastBatchText(w, now)}</span>
                 </div>
               </div>
@@ -914,10 +914,11 @@ export function Sidebar(): React.JSX.Element {
         <button
           type="button"
           className="btn"
-          title={currentSlug !== null ? '在新窗口中新建项目（⌘⇧N）' : '新建项目'}
+          title={currentSlug !== null ? '在新窗口中新建项目（⇧⌘N）' : '新建项目（⇧⌘N）'}
           onClick={() => (currentSlug !== null ? void window.flagship.openNewProjectWindow().catch(() => undefined) : openNewProject())}
         >
           ＋ 新项目
+          <KbdHint keys={shortcutKeys('newWindow')} className="kbd-hint-inline" />
         </button>
         <div className="app-version" title="版本号与构建提交">
           {versionLabel(undefined, undefined, isHotRenderer(window.location.pathname))}

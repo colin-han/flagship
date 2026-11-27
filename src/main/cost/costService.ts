@@ -1,12 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery, ModelPrice } from '../../shared/cost'
+import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery, ModelPrice } from '../../shared/cost'
 import { roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
 import { encodeProjectDir } from '../session/contextUsage'
 import { ProjectCostIndex } from './costIndex'
-import { costByTask, costSummary, costTimeline, type CostProjectData } from './queries'
+import { costByTask, costRealtime, costSummary, costTimeline, type CostProjectData, type CostRealtimeProject } from './queries'
 
 /** sessions.json 里与成本相关的部分：当前 sessionId 与历次 sessionId 的起止时间。 */
 interface SessionsRecord {
@@ -29,6 +29,10 @@ export interface CostServiceDeps {
   claudeProjectsDir?: string
   /** 项目中会话的实际工作目录（repo / worktree / integration）；缺省按配置推算 */
   sessionCwds?: (cfg: ProjectConfig) => string[]
+  /** 常驻扫描只处理这些项目（已启动 activated，含后台运行）；缺省 = 全部项目 */
+  activeSlugs?: () => ReadonlySet<string>
+  /** 当前时间（毫秒，测试注入） */
+  now?: () => number
   /** 数据变化（有新增消息）时通知 */
   onChange?: () => void
   intervalMs?: number
@@ -53,7 +57,7 @@ export function defaultSessionCwds(cfg: ProjectConfig): string[] {
 }
 
 /**
- * 成本统计服务：每个项目一个 {@link ProjectCostIndex}；订阅者存在时每 60 秒增量扫描，有新增就通知。
+ * 成本统计服务：每个项目一个 {@link ProjectCostIndex}；常驻每 60 秒增量扫描已启动的项目（分钟数据入库），有新增就通知。
  * 不读取 transcript 的消息正文，不调用任何外部接口。
  */
 export class CostService {
@@ -87,6 +91,7 @@ export class CostService {
     if (!idx) {
       idx = new ProjectCostIndex({
         dir: join(this.deps.dataDir, 'cost', cfg.slug),
+        ...(this.deps.now ? { now: this.deps.now } : {}),
         transcriptDirs: async () => {
           const rec = await this.readSessions(cfg.slug)
           const cwds = new Set([...(this.deps.sessionCwds ?? defaultSessionCwds)(current()), ...Object.values(rec).flatMap((r) => (r.cwd ? [r.cwd] : []))])
@@ -107,10 +112,14 @@ export class CostService {
     return idx
   }
 
-  /** 增量扫描全部项目；返回是否有新增。 */
+  /** 增量扫描（已启动的项目）；返回是否有新增。 */
   async refresh(): Promise<boolean> {
     let added = 0
-    for (const cfg of await this.deps.listProjects()) added += await this.indexFor(cfg).refresh()
+    const active = this.deps.activeSlugs?.()
+    for (const cfg of await this.deps.listProjects()) {
+      if (active && !active.has(cfg.slug)) continue
+      added += await this.indexFor(cfg).refresh()
+    }
     return added > 0
   }
 
@@ -154,12 +163,29 @@ export class CostService {
     return costTimeline(await this.data(q.project ? [q.project] : undefined), q, this.deps.prices?.())
   }
 
-  /** 窗口订阅 / 取消订阅；有订阅者时才定时扫描。 */
+  /** 实时曲线（10 分钟桶）：从各项目的 minutes.jsonl 聚合，等效金额按当前价格表折算。 */
+  async realtime(q: CostRealtimeQuery): Promise<CostRealtime> {
+    const projects: CostRealtimeProject[] = []
+    for (const cfg of await this.deps.listProjects()) {
+      if (q.projects && q.projects.length > 0 && !q.projects.includes(cfg.slug)) continue
+      const idx = this.indexFor(cfg)
+      await idx.refresh() // 查询前补一次增量：保证"当下"的数据
+      projects.push({ slug: cfg.slug, name: cfg.name, rows: await idx.minuteRows(), sessions: new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role }])) })
+    }
+    return costRealtime(projects, q, this.deps.prices?.(), (this.deps.now ?? Date.now)())
+  }
+
+  /** 窗口订阅 / 取消订阅（仅记录面板是否打开；扫描是常驻的，见 {@link startAuto}）。 */
   subscribe(windowId: number, active: boolean): void {
     if (active) this.subscribers.add(windowId)
     else this.subscribers.delete(windowId)
-    if (this.subscribers.size > 0) this.start()
-    else this.stop()
+  }
+
+  /** 常驻每分钟增量扫描（TK-317）：不依赖成本面板是否打开；启动时立即扫一次，补上 app 关闭期间的用量。 */
+  startAuto(): void {
+    if (this.timer) return
+    void this.tick()
+    this.start()
   }
 
   private start(): void {

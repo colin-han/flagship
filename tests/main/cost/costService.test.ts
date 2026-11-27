@@ -1,10 +1,12 @@
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CostService, defaultSessionCwds } from '../../../src/main/cost/costService'
 import { encodeProjectDir } from '../../../src/main/session/contextUsage'
+import type { ModelPrice } from '../../../src/shared/cost'
 import type { ProjectConfig } from '../../../src/shared/types'
+import { waitFor } from '../../helpers/waitFor'
 
 let root: string
 beforeEach(async () => {
@@ -41,7 +43,7 @@ describe('defaultSessionCwds', () => {
 })
 
 describe('CostService', () => {
-  function make(over: { onChange?: () => void; setInterval?: typeof setInterval; clearInterval?: typeof clearInterval } = {}): { svc: CostService; tdir: string } {
+  function make(over: { onChange?: () => void; setInterval?: typeof setInterval; clearInterval?: typeof clearInterval; activeSlugs?: () => ReadonlySet<string>; now?: () => number; prices?: () => Readonly<Record<string, ModelPrice>> | undefined } = {}): { svc: CostService; tdir: string } {
     const claude = join(root, 'claude')
     const svc = new CostService({
       dataDir: join(root, 'data'),
@@ -99,7 +101,7 @@ describe('CostService', () => {
     expect((await svc.summary({ range: {} })).totals.messages).toBe(1)
   })
 
-  it('订阅者存在时定时增量扫描，有新增才通知；取消订阅后停止', async () => {
+  it('常驻每分钟增量扫描（不依赖面板是否打开），有新增才通知；dispose 后停止', async () => {
     let tick: (() => void) | undefined
     let cleared = false
     const onChange = vi.fn()
@@ -116,18 +118,61 @@ describe('CostService', () => {
     await mkdir(tdir, { recursive: true })
     const f = join(tdir, 's1.jsonl')
     await writeFile(f, [JSON.stringify({ type: 'agent-name', agentName: 'p-worker-1', sessionId: 's1' }), line('m1', 0)].join('\n') + '\n')
-    expect(tick).toBeUndefined() // 没有订阅者时不扫描
-    svc.subscribe(1, true)
+    expect(tick).toBeUndefined() // 启动前不扫描
+    svc.startAuto() // 没有任何窗口订阅，照样开始
     expect(tick).toBeDefined()
-    await svc.tick()
-    expect(onChange).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1)) // 启动时立即扫一次
     await svc.tick()
     expect(onChange).toHaveBeenCalledTimes(1) // 没有新增不通知
     await appendFile(f, line('m2', 1) + '\n')
     await svc.tick()
     expect(onChange).toHaveBeenCalledTimes(2)
-    svc.subscribe(1, false)
+    svc.subscribe(1, true)
+    svc.subscribe(1, false) // 面板开关不影响常驻扫描
+    expect(cleared).toBe(false)
+    svc.dispose()
     expect(cleared).toBe(true)
+  })
+
+  it('TK-317：每分钟扫描把新增消息按消息时间汇总进 minutes.jsonl；面板从未打开也入库；只扫描已启动的项目', async () => {
+    const active = new Set<string>()
+    const { svc, tdir } = make({ activeSlugs: () => active })
+    await mkdir(tdir, { recursive: true })
+    const f = join(tdir, 's1.jsonl')
+    await writeFile(f, [JSON.stringify({ type: 'agent-name', agentName: 'p-worker-1', sessionId: 's1' }), line('m1', 0), line('m2', 0)].join('\n') + '\n')
+    await svc.tick() // 项目未启动：不扫描
+    const minutesFile = join(root, 'data', 'cost', 'p', 'minutes.jsonl')
+    await expect(readFile(minutesFile, 'utf8')).rejects.toThrow()
+    active.add('p')
+    await svc.tick()
+    // 迟到的消息（transcript 里晚写入、消息时间在第 0 分钟）归到它自己的分钟
+    await appendFile(f, line('late', 0) + '\n' + line('m3', 2) + '\n')
+    await svc.tick()
+    const rows = (await readFile(minutesFile, 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l) as { minute: string; agent: string; messages: number; output: number })
+    const byMinute = new Map<string, number>()
+    for (const r of rows) byMinute.set(r.minute, (byMinute.get(r.minute) ?? 0) + r.messages)
+    expect([...byMinute]).toEqual([
+      ['2026-11-13T09:00:00.000Z', 3],
+      ['2026-11-13T09:02:00.000Z', 1]
+    ])
+    expect(rows.every((r) => r.agent === 'p-worker-1' && !('text' in r))).toBe(true)
+  })
+
+  it('TK-317 realtime：关闭面板期间入库的数据，之后查询能看到；改价格后金额随之变化', async () => {
+    const override: { prices?: Record<string, ModelPrice> } = {}
+    const now = Date.parse('2026-11-13T09:05:30Z')
+    const { svc, tdir } = make({ now: () => now, prices: () => override.prices })
+    await mkdir(tdir, { recursive: true })
+    await writeFile(join(tdir, 's1.jsonl'), [JSON.stringify({ type: 'agent-name', agentName: 'p-worker-1', sessionId: 's1' }), line('m1', 1), line('m2', 4)].join('\n') + '\n')
+    await svc.tick() // 面板没打开
+    const rt = await svc.realtime({ range: '6h', series: 'agent' })
+    expect(rt.timeline.series.map((s) => s.key)).toEqual(['p/worker-1'])
+    const total = rt.timeline.series[0].points.reduce((a, p) => a + p.costUsd, 0)
+    expect(total).toBeCloseTo(20, 6) // 2 条 × 1M 输出 token × $10
+    expect(rt.tenMin.costUsd).toBeCloseTo(20, 6) // now=09:05:30，m1（09:01）与 m2（09:04）都在最近 10 分钟内
+    override.prices = { 'claude-sonnet-5-5': { input: 3, output: 30, cacheWrite: 3.75, cacheRead: 0.3 } }
+    const changed = await svc.realtime({ range: '6h', series: 'total' })
+    expect(changed.timeline.series[0].points.reduce((a, p) => a + p.costUsd, 0)).toBeCloseTo(60, 6)
   })
 
   it('rebuild 清缓存后重新统计，并通知', async () => {

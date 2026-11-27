@@ -10,7 +10,7 @@ import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
 import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import { devDockIconPath } from './appIcon'
-import { overviewTransitionStep, type OverviewTransitionEvent, type OverviewTransitionState } from './overviewTransition'
+import { initialTransientStates, onProjectFocus, stepTransient, type TransientEvent, type TransientKind } from './transientWindows'
 import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
@@ -40,8 +40,8 @@ const windows = new Map<number, BrowserWindow>()
 /** 独立的辅助窗口（成本面板 / 总览）：同一个 renderer 包用 hash 区分，全局单实例，位置 / 大小单独持久化。 */
 const auxWindows = new Map<'cost' | 'overview', BrowserWindow>()
 const auxList = (): BrowserWindow[] => [...auxWindows.values()]
-/** 总览过渡窗口（TK-312）的焦点状态；切换到项目窗口时据此自动关闭总览。 */
-let overviewTransition: OverviewTransitionState = 'idle'
+/** 过渡窗口（总览 TK-312、成本面板 TK-318）的焦点状态；切换到项目窗口时据此自动关闭它们。 */
+let transientStates = initialTransientStates()
 /** 正由程序关闭总览（过渡关闭）：此时不走 TK-303 的“关闭总览 = Cmd+Q”确认。 */
 let overviewClosingAutomatically = false
 /** 最近获得焦点的窗口，second-instance 时聚焦它。 */
@@ -354,7 +354,12 @@ const openCostWindow = (): Promise<void> =>
     size: { width: 1100, height: 760 },
     restore: async () => controller?.costWindowToRestore(),
     save: (g) => controller?.setCostWindowGeometry(g),
-    onClosed: (id) => controller?.windowClosed(id) // 取消成本订阅
+    onCreated: () => dispatchTransient('cost', 'opened'),
+    onLoaded: () => dispatchTransient('cost', 'loaded'),
+    onClosed: (id) => {
+      dispatchTransient('cost', 'closed')
+      controller?.windowClosed(id) // 取消成本订阅
+    }
   })
 
 /** 打开（或聚焦）跨项目总览（TK-252）：#overview；位置 / 大小单独持久化；关闭后 broadcast 不再推送给它。 */
@@ -365,9 +370,9 @@ const openOverviewWindow = (): Promise<void> =>
     size: { width: 1200, height: 800 },
     restore: async () => controller?.overviewWindowToRestore(),
     save: (g) => controller?.setOverviewWindowGeometry(g),
-    onCreated: () => dispatchOverview('opened'),
-    onLoaded: () => dispatchOverview('loaded'),
-    onClosed: () => dispatchOverview('closed'),
+    onCreated: () => dispatchTransient('overview', 'opened'),
+    onLoaded: () => dispatchTransient('overview', 'loaded'),
+    onClosed: () => dispatchTransient('overview', 'closed'),
     // 项目窗口都关了、仍有后台项目：关闭总览等同 Cmd+Q（总是确认；取消则保留总览）。
     // 过渡关闭（TK-312）是程序关闭，不走这里的确认。
     onClose: () => {
@@ -378,23 +383,24 @@ const openOverviewWindow = (): Promise<void> =>
     }
   })
 
-/** 推进总览过渡状态机（TK-312）；返回是否要求关闭总览。 */
-function dispatchOverview(event: OverviewTransitionEvent): boolean {
-  const r = overviewTransitionStep(overviewTransition, event)
-  overviewTransition = r.state
-  return r.closeOverview
+/** 推进某个过渡窗口的状态机（TK-312 / TK-318）。 */
+function dispatchTransient(kind: TransientKind, event: TransientEvent): void {
+  transientStates = stepTransient(transientStates, kind, event).states
 }
 
-/** 任一项目窗口获得焦点：总览已加载完成时自动关闭总览（程序关闭，不弹 Cmd+Q 确认）。 */
+/** 任一项目窗口获得焦点：已加载完成的过渡窗口（总览、成本面板）自动关闭（程序关闭，不弹确认；其他窗口 / app 获得焦点不触发）。 */
 function onProjectWindowFocused(): void {
-  if (!dispatchOverview('project-focus')) return
-  const win = auxWindows.get('overview')
-  if (!win || win.isDestroyed()) return
-  overviewClosingAutomatically = true
-  try {
-    win.close()
-  } finally {
-    overviewClosingAutomatically = false
+  const r = onProjectFocus(transientStates)
+  transientStates = r.states
+  for (const kind of r.close) {
+    const win = auxWindows.get(kind)
+    if (!win || win.isDestroyed()) continue
+    if (kind === 'overview') overviewClosingAutomatically = true
+    try {
+      win.close()
+    } finally {
+      overviewClosingAutomatically = false
+    }
   }
 }
 
@@ -658,6 +664,7 @@ if (settings) {
       c.startSchedulers()
       c.startContextMonitor()
       c.startSleepGuard()
+      c.startCost()
       // 系统休眠恢复后：记一条时间线事件并立即触发一次巡检 / 调度（休眠期间它们都暂停了）。
       let suspendedAt: number | undefined
       powerMonitor.on('suspend', () => {
