@@ -1,64 +1,66 @@
 import { useState } from 'react'
 import type { ModelProfiles, ModelSlot, ModelSlotSpec } from '@shared/modelProfiles'
-import { DEFAULT_SLOT_PROVIDER, MODEL_SLOTS, SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
+import { DEFAULT_SLOT_PROVIDER, MODEL_SLOTS, SLOT_LABEL } from '@shared/modelProfiles'
 import type { SettingsView } from '@shared/ipc'
 import { errMsg } from '../newProjectLogic'
 import { useModelProviders } from '../components/WorkerConfigForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, modelChoiceOf, resolveModel } from '../workerForm'
+import { PopMenu } from './PopMenu'
+import { CardState } from './settingsParts'
 
 /**
- * 设置页——模型 Profile 管理（TK-278）：组列表；新建 / 编辑 / 删除 / 复制组；
- * 每组 6 个槽位各两个选择器——模型（预设别名 + 用过的自定义模型 + 自定义 id）与 Model Provider（必填）。
- * 独立保存（改完即写 settings.json，不经底部保存栏），引用它的项目里绑定槽位的运行中会话在当前任务完成后自动应用并重启。
+ * 设置页——模型 Profile 管理（TK-278，TK-327 重排）：每个 Profile 一张卡片，6 个槽位用表格展示（槽位 | 用于 | 模型 | Provider），
+ * 标题行显示被哪些项目引用；编辑时直接在表格里选模型与 provider；复制 / 删除在卡片的操作菜单里。
+ * 卡内保存，立即写入 settings.json（不经底部保存栏），引用它的项目里绑定槽位的运行中会话在当前任务完成后自动应用并重启。
  */
+
+type Slots = Record<ModelSlot, ModelSlotSpec>
+interface Editing {
+  /** 编辑已有 Profile 时为它的名字；新建 / 复制为 null */
+  original: string | null
+  name: string
+  slots: Slots
+}
+
+const slotsOf = (src: Partial<Slots> | undefined): Slots =>
+  Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { ...(src?.[slot] ?? { model: 'sonnet', modelProvider: DEFAULT_SLOT_PROVIDER }) }])) as Slots
+
+const usageLine = (users: readonly string[]): string => (users.length > 0 ? `被项目 ${users.join('、')} 引用` : '未被项目引用')
+
 export function ModelProfilesSection({ view }: { view: SettingsView }): React.JSX.Element {
   const profiles = view.settings.modelProfiles ?? {}
   const usage = view.modelProfileUsage ?? {}
   const names = Object.keys(profiles)
   const modelProviderNames = useModelProviders()
-  const [editing, setEditing] = useState<{ name: string; slots: Record<ModelSlot, ModelSlotSpec>; isNew: boolean } | null>(null)
+  const [editing, setEditing] = useState<Editing | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null)
 
-  const edit = (name: string, isNew: boolean): void => {
-    const src = profiles[name]
-    setEditing({
-      name,
-      isNew,
-      slots: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { ...(src?.[slot] ?? { model: 'sonnet', modelProvider: DEFAULT_SLOT_PROVIDER }) }])) as Record<ModelSlot, ModelSlotSpec>
-    })
+  const startEdit = (e: Editing): void => {
+    setEditing(e)
     setMsg(null)
   }
   const copy = (name: string): void => {
     let candidate = `${name}-副本`
     for (let i = 2; profiles[candidate] !== undefined; i++) candidate = `${name}-副本${i}`
-    edit(candidate, true)
-  }
-
-  const patchSlot = (slot: ModelSlot, p: Partial<ModelSlotSpec>): void => {
-    if (!editing) return
-    setEditing({ ...editing, slots: { ...editing.slots, [slot]: { ...editing.slots[slot], ...p } } })
+    startEdit({ original: null, name: candidate, slots: slotsOf(profiles[name]) })
   }
 
   const save = async (): Promise<void> => {
     if (!editing) return
     const name = editing.name.trim()
-    if (name === '') {
-      setMsg({ ok: false, text: 'Profile 名不能为空' })
-      return
-    }
+    if (name === '') return setMsg({ ok: false, text: 'Profile 名不能为空' })
+    if (editing.original === null && profiles[name] !== undefined) return setMsg({ ok: false, text: `已有名为 ${name} 的 Profile` })
     for (const slot of MODEL_SLOTS) {
-      if (resolveModel(editing.slots[slot].model, '') === undefined) {
-        setMsg({ ok: false, text: `槽位 ${slot} 的模型名不合法` })
-        return
-      }
+      if (resolveModel(editing.slots[slot].model, '') === undefined) return setMsg({ ok: false, text: `槽位 ${slot} 的模型名不合法` })
     }
     setBusy(true)
     setMsg(null)
     try {
-      const next: ModelProfiles = { ...profiles, [name]: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { model: editing.slots[slot].model.trim(), modelProvider: editing.slots[slot].modelProvider }])) as Record<ModelSlot, ModelSlotSpec> }
+      const next: ModelProfiles = { ...profiles, [name]: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { model: editing.slots[slot].model.trim(), modelProvider: editing.slots[slot].modelProvider }])) as Slots }
       await window.flagship.updateSettings({ modelProfiles: next })
-      setMsg({ ok: true, text: `已保存 ${name}${editing.isNew ? '' : '（运行中的会话在当前任务完成后自动应用）'}` })
+      setMsg({ ok: true, text: `已保存 ${name}${editing.original !== null && (usage[name] ?? []).length > 0 ? '（引用它的项目里，运行中的会话在当前任务完成后自动应用）' : ''}` })
       setEditing(null)
     } catch (e) {
       setMsg({ ok: false, text: errMsg(e) })
@@ -69,7 +71,8 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
 
   const remove = async (name: string): Promise<void> => {
     const users = usage[name] ?? []
-    if (users.length > 0 && !window.confirm(`Profile ${name} 正被项目引用（${users.join('、')}）。删除后这些项目回退为不使用，绑定槽位的会话回退到默认模型 + claude-official。确定删除？`)) return
+    const warn = users.length > 0 ? `Profile ${name} 正被项目 ${users.join('、')} 引用。删除后这些项目回退为不使用 Profile，绑定槽位的会话回退到默认模型 + claude-official。\n\n确定删除？` : `确定删除 Profile ${name}？`
+    if (!window.confirm(warn)) return
     setBusy(true)
     setMsg(null)
     try {
@@ -77,7 +80,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
       delete next[name]
       await window.flagship.updateSettings({ modelProfiles: Object.keys(next).length > 0 ? next : null })
       setMsg({ ok: true, text: `已删除 ${name}` })
-      if (editing?.name === name) setEditing(null)
+      if (editing?.original === name) setEditing(null)
     } catch (e) {
       setMsg({ ok: false, text: errMsg(e) })
     } finally {
@@ -85,59 +88,87 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
     }
   }
 
-  return (
-    <div className="settings-own" data-testid="model-profiles">
-      <div className="settings-own-head">
-        <h4>模型 Profile</h4>
-        <span className="tag effect-immediate">独立保存</span>
-      </div>
-      <p className="hint">
-        一组 Profile 给 6 个角色槽位各配一个模型和 Model Provider（都必填）。项目在项目设置里引用后，绑定槽位的会话跟随它切换；没绑槽位（写死模型）的会话不受影响。
-      </p>
-      {names.length === 0 ? <p className="hint">还没有 Profile。</p> : null}
-      <ul className="model-profile-list">
-        {names.map((n) => (
-          <li key={n}>
-            <span className="mono">{n}</span>
-            {(usage[n] ?? []).length > 0 ? <span className="tag">{`被引用：${(usage[n] ?? []).join('、')}`}</span> : null}
-            <span className="row actions">
-              <button type="button" className="btn small" onClick={() => edit(n, false)} disabled={busy}>
+  const card = (name: string, slots: Slots, edit: Editing | null): React.JSX.Element => {
+    const users = usage[name] ?? []
+    const isNew = edit !== null && edit.original === null
+    const dirty = edit !== null && (isNew || JSON.stringify(edit.slots) !== JSON.stringify(slotsOf(profiles[name])))
+    return (
+      <section key={isNew ? '__new' : name} className="settings-card profile-card" data-testid={edit ? 'model-profile-editor' : `model-profile-${name}`}>
+        <header className="card-head">
+          {isNew ? (
+            <input className="profile-name-input" value={edit.name} onChange={(e) => setEditing({ ...edit, name: e.target.value })} disabled={busy} aria-label="Profile 名" />
+          ) : (
+            <h4>{name}</h4>
+          )}
+          {isNew ? null : (
+            <span className="hint card-usage" data-testid="profile-usage">
+              {usageLine(users)}
+            </span>
+          )}
+          {edit === null ? (
+            <span className="card-head-actions">
+              <button type="button" className="btn small" onClick={() => startEdit({ original: name, name, slots: slotsOf(profiles[name]) })} disabled={busy || editing !== null}>
                 编辑
               </button>
-              <button type="button" className="btn small" onClick={() => copy(n)} disabled={busy}>
-                复制
-              </button>
-              <button type="button" className="btn small" onClick={() => void remove(n)} disabled={busy}>
-                删除
+              <button
+                type="button"
+                className="btn small"
+                aria-label={`${name} 的更多操作`}
+                title="更多操作"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setMenu({ name, x: r.left, y: r.bottom + 4 })
+                }}
+                disabled={busy}
+              >
+                ⋯
               </button>
             </span>
-            <div className="model-profile-slots">
-              {MODEL_SLOTS.map((slot) => (
-                <span key={slot} className="mono">
-                  {slot}: {profiles[n][slot].model}
-                  {` @${profiles[n][slot].modelProvider}`}
-                </span>
-              ))}
-            </div>
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="btn" onClick={() => edit('新 Profile', true)} disabled={busy || editing !== null}>
-        新建 Profile
-      </button>
-      {editing ? (
-        <div className="model-profile-editor" data-testid="model-profile-editor">
-          <label>
-            <span>Profile 名</span>
-            <input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} disabled={busy} />
-          </label>
-          {MODEL_SLOTS.map((slot) => (
-            <SlotEditor key={slot} slot={slot} spec={editing.slots[slot]} recent={view.settings.recentCustomModels} modelProviders={modelProviderNames} disabled={busy} onChange={(p) => patchSlot(slot, p)} />
-          ))}
-          <div className="row actions">
-            <button type="button" className="btn primary" onClick={() => void save()} disabled={busy}>
-              {busy ? '保存中…' : '保存'}
-            </button>
+          ) : null}
+        </header>
+        <table className="slot-table">
+          <thead>
+            <tr>
+              <th>槽位</th>
+              <th>用于</th>
+              <th>模型</th>
+              <th>Provider</th>
+            </tr>
+          </thead>
+          <tbody>
+            {MODEL_SLOTS.map((slot) => (
+              <tr key={slot} data-slot={slot}>
+                <td className="mono">{slot}</td>
+                <td className="hint">{SLOT_LABEL[slot]}</td>
+                {edit ? (
+                  <>
+                    <td>
+                      <ModelPicker spec={edit.slots[slot]} recent={view.settings.recentCustomModels} disabled={busy} onChange={(model) => setEditing({ ...edit, slots: { ...edit.slots, [slot]: { ...edit.slots[slot], model } } })} />
+                    </td>
+                    <td>
+                      <select value={edit.slots[slot].modelProvider} onChange={(e) => setEditing({ ...edit, slots: { ...edit.slots, [slot]: { ...edit.slots[slot], modelProvider: e.target.value } } })} disabled={busy} aria-label={`${slot} 的 Model Provider`}>
+                        {modelProviderNames.map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                        {modelProviderNames.length > 0 && !modelProviderNames.includes(edit.slots[slot].modelProvider) ? <option value={edit.slots[slot].modelProvider}>{edit.slots[slot].modelProvider}（已删除）</option> : null}
+                      </select>
+                    </td>
+                  </>
+                ) : (
+                  <>
+                    <td className="mono">{slots[slot].model}</td>
+                    <td className="mono">{slots[slot].modelProvider}</td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {edit ? (
+          <div className="card-actions">
+            <CardState dirty={dirty} />
             <button
               type="button"
               className="btn"
@@ -149,75 +180,95 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
             >
               取消
             </button>
+            <button type="button" className="btn primary" onClick={() => void save()} disabled={busy}>
+              {busy ? '保存中…' : '保存'}
+            </button>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </section>
+    )
+  }
+
+  return (
+    <div className="profile-tab" data-testid="model-profiles">
+      <p className="hint">
+        一个 Profile 给 6 个角色槽位各配一个模型和 Model Provider。项目在「项目设置」里引用某个 Profile 后，绑定了槽位的会话跟随它切换；没绑槽位（写死模型）的会话不受影响。修改在卡片内保存，立即写入。
+      </p>
+      {names.length === 0 && editing === null ? <p className="empty-hint">还没有 Profile。</p> : null}
+      {names.map((n) => card(n, profiles[n], editing?.original === n ? editing : null))}
+      {editing !== null && editing.original === null ? card(editing.name, editing.slots, editing) : null}
       {msg ? (
         <p className={msg.ok ? 'hint' : 'field-error'} data-testid="model-profiles-msg">
           {msg.text}
         </p>
       ) : null}
+      <div className="provider-add">
+        <button type="button" className="btn primary" onClick={() => startEdit({ original: null, name: '新 Profile', slots: slotsOf(undefined) })} disabled={busy || editing !== null}>
+          ＋ 新建 Profile
+        </button>
+      </div>
+      {menu ? (
+        <PopMenu
+          anchor={{ x: menu.x, y: menu.y }}
+          onClose={() => setMenu(null)}
+          items={[
+            { label: '复制为新 Profile', onClick: () => copy(menu.name) },
+            { label: '删除…', danger: true, separator: true, onClick: () => void remove(menu.name), testId: 'profile-delete' }
+          ]}
+        />
+      ) : null}
     </div>
   )
 }
 
-/** 一个槽位：模型（预设 + 用过的自定义 + 自定义 id）与 Model Provider（必填）。 */
-function SlotEditor({ slot, spec, recent, modelProviders, disabled, onChange }: { slot: ModelSlot; spec: ModelSlotSpec; recent?: readonly string[]; modelProviders: string[]; disabled: boolean; onChange(p: Partial<ModelSlotSpec>): void }): React.JSX.Element {
+/** 槽位的模型：预设别名 + 用过的自定义模型 + 自定义 id。 */
+function ModelPicker({ spec, recent, disabled, onChange }: { spec: ModelSlotSpec; recent?: readonly string[]; disabled: boolean; onChange(model: string): void }): React.JSX.Element {
   const init = modelChoiceOf(spec.model, recent)
   const [choice, setChoice] = useState(init.choice)
   const [custom, setCustom] = useState(init.custom)
   const model = resolveModel(choice === CUSTOM_MODEL ? custom : choice, '')
-  const modelValid = model !== undefined && model.length > 0
+  const valid = model !== undefined && model.length > 0
   return (
-    <fieldset className="slot-editor">
-      <legend>
-        {slot} · {SLOT_LABEL[slot]}
-        {slotTierLabel(slot) ? `（${slotTierLabel(slot)}）` : ''}
-      </legend>
-      <label>
-        <span>模型</span>
-        <select
-          value={choice}
+    <span className="model-picker">
+      <select
+        value={choice}
+        onChange={(e) => {
+          setChoice(e.target.value)
+          if (e.target.value !== CUSTOM_MODEL) onChange(e.target.value)
+        }}
+        disabled={disabled}
+        aria-label="模型"
+      >
+        {MODEL_PRESETS.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+        {recent !== undefined && recent.length > 0 ? (
+          <optgroup label="用过的自定义模型">
+            {recent.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+        <option value={CUSTOM_MODEL}>自定义…</option>
+      </select>
+      {choice === CUSTOM_MODEL ? (
+        <input
+          className="mono"
+          value={custom}
+          placeholder="如 glm-5.3-flash"
+          aria-invalid={!valid}
+          aria-label="自定义模型名"
           onChange={(e) => {
-            setChoice(e.target.value)
-            if (e.target.value !== CUSTOM_MODEL) onChange({ model: e.target.value })
+            setCustom(e.target.value)
+            if (e.target.value.trim() !== '') onChange(e.target.value)
           }}
           disabled={disabled}
-        >
-          {MODEL_PRESETS.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-          {recent !== undefined && recent.length > 0 ? (
-            <optgroup label="用过的自定义模型">
-              {recent.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </optgroup>
-          ) : null}
-          <option value={CUSTOM_MODEL}>自定义…</option>
-        </select>
-      </label>
-      {choice === CUSTOM_MODEL ? (
-        <label>
-          <span>自定义模型名</span>
-          <input value={custom} placeholder="如 glm-5.3-flash" aria-invalid={!modelValid} onChange={(e) => { setCustom(e.target.value); if (e.target.value.trim() !== '') onChange({ model: e.target.value }) }} disabled={disabled} />
-        </label>
+        />
       ) : null}
-      <label>
-        <span>Model Provider（必填）</span>
-        <select value={spec.modelProvider} onChange={(e) => onChange({ modelProvider: e.target.value })} disabled={disabled}>
-          {modelProviders.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-          {modelProviders.length > 0 && !modelProviders.includes(spec.modelProvider) ? <option value={spec.modelProvider}>{spec.modelProvider}（已删除）</option> : null}
-        </select>
-      </label>
-    </fieldset>
+    </span>
   )
 }
