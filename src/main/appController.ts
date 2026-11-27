@@ -51,7 +51,7 @@ import { MemoryOpsService } from './controller/memoryOps'
 import { SleepCostService } from './controller/sleepCost'
 import { ContextMonitorService } from './controller/contextMonitor'
 import { QuotaService } from './controller/quota'
-import type { ModelProfiles } from '../shared/modelProfiles'
+import type { ModelDefaults, ModelProfiles } from '../shared/modelProfiles'
 import { OverloadService } from './controller/overload'
 import { PatrolService } from './controller/patrol'
 import { TaskCycleService } from './controller/taskCycle'
@@ -594,8 +594,9 @@ export class AppController {
    * 全局模型 Profile 变化后（TK-278，settingsOps 调用）：
    * ① 被删除的 profile 清除项目引用（配置回退为不使用，写时间线）；
    * ② 运行中且绑定槽位、有效模型或 modelProvider 变了的会话标记「任务完成后自动重启」；modelProvider 可能变，同步限额徽标。
+   * 默认 Model Provider / 默认 Profile 变化（TK-332）同样走 ②：prevDefaults 是变化前的默认值，有效值真的变了的会话才被标记。
    */
-  async applyModelProfilesChange(prev: ModelProfiles | undefined): Promise<void> {
+  async applyModelProfilesChange(prev: ModelProfiles | undefined, prevDefaults?: ModelDefaults): Promise<void> {
     const next = this.deps.settings.modelProfiles
     const removed = prev === undefined ? [] : Object.keys(prev).filter((n) => next?.[n] === undefined)
     const cleared = new Set<string>()
@@ -617,7 +618,7 @@ export class AppController {
     }
     for (const ctx of this.contexts.values()) {
       if (!ctx.activated || cleared.has(ctx.cfg.slug)) continue
-      await this.workers.freshOnProfileChange(ctx, { profiles: prev, projectProfile: ctx.cfg.modelProfile }, '引用的模型 Profile 内容已变更')
+      await this.workers.freshOnProfileChange(ctx, { profiles: prev, projectProfile: ctx.cfg.modelProfile, ...(prevDefaults ? { defaults: prevDefaults } : {}) }, prevDefaults && (prevDefaults.profile !== this.deps.settings.defaultModelProfile || prevDefaults.provider !== this.deps.settings.defaultModelProvider) ? '默认模型 Profile / Model Provider 已变更' : '引用的模型 Profile 内容已变更')
     }
     await this.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e)))
   }
@@ -777,6 +778,7 @@ export class AppController {
   importCoserProfile(...a: Parameters<SettingsService['importCoserProfile']>): ReturnType<SettingsService['importCoserProfile']> { return this.settingsOps.importCoserProfile(...a) }
   testProfileConnection(...a: Parameters<SettingsService['testProfileConnection']>): ReturnType<SettingsService['testProfileConnection']> { return this.settingsOps.testProfileConnection(...a) }
   listModelProviders(...a: Parameters<SettingsService['listModelProviders']>): ReturnType<SettingsService['listModelProviders']> { return this.settingsOps.listModelProviders(...a) }
+  migrateProfileRefsToDefault(...a: Parameters<SettingsService['migrateProfileRefsToDefault']>): ReturnType<SettingsService['migrateProfileRefsToDefault']> { return this.settingsOps.migrateProfileRefsToDefault(...a) }
   promptVarsOf(...a: Parameters<ContextFactory['promptVarsOf']>): ReturnType<ContextFactory['promptVarsOf']> { return this.contexts_.promptVarsOf(...a) }
 
   startReleasedChecks(): void {

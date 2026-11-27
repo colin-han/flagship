@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { CoserProfileInfo, SettingEffect, SettingsView } from '@shared/ipc'
 import { GLM_ENDPOINTS, GLM_PROFILE_NAME, glmProfileTemplate, type GlmEndpoint } from '@shared/glmProfile'
+import { DEFAULT_MODEL_PROVIDER } from '@shared/modelProfiles'
 import type { CustomModelProvider } from '@shared/types'
 import { errMsg } from '../newProjectLogic'
 import { connectionResultText, contextModelsToText, foreignKeys, isSecretOverwriteError, mergeScoped, parseContextModels, parsePrices, pricesToText, providerModels, scopedEntries, secretWrites } from '../settingsLogic'
@@ -319,6 +320,37 @@ function ProviderSummary({ p, view }: { p: CustomModelProvider; view: SettingsVi
   )
 }
 
+/** 默认 Model Provider 标记与「设为默认」按钮（TK-332）：Profile 槽位选「默认 provider」时用它；切换默认后，依赖它的会话在当前任务完成后自动重启。 */
+function DefaultProviderControls({ name, view, disabled, onError }: { name: string; view: SettingsView; disabled?: boolean; onError(msg: string | null): void }): React.JSX.Element {
+  const isDefault = (view.settings.defaultModelProvider ?? DEFAULT_MODEL_PROVIDER) === name
+  const [busy, setBusy] = useState(false)
+  if (isDefault) {
+    return (
+      <span className="tag default-badge" data-testid="default-provider-badge">
+        默认
+      </span>
+    )
+  }
+  return (
+    <button
+      type="button"
+      className="btn small"
+      disabled={busy || disabled}
+      data-testid="provider-set-default"
+      onClick={() => {
+        setBusy(true)
+        onError(null)
+        window.flagship
+          .updateSettings({ defaultModelProvider: name })
+          .catch((e: unknown) => onError(errMsg(e)))
+          .finally(() => setBusy(false))
+      }}
+    >
+      设为默认
+    </button>
+  )
+}
+
 /** 已有的自定义 provider：标题行（名称 / 状态 / 引用方 / 操作）+ 正文（摘要或编辑表单）+ 该 provider 模型的 context 与价格。 */
 function ProviderCard({ name, p, view, onSave, onDelete }: { name: string; p: CustomModelProvider; view: SettingsView; onSave(name: string, p: CustomModelProvider): Promise<void>; onDelete(): Promise<void> }): React.JSX.Element {
   const [editing, setEditing] = useState(false)
@@ -326,8 +358,9 @@ function ProviderCard({ name, p, view, onSave, onDelete }: { name: string; p: Cu
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const sessions = view.profileUsage[name] ?? []
-  const profiles = profilesUsingProvider(view.settings.modelProfiles, name)
+  const profiles = profilesUsingProvider(view.settings.modelProfiles, name, view.settings.defaultModelProvider ?? DEFAULT_MODEL_PROVIDER)
   const health = providerHealth(p, view.secretKeys, test.ok)
+  const isDefault = (view.settings.defaultModelProvider ?? DEFAULT_MODEL_PROVIDER) === name
   const runTest = async (): Promise<void> => {
     setTest({ busy: true })
     try {
@@ -360,6 +393,7 @@ function ProviderCard({ name, p, view, onSave, onDelete }: { name: string; p: Cu
           {usageText(profiles, sessions)}
         </span>
         <span className="card-head-actions">
+          <DefaultProviderControls name={name} view={view} disabled={busy} onError={setError} />
           <button type="button" className="btn small" onClick={() => setEditing(!editing)} disabled={busy} aria-pressed={editing}>
             {editing ? '收起编辑' : '编辑'}
           </button>
@@ -368,7 +402,7 @@ function ProviderCard({ name, p, view, onSave, onDelete }: { name: string; p: Cu
               {test.busy ? '测试中…' : '测试连接'}
             </button>
           ) : null}
-          <button type="button" className="btn small danger" onClick={() => void remove()} disabled={busy || sessions.length > 0} title={sessions.length > 0 ? `正被会话使用，不能删除：${sessions.join('、')}` : undefined}>
+          <button type="button" className="btn small danger" onClick={() => void remove()} disabled={busy || sessions.length > 0 || isDefault} title={isDefault ? '默认 Model Provider 不能删除：请先把其他 provider 设为默认' : sessions.length > 0 ? `正被会话使用，不能删除：${sessions.join('、')}` : undefined}>
             删除
           </button>
         </span>
@@ -383,15 +417,20 @@ function ProviderCard({ name, p, view, onSave, onDelete }: { name: string; p: Cu
 
 /** 内置 provider（claude-official）：只读。 */
 function BuiltinCard({ name, view }: { name: string; view: SettingsView }): React.JSX.Element {
+  const [error, setError] = useState<string | null>(null)
   return (
     <section className="settings-card provider-card builtin" data-testid={`provider-card-${name}`}>
       <header className="card-head">
         <h4 className="mono">{name}</h4>
         <span className="tag tag-neutral">内置 · 只读</span>
         <span className="hint card-usage" data-testid="provider-usage">
-          {usageText(profilesUsingProvider(view.settings.modelProfiles, name), view.profileUsage[name] ?? [])}
+          {usageText(profilesUsingProvider(view.settings.modelProfiles, name, view.settings.defaultModelProvider ?? DEFAULT_MODEL_PROVIDER), view.profileUsage[name] ?? [])}
+        </span>
+        <span className="card-head-actions">
+          <DefaultProviderControls name={name} view={view} onError={setError} />
         </span>
       </header>
+      {error ? <div className="form-error">{error}</div> : null}
       <p className="hint">官方 Claude（本机登录态），不注入额外环境变量。</p>
     </section>
   )

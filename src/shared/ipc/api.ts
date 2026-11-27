@@ -237,6 +237,8 @@ export interface FlagshipApi {
   strayAction(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void>
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listModelProviders(): Promise<string[]>
+  /** 把引用某模型 Profile 的项目一键改为使用默认 Profile（TK-332），返回迁移的项目 slug */
+  migrateProfileRefsToDefault(name: string): Promise<string[]>
   /** 把密钥变量加密写进密钥库（TK-189 / D-31）：值不落明文，之后界面只显示"已配置" */
   setEnvSecret(key: string, value: string): Promise<void>
   /** 检测 ~/.config/coser/profiles/*.toml（只含文件名、端点与密钥变量名，没有值） */

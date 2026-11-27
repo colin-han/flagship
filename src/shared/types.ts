@@ -536,6 +536,10 @@ export interface AppSettings {
   autoRestartStaleSessions?: boolean
   /** 全局模型 Profile（TK-278）：profile 名 → 6 个槽位各自的模型与可选 modelProvider */
   modelProfiles?: ModelProfiles
+  /** 默认 Model Provider（TK-332）：Profile 槽位的 modelProvider 取 `@default` 时使用；缺省 claude-official */
+  defaultModelProvider?: string
+  /** 默认模型 Profile（TK-332）：项目的 modelProfile 取 `@default` 时使用；缺省 = 未设置 */
+  defaultModelProfile?: string
   /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
   backgroundStatusLine?: boolean
   /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */

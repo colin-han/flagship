@@ -319,7 +319,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             const { envProfile, ...spec } = slots[slot]
             if (envProfile !== undefined) legacy = true
             const provider = spec.modelProvider ?? envProfile
-            if (provider === undefined || provider.trim() === '') throw new Error(`槽位 ${slot} 缺少 modelProvider：每个槽位必须指定 Model Provider（绑定槽位的会话不再自选 provider；用 claude-official 表示官方订阅）`)
+            if (provider === undefined || provider.trim() === '') throw new Error(`槽位 ${slot} 缺少 modelProvider：每个槽位必须指定 Model Provider（绑定槽位的会话不再自选 provider；用 claude-official 表示官方订阅；@default 表示使用设置里的默认 Model Provider（TK-332））`)
             return [slot, { model: spec.model, modelProvider: provider }]
           })
         ) as Record<ModelSlot, ModelSlotSpec>
@@ -345,7 +345,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'project_profile_set',
     {
-      description: '设置本项目引用的模型 Profile（TK-278；仅 architect 与 task-manager）：name 为 null 或空串 = 不使用（所有会话按各自配置运行）',
+      description: '设置本项目引用的模型 Profile（TK-278；仅 architect 与 task-manager）：name 为 null 或空串 = 不使用（所有会话按各自配置运行）；name 为 @default = 使用设置里的默认 Profile（TK-332）',
       inputSchema: { name: z.string().max(100).nullable() }
     },
     ({ name }) =>

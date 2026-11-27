@@ -279,6 +279,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.strayAction, (e, r: unknown, a: unknown) => c.strayAction(e.sender.id, parse(role, r, 'role'), parse(z.enum(['stop', 'adopt', 'ignore']), a, 'action')))
   handle(IPC.restartSessions, (e, o: unknown) => c.restartSessionsOfWindow(e.sender.id, parse(restartOpts, o, 'opts')))
   handle(IPC.listModelProviders, () => c.listModelProviders())
+  handle(IPC.migrateProfileRefsToDefault, (_e, name: unknown) => c.migrateProfileRefsToDefault(z.string().min(1).max(100).parse(name)))
   const profileNameSchema = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
   handle(IPC.setEnvSecret, (_e, key: unknown, value: unknown) => c.setEnvSecret(parse(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), key, 'key'), parse(z.string().min(1).max(2000), value, 'value')))
   handle(IPC.listCoserProfiles, () => c.listCoserProfiles())

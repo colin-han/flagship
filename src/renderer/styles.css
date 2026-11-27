@@ -1199,3 +1199,8 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .chip button:hover { color: var(--red); }
 .chip-input .field-error { flex-basis: 100%; }
 .remote-settings .btn { white-space: nowrap; }
+
+/* 默认 Model Provider / 默认 Profile（TK-332） */
+.tag.default-badge { margin-left: 6px; color: var(--accent); border-color: var(--accent); font-size: 11px; font-weight: 400; vertical-align: middle; }
+.profile-delete-confirm { border-color: #c0392b; }
+.profile-delete-confirm p { margin: 0 0 6px; }

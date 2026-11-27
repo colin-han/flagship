@@ -1,6 +1,6 @@
 import type { CustomModelProvider } from '@shared/types'
 import type { ModelProfiles } from '@shared/modelProfiles'
-import { MODEL_SLOTS } from '@shared/modelProfiles'
+import { MODEL_SLOTS, USE_DEFAULT } from '@shared/modelProfiles'
 import { isEnvName, splitEnvAssignment } from '@shared/envNames'
 import { parseProfileText, profileToText } from './settingsLogic'
 
@@ -93,9 +93,11 @@ export function providerHealth(p: CustomModelProvider, secretKeys: readonly stri
 export const HEALTH_LABEL: Record<ProviderHealth, string> = { ok: '连通正常', 'missing-secret': '缺少密钥', untested: '连通性未测', failed: '连接失败' }
 
 /** 引用某个 provider 的 Model Profile（任一槽位用到即算），按名字排序。 */
-export function profilesUsingProvider(profiles: ModelProfiles | undefined, provider: string): string[] {
+export function profilesUsingProvider(profiles: ModelProfiles | undefined, provider: string, defaultProvider?: string): string[] {
+  // 槽位选了「默认 provider」（@default，TK-332）时，按当前默认 provider 计入
+  const matches = (v: string | undefined): boolean => v === provider || (v === USE_DEFAULT && defaultProvider === provider)
   return Object.keys(profiles ?? {})
-    .filter((n) => MODEL_SLOTS.some((s) => profiles?.[n]?.[s]?.modelProvider === provider))
+    .filter((n) => MODEL_SLOTS.some((s) => matches(profiles?.[n]?.[s]?.modelProvider)))
     .sort()
 }
 

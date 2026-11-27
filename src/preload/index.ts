@@ -117,6 +117,7 @@ const api: FlagshipApi = {
   killCommand: (role, pid) => ipcRenderer.invoke(IPC.killCommand, role, pid),
   loginAction: (action) => ipcRenderer.invoke(IPC.loginAction, action),
   listModelProviders: () => ipcRenderer.invoke(IPC.listModelProviders),
+  migrateProfileRefsToDefault: (name) => ipcRenderer.invoke(IPC.migrateProfileRefsToDefault, name),
   setEnvSecret: (key, value) => ipcRenderer.invoke(IPC.setEnvSecret, key, value),
   listCoserProfiles: () => ipcRenderer.invoke(IPC.listCoserProfiles),
   importCoserProfile: (file, opts) => ipcRenderer.invoke(IPC.importCoserProfile, file, opts),

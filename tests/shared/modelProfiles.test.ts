@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeModelProfiles, resolveSessionRuntime, SLOT_TIER, slotTierLabel } from '../../src/shared/modelProfiles'
+import { effectiveProfileName, effectiveSlotProvider, normalizeModelProfiles, resolveSessionRuntime, SLOT_TIER, slotTierLabel, USE_DEFAULT } from '../../src/shared/modelProfiles'
 import { workerTier } from '../../src/shared/dispatchRules'
 
 const PROFILES = {
@@ -84,5 +84,52 @@ describe('normalizeModelProfiles（写入校验）', () => {
     expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus', modelProvider: 3 } } as never })).toThrow(/modelProvider/)
     expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus' } } as never })).toThrow(/plan.modelProvider 必填/)
     expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus', modelProvider: ' ' } } })).toThrow(/必填/)
+  })
+})
+
+describe('默认 Model Provider / 默认 Profile（TK-332）', () => {
+  const profiles = {
+    甲组: { ...PROFILES.性能组, 'worker-middle': { model: 'sonnet', modelProvider: USE_DEFAULT } },
+    乙组: { ...PROFILES.性能组, 'worker-middle': { model: 'haiku', modelProvider: 'glm' } }
+  } as never
+  const run = (projectProfile: string | undefined, defaults: { profile?: string; provider?: string } | undefined, exists = exists_): ReturnType<typeof resolveSessionRuntime> =>
+    resolveSessionRuntime({ profileSlot: 'worker-middle' as never, model: 'x', modelProvider: 'x' }, { profiles, projectProfile, modelProviderExists: exists, defaultModel: 'sonnet', ...(defaults ? { defaults } : {}) })
+  const exists_ = exists
+
+  it('槽位 provider 为 @default：解析为默认 provider；缺省默认 claude-official', () => {
+    expect(run('甲组', { provider: 'glm' })).toEqual({ model: 'sonnet', modelProvider: 'glm' })
+    expect(run('甲组', undefined)).toEqual({ model: 'sonnet', modelProvider: 'claude-official' })
+    expect(run('乙组', { provider: 'claude-official' })).toEqual({ model: 'haiku', modelProvider: 'glm' }) // 显式 provider 不受默认影响
+  })
+
+  it('项目引用 @default：解析为默认 Profile；与槽位 @default 可叠加', () => {
+    expect(run(USE_DEFAULT, { profile: '乙组' })).toEqual({ model: 'haiku', modelProvider: 'glm' })
+    expect(run(USE_DEFAULT, { profile: '甲组', provider: 'glm' })).toEqual({ model: 'sonnet', modelProvider: 'glm' })
+  })
+
+  it('默认值缺失 / 不存在：回退到默认模型 + claude-official，并说明原因', () => {
+    const r = run(USE_DEFAULT, {})
+    expect(r).toMatchObject({ model: 'sonnet', modelProvider: 'claude-official' })
+    expect(r.fallback).toContain('项目使用默认 Profile，但未设置默认 Profile')
+    expect(run(USE_DEFAULT, { profile: '没有的组' }).fallback).toContain('默认模型 Profile 没有的组 不存在')
+    const p = run('甲组', { provider: 'ghost' })
+    expect(p.modelProvider).toBe('claude-official')
+    expect(p.fallback).toContain('使用默认 Model Provider，但默认 Model Provider ghost 不存在')
+  })
+
+  it('effectiveProfileName / effectiveSlotProvider', () => {
+    expect(effectiveProfileName(USE_DEFAULT, { profile: '甲组' })).toBe('甲组')
+    expect(effectiveProfileName(USE_DEFAULT, {})).toBeUndefined()
+    expect(effectiveProfileName('乙组', { profile: '甲组' })).toBe('乙组')
+    expect(effectiveSlotProvider(USE_DEFAULT, { provider: 'glm' })).toBe('glm')
+    expect(effectiveSlotProvider(USE_DEFAULT, undefined)).toBe('claude-official')
+    expect(effectiveSlotProvider('glm', { provider: 'x' })).toBe('glm')
+  })
+
+  it('normalizeModelProfiles：槽位 provider 可取 @default；profile 名不能以 @ 开头', () => {
+    expect(normalizeModelProfiles({ 甲组: PROFILES.性能组 })).toBeDefined()
+    const withDefault = { ...PROFILES.性能组, plan: { model: 'opus', modelProvider: USE_DEFAULT } }
+    expect(normalizeModelProfiles({ 甲组: withDefault }).甲组.plan.modelProvider).toBe(USE_DEFAULT)
+    expect(() => normalizeModelProfiles({ '@default': PROFILES.性能组 })).toThrow('不能以 @ 开头')
   })
 })
