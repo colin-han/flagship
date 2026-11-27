@@ -50,6 +50,7 @@ export class SmartNetworkService {
       saveRules: (smart, rules) => this.saveRules(smart, rules),
       timeline: (smart, text) => this.timeline(smart, text),
       broadcast: (state) => this.h.deps.host.broadcast(IPC_PUSH.networkState, state),
+      localNetworkRelevant: () => process.platform === 'darwin' || process.env['FLAGSHIP_GATEWAY_FILE'] !== undefined,
       ensureVisible: () => {
         // 没有可见窗口（项目都在后台运行）时打开总览窗口，确认框在那里弹出
         if (this.h.deps.host.anyVisible && !this.h.deps.host.anyVisible()) this.h.deps.host.openOverviewWindow?.()
@@ -86,6 +87,11 @@ export class SmartNetworkService {
 
   view(): NetworkStateView {
     return this.gate.view()
+  }
+
+  /** 打开系统设置的「本地网络」隐私页（TK-334）。 */
+  openLocalNetworkSettings(): void {
+    this.h.deps.host.openLocalNetworkSettings?.()
   }
 
   /** 被项目引用（含经 @default）的智能 Profile：遍历磁盘上的全部项目。 */

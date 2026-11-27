@@ -26,6 +26,8 @@ export interface SmartGateHost {
   /** 写时间线（使用该智能 Profile 的已启动项目） */
   timeline: (smart: string, text: string) => Promise<void>
   broadcast: (state: NetworkStateView) => void
+  /** 网关 MAC 的可读性与系统「本地网络」权限有关（macOS）；缺省视为不相关（view 不带 localNetwork） */
+  localNetworkRelevant?: () => boolean
   /** 有确认框要弹时确保有窗口可见 */
   ensureVisible: () => void
   /** 终止全部 agent 并退出 app */
@@ -98,7 +100,9 @@ export class SmartProfileGate {
 
   view(): NetworkStateView {
     const confirmed = Object.fromEntries(Object.keys(this.confirmed).flatMap((s) => (this.confirmations[s] ? [[s, this.confirmations[s]]] : []))) as Record<string, SmartConfirmation>
-    return { ...(this.source.gateway ? { gateway: this.source.gateway } : {}), watching: this.source.isRunning, confirmed, pending: this.pending.map((p) => ({ ...p })) }
+    const gw = this.source.gateway
+    const localNetwork = gw && this.host.localNetworkRelevant?.() ? { localNetwork: gw.mac ? ('granted' as const) : ('unavailable' as const) } : {}
+    return { ...(gw ? { gateway: gw } : {}), watching: this.source.isRunning, confirmed, pending: this.pending.map((p) => ({ ...p })), ...localNetwork }
   }
 
   private publish(): void {

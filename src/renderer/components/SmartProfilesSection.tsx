@@ -228,6 +228,14 @@ export function SmartProfilesSection({ view, createSeq }: { view: SettingsView; 
     <div className="smart-profiles" data-testid="smart-profiles">
       <h4 className="settings-subhead">智能 Profile</h4>
       <p className="hint">智能 Profile 不直接配置槽位，而是按当前网络（默认网关的 IP + MAC）选用一个静态 Profile。网络变化时，使用它的会话先暂停，弹窗确认后再继续。</p>
+      {net?.localNetwork === 'unavailable' ? (
+        <p className="field-error" data-testid="local-network-hint">
+          未获本地网络权限，无法区分同 IP 的不同网络（目前只按网关 IP 识别）。{' '}
+          <button type="button" className="btn small" onClick={() => void window.flagship.openLocalNetworkSettings()} data-testid="open-local-network-settings">
+            打开「本地网络」隐私设置
+          </button>
+        </p>
+      ) : null}
       {names.map((n) => card(n, smart[n] as SmartProfile, editing?.original === n ? editing : null))}
       {editing !== null && editing.original === null ? card(editing.name, emptySmart(), editing) : null}
       {msg ? (

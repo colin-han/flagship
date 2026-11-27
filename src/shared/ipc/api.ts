@@ -263,6 +263,8 @@ export interface FlagshipApi {
   onRemoteState(cb: (s: RemoteStateView) => void): Unsubscribe
   /** 智能 Profile（TK-333）：当前网络与确认状态 */
   networkState(): Promise<NetworkStateView>
+  /** 打开系统设置的「本地网络」隐私页（TK-334） */
+  openLocalNetworkSettings(): Promise<void>
   /** 确认某个智能 Profile 在当前网络使用 staticProfile（没有映射 / 改选时保存映射），恢复暂停的会话 */
   networkConfirm(smart: string, staticProfile: string): Promise<NetworkStateView>
   /** 取消确认：终止全部 agent 并退出 app，下次启动时重新确认 */

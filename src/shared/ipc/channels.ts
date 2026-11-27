@@ -119,6 +119,7 @@ export const IPC = {
   testProfileConnection: 'flagship:testProfileConnection',
   remoteState: 'flagship:remoteState',
   networkState: 'flagship:networkState',
+  openLocalNetworkSettings: 'flagship:openLocalNetworkSettings',
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',
   networkHint: 'flagship:networkHint',

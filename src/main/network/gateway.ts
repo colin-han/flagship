@@ -1,15 +1,22 @@
 import { execFile } from 'node:child_process'
+import { createSocket } from 'node:dgram'
 import { readFile } from 'node:fs/promises'
 import { isGatewayIp, normalizeMac, sameGateway, type GatewayInfo } from '../../shared/smartProfiles'
 
 /**
  * 默认网关检测（TK-333 智能 Profile）：读取当前默认网关（IP + MAC + 网卡），检测网络变化。
- * - macOS：`route -n get default` 取 gateway / interface；`arp -n <网关>` 取 MAC，ARP 缓存为空时先 ping 一次网关再读（D-62）；
+ * - macOS：`route -n get default` 取 gateway / interface；`arp -n <网关>` 取 MAC，ARP 缓存为空时先发 UDP 包 + ping 一次网关再读（D-62）；
+ *   子进程读 ARP 受 macOS「本地网络」隐私权限限制（TK-334）：app 须获授权，没授权时读不到 MAC，按只用 IP 回退；
  * - 连续两次读到相同的新网关才判定为变化（防抖）；读不到默认网关（断网）不算变化，只记日志；
  * - 兜底轮询间隔不小于 30 秒（TK-81：降低进程创建频率）。
  */
 
 export type RunCmd = (file: string, args: readonly string[]) => Promise<string>
+/** 向网关发一个本地 UDP 包（失败 / 被拒都不抛）。 */
+export type ProbeGateway = (ip: string) => Promise<void>
+
+/** macOS「本地网络」隐私权限的系统设置页（隐私与安全性 → 本地网络）。 */
+export const LOCAL_NETWORK_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'
 
 const CMD_TIMEOUT_MS = 5000
 
@@ -24,6 +31,35 @@ export const runCmd: RunCmd = (file, args) =>
       if (err && out.trim() === '') reject(err)
       else resolve(out)
     })
+  })
+
+/**
+ * 向网关发一个 UDP 包（discard 端口，对端不需要回应）：由 app 主进程自己发起本地网络访问——
+ * macOS 首次会弹「本地网络」授权（Info.plist 的 NSLocalNetworkUsageDescription 提供说明），同时让网关的 ARP 记录就位。
+ * 授权后，由 app 拉起的子进程（`arp`）才读得到链路层地址（TK-334）。
+ */
+export const probeGateway: ProbeGateway = (ip) =>
+  new Promise((resolve) => {
+    let done = false
+    const socket = createSocket('udp4')
+    const finish = (): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try {
+        socket.close()
+      } catch {
+        // 已关闭
+      }
+      resolve()
+    }
+    const timer = setTimeout(finish, 1000)
+    socket.on('error', finish)
+    try {
+      socket.send(Buffer.from([0]), 9, ip, finish)
+    } catch {
+      finish()
+    }
   })
 
 /** 解析 `route -n get default`：gateway 必须是 IP（VPN 等只有网卡、没有网关 IP 时返回 undefined）。 */
@@ -45,7 +81,7 @@ export function parseArp(text: string, ip: string): string | undefined {
 }
 
 /** 读当前默认网关；没有默认网关（断网）返回 undefined。 */
-export async function readDefaultGateway(run: RunCmd = runCmd): Promise<GatewayInfo | undefined> {
+export async function readDefaultGateway(run: RunCmd = runCmd, probe: ProbeGateway = probeGateway): Promise<GatewayInfo | undefined> {
   let route: string
   try {
     route = await run('/sbin/route', ['-n', 'get', 'default'])
@@ -57,7 +93,8 @@ export async function readDefaultGateway(run: RunCmd = runCmd): Promise<GatewayI
   const arp = async (): Promise<string | undefined> => parseArp(await run('/usr/sbin/arp', ['-n', gw.ip]).catch(() => ''), gw.ip)
   let mac = await arp()
   if (mac === undefined) {
-    // 刚切网络时 ARP 缓存可能是空的：ping 一次网关再读（失败不要紧）
+    // 刚切网络时 ARP 缓存可能是空的：先由本进程向网关发一个 UDP 包（触发 macOS 本地网络授权，TK-334），再 ping 一次，然后再读（失败不要紧）
+    await probe(gw.ip).catch(() => undefined)
     await run('/sbin/ping', ['-c', '1', '-t', '1', gw.ip]).catch(() => '')
     mac = await arp()
   }

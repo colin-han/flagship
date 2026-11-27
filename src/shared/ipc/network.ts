@@ -22,4 +22,9 @@ export interface NetworkStateView {
   /** 智能 Profile 名 → 当前已确认的选择（只含当前网络已确认的） */
   confirmed: Record<string, SmartConfirmation>
   pending: NetworkPrompt[]
+  /**
+   * macOS「本地网络」权限状态（TK-334）：取到网关 MAC = granted；检测到网关却取不到 MAC = unavailable（多半未授权，只能按 IP 区分网络）；
+   * 非 macOS / 还没检测出网关时缺省。
+   */
+  localNetwork?: 'granted' | 'unavailable'
 }
