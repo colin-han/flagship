@@ -60,6 +60,7 @@ test('项目设置引用 Profile；会话绑定槽位；切换 Profile 后运行
   // 项目设置：⚙ → 项目设置
   await page.getByRole('button', { name: '项目菜单' }).click()
   await page.getByText('项目设置', { exact: true }).click()
+  await page.locator('[data-testid="project-nav-model"]').click()
   await page.locator('[data-testid="project-model-profile"]').selectOption('性能组')
   await page.locator('form.new-project').getByRole('button', { name: '保存' }).click()
   await expect(page.locator('form.new-project')).toContainText('已保存')

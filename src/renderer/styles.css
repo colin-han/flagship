@@ -1128,3 +1128,18 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .search-row { flex-wrap: wrap; }
 .search-row-snippet { flex-basis: 100%; padding-left: 60px; font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-row-snippet mark { background: rgba(226, 193, 75, 0.35); color: inherit; border-radius: 2px; }
+
+/* 项目设置页（TK-328）：左侧分区导航 + 右侧内容 + 底部固定保存栏，复用设置页的 settings-* 样式 */
+.new-project.project-settings { max-width: 1000px; height: 100%; padding: 0; gap: 0; overflow: hidden; box-sizing: border-box; }
+.project-settings .settings-content { gap: 10px; }
+.project-settings .settings-section { border-bottom: 0; }
+.project-settings .project-hint { display: block; font-style: normal; }
+.project-settings .project-hint details { display: inline; }
+.project-settings .project-hint summary { display: inline; cursor: pointer; color: var(--accent); margin-left: 6px; }
+.project-settings .extra-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.project-settings .extra-preview { margin-left: auto; border-color: var(--accent); color: var(--accent); }
+.project-settings .extra-preview.primary { color: inherit; }
+.project-settings .settings-nav-item.danger { color: #c0392b; }
+.project-settings .project-danger-zone { margin-top: 0; padding: 12px 14px; border: 1px solid #c0392b; border-radius: 6px; }
+.project-settings .danger-title { color: #c0392b; }
+.project-settings .settings-savebar-state .field-error, .project-settings .settings-savebar-state .form-error { margin: 0; }
