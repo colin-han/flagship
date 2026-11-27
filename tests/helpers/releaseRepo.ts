@@ -8,11 +8,15 @@ export interface ReleaseEnv {
   root: string
   repo: string
   remote: string
+  /** 第二个 bare 远端（名为 github，仅 secondRemote 时存在） */
+  remote2: string
   git: (cwd: string, ...args: string[]) => string
   sha: (ref: string) => string
   /** bare 远端上的 ref 是否存在 / 指向哪个提交 */
   remoteHas: (ref: string) => boolean
   remoteSha: (ref: string) => string
+  remote2Has: (ref: string) => boolean
+  remote2Sha: (ref: string) => string
   /** 在 repo 里提交一个新文件（develop 上） */
   commitFile: (name: string, message: string) => void
   release: (args?: string[], env?: Record<string, string>) => { code: number; out: string; err: string }
@@ -21,10 +25,11 @@ export interface ReleaseEnv {
 
 const SCRIPT = resolve(__dirname, '../../scripts/release.sh')
 
-export function createReleaseEnv(opts: { withRemote: boolean }): ReleaseEnv {
+export function createReleaseEnv(opts: { withRemote: boolean; secondRemote?: boolean }): ReleaseEnv {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fl-rel-')))
   const repo = join(root, 'repo')
   const remote = join(root, 'remote.git')
+  const remote2 = join(root, 'remote2.git')
   const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   mkdirSync(join(repo, 'scripts'), { recursive: true })
   git(repo, 'init', '-q', '-b', 'main')
@@ -37,6 +42,10 @@ export function createReleaseEnv(opts: { withRemote: boolean }): ReleaseEnv {
   if (opts.withRemote) {
     git(root, 'init', '-q', '--bare', '-b', 'main', remote)
     git(repo, 'remote', 'add', 'origin', remote)
+    if (opts.secondRemote) {
+      git(root, 'init', '-q', '--bare', '-b', 'main', remote2)
+      git(repo, 'remote', 'add', 'github', remote2)
+    }
   }
   git(repo, 'checkout', '-q', '-b', 'develop')
   const commitFile = (name: string, message: string): void => {
@@ -49,10 +58,13 @@ export function createReleaseEnv(opts: { withRemote: boolean }): ReleaseEnv {
     root,
     repo,
     remote,
+    remote2,
     git,
     sha: (ref) => git(repo, 'rev-parse', ref),
     remoteHas: (ref) => spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: remote }).status === 0,
     remoteSha: (ref) => git(remote, 'rev-parse', '--verify', '--quiet', ref),
+    remote2Has: (ref) => spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: remote2 }).status === 0,
+    remote2Sha: (ref) => git(remote2, 'rev-parse', '--verify', '--quiet', ref),
     commitFile,
     release: (args = [], env = {}) => {
       const r = spawnSync('bash', ['scripts/release.sh', ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, RELEASE_CHECK_COMMANDS: ':', FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK: '1', ...env } })

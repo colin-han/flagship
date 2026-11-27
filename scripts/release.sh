@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # 发布：从 main 建发布分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布分支并打本地 tag。
-# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--remote <名>]     （默认 patch）
+# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--remote <名>]...     （默认 patch）
 #
 # 任一步失败都不会动 main：
 #   - 冲突 / 检查失败：保留发布分支 release/v<版本> 以便排查（脚本不自动删除，提示删除命令）
 #   - main 已在某个 worktree 检出且工作区不干净：拒绝
 # push：本脚本是仓库里唯一被授权 push 的地方——发布成功（main 已快进、tag 已打、develop 已同步）之后，
-#   git push <remote> main:main，再 git push <remote> refs/tags/v<版本>（不加 --force / -u，不改 git 配置，不推 develop）。
-#   远端 main 不是本地 main 的祖先（远端被别人更新过）时拒绝，绝不强推；推送失败不回滚本地发布，
-#   以退出码 3 结束并提示重试命令。远端不存在则跳过。--no-push 或 FLAGSHIP_RELEASE_PUSH=0 跳过推送；--remote 指定远端（默认 origin）。
+#   默认推送到 `git remote` 列出的全部远端（按名字排序逐个推）：每个远端先 git push <remote> main:main，再 git push <remote> refs/tags/v<版本>
+#   （不加 --force / -u，不改 git 配置，不推 develop）。远端 main 不是本地 main 的祖先（远端被别人更新过）时该远端拒绝，绝不强推。
+#   某个远端失败不影响其他远端（继续推完）；只要有远端失败，整体 FLAGSHIP_PUSH=failed，不回滚本地发布，
+#   以退出码 3 结束并逐个远端提示重试命令。没有任何远端则 skipped。
+#   --remote <名> 可重复，只推这些远端；指定的远端不存在则在发布开始前报错退出。--no-push 或 FLAGSHIP_RELEASE_PUSH=0 跳过推送。
 # develop 只会被"快进"（绝不产生新提交）：
 #   1. 发布分支合并 develop 得到合并提交 M 后（升版本号与检查之前）：develop 快进到 M，
 #      发布期间 reviewer 新合并的任务直接建立在 M 之上，不会分叉；
@@ -18,7 +20,7 @@
 #   同步期间创建 <git 公共目录>/flagship-release.lock，reviewer 看到它应暂缓合并；退出时（trap）删除。
 #   --no-sync-develop 跳过以上两步。
 # 脚本结束时输出机器可读行：FLAGSHIP_RELEASED=<版本>（本地发布已完成）、FLAGSHIP_DEVELOP_SYNC=synced|unsynced|skipped（及 _REASON）、
-#   FLAGSHIP_PUSH=pushed|skipped|failed（及 _REASON）。
+#   FLAGSHIP_PUSH=pushed|skipped|failed（及 _REASON）、FLAGSHIP_PUSH_REMOTES=origin:pushed,github:failed（每个远端的结果，有推送时才输出）。
 # 发布前预检本机 C 工具链（cc 能否编译链接空程序，install 要重编原生模块）；失败立即退出并给出提示。
 #   FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1 跳过，FLAGSHIP_RELEASE_CC 指定编译器。
 # 同名发布分支 release/v<版本> 是上次失败的遗留（未合入 main、未被 worktree 检出）时，自动改名为 release/v<版本>-failed-<时间戳> 留档后重新发布，只保留最近 3 个。
@@ -32,7 +34,7 @@ main() {
 SYNC_DEVELOP=1
 PUSH=1
 [ "${FLAGSHIP_RELEASE_PUSH:-1}" != "0" ] || PUSH=0
-REMOTE="origin"
+REMOTE_ARGS=()
 BUMP=""
 while [ $# -gt 0 ]; do
   arg="$1"; shift
@@ -41,7 +43,7 @@ while [ $# -gt 0 ]; do
     --no-push) PUSH=0 ;;
     --remote)
       [ $# -gt 0 ] || { echo "[release] 错误：--remote 需要远端名" >&2; exit 1; }
-      REMOTE="$1"; shift ;;
+      REMOTE_ARGS+=("$1"); shift ;;
     -*) echo "[release] 错误：未知选项 $arg" >&2; exit 1 ;;
     *) [ -z "$BUMP" ] || { echo "[release] 错误：多余的参数 $arg" >&2; exit 1; }; BUMP="$arg" ;;
   esac
@@ -51,6 +53,19 @@ REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 g() { git -C "$REPO_ROOT" "$@"; }
 die() { echo "[release] 错误：$*" >&2; exit 1; }
 info() { echo "[release] $*"; }
+
+# 推送目标远端：--remote 指定的（发布开始前校验存在），否则 git remote 列出的全部（按名字排序）。--no-push 时不检查。
+REMOTES=()
+if [ "$PUSH" = 1 ]; then
+  if [ "${#REMOTE_ARGS[@]}" -gt 0 ]; then
+    for r in "${REMOTE_ARGS[@]}"; do
+      g remote get-url "$r" >/dev/null 2>&1 || die "远端 $r 不存在（--remote），请检查名字；可用远端：$(g remote | sort | tr '\n' ' ')"
+      case " ${REMOTES[*]+"${REMOTES[*]}"} " in *" $r "*) ;; *) REMOTES+=("$r") ;; esac
+    done
+  else
+    while IFS= read -r r; do [ -z "$r" ] || REMOTES+=("$r"); done < <(g remote | LC_ALL=C sort)
+  fi
+fi
 
 DEFAULT_CHECKS='volta run yarn install --immutable
 volta run yarn lint
@@ -263,36 +278,52 @@ else
   g update-ref refs/heads/main "$NEW_SHA" "$OLD_MAIN"
 fi
 
-# 推送 main 与版本 tag（不强推、不推 develop）。失败只记录结果，不回滚本地发布。
+# 推送 main 与版本 tag 到全部目标远端（不强推、不推 develop）。某个远端失败不影响其他远端；失败只记录结果，不回滚本地发布。
+PUSH_RESULTS=()      # 每个远端："名:pushed|failed"
+FAILED_REMOTES=()
+push_one() {
+  local remote="$1" out
+  info "推送 main 到 ${remote}（不强推）"
+  if ! out="$(g push "$remote" main:main 2>&1)"; then
+    if echo "$out" | grep -qiE 'non-fast-forward|fetch first|rejected'; then
+      PUSH_ONE_REASON="远端 main 被更新过（不是本地 main 的祖先），已拒绝，不会强推；请先手动处理（fetch 后合并 / 核对）"
+    else
+      PUSH_ONE_REASON="推送 main 失败：$(echo "$out" | tail -n 1)"
+    fi
+    return 1
+  fi
+  info "推送 tag $TAG 到 $remote"
+  if ! out="$(g push "$remote" "refs/tags/$TAG" 2>&1)"; then
+    PUSH_ONE_REASON="main 已推送，但推送 tag $TAG 失败：$(echo "$out" | tail -n 1)"
+    return 1
+  fi
+  return 0
+}
 push_release() {
-  local out
+  local remote reasons="" PUSH_ONE_REASON=""
   if [ "$PUSH" != 1 ]; then PUSH_STATE="skipped"; PUSH_REASON="已指定 --no-push（或 FLAGSHIP_RELEASE_PUSH=0）"; return 0; fi
-  if ! g remote get-url "$REMOTE" >/dev/null 2>&1; then
-    PUSH_STATE="skipped"; PUSH_REASON="远端 $REMOTE 不存在，已跳过推送"
+  if [ "${#REMOTES[@]}" -eq 0 ]; then
+    PUSH_STATE="skipped"; PUSH_REASON="仓库没有配置远端，已跳过推送"
     info "提示：$PUSH_REASON"
     return 0
   fi
   # 不交互：凭据 / 主机密钥提示会让发布卡住（不覆盖用户自己的 GIT_SSH_COMMAND）。
   export GIT_TERMINAL_PROMPT=0
   export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}"
-  info "推送 main 到 ${REMOTE}（不强推）"
-  if ! out="$(g push "$REMOTE" main:main 2>&1)"; then
-    PUSH_STATE="failed"
-    if echo "$out" | grep -qiE 'non-fast-forward|fetch first|rejected'; then
-      PUSH_REASON="远端 $REMOTE 的 main 不是本地 main 的祖先（远端被更新过），已拒绝，不会强推；请先手动处理（fetch 后合并 / 核对）"
+  for remote in "${REMOTES[@]}"; do
+    if push_one "$remote"; then
+      PUSH_RESULTS+=("$remote:pushed")
     else
-      PUSH_REASON="推送 main 失败：$(echo "$out" | tail -n 1)"
+      PUSH_RESULTS+=("$remote:failed")
+      FAILED_REMOTES+=("$remote")
+      reasons="${reasons}${reasons:+；}${remote}：${PUSH_ONE_REASON}"
     fi
-    return 0
-  fi
-  info "推送 tag $TAG 到 $REMOTE"
-  if ! out="$(g push "$REMOTE" "refs/tags/$TAG" 2>&1)"; then
-    PUSH_STATE="failed"
-    PUSH_REASON="main 已推送，但推送 tag $TAG 失败：$(echo "$out" | tail -n 1)"
-    return 0
-  fi
-  PUSH_STATE="pushed"; PUSH_REASON=""
+  done
+  if [ "${#FAILED_REMOTES[@]}" -gt 0 ]; then PUSH_STATE="failed"; PUSH_REASON="$reasons"; else PUSH_STATE="pushed"; PUSH_REASON=""; fi
 }
+
+# 推送结果摘要：origin:pushed,github:failed
+push_remotes_summary() { local IFS=,; echo "${PUSH_RESULTS[*]+"${PUSH_RESULTS[*]}"}"; }
 
 # --- 7. 本地 tag；第二步同步：develop 快进到 main（带上升版本号提交） ---
 g tag -a "$TAG" -m "Release $TAG" "$NEW_SHA"
@@ -302,7 +333,11 @@ echo "FLAGSHIP_RELEASED=$NEW"
 push_release
 info "发布完成：v$NEW"
 echo "  main：$(echo "$OLD_MAIN" | cut -c1-7) → $(echo "$NEW_SHA" | cut -c1-7)"
-echo "  tag： ${TAG}（$([ "$PUSH_STATE" = pushed ] && echo "已推送到 $REMOTE" || echo "仅本地")）"
+if [ "${#PUSH_RESULTS[@]}" -gt 0 ]; then
+  echo "  tag： ${TAG}（推送结果：$(push_remotes_summary | sed 's/:pushed/ 已推送/g; s/:failed/ 失败/g; s/,/；/g')）"
+else
+  echo "  tag： ${TAG}（仅本地）"
+fi
 echo "  发布分支 $RELEASE_BRANCH 已保留（可用 git branch -d 删除）"
 echo "  本次包含的合并提交："
 g log --oneline --merges "$OLD_MAIN..main" | sed 's/^/    /'
@@ -315,8 +350,10 @@ echo "FLAGSHIP_DEVELOP_SYNC=$SYNC_STATE"
 [ -z "$SYNC_REASON" ] || echo "FLAGSHIP_DEVELOP_SYNC_REASON=$SYNC_REASON"
 echo "FLAGSHIP_PUSH=$PUSH_STATE"
 [ -z "$PUSH_REASON" ] || echo "FLAGSHIP_PUSH_REASON=$PUSH_REASON"
+[ "${#PUSH_RESULTS[@]}" -eq 0 ] || echo "FLAGSHIP_PUSH_REMOTES=$(push_remotes_summary)"
 if [ "$PUSH_STATE" = "failed" ]; then
-  echo "[release] 本地发布成功，推送失败：${PUSH_REASON}；可稍后执行 git push $REMOTE main $TAG 重试" >&2
+  echo "[release] 本地发布成功，推送失败：${PUSH_REASON}" >&2
+  for remote in "${FAILED_REMOTES[@]}"; do echo "[release] 可稍后重试：git push $remote main $TAG" >&2; done
   exit 3
 fi
 }

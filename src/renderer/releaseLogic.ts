@@ -1,4 +1,4 @@
-import type { ReleaseLevel, ReleaseState } from '@shared/ipc'
+import type { PushResult, ReleaseLevel, ReleaseState } from '@shared/ipc'
 
 export const RELEASE_LEVELS: readonly ReleaseLevel[] = ['patch', 'minor', 'major']
 export const DEFAULT_LEVEL: ReleaseLevel = 'patch'
@@ -44,9 +44,12 @@ export function developSyncText(s: { status: 'synced' | 'unsynced' | 'skipped'; 
 }
 
 /** 发布完成提示里推送结果的文案（旧脚本没有结果时为空）。 */
-export function pushText(s: { status: 'pushed' | 'skipped' | 'failed'; reason?: string } | undefined): string {
+export function pushText(s: PushResult | undefined): string {
   if (!s) return ''
-  if (s.status === 'pushed') return '；main 与 tag 已推送到远端'
+  const names = (status: 'pushed' | 'failed'): string => (s.remotes ?? []).filter((r) => r.status === status).map((r) => r.name).join('、')
+  const ok = names('pushed')
+  if (s.status === 'pushed') return ok ? `；main 与 tag 已推送到 ${ok}` : '；main 与 tag 已推送到远端'
   if (s.status === 'skipped') return `；未推送${s.reason ? `（${s.reason}）` : ''}`
-  return `；⚠ 推送失败（本地发布已完成）：${s.reason ?? '原因未知'}`
+  const okPart = ok ? `（已推送到 ${ok}；失败：${names('failed')}）` : '（本地发布已完成）'
+  return `；⚠ 推送失败${okPart}：${s.reason ?? '原因未知'}`
 }
