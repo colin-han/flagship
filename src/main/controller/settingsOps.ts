@@ -14,7 +14,7 @@ import { errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** SettingsService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SettingsServiceHost = Pick<AppController, 'applyModelProfilesChange' | 'contexts' | 'deps' | 'sleepGuard' | 'store' | 'workers'>
+export type SettingsServiceHost = Pick<AppController, 'applyModelProfilesChange' | 'contexts' | 'deps' | 'sleepGuard' | 'smartNetwork' | 'store' | 'workers'>
 
 /** 设置页（D5）与密钥库读取 */
 export class SettingsService {
@@ -89,8 +89,9 @@ export class SettingsService {
     const run = async (): Promise<SettingsView> => {
       this.validateDefaults(patch)
       let prevModelProfiles: ModelProfiles | undefined
-      const prevDefaults: ModelDefaults = { profile: this.h.deps.settings.defaultModelProfile, provider: this.h.deps.settings.defaultModelProvider }
-      const defaultsTouched = patch.defaultModelProfile !== undefined || patch.defaultModelProvider !== undefined
+      // 变化前的默认值与智能 Profile（TK-332 / TK-333）：对比前后有效配置用
+      const prevDefaults: ModelDefaults = { ...this.h.smartNetwork.defaults(), smart: { profiles: structuredClone(this.h.deps.settings.smartProfiles ?? {}), confirmed: { ...this.h.smartNetwork.gate.confirmedMap() } } }
+      const defaultsTouched = patch.defaultModelProfile !== undefined || patch.defaultModelProvider !== undefined || patch.smartProfiles !== undefined
       if (patch.modelProfiles !== undefined || defaultsTouched) {
         prevModelProfiles = structuredClone(this.h.deps.settings.modelProfiles)
         // 删除被项目引用的 Profile 不拦截：applyModelProfilesChange 会清除引用并让项目回退为不使用（TK-278 设计）
@@ -111,7 +112,10 @@ export class SettingsService {
       configureProfiles({ custom: saved.modelProviders ?? {} })
       // 模型 Profile（TK-278）：删除的项目引用清理 + 运行中会话的「任务完成后自动重启」标记
       // 默认 Model Provider / 默认 Profile 变化（TK-332）同样走这里：只有有效模型 / provider 真的变了的会话才被标记
-      if (patch.modelProfiles !== undefined || defaultsTouched) await this.h.applyModelProfilesChange(prevModelProfiles, prevDefaults)
+      if (patch.modelProfiles !== undefined || defaultsTouched) {
+        await this.h.applyModelProfilesChange(prevModelProfiles, prevDefaults)
+        void this.h.smartNetwork.refresh() // 智能 Profile 的定义 / 引用可能变了（TK-333）
+      }
       const view = await this.getSettings()
       this.h.deps.host.broadcast(IPC_PUSH.settingsChanged, view)
       void this.h.sleepGuard.refresh() // 开关 / 阈值可能变了
@@ -129,11 +133,24 @@ export class SettingsService {
   private validateDefaults(patch: SettingsPatch): void {
     const cur = this.h.deps.settings
     const profiles = patch.modelProfiles !== undefined ? (patch.modelProfiles ?? {}) : (cur.modelProfiles ?? {})
+    const smart = patch.smartProfiles !== undefined ? (patch.smartProfiles ?? {}) : (cur.smartProfiles ?? {})
+    // 智能 Profile 引用的静态 Profile 不能删除（TK-333，同默认 Profile 的删除限制）
+    for (const [name, def] of Object.entries(smart)) {
+      const missing = [...new Set([...def.gateways.map((g) => g.profile), ...(def.fallback ? [def.fallback] : [])])].filter((p) => !Object.hasOwn(profiles, p))
+      if (missing.length === 0) continue
+      throw new Error(
+        patch.modelProfiles !== undefined && patch.smartProfiles === undefined
+          ? `静态 Profile ${missing.join('、')} 正被智能 Profile ${name} 的网络映射使用，不能删除：请先在 ${name} 里改掉这些映射`
+          : `智能 Profile ${name} 映射到的静态 Profile ${missing.join('、')} 不存在`
+      )
+    }
     const defaultProfile = patch.defaultModelProfile !== undefined ? (patch.defaultModelProfile ?? undefined) : cur.defaultModelProfile
-    if (defaultProfile !== undefined && !Object.hasOwn(profiles, defaultProfile)) {
+    if (defaultProfile !== undefined && !Object.hasOwn(profiles, defaultProfile) && !Object.hasOwn(smart, defaultProfile)) {
       throw new Error(
         patch.modelProfiles !== undefined && patch.defaultModelProfile === undefined
           ? `默认模型 Profile ${defaultProfile} 不能删除：请先把其他 Profile 设为默认`
+          : patch.smartProfiles !== undefined && patch.defaultModelProfile === undefined
+          ? `默认模型 Profile ${defaultProfile}（智能 Profile）不能删除：请先把其他 Profile 设为默认`
           : `默认模型 Profile ${defaultProfile} 不存在`
       )
     }

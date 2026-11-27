@@ -37,7 +37,7 @@ import type { AppController } from '../appController'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'updater' | 'wakeSession' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -116,7 +116,8 @@ export class ContextFactory {
       disabledPlugins: () => disabledSessionPlugins(this.h.deps.settings.disabledSessionPlugins),
       // 模型 Profile（TK-278）：全局 profiles 每次启动时读取；modelProvider 存在性按内置 + 自定义 profile 判断
       modelProfiles: () => this.h.deps.settings.modelProfiles,
-      modelDefaults: () => ({ profile: this.h.deps.settings.defaultModelProfile, provider: this.h.deps.settings.defaultModelProvider }),
+      // 默认 Profile / provider（TK-332）与智能 Profile 的当前确认（TK-333）
+      modelDefaults: () => this.h.smartNetwork.defaults(),
       defaultModel: () => this.h.deps.settings.defaultModel ?? 'sonnet',
       modelProviderExists: (name) => {
         try {

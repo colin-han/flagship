@@ -32,3 +32,6 @@ export function staleHint(
     ? { kind: 'auto', label: '待空闲后自动重启', title: '提示词或 MCP 工具定义已更新：该会话空闲后会自动重启（保留上下文），无需手动操作' }
     : { kind: 'manual', label: '需重启', title: '提示词或 MCP 工具定义已更新，需重启：该会话运行的版本落后于当前规则 / 工具参数，重启后才会读到新的。点击打开重启确认' }
 }
+
+/** 会话因智能 Profile 等待网络确认而暂停（TK-333）时，「等待网络确认」标记的说明。 */
+export const networkHoldTitle = (smart: string): string => `项目使用智能 Profile ${smart}：网络已变化（或尚未确认当前网络），该会话已暂停，在弹窗里确认要使用的静态 Profile 后自动恢复`

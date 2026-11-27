@@ -118,6 +118,10 @@ export const IPC = {
   importCoserProfile: 'flagship:importCoserProfile',
   testProfileConnection: 'flagship:testProfileConnection',
   remoteState: 'flagship:remoteState',
+  networkState: 'flagship:networkState',
+  networkConfirm: 'flagship:networkConfirm',
+  networkCancel: 'flagship:networkCancel',
+  networkHint: 'flagship:networkHint',
   remoteSetRelay: 'flagship:remoteSetRelay',
   remoteSetAdminToken: 'flagship:remoteSetAdminToken',
   remotePair: 'flagship:remotePair',
@@ -174,6 +178,8 @@ export const IPC_PUSH = {
   overviewChanged: 'flagship:push:overviewChanged',
   /** 手机远程（TK-267）状态变化：设置页刷新 */
   remoteState: 'flagship:push:remoteState',
+  /** 智能 Profile 的网络确认状态变化（TK-333）：确认框与设置页卡片刷新 */
+  networkState: 'flagship:push:networkState',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',

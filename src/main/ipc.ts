@@ -296,6 +296,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.remotePair, (_e, l: unknown) => c.remote.pair(parse(z.string().max(100), l, 'label')))
   handle(IPC.remoteRevoke, (_e, id: unknown) => c.remote.revoke(parse(z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), id, 'id')))
   handle(IPC.remotePageHash, () => c.remote.pageHash())
+  // 智能 Profile 的网络确认（TK-333）
+  handle(IPC.networkState, () => c.smartNetwork.view())
+  handle(IPC.networkConfirm, (_e, smart: unknown, staticProfile: unknown) => c.smartNetwork.gate.confirm(parse(z.string().min(1).max(100), smart, 'smart'), parse(z.string().min(1).max(100), staticProfile, 'staticProfile')))
+  handle(IPC.networkCancel, () => c.smartNetwork.gate.cancel())
+  handle(IPC.networkHint, (_e, reason: unknown) => c.smartNetwork.trigger(parse(z.string().max(40), reason, 'reason')))
   handle(IPC.listOpenProjectTerms, (e) => c.listOpenProjectTerms(e.sender.id))
   handle(IPC.logMisdirectCheck, (e, d: unknown, h: unknown, t: unknown) => c.logMisdirectCheck(e.sender.id, parse(z.enum(MISDIRECT_DECISIONS), d, 'decision'), parse(misdirectHit, h, 'hit'), parse(z.string().max(100_000), t, 'text')))
   handle(IPC.forwardUserInput, (e, s: unknown, t: unknown, a: unknown) =>

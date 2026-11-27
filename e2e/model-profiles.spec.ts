@@ -40,6 +40,7 @@ test('设置页：新建模型 Profile（6 槽位，worker-middle 用自定义�
   const box = page.locator('[data-testid="model-profiles"]')
   await expect(box).toBeVisible()
   await box.getByRole('button', { name: '新建 Profile' }).click()
+  await page.locator('[data-testid="profile-add-static"]').click()
   const editor = page.locator('[data-testid="model-profile-editor"]')
   await editor.getByLabel('Profile 名').fill('性能组')
   const mid = editor.locator('tr[data-slot="worker-middle"]')

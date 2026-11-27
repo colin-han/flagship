@@ -28,9 +28,11 @@ export function idleWorkers(
 ): IdleWorker[] {
   const status = new Map(sessions.map((s) => [s.name, s.status]))
   const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
+  // 等待网络确认的会话（TK-333）不派单：它们在确认前不会启动
+  const held = new Set(sessions.filter((s) => s.networkHold !== undefined).map((s) => s.name))
   const busyOwners = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
   return workers
-    .filter((w) => (status.get(w.name) === 'idle' || status.get(w.name) === 'dormant') && !busyOwners.has(w.name) && !(skipStale && stale.has(w.name)))
+    .filter((w) => (status.get(w.name) === 'idle' || status.get(w.name) === 'dormant') && !busyOwners.has(w.name) && !held.has(w.name) && !(skipStale && stale.has(w.name)))
     .map((w) => (status.get(w.name) === 'dormant' ? { ...w, dormant: true } : w))
 }
 
