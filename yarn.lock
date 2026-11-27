@@ -3586,6 +3586,7 @@ __metadata:
     lucide-react: "npm:^1.73.0"
     mermaid: "npm:^11.17.2"
     node-pty: "npm:^1.1.0"
+    pinyin-pro: "npm:^3.29.5"
     proper-lockfile: "npm:^4.1.2"
     qrcode-generator: "npm:2.0.4"
     react: "npm:^19.3.1"
@@ -5773,6 +5774,13 @@ __metadata:
   version: 4.0.7
   resolution: "picomatch@npm:4.0.7"
   checksum: 10c0/beb6ae02c43ae44e84883b90830196d9046b1726ead292adcf7f57945e0bb0d992d68563d87e03b484b6f3c9a5c6defda7523477f047d7f0e663f126cc01787f
+  languageName: node
+  linkType: hard
+
+"pinyin-pro@npm:^3.29.5":
+  version: 3.29.5
+  resolution: "pinyin-pro@npm:3.29.5"
+  checksum: 10c0/a10d201833c98f2d719253961b16b107e44308bb7c1e8b37f3a36397fa3b72b2c64298226204c9b2933d1a095473cef7afa5bcce51349660948f4d43d3f4682e
   languageName: node
   linkType: hard
 

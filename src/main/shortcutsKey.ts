@@ -23,6 +23,17 @@ export function isShortcutsKey(input: KeyInput, isMac: boolean): boolean {
 }
 
 /**
+ * 是否是 ⌘P（全局搜索，TK-320）：按下（非重复）、主修饰键、没按 ⇧ / ⌥ 和另一个主修饰键，按键是 P（`code` 为 KeyP，兼容非英文键盘布局）。
+ * 在主进程拦截，输入框聚焦时也能用。
+ */
+export function isSearchKey(input: KeyInput, isMac: boolean): boolean {
+  if (input.type !== 'keyDown' || input.isAutoRepeat === true) return false
+  const primary = isMac ? input.meta && !input.control : input.control && !input.meta
+  if (!primary || input.alt || input.shift) return false
+  return input.code === 'KeyP' || input.key.toLowerCase() === 'p'
+}
+
+/**
  * 切换去重：同一窗口在 windowMs 内的重复触发只算一次——before-input-event 与菜单 accelerator 万一都响应了同一次按键，
  * 也不会"开了又关"。返回 true 表示这次应当切换。now 注入便于测试。
  */

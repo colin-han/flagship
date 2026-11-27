@@ -21,6 +21,7 @@ import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
 import { OverloadBanner } from './components/OverloadBanner'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
+import { SearchPalette } from './components/SearchPalette'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
 import { KbdHint } from './components/KbdHint'
 
@@ -111,6 +112,7 @@ export function App(): React.JSX.Element {
       <StrayDialog />
       <OverloadBanner />
       <ShortcutsDialog />
+      <SearchPalette />
       {stopping ? (
         <div className="stopping-overlay" role="status">
           正在停止 agent…

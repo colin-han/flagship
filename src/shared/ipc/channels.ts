@@ -62,6 +62,9 @@ export const IPC = {
   setTaskBlocked: 'flagship:setTaskBlocked',
   addTaskComment: 'flagship:addTaskComment',
   listPhases: 'flagship:listPhases',
+  search: 'flagship:search',
+  searchRecent: 'flagship:searchRecent',
+  searchRecordRecent: 'flagship:searchRecordRecent',
   getPhaseStats: 'flagship:getPhaseStats',
   createPhase: 'flagship:createPhase',
   updatePhase: 'flagship:updatePhase',
@@ -187,5 +190,7 @@ export const IPC_PUSH = {
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',
   toggleShortcuts: 'flagship:push:toggleShortcuts',
+  /** ⌘P 全局搜索（TK-320）：主进程拦截按键后通知窗口打开搜索浮层 */
+  openSearch: 'flagship:push:openSearch',
   loadingStage: 'flagship:push:loadingStage'
 } as const

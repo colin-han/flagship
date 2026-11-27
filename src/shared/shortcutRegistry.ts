@@ -19,6 +19,7 @@ export interface ShortcutDef {
 }
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
+  { id: 'search', group: '全局导航', keys: '⌘P', desc: '全局搜索：任务 / 讨论 / agent / Monitor / scheduler / 阶段（⌘←/⌘→ 切换分类，↩ 打开，⇧↩ 打开设置）' },
   { id: 'focusMain', group: '全局导航', keys: '⌘E', desc: '进入主入口并聚焦输入框（光标在末尾）' },
   { id: 'openPrimary', group: '全局导航', keys: '⌘1~9', desc: '打开右栏第 n 个讨论 / 任务的详情并聚焦输入框（先讨论、后任务）' },
   { id: 'openAux', group: '全局导航', keys: '⌥⌘1~9', desc: '打开左栏第 n 个 Monitor / scheduler 的详情（先 Monitor、后 scheduler）' },
