@@ -4,8 +4,10 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useStore } from '../store'
 import { terminalFontOf } from '../settingsLogic'
-import { interventionBar, isInterveneShortcut } from '../interventionLogic'
+import { escLeavesReadonlyTerminal, interventionBar, isInterveneShortcut, shouldEndInterveneOnKey, terminalFocusRef } from '../interventionLogic'
 import { terminalBanner } from '../terminalLogic'
+import { KbdHint } from './KbdHint'
+import { shortcutKeys } from '@shared/shortcutRegistry'
 
 /** 终端字体与行距；以后放进设置页（D5）时从这里取默认值。 */
 export const TERMINAL_FONT = {
@@ -68,6 +70,32 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
     [name]
   )
 
+  // Esc 收起详情面板后焦点回到干预中的终端（TK-322）
+  const focusRequest = useStore((s) => s.focusRequest)
+  const clearFocus = useStore((s) => s.clearFocus)
+  useEffect(() => {
+    const ref = terminalFocusRef(name)
+    if (focusRequest?.ref !== ref) return
+    termRef.current?.term.focus()
+    clearFocus(ref)
+  }, [focusRequest, name, clearFocus])
+
+  // 只读终端里按 Esc：切回主入口并聚焦输入框（详情面板开没开都一样；干预中的 Esc 照常发给 claude）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const t = e.target instanceof Element ? e.target : null
+      const editable = t !== null && t.closest('textarea, input, [contenteditable="true"]') !== null && t.closest('.xterm') === null
+      const intervening = useStore.getState().intervening === name
+      if (!escLeavesReadonlyTerminal({ intervening, key: e.key, defaultPrevented: e.defaultPrevented, editableOutsideTerminal: editable, dialogOpen: document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]') !== null })) return
+      const st = useStore.getState()
+      st.select('main')
+      st.requestFocus('main')
+    }
+    // 捕获阶段：xterm 会吞掉终端内的 Esc keydown（stopPropagation），冒泡阶段收不到
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [name])
+
   // Cmd+Shift+I：进入 / 结束干预
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -117,6 +145,17 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
       else pending.push(chunk)
     })
 
+    // ⌃C：干预中结束干预，在按键交给 xterm 处理（发给 pty）之前拦截（TK-322）；立即恢复只读，避免随后的 keypress 把 \x03 写出去
+    term.attachCustomKeyEventHandler((e) => {
+      if (!shouldEndInterveneOnKey(interveningRef.current, e)) return true
+      if (e.type === 'keydown') {
+        e.preventDefault()
+        interveningRef.current = false
+        term.options.disableStdin = true
+        if (useStore.getState().intervening === name) useStore.getState().endIntervene()
+      }
+      return false
+    })
     const dataSub = term.onData((data) => {
       if (!interveningRef.current) return // 只读：不写入 PTY（主进程另有校验兜底）
       api.ptyWrite(name, data).catch(warn('写入'))
@@ -199,12 +238,15 @@ export function TerminalView({ name }: { name: string }): React.JSX.Element {
       <div className="terminal-host" ref={hostRef} />
       <div className={`terminal-bar${intervening ? ' on' : ''}`} role="status">
         <span className="terminal-bar-text">{bar.text}</span>
-        <button type="button" className={`btn small${intervening ? '' : ' primary'}`} onClick={() => (intervening ? endIntervene() : void startIntervene(name))} title="快捷键 Cmd+Shift+I">
-          {bar.button}
-        </button>
+        <span className="kbd-host">
+          <button type="button" className={`btn small${intervening ? '' : ' primary'}`} onClick={() => (intervening ? endIntervene() : void startIntervene(name))} title={intervening ? '快捷键 Ctrl+C 或 Cmd+Shift+I' : '快捷键 Cmd+Shift+I'}>
+            {bar.button}
+            {intervening ? <KbdHint keys={shortcutKeys('endIntervene')} className="kbd-hint-inline" /> : null}
+          </button>
+        </span>
       </div>
       {intervening ? (
-        <div className="terminal-hint">这是会话的真实终端：在输入框为空时按 ← 或连按两次 Ctrl+C 会进入 Claude 的后台会话管理界面，请谨慎操作。</div>
+        <div className="terminal-hint">这是会话的真实终端：在输入框为空时按 ← 会进入 Claude 的后台会话管理界面，请谨慎操作。按 Ctrl+C 结束干预（不会发给会话；要打断生成请按 Esc）。</div>
       ) : null}
     </div>
   )
