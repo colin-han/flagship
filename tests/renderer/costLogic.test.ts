@@ -139,6 +139,9 @@ describe('曲线数据', () => {
     expect(niceMax(130)).toBe(200)
     expect(bucketLabel('2026-02-03')).toBe('02-03')
     expect(bucketLabel('2026-02-03 14:00')).toBe('14:00')
+    // TK-317：10 分钟桶显示 HH:MM，0 点的桶带日期（3 天范围跨天）
+    expect(bucketLabel('2026-02-03 14:30')).toBe('14:30')
+    expect(bucketLabel('2026-02-03 00:00')).toBe('02-03 00:00')
     expect(bucketLabel('weird')).toBe('weird')
   })
 })

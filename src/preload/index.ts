@@ -139,6 +139,7 @@ const api: FlagshipApi = {
   costSummary: (q) => ipcRenderer.invoke(IPC.costSummary, q),
   costByTask: (q) => ipcRenderer.invoke(IPC.costByTask, q),
   costTimeline: (q) => ipcRenderer.invoke(IPC.costTimeline, q),
+  costRealtime: (q) => ipcRenderer.invoke(IPC.costRealtime, q),
   costSubscribe: (active) => ipcRenderer.invoke(IPC.costSubscribe, active),
   openCostWindow: () => ipcRenderer.invoke(IPC.openCostWindow),
   projectIconData: (slug) => ipcRenderer.invoke(IPC.projectIconData, slug),

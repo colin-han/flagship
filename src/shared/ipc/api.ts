@@ -4,7 +4,7 @@ import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
 import type { SchedulerUpdateInput } from '../scheduler'
-import type { CostByTask, CostRange, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
+import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
@@ -93,6 +93,7 @@ export interface FlagshipApi {
   costByTask(query: { range: CostRange; project?: string }): Promise<CostByTask>
   costTimeline(query: CostTimelineQuery): Promise<CostTimeline>
   /** 订阅 / 取消订阅成本更新（有订阅窗口时后台每 60 秒增量扫描，有新增就推送 costUpdated）。 */
+  costRealtime(query: CostRealtimeQuery): Promise<CostRealtime>
   costSubscribe(active: boolean): Promise<void>
   /** 全量重建成本索引（可只重建一个项目）。 */
   costRebuild(project?: string): Promise<void>
