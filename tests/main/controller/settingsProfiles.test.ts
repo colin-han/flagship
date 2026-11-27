@@ -24,7 +24,9 @@ beforeEach(async () => {
   const host = {
     deps: { paths: { dataDir: dir, mcpPort: 0 }, secretCipher: fakeCipher(), settings, host: { broadcast: () => undefined } },
     sleepGuard: { refresh: async () => undefined },
-    store: { list: async () => projects }
+    store: { list: async () => projects },
+    // 智能 Profile（TK-333）：这些用例不涉及网络确认
+    smartNetwork: { defaults: () => ({}), gate: { confirmedMap: () => ({}) }, refresh: async () => undefined }
   } as unknown as SettingsServiceHost
   svc = new SettingsService(host, { coserDir: coser })
   const { mkdir } = await import('node:fs/promises')
