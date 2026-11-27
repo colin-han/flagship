@@ -16,8 +16,21 @@ import { parseTranscriptLine, readNewLines, type UsageRecord } from './transcrip
 export interface FileOffset {
   /** 已读到的字节偏移（只前进到完整行之后） */
   off: number
-  /** 该文件所属的会话名（agent-name 记录）；没有 → 不是受管会话的 transcript（用户自己用 claude 的），忽略 */
+  /** 该文件所属的会话名（agent-name 记录 / sessions.json 历史）；没有 → 还认不出归属 */
   name?: string
+  /** 非受管文件（TK-326）：已读到 off 但不入库；只在文件增长或受管名单变化（gen 不同）时才再看，不再整文件重读 */
+  skip?: true
+  /** 判定为 skip 时的受管名单版本（见 {@link CostIndexDeps.rosterKey}） */
+  gen?: string
+}
+
+/** 一次扫描的统计（日志用）。 */
+export interface ScanStats {
+  files: number
+  /** 实际读取内容的文件数 */
+  read: number
+  bytes: number
+  ms: number
 }
 
 export interface CostIndexDeps {
@@ -29,6 +42,10 @@ export interface CostIndexDeps {
   isManaged: (sessionName: string) => boolean
   /** sessions.json 历史里的 sessionId → 会话名（补 agent-name 缺失的情况） */
   knownSessions: () => Promise<ReadonlyMap<string, string>>
+  /** 受管会话名单 / 归属的版本串：变了就重新判定被跳过的非受管文件（TK-326；如新增 worker） */
+  rosterKey?: () => string
+  /** 读取文件新增行（缺省 {@link readNewLines}；测试注入以计数） */
+  readLines?: typeof readNewLines
   /** 当前时间（分钟数据裁剪用，测试注入） */
   now?: () => number
 }
@@ -122,9 +139,16 @@ export class ProjectCostIndex {
     return this.minutes.all()
   }
 
+  /** 最近一次扫描的统计。 */
+  lastStats: ScanStats = { files: 0, read: 0, bytes: 0, ms: 0 }
+
   private async scan(): Promise<number> {
+    const t0 = Date.now()
     await this.load()
     const known = await this.deps.knownSessions()
+    const gen = `${this.deps.rosterKey?.() ?? ''}|${known.size}`
+    const readLines = this.deps.readLines ?? readNewLines
+    const stats: ScanStats = { files: 0, read: 0, bytes: 0, ms: 0 }
     const fresh: UsageRecord[] = []
     const nextOffsets = { ...this.offsets }
     for (const dir of await this.deps.transcriptDirs()) {
@@ -136,19 +160,43 @@ export class ProjectCostIndex {
       }
       for (const name of names) {
         const file = join(dir, name)
+        stats.files++
         const prev = nextOffsets[file] ?? { off: 0 }
+        const fileKnown = known.get(name.replace(/\.jsonl$/, ''))
+        let start = prev.off
+        // 被跳过的非受管文件：受管名单变了，且现在认得出归属 → 从头补录；否则只看新增部分
+        if (prev.skip && prev.gen !== gen) {
+          const o = prev.name ?? fileKnown
+          if (o !== undefined && this.deps.isManaged(o)) start = 0
+        }
         let read
         try {
-          read = await readNewLines(file, prev.off)
+          read = await readLines(file, start)
         } catch {
           continue
         }
-        let owner = prev.name ?? known.get(name.replace(/\.jsonl$/, ''))
-        const parsed = read.lines.map((l) => parseTranscriptLine(l))
+        if (read.lines.length > 0) {
+          stats.read++
+          stats.bytes += read.offset - (read.offset >= start ? start : 0)
+        }
+        let owner = prev.name ?? fileKnown
+        let parsed = read.lines.map((l) => parseTranscriptLine(l))
         for (const p of parsed) if (p?.agentName && !owner) owner = p.agentName
         if (owner === undefined || !this.deps.isManaged(owner)) {
-          // 不是受管会话：不推进偏移（之后若出现 agent-name 还能认出来），也不入库。
+          // 非受管：记录偏移与判定时的名单版本（TK-326），文件没增长就不再读取；之后出现 agent-name / 名单变化都能重新认出来
+          nextOffsets[file] = { off: read.offset, ...(owner !== undefined ? { name: owner } : {}), skip: true, gen }
           continue
+        }
+        if (prev.skip && start > 0) {
+          // 之前被跳过、现在认出是受管会话：从头补录整个文件
+          try {
+            read = await readLines(file, 0)
+          } catch {
+            continue
+          }
+          stats.read++
+          stats.bytes += read.offset
+          parsed = read.lines.map((l) => parseTranscriptLine(l))
         }
         for (const p of parsed) {
           const u = p?.usage
@@ -159,6 +207,8 @@ export class ProjectCostIndex {
         nextOffsets[file] = { off: read.offset, name: owner }
       }
     }
+    stats.ms = Date.now() - t0
+    this.lastStats = stats
     if (fresh.length > 0) {
       await mkdir(this.deps.dir, { recursive: true })
       await appendFile(this.usageFile, fresh.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')

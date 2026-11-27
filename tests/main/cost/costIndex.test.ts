@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ProjectCostIndex } from '../../../src/main/cost/costIndex'
+import { readNewLines } from '../../../src/main/cost/transcriptReader'
 
 let root: string
 beforeEach(async () => {
@@ -104,5 +105,98 @@ describe('ProjectCostIndex', () => {
     expect(await idx.rebuild()).toBe(2)
     expect((await idx.all()).length).toBe(2)
     expect((await readFile(join(dir, 'usage.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(2)
+  })
+})
+
+describe('TK-326：非受管 transcript 记录偏移，不再每次整文件重读', () => {
+  /** 带读取计数与可变受管名单的索引 */
+  function makeCounting(): { idx: ProjectCostIndex; tdir: string; reads: Array<{ file: string; start: number }>; roster: { names: Set<string> } } {
+    const tdir = join(root, 'transcripts')
+    const reads: Array<{ file: string; start: number }> = []
+    const roster = { names: new Set(['p-worker-1']) }
+    const idx = new ProjectCostIndex({
+      dir: join(root, 'cost'),
+      transcriptDirs: async () => [tdir],
+      isManaged: (n) => roster.names.has(n),
+      knownSessions: async () => new Map(),
+      rosterKey: () => [...roster.names].sort().join(','),
+      readLines: async (file, start) => {
+        const r = await readNewLines(file, start)
+        if (r.lines.length > 0) reads.push({ file, start })
+        return r
+      }
+    })
+    return { idx, tdir, reads, roster }
+  }
+
+  it('非受管文件第二次扫描不再读取内容；文件增长只读新增部分', async () => {
+    const { idx, tdir, reads } = makeCounting()
+    await mkdir(tdir, { recursive: true })
+    const f = join(tdir, 'x.jsonl')
+    await writeFile(f, [nameLine('x', 'someone-else'), line('x', 'u1', 0)].join('\n') + '\n')
+    expect(await idx.refresh()).toBe(0)
+    expect(reads).toHaveLength(1)
+    expect(await idx.refresh()).toBe(0)
+    expect(await idx.refresh()).toBe(0)
+    expect(reads).toHaveLength(1) // 没有增长：不再读内容
+    await appendFile(f, line('x', 'u2', 1) + '\n')
+    expect(await idx.refresh()).toBe(0)
+    expect(reads).toHaveLength(2)
+    expect(reads[1].start).toBeGreaterThan(0) // 只读新增部分
+    expect(idx.lastStats.read).toBe(1)
+    expect(await idx.all()).toHaveLength(0)
+  })
+
+  it('文件增长后才出现 agent-name：被识别为受管会话，并从头完整入库', async () => {
+    const { idx, tdir } = makeCounting()
+    await mkdir(tdir, { recursive: true })
+    const f = join(tdir, 'y.jsonl')
+    await writeFile(f, line('y', 'a1', 0) + '\n') // 还认不出归属
+    expect(await idx.refresh()).toBe(0)
+    await appendFile(f, [nameLine('y', 'p-worker-1'), line('y', 'a2', 1)].join('\n') + '\n')
+    expect(await idx.refresh()).toBe(2) // a1 也补录了
+    expect((await idx.all()).map((r) => r.id).sort()).toEqual(['a1', 'a2'])
+    expect(await idx.refresh()).toBe(0)
+  })
+
+  it('受管名单新增会话后，之前被跳过的文件重新识别并完整入库（只重读一次）', async () => {
+    const { idx, tdir, reads, roster } = makeCounting()
+    await mkdir(tdir, { recursive: true })
+    await writeFile(join(tdir, 'g.jsonl'), [nameLine('g', 'p-worker-glm'), line('g', 'g1', 0), line('g', 'g2', 1)].join('\n') + '\n')
+    expect(await idx.refresh()).toBe(0) // 名单里还没有 worker-glm
+    expect(await idx.refresh()).toBe(0)
+    expect(reads).toHaveLength(1)
+    roster.names.add('p-worker-glm') // 运行中新增 worker
+    expect(await idx.refresh()).toBe(2)
+    expect(reads).toHaveLength(2)
+    expect(reads[1].start).toBe(0)
+    expect(await idx.refresh()).toBe(0)
+    expect(reads).toHaveLength(2)
+  })
+
+  it('名单变化但仍认不出的文件：只更新版本，不重读内容；偏移在重启后保留', async () => {
+    const { idx, tdir, reads, roster } = makeCounting()
+    await mkdir(tdir, { recursive: true })
+    await writeFile(join(tdir, 'z.jsonl'), [nameLine('z', 'stranger'), line('z', 'z1', 0)].join('\n') + '\n')
+    await idx.refresh()
+    roster.names.add('p-other')
+    expect(await idx.refresh()).toBe(0)
+    expect(reads).toHaveLength(1)
+    // 新实例（模拟 app 重启）：偏移从磁盘恢复，不重读
+    const r2: number[] = []
+    const idx2 = new ProjectCostIndex({
+      dir: join(root, 'cost'),
+      transcriptDirs: async () => [tdir],
+      isManaged: (n) => roster.names.has(n),
+      knownSessions: async () => new Map(),
+      rosterKey: () => [...roster.names].sort().join(','),
+      readLines: async (file, start) => {
+        const r = await readNewLines(file, start)
+        if (r.lines.length > 0) r2.push(start)
+        return r
+      }
+    })
+    expect(await idx2.refresh()).toBe(0)
+    expect(r2).toHaveLength(0)
   })
 })

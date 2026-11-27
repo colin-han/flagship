@@ -175,6 +175,26 @@ describe('CostService', () => {
     expect(changed.timeline.series[0].points.reduce((a, p) => a + p.costUsd, 0)).toBeCloseTo(60, 6)
   })
 
+  it('TK-326：并发的多个查询与常驻 tick 共用同一次扫描（refresh 只执行一次）', async () => {
+    const { svc, tdir } = make()
+    await mkdir(tdir, { recursive: true })
+    await writeFile(join(tdir, 's1.jsonl'), [JSON.stringify({ type: 'agent-name', agentName: 'p-worker-1', sessionId: 's1' }), line('m1', 0)].join('\n') + '\n')
+    let scans = 0
+    const orig = (svc as unknown as { scanAll: () => Promise<boolean> }).scanAll.bind(svc)
+    ;(svc as unknown as { scanAll: () => Promise<boolean> }).scanAll = () => {
+      scans++
+      return orig()
+    }
+    const [s, t, tl, rt] = await Promise.all([svc.summary({ range: {} }), svc.byTask({ range: {} }), svc.timeline({ range: {}, groupBy: 'day', series: 'total' }), svc.realtime({ range: '6h', series: 'total' })])
+    expect(scans).toBe(1)
+    expect(s.totals.messages).toBe(1)
+    expect(t.tasks).toEqual([])
+    expect(tl.series).toHaveLength(1)
+    expect(rt.timeline.buckets).toHaveLength(36)
+    await svc.summary({ range: {} }) // 上一次结束后再查：重新扫描一次（很快）
+    expect(scans).toBe(2)
+  })
+
   it('rebuild 清缓存后重新统计，并通知', async () => {
     const onChange = vi.fn()
     const { svc, tdir } = make({ onChange })
