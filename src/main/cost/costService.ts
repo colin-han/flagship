@@ -92,6 +92,7 @@ export class CostService {
       idx = new ProjectCostIndex({
         dir: join(this.deps.dataDir, 'cost', cfg.slug),
         ...(this.deps.now ? { now: this.deps.now } : {}),
+        rosterKey: () => current().sessions.map((s) => this.deps.sessionName(cfg.slug, s.role)).sort().join(','),
         transcriptDirs: async () => {
           const rec = await this.readSessions(cfg.slug)
           const cwds = new Set([...(this.deps.sessionCwds ?? defaultSessionCwds)(current()), ...Object.values(rec).flatMap((r) => (r.cwd ? [r.cwd] : []))])
@@ -112,14 +113,37 @@ export class CostService {
     return idx
   }
 
-  /** 增量扫描（已启动的项目）；返回是否有新增。 */
-  async refresh(): Promise<boolean> {
+  /** 正在进行的扫描：并发的查询与常驻 tick 共用同一次，不重复排队（TK-326）。 */
+  private inflight: Promise<boolean> | undefined
+
+  /** 增量扫描（已启动的项目）；返回是否有新增。并发调用共用同一次扫描。 */
+  refresh(): Promise<boolean> {
+    if (!this.inflight) {
+      this.inflight = this.scanAll().finally(() => {
+        this.inflight = undefined
+      })
+    }
+    return this.inflight
+  }
+
+  private async scanAll(): Promise<boolean> {
     let added = 0
+    const t0 = Date.now()
+    let read = 0
+    let bytes = 0
+    let files = 0
     const active = this.deps.activeSlugs?.()
     for (const cfg of await this.deps.listProjects()) {
       if (active && !active.has(cfg.slug)) continue
-      added += await this.indexFor(cfg).refresh()
+      const idx = this.indexFor(cfg)
+      added += await idx.refresh()
+      files += idx.lastStats.files
+      read += idx.lastStats.read
+      bytes += idx.lastStats.bytes
     }
+    const ms = Date.now() - t0
+    // 只在有读取或偏慢时记一行，避免每分钟刷屏（TK-326）
+    if (bytes > 0 || ms >= 500) console.log(`[成本] 扫描 ${files} 个文件，读取 ${read} 个共 ${(bytes / 1024).toFixed(0)}KB，新增 ${added} 条，耗时 ${ms}ms`)
     return added > 0
   }
 
@@ -134,10 +158,10 @@ export class CostService {
 
   private async data(only?: readonly string[]): Promise<CostProjectData[]> {
     const out: CostProjectData[] = []
+    await this.refresh() // 查询前补一次增量（并发查询共用同一次扫描；非受管文件不再整文件重读，很快）
     for (const cfg of await this.deps.listProjects()) {
       if (only && only.length > 0 && !only.includes(cfg.slug)) continue
       const idx = this.indexFor(cfg)
-      await idx.refresh() // 查询前补一次增量：保证"当下"的数据
       const sessions = new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role, group: roleGroup(s.role) }]))
       out.push({
         slug: cfg.slug,
@@ -166,10 +190,10 @@ export class CostService {
   /** 实时曲线（10 分钟桶）：从各项目的 minutes.jsonl 聚合，等效金额按当前价格表折算。 */
   async realtime(q: CostRealtimeQuery): Promise<CostRealtime> {
     const projects: CostRealtimeProject[] = []
+    await this.refresh()
     for (const cfg of await this.deps.listProjects()) {
       if (q.projects && q.projects.length > 0 && !q.projects.includes(cfg.slug)) continue
       const idx = this.indexFor(cfg)
-      await idx.refresh() // 查询前补一次增量：保证"当下"的数据
       projects.push({ slug: cfg.slug, name: cfg.name, rows: await idx.minuteRows(), sessions: new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role }])) })
     }
     return costRealtime(projects, q, this.deps.prices?.(), (this.deps.now ?? Date.now)())
