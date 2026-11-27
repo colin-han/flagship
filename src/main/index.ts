@@ -10,6 +10,7 @@ import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
 import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import { devDockIconPath } from './appIcon'
+import { overviewTransitionStep, type OverviewTransitionEvent, type OverviewTransitionState } from './overviewTransition'
 import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
@@ -39,6 +40,10 @@ const windows = new Map<number, BrowserWindow>()
 /** 独立的辅助窗口（成本面板 / 总览）：同一个 renderer 包用 hash 区分，全局单实例，位置 / 大小单独持久化。 */
 const auxWindows = new Map<'cost' | 'overview', BrowserWindow>()
 const auxList = (): BrowserWindow[] => [...auxWindows.values()]
+/** 总览过渡窗口（TK-312）的焦点状态；切换到项目窗口时据此自动关闭总览。 */
+let overviewTransition: OverviewTransitionState = 'idle'
+/** 正由程序关闭总览（过渡关闭）：此时不走 TK-303 的“关闭总览 = Cmd+Q”确认。 */
+let overviewClosingAutomatically = false
 /** 最近获得焦点的窗口，second-instance 时聚焦它。 */
 let lastFocusedId: number | undefined
 /** 快捷键列表切换去重（按键拦截与菜单 accelerator 不会一次按键切换两次） */
@@ -199,6 +204,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   if (geometry?.isFullScreen) win.setFullScreen(true)
   controller?.noteWindowFocus(id)
   controller?.setWindowGeometry(id, captureGeometry(win))
+  onProjectWindowFocused() // 新开的项目窗口即获得焦点：总览（若已加载）随之过渡关闭（TK-312）
   // 移动 / 缩放 / 最大化 / 全屏：防抖保存窗口状态（重启与崩溃后据此恢复）。
   let geoTimer: ReturnType<typeof setTimeout> | undefined
   const scheduleGeometry = (): void => {
@@ -252,6 +258,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   win.on('focus', () => {
     lastFocusedId = id
     controller?.noteWindowFocus(id)
+    onProjectWindowFocused()
   })
   win.on('closed', () => {
     windows.delete(id)
@@ -274,6 +281,9 @@ interface AuxWindowSpec {
   onClosed?: (id: number) => void
   /** close 事件：返回 true 表示拦截（总览在项目窗口都关闭后等同退出，D-57） */
   onClose?: () => boolean
+  /** 窗口刚创建（还没加载）/ 页面加载完成 */
+  onCreated?: () => void
+  onLoaded?: () => void
 }
 
 /** 打开（或聚焦）辅助窗口：已打开只聚焦；位置 / 大小防抖保存，下次恢复（屏幕外回落主屏）。 */
@@ -297,9 +307,11 @@ async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
   })
   auxWindows.set(spec.kind, win)
+  spec.onCreated?.()
   const id = win.webContents.id
   guardFrames(win, id)
   attachContextMenu(win)
+  win.webContents.once('did-finish-load', () => spec.onLoaded?.())
   if (geometry?.isMaximized) win.maximize()
   let geoTimer: ReturnType<typeof setTimeout> | undefined
   const scheduleGeometry = (): void => {
@@ -353,13 +365,38 @@ const openOverviewWindow = (): Promise<void> =>
     size: { width: 1200, height: 800 },
     restore: async () => controller?.overviewWindowToRestore(),
     save: (g) => controller?.setOverviewWindowGeometry(g),
-    // 项目窗口都关了、仍有后台项目：关闭总览等同 Cmd+Q（总是确认；取消则保留总览）
+    onCreated: () => dispatchOverview('opened'),
+    onLoaded: () => dispatchOverview('loaded'),
+    onClosed: () => dispatchOverview('closed'),
+    // 项目窗口都关了、仍有后台项目：关闭总览等同 Cmd+Q（总是确认；取消则保留总览）。
+    // 过渡关闭（TK-312）是程序关闭，不走这里的确认。
     onClose: () => {
+      if (overviewClosingAutomatically) return false
       if (!coordinator?.shouldInterceptOverviewClose()) return false
       void coordinator.requestQuit({ alwaysConfirm: true })
       return true
     }
   })
+
+/** 推进总览过渡状态机（TK-312）；返回是否要求关闭总览。 */
+function dispatchOverview(event: OverviewTransitionEvent): boolean {
+  const r = overviewTransitionStep(overviewTransition, event)
+  overviewTransition = r.state
+  return r.closeOverview
+}
+
+/** 任一项目窗口获得焦点：总览已加载完成时自动关闭总览（程序关闭，不弹 Cmd+Q 确认）。 */
+function onProjectWindowFocused(): void {
+  if (!dispatchOverview('project-focus')) return
+  const win = auxWindows.get('overview')
+  if (!win || win.isDestroyed()) return
+  overviewClosingAutomatically = true
+  try {
+    win.close()
+  } finally {
+    overviewClosingAutomatically = false
+  }
+}
 
 function focusWindow(id: number): void {
   const win = windows.get(id)
@@ -367,6 +404,8 @@ function focusWindow(id: number): void {
   if (win.isMinimized()) win.restore()
   if (!e2eHeadless) win.show() // 无打扰模式不显示窗口；focus() 对不可见窗口不会激活应用
   win.focus()
+  // 程序化聚焦项目窗口（总览跳转、菜单、⌃数字）也算“切换到项目窗口”（TK-312）；OS 的 focus 事件在无打扰模式下不一定到达。
+  onProjectWindowFocused()
 }
 
 /** 启动时判定一次运行位置。 */

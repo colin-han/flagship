@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 跨项目总览独立窗口（TK-211 / TK-252）：菜单「窗口 → 总览」（⇧⌘O）打开独立窗口，全局单实例；按项目列出等你回答 / 执行中 / 异常；
- * 点击条目在对应项目的主窗口打开详情，总览窗口保持打开；看板变化后自动更新（推送，不轮询）。
+ * 点击条目在对应项目的主窗口打开详情，总览随之自动关闭（过渡窗口，TK-312）；看板变化后自动更新（推送，不轮询）。
  */
 
 let app: AppInstance
@@ -55,6 +55,19 @@ const triggerOverviewMenu = async (): Promise<void> => {
     item.click()
   }, '总览')
 }
+
+/** 通过菜单打开总览并等它加载完成（总览是过渡窗口：切到项目窗口后会自动关闭，TK-312）。 */
+const openOverview = async (): Promise<Page> => {
+  const opened = app.electronApp.waitForEvent('window')
+  await triggerOverviewMenu()
+  const page = await opened
+  await page.waitForLoadState('domcontentloaded')
+  await expect(page.locator('[data-testid="overview"]')).toBeVisible({ timeout: 30_000 })
+  return page
+}
+
+/** 总览窗口数（URL 以 #overview 结尾）。 */
+const overviewWindowCount = (): number => app.electronApp.windows().filter((w) => w.url().endsWith('#overview')).length
 
 let overview: Page
 
@@ -126,33 +139,46 @@ test('Roadmap 进度条（TK-258）：节点数与阶段数一致，进行中阶
   if (!planned) throw new Error('缺少第二个阶段')
   await expect(bar.locator(`[data-testid="roadmap-node"][data-phase="${planned.id}"]`)).toHaveAttribute('data-fill', '0')
   await overview.screenshot({ path: screenshotPath('53-overview-roadmap') })
-  // 点击未开始阶段的节点：主窗口详情抽屉打开 Roadmap，并选中该阶段；总览窗口保持打开
+  // 点击未开始阶段的节点：主窗口详情抽屉打开 Roadmap，并选中该阶段；总览是过渡窗口，切到项目窗口后自动关闭（TK-312）
   await bar.locator(`[data-testid="roadmap-node"][data-phase="${planned.id}"]`).click()
   const drawer = main.locator('[data-testid="detail-drawer"]')
   await expect(drawer).toBeVisible({ timeout: 20_000 })
   await expect(drawer.locator('[data-testid="roadmap-target"]')).toContainText(planned.id)
-  expect(app.electronApp.windows()).toHaveLength(2)
+  await expect.poll(overviewWindowCount).toBe(0)
   await main.screenshot({ path: screenshotPath('54-overview-roadmap-jump-main') })
   await main.keyboard.press('Escape')
 })
 
-test('点击条目：对应主窗口打开详情，总览窗口保持打开', async () => {
+test('点击条目：对应主窗口打开详情，总览随之自动关闭（TK-312）', async () => {
+  overview = await openOverview()
   await overview.locator('[data-testid="overview-project-kappa"] .overview-row', { hasText: '总览播种问题' }).click()
   const drawer = app.window.locator('[data-testid="detail-drawer"]')
   await expect(drawer).toBeVisible({ timeout: 20_000 })
   await expect(drawer).toContainText('总览播种问题')
-  // 项目已在主窗口打开 → 没有新开窗口，总览窗口仍在
-  expect(app.electronApp.windows()).toHaveLength(2)
-  await expect(overview.locator('[data-testid="overview"]')).toBeVisible()
+  // 项目已在主窗口打开 → 没有新开窗口；切到项目窗口后总览自动关闭
+  await expect.poll(overviewWindowCount).toBe(0)
   await app.window.screenshot({ path: screenshotPath('51-overview-jump-main') })
-  await overview.screenshot({ path: screenshotPath('52-overview-window-after-jump') })
+})
+
+test('键盘 Enter 点击项目标题（运行中）：聚焦已有的项目窗口，不新开项目窗口（TK-311）', async () => {
+  overview = await openOverview()
+  // 只数项目窗口（非总览）：点击标题后总览会自动关闭（TK-312），不断言总览
+  const projectWindows = (): number => app.electronApp.windows().filter((w) => !w.url().endsWith('#overview')).length
+  const title = overview.locator('[data-testid="overview-project-kappa"] [data-testid="overview-project-title"]')
+  await expect(title).toHaveAttribute('title', '打开 / 切换到项目窗口')
+  await title.focus()
+  // Enter 聚焦项目窗口后总览随之自动关闭（TK-312），页面关闭时按键那边会报错，属预期：只要求它关闭
+  const closed = overview.waitForEvent('close')
+  await overview.keyboard.press('Enter').catch(() => undefined)
+  await closed
+  await expect.poll(projectWindows, { timeout: 5_000 }).toBe(1)
+  await app.window.screenshot({ path: screenshotPath('56-overview-title-running') })
 })
 
 test('关闭总览窗口后可再次打开', async () => {
+  overview = await openOverview()
   await overview.close()
   await expect.poll(() => app.electronApp.windows().length).toBe(1)
-  const opened = app.electronApp.waitForEvent('window')
-  await triggerOverviewMenu()
-  overview = await opened
+  overview = await openOverview()
   await expect(overview.locator('[data-testid="overview-project-kappa"]')).toBeVisible({ timeout: 30_000 })
 })

@@ -44,6 +44,20 @@ export class WindowStateService {
     this.focusSeq.set(windowId, ++this.focusCounter)
   }
 
+  /** 候选窗口里最近获得焦点的那个（没有焦点记录的排最前面的位置）；候选为空返回 undefined。 */
+  mostRecentlyFocused(ids: readonly WindowId[]): WindowId | undefined {
+    let best: WindowId | undefined
+    let bestSeq = -1
+    for (const id of ids) {
+      const seq = this.focusSeq.get(id) ?? 0
+      if (seq > bestSeq) {
+        best = id
+        bestSeq = seq
+      }
+    }
+    return best
+  }
+
   /** 窗口销毁后清掉它的几何信息（项目窗口移除出 state.json）。 */
   forgetWindow(windowId: WindowId): void {
     this.windowGeo.delete(windowId)

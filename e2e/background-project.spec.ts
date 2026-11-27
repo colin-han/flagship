@@ -24,6 +24,24 @@ const answerDialogs = async (response: number): Promise<void> => {
 }
 const dialogCount = (): Promise<number> => app.electronApp.evaluate(() => (globalThis as unknown as { __e2eDialogCount: number }).__e2eDialogCount)
 
+/** 通过菜单「窗口 → 总览」打开总览并等它加载完成（TK-312：总览是过渡窗口）。 */
+const openOverviewViaMenu = async (): Promise<Page> => {
+  const opened = app.electronApp.waitForEvent('window')
+  await app.electronApp.evaluate(({ Menu }, label) => {
+    const all = (Menu.getApplicationMenu()?.items ?? []).flatMap((i) => i.submenu?.items ?? [])
+    const item = all.find((i) => i.label === label)
+    if (!item) throw new Error(`找不到菜单项 ${label}`)
+    item.click()
+  }, '总览')
+  const page = await opened
+  await page.waitForLoadState('domcontentloaded')
+  await expect(page.locator('[data-testid="overview"]')).toBeVisible({ timeout: 30_000 })
+  return page
+}
+
+/** 总览窗口数（URL 以 #overview 结尾）。 */
+const overviewWindowCount = (): number => app.electronApp.windows().filter((w) => w.url().endsWith('#overview')).length
+
 /** 在主进程关闭窗口（走 BrowserWindow 的 close 事件，与点关闭按钮 / ⌘W 一致）。overview=true 关总览，否则关项目窗口。 */
 const closeWindow = async (which: 'main' | 'overview'): Promise<void> => {
   await app.electronApp.evaluate(({ BrowserWindow }, w) => {
@@ -77,18 +95,20 @@ test('项目窗口都关了时关闭总览等同 Cmd+Q：弹退出确认，取�
   await expect(overview.locator('[data-testid="overview-background-kappa"]')).toBeVisible()
 })
 
-test('「打开」：新开窗口直接挂回后台项目', async () => {
+test('点击后台项目的名字（或「打开」）：新开窗口直接挂回后台项目', async () => {
   const opened = app.electronApp.waitForEvent('window')
-  await overview.locator('[data-testid="overview-open-kappa"]').click()
+  await overview.locator('[data-testid="overview-background-kappa"] [data-testid="overview-project-title"]').click()
   const main = await opened
   await expect(main.locator('[data-testid="project-switch"]')).toContainText('Kappa', { timeout: 30_000 })
-  await expect(overview.locator('[data-testid="overview-background"]')).toHaveCount(0)
-  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('运行中')
+  // 总览是过渡窗口：切到项目窗口后自动关闭（TK-312）
+  await expect.poll(overviewWindowCount).toBe(0)
   await main.screenshot({ path: screenshotPath('61-background-reopened') })
 })
 
 test('还有项目窗口时关闭总览只关它自己；「彻底关闭」停止后台项目', async () => {
   const before = await dialogCount()
+  // 上一步切到项目窗口后总览已自动关闭：重新从菜单打开，再关它（只关总览，项目窗口仍在）
+  overview = await openOverviewViaMenu()
   await closeWindow('overview')
   await expect.poll(() => app.electronApp.windows().length).toBe(1)
   expect(await dialogCount()).toBe(before)
@@ -102,4 +122,13 @@ test('还有项目窗口时关闭总览只关它自己；「彻底关闭」停�
   await expect(overview.locator('[data-testid="overview-background"]')).toHaveCount(0, { timeout: 30_000 })
   await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('已关闭')
   await overview.screenshot({ path: screenshotPath('62-overview-background-stopped') })
+})
+
+test('点击已关闭项目的标题：从总览新开窗口打开该项目（TK-311）', async () => {
+  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('已关闭')
+  const opened = app.electronApp.waitForEvent('window')
+  await overview.locator('[data-testid="overview-project-kappa"] [data-testid="overview-project-title"]').click()
+  const main = await opened
+  await expect(main.locator('[data-testid="project-switch"]')).toContainText('Kappa', { timeout: 30_000 })
+  await main.screenshot({ path: screenshotPath('63-overview-title-closed-opened') })
 })
