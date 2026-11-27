@@ -12,6 +12,7 @@ import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import { devDockIconPath } from './appIcon'
 import { initialTransientStates, onProjectFocus, stepTransient, type TransientEvent, type TransientKind } from './transientWindows'
 import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
+import { LOCAL_NETWORK_SETTINGS_URL } from './network/gateway'
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
@@ -462,6 +463,9 @@ const windowHost: WindowHost = {
   openCostWindow: () => void openCostWindow(),
   openOverviewWindow: () => void openOverviewWindow(),
   openNewProjectWindow: () => void createWindow(undefined, { intent: 'new-project' }),
+  openLocalNetworkSettings: () => {
+    if (process.platform === 'darwin' && process.env.FLAGSHIP_E2E !== '1') void shell.openExternal(LOCAL_NETWORK_SETTINGS_URL)
+  },
   focus: focusWindow,
   exists: (id) => {
     const win = windows.get(id)

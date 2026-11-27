@@ -19,5 +19,9 @@ mac:
   target:
     - target: dir
     - target: dmg
+  # 智能 Profile 按「网关 IP + MAC」识别网络（TK-334）：读 ARP 受 macOS「本地网络」隐私权限限制，须在 Info.plist 提供授权说明，
+  # 首次访问本地网络时系统才会弹授权框（app 主进程向网关发 UDP 包触发，见 src/main/network/gateway.ts 的 probeGateway）。
+  extendInfo:
+    NSLocalNetworkUsageDescription: Flagship 需要读取本机网关信息，以便智能 Profile 识别当前网络
   # 由 afterPack 钩子用稳定的本机证书签名（scripts/sign-mac.sh）；构建期不让 electron-builder 签名
   identity: null

@@ -298,6 +298,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.remotePageHash, () => c.remote.pageHash())
   // 智能 Profile 的网络确认（TK-333）
   handle(IPC.networkState, () => c.smartNetwork.view())
+  handle(IPC.openLocalNetworkSettings, () => c.smartNetwork.openLocalNetworkSettings())
   handle(IPC.networkConfirm, (_e, smart: unknown, staticProfile: unknown) => c.smartNetwork.gate.confirm(parse(z.string().min(1).max(100), smart, 'smart'), parse(z.string().min(1).max(100), staticProfile, 'staticProfile')))
   handle(IPC.networkCancel, () => c.smartNetwork.gate.cancel())
   handle(IPC.networkHint, (_e, reason: unknown) => c.smartNetwork.trigger(parse(z.string().max(40), reason, 'reason')))

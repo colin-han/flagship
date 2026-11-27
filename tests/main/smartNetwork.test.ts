@@ -47,6 +47,34 @@ describe('默认网关读取（route / arp）', () => {
     expect(await readDefaultGateway(run(false))).toEqual({ ip: '192.168.50.1', interface: 'en0' })
   })
 
+  it('TK-334：ARP 读不到时先由本进程向网关发探测包（触发 macOS 本地网络授权）再 ping 再读；第一次就读到 MAC 不探测', async () => {
+    const order: string[] = []
+    let arpReads = 0
+    const run: RunCmd = async (file) => {
+      if (file.endsWith('route')) return ROUTE
+      if (file.endsWith('ping')) {
+        order.push('ping')
+        return ''
+      }
+      order.push('arp')
+      return ++arpReads > 1 ? ARP : '192.168.50.1 (192.168.50.1) -- no entry'
+    }
+    const probe = async (ip: string): Promise<void> => void order.push(`probe ${ip}`)
+    expect((await readDefaultGateway(run, probe))?.mac).toBe('02:00:5e:10:00:f9')
+    expect(order).toEqual(['arp', 'probe 192.168.50.1', 'ping', 'arp'])
+    // 已经读到 MAC：不探测
+    order.length = 0
+    arpReads = 5
+    await readDefaultGateway(run, probe)
+    expect(order).toEqual(['arp'])
+  })
+
+  it('TK-334：探测失败（被拒 / 抛错）不影响读取，仍按只有 IP 回退', async () => {
+    const run: RunCmd = async (file) => (file.endsWith('route') ? ROUTE : file.endsWith('arp') ? '192.168.50.1 (192.168.50.1) -- no entry' : '')
+    const probe = (): Promise<void> => Promise.reject(new Error('EHOSTUNREACH'))
+    expect(await readDefaultGateway(run, probe)).toEqual({ ip: '192.168.50.1', interface: 'en0' })
+  })
+
   it('没有默认路由（断网）返回 undefined', async () => {
     expect(await readDefaultGateway(() => Promise.reject(new Error('route: writing to routing socket: not in table')))).toBeUndefined()
   })
@@ -165,6 +193,7 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
   let states: NetworkStateView[]
   let source: GatewaySource & { gw: GatewayInfo | undefined; running: boolean }
   const statics = new Set(['公司', '家里'])
+  let relevant = true
   const GW_A: GatewayInfo = { ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:ff', interface: 'en0' }
   const GW_B: GatewayInfo = { ip: '192.168.1.1', mac: '11:22:33:44:55:66', interface: 'en0' }
 
@@ -186,6 +215,7 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
     broadcast: (st) => void states.push(st),
     ensureVisible: () => void log.push('visible'),
     quitStopAll: () => void quits++,
+    localNetworkRelevant: () => relevant,
     now: () => Date.UTC(2026, 10, 27),
     log: () => undefined
   })
@@ -317,5 +347,16 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
     expect(g.view().pending).toHaveLength(1)
     expect(g.view().pending[0]).toMatchObject({ gateway: GW_A, mapped: '公司' })
     expect(log.filter((l) => l.startsWith('pause'))).toHaveLength(1)
+  })
+
+  it('TK-334：localNetwork 状态——取到 MAC = granted；检测到网关却没有 MAC = unavailable（只按 IP 回退）；不相关平台 / 还没网关时缺省', async () => {
+    const g = gate()
+    expect(g.view().localNetwork).toBeUndefined() // 还没检测出网关
+    source.gw = GW_A
+    expect(g.view().localNetwork).toBe('granted')
+    source.gw = { ip: '10.0.0.1', interface: 'en0' }
+    expect(g.view().localNetwork).toBe('unavailable')
+    relevant = false
+    expect(g.view().localNetwork).toBeUndefined()
   })
 })

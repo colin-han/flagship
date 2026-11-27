@@ -86,6 +86,8 @@ export interface WindowHost {
   openCostWindow?: () => void
   /** 打开（或聚焦）跨项目总览独立窗口（单例，不绑定项目，TK-252） */
   openOverviewWindow?: () => void
+  /** 打开系统设置 → 隐私与安全性 → 本地网络（智能 Profile 取不到网关 MAC 时的入口，TK-334） */
+  openLocalNetworkSettings?: () => void
   /** 新开一个窗口并直接进入新建项目表单（与 ⇧⌘N 相同，TK-299） */
   openNewProjectWindow?: () => void
   /** 关闭窗口（「停止项目并关闭窗口」在项目停止后关闭它的窗口，D-57） */

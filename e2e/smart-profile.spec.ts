@@ -123,5 +123,9 @@ test('网关变化（未取到 MAC 的新网络）：会话暂停，选择静态
   await expect(card.locator('[data-testid="smart-current"]')).toContainText('已确认使用 家里')
   await card.scrollIntoViewIfNeeded()
   await page.screenshot({ path: screenshotPath('123-smart-profile-card') })
+  // 网关没取到 MAC（本地网络权限未授权的表现）：卡片提示只能按 IP 识别，并给出跳转系统设置的入口（TK-334；e2e 下点击不会真打开）
+  await expect(page.locator('[data-testid="local-network-hint"]')).toContainText('未获本地网络权限')
+  await expect(page.locator('[data-testid="open-local-network-settings"]')).toBeVisible()
+  await page.screenshot({ path: screenshotPath('124-local-network-hint') })
   await page.getByRole('button', { name: '返回' }).click()
 })
