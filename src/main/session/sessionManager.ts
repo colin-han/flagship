@@ -179,7 +179,7 @@ export class SessionManager extends EventEmitter {
       this.sessions.set(s.role, {
         name: this.nameOf(s.role),
         role: s.role,
-        model: s.model,
+        model: this.effectiveModel(s),
         cwd: '',
         status: 'offline'
       })
@@ -353,6 +353,12 @@ export class SessionManager extends EventEmitter {
   private effectiveModel(cfg: SessionConfig): string {
     if (!this.deps.modelProfiles) return cfg.model
     return this.resolveRuntime(cfg).model
+  }
+
+  /** 某角色的有效 modelProvider（TK-325）：绑定槽位的会话按 Profile 解析，其余用配置原值；角色不存在返回 undefined。 */
+  effectiveProviderOf(role: string): string | undefined {
+    const cfg = this.deps.project.sessions.find((s) => s.role === role)
+    return cfg ? this.resolveRuntime(cfg).modelProvider : undefined
   }
 
   /** 按项目引用的 Profile 解析会话的有效模型 / modelProvider（TK-278 / TK-288）。 */
@@ -1176,8 +1182,10 @@ export class SessionManager extends EventEmitter {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) throw new Error(`未知的会话：${sessionName}`)
     const cfg = this.configOf(rt.role)
-    const spec = profileSpec(cfg.modelProvider)
-    if (!spec) throw new Error(`未知的 Model Provider：${cfg.modelProvider}（会话 ${sessionName}）`)
+    // 绑定了 Profile 槽位的会话以解析后的有效 Model Provider 为准（TK-325）：原始字段可能是建会话时留下的旧值
+    const provider = this.resolveRuntime(cfg).modelProvider
+    const spec = profileSpec(provider)
+    if (!spec) throw new Error(`未知的 Model Provider：${provider}（会话 ${sessionName}）`)
     const mismatches: string[] = []
     const missing: string[] = []
     for (const k of spec.clear) {
