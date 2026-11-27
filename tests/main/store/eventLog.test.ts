@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -67,5 +67,82 @@ describe('EventLog', () => {
     })
     expect(errors).toHaveLength(1)
     expect(await log.list()).toHaveLength(1)
+  })
+})
+
+describe('EventLog 增量读取（TK-330）', () => {
+  const eventsFile = (): string => join(dir, 'events.jsonl')
+  const line = (seq: number, text = 't'): string => JSON.stringify({ seq, ts: '2026-01-01T00:00:00.000Z', actor: 'u', kind: 'error', text }) + '\n'
+
+  it('连续 append：seq 连续不重复，大小只增（缓存命中，不依赖整文件读取）', async () => {
+    await writeFile(eventsFile(), line(1) + line(2))
+    const log = new EventLog(dir)
+    const readSpy: number[] = []
+    await log.append({ actor: 'u', kind: 'error', text: 'a' })
+    const afterFirst = (await stat(eventsFile())).size
+    for (let i = 0; i < 20; i++) readSpy.push((await log.append({ actor: 'u', kind: 'error', text: 'b' })).seq)
+    expect(readSpy).toEqual(Array.from({ length: 20 }, (_, i) => i + 4))
+    expect((await stat(eventsFile())).size).toBeGreaterThan(afterFirst)
+    expect((await log.list()).map((e) => e.seq)).toEqual(Array.from({ length: 23 }, (_, i) => i + 1))
+  })
+
+  it('外部直接往文件追加行后，list() 能读到，随后 append 的 seq 接着走', async () => {
+    const log = new EventLog(dir)
+    await log.append({ actor: 'u', kind: 'error', text: 'a' })
+    await appendFile(eventsFile(), line(2, '外部写入') + line(3, '外部写入2'))
+    expect((await log.list(1)).map((e) => e.text)).toEqual(['外部写入', '外部写入2'])
+    expect((await log.append({ actor: 'u', kind: 'error', text: 'b' })).seq).toBe(4)
+  })
+
+  it('另一个实例写过后，本实例 append 读到最新 seq，不重复', async () => {
+    const a = new EventLog(dir)
+    const b = new EventLog(dir)
+    await a.append({ actor: 'u', kind: 'error', text: '1' })
+    await b.append({ actor: 'u', kind: 'error', text: '2' })
+    await a.append({ actor: 'u', kind: 'error', text: '3' })
+    expect((await b.list()).map((e) => e.seq)).toEqual([1, 2, 3])
+  })
+
+  it('文件被截断 / 替换后重新完整读取', async () => {
+    const log = new EventLog(dir)
+    for (let i = 0; i < 5; i++) await log.append({ actor: 'u', kind: 'error', text: `e${i}` })
+    expect(await log.list()).toHaveLength(5)
+    await writeFile(eventsFile(), line(1, '新文件'))
+    expect((await log.list()).map((e) => e.text)).toEqual(['新文件'])
+    await rm(eventsFile())
+    expect(await log.list()).toEqual([])
+    expect((await log.append({ actor: 'u', kind: 'error', text: 'x' })).seq).toBe(1)
+  })
+
+  it('list 返回副本，改动结果不污染缓存', async () => {
+    const log = new EventLog(dir)
+    await log.append({ actor: 'u', kind: 'error', text: 'a' })
+    const got = await log.list()
+    got.length = 0
+    got.push({ seq: 99 } as FlagshipEvent)
+    expect((await log.list()).map((e) => e.seq)).toEqual([1])
+  })
+
+  it('最后一行没有换行结束：能读到，append 先补换行不拼接', async () => {
+    await writeFile(eventsFile(), line(1) + line(2).trimEnd())
+    const log = new EventLog(dir)
+    expect((await log.list()).map((e) => e.seq)).toEqual([1, 2])
+    expect((await log.append({ actor: 'u', kind: 'error', text: 'c' })).seq).toBe(3)
+    expect((await new EventLog(dir).list()).map((e) => e.seq)).toEqual([1, 2, 3])
+  })
+
+  it('增量读到损坏行：报错带行号', async () => {
+    const log = new EventLog(dir)
+    await log.append({ actor: 'u', kind: 'error', text: 'a' })
+    await appendFile(eventsFile(), line(2) + '不是 json\n')
+    await expect(log.list()).rejects.toThrow('第 3 行损坏')
+  })
+
+  it('多字节字符（中文）不会让字节偏移错位', async () => {
+    const log = new EventLog(dir)
+    await log.append({ actor: 'u', kind: 'error', text: '中文事件一' })
+    await appendFile(eventsFile(), line(2, '外部：中文'))
+    await log.append({ actor: 'u', kind: 'error', text: '中文事件三' })
+    expect((await log.list()).map((e) => e.text)).toEqual(['中文事件一', '外部：中文', '中文事件三'])
   })
 })
