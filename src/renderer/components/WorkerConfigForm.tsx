@@ -136,14 +136,23 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
         </span>
       </label>
       {effective ? (
-        <div className="hint" data-testid="effective-runtime">
-          当前项目下实际使用：模型 <code className="mono">{effective.model}</code> · Model Provider <code className="mono">{effective.modelProvider}</code>
-          {effective.fallback ? `（${effective.fallback}）` : boundSlot && projectProfile ? `（来自 Profile ${projectProfile} 的 ${boundSlot} 槽位）` : ''}
+        <div className="effective-card" data-testid="effective-runtime">
+          <div className="effective-title">当前生效{changed ? <span className="effective-pending">（含未保存的修改）</span> : null}</div>
+          <div className="effective-line">
+            Model <code className="mono">{effective.model}</code>
+            <span className="effective-sep">·</span>
+            Provider <code className="mono">{effective.modelProvider}</code>
+          </div>
+          <div className="effective-source">
+            来源：{effective.fallback ? effective.fallback : boundSlot && projectProfile ? `跟随 Profile ${projectProfile} 的 ${boundSlot} 槽位` : '写死模型（本会话单独指定）'}
+          </div>
         </div>
       ) : null}
       {slotMode === SLOT_MODE ? (
         <label>
-          <span>Profile 槽位（模型与 Model Provider 都由项目引用的 Profile 的该槽位决定{boundSlot && slotTierLabel(boundSlot) ? `；档位固定为 ${slotTierLabel(boundSlot)}` : ''}）</span>
+          <span title="模型与 Model Provider 都由项目引用的 Profile 的该槽位决定">
+            Profile 槽位 <span className="label-hint">模型与 Provider 由槽位决定{boundSlot && slotTierLabel(boundSlot) ? `；档位固定为 ${slotTierLabel(boundSlot)}` : ''}</span>
+          </span>
           <select value={slot} onChange={(e) => setSlot(e.target.value as ModelSlot | '')} data-testid="profile-slot-select">
             <option value="">选择槽位…</option>
             {MODEL_SLOTS.map((m) => (
@@ -220,7 +229,9 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
       </label>
       ) : null}
       <label>
-        <span>context 上限（触达时自动压缩；不限 = 使用模型窗口；最低 {CONTEXT_LIMIT_MIN / 1000}k，不超过模型窗口，重启会话后生效）</span>
+        <span title={`触达时自动压缩；不限 = 使用模型窗口；最低 ${CONTEXT_LIMIT_MIN / 1000}k，不超过模型窗口，重启会话后生效`}>
+          context 上限 <span className="label-hint">触达时自动压缩 · 重启会话后生效</span>
+        </span>
         <select value={limitChoice} onChange={(e) => setLimitChoice(e.target.value)}>
           <option value={LIMIT_NONE}>不限</option>
           {[200_000, 400_000, 600_000].map((n) => (
@@ -240,7 +251,9 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
       ) : null}
       {tierHidden ? null : (
         <label>
-          <span>档位（H 做 1–2 级、M 做 2–4 级、L 做 4–5 级；自动 = 按模型推断：{TIER_LABEL[inferTier(model ?? '')]}）</span>
+          <span title="H 做 1–2 级、M 做 2–4 级、L 做 4–5 级；自动 = 按模型推断">
+            档位 <span className="label-hint">自动 = 按模型推断（{TIER_LABEL[inferTier(model ?? '')]}）</span>
+          </span>
           <select value={tier} onChange={(e) => setTier(e.target.value as WorkerTier | '')}>
             <option value="">自动（按模型）</option>
             {TIERS.map((t) => (
@@ -251,23 +264,30 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           </select>
         </label>
       )}
-      <button
-        type="button"
-        className="btn primary"
-        disabled={disabled}
-        onClick={() =>
-          model !== undefined &&
-          onSubmit({
-            model,
-            modelProvider,
-            ...(tier && !slotDecidesTier(boundSlot) ? { tier } : {}),
-            ...(contextLimit ? { contextLimit } : {}),
-            ...(trimmedName ? { name: trimmedName } : {}),
-            profileSlot: boundSlot ?? null
-          })}
-      >
-        {busy ? '处理中…' : submitLabel}
-      </button>
+      <div className="worker-form-actions">
+        <button
+          type="button"
+          className="btn primary"
+          disabled={disabled}
+          onClick={() =>
+            model !== undefined &&
+            onSubmit({
+              model,
+              modelProvider,
+              ...(tier && !slotDecidesTier(boundSlot) ? { tier } : {}),
+              ...(contextLimit ? { contextLimit } : {}),
+              ...(trimmedName ? { name: trimmedName } : {}),
+              profileSlot: boundSlot ?? null
+            })}
+        >
+          {busy ? '处理中…' : submitLabel}
+        </button>
+        {requireChange ? (
+          <span className={`save-state ${changed ? 'dirty' : 'saved'}`} data-testid="save-state" role="status">
+            {changed ? '● 未保存' : '✓ 已保存'}
+          </span>
+        ) : null}
+      </div>
     </div>
   )
 }

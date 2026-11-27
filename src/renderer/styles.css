@@ -236,6 +236,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .worker-form input[aria-invalid='true'] { border-color: var(--red); }
 .drawer-section { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
 .drawer-section h4 { margin: 0 0 4px; font-weight: 600; }
+/* 「模型与运行」表单所在的分区紧挨着顶部分区标签，不再画多余的分隔线（TK-329） */
+.drawer-section:has(> .worker-form) { margin-top: 4px; padding-top: 0; border-top: none; }
 .hint { color: var(--text-dim); font-size: 12px; }
 .confirm-bar { display: flex; gap: 8px; align-items: center; }
 .btn.danger { border-color: var(--red); color: var(--red); }
@@ -1111,6 +1113,21 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .search-row-snippet { flex-basis: 100%; padding-left: 60px; font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-row-snippet mark { background: rgba(226, 193, 75, 0.35); color: inherit; border-radius: 2px; }
 
+/* 会话 / Monitor 的「模型与运行」表单（TK-329）：当前生效摘要卡、标签短提示、保存状态 */
+.effective-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--bg-panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; }
+.effective-title { font-size: 12px; color: var(--text-dim); }
+.effective-pending { margin-left: 4px; color: var(--orange); }
+.effective-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 14px; }
+.effective-line code { font-size: 14px; font-weight: 600; color: var(--text); }
+.effective-sep { color: var(--text-dim); }
+.effective-source { font-size: 12px; color: var(--text-dim); }
+.worker-form label > span .label-hint { margin-left: 6px; color: var(--text-dim); opacity: 0.8; }
+.worker-form-actions { display: flex; align-items: center; gap: 12px; }
+.save-state { font-size: 12px; }
+.save-state.dirty { color: var(--orange); }
+.save-state.saved { color: var(--green, var(--text-dim)); }
+
+/* settings-models */
 /* 设置页卡片与结构化编辑（TK-327）：统一实线卡片；生效时机是灰色小字，与保存按钮区分 */
 .settings-panel .row { padding: 0; cursor: auto; }
 .settings-panel .row:hover { background: none; }
@@ -1121,8 +1138,6 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .card-head-actions { margin-left: auto; display: flex; gap: 6px; }
 .card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .card-actions > :first-child { margin-right: auto; }
-.card-dirty { color: var(--orange); font-size: 12px; }
-.card-dirty::before { content: '● '; }
 .card-sub { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .card-sub > summary { cursor: pointer; color: var(--text-dim); font-size: 12px; }
 .card-sub[open] > summary { margin-bottom: 4px; }

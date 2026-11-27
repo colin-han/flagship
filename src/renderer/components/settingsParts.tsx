@@ -56,8 +56,12 @@ export function Row({ label, effect, hint, error, children }: { label: string; e
   )
 }
 
-/** 卡内保存状态：有未保存修改时显示「未保存」，保存结果一行。 */
+/**
+ * 卡内保存状态，沿用 TK-329「模型与运行」表单的视觉（`.save-state`：● 未保存 / ✓ 已保存）。
+ * 保存失败时显示错误；TK-328 的 settingsKit `DirtyState` 合并后可替换。
+ */
 export function CardState({ dirty, msg }: { dirty: boolean; msg?: { ok: boolean; text: string } | null }): React.JSX.Element | null {
-  if (msg) return <span className={msg.ok ? 'hint card-saved' : 'form-error'}>{msg.text}</span>
-  return dirty ? <span className="card-dirty">未保存</span> : null
+  if (msg && !msg.ok) return <span className="form-error">{msg.text}</span>
+  if (dirty) return <span className="save-state dirty" role="status">● 未保存</span>
+  return msg ? <span className="save-state saved" role="status">✓ {msg.text}</span> : null
 }
