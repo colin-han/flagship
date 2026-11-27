@@ -377,7 +377,7 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
   onAdd?: () => void
 }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
-  const { total, abnormal, busy } = summarize(sessions)
+  const { total, abnormal } = summarize(sessions)
   // 选中的会话藏在折叠的组里时，组头高亮，避免"选中了却看不到"。
   const holdsSelected = collapsed && sessions.some((s) => s.name === selected)
   return (
@@ -392,7 +392,6 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
       <span className="caret">{collapsed ? '▸' : '▾'}</span>
       <span className="group-title">{GROUP_LABEL[group]}</span>
       <span className="count">{total}</span>
-      {busy ? <span className="dot dot-busy" title="有会话正在忙碌" /> : null}
       {abnormal > 0 ? (
         <span className="badge group-abnormal" title="异常会话数（失败、离线或环境异常）">
           {abnormal}

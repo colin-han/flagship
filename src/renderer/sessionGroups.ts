@@ -20,16 +20,13 @@ export interface GroupSummary {
   total: number
   /** 异常会话数 */
   abnormal: number
-  /** 是否有忙碌的会话 */
-  busy: boolean
 }
 
-/** 组头摘要：折叠后仍能看到异常与忙碌。 */
+/** 组头摘要：折叠后仍能看到异常。 */
 export function summarize(sessions: SessionRuntime[]): GroupSummary {
   return {
     total: sessions.length,
-    abnormal: sessions.filter(isAbnormalSession).length,
-    busy: sessions.some((s) => s.status === 'busy')
+    abnormal: sessions.filter(isAbnormalSession).length
   }
 }
 
