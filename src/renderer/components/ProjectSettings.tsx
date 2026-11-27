@@ -6,6 +6,7 @@ import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
 import { THEME_COLORS, themeColorOf } from '@shared/projectTheme'
 import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, type ProjectSettingsSection } from '../projectSettingsLogic'
+import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
 import { errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
 /** 项目设置：名称、目标、worktree 初始化命令（非破坏性字段）。修改只影响之后新建的 worktree。 */
@@ -15,7 +16,6 @@ export function ProjectSettings(): React.JSX.Element | null {
   const [form, setForm] = useState<ProjectSettingsForm | null>(() => (project ? settingsFormOf(project) : null))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
   const [section, setSection] = useState<ProjectSettingsSection>('basic')
   const [tab, setTab] = useState('common')
   const [preview, setPreview] = useState(false)
@@ -32,7 +32,6 @@ export function ProjectSettings(): React.JSX.Element | null {
 
   const patch = (p: Partial<ProjectSettingsForm>): void => {
     setForm({ ...form, ...p })
-    setSaved(false)
   }
   const problem = settingsFormProblem(form)
   const change = settingsPatchOf(project, form)
@@ -45,7 +44,6 @@ export function ProjectSettings(): React.JSX.Element | null {
     try {
       const next = await window.flagship.updateProjectSettings(change)
       setForm(settingsFormOf(next))
-      setSaved(true)
       // 附加提示词变化：受影响的会话需重启才会读到新提示词
       const roles = new Set(changedExtraKeys(project.extraPrompts, next.extraPrompts).flatMap((k) => rolesAffectedBy(k, next.sessions)))
       setRestartRoles([...roles])
@@ -60,7 +58,6 @@ export function ProjectSettings(): React.JSX.Element | null {
   const discard = (): void => {
     setForm(settingsFormOf(project))
     setError(null)
-    setSaved(false)
   }
   const contentTabs = extraTabsWithContent(form.extra)
   const tabs = [{ key: 'common', label: '通用' }, { key: 'worker', label: 'worker' }, ...project.sessions.map((s) => ({ key: s.role, label: s.role }))]
@@ -74,21 +71,7 @@ export function ProjectSettings(): React.JSX.Element | null {
         </button>
       </header>
       <div className="settings-body">
-        <nav className="settings-nav" aria-label="项目设置分区">
-          {PROJECT_SETTINGS_SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className={`settings-nav-item${section === s.id ? ' active' : ''}${s.id === 'danger' ? ' danger' : ''}`}
-              aria-current={section === s.id ? 'page' : undefined}
-              data-testid={`project-nav-${s.id}`}
-              onClick={() => setSection(s.id)}
-            >
-              {s.title}
-              {dirty.sections.has(s.id) ? <span className="settings-nav-dot" aria-hidden="true" title="有未提交的修改" /> : null}
-            </button>
-          ))}
-        </nav>
+        <SettingsSectionNav sections={PROJECT_SETTINGS_SECTIONS} active={section} onSelect={setSection} dirty={dirty.sections} dangerId="danger" label="项目设置分区" testIdPrefix="project-nav-" />
         <div className="settings-content">
           {section === 'basic' ? (
             <section className="settings-section" aria-label="基本信息">
@@ -243,9 +226,7 @@ export function ProjectSettings(): React.JSX.Element | null {
           ) : null}
 
           {section === 'danger' ? (
-            <section className="settings-section project-danger-zone" data-testid="project-danger-zone" aria-label="危险操作">
-              <h3 className="danger-title">危险操作</h3>
-              <p className="hint">这些操作立即生效，不经过底部保存栏。</p>
+            <DangerZone testId="project-danger-zone">
               <Hint short="关闭：停止全部 agent，数据保留可重新打开。归档：关闭后在项目列表默认隐藏。" more="删除：关闭后删除看板、事件、memory、附件，需输入项目名确认。" />
               <div className="row actions">
                 <button type="button" className="btn" disabled={saving} onClick={() => void closeProject(project.slug)}>
@@ -258,27 +239,11 @@ export function ProjectSettings(): React.JSX.Element | null {
                   删除项目…
                 </button>
               </div>
-            </section>
+            </DangerZone>
           ) : null}
         </div>
       </div>
-      <footer className={`settings-savebar${dirty.count > 0 ? ' dirty' : ''}`}>
-        <span className="settings-savebar-state" role="status">
-          {problem ? <span className="field-error">{problem}</span> : null}
-          {error ? (
-            <span className="form-error" role="alert">
-              {error}
-            </span>
-          ) : null}
-          {!problem && !error ? (dirty.count > 0 ? `${dirty.count} 项未保存` : saved ? '已保存' : '没有未保存的修改') : null}
-        </span>
-        <button type="button" className="btn" onClick={discard} disabled={saving || dirty.count === 0}>
-          放弃修改
-        </button>
-        <button type="submit" className="btn primary" disabled={saving || problem !== null || !change}>
-          {saving ? '保存中…' : '保存'}
-        </button>
-      </footer>
+      <SettingsSaveBar count={dirty.count} saving={saving} problem={problem} error={error} canSave={problem === null && !!change} onDiscard={discard} />
     </form>
   )
 }

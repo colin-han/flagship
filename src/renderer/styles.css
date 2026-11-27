@@ -236,6 +236,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .worker-form input[aria-invalid='true'] { border-color: var(--red); }
 .drawer-section { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
 .drawer-section h4 { margin: 0 0 4px; font-weight: 600; }
+/* 「模型与运行」表单所在的分区紧挨着顶部分区标签，不再画多余的分隔线（TK-329） */
+.drawer-section:has(> .worker-form) { margin-top: 4px; padding-top: 0; border-top: none; }
 .hint { color: var(--text-dim); font-size: 12px; }
 .confirm-bar { display: flex; gap: 8px; align-items: center; }
 .btn.danger { border-color: var(--red); color: var(--red); }
@@ -1139,7 +1141,22 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .project-settings .extra-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .project-settings .extra-preview { margin-left: auto; border-color: var(--accent); color: var(--accent); }
 .project-settings .extra-preview.primary { color: inherit; }
-.project-settings .settings-nav-item.danger { color: #c0392b; }
-.project-settings .project-danger-zone { margin-top: 0; padding: 12px 14px; border: 1px solid #c0392b; border-radius: 6px; }
-.project-settings .danger-title { color: #c0392b; }
-.project-settings .settings-savebar-state .field-error, .project-settings .settings-savebar-state .form-error { margin: 0; }
+/* 会话 / Monitor 的「模型与运行」表单（TK-329）：当前生效摘要卡、标签短提示、保存状态 */
+.effective-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--bg-panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; }
+.effective-title { font-size: 12px; color: var(--text-dim); }
+.effective-pending { margin-left: 4px; color: var(--orange); }
+.effective-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 14px; }
+.effective-line code { font-size: 14px; font-weight: 600; color: var(--text); }
+.effective-sep { color: var(--text-dim); }
+.effective-source { font-size: 12px; color: var(--text-dim); }
+.worker-form label > span .label-hint { margin-left: 6px; color: var(--text-dim); opacity: 0.8; }
+.worker-form-actions { display: flex; align-items: center; gap: 12px; }
+.save-state { font-size: 12px; }
+.save-state.dirty { color: var(--orange); }
+.save-state.saved { color: var(--green, var(--text-dim)); }
+
+/* settings-kit：设置页共享外壳（TK-328，见 components/settingsKit.tsx） */
+.settings-nav-item.danger { color: #c0392b; }
+.settings-section.danger-zone { padding: 12px 14px; border: 1px solid #c0392b; border-radius: 6px; }
+.settings-section.danger-zone .danger-title { color: #c0392b; }
+.settings-savebar-state .field-error, .settings-savebar-state .form-error { margin: 0; }

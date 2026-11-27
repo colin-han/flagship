@@ -27,7 +27,8 @@ test('分区导航切换、保存栏未保存计数、危险操作区独立', as
   const form = page.locator('form.project-settings')
   await expect(form).toBeVisible()
   const bar = form.locator('.settings-savebar')
-  await expect(bar).toContainText('没有未保存的修改')
+  await expect(bar).toContainText('✓ 已保存')
+  await expect(bar).not.toContainText('未保存')
   await expect(bar.getByRole('button', { name: '保存' })).toBeDisabled()
   await page.screenshot({ path: screenshotPath('100-project-settings-basic') })
 
@@ -35,7 +36,7 @@ test('分区导航切换、保存栏未保存计数、危险操作区独立', as
   await form.getByLabel('名称').fill('Lambda2')
   await form.locator('[data-testid="project-nav-sleep"]').click()
   await form.getByRole('checkbox').uncheck()
-  await expect(bar).toContainText('2 项未保存')
+  await expect(bar).toContainText('● 2 项未保存')
   await expect(form.locator('[data-testid="project-nav-sleep"] .settings-nav-dot')).toBeVisible()
 
   // 附加提示词：页签标记与预览入口
@@ -55,6 +56,7 @@ test('分区导航切换、保存栏未保存计数、危险操作区独立', as
 
   // 保存 → 计数清零
   await bar.getByRole('button', { name: '保存' }).click()
-  await expect(bar).toContainText('已保存')
+  await expect(bar).toContainText('✓ 已保存')
+  await expect(bar).not.toContainText('项未保存')
   await expect(bar.getByRole('button', { name: '保存' })).toBeDisabled()
 })
