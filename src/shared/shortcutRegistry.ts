@@ -19,6 +19,7 @@ export interface ShortcutDef {
 }
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
+  { id: 'search', group: '全局导航', keys: '⌘P', desc: '全局搜索：任务 / 讨论 / agent / Monitor / scheduler / 阶段（⌘←/⌘→ 切换分类，↩ 打开，⇧↩ 打开设置）' },
   { id: 'focusMain', group: '全局导航', keys: '⌘E', desc: '进入主入口并聚焦输入框（光标在末尾）' },
   { id: 'openPrimary', group: '全局导航', keys: '⌘1~9', desc: '打开右栏第 n 个讨论 / 任务的详情并聚焦输入框（先讨论、后任务）' },
   { id: 'openAux', group: '全局导航', keys: '⌥⌘1~9', desc: '打开左栏第 n 个 Monitor / scheduler 的详情（先 Monitor、后 scheduler）' },
@@ -35,13 +36,15 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'replySend', group: '讨论 / 任务详情', keys: '↩ / ⌘↩', desc: '发送讨论回复 / 任务留言（规则同主入口：单行 ↩ 发送，多行 ⌘↩ 发送）' },
   { id: 'prevQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↑', desc: '讨论详情：跳到上一个待回答的问题' },
   { id: 'nextQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↓', desc: '讨论详情：跳到下一个待回答的问题' },
-  { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板' },
+  { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板；随后焦点：主入口 → 输入框；只读终端 → 回主入口并聚焦输入框；干预中的终端 → 回到该终端（保持干预）' },
   { id: 'newWindow', group: '窗口与菜单', keys: '⇧⌘N', desc: '新建窗口（直接进入新建项目）', accelerator: 'CmdOrCtrl+Shift+N' },
   { id: 'overview', group: '窗口与菜单', keys: '⇧⌘O', desc: '打开总览窗口（各项目的等你回答、执行中、待派单与异常；已打开则聚焦）', accelerator: 'CmdOrCtrl+Shift+O' },
   { id: 'stopProjectAndClose', group: '窗口与菜单', keys: '⌥⌘W', desc: '停止项目并关闭窗口（⌘W 只关窗口，项目在后台继续运行）', accelerator: 'CmdOrCtrl+Alt+W' },
   { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开成本面板', accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },
-  { id: 'intervene', group: '终端', keys: '⇧⌘I', desc: '进入 / 结束干预（终端默认只读）' }
+  { id: 'intervene', group: '终端', keys: '⇧⌘I', desc: '进入 / 结束干预（终端默认只读）' },
+  { id: 'leaveReadonlyTerminal', group: '终端', keys: 'Esc', desc: '只读终端里：回到主入口并聚焦输入框（详情面板开着与否都一样；干预中的 Esc 照常发给 claude）' },
+  { id: 'endIntervene', group: '终端', keys: '⌃C', desc: '干预中结束干预（只在干预状态生效，不会发给 claude；要打断生成请按 Esc）' }
 ]
 
 /** 取某个快捷键的显示按键（KbdHint 等引用，避免文本散落各处）。 */

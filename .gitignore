@@ -13,3 +13,6 @@ playwright-report/
 relay/dist-fc/
 relay/flagship-relay.zip
 relay/data/
+
+# Claude Code 工作树（本地隔离目录，不入库）
+.claude/worktrees/

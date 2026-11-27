@@ -39,14 +39,13 @@ describe('groupSessions', () => {
 })
 
 describe('summarize', () => {
-  it('统计异常数（failed / offline / envOk=false）与是否有 busy', () => {
-    expect(summarize([s('triage', 'idle'), s('reviewer', 'idle')])).toEqual({ total: 2, abnormal: 0, busy: false })
+  it('统计异常数（failed / offline / envOk=false）；不含忙碌状态（组头不再显示忙碌点）', () => {
+    expect(summarize([s('triage', 'idle'), s('reviewer', 'idle')])).toEqual({ total: 2, abnormal: 0 })
     expect(summarize([s('triage', 'failed'), s('reviewer', 'offline'), s('x', 'idle', false), s('y', 'busy', true)])).toEqual({
       total: 4,
-      abnormal: 3,
-      busy: true
+      abnormal: 3
     })
-    expect(summarize([])).toEqual({ total: 0, abnormal: 0, busy: false })
+    expect(summarize([])).toEqual({ total: 0, abnormal: 0 })
   })
 })
 

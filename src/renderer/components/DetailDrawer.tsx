@@ -59,6 +59,7 @@ import { NewMonitorForm, MonitorPanel } from './MonitorPanel'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
+import { escFocusTarget, terminalFocusRef } from '../interventionLogic'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
 import { Who, useMentionDisplay, useOtherDisplayNames } from '../useNames'
@@ -924,13 +925,30 @@ export function DetailDrawer(): React.JSX.Element | null {
       if (shouldCloseOnOutsideMouseDown(t, resizingRef.current, beside)) closeDetail()
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && !resizingRef.current) closeDetail()
+      if (e.key !== 'Escape' || resizingRef.current) return
+      // 收起后的焦点去向（TK-322）：只有 Esc 这条路径处理，点击面板外不改变焦点
+      const st = useStore.getState()
+      const target = escFocusTarget({ hasProject: st.currentSlug !== null, selected: st.selected, intervening: st.intervening, overlayOpen: st.settingsOpen || st.newProjectOpen || st.projectSettingsOpen })
+      closeDetail()
+      if (target === 'main-input') st.requestFocus('main')
+      else if (target === 'back-to-main') {
+        st.select('main')
+        st.requestFocus('main')
+      } else if (target === 'terminal' && st.selected !== 'main') st.requestFocus(terminalFocusRef(st.selected))
+    }
+    // 焦点在终端（xterm）里时，xterm 会吞掉 Esc keydown 并发给会话：捕获阶段先处理并拦下，Esc 只用来收起面板（不发给 claude）
+    const onKeyCapture = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || !(e.target instanceof Element) || e.target.closest('.xterm') === null) return
+      e.stopPropagation()
+      onKey(e)
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKeyCapture, true)
     return () => {
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKeyCapture, true)
     }
   }, [open, closeDetail, beside])
 

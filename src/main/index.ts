@@ -16,7 +16,7 @@ import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlo
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
 import { buildDockMenuTemplate, type BackgroundProject, type MenuHandlers } from './menuTemplate'
-import { createToggleGuard, isShortcutsKey } from './shortcutsKey'
+import { createToggleGuard, isSearchKey, isShortcutsKey } from './shortcutsKey'
 import { registerIpc } from './ipc'
 import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { attachContextMenu } from './contextMenu'
@@ -230,7 +230,13 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   })
   // ⌘/ 直接在主进程拦截（TK-173 / TK-174）：不依赖菜单 accelerator，输入框聚焦时也能用。
   win.webContents.on('before-input-event', (e, input) => {
-    if (!isShortcutsKey(input, process.platform === 'darwin')) return
+    const isMac = process.platform === 'darwin'
+    if (isSearchKey(input, isMac)) {
+      e.preventDefault()
+      windowHost.send(id, IPC_PUSH.openSearch)
+      return
+    }
+    if (!isShortcutsKey(input, isMac)) return
     e.preventDefault()
     toggleShortcuts(id)
   })

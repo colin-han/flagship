@@ -11,6 +11,7 @@ import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS } from '../shared/crossProject'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
+import { SEARCH_TABS } from '../shared/search'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -376,6 +377,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   const phaseId = z.string().regex(/^P-\d+$/)
   const phaseDate = z.string().max(10)
   handle(IPC.listPhases, (e) => c.listPhases(e.sender.id))
+  handle(IPC.search, (e, query: unknown, tab: unknown) => c.search.search(e.sender.id, parse(z.string().max(500), query, 'query'), parse(z.enum(SEARCH_TABS), tab, 'tab')))
+  handle(IPC.searchRecent, (e) => c.search.searchRecent(e.sender.id))
+  handle(IPC.searchRecordRecent, (e, ref: unknown) => c.search.searchRecordRecent(e.sender.id, parse(z.string().min(1).max(300), ref, 'ref')))
   handle(IPC.getPhaseStats, (e, id: unknown) => c.getPhaseStats(e.sender.id, parse(phaseId, id, 'id')))
   handle(IPC.createPhase, (e, input: unknown) =>
     c.createPhase(

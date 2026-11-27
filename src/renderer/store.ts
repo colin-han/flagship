@@ -17,6 +17,14 @@ import { loadSeen, saveSeen, seenKey } from './commentLogic'
 import { applyStartupIntent } from './newProjectLogic'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
+import { terminalRef, type SearchTab } from '@shared/search'
+
+/** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
+const RECENT_REF_RE = /^(?:(?:TK|D|S|P)-\d+|session:.+|monitor:.+)$/
+/** 记一次访问（主进程按项目保存、跨窗口共享）；失败只记日志，不打扰用户。 */
+function recordRecent(ref: string): void {
+  window.flagship.searchRecordRecent(ref).catch((e: unknown) => console.warn('[搜索] 记录最近访问失败：', e))
+}
 
 /** 'main' 表示主入口，否则为会话名。 */
 export type Selected = 'main' | string
@@ -52,6 +60,10 @@ interface UiState {
   /** 快捷键列表弹层是否打开（TK-170） */
   shortcutsOpen: boolean
   closeShortcuts(): void
+  /** ⌘P 全局搜索浮层（TK-320）：null 为关闭，否则为打开时预选的页签；seq 每次打开 +1（已打开时再按 ⌘P 重新聚焦） */
+  search: { tab: SearchTab; seq: number } | null
+  openSearch(tab?: SearchTab): void
+  closeSearch(): void
   /** 正在按住的修饰键（超过 400ms 才有值，用于显示快捷键提示）；null 为不显示。 */
   heldMods: HeldMods | null
   /** 讨论回复框 / 任务留言框待发送的图片（TK-168），键同 drafts；随草稿保留在内存里，发送后清除。 */
@@ -249,6 +261,14 @@ export const useStore = create<UiState>((set, get) => {
     closeShortcuts() {
       set({ shortcutsOpen: false })
     },
+    search: null,
+    openSearch(tab = 'all') {
+      if (get().currentSlug === null) return
+      set((s) => ({ search: { tab, seq: (s.search?.seq ?? 0) + 1 }, shortcutsOpen: false }))
+    },
+    closeSearch() {
+      set({ search: null })
+    },
     heldMods: null,
     drafts: {},
     detailImages: {},
@@ -427,6 +447,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onDispatchWaits(({ slug, waits }) => set((s) => ({ dispatchWaits: { ...s.dispatchWaits, [slug]: waits } }))),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
+        api.onOpenSearch(() => get().openSearch()),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
@@ -550,9 +571,11 @@ export const useStore = create<UiState>((set, get) => {
 
     select(selected) {
       set({ selected, newProjectOpen: false, projectSettingsOpen: false, settingsOpen: false })
+      if (selected !== 'main') recordRecent(terminalRef(selected))
     },
     openDetail(ref) {
       set({ detailRef: ref })
+      if (RECENT_REF_RE.test(ref)) recordRecent(ref)
     },
     closeDetail() {
       set({ detailRef: null })
