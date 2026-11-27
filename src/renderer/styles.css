@@ -1113,6 +1113,16 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .search-row-snippet { flex-basis: 100%; padding-left: 60px; font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-row-snippet mark { background: rgba(226, 193, 75, 0.35); color: inherit; border-radius: 2px; }
 
+/* 项目设置页（TK-328）：左侧分区导航 + 右侧内容 + 底部固定保存栏，复用设置页的 settings-* 样式 */
+.new-project.project-settings { max-width: 1000px; height: 100%; padding: 0; gap: 0; overflow: hidden; box-sizing: border-box; }
+.project-settings .settings-content { gap: 10px; }
+.project-settings .settings-section { border-bottom: 0; }
+.project-settings .project-hint { display: block; font-style: normal; }
+.project-settings .project-hint details { display: inline; }
+.project-settings .project-hint summary { display: inline; cursor: pointer; color: var(--accent); margin-left: 6px; }
+.project-settings .extra-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.project-settings .extra-preview { margin-left: auto; border-color: var(--accent); color: var(--accent); }
+.project-settings .extra-preview.primary { color: inherit; }
 /* 会话 / Monitor 的「模型与运行」表单（TK-329）：当前生效摘要卡、标签短提示、保存状态 */
 .effective-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--bg-panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; }
 .effective-title { font-size: 12px; color: var(--text-dim); }
@@ -1126,6 +1136,12 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .save-state { font-size: 12px; }
 .save-state.dirty { color: var(--orange); }
 .save-state.saved { color: var(--green, var(--text-dim)); }
+
+/* settings-kit：设置页共享外壳（TK-328，见 components/settingsKit.tsx） */
+.settings-nav-item.danger { color: #c0392b; }
+.settings-section.danger-zone { padding: 12px 14px; border: 1px solid #c0392b; border-radius: 6px; }
+.settings-section.danger-zone .danger-title { color: #c0392b; }
+.settings-savebar-state .field-error, .settings-savebar-state .form-error { margin: 0; }
 
 /* settings-models */
 /* 设置页卡片与结构化编辑（TK-327）：统一实线卡片；生效时机是灰色小字，与保存按钮区分 */

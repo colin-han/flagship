@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { SettingEffect } from '@shared/ipc'
 import { EFFECT_LABEL } from '../settingsLogic'
 import { ITEMS, isLongHint, type SettingItem } from '../settingsLayout'
+import { DirtyState } from './settingsKit'
 
 /**
  * 设置页通用小部件（TK-327）：生效时机注记、可展开说明、表单行、卡片。
@@ -57,11 +58,10 @@ export function Row({ label, effect, hint, error, children }: { label: string; e
 }
 
 /**
- * 卡内保存状态，沿用 TK-329「模型与运行」表单的视觉（`.save-state`：● 未保存 / ✓ 已保存）。
- * 保存失败时显示错误；TK-328 的 settingsKit `DirtyState` 合并后可替换。
+ * 卡内保存状态：未保存用 settingsKit 的 `DirtyState`（TK-328，● 未保存）；保存成功显示「✓ 结果」，失败显示错误。
  */
 export function CardState({ dirty, msg }: { dirty: boolean; msg?: { ok: boolean; text: string } | null }): React.JSX.Element | null {
   if (msg && !msg.ok) return <span className="form-error">{msg.text}</span>
-  if (dirty) return <span className="save-state dirty" role="status">● 未保存</span>
+  if (dirty) return <DirtyState dirty />
   return msg ? <span className="save-state saved" role="status">✓ {msg.text}</span> : null
 }
