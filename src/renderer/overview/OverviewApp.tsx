@@ -7,6 +7,7 @@ import { useNow } from '../useNow'
 import { stalledForMs } from '../attention'
 import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
+import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
 
 const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '已关闭' }
 /** 待派单最多列出的条数（其余只计数） */
@@ -79,6 +80,8 @@ export function OverviewApp(): React.JSX.Element {
   const background = list.filter((p) => p.state === 'background')
   return (
     <div className="overview" data-testid="overview">
+      {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
+      <NetworkConfirmDialog />
       <div className="overview-head">
         <h2>跨项目总览</h2>
       </div>

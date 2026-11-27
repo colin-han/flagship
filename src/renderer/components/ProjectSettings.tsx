@@ -27,7 +27,10 @@ export function ProjectSettings(): React.JSX.Element | null {
   const setProjectArchived = useStore((s) => s.setProjectArchived)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   const modelProfiles = useStore((s) => s.settings?.settings.modelProfiles)
-  const profileNames = Object.keys(modelProfiles ?? {})
+  const staticProfileNames = Object.keys(modelProfiles ?? {})
+  // 智能 Profile（TK-333）也可被项目引用，下拉里带「智能」标识
+  const smartProfileNames = Object.keys(useStore((s) => s.settings?.settings.smartProfiles) ?? {})
+  const profileNames = [...staticProfileNames, ...smartProfileNames]
   const defaultProfile = useStore((s) => s.settings?.settings.defaultModelProfile)
   if (!project || !form) return null
   const autoColor = themeColorOf({ slug: project.slug }, allProjects.map((p) => (p.slug === project.slug ? { slug: p.slug } : p)))
@@ -117,9 +120,14 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <select value={form.modelProfile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={saving} data-testid="project-model-profile">
                   <option value="">不使用</option>
                   <option value={USE_DEFAULT}>{defaultProfileOptionText(defaultProfile)}</option>
-                  {profileNames.map((n) => (
+                  {staticProfileNames.map((n) => (
                     <option key={n} value={n}>
                       {n}
+                    </option>
+                  ))}
+                  {smartProfileNames.map((n) => (
+                    <option key={n} value={n}>
+                      {n}（智能）
                     </option>
                   ))}
                   {form.modelProfile !== '' && form.modelProfile !== USE_DEFAULT && !profileNames.includes(form.modelProfile) ? <option value={form.modelProfile}>{form.modelProfile}（已删除）</option> : null}

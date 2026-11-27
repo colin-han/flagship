@@ -28,7 +28,10 @@ export function NewProjectForm(): React.JSX.Element {
     modelProfile: ''
   })
   const [defaults, setDefaults] = useState<SessionConfig[]>([])
-  const modelProfileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
+  const staticProfileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
+  // 智能 Profile（TK-333）也可选，下拉里带「智能」标识；默认选中仍优先静态 Profile
+  const smartProfileNames = Object.keys(useStore((s) => s.settings?.settings.smartProfiles) ?? {})
+  const modelProfileNames = [...staticProfileNames, ...smartProfileNames]
   const defaultProfile = useStore((s) => s.settings?.settings.defaultModelProfile)
   const defaultProfileOk = defaultProfile !== undefined && modelProfileNames.includes(defaultProfile)
   // 模型 Profile 必选（TK-298）：没选过取默认 Profile（TK-332，已设置时），否则 Claude Official / 第一个；一个都没有时禁用创建
@@ -164,9 +167,14 @@ export function NewProjectForm(): React.JSX.Element {
           <option value={USE_DEFAULT} disabled={!defaultProfileOk}>
             {defaultProfileOptionText(defaultProfile)}
           </option>
-          {modelProfileNames.map((n) => (
+          {staticProfileNames.map((n) => (
             <option key={n} value={n}>
               {n}
+            </option>
+          ))}
+          {smartProfileNames.map((n) => (
+            <option key={n} value={n}>
+              {n}（智能）
             </option>
           ))}
         </select>

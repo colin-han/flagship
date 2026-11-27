@@ -7,6 +7,7 @@ import { useModelProviders } from '../components/WorkerConfigForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, modelChoiceOf, resolveModel } from '../workerForm'
 import { PopMenu } from './PopMenu'
 import { CardState } from './settingsParts'
+import { SmartProfilesSection } from './SmartProfilesSection'
 
 /**
  * 设置页——模型 Profile 管理（TK-278，TK-327 重排）：每个 Profile 一张卡片，6 个槽位用表格展示（槽位 | 用于 | 模型 | Provider），
@@ -38,6 +39,10 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
   const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null)
   /** 正在确认删除的 Profile（被项目引用时给出迁移选项，TK-332） */
   const [deleting, setDeleting] = useState<string | null>(null)
+  /** 「新建 Profile」菜单（静态 / 智能，TK-333）与新建智能 Profile 的触发 */
+  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null)
+  const [smartCreateSeq, setSmartCreateSeq] = useState(0)
+  const smartNames = Object.keys(view.settings.smartProfiles ?? {})
   const defaultProfile = view.settings.defaultModelProfile
   const defaultProvider = view.settings.defaultModelProvider ?? DEFAULT_MODEL_PROVIDER
   const providerText = (p: string): string => (p === USE_DEFAULT ? `默认 provider（当前：${defaultProvider}）` : p)
@@ -57,6 +62,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
     const name = editing.name.trim()
     if (name === '') return setMsg({ ok: false, text: 'Profile 名不能为空' })
     if (editing.original === null && profiles[name] !== undefined) return setMsg({ ok: false, text: `已有名为 ${name} 的 Profile` })
+    if (smartNames.includes(name)) return setMsg({ ok: false, text: `已有名为 ${name} 的智能 Profile` })
     for (const slot of MODEL_SLOTS) {
       if (resolveModel(editing.slots[slot].model, '') === undefined) return setMsg({ ok: false, text: `槽位 ${slot} 的模型名不合法` })
     }
@@ -262,10 +268,30 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
         </p>
       ) : null}
       <div className="provider-add">
-        <button type="button" className="btn primary" onClick={() => startEdit({ original: null, name: '新 Profile', slots: slotsOf(undefined) })} disabled={busy || editing !== null}>
+        <button
+          type="button"
+          className="btn primary"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            setAddMenu({ x: r.left, y: r.bottom + 4 })
+          }}
+          disabled={busy || editing !== null}
+          data-testid="profile-add"
+        >
           ＋ 新建 Profile
         </button>
       </div>
+      <SmartProfilesSection view={view} createSeq={smartCreateSeq} />
+      {addMenu ? (
+        <PopMenu
+          anchor={addMenu}
+          onClose={() => setAddMenu(null)}
+          items={[
+            { label: '静态 Profile（配置 6 个槽位）', onClick: () => startEdit({ original: null, name: '新 Profile', slots: slotsOf(undefined) }), testId: 'profile-add-static' },
+            { label: '智能 Profile（按网络选用静态 Profile）', onClick: () => setSmartCreateSeq((n) => n + 1), testId: 'profile-add-smart' }
+          ]}
+        />
+      ) : null}
       {menu ? (
         <PopMenu
           anchor={{ x: menu.x, y: menu.y }}
