@@ -61,7 +61,19 @@ case "$1" in
     sleep 2147483647
     ;;
   -p)
-    # 凭据探测（claude -p ping ...）：直接成功
+    # 凭据探测（claude -p ping ...）：默认直接成功。
+    # 临时 HOME 里有 $HOME/.claude-stub-official-ping-fails 时，模拟"没有官方登录"：
+    # --settings 里 ANTHROPIC_BASE_URL 为空（claude-official 把它清掉了）就失败，自定义 provider（设了地址）照常成功。
+    if [ -f "$HOME/.claude-stub-official-ping-fails" ]; then
+      prev=""; settings=""
+      for a in "$@"; do
+        if [ "$prev" = "--settings" ]; then settings="$a"; fi
+        prev="$a"
+      done
+      case "$settings" in
+        *'"ANTHROPIC_BASE_URL":""'*) echo "Invalid API key" >&2; exit 1 ;;
+      esac
+    fi
     ;;
   "")
     # 交互式 claude（「去信任」临时终端，TK-254）：模拟 Claude Code 的信任提示；
