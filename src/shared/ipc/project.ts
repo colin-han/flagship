@@ -46,6 +46,8 @@ export interface PreflightRequest {
   worktreeRoot: string
   /** 项目名（CLAUDE.md 模板标题；预检本身不用） */
   name?: string
+  /** 项目引用的模型 Profile：预检据此探测该 Profile 各槽位用到的 modelProvider（缺省 = 未引用） */
+  modelProfile?: string
 }
 export interface ApplyFixesRequest extends PreflightRequest {
   fixes: Array<'createMainBranch' | 'createReleaseBranch' | 'gitignore' | 'claudeMd'>
