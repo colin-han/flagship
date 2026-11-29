@@ -36,9 +36,13 @@ export async function terminateProcess(proc: { exitCode: number | null; signalCo
   if (!ok) proc.kill('SIGKILL')
 }
 
-/** 用隔离环境启动一次 app（out/ 需已构建，`volta run yarn build`）。 */
-export async function launchApp(): Promise<AppInstance> {
+/**
+ * 用隔离环境启动一次 app（out/ 需已构建，`volta run yarn build`）。
+ * `beforeLaunch`：环境准备好之后、启动之前执行（改 settings.json、往临时 HOME 放文件等）。
+ */
+export async function launchApp(opts: { beforeLaunch?: (env: E2eEnv) => Promise<void> } = {}): Promise<AppInstance> {
   const env = await makeE2eEnv()
+  await opts.beforeLaunch?.(env)
   let electronApp: ElectronApplication | undefined
   try {
     electronApp = await _electron.launch({
