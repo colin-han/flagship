@@ -32,6 +32,15 @@ export interface PreflightInput {
   mainBranch: string
   releaseBranch?: string
   worktreeRoot: string
+  /** 项目引用的模型 Profile：预检据此决定探测哪些 modelProvider（缺省 = 未引用，全部回退） */
+  modelProfile?: string
+}
+
+/** 某个 modelProvider 的凭据探测结果（`claude -p ping`，按该 provider 的环境）。 */
+export interface PreflightProviderProbe {
+  name: string
+  ok: boolean
+  detail?: string
 }
 
 /** 主进程收集的原始事实。 */
@@ -51,7 +60,8 @@ export interface PreflightFacts {
   hasClaudeMd: boolean
   /** 已使用同一仓库路径的其他 Flagship 项目 */
   usedBy: Array<{ slug: string; name: string }>
-  claude: { available: boolean; loggedIn?: boolean; detail?: string }
+  /** available = false 表示找不到 claude CLI（detail 为原因）；否则 providers 是按 modelProfile 实际用到的 modelProvider 逐个探测的结果 */
+  claude: { available: boolean; detail?: string; providers?: PreflightProviderProbe[] }
   /** 仓库是否已被 Claude Code 信任（只读检查 ~/.claude.json，TK-248）；undefined = 没检查（不是仓库等） */
   trust?: { ok: boolean; detail?: string }
 }
@@ -193,8 +203,19 @@ function branchItem(facts: PreflightFacts, id: 'mainBranch' | 'releaseBranch', b
 
 function claudeItem(facts: PreflightFacts): PreflightItem {
   if (!facts.claude.available) return { id: 'claude', level: 'error', title: '找不到 claude CLI', detail: facts.claude.detail ?? '请安装 Claude Code，或在设置中指定 claudePath' }
-  if (facts.claude.loggedIn === false) return { id: 'claude', level: 'error', title: 'claude 未登录或凭据无效', detail: facts.claude.detail ?? '请先运行 claude 登录' }
-  return { id: 'claude', level: 'ok', title: facts.claude.loggedIn === undefined ? 'claude CLI 可用' : 'claude CLI 可用且已登录' }
+  const providers = facts.claude.providers ?? []
+  // 只看所选模型 Profile 实际会用到的 provider：用第三方 provider（如 GLM）的项目不要求 claude-official 可登录
+  const bad = providers.filter((p) => !p.ok)
+  if (bad.length > 0) {
+    return {
+      id: 'claude',
+      level: 'error',
+      title: `claude 凭据无效（${bad.map((p) => p.name).join('、')}）`,
+      detail: `${bad.map((p) => (p.detail ? `${p.name}：${p.detail}` : p.name)).join('；')}。请在设置页检查该 Model Provider 的地址与密钥，或改选其他模型 Profile`
+    }
+  }
+  if (providers.length === 0) return { id: 'claude', level: 'ok', title: 'claude CLI 可用' }
+  return { id: 'claude', level: 'ok', title: `claude CLI 可用，${providers.map((p) => p.name).join('、')} 凭据有效` }
 }
 
 /** 是否存在会阻止创建的错误项。 */
