@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import type { ModelProfiles, ModelSlot, ModelSlotSpec } from '@shared/modelProfiles'
-import { DEFAULT_SLOT_PROVIDER, MODEL_SLOTS, SLOT_LABEL } from '@shared/modelProfiles'
+import { DEFAULT_MODEL_PROVIDER, DEFAULT_SLOT_PROVIDER, MODEL_SLOTS, SLOT_LABEL, USE_DEFAULT } from '@shared/modelProfiles'
 import type { SettingsView } from '@shared/ipc'
 import { errMsg } from '../newProjectLogic'
 import { useModelProviders } from '../components/WorkerConfigForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, modelChoiceOf, resolveModel } from '../workerForm'
 import { PopMenu } from './PopMenu'
 import { CardState } from './settingsParts'
+import { SmartProfilesSection } from './SmartProfilesSection'
 
 /**
  * 设置页——模型 Profile 管理（TK-278，TK-327 重排）：每个 Profile 一张卡片，6 个槽位用表格展示（槽位 | 用于 | 模型 | Provider），
@@ -36,6 +37,15 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null)
+  /** 正在确认删除的 Profile（被项目引用时给出迁移选项，TK-332） */
+  const [deleting, setDeleting] = useState<string | null>(null)
+  /** 「新建 Profile」菜单（静态 / 智能，TK-333）与新建智能 Profile 的触发 */
+  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null)
+  const [smartCreateSeq, setSmartCreateSeq] = useState(0)
+  const smartNames = Object.keys(view.settings.smartProfiles ?? {})
+  const defaultProfile = view.settings.defaultModelProfile
+  const defaultProvider = view.settings.defaultModelProvider ?? DEFAULT_MODEL_PROVIDER
+  const providerText = (p: string): string => (p === USE_DEFAULT ? `默认 provider（当前：${defaultProvider}）` : p)
 
   const startEdit = (e: Editing): void => {
     setEditing(e)
@@ -52,6 +62,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
     const name = editing.name.trim()
     if (name === '') return setMsg({ ok: false, text: 'Profile 名不能为空' })
     if (editing.original === null && profiles[name] !== undefined) return setMsg({ ok: false, text: `已有名为 ${name} 的 Profile` })
+    if (smartNames.includes(name)) return setMsg({ ok: false, text: `已有名为 ${name} 的智能 Profile` })
     for (const slot of MODEL_SLOTS) {
       if (resolveModel(editing.slots[slot].model, '') === undefined) return setMsg({ ok: false, text: `槽位 ${slot} 的模型名不合法` })
     }
@@ -69,18 +80,39 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
     }
   }
 
-  const remove = async (name: string): Promise<void> => {
-    const users = usage[name] ?? []
-    const warn = users.length > 0 ? `Profile ${name} 正被项目 ${users.join('、')} 引用。删除后这些项目回退为不使用 Profile，绑定槽位的会话回退到默认模型 + claude-official。\n\n确定删除？` : `确定删除 Profile ${name}？`
-    if (!window.confirm(warn)) return
+  /** 设为 / 取消默认 Profile（TK-332）：卡外即时保存。 */
+  const setDefault = async (name: string | null): Promise<void> => {
     setBusy(true)
     setMsg(null)
     try {
+      await window.flagship.updateSettings({ defaultModelProfile: name })
+      setMsg({ ok: true, text: name === null ? '已取消默认 Profile' : `已把 ${name} 设为默认 Profile（使用默认 Profile 的项目里，有效配置变化的会话会在当前任务完成后自动重启）` })
+    } catch (e) {
+      setMsg({ ok: false, text: errMsg(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 删除：默认 Profile 不可删；被项目引用时先出确认面板（可一键改为使用默认 Profile）。 */
+  const askRemove = (name: string): void => {
+    setMsg(null)
+    if (name === defaultProfile) return setMsg({ ok: false, text: `${name} 是默认 Profile，不能删除：请先把其他 Profile 设为默认` })
+    if ((usage[name] ?? []).length > 0) return setDeleting(name)
+    void remove(name, false)
+  }
+
+  const remove = async (name: string, migrate: boolean): Promise<void> => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      if (migrate) await window.flagship.migrateProfileRefsToDefault(name)
       const next = { ...profiles }
       delete next[name]
       await window.flagship.updateSettings({ modelProfiles: Object.keys(next).length > 0 ? next : null })
-      setMsg({ ok: true, text: `已删除 ${name}` })
+      setMsg({ ok: true, text: `已删除 ${name}${migrate ? '，引用它的项目已改为使用默认 Profile' : ''}` })
       if (editing?.original === name) setEditing(null)
+      setDeleting(null)
     } catch (e) {
       setMsg({ ok: false, text: errMsg(e) })
     } finally {
@@ -98,7 +130,14 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
           {isNew ? (
             <input className="profile-name-input" value={edit.name} onChange={(e) => setEditing({ ...edit, name: e.target.value })} disabled={busy} aria-label="Profile 名" />
           ) : (
-            <h4>{name}</h4>
+            <h4>
+              {name}
+              {name === defaultProfile ? (
+                <span className="tag default-badge" data-testid="default-profile-badge">
+                  默认
+                </span>
+              ) : null}
+            </h4>
           )}
           {isNew ? null : (
             <span className="hint card-usage" data-testid="profile-usage">
@@ -147,19 +186,20 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
                     </td>
                     <td>
                       <select value={edit.slots[slot].modelProvider} onChange={(e) => setEditing({ ...edit, slots: { ...edit.slots, [slot]: { ...edit.slots[slot], modelProvider: e.target.value } } })} disabled={busy} aria-label={`${slot} 的 Model Provider`}>
+                        <option value={USE_DEFAULT}>{providerText(USE_DEFAULT)}</option>
                         {modelProviderNames.map((n) => (
                           <option key={n} value={n}>
                             {n}
                           </option>
                         ))}
-                        {modelProviderNames.length > 0 && !modelProviderNames.includes(edit.slots[slot].modelProvider) ? <option value={edit.slots[slot].modelProvider}>{edit.slots[slot].modelProvider}（已删除）</option> : null}
+                        {modelProviderNames.length > 0 && edit.slots[slot].modelProvider !== USE_DEFAULT && !modelProviderNames.includes(edit.slots[slot].modelProvider) ? <option value={edit.slots[slot].modelProvider}>{edit.slots[slot].modelProvider}（已删除）</option> : null}
                       </select>
                     </td>
                   </>
                 ) : (
                   <>
                     <td className="mono">{slots[slot].model}</td>
-                    <td className="mono">{slots[slot].modelProvider}</td>
+                    <td className="mono">{providerText(slots[slot].modelProvider)}</td>
                   </>
                 )}
               </tr>
@@ -197,23 +237,71 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
       {names.length === 0 && editing === null ? <p className="empty-hint">还没有 Profile。</p> : null}
       {names.map((n) => card(n, profiles[n], editing?.original === n ? editing : null))}
       {editing !== null && editing.original === null ? card(editing.name, editing.slots, editing) : null}
+      {deleting !== null ? (
+        <div className="settings-card profile-delete-confirm" role="alertdialog" aria-label={`删除 ${deleting}`} data-testid="profile-delete-confirm">
+          <p>
+            Profile <strong>{deleting}</strong> 正被项目 {(usage[deleting] ?? []).join('、')} 引用。
+          </p>
+          <p className="hint">
+            {defaultProfile !== undefined && defaultProfile !== deleting
+              ? `可一键把这些项目改为使用默认 Profile（当前：${defaultProfile}）后再删除；直接删除则这些项目回退为不使用 Profile，绑定槽位的会话回退到默认模型 + claude-official。`
+              : '还没有可迁移的默认 Profile；直接删除会让这些项目回退为不使用 Profile，绑定槽位的会话回退到默认模型 + claude-official。'}
+          </p>
+          <div className="card-actions">
+            <button type="button" className="btn" onClick={() => setDeleting(null)} disabled={busy}>
+              取消
+            </button>
+            <button type="button" className="btn danger" onClick={() => void remove(deleting, false)} disabled={busy} data-testid="profile-delete-direct">
+              直接删除
+            </button>
+            {defaultProfile !== undefined && defaultProfile !== deleting ? (
+              <button type="button" className="btn primary" onClick={() => void remove(deleting, true)} disabled={busy} data-testid="profile-delete-migrate">
+                改为使用默认 Profile 并删除
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {msg ? (
         <p className={msg.ok ? 'hint' : 'field-error'} data-testid="model-profiles-msg">
           {msg.text}
         </p>
       ) : null}
       <div className="provider-add">
-        <button type="button" className="btn primary" onClick={() => startEdit({ original: null, name: '新 Profile', slots: slotsOf(undefined) })} disabled={busy || editing !== null}>
+        <button
+          type="button"
+          className="btn primary"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            setAddMenu({ x: r.left, y: r.bottom + 4 })
+          }}
+          disabled={busy || editing !== null}
+          data-testid="profile-add"
+        >
           ＋ 新建 Profile
         </button>
       </div>
+      <SmartProfilesSection view={view} createSeq={smartCreateSeq} />
+      {addMenu ? (
+        <PopMenu
+          anchor={addMenu}
+          onClose={() => setAddMenu(null)}
+          items={[
+            { label: '静态 Profile（配置 6 个槽位）', onClick: () => startEdit({ original: null, name: '新 Profile', slots: slotsOf(undefined) }), testId: 'profile-add-static' },
+            { label: '智能 Profile（按网络选用静态 Profile）', onClick: () => setSmartCreateSeq((n) => n + 1), testId: 'profile-add-smart' }
+          ]}
+        />
+      ) : null}
       {menu ? (
         <PopMenu
           anchor={{ x: menu.x, y: menu.y }}
           onClose={() => setMenu(null)}
           items={[
+            menu.name === defaultProfile
+              ? { label: '取消默认', onClick: () => void setDefault(null), testId: 'profile-unset-default' }
+              : { label: '设为默认 Profile', onClick: () => void setDefault(menu.name), testId: 'profile-set-default' },
             { label: '复制为新 Profile', onClick: () => copy(menu.name) },
-            { label: '删除…', danger: true, separator: true, onClick: () => void remove(menu.name), testId: 'profile-delete' }
+            { label: '删除…', danger: true, separator: true, onClick: () => askRemove(menu.name), testId: 'profile-delete' }
           ]}
         />
       ) : null}

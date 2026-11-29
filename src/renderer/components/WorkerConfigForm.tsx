@@ -7,7 +7,8 @@ import { useRestartBlocker } from '../useRestartBlocker'
 import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
 import type { ModelSlot } from '@shared/modelProfiles'
-import { resolveSessionRuntime, SLOT_LABEL, slotTierLabel } from '@shared/modelProfiles'
+import { useNetworkState } from '../useNetworkState'
+import { effectiveProfileName, resolveSessionRuntime, SLOT_LABEL, slotTierLabel, USE_DEFAULT } from '@shared/modelProfiles'
 import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
 
 /** 模型（haiku / sonnet / opus / fable / 自定义）与 Model Provider 的编辑控件，新增与修改 worker 共用。 */
@@ -67,7 +68,14 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const allProfiles = useStore((s) => s.settings?.settings.modelProfiles)
   const builtinProviders = useStore((s) => s.settings?.builtinProfiles)
   const customProviders = useStore((s) => s.settings?.settings.modelProviders)
-  const profileOk = projectProfile !== undefined && profileNames.includes(projectProfile)
+  const defaultProfile = useStore((s) => s.settings?.settings.defaultModelProfile)
+  const defaultProvider = useStore((s) => s.settings?.settings.defaultModelProvider)
+  // 智能 Profile（TK-333）：按主进程当前确认的网络解析；未确认时「当前生效」显示等待网络确认
+  const smartProfiles = useStore((s) => s.settings?.settings.smartProfiles)
+  const net = useNetworkState()
+  const modelDefaults = { profile: defaultProfile, provider: defaultProvider, smart: { profiles: smartProfiles ?? {}, confirmed: Object.fromEntries(Object.entries(net?.confirmed ?? {}).map(([k, c]) => [k, c.staticProfile])) } }
+  const resolvedProfile = effectiveProfileName(projectProfile, modelDefaults)
+  const profileOk = resolvedProfile !== undefined && (profileNames.includes(resolvedProfile) || Object.hasOwn(smartProfiles ?? {}, resolvedProfile))
   const init = modelChoiceOf(initial.model, recentModels)
   const [choice, setChoice] = useState(init.choice)
   const [custom, setCustom] = useState(init.custom)
@@ -108,7 +116,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
         ? undefined
         : resolveSessionRuntime(
             { ...(boundSlot ? { profileSlot: boundSlot } : {}), model: model ?? initial.model, modelProvider },
-            { profiles: allProfiles, projectProfile, modelProviderExists: (n) => (builtinProviders ?? []).includes(n) || Object.hasOwn(customProviders ?? {}, n), defaultModel }
+            { profiles: allProfiles, projectProfile, modelProviderExists: (n) => (builtinProviders ?? []).includes(n) || Object.hasOwn(customProviders ?? {}, n), defaultModel, defaults: modelDefaults }
           )
   const disabled = busy || slotInvalid || fixedInvalid || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
 
@@ -138,14 +146,27 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
       {effective ? (
         <div className="effective-card" data-testid="effective-runtime">
           <div className="effective-title">当前生效{changed ? <span className="effective-pending">（含未保存的修改）</span> : null}</div>
-          <div className="effective-line">
-            Model <code className="mono">{effective.model}</code>
-            <span className="effective-sep">·</span>
-            Provider <code className="mono">{effective.modelProvider}</code>
-          </div>
-          <div className="effective-source">
-            来源：{effective.fallback ? effective.fallback : boundSlot && projectProfile ? `跟随 Profile ${projectProfile} 的 ${boundSlot} 槽位` : '写死模型（本会话单独指定）'}
-          </div>
+          {effective.awaitingNetwork !== undefined ? (
+            <div className="effective-line" data-testid="effective-awaiting-network">
+              等待网络确认：项目使用智能 Profile {effective.awaitingNetwork}，确认当前网络要用的静态 Profile 后才启动
+            </div>
+          ) : (
+            <>
+              <div className="effective-line">
+                Model <code className="mono">{effective.model}</code>
+                <span className="effective-sep">·</span>
+                Provider <code className="mono">{effective.modelProvider}</code>
+              </div>
+              <div className="effective-source">
+                来源：
+                {effective.fallback
+                  ? effective.fallback
+                  : boundSlot && projectProfile
+                    ? `跟随${projectProfile === USE_DEFAULT ? '默认 ' : ' '}${effective.viaSmart ? `智能 Profile ${effective.viaSmart} 按当前网络选用的 ${net?.confirmed[effective.viaSmart]?.staticProfile ?? ''}` : `Profile ${resolvedProfile ?? ''}`} 的 ${boundSlot} 槽位`
+                    : '写死模型（本会话单独指定）'}
+              </div>
+            </>
+          )}
         </div>
       ) : null}
       {slotMode === SLOT_MODE ? (
@@ -163,7 +184,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
           </select>
           {projectProfile === undefined || !profileOk ? (
             <em className="hint" data-testid="slot-fallback-hint">
-              {projectProfile === undefined ? '项目未引用模型 Profile' : `项目引用的 Profile ${projectProfile} 不存在`}：绑定槽位将回退到默认模型 {defaultModel} + claude-official。{' '}
+              {projectProfile === undefined ? '项目未引用模型 Profile' : projectProfile === USE_DEFAULT && resolvedProfile === undefined ? '项目使用默认 Profile，但未设置默认 Profile' : `项目${projectProfile === USE_DEFAULT ? '使用的默认' : '引用的'} Profile ${resolvedProfile ?? ''} 不存在`}：绑定槽位将回退到默认模型 {defaultModel} + claude-official。{' '}
               <button type="button" className="btn small" onClick={openProjectSettings}>
                 去项目设置引用 Profile
               </button>

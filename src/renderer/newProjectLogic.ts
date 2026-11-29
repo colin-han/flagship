@@ -4,6 +4,7 @@ import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
 import { isThemeColor } from '@shared/projectTheme'
 import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibernate'
 import type { CreateProjectResult } from '@shared/ipc'
+import { USE_DEFAULT } from '@shared/modelProfiles'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
 import { parseKeywordText } from '@shared/crossProject'
 import { defaultSlotOfRole, MIGRATION_DEFAULT_PROFILE } from '@shared/workerIdentity'
@@ -32,6 +33,22 @@ export interface NewProjectFormValues {
 /** 新项目默认引用的 Profile：`Claude Official` 存在就用它，否则第一个；一个都没有返回 undefined。 */
 export function defaultProfileName(names: readonly string[]): string | undefined {
   return names.includes(MIGRATION_DEFAULT_PROFILE) ? MIGRATION_DEFAULT_PROFILE : names[0]
+}
+
+/**
+ * 新建项目表单当前应选的 Profile（TK-332）：用户选了默认（@default）且默认 Profile 存在 → @default；选了存在的 Profile → 它；
+ * 否则有默认 Profile → @default，再否则按 {@link defaultProfileName}。
+ */
+export function profileChoiceOf(current: string, names: readonly string[], defaultProfile: string | undefined): string {
+  const defaultOk = defaultProfile !== undefined && names.includes(defaultProfile)
+  if (current === USE_DEFAULT && defaultOk) return USE_DEFAULT
+  if (current !== '' && current !== USE_DEFAULT && names.includes(current)) return current
+  return defaultOk ? USE_DEFAULT : (defaultProfileName(names) ?? '')
+}
+
+/** 「默认 Profile」选项的文字（项目设置 / 新建项目下拉的第一项）。 */
+export function defaultProfileOptionText(defaultProfile: string | undefined): string {
+  return defaultProfile === undefined ? '默认 Profile（未设置）' : `默认 Profile（当前：${defaultProfile}）`
 }
 
 /** 名称 → slug：小写 ASCII，非字母数字转 '-'，合并并去掉首尾 '-'，须以字母开头，最长 31。 */

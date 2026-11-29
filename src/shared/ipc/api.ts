@@ -24,6 +24,7 @@ import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { RemotePairResult, RemoteStateView } from './remote'
+import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
 import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe } from './project'
@@ -237,6 +238,8 @@ export interface FlagshipApi {
   strayAction(role: string, action: 'stop' | 'adopt' | 'ignore'): Promise<void>
   restartSessions(opts: { scope: RestartScope; onlyIdle?: boolean }): Promise<RestartReport>
   listModelProviders(): Promise<string[]>
+  /** 把引用某模型 Profile 的项目一键改为使用默认 Profile（TK-332），返回迁移的项目 slug */
+  migrateProfileRefsToDefault(name: string): Promise<string[]>
   /** 把密钥变量加密写进密钥库（TK-189 / D-31）：值不落明文，之后界面只显示"已配置" */
   setEnvSecret(key: string, value: string): Promise<void>
   /** 检测 ~/.config/coser/profiles/*.toml（只含文件名、端点与密钥变量名，没有值） */
@@ -258,6 +261,17 @@ export interface FlagshipApi {
   /** 中继手机网页（/m/）的 SHA-256 */
   remotePageHash(): Promise<string>
   onRemoteState(cb: (s: RemoteStateView) => void): Unsubscribe
+  /** 智能 Profile（TK-333）：当前网络与确认状态 */
+  networkState(): Promise<NetworkStateView>
+  /** 打开系统设置的「本地网络」隐私页（TK-334） */
+  openLocalNetworkSettings(): Promise<void>
+  /** 确认某个智能 Profile 在当前网络使用 staticProfile（没有映射 / 改选时保存映射），恢复暂停的会话 */
+  networkConfirm(smart: string, staticProfile: string): Promise<NetworkStateView>
+  /** 取消确认：终止全部 agent 并退出 app，下次启动时重新确认 */
+  networkCancel(): Promise<void>
+  /** 浏览器 online / offline 事件：提示主进程立即检测一次网络 */
+  networkHint(reason: string): Promise<void>
+  onNetworkState(cb: (s: NetworkStateView) => void): Unsubscribe
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
   /** 当前已打开的项目（含本窗口的）及其匹配词：发送前检查是否提到了别的项目（TK-136） */
   listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>

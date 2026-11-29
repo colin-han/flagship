@@ -7,7 +7,8 @@ import { IconPicker } from './IconPicker'
 import { PreflightPanel } from './PreflightPanel'
 import type { PreflightItem } from '@shared/projectPreflight'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { buildProjectConfig, defaultProfileName, errMsg, missingReason, nextFormState, preflightBlockReason, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
+import { USE_DEFAULT } from '@shared/modelProfiles'
+import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, nextFormState, preflightBlockReason, profileChoiceOf, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
@@ -27,9 +28,14 @@ export function NewProjectForm(): React.JSX.Element {
     modelProfile: ''
   })
   const [defaults, setDefaults] = useState<SessionConfig[]>([])
-  const modelProfileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
-  // 模型 Profile 必选（TK-298）：没选过取默认（Claude Official，没有则第一个）；一个都没有时禁用创建
-  const profile = form.modelProfile && modelProfileNames.includes(form.modelProfile) ? form.modelProfile : (defaultProfileName(modelProfileNames) ?? '')
+  const staticProfileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
+  // 智能 Profile（TK-333）也可选，下拉里带「智能」标识；默认选中仍优先静态 Profile
+  const smartProfileNames = Object.keys(useStore((s) => s.settings?.settings.smartProfiles) ?? {})
+  const modelProfileNames = [...staticProfileNames, ...smartProfileNames]
+  const defaultProfile = useStore((s) => s.settings?.settings.defaultModelProfile)
+  const defaultProfileOk = defaultProfile !== undefined && modelProfileNames.includes(defaultProfile)
+  // 模型 Profile 必选（TK-298）：没选过取默认 Profile（TK-332，已设置时），否则 Claude Official / 第一个；一个都没有时禁用创建
+  const profile = profileChoiceOf(form.modelProfile ?? '', modelProfileNames, defaultProfile)
   const formValues: NewProjectFormValues = { ...form, modelProfile: profile }
   const [slugTouched, setSlugTouched] = useState(false)
   const [rootTouched, setRootTouched] = useState(false)
@@ -158,9 +164,17 @@ export function NewProjectForm(): React.JSX.Element {
       <label>
         <span>模型 Profile</span>
         <select value={profile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={submitting || modelProfileNames.length === 0} data-testid="new-project-model-profile">
-          {modelProfileNames.map((n) => (
+          <option value={USE_DEFAULT} disabled={!defaultProfileOk}>
+            {defaultProfileOptionText(defaultProfile)}
+          </option>
+          {staticProfileNames.map((n) => (
             <option key={n} value={n}>
               {n}
+            </option>
+          ))}
+          {smartProfileNames.map((n) => (
+            <option key={n} value={n}>
+              {n}（智能）
             </option>
           ))}
         </select>

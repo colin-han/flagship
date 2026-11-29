@@ -160,6 +160,8 @@ export async function makeE2eEnv(): Promise<E2eEnv> {
   // 默认无打扰：窗口不显示、不抢焦点、不发通知（见 src/main/e2eMode.ts）；E2E_HEADED=1 时显示窗口便于调试
   launchEnv.FLAGSHIP_E2E = '1'
   launchEnv.HOME = home
+  // 智能 Profile（TK-333）：网关从文件读（缺省不存在 = 无网关），e2e 从不执行真实的 route / arp / ping
+  launchEnv.FLAGSHIP_GATEWAY_FILE = join(root, 'gateway.json')
   return { root, home, appDataRoot, dataDir, repoPath, worktreeRoot, claudeStub, mcpPort, launchEnv }
 }
 

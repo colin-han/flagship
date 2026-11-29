@@ -7,7 +7,8 @@ import { IconPicker } from './IconPicker'
 import { THEME_COLORS, themeColorOf } from '@shared/projectTheme'
 import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, type ProjectSettingsSection } from '../projectSettingsLogic'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
-import { errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
+import { USE_DEFAULT } from '@shared/modelProfiles'
+import { defaultProfileOptionText, errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
 /** 项目设置：名称、目标、worktree 初始化命令（非破坏性字段）。修改只影响之后新建的 worktree。 */
 export function ProjectSettings(): React.JSX.Element | null {
@@ -26,7 +27,11 @@ export function ProjectSettings(): React.JSX.Element | null {
   const setProjectArchived = useStore((s) => s.setProjectArchived)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   const modelProfiles = useStore((s) => s.settings?.settings.modelProfiles)
-  const profileNames = Object.keys(modelProfiles ?? {})
+  const staticProfileNames = Object.keys(modelProfiles ?? {})
+  // 智能 Profile（TK-333）也可被项目引用，下拉里带「智能」标识
+  const smartProfileNames = Object.keys(useStore((s) => s.settings?.settings.smartProfiles) ?? {})
+  const profileNames = [...staticProfileNames, ...smartProfileNames]
+  const defaultProfile = useStore((s) => s.settings?.settings.defaultModelProfile)
   if (!project || !form) return null
   const autoColor = themeColorOf({ slug: project.slug }, allProjects.map((p) => (p.slug === project.slug ? { slug: p.slug } : p)))
 
@@ -114,15 +119,21 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <span>模型 Profile（不使用 = 各会话按自身配置）</span>
                 <select value={form.modelProfile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={saving} data-testid="project-model-profile">
                   <option value="">不使用</option>
-                  {profileNames.map((n) => (
+                  <option value={USE_DEFAULT}>{defaultProfileOptionText(defaultProfile)}</option>
+                  {staticProfileNames.map((n) => (
                     <option key={n} value={n}>
                       {n}
                     </option>
                   ))}
-                  {form.modelProfile !== '' && !profileNames.includes(form.modelProfile) ? <option value={form.modelProfile}>{form.modelProfile}（已删除）</option> : null}
+                  {smartProfileNames.map((n) => (
+                    <option key={n} value={n}>
+                      {n}（智能）
+                    </option>
+                  ))}
+                  {form.modelProfile !== '' && form.modelProfile !== USE_DEFAULT && !profileNames.includes(form.modelProfile) ? <option value={form.modelProfile}>{form.modelProfile}（已删除）</option> : null}
                 </select>
                 <Hint
-                  short="绑定 Profile 槽位的会话跟随它切换模型与 modelProvider。"
+                  short="绑定 Profile 槽位的会话跟随它切换模型与 modelProvider；选「默认 Profile」则随设置页里的默认 Profile 变化。"
                   more="引用变更点「保存」后生效；运行中的会话在当前任务完成后自动应用并重启。Profile 本身的内容在全局设置里编辑，改动即时保存。"
                 />
               </label>

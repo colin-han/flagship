@@ -29,6 +29,10 @@ describe('idleWorkers', () => {
     expect(idleWorkers(workers, sessions, [], true).map((w) => w.name)).toEqual(['ui'])
     expect(idleWorkers(workers, sessions, [], false).map((w) => w.name)).toEqual(['w1', 'ui'])
   })
+  it('等待网络确认（智能 Profile，TK-333）的休眠 worker 不派单', () => {
+    const sessions = [sess('w1', 'dormant', { networkHold: '自动' }), sess('ui', 'dormant')]
+    expect(idleWorkers(workers, sessions, []).map((w) => w.name)).toEqual(['ui'])
+  })
 })
 
 describe('pendingTasks：可派任务与排序（D-40）', () => {

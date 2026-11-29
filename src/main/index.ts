@@ -12,6 +12,7 @@ import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import { devDockIconPath } from './appIcon'
 import { initialTransientStates, onProjectFocus, stepTransient, type TransientEvent, type TransientKind } from './transientWindows'
 import { AppController, loadSettings, type AppSettings, type WindowGeometry, type WindowHost } from './appController'
+import { LOCAL_NETWORK_SETTINGS_URL } from './network/gateway'
 import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlow'
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
@@ -462,6 +463,9 @@ const windowHost: WindowHost = {
   openCostWindow: () => void openCostWindow(),
   openOverviewWindow: () => void openOverviewWindow(),
   openNewProjectWindow: () => void createWindow(undefined, { intent: 'new-project' }),
+  openLocalNetworkSettings: () => {
+    if (process.platform === 'darwin' && process.env.FLAGSHIP_E2E !== '1') void shell.openExternal(LOCAL_NETWORK_SETTINGS_URL)
+  },
   focus: focusWindow,
   exists: (id) => {
     const win = windows.get(id)
@@ -615,7 +619,11 @@ if (settings) {
         },
         baseEnv: mergeLoginEnv(process.env, login.env),
         // 额度读数（TK-266，D-49）：e2e 不读真实凭据、不联网
-        ...(process.env.FLAGSHIP_E2E === '1' ? {} : { quotaUsageProvider: createOAuthUsageProvider() })
+        ...(process.env.FLAGSHIP_E2E === '1' ? {} : { quotaUsageProvider: createOAuthUsageProvider() }),
+        // 智能 Profile（TK-333）：e2e 从 FLAGSHIP_GATEWAY_FILE 读网关，轮询与防抖缩短
+        ...(process.env.FLAGSHIP_E2E === '1' ? { gateway: { pollMs: 300, confirmDelayMs: 100, allowFastPoll: true } } : {}),
+        // 智能 Profile 确认被取消：不再确认，停止全部项目的 agent 后退出
+        quitStopAll: () => void coordinator?.requestQuit({ stopWithoutConfirm: true })
       })
       controller = c
       startup.mark('AppController 已创建（含读取设置 / 密钥库）')
@@ -671,6 +679,7 @@ if (settings) {
       c.startContextMonitor()
       c.startSleepGuard()
       c.startCost()
+      c.smartNetwork.start() // 智能 Profile（TK-333）：有项目引用时才检测网络
       // 系统休眠恢复后：记一条时间线事件并立即触发一次巡检 / 调度（休眠期间它们都暂停了）。
       let suspendedAt: number | undefined
       powerMonitor.on('suspend', () => {
@@ -681,6 +690,7 @@ if (settings) {
         const slept = Date.now() - suspendedAt
         suspendedAt = undefined
         void c.noteSystemSleep(slept)
+        c.smartNetwork.trigger('系统唤醒') // 睡眠期间可能换了网络（TK-333）
       })
       menuHandlers = {
         onNewWindow: () => void createWindow(undefined, { intent: 'new-project' }),

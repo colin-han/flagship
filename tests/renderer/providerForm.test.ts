@@ -55,6 +55,11 @@ describe('providerForm（TK-327）', () => {
     } as ModelProfiles
     expect(profilesUsingProvider(profiles, 'glm')).toEqual(['A', 'B'])
     expect(profilesUsingProvider(undefined, 'glm')).toEqual([])
+    // 槽位选「默认 provider」（@default，TK-332）时按当前默认 provider 计入
+    const viaDefault = { C: { ...profiles.A, 'worker-low': slot('@default') } } as ModelProfiles
+    expect(profilesUsingProvider(viaDefault, 'glm', 'glm')).toEqual(['C'])
+    expect(profilesUsingProvider(viaDefault, 'glm', 'claude-official')).toEqual([])
+    expect(profilesUsingProvider(viaDefault, 'glm')).toEqual([])
     expect(usageText(['A'], ['p/worker-1'])).toBe('被 Profile A，会话 p/worker-1 使用')
     expect(usageText([], ['a', 'b', 'c', 'd'])).toBe('被 4 个会话 使用')
     expect(usageText([], [])).toBe('未被使用')

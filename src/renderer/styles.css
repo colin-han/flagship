@@ -500,6 +500,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .tier-levels { font-variant-numeric: tabular-nums; opacity: 0.8; }
 .tier-H { color: var(--accent); border-color: var(--accent); }
 .quota-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--orange); border-radius: 3px; color: var(--orange); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; white-space: nowrap; }
+.network-hold-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--orange); border-radius: 3px; color: var(--orange); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; white-space: nowrap; }
 .model-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
 .model-mismatch { color: var(--orange); margin-left: 3px; cursor: help; }
 .ctx-text { flex: none; }
@@ -1199,3 +1200,22 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .chip button:hover { color: var(--red); }
 .chip-input .field-error { flex-basis: 100%; }
 .remote-settings .btn { white-space: nowrap; }
+
+/* 默认 Model Provider / 默认 Profile（TK-332） */
+.tag.default-badge { margin-left: 6px; color: var(--accent); border-color: var(--accent); font-size: 11px; font-weight: 400; vertical-align: middle; }
+
+/* 智能 Profile（TK-333）：设置页卡片与网络确认框 */
+.tag.smart-badge { margin-left: 6px; color: var(--orange); border-color: var(--orange); font-size: 11px; font-weight: 400; vertical-align: middle; }
+.smart-profiles { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+.smart-current { margin: 0 0 6px; }
+.smart-rules td:nth-child(1), .smart-rules td:nth-child(2) { width: auto; }
+.smart-rules input { width: 100%; box-sizing: border-box; }
+.smart-rules tr.current td { color: var(--accent); }
+.network-confirm-backdrop { z-index: 9800; }
+.modal.network-confirm { width: 560px; }
+.network-gateway { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+.network-gateway dt { color: var(--text-dim, inherit); opacity: 0.75; }
+.network-gateway dd { margin: 0; }
+.network-confirm .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.profile-delete-confirm { border-color: #c0392b; }
+.profile-delete-confirm p { margin: 0 0 6px; }

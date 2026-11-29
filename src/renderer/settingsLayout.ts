@@ -63,8 +63,8 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'theme', section: 'general', label: '主题', hint: '暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
 
   { id: 'defaultModel', section: 'sessions', label: '默认模型', hint: '新增 worker、或会话不绑 Profile 槽位（写死模型）时预选的模型；与 Model Profile 无关', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
-  { id: 'modelProfiles', section: 'models', tab: 'profile', label: '模型 Profile', hint: '全局多组模型配置，项目引用后一键切换多会话模型；会话可绑定槽位或写死模型', fields: [], keys: ['modelProfiles'], words: ['模型 Profile', '槽位', '切换模型', 'worker-high', '跟随'] },
-  { id: 'modelProviders', section: 'models', tab: 'provider', label: 'Model Provider', hint: '每个 provider 一张卡片：状态与引用方、端点与模型映射、密钥、测试连接、context 上限与价格；可套用智谱 GLM 模板', fields: [], keys: ['modelProviders'], words: ['provider', '供应商', 'profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
+  { id: 'modelProfiles', section: 'models', tab: 'profile', label: '模型 Profile', hint: '全局多组模型配置，项目引用后一键切换多会话模型；会话可绑定槽位或写死模型', fields: [], keys: ['modelProfiles', 'defaultModelProfile'], words: ['模型 Profile', '槽位', '切换模型', 'worker-high', '跟随', '默认 Profile', '默认'] },
+  { id: 'modelProviders', section: 'models', tab: 'provider', label: 'Model Provider', hint: '每个 provider 一张卡片：状态与引用方、端点与模型映射、密钥、测试连接、context 上限与价格；可套用智谱 GLM 模板', fields: [], keys: ['modelProviders', 'defaultModelProvider'], words: ['默认 provider', 'provider', '供应商', 'profile', 'GLM', '智谱', '模板', '测试连接', 'ANTHROPIC_BASE_URL', '环境变量'] },
   { id: 'secrets', section: 'models', tab: 'provider', label: '密钥', hint: 'token 类变量在 provider 卡片里逐个粘贴，加密存入系统钥匙串，界面不回显', fields: [], keys: ['secretKeys', 'safeStorage'], words: ['token', 'key', '钥匙串', 'API'] },
   { id: 'coserImport', section: 'models', tab: 'provider', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
   { id: 'modelLimits', section: 'models', tab: 'provider', label: 'context 上限与价格', hint: '在各 Model Provider 卡片里按模型编辑，一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },

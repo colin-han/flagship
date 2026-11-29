@@ -5,6 +5,7 @@ import type { MisdirectCheck } from './misdirectCheck'
 import type { Misroute } from './misroute'
 import type { TaskLevel, WorkerTier } from './dispatchRules'
 import type { ModelProfiles, ModelSlot } from './modelProfiles'
+import type { SmartProfiles } from './smartProfiles'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -429,6 +430,8 @@ export interface SessionRuntime {
   quota?: { profile: string; kind: '5h' | 'weekly' | 'other'; resetAt?: number; text: string }
   /** 绑定了 Profile 槽位但 Profile 无法解析（项目未引用 / 不存在 / 槽位 provider 不存在）：回退到默认模型 + claude-official 的说明（TK-288）；左栏显示 ⚠ */
   profileFallback?: string
+  /** 使用的智能 Profile 正等待网络确认（TK-333）：值为智能 Profile 名；期间会话不启动（状态保持 dormant），不派单、不催办；左栏显示「等待网络确认」 */
+  networkHold?: string
   /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
   /** 任务一致性提示（TK-49 / TK-100：同时进行多个任务、分支已合入但仍在 review 等）：只是橙色 ⚠ 提示，不是会话异常——不改变状态、不影响忙闲 / 闲置判定；每轮巡检重新计算，条件解除即清除 */
@@ -536,6 +539,12 @@ export interface AppSettings {
   autoRestartStaleSessions?: boolean
   /** 全局模型 Profile（TK-278）：profile 名 → 6 个槽位各自的模型与可选 modelProvider */
   modelProfiles?: ModelProfiles
+  /** 默认 Model Provider（TK-332）：Profile 槽位的 modelProvider 取 `@default` 时使用；缺省 claude-official */
+  defaultModelProvider?: string
+  /** 默认模型 Profile（TK-332）：项目的 modelProfile 取 `@default` 时使用；缺省 = 未设置。可以是智能 Profile（TK-333） */
+  defaultModelProfile?: string
+  /** 智能 Profile（TK-333）：名字 → 网关映射（网关 → 静态 Profile）；与 modelProfiles 共用命名空间 */
+  smartProfiles?: SmartProfiles
   /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
   backgroundStatusLine?: boolean
   /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */

@@ -4,6 +4,7 @@
  * 纯类型与解析逻辑，主进程、渲染进程共用；不含任何凭据。
  */
 import type { WorkerTier } from './dispatchRules'
+import type { SmartResolution } from './smartProfiles'
 
 /** 固定 6 个槽位，与角色对应（D-51 q1 选 A）；Monitor 不新增槽位，从这 6 个里选。 */
 export const MODEL_SLOTS = ['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'] as const
@@ -21,6 +22,13 @@ export interface ModelSlotSpec {
 export const DEFAULT_SLOT_PROVIDER = 'claude-official'
 /** Profile 无法解析时回退用的 provider（模型回退到 app 默认模型）。 */
 export const FALLBACK_PROVIDER = 'claude-official'
+
+/** 哨兵值（TK-332）：槽位的 modelProvider 取它 = 使用默认 Model Provider；项目的 modelProfile 取它 = 使用默认 Profile。 */
+export const USE_DEFAULT = '@default'
+/** 默认 Model Provider 的缺省值（settings.defaultModelProvider 未设置时）。 */
+export const DEFAULT_MODEL_PROVIDER = 'claude-official'
+/** provider / profile 命名以 @ 开头保留给哨兵值。 */
+export const isReservedName = (name: string): boolean => name.trim().startsWith('@')
 
 /** profile 名 → 6 个槽位的规格；settings.json 的 `modelProfiles`。 */
 export type ModelProfiles = Record<string, Record<ModelSlot, ModelSlotSpec>>
@@ -54,6 +62,7 @@ export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): 
   for (const [name, slots] of Object.entries(raw as Record<string, unknown>)) {
     const trimmed = name.trim()
     if (trimmed === '' || trimmed.length > PROFILE_NAME_MAX) throw new Error(`${prefix} 的 profile 名不能为空且不超过 ${PROFILE_NAME_MAX} 个字符`)
+    if (isReservedName(trimmed)) throw new Error(`${prefix} 的 profile 名不能以 @ 开头（保留给「使用默认」）：${trimmed}`)
     if (typeof slots !== 'object' || slots === null || Array.isArray(slots)) throw new Error(`${prefix}.${name} 必须是对象`)
     const rec = slots as Record<string, unknown>
     const filled: Record<ModelSlot, ModelSlotSpec> = {} as Record<ModelSlot, ModelSlotSpec>
@@ -74,33 +83,83 @@ export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): 
   return out
 }
 
+/** 默认值上下文：解析 @default 用（TK-332）。 */
+export interface ModelDefaults {
+  /** 默认 Profile 名（settings.defaultModelProfile）；未设置 = undefined */
+  profile?: string | undefined
+  /** 默认 Model Provider（settings.defaultModelProvider）；未设置按 {@link DEFAULT_MODEL_PROVIDER} */
+  provider?: string | undefined
+  /** 智能 Profile（TK-333）：定义与当前已确认的静态 Profile；缺省 = 没有智能 Profile */
+  smart?: SmartResolution | undefined
+}
+
+/** 项目引用解析成实际 Profile 名：@default → 默认 Profile（未设置返回 undefined）。 */
+export function effectiveProfileName(projectProfile: string | undefined, defaults: ModelDefaults | undefined): string | undefined {
+  return projectProfile === USE_DEFAULT ? defaults?.profile : projectProfile
+}
+
+/** 项目实际使用的智能 Profile（TK-333）：引用（含经 @default）解析出的名字是智能 Profile 时返回它，否则 undefined。 */
+export function smartProfileOf(projectProfile: string | undefined, defaults: ModelDefaults | undefined): string | undefined {
+  const name = effectiveProfileName(projectProfile, defaults)
+  return name !== undefined && defaults?.smart?.profiles[name] !== undefined ? name : undefined
+}
+
+/** 槽位 provider 解析成实际 provider 名：@default → 默认 provider。 */
+export function effectiveSlotProvider(provider: string, defaults: ModelDefaults | undefined): string {
+  return provider === USE_DEFAULT ? (defaults?.provider ?? DEFAULT_MODEL_PROVIDER) : provider
+}
+
 export interface SessionRuntimeResolution {
   model: string
   modelProvider: string
   /** 回退说明（时间线与界面提示用）；undefined = 按槽位解析成功或未绑定槽位 */
   fallback?: string
+  /** 使用的智能 Profile 还没有确认当前网络（TK-333）：会话不得启动，值为智能 Profile 名（此时 model / modelProvider 只是占位） */
+  awaitingNetwork?: string
+  /** 经智能 Profile 解析时：智能 Profile 名（界面「当前生效」说明用） */
+  viaSmart?: string
 }
 
 /**
  * 解析会话的有效模型与 modelProvider（docs/requirements/model-profiles.md「解析与回退」）：
  * - 未绑定槽位（写死模型）：按配置原样；
  * - 绑定槽位：模型与 provider 都取项目引用的 Profile 的该槽位，不再使用会话自身的 model / modelProvider（它们只在切回「写死模型」时作初始值）；
- * - 项目未引用 / 引用的 Profile 不存在 / 槽位缺模型 / 槽位引用的 provider 不存在：回退到 app 默认模型 + claude-official，并给出说明。
+ * - 项目引用 @default 先解析成默认 Profile，槽位 provider 为 @default 再解析成默认 provider（TK-332，可叠加）；
+ * - 解析出的 Profile 是智能 Profile 时，按当前已确认的网络取静态 Profile；未确认返回 awaitingNetwork，会话不得启动（TK-333）；
+ * - 项目未引用 / 引用的 Profile 不存在 / 槽位缺模型 / 槽位引用的 provider 不存在 / 默认值未设置：回退到 app 默认模型 + claude-official，并给出说明。
  * 解析出的模型别名仍按解析出的 modelProvider 的 ANTHROPIC_DEFAULT_*_MODEL 映射（正交叠加，由调用方继续处理）。
  */
 export function resolveSessionRuntime(
   session: { profileSlot?: ModelSlot; model: string; modelProvider: string },
-  opts: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; modelProviderExists: (name: string) => boolean; defaultModel: string }
+  opts: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; modelProviderExists: (name: string) => boolean; defaultModel: string; defaults?: ModelDefaults }
 ): SessionRuntimeResolution {
   const { profileSlot, model, modelProvider } = session
   if (!profileSlot) return { model, modelProvider }
   const fallbackTo = (why: string): SessionRuntimeResolution => ({ model: opts.defaultModel, modelProvider: FALLBACK_PROVIDER, fallback: `${why}，已回退到默认模型 ${opts.defaultModel} + ${FALLBACK_PROVIDER}` })
-  const name = opts.projectProfile
-  if (name === undefined) return fallbackTo('项目未引用模型 Profile')
+  const ref = opts.projectProfile
+  if (ref === undefined) return fallbackTo('项目未引用模型 Profile')
+  const viaDefault = ref === USE_DEFAULT
+  let name = effectiveProfileName(ref, opts.defaults)
+  if (name === undefined) return fallbackTo('项目使用默认 Profile，但未设置默认 Profile')
+  // 智能 Profile（TK-333）：按当前已确认的网络取静态 Profile；未确认时会话不得启动
+  const smart = opts.defaults?.smart
+  let viaSmart: string | undefined
+  if (smart?.profiles[name] !== undefined) {
+    viaSmart = name
+    const confirmed = smart.confirmed[name]
+    if (confirmed === undefined) return { model: opts.defaultModel, modelProvider: FALLBACK_PROVIDER, awaitingNetwork: name }
+    name = confirmed
+  }
+  // 经智能 Profile 解析：结果带上 viaSmart，回退说明注明静态 Profile 是按当前网络选用的
+  const withVia = (r: SessionRuntimeResolution): SessionRuntimeResolution => (viaSmart === undefined ? r : { ...r, viaSmart })
+  const smartFallback = (why: string): SessionRuntimeResolution => withVia(fallbackTo(viaSmart ? `${why}（智能 Profile ${viaSmart} 按当前网络选用）` : why))
   const profile = opts.profiles?.[name]
-  if (!profile) return fallbackTo(`引用的模型 Profile ${name} 不存在`)
+  if (!profile) return smartFallback(viaDefault && !viaSmart ? `项目使用的默认模型 Profile ${name} 不存在` : `引用的模型 Profile ${name} 不存在`)
   const spec = profile[profileSlot]
-  if (!spec || spec.model.trim() === '') return fallbackTo(`Profile ${name} 的槽位 ${profileSlot} 缺模型`)
-  if (!spec.modelProvider || !opts.modelProviderExists(spec.modelProvider)) return fallbackTo(`Profile ${name} 的槽位 ${profileSlot} 引用的 Model Provider ${spec.modelProvider ?? ''} 不存在`)
-  return { model: spec.model, modelProvider: spec.modelProvider }
+  if (!spec || spec.model.trim() === '') return smartFallback(`Profile ${name} 的槽位 ${profileSlot} 缺模型`)
+  const provider = effectiveSlotProvider(spec.modelProvider ?? '', opts.defaults)
+  if (!provider || !opts.modelProviderExists(provider)) {
+    return smartFallback(spec.modelProvider === USE_DEFAULT ? `Profile ${name} 的槽位 ${profileSlot} 使用默认 Model Provider，但默认 Model Provider ${provider} 不存在` : `Profile ${name} 的槽位 ${profileSlot} 引用的 Model Provider ${provider} 不存在`)
+  }
+  return withVia({ model: spec.model, modelProvider: provider })
 }

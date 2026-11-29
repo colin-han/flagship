@@ -11,6 +11,7 @@ import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
 import { BoardStore, InvalidTransitionError } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
+import { loadSettings } from '../../src/main/settings'
 import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, FlagshipEvent, ProjectConfig } from '../../src/shared/types'
@@ -3790,6 +3791,101 @@ describe('模型 Profile（TK-278）', () => {
   })
 })
 
+describe('默认 Model Provider 与默认 Profile（TK-332）', () => {
+  const cfgOf = async (): Promise<ProjectConfig | undefined> => new ProjectStore(paths).get('alpha')
+  /** 6 槽位齐全；worker-middle 的 provider 可指定（含 @default），其余槽位固定为 claude-official */
+  const slots = (middleProvider: string, middleModel = 'glm-5.3-flash'): ModelProfiles[string] => ({
+    plan: { model: 'opus', modelProvider: 'claude-official' },
+    triage: { model: 'sonnet', modelProvider: 'claude-official' },
+    reviewer: { model: 'opus', modelProvider: 'claude-official' },
+    'worker-high': { model: 'opus', modelProvider: 'claude-official' },
+    'worker-middle': { model: middleModel, modelProvider: middleProvider },
+    'worker-low': { model: 'haiku', modelProvider: 'claude-official' }
+  })
+  const PROXY = { 'my-proxy': { set: { ANTHROPIC_BASE_URL: 'https://proxy.example' }, clear: [], secretKeys: [] } }
+
+  it('槽位用「默认 provider」：解析为默认 provider；切换默认后只有依赖它的会话被标记并重启，显式 provider 的会话不受影响', async () => {
+    await controller.updateSettings({ modelProviders: PROXY })
+    await controller.updateSettings({ modelProfiles: { 性能组: slots('@default') } })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '性能组' })
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' }) // 依赖默认 provider
+    await controller.updateSession(1, 'reviewer', { profileSlot: 'plan' }) // 槽位显式 claude-official
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined() // 默认 provider 缺省 claude-official
+    await controller.updateSettings({ defaultModelProvider: 'my-proxy' })
+    const events = (await controller.listEvents(1)).map((e) => e.text)
+    expect(events.some((t) => t.includes('alpha-worker-1 默认模型 Profile / Model Provider 已变更：模型 glm-5.3-flash → glm-5.3-flash，Model Provider claude-official → my-proxy'))).toBe(true)
+    expect(events.some((t) => t.includes('alpha-reviewer 默认模型 Profile'))).toBe(false)
+    expect(events.some((t) => t.includes('alpha-architect 默认模型 Profile'))).toBe(false)
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBe('https://proxy.example')
+    // 切回 claude-official（在 claude-official 与 claude-through-proxy 之间切换只需改默认 provider）
+    await controller.updateSettings({ defaultModelProvider: 'claude-official' })
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBeUndefined()
+  })
+
+  it('项目用「默认 Profile」：解析为默认 Profile；与槽位 @default 可叠加；换默认 Profile 后会话跟随', async () => {
+    await controller.updateSettings({ modelProviders: PROXY })
+    await controller.updateSettings({ modelProfiles: { 甲组: slots('@default', 'glm-5.3-flash'), 乙组: slots('@default', 'haiku') }, defaultModelProfile: '甲组', defaultModelProvider: 'my-proxy' })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '@default' })
+    expect((await cfgOf())?.modelProfile).toBe('@default')
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('项目已改为使用默认模型 Profile'))).toBe(true)
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' })
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'glm-5.3-flash' })
+    expect(startSpecs.at(-1)?.profile.set['ANTHROPIC_BASE_URL']).toBe('https://proxy.example') // 两层 @default 叠加
+    await controller.updateSettings({ defaultModelProfile: '乙组' })
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('alpha-worker-1 默认模型 Profile / Model Provider 已变更：模型 glm-5.3-flash → haiku'))).toBe(true)
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'haiku' })
+  })
+
+  it('项目用默认 Profile 但没设置默认 Profile：回退到默认模型 + claude-official，并说明原因', async () => {
+    await controller.updateSettings({ modelProfiles: { 甲组: slots('claude-official') } })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '@default' })
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' })
+    await controller.sessionAction(1, 'worker-1', 'restart')
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'sonnet' })
+    expect((await controller.listEvents(1)).some((e) => e.text.includes('项目使用默认 Profile，但未设置默认 Profile，已回退到默认模型 sonnet + claude-official'))).toBe(true)
+  })
+
+  it('校验：默认值必须存在；默认 Profile / 默认 provider 不可删除；名称不能以 @ 开头', async () => {
+    await controller.updateSettings({ modelProviders: PROXY })
+    await expect(controller.updateSettings({ defaultModelProfile: '没有的组' })).rejects.toThrow('默认模型 Profile 没有的组 不存在')
+    await expect(controller.updateSettings({ defaultModelProvider: 'ghost' })).rejects.toThrow('默认 Model Provider ghost 不存在')
+    await controller.updateSettings({ modelProfiles: { 甲组: slots('claude-official'), 乙组: slots('claude-official') }, defaultModelProfile: '甲组', defaultModelProvider: 'my-proxy' })
+    await expect(controller.updateSettings({ modelProfiles: { 乙组: slots('claude-official') } })).rejects.toThrow('默认模型 Profile 甲组 不能删除')
+    await expect(controller.updateSettings({ modelProviders: null })).rejects.toThrow('默认 Model Provider my-proxy 不能删除')
+    await expect(controller.updateSettings({ modelProfiles: { 甲组: slots('claude-official'), '@x': slots('claude-official') } })).rejects.toThrow('不能以 @ 开头')
+    await expect(controller.updateSettings({ modelProviders: { ...PROXY, '@proxy': PROXY['my-proxy'] } })).rejects.toThrow('不能以 @ 开头')
+    // 改设其他为默认后可以删除
+    await controller.updateSettings({ defaultModelProfile: '乙组' })
+    await controller.updateSettings({ modelProfiles: { 乙组: slots('claude-official') } })
+    expect((await controller.getSettings()).settings.modelProfiles?.['甲组']).toBeUndefined()
+    await controller.updateSettings({ defaultModelProvider: null })
+    await controller.updateSettings({ modelProviders: null })
+    expect((await controller.getSettings()).settings.modelProviders).toBeUndefined()
+  })
+
+  it('删除被引用的 Profile：一键把引用它的项目改为使用默认 Profile，之后删除成功；默认 Profile 本身无法迁移', async () => {
+    await controller.updateSettings({ modelProfiles: { 甲组: slots('claude-official'), 乙组: slots('claude-official', 'haiku') } })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '甲组' })
+    await expect(controller.migrateProfileRefsToDefault('甲组')).rejects.toThrow('还没有设置默认模型 Profile')
+    await controller.updateSettings({ defaultModelProfile: '乙组' })
+    await expect(controller.migrateProfileRefsToDefault('乙组')).rejects.toThrow('本身就是默认 Profile')
+    await expect(controller.migrateProfileRefsToDefault('甲组')).resolves.toEqual(['alpha'])
+    expect((await cfgOf())?.modelProfile).toBe('@default')
+    await controller.updateSettings({ modelProfiles: { 乙组: slots('claude-official', 'haiku') } })
+    expect((await cfgOf())?.modelProfile).toBe('@default') // 删除 甲组 不影响改用默认的项目
+    expect((await controller.getSettings()).settings.modelProfiles?.['甲组']).toBeUndefined()
+  })
+})
+
 describe('triage 限额：用户输入排队与补送（TK-296）', () => {
   const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:')).map((w) => w.slice('bg-alpha-triage:'.length))
   const MIN = 60_000
@@ -3925,5 +4021,125 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     expect(await alerts()).toEqual([])
     await controller.checkUndelivered(Date.now() + 3 * MIN)
     expect((await alerts()).length).toBe(1)
+  })
+})
+
+describe('智能 Profile：网络变化暂停 / 确认恢复 / 取消（TK-333）', () => {
+  const slotsOf = (model: string): ModelProfiles[string] =>
+    Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model, modelProvider: 'claude-official' }])) as ModelProfiles[string]
+  const GW_A = { ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:ff', interface: 'en0' }
+  const GW_B = { ip: '192.168.1.1', mac: '11:22:33:44:55:66', interface: 'en0' }
+  let gw: { ip: string; mac?: string; interface?: string } | undefined
+  let quits: number
+  let reads: number
+  const make = (): AppController => {
+    const clock = manualClock(0)
+    return makeController({
+      gateway: {
+        read: async () => {
+          reads++
+          return gw
+        },
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer
+      },
+      quitStopAll: () => void quits++,
+      // 与真实启动一致：从数据目录读 settings.json（重启 app 的用例需要）
+      settings: { claudePath: '/bin/claude', ...loadSettings(paths.dataDir) }
+    })
+  }
+  /** 连续读两次网关（防抖）并等网络确认流程处理完 */
+  const detect = async (): Promise<void> => {
+    await controller.smartNetwork.watcher.check('t1')
+    await controller.smartNetwork.watcher.check('t2')
+    await controller.smartNetwork.refresh()
+  }
+  const rtOf = (slug: string, role: string) => controller.contexts.get(slug)?.sessions.list().find((r) => r.role === role)
+
+  beforeEach(async () => {
+    await controller.disposeAsync()
+    gw = GW_A
+    quits = 0
+    reads = 0
+    controller = make()
+    await controller.updateSettings({ modelProfiles: { 公司: slotsOf('opus'), 家里: slotsOf('haiku') } })
+    await controller.updateSettings({ smartProfiles: { 自动: { kind: 'smart', gateways: [{ ip: GW_A.ip, mac: GW_A.mac, profile: '公司' }] } } })
+  })
+
+  it('没有项目引用智能 Profile 时不检测网络', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.smartNetwork.refresh()
+    expect(controller.smartNetwork.watcher.isRunning).toBe(false)
+    expect(reads).toBe(0)
+  })
+
+  it('网络变化只暂停使用该智能 Profile 的会话；确认后恢复并按映射的静态 Profile 启动；没有映射时选择并保存', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.openProject(2, 'beta')
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-high' })
+    await controller.updateSession(2, 'worker-1', { profileSlot: 'worker-high' })
+    await controller.updateProjectSettings(2, { modelProfile: '公司' })
+    await controller.updateProjectSettings(1, { modelProfile: '自动' })
+    expect(controller.smartNetwork.watcher.isRunning).toBe(true)
+    await detect()
+    // 只暂停 alpha 绑定槽位的 worker-1：beta（静态 Profile）与 alpha 未绑定槽位的会话不受影响
+    expect(stopped).toContain('bg-alpha-worker-1')
+    expect(stopped).not.toContain('bg-beta-worker-1')
+    expect(stopped).not.toContain('bg-alpha-architect')
+    expect(rtOf('alpha', 'worker-1')).toMatchObject({ status: 'dormant', networkHold: '自动' })
+    const view = controller.smartNetwork.view()
+    expect(view.pending).toEqual([{ smart: '自动', gateway: GW_A, mapped: '公司', paused: ['alpha/alpha-worker-1'] }])
+    expect(broadcasts.some((b) => b.channel === IPC_PUSH.networkState)).toBe(true)
+
+    await controller.smartNetwork.gate.confirm('自动', '公司')
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'opus' })
+    expect(rtOf('alpha', 'worker-1')?.networkHold).toBeUndefined()
+
+    // 换到没有映射的网络：暂停 → 选择「家里」→ 保存映射，按新静态 Profile 启动
+    gw = GW_B
+    await detect()
+    expect(rtOf('alpha', 'worker-1')?.networkHold).toBe('自动')
+    expect(controller.smartNetwork.view().pending[0]).toMatchObject({ smart: '自动', gateway: GW_B, previous: '公司' })
+    expect(controller.smartNetwork.view().pending[0]?.mapped).toBeUndefined()
+    await controller.smartNetwork.gate.confirm('自动', '家里')
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'haiku' })
+    expect(controller.deps.settings.smartProfiles?.['自动']?.gateways).toContainEqual({ ip: GW_B.ip, mac: GW_B.mac, profile: '家里' })
+    const texts = (await controller.listEvents(1)).map((e) => e.text)
+    expect(texts.some((t) => t.includes('alpha-worker-1 网络切换后改用静态 Profile 家里：模型 opus → haiku'))).toBe(true)
+    expect(texts.some((t) => t.includes('已确认网络 192.168.1.1（MAC 11:22:33:44:55:66，en0）：智能 Profile 自动 使用静态 Profile 家里（已保存映射）'))).toBe(true)
+    expect((await controller.listEvents(2)).some((e) => e.text.includes('智能 Profile'))).toBe(false)
+
+    // 回到原网络：确认框直接给出映射
+    gw = GW_A
+    await detect()
+    expect(controller.smartNetwork.view().pending[0]?.mapped).toBe('公司')
+  })
+
+  it('取消：终止全部 agent 并退出；下次启动时确认前不启动使用该智能 Profile 的会话', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateSession(1, 'architect', { profileSlot: 'plan' })
+    await controller.updateProjectSettings(1, { modelProfile: '自动' })
+    await detect()
+    await controller.smartNetwork.gate.cancel()
+    expect(quits).toBe(1)
+    // 模拟退出：全部 agent 已停止；重新启动 app
+    alive = []
+    await controller.disposeAsync()
+    controller = make()
+    started = []
+    await controller.openProject(1, 'alpha')
+    expect(started.map((s) => s.name)).not.toContain('alpha-architect')
+    expect(started.map((s) => s.name)).toContain('alpha-triage') // 写死模型的会话照常启动
+    expect(rtOf('alpha', 'architect')).toMatchObject({ status: 'dormant', networkHold: '自动' })
+    await detect()
+    expect(controller.smartNetwork.view().pending.map((p) => p.smart)).toEqual(['自动'])
+    await controller.smartNetwork.gate.confirm('自动', '公司')
+    expect(started.at(-1)).toEqual({ name: 'alpha-architect', model: 'opus' })
+  })
+
+  it('静态 Profile 被智能 Profile 映射时不能删除；默认 Profile 可以设为智能 Profile', async () => {
+    await expect(controller.updateSettings({ modelProfiles: { 家里: slotsOf('haiku') } })).rejects.toThrow(/正被智能 Profile 自动 的网络映射使用/)
+    await controller.updateSettings({ defaultModelProfile: '自动' })
+    expect(controller.deps.settings.defaultModelProfile).toBe('自动')
   })
 })

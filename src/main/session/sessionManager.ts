@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { resolveSessionRuntime, type ModelProfiles } from '../../shared/modelProfiles'
+import { resolveSessionRuntime, type ModelDefaults, type ModelProfiles } from '../../shared/modelProfiles'
 import type { AgentListEntry, LongRunningCmd, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
@@ -94,6 +94,8 @@ export interface SessionManagerDeps {
   modelProfiles?: () => ModelProfiles | undefined
   /** 槽位引用的 modelProvider 是否存在（TK-278）；缺省视为存在 */
   modelProviderExists?: (name: string) => boolean
+  /** 默认 Model Provider / 默认 Profile（TK-332，settings.defaultModelProvider / defaultModelProfile，每次读取）：解析 @default 用；缺省视为未设置 */
+  modelDefaults?: () => ModelDefaults
   /** app 默认模型（settings.defaultModel，缺省 sonnet）：Profile 无法解析时绑定槽位的会话回退到它 + claude-official */
   defaultModel?: () => string
 }
@@ -361,10 +363,10 @@ export class SessionManager extends EventEmitter {
     return cfg ? this.resolveRuntime(cfg).modelProvider : undefined
   }
 
-  /** 按项目引用的 Profile 解析会话的有效模型 / modelProvider（TK-278 / TK-288）。 */
-  private resolveRuntime(cfg: SessionConfig): { model: string; modelProvider: string; fallback?: string } {
+  /** 按项目引用的 Profile 解析会话的有效模型 / modelProvider（TK-278 / TK-288）；智能 Profile 未确认时带 awaitingNetwork（TK-333）。 */
+  private resolveRuntime(cfg: SessionConfig): { model: string; modelProvider: string; fallback?: string; awaitingNetwork?: string } {
     if (!this.deps.modelProfiles) return { model: cfg.model, modelProvider: cfg.modelProvider }
-    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true), defaultModel: this.deps.defaultModel?.() ?? 'sonnet' })
+    return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true), defaultModel: this.deps.defaultModel?.() ?? 'sonnet', defaults: this.deps.modelDefaults?.() ?? {} })
   }
 
   /** 模型 / Model Provider 改动后调用（TK-218）：置位 freshOnNextStart，并让运行中的会话显示"需重启"（走空闲 / 任务边界自动重启）。 */
@@ -707,6 +709,17 @@ export class SessionManager extends EventEmitter {
       }
       // 模型 Profile（TK-278）：绑定槽位的会话按项目引用的 Profile 解析出实际模型与 modelProvider；回退时写时间线说明
       const eff = this.resolveRuntime(cfg)
+      // 智能 Profile 还没确认当前网络（TK-333）：不启动，保持 dormant 并标记等待；确认后由 releaseNetworkHold 拉起
+      if (eff.awaitingNetwork !== undefined) {
+        this.holdResume.add(role)
+        const first = rt.networkHold === undefined
+        rt.networkHold = eff.awaitingNetwork
+        rt.status = 'dormant'
+        this.startedAt.delete(role)
+        if (first) await this.logEvent('session_status', name, `会话 ${name} 等待网络确认（智能 Profile ${eff.awaitingNetwork}），确认后再启动`).catch(() => undefined)
+        this.emitChange()
+        return
+      }
       const profile = resolveProfile(eff.modelProvider)
       if (!profile) throw new Error(`未知的 Model Provider：${eff.modelProvider}（会话 ${name}）`)
       if (eff.fallback) await this.logEvent('session_status', name, `会话 ${name}：${eff.fallback}`).catch(() => undefined)
@@ -879,6 +892,62 @@ export class SessionManager extends EventEmitter {
       } finally {
         this.hibernating.delete(role)
       }
+    })
+  }
+
+  /** 因等待网络确认而被挡住 / 暂停、确认后需要拉起的会话（TK-333）：启动被挡下，或暂停时正在运行 */
+  private readonly holdResume = new Set<string>()
+
+  /**
+   * 网络变化，暂停使用智能 Profile 的会话（TK-333）：停止方式同休眠（保留会话记录，之后 --resume 恢复），标记 networkHold。
+   * 运行中的（含启动中）确认后自动拉起；本来就休眠 / 离线的只做标记，确认后保持原状。返回是否停止了一个运行中的会话。
+   */
+  holdForNetwork(role: string, smartProfile: string, reason: string): Promise<boolean> {
+    this.runtimeOf(role)
+    return this.serial(role, async () => {
+      const rt = this.runtimeOf(role)
+      rt.networkHold = smartProfile
+      if (!ACTIVE.has(rt.status) && rt.status !== 'starting') {
+        this.emitChange()
+        return false
+      }
+      const live = matchByName(await this.deps.cli.listAlive(), rt.name, [rt.bgId, this.records[rt.name]?.bgId]).managed
+      const id = live?.id ?? (rt.status === 'starting' ? rt.bgId : undefined)
+      if (id) {
+        try {
+          await this.deps.cli.stop(id)
+          this.stoppedIds.set(id, Date.now())
+        } catch (e) {
+          if (!NO_SUCH_JOB.test(errMsg(e))) await this.logEvent('error', rt.name, `暂停会话 ${rt.name} 失败（停止出错）：${errMsg(e)}`).catch(() => undefined)
+        }
+      }
+      this.holdResume.add(role)
+      this.idleSince.delete(role)
+      this.startedAt.delete(role)
+      rt.status = 'dormant'
+      rt.bgId = undefined
+      delete rt.pid
+      delete rt.longRunning
+      // 不记 restState=dormant：app 重启后它仍应在对账时尝试拉起，再被「等待网络确认」挡下，确认后恢复
+      await this.logEvent('session_status', rt.name, `会话 ${rt.name} 已暂停：${reason}`).catch(() => undefined)
+      this.emitChange()
+      return true
+    })
+  }
+
+  /** 网络已确认（TK-333）：解除等待；被挡下 / 被暂停的会话以 --resume 拉起（配置变了时按 freshOnNextStart 规则），其余保持原状。返回是否拉起。 */
+  releaseNetworkHold(role: string): Promise<boolean> {
+    this.runtimeOf(role)
+    return this.serial(role, async () => {
+      const rt = this.runtimeOf(role)
+      if (rt.networkHold === undefined) return false
+      delete rt.networkHold
+      const resume = this.holdResume.delete(role)
+      this.emitChange()
+      if (!resume || rt.status !== 'dormant') return false
+      await this.logEvent('session_status', rt.name, `会话 ${rt.name} 网络已确认，恢复运行`).catch(() => undefined)
+      await this.doStart(role, false)
+      return true
     })
   }
 

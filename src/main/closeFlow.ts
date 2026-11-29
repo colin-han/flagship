@@ -151,7 +151,7 @@ export class CloseCoordinator {
   }
 
   /** 退出 app（Cmd+Q / 系统退出）：停止所有已启动项目（有窗口的与后台运行的）的 agent，忙碌时汇总成一个确认框。 */
-  async requestQuit(opts: { alwaysConfirm?: boolean } = {}): Promise<void> {
+  async requestQuit(opts: { alwaysConfirm?: boolean; stopWithoutConfirm?: boolean } = {}): Promise<void> {
     if (!this.begin('quit')) return
     let proceed = false
     try {
@@ -161,7 +161,8 @@ export class CloseCoordinator {
       const unique = infos.filter((i, idx) => infos.findIndex((o) => o.slug === i.slug) === idx)
       const busy = unique.filter((i) => i.busy.length > 0)
       const ask = opts.alwaysConfirm ? unique : busy
-      const choice = ask.length > 0 ? await this.deps.confirm(ask) : 'stop'
+      // stopWithoutConfirm：用户已在别处明确选择终止并退出（如智能 Profile 网络确认被取消，TK-333）
+      const choice = opts.stopWithoutConfirm ? 'stop' : ask.length > 0 ? await this.deps.confirm(ask) : 'stop'
       if (choice === 'cancel') return
       await this.deps.saveWindowState()
       if (choice === 'stop') await this.stopAll(unique)

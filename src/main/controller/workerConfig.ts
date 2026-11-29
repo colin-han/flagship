@@ -5,7 +5,7 @@ import { IPC_PUSH } from '../../shared/ipc'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import type { WorkerTier } from '../../shared/dispatchRules'
 import type { ExtraPrompts, ProjectConfig, SessionConfig, WorkerDisabled, WorktreeSetup } from '../../shared/types'
-import { isModelSlot, resolveSessionRuntime, type ModelProfiles } from '../../shared/modelProfiles'
+import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
 import { normalizeKeywords } from '../../shared/crossProject'
 import { sessionNamesOf } from '../project/createProject'
@@ -36,7 +36,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** WorkerConfigService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type WorkerConfigServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'quota' | 'requireBound' | 'settingsOps' | 'setup' | 'store'>
+export type WorkerConfigServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'quota' | 'requireBound' | 'settingsOps' | 'setup' | 'smartNetwork' | 'store'>
 
 /** 临时禁用 / 启用的入参（TK-215）。 */
 export interface DisableInput {
@@ -107,25 +107,38 @@ export class WorkerConfigService {
   }
 
   /** 会话的有效模型 / modelProvider（TK-278）：绑定槽位时按项目引用的 Profile 解析。 */
-  private effOf(ctx: ProjectContext, s: SessionConfig, profiles: ModelProfiles | undefined, projectProfile: string | undefined): { model: string; modelProvider: string; fallback?: string } {
-    return resolveSessionRuntime(s, { profiles, projectProfile, modelProviderExists, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet' })
+  private effOf(ctx: ProjectContext, s: SessionConfig, profiles: ModelProfiles | undefined, projectProfile: string | undefined, defaults: ModelDefaults = this.currentDefaults()): SessionRuntimeResolution {
+    return resolveSessionRuntime(s, { profiles, projectProfile, modelProviderExists, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet', defaults })
+  }
+
+  /** 当前的默认 Model Provider / 默认 Profile（TK-332）。 */
+  private currentDefaults(): ModelDefaults {
+    return this.h.smartNetwork.defaults()
   }
 
   /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型或 modelProvider 变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */
-  async freshOnProfileChange(ctx: ProjectContext, prev: { profiles: ModelProfiles | undefined; projectProfile: string | undefined }, what: string): Promise<string[]> {
+  async freshOnProfileChange(ctx: ProjectContext, prev: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; defaults?: ModelDefaults }, what: string): Promise<string[]> {
     const changed: string[] = []
     const profiles = this.h.deps.settings.modelProfiles
     for (const s of ctx.cfg.sessions) {
       if (!s.profileSlot) continue
-      const a = this.effOf(ctx, s, prev.profiles, prev.projectProfile)
+      const a = this.effOf(ctx, s, prev.profiles, prev.projectProfile, prev.defaults ?? this.currentDefaults())
       const b = this.effOf(ctx, s, profiles, ctx.cfg.modelProfile)
-      if (a.model === b.model && a.modelProvider === b.modelProvider) continue
+      if (a.awaitingNetwork !== undefined && b.awaitingNetwork !== undefined) continue // 两边都在等网络确认：确认后由智能 Profile 流程处理
+      if (a.awaitingNetwork === undefined && b.awaitingNetwork === undefined && a.model === b.model && a.modelProvider === b.modelProvider) continue
       const rt = ctx.sessions.list().find((r) => r.role === s.role)
       // starting 也算：它可能在旧配置读到一半，标记后下一次启动会用新配置（最多多重启一次）
       if (!rt || (!ALIVE.has(rt.status) && rt.status !== 'starting')) continue // 休眠 / 离线的会话下次启动自然用新配置
       await ctx.sessions.markFreshOnNextStart(s.role)
       await ctx.events
-        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}，当前任务完成后自动应用并重启` })
+        .append({
+          actor: APP_EVENT_ACTOR,
+          kind: 'session_status',
+          text:
+            b.awaitingNetwork !== undefined
+              ? `${rt.name} ${what}：改用智能 Profile ${b.awaitingNetwork}，确认当前网络后按新配置启动`
+              : `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}，当前任务完成后自动应用并重启`
+        })
         .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
       changed.push(rt.name)
     }
@@ -264,7 +277,9 @@ export class WorkerConfigService {
         else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
         if (patch.modelProfile === null || patch.modelProfile === '') delete next.modelProfile
         else if (patch.modelProfile !== undefined) {
-          if (this.h.deps.settings.modelProfiles?.[patch.modelProfile] === undefined) throw new Error(`未知的模型 Profile：${patch.modelProfile}`)
+          if (patch.modelProfile !== USE_DEFAULT && this.h.deps.settings.modelProfiles?.[patch.modelProfile] === undefined && this.h.deps.settings.smartProfiles?.[patch.modelProfile] === undefined) {
+            throw new Error(`未知的模型 Profile：${patch.modelProfile}`)
+          }
           next.modelProfile = patch.modelProfile
         }
         return next
@@ -274,9 +289,10 @@ export class WorkerConfigService {
       // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
       if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {
         await ctx.events
-          .append({ actor: USER, kind: 'session_status', text: patch.modelProfile === null || patch.modelProfile === '' ? `项目已取消引用模型 Profile${prevProfile ? `（原 ${prevProfile}）` : ''}` : `项目已改为引用模型 Profile ${patch.modelProfile}` })
+          .append({ actor: USER, kind: 'session_status', text: patch.modelProfile === null || patch.modelProfile === '' ? `项目已取消引用模型 Profile${prevProfile ? `（原 ${prevProfile}）` : ''}` : patch.modelProfile === USE_DEFAULT ? '项目已改为使用默认模型 Profile' : `项目已改为引用模型 Profile ${patch.modelProfile}` })
           .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
         await this.freshOnProfileChange(ctx, { profiles: this.h.deps.settings.modelProfiles, projectProfile: prevProfile }, '项目引用的模型 Profile 已变更')
+        await this.h.smartNetwork.refresh() // 改为 / 不再引用智能 Profile（TK-333）：开始 / 停止网络检测，必要时弹确认框
         await this.h.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e)))
       }
       return saved

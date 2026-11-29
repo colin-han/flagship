@@ -34,7 +34,7 @@ import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSid
 import { progressText } from '../restartDialogLogic'
 import { isEmptyDraft } from '../mainDraft'
 import { Who, useLabel } from '../useNames'
-import { dotStatus, staleHint, stuckLabel } from '../sessionStatusLogic'
+import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { longRunBadge, mergingText } from '../loadLogic'
 import { GROUP_LABEL, GROUP_ORDER, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
@@ -324,6 +324,11 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（H 1–2、M 2–4、L 4–5）`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
                 <span className="tier-levels">{` ${tierLevelsText(tier)}`}</span>
+              </span>
+            ) : null}
+            {session.networkHold !== undefined ? (
+              <span className="network-hold-badge" title={networkHoldTitle(session.networkHold)} data-testid="network-hold">
+                等待网络确认
               </span>
             ) : null}
             {quotaInfo ? (

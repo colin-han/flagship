@@ -6,6 +6,7 @@ import { PLUGIN_ID_RE } from '../shared/sessionPlugins'
 import { sanitizeEnvNameList } from '../shared/envNames'
 import { normalizeRecentCustomModels } from '../shared/modelName'
 import { normalizeModelProfiles } from '../shared/modelProfiles'
+import { normalizeSmartProfiles } from '../shared/smartProfiles'
 import { validateCustomProfile } from './session/modelProvider'
 import { writeFileAtomic } from './store/atomicFile'
 import { backupBeforeMigration, migrateSettingsRaw } from './migrations/modelProviderRename'
@@ -189,7 +190,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, modelProfiles } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -238,6 +239,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (autoRestartStaleSessions !== undefined && typeof autoRestartStaleSessions !== 'boolean') {
     throw new Error(`${file} 中 autoRestartStaleSessions 必须是布尔值`)
   }
+  for (const [key, v] of [['defaultModelProvider', defaultModelProvider], ['defaultModelProfile', defaultModelProfile]] as const) {
+    if (v !== undefined && (typeof v !== 'string' || v.trim() === '' || v.length > 100 || v.startsWith('@'))) throw new Error(`${file} 中 ${key} 必须是非空名称，且不能以 @ 开头`)
+  }
   if (defaultModel !== undefined && (typeof defaultModel !== 'string' || !MODEL_RE.test(defaultModel))) {
     throw new Error(`${file} 中 defaultModel 不是合法的模型名`)
   }
@@ -274,7 +278,14 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     modelProviders: parseModelProviders(modelProviders, file),
     sessionEnv: parseSessionEnv(sessionEnv, file),
     // 模型 Profile（TK-278）：加载时整体校验，不合法直接报错（配置损坏应让用户看到，而不是静默回退）
-    modelProfiles: modelProfiles === undefined ? undefined : normalizeModelProfiles(modelProfiles, `${file} 中 modelProfiles`)
+    modelProfiles: modelProfiles === undefined ? undefined : normalizeModelProfiles(modelProfiles, `${file} 中 modelProfiles`),
+    // 智能 Profile（TK-333）：映射目标必须是已有的静态 Profile
+    smartProfiles:
+      smartProfiles === undefined
+        ? undefined
+        : normalizeSmartProfiles(smartProfiles, new Set(Object.keys(modelProfiles === undefined ? {} : normalizeModelProfiles(modelProfiles, `${file} 中 modelProfiles`))), `${file} 中 smartProfiles`),
+    defaultModelProvider,
+    defaultModelProfile
   } as AppSettings
 }
 
@@ -414,6 +425,9 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   terminal: 'immediate',
   modelProviders: 'sessions',
   modelProfiles: 'sessions',
+  defaultModelProvider: 'sessions',
+  defaultModelProfile: 'sessions',
+  smartProfiles: 'sessions',
   // 登录 shell 环境与 sessionEnv 只在 app 启动时合并一次
   sessionEnv: 'restart-app'
 }
