@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeModelProfiles, resolveSessionRuntime, SLOT_TIER, slotTierLabel } from '../../src/shared/modelProfiles'
+import { normalizeModelProfiles, preflightProviders, resolveSessionRuntime, SLOT_TIER, slotTierLabel } from '../../src/shared/modelProfiles'
 import { workerTier } from '../../src/shared/dispatchRules'
 
 const PROFILES = {
@@ -48,6 +48,29 @@ describe('resolveSessionRuntime（TK-278 / TK-288）', () => {
     expect(r.model).toBe('sonnet')
     expect(r.modelProvider).toBe('claude-official')
     expect(r.fallback).toContain('Model Provider gone 不存在')
+  })
+})
+
+describe('preflightProviders（新建项目预检要探测的 modelProvider）', () => {
+  const providers = (projectProfile?: string, exists = (n: string): boolean => n === 'glm' || n === 'claude-official'): string[] =>
+    preflightProviders({ profiles: PROFILES, projectProfile, modelProviderExists: exists })
+
+  it('未选 Profile：六个槽位都回退，只探测 claude-official', () => {
+    expect(providers(undefined)).toEqual(['claude-official'])
+    expect(providers('不存在组')).toEqual(['claude-official'])
+  })
+
+  it('所选 Profile 的槽位混用两个 provider：去重，按槽位顺序', () => {
+    expect(providers('性能组')).toEqual(['claude-official', 'glm'])
+  })
+
+  it('所选 Profile 全部用第三方 provider：只探测它，不再要求 claude-official 可用', () => {
+    const allGlm = { 性能组: Object.fromEntries(Object.keys(PROFILES.性能组).map((s) => [s, { model: 'glm-5.3', modelProvider: 'glm' }])) } as never
+    expect(preflightProviders({ profiles: allGlm, projectProfile: '性能组', modelProviderExists: (n) => n === 'glm' })).toEqual(['glm'])
+  })
+
+  it('槽位引用的 provider 不存在：该槽位回退到 claude-official，也要探测', () => {
+    expect(providers('性能组', (n) => n === 'claude-official')).toEqual(['claude-official'])
   })
 })
 

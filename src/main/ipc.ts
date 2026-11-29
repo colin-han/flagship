@@ -138,7 +138,15 @@ const createProjectOpts = z
 const name = z.string().min(1).max(200)
 const branchName = z.string().min(1).max(200).refine((b) => !b.startsWith('-'), '分支名不能以 - 开头')
 const preflightRequest = z
-  .object({ repoPath: absPath, mainBranch: branchName, releaseBranch: z.string().trim().max(200).optional(), worktreeRoot: absPath, name: z.string().max(200).optional() })
+  .object({
+    repoPath: absPath,
+    mainBranch: branchName,
+    releaseBranch: z.string().trim().max(200).optional(),
+    worktreeRoot: absPath,
+    name: z.string().max(200).optional(),
+    // 模型 Profile 名最长 100（shared/modelProfiles 的 PROFILE_NAME_MAX）
+    modelProfile: z.string().trim().max(100).optional()
+  })
   .strict()
 const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(4), base: branchName.optional() }).strict()
 const text = z.string().min(1).max(MAX_TEXT)
