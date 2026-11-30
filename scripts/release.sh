@@ -18,6 +18,7 @@
 #   快进的前提：develop 是目标的祖先；develop 若在某个 worktree 检出，则该目录必须干净且没有 MERGE_HEAD。
 #   任一前提不满足就不动 develop，只输出提示（发布本身不受影响，脚本仍以 0 退出）。
 #   同步期间创建 <git 公共目录>/flagship-release.lock，reviewer 看到它应暂缓合并；退出时（trap）删除。
+#   app 正在写入 Artifact（<git 公共目录>/flagship-artifact.lock，TK-339）时先等它结束（最多 ARTIFACT_LOCK_WAIT 秒，默认 60），仍在则跳过同步。
 #   --no-sync-develop 跳过以上两步。
 # 脚本结束时输出机器可读行：FLAGSHIP_RELEASED=<版本>（本地发布已完成）、FLAGSHIP_DEVELOP_SYNC=synced|unsynced|skipped（及 _REASON）、
 #   FLAGSHIP_PUSH=pushed|skipped|failed（及 _REASON）、FLAGSHIP_PUSH_REMOTES=origin:pushed,github:failed（每个远端的结果，有推送时才输出）。
@@ -192,6 +193,18 @@ sync_develop() {
   fi
   LOCK_FILE="$(g rev-parse --path-format=absolute --git-common-dir)/flagship-release.lock"
   echo "$$" > "$LOCK_FILE"
+  # app 正在集成目录写入 Artifact（TK-339，flagship-artifact.lock）：先写发布锁、再等它结束（app 看到发布锁会让路），最多等 ARTIFACT_LOCK_WAIT 秒
+  local artifact_lock waited=0
+  artifact_lock="$(dirname "$LOCK_FILE")/flagship-artifact.lock"
+  while [ -e "$artifact_lock" ] && [ "$waited" -lt "${ARTIFACT_LOCK_WAIT:-60}" ]; do
+    sleep 1; waited=$((waited + 1))
+  done
+  if [ -e "$artifact_lock" ]; then
+    SYNC_STATE="unsynced"; SYNC_REASON="app 正在写入 Artifact（flagship-artifact.lock 超过 ${ARTIFACT_LOCK_WAIT:-60} 秒仍在），未快进到${label}"
+    info "提示：${SYNC_REASON}；稍后可执行 git -C <集成目录> merge --ff-only ${target}"
+    rm -f "$LOCK_FILE"; LOCK_FILE=""
+    return 0
+  fi
   wt="$(g worktree list --porcelain | awk '/^worktree /{p=substr($0,10)} /^branch refs\/heads\/develop$/{print p; exit}')"
   if [ -n "$wt" ]; then
     if [ -n "$(git -C "$wt" status --porcelain)" ] || git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
