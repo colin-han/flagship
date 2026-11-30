@@ -1,3 +1,5 @@
+import { registerArtifactTools } from './artifactTools'
+import type { ArtifactService } from '../artifacts/artifactService'
 import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
 import { attachmentSection } from '../../shared/attachments'
@@ -32,6 +34,8 @@ import type { Scheduler } from '../../shared/types'
 
 export interface ToolContext {
   project: ProjectConfig
+  /** Artifact（TK-339）；缺省时 artifact_* 工具报未配置 */
+  artifacts?: ArtifactService
   session: string
   /** role → 会话名 */
   sessionNames: Record<string, string>
@@ -171,6 +175,7 @@ export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），
 
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
+  registerArtifactTools(server, ctx)
 
   server.registerTool(
     'project_info',

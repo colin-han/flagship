@@ -384,6 +384,7 @@ export class ProjectLifecycleService {
     if (this.h.started.add(slug)) this.broadcastRunning()
     void this.h.restorePendingInjections(ctx)
     void this.h.smartNetwork.refresh() // 项目引用智能 Profile（TK-333）：确保在检测网络、必要时弹确认框
+    ctx.artifacts.start() // Artifact（TK-339）：轮询目录变化、每天 00:00 讨论入库（错过则补做）
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)
@@ -445,6 +446,7 @@ export class ProjectLifecycleService {
     if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
     ctx.pushListener = undefined
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
+    ctx.artifacts.stop()
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
   }
 

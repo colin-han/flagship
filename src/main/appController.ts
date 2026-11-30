@@ -1,3 +1,6 @@
+import type { ArtifactService } from './artifacts/artifactService'
+import type { ArtifactListItem } from '../shared/artifacts'
+import { artifactUrl } from './artifacts/protocol'
 import { cpus, loadavg } from 'node:os'
 import { stat } from 'node:fs/promises'
 import { watch } from 'node:fs'
@@ -484,6 +487,7 @@ export class AppController {
     if (!expected || !tokenMatches(expected, token)) return undefined
     return {
       project: ctx.cfg,
+      artifacts: ctx.artifacts,
       session,
       sessionNames: ctx.sessionNames,
       board: ctx.board,
@@ -657,6 +661,33 @@ export class AppController {
   dismissLoading(...a: Parameters<LoadingScreenService['dismissLoading']>): ReturnType<LoadingScreenService['dismissLoading']> { return this.loadingScreen.dismissLoading(...a) }
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
+  sendToArtifact(...a: Parameters<UserInputService['sendToArtifact']>): ReturnType<UserInputService['sendToArtifact']> { return this.userInput.sendToArtifact(...a) }
+  /** Artifact（TK-339）：本窗口项目的服务；没配置 Artifact 目录时 list 返回 null */
+  artifactsOf(windowId: WindowId): ArtifactService {
+    return this.requireBound(windowId).artifacts
+  }
+  async artifactList(windowId: WindowId): Promise<ArtifactListItem[] | null> {
+    const a = this.artifactsOf(windowId)
+    return a.enabled() ? a.list() : null
+  }
+  /** 用户在界面改名：直接由 app 提交 */
+  async artifactRename(windowId: WindowId, id: string, newPath: string): Promise<string> {
+    return (await this.artifactsOf(windowId).rename(id, newPath)).doc.id
+  }
+  async artifactPreviewUrl(windowId: WindowId, id: string): Promise<string> {
+    const ctx = this.requireBound(windowId)
+    const doc = await ctx.artifacts.find(id)
+    return artifactUrl(ctx.cfg.slug, doc.id, doc.folder ? doc.main.slice(doc.id.length + 1) : doc.main.slice(doc.main.lastIndexOf('/') + 1))
+  }
+  /** 预览协议：文档的资源目录（文件夹文档 = 文件夹；单文件文档 = 主文件所在目录）；项目 / 文档不存在返回 undefined */
+  async artifactBaseDir(slug: string, docId: string): Promise<string | undefined> {
+    const ctx = this.contexts.get(slug)
+    if (!ctx?.artifacts.enabled()) return undefined
+    const doc = await ctx.artifacts.find(docId).catch(() => undefined)
+    if (!doc) return undefined
+    const root = ctx.artifacts.root()
+    return doc.folder ? join(root, doc.id) : join(root, doc.main.includes('/') ? doc.main.slice(0, doc.main.lastIndexOf('/')) : '')
+  }
   sendToObject(...a: Parameters<UserInputService['sendToObject']>): ReturnType<UserInputService['sendToObject']> { return this.userInput.sendToObject(...a) }
   sendUserInput(...a: Parameters<UserInputService['sendUserInput']>): ReturnType<UserInputService['sendUserInput']> { return this.userInput.sendUserInput(...a) }
   logMisdirectCheck(...a: Parameters<UserInputService['logMisdirectCheck']>): ReturnType<UserInputService['logMisdirectCheck']> { return this.userInput.logMisdirectCheck(...a) }

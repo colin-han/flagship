@@ -124,6 +124,13 @@ export const IPC = {
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',
   networkHint: 'flagship:networkHint',
+  artifactList: 'flagship:artifactList',
+  artifactSearch: 'flagship:artifactSearch',
+  artifactGet: 'flagship:artifactGet',
+  artifactSend: 'flagship:artifactSend',
+  artifactPin: 'flagship:artifactPin',
+  artifactRename: 'flagship:artifactRename',
+  artifactPreviewUrl: 'flagship:artifactPreviewUrl',
   remoteSetRelay: 'flagship:remoteSetRelay',
   remoteSetAdminToken: 'flagship:remoteSetAdminToken',
   remotePair: 'flagship:remotePair',
@@ -182,6 +189,8 @@ export const IPC_PUSH = {
   remoteState: 'flagship:push:remoteState',
   /** 智能 Profile 的网络确认状态变化（TK-333）：确认框与设置页卡片刷新 */
   networkState: 'flagship:push:networkState',
+  /** Artifact 列表 / 内容 / 讨论变化（TK-339）：列表与打开的预览刷新 */
+  artifactsChanged: 'flagship:push:artifactsChanged',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',

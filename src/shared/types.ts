@@ -69,6 +69,8 @@ export interface ProjectConfig {
   archived?: boolean
   /** 引用的全局模型 Profile 名（TK-278）：缺省 = 不使用（所有会话按各自配置运行）；引用被删除时项目回退为不使用 */
   modelProfile?: string
+  /** Artifact 目录（TK-339 / D-64）：仓库内相对路径（如 docs/artifacts），以集成目录（检出主工作分支）中的文件为准；缺省 = 不启用 Artifact */
+  artifactDir?: string
   /** 下一个 worker 编号（D-56，TK-290）：只增不减，删除 worker 后不复用；存在即表示已完成编号迁移 */
   nextWorkerId?: number
   sessions: SessionConfig[]
