@@ -5,7 +5,7 @@ import { buildDockMenuTemplate, buildMenuTemplate, type MenuHandlers } from '../
 import { AUX_PREFIX } from '../../src/renderer/shortcuts'
 
 const noop = (): void => undefined
-const handlers: MenuHandlers = { onNewWindow: noop, onOpenCost: noop, onOpenOverview: noop, onOpenSettings: noop, onRestart: noop, onRestartSessions: noop, onShowShortcuts: noop, onStopProjectAndClose: noop, onOpenBackground: noop, onStopBackground: noop }
+const handlers: MenuHandlers = { onNewWindow: noop, onOpenCost: noop, onOpenOverview: noop, onOpenSettings: noop, onRestart: noop, onRestartSessions: noop, onShowShortcuts: noop, onCloseWindow: noop, onStopProjectAndClose: noop, onOpenBackground: noop, onStopBackground: noop }
 
 function accelerators(items: readonly MenuItemConstructorOptions[]): string[] {
   const out: string[] = []
@@ -57,6 +57,28 @@ describe('菜单 accelerator 与注册表一致', () => {
     ;(item?.click as () => void)()
     expect(shown).toBe(1)
   })
+})
+
+describe('⌘W 关闭窗口菜单项（TK-341）', () => {
+  for (const isMac of [true, false]) {
+    it(`${isMac ? 'macOS' : '其他平台'}：菜单里有「关闭窗口」⌘W，点击走 onCloseWindow（由主进程先问渲染进程）`, () => {
+      let closed = 0
+      const find = (items: readonly MenuItemConstructorOptions[]): MenuItemConstructorOptions | undefined => {
+        for (const it of items) {
+          if (it.id === 'closeWindow') return it
+          if (Array.isArray(it.submenu)) {
+            const r = find(it.submenu)
+            if (r) return r
+          }
+        }
+        return undefined
+      }
+      const item = find(buildMenuTemplate({ ...handlers, onCloseWindow: () => closed++ }, isMac))
+      expect(item?.accelerator).toBe('CmdOrCtrl+W')
+      ;(item?.click as () => void)()
+      expect(closed).toBe(1)
+    })
+  }
 })
 
 describe('「项目」菜单与 Dock 菜单（D-57）', () => {

@@ -96,6 +96,8 @@ export function App(): React.JSX.Element {
   const currentSlug = useStore((s) => s.currentSlug)
   // 全局设置页占满中栏与右栏（TK-327）：讨论 / 任务 / Git 与设置无关，隐藏后内容区放得下键值表格
   const settingsOpen = useStore((s) => s.settingsOpen)
+  // 详情面板钉住（分屏，TK-341）：打开了详情、钉住了、且中栏正在显示主入口 / 终端（设置、新建项目等覆盖页不分屏）
+  const split = useStore((s) => s.detailPinned && s.detailRef !== null && s.currentSlug !== null && !s.settingsOpen && !s.newProjectOpen && !s.projectSettingsOpen)
   const themeStyle = useMemo(() => {
     const cur = projects.find((p) => p.slug === currentSlug)
     return cur ? ({ '--project-color': themeColorOf(cur, projects) } as React.CSSProperties) : undefined
@@ -125,12 +127,21 @@ export function App(): React.JSX.Element {
       <div className="layout">
         <Sidebar />
         <main className="center">
-          <Center />
+          {split ? (
+            <div className="center-split" data-testid="center-split">
+              <div className="center-left" data-testid="center-left">
+                <Center />
+              </div>
+              <DetailDrawer placement="split" />
+            </div>
+          ) : (
+            <Center />
+          )}
         </main>
         {settingsOpen ? null : (
           <aside className="board-slot" data-testid="board-slot">
             <RightPanel />
-            <DetailDrawer />
+            {split ? null : <DetailDrawer />}
           </aside>
         )}
       </div>

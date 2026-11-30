@@ -37,6 +37,9 @@ function errMsg(e: unknown): string {
 
 /** windowId（webContents.id）→ 窗口；每个窗口至多绑定一个项目。 */
 const windows = new Map<number, BrowserWindow>()
+/** ⌘W 等待渲染进程回答的窗口（TK-341）：超时没回答（渲染进程卡死 / 未加载）就直接关窗口，保证 ⌘W 不会无响应 */
+const pendingCloseRequests = new Map<number, NodeJS.Timeout>()
+const CLOSE_REQUEST_TIMEOUT_MS = 1500
 /** 成本面板窗口（单例；不在 windows 里，所以不参与项目窗口的关闭 / 停 agent / 恢复逻辑）。 */
 /** 独立的辅助窗口（成本面板 / 总览）：同一个 renderer 包用 hash 区分，全局单实例，位置 / 大小单独持久化。 */
 const auxWindows = new Map<'cost' | 'overview', BrowserWindow>()
@@ -503,6 +506,13 @@ const windowHost: WindowHost = {
     else relaunchNow()
   },
   openPath: (path) => void shell.openPath(path),
+  closeReply: (id, handled) => {
+    const t = pendingCloseRequests.get(id)
+    if (t === undefined) return // 已超时由主进程关掉 / 没有进行中的请求
+    clearTimeout(t)
+    pendingCloseRequests.delete(id)
+    if (!handled) windowHost.closeWindow?.(id)
+  },
   closeWindow: (id) => {
     const win = windows.get(id)
     if (!win || win.isDestroyed()) return
@@ -699,6 +709,25 @@ if (settings) {
           const slug = id === undefined ? undefined : c.bindings.get(id)
           if (id === undefined || slug === undefined || !windows.has(id)) return
           void c.stopProjectAndClose(id, slug).catch((e: unknown) => c.reportAppError(`停止项目 ${slug} 失败：${errMsg(e)}`))
+        },
+        onCloseWindow: () => {
+          const win = BrowserWindow.getFocusedWindow() ?? windows.get(lastFocusedId ?? [...windows.keys()].at(-1) ?? -1)
+          if (!win || win.isDestroyed()) return
+          const id = win.webContents.id
+          // 成本面板 / 总览等非项目窗口：直接关
+          if (!windows.has(id) || c.bindings.get(id) === undefined) {
+            win.close()
+            return
+          }
+          if (pendingCloseRequests.has(id)) return // 上一次请求还在等回答
+          pendingCloseRequests.set(
+            id,
+            setTimeout(() => {
+              pendingCloseRequests.delete(id)
+              windowHost.closeWindow?.(id)
+            }, CLOSE_REQUEST_TIMEOUT_MS)
+          )
+          windowHost.send(id, IPC_PUSH.closeWindowRequest)
         },
         onOpenBackground: (slug) => void c.reopenProject(slug).catch((e: unknown) => c.reportAppError(`打开项目 ${slug} 失败：${errMsg(e)}`)),
         onStopBackground: (slug) => void c.stopProjectAndClose(undefined, slug).catch((e: unknown) => c.reportAppError(`停止项目 ${slug} 失败：${errMsg(e)}`)),

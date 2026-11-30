@@ -40,7 +40,9 @@ import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
   canDockBesideBoard,
+  isFocusInDrawer,
   loadDrawerRatio,
+  pinnedWidthLimit,
   ratioOfWidth,
   shouldCloseOnOutsideMouseDown,
   widthFromPointer,
@@ -59,7 +61,6 @@ import { NewMonitorForm, MonitorPanel } from './MonitorPanel'
 import { useMisdirectGuard } from '../misdirect'
 import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
-import { escFocusTarget, terminalFocusRef } from '../interventionLogic'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
 import { Who, useMentionDisplay, useOtherDisplayNames } from '../useNames'
@@ -862,8 +863,17 @@ function useAutoMarkRead(detailRef: string | null): void {
   }, [detailRef, unread, visible, reportError])
 }
 
-export function DetailDrawer(): React.JSX.Element | null {
+/**
+ * 详情面板。placement='float'：从右栏左侧浮动弹出（点击面板外收起）；placement='split'（钉住，TK-341）：与中栏左右并排（分屏），
+ * 不因点击面板外收起，Esc 只把焦点移回左栏。App 按 detailPinned 决定把它渲染在哪个位置。
+ */
+export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 'split' }): React.JSX.Element | null {
+  const split = placement === 'split'
   const detailRef = useStore((s) => s.detailRef)
+  const pinned = useStore((s) => s.detailPinned)
+  const setDetailPinned = useStore((s) => s.setDetailPinned)
+  const focusRequest = useStore((s) => s.focusRequest)
+  const clearFocus = useStore((s) => s.clearFocus)
   const discussions = useStore((s) => s.discussions)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
@@ -875,8 +885,8 @@ export function DetailDrawer(): React.JSX.Element | null {
   const [winWidth, setWinWidth] = useState<number>(() => window.innerWidth)
   // 中间区域宽度：够宽时面板贴着右栏左侧弹出（不遮挡右栏），宽度上限为中间区域宽度；否则退回覆盖方式。
   const [centerWidth, setCenterWidth] = useState<number>(Infinity)
-  const beside = canDockBesideBoard(centerWidth)
-  const limit = beside ? centerWidth : Infinity
+  const beside = !split && canDockBesideBoard(centerWidth)
+  const limit = split ? pinnedWidthLimit(centerWidth) : beside ? centerWidth : Infinity
   const width = widthFromRatio(ratio, winWidth, limit)
   const [resizing, setResizing] = useState(false)
   const resizingRef = useRef(false)
@@ -917,28 +927,28 @@ export function DetailDrawer(): React.JSX.Element | null {
     return () => ro.disconnect()
   }, [open])
 
-  // 点击面板外（mousedown）或按 Esc 收起
+  // 点击面板外（mousedown）或按 Esc 收起；分屏（钉住）时都不收起，Esc 只把焦点移回左栏（TK-341）
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent): void => {
+      if (split) return
       const t = e.target instanceof Element ? e.target : null
       if (shouldCloseOnOutsideMouseDown(t, resizingRef.current, beside)) closeDetail()
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || resizingRef.current) return
-      // 收起后的焦点去向（TK-322）：只有 Esc 这条路径处理，点击面板外不改变焦点
       const st = useStore.getState()
-      const target = escFocusTarget({ hasProject: st.currentSlug !== null, selected: st.selected, intervening: st.intervening, overlayOpen: st.settingsOpen || st.newProjectOpen || st.projectSettingsOpen })
-      closeDetail()
-      if (target === 'main-input') st.requestFocus('main')
-      else if (target === 'back-to-main') {
-        st.select('main')
-        st.requestFocus('main')
-      } else if (target === 'terminal' && st.selected !== 'main') st.requestFocus(terminalFocusRef(st.selected))
+      if (split) {
+        // 只在焦点位于面板内时接管 Esc（焦点在左栏时 Esc 照旧给主入口 / 终端）
+        if (isFocusInDrawer(document.activeElement)) st.focusPane('left')
+        return
+      }
+      // 收起后的焦点去向（TK-322）：只有 Esc 这条路径处理，点击面板外不改变焦点
+      st.closeDetailRestoringFocus()
     }
-    // 焦点在终端（xterm）里时，xterm 会吞掉 Esc keydown 并发给会话：捕获阶段先处理并拦下，Esc 只用来收起面板（不发给 claude）
+    // 焦点在终端（xterm）里时，xterm 会吞掉 Esc keydown 并发给会话：捕获阶段先处理并拦下，Esc 只用来收起面板（不发给 claude）；分屏时不拦
     const onKeyCapture = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || !(e.target instanceof Element) || e.target.closest('.xterm') === null) return
+      if (split || e.key !== 'Escape' || !(e.target instanceof Element) || e.target.closest('.xterm') === null) return
       e.stopPropagation()
       onKey(e)
     }
@@ -950,7 +960,18 @@ export function DetailDrawer(): React.JSX.Element | null {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('keydown', onKeyCapture, true)
     }
-  }, [open, closeDetail, beside])
+  }, [open, closeDetail, beside, split])
+
+  // ⌥⌘→ 请求聚焦本面板而面板里没有对应输入框（git / roadmap / worker 等详情）：把焦点放到面板本身，并清除请求
+  useEffect(() => {
+    if (!open || focusRequest?.ref !== detailRef) return
+    const frame = requestAnimationFrame(() => {
+      if (useStore.getState().focusRequest?.ref !== detailRef) return // 输入框已经接手
+      panelRef.current?.focus()
+      if (detailRef !== null) clearFocus(detailRef)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open, focusRequest, detailRef, clearFocus])
 
   const startResize = (e: React.MouseEvent): void => {
     e.preventDefault()
@@ -1039,7 +1060,7 @@ export function DetailDrawer(): React.JSX.Element | null {
   }
 
   return (
-    <div className={`drawer${beside ? ' drawer-beside' : ''}`} role="dialog" aria-label="详情" data-testid="detail-drawer" ref={panelRef} style={{ width }}>
+    <div className={`drawer${beside ? ' drawer-beside' : ''}${split ? ' drawer-pinned' : ''}`} role="dialog" aria-label="详情" data-testid="detail-drawer" data-pinned={split ? 'true' : 'false'} ref={panelRef} tabIndex={-1} style={{ width }}>
       <div
         className="drawer-resizer"
         role="separator"
@@ -1056,8 +1077,21 @@ export function DetailDrawer(): React.JSX.Element | null {
             📌 {pinTarget.pinned ? '取消 Pin' : 'Pin'}
           </button>
         ) : null}
-        <button type="button" aria-label="关闭" onClick={closeDetail}>
+        <button
+          type="button"
+          className={`drawer-pin${pinned ? ' on' : ''}`}
+          data-testid="drawer-pin"
+          aria-pressed={pinned}
+          aria-label={pinned ? '取消钉住详情面板' : '钉住详情面板'}
+          title={pinned ? '取消钉住：恢复浮动' : '钉住：与主入口 / 终端左右分屏，点击面板外不收起（⌥⌘← / ⌥⌘→ 切换焦点）'}
+          onClick={() => setDetailPinned(!pinned)}
+        >
+          ◫ {pinned ? '已钉住' : '钉住'}
+          {pinned ? <KbdHint keys={shortcutKeys('pinFocusLeft')} className="kbd-hint-inline" /> : null}
+        </button>
+        <button type="button" aria-label="关闭" title="关闭（Esc；⌘W 同时取消钉住）" onClick={closeDetail}>
           ✕
+          <KbdHint keys={shortcutKeys('closeDetailWindow')} className="kbd-hint-inline" />
         </button>
       </div>
       {content}

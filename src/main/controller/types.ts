@@ -90,6 +90,8 @@ export interface WindowHost {
   openLocalNetworkSettings?: () => void
   /** 新开一个窗口并直接进入新建项目表单（与 ⇧⌘N 相同，TK-299） */
   openNewProjectWindow?: () => void
+  /** 渲染进程回答「⌘W 关闭窗口」请求（TK-341）：handled=false 时关闭该窗口；true 表示渲染进程已处理 */
+  closeReply?: (windowId: number, handled: boolean) => void
   /** 关闭窗口（「停止项目并关闭窗口」在项目停止后关闭它的窗口，D-57） */
   closeWindow?: (windowId: number) => void
   /** 后台运行中（已启动、没有窗口）的项目变化（D-57）：main 据此更新 Dock 菜单与应用菜单 */

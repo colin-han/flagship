@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
+import { splitFocusDirection } from './drawerLogic'
 import { isRoadmapRef, ROADMAP_REF } from './components/labels'
 import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
 
@@ -32,6 +33,16 @@ export function useGlobalShortcuts(): void {
         if (slug !== undefined && slug !== state.currentSlug) void state.switchProject(slug)
         return
       }
+      const pane = splitFocusDirection(e, mac)
+      if (pane !== null) {
+        // ⌥⌘← / ⌥⌘→（TK-341）：分屏（详情面板钉住且已打开）时在两栏之间切换焦点；否则不处理
+        const st = useStore.getState()
+        if (st.currentSlug === null || !st.detailPinned || st.detailRef === null) return
+        e.preventDefault()
+        e.stopPropagation()
+        st.focusPane(pane)
+        return
+      }
       if (isRoadmapKey(e, mac)) {
         // ⇧⌘M：打开 / 关闭 Roadmap 面板（TK-183）
         e.preventDefault()
@@ -54,7 +65,7 @@ export function useGlobalShortcuts(): void {
       if (effect === null) return
       if (effect.kind === 'focusMain') {
         s.select('main')
-        s.closeDetail() // 主入口已有焦点时不会再触发 onFocus，这里显式收起详情面板（TK-196）
+        if (!s.detailPinned) s.closeDetail() // 主入口已有焦点时不会再触发 onFocus，这里显式收起详情面板（TK-196）；钉住（分屏）时面板保留
         s.requestFocus('main')
         return
       }

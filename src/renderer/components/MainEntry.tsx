@@ -952,7 +952,7 @@ export function MainEntry(): React.JSX.Element {
             onFocus={() => {
               // 主入口输入框一获得焦点（点击 / ⌘E / Tab / 程序化聚焦）就收起已打开的详情面板（TK-196）；用 getState 读取，不订阅 detailRef
               const st = useStore.getState()
-              if (shouldCloseDrawerOnMainFocus(st.detailRef)) st.closeDetail()
+              if (shouldCloseDrawerOnMainFocus(st.detailRef, st.detailPinned)) st.closeDetail()
             }}
             placeholder={composerPlaceholder(project?.name)}
             onPaste={(e) => {
