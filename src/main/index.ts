@@ -507,6 +507,11 @@ const windowHost: WindowHost = {
     else relaunchNow()
   },
   openPath: (path) => void shell.openPath(path),
+  openDocument: (path, reveal) => {
+    if (process.env.FLAGSHIP_E2E === '1') return
+    if (reveal) shell.showItemInFolder(path)
+    else void shell.openPath(path)
+  },
   closeReply: (id, handled) => {
     const t = pendingCloseRequests.get(id)
     if (t === undefined) return // 已超时由主进程关掉 / 没有进行中的请求

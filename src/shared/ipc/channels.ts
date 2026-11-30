@@ -125,6 +125,8 @@ export const IPC = {
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',
   networkHint: 'flagship:networkHint',
+  checkArtifactDir: 'flagship:checkArtifactDir',
+  artifactOpenExternal: 'flagship:artifactOpenExternal',
   artifactList: 'flagship:artifactList',
   artifactSearch: 'flagship:artifactSearch',
   artifactGet: 'flagship:artifactGet',

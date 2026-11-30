@@ -278,6 +278,10 @@ export interface FlagshipApi {
   /** 浏览器 online / offline 事件：提示主进程立即检测一次网络 */
   networkHint(reason: string): Promise<void>
   onNetworkState(cb: (s: NetworkStateView) => void): Unsubscribe
+  /** 项目设置保存 Artifact 目录前的校验（TK-340）：目录规范且已存在于集成目录返回 null，否则返回原因 */
+  checkArtifactDir(dir: string): Promise<string | null>
+  /** 用系统默认程序打开文档主文件（reveal=true 时在 Finder 中显示它）（TK-340） */
+  artifactOpenExternal(id: string, reveal: boolean): Promise<void>
   /** Artifact（TK-339）：本窗口项目的文档列表（Pin 在前、按更新时间）；项目没配置 Artifact 目录时返回 null */
   artifactList(): Promise<ArtifactListItem[] | null>
   /** 按标题与内容搜索文档（⌘P、列表搜索框） */

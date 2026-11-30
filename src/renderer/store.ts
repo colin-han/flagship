@@ -9,6 +9,7 @@ import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
 import type { SystemLoadInfo } from '@shared/types'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import type { BranchCompare, GitSnapshot } from '@shared/git'
+import type { ArtifactListItem } from '@shared/artifacts'
 import type { HeldMods } from './shortcuts'
 import { EMPTY_DETAIL_IMAGES, type DetailImages } from './detailAttachments'
 import { escFocusTarget, reduceIntervention, terminalFocusRef, type InterventionState } from './interventionLogic'
@@ -56,6 +57,14 @@ interface UiState {
   selected: Selected
   /** 详情抽屉当前展示的引用：讨论 `D-n`、任务 `TK-n`、Worker `session:<会话名>`。 */
   detailRef: string | null
+  /** Artifact 文档列表（TK-340）：项目没配置 Artifact 目录时为 null（界面不出现任何 Artifact 相关内容） */
+  artifacts: ArtifactListItem[] | null
+  /** Artifact 变化计数（TK-340）：docs = 内容 / 讨论有变化的文档 id（缺省 = 整体刷新）；打开的文档面板据此重新读取 */
+  artifactChange: { rev: number; docs?: string[] }
+  refreshArtifacts(): Promise<void>
+  /** 正在改名的文档 id（TK-340）：非空时显示改名对话框 */
+  artifactRenaming: string | null
+  openArtifactRename(id: string | null): void
   /** 详情面板钉住（分屏模式，TK-341）：钉住后面板与中栏左右并排，不因点击面板外收起；持久化，重启后恢复 */
   detailPinned: boolean
   /** 快捷键请求的聚焦（TK-154）：'main' 为主入口输入框，否则为详情引用（聚焦其回复 / 留言框）；输入框聚焦后清除。 */
@@ -264,6 +273,9 @@ export const useStore = create<UiState>((set, get) => {
     boardRev: 0,
     selected: 'main',
     detailRef: null,
+    artifacts: null,
+    artifactChange: { rev: 0 },
+    artifactRenaming: null,
     detailPinned: loadDrawerPinned({ getItem: (k) => localStorage.getItem(k) }), // 无 localStorage（单测环境 / 存储被禁）时 loadDrawerPinned 内部捕获并按未钉住处理
     focusRequest: null,
     shortcutsOpen: false,
@@ -400,14 +412,17 @@ export const useStore = create<UiState>((set, get) => {
       /** 本窗口的项目变化（含启动恢复、创建项目、切换项目）：换项目则重置视图并重新载入。 */
       const applyProject = (project: ProjectConfig): void => {
         const changed = get().currentSlug !== project.slug
+        const artifactDirChanged = !changed && get().projects.find((p) => p.slug === project.slug)?.artifactDir !== project.artifactDir
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], artifacts: null, newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
+        if (artifactDirChanged) void get().refreshArtifacts() // 项目设置里改了 Artifact 目录（TK-340）
         if (changed) {
           get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
           void loadProjectData()
+          void get().refreshArtifacts()
           // 通知点击新建的窗口：项目就绪后取走暂存的详情引用。
           void api
             .getPendingDetail()
@@ -418,7 +433,7 @@ export const useStore = create<UiState>((set, get) => {
       /** 本窗口的项目被关闭 / 归档 / 删除（TK-209）：回到"未打开项目"并清空该项目的视图数据。 */
       const applyClosed = (slug: string): void => {
         if (get().currentSlug !== slug) return
-        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
+        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], artifacts: null, sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
       }
       // 窗口（重新）加载：主进程按窗口记录的干预状态不持久化，这里先复位。
       api.setIntervention(null).catch(() => undefined)
@@ -457,6 +472,10 @@ export const useStore = create<UiState>((set, get) => {
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
         api.onOpenSearch(() => get().openSearch()),
+        api.onArtifactsChanged((c) => {
+          set((s) => ({ artifactChange: { rev: s.artifactChange.rev + 1, ...(c.docs ? { docs: c.docs } : {}) } }))
+          void get().refreshArtifacts()
+        }),
         // ⌘W（TK-341）：焦点在详情面板内 → 取消钉住并关闭面板、窗口不关；否则让主进程关窗口
         api.onCloseWindowRequest(() => {
           const inDrawer = get().detailRef !== null && isFocusInDrawer(document.activeElement)
@@ -702,6 +721,19 @@ export const useStore = create<UiState>((set, get) => {
         await get().refreshBoard()
       } catch (e) {
         get().reportError(`${pinned ? 'Pin' : '取消 Pin'} 失败（${id}）：${errMsg(e)}`)
+      }
+    },
+    openArtifactRename(id) {
+      set({ artifactRenaming: id })
+    },
+    async refreshArtifacts() {
+      const slug = get().currentSlug
+      if (slug === null) return
+      try {
+        const artifacts = await window.flagship.artifactList()
+        if (get().currentSlug === slug) set({ artifacts })
+      } catch (e) {
+        get().reportError(`加载 Artifact 列表失败：${errMsg(e)}`)
       }
     },
     async refreshBoard() {

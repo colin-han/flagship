@@ -62,6 +62,6 @@ describe('searchRows（TK-320）', () => {
   })
   it('⌘←/⌘→ 循环切页签', () => {
     expect(shiftTab('all', 1)).toBe('task')
-    expect(shiftTab('all', -1)).toBe('phase')
+    expect(shiftTab('all', -1)).toBe('artifact')
   })
 })

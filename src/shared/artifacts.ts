@@ -71,6 +71,9 @@ export interface ArtifactsChanged {
   docs?: string[]
 }
 
+/** 预览协议的 scheme（与 main/artifacts/protocol.ts 的 ARTIFACT_SCHEME 一致；renderer 不能 import main，这里复述） */
+export const ARTIFACT_PREVIEW_SCHEME = 'flagship-artifact'
+
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['md', 'html']
 export const DISCUSSION_SUFFIX = '.discussion.json'
 

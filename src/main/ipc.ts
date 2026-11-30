@@ -345,6 +345,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
   // Artifact（TK-339）
   const docId = z.string().min(1).max(1000)
+  handle(IPC.checkArtifactDir, (e, d: unknown) => c.checkArtifactDir(e.sender.id, parse(z.string().max(500), d, 'dir')))
+  handle(IPC.artifactOpenExternal, (e, id: unknown, reveal: unknown) => c.artifactOpenExternal(e.sender.id, parse(docId, id, 'id'), parse(z.boolean(), reveal, 'reveal')))
   handle(IPC.artifactList, (e) => c.artifactList(e.sender.id))
   handle(IPC.artifactSearch, (e, q: unknown) => c.artifactsOf(e.sender.id).search(parse(z.string().max(500), q, 'query')))
   handle(IPC.artifactGet, (e, id: unknown) => c.artifactsOf(e.sender.id).get(parse(docId, id, 'id')))

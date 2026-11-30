@@ -25,6 +25,7 @@ export function sourceOf(ctx: ProjectContext): SearchSource {
     listSchedulers: () => ctx.schedulers.list({ includeArchived: true }),
     listMonitors: () => ctx.monitors.list({ includeArchived: true }),
     monitorInstructions: async (name) => (await ctx.monitors.get(name)).instructions,
+    listArtifacts: async () => (await ctx.artifacts.scan()).map((d) => ({ id: d.id, title: d.title, main: d.main, mtime: d.mtime, text: d.text })),
     sessions: () => ctx.sessions.list(),
     onChange: (fn) => {
       ctx.events.on('event', fn)

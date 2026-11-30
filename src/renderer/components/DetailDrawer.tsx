@@ -18,6 +18,7 @@ import { DiscussionLog } from './DiscussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
+  artifactIdOfRef,
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
   MEMORY_REF_PREFIX,
@@ -26,6 +27,7 @@ import {
   NEW_WORKER_REF,
   WORKER_REF_PREFIX
 } from './labels'
+import { ArtifactDetail } from './ArtifactViews'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 import { MemoryPanel } from './MemoryPanel'
 import { RoadmapPanel } from './RoadmapPanel'
@@ -1003,6 +1005,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
   }
 
   const setDiscussionPinned = useStore((s) => s.setDiscussionPinned)
+  const artifacts = useStore((s) => s.artifacts)
   useAutoMarkRead(detailRef)
   if (detailRef === null) return null
   const pinTarget = detailKindOf(detailRef) === 'discussion' ? discussions.find((x) => x.id === detailRef) : undefined
@@ -1050,6 +1053,10 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     const sc = schedulers.find((x) => x.id === detailRef)
     title = sc ? `${sc.id} ${sc.title}` : detailRef
     content = sc ? <SchedulerDetail key={sc.id} sc={sc} /> : <div className="empty-hint">未找到该计划任务</div>
+  } else if (kind === 'artifact') {
+    const aid = artifactIdOfRef(detailRef) ?? ''
+    title = artifacts?.find((x) => x.id === aid)?.title ?? aid
+    content = <ArtifactDetail key={aid} id={aid} />
   } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? `${d.id} ${d.title}` : detailRef

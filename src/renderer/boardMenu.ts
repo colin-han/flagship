@@ -17,6 +17,8 @@ export type BoardMenuAction =
   /** 把一段文字引用进回复框 / 留言框（草稿里追加 `> ` 引用） */
   | { type: 'quote'; text: string }
   | { type: 'history' }
+  /** 文档行（TK-340）：Pin / 取消 Pin / 改名 / 在 Finder 中显示，由右栏组件自己处理 */
+  | { type: 'artifact'; id: string; op: 'pin' | 'unpin' | 'rename' | 'reveal' }
 
 export interface BoardMenuItem {
   key: string
@@ -100,5 +102,16 @@ export function phaseRowItems(phaseId: string, roadmapRef: string): BoardMenuIte
   return [
     { key: 'open', label: '打开 Roadmap', action: { type: 'open', ref: roadmapRef } },
     { key: 'copy-id', label: '拷贝编号', action: { type: 'copy', text: phaseId }, separator: true }
+  ]
+}
+
+/** 右栏文档行（TK-340）：打开、Pin / 取消 Pin、改名、在 Finder 中显示、拷贝路径。 */
+export function artifactRowItems(doc: { id: string; pinned: boolean }): BoardMenuItem[] {
+  return [
+    { key: 'open', label: '打开', action: { type: 'open', ref: `artifact:${doc.id}` } },
+    { key: 'pin', label: doc.pinned ? '取消 Pin' : 'Pin（置顶）', action: { type: 'artifact', id: doc.id, op: doc.pinned ? 'unpin' : 'pin' } },
+    { key: 'rename', label: '改名…', action: { type: 'artifact', id: doc.id, op: 'rename' } },
+    { key: 'reveal', label: '在 Finder 中显示', action: { type: 'artifact', id: doc.id, op: 'reveal' } },
+    { key: 'copy-path', label: '拷贝路径', action: { type: 'copy', text: doc.id }, separator: true }
   ]
 }

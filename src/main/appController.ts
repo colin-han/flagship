@@ -1,5 +1,5 @@
 import type { ArtifactService } from './artifacts/artifactService'
-import type { ArtifactListItem } from '../shared/artifacts'
+import { normalizeArtifactDir, type ArtifactListItem } from '../shared/artifacts'
 import { artifactUrl } from './artifacts/protocol'
 import { cpus, loadavg } from 'node:os'
 import { stat } from 'node:fs/promises'
@@ -665,6 +665,21 @@ export class AppController {
   /** Artifact（TK-339）：本窗口项目的服务；没配置 Artifact 目录时 list 返回 null */
   artifactsOf(windowId: WindowId): ArtifactService {
     return this.requireBound(windowId).artifacts
+  }
+  /** 项目设置保存 Artifact 目录前的校验（TK-340）：规范化 + 集成目录（repoPath）里已存在；返回 null = 通过，否则原因。 */
+  async checkArtifactDir(windowId: WindowId, dir: string): Promise<string | null> {
+    const r = normalizeArtifactDir(dir)
+    if ('error' in r) return r.error
+    const ctx = this.requireBound(windowId)
+    const st = await stat(join(ctx.cfg.repoPath, r.dir)).catch(() => undefined)
+    return st?.isDirectory() ? null : `集成目录里没有目录 ${r.dir}（请先在主工作分支创建该目录）`
+  }
+  async artifactOpenExternal(windowId: WindowId, id: string, reveal: boolean): Promise<void> {
+    const ctx = this.requireBound(windowId)
+    const dir = ctx.cfg.artifactDir
+    if (dir === undefined) throw new Error('项目没有配置 Artifact 目录')
+    const doc = await ctx.artifacts.find(id)
+    this.deps.host.openDocument?.(join(ctx.cfg.repoPath, dir, doc.main), reveal)
   }
   async artifactList(windowId: WindowId): Promise<ArtifactListItem[] | null> {
     const a = this.artifactsOf(windowId)

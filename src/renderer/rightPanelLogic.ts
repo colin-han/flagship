@@ -2,10 +2,10 @@ import type { Task } from '@shared/types'
 import { taskStage } from '@shared/release'
 import { sortOpenTasks } from './taskRowLogic'
 
-export type SectionKey = 'discussions' | 'tasks' | 'doneTasks' | 'pending' | 'archivedDiscussions' | 'git'
+export type SectionKey = 'discussions' | 'tasks' | 'doneTasks' | 'pending' | 'archivedDiscussions' | 'git' | 'artifacts'
 
 /** 默认折叠状态：已完成任务默认收起，其余分段默认展开。 */
-export const DEFAULT_COLLAPSED: Record<SectionKey, boolean> = { discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true }
+export const DEFAULT_COLLAPSED: Record<SectionKey, boolean> = { discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true, artifacts: false }
 
 /** 解析 localStorage 中保存的折叠状态；缺失 / 类型不对的字段回退默认值，损坏的 JSON 用默认值。 */
 export function parseCollapsed(raw: string | null): Record<SectionKey, boolean> {
@@ -15,7 +15,7 @@ export function parseCollapsed(raw: string | null): Record<SectionKey, boolean> 
     if (typeof p !== 'object' || p === null) return { ...DEFAULT_COLLAPSED }
     const o = p as Partial<Record<SectionKey, unknown>>
     const pick = (k: SectionKey): boolean => (typeof o[k] === 'boolean' ? o[k] : DEFAULT_COLLAPSED[k])
-    return { discussions: pick('discussions'), tasks: pick('tasks'), doneTasks: pick('doneTasks'), pending: pick('pending'), archivedDiscussions: pick('archivedDiscussions'), git: pick('git') }
+    return { discussions: pick('discussions'), tasks: pick('tasks'), doneTasks: pick('doneTasks'), pending: pick('pending'), archivedDiscussions: pick('archivedDiscussions'), git: pick('git'), artifacts: pick('artifacts') }
   } catch {
     return { ...DEFAULT_COLLAPSED }
   }
