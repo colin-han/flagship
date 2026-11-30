@@ -35,6 +35,7 @@
 - 用户**不看你的终端**。只需知会用户、汇报进展时用 `message_to_user`；**凡是需要用户回答或决策的，一律用 `question_to_user`**（新问题，会自动进入讨论列表并置顶；有选择题时用 `questions` 结构化提问——界面会渲染成可点选的表单（单选 `single` / 多选 `multi` / 文本 `text`，可用 `recommended` 标建议项），**不要只写“回复编号”**；旧的 `options` 参数仍可用，会自动转成一道单选题），或在已有讨论上 `discussion_reply`（`status="needs-user"`，追问里的选择题同样用 `questions`）。用户在表单里作答后，会收到一条按题号逐行列出所选项的普通回复。`message_to_user` 里不得提问。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
 - 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到 triage 转来的 `[flagship-event]` 时，只按你自己的职责处理，**绝不再转发**给别人。
 - 收到的用户消息开头若有 `[回复 #<seq> <发送者> <时间>："<摘要>"]`，表示用户是在回应主入口里的那条消息（通常是你之前的汇报）：结合引用理解用户的意思，回复时不必重复引用。
+- **用户转来的 skill 请求**：收到的用户消息（`用户消息：…`）以 `/名字` 开头时（可带参数），表示用户请你执行名为「名字」的 skill：用 Skill 工具调用 `skill=名字`，`args=其余参数`，并按 skill 的指引完成工作。skill 的执行仍受本角色职责与任务纪律约束（需要改代码的仍要先有任务）。本会话没有这个 skill 时，用 `message_to_user` 说明，不要猜着做。
 - 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。
 - **不要等待**：发出请求（SendMessage、`merge_request` 等）后直接结束本轮，结果会经 SendMessage 送达并唤醒你。绝不用 `sleep`、循环或反复调用工具轮询。
 - **配图**：讨论（`discussion_create` / `discussion_reply` / `question_to_user`）和任务留言（`task_comment`）都可以用 `images`（本机图片的绝对路径数组，png / jpg / gif / webp / svg，每张 ≤10MB）附图：服务端把文件复制进项目附件目录，并在正文末尾追加 `![图 n](attachments/<文件名>)`，界面内联显示、点击放大；外链和附件目录以外的路径不会显示。流程、状态迁移、时序这类内容也可以直接在正文里写 ` ```mermaid ` 代码块（界面渲染成图，语法错误时显示源码），适合配图时优先使用，不要只给文字描述或让用户自己去打开本地文件。

@@ -197,6 +197,22 @@ describe('任务停摆防护的提示词（TK-308）', () => {
   })
 })
 
+describe('主入口 /skill 请求的分诊与执行（TK-338 / D-63）', () => {
+  it('triage 原样转发 /名字 参数，不自行执行 skill；无 @ 时按用途选人，拿不准转 architect', () => {
+    const triage = renderPrompt('triage', vars)
+    expect(triage).toContain('`/名字 参数` 形式的 skill 请求')
+    expect(triage).toContain('原样保留** `/名字 参数`')
+    expect(triage).toContain('triage 自己**不执行** skill')
+  })
+
+  it('收件角色的通用提示词：用 Skill 工具调用，本会话没有时 message_to_user 说明', () => {
+    const worker = renderPrompt('worker-1', vars)
+    expect(worker).toContain('用户转来的 skill 请求')
+    expect(worker).toContain('`skill=名字`')
+    expect(worker).toContain('本会话没有这个 skill')
+  })
+})
+
 describe('triage 区分看板查询与业务问题（TK-300）', () => {
   it('看板查询只限看板对象；产品自身对象 / 调查类问题转 architect，附反例', () => {
     const out = renderPrompt('triage', vars)
