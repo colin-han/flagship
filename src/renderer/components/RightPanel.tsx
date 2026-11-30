@@ -5,6 +5,7 @@ import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
+import { ArtifactList } from './ArtifactViews'
 import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
 import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
@@ -334,6 +335,7 @@ export function RightPanel(): React.JSX.Element {
   const events = useStore((s) => s.events)
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
+  const artifacts = useStore((s) => s.artifacts)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const now = useNow()
   const gitSnapshot = useStore((s) => s.git.snapshot)
@@ -377,6 +379,11 @@ export function RightPanel(): React.JSX.Element {
           </div>
         ) : null}
       </Section>
+      {artifacts !== null ? (
+        <Section title="Artifact" total={artifacts.length} attention={0} collapsed={collapsed.artifacts} onToggle={() => toggle('artifacts')}>
+          <ArtifactList docs={artifacts} />
+        </Section>
+      ) : null}
       <Section
         title="任务"
         total={taskGroups.open.length + taskGroups.pending.length}

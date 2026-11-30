@@ -172,7 +172,7 @@ function MentionPicker({
           }}
           onMouseEnter={() => onHover(i)}
         >
-          {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? null : <span className={`dot dot-${c.status}`} />}
+          {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact' ? null : <span className={`dot dot-${c.status}`} />}
           <span className="mention-role">{c.display ?? c.role}</span>
           {c.ref && c.ref !== (c.display ?? c.role) ? <span className="worker-ref">({c.ref})</span> : null}
           {c.summary ? <span className="mention-summary">- {c.summary}</span> : null}
@@ -536,13 +536,14 @@ export function MainEntry(): React.JSX.Element {
   const discussions = useStore((s) => s.discussions)
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
+  const artifacts = useStore((s) => s.artifacts)
   const target: MentionObject | undefined = mainDraft.target
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases }, project?.sessions ?? []),
-    [sessions, project, monitors, schedulers, discussions, tasks, phases]
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases, ...(artifacts ? { artifacts } : {}) }, project?.sessions ?? []),
+    [sessions, project, monitors, schedulers, discussions, tasks, phases, artifacts]
   )
   // 已选定目标对象（一条消息只对应一个对象）：不能再 @ 会话，只能换选另一个对象
-  const matches = trigger ? filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase') : candidates, trigger.query) : []
+  const matches = trigger ? filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact') : candidates, trigger.query) : []
   const pickerOpen = trigger !== null
   // `/` skill 列表（TK-337）：输入框开头 / 行首输入 `/` 时弹出；没有匹配项时不拦截 Enter（按普通消息发送）
   const skillTrig: SkillTrigger | null = pickerDismissed || trigger !== null ? null : skillTrigger(draft, caret)
@@ -588,7 +589,7 @@ export function MainEntry(): React.JSX.Element {
   }
   const pick = (c: MentionCandidate): void => {
     if (!trigger || c.disabled) return
-    const kind = c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? c.kind : undefined
+    const kind = c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact' ? c.kind : undefined
     if (kind) {
       const r = removeMention(draft, caret, trigger)
       patchDraft(slug, { text: r.text, caret: r.caret, target: { kind, id: c.role, title: c.title ?? '' } })
@@ -818,8 +819,14 @@ export function MainEntry(): React.JSX.Element {
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
       if (target) {
         // 目标对象在本项目：直接投递到讨论 / 任务 / 阶段，不经 triage、不做防发错项目检查（TK-230）
-        await window.flagship.sendToObject(target.kind, target.id, text, attachments)
-        await useStore.getState().refreshBoard()
+        if (target.kind === 'artifact') {
+          // @文档：等同于在该文档的面板里发言（D-64）
+          await window.flagship.artifactSend(target.id, text, attachments)
+          await useStore.getState().refreshArtifacts()
+        } else {
+          await window.flagship.sendToObject(target.kind, target.id, text, attachments)
+          await useStore.getState().refreshBoard()
+        }
         for (const i of images) revokeUrl(i.url)
         clearDraft(slug)
         stickBottom.current = true

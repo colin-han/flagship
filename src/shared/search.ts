@@ -5,11 +5,11 @@
  */
 
 /** 「全部」页签下的分组顺序，也是页签顺序 */
-export const SEARCH_KINDS = ['task', 'discussion', 'agent', 'monitor', 'scheduler', 'phase'] as const
+export const SEARCH_KINDS = ['task', 'discussion', 'agent', 'monitor', 'scheduler', 'phase', 'artifact'] as const
 export const SEARCH_TABS = ['all', ...SEARCH_KINDS] as const
 export type SearchKind = (typeof SEARCH_KINDS)[number]
 export type SearchTab = (typeof SEARCH_TABS)[number]
-export const SEARCH_KIND_LABEL: Record<SearchTab, string> = { all: '全部', task: '任务', discussion: '讨论', agent: 'agent', monitor: 'Monitor', scheduler: 'scheduler', phase: '阶段' }
+export const SEARCH_KIND_LABEL: Record<SearchTab, string> = { all: '全部', task: '任务', discussion: '讨论', agent: 'agent', monitor: 'Monitor', scheduler: 'scheduler', phase: '阶段', artifact: '文档' }
 
 /** 「全部」页签下每组最多显示的条数 */
 export const GROUP_LIMIT = 5
@@ -99,8 +99,8 @@ export interface SearchResult {
   groups: SearchGroup[]
 }
 
-const ID_LETTER: Record<string, SearchKind> = { t: 'task', tk: 'task', d: 'discussion', w: 'agent', m: 'monitor', s: 'scheduler', p: 'phase' }
-const PREFIX_RE = /^\s*([tdwmsp]):\s*(.*)$/is
+const ID_LETTER: Record<string, SearchKind> = { t: 'task', tk: 'task', d: 'discussion', w: 'agent', m: 'monitor', s: 'scheduler', p: 'phase', a: 'artifact' }
+const PREFIX_RE = /^\s*([tdwmspa]):\s*(.*)$/is
 const ID_RE = /^\s*(tk|[stmwdp])-?(\d*)\s*$/i
 
 export interface ParsedQuery {

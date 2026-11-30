@@ -47,6 +47,13 @@ export function ProjectSettings(): React.JSX.Element | null {
     setSaving(true)
     setError(null)
     try {
+      if (change.artifactDir) {
+        const bad = await window.flagship.checkArtifactDir(change.artifactDir)
+        if (bad) {
+          setError(bad)
+          return
+        }
+      }
       const next = await window.flagship.updateProjectSettings(change)
       setForm(settingsFormOf(next))
       // 附加提示词变化：受影响的会话需重启才会读到新提示词
@@ -108,6 +115,11 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <span>发布分支（留空 = 与主工作分支相同）</span>
                 <ReleaseBranchSelect repoPath={project.repoPath} value={form.releaseBranch} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={saving} />
                 <Hint short="自动更新与发布脚本以它为准。" more="Git 状态段显示主工作分支与它的差异。" />
+              </label>
+              <label>
+                <span>Artifact 目录（仓库内相对路径，留空 = 关闭）</span>
+                <input value={form.artifactDir} onChange={(e) => patch({ artifactDir: e.target.value })} disabled={saving} placeholder="例如 docs/artifacts" data-testid="project-artifact-dir" />
+                <Hint short="该目录下的 md / html 文档出现在右栏「Artifact」，可预览、讨论、让 architect 修改。" more="目录必须已存在；修改直接提交到主工作分支，不走任务分支。详见 docs/requirements/artifacts.md。" />
               </label>
             </section>
           ) : null}

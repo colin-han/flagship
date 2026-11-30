@@ -195,3 +195,33 @@ export function agentDoc(sc: SessionConfig, sessionName: string, runtime: Sessio
     refs: [`session:${sessionName}`, terminalRef(sessionName)]
   }
 }
+
+/** 文档搜索的来源字段（ScannedDoc 的子集 + 是否 Pin）。 */
+export interface ArtifactSearchSource {
+  id: string
+  title: string
+  main: string
+  mtime: number
+  /** 搜索用纯文本 */
+  text: string
+}
+
+/** Artifact 文档（D-64）：标题 + 内容可搜，打开即详情面板 `artifact:<id>`。 */
+export function artifactDoc(a: ArtifactSearchSource): SearchDoc {
+  return {
+    kind: 'artifact',
+    key: a.id,
+    label: '文档',
+    title: a.title,
+    titleInitials: initialsOf(a.title),
+    name: a.id,
+    content: a.text,
+    contentLabel: '正文',
+    done: false,
+    updatedAt: new Date(a.mtime).toISOString(),
+    meta: [`路径：${a.id}`],
+    ...(preview(a.text) ? { preview: preview(a.text) } : {}),
+    actions: [{ type: 'detail', label: '打开文档', target: `artifact:${a.id}` }],
+    refs: [`artifact:${a.id}`]
+  }
+}

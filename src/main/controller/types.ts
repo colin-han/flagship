@@ -66,6 +66,8 @@ export interface WindowHost {
   focus: (windowId: number) => void
   /** 窗口是否仍然存在（未销毁） */
   exists: (windowId: number) => boolean
+  /** 用系统默认程序打开文档 / 在 Finder 中显示它（Artifact，TK-340；e2e 下不真打开） */
+  openDocument?: (path: string, reveal: boolean) => void
   /** 用系统文件管理器打开路径（日志目录） */
   openPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
