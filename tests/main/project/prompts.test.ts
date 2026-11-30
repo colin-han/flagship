@@ -859,12 +859,11 @@ describe('项目级附加提示词 (TK-44)', () => {
     expect(ui).not.toContain('REVIEWER-RULE')
   })
 
-  it('说明文字：冲突时以本节为准，但 push / --no-verify / 破坏性操作的禁止项不可覆盖', () => {
+  it('说明文字：冲突时以本节为准，但 --no-verify / 破坏性操作的禁止项不可覆盖；推送由本节约定决定', () => {
     const out = renderPrompt('reviewer', withExtra)
     expect(out).toContain('与上文通用规则冲突时以本节为准')
-    expect(out).toContain('永不 push')
-    expect(out).toContain('scripts/release.sh')
-    expect(out).toContain('不要自行执行 `git push`')
+    expect(out).toContain('推送是否允许由本节约定决定')
+    expect(out).not.toContain('永不 push')
     expect(out).toContain('--no-verify')
     expect(out).toContain('不做破坏性操作')
   })

@@ -128,7 +128,7 @@ export function projectSection(role: string, vars: Pick<PromptVars, 'extraPrompt
   if (!EXTRA_GROUP_KEYS.includes(role)) add(`角色 \`${role}\``, extra[role])
   if (parts.length === 0) return ''
   const body = parts.map(([title, text]) => `### ${title}\n\n${text}\n`).join('\n')
-  return `\n## 本项目约定（优先于上文的通用规则）\n\n以下是本项目的专属约定。**与上文通用规则冲突时以本节为准**；但 git 纪律中的禁止项——永不 push、禁止 \`--no-verify\`、不做破坏性操作（\`reset --hard\`、\`push --force\`、删除他人分支等）——不可被本节覆盖。\n\n${body}`
+  return `\n## 本项目约定（优先于上文的通用规则）\n\n以下是本项目的专属约定。**与上文通用规则冲突时以本节为准**；但 git 纪律中的禁止项——禁止 \`--no-verify\`、不做破坏性操作（\`reset --hard\`、\`push --force\`、删除他人分支等）——不可被本节覆盖；推送是否允许由本节约定决定。\n\n${body}`
 }
 
 /** 提示词末尾的"你的 memory"：让该角色的持久性指令进入系统上下文（用户内容里的 `{{` 会被打散）。 */
