@@ -20,7 +20,7 @@ const good: PreflightFacts = {
   gitignoreText: '.env.local\n',
   hasClaudeMd: true,
   usedBy: [],
-  claude: { available: true, loggedIn: true }
+  claude: { available: true, providers: [{ name: 'claude-official', ok: true }] }
 }
 const byId = (f: PreflightFacts, i: PreflightInput = input): Record<string, ReturnType<typeof evaluatePreflight>[number]> =>
   Object.fromEntries(evaluatePreflight(f, i).map((x) => [x.id, x]))
@@ -89,9 +89,28 @@ describe('evaluatePreflight', () => {
     expect(d.title).toContain('X')
   })
 
-  it('claude 不可用 / 未登录：✗', () => {
-    expect(byId({ ...good, claude: { available: false } }).claude).toMatchObject({ level: 'error' })
-    expect(byId({ ...good, claude: { available: true, loggedIn: false } }).claude).toMatchObject({ level: 'error' })
+  it('claude 不可用 / 凭据无效：✗', () => {
+    expect(byId({ ...good, claude: { available: false } }).claude).toMatchObject({ level: 'error', title: '找不到 claude CLI' })
+    const bad = byId({ ...good, claude: { available: true, providers: [{ name: 'glm', ok: false, detail: '退出码 1：403 Request not allowed' }] } }).claude
+    expect(bad).toMatchObject({ level: 'error' })
+    expect(bad.title).toContain('glm')
+    expect(bad.detail).toContain('退出码 1：403 Request not allowed')
+  })
+
+  it('claude 按 Profile 实际用到的 provider 逐个探测：全部有效 ✓ 并列出 provider；只探测 GLM 时不要求 claude-official', () => {
+    expect(byId({ ...good, claude: { available: true, providers: [{ name: 'glm', ok: true }] } }).claude).toMatchObject({ level: 'ok' })
+    expect(byId({ ...good, claude: { available: true, providers: [{ name: 'glm', ok: true }] } }).claude.title).toContain('glm')
+    expect(byId({ ...good, claude: { available: true, providers: [{ name: 'claude-official', ok: true }, { name: 'glm', ok: true }] } }).claude).toMatchObject({ level: 'ok' })
+    // 多个 provider 里有一个无效：✗，只列无效的那个及原因
+    const mixed = byId({ ...good, claude: { available: true, providers: [{ name: 'claude-official', ok: false, detail: '退出码 1：Invalid API key' }, { name: 'glm', ok: true }] } }).claude
+    expect(mixed).toMatchObject({ level: 'error' })
+    expect(mixed.title).toContain('claude-official')
+    expect(mixed.title).not.toContain('glm')
+    expect(mixed.detail).toContain('Invalid API key')
+  })
+
+  it('claude 可用但没有按 provider 探测的结果：✓ 只说 CLI 可用', () => {
+    expect(byId({ ...good, claude: { available: true, providers: [] } }).claude).toMatchObject({ level: 'ok', title: 'claude CLI 可用' })
   })
 
   it('"没有 develop、没有 CLAUDE.md、.gitignore 不完整"的仓库：三项都列出且都可修复', () => {

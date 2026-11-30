@@ -11,7 +11,8 @@ import {
   type PreflightFacts,
   type PreflightFixId,
   type PreflightInput,
-  type PreflightItem
+  type PreflightItem,
+  type PreflightProviderProbe
 } from '../../shared/projectPreflight'
 import { createBranch } from '../git/gitService'
 
@@ -40,10 +41,37 @@ export function relativeInside(repoRoot: string, dir: string): string | undefine
 export interface PreflightDeps {
   /** 已存在项目里使用同一仓库路径的（排除自己） */
   usedBy: (repoPath: string) => Promise<Array<{ slug: string; name: string }>>
-  /** claude CLI 是否可用 / 已登录（调用方可缓存） */
+  /** claude CLI 是否可用 / 各 modelProvider 的凭据是否有效（调用方可缓存） */
   claude: () => Promise<PreflightFacts['claude']>
   /** 只读检查仓库是否已被 Claude Code 信任，不信任时抛错（错误信息即修复提示）；不提供则不检查 */
   trust?: (repoRoot: string) => Promise<void>
+}
+
+export type { PreflightProviderProbe as ProviderProbe }
+
+/** 凭据探测会发一次真实请求：同一 provider 的结果缓存 5 分钟，输入路径时反复预检不重复探测。 */
+const PROBE_CACHE_MS = 5 * 60_000
+
+/**
+ * 按 modelProvider 逐个探测凭据（并发，保留顺序）。`probe` 抛错（如找不到 claude 可执行文件）原样抛出，
+ * 由 collectFacts 记为"claude CLI 不可用"；返回 ok: false 才是该 provider 的凭据无效。
+ */
+export async function probeProviders(
+  providers: string[],
+  probe: (name: string) => Promise<{ ok: boolean; detail?: string }>,
+  cache: Map<string, { at: number; value: PreflightProviderProbe }> = new Map(),
+  now: () => number = Date.now
+): Promise<PreflightProviderProbe[]> {
+  return Promise.all(
+    providers.map(async (name) => {
+      const c = cache.get(name)
+      if (c && now() - c.at < PROBE_CACHE_MS) return c.value
+      const r = await probe(name)
+      const value: PreflightProviderProbe = { name, ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) }
+      cache.set(name, { at: now(), value })
+      return value
+    })
+  )
 }
 
 /** 只读收集事实；任何一步失败都按"不满足"处理，不抛错。 */

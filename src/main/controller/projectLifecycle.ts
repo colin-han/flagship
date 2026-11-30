@@ -4,9 +4,11 @@ import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '.
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
-import { applyFixes, runPreflight, type PreflightDeps } from '../project/preflight'
+import { applyFixes, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
-import type { PreflightItem } from '../../shared/projectPreflight'
+import { resolveProfile } from '../session/modelProvider'
+import { preflightProviders } from '../../shared/modelProfiles'
+import type { PreflightItem, PreflightProviderProbe } from '../../shared/projectPreflight'
 import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
@@ -32,9 +34,9 @@ export class ProjectLifecycleService {
     return this.h.store.list()
   }
 
-  private claudeCache: { at: number; value: { available: boolean; loggedIn?: boolean; detail?: string } } | undefined
+  private readonly probeCache = new Map<string, { at: number; value: PreflightProviderProbe }>()
 
-  private preflightDeps(repoPath: string): PreflightDeps {
+  private preflightDeps(repoPath: string, modelProfile: string | undefined): PreflightDeps {
     return {
       usedBy: async () => {
         const real = await fs.realpath(repoPath).catch(() => repoPath)
@@ -46,31 +48,34 @@ export class ProjectLifecycleService {
       },
       // 与创建项目时同一个只读检查（TK-248）：提前提示，避免点了创建才报"尚未被信任"
       trust: (dir) => (this.h.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(dir),
-      // claude 探测会发一次真实请求：缓存 5 分钟，输入路径时反复预检不重复探测。
+      // 凭据探测会发一次真实请求：按 provider 缓存 5 分钟，输入路径时反复预检不重复探测。
+      // 探测的是所选模型 Profile 六个槽位实际会用到的 modelProvider（回退的槽位算 claude-official），与创建后各会话一致；
+      // 以前写死 claude-official，用第三方 provider（如 GLM）且没有官方登录的用户永远通不过预检、无法创建项目。
       claude: async () => {
-        const c = this.claudeCache
-        if (c && Date.now() - c.at < 5 * 60_000) return c.value
-        let value: { available: boolean; loggedIn?: boolean; detail?: string }
-        try {
-          const r = await this.h.probeProfile('claude-official')
-          value = { available: true, loggedIn: r.ok, ...(r.detail ? { detail: r.detail } : {}) }
-        } catch (e) {
-          value = { available: false, detail: errMsg(e) }
-        }
-        this.claudeCache = { at: Date.now(), value }
-        return value
+        const providers = preflightProviders({
+          profiles: this.h.deps.settings.modelProfiles,
+          projectProfile: modelProfile,
+          modelProviderExists: (name) => {
+            try {
+              return resolveProfile(name) !== undefined
+            } catch {
+              return false
+            }
+          }
+        })
+        return { available: true, providers: await probeProviders(providers, (name) => this.h.probeProfile(name), this.probeCache) }
       }
     }
   }
 
   /** 新建项目预检（只读）。 */
   projectPreflight(req: PreflightRequest): Promise<PreflightItem[]> {
-    return runPreflight(req, this.preflightDeps(req.repoPath))
+    return runPreflight(req, this.preflightDeps(req.repoPath, req.modelProfile))
   }
 
   /** 执行用户勾选的修复；不提交、不推送。 */
   projectApplyFixes(req: ApplyFixesRequest): Promise<string[]> {
-    return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, this.preflightDeps(req.repoPath))
+    return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, this.preflightDeps(req.repoPath, req.modelProfile))
   }
 
   defaultWorktreeRoot(repo: string): string {
