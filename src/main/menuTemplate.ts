@@ -22,6 +22,8 @@ export interface MenuHandlers {
   onRestart: () => void
   onRestartSessions: () => void
   onShowShortcuts: () => void
+  /** ⌘W / 菜单「关闭窗口」：应用窗口先问渲染进程（详情面板有焦点时由它取消钉住并关闭面板），否则关窗口（TK-341） */
+  onCloseWindow: () => void
 }
 
 /** 菜单项的 accelerator 取自快捷键注册表（TK-170），保证列表与菜单一致。 */
@@ -51,6 +53,7 @@ export function buildDockMenuTemplate(opts: MenuHandlers, background: readonly B
 /** 应用菜单模板（纯数据，便于测试）：文件 / 项目 / 会话 / 编辑 / 视图 / 窗口 / 帮助。 */
 export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background: readonly BackgroundProject[] = []): MenuItemConstructorOptions[] {
   const bg = backgroundItems(opts, background)
+  const closeItem: MenuItemConstructorOptions = { id: 'closeWindow', label: '关闭窗口', accelerator: accel('closeWindow'), click: () => opts.onCloseWindow() }
   return [
     ...(isMac
       ? [
@@ -79,7 +82,7 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
         { label: '新建窗口', accelerator: accel('newWindow'), click: () => opts.onNewWindow() },
         ...(isMac ? [] : [{ label: '设置…', accelerator: accel('settings'), click: () => opts.onOpenSettings() }, { label: '重启 Flagship', click: () => opts.onRestart() }]),
         { type: 'separator' },
-        isMac ? { role: 'close' } : { role: 'quit' }
+        isMac ? closeItem : { role: 'quit' }
       ]
     },
     {
@@ -101,7 +104,7 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
         { type: 'separator' },
         { role: 'minimize' },
         { role: 'zoom' },
-        ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [{ role: 'close' as const }])
+        ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [closeItem])
       ]
     },
     { role: 'help', label: '帮助', submenu: [{ label: '键盘快捷键', accelerator: accel('showShortcuts'), click: () => opts.onShowShortcuts() }] }

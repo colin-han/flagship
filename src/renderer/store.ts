@@ -11,13 +11,14 @@ import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, 
 import type { BranchCompare, GitSnapshot } from '@shared/git'
 import type { HeldMods } from './shortcuts'
 import { EMPTY_DETAIL_IMAGES, type DetailImages } from './detailAttachments'
-import { reduceIntervention, type InterventionState } from './interventionLogic'
+import { escFocusTarget, reduceIntervention, terminalFocusRef, type InterventionState } from './interventionLogic'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { loadSeen, saveSeen, seenKey } from './commentLogic'
 import { applyStartupIntent } from './newProjectLogic'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 import { terminalRef, type SearchTab } from '@shared/search'
+import { DRAWER_PINNED_KEY, isFocusInDrawer, loadDrawerPinned } from './drawerLogic'
 
 /** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
 const RECENT_REF_RE = /^(?:(?:TK|D|S|P)-\d+|session:.+|monitor:.+)$/
@@ -55,6 +56,8 @@ interface UiState {
   selected: Selected
   /** 详情抽屉当前展示的引用：讨论 `D-n`、任务 `TK-n`、Worker `session:<会话名>`。 */
   detailRef: string | null
+  /** 详情面板钉住（分屏模式，TK-341）：钉住后面板与中栏左右并排，不因点击面板外收起；持久化，重启后恢复 */
+  detailPinned: boolean
   /** 快捷键请求的聚焦（TK-154）：'main' 为主入口输入框，否则为详情引用（聚焦其回复 / 留言框）；输入框聚焦后清除。 */
   focusRequest: { ref: string; seq: number } | null
   /** 快捷键列表弹层是否打开（TK-170） */
@@ -143,6 +146,11 @@ interface UiState {
   select(selected: Selected): void
   openDetail(ref: string): void
   closeDetail(): void
+  setDetailPinned(on: boolean): void
+  /** 关闭详情面板并取消钉住，按 Esc 的规则把焦点放回（主入口输入框 / 干预中的终端 / 只读终端回主入口；TK-322、TK-341 的 ⌘W） */
+  closeDetailRestoringFocus(): void
+  /** 分屏模式下把焦点移到左栏（主入口输入框 / 终端）或右栏（详情面板），TK-341 */
+  focusPane(side: 'left' | 'right'): void
   /** 请求聚焦输入框（'main' 或详情引用）；对应输入框挂载 / 变化后会聚焦并调用 {@link clearFocus}。 */
   requestFocus(ref: string): void
   clearFocus(ref: string): void
@@ -256,6 +264,7 @@ export const useStore = create<UiState>((set, get) => {
     boardRev: 0,
     selected: 'main',
     detailRef: null,
+    detailPinned: loadDrawerPinned({ getItem: (k) => localStorage.getItem(k) }), // 无 localStorage（单测环境 / 存储被禁）时 loadDrawerPinned 内部捕获并按未钉住处理
     focusRequest: null,
     shortcutsOpen: false,
     closeShortcuts() {
@@ -448,6 +457,12 @@ export const useStore = create<UiState>((set, get) => {
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
         api.onOpenSearch(() => get().openSearch()),
+        // ⌘W（TK-341）：焦点在详情面板内 → 取消钉住并关闭面板、窗口不关；否则让主进程关窗口
+        api.onCloseWindowRequest(() => {
+          const inDrawer = get().detailRef !== null && isFocusInDrawer(document.activeElement)
+          if (inDrawer) get().closeDetailRestoringFocus()
+          void api.windowCloseReply(inDrawer)
+        }),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
@@ -579,6 +594,33 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeDetail() {
       set({ detailRef: null })
+    },
+    setDetailPinned(on) {
+      set({ detailPinned: on })
+      try {
+        if (on) localStorage.setItem(DRAWER_PINNED_KEY, '1')
+        else localStorage.removeItem(DRAWER_PINNED_KEY)
+      } catch {
+        /* 存储不可用：本次会话内有效 */
+      }
+    },
+    closeDetailRestoringFocus() {
+      const st = get()
+      const target = escFocusTarget({ hasProject: st.currentSlug !== null, selected: st.selected, intervening: st.intervening, overlayOpen: st.settingsOpen || st.newProjectOpen || st.projectSettingsOpen })
+      st.setDetailPinned(false)
+      st.closeDetail()
+      if (target === 'main-input') st.requestFocus('main')
+      else if (target === 'back-to-main') {
+        st.select('main')
+        st.requestFocus('main')
+      } else if (target === 'terminal' && st.selected !== 'main') st.requestFocus(terminalFocusRef(st.selected))
+    },
+    focusPane(side) {
+      const st = get()
+      if (side === 'left') {
+        if (st.selected === 'main') st.requestFocus('main')
+        else st.requestFocus(terminalFocusRef(st.selected))
+      } else if (st.detailRef !== null) st.requestFocus(st.detailRef)
     },
     requestFocus(ref) {
       set((s) => ({ focusRequest: { ref, seq: (s.focusRequest?.seq ?? 0) + 1 } }))

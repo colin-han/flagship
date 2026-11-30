@@ -11,6 +11,12 @@ import {
   loadDrawerRatio,
   parseStoredRatio,
   shouldCloseDrawerOnMainFocus,
+  DRAWER_PINNED_KEY,
+  isFocusInDrawer,
+  loadDrawerPinned,
+  pinnedWidthLimit,
+  PIN_LEFT_MIN_WIDTH,
+  splitFocusDirection,
   parseStoredWidth,
   ratioOfWidth,
   widthFromRatio,
@@ -182,5 +188,45 @@ describe('shouldCloseDrawerOnMainFocus（TK-196）', () => {
   })
   it('面板没开：什么都不做', () => {
     expect(shouldCloseDrawerOnMainFocus(null)).toBe(false)
+  })
+})
+
+describe('钉住（分屏）相关（TK-341）', () => {
+  it('钉住时主入口输入框获得焦点不关闭面板', () => {
+    expect(shouldCloseDrawerOnMainFocus('D-1', true)).toBe(false)
+    expect(shouldCloseDrawerOnMainFocus('D-1', false)).toBe(true)
+  })
+  it('loadDrawerPinned：只有存了 1 才算钉住；存储抛错按未钉住', () => {
+    expect(loadDrawerPinned({ getItem: (k) => (k === DRAWER_PINNED_KEY ? '1' : null) })).toBe(true)
+    expect(loadDrawerPinned({ getItem: () => null })).toBe(false)
+    expect(loadDrawerPinned({ getItem: () => '0' })).toBe(false)
+    expect(
+      loadDrawerPinned({
+        getItem: () => {
+          throw new Error('denied')
+        }
+      })
+    ).toBe(false)
+  })
+  it('pinnedWidthLimit：中间区域宽度减去左栏最小宽度；还没量出来时不限制', () => {
+    expect(pinnedWidthLimit(1000)).toBe(1000 - PIN_LEFT_MIN_WIDTH)
+    expect(pinnedWidthLimit(Infinity)).toBe(Infinity)
+    expect(pinnedWidthLimit(Number.NaN)).toBe(Infinity)
+  })
+  it('splitFocusDirection：mac 上 ⌥⌘←/→；带 ⇧ / ⌃ 或缺修饰键不算', () => {
+    const k = (key: string, o: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({ key, metaKey: true, ctrlKey: false, altKey: true, shiftKey: false, ...o })
+    expect(splitFocusDirection(k('ArrowLeft'), true)).toBe('left')
+    expect(splitFocusDirection(k('ArrowRight'), true)).toBe('right')
+    expect(splitFocusDirection(k('ArrowLeft', { shiftKey: true }), true)).toBeNull()
+    expect(splitFocusDirection(k('ArrowLeft', { altKey: false }), true)).toBeNull()
+    expect(splitFocusDirection(k('ArrowLeft', { metaKey: false }), true)).toBeNull()
+    expect(splitFocusDirection(k('ArrowLeft', { ctrlKey: true }), true)).toBeNull()
+    expect(splitFocusDirection(k('ArrowUp'), true)).toBeNull()
+    expect(splitFocusDirection(k('ArrowRight', { metaKey: false, ctrlKey: true }), false)).toBe('right')
+  })
+  it('isFocusInDrawer：焦点元素在 .drawer 内才算', () => {
+    expect(isFocusInDrawer(null)).toBe(false)
+    expect(isFocusInDrawer({ closest: (sel: string) => (sel === '.drawer' ? {} : null) })).toBe(true)
+    expect(isFocusInDrawer({ closest: () => null })).toBe(false)
   })
 })

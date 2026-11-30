@@ -266,6 +266,8 @@ export interface FlagshipApi {
   networkState(): Promise<NetworkStateView>
   /** 主入口 `/` 的可用 skill 列表（TK-337）：项目级 / 用户级 / .agents / 启用的插件；结果在 main 缓存约 30 秒 */
   listSkills(slug: string): Promise<SkillEntry[]>
+  /** 回答 onCloseWindowRequest：handled=true 表示渲染进程已处理（窗口不关）；false 则主进程关闭窗口 */
+  windowCloseReply(handled: boolean): Promise<void>
   /** 打开系统设置的「本地网络」隐私页（TK-334） */
   openLocalNetworkSettings(): Promise<void>
   /** 确认某个智能 Profile 在当前网络使用 staticProfile（没有映射 / 改选时保存映射），恢复暂停的会话 */
@@ -346,6 +348,8 @@ export interface FlagshipApi {
   /** 菜单 / 按键 ⌘/：显示 / 关闭快捷键列表 */
   onToggleShortcuts(cb: () => void): Unsubscribe
   onOpenSearch(cb: () => void): Unsubscribe
+  /** 主进程请求关闭本窗口（⌘W）：渲染进程决定自己处理（关详情面板）还是让主进程关窗口，必须用 windowCloseReply 回答（TK-341） */
+  onCloseWindowRequest(cb: () => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
   onSessions(cb: (sessions: SessionRuntime[]) => void): Unsubscribe
   onEvent(cb: (event: FlagshipEvent) => void): Unsubscribe

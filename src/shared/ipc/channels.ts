@@ -121,6 +121,7 @@ export const IPC = {
   networkState: 'flagship:networkState',
   openLocalNetworkSettings: 'flagship:openLocalNetworkSettings',
   listSkills: 'flagship:listSkills',
+  windowCloseReply: 'flagship:windowCloseReply',
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',
   networkHint: 'flagship:networkHint',
@@ -201,5 +202,7 @@ export const IPC_PUSH = {
   toggleShortcuts: 'flagship:push:toggleShortcuts',
   /** ⌘P 全局搜索（TK-320）：主进程拦截按键后通知窗口打开搜索浮层 */
   openSearch: 'flagship:push:openSearch',
+  /** ⌘W / 菜单「关闭窗口」：主进程问渲染进程是否由它处理（TK-341），渲染进程用 windowCloseReply 回答 */
+  closeWindowRequest: 'flagship:push:closeWindowRequest',
   loadingStage: 'flagship:push:loadingStage'
 } as const
