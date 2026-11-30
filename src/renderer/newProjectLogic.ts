@@ -3,7 +3,7 @@ import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
 import { isThemeColor } from '@shared/projectTheme'
 import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibernate'
-import type { CreateProjectResult } from '@shared/ipc'
+import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
 import { parseKeywordText } from '@shared/crossProject'
@@ -225,12 +225,21 @@ export function applyStartupIntent(hash: string, hasProject: boolean, openNewPro
 export const PREFLIGHT_ICON: Record<PreflightLevel, string> = { ok: '✓', warn: '⚠', error: '✗' }
 
 /** 预检依赖的表单字段：任一变化就重新预检。仓库路径为空时不预检（返回 null）。 */
-export function preflightRequestOf(form: NewProjectFormValues): { repoPath: string; mainBranch: string; releaseBranch?: string; worktreeRoot: string; name?: string } | null {
+export function preflightRequestOf(form: NewProjectFormValues): PreflightRequest | null {
   const repoPath = form.repoPath.trim()
   const mainBranch = form.mainBranch.trim()
   if (repoPath === '' || !repoPath.startsWith('/') || mainBranch === '' || form.worktreeRoot.trim() === '') return null
   const rel = form.releaseBranch?.trim()
-  return { repoPath, mainBranch, ...(rel ? { releaseBranch: rel } : {}), worktreeRoot: form.worktreeRoot.trim(), ...(form.name.trim() ? { name: form.name.trim() } : {}) }
+  const profile = form.modelProfile?.trim()
+  // 所选模型 Profile 决定预检探测哪些 modelProvider 的凭据
+  return {
+    repoPath,
+    mainBranch,
+    ...(rel ? { releaseBranch: rel } : {}),
+    worktreeRoot: form.worktreeRoot.trim(),
+    ...(form.name.trim() ? { name: form.name.trim() } : {}),
+    ...(profile ? { modelProfile: profile } : {})
+  }
 }
 
 /** 勾选的修复 id（默认全选，skipped 里的取消勾选）。 */

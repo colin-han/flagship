@@ -163,3 +163,17 @@ export function resolveSessionRuntime(
   }
   return withVia({ model: spec.model, modelProvider: provider })
 }
+
+/**
+ * 新建项目预检要探测凭据的 modelProvider：所选 Profile 六个槽位实际会解析到的 provider（去重，按槽位顺序），
+ * 回退的槽位按回退结果（claude-official）算；项目未引用 Profile 时全部回退。预检据此逐个探测，与创建后各会话真正用到的 provider 一致。
+ */
+export function preflightProviders(opts: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; modelProviderExists: (name: string) => boolean; defaults?: ModelDefaults }): string[] {
+  const out: string[] = []
+  for (const slot of MODEL_SLOTS) {
+    // 只关心解析出的 provider；回退时的模型无关，defaultModel 给空串即可
+    const { modelProvider } = resolveSessionRuntime({ profileSlot: slot, model: '', modelProvider: '' }, { ...opts, defaultModel: '' })
+    if (!out.includes(modelProvider)) out.push(modelProvider)
+  }
+  return out
+}

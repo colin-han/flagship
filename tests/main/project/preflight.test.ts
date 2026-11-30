@@ -13,7 +13,7 @@ const run = promisify(execFile)
 const git = async (cwd: string, ...a: string[]): Promise<string> => (await run('git', a, { cwd })).stdout.trim()
 let tmp: string
 let repo: string
-const deps: PreflightDeps = { usedBy: async () => [], claude: async () => ({ available: true, loggedIn: true }) }
+const deps: PreflightDeps = { usedBy: async () => [], claude: async () => ({ available: true, providers: [{ name: 'claude-official', ok: true }] }) }
 const input = () => ({ repoPath: repo, mainBranch: 'develop', worktreeRoot: path.join(repo, '.wt') })
 
 beforeEach(async () => {
