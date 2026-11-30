@@ -12,6 +12,8 @@ import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
 import { SEARCH_TABS } from '../shared/search'
+import { disabledSessionPlugins } from '../shared/sessionPlugins'
+import { scanSkills, SkillCache } from './skills/scanSkills'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -304,6 +306,12 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.remotePair, (_e, l: unknown) => c.remote.pair(parse(z.string().max(100), l, 'label')))
   handle(IPC.remoteRevoke, (_e, id: unknown) => c.remote.revoke(parse(z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), id, 'id')))
   handle(IPC.remotePageHash, () => c.remote.pageHash())
+  // 主入口 `/` 的 skill 列表（TK-337）：只读扫描，缓存约 30 秒
+  const skillCache = new SkillCache((repoPath) => scanSkills({ repoPath, disabledPlugins: disabledSessionPlugins(c.deps.settings.disabledSessionPlugins), log: (m) => console.warn(m) }))
+  handle(IPC.listSkills, async (_e, slug: unknown) => {
+    const p = await c.store.get(slugArg(slug))
+    return p ? skillCache.list(p.repoPath) : []
+  })
   // 智能 Profile 的网络确认（TK-333）
   handle(IPC.networkState, () => c.smartNetwork.view())
   handle(IPC.openLocalNetworkSettings, () => c.smartNetwork.openLocalNetworkSettings())

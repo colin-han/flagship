@@ -120,6 +120,7 @@ export const IPC = {
   remoteState: 'flagship:remoteState',
   networkState: 'flagship:networkState',
   openLocalNetworkSettings: 'flagship:openLocalNetworkSettings',
+  listSkills: 'flagship:listSkills',
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',
   networkHint: 'flagship:networkHint',

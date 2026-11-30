@@ -10,6 +10,7 @@ import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, Discussio
 import type { PhaseSummaryStats } from '../phases'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
+import type { SkillEntry } from '../skills'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../projectRemoval'
 import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
@@ -263,6 +264,8 @@ export interface FlagshipApi {
   onRemoteState(cb: (s: RemoteStateView) => void): Unsubscribe
   /** 智能 Profile（TK-333）：当前网络与确认状态 */
   networkState(): Promise<NetworkStateView>
+  /** 主入口 `/` 的可用 skill 列表（TK-337）：项目级 / 用户级 / .agents / 启用的插件；结果在 main 缓存约 30 秒 */
+  listSkills(slug: string): Promise<SkillEntry[]>
   /** 打开系统设置的「本地网络」隐私页（TK-334） */
   openLocalNetworkSettings(): Promise<void>
   /** 确认某个智能 Profile 在当前网络使用 staticProfile（没有映射 / 改选时保存映射），恢复暂停的会话 */
