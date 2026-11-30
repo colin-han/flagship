@@ -130,6 +130,7 @@ const api: FlagshipApi = {
   remotePageHash: () => ipcRenderer.invoke(IPC.remotePageHash),
   onRemoteState: (cb) => subscribe(IPC_PUSH.remoteState, cb),
   networkState: () => ipcRenderer.invoke(IPC.networkState),
+  listSkills: (slug) => ipcRenderer.invoke(IPC.listSkills, slug),
   openLocalNetworkSettings: () => ipcRenderer.invoke(IPC.openLocalNetworkSettings),
   networkConfirm: (smart, staticProfile) => ipcRenderer.invoke(IPC.networkConfirm, smart, staticProfile),
   networkCancel: () => ipcRenderer.invoke(IPC.networkCancel),
