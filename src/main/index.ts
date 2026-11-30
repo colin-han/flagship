@@ -4,7 +4,8 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, safeStorage, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
+import { ARTIFACT_SCHEME, serveArtifact } from './artifacts/protocol'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
@@ -577,8 +578,12 @@ if (settings) {
       focusWindow(id)
     })
 
+    // Artifact 预览协议（TK-339）：必须在 ready 之前声明为标准 / 安全协议（相对路径的 js / css / 图片才能按目录解析）
+    protocol.registerSchemesAsPrivileged([{ scheme: ARTIFACT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }])
     void app.whenReady().then(async () => {
       startup.mark('Electron app ready')
+      // 只允许读取文档资源目录内的文件（越界返回 403）；controller 未就绪时返回 404
+      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => controller?.artifactBaseDir(slug, docId)))
       // dev 模式下 Dock 显示同一个帆船图标（打包版使用 app 包里的 icon.icns）。
       const dockIcon = devDockIconPath({ isPackaged: app.isPackaged, platform: process.platform, appPath: app.getAppPath() })
       if (dockIcon) app.dock?.setIcon(dockIcon)

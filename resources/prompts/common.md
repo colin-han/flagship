@@ -6,6 +6,7 @@
 
 - 主工作分支：`{{mainBranch}}`（所有任务最终合并进它）
 - 需求文档：主工作分支上的 `docs/requirements/`
+- **artifact** 指项目 artifact 目录（项目设置里配置，仓库内相对路径）下的文档；用 `artifact_list` / `artifact_get` 查看，修改由 app 代写提交到主工作分支（见下方工具表）
 - 项目目标：
 
 {{goal}}
@@ -63,6 +64,8 @@
 | `task_create(title, body, priority, level, phase?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`（用户在等的改动直接定 P0）；**`level`（1–5，1 最难）必填**，决定哪个档位的 worker 能做（见下方选级说明）。不能指定执行者，由 app 按规则派单 |
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |
 | `phase_list(status?)` / `phase_get(id)` | 路线图阶段（P-n）：列表与进度 / 全文（目标、阶段内任务、计划内完成 vs 计划外插入统计、总结）；所有角色可读 |
+| `artifact_list(query?)` / `artifact_get(doc)` | Artifact 文档：列表（可按标题与内容搜索）/ 主文件全文与讨论历史；所有角色可读 |
+| `artifact_reply(doc, body, task?)` / `artifact_write(doc, files, summary, task?)` / `artifact_rename(doc, newPath, task?)` | 回答文档讨论 / 写入或新建文档 / 改名：由 app 在集成目录持锁写入并提交到主工作分支（不走任务分支）；仅 architect，以及传入自己负责、执行中、正文写明该文档路径的任务（`task`）的 worker |
 | `phase_create(title, goal?, order?, status?, targetDate?, tasks?)` / `phase_update(id, …, tasks?)` | 创建 / 修改阶段（status 切换 planned→active→done；同时最多一个 active）；`tasks`=TK-n 列表，把这些任务批量归属到该阶段（任务号不存在则整体拒绝）；**仅 architect / task-manager**，triage 不能写 |
 | `task_claim(id)` | **确认接受 app 派给你的任务**，返回服务端生成的任务分支名；不是派给你的任务会被拒绝，派单后 2 分钟内没确认会被收回改派 |
 | `task_escalate(id, reason, level?)` | 升级难度：发现任务比声明的难时把 `level` 调小（更难，不传则调小一级），任务释放回 todo（保留分支），由能做新级别的 worker 接手 |

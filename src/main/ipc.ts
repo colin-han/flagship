@@ -76,7 +76,8 @@ const projectSettingsPatch = z
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional(),
-    modelProfile: z.string().trim().max(100).nullable().optional()
+    modelProfile: z.string().trim().max(100).nullable().optional(),
+    artifactDir: z.string().max(500).nullable().optional()
   })
   .strict()
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
@@ -342,6 +343,15 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
+  // Artifact（TK-339）
+  const docId = z.string().min(1).max(1000)
+  handle(IPC.artifactList, (e) => c.artifactList(e.sender.id))
+  handle(IPC.artifactSearch, (e, q: unknown) => c.artifactsOf(e.sender.id).search(parse(z.string().max(500), q, 'query')))
+  handle(IPC.artifactGet, (e, id: unknown) => c.artifactsOf(e.sender.id).get(parse(docId, id, 'id')))
+  handle(IPC.artifactSend, (e, id: unknown, t: unknown, a: unknown) => c.sendToArtifact(e.sender.id, parse(docId, id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
+  handle(IPC.artifactPin, (e, id: unknown, p: unknown) => c.artifactsOf(e.sender.id).setPinned(parse(docId, id, 'id'), parse(z.boolean(), p, 'pinned')))
+  handle(IPC.artifactRename, (e, id: unknown, to: unknown) => c.artifactRename(e.sender.id, parse(docId, id, 'id'), parse(docId, to, 'newPath')))
+  handle(IPC.artifactPreviewUrl, (e, id: unknown) => c.artifactPreviewUrl(e.sender.id, parse(docId, id, 'id')))
   handle(IPC.sendToRoadmap, (e, p: unknown, t: unknown, a: unknown) =>
     c.sendToRoadmap(e.sender.id, parse(z.string().regex(/^P-\d+$/).optional(), p ?? undefined, 'phase'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )

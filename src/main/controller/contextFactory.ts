@@ -1,3 +1,5 @@
+import { ArtifactService } from '../artifacts/artifactService'
+import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { homedir } from 'node:os'
 
 import { IPC_PUSH } from '../../shared/ipc'
@@ -203,8 +205,18 @@ export class ContextFactory {
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text: reason }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
       }
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), artifacts: undefined as unknown as ArtifactService, manuallyStopped: new Set(), login, stale, recover }
     ctx.monitors = this.buildMonitors(ctx)
+    ctx.artifacts = new ArtifactService({
+      cfg: () => ctx.cfg,
+      dataDir: dir,
+      git: this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv),
+      now: Date.now,
+      setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+      clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+      onChange: (c) => this.h.pushProject(cfg.slug, IPC_PUSH.artifactsChanged, c),
+      log: (m) => console.log(m)
+    })
     return ctx
   }
 

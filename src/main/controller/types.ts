@@ -1,3 +1,5 @@
+import type { ArtifactService } from '../artifacts/artifactService'
+import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
 
 
@@ -186,6 +188,8 @@ export interface AppControllerDeps {
   gitDeps?: GitDeps
   /** ico / icns 转 png（main 里用 Electron nativeImage；缺省不支持这两种格式） */
   rasterizeIcon?: (file: string) => Buffer | undefined
+  /** Artifact 提交用的 git（TK-339，测试注入；缺省真实 git + 真实 sleep） */
+  artifactGit?: ArtifactGitDeps
   /** 智能 Profile 的网关检测（TK-333）：测试注入读取函数与间隔；缺省读真实默认网关（或 FLAGSHIP_GATEWAY_FILE），轮询 60 秒 */
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
   /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
@@ -224,6 +228,8 @@ export interface ProjectContext {
   pending: PendingInjectionStore
   /** 各角色的专属 memory */
   memory: MemoryStore
+  /** Artifact 文档（TK-339）：识别、讨论暂存与入库、代写提交 */
+  artifacts: ArtifactService
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }

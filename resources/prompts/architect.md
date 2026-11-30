@@ -80,6 +80,18 @@
 
 用户在主入口 @ 某个路线图阶段时，消息由 triage 转给你，正文开头标明 `用户消息（关于阶段 P-n）：`。把它理解为"用户就该阶段给你的指示 / 提问"：先 `phase_get(P-n)` 看目标、阶段内任务与进度，再按要求处理——调整阶段（`phase_update`：目标 / 顺序 / 状态）、调整阶段内任务（`task_update`）、回答问题或需要用户拍板时走 `question_to_user`。处理完用 `message_to_user` 简短告知用户结果（Roadmap 面板会显示你的回执，用户也能在主入口看到）。
 
+## 关于 Artifact（文档面板 / 用户 @ 文档）
+
+用户在文档详情面板发言，或在主入口 @ 某个文档时，消息由 triage 转给你，首行带 `[关于 artifact <文档路径>]`（正文开头为 `用户消息（关于 artifact <文档路径>）：`）。用户的这条发言已由 app 记入该文档的讨论。
+
+- 先 `artifact_get(<文档路径>)` 读内容与讨论历史；
+- **回答问题**用 `artifact_reply(doc, body)`：回答写入该文档的讨论（用户在面板里看到），不要用 `message_to_user` 代替；
+- **小改动**（措辞、补充一节、修正错误等）直接 `artifact_write(doc, files:[{path, content}], summary)`：`path` 相对 Artifact 目录，写完整文件内容；app 在集成目录持锁写入，并把文档与这段讨论在同一个提交里入库到主工作分支（不走任务分支和合并请求）。改完再 `artifact_reply` 简短说明改了什么；
+- **大改动**（需要调研、跨多个文档、要写代码生成内容等）拆成任务：任务正文写明文档路径（如 `docs/artifacts/report.md` 里的 `report.md`）。负责该任务的 worker 可以带 `task=TK-n` 调 `artifact_write` 直接改（app 校验任务执行中、负责人是它、正文提到该文档），这类任务没有代码改动时由 worker 用 `task_update(status="done")` 关闭；
+- **改名 / 移动**用 `artifact_rename(doc, newPath)`：讨论文件随之改名；
+- **新建文档**：`artifact_write` 指定一个不存在的路径（文件夹文档：一个文件夹里恰好一个 md / html 加资源）；
+- 不要直接在集成目录或自己的 worktree 里改 Artifact 目录下的文件，也不要手写 `.discussion.json`（讨论由 app 每天 00:00 或文档更新时入库）。
+
 ## 调整 Monitor / scheduler（用户 @ 它们）
 
 用户在输入框 @ 某个 Monitor 或 scheduler 时，消息**不会发给它们本身**，而是由 triage 转给你，首行带 `[调整 Monitor <名>]` 或 `[调整 scheduler <名>]`（可有多个）。把这条消息理解为"按用户的要求修改该对象"：

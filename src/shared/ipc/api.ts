@@ -8,6 +8,7 @@ import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummar
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
+import type { ArtifactContent, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
 import type { SkillEntry } from '../skills'
@@ -227,7 +228,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -277,6 +278,20 @@ export interface FlagshipApi {
   /** 浏览器 online / offline 事件：提示主进程立即检测一次网络 */
   networkHint(reason: string): Promise<void>
   onNetworkState(cb: (s: NetworkStateView) => void): Unsubscribe
+  /** Artifact（TK-339）：本窗口项目的文档列表（Pin 在前、按更新时间）；项目没配置 Artifact 目录时返回 null */
+  artifactList(): Promise<ArtifactListItem[] | null>
+  /** 按标题与内容搜索文档（⌘P、列表搜索框） */
+  artifactSearch(query: string): Promise<ArtifactSearchHit[]>
+  /** 文档内容与讨论历史（仓库里的 + 未入库的） */
+  artifactGet(id: string): Promise<ArtifactContent>
+  /** 在文档面板发言（或主入口 @文档）：记入暂存讨论并交给 architect（首行 `[关于 artifact <id>]`） */
+  artifactSend(id: string, text: string, attachments?: Attachment[]): Promise<void>
+  artifactPin(id: string, pinned: boolean): Promise<void>
+  /** 改名 / 移动文档（app 在集成目录 git mv 并提交；讨论文件同步改名）；返回新 id */
+  artifactRename(id: string, newPath: string): Promise<string>
+  /** 预览地址（flagship-artifact://…）：html 放进沙箱 iframe 加载；md 里相对路径的图片以它为基准 */
+  artifactPreviewUrl(id: string): Promise<string>
+  onArtifactsChanged(cb: (c: ArtifactsChanged) => void): Unsubscribe
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
   /** 当前已打开的项目（含本窗口的）及其匹配词：发送前检查是否提到了别的项目（TK-136） */
   listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>

@@ -4,6 +4,8 @@ import { join, resolve, sep } from 'node:path'
 import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
 import type { Attachment, FlagshipEvent, ReplyTo } from '../../shared/types'
 import { canComment, commentClosedReason } from '../../shared/comments'
+import { artifactMessagePrefix, artifactTargetRef } from '../../shared/artifacts'
+import { USER_ACTOR as ARTIFACT_USER } from '../artifacts/artifactService'
 import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
@@ -114,6 +116,23 @@ export class UserInputService {
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ROADMAP_REF, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
     ctx.bridge.userInput(`${roadmapMessagePrefix()}\n${text}`, event.seq, [architect], checked, true, [])
+  }
+
+  /**
+   * 文档面板发言 / 主入口 @文档（TK-339 / D-64）：记入该文档的暂存讨论（不进仓库），交给 architect（首行 `[关于 artifact <id>]`，
+   * 经 triage 原样转发，与 @阶段同机制）；主入口时间线记一条 user_input，targetRef = `artifact:<id>`。
+   */
+  async sendToArtifact(windowId: WindowId, id: string, text: string, attachments: Attachment[] = []): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const checked = this.checkAttachments(ctx, attachments)
+    const doc = await ctx.artifacts.find(id)
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交文档消息')
+    const body = text + attachmentMarkdown(checked)
+    await ctx.artifacts.addMessage(doc.id, ARTIFACT_USER, body)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: artifactTargetRef(doc.id), mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+    this.h.wakeSession(ctx, architect)
+    ctx.bridge.userInput(`${artifactMessagePrefix(doc.id)}\n${text}`, event.seq, [architect], checked, true, [])
   }
 
   /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */
