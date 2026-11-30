@@ -51,6 +51,14 @@ describe('resolveSessionRuntime（TK-278 / TK-288）', () => {
   })
 })
 
+describe('preflightProviders 与全局默认（TK-332）', () => {
+  it('项目选「使用默认」+ 默认 Profile 的槽位 provider 为 glm → 只探测 glm', () => {
+    const spec = { model: 'm', modelProvider: USE_DEFAULT }
+    const profiles = { 性能组: { plan: spec, triage: spec, reviewer: spec, 'worker-high': spec, 'worker-middle': spec, 'worker-low': spec } }
+    expect(preflightProviders({ profiles, projectProfile: USE_DEFAULT, modelProviderExists: () => true, defaults: { profile: '性能组', provider: 'glm' } })).toEqual(['glm'])
+  })
+})
+
 describe('preflightProviders（新建项目预检要探测的 modelProvider）', () => {
   const providers = (projectProfile?: string, exists = (n: string): boolean => n === 'glm' || n === 'claude-official'): string[] =>
     preflightProviders({ profiles: PROFILES, projectProfile, modelProviderExists: exists })

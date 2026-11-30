@@ -55,6 +55,7 @@ export class ProjectLifecycleService {
         const providers = preflightProviders({
           profiles: this.h.deps.settings.modelProfiles,
           projectProfile: modelProfile,
+          defaults: this.h.smartNetwork.defaults(), // 「@default」的 Profile / Provider 按全局默认解析（TK-332）
           modelProviderExists: (name) => {
             try {
               return resolveProfile(name) !== undefined
