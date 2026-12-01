@@ -106,7 +106,7 @@ describe('createProject + worktreeSetup', () => {
       expect((await fs.readFile(marker, 'utf8')).trim()).toBe(`${role}@demo ci=1`)
     }
     const results = reconcile.mock.calls[0][0] ?? {}
-    expect(Object.keys(results).sort()).toEqual(['architect', 'reviewer', 'worker-1', 'worker-2', 'worker-3', 'worker-4'])
+    expect(Object.keys(results).sort()).toEqual(['architect', 'reviewer', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'worker-5'])
     // reviewer 的 integration worktree 也会初始化
     expect((await fs.readFile(path.join(tmp, 'wts', 'integration', '.setup-marker'), 'utf8')).trim()).toBe('reviewer@demo ci=1')
     const first = results['architect']
@@ -168,9 +168,10 @@ describe('createProject', () => {
       ['worker-1', 1, 'W-OPUS-1'],
       ['worker-2', 2, 'W-SONNET-1'],
       ['worker-3', 3, 'W-SONNET-2'],
-      ['worker-4', 4, 'W-HAIKU-1']
+      ['worker-4', 4, 'W-HAIKU-1'],
+      ['worker-5', 5, 'W-HAIKU-2']
     ])
-    expect(got?.nextWorkerId).toBe(5)
+    expect(got?.nextWorkerId).toBe(6)
     expect(await git(path.join(tmp, 'wts', 'architect'), 'branch', '--show-current')).toBe('demo/architect')
     expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
     expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe('develop')

@@ -41,8 +41,8 @@ describe('buildProjectConfig', () => {
     expect(cfg).toMatchObject({ slug: 'flagship', name: 'Flagship', repoPath: '/repo/flagship', mainBranch: 'develop', modelProfile: 'Claude Official' })
   })
 
-  it('完整默认会话的槽位：task-manager → triage，worker-2/3 → middle，worker-4 → low', () => {
-    const all: SessionConfig[] = ['triage', 'architect', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'reviewer', 'task-manager'].map((role) => ({ role, model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }))
+  it('完整默认会话的槽位：task-manager → triage，worker-2/3 → middle，worker-4/5 → low（TK-367）', () => {
+    const all: SessionConfig[] = ['triage', 'architect', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'worker-5', 'reviewer', 'task-manager'].map((role) => ({ role, model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }))
     expect(buildProjectConfig(form, all).sessions.map((s) => `${s.role}:${s.profileSlot}`)).toEqual([
       'triage:triage',
       'architect:plan',
@@ -50,6 +50,7 @@ describe('buildProjectConfig', () => {
       'worker-2:worker-middle',
       'worker-3:worker-middle',
       'worker-4:worker-low',
+      'worker-5:worker-low',
       'reviewer:reviewer',
       'task-manager:triage'
     ])
@@ -66,8 +67,8 @@ describe('buildProjectConfig', () => {
 })
 
 describe('新项目的会话编号与显示名（TK-298）', () => {
-  it('绑定槽位后 fillMissingIdentities 生成 W-0 Architect、W-H-1、W-M-1、W-M-2、W-L-1', () => {
-    const all: SessionConfig[] = ['triage', 'architect', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'reviewer', 'task-manager'].map((role) => ({ role, model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }))
+  it('绑定槽位后 fillMissingIdentities 生成 W-0 Architect、W-H-1、W-M-1、W-M-2、W-L-1、W-L-2', () => {
+    const all: SessionConfig[] = ['triage', 'architect', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'worker-5', 'reviewer', 'task-manager'].map((role) => ({ role, model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }))
     const cfg = buildProjectConfig(form, all)
     const { sessions } = fillMissingIdentities(cfg)
     expect(sessions.filter((x) => x.workerId !== undefined).map((x) => `${x.role}=W-${x.workerId}（${x.displayName}）`)).toEqual([
@@ -75,7 +76,8 @@ describe('新项目的会话编号与显示名（TK-298）', () => {
       'worker-1=W-1（W-H-1）',
       'worker-2=W-2（W-M-1）',
       'worker-3=W-3（W-M-2）',
-      'worker-4=W-4（W-L-1）'
+      'worker-4=W-4（W-L-1）',
+      'worker-5=W-5（W-L-2）'
     ])
   })
 })
