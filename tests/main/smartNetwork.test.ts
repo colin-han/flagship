@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { GatewayWatcher, MIN_POLL_MS, parseArp, parseRouteGet, readDefaultGateway, type RunCmd } from '../../src/main/network/gateway'
+import { GatewayWatcher, MIN_POLL_MS, maskMac, parseArp, parseRouteGet, readDefaultGateway, type RunCmd } from '../../src/main/network/gateway'
+import { createGatewayLog } from '../../src/main/controller/smartNetwork'
 import { SMART_STATE_FILE, SmartProfileGate, type GatewaySource, type SmartGateHost } from '../../src/main/network/smartGate'
 import type { NetworkStateView } from '../../src/shared/ipc/network'
 import type { GatewayInfo, GatewayRule, SmartProfiles } from '../../src/shared/smartProfiles'
@@ -194,6 +195,7 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
   let source: GatewaySource & { gw: GatewayInfo | undefined; running: boolean }
   const statics = new Set(['公司', '家里'])
   let relevant = true
+  let hidden: boolean | undefined
   const GW_A: GatewayInfo = { ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:ff', interface: 'en0' }
   const GW_B: GatewayInfo = { ip: '192.168.1.1', mac: '11:22:33:44:55:66', interface: 'en0' }
 
@@ -216,6 +218,7 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
     ensureVisible: () => void log.push('visible'),
     quitStopAll: () => void quits++,
     localNetworkRelevant: () => relevant,
+    arpTableHidden: () => hidden,
     now: () => Date.UTC(2026, 10, 27),
     log: () => undefined
   })
@@ -358,5 +361,75 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
     expect(g.view().localNetwork).toBe('unavailable')
     relevant = false
     expect(g.view().localNetwork).toBeUndefined()
+  })
+
+  it('TK-344：取不到 MAC 时按 ARP 表是否被隐藏区分——表为空 = unavailable（提示授权）；表里有别的记录 = unresolved（不提示授权）', () => {
+    const g = gate()
+    relevant = true
+    source.gw = { ip: '10.0.0.1', interface: 'en0' }
+    hidden = true
+    expect(g.view().localNetwork).toBe('unavailable')
+    hidden = false
+    expect(g.view().localNetwork).toBe('unresolved')
+    source.gw = GW_A
+    expect(g.view().localNetwork).toBe('granted')
+  })
+})
+
+describe('网关检测日志（TK-344）', () => {
+  it('maskMac 只留首尾各一段', () => {
+    expect(maskMac('02:00:5e:20:00:59')).toBe('02:**:**:**:**:59')
+    expect(maskMac(undefined)).toBe('无')
+  })
+
+  it('取不到 MAC：逐步记录 route / arp / 探测 / ping，并回报整张 ARP 表是否为空；日志里没有完整 MAC', async () => {
+    const lines: string[] = []
+    const run: RunCmd = async (file, args) => {
+      if (file.endsWith('route')) return ROUTE
+      if (file.endsWith('arp') && args[0] === '-an') return ''
+      if (file.endsWith('arp')) return '192.168.50.1 (192.168.50.1) -- no entry'
+      return '64 bytes from 192.168.50.1: icmp_seq=0'
+    }
+    let hidden: boolean | undefined
+    await readDefaultGateway(run, async () => undefined, { log: (m) => lines.push(m), onDiag: (d) => (hidden = d.arpTableHidden) })
+    expect(hidden).toBe(true)
+    const text = lines.join('\n')
+    expect(text).toContain('网关 192.168.50.1')
+    expect(text).toContain('arp 第一次：没取到 MAC')
+    expect(text).toContain('探测：已向网关发 UDP 包')
+    expect(text).toContain('ping：收到应答')
+    expect(text).toContain('整张 ARP 表为空')
+  })
+
+  it('ARP 表有别的记录：回报 arpTableHidden=false；取到 MAC 时日志脱敏', async () => {
+    const run: RunCmd = async (file, args) => {
+      if (file.endsWith('route')) return ROUTE
+      if (file.endsWith('arp') && args[0] === '-an') return '? (192.168.50.9) at 11:22:33:44:55:66 on en0 ifscope [ethernet]\n'
+      if (file.endsWith('arp')) return '192.168.50.1 (192.168.50.1) -- no entry'
+      return ''
+    }
+    let hidden: boolean | undefined
+    await readDefaultGateway(run, async () => undefined, { onDiag: (d) => (hidden = d.arpTableHidden) })
+    expect(hidden).toBe(false)
+    const lines: string[] = []
+    await readDefaultGateway(async (f) => (f.endsWith('route') ? ROUTE : ARP), async () => undefined, { log: (m) => lines.push(m) })
+    expect(lines.join('\n')).toContain('MAC 02:**:**:**:**:f9')
+    expect(lines.join('\n')).not.toContain('02:00:5e:10:00:f9')
+  })
+
+  it('createGatewayLog 追加写文件，超过上限轮转', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fs-gwlog-'))
+    try {
+      const write = createGatewayLog(join(dir, 'logs', 'gateway.log'), () => new Date('2026-12-01T00:00:00Z'))
+      write('[网关] 一')
+      write('[网关] 二')
+      expect(await readFile(join(dir, 'logs', 'gateway.log'), 'utf8')).toBe('2026-12-01T00:00:00.000Z [网关] 一\n2026-12-01T00:00:00.000Z [网关] 二\n')
+      write('x'.repeat(600 * 1024))
+      write('[网关] 三')
+      expect(await readFile(join(dir, 'logs', 'gateway.log.1'), 'utf8')).toContain('xxxx')
+      expect(await readFile(join(dir, 'logs', 'gateway.log'), 'utf8')).toContain('[网关] 三')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

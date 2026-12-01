@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 # 发布：从 main 建发布分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布分支并打本地 tag。
-# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--remote <名>]...     （默认 patch）
+# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]...     （默认 patch）
+#
+# 远端同步与版本号（TK-346）：推送前远端可能已有别处发布的 main / tag（D-58），所以发布前先
+#   1. `git fetch --no-tags <远端>` 拉取全部目标远端的分支，并用 `git ls-remote --tags` 读远端 tag 名（不写入本地：本地与远端同名但指向不同的旧 tag 会让 fetch --tags 被拒）（即会推送的远端：--remote 指定的或 git remote 列出的全部；--no-push 时不涉及远端，跳过本步）；
+#      fetch 失败直接报错退出（不悄悄跳过——否则版本号会撞 tag、推送会被拒）；
+#   2. 版本基准 = 本地 main、各 <远端>/main 上 package.json 版本与本地、各远端所有 v* tag 里的最大 semver，
+#      patch / minor / major 在它上面计算；显式 x.y.z 必须大于它；
+#   3. 在发布分支上先合入各 <远端>/main（没有的跳过；本地 main 的祖先无需处理；领先则快进，分叉则合并提交），再合并 develop。
+#      选择“在发布分支合入”而不是先快进本地 main：main 只在检查全部通过后才动，任何一步失败都不留下半截状态。
+#      合并有冲突就失败退出、main 不动，提示先在 develop 上解决（scheduler 的“同步各 remote 到 develop”任务就是做这个的）。
+#   合入后各远端 main 都是发布提交的祖先，推送时一律快进。
+# --dry-run：只做 fetch、算版本、在临时 worktree 里试合并，输出计划后退出；不改 main / develop / tag / 分支，不跑检查、不推送。
 #
 # 任一步失败都不会动 main：
 #   - 冲突 / 检查失败：保留发布分支 release/v<版本> 以便排查（脚本不自动删除，提示删除命令）
@@ -37,11 +48,13 @@ PUSH=1
 [ "${FLAGSHIP_RELEASE_PUSH:-1}" != "0" ] || PUSH=0
 REMOTE_ARGS=()
 BUMP=""
+DRY_RUN=0
 while [ $# -gt 0 ]; do
   arg="$1"; shift
   case "$arg" in
     --no-sync-develop) SYNC_DEVELOP=0 ;;
     --no-push) PUSH=0 ;;
+    --dry-run) DRY_RUN=1 ;;
     --remote)
       [ $# -gt 0 ] || { echo "[release] 错误：--remote 需要远端名" >&2; exit 1; }
       REMOTE_ARGS+=("$1"); shift ;;
@@ -85,10 +98,55 @@ if g merge-base --is-ancestor "$DEVELOP_SHA" "$OLD_MAIN"; then
   die "develop 没有 main 之外的新提交，没有可发布的内容"
 fi
 
-CURRENT="$(g show main:package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const v=JSON.parse(s).version;if(typeof v!=="string")throw new Error("version 不是字符串");console.log(v)}catch(e){console.error(e.message);process.exit(1)}})')" \
-  || die "无法读取 main 上 package.json 的版本号"
+# 读取某个提交上 package.json 的版本号（失败时返回非 0）
+pkg_version_at() {
+  g show "$1:package.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const v=JSON.parse(s).version;if(typeof v!=="string")throw new Error("version 不是字符串");console.log(v)}catch(e){console.error(e.message);process.exit(1)}})'
+}
+CURRENT="$(pkg_version_at main)" || die "无法读取 main 上 package.json 的版本号"
 
-# 计算新版本：patch / minor / major 或显式 x.y.z；必须是合法 semver 且大于当前版本。
+# 发布前先 fetch 目标远端（含 tag），拿到各 <远端>/main；fetch 失败直接退出（TK-346）。--no-push 时不碰远端。
+REMOTE_MAINS=()   # 存在 refs/remotes/<远端>/main 的远端名
+VERSION_SOURCES="main $CURRENT"
+if [ "${#REMOTES[@]}" -gt 0 ]; then
+  for r in "${REMOTES[@]}"; do
+    info "fetch ${r}（分支；tag 只读名字参与版本基准，不写入本地）"
+    # --no-tags：本地与远端同名但指向不同的旧 tag 会让 fetch --tags 因 clobber 被拒；版本基准只需要远端 tag 的名字，用 ls-remote 读
+    fetch_out="$(g fetch --no-tags "$r" 2>&1)" || { echo "$fetch_out" | tail -n 5 >&2; die "fetch $r 失败，无法确认远端的 main 与版本号，已中止发布（不会跳过远端）"; }
+    tags_out="$(g ls-remote --tags --refs "$r" 2>&1)" || { echo "$tags_out" | tail -n 5 >&2; die "读取 $r 的 tag 列表失败，无法确认版本号，已中止发布（不会跳过远端）"; }
+    while IFS= read -r tline; do
+      tname="${tline##*refs/tags/}"
+      case "$tname" in v[0-9]*) VERSION_SOURCES="$VERSION_SOURCES
+tag:$r/$tname ${tname#v}" ;; esac
+    done <<< "$tags_out"
+    if g rev-parse --verify --quiet "refs/remotes/$r/main" >/dev/null; then
+      REMOTE_MAINS+=("$r")
+      rv="$(pkg_version_at "refs/remotes/$r/main")" || die "无法读取 $r/main 上 package.json 的版本号"
+      VERSION_SOURCES="$VERSION_SOURCES
+$r/main $rv"
+    fi
+  done
+fi
+
+# 版本基准 = 本地 main、各远端 main 的 package.json 版本与本地、各远端所有 v* tag 里的最大 semver；
+# 在基准上算 patch / minor / major，显式 x.y.z 必须大于基准。
+BASE_INFO="$( { printf '%s\n' "$VERSION_SOURCES"; g tag -l 'v*' | sed 's/^v\(.*\)$/tag:v\1 \1/'; } | node -e '
+const lines = require("fs").readFileSync(0, "utf8").split("\n").filter(Boolean)
+const re = /^(\d+)\.(\d+)\.(\d+)$/
+const cmp = (x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+let best = null, from = ""
+for (const l of lines) {
+  const [src, ver] = l.split(" ")
+  const m = re.exec(ver || "")
+  if (!m) { if (!src.startsWith("tag:")) { console.error(src + " 的版本 " + ver + " 不是 x.y.z 形式"); process.exit(1) } continue }
+  const v = m.slice(1).map(Number)
+  if (!best || cmp(v, best) > 0) { best = v; from = src }
+}
+if (!best) { console.error("找不到任何版本号"); process.exit(1) }
+console.log(best.join(".") + " " + from)
+')" || die "无法确定版本基准"
+BASE="${BASE_INFO%% *}"
+BASE_FROM="${BASE_INFO#* }"
+
 NEW="$(node -e '
 const [cur, bump] = process.argv.slice(1)
 const re = /^(\d+)\.(\d+)\.(\d+)$/
@@ -105,9 +163,9 @@ else {
   next = n.slice(1).map(Number)
 }
 const cmp = (x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
-if (cmp(next, [a, b, c]) <= 0) { console.error("新版本 " + next.join(".") + " 必须大于当前版本 " + cur); process.exit(1) }
+if (cmp(next, [a, b, c]) <= 0) { console.error("新版本 " + next.join(".") + " 必须大于当前最大版本 " + cur); process.exit(1) }
 console.log(next.join("."))
-' "$CURRENT" "$BUMP")" || die "无法确定新版本号"
+' "$BASE" "$BUMP")" || die "无法确定新版本号"
 
 RELEASE_BRANCH="release/v$NEW"
 TAG="v$NEW"
@@ -130,7 +188,7 @@ fi
 
 # 上次失败遗留的同名发布分支（TK-161）：未合入 main 且没被 worktree 检出时改名留档（release/vX-failed-<时间戳>）再重新发布；
 # 只保留最近 3 个 -failed- 分支。已合入 main（版本其实发布过）或被 worktree 检出时报错退出。
-if g rev-parse --verify --quiet "refs/heads/$RELEASE_BRANCH" >/dev/null; then
+if [ "$DRY_RUN" != 1 ] && g rev-parse --verify --quiet "refs/heads/$RELEASE_BRANCH" >/dev/null; then
   if g merge-base --is-ancestor "refs/heads/$RELEASE_BRANCH" "$OLD_MAIN"; then
     die "分支 $RELEASE_BRANCH 已合入 main（该版本似乎已发布过），请确认版本号；不自动处理"
   fi
@@ -152,7 +210,7 @@ if [ -n "$MAIN_WT" ] && [ -n "$(git -C "$MAIN_WT" status --porcelain)" ]; then
   die "main 已在 $MAIN_WT 检出，且工作区不干净；请先清理后再发布"
 fi
 
-info "当前版本 $CURRENT → 新版本 ${NEW}（分支 ${RELEASE_BRANCH}，main=$(echo "$OLD_MAIN" | cut -c1-7)，develop=$(echo "$DEVELOP_SHA" | cut -c1-7)）"
+info "版本基准 ${BASE}（来自 ${BASE_FROM}；本地 main ${CURRENT}）→ 新版本 ${NEW}（分支 ${RELEASE_BRANCH}，main=$(echo "$OLD_MAIN" | cut -c1-7)，develop=$(echo "$DEVELOP_SHA" | cut -c1-7)）"
 
 # --- 2. 临时 worktree（路径由 mktemp 创建，trap 只清理脚本自己创建的路径） ---
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/flagship-release.XXXXXX")"
@@ -170,6 +228,7 @@ cleanup() {
     g worktree prune || true
   fi
   rm -rf "$TMP_ROOT"
+  if [ "$DRY_RUN" = 1 ]; then g branch -D "$RELEASE_BRANCH" >/dev/null 2>&1 || true; return 0; fi
   if [ -z "$OK" ] && g rev-parse --verify --quiet "refs/heads/$RELEASE_BRANCH" >/dev/null; then
     echo "[release] 发布失败，main 未改动。发布分支 $RELEASE_BRANCH 已保留以便排查；确认无用后可删除：" >&2
     echo "  git -C \"$REPO_ROOT\" branch -D $RELEASE_BRANCH" >&2
@@ -177,6 +236,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [ "$DRY_RUN" = 1 ]; then
+  # dry-run：用一次性的临时分支，结束时删除，不碰真正的发布分支名
+  RELEASE_BRANCH="release/dry-run-$$"
+fi
 g worktree add -b "$RELEASE_BRANCH" "$WORKTREE" main >/dev/null
 w() { git -C "$WORKTREE" "$@"; }
 
@@ -227,16 +290,45 @@ sync_develop() {
   rm -f "$LOCK_FILE"; LOCK_FILE=""
 }
 
-# --- 3. 合并 develop ---
+# --- 3. 合入各远端 main，再合并 develop（任一冲突都失败退出，main 不动） ---
+merge_or_die() {
+  local what="$1" out conflicts
+  shift
+  if ! out="$(w merge --no-edit "$@" 2>&1)"; then
+    conflicts="$(w diff --name-only --diff-filter=U || true)"
+    w merge --abort 2>/dev/null || true
+    {
+      echo "[release] 错误：合入 $what 时冲突，冲突文件："
+      echo "$conflicts" | sed 's/^/  - /'
+      echo "[release] 请先在 develop 上解决（同步各 remote 到 develop 的任务就是做这个的），再重新发布；main 未改动。"
+    } >&2
+    exit 1
+  fi
+}
+if [ "${#REMOTE_MAINS[@]}" -gt 0 ]; then
+  for r in "${REMOTE_MAINS[@]}"; do
+    if w merge-base --is-ancestor "refs/remotes/$r/main" HEAD; then
+      info "$r/main 已包含在发布分支中，无需合入"
+    else
+      info "合入 $r/main（$(g rev-parse --short "refs/remotes/$r/main")）到 $RELEASE_BRANCH"
+      merge_or_die "$r/main" "refs/remotes/$r/main"
+    fi
+  done
+fi
 info "合并 develop 到 $RELEASE_BRANCH"
-if ! w merge --no-ff --no-edit develop >/dev/null 2>&1; then
-  CONFLICTS="$(w diff --name-only --diff-filter=U || true)"
-  w merge --abort 2>/dev/null || true
-  {
-    echo "[release] 错误：develop 与 main 合并冲突，冲突文件："
-    echo "$CONFLICTS" | sed 's/^/  - /'
-  } >&2
-  exit 1
+merge_or_die "develop" --no-ff develop
+
+# 合入远端后发布分支上的版本号不能超过将要发布的版本（远端与 develop 的 package.json 版本不一致时的兜底）
+MERGED_VERSION="$(git -C "$WORKTREE" show HEAD:package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')" || die "无法读取合入后 package.json 的版本号"
+if ! node -e 'const re=/^(\d+)\.(\d+)\.(\d+)$/;const a=re.exec(process.argv[1]),b=re.exec(process.argv[2]);if(!a||!b)process.exit(1);const x=a.slice(1).map(Number),y=b.slice(1).map(Number);process.exit((x[0]-y[0]||x[1]-y[1]||x[2]-y[2])<0?0:1)' "$MERGED_VERSION" "$NEW"; then
+  die "合入后发布分支的 package.json 版本 ${MERGED_VERSION} 不小于将发布的 ${NEW}，请核对远端 main 与 develop 的版本号"
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+  info "dry-run：将发布 v${NEW}，包含远端 main：${REMOTE_MAINS[*]+${REMOTE_MAINS[*]}}；合并无冲突；未改动任何分支 / tag，未跑检查、未推送"
+  echo "FLAGSHIP_DRY_RUN=$NEW"
+  OK=1
+  exit 0
 fi
 
 # 第一步同步：develop 快进到合并提交 M（不含版本号提交；即使之后检查失败、main 不动，develop 也不会带入未发布的改动）。

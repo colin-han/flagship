@@ -30,11 +30,16 @@ volta run yarn test
 只用发布脚本发布，不要手动合并或快进 main：
 
 ```
-bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--remote <名>]...   # 默认 patch
+bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]...   # 默认 patch
 ```
 
-脚本会：从 `main` 建 `release/v<版本>` 分支 → 合并 `develop` →（develop 快进到合并提交）→ 升 `package.json` 版本号并提交 → 运行全部检查（install / lint / typecheck / test / build）→ 通过后让 `main` 快进到发布分支 → 打本地 tag `v<版本>` →（develop 快进到 main）→ 推送 `main` 与 tag 到全部远端。
+脚本会：先 fetch 各目标远端并按「本地与远端已有的最大版本」算新版本号 → 从 `main` 建 `release/v<版本>` 分支 → 合入各远端 `main` → 合并 `develop` →（develop 快进到合并提交）→ 升 `package.json` 版本号并提交 → 运行全部检查（install / lint / typecheck / test / build）→ 通过后让 `main` 快进到发布分支 → 打本地 tag `v<版本>` →（develop 快进到 main）→ 推送 `main` 与 tag 到全部远端。
 
+- **发布前同步远端（TK-346）**：推送前别处可能已经发布过（D-58）。脚本对会推送的远端（`--remote` 指定的或 `git remote` 全部）依次 `git fetch --no-tags <远端>`，并用 `git ls-remote --tags` 读远端 tag 名（不写入本地：本地与远端同名但指向不同的旧 tag 会让 `fetch --tags` 被拒）。
+  - **版本基准** = 本地 `main`、各 `<远端>/main` 的 `package.json` 版本，与本地、各远端所有 `v*` tag 里的最大 semver；`patch|minor|major` 在它上面算，显式 `x.y.z` 必须大于它；合入后发布分支的 `package.json` 版本若 ≥ 新版本则报错退出。
+  - **合入远端**：在发布分支上先合入各 `<远端>/main`（已是本地 main 祖先的跳过；领先则快进、分叉则合并提交），再合并 `develop`。选择“在发布分支合入”而不是先快进本地 `main`：`main` 只在检查全部通过后才动，失败不留半截状态。合入后各远端 `main` 都是发布提交的祖先，推送一律快进，仍不强推。
+  - **冲突**（远端 main 与 develop）失败退出、`main` 不动，提示先在 develop 上解决（scheduler 的「同步各 remote 到 develop」任务就是做这个的）。**fetch 或读 tag 失败直接报错退出，不跳过远端。** `--no-push`（或 `FLAGSHIP_RELEASE_PUSH=0`）时不涉及远端，不 fetch，版本只按本地 `main` 与本地 tag 算。
+  - `--dry-run`：只 fetch、算版本、在临时 worktree 试合并，输出 `FLAGSHIP_DRY_RUN=<版本>` 后退出；不改 `main` / `develop` / tag / 发布分支，不跑检查、不推送。
 - 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
   - 同名发布分支 `release/v<版本>` 是上次失败的遗留（未合入 `main`、未被 worktree 检出）时，下次发布会自动改名为 `release/v<版本>-failed-<时间戳>` 留档并重新发布，只保留最近 3 个 `-failed-` 分支；已合入 `main` 或被 worktree 检出则报错退出。
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。
