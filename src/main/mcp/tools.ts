@@ -1,4 +1,5 @@
 import { registerArtifactTools } from './artifactTools'
+import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { ArtifactService } from '../artifacts/artifactService'
 import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
@@ -36,6 +37,8 @@ export interface ToolContext {
   project: ProjectConfig
   /** Artifact（TK-339）；缺省时 artifact_* 工具报未配置 */
   artifacts?: ArtifactService
+  /** flagship_* 只读工具的数据源（TK-357 / D-67）；缺省时这些工具报不支持 */
+  flagshipRead?: FlagshipReadSource
   session: string
   /** role → 会话名 */
   sessionNames: Record<string, string>
@@ -176,6 +179,7 @@ export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
   registerArtifactTools(server, ctx)
+  registerFlagshipReadTools(server, ctx)
 
   server.registerTool(
     'project_info',
