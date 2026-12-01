@@ -304,6 +304,31 @@ describe('SessionManager', () => {
     })
   })
 
+  describe('TK-352：智能 Profile 未确认网络时的占位模型不能当作“配置”', () => {
+    const spec = (model: string) => ({ model, modelProvider: 'claude-official' })
+    const profiles = { 'Claude Official': { plan: spec('opus'), triage: spec('haiku'), reviewer: spec('sonnet'), 'worker-high': spec('opus'), 'worker-middle': spec('sonnet'), 'worker-low': spec('haiku') } }
+    const smartProject = { ...project, modelProfile: '@default', sessions: [{ role: 'triage', model: 'glm-4.7', cwd: 'repo' as const, modelProvider: 'glm', profileSlot: 'triage' as const }] }
+    const smartDefaults = (confirmed: Record<string, string>) => ({ profile: '智能 Profile', smart: { profiles: { '智能 Profile': { kind: 'smart' as const, gateways: [{ ip: '10.8.0.1', profile: 'Claude Official' }] } }, confirmed } })
+
+    it('app 重启时尚未确认网络：占位 sonnet 不作期望值（configuredModelOf 为 undefined）；确认后 list() 与期望值都跟随解析出的 haiku', () => {
+      let confirmed: Record<string, string> = {}
+      const m = make({ modelProfiles: () => profiles, project: smartProject, modelDefaults: () => smartDefaults(confirmed) })
+      // 未确认：占位的默认模型 sonnet 仍显示，但没有可比的期望值
+      expect(m.list()[0].model).toBe('sonnet')
+      expect(m.configuredModelOf('triage')).toBeUndefined()
+      // 已确认（接管仍在运行的会话时不会再赋值 runtime.model，list() 必须自己跟随）
+      confirmed = { '智能 Profile': 'Claude Official' }
+      expect(m.list()[0].model).toBe('haiku')
+      expect(m.configuredModelOf('triage')).toBe('haiku')
+    })
+
+    it('写死模型的会话按配置原样；角色不存在返回 undefined', () => {
+      const m = make()
+      expect(m.configuredModelOf('architect')).toBe('opus')
+      expect(m.configuredModelOf('nope')).toBeUndefined()
+    })
+  })
+
   it('dev mode: worktree branch comes from AppPaths; shared integration dir is warned about', async () => {
     const devPaths = resolveAppPaths({ appDataDir: tmp, isPackaged: false })
     const devEvents = new EventLog(devPaths.projectDir('flagship'))
