@@ -234,6 +234,16 @@ function schedulePersist(slug: string, get: () => UiState): void {
   )
 }
 
+/** 把钉住偏好写进本地存储（存储不可用时只在本次会话内有效）。 */
+function persistDrawerPinned(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(DRAWER_PINNED_KEY, '1')
+    else localStorage.removeItem(DRAWER_PINNED_KEY)
+  } catch {
+    /* 存储不可用：本次会话内有效 */
+  }
+}
+
 export const useStore = create<UiState>((set, get) => {
   /** 载入当前项目的事件与讨论；失败要响。 */
   async function loadProjectData(): Promise<void> {
@@ -416,10 +426,12 @@ export const useStore = create<UiState>((set, get) => {
       const applyProject = (project: ProjectConfig): void => {
         const changed = get().currentSlug !== project.slug
         const artifactDirChanged = !changed && get().projects.find((p) => p.slug === project.slug)?.artifactDir !== project.artifactDir
+        // 换项目会收起详情面板：同时取消钉住（TK-363）
+        if (changed) persistDrawerPinned(false)
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], artifacts: null, newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], artifacts: null, newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (artifactDirChanged) void get().refreshArtifacts() // 项目设置里改了 Artifact 目录（TK-340）
         if (changed) {
@@ -436,7 +448,8 @@ export const useStore = create<UiState>((set, get) => {
       /** 本窗口的项目被关闭 / 归档 / 删除（TK-209）：回到"未打开项目"并清空该项目的视图数据。 */
       const applyClosed = (slug: string): void => {
         if (get().currentSlug !== slug) return
-        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], artifacts: null, sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
+        persistDrawerPinned(false)
+        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], artifacts: null, sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
       }
       // 窗口（重新）加载：主进程按窗口记录的干预状态不持久化，这里先复位。
       api.setIntervention(null).catch(() => undefined)
@@ -617,7 +630,9 @@ export const useStore = create<UiState>((set, get) => {
       set({ detailRef: ref })
       if (RECENT_REF_RE.test(ref)) recordRecent(ref)
     },
+    // 所有关闭详情面板的路径都走这里：关闭即取消钉住（TK-363），下次打开是浮动的
     closeDetail() {
+      get().setDetailPinned(false)
       set({ detailRef: null })
     },
     toggleDetailPin() {
@@ -634,17 +649,11 @@ export const useStore = create<UiState>((set, get) => {
     },
     setDetailPinned(on) {
       set({ detailPinned: on })
-      try {
-        if (on) localStorage.setItem(DRAWER_PINNED_KEY, '1')
-        else localStorage.removeItem(DRAWER_PINNED_KEY)
-      } catch {
-        /* 存储不可用：本次会话内有效 */
-      }
+      persistDrawerPinned(on)
     },
     closeDetailRestoringFocus() {
       const st = get()
       const target = escFocusTarget({ hasProject: st.currentSlug !== null, selected: st.selected, intervening: st.intervening, overlayOpen: st.settingsOpen || st.newProjectOpen || st.projectSettingsOpen })
-      st.setDetailPinned(false)
       st.closeDetail()
       if (target === 'main-input') st.requestFocus('main')
       else if (target === 'back-to-main') {
