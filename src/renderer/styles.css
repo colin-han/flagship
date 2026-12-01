@@ -393,7 +393,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .route-badge.pending { color: var(--text-dim); border-color: var(--border); }
 
 .sleep-guard { cursor: help; }
-.app-version { margin-top: 6px; text-align: center; color: var(--text-dim); font-size: 11px; font-family: var(--mono); user-select: text; }
+.run-mode-select { font-size: 11px; max-width: 70px; padding: 0 2px; }
+.app-version { margin-top: 6px; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; color: var(--text-dim); font-size: 11px; font-family: var(--mono); user-select: text; }
 
 /* 发布横幅（D-2） */
 .release-banner { padding: 6px 12px; background: var(--bg-active); border-bottom: 1px solid var(--green); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }

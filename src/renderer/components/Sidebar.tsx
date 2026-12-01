@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { isWorker } from '@shared/roles'
-import { TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
+import { DEFAULT_RUN_MODE, modeRangesText, RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode, TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
 import { isProjectHibernated } from '@shared/hibernate'
 import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
@@ -150,6 +150,7 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const modelProvider = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.modelProvider)
   const customProfiles = useStore((s) => s.settings?.settings.modelProviders)
   // worker 的档位（D-32）：手动设置优先，否则按模型推断；选择器只返回原始值，避免每次渲染产生新对象
+  const runMode = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
   const tier = useStore((s) => {
     const cfg = sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)
     return cfg && isWorker(cfg) ? workerTier(cfg, s.settings?.settings.modelProviders?.[cfg.modelProvider]?.set) : undefined
@@ -321,9 +322,9 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               {modelInfo.text}
             </span>
             {tier ? (
-              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（H 1–2、M 2–4、L 4–5）`} data-testid="tier-tag">
+              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（${RUN_MODE_LABEL[runMode]}模式：${modeRangesText(runMode)}）`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
-                <span className="tier-levels">{` ${tierLevelsText(tier)}`}</span>
+                <span className="tier-levels">{` ${tierLevelsText(tier, runMode)}`}</span>
               </span>
             ) : null}
             {session.networkHold !== undefined ? (
@@ -715,6 +716,8 @@ const isMacPlatform = (): boolean => typeof navigator !== 'undefined' && /Mac/i.
 
 export function Sidebar(): React.JSX.Element {
   const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
+  const runModeNow = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
+  const reportErrorNow = useStore((s) => s.reportError)
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
   const sessions = useStore((s) => s.sessions)
@@ -925,13 +928,27 @@ export function Sidebar(): React.JSX.Element {
           <KbdHint keys={shortcutKeys('newWindow')} className="kbd-hint-inline" />
         </button>
         <div className="app-version" title="版本号与构建提交">
-          {versionLabel(undefined, undefined, isHotRenderer(window.location.pathname))}
+          <span>{versionLabel(undefined, undefined, isHotRenderer(window.location.pathname))}</span>
           {sleepView ? (
             <span className="sleep-guard" title={sleepView.title} data-testid="sleep-guard">
               {' '}
               {sleepView.icon}
             </span>
           ) : null}
+          <select
+            className="run-mode-select"
+            aria-label="运行模式"
+            title={`运行模式（所有项目共用）：${RUN_MODE_HINT[runModeNow]}；切换后下一轮派单起生效`}
+            value={runModeNow}
+            onChange={(e) => window.flagship.updateSettings({ runMode: e.target.value === DEFAULT_RUN_MODE ? null : (e.target.value as RunMode) }).catch((err: unknown) => reportErrorNow(`切换运行模式失败：${err instanceof Error ? err.message : String(err)}`))}
+            data-testid="run-mode-switch"
+          >
+            {RUN_MODES.map((m) => (
+              <option key={m} value={m}>
+                {RUN_MODE_LABEL[m]}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
     </aside>

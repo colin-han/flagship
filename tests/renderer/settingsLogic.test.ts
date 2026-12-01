@@ -152,6 +152,18 @@ describe('会话中禁用的插件（TK-143）', () => {
   })
 })
 
+describe('运行模式（TK-365）', () => {
+  it('默认 default；改成 poor 写入补丁，改回 default 写 null', () => {
+    const v = view({})
+    expect(formOf(v).runMode).toBe('default')
+    expect(buildPatch(v, { ...formOf(v), runMode: 'poor' }).patch).toEqual({ runMode: 'poor' })
+    const poor = view({ runMode: 'poor' })
+    expect(formOf(poor).runMode).toBe('poor')
+    expect(buildPatch(poor, { ...formOf(poor), runMode: 'default' }).patch).toEqual({ runMode: null })
+    expect(buildPatch(poor, formOf(poor)).patch).toEqual({})
+  })
+})
+
 describe('backgroundStatusLine（TK-83）', () => {
   it('默认关闭；打开写入 true，关回默认写 null', () => {
     const v = view({})

@@ -149,12 +149,13 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
   const waitReason = waitReasonOf(t, waits, allTasks, now, phases)
   const status = mainStatusOf(t, shown, now, hasRelease)
   const executor = executorOf(t, useNameBook())
+  const runMode = useStore((s) => s.settings?.settings.runMode)
   const depText = !dep || t.status === 'blocked' ? undefined : t.status === 'todo' ? (dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`) : ''
   const chips = foldChips(
     secondaryChips({
       unread,
       wait: waitReason ? { text: shortWait(waitReason), title: waitReason } : undefined,
-      req: isTaskDone(t) ? undefined : requirementBadge(t),
+      req: isTaskDone(t) ? undefined : requirementBadge(t, runMode),
       dep: depText === undefined || waitReason ? undefined : { text: depText, title: dependencyLabel(t, allTasks) ?? '', waiting: dep ? !dep.satisfied : false },
       schedule: badge ?? null,
       notBefore: t.status === 'todo' && t.pausedReason && t.notBefore ? { text: `${formatNotBefore(t.notBefore)} 后`, title: `已暂停：${t.pausedReason}（${formatNotBefore(t.notBefore)} 之前不派）` } : undefined,

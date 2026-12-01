@@ -16,7 +16,7 @@ import { isMonitor, isWorker } from '../../shared/roles'
 import { labelOfSessionName, resolveSession, sessionLabel } from '../../shared/workerIdentity'
 import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
-import { DEFAULT_LEVEL, levelText, tiersFor, workerTier, type TaskLevel } from '../../shared/dispatchRules'
+import { DEFAULT_LEVEL, DEFAULT_RUN_MODE, levelText, modeRangesText, RUN_MODE_LABEL, RUN_MODES, tiersFor, workerTier, type RunMode, type TaskLevel } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/modelProvider'
 import { renderQuestionBody, renderReplyBody } from './question'
 import { attachImages } from './images'
@@ -61,6 +61,8 @@ export interface ToolContext {
   resolveMergeCommit?: () => Promise<string | undefined>
   /** 自动重启落后会话是否开启（缺省 true）：开启时待重启的 worker 不算闲置、不派新任务（TK-107） */
   autoRestartStale?: () => boolean
+  /** 当前运行模式（TK-365，缺省 default）：决定各档位 worker 可接的级别 */
+  runMode?: () => RunMode
   /** 计划任务（scheduler）存储与引擎 */
   schedulers: SchedulerService
   /** monitor（监视型会话）服务 */
@@ -121,7 +123,13 @@ async function guarded(fn: () => Promise<string>): Promise<ToolResult> {
 /** 任务难度级别（D-40）：1 最难、5 最简单。 */
 const levelInput = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)])
 /** 选级说明（工具描述共用）。 */
-const LEVEL_GUIDE = 'level 1–5（1 最难）：1=跨模块、需要设计、有不确定性；2=中等改动且需要判断；3=中等改动、做法明确；4=小改动但需要判断；5=小改动、做法明确。H 档 worker 做 1–2 级，M 做 2–4 级，L 做 4–5 级'
+const LEVEL_BASE = 'level 1–5（1 最难）：1=跨模块、需要设计、有不确定性；2=中等改动且需要判断；3=中等改动、做法明确；4=小改动但需要判断；5=小改动、做法明确'
+/** 三种运行模式的级别对照（TK-365）：「默认：H 1–2 级、M 2–4 级、L 4–5 级；贫穷：…；效率：…」。 */
+const MODE_TABLE = RUN_MODES.map((m) => `${RUN_MODE_LABEL[m]}：${modeRangesText(m)}`).join('；')
+/** 工具描述用（注册时模式未知）：列出三种运行模式的对照，当前模式见 worker_list。 */
+const LEVEL_GUIDE = `${LEVEL_BASE}。哪个档位的 worker 能做哪个级别取决于运行模式（${MODE_TABLE}），当前模式见 worker_list`
+/** 报错 / 回显用：带上当前运行模式的实际范围。 */
+const levelGuideFor = (mode: RunMode): string => `${LEVEL_BASE}。当前运行模式「${RUN_MODE_LABEL[mode]}」：${modeRangesText(mode)}`
 /** D-40 已废弃的参数：声明出来只为传了时报错（否则会被静默忽略）。 */
 const legacyLevelInputs = {
   complexity: z.unknown().optional().describe('已废弃（D-40）：改用 level'),
@@ -129,8 +137,8 @@ const legacyLevelInputs = {
   expedite: z.unknown().optional().describe('已废弃（D-40）：用户在等的任务直接定为 P0')
 }
 /** 能接该级别的档位（「H / M」）。 */
-function levelTiersText(level: TaskLevel | undefined): string {
-  return tiersFor(level ?? DEFAULT_LEVEL).join(' / ')
+function levelTiersText(level: TaskLevel | undefined, mode: RunMode = DEFAULT_RUN_MODE): string {
+  return tiersFor(level ?? DEFAULT_LEVEL, mode).join(' / ')
 }
 /** 传了 D-40 废弃的 complexity / clarity / expedite 就报错，提示改用 level / P0。 */
 function rejectLegacyLevel(args: { complexity?: unknown; clarity?: unknown; expedite?: unknown }): void {
@@ -187,6 +195,7 @@ export async function freeBranchName(base: string, projectSlug: string, exists?:
 export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），已忽略 worker 参数；派单由 app 按任务级别和 worker 档位完成'
 
 export function registerTools(server: McpServer, ctx: ToolContext): void {
+  const mode = (): RunMode => ctx.runMode?.() ?? DEFAULT_RUN_MODE
   const { board, events, session } = ctx
   registerArtifactTools(server, ctx)
   registerAgentTools(server, ctx)
@@ -284,7 +293,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const rt = runtimes.find((r) => r.name === name)
           return { name, ...(s.workerId !== undefined ? { label: sessionLabel(s) } : {}), model: rt?.model ?? s.model, status: rt?.status ?? ('offline' as const), tier: workerTier(s, customProfiles()[s.modelProvider]?.set), ...(s.disabled ? { disabled: s.disabled } : {}) }
         })
-        return workerListText(workers, runtimes, tasks, ctx.autoRestartStale?.() ?? true)
+        return workerListText(workers, runtimes, tasks, ctx.autoRestartStale?.() ?? true, ctx.runMode?.())
       })
   )
 
@@ -532,7 +541,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (schedule?.window.trim()) assertScheduleSetter()
         if (phase?.trim()) assertPhaseWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
-        if (level === undefined) throw new Error(`缺少 level：建任务必须填难度级别。${LEVEL_GUIDE}`)
+        if (level === undefined) throw new Error(`缺少 level：建任务必须填难度级别。${levelGuideFor(mode())}`)
         const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}) })
         return `已创建任务 ${t.id}（${t.priority}，${levelText(t)}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
@@ -569,7 +578,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         ]
         if (t.assignee) lines.push(`负责人：${labelOf(t.assignee)}${labelOf(t.assignee) !== t.assignee ? `（会话名 \`${t.assignee}\`）` : ''}`)
         else if (t.lastAssignee) lines.push(`上一任负责人：${labelOf(t.lastAssignee)}`)
-        lines.push(`级别：${levelText(t)}（可接档位：${levelTiersText(t.level)}）`)
+        lines.push(`级别：${levelText(t)}（可接档位：${levelTiersText(t.level, mode())}）`)
         if (t.phase) lines.push(`所属阶段：${t.phase}`)
         if (t.doneDuringPhase) lines.push(`完成于阶段：${t.doneDuringPhase}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
@@ -679,7 +688,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         rejectLegacyLevel({ complexity, clarity })
         if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以升级难度')
         const t = await board.escalateTask(id, session, { reason, ...(level !== undefined ? { level } : {}) })
-        return `已升级难度 ${t.id}：${levelText(t)}（可接档位：${levelTiersText(t.level)}），已释放回 todo，app 会派给能做该级别的 worker；你可以结束本轮或等新派单`
+        return `已升级难度 ${t.id}：${levelText(t)}（可接档位：${levelTiersText(t.level, mode())}），已释放回 todo，app 会派给能做该级别的 worker；你可以结束本轮或等新派单`
       })
   )
 
@@ -795,7 +804,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       guarded(async () => {
         assertSchedulerWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
-        if (task.level === undefined) throw new Error(`任务模板缺少 level。${LEVEL_GUIDE}`)
+        if (task.level === undefined) throw new Error(`任务模板缺少 level。${levelGuideFor(mode())}`)
         const s = await ctx.schedulers.create({ title, name, cron, tz, skipIfOpen, createdBy: session, task })
         return `已创建计划任务 ${schedulerHead(s)}\n未来 3 次触发：${upcomingText(s)}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })

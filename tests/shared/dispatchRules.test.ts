@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AFFINITY_WAIT_MS, CNY_PER_USD, canDo, compareForTier, inferTier, legacyLevel, levelOf, normalizeTier, planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchWorkerState, type TaskLevel, type WorkerTier } from '../../src/shared/dispatchRules'
+import { AFFINITY_WAIT_MS, CNY_PER_USD, canDo, isRunMode, MODE_TIER_LEVELS, modeRangesText, RUN_MODES, tierLevelsText, tiersFor, type RunMode, compareForTier, inferTier, legacyLevel, levelOf, normalizeTier, planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchWorkerState, type TaskLevel, type WorkerTier } from '../../src/shared/dispatchRules'
 import type { Task } from '../../src/shared/types'
 
 const NOW = Date.parse('2026-01-01T12:00:00Z')
@@ -39,6 +39,67 @@ describe('档位推断与迁移', () => {
     expect(can('H')).toEqual([1, 2])
     expect(can('M')).toEqual([2, 3, 4])
     expect(can('L')).toEqual([4, 5])
+  })
+})
+
+describe('运行模式（TK-365）：三种模式的完整可做级别矩阵', () => {
+  const can = (t: WorkerTier, mode: RunMode): number[] => ([1, 2, 3, 4, 5] as const).filter((l) => canDo(t, l, mode))
+  const MATRIX: Record<RunMode, Record<WorkerTier, number[]>> = {
+    default: { H: [1, 2], M: [2, 3, 4], L: [4, 5] },
+    poor: { H: [1], M: [2, 3], L: [4, 5] },
+    efficiency: { H: [1, 2], M: [2, 3, 4, 5], L: [4, 5] }
+  }
+  for (const mode of RUN_MODES) {
+    it(`${mode}：3 档位 × 5 级别`, () => {
+      for (const t of ['H', 'M', 'L'] as const) expect(can(t, mode)).toEqual(MATRIX[mode][t])
+    })
+  }
+  it('省略 mode = 默认模式；每种模式下 1–5 级都有档位可接', () => {
+    expect(canDo('M', 5)).toBe(false)
+    expect(canDo('H', 2)).toBe(true)
+    for (const mode of RUN_MODES) for (const l of [1, 2, 3, 4, 5] as const) expect(tiersFor(l, mode).length).toBeGreaterThan(0)
+    expect(MODE_TIER_LEVELS.poor.H).toEqual([1])
+  })
+  it('文案：tierLevelsText / modeRangesText / isRunMode', () => {
+    expect(tierLevelsText('H', 'poor')).toBe('1')
+    expect(tierLevelsText('M', 'efficiency')).toBe('2–5')
+    expect(modeRangesText('default')).toBe('H 1–2 级、M 2–4 级、L 4–5 级')
+    expect(modeRangesText('poor')).toBe('H 1 级、M 2–3 级、L 4–5 级')
+    expect(isRunMode('poor')).toBe(true)
+    expect(isRunMode('x')).toBe(false)
+  })
+  const planMode = (mode: RunMode, tasks: Task[], workers: DispatchWorkerState[]) => planDispatch({ now: NOW, tasks, workers, mode })
+  it('贫穷：H 不接 2 级（2 级只给 M），5 级只给 L', () => {
+    const p = planMode('poor', [lv('TK-1', 2), lv('TK-2', 1)], [w('h', 'H'), w('m', 'M')])
+    expect(Object.fromEntries(p.assignments.map((a) => [a.taskId, a.worker]))).toEqual({ 'TK-1': 'm', 'TK-2': 'h' })
+    const p2 = planMode('poor', [lv('TK-3', 2)], [w('h', 'H')])
+    expect(p2.assignments).toEqual([])
+    expect(p2.waits['TK-3']).toContain('需要 M 档')
+  })
+  it('效率：M 可接 5 级；默认模式下 5 级只给 L（M 空闲也等）', () => {
+    const eff = planMode('efficiency', [lv('TK-1', 5)], [w('m', 'M')])
+    expect(eff.assignments.map((a) => a.worker)).toEqual(['m'])
+    const def = planMode('default', [lv('TK-1', 5)], [w('m', 'M')])
+    expect(def.assignments).toEqual([])
+    expect(def.waits['TK-1']).toContain('L 档')
+  })
+  it('切换模式：同一批任务与 worker，下一轮按新规则派；执行中的任务不受影响', () => {
+    const tasks = [lv('TK-1', 5), lv('TK-9', 2, 'P1', { status: 'in_progress', assignee: 'h' })]
+    const before = planMode('default', tasks, [w('h', 'H', { status: 'busy' }), w('m', 'M')])
+    expect(before.assignments).toEqual([])
+    const after = planMode('efficiency', tasks, [w('h', 'H', { status: 'busy' }), w('m', 'M')])
+    expect(after.assignments.map((a) => `${a.taskId}→${a.worker}`)).toEqual(['TK-1→m'])
+    // 切到贫穷：H 正执行的 2 级任务（本模式下 H 本不能接）仍是它的，不被收回，也不重新派
+    const poor = planMode('poor', tasks, [w('h', 'H', { status: 'busy' }), w('m', 'M')])
+    expect(poor.assignments).toEqual([])
+    expect(tasks[1]?.assignee).toBe('h')
+  })
+  it('亲和按当前模式判断：原负责人在新模式下不够格就不再等它', () => {
+    const t = lv('TK-1', 2, 'P1', { lastAssignee: 'h', unassignedAt: new Date(NOW - 60_000).toISOString() })
+    const wait = planMode('default', [t], [w('h', 'H', { status: 'busy' }), w('m', 'M')])
+    expect(wait.waits['TK-1']).toContain('等原负责人')
+    const poor = planMode('poor', [t], [w('h', 'H', { status: 'busy' }), w('m', 'M')])
+    expect(poor.assignments.map((a) => a.worker)).toEqual(['m'])
   })
 })
 

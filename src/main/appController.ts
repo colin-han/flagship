@@ -78,6 +78,7 @@ import { BackgroundIdleCloser, inspectBackground } from './controller/background
 import { RemoteOps } from './controller/remoteOps'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
+import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -550,6 +551,7 @@ export class AppController {
       branchExists: (branch) => this.patrol.branchExists(ctx.cfg.slug, branch),
       resolveMergeCommit: () => commitOf(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.releaseGit.gitDeps()),
       autoRestartStale: () => this.staleLogin.autoRestartStale(),
+      runMode: () => this.deps.settings.runMode ?? DEFAULT_RUN_MODE,
       restartSessions: (o) => this.workers.restartSessionsOf(ctx, { ...o, actor: session }),
       setWorkerDisabled: (role, input) => this.workers.setDisabled(ctx, role, input, session).then((r) => r.text),
       // 模型 Profile（TK-278）

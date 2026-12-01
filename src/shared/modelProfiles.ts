@@ -41,9 +41,9 @@ export const SLOT_LABEL: Record<ModelSlot, string> = {
   plan: 'architect',
   triage: 'triage / task-manager',
   reviewer: 'reviewer',
-  'worker-high': 'H 档 worker（1–2 级）',
-  'worker-middle': 'M 档 worker（2–4 级）',
-  'worker-low': 'L 档 worker（4–5 级）'
+  'worker-high': 'H 档 worker',
+  'worker-middle': 'M 档 worker',
+  'worker-low': 'L 档 worker'
 }
 
 /** 槽位 → 档位标签（worker-* 槽位显示，其余返回 undefined）。 */

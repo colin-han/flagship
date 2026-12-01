@@ -119,6 +119,12 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ disabledSessionPlugins: 'a@b' }, f)).toThrow('disabledSessionPlugins')
   })
 
+  it('runMode（TK-365）：三种取值通过，未设置为 undefined（默认模式），其它报错；立即生效', () => {
+    for (const m of ['default', 'poor', 'efficiency'] as const) expect(parseSettings({ runMode: m }, f).runMode).toBe(m)
+    expect(parseSettings({}, f).runMode).toBeUndefined()
+    expect(() => parseSettings({ runMode: 'rich' }, f)).toThrow('runMode')
+    expect(SETTING_EFFECTS['runMode']).toBe('immediate')
+  })
   it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
     expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
     expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()

@@ -20,6 +20,7 @@ export const settingsPatch = z
     backgroundStatusLine: opt(z.boolean()),
     disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
     preventIdleSleep: opt(z.boolean()),
+    runMode: opt(z.enum(['default', 'poor', 'efficiency'])),
     sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),
     longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
     taskReviewIntervalMin: opt(z.number()),

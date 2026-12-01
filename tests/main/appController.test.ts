@@ -639,6 +639,21 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     await vi.waitFor(() => expect(b.calls).toEqual(['start:prevent-app-suspension']), { timeout: 10_000 })
   })
 
+  it('运行模式切换（TK-365）：写入 settings、向已打开项目的时间线记一条事件；设成相同值不重复记', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateSettings({ runMode: 'poor' })
+    expect(controller.deps.settings.runMode).toBe('poor')
+    await controller.updateSettings({ runMode: 'poor' })
+    const events = await controller.listEvents(1)
+    const modes = events.filter((e) => e.text.startsWith('运行模式：'))
+    expect(modes).toHaveLength(1)
+    expect(modes[0]?.text).toContain('默认 → 贫穷')
+    expect(modes[0]?.text).toContain('H 1 级、M 2–3 级、L 4–5 级')
+    await controller.updateSettings({ runMode: null })
+    expect(controller.deps.settings.runMode).toBeUndefined()
+    expect((await controller.listEvents(1)).filter((e) => e.text.startsWith('运行模式：'))).toHaveLength(2)
+  })
+
   it('被释放且 notBefore 在阈值之后的任务不计入未完成（暂停任务在 controller 加载前写好，避免中间状态）', async () => {
     // 用独立的 BoardStore 直接在磁盘上准备数据：controller 看不到"先创建（todo）再释放"的中间状态，
     // 否则机器很慢时去抖到点会落在释放之前，blocker 先启动再停止（TK-102）。

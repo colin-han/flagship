@@ -32,6 +32,7 @@ const UI_PATCHES = {
   backgroundStatusLine: false,
   disabledSessionPlugins: ['foo@bar'],
   preventIdleSleep: true,
+  runMode: 'poor',
   sleepGuardNotBeforeHours: 2,
   defaultModel: 'opus',
   recentCustomModels: ['glm-4.7', 'claude-opus-4-5'],
