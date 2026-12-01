@@ -3329,6 +3329,32 @@ describe('项目空闲自动休眠（TK-133）', () => {
     expect(await statusOf('task-manager')).toBe('dormant')
   })
 
+  it('用户发消息要重置空闲计时（TK-353）：项目已空闲接近 idleMin 时发的消息，不会在下一次检查被休眠而丢失；之后重新计满 idleMin 才休眠', async () => {
+    await controller.openProject(1, 'alpha')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0 - 9 * MIN) // 已空闲计时 9 分钟
+    controller.hibernate.noteUserMessage('alpha', t0) // 用户现在发了一条消息
+    await controller.checkHibernate(t0 + 2 * MIN) // 没有这次修复：空闲已满 11 分钟，所有会话立刻被休眠
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 9 * MIN) // 消息之后 9 分钟：仍不休眠
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 11 * MIN) // 消息已满 10 分钟：重新开始计时
+    expect(stopped).toEqual([])
+    await controller.checkHibernate(t0 + 22 * MIN)
+    expect((await controller.getSessions(1)).every((s) => s.status === 'dormant')).toBe(true)
+  })
+
+  it('主入口发消息（含 @ 对象 / Roadmap / 重发）都会通知休眠服务重置空闲计时（TK-353）', async () => {
+    await controller.openProject(1, 'alpha')
+    const note = vi.spyOn(controller.hibernate, 'noteUserMessage')
+    await controller.sendUserInput(1, '你好')
+    expect(note).toHaveBeenCalledWith('alpha')
+    note.mockClear()
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    await controller.resendInput(1, input?.seq ?? 0).catch(() => undefined) // 已转发 / 未转发都只关心有没有通知
+    expect(note).toHaveBeenCalledWith('alpha')
+  })
+
   it('有可派的 todo 否决休眠，直到它被取消', async () => {
     await controller.openProject(1, 'alpha')
     const { board } = await mcp()

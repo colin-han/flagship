@@ -19,6 +19,8 @@ export interface HibernateInput {
   busyOperations: readonly string[]
   /** 讨论里"已回答"、等 agent 处理的数量 */
   answeredDiscussions: number
+  /** 用户最近一次在主入口发消息（user_input）的时间（TK-353）；没有则不传 */
+  lastUserMessageAt?: number
 }
 
 const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'review', 'rejected'])
@@ -27,7 +29,9 @@ const QUIET: ReadonlySet<SessionRuntime['status']> = new Set(['idle', 'offline',
 /**
  * 阻止休眠的原因列表（空 = 可以进入"空闲计时"）：
  * 有占用中的任务；有当前就能派出的 todo（被 notBefore / 执行时段 / 依赖挡住的不算）；会话忙碌 / 启动中 / 等待应答 / 失败；
- * 有排队的注入；用户最近 idleMin 分钟在终端键入或正在干预；发布 / 更新 / 登录进行中；有已回答、待处理的讨论。
+ * 有排队的注入；用户最近 idleMin 分钟在终端键入、在主入口发过消息或正在干预；发布 / 更新 / 登录进行中；有已回答、待处理的讨论。
+ * 用户发消息要算「有活」（TK-353）：预唤醒的会话启动阶段不算有活，项目若已空闲接近 idleMin，预唤醒的会话一就绪就会被休眠，
+ * 刚发出的消息还没来得及转发就丢了；发消息之后空闲计时必须从头开始。
  */
 export function hibernateBlockers(i: HibernateInput): string[] {
   const out: string[] = []
@@ -43,6 +47,7 @@ export function hibernateBlockers(i: HibernateInput): string[] {
     return i.interventionActive(s.name) || (last !== undefined && i.now - last < i.idleMin * 60_000)
   })
   if (typing.length > 0) out.push(`用户正在操作：${typing.map((s) => s.name).join('、')}`)
+  if (i.lastUserMessageAt !== undefined && i.now - i.lastUserMessageAt < i.idleMin * 60_000) out.push('用户最近发过消息')
   for (const op of i.busyOperations) out.push(op)
   if (i.answeredDiscussions > 0) out.push(`有 ${i.answeredDiscussions} 个已回答、待处理的讨论`)
   return out
