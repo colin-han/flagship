@@ -1,5 +1,5 @@
 import type { Task } from '@shared/types'
-import { LEVELS, levelOf, tiersFor, type TaskLevel } from '@shared/dispatchRules'
+import { LEVELS, levelOf, tiersFor, type RunMode, type TaskLevel } from '@shared/dispatchRules'
 import type { TaskDispatchPatch } from '@shared/ipc'
 import { isTaskDone } from './attention'
 
@@ -20,6 +20,6 @@ export function buildDispatchPatch(t: Pick<Task, 'level'>, f: TaskDispatchForm):
 export const canEditDispatch = (t: Task): boolean => !isTaskDone(t)
 
 /** 由级别推出的可接档位文字，如“H / M 档”。 */
-export const levelTiersText = (f: TaskDispatchForm): string => `${tiersFor(f.level).join(' / ')} 档`
+export const levelTiersText = (f: TaskDispatchForm, mode?: RunMode): string => `${tiersFor(f.level, mode).join(' / ')} 档`
 
 export { LEVELS }

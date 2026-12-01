@@ -1,5 +1,5 @@
 import type { Phase, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
-import { compareForDispatch, notReadyReason, OCCUPYING, TIER_LEVELS, type WorkerTier } from '../../shared/dispatchRules'
+import { compareForDispatch, DEFAULT_RUN_MODE, modeRangesText, RUN_MODE_LABEL, notReadyReason, OCCUPYING, tierLevels, type RunMode, type WorkerTier } from '../../shared/dispatchRules'
 
 export { OCCUPYING }
 
@@ -56,19 +56,20 @@ export interface WorkerInfo extends DispatchWorker {
 }
 
 /** worker_list 的输出：每个 worker 的 W-n（显示名）、会话名、模型、档位、状态、名下未完成任务、是否闲置。 */
-export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[], autoRestartStale = true): string {
+export function workerListText(workers: readonly WorkerInfo[], sessions: readonly SessionRuntime[], tasks: readonly Task[], autoRestartStale = true, mode?: RunMode): string {
   if (workers.length === 0) return '（项目中还没有 worker）'
   const idle = new Set(idleWorkers(workers.filter((w) => !w.disabled), sessions, tasks, autoRestartStale).map((w) => w.name))
   const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   const unfinished: ReadonlySet<Task['status']> = new Set(['in_progress', 'review', 'rejected'])
-  return workers
+  const header = `运行模式：${RUN_MODE_LABEL[mode ?? DEFAULT_RUN_MODE]}（${modeRangesText(mode)}）；各档位可做级别随模式变化\n\n`
+  return header + workers
     .map((w) => {
       const own = tasks.filter((t) => t.assignee === w.name && unfinished.has(t.status)).map((t) => `${t.id}[${t.status}]`)
       return [
         w.label ? `### ${w.label}` : `### ${w.name}`,
         ...(w.label ? [`- 会话名（SendMessage 用）：\`${w.name}\``] : []),
         `- 模型：${w.model}`,
-        `- 档位：${w.tier}（可做 ${TIER_LEVELS[w.tier].join('、')} 级）`,
+        `- 档位：${w.tier}（可做 ${tierLevels(w.tier, mode).join('、')} 级）`,
         ...(w.disabled ? [`- 禁用：${disabledText(w.disabled)}`] : []),
         `- 状态：${w.status}${w.status === 'dormant' ? '（休眠：空闲被回收，可派单，派单时自动唤醒）' : ''}${stale.has(w.name) ? '（待重启：配置 / 提示词 / 工具定义已更新，任务完成后自动重启，期间不派新任务）' : ''}`,
         `- 闲置：${idle.has(w.name) ? '是' : '否'}`,

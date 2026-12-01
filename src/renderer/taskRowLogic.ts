@@ -1,6 +1,6 @@
 import type { NameBook } from './workerNames'
 import type { Phase, Task, TaskStatus } from '@shared/types'
-import { LEVEL_HINT, levelOf, notReadyReason, tiersFor } from '@shared/dispatchRules'
+import { LEVEL_HINT, levelOf, notReadyReason, tiersFor, type RunMode } from '@shared/dispatchRules'
 import { isRejectionAlert, isStalled } from './attention'
 
 /** 右栏任务条目的纯逻辑（TK-200）：主状态、执行者短名、组内排序、次要信息折叠。 */
@@ -137,9 +137,9 @@ export function foldChips(chips: readonly Chip[], max = 3): FoldedChips {
  * 难度级别小标识（D-40）：如 `L1`；任务没有声明过级别时按默认 3 级显示。
  * tooltip 写含义与可接档位。
  */
-export function requirementBadge(t: Pick<Task, 'level'>): { text: string; title: string } {
+export function requirementBadge(t: Pick<Task, 'level'>, mode?: RunMode): { text: string; title: string } {
   const l = levelOf(t)
-  return { text: `L${l}`, title: `${l} 级：${LEVEL_HINT[l]}；可接档位 ${tiersFor(l).join(' / ')}` }
+  return { text: `L${l}`, title: `${l} 级：${LEVEL_HINT[l]}；可接档位 ${tiersFor(l, mode).join(' / ')}` }
 }
 
 /**

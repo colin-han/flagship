@@ -3,6 +3,7 @@ import { AgentGrantList } from './AgentConfirmDialog'
 import type { SettingEffect, SettingsView } from '@shared/ipc'
 import { usesGlmModels, withGlmContextWindows } from '@shared/glmProfile'
 import type { CustomModelProvider, ExecStatsView, SettingsPatch } from '@shared/types'
+import { RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode } from '@shared/dispatchRules'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
@@ -353,6 +354,17 @@ export function SettingsPanel(): React.JSX.Element {
           </SectionBlock>
 
           <SectionBlock on={sections} id="tasks">
+            {show('runMode') ? (
+              <Field id="runMode" effect={eff('runMode')} extra={RUN_MODE_HINT[form.runMode]}>
+                <select value={form.runMode} onChange={(e) => patchForm({ runMode: e.target.value as RunMode })} data-testid="settings-run-mode">
+                  {RUN_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {RUN_MODE_LABEL[m]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : null}
             {show('taskReviewIntervalMin') ? (
               <Field id="taskReviewIntervalMin" effect={eff('taskReviewIntervalMin')} error={errors['taskReviewIntervalMin']} extra={blank(d.taskReviewIntervalMin)}>
                 <input value={form.taskReviewIntervalMin} onChange={(e) => patchForm({ taskReviewIntervalMin: e.target.value })} inputMode="numeric" placeholder={String(d.taskReviewIntervalMin)} />

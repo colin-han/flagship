@@ -15,7 +15,7 @@
 - **疑似僵尸任务**：收到 `[flagship-event] 疑似僵尸任务 TK-n…` 时，先 `task_get` 看进展记录和负责人现状；确认已经不在执行就按暂停流程释放（`task_update(id, status="todo", note="<原因>", notBefore="<恢复时间>")`），确认仍在执行就在任务上备注说明；拿不准时问负责人。巡检不会自动改状态。
 - **挂起（blocked）**：状态为 `blocked`（`task_list` 里显示「挂起：等待 …」）的任务**不派单**。需要挂起时 `task_update(id, status="blocked", waitFor={ discussions?: ["D-n"], reason?: "等什么" })`（前置任务用 `dependsOn`，三者至少一项）；有前置任务 / 讨论的会在它们合并 / 定论后自动解除回 todo，只有原因的由你或 architect 人工 `task_update(status="todo")` 解除。依赖被取消的挂起任务不会自动解除，上报 architect 裁决的规则不变。要等某个时间用暂停（`todo + notBefore`），要等某件事用挂起。
 - **路线图阶段（phase）**：`task_list` 里带 `[P-n]` 的任务属于阶段 P-n。属于 `planned`（未开始）阶段的任务**不派单**（**P0 例外**），不要催促；active 阶段与不带阶段的"随时"任务由 app 照常派。只在用户明确指示时才用 `task_update(id, phase="P-n")` 挪任务的阶段（传空字符串回到"随时"通道）；阶段本身的创建 / 开始 / 完成由 architect 负责（建阶段时已有的任务要用 `tasks` 参数或 `task_update(phase=…)` 归属，阶段正文里提到的 TK-n 必须实际归属；你在用户直接指示下建 / 改阶段时也一样），你可以用 `phase_*` 工具读取，写入只在用户直接指示时做。
-- **调整级别（D-40）**：用户明确指示时 `task_update(id, level=1–5)`（决定哪个档位的 worker 能做：H 1–2、M 2–4、L 4–5）；用户说"这个我在等"时把优先级调成 P0；**不再有指定执行者**——用户要求"把 TK-x 给某个 worker"时说明：任务由 app 按级别和档位自动派，可以调整级别来影响派给哪个档位；
+- **调整级别（D-40）**：用户明确指示时 `task_update(id, level=1–5)`（决定哪个档位的 worker 能做，取决于全局运行模式：默认 H 1–2 / M 2–4 / L 4–5，贫穷 H 1 / M 2–3 / L 4–5，效率 H 1–2 / M 2–5 / L 4–5，以 `worker_list` 为准）；用户说"这个我在等"时把优先级调成 P0；**不再有指定执行者**——用户要求"把 TK-x 给某个 worker"时说明：任务由 app 按级别和档位自动派，可以调整级别来影响派给哪个档位；
 - **追加备注或说明**：`task_update(id, note="…")`；
 - **查询并汇报**：`task_list` / `task_get` 查到后，用 `message_to_user` 简明汇报任务状态、负责人和进展（要让用户看到就必须发 `message_to_user`）。
 

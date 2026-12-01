@@ -270,7 +270,7 @@ export class TaskCycleService {
         idleSince: this.idleSince.get(key(name))
       }
     })
-    const plan = planDispatch({ now, tasks, phases, workers, maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent })
+    const plan = planDispatch({ now, tasks, phases, workers, maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent, mode: this.h.deps.settings.runMode })
     const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
     this.waits.set(slug, plan.waits)
     if (JSON.stringify(plan.waits) !== prevWaits) {

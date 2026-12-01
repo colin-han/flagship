@@ -75,6 +75,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'agentGrants', section: 'sessions', label: 'agent 免确认授权', hint: 'architect 修改本项目配置的 R1 请求，确认时勾选「30 分钟内同类不再确认」后生效；会话或 app 重启后失效，可在这里提前撤销', fields: [], keys: ['agentGrants'], words: ['agent 操控', '确认', '授权', 'R1', 'flagship_'] },
   { id: 'claudePath', section: 'sessions', label: 'claude 路径', hint: '留空 = 自动查找', fields: ['claudePath'], keys: ['claudePath'], words: ['可执行文件'] },
 
+  { id: 'runMode', section: 'tasks', label: '运行模式', hint: '决定各档位 worker 能接哪些级别的任务（对所有项目生效，切换后下一轮派单起生效，执行中的任务不收回）：默认 H 1–2 / M 2–4 / L 4–5；贫穷（省成本）H 1 / M 2–3 / L 4–5；效率 H 1–2 / M 2–5 / L 4–5', fields: ['runMode'], keys: ['runMode'], words: ['贫穷', '省成本', '效率', '模式', '档位', '级别'] },
   { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
   { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、集成目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
   ...THRESHOLD_ITEMS,

@@ -2,6 +2,7 @@ import type { ConnectionResult, SettingsView } from '@shared/ipc'
 import type { ModelPrice } from '@shared/cost'
 import type { CustomModelProvider, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { isEnvName, maskEnvLine, splitEnvAssignment } from '@shared/envNames'
+import { DEFAULT_RUN_MODE, type RunMode } from '@shared/dispatchRules'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
 export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'enabled'>; label: string; unit: string }> = [
@@ -33,6 +34,8 @@ export interface SettingsForm {
   /** 会话中禁用的插件，一行一个 */
   disabledPlugins: string
   preventIdleSleep: boolean
+  /** 运行模式（TK-365） */
+  runMode: RunMode
   sleepGuardNotBeforeHours: string
   selfProject: string
   releaseBranch: string
@@ -57,6 +60,7 @@ export function formOf(view: SettingsView): SettingsForm {
     backgroundStatusLine: s.backgroundStatusLine ?? false,
     disabledPlugins: disabledSessionPlugins(s.disabledSessionPlugins).join('\n'),
     preventIdleSleep: s.preventIdleSleep ?? true,
+    runMode: s.runMode ?? DEFAULT_RUN_MODE,
     sleepGuardNotBeforeHours: s.sleepGuardNotBeforeHours === undefined ? '' : String(s.sleepGuardNotBeforeHours),
     selfProject: s.selfProject ?? '',
     releaseBranch: s.releaseBranch ?? '',
@@ -119,6 +123,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.hotUpdate !== (cur.hotUpdate ?? true)) patch.hotUpdate = f.hotUpdate === true ? null : false
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
+  if (f.runMode !== (cur.runMode ?? DEFAULT_RUN_MODE)) patch.runMode = f.runMode === DEFAULT_RUN_MODE ? null : f.runMode
   if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null
   if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null
   if (JSON.stringify(plugins) !== JSON.stringify(disabledSessionPlugins(cur.disabledSessionPlugins))) {
