@@ -9,6 +9,7 @@ import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
 import type { ArtifactContent, ArtifactDirCheck, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
+import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
 import type { SkillEntry } from '../skills'
@@ -134,7 +135,7 @@ export interface FlagshipApi {
   saveMemory(role: string, content: string, version: string): Promise<SaveMemoryResult>
   pickDirectory(): Promise<string | undefined>
   defaultSessions(): Promise<SessionConfig[]>
-  defaultWorktreeRoot(repo: string): Promise<string>
+  defaultWorktreeRoot(slug: string): Promise<string>
   /** 不属于某个项目事件流的应用级错误（如启动时打开上次项目失败）；先取已有的，再订阅新增。 */
   listAppErrors(): Promise<string[]>
   /** 本窗口打开的项目（每个窗口至多一个项目）；本窗口尚未打开项目时为 null。 */
@@ -296,6 +297,15 @@ export interface FlagshipApi {
   /** 预览地址（flagship-artifact://…）：html 放进沙箱 iframe 加载；md 里相对路径的图片以它为基准 */
   artifactPreviewUrl(id: string): Promise<string>
   onArtifactsChanged(cb: (c: ArtifactsChanged) => void): Unsubscribe
+  /** agent 操控（TK-356）：本窗口项目的写入类请求（新的在后，含已结束的） */
+  agentRequestList(): Promise<AgentRequest[]>
+  /** 用户允许 / 拒绝一个待确认请求；允许时由 app 执行，返回处理后的请求 */
+  agentRequestDecide(id: string, decision: AgentDecision): Promise<AgentRequest>
+  /** 本窗口项目当前有效的 R1 免确认授权 */
+  agentGrantList(): Promise<AgentGrant[]>
+  agentGrantRevoke(session: string, tool: string): Promise<void>
+  /** 请求或授权有变化（本窗口项目） */
+  onAgentRequestsChanged(cb: () => void): Unsubscribe
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
   /** 当前已打开的项目（含本窗口的）及其匹配词：发送前检查是否提到了别的项目（TK-136） */
   listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>

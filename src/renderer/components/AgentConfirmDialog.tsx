@@ -1,0 +1,193 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+import { AGENT_GRANT_TTL_MS, AGENT_REQUEST_STATUS_LABEL, AGENT_REQUEST_TTL_MS, formatAgentValue, type AgentGrant, type AgentOp, type AgentRequest } from '@shared/agentControl'
+import type { FlagshipEvent } from '@shared/types'
+import { errMsg } from '../newProjectLogic'
+import { useAgentRequests } from '../useAgentRequests'
+import { useNow } from '../useNow'
+
+/** 逐字段 diff 表（弹窗与时间线卡片共用）：对象 / 字段 / 改前 → 改后；密钥只显示是否设置 */
+export function AgentDiffTable({ ops }: { ops: readonly AgentOp[] }): React.JSX.Element {
+  return (
+    <table className="kv-table agent-diff" data-testid="agent-diff">
+      <thead>
+        <tr>
+          <th>对象</th>
+          <th>字段</th>
+          <th>改前</th>
+          <th>改后</th>
+        </tr>
+      </thead>
+      <tbody>
+        {ops.map((op) => (
+          <tr key={`${op.target}.${op.field}`}>
+            <td>{op.targetLabel}</td>
+            <td>{op.fieldLabel}</td>
+            <td className="mono agent-diff-before">{formatAgentValue(op.before, op.secret)}</td>
+            <td className="mono agent-diff-after">{formatAgentValue(op.after, op.secret)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+export function LevelTag({ level }: { level: AgentRequest['level'] }): React.JSX.Element {
+  return <span className={`tag agent-level agent-level-${level.toLowerCase()}`}>{level === 'R2' ? 'R2 高风险' : 'R1 本项目、可逆'}</span>
+}
+
+/**
+ * agent 操控的确认弹窗（D-67 / TK-356）：显示在请求所属项目的窗口里，多个待确认请求排队逐个处理。
+ * 调用者、工具、级别（R2 红色）、目标项目、逐字段 diff、理由；「允许 / 拒绝」可附备注；R1 可勾选 30 分钟内同类免确认。
+ */
+export function AgentConfirmDialog(): React.JSX.Element | null {
+  const requests = useAgentRequests()
+  const now = useNow(30_000)
+  const pending = requests.filter((r) => r.status === 'pending').sort((a, b) => a.seq - b.seq)
+  const req = pending[0]
+  const [note, setNote] = useState('')
+  const [grant, setGrant] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  // 换了一个请求：清空备注、勾选与错误（渲染期调整 state）
+  const [seen, setSeen] = useState('')
+  if ((req?.id ?? '') !== seen) {
+    setSeen(req?.id ?? '')
+    setNote('')
+    setGrant(false)
+    setError(null)
+  }
+  if (!req) return null
+
+  const decide = async (approve: boolean): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const n = note.trim()
+      await window.flagship.agentRequestDecide(req.id, { approve, ...(n ? { note: n } : {}), ...(approve && grant && req.level === 'R1' ? { grant: true } : {}) })
+    } catch (e) {
+      setError(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const minutesLeft = Math.min(Math.round(AGENT_REQUEST_TTL_MS / 60_000), Math.max(0, Math.ceil((Date.parse(req.expiresAt) - now) / 60_000)))
+
+  return (
+    <div className="modal-backdrop agent-confirm-backdrop" role="presentation">
+      <div className={`modal agent-confirm${req.level === 'R2' ? ' agent-confirm-r2' : ''}`} role="dialog" aria-modal="true" aria-label={`agent 请求确认 ${req.id}`} data-testid="agent-confirm" data-level={req.level}>
+        <h3>
+          agent 请求确认 · {req.id} <LevelTag level={req.level} />
+        </h3>
+        <dl className="agent-confirm-meta">
+          <dt>调用者</dt>
+          <dd>{req.callerLabel}</dd>
+          <dt>工具</dt>
+          <dd className="mono">{req.tool}</dd>
+          <dt>目标项目</dt>
+          <dd>{req.projectName}</dd>
+          <dt>理由</dt>
+          <dd data-testid="agent-reason">{req.reason}</dd>
+        </dl>
+        <AgentDiffTable ops={req.ops} />
+        <p className="hint">
+          允许后由 app 执行；执行前会核对「改前」值，目标已被改动时作废。{minutesLeft} 分钟内不处理将自动作废。
+          {pending.length > 1 ? ` 之后还有 ${pending.length - 1} 个请求待确认。` : ''}
+        </p>
+        <label className="form-field">
+          备注（可选，会告诉 agent）
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} rows={2} data-testid="agent-note" />
+        </label>
+        {req.level === 'R1' ? (
+          <label className="row">
+            <input type="checkbox" checked={grant} onChange={(e) => setGrant(e.target.checked)} disabled={busy} data-testid="agent-grant" />
+            <span>
+              本会话 {Math.round(AGENT_GRANT_TTL_MS / 60_000)} 分钟内同类操作（{req.tool}）不再确认
+            </span>
+          </label>
+        ) : null}
+        {error ? <div className="form-error">{error}</div> : null}
+        <div className="row actions">
+          <button type="button" className={`btn ${req.level === 'R2' ? 'danger' : 'primary'}`} disabled={busy} onClick={() => void decide(true)} data-testid="agent-approve">
+            允许
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => void decide(false)} data-testid="agent-reject">
+            拒绝
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 时间线卡片读取请求的当前状态（主入口顶层读一次，卡片共用） */
+export const AgentRequestsCtx = createContext<readonly AgentRequest[]>([])
+
+/** 时间线上的请求卡片（kind = agent_request）：状态随请求实时变化（待确认 / 已允许并执行 / 拒绝 / 作废 / 失败） */
+export function AgentRequestCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
+  const req = useContext(AgentRequestsCtx).find((r) => r.id === event.ref)
+  if (!req) return <div className="event-text">{event.text}</div>
+  const detail = req.status === 'failed' ? req.error : req.status === 'stale' ? req.result : req.note ? `备注：${req.note}` : undefined
+  return (
+    <div className="agent-card" data-testid="agent-card" data-status={req.status}>
+      <div className="agent-card-head">
+        <span className={`tag agent-status-${req.status}`} data-testid="agent-card-status">
+          {AGENT_REQUEST_STATUS_LABEL[req.status]}
+        </span>
+        <LevelTag level={req.level} />
+        <span className="mono">{req.tool}</span>
+        {req.viaGrant ? <span className="hint">免确认：沿用 {req.viaGrant} 的授权</span> : null}
+      </div>
+      <AgentDiffTable ops={req.ops} />
+      <div className="hint">理由：{req.reason}</div>
+      {detail ? <div className="hint">{detail}</div> : null}
+    </div>
+  )
+}
+
+/** 设置页：本项目当前有效的 R1 免确认授权，可撤销（TK-356）。窗口没有打开项目时不显示。 */
+export function AgentGrantList(): React.JSX.Element {
+  const [grants, setGrants] = useState<AgentGrant[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      window.flagship
+        .agentGrantList()
+        .then((g) => alive && setGrants(g))
+        .catch(() => alive && setGrants(null))
+    }
+    load()
+    const off = window.flagship.onAgentRequestsChanged(load)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+  if (grants === null) return <span className="hint">打开项目后可查看</span>
+  if (grants.length === 0) return <span className="hint" data-testid="agent-grants-empty">（没有生效中的授权）</span>
+  const revoke = async (g: AgentGrant): Promise<void> => {
+    setError(null)
+    try {
+      await window.flagship.agentGrantRevoke(g.session, g.tool)
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }
+  return (
+    <div className="agent-grants" data-testid="agent-grants">
+      {grants.map((g) => (
+        <div key={`${g.session}/${g.tool}`} className="agent-grant-row">
+          <span>{g.sessionLabel}</span>
+          <span className="mono">{g.tool}</span>
+          <span className="hint">
+            来自 {g.from}，到 {new Date(g.expiresAt).toLocaleTimeString()} 失效
+          </span>
+          <button type="button" className="btn small" onClick={() => void revoke(g)} data-testid="agent-grant-revoke">
+            撤销
+          </button>
+        </div>
+      ))}
+      {error ? <em className="field-error">{error}</em> : null}
+    </div>
+  )
+}

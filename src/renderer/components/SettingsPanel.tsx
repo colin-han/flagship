@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AgentGrantList } from './AgentConfirmDialog'
 import type { SettingEffect, SettingsView } from '@shared/ipc'
 import { usesGlmModels, withGlmContextWindows } from '@shared/glmProfile'
 import type { CustomModelProvider, ExecStatsView, SettingsPatch } from '@shared/types'
@@ -336,6 +337,13 @@ export function SettingsPanel(): React.JSX.Element {
               <Field id="disabledPlugins" effect={eff('disabledSessionPlugins')} error={errors['disabledPlugins']}>
                 <textarea rows={3} value={form.disabledPlugins} onChange={(e) => patchForm({ disabledPlugins: e.target.value })} placeholder="cc-plugin-you-should-know@builtin" />
               </Field>
+            ) : null}
+            {show('agentGrants') ? (
+              <div className="settings-row" data-setting-id="agentGrants">
+                <span className="settings-label">{metaOf('agentGrants').label}</span>
+                <AgentGrantList />
+                <Hint text={metaOf('agentGrants').hint ?? ''} />
+              </div>
             ) : null}
             {show('claudePath') ? (
               <Field id="claudePath" effect={eff('claudePath')}>

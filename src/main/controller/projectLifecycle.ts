@@ -79,8 +79,9 @@ export class ProjectLifecycleService {
     return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, this.preflightDeps(req.repoPath, req.modelProfile))
   }
 
-  defaultWorktreeRoot(repo: string): string {
-    return defaultWorktreeRoot(repo, this.h.deps.paths.isDev)
+  defaultWorktreeRoot(slug: string): string {
+    validateSlug(slug)
+    return defaultWorktreeRoot(slug, this.h.deps.paths.isDev)
   }
 
   /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */
@@ -385,6 +386,7 @@ export class ProjectLifecycleService {
     void this.h.restorePendingInjections(ctx)
     void this.h.smartNetwork.refresh() // 项目引用智能 Profile（TK-333）：确保在检测网络、必要时弹确认框
     ctx.artifacts.start() // Artifact（TK-339）：轮询目录变化、每天 00:00 讨论入库（错过则补做）
+    ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)

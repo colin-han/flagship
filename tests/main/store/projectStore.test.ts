@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { resolveAppPaths } from '../../../src/main/paths'
@@ -36,7 +36,7 @@ function legacyCfg(slug: string): ProjectConfig {
     repoPath: `/Users/x/projects/${slug}`,
     mainBranch: 'main',
     goal: 'goal',
-    worktreeRoot: defaultWorktreeRoot(`/Users/x/projects/${slug}`),
+    worktreeRoot: defaultWorktreeRoot(slug, false, '/Users/x'),
     sessions: defaultSessions()
   }
 }
@@ -135,8 +135,10 @@ describe('projectStore', () => {
       ['reviewer', 'sonnet', 'integration', 'claude-official'],
       ['task-manager', 'haiku', 'repo', 'claude-official']
     ])
-    expect(defaultWorktreeRoot('/Users/x/projects/flagship')).toBe('/Users/x/projects/flagship-worktrees')
-    expect(defaultWorktreeRoot('/Users/x/projects/flagship', true)).toBe('/Users/x/projects/flagship-worktrees-dev')
+    // TK-359：默认落在 ~/.flagship 下，按项目标识分目录，不再放在仓库旁边
+    expect(defaultWorktreeRoot('flagship', false, '/Users/x')).toBe('/Users/x/.flagship/worktrees/flagship')
+    expect(defaultWorktreeRoot('flagship', true, '/Users/x')).toBe('/Users/x/.flagship/worktrees-dev/flagship')
+    expect(defaultWorktreeRoot('flagship')).toBe(join(homedir(), '.flagship', 'worktrees', 'flagship'))
   })
 })
 

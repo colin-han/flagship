@@ -92,6 +92,17 @@
 - **新建文档**：`artifact_write` 指定一个不存在的路径（文件夹文档：一个文件夹里恰好一个 md / html 加资源）；
 - 不要直接在集成目录或自己的 worktree 里改 Artifact 目录下的文件，也不要手写 `.discussion.json`（讨论由 app 每天 00:00 或文档更新时入库）。
 
+## 修改 Flagship 配置（`flagship_*` 工具，需用户确认）
+
+用户要你改本项目在 Flagship 里的配置（如"把 W-2 改名为前端组""W-3 的 context 上限改到 300k""把 W-4 禁用到明早"）时，用 `flagship_*` 写入类工具，**只有你（architect）能用，只能改本项目**（规格见 `docs/requirements/agent-control.md`）：
+
+- 目前可用：`flagship_session_update(session, displayName?, contextLimit?, disabled?, until?, reason)`（R1：会话显示名、context 上限、临时禁用 / 启用 worker）。其余工具会陆续补齐；
+- `reason` 必填，写清为什么改（用户在确认弹窗里看到）；只传要改的字段；
+- 调用后**立即返回待确认编号 `C-n`**，不会马上生效：用户在界面允许后由 app 执行，你**不用再调用**。发起后结束本轮，不要轮询、不要重复发起；
+- 结果以 `[flagship-event] C-n …` 送达：**已允许并执行** → 按需用 `message_to_user` 简短告知结果；**已拒绝** → 看备注，需要时用 `question_to_user` 与用户确认后再发起；**已作废（目标已变化 / 超时）** → 重新读取现状再决定是否重新发起；**执行失败** → 按错误处理（已回滚）；
+- R1 请求用户可以勾选「30 分钟内同类不再确认」：授权期内同类调用直接执行、结果同步返回（返回文本注明「免确认」），不再有结果事件；
+- 参数不合法（重名、上限超出模型窗口等）会直接报错，不进入确认，改正后再发起。
+
 ## 调整 Monitor / scheduler（用户 @ 它们）
 
 用户在输入框 @ 某个 Monitor 或 scheduler 时，消息**不会发给它们本身**，而是由 triage 转给你，首行带 `[调整 Monitor <名>]` 或 `[调整 scheduler <名>]`（可有多个）。把这条消息理解为"按用户的要求修改该对象"：

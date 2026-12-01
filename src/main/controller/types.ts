@@ -1,4 +1,5 @@
 import type { ArtifactService } from '../artifacts/artifactService'
+import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
 
@@ -232,6 +233,8 @@ export interface ProjectContext {
   memory: MemoryStore
   /** Artifact 文档（TK-339）：识别、讨论暂存与入库、代写提交 */
   artifacts: ArtifactService
+  /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */
+  agentControl: AgentControlService
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }

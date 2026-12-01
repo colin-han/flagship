@@ -36,6 +36,11 @@ describe('inspectAppLocation', () => {
     expect(describeLocation(loc)).toContain('/Applications/Flagship.app')
   })
 
+  it('新默认布局 ~/.flagship/worktrees/<slug>/dist/ 下同样视为非正式（TK-359）', () => {
+    const loc = inspectAppLocation({ packaged: true, bundlePath: '/Users/x/.flagship/worktrees/flagship/dist/mac-arm64/Flagship.app' }, deps())
+    expect(loc).toMatchObject({ official: false, reason: 'worktree' })
+  })
+
   it('没有已安装版本时提示先安装', () => {
     const loc = inspectAppLocation({ packaged: true, bundlePath: '/Users/x/flagship-worktrees/w/dist/mac-arm64/Flagship.app' }, deps())
     expect(loc.installedPath).toBeUndefined()
