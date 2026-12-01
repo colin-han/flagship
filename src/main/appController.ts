@@ -493,6 +493,15 @@ export class AppController {
       artifacts: ctx.artifacts,
       agentControl: ctx.agentControl,
       sessionUpdate: sessionUpdateDeps(ctx, this.workers),
+      // flagship_* 只读工具（TK-357 / D-67）：原始数据在这里取，打码与裁剪在 mcp/flagshipReadTools 里完成
+      flagshipRead: {
+        listProjects: () => this.store.list(),
+        openSlugs: () => new Set([...this.contexts.values()].filter((c) => c.activated).map((c) => c.cfg.slug)),
+        backgroundSlugs: () => new Set(this.backgroundProjects()),
+        settings: () => this.deps.settings,
+        secrets: () => this.settingsOps.readSecrets(),
+        effective: (role) => ({ model: ctx.sessions.configuredModelOf(role), modelProvider: ctx.sessions.effectiveProviderOf(role) })
+      },
       session,
       sessionNames: ctx.sessionNames,
       board: ctx.board,

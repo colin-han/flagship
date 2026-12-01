@@ -2,6 +2,7 @@ import { registerArtifactTools } from './artifactTools'
 import { registerAgentTools } from './agentTools'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { SessionUpdateDeps } from '../agentControl/sessionUpdate'
+import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { ArtifactService } from '../artifacts/artifactService'
 import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
@@ -43,6 +44,8 @@ export interface ToolContext {
   agentControl?: AgentControlService
   /** flagship_session_update 的读写依赖 */
   sessionUpdate?: SessionUpdateDeps
+  /** flagship_* 只读工具的数据源（TK-357 / D-67）；缺省时这些工具报不支持 */
+  flagshipRead?: FlagshipReadSource
   session: string
   /** role → 会话名 */
   sessionNames: Record<string, string>
@@ -184,6 +187,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
   registerArtifactTools(server, ctx)
   registerAgentTools(server, ctx)
+  registerFlagshipReadTools(server, ctx)
 
   server.registerTool(
     'project_info',

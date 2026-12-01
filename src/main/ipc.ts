@@ -381,7 +381,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     return r.canceled ? undefined : r.filePaths[0]
   })
   handle(IPC.defaultSessions, () => defaultSessions())
-  handle(IPC.defaultWorktreeRoot, (_e, repo: unknown) => c.defaultWorktreeRoot(parse(absPath, repo, 'repo')))
+  handle(IPC.defaultWorktreeRoot, (_e, slug: unknown) => c.defaultWorktreeRoot(slugArg(slug)))
   handle(IPC.getCurrentProject, (e) => c.getCurrentProject(e.sender.id))
   handle(IPC.getLoadingState, (e) => c.getLoadingState(e.sender.id))
   handle(IPC.getGitSnapshot, (e) => c.getGitSnapshot(e.sender.id))
