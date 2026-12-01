@@ -50,13 +50,15 @@ test('Pin 图标在标题左侧；钉住与关闭在右上角并排；都只显�
   const close = drawer.getByRole('button', { name: '关闭' })
   await expect(pin).toHaveAttribute('aria-label', 'Pin')
   await expect(pin.locator('text=Pin')).toHaveCount(0)
-  const pinBox = await pin.boundingBox()
-  const titleBox = await title.boundingBox()
-  const splitBox = await split.boundingBox()
-  const closeBox = await close.boundingBox()
-  expect(pinBox && titleBox && pinBox.x + pinBox.width <= titleBox.x + 1).toBe(true)
-  expect(splitBox && closeBox && splitBox.x + splitBox.width <= closeBox.x + 1).toBe(true)
-  expect(splitBox && closeBox && Math.abs(splitBox.y - closeBox.y) < 2).toBe(true)
+  // 抽屉有滑入动画：等位置稳定后再量，避免动画中途的坐标
+  await expect
+    .poll(async () => {
+      const [pinBox, titleBox, splitBox, closeBox] = await Promise.all([pin.boundingBox(), title.boundingBox(), split.boundingBox(), close.boundingBox()])
+      return Boolean(
+        pinBox && titleBox && splitBox && closeBox && pinBox.x + pinBox.width <= titleBox.x + 1 && splitBox.x + splitBox.width <= closeBox.x + 1 && Math.abs(splitBox.y - closeBox.y) < 2
+      )
+    })
+    .toBe(true)
   await page.screenshot({ path: screenshotPath('160-detail-head-controls') })
 })
 
