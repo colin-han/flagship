@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { IPC_PUSH, type NetworkStateView } from '../../shared/ipc'
 import { effectiveProfileName, resolveSessionRuntime, smartProfileOf, type ModelDefaults } from '../../shared/modelProfiles'
 import type { GatewayInfo, GatewayRule } from '../../shared/smartProfiles'
-import { GatewayWatcher, probeGateway, readDefaultGateway, readGatewayFile, runCmd } from '../network/gateway'
+import { GatewayWatcher, probeGateway, readDefaultGateway, readGatewayFile, runCmd, runScutil } from '../network/gateway'
 import { SmartProfileGate } from '../network/smartGate'
 import { resolveProfile } from '../session/modelProvider'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
@@ -65,6 +65,7 @@ export class SmartNetworkService {
         : () =>
             readDefaultGateway(runCmd, probeGateway, {
               log: (m) => log(`[网关] ${m}`),
+              ...(process.platform === 'darwin' ? { scutil: runScutil } : {}),
               onDiag: (d) => {
                 this.arpTableHidden = d.arpTableHidden
               }
