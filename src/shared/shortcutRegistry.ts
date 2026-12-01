@@ -36,7 +36,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'replySend', group: '讨论 / 任务详情', keys: '↩ / ⌘↩', desc: '发送讨论回复 / 任务留言（规则同主入口：单行 ↩ 发送，多行 ⌘↩ 发送）' },
   { id: 'prevQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↑', desc: '讨论详情：跳到上一个待回答的问题' },
   { id: 'nextQuestion', group: '讨论 / 任务详情', keys: '⇧⌘↓', desc: '讨论详情：跳到下一个待回答的问题' },
-  { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板；随后焦点：主入口 → 输入框；只读终端 → 回主入口并聚焦输入框；干预中的终端 → 回到该终端（保持干预）。钉住（分屏）时 Esc 不关闭面板，只把焦点移回左栏' },
+  { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板（同时取消钉住）；随后焦点：主入口 → 输入框；只读终端 → 回主入口并聚焦输入框；干预中的终端 → 回到该终端（保持干预）。钉住（分屏）时 Esc 不关闭面板，只把焦点移回左栏' },
   { id: 'pinFocusLeft', group: '讨论 / 任务详情', keys: '⌥⌘←', desc: '详情面板钉住（分屏）时：焦点移到左栏（主入口输入框 / 终端）' },
   { id: 'pinFocusRight', group: '讨论 / 任务详情', keys: '⌥⌘→', desc: '详情面板钉住（分屏）时：焦点移到右栏的详情面板' },
   { id: 'togglePin', group: '讨论 / 任务详情', keys: '⇧⌘P', desc: '切换当前详情面板的 Pin（讨论 / 文档；置顶，不会被归档）' },
