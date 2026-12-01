@@ -941,6 +941,12 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .shortcut-row dt { flex: none; width: 110px; }
 .shortcut-row dt .kbd-static { margin: 0; }
 .shortcut-row dd { margin: 0; }
+/* 快捷键列表两列（TK-364）：窗口宽度 ≥ 1200px 时弹层加宽、分两列；分组不跨列，高度仍受 .modal 的 80vh 限制（超出在弹层内滚动） */
+@media (min-width: 1200px) {
+  .shortcuts-dialog { width: min(1080px, calc(100vw - 48px)); }
+  .shortcut-columns { columns: 2; column-gap: 32px; }
+  .shortcut-group { break-inside: avoid; }
+}
 
 /* 确认框按钮上的快捷键标注（TK-177） */
 .btn-key { margin-left: 6px; opacity: 0.75; font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
