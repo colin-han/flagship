@@ -79,8 +79,9 @@ export class ProjectLifecycleService {
     return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, this.preflightDeps(req.repoPath, req.modelProfile))
   }
 
-  defaultWorktreeRoot(repo: string): string {
-    return defaultWorktreeRoot(repo, this.h.deps.paths.isDev)
+  defaultWorktreeRoot(slug: string): string {
+    validateSlug(slug)
+    return defaultWorktreeRoot(slug, this.h.deps.paths.isDev)
   }
 
   /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */

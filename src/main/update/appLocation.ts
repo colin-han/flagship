@@ -38,12 +38,12 @@ function insideGitWorkTree(start: string, exists: (p: string) => boolean): boole
   }
 }
 
-/** 构建产物目录：`<...>-worktrees/<名>/dist/...` 或任意 `dist/mac*` 下的 .app。 */
+/** 构建产物目录：`<...>-worktrees/<名>/dist/...`（旧布局）、`~/.flagship/worktrees/<名>/dist/...` 或任意 `dist/mac*` 下的 .app。 */
 function inWorktreeDist(bundlePath: string): boolean {
   const parts = bundlePath.split(sep)
   const i = parts.lastIndexOf('dist')
   if (i < 1) return false
-  return parts.slice(0, i).some((p) => p.endsWith('-worktrees'))
+  return parts.slice(0, i).some((p) => p === 'worktrees' || p === 'worktrees-dev' || p.endsWith('-worktrees'))
 }
 
 export interface InspectDeps {

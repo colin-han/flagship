@@ -63,21 +63,21 @@ export function NewProjectForm(): React.JSX.Element {
 
   const setName = (name: string): void => patch({ name, ...(slugTouched ? {} : { slug: slugify(name) }) })
 
-  const setRepoPath = (repoPath: string): void => {
-    patch({ repoPath })
+  const setRepoPath = (repoPath: string): void => patch({ repoPath })
+
+  // 默认 worktree 根目录按项目标识（slug）计算：~/.flagship/worktrees/<slug>；用户手动改过则不再跟随
+  const slugForRoot = form.slug
+  useEffect(() => {
     if (rootTouched) return
     const seq = ++rootSeq.current
-    if (repoPath.trim() === '') {
-      patch({ worktreeRoot: '' })
-      return
-    }
-    window.flagship
-      .defaultWorktreeRoot(repoPath.trim())
+    // 标识不合法（如输入中途）时默认值清空
+    const pending = SLUG_RE.test(slugForRoot) ? window.flagship.defaultWorktreeRoot(slugForRoot) : Promise.resolve('')
+    pending
       .then((root) => {
-        if (seq === rootSeq.current) patch({ worktreeRoot: root })
+        if (seq === rootSeq.current) setForm((f) => ({ ...f, worktreeRoot: root }))
       })
       .catch((e: unknown) => setError(`计算默认 worktree 目录失败：${errMsg(e)}`))
-  }
+  }, [slugForRoot, rootTouched])
 
   const pick = async (): Promise<void> => {
     try {
