@@ -292,9 +292,6 @@ export function ArtifactDetail({ id }: { id: string }): React.JSX.Element {
           <button type="button" className="btn small" onClick={() => act.reveal(id)} disabled={!doc}>
             在 Finder 中显示
           </button>
-          <button type="button" className={`btn small${doc?.pinned ? ' on' : ''}`} aria-pressed={doc?.pinned === true} onClick={() => doc && act.pin(id, !doc.pinned)} disabled={!doc}>
-            {doc?.pinned ? '取消 Pin' : 'Pin'}
-          </button>
         </div>
       </div>
       <div className="artifact-body">

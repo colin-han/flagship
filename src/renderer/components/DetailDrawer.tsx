@@ -42,6 +42,7 @@ import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
   canDockBesideBoard,
+  detailPinTarget,
   isFocusInDrawer,
   loadDrawerRatio,
   pinnedWidthLimit,
@@ -865,6 +866,26 @@ function useAutoMarkRead(detailRef: string | null): void {
   }, [detailRef, unread, visible, reportError])
 }
 
+/** 标题栏图标（TK-354）：Pin 用图钉，已 Pin 实心、未 Pin 描边。 */
+function PinIcon({ on }: { on: boolean }): React.JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 17v5" />
+      <path d="M9 3h6l-1 6 3 4H7l3-4z" />
+    </svg>
+  )
+}
+
+/** 钉住（分屏）图标（TK-354）：矩形里右侧一栏；钉住时右栏实心。 */
+function SplitIcon({ on }: { on: boolean }): React.JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" fill="none" />
+      <rect x="15" y="4" width="6" height="16" fill={on ? 'currentColor' : 'none'} stroke="none" />
+    </svg>
+  )
+}
+
 /**
  * 详情面板。placement='float'：从右栏左侧浮动弹出（点击面板外收起）；placement='split'（钉住，TK-341）：与中栏左右并排（分屏），
  * 不因点击面板外收起，Esc 只把焦点移回左栏。App 按 detailPinned 决定把它渲染在哪个位置。
@@ -1004,11 +1025,11 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     saveRatio(DRAWER_DEFAULT_RATIO)
   }
 
-  const setDiscussionPinned = useStore((s) => s.setDiscussionPinned)
+  const toggleDetailPin = useStore((s) => s.toggleDetailPin)
   const artifacts = useStore((s) => s.artifacts)
   useAutoMarkRead(detailRef)
   if (detailRef === null) return null
-  const pinTarget = detailKindOf(detailRef) === 'discussion' ? discussions.find((x) => x.id === detailRef) : undefined
+  const pinTarget = detailPinTarget(detailRef, discussions, artifacts)
 
   let title: string
   let content: React.JSX.Element
@@ -1078,28 +1099,32 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
       />
       {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
-        <span className="drawer-title">{title}</span>
+        {/* Pin（讨论 / 文档）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
         {pinTarget ? (
-          <button type="button" className={`pin-btn head${pinTarget.pinned ? ' on' : ''}`} aria-pressed={pinTarget.pinned === true} title={pinTarget.pinned ? '取消 Pin' : 'Pin：置顶，不会被归档'} onClick={() => void setDiscussionPinned(pinTarget.id, !pinTarget.pinned)}>
-            📌 {pinTarget.pinned ? '取消 Pin' : 'Pin'}
+          <button type="button" className={`drawer-icon-btn drawer-pin-toggle${pinTarget.pinned ? ' on' : ''}`} data-testid="drawer-pin-toggle" aria-pressed={pinTarget.pinned} aria-label={pinTarget.pinned ? '取消 Pin' : 'Pin'} title={pinTarget.pinned ? '取消 Pin（⇧⌘P）' : 'Pin：置顶，不会被归档（⇧⌘P）'} onClick={() => toggleDetailPin()}>
+            <PinIcon on={pinTarget.pinned} />
+            <KbdHint keys={shortcutKeys('togglePin')} className="kbd-hint-inline" />
           </button>
         ) : null}
-        <button
-          type="button"
-          className={`drawer-pin${pinned ? ' on' : ''}`}
-          data-testid="drawer-pin"
-          aria-pressed={pinned}
-          aria-label={pinned ? '取消钉住详情面板' : '钉住详情面板'}
-          title={pinned ? '取消钉住：恢复浮动' : '钉住：与主入口 / 终端左右分屏，点击面板外不收起（⌥⌘← / ⌥⌘→ 切换焦点）'}
-          onClick={() => setDetailPinned(!pinned)}
-        >
-          ◫ {pinned ? '已钉住' : '钉住'}
-          {pinned ? <KbdHint keys={shortcutKeys('pinFocusLeft')} className="kbd-hint-inline" /> : null}
-        </button>
-        <button type="button" aria-label="关闭" title="关闭（Esc；⌘W 同时取消钉住）" onClick={closeDetail}>
-          ✕
-          <KbdHint keys={shortcutKeys('closeDetailWindow')} className="kbd-hint-inline" />
-        </button>
+        <span className="drawer-title">{title}</span>
+        <span className="drawer-head-actions">
+          <button
+            type="button"
+            className={`drawer-icon-btn drawer-pin${pinned ? ' on' : ''}`}
+            data-testid="drawer-pin"
+            aria-pressed={pinned}
+            aria-label={pinned ? '取消钉住详情面板' : '钉住详情面板'}
+            title={pinned ? '取消钉住：恢复浮动（⇧⌘\\）' : '钉住：与主入口 / 终端左右分屏，点击面板外不收起（⇧⌘\\；⌥⌘← / ⌥⌘→ 切换焦点）'}
+            onClick={() => setDetailPinned(!pinned)}
+          >
+            <SplitIcon on={pinned} />
+            <KbdHint keys={shortcutKeys('toggleSplit')} className="kbd-hint-inline" />
+          </button>
+          <button type="button" className="drawer-icon-btn" aria-label="关闭" title="关闭（Esc；⌘W 同时取消钉住）" onClick={closeDetail}>
+            ✕
+            <KbdHint keys={shortcutKeys('closeDetailWindow')} className="kbd-hint-inline" />
+          </button>
+        </span>
       </div>
       {content}
     </div>

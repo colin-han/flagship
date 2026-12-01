@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
-import { splitFocusDirection } from './drawerLogic'
+import { isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
 import { isRoadmapRef, ROADMAP_REF } from './components/labels'
 import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
 
@@ -51,6 +51,20 @@ export function useGlobalShortcuts(): void {
         if (st.currentSlug === null) return
         if (isRoadmapRef(st.detailRef)) st.closeDetail()
         else st.openDetail(ROADMAP_REF)
+        return
+      }
+      if (isPinToggleKey(e, mac) || isSplitToggleKey(e, mac)) {
+        // ⇧⌘P / ⇧⌘\（TK-354）：切换当前详情面板的 Pin / 钉住；没有对应功能时不吞按键
+        const st = useStore.getState()
+        if (st.currentSlug === null) return
+        if (isPinToggleKey(e, mac)) {
+          if (!st.toggleDetailPin()) return
+        } else {
+          if (st.detailRef === null) return
+          st.setDetailPinned(!st.detailPinned)
+        }
+        e.preventDefault()
+        e.stopPropagation()
         return
       }
       const action = shortcutAction(e, mac)

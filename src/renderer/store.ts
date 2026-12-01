@@ -19,7 +19,7 @@ import { applyStartupIntent } from './newProjectLogic'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 import { terminalRef, type SearchTab } from '@shared/search'
-import { DRAWER_PINNED_KEY, isFocusInDrawer, loadDrawerPinned } from './drawerLogic'
+import { DRAWER_PINNED_KEY, detailPinTarget, isFocusInDrawer, loadDrawerPinned } from './drawerLogic'
 
 /** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
 const RECENT_REF_RE = /^(?:(?:TK|D|S|P)-\d+|session:.+|monitor:.+)$/
@@ -156,6 +156,8 @@ interface UiState {
   openDetail(ref: string): void
   closeDetail(): void
   setDetailPinned(on: boolean): void
+  /** 切换当前详情面板的 Pin（讨论 / 文档，TK-354）；没有 Pin 功能时返回 false、什么也不做。 */
+  toggleDetailPin(): boolean
   /** 关闭详情面板并取消钉住，按 Esc 的规则把焦点放回（主入口输入框 / 干预中的终端 / 只读终端回主入口；TK-322、TK-341 的 ⌘W） */
   closeDetailRestoringFocus(): void
   /** 分屏模式下把焦点移到左栏（主入口输入框 / 终端）或右栏（详情面板），TK-341 */
@@ -613,6 +615,18 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeDetail() {
       set({ detailRef: null })
+    },
+    toggleDetailPin() {
+      const s = get()
+      const target = detailPinTarget(s.detailRef, s.discussions, s.artifacts)
+      if (target === null) return false
+      if (target.kind === 'discussion') void s.setDiscussionPinned(target.id, !target.pinned)
+      else
+        void window.flagship
+          .artifactPin(target.id, !target.pinned)
+          .then(() => get().refreshArtifacts())
+          .catch((e: unknown) => get().reportError(`Pin 失败：${errMsg(e)}`))
+      return true
     },
     setDetailPinned(on) {
       set({ detailPinned: on })

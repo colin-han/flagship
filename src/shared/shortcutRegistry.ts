@@ -39,6 +39,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板；随后焦点：主入口 → 输入框；只读终端 → 回主入口并聚焦输入框；干预中的终端 → 回到该终端（保持干预）。钉住（分屏）时 Esc 不关闭面板，只把焦点移回左栏' },
   { id: 'pinFocusLeft', group: '讨论 / 任务详情', keys: '⌥⌘←', desc: '详情面板钉住（分屏）时：焦点移到左栏（主入口输入框 / 终端）' },
   { id: 'pinFocusRight', group: '讨论 / 任务详情', keys: '⌥⌘→', desc: '详情面板钉住（分屏）时：焦点移到右栏的详情面板' },
+  { id: 'togglePin', group: '讨论 / 任务详情', keys: '⇧⌘P', desc: '切换当前详情面板的 Pin（讨论 / 文档；置顶，不会被归档）' },
+  { id: 'toggleSplit', group: '讨论 / 任务详情', keys: '⇧⌘\\', desc: '切换钉住（与主入口 / 终端左右分屏）；没有打开的详情面板时不生效' },
   { id: 'closeDetailWindow', group: '讨论 / 任务详情', keys: '⌘W', desc: '焦点在详情面板内时：取消钉住并关闭详情面板（不关窗口）；焦点在别处时仍是关闭窗口' },
   { id: 'newWindow', group: '窗口与菜单', keys: '⇧⌘N', desc: '新建窗口（直接进入新建项目）', accelerator: 'CmdOrCtrl+Shift+N' },
   { id: 'overview', group: '窗口与菜单', keys: '⇧⌘O', desc: '打开总览窗口（各项目的等你回答、执行中、待派单与异常；已打开则聚焦）', accelerator: 'CmdOrCtrl+Shift+O' },
