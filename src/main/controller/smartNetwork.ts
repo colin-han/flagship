@@ -1,7 +1,9 @@
+import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { IPC_PUSH, type NetworkStateView } from '../../shared/ipc'
 import { effectiveProfileName, resolveSessionRuntime, smartProfileOf, type ModelDefaults } from '../../shared/modelProfiles'
 import type { GatewayInfo, GatewayRule } from '../../shared/smartProfiles'
-import { GatewayWatcher, readDefaultGateway, readGatewayFile } from '../network/gateway'
+import { GatewayWatcher, probeGateway, readDefaultGateway, readGatewayFile, runCmd } from '../network/gateway'
 import { SmartProfileGate } from '../network/smartGate'
 import { resolveProfile } from '../session/modelProvider'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
@@ -19,6 +21,25 @@ const providerExists = (name: string): boolean => {
   }
 }
 
+const GATEWAY_LOG_MAX_BYTES = 512 * 1024
+
+/** 网关检测的持久日志（TK-344）：追加写 `<数据目录>/logs/gateway.log`，超过 512KB 轮转成 `.1`；写失败不影响检测。 */
+export function createGatewayLog(file: string, now: () => Date = () => new Date()): (msg: string) => void {
+  return (msg) => {
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      try {
+        if (statSync(file).size > GATEWAY_LOG_MAX_BYTES) renameSync(file, `${file}.1`)
+      } catch {
+        // 文件还不存在
+      }
+      appendFileSync(file, `${now().toISOString()} ${msg}\n`)
+    } catch {
+      // 日志写不了就算了
+    }
+  }
+}
+
 /**
  * 智能 Profile 的网络检测与确认（TK-333）：GatewayWatcher（检测）+ SmartProfileGate（确认状态与流程），
  * 这里实现它们对项目 / 会话 / 设置 / 窗口的操作。
@@ -26,17 +47,34 @@ const providerExists = (name: string): boolean => {
 export class SmartNetworkService {
   readonly watcher: GatewayWatcher
   readonly gate: SmartProfileGate
+  /** 最近一次取不到网关 MAC 时，整张 ARP 表是否对本 app 隐藏（true = 本地网络权限；undefined = 还没判断 / 取到过 MAC） */
+  private arpTableHidden: boolean | undefined
 
   constructor(private readonly h: SmartNetworkHost) {
     const g = h.deps.gateway ?? {}
     const file = process.env['FLAGSHIP_GATEWAY_FILE']
-    const read = g.read ?? (file ? () => readGatewayFile(file) : () => readDefaultGateway())
+    const fileLog = createGatewayLog(join(h.deps.paths.dataDir, 'logs', 'gateway.log'))
+    const log = (m: string): void => {
+      console.log(m)
+      fileLog(m)
+    }
+    const read =
+      g.read ??
+      (file
+        ? () => readGatewayFile(file)
+        : () =>
+            readDefaultGateway(runCmd, probeGateway, {
+              log: (m) => log(`[网关] ${m}`),
+              onDiag: (d) => {
+                this.arpTableHidden = d.arpTableHidden
+              }
+            }))
     this.watcher = new GatewayWatcher({
       read,
       onChange: (gw, prev) => void this.gate.onGateway(gw, prev),
       setTimer: g.setTimer ?? ((fn, ms) => setTimeout(fn, ms)),
       clearTimer: g.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
-      log: (m) => console.log(m),
+      log,
       ...(g.pollMs !== undefined ? { pollMs: g.pollMs } : {}),
       ...(g.confirmDelayMs !== undefined ? { confirmDelayMs: g.confirmDelayMs } : {}),
       allowFastPoll: g.allowFastPoll === true
@@ -51,13 +89,14 @@ export class SmartNetworkService {
       timeline: (smart, text) => this.timeline(smart, text),
       broadcast: (state) => this.h.deps.host.broadcast(IPC_PUSH.networkState, state),
       localNetworkRelevant: () => process.platform === 'darwin' || process.env['FLAGSHIP_GATEWAY_FILE'] !== undefined,
+      arpTableHidden: () => this.arpTableHidden,
       ensureVisible: () => {
         // 没有可见窗口（项目都在后台运行）时打开总览窗口，确认框在那里弹出
         if (this.h.deps.host.anyVisible && !this.h.deps.host.anyVisible()) this.h.deps.host.openOverviewWindow?.()
       },
       quitStopAll: () => this.h.deps.quitStopAll?.(),
       now: () => Date.now(),
-      log: (m) => console.log(m)
+      log
     }, this.watcher)
   }
 

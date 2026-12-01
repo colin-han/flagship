@@ -80,23 +80,71 @@ export function parseArp(text: string, ip: string): string | undefined {
   return undefined
 }
 
+/** MAC 脱敏：只留首尾各一段（`02:**:**:**:**:59`），写日志用。 */
+export function maskMac(mac: string | undefined): string {
+  const parts = mac?.split(':')
+  if (!parts || parts.length !== 6) return mac ? '<异常>' : '无'
+  return `${parts[0]}:**:**:**:**:${parts[5]}`
+}
+
+/** 命令输出压成一行并截断（日志用；MAC 一律脱敏）。 */
+function brief(text: string): string {
+  const one = text.replace(/[0-9a-f]{1,2}(?::[0-9a-f]{1,2}){5}/gi, (m) => maskMac(normalizeMac(m))).replace(/\s+/g, ' ').trim()
+  return one === '' ? '<空>' : one.length > 160 ? `${one.slice(0, 160)}…` : one
+}
+
+export interface ReadGatewayOptions {
+  /** 逐步记录检测过程（route / arp / 探测 / ping，MAC 已脱敏），写入持久日志 */
+  log?: (msg: string) => void
+  /** 取不到网关 MAC 时回报：系统整张 ARP 表是否对本 app 隐藏（`arp -an` 一条记录都没有 = 被「本地网络」隐私过滤） */
+  onDiag?: (diag: { arpTableHidden: boolean }) => void
+}
+
 /** 读当前默认网关；没有默认网关（断网）返回 undefined。 */
-export async function readDefaultGateway(run: RunCmd = runCmd, probe: ProbeGateway = probeGateway): Promise<GatewayInfo | undefined> {
+export async function readDefaultGateway(run: RunCmd = runCmd, probe: ProbeGateway = probeGateway, opts: ReadGatewayOptions = {}): Promise<GatewayInfo | undefined> {
+  const log = opts.log ?? ((): void => undefined)
   let route: string
   try {
     route = await run('/sbin/route', ['-n', 'get', 'default'])
-  } catch {
+  } catch (e) {
+    log(`route：没有默认路由（${e instanceof Error ? e.message : String(e)}）`)
     return undefined // 没有默认路由时 route 以非 0 退出
   }
   const gw = parseRouteGet(route)
-  if (!gw) return undefined
-  const arp = async (): Promise<string | undefined> => parseArp(await run('/usr/sbin/arp', ['-n', gw.ip]).catch(() => ''), gw.ip)
-  let mac = await arp()
+  if (!gw) {
+    log(`route：默认路由没有网关 IP（${brief(route)}）`)
+    return undefined
+  }
+  log(`route：网关 ${gw.ip}，网卡 ${gw.interface ?? '未知'}`)
+  const arp = async (tag: string): Promise<string | undefined> => {
+    const out = await run('/usr/sbin/arp', ['-n', gw.ip]).catch((e: unknown) => {
+      log(`arp ${tag}：执行失败（${e instanceof Error ? e.message : String(e)}）`)
+      return ''
+    })
+    const mac = parseArp(out, gw.ip)
+    log(`arp ${tag}：${mac ? `MAC ${maskMac(mac)}` : `没取到 MAC，输出：${brief(out)}`}`)
+    return mac
+  }
+  let mac = await arp('第一次')
   if (mac === undefined) {
     // 刚切网络时 ARP 缓存可能是空的：先由本进程向网关发一个 UDP 包（触发 macOS 本地网络授权，TK-334），再 ping 一次，然后再读（失败不要紧）
-    await probe(gw.ip).catch(() => undefined)
-    await run('/sbin/ping', ['-c', '1', '-t', '1', gw.ip]).catch(() => '')
-    mac = await arp()
+    await probe(gw.ip).then(
+      () => log('探测：已向网关发 UDP 包（端口 9）'),
+      (e: unknown) => log(`探测：发送失败（${e instanceof Error ? e.message : String(e)}）`)
+    )
+    const ping = await run('/sbin/ping', ['-c', '1', '-t', '1', gw.ip]).then(
+      (o) => (/1 packets received|bytes from/.test(o) ? '收到应答' : '无应答'),
+      () => '执行失败'
+    )
+    log(`ping：${ping}`)
+    mac = await arp('第二次')
+    if (mac === undefined && opts.onDiag) {
+      // 网关明明能 ping 通却没有 ARP 记录：看整张 ARP 表是否被系统隐藏（本地网络权限，TK-344）
+      const all = await run('/usr/sbin/arp', ['-an']).catch(() => '')
+      const entries = all.split('\n').filter((l) => / at \S+ on /.test(l)).length
+      log(`arp -an：${entries} 条记录${entries === 0 ? '（整张 ARP 表为空，判定被系统「本地网络」隐私过滤）' : '（有其它记录，但没有网关）'}`)
+      opts.onDiag({ arpTableHidden: entries === 0 })
+    }
   }
   return { ...gw, ...(mac ? { mac } : {}) }
 }
