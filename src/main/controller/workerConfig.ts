@@ -172,7 +172,26 @@ export class WorkerConfigService {
     windowId: WindowId,
     input: { model: string; modelProvider: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }
   ): Promise<{ role: string }> {
-    const ctx = this.h.requireBound(windowId)
+    return this.addWorkerOnCtx(this.h.requireBound(windowId), input)
+  }
+
+  /** 校验新增 worker 的参数（不落盘）：agent 操控在生成待确认请求前调用，避免用户允许一个注定失败的请求（TK-358）。 */
+  async validateNewWorker(ctx: ProjectContext, input: { model: string; modelProvider: string; name?: string; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }): Promise<void> {
+    this.checkModelAndProfile(input)
+    const eff = this.effOf(ctx, { role: 'new', model: input.model, cwd: 'worktree', modelProvider: input.modelProvider, ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}) }, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+    this.checkContextLimit(input.contextLimit, eff.model, eff.modelProvider)
+    const name = input.name?.trim()
+    if (name) {
+      const problem = validateDisplayName(name, await this.otherDisplayNames(ctx))
+      if (problem) throw new Error(`显示名不合法：${problem}`)
+    }
+  }
+
+  /** 同上，直接给上下文（agent 操控 flagship_worker_add，TK-358）。 */
+  async addWorkerOnCtx(
+    ctx: ProjectContext,
+    input: { model: string; modelProvider: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }
+  ): Promise<{ role: string }> {
     this.checkModelAndProfile(input)
     const effAdd = this.effOf(ctx, { role: 'new', model: input.model, cwd: 'worktree', modelProvider: input.modelProvider, ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}) }, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
     this.checkContextLimit(input.contextLimit, effAdd.model, effAdd.modelProvider)
@@ -469,7 +488,11 @@ export class WorkerConfigService {
    * worktree 与分支保留，返回其路径供界面提示。
    */
   async removeWorker(windowId: WindowId, role: string): Promise<{ worktree: string }> {
-    const ctx = this.h.requireBound(windowId)
+    return this.removeWorkerOnCtx(this.h.requireBound(windowId), role)
+  }
+
+  /** 同上，直接给上下文（agent 操控 flagship_worker_remove，TK-358）。 */
+  async removeWorkerOnCtx(ctx: ProjectContext, role: string): Promise<{ worktree: string }> {
     return this.serialConfig(ctx, async () => {
       const session = ctx.cfg.sessions.find((s) => s.role === role)
       if (!session) throw new Error(`角色 ${role} 不属于当前项目`)

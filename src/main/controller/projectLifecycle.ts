@@ -85,7 +85,8 @@ export class ProjectLifecycleService {
   }
 
   /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */
-  createProject(windowId: WindowId, cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult> {
+  /** windowId 缺省（agent 操控创建，TK-358）：不占用任何窗口，项目激活后在后台运行，用户从项目列表 / 总览打开 */
+  createProject(windowId: WindowId | undefined, cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult> {
     return this.h.windowState.serial(async (): Promise<CreateProjectResult> => {
       try {
         validateSlug(cfg.slug)
@@ -102,9 +103,17 @@ export class ProjectLifecycleService {
           sessionsFor: () => ({
             reconcile: async (setupResults) => {
               this.h.contexts.set(cfg.slug, ctx)
-              this.bind(windowId, ctx)
+              if (windowId !== undefined) this.bind(windowId, ctx)
+              else {
+                this.activate(ctx)
+                this.h.windowState.saveState()
+              }
               for (const [role, r] of Object.entries(setupResults ?? {})) await ctx.sessions.reportSetup(role, r)
-              await this.startTeam(ctx)
+              await this.startTeam(ctx, { background: windowId === undefined })
+              if (windowId === undefined) {
+                this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+                this.h.overview.changed()
+              }
             }
           })
         }, opts)
@@ -538,9 +547,9 @@ export class ProjectLifecycleService {
    * 停止项目并关闭窗口（D-57；总览里后台项目的「彻底关闭」同此）：有忙碌 agent 时确认，
    * 确认后停止全部 agent、kill Monitor 脚本、停用项目，并关闭该项目的全部窗口。windowId 是发起请求的窗口（确认框挂在它上面）。
    */
-  async stopProjectAndClose(windowId: WindowId | undefined, slug: string): Promise<ProjectCloseResult> {
+  async stopProjectAndClose(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean } = {}): Promise<ProjectCloseResult> {
     validateSlug(slug)
-    if (!(await this.confirmBusy(windowId, slug, '停止'))) return { ok: false, cancelled: true }
+    if (!opts.skipConfirm && !(await this.confirmBusy(windowId, slug, '停止'))) return { ok: false, cancelled: true }
     const windows = this.h.windowsOf(slug)
     const { failed } = await this.closeNow(slug)
     for (const id of windows) if (this.h.deps.host.exists(id)) this.h.deps.host.closeWindow?.(id)
@@ -550,11 +559,12 @@ export class ProjectLifecycleService {
   }
 
   /** 归档（先关闭，再标记 archived）/ 取消归档（只清标记，不打开）。 */
-  async setProjectArchived(windowId: WindowId, slug: string, archived: boolean): Promise<ProjectCloseResult> {
+  /** skipConfirm：agent 操控（TK-358）已由用户在确认弹窗里允许，不再弹「有 agent 正在工作」的二次确认 */
+  async setProjectArchived(windowId: WindowId | undefined, slug: string, archived: boolean, opts: { skipConfirm?: boolean } = {}): Promise<ProjectCloseResult> {
     validateSlug(slug)
     let failed: string[] = []
     if (archived) {
-      if (!(await this.confirmBusy(windowId, slug, '归档'))) return { ok: false, cancelled: true }
+      if (!opts.skipConfirm && !(await this.confirmBusy(windowId, slug, '归档'))) return { ok: false, cancelled: true }
       failed = (await this.closeNow(slug)).failed
     }
     await this.setArchivedFlag(slug, archived)
