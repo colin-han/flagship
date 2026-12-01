@@ -18,11 +18,19 @@ export class HibernateService {
   private readonly lastPreWake = new Map<string, number>()
   /** 各项目被预唤醒的会话角色 → 唤醒时间：预唤醒的启动过程不算「有活」，不延长空闲计时（TK-295） */
   private readonly preWoken = new Map<string, Map<string, number>>()
+  /** 各项目用户最近一次在主入口发消息的时间（TK-353）：发消息要重置空闲计时，避免预唤醒的 triage 一就绪就被休眠、消息丢失 */
+  private readonly lastUserMessage = new Map<string, number>()
 
   private readonly h: HibernateServiceHost
 
   constructor(h: HibernateServiceHost) {
     this.h = h
+  }
+
+  /** 用户在主入口发了一条消息（TK-353）：记下时间并打断空闲计时（下一次检查从头计 idleMin）。 */
+  noteUserMessage(slug: string, now: number = Date.now()): void {
+    this.lastUserMessage.set(slug, now)
+    this.hibernateIdleSince.delete(slug)
   }
 
   /** 每分钟检查：全部"没活"条件连续满足 idleMin 分钟 → 停止所有空闲会话并标记休眠（唤醒走既有路径）。 */
@@ -75,7 +83,8 @@ export class HibernateService {
       lastUserInputAt: (name) => this.h.ptyHub.lastUserInputAt(name),
       interventionActive: (name) => this.h.interventions.isActive(name),
       busyOperations,
-      answeredDiscussions: discussions.length
+      answeredDiscussions: discussions.length,
+      lastUserMessageAt: this.lastUserMessage.get(slug)
     })
     if (blockers.length > 0) {
       this.hibernateIdleSince.delete(slug)
