@@ -134,7 +134,7 @@ export interface FlagshipApi {
   saveMemory(role: string, content: string, version: string): Promise<SaveMemoryResult>
   pickDirectory(): Promise<string | undefined>
   defaultSessions(): Promise<SessionConfig[]>
-  defaultWorktreeRoot(repo: string): Promise<string>
+  defaultWorktreeRoot(slug: string): Promise<string>
   /** 不属于某个项目事件流的应用级错误（如启动时打开上次项目失败）；先取已有的，再订阅新增。 */
   listAppErrors(): Promise<string[]>
   /** 本窗口打开的项目（每个窗口至多一个项目）；本窗口尚未打开项目时为 null。 */

@@ -3,7 +3,8 @@ import { migrateProjectKind } from '../migrations/monitorRename'
 import { normalizeIcon } from '../../shared/projectIcon'
 import { readFileSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { AppPaths } from '../paths'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
@@ -45,9 +46,12 @@ export function defaultSessions(): SessionConfig[] {
 /** 已有项目打开时必须补齐的默认会话（旧项目创建时还没有这些角色）。 */
 export const REQUIRED_DEFAULT_ROLES: readonly string[] = ['task-manager']
 
-/** dev 版用 `-worktrees-dev`，避免与正式版共用 agent worktree。 */
-export function defaultWorktreeRoot(repoPath: string, isDev = false): string {
-  return join(dirname(repoPath), `${basename(repoPath)}-worktrees${isDev ? '-dev' : ''}`)
+/**
+ * 默认 worktree 根目录：`~/.flagship/worktrees/<slug>`，与仓库目录解耦（不再落在仓库旁边）。
+ * dev 版用 `~/.flagship/worktrees-dev/<slug>`，避免与正式版共用 agent worktree。
+ */
+export function defaultWorktreeRoot(slug: string, isDev = false, home = homedir()): string {
+  return join(home, '.flagship', isDev ? 'worktrees-dev' : 'worktrees', slug)
 }
 
 export class ProjectStore {
