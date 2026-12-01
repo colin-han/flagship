@@ -228,9 +228,14 @@ export function SmartProfilesSection({ view, createSeq }: { view: SettingsView; 
     <div className="smart-profiles" data-testid="smart-profiles">
       <h4 className="settings-subhead">智能 Profile</h4>
       <p className="hint">智能 Profile 不直接配置槽位，而是按当前网络（默认网关的 IP + MAC）选用一个静态 Profile。网络变化时，使用它的会话先暂停，弹窗确认后再继续。</p>
+      {net?.localNetwork === 'unresolved' ? (
+        <p className="hint" data-testid="local-network-unresolved">
+          暂时没取到网关 MAC（本地网络权限正常，可能网关还没应答），目前只按网关 IP 识别；下次检测会重试。
+        </p>
+      ) : null}
       {net?.localNetwork === 'unavailable' ? (
         <p className="field-error" data-testid="local-network-hint">
-          未获本地网络权限，无法区分同 IP 的不同网络（目前只按网关 IP 识别）。{' '}
+          未获本地网络权限（系统对 app 隐藏了本机 ARP 表），无法区分同 IP 的不同网络（目前只按网关 IP 识别）。{' '}
           <button type="button" className="btn small" onClick={() => void window.flagship.openLocalNetworkSettings()} data-testid="open-local-network-settings">
             打开「本地网络」隐私设置
           </button>

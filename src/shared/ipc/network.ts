@@ -23,8 +23,8 @@ export interface NetworkStateView {
   confirmed: Record<string, SmartConfirmation>
   pending: NetworkPrompt[]
   /**
-   * macOS「本地网络」权限状态（TK-334）：取到网关 MAC = granted；检测到网关却取不到 MAC = unavailable（多半未授权，只能按 IP 区分网络）；
-   * 非 macOS / 还没检测出网关时缺省。
+   * macOS「本地网络」权限状态（TK-334）：取到网关 MAC = granted；检测到网关却取不到 MAC 且整张 ARP 表为空 = unavailable（系统隐藏了 ARP，
+   * 多半未授权，只能按 IP 区分网络）；ARP 表有别的记录、只是没有网关 = unresolved（权限正常，暂时没取到，不提示授权）；非 macOS / 还没检测出网关时缺省。
    */
-  localNetwork?: 'granted' | 'unavailable'
+  localNetwork?: 'granted' | 'unavailable' | 'unresolved'
 }
