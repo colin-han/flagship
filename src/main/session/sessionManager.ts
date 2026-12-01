@@ -422,9 +422,24 @@ export class SessionManager extends EventEmitter {
     return [...this.sessions.values()].map((s) => {
       // 绑定槽位但 Profile 无法解析（TK-288）：左栏显示 ⚠，说明回退结果
       const cfg = this.deps.project.sessions.find((c) => c.role === s.role)
-      const fallback = cfg?.profileSlot ? this.resolveRuntime(cfg).fallback : undefined
-      return fallback ? { ...s, profileFallback: fallback } : { ...s }
+      if (!cfg?.profileSlot) return { ...s }
+      const eff = this.resolveRuntime(cfg)
+      // 显示的模型跟随实时解析（TK-352）：app 重启时智能 Profile 的已确认网络还没就绪，构造时解析出的是占位的默认模型，
+      // 接管仍在运行的会话时又不会重新赋值，不跟随的话会一直显示（并拿去做模型一致性检测）占位值。等待网络确认时保持原值。
+      const model = eff.awaitingNetwork === undefined ? eff.model : s.model
+      return eff.fallback ? { ...s, model, profileFallback: eff.fallback } : { ...s, model }
     })
+  }
+
+  /**
+   * 某角色**配置期望**的模型，供“实际模型与配置是否一致”检测（TK-352）：按当前 Profile 实时解析；
+   * 智能 Profile 还在等待网络确认时没有可比的期望值，返回 undefined（调用方跳过，不报警）。角色不存在也返回 undefined。
+   */
+  configuredModelOf(role: string): string | undefined {
+    const cfg = this.deps.project.sessions.find((c) => c.role === role)
+    if (!cfg) return undefined
+    const eff = this.resolveRuntime(cfg)
+    return eff.awaitingNetwork === undefined ? eff.model : undefined
   }
 
   tokenFor(name: string): string | undefined {
