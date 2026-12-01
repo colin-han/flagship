@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { waitForStableBox } from './helpers/layout'
 
 /**
  * 详情面板钉住（分屏模式，TK-341）：Pin 后与主入口左右并排、点击面板外不收起；⌥⌘←/→ 在两栏间切换焦点；
@@ -50,9 +51,9 @@ test('点 Pin：变为分屏，面板与主入口并排；点击面板外不收�
   await expect(drawer(page)).toHaveAttribute('data-pinned', 'true')
   const split = page.getByTestId('center-split')
   await expect(split).toBeVisible()
-  const left = await page.getByTestId('center-left').boundingBox()
-  const right = await drawer(page).boundingBox()
-  expect(left && right && left.x + left.width <= right.x + 1).toBe(true)
+  const left = await waitForStableBox(page.getByTestId('center-left'))
+  const right = await waitForStableBox(drawer(page))
+  expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1)
   await expect(split.locator('.composer')).toBeVisible()
   await page.screenshot({ path: screenshotPath('140-detail-pinned-split') })
   // 点击面板外（左栏主入口的时间线）不收起

@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { waitForStableBox } from './helpers/layout'
 
 /**
  * 成本面板「实时」视图（TK-317）：按 10 分钟统计的等效金额曲线。
@@ -68,8 +69,7 @@ test('实时视图：切换范围与系列，图例可开关，悬停显示桶�
   await expect(legend.getByRole('button').first()).toHaveAttribute('aria-pressed', 'true')
   // 悬停在最右侧（进行中的桶）：tooltip 标题带「进行中」
   const svg = view.locator('svg.cost-chart')
-  const box = await svg.boundingBox()
-  if (!box) throw new Error('图表没有渲染')
+  const box = await waitForStableBox(svg)
   await page.mouse.move(box.x + box.width - 14, box.y + box.height / 2)
   await expect(view.getByRole('tooltip')).toContainText('进行中')
   await page.screenshot({ path: screenshotPath('96-cost-realtime-hover') })

@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { waitForStableBox } from './helpers/layout'
 
 /**
  * 详情面板标题栏（TK-354）：Pin 图标在标题左侧；钉住与关闭图标在右上角并排；⇧⌘P 切换 Pin、⇧⌘\ 切换钉住；
@@ -50,13 +51,14 @@ test('Pin 图标在标题左侧；钉住与关闭在右上角并排；都只显�
   const close = drawer.getByRole('button', { name: '关闭' })
   await expect(pin).toHaveAttribute('aria-label', 'Pin')
   await expect(pin.locator('text=Pin')).toHaveCount(0)
-  const pinBox = await pin.boundingBox()
-  const titleBox = await title.boundingBox()
-  const splitBox = await split.boundingBox()
-  const closeBox = await close.boundingBox()
-  expect(pinBox && titleBox && pinBox.x + pinBox.width <= titleBox.x + 1).toBe(true)
-  expect(splitBox && closeBox && splitBox.x + splitBox.width <= closeBox.x + 1).toBe(true)
-  expect(splitBox && closeBox && Math.abs(splitBox.y - closeBox.y) < 2).toBe(true)
+  // 抽屉有滑入动画：等各元素位置稳定后再比较（TK-366）
+  const pinBox = await waitForStableBox(pin)
+  const titleBox = await waitForStableBox(title)
+  const splitBox = await waitForStableBox(split)
+  const closeBox = await waitForStableBox(close)
+  expect(pinBox.x + pinBox.width).toBeLessThanOrEqual(titleBox.x + 1)
+  expect(splitBox.x + splitBox.width).toBeLessThanOrEqual(closeBox.x + 1)
+  expect(Math.abs(splitBox.y - closeBox.y)).toBeLessThan(2)
   await page.screenshot({ path: screenshotPath('160-detail-head-controls') })
 })
 
