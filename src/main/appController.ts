@@ -21,7 +21,8 @@ import { PtyHub } from './session/ptyHub'
 import { Notifier } from './notifier'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings } from './settings'
 import { probeLocalMcp } from './controller/mcpProbe'
-import { sessionUpdateDeps } from './controller/agentControlOps'
+import { buildAgentWriteDeps, type AgentWriteDeps } from './controller/agentControlOps'
+import { SecretVault } from './agentControl/miscTools'
 import type { AgentControlService } from './agentControl/agentControlService'
 import { SmartNetworkService } from './controller/smartNetwork'
 
@@ -93,6 +94,8 @@ export class AppController {
   readonly claudeRuntime: ClaudeRuntimeService
   readonly projectIcons: ProjectIconService
   readonly lifecycle: ProjectLifecycleService
+  /** agent 写入密钥的值只在这里的内存里短暂停留（TK-358） */
+  readonly agentVault = new SecretVault()
   readonly windowState: WindowStateService
   readonly terminals: TerminalAttachService
   readonly loadingScreen: LoadingScreenService
@@ -522,7 +525,7 @@ export class AppController {
       project: ctx.cfg,
       artifacts: ctx.artifacts,
       agentControl: ctx.agentControl,
-      sessionUpdate: sessionUpdateDeps(ctx, this.workers),
+      agentWrite: this.agentWriteDeps(ctx),
       // flagship_* 只读工具（TK-357 / D-67）：原始数据在这里取，打码与裁剪在 mcp/flagshipReadTools 里完成
       flagshipRead: {
         listProjects: () => this.store.list(),
@@ -715,6 +718,11 @@ export class AppController {
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
   sendToArtifact(...a: Parameters<UserInputService['sendToArtifact']>): ReturnType<UserInputService['sendToArtifact']> { return this.userInput.sendToArtifact(...a) }
   /** agent 操控（TK-356）：本窗口项目的确认框架 */
+  /** agent 操控写入类工具的依赖（TK-358） */
+  agentWriteDeps(ctx: ProjectContext): AgentWriteDeps {
+    return buildAgentWriteDeps(ctx, this)
+  }
+
   agentControlOf(windowId: WindowId): AgentControlService {
     return this.requireBound(windowId).agentControl
   }

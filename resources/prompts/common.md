@@ -65,7 +65,7 @@
 | `task_create(title, body, priority, level, phase?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`（用户在等的改动直接定 P0）；**`level`（1–5，1 最难）必填**，决定哪个档位的 worker 能做（见下方选级说明）。不能指定执行者，由 app 按规则派单 |
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |
 | `phase_list(status?)` / `phase_get(id)` | 路线图阶段（P-n）：列表与进度 / 全文（目标、阶段内任务、计划内完成 vs 计划外插入统计、总结）；所有角色可读 |
-| `flagship_session_update(session, displayName?, contextLimit?, disabled?, until?, reason)` | 修改本项目会话设置（D-67，**仅 architect**）：提交后返回待确认 `C-n`，用户在界面允许后由 app 执行，结果以 `[flagship-event] C-n …` 送达；发起后结束本轮 |
+| `flagship_session_update` / `flagship_project_update` / `flagship_worker_add` 等 `flagship_*` 写入工具 | 修改本项目的 Flagship 配置（D-67，**仅 architect**；R1 可勾选 30 分钟免确认，R2 始终逐次确认）：提交后返回待确认 `C-n`，用户在界面允许后由 app 执行，结果以 `[flagship-event] C-n …` 送达；发起后结束本轮。完整清单见 architect 提示词 |
 | `artifact_list(query?)` / `artifact_get(doc)` | Artifact 文档：列表（可按标题与内容搜索）/ 主文件全文与讨论历史；所有角色可读 |
 | `artifact_reply(doc, body, task?)` / `artifact_write(doc, files, summary, task?)` / `artifact_rename(doc, newPath, task?)` | 回答文档讨论 / 写入或新建文档 / 改名：由 app 在集成目录持锁写入并提交到主工作分支（不走任务分支）；仅 architect，以及传入自己负责、执行中、正文写明该文档路径的任务（`task`）的 worker |
 | `phase_create(title, goal?, order?, status?, targetDate?, tasks?)` / `phase_update(id, …, tasks?)` | 创建 / 修改阶段（status 切换 planned→active→done；同时最多一个 active）；`tasks`=TK-n 列表，把这些任务批量归属到该阶段（任务号不存在则整体拒绝）；**仅 architect / task-manager**，triage 不能写 |

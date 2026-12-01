@@ -1,12 +1,14 @@
 import type { AgentOp, JsonValue } from '../../shared/agentControl'
 import { isWorker } from '../../shared/roles'
+import type { WorkerTier } from '../../shared/dispatchRules'
+import type { ModelSlot } from '../../shared/modelProfiles'
 import type { SessionConfig } from '../../shared/types'
 import type { SessionPatch } from '../project/workers'
 import type { AgentToolHandler } from './agentControlService'
 
 /**
- * R1 示范工具 `flagship_session_update`（TK-356）：会话显示名、context 上限、禁用 / 启用。
- * 其余字段（模型、槽位、档位）由后续任务按同一框架补齐。
+ * R1 工具 `flagship_session_update`（TK-356 / TK-358）：会话显示名、context 上限、禁用 / 启用（可带自动恢复时间）、
+ * 模型、Model Provider、Profile 槽位绑定、worker 档位。写入复用界面入口（updateSessionOnCtx / setDisabled）。
  */
 
 export const SESSION_UPDATE_TOOL = 'flagship_session_update'
@@ -18,6 +20,12 @@ export interface SessionUpdateInput {
   disabled?: boolean
   /** 禁用时的自动恢复时间（ISO）；缺省一直禁用到手动启用 */
   until?: string
+  model?: string
+  modelProvider?: string
+  /** null = 写死模型（解除 Profile 槽位绑定） */
+  profileSlot?: ModelSlot | null
+  /** worker 档位；null = 清除（回到按模型自动推断） */
+  tier?: WorkerTier | null
 }
 
 export interface SessionUpdateDeps {
@@ -48,7 +56,7 @@ function parseDisabledValue(v: JsonValue): { disabled: boolean; until?: string }
   throw new Error(`无法识别的禁用状态：${JSON.stringify(v)}`)
 }
 
-const FIELD_LABEL: Record<string, string> = { displayName: '显示名', contextLimit: 'context 上限', disabled: '禁用状态' }
+const FIELD_LABEL: Record<string, string> = { displayName: '显示名', contextLimit: 'context 上限', disabled: '禁用状态', model: '模型', modelProvider: 'Model Provider', profileSlot: 'Profile 槽位', tier: '档位' }
 
 function find(deps: SessionUpdateDeps, role: string): SessionConfig {
   const s = deps.sessions().find((x) => x.role === role)
@@ -74,6 +82,22 @@ export async function planSessionUpdate(deps: SessionUpdateDeps, role: string, i
   if (input.contextLimit !== undefined && input.contextLimit !== (s.contextLimit ?? null)) {
     patch.contextLimit = input.contextLimit
     op('contextLimit', s.contextLimit ?? null, input.contextLimit)
+  }
+  if (input.model !== undefined && input.model.trim() !== s.model) {
+    patch.model = input.model.trim()
+    op('model', s.model, patch.model)
+  }
+  if (input.modelProvider !== undefined && input.modelProvider.trim() !== s.modelProvider) {
+    patch.modelProvider = input.modelProvider.trim()
+    op('modelProvider', s.modelProvider, patch.modelProvider)
+  }
+  if (input.profileSlot !== undefined && input.profileSlot !== (s.profileSlot ?? null)) {
+    patch.profileSlot = input.profileSlot
+    op('profileSlot', s.profileSlot ?? null, input.profileSlot)
+  }
+  if (input.tier !== undefined && input.tier !== (s.tier ?? null)) {
+    patch.tier = input.tier
+    op('tier', s.tier ?? null, input.tier)
   }
   if (input.until !== undefined && input.disabled !== true) throw new Error('until 只能与 disabled=true 一起使用')
   if (input.disabled !== undefined) {
@@ -102,6 +126,10 @@ export function sessionUpdateHandler(deps: SessionUpdateDeps): AgentToolHandler 
       if (op.field === 'displayName') return s.displayName ?? null
       if (op.field === 'contextLimit') return s.contextLimit ?? null
       if (op.field === 'disabled') return disabledValue(s)
+      if (op.field === 'model') return s.model
+      if (op.field === 'modelProvider') return s.modelProvider
+      if (op.field === 'profileSlot') return s.profileSlot ?? null
+      if (op.field === 'tier') return s.tier ?? null
       throw new Error(`未知字段 ${op.field}`)
     },
     write: async (op, value, actor) => {
@@ -111,6 +139,13 @@ export function sessionUpdateHandler(deps: SessionUpdateDeps): AgentToolHandler 
       } else if (op.field === 'contextLimit') {
         if (value !== null && typeof value !== 'number') throw new Error('context 上限必须是数字或 null')
         await deps.update(op.target, { contextLimit: value })
+      } else if (op.field === 'model' || op.field === 'modelProvider') {
+        if (typeof value !== 'string' || value === '') throw new Error(`${op.fieldLabel}不能为空`)
+        await deps.update(op.target, { [op.field]: value })
+      } else if (op.field === 'profileSlot') {
+        await deps.update(op.target, { profileSlot: value === null ? null : (value as ModelSlot) })
+      } else if (op.field === 'tier') {
+        await deps.update(op.target, { tier: value === null ? null : (value as WorkerTier) })
       } else if (op.field === 'disabled') {
         await deps.setDisabled(op.target, parseDisabledValue(value), actor)
       } else throw new Error(`未知字段 ${op.field}`)

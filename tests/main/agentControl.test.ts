@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_REQUEST_TTL_MS, AGENT_GRANT_TTL_MS, sameJson, type AgentOp, type JsonValue } from '../../src/shared/agentControl'
 import { AGENT_REQUESTS_FILE, AgentControlService, type AgentControlDeps, type AgentToolHandler } from '../../src/main/agentControl/agentControlService'
 import { disabledValue, planSessionUpdate, sessionUpdateHandler, type SessionUpdateDeps } from '../../src/main/agentControl/sessionUpdate'
+import type { AgentWriteDeps } from '../../src/main/controller/agentControlOps'
 import { assertAgentWriter, registerAgentTools } from '../../src/main/mcp/agentTools'
 import type { SessionConfig } from '../../src/shared/types'
 import type { SessionPatch } from '../../src/main/project/workers'
@@ -323,7 +324,7 @@ describe('调用方校验（agentTools）', () => {
       })
       const call = async (session: string, args: Record<string, unknown>) => {
         const server = new McpServer({ name: 't', version: '1' })
-        registerAgentTools(server, { project, session, sessionNames, agentControl: svc, sessionUpdate: deps })
+        registerAgentTools(server, { project, session, sessionNames, agentControl: svc, agentWrite: { session: deps } as unknown as AgentWriteDeps })
         const [a, b] = InMemoryTransport.createLinkedPair()
         await server.connect(a)
         const client = new Client({ name: 'c', version: '1' })

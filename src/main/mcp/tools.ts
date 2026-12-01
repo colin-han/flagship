@@ -1,7 +1,7 @@
 import { registerArtifactTools } from './artifactTools'
 import { registerAgentTools } from './agentTools'
 import type { AgentControlService } from '../agentControl/agentControlService'
-import type { SessionUpdateDeps } from '../agentControl/sessionUpdate'
+import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { ArtifactService } from '../artifacts/artifactService'
 import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
@@ -44,7 +44,7 @@ export interface ToolContext {
   /** agent 操控（TK-356）：写入类请求的确认框架；缺省时 flagship_* 写入工具不可用 */
   agentControl?: AgentControlService
   /** flagship_session_update 的读写依赖 */
-  sessionUpdate?: SessionUpdateDeps
+  agentWrite?: AgentWriteDeps
   /** flagship_* 只读工具的数据源（TK-357 / D-67）；缺省时这些工具报不支持 */
   flagshipRead?: FlagshipReadSource
   session: string
