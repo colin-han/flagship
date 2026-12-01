@@ -132,6 +132,7 @@ describe('projectStore', () => {
       ['worker-2', 'sonnet', 'worktree', 'claude-official'],
       ['worker-3', 'sonnet', 'worktree', 'claude-official'],
       ['worker-4', 'haiku', 'worktree', 'claude-official'],
+      ['worker-5', 'haiku', 'worktree', 'claude-official'],
       ['reviewer', 'sonnet', 'integration', 'claude-official'],
       ['task-manager', 'haiku', 'repo', 'claude-official']
     ])
@@ -223,9 +224,10 @@ describe('worker 编号迁移（D-56）', () => {
         ['worker-1', 1, 'W-H-1'],
         ['worker-2', 2, 'W-M-1'],
         ['worker-3', 3, 'W-M-2'],
-        ['worker-4', 4, 'W-L-1']
+        ['worker-4', 4, 'W-L-1'],
+        ['worker-5', 5, 'W-L-2']
       ])
-      expect(got?.nextWorkerId).toBe(5)
+      expect(got?.nextWorkerId).toBe(6)
       const backups = (await readdir(projectDir('flagship'))).filter((f) => f.startsWith('project.json.bak-'))
       expect(backups).toHaveLength(1)
       expect(JSON.parse(await readFile(join(projectDir('flagship'), backups[0]), 'utf8'))).not.toHaveProperty('nextWorkerId')

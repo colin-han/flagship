@@ -31,9 +31,9 @@ const project = (slug: string): ProjectConfig => ({
   goal: 'g',
   worktreeRoot: '/wt',
   // 全部在主仓库运行，避免触发 worktree 逻辑；角色须是提示词模板支持的内置角色。
-  // 固定的 5 个会话（与默认新项目的 4 个 worker 无关，用例按需自己 addWorker）
+  // 固定的 5 个会话（与默认新项目的 5 个 worker 无关，用例按需自己 addWorker）
   sessions: defaultSessions()
-    .filter((s) => !['worker-2', 'worker-3', 'worker-4'].includes(s.role))
+    .filter((s) => !['worker-2', 'worker-3', 'worker-4', 'worker-5'].includes(s.role))
     .map((s) => ({ ...s, model: s.role === 'worker-1' ? 'sonnet' : s.model, cwd: 'repo' as const }))
 })
 const ROLES = ['triage', 'architect', 'worker-1', 'reviewer', 'task-manager']

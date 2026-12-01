@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 新建项目不再逐个选会话模型（TK-298）：表单只有一个必选的「模型 Profile」（默认 Claude Official），
- * 建好的项目引用它，所有会话按角色绑定槽位，worker 显示名为 W-H-1 / W-M-1 / W-M-2 / W-L-1。
+ * 建好的项目引用它，所有会话按角色绑定槽位，默认 5 个 worker（1H/2M/2L，TK-367），显示名为 W-H-1 / W-M-1 / W-M-2 / W-L-1 / W-L-2。
  */
 
 let app: AppInstance
@@ -57,12 +57,16 @@ test('创建项目后：引用所选 Profile，会话按角色绑定槽位，显
     'worker-2': 'worker-middle',
     'worker-3': 'worker-middle',
     'worker-4': 'worker-low',
+    'worker-5': 'worker-low',
     reviewer: 'reviewer',
     'task-manager': 'triage'
   })
-  expect(cfg.sessions.filter((s) => s.displayName).map((s) => `${s.role}=${s.displayName}`)).toEqual(['architect=Architect', 'worker-1=W-H-1', 'worker-2=W-M-1', 'worker-3=W-M-2', 'worker-4=W-L-1'])
+  expect(cfg.sessions.filter((s) => s.displayName).map((s) => `${s.role}=${s.displayName}`)).toEqual(['architect=Architect', 'worker-1=W-H-1', 'worker-2=W-M-1', 'worker-3=W-M-2', 'worker-4=W-L-1', 'worker-5=W-L-2'])
   const row = (role: string) => page.locator('.session-row').filter({ has: page.locator(`[data-role="${role}"]`) })
   await expect(row('worker-1')).toContainText('W-H-1')
   await expect(row('worker-4')).toContainText('W-L-1')
+  await expect(row('worker-5')).toContainText('W-L-2')
+  // 默认 5 个 worker 都在左栏列出
+  await expect(page.locator('.session-row').filter({ has: page.locator('[data-role^="worker-"]') })).toHaveCount(5)
   await page.screenshot({ path: screenshotPath('96-new-project-slots') })
 })
