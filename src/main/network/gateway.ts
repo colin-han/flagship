@@ -5,8 +5,9 @@ import { isGatewayIp, normalizeMac, sameGateway, type GatewayInfo } from '../../
 
 /**
  * 默认网关检测（TK-333 智能 Profile）：读取当前默认网关（IP + MAC + 网卡），检测网络变化。
- * - macOS：`route -n get default` 取 gateway / interface；`arp -n <网关>` 取 MAC，ARP 缓存为空时先发 UDP 包 + ping 一次网关再读（D-62）；
- *   子进程读 ARP 受 macOS「本地网络」隐私权限限制（TK-334）：app 须获授权，没授权时读不到 MAC，按只用 IP 回退；
+ * - macOS：`route -n get default` 取 gateway / interface；MAC 先从系统动态配置（scutil，configd 对路由器的 ARP 结果）读（TK-348），
+ *   读不到再 `arp -n <网关>`，ARP 缓存为空时先发 UDP 包 + ping 一次网关再读（D-62）；
+ *   app 拉起的 arp 会被 macOS 隐私脱敏（TK-334 / TK-344，授权后实测仍如此），所以 arp 只作回退；都读不到按只用 IP 回退；
  * - 连续两次读到相同的新网关才判定为变化（防抖）；读不到默认网关（断网）不算变化，只记日志；
  * - 兜底轮询间隔不小于 30 秒（TK-81：降低进程创建频率）。
  */
@@ -93,9 +94,47 @@ function brief(text: string): string {
   return one === '' ? '<空>' : one.length > 160 ? `${one.slice(0, 160)}…` : one
 }
 
+/** 执行 `scutil`，commands 从 stdin 传入（`show <key>` 等），返回 stdout。 */
+export type RunScutil = (commands: string) => Promise<string>
+
+export const runScutil: RunScutil = (commands) =>
+  new Promise((resolve, reject) => {
+    const child = execFile('/usr/sbin/scutil', [], { timeout: CMD_TIMEOUT_MS }, (err, stdout) => {
+      if (err) reject(err)
+      else resolve(String(stdout))
+    })
+    child.stdin?.end(commands)
+  })
+
+/** 解析 scutil `show` 输出里的一个字符串字段（`  Key : value`）。 */
+function scutilField(text: string, key: string): string | undefined {
+  return new RegExp(`^\\s*${key}\\s*:\\s*(\\S+)\\s*$`, 'm').exec(text)?.[1]
+}
+
+/**
+ * 从系统动态配置（SCDynamicStore，configd）读网关 MAC（TK-348）：
+ * configd 联网时会对路由器做 ARP，结果记在 `State:/Network/Service/<主服务>/IPv4` 的
+ * `ARPResolvedIPAddress` / `ARPResolvedHardwareAddress`（也用于 NetworkSignature）。
+ * 实测 macOS 27 对 app 拉起的 `arp` / sysctl 一律隐私脱敏（ARP 表为空），而 scutil 读这里不受影响，与终端 `arp -n` 一致。
+ * 只有记录的 IP 等于当前默认网关时才采用（VPN / 多服务时主服务的路由器可能不是默认网关）。
+ */
+export async function readRouterMacFromStore(scutil: RunScutil, gwIp: string): Promise<{ mac?: string; detail: string }> {
+  const global = await scutil('show State:/Network/Global/IPv4\n')
+  const svc = scutilField(global, 'PrimaryService')
+  if (!svc || !/^[\w-]+$/.test(svc)) return { detail: '没有主服务' }
+  const ipv4 = await scutil(`show State:/Network/Service/${svc}/IPv4\n`)
+  const ip = scutilField(ipv4, 'ARPResolvedIPAddress')
+  const mac = normalizeMac(scutilField(ipv4, 'ARPResolvedHardwareAddress'))
+  if (!ip || !mac) return { detail: `主服务 ${svc} 没有路由器 ARP 记录` }
+  if (ip !== gwIp) return { detail: `主服务记录的路由器是 ${ip}，不是默认网关` }
+  return { mac, detail: `主服务 ${svc}` }
+}
+
 export interface ReadGatewayOptions {
   /** 逐步记录检测过程（route / arp / 探测 / ping，MAC 已脱敏），写入持久日志 */
   log?: (msg: string) => void
+  /** 先从系统动态配置读网关 MAC（TK-348，macOS）；没给或没读到时回退到 arp */
+  scutil?: RunScutil
   /** 取不到网关 MAC 时回报：系统整张 ARP 表是否对本 app 隐藏（`arp -an` 一条记录都没有 = 被「本地网络」隐私过滤） */
   onDiag?: (diag: { arpTableHidden: boolean }) => void
 }
@@ -116,6 +155,11 @@ export async function readDefaultGateway(run: RunCmd = runCmd, probe: ProbeGatew
     return undefined
   }
   log(`route：网关 ${gw.ip}，网卡 ${gw.interface ?? '未知'}`)
+  if (opts.scutil) {
+    const r = await readRouterMacFromStore(opts.scutil, gw.ip).catch((e: unknown) => ({ mac: undefined, detail: `执行失败（${e instanceof Error ? e.message : String(e)}）` }))
+    log(`系统网络配置：${r.mac ? `MAC ${maskMac(r.mac)}（${r.detail}）` : `没取到 MAC，${r.detail}；改用 arp`}`)
+    if (r.mac) return { ...gw, mac: r.mac }
+  }
   const arp = async (tag: string): Promise<string | undefined> => {
     const out = await run('/usr/sbin/arp', ['-n', gw.ip]).catch((e: unknown) => {
       log(`arp ${tag}：执行失败（${e instanceof Error ? e.message : String(e)}）`)

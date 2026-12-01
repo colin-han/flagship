@@ -164,8 +164,13 @@ profileSlot 解析成功（项目引用的 profile 存在 且 槽位有模型 �
 
 ### 网络检测
 
-- 读默认网关：`route -n get default` 得到 IP 与网卡，`arp -n <ip>` 得到 MAC。
-  - 读不到 MAC 时先 `ping -c 1` 网关一次再读；仍读不到就只按 IP 识别，确认框里注明「未取到 MAC」。
+- 读默认网关：`route -n get default` 得到 IP 与网卡。
+- 取 MAC（TK-348）：
+  - 先读系统动态配置（`scutil`）。主服务 `State:/Network/Global/IPv4` → `PrimaryService`，再读 `State:/Network/Service/<主服务>/IPv4` 的 `ARPResolvedIPAddress` / `ARPResolvedHardwareAddress`。这一对值是 configd 联网时对路由器做 ARP 的结果，`ARPResolvedIPAddress` 等于默认网关时才采用。
+  - 原因：实测 macOS 27 对 app 拉起的 `arp`、`ndp`、`netstat` 和自带的 sysctl 程序一律做隐私脱敏（ARP 表为空、链路地址打码），「本地网络」授权打开后也一样（TK-344）；读 SCDynamicStore 不受影响，结果与终端 `arp -n` 一致。
+  - 读不到（VPN 等主服务的路由器不是默认网关、没有记录）时回退到 `arp -n <ip>`：读不到先向网关发 UDP 包、`ping -c 1` 一次再读。
+  - 仍读不到就只按 IP 识别，确认框里注明「未取到 MAC」。
+- 网关检测的每一步写入 `<数据目录>/logs/gateway.log`，MAC 打码（TK-344）。
 - 检测时机：app 启动、系统唤醒（`powerMonitor` resume）、界面在线 / 离线变化，外加 ≥30 秒一次兜底轮询。
 - 只有存在引用智能 Profile 的项目时才检测。
 - 读不到网关（断网）不算变化。连续两次读到同一个新网关才算变化（防抖）。
