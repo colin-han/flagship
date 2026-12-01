@@ -42,6 +42,7 @@ import { CostService } from './cost/costService'
 import { SleepGuard } from './sleepGuard'
 import { ProjectStore, validateSlug } from './store/projectStore'
 import { CrossProjectService, SWEEP_INTERVAL_MS } from './crossProject/crossProjectService'
+import type { XThread } from '../shared/crossProject'
 import { APP_EVENT_ACTOR, MAX_APP_ERRORS, errMsg } from './controller/constants'
 export type { PtySpawner, WindowHost, UpdateDeps, ReleaseDeps, AppControllerDeps, WindowId, WindowGeometry, RestoreWindow } from './controller/types'
 import type { AppControllerDeps, ProjectContext, WindowId } from './controller/types'
@@ -929,6 +930,7 @@ export class AppController {
   agentsFeed(...a: Parameters<ClaudeRuntimeService['agentsFeed']>): ReturnType<ClaudeRuntimeService['agentsFeed']> { return this.claudeRuntime.agentsFeed(...a) }
   cli(...a: Parameters<ClaudeRuntimeService['cli']>): ReturnType<ClaudeRuntimeService['cli']> { return this.claudeRuntime.cli(...a) }
   projectIconData(...a: Parameters<ProjectIconService['projectIconData']>): ReturnType<ProjectIconService['projectIconData']> { return this.projectIcons.projectIconData(...a) }
+  crossProjectThreads(slug: string): Promise<XThread[]> { return this.crossProject.threadsOf(slug) }
   previewIconFile(...a: Parameters<ProjectIconService['previewIconFile']>): ReturnType<ProjectIconService['previewIconFile']> { return this.projectIcons.previewIconFile(...a) }
   listIconCandidates(...a: Parameters<ProjectIconService['listIconCandidates']>): ReturnType<ProjectIconService['listIconCandidates']> { return this.projectIcons.listIconCandidates(...a) }
   relativizeIconFile(...a: Parameters<ProjectIconService['relativizeIconFile']>): ReturnType<ProjectIconService['relativizeIconFile']> { return this.projectIcons.relativizeIconFile(...a) }

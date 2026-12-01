@@ -4,7 +4,7 @@ import { TASK_STATUS_LABEL } from './components/labels'
 
 /** 默认展开的事件：用户输入、知会（message_to_user，含旧的 post_to_user）、提问卡片与 agent 操控请求卡片（TK-356）；其余事件在两条展开消息之间折成一组。 */
 export function isExpandedKind(kind: FlagshipEvent['kind']): boolean {
-  return kind === 'user_input' || kind === 'post_to_user' || kind === 'message_to_user' || kind === 'question_to_user' || kind === 'agent_request'
+  return kind === 'user_input' || kind === 'post_to_user' || kind === 'message_to_user' || kind === 'question_to_user' || kind === 'agent_request' || kind === 'cross_project'
 }
 
 export interface GroupSummary {

@@ -170,6 +170,7 @@ const api: FlagshipApi = {
   costSubscribe: (active) => ipcRenderer.invoke(IPC.costSubscribe, active),
   openCostWindow: () => ipcRenderer.invoke(IPC.openCostWindow),
   projectIconData: (slug) => ipcRenderer.invoke(IPC.projectIconData, slug),
+  crossProjectThreads: (slug) => ipcRenderer.invoke(IPC.crossProjectThreads, slug),
   previewIconFile: (repoPath, path) => ipcRenderer.invoke(IPC.previewIconFile, repoPath, path),
   listIconCandidates: (repoPath) => ipcRenderer.invoke(IPC.listIconCandidates, repoPath),
   pickIconFile: (repoPath) => ipcRenderer.invoke(IPC.pickIconFile, repoPath),

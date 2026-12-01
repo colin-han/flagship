@@ -406,6 +406,18 @@ button, select, textarea { font: inherit; color: inherit; }
 .ev-question { border-color: var(--red); }
 .question-card { display: flex; flex-direction: column; gap: 4px; }
 .question-card.answered { opacity: 0.7; }
+/* 跨项目卡片（TK-362）：样式与提问卡片一致，左侧色条为对方项目主题色 */
+.cross-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 8px 10px; }
+.cross-card.closed { opacity: 0.75; }
+.cross-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cross-card-peer { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.cross-card-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cross-card-id { color: var(--text-dim); font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.cross-card-summary { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cross-card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.cross-card-thread { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+.cross-card-msg-head { display: flex; justify-content: space-between; gap: 8px; color: var(--text-dim); font-size: 12px; }
+.cross-card-end { color: var(--text-dim); font-size: 12px; }
 .question-title { font-weight: 600; }
 .question-meta { display: flex; gap: 8px; align-items: center; color: var(--text-dim); font-size: 12px; }
 

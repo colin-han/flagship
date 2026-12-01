@@ -71,6 +71,22 @@ const expectFail = async (p: Promise<unknown>, re: RegExp): Promise<void> => {
   await expect(p).rejects.toThrow(re)
 }
 
+describe('界面读取 threadsOf（TK-362）', () => {
+  it('只返回与该项目有关的话题，且只读：不标记对方已接收', async () => {
+    const f = make()
+    await f.svc.ask('alpha', 'beta', '甲问乙')
+    await f.svc.ask('gamma', 'alpha', '丙问甲')
+    // 乙正在处理甲的 X-1，不能再转问别的项目，这里让丙问乙
+    await f.svc.ask('gamma', 'beta', '丙问乙')
+    const ids = (await f.svc.threadsOf('alpha')).map((t) => t.id)
+    expect(ids).toEqual(['X-1', 'X-2'])
+    // 读取界面列表不应像 thread() 那样把对方标记为已接收
+    const alphaView = await f.svc.threadsOf('beta')
+    expect(alphaView.map((t) => t.id)).toEqual(['X-1', 'X-3'])
+    expect(alphaView.find((t) => t.id === 'X-1')?.messages[0].ackAt).toBeUndefined()
+  })
+})
+
 describe('project_ask 路由', () => {
   it('按 slug 或显示名解析目标，投递给对方并在双方时间线留痕，X-n 全局递增', async () => {
     const f = make()
