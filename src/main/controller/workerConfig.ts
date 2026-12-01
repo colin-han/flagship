@@ -10,6 +10,9 @@ import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, ty
 import { OCCUPYING } from '../../shared/dispatchRules'
 import { normalizeKeywords } from '../../shared/crossProject'
 import { ensureArtifactDir } from '../artifacts/artifactDir'
+import { EventLog } from '../store/eventLog'
+import { LOW_WORKER_NAME, planLowWorker, runLowWorkerMigration, type LowWorkerMigrationResult } from '../migrations/addLowWorker'
+import { join } from 'node:path'
 import { sessionNamesOf } from '../project/createProject'
 import { promptFilePath, renderPrompt, writePromptFiles } from '../project/prompts'
 import { applySessionPatch, unfinishedTasksOf, type SessionPatch } from '../project/workers'
@@ -603,6 +606,44 @@ export class WorkerConfigService {
       sessions: [...c.sessions, ...missing.filter((m) => !c.sessions.some((s) => s.role === m.role))]
     }))
     return { cfg: saved, added: saved.sessions.filter((s) => missing.some((m) => m.role === s.role)) }
+  }
+
+  /**
+   * 一次性迁移（TK-369）：给每个未归档的已有项目补一个 L 档 worker「W-L-2」，只在启动时跑一次（标记文件 `migrations/add-w-l-2.json`）。
+   * 项目已打开（有上下文）时走上下文：同步会话与提示词、通知窗口；未打开时直接改 project.json，下次打开时载入。
+   * 新 worker 不拉起（D-40：派单时才唤醒）；worktree 在首次启动时才建。
+   */
+  migrateAddLowWorker(): Promise<LowWorkerMigrationResult> {
+    return runLowWorkerMigration({
+      markerFile: join(this.h.deps.paths.dataDir, 'migrations', 'add-w-l-2.json'),
+      listProjects: () => this.h.store.list(),
+      log: (text) => console.log(text),
+      addTo: (slug) => this.addLowWorkerTo(slug)
+    })
+  }
+
+  private async addLowWorkerTo(slug: string): Promise<SessionConfig | undefined> {
+    const ctx = this.h.contexts.get(slug)
+    const apply = async (): Promise<SessionConfig | undefined> => {
+      let added: SessionConfig | undefined
+      const saved = await this.h.store.update(slug, (cfg) => {
+        const session = planLowWorker(cfg) // 在写锁内重新判断：别处刚加过 / 刚归档就不再加
+        if (!session) return cfg
+        added = session
+        return { ...cfg, nextWorkerId: (session.workerId ?? 0) + 1, sessions: [...cfg.sessions, session] }
+      })
+      if (!added) return undefined
+      if (ctx) {
+        ctx.sessions.addSession(added)
+        await this.applyConfig(ctx, saved)
+      }
+      const events = ctx?.events ?? new EventLog(this.h.deps.paths.projectDir(slug))
+      await events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `已自动添加 worker ${LOW_WORKER_NAME}（迁移）` })
+        .catch((e: unknown) => console.error('[迁移] 写入事件失败：', errMsg(e)))
+      return added
+    }
+    return ctx ? this.serialConfig(ctx, apply) : apply()
   }
 
   async reportAddedDefaults(ctx: ProjectContext, added: SessionConfig[]): Promise<void> {
