@@ -1,6 +1,7 @@
 import type { ArtifactService } from './artifacts/artifactService'
-import { normalizeArtifactDir, type ArtifactListItem } from '../shared/artifacts'
+import { type ArtifactDirCheck, type ArtifactListItem } from '../shared/artifacts'
 import { artifactUrl } from './artifacts/protocol'
+import { inspectArtifactDir } from './artifacts/artifactDir'
 import { cpus, loadavg } from 'node:os'
 import { stat } from 'node:fs/promises'
 import { watch } from 'node:fs'
@@ -666,13 +667,9 @@ export class AppController {
   artifactsOf(windowId: WindowId): ArtifactService {
     return this.requireBound(windowId).artifacts
   }
-  /** 项目设置保存 Artifact 目录前的校验（TK-340）：规范化 + 集成目录（repoPath）里已存在；返回 null = 通过，否则原因。 */
-  async checkArtifactDir(windowId: WindowId, dir: string): Promise<string | null> {
-    const r = normalizeArtifactDir(dir)
-    if ('error' in r) return r.error
-    const ctx = this.requireBound(windowId)
-    const st = await stat(join(ctx.cfg.repoPath, r.dir)).catch(() => undefined)
-    return st?.isDirectory() ? null : `集成目录里没有目录 ${r.dir}（请先在主工作分支创建该目录）`
+  /** 项目设置保存 Artifact 目录前的检查（TK-340 / TK-351）：只校验不创建；目录不存在时保存会自动创建。 */
+  async checkArtifactDir(windowId: WindowId, dir: string): Promise<ArtifactDirCheck> {
+    return inspectArtifactDir(this.requireBound(windowId).cfg.repoPath, dir)
   }
   async artifactOpenExternal(windowId: WindowId, id: string, reveal: boolean): Promise<void> {
     const ctx = this.requireBound(windowId)

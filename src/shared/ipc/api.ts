@@ -8,7 +8,7 @@ import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummar
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
-import type { ArtifactContent, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
+import type { ArtifactContent, ArtifactDirCheck, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
 import type { SkillEntry } from '../skills'
@@ -278,8 +278,8 @@ export interface FlagshipApi {
   /** 浏览器 online / offline 事件：提示主进程立即检测一次网络 */
   networkHint(reason: string): Promise<void>
   onNetworkState(cb: (s: NetworkStateView) => void): Unsubscribe
-  /** 项目设置保存 Artifact 目录前的校验（TK-340）：目录规范且已存在于集成目录返回 null，否则返回原因 */
-  checkArtifactDir(dir: string): Promise<string | null>
+  /** 项目设置保存 Artifact 目录前的检查（TK-340 / TK-351）：只检查不创建；通过时返回是否已存在（不存在则保存时自动创建） */
+  checkArtifactDir(dir: string): Promise<ArtifactDirCheck>
   /** 用系统默认程序打开文档主文件（reveal=true 时在 Finder 中显示它）（TK-340） */
   artifactOpenExternal(id: string, reveal: boolean): Promise<void>
   /** Artifact（TK-339）：本窗口项目的文档列表（Pin 在前、按更新时间）；项目没配置 Artifact 目录时返回 null */

@@ -59,14 +59,18 @@ export class ContextMonitorService {
   private checkModelMismatch(ctx: ProjectContext): void {
     for (const s of ctx.sessions.list()) {
       const actual = s.actualModel
-      if (!actual || matchesConfiguredModel(s.model, actual)) {
+      // 期望模型按当前 Profile 实时解析（TK-352）：不用会话运行时缓存的 model——app 重启后它可能是智能 Profile 未确认网络时的占位值；
+      // 智能 Profile 等待网络确认时没有可比的期望值，跳过（保留已有的去重记录，确认后再比较）
+      const configured = ctx.sessions.configuredModelOf(s.role)
+      if (configured === undefined) continue
+      if (!actual || matchesConfiguredModel(configured, actual)) {
         this.modelMismatchReported.delete(s.name)
         continue
       }
       if (this.modelMismatchReported.get(s.name) === actual) continue
       this.modelMismatchReported.set(s.name, actual)
       ctx.events
-        .append({ actor: APP_EVENT_ACTOR, kind: 'session_env_mismatch', ref: s.name, text: `会话 ${s.name} 实际使用的模型（${actual}）与配置（${s.model}）不一致，可能是环境变量覆盖或 profile 错误` })
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_env_mismatch', ref: s.name, text: `会话 ${s.name} 实际使用的模型（${actual}）与配置（${configured}）不一致，可能是环境变量覆盖或 profile 错误` })
         .catch((e: unknown) => console.error('[context] 写入模型不一致事件失败：', errMsg(e)))
     }
   }

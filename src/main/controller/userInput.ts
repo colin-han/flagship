@@ -21,7 +21,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** UserInputService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'injectorFor' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment'>
+export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment'>
 
 /** 用户输入：发送 / 防发错项目 / 转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
@@ -56,6 +56,7 @@ export class UserInputService {
     const targets = await this.mentionTargetsOf(ctx, text)
     const configTargets = targets.configTargets
     const mentions = mergeReplyMentions(replyTo ? replyRecipient(replyTo.actor, ctx.sessionNames) : undefined, targets.recipients)
+    this.h.hibernate.noteUserMessage(ctx.cfg.slug) // 发消息重置项目空闲计时（TK-353）
     const event = await ctx.events.append({
       actor: USER,
       kind: 'user_input',
@@ -95,6 +96,7 @@ export class UserInputService {
       await ctx.board.getPhase(ref)
       const architect = ctx.sessionNames['architect']
       if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交阶段消息')
+      this.h.hibernate.noteUserMessage(ctx.cfg.slug)
       const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
       this.h.wakeSession(ctx, architect)
       ctx.bridge.userInput(`${phaseMessagePrefix(ref)}\n${text}`, event.seq, [architect], checked, true, [])
@@ -113,6 +115,7 @@ export class UserInputService {
     const checked = this.checkAttachments(ctx, attachments)
     const architect = ctx.sessionNames['architect']
     if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交 Roadmap 消息')
+    this.h.hibernate.noteUserMessage(ctx.cfg.slug)
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ROADMAP_REF, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
     ctx.bridge.userInput(`${roadmapMessagePrefix()}\n${text}`, event.seq, [architect], checked, true, [])
@@ -130,6 +133,7 @@ export class UserInputService {
     if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交文档消息')
     const body = text + attachmentMarkdown(checked)
     await ctx.artifacts.addMessage(doc.id, ARTIFACT_USER, body)
+    this.h.hibernate.noteUserMessage(ctx.cfg.slug)
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: artifactTargetRef(doc.id), mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
     ctx.bridge.userInput(`${artifactMessagePrefix(doc.id)}\n${text}`, event.seq, [architect], checked, true, [])
@@ -184,6 +188,7 @@ export class UserInputService {
     if (targetWindow === undefined || !target?.activated) throw new Error(`项目 ${targetSlug} 当前没有打开，无法改发`)
     const copied = await this.copyAttachments(target, this.checkAttachments(from, attachments))
     const { recipients: mentions, configTargets } = await this.mentionTargetsOf(target, text)
+    this.h.hibernate.noteUserMessage(target.cfg.slug)
     const event = await target.events.append({
       actor: USER,
       kind: 'user_input',
@@ -333,6 +338,7 @@ export class UserInputService {
     if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
     if (buildRouting(events).routes.has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已被转发，不能重发`)
     if (movedInputs(events).has(inputSeq)) throw new Error(`用户输入 #${inputSeq} 已移到其他项目，不能重发`)
+    this.h.hibernate.noteUserMessage(ctx.cfg.slug)
     await ctx.events.append({ actor: USER, kind: 'input_resent', inputSeq, text: `重新发送用户输入 #${inputSeq}` })
     await this.reinject(ctx, input)
   }
