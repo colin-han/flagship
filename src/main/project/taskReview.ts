@@ -59,6 +59,8 @@ export interface SessionInjectorOptions {
     add: (entry: { key: string; text: string; createdAt: number }) => void
     remove: (key: string) => void
   }
+  /** 一条消息成功写出后回调（跨项目沟通据此确认对方已接收，TK-361） */
+  onDelivered?: (key: string) => void
   now?: () => number
 }
 
@@ -116,6 +118,13 @@ export class SessionInjector {
         }
         const done = this.queue.shift()
         if (done && !done.wake) this.opts.persist?.remove(done.key)
+        if (done) {
+          try {
+            this.opts.onDelivered?.(done.key)
+          } catch {
+            // 回调出错不能影响队列
+          }
+        }
       }
     } finally {
       this.flushing = false

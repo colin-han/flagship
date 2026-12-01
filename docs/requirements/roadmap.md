@@ -615,7 +615,8 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-342 同步各 remote 到 develop（scheduler 生成） | P1 | — | todo |
 | TK-343 docs: roadmap.md 补到最新 | P2 | — | merged |
 | TK-344 调查：智能 Profile 在 app 内拿不到网关 MAC | P0 | — | in_progress |
-| TK-345 docs: 同步 D-1（12-01）结论（本任务） | P2 | — | in_progress |
+| TK-345 docs: 同步 D-1（12-01）结论 | P2 | — | merged |
+| TK-355 docs: agent-control.md（D-67，Flagship 能力经 MCP 开放给 agent） | P1 | — | in_progress |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 

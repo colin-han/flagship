@@ -21,6 +21,9 @@ import { PtyHub } from './session/ptyHub'
 import { Notifier } from './notifier'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings } from './settings'
 import { probeLocalMcp } from './controller/mcpProbe'
+import { buildAgentWriteDeps, type AgentWriteDeps } from './controller/agentControlOps'
+import { SecretVault } from './agentControl/miscTools'
+import type { AgentControlService } from './agentControl/agentControlService'
 import { SmartNetworkService } from './controller/smartNetwork'
 
 import { DEFAULT_WATCHDOG, Watchdog } from './watchdog'
@@ -38,6 +41,8 @@ import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
 import { SleepGuard } from './sleepGuard'
 import { ProjectStore, validateSlug } from './store/projectStore'
+import { CrossProjectService, SWEEP_INTERVAL_MS } from './crossProject/crossProjectService'
+import type { XThread } from '../shared/crossProject'
 import { APP_EVENT_ACTOR, MAX_APP_ERRORS, errMsg } from './controller/constants'
 export type { PtySpawner, WindowHost, UpdateDeps, ReleaseDeps, AppControllerDeps, WindowId, WindowGeometry, RestoreWindow } from './controller/types'
 import type { AppControllerDeps, ProjectContext, WindowId } from './controller/types'
@@ -90,6 +95,8 @@ export class AppController {
   readonly claudeRuntime: ClaudeRuntimeService
   readonly projectIcons: ProjectIconService
   readonly lifecycle: ProjectLifecycleService
+  /** agent 写入密钥的值只在这里的内存里短暂停留（TK-358） */
+  readonly agentVault = new SecretVault()
   readonly windowState: WindowStateService
   readonly terminals: TerminalAttachService
   readonly loadingScreen: LoadingScreenService
@@ -135,6 +142,9 @@ export class AppController {
   readonly cost: CostService
   readonly sleepGuard: SleepGuard
   releaseTimer: ReturnType<typeof setInterval> | undefined
+  /** 跨项目沟通（D-68 / TK-361）：X-n 存在应用数据目录 */
+  readonly crossProject: CrossProjectService
+  crossProjectTimer: ReturnType<typeof setInterval> | undefined
   readonly watchdog: Watchdog
   readonly selfProject: string
   readonly notifier: Notifier
@@ -205,6 +215,32 @@ export class AppController {
     this.store = new ProjectStore(deps.paths)
     configureProfiles({ custom: deps.settings.modelProviders ?? {}, loadSecrets: () => this.settingsOps.readSecrets() })
     this.stateFile = join(deps.paths.dataDir, 'state.json')
+    this.crossProject = new CrossProjectService(join(deps.paths.dataDir, 'cross-project.json'), {
+      now: () => Date.now(),
+      resolve: async (nameOrSlug) => {
+        const p = (await this.store.list()).find((x) => x.slug === nameOrSlug || x.name === nameOrSlug)
+        if (!p) return undefined
+        return { slug: p.slug, name: p.name, archived: p.archived === true, running: this.contexts.get(p.slug)?.activated === true }
+      },
+      peers: async (except) =>
+        (await this.store.list())
+          .filter((p) => p.slug !== except && p.archived !== true)
+          .map((p) => ({ slug: p.slug, name: p.name, goal: p.goal.replace(/\s+/g, ' ').trim().slice(0, 300), running: this.contexts.get(p.slug)?.activated === true })),
+      deliver: (slug, key, text) => {
+        const ctx = this.contexts.get(slug)
+        const name = ctx?.sessionNames['architect']
+        if (!ctx || name === undefined) return false
+        // 与派单 / @ 一样：先唤醒，消息走落盘的待投递队列（app 重启不丢）
+        this.injection.wakeSession(ctx, name)
+        this.injection.injectorFor(ctx, name).enqueueOnce(key, text, { wake: false })
+        return true
+      },
+      timeline: async (slug, ref, text) => {
+        await this.contexts.get(slug)?.events.append({ actor: APP_EVENT_ACTOR, kind: 'cross_project', ref, text })
+      },
+      nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug
+    })
+    this.injection.onDelivered = (slug, key) => void this.crossProject.noteDelivered(slug, key).catch((e: unknown) => console.error('[跨项目] 记录接收失败：', errMsg(e)))
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
     this.notifier = new Notifier({
       enabled: deps.settings.notifications ?? true,
@@ -489,6 +525,17 @@ export class AppController {
     return {
       project: ctx.cfg,
       artifacts: ctx.artifacts,
+      agentControl: ctx.agentControl,
+      agentWrite: this.agentWriteDeps(ctx),
+      // flagship_* 只读工具（TK-357 / D-67）：原始数据在这里取，打码与裁剪在 mcp/flagshipReadTools 里完成
+      flagshipRead: {
+        listProjects: () => this.store.list(),
+        openSlugs: () => new Set([...this.contexts.values()].filter((c) => c.activated).map((c) => c.cfg.slug)),
+        backgroundSlugs: () => new Set(this.backgroundProjects()),
+        settings: () => this.deps.settings,
+        secrets: () => this.settingsOps.readSecrets(),
+        effective: (role) => ({ model: ctx.sessions.configuredModelOf(role), modelProvider: ctx.sessions.effectiveProviderOf(role) })
+      },
       session,
       sessionNames: ctx.sessionNames,
       board: ctx.board,
@@ -532,6 +579,12 @@ export class AppController {
       },
       wakeSessions: (roles, waitMs) => this.injection.wakeAndWait(ctx, roles, waitMs),
       projectPeers: () => this.userInput.peersOf(ctx),
+      crossProject: {
+        peers: () => this.crossProject.peers(ctx.cfg.slug),
+        ask: (project, body, kind) => this.crossProject.ask(ctx.cfg.slug, project, body, kind),
+        reply: (id, body, done) => this.crossProject.reply(ctx.cfg.slug, id, body, done),
+        thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
+      },
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]
         if (name === undefined) return
@@ -581,6 +634,8 @@ export class AppController {
     this.overload.execLogTimer = undefined
     if (this.contextMonitor.contextTimer) clearInterval(this.contextMonitor.contextTimer)
     this.contextMonitor.contextTimer = undefined
+    if (this.crossProjectTimer) clearInterval(this.crossProjectTimer)
+    this.crossProjectTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
     this.releaseTimer = undefined
     for (const ctx of this.contexts.values()) this.lifecycle.deactivate(ctx)
@@ -663,6 +718,15 @@ export class AppController {
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
   sendToArtifact(...a: Parameters<UserInputService['sendToArtifact']>): ReturnType<UserInputService['sendToArtifact']> { return this.userInput.sendToArtifact(...a) }
+  /** agent 操控（TK-356）：本窗口项目的确认框架 */
+  /** agent 操控写入类工具的依赖（TK-358） */
+  agentWriteDeps(ctx: ProjectContext): AgentWriteDeps {
+    return buildAgentWriteDeps(ctx, this)
+  }
+
+  agentControlOf(windowId: WindowId): AgentControlService {
+    return this.requireBound(windowId).agentControl
+  }
   /** Artifact（TK-339）：本窗口项目的服务；没配置 Artifact 目录时 list 返回 null */
   artifactsOf(windowId: WindowId): ArtifactService {
     return this.requireBound(windowId).artifacts
@@ -737,6 +801,10 @@ export class AppController {
   reportWatchdog(...a: Parameters<PatrolService['reportWatchdog']>): ReturnType<PatrolService['reportWatchdog']> { return this.patrol.reportWatchdog(...a) }
   startTaskReviews(...a: Parameters<TaskCycleService['startTaskReviews']>): ReturnType<TaskCycleService['startTaskReviews']> { return this.taskCycle.startTaskReviews(...a) }
   checkSchedules(...a: Parameters<TaskCycleService['checkSchedules']>): ReturnType<TaskCycleService['checkSchedules']> { return this.taskCycle.checkSchedules(...a) }
+  /** 定期作废超过 10 分钟没被接收的跨项目话题（TK-361） */
+  startCrossProject(): void {
+    this.crossProjectTimer ??= setInterval(() => void this.crossProject.sweep().catch((e: unknown) => console.error('[跨项目] 超时检查失败：', errMsg(e))), SWEEP_INTERVAL_MS)
+  }
   startSchedulers(...a: Parameters<TaskCycleService['startSchedulers']>): ReturnType<TaskCycleService['startSchedulers']> { return this.taskCycle.startSchedulers(...a) }
   checkSchedulers(...a: Parameters<TaskCycleService['checkSchedulers']>): ReturnType<TaskCycleService['checkSchedulers']> { return this.taskCycle.checkSchedulers(...a) }
   checkDispatch(...a: Parameters<TaskCycleService['checkDispatch']>): ReturnType<TaskCycleService['checkDispatch']> { return this.taskCycle.checkDispatch(...a) }
@@ -862,6 +930,7 @@ export class AppController {
   agentsFeed(...a: Parameters<ClaudeRuntimeService['agentsFeed']>): ReturnType<ClaudeRuntimeService['agentsFeed']> { return this.claudeRuntime.agentsFeed(...a) }
   cli(...a: Parameters<ClaudeRuntimeService['cli']>): ReturnType<ClaudeRuntimeService['cli']> { return this.claudeRuntime.cli(...a) }
   projectIconData(...a: Parameters<ProjectIconService['projectIconData']>): ReturnType<ProjectIconService['projectIconData']> { return this.projectIcons.projectIconData(...a) }
+  crossProjectThreads(slug: string): Promise<XThread[]> { return this.crossProject.threadsOf(slug) }
   previewIconFile(...a: Parameters<ProjectIconService['previewIconFile']>): ReturnType<ProjectIconService['previewIconFile']> { return this.projectIcons.previewIconFile(...a) }
   listIconCandidates(...a: Parameters<ProjectIconService['listIconCandidates']>): ReturnType<ProjectIconService['listIconCandidates']> { return this.projectIcons.listIconCandidates(...a) }
   relativizeIconFile(...a: Parameters<ProjectIconService['relativizeIconFile']>): ReturnType<ProjectIconService['relativizeIconFile']> { return this.projectIcons.relativizeIconFile(...a) }

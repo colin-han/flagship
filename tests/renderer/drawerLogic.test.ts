@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   canDockBesideBoard,
   clampDrawerWidth,
+  detailPinTarget,
+  isPinToggleKey,
+  isSplitToggleKey,
   DRAWER_BESIDE_MIN_CENTER,
   DRAWER_MIN_WIDTH,
   DRAWER_DEFAULT_RATIO,
@@ -228,5 +231,31 @@ describe('钉住（分屏）相关（TK-341）', () => {
     expect(isFocusInDrawer(null)).toBe(false)
     expect(isFocusInDrawer({ closest: (sel: string) => (sel === '.drawer' ? {} : null) })).toBe(true)
     expect(isFocusInDrawer({ closest: () => null })).toBe(false)
+  })
+})
+
+describe('详情面板标题栏快捷键与 Pin 目标（TK-354）', () => {
+  const mods = (o: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; code: string }>) => ({ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, code: '', ...o })
+
+  it('⇧⌘P 切换 Pin，⇧⌘\\ 切换钉住；mac 用 ⌘、其他平台用 ⌃，多余修饰键不匹配', () => {
+    expect(isPinToggleKey(mods({ metaKey: true, shiftKey: true, code: 'KeyP' }), true)).toBe(true)
+    expect(isPinToggleKey(mods({ ctrlKey: true, shiftKey: true, code: 'KeyP' }), false)).toBe(true)
+    expect(isPinToggleKey(mods({ metaKey: true, code: 'KeyP' }), true)).toBe(false)
+    expect(isPinToggleKey(mods({ metaKey: true, altKey: true, shiftKey: true, code: 'KeyP' }), true)).toBe(false)
+    expect(isSplitToggleKey(mods({ metaKey: true, shiftKey: true, code: 'Backslash' }), true)).toBe(true)
+    expect(isSplitToggleKey(mods({ metaKey: true, code: 'Backslash' }), true)).toBe(false)
+  })
+
+  it('Pin 目标：讨论 / 文档有 Pin；其余面板、找不到条目时为 null', () => {
+    const discussions = [{ id: 'D-7', pinned: true }, { id: 'D-8' }]
+    const artifacts = [{ id: 'notes/a.md', pinned: false }]
+    expect(detailPinTarget('D-7', discussions, artifacts)).toEqual({ kind: 'discussion', id: 'D-7', pinned: true })
+    expect(detailPinTarget('D-8', discussions, artifacts)).toEqual({ kind: 'discussion', id: 'D-8', pinned: false })
+    expect(detailPinTarget('artifact:notes/a.md', discussions, artifacts)).toEqual({ kind: 'artifact', id: 'notes/a.md', pinned: false })
+    expect(detailPinTarget('artifact:missing.md', discussions, artifacts)).toBeNull()
+    expect(detailPinTarget('D-99', discussions, artifacts)).toBeNull()
+    expect(detailPinTarget('TK-1', discussions, artifacts)).toBeNull()
+    expect(detailPinTarget(null, discussions, artifacts)).toBeNull()
+    expect(detailPinTarget('D-7', discussions, null)).toEqual({ kind: 'discussion', id: 'D-7', pinned: true })
   })
 })

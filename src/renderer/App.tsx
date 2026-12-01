@@ -17,6 +17,7 @@ import { SigningBanner } from './components/SigningBanner'
 import { RestartDialog } from './components/RestartDialog'
 import { DisableWorkerDialog } from './components/DisableWorkerDialog'
 import { NetworkConfirmDialog } from './components/NetworkConfirmDialog'
+import { AgentConfirmDialog } from './components/AgentConfirmDialog'
 import { DeleteProjectDialog } from './components/DeleteProjectDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
@@ -121,6 +122,7 @@ export function App(): React.JSX.Element {
       <SearchPalette />
       <ArtifactRenameDialog />
       <NetworkConfirmDialog />
+      <AgentConfirmDialog />
       {stopping ? (
         <div className="stopping-overlay" role="status">
           正在停止 agent…

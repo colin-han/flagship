@@ -1,3 +1,5 @@
+import { ARTIFACT_REF_PREFIX, detailKindOf } from './components/labels'
+
 export const DRAWER_DEFAULT_WIDTH = 480
 export const DRAWER_MIN_WIDTH = 320
 export const DRAWER_MAX_RATIO = 0.8
@@ -131,3 +133,31 @@ export function splitFocusDirection(e: { key: string; metaKey: boolean; ctrlKey:
 
 /** 当前焦点元素是否在详情面板内（⌘W 据此决定是关面板还是关窗口）。 */
 export const isFocusInDrawer = (active: { closest(selector: string): unknown } | null): boolean => active !== null && active.closest('.drawer') !== null
+
+/**
+ * 详情面板标题栏的 Pin 目标（TK-354）：讨论与文档可 Pin；其余面板没有 Pin 功能，返回 null（不显示按钮、快捷键不生效）。
+ */
+export type DetailPinTarget = { kind: 'discussion'; id: string; pinned: boolean } | { kind: 'artifact'; id: string; pinned: boolean }
+
+export function detailPinTarget(ref: string | null, discussions: readonly { id: string; pinned?: boolean }[], artifacts: readonly { id: string; pinned?: boolean }[] | null): DetailPinTarget | null {
+  if (ref === null) return null
+  const kind = detailKindOf(ref)
+  if (kind === 'discussion') {
+    const d = discussions.find((x) => x.id === ref)
+    return d ? { kind: 'discussion', id: d.id, pinned: d.pinned === true } : null
+  }
+  if (kind === 'artifact') {
+    const id = ref.slice(ARTIFACT_REF_PREFIX.length)
+    const doc = artifacts?.find((a) => a.id === id)
+    return doc ? { kind: 'artifact', id, pinned: doc.pinned === true } : null
+  }
+  return null
+}
+
+/** ⇧⌘P：切换当前详情面板的 Pin（TK-354）。 */
+export const isPinToggleKey = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; code: string }, isMac: boolean): boolean =>
+  (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyP'
+
+/** ⇧⌘\：切换钉住（分屏）（TK-354）。 */
+export const isSplitToggleKey = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; code: string }, isMac: boolean): boolean =>
+  (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'Backslash'

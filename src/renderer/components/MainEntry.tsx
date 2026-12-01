@@ -36,6 +36,9 @@ import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { applySkill, filterSkills, skillTrigger, skillWatermark, type SkillEntry, type SkillTrigger } from '@shared/skills'
 import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
+import { AgentRequestCard, AgentRequestsCtx } from './AgentConfirmDialog'
+import { CrossProjectCard } from './CrossProjectCard'
+import { useAgentRequests } from '../useAgentRequests'
 import { applyMention, decorateMentions, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -47,6 +50,7 @@ function kindClass(kind: FlagshipEvent['kind'], level?: EventLevel): string {
   if (kind === 'routed') return 'ev-routed'
   if (kind === 'post_to_user' || kind === 'message_to_user') return 'ev-post'
   if (kind === 'question_to_user') return 'ev-question'
+  if (kind === 'agent_request') return 'ev-agent'
   return 'ev-info' // 已解决 / 无害的 error 与 merge_result（打回后已合并）不再标色
 }
 
@@ -419,6 +423,10 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         <Markdown>{event.text}</Markdown>
       ) : event.kind === 'question_to_user' ? (
         <QuestionCard event={event} />
+      ) : event.kind === 'agent_request' ? (
+        <AgentRequestCard event={event} />
+      ) : event.kind === 'cross_project' && event.ref?.startsWith('X-') ? (
+        <CrossProjectCard event={event} />
       ) : event.kind === 'user_input' ? (
         <div className="event-md">
           <Markdown>{decorateMentions(event.text, mentionDisplay)}</Markdown>
@@ -457,6 +465,7 @@ function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem
 
 export function MainEntry(): React.JSX.Element {
   const events = useStore((s) => s.events)
+  const agentRequests = useAgentRequests() // 时间线上 agent 操控请求卡片的实时状态（TK-356）
   const boardLoaded = useStore((s) => s.boardLoaded)
   // 展开状态以组首个事件的 seq 为键，仅保存在本组件中（不持久化）；新事件追加进末尾分组时键不变，状态保持。
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
@@ -859,6 +868,7 @@ export function MainEntry(): React.JSX.Element {
   }
 
   return (
+    <AgentRequestsCtx.Provider value={agentRequests}>
     <ReplyCtx.Provider value={replyCtx}>
     <div className="main-entry">
       {misdirectDialog}
@@ -1053,5 +1063,6 @@ export function MainEntry(): React.JSX.Element {
       </div>
     </div>
     </ReplyCtx.Provider>
+    </AgentRequestsCtx.Provider>
   )
 }

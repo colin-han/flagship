@@ -172,7 +172,26 @@ export class WorkerConfigService {
     windowId: WindowId,
     input: { model: string; modelProvider: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }
   ): Promise<{ role: string }> {
-    const ctx = this.h.requireBound(windowId)
+    return this.addWorkerOnCtx(this.h.requireBound(windowId), input)
+  }
+
+  /** 校验新增 worker 的参数（不落盘）：agent 操控在生成待确认请求前调用，避免用户允许一个注定失败的请求（TK-358）。 */
+  async validateNewWorker(ctx: ProjectContext, input: { model: string; modelProvider: string; name?: string; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }): Promise<void> {
+    this.checkModelAndProfile(input)
+    const eff = this.effOf(ctx, { role: 'new', model: input.model, cwd: 'worktree', modelProvider: input.modelProvider, ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}) }, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+    this.checkContextLimit(input.contextLimit, eff.model, eff.modelProvider)
+    const name = input.name?.trim()
+    if (name) {
+      const problem = validateDisplayName(name, await this.otherDisplayNames(ctx))
+      if (problem) throw new Error(`显示名不合法：${problem}`)
+    }
+  }
+
+  /** 同上，直接给上下文（agent 操控 flagship_worker_add，TK-358）。 */
+  async addWorkerOnCtx(
+    ctx: ProjectContext,
+    input: { model: string; modelProvider: string; name?: string; tier?: WorkerTier; contextLimit?: number; profileSlot?: import('../../shared/modelProfiles').ModelSlot }
+  ): Promise<{ role: string }> {
     this.checkModelAndProfile(input)
     const effAdd = this.effOf(ctx, { role: 'new', model: input.model, cwd: 'worktree', modelProvider: input.modelProvider, ...(input.profileSlot ? { profileSlot: input.profileSlot } : {}) }, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
     this.checkContextLimit(input.contextLimit, effAdd.model, effAdd.modelProvider)
@@ -325,24 +344,34 @@ export class WorkerConfigService {
     return [...workers, ...monitors.map((m) => m.config.displayName ?? m.name), ...schedulers.map((x) => x.name)]
   }
 
+  /**
+   * 校验会话修改（不落盘）：角色存在、档位只给 worker、显示名合法且唯一、context 上限不超过修改后有效模型的窗口。
+   * updateSessionOnCtx 执行前调用；agent 操控（TK-356）在生成待确认请求前也调用，避免用户允许一个注定失败的请求。
+   */
+  async validateSessionPatch(ctx: ProjectContext, role: string, patch: SessionPatch): Promise<{ target: SessionConfig; nextCfg: SessionConfig }> {
+    this.checkModelAndProfile(patch)
+    const target = ctx.cfg.sessions.find((s) => s.role === role)
+    if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
+    if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
+    if (patch.displayName !== undefined) {
+      if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 architect 与 worker 有）`)
+      const problem = validateDisplayName(patch.displayName, await this.otherDisplayNames(ctx, role))
+      if (problem) throw new Error(`显示名不合法：${problem}`)
+    }
+    // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
+    const nextCfg = applySessionPatch(target, patch)
+    // 绑定槽位时按解析后的有效模型 / modelProvider 校验上限（TK-278）
+    const effNext = this.effOf(ctx, nextCfg, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+    this.checkContextLimit(nextCfg.contextLimit, effNext.model, effNext.modelProvider)
+    return { target, nextCfg }
+  }
+
   /** 同上，但直接给上下文（MCP 工具用，TK-278）。 */
   async updateSessionOnCtx(ctx: ProjectContext, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
-    this.checkModelAndProfile(patch)
     return this.serialConfig(ctx, async () => {
-      const target = ctx.cfg.sessions.find((s) => s.role === role)
-      if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
-      if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
-      if (patch.displayName !== undefined) {
-        if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 architect 与 worker 有）`)
-        const problem = validateDisplayName(patch.displayName, await this.otherDisplayNames(ctx, role))
-        if (problem) throw new Error(`显示名不合法：${problem}`)
-      }
-      // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
-      const nextCfg = applySessionPatch(target, patch)
-      // 绑定槽位时按解析后的有效模型 / modelProvider 校验上限（TK-278）
+      const { target, nextCfg } = await this.validateSessionPatch(ctx, role, patch)
       const effBefore = this.effOf(ctx, target, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
       const effNext = this.effOf(ctx, nextCfg, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
-      this.checkContextLimit(nextCfg.contextLimit, effNext.model, effNext.modelProvider)
       const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({
         ...cfg,
         sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
@@ -459,7 +488,11 @@ export class WorkerConfigService {
    * worktree 与分支保留，返回其路径供界面提示。
    */
   async removeWorker(windowId: WindowId, role: string): Promise<{ worktree: string }> {
-    const ctx = this.h.requireBound(windowId)
+    return this.removeWorkerOnCtx(this.h.requireBound(windowId), role)
+  }
+
+  /** 同上，直接给上下文（agent 操控 flagship_worker_remove，TK-358）。 */
+  async removeWorkerOnCtx(ctx: ProjectContext, role: string): Promise<{ worktree: string }> {
     return this.serialConfig(ctx, async () => {
       const session = ctx.cfg.sessions.find((s) => s.role === role)
       if (!session) throw new Error(`角色 ${role} 不属于当前项目`)

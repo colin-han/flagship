@@ -1,4 +1,8 @@
 import { registerArtifactTools } from './artifactTools'
+import { registerAgentTools } from './agentTools'
+import type { AgentControlService } from '../agentControl/agentControlService'
+import type { AgentWriteDeps } from '../controller/agentControlOps'
+import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { ArtifactService } from '../artifacts/artifactService'
 import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
@@ -30,12 +34,19 @@ import { formatInTz } from '../scheduler/cron'
 import type { SchedulerService } from '../scheduler/schedulerService'
 import type { MonitorService } from '../monitor/monitorService'
 import { splitSchedulerBody } from '../../shared/scheduler'
+import { registerCrossProjectTools, type CrossProjectApi } from './crossProjectTools'
 import type { Scheduler } from '../../shared/types'
 
 export interface ToolContext {
   project: ProjectConfig
   /** Artifact（TK-339）；缺省时 artifact_* 工具报未配置 */
   artifacts?: ArtifactService
+  /** agent 操控（TK-356）：写入类请求的确认框架；缺省时 flagship_* 写入工具不可用 */
+  agentControl?: AgentControlService
+  /** flagship_session_update 的读写依赖 */
+  agentWrite?: AgentWriteDeps
+  /** flagship_* 只读工具的数据源（TK-357 / D-67）；缺省时这些工具报不支持 */
+  flagshipRead?: FlagshipReadSource
   session: string
   /** role → 会话名 */
   sessionNames: Record<string, string>
@@ -64,6 +75,8 @@ export interface ToolContext {
   setWorkerDisabled?: (role: string, input: { disabled: boolean; until?: string; reason?: string }) => Promise<string>
   /** 其他已打开项目的概况（TK-138，仅 triage 的 project_peers 用） */
   projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
+  /** 跨项目沟通（D-68 / TK-361）：已绑定调用者项目的服务；缺省时 project_ask 等不可用 */
+  crossProject?: CrossProjectApi
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
   moveInput?: (inputSeq: number, targetSlug: string) => Promise<string>
   /** 把转交的用户消息投递给目标会话（TK-300 input_handoff；main：休眠则唤醒，忙碌时排队，写 PTY） */
@@ -176,6 +189,8 @@ export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
   registerArtifactTools(server, ctx)
+  registerAgentTools(server, ctx)
+  registerFlagshipReadTools(server, ctx)
 
   server.registerTool(
     'project_info',
@@ -1149,10 +1164,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'project_peers',
     {
-      description: '（仅 triage）列出其他已打开项目的名称、slug、目标摘要与 keywords，用来判断一条用户消息是否明显属于别的项目。没有其他已打开项目时返回空'
+      description:
+        '（triage / architect）triage：列出其他已打开项目的名称、slug、目标摘要与 keywords，用来判断一条用户消息是否明显属于别的项目。architect：列出可联系的其他项目及运行状态（运行中才能 project_ask）。没有时返回空'
     },
     () =>
       guarded(async () => {
+        if (callerRole() === 'architect') {
+          const list = (await ctx.crossProject?.peers()) ?? []
+          if (list.length === 0) return '（没有其他项目）'
+          return list.map((p) => `- ${p.name}（slug: ${p.slug}）${p.running ? '运行中' : '未运行'}\n  目标：${p.goal}`).join('\n')
+        }
         requireTriage('project_peers')
         const peers = ctx.projectPeers?.() ?? []
         if (peers.length === 0) return '（没有其他已打开的项目）'
@@ -1161,6 +1182,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           .join('\n')
       })
   )
+
+  registerCrossProjectTools(server, ctx, callerRole)
 
   server.registerTool(
     'input_move',
