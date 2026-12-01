@@ -13,7 +13,9 @@
 1. `task_get(<任务id>)`：以任务里记录的**分支**和**负责人**为准；通知负责人时，收件人就是 `task_get` 里「负责人」字段括号中的**会话名**（字段形如 `W-n（显示名）（会话名 \`…\`）`；不要把 `W-n` 或显示名当收件人，不要凭记忆，更不要从提示词找）。
 2. 检查集成目录：
 
-   **发布同步中则暂缓**：若存在 `.git/flagship-release.lock`（`test -e "$(git rev-parse --path-format=absolute --git-common-dir)/flagship-release.lock"`），说明 release.sh 正在把 develop 快进到发布提交：不要合并，也不要清理或切换分支；SendMessage 负责人 `<任务id> 合并暂缓：发布同步中，稍后重试`，几分钟后被唤醒时再看（锁文件会在同步结束时自动删除；超过 30 分钟仍在则 `message_to_user` 提醒用户）。
+   **发布同步中则暂缓**（仅当本项目用 `scripts/release.sh` 发布时适用）：若存在 `.git/flagship-release.lock`（`test -e "$(git rev-parse --path-format=absolute --git-common-dir)/flagship-release.lock"`），说明 release.sh 正在把 develop 快进到发布提交：不要合并，也不要清理或切换分支；SendMessage 负责人 `<任务id> 合并暂缓：发布同步中，稍后重试`，几分钟后被唤醒时再看（锁文件会在同步结束时自动删除；超过 30 分钟仍在则 `message_to_user` 提醒用户）。
+
+   **Artifact 写入中则暂缓**：若存在 `.git/flagship-artifact.lock`（`test -e "$(git rev-parse --path-format=absolute --git-common-dir)/flagship-artifact.lock"`），说明 app 正在集成目录写入并提交 Artifact 文档（通常几秒）：不要合并，也不要清理或切换分支；SendMessage 负责人 `<任务id> 合并暂缓：Artifact 写入中，稍后重试`（锁在提交完成后自动删除；超过 10 分钟仍在则 `message_to_user` 提醒用户）。集成目录里出现 `docs(artifact): …` 提交属于正常情况。
 
    否则：
 

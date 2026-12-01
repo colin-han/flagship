@@ -155,7 +155,8 @@ export function NewProjectForm(): React.JSX.Element {
         <span>主工作分支</span>
         <input value={form.mainBranch} onChange={(e) => patch({ mainBranch: e.target.value })} disabled={submitting} />
       </label>
-      <PreflightPanel form={form} disabled={submitting} onItems={setPreflight} onPickMainBranch={(mainBranch) => patch({ mainBranch })} />
+      {/* 用 formValues：带默认选中的模型 Profile（没手动选过时 form.modelProfile 是空串，预检会按未引用 Profile 回退到 claude-official） */}
+      <PreflightPanel form={formValues} disabled={submitting} onItems={setPreflight} onPickMainBranch={(mainBranch) => patch({ mainBranch })} />
       <label>
         <span>发布分支（选填）</span>
         <ReleaseBranchSelect repoPath={form.repoPath} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />

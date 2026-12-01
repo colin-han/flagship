@@ -4,6 +4,8 @@
 > 总体愿景见 [overview.md](overview.md)；MVP0 设计见 `docs/superpowers/specs/2026-11-13-flagship-mvp0-design.md`。
 > 标注 **[待定]** 的条目依赖 D-1 中的问题答复；**[建议]** 为 architect 的默认提议，用户可推翻。
 
+> **看板重置说明（2026-11-29）**：项目的看板数据在 2026-11-29 被重置，之前约 330 个任务、59 个讨论和各阶段（P-1 ~ P-6）的看板记录都不在了，本目录的文档成为需求与决定的唯一记录。**本文及各需求文档里的 TK-n / D-n / P-n 默认指重置前旧看板的编号**；重置后的新看板从 TK-1 / D-1 重新计数，引用新看板的对象时写明「新看板」。第 4 节里标注「据提交记录补记」的条目，只有提交记录可查，原讨论正文已丢失。
+
 ## 1. 现状（2026-11-13，develop @ 520f91d）
 
 MVP0 已实现并在用自身驱动开发：
@@ -204,6 +206,51 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
   - ② 任务详情能看到改动摘要：已实现。
   - 两条都只有自动化验证，真机效果在下次发布后观察。
 - **下一阶段**：P-5 分发（TK-214）已开始。
+
+### P-5 分发（已归档，2026-12-01 用户在 D-1 决定）
+
+- 阶段内唯一的计划任务 TK-214（Apple 公证 + Intel / universal）已取消：用户在 D-46 以“目前缺乏条件”（缺 Developer ID 证书、公证凭据与验证用的 Mac）暂停，之后取消；签名问题改由 TK-261（Apple Development 证书，D-47）根治，打包架构跟随本机 CPU 由 TK-314 带入。
+- P-5 期间插入的 7 项（TK-258~TK-264）均已发布，实际承担的是 P-4 遗留与 P-6 的准备工作。
+- P-5 退出标准（另一台 Mac 下载即可运行、不被 Gatekeeper 拦截）未达成。用户决定归档 P-5，等条件具备时再新建阶段。
+
+### P-6 手机远程查看与干预阶段小结（2026-11-21 ~ 12-01，用户在 D-1 确认结束）
+
+- **计划内 7/7 已收尾**：TK-264 / TK-272 规格（mobile.md，阿里云 FC 大陆 + 备案域名 + 10 秒短轮询），TK-265 中继 relay/，TK-266 Claude 5 小时 / 周额度读取，TK-267 电脑端 RemoteService（配对、加密快照、指令执行与审计），TK-268 手机 PWA，TK-269 费用调研，TK-271 快照接入额度。
+- **计划外 70 项，占 91%**：主要是模型 Profile / Model Provider / 智能 Profile、W-n / M-n 编号、后台运行与过渡窗口、⌘P 搜索、右键菜单、`/` skill、Artifact 等用户新需求（见下方结论与任务索引）。
+- **退出标准**：功能项均有实现；最后一条「在用户自己的服务器和 Android 手机上走通一次（用户确认）」，用户在 D-1 决定不再做真机验证，直接结束阶段。
+- **观察**：计划外占比从 P-3 起持续 ≥ 80%，P-6 达到 91%。
+- **之后**：用户在 D-1 决定 P-6 之后**不再设阶段**，按需求逐个走随时通道。
+
+### D-1 追问（2026-12-01，用户答复）
+
+- P-6：不做真机验证，直接结束（已标为 done，并写了阶段小结）。
+- P-6 之后：不设阶段，继续走随时通道，按需求逐个做。
+- P-5：归档，等条件具备时再新建。
+- D-36 worker 状态机重构：要做，但用户先在 D-36 逐题回答，再拆任务。
+- 暂无新的痛点。
+
+### D-46 ~ D-64 结论索引（2026-11-21 ~ 12-01）
+
+| 讨论 | 结论 | 落地 |
+|---|---|---|
+| D-46 分发凭据 | 缺证书、公证凭据与验证用 Mac，用户决定暂停 | TK-214 暂停后取消 |
+| D-47 每次更新弹钥匙串密码 | 根因是自签名证书无 Team ID，改用 Apple Development 证书（方案 A） | TK-261 |
+| D-48 手机查看与干预 | 中继只存密文；阿里云 FC 大陆 + 备案域名，10 秒短轮询；规格见 [mobile.md](mobile.md) | TK-264~272（P-6） |
+| D-49 额度显示 | 允许读取 Claude Code 登录凭据以查询 5 小时 / 周额度，取不到时显示原因 | TK-266 / TK-271 |
+| D-50 P-6 已完成？ | 用户未答复即被定论；12-01 在 D-1 确认结束 P-6 | — |
+| D-51 模型 Profile | 全局 Profile + 项目引用 + 会话槽位绑定；规格见 [model-profiles.md](model-profiles.md) | TK-277 / 278 / 280 / 288 / 298 |
+| D-52 右键菜单与配置界面 | 重组 agent / watcher / scheduler 的右键菜单与设置 | TK-282 |
+| D-53 设置页分页 | 设置页分页；env profile 全面改名 Model Provider（含数据迁移） | TK-284 / 285 |
+| D-54 / D-55 槽位绑定 | 绑定前确认的细节与涉及的项目 | TK-278 / 288 |
+| D-56 Worker 编号 | W-n 编号 + 显示名 + 自动命名；规格见 [worker-identity.md](worker-identity.md) | TK-290 / 291；Monitor 的 M-n 由 TK-293 / 294 |
+| D-57 关闭窗口不停进程 | 关窗默认后台运行；菜单「停止项目并关闭窗口」；总览显示后台项目，无事可做自动关闭 | TK-303 / 331 |
+| D-58 github 上多出提交 | 把 github/main 的 e2137a7 合并进 develop；release.sh 推送全部 remote | TK-313 / 314 / 315 |
+| D-59 查找已完成任务 | ⌘P 全局搜索（任务 / 讨论 / agent / Monitor / scheduler / 阶段） | TK-320 |
+| D-60 游离 worktree | 清理 `.claude/worktrees` 下的游离 worktree，并禁止会话调用 EnterWorktree / ExitWorktree | TK-323 / 324 |
+| D-61 默认 Provider / Profile | Profile 槽位可「使用默认 provider」，项目可「使用默认 profile」 | TK-332 |
+| D-62 智能 Profile 网关识别 | 按网关映射 Profile，网络变化时暂停相关 agent 并确认；取网关 MAC 需申请「本地网络」权限 | TK-333 / 334 |
+| D-63 主入口 `/` skill | 扫描项目级 / 用户级 / .agents / 插件 skill；分诊与执行规则写进提示词 | TK-337 / 338 |
+| D-64 Artifact | 文档目录可配置，app 代写并提交到主工作分支；右栏文档列表与预览；规格见 [artifacts.md](artifacts.md) | TK-339 / 340 / 341 |
 
 ## 5. 任务索引
 
@@ -473,10 +520,102 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-255 所有输入框：Enter 发送；Shift+Enter 换行后进入多行模式（Enter 换行、⌘Enter 发送）；发送按钮显示按键提示 | P0 | — | — | merged |
 | TK-256 巡检把系统休眠时间算进时长：休眠中的 DarkWake 和刚唤醒时误报“命令长时间运行 / 合并超时 / 启动失败” | P2 | — | — | merged |
 | TK-257 docs: roadmap.md 补记 P-3 阶段小结，任务索引补到 TK-256 | P2 | — | — | merged |
-| TK-258 总览窗口：每个项目显示 Roadmap 进度条（阶段节点 + 当前完成进度） | P1 | — | — | in_progress |
-| TK-259 性能：主入口时间线 groupTimeline 在 2 万条事件时 253ms 且增长快于线性 | P2 | — | — | in_progress |
-| TK-260 docs: roadmap.md 补记 P-4 阶段小结，任务索引补到最新 | P2 | — | — | in_progress |
+| TK-258 总览窗口：每个项目显示 Roadmap 进度条（阶段节点 + 当前完成进度） | P1 | — | — | released |
+| TK-259 性能：主入口时间线 groupTimeline 在 2 万条事件时 253ms 且增长快于线性 | P2 | — | — | released |
+| TK-260 docs: roadmap.md 补记 P-4 阶段小结，任务索引补到最新 | P2 | — | — | released |
 
+
+### 任务索引（续，TK-261 起；状态截至 2026-12-01）
+
+P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划外插入）。
+
+| 任务 | 优先级 | 阶段 | 状态 |
+|---|---|---|---|
+| TK-261 签名改用 Apple Development 证书（D-47） | P1 | — | released |
+| TK-262 时间线搜索栏压成一行 | P0 | — | released |
+| TK-263 派单优先便宜的 worker（L → M → H，同档按单价） | P1 | — | released |
+| TK-264 docs: 手机远程需求与协议（D-48） | P1 | — | released |
+| TK-265 手机远程：中继 relay/ | P1 | P-6 | released |
+| TK-266 手机远程：Claude 5 小时 / 周额度读取 | P1 | P-6 | released |
+| TK-267 手机远程：电脑端 RemoteService | P1 | P-6 | released |
+| TK-268 手机远程：手机 PWA | P1 | P-6 | released |
+| TK-269 调研：FC 与轻量服务器费用对比 | P0 | P-6 | done |
+| TK-270 自动更新后刷新 macOS 图标缓存 | P2 | — | released |
+| TK-271 快照接入 Claude 额度 | P1 | P-6 | released |
+| TK-272 docs: mobile.md 改为 FC 大陆 + 10 秒短轮询 | P1 | P-6 | released |
+| TK-273 watchdog 合并中仍报“久未合并” | P2 | — | released |
+| TK-274 执行时段用例派单竞态 flake | P1 | — | released |
+| TK-275 额度重置后补唤醒被跳过的合并请求 | P1 | — | released |
+| TK-276 切换 profile 后旧限额徽标不清除 | P2 | — | released |
+| TK-277 docs: model-profiles.md（D-51） | P1 | — | released |
+| TK-278 模型 Profile：全局 + 项目引用 + 槽位绑定 | P0 | — | released |
+| TK-279 提问表单「其它」改为带选择框的选项 | P1 | — | released |
+| TK-280 docs: 槽位级 envProfile | P1 | — | released |
+| TK-281 巡检误报 npx MCP 服务器与僵尸进程 | P2 | — | released |
+| TK-282 重组右键菜单与设置界面（D-52） | P0 | — | released |
+| TK-283 挂起条件部分满足时逐条显示 | P0 | — | released |
+| TK-284 设置页分页 + 模型页重新设计（D-53） | P0 | — | released |
+| TK-285 env profile 改名 Model Provider（D-53） | P0 | — | released |
+| TK-286 首次进入多行模式的浮动提示 | P0 | — | released |
+| TK-287 ⌘⇧↑ 切换到上一个待回答讨论 | P0 | — | released |
+| TK-288 跟随 Profile 槽位时只选槽位 | P0 | — | released |
+| TK-289 architect.md：建任务后回报用户 | P0 | — | released |
+| TK-290 W-n 编号（一）：数据模型、迁移、MCP、提示词（D-56） | P0 | — | released |
+| TK-291 W-n 编号（二）：界面显示与改名 | P0 | — | released |
+| TK-292 watcher 设置的会话分区不显示模型配置 | P0 | — | released |
+| TK-293 watcher 改名 Monitor + M-n 编号 | P0 | — | released |
+| TK-294 @ 列表统一格式，提交为 @编号 | P0 | — | released |
+| TK-295 项目休眠时开始输入即预唤醒 infra | P0 | — | released |
+| TK-296 triage 限额时用户消息排队补送 | P0 | — | released |
+| TK-297 问题陈述历史版本改版 | P0 | — | released |
+| TK-298 新建项目选一个模型 Profile | P0 | — | released |
+| TK-299 「＋ 新项目」在新窗口打开 | P0 | — | released |
+| TK-300 分诊纠错与 input_handoff | P0 | — | released |
+| TK-301 主入口右键菜单 | P0 | — | released |
+| TK-302 详情面板与右栏右键菜单 | P0 | — | released |
+| TK-303 关窗后台运行（D-57） | P0 | — | released |
+| TK-304 Monitor / scheduler 概览显示创建的任务 | P0 | — | released |
+| TK-305 左栏主入口去掉数字徽标 | P0 | — | released |
+| TK-306 讨论已读状态 | P0 | — | released |
+| TK-307 消除「Electron 意外退出」系统对话框 | P0 | — | released |
+| TK-308 执行中任务负责人闲置时催办与升级 | P0 | — | released |
+| TK-309 scheduler 设置页合并任务与运行记录 | P0 | — | released |
+| TK-310 发布（TK-309 之后） | P0 | — | done |
+| TK-311 总览窗口项目标题可点击 | P0 | — | released |
+| TK-312 总览窗口改为过渡窗口 | P0 | — | released |
+| TK-313 release.sh 推送全部 remote（D-58） | P0 | — | released |
+| TK-314 合并 github/main 的 e2137a7 | P0 | — | released |
+| TK-315 发布并推送 github / origin | P0 | — | done |
+| TK-316 左栏 Monitor 状态文案 | P0 | — | released |
+| TK-317 成本面板 10 分钟实时消耗曲线 | P0 | — | released |
+| TK-318 成本面板改为过渡窗口 | P0 | — | released |
+| TK-319 「＋ 新项目」显示 ⇧⌘N 提示 | P0 | — | released |
+| TK-320 ⌘P 全局搜索（D-59） | P0 | — | released |
+| TK-321 分组标题去掉忙碌小黄点 | P0 | — | released |
+| TK-322 Esc 收起面板后的焦点；⌃C 结束干预 | P0 | — | released |
+| TK-323 .claude/worktrees 加入 .gitignore | P1 | — | released |
+| TK-324 禁用 EnterWorktree / ExitWorktree（D-60） | P0 | — | released |
+| TK-325 环境自检改用 Profile 解析后的配置 | P0 | — | released |
+| TK-326 成本面板加载慢：transcript 增量读取 | P0 | — | released |
+| TK-327 全局设置页重构 | P0 | — | released |
+| TK-328 项目设置页重组 | P1 | — | released |
+| TK-329 「模型与运行」表单精简 | P2 | — | released |
+| TK-330 eventLog 增量读取 | P1 | — | released |
+| TK-331 后台项目无事可做自动关闭 | P0 | — | released |
+| TK-332 默认 Model Provider / 默认 Profile（D-61） | P0 | — | released |
+| TK-333 智能 Profile：按网关映射（D-62） | P0 | — | released |
+| TK-334 智能 Profile 取网关 MAC（本地网络权限） | P1 | — | released |
+| TK-335 同步各 remote 到 develop（scheduler 生成） | P1 | — | merged |
+| TK-336 公共提示词推送规则改由项目约定授权 | P0 | — | merged |
+| TK-337 主入口 `/` skill 列表（D-63） | P0 | — | merged |
+| TK-338 提示词：`/skill` 分诊与执行规则（D-63） | P0 | — | merged |
+| TK-339 Artifact（一）后端（D-64） | P0 | — | merged |
+| TK-340 Artifact（二）界面（D-64） | P0 | — | merged |
+| TK-341 详情面板钉住（分屏） | P0 | — | merged |
+| TK-342 同步各 remote 到 develop（scheduler 生成） | P1 | — | todo |
+| TK-343 docs: roadmap.md 补到最新 | P2 | — | merged |
+| TK-344 调查：智能 Profile 在 app 内拿不到网关 MAC | P0 | — | in_progress |
+| TK-345 docs: 同步 D-1（12-01）结论（本任务） | P2 | — | in_progress |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 

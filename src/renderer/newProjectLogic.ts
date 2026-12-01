@@ -1,9 +1,10 @@
 import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
+import { normalizeArtifactDir } from '@shared/artifacts'
 import { isThemeColor } from '@shared/projectTheme'
 import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibernate'
-import type { CreateProjectResult } from '@shared/ipc'
+import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
 import { parseKeywordText } from '@shared/crossProject'
@@ -121,6 +122,8 @@ export interface ProjectSettingsForm {
   hibernateIdleMin: string
   /** 引用的模型 Profile（TK-278）；空 = 不使用 */
   modelProfile: string
+  /** Artifact 目录（TK-340）：仓库内相对路径；空 = 关闭 */
+  artifactDir: string
 }
 
 export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
@@ -136,7 +139,8 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string')),
     hibernateEnabled: hibernateEnabled(cfg.autoHibernate),
     hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin),
-    modelProfile: cfg.modelProfile ?? ''
+    modelProfile: cfg.modelProfile ?? '',
+    artifactDir: cfg.artifactDir ?? ''
   }
 }
 
@@ -154,6 +158,10 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
     if (!Number.isInteger(n) || n < 1 || n > MAX_IDLE_MIN) return `休眠空闲时间必须是 1-${MAX_IDLE_MIN} 之间的整数（分钟）`
   }
   void f.modelProfile // 存在性在保存时由 main 校验（可能刚被删）
+  if (f.artifactDir.trim() !== '') {
+    const r = normalizeArtifactDir(f.artifactDir)
+    if ('error' in r) return r.error
+  }
   for (const [k, v] of Object.entries(f.extra)) {
     if (v.length > EXTRA_PROMPT_MAX) return `附加提示词（${k}）超过 ${EXTRA_PROMPT_MAX} 字符`
   }
@@ -164,8 +172,8 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
@@ -189,6 +197,7 @@ export function settingsPatchOf(
     patch.autoHibernate = f.hibernateEnabled && idleMin === undefined ? null : { enabled: f.hibernateEnabled, ...(idleMin === undefined ? {} : { idleMin }) }
   }
   if (f.modelProfile !== (cfg.modelProfile ?? '')) patch.modelProfile = f.modelProfile === '' ? null : f.modelProfile
+  if (f.artifactDir.trim() !== (cfg.artifactDir ?? '')) patch.artifactDir = f.artifactDir.trim() === '' ? null : f.artifactDir.trim()
   return Object.keys(patch).length > 0 ? patch : undefined
 }
 
@@ -225,12 +234,21 @@ export function applyStartupIntent(hash: string, hasProject: boolean, openNewPro
 export const PREFLIGHT_ICON: Record<PreflightLevel, string> = { ok: '✓', warn: '⚠', error: '✗' }
 
 /** 预检依赖的表单字段：任一变化就重新预检。仓库路径为空时不预检（返回 null）。 */
-export function preflightRequestOf(form: NewProjectFormValues): { repoPath: string; mainBranch: string; releaseBranch?: string; worktreeRoot: string; name?: string } | null {
+export function preflightRequestOf(form: NewProjectFormValues): PreflightRequest | null {
   const repoPath = form.repoPath.trim()
   const mainBranch = form.mainBranch.trim()
   if (repoPath === '' || !repoPath.startsWith('/') || mainBranch === '' || form.worktreeRoot.trim() === '') return null
   const rel = form.releaseBranch?.trim()
-  return { repoPath, mainBranch, ...(rel ? { releaseBranch: rel } : {}), worktreeRoot: form.worktreeRoot.trim(), ...(form.name.trim() ? { name: form.name.trim() } : {}) }
+  const profile = form.modelProfile?.trim()
+  // 所选模型 Profile 决定预检探测哪些 modelProvider 的凭据
+  return {
+    repoPath,
+    mainBranch,
+    ...(rel ? { releaseBranch: rel } : {}),
+    worktreeRoot: form.worktreeRoot.trim(),
+    ...(form.name.trim() ? { name: form.name.trim() } : {}),
+    ...(profile ? { modelProfile: profile } : {})
+  }
 }
 
 /** 勾选的修复 id（默认全选，skipped 里的取消勾选）。 */

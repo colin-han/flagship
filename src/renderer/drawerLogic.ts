@@ -17,7 +17,7 @@ export const DRAWER_BESIDE_MIN_CENTER = DRAWER_MIN_WIDTH + 240
  * 主入口输入框获得焦点时是否关闭详情面板（TK-196）：面板开着（detailRef 非空）就关；没开则不动（不触发多余更新）。
  * 只用于主入口输入框的 onFocus——讨论 / 任务详情面板内部的输入框获得焦点时不调用，不会关掉自己所在的面板。
  */
-export const shouldCloseDrawerOnMainFocus = (detailRef: string | null): boolean => detailRef !== null
+export const shouldCloseDrawerOnMainFocus = (detailRef: string | null, pinned = false): boolean => detailRef !== null && !pinned
 
 /** 面板是否可以贴着右栏左侧弹出（中间区域够宽）。 */
 export const canDockBesideBoard = (centerWidth: number): boolean => !Number.isNaN(centerWidth) && centerWidth >= DRAWER_BESIDE_MIN_CENTER
@@ -87,11 +87,11 @@ export function parseStoredWidth(raw: string | null): number | null {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
-/** 这些元素上的 mousedown 不触发"点击外部收起"：面板自身，以及会切换详情的入口。 */
-export const DRAWER_KEEP_SELECTOR = '.drawer, [data-testid="add-worker"], .board-slot .item, .event-ref'
+/** 这些元素上的 mousedown 不触发"点击外部收起"：面板自身、面板里打开的对话框（如文档改名，TK-340），以及会切换详情的入口。 */
+export const DRAWER_KEEP_SELECTOR = '.drawer, .modal-backdrop, [data-testid="add-worker"], .board-slot .item, .event-ref'
 
 /** 贴右栏模式：整个右栏（含空白处与分组标题）都不算"面板外"，点右栏条目直接切换内容。 */
-export const DRAWER_KEEP_SELECTOR_BESIDE = '.drawer, .board-slot, .event-ref'
+export const DRAWER_KEEP_SELECTOR_BESIDE = '.drawer, .modal-backdrop, .board-slot, .event-ref'
 
 interface ClosestTarget {
   closest(selector: string): unknown
@@ -102,3 +102,32 @@ export function shouldCloseOnOutsideMouseDown(target: ClosestTarget | null, resi
   if (resizing || target === null) return false
   return target.closest(beside ? DRAWER_KEEP_SELECTOR_BESIDE : DRAWER_KEEP_SELECTOR) === null
 }
+
+/** 钉住状态的存储键（TK-341）：值 '1' = 钉住。 */
+export const DRAWER_PINNED_KEY = 'flagship.drawer.pinned'
+
+export function loadDrawerPinned(storage: Pick<RatioStorage, 'getItem'>): boolean {
+  try {
+    return storage.getItem(DRAWER_PINNED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** 分屏时左栏（主入口 / 终端）至少保留的宽度：面板宽度上限 = 中间区域宽度 - 它。 */
+export const PIN_LEFT_MIN_WIDTH = 320
+
+/** 分屏（钉住）模式下面板宽度的可用上限；中间区域还没量出来（Infinity / NaN）时不限制。 */
+export function pinnedWidthLimit(centerWidth: number): number {
+  return Number.isFinite(centerWidth) ? centerWidth - PIN_LEFT_MIN_WIDTH : Infinity
+}
+
+/** ⌥⌘← / ⌥⌘→（非 macOS 为 Ctrl+Alt+←/→）：在分屏的两栏之间切换焦点。 */
+export function splitFocusDirection(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, isMac: boolean): 'left' | 'right' | null {
+  if (!e.altKey || e.shiftKey) return null
+  if (isMac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) return null
+  return e.key === 'ArrowLeft' ? 'left' : e.key === 'ArrowRight' ? 'right' : null
+}
+
+/** 当前焦点元素是否在详情面板内（⌘W 据此决定是关面板还是关窗口）。 */
+export const isFocusInDrawer = (active: { closest(selector: string): unknown } | null): boolean => active !== null && active.closest('.drawer') !== null

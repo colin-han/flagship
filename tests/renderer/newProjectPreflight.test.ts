@@ -10,6 +10,11 @@ describe('预检表单逻辑', () => {
     expect(preflightRequestOf(form({ repoPath: 'rel' }))).toBeNull()
     expect(preflightRequestOf(form({ releaseBranch: ' rel ' }))).toMatchObject({ repoPath: '/r', releaseBranch: 'rel' })
   })
+  it('带所选模型 Profile（去首尾空格），预检据此探测该 Profile 用到的 Model Provider；没选则不带', () => {
+    expect(preflightRequestOf(form({ modelProfile: ' 性能组 ' }))).toMatchObject({ repoPath: '/r', modelProfile: '性能组' })
+    expect(preflightRequestOf(form({ modelProfile: '  ' }))).not.toHaveProperty('modelProfile')
+    expect(preflightRequestOf(form())).not.toHaveProperty('modelProfile')
+  })
   it('勾选的修复默认全选，可取消', () => {
     const items: PreflightItem[] = [
       { id: 'gitignore', level: 'warn', title: 'a', fix: { id: 'gitignore', label: 'l', changes: [] } },

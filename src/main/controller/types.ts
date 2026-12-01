@@ -1,3 +1,5 @@
+import type { ArtifactService } from '../artifacts/artifactService'
+import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
 
 
@@ -64,6 +66,8 @@ export interface WindowHost {
   focus: (windowId: number) => void
   /** 窗口是否仍然存在（未销毁） */
   exists: (windowId: number) => boolean
+  /** 用系统默认程序打开文档 / 在 Finder 中显示它（Artifact，TK-340；e2e 下不真打开） */
+  openDocument?: (path: string, reveal: boolean) => void
   /** 用系统文件管理器打开路径（日志目录） */
   openPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
@@ -90,6 +94,8 @@ export interface WindowHost {
   openLocalNetworkSettings?: () => void
   /** 新开一个窗口并直接进入新建项目表单（与 ⇧⌘N 相同，TK-299） */
   openNewProjectWindow?: () => void
+  /** 渲染进程回答「⌘W 关闭窗口」请求（TK-341）：handled=false 时关闭该窗口；true 表示渲染进程已处理 */
+  closeReply?: (windowId: number, handled: boolean) => void
   /** 关闭窗口（「停止项目并关闭窗口」在项目停止后关闭它的窗口，D-57） */
   closeWindow?: (windowId: number) => void
   /** 后台运行中（已启动、没有窗口）的项目变化（D-57）：main 据此更新 Dock 菜单与应用菜单 */
@@ -184,6 +190,8 @@ export interface AppControllerDeps {
   gitDeps?: GitDeps
   /** ico / icns 转 png（main 里用 Electron nativeImage；缺省不支持这两种格式） */
   rasterizeIcon?: (file: string) => Buffer | undefined
+  /** Artifact 提交用的 git（TK-339，测试注入；缺省真实 git + 真实 sleep） */
+  artifactGit?: ArtifactGitDeps
   /** 智能 Profile 的网关检测（TK-333）：测试注入读取函数与间隔；缺省读真实默认网关（或 FLAGSHIP_GATEWAY_FILE），轮询 60 秒 */
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
   /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
@@ -222,6 +230,8 @@ export interface ProjectContext {
   pending: PendingInjectionStore
   /** 各角色的专属 memory */
   memory: MemoryStore
+  /** Artifact 文档（TK-339）：识别、讨论暂存与入库、代写提交 */
+  artifacts: ArtifactService
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }

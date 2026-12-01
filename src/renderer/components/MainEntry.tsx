@@ -34,6 +34,7 @@ import { MessageMenu } from './MessageMenu'
 import { TIMELINE_HIDDEN_KINDS } from '@shared/misdirectCheck'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
+import { applySkill, filterSkills, skillTrigger, skillWatermark, type SkillEntry, type SkillTrigger } from '@shared/skills'
 import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
 import { applyMention, decorateMentions, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
@@ -171,13 +172,63 @@ function MentionPicker({
           }}
           onMouseEnter={() => onHover(i)}
         >
-          {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? null : <span className={`dot dot-${c.status}`} />}
+          {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact' ? null : <span className={`dot dot-${c.status}`} />}
           <span className="mention-role">{c.display ?? c.role}</span>
           {c.ref && c.ref !== (c.display ?? c.role) ? <span className="worker-ref">({c.ref})</span> : null}
           {c.summary ? <span className="mention-summary">- {c.summary}</span> : null}
         </div>
         </Fragment>
       ))}
+    </div>
+  )
+}
+
+/** `/` 弹出的 skill 列表（TK-337）：与 @ 列表同一套样式，行内显示 `/名字`、描述（截断）、来源标签。 */
+function SkillPicker({ items, active, onPick, onHover }: { items: SkillEntry[]; active: number; onPick(s: SkillEntry): void; onHover(i: number): void }): React.JSX.Element {
+  return (
+    <div className="mention-picker skill-picker" role="listbox" aria-label="选择要使用的 skill" data-testid="skill-picker">
+      {items.map((sk, i) => (
+        <div
+          key={sk.name}
+          role="option"
+          aria-selected={i === active}
+          className={`mention-item${i === active ? ' active' : ''}`}
+          data-testid="skill-item"
+          // mousedown 而非 click：避免输入框先失焦
+          onMouseDown={(e) => {
+            e.preventDefault()
+            onPick(sk)
+          }}
+          onMouseEnter={() => onHover(i)}
+        >
+          <span className="mention-role">/{sk.name}</span>
+          {sk.description ? <span className="mention-summary">{sk.description}</span> : null}
+          <span className="skill-source">{sk.source}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** 输入框里 `/名字 ` 之后的灰色水印（TK-337）：叠在 textarea 上、不挡点击；前缀用透明字占位，字体 / 内边距取自同级 textarea 的计算样式。 */
+function SkillWatermark({ text, prefix }: { text: string; prefix: string }): React.JSX.Element {
+  const ref = useRef<HTMLDivElement>(null)
+  const [style, setStyle] = useState<React.CSSProperties>({})
+  useLayoutEffect(() => {
+    const ta = ref.current?.parentElement?.querySelector('textarea')
+    if (!ta) return
+    const cs = getComputedStyle(ta)
+    setStyle({
+      font: cs.font,
+      letterSpacing: cs.letterSpacing,
+      lineHeight: cs.lineHeight,
+      padding: `calc(${cs.paddingTop} + ${cs.borderTopWidth}) calc(${cs.paddingRight} + ${cs.borderRightWidth}) 0 calc(${cs.paddingLeft} + ${cs.borderLeftWidth})`
+    })
+  }, [])
+  return (
+    <div ref={ref} className="skill-watermark" aria-hidden="true" data-testid="skill-watermark" style={style}>
+      <span className="skill-watermark-prefix">{prefix}</span>
+      <span className="skill-watermark-text">{text}</span>
     </div>
   )
 }
@@ -485,14 +536,40 @@ export function MainEntry(): React.JSX.Element {
   const discussions = useStore((s) => s.discussions)
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
+  const artifacts = useStore((s) => s.artifacts)
   const target: MentionObject | undefined = mainDraft.target
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases }, project?.sessions ?? []),
-    [sessions, project, monitors, schedulers, discussions, tasks, phases]
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases, ...(artifacts ? { artifacts } : {}) }, project?.sessions ?? []),
+    [sessions, project, monitors, schedulers, discussions, tasks, phases, artifacts]
   )
   // 已选定目标对象（一条消息只对应一个对象）：不能再 @ 会话，只能换选另一个对象
-  const matches = trigger ? filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase') : candidates, trigger.query) : []
+  const matches = trigger ? filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact') : candidates, trigger.query) : []
   const pickerOpen = trigger !== null
+  // `/` skill 列表（TK-337）：输入框开头 / 行首输入 `/` 时弹出；没有匹配项时不拦截 Enter（按普通消息发送）
+  const skillTrig: SkillTrigger | null = pickerDismissed || trigger !== null ? null : skillTrigger(draft, caret)
+  const [skills, setSkills] = useState<SkillEntry[]>([])
+  const skillActive = skillTrig !== null
+  useEffect(() => {
+    if (!skillActive) return
+    let alive = true
+    void window.flagship.listSkills(slug).then((l) => alive && setSkills(l)).catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [skillActive, slug])
+  const skillMatches = skillTrig ? filterSkills(skills, skillTrig.query) : []
+  const skillOpen = skillMatches.length > 0
+  const skillIdx = Math.min(activeIdx, Math.max(0, skillMatches.length - 1))
+  const pickSkill = (sk: SkillEntry): void => {
+    if (!skillTrig) return
+    const r = applySkill(draft, caret, skillTrig, sk.name)
+    setDraft(r.text)
+    setCaret(r.caret)
+    setActiveIdx(0)
+    restoreCaret(r.text, r.caret)
+  }
+  // 补全后、参数还没输入时在 `/名字 ` 后面显示灰色水印
+  const watermark = skillWatermark(draft, skills)
   // 输入框里的标签（`@显示名 (编号)`）：退格整体删除，提交时序列化为 `@编号`
   const tokens = useMemo(() => tokenTable(candidates), [candidates])
   const active = Math.min(activeIdx, Math.max(0, matches.length - 1))
@@ -512,7 +589,7 @@ export function MainEntry(): React.JSX.Element {
   }
   const pick = (c: MentionCandidate): void => {
     if (!trigger || c.disabled) return
-    const kind = c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' ? c.kind : undefined
+    const kind = c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact' ? c.kind : undefined
     if (kind) {
       const r = removeMention(draft, caret, trigger)
       patchDraft(slug, { text: r.text, caret: r.caret, target: { kind, id: c.role, title: c.title ?? '' } })
@@ -742,8 +819,14 @@ export function MainEntry(): React.JSX.Element {
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
       if (target) {
         // 目标对象在本项目：直接投递到讨论 / 任务 / 阶段，不经 triage、不做防发错项目检查（TK-230）
-        await window.flagship.sendToObject(target.kind, target.id, text, attachments)
-        await useStore.getState().refreshBoard()
+        if (target.kind === 'artifact') {
+          // @文档：等同于在该文档的面板里发言（D-64）
+          await window.flagship.artifactSend(target.id, text, attachments)
+          await useStore.getState().refreshArtifacts()
+        } else {
+          await window.flagship.sendToObject(target.kind, target.id, text, attachments)
+          await useStore.getState().refreshBoard()
+        }
         for (const i of images) revokeUrl(i.url)
         clearDraft(slug)
         stickBottom.current = true
@@ -864,8 +947,10 @@ export function MainEntry(): React.JSX.Element {
         {pasteError ? <div className="composer-error">{pasteError}</div> : null}
         <AttachmentStrip images={images} onRemove={removeImage} />
         {pickerOpen ? <MentionPicker items={matches} active={active} onPick={pick} onHover={setActiveIdx} /> : null}
+        {skillOpen ? <SkillPicker items={skillMatches} active={skillIdx} onPick={pickSkill} onHover={setActiveIdx} /> : null}
         <div className="composer-field">
           <MultilineHint hint={multilineHint} />
+          {watermark ? <SkillWatermark text={watermark} prefix={draft} /> : null}
           <textarea
             {...blockingProps}
             ref={taRef}
@@ -874,7 +959,7 @@ export function MainEntry(): React.JSX.Element {
             onFocus={() => {
               // 主入口输入框一获得焦点（点击 / ⌘E / Tab / 程序化聚焦）就收起已打开的详情面板（TK-196）；用 getState 读取，不订阅 detailRef
               const st = useStore.getState()
-              if (shouldCloseDrawerOnMainFocus(st.detailRef)) st.closeDetail()
+              if (shouldCloseDrawerOnMainFocus(st.detailRef, st.detailPinned)) st.closeDetail()
             }}
             placeholder={composerPlaceholder(project?.name)}
             onPaste={(e) => {
@@ -914,7 +999,24 @@ export function MainEntry(): React.JSX.Element {
                 }
               }
               multilineHint.noteKey(composerKeyOf(e), draft)
-              const action = composerKeyAction(composerKeyOf(e), pickerOpen, draft)
+              const action = composerKeyAction(composerKeyOf(e), pickerOpen || skillOpen, draft)
+              if (skillOpen) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setActiveIdx((skillIdx + (e.key === 'ArrowDown' ? 1 : skillMatches.length - 1)) % skillMatches.length)
+                  return
+                }
+                if (action === 'pick') {
+                  e.preventDefault()
+                  if (skillMatches[skillIdx]) pickSkill(skillMatches[skillIdx])
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setPickerDismissed(true)
+                  return
+                }
+              }
               if (pickerOpen) {
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault()

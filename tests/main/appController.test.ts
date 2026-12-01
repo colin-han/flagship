@@ -1082,6 +1082,34 @@ describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
     expect(ptyWrites.find((w) => w.includes('加一个验证条件')) ?? '').toContain(`[关于阶段 ${p.id}]\n给这个阶段加一个验证条件`)
     await expect(controller.sendToRoadmap(1, 'P-99', 'x')).rejects.toThrow()
   })
+
+  it('Artifact（TK-339）：文档面板发言记入暂存讨论并交 architect，首行 [关于 artifact <id>]；artifactDir 须为仓库内相对路径', async () => {
+    await ready()
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('no ctx')
+    await expect(controller.updateProjectSettings(1, { artifactDir: '../outside' })).rejects.toThrow('..')
+    expect(await controller.artifactList(1)).toBeNull()
+    await controller.updateProjectSettings(1, { artifactDir: './docs/artifacts/' })
+    expect(ctx.cfg.artifactDir).toBe('docs/artifacts')
+    const { mkdir, mkdtemp, writeFile } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    // 夹具的 repoPath 是假路径：换成临时目录（只读文档，不提交）
+    ctx.cfg = { ...ctx.cfg, repoPath: await mkdtemp(join(tmpdir(), 'artifact-ctl-')) }
+    await mkdir(join(ctx.cfg.repoPath, 'docs/artifacts'), { recursive: true })
+    await writeFile(join(ctx.cfg.repoPath, 'docs/artifacts/plan.md'), '# 计划')
+    expect((await controller.artifactList(1))?.map((d) => d.title)).toEqual(['计划'])
+    await controller.sendToArtifact(1, 'plan.md', '风险一节再展开一些')
+    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
+    expect(input).toMatchObject({ targetRef: 'artifact:plan.md', mentions: ['alpha-architect'] })
+    await waitFor(() => expect(ptyWrites.some((w) => w.includes('风险一节再展开一些'))).toBe(true))
+    expect(ptyWrites.find((w) => w.includes('风险一节再展开一些')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-architect] [已确认本项目]\n[关于 artifact plan.md]\n风险一节再展开一些`)
+    const got = await ctx.artifacts.get('plan.md')
+    expect(got.history).toMatchObject([{ actor: 'user', body: '风险一节再展开一些', pending: true }])
+    await expect(controller.sendToArtifact(1, 'nope.md', 'x')).rejects.toThrow('找不到文档')
+    expect(await controller.artifactPreviewUrl(1, 'plan.md')).toMatch(/^flagship-artifact:\/\/alpha\/[A-Za-z0-9_-]+\/plan\.md$/)
+    const { rm } = await import('node:fs/promises')
+    await rm(ctx.cfg.repoPath, { recursive: true, force: true })
+  })
 })
 
 describe('推送路由', () => {

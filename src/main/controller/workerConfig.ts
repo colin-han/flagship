@@ -1,3 +1,4 @@
+import { normalizeArtifactDir } from '../../shared/artifacts'
 import type { ProjectIcon } from '../../shared/projectIcon'
 import { rm } from 'node:fs/promises'
 
@@ -239,7 +240,7 @@ export class WorkerConfigService {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null }
   ): Promise<ProjectConfig> {
     return this.updateProjectSettingsOnCtx(this.h.requireBound(windowId), patch)
   }
@@ -247,7 +248,7 @@ export class WorkerConfigService {
   /** 同上，但直接给上下文（MCP 工具 / 模型 Profile 引用清理用，TK-278）。 */
   async updateProjectSettingsOnCtx(
     ctx: ProjectContext,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null }
   ): Promise<ProjectConfig> {
     const prevProfile = ctx.cfg.modelProfile
     return this.serialConfig(ctx, async () => {
@@ -275,6 +276,12 @@ export class WorkerConfigService {
         }
         if (patch.autoHibernate === null) delete next.autoHibernate
         else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
+        if (patch.artifactDir === null || patch.artifactDir?.trim() === '') delete next.artifactDir
+        else if (patch.artifactDir !== undefined) {
+          const r = normalizeArtifactDir(patch.artifactDir)
+          if ('error' in r) throw new Error(r.error)
+          next.artifactDir = r.dir
+        }
         if (patch.modelProfile === null || patch.modelProfile === '') delete next.modelProfile
         else if (patch.modelProfile !== undefined) {
           if (patch.modelProfile !== USE_DEFAULT && this.h.deps.settings.modelProfiles?.[patch.modelProfile] === undefined && this.h.deps.settings.smartProfiles?.[patch.modelProfile] === undefined) {

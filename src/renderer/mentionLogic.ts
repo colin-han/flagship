@@ -1,6 +1,7 @@
 import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { canComment } from '@shared/comments'
 import { PHASE_STATUS_LABEL, sortPhases } from '@shared/phases'
+import type { ArtifactListItem } from '@shared/artifacts'
 import type { MentionObjectKind } from '@shared/mentionObject'
 import type { MonitorView } from '@shared/monitor'
 import { roleGroup } from '@shared/roles'
@@ -32,7 +33,7 @@ export type MentionKind = 'session' | ConfigTarget['kind'] | MentionObjectKind
 /** 每个对象分组最多列出的候选数 */
 export const MAX_PER_OBJECT_GROUP = 8
 
-export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', monitor: 'Monitor', scheduler: 'Scheduler', discussion: '讨论', task: '任务', phase: '阶段' }
+export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', monitor: 'Monitor', scheduler: 'Scheduler', discussion: '讨论', task: '任务', phase: '阶段', artifact: '文档' }
 
 export interface MentionCandidate {
   kind: MentionKind
@@ -55,6 +56,8 @@ export interface MentionObjects {
   discussions?: readonly Discussion[]
   tasks?: readonly Task[]
   phases?: readonly Phase[]
+  /** Artifact 文档（项目配置了 Artifact 目录时）（D-64） */
+  artifacts?: readonly ArtifactListItem[]
 }
 
 const STATUS_TEXT: Record<SessionRuntime['status'], string> = { busy: '忙碌', idle: '空闲', waiting: '等待中', offline: '离线', starting: '启动中', failed: '失败', dormant: '休眠' }
@@ -91,6 +94,9 @@ export function objectCandidates(o: MentionObjects): MentionCandidate[] {
   const ps = sortPhases(o.phases ?? [])
   for (const p of [...ps.filter((x) => x.status === 'active' || x.status === 'planned'), ...ps.filter((x) => x.status !== 'active' && x.status !== 'planned')]) {
     out.push({ kind: 'phase', role: p.id, name: p.id, status: 'offline', title: p.title, display: p.title, ref: p.id, summary: PHASE_STATUS_LABEL[p.status] })
+  }
+  for (const a of [...(o.artifacts ?? [])].sort((x, y) => Number(y.pinned) - Number(x.pinned) || y.mtime - x.mtime)) {
+    out.push({ kind: 'artifact', role: a.id, name: a.id, status: 'offline', title: a.title, display: a.title, ref: a.id, keys: [a.id.toLowerCase()], summary: a.id })
   }
   return out
 }
@@ -133,7 +139,7 @@ export function toCandidates(
   return out
 }
 
-const KIND_RANK: Record<MentionKind, number> = { session: 0, monitor: 1, scheduler: 2, discussion: 3, task: 4, phase: 5 }
+const KIND_RANK: Record<MentionKind, number> = { session: 0, monitor: 1, scheduler: 2, discussion: 3, task: 4, phase: 5, artifact: 6 }
 
 /** 过滤并排序：先按分组（会话 → Monitor → Scheduler）；组内前缀匹配先于子串匹配；会话里 worker 在前、infra 在后，其余保持原顺序。 */
 export function filterCandidates(all: MentionCandidate[], query: string): MentionCandidate[] {
@@ -160,7 +166,7 @@ export function filterCandidates(all: MentionCandidate[], query: string): Mentio
       return g || a.r - b.r || a.i - b.i
     })
     .filter((x) => {
-      if (x.c.kind !== 'discussion' && x.c.kind !== 'task' && x.c.kind !== 'phase') return true
+      if (x.c.kind !== 'discussion' && x.c.kind !== 'task' && x.c.kind !== 'phase' && x.c.kind !== 'artifact') return true
       seen[x.c.kind] = (seen[x.c.kind] ?? 0) + 1
       return seen[x.c.kind] as number <= MAX_PER_OBJECT_GROUP
     })

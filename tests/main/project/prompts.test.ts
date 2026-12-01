@@ -197,6 +197,22 @@ describe('任务停摆防护的提示词（TK-308）', () => {
   })
 })
 
+describe('主入口 /skill 请求的分诊与执行（TK-338 / D-63）', () => {
+  it('triage 原样转发 /名字 参数，不自行执行 skill；无 @ 时按用途选人，拿不准转 architect', () => {
+    const triage = renderPrompt('triage', vars)
+    expect(triage).toContain('`/名字 参数` 形式的 skill 请求')
+    expect(triage).toContain('原样保留** `/名字 参数`')
+    expect(triage).toContain('triage 自己**不执行** skill')
+  })
+
+  it('收件角色的通用提示词：用 Skill 工具调用，本会话没有时 message_to_user 说明', () => {
+    const worker = renderPrompt('worker-1', vars)
+    expect(worker).toContain('用户转来的 skill 请求')
+    expect(worker).toContain('`skill=名字`')
+    expect(worker).toContain('本会话没有这个 skill')
+  })
+})
+
 describe('triage 区分看板查询与业务问题（TK-300）', () => {
   it('看板查询只限看板对象；产品自身对象 / 调查类问题转 architect，附反例', () => {
     const out = renderPrompt('triage', vars)
@@ -859,12 +875,11 @@ describe('项目级附加提示词 (TK-44)', () => {
     expect(ui).not.toContain('REVIEWER-RULE')
   })
 
-  it('说明文字：冲突时以本节为准，但 push / --no-verify / 破坏性操作的禁止项不可覆盖', () => {
+  it('说明文字：冲突时以本节为准，但 --no-verify / 破坏性操作的禁止项不可覆盖；推送由本节约定决定', () => {
     const out = renderPrompt('reviewer', withExtra)
     expect(out).toContain('与上文通用规则冲突时以本节为准')
-    expect(out).toContain('永不 push')
-    expect(out).toContain('scripts/release.sh')
-    expect(out).toContain('不要自行执行 `git push`')
+    expect(out).toContain('推送是否允许由本节约定决定')
+    expect(out).not.toContain('永不 push')
     expect(out).toContain('--no-verify')
     expect(out).toContain('不做破坏性操作')
   })

@@ -6,7 +6,7 @@ import type { Discussion, Phase, ProjectConfig, Scheduler, SessionRuntime, Task 
 import type { MonitorView } from '../../shared/monitor'
 import { labelOfSessionName } from '../../shared/workerIdentity'
 import { writeFileAtomic } from '../store/atomicFile'
-import { agentDoc, discussionDoc, monitorDoc, phaseDoc, schedulerDoc, taskDoc } from './searchDocs'
+import { agentDoc, artifactDoc, type ArtifactSearchSource, discussionDoc, monitorDoc, phaseDoc, schedulerDoc, taskDoc } from './searchDocs'
 
 /**
  * ⌘P 全局搜索的项目索引（TK-320 / D-59）：看板 / scheduler / Monitor 的文档缓存在内存里，项目事件流有新事件时标脏，
@@ -26,6 +26,8 @@ export interface SearchSource {
   listMonitors(): Promise<MonitorView[]>
   monitorInstructions(name: string): Promise<string | undefined>
   sessions(): SessionRuntime[]
+  /** Artifact 文档（项目没配置 Artifact 目录时为空） */
+  listArtifacts(): Promise<ArtifactSearchSource[]>
   /** 订阅项目事件（任何变化都会触发） */
   onChange(fn: () => void): void
 }
@@ -77,7 +79,9 @@ export class ProjectSearchIndex {
         const name = this.src.sessionNames[sc.role]
         return name ? [agentDoc(sc, name, runtimes.get(name))] : []
       })
-    return [...this.docs, ...agents]
+    // 文档的改动不经项目事件流（文件监听另有推送），每次查询现取（扫描有缓存）
+    const artifacts = await this.src.listArtifacts().catch(() => [])
+    return [...this.docs, ...agents, ...artifacts.map(artifactDoc)]
   }
 
   async search(query: string, tab: SearchTab): Promise<SearchResult> {

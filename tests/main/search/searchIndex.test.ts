@@ -38,6 +38,7 @@ function source(): SearchSource {
     listSchedulers: () => Promise.resolve([{ id: 'S-1', name: '每日巡检', title: '巡检任务', enabled: true, createdBy: 'u', createdAt: T0, updatedAt: T0, cron: '0 9 * * *', task: { title: '巡检', priority: 'P1' }, skipIfOpen: true, body: '检查日志\n\n## 运行记录\n\n- 旧记录' } as Scheduler]),
     listMonitors: () => Promise.resolve([{ name: 'mon-ci', label: 'M-1（CI 监视）', sessionName: 'p-mon-ci', config: { monitorId: 1, displayName: 'CI 监视', updatedAt: T0 }, status: 'running', summary: '运行中' } as unknown as MonitorView]),
     monitorInstructions: () => Promise.resolve('构建失败时通知 architect'),
+    listArtifacts: () => Promise.resolve([{ id: 'design/overview.md', title: '总体设计', main: 'design/overview.md', mtime: Date.parse(T0), text: '文档里讲了缓存失效策略' }]),
     sessions: () => [{ name: 'p-worker-1', role: 'worker-1', model: 'opus', cwd: '/x', status: 'busy' } as SessionRuntime],
     onChange: (fn) => {
       fire = fn
@@ -75,11 +76,11 @@ describe('正文拆分', () => {
 })
 
 describe('ProjectSearchIndex', () => {
-  it('覆盖全部六类对象，agent 不含 Monitor 会话，动作与 ref 正确', async () => {
+  it('覆盖全部七类对象，agent 不含 Monitor 会话，动作与 ref 正确', async () => {
     const idx = new ProjectSearchIndex(source())
     const docs = await idx.allDocs()
     expect(docs.map((d) => `${d.kind}:${d.label}`).sort()).toEqual(
-      ['agent:W-0', 'agent:W-1', 'agent:triage', 'discussion:D-2', 'monitor:M-1', 'phase:P-1', 'scheduler:S-1', 'task:TK-1', 'task:TK-2'].sort()
+      ['agent:W-0', 'agent:W-1', 'agent:triage', 'artifact:文档', 'discussion:D-2', 'monitor:M-1', 'phase:P-1', 'scheduler:S-1', 'task:TK-1', 'task:TK-2'].sort()
     )
     const w1 = docs.find((d) => d.label === 'W-1')
     expect(w1?.actions.map((a) => [a.type, a.target])).toEqual([
@@ -94,6 +95,9 @@ describe('ProjectSearchIndex', () => {
     expect(t1?.meta).toContain('负责人：W-1（W-H-1）')
     expect(docs.find((d) => d.label === 'TK-2')?.done).toBe(true)
     expect(docs.find((d) => d.label === 'S-1')?.content).not.toContain('旧记录')
+    const art = docs.find((d) => d.kind === 'artifact')
+    expect(art?.actions.map((a) => a.target)).toEqual(['artifact:design/overview.md'])
+    expect((await idx.search('缓存失效', 'artifact')).groups[0].hits[0].doc.key).toBe('design/overview.md')
   })
 
   it('文档缓存：没有事件时不重读看板，有事件后下次查询重建', async () => {
