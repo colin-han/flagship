@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { AGENT_NOTIFY_REF_PREFIX } from '@shared/agentControl'
 import type { MonitorView } from '@shared/monitor'
 import type { SigningInfo } from '@shared/signing'
 import type { DiscussionReads } from '@shared/discussionReads'
@@ -447,7 +448,10 @@ export const useStore = create<UiState>((set, get) => {
         }),
         api.onProjectsChanged(() => void get().refreshProjects()),
         api.onLoadingStage(applyLoading),
-        api.onOpenDetail((ref) => get().openDetail(ref)),
+        api.onOpenDetail((ref) => {
+          // agent 操控的系统通知（TK-356）：只需打开项目窗口，确认弹窗自己会出现
+          if (!ref.startsWith(AGENT_NOTIFY_REF_PREFIX)) get().openDetail(ref)
+        }),
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),
         api.onStopping((stopping) => set({ stopping })),

@@ -386,6 +386,7 @@ export class ProjectLifecycleService {
     void this.h.restorePendingInjections(ctx)
     void this.h.smartNetwork.refresh() // 项目引用智能 Profile（TK-333）：确保在检测网络、必要时弹确认框
     ctx.artifacts.start() // Artifact（TK-339）：轮询目录变化、每天 00:00 讨论入库（错过则补做）
+    ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)

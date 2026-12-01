@@ -325,24 +325,34 @@ export class WorkerConfigService {
     return [...workers, ...monitors.map((m) => m.config.displayName ?? m.name), ...schedulers.map((x) => x.name)]
   }
 
+  /**
+   * 校验会话修改（不落盘）：角色存在、档位只给 worker、显示名合法且唯一、context 上限不超过修改后有效模型的窗口。
+   * updateSessionOnCtx 执行前调用；agent 操控（TK-356）在生成待确认请求前也调用，避免用户允许一个注定失败的请求。
+   */
+  async validateSessionPatch(ctx: ProjectContext, role: string, patch: SessionPatch): Promise<{ target: SessionConfig; nextCfg: SessionConfig }> {
+    this.checkModelAndProfile(patch)
+    const target = ctx.cfg.sessions.find((s) => s.role === role)
+    if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
+    if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
+    if (patch.displayName !== undefined) {
+      if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 architect 与 worker 有）`)
+      const problem = validateDisplayName(patch.displayName, await this.otherDisplayNames(ctx, role))
+      if (problem) throw new Error(`显示名不合法：${problem}`)
+    }
+    // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
+    const nextCfg = applySessionPatch(target, patch)
+    // 绑定槽位时按解析后的有效模型 / modelProvider 校验上限（TK-278）
+    const effNext = this.effOf(ctx, nextCfg, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+    this.checkContextLimit(nextCfg.contextLimit, effNext.model, effNext.modelProvider)
+    return { target, nextCfg }
+  }
+
   /** 同上，但直接给上下文（MCP 工具用，TK-278）。 */
   async updateSessionOnCtx(ctx: ProjectContext, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
-    this.checkModelAndProfile(patch)
     return this.serialConfig(ctx, async () => {
-      const target = ctx.cfg.sessions.find((s) => s.role === role)
-      if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
-      if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
-      if (patch.displayName !== undefined) {
-        if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 architect 与 worker 有）`)
-        const problem = validateDisplayName(patch.displayName, await this.otherDisplayNames(ctx, role))
-        if (problem) throw new Error(`显示名不合法：${problem}`)
-      }
-      // 上限按修改后的模型 / profile 校验（只改模型也要保证已有上限不超过新模型的窗口）。
-      const nextCfg = applySessionPatch(target, patch)
-      // 绑定槽位时按解析后的有效模型 / modelProvider 校验上限（TK-278）
+      const { target, nextCfg } = await this.validateSessionPatch(ctx, role, patch)
       const effBefore = this.effOf(ctx, target, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
       const effNext = this.effOf(ctx, nextCfg, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
-      this.checkContextLimit(nextCfg.contextLimit, effNext.model, effNext.modelProvider)
       const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({
         ...cfg,
         sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
