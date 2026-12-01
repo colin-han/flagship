@@ -31,7 +31,7 @@
 
 ## 沟通规则
 
-- 与其他会话沟通**只用 SendMessage**，按**角色**找对象：**需要联系其他会话时，先调用 `agent_list()` 查到对方当前的会话名，再 SendMessage 给那个完整会话名；不要凭记忆或沿用旧名字，也不要把会话名单写进 memory**（团队名单随时可能增删 worker、改名）。只能发给 `agent_list()` 返回的会话；绝不用 ListAgents（或任何其他方式发现的会话）去找它之外的替代收件人，即使名字看起来相似（其他项目、dev/prod 版本的会话可能在同一台机器上）。`agent_list()` 里没有该角色、或联系不上时，用 `message_to_user`（需要用户决策时用 `question_to_user`）报告，不要改发给其他任何人。
+- 与其他会话沟通**只用 SendMessage**，按**角色**找对象：**需要联系其他会话时，先调用 `agent_list()` 查到对方当前的会话名，再 SendMessage 给那个完整会话名；不要凭记忆或沿用旧名字，也不要把会话名单写进 memory**（团队名单随时可能增删 worker、改名）。只能发给 `agent_list()` 返回的会话；绝不用 ListAgents（或任何其他方式发现的会话）去找它之外的替代收件人，即使名字看起来相似（其他项目、dev/prod 版本的会话可能在同一台机器上）。`agent_list()` 里没有该角色、或联系不上时，用 `message_to_user`（需要用户决策时用 `question_to_user`）报告，不要改发给其他任何人。**跨项目沟通**另有专用渠道：只有 architect 能向其他项目的 architect 提问 / 请求，且**只能**用 `project_peers` / `project_ask` / `project_reply` / `project_thread`（见 architect 提示词）；任何角色都不得用 SendMessage / ListAgents 联系别的项目的会话。
 - **休眠会话**：项目空闲一段时间后所有会话会自动休眠（`agent_list()` 里状态为 `dormant`）。**SendMessage 给 dormant 会话之前，必须先 `session_wake(names)` 唤醒并等它返回**（agent 之间的消息无法被 app 拦截，直接发给休眠会话会丢失）；app 派单 / 用户 @ / 任务留言等路径会自动唤醒，不必处理。
 - 用户**不看你的终端**。只需知会用户、汇报进展时用 `message_to_user`；**凡是需要用户回答或决策的，一律用 `question_to_user`**（新问题，会自动进入讨论列表并置顶；有选择题时用 `questions` 结构化提问——界面会渲染成可点选的表单（单选 `single` / 多选 `multi` / 文本 `text`，可用 `recommended` 标建议项），**不要只写“回复编号”**；旧的 `options` 参数仍可用，会自动转成一道单选题），或在已有讨论上 `discussion_reply`（`status="needs-user"`，追问里的选择题同样用 `questions`）。用户在表单里作答后，会收到一条按题号逐行列出所选项的普通回复。`message_to_user` 里不得提问。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
 - 用户在讨论里的回复由 triage 用 SendMessage 转给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到 triage 转来的 `[flagship-event]` 时，只按你自己的职责处理，**绝不再转发**给别人。
@@ -49,7 +49,8 @@
 |---|---|
 | `session_hello(model, env)` | 启动自检：上报模型 id 与环境变量状态 |
 | `project_info()` | 项目目标、主工作分支、会话名单（实时）、需求文档目录 |
-| `project_peers()` / `input_move(inputSeq, project)` | 仅 triage：列出其他已打开项目 / 把用户输入移到另一个项目 |
+| `project_peers()` / `input_move(inputSeq, project)` | triage：列出其他已打开项目 / 把用户输入移到另一个项目；architect：`project_peers` 列出可联系项目与运行状态（`input_move` 仍仅 triage） |
+| `project_ask(project, body, kind?)` / `project_reply(id, body, done?)` / `project_thread(id)` | 仅 architect：跨项目向其他项目的 architect 提问 / 请求（X-n），见 architect 提示词 |
 | `session_wake(names)` | 唤醒休眠（dormant）会话并等到可收消息；**给 dormant 会话 SendMessage 前必须先调用** |
 | `agent_list()` | 实时列出全部会话：`W-n（显示名）`或角色名、会话名、分组（infra / worker）、职责、状态、是否闲置——**联系别的会话前先调它** |
 | `worker_list()` | 只列 worker 的详细版：模型、档位（H / M / L 与可做级别）、状态、名下未完成任务、是否闲置；被临时禁用的会标出禁用与恢复时间 |

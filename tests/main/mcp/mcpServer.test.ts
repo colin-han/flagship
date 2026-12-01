@@ -741,10 +741,11 @@ describe('writeMcpConfig', () => {
 })
 
 describe('project_peers / input_move（TK-138）', () => {
-  it('只有 triage 可以调用', async () => {
+  it('project_peers 只有 triage / architect 可以调用；input_move 只有 triage', async () => {
     for (const who of ['p-worker', 'p-reviewer', 'p-architect', 'p-task-manager']) {
       const c = await connect(who)
-      expect((await call(c, 'project_peers', {})).isError).toBe(true)
+      // architect（TK-361）可以调用 project_peers（跨项目沟通），其余角色仍被拒绝
+      if (who !== 'p-architect') expect((await call(c, 'project_peers', {})).isError).toBe(true)
       const r = await call(c, 'input_move', { inputSeq: 3, project: 'lupin' })
       expect(r.isError).toBe(true)
       expect(r.content[0].text).toContain('只有 triage')

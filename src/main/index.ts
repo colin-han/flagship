@@ -696,6 +696,7 @@ if (settings) {
       c.startExecStatsLog()
       c.startStaleRestarts()
       c.startSchedulers()
+      c.startCrossProject()
       c.startContextMonitor()
       c.startSleepGuard()
       c.startCost()

@@ -260,6 +260,8 @@ export interface TaskSchedule {
 
 export type EventKind =
   | 'user_input'
+  /** 跨项目沟通（D-68 / TK-361）：X-n 发起 / 回复 / 结束 / 作废，ref = X-n */
+  | 'cross_project'
   | 'routed'
   | 'post_to_user'
   | 'message_to_user'
