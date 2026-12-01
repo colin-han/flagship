@@ -9,6 +9,7 @@ import type { ExtraPrompts, ProjectConfig, SessionConfig, WorkerDisabled, Worktr
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
 import { normalizeKeywords } from '../../shared/crossProject'
+import { ensureArtifactDir } from '../artifacts/artifactDir'
 import { sessionNamesOf } from '../project/createProject'
 import { promptFilePath, renderPrompt, writePromptFiles } from '../project/prompts'
 import { applySessionPatch, unfinishedTasksOf, type SessionPatch } from '../project/workers'
@@ -252,6 +253,9 @@ export class WorkerConfigService {
   ): Promise<ProjectConfig> {
     const prevProfile = ctx.cfg.modelProfile
     return this.serialConfig(ctx, async () => {
+      // Artifact 目录（TK-351）：不存在则在集成目录里自动创建；保存失败时回滚本次新建的目录
+      const made = patch.artifactDir !== undefined && patch.artifactDir !== null && patch.artifactDir.trim() !== '' ? await ensureArtifactDir(ctx.cfg.repoPath, patch.artifactDir) : undefined
+      if (made && !made.ok) throw new Error(made.error)
       const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
         const next: ProjectConfig = { ...cfg }
         if (patch.name !== undefined) next.name = patch.name
@@ -290,6 +294,9 @@ export class WorkerConfigService {
           next.modelProfile = patch.modelProfile
         }
         return next
+      }).catch(async (e: unknown) => {
+        if (made?.ok) await made.rollback()
+        throw e
       })
       ctx.sessions.setProjectSettings(saved)
       await this.applyConfig(ctx, saved)

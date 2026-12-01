@@ -54,10 +54,11 @@ test('没配置 Artifact 目录：右栏没有任何 Artifact 界面；在项目
   await page.getByText('项目设置', { exact: true }).click()
   const form = page.locator('form.project-settings')
   await expect(form).toBeVisible()
-  // 不存在的目录：保存被拒并提示
+  // 不存在的目录：保存时在集成目录里自动创建，并提示「已创建目录」（TK-351）
   await form.getByTestId('project-artifact-dir').fill('nope')
   await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
-  await expect(form).toContainText('没有目录')
+  await expect(form.getByTestId('artifact-dir-created')).toContainText('已创建目录 nope')
+  await form.screenshot({ path: screenshotPath('157-artifact-dir-created') })
   await form.getByTestId('project-artifact-dir').fill('artifacts')
   await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
   await expect(form.locator('.settings-savebar')).toContainText('✓ 已保存')

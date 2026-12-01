@@ -135,6 +135,9 @@ export function searchableText(kind: ArtifactKind, content: string): string {
   )
 }
 
+/** 设置页保存 Artifact 目录前的检查结果（TK-351）：exists = 目录已存在，否则保存时自动创建。 */
+export type ArtifactDirCheck = { ok: true; exists: boolean; path: string } | { ok: false; error: string }
+
 /** 标准化 artifactDir：仓库内相对路径，去掉首尾 `/` 与 `./`；绝对路径、`..`、空串返回错误。 */
 export function normalizeArtifactDir(raw: string): { dir: string } | { error: string } {
   const t = raw.trim().replace(/\\/g, '/')

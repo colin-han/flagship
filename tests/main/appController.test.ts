@@ -1089,14 +1089,15 @@ describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
     if (!ctx) throw new Error('no ctx')
     await expect(controller.updateProjectSettings(1, { artifactDir: '../outside' })).rejects.toThrow('..')
     expect(await controller.artifactList(1)).toBeNull()
-    await controller.updateProjectSettings(1, { artifactDir: './docs/artifacts/' })
-    expect(ctx.cfg.artifactDir).toBe('docs/artifacts')
-    const { mkdir, mkdtemp, writeFile } = await import('node:fs/promises')
+    const { mkdtemp, writeFile } = await import('node:fs/promises')
     const { tmpdir } = await import('node:os')
-    // 夹具的 repoPath 是假路径：换成临时目录（只读文档，不提交）
-    ctx.cfg = { ...ctx.cfg, repoPath: await mkdtemp(join(tmpdir(), 'artifact-ctl-')) }
-    await mkdir(join(ctx.cfg.repoPath, 'docs/artifacts'), { recursive: true })
-    await writeFile(join(ctx.cfg.repoPath, 'docs/artifacts/plan.md'), '# 计划')
+    // 夹具的 repoPath 是假路径：换成临时目录（只读文档，不提交）；保存时目录不存在会自动创建（TK-351）
+    const repoPath = await mkdtemp(join(tmpdir(), 'artifact-ctl-'))
+    ctx.cfg = { ...ctx.cfg, repoPath }
+    await controller.updateProjectSettings(1, { artifactDir: './docs/artifacts/' })
+    ctx.cfg = { ...ctx.cfg, repoPath }
+    expect(ctx.cfg.artifactDir).toBe('docs/artifacts')
+    await writeFile(join(repoPath, 'docs/artifacts/plan.md'), '# 计划')
     expect((await controller.artifactList(1))?.map((d) => d.title)).toEqual(['计划'])
     await controller.sendToArtifact(1, 'plan.md', '风险一节再展开一些')
     const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
