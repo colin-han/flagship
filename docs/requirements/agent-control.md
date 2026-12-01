@@ -129,4 +129,19 @@ sequenceDiagram
   - `project` 参数可选，缺省为本项目；传入其他项目时直接拒绝。
   - 参数先按界面入口的同一套规则预校验（显示名唯一、context 上限、只有 worker 能禁用等），不合法的直接报错，不进入确认。
 - **示范工具 `flagship_session_update`（R1）**：可改显示名、context 上限、禁用 / 启用（可带 `until`）。写入复用界面入口：`updateSessionOnCtx` / `setDisabled`。
-- **还没做**：设置页「agent 操作记录」（§6）、R0 只读工具（TK-357）、其余 R1 / R2 写入工具。
+- **还没做**：设置页「agent 操作记录」（§6）。
+
+### TK-358：R1 / R2 写入工具
+
+- **工具与级别**（都基于同一框架：生成改动 → 待确认 → 用户允许 → 核对改前值 → 执行，失败回滚）：
+  - R1：`flagship_session_update`（补齐 model / modelProvider / profileSlot / tier；禁用的自动恢复时间 `until` 早已支持）、`flagship_project_update`（名称、目标、发布分支、图标、主题色、keywords、附加提示词、空闲休眠、Profile 引用、Artifact 目录）、`flagship_worker_add`。
+  - R2：`flagship_project_update` 里带 `worktreeSetup`（整个请求升为 R2）、`flagship_project_create`、`flagship_app_settings_update`、`flagship_model_upsert`、`flagship_secret_set`、`flagship_worker_remove`、`flagship_project_close`、`flagship_project_archive`、`flagship_sessions_restart_all`。R2 勾选「免确认」无效。
+- **实现位置**：`src/main/agentControl/{projectUpdate,settingsTools,miscTools}.ts` 生成改动与执行器；`src/main/mcp/agentTools.ts` 注册工具（zod 校验、只允许 architect、`project` 参数只能是本项目，`flagship_project_create` 除外）；`src/main/controller/agentControlOps.ts` 的 `buildAgentWriteDeps` 把执行器接到界面已有的实现（`updateProjectSettingsOnCtx`、`addWorkerOnCtx`、`removeWorkerOnCtx`、`updateSettings`、`setEnvSecret`、`restartSessionsOf`、项目生命周期），没有另写业务逻辑。
+- **改动的表示**：
+  - 应用设置的一个顶层键、或 `键:子键`（如 `modelProviders:glm`）是一项改动，`null` = 恢复默认 / 删除；可改的键见 `settingsTools.ts` 的 `APP_SETTING_SCHEMAS`（claudePath、MCP 端口、内部状态不开放，模型相关走 `flagship_model_upsert`）。
+  - Provider 的 base URL 变化时该项带 `warn`，弹窗里红色标出，字段名里写明新旧 URL。
+  - `AgentOp.payload`：执行用的完整数据（非密钥，界面不显示），新建项目的完整配置放在这里，其余行只是展示。
+- **`flagship_secret_set`**：值只存在 app 内存里的 `SecretVault`（约 40 分钟过期，取出即删），请求文件、时间线、diff、日志、返回值里都没有值，只有变量名与长度；app 重启后值丢失，请求会失败并提示重新发起。
+- **创建项目**：不占用任何窗口，项目激活后在后台运行；`worktreeRoot` 缺省 `~/.flagship/worktrees/<slug>`。创建无法自动回滚（删除项目数据属 R3）。
+- **关闭 / 归档**：用户已在确认弹窗里允许，不再弹「有 agent 正在工作」的二次确认；调用者自己的会话也会停止，收不到结果事件（时间线上有记录）。
+- **R3 故意不开放**（没有对应工具）：读取密钥明文、手机远程配对 / token、删除项目数据 / worktree / 分支、向其他终端写入、发布。

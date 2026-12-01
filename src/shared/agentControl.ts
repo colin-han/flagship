@@ -50,6 +50,10 @@ export interface AgentOp {
   after: JsonValue
   /** 密钥类字段：界面只显示变量名，不显示值 */
   secret?: boolean
+  /** 工具执行时用的完整数据（非密钥；界面不显示，如新建项目的完整配置）。密钥值绝不放这里 */
+  payload?: JsonValue
+  /** 需要用户特别留意的改动（如 Model Provider 的 base URL 变更）：弹窗里红色醒目标出 */
+  warn?: boolean
 }
 
 export interface AgentRequest {

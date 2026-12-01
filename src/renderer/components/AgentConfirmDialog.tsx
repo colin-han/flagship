@@ -19,9 +19,9 @@ export function AgentDiffTable({ ops }: { ops: readonly AgentOp[] }): React.JSX.
       </thead>
       <tbody>
         {ops.map((op) => (
-          <tr key={`${op.target}.${op.field}`}>
+          <tr key={`${op.target}.${op.field}`} className={op.warn ? 'agent-diff-warn' : undefined} data-warn={op.warn ? 'true' : undefined}>
             <td>{op.targetLabel}</td>
-            <td>{op.fieldLabel}</td>
+            <td>{op.warn ? '⚠ ' : ''}{op.fieldLabel}</td>
             <td className="mono agent-diff-before">{formatAgentValue(op.before, op.secret)}</td>
             <td className="mono agent-diff-after">{formatAgentValue(op.after, op.secret)}</td>
           </tr>

@@ -1287,3 +1287,6 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .ev-agent { border-color: var(--yellow); }
 .agent-grants { display: flex; flex-direction: column; gap: 4px; }
 .agent-grant-row { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+
+/* agent 操控（TK-358）：需要特别留意的改动（如 Provider base URL）红色醒目 */
+.agent-diff-warn td { color: var(--red); font-weight: 600; }

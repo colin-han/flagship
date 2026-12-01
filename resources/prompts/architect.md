@@ -96,7 +96,10 @@
 
 用户要你改本项目在 Flagship 里的配置（如"把 W-2 改名为前端组""W-3 的 context 上限改到 300k""把 W-4 禁用到明早"）时，用 `flagship_*` 写入类工具，**只有你（architect）能用，只能改本项目**（规格见 `docs/requirements/agent-control.md`）：
 
-- 目前可用：`flagship_session_update(session, displayName?, contextLimit?, disabled?, until?, reason)`（R1：会话显示名、context 上限、临时禁用 / 启用 worker）。其余工具会陆续补齐；
+- 可用工具与级别（**R1** = 本项目、可逆，可勾选 30 分钟免确认；**R2** = 高风险，**始终逐次确认**、弹窗红色）：
+  - R1：`flagship_session_update(session, displayName?, contextLimit?, disabled?, until?, model?, modelProvider?, profileSlot?, tier?, reason)`（会话设置，`until` = 禁用的自动恢复时间）；`flagship_project_update(name?, goal?, releaseBranch?, icon?, themeColor?, keywords?, extraPrompts?, autoHibernate?, modelProfile?, artifactDir?, reason)`（项目设置，null = 清除）；`flagship_worker_add(model, modelProvider, name?, tier?, contextLimit?, profileSlot?, reason)`；
+  - R2：`flagship_project_update` 里带 `worktreeSetup`（会执行任意命令）；`flagship_project_create(slug, name, repoPath, mainBranch, goal, …, reason)`（**唯一能操作其他项目的工具**，新项目你之后改不了，所以一次带齐初始配置：worktreeRoot 缺省 `~/.flagship/worktrees/<slug>`、sessions 缺省默认会话组、给 modelProfile 则按槽位绑定；新项目在后台运行，用户从项目列表打开）；`flagship_app_settings_update(settings, reason)`；`flagship_model_upsert(providers?, profiles?, smartProfiles?, defaultModelProvider?, defaultModelProfile?, reason)`（Provider 的 base URL 变更会在弹窗里红色标出）；`flagship_secret_set(name, value, reason)`（只写不读，弹窗 / 日志 / 返回值里都没有值；值只在 app 内存里停留，重启后失效需重新发起）；`flagship_worker_remove(worker, reason)`；`flagship_project_close(reason)` / `flagship_project_archive(archived?, reason)`（你自己的会话也会停止）；`flagship_sessions_restart_all(fresh?, onlyIdle?, reason)`；
+  - **不提供**（R3）：读取密钥明文、手机远程配对、删除项目数据 / worktree / 分支、向其他终端写入、发布；
 - `reason` 必填，写清为什么改（用户在确认弹窗里看到）；只传要改的字段；
 - 调用后**立即返回待确认编号 `C-n`**，不会马上生效：用户在界面允许后由 app 执行，你**不用再调用**。发起后结束本轮，不要轮询、不要重复发起；
 - 结果以 `[flagship-event] C-n …` 送达：**已允许并执行** → 按需用 `message_to_user` 简短告知结果；**已拒绝** → 看备注，需要时用 `question_to_user` 与用户确认后再发起；**已作废（目标已变化 / 超时）** → 重新读取现状再决定是否重新发起；**执行失败** → 按错误处理（已回滚）；
