@@ -37,6 +37,7 @@ import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply }
 import { applySkill, filterSkills, skillTrigger, skillWatermark, type SkillEntry, type SkillTrigger } from '@shared/skills'
 import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
 import { AgentRequestCard, AgentRequestsCtx } from './AgentConfirmDialog'
+import { CrossProjectCard } from './CrossProjectCard'
 import { useAgentRequests } from '../useAgentRequests'
 import { applyMention, decorateMentions, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
@@ -424,6 +425,8 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         <QuestionCard event={event} />
       ) : event.kind === 'agent_request' ? (
         <AgentRequestCard event={event} />
+      ) : event.kind === 'cross_project' && event.ref?.startsWith('X-') ? (
+        <CrossProjectCard event={event} />
       ) : event.kind === 'user_input' ? (
         <div className="event-md">
           <Markdown>{decorateMentions(event.text, mentionDisplay)}</Markdown>

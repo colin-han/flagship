@@ -160,6 +160,7 @@ export const IPC = {
   costSubscribe: 'flagship:costSubscribe',
   openCostWindow: 'flagship:openCostWindow',
   projectIconData: 'flagship:projectIconData',
+  crossProjectThreads: 'flagship:crossProjectThreads',
   previewIconFile: 'flagship:previewIconFile',
   listIconCandidates: 'flagship:listIconCandidates',
   pickIconFile: 'flagship:pickIconFile',

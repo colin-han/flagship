@@ -16,7 +16,7 @@ import type { SkillEntry } from '../skills'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../projectRemoval'
 import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
-import type { ProjectTerms } from '../crossProject'
+import type { ProjectTerms, XThread } from '../crossProject'
 import type { QuestionVersion } from '../discussionLog'
 import type { DiscussionReads } from '../discussionReads'
 import type { LoginAction, LoginView } from '../login'
@@ -105,6 +105,8 @@ export interface FlagshipApi {
   onCostUpdated(cb: () => void): Unsubscribe
   /** 项目图标文件（TK-99）：读取项目仓库中被指定为图标的文件（data URL，按 mtime 缓存）；不是文件图标时返回失败原因 */
   projectIconData(slug: string): Promise<IconDataResult>
+  /** 与本项目有关的跨项目话题（界面展示用，只读） */
+  crossProjectThreads(slug: string): Promise<XThread[]>
   /** 预览仓库里的某个图片文件（选择器 / 新项目表单：此时项目还没有保存） */
   previewIconFile(repoPath: string, path: string): Promise<IconDataResult>
   /** 仓库里常见的图标候选（根目录与 resources / assets / public / docs 下文件名含 icon / logo 的图片，最多 20 个） */

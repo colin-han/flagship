@@ -264,6 +264,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.costTimeline, (_e, q: unknown) => c.costTimeline(parse(costTimelineQuery, q, 'query')))
   handle(IPC.openCostWindow, () => c.openCostWindow())
   handle(IPC.projectIconData, (_e, slug: unknown) => c.projectIconData(parse(costSlug, slug, 'slug')))
+  handle(IPC.crossProjectThreads, (_e, slug: unknown) => c.crossProjectThreads(slugArg(slug)))
   handle(IPC.previewIconFile, (_e, repo: unknown, p: unknown) => c.previewIconFile(parse(absPath, repo, 'repoPath'), parse(z.string().max(500), p, 'path')))
   handle(IPC.listIconCandidates, (_e, repo: unknown) => c.listIconCandidates(parse(absPath, repo, 'repoPath')))
   handle(IPC.pickIconFile, async (e, repo: unknown) => {

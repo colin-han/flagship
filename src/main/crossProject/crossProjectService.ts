@@ -7,34 +7,8 @@ import { writeFileAtomic } from '../store/atomicFile'
  * 「项目是否运行」「唤醒并投递」「写时间线」由 main 通过 CrossProjectHost 提供，便于单测注入。
  */
 
-export type XKind = 'question' | 'request'
-export type XStatus = 'active' | 'ended' | 'void'
-
-export interface XMessage {
-  /** 在该 X-n 内的序号，从 1 起 */
-  n: number
-  /** 发送方项目 slug */
-  from: string
-  body: string
-  at: number
-  /** 收件方 architect 已接收（注入写出，或它读取 / 回复了该 X-n）的时间；未接收为 undefined */
-  ackAt?: number
-}
-
-export interface XThread {
-  id: string
-  kind: XKind
-  /** 发起方 / 接收方项目 slug 与当时的显示名 */
-  from: string
-  fromName: string
-  to: string
-  toName: string
-  status: XStatus
-  createdAt: number
-  endedAt?: number
-  endReason?: string
-  messages: XMessage[]
-}
+import type { XKind, XMessage, XThread } from '../../shared/crossProject'
+export type { XKind, XStatus, XMessage, XThread } from '../../shared/crossProject'
 
 interface XFile {
   counter: number
@@ -210,6 +184,11 @@ export class CrossProjectService {
       if (this.ackFor(t, slug, this.host.now())) await this.save()
       return structuredClone(t)
     })
+  }
+
+  /** 与某项目有关的话题（界面展示用，只读：不标记接收，与 thread 不同） */
+  threadsOf(slug: string): Promise<XThread[]> {
+    return this.serial(async () => structuredClone((await this.load()).threads.filter((t) => t.from === slug || t.to === slug)))
   }
 
   /** 与某项目有关的话题列表（供界面 / 排查） */
