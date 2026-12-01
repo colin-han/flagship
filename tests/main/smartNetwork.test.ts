@@ -1,8 +1,8 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { GatewayWatcher, MIN_POLL_MS, maskMac, parseArp, parseRouteGet, readDefaultGateway, type RunCmd } from '../../src/main/network/gateway'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GatewayWatcher, MIN_POLL_MS, maskMac, parseArp, parseRouteGet, readDefaultGateway, readRouterMacFromStore, type RunCmd, type RunScutil } from '../../src/main/network/gateway'
 import { createGatewayLog } from '../../src/main/controller/smartNetwork'
 import { SMART_STATE_FILE, SmartProfileGate, type GatewaySource, type SmartGateHost } from '../../src/main/network/smartGate'
 import type { NetworkStateView } from '../../src/shared/ipc/network'
@@ -415,6 +415,57 @@ describe('网关检测日志（TK-344）', () => {
     await readDefaultGateway(async (f) => (f.endsWith('route') ? ROUTE : ARP), async () => undefined, { log: (m) => lines.push(m) })
     expect(lines.join('\n')).toContain('MAC 02:**:**:**:**:f9')
     expect(lines.join('\n')).not.toContain('02:00:5e:10:00:f9')
+  })
+
+  describe('TK-348：先从系统动态配置（scutil）读网关 MAC', () => {
+    const GLOBAL = '<dictionary> {\n  PrimaryInterface : en0\n  PrimaryService : 7FAF713C-2F3F-4548-A927-D26ABC8564FC\n  Router : 192.168.50.1\n}\n'
+    const svcIpv4 = (ip: string, mac: string): string =>
+      `<dictionary> {\n  ARPResolvedHardwareAddress : ${mac}\n  ARPResolvedIPAddress : ${ip}\n  Router : ${ip}\n  NetworkSignature : IPv4.Router=${ip};IPv4.RouterHardwareAddress=${mac}\n}\n`
+    const fakeScutil = (ipv4: string, global = GLOBAL) => {
+      const inputs: string[] = []
+      const fn: RunScutil = async (cmd) => {
+        inputs.push(cmd)
+        return cmd.includes('Global') ? global : ipv4
+      }
+      return { fn, inputs }
+    }
+
+    it('读到 IP 与默认网关一致的记录：直接用它（补零规范化），不再调 arp / 探测；日志脱敏', async () => {
+      const calls: string[] = []
+      const run: RunCmd = async (file, args) => {
+        calls.push(`${file} ${args.join(' ')}`)
+        return ROUTE
+      }
+      const s = fakeScutil(svcIpv4('192.168.50.1', '02:00:5e:10:00:9'))
+      const lines: string[] = []
+      const probe = vi.fn(async () => undefined)
+      expect(await readDefaultGateway(run, probe, { scutil: s.fn, log: (m) => lines.push(m) })).toEqual({ ip: '192.168.50.1', interface: 'en0', mac: '02:00:5e:10:00:09' })
+      expect(calls).toEqual(['/sbin/route -n get default'])
+      expect(probe).not.toHaveBeenCalled()
+      expect(s.inputs).toEqual(['show State:/Network/Global/IPv4\n', 'show State:/Network/Service/7FAF713C-2F3F-4548-A927-D26ABC8564FC/IPv4\n'])
+      expect(lines.join('\n')).toContain('系统网络配置：MAC 02:**:**:**:**:09')
+      expect(lines.join('\n')).not.toContain('02:00:5e')
+    })
+
+    it('记录的路由器不是默认网关 / 没有记录 / scutil 失败：回退到 arp', async () => {
+      const run: RunCmd = async (file) => (file.endsWith('route') ? ROUTE : ARP)
+      for (const scutil of [
+        fakeScutil(svcIpv4('10.8.0.1', '11:22:33:44:55:66')).fn,
+        fakeScutil('<dictionary> {\n  Router : 192.168.50.1\n}\n').fn,
+        fakeScutil('', '<dictionary> {\n}\n').fn,
+        (() => Promise.reject(new Error('boom'))) as RunScutil
+      ]) {
+        const lines: string[] = []
+        expect((await readDefaultGateway(run, async () => undefined, { scutil, log: (m) => lines.push(m) }))?.mac).toBe('02:00:5e:10:00:f9')
+        expect(lines.join('\n')).toContain('改用 arp')
+      }
+    })
+
+    it('readRouterMacFromStore 拒绝不合法的服务 id', async () => {
+      const s = fakeScutil(svcIpv4('192.168.50.1', '02:00:5e:10:00:f9'), '  PrimaryService : ../x\n')
+      expect((await readRouterMacFromStore(s.fn, '192.168.50.1')).mac).toBeUndefined()
+      expect(s.inputs).toHaveLength(1)
+    })
   })
 
   it('createGatewayLog 追加写文件，超过上限轮转', async () => {
