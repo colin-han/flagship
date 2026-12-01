@@ -1,4 +1,7 @@
 import { registerArtifactTools } from './artifactTools'
+import { registerAgentTools } from './agentTools'
+import type { AgentControlService } from '../agentControl/agentControlService'
+import type { SessionUpdateDeps } from '../agentControl/sessionUpdate'
 import type { ArtifactService } from '../artifacts/artifactService'
 import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
@@ -36,6 +39,10 @@ export interface ToolContext {
   project: ProjectConfig
   /** Artifact（TK-339）；缺省时 artifact_* 工具报未配置 */
   artifacts?: ArtifactService
+  /** agent 操控（TK-356）：写入类请求的确认框架；缺省时 flagship_* 写入工具不可用 */
+  agentControl?: AgentControlService
+  /** flagship_session_update 的读写依赖 */
+  sessionUpdate?: SessionUpdateDeps
   session: string
   /** role → 会话名 */
   sessionNames: Record<string, string>
@@ -176,6 +183,7 @@ export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const { board, events, session } = ctx
   registerArtifactTools(server, ctx)
+  registerAgentTools(server, ctx)
 
   server.registerTool(
     'project_info',

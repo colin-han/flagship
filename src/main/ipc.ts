@@ -354,6 +354,14 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.artifactPin, (e, id: unknown, p: unknown) => c.artifactsOf(e.sender.id).setPinned(parse(docId, id, 'id'), parse(z.boolean(), p, 'pinned')))
   handle(IPC.artifactRename, (e, id: unknown, to: unknown) => c.artifactRename(e.sender.id, parse(docId, id, 'id'), parse(docId, to, 'newPath')))
   handle(IPC.artifactPreviewUrl, (e, id: unknown) => c.artifactPreviewUrl(e.sender.id, parse(docId, id, 'id')))
+  // agent 操控（TK-356）
+  const agentDecision = z.object({ approve: z.boolean(), note: z.string().max(2000).optional(), grant: z.boolean().optional() })
+  handle(IPC.agentRequestList, (e) => c.agentControlOf(e.sender.id).list())
+  handle(IPC.agentRequestDecide, (e, id: unknown, d: unknown) => c.agentControlOf(e.sender.id).decide(parse(z.string().regex(/^C-\d+$/), id, 'id'), parse(agentDecision, d, 'decision')))
+  handle(IPC.agentGrantList, (e) => c.agentControlOf(e.sender.id).grants())
+  handle(IPC.agentGrantRevoke, (e, s: unknown, t: unknown) => {
+    c.agentControlOf(e.sender.id).revokeGrant(parse(z.string().min(1).max(200), s, 'session'), parse(z.string().min(1).max(200), t, 'tool'))
+  })
   handle(IPC.sendToRoadmap, (e, p: unknown, t: unknown, a: unknown) =>
     c.sendToRoadmap(e.sender.id, parse(z.string().regex(/^P-\d+$/).optional(), p ?? undefined, 'phase'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )

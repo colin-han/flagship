@@ -134,6 +134,10 @@ export const IPC = {
   artifactPin: 'flagship:artifactPin',
   artifactRename: 'flagship:artifactRename',
   artifactPreviewUrl: 'flagship:artifactPreviewUrl',
+  agentRequestList: 'flagship:agentRequestList',
+  agentRequestDecide: 'flagship:agentRequestDecide',
+  agentGrantList: 'flagship:agentGrantList',
+  agentGrantRevoke: 'flagship:agentGrantRevoke',
   remoteSetRelay: 'flagship:remoteSetRelay',
   remoteSetAdminToken: 'flagship:remoteSetAdminToken',
   remotePair: 'flagship:remotePair',
@@ -194,6 +198,8 @@ export const IPC_PUSH = {
   networkState: 'flagship:push:networkState',
   /** Artifact 列表 / 内容 / 讨论变化（TK-339）：列表与打开的预览刷新 */
   artifactsChanged: 'flagship:push:artifactsChanged',
+  /** agent 操控（TK-356）：本项目的待确认请求 / 授权有变化 */
+  agentRequestsChanged: 'flagship:push:agentRequestsChanged',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',

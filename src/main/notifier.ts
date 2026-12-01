@@ -1,5 +1,6 @@
 import type { FlagshipEvent } from '../shared/types'
 import { WATCHDOG_PREFIX } from './watchdog'
+import { AGENT_CONFIRM_PREFIX, AGENT_NOTIFY_REF_PREFIX } from '../shared/agentControl'
 
 /** 一条待发的系统通知。ref 是点击后在详情抽屉打开的对象：讨论 D-n、任务 TK-n 或 `session:<会话名>`。 */
 export interface NotificationCandidate {
@@ -26,6 +27,11 @@ export function classifyEvent(e: FlagshipEvent, projectName: string, sessionName
     case 'merge_result': {
       if (!e.ref || !e.text.includes('被驳回')) return undefined
       return { key: `merge:${e.ref}`, title: `${projectName}：合并失败`, body: e.text, ref: e.ref }
+    }
+    case 'agent_request': {
+      // agent 操控（TK-356）：等用户确认的请求（免确认执行的不通知）；点击打开项目窗口，弹窗自动出现
+      if (!e.ref || !e.text.startsWith(AGENT_CONFIRM_PREFIX)) return undefined
+      return { key: `agent:${e.ref}`, title: `${projectName}：agent 请求确认（${e.ref}）`, body: e.text.slice(AGENT_CONFIRM_PREFIX.length), ref: `${AGENT_NOTIFY_REF_PREFIX}${e.ref}` }
     }
     case 'session_env_mismatch':
       return e.ref ? sessionCandidate(e.ref, projectName, `环境自检不一致：${e.text}`) : undefined

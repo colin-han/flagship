@@ -21,6 +21,8 @@ import { PtyHub } from './session/ptyHub'
 import { Notifier } from './notifier'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings } from './settings'
 import { probeLocalMcp } from './controller/mcpProbe'
+import { sessionUpdateDeps } from './controller/agentControlOps'
+import type { AgentControlService } from './agentControl/agentControlService'
 import { SmartNetworkService } from './controller/smartNetwork'
 
 import { DEFAULT_WATCHDOG, Watchdog } from './watchdog'
@@ -489,6 +491,8 @@ export class AppController {
     return {
       project: ctx.cfg,
       artifacts: ctx.artifacts,
+      agentControl: ctx.agentControl,
+      sessionUpdate: sessionUpdateDeps(ctx, this.workers),
       session,
       sessionNames: ctx.sessionNames,
       board: ctx.board,
@@ -663,6 +667,10 @@ export class AppController {
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
   sendToArtifact(...a: Parameters<UserInputService['sendToArtifact']>): ReturnType<UserInputService['sendToArtifact']> { return this.userInput.sendToArtifact(...a) }
+  /** agent 操控（TK-356）：本窗口项目的确认框架 */
+  agentControlOf(windowId: WindowId): AgentControlService {
+    return this.requireBound(windowId).agentControl
+  }
   /** Artifact（TK-339）：本窗口项目的服务；没配置 Artifact 目录时 list 返回 null */
   artifactsOf(windowId: WindowId): ArtifactService {
     return this.requireBound(windowId).artifacts
