@@ -82,7 +82,7 @@ describe('release.sh：同步 develop 与推送', () => {
   )
 
   it(
-    '集成目录不干净 + 远端 main 分叉：develop 不变并提示；推送被拒、不强推、退出码 3，本地发布保留，tag 不推',
+    '集成目录不干净 + fetch 之后远端 main 又被别人更新（竞态）：develop 不变并提示；推送被拒、不强推、退出码 3，本地发布保留，tag 不推',
     () => {
       env = createReleaseEnv({ withRemote: true })
       env.git(env.repo, 'push', '-q', 'origin', 'main:main')
@@ -93,11 +93,11 @@ describe('release.sh：同步 develop 与推送', () => {
       writeFileSync(join(other, 'theirs.txt'), 't\n')
       env.git(other, 'add', 'theirs.txt')
       env.git(other, 'commit', '-q', '-m', 'theirs')
-      env.git(other, 'push', '-q', 'origin', 'main')
       const remoteBefore = env.remoteSha('refs/heads/main')
       writeFileSync(join(env.repo, 'dirty.txt'), 'x\n')
       const developBefore = env.sha('develop')
-      const r = env.release()
+      // 发布已 fetch 过之后（检查阶段）别人才推送：模拟 fetch 与 push 之间的竞态
+      const r = env.release([], { RELEASE_CHECK_COMMANDS: `git -C "${other}" push -q origin main` })
       expect(r.code).toBe(3)
       // develop：目录不干净，两步都不动
       expect(marker(r.out, 'FLAGSHIP_DEVELOP_SYNC')).toBe('unsynced')
@@ -108,7 +108,8 @@ describe('release.sh：同步 develop 与推送', () => {
       expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).toContain('不会强推')
       expect(r.err).toContain('本地发布成功，推送失败')
       expect(r.err).toContain('重试')
-      expect(env.remoteSha('refs/heads/main')).toBe(remoteBefore)
+      expect(env.remoteSha('refs/heads/main')).not.toBe(remoteBefore)
+      expect(env.remoteSha('refs/heads/main')).toBe(env.git(other, 'rev-parse', 'HEAD'))
       expect(env.remoteHas('refs/tags/v0.1.1')).toBe(false)
       // 本地发布已完成
       expect(marker(r.out, 'FLAGSHIP_RELEASED')).toBe('0.1.1')
@@ -177,7 +178,7 @@ describe('release.sh：同步 develop 与推送', () => {
   )
 
   it(
-    '一个远端 main 已被别人更新：该远端失败、另一个仍推送成功；退出码 3，REASON 指明远端，REMOTES 逐个列出，并逐个远端提示重试',
+    '一个远端 main 在 fetch 之后被别人更新（竞态）：该远端失败、另一个仍推送成功；退出码 3，REASON 指明远端，REMOTES 逐个列出，并逐个远端提示重试',
     () => {
       env = createReleaseEnv({ withRemote: true, secondRemote: true })
       // 先让两个远端都有 main，再让 github 被别人更新
@@ -190,16 +191,16 @@ describe('release.sh：同步 develop 与推送', () => {
       writeFileSync(join(other, 'theirs.txt'), 't\n')
       env.git(other, 'add', 'theirs.txt')
       env.git(other, 'commit', '-q', '-m', 'theirs')
-      env.git(other, 'push', '-q', 'origin', 'main')
       const githubBefore = env.remote2Sha('refs/heads/main')
-      const r = env.release()
+      const r = env.release([], { RELEASE_CHECK_COMMANDS: `git -C "${other}" push -q origin main` })
       expect(r.code).toBe(3)
       expect(marker(r.out, 'FLAGSHIP_PUSH')).toBe('failed')
       expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).toMatch(/^github：.*不会强推/)
       expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).not.toContain('origin')
       expect(marker(r.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('github:failed,origin:pushed')
-      // github 未被改动、没收到 tag；origin 正常收到
-      expect(env.remote2Sha('refs/heads/main')).toBe(githubBefore)
+      // github 保持别人推上去的版本、没收到 tag；origin 正常收到
+      expect(env.remote2Sha('refs/heads/main')).not.toBe(githubBefore)
+      expect(env.remote2Sha('refs/heads/main')).toBe(env.git(other, 'rev-parse', 'HEAD'))
       expect(env.remote2Has('refs/tags/v0.1.1')).toBe(false)
       expect(env.remoteSha('refs/heads/main')).toBe(env.sha('main'))
       expect(env.remoteHas('refs/tags/v0.1.1')).toBe(true)
@@ -362,6 +363,148 @@ describe('release.sh：验证标记（TK-228）', () => {
       expect(existsSync(marker)).toBe(true)
       expect(readFileSync(marker, 'utf8')).toContain('release.sh')
       expect(execFileSync('ls', [dir], { encoding: 'utf8' }).trim().split('\n')).toHaveLength(20)
+    },
+    T
+  )
+})
+
+describe('release.sh：发布前同步远端并重算版本号（TK-346）', () => {
+  /** 在 remote 上由「别人」另外发布：克隆、提交一个文件、把 package.json 版本改成 version、打 tag v<version>，推回 main 与 tag */
+  const otherRelease = (e: ReleaseEnv, remote: string, version: string, file = 'theirs.txt', content = 't\n'): string => {
+    const other = join(e.root, `other-${version}`)
+    e.git(e.root, 'clone', '-q', remote, other)
+    e.git(other, 'config', 'user.email', 'o@o')
+    e.git(other, 'config', 'user.name', 'o')
+    writeFileSync(join(other, file), content)
+    writeFileSync(join(other, 'package.json'), `{\n  "name": "x",\n  "version": "${version}"\n}\n`)
+    e.git(other, 'add', '-A')
+    e.git(other, 'commit', '-q', '-m', `release ${version}`)
+    e.git(other, 'tag', '-a', `v${version}`, '-m', `v${version}`)
+    e.git(other, 'push', '-q', 'origin', 'main', `v${version}`)
+    return e.git(other, 'rev-parse', 'HEAD')
+  }
+
+  it(
+    '远端 main 领先且带更高 tag：合入它，版本 = 各远端最大版本 + 1，所有远端推送成功（快进）',
+    () => {
+      env = createReleaseEnv({ withRemote: true, secondRemote: true })
+      // 两个远端都有本地 main（0.1.0）；github 上别处发布了 0.1.2（本地没有该 tag 也没有该提交）
+      env.git(env.repo, 'push', '-q', 'origin', 'main:main')
+      env.git(env.repo, 'push', '-q', 'github', 'main:main')
+      const theirs = otherRelease(env, env.remote2, '0.1.2')
+      const r = env.release()
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('合入 github/main')
+      expect(marker(r.out, 'FLAGSHIP_RELEASED')).toBe('0.1.3')
+      expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.1.3"')
+      // 远端提交与 develop 的改动都在 main 里
+      expect(spawnSync('git', ['merge-base', '--is-ancestor', theirs, 'main'], { cwd: env.repo }).status).toBe(0)
+      expect(env.git(env.repo, 'show', 'main:theirs.txt')).toBe('t')
+      expect(env.git(env.repo, 'show', 'main:feature.txt')).toBe('feat')
+      // 两个远端都快进到新 main，tag 都推送
+      expect(marker(r.out, 'FLAGSHIP_PUSH')).toBe('pushed')
+      expect(env.remoteSha('refs/heads/main')).toBe(env.sha('main'))
+      expect(env.remote2Sha('refs/heads/main')).toBe(env.sha('main'))
+      expect(env.remoteHas('refs/tags/v0.1.3')).toBe(true)
+      expect(env.remote2Has('refs/tags/v0.1.3')).toBe(true)
+      expect(env.sha('develop')).toBe(env.sha('main'))
+    },
+    T
+  )
+
+  it(
+    '版本基准取各来源最大值：远端只有 tag 更高（main 的 package.json 较低）时也不撞 tag；显式版本必须大于基准',
+    () => {
+      env = createReleaseEnv({ withRemote: true })
+      env.git(env.repo, 'push', '-q', 'origin', 'main:main')
+      // 远端多一个更高的 tag（指向远端 main），package.json 仍是 0.1.0
+      env.git(env.repo, 'tag', 'v0.4.0', 'main')
+      env.git(env.repo, 'push', '-q', 'origin', 'refs/tags/v0.4.0')
+      env.git(env.repo, 'tag', '-d', 'v0.4.0')
+      const low = env.release(['0.3.0', '--dry-run'])
+      expect(low.code).not.toBe(0)
+      expect(low.err).toContain('必须大于当前最大版本 0.4.0')
+      const r = env.release(['minor', '--dry-run'])
+      expect(r.code).toBe(0)
+      expect(marker(r.out, 'FLAGSHIP_DRY_RUN')).toBe('0.5.0')
+    },
+    T
+  )
+
+  it(
+    '本地与远端有同名但指向不同的旧 tag：不因 clobber 导致 fetch 失败，版本仍按两边最大值算',
+    () => {
+      env = createReleaseEnv({ withRemote: true })
+      env.git(env.repo, 'push', '-q', 'origin', 'main:main')
+      // 远端 v0.2.0 指向 main；本地 v0.2.0 指向 develop（同名异指）
+      env.git(env.repo, 'tag', 'v0.2.0', 'main')
+      env.git(env.repo, 'push', '-q', 'origin', 'refs/tags/v0.2.0')
+      env.git(env.repo, 'tag', '-d', 'v0.2.0')
+      env.git(env.repo, 'tag', 'v0.2.0', 'develop')
+      const r = env.release(['--dry-run'])
+      expect(r.code).toBe(0)
+      expect(marker(r.out, 'FLAGSHIP_DRY_RUN')).toBe('0.2.1')
+      expect(env.sha('refs/tags/v0.2.0^{commit}')).toBe(env.sha('develop'))
+    },
+    T
+  )
+
+  it(
+    '合入远端有冲突：失败退出、main / develop / tag 都不动，提示先在 develop 上解决',
+    () => {
+      env = createReleaseEnv({ withRemote: true })
+      env.git(env.repo, 'push', '-q', 'origin', 'main:main')
+      // 别人在远端改了 feature.txt；develop 里 feature.txt 也不同 → develop 与远端 main 冲突
+      otherRelease(env, env.remote, '0.1.2', 'feature.txt', 'their version\n')
+      const mainBefore = env.sha('main')
+      const developBefore = env.sha('develop')
+      const r = env.release()
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain('冲突')
+      expect(r.err).toContain('feature.txt')
+      expect(r.err).toContain('先在 develop 上解决')
+      expect(env.sha('main')).toBe(mainBefore)
+      expect(env.sha('develop')).toBe(developBefore)
+      expect(env.git(env.repo, 'tag', '--list', 'v0.1.3')).toBe('')
+      expect(env.remoteHas('refs/tags/v0.1.3')).toBe(false)
+    },
+    T
+  )
+
+  it(
+    'fetch 失败（远端不可达）：报错退出，不跳过该远端；--no-push 则不碰远端',
+    () => {
+      env = createReleaseEnv({ withRemote: true })
+      env.git(env.repo, 'remote', 'set-url', 'origin', join(env.root, 'no-such-remote.git'))
+      const mainBefore = env.sha('main')
+      const r = env.release()
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain('fetch origin 失败')
+      expect(env.sha('main')).toBe(mainBefore)
+      expect(env.git(env.repo, 'tag', '--list', 'v0.1.1')).toBe('')
+      const np = env.release(['--no-push'])
+      expect(np.code).toBe(0)
+      expect(marker(np.out, 'FLAGSHIP_RELEASED')).toBe('0.1.1')
+    },
+    T
+  )
+
+  it(
+    '--dry-run：只算版本并试合并，不改 main / develop / tag / 分支',
+    () => {
+      env = createReleaseEnv({ withRemote: true })
+      env.git(env.repo, 'push', '-q', 'origin', 'main:main')
+      otherRelease(env, env.remote, '0.1.2')
+      const mainBefore = env.sha('main')
+      const developBefore = env.sha('develop')
+      const r = env.release(['--dry-run'])
+      expect(r.code).toBe(0)
+      expect(marker(r.out, 'FLAGSHIP_DRY_RUN')).toBe('0.1.3')
+      expect(env.sha('main')).toBe(mainBefore)
+      expect(env.sha('develop')).toBe(developBefore)
+      expect(env.git(env.repo, 'branch', '--list', 'release/*')).toBe('')
+      expect(env.git(env.repo, 'tag', '--list', 'v0.1.3')).toBe('')
+      expect(env.git(env.repo, 'status', '--porcelain')).toBe('')
     },
     T
   )
