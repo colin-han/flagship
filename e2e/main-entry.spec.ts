@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { waitForStableBox } from './helpers/layout'
 
 /**
  * 主入口流程（TK-187）：发送消息、@ 指名、防发错确认框（Enter / Esc）、⌃数字 切换项目。
@@ -222,15 +223,14 @@ test('@ 标签：退格整体删除；手打 @W-1 也能识别并显示为 @显�
 
 /** 取 .event-head 与分诊转发标记的右边界（TK-241）。 */
 async function headEdges(bubble: Locator): Promise<{ headRight: number; badgeRight: number; badgeLeft: number; others: { name: string; right: number }[] }> {
-  const head = await bubble.locator('.event-head').boundingBox()
-  const badge = await bubble.locator('.event-head .route-badges, .event-head .route-badge.pending').first().boundingBox()
-  if (!head || !badge) throw new Error('找不到 .event-head 或路由标记')
+  const head = await waitForStableBox(bubble.locator('.event-head'))
+  const badge = await waitForStableBox(bubble.locator('.event-head .route-badges, .event-head .route-badge.pending').first())
   const others: { name: string; right: number }[] = []
   for (const sel of ['.reply-count', '.reply-btn', '.target-badge']) {
     const loc = bubble.locator(`.event-head ${sel}`)
     if ((await loc.count()) === 0) continue
-    const box = await loc.first().boundingBox()
-    if (box) others.push({ name: sel, right: box.x + box.width })
+    const box = await waitForStableBox(loc.first())
+    others.push({ name: sel, right: box.x + box.width })
   }
   return { headRight: head.x + head.width, badgeRight: badge.x + badge.width, badgeLeft: badge.x, others }
 }
@@ -299,9 +299,9 @@ test('分诊转发标记固定靠最右（TK-241）：分诊中 / 已转发 / @ 
   const other = window.locator('.event:not(.ev-user)').filter({ has: window.locator('[data-testid="reply-btn"]') }).first()
   if ((await other.count()) > 0) {
     await other.hover()
-    const head = await other.locator('.event-head').boundingBox()
-    const btn = await other.locator('[data-testid="reply-btn"]').boundingBox()
-    if (head && btn) expect(Math.abs(head.x + head.width - (btn.x + btn.width))).toBeLessThanOrEqual(2)
+    const head = await waitForStableBox(other.locator('.event-head'))
+    const btn = await waitForStableBox(other.locator('[data-testid="reply-btn"]'))
+    expect(Math.abs(head.x + head.width - (btn.x + btn.width))).toBeLessThanOrEqual(2)
   }
 })
 
