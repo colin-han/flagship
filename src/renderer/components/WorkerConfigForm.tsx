@@ -8,6 +8,7 @@ import { DEFAULT_RUN_MODE, inferTier, modeRangesText, RUN_MODE_LABEL, TIER_LABEL
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
 import type { ModelSlot } from '@shared/modelProfiles'
 import { useNetworkState } from '../useNetworkState'
+import { modelDefaultsOf } from '../sessionProvider'
 import { effectiveProfileName, resolveSessionRuntime, SLOT_LABEL, slotTierLabel, USE_DEFAULT } from '@shared/modelProfiles'
 import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
 
@@ -74,7 +75,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   // 智能 Profile（TK-333）：按主进程当前确认的网络解析；未确认时「当前生效」显示等待网络确认
   const smartProfiles = useStore((s) => s.settings?.settings.smartProfiles)
   const net = useNetworkState()
-  const modelDefaults = { profile: defaultProfile, provider: defaultProvider, smart: { profiles: smartProfiles ?? {}, confirmed: Object.fromEntries(Object.entries(net?.confirmed ?? {}).map(([k, c]) => [k, c.staticProfile])) } }
+  const modelDefaults = modelDefaultsOf({ defaultProfile, defaultProvider, smartProfiles, net })
   const resolvedProfile = effectiveProfileName(projectProfile, modelDefaults)
   const profileOk = resolvedProfile !== undefined && (profileNames.includes(resolvedProfile) || Object.hasOwn(smartProfiles ?? {}, resolvedProfile))
   const init = modelChoiceOf(initial.model, recentModels)

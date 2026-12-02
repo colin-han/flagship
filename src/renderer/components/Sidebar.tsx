@@ -7,6 +7,9 @@ import { isProjectHibernated } from '@shared/hibernate'
 import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
+import { effectiveProviderOf, modelDefaultsOf, type ProviderContext } from '../sessionProvider'
+import { useNetworkState } from '../useNetworkState'
+import { defaultModelOf } from '../settingsLogic'
 import { ProjectIconView } from './ProjectIconView'
 import { NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleMonitors, monitorClickTarget, monitorDotClass, monitorRolesOf, monitorState, type MonitorStateKey } from '../monitorLogic'
@@ -138,7 +141,8 @@ function RestartProgressBar(): React.JSX.Element | null {
   )
 }
 
-function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void }): React.JSX.Element {
+/** modelProvider 为生效值（TK-376）：绑定槽位时已按项目 Profile 解析，未确认网络时为 undefined（不显示标签）。 */
+function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void; modelProvider: string | undefined }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
   const openDetail = useStore((s) => s.openDetail)
@@ -147,7 +151,6 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
   const ctx = contextView(session)
-  const modelProvider = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.modelProvider)
   const customProfiles = useStore((s) => s.settings?.settings.modelProviders)
   // worker 的档位（D-32）：手动设置优先，否则按模型推断；选择器只返回原始值，避免每次渲染产生新对象
   const runMode = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
@@ -426,8 +429,26 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
 }
 
 function SessionGroups({ slug, sessions: all }: { slug: string; sessions: SessionRuntime[] }): React.JSX.Element {
-  const monitorRoles = monitorRolesOf(useStore((st) => st.projects.find((p) => p.slug === slug)))
+  const project = useStore((st) => st.projects.find((p) => p.slug === slug))
+  const monitorRoles = monitorRolesOf(project)
   const sessions = all.filter((s) => !monitorRoles.has(s.role))
+  const settings = useStore((st) => st.settings)
+  const net = useNetworkState()
+  // 各会话实际生效的 modelProvider（TK-376）：绑定槽位时按项目引用的 Profile 解析，不用会话自身的旧值
+  const providerOf = useMemo(() => {
+    const ctx: ProviderContext = {
+      projectProfile: project?.modelProfile,
+      profiles: settings?.settings.modelProfiles,
+      builtinProviders: settings?.builtinProfiles,
+      customProviders: settings?.settings.modelProviders,
+      defaultModel: defaultModelOf(settings ?? null),
+      defaults: modelDefaultsOf({ defaultProfile: settings?.settings.defaultModelProfile, defaultProvider: settings?.settings.defaultModelProvider, smartProfiles: settings?.settings.smartProfiles, net })
+    }
+    return (role: string): string | undefined => {
+      const cfg = sessionConfigOf(project, role)
+      return cfg ? effectiveProviderOf(cfg, ctx) : undefined
+    }
+  }, [project, settings, net])
   const openDetail = useStore((st) => st.openDetail)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -450,7 +471,7 @@ function SessionGroups({ slug, sessions: all }: { slug: string; sessions: Sessio
         groups[g].length === 0 && groupAddRef(g) === undefined ? null : (
           <div key={g} className="session-group">
             <GroupHeader group={g} sessions={groups[g]} collapsed={current.collapsed[g]} onToggle={() => toggle(g)} onMenu={(a) => setGroupMenu({ group: g, ...a })} onAdd={groupAddRef(g) === undefined ? undefined : () => openDetail(NEW_WORKER_REF)} />
-            {current.collapsed[g] ? null : groups[g].map((s) => <SessionRow key={s.name} session={s} menuOpen={menu?.session.name === s.name} onMenu={setMenu} />)}
+            {current.collapsed[g] ? null : groups[g].map((s) => <SessionRow key={s.name} session={s} menuOpen={menu?.session.name === s.name} onMenu={setMenu} modelProvider={providerOf(s.role)} />)}
           </div>
         )
       )}
