@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { archivePreviewSummary, type ArchivePreview } from '../../shared/projectArchive'
 import type { AgentOp, JsonValue } from '../../shared/agentControl'
 import type { WorkerTier } from '../../shared/dispatchRules'
 import { defaultSlotOfRole } from '../../shared/workerIdentity'
@@ -104,6 +105,8 @@ export interface MiscDeps {
   isClosedOrArchived: () => { closed: boolean; archived: boolean }
   closeProject: () => Promise<void>
   setArchived: (archived: boolean) => Promise<void>
+  /** 归档预检（D-69）：确认弹窗里展示 worktree 数、会被丢弃的未提交改动、预计释放空间；缺省不展示 */
+  archivePreview?: () => Promise<ArchivePreview>
   // 重启
   roster: () => string[]
   restartAll: (opts: { fresh?: boolean; onlyIdle?: boolean }, actor: string) => Promise<string>
@@ -211,11 +214,14 @@ export function planProjectClose(deps: MiscDeps): AgentOp[] {
   return [{ target: p.slug, targetLabel: `项目 ${p.name}`, field: 'state', fieldLabel: '运行状态', before: '已打开', after: '已关闭（停止全部会话，数据保留，可重新打开）；你自己的会话也会停止，不会收到结果通知', warn: true }]
 }
 
-export function planProjectArchive(deps: MiscDeps, archived: boolean): AgentOp[] {
+export async function planProjectArchive(deps: MiscDeps, archived: boolean): Promise<AgentOp[]> {
   const st = deps.isClosedOrArchived()
   if (st.archived === archived) throw new Error(archived ? '项目已经归档' : '项目没有归档')
   const p = deps.project()
-  return [{ target: p.slug, targetLabel: `项目 ${p.name}`, field: 'archived', fieldLabel: '归档', before: st.archived ? '已归档' : '未归档', after: archived ? '已归档（先关闭项目，停止全部会话；你自己的会话也会停止）' : '未归档', warn: archived }]
+  // D-69：归档会删除全部 worktree（未提交改动丢弃）、打包数据目录；预检失败（如空间不足）直接拒绝提交
+  const preview = archived && deps.archivePreview ? archivePreviewSummary(await deps.archivePreview()) : undefined
+  const after = archived ? `已归档（先关闭项目，停止全部会话；你自己的会话也会停止）${preview ? `：${preview}` : ''}` : '未归档（解包数据、按原分支重建 worktree；不自动打开）'
+  return [{ target: p.slug, targetLabel: `项目 ${p.name}`, field: 'archived', fieldLabel: '归档', before: st.archived ? '已归档' : '未归档', after, warn: archived }]
 }
 
 export function planRestartAll(deps: MiscDeps, opts: { fresh?: boolean; onlyIdle?: boolean }): AgentOp[] {

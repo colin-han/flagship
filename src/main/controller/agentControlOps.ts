@@ -112,6 +112,7 @@ export function buildAgentWriteDeps(ctx: ProjectContext, h: AgentWriteHost): Age
       closeProject: async () => {
         await h.lifecycle.stopProjectAndClose(undefined, ctx.cfg.slug, { skipConfirm: true })
       },
+      archivePreview: () => h.lifecycle.archivePreview(ctx.cfg.slug),
       setArchived: async (archived) => {
         await h.lifecycle.setProjectArchived(undefined, ctx.cfg.slug, archived, { skipConfirm: true })
       },

@@ -8,6 +8,7 @@ import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummar
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
+import type { ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArtifactContent, ArtifactDirCheck, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
@@ -51,6 +52,12 @@ export interface FlagshipApi {
   openNewProjectWindow(): Promise<void>
   /** 归档（先关闭）/ 取消归档 */
   setProjectArchived(slug: string, archived: boolean): Promise<ProjectCloseResult>
+  /** 归档预检（D-69，只读）：worktree、未提交改动、大小、压缩包位置；空间不足时报错 */
+  archivePreview(slug: string): Promise<ArchivePreview>
+  /** 归档（D-69）：关闭项目、打包数据目录、删除 worktree；cancelled = 有忙碌会话时用户取消 */
+  archiveProject(slug: string): Promise<ArchiveResult | { cancelled: true }>
+  /** 恢复已归档的项目（D-69）：解包数据、重建 worktree；不打开项目 */
+  unarchiveProject(slug: string): Promise<UnarchiveResult>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */
   deleteProject(slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult>
   /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */
@@ -396,6 +403,8 @@ export interface FlagshipApi {
   onProjectClosed(cb: (slug: string) => void): Unsubscribe
   /** 项目列表变化（TK-209）：重新拉取 listProjects */
   onProjectsChanged(cb: () => void): Unsubscribe
+  /** 归档 / 恢复进度（D-69） */
+  onArchiveProgress(cb: (p: ArchiveProgress) => void): Unsubscribe
   /** 跨项目总览有变化（TK-211） */
   onOverviewChanged(cb: () => void): Unsubscribe
 }
