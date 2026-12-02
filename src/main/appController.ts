@@ -950,6 +950,9 @@ export class AppController {
   stopProjectAndClose(...a: Parameters<ProjectLifecycleService['stopProjectAndClose']>): ReturnType<ProjectLifecycleService['stopProjectAndClose']> { return this.lifecycle.stopProjectAndClose(...a) }
   reopenProject(...a: Parameters<ProjectLifecycleService['reopenProject']>): ReturnType<ProjectLifecycleService['reopenProject']> { return this.lifecycle.reopenProject(...a) }
   startInBackground(...a: Parameters<ProjectLifecycleService['startInBackground']>): ReturnType<ProjectLifecycleService['startInBackground']> { return this.lifecycle.startInBackground(...a) }
+  archivePreview(...a: Parameters<ProjectLifecycleService['archivePreview']>): ReturnType<ProjectLifecycleService['archivePreview']> { return this.lifecycle.archivePreview(...a) }
+  archiveProject(...a: Parameters<ProjectLifecycleService['archiveProject']>): ReturnType<ProjectLifecycleService['archiveProject']> { return this.lifecycle.archiveProject(...a) }
+  unarchiveProject(...a: Parameters<ProjectLifecycleService['unarchiveProject']>): ReturnType<ProjectLifecycleService['unarchiveProject']> { return this.lifecycle.unarchiveProject(...a) }
   setProjectArchived(...a: Parameters<ProjectLifecycleService['setProjectArchived']>): ReturnType<ProjectLifecycleService['setProjectArchived']> { return this.lifecycle.setProjectArchived(...a) }
   deleteProject(...a: Parameters<ProjectLifecycleService['deleteProject']>): ReturnType<ProjectLifecycleService['deleteProject']> { return this.lifecycle.deleteProject(...a) }
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }

@@ -244,13 +244,13 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
   server.registerTool(
     PROJECT_ARCHIVE_TOOL,
     {
-      description: `归档 / 取消归档本项目（R2，始终逐次确认）：归档会先关闭项目（你自己的会话也会停止）。${COMMON}archived 缺省 true。`,
+      description: `归档 / 取消归档本项目（R2，始终逐次确认）：归档会先关闭项目（你自己的会话也会停止），再打包项目数据、删除全部 worktree（未提交改动丢弃）以释放磁盘空间，可恢复（D-69）；确认弹窗会展示预检结果。${COMMON}archived 缺省 true。`,
       inputSchema: { archived: z.boolean().optional(), reason: reasonParam, project: projectParam }
     },
     ({ archived, reason, project }) =>
       guarded(async () => {
         assertAgentWriter(ctx, project)
-        return submit(PROJECT_ARCHIVE_TOOL, 'R2', planProjectArchive(need().misc, archived ?? true), reason)
+        return submit(PROJECT_ARCHIVE_TOOL, 'R2', await planProjectArchive(need().misc, archived ?? true), reason)
       })
   )
 

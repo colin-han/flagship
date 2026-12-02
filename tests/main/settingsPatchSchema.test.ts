@@ -33,6 +33,7 @@ const UI_PATCHES = {
   disabledSessionPlugins: ['foo@bar'],
   preventIdleSleep: true,
   runMode: 'poor',
+  archiveDir: '/Volumes/backup/flagship-archives',
   sleepGuardNotBeforeHours: 2,
   defaultModel: 'opus',
   recentCustomModels: ['glm-4.7', 'claude-opus-4-5'],

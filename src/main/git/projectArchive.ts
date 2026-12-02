@@ -168,7 +168,11 @@ interface ScannedWorktree {
 
 /** 逐个检查会话的 worktree：必须是该仓库登记的非主 worktree 才算存在（主仓库目录绝不纳入）。 */
 async function scanWorktrees(cfg: ProjectConfig): Promise<ScannedWorktree[]> {
-  const entries = await listWorktrees(cfg.repoPath)
+  // 主仓库已不可用（被移走 / 删除）时没有可删的 worktree：照常归档数据
+  const entries = await listWorktrees(cfg.repoPath).catch((e: unknown) => {
+    console.warn(`[归档] 读取 ${cfg.repoPath} 的 worktree 列表失败，跳过 worktree：${errText(e)}`)
+    return [] as WorktreeEntry[]
+  })
   const mainDir = entries[0]?.dir
   const repoReal = await realpathOr(cfg.repoPath)
   const out: ScannedWorktree[] = []
@@ -463,8 +467,11 @@ export async function restoreProjectData(cfg: ProjectConfig, ops: RestoreOps): P
     }
 
     progress('restoring-worktrees')
-    await git(cfg.repoPath, ['worktree', 'prune']).catch(() => undefined)
-    const registered = await listWorktrees(cfg.repoPath)
+    let registered: WorktreeEntry[] = []
+    if (manifest.worktrees.length > 0) {
+      await git(cfg.repoPath, ['worktree', 'prune']).catch(() => undefined)
+      registered = await listWorktrees(cfg.repoPath).catch(() => [])
+    }
     const results: UnarchiveWorktreeResult[] = []
     for (const w of manifest.worktrees) {
       progress('restoring-worktrees', w.path)

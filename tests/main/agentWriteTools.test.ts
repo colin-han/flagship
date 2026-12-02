@@ -123,6 +123,16 @@ function make(): Env {
       },
       isClosedOrArchived: () => ({ closed: cfg.closed, archived: cfg.archived }),
       closeProject: async () => void calls.push('closeProject'),
+      archivePreview: async () => ({
+        slug: 'alpha',
+        name: 'Alpha',
+        worktrees: [{ role: 'worker-1', session: 'alpha-worker-1', label: 'W-1（W-H-1）', path: '/w/worker-1', exists: true, branch: 'task/x', dirtyFiles: 3, bytes: 2 * 1024 ** 3 }],
+        dataBytes: 1024 ** 2,
+        estimatedArchiveBytes: 1024 ** 2,
+        estimatedFreedBytes: 2 * 1024 ** 3,
+        archivePath: '/data/archives/alpha-x.tar.gz',
+        freeBytes: 1024 ** 4
+      }),
       setArchived: async (a) => {
         calls.push(`setArchived ${a}`)
         cfg.archived = a
@@ -340,6 +350,11 @@ describe('close / archive / restart_all', () => {
     const r = await e.call('flagship_project_archive', { reason: R })
     expect((await e.decide(idOf(r.text), true)).status).toBe('approved')
     expect(e.calls).toEqual(['setArchived true'])
+    // D-69：确认弹窗的「之后」带预检摘要
+    const after = String(((await e.svc.get(idOf(r.text))) as AgentRequest).ops[0]?.after)
+    expect(after).toContain('删除 1 个 worktree')
+    expect(after).toContain('丢弃未提交改动：W-1（W-H-1） 3 个文件')
+    expect(after).toContain('预计释放 2.0 GB')
     expect((await e.call('flagship_project_archive', { reason: R })).text).toContain('已经归档')
     const un = await e.call('flagship_project_archive', { archived: false, reason: R })
     e.cfg.archived = false

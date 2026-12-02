@@ -118,3 +118,13 @@ flowchart TD
 
 1. 后端：预检、归档、恢复服务 + IPC + agent 工具改造 + 测试（1 级）；
 2. 界面：确认弹窗（预检结果）、进度、已归档项目的恢复入口与结果提示、设置页 `archiveDir`、e2e（3 级，依赖 1）。
+
+## 8. 实现（TK-371）
+
+- 核心：`src/main/git/projectArchive.ts`（`previewArchive` / `archiveProjectData` / `restoreProjectData`，打包用系统 `tar`，目录大小用 `du -sk`，剩余空间用 `statfs`；三者可注入以测试）；共享类型与文案：`src/shared/projectArchive.ts`。
+- 生命周期：`ProjectLifecycleService.archivePreview / archiveProject / unarchiveProject`，整个归档（含关闭项目）与恢复在 `windowState.serial` 内执行；`setProjectArchived` 改走新流程；打开已归档项目时先自动恢复。旧式归档（没有 `archive.json`）恢复时只清标记。
+- 归档前往事件日志写一条「项目归档」（随数据打包），恢复后再写一条「项目已从归档恢复」（重建 / 跳过的 worktree、压缩包新路径）；详细结果同时写 app 日志。
+- 主仓库不可用（`git worktree list` 失败）时跳过 worktree，只归档数据。
+- IPC：`archivePreview` / `archiveProject` / `unarchiveProject`，进度推送 `archiveProgress`（`{ slug, op, phase, item? }`）。
+- 应用设置 `archiveDir`（绝对路径）；`resolveArchiveDir` 空 = `<数据目录>/archives/`。设置页 UI 由界面任务做。
+- agent 工具 `flagship_project_archive`：确认弹窗「之后」一栏带预检摘要（`archivePreviewSummary`）；预检失败（如空间不足）时拒绝提交。

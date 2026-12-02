@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ModelSlot } from '../../src/shared/modelProfiles'
-import { loadSettings, parseSettings, sanitizeRawModelProviders, saveSettings, SETTING_EFFECTS, type ModelProviderMigration } from '../../src/main/settings'
+import { loadSettings, parseSettings, resolveArchiveDir, sanitizeRawModelProviders, saveSettings, SETTING_EFFECTS, type ModelProviderMigration } from '../../src/main/settings'
 
 let dir: string
 beforeEach(async () => {
@@ -119,6 +119,15 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ disabledSessionPlugins: 'a@b' }, f)).toThrow('disabledSessionPlugins')
   })
 
+  it('archiveDir（D-69）：绝对路径通过，相对路径 / 非字符串报错；resolveArchiveDir 空 = <数据目录>/archives', () => {
+    expect(parseSettings({ archiveDir: '/x/arch' }, f).archiveDir).toBe('/x/arch')
+    expect(() => parseSettings({ archiveDir: 'rel/dir' }, f)).toThrow('archiveDir')
+    expect(() => parseSettings({ archiveDir: 3 }, f)).toThrow('archiveDir')
+    expect(resolveArchiveDir({}, '/data')).toBe('/data/archives')
+    expect(resolveArchiveDir({ archiveDir: '  ' }, '/data')).toBe('/data/archives')
+    expect(resolveArchiveDir({ archiveDir: '/x/arch' }, '/data')).toBe('/x/arch')
+    expect(SETTING_EFFECTS['archiveDir']).toBe('immediate')
+  })
   it('runMode（TK-365）：三种取值通过，未设置为 undefined（默认模式），其它报错；立即生效', () => {
     for (const m of ['default', 'poor', 'efficiency'] as const) expect(parseSettings({ runMode: m }, f).runMode).toBe(m)
     expect(parseSettings({}, f).runMode).toBeUndefined()
