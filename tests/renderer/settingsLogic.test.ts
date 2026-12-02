@@ -313,3 +313,25 @@ describe('context 上限与价格按 Model Provider 归属（D-53）', () => {
     expect(foreignKeys({ 'glm-4.7': 1 }, null, providers)).toEqual(['glm-4.7'])
   })
 })
+
+describe('archiveDir（D-69，TK-372）', () => {
+  it('表单读出 archiveDir；留空 = 默认', () => {
+    expect(formOf(view({ archiveDir: '/Volumes/big/archives' })).archiveDir).toBe('/Volumes/big/archives')
+    expect(formOf(view()).archiveDir).toBe('')
+  })
+
+  it('设置绝对路径生成补丁；清空 → null（恢复默认）；不变不出补丁', () => {
+    const v = view({ archiveDir: '/a' })
+    const f = formOf(v)
+    expect(buildPatch(v, { ...f, archiveDir: '/b' }).patch).toEqual({ archiveDir: '/b' })
+    expect(buildPatch(v, { ...f, archiveDir: '  ' }).patch).toEqual({ archiveDir: null })
+    expect(buildPatch(v, f).patch).toEqual({})
+  })
+
+  it('相对路径报错，补丁为空', () => {
+    const v = view()
+    const r = buildPatch(v, { ...formOf(v), archiveDir: 'archives' })
+    expect(r.errors['archiveDir']).toContain('绝对路径')
+    expect(r.patch).toEqual({})
+  })
+})

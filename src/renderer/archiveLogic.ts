@@ -1,0 +1,49 @@
+import { ARCHIVE_PHASE_LABEL, formatBytes, type ArchiveInfo, type ArchiveProgress, type ArchiveResult, type ArchiveWorktreeInfo, type UnarchiveResult } from '@shared/projectArchive'
+
+/** 进度文案：`阶段 · 当前项`；当前项缺省只显示阶段。 */
+export function progressText(p: Pick<ArchiveProgress, 'phase' | 'item'>): string {
+  const phase = ARCHIVE_PHASE_LABEL[p.phase]
+  return p.item ? `${phase} · ${p.item}` : phase
+}
+
+/** 预检里的 worktree 分两组：会被删除的（目录存在）与不存在的（只在配置里，没有东西可删）。有未提交改动的排在前面，醒目标出。 */
+export function groupWorktrees(list: readonly ArchiveWorktreeInfo[]): { existing: ArchiveWorktreeInfo[]; missing: ArchiveWorktreeInfo[]; dirty: ArchiveWorktreeInfo[] } {
+  const existing = list.filter((w) => w.exists).sort((a, b) => Number(b.dirtyFiles > 0) - Number(a.dirtyFiles > 0))
+  return { existing, missing: list.filter((w) => !w.exists), dirty: existing.filter((w) => w.dirtyFiles > 0) }
+}
+
+/** worktree 的分支描述：分支名或 detached HEAD（带短提交号）。 */
+export function branchText(w: Pick<ArchiveWorktreeInfo, 'branch' | 'head'>): string {
+  if (w.branch) return w.branch
+  return w.head ? `detached HEAD ${w.head.slice(0, 7)}` : 'detached HEAD'
+}
+
+/** 归档完成的结果行（每行一条）：释放空间、压缩包、删除失败项、未能停止的会话。 */
+export function archiveResultLines(r: ArchiveResult): string[] {
+  const lines = [`释放约 ${formatBytes(r.freedBytes)}，删除 ${r.removed.length} 个 worktree`, `压缩包：${r.archivePath}`]
+  for (const f of r.failed) lines.push(`删除失败：${f.path}（${f.reason}）——数据已在压缩包里，恢复时会复用该目录`)
+  if (r.unstopped.length > 0) lines.push(`以下会话未能停止，请用 claude agents 检查：${r.unstopped.join('、')}`)
+  return lines
+}
+
+/** 恢复完成的结果行：重建 / 复用 / 跳过的 worktree（含原因与初始化失败）、保留的压缩包路径。旧式归档（没有压缩包）只说明已取消归档。 */
+export function restoreResultLines(r: UnarchiveResult): string[] {
+  if (r.restoredArchivePath === '') return ['这是旧式归档（没有压缩包），已取消归档标记']
+  const lines: string[] = []
+  const created = r.worktrees.filter((w) => w.status === 'created').length
+  const reused = r.worktrees.filter((w) => w.status === 'reused').length
+  lines.push(`重建 ${created} 个 worktree${reused > 0 ? `，复用已存在的 ${reused} 个` : ''}`)
+  for (const w of r.worktrees) {
+    if (w.status === 'skipped') lines.push(`跳过 ${w.label}（${w.path}）：${w.reason ?? '未知原因'}`)
+    if (w.setupError) lines.push(`${w.label} 的 worktree 初始化失败：${w.setupError}`)
+  }
+  lines.push(`压缩包已保留为：${r.restoredArchivePath}（可自行删除）`)
+  return lines
+}
+
+/** 已归档项目的一行描述：归档时间与释放空间。 */
+export function archiveInfoText(info: Pick<ArchiveInfo, 'archivedAt' | 'freedBytes'>): string {
+  const t = new Date(info.archivedAt)
+  const when = Number.isNaN(t.getTime()) ? info.archivedAt : t.toLocaleString()
+  return `归档于 ${when}，释放约 ${formatBytes(info.freedBytes)}`
+}

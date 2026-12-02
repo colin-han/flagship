@@ -8,7 +8,7 @@ import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummar
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
-import type { ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
+import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArtifactContent, ArtifactDirCheck, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
@@ -54,6 +54,8 @@ export interface FlagshipApi {
   setProjectArchived(slug: string, archived: boolean): Promise<ProjectCloseResult>
   /** 归档预检（D-69，只读）：worktree、未提交改动、大小、压缩包位置；空间不足时报错 */
   archivePreview(slug: string): Promise<ArchivePreview>
+  /** 已归档项目的归档记录（archive.json：归档时间、释放空间、压缩包路径…）；旧式归档（没有压缩包）为 null */
+  archiveInfo(slug: string): Promise<ArchiveInfo | null>
   /** 归档（D-69）：关闭项目、打包数据目录、删除 worktree；cancelled = 有忙碌会话时用户取消 */
   archiveProject(slug: string): Promise<ArchiveResult | { cancelled: true }>
   /** 恢复已归档的项目（D-69）：解包数据、重建 worktree；不打开项目 */

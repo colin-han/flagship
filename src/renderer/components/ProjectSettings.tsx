@@ -26,7 +26,7 @@ export function ProjectSettings(): React.JSX.Element | null {
   const sessionAction = useStore((s) => s.sessionAction)
   const allProjects = useStore((s) => s.projects)
   const closeProject = useStore((s) => s.closeProject)
-  const setProjectArchived = useStore((s) => s.setProjectArchived)
+  const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   const modelProfiles = useStore((s) => s.settings?.settings.modelProfiles)
   const staticProfileNames = Object.keys(modelProfiles ?? {})
@@ -258,13 +258,13 @@ export function ProjectSettings(): React.JSX.Element | null {
 
           {section === 'danger' ? (
             <DangerZone testId="project-danger-zone">
-              <Hint short="关闭：停止全部 agent，数据保留可重新打开。归档：关闭后在项目列表默认隐藏。" more="删除：关闭后删除看板、事件、memory、附件，需输入项目名确认。" />
+              <Hint short="关闭：停止全部 agent，数据保留可重新打开。归档：打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会丢弃），可随时恢复。" more="删除：关闭后删除看板、事件、memory、附件，需输入项目名确认。" />
               <div className="row actions">
                 <button type="button" className="btn" disabled={saving} onClick={() => void closeProject(project.slug)}>
                   关闭项目
                 </button>
-                <button type="button" className="btn" disabled={saving} onClick={() => void setProjectArchived(project.slug, true)}>
-                  归档项目
+                <button type="button" className="btn" disabled={saving} onClick={() => openArchiveDialog(project.slug, 'archive')}>
+                  归档项目…
                 </button>
                 <button type="button" className="btn danger" disabled={saving} onClick={() => openDeleteDialog(project.slug)}>
                   删除项目…

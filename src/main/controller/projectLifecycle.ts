@@ -22,7 +22,7 @@ import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
 import { APP_VERSION } from '../../shared/version'
 import { sessionLabel } from '../../shared/workerIdentity'
-import { formatBytes, type ArchivePhase, type ArchivePreview, type ArchiveResult, type UnarchiveResult } from '../../shared/projectArchive'
+import { formatBytes, type ArchiveInfo, type ArchivePhase, type ArchivePreview, type ArchiveResult, type UnarchiveResult } from '../../shared/projectArchive'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -588,6 +588,12 @@ export class ProjectLifecycleService {
 
   private archiveProgress(slug: string, op: 'archive' | 'unarchive', phase: ArchivePhase, item?: string): void {
     this.h.deps.host.broadcast(IPC_PUSH.archiveProgress, { slug, op, phase, ...(item ? { item } : {}) })
+  }
+
+  /** 已归档项目的归档记录（界面「恢复」弹窗展示用）；没有 archive.json（旧式归档）返回 null。 */
+  async archiveInfo(slug: string): Promise<ArchiveInfo | null> {
+    validateSlug(slug)
+    return (await readArchiveInfo(this.h.deps.paths.projectDir(slug))) ?? null
   }
 
   /** 归档预检（只读）：worktree、未提交改动、大小、压缩包位置与剩余空间（空间不足抛错）。 */

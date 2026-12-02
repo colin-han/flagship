@@ -1309,3 +1309,14 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 
 /* agent 操控（TK-358）：需要特别留意的改动（如 Provider base URL）红色醒目 */
 .agent-diff-warn td { color: var(--red); font-weight: 600; }
+
+/* 项目归档 / 恢复弹窗（D-69，TK-372） */
+.archive-dialog { width: 560px; }
+.archive-warn { border: 1px solid var(--red); border-radius: 6px; padding: 8px 10px; color: var(--red); background: rgba(192, 57, 43, 0.08); }
+.archive-warn ul { margin: 4px 0 0; }
+.archive-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.archive-table th, .archive-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); }
+.archive-table tr.archive-dirty td { color: var(--red); font-weight: 600; }
+.archive-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
+.archive-facts dt { color: var(--text-dim, inherit); opacity: 0.7; }
+.archive-facts dd { margin: 0; word-break: break-all; }

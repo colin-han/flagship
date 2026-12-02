@@ -40,6 +40,8 @@ export interface SettingsForm {
   selfProject: string
   releaseBranch: string
   claudePath: string
+  /** 项目归档压缩包目录（D-69）；空 = 默认 <数据目录>/archives/ */
+  archiveDir: string
   mcpPort: string
   defaultModel: string
   taskReviewIntervalMin: string
@@ -65,6 +67,7 @@ export function formOf(view: SettingsView): SettingsForm {
     selfProject: s.selfProject ?? '',
     releaseBranch: s.releaseBranch ?? '',
     claudePath: s.claudePath ?? '',
+    archiveDir: s.archiveDir ?? '',
     mcpPort: s.mcpPort === undefined ? '' : String(s.mcpPort),
     defaultModel: s.defaultModel ?? '',
     taskReviewIntervalMin: s.taskReviewIntervalMin === undefined ? '' : String(s.taskReviewIntervalMin),
@@ -112,9 +115,10 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   const plugins = [...new Set(f.disabledPlugins.split('\n').map((l) => l.trim()).filter((l) => l !== ''))]
   const badPlugin = plugins.find((p) => !PLUGIN_ID_RE.test(p))
   if (badPlugin !== undefined) errors['disabledPlugins'] = `插件名 ${badPlugin} 不合法，应为 name@marketplace`
+  if (f.archiveDir.trim() !== '' && !f.archiveDir.trim().startsWith('/') && !/^[A-Za-z]:[\\/]/.test(f.archiveDir.trim())) errors['archiveDir'] = '归档目录必须是绝对路径'
   if (Object.keys(errors).length > 0) return { patch: {}, errors }
 
-  const text = (key: 'selfProject' | 'claudePath' | 'defaultModel', v: string): void => {
+  const text = (key: 'selfProject' | 'claudePath' | 'defaultModel' | 'archiveDir', v: string): void => {
     const next = v.trim() === '' ? undefined : v.trim()
     if (next !== cur[key]) patch[key] = next ?? null
   }
@@ -131,6 +135,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   }
   text('selfProject', f.selfProject)
   text('claudePath', f.claudePath)
+  text('archiveDir', f.archiveDir)
   text('defaultModel', f.defaultModel)
   if (mcpPort !== cur.mcpPort) patch.mcpPort = mcpPort ?? null
   if (review !== cur.taskReviewIntervalMin) patch.taskReviewIntervalMin = review ?? null

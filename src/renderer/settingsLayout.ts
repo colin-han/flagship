@@ -101,6 +101,7 @@ export const ITEMS: readonly SettingItem[] = [
 
   { id: 'mcpPort', section: 'advanced', label: 'MCP 端口', hint: '修改后需重启 app，且运行中的会话需重启才能连上新端口', fields: ['mcpPort'], keys: ['mcpPort'], words: ['port'] },
   { id: 'gitAutoFetchMin', section: 'advanced', label: 'Git 自动 fetch 间隔（分钟）', hint: '0 = 关闭', fields: ['gitAutoFetchMin'], keys: ['gitAutoFetchMin'], words: ['fetch'] },
+  { id: 'archiveDir', section: 'advanced', label: '归档目录', hint: '项目归档压缩包存放的目录；留空 = 默认的 <数据目录>/archives/。已有的压缩包不会搬动', fields: ['archiveDir'], keys: ['archiveDir'], words: ['归档', '压缩包', 'archive', '磁盘', '空间'] },
   { id: 'execStats', section: 'advanced', label: '子进程创建统计', hint: '端点安全软件会检查每次 exec，可按来源查看次数并清零', fields: [], keys: ['execStats'], words: ['诊断', 'exec', '进程'] }
 ]
 

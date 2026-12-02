@@ -449,6 +449,25 @@ export function SettingsPanel(): React.JSX.Element {
                 <input value={form.gitAutoFetchMin} onChange={(e) => patchForm({ gitAutoFetchMin: e.target.value })} inputMode="numeric" placeholder={String(d.gitAutoFetchMin)} />
               </Field>
             ) : null}
+            {show('archiveDir') ? (
+              <Field id="archiveDir" effect={eff('archiveDir')} error={errors['archiveDir']}>
+                <div className="row">
+                  <input value={form.archiveDir} onChange={(e) => patchForm({ archiveDir: e.target.value })} placeholder="默认：<数据目录>/archives/" data-testid="archive-dir-input" />
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid="archive-dir-pick"
+                    onClick={() =>
+                      void window.flagship.pickDirectory().then((dir) => {
+                        if (dir !== undefined) patchForm({ archiveDir: dir })
+                      })
+                    }
+                  >
+                    选择…
+                  </button>
+                </div>
+              </Field>
+            ) : null}
             {show('execStats') ? <ExecStats /> : null}
           </SectionBlock>
         </div>
