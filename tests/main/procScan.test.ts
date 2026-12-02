@@ -42,6 +42,20 @@ describe('summarizeCommand', () => {
     expect(summarizeCommand('/bin/zsh -c source /x/s.sh')).toBe('zsh source')
     expect(summarizeCommand('/bin/bash script.sh')).toBe('bash script.sh')
   })
+  it('取值选项后面的词不当作位置参数（TK-377）：tail -n 0 -F 只显示被跟随的文件名与 -F', () => {
+    const wrap = (inner: string): string => `/bin/zsh -c source /Users/u/.claude/shell-snapshots/s.sh 2>/dev/null || true && eval '${inner}' < /dev/null && pwd -P >| /tmp/c`
+    expect(summarizeCommand('tail -n 0 -F /a/b/perf-cube.log')).toBe('tail -F perf-cube.log')
+    expect(summarizeCommand(wrap('tail -n 0 -F /a/b/perf-cube.log'))).toBe('tail -F perf-cube.log')
+    expect(summarizeCommand('tail -f app.log')).toBe('tail -f app.log')
+    expect(summarizeCommand('tail -n 20 /var/log/system.log')).toBe('tail system.log')
+    expect(summarizeCommand('less /tmp/notes.txt')).toBe('less notes.txt')
+  })
+  it('其他命令的摘要不变：sleep、curl -o 的值被跳过、yarn 子命令、node 脚本', () => {
+    expect(summarizeCommand('sleep 3600')).toBe('sleep 3600')
+    expect(summarizeCommand('curl -o out.txt https://example.com/x')).toBe('curl https://example.com/x')
+    expect(summarizeCommand('pnpm test:changed')).toBe('pnpm test:changed')
+    expect(summarizeCommand('node index.js')).toBe('node index.js')
+  })
 })
 
 describe('语言服务器类常驻进程默认排除（TK-195）', () => {
