@@ -212,6 +212,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.openNewProjectWindow, () => c.openNewProjectWindow())
   handle(IPC.closeProject, (e, slug: unknown) => c.closeProject(e.sender.id, slugArg(slug)))
   handle(IPC.archivePreview, (_e, slug: unknown) => c.archivePreview(slugArg(slug)))
+  handle(IPC.archiveInfo, (_e, slug: unknown) => c.archiveInfo(slugArg(slug)))
   handle(IPC.archiveProject, (e, slug: unknown) => c.archiveProject(e.sender.id, slugArg(slug)))
   handle(IPC.unarchiveProject, (_e, slug: unknown) => c.unarchiveProject(slugArg(slug)))
   handle(IPC.setProjectArchived, (e, slug: unknown, archived: unknown) => c.setProjectArchived(e.sender.id, slugArg(slug), parse(z.boolean(), archived, 'archived')))

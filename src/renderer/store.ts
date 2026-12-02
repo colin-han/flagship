@@ -106,6 +106,8 @@ interface UiState {
   disableDialog: string | null
   /** 删除项目对话框（TK-209）：要删除的项目 slug；null 为关闭 */
   deleteDialog: string | null
+  /** 归档 / 恢复弹窗（D-69，TK-372）：archive = 预检确认并归档，restore = 已归档项目的恢复 */
+  archiveDialog: { slug: string; mode: 'archive' | 'restore' } | null
   /** 批量重启进度（左栏显示） */
   restartProgress: RestartProgress | null
   /** 重启闸门（被输入阻塞 / 倒计时），由 main 判定、所有窗口同步 */
@@ -191,14 +193,14 @@ interface UiState {
   closeRestartDialog(): void
   openDisableDialog(role: string): void
   closeDisableDialog(): void
+  openArchiveDialog(slug: string, mode: 'archive' | 'restore'): void
+  closeArchiveDialog(): void
   openDeleteDialog(slug: string): void
   closeDeleteDialog(): void
   /** 关闭项目（TK-209）：停止会话、移出已打开项目；有忙碌会话时主进程弹窗确认 */
   closeProject(slug: string): Promise<void>
   /** 停止项目并关闭窗口（D-57）：有忙碌会话时主进程弹窗确认；本窗口随后被主进程关闭 */
   stopProjectAndClose(slug: string): Promise<void>
-  /** 归档（先关闭）/ 取消归档 */
-  setProjectArchived(slug: string, archived: boolean): Promise<void>
   closeSettings(): void
   closeProjectSettings(): void
   closeNewProject(): void
@@ -318,6 +320,7 @@ export const useStore = create<UiState>((set, get) => {
     restartDialog: null,
     disableDialog: null,
     deleteDialog: null,
+    archiveDialog: null,
     restartProgress: null,
     restartGate: { gate: IDLE_GATE },
     sleepGuard: null,
@@ -786,6 +789,12 @@ export const useStore = create<UiState>((set, get) => {
     closeRestartDialog() {
       set({ restartDialog: null })
     },
+    openArchiveDialog(slug, mode) {
+      set({ archiveDialog: { slug, mode } })
+    },
+    closeArchiveDialog() {
+      set({ archiveDialog: null })
+    },
     openDeleteDialog(slug) {
       set({ deleteDialog: slug })
     },
@@ -808,15 +817,6 @@ export const useStore = create<UiState>((set, get) => {
       } catch (e) {
         get().reportError(`停止项目失败：${errMsg(e)}`)
       }
-    },
-    async setProjectArchived(slug, archived) {
-      try {
-        const r = await window.flagship.setProjectArchived(slug, archived)
-        if (r.ok && r.failed.length > 0) get().reportError(`项目已归档，但以下会话未能停止，请用 claude agents 检查：${r.failed.join('、')}`)
-      } catch (e) {
-        get().reportError(`${archived ? '归档' : '取消归档'}项目失败：${errMsg(e)}`)
-      }
-      await get().refreshProjects()
     },
     openDisableDialog(role) {
       set({ disableDialog: role })

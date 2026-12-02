@@ -17,6 +17,7 @@ export const IPC = {
   openNewProjectWindow: 'flagship:openNewProjectWindow',
   setProjectArchived: 'flagship:setProjectArchived',
   archivePreview: 'flagship:archivePreview',
+  archiveInfo: 'flagship:archiveInfo',
   archiveProject: 'flagship:archiveProject',
   unarchiveProject: 'flagship:unarchiveProject',
   deleteProject: 'flagship:deleteProject',

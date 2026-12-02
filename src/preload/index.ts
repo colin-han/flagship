@@ -27,6 +27,7 @@ const api: FlagshipApi = {
   openNewProjectWindow: () => ipcRenderer.invoke(IPC.openNewProjectWindow),
   setProjectArchived: (slug, archived) => ipcRenderer.invoke(IPC.setProjectArchived, slug, archived),
   archivePreview: (slug) => ipcRenderer.invoke(IPC.archivePreview, slug),
+  archiveInfo: (slug) => ipcRenderer.invoke(IPC.archiveInfo, slug),
   archiveProject: (slug) => ipcRenderer.invoke(IPC.archiveProject, slug),
   unarchiveProject: (slug) => ipcRenderer.invoke(IPC.unarchiveProject, slug),
   deleteProject: (slug, confirmName, opts) => ipcRenderer.invoke(IPC.deleteProject, slug, confirmName, opts),

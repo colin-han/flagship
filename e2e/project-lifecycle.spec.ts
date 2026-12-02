@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
@@ -50,21 +50,64 @@ test('关闭项目：回到未打开项目，从切换菜单重新打开', async
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Omega')
 })
 
-test('归档项目：列表默认隐藏，打开"显示已归档"可见，点击即取消归档并打开', async () => {
+test('归档项目：预检确认弹窗 → 归档；列表默认隐藏，"显示已归档"可见；点击打开恢复弹窗并恢复', async () => {
   const page = app.window
   await projectMenu('project-archive')
+  const dialog = page.locator('[data-testid="archive-dialog"]')
+  await expect(dialog).toBeVisible()
+  // 预检结果：压缩包位置、预计释放空间
+  await expect(page.locator('[data-testid="archive-path"]')).toContainText('.tar.gz', { timeout: 30_000 })
+  await expect(page.locator('[data-testid="archive-freed"]')).toBeVisible()
+  await expect(page.locator('[data-testid="archive-confirm"]')).toBeEnabled()
+  await page.screenshot({ path: screenshotPath('41-project-archive-confirm'), fullPage: true })
+  await page.locator('[data-testid="archive-confirm"]').click()
+  const result = page.locator('[data-testid="archive-result"]')
+  await expect(result).toContainText('已归档项目 Omega', { timeout: 60_000 })
+  await expect(result).toContainText('压缩包：')
+  await page.screenshot({ path: screenshotPath('42-project-archive-result'), fullPage: true })
+  await result.getByRole('button', { name: '完成' }).click()
   await expect(page.locator('.empty-state')).toBeVisible({ timeout: 30_000 })
+
   await page.locator('[data-testid="project-switch"]').click()
   await expect(page.locator('[data-testid="project-item-omega"]')).toHaveCount(0)
   await page.locator('[data-testid="toggle-archived"]').click()
   await expect(page.locator('[data-testid="project-item-omega"]')).toContainText('已归档')
-  await page.screenshot({ path: screenshotPath('41-project-archived'), fullPage: true })
   await page.locator('[data-testid="project-item-omega"]').click()
-  await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 60_000 })
+  // 已归档项目：弹出恢复弹窗，显示归档时间与释放空间
+  await expect(page.locator('[data-testid="restore-info"]')).toContainText('释放约')
+  await page.screenshot({ path: screenshotPath('43-project-restore-confirm'), fullPage: true })
+  await page.locator('[data-testid="restore-confirm"]').click()
+  const restored = page.locator('[data-testid="restore-result"]')
+  await expect(restored).toContainText('已恢复项目 Omega', { timeout: 60_000 })
+  await expect(restored).toContainText('压缩包已保留为')
+  await page.screenshot({ path: screenshotPath('44-project-restore-result'), fullPage: true })
+  await restored.getByRole('button', { name: '完成' }).click()
+
   await page.locator('[data-testid="project-switch"]').click()
   await expect(page.locator('[data-testid="project-item-omega"]')).not.toContainText('已归档')
   await expect(page.locator('[data-testid="toggle-archived"]')).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await page.locator('[data-testid="project-item-omega"]').click()
+  await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 60_000 })
+})
+
+test('归档弹窗：有未提交改动的 worktree 醒目标出并提示会被丢弃；取消不做任何事', async () => {
+  const page = app.window
+  // 找一个存在的 worktree，往里放一个未提交文件
+  const preview = await page.evaluate(() => window.flagship.archivePreview('omega'))
+  const target = preview.worktrees.find((w) => w.exists)
+  test.skip(target === undefined, '该项目当前没有已建好的 worktree')
+  if (!target) return
+  writeFileSync(join(target.path, 'e2e-uncommitted.txt'), 'dirty\n')
+  await projectMenu('project-archive')
+  const warning = page.locator('[data-testid="archive-dirty-warning"]')
+  await expect(warning).toContainText('会被丢弃', { timeout: 30_000 })
+  await expect(warning).toContainText(target.label)
+  await expect(page.locator(`[data-testid="archive-wt-${target.role}"]`)).toHaveClass(/archive-dirty/)
+  await page.screenshot({ path: screenshotPath('45-project-archive-dirty'), fullPage: true })
+  await page.locator('[data-testid="archive-cancel"]').click()
+  await expect(page.locator('[data-testid="archive-dialog"]')).toHaveCount(0)
+  await expect(page.locator('[data-testid="project-switch"]')).toContainText('Omega')
+  rmSync(join(target.path, 'e2e-uncommitted.txt'), { force: true })
 })
 
 test('删除项目：输入项目名确认后删除数据，显示结果汇总；主仓库不受影响', async () => {
@@ -79,12 +122,12 @@ test('删除项目：输入项目名确认后删除数据，显示结果汇总�
   await page.locator('[data-testid="delete-project-name"]').fill('omega')
   await expect(confirm).toBeDisabled()
   await page.locator('[data-testid="delete-project-name"]').fill('Omega')
-  await page.screenshot({ path: screenshotPath('42-project-delete-confirm'), fullPage: true })
+  await page.screenshot({ path: screenshotPath('46-project-delete-confirm'), fullPage: true })
   await confirm.click()
   const result = page.locator('[data-testid="delete-project-result"]')
   await expect(result).toContainText('已删除项目 Omega', { timeout: 30_000 })
   await expect(result).toContainText('数据目录')
-  await page.screenshot({ path: screenshotPath('43-project-delete-result'), fullPage: true })
+  await page.screenshot({ path: screenshotPath('47-project-delete-result'), fullPage: true })
   await result.getByRole('button', { name: '完成' }).click()
   await expect(page.locator('.empty-state')).toBeVisible()
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('暂无项目')

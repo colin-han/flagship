@@ -752,7 +752,7 @@ export function Sidebar(): React.JSX.Element {
   const openProjectSettings = useStore((s) => s.openProjectSettings)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const closeProject = useStore((s) => s.closeProject)
-  const setProjectArchived = useStore((s) => s.setProjectArchived)
+  const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   const [showArchived, setShowArchived] = useState(loadShowArchived)
   const archivedCount = projects.filter(isArchived).length
@@ -862,12 +862,12 @@ export function Sidebar(): React.JSX.Element {
           items={[
             ...menuProjects(visibleProjects(projects, showArchived), startedProjects).map((p) => ({
               key: p.slug,
-              label: isArchived(p) ? `${p.name}（已归档 · 打开即取消归档）` : backgroundProjects.includes(p.slug) ? `${p.name}（后台运行中）` : p.name,
+              label: isArchived(p) ? `${p.name}（已归档 · 点击恢复）` : backgroundProjects.includes(p.slug) ? `${p.name}（后台运行中）` : p.name,
               icon: <ProjectIconView project={p} size={22} />,
               active: p.slug === currentSlug,
               shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined,
               testId: `project-item-${p.slug}`,
-              onClick: () => void switchProject(p.slug)
+              onClick: () => (isArchived(p) ? openArchiveDialog(p.slug, 'restore') : void switchProject(p.slug))
             })),
             ...(archivedCount > 0
               ? [
@@ -898,7 +898,7 @@ export function Sidebar(): React.JSX.Element {
               ? [
                   { label: '停止项目并关闭窗口', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
                   { label: '关闭项目（保留窗口）', testId: 'project-close', onClick: () => void closeProject(currentSlug) },
-                  { label: '归档项目', testId: 'project-archive', onClick: () => void setProjectArchived(currentSlug, true) },
+                  { label: '归档项目', testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
                   { label: '删除项目…', danger: true, testId: 'project-delete', onClick: () => openDeleteDialog(currentSlug) }
                 ]
               : [])
