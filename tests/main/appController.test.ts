@@ -1126,42 +1126,6 @@ describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
     expect(ptyWrites.find((w) => w.includes('加一个验证条件')) ?? '').toContain(`[关于阶段 ${p.id}]\n给这个阶段加一个验证条件`)
     await expect(controller.sendToRoadmap(1, 'P-99', 'x')).rejects.toThrow()
   })
-
-  it('Artifact 过渡（D-74）：文档面板发言进入绑定该文件的讨论并交 architect，首行 [关于文档 <路径>，讨论 D-n]；artifactDir 须为仓库内相对路径', async () => {
-    await ready()
-    const ctx = controller.contexts.get('alpha')
-    if (!ctx) throw new Error('no ctx')
-    await expect(controller.updateProjectSettings(1, { artifactDir: '../outside' })).rejects.toThrow('..')
-    expect(await controller.artifactList(1)).toBeNull()
-    const { mkdtemp, writeFile } = await import('node:fs/promises')
-    const { tmpdir } = await import('node:os')
-    // 夹具的 repoPath 是假路径：换成临时目录（不是 git 仓库：绑定读不到文件，讨论照样建出来并把原因告诉 architect）；保存时目录不存在会自动创建（TK-351）
-    const repoPath = await mkdtemp(join(tmpdir(), 'artifact-ctl-'))
-    ctx.cfg = { ...ctx.cfg, repoPath }
-    await controller.updateProjectSettings(1, { artifactDir: './docs/artifacts/' })
-    ctx.cfg = { ...ctx.cfg, repoPath }
-    expect(ctx.cfg.artifactDir).toBe('docs/artifacts')
-    await writeFile(join(repoPath, 'docs/artifacts/plan.md'), '# 计划')
-    expect((await controller.artifactList(1))?.map((d) => d.title)).toEqual(['计划'])
-    await controller.sendToArtifact(1, 'plan.md', '风险一节再展开一些')
-    const [d] = await ctx.board.listDiscussions()
-    expect(d).toMatchObject({ status: 'discussing', subscribers: ['alpha-architect'], createdBy: 'user' })
-    expect(d.body).toContain('风险一节再展开一些')
-    const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
-    expect(input).toMatchObject({ targetRef: d.id, mentions: ['alpha-architect'] })
-    await waitFor(() => expect(ptyWrites.some((w) => w.includes('风险一节再展开一些'))).toBe(true))
-    const sentText = ptyWrites.find((w) => w.includes('风险一节再展开一些')) ?? ''
-    expect(sentText).toContain(`[input #${input?.seq}] [to: alpha-architect]\n[关于文档 docs/artifacts/plan.md，讨论 ${d.id}]`)
-    expect(sentText).toMatch(/\n风险一节再展开一些/)
-    // 不再写 Artifact 的暂存讨论（没有 pending 标记）；过渡期文档面板显示绑定讨论里的留言
-    const history = (await ctx.artifacts.get('plan.md')).history
-    expect(history).toMatchObject([{ actor: 'user', body: '风险一节再展开一些' }])
-    expect(history[0]?.pending).toBeUndefined()
-    await expect(controller.sendToArtifact(1, 'nope.md', 'x')).rejects.toThrow('找不到文档')
-    expect(await controller.artifactPreviewUrl(1, 'plan.md')).toMatch(/^flagship-artifact:\/\/alpha\/[A-Za-z0-9_-]+\/plan\.md$/)
-    const { rm } = await import('node:fs/promises')
-    await rm(ctx.cfg.repoPath, { recursive: true, force: true })
-  })
 })
 
 describe('推送路由', () => {

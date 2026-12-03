@@ -4,6 +4,7 @@ import { shortTime } from '@shared/discussionLog'
 import { TOPIC_HEIGHT_TIMEOUT_MS, type DiscussionTopicInfo } from '@shared/discussionTopic'
 import type { Discussion } from '@shared/types'
 import { Who } from '../useNames'
+import { topicSourceLabel } from '../repoDocLogic'
 import { dragRatio, fixedFrameSize, flowFrameHeight, loadFixedRatio, parseTopicHeightMessage, saveFixedRatio } from '../topicLayoutLogic'
 
 /** html 主题的预览信息（D-73）：当前版本；版本号变化（主题被更新）时重新取。null = 不是 html / 取不到。 */
@@ -45,7 +46,7 @@ function usePanelSize(ref: React.RefObject<HTMLElement | null>): { width: number
 }
 
 /** 沙箱 iframe：只给 allow-scripts（不给 allow-same-origin，主题脚本拿不到 app 的任何权限）。 */
-function TopicFrame({ info, title, style, frameRef, testid }: { info: DiscussionTopicInfo; title: string; style?: React.CSSProperties; frameRef?: React.Ref<HTMLIFrameElement>; testid?: string }): React.JSX.Element {
+export function TopicFrame({ info, title, style, frameRef, testid }: { info: DiscussionTopicInfo; title: string; style?: React.CSSProperties; frameRef?: React.Ref<HTMLIFrameElement>; testid?: string }): React.JSX.Element {
   return <iframe ref={frameRef} className="topic-frame" sandbox="allow-scripts" src={info.url} title={title} style={style} data-testid={testid ?? 'topic-frame'} data-layout={info.layout} />
 }
 
@@ -189,6 +190,7 @@ export function HtmlTopicHistory({ d, history, onClose }: { d: Discussion; histo
               <span className="qh-title">v{v.version} → v{v.version + 1}</span>
               <span className="qh-meta">
                 {shortTime(v.editedAt)} · <Who name={v.editedBy} plain />
+                {topicSourceLabel(history.find((h) => h.version === v.version + 1)?.source ?? (v.version + 1 === current ? d.topicSource : undefined)) ? ` · ${topicSourceLabel(history.find((h) => h.version === v.version + 1)?.source ?? (v.version + 1 === current ? d.topicSource : undefined))}` : ''}
               </span>
             </button>
             <div className="qh-reason">{v.reason}</div>

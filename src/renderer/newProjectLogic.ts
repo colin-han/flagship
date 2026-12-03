@@ -1,7 +1,6 @@
 import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
-import { normalizeArtifactDir } from '@shared/artifacts'
 import { isThemeColor } from '@shared/projectTheme'
 import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibernate'
 import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
@@ -119,8 +118,6 @@ export interface ProjectSettingsForm {
   hibernateIdleMin: string
   /** 引用的模型 Profile（TK-278）；空 = 不使用 */
   modelProfile: string
-  /** Artifact 目录（TK-340）：仓库内相对路径；空 = 关闭 */
-  artifactDir: string
 }
 
 export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
@@ -135,8 +132,7 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string')),
     hibernateEnabled: hibernateEnabled(cfg.autoHibernate),
     hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin),
-    modelProfile: cfg.modelProfile ?? '',
-    artifactDir: cfg.artifactDir ?? ''
+    modelProfile: cfg.modelProfile ?? ''
   }
 }
 
@@ -154,10 +150,6 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
     if (!Number.isInteger(n) || n < 1 || n > MAX_IDLE_MIN) return `休眠空闲时间必须是 1-${MAX_IDLE_MIN} 之间的整数（分钟）`
   }
   void f.modelProfile // 存在性在保存时由 main 校验（可能刚被删）
-  if (f.artifactDir.trim() !== '') {
-    const r = normalizeArtifactDir(f.artifactDir)
-    if ('error' in r) return r.error
-  }
   for (const [k, v] of Object.entries(f.extra)) {
     if (v.length > EXTRA_PROMPT_MAX) return `附加提示词（${k}）超过 ${EXTRA_PROMPT_MAX} 字符`
   }
@@ -168,8 +160,8 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
@@ -191,7 +183,6 @@ export function settingsPatchOf(
     patch.autoHibernate = f.hibernateEnabled && idleMin === undefined ? null : { enabled: f.hibernateEnabled, ...(idleMin === undefined ? {} : { idleMin }) }
   }
   if (f.modelProfile !== (cfg.modelProfile ?? '')) patch.modelProfile = f.modelProfile === '' ? null : f.modelProfile
-  if (f.artifactDir.trim() !== (cfg.artifactDir ?? '')) patch.artifactDir = f.artifactDir.trim() === '' ? null : f.artifactDir.trim()
   return Object.keys(patch).length > 0 ? patch : undefined
 }
 

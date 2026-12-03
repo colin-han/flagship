@@ -20,7 +20,6 @@ const FIELD_SECTION: Record<string, ProjectSettingsSection> = {
   icon: 'basic',
   themeColor: 'basic',
   releaseBranch: 'basic',
-  artifactDir: 'basic',
   modelProfile: 'model',
   autoHibernate: 'sleep',
   extraPrompts: 'prompts',

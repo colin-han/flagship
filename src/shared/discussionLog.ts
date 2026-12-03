@@ -206,6 +206,10 @@ export interface QuestionRevision {
   reason: string
   before: string
   after: string
+  /** 修改后那一版的来源（D-74，绑定仓库文件的讨论） */
+  afterSource?: TopicSource
+  /** 修改前那一版的来源 */
+  beforeSource?: TopicSource
 }
 
 /**
@@ -213,9 +217,12 @@ export interface QuestionRevision {
  * 第 k 次修改的「修改后」是下一个历史版本的全文，最后一次修改的「修改后」是当前版本。
  * 历史为空（未修改过 / 还没加载）返回空数组。
  */
-export function questionRevisions(history: readonly QuestionVersion[], current: string): QuestionRevision[] {
+export function questionRevisions(history: readonly QuestionVersion[], current: string, currentSource?: TopicSource): QuestionRevision[] {
   const sorted = [...history].sort((a, b) => a.version - b.version)
-  return sorted.map((h, k) => ({ n: h.version, editedAt: h.editedAt, editedBy: h.editedBy, reason: h.reason, before: h.question, after: sorted[k + 1]?.question ?? current }))
+  return sorted.map((h, k) => {
+    const afterSource = k + 1 < sorted.length ? sorted[k + 1]?.source : currentSource
+    return { n: h.version, editedAt: h.editedAt, editedBy: h.editedBy, reason: h.reason, before: h.question, after: sorted[k + 1]?.question ?? current, ...(afterSource ? { afterSource } : {}), ...(h.source ? { beforeSource: h.source } : {}) }
+  })
 }
 
 /** 「已修改问题陈述（v<n>）：<原因>」留言里的原因；不是这种留言返回 undefined。 */

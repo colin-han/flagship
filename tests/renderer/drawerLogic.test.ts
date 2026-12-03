@@ -246,16 +246,12 @@ describe('详情面板标题栏快捷键与 Pin 目标（TK-354）', () => {
     expect(isSplitToggleKey(mods({ metaKey: true, code: 'Backslash' }), true)).toBe(false)
   })
 
-  it('Pin 目标：讨论 / 文档有 Pin；其余面板、找不到条目时为 null', () => {
+  it('Pin 目标：讨论有 Pin；其余面板、找不到条目时为 null', () => {
     const discussions = [{ id: 'D-7', pinned: true }, { id: 'D-8' }]
-    const artifacts = [{ id: 'notes/a.md', pinned: false }]
-    expect(detailPinTarget('D-7', discussions, artifacts)).toEqual({ kind: 'discussion', id: 'D-7', pinned: true })
-    expect(detailPinTarget('D-8', discussions, artifacts)).toEqual({ kind: 'discussion', id: 'D-8', pinned: false })
-    expect(detailPinTarget('artifact:notes/a.md', discussions, artifacts)).toEqual({ kind: 'artifact', id: 'notes/a.md', pinned: false })
-    expect(detailPinTarget('artifact:missing.md', discussions, artifacts)).toBeNull()
-    expect(detailPinTarget('D-99', discussions, artifacts)).toBeNull()
-    expect(detailPinTarget('TK-1', discussions, artifacts)).toBeNull()
-    expect(detailPinTarget(null, discussions, artifacts)).toBeNull()
-    expect(detailPinTarget('D-7', discussions, null)).toEqual({ kind: 'discussion', id: 'D-7', pinned: true })
+    expect(detailPinTarget('D-7', discussions)).toEqual({ id: 'D-7', pinned: true })
+    expect(detailPinTarget('D-8', discussions)).toEqual({ id: 'D-8', pinned: false })
+    expect(detailPinTarget('D-99', discussions)).toBeNull()
+    expect(detailPinTarget('TK-1', discussions)).toBeNull()
+    expect(detailPinTarget(null, discussions)).toBeNull()
   })
 })

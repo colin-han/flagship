@@ -24,7 +24,6 @@ import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
 import { OverloadBanner } from './components/OverloadBanner'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
-import { ArtifactRenameDialog } from './components/ArtifactViews'
 import { SearchPalette } from './components/SearchPalette'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
 import { KbdHint } from './components/KbdHint'
@@ -122,7 +121,6 @@ export function App(): React.JSX.Element {
       <OverloadBanner />
       <ShortcutsDialog />
       <SearchPalette />
-      <ArtifactRenameDialog />
       <NetworkConfirmDialog />
       <AgentConfirmDialog />
       {stopping ? (

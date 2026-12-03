@@ -55,17 +55,10 @@ export const PHASE_REF_RE = /^P-\d+$/
 /** 是 Roadmap 面板的引用（roadmap 或具体阶段 P-n）。 */
 export const isRoadmapRef = (ref: string | null | undefined): boolean => ref === ROADMAP_REF || (ref != null && PHASE_REF_RE.test(ref))
 
-/** 详情抽屉里 Artifact 文档的引用形式：`artifact:<文档 id>`（TK-340；文档 id 是相对 artifactDir 的路径）。 */
-export const ARTIFACT_REF_PREFIX = 'artifact:'
-export const artifactRef = (id: string): string => `${ARTIFACT_REF_PREFIX}${id}`
-/** 引用里的文档 id；不是 Artifact 引用返回 undefined。 */
-export const artifactIdOfRef = (ref: string | null | undefined): string | undefined => (ref != null && ref.startsWith(ARTIFACT_REF_PREFIX) ? ref.slice(ARTIFACT_REF_PREFIX.length) : undefined)
-
-export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'monitor' | 'session' | 'git' | 'roadmap' | 'artifact' | 'unknown'
+export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'monitor' | 'session' | 'git' | 'roadmap' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
-  if (ref.startsWith(ARTIFACT_REF_PREFIX)) return 'artifact'
   if (ref.startsWith('git:')) return 'git'
   if (isRoadmapRef(ref)) return 'roadmap'
   if (ref.startsWith(MONITOR_REF_PREFIX) || ref === NEW_MONITOR_REF) return 'monitor'

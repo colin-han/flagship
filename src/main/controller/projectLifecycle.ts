@@ -400,7 +400,6 @@ export class ProjectLifecycleService {
     if (this.h.started.add(slug)) this.broadcastRunning()
     void this.h.restorePendingInjections(ctx)
     void this.h.smartNetwork.refresh() // 项目引用智能 Profile（TK-333）：确保在检测网络、必要时弹确认框
-    ctx.artifacts.start() // Artifact（TK-339）：轮询目录变化（D-74 后不再有讨论入库）
     // 讨论入库（D-74）：先把旧的 Artifact 讨论迁移成文档讨论（一次性、可重入），再开始跟随已绑定的文件
     void ctx
       .migrateArtifacts()
@@ -408,7 +407,6 @@ export class ProjectLifecycleService {
         if (r.skipped) return
         console.log(`[迁移] 项目 ${slug}：Artifact 讨论已迁移为文档讨论（新建 ${r.created.length} 个讨论，删除 ${r.removed} 个 .discussion.json）`)
         this.h.pushProject(slug, IPC_PUSH.boardChanged)
-        this.h.pushProject(slug, IPC_PUSH.artifactsChanged, {})
       })
       .catch((e: unknown) => console.error(`[迁移] 项目 ${slug} 的 Artifact 讨论迁移失败（下次打开重试）：`, errMsg(e)))
       .finally(() => {
@@ -476,7 +474,6 @@ export class ProjectLifecycleService {
     if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
     ctx.pushListener = undefined
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
-    ctx.artifacts.stop()
     ctx.repoDocs.stop()
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
   }

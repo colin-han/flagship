@@ -1,5 +1,4 @@
 import type { AgentLevel, AgentOp, JsonValue } from '../../shared/agentControl'
-import { normalizeArtifactDir } from '../../shared/artifacts'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { AutoHibernate } from '../../shared/hibernate'
 import { USE_DEFAULT } from '../../shared/modelProfiles'
@@ -24,7 +23,6 @@ export interface ProjectUpdateInput {
   extraPrompts?: ExtraPrompts | null
   autoHibernate?: AutoHibernate | null
   modelProfile?: string | null
-  artifactDir?: string | null
   worktreeSetup?: WorktreeSetup | null
 }
 
@@ -46,7 +44,6 @@ const FIELD_LABEL: Record<ProjectField, string> = {
   extraPrompts: '附加提示词',
   autoHibernate: '空闲休眠',
   modelProfile: '引用的模型 Profile',
-  artifactDir: 'Artifact 目录',
   worktreeSetup: 'worktree 初始化钩子'
 }
 export const PROJECT_FIELDS = Object.keys(FIELD_LABEL) as ProjectField[]
@@ -77,12 +74,6 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
     case 'extraPrompts': {
       const n = normalizeExtraPrompts(v as ExtraPrompts)
       return n ? (n as JsonValue) : null
-    }
-    case 'artifactDir': {
-      if (typeof v !== 'string' || v.trim() === '') return null
-      const r = normalizeArtifactDir(v)
-      if ('error' in r) throw new Error(r.error)
-      return r.dir
     }
     case 'modelProfile':
       if (typeof v !== 'string' || v === '') return null

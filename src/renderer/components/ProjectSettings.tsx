@@ -21,8 +21,6 @@ export function ProjectSettings(): React.JSX.Element | null {
   const [tab, setTab] = useState('common')
   const [preview, setPreview] = useState(false)
   const [restartRoles, setRestartRoles] = useState<string[]>([])
-  /** 本次保存新建的 Artifact 目录（相对路径），用于提示 */
-  const [createdDir, setCreatedDir] = useState<string | null>(null)
   const sessionAction = useStore((s) => s.sessionAction)
   const allProjects = useStore((s) => s.projects)
   const closeProject = useStore((s) => s.closeProject)
@@ -48,21 +46,9 @@ export function ProjectSettings(): React.JSX.Element | null {
     if (problem || !change || saving) return
     setSaving(true)
     setError(null)
-    setCreatedDir(null)
     try {
-      // 目录不存在时保存会在集成目录里自动创建（TK-351）；这里先检查，并记下要新建的路径用于提示
-      let willCreate: string | null = null
-      if (change.artifactDir) {
-        const check = await window.flagship.checkArtifactDir(change.artifactDir)
-        if (!check.ok) {
-          setError(check.error)
-          return
-        }
-        if (!check.exists) willCreate = check.path
-      }
       const next = await window.flagship.updateProjectSettings(change)
       setForm(settingsFormOf(next))
-      setCreatedDir(willCreate)
       // 附加提示词变化：受影响的会话需重启才会读到新提示词
       const roles = new Set(changedExtraKeys(project.extraPrompts, next.extraPrompts).flatMap((k) => rolesAffectedBy(k, next.sessions)))
       setRestartRoles([...roles])
@@ -117,12 +103,6 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <span>发布分支（留空 = 与主工作分支相同）</span>
                 <ReleaseBranchSelect repoPath={project.repoPath} value={form.releaseBranch} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={saving} />
                 <Hint short="自动更新与发布脚本以它为准。" more="Git 状态段显示主工作分支与它的差异。" />
-              </label>
-              <label>
-                <span>Artifact 目录（仓库内相对路径，留空 = 关闭）</span>
-                <input value={form.artifactDir} onChange={(e) => patch({ artifactDir: e.target.value })} disabled={saving} placeholder="例如 docs/artifacts" data-testid="project-artifact-dir" />
-                <Hint short="该目录下的 md / html 文档出现在右栏「Artifact」，可预览、讨论、让 architect 修改。" more="目录不存在时保存会在集成目录里自动创建（只能是仓库内的子目录，不能指向仓库外）；修改直接提交到主工作分支，不走任务分支。详见 docs/requirements/artifacts.md。" />
-                {createdDir ? <span className="settings-hint" data-testid="artifact-dir-created">已创建目录 {createdDir}</span> : null}
               </label>
             </section>
           ) : null}

@@ -74,7 +74,6 @@ export interface ProjectCreateInput {
   releaseBranch?: string
   icon?: ProjectConfig['icon']
   themeColor?: string
-  artifactDir?: string
   modelProfile?: string
   worktreeSetup?: { command: string; timeoutSec?: number }
   /** 缺省 = 默认会话组（triage / architect / 4 个 worker / reviewer / task-manager） */
@@ -180,7 +179,6 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
     goal: input.goal,
     worktreeRoot: (input.worktreeRoot?.trim() || deps.defaultWorktreeRoot(input.slug)),
     ...(input.worktreeSetup ? { worktreeSetup: input.worktreeSetup } : {}),
-    ...(input.artifactDir ? { artifactDir: input.artifactDir } : {}),
     ...(profile ? { modelProfile: profile } : {}),
     sessions
   }
@@ -200,7 +198,6 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
   if (cfg.releaseBranch) ops.push(row('releaseBranch', '发布分支', cfg.releaseBranch))
   if (cfg.icon) ops.push(row('icon', '图标', cfg.icon as unknown as JsonValue))
   if (cfg.themeColor) ops.push(row('themeColor', '主题色', cfg.themeColor))
-  if (cfg.artifactDir) ops.push(row('artifactDir', 'Artifact 目录', cfg.artifactDir))
   if (cfg.worktreeSetup) ops.push(row('worktreeSetup', 'worktree 初始化钩子（会执行命令）', cfg.worktreeSetup as unknown as JsonValue, true))
   return ops
 }

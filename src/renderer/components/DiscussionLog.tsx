@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Who, useMentionDisplay } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
 import type { DiffRow, QuestionVersion } from '@shared/discussionLog'
+import type { TopicSource } from '@shared/discussionRepo'
+import { topicSourceLabel } from '../repoDocLogic'
 import { defaultExpanded, diffRows, editedVersionOf, isEntryExpanded, isUserAuthor, parseDiscussionBody, previewText, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime } from '@shared/discussionLog'
 import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } from '@shared/discussionForm'
 import { pendingQuestionCount, questionComments } from '@shared/discussionQuestions'
@@ -30,6 +32,7 @@ export function DiscussionLog({
   questionVersion = 1,
   htmlTopic,
   topicSlot,
+  topicSource,
   onHtmlRevision
 }: {
   id: string
@@ -40,6 +43,8 @@ export function DiscussionLog({
   htmlTopic?: boolean
   /** 讨论记录之前插入的内容（流式 html 主题块与历史面板） */
   topicSlot?: React.ReactNode
+  /** 当前主题版本的来源（D-74，绑定仓库文件的讨论）：版本列表里标出来自仓库提交 / 草稿 / 已入库 */
+  topicSource?: TopicSource
   /** html 主题下点「查看改动」：打开历史面板并选中第 n 次修改 */
   onHtmlRevision?(n: number): void
 }): React.JSX.Element {
@@ -74,7 +79,7 @@ export function DiscussionLog({
   const history = loaded?.key === historyKey ? loaded.items : []
   const sel = selection?.key === historyKey ? selection.sel : null // null = 面板收起
   const panelOpen = sel !== null
-  const revisions = questionRevisions(history, parsed?.question ?? '')
+  const revisions = questionRevisions(history, parsed?.question ?? '', topicSource)
   const latest = revisions.at(-1)
   const select = (v: HistorySel | null): void => setSelection(v === null ? null : { key: historyKey, sel: v })
   // 右键菜单里的「引用回复」：把该条记录引用进回复框并聚焦
@@ -182,7 +187,7 @@ export function DiscussionLog({
           {formOf(QUESTION_FORM_KEY, parsed.question)}
         </div>
         {panelOpen ? (
-          <QuestionHistory revisions={revisions} initial={revisions[0]?.before} current={parsed.question} total={questionVersion - 1} sel={sel} mode={mode} onSelect={select} onMode={setMode} loading={history.length === 0} />
+          <QuestionHistory revisions={revisions} currentSource={topicSource} initialSource={revisions[0]?.beforeSource} initial={revisions[0]?.before} current={parsed.question} total={questionVersion - 1} sel={sel} mode={mode} onSelect={select} onMode={setMode} loading={history.length === 0} />
         ) : null}
       </section>
       </MenuZone>}
@@ -249,8 +254,14 @@ export function DiscussionLog({
 
 type HistorySel = number | 'initial' | 'current'
 
+/** 版本来源的小标记（绑定仓库文件的讨论）：来自提交 abc1234 / 草稿 / 已入库；没有来源信息为 null。 */
+const sourceMeta = (source: TopicSource | undefined): React.ReactNode => {
+  const label = topicSourceLabel(source)
+  return label ? <span className="qh-source" data-testid="qh-source">{` · ${label}`}</span> : null
+}
+
 /** 差异的一行：新增绿底、删除红色删除线；同一行内改了几个词（mod）时只标出变化的词。 */
-function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
+export function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
   if (row.kind === 'mod' && row.parts) {
     return (
       <div className="qdiff-row">
@@ -269,6 +280,8 @@ function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
  */
 function QuestionHistory({
   revisions,
+  currentSource,
+  initialSource,
   initial,
   current,
   total,
@@ -279,6 +292,8 @@ function QuestionHistory({
   loading
 }: {
   revisions: ReturnType<typeof questionRevisions>
+  currentSource: TopicSource | undefined
+  initialSource: TopicSource | undefined
   initial: string | undefined
   current: string
   total: number
@@ -309,7 +324,7 @@ function QuestionHistory({
       </div>
       {loading ? <div className="hint">加载中…</div> : null}
       <ol className="qh-list" data-testid="question-history-list">
-        {item('current', sel === 'current', () => onSelect('current'), '当前版本', undefined, undefined, 'qh-current')}
+        {item('current', sel === 'current', () => onSelect('current'), '当前版本', sourceMeta(currentSource), undefined, 'qh-current')}
         {[...revisions].reverse().map((r) =>
           item(
             `r${r.n}`,
@@ -318,12 +333,13 @@ function QuestionHistory({
             `第 ${r.n} 次修改`,
             <>
               {shortTime(r.editedAt)} · <Who name={r.editedBy} plain />
+              {sourceMeta(r.afterSource)}
             </>,
             r.reason,
             `qh-rev-${r.n}`
           )
         )}
-        {initial !== undefined ? item('initial', sel === 'initial', () => onSelect('initial'), '最初版本', undefined, undefined, 'qh-initial') : null}
+        {initial !== undefined ? item('initial', sel === 'initial', () => onSelect('initial'), '最初版本', sourceMeta(initialSource), undefined, 'qh-initial') : null}
       </ol>
       {rev ? (
         <div className="qhistory-view" data-testid="question-history-view">
