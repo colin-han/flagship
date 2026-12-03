@@ -126,6 +126,11 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
       </div>
       <div className="item-sub">
         <span className={`tag tag-${d.status}`}>{DISCUSSION_STATUS_LABEL[d.status]}</span>
+        {(d.pendingQuestions ?? 0) > 0 ? (
+          <span className="tag tag-needs-user" data-testid="pending-questions-tag">
+            待回答 {d.pendingQuestions} 题
+          </span>
+        ) : null}
       </div>
     </div>
     </MenuZone>
