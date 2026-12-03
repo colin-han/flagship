@@ -37,7 +37,7 @@ describe('各处文案保持一致', () => {
   })
 })
 
-import { formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../../src/renderer/taskDisplay'
+import { formatMergedAt, formatNotBefore, formatTaskTime, shortCommit, stageLabel, taskTimeOf } from '../../src/renderer/taskDisplay'
 import { effectiveReleaseBranch, taskStage } from '../../src/shared/release'
 
 describe('formatNotBefore（TK-104）', () => {
@@ -89,5 +89,36 @@ describe('待发布显示规则（TK-67）', () => {
     expect(formatMergedAt('nope')).toBe('')
     expect(formatMergedAt(undefined)).toBe('')
     expect(formatMergedAt(new Date(2026, 1, 3, 4, 5).toISOString())).toBe('02-03 04:05')
+  })
+})
+
+describe('任务行时间（TK-379）', () => {
+  const now = new Date(2026, 11, 3, 15, 30) // 2026-12-03 15:30 本地时间
+  const at = (y: number, m: number, d: number, h: number, mi = 0): string => new Date(y, m - 1, d, h, mi).toISOString()
+
+  it('formatTaskTime：今天 HH:mm，今年 MM-DD HH:mm，跨年带年份；无法解析为空', () => {
+    expect(formatTaskTime(at(2026, 12, 3, 11, 7), now)).toBe('11:07')
+    expect(formatTaskTime(at(2026, 11, 20, 9, 5), now)).toBe('11-20 09:05')
+    expect(formatTaskTime(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31 23:59')
+    expect(formatTaskTime('nope', now)).toBe('')
+    expect(formatTaskTime(undefined, now)).toBe('')
+  })
+
+  it('merged / released：显示合并时间 mergedAt，缺失回退 updatedAt，提示「合并于 <完整时间>」', () => {
+    const merged = taskTimeOf({ status: 'merged', mergedAt: at(2026, 12, 3, 11, 7), updatedAt: at(2026, 12, 2, 8, 0) }, now)
+    expect(merged).toEqual({ text: '11:07', title: `合并于 2026-12-03 11:07:00` })
+    expect(taskTimeOf({ status: 'released', mergedAt: at(2026, 11, 20, 9, 5), updatedAt: at(2026, 11, 21, 9, 5) }, now)?.text).toBe('11-20 09:05')
+    expect(taskTimeOf({ status: 'merged', updatedAt: at(2026, 12, 2, 8, 0) }, now)?.text).toBe('12-02 08:00')
+  })
+
+  it('done：显示完成时间（updatedAt），提示「完成于」；cancelled：显示取消时间，提示「取消于」', () => {
+    expect(taskTimeOf({ status: 'done', updatedAt: at(2026, 12, 3, 14, 2) }, now)).toEqual({ text: '14:02', title: '完成于 2026-12-03 14:02:00' })
+    expect(taskTimeOf({ status: 'cancelled', updatedAt: at(2026, 11, 30, 10, 0) }, now)).toEqual({ text: '11-30 10:00', title: '取消于 2026-11-30 10:00:00' })
+  })
+
+  it('其他状态不显示时间', () => {
+    for (const status of ['todo', 'in_progress', 'review', 'rejected', 'blocked'] as const) {
+      expect(taskTimeOf({ status, updatedAt: at(2026, 12, 3, 14, 2) }, now)).toBeUndefined()
+    }
   })
 })
