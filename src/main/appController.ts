@@ -727,8 +727,7 @@ export class AppController {
   }
   sendToObject(...a: Parameters<UserInputService['sendToObject']>): ReturnType<UserInputService['sendToObject']> { return this.userInput.sendToObject(...a) }
   sendUserInput(...a: Parameters<UserInputService['sendUserInput']>): ReturnType<UserInputService['sendUserInput']> { return this.userInput.sendUserInput(...a) }
-  logMisdirectCheck(...a: Parameters<UserInputService['logMisdirectCheck']>): ReturnType<UserInputService['logMisdirectCheck']> { return this.userInput.logMisdirectCheck(...a) }
-  listOpenProjectTerms(...a: Parameters<UserInputService['listOpenProjectTerms']>): ReturnType<UserInputService['listOpenProjectTerms']> { return this.userInput.listOpenProjectTerms(...a) }
+  listOpenProjects(...a: Parameters<UserInputService['listOpenProjects']>): ReturnType<UserInputService['listOpenProjects']> { return this.userInput.listOpenProjects(...a) }
   forwardUserInput(...a: Parameters<UserInputService['forwardUserInput']>): ReturnType<UserInputService['forwardUserInput']> { return this.userInput.forwardUserInput(...a) }
   moveUserInput(...a: Parameters<UserInputService['moveUserInput']>): ReturnType<UserInputService['moveUserInput']> { return this.userInput.moveUserInput(...a) }
   saveAttachment(...a: Parameters<UserInputService['saveAttachment']>): ReturnType<UserInputService['saveAttachment']> { return this.userInput.saveAttachment(...a) }

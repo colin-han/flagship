@@ -138,7 +138,7 @@ beforeEach(async () => {
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
         attachmentsDir: join(dir, 'attachments'),
-        projectPeers: () => [{ slug: 'lupin', name: 'Lupin', goal: '量化交易系统', keywords: ['回测', 'broker'] }],
+        projectPeers: () => [{ slug: 'lupin', name: 'Lupin', goal: '量化交易系统' }],
         deliverToSession: (role, key, text) => void delivered.push({ role, key, text }),
         notifyTriage: (text) => void triageNotices.push(text),
         moveInput: async (seq, slug) => {
@@ -763,12 +763,12 @@ describe('project_peers / input_move（TK-138）', () => {
     expect(moves).toEqual([])
   })
 
-  it('project_peers 返回其他项目的名称 / slug / 目标 / keywords', async () => {
+  it('project_peers 返回其他项目的名称 / slug / 目标（不再有 keywords，TK-392）', async () => {
     const r = await call(await connect('p-triage'), 'project_peers', {})
     expect(r.isError).toBeFalsy()
     expect(r.content[0].text).toContain('Lupin（slug: lupin）')
     expect(r.content[0].text).toContain('量化交易系统')
-    expect(r.content[0].text).toContain('回测、broker')
+    expect(r.content[0].text).not.toContain('keywords')
   })
 
   it('input_move：按 slug 或项目名移动；不存在的项目报错且不移动', async () => {
@@ -779,29 +779,6 @@ describe('project_peers / input_move（TK-138）', () => {
     const bad = await call(t, 'input_move', { inputSeq: 9, project: 'nope' })
     expect(bad.isError).toBe(true)
     expect(moves).toHaveLength(2)
-  })
-})
-
-describe('misdirect_log（TK-178）', () => {
-  it('只有 triage 可以调用', async () => {
-    const r = await call(await connect('p-worker'), 'misdirect_log', { inputSeq: 1, decision: 'cancel', project: 'lupin' })
-    expect(r.isError).toBe(true)
-    expect(r.content[0].text).toContain('只有 triage')
-  })
-
-  it('三种选择各写一条 source=triage 的 misdirect_check，excerpt 取自用户输入前 200 字；找不到输入时报错', async () => {
-    const input = await events.append({ actor: 'user', kind: 'user_input', text: '回测'.repeat(150) })
-    const t = await connect('p-triage')
-    for (const decision of ['send_anyway', 'forward', 'cancel'] as const) {
-      const r = await call(t, 'misdirect_log', { inputSeq: input.seq, decision, project: 'lupin', term: '回测' })
-      expect(r.isError).toBeFalsy()
-    }
-    const logged = (await events.list()).filter((e) => e.kind === 'misdirect_check')
-    expect(logged.map((e) => e.misdirect?.decision)).toEqual(['send_anyway', 'forward', 'cancel'])
-    expect(logged[0]).toMatchObject({ actor: 'p-triage', inputSeq: input.seq, misdirect: { source: 'triage', current: 'p', hit: { slug: 'lupin', name: 'Lupin', term: '回测' } } })
-    expect(Array.from(logged[0]?.misdirect?.excerpt ?? '')).toHaveLength(200)
-    const bad = await call(t, 'misdirect_log', { inputSeq: 9999, decision: 'cancel', project: 'lupin' })
-    expect(bad.isError).toBe(true)
   })
 })
 

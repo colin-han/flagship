@@ -212,11 +212,11 @@ describe('调用方校验（全部写入类工具）', () => {
 describe('flagship_project_update', () => {
   it('R1：批准后按字段写入；与当前值相同的忽略；全部相同报错', async () => {
     const e = make()
-    const r = await e.call('flagship_project_update', { name: 'Alpha2', goal: 'g', themeColor: '#112233', keywords: ['a', 'b'], reason: R })
+    const r = await e.call('flagship_project_update', { name: 'Alpha2', goal: 'g', themeColor: '#112233', releaseBranch: 'dev', reason: R })
     expect(r.isError).toBe(false)
     const req = (await e.svc.get(idOf(r.text))) as AgentRequest
     expect(req.level).toBe('R1')
-    expect(req.ops.map((o) => o.field).sort()).toEqual(['keywords', 'name'])
+    expect(req.ops.map((o) => o.field).sort()).toEqual(['name', 'releaseBranch'])
     const done = await e.decide(req.id, true)
     expect(done.status).toBe('approved')
     expect(e.calls).toHaveLength(2)

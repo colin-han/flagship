@@ -100,11 +100,6 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={saving} />
               </label>
               <label>
-                <span>匹配词（逗号 / 顿号 / 换行分隔，可留空）</span>
-                <input value={form.keywords} onChange={(e) => patch({ keywords: e.target.value })} disabled={saving} placeholder="例如 卡片、停靠" />
-                <Hint short="在别的窗口发的消息提到这些词时，发送前提示是否发错项目。" more="消息提到「项目名、标识或这些词」（而没提到当前项目）时触发。" />
-              </label>
-              <label>
                 <span>发布分支（留空 = 与主工作分支相同）</span>
                 <ReleaseBranchSelect repoPath={project.repoPath} value={form.releaseBranch} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={saving} />
                 <Hint short="自动更新与发布脚本以它为准。" more="Git 状态段显示主工作分支与它的差异。" />

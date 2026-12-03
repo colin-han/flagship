@@ -2,7 +2,6 @@ import type { ProjectIcon } from './projectIcon'
 import type { TopicSource } from './discussionRepo'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
-import type { MisdirectCheck } from './misdirectCheck'
 import type { Misroute } from './misroute'
 import type { TaskLevel, WorkerTier } from './dispatchRules'
 import type { ModelProfiles, ModelSlot } from './modelProfiles'
@@ -54,8 +53,6 @@ export interface ProjectConfig {
   releaseBranch?: string
   /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
   icon?: ProjectIcon
-  /** 防发错项目（TK-136）：除项目名与 slug 外的匹配词，其他窗口的消息提到它们时会提示"是不是发错了项目" */
-  keywords?: string[]
   /** 项目主题色（TK-135，#rrggbb）：缺省按 slug 哈希从预设色稳定分配 */
   themeColor?: string
   goal: string
@@ -66,7 +63,7 @@ export interface ProjectConfig {
   extraPrompts?: ExtraPrompts
   /** 项目空闲自动休眠（TK-133）；缺省开启、10 分钟 */
   autoHibernate?: AutoHibernate
-  /** 已归档（TK-209）：项目列表默认隐藏，不参与 ⌃数字 编号与防发错项目检查；可取消归档 */
+  /** 已归档（TK-209）：项目列表默认隐藏，不参与 ⌃数字 编号；可取消归档 */
   archived?: boolean
   /** 引用的全局模型 Profile 名（TK-278）：缺省 = 不使用（所有会话按各自配置运行）；引用被删除时项目回退为不使用 */
   modelProfile?: string
@@ -285,7 +282,6 @@ export type EventKind =
   | 'question_to_user'
   | 'input_resent'
   | 'input_moved'
-  | 'misdirect_check'
   | 'misroute'
   | 'task_review'
   | 'worktree_setup'
@@ -354,16 +350,12 @@ export interface FlagshipEvent {
   targetRef?: string
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
-  /** misdirect_check 事件：防发错项目确认的结构化结果（TK-178），供 health-monitor 分析误报 */
-  misdirect?: MisdirectCheck
   /** misroute 事件：收件人把用户输入转交给别的会话（TK-300），供 health-monitor 统计分诊盲区 */
   misroute?: Misroute
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
   movedFrom?: string
   /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */
   replyTo?: ReplyTo
-  /** user_input 事件：用户发送时已确认目标项目（确认框选了"仍发到本项目"、改发 / 移来的消息）；triage 不再做防发错项目检查 */
-  projectConfirmed?: boolean
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
   text: string

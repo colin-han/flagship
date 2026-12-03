@@ -134,7 +134,7 @@ sequenceDiagram
 ### TK-358：R1 / R2 写入工具
 
 - **工具与级别**（都基于同一框架：生成改动 → 待确认 → 用户允许 → 核对改前值 → 执行，失败回滚）：
-  - R1：`flagship_session_update`（补齐 model / modelProvider / profileSlot / tier；禁用的自动恢复时间 `until` 早已支持）、`flagship_project_update`（名称、目标、发布分支、图标、主题色、keywords、附加提示词、空闲休眠、Profile 引用、Artifact 目录）、`flagship_worker_add`。
+  - R1：`flagship_session_update`（补齐 model / modelProvider / profileSlot / tier；禁用的自动恢复时间 `until` 早已支持）、`flagship_project_update`（名称、目标、发布分支、图标、主题色、附加提示词、空闲休眠、Profile 引用、Artifact 目录）、`flagship_worker_add`。
   - R2：`flagship_project_update` 里带 `worktreeSetup`（整个请求升为 R2）、`flagship_project_create`、`flagship_app_settings_update`、`flagship_model_upsert`、`flagship_secret_set`、`flagship_worker_remove`、`flagship_project_close`、`flagship_project_archive`、`flagship_sessions_restart_all`。R2 勾选「免确认」无效。
 - **实现位置**：`src/main/agentControl/{projectUpdate,settingsTools,miscTools}.ts` 生成改动与执行器；`src/main/mcp/agentTools.ts` 注册工具（zod 校验、只允许 architect、`project` 参数只能是本项目，`flagship_project_create` 除外）；`src/main/controller/agentControlOps.ts` 的 `buildAgentWriteDeps` 把执行器接到界面已有的实现（`updateProjectSettingsOnCtx`、`addWorkerOnCtx`、`removeWorkerOnCtx`、`updateSettings`、`setEnvSecret`、`restartSessionsOf`、项目生命周期），没有另写业务逻辑。
 - **改动的表示**：

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createToggleGuard, isSearchKey, isShortcutsKey, type KeyInput } from '../../src/main/shortcutsKey'
+import { createToggleGuard, isProjectSettingsKey, isSearchKey, isShortcutsKey, type KeyInput } from '../../src/main/shortcutsKey'
 
 const key = (o: Partial<KeyInput> = {}): KeyInput => ({ type: 'keyDown', key: '/', code: 'Slash', meta: true, control: false, alt: false, shift: false, ...o })
 
@@ -22,6 +22,27 @@ describe('isShortcutsKey：⌘/ 按键判断', () => {
   it('其他平台用 Ctrl，⌘（Win 键）不算', () => {
     expect(isShortcutsKey(key({ meta: false, control: true }), false)).toBe(true)
     expect(isShortcutsKey(key({ meta: true, control: false }), false)).toBe(false)
+  })
+})
+
+describe('isProjectSettingsKey：⌘. 按键判断（TK-392）', () => {
+  const dot = (o: Partial<KeyInput> = {}): KeyInput => key({ key: '.', code: 'Period', ...o })
+  it('macOS：⌘ 加 .（key 为 . 或 code 为 Period）触发', () => {
+    expect(isProjectSettingsKey(dot(), true)).toBe(true)
+    expect(isProjectSettingsKey(dot({ key: '≥' }), true)).toBe(true)
+  })
+  it('不触发：带 ⇧ / ⌥ / ⌃、单独 .、其他键、keyUp 与重复事件', () => {
+    expect(isProjectSettingsKey(dot({ shift: true }), true)).toBe(false)
+    expect(isProjectSettingsKey(dot({ alt: true }), true)).toBe(false)
+    expect(isProjectSettingsKey(dot({ control: true }), true)).toBe(false)
+    expect(isProjectSettingsKey(dot({ meta: false }), true)).toBe(false)
+    expect(isProjectSettingsKey(key(), true)).toBe(false)
+    expect(isProjectSettingsKey(dot({ type: 'keyUp' }), true)).toBe(false)
+    expect(isProjectSettingsKey(dot({ isAutoRepeat: true }), true)).toBe(false)
+  })
+  it('其他平台用 Ctrl', () => {
+    expect(isProjectSettingsKey(dot({ meta: false, control: true }), false)).toBe(true)
+    expect(isProjectSettingsKey(dot(), false)).toBe(false)
   })
 })
 

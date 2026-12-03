@@ -1109,7 +1109,7 @@ describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
     const input = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')
     expect(input).toMatchObject({ targetRef: p.id, mentions: ['alpha-architect'] })
     await waitFor(() => expect(ptyWrites.some((w) => w.includes('把目标改成稳定性优先'))).toBe(true))
-    expect(ptyWrites.find((w) => w.includes('把目标改成稳定性优先')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-architect] [已确认本项目]\n[关于阶段 ${p.id}]\n把目标改成稳定性优先`)
+    expect(ptyWrites.find((w) => w.includes('把目标改成稳定性优先')) ?? '').toContain(`[input #${input?.seq}] [to: alpha-architect]\n[关于阶段 ${p.id}]\n把目标改成稳定性优先`)
     await expect(controller.sendToObject(1, 'task', p.id, 'x')).rejects.toThrow('不符')
   })
 
@@ -1122,7 +1122,7 @@ describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
     expect(inputs.map((e) => e.targetRef)).toEqual([p.id, 'Roadmap'])
     expect(inputs[1]).toMatchObject({ mentions: ['alpha-architect'] })
     await waitFor(() => expect(ptyWrites.some((w) => w.includes('P-2 和 P-3 合并'))).toBe(true))
-    expect(ptyWrites.find((w) => w.includes('P-2 和 P-3 合并')) ?? '').toContain(`[input #${inputs[1].seq}] [to: alpha-architect] [已确认本项目]\n[关于 Roadmap]\nP-2 和 P-3 合并`)
+    expect(ptyWrites.find((w) => w.includes('P-2 和 P-3 合并')) ?? '').toContain(`[input #${inputs[1].seq}] [to: alpha-architect]\n[关于 Roadmap]\nP-2 和 P-3 合并`)
     expect(ptyWrites.find((w) => w.includes('加一个验证条件')) ?? '').toContain(`[关于阶段 ${p.id}]\n给这个阶段加一个验证条件`)
     await expect(controller.sendToRoadmap(1, 'P-99', 'x')).rejects.toThrow()
   })
@@ -3024,86 +3024,30 @@ describe('终端 attach 按需建立（TK-116）', () => {
   })
 })
 
-describe('防发错项目 (TK-136)', () => {
-  const userInputs = async (win: number): Promise<string[]> => (await controller.listEvents(win)).filter((e) => e.kind === 'user_input').map((e) => e.text)
-
-  it('列出当前项目与其他已打开项目的匹配词（名称 + slug + keywords）；没打开的项目不在列表里', async () => {
+describe('移到其他项目的目标列表 (TK-137 / TK-392)', () => {
+  it('列出当前项目与其他已打开项目（只含名称与 slug）；没打开的项目不在列表里', async () => {
     await controller.openProject(1, 'alpha')
-    expect((await controller.listOpenProjectTerms(1)).others).toEqual([]) // beta 没打开
+    expect((await controller.listOpenProjects(1)).others).toEqual([]) // beta 没打开
     await controller.openProject(2, 'beta')
-    await controller.updateProjectSettings(2, { keywords: ['卡片', ' 停靠 ', '卡片'] })
-    const r = await controller.listOpenProjectTerms(1)
-    expect(r.current).toEqual({ slug: 'alpha', name: 'Project alpha', terms: ['Project alpha', 'alpha'] })
-    expect(r.others).toEqual([{ slug: 'beta', name: 'Project beta', terms: ['Project beta', 'beta', '卡片', '停靠'] }])
-    await controller.updateProjectSettings(2, { keywords: null })
-    expect((await controller.listOpenProjectTerms(1)).others[0].terms).toEqual(['Project beta', 'beta'])
+    expect(await controller.listOpenProjects(1)).toEqual({ current: { slug: 'alpha', name: 'Project alpha' }, others: [{ slug: 'beta', name: 'Project beta' }] })
   })
 
-  it('改发：目标项目收到 user_input 并聚焦其窗口，原项目没有 user_input', async () => {
+  it('移走的目标必须是另一个已打开的项目', async () => {
     await controller.openProject(1, 'alpha')
-    await controller.openProject(2, 'beta')
-    await controller.forwardUserInput(1, 'beta', 'beta 的卡片停靠有问题')
-    expect(await userInputs(2)).toEqual(['beta 的卡片停靠有问题'])
-    expect(await userInputs(1)).toEqual([])
-    expect(focused).toContain(2)
-  })
-
-  it('TK-148：确认框选"仍发到本项目" → 事件带 projectConfirmed、triage 文本带标记；没弹框不带；重发保留', async () => {
-    await controller.openProject(1, 'alpha')
-    await watchTerminal('bg-alpha-triage')
-    ptyData.get('bg-alpha-triage')?.('\x1b[?2004h')
-    await controller.sendUserInput(1, '普通消息')
-    await controller.sendUserInput(1, '提到 beta 的消息', [], true)
-    const inputs = (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
-    expect(inputs[0].projectConfirmed).toBeUndefined()
-    expect(inputs[1].projectConfirmed).toBe(true)
-    const tw = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
-    await waitFor(() => expect(tw().length).toBe(2))
-    expect(tw()[0]).not.toContain('[已确认本项目]')
-    expect(tw()[1]).toContain('[已确认本项目]')
-    await controller.resendInput(1, inputs[1].seq)
-    await waitFor(() => expect(tw().length).toBe(3))
-    expect(tw()[2]).toContain('[已确认本项目]')
-  })
-
-  it('TK-148：改发 / 移来的目标项目输入带 projectConfirmed', async () => {
-    await controller.openProject(1, 'alpha')
-    await controller.openProject(2, 'beta')
-    await controller.forwardUserInput(1, 'beta', '改发的消息')
-    await controller.sendUserInput(1, '要移走的消息')
+    await controller.sendUserInput(1, 'x')
     const seq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq ?? 0
-    await controller.moveUserInput(1, seq, 'beta')
-    const beta = (await controller.listEvents(2)).filter((e) => e.kind === 'user_input')
-    expect(beta.map((e) => e.projectConfirmed)).toEqual([true, true])
+    await expect(controller.moveUserInput(1, seq, 'beta')).rejects.toThrow('当前没有打开')
+    await expect(controller.moveUserInput(1, seq, 'alpha')).rejects.toThrow('就是当前项目')
+    await expect(controller.moveUserInput(3, seq, 'beta')).rejects.toThrow('此窗口尚未打开项目')
   })
 
-  it('改发的目标必须是另一个已打开的项目', async () => {
+  it('发送时提到其他已打开项目的名称：不检查、不确认，直接发到本项目', async () => {
     await controller.openProject(1, 'alpha')
-    await expect(controller.forwardUserInput(1, 'beta', 'x')).rejects.toThrow('当前没有打开')
-    await expect(controller.forwardUserInput(1, 'alpha', 'x')).rejects.toThrow('就是当前项目')
-    await expect(controller.forwardUserInput(3, 'beta', 'x')).rejects.toThrow('此窗口尚未打开项目')
-    expect(await userInputs(1)).toEqual([])
-  })
-})
-
-describe('防发错项目确认记录 (TK-178)', () => {
-  const events = (win: number): Promise<FlagshipEvent[]> => controller.listEvents(win)
-  const hit = { slug: 'beta', name: 'Project beta', term: '日志' }
-
-  it('app 端三种选择各写一条 misdirect_check，excerpt 截到 200 字', async () => {
-    await controller.openProject(1, 'alpha')
-    await controller.logMisdirectCheck(1, 'send_anyway', hit, '日志'.repeat(150))
-    await controller.logMisdirectCheck(1, 'forward', hit, 'a')
-    await controller.logMisdirectCheck(1, 'cancel', hit, 'b')
-    const checks = (await events(1)).filter((e) => e.kind === 'misdirect_check')
-    expect(checks.map((e) => e.misdirect?.decision)).toEqual(['send_anyway', 'forward', 'cancel'])
-    expect(checks[0]).toMatchObject({ actor: 'user', misdirect: { source: 'app', current: 'alpha', hit } })
-    expect(Array.from(checks[0]?.misdirect?.excerpt ?? '')).toHaveLength(200)
-    expect(checks[0]?.text).toContain('仍发到 alpha')
-  })
-
-  it('窗口没有绑定项目时记录失败（由 renderer 忽略，不阻断发送）', async () => {
-    await expect(controller.logMisdirectCheck(99, 'cancel', hit, 'x')).rejects.toThrow()
+    await controller.openProject(2, 'beta')
+    await controller.sendUserInput(1, '去看看 Project beta 的卡片')
+    const inputs = (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+    expect(inputs.map((e) => e.text)).toEqual(['去看看 Project beta 的卡片'])
+    expect((await controller.listEvents(2)).filter((e) => e.kind === 'user_input')).toEqual([])
   })
 })
 
@@ -3233,7 +3177,7 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     const ctx = await open()
     await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
     const msg = await ctx.events.append({ actor: 'alpha-worker-1', kind: 'message_to_user', text: '做完了' })
-    await controller.sendUserInput(1, '@daily-merge 改成 10 点', [], false, msg.seq)
+    await controller.sendUserInput(1, '@daily-merge 改成 10 点', [], msg.seq)
     const e = (await inputs())[0]
     expect(e.mentions).toEqual(['alpha-worker-1', 'alpha-architect'])
     expect(e.configTargets).toEqual([{ kind: 'scheduler', name: 'daily-merge' }])
@@ -3280,7 +3224,7 @@ describe('回复主入口消息 (TK-147)', () => {
 
   it('回复 agent 的消息：默认送给发送者（并入 mentions），转发文本带引用前缀，replyTo 记快照', async () => {
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报：TK-1 已完成\n细节……')
-    await controller.sendUserInput(1, '这个改成 P2', [], false, seq)
+    await controller.sendUserInput(1, '这个改成 P2', [], seq)
     const input = await lastInput()
     expect(input?.mentions).toEqual(['alpha-architect'])
     expect(input?.replyTo).toMatchObject({ seq, actor: 'alpha-architect', excerpt: '汇报：TK-1 已完成\n细节……' })
@@ -3289,17 +3233,10 @@ describe('回复主入口消息 (TK-147)', () => {
     expect(triageText()).toContain('这个改成 P2')
   })
 
-  it('已确认本项目与回复引用并存：triage 头部同时有 [已确认本项目] 和引用前缀', async () => {
-    const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
-    await controller.sendUserInput(1, '追问', [], true, seq)
-    await vi.waitFor(() => expect(triageText()).toContain('[已确认本项目]'))
-    expect(triageText()).toContain(`[回复 #${seq} alpha-architect`)
-    expect((await lastInput())?.projectConfirmed).toBe(true)
-  })
 
   it('回复 app 事件或用户自己的消息：没有默认收件人，交给 triage 分诊', async () => {
     const seq = await agentMessage('flagship-app', 'error', '某某告警')
-    await controller.sendUserInput(1, '看一下这个', [], false, seq)
+    await controller.sendUserInput(1, '看一下这个', [], seq)
     expect((await lastInput())?.mentions).toBeUndefined()
     expect((await lastInput())?.replyTo?.actor).toBe('flagship-app')
     await vi.waitFor(() => expect(triageText()).toContain('[回复 #'))
@@ -3307,22 +3244,22 @@ describe('回复主入口消息 (TK-147)', () => {
 
   it('回复时另外 @ 了别人：发送者和被 @ 的都送，发送者在前', async () => {
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
-    await controller.sendUserInput(1, '@reviewer 也看下', [], false, seq)
+    await controller.sendUserInput(1, '@reviewer 也看下', [], seq)
     expect((await lastInput())?.mentions).toEqual(['alpha-architect', 'alpha-reviewer'])
-    await controller.sendUserInput(1, '@architect 再确认', [], false, seq)
+    await controller.sendUserInput(1, '@architect 再确认', [], seq)
     expect((await lastInput())?.mentions).toEqual(['alpha-architect']) // 重复的 @ 不重复送
   })
 
   it('不能回复不存在 / 不可回复的事件', async () => {
-    await expect(controller.sendUserInput(1, 'x', [], false, 9999)).rejects.toThrow('不存在或不能回复')
+    await expect(controller.sendUserInput(1, 'x', [], 9999)).rejects.toThrow('不存在或不能回复')
     const seq = await agentMessage('alpha-architect', 'task_updated', '流水')
-    await expect(controller.sendUserInput(1, 'x', [], false, seq)).rejects.toThrow('不存在或不能回复')
+    await expect(controller.sendUserInput(1, 'x', [], seq)).rejects.toThrow('不存在或不能回复')
   })
 
   it('resend 带上引用前缀与收件人；move 把 replyTo 带到目标项目', async () => {
     await controller.openProject(2, 'beta')
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
-    await controller.sendUserInput(1, '追问', [], false, seq)
+    await controller.sendUserInput(1, '追问', [], seq)
     const input = await lastInput()
     expect(input).toBeDefined()
     ptyWrites.length = 0
@@ -3760,16 +3697,13 @@ describe('手机远程指令路由（TK-267）', () => {
     expect((await ctxOf().board.getDiscussion(d.id)).body).toContain('再补一句')
   })
 
-  it('message：发到主入口（与界面同一路径）；提到别的已打开项目时按取消处理并记录', async () => {
+  it('message：发到主入口（与界面同一路径）；提到别的已打开项目的名称也直接发（防发错检查已下线，TK-392）', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
     await expect(controller.remoteOps.execute(base({ type: 'message', text: '手机上的消息' }))).resolves.toMatch(/^已发到主入口（#\d+）$/)
+    await expect(controller.remoteOps.execute(base({ type: 'message', text: '去看看 Project beta 的卡片' }))).resolves.toMatch(/^已发到主入口（#\d+）$/)
     const events = await controller.listEvents(1)
-    expect(events.filter((e) => e.kind === 'user_input').map((e) => e.text)).toEqual(['手机上的消息'])
-    await expect(controller.remoteOps.execute(base({ type: 'message', text: '去看看 Project beta 的卡片' }))).rejects.toThrow(/另一个项目「Project beta」.*已按取消处理/)
-    const after = await controller.listEvents(1)
-    expect(after.filter((e) => e.kind === 'user_input')).toHaveLength(1)
-    expect(after.find((e) => e.kind === 'misdirect_check')?.misdirect).toMatchObject({ decision: 'cancel', current: 'alpha' })
+    expect(events.filter((e) => e.kind === 'user_input').map((e) => e.text)).toEqual(['手机上的消息', '去看看 Project beta 的卡片'])
   })
 
   it('session：worker 暂停 / 恢复 = 禁用 / 启用；重启走现有重启路径；非 worker 只能重启；审计事件写进时间线', async () => {
