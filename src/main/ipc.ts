@@ -371,6 +371,13 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.sendToRoadmap, (e, p: unknown, t: unknown, a: unknown) =>
     c.sendToRoadmap(e.sender.id, parse(z.string().regex(/^P-\d+$/).optional(), p ?? undefined, 'phase'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )
+  // 讨论入库（D-74）
+  const repoPath = z.string().min(1).max(1000)
+  handle(IPC.sendToFiles, (e, p: unknown, t: unknown, a: unknown) => c.sendToFiles(e.sender.id, parse(z.array(repoPath).min(1).max(20), p, 'paths'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
+  handle(IPC.repoFileSearch, (e, q: unknown) => c.repoFileSearch(e.sender.id, parse(z.string().max(1000), q, 'query')))
+  handle(IPC.discussionBind, (e, id: unknown, p: unknown) => c.discussionBind(e.sender.id, parse(discussionId, id, 'id'), parse(repoPath.nullable(), p, 'path')))
+  handle(IPC.discussionDiscardDraft, (e, id: unknown) => c.discussionDiscardDraft(e.sender.id, parse(discussionId, id, 'id')))
+  handle(IPC.discussionRepoVersion, (e, id: unknown) => c.discussionRepoVersion(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown) =>
     c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase']), k, 'kind'), parse(z.string().regex(/^(D|TK|P)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )

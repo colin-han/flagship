@@ -525,7 +525,7 @@ export class AppController {
     if (!expected || !tokenMatches(expected, token)) return undefined
     return {
       project: ctx.cfg,
-      artifacts: ctx.artifacts,
+      repoDocs: ctx.repoDocs,
       agentControl: ctx.agentControl,
       agentWrite: this.agentWriteDeps(ctx),
       // flagship_* 只读工具（TK-357 / D-67）：原始数据在这里取，打码与裁剪在 mcp/flagshipReadTools 里完成
@@ -720,6 +720,7 @@ export class AppController {
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
   sendToArtifact(...a: Parameters<UserInputService['sendToArtifact']>): ReturnType<UserInputService['sendToArtifact']> { return this.userInput.sendToArtifact(...a) }
+  sendToFiles(...a: Parameters<UserInputService['sendToFiles']>): ReturnType<UserInputService['sendToFiles']> { return this.userInput.sendToFiles(...a) }
   /** agent 操控（TK-356）：本窗口项目的确认框架 */
   /** agent 操控写入类工具的依赖（TK-358） */
   agentWriteDeps(ctx: ProjectContext): AgentWriteDeps {
@@ -750,7 +751,13 @@ export class AppController {
   }
   /** 用户在界面改名：直接由 app 提交 */
   async artifactRename(windowId: WindowId, id: string, newPath: string): Promise<string> {
-    return (await this.artifactsOf(windowId).rename(id, newPath)).doc.id
+    const ctx = this.requireBound(windowId)
+    const before = await ctx.artifacts.find(id)
+    const { doc } = await ctx.artifacts.rename(id, newPath)
+    // 过渡（D-74）：绑定原文件的讨论跟着指向新位置（文件已由上面的改名移走，这里只改指向）
+    const bound = await ctx.repoDocs.boundTo(`${ctx.cfg.artifactDir}/${before.main}`).catch(() => undefined)
+    if (bound) await ctx.repoDocs.bind(bound.id, `${ctx.cfg.artifactDir}/${doc.main}`, 'user').catch((e: unknown) => console.log(`[讨论入库] ${bound.id} 改绑到 ${doc.main} 失败：${e instanceof Error ? e.message : String(e)}`))
+    return doc.id
   }
   async artifactPreviewUrl(windowId: WindowId, id: string): Promise<string> {
     const ctx = this.requireBound(windowId)
@@ -919,6 +926,10 @@ export class AppController {
   discussionTopicInfo(...a: Parameters<SessionIoService['discussionTopicInfo']>): ReturnType<SessionIoService['discussionTopicInfo']> { return this.sessionIo.discussionTopicInfo(...a) }
   /** 预览协议：讨论 html 主题的资源目录（docId = `discussion:D-n` 当前版本、`discussion:D-n@v<k>` 历史版本）；不存在返回 undefined */
   discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> { return this.sessionIo.discussionTopicBaseDir(slug, docId) }
+  discussionBind(...a: Parameters<SessionIoService['discussionBind']>): ReturnType<SessionIoService['discussionBind']> { return this.sessionIo.discussionBind(...a) }
+  discussionDiscardDraft(...a: Parameters<SessionIoService['discussionDiscardDraft']>): ReturnType<SessionIoService['discussionDiscardDraft']> { return this.sessionIo.discussionDiscardDraft(...a) }
+  discussionRepoVersion(...a: Parameters<SessionIoService['discussionRepoVersion']>): ReturnType<SessionIoService['discussionRepoVersion']> { return this.sessionIo.discussionRepoVersion(...a) }
+  repoFileSearch(...a: Parameters<SessionIoService['repoFileSearch']>): ReturnType<SessionIoService['repoFileSearch']> { return this.sessionIo.repoFileSearch(...a) }
   discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
   listTasks(...a: Parameters<SessionIoService['listTasks']>): ReturnType<SessionIoService['listTasks']> { return this.sessionIo.listTasks(...a) }
   replyDiscussion(...a: Parameters<SessionIoService['replyDiscussion']>): ReturnType<SessionIoService['replyDiscussion']> { return this.sessionIo.replyDiscussion(...a) }

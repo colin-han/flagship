@@ -11,6 +11,7 @@ import type { PhaseSummaryStats } from '../phases'
 import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArtifactContent, ArtifactDirCheck, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
+import type { RepoFileSearch } from '../discussionRepo'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -104,6 +105,19 @@ export interface FlagshipApi {
   /** Roadmap 面板输入框发送（TK-233）：phase 缺省 = 针对整个路线图，交 architect */
   sendToRoadmap(phase: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
   sendToObject(kind: MentionObjectKind, id: string, text: string, attachments?: Attachment[]): Promise<void>
+  /**
+   * 主入口 @ 文件后发送（D-74 §4）：paths 是相对仓库根目录的 md / html 路径。已绑定讨论的文件 → 追加回复（已定论的重新打开）；
+   * 没有绑定的（含还不存在的）→ 新建绑定该文件的讨论，用户的话是第一条评论。返回涉及的讨论号（与 paths 去重后的顺序一致）
+   */
+  sendToFiles(paths: string[], text: string, attachments?: Attachment[]): Promise<string[]>
+  /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪的 md / html 文件按路径模糊匹配；输入像合法路径但文件不存在时带「新建文档」项 */
+  repoFileSearch(query: string): Promise<RepoFileSearch>
+  /** 讨论绑定仓库文件 / 改路径（文件存在时 app 执行 git mv 并提交）/ 解除绑定（path = null）；返回结果说明 */
+  discussionBind(id: string, path: string | null): Promise<string>
+  /** 放弃草稿：主题回到仓库文件 */
+  discussionDiscardDraft(id: string): Promise<void>
+  /** 绑定文件在仓库里的当前版本（「与仓库文件对比」）：md 全文 / html 预览地址；没有绑定或文件不在为 null */
+  discussionRepoVersion(id: string): Promise<{ kind: 'md'; content: string } | { kind: 'html'; url: string } | null>
   /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
   costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
   /** 按任务汇总，附调度开销 / 需求与架构 / 未归属。 */
