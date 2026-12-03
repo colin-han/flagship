@@ -29,7 +29,7 @@ flowchart LR
 
 - `md`（默认）：和现在的问题陈述一样，存在讨论文件 frontmatter 之后、`## 讨论记录` 之前。
 - `html`（新增）：主题是一个完整的 html 页面，可以附带资源（图片、css、js）。
-  - 存放：`<项目数据目录>/discussions/D-n/topic/`，里面有 `index.html` 和资源文件。讨论文件的 frontmatter 记 `topicFormat: html`，正文主题位置写一段自动生成的纯文本摘要（`<title>` 加去掉标签后的前 500 字），供 `discussion_get`、搜索和 triage 使用；
+  - 存放：`<项目数据目录>/discussions/D-n/topic/`，里面有一个主文件和若干资源文件。主文件是 `topic/` 顶层唯一的 html，文件名为 `index.html` 或 `index.slide.html`，后者决定布局，见 §4.1。讨论文件的 frontmatter 记 `topicFormat: html`，正文主题位置写一段自动生成的纯文本摘要（`<title>` 加去掉标签后的前 500 字），供 `discussion_get`、搜索和 triage 使用；
   - 渲染：沿用 Artifact 的 html 预览，用沙箱 iframe（`sandbox="allow-scripts"`，不给 same-origin，不能访问 app 与本机文件），资源按相对路径从 `topic/` 目录提供；
   - 大小：单个文件 ≤ 10 MB，整个 `topic/` ≤ 30 MB。
 - 现有讨论全部视为 `md`，不需要迁移。
@@ -38,7 +38,7 @@ flowchart LR
 
 - 工具 `discussion_update_topic(id, reason, content?, format?, files?)`：
   - `md`：传 `content`；
-  - `html`：传 `files: [{path, content}]`，必须包含 `index.html`，`path` 相对 `topic/` 目录，拒绝绝对路径、`..` 和隐藏文件；二进制资源用 `{path, fromPath}` 从本机复制，只接受图片类型；
+  - `html`：传 `files: [{path, content}]`，必须且只能包含一个主文件 `index.html` 或 `index.slide.html`，`path` 相对 `topic/` 目录，拒绝绝对路径、`..` 和隐藏文件；二进制资源用 `{path, fromPath}` 从本机复制，只接受图片类型；
   - 可以在 md 与 html 之间切换；
   - `reason` 必填。
 - **保留现有 `discussion_edit_question` 作为别名**（等价于 `format=md`），避免旧提示词与旧会话失效。
@@ -80,6 +80,28 @@ flowchart LR
 - 其余状态（`discussing` / `settled`）与现在一致。
 
 ## 4. 界面
+
+### 4.1 html 主题的布局：按主文件扩展名决定（D-73）
+
+| 主文件 | 布局 | 表现 |
+|---|---|---|
+| `*.slide.html` | **固定 16:9** | 主题钉在详情面板顶部，不随滚动移动；讨论记录在下方单独滚动 |
+| 其余（`.html`、`.md` 等） | **流式** | 主题高度自动等于内容高度，没有内部滚动条；讨论记录排在主题后面，一起滚动 |
+
+- **流式 html 的高度自适应**：
+  - 沙箱 iframe 没有 same-origin 权限，外层读不到内容高度。app 提供 html 时注入一小段脚本，用 `ResizeObserver` 监听 `document.documentElement` 的高度，通过 `postMessage({type: 'flagship-topic-height', height})` 报给外层；
+  - 外层只接受 `event.source` 等于这个 iframe 的消息，把高度限制在 120–20000px 后设给 iframe；
+  - 注入的脚本只报告高度，不改变沙箱权限；
+  - 5 秒内没有收到报告时，回退为占面板高度 60%、内部可以滚动。
+- **固定 16:9**：
+  - 宽度撑满面板，高度 = 宽度 × 9/16；
+  - 默认最多占详情面板高度的 **60%**，超出时等比缩小、左右留白；
+  - 主题与讨论区之间有分隔条，拖动调整这个上限，**按讨论记住**（存在界面本地状态里，不写进讨论文件）。
+- **全屏按钮**：两种布局都有。在独立窗口里打开主题，适合放映 slides。
+- md 主题一律是流式。
+- **Artifact 的 html 预览保持现状**，不换成这个组件（D-73）。
+
+### 4.2 其他
 
 - 讨论详情顶部是主题（md 渲染，或 html 用 iframe），标题旁显示主题版本号 `v<n>` 和更新时间，点击查看历史版本与对比。
 - 主题下方是讨论记录。已回答的提问评论收起，未回答的展开并高亮。
