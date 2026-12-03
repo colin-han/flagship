@@ -109,8 +109,8 @@ flowchart LR
 
 ## 5. 与 Artifact 的关系
 
-- 这一期 Artifact 不变：面板、`artifact_*` 工具、`.discussion.json` 照旧。
-- D-74 已定论：Artifact 迁移成绑定仓库文件的讨论，Artifact 面板和 `artifact_*` 工具随之取消，见 [discussion-repo.md](discussion-repo.md) §7。在那批任务上线之前，上一条仍然有效。
+- D-74 已定论并上线后端（TK-390）：Artifact 迁移成绑定仓库文件的讨论，`artifact_*` 工具取消（调用返回错误并指向对应的讨论工具），`.discussion.json` 在迁移时删除，见 [discussion-repo.md](discussion-repo.md) §7。
+- Artifact 面板与项目设置里的「Artifact 目录」在界面任务（TK-391）里移除；在那之前面板仍可浏览文档，面板里的发言进入绑定该文件的讨论。
 
 ## 6. 任务拆分
 

@@ -4,8 +4,7 @@ import { join, resolve, sep } from 'node:path'
 import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
 import type { Attachment, FlagshipEvent, ReplyTo } from '../../shared/types'
 import { canComment, commentClosedReason } from '../../shared/comments'
-import { artifactMessagePrefix, artifactTargetRef } from '../../shared/artifacts'
-import { USER_ACTOR as ARTIFACT_USER } from '../artifacts/artifactService'
+import { repoFileMessagePrefix } from '../../shared/discussionRepo'
 import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
@@ -122,21 +121,52 @@ export class UserInputService {
   }
 
   /**
-   * 文档面板发言 / 主入口 @文档（TK-339 / D-64）：记入该文档的暂存讨论（不进仓库），交给 architect（首行 `[关于 artifact <id>]`，
-   * 经 triage 原样转发，与 @阶段同机制）；主入口时间线记一条 user_input，targetRef = `artifact:<id>`。
+   * 主入口 @ 文件后发送（D-74 §4）：由 app 直接处理，不经 triage 分诊。每个文件各处理一次，评论内容相同：
+   * - 文件已绑定讨论 D-n：用户的话作为回复追加（已定论的重新打开），按「用户回复了 D-n」通知订阅者；
+   * - 文件没有绑定讨论（或还不存在）：新建绑定该文件的讨论，用户的话是第一条评论，订阅者为 architect，并把消息交给 architect。
+   * 主入口时间线每个文件记一条 user_input（targetRef = 讨论号）。返回涉及的讨论号。
+   */
+  async sendToFiles(windowId: WindowId, paths: string[], text: string, attachments: Attachment[] = []): Promise<string[]> {
+    const ctx = this.h.requireBound(windowId)
+    const checked = this.checkAttachments(ctx, attachments)
+    const unique = [...new Set(paths.map((p) => p.trim()).filter(Boolean))]
+    if (unique.length === 0) throw new Error('没有指定文件')
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法处理文档讨论')
+    const body = text + attachmentMarkdown(checked)
+    const ids: string[] = []
+    for (const path of unique) {
+      const r = await ctx.repoDocs.openForFile(path, body, architect)
+      const d = r.discussion
+      ids.push(d.id)
+      if (!r.created) {
+        await this.h.replyDiscussion(windowId, d.id, body)
+        await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, ...(checked.length > 0 ? { attachments: checked } : {}) })
+        continue
+      }
+      this.h.hibernate.noteUserMessage(ctx.cfg.slug)
+      const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+      this.h.wakeSession(ctx, architect)
+      const note = r.bindError
+        ? `（已新建讨论 ${d.id}，但绑定文件失败：${r.bindError}。请处理后用 discussion_bind 绑定）`
+        : r.fileExists
+          ? `（已新建讨论 ${d.id} 并绑定该文件，主题就是文件内容；用户的话是第一条评论，请 discussion_get 后处理）`
+          : r.uncommitted
+            ? `（已新建讨论 ${d.id} 并绑定该路径；文件在集成目录里但还没提交到 ${ctx.cfg.mainBranch}，主题暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让主题回到文件；用户的话是第一条评论）`
+            : `（文件还不存在：已新建讨论 ${d.id} 并绑定该路径，主题为空，请起草；用户的话是第一条评论）`
+      ctx.bridge.userInput(`${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, [architect], checked, true, [])
+    }
+    return ids
+  }
+
+  /**
+   * 旧的文档面板发言（Artifact 界面移除前的过渡，D-74）：等同于 @ 这个文档的主文件——进入绑定该文件的讨论。
    */
   async sendToArtifact(windowId: WindowId, id: string, text: string, attachments: Attachment[] = []): Promise<void> {
     const ctx = this.h.requireBound(windowId)
-    const checked = this.checkAttachments(ctx, attachments)
     const doc = await ctx.artifacts.find(id)
-    const architect = ctx.sessionNames['architect']
-    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交文档消息')
-    const body = text + attachmentMarkdown(checked)
-    await ctx.artifacts.addMessage(doc.id, ARTIFACT_USER, body)
-    this.h.hibernate.noteUserMessage(ctx.cfg.slug)
-    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: artifactTargetRef(doc.id), mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
-    this.h.wakeSession(ctx, architect)
-    ctx.bridge.userInput(`${artifactMessagePrefix(doc.id)}\n${text}`, event.seq, [architect], checked, true, [])
+    await this.sendToFiles(windowId, [`${ctx.cfg.artifactDir}/${doc.main}`], text, attachments)
+    ctx.artifacts.notifyChanged(doc.id)
   }
 
   /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */

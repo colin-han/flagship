@@ -19,8 +19,9 @@ import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
 import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
 import { parseForm } from '../../shared/discussionForm'
+import type { TopicSource } from '../../shared/discussionRepo'
 import { pendingQuestionCount, questionComments } from '../../shared/discussionQuestions'
-import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFileInput } from './discussionTopic'
+import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
 import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { DISCUSSION_READS_FILE, initialReads, parseReadsFile, readValueAfterMarkRead, readValueAfterMarkUnread, serializeReadsFile, type DiscussionReads } from '../../shared/discussionReads'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
@@ -143,6 +144,12 @@ export class BoardStore {
   private readonly lockFile: string
   private readonly readsFile: string
 
+  /**
+   * 定论前的关卡（D-74 §3.3）：讨论要进入 settled 之前调用（在看板锁之外，可能等待集成目录的写入锁）；
+   * 绑定了仓库文件且有草稿时由它先入库，抛错则讨论不进入 settled、回复也不写入。
+   */
+  beforeSettle?: (id: string, actor: string) => Promise<void>
+
   constructor(
     projectDir: string,
     private readonly events: EventLog
@@ -206,6 +213,13 @@ export class BoardStore {
     linkedDocs?: string[]
     /** 提问评论（D-73）：已渲染好的表单正文，作为创建者的第一条留言写入讨论记录（主题里不放表单） */
     questionEntry?: string
+    /** 订阅者（缺省 = 创建者）：用户 @ 文件新建的讨论、Artifact 迁移来的讨论订阅者是 architect（D-74） */
+    subscribers?: string[]
+    /** 预置的讨论记录（按给定时间与发言人写入；用户 @ 文件时的第一条评论、Artifact 迁移导入的记录） */
+    entries?: ReadonlyArray<{ at: string; author: string; body: string }>
+    /** 初始状态（缺省按 needsUser）：迁移来的讨论直接是 settled */
+    status?: DiscussionStatus
+    pinned?: boolean
   }): Promise<Discussion> {
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -215,13 +229,14 @@ export class BoardStore {
       const d: Discussion = {
         id,
         title: input.title,
-        status: input.needsUser ? 'needs-user' : 'discussing',
+        status: input.status ?? (input.needsUser ? 'needs-user' : 'discussing'),
         createdBy: input.createdBy,
-        subscribers: [input.createdBy],
+        subscribers: input.subscribers ?? [input.createdBy],
         linkedDocs: input.linkedDocs ?? [],
+        ...(input.pinned ? { pinned: true } : {}),
         createdAt: now,
         updatedAt: now,
-        body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${input.questionEntry ? `\n### ${formatMinute(new Date(now))} · ${input.createdBy}\n\n${input.questionEntry.trimEnd()}\n` : ''}`
+        body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${(input.entries ?? []).map((e) => `\n### ${formatMinute(new Date(e.at))} · ${e.author}\n\n${e.body.trimEnd()}\n`).join('')}${input.questionEntry ? `\n### ${formatMinute(new Date(now))} · ${input.createdBy}\n\n${input.questionEntry.trimEnd()}\n` : ''}`
       }
       await this.saveDiscussion(join(this.discussionsDir, `${id}-${slugify(input.title)}.md`), d)
       await this.events.append({
@@ -235,6 +250,7 @@ export class BoardStore {
   }
 
   async replyDiscussion(...a: Parameters<BoardStore['replyDiscussionRaw']>): Promise<Discussion> {
+    if (a[3] === 'settled') await this.beforeSettle?.(a[0], a[1])
     const d = await this.replyDiscussionRaw(...a)
     await this.reconcileBlocked()
     return d
@@ -257,6 +273,8 @@ export class BoardStore {
       // - 用户回复且没有显式选择状态：等待回答 → 已回答，但还有未回答的提问评论时保持等待回答。
       if (status === undefined && author !== USER_AUTHOR && parseForm(body) !== null) status = 'needs-user'
       if (status === undefined && opts.answerIfNeedsUser && doc.status === 'needs-user' && pendingQuestionCount(questionComments(doc.body)) === 0) status = 'answered'
+      // 绑定了仓库文件的讨论（D-74 §3.4）：已定论后用户又有新意见 → 重新打开（已回答，等订阅者处理）
+      if (status === undefined && author === USER_AUTHOR && doc.status === 'settled' && doc.repoPath) status = 'answered'
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
@@ -319,11 +337,26 @@ export class BoardStore {
    * - 两种格式可互相切换；html 版本把整个 topic 目录一起存进历史；
    * - reason 必填；已定论（settled）的讨论也允许更新（用来写最终结论）。
    */
-  async updateTopic(id: string, author: string, input: { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] }, reason: string): Promise<Discussion> {
+  async updateTopic(
+    id: string,
+    author: string,
+    input: { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] } | { format: 'html'; loaded: readonly TopicFile[] },
+    reason: string,
+    opts: {
+      /** 这个版本的来源（D-74）：记在讨论上，被替换时随旧版本存进历史 */
+      source?: TopicSource
+      /** 不追加「已更新主题」留言、不写事件（主题随仓库文件更新时用：不发通知） */
+      silent?: boolean
+      /** 允许空的 md 主题（仓库里的文件是空的） */
+      allowEmpty?: boolean
+      /** 同一次写入里顺带修改讨论的其他字段（绑定状态等）；抛错则整次更新作废 */
+      patch?: (doc: Discussion) => void
+    } = {}
+  ): Promise<Discussion> {
     if (!reason.trim()) throw new Error('必须附修改原因 reason（说明改了什么、为什么）')
-    if (input.format === 'md' && !input.content.trim()) throw new Error('主题不能为空')
+    if (input.format === 'md' && !opts.allowEmpty && !input.content.trim()) throw new Error('主题不能为空')
     // 先校验并读入文件（不涉及任何落盘），失败时讨论一字不改
-    const files = input.format === 'html' ? await loadTopicFiles(input.files) : undefined
+    const files = input.format === 'html' ? ('loaded' in input ? input.loaded : await loadTopicFiles(input.files)) : undefined
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
       const parts = splitDiscussionBody(doc.body)
@@ -334,8 +367,10 @@ export class BoardStore {
         const main = topicMainOf(files)
         next = topicSummary((files.find((f) => f.path === main) as { data: Buffer }).data.toString('utf8'))
       } else {
-        next = input.format === 'md' ? input.content.trim() : ''
+        next = input.format === 'md' ? input.content.replace(/\r\n/g, '\n').trim() : ''
         if (prevFormat === 'md' && next === parts.question) throw new Error('新的主题与当前内容相同，没有修改')
+        // md 主题里不能有会被当成「讨论记录」起点的内容（如未闭合的代码块、单独一行的同名标题），否则正文无法再切分
+        if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.question !== next) throw new Error(`主题内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为讨论主题`)
       }
       const prev = doc.questionVersion ?? 1
       const version = prev + 1
@@ -348,7 +383,7 @@ export class BoardStore {
       if (prevFormat === 'html' && (await dirExists(topicDir))) await copyTopicDir(topicDir, join(hist, `v${prev}-${stamp}.topic`))
       await writeFileAtomic(
         join(hist, `v${prev}-${stamp}.md`),
-        serializeDoc({ version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), format: prevFormat }, parts.question)
+        serializeDoc(stripUndefined({ version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), format: prevFormat, source: doc.topicSource }), parts.question)
       )
       if (files) {
         await mkdir(join(this.discussionsDir, id), { recursive: true })
@@ -359,11 +394,14 @@ export class BoardStore {
         delete doc.topicFormat
       }
       const entry = `### ${formatMinute(now)} · ${author}\n\n${questionEditedText(version, reason)}\n`
-      doc.body = `${next}\n\n${parts.log.trimEnd()}\n\n${entry}`
+      doc.body = opts.silent ? `${next}\n\n${parts.log.trimEnd()}\n` : `${next}\n\n${parts.log.trimEnd()}\n\n${entry}`
       doc.questionVersion = version
       doc.updatedAt = now.toISOString()
+      if (opts.source) doc.topicSource = opts.source
+      else delete doc.topicSource
+      opts.patch?.(doc)
       await this.saveDiscussion(path, doc)
-      await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `更新讨论 ${id} 的主题（v${version}）：${reason.trim()}` })
+      if (!opts.silent) await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `更新讨论 ${id} 的主题（v${version}）：${reason.trim()}` })
       return withPending(doc)
     })
   }
@@ -385,20 +423,22 @@ export class BoardStore {
     }
     const out: QuestionVersion[] = []
     for (const n of names.filter((x) => /^v\d+-.*\.md$/.test(x))) {
-      const { meta, body } = parseDoc<{ version: number; editedAt: string; editedBy: string; reason: string; format?: string }>(await readFile(join(this.questionHistoryDir(id), n), 'utf8'))
+      const { meta, body } = parseDoc<{ version: number; editedAt: string; editedBy: string; reason: string; format?: string; source?: TopicSource }>(await readFile(join(this.questionHistoryDir(id), n), 'utf8'))
       out.push({
         version: Number(meta.version),
         editedAt: String(meta.editedAt),
         editedBy: String(meta.editedBy),
         reason: String(meta.reason ?? ''),
         question: body.trim(),
-        ...(meta.format === 'html' ? { format: 'html' as const } : {})
+        ...(meta.format === 'html' ? { format: 'html' as const } : {}),
+        ...(meta.source ? { source: meta.source } : {})
       })
     }
     return out.sort((a, b) => a.version - b.version)
   }
 
   async setDiscussionStatus(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
+    if (status === 'settled') await this.beforeSettle?.(id, actor)
     const d = await this.setDiscussionStatusRaw(id, actor, status)
     await this.reconcileBlocked()
     return d
@@ -434,6 +474,27 @@ export class BoardStore {
       await this.events.append({ actor, kind: 'discussion_pin', ref: id, text: `讨论 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}` })
       return doc
     })
+  }
+
+  /**
+   * 在看板锁内修改讨论的字段（D-74：绑定状态 repoPath / repoDraft / repoBase / repoSeen 等）。
+   * 不追加留言、不写事件；fn 抛错则不落盘；touch = 同时更新 updatedAt。
+   */
+  async patchDiscussion(id: string, fn: (doc: Discussion) => void, opts: { touch?: boolean } = {}): Promise<Discussion> {
+    return withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readDiscussion(id)
+      fn(doc)
+      if (opts.touch) doc.updatedAt = new Date().toISOString()
+      await this.saveDiscussion(path, doc)
+      return withPending(doc)
+    })
+  }
+
+  /** 当前主题：md 返回全文；html 返回 topic 目录（内容由调用方读取）。 */
+  async currentTopic(id: string): Promise<{ format: 'md'; content: string } | { format: 'html'; dir: string }> {
+    const d = await this.getDiscussion(id)
+    if (d.topicFormat === 'html') return { format: 'html', dir: this.topicDir(id) }
+    return { format: 'md', content: splitDiscussionBody(d.body)?.question ?? '' }
   }
 
   async subscribe(id: string, session: string): Promise<Discussion> {

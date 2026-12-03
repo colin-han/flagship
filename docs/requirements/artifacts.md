@@ -2,7 +2,7 @@
 
 > D-64：TK-339 后端，TK-340 界面。
 >
-> **将被取代**：D-74（2026-12-03）决定把 Artifact 迁移成「绑定仓库文件的讨论」，见 [discussion-repo.md](discussion-repo.md)。迁移任务上线前本文仍描述现状；上线后本文只作历史记录。
+> **已被取代**：D-74（2026-12-03）把 Artifact 迁移成「绑定仓库文件的讨论」，见 [discussion-repo.md](discussion-repo.md)。TK-390 起 `artifact_*` 工具、讨论暂存与每日入库、`.discussion.json` 均已取消；界面（列表、预览、设置项）在 TK-391 移除。本文只作历史记录。
 
 每个项目可以配置一个 **Artifact 目录**。在 Flagship 里提到 artifact，指的就是这个目录下的一个文档。
 

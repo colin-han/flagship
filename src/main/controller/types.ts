@@ -1,4 +1,6 @@
 import type { ArtifactService } from '../artifacts/artifactService'
+import type { RepoDocService } from '../discussionRepo/repoDocService'
+import type { ArtifactMigrationResult } from '../discussionRepo/artifactMigration'
 import type { ArchiveOps } from '../git/projectArchive'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
@@ -234,8 +236,12 @@ export interface ProjectContext {
   pending: PendingInjectionStore
   /** 各角色的专属 memory */
   memory: MemoryStore
-  /** Artifact 文档（TK-339）：识别、讨论暂存与入库、代写提交 */
+  /** Artifact 文档（TK-339）：D-74 后只剩给旧界面用的列表 / 预览 / Pin / 改名，界面移除后删除 */
   artifacts: ArtifactService
+  /** 讨论入库（D-74）：讨论绑定仓库文件、主题跟随文件、草稿与定论提交、@ 文件 */
+  repoDocs: RepoDocService
+  /** Artifact → 文档讨论的一次性迁移（D-74 §7，可重入）：项目激活时执行 */
+  migrateArtifacts: () => Promise<ArtifactMigrationResult>
   /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */
   agentControl: AgentControlService
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */

@@ -1,4 +1,5 @@
 import type { ProjectIcon } from './projectIcon'
+import type { TopicSource } from './discussionRepo'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
 import type { MisdirectCheck } from './misdirectCheck'
@@ -104,6 +105,18 @@ export interface Discussion {
   topicFormat?: 'md' | 'html'
   /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
   pendingQuestions?: number
+  /** 绑定的仓库文件（D-74）：相对仓库根目录；没有这个字段 = 不入库的普通讨论 */
+  repoPath?: string
+  /** 当前主题是未入库的草稿（D-74）：定论时由 app 写进文件并提交一次 */
+  repoDraft?: boolean
+  /** 草稿开始时文件的版本（git blob 哈希；带资源的 html 为文件夹内容的哈希）；文件当时不存在为空串。定论时用它判断文件有没有被别人改过 */
+  repoBase?: string
+  /** app 最近一次看到的文件版本（同上；文件不存在为空串） */
+  repoSeen?: string
+  /** 上次定论因文件被别人改过而失败时文件的版本：agent 合并后再次更新主题时，repoBase 改为它 */
+  repoConflict?: string
+  /** 当前主题版本的来源（D-74）：来自仓库某次提交 / agent 草稿 / 已入库 */
+  topicSource?: TopicSource
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目

@@ -7,6 +7,7 @@ import type { DiscussionReads } from '../../shared/discussionReads'
 import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
+import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
 import { USER, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
@@ -123,12 +124,40 @@ export class SessionIoService {
 
   /** 预览协议用：讨论 html 主题的资源目录；docId 形如 `discussion:D-5` 或 `discussion:D-5@v2`，不合法 / 不存在返回 undefined。 */
   async discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> {
-    const m = /^discussion:(D-\d+)(?:@v(\d+))?$/.exec(docId)
+    const m = /^discussion:(D-\d+)(?:@(?:v(\d+)|(repo)))?$/.exec(docId)
     const ctx = this.h.contexts.get(slug)
     if (!m || !ctx) return undefined
     const id = m[1] as string
+    if (m[3] !== undefined) {
+      // 绑定文件在仓库里的版本（D-74「与仓库文件对比」）：资源目录 = 主文件所在目录
+      const v = await ctx.repoDocs.repoVersion(id).catch(() => undefined)
+      return v?.kind === 'html' ? v.dir : undefined
+    }
     if (m[2] === undefined) return ctx.board.topicDir(id)
     return ctx.board.topicVersionDir(id, Number(m[2]))
+  }
+
+  /** 用户在讨论详情里绑定仓库文件 / 改路径 / 解除绑定（D-74 §2.3，path = null 解除）；返回结果说明。 */
+  async discussionBind(windowId: WindowId, id: string, path: string | null): Promise<string> {
+    return (await this.h.requireBound(windowId).repoDocs.bind(id, path, USER)).text
+  }
+
+  /** 用户放弃草稿：主题回到仓库文件（D-74 §3.2）。 */
+  async discussionDiscardDraft(windowId: WindowId, id: string): Promise<void> {
+    await this.h.requireBound(windowId).repoDocs.discardDraft(id, USER)
+  }
+
+  /** 绑定文件在仓库里的当前版本（「与仓库文件对比」）：md 给全文，html 给预览地址；没有绑定 / 文件不在返回 null。 */
+  async discussionRepoVersion(windowId: WindowId, id: string): Promise<{ kind: 'md'; content: string } | { kind: 'html'; url: string } | null> {
+    const ctx = this.h.requireBound(windowId)
+    const v = await ctx.repoDocs.repoVersion(id)
+    if (!v) return null
+    return v.kind === 'md' ? v : { kind: 'html', url: artifactUrl(ctx.cfg.slug, repoPreviewDocId(id), v.main) }
+  }
+
+  /** 主入口 @ 文件的补全（D-74 §4）：主工作分支上被 git 跟踪的 md / html 文件，按路径模糊匹配。 */
+  async repoFileSearch(windowId: WindowId, query: string): Promise<RepoFileSearch> {
+    return this.h.requireBound(windowId).repoDocs.searchFiles(query)
   }
 
   async listTasks(windowId: WindowId): Promise<Task[]> {

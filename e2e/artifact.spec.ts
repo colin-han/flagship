@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * Artifact 文档界面（TK-340 / D-64）：设置目录 → 右栏文档段 → 搜索 / Pin / 排序 → md 与 html 文件夹文档预览 →
- * 讨论发言 → 改名 → @ 文档 → ⌘P 文档组。临时仓库里播种三份文档（notes.md 最旧、guide.md、site/ 最新）。
+ * 讨论发言（D-74 起进入绑定该文件的讨论，面板在 TK-391 移除）→ 改名 → @ 文档 → ⌘P 文档组。临时仓库里播种三份文档（notes.md 最旧、guide.md、site/ 最新）。
  */
 
 let app: AppInstance
@@ -81,7 +81,7 @@ test('按更新时间排序；搜索按标题与内容过滤；Pin 置顶', asyn
   await page.screenshot({ path: screenshotPath('151-artifact-pinned') })
 })
 
-test('md 文档预览（相对图片走预览协议）、讨论发言与未入库标记', async () => {
+test('md 文档预览（相对图片走预览协议）；面板里的发言进入绑定该文件的讨论（D-74）', async () => {
   const page = app.window
   await items().filter({ hasText: '使用指南' }).click()
   await expect(page.getByTestId('detail-drawer')).toBeVisible()
@@ -94,9 +94,10 @@ test('md 文档预览（相对图片走预览协议）、讨论发言与未入�
   await input.press('Enter')
   const msg = page.getByTestId('artifact-message').filter({ hasText: '请补充一个目录' })
   await expect(msg).toBeVisible()
-  await expect(msg.getByTestId('artifact-message-pending')).toBeVisible()
+  // 不再有「未入库」的暂存：发言直接记在讨论里
+  await expect(msg.getByTestId('artifact-message-pending')).toHaveCount(0)
   await expect(input).toHaveValue('')
-  await expect(items().filter({ hasText: '使用指南' }).getByTestId('artifact-pending')).toBeVisible()
+  await expect(items().filter({ hasText: '使用指南' }).getByTestId('artifact-pending')).toHaveCount(0)
   await page.screenshot({ path: screenshotPath('152-artifact-md-detail') })
 })
 
