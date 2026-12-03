@@ -1321,3 +1321,32 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .archive-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
 .archive-facts dt { color: var(--text-dim, inherit); opacity: 0.7; }
 .archive-facts dd { margin: 0; word-break: break-all; }
+
+/* 讨论主题（D-73，TK-383）：html 主题布局、版本标签、提问评论收起 / 待回答高亮 */
+.topic-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-left: 3px solid var(--yellow); border-radius: 6px; background: var(--bg-panel); overflow: hidden; }
+.topic-pinned { flex: none; margin: 8px 12px 0; }
+.topic-flow { margin-bottom: 10px; }
+.topic-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
+.topic-title { font-weight: 700; }
+.topic-spacer { flex: 1; }
+.topic-version { font-size: 11px; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer; }
+.topic-version:disabled { color: var(--text-dim); cursor: default; }
+.topic-body { width: 100%; display: flex; justify-content: center; background: #fff; }
+.topic-fixed-wrap { width: 100%; display: flex; justify-content: center; align-items: flex-start; background: #fff; }
+.topic-frame { border: none; background: #fff; display: block; width: 100%; }
+.topic-divider { height: 6px; cursor: row-resize; background: var(--border); flex: none; }
+.topic-divider:hover { background: var(--accent); }
+.topic-box:fullscreen { border: none; border-radius: 0; margin: 0; }
+.topic-box:fullscreen .topic-body, .topic-box:fullscreen .topic-fixed-wrap { flex: 1; min-height: 0; }
+.topic-box:fullscreen .topic-frame { width: 100% !important; height: 100% !important; }
+.topic-box:fullscreen .topic-divider { display: none; }
+.topic-history { border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin-bottom: 10px; }
+.topic-compare { display: flex; gap: 8px; margin-top: 6px; }
+.topic-compare-side { flex: 1; min-width: 0; }
+.topic-compare-side .topic-frame { height: 280px; border: 1px solid var(--border); }
+.topic-compare-md { white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 280px; overflow: auto; }
+.dlog-pending { position: sticky; top: 0; z-index: 2; text-align: left; padding: 6px 10px; border: 1px solid var(--yellow); border-radius: 6px; background: color-mix(in srgb, var(--yellow) 18%, var(--bg-panel)); color: var(--text); font-size: 12px; cursor: pointer; }
+.dcard-qc-pending { border-left-color: var(--yellow); box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 55%, transparent); }
+.dcard-qc-answered { border-left-color: var(--green, var(--gray)); opacity: 0.9; }
+.topic-box:fullscreen .topic-fixed-wrap { height: auto !important; }
+.topic-drag-shield { position: fixed; inset: 0; z-index: 1000; cursor: row-resize; }

@@ -15,6 +15,8 @@ import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
+import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
+import type { QuestionVersion } from '@shared/discussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
@@ -132,6 +134,35 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     return () => document.removeEventListener('keydown', onKey, true)
   }, [gotoNext, gotoPrev])
 
+  // html 主题（D-73）：流式放进滚动区、固定 16:9 钉在顶部；历史版本并排对比
+  const topicInfo = useTopicInfo(d)
+  const slug = useStore((s) => s.currentSlug) ?? ''
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [topicHistory, setTopicHistory] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
+  const version = d.questionVersion ?? 1
+  const histKey = `${d.id}:${version}`
+  useEffect(() => {
+    if (d.topicFormat !== 'html' || version <= 1) return
+    let alive = true
+    window.flagship
+      .discussionQuestionHistory(d.id)
+      .then((items) => alive && setTopicHistory({ key: histKey, items }))
+      .catch(() => alive && setTopicHistory({ key: histKey, items: [] }))
+    return () => {
+      alive = false
+    }
+  }, [d.id, d.topicFormat, version, histKey])
+  const topicHistoryItems = topicHistory?.key === histKey ? topicHistory.items : []
+  const topicUpdatedAt = topicHistoryItems.length > 0 ? (topicHistoryItems[topicHistoryItems.length - 1] as QuestionVersion).editedAt : d.createdAt
+  const htmlTopicNode =
+    d.topicFormat === 'html' ? (
+      <>
+        {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} historyOpen={historyOpen} onToggleHistory={() => setHistoryOpen((v) => !v)} /> : <div className="hint">主题加载中…</div>}
+      </>
+    ) : null
+  const historyNode = historyOpen && d.topicFormat === 'html' ? <HtmlTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} /> : null
+  const pinnedTopic = topicInfo?.layout === 'fixed-16:9'
+
   const replyRef = useRef<HTMLTextAreaElement>(null)
   const replyHint = useMultilineHint()
   useFocusRequest(d.id, replyRef)
@@ -205,8 +236,22 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         ))}</Field> : null}
         {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
       </div>
+      {pinnedTopic ? htmlTopicNode : null}
       <div className="drawer-scroll">
-        <DiscussionLog id={d.id} body={d.body} status={d.status} questionVersion={d.questionVersion ?? 1} />
+        <DiscussionLog
+          id={d.id}
+          body={d.body}
+          status={d.status}
+          questionVersion={d.questionVersion ?? 1}
+          htmlTopic={d.topicFormat === 'html'}
+          topicSlot={
+            <>
+              {pinnedTopic ? null : htmlTopicNode}
+              {historyNode}
+            </>
+          }
+          onHtmlRevision={() => setHistoryOpen(true)}
+        />
       </div>
       <div className="drawer-reply">
         <AttachmentStrip images={att.images} onRemove={att.remove} />
