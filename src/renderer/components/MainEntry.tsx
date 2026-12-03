@@ -28,10 +28,8 @@ import { useNow } from '../useNow'
 import { pendingApprovalSeqs, monitorEventAction } from '../monitorLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { ingestFiles } from '../attachmentPaste'
-import { useMisdirectGuard } from '../misdirect'
 import { MessageMenu } from './MessageMenu'
-import { TIMELINE_HIDDEN_KINDS } from '@shared/misdirectCheck'
-import { guardedSend } from '../misdirectLogic'
+import { TIMELINE_HIDDEN_KINDS } from '@shared/misroute'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { applySkill, filterSkills, skillTrigger, skillWatermark, type SkillEntry, type SkillTrigger } from '@shared/skills'
 import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
@@ -296,7 +294,7 @@ function MoveToProject({ seq }: { seq: number }): React.JSX.Element {
   const open = (): void => {
     setError(null)
     window.flagship
-      .listOpenProjectTerms()
+      .listOpenProjects()
       .then((r) => setOthers(r.others.map((o) => ({ slug: o.slug, name: o.name }))))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
   }
@@ -501,7 +499,6 @@ export function MainEntry(): React.JSX.Element {
   const replies = useMemo(() => replyIndex(events), [events])
   const [highlight, setHighlight] = useState<number | null>(null)
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   // 草稿（文本、光标、待发送的图片）存在 store 里，按项目区分：切换到会话终端再回来、重启 app 后都还在（TK-68）。
   const slug = useStore((s) => s.currentSlug) ?? ''
   // 换项目：搜索、过滤、分页回到初始状态（渲染期调整状态，不经 effect）
@@ -824,7 +821,7 @@ export function MainEntry(): React.JSX.Element {
       // 只发送文本里仍有占位符的图片（手动删掉占位符的已同步移除）。
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
       if (target) {
-        // 目标对象在本项目：直接投递到讨论 / 任务 / 阶段，不经 triage、不做防发错项目检查（TK-230）
+        // 目标对象在本项目：直接投递到讨论 / 任务 / 阶段，不经 triage（TK-230）
         if (target.kind === 'artifact') {
           // @文档：等同于在该文档的面板里发言（D-64）
           await window.flagship.artifactSend(target.id, text, attachments)
@@ -838,22 +835,14 @@ export function MainEntry(): React.JSX.Element {
         stickBottom.current = true
         return
       }
-      const result = await guardedSend({
-        text,
-        confirm: confirmMisdirect,
-        send: async (confirmed) => {
-          // 回复提问卡片 = 在对应讨论里回复，不走 triage
-          if (reply?.kind === 'question_to_user' && reply.ref) {
-            if (attachments.length > 0) throw new Error('回复提问卡片暂不支持图片')
-            await window.flagship.replyDiscussion(reply.ref, text)
-            await useStore.getState().refreshBoard()
-            return
-          }
-          await sendUserInput(text, attachments, confirmed, reply?.seq)
-        },
-        forward: (slug) => window.flagship.forwardUserInput(slug, text, attachments)
-      })
-      if (result === 'cancelled') return // 取消：保留草稿
+      if (reply?.kind === 'question_to_user' && reply.ref) {
+        // 回复提问卡片 = 在对应讨论里回复，不走 triage
+        if (attachments.length > 0) throw new Error('回复提问卡片暂不支持图片')
+        await window.flagship.replyDiscussion(reply.ref, text)
+        await useStore.getState().refreshBoard()
+      } else {
+        await sendUserInput(text, attachments, reply?.seq)
+      }
       for (const i of images) revokeUrl(i.url)
       clearDraft(slug) // 发送成功才清空（内存与 localStorage）；失败保留，用户可以重试
       stickBottom.current = true
@@ -868,7 +857,6 @@ export function MainEntry(): React.JSX.Element {
     <AgentRequestsCtx.Provider value={agentRequests}>
     <ReplyCtx.Provider value={replyCtx}>
     <div className="main-entry">
-      {misdirectDialog}
       <UpdateBanner />
       <ReleaseBanner />
       <TimelineToolbar ref={searchRef} query={query} onQuery={changeQuery} hits={hits.length} current={hitIdx} onStep={stepSearch} filter={filter} onFilter={setFilter} actors={actors} />

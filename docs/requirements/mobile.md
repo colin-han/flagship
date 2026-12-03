@@ -191,7 +191,7 @@ type RemoteCommand = { id: string /* 8–64 位字母数字或 -（正则 ^[A-Za
 - **防重放**：`ts` 早于 10 分钟就拒绝；最近 1000 个 `id` 去重。
 - **执行方式**：
   - `answer`：走与界面表单相同的答复路径（`assembleAnswer` → 讨论回复）；
-  - `message`：走主入口用户输入的同一路径，会经过防发错项目检查；如果检查要求确认，就按“取消”处理，并在 ack 里说明；
+  - `message`：走主入口用户输入的同一路径（防发错项目的检查与确认已于 2026-12-03 下线，TK-392）；
   - `session`：
     - `pause` / `resume` 对应 worker 的临时禁用 / 启用（TK-215）；
     - `restart` 走现有的会话重启路径，非 worker 会话只支持 `restart`。

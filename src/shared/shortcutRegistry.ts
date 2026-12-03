@@ -48,6 +48,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'stopProjectAndClose', group: '窗口与菜单', keys: '⌥⌘W', desc: '停止项目并关闭窗口（⌘W 只关窗口，项目在后台继续运行）', accelerator: 'CmdOrCtrl+Alt+W' },
   { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开成本面板', accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },
+  { id: 'projectSettings', group: '窗口与菜单', keys: '⌘.', desc: '打开 / 关闭当前项目的设置（输入框聚焦时也可用；没有打开项目的窗口里不生效）', accelerator: 'CmdOrCtrl+.' },
   { id: 'intervene', group: '终端', keys: '⇧⌘I', desc: '进入 / 结束干预（终端默认只读）' },
   { id: 'leaveReadonlyTerminal', group: '终端', keys: 'Esc', desc: '只读终端里：回到主入口并聚焦输入框（详情面板开着与否都一样；干预中的 Esc 照常发给 claude）' },
   { id: 'endIntervene', group: '终端', keys: '⌃C', desc: '干预中结束干预（只在干预状态生效，不会发给 claude；要打断生成请按 Esc）' }

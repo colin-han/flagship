@@ -73,6 +73,25 @@ test('⌘/ 打开与关闭快捷键列表', async () => {
   await expect(window.locator('[data-testid="shortcuts-dialog"]')).toHaveCount(0)
 })
 
+test('⌘. 打开 / 关闭当前项目的设置，快捷键列表里有这一项（TK-392）', async () => {
+  const { window, electronApp } = app
+  // ⌘. 由主进程 before-input-event 拦截，Playwright 合成按键不触发：直接发同一条推送通道验证渲染端行为
+  const toggle = (channel: string): Promise<void> => electronApp.evaluate(({ BrowserWindow }, ch) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send(ch)), channel)
+  const form = window.locator('form.project-settings')
+  await toggle('flagship:push:toggleProjectSettings')
+  await expect(form).toBeVisible()
+  await window.screenshot({ path: screenshotPath('13-project-settings-shortcut') })
+  await toggle('flagship:push:toggleProjectSettings') // 再按一次关闭
+  await expect(form).toHaveCount(0)
+  await toggle('flagship:push:toggleShortcuts')
+  const dialog = window.locator('[data-testid="shortcuts-dialog"]')
+  await expect(dialog).toContainText('⌘.')
+  await expect(dialog).toContainText('打开 / 关闭当前项目的设置')
+  await window.screenshot({ path: screenshotPath('14-shortcuts-project-settings') })
+  await toggle('flagship:push:toggleShortcuts')
+  await expect(dialog).toHaveCount(0)
+})
+
 test('⌘E 聚焦主入口（先打开别的详情再按）', async () => {
   const { window } = app
   // 先打开 D-1 讨论详情

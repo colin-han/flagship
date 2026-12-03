@@ -62,7 +62,7 @@ export function MessageMenu({
   }
   const startMove = (): void => {
     window.flagship
-      .listOpenProjectTerms()
+      .listOpenProjects()
       .then((r) => setProjects(r.others.map((o) => ({ slug: o.slug, name: o.name }))))
       .catch((e: unknown) => {
         onClose()

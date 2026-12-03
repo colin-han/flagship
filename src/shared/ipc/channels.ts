@@ -153,9 +153,7 @@ export const IPC = {
   remotePair: 'flagship:remotePair',
   remoteRevoke: 'flagship:remoteRevoke',
   remotePageHash: 'flagship:remotePageHash',
-  listOpenProjectTerms: 'flagship:listOpenProjectTerms',
-  logMisdirectCheck: 'flagship:logMisdirectCheck',
-  forwardUserInput: 'flagship:forwardUserInput',
+  listOpenProjects: 'flagship:listOpenProjects',
   moveUserInput: 'flagship:moveUserInput',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
@@ -230,6 +228,7 @@ export const IPC_PUSH = {
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',
   toggleShortcuts: 'flagship:push:toggleShortcuts',
+  toggleProjectSettings: 'flagship:push:toggleProjectSettings',
   /** ⌘P 全局搜索（TK-320）：主进程拦截按键后通知窗口打开搜索浮层 */
   openSearch: 'flagship:push:openSearch',
   /** ⌘W / 菜单「关闭窗口」：主进程问渲染进程是否由它处理（TK-341），渲染进程用 windowCloseReply 回答 */

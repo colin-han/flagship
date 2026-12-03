@@ -63,8 +63,6 @@ import { TaskDispatchEditor } from './TaskDispatchEditor'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
 import { NewMonitorForm, MonitorPanel } from './MonitorPanel'
-import { useMisdirectGuard } from '../misdirect'
-import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
@@ -96,7 +94,6 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const setDraft = (text: string): void => setDraftFor(d.id, text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
   const dirty = draft.trim() !== '' || busy
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
@@ -185,14 +182,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     setError(null)
     try {
       const full = att.build() // 带图片时，路径以 Markdown 附在末尾（TK-168）
-      // 改发：原文作为用户输入送到另一个项目的主入口，本讨论不回复
-      const result = await guardedSend({
-        text: body,
-        confirm: confirmMisdirect,
-        send: () => window.flagship.replyDiscussion(d.id, full),
-        forward: (slug) => window.flagship.forwardUserInput(slug, full)
-      })
-      if (result === 'cancelled') return // 取消：保留草稿
+      await window.flagship.replyDiscussion(d.id, full)
       att.done()
       setDraft('')
       await refreshBoard()
@@ -205,7 +195,6 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
 
   return (
     <>
-      {misdirectDialog}
       <div className="drawer-meta">
         <Field label="状态">
           <select value={d.status} onChange={(e) => void changeStatus(e.target.value as DiscussionStatus)}>
