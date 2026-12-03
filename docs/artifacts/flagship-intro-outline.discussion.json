@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "doc": "flagship-intro-outline.md",
+  "messages": [
+    {
+      "at": "2026-12-03T06:36:26.164Z",
+      "actor": "user",
+      "body": "我觉得flagship的核心是 人（humen）机（agent）界面 ， 你从这个视角出发，重新梳理这个slide。 多agent协作的内容现在社区中讨论的很多，大家对这个概念都有心目中的想象，这个slide中不用强调这一点，简单提一下带过就好了。"
+    }
+  ]
+}
