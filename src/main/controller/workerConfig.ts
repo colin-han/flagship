@@ -1,4 +1,3 @@
-import { normalizeArtifactDir } from '../../shared/artifacts'
 import type { ProjectIcon } from '../../shared/projectIcon'
 import { rm } from 'node:fs/promises'
 
@@ -8,8 +7,6 @@ import type { WorkerTier } from '../../shared/dispatchRules'
 import type { ExtraPrompts, ProjectConfig, SessionConfig, WorkerDisabled, WorktreeSetup } from '../../shared/types'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
-import { normalizeKeywords } from '../../shared/crossProject'
-import { ensureArtifactDir } from '../artifacts/artifactDir'
 import { EventLog } from '../store/eventLog'
 import { LOW_WORKER_NAME, planLowWorker, runLowWorkerMigration, type LowWorkerMigrationResult } from '../migrations/addLowWorker'
 import { join } from 'node:path'
@@ -263,7 +260,7 @@ export class WorkerConfigService {
   /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }
   ): Promise<ProjectConfig> {
     return this.updateProjectSettingsOnCtx(this.h.requireBound(windowId), patch)
   }
@@ -271,24 +268,16 @@ export class WorkerConfigService {
   /** 同上，但直接给上下文（MCP 工具 / 模型 Profile 引用清理用，TK-278）。 */
   async updateProjectSettingsOnCtx(
     ctx: ProjectContext,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null }
+    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }
   ): Promise<ProjectConfig> {
     const prevProfile = ctx.cfg.modelProfile
     return this.serialConfig(ctx, async () => {
-      // Artifact 目录（TK-351）：不存在则在集成目录里自动创建；保存失败时回滚本次新建的目录
-      const made = patch.artifactDir !== undefined && patch.artifactDir !== null && patch.artifactDir.trim() !== '' ? await ensureArtifactDir(ctx.cfg.repoPath, patch.artifactDir) : undefined
-      if (made && !made.ok) throw new Error(made.error)
       const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
         const next: ProjectConfig = { ...cfg }
         if (patch.name !== undefined) next.name = patch.name
         if (patch.goal !== undefined) next.goal = patch.goal
         if (patch.icon === null) delete next.icon
         else if (patch.icon !== undefined) next.icon = patch.icon
-        if (patch.keywords !== undefined) {
-          const keywords = patch.keywords === null ? [] : normalizeKeywords(patch.keywords)
-          if (keywords.length > 0) next.keywords = keywords
-          else delete next.keywords
-        }
         if (patch.themeColor === null) delete next.themeColor
         else if (patch.themeColor !== undefined) next.themeColor = patch.themeColor
         if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
@@ -302,12 +291,6 @@ export class WorkerConfigService {
         }
         if (patch.autoHibernate === null) delete next.autoHibernate
         else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
-        if (patch.artifactDir === null || patch.artifactDir?.trim() === '') delete next.artifactDir
-        else if (patch.artifactDir !== undefined) {
-          const r = normalizeArtifactDir(patch.artifactDir)
-          if ('error' in r) throw new Error(r.error)
-          next.artifactDir = r.dir
-        }
         if (patch.modelProfile === null || patch.modelProfile === '') delete next.modelProfile
         else if (patch.modelProfile !== undefined) {
           if (patch.modelProfile !== USE_DEFAULT && this.h.deps.settings.modelProfiles?.[patch.modelProfile] === undefined && this.h.deps.settings.smartProfiles?.[patch.modelProfile] === undefined) {
@@ -316,9 +299,6 @@ export class WorkerConfigService {
           next.modelProfile = patch.modelProfile
         }
         return next
-      }).catch(async (e: unknown) => {
-        if (made?.ok) await made.rollback()
-        throw e
       })
       ctx.sessions.setProjectSettings(saved)
       await this.applyConfig(ctx, saved)

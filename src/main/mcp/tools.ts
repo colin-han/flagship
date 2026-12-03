@@ -3,8 +3,8 @@ import { registerAgentTools } from './agentTools'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
-import type { ArtifactService } from '../artifacts/artifactService'
-import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
+import type { RepoDocService, TopicInput } from '../discussionRepo/repoDocService'
+import { repoBindingState, repoStateText } from '../../shared/discussionRepo'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
 import { attachmentSection } from '../../shared/attachments'
 import { parseRoute } from '../../shared/routing'
@@ -18,7 +18,8 @@ import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
 import { DEFAULT_LEVEL, DEFAULT_RUN_MODE, levelText, modeRangesText, RUN_MODE_LABEL, RUN_MODES, tiersFor, workerTier, type RunMode, type TaskLevel } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/modelProvider'
-import { renderQuestionBody, renderReplyBody } from './question'
+import { renderReplyBody, splitQuestionBody } from './question'
+import { annotateQuestionComments } from '../../shared/discussionQuestions'
 import { attachImages } from './images'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
@@ -39,8 +40,8 @@ import type { Scheduler } from '../../shared/types'
 
 export interface ToolContext {
   project: ProjectConfig
-  /** Artifact（TK-339）；缺省时 artifact_* 工具报未配置 */
-  artifacts?: ArtifactService
+  /** 讨论入库（D-74）：讨论绑定仓库文件；缺省时绑定相关的参数 / 工具报不支持 */
+  repoDocs?: RepoDocService
   /** agent 操控（TK-356）：写入类请求的确认框架；缺省时 flagship_* 写入工具不可用 */
   agentControl?: AgentControlService
   /** flagship_session_update 的读写依赖 */
@@ -75,8 +76,8 @@ export interface ToolContext {
   wakeSessions?: (roles: string[], waitMs?: number) => Promise<string>
   /** 临时禁用 / 启用 worker（TK-215；main 提供：落配置、停会话、写事件），返回结果说明 */
   setWorkerDisabled?: (role: string, input: { disabled: boolean; until?: string; reason?: string }) => Promise<string>
-  /** 其他已打开项目的概况（TK-138，仅 triage 的 project_peers 用） */
-  projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
+  /** 其他已打开项目的概况（仅 triage 的 project_peers 用） */
+  projectPeers?: () => Array<{ slug: string; name: string; goal: string }>
   /** 跨项目沟通（D-68 / TK-361）：已绑定调用者项目的服务；缺省时 project_ask 等不可用 */
   crossProject?: CrossProjectApi
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
@@ -89,7 +90,7 @@ export interface ToolContext {
   branchExists?: (branch: string) => Promise<boolean>
   /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
   attachmentsDir?: string
-  /** 当前项目 slug（TK-178，misdirect_log 记录 current 用） */
+  /** 当前项目 slug（跨项目沟通工具用） */
   currentSlug?: string
   /** 全局模型 Profile 与本项目的引用（TK-278）；缺省时相关工具不可用 */
   modelProfiles?: () => { profiles: ModelProfiles; projectProfile: string | undefined }
@@ -197,7 +198,7 @@ export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const mode = (): RunMode => ctx.runMode?.() ?? DEFAULT_RUN_MODE
   const { board, events, session } = ctx
-  registerArtifactTools(server, ctx)
+  registerArtifactTools(server)
   registerAgentTools(server, ctx)
   registerFlagshipReadTools(server, ctx)
 
@@ -455,67 +456,186 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
+  const repoDocs = (): RepoDocService => {
+    if (!ctx.repoDocs) throw new Error('本项目不支持讨论绑定仓库文件')
+    return ctx.repoDocs
+  }
+  /** 讨论的绑定状态一行（没有绑定返回空串）。 */
+  const repoLine = (d: Discussion): string => {
+    const st = repoBindingState(d)
+    if (!st) return ''
+    const flags = repoStateText(st)
+    return `绑定文件：${st.path}${flags ? `（${flags}）` : '（主题跟随仓库文件）'}`
+  }
+
   server.registerTool(
     'discussion_create',
     {
-      description: '创建讨论（正文是 markdown，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片）',
-      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), images: imagesInput }
+      description:
+        '创建讨论（D-73）：body 是主题，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进主题（有 questions 时按需要用户参与处理，needsUser 可传 true）。主题以后用 discussion_update_topic 更新，可改成 html。repoPath（D-74，可选）：主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）时绑定仓库里的一个文件——相对仓库根目录，扩展名 .md / .markdown / .html / .htm，一份文件只能绑定一个讨论；文件已存在且 body 为空时主题直接显示文件内容，否则 body 是未入库的草稿，定论（settled）时由 app 写进文件并提交一次',
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录，.md / .html）；一次性的确认、排查类讨论不要绑定') }
     },
-    ({ title, body, needsUser, images }) =>
+    ({ title, body, needsUser, questions, images, repoPath }) =>
       guarded(async () => {
-        const d = await board.createDiscussion({ title, body: await attachImages(body, images, ctx.attachmentsDir), needsUser, createdBy: session })
-        return `已创建讨论 ${d.id}（${d.status}）`
+        // 先校验路径（规则、是否已被别的讨论绑定），不合格就不建讨论
+        if (repoPath !== undefined) await repoDocs().checkPath(repoPath)
+        const split = splitQuestionBody(body, undefined, questions)
+        const d = await board.createDiscussion({
+          title,
+          body: await attachImages(split.topic, images, ctx.attachmentsDir),
+          needsUser: needsUser || split.questionEntry !== undefined,
+          createdBy: session,
+          ...(split.questionEntry ? { questionEntry: split.questionEntry } : {})
+        })
+        if (repoPath === undefined) return `已创建讨论 ${d.id}（${d.status}）`
+        try {
+          const r = await repoDocs().bind(d.id, repoPath, session)
+          return `已创建讨论 ${d.id}（${r.discussion.status}）。${r.text}`
+        } catch (e) {
+          return `已创建讨论 ${d.id}（${d.status}），但绑定 ${repoPath} 失败：${e instanceof Error ? e.message : String(e)}。可稍后用 discussion_bind 重试`
+        }
       })
   )
 
   server.registerTool(
     'discussion_reply',
     {
-      description: '回复讨论，可同时修改状态',
+      description:
+        '回复讨论，可同时修改状态。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
       inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
     ({ id, body, status, questions, images }) =>
       guarded(async () => {
+        const before = status === 'settled' ? await board.getDiscussion(id) : undefined
         const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status)
-        return `已回复讨论 ${d.id}（${d.status}）`
+        const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；主题已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
+        return `已回复讨论 ${d.id}（${d.status}）${committed}`
+      })
+  )
+
+  /** 更新主题：绑定了仓库文件的讨论走草稿（D-74），其余照旧。 */
+  const updateTopic = async (id: string, input: TopicInput, reason: string): Promise<{ discussion: Discussion; draft: boolean; reopened: boolean }> =>
+    ctx.repoDocs ? ctx.repoDocs.updateTopic(id, session, input, reason) : { discussion: await board.updateTopic(id, session, input, reason), draft: false, reopened: false }
+  const topicUpdatedText = (r: { discussion: Discussion; draft: boolean; reopened: boolean }): string => {
+    const d = r.discussion
+    const st = repoBindingState(d)
+    const draft = r.draft
+      ? `。这是草稿，未入库：定论（discussion_reply(status="settled")）时由 app 写进 ${d.repoPath} 并提交一次${st?.fileChanged ? '；注意：仓库里的文件在草稿期间已有更新，定论前要把文件里的修改合进主题' : ''}${r.reopened ? '；讨论原来已定论，现在重新打开（discussing）' : ''}`
+      : ''
+    return `已更新讨论 ${d.id} 的主题（${d.topicFormat ?? 'md'}，v${d.questionVersion}），并自动追加了说明留言${draft}`
+  }
+
+  const topicEditor = (): void => {
+    const me = ctx.project.sessions.find((s) => s.role === callerRole())
+    if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 architect、worker 与 Monitor 可以修改讨论的主题')
+  }
+
+  server.registerTool(
+    'discussion_update_topic',
+    {
+      description:
+        '更新讨论的主题（D-73，第一条，`## 讨论记录` 之前的部分；原「问题陈述」）：主题要始终保持最新——用户回答了提问、方案或结论变化后，在同一轮里先更新主题再做别的事；讨论定论前主题必须已经是最终结论。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已更新主题（v<n>）：<reason>」，旧版本整个存为历史版本（html 版本连同整个 topic 目录）供用户查看；讨论记录里已有的留言不可修改。已定论（settled）的讨论也允许更新。格式：format=md（默认）传 content（主题全文）；format=html 传 files（完整的 topic 目录内容，整体替换旧目录，顶层必须有且只有一个主文件：index.html（流式布局，高度随内容）或 index.slide.html（固定 16:9）；每项 {path, content} 文本，或 {path, fromPath} 从本机复制一张图片；path 相对 topic 目录，不得是绝对路径、含 .. 或以 . 开头；单文件 ≤10MB，整个 topic ≤30MB）。md 与 html 可互相切换。不得改动主题的原意或删除用户写的内容，除非 reason 说明理由。绑定了仓库文件的讨论（D-74）：更新的内容只存本机，是「草稿，未入库」，定论时才由 app 写进文件并提交一次；格式必须与文件扩展名一致（.md → md，.html → html；html 的主文件仍叫 index.html / index.slide.html，入库时写成绑定的文件名，其余文件是资源，要求该文件独占一个文件夹）；已定论的讨论更新主题后会重新打开（discussing）；discardDraft=true 放弃草稿、回到仓库文件。仅 architect / worker / Monitor 可用',
+      inputSchema: {
+        id: z.string(),
+        reason: z.string().describe('修改原因，非空'),
+        content: z.string().optional().describe('format=md：新的主题全文（不含 `## 讨论记录` 及留言）'),
+        format: z.enum(['md', 'html']).optional().describe('默认：传了 files 为 html，否则 md'),
+        files: z
+          .array(z.object({ path: z.string(), content: z.string().optional(), fromPath: z.string().optional() }))
+          .optional()
+          .describe('format=html：完整的 topic 目录内容，顶层必须有且只有一个主文件 index.html 或 index.slide.html'),
+        discardDraft: z.boolean().optional().describe('绑定了仓库文件的讨论：true = 放弃未入库的草稿，主题回到仓库文件（此时不传 content / files）')
+      }
+    },
+    ({ id, reason, content, format, files, discardDraft }) =>
+      guarded(async () => {
+        topicEditor()
+        if (discardDraft) {
+          if (content !== undefined || files !== undefined) throw new Error('discardDraft=true 时不要同时传 content / files')
+          const d = await repoDocs().discardDraft(id, session)
+          return `已放弃讨论 ${d.id} 的草稿，主题回到仓库文件 ${d.repoPath}（v${d.questionVersion ?? 1}）`
+        }
+        const fmt = format ?? (files !== undefined ? 'html' : 'md')
+        let input: TopicInput
+        if (fmt === 'html') {
+          if (files === undefined) throw new Error('format=html 必须提供 files（含 index.html 或 index.slide.html）')
+          if (content !== undefined) throw new Error('format=html 用 files 提供内容，不要同时传 content')
+          input = { format: 'html', files }
+        } else {
+          if (content === undefined) throw new Error('format=md 必须提供 content（主题全文）')
+          if (files !== undefined) throw new Error('format=md 用 content 提供内容，不要同时传 files')
+          input = { format: 'md', content }
+        }
+        return topicUpdatedText(await updateTopic(id, input, reason))
       })
   )
 
   server.registerTool(
     'discussion_edit_question',
     {
-      description:
-        '修改讨论的问题陈述（第一条，`## 讨论记录` 之前的部分）：问题有进展（子问题已解决 / 已不存在 / 需要更正）时用它更新，不要只追加留言让问题陈述过时。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已修改问题陈述（v<n>）：<reason>」，旧版本存为历史版本供用户查看；讨论记录里已有的留言不可修改。不得改动问题的原意或删除用户写的内容，除非 reason 说明理由。已定论（settled）的讨论拒绝。仅 architect / worker / Monitor 可用',
-      inputSchema: { id: z.string(), question: z.string().describe('新的问题陈述全文（替换原问题陈述，不含 `## 讨论记录` 及留言）'), reason: z.string().describe('修改原因，非空') }
+      description: '【别名】等价于 discussion_update_topic(format=md)：修改讨论的主题（原问题陈述）。参数 question = 新的主题全文，reason 必填。新会话请直接用 discussion_update_topic',
+      inputSchema: { id: z.string(), question: z.string().describe('新的主题全文（替换原主题，不含 `## 讨论记录` 及留言）'), reason: z.string().describe('修改原因，非空') }
     },
     ({ id, question, reason }) =>
       guarded(async () => {
-        const me = ctx.project.sessions.find((s) => s.role === callerRole())
-        if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 architect、worker 与 Monitor 可以修改讨论的问题陈述')
-        const d = await board.editQuestion(id, session, question, reason)
-        return `已修改讨论 ${d.id} 的问题陈述（v${d.questionVersion}），并自动追加了说明留言`
+        topicEditor()
+        return topicUpdatedText(await updateTopic(id, { format: 'md', content: question }, reason))
+      })
+  )
+
+  server.registerTool(
+    'discussion_bind',
+    {
+      description:
+        '把讨论绑定到仓库里的一个文件、改路径或解除绑定（D-74）。主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）的讨论才绑定；一次性的确认、排查不绑定。repoPath：相对仓库根目录，扩展名 .md / .markdown / .html / .htm（*.slide.html 是固定 16:9 布局），不能含 .. 或以 . 开头的路径段；一份文件只能绑定一个讨论。绑定时：文件存在且讨论还没有主题 → 主题直接显示文件内容；文件存在且讨论已有主题 → 现有主题成为草稿；文件不存在 → 现有主题成为草稿，定论时新建文件。已绑定的讨论再传别的路径 = 改路径：文件存在时 app 在主工作分支上 git mv 并立即提交（新路径已有文件则拒绝；带资源的 html 整个文件夹一起移动）。repoPath=null = 解除绑定：文件留在仓库，讨论保留当前主题、不再同步。仅 architect / worker / Monitor 可用',
+      inputSchema: { id: z.string(), repoPath: z.string().nullable().describe('相对仓库根目录的文件路径；null = 解除绑定') }
+    },
+    ({ id, repoPath }) =>
+      guarded(async () => {
+        topicEditor()
+        return (await repoDocs().bind(id, repoPath, session)).text
       })
   )
 
   server.registerTool(
     'discussion_get',
-    { description: '读取讨论全文', inputSchema: { id: z.string() } },
+    {
+      description:
+        '读取讨论全文：主题（html 主题给自动摘要）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在）；没有草稿时主题就是文件的最新内容',
+      inputSchema: { id: z.string() }
+    },
     ({ id }) =>
       guarded(async () => {
+        await ctx.repoDocs?.refresh(id)
         const d = await board.getDiscussion(id)
-        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}\n订阅：${d.subscribers.join(', ')}\n\n${d.body}`
+        const topic = d.topicFormat === 'html' ? `\n主题格式：html（v${d.questionVersion ?? 1}，下面是自动摘要，完整页面在 discussions/${d.id}/topic/）` : `\n主题版本：v${d.questionVersion ?? 1}`
+        const pending = d.pendingQuestions ? `\n待回答：${d.pendingQuestions} 题` : ''
+        const st = repoBindingState(d)
+        const hint = !st
+          ? ''
+          : st.fileChanged
+            ? `\n（仓库里的 ${st.path} 在草稿期间已被修改：定论前请读取集成目录里的最新文件，把修改合进主题）`
+            : st.missing
+              ? `\n（${st.path} 已不在仓库里，下面是 app 留存的最后一版；可用 discussion_bind 改路径或解除绑定）`
+              : st.draft
+                ? '\n（下面的主题是草稿，定论时由 app 写进文件并提交）'
+                : ''
+        const repo = st ? `\n${repoLine(d)}${hint}` : ''
+        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}\n\n${annotateQuestionComments(d.body)}`
       })
   )
 
   server.registerTool(
     'discussion_list',
-    { description: '列出讨论', inputSchema: { status: discussionStatus.optional() } },
-    ({ status }) =>
+    { description: '列出讨论；bound=true 只列绑定了仓库文件的讨论（D-74，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
+    ({ status, bound }) =>
       guarded(async () => {
-        const list = await board.listDiscussions(status)
+        const list = (await board.listDiscussions(status)).filter((d) => !bound || d.repoPath)
         return list.length === 0
-          ? '（无讨论）'
-          : list.map((d) => `- ${d.id} [${d.status}] ${d.title}`).join('\n')
+          ? bound
+            ? '（没有绑定仓库文件的讨论）'
+            : '（无讨论）'
+          : list.map((d) => `- ${d.id} [${d.status}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}${d.repoPath ? ` — ${repoLine(d)}` : ''}`).join('\n')
       })
   )
 
@@ -1142,12 +1262,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'question_to_user',
     {
       description:
-        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。有选择题时用 questions 结构化提问（界面渲染成可点选的表单，支持单选 / 多选 / 文本），不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论时改用 discussion_reply(status="needs-user", questions=…)',
+        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论时改用 discussion_reply(status="needs-user", questions=…)',
       inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
     ({ title, body, options, questions, images }) =>
       guarded(async () => {
-        const d = await board.createDiscussion({ title, body: await attachImages(renderQuestionBody(body, options, questions), images, ctx.attachmentsDir), needsUser: true, createdBy: session })
+        const split = splitQuestionBody(body, options, questions)
+        const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title })
         return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
       })
@@ -1174,7 +1295,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'project_peers',
     {
       description:
-        '（triage / architect）triage：列出其他已打开项目的名称、slug、目标摘要与 keywords，用来判断一条用户消息是否明显属于别的项目。architect：列出可联系的其他项目及运行状态（运行中才能 project_ask）。没有时返回空'
+        '（triage / architect）triage：列出其他已打开项目的名称、slug、目标摘要，用来给 input_move 选目标项目。architect：列出可联系的其他项目及运行状态（运行中才能 project_ask）。没有时返回空'
     },
     () =>
       guarded(async () => {
@@ -1187,7 +1308,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const peers = ctx.projectPeers?.() ?? []
         if (peers.length === 0) return '（没有其他已打开的项目）'
         return peers
-          .map((p) => `- ${p.name}（slug: ${p.slug}）\n  目标：${p.goal}\n  keywords：${p.keywords.length > 0 ? p.keywords.join('、') : '（无）'}`)
+          .map((p) => `- ${p.name}（slug: ${p.slug}）\n  目标：${p.goal}`)
           .join('\n')
       })
   )
@@ -1208,31 +1329,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const peer = ctx.projectPeers?.().find((p) => p.slug === project || p.name === project)
         if (!peer) throw new Error(`项目 ${project} 不是已打开的其他项目（可用 project_peers 查看）`)
         return ctx.moveInput(inputSeq, peer.slug)
-      })
-  )
-
-  server.registerTool(
-    'misdirect_log',
-    {
-      description:
-        '（仅 triage）记录一次防发错项目把关的结果（供 health-monitor 分析误报）：用户对"这条消息像是发给 <项目> 的"选了什么。decision：send_anyway（就是发给本项目）/ forward（移到其他项目）/ cancel；project 为被判定的目标项目 slug 或名称；term 是你判定时依据的名称 / 关键词；inputSeq 是该用户输入编号。用户做出选择后立即调用，forward 要在 input_move 之前调用',
-      inputSchema: {
-        inputSeq: z.number().int().positive(),
-        decision: z.enum(MISDIRECT_DECISIONS),
-        project: z.string(),
-        term: z.string().optional()
-      }
-    },
-    ({ inputSeq, decision, project, term }) =>
-      guarded(async () => {
-        requireTriage('misdirect_log')
-        if (!ctx.currentSlug) throw new Error('当前环境不支持记录防发错确认')
-        const input = (await events.list()).find((e) => e.seq === inputSeq && e.kind === 'user_input')
-        if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
-        const peer = ctx.projectPeers?.().find((p) => p.slug === project || p.name === project)
-        const hit = { slug: peer?.slug ?? project, name: peer?.name ?? project, term: term ?? '' }
-        await events.append(buildMisdirectEvent(session, { source: 'triage', decision, current: ctx.currentSlug, hit, text: input.text, inputSeq }))
-        return `已记录防发错确认（${decision}）`
       })
   )
 

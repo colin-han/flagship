@@ -71,9 +71,9 @@ test('卡片上直接说明修改次数与最近原因；展开后默认显示�
   const { window } = app
   await window.locator('.discussion-item', { hasText: '修改记录播种讨论' }).click()
   const bar = window.locator('[data-testid="question-edited"]')
-  await expect(bar).toContainText('问题陈述已更新 2 次')
+  await expect(bar).toContainText('主题已更新 2 次')
   await expect(bar).toContainText('子问题 2 已解决，补充发布时间')
-  await expect(window.locator('[data-testid="question-card"]')).not.toContainText(/\bv\d/)
+  await expect(window.locator('[data-testid="question-card"] [data-testid="topic-version"]')).toHaveText('v3')
   await window.screenshot({ path: screenshotPath('90-question-edited-bar') })
 
   await window.locator('[data-testid="question-history-toggle"]').click()
@@ -117,7 +117,7 @@ test('Esc 先收起修改记录（详情面板保持打开）；点讨论记录�
 
   const notes = window.locator('[data-testid="question-edit-note"]')
   await expect(notes).toHaveCount(2)
-  await expect(notes.first()).toContainText('更新了问题陈述：方案 A 改为方案 B')
+  await expect(notes.first()).toContainText('更新了主题：方案 A 改为方案 B')
   await window.screenshot({ path: screenshotPath('93-question-edit-note') })
   await notes.first().locator('[data-testid="jump-to-diff"]').click()
   await expect(window.locator('[data-testid="qh-rev-1"]')).toHaveAttribute('aria-current', 'true')

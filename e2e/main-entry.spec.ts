@@ -44,9 +44,8 @@ async function projectShown(page: Page): Promise<string> {
   return (await page.locator('[data-testid="project-switch"]').textContent().catch(() => null)) ?? ''
 }
 
-/** 把主入口复位到干净状态：关闭确认框 / 详情面板，取消回复与目标对象，清空输入框。 */
+/** 把主入口复位到干净状态：关闭详情面板，取消回复与目标对象，清空输入框。 */
 async function resetMainEntry(page: Page): Promise<void> {
-  if ((await page.locator('[data-testid="misdirect-dialog"]').count()) > 0) await page.keyboard.press('Escape')
   if ((await page.locator('[data-testid="discussion-log"]').count()) > 0) await page.keyboard.press('Escape')
   for (const name of ['取消回复', '取消目标对象']) {
     const btn = page.getByRole('button', { name })
@@ -355,32 +354,15 @@ test('新建第二个项目 Beta（新窗口）', async () => {
   await win2.screenshot({ path: screenshotPath('04-beta-created'), fullPage: true })
 })
 
-test('防发错确认框：Esc 仍发到当前项目', async () => {
-  await ensureBeta()
-  const { window } = cur()
-  // 注意：确认框只在「只命中其他项目」时弹出——消息里不能同时提到 Alpha（两边都命中不拦截）
-  await window.locator('.composer textarea').fill('这条消息提到了 Beta 项目，其实是要在那边处理的')
-  await window.locator('.composer textarea').press('Meta+Enter')
-  const dialog = window.locator('[data-testid="misdirect-dialog"]')
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('Beta')
-  await window.screenshot({ path: screenshotPath('05-misdirect-dialog') })
-  // Esc = 仍发到当前项目（Alpha）
-  await window.keyboard.press('Escape')
-  await expect(dialog).toHaveCount(0)
-  await expect(window.locator('.event.ev-user', { hasText: '其实是要在那边处理的' })).toBeVisible()
-})
-
-test('防发错确认框：Enter 改发到推荐项目', async () => {
+test('提到其他项目的名称：不弹确认框，直接发到本项目（TK-392）', async () => {
   const win2 = await ensureBeta()
-  const win1 = cur().window
-  await win1.locator('.composer textarea').fill('再次提到 Beta，这次选择改发')
-  await win1.locator('.composer textarea').press('Meta+Enter')
-  await expect(win1.locator('[data-testid="misdirect-dialog"]')).toBeVisible()
-  await win1.keyboard.press('Enter') // Enter = 改发到 Beta
-  await expect(win1.locator('[data-testid="misdirect-dialog"]')).toHaveCount(0)
-  // Beta 的窗口时间线里出现这条消息
-  await expect(win2.locator('.event.ev-user', { hasText: '再次提到 Beta' })).toBeVisible()
+  const { window } = cur()
+  await window.locator('.composer textarea').fill('这条消息提到了 Beta 项目，但就是发给本项目的')
+  await window.locator('.composer textarea').press('Meta+Enter')
+  await expect(window.locator('.event.ev-user', { hasText: '就是发给本项目的' })).toBeVisible()
+  await expect(window.locator('[data-testid="misdirect-dialog"]')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('05-no-misdirect-dialog') })
+  await expect(win2.locator('.event.ev-user', { hasText: '就是发给本项目的' })).toHaveCount(0)
 })
 
 test('⌃数字：切换到第 n 个已启动的项目', async () => {

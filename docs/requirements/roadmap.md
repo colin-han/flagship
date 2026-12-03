@@ -71,6 +71,8 @@ flagship 用自己开发自己，闭环任何一环卡住都会让开发停摆�
 
 D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论见第 4 节。新问题另开讨论。
 
+截至 2026-12-03 仍在等用户答复的讨论：D-36（worker 状态机重新设计）、D-70（仓库目录 / 主工作目录 / 发布脚本模型的 4 个细节）、D-72（slides 大纲）、D-74（讨论入库方案）。其中 D-72、D-74 已于 12-03 当天定论，见下方结论索引。
+
 ## 4. 结论记录
 
 ### D-1（2026-11-13，用户全部接受建议）
@@ -128,7 +130,9 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 - 阶段小结单独统计"计划外修复"。下一阶段由用户确认后再开始。
 - 第一版界面做阶段列表加进度条，不做甘特图。
 
-### D-23（2026-11-19，防发错项目的确认记录）
+### D-23（2026-11-19，防发错项目的确认记录；**2026-12-03 已下线，TK-392**）
+
+> 用户 2026-12-03 要求摘除“信息发错 project”的诊断和确认：发送前检查与确认框、triage 把关、`misdirect_log`、`misdirect_check` 事件、项目「匹配词」（keywords）全部移除；保留「移到其他项目…」、`input_move`、`project_peers`、项目主题色与输入框上的目标项目。旧事件仍留在 events.jsonl 里（时间线不显示），旧 project.json 的 keywords 读取时忽略。以下为历史记录。
 
 - 防发错确认框的三种选择（仍发到本项目 / 改发 / 取消）都记录为 `misdirect_check` 事件，写入当前项目的 `events.jsonl`，包含命中的关键词和消息前 200 个字符。triage 把关时用 MCP 工具 `misdirect_log` 记录。
 - health-monitor 统计"仍发到本项目"的误报：同一关键词 24 小时内误报 ≥3 次时，先问用户怎么调整关键词，不自动修改。
@@ -251,6 +255,21 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | D-62 智能 Profile 网关识别 | 按网关映射 Profile，网络变化时暂停相关 agent 并确认；取网关 MAC 需申请「本地网络」权限 | TK-333 / 334 |
 | D-63 主入口 `/` skill | 扫描项目级 / 用户级 / .agents / 插件 skill；分诊与执行规则写进提示词 | TK-337 / 338 |
 | D-64 Artifact | 文档目录可配置，app 代写并提交到主工作分支；右栏文档列表与预览；规格见 [artifacts.md](artifacts.md) | TK-339 / 340 / 341 |
+
+### D-65 ~ D-74 结论索引（2026-12-01 ~ 12-03）
+
+| 讨论 | 结论 | 落地 |
+|---|---|---|
+| D-65 智能 Profile 拿不到网关 MAC | 用户点过「允许」但系统「本地网络」开关是关的；后续用持久日志定位到 app 内 arp 输出被脱敏并修复 | TK-344 / 348 |
+| D-66 重启后模型与配置不一致 | 先观察；出现新会话也不一致的证据后，用户同意建调查任务 | TK-352 |
+| D-67 Flagship 能力经 MCP 开放给 agent | 仅 architect、仅本项目；R0 只读 / R1 可 30 分钟免确认 / R2 逐次确认 / R3 不提供；规格见 [agent-control.md](agent-control.md) | TK-355 ~ 358 |
+| D-68 项目之间的沟通渠道 | architect 之间经 app 中转的问答 / 请求（X-n），有限流与防转问；规格见 [cross-project.md](cross-project.md) | TK-360 ~ 362 |
+| D-69 项目归档释放磁盘空间 | 清理 worktree + 打包数据目录，可恢复；规格见 [project-archive.md](project-archive.md) | TK-370 ~ 372 |
+| D-70 elm-query 的 repoPath 改不了 | 方案 B 已做（直接改 project.json）；方案 A 用户要求先不做。用户随后提出「仓库目录 / 主工作分支 / 发布分支 / 主工作目录 / 发布脚本」新模型，4 个细节**待用户答复** | TK-374（done）、TK-373（挂起） |
+| D-71 用户输入 #8691 丢失 | 先观察，再出现一次就建调查任务（health-watcher 跟进） | — |
+| D-72 Flagship 理念介绍 slides | 改为 3D 沉浸式演示（按大纲第 4 版分镜，HTML 重建界面，手动 / 自动播放）；另按第 3 版大纲出一份 coslides「文字 + 截图」版 | TK-387（3D 演示）、TK-388（coslides 版）；TK-380 取消 |
+| D-73 Artifact 并入讨论 | 讨论主题支持 html、可修改主题、提问评论与 needs-user 判定；规格见 [discussions.md](discussions.md) | TK-381 ~ 384 |
+| D-74 讨论入库（讨论和代码一起进 git） | 不做全部入库；讨论可绑定仓库文件，主题以文件为准，讨论中是本机草稿，定论时提交一次；一份文件只对应一个讨论；Artifact 一起迁移并取消。规格见 [discussion-repo.md](discussion-repo.md) | TK-389（文档）及后续实现任务 |
 
 ## 5. 任务索引
 
@@ -388,9 +407,9 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-133 项目空闲自动休眠：任务全部完成后主动停掉 agent，有消息、派单、合并时再按需唤醒 | P1 | — | released |
 | TK-134 详情面板改到右栏左侧弹出，不遮挡右栏：可直接点选其他讨论或任务切换 | P1 | — | released |
 | TK-135 防发错项目（一）：项目主题色 + 主入口输入框写明目标项目 | P1 | — | released |
-| TK-136 防发错项目（二）：发送前检查是否提到其他已打开项目，命中时确认（可改发） | P1 | — | released |
+| TK-136 防发错项目（二）：发送前检查是否提到其他已打开项目，命中时确认（可改发） | P1 | — | released（2026-12-03 已下线，TK-392） |
 | TK-137 防发错项目（三）：用户消息"移到其他项目"，原项目标记已移走并通知已转发的收件人作废 | P1 | — | released |
-| TK-138 防发错项目（四）：triage 把关，明显不属于本项目的消息不转发，提示用户移过去 | P2 | TK-137 | released |
+| TK-138 防发错项目（四）：triage 把关，明显不属于本项目的消息不转发，提示用户移过去 | P2 | TK-137 | released（2026-12-03 已下线，TK-392） |
 | TK-139 task-manager 调度不再逐轮向用户汇报：没派单的轮次静默，派单结果只记时间线 | P1 | — | released |
 | TK-140 休眠收件人的待投递注入持久化，app 重启后不丢（含 TK-137 的消息作废通知） | P2 | — | released |
 | TK-141 右栏 Workers 区块并入左栏 Worker 组：新增 worker 入口、详情/配置入口移到左栏 | P2 | — | released |
@@ -400,7 +419,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-145 创建 Monitor health-monitor：监视 Flagship 运行情况，发现优化点后自动建任务，没把握的先问用户 | P2 | — | done |
 | TK-146 暂停但保持执行中"的僵尸任务：提示词禁止这样暂停；watchdog 识别并交 task-manager 释放；长时间空闲的 worker 不再被它阻挡重启 | P1 | — | released |
 | TK-147 主入口支持回复某条消息：引用原文，默认送给原消息的发送者 | P1 | — | released |
-| TK-148 发送时已确认"就发本项目"的消息，triage 不再做防发错项目检查（同样跳过从别的项目移来的消息） | P1 | — | released |
+| TK-148 发送时已确认"就发本项目"的消息，triage 不再做防发错项目检查（同样跳过从别的项目移来的消息） | P1 | — | released（2026-12-03 已下线，TK-392） |
 | TK-149 scheduler 增加名字；@ 列表纳入 Monitor / scheduler，@ 它们时交给 architect 按需求调整 | P1 | — | released |
 | TK-150 主入口输入框改为 Enter 换行、Cmd+Enter 发送，用户消息按 Markdown 渲染（与讨论回复框一致） | P2 | — | released |
 | TK-151 重构：按领域拆分 src/main/appController.ts（3352 行冲突热点），AppController 只做组装，对外行为不变 | P2 | — | released |
@@ -429,9 +448,9 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-174 快捷键列表改用 ⌘/ 打开（替换 ⌘?） | P1 | TK-173 | released |
 | TK-175 快捷键提示：按下修饰键立即显示（200ms 淡入），提示改为浮层，不挤占原有布局 | P2 | — | released |
 | TK-176 主入口发送按钮上的项目图标加大（24px → 32px 左右） | P2 | — | released |
-| TK-177 防发错项目确认框支持快捷键：Enter 改发到推荐项目，Esc 不转发（仍发本项目） | P2 | — | released |
-| TK-178 防发错项目：记录每次确认结果（misdirect_check 事件），供 health-monitor 分析误报 | P2 | TK-177 | released |
-| TK-179 health-monitor 纳入防发错误报（misdirect_check / send_anyway）并补充分析规则 | P2 | — | done |
+| TK-177 防发错项目确认框支持快捷键：Enter 改发到推荐项目，Esc 不转发（仍发本项目） | P2 | — | released（2026-12-03 已下线，TK-392） |
+| TK-178 防发错项目：记录每次确认结果（misdirect_check 事件），供 health-monitor 分析误报 | P2 | TK-177 | released（2026-12-03 已下线，TK-392） |
+| TK-179 health-monitor 纳入防发错误报（misdirect_check / send_anyway）并补充分析规则 | P2 | — | done（2026-12-03 已下线，TK-392） |
 | TK-180 ⌃数字 在已启动的项目之间切换（按启动顺序编号），左上角项目菜单显示快捷键提示 | P2 | — | released |
 | TK-181 只改前端的发布走热更新：只构建 renderer、各窗口 reload，不打包不重启 app（D-24） | P1 | — | in_progress |
 | TK-182 Roadmap 阶段（一）后端：阶段存储与 MCP 工具、任务 phase 字段、按阶段调度、阶段完成检测与小结统计、提示词 | P1 | — | in_progress |
@@ -605,18 +624,64 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-332 默认 Model Provider / 默认 Profile（D-61） | P0 | — | released |
 | TK-333 智能 Profile：按网关映射（D-62） | P0 | — | released |
 | TK-334 智能 Profile 取网关 MAC（本地网络权限） | P1 | — | released |
-| TK-335 同步各 remote 到 develop（scheduler 生成） | P1 | — | merged |
-| TK-336 公共提示词推送规则改由项目约定授权 | P0 | — | merged |
-| TK-337 主入口 `/` skill 列表（D-63） | P0 | — | merged |
-| TK-338 提示词：`/skill` 分诊与执行规则（D-63） | P0 | — | merged |
-| TK-339 Artifact（一）后端（D-64） | P0 | — | merged |
-| TK-340 Artifact（二）界面（D-64） | P0 | — | merged |
-| TK-341 详情面板钉住（分屏） | P0 | — | merged |
-| TK-342 同步各 remote 到 develop（scheduler 生成） | P1 | — | todo |
-| TK-343 docs: roadmap.md 补到最新 | P2 | — | merged |
-| TK-344 调查：智能 Profile 在 app 内拿不到网关 MAC | P0 | — | in_progress |
-| TK-345 docs: 同步 D-1（12-01）结论 | P2 | — | merged |
-| TK-355 docs: agent-control.md（D-67，Flagship 能力经 MCP 开放给 agent） | P1 | — | in_progress |
+| TK-335 同步各 remote 到 develop（scheduler 生成） | P1 | — | released |
+| TK-336 公共提示词推送规则改由项目约定授权 | P0 | — | released |
+| TK-337 主入口 `/` skill 列表（D-63） | P0 | — | released |
+| TK-338 提示词：`/skill` 分诊与执行规则（D-63） | P0 | — | released |
+| TK-339 Artifact（一）后端（D-64） | P0 | — | released |
+| TK-340 Artifact（二）界面（D-64） | P0 | — | released |
+| TK-341 详情面板钉住（分屏） | P0 | — | released |
+| TK-342 同步各 remote 到 develop（scheduler 生成） | P1 | — | released |
+| TK-343 docs: roadmap.md 补到最新 | P2 | — | released |
+| TK-344 调查：智能 Profile 在 app 内拿不到网关 MAC | P0 | — | released |
+| TK-345 docs: 同步 D-1（12-01）结论 | P2 | — | released |
+
+### 任务索引（续，TK-346 起；状态截至 2026-12-03）
+
+12-01 起不再设阶段（D-1），全部走随时通道。
+
+| 任务 | 优先级 | 状态 |
+|---|---|---|
+| TK-346 release.sh：发布前合入各 remote 的 main，按最大版本算版本号（D-58 后续） | P0 | released |
+| TK-347 发布 v0.3.59（显式指定版本） | P0 | done |
+| TK-348 智能 Profile：用 gateway.log 定位 app 内 arp 被脱敏的根因并修复（D-65） | P0 | released |
+| TK-349 发布（被自动派给 worker，worker 无权发布） | P1 | cancelled |
+| TK-350 发布：TK-344 + TK-346 合并后发布 | P1 | done |
+| TK-351 保存 Artifact 目录时自动创建目标目录 | P0 | released |
+| TK-352 调查：重启后会话实际模型与配置不一致（D-66） | P2 | released |
+| TK-353 修复：项目空闲休眠与用户输入竞态 | P1 | released |
+| TK-354 详情面板标题栏重排（Pin / 钉住 / 关闭，⇧⌘P / ⇧⌘\） | P0 | released |
+| TK-355 docs: agent-control.md（D-67） | P1 | released |
+| TK-356 agent 操控 Flagship（一）：确认框架（D-67） | P1 | released |
+| TK-357 agent 操控 Flagship（二）：R0 只读工具（D-67） | P1 | released |
+| TK-358 agent 操控 Flagship（三）：R1 / R2 写入工具（D-67） | P1 | released |
+| TK-359 新建项目默认 worktree 目录改为 `~/.flagship/worktrees/{projectId}` | P0 | released |
+| TK-360 docs: cross-project.md（D-68） | P1 | released |
+| TK-361 跨项目沟通（一）后端 + 提示词（D-68） | P1 | released |
+| TK-362 跨项目沟通（二）界面：时间线「跨项目」卡片（D-68） | P1 | released |
+| TK-363 关闭详情面板时自动解除钉住 | P0 | released |
+| TK-364 快捷键列表在窗口够宽时两列显示 | P0 | released |
+| TK-365 运行模式：默认 / 贫穷 / 效率（规格见 [dispatch.md](dispatch.md)） | P0 | released |
+| TK-366 修复 e2e 偶发失败：detail-head-controls.spec.ts | P1 | released |
+| TK-367 新建项目默认 worker 改为 1H/2M/2L | P0 | released |
+| TK-368 发布：TK-363 合并后发布 | P0 | done |
+| TK-369 一次性迁移：现存项目各加一个 L 档 worker「W-L-2」 | P0 | released |
+| TK-370 docs: project-archive.md（D-69） | P0 | released |
+| TK-371 项目归档后端：清理 worktree + 打包数据目录，支持恢复（D-69） | P0 | released |
+| TK-372 项目归档界面（D-69） | P0 | released |
+| TK-373 项目设置支持修改主分支目录 repoPath（D-70 方案 A） | P1 | blocked（用户要求先不做） |
+| TK-374 应急：elm-query 的 repoPath 改为 elm-workspace-integration（D-70 方案 B） | P0 | done |
+| TK-375 同步各 remote 到 develop（scheduler 生成，12-02） | P1 | done |
+| TK-376 会话列表 Provider 标签按实际生效的 Provider 显示 | P1 | released |
+| TK-377 巡检「命令长时间运行」摘要保留关键参数 | P2 | released |
+| TK-378 同步各 remote 到 develop（scheduler 生成，12-03） | P1 | done |
+| TK-379 待发布 / 已完成任务行显示合并或完成时间 | P0 | released |
+| TK-380 Flagship 理念介绍 slides：先写大纲，确认后用 coslides 生成 | P0 | blocked（等 D-72） |
+| TK-381 docs: 讨论主题增强与提问评论（D-73，[discussions.md](discussions.md)） | P0 | merged |
+| TK-382 讨论主题增强后端（D-73） | P1 | in_progress |
+| TK-383 讨论主题增强界面（D-73） | P1 | blocked（依赖 TK-382） |
+| TK-384 docs: 讨论 html 主题的布局约定（D-73） | P0 | merged |
+| TK-385 docs: roadmap.md 补到最新 | P2 | in_progress |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 

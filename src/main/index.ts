@@ -18,7 +18,7 @@ import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlo
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
 import { buildDockMenuTemplate, type BackgroundProject, type MenuHandlers } from './menuTemplate'
-import { createToggleGuard, isSearchKey, isShortcutsKey } from './shortcutsKey'
+import { createToggleGuard, isProjectSettingsKey, isSearchKey, isShortcutsKey } from './shortcutsKey'
 import { registerIpc } from './ipc'
 import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { attachContextMenu } from './contextMenu'
@@ -55,6 +55,11 @@ let lastFocusedId: number | undefined
 const shortcutsToggleOnce = createToggleGuard(() => Date.now())
 function toggleShortcuts(id: number): void {
   if (shortcutsToggleOnce(id)) windowHost.send(id, IPC_PUSH.toggleShortcuts)
+}
+/** ⌘. 切换项目设置去重（同上） */
+const projectSettingsToggleOnce = createToggleGuard(() => Date.now())
+function toggleProjectSettings(id: number): void {
+  if (projectSettingsToggleOnce(id)) windowHost.send(id, IPC_PUSH.toggleProjectSettings)
 }
 let controller: AppController | undefined
 /** 关闭 / 退出 / 重启的统一流程（controller 就绪后创建） */
@@ -239,6 +244,11 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
     if (isSearchKey(input, isMac)) {
       e.preventDefault()
       windowHost.send(id, IPC_PUSH.openSearch)
+      return
+    }
+    if (isProjectSettingsKey(input, isMac)) {
+      e.preventDefault()
+      toggleProjectSettings(id)
       return
     }
     if (!isShortcutsKey(input, isMac)) return
@@ -507,11 +517,6 @@ const windowHost: WindowHost = {
     else relaunchNow()
   },
   openPath: (path) => void shell.openPath(path),
-  openDocument: (path, reveal) => {
-    if (process.env.FLAGSHIP_E2E === '1') return
-    if (reveal) shell.showItemInFolder(path)
-    else void shell.openPath(path)
-  },
   closeReply: (id, handled) => {
     const t = pendingCloseRequests.get(id)
     if (t === undefined) return // 已超时由主进程关掉 / 没有进行中的请求
@@ -588,7 +593,7 @@ if (settings) {
     void app.whenReady().then(async () => {
       startup.mark('Electron app ready')
       // 只允许读取文档资源目录内的文件（越界返回 403）；controller 未就绪时返回 404
-      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => controller?.artifactBaseDir(slug, docId)))
+      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => (docId.startsWith('discussion:') ? controller?.discussionTopicBaseDir(slug, docId) : undefined)))
       // dev 模式下 Dock 显示同一个帆船图标（打包版使用 app 包里的 icon.icns）。
       const dockIcon = devDockIconPath({ isPackaged: app.isPackaged, platform: process.platform, appPath: app.getAppPath() })
       if (dockIcon) app.dock?.setIcon(dockIcon)
@@ -753,6 +758,10 @@ if (settings) {
         onOpenSettings: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) windowHost.send(id, IPC_PUSH.openSettings)
+        },
+        onToggleProjectSettings: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) toggleProjectSettings(id)
         },
         onShowShortcuts: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)

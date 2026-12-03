@@ -1,7 +1,7 @@
 import type { ProjectIcon } from './projectIcon'
+import type { TopicSource } from './discussionRepo'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
-import type { MisdirectCheck } from './misdirectCheck'
 import type { Misroute } from './misroute'
 import type { TaskLevel, WorkerTier } from './dispatchRules'
 import type { ModelProfiles, ModelSlot } from './modelProfiles'
@@ -53,8 +53,6 @@ export interface ProjectConfig {
   releaseBranch?: string
   /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
   icon?: ProjectIcon
-  /** 防发错项目（TK-136）：除项目名与 slug 外的匹配词，其他窗口的消息提到它们时会提示"是不是发错了项目" */
-  keywords?: string[]
   /** 项目主题色（TK-135，#rrggbb）：缺省按 slug 哈希从预设色稳定分配 */
   themeColor?: string
   goal: string
@@ -65,7 +63,7 @@ export interface ProjectConfig {
   extraPrompts?: ExtraPrompts
   /** 项目空闲自动休眠（TK-133）；缺省开启、10 分钟 */
   autoHibernate?: AutoHibernate
-  /** 已归档（TK-209）：项目列表默认隐藏，不参与 ⌃数字 编号与防发错项目检查；可取消归档 */
+  /** 已归档（TK-209）：项目列表默认隐藏，不参与 ⌃数字 编号；可取消归档 */
   archived?: boolean
   /** 引用的全局模型 Profile 名（TK-278）：缺省 = 不使用（所有会话按各自配置运行）；引用被删除时项目回退为不使用 */
   modelProfile?: string
@@ -98,8 +96,24 @@ export interface Discussion {
   linkedDocs: string[]
   /** 被 Pin（TK-91）：不进入已归档组，置顶显示；只能由用户通过界面修改 */
   pinned?: boolean
-  /** 问题陈述当前版本号（TK-131）：没有该字段 = v1（从未被修改）；每次 discussion_edit_question 加 1，旧版本存入 history */
+  /** 主题（原问题陈述）当前版本号（TK-131）：没有该字段 = v1（从未被修改）；每次 discussion_update_topic（或别名 discussion_edit_question）加 1，旧版本存入 history */
   questionVersion?: number
+  /** 主题格式（D-73）：缺省 = md；html 时主题放在 `discussions/D-n/topic/`，`body` 的主题位置是自动生成的纯文本摘要 */
+  topicFormat?: 'md' | 'html'
+  /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
+  pendingQuestions?: number
+  /** 绑定的仓库文件（D-74）：相对仓库根目录；没有这个字段 = 不入库的普通讨论 */
+  repoPath?: string
+  /** 当前主题是未入库的草稿（D-74）：定论时由 app 写进文件并提交一次 */
+  repoDraft?: boolean
+  /** 草稿开始时文件的版本（git blob 哈希；带资源的 html 为文件夹内容的哈希）；文件当时不存在为空串。定论时用它判断文件有没有被别人改过 */
+  repoBase?: string
+  /** app 最近一次看到的文件版本（同上；文件不存在为空串） */
+  repoSeen?: string
+  /** 上次定论因文件被别人改过而失败时文件的版本：agent 合并后再次更新主题时，repoBase 改为它 */
+  repoConflict?: string
+  /** 当前主题版本的来源（D-74）：来自仓库某次提交 / agent 草稿 / 已入库 */
+  topicSource?: TopicSource
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目
@@ -268,7 +282,6 @@ export type EventKind =
   | 'question_to_user'
   | 'input_resent'
   | 'input_moved'
-  | 'misdirect_check'
   | 'misroute'
   | 'task_review'
   | 'worktree_setup'
@@ -337,16 +350,12 @@ export interface FlagshipEvent {
   targetRef?: string
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
-  /** misdirect_check 事件：防发错项目确认的结构化结果（TK-178），供 health-monitor 分析误报 */
-  misdirect?: MisdirectCheck
   /** misroute 事件：收件人把用户输入转交给别的会话（TK-300），供 health-monitor 统计分诊盲区 */
   misroute?: Misroute
   /** user_input 事件：这条消息是从哪个项目（项目名）移来的（TK-137） */
   movedFrom?: string
   /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */
   replyTo?: ReplyTo
-  /** user_input 事件：用户发送时已确认目标项目（确认框选了"仍发到本项目"、改发 / 移来的消息）；triage 不再做防发错项目检查 */
-  projectConfirmed?: boolean
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
   text: string

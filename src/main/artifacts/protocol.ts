@@ -7,6 +7,8 @@ import { extname, isAbsolute, join, relative, resolve } from 'node:path'
  * 解析后取真实路径再校验一次，防止符号链接跳出目录。界面用不带 allow-same-origin 的沙箱 iframe 加载 html。
  */
 
+import { TOPIC_HEIGHT_MESSAGE, TOPIC_MAIN_FLOW } from '../../shared/discussionTopic'
+
 export const ARTIFACT_SCHEME = 'flagship-artifact'
 
 export const encodeDocId = (id: string): string => Buffer.from(id, 'utf8').toString('base64url')
@@ -82,11 +84,35 @@ const MIME: Record<string, string> = {
 
 export const mimeOf = (path: string): string => MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'
 
+/**
+ * 流式 html 主题注入的高度上报脚本（D-73）：ResizeObserver 监听 documentElement，向外层 postMessage 高度。
+ * 只上报高度，不改沙箱权限（iframe 仍是 sandbox="allow-scripts"、无 same-origin）。
+ */
+export const TOPIC_HEIGHT_SCRIPT = `<script>(function(){var last=-1;function r(){var h=Math.ceil(Math.max(document.documentElement.scrollHeight,document.documentElement.offsetHeight));if(h!==last){last=h;parent.postMessage({type:'${TOPIC_HEIGHT_MESSAGE}',height:h},'*')}}if(typeof ResizeObserver==='function'){new ResizeObserver(r).observe(document.documentElement)}window.addEventListener('load',r);document.addEventListener('DOMContentLoaded',r);r()})();</script>`
+
+/** 在 html 末尾（</body> 前，没有则追加）注入高度上报脚本。 */
+export function injectTopicHeightScript(html: string): string {
+  const i = html.toLowerCase().lastIndexOf('</body>')
+  return i >= 0 ? `${html.slice(0, i)}${TOPIC_HEIGHT_SCRIPT}${html.slice(i)}` : `${html}${TOPIC_HEIGHT_SCRIPT}`
+}
+
+/** 是不是讨论流式主题的主文件（docId 为 discussion:*，路径恰好是顶层 index.html）：只有它注入高度脚本，*.slide.html 与其他文件不注入。 */
+export function isFlowTopicMain(url: string): boolean {
+  try {
+    const u = new URL(url)
+    const [encoded, ...rest] = u.pathname.replace(/^\/+/, '').split('/')
+    return !!encoded && rest.length === 1 && decodeURIComponent(rest[0] as string) === TOPIC_MAIN_FLOW && decodeDocId(encoded).startsWith('discussion:')
+  } catch {
+    return false
+  }
+}
+
 /** 协议处理：返回 Response（Electron protocol.handle 用） */
 export async function serveArtifact(url: string, lookup: BaseLookup): Promise<Response> {
   const r = await resolveArtifactUrl(url, lookup)
   if ('error' in r) return new Response(r.error, { status: r.status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
   const body = await readFile(r.path).catch(() => undefined)
   if (body === undefined) return new Response('文件不存在', { status: 404 })
+  if (isFlowTopicMain(url)) return new Response(injectTopicHeightScript(body.toString('utf8')), { status: 200, headers: { 'content-type': mimeOf(r.path), 'cache-control': 'no-store' } })
   return new Response(new Uint8Array(body), { status: 200, headers: { 'content-type': mimeOf(r.path), 'cache-control': 'no-store' } })
 }

@@ -1,5 +1,4 @@
 import type { WorkerTier } from '../dispatchRules'
-import type { MisdirectDecisionKind, MisdirectHit } from '../misdirectCheck'
 import type { AutoHibernate } from '../hibernate'
 import type { IconDataResult, ProjectIcon } from '../projectIcon'
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
@@ -8,8 +7,9 @@ import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummar
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
+import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
-import type { ArtifactContent, ArtifactDirCheck, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
+import type { RepoFileSearch } from '../discussionRepo'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -17,7 +17,7 @@ import type { SkillEntry } from '../skills'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../projectRemoval'
 import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
-import type { ProjectTerms, XThread } from '../crossProject'
+import type { XThread } from '../crossProject'
 import type { QuestionVersion } from '../discussionLog'
 import type { DiscussionReads } from '../discussionReads'
 import type { LoginAction, LoginView } from '../login'
@@ -34,6 +34,12 @@ import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
 import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
+/** 已打开的项目（绑定了窗口的）：本窗口的项目与其他项目。 */
+export interface OpenProjects {
+  current: { slug: string; name: string }
+  others: Array<{ slug: string; name: string }>
+}
+
 export interface FlagshipApi {
   listProjects(): Promise<ProjectConfig[]>
   createProject(cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult>
@@ -85,6 +91,8 @@ export interface FlagshipApi {
   listDiscussions(): Promise<Discussion[]>
   /** 讨论问题陈述被改掉的历史版本（TK-131），按版本号升序 */
   discussionQuestionHistory(id: string): Promise<QuestionVersion[]>
+  /** html 主题的预览地址（flagship-artifact://…/index.html，沙箱 iframe 加载）；version 缺省 = 当前版本，给了历史版本号则指向该版本的 topic 副本；主题不是 html / 版本不存在时为 null */
+  discussionTopicInfo(id: string, version?: number): Promise<DiscussionTopicInfo | null>
   /** 讨论已读状态快照（TK-306）：讨论 id → 已读到的最新 agent 消息序号；首次读取时按迁移规则初始化 */
   discussionReads(): Promise<DiscussionReads>
   /** 标为已读 / 未读；状态变化时推送 boardChanged 给该项目的所有窗口 */
@@ -95,12 +103,25 @@ export interface FlagshipApi {
   setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
   /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
-  /** projectConfirmed：用户已确认目标项目；replyToSeq：回复主入口里的某条消息（TK-147），默认送给原消息发送者 */
-  sendUserInput(text: string, attachments?: Attachment[], projectConfirmed?: boolean, replyToSeq?: number): Promise<void>
-  /** 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：讨论 = 以用户身份回复；任务 = 留言；阶段 = 交 architect（首行 `[关于阶段 P-n]`）；不经防发错项目检查 */
+  /** replyToSeq：回复主入口里的某条消息（TK-147），默认送给原消息发送者 */
+  sendUserInput(text: string, attachments?: Attachment[], replyToSeq?: number): Promise<void>
+  /** 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：讨论 = 以用户身份回复；任务 = 留言；阶段 = 交 architect（首行 `[关于阶段 P-n]`） */
   /** Roadmap 面板输入框发送（TK-233）：phase 缺省 = 针对整个路线图，交 architect */
   sendToRoadmap(phase: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
   sendToObject(kind: MentionObjectKind, id: string, text: string, attachments?: Attachment[]): Promise<void>
+  /**
+   * 主入口 @ 文件后发送（D-74 §4）：paths 是相对仓库根目录的 md / html 路径。已绑定讨论的文件 → 追加回复（已定论的重新打开）；
+   * 没有绑定的（含还不存在的）→ 新建绑定该文件的讨论，用户的话是第一条评论。返回涉及的讨论号（与 paths 去重后的顺序一致）
+   */
+  sendToFiles(paths: string[], text: string, attachments?: Attachment[]): Promise<string[]>
+  /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪的 md / html 文件按路径模糊匹配；输入像合法路径但文件不存在时带「新建文档」项 */
+  repoFileSearch(query: string): Promise<RepoFileSearch>
+  /** 讨论绑定仓库文件 / 改路径（文件存在时 app 执行 git mv 并提交）/ 解除绑定（path = null）；返回结果说明 */
+  discussionBind(id: string, path: string | null): Promise<string>
+  /** 放弃草稿：主题回到仓库文件 */
+  discussionDiscardDraft(id: string): Promise<void>
+  /** 绑定文件在仓库里的当前版本（「与仓库文件对比」）：md 全文 / html 预览地址；没有绑定或文件不在为 null */
+  discussionRepoVersion(id: string): Promise<{ kind: 'md'; content: string } | { kind: 'html'; url: string } | null>
   /** 成本统计（TK-72）：按项目 → agent 汇总；金额是按 API 价格估算。 */
   costSummary(query: { range: CostRange; projects?: string[] }): Promise<CostSummary>
   /** 按任务汇总，附调度开销 / 需求与架构 / 未归属。 */
@@ -240,7 +261,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -290,24 +311,6 @@ export interface FlagshipApi {
   /** 浏览器 online / offline 事件：提示主进程立即检测一次网络 */
   networkHint(reason: string): Promise<void>
   onNetworkState(cb: (s: NetworkStateView) => void): Unsubscribe
-  /** 项目设置保存 Artifact 目录前的检查（TK-340 / TK-351）：只检查不创建；通过时返回是否已存在（不存在则保存时自动创建） */
-  checkArtifactDir(dir: string): Promise<ArtifactDirCheck>
-  /** 用系统默认程序打开文档主文件（reveal=true 时在 Finder 中显示它）（TK-340） */
-  artifactOpenExternal(id: string, reveal: boolean): Promise<void>
-  /** Artifact（TK-339）：本窗口项目的文档列表（Pin 在前、按更新时间）；项目没配置 Artifact 目录时返回 null */
-  artifactList(): Promise<ArtifactListItem[] | null>
-  /** 按标题与内容搜索文档（⌘P、列表搜索框） */
-  artifactSearch(query: string): Promise<ArtifactSearchHit[]>
-  /** 文档内容与讨论历史（仓库里的 + 未入库的） */
-  artifactGet(id: string): Promise<ArtifactContent>
-  /** 在文档面板发言（或主入口 @文档）：记入暂存讨论并交给 architect（首行 `[关于 artifact <id>]`） */
-  artifactSend(id: string, text: string, attachments?: Attachment[]): Promise<void>
-  artifactPin(id: string, pinned: boolean): Promise<void>
-  /** 改名 / 移动文档（app 在集成目录 git mv 并提交；讨论文件同步改名）；返回新 id */
-  artifactRename(id: string, newPath: string): Promise<string>
-  /** 预览地址（flagship-artifact://…）：html 放进沙箱 iframe 加载；md 里相对路径的图片以它为基准 */
-  artifactPreviewUrl(id: string): Promise<string>
-  onArtifactsChanged(cb: (c: ArtifactsChanged) => void): Unsubscribe
   /** agent 操控（TK-356）：本窗口项目的写入类请求（新的在后，含已结束的） */
   agentRequestList(): Promise<AgentRequest[]>
   /** 用户允许 / 拒绝一个待确认请求；允许时由 app 执行，返回处理后的请求 */
@@ -318,12 +321,8 @@ export interface FlagshipApi {
   /** 请求或授权有变化（本窗口项目） */
   onAgentRequestsChanged(cb: () => void): Unsubscribe
   /** app 自身更新状态；本窗口不是 app 自身项目时为 idle。 */
-  /** 当前已打开的项目（含本窗口的）及其匹配词：发送前检查是否提到了别的项目（TK-136） */
-  listOpenProjectTerms(): Promise<{ current: ProjectTerms; others: ProjectTerms[] }>
-  /** 记录防发错项目确认框的选择（TK-178，写 misdirect_check 事件；失败不影响发送） */
-  logMisdirectCheck(decision: MisdirectDecisionKind, hit: MisdirectHit, text: string): Promise<void>
-  /** 把一条用户输入改发到另一个已打开的项目的主入口（原文作为用户输入），并聚焦那个窗口（TK-136，TK-137 复用） */
-  forwardUserInput(targetSlug: string, text: string, attachments?: Attachment[]): Promise<void>
+  /** 当前已打开的项目（含本窗口的）：「移到其他项目…」列出目标（TK-137） */
+  listOpenProjects(): Promise<OpenProjects>
   /** 把已发出的用户消息移到另一个已打开项目（TK-137）：原项目标记已移走并通知原收件人作废 */
   moveUserInput(inputSeq: number, targetSlug: string): Promise<void>
   getUpdateStatus(): Promise<UpdateState>
@@ -387,6 +386,8 @@ export interface FlagshipApi {
   onOpenSettings(cb: () => void): Unsubscribe
   /** 菜单 / 按键 ⌘/：显示 / 关闭快捷键列表 */
   onToggleShortcuts(cb: () => void): Unsubscribe
+  /** ⌘. / 菜单「项目设置…」：打开 / 关闭本窗口项目的设置（TK-392） */
+  onToggleProjectSettings(cb: () => void): Unsubscribe
   onOpenSearch(cb: () => void): Unsubscribe
   /** 主进程请求关闭本窗口（⌘W）：渲染进程决定自己处理（关详情面板）还是让主进程关窗口，必须用 windowCloseReply 回答（TK-341） */
   onCloseWindowRequest(cb: () => void): Unsubscribe

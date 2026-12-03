@@ -23,7 +23,7 @@ describe('latestAgentMarker（TK-306）', () => {
     expect(latestAgentMarker(mk('user', [['10:00', 'flagship-architect']]))).toBe(1)
   })
   it('app 自动追加的说明（如已修改问题陈述）也算 agent 消息', () => {
-    const d = { id: 'D-1', createdBy: 'user', body: `问\n\n## 讨论记录\n\n${entry('10:00', 'flagship-worker-1', '已修改问题陈述（v2）：原因')}` }
+    const d = { id: 'D-1', createdBy: 'user', body: `问\n\n## 讨论记录\n\n${entry('10:00', 'flagship-worker-1', '已更新主题（v2）：原因')}` }
     expect(latestAgentMarker(d)).toBe(1)
   })
   it('格式异常（没有讨论记录标题）：按问题陈述作者算', () => {

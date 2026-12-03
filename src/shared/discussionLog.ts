@@ -2,6 +2,8 @@
  * 讨论正文的结构（boardStore 写入格式）：问题陈述 + `## 讨论记录` + 每条回复
  * `### YYYY-MM-DD HH:mm · 作者` 加正文。这里只解析展示，不改写入格式（TK-113）。
  */
+import type { TopicSource } from './discussionRepo'
+
 export const DISCUSSION_LOG_HEADING = '## 讨论记录'
 
 export interface DiscussionEntry {
@@ -51,13 +53,18 @@ export interface QuestionVersion {
   editedBy: string
   /** 修改原因（即同次追加的讨论记录里的说明） */
   reason: string
-  /** 该版本的问题陈述全文 */
+  /** 该版本的问题陈述（主题）全文；html 主题版本为自动摘要 */
   question: string
+  /** 该版本的主题格式（D-73）：缺省 = md */
+  format?: 'md' | 'html'
+  /** 该版本的来源（D-74，绑定仓库文件的讨论）：来自仓库提交 / 草稿 / 已入库 */
+  source?: TopicSource
 }
 
 /** 修改问题陈述时自动追加的讨论记录正文；界面据此识别"已修改问题陈述"留言，并取出版本号。 */
-export const questionEditedText = (version: number, reason: string): string => `已修改问题陈述（v${version}）：${reason.trim()}`
-const EDITED_RE = /^已修改问题陈述（v(\d+)）：/
+export const questionEditedText = (version: number, reason: string): string => `已更新主题（v${version}）：${reason.trim()}`
+/** 新留言「已更新主题（v<n>）」，兼容旧留言「已修改问题陈述（v<n>）」（D-73 前写入的）。 */
+const EDITED_RE = /^已(?:更新主题|修改问题陈述)（v(\d+)）：/
 /** 留言是"已修改问题陈述（v<n>）"时返回新版本号 n，否则 undefined。 */
 export const editedVersionOf = (entryBody: string): number | undefined => {
   const m = EDITED_RE.exec(entryBody)
@@ -199,6 +206,10 @@ export interface QuestionRevision {
   reason: string
   before: string
   after: string
+  /** 修改后那一版的来源（D-74，绑定仓库文件的讨论） */
+  afterSource?: TopicSource
+  /** 修改前那一版的来源 */
+  beforeSource?: TopicSource
 }
 
 /**
@@ -206,9 +217,12 @@ export interface QuestionRevision {
  * 第 k 次修改的「修改后」是下一个历史版本的全文，最后一次修改的「修改后」是当前版本。
  * 历史为空（未修改过 / 还没加载）返回空数组。
  */
-export function questionRevisions(history: readonly QuestionVersion[], current: string): QuestionRevision[] {
+export function questionRevisions(history: readonly QuestionVersion[], current: string, currentSource?: TopicSource): QuestionRevision[] {
   const sorted = [...history].sort((a, b) => a.version - b.version)
-  return sorted.map((h, k) => ({ n: h.version, editedAt: h.editedAt, editedBy: h.editedBy, reason: h.reason, before: h.question, after: sorted[k + 1]?.question ?? current }))
+  return sorted.map((h, k) => {
+    const afterSource = k + 1 < sorted.length ? sorted[k + 1]?.source : currentSource
+    return { n: h.version, editedAt: h.editedAt, editedBy: h.editedBy, reason: h.reason, before: h.question, after: sorted[k + 1]?.question ?? current, ...(afterSource ? { afterSource } : {}), ...(h.source ? { beforeSource: h.source } : {}) }
+  })
 }
 
 /** 「已修改问题陈述（v<n>）：<原因>」留言里的原因；不是这种留言返回 undefined。 */

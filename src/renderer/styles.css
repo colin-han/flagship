@@ -1257,26 +1257,6 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .profile-delete-confirm { border-color: #c0392b; }
 .profile-delete-confirm p { margin: 0 0 6px; }
 
-/* Artifact 文档（TK-340 / D-64）：右栏列表、详情预览与讨论 */
-.artifact-search { width: 100%; box-sizing: border-box; margin: 4px 0 6px; padding: 4px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; font-size: 12px; }
-.artifact-search:focus { outline: none; border-color: var(--accent); }
-.artifact-item:hover .pin-btn, .artifact-item.pinned .pin-btn { opacity: 0.7; }
-.artifact-item.pinned .pin-btn.on { opacity: 1; }
-.artifact-sub { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-dim, var(--gray)); }
-.artifact-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.artifact-time { flex: none; }
-.artifact-pending { color: var(--yellow); font-size: 9px; margin-left: 4px; }
-.artifact-pending-tag { color: var(--yellow); font-size: 11px; margin-right: 6px; }
-.artifact-snippet { font-size: 11px; color: var(--text-dim, var(--gray)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.artifact-meta { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.artifact-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.artifact-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.artifact-preview { flex: 3 1 0; min-height: 120px; overflow: auto; border-bottom: 1px solid var(--border); background: var(--bg); }
-.artifact-frame { width: 100%; height: 100%; min-height: 240px; border: none; background: #fff; display: block; }
-.artifact-md { padding: 10px 14px; }
-.md-doc-img { max-width: 100%; height: auto; }
-.artifact-discussion { flex: 2 1 0; min-height: 80px; overflow: auto; padding: 8px 12px; }
-
 /* agent 操控确认（TK-356） */
 .agent-confirm-backdrop { z-index: 9700; }
 .modal.agent-confirm { width: 600px; max-width: calc(100vw - 32px); }
@@ -1321,3 +1301,48 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .archive-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
 .archive-facts dt { color: var(--text-dim, inherit); opacity: 0.7; }
 .archive-facts dd { margin: 0; word-break: break-all; }
+
+/* 讨论主题（D-73，TK-383）：html 主题布局、版本标签、提问评论收起 / 待回答高亮 */
+.topic-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-left: 3px solid var(--yellow); border-radius: 6px; background: var(--bg-panel); overflow: hidden; }
+.topic-pinned { flex: none; margin: 8px 12px 0; }
+.topic-flow { margin-bottom: 10px; }
+.topic-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
+.topic-title { font-weight: 700; }
+.topic-spacer { flex: 1; }
+.topic-version { font-size: 11px; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer; }
+.topic-version:disabled { color: var(--text-dim); cursor: default; }
+.topic-body { width: 100%; display: flex; justify-content: center; background: #fff; }
+.topic-fixed-wrap { width: 100%; display: flex; justify-content: center; align-items: flex-start; background: #fff; }
+.topic-frame { border: none; background: #fff; display: block; width: 100%; }
+.topic-divider { height: 6px; cursor: row-resize; background: var(--border); flex: none; }
+.topic-divider:hover { background: var(--accent); }
+.topic-box:fullscreen { border: none; border-radius: 0; margin: 0; }
+.topic-box:fullscreen .topic-body, .topic-box:fullscreen .topic-fixed-wrap { flex: 1; min-height: 0; }
+.topic-box:fullscreen .topic-frame { width: 100% !important; height: 100% !important; }
+.topic-box:fullscreen .topic-divider { display: none; }
+.topic-history { border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin-bottom: 10px; }
+.topic-compare { display: flex; gap: 8px; margin-top: 6px; }
+.topic-compare-side { flex: 1; min-width: 0; }
+.topic-compare-side .topic-frame { height: 280px; border: 1px solid var(--border); }
+.topic-compare-md { white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 280px; overflow: auto; }
+.dlog-pending { position: sticky; top: 0; z-index: 2; text-align: left; padding: 6px 10px; border: 1px solid var(--yellow); border-radius: 6px; background: color-mix(in srgb, var(--yellow) 18%, var(--bg-panel)); color: var(--text); font-size: 12px; cursor: pointer; }
+.dcard-qc-pending { border-left-color: var(--yellow); box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 55%, transparent); }
+.dcard-qc-answered { border-left-color: var(--green, var(--gray)); opacity: 0.9; }
+.topic-box:fullscreen .topic-fixed-wrap { height: auto !important; }
+.topic-drag-shield { position: fixed; inset: 0; z-index: 1000; cursor: row-resize; }
+
+/* 讨论入库（D-74）：右栏「文档」分组与讨论详情的绑定状态条 */
+.doc-search { width: calc(100% - 16px); margin: 6px 8px; padding: 4px 8px; border: 1px solid var(--border, #2a2f3a); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; }
+.doc-sub { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.doc-path { opacity: 0.7; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.doc-time { opacity: 0.55; font-size: 11px; }
+.repo-bar { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border, #2a2f3a); font-size: 12px; }
+.repo-bar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repo-bar-form { display: flex; align-items: center; gap: 6px; }
+.repo-bar-form input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--border, #2a2f3a); border-radius: 4px; background: transparent; color: inherit; }
+.repo-path { cursor: pointer; opacity: 0.85; }
+.doc-badge { padding: 1px 6px; border-radius: 8px; font-size: 11px; background: rgba(251, 191, 36, 0.18); color: #fbbf24; }
+.doc-badge-fileChanged { background: rgba(96, 165, 250, 0.18); color: #60a5fa; }
+.doc-badge-missing { background: rgba(251, 113, 133, 0.18); color: #fb7185; }
+.repo-compare { margin: 8px 12px; padding: 8px; border: 1px solid var(--border, #2a2f3a); border-radius: 6px; }
+.qh-source { opacity: 0.75; }

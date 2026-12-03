@@ -5,7 +5,8 @@ import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
-import { ArtifactList } from './ArtifactViews'
+import { DocList } from './RepoDocViews'
+import { boundDiscussions } from '../repoDocLogic'
 import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
 import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
@@ -126,6 +127,11 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
       </div>
       <div className="item-sub">
         <span className={`tag tag-${d.status}`}>{DISCUSSION_STATUS_LABEL[d.status]}</span>
+        {(d.pendingQuestions ?? 0) > 0 ? (
+          <span className="tag tag-needs-user" data-testid="pending-questions-tag">
+            待回答 {d.pendingQuestions} 题
+          </span>
+        ) : null}
       </div>
     </div>
     </MenuZone>
@@ -343,7 +349,6 @@ export function RightPanel(): React.JSX.Element {
   const events = useStore((s) => s.events)
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
-  const artifacts = useStore((s) => s.artifacts)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const now = useNow()
   const gitSnapshot = useStore((s) => s.git.snapshot)
@@ -387,11 +392,9 @@ export function RightPanel(): React.JSX.Element {
           </div>
         ) : null}
       </Section>
-      {artifacts !== null ? (
-        <Section title="Artifact" total={artifacts.length} attention={0} collapsed={collapsed.artifacts} onToggle={() => toggle('artifacts')}>
-          <ArtifactList docs={artifacts} />
-        </Section>
-      ) : null}
+      <Section title="文档" total={boundDiscussions(discussions).length} attention={0} collapsed={collapsed.docs} onToggle={() => toggle('docs')}>
+        <DocList discussions={discussions} />
+      </Section>
       <Section
         title="任务"
         total={taskGroups.open.length + taskGroups.pending.length}

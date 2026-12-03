@@ -149,15 +149,64 @@ describe('计划任务（scheduler）提示词（TK-110）', () => {
   })
 })
 
-describe('修改问题陈述提示词（TK-131）', () => {
-  it('公共工具表列出 discussion_edit_question；architect / worker 被要求有进展时改问题陈述并写清依据，不得改原意', () => {
-    const arch = renderPrompt('architect', vars)
-    expect(arch).toContain('discussion_edit_question(id, question, reason)')
-    expect(arch).toContain('不要只在后面追加留言让问题陈述过时')
-    expect(arch).toContain('不得改动问题的原意')
+describe('讨论入库提示词（TK-390 / D-74）', () => {
+  it('公共规则：绑定仓库文件的讨论（何时绑定、草稿、定论入库、冲突退回）与工具表；artifact_* 工具不再出现在工具表里', () => {
+    for (const role of ['architect', 'worker-1', 'reviewer', 'triage']) {
+      const out = renderPrompt(role, vars)
+      expect(out, role).toContain('## 绑定仓库文件的讨论（D-74）')
+      expect(out, role).toContain('discussion_bind(id, repoPath \\| null)')
+      expect(out, role).toContain('discussion_list(status?, bound?)')
+      expect(out, role).toContain('主题本身是一份文档')
+      expect(out, role).toContain('草稿，未入库')
+      expect(out, role).toContain('docs(discussion): D-n <标题>')
+      expect(out, role).toContain('定论失败、文件不被覆盖、讨论状态不变')
+      expect(out, role).toContain('长期结论仍写进 `docs/requirements/`')
+      for (const tool of ['artifact_list', 'artifact_get', 'artifact_reply', 'artifact_write', 'artifact_rename']) expect(out, `${role} ${tool}`).not.toContain(tool)
+    }
+  })
+
+  it('architect「关于文档讨论」取代「关于 Artifact」；worker 不再有代写 Artifact 的通道；triage 认新的首行标记；reviewer 认 docs(discussion) 提交', () => {
+    const architect = renderPrompt('architect', vars)
+    expect(architect).toContain('## 关于文档讨论')
+    expect(architect).not.toContain('## 关于 Artifact')
+    expect(architect).toContain('[关于文档 <路径>，讨论 D-n]')
+    expect(architect).toContain('方案稳定后定论入库')
     const worker = renderPrompt('worker-1', vars)
-    expect(worker).toContain('discussion_edit_question')
+    expect(worker).toContain('## 修改文档的任务')
+    expect(worker).toContain('在任务分支上直接改文件')
+    expect(worker).not.toContain('## 修改 Artifact 文档的任务')
+    const triage = renderPrompt('triage', vars)
+    expect(triage).toContain('用户消息（关于文档 <路径>，讨论 D-n）：')
+    expect(triage).not.toContain('关于 artifact')
+    const reviewer = renderPrompt('reviewer', vars)
+    expect(reviewer).toContain('docs(discussion): D-n …')
+    expect(reviewer).not.toContain('docs(artifact)')
+  })
+})
+
+describe('讨论主题与提问评论提示词（TK-131 / D-73）', () => {
+  it('公共工具表列出 discussion_update_topic 与别名 discussion_edit_question；新建讨论主题只写核心内容、选择题放 questions', () => {
+    for (const role of ['architect', 'worker-1', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out, role).toContain('discussion_update_topic(id, reason, content?, format?, files?, discardDraft?)')
+      expect(out, role).toContain('discussion_edit_question(id, question, reason)')
+      expect(out, role).toContain('待用户确认的选择题放进 `questions`')
+      expect(out, role).toContain('在同一轮里先用 `discussion_update_topic` 更新主题')
+      expect(out, role).toContain('主题必须已经是最终结论')
+      expect(out, role).toContain('已定论的讨论也允许更新')
+    }
+  })
+
+  it('architect / worker 被要求保持主题最新并写清依据，不得改原意', () => {
+    const arch = renderPrompt('architect', vars)
+    expect(arch).toContain('主题始终保持最新')
+    expect(arch).toContain('discussion_update_topic(id, reason=')
+    expect(arch).toContain('不得改动主题的原意')
+    expect(arch).toContain('讨论定论（`settled`）前，主题必须已经是最终结论')
+    const worker = renderPrompt('worker-1', vars)
+    expect(worker).toContain('discussion_update_topic')
     expect(worker).toContain('已有留言不能修改')
+    expect(worker).toContain('不要只在后面追加留言让主题过时')
   })
 })
 
@@ -236,20 +285,13 @@ describe('triage 区分看板查询与业务问题（TK-300）', () => {
   })
 })
 
-describe('triage 防发错项目把关（TK-138）', () => {
-  it('明确属于其他项目时不转发而询问用户；拿不准照常转发；@ 指名与讨论回复不检查', () => {
+describe('triage 不再做防发错项目把关（TK-392）', () => {
+  it('提示词里没有把关、确认标记与 misdirect_log；仍保留 input_move', () => {
     const out = renderPrompt('triage', vars)
-    expect(out).toContain('project_peers()')
-    expect(out).toContain('input_move')
-    expect(out).toContain('这条消息像是发给')
-    expect(out).toContain('拿不准时照常转发')
-    expect(out).toContain('疑似发错项目，已询问用户')
-  })
-
-  it('TK-148：带 [已确认本项目] 的输入不做此检查', () => {
-    const out = renderPrompt('triage', vars)
-    expect(out).toContain('[已确认本项目]')
-    expect(out).toContain('不做此检查')
+    expect(out).not.toContain('防发错')
+    expect(out).not.toContain('已确认本项目')
+    expect(out).not.toContain('misdirect_log')
+    expect(out).not.toContain('这条消息像是发给')
   })
 })
 

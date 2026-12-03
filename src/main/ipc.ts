@@ -1,4 +1,3 @@
-import { MISDIRECT_DECISIONS } from '../shared/misdirectCheck'
 import { isAbsolute } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
@@ -7,7 +6,6 @@ import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/modelProvider'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
-import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS } from '../shared/crossProject'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
@@ -71,13 +69,11 @@ const projectSettingsPatch = z
     goal: z.string().max(MAX_TEXT).optional(),
     releaseBranch: z.string().trim().max(200).nullable().optional(),
     icon: projectIconSchema.nullable().optional(),
-    keywords: z.array(z.string().max(MAX_KEYWORD_LENGTH)).max(MAX_KEYWORDS).nullable().optional(),
     themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, '主题色必须是 #rrggbb').nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional(),
-    modelProfile: z.string().trim().max(100).nullable().optional(),
-    artifactDir: z.string().max(500).nullable().optional()
+    modelProfile: z.string().trim().max(100).nullable().optional()
   })
   .strict()
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
@@ -153,7 +149,6 @@ const preflightRequest = z
   .strict()
 const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(4), base: branchName.optional() }).strict()
 const text = z.string().min(1).max(MAX_TEXT)
-const misdirectHit = z.object({ slug: z.string().min(1).max(100), name: z.string().max(200), term: z.string().max(200) }).strict()
 const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
 const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
@@ -231,6 +226,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   )
   handle(IPC.listEvents, (e, s: unknown) => c.listEvents(e.sender.id, parse(afterSeq, s ?? undefined, 'afterSeq')))
   handle(IPC.listDiscussions, (e) => c.listDiscussions(e.sender.id))
+  handle(IPC.discussionTopicInfo, (e, id: unknown, version: unknown) => c.discussionTopicInfo(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
   handle(IPC.discussionQuestionHistory, (e, id: unknown) => c.discussionQuestionHistory(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.listTasks, (e) => c.listTasks(e.sender.id))
   handle(IPC.replyDiscussion, (e, id: unknown, body: unknown, status: unknown) =>
@@ -325,11 +321,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.networkConfirm, (_e, smart: unknown, staticProfile: unknown) => c.smartNetwork.gate.confirm(parse(z.string().min(1).max(100), smart, 'smart'), parse(z.string().min(1).max(100), staticProfile, 'staticProfile')))
   handle(IPC.networkCancel, () => c.smartNetwork.gate.cancel())
   handle(IPC.networkHint, (_e, reason: unknown) => c.smartNetwork.trigger(parse(z.string().max(40), reason, 'reason')))
-  handle(IPC.listOpenProjectTerms, (e) => c.listOpenProjectTerms(e.sender.id))
-  handle(IPC.logMisdirectCheck, (e, d: unknown, h: unknown, t: unknown) => c.logMisdirectCheck(e.sender.id, parse(z.enum(MISDIRECT_DECISIONS), d, 'decision'), parse(misdirectHit, h, 'hit'), parse(z.string().max(100_000), t, 'text')))
-  handle(IPC.forwardUserInput, (e, s: unknown, t: unknown, a: unknown) =>
-    c.forwardUserInput(e.sender.id, parse(slugParam, s, 'targetSlug'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
-  )
+  handle(IPC.listOpenProjects, (e) => c.listOpenProjects(e.sender.id))
   handle(IPC.moveUserInput, (e, n: unknown, s: unknown) => c.moveUserInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq'), parse(slugParam, s, 'targetSlug')))
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
   handle(IPC.installUpdate, (e) => c.installUpdate(e.sender.id))
@@ -348,17 +340,6 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.saveMemory(e.sender.id, parse(role, r, 'role'), parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version'))
   )
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
-  // Artifact（TK-339）
-  const docId = z.string().min(1).max(1000)
-  handle(IPC.checkArtifactDir, (e, d: unknown) => c.checkArtifactDir(e.sender.id, parse(z.string().max(500), d, 'dir')))
-  handle(IPC.artifactOpenExternal, (e, id: unknown, reveal: unknown) => c.artifactOpenExternal(e.sender.id, parse(docId, id, 'id'), parse(z.boolean(), reveal, 'reveal')))
-  handle(IPC.artifactList, (e) => c.artifactList(e.sender.id))
-  handle(IPC.artifactSearch, (e, q: unknown) => c.artifactsOf(e.sender.id).search(parse(z.string().max(500), q, 'query')))
-  handle(IPC.artifactGet, (e, id: unknown) => c.artifactsOf(e.sender.id).get(parse(docId, id, 'id')))
-  handle(IPC.artifactSend, (e, id: unknown, t: unknown, a: unknown) => c.sendToArtifact(e.sender.id, parse(docId, id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
-  handle(IPC.artifactPin, (e, id: unknown, p: unknown) => c.artifactsOf(e.sender.id).setPinned(parse(docId, id, 'id'), parse(z.boolean(), p, 'pinned')))
-  handle(IPC.artifactRename, (e, id: unknown, to: unknown) => c.artifactRename(e.sender.id, parse(docId, id, 'id'), parse(docId, to, 'newPath')))
-  handle(IPC.artifactPreviewUrl, (e, id: unknown) => c.artifactPreviewUrl(e.sender.id, parse(docId, id, 'id')))
   // agent 操控（TK-356）
   const agentDecision = z.object({ approve: z.boolean(), note: z.string().max(2000).optional(), grant: z.boolean().optional() })
   handle(IPC.agentRequestList, (e) => c.agentControlOf(e.sender.id).list())
@@ -370,11 +351,18 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.sendToRoadmap, (e, p: unknown, t: unknown, a: unknown) =>
     c.sendToRoadmap(e.sender.id, parse(z.string().regex(/^P-\d+$/).optional(), p ?? undefined, 'phase'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )
+  // 讨论入库（D-74）
+  const repoPath = z.string().min(1).max(1000)
+  handle(IPC.sendToFiles, (e, p: unknown, t: unknown, a: unknown) => c.sendToFiles(e.sender.id, parse(z.array(repoPath).min(1).max(20), p, 'paths'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
+  handle(IPC.repoFileSearch, (e, q: unknown) => c.repoFileSearch(e.sender.id, parse(z.string().max(1000), q, 'query')))
+  handle(IPC.discussionBind, (e, id: unknown, p: unknown) => c.discussionBind(e.sender.id, parse(discussionId, id, 'id'), parse(repoPath.nullable(), p, 'path')))
+  handle(IPC.discussionDiscardDraft, (e, id: unknown) => c.discussionDiscardDraft(e.sender.id, parse(discussionId, id, 'id')))
+  handle(IPC.discussionRepoVersion, (e, id: unknown) => c.discussionRepoVersion(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown) =>
     c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase']), k, 'kind'), parse(z.string().regex(/^(D|TK|P)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )
-  handle(IPC.sendUserInput, (e, t: unknown, a: unknown, pc: unknown, r: unknown) =>
-    c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean().optional(), pc ?? undefined, 'projectConfirmed') === true, parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))
+  handle(IPC.sendUserInput, (e, t: unknown, a: unknown, r: unknown) =>
+    c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))
   )
   handle(IPC.saveAttachment, (e, d: unknown, m: unknown) => c.saveAttachment(e.sender.id, parse(binary, d, 'data'), parse(z.string().max(100), m, 'mime')))
   handle(IPC.userTyping, async (e) => void (await c.preWakeOnTyping(e.sender.id)))

@@ -22,6 +22,8 @@ export interface MenuHandlers {
   onRestart: () => void
   onRestartSessions: () => void
   onShowShortcuts: () => void
+  /** ⌘. / 菜单「项目设置…」：打开 / 关闭当前窗口项目的设置 */
+  onToggleProjectSettings: () => void
   /** ⌘W / 菜单「关闭窗口」：应用窗口先问渲染进程（详情面板有焦点时由它取消钉住并关闭面板），否则关窗口（TK-341） */
   onCloseWindow: () => void
 }
@@ -88,6 +90,8 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
     {
       label: '项目',
       submenu: [
+        { label: '项目设置…', accelerator: accel('projectSettings'), click: () => opts.onToggleProjectSettings() },
+        { type: 'separator' },
         { label: '停止项目并关闭窗口', accelerator: accel('stopProjectAndClose'), click: () => opts.onStopProjectAndClose() },
         { type: 'separator' },
         ...(bg.length > 0 ? [{ label: '后台运行中的项目', enabled: false }, ...bg] : [{ label: '没有后台运行中的项目', enabled: false }])

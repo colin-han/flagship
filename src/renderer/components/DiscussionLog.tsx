@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { Who, useMentionDisplay } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
 import type { DiffRow, QuestionVersion } from '@shared/discussionLog'
+import type { TopicSource } from '@shared/discussionRepo'
+import { topicSourceLabel } from '../repoDocLogic'
 import { defaultExpanded, diffRows, editedVersionOf, isEntryExpanded, isUserAuthor, parseDiscussionBody, previewText, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime } from '@shared/discussionLog'
 import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } from '@shared/discussionForm'
+import { pendingQuestionCount, questionComments } from '@shared/discussionQuestions'
 import { DiscussionForm } from './DiscussionForm'
 import { Markdown } from './Markdown'
 import { useNow } from '../useNow'
@@ -22,11 +25,34 @@ export function authorHue(name: string): number {
 const manualToggles = new Map<string, Map<number, boolean>>()
 
 /** 讨论正文：问题陈述一张卡片（可折叠）+ 每条记录一张卡片，用户回复有不同底色；打开时滚到待回答的提问。 */
-export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: string; body: string; status: string; questionVersion?: number }): React.JSX.Element {
+export function DiscussionLog({
+  id,
+  body,
+  status,
+  questionVersion = 1,
+  htmlTopic,
+  topicSlot,
+  topicSource,
+  onHtmlRevision
+}: {
+  id: string
+  body: string
+  status: string
+  questionVersion?: number
+  /** html 主题（D-73）：主题由 topicSlot / 钉在顶部的组件渲染，这里不再画「主题」卡片 */
+  htmlTopic?: boolean
+  /** 讨论记录之前插入的内容（流式 html 主题块与历史面板） */
+  topicSlot?: React.ReactNode
+  /** 当前主题版本的来源（D-74，绑定仓库文件的讨论）：版本列表里标出来自仓库提交 / 草稿 / 已入库 */
+  topicSource?: TopicSource
+  /** html 主题下点「查看改动」：打开历史面板并选中第 n 次修改 */
+  onHtmlRevision?(n: number): void
+}): React.JSX.Element {
   const parsed = parseDiscussionBody(body)
   const mentionDisplay = useMentionDisplay()
   const now = useNow()
   const targetRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const [, setRev] = useState(0)
   const rerender = (): void => setRev((v) => v + 1)
@@ -53,7 +79,7 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
   const history = loaded?.key === historyKey ? loaded.items : []
   const sel = selection?.key === historyKey ? selection.sel : null // null = 面板收起
   const panelOpen = sel !== null
-  const revisions = questionRevisions(history, parsed?.question ?? '')
+  const revisions = questionRevisions(history, parsed?.question ?? '', topicSource)
   const latest = revisions.at(-1)
   const select = (v: HistorySel | null): void => setSelection(v === null ? null : { key: historyKey, sel: v })
   // 右键菜单里的「引用回复」：把该条记录引用进回复框并聚焦
@@ -63,6 +89,7 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
     st.requestFocus(id)
   }
   const openRevision = (n: number): void => {
+    if (htmlTopic) return onHtmlRevision?.(n)
     select(n)
     setMode('diff')
     questionRef.current?.scrollIntoView({ block: 'start' })
@@ -93,9 +120,24 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
     if (!questions) return null
     return <DiscussionForm key={`${id}:${formKey}`} discussionId={id} formKey={formKey} questions={questions} answered={answered.get(formKey)} />
   }
+  // 提问评论（D-73）：已回答的收起成一行摘要，未回答的保持展开并高亮
+  const comments = questionComments(body)
+  const commentAt = new Map(comments.filter((c) => c.index >= 0).map((c) => [c.index, c]))
+  const pendingComments = comments.filter((c) => !c.answered)
+  const pendingCount = pendingQuestionCount(comments)
+  const jumpToPending = (): void => {
+    const first = pendingComments[0]
+    if (!first) return
+    const el = rootRef.current?.querySelector(first.index < 0 ? '[data-testid="question-card"]' : `[data-entry-index="${first.index}"]`)
+    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+  }
   const overrides = manualToggles.get(id) ?? new Map<number, boolean>()
   const defaults = defaultExpanded(parsed.entries, status)
-  const open = (i: number): boolean => isEntryExpanded(i, defaults, overrides)
+  const open = (i: number): boolean => {
+    const c = commentAt.get(i)
+    if (c) return overrides.get(i) ?? !c.answered
+    return isEntryExpanded(i, defaults, overrides)
+  }
   const setOverrides = (m: Map<number, boolean>): void => {
     manualToggles.set(id, m)
     rerender()
@@ -104,19 +146,30 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
   const allOpen = parsed.entries.every((_, i) => open(i))
 
   return (
-    <div className="dlog" data-testid="discussion-log">
-      <MenuZone
+    <div ref={rootRef} className="dlog" data-testid="discussion-log">
+      {pendingComments.length > 0 ? (
+        <button type="button" className="dlog-pending" data-testid="pending-banner" onClick={jumpToPending}>
+          有 {pendingComments.length} 条待回答的提问（共 {pendingCount} 题）· 点击跳到第一条
+        </button>
+      ) : null}
+      {topicSlot}
+      {htmlTopic ? null : <MenuZone
         build={() => discussionEntryItems({ body: parsed.question, isQuestion: true, edited: questionVersion > 1 })}
         extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : a.type === 'history' ? (select(questionVersion - 1), true) : false)}
       >
       <section ref={questionRef} className="dcard dcard-question" data-testid="question-card">
         <header className="dcard-head">
-          <span className="dcard-author">问题</span>
+          <span className="dcard-author">主题</span>
+          <button type="button" className="topic-version" data-testid="topic-version" disabled={questionVersion <= 1} title={questionVersion > 1 ? '查看历史版本与对比' : '还没有历史版本'} aria-expanded={panelOpen} onClick={() => select(panelOpen ? null : questionVersion - 1)}>
+            v{questionVersion}
+          </button>
+          {latest ? <time className="dcard-time" title={latest.editedAt}>{shortTime(latest.editedAt)}</time> : null}
+          <span className="topic-spacer" />
         </header>
         {questionVersion > 1 ? (
           <div className="qedited" data-testid="question-edited">
             <span className="qedited-text">
-              问题陈述已更新 {questionVersion - 1} 次
+              主题已更新 {questionVersion - 1} 次
               {latest ? (
                 <>
                   {' · 最近：'}
@@ -134,10 +187,10 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
           {formOf(QUESTION_FORM_KEY, parsed.question)}
         </div>
         {panelOpen ? (
-          <QuestionHistory revisions={revisions} initial={revisions[0]?.before} current={parsed.question} total={questionVersion - 1} sel={sel} mode={mode} onSelect={select} onMode={setMode} loading={history.length === 0} />
+          <QuestionHistory revisions={revisions} currentSource={topicSource} initialSource={revisions[0]?.beforeSource} initial={revisions[0]?.before} current={parsed.question} total={questionVersion - 1} sel={sel} mode={mode} onSelect={select} onMode={setMode} loading={history.length === 0} />
         ) : null}
       </section>
-      </MenuZone>
+      </MenuZone>}
       {parsed.entries.length === 0 ? <div className="empty-hint">还没有讨论记录</div> : null}
       {parsed.entries.length > 1 ? (
         <div className="dlog-tools">
@@ -156,7 +209,7 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
             <div key={i} className="dlog-sysnote" data-testid="question-edit-note" data-author={e.author}>
               <span aria-hidden>✎</span>
               <span className="dlog-sysnote-text">
-                <Who name={e.author} plain /> 更新了问题陈述：{questionEditedReason(e.body) ?? ''}
+                <Who name={e.author} plain /> 更新了主题：{questionEditedReason(e.body) ?? ''}
               </span>
               <time className="dcard-time" title={e.at}>
                 {relativeTime(e.at, new Date(now))}
@@ -167,9 +220,10 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
             </div>
           )
         }
+        const qc = commentAt.get(i)
         return (
           <MenuZone key={i} build={() => discussionEntryItems({ body: e.body, isQuestion: false, edited: false })} extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : false)}>
-          <div ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}`} data-testid="entry-card" data-author={e.author} data-expanded={expanded}>
+          <div ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}${qc ? (qc.answered ? ' dcard-qc-answered' : ' dcard-qc-pending') : ''}`} data-testid={qc ? 'question-comment' : 'entry-card'} data-qc={qc ? (qc.answered ? 'answered' : 'pending') : undefined} data-entry-index={i} data-author={e.author} data-expanded={expanded}>
             <header className="dcard-head dcard-head-toggle" role="button" tabIndex={0} aria-expanded={expanded} onClick={() => toggle(i)} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle(i))}>
               <span className="dcard-author" style={user ? undefined : { color: `hsl(${authorHue(e.author)} 60% 68%)` }}>
                 <span className="caret">{expanded ? '▾' : '▸'}</span> {user ? '你' : <Who name={e.author} />}
@@ -184,8 +238,9 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
                 {formOf(entryFormKey(i), e.body)}
               </div>
             ) : (
-              <div className="dcard-preview" onClick={() => toggle(i)}>
-                {previewText(stripForm(e.body)) || (parseForm(e.body) ? '（表单）' : '（空）')}
+              <div className="dcard-preview" data-testid={qc ? 'question-comment-summary' : undefined} onClick={() => toggle(i)}>
+                {qc?.answered ? `✓ 已回答 ${qc.questions.length} 题：${qc.summary ?? ''}` : null}
+                {qc?.answered ? null : previewText(stripForm(e.body)) || (parseForm(e.body) ? '（表单）' : '（空）')}
               </div>
             )}
           </div>
@@ -199,8 +254,14 @@ export function DiscussionLog({ id, body, status, questionVersion = 1 }: { id: s
 
 type HistorySel = number | 'initial' | 'current'
 
+/** 版本来源的小标记（绑定仓库文件的讨论）：来自提交 abc1234 / 草稿 / 已入库；没有来源信息为 null。 */
+const sourceMeta = (source: TopicSource | undefined): React.ReactNode => {
+  const label = topicSourceLabel(source)
+  return label ? <span className="qh-source" data-testid="qh-source">{` · ${label}`}</span> : null
+}
+
 /** 差异的一行：新增绿底、删除红色删除线；同一行内改了几个词（mod）时只标出变化的词。 */
-function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
+export function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
   if (row.kind === 'mod' && row.parts) {
     return (
       <div className="qdiff-row">
@@ -219,6 +280,8 @@ function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
  */
 function QuestionHistory({
   revisions,
+  currentSource,
+  initialSource,
   initial,
   current,
   total,
@@ -229,6 +292,8 @@ function QuestionHistory({
   loading
 }: {
   revisions: ReturnType<typeof questionRevisions>
+  currentSource: TopicSource | undefined
+  initialSource: TopicSource | undefined
   initial: string | undefined
   current: string
   total: number
@@ -259,7 +324,7 @@ function QuestionHistory({
       </div>
       {loading ? <div className="hint">加载中…</div> : null}
       <ol className="qh-list" data-testid="question-history-list">
-        {item('current', sel === 'current', () => onSelect('current'), '当前版本', undefined, undefined, 'qh-current')}
+        {item('current', sel === 'current', () => onSelect('current'), '当前版本', sourceMeta(currentSource), undefined, 'qh-current')}
         {[...revisions].reverse().map((r) =>
           item(
             `r${r.n}`,
@@ -268,12 +333,13 @@ function QuestionHistory({
             `第 ${r.n} 次修改`,
             <>
               {shortTime(r.editedAt)} · <Who name={r.editedBy} plain />
+              {sourceMeta(r.afterSource)}
             </>,
             r.reason,
             `qh-rev-${r.n}`
           )
         )}
-        {initial !== undefined ? item('initial', sel === 'initial', () => onSelect('initial'), '最初版本', undefined, undefined, 'qh-initial') : null}
+        {initial !== undefined ? item('initial', sel === 'initial', () => onSelect('initial'), '最初版本', sourceMeta(initialSource), undefined, 'qh-initial') : null}
       </ol>
       {rev ? (
         <div className="qhistory-view" data-testid="question-history-view">

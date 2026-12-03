@@ -116,9 +116,10 @@ describe('问题陈述修改相关（TK-131）', () => {
   })
 
   it('questionEditedText / editedVersionOf 互逆；普通留言不是修改说明', () => {
-    expect(questionEditedText(3, ' 子问题已解决 ')).toBe('已修改问题陈述（v3）：子问题已解决')
+    expect(questionEditedText(3, ' 子问题已解决 ')).toBe('已更新主题（v3）：子问题已解决')
     expect(editedVersionOf(questionEditedText(3, 'x'))).toBe(3)
-    expect(editedVersionOf('我觉得已修改问题陈述（v2）：')).toBeUndefined()
+    expect(editedVersionOf('我觉得已更新主题（v2）：')).toBeUndefined()
+    expect(editedVersionOf('已修改问题陈述（v2）：旧留言')).toBe(2) // D-73 前写入的旧留言仍能识别
   })
 
   it('lineDiff：新增 / 删除 / 不变，按行', () => {

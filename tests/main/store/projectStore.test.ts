@@ -76,6 +76,15 @@ describe('projectStore', () => {
     expect(roles).toHaveLength(defaultSessions().length + 5)
   })
 
+  it('旧 project.json 里残留的 keywords（已下线的匹配词，TK-392）读取时被忽略，不报错', async () => {
+    const { store, projectDir } = await setup()
+    await mkdir(projectDir('old'), { recursive: true })
+    await writeFile(join(projectDir('old'), 'project.json'), JSON.stringify({ ...cfg('old'), keywords: ['卡片', '停靠'] }), 'utf8')
+    const loaded = await store.get('old')
+    expect(loaded?.slug).toBe('old')
+    expect(loaded?.name).toBe('OLD')
+  })
+
   it('update 不允许改 slug；项目不存在时报错', async () => {
     const { store } = await setup()
     await store.save(cfg('flagship'))

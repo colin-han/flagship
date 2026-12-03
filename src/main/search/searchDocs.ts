@@ -196,32 +196,31 @@ export function agentDoc(sc: SessionConfig, sessionName: string, runtime: Sessio
   }
 }
 
-/** 文档搜索的来源字段（ScannedDoc 的子集 + 是否 Pin）。 */
-export interface ArtifactSearchSource {
-  id: string
-  title: string
-  main: string
-  mtime: number
-  /** 搜索用纯文本 */
-  text: string
-}
-
-/** Artifact 文档（D-64）：标题 + 内容可搜，打开即详情面板 `artifact:<id>`。 */
-export function artifactDoc(a: ArtifactSearchSource): SearchDoc {
+/**
+ * 已绑定仓库文件的讨论（D-74）：⌘P 的「文档」一类。路径是「名字」，可按路径命中；标题、主题内容照常可搜；
+ * 打开即该讨论的详情面板。
+ */
+export function boundDiscussionDoc(d: Discussion): SearchDoc {
+  const { content } = splitDiscussionBody(d.body)
+  const path = d.repoPath ?? ''
+  const state = [d.repoDraft ? '草稿，未入库' : '', d.status === 'settled' ? '已定论' : ''].filter(Boolean).join('，')
   return {
-    kind: 'artifact',
-    key: a.id,
-    label: '文档',
-    title: a.title,
-    titleInitials: initialsOf(a.title),
-    name: a.id,
-    content: a.text,
-    contentLabel: '正文',
+    kind: 'doc',
+    key: d.id,
+    label: d.id,
+    num: Number(d.id.slice(2)),
+    name: path,
+    nameInitials: initialsOf(path),
+    title: d.title,
+    titleInitials: initialsOf(d.title),
+    content,
+    contentLabel: '主题',
     done: false,
-    updatedAt: new Date(a.mtime).toISOString(),
-    meta: [`路径：${a.id}`],
-    ...(preview(a.text) ? { preview: preview(a.text) } : {}),
-    actions: [{ type: 'detail', label: '打开文档', target: `artifact:${a.id}` }],
-    refs: [`artifact:${a.id}`]
+    updatedAt: d.updatedAt,
+    meta: [`路径：${path}`, ...(state ? [`状态：${state}`] : [])],
+    ...(preview(content) ? { preview: preview(content) } : {}),
+    actions: [{ type: 'detail', label: '打开讨论', target: d.id }],
+    // 最近访问按讨论号归到「讨论」那一条，这里不重复
+    refs: []
   }
 }

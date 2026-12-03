@@ -1,4 +1,5 @@
-import type { ArtifactService } from '../artifacts/artifactService'
+import type { RepoDocService } from '../discussionRepo/repoDocService'
+import type { ArtifactMigrationResult } from '../discussionRepo/artifactMigration'
 import type { ArchiveOps } from '../git/projectArchive'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
@@ -68,8 +69,6 @@ export interface WindowHost {
   focus: (windowId: number) => void
   /** 窗口是否仍然存在（未销毁） */
   exists: (windowId: number) => boolean
-  /** 用系统默认程序打开文档 / 在 Finder 中显示它（Artifact，TK-340；e2e 下不真打开） */
-  openDocument?: (path: string, reveal: boolean) => void
   /** 用系统文件管理器打开路径（日志目录） */
   openPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
@@ -234,8 +233,10 @@ export interface ProjectContext {
   pending: PendingInjectionStore
   /** 各角色的专属 memory */
   memory: MemoryStore
-  /** Artifact 文档（TK-339）：识别、讨论暂存与入库、代写提交 */
-  artifacts: ArtifactService
+  /** 讨论入库（D-74）：讨论绑定仓库文件、主题跟随文件、草稿与定论提交、@ 文件 */
+  repoDocs: RepoDocService
+  /** Artifact → 文档讨论的一次性迁移（D-74 §7，可重入）：项目激活时执行 */
+  migrateArtifacts: () => Promise<ArtifactMigrationResult>
   /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */
   agentControl: AgentControlService
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */

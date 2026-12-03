@@ -15,10 +15,13 @@ import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
+import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
+import { RepoBindingBar, RepoCompare } from './RepoDocViews'
+import { canCompareWithRepo } from '../repoDocLogic'
+import type { QuestionVersion } from '@shared/discussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
-  artifactIdOfRef,
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
   MEMORY_REF_PREFIX,
@@ -27,7 +30,6 @@ import {
   NEW_WORKER_REF,
   WORKER_REF_PREFIX
 } from './labels'
-import { ArtifactDetail } from './ArtifactViews'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 import { MemoryPanel } from './MemoryPanel'
 import { RoadmapPanel } from './RoadmapPanel'
@@ -61,8 +63,6 @@ import { TaskDispatchEditor } from './TaskDispatchEditor'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
 import { NewMonitorForm, MonitorPanel } from './MonitorPanel'
-import { useMisdirectGuard } from '../misdirect'
-import { guardedSend } from '../misdirectLogic'
 import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useFocusRequest } from '../useFocusRequest'
@@ -94,7 +94,6 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const setDraft = (text: string): void => setDraftFor(d.id, text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { confirmMisdirect, dialog: misdirectDialog } = useMisdirectGuard()
   const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
   const dirty = draft.trim() !== '' || busy
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
@@ -132,6 +131,36 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     return () => document.removeEventListener('keydown', onKey, true)
   }, [gotoNext, gotoPrev])
 
+  // html 主题（D-73）：流式放进滚动区、固定 16:9 钉在顶部；历史版本并排对比
+  const topicInfo = useTopicInfo(d)
+  const slug = useStore((s) => s.currentSlug) ?? ''
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [compareOpen, setCompareOpen] = useState(false)
+  const [topicHistory, setTopicHistory] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
+  const version = d.questionVersion ?? 1
+  const histKey = `${d.id}:${version}`
+  useEffect(() => {
+    if (d.topicFormat !== 'html' || version <= 1) return
+    let alive = true
+    window.flagship
+      .discussionQuestionHistory(d.id)
+      .then((items) => alive && setTopicHistory({ key: histKey, items }))
+      .catch(() => alive && setTopicHistory({ key: histKey, items: [] }))
+    return () => {
+      alive = false
+    }
+  }, [d.id, d.topicFormat, version, histKey])
+  const topicHistoryItems = topicHistory?.key === histKey ? topicHistory.items : []
+  const topicUpdatedAt = topicHistoryItems.length > 0 ? (topicHistoryItems[topicHistoryItems.length - 1] as QuestionVersion).editedAt : d.createdAt
+  const htmlTopicNode =
+    d.topicFormat === 'html' ? (
+      <>
+        {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} historyOpen={historyOpen} onToggleHistory={() => setHistoryOpen((v) => !v)} /> : <div className="hint">主题加载中…</div>}
+      </>
+    ) : null
+  const historyNode = historyOpen && d.topicFormat === 'html' ? <HtmlTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} /> : null
+  const pinnedTopic = topicInfo?.layout === 'fixed-16:9'
+
   const replyRef = useRef<HTMLTextAreaElement>(null)
   const replyHint = useMultilineHint()
   useFocusRequest(d.id, replyRef)
@@ -154,14 +183,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     setError(null)
     try {
       const full = att.build() // 带图片时，路径以 Markdown 附在末尾（TK-168）
-      // 改发：原文作为用户输入送到另一个项目的主入口，本讨论不回复
-      const result = await guardedSend({
-        text: body,
-        confirm: confirmMisdirect,
-        send: () => window.flagship.replyDiscussion(d.id, full),
-        forward: (slug) => window.flagship.forwardUserInput(slug, full)
-      })
-      if (result === 'cancelled') return // 取消：保留草稿
+      await window.flagship.replyDiscussion(d.id, full)
       att.done()
       setDraft('')
       await refreshBoard()
@@ -174,7 +196,6 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
 
   return (
     <>
-      {misdirectDialog}
       <div className="drawer-meta">
         <Field label="状态">
           <select value={d.status} onChange={(e) => void changeStatus(e.target.value as DiscussionStatus)}>
@@ -205,8 +226,25 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         ))}</Field> : null}
         {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
       </div>
+      <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} />
+      {pinnedTopic ? htmlTopicNode : null}
       <div className="drawer-scroll">
-        <DiscussionLog id={d.id} body={d.body} status={d.status} questionVersion={d.questionVersion ?? 1} />
+        {compareOpen && canCompareWithRepo(d) ? <RepoCompare d={d} onClose={() => setCompareOpen(false)} /> : null}
+        <DiscussionLog
+          id={d.id}
+          body={d.body}
+          status={d.status}
+          questionVersion={d.questionVersion ?? 1}
+          htmlTopic={d.topicFormat === 'html'}
+          topicSlot={
+            <>
+              {pinnedTopic ? null : htmlTopicNode}
+              {historyNode}
+            </>
+          }
+          topicSource={d.topicSource}
+          onHtmlRevision={() => setHistoryOpen(true)}
+        />
       </div>
       <div className="drawer-reply">
         <AttachmentStrip images={att.images} onRemove={att.remove} />
@@ -1026,10 +1064,9 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
   }
 
   const toggleDetailPin = useStore((s) => s.toggleDetailPin)
-  const artifacts = useStore((s) => s.artifacts)
   useAutoMarkRead(detailRef)
   if (detailRef === null) return null
-  const pinTarget = detailPinTarget(detailRef, discussions, artifacts)
+  const pinTarget = detailPinTarget(detailRef, discussions)
 
   let title: string
   let content: React.JSX.Element
@@ -1074,10 +1111,6 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     const sc = schedulers.find((x) => x.id === detailRef)
     title = sc ? `${sc.id} ${sc.title}` : detailRef
     content = sc ? <SchedulerDetail key={sc.id} sc={sc} /> : <div className="empty-hint">未找到该计划任务</div>
-  } else if (kind === 'artifact') {
-    const aid = artifactIdOfRef(detailRef) ?? ''
-    title = artifacts?.find((x) => x.id === aid)?.title ?? aid
-    content = <ArtifactDetail key={aid} id={aid} />
   } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? `${d.id} ${d.title}` : detailRef
@@ -1099,7 +1132,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
       />
       {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
-        {/* Pin（讨论 / 文档）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
+        {/* Pin（讨论）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
         {pinTarget ? (
           <button type="button" className={`drawer-icon-btn drawer-pin-toggle${pinTarget.pinned ? ' on' : ''}`} data-testid="drawer-pin-toggle" aria-pressed={pinTarget.pinned} aria-label={pinTarget.pinned ? '取消 Pin' : 'Pin'} title={pinTarget.pinned ? '取消 Pin（⇧⌘P）' : 'Pin：置顶，不会被归档（⇧⌘P）'} onClick={() => toggleDetailPin()}>
             <PinIcon on={pinTarget.pinned} />
