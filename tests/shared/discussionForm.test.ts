@@ -20,7 +20,7 @@ import {
   type FormQuestion
 } from '../../src/shared/discussionForm'
 import { parseDiscussionBody } from '../../src/shared/discussionLog'
-import { renderQuestionBody, renderReplyBody } from '../../src/main/mcp/question'
+import { renderReplyBody, splitQuestionBody } from '../../src/main/mcp/question'
 import { FormFields } from '../../src/renderer/components/DiscussionForm'
 
 const QS: FormQuestion[] = [
@@ -62,13 +62,18 @@ describe('表单正文的生成与解析', () => {
   })
 })
 
-describe('MCP 正文渲染', () => {
-  it('questions → 表单；旧 options(≥2) → 一道单选；不足 2 项保持旧写法', () => {
-    expect(parseForm(renderQuestionBody('问题', undefined, QS))).toEqual(QS)
-    const fromOptions = parseForm(renderQuestionBody('问题', ['甲', '乙']))
-    expect(fromOptions).toEqual([{ id: 'q1', prompt: '请选择', type: 'single', options: ['甲', '乙'] }])
-    expect(renderQuestionBody('问题', ['唯一'])).toContain('请回复选项编号')
-    expect(renderQuestionBody('问题')).toBe('问题')
+describe('MCP 正文拆分（D-73）', () => {
+  it('questions → 主题不含表单，表单单独成提问评论；旧 options(≥2) → 一道单选；不足 2 项保持旧写法', () => {
+    const withQs = splitQuestionBody('问题', undefined, QS)
+    expect(withQs.topic).toBe('问题')
+    expect(parseForm(withQs.topic)).toBeNull()
+    expect(parseForm(withQs.questionEntry ?? '')).toEqual(QS)
+    const fromOptions = splitQuestionBody('问题', ['甲', '乙'])
+    expect(fromOptions.topic).toBe('问题')
+    expect(parseForm(fromOptions.questionEntry ?? '')).toEqual([{ id: 'q1', prompt: '请选择', type: 'single', options: ['甲', '乙'] }])
+    expect(splitQuestionBody('问题', ['唯一']).topic).toContain('请回复选项编号')
+    expect(splitQuestionBody('问题', ['唯一']).questionEntry).toBeUndefined()
+    expect(splitQuestionBody('问题')).toEqual({ topic: '问题' })
     expect(renderReplyBody('追问')).toBe('追问')
     expect(parseForm(renderReplyBody('追问', QS))).toEqual(QS)
     expect(() => renderReplyBody('追问', [{ id: 'a', prompt: 'p', type: 'single' }])).toThrow()

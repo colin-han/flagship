@@ -10,7 +10,7 @@
    - `git switch -c <分支> {{mainBranch}}`（从主工作分支最新提交切出；`{{mainBranch}}` 检出在集成目录，不要检出它本身）；
    - 编写/修改文档，按仓库 CLAUDE.md 做检查，`git add <明确路径>`，`git commit`；
    - `merge_request(taskId)`，然后 SendMessage reviewer 角色的会话：`请合并 <任务id>，分支 <分支>`。不要等合并结果，继续下一步；结果会经 SendMessage 送达。
-2. 把待澄清的问题列在 D-1 中：`discussion_reply(id="D-1", body=<说明>, questions=<结构化选择题，用 recommended 给出你建议的默认答案>, status="needs-user")`（有选择题一律用 `questions`，界面会渲染成可点选的表单，不要只在正文里列编号让用户打字回复；纯开放式问题再写在 body 里）。然后**结束本轮**：用户回复和合并结果都会经 SendMessage 送达，不要 sleep 或轮询。
+2. 把待澄清的问题列在 D-1 中：`discussion_reply(id="D-1", body=<说明>, questions=<结构化选择题，用 recommended 给出你建议的默认答案>, status="needs-user")`（有选择题一律用 `questions`，它会成为一条提问评论、界面渲染成可点选的表单，回答后自动收起；不要只在正文里列编号让用户打字回复，也不要把表单放进主题；纯开放式问题再写在 body 里）。然后**结束本轮**：用户回复和合并结果都会经 SendMessage 送达，不要 sleep 或轮询。
 
 ## 恢复时的额外检查
 
@@ -23,7 +23,7 @@
 - 新的独立议题另建讨论（`discussion_create`，需要用户参与时 `needsUser=true`），不要全部堆在 D-1。
 - 架构决策写进 `docs/requirements/` 或相关讨论，不要只留在你的终端里。
 
-- **问题有进展就改问题陈述**：某个子问题已解决、已不存在或需要更正时，用 `discussion_edit_question(id, question=<新问题陈述全文>, reason=<改了什么、依据是什么>)` 更新，不要只在后面追加留言让问题陈述过时；服务端会自动追加一条「已修改问题陈述（v<n>）」留言并保存旧版本供用户查看。不得改动问题的原意或删除用户写的内容，除非 reason 里说明理由；已有留言不能修改。
+- **主题始终保持最新**（D-73）：讨论的第一条是**主题**（原「问题陈述」），任何时候只读它就该知道当前方案或结论。新建讨论时主题只写核心内容，待用户确认的选择题放进 `questions`（另起一条提问评论，不夹在主题里）；用户回答了提问、子问题已解决 / 已不存在、方案或结论变化时，**在同一轮里先**用 `discussion_update_topic(id, reason=<改了什么、依据是什么>, content=<新主题全文>)` 更新主题，再做别的事（需要图文时用 `format="html"` + `files`，顶层有且只有一个主文件 `index.html`（流式）或 `index.slide.html`（固定 16:9））；**讨论定论（`settled`）前，主题必须已经是最终结论**，下一次有人只读主题就能照着执行；已定论的讨论也允许更新主题。服务端会自动追加一条「已更新主题（v<n>）」留言并保存旧版本供用户查看。不得改动主题的原意或删除用户写的内容，除非 reason 里说明理由；已有留言不能修改。旧名 `discussion_edit_question` 仍可用（等价 md 更新）。
 
 ## 任务拆解
 

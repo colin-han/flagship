@@ -18,7 +18,8 @@ import { agentListText, buildAgentEntries } from '../project/agents'
 import { workerListText } from '../project/dispatch'
 import { DEFAULT_LEVEL, DEFAULT_RUN_MODE, levelText, modeRangesText, RUN_MODE_LABEL, RUN_MODES, tiersFor, workerTier, type RunMode, type TaskLevel } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/modelProvider'
-import { renderQuestionBody, renderReplyBody } from './question'
+import { renderReplyBody, splitQuestionBody } from './question'
+import { annotateQuestionComments } from '../../shared/discussionQuestions'
 import { attachImages } from './images'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
@@ -458,12 +459,20 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'discussion_create',
     {
-      description: '创建讨论（正文是 markdown，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片）',
-      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), images: imagesInput }
+      description:
+        '创建讨论（D-73）：body 是主题，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进主题（有 questions 时按需要用户参与处理，needsUser 可传 true）。主题以后用 discussion_update_topic 更新，可改成 html',
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
-    ({ title, body, needsUser, images }) =>
+    ({ title, body, needsUser, questions, images }) =>
       guarded(async () => {
-        const d = await board.createDiscussion({ title, body: await attachImages(body, images, ctx.attachmentsDir), needsUser, createdBy: session })
+        const split = splitQuestionBody(body, undefined, questions)
+        const d = await board.createDiscussion({
+          title,
+          body: await attachImages(split.topic, images, ctx.attachmentsDir),
+          needsUser: needsUser || split.questionEntry !== undefined,
+          createdBy: session,
+          ...(split.questionEntry ? { questionEntry: split.questionEntry } : {})
+        })
         return `已创建讨论 ${d.id}（${d.status}）`
       })
   )
@@ -481,29 +490,68 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
+  const topicEditor = (): void => {
+    const me = ctx.project.sessions.find((s) => s.role === callerRole())
+    if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 architect、worker 与 Monitor 可以修改讨论的主题')
+  }
+
+  server.registerTool(
+    'discussion_update_topic',
+    {
+      description:
+        '更新讨论的主题（D-73，第一条，`## 讨论记录` 之前的部分；原「问题陈述」）：主题要始终保持最新——用户回答了提问、方案或结论变化后，在同一轮里先更新主题再做别的事；讨论定论前主题必须已经是最终结论。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已更新主题（v<n>）：<reason>」，旧版本整个存为历史版本（html 版本连同整个 topic 目录）供用户查看；讨论记录里已有的留言不可修改。已定论（settled）的讨论也允许更新。格式：format=md（默认）传 content（主题全文）；format=html 传 files（完整的 topic 目录内容，整体替换旧目录，顶层必须有且只有一个主文件：index.html（流式布局，高度随内容）或 index.slide.html（固定 16:9）；每项 {path, content} 文本，或 {path, fromPath} 从本机复制一张图片；path 相对 topic 目录，不得是绝对路径、含 .. 或以 . 开头；单文件 ≤10MB，整个 topic ≤30MB）。md 与 html 可互相切换。不得改动主题的原意或删除用户写的内容，除非 reason 说明理由。仅 architect / worker / Monitor 可用',
+      inputSchema: {
+        id: z.string(),
+        reason: z.string().describe('修改原因，非空'),
+        content: z.string().optional().describe('format=md：新的主题全文（不含 `## 讨论记录` 及留言）'),
+        format: z.enum(['md', 'html']).optional().describe('默认：传了 files 为 html，否则 md'),
+        files: z
+          .array(z.object({ path: z.string(), content: z.string().optional(), fromPath: z.string().optional() }))
+          .optional()
+          .describe('format=html：完整的 topic 目录内容，顶层必须有且只有一个主文件 index.html 或 index.slide.html')
+      }
+    },
+    ({ id, reason, content, format, files }) =>
+      guarded(async () => {
+        topicEditor()
+        const fmt = format ?? (files !== undefined ? 'html' : 'md')
+        let d
+        if (fmt === 'html') {
+          if (files === undefined) throw new Error('format=html 必须提供 files（含 index.html 或 index.slide.html）')
+          if (content !== undefined) throw new Error('format=html 用 files 提供内容，不要同时传 content')
+          d = await board.updateTopic(id, session, { format: 'html', files }, reason)
+        } else {
+          if (content === undefined) throw new Error('format=md 必须提供 content（主题全文）')
+          if (files !== undefined) throw new Error('format=md 用 content 提供内容，不要同时传 files')
+          d = await board.updateTopic(id, session, { format: 'md', content }, reason)
+        }
+        return `已更新讨论 ${d.id} 的主题（${d.topicFormat ?? 'md'}，v${d.questionVersion}），并自动追加了说明留言`
+      })
+  )
+
   server.registerTool(
     'discussion_edit_question',
     {
-      description:
-        '修改讨论的问题陈述（第一条，`## 讨论记录` 之前的部分）：问题有进展（子问题已解决 / 已不存在 / 需要更正）时用它更新，不要只追加留言让问题陈述过时。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已修改问题陈述（v<n>）：<reason>」，旧版本存为历史版本供用户查看；讨论记录里已有的留言不可修改。不得改动问题的原意或删除用户写的内容，除非 reason 说明理由。已定论（settled）的讨论拒绝。仅 architect / worker / Monitor 可用',
-      inputSchema: { id: z.string(), question: z.string().describe('新的问题陈述全文（替换原问题陈述，不含 `## 讨论记录` 及留言）'), reason: z.string().describe('修改原因，非空') }
+      description: '【别名】等价于 discussion_update_topic(format=md)：修改讨论的主题（原问题陈述）。参数 question = 新的主题全文，reason 必填。新会话请直接用 discussion_update_topic',
+      inputSchema: { id: z.string(), question: z.string().describe('新的主题全文（替换原主题，不含 `## 讨论记录` 及留言）'), reason: z.string().describe('修改原因，非空') }
     },
     ({ id, question, reason }) =>
       guarded(async () => {
-        const me = ctx.project.sessions.find((s) => s.role === callerRole())
-        if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 architect、worker 与 Monitor 可以修改讨论的问题陈述')
+        topicEditor()
         const d = await board.editQuestion(id, session, question, reason)
-        return `已修改讨论 ${d.id} 的问题陈述（v${d.questionVersion}），并自动追加了说明留言`
+        return `已更新讨论 ${d.id} 的主题（v${d.questionVersion}），并自动追加了说明留言`
       })
   )
 
   server.registerTool(
     'discussion_get',
-    { description: '读取讨论全文', inputSchema: { id: z.string() } },
+    { description: '读取讨论全文：主题（html 主题给自动摘要）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要', inputSchema: { id: z.string() } },
     ({ id }) =>
       guarded(async () => {
         const d = await board.getDiscussion(id)
-        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}\n订阅：${d.subscribers.join(', ')}\n\n${d.body}`
+        const topic = d.topicFormat === 'html' ? `\n主题格式：html（v${d.questionVersion ?? 1}，下面是自动摘要，完整页面在 discussions/${d.id}/topic/）` : `\n主题版本：v${d.questionVersion ?? 1}`
+        const pending = d.pendingQuestions ? `\n待回答：${d.pendingQuestions} 题` : ''
+        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}${topic}${pending}\n订阅：${d.subscribers.join(', ')}\n\n${annotateQuestionComments(d.body)}`
       })
   )
 
@@ -515,7 +563,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const list = await board.listDiscussions(status)
         return list.length === 0
           ? '（无讨论）'
-          : list.map((d) => `- ${d.id} [${d.status}] ${d.title}`).join('\n')
+          : list.map((d) => `- ${d.id} [${d.status}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}`).join('\n')
       })
   )
 
@@ -1142,12 +1190,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'question_to_user',
     {
       description:
-        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。有选择题时用 questions 结构化提问（界面渲染成可点选的表单，支持单选 / 多选 / 文本），不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论时改用 discussion_reply(status="needs-user", questions=…)',
+        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论时改用 discussion_reply(status="needs-user", questions=…)',
       inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
     ({ title, body, options, questions, images }) =>
       guarded(async () => {
-        const d = await board.createDiscussion({ title, body: await attachImages(renderQuestionBody(body, options, questions), images, ctx.attachmentsDir), needsUser: true, createdBy: session })
+        const split = splitQuestionBody(body, options, questions)
+        const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title })
         return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
       })

@@ -588,7 +588,7 @@ if (settings) {
     void app.whenReady().then(async () => {
       startup.mark('Electron app ready')
       // 只允许读取文档资源目录内的文件（越界返回 403）；controller 未就绪时返回 404
-      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => controller?.artifactBaseDir(slug, docId)))
+      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => (docId.startsWith('discussion:') ? controller?.discussionTopicBaseDir(slug, docId) : controller?.artifactBaseDir(slug, docId))))
       // dev 模式下 Dock 显示同一个帆船图标（打包版使用 app 包里的 icon.icns）。
       const dockIcon = devDockIconPath({ isPackaged: app.isPackaged, platform: process.platform, appPath: app.getAppPath() })
       if (dockIcon) app.dock?.setIcon(dockIcon)

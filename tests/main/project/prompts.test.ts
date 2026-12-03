@@ -149,15 +149,29 @@ describe('计划任务（scheduler）提示词（TK-110）', () => {
   })
 })
 
-describe('修改问题陈述提示词（TK-131）', () => {
-  it('公共工具表列出 discussion_edit_question；architect / worker 被要求有进展时改问题陈述并写清依据，不得改原意', () => {
+describe('讨论主题与提问评论提示词（TK-131 / D-73）', () => {
+  it('公共工具表列出 discussion_update_topic 与别名 discussion_edit_question；新建讨论主题只写核心内容、选择题放 questions', () => {
+    for (const role of ['architect', 'worker-1', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out, role).toContain('discussion_update_topic(id, reason, content?, format?, files?)')
+      expect(out, role).toContain('discussion_edit_question(id, question, reason)')
+      expect(out, role).toContain('待用户确认的选择题放进 `questions`')
+      expect(out, role).toContain('在同一轮里先用 `discussion_update_topic` 更新主题')
+      expect(out, role).toContain('主题必须已经是最终结论')
+      expect(out, role).toContain('已定论的讨论也允许更新')
+    }
+  })
+
+  it('architect / worker 被要求保持主题最新并写清依据，不得改原意', () => {
     const arch = renderPrompt('architect', vars)
-    expect(arch).toContain('discussion_edit_question(id, question, reason)')
-    expect(arch).toContain('不要只在后面追加留言让问题陈述过时')
-    expect(arch).toContain('不得改动问题的原意')
+    expect(arch).toContain('主题始终保持最新')
+    expect(arch).toContain('discussion_update_topic(id, reason=')
+    expect(arch).toContain('不得改动主题的原意')
+    expect(arch).toContain('讨论定论（`settled`）前，主题必须已经是最终结论')
     const worker = renderPrompt('worker-1', vars)
-    expect(worker).toContain('discussion_edit_question')
+    expect(worker).toContain('discussion_update_topic')
     expect(worker).toContain('已有留言不能修改')
+    expect(worker).toContain('不要只在后面追加留言让主题过时')
   })
 })
 

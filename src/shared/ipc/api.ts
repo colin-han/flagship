@@ -8,6 +8,7 @@ import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummar
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
 import type { PhaseSummaryStats } from '../phases'
+import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArtifactContent, ArtifactDirCheck, ArtifactListItem, ArtifactSearchHit, ArtifactsChanged } from '../artifacts'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
@@ -85,6 +86,8 @@ export interface FlagshipApi {
   listDiscussions(): Promise<Discussion[]>
   /** 讨论问题陈述被改掉的历史版本（TK-131），按版本号升序 */
   discussionQuestionHistory(id: string): Promise<QuestionVersion[]>
+  /** html 主题的预览地址（flagship-artifact://…/index.html，沙箱 iframe 加载）；version 缺省 = 当前版本，给了历史版本号则指向该版本的 topic 副本；主题不是 html / 版本不存在时为 null */
+  discussionTopicInfo(id: string, version?: number): Promise<DiscussionTopicInfo | null>
   /** 讨论已读状态快照（TK-306）：讨论 id → 已读到的最新 agent 消息序号；首次读取时按迁移规则初始化 */
   discussionReads(): Promise<DiscussionReads>
   /** 标为已读 / 未读；状态变化时推送 boardChanged 给该项目的所有窗口 */

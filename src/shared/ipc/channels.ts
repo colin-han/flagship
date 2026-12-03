@@ -30,6 +30,7 @@ export const IPC = {
   listEvents: 'flagship:listEvents',
   listDiscussions: 'flagship:listDiscussions',
   discussionQuestionHistory: 'flagship:discussionQuestionHistory',
+  discussionTopicInfo: 'flagship:discussionTopicInfo',
   discussionReads: 'flagship:discussionReads',
   discussionMarkRead: 'flagship:discussionMarkRead',
   discussionMarkUnread: 'flagship:discussionMarkUnread',

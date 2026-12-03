@@ -5,8 +5,7 @@ import { isWorker } from '@shared/roles'
 import { quotaQueuedText } from '@shared/quota'
 import { createContext, Fragment, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
-import { answeredForms, parseForm, QUESTION_FORM_KEY } from '@shared/discussionForm'
-import { parseDiscussionBody } from '@shared/discussionLog'
+import { questionComments } from '@shared/discussionQuestions'
 import { DiscussionForm } from './DiscussionForm'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 import { useStore } from '../store'
@@ -271,10 +270,8 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
   const discussion = useStore((s) => s.discussions.find((d) => d.id === event.ref))
   const status = discussion?.status
   const answered = status !== undefined && status !== 'needs-user'
-  // 问题陈述带表单（TK-223）：待回答时直接在卡片里点选作答；已作答的表单不再占位（详情里只读回显）
-  const parsed = discussion ? parseDiscussionBody(discussion.body) : null
-  const questions = parsed ? parseForm(parsed.question) : null
-  const formAnswered = parsed ? answeredForms(parsed.entries).has(QUESTION_FORM_KEY) : false
+  // 表单（TK-223；D-73 起是单独的提问评论，旧讨论的表单在主题里）：待回答时直接在卡片里点选作答；已作答的不再占位（详情里只读回显）
+  const pending = discussion ? questionComments(discussion.body).find((c) => !c.answered) : undefined
   return (
     <div className={`question-card${answered ? ' answered' : ''}`} data-testid="question-card">
       <div className="question-title">{event.text}</div>
@@ -287,7 +284,7 @@ function QuestionCard({ event }: { event: FlagshipEvent }): React.JSX.Element {
           </button>
         ) : null}
       </div>
-      {questions && discussion && !answered && !formAnswered ? <DiscussionForm discussionId={discussion.id} formKey={QUESTION_FORM_KEY} questions={questions} /> : null}
+      {pending && discussion && !answered ? <DiscussionForm discussionId={discussion.id} formKey={pending.key} questions={pending.questions} /> : null}
     </div>
   )
 }

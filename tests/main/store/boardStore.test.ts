@@ -499,11 +499,11 @@ describe('修改问题陈述 editQuestion（TK-131）', () => {
     const after = (await board.getDiscussion('D-1')).body
     expect(after.startsWith('新问题\n\n## 讨论记录')).toBe(true)
     expect(after).toContain(logBefore.trimEnd()) // 原有留言原文保留
-    expect(after).toContain('· worker-1\n\n已修改问题陈述（v2）：第二个问题已不存在（见 TK-9）')
+    expect(after).toContain('· worker-1\n\n已更新主题（v2）：第二个问题已不存在（见 TK-9）')
     expect(after).not.toContain('原问题第一行')
     const again = await board.editQuestion('D-1', 'architect', '更新后的问题', '再改一次')
     expect(again.questionVersion).toBe(3)
-    expect((await board.getDiscussion('D-1')).body).toContain('已修改问题陈述（v3）：再改一次')
+    expect((await board.getDiscussion('D-1')).body).toContain('已更新主题（v3）：再改一次')
   })
 
   it('reason 为空 / 问题为空 / 内容没变 / 已定论 / 不存在的讨论：拒绝，且不改任何东西', async () => {
@@ -513,12 +513,15 @@ describe('修改问题陈述 editQuestion（TK-131）', () => {
     await expect(board.editQuestion('D-1', 'w', '   ', '原因')).rejects.toThrow('不能为空')
     await expect(board.editQuestion('D-1', 'w', '原问题第一行\n原问题第二行', '原因')).rejects.toThrow('相同')
     await expect(board.editQuestion('D-9', 'w', '新', '原因')).rejects.toThrow('不存在')
-    await board.setDiscussionStatus('D-1', 'architect', 'settled')
-    await expect(board.editQuestion('D-1', 'w', '新', '原因')).rejects.toThrow('已定论')
     const now = await board.getDiscussion('D-1')
     expect(now.body).toBe(orig)
     expect(now.questionVersion).toBeUndefined()
     expect(await board.questionHistory('D-1')).toEqual([])
+    await board.setDiscussionStatus('D-1', 'architect', 'settled')
+    const settled = await board.editQuestion('D-1', 'w', '最终结论', '写最终结论')
+    expect(settled.status).toBe('settled')
+    expect(settled.questionVersion).toBe(2)
+    expect(settled.body.startsWith('最终结论')).toBe(true)
   })
 
   it('历史版本：保存被替换的旧版本全文、作者、时间、reason；按版本号升序；没改过为空', async () => {

@@ -11,7 +11,9 @@ import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/
 import type { ToolContext } from '../../../src/main/mcp/tools'
 import type { SessionManager } from '../../../src/main/session/sessionManager'
 import { BoardStore } from '../../../src/main/store/boardStore'
-import { parseForm } from '../../../src/shared/discussionForm'
+import { assembleAnswer, entryFormKey, initialAnswers, parseForm, QUESTION_FORM_KEY } from '../../../src/shared/discussionForm'
+import { parseDiscussionBody } from '../../../src/shared/discussionLog'
+import { questionComments } from '../../../src/shared/discussionQuestions'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { SchedulerService } from '../../../src/main/scheduler/schedulerService'
@@ -559,9 +561,15 @@ describe('mcp server', () => {
     const d = await board.getDiscussion('D-1')
     expect(d).toMatchObject({ status: 'needs-user', title: '先做哪个？', createdBy: 'p-worker', subscribers: ['p-worker'] })
     expect(d.body).toContain('两个方案都可行。')
-    // TK-223：旧 options 参数转成一道单选题（可读 markdown + 隐藏表单数据）
-    expect(d.body).toContain('1. 方案 A\n2. 方案 B')
-    expect(parseForm(d.body)).toEqual([{ id: 'q1', prompt: '请选择', type: 'single', options: ['方案 A', '方案 B'] }])
+    // TK-223：旧 options 参数转成一道单选题（可读 markdown + 隐藏表单数据）；D-73：主题里不放表单，另起一条提问评论
+    const parsed = parseDiscussionBody(d.body)
+    expect(parsed?.question).toBe('两个方案都可行。')
+    expect(parseForm(parsed?.question ?? '')).toBeNull()
+    expect(parsed?.entries).toHaveLength(1)
+    expect(parsed?.entries[0]).toMatchObject({ author: 'p-worker' })
+    expect(parsed?.entries[0]?.body).toContain('1. 方案 A\n2. 方案 B')
+    expect(parseForm(parsed?.entries[0]?.body ?? '')).toEqual([{ id: 'q1', prompt: '请选择', type: 'single', options: ['方案 A', '方案 B'] }])
+    expect(d.pendingQuestions).toBe(1)
     const all = await events.list()
     expect(all.find((e) => e.kind === 'question_to_user')).toMatchObject({ actor: 'p-worker', ref: 'D-1', text: '先做哪个？' })
     expect(all.some((e) => e.kind === 'discussion_created' && e.ref === 'D-1')).toBe(true)
@@ -576,9 +584,11 @@ describe('mcp server', () => {
     expect((await call(w, 'question_to_user', { title: 'Q', body: '请选择', questions: qs })).isError).toBeFalsy()
     const d = await board.getDiscussion('D-1')
     expect(d.body).toContain('（可多选）')
-    expect(parseForm(d.body)).toMatchObject([{ id: 'q1' }, { id: 'q2' }])
+    const parsed = parseDiscussionBody(d.body)
+    expect(parseForm(parsed?.question ?? '')).toBeNull() // 主题里没有表单
+    expect(parseForm(parsed?.entries[0]?.body ?? '')).toMatchObject([{ id: 'q1' }, { id: 'q2' }])
     expect((await call(w, 'discussion_reply', { id: 'D-1', body: '追问', status: 'needs-user', questions: qs })).isError).toBeFalsy()
-    expect(parseForm((await board.getDiscussion('D-1')).body)).toHaveLength(2)
+    expect(questionComments((await board.getDiscussion('D-1')).body)).toHaveLength(2)
     const bad = await call(w, 'question_to_user', { title: 'Q2', body: 'x', questions: [{ id: 'q1', prompt: 'p', type: 'single', options: ['only'] }] })
     expect(bad.isError).toBe(true)
   })
@@ -928,14 +938,14 @@ describe('session_restart（TK-61）', () => {
       }
       const body = (await board.getDiscussion('D-1')).body
       expect(body.startsWith('p-mon 改的问题')).toBe(true)
-      expect(body).toContain('· p-worker\n\n已修改问题陈述（v2）：p-worker 的依据')
-      expect(body).toContain('· p-mon\n\n已修改问题陈述（v3）：p-mon 的依据')
+      expect(body).toContain('· p-worker\n\n已更新主题（v2）：p-worker 的依据')
+      expect(body).toContain('· p-mon\n\n已更新主题（v3）：p-mon 的依据')
       const bad = await call(arch, 'discussion_edit_question', { id: 'D-1', question: '又改', reason: '  ' })
       expect(bad.isError).toBe(true)
       expect((await board.questionHistory('D-1')).map((v) => v.version)).toEqual([1, 2])
     })
 
-    it('triage / reviewer / task-manager 不可用；settled 的讨论拒绝', async () => {
+    it('triage / reviewer / task-manager 不可用；settled 的讨论允许更新（D-73）', async () => {
       const arch = await connect('p-architect')
       await call(arch, 'discussion_create', { title: '议题', body: '原问题', needsUser: false })
       for (const who of ['p-triage', 'p-reviewer', 'p-task-manager']) {
@@ -944,10 +954,121 @@ describe('session_restart（TK-61）', () => {
         expect(r.content[0].text).toContain('只有 architect、worker 与 Monitor')
       }
       await call(arch, 'discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })
-      const r = await call(await connect('p-worker'), 'discussion_edit_question', { id: 'D-1', question: '改', reason: '原因' })
-      expect(r.isError).toBe(true)
-      expect(r.content[0].text).toContain('已定论')
-      expect((await board.getDiscussion('D-1')).body.startsWith('原问题')).toBe(true)
+      const r = await call(await connect('p-worker'), 'discussion_edit_question', { id: 'D-1', question: '最终结论', reason: '写最终结论' })
+      expect(r.isError).toBeFalsy()
+      const d = await board.getDiscussion('D-1')
+      expect(d.status).toBe('settled')
+      expect(d.body.startsWith('最终结论')).toBe(true)
+    })
+  })
+
+  describe('提问评论与主题（D-73）', () => {
+    const qs = [
+      { id: 'q1', prompt: '选哪个？', type: 'single', options: ['A', 'B'], recommended: [0] },
+      { id: 'q2', prompt: '补充？', type: 'text' }
+    ]
+
+    it('discussion_create 带 questions：主题里没有表单，另起一条提问评论；自动 needs-user', async () => {
+      const arch = await connect('p-architect')
+      const r = await call(arch, 'discussion_create', { title: '议题', body: '核心内容', needsUser: false, questions: qs })
+      expect(r.isError).toBeFalsy()
+      expect(r.content[0].text).toContain('needs-user')
+      const d = await board.getDiscussion('D-1')
+      const parsed = parseDiscussionBody(d.body)
+      expect(parsed?.question).toBe('核心内容')
+      expect(parsed?.entries).toHaveLength(1)
+      expect(parsed?.entries[0]?.author).toBe('p-architect')
+      expect(d.status).toBe('needs-user')
+      expect(d.pendingQuestions).toBe(2)
+      expect((await call(arch, 'discussion_create', { title: '坏', body: 'x', needsUser: true, questions: [{ id: 'a', prompt: 'p', type: 'single', options: ['only'] }] })).isError).toBe(true)
+    })
+
+    it('discussion_get 标出每条提问评论的已回答 / 未回答与答案摘要；discussion_list 显示待回答题数；用户答完才变 answered', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '议题', body: '主题', needsUser: false, questions: qs })
+      await call(arch, 'discussion_reply', { id: 'D-1', body: '再问一组', questions: [{ id: 'a', prompt: '是否？', type: 'single', options: ['是', '否'] }] })
+      expect((await call(arch, 'discussion_list', {})).content[0].text).toContain('（待回答 3 题）')
+      // 用户先答第一条：第二条仍未回答 → 保持 needs-user
+      const first = initialAnswers(qs as never)
+      first['q2'] = { picked: [], text: '补充' }
+      await board.replyDiscussion('D-1', 'user', assembleAnswer(entryFormKey(0), qs as never, first, ''), undefined, { answerIfNeedsUser: true })
+      expect((await board.getDiscussion('D-1')).status).toBe('needs-user')
+      const mid = (await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text
+      expect(mid).toContain('【提问评论 · 已回答 2 题：q1 A · q2 文字】')
+      expect(mid).toContain('【提问评论 · 未回答（1 题）】')
+      expect(mid).toContain('待回答：1 题')
+      // 答完第二条 → answered
+      await board.replyDiscussion('D-1', 'user', assembleAnswer(entryFormKey(1), [{ id: 'a', prompt: '是否？', type: 'single', options: ['是', '否'] }], { a: { picked: [1], text: '' } }, ''), undefined, { answerIfNeedsUser: true })
+      expect((await board.getDiscussion('D-1')).status).toBe('answered')
+      expect((await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text).not.toContain('未回答')
+    })
+
+    it('agent 发带 questions 的回复且没选状态：自动 needs-user；无选择题的开放式提问由 agent 显式设 needs-user，用户回复后照旧 answered', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '议题', body: '主题', needsUser: false })
+      await call(arch, 'discussion_reply', { id: 'D-1', body: '追问', questions: qs })
+      expect((await board.getDiscussion('D-1')).status).toBe('needs-user')
+      await call(arch, 'discussion_create', { title: '开放', body: '主题', needsUser: false })
+      await call(arch, 'discussion_reply', { id: 'D-2', body: '你怎么看？', status: 'needs-user' })
+      await board.replyDiscussion('D-2', 'user', '我觉得行', undefined, { answerIfNeedsUser: true })
+      expect((await board.getDiscussion('D-2')).status).toBe('answered')
+    })
+
+    it('旧讨论（主题里内嵌表单）仍然能作答，判定正确', async () => {
+      const { appendForm } = await import('../../../src/shared/discussionForm')
+      await board.createDiscussion({ title: '旧', body: appendForm('旧问题', qs as never), needsUser: true, createdBy: 'p-architect' })
+      expect((await board.getDiscussion('D-1')).pendingQuestions).toBe(2)
+      const a = initialAnswers(qs as never)
+      a['q2'] = { picked: [], text: 'x' }
+      await board.replyDiscussion('D-1', 'user', assembleAnswer(QUESTION_FORM_KEY, qs as never, a, ''), undefined, { answerIfNeedsUser: true })
+      const d = await board.getDiscussion('D-1')
+      expect(d.pendingQuestions).toBe(0)
+      expect(d.status).toBe('answered')
+    })
+
+    it('discussion_update_topic：md / html、角色限制、校验、settled 也可更新；别名 discussion_edit_question 等价于 md', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '议题', body: '原主题', needsUser: false })
+      // md
+      const md = await call(arch, 'discussion_update_topic', { id: 'D-1', reason: '写结论', content: '新主题 v2' })
+      expect(md.isError).toBeFalsy()
+      expect(md.content[0].text).toContain('v2')
+      // html（默认格式由 files 推断）
+      const html = await call(await connect('p-worker'), 'discussion_update_topic', { id: 'D-1', reason: '改 html', files: [{ path: 'index.html', content: '<title>页面</title><p>正文</p>' }, { path: 'a.css', content: 'p{}' }] })
+      expect(html.isError).toBeFalsy()
+      const d = await board.getDiscussion('D-1')
+      expect(d.topicFormat).toBe('html')
+      expect(d.body.startsWith('【html 主题】页面')).toBe(true)
+      expect((await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text).toContain('主题格式：html（v3')
+      // 校验
+      for (const bad of [
+        { files: [{ path: '../x.html', content: 'x' }, { path: 'index.html', content: 'y' }] },
+        { files: [{ path: '/abs/index.html', content: 'y' }] },
+        { files: [{ path: '.hidden', content: 'x' }, { path: 'index.html', content: 'y' }] },
+        { files: [{ path: 'a.css', content: 'x' }] },
+        { format: 'html' },
+        { format: 'md' },
+        { content: 'x', files: [{ path: 'index.html', content: 'y' }], format: 'html' }
+      ]) {
+        const r = await call(arch, 'discussion_update_topic', { id: 'D-1', reason: '坏', ...bad })
+        expect(r.isError, JSON.stringify(bad)).toBe(true)
+      }
+      expect((await call(arch, 'discussion_update_topic', { id: 'D-1', reason: ' ', content: 'x' })).isError).toBe(true)
+      expect((await board.getDiscussion('D-1')).questionVersion).toBe(3)
+      // 角色限制
+      for (const who of ['p-triage', 'p-reviewer', 'p-task-manager']) {
+        const r = await call(await connect(who), 'discussion_update_topic', { id: 'D-1', reason: '原因', content: '改' })
+        expect(r.isError, who).toBe(true)
+        expect(r.content[0].text).toContain('只有 architect、worker 与 Monitor')
+      }
+      // settled 后允许；别名等价 md，并切回 md
+      await call(arch, 'discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })
+      const alias = await call(arch, 'discussion_edit_question', { id: 'D-1', question: '最终结论', reason: '别名' })
+      expect(alias.isError).toBeFalsy()
+      const end = await board.getDiscussion('D-1')
+      expect(end).toMatchObject({ status: 'settled', questionVersion: 4 })
+      expect(end.topicFormat).toBeUndefined()
+      expect(end.body.startsWith('最终结论')).toBe(true)
     })
   })
 
