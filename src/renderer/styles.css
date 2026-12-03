@@ -998,6 +998,7 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .status-neutral { color: var(--text-dim); border-color: var(--border); }
 .status-blocked { color: var(--blocked); border-color: var(--blocked); font-weight: 600; }
 .task-executor { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-time { white-space: nowrap; }
 .task-executor.designated { color: var(--accent); }
 .chip { color: var(--text-dim); white-space: nowrap; }
 .chip-alert { color: var(--orange); }
