@@ -34,11 +34,12 @@ import { TIMELINE_HIDDEN_KINDS } from '@shared/misdirectCheck'
 import { guardedSend } from '../misdirectLogic'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { applySkill, filterSkills, skillTrigger, skillWatermark, type SkillEntry, type SkillTrigger } from '@shared/skills'
+import type { RepoFileSearch } from '@shared/discussionRepo'
 import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
 import { AgentRequestCard, AgentRequestsCtx } from './AgentConfirmDialog'
 import { CrossProjectCard } from './CrossProjectCard'
 import { useAgentRequests } from '../useAgentRequests'
-import { applyMention, decorateMentions, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
+import { applyMention, decorateMentions, fileCandidates, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -175,7 +176,7 @@ function MentionPicker({
           }}
           onMouseEnter={() => onHover(i)}
         >
-          {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact' ? null : <span className={`dot dot-${c.status}`} />}
+          {c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'file' ? null : <span className={`dot dot-${c.status}`} />}
           <span className="mention-role">{c.display ?? c.role}</span>
           {c.ref && c.ref !== (c.display ?? c.role) ? <span className="worker-ref">({c.ref})</span> : null}
           {c.summary ? <span className="mention-summary">- {c.summary}</span> : null}
@@ -542,14 +543,28 @@ export function MainEntry(): React.JSX.Element {
   const discussions = useStore((s) => s.discussions)
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
-  const artifacts = useStore((s) => s.artifacts)
   const target: MentionObject | undefined = mainDraft.target
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases, ...(artifacts ? { artifacts } : {}) }, project?.sessions ?? []),
-    [sessions, project, monitors, schedulers, discussions, tasks, phases, artifacts]
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases }, project?.sessions ?? []),
+    [sessions, project, monitors, schedulers, discussions, tasks, phases]
   )
+  // @ 文件补全（D-74）：向主进程的文件索引查（含「新建文档」项）；过期结果丢弃
+  const [fileSearch, setFileSearch] = useState<{ query: string; result: RepoFileSearch } | null>(null)
+  const fileQuery = trigger?.query
+  useEffect(() => {
+    if (fileQuery === undefined) return
+    let alive = true
+    window.flagship
+      .repoFileSearch(fileQuery)
+      .then((result) => alive && setFileSearch({ query: fileQuery, result }))
+      .catch(() => alive && setFileSearch(null))
+    return () => {
+      alive = false
+    }
+  }, [fileQuery])
+  const files = fileCandidates(fileSearch && fileSearch.query === fileQuery ? fileSearch.result : null)
   // 已选定目标对象（一条消息只对应一个对象）：不能再 @ 会话，只能换选另一个对象
-  const matches = trigger ? filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact') : candidates, trigger.query) : []
+  const matches = trigger ? [...filterCandidates(target ? candidates.filter((c) => c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase') : candidates, trigger.query), ...files] : []
   const pickerOpen = trigger !== null
   // `/` skill 列表（TK-337）：输入框开头 / 行首输入 `/` 时弹出；没有匹配项时不拦截 Enter（按普通消息发送）
   const skillTrig: SkillTrigger | null = pickerDismissed || trigger !== null ? null : skillTrigger(draft, caret)
@@ -595,7 +610,7 @@ export function MainEntry(): React.JSX.Element {
   }
   const pick = (c: MentionCandidate): void => {
     if (!trigger || c.disabled) return
-    const kind = c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'artifact' ? c.kind : undefined
+    const kind = c.kind === 'discussion' || c.kind === 'task' || c.kind === 'phase' || c.kind === 'file' ? c.kind : undefined
     if (kind) {
       const r = removeMention(draft, caret, trigger)
       patchDraft(slug, { text: r.text, caret: r.caret, target: { kind, id: c.role, title: c.title ?? '' } })
@@ -825,10 +840,10 @@ export function MainEntry(): React.JSX.Element {
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
       if (target) {
         // 目标对象在本项目：直接投递到讨论 / 任务 / 阶段，不经 triage、不做防发错项目检查（TK-230）
-        if (target.kind === 'artifact') {
-          // @文档：等同于在该文档的面板里发言（D-64）
-          await window.flagship.artifactSend(target.id, text, attachments)
-          await useStore.getState().refreshArtifacts()
+        if (target.kind === 'file') {
+          // @文件（D-74）：已绑定的讨论追加留言（定论的重开）；未绑定 / 不存在的新建讨论并绑定，交 architect
+          await window.flagship.sendToFiles([target.id], text, attachments)
+          await useStore.getState().refreshBoard()
         } else {
           await window.flagship.sendToObject(target.kind, target.id, text, attachments)
           await useStore.getState().refreshBoard()

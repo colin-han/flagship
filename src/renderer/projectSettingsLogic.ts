@@ -21,7 +21,6 @@ const FIELD_SECTION: Record<string, ProjectSettingsSection> = {
   themeColor: 'basic',
   keywords: 'basic',
   releaseBranch: 'basic',
-  artifactDir: 'basic',
   modelProfile: 'model',
   autoHibernate: 'sleep',
   extraPrompts: 'prompts',

@@ -187,7 +187,7 @@ export function registerFlagshipReadTools(server: McpServer, ctx: FlagshipReadCo
 
   server.registerTool(
     'flagship_project_get',
-    { description: '（只读，免确认）读取调用者所在项目的完整设置：仓库、主工作分支、发布分支、图标 / 主题色、目标、worktree 目录与初始化钩子、各角色附加提示词、空闲休眠、引用的模型 Profile、Artifact 目录等。会话配置见 flagship_session_config_get。只能读本项目。所有会话可用', inputSchema: {} },
+    { description: '（只读，免确认）读取调用者所在项目的完整设置：仓库、主工作分支、发布分支、图标 / 主题色、目标、worktree 目录与初始化钩子、各角色附加提示词、空闲休眠、引用的模型 Profile 等。会话配置见 flagship_session_config_get。只能读本项目。所有会话可用', inputSchema: {} },
     () => run('flagship_project_get', async () => projectView(ctx.project))
   )
 

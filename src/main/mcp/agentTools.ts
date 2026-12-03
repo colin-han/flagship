@@ -133,7 +133,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
   server.registerTool(
     PROJECT_UPDATE_TOOL,
     {
-      description: `修改本项目设置（R1；含 worktreeSetup 时整个请求为 R2，因为它会执行任意命令）。${COMMON}只传要改的字段，null = 清除该设置，与当前值相同的忽略。artifactDir 沿用界面的校验并自动建目录。`,
+      description: `修改本项目设置（R1；含 worktreeSetup 时整个请求为 R2，因为它会执行任意命令）。${COMMON}只传要改的字段，null = 清除该设置，与当前值相同的忽略。`,
       inputSchema: {
         name: z.string().optional(),
         goal: z.string().optional(),
@@ -144,7 +144,6 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         extraPrompts: z.record(z.string(), z.string().optional()).nullable().optional().describe('各角色附加提示词：common / worker / 角色名 → markdown'),
         autoHibernate: z.object({ enabled: z.boolean().optional(), idleMin: z.number().int().positive().optional() }).nullable().optional(),
         modelProfile: z.string().nullable().optional(),
-        artifactDir: z.string().nullable().optional(),
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).nullable().optional().describe('R2：新建 worktree 后执行的命令'),
         reason: reasonParam,
         project: projectParam
@@ -212,7 +211,6 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         icon: z.union([z.object({ kind: z.literal('library').optional(), name: z.string(), color: z.string() }), z.object({ kind: z.literal('file'), path: z.string() })]).optional(),
         themeColor: z.string().optional(),
         keywords: z.array(z.string()).optional(),
-        artifactDir: z.string().optional(),
         modelProfile: z.string().optional(),
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).optional(),
         sessions: z.array(z.object({ role: z.string(), model: z.string(), cwd: z.enum(['repo', 'worktree', 'integration']), modelProvider: z.string() }).passthrough()).optional(),

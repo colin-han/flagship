@@ -33,12 +33,11 @@ function source(): SearchSource {
       listCalls++
       return Promise.resolve(tasks)
     },
-    listDiscussions: () => Promise.resolve([{ id: 'D-2', title: '搜索交互讨论', status: 'settled', createdBy: 'architect', createdAt: T0, updatedAt: T0, body: '问题\n\n## 讨论记录\n\n### 2026-11-21 10:00 · 用户\n\n用 ⌘P' } as Discussion]),
+    listDiscussions: () => Promise.resolve([{ id: 'D-2', title: '搜索交互讨论', status: 'settled', createdBy: 'architect', createdAt: T0, updatedAt: T0, body: '问题\n\n## 讨论记录\n\n### 2026-11-21 10:00 · 用户\n\n用 ⌘P' } as Discussion, { id: 'D-3', title: '总体设计', status: 'settled', createdBy: 'architect', createdAt: T0, updatedAt: T0, repoPath: 'design/overview.md', body: '文档里讲了缓存失效策略' } as Discussion]),
     listPhases: () => Promise.resolve([{ id: 'P-1', title: '体验打磨', status: 'active', order: 1, createdAt: T0, updatedAt: T0, goal: '目标' } as Phase]),
     listSchedulers: () => Promise.resolve([{ id: 'S-1', name: '每日巡检', title: '巡检任务', enabled: true, createdBy: 'u', createdAt: T0, updatedAt: T0, cron: '0 9 * * *', task: { title: '巡检', priority: 'P1' }, skipIfOpen: true, body: '检查日志\n\n## 运行记录\n\n- 旧记录' } as Scheduler]),
     listMonitors: () => Promise.resolve([{ name: 'mon-ci', label: 'M-1（CI 监视）', sessionName: 'p-mon-ci', config: { monitorId: 1, displayName: 'CI 监视', updatedAt: T0 }, status: 'running', summary: '运行中' } as unknown as MonitorView]),
     monitorInstructions: () => Promise.resolve('构建失败时通知 architect'),
-    listArtifacts: () => Promise.resolve([{ id: 'design/overview.md', title: '总体设计', main: 'design/overview.md', mtime: Date.parse(T0), text: '文档里讲了缓存失效策略' }]),
     sessions: () => [{ name: 'p-worker-1', role: 'worker-1', model: 'opus', cwd: '/x', status: 'busy' } as SessionRuntime],
     onChange: (fn) => {
       fire = fn
@@ -80,7 +79,7 @@ describe('ProjectSearchIndex', () => {
     const idx = new ProjectSearchIndex(source())
     const docs = await idx.allDocs()
     expect(docs.map((d) => `${d.kind}:${d.label}`).sort()).toEqual(
-      ['agent:W-0', 'agent:W-1', 'agent:triage', 'artifact:文档', 'discussion:D-2', 'monitor:M-1', 'phase:P-1', 'scheduler:S-1', 'task:TK-1', 'task:TK-2'].sort()
+      ['agent:W-0', 'agent:W-1', 'agent:triage', 'discussion:D-2', 'discussion:D-3', 'doc:D-3', 'monitor:M-1', 'phase:P-1', 'scheduler:S-1', 'task:TK-1', 'task:TK-2'].sort()
     )
     const w1 = docs.find((d) => d.label === 'W-1')
     expect(w1?.actions.map((a) => [a.type, a.target])).toEqual([
@@ -95,9 +94,10 @@ describe('ProjectSearchIndex', () => {
     expect(t1?.meta).toContain('负责人：W-1（W-H-1）')
     expect(docs.find((d) => d.label === 'TK-2')?.done).toBe(true)
     expect(docs.find((d) => d.label === 'S-1')?.content).not.toContain('旧记录')
-    const art = docs.find((d) => d.kind === 'artifact')
-    expect(art?.actions.map((a) => a.target)).toEqual(['artifact:design/overview.md'])
-    expect((await idx.search('缓存失效', 'artifact')).groups[0].hits[0].doc.key).toBe('design/overview.md')
+    const bound = docs.find((d) => d.kind === 'doc')
+    expect(bound?.actions.map((a) => a.target)).toEqual(['D-3'])
+    expect((await idx.search('overview.md', 'doc')).groups[0].hits[0].doc.key).toBe('D-3')
+    expect((await idx.search('缓存失效', 'doc')).groups[0].hits[0].doc.key).toBe('D-3')
   })
 
   it('文档缓存：没有事件时不重读看板，有事件后下次查询重建', async () => {

@@ -16,11 +16,12 @@ import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
 import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
+import { RepoBindingBar, RepoCompare } from './RepoDocViews'
+import { canCompareWithRepo } from '../repoDocLogic'
 import type { QuestionVersion } from '@shared/discussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
-  artifactIdOfRef,
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
   MEMORY_REF_PREFIX,
@@ -29,7 +30,6 @@ import {
   NEW_WORKER_REF,
   WORKER_REF_PREFIX
 } from './labels'
-import { ArtifactDetail } from './ArtifactViews'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 import { MemoryPanel } from './MemoryPanel'
 import { RoadmapPanel } from './RoadmapPanel'
@@ -138,6 +138,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const topicInfo = useTopicInfo(d)
   const slug = useStore((s) => s.currentSlug) ?? ''
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [compareOpen, setCompareOpen] = useState(false)
   const [topicHistory, setTopicHistory] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
   const version = d.questionVersion ?? 1
   const histKey = `${d.id}:${version}`
@@ -236,8 +237,10 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         ))}</Field> : null}
         {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
       </div>
+      <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} />
       {pinnedTopic ? htmlTopicNode : null}
       <div className="drawer-scroll">
+        {compareOpen && canCompareWithRepo(d) ? <RepoCompare d={d} onClose={() => setCompareOpen(false)} /> : null}
         <DiscussionLog
           id={d.id}
           body={d.body}
@@ -250,6 +253,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
               {historyNode}
             </>
           }
+          topicSource={d.topicSource}
           onHtmlRevision={() => setHistoryOpen(true)}
         />
       </div>
@@ -1071,10 +1075,9 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
   }
 
   const toggleDetailPin = useStore((s) => s.toggleDetailPin)
-  const artifacts = useStore((s) => s.artifacts)
   useAutoMarkRead(detailRef)
   if (detailRef === null) return null
-  const pinTarget = detailPinTarget(detailRef, discussions, artifacts)
+  const pinTarget = detailPinTarget(detailRef, discussions)
 
   let title: string
   let content: React.JSX.Element
@@ -1119,10 +1122,6 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     const sc = schedulers.find((x) => x.id === detailRef)
     title = sc ? `${sc.id} ${sc.title}` : detailRef
     content = sc ? <SchedulerDetail key={sc.id} sc={sc} /> : <div className="empty-hint">未找到该计划任务</div>
-  } else if (kind === 'artifact') {
-    const aid = artifactIdOfRef(detailRef) ?? ''
-    title = artifacts?.find((x) => x.id === aid)?.title ?? aid
-    content = <ArtifactDetail key={aid} id={aid} />
   } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? `${d.id} ${d.title}` : detailRef
@@ -1144,7 +1143,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
       />
       {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
-        {/* Pin（讨论 / 文档）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
+        {/* Pin（讨论）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
         {pinTarget ? (
           <button type="button" className={`drawer-icon-btn drawer-pin-toggle${pinTarget.pinned ? ' on' : ''}`} data-testid="drawer-pin-toggle" aria-pressed={pinTarget.pinned} aria-label={pinTarget.pinned ? '取消 Pin' : 'Pin'} title={pinTarget.pinned ? '取消 Pin（⇧⌘P）' : 'Pin：置顶，不会被归档（⇧⌘P）'} onClick={() => toggleDetailPin()}>
             <PinIcon on={pinTarget.pinned} />

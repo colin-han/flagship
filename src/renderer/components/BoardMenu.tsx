@@ -61,7 +61,6 @@ export function useBoardMenu(
         return
       case 'quote':
       case 'history':
-      case 'artifact':
         return
     }
   }

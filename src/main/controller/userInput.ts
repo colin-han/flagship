@@ -159,16 +159,6 @@ export class UserInputService {
     return ids
   }
 
-  /**
-   * 旧的文档面板发言（Artifact 界面移除前的过渡，D-74）：等同于 @ 这个文档的主文件——进入绑定该文件的讨论。
-   */
-  async sendToArtifact(windowId: WindowId, id: string, text: string, attachments: Attachment[] = []): Promise<void> {
-    const ctx = this.h.requireBound(windowId)
-    const doc = await ctx.artifacts.find(id)
-    await this.sendToFiles(windowId, [`${ctx.cfg.artifactDir}/${doc.main}`], text, attachments)
-    ctx.artifacts.notifyChanged(doc.id)
-  }
-
   /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */
   private async mentionTargetsOf(ctx: ProjectContext, text: string): Promise<MentionTargets> {
     const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])

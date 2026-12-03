@@ -1,7 +1,3 @@
-import type { ArtifactService } from './artifacts/artifactService'
-import { type ArtifactDirCheck, type ArtifactListItem } from '../shared/artifacts'
-import { artifactUrl } from './artifacts/protocol'
-import { inspectArtifactDir } from './artifacts/artifactDir'
 import { cpus, loadavg } from 'node:os'
 import { stat } from 'node:fs/promises'
 import { watch } from 'node:fs'
@@ -719,7 +715,6 @@ export class AppController {
   dismissLoading(...a: Parameters<LoadingScreenService['dismissLoading']>): ReturnType<LoadingScreenService['dismissLoading']> { return this.loadingScreen.dismissLoading(...a) }
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
-  sendToArtifact(...a: Parameters<UserInputService['sendToArtifact']>): ReturnType<UserInputService['sendToArtifact']> { return this.userInput.sendToArtifact(...a) }
   sendToFiles(...a: Parameters<UserInputService['sendToFiles']>): ReturnType<UserInputService['sendToFiles']> { return this.userInput.sendToFiles(...a) }
   /** agent 操控（TK-356）：本窗口项目的确认框架 */
   /** agent 操控写入类工具的依赖（TK-358） */
@@ -729,49 +724,6 @@ export class AppController {
 
   agentControlOf(windowId: WindowId): AgentControlService {
     return this.requireBound(windowId).agentControl
-  }
-  /** Artifact（TK-339）：本窗口项目的服务；没配置 Artifact 目录时 list 返回 null */
-  artifactsOf(windowId: WindowId): ArtifactService {
-    return this.requireBound(windowId).artifacts
-  }
-  /** 项目设置保存 Artifact 目录前的检查（TK-340 / TK-351）：只校验不创建；目录不存在时保存会自动创建。 */
-  async checkArtifactDir(windowId: WindowId, dir: string): Promise<ArtifactDirCheck> {
-    return inspectArtifactDir(this.requireBound(windowId).cfg.repoPath, dir)
-  }
-  async artifactOpenExternal(windowId: WindowId, id: string, reveal: boolean): Promise<void> {
-    const ctx = this.requireBound(windowId)
-    const dir = ctx.cfg.artifactDir
-    if (dir === undefined) throw new Error('项目没有配置 Artifact 目录')
-    const doc = await ctx.artifacts.find(id)
-    this.deps.host.openDocument?.(join(ctx.cfg.repoPath, dir, doc.main), reveal)
-  }
-  async artifactList(windowId: WindowId): Promise<ArtifactListItem[] | null> {
-    const a = this.artifactsOf(windowId)
-    return a.enabled() ? a.list() : null
-  }
-  /** 用户在界面改名：直接由 app 提交 */
-  async artifactRename(windowId: WindowId, id: string, newPath: string): Promise<string> {
-    const ctx = this.requireBound(windowId)
-    const before = await ctx.artifacts.find(id)
-    const { doc } = await ctx.artifacts.rename(id, newPath)
-    // 过渡（D-74）：绑定原文件的讨论跟着指向新位置（文件已由上面的改名移走，这里只改指向）
-    const bound = await ctx.repoDocs.boundTo(`${ctx.cfg.artifactDir}/${before.main}`).catch(() => undefined)
-    if (bound) await ctx.repoDocs.bind(bound.id, `${ctx.cfg.artifactDir}/${doc.main}`, 'user').catch((e: unknown) => console.log(`[讨论入库] ${bound.id} 改绑到 ${doc.main} 失败：${e instanceof Error ? e.message : String(e)}`))
-    return doc.id
-  }
-  async artifactPreviewUrl(windowId: WindowId, id: string): Promise<string> {
-    const ctx = this.requireBound(windowId)
-    const doc = await ctx.artifacts.find(id)
-    return artifactUrl(ctx.cfg.slug, doc.id, doc.folder ? doc.main.slice(doc.id.length + 1) : doc.main.slice(doc.main.lastIndexOf('/') + 1))
-  }
-  /** 预览协议：文档的资源目录（文件夹文档 = 文件夹；单文件文档 = 主文件所在目录）；项目 / 文档不存在返回 undefined */
-  async artifactBaseDir(slug: string, docId: string): Promise<string | undefined> {
-    const ctx = this.contexts.get(slug)
-    if (!ctx?.artifacts.enabled()) return undefined
-    const doc = await ctx.artifacts.find(docId).catch(() => undefined)
-    if (!doc) return undefined
-    const root = ctx.artifacts.root()
-    return doc.folder ? join(root, doc.id) : join(root, doc.main.includes('/') ? doc.main.slice(0, doc.main.lastIndexOf('/')) : '')
   }
   sendToObject(...a: Parameters<UserInputService['sendToObject']>): ReturnType<UserInputService['sendToObject']> { return this.userInput.sendToObject(...a) }
   sendUserInput(...a: Parameters<UserInputService['sendUserInput']>): ReturnType<UserInputService['sendUserInput']> { return this.userInput.sendUserInput(...a) }

@@ -306,7 +306,7 @@ describe('flagship_worker_add / worker_remove', () => {
 describe('flagship_project_create', () => {
   it('R2：默认 worktree 根目录与默认会话；带 Profile 时按槽位绑定；批准后创建且不绑定窗口', async () => {
     const e = make()
-    const r = await e.call('flagship_project_create', { slug: 'beta', name: 'Beta', repoPath: '/repos/beta', mainBranch: 'main', goal: 'G', modelProfile: 'P', artifactDir: 'docs/artifacts', createMainBranchFrom: 'master', reason: R })
+    const r = await e.call('flagship_project_create', { slug: 'beta', name: 'Beta', repoPath: '/repos/beta', mainBranch: 'main', goal: 'G', modelProfile: 'P', createMainBranchFrom: 'master', reason: R })
     expect(r.isError).toBe(false)
     const req = (await e.svc.get(idOf(r.text))) as AgentRequest
     expect(req.level).toBe('R2')
@@ -314,7 +314,7 @@ describe('flagship_project_create', () => {
     const done = await e.decide(req.id, true)
     expect(done.status).toBe('approved')
     expect(e.calls).toEqual(['createProject beta {"createMainBranchFrom":"master"}'])
-    expect(lastCreated).toMatchObject({ slug: 'beta', worktreeRoot: '/home/u/.flagship/worktrees/beta', modelProfile: 'P', artifactDir: 'docs/artifacts' })
+    expect(lastCreated).toMatchObject({ slug: 'beta', worktreeRoot: '/home/u/.flagship/worktrees/beta', modelProfile: 'P' })
     expect(lastCreated?.sessions.map((s) => s.profileSlot)).toEqual(['plan', 'worker-high'])
   })
 
