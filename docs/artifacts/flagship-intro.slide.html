@@ -1,0 +1,843 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flagship：人与 agent 之间的界面</title>
+<style>
+:root {
+  --bg: #0f1115; --bg-panel: #151820; --bg-hover: #1d212b; --bg-active: #232838; --border: #272c38;
+  --text: #d4d7dd; --text-dim: #8b92a1; --accent: #5b8def; --green: #4cc38a; --orange: #f0a04b; --red: #e5584f;
+  --blocked: #a78bfa; --yellow: #e2c14b; --blue: #5b9bf0; --gray: #5c6370; --proj: #2fb5a0;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --sans: -apple-system, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --ease: cubic-bezier(.62, .02, .2, 1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: #030407; overflow: hidden; }
+body { font: 13px/1.5 var(--sans); color: var(--text); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+
+/* ---------- 舞台：固定 1920×1080，按视口等比缩放 ---------- */
+#fit { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; margin: -540px 0 0 -960px; overflow: hidden;
+  background: radial-gradient(1300px 800px at 50% 42%, #18233a 0%, #0b101b 52%, #05070b 100%); }
+#nightsky { position: absolute; inset: 0; opacity: 0; transition: opacity 2.4s ease;
+  background: radial-gradient(1100px 700px at 70% 10%, #0d1426 0%, #04060c 60%, #020308 100%); }
+#nightsky i { position: absolute; width: 2px; height: 2px; border-radius: 50%; background: #cfd8ff; opacity: .7; }
+#fit.night #nightsky { opacity: 1; }
+#clock { position: absolute; right: 84px; top: 64px; display: flex; align-items: center; gap: 16px; font: 600 40px/1 var(--mono); color: #c9d3f2; opacity: 0; transform: translateY(-16px); transition: opacity .8s ease, transform .8s ease, color 2s ease; z-index: 6; }
+#clock.on { opacity: .92; transform: none; }
+#clock b { width: 34px; height: 34px; border-radius: 50%; background: #dfe6ff; box-shadow: inset -10px -4px 0 0 #0a0f1c, 0 0 24px rgba(190, 205, 255, .35); transition: background 2s ease, box-shadow 2s ease; }
+#fit:not(.night) #clock { color: #ffe2b0; }
+#fit:not(.night) #clock b { background: #ffcf7a; box-shadow: inset 0 0 0 0 #0a0f1c, 0 0 34px rgba(255, 196, 110, .7); }
+
+.space { position: absolute; inset: 0; perspective: 2000px; perspective-origin: 50% 50%; }
+#cam { position: absolute; left: 960px; top: 540px; width: 0; height: 0; transform-style: preserve-3d; transition: transform 1.7s var(--ease); }
+#float { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; animation: float 13s ease-in-out infinite alternate; }
+@keyframes float { from { transform: rotateY(-.7deg) rotateX(.35deg) translateY(-5px); } to { transform: rotateY(.7deg) rotateX(-.35deg) translateY(5px); } }
+.floor { position: absolute; left: -3600px; top: -3600px; width: 7200px; height: 7200px; transform: translateY(620px) rotateX(90deg);
+  background-image: linear-gradient(rgba(91, 141, 239, .16) 1px, transparent 1px), linear-gradient(90deg, rgba(91, 141, 239, .16) 1px, transparent 1px); background-size: 120px 120px;
+  -webkit-mask-image: radial-gradient(closest-side, #000 8%, transparent 62%); mask-image: radial-gradient(closest-side, #000 8%, transparent 62%); pointer-events: none; }
+
+/* ---------- 终端 ---------- */
+#terms { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
+.term { position: absolute; left: -260px; top: -165px; width: 520px; height: 330px; border-radius: 9px; background: #0b0d12; border: 1px solid #2a3040; box-shadow: 0 24px 60px rgba(0, 0, 0, .55); overflow: hidden;
+  transition: transform 2s var(--ease), opacity 1.8s ease, filter 1.8s ease, border-color .6s ease, box-shadow .6s ease; }
+.term-bar { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #171b25; border-bottom: 1px solid #2a3040; color: var(--text-dim); font: 11px var(--mono); }
+.term-bar i { width: 9px; height: 9px; border-radius: 50%; background: #3a4052; }
+.term-bar span { margin-left: 8px; }
+.term pre { margin: 0; padding: 8px 12px; font: 12.5px/1.55 var(--mono); color: #9aa6bd; white-space: pre; height: 304px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.term pre div { flex: none; }
+.term .ok { color: var(--green); } .term .bad { color: var(--red); } .term .hd { color: #c7d0e4; } .term .dm { color: #5d677c; }
+.term .ask { color: #ffd9a8; font-weight: 600; }
+.term .ask::after { content: '▌'; margin-left: 4px; animation: blink 1s steps(1) infinite; }
+.term.asking { border-color: var(--orange); box-shadow: 0 24px 60px rgba(0, 0, 0, .55), 0 0 0 1px var(--orange), 0 0 42px rgba(240, 160, 75, .35); }
+.term.back { opacity: .62; filter: saturate(.7); border-color: #3d4a66; }
+.term.off { opacity: .05; filter: saturate(0) brightness(.4); }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ---------- Flagship 窗口 ---------- */
+#win { position: absolute; left: -720px; top: -450px; width: 1440px; height: 900px; transform-style: preserve-3d; transition: transform 1.9s var(--ease), opacity 1.2s ease; }
+#win.away { transform: translate3d(0, 640px, -500px) rotateX(42deg); opacity: 0; }
+.winbody { position: absolute; inset: 0; display: flex; flex-direction: column; border-radius: 11px; overflow: hidden; background: var(--bg); border: 1px solid #323848;
+  box-shadow: 0 50px 120px rgba(0, 0, 0, .65), 0 0 90px rgba(91, 141, 239, .13); transition: filter 2.4s ease; }
+#fit.night .winbody { filter: brightness(.5) saturate(.72); }
+.layout { display: flex; flex: 1; min-height: 0; }
+.fz { transition: filter .9s ease; }
+.fz.dim { filter: brightness(.4) saturate(.75) blur(1.6px); }
+
+.sidebar { width: 280px; flex: none; display: flex; flex-direction: column; background: var(--bg-panel); border-right: 1px solid var(--border); }
+.sb-project { padding: 14px 16px; display: flex; gap: 12px; align-items: center; border-top: 3px solid var(--proj); border-bottom: 2px solid var(--proj); background: linear-gradient(180deg, rgba(47, 181, 160, .28), rgba(47, 181, 160, .08)); }
+.p-icon { width: 40px; height: 40px; border-radius: 9px; background: var(--proj); color: #fff; font-weight: 700; font-size: 19px; display: flex; align-items: center; justify-content: center; flex: none; }
+.p-name { font-weight: 700; font-size: 15px; line-height: 1.3; }
+.p-sub { font: 11px var(--mono); color: var(--text-dim); }
+.sb-list { flex: 1; padding: 6px; min-height: 0; }
+.row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 5px; }
+.session-row { height: 46px; transition: background .25s ease, box-shadow .25s ease; }
+.row.active { background: var(--bg-active); }
+.row-body { flex: 1; min-width: 0; }
+.row-title { display: flex; gap: 6px; align-items: baseline; white-space: nowrap; overflow: hidden; }
+.row-role { font: 700 13px var(--mono); }
+.row-no { font: 11px var(--mono); color: var(--text-dim); }
+.row-sub { display: flex; gap: 6px; align-items: center; color: var(--text-dim); font: 11px var(--mono); white-space: nowrap; }
+.tier { border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; font-size: 10px; line-height: 14px; }
+.tier.h { color: var(--blue); border-color: var(--blue); }
+.star { color: var(--yellow); }
+.badge { background: var(--red); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; min-width: 18px; text-align: center; margin-left: auto; transform: scale(0); transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
+.badge.on { transform: scale(1); }
+.badge.bump { animation: bump .35s ease; }
+@keyframes bump { 40% { transform: scale(1.45); } }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--gray); transition: background .4s ease, box-shadow .4s ease, opacity .4s ease; }
+.dot-busy { background: var(--orange); box-shadow: 0 0 8px rgba(240, 160, 75, .8); }
+.dot-idle { background: var(--green); }
+.dot-dormant { opacity: .55; }
+.session-row.lit { background: var(--bg-active); box-shadow: inset 3px 0 0 var(--accent); }
+.session-row.lit .dot { background: var(--accent); box-shadow: 0 0 10px var(--accent); opacity: 1; }
+.session-row.hot { background: rgba(240, 160, 75, .09); box-shadow: inset 3px 0 0 var(--orange); }
+.group-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px; color: var(--text-dim); font-size: 12px; font-weight: 600; letter-spacing: .3px; }
+.group-head .n { font-weight: 400; font-size: 11px; }
+.caret { width: 10px; font-size: 9px; color: var(--text-dim); }
+.sb-foot { padding: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.btn { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 5px 12px; text-align: center; font-weight: 600; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.sm { padding: 2px 10px; font-size: 12px; }
+.ver { font: 11px var(--mono); color: var(--text-dim); padding: 4px 2px 0; }
+
+.center { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+.searchbar { display: flex; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.searchbar .box { flex: 1; background: var(--bg-hover); border: 1px solid var(--border); border-radius: 4px; padding: 3px 10px; color: var(--text-dim); }
+.searchbar .sel { border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; font-size: 12px; }
+.timeline { flex: 1; min-height: 0; padding: 12px 16px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; overflow: hidden; }
+.event { border-left: 3px solid var(--blue); padding: 4px 10px; background: var(--bg-panel); border-radius: 0 4px 4px 0; flex: none; }
+.event-head { display: flex; gap: 8px; align-items: baseline; font: 11px var(--mono); color: var(--text-dim); }
+.event-head .r { margin-left: auto; display: flex; gap: 6px; }
+.event-text { word-break: break-word; }
+.event-oneline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: 12px; }
+.ev-user { border-color: var(--green); } .ev-user .event-text { color: var(--green); }
+.ev-post { border-color: var(--accent); }
+.ev-quiet { border-color: var(--border); background: none; padding: 1px 10px; }
+.ref { font-family: var(--mono); color: var(--accent); text-decoration: underline; }
+.route-badge { color: var(--green); border: 1px solid var(--green); border-radius: 9px; padding: 0 7px; font: 11px var(--sans); opacity: 0; transform: translateX(10px); transition: opacity .35s ease, transform .35s ease, color .35s ease, border-color .35s ease; }
+.route-badge.pending { color: var(--text-dim); border-color: var(--border); border-style: dashed; opacity: .85; transform: none; }
+.route-badge.done { opacity: 1; transform: none; box-shadow: 0 0 12px rgba(76, 195, 138, .45); }
+.appear { max-height: 0; opacity: 0; transform: translateX(34px); margin-top: -8px; overflow: hidden; padding-top: 0 !important; padding-bottom: 0 !important; border-top-width: 0 !important; border-bottom-width: 0 !important;
+  transition: max-height .55s var(--ease), opacity .5s ease .1s, transform .55s var(--ease), margin .55s var(--ease), padding .55s var(--ease), background 1.2s ease; }
+.appear.in { max-height: 120px; opacity: 1; transform: none; margin-top: 0; padding-top: var(--pt, 4px) !important; padding-bottom: var(--pt, 4px) !important; }
+.item.appear { --pt: 6px; margin-top: 0; }
+.item.appear.fresh { background: rgba(91, 141, 239, .16); }
+
+.composer { display: flex; gap: 8px; padding: 12px 16px; border-top: 2px solid var(--proj); background: var(--bg-panel); position: relative; }
+.c-field { flex: 1; height: 72px; background: var(--bg); border: 1px solid var(--proj); border-radius: 4px; padding: 7px 9px; font-size: 14px; color: var(--text); }
+.c-field .ph { color: var(--text-dim); font-size: 13px; }
+.caretbar { display: inline-block; width: 1.5px; height: 1.15em; background: var(--text); vertical-align: text-bottom; margin-left: 1px; animation: blink 1s steps(1) infinite; }
+.c-send { width: 74px; border: 1px solid rgba(47, 181, 160, .5); border-radius: 4px; background: rgba(47, 181, 160, .16); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--text-dim); transition: background .15s ease, transform .15s ease; }
+.c-send .p-icon { width: 30px; height: 30px; font-size: 14px; border-radius: 7px; }
+.c-send.flash { background: rgba(47, 181, 160, .6); transform: scale(.94); color: #fff; }
+.mention-picker { position: absolute; left: 16px; width: 430px; bottom: calc(100% - 6px); background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 -8px 24px rgba(0, 0, 0, .5); padding: 4px; opacity: 0; transform: translateY(10px) scale(.97); transform-origin: 10% 100%; transition: opacity .22s ease, transform .22s ease; }
+.mention-picker.on { opacity: 1; transform: none; }
+.mention-group { color: var(--text-dim); font-size: 11px; padding: 4px 8px 2px; }
+.mention-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; }
+.mention-item.active { background: var(--bg-active); }
+.mention-item b { font: 600 13px var(--mono); }
+.mention-item span { color: var(--text-dim); font-size: 12px; }
+
+.board { width: 320px; flex: none; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; position: relative; z-index: 2; }
+.board-section { border-bottom: 1px solid var(--border); }
+.board-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }
+.board-head b { font-weight: 600; }
+.count { color: var(--text-dim); font-size: 11px; flex: 1; }
+.board-body { padding: 0 6px 8px; }
+.item { padding: 6px 8px; border-radius: 5px; border-left: 3px solid transparent; transition: background .4s ease, border-color .4s ease, opacity .4s ease, box-shadow .4s ease; }
+.item.active { background: var(--bg-active); }
+.item.attention { border-left-color: var(--red); }
+.item.done { opacity: .55; }
+.item-title { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.item-id { color: var(--text-dim); font: 11px var(--mono); flex: none; border-radius: 3px; transition: box-shadow .3s ease, color .3s ease, background .3s ease; }
+.item-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.item-sub { display: flex; gap: 6px; align-items: center; color: var(--text-dim); font-size: 11px; margin-top: 3px; flex-wrap: nowrap; white-space: nowrap; }
+.tag { border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; white-space: nowrap; transition: color .35s ease, border-color .35s ease, background .35s ease, box-shadow .35s ease; }
+.tag-needs { color: var(--red); border-color: var(--red); }
+.tag-answered, .tag-review { color: var(--accent); border-color: var(--accent); }
+.tag-settled, .tag-neutral { color: var(--text-dim); }
+.tag-in_progress { color: var(--orange); border-color: var(--orange); }
+.tag-merged { color: var(--green); border-color: var(--green); }
+.tag-released { color: var(--text-dim); border-color: var(--border); }
+.tag-warn { color: var(--orange); border-color: var(--orange); background: rgba(240, 160, 75, .1); }
+.tag.pulse { animation: tagpulse .7s ease; }
+@keyframes tagpulse { 30% { box-shadow: 0 0 0 4px rgba(91, 141, 239, .35); transform: scale(1.12); } }
+.prio { color: var(--red); font: 600 11px var(--mono); }
+.lvl { background: var(--bg-active); border-radius: 8px; padding: 0 6px; font: 11px var(--mono); }
+.who { font: 11px var(--mono); border-radius: 3px; transition: box-shadow .3s ease, color .3s ease, background .3s ease; }
+.pchip { font: 11px var(--mono); color: var(--text-dim); border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; transition: box-shadow .3s ease, color .3s ease, background .3s ease; }
+.unread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; align-self: center; }
+.roadmap-link { margin-right: 4px; padding: 1px 9px; border: 1px solid var(--accent); border-radius: 10px; font-size: 11px; transition: box-shadow .3s ease, background .3s ease; }
+.sub-head { display: flex; gap: 6px; align-items: center; padding: 4px 8px; color: var(--text-dim); font-size: 12px; }
+.collapse { max-width: 0; opacity: 0; overflow: hidden; display: inline-block; vertical-align: bottom; transition: max-width .5s ease, opacity .4s ease; }
+.collapse.on { max-width: 260px; opacity: 1; }
+/* 编号芯片高亮 */
+#fit[data-hi="TK"] .k-TK, #fit[data-hi="D"] .k-D, #fit[data-hi="P"] .k-P, #fit[data-hi="W"] .k-W { color: #fff; background: var(--accent); box-shadow: 0 0 0 3px var(--accent), 0 0 18px 4px rgba(91, 141, 239, .8); }
+
+/* 详情面板 */
+.drawer { position: absolute; top: 0; bottom: 0; right: 0; width: 480px; display: flex; flex-direction: column; background: var(--bg-panel); border-left: 1px solid var(--border); box-shadow: -10px 0 30px rgba(0, 0, 0, .5);
+  transform: translateX(104%); transition: transform .7s var(--ease), filter .9s ease; z-index: 1; }
+.drawer.on { transform: none; }
+.drawer-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.drawer-title { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drawer-head .x { color: var(--text-dim); font-size: 14px; letter-spacing: 8px; }
+.drawer-meta { padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-dim); }
+.drawer-scroll { flex: 1; min-height: 0; padding: 10px 12px; overflow: hidden; }
+.drawer-scroll h4 { margin: 10px 0 2px; font-size: 13px; }
+.drawer-scroll p { margin: 2px 0 6px; }
+.dform { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; max-height: 420px; overflow: hidden; transition: max-height .7s var(--ease), opacity .5s ease, margin .5s ease; }
+.dform.gone { max-height: 0; opacity: 0; margin-top: 0; }
+.dform-q { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 0; display: flex; flex-direction: column; gap: 5px; }
+.dform-q legend { padding: 0 4px; font-weight: 600; }
+.dform-q legend i { font-style: normal; color: var(--text-dim); font-weight: 400; font-size: 12px; margin-left: 4px; }
+.dform-opt { display: flex; align-items: center; gap: 7px; }
+.radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--gray); flex: none; position: relative; transition: border-color .2s ease; }
+.dform-opt.sel .radio { border-color: var(--accent); }
+.dform-opt.sel .radio::after { content: ''; position: absolute; inset: 2.5px; border-radius: 50%; background: var(--accent); }
+.dform-rec { color: var(--green); border: 1px solid var(--green); border-radius: 3px; padding: 0 4px; font-size: 11px; }
+.dform-actions { display: flex; align-items: center; gap: 8px; }
+.dsum { display: flex; gap: 8px; align-items: center; border: 1px solid var(--border); border-left: 3px solid var(--green); border-radius: 0 5px 5px 0; background: var(--bg); padding: 0 10px; max-height: 0; opacity: 0; overflow: hidden; transition: max-height .6s var(--ease) .25s, opacity .5s ease .3s, padding .6s var(--ease) .25s, margin .6s ease .25s; }
+.dsum.on { max-height: 60px; opacity: 1; padding: 7px 10px; margin-top: 10px; }
+.dsum b { color: var(--green); }
+.drawer-reply { border-top: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.d-field { height: 52px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; transition: border-color .2s ease; }
+.d-field.focus { border-color: var(--accent); }
+.d-field .ph { color: var(--text-dim); }
+.reply-bar { display: flex; justify-content: space-between; align-items: center; color: var(--text-dim); font-size: 12px; }
+.comment { border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; background: var(--bg); }
+.comment.appear { --pt: 6px; margin-top: 0; margin-bottom: 0; transform: translateY(14px); }
+.comment.appear.in { margin-bottom: 6px; transform: none; border-top-width: 1px !important; border-bottom-width: 1px !important; }
+.comment .h { font: 11px var(--mono); color: var(--text-dim); display: flex; gap: 8px; }
+.comment.me { border-color: rgba(76, 195, 138, .5); } .comment.me .t { color: var(--green); }
+.comment.ag { margin-left: 22px; border-color: rgba(91, 141, 239, .5); }
+.warnline { display: flex; align-items: center; gap: 6px; color: var(--orange); font-size: 12px; max-height: 0; opacity: 0; overflow: hidden; transition: max-height .4s ease, opacity .4s ease, margin .4s ease; }
+.warnline.on { max-height: 30px; opacity: 1; margin: 2px 0 6px; }
+
+/* Roadmap 面板：从上方展开 */
+#road { position: absolute; left: 640px; top: 0; width: 480px; height: 900px; transform-origin: 50% 0; transform: translateZ(1px) rotateX(-96deg); opacity: 0; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 0 0 8px 8px; box-shadow: -10px 0 40px rgba(0, 0, 0, .55), 0 0 60px rgba(91, 141, 239, .12);
+  display: flex; flex-direction: column; backface-visibility: hidden; transition: transform 1.1s var(--ease), opacity .5s ease, filter .9s ease; }
+#road.on { transform: translateZ(26px) rotateX(0deg); opacity: 1; }
+.roadmap-panel { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.roadmap-track { display: flex; padding-top: 16px; }
+.roadmap-seg { flex: 1 1 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.roadmap-line { display: flex; align-items: center; }
+.roadmap-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--gray); background: var(--bg-panel); z-index: 1; transform: scale(0); transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+.roadmap-bar { position: relative; flex: 1; height: 6px; margin-left: -1px; background: var(--bg-active); border: 1px solid var(--border); border-left: none; transform: scaleX(0); transform-origin: 0 50%; transition: transform .5s ease; }
+.roadmap-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); transition: width 1s var(--ease); }
+.roadmap-now { position: absolute; top: -18px; transform: translateX(-50%); font-size: 10px; color: var(--accent); white-space: nowrap; transition: left 1s var(--ease); }
+.roadmap-label { font-size: 11px; color: var(--text-dim); white-space: nowrap; opacity: 0; transition: opacity .4s ease; }
+.roadmap-done .roadmap-dot { border-color: var(--green); background: var(--green); } .roadmap-done .roadmap-fill { background: var(--green); }
+.roadmap-active .roadmap-dot { border-color: var(--accent); background: var(--accent); } .roadmap-active .roadmap-label { color: var(--text); }
+#road.on .roadmap-dot { transform: scale(1); } #road.on .roadmap-bar { transform: none; } #road.on .roadmap-label { opacity: 1; }
+#road.on .roadmap-seg:nth-child(1) .roadmap-dot { transition-delay: .9s; } #road.on .roadmap-seg:nth-child(1) .roadmap-bar { transition-delay: 1s; }
+#road.on .roadmap-seg:nth-child(2) .roadmap-dot { transition-delay: 1.4s; } #road.on .roadmap-seg:nth-child(2) .roadmap-bar { transition-delay: 1.5s; }
+#road.on .roadmap-seg:nth-child(3) .roadmap-dot { transition-delay: 1.9s; } #road.on .roadmap-seg:nth-child(3) .roadmap-bar { transition-delay: 2s; }
+#road.on .roadmap-label { transition-delay: 1.6s; }
+.phase-card { border: 1px solid var(--accent); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.phase-card.planned { border-color: var(--border); opacity: .7; }
+.phase-head { display: flex; align-items: center; gap: 8px; }
+.phase-title { font-weight: 600; flex: 1; }
+.phase-progress { display: flex; align-items: center; gap: 8px; }
+.phase-bar { flex: 1; height: 6px; background: var(--bg-hover); border-radius: 3px; overflow: hidden; }
+.phase-bar i { display: block; height: 100%; background: var(--accent); transition: width 1s var(--ease); }
+.phase-count { color: var(--text-dim); font-size: 12px; }
+.exit-title { color: var(--text-dim); font-size: 12px; }
+.exit { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.box { width: 15px; height: 15px; border: 1.5px solid var(--gray); border-radius: 3px; flex: none; position: relative; transition: background .25s ease, border-color .25s ease; }
+.exit.ok .box { background: var(--green); border-color: var(--green); }
+.exit.ok .box::after { content: ''; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid #0f1115; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.exit.ok span { color: var(--text-dim); }
+.exit.stuck .box { border-color: var(--orange); box-shadow: 0 0 0 3px rgba(240, 160, 75, .25); animation: stuck 1.2s ease infinite; }
+.exit.stuck span { color: var(--orange); }
+@keyframes stuck { 50% { box-shadow: 0 0 0 6px rgba(240, 160, 75, .08); } }
+.newtask { display: flex; align-items: center; gap: 8px; margin-left: 23px; border: 1px dashed var(--orange); border-radius: 6px; background: rgba(240, 160, 75, .08); padding: 0 10px; max-height: 0; opacity: 0; transform: translateX(30px) scale(.9); overflow: hidden; transition: max-height .5s var(--ease), opacity .4s ease, transform .5s cubic-bezier(.3, 1.5, .5, 1), padding .5s ease; }
+.newtask.on { max-height: 44px; opacity: 1; transform: none; padding: 6px 10px; }
+.road-input { margin-top: auto; padding: 12px 14px; border-top: 1px solid var(--border); color: var(--text-dim); }
+.road-input .d-field { height: 46px; margin-top: 6px; }
+
+/* 留痕层（镜头 9） */
+#trace { position: absolute; inset: 0; transform: translateZ(0); opacity: 0; pointer-events: none; transform-style: preserve-3d; transition: transform 1.6s var(--ease), opacity .8s ease; }
+#trace.on { transform: translateZ(170px); opacity: 1; }
+#trace svg { position: absolute; inset: 0; overflow: visible; }
+#trace path { fill: none; stroke: #8fb4ff; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; filter: drop-shadow(0 0 6px #5b8def) drop-shadow(0 0 14px #5b8def); transition: stroke-dashoffset 1s ease; }
+#trace path.on { stroke-dashoffset: 0; }
+.tcard { position: absolute; width: 292px; padding: 10px 14px; border-radius: 9px; background: rgba(21, 24, 32, .94); border: 1px solid var(--border); opacity: .28; transform: scale(.96); transition: opacity .6s ease, transform .6s cubic-bezier(.3, 1.5, .5, 1), border-color .6s ease, box-shadow .6s ease; }
+.tcard.on { opacity: 1; transform: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 34px rgba(91, 141, 239, .55), 0 18px 40px rgba(0, 0, 0, .5); }
+.tcard .k { font: 11px var(--mono); color: var(--accent); display: flex; gap: 6px; align-items: center; }
+.tcard .k i { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #fff; font-style: normal; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; }
+.tcard .v { font-size: 14px; margin-top: 4px; }
+
+/* 确认框（镜头 10） */
+#confirm { position: absolute; left: 500px; top: 318px; width: 440px; padding: 16px 18px; border-radius: 9px; background: var(--bg-panel); border: 1px solid var(--orange); display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .7), 0 0 0 1px var(--orange), 0 0 50px rgba(240, 160, 75, .4); transform: translateZ(40px) scale(.8); opacity: 0; transition: transform .5s cubic-bezier(.3, 1.5, .5, 1), opacity .35s ease; }
+#confirm.on { transform: translateZ(96px) scale(1); opacity: 1; animation: waitglow 2.4s ease-in-out infinite; }
+@keyframes waitglow { 50% { box-shadow: 0 20px 60px rgba(0, 0, 0, .7), 0 0 0 1px var(--orange), 0 0 90px rgba(240, 160, 75, .65); } }
+#confirm h3 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+#confirm .cmd { font: 12px var(--mono); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
+#confirm .bar { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+#confirm .bar span { margin-right: auto; color: var(--text-dim); font-size: 12px; }
+
+/* 演示鼠标 */
+#cursor { position: absolute; left: 0; top: 0; width: 26px; height: 26px; margin: -3px 0 0 -5px; opacity: 0; transition: transform .8s var(--ease), opacity .3s ease; pointer-events: none; }
+#cursor.on { opacity: 1; }
+#cursor svg { display: block; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .6)); transition: transform .12s ease; transform-origin: 5px 3px; }
+#cursor.down svg { transform: scale(.8); }
+#cursor::before { content: ''; position: absolute; left: -11px; top: -13px; width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--accent); opacity: 0; transform: scale(.3); }
+#cursor.down::before { animation: ripple .5s ease-out; }
+@keyframes ripple { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.5); } }
+
+/* ---------- 字幕 ---------- */
+#cap { position: absolute; width: 500px; z-index: 5; opacity: 0; transition: opacity .45s ease, transform .7s var(--ease); pointer-events: none; }
+#cap::before { content: ''; position: absolute; inset: -130px -150px; z-index: -1; background: radial-gradient(closest-side, rgba(4, 6, 10, .9) 0%, rgba(4, 6, 10, .72) 55%, rgba(4, 6, 10, 0) 100%); }
+#cap .no { font: 600 15px var(--mono); color: var(--accent); letter-spacing: 3px; margin-bottom: 14px; }
+#cap h1 { margin: 0; font-size: 46px; line-height: 1.28; font-weight: 700; color: #f2f4f8; letter-spacing: .5px; }
+#cap[data-n="11"] { width: 580px; }
+#cap[data-n="11"] h1 { font-size: 41px; }
+#cap h1 span { display: block; opacity: 0; transform: translateX(-40px); transition: opacity .7s ease, transform .8s var(--ease); }
+#cap h1 span.on { opacity: 1; transform: none; }
+#cap p { margin: 18px 0 0; font-size: 22px; line-height: 1.55; color: #a9b2c4; }
+#cap .lg { display: inline-block; font: 600 17px var(--mono); padding: 1px 9px; margin: 0 3px; border-radius: 5px; border: 1px solid #3a4258; color: #c9d1e2; transition: box-shadow .3s ease, background .3s ease, color .3s ease; }
+#cap[data-pos="L"] { left: 84px; top: 50%; transform: translate(-70px, -50%); }
+#cap[data-pos="TL"] { left: 84px; top: 110px; transform: translate(-70px, 0); }
+#cap[data-pos="BL"] { left: 84px; bottom: 120px; transform: translate(-70px, 0); }
+#cap[data-pos="R"] { right: 84px; top: 50%; transform: translate(70px, -50%); }
+#cap[data-pos="M"] { left: 700px; top: 50%; transform: translate(0, calc(-50% + 60px)); }
+#cap.on[data-pos="L"], #cap.on[data-pos="R"] { opacity: 1; transform: translate(0, -50%); }
+#cap.on[data-pos="TL"], #cap.on[data-pos="BL"] { opacity: 1; transform: none; }
+#cap.on[data-pos="M"] { opacity: 1; transform: translate(0, -50%); }
+
+/* ---------- 进度与按键提示 ---------- */
+#hud { position: absolute; right: 30px; bottom: 22px; z-index: 8; display: flex; align-items: center; gap: 14px; font: 14px var(--mono); color: #8b92a1; opacity: .5; transition: opacity .3s ease; }
+#hud:hover { opacity: 1; }
+#hud button { all: unset; cursor: pointer; padding: 2px 9px; border: 1px solid #333a4b; border-radius: 5px; }
+#hud button:hover { border-color: var(--accent); color: #fff; }
+#hud .auto { display: none; color: var(--green); }
+#fit.auto #hud .auto { display: inline; animation: autob 1.6s ease infinite; }
+#fit.auto #hud { opacity: .8; }
+@keyframes autob { 50% { opacity: .4; } }
+#bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); opacity: .5; z-index: 8; transition: width .8s ease; }
+</style>
+</head>
+<body>
+<div id="fit">
+  <div id="nightsky"></div>
+  <div id="clock"><b></b><span></span></div>
+  <div class="space"><div id="cam"><div id="float">
+    <div class="floor"></div>
+    <div id="terms"></div>
+
+    <div id="win" class="away">
+      <div class="winbody"><div class="layout">
+        <!-- 左栏 -->
+        <div class="sidebar fz" data-fz="sidebar">
+          <div class="sb-project"><div class="p-icon">A</div><div><div class="p-name">Aurora</div><div class="p-sub">aurora · develop</div></div></div>
+          <div class="sb-list">
+            <div class="row session-row active" data-lit="0"><span class="star">★</span><div class="row-body"><div class="row-title"><b>主入口</b></div></div><span class="badge" id="unread">0</span></div>
+            <div class="group-head"><span class="caret">▾</span>WORKER <span class="n">4</span></div>
+            <div class="row session-row" data-lit="1"><span class="dot dot-idle"></span><div class="row-body"><div class="row-title"><span class="row-role">Architect</span><span class="row-no k-W">W-0</span></div><div class="row-sub">opus · 空闲</div></div></div>
+            <div class="row session-row" data-lit="2" id="w1"><span class="dot dot-dormant" id="w1dot"></span><div class="row-body"><div class="row-title"><span class="row-role">W-H-1</span><span class="row-no k-W">W-1</span></div><div class="row-sub"><span id="w1sub">休眠</span><span class="tier h">H 1–2</span></div></div></div>
+            <div class="row session-row" data-lit="3"><span class="dot dot-busy" id="w2dot"></span><div class="row-body"><div class="row-title"><span class="row-role">W-M-1</span><span class="row-no k-W">W-2</span></div><div class="row-sub"><span id="w2sub">TK-11 · 12 分钟 · context 34%</span><span class="tier">M 2–4</span></div></div></div>
+            <div class="row session-row" data-lit="4"><span class="dot dot-dormant"></span><div class="row-body"><div class="row-title"><span class="row-role">W-L-1</span><span class="row-no k-W">W-3</span></div><div class="row-sub">休眠<span class="tier">L 4–5</span></div></div></div>
+            <div class="group-head"><span class="caret">▾</span>INFRA <span class="n">3</span></div>
+            <div class="row session-row" data-lit="5"><span class="dot dot-idle"></span><div class="row-body"><div class="row-title"><span class="row-role">triage</span></div><div class="row-sub">haiku · 分诊</div></div></div>
+            <div class="row session-row" data-lit="6"><span class="dot dot-idle"></span><div class="row-body"><div class="row-title"><span class="row-role">reviewer</span></div><div class="row-sub">sonnet · 合并</div></div></div>
+            <div class="row session-row" data-lit="7"><span class="dot dot-dormant"></span><div class="row-body"><div class="row-title"><span class="row-role">task-manager</span></div><div class="row-sub">haiku · 休眠</div></div></div>
+          </div>
+          <div class="sb-foot"><div class="btn">总览</div><div class="btn">成本面板</div><div class="ver">v1.0.0 · a1b2c3d</div></div>
+        </div>
+
+        <!-- 主入口 -->
+        <div class="center">
+          <div class="searchbar fz" data-fz="search"><div class="box">搜索时间线（⌘F）</div><div class="sel">类型 ▾</div><div class="sel">会话 ▾</div></div>
+          <div class="timeline fz" data-fz="timeline">
+            <div class="event ev-post"><div class="event-head"><span>09:12</span><span>architect</span></div><div class="event-text">文档面板做完了：<span class="ref k-TK">TK-10</span> 已合并，等下一次发布。</div></div>
+            <div class="event ev-quiet"><div class="event-oneline">▸ 6 条事件 · 09:20—09:48</div></div>
+            <div class="event ev-user"><div class="event-head"><span>09:50</span><span>你</span><span class="r"><span class="route-badge done">→ task-manager</span></span></div><div class="event-text">发布脚本的输出太乱了，整理一下</div></div>
+            <div class="event ev-quiet"><div class="event-oneline">09:51 · task-manager · 已建 <span class="ref k-TK">TK-11</span>，派给 <span class="k-W">W-2</span></div></div>
+            <div class="event ev-user appear" id="m1"><div class="event-head"><span>10:02</span><span>你</span><span class="r"><span class="route-badge" id="m1route">→ architect</span></span></div><div class="event-text" style="font-size:14px">做一份理念介绍 slides，先给大纲</div></div>
+            <div class="event ev-quiet appear" id="r1" style="--pt:1px"><div class="event-oneline">10:02 · architect · 已建 <span class="ref k-TK">TK-12</span></div></div>
+            <div class="event ev-quiet appear" id="n1" style="--pt:1px"><div class="event-oneline">02:38 · reviewer · <span class="ref">TK-13</span> 已合并进 develop</div></div>
+            <div class="event ev-quiet appear" id="n2" style="--pt:1px"><div class="event-oneline">03:52 · 已发布 v1.0.1，包含 <span class="ref">TK-11</span>、<span class="ref">TK-12</span></div></div>
+            <div class="event ev-post appear" id="n3" style="border-color:var(--orange)"><div class="event-head"><span>04:30</span><span>W-1</span></div><div class="event-text">想把 main 推送到远端，这一步需要你确认（C-3）。</div></div>
+          </div>
+          <div class="composer fz" data-fz="composer">
+            <div class="mention-picker" id="mention">
+              <div class="mention-group">发给谁</div>
+              <div class="mention-item active"><b>项目</b><span>默认 · 由分诊决定交给谁</span></div>
+              <div class="mention-item"><b>@architect</b><span>需求、方案、任务拆解</span></div>
+              <div class="mention-item"><b>@W-1</b><span>W-H-1 · 休眠</span></div>
+              <div class="mention-item"><b>@W-2</b><span>W-M-1 · 正在做 TK-11</span></div>
+            </div>
+            <div class="c-field" id="cfield"></div>
+            <div class="c-send" id="csend"><div class="p-icon">A</div>发送 ↵</div>
+          </div>
+
+          <!-- 详情面板 -->
+          <div class="drawer fz" data-fz="drawer" id="drawer">
+            <div data-pane="d5" style="display:flex;flex-direction:column;flex:1;min-height:0">
+              <div class="drawer-head"><div class="drawer-title"><span class="k-D" style="font-family:var(--mono);font-weight:400;color:var(--text-dim)">D-5</span> 理念介绍 slides：大纲请确认</div><span class="x">▢✕</span></div>
+              <div class="drawer-meta">提问者：architect <span class="tag" id="d5tag2">等待回答</span></div>
+              <div class="drawer-scroll">
+                <p>大纲写好了（Artifact <span class="ref">intro-outline.md</span>）。开工前请定两点：</p>
+                <div class="dform" id="dform">
+                  <fieldset class="dform-q"><legend>1. 从哪个视角切入？<i>单选</i></legend>
+                    <div class="dform-opt"><span class="radio"></span>多个 agent 怎么协作</div>
+                    <div class="dform-opt sel"><span class="radio"></span>人与 agent 之间的界面 <span class="dform-rec">建议</span></div>
+                    <div class="dform-opt"><span class="radio"></span>其他（自由输入）</div>
+                  </fieldset>
+                  <fieldset class="dform-q"><legend>2. 用什么形式呈现？<i>单选</i></legend>
+                    <div class="dform-opt" id="optA"><span class="radio"></span>一页页的 slides <span class="dform-rec">建议</span></div>
+                    <div class="dform-opt" id="optB"><span class="radio" id="optBr"></span>3D 沉浸式演示</div>
+                  </fieldset>
+                  <div class="dform-actions"><div class="btn primary" id="dsubmit">提交答复 ↵</div><span style="color:var(--text-dim);font-size:12px">2 / 2 题已选</span></div>
+                </div>
+                <div class="dsum" id="dsum"><b>✓ 已回答</b><span>人与 agent 之间的界面 · 3D 沉浸式演示</span></div>
+              </div>
+            </div>
+            <div data-pane="tk13" style="display:none;flex-direction:column;flex:1;min-height:0">
+              <div class="drawer-head"><div class="drawer-title"><span class="k-TK" style="font-family:var(--mono);font-weight:400;color:var(--text-dim)">TK-13</span> 制作理念介绍 slides</div><span class="x">▢✕</span></div>
+              <div class="drawer-meta"><span class="tag tag-in_progress">执行中</span><span class="prio">P0</span><span class="lvl">L1</span><span class="who">W-H-1 <span class="k-W">W-1</span></span><span class="pchip k-P">P-2</span><span class="mono" style="font-family:var(--mono)">task/TK-13-intro-slides</span></div>
+              <div class="drawer-scroll">
+                <h4>背景</h4><p>大纲已在 <span class="ref">D-5</span> 确认：做成 3D 沉浸式演示。</p>
+                <h4>要做什么</h4><p>按分镜做出 11 个镜头，单个 html 文件，离线可用。</p>
+                <h4>验收条件</h4><p>按 → 能从头走到尾；在文档面板里能正常打开。</p>
+                <h4 style="margin-top:16px">留言</h4>
+                <div class="warnline" id="warn">⚠ 有未回复的留言，不能提交合并</div>
+                <div class="comment me appear" id="c1"><div class="h"><span>#1</span><span>你</span><span>10:41</span></div><div class="t">核心是人机界面</div></div>
+                <div class="comment ag appear" id="c2"><div class="h"><span>回复 #1</span><span>W-1</span><span>10:43</span></div><div class="t">收到。多 agent 协作只在第 2 个镜头带一句，其余镜头都落在界面上，已改。</div></div>
+              </div>
+              <div class="drawer-reply"><div class="d-field" id="dfield"></div><div class="reply-bar"><span>→ 给负责人留言</span><div class="btn primary sm">发送 ↵</div></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右栏 -->
+        <div class="board">
+          <div class="board-section fz" data-fz="disc">
+            <div class="board-head"><span class="caret">▾</span><b>讨论</b><span class="count" id="dcount">2</span><span class="badge" id="dbadge" style="margin:0">1</span></div>
+            <div class="board-body">
+              <div class="item appear attention" id="d5"><div class="item-title"><span class="unread-dot" id="d5dot"></span><span class="item-id k-D">D-5</span><span class="item-text">理念介绍 slides：大纲请确认</span></div><div class="item-sub"><span class="tag tag-needs" id="d5tag">等待回答</span><span class="tag tag-needs" id="d5tagn">待回答 2 题</span></div></div>
+              <div class="item done"><div class="item-title"><span class="item-id k-D">D-4</span><span class="item-text">多久发布一次</span></div><div class="item-sub"><span class="tag tag-settled">已定论</span></div></div>
+              <div class="item done"><div class="item-title"><span class="item-id k-D">D-3</span><span class="item-text">文档放在仓库的哪个目录</span></div><div class="item-sub"><span class="tag tag-settled">已定论</span></div></div>
+            </div>
+          </div>
+          <div class="board-section fz" data-fz="tasks" style="flex:1">
+            <div class="board-head"><span class="caret">▾</span><b>任务</b><span class="count" id="tcount">3</span><span class="roadmap-link" id="rlink">Roadmap · <span class="k-P">P-2</span> <span id="rlinkn">3/5</span></span></div>
+            <div class="board-body">
+              <div class="sub-head"><span class="caret">▾</span><span class="pchip k-P">P-2</span> 讲清楚理念</div>
+              <div class="item appear" id="tk14"><div class="item-title"><span class="item-id k-TK">TK-14</span><span class="item-text">文档面板里方向键不生效</span></div><div class="item-sub"><span class="tag tag-neutral">待派单</span><span class="prio">P0</span><span class="lvl">L3</span><span class="pchip k-P">P-2</span></div></div>
+              <div class="item appear" id="tk13"><div class="item-title"><span class="item-id k-TK">TK-13</span><span class="item-text">制作理念介绍 slides</span></div><div class="item-sub"><span class="tag" id="tk13tag"></span><span class="who">W-H-1 <span class="k-W">W-1</span></span><span class="lvl">L1</span><span class="collapse" id="tk13flag"><span class="tag tag-warn">有未回复的留言</span></span></div></div>
+              <div class="item appear" id="tk12"><div class="item-title"><span class="item-id k-TK">TK-12</span><span class="item-text">理念介绍 slides：先写大纲</span></div><div class="item-sub"><span class="tag" id="tk12tag"></span><span class="prio">P0</span><span class="collapse" id="tk12who"><span class="who">W-H-1 <span class="k-W">W-1</span></span></span><span class="lvl">L2</span><span class="pchip k-P">P-2</span></div></div>
+              <div class="item" id="tk11"><div class="item-title"><span class="item-id k-TK">TK-11</span><span class="item-text">整理发布脚本的输出</span></div><div class="item-sub"><span class="tag" id="tk11tag"></span><span class="who">W-M-1 <span class="k-W">W-2</span></span><span class="lvl">L3</span></div></div>
+              <div class="item"><div class="item-title"><span class="item-id k-TK">TK-10</span><span class="item-text">文档面板：预览 md 与 html</span></div><div class="item-sub"><span class="tag tag-merged">待发布</span><span class="who">W-M-1 <span class="k-W">W-2</span></span><span class="lvl">L2</span></div></div>
+              <div class="item done"><div class="item-title"><span class="item-id k-TK">TK-9</span><span class="item-text">讨论列表支持置顶</span></div><div class="item-sub"><span class="tag tag-released">已发布</span><span class="who">W-L-1 <span class="k-W">W-3</span></span><span class="lvl">L4</span></div></div>
+            </div>
+          </div>
+          <div class="board-section fz" data-fz="git"><div class="board-head"><span class="caret">▸</span><b>Git</b><span class="count">2</span></div></div>
+        </div>
+      </div></div>
+
+      <!-- Roadmap 面板 -->
+      <div id="road" class="fz" data-fz="roadmap">
+        <div class="drawer-head"><div class="drawer-title">Roadmap</div><span class="x">▢✕</span></div>
+        <div class="roadmap-panel">
+          <div class="roadmap-track">
+            <div class="roadmap-seg roadmap-done"><div class="roadmap-line"><span class="roadmap-dot"></span><div class="roadmap-bar"><div class="roadmap-fill" style="width:100%"></div></div></div><div class="roadmap-label"><span class="k-P">P-1</span> 把骨架搭起来</div></div>
+            <div class="roadmap-seg roadmap-active"><div class="roadmap-line"><span class="roadmap-dot"></span><div class="roadmap-bar"><div class="roadmap-fill" id="rfill" style="width:60%"></div><span class="roadmap-now" id="rnow" style="left:60%">现在</span></div></div><div class="roadmap-label"><span class="k-P">P-2</span> 讲清楚理念</div></div>
+            <div class="roadmap-seg"><div class="roadmap-line"><span class="roadmap-dot"></span><div class="roadmap-bar"></div></div><div class="roadmap-label"><span class="k-P">P-3</span> 给更多人用</div></div>
+          </div>
+          <div class="phase-card">
+            <div class="phase-head"><span class="caret">▾</span><span class="item-id k-P">P-2</span><span class="phase-title">讲清楚理念</span><span class="tag tag-in_progress">进行中</span></div>
+            <div class="phase-progress"><div class="phase-bar"><i id="pbar" style="width:60%"></i></div><span class="phase-count" id="pcount">3/5</span></div>
+            <div class="exit-title">退出标准 · 任务全部结束后由 architect 逐条核对</div>
+            <div>
+              <div class="exit" data-ex="1"><span class="box"></span><span>大纲经你确认</span></div>
+              <div class="exit" data-ex="2"><span class="box"></span><span>11 个镜头都做出来了</span></div>
+              <div class="exit" data-ex="3"><span class="box"></span><span>单个文件，离线能放映</span></div>
+              <div class="exit" data-ex="4"><span class="box"></span><span>在 app 的文档面板里能正常操作</span></div>
+              <div class="newtask" id="newtask"><span style="color:var(--orange)">＋ 补一个任务</span><span class="item-id k-TK">TK-14</span><span>文档面板里方向键不生效</span></div>
+            </div>
+          </div>
+          <div class="phase-card planned"><div class="phase-head"><span class="caret">▸</span><span class="item-id k-P">P-3</span><span class="phase-title">给更多人用</span><span class="tag tag-neutral">计划中</span></div></div>
+        </div>
+        <div class="road-input">→ 关于 Roadmap<div class="d-field"><span class="ph">说一句话就能改路线图，例如「给 P-2 加一个验证条件」</span></div></div>
+      </div>
+
+      <!-- 留痕层 -->
+      <div id="trace">
+        <svg viewBox="0 0 1440 900" width="1440" height="900">
+          <path pathLength="1" d="M 1010 118 C 900 118, 880 190, 770 190"/>
+          <path pathLength="1" d="M 624 232 C 624 330, 800 330, 800 404"/>
+          <path pathLength="1" d="M 800 490 C 800 580, 560 570, 560 650"/>
+        </svg>
+        <div class="tcard" style="left:1010px;top:74px" data-t="1"><div class="k"><i>1</i>讨论 D-5 · 你的回答</div><div class="v">人与 agent 之间的界面 · 3D 沉浸式演示</div></div>
+        <div class="tcard" style="left:478px;top:146px" data-t="2"><div class="k"><i>2</i>需求文档 docs/requirements/intro.md</div><div class="v">「视角：人与 agent 之间的界面（D-5）」</div></div>
+        <div class="tcard" style="left:654px;top:404px" data-t="3"><div class="k"><i>3</i>任务 TK-13 · 进展记录</div><div class="v">「用户在 D-5 补充：做成 3D 沉浸式演示」</div></div>
+        <div class="tcard" style="left:414px;top:650px" data-t="4"><div class="k"><i>4</i>architect 的 memory</div><div class="v">「介绍材料一律从人机界面切入」</div></div>
+      </div>
+
+      <!-- 高风险确认框 -->
+      <div id="confirm">
+        <h3><span class="tag tag-warn">高风险</span>需要你确认 · C-3</h3>
+        <div>W-1 请求执行一次推送，这类操作每次都要你点头：</div>
+        <div class="cmd">git push origin main</div>
+        <div class="bar"><span>它会一直在这里等你</span><div class="btn">拒绝</div><div class="btn primary" id="allow">允许</div></div>
+      </div>
+
+      <div id="cursor"><svg width="26" height="26" viewBox="0 0 26 26"><path d="M5 3 L5 21 L10 16.5 L13.2 23.5 L16.2 22.2 L13 15.2 L19.5 15.2 Z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+    </div>
+  </div></div></div>
+
+  <div id="cap" data-pos="BL"><div class="no"></div><h1></h1><p></p></div>
+  <div id="bar"></div>
+  <div id="hud"><span class="auto">● 自动播放</span><span id="prog">1 / 11</span><button id="bprev" title="上一步">←</button><button id="bnext" title="下一步">→ / 空格</button><button id="bauto" title="自动播放">A 自动</button></div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = (id) => document.getElementById(id);
+const fit = $('fit'), cam = $('cam'), win = $('win'), cap = $('cap');
+const TOTAL = 11;
+
+/* ---------- 舞台缩放 ---------- */
+const resize = () => { fit.style.transform = `scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`; };
+addEventListener('resize', resize); resize();
+
+/* ---------- 夜空的星 ---------- */
+{ let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; let h = '';
+  for (let i = 0; i < 90; i++) h += `<i style="left:${(rnd() * 1920).toFixed(0)}px;top:${(rnd() * 620).toFixed(0)}px;opacity:${(.2 + rnd() * .7).toFixed(2)}"></i>`;
+  $('nightsky').innerHTML = h; }
+
+/* ---------- 终端 ---------- */
+const TERM_FRONT = [[-600, -370, -160, 20, 4], [-90, -340, -520, -6, 0], [570, -250, -220, -22, 3], [130, 40, 160, -8, -2], [-660, 30, 60, 26, -4], [680, 230, 210, -28, 0], [250, 400, -360, 6, 6], [330, -70, -820, 10, 0]];
+const TERM_LINES = [['hd', '● Read src/server/routes.ts (214 lines)'], ['hd', '● Bash(yarn test --filter api)'], ['ok', '  ✓ 128 passed (4.2s)'], ['hd', '● Edit src/store/session.ts'], ['dm', '  ⎿ +12 −3'], ['hd', '● Grep "retryPolicy" → 9 matches'], ['dm', '  thinking… (18s)'], ['hd', '● Write docs/notes/plan.md'], ['dm', '  ⎿ lint: 0 errors, 2 warnings'], ['hd', '● Bash(git commit -m "fix: retry")'], ['hd', '● Task(explore) → running'], ['bad', '  ✗ 1 failed: timeout.spec.ts'], ['hd', '● Update Todos (3/7)'], ['dm', '  compacting context… 71%'], ['ok', '  ✓ typecheck passed'], ['hd', '● Read package.json'], ['dm', '  ⎿ 37 files changed'], ['hd', '● Bash(yarn build)'], ['ok', '  ✓ built in 9.4s'], ['dm', '  waiting for review…']];
+const ASK_TERM = 3;
+const terms = [];
+{ let h = '';
+  for (let i = 0; i < 8; i++) h += `<div class="term" data-i="${i}"><div class="term-bar"><i></i><i></i><i></i><span>agent-${i + 1} — zsh</span></div><pre></pre></div>`;
+  $('terms').innerHTML = h;
+  document.querySelectorAll('.term').forEach((el) => terms.push({ el, pre: el.querySelector('pre') })); }
+let tseed = 11; const trnd = () => (tseed = (tseed * 48271) % 2147483647) / 2147483647;
+const termPush = (t, cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; t.pre.appendChild(d); while (t.pre.childElementCount > 15) t.pre.firstChild.remove(); };
+terms.forEach((t) => { for (let k = 0; k < 13; k++) { const l = TERM_LINES[Math.floor(trnd() * TERM_LINES.length)]; termPush(t, l[0], l[1]); } });
+setInterval(() => {
+  if (ui.term === 'off') return;
+  for (let k = 0; k < (ui.term === 'front' ? 3 : 1); k++) {
+    const i = Math.floor(trnd() * 8); if (i === ASK_TERM && ui.ask) continue;
+    const l = TERM_LINES[Math.floor(trnd() * TERM_LINES.length)]; termPush(terms[i], l[0], l[1]);
+  }
+}, 240);
+
+/* ---------- 状态 ---------- */
+const S0 = {
+  cam: { x: 720, y: 450, z: -420, rx: 3, ry: 12, ox: 0, oy: 0, d: 0, e: '' }, focus: null, cap: 0, sum: 3,
+  term: 'front', ask: false, win: false, lit: -1,
+  comp: '', mention: false, typing: false, send: false, m1: 0, r1: false, hi: null,
+  tk12: null, tk13: null, tk11: 'in_progress', tk14: false, fresh: null,
+  d5: 0, drawer: null, pick: false, submitted: false,
+  w1: 'dormant', w1sub: '休眠',
+  dcomp: '', dtyping: false, c1: false, c2: false, flag: false,
+  road: false, prog: 60, checks: 0, stuck: false,
+  trace: 0, layers: false, night: false, clock: null, unread: 0, nev: 0, confirm: false,
+  cursor: { to: null, on: false, down: false, z: 2 },
+};
+const clone = (o) => JSON.parse(JSON.stringify(o));
+let ui = clone(S0);
+
+const CAPS = [null,
+  { pos: 'BL', t: ['agent 越来越能干，', '瓶颈转到了人这边'], s: '七八个终端同时在跑。那句「要不要继续？」，早就被刷出了屏幕。' },
+  { pos: 'L', t: ['Flagship：', '人与 agent 之间的界面'], s: '背后是一组分工的 agent，但你不用管理它们。' },
+  { pos: 'L', t: ['对项目说话，', '而不是对 agent 说话'], s: '只有一个输入框。交给谁，由分诊决定；想点名，再用 @。' },
+  { pos: 'TL', t: ['活都摆在看板上，', '人和 agent 用同一套名词'], s: '<span class="lg k-TK">TK 任务</span><span class="lg k-D">D 讨论</span><span class="lg k-P">P 阶段</span><span class="lg k-W">W 执行者</span><br>你看到的编号，就是 agent 嘴里说的编号。' },
+  { pos: 'L', t: ['提问是表单，', '不是一段话'], s: '通知安安静静地过去；只有提问会置顶，点两下就答完。' },
+  { pos: 'M', t: ['一眼看懂状态，', '不用读终端'], s: '谁在忙、忙哪个任务、忙了多久，左栏一行说完。' },
+  { pos: 'L', t: ['随时可以插手'], s: '在任务上留一句话。agent 回复之前，它不能提交合并。' },
+  { pos: 'R', t: ['方向由路线图管着'], s: '阶段做没做完，看退出标准。差一条，就补一个任务。' },
+  { pos: 'L', t: ['决定会留下来'], s: '回答一次，就写进需求文档、任务记录和 agent 的 memory。' },
+  { pos: 'L', t: ['你可以离开'], s: '活在继续；拿不准的高风险操作，会停下来等你。' },
+  { pos: 'L', t: ['人负责判断，', 'agent 负责执行，', 'Flagship 负责两者之间的<br>每一次交接'], s: 'Flagship · 人与 agent 之间的界面' },
+];
+
+/* ---------- 时间线（每步一组「延时, 状态修改」；终态 = 依次应用全部修改） ---------- */
+const C = (o) => (s) => { Object.assign(s.cam, { d: 1700, e: '' }, o); };
+const typeSeq = (key, flag, text, per, from = '') => {
+  const out = []; for (let i = 1; i <= text.length; i++) out.push([per, (s) => { s[key] = from + text.slice(0, i); s[flag] = true; }]);
+  return out;
+};
+const STEPS = [
+  /* 1 瓶颈在人 */ [
+    [60, (s) => { C({ x: 800, y: 470, z: -120, rx: -2, ry: -7, d: 11000, e: 'linear' })(s); s.term = 'front'; }],
+    [700, (s) => { s.cap = 1; }],
+    [4200, (s) => { s.ask = true; }],
+    [1600, C({ x: 850, y: 490, z: 140, rx: -1, ry: -3, ox: 210, oy: -90, d: 4200 })],
+    [4200, () => {}],
+  ],
+  /* 2 Flagship 登场 */ [
+    [0, (s) => { s.term = 'back'; s.cap = 0; C({ x: 720, y: 450, z: -330, rx: 0, ry: 0, ox: 300, oy: 20, d: 2300 })(s); }],
+    [450, (s) => { s.win = true; }],
+    [1500, (s) => { s.cap = 2; }],
+    [500, (s) => { s.lit = 0; }], [240, (s) => { s.lit = 1; }], [240, (s) => { s.lit = 2; }], [240, (s) => { s.lit = 3; }], [240, (s) => { s.lit = 4; }], [240, (s) => { s.lit = 5; }], [240, (s) => { s.lit = 6; }], [240, (s) => { s.lit = 7; }],
+    [420, (s) => { s.lit = -1; }],
+  ],
+  /* 3 对项目说话 */ [
+    [0, (s) => { C({ x: 710, y: 790, z: 700, rx: 9, ry: 0, ox: 300, oy: 220 })(s); s.focus = ['composer', 'timeline']; s.cap = 0; }],
+    [1000, (s) => { s.cap = 3; }],
+    [1100, (s) => { s.typing = true; }],
+    ...typeSeq('comp', 'typing', '做一份理念介绍 slides，', 85),
+    [350, (s) => { s.comp += '@'; s.mention = true; }],
+    [1500, (s) => { s.comp = s.comp.slice(0, -1); s.mention = false; }],
+    [350, () => {}],
+    ...typeSeq('comp', 'typing', '先给大纲', 110, '做一份理念介绍 slides，'),
+    [650, (s) => { s.send = true; }],
+    [180, (s) => { s.send = false; s.comp = ''; s.typing = false; s.m1 = 1; }],
+    [800, (s) => { s.m1 = 2; }],
+    [1100, (s) => { s.m1 = 3; }],
+  ],
+  /* 4 看板与同一套名词 */ [
+    [0, (s) => { C({ x: 1020, y: 440, z: 540, rx: 2, ry: -15, ox: 300, oy: 0 })(s); s.focus = ['tasks', 'timeline']; s.cap = 0; }],
+    [1000, (s) => { s.cap = 4; }],
+    [900, (s) => { s.tk12 = 'todo'; s.fresh = 'tk12'; }],
+    [1000, (s) => { s.r1 = true; }],
+    [1300, (s) => { s.hi = 'TK'; s.fresh = null; }], [1000, (s) => { s.hi = 'D'; }], [1000, (s) => { s.hi = 'P'; }], [1000, (s) => { s.hi = 'W'; }], [1100, (s) => { s.hi = null; }],
+  ],
+  /* 5 提问是表单 */ [
+    [0, (s) => { C({ x: 1230, y: 170, z: 800, rx: -4, ry: -14, ox: 330, oy: -60 })(s); s.focus = ['disc']; s.cap = 0; s.hi = null; }],
+    [1000, (s) => { s.cap = 5; }],
+    [700, (s) => { s.d5 = 1; s.fresh = 'd5'; }],
+    [1300, (s) => { s.cursor = { to: 'd5', on: true, down: false, z: 2 }; s.fresh = null; }],
+    [1000, (s) => { s.cursor.down = true; }],
+    [260, (s) => { s.cursor.down = false; s.drawer = 'd5'; s.focus = ['disc', 'drawer']; C({ x: 1040, y: 300, z: 560, rx: 0, ry: -7, ox: 250, oy: 0, d: 1900 })(s); }],
+    [2100, (s) => { s.cursor.to = 'optBr'; }],
+    [1000, (s) => { s.cursor.down = true; }],
+    [240, (s) => { s.cursor.down = false; s.pick = true; }],
+    [800, (s) => { s.cursor.to = 'dsubmit'; }],
+    [1000, (s) => { s.cursor.down = true; }],
+    [240, (s) => { s.cursor.down = false; s.submitted = true; s.d5 = 2; }],
+    [700, (s) => { s.cursor.on = false; }],
+  ],
+  /* 6 一眼看懂状态 */ [
+    [0, (s) => { s.drawer = null; s.cursor.on = false; s.cap = 0; C({ x: 340, y: 330, z: 680, rx: 0, ry: 19, ox: -360, oy: 0 })(s); s.focus = ['sidebar', 'tasks']; }],
+    [1000, (s) => { s.cap = 6; }],
+    [900, (s) => { s.w1 = 'busy'; s.w1sub = 'TK-12 · 刚开始 · context 6%'; s.tk12 = 'in_progress'; }],
+    [1200, (s) => { s.w1sub = 'TK-12 · 1 分钟 · context 11%'; }],
+    [900, (s) => { s.w1sub = 'TK-12 · 2 分钟 · context 15%'; }],
+    [900, (s) => { s.w1sub = 'TK-12 · 3 分钟 · context 18%'; }],
+    [1500, (s) => { s.tk12 = 'review'; }],
+    [1500, (s) => { s.tk12 = 'merged'; }],
+    [1500, (s) => { s.tk13 = 'in_progress'; s.fresh = 'tk13'; s.w1sub = 'TK-13 · 刚开始 · context 21%'; }],
+    [900, (s) => { s.fresh = null; }],
+  ],
+  /* 7 随时可以插手 */ [
+    [0, (s) => { s.cap = 0; s.drawer = 'tk13'; s.focus = ['drawer', 'tasks']; C({ x: 1040, y: 452, z: 350, rx: 0, ry: -5, ox: 260, oy: 0 })(s); }],
+    [1000, (s) => { s.cap = 7; }],
+    [1100, (s) => { s.dtyping = true; }],
+    ...typeSeq('dcomp', 'dtyping', '核心是人机界面', 120),
+    [600, (s) => { s.dcomp = ''; s.dtyping = false; s.c1 = true; s.flag = true; }],
+    [2600, (s) => { s.c2 = true; }],
+    [1000, (s) => { s.flag = false; }],
+  ],
+  /* 8 路线图 */ [
+    [0, (s) => { s.cap = 0; s.drawer = null; s.focus = ['roadmap']; C({ x: 880, y: 300, z: 470, rx: -17, ry: 5, ox: -250, oy: 60 })(s); }],
+    [500, (s) => { s.road = true; }],
+    [600, (s) => { s.cap = 8; }],
+    [2600, (s) => { s.prog = 80; }],
+    [1200, (s) => { s.checks = 1; }], [700, (s) => { s.checks = 2; }], [700, (s) => { s.checks = 3; }],
+    [1000, (s) => { s.stuck = true; }],
+    [1300, (s) => { s.tk14 = true; }],
+  ],
+  /* 9 决定会留下来 */ [
+    [0, (s) => { s.cap = 0; s.road = false; s.focus = null; s.layers = true; C({ x: 720, y: 450, z: -340, rx: 9, ry: -24, ox: 210, oy: 10 })(s); }],
+    [1000, (s) => { s.cap = 9; }],
+    [800, (s) => { s.trace = 1; }], [1300, (s) => { s.trace = 2; }], [1300, (s) => { s.trace = 3; }], [1300, (s) => { s.trace = 4; }],
+  ],
+  /* 10 你可以离开 */ [
+    [0, (s) => { s.cap = 0; s.layers = false; s.trace = 0; s.night = true; s.clock = '23:40'; C({ x: 720, y: 450, z: -640, rx: 5, ry: 9, ox: 270, oy: -10, d: 2600 })(s); }],
+    [1200, (s) => { s.cap = 10; }],
+    [1300, (s) => { s.clock = '01:15'; s.tk13 = 'review'; s.unread = 1; }],
+    [1200, (s) => { s.clock = '02:38'; s.tk13 = 'merged'; s.nev = 1; s.unread = 2; s.w1sub = 'TK-14 · 刚开始 · context 9%'; }],
+    [1200, (s) => { s.clock = '03:52'; s.tk11 = 'released'; s.tk12 = 'released'; s.nev = 2; s.unread = 3; }],
+    [1200, (s) => { s.clock = '04:30'; s.confirm = true; s.nev = 3; s.unread = 4; }],
+    [2400, (s) => { s.clock = '06:10'; s.unread = 5; }],
+    [1300, (s) => { s.clock = '08:30'; s.night = false; C({ x: 720, y: 450, z: -330, rx: 0, ry: 0, ox: 300, oy: 20, d: 2800 })(s); }],
+    [2800, () => {}],
+  ],
+  /* 11 总结 */ [
+    [0, (s) => { s.cap = 0; s.sum = 0; s.clock = null; C({ x: 720, y: 450, z: -430, rx: 3, ry: -22, ox: 270, oy: 10, d: 2000 })(s); s.cursor = { to: 'allow', on: true, down: false, z: 98 }; }],
+    [1500, (s) => { s.cursor.down = true; }],
+    [260, (s) => { s.cursor.down = false; s.confirm = false; s.unread = 0; }],
+    [500, (s) => { s.cursor.on = false; s.cap = 11; C({ x: 720, y: 450, z: -430, rx: 3, ry: 20, ox: 270, oy: 10, d: 9000, e: 'ease-in-out' })(s); }],
+    [700, (s) => { s.sum = 1; }], [1500, (s) => { s.sum = 2; }], [1500, (s) => { s.sum = 3; }],
+    [1500, (s) => { s.term = 'off'; }],
+    [3900, C({ x: 720, y: 450, z: -400, rx: 0, ry: 0, ox: 270, oy: 10, d: 2600 })],
+    [2600, () => {}],
+  ],
+];
+const FINALS = []; { const s = clone(S0); for (const st of STEPS) { for (const [, fn] of st) fn(s); FINALS.push(clone(s)); } }
+
+/* ---------- 渲染：状态 → DOM（幂等） ---------- */
+const TAGS = { todo: ['待派单', 'tag-neutral'], in_progress: ['执行中', 'tag-in_progress'], review: ['待合并', 'tag-review'], merged: ['待发布', 'tag-merged'], released: ['已发布', 'tag-released'] };
+const cls = (el, name, on) => el.classList.toggle(name, !!on);
+const setTag = (el, st) => { if (!st) return; const [text, c] = TAGS[st]; if (el.textContent !== text) { el.textContent = text; el.className = 'tag ' + c; if (inited) { el.classList.add('pulse'); } } };
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const fzs = [...document.querySelectorAll('.fz')];
+const litRows = [...document.querySelectorAll('[data-lit]')];
+let inited = false, capShown = -1, capTimer = 0;
+const winPos = (el) => { let x = 0, y = 0, e = el; while (e && e !== win) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; } return { x: x + el.offsetWidth / 2, y: y + el.offsetHeight / 2 }; };
+
+function render() {
+  const s = ui, c = s.cam;
+  cam.style.transitionDuration = c.d + 'ms';
+  cam.style.transitionTimingFunction = c.e || '';
+  const k = (2000 - c.z) / 2000; // 让 ox / oy 是屏幕上的像素偏移，不随推拉缩放
+  cam.style.transform = `translate3d(${c.ox * k}px,${c.oy * k}px,${c.z}px) rotateX(${c.rx}deg) rotateY(${c.ry}deg) translate3d(${-(c.x - 720)}px,${-(c.y - 450)}px,0)`;
+  for (const el of fzs) cls(el, 'dim', s.focus && !s.focus.includes(el.dataset.fz));
+  fit.dataset.hi = s.hi || '';
+  cls(fit, 'night', s.night);
+
+  // 终端
+  terms.forEach((t, i) => {
+    const f = TERM_FRONT[i];
+    t.el.style.transform = s.term === 'front'
+      ? `translate3d(${f[0]}px,${f[1]}px,${f[2]}px) rotateY(${f[3]}deg) rotateX(${f[4]}deg)`
+      : `translate3d(${(i - 3.5) * 500 - 300}px,${-900 + (i % 2) * 30}px,-1900px)`;
+    cls(t.el, 'back', s.term === 'back'); cls(t.el, 'off', s.term === 'off');
+    if (i === ASK_TERM) {
+      cls(t.el, 'asking', s.ask && s.term === 'front');
+      const has = t.pre.querySelector('.ask');
+      if (s.ask && !has) { termPush(t, 'hd', '● Bash(rm -rf build && yarn release)'); termPush(t, 'ask', '要不要继续？(y/n) '); } else if (!s.ask && has) { has.previousSibling.remove(); has.remove(); }
+    }
+  });
+
+  // 窗口与左栏
+  cls(win, 'away', !s.win);
+  litRows.forEach((el) => cls(el, 'lit', +el.dataset.lit === s.lit));
+  $('w1dot').className = 'dot ' + (s.w1 === 'busy' ? 'dot-busy' : 'dot-dormant');
+  cls($('w1'), 'hot', s.w1 === 'busy' && s.focus && s.focus.includes('sidebar'));
+  setText($('w1sub'), s.w1sub);
+  $('w2dot').className = 'dot ' + (s.tk11 === 'in_progress' ? 'dot-busy' : 'dot-idle');
+  setText($('w2sub'), s.tk11 === 'in_progress' ? 'TK-11 · 12 分钟 · context 34%' : 'sonnet · 空闲');
+  const ub = $('unread'); if (ub.textContent !== String(s.unread)) { ub.textContent = s.unread; if (inited && s.unread) { ub.classList.remove('bump'); void ub.offsetWidth; ub.classList.add('bump'); } }
+  cls(ub, 'on', s.unread > 0);
+
+  // 主入口
+  const cf = $('cfield');
+  const compHtml = s.comp || s.typing ? `${s.comp.replace(/@$/, '<span style="color:var(--accent)">@</span>')}<span class="caretbar"></span>` : '<span class="ph">发给 Aurora 的消息…（支持 Markdown，@ 指名会话，Enter 发送）</span>';
+  if (cf.innerHTML !== compHtml) cf.innerHTML = compHtml;
+  cls($('mention'), 'on', s.mention);
+  cls($('csend'), 'flash', s.send);
+  cls($('m1'), 'in', s.m1 >= 1);
+  const rb = $('m1route'); cls(rb, 'pending', s.m1 === 2); cls(rb, 'done', s.m1 === 3); setText(rb, s.m1 === 2 ? '分诊中…' : '→ architect');
+  cls($('r1'), 'in', s.r1);
+  cls($('n1'), 'in', s.nev >= 1); cls($('n2'), 'in', s.nev >= 2); cls($('n3'), 'in', s.nev >= 3);
+
+  // 右栏
+  for (const id of ['tk12', 'tk13', 'd5']) cls($(id), 'fresh', s.fresh === id);
+  cls($('tk12'), 'in', s.tk12); setTag($('tk12tag'), s.tk12); cls($('tk12who'), 'on', s.tk12 && s.tk12 !== 'todo');
+  cls($('tk12'), 'done', s.tk12 === 'released');
+  cls($('tk13'), 'in', s.tk13); setTag($('tk13tag'), s.tk13); cls($('tk13flag'), 'on', s.flag);
+  cls($('tk13'), 'active', s.drawer === 'tk13');
+  cls($('tk14'), 'in', s.tk14);
+  setTag($('tk11tag'), s.tk11); cls($('tk11'), 'done', s.tk11 === 'released');
+  setText($('tcount'), String(3 + (s.tk12 ? 1 : 0) + (s.tk13 ? 1 : 0) + (s.tk14 ? 1 : 0)));
+  const done = 3 + (s.tk12 === 'merged' || s.tk12 === 'released' ? 1 : 0) + (s.tk13 === 'merged' ? 1 : 0), total = 5 + (s.tk14 ? 1 : 0);
+  setText($('rlinkn'), `${done}/${total}`); setText($('pcount'), `${s.prog > 60 ? 4 : 3}/${total}`);
+  cls($('d5'), 'in', s.d5 >= 1); cls($('d5'), 'attention', s.d5 === 1); cls($('d5'), 'active', s.drawer === 'd5');
+  $('d5dot').style.display = s.d5 === 1 && s.drawer !== 'd5' ? '' : 'none';
+  const dt = $('d5tag'); setText(dt, s.d5 === 2 ? '已回答' : '等待回答'); dt.className = 'tag ' + (s.d5 === 2 ? 'tag-answered' : 'tag-needs');
+  $('d5tagn').style.display = s.d5 === 2 ? 'none' : '';
+  const dt2 = $('d5tag2'); setText(dt2, s.d5 === 2 ? '已回答' : '等待回答'); dt2.className = 'tag ' + (s.d5 === 2 ? 'tag-answered' : 'tag-needs');
+  setText($('dcount'), String(2 + (s.d5 ? 1 : 0))); cls($('dbadge'), 'on', s.d5 === 1);
+
+  // 详情面板
+  const dr = $('drawer'); cls(dr, 'on', s.drawer);
+  if (s.drawer) dr.querySelectorAll('[data-pane]').forEach((p) => { p.style.display = p.dataset.pane === s.drawer ? 'flex' : 'none'; });
+  cls($('optA'), 'sel', !s.pick); cls($('optB'), 'sel', s.pick);
+  cls($('dform'), 'gone', s.submitted); cls($('dsum'), 'on', s.submitted);
+  const df = $('dfield'); cls(df, 'focus', s.dtyping);
+  const dHtml = s.dcomp || s.dtyping ? `${s.dcomp}<span class="caretbar"></span>` : '<span class="ph">给负责人留言…（Enter 发送）</span>';
+  if (df.innerHTML !== dHtml) df.innerHTML = dHtml;
+  cls($('c1'), 'in', s.c1); cls($('c2'), 'in', s.c2); cls($('warn'), 'on', s.flag);
+
+  // Roadmap
+  cls($('road'), 'on', s.road);
+  $('rfill').style.width = s.prog + '%'; $('rnow').style.left = s.prog + '%'; $('pbar').style.width = s.prog + '%';
+  document.querySelectorAll('.exit').forEach((el) => { const n = +el.dataset.ex; cls(el, 'ok', n <= s.checks); cls(el, 'stuck', n === 4 && s.stuck); });
+  cls($('newtask'), 'on', s.tk14);
+  cls($('rlink'), 'active', s.road);
+
+  // 留痕、昼夜、确认框
+  cls($('trace'), 'on', s.layers);
+  document.querySelectorAll('.tcard').forEach((el) => cls(el, 'on', +el.dataset.t <= s.trace));
+  document.querySelectorAll('#trace path').forEach((el, i) => cls(el, 'on', s.trace >= i + 2));
+  cls($('d5'), 'active', s.drawer === 'd5' || s.trace >= 1);
+  const ck = $('clock'); cls(ck, 'on', s.clock); if (s.clock) setText(ck.lastElementChild, s.clock);
+  cls($('confirm'), 'on', s.confirm);
+
+  // 鼠标
+  const cu = $('cursor'), cs = s.cursor; cls(cu, 'on', cs.on); cls(cu, 'down', cs.down);
+  if (cs.to) { const p = winPos($(cs.to)); cu.style.transform = `translate3d(${p.x}px,${p.y}px,${cs.z}px)`; }
+
+  // 字幕
+  if (s.cap !== capShown) {
+    capShown = s.cap; clearTimeout(capTimer); cap.classList.remove('on');
+    if (s.cap) capTimer = setTimeout(() => {
+      const d = CAPS[capShown]; if (!d) return;
+      cap.dataset.pos = d.pos; cap.dataset.n = capShown;
+      cap.querySelector('.no').textContent = String(capShown).padStart(2, '0') + ' / ' + TOTAL;
+      cap.querySelector('h1').innerHTML = d.t.map((l) => `<span>${l}</span>`).join('');
+      cap.querySelector('p').innerHTML = d.s;
+      void cap.offsetWidth; cap.classList.add('on'); renderSum();
+    }, inited ? 380 : 0);
+  }
+  renderSum();
+  inited = true;
+}
+function renderSum() {
+  const spans = cap.querySelectorAll('h1 span');
+  spans.forEach((el, i) => cls(el, 'on', capShown !== 11 || i < ui.sum));
+  cap.querySelector('p').style.opacity = capShown !== 11 || ui.sum >= 3 ? 1 : 0;
+  cap.querySelector('p').style.transition = 'opacity .8s ease';
+}
+
+/* ---------- 播放控制 ---------- */
+let cur = -1, timers = [], playing = false, auto = false, autoTimer = 0;
+const DWELL = 4200;
+const clearAll = () => { timers.forEach(clearTimeout); timers = []; clearTimeout(autoTimer); playing = false; };
+function hud() { $('prog').textContent = `${cur + 1} / ${TOTAL}`; $('bar').style.width = `${((cur + 1) / TOTAL) * 100}%`; cls(fit, 'auto', auto); }
+function settled() { playing = false; if (auto) { if (cur < TOTAL - 1) autoTimer = setTimeout(() => play(cur + 1), DWELL); else { auto = false; hud(); } } }
+/** 从上一步的终态开始，按时间线播放第 n 步 */
+function play(n) {
+  clearAll(); cur = n; ui = clone(n > 0 ? FINALS[n - 1] : S0); render(); hud(); playing = true;
+  let t = 0; const st = STEPS[n];
+  st.forEach(([dt, fn], i) => { t += dt; timers.push(setTimeout(() => { fn(ui); render(); if (i === st.length - 1) settled(); }, t)); });
+}
+/** 直接显示第 n 步的终态（回退、跳过动画时用） */
+function jump(n) { clearAll(); cur = n; ui = clone(FINALS[n]); ui.cam.d = 1400; ui.cam.e = ''; render(); hud(); settled(); }
+function next() { if (playing) return jump(cur); if (cur < TOTAL - 1) play(cur + 1); }
+function prev() { if (cur > 0) jump(cur - 1); else play(0); }
+function toggleAuto() { auto = !auto; clearTimeout(autoTimer); hud(); if (auto && !playing) { if (cur < TOTAL - 1) autoTimer = setTimeout(() => play(cur + 1), 900); else play(0); } }
+
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (k === 'ArrowRight' || k === ' ' || k === 'PageDown' || k === 'Enter') { e.preventDefault(); next(); }
+  else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'Backspace') { e.preventDefault(); prev(); }
+  else if (k === 'a' || k === 'A') { e.preventDefault(); toggleAuto(); }
+  else if (k === 'Home') { e.preventDefault(); play(0); }
+});
+$('bnext').addEventListener('click', next); $('bprev').addEventListener('click', prev); $('bauto').addEventListener('click', toggleAuto);
+addEventListener('pointerdown', () => { try { window.focus(); } catch (_) { /* 沙箱里可能不允许 */ } });
+try { window.focus(); } catch (_) { /* 同上 */ }
+
+window.__demo = { play, jump, next, prev, toggleAuto, get step() { return cur + 1; }, get playing() { return playing; } };
+const h = parseInt((location.hash || '').slice(1), 10);
+render();
+requestAnimationFrame(() => requestAnimationFrame(() => { if (h >= 1 && h <= TOTAL) jump(h - 1); else play(0); }));
+})();
+</script>
+</body>
+</html>
