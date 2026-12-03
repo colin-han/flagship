@@ -16,6 +16,10 @@ export const IPC = {
   openOverviewWindow: 'flagship:openOverviewWindow',
   openNewProjectWindow: 'flagship:openNewProjectWindow',
   setProjectArchived: 'flagship:setProjectArchived',
+  archivePreview: 'flagship:archivePreview',
+  archiveInfo: 'flagship:archiveInfo',
+  archiveProject: 'flagship:archiveProject',
+  unarchiveProject: 'flagship:unarchiveProject',
   deleteProject: 'flagship:deleteProject',
   getSessions: 'flagship:getSessions',
   sessionAction: 'flagship:sessionAction',
@@ -191,6 +195,8 @@ export const IPC_PUSH = {
   projectClosed: 'flagship:push:projectClosed',
   /** 项目列表变化（关闭 / 归档 / 删除，TK-209）：各窗口重新拉取项目列表 */
   projectsChanged: 'flagship:push:projectsChanged',
+  /** 项目归档 / 恢复的进度（D-69）：阶段 + 当前项 */
+  archiveProgress: 'flagship:push:archiveProgress',
   /** 跨项目总览（TK-211）有变化：界面重新取快照 */
   overviewChanged: 'flagship:push:overviewChanged',
   /** 手机远程（TK-267）状态变化：设置页刷新 */

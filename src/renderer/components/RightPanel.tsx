@@ -9,7 +9,7 @@ import { ArtifactList } from './ArtifactViews'
 import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
 import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
-import { displayStatus, formatMergedAt, formatNotBefore, shortCommit } from '../taskDisplay'
+import { displayStatus, formatNotBefore, shortCommit, taskTimeOf } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { dependencyLabel, dependencyState } from '@shared/dependencies'
 import { useNow } from '../useNow'
@@ -149,17 +149,20 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
   const waitReason = waitReasonOf(t, waits, allTasks, now, phases)
   const status = mainStatusOf(t, shown, now, hasRelease)
   const executor = executorOf(t, useNameBook())
+  const runMode = useStore((s) => s.settings?.settings.runMode)
   const depText = !dep || t.status === 'blocked' ? undefined : t.status === 'todo' ? (dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`) : ''
+  // 待发布 / 已完成的时间固定显示（TK-379），不进 chip 折叠
+  const time = taskTimeOf(t, new Date(now))
   const chips = foldChips(
     secondaryChips({
       unread,
       wait: waitReason ? { text: shortWait(waitReason), title: waitReason } : undefined,
-      req: isTaskDone(t) ? undefined : requirementBadge(t),
+      req: isTaskDone(t) ? undefined : requirementBadge(t, runMode),
       dep: depText === undefined || waitReason ? undefined : { text: depText, title: dependencyLabel(t, allTasks) ?? '', waiting: dep ? !dep.satisfied : false },
       schedule: badge ?? null,
       notBefore: t.status === 'todo' && t.pausedReason && t.notBefore ? { text: `${formatNotBefore(t.notBefore)} 后`, title: `已暂停：${t.pausedReason}（${formatNotBefore(t.notBefore)} 之前不派）` } : undefined,
       rejection: showsRejection(t) && t.lastRejection ? REJECTION_LABEL[t.lastRejection.reason] : undefined,
-      merge: pendingRelease ? { text: `${t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit)} ${formatMergedAt(t.mergedAt ?? t.updatedAt)}`.trim(), title: t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : (t.mergeCommit ?? '') } : undefined,
+      merge: pendingRelease ? { text: t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit), title: t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : (t.mergeCommit ?? '') } : undefined,
       phase: showPhase ? t.phase : undefined
     })
   )
@@ -181,6 +184,11 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
           {status.kind === 'blocked' ? '⏸ ' : ''}
           {status.label}
         </span>
+        {time ? (
+          <span className="task-time mono" title={time.title} data-testid="task-time">
+            {time.text}
+          </span>
+        ) : null}
         {executor ? (
           <span className="task-executor mono" title={executor.title} data-testid="task-executor">
             {executor.text}

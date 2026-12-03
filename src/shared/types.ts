@@ -541,6 +541,10 @@ export interface AppSettings {
   terminalAttach?: { idleMin?: number; maxResident?: number }
   /** 任务派单（D-32）：maxConcurrent = 同时执行任务数上限（缺省 = worker 数） */
   dispatch?: { maxConcurrent?: number }
+  /** 运行模式（TK-365，全局）：决定各档位 worker 可接的任务级别；缺省 = default（H 1–2、M 2–4、L 4–5）；poor = 省成本，efficiency = 效率 */
+  runMode?: 'default' | 'poor' | 'efficiency'
+  /** 项目归档压缩包目录（D-69，绝对路径）；缺省 = `<数据目录>/archives/` */
+  archiveDir?: string
   /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */
   costPrices?: Record<string, ModelPrice>
   /** 提示词落后的会话空闲时自动重启（默认 true）；关闭后保留"需重启"提示与手动重启入口 */

@@ -3,6 +3,7 @@ import { AgentGrantList } from './AgentConfirmDialog'
 import type { SettingEffect, SettingsView } from '@shared/ipc'
 import { usesGlmModels, withGlmContextWindows } from '@shared/glmProfile'
 import type { CustomModelProvider, ExecStatsView, SettingsPatch } from '@shared/types'
+import { RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode } from '@shared/dispatchRules'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
@@ -353,6 +354,17 @@ export function SettingsPanel(): React.JSX.Element {
           </SectionBlock>
 
           <SectionBlock on={sections} id="tasks">
+            {show('runMode') ? (
+              <Field id="runMode" effect={eff('runMode')} extra={RUN_MODE_HINT[form.runMode]}>
+                <select value={form.runMode} onChange={(e) => patchForm({ runMode: e.target.value as RunMode })} data-testid="settings-run-mode">
+                  {RUN_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {RUN_MODE_LABEL[m]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : null}
             {show('taskReviewIntervalMin') ? (
               <Field id="taskReviewIntervalMin" effect={eff('taskReviewIntervalMin')} error={errors['taskReviewIntervalMin']} extra={blank(d.taskReviewIntervalMin)}>
                 <input value={form.taskReviewIntervalMin} onChange={(e) => patchForm({ taskReviewIntervalMin: e.target.value })} inputMode="numeric" placeholder={String(d.taskReviewIntervalMin)} />
@@ -435,6 +447,25 @@ export function SettingsPanel(): React.JSX.Element {
             {show('gitAutoFetchMin') ? (
               <Field id="gitAutoFetchMin" effect={eff('gitAutoFetchMin')} error={errors['gitAutoFetchMin']} extra={blank(d.gitAutoFetchMin)}>
                 <input value={form.gitAutoFetchMin} onChange={(e) => patchForm({ gitAutoFetchMin: e.target.value })} inputMode="numeric" placeholder={String(d.gitAutoFetchMin)} />
+              </Field>
+            ) : null}
+            {show('archiveDir') ? (
+              <Field id="archiveDir" effect={eff('archiveDir')} error={errors['archiveDir']}>
+                <div className="row">
+                  <input value={form.archiveDir} onChange={(e) => patchForm({ archiveDir: e.target.value })} placeholder="默认：<数据目录>/archives/" data-testid="archive-dir-input" />
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid="archive-dir-pick"
+                    onClick={() =>
+                      void window.flagship.pickDirectory().then((dir) => {
+                        if (dir !== undefined) patchForm({ archiveDir: dir })
+                      })
+                    }
+                  >
+                    选择…
+                  </button>
+                </div>
               </Field>
             ) : null}
             {show('execStats') ? <ExecStats /> : null}

@@ -15,9 +15,9 @@
 | `plan` | architect |
 | `triage` | triage、task-manager |
 | `reviewer` | reviewer |
-| `worker-high` | H 档 worker（可做 1–2 级任务） |
-| `worker-middle` | M 档 worker（可做 2–4 级） |
-| `worker-low` | L 档 worker（可做 4–5 级） |
+| `worker-high` | H 档 worker（可做级别随运行模式变化，见 dispatch.md「运行模式」） |
+| `worker-middle` | M 档 worker（同上） |
+| `worker-low` | L 档 worker（同上） |
 
 **不新增 Monitor 专用槽位**（D-51 q4 补充）：Monitor 会话从上述 6 个槽位中选择绑定（一般为 `triage` 或 `plan`），或写死模型。
 

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { AppController, type WindowHost } from '../../src/main/appController'
@@ -31,9 +31,9 @@ const project = (slug: string): ProjectConfig => ({
   goal: 'g',
   worktreeRoot: '/wt',
   // 全部在主仓库运行，避免触发 worktree 逻辑；角色须是提示词模板支持的内置角色。
-  // 固定的 5 个会话（与默认新项目的 4 个 worker 无关，用例按需自己 addWorker）
+  // 固定的 5 个会话（与默认新项目的 5 个 worker 无关，用例按需自己 addWorker）
   sessions: defaultSessions()
-    .filter((s) => !['worker-2', 'worker-3', 'worker-4'].includes(s.role))
+    .filter((s) => !['worker-2', 'worker-3', 'worker-4', 'worker-5'].includes(s.role))
     .map((s) => ({ ...s, model: s.role === 'worker-1' ? 'sonnet' : s.model, cwd: 'repo' as const }))
 })
 const ROLES = ['triage', 'architect', 'worker-1', 'reviewer', 'task-manager']
@@ -194,6 +194,35 @@ async function seedProject(slug: string): Promise<void> {
     ROLES.map((role) => [paths.sessionName(slug, role), { cwd: '/repo', token: `tok-${slug}-${role}` }])
   )
   await writeFile(join(dir, 'sessions.json'), JSON.stringify(records))
+}
+
+/** 归档 I/O 的纯 fs 实现（D-69）：不起 tar / du 进程；"压缩包"是一个记录全部文件内容的 JSON。 */
+function fakeArchiveIo(): NonNullable<ConstructorParameters<typeof AppController>[0]['archiveIo']> {
+  const walk = async (dir: string, base = dir): Promise<Record<string, string>> => {
+    const out: Record<string, string> = {}
+    for (const d of await readdir(dir, { withFileTypes: true })) {
+      if (d.name.endsWith('.lock')) continue
+      const p = join(dir, d.name)
+      if (d.isDirectory()) Object.assign(out, await walk(p, base))
+      else out[`./${p.slice(base.length + 1)}`] = await readFile(p, 'utf8')
+    }
+    return out
+  }
+  return {
+    dirBytes: async () => 1024,
+    freeBytes: async () => 1024 ** 4,
+    tar: {
+      create: async (src, out) => writeFile(out, JSON.stringify(await walk(src))),
+      list: async (file) => Object.keys(JSON.parse(await readFile(file, 'utf8')) as Record<string, string>),
+      extract: async (file, dest) => {
+        for (const [rel, text] of Object.entries(JSON.parse(await readFile(file, 'utf8')) as Record<string, string>)) {
+          const p = join(dest, rel)
+          await mkdir(dirname(p), { recursive: true })
+          await writeFile(p, text)
+        }
+      }
+    }
+  }
 }
 
 const stateFile = (): string => join(paths.dataDir, 'state.json')
@@ -637,6 +666,21 @@ describe('阻止系统空闲休眠（TK-98）', () => {
     expect(controller.getSleepGuard()).toMatchObject({ active: false, count: 1 })
     await controller.updateSettings({ preventIdleSleep: null }) // 恢复默认（开启）
     await vi.waitFor(() => expect(b.calls).toEqual(['start:prevent-app-suspension']), { timeout: 10_000 })
+  })
+
+  it('运行模式切换（TK-365）：写入 settings、向已打开项目的时间线记一条事件；设成相同值不重复记', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateSettings({ runMode: 'poor' })
+    expect(controller.deps.settings.runMode).toBe('poor')
+    await controller.updateSettings({ runMode: 'poor' })
+    const events = await controller.listEvents(1)
+    const modes = events.filter((e) => e.text.startsWith('运行模式：'))
+    expect(modes).toHaveLength(1)
+    expect(modes[0]?.text).toContain('默认 → 贫穷')
+    expect(modes[0]?.text).toContain('H 1 级、M 2–3 级、L 4–5 级')
+    await controller.updateSettings({ runMode: null })
+    expect(controller.deps.settings.runMode).toBeUndefined()
+    expect((await controller.listEvents(1)).filter((e) => e.text.startsWith('运行模式：'))).toHaveLength(2)
   })
 
   it('被释放且 notBefore 在阈值之后的任务不计入未完成（暂停任务在 controller 加载前写好，避免中间状态）', async () => {
@@ -1950,18 +1994,41 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
   })
 
-  it('归档：先关闭再标记 archived；取消归档清除标记；打开已归档项目即取消归档', async () => {
+  it('归档（D-69）：先关闭、打包数据目录后只留 project.json + archive.json；恢复还原数据并清标记；打开已归档项目即恢复', async () => {
+    controller.dispose()
+    controller = makeController({ archiveIo: fakeArchiveIo() })
     await controller.openProject(1, 'alpha')
+    const progress: string[] = []
     expect(await controller.setProjectArchived(1, 'alpha', true)).toEqual({ ok: true, failed: [] })
+    for (const b of broadcasts) if (b.channel === IPC_PUSH.archiveProgress) progress.push((b.args[0] as { phase: string }).phase)
+    expect(progress).toEqual(expect.arrayContaining(['closing', 'packing', 'verifying', 'cleaning', 'done']))
     expect(stopped).toHaveLength(ROLES.length)
     expect(await controller.getCurrentProject(1)).toBeNull()
     expect((await new ProjectStore(paths).get('alpha'))?.archived).toBe(true)
-    await controller.setProjectArchived(1, 'alpha', false)
+    expect((await readdir(paths.projectDir('alpha'))).filter((f) => !f.endsWith('.lock')).sort()).toEqual(['archive.json', 'project.json'])
+    const info = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'archive.json'), 'utf8')) as { archivePath: string }
+    expect(info.archivePath.startsWith(join(paths.dataDir, 'archives'))).toBe(true)
+    await expect(controller.archivePreview('alpha')).rejects.toThrow('已经归档')
+
+    const u = await controller.unarchiveProject('alpha')
+    expect(u.restoredArchivePath).toContain('.restored.tar.gz')
     expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
+    expect(existsSync(join(paths.projectDir('alpha'), 'sessions.json'))).toBe(true)
+    expect(existsSync(join(paths.projectDir('alpha'), 'archive.json'))).toBe(false)
+
     await controller.setProjectArchived(1, 'alpha', true)
     await controller.openProject(1, 'alpha')
     expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
     expect((await controller.getCurrentProject(1))?.archived).toBeUndefined()
+    const events = await controller.listEvents(1)
+    expect(events.some((e) => e.text.startsWith('项目已从归档恢复'))).toBe(true)
+  })
+
+  it('旧式归档（没有 archive.json）：取消归档只清标记', async () => {
+    await new ProjectStore(paths).update('alpha', (c) => ({ ...c, archived: true }))
+    await controller.setProjectArchived(1, 'alpha', false)
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
+    expect(existsSync(join(paths.projectDir('alpha'), 'sessions.json'))).toBe(true)
   })
 
   it('删除：名称不一致拒绝；一致时关闭项目并只删除该项目的数据目录', async () => {

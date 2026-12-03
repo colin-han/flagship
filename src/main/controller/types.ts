@@ -1,4 +1,5 @@
 import type { ArtifactService } from '../artifacts/artifactService'
+import type { ArchiveOps } from '../git/projectArchive'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
@@ -128,6 +129,8 @@ export interface ReleaseDeps {
 }
 
 export interface AppControllerDeps {
+  /** 项目归档的 I/O（D-69）：打包、目录大小、剩余空间；缺省用系统 tar / du / statfs（测试注入纯 fs 实现） */
+  archiveIo?: Pick<ArchiveOps, 'tar' | 'dirBytes' | 'freeBytes'>
   /** 密钥加密（Electron safeStorage）；缺省 = 不可用，设置页无法保存密钥（测试注入假实现） */
   secretCipher?: SecretCipher
   /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */

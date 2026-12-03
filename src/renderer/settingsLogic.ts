@@ -2,6 +2,7 @@ import type { ConnectionResult, SettingsView } from '@shared/ipc'
 import type { ModelPrice } from '@shared/cost'
 import type { CustomModelProvider, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { isEnvName, maskEnvLine, splitEnvAssignment } from '@shared/envNames'
+import { DEFAULT_RUN_MODE, type RunMode } from '@shared/dispatchRules'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
 export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'enabled'>; label: string; unit: string }> = [
@@ -33,10 +34,14 @@ export interface SettingsForm {
   /** 会话中禁用的插件，一行一个 */
   disabledPlugins: string
   preventIdleSleep: boolean
+  /** 运行模式（TK-365） */
+  runMode: RunMode
   sleepGuardNotBeforeHours: string
   selfProject: string
   releaseBranch: string
   claudePath: string
+  /** 项目归档压缩包目录（D-69）；空 = 默认 <数据目录>/archives/ */
+  archiveDir: string
   mcpPort: string
   defaultModel: string
   taskReviewIntervalMin: string
@@ -57,10 +62,12 @@ export function formOf(view: SettingsView): SettingsForm {
     backgroundStatusLine: s.backgroundStatusLine ?? false,
     disabledPlugins: disabledSessionPlugins(s.disabledSessionPlugins).join('\n'),
     preventIdleSleep: s.preventIdleSleep ?? true,
+    runMode: s.runMode ?? DEFAULT_RUN_MODE,
     sleepGuardNotBeforeHours: s.sleepGuardNotBeforeHours === undefined ? '' : String(s.sleepGuardNotBeforeHours),
     selfProject: s.selfProject ?? '',
     releaseBranch: s.releaseBranch ?? '',
     claudePath: s.claudePath ?? '',
+    archiveDir: s.archiveDir ?? '',
     mcpPort: s.mcpPort === undefined ? '' : String(s.mcpPort),
     defaultModel: s.defaultModel ?? '',
     taskReviewIntervalMin: s.taskReviewIntervalMin === undefined ? '' : String(s.taskReviewIntervalMin),
@@ -108,9 +115,10 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   const plugins = [...new Set(f.disabledPlugins.split('\n').map((l) => l.trim()).filter((l) => l !== ''))]
   const badPlugin = plugins.find((p) => !PLUGIN_ID_RE.test(p))
   if (badPlugin !== undefined) errors['disabledPlugins'] = `插件名 ${badPlugin} 不合法，应为 name@marketplace`
+  if (f.archiveDir.trim() !== '' && !f.archiveDir.trim().startsWith('/') && !/^[A-Za-z]:[\\/]/.test(f.archiveDir.trim())) errors['archiveDir'] = '归档目录必须是绝对路径'
   if (Object.keys(errors).length > 0) return { patch: {}, errors }
 
-  const text = (key: 'selfProject' | 'claudePath' | 'defaultModel', v: string): void => {
+  const text = (key: 'selfProject' | 'claudePath' | 'defaultModel' | 'archiveDir', v: string): void => {
     const next = v.trim() === '' ? undefined : v.trim()
     if (next !== cur[key]) patch[key] = next ?? null
   }
@@ -119,6 +127,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.hotUpdate !== (cur.hotUpdate ?? true)) patch.hotUpdate = f.hotUpdate === true ? null : false
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
+  if (f.runMode !== (cur.runMode ?? DEFAULT_RUN_MODE)) patch.runMode = f.runMode === DEFAULT_RUN_MODE ? null : f.runMode
   if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null
   if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null
   if (JSON.stringify(plugins) !== JSON.stringify(disabledSessionPlugins(cur.disabledSessionPlugins))) {
@@ -126,6 +135,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   }
   text('selfProject', f.selfProject)
   text('claudePath', f.claudePath)
+  text('archiveDir', f.archiveDir)
   text('defaultModel', f.defaultModel)
   if (mcpPort !== cur.mcpPort) patch.mcpPort = mcpPort ?? null
   if (review !== cur.taskReviewIntervalMin) patch.taskReviewIntervalMin = review ?? null

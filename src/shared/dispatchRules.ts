@@ -15,14 +15,37 @@ export const LEVELS: readonly TaskLevel[] = [1, 2, 3, 4, 5]
 /** 档位的展示顺序（高 → 低）。 */
 export const TIERS: readonly WorkerTier[] = ['H', 'M', 'L']
 export const TIER_LABEL: Record<WorkerTier, string> = { H: 'H', M: 'M', L: 'L' }
-/** 各档位可做的级别（硬边界，不向上 / 向下借用）。 */
-export const TIER_LEVELS: Record<WorkerTier, readonly TaskLevel[]> = { H: [1, 2], M: [2, 3, 4], L: [4, 5] }
-/** 级别的参考含义（提示词 / 界面共用）。 */
-/** 档位可做级别的简写，如 H → `1–2`、M → `2–4`。 */
-export const tierLevelsText = (tier: WorkerTier): string => {
-  const ls = TIER_LEVELS[tier]
-  return `${ls[0]}–${ls[ls.length - 1]}`
+/**
+ * 运行模式（TK-365，应用级全局设置）：决定各档位可接的任务级别。
+ * - default（默认）：H 1–2、M 2–4、L 4–5（D-40 原规则）；
+ * - poor（贫穷 / 省成本）：H 1、M 2–3、L 4–5；
+ * - efficiency（效率）：H 1–2、M 2–5、L 4–5。
+ */
+export type RunMode = 'default' | 'poor' | 'efficiency'
+export const RUN_MODES: readonly RunMode[] = ['default', 'poor', 'efficiency']
+export const DEFAULT_RUN_MODE: RunMode = 'default'
+export const RUN_MODE_LABEL: Record<RunMode, string> = { default: '默认', poor: '贫穷', efficiency: '效率' }
+export const RUN_MODE_HINT: Record<RunMode, string> = {
+  default: '原规则：H 做 1–2 级、M 做 2–4 级、L 做 4–5 级',
+  poor: '省成本：H 只做 1 级、M 做 2–3 级、L 做 4–5 级（贵模型只接最难的活）',
+  efficiency: '效率：H 做 1–2 级、M 做 2–5 级、L 做 4–5 级（M 多接 5 级，干活的人更多）'
 }
+export const isRunMode = (v: unknown): v is RunMode => v === 'default' || v === 'poor' || v === 'efficiency'
+/** 各模式下各档位可做的级别（硬边界，不向上 / 向下借用）。 */
+export const MODE_TIER_LEVELS: Record<RunMode, Record<WorkerTier, readonly TaskLevel[]>> = {
+  default: { H: [1, 2], M: [2, 3, 4], L: [4, 5] },
+  poor: { H: [1], M: [2, 3], L: [4, 5] },
+  efficiency: { H: [1, 2], M: [2, 3, 4, 5], L: [4, 5] }
+}
+/** 档位在指定模式下可做的级别。 */
+export const tierLevels = (tier: WorkerTier, mode: RunMode = DEFAULT_RUN_MODE): readonly TaskLevel[] => MODE_TIER_LEVELS[mode][tier]
+/** 档位可做级别的简写，如默认模式 H → `1–2`、贫穷模式 H → `1`。 */
+export const tierLevelsText = (tier: WorkerTier, mode: RunMode = DEFAULT_RUN_MODE): string => {
+  const ls = tierLevels(tier, mode)
+  return ls.length === 1 ? String(ls[0]) : `${ls[0]}–${ls[ls.length - 1]}`
+}
+/** 三个档位的可做级别对照（「H 1–2 级、M 2–4 级、L 4–5 级」）。 */
+export const modeRangesText = (mode: RunMode = DEFAULT_RUN_MODE): string => TIERS.map((t) => `${t} ${tierLevelsText(t, mode)} 级`).join('、')
 
 export const LEVEL_HINT: Record<TaskLevel, string> = {
   1: '跨模块、需要设计、有不确定性',
@@ -40,9 +63,9 @@ export const AFFINITY_WAIT_MS = 15 * 60_000
 export const isTaskLevel = (v: unknown): v is TaskLevel => typeof v === 'number' && (LEVELS as readonly number[]).includes(v)
 export const isWorkerTier = (v: unknown): v is WorkerTier => v === 'H' || v === 'M' || v === 'L'
 /** 档位能否做该级别。 */
-export const canDo = (tier: WorkerTier, level: TaskLevel): boolean => TIER_LEVELS[tier].includes(level)
+export const canDo = (tier: WorkerTier, level: TaskLevel, mode: RunMode = DEFAULT_RUN_MODE): boolean => tierLevels(tier, mode).includes(level)
 /** 能做该级别的档位（高 → 低）。 */
-export const tiersFor = (level: TaskLevel): WorkerTier[] => TIERS.filter((t) => canDo(t, level))
+export const tiersFor = (level: TaskLevel, mode: RunMode = DEFAULT_RUN_MODE): WorkerTier[] => TIERS.filter((t) => canDo(t, level, mode))
 /** 任务的级别（缺省 3）。 */
 export const levelOf = (t: Pick<Task, 'level'>): TaskLevel => (isTaskLevel(t.level) ? t.level : DEFAULT_LEVEL)
 /** 任务级别一句话（「3 级」）。 */
@@ -178,6 +201,8 @@ export interface DispatchInput {
   workers: readonly DispatchWorkerState[]
   /** 同时执行任务数上限；缺省 = worker 数 */
   maxConcurrent?: number
+  /** 运行模式（TK-365）：决定各档位能做的级别；缺省 = 默认模式 */
+  mode?: RunMode
 }
 
 export interface Assignment {
@@ -208,18 +233,18 @@ export function notReadyReason(t: Task, all: readonly Task[], now: number, phase
 }
 
 /** 「需要 H 档（1 级）」/「需要 H 或 M 档（2 级）」 */
-const needText = (level: TaskLevel): string => `需要 ${tiersFor(level).join(' 或 ')} 档（${level} 级）`
+const needText = (level: TaskLevel, mode: RunMode): string => `需要 ${tiersFor(level, mode).join(' 或 ')} 档（${level} 级）`
 
 /** 派不出去的任务的等待原因（没有能做该级别的空闲 worker 时）。 */
-function capacityReason(level: TaskLevel, workers: readonly DispatchWorkerState[], disabled: readonly DispatchWorkerState[]): string {
-  const fit = workers.filter((w) => canDo(w.tier, level))
+function capacityReason(level: TaskLevel, mode: RunMode, workers: readonly DispatchWorkerState[], disabled: readonly DispatchWorkerState[]): string {
+  const fit = workers.filter((w) => canDo(w.tier, level, mode))
   if (fit.length === 0) {
-    if (disabled.some((w) => canDo(w.tier, level))) return '够格的 worker 都已禁用'
-    return `${needText(level)}，没有 ${tiersFor(level).join(' / ')} 档 worker`
+    if (disabled.some((w) => canDo(w.tier, level, mode))) return '够格的 worker 都已禁用'
+    return `${needText(level, mode)}，没有 ${tiersFor(level, mode).join(' / ')} 档 worker`
   }
   const limited = fit.find((w) => w.limited)
   if (limited && fit.every((w) => w.limited)) return limited.limited as string
-  return `${needText(level)}，${tiersFor(level).join(' / ')} 都在忙`
+  return `${needText(level, mode)}，${tiersFor(level, mode).join(' / ')} 都在忙`
 }
 
 /**
@@ -230,6 +255,7 @@ function capacityReason(level: TaskLevel, workers: readonly DispatchWorkerState[
  */
 export function planDispatch(input: DispatchInput): DispatchPlan {
   const { now, tasks, phases } = input
+  const mode = input.mode ?? DEFAULT_RUN_MODE
   // 被禁用的 worker 不参与派单（TK-215）；只在算等待原因时用来提示
   const workers = input.workers.filter((w) => !w.disabled)
   const disabledWorkers = input.workers.filter((w) => w.disabled)
@@ -265,7 +291,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   for (const t of ready) {
     const owner = t.lastAssignee
     const ownerTier = owner ? tierOf.get(owner) : undefined
-    if (!owner || ownerTier === undefined || !canDo(ownerTier, levelOf(t))) continue
+    if (!owner || ownerTier === undefined || !canDo(ownerTier, levelOf(t), mode)) continue
     const w = free.find((x) => x.name === owner)
     if (w) {
       if (active < limit) assign(t, w, '原负责人')
@@ -278,10 +304,10 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   // 2. 从便宜到贵依次挑（L → M → H，同档按单价），各自按偏好挑；派发记录注明「比 H 便宜」
   for (const w of [...free]) {
     if (active >= limit) break
-    const pick = [...remaining].filter((t) => canDo(w.tier, levelOf(t))).sort(compareForTier(w.tier))[0]
+    const pick = [...remaining].filter((t) => canDo(w.tier, levelOf(t), mode)).sort(compareForTier(w.tier))[0]
     if (!pick) continue
     // 当时还空闲、也能做这个任务、但排在后面（更贵）的 worker：说明优先了便宜的
-    const costlier = free.filter((x) => x !== w && canDo(x.tier, levelOf(pick)) && cheaperThan(w, x))
+    const costlier = free.filter((x) => x !== w && canDo(x.tier, levelOf(pick), mode) && cheaperThan(w, x))
     const tiers = TIERS.filter((t) => t !== w.tier && costlier.some((x) => x.tier === t))
     assign(pick, w, tiers.length > 0 ? `比 ${tiers.join(' / ')} 便宜` : costlier.length > 0 ? '同档单价更低' : undefined)
   }
@@ -289,11 +315,11 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   // 3. 等待原因
   for (const t of remaining) {
     if (workers.length === 0) {
-      waits[t.id] = disabledWorkers.some((w) => canDo(w.tier, levelOf(t))) ? '够格的 worker 都已禁用' : '没有可用的 worker'
-    } else if (active >= limit && free.some((w) => canDo(w.tier, levelOf(t)))) {
+      waits[t.id] = disabledWorkers.some((w) => canDo(w.tier, levelOf(t), mode)) ? '够格的 worker 都已禁用' : '没有可用的 worker'
+    } else if (active >= limit && free.some((w) => canDo(w.tier, levelOf(t), mode))) {
       waits[t.id] = `已达并发上限（${limit}）`
     } else {
-      waits[t.id] = capacityReason(levelOf(t), workers, disabledWorkers)
+      waits[t.id] = capacityReason(levelOf(t), mode, workers, disabledWorkers)
     }
   }
   return { assignments, waits }

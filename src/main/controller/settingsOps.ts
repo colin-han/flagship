@@ -10,11 +10,12 @@ import { SecretStore } from '../session/secretStore'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, DEFAULT_TERMINAL, saveSettings, SETTING_EFFECTS, TERMINAL_LIMITS, type ModelProviderMigration } from '../settings'
 import { DEFAULT_WATCHDOG } from '../watchdog'
 import { DEFAULT_TASK_REVIEW_INTERVAL_MIN } from '../project/taskReview'
-import { errMsg } from './constants'
+import { DEFAULT_RUN_MODE, type RunMode, modeRangesText, RUN_MODE_LABEL } from '../../shared/dispatchRules'
+import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** SettingsService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SettingsServiceHost = Pick<AppController, 'applyModelProfilesChange' | 'contexts' | 'deps' | 'sleepGuard' | 'smartNetwork' | 'store' | 'workers'>
+export type SettingsServiceHost = Pick<AppController, 'applyModelProfilesChange' | 'contexts' | 'deps' | 'sleepGuard' | 'smartNetwork' | 'store' | 'taskCycle' | 'workers'>
 
 /** 设置页（D5）与密钥库读取 */
 export class SettingsService {
@@ -105,6 +106,7 @@ export class SettingsService {
           if (users.length > 0) throw new Error(`Model Provider ${name} 正被会话使用，不能删除：${users.join('、')}`)
         }
       }
+      const prevMode = this.h.deps.settings.runMode ?? DEFAULT_RUN_MODE
       const saved = await saveSettings(this.h.deps.paths.dataDir, patch)
       const live = this.h.deps.settings as Record<string, unknown>
       for (const k of Object.keys(live)) delete live[k]
@@ -119,11 +121,23 @@ export class SettingsService {
       const view = await this.getSettings()
       this.h.deps.host.broadcast(IPC_PUSH.settingsChanged, view)
       void this.h.sleepGuard.refresh() // 开关 / 阈值可能变了
+      const mode = saved.runMode ?? DEFAULT_RUN_MODE
+      if (mode !== prevMode) await this.onRunModeChanged(prevMode, mode)
       return view
     }
     const result = this.settingsChain.then(run, run)
     this.settingsChain = result.catch(() => undefined)
     return result
+  }
+
+  /** 运行模式切换（TK-365）：时间线记一条事件，并立即重跑一轮派单（执行中的任务不收回）。 */
+  private async onRunModeChanged(prev: RunMode, next: RunMode): Promise<void> {
+    const text = `运行模式：${RUN_MODE_LABEL[prev]} → ${RUN_MODE_LABEL[next]}（${modeRangesText(next)}）；下一轮派单起生效，执行中的任务不收回`
+    for (const ctx of this.h.contexts.values()) {
+      if (!ctx.activated) continue
+      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text }).catch((e: unknown) => console.error('[运行模式] 写入事件失败：', errMsg(e)))
+    }
+    void this.h.taskCycle.checkDispatch()
   }
 
   /**

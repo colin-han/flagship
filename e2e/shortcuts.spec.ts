@@ -127,6 +127,12 @@ test('scheduler 行右键菜单（打开 / 运行 / 危险 三组）与设置分
   const { window } = app
   const row = window.locator('.scheduler-row').first()
   await expect(row).toBeVisible({ timeout: 15_000 })
+  // 左栏可滚动（默认 5 个 worker 之外再多一行时，计划任务行会压在页脚下）：先滚到底并等滚动事件派发完，
+  // 否则 Playwright 为了点击而做的自动滚动会在菜单打开后触发 scroll，PopMenu 随即关闭。
+  await window.locator('.sidebar-list').evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  await window.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   await row.click({ button: 'right' })
   const menu = window.locator('[data-testid="pop-menu"]')
   await expect(menu).toBeVisible()

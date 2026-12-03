@@ -107,17 +107,58 @@ export function unwrapShellCommand(command: string): string | undefined {
   return real?.trim() || undefined
 }
 
-/** 命令摘要：前两个词（去掉路径前缀），超长截断；如 `pnpm test:changed`。包装壳取真实命令。 */
+/**
+ * 取值的短选项（其后紧跟的词是值，不是位置参数），如 `tail -n 0`、`curl -o out URL`。
+ * 不含 -c / -f：`sh -c` 与 `tail -f` 里它们是开关，文件查看命令本身取最后一个位置参数，不受 `tail -c N` 影响。
+ */
+const VALUE_OPTS = new Set(['-n', '-o', '-e', '-m', '-A', '-B', '-C', '-d', '-p', '-t', '-H', '-X', '-u'])
+/** 跟随 / 查看文件的命令：摘要取被查看的文件名（最后一个位置参数）。 */
+const FILE_CMDS = new Set(['tail', 'less', 'head'])
+
+/** 把参数拆成位置参数与选项，跳过取值选项后面的值。 */
+function argsOf(args: string[]): { positionals: string[]; flags: string[] } {
+  const positionals: string[] = []
+  const flags: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i] ?? ''
+    if (!w.startsWith('-')) {
+      positionals.push(w)
+      continue
+    }
+    flags.push(w)
+    if (VALUE_OPTS.has(w)) i++
+  }
+  return { positionals, flags }
+}
+
+/**
+ * 命令摘要：程序名 + 关键参数，超长截断；如 `pnpm test:changed`、`tail -F perf-cube.log`。包装壳取真实命令。
+ * - 解释器（node / sh 等）取脚本名；
+ * - tail / less / head 取被查看的文件名（去路径），tail 带上 -f / -F（是否跟随）；
+ * - 其他命令取第一个位置参数（跳过取值选项的值）。
+ */
 export function summarizeCommand(command: string, max = 60): string {
   const real = unwrapShellCommand(command)
   if (real) return summarizeCommand(real, max)
   const words = command.trim().split(/\s+/)
   const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
   let head = base(words[0] ?? '')
+  let args = words.slice(1)
   // node / python / sh 之类的解释器：摘要取脚本名
-  if (/^(node|python3?|bash|sh|zsh|ruby)$/.test(head) && words[1] && !words[1].startsWith('-')) head = `${head} ${base(words[1])}`
-  const rest = words.slice(head.includes(' ') ? 2 : 1).filter((w) => !w.startsWith('-')).slice(0, 1)
-  const s = [head, ...rest].join(' ')
+  if (/^(node|python3?|bash|sh|zsh|ruby)$/.test(head) && args[0] && !args[0].startsWith('-')) {
+    head = `${head} ${base(args[0])}`
+    args = args.slice(1)
+  }
+  const { positionals, flags } = argsOf(args)
+  let parts: string[]
+  if (FILE_CMDS.has(head)) {
+    const follow = head === 'tail' ? flags.find((f) => f === '-f' || f === '-F') : undefined
+    const file = positionals.at(-1)
+    parts = [head, ...(follow ? [follow] : []), ...(file ? [base(file)] : [])]
+  } else {
+    parts = [head, ...positionals.slice(0, 1)]
+  }
+  const s = parts.join(' ')
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 

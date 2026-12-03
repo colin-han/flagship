@@ -36,6 +36,7 @@ export const APP_SETTING_SCHEMAS = {
   agentsPoll: z.object({ steadyMs: pos.optional(), fastMs: pos.optional(), idleMs: pos.optional(), fastHoldMs: pos.optional() }).strict(),
   terminalAttach: z.object({ idleMin: pos.optional(), maxResident: pos.optional() }).strict(),
   dispatch: z.object({ maxConcurrent: z.number().int().positive().optional() }).strict(),
+  runMode: z.enum(['default', 'poor', 'efficiency']),
   autoRestartStaleSessions: z.boolean(),
   backgroundStatusLine: z.boolean(),
   disabledSessionPlugins: z.array(z.string()),

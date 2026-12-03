@@ -41,3 +41,51 @@ export function formatMergedAt(iso: string | undefined): string {
   const p = (n: number): string => String(n).padStart(2, '0')
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
+
+/** 任务时间的显示（TK-379）：今天 `HH:mm`，今年 `MM-DD HH:mm`，跨年 `YYYY-MM-DD HH:mm`；无法解析返回空串。 */
+export function formatTaskTime(iso: string | undefined, now: Date = new Date()): string {
+  const d = iso ? new Date(iso) : undefined
+  if (!d || Number.isNaN(d.getTime())) return ''
+  const p = (n: number): string => String(n).padStart(2, '0')
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`
+  if (d.toDateString() === now.toDateString()) return hm
+  if (d.getFullYear() === now.getFullYear()) return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
+}
+
+/** 完整时间（悬停提示用）：`YYYY-MM-DD HH:mm:ss`。 */
+function fullTaskTime(iso: string): string {
+  const d = new Date(iso)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+/**
+ * 任务行固定显示的时间（TK-379，放在状态标签之后、不参与折叠）：
+ * merged / released 显示合并时间（mergedAt，缺失回退 updatedAt）；done 显示完成时间（updatedAt）；cancelled 显示取消时间（updatedAt）。
+ * 其他状态不显示，返回 undefined。
+ */
+export function taskTimeOf(t: Pick<Task, 'status' | 'mergedAt' | 'updatedAt'>, now: Date = new Date()): { text: string; title: string } | undefined {
+  let label: string
+  let iso: string | undefined
+  switch (t.status) {
+    case 'merged':
+    case 'released':
+      label = '合并于'
+      iso = t.mergedAt ?? t.updatedAt
+      break
+    case 'done':
+      label = '完成于'
+      iso = t.updatedAt
+      break
+    case 'cancelled':
+      label = '取消于'
+      iso = t.updatedAt
+      break
+    default:
+      return undefined
+  }
+  if (!iso) return undefined
+  const text = formatTaskTime(iso, now)
+  return text === '' ? undefined : { text, title: `${label} ${fullTaskTime(iso)}` }
+}

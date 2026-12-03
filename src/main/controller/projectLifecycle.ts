@@ -17,6 +17,12 @@ import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './const
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 import { cleanupProject } from '../git/projectCleanup'
+import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData, type ArchiveOps } from '../git/projectArchive'
+import { resolveArchiveDir } from '../settings'
+import { EventLog } from '../store/eventLog'
+import { APP_VERSION } from '../../shared/version'
+import { sessionLabel } from '../../shared/workerIdentity'
+import { formatBytes, type ArchiveInfo, type ArchivePhase, type ArchivePreview, type ArchiveResult, type UnarchiveResult } from '../../shared/projectArchive'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -201,9 +207,9 @@ export class ProjectLifecycleService {
     let stored = ctx ? ctx.cfg : await this.h.store.get(slug)
     if (!stored) throw new Error(`项目 ${slug} 不存在`)
     onStage?.({ stage: 'restoring', projectName: stored.name })
-    // 打开已归档的项目即取消归档（TK-209）：已打开的项目不应仍隐藏在列表里
+    // 打开已归档的项目即恢复（D-69：先解包数据、重建 worktree；旧式只隐藏的归档只清标记）
     if (stored.archived) {
-      await this.setArchivedFlag(slug, false)
+      await this.restoreNow(stored)
       stored = (await this.h.store.get(slug)) ?? stored
     }
     // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
@@ -480,8 +486,13 @@ export class ProjectLifecycleService {
    * 关闭项目：停止全部会话、停掉 Monitor 与计划任务、解除所有窗口的绑定并移出已打开项目；数据保留，可随时重新打开。
    * 项目没有上下文（本次运行未打开过）时临时建一个，确保残留的后台会话也被停止。
    */
-  private async closeNow(slug: string): Promise<{ failed: string[] }> {
-    return this.h.windowState.serial(async () => {
+  private closeNow(slug: string): Promise<{ failed: string[] }> {
+    return this.h.windowState.serial(() => this.closeNowUnlocked(slug))
+  }
+
+  /** closeNow 的本体（调用方已在 windowState.serial 内）。 */
+  private async closeNowUnlocked(slug: string): Promise<{ failed: string[] }> {
+    {
       let ctx = this.h.contexts.get(slug)
       if (!ctx) {
         const cfg = await this.h.store.get(slug)
@@ -512,7 +523,7 @@ export class ProjectLifecycleService {
       if (failed.length > 0) await this.h.windowState.recordUnstopped(failed)
       console.log(`[项目] 已关闭项目 ${slug}${failed.length > 0 ? `（未能停止：${failed.join('、')}）` : ''}`)
       return { failed }
-    })
+    }
   }
 
   private async setArchivedFlag(slug: string, archived: boolean): Promise<void> {
@@ -558,20 +569,121 @@ export class ProjectLifecycleService {
     return { ok: true, failed }
   }
 
-  /** 归档（先关闭，再标记 archived）/ 取消归档（只清标记，不打开）。 */
-  /** skipConfirm：agent 操控（TK-358）已由用户在确认弹窗里允许，不再弹「有 agent 正在工作」的二次确认 */
-  async setProjectArchived(windowId: WindowId | undefined, slug: string, archived: boolean, opts: { skipConfirm?: boolean } = {}): Promise<ProjectCloseResult> {
-    validateSlug(slug)
-    let failed: string[] = []
-    if (archived) {
-      if (!opts.skipConfirm && !(await this.confirmBusy(windowId, slug, '归档'))) return { ok: false, cancelled: true }
-      failed = (await this.closeNow(slug)).failed
+  /** 归档 / 恢复的公共参数（D-69）。 */
+  private archiveOps(cfg: ProjectConfig, op: 'archive' | 'unarchive'): ArchiveOps {
+    const names = sessionNamesOf(this.h.deps.paths, cfg)
+    return {
+      projectDir: this.h.deps.paths.projectDir(cfg.slug),
+      archiveDir: resolveArchiveDir(this.h.deps.settings, this.h.deps.paths.dataDir),
+      appVersion: APP_VERSION,
+      sessionName: (role) => names[role] ?? role,
+      label: (role) => {
+        const s = cfg.sessions.find((x) => x.role === role)
+        return s && s.workerId !== undefined ? sessionLabel(s) : role
+      },
+      onProgress: (phase, item) => this.archiveProgress(cfg.slug, op, phase, item),
+      ...this.h.deps.archiveIo
     }
-    await this.setArchivedFlag(slug, archived)
-    console.log(`[项目] ${archived ? '已归档' : '已取消归档'}项目 ${slug}`)
-    this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
-    this.h.overview.changed()
-    return { ok: true, failed }
+  }
+
+  private archiveProgress(slug: string, op: 'archive' | 'unarchive', phase: ArchivePhase, item?: string): void {
+    this.h.deps.host.broadcast(IPC_PUSH.archiveProgress, { slug, op, phase, ...(item ? { item } : {}) })
+  }
+
+  /** 已归档项目的归档记录（界面「恢复」弹窗展示用）；没有 archive.json（旧式归档）返回 null。 */
+  async archiveInfo(slug: string): Promise<ArchiveInfo | null> {
+    validateSlug(slug)
+    return (await readArchiveInfo(this.h.deps.paths.projectDir(slug))) ?? null
+  }
+
+  /** 归档预检（只读）：worktree、未提交改动、大小、压缩包位置与剩余空间（空间不足抛错）。 */
+  async archivePreview(slug: string): Promise<ArchivePreview> {
+    validateSlug(slug)
+    const cfg = await this.h.store.get(slug)
+    if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+    if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
+    return previewArchive(cfg, { ...this.archiveOps(cfg, 'archive'), onProgress: undefined })
+  }
+
+  /**
+   * 归档（D-69）：有忙碌会话时先确认（skipConfirm 跳过）→ 关闭项目 → 打包数据目录 → 删除 worktree → 标记 archived。
+   * 整个过程在 windowState.serial 内串行（与打开 / 关闭 / 删除项目互斥）。打包失败时项目保持「已关闭、未归档」并抛错。
+   */
+  async archiveProject(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean } = {}): Promise<ArchiveResult | { cancelled: true }> {
+    validateSlug(slug)
+    if (!opts.skipConfirm && !(await this.confirmBusy(windowId, slug, '归档'))) return { cancelled: true }
+    try {
+      return await this.h.windowState.serial(async () => {
+        const cfg = await this.h.store.get(slug)
+        if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+        if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
+        this.archiveProgress(slug, 'archive', 'closing')
+        const { failed: unstopped } = await this.closeNowUnlocked(slug)
+        const ops = this.archiveOps(cfg, 'archive')
+        // 归档记录写进事件日志（随数据一起打包，恢复后时间线里能看到）
+        await new EventLog(ops.projectDir)
+          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目归档：压缩包写入 ${ops.archiveDir}，删除全部 worktree（未提交改动丢弃）` })
+          .catch((e: unknown) => console.error('[归档] 写入事件失败：', errMsg(e)))
+        const r = await archiveProjectData(cfg, ops)
+        await this.setArchivedFlag(slug, true)
+        const failedText = r.info.failed.length > 0 ? `；删除失败：${r.info.failed.map((f) => `${f.path}（${f.reason}）`).join('、')}` : ''
+        console.log(`[项目] 已归档项目 ${slug}：压缩包 ${r.info.archivePath}，删除 ${r.removed.length} 个 worktree，释放约 ${formatBytes(r.info.freedBytes)}${failedText}`)
+        return { slug, archivePath: r.info.archivePath, freedBytes: r.info.freedBytes, removed: r.removed, failed: r.info.failed, unstopped }
+      })
+    } finally {
+      this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+      this.h.overview.changed()
+    }
+  }
+
+  /** 恢复（D-69）：解包数据、重建 worktree、清除 archived 标记；不打开项目。 */
+  async unarchiveProject(slug: string): Promise<UnarchiveResult> {
+    validateSlug(slug)
+    try {
+      return await this.h.windowState.serial(async () => {
+        const cfg = await this.h.store.get(slug)
+        if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+        if (!cfg.archived) throw new Error(`项目 ${cfg.name} 没有归档`)
+        return this.restoreNow(cfg)
+      })
+    } finally {
+      this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
+      this.h.overview.changed()
+    }
+  }
+
+  /** 恢复的本体（调用方已在 windowState.serial 内）；旧式归档（没有 archive.json）只清标记。 */
+  private async restoreNow(cfg: ProjectConfig): Promise<UnarchiveResult> {
+    const ops = this.archiveOps(cfg, 'unarchive')
+    const info = await readArchiveInfo(ops.projectDir)
+    if (!info) {
+      await this.setArchivedFlag(cfg.slug, false)
+      console.log(`[项目] 已取消归档项目 ${cfg.slug}（旧式归档，无压缩包）`)
+      return { slug: cfg.slug, restoredArchivePath: '', worktrees: [] }
+    }
+    const r = await restoreProjectData(cfg, {
+      projectDir: ops.projectDir,
+      ...(ops.onProgress ? { onProgress: ops.onProgress } : {}),
+      ...(ops.tar ? { tar: ops.tar } : {}),
+      setup: (role, dir) => this.h.setup.run(cfg, { role }, dir)
+    })
+    await this.setArchivedFlag(cfg.slug, false)
+    const skipped = r.worktrees.filter((w) => w.status === 'skipped')
+    const text = `项目已从归档恢复（归档于 ${info.archivedAt}，当时释放约 ${formatBytes(info.freedBytes)}）：重建 ${r.worktrees.filter((w) => w.status === 'created').length} 个 worktree${skipped.length > 0 ? `，跳过 ${skipped.map((w) => `${w.label}（${w.reason ?? ''}）`).join('、')}` : ''}；压缩包保留为 ${r.restoredArchivePath}`
+    await new EventLog(ops.projectDir).append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text }).catch((e: unknown) => console.error('[归档] 写入事件失败：', errMsg(e)))
+    console.log(`[项目] ${cfg.slug}：${text}`)
+    return { slug: cfg.slug, ...r }
+  }
+
+  /** 归档 / 恢复（D-69 起都走释放空间的新流程）。skipConfirm：agent 操控（TK-358）已由用户在确认弹窗里允许，不再弹「有 agent 正在工作」的二次确认 */
+  async setProjectArchived(windowId: WindowId | undefined, slug: string, archived: boolean, opts: { skipConfirm?: boolean } = {}): Promise<ProjectCloseResult> {
+    if (!archived) {
+      await this.unarchiveProject(slug)
+      return { ok: true, failed: [] }
+    }
+    const r = await this.archiveProject(windowId, slug, opts)
+    if ('cancelled' in r) return { ok: false, cancelled: true }
+    return { ok: true, failed: r.unstopped }
   }
 
   /**

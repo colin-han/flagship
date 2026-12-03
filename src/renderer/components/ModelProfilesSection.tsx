@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ModelProfiles, ModelSlot, ModelSlotSpec } from '@shared/modelProfiles'
-import { DEFAULT_MODEL_PROVIDER, DEFAULT_SLOT_PROVIDER, MODEL_SLOTS, SLOT_LABEL, USE_DEFAULT } from '@shared/modelProfiles'
+import { DEFAULT_MODEL_PROVIDER, DEFAULT_SLOT_PROVIDER, MODEL_SLOTS, SLOT_LABEL, SLOT_TIER, USE_DEFAULT } from '@shared/modelProfiles'
+import { DEFAULT_RUN_MODE, tierLevelsText, type RunMode } from '@shared/dispatchRules'
 import type { SettingsView } from '@shared/ipc'
 import { errMsg } from '../newProjectLogic'
 import { useModelProviders } from '../components/WorkerConfigForm'
@@ -28,7 +29,14 @@ const slotsOf = (src: Partial<Slots> | undefined): Slots =>
 
 const usageLine = (users: readonly string[]): string => (users.length > 0 ? `被项目 ${users.join('、')} 引用` : '未被项目引用')
 
+/** worker-* 槽位按当前运行模式补充可做级别，如「（1–2 级）」。 */
+const slotLevels = (slot: ModelSlot, mode: RunMode): string => {
+  const tier = SLOT_TIER[slot]
+  return tier ? `（${tierLevelsText(tier, mode)} 级）` : ''
+}
+
 export function ModelProfilesSection({ view }: { view: SettingsView }): React.JSX.Element {
+  const runMode = view.settings.runMode ?? DEFAULT_RUN_MODE
   const profiles = view.settings.modelProfiles ?? {}
   const usage = view.modelProfileUsage ?? {}
   const names = Object.keys(profiles)
@@ -178,7 +186,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
             {MODEL_SLOTS.map((slot) => (
               <tr key={slot} data-slot={slot}>
                 <td className="mono">{slot}</td>
-                <td className="hint">{SLOT_LABEL[slot]}</td>
+                <td className="hint">{SLOT_LABEL[slot]}{slotLevels(slot, runMode)}</td>
                 {edit ? (
                   <>
                     <td>

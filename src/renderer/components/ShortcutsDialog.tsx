@@ -23,21 +23,24 @@ export function ShortcutsDialog(): React.JSX.Element | null {
     <div className="modal-backdrop" onClick={close} data-testid="shortcuts-backdrop">
       <div className="modal shortcuts-dialog" role="dialog" aria-label="键盘快捷键" data-testid="shortcuts-dialog" onClick={(e) => e.stopPropagation()}>
         <h3>键盘快捷键</h3>
-        {groupShortcuts().map(({ group, items }) => (
-          <section key={group} className="shortcut-group">
-            <h4>{group}</h4>
-            <dl>
-              {items.map((s) => (
-                <div key={s.id} className="shortcut-row" data-shortcut-id={s.id}>
-                  <dt>
-                    <kbd className="kbd-static">{s.keys}</kbd>
-                  </dt>
-                  <dd>{s.desc}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ))}
+        {/* 窗口够宽时两列（TK-364）：分组整体排布，不拆到两列 */}
+        <div className="shortcut-columns">
+          {groupShortcuts().map(({ group, items }) => (
+            <section key={group} className="shortcut-group">
+              <h4>{group}</h4>
+              <dl>
+                {items.map((s) => (
+                  <div key={s.id} className="shortcut-row" data-shortcut-id={s.id}>
+                    <dt>
+                      <kbd className="kbd-static">{s.keys}</kbd>
+                    </dt>
+                    <dd>{s.desc}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
         <div className="hint">Esc 或再按 ⌘/ 关闭</div>
       </div>
     </div>

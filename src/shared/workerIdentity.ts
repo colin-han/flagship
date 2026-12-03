@@ -217,10 +217,11 @@ const FIXED: Record<string, { id: number; displayName: string; slot: string }> =
   'worker-1': { id: 1, displayName: 'W-H-1', slot: 'worker-high' },
   'worker-2': { id: 2, displayName: 'W-M-1', slot: 'worker-middle' },
   'worker-3': { id: 3, displayName: 'W-M-2', slot: 'worker-middle' },
-  'worker-4': { id: 4, displayName: 'W-L-1', slot: 'worker-low' }
+  'worker-4': { id: 4, displayName: 'W-L-1', slot: 'worker-low' },
+  'worker-5': { id: 5, displayName: 'W-L-2', slot: 'worker-low' }
 }
 
-/** 新建项目时各默认会话绑定的 Profile 槽位（TK-298，与迁移映射一致）：architect → plan，triage / task-manager → triage，reviewer → reviewer，worker-1 / 2·3 / 4 → worker-high / middle / low。其他角色返回 undefined（不绑定）。 */
+/** 新建项目时各默认会话绑定的 Profile 槽位（TK-298，与迁移映射一致）：architect → plan，triage / task-manager → triage，reviewer → reviewer，worker-1 / 2·3 / 4·5 → worker-high / middle / low（worker-5 即 W-L-2，TK-367）。其他角色返回 undefined（不绑定）。 */
 export function defaultSlotOfRole(role: string): ModelSlot | undefined {
   switch (role) {
     case 'architect': return 'plan'
@@ -230,7 +231,8 @@ export function defaultSlotOfRole(role: string): ModelSlot | undefined {
     case 'worker-1': return 'worker-high'
     case 'worker-2':
     case 'worker-3': return 'worker-middle'
-    case 'worker-4': return 'worker-low'
+    case 'worker-4':
+    case 'worker-5': return 'worker-low'
     default: return undefined
   }
 }
@@ -250,7 +252,7 @@ export interface WorkerIdentityMigration {
 /**
  * 编号迁移（project.json 原始对象，纯函数、幂等）：
  * - 已有 `nextWorkerId` = 已迁移过：只给缺编号的会话补号（兜底），不动槽位与 Profile；
- * - 否则按映射表分配编号、显示名、槽位：architect → W-0 / Architect / plan；worker-1..4 → W-H-1、W-M-1、W-M-2、W-L-1；
+ * - 否则按映射表分配编号、显示名、槽位：architect → W-0 / Architect / plan；worker-1..5 → W-H-1、W-M-1、W-M-2、W-L-1、W-L-2；
  *   没有 worker-4 时 `worker-ui` 当作 worker-4；`worker-N`（N≥5）保留编号 N；其他 worker 排在最大编号之后，按自动命名规则命名；
  * - 没引用 Profile 的项目改为引用 `Claude Official`（该 Profile 存在时；不存在则保持并在 notes 里说明）。
  */

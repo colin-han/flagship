@@ -87,6 +87,8 @@ describe('workerListText', () => {
     expect(text).toContain('休眠')
     expect(text).toContain('待重启')
     expect(workerListText([], [], [])).toContain('还没有 worker')
+    expect(workerListText([{ name: 'h', model: 'opus', status: 'idle', tier: 'H' }], [], [], true, 'poor')).toContain('运行模式：贫穷')
+    expect(workerListText([{ name: 'h', model: 'opus', status: 'idle', tier: 'H' }], [], [], true, 'poor')).toContain('可做 1 级')
   })
 })
 

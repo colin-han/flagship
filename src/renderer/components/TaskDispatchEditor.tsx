@@ -23,6 +23,7 @@ export function TaskDispatchEditor({ t }: { t: Task }): React.JSX.Element {
   const editable = canEditDispatch(t)
   const patch = buildDispatchPatch(t, form)
   const dirty = Object.keys(patch).length > 0
+  const runMode = useStore((s) => s.settings?.settings.runMode)
   const wait = waitReasonOf(t, waits, tasks, now, phases)
 
   const save = (): void => {
@@ -49,7 +50,7 @@ export function TaskDispatchEditor({ t }: { t: Task }): React.JSX.Element {
         </select>
       </label>
       <div className="hint" data-testid="dispatch-min-tier">
-        可接档位：{levelTiersText(form)}（1 级最难；用户在等的任务直接定为 P0）
+        可接档位：{levelTiersText(form, runMode)}（1 级最难；用户在等的任务直接定为 P0）
       </div>
       {wait ? (
         <div className="hint dispatch-wait" data-testid="dispatch-wait">

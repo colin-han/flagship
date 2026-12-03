@@ -393,7 +393,8 @@ button, select, textarea { font: inherit; color: inherit; }
 .route-badge.pending { color: var(--text-dim); border-color: var(--border); }
 
 .sleep-guard { cursor: help; }
-.app-version { margin-top: 6px; text-align: center; color: var(--text-dim); font-size: 11px; font-family: var(--mono); user-select: text; }
+.run-mode-select { font-size: 11px; max-width: 70px; padding: 0 2px; }
+.app-version { margin-top: 6px; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; color: var(--text-dim); font-size: 11px; font-family: var(--mono); user-select: text; }
 
 /* 发布横幅（D-2） */
 .release-banner { padding: 6px 12px; background: var(--bg-active); border-bottom: 1px solid var(--green); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
@@ -941,6 +942,12 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .shortcut-row dt { flex: none; width: 110px; }
 .shortcut-row dt .kbd-static { margin: 0; }
 .shortcut-row dd { margin: 0; }
+/* 快捷键列表两列（TK-364）：窗口宽度 ≥ 1200px 时弹层加宽、分两列；分组不跨列，高度仍受 .modal 的 80vh 限制（超出在弹层内滚动） */
+@media (min-width: 1200px) {
+  .shortcuts-dialog { width: min(1080px, calc(100vw - 48px)); }
+  .shortcut-columns { columns: 2; column-gap: 32px; }
+  .shortcut-group { break-inside: avoid; }
+}
 
 /* 确认框按钮上的快捷键标注（TK-177） */
 .btn-key { margin-left: 6px; opacity: 0.75; font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -991,6 +998,7 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .status-neutral { color: var(--text-dim); border-color: var(--border); }
 .status-blocked { color: var(--blocked); border-color: var(--blocked); font-weight: 600; }
 .task-executor { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-time { white-space: nowrap; }
 .task-executor.designated { color: var(--accent); }
 .chip { color: var(--text-dim); white-space: nowrap; }
 .chip-alert { color: var(--orange); }
@@ -1302,3 +1310,14 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 
 /* agent 操控（TK-358）：需要特别留意的改动（如 Provider base URL）红色醒目 */
 .agent-diff-warn td { color: var(--red); font-weight: 600; }
+
+/* 项目归档 / 恢复弹窗（D-69，TK-372） */
+.archive-dialog { width: 560px; }
+.archive-warn { border: 1px solid var(--red); border-radius: 6px; padding: 8px 10px; color: var(--red); background: rgba(192, 57, 43, 0.08); }
+.archive-warn ul { margin: 4px 0 0; }
+.archive-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.archive-table th, .archive-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); }
+.archive-table tr.archive-dirty td { color: var(--red); font-weight: 600; }
+.archive-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
+.archive-facts dt { color: var(--text-dim, inherit); opacity: 0.7; }
+.archive-facts dd { margin: 0; word-break: break-all; }

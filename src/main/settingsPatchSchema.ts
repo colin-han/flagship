@@ -20,6 +20,9 @@ export const settingsPatch = z
     backgroundStatusLine: opt(z.boolean()),
     disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
     preventIdleSleep: opt(z.boolean()),
+    runMode: opt(z.enum(['default', 'poor', 'efficiency'])),
+    // 归档压缩包目录（D-69）：绝对路径由 settings.ts 的 parseSettings 校验
+    archiveDir: opt(z.string().min(1).max(1000)),
     sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),
     longRunExclude: opt(z.array(z.string().min(1).max(200)).max(100)),
     taskReviewIntervalMin: opt(z.number()),

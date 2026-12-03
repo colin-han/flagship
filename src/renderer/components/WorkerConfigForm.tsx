@@ -4,10 +4,11 @@ import { defaultModelOf } from '../settingsLogic'
 import { groupProfiles, mappingText, profileDescription, profileInfoOf, type ProfileInfo } from '../profileView'
 import { autoDisplayName, DISPLAY_NAME_MAX, validateDisplayName } from '@shared/workerIdentity'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { inferTier, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
+import { DEFAULT_RUN_MODE, inferTier, modeRangesText, RUN_MODE_LABEL, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
 import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
 import type { ModelSlot } from '@shared/modelProfiles'
 import { useNetworkState } from '../useNetworkState'
+import { modelDefaultsOf } from '../sessionProvider'
 import { effectiveProfileName, resolveSessionRuntime, SLOT_LABEL, slotTierLabel, USE_DEFAULT } from '@shared/modelProfiles'
 import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
 
@@ -59,6 +60,7 @@ interface Props {
 
 export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, nameMode, hideTier, onSubmit }: Props): React.JSX.Element {
   const profiles = useModelProviders()
+  const runMode = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
   const recentModels = useStore((s) => s.settings?.settings.recentCustomModels)
   // 项目引用的模型 Profile（TK-278）：绑定槽位但项目没引用或引用不存在时提示会回退
   const projectProfile = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.modelProfile)
@@ -73,7 +75,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   // 智能 Profile（TK-333）：按主进程当前确认的网络解析；未确认时「当前生效」显示等待网络确认
   const smartProfiles = useStore((s) => s.settings?.settings.smartProfiles)
   const net = useNetworkState()
-  const modelDefaults = { profile: defaultProfile, provider: defaultProvider, smart: { profiles: smartProfiles ?? {}, confirmed: Object.fromEntries(Object.entries(net?.confirmed ?? {}).map(([k, c]) => [k, c.staticProfile])) } }
+  const modelDefaults = modelDefaultsOf({ defaultProfile, defaultProvider, smartProfiles, net })
   const resolvedProfile = effectiveProfileName(projectProfile, modelDefaults)
   const profileOk = resolvedProfile !== undefined && (profileNames.includes(resolvedProfile) || Object.hasOwn(smartProfiles ?? {}, resolvedProfile))
   const init = modelChoiceOf(initial.model, recentModels)
@@ -272,7 +274,7 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
       ) : null}
       {tierHidden ? null : (
         <label>
-          <span title="H 做 1–2 级、M 做 2–4 级、L 做 4–5 级；自动 = 按模型推断">
+          <span title={`${RUN_MODE_LABEL[runMode]}模式：${modeRangesText(runMode)}；自动 = 按模型推断`}>
             档位 <span className="label-hint">自动 = 按模型推断（{TIER_LABEL[inferTier(model ?? '')]}）</span>
           </span>
           <select value={tier} onChange={(e) => setTier(e.target.value as WorkerTier | '')}>

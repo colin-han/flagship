@@ -1,10 +1,11 @@
 import { readFileSync, writeFileSync, renameSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { SettingEffect } from '../shared/ipc'
 import type { AppSettings, CustomModelProvider, SettingsPatch, WatchdogThresholds } from '../shared/types'
 import { PLUGIN_ID_RE } from '../shared/sessionPlugins'
 import { sanitizeEnvNameList } from '../shared/envNames'
 import { normalizeRecentCustomModels } from '../shared/modelName'
+import { isRunMode } from '../shared/dispatchRules'
 import { normalizeModelProfiles } from '../shared/modelProfiles'
 import { normalizeSmartProfiles } from '../shared/smartProfiles'
 import { validateCustomProfile } from './session/modelProvider'
@@ -190,7 +191,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -223,6 +224,12 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   }
   if (longRunExclude !== undefined && (!Array.isArray(longRunExclude) || longRunExclude.some((x) => typeof x !== 'string' || x === ''))) {
     throw new Error(`${file} 中 longRunExclude 必须是非空字符串数组`)
+  }
+  if (archiveDir !== undefined && (typeof archiveDir !== 'string' || !isAbsolute(archiveDir))) {
+    throw new Error(`${file} 中 archiveDir 必须是绝对路径`)
+  }
+  if (runMode !== undefined && !isRunMode(runMode)) {
+    throw new Error(`${file} 中 runMode 必须是 "default"、"poor" 或 "efficiency"`)
   }
   if (preventIdleSleep !== undefined && typeof preventIdleSleep !== 'boolean') {
     throw new Error(`${file} 中 preventIdleSleep 必须是布尔值`)
@@ -274,6 +281,8 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     agentsPoll: parseAgentsPoll(agentsPoll, file),
     terminalAttach: parseTerminalAttach(terminalAttach, file),
     dispatch: parseDispatch(dispatch, file),
+    runMode,
+    archiveDir,
     terminal: parseTerminal(terminal, file),
     modelProviders: parseModelProviders(modelProviders, file),
     sessionEnv: parseSessionEnv(sessionEnv, file),
@@ -396,6 +405,12 @@ export async function saveSettings(dataDir: string, patch: SettingsPatch): Promi
   return effective
 }
 
+/** 项目归档压缩包目录（D-69）：设置 archiveDir，空 = `<数据目录>/archives/`。 */
+export function resolveArchiveDir(settings: Pick<AppSettings, 'archiveDir'>, dataDir: string): string {
+  const dir = settings.archiveDir?.trim()
+  return dir ? dir : join(dataDir, 'archives')
+}
+
 /** 各设置项修改后的生效方式（界面据此标注）。 */
 export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   notifications: 'restart-app',
@@ -416,6 +431,8 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   agentsPoll: 'restart-app',
   terminalAttach: 'immediate',
   dispatch: 'immediate',
+  runMode: 'immediate',
+  archiveDir: 'immediate',
   contextWindow: 'sessions',
   costPrices: 'immediate',
   taskReviewIntervalMin: 'immediate',

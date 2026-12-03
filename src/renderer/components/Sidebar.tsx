@@ -2,11 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { isWorker } from '@shared/roles'
-import { TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
+import { DEFAULT_RUN_MODE, modeRangesText, RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode, TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
 import { isProjectHibernated } from '@shared/hibernate'
 import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { sessionConfigOf } from '../workerForm'
+import { effectiveProviderOf, modelDefaultsOf, type ProviderContext } from '../sessionProvider'
+import { useNetworkState } from '../useNetworkState'
+import { defaultModelOf } from '../settingsLogic'
 import { ProjectIconView } from './ProjectIconView'
 import { NEW_WORKER_REF, workerRef } from './labels'
 import { lastBatchText, visibleMonitors, monitorClickTarget, monitorDotClass, monitorRolesOf, monitorState, type MonitorStateKey } from '../monitorLogic'
@@ -138,7 +141,8 @@ function RestartProgressBar(): React.JSX.Element | null {
   )
 }
 
-function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void }): React.JSX.Element {
+/** modelProvider 为生效值（TK-376）：绑定槽位时已按项目 Profile 解析，未确认网络时为 undefined（不显示标签）。 */
+function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void; modelProvider: string | undefined }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const select = useStore((s) => s.select)
   const openDetail = useStore((s) => s.openDetail)
@@ -147,9 +151,9 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
   const sessions = useStore((s) => s.sessions)
   const chip = taskChipOf(tasks, session, sessions)
   const ctx = contextView(session)
-  const modelProvider = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.modelProvider)
   const customProfiles = useStore((s) => s.settings?.settings.modelProviders)
   // worker 的档位（D-32）：手动设置优先，否则按模型推断；选择器只返回原始值，避免每次渲染产生新对象
+  const runMode = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
   const tier = useStore((s) => {
     const cfg = sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)
     return cfg && isWorker(cfg) ? workerTier(cfg, s.settings?.settings.modelProviders?.[cfg.modelProvider]?.set) : undefined
@@ -321,9 +325,9 @@ function SessionRow({ session, menuOpen, onMenu }: { session: SessionRuntime; me
               {modelInfo.text}
             </span>
             {tier ? (
-              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（H 1–2、M 2–4、L 4–5）`} data-testid="tier-tag">
+              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（${RUN_MODE_LABEL[runMode]}模式：${modeRangesText(runMode)}）`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
-                <span className="tier-levels">{` ${tierLevelsText(tier)}`}</span>
+                <span className="tier-levels">{` ${tierLevelsText(tier, runMode)}`}</span>
               </span>
             ) : null}
             {session.networkHold !== undefined ? (
@@ -425,8 +429,26 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
 }
 
 function SessionGroups({ slug, sessions: all }: { slug: string; sessions: SessionRuntime[] }): React.JSX.Element {
-  const monitorRoles = monitorRolesOf(useStore((st) => st.projects.find((p) => p.slug === slug)))
+  const project = useStore((st) => st.projects.find((p) => p.slug === slug))
+  const monitorRoles = monitorRolesOf(project)
   const sessions = all.filter((s) => !monitorRoles.has(s.role))
+  const settings = useStore((st) => st.settings)
+  const net = useNetworkState()
+  // 各会话实际生效的 modelProvider（TK-376）：绑定槽位时按项目引用的 Profile 解析，不用会话自身的旧值
+  const providerOf = useMemo(() => {
+    const ctx: ProviderContext = {
+      projectProfile: project?.modelProfile,
+      profiles: settings?.settings.modelProfiles,
+      builtinProviders: settings?.builtinProfiles,
+      customProviders: settings?.settings.modelProviders,
+      defaultModel: defaultModelOf(settings ?? null),
+      defaults: modelDefaultsOf({ defaultProfile: settings?.settings.defaultModelProfile, defaultProvider: settings?.settings.defaultModelProvider, smartProfiles: settings?.settings.smartProfiles, net })
+    }
+    return (role: string): string | undefined => {
+      const cfg = sessionConfigOf(project, role)
+      return cfg ? effectiveProviderOf(cfg, ctx) : undefined
+    }
+  }, [project, settings, net])
   const openDetail = useStore((st) => st.openDetail)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -449,7 +471,7 @@ function SessionGroups({ slug, sessions: all }: { slug: string; sessions: Sessio
         groups[g].length === 0 && groupAddRef(g) === undefined ? null : (
           <div key={g} className="session-group">
             <GroupHeader group={g} sessions={groups[g]} collapsed={current.collapsed[g]} onToggle={() => toggle(g)} onMenu={(a) => setGroupMenu({ group: g, ...a })} onAdd={groupAddRef(g) === undefined ? undefined : () => openDetail(NEW_WORKER_REF)} />
-            {current.collapsed[g] ? null : groups[g].map((s) => <SessionRow key={s.name} session={s} menuOpen={menu?.session.name === s.name} onMenu={setMenu} />)}
+            {current.collapsed[g] ? null : groups[g].map((s) => <SessionRow key={s.name} session={s} menuOpen={menu?.session.name === s.name} onMenu={setMenu} modelProvider={providerOf(s.role)} />)}
           </div>
         )
       )}
@@ -715,6 +737,8 @@ const isMacPlatform = (): boolean => typeof navigator !== 'undefined' && /Mac/i.
 
 export function Sidebar(): React.JSX.Element {
   const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
+  const runModeNow = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
+  const reportErrorNow = useStore((s) => s.reportError)
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
   const sessions = useStore((s) => s.sessions)
@@ -728,7 +752,7 @@ export function Sidebar(): React.JSX.Element {
   const openProjectSettings = useStore((s) => s.openProjectSettings)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const closeProject = useStore((s) => s.closeProject)
-  const setProjectArchived = useStore((s) => s.setProjectArchived)
+  const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   const [showArchived, setShowArchived] = useState(loadShowArchived)
   const archivedCount = projects.filter(isArchived).length
@@ -838,12 +862,12 @@ export function Sidebar(): React.JSX.Element {
           items={[
             ...menuProjects(visibleProjects(projects, showArchived), startedProjects).map((p) => ({
               key: p.slug,
-              label: isArchived(p) ? `${p.name}（已归档 · 打开即取消归档）` : backgroundProjects.includes(p.slug) ? `${p.name}（后台运行中）` : p.name,
+              label: isArchived(p) ? `${p.name}（已归档 · 点击恢复）` : backgroundProjects.includes(p.slug) ? `${p.name}（后台运行中）` : p.name,
               icon: <ProjectIconView project={p} size={22} />,
               active: p.slug === currentSlug,
               shortcut: numbers.has(p.slug) ? `⌃${numbers.get(p.slug)}` : undefined,
               testId: `project-item-${p.slug}`,
-              onClick: () => void switchProject(p.slug)
+              onClick: () => (isArchived(p) ? openArchiveDialog(p.slug, 'restore') : void switchProject(p.slug))
             })),
             ...(archivedCount > 0
               ? [
@@ -874,7 +898,7 @@ export function Sidebar(): React.JSX.Element {
               ? [
                   { label: '停止项目并关闭窗口', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
                   { label: '关闭项目（保留窗口）', testId: 'project-close', onClick: () => void closeProject(currentSlug) },
-                  { label: '归档项目', testId: 'project-archive', onClick: () => void setProjectArchived(currentSlug, true) },
+                  { label: '归档项目', testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
                   { label: '删除项目…', danger: true, testId: 'project-delete', onClick: () => openDeleteDialog(currentSlug) }
                 ]
               : [])
@@ -925,13 +949,27 @@ export function Sidebar(): React.JSX.Element {
           <KbdHint keys={shortcutKeys('newWindow')} className="kbd-hint-inline" />
         </button>
         <div className="app-version" title="版本号与构建提交">
-          {versionLabel(undefined, undefined, isHotRenderer(window.location.pathname))}
+          <span>{versionLabel(undefined, undefined, isHotRenderer(window.location.pathname))}</span>
           {sleepView ? (
             <span className="sleep-guard" title={sleepView.title} data-testid="sleep-guard">
               {' '}
               {sleepView.icon}
             </span>
           ) : null}
+          <select
+            className="run-mode-select"
+            aria-label="运行模式"
+            title={`运行模式（所有项目共用）：${RUN_MODE_HINT[runModeNow]}；切换后下一轮派单起生效`}
+            value={runModeNow}
+            onChange={(e) => window.flagship.updateSettings({ runMode: e.target.value === DEFAULT_RUN_MODE ? null : (e.target.value as RunMode) }).catch((err: unknown) => reportErrorNow(`切换运行模式失败：${err instanceof Error ? err.message : String(err)}`))}
+            data-testid="run-mode-switch"
+          >
+            {RUN_MODES.map((m) => (
+              <option key={m} value={m}>
+                {RUN_MODE_LABEL[m]}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
     </aside>
