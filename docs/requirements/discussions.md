@@ -20,8 +20,7 @@ flowchart LR
 | **普通回复** | 来回对话 | 用户与 agent |
 
 **不在本文范围**：
-- 讨论入库（和代码一起进 git）：另开讨论 D-74。已经定下的一点：入库时只有主题内容进仓库，回复不进。
-- Artifact 迁移：现有 Artifact（[artifacts.md](artifacts.md)）保持现状，等 D-74 定下来后再迁移。
+- 讨论入库（讨论绑定仓库文件，主题和代码一起进 git）与 Artifact 迁移：D-74 已定论，规格见 [discussion-repo.md](discussion-repo.md)。
 
 ## 2. 主题
 
@@ -111,7 +110,7 @@ flowchart LR
 ## 5. 与 Artifact 的关系
 
 - 这一期 Artifact 不变：面板、`artifact_*` 工具、`.discussion.json` 照旧。
-- D-74（讨论入库）定下来之后，再决定 Artifact 怎么迁移成入库的讨论，以及怎么取消 Artifact 面板和 `artifact_*` 工具。
+- D-74 已定论：Artifact 迁移成绑定仓库文件的讨论，Artifact 面板和 `artifact_*` 工具随之取消，见 [discussion-repo.md](discussion-repo.md) §7。在那批任务上线之前，上一条仍然有效。
 
 ## 6. 任务拆分
 
