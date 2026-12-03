@@ -916,6 +916,9 @@ export class AppController {
   ptyResize(...a: Parameters<SessionIoService['ptyResize']>): ReturnType<SessionIoService['ptyResize']> { return this.sessionIo.ptyResize(...a) }
   listEvents(...a: Parameters<SessionIoService['listEvents']>): ReturnType<SessionIoService['listEvents']> { return this.sessionIo.listEvents(...a) }
   listDiscussions(...a: Parameters<SessionIoService['listDiscussions']>): ReturnType<SessionIoService['listDiscussions']> { return this.sessionIo.listDiscussions(...a) }
+  discussionTopicInfo(...a: Parameters<SessionIoService['discussionTopicInfo']>): ReturnType<SessionIoService['discussionTopicInfo']> { return this.sessionIo.discussionTopicInfo(...a) }
+  /** 预览协议：讨论 html 主题的资源目录（docId = `discussion:D-n` 当前版本、`discussion:D-n@v<k>` 历史版本）；不存在返回 undefined */
+  discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> { return this.sessionIo.discussionTopicBaseDir(slug, docId) }
   discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
   listTasks(...a: Parameters<SessionIoService['listTasks']>): ReturnType<SessionIoService['listTasks']> { return this.sessionIo.listTasks(...a) }
   replyDiscussion(...a: Parameters<SessionIoService['replyDiscussion']>): ReturnType<SessionIoService['replyDiscussion']> { return this.sessionIo.replyDiscussion(...a) }

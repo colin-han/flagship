@@ -98,8 +98,12 @@ export interface Discussion {
   linkedDocs: string[]
   /** 被 Pin（TK-91）：不进入已归档组，置顶显示；只能由用户通过界面修改 */
   pinned?: boolean
-  /** 问题陈述当前版本号（TK-131）：没有该字段 = v1（从未被修改）；每次 discussion_edit_question 加 1，旧版本存入 history */
+  /** 主题（原问题陈述）当前版本号（TK-131）：没有该字段 = v1（从未被修改）；每次 discussion_update_topic（或别名 discussion_edit_question）加 1，旧版本存入 history */
   questionVersion?: number
+  /** 主题格式（D-73）：缺省 = md；html 时主题放在 `discussions/D-n/topic/`，`body` 的主题位置是自动生成的纯文本摘要 */
+  topicFormat?: 'md' | 'html'
+  /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
+  pendingQuestions?: number
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目

@@ -51,13 +51,16 @@ export interface QuestionVersion {
   editedBy: string
   /** 修改原因（即同次追加的讨论记录里的说明） */
   reason: string
-  /** 该版本的问题陈述全文 */
+  /** 该版本的问题陈述（主题）全文；html 主题版本为自动摘要 */
   question: string
+  /** 该版本的主题格式（D-73）：缺省 = md */
+  format?: 'md' | 'html'
 }
 
 /** 修改问题陈述时自动追加的讨论记录正文；界面据此识别"已修改问题陈述"留言，并取出版本号。 */
-export const questionEditedText = (version: number, reason: string): string => `已修改问题陈述（v${version}）：${reason.trim()}`
-const EDITED_RE = /^已修改问题陈述（v(\d+)）：/
+export const questionEditedText = (version: number, reason: string): string => `已更新主题（v${version}）：${reason.trim()}`
+/** 新留言「已更新主题（v<n>）」，兼容旧留言「已修改问题陈述（v<n>）」（D-73 前写入的）。 */
+const EDITED_RE = /^已(?:更新主题|修改问题陈述)（v(\d+)）：/
 /** 留言是"已修改问题陈述（v<n>）"时返回新版本号 n，否则 undefined。 */
 export const editedVersionOf = (entryBody: string): number | undefined => {
   const m = EDITED_RE.exec(entryBody)

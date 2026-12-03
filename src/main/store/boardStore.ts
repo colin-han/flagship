@@ -18,6 +18,10 @@ import { dependencyState, validateDependsOn } from '../../shared/dependencies'
 import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
 import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
+import { parseForm } from '../../shared/discussionForm'
+import { pendingQuestionCount, questionComments } from '../../shared/discussionQuestions'
+import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFileInput } from './discussionTopic'
+import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { DISCUSSION_READS_FILE, initialReads, parseReadsFile, readValueAfterMarkRead, readValueAfterMarkUnread, serializeReadsFile, type DiscussionReads } from '../../shared/discussionReads'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { withLock, writeFileAtomic } from './atomicFile'
@@ -127,6 +131,11 @@ function formatMinute(d: Date): string {
  * 写入顺序约定：先原子写实体文件，再 append 事件，不做回滚。
  * 事件 append 失败会向调用方抛出（实体已落盘，事件缺失属于可见错误而非静默）。
  */
+/** 读取讨论时补上计算值：待回答的题数（D-73）。 */
+function withPending(d: Discussion): Discussion {
+  return { ...d, pendingQuestions: pendingQuestionCount(questionComments(d.body)) }
+}
+
 export class BoardStore {
   private readonly discussionsDir: string
   private readonly tasksDir: string
@@ -179,11 +188,13 @@ export class BoardStore {
     const path = await this.findFile(this.discussionsDir, 'D', id)
     if (path === undefined) throw new Error(`讨论 ${id} 不存在`)
     const { meta, body } = parseDoc<DiscussionMeta>(await readFile(path, 'utf8'))
-    return { path, doc: { ...meta, body } }
+    return { path, doc: withPending({ ...meta, body }) }
   }
 
   private async saveDiscussion(path: string, d: Discussion): Promise<void> {
+    // pendingQuestions 是读取时计算的值，不落盘
     const { body, ...meta } = d
+    delete meta.pendingQuestions
     await writeFileAtomic(path, serializeDoc(stripUndefined(meta), body))
   }
 
@@ -193,6 +204,8 @@ export class BoardStore {
     needsUser: boolean
     createdBy: string
     linkedDocs?: string[]
+    /** 提问评论（D-73）：已渲染好的表单正文，作为创建者的第一条留言写入讨论记录（主题里不放表单） */
+    questionEntry?: string
   }): Promise<Discussion> {
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -208,7 +221,7 @@ export class BoardStore {
         linkedDocs: input.linkedDocs ?? [],
         createdAt: now,
         updatedAt: now,
-        body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n`
+        body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${input.questionEntry ? `\n### ${formatMinute(new Date(now))} · ${input.createdBy}\n\n${input.questionEntry.trimEnd()}\n` : ''}`
       }
       await this.saveDiscussion(join(this.discussionsDir, `${id}-${slugify(input.title)}.md`), d)
       await this.events.append({
@@ -217,7 +230,7 @@ export class BoardStore {
         ref: id,
         text: `创建讨论：${input.title}`
       })
-      return d
+      return withPending(d)
     })
   }
 
@@ -236,11 +249,14 @@ export class BoardStore {
   ): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
-      // 用户回复且没有显式选择状态：等待回答 → 已回答（读状态与写入在同一把锁内，避免与 agent 的状态更新撞车）。
-      if (status === undefined && opts.answerIfNeedsUser && doc.status === 'needs-user') status = 'answered'
       const now = new Date()
       const entry = `### ${formatMinute(now)} · ${author}\n\n${body.trimEnd()}\n`
       doc.body = `${doc.body.trimEnd()}\n\n${entry}`
+      // 状态判定（D-73 §3.3，读状态与写入在同一把锁内，避免与 agent 的状态更新撞车）：
+      // - agent 发了带选择题的留言（提问评论）且没显式选状态 → needs-user；
+      // - 用户回复且没有显式选择状态：等待回答 → 已回答，但还有未回答的提问评论时保持等待回答。
+      if (status === undefined && author !== USER_AUTHOR && parseForm(body) !== null) status = 'needs-user'
+      if (status === undefined && opts.answerIfNeedsUser && doc.status === 'needs-user' && pendingQuestionCount(questionComments(doc.body)) === 0) status = 'answered'
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
@@ -259,7 +275,7 @@ export class BoardStore {
           text: `讨论 ${id} 状态变为 ${status}`
         })
       }
-      return doc
+      return withPending(doc)
     })
   }
 
@@ -267,40 +283,97 @@ export class BoardStore {
     return join(this.discussionsDir, 'history', id)
   }
 
+  /** html 主题的当前目录：`discussions/D-n/topic/`。 */
+  topicDir(id: string): string {
+    return join(this.discussionsDir, id, 'topic')
+  }
+
   /**
-   * 修改讨论的问题陈述（TK-131）：只替换 `## 讨论记录` 之前的部分，讨论记录区原样保留；
-   * 同一次写入里以 author 的身份追加一条「已修改问题陈述（v<n>）：<reason>」留言；旧版本先存入 history（不入仓库）。
-   * reason 必填；已定论（settled）的讨论拒绝。
+   * html 主题的主文件与布局：version 缺省 = 当前版本（主题不是 html 返回 undefined）；给了历史版本号则读该版本的 topic 副本（没有返回 undefined）。
+   * 返回里的 dir 是资源目录；url 由调用方（知道项目 slug）拼。
    */
-  async editQuestion(id: string, author: string, question: string, reason: string): Promise<Discussion> {
+  async topicInfo(id: string, version?: number): Promise<{ dir: string; main: string; layout: DiscussionTopicInfo['layout']; version: number } | undefined> {
+    const d = await this.getDiscussion(id)
+    const current = d.questionVersion ?? 1
+    const isCurrent = version === undefined || version === current
+    if (isCurrent && d.topicFormat !== 'html') return undefined
+    const dir = isCurrent ? this.topicDir(id) : await this.topicVersionDir(id, version)
+    if (dir === undefined) return undefined
+    const m = await topicMainOfDir(dir)
+    return m ? { dir, main: m.main, layout: topicLayoutOf(m.main), version: isCurrent ? current : (version as number) } : undefined
+  }
+
+  /** 历史版本里 html 主题的目录（`history/D-n/v<k>-<时间戳>.topic/`）；找不到返回 undefined。 */
+  async topicVersionDir(id: string, version: number): Promise<string | undefined> {
+    const dir = this.questionHistoryDir(id)
+    const names = await readdir(dir).catch(() => [] as string[])
+    const name = names.filter((n) => n.startsWith(`v${version}-`) && n.endsWith('.topic')).sort().at(-1)
+    return name === undefined ? undefined : join(dir, name)
+  }
+
+  /**
+   * 修改讨论的主题（D-73，原 editQuestion，TK-131）：只替换 `## 讨论记录` 之前的部分，讨论记录区原样保留；
+   * 同一次写入里以 author 的身份追加一条「已更新主题（v<n>）：<reason>」留言；旧版本先存入 history（不入仓库）。
+   * - md：`content` 是新的主题全文；
+   * - html：`files` 是完整的 topic 目录内容（须含 index.html，整体替换旧目录）；正文主题位置写自动摘要，frontmatter 记 `topicFormat: html`；
+   * - 两种格式可互相切换；html 版本把整个 topic 目录一起存进历史；
+   * - reason 必填；已定论（settled）的讨论也允许更新（用来写最终结论）。
+   */
+  async updateTopic(id: string, author: string, input: { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] }, reason: string): Promise<Discussion> {
     if (!reason.trim()) throw new Error('必须附修改原因 reason（说明改了什么、为什么）')
-    if (!question.trim()) throw new Error('问题陈述不能为空')
+    if (input.format === 'md' && !input.content.trim()) throw new Error('主题不能为空')
+    // 先校验并读入文件（不涉及任何落盘），失败时讨论一字不改
+    const files = input.format === 'html' ? await loadTopicFiles(input.files) : undefined
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
-      if (doc.status === 'settled') throw new Error(`讨论 ${id} 已定论（settled），不能修改问题陈述；如确需修改，请先把状态改回 discussing`)
       const parts = splitDiscussionBody(doc.body)
-      if (!parts) throw new Error(`讨论 ${id} 的正文格式异常（缺少“${DISCUSSION_LOG_HEADING}”标题），不能修改问题陈述`)
-      const next = question.trim()
-      if (next === parts.question) throw new Error('新的问题陈述与当前内容相同，没有修改')
+      if (!parts) throw new Error(`讨论 ${id} 的正文格式异常（缺少“${DISCUSSION_LOG_HEADING}”标题），不能修改主题`)
+      const prevFormat = doc.topicFormat ?? 'md'
+      let next: string
+      if (files) {
+        const main = topicMainOf(files)
+        next = topicSummary((files.find((f) => f.path === main) as { data: Buffer }).data.toString('utf8'))
+      } else {
+        next = input.format === 'md' ? input.content.trim() : ''
+        if (prevFormat === 'md' && next === parts.question) throw new Error('新的主题与当前内容相同，没有修改')
+      }
       const prev = doc.questionVersion ?? 1
       const version = prev + 1
       const now = new Date()
-      // 先保存旧版本（失败则不改讨论）：文件名 v<被替换的版本号>-<时间戳>.md，正文是该版本全文
-      const dir = this.questionHistoryDir(id)
-      await mkdir(dir, { recursive: true })
+      // 先保存旧版本（失败则不改讨论）：v<被替换的版本号>-<时间戳>.md 是该版本的元数据与正文（html 为摘要），html 另存整个 topic 目录
+      const hist = this.questionHistoryDir(id)
+      await mkdir(hist, { recursive: true })
       const stamp = now.toISOString().replace(/[-:.]/g, '')
-      await writeFileAtomic(join(dir, `v${prev}-${stamp}.md`), serializeDoc({ version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim() }, parts.question))
+      const topicDir = this.topicDir(id)
+      if (prevFormat === 'html' && (await dirExists(topicDir))) await copyTopicDir(topicDir, join(hist, `v${prev}-${stamp}.topic`))
+      await writeFileAtomic(
+        join(hist, `v${prev}-${stamp}.md`),
+        serializeDoc({ version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), format: prevFormat }, parts.question)
+      )
+      if (files) {
+        await mkdir(join(this.discussionsDir, id), { recursive: true })
+        await replaceTopicDir(topicDir, files)
+        doc.topicFormat = 'html'
+      } else {
+        await removeTopicDir(topicDir)
+        delete doc.topicFormat
+      }
       const entry = `### ${formatMinute(now)} · ${author}\n\n${questionEditedText(version, reason)}\n`
       doc.body = `${next}\n\n${parts.log.trimEnd()}\n\n${entry}`
       doc.questionVersion = version
       doc.updatedAt = now.toISOString()
       await this.saveDiscussion(path, doc)
-      await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `修改讨论 ${id} 的问题陈述（v${version}）：${reason.trim()}` })
-      return doc
+      await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `更新讨论 ${id} 的主题（v${version}）：${reason.trim()}` })
+      return withPending(doc)
     })
   }
 
-  /** 问题陈述的历史版本（被改掉的旧版本），按版本号升序；没有修改过返回空数组。 */
+  /** 旧名：修改问题陈述 = 更新 md 主题（discussion_edit_question 别名）。 */
+  editQuestion(id: string, author: string, question: string, reason: string): Promise<Discussion> {
+    return this.updateTopic(id, author, { format: 'md', content: question }, reason)
+  }
+
+  /** 主题的历史版本（被改掉的旧版本），按版本号升序；没有修改过返回空数组。 */
   async questionHistory(id: string): Promise<QuestionVersion[]> {
     await this.readDiscussion(id) // 讨论不存在时报错
     let names: string[]
@@ -312,8 +385,15 @@ export class BoardStore {
     }
     const out: QuestionVersion[] = []
     for (const n of names.filter((x) => /^v\d+-.*\.md$/.test(x))) {
-      const { meta, body } = parseDoc<{ version: number; editedAt: string; editedBy: string; reason: string }>(await readFile(join(this.questionHistoryDir(id), n), 'utf8'))
-      out.push({ version: Number(meta.version), editedAt: String(meta.editedAt), editedBy: String(meta.editedBy), reason: String(meta.reason ?? ''), question: body.trim() })
+      const { meta, body } = parseDoc<{ version: number; editedAt: string; editedBy: string; reason: string; format?: string }>(await readFile(join(this.questionHistoryDir(id), n), 'utf8'))
+      out.push({
+        version: Number(meta.version),
+        editedAt: String(meta.editedAt),
+        editedBy: String(meta.editedBy),
+        reason: String(meta.reason ?? ''),
+        question: body.trim(),
+        ...(meta.format === 'html' ? { format: 'html' as const } : {})
+      })
     }
     return out.sort((a, b) => a.version - b.version)
   }
@@ -418,7 +498,7 @@ export class BoardStore {
         const { meta, body } = parseDoc<DiscussionMeta>(
           await readFile(join(this.discussionsDir, f), 'utf8')
         )
-        return { ...meta, body } as Discussion
+        return withPending({ ...meta, body } as Discussion)
       })
     )
     return all

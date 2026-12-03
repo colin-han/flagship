@@ -4,7 +4,9 @@ import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, Sessi
 
 import type { QuestionVersion } from '../../shared/discussionLog'
 import type { DiscussionReads } from '../../shared/discussionReads'
+import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { IPC_PUSH } from '../../shared/ipc'
+import { artifactUrl } from '../artifacts/protocol'
 import { USER, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
@@ -107,6 +109,26 @@ export class SessionIoService {
   /** 讨论问题陈述的历史版本（TK-131，只读）。 */
   async discussionQuestionHistory(windowId: WindowId, id: string): Promise<QuestionVersion[]> {
     return this.h.requireBound(windowId).board.questionHistory(id)
+  }
+
+  /** html 主题的预览信息（D-73）：地址、主文件、布局、版本；version 缺省 = 当前版本。主题不是 html / 该历史版本没有 html 副本返回 null。 */
+  async discussionTopicInfo(windowId: WindowId, id: string, version?: number): Promise<DiscussionTopicInfo | null> {
+    const ctx = this.h.requireBound(windowId)
+    const info = await ctx.board.topicInfo(id, version)
+    if (!info) return null
+    const current = (await ctx.board.getDiscussion(id)).questionVersion ?? 1
+    const docId = info.version === current ? `discussion:${id}` : `discussion:${id}@v${info.version}`
+    return { url: artifactUrl(ctx.cfg.slug, docId, info.main), main: info.main, layout: info.layout, version: info.version }
+  }
+
+  /** 预览协议用：讨论 html 主题的资源目录；docId 形如 `discussion:D-5` 或 `discussion:D-5@v2`，不合法 / 不存在返回 undefined。 */
+  async discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> {
+    const m = /^discussion:(D-\d+)(?:@v(\d+))?$/.exec(docId)
+    const ctx = this.h.contexts.get(slug)
+    if (!m || !ctx) return undefined
+    const id = m[1] as string
+    if (m[2] === undefined) return ctx.board.topicDir(id)
+    return ctx.board.topicVersionDir(id, Number(m[2]))
   }
 
   async listTasks(windowId: WindowId): Promise<Task[]> {

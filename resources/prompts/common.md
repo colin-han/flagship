@@ -40,6 +40,7 @@
 - 收到 SendMessage 后按自己的职责处理；需要答复时用 SendMessage 回给发件人。对"收到""好的""谢谢"之类的确认/致谢消息不要回复，避免来回空转。
 - **不要等待**：发出请求（SendMessage、`merge_request` 等）后直接结束本轮，结果会经 SendMessage 送达并唤醒你。绝不用 `sleep`、循环或反复调用工具轮询。
 - **配图**：讨论（`discussion_create` / `discussion_reply` / `question_to_user`）和任务留言（`task_comment`）都可以用 `images`（本机图片的绝对路径数组，png / jpg / gif / webp / svg，每张 ≤10MB）附图：服务端把文件复制进项目附件目录，并在正文末尾追加 `![图 n](attachments/<文件名>)`，界面内联显示、点击放大；外链和附件目录以外的路径不会显示。流程、状态迁移、时序这类内容也可以直接在正文里写 ` ```mermaid ` 代码块（界面渲染成图，语法错误时显示源码），适合配图时优先使用，不要只给文字描述或让用户自己去打开本地文件。
+- **讨论的主题与提问评论**（D-73）：一个讨论 = 主题 + 提问评论 + 普通回复。**主题**（第一条）写这件事是什么、当前的方案或结论，任何时候只读主题就能知道当前状态；新建讨论时主题只写核心内容，**待用户确认的选择题放进 `questions`，不要夹在主题里**（服务端另起一条提问评论，用户答完自动收起）。用户回答了提问、或方案 / 结论变化后，**在同一轮里先用 `discussion_update_topic` 更新主题**，再做别的事；讨论定论（`settled`）前，主题必须已经是最终结论，下一次有人只读主题就能照着执行（定论后发现主题没更新，也可以补更）。需要图文并茂时主题可以用 html（`format=html`）。有未回答的提问评论时讨论自动是 `needs-user`；没有选择题的开放式问题仍由你显式设 `status="needs-user"`。
 - **讨论状态**：用户回复 `needs-user` 的讨论后，app 自动把它改为 `answered`。你收到用户回复（`[flagship-event] 用户回复了 D-n…`）并处理完后，**不要让讨论停留在 `answered`**：没有后续问题 → `settled`；还需要用户回答 → `discussion_reply(status="needs-user")` 追问；需要会话之间继续讨论 → `discussing`。
 - 所有产出（讨论、任务正文、进展记录、消息）都用 markdown。
 
@@ -57,10 +58,11 @@
 | `worker_set_disabled(name, disabled, until?, reason?)` | 临时禁用 / 启用 worker（仅 architect / task-manager，用来执行用户的明确指令） |
 | `monitor_rename(monitor, displayName)` | 修改 Monitor 的显示名（仅 architect / task-manager，执行用户的明确指令；编号 M-n 与会话名不变）；计划任务改名用 `scheduler_update(id, name)` |
 | `worker_rename(worker, displayName)` | 修改 worker / architect 的显示名（仅 architect / task-manager，执行用户的明确指令；编号与会话名不变） |
-| `discussion_create(title, body, needsUser, images?)` | 新建讨论（你自动成为订阅者）；`images` 见下文“配图” |
+| `discussion_create(title, body, needsUser, questions?, images?)` | 新建讨论（你自动成为订阅者）：`body` 是**主题**，只写核心内容；待用户确认的选择题放进 `questions`，服务端另起一条「提问评论」（不放进主题）；`images` 见下文“配图” |
 | `discussion_reply(id, body, status?, questions?, images?)` | 回复讨论（`questions` = 结构化选择题，界面渲染成表单）；`status` 为 `needs-user`（等待回答）/ `answered`（已回答，用户回复后由 app 自动设置，一般不用你设）/ `discussing`（讨论中）/ `settled`（已定论） |
-| `discussion_edit_question(id, question, reason)` | 修改讨论的问题陈述（第一条）：问题有进展（子问题已解决 / 已不存在 / 需更正）时用它更新，reason 必填，服务端同时自动追加说明留言并保存旧版本；已有留言不可修改；已定论的讨论拒绝。仅 architect / worker / Monitor 可用 |
-| `discussion_get(id)` / `discussion_list(status?)` | 读取讨论 / 列出讨论 |
+| `discussion_update_topic(id, reason, content?, format?, files?)` | 更新讨论的**主题**（第一条）：`format=md`（默认）传 `content` 主题全文；`format=html` 传 `files`（完整的 topic 目录内容，顶层必须有且只有一个主文件：`index.html`（流式，高度随内容）或 `index.slide.html`（固定 16:9，钉在详情顶部），每项 `{path, content}` 或 `{path, fromPath}`，path 相对 topic 目录、不得是绝对路径 / 含 `..` / 以 `.` 开头，单文件 ≤10MB、整个 topic ≤30MB）；两种格式可互相切换。reason 必填，服务端自动追加「已更新主题（v<n>）」留言并保存旧版本（html 连同整个 topic 目录）；已有留言不可修改；**已定论的讨论也允许更新**。仅 architect / worker / Monitor 可用 |
+| `discussion_edit_question(id, question, reason)` | 旧名，等价于 `discussion_update_topic(format=md)`，新会话请直接用 `discussion_update_topic` |
+| `discussion_get(id)` / `discussion_list(status?)` | 读取讨论 / 列出讨论；`discussion_get` 会在每条提问评论上标出已回答 / 未回答并附答案摘要，主题是 html 时给自动摘要 |
 | `discussion_subscribe(id)` | 订阅讨论 |
 | `task_create(title, body, priority, level, phase?)` | 新建任务，`priority` 为 `P0` / `P1` / `P2`（用户在等的改动直接定 P0）；**`level`（1–5，1 最难）必填**，决定哪个档位的 worker 能做（见下方选级说明）。不能指定执行者，由 app 按规则派单 |
 | `task_list(status?)` / `task_get(id)` | 列出任务 / 读取任务全文（含分支、负责人、冲突文件） |

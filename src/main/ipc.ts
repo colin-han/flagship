@@ -231,6 +231,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   )
   handle(IPC.listEvents, (e, s: unknown) => c.listEvents(e.sender.id, parse(afterSeq, s ?? undefined, 'afterSeq')))
   handle(IPC.listDiscussions, (e) => c.listDiscussions(e.sender.id))
+  handle(IPC.discussionTopicInfo, (e, id: unknown, version: unknown) => c.discussionTopicInfo(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
   handle(IPC.discussionQuestionHistory, (e, id: unknown) => c.discussionQuestionHistory(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.listTasks, (e) => c.listTasks(e.sender.id))
   handle(IPC.replyDiscussion, (e, id: unknown, body: unknown, status: unknown) =>
