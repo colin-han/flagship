@@ -285,20 +285,13 @@ describe('triage 区分看板查询与业务问题（TK-300）', () => {
   })
 })
 
-describe('triage 防发错项目把关（TK-138）', () => {
-  it('明确属于其他项目时不转发而询问用户；拿不准照常转发；@ 指名与讨论回复不检查', () => {
+describe('triage 不再做防发错项目把关（TK-392）', () => {
+  it('提示词里没有把关、确认标记与 misdirect_log；仍保留 input_move', () => {
     const out = renderPrompt('triage', vars)
-    expect(out).toContain('project_peers()')
-    expect(out).toContain('input_move')
-    expect(out).toContain('这条消息像是发给')
-    expect(out).toContain('拿不准时照常转发')
-    expect(out).toContain('疑似发错项目，已询问用户')
-  })
-
-  it('TK-148：带 [已确认本项目] 的输入不做此检查', () => {
-    const out = renderPrompt('triage', vars)
-    expect(out).toContain('[已确认本项目]')
-    expect(out).toContain('不做此检查')
+    expect(out).not.toContain('防发错')
+    expect(out).not.toContain('已确认本项目')
+    expect(out).not.toContain('misdirect_log')
+    expect(out).not.toContain('这条消息像是发给')
   })
 })
 

@@ -74,7 +74,6 @@ export interface ProjectCreateInput {
   releaseBranch?: string
   icon?: ProjectConfig['icon']
   themeColor?: string
-  keywords?: string[]
   artifactDir?: string
   modelProfile?: string
   worktreeSetup?: { command: string; timeoutSec?: number }
@@ -178,7 +177,6 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
     ...(input.releaseBranch?.trim() ? { releaseBranch: input.releaseBranch.trim() } : {}),
     ...(input.icon ? { icon: input.icon } : {}),
     ...(input.themeColor ? { themeColor: input.themeColor } : {}),
-    ...(input.keywords && input.keywords.length > 0 ? { keywords: input.keywords } : {}),
     goal: input.goal,
     worktreeRoot: (input.worktreeRoot?.trim() || deps.defaultWorktreeRoot(input.slug)),
     ...(input.worktreeSetup ? { worktreeSetup: input.worktreeSetup } : {}),

@@ -2,15 +2,14 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { join, resolve, sep } from 'node:path'
 import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
+import type { OpenProjects } from '../../shared/ipc'
 import type { Attachment, FlagshipEvent, ReplyTo } from '../../shared/types'
 import { canComment, commentClosedReason } from '../../shared/comments'
 import { repoFileMessagePrefix } from '../../shared/discussionRepo'
 import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
-import { termsOfProject, type ProjectTerms } from '../../shared/crossProject'
 import { canMoveInput, inputMovedNotice, movedInputs } from '../../shared/moveInput'
-import { buildMisdirectEvent, type MisdirectDecisionKind, type MisdirectHit } from '../../shared/misdirectCheck'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
 import { UNDELIVERED_CHECK_MS, USER, APP_EVENT_ACTOR, errMsg } from './constants'
 
@@ -22,7 +21,7 @@ import type { AppController } from '../appController'
 /** UserInputService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment'>
 
-/** 用户输入：发送 / 防发错项目 / 转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
+/** 用户输入：发送 / 移动与转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
   private checkingUndelivered = false
   undeliveredTimer: ReturnType<typeof setInterval> | undefined
@@ -38,12 +37,12 @@ export class UserInputService {
    * 原消息发送者是本项目会话时把它并入 mentions（等同于 @ 它，triage 原样转发），来自 app / 用户自己的照常交 triage 分诊；
    * 转发给 triage 的文本带 `[回复 #seq …]` 引用前缀。
    */
-  async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = [], projectConfirmed = false, replyToSeq?: number): Promise<void> {
-    await this.sendUserInputTo(this.h.requireBound(windowId), text, attachments, projectConfirmed, replyToSeq)
+  async sendUserInput(windowId: WindowId, text: string, attachments: Attachment[] = [], replyToSeq?: number): Promise<void> {
+    await this.sendUserInputTo(this.h.requireBound(windowId), text, attachments, replyToSeq)
   }
 
   /** 同 {@link sendUserInput}，按项目上下文发送（手机远程的 message 指令走这里，TK-267）；返回写入的 user_input 事件 seq。 */
-  async sendUserInputTo(ctx: ProjectContext, text: string, attachments: Attachment[] = [], projectConfirmed = false, replyToSeq?: number): Promise<number> {
+  async sendUserInputTo(ctx: ProjectContext, text: string, attachments: Attachment[] = [], replyToSeq?: number): Promise<number> {
     const checked = this.checkAttachments(ctx, attachments)
     let replyTo: ReplyTo | undefined
     if (replyToSeq !== undefined) {
@@ -63,16 +62,15 @@ export class UserInputService {
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(configTargets.length > 0 ? { configTargets } : {}),
       ...(replyTo ? { replyTo } : {}),
-      ...(projectConfirmed ? { projectConfirmed: true } : {}),
       ...(checked.length > 0 ? { attachments: checked } : {})
     })
     for (const m of mentions) this.h.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
-    ctx.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, checked, projectConfirmed, configTargets)
+    ctx.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, checked, configTargets)
     return event.seq
   }
 
   /**
-   * 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：一条消息只对应一个对象，不经 triage 分诊、不做防发错项目检查（目标对象就在本项目）。
+   * 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：一条消息只对应一个对象，不经 triage 分诊（目标对象就在本项目）。
    * - 讨论：以用户身份回复（与详情面板同一路径：needs-user → answered、triage 转给订阅者）；
    * - 任务：留言（任务已提交合并 / 收尾后留言关闭，拒绝）；
    * - 阶段：消息交 architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ monitor / scheduler 同机制）。
@@ -98,7 +96,7 @@ export class UserInputService {
       this.h.hibernate.noteUserMessage(ctx.cfg.slug)
       const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
       this.h.wakeSession(ctx, architect)
-      ctx.bridge.userInput(`${phaseMessagePrefix(ref)}\n${text}`, event.seq, [architect], checked, true, [])
+      ctx.bridge.userInput(`${phaseMessagePrefix(ref)}\n${text}`, event.seq, [architect], checked, [])
       return
     }
     await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, ...(checked.length > 0 ? { attachments: checked } : {}) })
@@ -117,7 +115,7 @@ export class UserInputService {
     this.h.hibernate.noteUserMessage(ctx.cfg.slug)
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ROADMAP_REF, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
-    ctx.bridge.userInput(`${roadmapMessagePrefix()}\n${text}`, event.seq, [architect], checked, true, [])
+    ctx.bridge.userInput(`${roadmapMessagePrefix()}\n${text}`, event.seq, [architect], checked, [])
   }
 
   /**
@@ -154,7 +152,7 @@ export class UserInputService {
           : r.uncommitted
             ? `（已新建讨论 ${d.id} 并绑定该路径；文件在集成目录里但还没提交到 ${ctx.cfg.mainBranch}，主题暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让主题回到文件；用户的话是第一条评论）`
             : `（文件还不存在：已新建讨论 ${d.id} 并绑定该路径，主题为空，请起草；用户的话是第一条评论）`
-      ctx.bridge.userInput(`${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, [architect], checked, true, [])
+      ctx.bridge.userInput(`${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, [architect], checked, [])
     }
     return ids
   }
@@ -175,34 +173,20 @@ export class UserInputService {
     return parseMentionTargets(text, ctx.sessionNames, { monitors: monitors.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'], sessions: ctx.cfg.sessions, monitorRefs: new Map(monitors.flatMap((w) => (w.config.monitorId === undefined ? [] : [[w.config.monitorId, w.name] as const]))), schedulerRefs: new Map(schedulers.map((s) => [Number(s.id.slice(2)), s.name] as const)) })
   }
 
-  termsOf(ctx: ProjectContext): ProjectTerms {
-    return { slug: ctx.cfg.slug, name: ctx.cfg.name, terms: termsOfProject(ctx.cfg) }
-  }
-
-  /** 当前窗口的项目及"其他已打开项目"（绑定了窗口的）的匹配词；发送前据此在本地检查是否发错项目。 */
-  listOpenProjectTerms(windowId: WindowId): { current: ProjectTerms; others: ProjectTerms[] } {
-    return this.projectTermsFor(this.h.requireBound(windowId))
-  }
-
-  /** 某个项目及"其他已打开项目"的匹配词（手机远程的 message 指令据此做防发错项目检查，TK-267）。 */
-  projectTermsFor(ctx: ProjectContext): { current: ProjectTerms; others: ProjectTerms[] } {
-    const openSlugs = new Set(this.h.bindings.values())
-    const others = [...this.h.contexts.values()].filter((c) => c.activated && !c.cfg.archived && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => this.termsOf(c))
-    return { current: this.termsOf(ctx), others }
-  }
-
-  /** 记录防发错项目确认框的选择（TK-178，source=app）；调用方（renderer）不等待结果，失败只记日志，不阻断发送。 */
-  async logMisdirectCheck(windowId: WindowId, decision: MisdirectDecisionKind, hit: MisdirectHit, text: string): Promise<void> {
+  /** 当前窗口的项目及"其他已打开项目"（绑定了窗口的）；「移到其他项目…」菜单据此列出目标。 */
+  listOpenProjects(windowId: WindowId): OpenProjects {
     const ctx = this.h.requireBound(windowId)
-    await ctx.events.append(buildMisdirectEvent(USER, { source: 'app', decision, current: ctx.cfg.slug, hit, text }))
+    const openSlugs = new Set(this.h.bindings.values())
+    const others = [...this.h.contexts.values()].filter((c) => c.activated && !c.cfg.archived && c !== ctx && openSlugs.has(c.cfg.slug)).map((c) => ({ slug: c.cfg.slug, name: c.cfg.name }))
+    return { current: { slug: ctx.cfg.slug, name: ctx.cfg.name }, others }
   }
 
-  /** 其他已打开项目（绑定了窗口的）的概况：名称、slug、目标摘要、keywords。 */
-  peersOf(ctx: ProjectContext): Array<{ slug: string; name: string; goal: string; keywords: string[] }> {
+  /** 其他已打开项目（绑定了窗口的）的概况：名称、slug、目标摘要。 */
+  peersOf(ctx: ProjectContext): Array<{ slug: string; name: string; goal: string }> {
     const openSlugs = new Set(this.h.bindings.values())
     return [...this.h.contexts.values()]
       .filter((c) => c.activated && !c.cfg.archived && c !== ctx && openSlugs.has(c.cfg.slug))
-      .map((c) => ({ slug: c.cfg.slug, name: c.cfg.name, goal: c.cfg.goal.replace(/\s+/g, ' ').trim().slice(0, 300), keywords: c.cfg.keywords ?? [] }))
+      .map((c) => ({ slug: c.cfg.slug, name: c.cfg.name, goal: c.cfg.goal.replace(/\s+/g, ' ').trim().slice(0, 300) }))
   }
 
   /**
@@ -227,10 +211,9 @@ export class UserInputService {
       ...(configTargets.length > 0 ? { configTargets } : {}),
       ...(movedFrom !== undefined ? { movedFrom } : {}),
       ...(replyTo ? { replyTo } : {}),
-      projectConfirmed: true, // 改发 / 移来：用户已明确选了目标项目
       ...(copied.length > 0 ? { attachments: copied } : {})
     })
-    target.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, copied, true, configTargets)
+    target.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, copied, configTargets)
     this.h.deps.host.focus(targetWindow)
   }
 
@@ -376,7 +359,7 @@ export class UserInputService {
   /** 沿用发送时保存的收件人与调整对象（含回复并入的收件人）；旧事件没有 mentions 时重新解析。同编号已在队列里则不重复入队。 */
   private async reinject(ctx: ProjectContext, input: FlagshipEvent): Promise<void> {
     const parsed = input.mentions === undefined ? await this.mentionTargetsOf(ctx, input.text) : undefined
-    ctx.bridge.userInput(withReplyPrefix(input.text, input.replyTo), input.seq, input.mentions ?? parsed?.recipients ?? [], input.attachments, input.projectConfirmed === true, input.configTargets ?? parsed?.configTargets ?? [])
+    ctx.bridge.userInput(withReplyPrefix(input.text, input.replyTo), input.seq, input.mentions ?? parsed?.recipients ?? [], input.attachments, input.configTargets ?? parsed?.configTargets ?? [])
   }
 
   /**

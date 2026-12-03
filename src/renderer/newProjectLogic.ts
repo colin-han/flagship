@@ -7,7 +7,6 @@ import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibe
 import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
-import { parseKeywordText } from '@shared/crossProject'
 import { defaultSlotOfRole, MIGRATION_DEFAULT_PROFILE } from '@shared/workerIdentity'
 import type { PreflightFixId, PreflightItem, PreflightLevel } from '@shared/projectPreflight'
 
@@ -106,8 +105,6 @@ export interface ProjectSettingsForm {
   releaseBranch: string
   /** 项目图标；undefined = 用默认图标（清除） */
   icon: ProjectIcon | undefined
-  /** 防发错项目的匹配词（逗号 / 换行分隔），空表示没有 */
-  keywords: string
   /** 主题色（#rrggbb）；空 = 自动分配（清除） */
   themeColor: string
   /** 空表示不配置（清除） */
@@ -132,7 +129,6 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     goal: cfg.goal,
     releaseBranch: cfg.releaseBranch ?? '',
     icon: cfg.icon,
-    keywords: (cfg.keywords ?? []).join('、'),
     themeColor: cfg.themeColor ?? '',
     worktreeSetup: cfg.worktreeSetup?.command ?? '',
     timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec),
@@ -172,13 +168,11 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; keywords?: string[] | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null } = {}
+): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null } | undefined {
+  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null; artifactDir?: string | null } = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
-  const keywords = parseKeywordText(f.keywords)
-  if (JSON.stringify(keywords) !== JSON.stringify(cfg.keywords ?? [])) patch.keywords = keywords.length > 0 ? keywords : null
   if (f.releaseBranch.trim() !== (cfg.releaseBranch ?? '')) patch.releaseBranch = f.releaseBranch.trim() === '' ? null : f.releaseBranch.trim()
   if (f.themeColor !== (cfg.themeColor ?? '')) patch.themeColor = f.themeColor === '' ? null : f.themeColor
   const command = f.worktreeSetup.trim()

@@ -211,7 +211,7 @@ interface UiState {
   relaunchApp(): Promise<void>
   dismissUpdateNotice(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
-  sendUserInput(text: string, attachments?: Attachment[], projectConfirmed?: boolean, replyToSeq?: number): Promise<void>
+  sendUserInput(text: string, attachments?: Attachment[], replyToSeq?: number): Promise<void>
   resendInput(inputSeq: number): Promise<void>
   refreshProjects(): Promise<void>
 }
@@ -493,6 +493,13 @@ export const useStore = create<UiState>((set, get) => {
         api.onDispatchWaits(({ slug, waits }) => set((s) => ({ dispatchWaits: { ...s.dispatchWaits, [slug]: waits } }))),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
+        // ⌘.：打开 / 关闭当前项目的设置；没有打开项目（项目选择页 / 新建项目页）或全局设置开着时不生效（TK-392）
+        api.onToggleProjectSettings(() => {
+          const st = get()
+          if (st.currentSlug === null || st.settingsOpen) return
+          if (st.projectSettingsOpen) st.closeProjectSettings()
+          else st.openProjectSettings()
+        }),
         api.onOpenSearch(() => get().openSearch()),
         api.onArtifactsChanged((c) => {
           set((s) => ({ artifactChange: { rev: s.artifactChange.rev + 1, ...(c.docs ? { docs: c.docs } : {}) } }))
@@ -911,9 +918,9 @@ export const useStore = create<UiState>((set, get) => {
       }
     },
 
-    async sendUserInput(text, attachments, projectConfirmed, replyToSeq) {
+    async sendUserInput(text, attachments, replyToSeq) {
       // 失败向调用方抛出，由输入框保留草稿并提示。
-      await window.flagship.sendUserInput(text, attachments, projectConfirmed, replyToSeq)
+      await window.flagship.sendUserInput(text, attachments, replyToSeq)
     }
   }
 })

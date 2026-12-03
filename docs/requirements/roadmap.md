@@ -130,7 +130,9 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 - 阶段小结单独统计"计划外修复"。下一阶段由用户确认后再开始。
 - 第一版界面做阶段列表加进度条，不做甘特图。
 
-### D-23（2026-11-19，防发错项目的确认记录）
+### D-23（2026-11-19，防发错项目的确认记录；**2026-12-03 已下线，TK-392**）
+
+> 用户 2026-12-03 要求摘除“信息发错 project”的诊断和确认：发送前检查与确认框、triage 把关、`misdirect_log`、`misdirect_check` 事件、项目「匹配词」（keywords）全部移除；保留「移到其他项目…」、`input_move`、`project_peers`、项目主题色与输入框上的目标项目。旧事件仍留在 events.jsonl 里（时间线不显示），旧 project.json 的 keywords 读取时忽略。以下为历史记录。
 
 - 防发错确认框的三种选择（仍发到本项目 / 改发 / 取消）都记录为 `misdirect_check` 事件，写入当前项目的 `events.jsonl`，包含命中的关键词和消息前 200 个字符。triage 把关时用 MCP 工具 `misdirect_log` 记录。
 - health-monitor 统计"仍发到本项目"的误报：同一关键词 24 小时内误报 ≥3 次时，先问用户怎么调整关键词，不自动修改。
@@ -405,9 +407,9 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-133 项目空闲自动休眠：任务全部完成后主动停掉 agent，有消息、派单、合并时再按需唤醒 | P1 | — | released |
 | TK-134 详情面板改到右栏左侧弹出，不遮挡右栏：可直接点选其他讨论或任务切换 | P1 | — | released |
 | TK-135 防发错项目（一）：项目主题色 + 主入口输入框写明目标项目 | P1 | — | released |
-| TK-136 防发错项目（二）：发送前检查是否提到其他已打开项目，命中时确认（可改发） | P1 | — | released |
+| TK-136 防发错项目（二）：发送前检查是否提到其他已打开项目，命中时确认（可改发） | P1 | — | released（2026-12-03 已下线，TK-392） |
 | TK-137 防发错项目（三）：用户消息"移到其他项目"，原项目标记已移走并通知已转发的收件人作废 | P1 | — | released |
-| TK-138 防发错项目（四）：triage 把关，明显不属于本项目的消息不转发，提示用户移过去 | P2 | TK-137 | released |
+| TK-138 防发错项目（四）：triage 把关，明显不属于本项目的消息不转发，提示用户移过去 | P2 | TK-137 | released（2026-12-03 已下线，TK-392） |
 | TK-139 task-manager 调度不再逐轮向用户汇报：没派单的轮次静默，派单结果只记时间线 | P1 | — | released |
 | TK-140 休眠收件人的待投递注入持久化，app 重启后不丢（含 TK-137 的消息作废通知） | P2 | — | released |
 | TK-141 右栏 Workers 区块并入左栏 Worker 组：新增 worker 入口、详情/配置入口移到左栏 | P2 | — | released |
@@ -417,7 +419,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-145 创建 Monitor health-monitor：监视 Flagship 运行情况，发现优化点后自动建任务，没把握的先问用户 | P2 | — | done |
 | TK-146 暂停但保持执行中"的僵尸任务：提示词禁止这样暂停；watchdog 识别并交 task-manager 释放；长时间空闲的 worker 不再被它阻挡重启 | P1 | — | released |
 | TK-147 主入口支持回复某条消息：引用原文，默认送给原消息的发送者 | P1 | — | released |
-| TK-148 发送时已确认"就发本项目"的消息，triage 不再做防发错项目检查（同样跳过从别的项目移来的消息） | P1 | — | released |
+| TK-148 发送时已确认"就发本项目"的消息，triage 不再做防发错项目检查（同样跳过从别的项目移来的消息） | P1 | — | released（2026-12-03 已下线，TK-392） |
 | TK-149 scheduler 增加名字；@ 列表纳入 Monitor / scheduler，@ 它们时交给 architect 按需求调整 | P1 | — | released |
 | TK-150 主入口输入框改为 Enter 换行、Cmd+Enter 发送，用户消息按 Markdown 渲染（与讨论回复框一致） | P2 | — | released |
 | TK-151 重构：按领域拆分 src/main/appController.ts（3352 行冲突热点），AppController 只做组装，对外行为不变 | P2 | — | released |
@@ -446,9 +448,9 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-174 快捷键列表改用 ⌘/ 打开（替换 ⌘?） | P1 | TK-173 | released |
 | TK-175 快捷键提示：按下修饰键立即显示（200ms 淡入），提示改为浮层，不挤占原有布局 | P2 | — | released |
 | TK-176 主入口发送按钮上的项目图标加大（24px → 32px 左右） | P2 | — | released |
-| TK-177 防发错项目确认框支持快捷键：Enter 改发到推荐项目，Esc 不转发（仍发本项目） | P2 | — | released |
-| TK-178 防发错项目：记录每次确认结果（misdirect_check 事件），供 health-monitor 分析误报 | P2 | TK-177 | released |
-| TK-179 health-monitor 纳入防发错误报（misdirect_check / send_anyway）并补充分析规则 | P2 | — | done |
+| TK-177 防发错项目确认框支持快捷键：Enter 改发到推荐项目，Esc 不转发（仍发本项目） | P2 | — | released（2026-12-03 已下线，TK-392） |
+| TK-178 防发错项目：记录每次确认结果（misdirect_check 事件），供 health-monitor 分析误报 | P2 | TK-177 | released（2026-12-03 已下线，TK-392） |
+| TK-179 health-monitor 纳入防发错误报（misdirect_check / send_anyway）并补充分析规则 | P2 | — | done（2026-12-03 已下线，TK-392） |
 | TK-180 ⌃数字 在已启动的项目之间切换（按启动顺序编号），左上角项目菜单显示快捷键提示 | P2 | — | released |
 | TK-181 只改前端的发布走热更新：只构建 renderer、各窗口 reload，不打包不重启 app（D-24） | P1 | — | in_progress |
 | TK-182 Roadmap 阶段（一）后端：阶段存储与 MCP 工具、任务 phase 字段、按阶段调度、阶段完成检测与小结统计、提示词 | P1 | — | in_progress |

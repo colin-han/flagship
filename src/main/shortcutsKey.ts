@@ -23,6 +23,17 @@ export function isShortcutsKey(input: KeyInput, isMac: boolean): boolean {
 }
 
 /**
+ * 是否是 ⌘.（打开 / 关闭当前项目的设置，TK-392）：按下（非重复）、主修饰键、没按 ⇧ / ⌥ 和另一个主修饰键，
+ * 按键是 `.`（`key` 为 . 或 `code` 为 Period，兼容非英文键盘布局）。在主进程拦截，输入框聚焦时也能用。
+ */
+export function isProjectSettingsKey(input: KeyInput, isMac: boolean): boolean {
+  if (input.type !== 'keyDown' || input.isAutoRepeat === true) return false
+  const primary = isMac ? input.meta && !input.control : input.control && !input.meta
+  if (!primary || input.alt || input.shift) return false
+  return input.key === '.' || input.code === 'Period'
+}
+
+/**
  * 是否是 ⌘P（全局搜索，TK-320）：按下（非重复）、主修饰键、没按 ⇧ / ⌥ 和另一个主修饰键，按键是 P（`code` 为 KeyP，兼容非英文键盘布局）。
  * 在主进程拦截，输入框聚焦时也能用。
  */

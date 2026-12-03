@@ -5,7 +5,6 @@ import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { RepoDocService, TopicInput } from '../discussionRepo/repoDocService'
 import { repoBindingState, repoStateText } from '../../shared/discussionRepo'
-import { buildMisdirectEvent, MISDIRECT_DECISIONS } from '../../shared/misdirectCheck'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
 import { attachmentSection } from '../../shared/attachments'
 import { parseRoute } from '../../shared/routing'
@@ -77,8 +76,8 @@ export interface ToolContext {
   wakeSessions?: (roles: string[], waitMs?: number) => Promise<string>
   /** 临时禁用 / 启用 worker（TK-215；main 提供：落配置、停会话、写事件），返回结果说明 */
   setWorkerDisabled?: (role: string, input: { disabled: boolean; until?: string; reason?: string }) => Promise<string>
-  /** 其他已打开项目的概况（TK-138，仅 triage 的 project_peers 用） */
-  projectPeers?: () => Array<{ slug: string; name: string; goal: string; keywords: string[] }>
+  /** 其他已打开项目的概况（仅 triage 的 project_peers 用） */
+  projectPeers?: () => Array<{ slug: string; name: string; goal: string }>
   /** 跨项目沟通（D-68 / TK-361）：已绑定调用者项目的服务；缺省时 project_ask 等不可用 */
   crossProject?: CrossProjectApi
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
@@ -91,7 +90,7 @@ export interface ToolContext {
   branchExists?: (branch: string) => Promise<boolean>
   /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
   attachmentsDir?: string
-  /** 当前项目 slug（TK-178，misdirect_log 记录 current 用） */
+  /** 当前项目 slug（跨项目沟通工具用） */
   currentSlug?: string
   /** 全局模型 Profile 与本项目的引用（TK-278）；缺省时相关工具不可用 */
   modelProfiles?: () => { profiles: ModelProfiles; projectProfile: string | undefined }
@@ -1296,7 +1295,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'project_peers',
     {
       description:
-        '（triage / architect）triage：列出其他已打开项目的名称、slug、目标摘要与 keywords，用来判断一条用户消息是否明显属于别的项目。architect：列出可联系的其他项目及运行状态（运行中才能 project_ask）。没有时返回空'
+        '（triage / architect）triage：列出其他已打开项目的名称、slug、目标摘要，用来给 input_move 选目标项目。architect：列出可联系的其他项目及运行状态（运行中才能 project_ask）。没有时返回空'
     },
     () =>
       guarded(async () => {
@@ -1309,7 +1308,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const peers = ctx.projectPeers?.() ?? []
         if (peers.length === 0) return '（没有其他已打开的项目）'
         return peers
-          .map((p) => `- ${p.name}（slug: ${p.slug}）\n  目标：${p.goal}\n  keywords：${p.keywords.length > 0 ? p.keywords.join('、') : '（无）'}`)
+          .map((p) => `- ${p.name}（slug: ${p.slug}）\n  目标：${p.goal}`)
           .join('\n')
       })
   )
@@ -1330,31 +1329,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const peer = ctx.projectPeers?.().find((p) => p.slug === project || p.name === project)
         if (!peer) throw new Error(`项目 ${project} 不是已打开的其他项目（可用 project_peers 查看）`)
         return ctx.moveInput(inputSeq, peer.slug)
-      })
-  )
-
-  server.registerTool(
-    'misdirect_log',
-    {
-      description:
-        '（仅 triage）记录一次防发错项目把关的结果（供 health-monitor 分析误报）：用户对"这条消息像是发给 <项目> 的"选了什么。decision：send_anyway（就是发给本项目）/ forward（移到其他项目）/ cancel；project 为被判定的目标项目 slug 或名称；term 是你判定时依据的名称 / 关键词；inputSeq 是该用户输入编号。用户做出选择后立即调用，forward 要在 input_move 之前调用',
-      inputSchema: {
-        inputSeq: z.number().int().positive(),
-        decision: z.enum(MISDIRECT_DECISIONS),
-        project: z.string(),
-        term: z.string().optional()
-      }
-    },
-    ({ inputSeq, decision, project, term }) =>
-      guarded(async () => {
-        requireTriage('misdirect_log')
-        if (!ctx.currentSlug) throw new Error('当前环境不支持记录防发错确认')
-        const input = (await events.list()).find((e) => e.seq === inputSeq && e.kind === 'user_input')
-        if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
-        const peer = ctx.projectPeers?.().find((p) => p.slug === project || p.name === project)
-        const hit = { slug: peer?.slug ?? project, name: peer?.name ?? project, term: term ?? '' }
-        await events.append(buildMisdirectEvent(session, { source: 'triage', decision, current: ctx.currentSlug, hit, text: input.text, inputSeq }))
-        return `已记录防发错确认（${decision}）`
       })
   )
 

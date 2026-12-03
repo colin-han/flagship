@@ -18,7 +18,7 @@ import { buildCloseDialog, CloseCoordinator, type CloseChoice } from './closeFlo
 import { fitBounds, type DisplayInfo } from './windowBounds'
 import { installAppMenu } from './appMenu'
 import { buildDockMenuTemplate, type BackgroundProject, type MenuHandlers } from './menuTemplate'
-import { createToggleGuard, isSearchKey, isShortcutsKey } from './shortcutsKey'
+import { createToggleGuard, isProjectSettingsKey, isSearchKey, isShortcutsKey } from './shortcutsKey'
 import { registerIpc } from './ipc'
 import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { attachContextMenu } from './contextMenu'
@@ -55,6 +55,11 @@ let lastFocusedId: number | undefined
 const shortcutsToggleOnce = createToggleGuard(() => Date.now())
 function toggleShortcuts(id: number): void {
   if (shortcutsToggleOnce(id)) windowHost.send(id, IPC_PUSH.toggleShortcuts)
+}
+/** ⌘. 切换项目设置去重（同上） */
+const projectSettingsToggleOnce = createToggleGuard(() => Date.now())
+function toggleProjectSettings(id: number): void {
+  if (projectSettingsToggleOnce(id)) windowHost.send(id, IPC_PUSH.toggleProjectSettings)
 }
 let controller: AppController | undefined
 /** 关闭 / 退出 / 重启的统一流程（controller 就绪后创建） */
@@ -239,6 +244,11 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
     if (isSearchKey(input, isMac)) {
       e.preventDefault()
       windowHost.send(id, IPC_PUSH.openSearch)
+      return
+    }
+    if (isProjectSettingsKey(input, isMac)) {
+      e.preventDefault()
+      toggleProjectSettings(id)
       return
     }
     if (!isShortcutsKey(input, isMac)) return
@@ -753,6 +763,10 @@ if (settings) {
         onOpenSettings: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) windowHost.send(id, IPC_PUSH.openSettings)
+        },
+        onToggleProjectSettings: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) toggleProjectSettings(id)
         },
         onShowShortcuts: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)

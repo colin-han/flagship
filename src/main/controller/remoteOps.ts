@@ -3,8 +3,6 @@ import type { Discussion, FlagshipEvent, Task } from '../../shared/types'
 import type { RemoteCommand } from '../../shared/remote'
 import type { FormAnswers } from '../../shared/discussionForm'
 import { assembleAnswer } from '../../shared/discussionForm'
-import { findCrossProject } from '../../shared/crossProject'
-import { buildMisdirectEvent } from '../../shared/misdirectCheck'
 import { workerTier } from '../../shared/dispatchRules'
 import { isMonitor, isWorker } from '../../shared/roles'
 import { APP_VERSION } from '../../shared/version'
@@ -38,7 +36,7 @@ export function pairingQrSvg(text: string): string {
 
 /**
  * 手机远程的 app 侧胶水（TK-267）：给 {@link RemoteService} 提供快照原料（collect）、指令执行（execute）与审计（audit），
- * 指令全部走与界面相同的路径——讨论答复、主入口输入（含防发错项目检查）、worker 禁用 / 启用、会话重启。
+ * 指令全部走与界面相同的路径——讨论答复、主入口输入、worker 禁用 / 启用、会话重启。
  */
 export class RemoteOps {
   readonly service: RemoteService
@@ -148,13 +146,6 @@ export class RemoteOps {
   }
 
   private async message(ctx: ProjectContext, text: string): Promise<string> {
-    const { current, others } = this.h.userInput.projectTermsFor(ctx)
-    const hit = findCrossProject(text, current, others)
-    if (hit) {
-      // 手机上无法弹确认框：按"取消发送"处理并记录（与电脑端的防发错确认同一事件）
-      await ctx.events.append(buildMisdirectEvent(USER, { source: 'app', decision: 'cancel', current: ctx.cfg.slug, hit, text })).catch(() => undefined)
-      throw new Error(`消息提到了另一个项目「${hit.name}」（关键词 "${hit.term}"），需要确认，已按取消处理；请在电脑上发送`)
-    }
     const seq = await this.h.userInput.sendUserInputTo(ctx, text)
     return `已发到主入口（#${seq}）`
   }

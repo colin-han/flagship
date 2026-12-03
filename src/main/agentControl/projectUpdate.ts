@@ -1,6 +1,5 @@
 import type { AgentLevel, AgentOp, JsonValue } from '../../shared/agentControl'
 import { normalizeArtifactDir } from '../../shared/artifacts'
-import { normalizeKeywords } from '../../shared/crossProject'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { AutoHibernate } from '../../shared/hibernate'
 import { USE_DEFAULT } from '../../shared/modelProfiles'
@@ -9,7 +8,7 @@ import type { ExtraPrompts, ProjectConfig, WorktreeSetup } from '../../shared/ty
 import type { AgentToolHandler } from './agentControlService'
 
 /**
- * `flagship_project_update`（TK-358）：本项目设置。名称 / 目标 / 发布分支 / 图标 / 主题色 / keywords / 附加提示词 /
+ * `flagship_project_update`（TK-358）：本项目设置。名称 / 目标 / 发布分支 / 图标 / 主题色 / 附加提示词 /
  * 空闲休眠 / 引用的模型 Profile / Artifact 目录是 R1；含 `worktreeSetup`（会执行任意命令）整个请求升为 R2。
  * 写入复用界面入口 `updateProjectSettingsOnCtx`；null = 清除该设置。
  */
@@ -22,7 +21,6 @@ export interface ProjectUpdateInput {
   releaseBranch?: string | null
   icon?: ProjectIcon | null
   themeColor?: string | null
-  keywords?: string[] | null
   extraPrompts?: ExtraPrompts | null
   autoHibernate?: AutoHibernate | null
   modelProfile?: string | null
@@ -45,7 +43,6 @@ const FIELD_LABEL: Record<ProjectField, string> = {
   releaseBranch: '发布分支',
   icon: '图标',
   themeColor: '主题色',
-  keywords: '防发错 keywords',
   extraPrompts: '附加提示词',
   autoHibernate: '空闲休眠',
   modelProfile: '引用的模型 Profile',
@@ -77,10 +74,6 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
     case 'themeColor':
       if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new Error('主题色必须是 #rrggbb')
       return v.toLowerCase()
-    case 'keywords': {
-      const list = normalizeKeywords(v as string[])
-      return list.length > 0 ? list : null
-    }
     case 'extraPrompts': {
       const n = normalizeExtraPrompts(v as ExtraPrompts)
       return n ? (n as JsonValue) : null

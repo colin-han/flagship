@@ -19,7 +19,6 @@ const FIELD_SECTION: Record<string, ProjectSettingsSection> = {
   goal: 'basic',
   icon: 'basic',
   themeColor: 'basic',
-  keywords: 'basic',
   releaseBranch: 'basic',
   artifactDir: 'basic',
   modelProfile: 'model',
