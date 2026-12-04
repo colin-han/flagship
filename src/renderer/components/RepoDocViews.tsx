@@ -147,7 +147,22 @@ type Pending = { kind: 'bind' | 'rename' } | { kind: 'unbind' | 'discard' }
  * 讨论详情里的绑定条：标题下的绑定路径（点击复制）+ 状态标记 +「与仓库文件对比」+ 文档菜单（绑定仓库文件 / 改路径 / 解除绑定 / 放弃草稿）。
  * 没有绑定的讨论只显示「绑定仓库文件…」。解除绑定与放弃草稿是破坏性的，要在条内确认。
  */
-export function RepoBindingBar({ d, compareOpen, onToggleCompare }: { d: Discussion; compareOpen: boolean; onToggleCompare(): void }): React.JSX.Element {
+function PendingButton({ banner }: { banner: PendingBanner }): React.JSX.Element {
+  return (
+    <button type="button" className="repo-pending" data-testid="pending-banner" onClick={banner.onJump}>
+      有 {banner.count} 条待回答的提问（共 {banner.total} 题）· 点击跳到第一条
+    </button>
+  )
+}
+
+/** 待回答提示条（TK-396）：与绑定条同一行，占满剩余宽度，点击跳到第一条待回答的提问。 */
+export interface PendingBanner {
+  count: number
+  total: number
+  onJump(): void
+}
+
+export function RepoBindingBar({ d, compareOpen, onToggleCompare, banner }: { d: Discussion; compareOpen: boolean; onToggleCompare(): void; banner?: PendingBanner }): React.JSX.Element {
   const refreshBoard = useStore((s) => s.refreshBoard)
   const reportError = useStore((s) => s.reportError)
   const [pending, setPending] = useState<Pending | null>(null)
@@ -220,13 +235,15 @@ export function RepoBindingBar({ d, compareOpen, onToggleCompare }: { d: Discuss
                 {b.text}
               </span>
             ))}
-            <span className="topic-spacer" />
+            {banner ? <PendingButton banner={banner} /> : <span className="topic-spacer" />}
             {canCompare ? (
               <button type="button" className="btn small" data-testid="repo-compare-btn" aria-expanded={compareOpen} onClick={onToggleCompare}>
                 {compareOpen ? '收起对比' : '与仓库文件对比'}
               </button>
             ) : null}
           </>
+        ) : banner ? (
+          <PendingButton banner={banner} />
         ) : (
           <span className="topic-spacer" />
         )}

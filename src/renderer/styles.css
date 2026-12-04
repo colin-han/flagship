@@ -211,6 +211,8 @@ button, select, textarea { font: inherit; color: inherit; }
 /* monitor / scheduler 设置的分区容器：占满抽屉剩余高度，内部各分区自己滚动 */
 .drawer-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .drawer-meta { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border); }
+.drawer-people { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: flex-start; }
+.drawer-people .field { align-items: center; }
 .field { display: flex; gap: 10px; }
 .field-label { color: var(--text-dim); width: 64px; flex: none; }
 .field-value { min-width: 0; word-break: break-all; }
@@ -1338,6 +1340,7 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .doc-time { opacity: 0.55; font-size: 11px; }
 .repo-bar { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border, #2a2f3a); font-size: 12px; }
 .repo-bar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repo-pending { flex: 1 1 12em; min-width: 0; text-align: left; padding: 3px 8px; border: 1px solid var(--yellow); border-radius: 6px; background: color-mix(in srgb, var(--yellow) 18%, var(--bg-panel)); color: var(--text); font-size: 12px; cursor: pointer; }
 .repo-bar-form { display: flex; align-items: center; gap: 6px; }
 .repo-bar-form input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--border, #2a2f3a); border-radius: 4px; background: transparent; color: inherit; }
 .repo-path { cursor: pointer; opacity: 0.85; }

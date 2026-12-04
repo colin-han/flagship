@@ -150,3 +150,11 @@ export const isPinToggleKey = (e: { metaKey: boolean; ctrlKey: boolean; altKey: 
 /** ⇧⌘\：切换钉住（分屏）（TK-354）。 */
 export const isSplitToggleKey = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; code: string }, isMac: boolean): boolean =>
   (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'Backslash'
+
+/** 讨论详情标题（TK-396）：`D-n 标题`；标题里已带的 `D-n` 前缀去掉，避免显示成「D-50 D-50 …」。 */
+export function discussionPanelTitle(d: { id: string; title: string }): string {
+  const rest = d.title.trim()
+  // 前缀后必须是分隔符或结尾：D-5 不能误吃 D-50 的前缀
+  const stripped = rest.replace(new RegExp(`^${d.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)[\\s:：·\\-—]*`), '')
+  return `${d.id} ${stripped || rest}`
+}

@@ -6,7 +6,7 @@ import type { TopicSource } from '@shared/discussionRepo'
 import { topicSourceLabel } from '../repoDocLogic'
 import { defaultExpanded, diffRows, editedVersionOf, isEntryExpanded, isUserAuthor, parseDiscussionBody, previewText, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime } from '@shared/discussionLog'
 import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } from '@shared/discussionForm'
-import { pendingQuestionCount, questionComments } from '@shared/discussionQuestions'
+import { questionComments } from '@shared/discussionQuestions'
 import { DiscussionForm } from './DiscussionForm'
 import { Markdown } from './Markdown'
 import { useNow } from '../useNow'
@@ -123,14 +123,6 @@ export function DiscussionLog({
   // 提问评论（D-73）：已回答的收起成一行摘要，未回答的保持展开并高亮
   const comments = questionComments(body)
   const commentAt = new Map(comments.filter((c) => c.index >= 0).map((c) => [c.index, c]))
-  const pendingComments = comments.filter((c) => !c.answered)
-  const pendingCount = pendingQuestionCount(comments)
-  const jumpToPending = (): void => {
-    const first = pendingComments[0]
-    if (!first) return
-    const el = rootRef.current?.querySelector(first.index < 0 ? '[data-testid="question-card"]' : `[data-entry-index="${first.index}"]`)
-    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-  }
   const overrides = manualToggles.get(id) ?? new Map<number, boolean>()
   const defaults = defaultExpanded(parsed.entries, status)
   const open = (i: number): boolean => {
@@ -147,11 +139,6 @@ export function DiscussionLog({
 
   return (
     <div ref={rootRef} className="dlog" data-testid="discussion-log">
-      {pendingComments.length > 0 ? (
-        <button type="button" className="dlog-pending" data-testid="pending-banner" onClick={jumpToPending}>
-          有 {pendingComments.length} 条待回答的提问（共 {pendingCount} 题）· 点击跳到第一条
-        </button>
-      ) : null}
       {topicSlot}
       {htmlTopic ? null : <MenuZone
         build={() => discussionEntryItems({ body: parsed.question, isQuestion: true, edited: questionVersion > 1 })}
