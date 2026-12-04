@@ -7,6 +7,7 @@ import { phaseProgress, sortPhases } from './phases'
 import type { QuotaUsage } from './quotaUsage'
 import type { MonitorView } from './monitor'
 import { isProjectHibernated } from './hibernate'
+import { isDiscussionUnread, type DiscussionReads } from './discussionReads'
 
 /**
  * 项目状态：运行中（有窗口打开、会话未全部休眠）/ 后台运行（已启动但没有窗口，D-57）/ 休眠 / 已关闭（本次运行没有打开或已关闭）。
@@ -23,6 +24,14 @@ export interface OverviewBackgroundRun {
   schedulers: Array<{ id: string; name: string; title: string; nextRunAt?: string }>
   /** 执行中（in_progress / review / rejected）的任务数 */
   activeTasks: number
+  /** 等你回答且未读的讨论数（needs-user 且 isDiscussionUnread，TK-395） */
+  unreadQuestions: number
+}
+
+/** 项目卡片里「Monitor 与计划任务」分组的数据（TK-395）：运行中的 Monitor 与启用中的 scheduler，口径同后台摘要。 */
+export interface OverviewJobs {
+  monitors: OverviewBackgroundRun['monitors']
+  schedulers: OverviewBackgroundRun['schedulers']
 }
 
 export interface OverviewDiscussion {
@@ -30,6 +39,8 @@ export interface OverviewDiscussion {
   title: string
   /** 进入等待的时间（取 updatedAt，ISO） */
   since: string
+  /** 用户未读（isDiscussionUnread，与主窗口右栏未读标记同一份数据，TK-395） */
+  unread: boolean
 }
 
 export interface OverviewTask {
@@ -93,6 +104,8 @@ export interface OverviewProject {
   roadmap: OverviewRoadmapPhase[]
   /** 后台运行时（state = background）还在跑的东西 */
   backgroundRun?: OverviewBackgroundRun
+  /** 运行中 / 后台运行时：在跑的 Monitor 与启用的 scheduler（卡片分组用）；其他状态不带 */
+  jobs?: OverviewJobs
 }
 
 export interface OverviewSnapshot {
@@ -141,6 +154,8 @@ export interface OverviewInput {
   monitors: readonly MonitorView[]
   /** 路线图阶段（含 archived，这里过滤）；缺省视为没有 */
   phases?: readonly Phase[]
+  /** 讨论已读状态（TK-306）：用于统计等你回答且未读的讨论；缺省视为都没读过 */
+  discussionReads?: Readonly<DiscussionReads>
   /** 派单等待原因：任务号 → 原因 */
   waits: Readonly<Record<string, string>>
 }
@@ -170,13 +185,65 @@ export function phaseFill(p: Pick<OverviewRoadmapPhase, 'status' | 'finished' | 
 
 const MONITOR_LIVE: ReadonlySet<MonitorView['status']['state']> = new Set(['starting', 'running', 'backoff'])
 
+/** 脚本在跑的 Monitor（starting / running / backoff；已归档、已停用的不计）。 */
+export function liveMonitorsOf(monitors: readonly MonitorView[]): OverviewBackgroundRun['monitors'] {
+  return monitors.filter((m) => !m.config.archived && m.config.enabled && MONITOR_LIVE.has(m.status.state)).map((m) => ({ name: m.name, label: m.label, state: m.status.state }))
+}
+
+/** 启用中的 scheduler（已归档、已停用的不计），附下次触发时间。 */
+export function enabledSchedulersOf(schedulers: readonly Scheduler[]): OverviewBackgroundRun['schedulers'] {
+  return schedulers.filter((x) => x.enabled && !x.archived).map((x) => ({ id: x.id, name: x.name, title: x.title, ...(x.nextRunAt ? { nextRunAt: x.nextRunAt } : {}) }))
+}
+
 /** 后台运行的项目里还在跑的东西：运行中的会话（不含休眠 / 离线）、脚本在跑的 Monitor、启用的 scheduler、执行中的任务数。 */
-export function buildBackgroundRun(i: Pick<OverviewInput, 'sessions' | 'labels' | 'monitors' | 'schedulers' | 'tasks'>): OverviewBackgroundRun {
+export function buildBackgroundRun(i: Pick<OverviewInput, 'sessions' | 'labels' | 'monitors' | 'schedulers' | 'tasks' | 'discussions' | 'discussionReads'>): OverviewBackgroundRun {
   return {
     sessions: i.sessions.filter((s) => s.status !== 'offline' && s.status !== 'dormant').map((s) => ({ name: s.name, label: i.labels?.[s.name] ?? s.role, status: s.status })),
-    monitors: i.monitors.filter((m) => !m.config.archived && m.config.enabled && MONITOR_LIVE.has(m.status.state)).map((m) => ({ name: m.name, label: m.label, state: m.status.state })),
-    schedulers: (i.schedulers ?? []).filter((x) => x.enabled && !x.archived).map((x) => ({ id: x.id, name: x.name, title: x.title, ...(x.nextRunAt ? { nextRunAt: x.nextRunAt } : {}) })),
-    activeTasks: i.tasks.filter((t) => ACTIVE.has(t.status)).length
+    monitors: liveMonitorsOf(i.monitors),
+    schedulers: enabledSchedulersOf(i.schedulers ?? []),
+    activeTasks: i.tasks.filter((t) => ACTIVE.has(t.status)).length,
+    unreadQuestions: i.discussions.filter((d) => d.status === 'needs-user' && isDiscussionUnread(d, i.discussionReads ?? {})).length
+  }
+}
+
+/** 后台运行摘要的一项计数：缩写（TK / W / M / S / D）、数量与悬停全称（如「13 tasks」）。 */
+export interface BackgroundCount {
+  abbr: string
+  count: number
+  full: string
+}
+
+/** 后台运行摘要（TK-395）：一行显示用的 text（如「My Dairy: 13 TK, 4 W, 1 S」）与悬停用的 full（如「13 tasks, 4 workers, 1 scheduler」）。 */
+export interface BackgroundSummary {
+  /** 项目名 + 非零计数；全部为 0 时只有项目名 */
+  text: string
+  /** 非零计数的英文全称，逗号分隔；全部为 0 时为空串 */
+  full: string
+  /** 非零计数（按 TK / W / M / S / D 顺序） */
+  counts: BackgroundCount[]
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+/**
+ * 后台运行项目的一行摘要：TK 执行中任务、W 运行中的 worker 会话（含 architect，即带 W-n 编号的会话）、M 在跑的 Monitor、
+ * S 启用的 scheduler、D 等你回答且未读的讨论（needs-user 且未读）；计数为 0 的项省略。
+ */
+export function backgroundSummary(p: Pick<OverviewProject, 'name' | 'backgroundRun'>): BackgroundSummary {
+  const run = p.backgroundRun
+  const all: Array<{ abbr: string; count: number; full: (n: number) => string }> = [
+    { abbr: 'TK', count: run?.activeTasks ?? 0, full: (n) => plural(n, 'task', 'tasks') },
+    { abbr: 'W', count: run ? run.sessions.filter((s) => s.label.startsWith('W-')).length : 0, full: (n) => plural(n, 'worker', 'workers') },
+    { abbr: 'M', count: run?.monitors.length ?? 0, full: (n) => plural(n, 'monitor', 'monitors') },
+    { abbr: 'S', count: run?.schedulers.length ?? 0, full: (n) => plural(n, 'scheduler', 'schedulers') },
+    { abbr: 'D', count: run?.unreadQuestions ?? 0, full: (n) => plural(n, 'unread question', 'unread questions') }
+  ]
+  const counts: BackgroundCount[] = all.filter((c) => c.count > 0).map((c) => ({ abbr: c.abbr, count: c.count, full: c.full(c.count) }))
+  const parts = counts.map((c) => `${c.count} ${c.abbr}`).join(', ')
+  return {
+    text: parts ? `${p.name}: ${parts}` : p.name,
+    full: counts.map((c) => c.full).join(', '),
+    counts
   }
 }
 
@@ -185,7 +252,7 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
   const state: OverviewProjectState = !i.loaded ? 'closed' : i.background ? 'background' : isProjectHibernated(i.sessions) ? 'hibernated' : i.sessions.every((s) => s.status === 'offline') ? 'closed' : 'running'
   const needsUser = i.discussions
     .filter((d) => d.status === 'needs-user')
-    .map((d) => ({ id: d.id, title: d.title, since: d.updatedAt }))
+    .map((d) => ({ id: d.id, title: d.title, since: d.updatedAt, unread: isDiscussionUnread(d, i.discussionReads ?? {}) }))
     .sort((a, b) => a.since.localeCompare(b.since))
   const active = i.tasks
     .filter((t) => ACTIVE.has(t.status))
@@ -211,7 +278,8 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
   })
   const labels = i.labels && Object.keys(i.labels).length > 0 ? { labels: { ...i.labels } } : {}
   const backgroundRun = state === 'background' ? { backgroundRun: buildBackgroundRun(i) } : {}
-  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, monitors, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks), ...backgroundRun }
+  const jobs = state === 'running' || state === 'background' ? { jobs: { monitors: liveMonitorsOf(i.monitors), schedulers: enabledSchedulersOf(i.schedulers ?? []) } } : {}
+  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, monitors, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks), ...backgroundRun, ...jobs }
 }
 
 /** 项目块里需要关注的条目数（等你回答 + 异常），用于排序与标记。 */

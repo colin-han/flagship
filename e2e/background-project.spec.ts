@@ -80,10 +80,9 @@ test('关闭最后一个项目窗口：不确认，项目转入后台，自动�
   await expect(banner).toBeVisible({ timeout: 30_000 })
   const item = banner.locator('[data-testid="overview-background-kappa"]')
   await expect(item).toContainText('Kappa')
-  await expect(item).toContainText('会话')
-  // TK-331：只列仍在运行的组件——没有执行中任务时整行不显示，休眠 / 离线会话不列出
-  await expect(item).not.toContainText('执行中任务')
-  await expect(item).not.toContainText('休眠 ')
+  // TK-395：一行摘要，没有执行中任务 / Monitor / scheduler 等计数为 0 的项不显示；休眠 / 离线会话不计入 W
+  await expect(item).not.toContainText('TK')
+  await expect(item).not.toContainText('休眠')
   await expect(item).not.toContainText('离线')
   await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('后台运行')
   expect(await dialogCount()).toBe(0) // 关窗不弹确认框
@@ -98,9 +97,9 @@ test('项目窗口都关了时关闭总览等同 Cmd+Q：弹退出确认，取�
   await expect(overview.locator('[data-testid="overview-background-kappa"]')).toBeVisible()
 })
 
-test('点击后台项目的名字（或「打开」）：新开窗口直接挂回后台项目', async () => {
+test('点击后台项目的名字：新开窗口直接挂回后台项目', async () => {
   const opened = app.electronApp.waitForEvent('window')
-  await overview.locator('[data-testid="overview-background-kappa"] [data-testid="overview-project-title"]').click()
+  await overview.locator('[data-testid="overview-background-kappa"] [data-testid="overview-open-kappa"]').click()
   const main = await opened
   await expect(main.locator('[data-testid="project-switch"]')).toContainText('Kappa', { timeout: 30_000 })
   // 总览是过渡窗口：切到项目窗口后自动关闭（TK-312）
@@ -120,8 +119,10 @@ test('还有项目窗口时关闭总览只关它自己；「彻底关闭」停�
   await closeWindow('main')
   overview = await opened
   await expect(overview.locator('[data-testid="overview-background-kappa"]')).toBeVisible({ timeout: 30_000 })
+  // TK-395：项目详情卡片上也有「彻底关闭」（后台运行时显示），与后台行的 × 走同一个确认流程
+  await expect(overview.locator('[data-testid="overview-card-stop-kappa"]')).toBeVisible()
   await answerDialogs(0) // 有忙碌 agent 时的确认：停止
-  await overview.locator('[data-testid="overview-stop-kappa"]').click()
+  await overview.locator('[data-testid="overview-card-stop-kappa"]').click()
   await expect(overview.locator('[data-testid="overview-background"]')).toHaveCount(0, { timeout: 30_000 })
   await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('已关闭')
   await overview.screenshot({ path: screenshotPath('62-overview-background-stopped') })

@@ -1,31 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  canDockBesideBoard,
-  clampDrawerWidth,
-  detailPinTarget,
-  isPinToggleKey,
-  isSplitToggleKey,
-  DRAWER_BESIDE_MIN_CENTER,
-  DRAWER_MIN_WIDTH,
-  DRAWER_DEFAULT_RATIO,
-  DRAWER_DEFAULT_WIDTH,
-  DRAWER_RATIO_KEY,
-  DRAWER_WIDTH_KEY,
-  loadDrawerRatio,
-  parseStoredRatio,
-  shouldCloseDrawerOnMainFocus,
-  DRAWER_PINNED_KEY,
-  isFocusInDrawer,
-  loadDrawerPinned,
-  pinnedWidthLimit,
-  PIN_LEFT_MIN_WIDTH,
-  splitFocusDirection,
-  parseStoredWidth,
-  ratioOfWidth,
-  widthFromRatio,
-  shouldCloseOnOutsideMouseDown,
-  widthFromPointer
-} from '../../src/renderer/drawerLogic'
+import { DRAWER_BESIDE_MIN_CENTER, DRAWER_DEFAULT_RATIO, DRAWER_DEFAULT_WIDTH, DRAWER_MIN_WIDTH, DRAWER_PINNED_KEY, DRAWER_RATIO_KEY, DRAWER_WIDTH_KEY, PIN_LEFT_MIN_WIDTH, canDockBesideBoard, clampDrawerWidth, detailPinTarget, discussionPanelTitle, isFocusInDrawer, isPinToggleKey, isSplitToggleKey, loadDrawerPinned, loadDrawerRatio, parseStoredRatio, parseStoredWidth, pinnedWidthLimit, ratioOfWidth, shouldCloseDrawerOnMainFocus, shouldCloseOnOutsideMouseDown, splitFocusDirection, widthFromPointer, widthFromRatio } from '../../src/renderer/drawerLogic'
 
 describe('clampDrawerWidth', () => {
   it('在范围内原样返回', () => {
@@ -253,5 +227,19 @@ describe('详情面板标题栏快捷键与 Pin 目标（TK-354）', () => {
     expect(detailPinTarget('D-99', discussions)).toBeNull()
     expect(detailPinTarget('TK-1', discussions)).toBeNull()
     expect(detailPinTarget(null, discussions)).toBeNull()
+  })
+})
+
+describe('讨论详情标题（TK-396）', () => {
+  it('标题里已带 D-n 前缀时只显示一次', () => {
+    expect(discussionPanelTitle({ id: 'D-50', title: 'D-50 Cube 查询优化' })).toBe('D-50 Cube 查询优化')
+    expect(discussionPanelTitle({ id: 'D-50', title: 'D-50：Cube 查询优化' })).toBe('D-50 Cube 查询优化')
+  })
+  it('标题不带前缀、或只与 id 形似时原样保留', () => {
+    expect(discussionPanelTitle({ id: 'D-5', title: 'Cube 查询优化' })).toBe('D-5 Cube 查询优化')
+    expect(discussionPanelTitle({ id: 'D-5', title: 'D-50 另一个讨论' })).toBe('D-5 D-50 另一个讨论')
+  })
+  it('标题只有 D-n 时不留空', () => {
+    expect(discussionPanelTitle({ id: 'D-7', title: 'D-7' })).toBe('D-7 D-7')
   })
 })

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { formatWait, phaseFill, roadmapSummary, sortOverview, type OverviewBackgroundRun, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
+import { backgroundSummary, formatWait, phaseFill, roadmapSummary, sortOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
 import { PHASE_STATUS_LABEL } from '@shared/phases'
+import type { MonitorView } from '@shared/monitor'
 import { quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
 import type { ProjectConfig } from '@shared/types'
 import { useNow } from '../useNow'
@@ -8,6 +9,7 @@ import { stalledForMs } from '../attention'
 import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
+import { assignMasonryColumns, masonryColumnCount } from './masonryLogic'
 
 const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '已关闭' }
 /** 待派单最多列出的条数（其余只计数） */
@@ -77,6 +79,12 @@ export function OverviewApp(): React.JSX.Element {
   }, [])
 
   const list = snapshot ? sortOverview(snapshot.projects) : []
+  const cards = new Map(
+    list.map((p) => [
+      p.slug,
+      <ProjectBlock key={p.slug} p={p} now={now} config={projects.find((c) => c.slug === p.slug)} onJump={(ref) => jump(p.slug, ref)} onOpenProject={() => reopen(p.slug)} busy={busySlug === p.slug} onStop={() => stop(p.slug)} />
+    ])
+  )
   const background = list.filter((p) => p.state === 'background')
   return (
     <div className="overview" data-testid="overview">
@@ -88,103 +96,60 @@ export function OverviewApp(): React.JSX.Element {
       {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
       {error ? <div className="form-error">加载总览失败：{error}</div> : null}
       {jumpError ? <div className="form-error">操作失败：{jumpError}</div> : null}
-      {background.length > 0 ? <BackgroundBanner projects={background} now={now} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
+      {background.length > 0 ? <BackgroundBanner projects={background} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
       {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
       {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
-      <div className="overview-grid">
-        {list.map((p) => (
-          <ProjectBlock key={p.slug} p={p} now={now} config={projects.find((c) => c.slug === p.slug)} onJump={(ref) => jump(p.slug, ref)} onOpenProject={() => reopen(p.slug)} />
-        ))}
-      </div>
+      <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
     </div>
   )
 }
 
 /**
- * 后台运行中的项目（D-57）：窗口已关闭、仍在运行的项目醒目列在顶部，列出后台还在跑的会话 / Monitor / scheduler 与执行中任务数，
- * 每个项目可「打开」（新窗口直接挂回，会话不重启）或「彻底关闭」（停止全部 agent、kill Monitor 脚本、停用项目）。
+ * 后台运行中的项目（D-57，TK-395 压缩为一行）：窗口已关闭、仍在运行的项目排成一行，每项显示「项目名: 计数」，
+ * 悬停显示全称；点项目名「打开」（新窗口直接挂回，会话不重启），悬停时出现的 × 「彻底关闭」（停止全部 agent、kill Monitor 脚本、停用项目）。
  */
-function BackgroundBanner({ projects, now, busySlug, onOpen, onStop }: { projects: readonly OverviewProject[]; now: number; busySlug: string | null; onOpen(slug: string): void; onStop(slug: string): void }): React.JSX.Element {
+function BackgroundBanner({ projects, busySlug, onOpen, onStop }: { projects: readonly OverviewProject[]; busySlug: string | null; onOpen(slug: string): void; onStop(slug: string): void }): React.JSX.Element {
   return (
     <div className="overview-background" data-testid="overview-background">
       <div className="overview-background-title">
-        后台运行中的项目 <span className="count">{projects.length}</span>
+        后台运行中 <span className="count">{projects.length}</span>
         <span className="overview-background-hint">窗口已关闭，agent、派单、Monitor、scheduler 仍在运行</span>
       </div>
-      {projects.map((p) => (
-        <div key={p.slug} className="overview-background-item" data-testid={`overview-background-${p.slug}`}>
-          <div className="overview-background-head">
-            <ProjectTitleButton name={p.name} onOpen={() => onOpen(p.slug)} />
-            <button type="button" className="btn small" onClick={() => onOpen(p.slug)} data-testid={`overview-open-${p.slug}`}>
-              打开
-            </button>
-            <button type="button" className="btn small danger" disabled={busySlug === p.slug} onClick={() => onStop(p.slug)} data-testid={`overview-stop-${p.slug}`} title="停止该项目的全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）">
-              {busySlug === p.slug ? '正在关闭…' : '彻底关闭'}
-            </button>
-          </div>
-          {p.backgroundRun ? <BackgroundDetail run={p.backgroundRun} now={now} /> : null}
-        </div>
-      ))}
+      <div className="overview-background-row">
+        {projects.map((p) => {
+          const sum = backgroundSummary(p)
+          return (
+            <span key={p.slug} className="overview-background-item" data-testid={`overview-background-${p.slug}`} title={sum.full || p.name}>
+              <button type="button" className="overview-background-open" onClick={() => onOpen(p.slug)} data-testid={`overview-open-${p.slug}`} title={`打开 ${p.name}${sum.full ? `（${sum.full}）` : ''}`}>
+                {p.name}
+              </button>
+              {sum.counts.length > 0 ? (
+                <span className="overview-background-counts">
+                  :{' '}
+                  {sum.counts.map((c, i) => (
+                    <span key={c.abbr} className="overview-background-count" title={c.full}>
+                      {i > 0 ? ', ' : ''}
+                      {c.count} {c.abbr}
+                    </span>
+                  ))}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="overview-background-stop"
+                disabled={busySlug === p.slug}
+                onClick={() => onStop(p.slug)}
+                data-testid={`overview-stop-${p.slug}`}
+                aria-label={`彻底关闭 ${p.name}`}
+                title="彻底关闭：停止全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）"
+              >
+                {busySlug === p.slug ? '…' : '×'}
+              </button>
+            </span>
+          )
+        })}
+      </div>
     </div>
-  )
-}
-
-const SESSION_STATUS_TEXT: Partial<Record<string, string>> = { busy: '忙碌', idle: '空闲', starting: '启动中', dormant: '休眠', failed: '失败' }
-
-function BackgroundDetail({ run, now }: { run: OverviewBackgroundRun; now: number }): React.JSX.Element {
-  const busy = run.sessions.filter((s) => s.status === 'busy')
-  const other = run.sessions.filter((s) => s.status !== 'busy')
-  const nextIn = (iso: string): string => {
-    const ms = Date.parse(iso) - now
-    return ms <= 0 ? '即将触发' : `${formatWait(ms)}后`
-  }
-  return (
-    <ul className="overview-background-detail">
-      <li>
-        <span className="k">会话</span>
-        {run.sessions.length === 0 ? (
-          <span className="v dim">会话均已休眠</span>
-        ) : (
-          <span className="v">
-            {[...busy, ...other].map((s) => (
-              <span key={s.name} className={`chip${s.status === 'busy' ? ' chip-busy' : ''}`} title={s.name}>
-                {s.label} · {SESSION_STATUS_TEXT[s.status] ?? s.status}
-              </span>
-            ))}
-          </span>
-        )}
-      </li>
-      {run.monitors.length > 0 ? (
-        <li>
-          <span className="k">Monitor</span>
-          <span className="v">
-            {run.monitors.map((m) => (
-              <span key={m.name} className="chip">
-                {m.label}
-              </span>
-            ))}
-          </span>
-        </li>
-      ) : null}
-      {run.schedulers.length > 0 ? (
-        <li>
-          <span className="k">Scheduler</span>
-          <span className="v">
-            {run.schedulers.map((x) => (
-              <span key={x.id} className="chip" title={x.title}>
-                {x.id}（{x.name}）{x.nextRunAt ? ` · ${nextIn(x.nextRunAt)}` : ''}
-              </span>
-            ))}
-          </span>
-        </li>
-      ) : null}
-      {run.activeTasks > 0 ? (
-        <li>
-          <span className="k">执行中任务</span>
-          <span className="v">{run.activeTasks}</span>
-        </li>
-      ) : null}
-    </ul>
   )
 }
 
@@ -201,24 +166,119 @@ function ProjectTitleButton({ name, icon, onOpen }: { name: string; icon?: React
   )
 }
 
-function ProjectBlock({ p, now, config, onJump, onOpenProject }: { p: OverviewProject; now: number; config: Parameters<typeof ProjectIconView>[0]['project'] | undefined; onJump(ref: string): void; onOpenProject(): void }): React.JSX.Element {
+/** 每列最小宽度与列间距（与样式一致）：卡片宽度不足 360px 就减少列数。 */
+const MASONRY_MIN_COLUMN = 360
+const MASONRY_GAP = 12
+
+/**
+ * 总览卡片瀑布流（TK-395）：卡片按原顺序放进当前最矮的一列；列数随宽度变化，卡片高度由 ResizeObserver 量取，
+ * 窗口缩放或卡片内容变化时重新分配。不用 CSS columns（那会把顺序变成先上下后左右）。
+ */
+function MasonryGrid({ keys, render }: { keys: readonly string[]; render(key: string): React.ReactNode }): React.JSX.Element {
+  const boxRef = useRef<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState(0)
+  const [heights, setHeights] = useState<Readonly<Record<string, number>>>({})
+  const observed = useRef(new Map<string, HTMLElement>())
+  const cardObserver = useRef<ResizeObserver | null>(null)
+  /** 卡片高度观察器（惰性创建：卡片的 ref 回调早于 effect 执行） */
+  const getCardObserver = (): ResizeObserver => {
+    cardObserver.current ??= new ResizeObserver((entries) => {
+      setHeights((prev) => {
+        let next: Record<string, number> | null = null
+        for (const e of entries) {
+          const key = (e.target as HTMLElement).dataset.masonryKey
+          if (key === undefined) continue
+          const h = e.target.getBoundingClientRect().height
+          if (prev[key] !== h) next = { ...(next ?? prev), [key]: h }
+        }
+        return next ?? prev
+      })
+    })
+    return cardObserver.current
+  }
+
+  useEffect(() => {
+    const box = boxRef.current
+    if (!box) return
+    const widthObserver = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    widthObserver.observe(box)
+    const observedNow = observed.current
+    return () => {
+      widthObserver.disconnect()
+      cardObserver.current?.disconnect()
+      cardObserver.current = null
+      observedNow.clear()
+    }
+  }, [])
+
+  const attach = (key: string) => (el: HTMLElement | null) => {
+    const prev = observed.current.get(key)
+    if (prev === el) return
+    if (prev) cardObserver.current?.unobserve(prev)
+    observed.current.delete(key)
+    if (el) {
+      getCardObserver().observe(el)
+      observed.current.set(key, el)
+    }
+  }
+
+  const cols = masonryColumnCount(width, MASONRY_MIN_COLUMN, MASONRY_GAP)
+  const assign = assignMasonryColumns(
+    keys.map((k) => heights[k] ?? 0),
+    cols,
+    MASONRY_GAP
+  )
+  const columns: string[][] = Array.from({ length: cols }, () => [])
+  keys.forEach((k, i) => columns[assign[i] ?? 0]?.push(k))
+  return (
+    <div className="overview-masonry" ref={boxRef} data-testid="overview-grid">
+      {columns.map((ks, ci) => (
+        <div key={ci} className="overview-masonry-col">
+          {ks.map((k) => (
+            <div key={k} data-masonry-key={k} ref={attach(k)}>
+              {render(k)}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Monitor 运行状态的中文（卡片「Monitor 与计划任务」分组）。 */
+const MONITOR_STATE_TEXT: Record<MonitorView['status']['state'], string> = { starting: '启动中', running: '运行中', backoff: '重试中', failed: '出错', stopped: '已停止' }
+
+/** scheduler 下次触发的相对时间：「下次 xx 后」，已到点显示「即将触发」。 */
+const nextRunText = (iso: string, now: number): string => {
+  const ms = Date.parse(iso) - now
+  return ms <= 0 ? '即将触发' : `${formatWait(ms)}后`
+}
+
+function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop }: { p: OverviewProject; now: number; config: Parameters<typeof ProjectIconView>[0]['project'] | undefined; onJump(ref: string): void; onOpenProject(): void; busy: boolean; onStop(): void }): React.JSX.Element {
   const stalled = p.active.flatMap((t) => {
     const ms = stalledForMs(t, now)
     return ms === undefined ? [] : [{ t, ms }]
   })
   const oldest = p.pending[0]
-  const quiet = p.needsUser.length === 0 && p.sessions.length === 0 && p.monitors.length === 0 && stalled.length === 0 && p.active.length === 0 && p.pending.length === 0
+  const jobs = p.jobs ?? { monitors: [], schedulers: [] }
+  const jobCount = jobs.monitors.length + jobs.schedulers.length
+  const quiet = p.needsUser.length === 0 && p.sessions.length === 0 && p.monitors.length === 0 && stalled.length === 0 && p.active.length === 0 && p.pending.length === 0 && jobCount === 0
   return (
     <section className={`overview-project state-${p.state}`} data-testid={`overview-project-${p.slug}`}>
       <div className="overview-project-head">
         <ProjectTitleButton name={p.name} icon={config ? <ProjectIconView project={config} size={24} /> : undefined} onOpen={onOpenProject} />
         <span className={`overview-state overview-state-${p.state}`}>{STATE_LABEL[p.state]}</span>
+        {p.state === 'running' || p.state === 'background' ? (
+          <button type="button" className="btn small danger overview-card-stop" disabled={busy} onClick={onStop} data-testid={`overview-card-stop-${p.slug}`} title="彻底关闭：停止全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）">
+            {busy ? '正在关闭…' : '彻底关闭'}
+          </button>
+        ) : null}
       </div>
       {p.roadmap.length > 0 ? <RoadmapBar roadmap={p.roadmap} onJump={onJump} /> : null}
       {p.needsUser.length > 0 ? (
         <Group title="等你回答" count={p.needsUser.length} tone="attention">
           {p.needsUser.map((d) => (
-            <Row key={d.id} id={d.id} title={d.title} meta={`已等 ${since(d.since, now)}`} onClick={() => onJump(d.id)} />
+            <Row key={d.id} id={d.id} title={d.title} meta={`已等 ${since(d.since, now)}`} onClick={() => onJump(d.id)} unread={d.unread} />
           ))}
         </Group>
       ) : null}
@@ -239,6 +299,16 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject }: { p: OverviewPr
         <Group title="执行中" count={p.active.length}>
           {p.active.map((t) => (
             <Row key={t.id} id={t.id} title={t.title} meta={`${TASK_STATUS_LABEL[t.status]}${t.assignee ? ` · ${p.labels?.[t.assignee] ?? t.assignee}` : ''}`} onClick={() => onJump(t.id)} />
+          ))}
+        </Group>
+      ) : null}
+      {jobCount > 0 ? (
+        <Group title="Monitor 与计划任务" count={jobCount}>
+          {jobs.monitors.map((m) => (
+            <Row key={`m:${m.name}`} id={m.label} title={MONITOR_STATE_TEXT[m.state]} meta="monitor" onClick={() => onJump(monitorRef(m.name))} />
+          ))}
+          {jobs.schedulers.map((x) => (
+            <Row key={`s:${x.id}`} id={x.id} title={x.name} meta={x.nextRunAt ? `下次 ${nextRunText(x.nextRunAt, now)}` : '未排定'} onClick={() => onJump(x.id)} />
           ))}
         </Group>
       ) : null}
@@ -346,9 +416,10 @@ function Group({ title, count, tone, children }: { title: string; count: number;
   )
 }
 
-function Row({ id, title, meta, onClick }: { id: string; title: string; meta: string; onClick(): void }): React.JSX.Element {
+function Row({ id, title, meta, onClick, unread }: { id: string; title: string; meta: string; onClick(): void; unread?: boolean }): React.JSX.Element {
   return (
     <button type="button" className="overview-row" onClick={onClick} title={`${id} ${title}`}>
+      {unread ? <span className="unread-dot" role="img" aria-label="未读" title="未读" data-testid="overview-unread" /> : null}
       <span className="overview-row-id mono">{id}</span>
       <span className="overview-row-title">{title}</span>
       <span className="overview-row-meta">{meta}</span>

@@ -211,6 +211,8 @@ button, select, textarea { font: inherit; color: inherit; }
 /* monitor / scheduler 设置的分区容器：占满抽屉剩余高度，内部各分区自己滚动 */
 .drawer-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .drawer-meta { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border); }
+.drawer-people { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: flex-start; }
+.drawer-people .field { align-items: center; }
 .field { display: flex; gap: 10px; }
 .field-label { color: var(--text-dim); width: 64px; flex: none; }
 .field-value { min-width: 0; word-break: break-all; }
@@ -276,23 +278,26 @@ button, select, textarea { font: inherit; color: inherit; }
 .quota-text { color: var(--text); white-space: nowrap; }
 .empty-background { margin-top: 20px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .empty-background h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text-dim); }
-.overview-background { margin-bottom: 12px; padding: 10px 12px; background: var(--bg-panel); border: 1px solid var(--orange); border-left-width: 4px; border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+.overview-background { margin-bottom: 12px; padding: 8px 12px; background: var(--bg-panel); border: 1px solid var(--orange); border-left-width: 4px; border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
 .overview-background-title { font-weight: 600; color: var(--orange); display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .overview-background-title .count { font-weight: 400; }
 .overview-background-hint { font-weight: 400; font-size: 12px; color: var(--text-dim); }
-.overview-background-item { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
-.overview-background-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.overview-background-detail { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
-.overview-background-detail li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-.overview-background-detail .k { flex: none; width: 72px; color: var(--text-dim); }
-.overview-background-detail .v { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.overview-background-detail .v.dim { color: var(--text-dim); }
-.overview-background-detail .chip { padding: 0 6px; border: 1px solid var(--border); border-radius: 9px; white-space: nowrap; }
-.overview-background-detail .chip-busy { color: var(--green); border-color: var(--green); }
-.overview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+.overview-background-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 13px; }
+.overview-background-item { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
+.overview-background-open { border: none; background: none; padding: 0 2px; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.overview-background-open:hover { text-decoration: underline; color: var(--orange); }
+.overview-background-counts { color: var(--text-dim); white-space: nowrap; }
+.overview-background-stop { flex: none; width: 18px; height: 18px; margin-left: 2px; padding: 0; line-height: 16px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--text-dim); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+.overview-background-item:hover .overview-background-stop,
+.overview-background-stop:focus-visible { opacity: 1; }
+.overview-background-stop:hover:not(:disabled) { color: var(--red); border-color: var(--red); }
+.overview-background-stop:disabled { cursor: default; }
+.overview-masonry { display: flex; align-items: flex-start; gap: 12px; }
+.overview-masonry-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .overview-project { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .overview-project.state-closed { opacity: 0.75; }
 .overview-project-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.overview-card-stop { margin-left: auto; flex: none; }
 /* Roadmap 进度条（TK-258）：段首是节点圆点，done 填满、active 部分填充并标「当前」、planned 留空 */
 .overview-roadmap { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; }
 .roadmap-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
@@ -1338,6 +1343,7 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .doc-time { opacity: 0.55; font-size: 11px; }
 .repo-bar { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border, #2a2f3a); font-size: 12px; }
 .repo-bar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repo-pending { flex: 1 1 12em; min-width: 0; text-align: left; padding: 3px 8px; border: 1px solid var(--yellow); border-radius: 6px; background: color-mix(in srgb, var(--yellow) 18%, var(--bg-panel)); color: var(--text); font-size: 12px; cursor: pointer; }
 .repo-bar-form { display: flex; align-items: center; gap: 6px; }
 .repo-bar-form input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--border, #2a2f3a); border-radius: 4px; background: transparent; color: inherit; }
 .repo-path { cursor: pointer; opacity: 0.85; }

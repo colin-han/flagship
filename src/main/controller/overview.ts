@@ -1,6 +1,7 @@
 import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '../../shared/types'
 import type { MonitorView } from '../../shared/monitor'
 import { IPC_PUSH } from '../../shared/ipc'
+import type { DiscussionReads } from '../../shared/discussionReads'
 import { buildOverviewProject, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
 import { BoardStore } from '../store/boardStore'
 import { EventLog } from '../store/eventLog'
@@ -68,11 +69,12 @@ export class OverviewService {
       let monitors: MonitorView[] = []
       let sessions: SessionRuntime[] = []
       let schedulers: Scheduler[] = []
+      let discussionReads: DiscussionReads = {}
       const expectedOffline = new Set<string>()
       const labels: Record<string, string> = {}
       try {
         if (ctx) {
-          ;[discussions, tasks, monitors, phases, schedulers] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.monitors.list(), ctx.board.listPhases(), background.has(cfg.slug) ? ctx.schedulers.list() : Promise.resolve([])])
+          ;[discussions, tasks, monitors, phases, schedulers, discussionReads] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.monitors.list(), ctx.board.listPhases(), ctx.schedulers.list(), ctx.board.discussionReads()])
           sessions = ctx.sessions.list()
           for (const name of ctx.manuallyStopped) expectedOffline.add(name)
           for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) expectedOffline.add(ctx.sessionNames[s.role])
@@ -80,7 +82,7 @@ export class OverviewService {
           // 已关闭的项目：只读看板文件（BoardStore 只在写入时用到事件日志）
           const dir = this.h.deps.paths.projectDir(cfg.slug)
           const board = new BoardStore(dir, new EventLog(dir))
-          ;[discussions, tasks, phases] = await Promise.all([board.listDiscussions(), board.listTasks(), board.listPhases()])
+          ;[discussions, tasks, phases, discussionReads] = await Promise.all([board.listDiscussions(), board.listTasks(), board.listPhases(), board.discussionReads()])
         }
       } catch (e) {
         console.error(`[总览] 读取项目 ${cfg.slug} 失败：`, errMsg(e))
@@ -98,6 +100,7 @@ export class OverviewService {
           background: background.has(cfg.slug),
           schedulers,
           discussions,
+          discussionReads,
           tasks,
           sessions,
           expectedOffline,
