@@ -44,9 +44,9 @@ describe('buildRemoteSnapshot：只取白名单字段并裁剪', () => {
         {
           overview: overview({
             needsUser: [
-              { id: 'D-1', title: '讨论 D-1', since: '2026-11-21T09:00:00Z' },
-              { id: 'D-2', title: '讨论 D-2', since: '2026-11-21T09:00:00Z' },
-              { id: 'D-3', title: '讨论 D-3', since: '2026-11-21T09:00:00Z' }
+              { id: 'D-1', title: '讨论 D-1', since: '2026-11-21T09:00:00Z', unread: true },
+              { id: 'D-2', title: '讨论 D-2', since: '2026-11-21T09:00:00Z', unread: true },
+              { id: 'D-3', title: '讨论 D-3', since: '2026-11-21T09:00:00Z', unread: true }
             ]
           }),
           discussions: [disc('D-1', `${appendForm(long, qs)}\n\n## 讨论记录\n`), disc('D-2', '简单问题\n\n## 讨论记录\n\n### 2026-11-21 09:00 · alpha-architect\n\n补充说明\n')]
