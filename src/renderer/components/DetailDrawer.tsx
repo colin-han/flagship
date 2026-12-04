@@ -15,6 +15,7 @@ import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
+import { pendingQuestionCount, questionComments } from '@shared/discussionQuestions'
 import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
 import { canCompareWithRepo } from '../repoDocLogic'
@@ -45,6 +46,7 @@ import {
   DRAWER_RATIO_KEY,
   canDockBesideBoard,
   detailPinTarget,
+  discussionPanelTitle,
   isFocusInDrawer,
   loadDrawerRatio,
   pinnedWidthLimit,
@@ -104,6 +106,17 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const questionOrder = useMemo(() => splitDiscussions(discussions, events, now).active, [discussions, events, now])
   const nextId = useMemo(() => nextQuestionId(questionOrder, d.id), [questionOrder, d.id])
   const prevId = useMemo(() => prevQuestionId(questionOrder, d.id), [questionOrder, d.id])
+  // 待回答提示条（TK-396）：与「绑定仓库文件」同一行，点击滚到第一条待回答的提问
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const comments = useMemo(() => questionComments(d.body), [d.body])
+  const pendingComments = comments.filter((c) => !c.answered)
+  const pendingCount = pendingQuestionCount(comments)
+  const jumpToPending = useCallback((): void => {
+    const first = pendingComments[0]
+    if (!first) return
+    const el = scrollRef.current?.querySelector(first.index < 0 ? '[data-testid="question-card"]' : `[data-entry-index="${first.index}"]`)
+    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+  }, [pendingComments])
 
   // 草稿存在 store（按讨论 id），切换不会丢。
   const gotoNext = useCallback((): void => {
@@ -197,38 +210,26 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   return (
     <>
       <div className="drawer-meta">
-        <Field label="状态">
-          <select value={d.status} onChange={(e) => void changeStatus(e.target.value as DiscussionStatus)}>
-            {(Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[]).map((s) => (
-              <option key={s} value={s}>
-                {DISCUSSION_STATUS_LABEL[s]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="切换">
-          <span className="kbd-host">
-            <button type="button" className="btn small" disabled={prevId === undefined} title={prevId === undefined ? '没有其他待回答的问题' : '跳到上一个待回答的问题（⌘⇧↑）'} onClick={gotoPrev}>
-              上一个问题 ⌘⇧↑
-            </button>
-            <KbdHint keys={shortcutKeys('prevQuestion')} className="kbd-hint-above" />
-          </span>
-          <span className="kbd-host">
-            <button type="button" className="btn small" disabled={nextId === undefined} title={nextId === undefined ? '没有其他待回答的问题' : '跳到下一个待回答的问题（⌘⇧↓）'} onClick={gotoNext}>
-              下一个问题 ⌘⇧↓
-            </button>
-            <KbdHint keys={shortcutKeys('nextQuestion')} className="kbd-hint-above" />
-          </span>
-        </Field>
-        <Field label="发起">{person(d.createdBy)}</Field>
-        {subscribers.length > 0 ? <Field label="参与">{subscribers.map((n, i) => (
-          <Fragment key={n}>{i > 0 ? '、' : null}<Who name={n} /></Fragment>
-        ))}</Field> : null}
+        <div className="drawer-people" data-testid="drawer-people">
+          <Field label="状态">
+            <select value={d.status} onChange={(e) => void changeStatus(e.target.value as DiscussionStatus)}>
+              {(Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[]).map((s) => (
+                <option key={s} value={s}>
+                  {DISCUSSION_STATUS_LABEL[s]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="发起">{person(d.createdBy)}</Field>
+          {subscribers.length > 0 ? <Field label="参与">{subscribers.map((n, i) => (
+            <Fragment key={n}>{i > 0 ? '、' : null}<Who name={n} /></Fragment>
+          ))}</Field> : null}
+        </div>
         {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
       </div>
-      <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} />
+      <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} banner={pendingComments.length > 0 ? { count: pendingComments.length, total: pendingCount, onJump: jumpToPending } : undefined} />
       {pinnedTopic ? htmlTopicNode : null}
-      <div className="drawer-scroll">
+      <div className="drawer-scroll" ref={scrollRef}>
         {compareOpen && canCompareWithRepo(d) ? <RepoCompare d={d} onClose={() => setCompareOpen(false)} /> : null}
         <DiscussionLog
           id={d.id}
@@ -1113,7 +1114,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     content = sc ? <SchedulerDetail key={sc.id} sc={sc} /> : <div className="empty-hint">未找到该计划任务</div>
   } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
-    title = d ? `${d.id} ${d.title}` : detailRef
+    title = d ? discussionPanelTitle(d) : detailRef
     content = d ? <DiscussionDetail key={d.id} d={d} /> : <div className="empty-hint">未找到该讨论</div>
   } else {
     title = detailRef
