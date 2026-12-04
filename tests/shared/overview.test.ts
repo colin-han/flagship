@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attentionCount, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sessionProblem, sortOverview, monitorProblem, type OverviewInput } from '../../src/shared/overview'
+import { attentionCount, backgroundSummary, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sessionProblem, sortOverview, monitorProblem, type OverviewInput } from '../../src/shared/overview'
 import type { Discussion, Phase, SessionRuntime, Task } from '../../src/shared/types'
 import type { MonitorView } from '../../src/shared/monitor'
 
@@ -26,6 +26,9 @@ describe('buildOverviewProject', () => {
       })
     )
     expect(p.needsUser.map((d) => d.id)).toEqual(['D-3', 'D-1'])
+    expect(p.needsUser.every((d) => d.unread === true)).toBe(true) // 没有已读记录：都未读
+    const read = buildOverviewProject(input({ discussions: [disc('D-1', 'needs-user')], discussionReads: { 'D-1': 0 } }))
+    expect(read.needsUser[0].unread).toBe(false) // 已读到最新 agent 消息：不算未读，但仍在等你回答列表里
     expect(p.active.map((t) => t.id)).toEqual(['TK-1', 'TK-2', 'TK-4'])
     expect(p.active[0].assignee).toBe('p-worker-1')
   })
@@ -170,5 +173,43 @@ describe('后台运行的项目（D-57）', () => {
     const bg = buildOverviewProject(input({ slug: 'a', name: 'A', background: true }))
     const closed = buildOverviewProject(input({ slug: 'c', name: '0', loaded: false, sessions: [] }))
     expect(sortOverview([closed, running, bg]).map((p) => p.state)).toEqual(['background', 'running', 'closed'])
+  })
+})
+
+describe('后台运行摘要（TK-395）', () => {
+  const bgProject = (o: Partial<OverviewInput> = {}) => buildOverviewProject(input({ slug: 'd', name: 'My Dairy', background: true, ...o }))
+
+  it('按 TK / W / M / S / D 顺序显示非零计数，W 只计带编号的 worker（含 architect）', () => {
+    const p = bgProject({
+      sessions: [sess('d-architect', 'idle'), sess('d-worker-1', 'busy'), sess('d-triage', 'idle'), sess('d-worker-2', 'dormant')],
+      labels: { 'd-architect': 'W-0（Architect）', 'd-worker-1': 'W-1' },
+      monitors: [monitor('m1', {}, 'running')],
+      schedulers: [{ id: 'S-1', name: 's', title: 't', enabled: true, archived: false } as unknown as NonNullable<OverviewInput['schedulers']>[number]],
+      tasks: [task('TK-1', 'in_progress'), task('TK-2', 'review'), task('TK-3', 'todo')],
+      discussions: [disc('D-1', 'needs-user')]
+    })
+    const s = backgroundSummary(p)
+    expect(s.text).toBe('My Dairy: 2 TK, 2 W, 1 M, 1 S, 1 D')
+    expect(s.full).toBe('2 tasks, 2 workers, 1 monitor, 1 scheduler, 1 unread question')
+    expect(s.counts.map((c) => c.abbr)).toEqual(['TK', 'W', 'M', 'S', 'D'])
+  })
+
+  it('计数为 0 的项省略，单复数正确', () => {
+    const p = bgProject({ tasks: [task('TK-1', 'in_progress')], labels: {}, sessions: [sess('d-triage', 'idle')], discussions: [disc('D-1', 'needs-user'), disc('D-2', 'needs-user')] })
+    const s = backgroundSummary(p)
+    expect(s.text).toBe('My Dairy: 1 TK, 2 D')
+    expect(s.full).toBe('1 task, 2 unread questions')
+  })
+
+  it('全部为 0 时只显示项目名，全称为空', () => {
+    const s = backgroundSummary(bgProject({ sessions: [sess('d-triage', 'idle')] }))
+    expect(s).toEqual({ text: 'My Dairy', full: '', counts: [] })
+  })
+
+  it('D 只计等你回答且未读的讨论：已读的不计；没有 backgroundRun 时不显示计数', () => {
+    const read = bgProject({ discussions: [disc('D-1', 'needs-user'), disc('D-2', 'needs-user')], discussionReads: { 'D-1': 0 } })
+    expect(backgroundSummary(read).text).toBe('My Dairy: 1 D')
+    expect(backgroundSummary(read).full).toBe('1 unread question')
+    expect(backgroundSummary({ name: 'X', backgroundRun: undefined }).text).toBe('X')
   })
 })
