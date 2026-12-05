@@ -223,8 +223,9 @@ test('普通仓库（只有 main，无 develop / .gitignore / CLAUDE.md）：补
   const { dir, git } = makeRepo('plain-repo', () => undefined)
   const head = git('rev-parse', 'HEAD')
   await onboard({ name: 'Plain', slug: 'plain', repo: dir, mainBranch: 'develop', problems: ['主工作分支 develop 不存在', '.gitignore', '根目录没有 CLAUDE.md'], declineFirst: true, shot: '60-plain' })
-  // 补全只建分支 / 写文件，不提交；develop 指向原 HEAD
-  expect(git('rev-parse', 'develop')).toBe(head)
+  // 补全的 .gitignore / CLAUDE.md 自动提交（TK-403），develop 从提交后的 HEAD 切出
+  expect(git('rev-list', '--count', `${head}..HEAD`)).toBe('1')
+  expect(git('rev-parse', 'develop')).toBe(git('rev-parse', 'HEAD'))
   expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(true)
   expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('.env.local')
 })
