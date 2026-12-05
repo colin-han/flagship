@@ -34,6 +34,38 @@ export function findRetire(log: string, ids: readonly string[], now: number, win
   return best?.retire
 }
 
+/** 守护进程报告一个后台会话启动即崩溃（`bg settled <id> (crashed): <原因>`）的记录。 */
+export interface DaemonCrash {
+  /** 日志里的崩溃原因原文（已去掉控制字符） */
+  reason: string
+  /** 原因是“要恢复的 claude 会话（对话记录）不存在”：--resume 一个没有对话的 sessionId 会反复失败，应改为新会话 */
+  staleResume: boolean
+}
+
+const STALE_RESUME_RE = /No conversation found|source session\b.*\bnot found/i
+
+/**
+ * 在 daemon.log 文本里找某个后台会话最近的 `bg settled <id前缀> (crashed): …` 行。
+ * 判定会话“启动后无 pid”时用它取回真实报错；规则同 findRetire（按 id 前缀匹配、只认时间窗内的行、取最近一条）。
+ */
+export function findCrash(log: string, ids: readonly string[], now: number, windowMs: number = RETIRE_WINDOW_MS): DaemonCrash | undefined {
+  const known = ids.filter((i) => i !== '')
+  if (known.length === 0) return undefined
+  let best: { at: number; crash: DaemonCrash } | undefined
+  for (const line of log.split('\n')) {
+    const m = /^\[([^\]]+)\] \[bg\] bg settled (\S+?) \(crashed\): (.*)$/.exec(line)
+    if (!m) continue
+    const at = Date.parse(m[1])
+    if (Number.isNaN(at) || at < now - windowMs || at > now + 60_000) continue
+    const short = m[2]
+    if (!known.some((id) => id.startsWith(short) || short.startsWith(id.slice(0, 8)))) continue
+    // 守护进程日志里原因后面可能带控制字符（如 \u000f）和字面量的 \u000f 转义，一并清掉
+    const reason = m[3].replace(/\\u[0-9a-fA-F]{4}/g, '').replace(/\p{Cc}/gu, '').trim()
+    if (!best || at >= best.at) best = { at, crash: { reason, staleResume: STALE_RESUME_RE.test(reason) } }
+  }
+  return best?.crash
+}
+
 /** 读取 ~/.claude/daemon.log 的末尾；读不到返回 undefined。 */
 export async function readDaemonLogTail(file: string = join(homedir(), '.claude', 'daemon.log')): Promise<string | undefined> {
   try {
