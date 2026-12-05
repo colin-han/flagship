@@ -16,6 +16,8 @@ export interface FormQuestion {
   recommended?: number[]
   /** 是否附“其他”自由输入，默认 true（text 题忽略） */
   allowOther?: boolean
+  /** 选填：没作答也能提交（默认 false = 必答；旧表单没有该字段，按必答处理） */
+  optional?: boolean
 }
 
 /** 用户对一道题的作答。 */
@@ -53,6 +55,7 @@ export function validateQuestions(input: unknown): FormQuestion[] {
     if (prompt === '') throw new Error(`题 ${id} 的 prompt 不能为空`)
     if (type !== 'single' && type !== 'multi' && type !== 'text') throw new Error(`题 ${id} 的 type 必须是 single / multi / text`)
     const q: FormQuestion = { id, prompt, type }
+    if (raw.optional === true) q.optional = true
     if (type !== 'text') {
       const options = Array.isArray(raw.options) ? raw.options.map((o) => (typeof o === 'string' ? o.trim() : '')).filter((o) => o !== '') : []
       if (options.length < 2) throw new Error(`题 ${id}（${type}）至少需要 2 个选项`)
@@ -77,7 +80,7 @@ export function renderReadable(questions: readonly FormQuestion[]): string {
   return questions
     .map((q, i) => {
       const kind = q.type === 'multi' ? '（可多选）' : q.type === 'text' ? '（请文字回答）' : ''
-      const head = `**${i + 1}. ${q.prompt}**${kind}`
+      const head = `**${i + 1}. ${q.prompt}**${kind}${q.optional ? '（选填）' : ''}`
       if (q.type === 'text') return head
       const list = (q.options ?? []).map((o, k) => `${k + 1}. ${o}${q.recommended?.includes(k) ? '（建议）' : ''}`).join('\n')
       return `${head}\n\n${list}`
@@ -122,7 +125,7 @@ export function initialAnswers(questions: readonly FormQuestion[]): FormAnswers 
   return Object.fromEntries(questions.map((q) => [q.id, { picked: [...(q.recommended ?? [])], text: '' }]))
 }
 
-/** 一道题是否已答（全部题都必答）。 */
+/** 一道题是否已答（不看是否选填）。 */
 export function isQuestionAnswered(q: FormQuestion, a: FormAnswer | undefined): boolean {
   if (!a) return false
   if (q.type === 'text') return a.text.trim() !== ''
@@ -130,7 +133,7 @@ export function isQuestionAnswered(q: FormQuestion, a: FormAnswer | undefined): 
 }
 
 /** 全部必答题都答完了才能提交。 */
-export const isFormComplete = (questions: readonly FormQuestion[], answers: FormAnswers): boolean => questions.every((q) => isQuestionAnswered(q, answers[q.id]))
+export const isFormComplete = (questions: readonly FormQuestion[], answers: FormAnswers): boolean => questions.every((q) => q.optional === true || isQuestionAnswered(q, answers[q.id]))
 
 /** 单选 / 多选的选中切换：single 替换，multi 增减。 */
 export function togglePick(q: FormQuestion, a: FormAnswer, index: number): FormAnswer {
@@ -174,7 +177,11 @@ function answerText(q: FormQuestion, a: FormAnswer): string {
  * formKey = 表单所在位置（QUESTION_FORM_KEY / entryFormKey(i)）。
  */
 export function assembleAnswer(formKey: string, questions: readonly FormQuestion[], answers: FormAnswers, note: string): string {
-  const lines = questions.map((q, i) => `${i + 1}. ${q.prompt}：${answerText(q, answers[q.id] ?? { picked: [], text: '' })}`)
+  const lines = questions.map((q, i) => {
+    const a = answers[q.id] ?? { picked: [], text: '' }
+    // 没作答的选填题写成「（未作答）」，题号对应关系不变
+    return `${i + 1}. ${q.prompt}：${q.optional && !isQuestionAnswered(q, a) ? '（未作答）' : answerText(q, a)}`
+  })
   const extra = note.trim() !== '' ? `\n\n补充：${note.trim()}` : ''
   const data = escapeComment(JSON.stringify({ form: formKey, answers }))
   return `${lines.join('\n')}${extra}\n\n<!-- flagship-form-answer ${data} -->`

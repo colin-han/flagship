@@ -157,12 +157,13 @@ const formQuestions = z.array(
     type: z.enum(['single', 'multi', 'text']).describe('single 单选 / multi 多选 / text 文本'),
     options: z.array(z.string()).optional().describe('single / multi 必填，至少 2 项'),
     recommended: z.array(z.number().int()).optional().describe('建议答案的下标（从 0 起），界面标“建议”并预选'),
-    allowOther: z.boolean().optional().describe('是否附“其他”自由输入，默认 true')
+    allowOther: z.boolean().optional().describe('是否附“其他”自由输入，默认 true'),
+    optional: z.boolean().optional().describe('选填：可以不答的问题标 true，没作答也能提交；默认 false = 必答')
   })
 )
 /** 附图（TK-225）：本机图片的绝对路径，服务端校验后复制进项目附件目录，并在正文末尾追加 markdown 图片 */
 const imagesInput = z.array(z.string().min(1)).max(20).optional().describe('附图：本机图片绝对路径（png / jpg / gif / webp / svg，≤10MB），服务端复制进项目附件目录并在正文末尾追加 ![图 n](attachments/…)')
-const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；全部题必答）。有选择题时用它，不要只写“回复编号”'
+const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；默认全部题必答，可以不答的问题标 optional: true）。有选择题时用它，不要只写“回复编号”'
 const taskStatus = z.enum([
   'todo',
   'in_progress',
