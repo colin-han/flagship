@@ -210,7 +210,7 @@ export function DiscussionLog({
         const qc = commentAt.get(i)
         return (
           <MenuZone key={i} build={() => discussionEntryItems({ body: e.body, isQuestion: false, edited: false })} extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : false)}>
-          <div ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}${qc ? (qc.answered ? ' dcard-qc-answered' : ' dcard-qc-pending') : ''}`} data-testid={qc ? 'question-comment' : 'entry-card'} data-qc={qc ? (qc.answered ? 'answered' : 'pending') : undefined} data-entry-index={i} data-author={e.author} data-expanded={expanded}>
+          <div ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}${qc ? (qc.answered ? ' dcard-qc-answered' : ' dcard-qc-pending') : ''}`} data-testid={qc ? 'question-comment' : 'entry-card'} data-qc={qc ? (qc.resolution ?? 'pending') : undefined} data-entry-index={i} data-author={e.author} data-expanded={expanded}>
             <header className="dcard-head dcard-head-toggle" role="button" tabIndex={0} aria-expanded={expanded} onClick={() => toggle(i)} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle(i))}>
               <span className="dcard-author" style={user ? undefined : { color: `hsl(${authorHue(e.author)} 60% 68%)` }}>
                 <span className="caret">{expanded ? '▾' : '▸'}</span> {user ? '你' : <Who name={e.author} />}
@@ -226,7 +226,9 @@ export function DiscussionLog({
               </div>
             ) : (
               <div className="dcard-preview" data-testid={qc ? 'question-comment-summary' : undefined} onClick={() => toggle(i)}>
-                {qc?.answered ? `✓ 已回答 ${qc.questions.length} 题：${qc.summary ?? ''}` : null}
+                {qc?.resolution === 'answered' ? `✓ 已回答 ${qc.questions.length} 题：${qc.summary ?? ''}` : null}
+                {qc?.resolution === 'replied' ? '已在后续回复中答复' : null}
+                {qc?.resolution === 'superseded' ? '已被新的提问取代' : null}
                 {qc?.answered ? null : previewText(stripForm(e.body)) || (parseForm(e.body) ? '（表单）' : '（空）')}
               </div>
             )}
