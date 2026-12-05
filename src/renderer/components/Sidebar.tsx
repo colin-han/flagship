@@ -16,6 +16,7 @@ import { lastBatchText, visibleMonitors, monitorClickTarget, monitorDotClass, mo
 import { NEW_MONITOR_REF, monitorRef } from './labels'
 import { monitorRef as monitorTag } from '@shared/monitorIdentity'
 import { KbdHint } from './KbdHint'
+import { PanelCollapseButton, PanelEdgeHandle } from './PanelToggle'
 import { projectSwitchHintKeys, projectSwitchTitle } from '../sidebarLogic'
 import { quotaChip } from '../quotaLogic'
 import { menuProjects, orderStartedProjects, projectNumbers } from '@shared/projectOrder'
@@ -740,6 +741,7 @@ export function Sidebar(): React.JSX.Element {
   const runModeNow = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
   const reportErrorNow = useStore((s) => s.reportError)
   const projects = useStore((s) => s.projects)
+  const collapsed = useStore((s) => s.panelsCollapsed.left)
   const currentSlug = useStore((s) => s.currentSlug)
   const sessions = useStore((s) => s.sessions)
   const selected = useStore((s) => s.selected)
@@ -792,7 +794,9 @@ export function Sidebar(): React.JSX.Element {
   }
 
   return (
-    <aside className="sidebar" ref={asideRef} style={{ width }}>
+    <>
+    {collapsed ? <PanelEdgeHandle side="left" /> : null}
+    <aside className={`sidebar${collapsed ? ' collapsed' : ''}`} ref={asideRef} style={{ width }} data-testid="sidebar" aria-hidden={collapsed || undefined}>
       <div
         className="sidebar-resizer"
         role="separator"
@@ -855,6 +859,7 @@ export function Sidebar(): React.JSX.Element {
             ⚙
           </button>
         ) : null}
+        <PanelCollapseButton side="left" />
       </div>
       {switchMenu ? (
         <PopMenu
@@ -973,5 +978,6 @@ export function Sidebar(): React.JSX.Element {
         </div>
       </div>
     </aside>
+    </>
   )
 }

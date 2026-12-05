@@ -20,6 +20,7 @@ import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 import { terminalRef, type SearchTab } from '@shared/search'
 import { DRAWER_PINNED_KEY, detailPinTarget, isFocusInDrawer, loadDrawerPinned } from './drawerLogic'
+import { applyLayoutShortcut, loadPanelsCollapsed, savePanelsCollapsed, type LayoutShortcut, type PanelsCollapsed } from './layoutLogic'
 
 /** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
 const RECENT_REF_RE = /^(?:(?:TK|D|S|P)-\d+|session:.+|monitor:.+)$/
@@ -160,6 +161,10 @@ interface UiState {
   requestFocus(ref: string): void
   clearFocus(ref: string): void
   setHeldMods(held: HeldMods | null): void
+  /** 左右侧栏是否收起（TK-405）；持久化到 localStorage */
+  panelsCollapsed: PanelsCollapsed
+  /** 收放左栏 / 右栏 / 两边（⌘J / ⌘K / ⇧F12 与栏顶部按钮） */
+  togglePanels(action: LayoutShortcut): void
   setDraft(id: string, text: string): void
   /** 以最新的图片状态为准修改某输入框的待发送图片（粘贴是异步的，不能用渲染时的快照） */
   patchDetailImages(key: string, fn: (cur: DetailImages) => DetailImages): void
@@ -279,6 +284,7 @@ export const useStore = create<UiState>((set, get) => {
     boardRev: 0,
     selected: 'main',
     detailRef: null,
+    panelsCollapsed: loadPanelsCollapsed({ getItem: (k) => localStorage.getItem(k) }),
     detailPinned: loadDrawerPinned({ getItem: (k) => localStorage.getItem(k) }), // 无 localStorage（单测环境 / 存储被禁）时 loadDrawerPinned 内部捕获并按未钉住处理
     focusRequest: null,
     shortcutsOpen: false,
@@ -662,6 +668,11 @@ export const useStore = create<UiState>((set, get) => {
     },
     setHeldMods(heldMods) {
       set({ heldMods })
+    },
+    togglePanels(action) {
+      const next = applyLayoutShortcut(get().panelsCollapsed, action)
+      set({ panelsCollapsed: next })
+      savePanelsCollapsed({ setItem: (k, v) => localStorage.setItem(k, v) }, next)
     },
     markCommentsSeen(taskId, n) {
       const key = seenKey(get().currentSlug, taskId)

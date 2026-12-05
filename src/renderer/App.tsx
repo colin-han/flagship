@@ -3,6 +3,7 @@ import { themeColorOf } from '@shared/projectTheme'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
+import { PanelEdgeHandle } from './components/PanelToggle'
 import { MainEntry } from './components/MainEntry'
 import { TerminalView } from './components/TerminalView'
 import { RightPanel } from './components/RightPanel'
@@ -98,6 +99,7 @@ export function App(): React.JSX.Element {
   const currentSlug = useStore((s) => s.currentSlug)
   // 全局设置页占满中栏与右栏（TK-327）：讨论 / 任务 / Git 与设置无关，隐藏后内容区放得下键值表格
   const settingsOpen = useStore((s) => s.settingsOpen)
+  const rightCollapsed = useStore((s) => s.panelsCollapsed.right)
   // 详情面板钉住（分屏，TK-341）：打开了详情、钉住了、且中栏正在显示主入口 / 终端（设置、新建项目等覆盖页不分屏）
   const split = useStore((s) => s.detailPinned && s.detailRef !== null && s.currentSlug !== null && !s.settingsOpen && !s.newProjectOpen && !s.projectSettingsOpen)
   const themeStyle = useMemo(() => {
@@ -143,7 +145,8 @@ export function App(): React.JSX.Element {
           )}
         </main>
         {settingsOpen ? null : (
-          <aside className="board-slot" data-testid="board-slot">
+          <aside className={`board-slot${rightCollapsed ? ' collapsed' : ''}`} data-testid="board-slot">
+            {rightCollapsed ? <PanelEdgeHandle side="right" /> : null}
             <RightPanel />
             {split ? null : <DetailDrawer />}
           </aside>

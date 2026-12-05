@@ -49,6 +49,9 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开成本面板', accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },
   { id: 'projectSettings', group: '窗口与菜单', keys: '⌘.', desc: '打开 / 关闭当前项目的设置（输入框聚焦时也可用；没有打开项目的窗口里不生效）', accelerator: 'CmdOrCtrl+.' },
+  { id: 'toggleLeftPanel', group: '窗口与菜单', keys: '⌘J', desc: '收起 / 展开左栏（输入框、终端里也生效，状态会记住）' },
+  { id: 'toggleRightPanel', group: '窗口与菜单', keys: '⌘K', desc: '收起 / 展开右栏（右栏收起时详情面板仍可打开）' },
+  { id: 'toggleBothPanels', group: '窗口与菜单', keys: '⇧F12', desc: '有一边展开就两边都收起；两边都收起则都展开' },
   { id: 'intervene', group: '终端', keys: '⇧⌘I', desc: '进入 / 结束干预（终端默认只读）' },
   { id: 'leaveReadonlyTerminal', group: '终端', keys: 'Esc', desc: '只读终端里：回到主入口并聚焦输入框（详情面板开着与否都一样；干预中的 Esc 照常发给 claude）' },
   { id: 'endIntervene', group: '终端', keys: '⌃C', desc: '干预中结束干预（只在干预状态生效，不会发给 claude；要打断生成请按 Esc）' }
