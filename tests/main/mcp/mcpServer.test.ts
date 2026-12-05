@@ -973,24 +973,35 @@ describe('session_restart（TK-61）', () => {
       expect((await call(arch, 'discussion_create', { title: '坏', body: 'x', needsUser: true, questions: [{ id: 'a', prompt: 'p', type: 'single', options: ['only'] }] })).isError).toBe(true)
     })
 
-    it('discussion_get 标出每条提问评论的已回答 / 未回答与答案摘要；discussion_list 显示待回答题数；用户答完才变 answered', async () => {
+    it('discussion_get 标出每条提问评论的已回答 / 已被取代 / 未回答与答案摘要；discussion_list 显示待回答题数；用户答完才变 answered', async () => {
       const arch = await connect('p-architect')
       await call(arch, 'discussion_create', { title: '议题', body: '主题', needsUser: false, questions: qs })
-      await call(arch, 'discussion_reply', { id: 'D-1', body: '再问一组', questions: [{ id: 'a', prompt: '是否？', type: 'single', options: ['是', '否'] }] })
-      expect((await call(arch, 'discussion_list', {})).content[0].text).toContain('（待回答 3 题）')
-      // 用户先答第一条：第二条仍未回答 → 保持 needs-user
-      const first = initialAnswers(qs as never)
-      first['q2'] = { picked: [], text: '补充' }
-      await board.replyDiscussion('D-1', 'user', assembleAnswer(entryFormKey(0), qs as never, first, ''), undefined, { answerIfNeedsUser: true })
-      expect((await board.getDiscussion('D-1')).status).toBe('needs-user')
+      const next = [{ id: 'a', prompt: '是否？', type: 'single', options: ['是', '否'] }]
+      await call(arch, 'discussion_reply', { id: 'D-1', body: '再问一组', questions: next })
+      // 新提问取代旧提问（TK-407）：只剩第二条的 1 题待回答
+      expect((await call(arch, 'discussion_list', {})).content[0].text).toContain('（待回答 1 题）')
       const mid = (await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text
-      expect(mid).toContain('【提问评论 · 已回答 2 题：q1 A · q2 文字】')
+      expect(mid).toContain('【提问评论 · 已被后续提问取代】')
       expect(mid).toContain('【提问评论 · 未回答（1 题）】')
       expect(mid).toContain('待回答：1 题')
-      // 答完第二条 → answered
-      await board.replyDiscussion('D-1', 'user', assembleAnswer(entryFormKey(1), [{ id: 'a', prompt: '是否？', type: 'single', options: ['是', '否'] }], { a: { picked: [1], text: '' } }, ''), undefined, { answerIfNeedsUser: true })
+      expect((await board.getDiscussion('D-1')).status).toBe('needs-user')
+      // 用户填表单答完新提问 → answered；旧提问之后有了用户回复（答的是别的表单），标注由「被取代」变为「已回复」
+      await board.replyDiscussion('D-1', 'user', assembleAnswer(entryFormKey(1), next as never, { a: { picked: [1], text: '' } }, ''), undefined, { answerIfNeedsUser: true })
       expect((await board.getDiscussion('D-1')).status).toBe('answered')
-      expect((await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text).not.toContain('未回答')
+      const done = (await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text
+      expect(done).toContain('【提问评论 · 用户已文字回复，未填表单（请阅读其后的用户回复）】')
+      expect(done).toContain('【提问评论 · 已回答 1 题：a B】')
+      expect(done).not.toContain('未回答')
+    })
+
+    it('用户只文字回复：discussion_get 提示 agent 去读文字回复，状态变 answered（TK-407）', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '议题', body: '主题', needsUser: false, questions: qs })
+      await board.replyDiscussion('D-1', 'user', '我直接说：选甲', undefined, { answerIfNeedsUser: true })
+      expect((await board.getDiscussion('D-1')).status).toBe('answered')
+      const text = (await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text
+      expect(text).toContain('【提问评论 · 用户已文字回复，未填表单（请阅读其后的用户回复）】')
+      expect(text).not.toContain('待回答：')
     })
 
     it('agent 发带 questions 的回复且没选状态：自动 needs-user；无选择题的开放式提问由 agent 显式设 needs-user，用户回复后照旧 answered', async () => {
