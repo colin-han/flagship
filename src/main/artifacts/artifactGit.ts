@@ -7,7 +7,7 @@ import { recordExec } from '../execStats'
  * Artifact 由 app 代写并提交到集成目录（检出主工作分支的目录，TK-339）：
  * - 持有 `<git common dir>/flagship-artifact.lock`（原子创建；先取自己的锁再检查发布锁，与 release.sh「先写发布锁再等 artifact 锁」配对，不会互相卡死）；
  * - 集成目录存在 MERGE_HEAD（reviewer 正在合并）、有 `flagship-release.lock`（发布同步中）、或主工作分支不在集成目录检出时：放开锁，指数退避后重试，总等待上限约 10 分钟，超时报错；
- * - 只 `git add` / `git commit` 涉及的路径；不 push，不加 --no-verify（钩子对 md / json 本就放行）。
+ * - 只 `git add` / `git commit` 涉及的路径；不 push，不加 --no-verify（钩子对 md / json 跳过 eslint / typecheck，但仍会做敏感信息扫描，命中则提交失败）。
  */
 
 export const ARTIFACT_LOCK = 'flagship-artifact.lock'

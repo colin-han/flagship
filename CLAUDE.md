@@ -1,5 +1,16 @@
 # Flagship 仓库约定
 
+## 公开仓库：不得写入公司与个人环境信息（必须遵守）
+
+本仓库在 GitHub 上公开，**全部历史**任何人可见，写进去就收不回。所有角色（人、architect、worker、reviewer）写文档、代码、测试、提交信息时：
+
+- **不写其他项目的信息**：Flagship 管理的其他项目（尤其是公司项目）的名称、slug、仓库路径、分支名、需求 / 工单编号、讨论或跨项目话题（`X-n`）里的内容，一律不进本仓库。需要举例时用中性占位名（如 `demo`、`elm-query`、`Project beta`）；在别的项目上暴露的 bug，只描述现象与复现方式，不写对方项目的名字和细节。
+- **不写真实环境数据**：测试和示例只用合成数据——IP 用文档保留段（`192.0.2.x`、`198.51.100.x`）或 `10.0.0.1` 这类明显的假值，MAC 用本地管理地址（`02:00:5e:…`）或 `aa:bb:cc:dd:ee:ff`，路径用 `/repo`、`~/projects/demo` 这类占位；**不要把排查时看到的真实日志、命令输出、地址、路径复制进测试或文档**。
+- **不写任何人的公司、客户、内部系统名称**，也不写内网地址、内部域名。
+- 拿不准就当作敏感，用占位写法，或先问用户。
+
+自动防线（见下文「本地 pre-commit 钩子」与「发布流程」）：pre-commit 与 `release.sh` 会用**本机**的敏感词清单扫描新增内容，命中即拦下。清单只存在仓库外（`FLAGSHIP_SENSITIVE_PATTERNS`，默认 `~/.config/flagship/sensitive-patterns.txt`），**绝不能把清单或清单里的词写进仓库**（写进来就等于泄露）。清单只覆盖已知的词，新出现的项目名、客户名不在其中——规则本身才是主防线，不要依赖扫描兜底。
+
 ## 合并前必须通过的检查
 
 reviewer 合并任务分支前，按顺序在集成目录执行下列命令，任一失败即打回：
@@ -23,7 +34,7 @@ volta run yarn test
 
 ## 本地 pre-commit 钩子
 
-`yarn install` 的 postinstall 会把 git 的 `core.hooksPath` 设为 `.githooks`（写在共享的 `.git/config`，所有 worktree 生效；各 worktree 用自己检出的 `.githooks`）。提交时 `scripts/pre-commit.mjs` 只对**暂存的** ts / tsx / mts / cts / mjs 文件跑 eslint，有 ts 类文件（或 tsconfig）变化时再跑 `typecheck`；纯文档 / 提示词 / package.json 提交直接放行；合并提交（reviewer 完成合并时）跳过。失败会拦下提交——**修好再提交，不要用 `--no-verify` 绕过**。若钩子没生效（`git config core.hooksPath` 不是 `.githooks`），运行 `node scripts/setup-hooks.mjs`。
+`yarn install` 的 postinstall 会把 git 的 `core.hooksPath` 设为 `.githooks`（写在共享的 `.git/config`，所有 worktree 生效；各 worktree 用自己检出的 `.githooks`）。提交时 `scripts/pre-commit.mjs` 只对**暂存的** ts / tsx / mts / cts / mjs 文件跑 eslint，有 ts 类文件（或 tsconfig）变化时再跑 `typecheck`；纯文档 / 提示词 / package.json 提交直接放行；合并提交（reviewer 完成合并时）跳过 eslint / typecheck。**每次提交（含合并提交）都先跑敏感信息扫描**（`scripts/sensitive-scan.mjs --staged`）：暂存的新增内容与新文件路径命中本机敏感词清单就拦下，并列出命中的文件与行号；清单不存在时只警告放行（他人克隆后照常开发）。失败会拦下提交——**修好再提交，不要用 `--no-verify` 绕过**。若钩子没生效（`git config core.hooksPath` 不是 `.githooks`），运行 `node scripts/setup-hooks.mjs`。
 
 ## 发布流程
 
@@ -40,6 +51,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - **合入远端**：在发布分支上先合入各 `<远端>/main`（已是本地 main 祖先的跳过；领先则快进、分叉则合并提交），再合并 `develop`。选择“在发布分支合入”而不是先快进本地 `main`：`main` 只在检查全部通过后才动，失败不留半截状态。合入后各远端 `main` 都是发布提交的祖先，推送一律快进，仍不强推。
   - **冲突**（远端 main 与 develop）失败退出、`main` 不动，提示先在 develop 上解决（scheduler 的「同步各 remote 到 develop」任务就是做这个的）。**fetch 或读 tag 失败直接报错退出，不跳过远端。** `--no-push`（或 `FLAGSHIP_RELEASE_PUSH=0`）时不涉及远端，不 fetch，版本只按本地 `main` 与本地 tag 算。
   - `--dry-run`：只 fetch、算版本、在临时 worktree 试合并，输出 `FLAGSHIP_DRY_RUN=<版本>` 后退出；不改 `main` / `develop` / tag / 发布分支，不跑检查、不推送。
+- **敏感信息检查（公开仓库防护）**：fetch 之后、动任何东西之前，脚本用 `scripts/sensitive-scan.mjs --commits` 扫描**这次会发布出去的提交**（推送时 = develop 与本地 main 中各远端 main 还没有的提交；`--no-push` 时 = develop 中本地 main 没有的提交）的提交信息、新增内容与新文件路径。命中本机敏感词清单就报出提交 / 文件 / 行号并中止，`main`、`develop`、远端、tag 都不动；`--dry-run` 同样扫描。清单不存在只警告；扫描脚本缺失则中止。已在远端 main 上的历史不重复扫描。
 - 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
   - 同名发布分支 `release/v<版本>` 是上次失败的遗留（未合入 `main`、未被 worktree 检出）时，下次发布会自动改名为 `release/v<版本>-failed-<时间戳>` 留档并重新发布，只保留最近 3 个 `-failed-` 分支；已合入 `main` 或被 worktree 检出则报错退出。
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。
