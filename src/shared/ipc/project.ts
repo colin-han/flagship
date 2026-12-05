@@ -1,5 +1,6 @@
 import type { TaskLevel } from '../dispatchRules'
 import type { PhaseStatus, TaskSchedule } from '../types'
+import type { PreflightFixId } from '../projectPreflight'
 
 /** 任务详情里对难度级别的修改（D-40）：不传不变 */
 export interface TaskDispatchPatch {
@@ -50,7 +51,7 @@ export interface PreflightRequest {
   modelProfile?: string
 }
 export interface ApplyFixesRequest extends PreflightRequest {
-  fixes: Array<'createMainBranch' | 'createReleaseBranch' | 'gitignore' | 'claudeMd'>
+  fixes: PreflightFixId[]
   /** 创建分支的基线 */
   base?: string
 }

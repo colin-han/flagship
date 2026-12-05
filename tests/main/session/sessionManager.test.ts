@@ -1071,6 +1071,61 @@ describe('SessionManager', () => {
     m2.stopPolling()
   })
 
+  describe('恢复启动失败：带出守护进程的真实报错，恢复的会话不存在时回退新会话', () => {
+    const crashLine = (bgId: string, reason: string): string => `[${new Date().toISOString()}] [bg] bg settled ${bgId} (crashed): ${reason}`
+    const architect = (m: SessionManager): { status: string; error?: string } | undefined => m.list().find((x) => x.role === 'architect')
+    const seedArchitect = async (sessionId: string): Promise<void> => {
+      await mkdir(paths.projectDir('flagship'), { recursive: true })
+      await writeFile(sessionsFile(), JSON.stringify({ 'flagship-architect': { cwd: '/repo', token: 't', sessionId } }))
+    }
+    const failStart = async (m: SessionManager): Promise<void> => {
+      m.startPolling()
+      await m.restart('architect')
+      expect(architect(m)?.status).toBe('starting')
+      vi.setSystemTime(Date.now() + 31_000)
+      await tick(m)
+    }
+
+    it('--resume 的会话不存在：错误文本带真实原因，自动清掉 sessionId 以新会话重启（只回退一次）', async () => {
+      await seedArchitect('stale-sid')
+      fake()
+      const m = make({ readDaemonLog: async () => crashLine('bg-flagship-architect', 'exit 1 before init — No conversation found with session ID: stale-sid') })
+      await failStart(m)
+      await waitFor(() => expect(starts.filter((s) => s.name === 'flagship-architect')).toHaveLength(2))
+      const [first, second] = starts.filter((s) => s.name === 'flagship-architect')
+      expect(first.resumeSessionId).toBe('stale-sid')
+      expect(second.resumeSessionId).toBeUndefined() // 回退为新会话
+      const texts = (await events.list()).map((e) => e.text)
+      expect(texts.some((t) => t.includes('无 pid') && t.includes('No conversation found with session ID: stale-sid'))).toBe(true)
+      expect(texts.some((t) => t.includes('已不存在，改为新会话重启'))).toBe(true)
+      const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string }>
+      expect(saved['flagship-architect'].sessionId).toBeUndefined()
+      // 新会话也没起来：不再循环回退
+      vi.setSystemTime(Date.now() + 31_000)
+      await tick(m)
+      expect(starts.filter((s) => s.name === 'flagship-architect')).toHaveLength(2)
+      expect(architect(m)?.status).toBe('failed')
+    })
+
+    it('其他崩溃原因：错误文本带原因，但不回退、不重启', async () => {
+      await seedArchitect('good-sid')
+      fake()
+      const m = make({ readDaemonLog: async () => crashLine('bg-flagship-architect', 'exit 1 before init — proxy refused') })
+      await failStart(m)
+      expect(architect(m)?.status).toBe('failed')
+      expect(architect(m)?.error).toContain('守护进程报告 exit 1 before init — proxy refused')
+      expect(starts.filter((s) => s.name === 'flagship-architect')).toHaveLength(1)
+    })
+
+    it('读不到守护进程日志：保持原有的“无 pid”错误文本', async () => {
+      await seedArchitect('good-sid')
+      fake()
+      const m = make({ readDaemonLog: async () => Promise.reject(new Error('EACCES')) })
+      await failStart(m)
+      expect(architect(m)?.error).toMatch(/无 pid.*判定启动失败$/)
+    })
+  })
+
   it('TK-193 hasPendingOp：启停期间为 true，结束后为 false', async () => {
     const m = make()
     expect(m.hasPendingOp('triage')).toBe(false)

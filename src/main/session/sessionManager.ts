@@ -1,4 +1,4 @@
-import { findRetire, type DaemonRetire } from './daemonLog'
+import { findCrash, findRetire, type DaemonCrash, type DaemonRetire } from './daemonLog'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
@@ -163,6 +163,8 @@ export class SessionManager extends EventEmitter {
   private readonly inflightWrites = new Set<Promise<unknown>>()
   private readonly chains = new Map<string, Promise<void>>()
   private readonly startFlight = new Map<string, Promise<void>>()
+  /** 已因“恢复的会话不存在”回退过新会话的 sessionId（每个只回退一次，避免循环） */
+  private readonly staleResumeTried = new Set<string>()
   private readonly inStart = new Set<string>()
   private reconcileFlight: Promise<{ starting: Promise<void> }> | undefined
   private warnedSharedIntegration = false
@@ -1081,10 +1083,12 @@ export class SessionManager extends EventEmitter {
         } else if (before === 'starting') {
           if (Date.now() - (this.startedAt.get(role) ?? 0) < START_GRACE_MS) continue
           this.startedAt.delete(role)
+          const crash = await this.crashedByDaemon(rt)
           rt.status = 'failed'
-          rt.error = `会话 ${rt.name} 启动后 ${START_GRACE_MS / 1000} 秒仍未出现（无 pid），判定启动失败`
+          rt.error = `会话 ${rt.name} 启动后 ${START_GRACE_MS / 1000} 秒仍未出现（无 pid），判定启动失败${crash ? `：守护进程报告 ${crash.reason}` : ''}`
           changed = true
           await this.logEvent('error', rt.name, rt.error)
+          if (crash?.staleResume) this.fallbackToFreshStart(role, rt)
           continue
         } else {
           // 守护进程回收（含内存不足时提前回收，TK-165）：日志里有该会话的 retire 行 → dormant；
@@ -1124,6 +1128,37 @@ export class SessionManager extends EventEmitter {
       this.polling = false
       this.emit('polled')
     }
+  }
+
+  /** 启动失败时查守护进程日志：它为什么没能把会话拉起来（读取失败 / 没有匹配行返回 undefined）。 */
+  private async crashedByDaemon(rt: SessionRuntime): Promise<DaemonCrash | undefined> {
+    if (!this.deps.readDaemonLog) return undefined
+    try {
+      const log = await this.deps.readDaemonLog()
+      return log === undefined ? undefined : findCrash(log, [rt.bgId ?? '', this.records[rt.name]?.bgId ?? ''], Date.now())
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * 恢复启动失败的回退：--resume 的 claude 会话已不存在（如上次启动不到半分钟就被停掉，没来得及写出对话），
+   * 再 --resume 只会反复失败。清掉记录里的 sessionId（history 保留，成本统计不受影响），以新会话重启。
+   * 每个 sessionId 只回退一次，新会话再失败不会循环。
+   */
+  private fallbackToFreshStart(role: string, rt: SessionRuntime): void {
+    const staleId = rt.sessionId ?? this.records[rt.name]?.sessionId
+    if (staleId === undefined || this.staleResumeTried.has(staleId)) return
+    this.staleResumeTried.add(staleId)
+    void (async () => {
+      try {
+        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 要恢复的 claude 会话 ${staleId.slice(0, 8)} 已不存在，改为新会话重启（丢弃旧上下文）`)
+        rt.sessionId = undefined
+        await this.restart(role, { fresh: true })
+      } catch (e) {
+        await this.logEvent('error', rt.name, `会话 ${rt.name} 回退为新会话失败：${errMsg(e)}`).catch(() => undefined)
+      }
+    })()
   }
 
   /** 会话消失时查守护进程日志：它是否被守护进程回收（读取失败 / 没有匹配行返回 undefined）。 */

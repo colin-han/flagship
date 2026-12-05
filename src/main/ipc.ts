@@ -147,7 +147,7 @@ const preflightRequest = z
     modelProfile: z.string().trim().max(100).optional()
   })
   .strict()
-const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(4), base: branchName.optional() }).strict()
+const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['initRepo', 'initialCommit', 'createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(6), base: branchName.optional() }).strict()
 const text = z.string().min(1).max(MAX_TEXT)
 const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
 const ptyData = z.string().max(MAX_TEXT)
