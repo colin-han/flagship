@@ -268,7 +268,8 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop }: {
       <div className="overview-project-head">
         <ProjectTitleButton name={p.name} icon={config ? <ProjectIconView project={config} size={24} /> : undefined} onOpen={onOpenProject} />
         <span className={`overview-state overview-state-${p.state}`}>{STATE_LABEL[p.state]}</span>
-        {p.state === 'running' || p.state === 'background' ? (
+        {/* 只有后台运行的项目显示「彻底关闭」（TK-397）：运行中 / 休眠 / 已关闭不显示 */}
+        {p.state === 'background' ? (
           <button type="button" className="btn small danger overview-card-stop" disabled={busy} onClick={onStop} data-testid={`overview-card-stop-${p.slug}`} title="彻底关闭：停止全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）">
             {busy ? '正在关闭…' : '彻底关闭'}
           </button>
