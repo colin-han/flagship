@@ -24,6 +24,8 @@ export interface ReleaseEnv {
 }
 
 const SCRIPT = resolve(__dirname, '../../scripts/release.sh')
+/** release.sh 调用的敏感信息扫描脚本，一并拷进临时仓库 */
+const SCAN_SCRIPTS = ['sensitive-scan.mjs', 'sensitive-scan-lib.mjs']
 
 export function createReleaseEnv(opts: { withRemote: boolean; secondRemote?: boolean }): ReleaseEnv {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fl-rel-')))
@@ -36,6 +38,7 @@ export function createReleaseEnv(opts: { withRemote: boolean; secondRemote?: boo
   git(repo, 'config', 'user.email', 't@t')
   git(repo, 'config', 'user.name', 't')
   copyFileSync(SCRIPT, join(repo, 'scripts', 'release.sh'))
+  for (const f of SCAN_SCRIPTS) copyFileSync(resolve(__dirname, '../../scripts', f), join(repo, 'scripts', f))
   writeFileSync(join(repo, 'package.json'), '{\n  "name": "x",\n  "version": "0.1.0"\n}\n')
   git(repo, 'add', '-A')
   git(repo, 'commit', '-q', '-m', 'init')
@@ -67,7 +70,14 @@ export function createReleaseEnv(opts: { withRemote: boolean; secondRemote?: boo
     remote2Sha: (ref) => git(remote2, 'rev-parse', '--verify', '--quiet', ref),
     commitFile,
     release: (args = [], env = {}) => {
-      const r = spawnSync('bash', ['scripts/release.sh', ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, RELEASE_CHECK_COMMANDS: ':', FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK: '1', ...env } })
+      const r = spawnSync('bash', ['scripts/release.sh', ...args], { cwd: repo, encoding: 'utf8', env: {
+          ...process.env,
+          RELEASE_CHECK_COMMANDS: ':',
+          FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK: '1',
+          // 默认指向不存在的清单：不读本机真实的敏感词清单，用例需要时自己传
+          FLAGSHIP_SENSITIVE_PATTERNS: join(root, 'no-sensitive-patterns.txt'),
+          ...env
+        } })
       return { code: r.status ?? -1, out: r.stdout, err: r.stderr }
     },
     dispose: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })

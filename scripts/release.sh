@@ -12,6 +12,8 @@
 #      合并有冲突就失败退出、main 不动，提示先在 develop 上解决（scheduler 的“同步各 remote 到 develop”任务就是做这个的）。
 #   合入后各远端 main 都是发布提交的祖先，推送时一律快进。
 # --dry-run：只做 fetch、算版本、在临时 worktree 里试合并，输出计划后退出；不改 main / develop / tag / 分支，不跑检查、不推送。
+# 敏感信息检查（仓库公开）：fetch 之后、动任何东西之前，用 scripts/sensitive-scan.mjs 扫描即将发布的提交（提交信息 + 新增内容），
+#   命中本机敏感词清单（FLAGSHIP_SENSITIVE_PATTERNS，默认 ~/.config/flagship/sensitive-patterns.txt）就中止；清单不存在只警告。--dry-run 也会扫描。
 #
 # 任一步失败都不会动 main：
 #   - 冲突 / 检查失败：保留发布分支 release/v<版本> 以便排查（脚本不自动删除，提示删除命令）
@@ -126,6 +128,22 @@ $r/main $rv"
     fi
   done
 fi
+
+# 公开仓库防护：扫描这次会发布出去的提交（提交信息 + 新增内容），命中本机敏感词清单就中止，main / develop / 远端都不动。
+# 推送时范围 = develop 与本地 main 中各远端 main 还没有的提交；不推送时 = develop 中本地 main 没有的提交。
+# 清单不存在时 scripts/sensitive-scan.mjs 只警告放行；扫描脚本缺失则中止（不静默跳过）。
+SCAN="$REPO_ROOT/scripts/sensitive-scan.mjs"
+[ -f "$SCAN" ] || die "找不到敏感信息扫描脚本 $SCAN，已中止发布"
+if [ "${#REMOTES[@]}" -gt 0 ]; then
+  SCAN_NOT=()
+  for r in ${REMOTE_MAINS[@]+"${REMOTE_MAINS[@]}"}; do SCAN_NOT+=("refs/remotes/$r/main"); done
+  SCAN_ARGS=(--commits "$DEVELOP_SHA" "$OLD_MAIN")
+  [ "${#SCAN_NOT[@]}" -eq 0 ] || SCAN_ARGS+=(--not "${SCAN_NOT[@]}")
+else
+  SCAN_ARGS=(--commits "$DEVELOP_SHA" --not "$OLD_MAIN")
+fi
+info "敏感信息检查（即将发布的提交）"
+node "$SCAN" --repo "$REPO_ROOT" "${SCAN_ARGS[@]}" || die "敏感信息检查未通过：即将发布的提交里有命中敏感词清单的内容，已中止发布（main、develop、远端均未改动）。请在 develop 上修正后再发布"
 
 # 版本基准 = 本地 main、各远端 main 的 package.json 版本与本地、各远端所有 v* tag 里的最大 semver；
 # 在基准上算 patch / minor / major，显式 x.y.z 必须大于基准。
