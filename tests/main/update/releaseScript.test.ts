@@ -509,3 +509,49 @@ describe('release.sh：发布前同步远端并重算版本号（TK-346）', () 
     T
   )
 })
+
+describe('release.sh：敏感信息检查（公开仓库防护）', () => {
+  it(
+    '即将发布的提交命中清单：中止发布，main / develop / 远端 / tag / 发布分支都不动；--dry-run 同样中止；清单不存在只警告',
+    () => {
+      env = createReleaseEnv({ withRemote: true })
+      const list = join(env.root, 'patterns.txt')
+      writeFileSync(list, '/acme-core/i\n')
+      env.commitFile('leak.md', 'docs: 接入 ACME-core 的说明')
+      const [main0, dev0] = [env.sha('main'), env.sha('develop')]
+      const r = env.release([], { FLAGSHIP_SENSITIVE_PATTERNS: list })
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain('敏感信息检查未通过')
+      expect(r.err).toContain('leak.md:1')
+      expect(r.err).toContain('提交信息')
+      expect([env.sha('main'), env.sha('develop')]).toEqual([main0, dev0])
+      expect(env.remoteHas('refs/heads/main')).toBe(false)
+      expect(env.git(env.repo, 'tag', '-l')).toBe('')
+      expect(env.git(env.repo, 'branch', '--list', 'release/*')).toBe('')
+      const dry = env.release(['--dry-run'], { FLAGSHIP_SENSITIVE_PATTERNS: list })
+      expect(dry.code).not.toBe(0)
+      expect(dry.err).toContain('敏感信息检查未通过')
+      // 清单不存在：只警告，照常发布
+      const ok = env.release([])
+      expect(ok.code).toBe(0)
+      expect(ok.err).toContain('未找到敏感词清单')
+    },
+    T
+  )
+
+  it(
+    '只扫这次会发布的提交：已在远端 main 上的历史命中清单不拦，新提交干净即可发布',
+    () => {
+      env = createReleaseEnv({ withRemote: true })
+      expect(env.release([]).code).toBe(0) // 首次发布（feature.txt 内容为 feat）已推到远端
+      env.commitFile('next.md', 'docs: next')
+      const list = join(env.root, 'patterns.txt')
+      writeFileSync(list, '^feat$\n')
+      const r = env.release([], { FLAGSHIP_SENSITIVE_PATTERNS: list })
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('未发现敏感内容')
+      expect(marker(r.out, 'FLAGSHIP_RELEASED')).toBe('0.1.2')
+    },
+    T
+  )
+})
