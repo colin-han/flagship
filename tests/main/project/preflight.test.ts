@@ -31,7 +31,7 @@ afterEach(async () => {
 
 describe('预检与补全（真实 git）', () => {
   it(
-    '没有 develop、没有 CLAUDE.md、.gitignore 不完整：列出三项，补全后全部通过，且不提交',
+    '没有 develop、没有 CLAUDE.md、.gitignore 不完整：列出三项，补全后全部通过，补全的文件自动提交',
     async () => {
       await fs.writeFile(path.join(repo, '.gitignore'), 'node_modules')
       await git(repo, 'add', '.gitignore')
@@ -44,14 +44,19 @@ describe('预检与补全（真实 git）', () => {
       const done = await applyFixes(input(), ['createMainBranch', 'gitignore', 'claudeMd'], { name: 'Demo' }, deps)
       expect(done).toHaveLength(3)
       const after = await runPreflight(input(), deps)
-      // 补全写了文件（未提交），所以只剩“工作区不干净”这一条警告
-      expect(after.filter((i) => i.level !== 'ok').map((i) => i.id)).toEqual(['clean'])
+      // 补全的文件已自动提交，工作区干净：预检全部通过
+      expect(after.filter((i) => i.level !== 'ok')).toEqual([])
       expect(await fs.readFile(path.join(repo, '.gitignore'), 'utf8')).toBe('node_modules\n.env.local\n.wt/\n')
       expect(await fs.readFile(path.join(repo, 'CLAUDE.md'), 'utf8')).toContain('# Demo 仓库约定')
-      expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head) // 不自动提交
-      expect(await git(repo, 'rev-parse', 'develop')).toBe(head)
-      // 幂等：再次补全不改动
+      // 自动提交一次（同时含两个文件），develop 从提交后的 HEAD 切出，也包含这次提交
+      expect(await git(repo, 'rev-list', '--count', `${head}..HEAD`)).toBe('1')
+      expect((await git(repo, 'show', '--name-only', '--format=%s', 'HEAD')).split('\n')).toEqual(['chore: 补全 .gitignore / CLAUDE.md（Flagship 新建项目）', '', '.gitignore', 'CLAUDE.md'])
+      expect(await git(repo, 'rev-parse', 'develop')).toBe(await git(repo, 'rev-parse', 'HEAD'))
+      expect(done.join('；')).toMatch(/已提交 [0-9a-f]{7,}/)
+      // 幂等：再次补全不改动、不产生多余提交
+      const total = await git(repo, 'rev-list', '--count', 'HEAD')
       expect(await applyFixes(input(), ['createMainBranch', 'gitignore', 'claudeMd'], { name: 'Demo' }, deps)).toEqual([])
+      expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe(total)
     },
     REAL_PROCESS_TIMEOUT_MS
   )
@@ -154,18 +159,19 @@ describe('预检与补全（真实 git）', () => {
     )
 
     it(
-      'initRepo：当前分支 = 主工作分支、恰好一个空提交、原有文件仍未跟踪；重复执行幂等',
+      'initRepo：当前分支 = 主工作分支、空的初始提交之后只有一个补全提交、原有文件仍未跟踪；重复执行幂等',
       async () => {
         identity()
         const dir = await plainDir('plain')
         const done = await applyFixes(inputOf(dir), ['initRepo'], { name: 'X' }, deps)
         expect(done.join('；')).toMatch(/已初始化.*初始提交.*未提交/)
         expect(await git(dir, 'symbolic-ref', '--short', 'HEAD')).toBe('develop')
-        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('1')
-        expect(await git(dir, 'ls-tree', '-r', 'HEAD')).toBe('') // 空树
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('2')
+        expect(await git(dir, 'ls-tree', '-r', 'HEAD~1')).toBe('') // 初始提交是空树
+        expect(await git(dir, 'ls-tree', '-r', '--name-only', 'HEAD')).toBe('.gitignore\nCLAUDE.md') // 目录里原有的文件不会被提交
         expect(await git(dir, 'status', '--porcelain')).toBe('?? existing.txt')
         expect(await applyFixes(inputOf(dir), ['initRepo'], { name: 'X' }, deps)).toEqual([])
-        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('2')
         const after = await runPreflight(inputOf(dir), deps)
         expect(after.find((i) => i.id === 'repo')?.level).toBe('ok')
         expect(after.find((i) => i.id === 'mainBranch')?.level).toBe('ok')
@@ -191,9 +197,9 @@ describe('预检与补全（真实 git）', () => {
         const items = await runPreflight(input(), deps)
         expect(items.find((i) => i.id === 'commits')).toMatchObject({ level: 'error', fix: { id: 'initialCommit' } })
         await applyFixes(input(), ['initialCommit'], { name: 'X' }, deps)
-        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('2') // 空的初始提交 + 补全提交
         expect(await applyFixes(input(), ['initialCommit'], { name: 'X' }, deps)).toEqual([])
-        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('2')
       },
       REAL_PROCESS_TIMEOUT_MS
     )
@@ -208,11 +214,125 @@ describe('预检与补全（真实 git）', () => {
         expect(done.length).toBeGreaterThanOrEqual(5)
         expect(await git(dir, 'symbolic-ref', '--short', 'HEAD')).toBe('trunk')
         expect(await git(dir, 'rev-parse', 'rel')).toBe(await git(dir, 'rev-parse', 'trunk'))
-        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('2') // 初始空提交 + 补全提交
         expect(await fs.readFile(path.join(dir, '.gitignore'), 'utf8')).toContain('.env.local')
         expect(await fs.readFile(path.join(dir, 'CLAUDE.md'), 'utf8')).toContain('# Demo 仓库约定')
-        // 新建的文件和原有文件都未提交
-        expect((await git(dir, 'status', '--porcelain')).split('\n').sort()).toEqual(['?? .gitignore', '?? CLAUDE.md', '?? existing.txt'])
+        // 新建的两个文件已自动提交（在初始提交之后），目录里原有的文件仍未提交
+        expect(await git(dir, 'status', '--porcelain')).toBe('?? existing.txt')
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '一次应用完：非仓库目录只勾 initRepo，一并补全并提交，主工作分支存在，再预检没有可修复项',
+      async () => {
+        identity()
+        const dir = await plainDir('plain')
+        const req = { ...inputOf(dir), releaseBranch: 'rel' }
+        const done = await applyFixes(req, ['initRepo'], { name: 'Demo' }, deps)
+        expect(done.join('；')).toMatch(/已初始化.*\.gitignore.*已提交.*CLAUDE\.md.*已提交.*创建分支 rel/)
+        expect(await git(dir, 'symbolic-ref', '--short', 'HEAD')).toBe('develop')
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('2')
+        expect(await git(dir, 'show', '--name-only', '--format=', 'HEAD')).toBe('.gitignore\nCLAUDE.md')
+        expect(await git(dir, 'rev-parse', 'rel')).toBe(await git(dir, 'rev-parse', 'develop'))
+        expect(await git(dir, 'status', '--porcelain')).toBe('?? existing.txt')
+        const after = await runPreflight(req, deps)
+        expect(after.filter((i) => i.fix)).toEqual([])
+        expect(after.filter((i) => i.level === 'error')).toEqual([])
+        // 重复执行不产生多余提交
+        expect(await applyFixes(req, ['initRepo'], { name: 'Demo' }, deps)).toEqual([])
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('2')
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '空仓库用 initialCommit 修复时同样一并补全',
+      async () => {
+        identity()
+        await applyFixes(input(), ['initialCommit'], { name: 'X' }, deps)
+        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('2')
+        expect(await git(repo, 'ls-tree', '--name-only', 'HEAD')).toBe('.gitignore\nCLAUDE.md')
+        expect(await git(repo, 'rev-parse', 'develop')).toBe(await git(repo, 'rev-parse', 'HEAD'))
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '已有仓库、工作区有其他改动与暂存：补全 .gitignore 只提交 .gitignore，其他改动原样保留',
+      async () => {
+        identity()
+        await fs.writeFile(path.join(repo, 'a.txt'), 'a')
+        await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'mine')
+        await git(repo, 'add', '.')
+        await git(repo, 'commit', '-m', 'init')
+        await git(repo, 'branch', 'develop')
+        await fs.writeFile(path.join(repo, 'a.txt'), 'changed') // 未暂存的修改
+        await fs.writeFile(path.join(repo, 'staged.txt'), 's')
+        await git(repo, 'add', 'staged.txt') // 已暂存的新文件
+        await fs.writeFile(path.join(repo, 'untracked.txt'), 'u')
+        const head = await git(repo, 'rev-parse', 'HEAD')
+        await applyFixes(input(), ['gitignore'], { name: 'X' }, deps)
+        expect(await git(repo, 'rev-list', '--count', `${head}..HEAD`)).toBe('1')
+        expect(await git(repo, 'show', '--name-only', '--format=', 'HEAD')).toBe('.gitignore')
+        expect((await git(repo, 'status', '--porcelain')).split('\n').sort()).toEqual(['?? untracked.txt', 'A  staged.txt', 'M a.txt'])
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '只缺 CLAUDE.md：只提交 CLAUDE.md；重复执行不产生多余提交',
+      async () => {
+        identity()
+        await fs.writeFile(path.join(repo, '.gitignore'), '.env.local\n.wt/\n')
+        await git(repo, 'add', '.')
+        await git(repo, 'commit', '-m', 'init')
+        await git(repo, 'branch', 'develop')
+        const head = await git(repo, 'rev-parse', 'HEAD')
+        const done = await applyFixes(input(), ['claudeMd'], { name: 'X' }, deps)
+        expect(done).toHaveLength(1)
+        expect(await git(repo, 'rev-list', '--count', `${head}..HEAD`)).toBe('1')
+        expect(await git(repo, 'show', '--name-only', '--format=', 'HEAD')).toBe('CLAUDE.md')
+        expect(await applyFixes(input(), ['claudeMd'], { name: 'X' }, deps)).toEqual([])
+        expect(await git(repo, 'rev-list', '--count', `${head}..HEAD`)).toBe('1')
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '.gitignore 原本就有未提交的改动：照常追加条目，但不替用户提交它',
+      async () => {
+        identity()
+        await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'mine')
+        await git(repo, 'add', '.')
+        await git(repo, 'commit', '-m', 'init')
+        await git(repo, 'branch', 'develop')
+        await fs.writeFile(path.join(repo, '.gitignore'), 'secret.txt\n') // 用户自己的未跟踪 .gitignore
+        const head = await git(repo, 'rev-parse', 'HEAD')
+        const done = await applyFixes(input(), ['gitignore'], { name: 'X' }, deps)
+        expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
+        expect(done.join('；')).toContain('未自动提交')
+        expect(await fs.readFile(path.join(repo, '.gitignore'), 'utf8')).toBe('secret.txt\n.env.local\n.wt/\n')
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '补全提交因 git 没有身份失败：报清楚的错误，文件保留在工作区',
+      async () => {
+        await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'mine')
+        await git(repo, 'add', '.')
+        await git(repo, 'commit', '-m', 'init') // 仓库本地身份在 beforeEach 里配置，这里先提交完再去掉
+        await git(repo, 'branch', 'develop')
+        await git(repo, 'config', '--unset', 'user.name')
+        await git(repo, 'config', '--unset', 'user.email')
+        const gitconfig = path.join(tmp, 'gitconfig')
+        await fs.writeFile(gitconfig, '[user]\n\tuseConfigOnly = true\n')
+        vi.stubEnv('GIT_CONFIG_GLOBAL', gitconfig)
+        vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
+        for (const k of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL']) vi.stubEnv(k, '')
+        await expect(applyFixes(input(), ['gitignore'], { name: 'X' }, deps)).rejects.toThrow(/提交 \.gitignore失败：git 没有配置提交身份.*文件已写入工作区/)
+        expect(await fs.readFile(path.join(repo, '.gitignore'), 'utf8')).toBe('.env.local\n.wt/\n')
       },
       REAL_PROCESS_TIMEOUT_MS
     )
@@ -233,7 +353,7 @@ describe('预检与补全（真实 git）', () => {
         expect(half.find((i) => i.id === 'commits')).toMatchObject({ level: 'error', fix: { id: 'initialCommit' } })
         identity()
         await applyFixes(inputOf(dir), ['initRepo'], { name: 'X' }, deps)
-        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('2') // 初始空提交 + 补全提交
       },
       REAL_PROCESS_TIMEOUT_MS
     )

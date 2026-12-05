@@ -34,6 +34,12 @@ describe('快捷键注册表', () => {
     expect(shortcutKeys('focusMain')).toBe('⌘E')
     expect(() => shortcutKeys('nope')).toThrow()
   })
+  it('布局快捷键（TK-405）已登记，且与 layoutShortcut 的按键一致', () => {
+    expect(shortcutKeys('toggleLeftPanel')).toBe('⌘J')
+    expect(shortcutKeys('toggleRightPanel')).toBe('⌘K')
+    expect(shortcutKeys('toggleBothPanels')).toBe('⇧F12')
+    expect(SHORTCUTS.filter((x) => ['toggleLeftPanel', 'toggleRightPanel', 'toggleBothPanels'].includes(x.id)).every((x) => x.group === '窗口与菜单')).toBe(true)
+  })
   it('与 shortcuts.ts 的前缀一致（⌥⌘ 编号）', () => {
     expect(shortcutKeys('openAux')).toBe(`${AUX_PREFIX}1~9`)
   })

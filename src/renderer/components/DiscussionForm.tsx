@@ -18,11 +18,12 @@ export function FormFields({ questions, answers, readOnly, onChange }: { questio
       {questions.map((q, i) => {
         const a = answers[q.id] ?? { picked: [], text: '' }
         const set = (next: FormAnswer): void => onChange?.(q.id, next)
-        const missing = !readOnly && !isQuestionAnswered(q, a)
+        const missing = !readOnly && !q.optional && !isQuestionAnswered(q, a)
         return (
           <fieldset key={q.id} className="dform-q" data-testid="form-question" data-missing={missing || undefined} disabled={readOnly}>
             <legend>
               {i + 1}. {q.prompt}
+              {q.optional ? <span className="dform-kind">（选填）</span> : null}
               {q.type === 'multi' ? <span className="dform-kind">（可多选）</span> : null}
             </legend>
             {q.type === 'text' ? (
@@ -101,10 +102,10 @@ export function DiscussionForm({ discussionId, formKey, questions, answered }: {
             />
           </div>
           <div className="dform-actions">
-            <button type="button" className="btn small primary" disabled={!complete || busy} title={complete ? sendButtonTitle(note, isMacPlatform(), '提交答复') : '还有题目没答'} onClick={submit}>
+            <button type="button" className="btn small primary" disabled={!complete || busy} title={complete ? sendButtonTitle(note, isMacPlatform(), '提交答复') : '还有必答题没答'} onClick={submit}>
               提交答复 <span className="send-hint">{sendKeyHint(note, isMacPlatform())}</span>
             </button>
-            {!complete ? <span className="hint">全部题目都答完才能提交</span> : null}
+            {!complete ? <span className="hint">必答题都答完才能提交</span> : null}
           </div>
         </>
       )}

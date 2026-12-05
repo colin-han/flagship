@@ -3319,6 +3319,36 @@ describe('项目空闲自动休眠（TK-133）', () => {
     expect((await controller.getSessions(1)).every((s) => s.status === 'dormant')).toBe(true)
   })
 
+  it('清扫逐个休眠的过程中用户发了消息：之后的会话不再被休眠，消息正常转发（TK-406）', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('项目未加载')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0 - 11 * MIN) // 空闲计时已满，下一次检查会通过阻断检查并开始逐个休眠
+    const original = ctx.sessions.hibernate.bind(ctx.sessions)
+    let calls = 0
+    const spy = vi.spyOn(ctx.sessions, 'hibernate').mockImplementation(async (role, reason) => {
+      calls++
+      const ok = await original(role, reason)
+      // 休眠第一个会话时，用户在主入口发了消息（检查之后、执行过程中）
+      if (calls === 1) controller.hibernate.noteUserMessage('alpha', t0)
+      return ok
+    })
+    await controller.checkHibernate(t0)
+    spy.mockRestore()
+    expect(calls).toBe(1) // 第一个之后检测到用户消息，中止清扫
+    const statuses = (await controller.getSessions(1)).map((s) => s.status)
+    expect(statuses.filter((st) => st === 'dormant')).toHaveLength(1)
+    expect(statuses.length).toBeGreaterThan(1)
+    // 事件里写明中止原因；休眠原因带检查时间与最近用户消息时间
+    const texts = (await controller.listEvents(1)).map((e) => e.text)
+    expect(texts.some((t) => t.includes('用户刚发了消息中止'))).toBe(true)
+    expect(texts.some((t) => /项目空闲自动休眠（检查于 .+，最近用户消息 无）/.test(t))).toBe(true)
+    // 用户消息正常转发给 triage（triage 没被休眠，或休眠后被唤醒）
+    await controller.sendUserInput(1, '你好')
+    await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'user_input' && e.text.includes('你好'))).toBe(true))
+  })
+
   it('主入口发消息（含 @ 对象 / Roadmap / 重发）都会通知休眠服务重置空闲计时（TK-353）', async () => {
     await controller.openProject(1, 'alpha')
     const note = vi.spyOn(controller.hibernate, 'noteUserMessage')

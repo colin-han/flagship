@@ -29,6 +29,7 @@ import { isRoadmapRef, ROADMAP_REF } from './labels'
 import { countUnreadDiscussions, isDiscussionUnread, latestAgentMarker } from '@shared/discussionReads'
 import { discussionRowItems, phaseRowItems, taskRowItems } from '../boardMenu'
 import { MenuZone } from './BoardMenu'
+import { PanelCollapseButton } from './PanelToggle'
 
 const STORAGE_KEY = 'flagship.rightPanel.collapsed'
 
@@ -374,6 +375,9 @@ export function RightPanel(): React.JSX.Element {
 
   return (
     <div className="right-panel">
+      <div className="right-panel-head">
+        <PanelCollapseButton side="right" />
+      </div>
       <Section
         title="讨论"
         total={discussionGroups.active.length}
