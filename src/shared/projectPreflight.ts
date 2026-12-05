@@ -4,7 +4,7 @@
  */
 
 export type PreflightLevel = 'ok' | 'warn' | 'error'
-export type PreflightFixId = 'createMainBranch' | 'createReleaseBranch' | 'gitignore' | 'claudeMd'
+export type PreflightFixId = 'initRepo' | 'initialCommit' | 'createMainBranch' | 'createReleaseBranch' | 'gitignore' | 'claudeMd'
 
 export interface PreflightFix {
   id: PreflightFixId
@@ -70,6 +70,8 @@ export interface PreflightFacts {
 export function notRepoMessage(repoPath: string): string {
   return `${repoPath} 不是 git 仓库。建议：在该目录运行 git init 并做一次提交，或改选已有的仓库`
 }
+/** 初始空提交的提交信息（TK-402）。 */
+export const INITIAL_COMMIT_MESSAGE = 'chore: 初始化仓库'
 export function noCommitsMessage(repoPath: string): string {
   return `仓库 ${repoPath} 还没有任何提交。建议：先提交一次（例如 git commit --allow-empty -m init）`
 }
@@ -124,12 +126,41 @@ function pickBase(facts: PreflightFacts): string | undefined {
 export function evaluatePreflight(facts: PreflightFacts, input: PreflightInput): PreflightItem[] {
   const items: PreflightItem[] = []
   if (!facts.pathExists || !facts.isRepo) {
-    items.push({ id: 'repo', level: 'error', title: facts.pathExists ? '不是 git 仓库' : '路径不存在', detail: notRepoMessage(input.repoPath) })
+    const initBranch = input.mainBranch.trim() || 'main'
+    items.push({
+      id: 'repo',
+      level: 'error',
+      title: facts.pathExists ? '不是 git 仓库' : '路径不存在',
+      detail: notRepoMessage(input.repoPath),
+      // 目录存在但不是仓库：可一键初始化（路径不存在不提供，避免建出用户手滑输错的目录）
+      ...(facts.pathExists
+        ? {
+            fix: {
+              id: 'initRepo' as const,
+              label: '初始化 git 仓库',
+              changes: [
+                `在该目录运行 git init -b ${initBranch}`,
+                `做一次空的初始提交（${INITIAL_COMMIT_MESSAGE}），目录里已有的文件不会被提交，留给你自己决定`
+              ]
+            }
+          }
+        : {})
+    })
     return [...items, claudeItem(facts)]
   }
   items.push({ id: 'repo', level: 'ok', title: 'git 仓库' })
   if (!facts.hasCommits) {
-    items.push({ id: 'commits', level: 'error', title: '没有任何提交', detail: noCommitsMessage(input.repoPath) })
+    items.push({
+      id: 'commits',
+      level: 'error',
+      title: '没有任何提交',
+      detail: noCommitsMessage(input.repoPath),
+      fix: {
+        id: 'initialCommit',
+        label: '创建初始空提交',
+        changes: [`做一次空的初始提交（${INITIAL_COMMIT_MESSAGE}），目录里已有的文件不会被提交`]
+      }
+    })
   } else {
     items.push({ id: 'commits', level: 'ok', title: '已有提交' })
     items.push(

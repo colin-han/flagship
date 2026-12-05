@@ -167,7 +167,7 @@ export function PreflightPanel({ form, disabled, onItems, onPickMainBranch }: Pr
           <button type="button" className="btn primary" onClick={() => void apply()} disabled={disabled || applying || selectedFixes(items ?? [], skipped).length === 0}>
             {applying ? '补全中…' : '应用所选补全'}
           </button>
-          <em className="hint">只改文件 / 建分支，不提交、不推送</em>
+          <em className="hint">只改文件 / 建分支 / 初始化仓库（仅一次空的初始提交），不提交已有文件、不推送</em>
         </div>
       )}
       {message && <em className="hint" role="status">{message}</em>}

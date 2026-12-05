@@ -15,7 +15,10 @@ let repo: string
 const git = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
 
 test.beforeAll(async () => {
-  app = await launchApp()
+  app = await launchApp({
+    // 临时 HOME 没有 git 身份：「初始化 git 仓库」要做初始提交，需要有身份（TK-402）
+    beforeLaunch: async (env) => writeFileSync(join(env.home, '.gitconfig'), '[user]\n\tname = e2e\n\temail = e2e@example.com\n')
+  })
   repo = join(app.env.root, 'messy-repo')
   mkdirSync(repo, { recursive: true })
   git('init', '-q', '-b', 'main')
@@ -73,4 +76,36 @@ test('预检列出三项问题并阻止创建；一键补全后通过且不提�
   expect(git('rev-parse', 'develop')).toBe(head)
   expect(readFileSync(join(repo, '.gitignore'), 'utf8')).toContain('.env.local')
   expect(existsSync(join(repo, 'CLAUDE.md'))).toBe(true)
+})
+
+test('目录不是 git 仓库：点「初始化 git 仓库」后预检通过，可以创建项目，已有文件不提交（TK-402）', async () => {
+  const { window: page } = app
+  const plain = join(app.env.root, 'plain-dir')
+  mkdirSync(plain, { recursive: true })
+  writeFileSync(join(plain, 'existing.txt'), 'mine\n')
+  const claudeJson = join(app.env.home, '.claude.json')
+  const cfg = JSON.parse(readFileSync(claudeJson, 'utf8')) as { projects?: Record<string, unknown> }
+  cfg.projects = { ...cfg.projects, [realpathSync(plain)]: { hasTrustDialogAccepted: true } }
+  writeFileSync(claudeJson, JSON.stringify(cfg))
+
+  await page.locator('input[placeholder="/path/to/repo"]').fill(plain)
+  await page.locator('label', { hasText: '主工作分支' }).locator('input').fill('develop')
+  const panel = page.locator('[data-testid="preflight"]')
+  await expect(panel).toContainText('不是 git 仓库', { timeout: 20_000 })
+  await expect(panel).toContainText('初始化 git 仓库')
+  await expect(page.getByRole('button', { name: '创建项目' })).toBeDisabled()
+  await page.screenshot({ path: screenshotPath('32-preflight-not-repo'), fullPage: true })
+
+  await panel.getByRole('button', { name: '应用所选补全' }).click()
+  await expect(panel).toContainText('git 仓库', { timeout: 20_000 })
+  await expect(panel).toContainText('主工作分支 develop 存在', { timeout: 20_000 })
+  await expect(panel.locator('.preflight-item.error')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '创建项目' })).toBeEnabled()
+  await page.screenshot({ path: screenshotPath('33-preflight-repo-initialized'), fullPage: true })
+
+  const g = (...args: string[]): string => execFileSync('git', args, { cwd: plain, encoding: 'utf8' }).trim()
+  expect(g('symbolic-ref', '--short', 'HEAD')).toBe('develop')
+  expect(g('rev-list', '--count', 'HEAD')).toBe('1')
+  expect(g('ls-tree', '-r', 'HEAD')).toBe('')
+  expect(g('status', '--porcelain')).toContain('?? existing.txt')
 })

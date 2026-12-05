@@ -6,6 +6,7 @@ import {
   appendIgnoreEntries,
   claudeMdTemplate,
   evaluatePreflight,
+  INITIAL_COMMIT_MESSAGE,
   missingIgnoreEntries,
   wantedIgnoreEntries,
   type PreflightFacts,
@@ -20,6 +21,23 @@ const run = promisify(execFile)
 
 async function git(cwd: string, args: string[]): Promise<string> {
   return (await run('git', args, { cwd })).stdout
+}
+
+/** 空提交：git 没配置身份等原因失败时给出清楚的提示（不吞 stderr）。 */
+async function commitEmpty(cwd: string): Promise<void> {
+  try {
+    await git(cwd, ['commit', '--allow-empty', '-m', INITIAL_COMMIT_MESSAGE])
+  } catch (e) {
+    const err = e as { stderr?: string; message?: string }
+    const detail = (err.stderr ?? err.message ?? String(e)).trim()
+    const identity = /tell me who you are|user\.(name|email)|empty ident/i.test(detail)
+    throw new Error(
+      identity
+        ? '初始提交失败：git 没有配置提交身份。请先运行 git config --global user.name "你的名字" 与 git config --global user.email "你的邮箱"，然后再点一次修复（仓库已初始化，会接着补上初始提交）'
+        : `初始提交失败：${detail}`,
+      { cause: e }
+    )
+  }
 }
 
 async function exists(p: string): Promise<boolean> {
@@ -132,12 +150,30 @@ export interface FixOptions {
  * 返回逐项结果（给界面显示）。分支基线 / 改动内容全部在这里重新计算，不信任界面传来的路径。
  */
 export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[], opts: FixOptions, deps: PreflightDeps): Promise<string[]> {
-  const facts = await collectFacts(input, deps)
+  const wanted = new Set(fixes)
+  let facts = await collectFacts(input, deps)
+  const done: string[] = []
+  // 初始化仓库 / 初始提交先于其余修复：做完重新收集事实，后面的修复基于新事实
+  if (!facts.isRepo) {
+    if (!facts.pathExists) throw new Error('路径不存在，无法补全')
+    if (!wanted.has('initRepo')) throw new Error('不是 git 仓库，无法补全')
+    const branch = input.mainBranch.trim() || 'main'
+    await git(input.repoPath, ['init', '-b', branch])
+    done.push(`已初始化 git 仓库（分支 ${branch}）`)
+    await commitEmpty(input.repoPath)
+    done.push(`已创建空的初始提交（${INITIAL_COMMIT_MESSAGE}），目录里原有的文件未提交`)
+    facts = await collectFacts(input, deps)
+  } else if (!facts.hasCommits && (wanted.has('initialCommit') || wanted.has('initRepo'))) {
+    // 空仓库（含上一次 initRepo 提交失败留下的半截状态）：补初始提交
+    await commitEmpty(input.repoPath)
+    done.push(`已创建空的初始提交（${INITIAL_COMMIT_MESSAGE}），目录里原有的文件未提交`)
+    facts = await collectFacts(input, deps)
+  }
   if (!facts.isRepo) throw new Error('不是 git 仓库，无法补全')
   const root = (await git(input.repoPath, ['rev-parse', '--show-toplevel'])).trim()
-  const done: string[] = []
   const base = opts.base?.trim() || (facts.currentBranch && facts.branches.includes(facts.currentBranch) ? facts.currentBranch : facts.branches[0])
-  for (const id of new Set(fixes)) {
+  for (const id of wanted) {
+    if (id === 'initRepo' || id === 'initialCommit') continue
     if (id === 'createMainBranch' || id === 'createReleaseBranch') {
       const branch = id === 'createMainBranch' ? input.mainBranch : (input.releaseBranch?.trim() ?? '')
       if (!branch || facts.branches.includes(branch)) continue

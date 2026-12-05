@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyFixes, runPreflight, type PreflightDeps } from '../../../src/main/project/preflight'
 import { GitSetupError, assertRepoAndBranch } from '../../../src/main/git/gitService'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
@@ -24,7 +24,10 @@ beforeEach(async () => {
   await git(repo, 'config', 'user.name', 'T')
   await git(repo, 'config', 'user.email', 't@t')
 })
-afterEach(() => fs.rm(tmp, { recursive: true, force: true }))
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  await fs.rm(tmp, { recursive: true, force: true })
+})
 
 describe('预检与补全（真实 git）', () => {
   it(
@@ -118,4 +121,121 @@ describe('预检与补全（真实 git）', () => {
     },
     REAL_PROCESS_TIMEOUT_MS
   )
+
+  describe('初始化仓库（TK-402）', () => {
+    const identity = (): void => {
+      vi.stubEnv('GIT_AUTHOR_NAME', 'T')
+      vi.stubEnv('GIT_AUTHOR_EMAIL', 't@example.com')
+      vi.stubEnv('GIT_COMMITTER_NAME', 'T')
+      vi.stubEnv('GIT_COMMITTER_EMAIL', 't@example.com')
+    }
+    const plainDir = async (name: string): Promise<string> => {
+      const dir = path.join(tmp, name)
+      await fs.mkdir(dir)
+      await fs.writeFile(path.join(dir, 'existing.txt'), 'mine')
+      return dir
+    }
+    const inputOf = (dir: string) => ({ repoPath: dir, mainBranch: 'develop', worktreeRoot: path.join(tmp, 'wt') })
+
+    it(
+      '非仓库目录：repo 项仍是 error 但带 initRepo 修复；路径不存在不提供修复',
+      async () => {
+        const dir = await plainDir('plain')
+        const items = await runPreflight(inputOf(dir), deps)
+        expect(items.find((i) => i.id === 'repo')).toMatchObject({ level: 'error', fix: { id: 'initRepo' } })
+        const missing = await runPreflight(inputOf(path.join(tmp, 'nope')), deps)
+        const item = missing.find((i) => i.id === 'repo')
+        expect(item?.level).toBe('error')
+        expect(item?.fix).toBeUndefined()
+        await expect(applyFixes(inputOf(path.join(tmp, 'nope')), ['initRepo'], { name: 'X' }, deps)).rejects.toThrow(/路径不存在/)
+        await expect(applyFixes(inputOf(dir), ['gitignore'], { name: 'X' }, deps)).rejects.toThrow(/不是 git 仓库/)
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      'initRepo：当前分支 = 主工作分支、恰好一个空提交、原有文件仍未跟踪；重复执行幂等',
+      async () => {
+        identity()
+        const dir = await plainDir('plain')
+        const done = await applyFixes(inputOf(dir), ['initRepo'], { name: 'X' }, deps)
+        expect(done.join('；')).toMatch(/已初始化.*初始提交.*未提交/)
+        expect(await git(dir, 'symbolic-ref', '--short', 'HEAD')).toBe('develop')
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await git(dir, 'ls-tree', '-r', 'HEAD')).toBe('') // 空树
+        expect(await git(dir, 'status', '--porcelain')).toBe('?? existing.txt')
+        expect(await applyFixes(inputOf(dir), ['initRepo'], { name: 'X' }, deps)).toEqual([])
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('1')
+        const after = await runPreflight(inputOf(dir), deps)
+        expect(after.find((i) => i.id === 'repo')?.level).toBe('ok')
+        expect(after.find((i) => i.id === 'mainBranch')?.level).toBe('ok')
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '主工作分支为空时 initRepo 用 main',
+      async () => {
+        identity()
+        const dir = await plainDir('plain')
+        await applyFixes({ ...inputOf(dir), mainBranch: '' }, ['initRepo'], { name: 'X' }, deps)
+        expect(await git(dir, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '空仓库（没有提交）：预检给 initialCommit 修复，补一个空提交后不再报错',
+      async () => {
+        identity()
+        const items = await runPreflight(input(), deps)
+        expect(items.find((i) => i.id === 'commits')).toMatchObject({ level: 'error', fix: { id: 'initialCommit' } })
+        await applyFixes(input(), ['initialCommit'], { name: 'X' }, deps)
+        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await applyFixes(input(), ['initialCommit'], { name: 'X' }, deps)).toEqual([])
+        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('1')
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      'initRepo 与 createMainBranch / gitignore / claudeMd 同批：先初始化，其余基于新事实',
+      async () => {
+        identity()
+        const dir = await plainDir('plain')
+        const req = { ...inputOf(dir), mainBranch: 'trunk', releaseBranch: 'rel' }
+        const done = await applyFixes(req, ['claudeMd', 'gitignore', 'createReleaseBranch', 'createMainBranch', 'initRepo'], { name: 'Demo' }, deps)
+        expect(done.length).toBeGreaterThanOrEqual(5)
+        expect(await git(dir, 'symbolic-ref', '--short', 'HEAD')).toBe('trunk')
+        expect(await git(dir, 'rev-parse', 'rel')).toBe(await git(dir, 'rev-parse', 'trunk'))
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await fs.readFile(path.join(dir, '.gitignore'), 'utf8')).toContain('.env.local')
+        expect(await fs.readFile(path.join(dir, 'CLAUDE.md'), 'utf8')).toContain('# Demo 仓库约定')
+        // 新建的文件和原有文件都未提交
+        expect((await git(dir, 'status', '--porcelain')).split('\n').sort()).toEqual(['?? .gitignore', '?? CLAUDE.md', '?? existing.txt'])
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      'git 没有提交身份：报清楚的错误并留下已 init 的仓库，配置身份后再修复能补上初始提交',
+      async () => {
+        const gitconfig = path.join(tmp, 'gitconfig')
+        await fs.writeFile(gitconfig, '[user]\n\tuseConfigOnly = true\n')
+        vi.stubEnv('GIT_CONFIG_GLOBAL', gitconfig)
+        vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
+        for (const k of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL']) vi.stubEnv(k, '')
+        const dir = await plainDir('plain')
+        await expect(applyFixes(inputOf(dir), ['initRepo'], { name: 'X' }, deps)).rejects.toThrow(/git config --global user\.name/)
+        // 半截状态：已是仓库、没有提交
+        const half = await runPreflight(inputOf(dir), deps)
+        expect(half.find((i) => i.id === 'repo')?.level).toBe('ok')
+        expect(half.find((i) => i.id === 'commits')).toMatchObject({ level: 'error', fix: { id: 'initialCommit' } })
+        identity()
+        await applyFixes(inputOf(dir), ['initRepo'], { name: 'X' }, deps)
+        expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('1')
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+  })
 })
