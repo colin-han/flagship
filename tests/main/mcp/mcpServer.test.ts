@@ -593,6 +593,19 @@ describe('mcp server', () => {
     expect(bad.isError).toBe(true)
   })
 
+  it('questions 的 optional 被 schema 接受并存进表单数据；正文标（选填）（TK-404）', async () => {
+    const w = await connect('p-worker')
+    const qs = [
+      { id: 'q1', prompt: '选哪个？', type: 'single', options: ['A', 'B'] },
+      { id: 'q2', prompt: '补充？', type: 'text', optional: true }
+    ]
+    expect((await call(w, 'question_to_user', { title: 'Q', body: '请选择', questions: qs })).isError).toBeFalsy()
+    const d = await board.getDiscussion('D-1')
+    expect(d.body).toContain('（选填）')
+    const form = parseForm(parseDiscussionBody(d.body)?.entries[0]?.body ?? '')
+    expect(form?.map((q) => q.optional)).toEqual([undefined, true])
+  })
+
   it('images 附图：复制进项目附件目录并在正文末尾追加 markdown 图片；非法路径 / 类型 / 大小被拒绝（TK-225）', async () => {
     const w = await connect('p-worker')
     const png = join(dir, 'a.png')

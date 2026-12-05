@@ -195,3 +195,34 @@ describe('FormFields 渲染', () => {
     expect(html(true, legacy)).toContain('其他（自由输入）')
   })
 })
+
+describe('选填题（TK-404）', () => {
+  const OQS: FormQuestion[] = [
+    { id: 'q1', prompt: '选哪个', type: 'single', options: ['甲', '乙'] },
+    { id: 'q2', prompt: '补充', type: 'text', optional: true },
+    { id: 'q3', prompt: '再选', type: 'multi', options: ['丙', '丁'], optional: true }
+  ]
+  it('validateQuestions 接受 optional；缺省 / false 都是必答', () => {
+    expect(validateQuestions(OQS).map((q) => q.optional)).toEqual([undefined, true, true])
+    expect(validateQuestions([{ id: 'a', prompt: 'x', type: 'text', optional: false }])[0]?.optional).toBeUndefined()
+  })
+  it('isFormComplete：只剩选填题未答为 true；必答未答为 false', () => {
+    const a = initialAnswers(OQS)
+    expect(isFormComplete(OQS, a)).toBe(false)
+    expect(isFormComplete(OQS, { ...a, q1: { picked: [0], text: '' } })).toBe(true)
+  })
+  it('assembleAnswer：未答的选填题写「（未作答）」，题号不变；答了的照常', () => {
+    const a = { ...initialAnswers(OQS), q1: { picked: [1], text: '' } }
+    const out = assembleAnswer(QUESTION_FORM_KEY, OQS, a, '')
+    expect(out).toContain('1. 选哪个：选 B（乙）')
+    expect(out).toContain('2. 补充：（未作答）')
+    expect(out).toContain('3. 再选：（未作答）')
+    expect(assembleAnswer(QUESTION_FORM_KEY, OQS, { ...a, q2: { picked: [], text: '有' } }, '')).toContain('2. 补充：有')
+  })
+  it('可读 markdown 标注（选填）；渲染表单时选填题不标 data-missing', () => {
+    expect(appendForm('x', OQS)).toContain('**2. 补充**（请文字回答）（选填）')
+    const html = renderToStaticMarkup(createElement(FormFields, { questions: OQS, answers: initialAnswers(OQS), readOnly: false }))
+    expect(html).toContain('（选填）')
+    expect(html.match(/data-missing/g)?.length).toBe(1)
+  })
+})
