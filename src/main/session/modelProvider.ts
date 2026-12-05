@@ -1,7 +1,7 @@
 import type { CustomModelProvider, ModelProvider } from '../../shared/types'
 import { CONTEXT_LIMIT_ENV } from '../../shared/contextLimit'
 import { maskEnvLine } from '../../shared/envNames'
-import { PROXY_KEYS } from './loginEnv'
+import { ensureLoopbackNoProxy, PROXY_KEYS } from './loginEnv'
 
 // claude-official：官方订阅/直连，清掉所有会改写鉴权、端点、模型的变量。
 // 前 10 项来自任务要求；其余补全项出处：Claude Code 文档 settings「Environment variables」一节
@@ -123,7 +123,7 @@ export function cleanEnv(source: NodeJS.ProcessEnv): Record<string, string> {
     if (v !== undefined) out[k] = v
   }
   out.TERM = source.TERM ?? 'xterm-256color'
-  return out
+  return ensureLoopbackNoProxy(out)
 }
 
 /**
@@ -156,13 +156,15 @@ export function buildSettings(
   if (opts.contextLimit !== undefined) env[CONTEXT_LIMIT_ENV] = String(opts.contextLimit)
   for (const k of profile.clear) env[k] = ''
   Object.assign(env, profile.set)
+  // 最终 env 带代理变量时补上回环直连（TK-399）：在 profile 之后做，Provider 只设了 HTTP_PROXY 也不会让本机 MCP 走代理。
+  const finalEnv = ensureLoopbackNoProxy(env)
   // 后台会话的状态栏只有用户打开终端才看得到，却每次刷新都要拉起 sh / node / ps / git 等一串进程（TK-83 / TK-101）。
   // 默认用一个"什么都不做"的状态栏覆盖用户级配置。注意不能写 `statusLine: null`：实测它只能压过项目级配置，
   // 压不过用户级 ~/.claude/settings.json（TK-83 当时是在项目级配置上测的，线上无效）。
   // 禁用指定插件（TK-143）：`enabledPlugins: {id: false}` 按键合并进用户级配置，只关掉列出的插件，其余照常（实测新建与 --resume 都生效）。
   const enabledPlugins = Object.fromEntries((opts.disabledPlugins ?? []).map((id) => [id, false as const]))
   return {
-    env,
+    env: finalEnv,
     crossSessionInbound: 'accept',
     permissions: { deny: [...DENIED_TOOLS] },
     ...(opts.followUserStatusLine ? {} : { statusLine: QUIET_STATUS_LINE }),

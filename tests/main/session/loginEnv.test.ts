@@ -6,6 +6,7 @@ import {
   DEFAULT_LANG,
   EXIT_GRACE_MS,
   buildSessionEnv,
+  ensureLoopbackNoProxy,
   createShellRunner,
   defaultShellRunner,
   mergeLoginEnv,
@@ -288,4 +289,28 @@ describe('resolveLoginEnv', () => {
     },
     REAL_PROCESS_LIMIT_MS
   )
+})
+
+describe('ensureLoopbackNoProxy（TK-399）', () => {
+  it('只有 HTTP_PROXY：补出 NO_PROXY（大小写各一份）', () => {
+    const r = ensureLoopbackNoProxy({ HTTP_PROXY: 'http://localhost:7890' })
+    expect(r.NO_PROXY).toBe('127.0.0.1,localhost,::1')
+    expect(r.no_proxy).toBe('127.0.0.1,localhost,::1')
+  })
+  it('小写代理变量、ALL_PROXY 同样触发', () => {
+    expect(ensureLoopbackNoProxy({ https_proxy: 'http://p:1' }).NO_PROXY).toBe('127.0.0.1,localhost,::1')
+    expect(ensureLoopbackNoProxy({ ALL_PROXY: 'socks5://p:1' }).no_proxy).toBe('127.0.0.1,localhost,::1')
+  })
+  it('已有 NO_PROXY：追加缺少的项，保持原顺序', () => {
+    expect(ensureLoopbackNoProxy({ HTTP_PROXY: 'http://p:1', NO_PROXY: 'foo.com' }).NO_PROXY).toBe('foo.com,127.0.0.1,localhost,::1')
+  })
+  it('已包含的项不重复；两个变量取并集且值一致', () => {
+    const r = ensureLoopbackNoProxy({ HTTP_PROXY: 'http://p:1', NO_PROXY: 'localhost, foo.com', no_proxy: 'bar.com,127.0.0.1' })
+    expect(r.NO_PROXY).toBe('localhost,foo.com,bar.com,127.0.0.1,::1')
+    expect(r.no_proxy).toBe(r.NO_PROXY)
+  })
+  it('没有（非空）代理变量时不添加', () => {
+    expect(ensureLoopbackNoProxy({ PATH: '/p' })).toEqual({ PATH: '/p' })
+    expect(ensureLoopbackNoProxy({ HTTP_PROXY: '', NO_PROXY: 'foo.com' })).toEqual({ HTTP_PROXY: '', NO_PROXY: 'foo.com' })
+  })
 })

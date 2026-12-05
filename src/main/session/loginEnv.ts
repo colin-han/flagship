@@ -57,6 +57,32 @@ export function mergeLoginEnv(processEnv: NodeJS.ProcessEnv, login: Record<strin
 
 const PROXY_KEY_SET: ReadonlySet<string> = new Set(PROXY_KEYS)
 
+const PROXY_URL_KEYS = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'all_proxy'] as const
+/** 回环地址必须直连：Flagship MCP 在 127.0.0.1 上，代理不转发回环（返回 502，TK-399）。 */
+export const LOOPBACK_NO_PROXY = ['127.0.0.1', 'localhost', '::1'] as const
+
+/**
+ * env 里有任何非空代理变量时，保证 `NO_PROXY` / `no_proxy` 都包含回环地址：
+ * 两个变量已有项的并集（先 NO_PROXY 的顺序，再 no_proxy 多出的），再追加缺少的回环项；不重复、不改动原有项；
+ * 两个变量写成同一个值。没有代理变量时原样返回（不添加）。
+ */
+export function ensureLoopbackNoProxy<V extends string | undefined>(env: Record<string, V>): Record<string, V | string> {
+  if (!PROXY_URL_KEYS.some((k) => env[k])) return env
+  const items: string[] = []
+  const seen = new Set<string>()
+  for (const raw of [env.NO_PROXY, env.no_proxy]) {
+    for (const part of (raw ?? '').split(',')) {
+      const t = part.trim()
+      if (t === '' || seen.has(t.toLowerCase())) continue
+      seen.add(t.toLowerCase())
+      items.push(t)
+    }
+  }
+  for (const h of LOOPBACK_NO_PROXY) if (!seen.has(h)) items.push(h)
+  const value = items.join(',')
+  return { ...env, NO_PROXY: value, no_proxy: value }
+}
+
 /** 代理地址是否带用户信息（`user:pass@host`，可带 scheme）；只看 host 之前的部分，路径里的 @ 不算。 */
 export function proxyHasCredentials(value: string): boolean {
   const rest = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')

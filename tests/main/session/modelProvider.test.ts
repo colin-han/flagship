@@ -47,7 +47,7 @@ describe('cleanEnv', () => {
 describe('cleanEnv proxy whitelist', () => {
   it('keeps proxy vars (upper and lower case) when present', () => {
     const out = cleanEnv({ PATH: '/p', HTTPS_PROXY: 'h', no_proxy: 'n', ALL_PROXY: 'a', FTP_PROXY: 'f' })
-    expect(out).toMatchObject({ PATH: '/p', HTTPS_PROXY: 'h', no_proxy: 'n', ALL_PROXY: 'a' })
+    expect(out).toMatchObject({ PATH: '/p', HTTPS_PROXY: 'h', no_proxy: 'n,127.0.0.1,localhost,::1', ALL_PROXY: 'a' })
     expect(out.FTP_PROXY).toBeUndefined()
   })
 })
@@ -63,8 +63,18 @@ describe('buildSettings with session env', () => {
       LANG: 'zh_CN.UTF-8',
       HTTPS_PROXY: 'http://p:1',
       ANTHROPIC_BASE_URL: '',
-      ANTHROPIC_MODEL: 'm'
+      ANTHROPIC_MODEL: 'm',
+      NO_PROXY: '127.0.0.1,localhost,::1',
+      no_proxy: '127.0.0.1,localhost,::1'
     })
+  })
+  it('TK-399：Provider 只设了 HTTP_PROXY 时也补出回环 NO_PROXY；profile 里的 NO_PROXY 项保留', () => {
+    const only = buildSettings({ name: 'p', set: { HTTP_PROXY: 'http://localhost:7890' }, clear: [] })
+    expect(only.env.NO_PROXY).toBe('127.0.0.1,localhost,::1')
+    expect(only.env.no_proxy).toBe('127.0.0.1,localhost,::1')
+    const withNo = buildSettings({ name: 'p', set: { HTTP_PROXY: 'http://localhost:7890', NO_PROXY: 'foo.com' }, clear: [] })
+    expect(withNo.env.NO_PROXY).toBe('foo.com,127.0.0.1,localhost,::1')
+    expect(buildSettings({ name: 'p', set: {}, clear: [] }).env.NO_PROXY).toBeUndefined()
   })
   it('buildStartArgs passes spec.sessionEnv into --settings', () => {
     const args = buildStartArgs({ ...baseSpec, sessionEnv: { PATH: '/x', LANG: 'C.UTF-8' } })
