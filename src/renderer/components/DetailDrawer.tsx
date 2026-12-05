@@ -60,6 +60,7 @@ import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
 import { TaskBlockEditor } from './TaskBlockEditor'
+import { TaskFold } from './TaskFold'
 import { TaskTimingEditor } from './TaskTimingEditor'
 import { TaskDispatchEditor } from './TaskDispatchEditor'
 import { useNow } from '../useNow'
@@ -329,12 +330,14 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   }
   return (
     <>
-      <div className="drawer-meta">
-        <Field label="状态">{stageLabel(displayStatus(t), hasRelease)}</Field>
-        <Field label="优先级">{t.priority}</Field>
-        {phases.length > 0 || t.phase ? (
-          <Field label="阶段">
-            <span data-testid="task-phase">
+      <div className="task-summary" data-testid="task-summary">
+        <div className="task-summary-chips">
+          <span className={`tag ${t.status === 'blocked' ? 'tag-blocked' : 'tag-neutral'}`} data-testid="task-status">{stageLabel(displayStatus(t), hasRelease)}</span>
+          <span className="tag tag-neutral" data-testid="task-priority" title="优先级">{t.priority}</span>
+          {t.level ? <span className="tag tag-neutral" data-testid="task-level" title="难度级别">L{t.level}</span> : null}
+          <span className="task-summary-who" title="负责人">{t.assignee ? <Who name={t.assignee} /> : '未认领'}</span>
+          {phases.length > 0 || t.phase ? (
+            <span className="task-summary-phase" data-testid="task-phase">
               <select value={t.phase ?? ''} onChange={(e) => changePhase(e.target.value)} aria-label="所属阶段">
                 {phaseOptions(phases, t.phase).map((o) => (
                   <option key={o.value} value={o.value}>
@@ -345,98 +348,107 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
               {phaseNote ? <span className={`tag ${phaseNote.kind === 'future' ? 'tag-waiting tag-neutral' : 'tag-neutral'}`} data-testid="task-phase-note"> {phaseNote.text}</span> : null}
               {phaseError ? <span className="field-error"> {phaseError}</span> : null}
             </span>
-          </Field>
-        ) : null}
-        <Field label="负责人">{t.assignee ? <Who name={t.assignee} /> : '未认领'}</Field>
+          ) : null}
+        </div>
         {dep ? (
-          <Field label="⛓ 依赖">
-            <span data-testid="dep-list">
-              {dep.items.map((i, n) => (
-                <span key={i.id}>
-                  {n > 0 ? '、' : ''}
-                  <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(i.id) }}>
-                    {i.id}
-                  </a>
-                  （{i.status === undefined ? '不存在' : TASK_STATUS_LABEL[i.status]}）
-                </span>
-              ))}
-              {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
-            </span>
-          </Field>
+          <div className="task-summary-line" data-testid="dep-list">
+            <span className="field-label">⛓ 依赖</span>
+            {dep.items.map((i, n) => (
+              <span key={i.id}>
+                {n > 0 ? '、' : ''}
+                <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(i.id) }}>
+                  {i.id}
+                </a>
+                （{i.status === undefined ? '不存在' : TASK_STATUS_LABEL[i.status]}）
+              </span>
+            ))}
+            {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
+          </div>
         ) : null}
         {t.status === 'todo' && t.pausedReason ? (
-          <Field label="已暂停">
+          <div className="task-summary-line" data-testid="task-paused">
+            <span className="tag tag-waiting tag-neutral">已暂停</span>
             <span title={t.pausedReason}>
               {t.pausedReason}
               {t.notBefore ? `（${formatNotBefore(t.notBefore)} 之前不派）` : ''}
             </span>
-          </Field>
+          </div>
         ) : null}
-        {schedule ? (
-          <Field label="执行时段">
-            <span title={schedule.title}>{schedule.text}</span>
-          </Field>
-        ) : null}
-        <Field label="分支">
-          {t.branch ? (
-            <MenuZone build={() => copyValueItems('分支名', t.branch ?? '')}>
-              <span className="mono">{t.branch}</span>
-            </MenuZone>
-          ) : (
-            '—'
-          )}
-        </Field>
-        <Field label="发起">{person(t.createdBy)}</Field>
-        {t.mergeCommit ? <Field label="合并提交"><CommitCopy hash={t.mergeCommit} short={shortCommit(t.mergeCommit)} />{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
-        {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
       </div>
-      <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
-      <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
-      <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
-      <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
-      {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
-        <div className="drawer-review-note">
-          <div className="field-label">无法判定合并提交</div>
-          <div className="hint">这个任务合并时没有记录提交，也回填不到，无法自动判断是否已发布。</div>
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => {
-              setMarkError(null)
-              window.flagship
-                .markTaskReleased(t.id)
-                .then(() => refreshBoard())
-                .catch((e: unknown) => setMarkError(errMsg(e)))
-            }}
-          >
-            标为已完成
-          </button>
-          {markError ? <div className="composer-error">{markError}</div> : null}
-        </div>
-      ) : null}
-      <RejectionCard t={t} />
-      {t.reviewNote ? (
-        <div className="drawer-review-note">
-          <div className="field-label">审查意见（不阻塞合并）</div>
-          <Markdown>{t.reviewNote}</Markdown>
-        </div>
-      ) : null}
-      {t.conflicts && t.conflicts.length > 0 && !showsRejection(t) ? (
-        <div className="drawer-conflicts">
-          <div className="field-label">冲突文件</div>
-          <ul>
-            {t.conflicts.map((f) => (
-              <li key={f} className="mono">
-                {f}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      <div className="drawer-scroll">
+      <div className="drawer-scroll" data-testid="task-scroll">
+        <RejectionCard t={t} />
+        {t.conflicts && t.conflicts.length > 0 && !showsRejection(t) ? (
+          <div className="drawer-conflicts" data-testid="task-conflicts">
+            <div className="field-label">冲突文件</div>
+            <ul>
+              {t.conflicts.map((f) => (
+                <li key={f} className="mono">
+                  {f}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {t.reviewNote ? (
+          <details className="task-review-note" data-testid="task-review-note">
+            <summary>审查意见（不阻塞合并）</summary>
+            <Markdown>{t.reviewNote}</Markdown>
+          </details>
+        ) : null}
+        {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
+          <div className="drawer-review-note">
+            <div className="field-label">无法判定合并提交</div>
+            <div className="hint">这个任务合并时没有记录提交，也回填不到，无法自动判断是否已发布。</div>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                setMarkError(null)
+                window.flagship
+                  .markTaskReleased(t.id)
+                  .then(() => refreshBoard())
+                  .catch((e: unknown) => setMarkError(errMsg(e)))
+              }}
+            >
+              标为已完成
+            </button>
+            {markError ? <div className="composer-error">{markError}</div> : null}
+          </div>
+        ) : null}
         <MenuZone build={() => taskBodyItems(t.body)}>
-          <Markdown>{t.body}</Markdown>
+          <div data-testid="task-body">
+            <Markdown>{t.body}</Markdown>
+          </div>
         </MenuZone>
+        <div className="task-folds">
+          <TaskFold title="更多信息" summary={t.branch} testId="task-more">
+            <div className="task-meta-grid">
+              <Field label="分支">
+                {t.branch ? (
+                  <MenuZone build={() => copyValueItems('分支名', t.branch ?? '')}>
+                    <span className="mono">{t.branch}</span>
+                  </MenuZone>
+                ) : (
+                  '—'
+                )}
+              </Field>
+              <Field label="发起">{person(t.createdBy)}</Field>
+              {schedule ? (
+                <Field label="执行时段">
+                  <span title={schedule.title}>{schedule.text}</span>
+                </Field>
+              ) : null}
+              {t.mergeCommit ? <Field label="合并提交"><CommitCopy hash={t.mergeCommit} short={shortCommit(t.mergeCommit)} />{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
+              {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
+            </div>
+          </TaskFold>
+          <TaskFold title="调整" summary="挂起 · 派单级别 · 执行时段" testId="task-adjust">
+            <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
+            <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
+            <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
+          </TaskFold>
+          <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
+        </div>
         <TaskComments t={t} />
       </div>
       <TaskCommentInput t={t} />
@@ -1098,7 +1110,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
   } else if (kind === 'task') {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
-    content = task ? <TaskDetail t={task} /> : <div className="empty-hint">未找到该任务</div>
+    content = task ? <TaskDetail key={task.id} t={task} /> : <div className="empty-hint">未找到该任务</div>
   } else if (kind === 'monitor') {
     if (detailRef === NEW_MONITOR_REF) {
       title = '新增 monitor'
