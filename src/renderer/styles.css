@@ -51,6 +51,17 @@ button, select, textarea { font: inherit; color: inherit; }
 .row-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-title { display: flex; gap: 6px; align-items: baseline; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; }
 .row-sub { color: var(--text-dim); font-size: 11px; }
+.sidebar.collapsed { display: none; }
+/* 左右栏收起（TK-405）：收起后留一条窄边条，点它展开；右栏收起时详情面板仍贴窗口右边缘弹出 */
+.panel-edge { flex: none; width: 12px; padding: 0; border: none; background: var(--bg-panel); color: var(--text-dim); cursor: pointer; font-size: 14px; line-height: 1; display: flex; align-items: center; justify-content: center; }
+.panel-edge:hover, .panel-edge:focus-visible { background: var(--bg-active); color: var(--accent); }
+.panel-edge-left { border-right: 1px solid var(--border); }
+.panel-edge-right { position: absolute; inset: 0; width: auto; border-left: 1px solid var(--border); }
+.board-slot.collapsed { width: 12px; }
+.board-slot.collapsed .right-panel { display: none; }
+.board-slot.collapsed .drawer.drawer-beside { right: 0; }
+.right-panel-head { display: flex; justify-content: flex-end; padding: 4px 6px 0; }
+.panel-collapse-btn { font-size: 18px; }
 .sidebar-resizer { position: absolute; right: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 11; }
 .sidebar-resizer:hover { background: var(--accent); opacity: 0.6; }
 /* 会话行（TK-77）：第一行 = 角色名（不收缩到最小宽度以下）+ 限宽状态区；文字状态只放悬停提示 */
