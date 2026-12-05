@@ -7,7 +7,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 新建项目预检面板（TK-232）：一个"没有 develop、没有 CLAUDE.md、.gitignore 不完整、工作区不干净"的仓库，
- * 预检逐项列出 → ✗ 阻止创建 → 勾选补全后全部通过、可以创建；补全不提交。
+ * 预检逐项列出 → ✗ 阻止创建 → 勾选补全后全部通过、可以创建；补全的 .gitignore / CLAUDE.md 自动提交（TK-403）。
  */
 
 let app: AppInstance
@@ -45,7 +45,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('预检列出三项问题并阻止创建；一键补全后通过且不提交', async () => {
+test('预检列出三项问题并阻止创建；一键补全后通过，补全的文件自动提交', async () => {
   const { window: page } = app
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
   await page.locator('input[placeholder="例如 Flagship"]').fill('Messy')
@@ -71,14 +71,16 @@ test('预检列出三项问题并阻止创建；一键补全后通过且不提�
   await expect(page.getByRole('button', { name: '创建项目' })).toBeEnabled()
   await page.screenshot({ path: screenshotPath('31-preflight-fixed'), fullPage: true })
 
-  // 补全只改文件 / 建分支：HEAD 不变，develop 指向原 HEAD，没有新提交
-  expect(git('rev-parse', 'HEAD')).toBe(head)
-  expect(git('rev-parse', 'develop')).toBe(head)
+  // 补全的两个文件自动提交（只提交这两个）：多一个新提交，develop 指向它，工作区里其他未提交的文件原样保留
+  expect(git('rev-list', '--count', `${head}..HEAD`)).toBe('1')
+  expect(git('show', '--name-only', '--format=', 'HEAD')).toBe('.gitignore\nCLAUDE.md')
+  expect(git('rev-parse', 'develop')).toBe(git('rev-parse', 'HEAD'))
+  expect(git('status', '--porcelain')).toBe('?? dirty.txt')
   expect(readFileSync(join(repo, '.gitignore'), 'utf8')).toContain('.env.local')
   expect(existsSync(join(repo, 'CLAUDE.md'))).toBe(true)
 })
 
-test('目录不是 git 仓库：点「初始化 git 仓库」后预检通过，可以创建项目，已有文件不提交（TK-402）', async () => {
+test('目录不是 git 仓库：只点一次「初始化 git 仓库」，.gitignore / CLAUDE.md / 分支一并补全并提交，预检全部通过，可以创建项目（TK-402 / TK-403）', async () => {
   const { window: page } = app
   const plain = join(app.env.root, 'plain-dir')
   mkdirSync(plain, { recursive: true })
@@ -93,19 +95,28 @@ test('目录不是 git 仓库：点「初始化 git 仓库」后预检通过，�
   const panel = page.locator('[data-testid="preflight"]')
   await expect(panel).toContainText('不是 git 仓库', { timeout: 20_000 })
   await expect(panel).toContainText('初始化 git 仓库')
+  await expect(panel).toContainText('随后一并补全') // 提示会顺带补全 .gitignore / CLAUDE.md / 分支
   await expect(page.getByRole('button', { name: '创建项目' })).toBeDisabled()
   await page.screenshot({ path: screenshotPath('32-preflight-not-repo'), fullPage: true })
 
   await panel.getByRole('button', { name: '应用所选补全' }).click()
   await expect(panel).toContainText('git 仓库', { timeout: 20_000 })
   await expect(panel).toContainText('主工作分支 develop 存在', { timeout: 20_000 })
+  // 一次点完：.gitignore / CLAUDE.md 已补全，预检里没有错误也没有待修复的项
+  await expect(panel).toContainText('.gitignore 已覆盖')
+  await expect(panel).toContainText('根目录有 CLAUDE.md')
   await expect(panel.locator('.preflight-item.error')).toHaveCount(0)
+  // 只剩「工作区不干净」这一条警告（目录里原有的 existing.txt 不会被提交）
+  await expect(panel.locator('.preflight-item.warn')).toHaveCount(1)
+  await expect(panel.locator('.preflight-item.warn')).toContainText('工作区不干净')
+  await expect(panel.getByRole('button', { name: '应用所选补全' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '创建项目' })).toBeEnabled()
   await page.screenshot({ path: screenshotPath('33-preflight-repo-initialized'), fullPage: true })
 
   const g = (...args: string[]): string => execFileSync('git', args, { cwd: plain, encoding: 'utf8' }).trim()
   expect(g('symbolic-ref', '--short', 'HEAD')).toBe('develop')
-  expect(g('rev-list', '--count', 'HEAD')).toBe('1')
-  expect(g('ls-tree', '-r', 'HEAD')).toBe('')
-  expect(g('status', '--porcelain')).toContain('?? existing.txt')
+  expect(g('rev-list', '--count', 'HEAD')).toBe('2') // 空的初始提交 + 补全提交
+  expect(g('ls-tree', '-r', 'HEAD~1')).toBe('')
+  expect(g('ls-tree', '-r', '--name-only', 'HEAD')).toBe('.gitignore\nCLAUDE.md')
+  expect(g('status', '--porcelain')).toBe('?? existing.txt') // 已有文件不提交
 })

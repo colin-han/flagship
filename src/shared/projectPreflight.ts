@@ -72,6 +72,8 @@ export function notRepoMessage(repoPath: string): string {
 }
 /** 初始空提交的提交信息（TK-402）。 */
 export const INITIAL_COMMIT_MESSAGE = 'chore: 初始化仓库'
+/** 补全 .gitignore / CLAUDE.md 后自动提交的提交信息（TK-403）。 */
+export const COMPLETION_COMMIT_MESSAGE = 'chore: 补全 .gitignore / CLAUDE.md（Flagship 新建项目）'
 export function noCommitsMessage(repoPath: string): string {
   return `仓库 ${repoPath} 还没有任何提交。建议：先提交一次（例如 git commit --allow-empty -m init）`
 }
@@ -99,7 +101,7 @@ export function appendIgnoreEntries(text: string | undefined, entries: string[])
   return `${base}${sep}${entries.join('\n')}\n`
 }
 
-/** 最小 CLAUDE.md 模板：只写文件，不提交。 */
+/** 最小 CLAUDE.md 模板。 */
 export function claudeMdTemplate(name: string): string {
   return `# ${name} 仓库约定
 
@@ -140,7 +142,8 @@ export function evaluatePreflight(facts: PreflightFacts, input: PreflightInput):
               label: '初始化 git 仓库',
               changes: [
                 `在该目录运行 git init -b ${initBranch}`,
-                `做一次空的初始提交（${INITIAL_COMMIT_MESSAGE}），目录里已有的文件不会被提交，留给你自己决定`
+                `做一次空的初始提交（${INITIAL_COMMIT_MESSAGE}），目录里已有的文件不会被提交，留给你自己决定`,
+                `随后一并补全：缺少的 .gitignore / CLAUDE.md（自动提交，只提交这两个文件）、主工作分支 / 发布分支，一次点完`
               ]
             }
           }
@@ -158,7 +161,7 @@ export function evaluatePreflight(facts: PreflightFacts, input: PreflightInput):
       fix: {
         id: 'initialCommit',
         label: '创建初始空提交',
-        changes: [`做一次空的初始提交（${INITIAL_COMMIT_MESSAGE}），目录里已有的文件不会被提交`]
+        changes: [`做一次空的初始提交（${INITIAL_COMMIT_MESSAGE}），目录里已有的文件不会被提交`, `随后一并补全 .gitignore / CLAUDE.md（自动提交）与分支`]
       }
     })
   } else {
@@ -182,7 +185,7 @@ export function evaluatePreflight(facts: PreflightFacts, input: PreflightInput):
           level: 'warn',
           title: `.gitignore 缺少 ${missing.join('、')}`,
           detail: facts.gitignoreText === undefined ? '仓库里没有 .gitignore，将新建' : undefined,
-          fix: { id: 'gitignore', label: '补全 .gitignore', changes: [`${facts.gitignoreText === undefined ? '新建' : '追加到'} .gitignore：${missing.join('、')}`] }
+          fix: { id: 'gitignore', label: '补全 .gitignore', changes: [`${facts.gitignoreText === undefined ? '新建' : '追加到'} .gitignore：${missing.join('、')}，并自动提交（只提交这个文件）`] }
         }
   )
   items.push(
@@ -193,7 +196,7 @@ export function evaluatePreflight(facts: PreflightFacts, input: PreflightInput):
           level: 'warn',
           title: '根目录没有 CLAUDE.md',
           detail: 'agent 会缺少仓库约定（构建、检查、禁止事项）',
-          fix: { id: 'claudeMd', label: '生成最小 CLAUDE.md 模板', changes: [`在仓库根目录新建 CLAUDE.md（最小模板，仅写文件，不提交；请自行补充并决定是否提交）`] }
+          fix: { id: 'claudeMd', label: '生成最小 CLAUDE.md 模板', changes: [`在仓库根目录新建 CLAUDE.md（最小模板），并自动提交（只提交这个文件）；之后请自行补充内容`] }
         }
   )
   if (facts.usedBy.length > 0) {
