@@ -84,6 +84,8 @@ test('右栏任务行右键：挂起中的任务可解除挂起；详情里分�
   await menu.getByRole('menuitem', { name: '打开' }).click()
   const drawer = window.locator('[data-testid="detail-drawer"]')
   await expect(drawer).toBeVisible()
+  // 分支名收在默认折叠的「更多信息」里（TK-408）
+  await drawer.locator('[data-testid="task-more-toggle"]').click()
   await drawer.locator('.mono', { hasText: 'task/TK-7-seed' }).click({ button: 'right' })
   await expect(window.locator('[data-testid="pop-menu"]').getByRole('menuitem', { name: '拷贝分支名' })).toBeVisible()
   await window.keyboard.press('Escape')

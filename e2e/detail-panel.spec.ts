@@ -208,6 +208,8 @@ test('任务级别：条目显示 L 标识，详情里修改并保存（D-40）'
   await expect(row).toContainText('L2', { timeout: 20_000 })
   await row.click()
   const drawer = window.locator('[data-testid="detail-drawer"]')
+  // 编辑器收在默认折叠的「调整」里（TK-408）
+  await drawer.locator('[data-testid="task-adjust-toggle"]').click()
   await expect(drawer.locator('[data-testid="dispatch-level"]')).toHaveValue('2')
   await expect(drawer.locator('[data-testid="dispatch-min-tier"]')).toContainText('H / M')
   await drawer.locator('[data-testid="dispatch-level"]').selectOption('4')

@@ -180,6 +180,25 @@ describe('discussions', () => {
     expect((await events.list()).map((e) => e.kind)).toContain('discussion_status')
   })
 
+  it('提问评论（TK-407）：用户文字回复后讨论 needs-user → answered；agent 新提问取代旧提问时仍等待回答；agent 普通留言不取消待回答', async () => {
+    const form = (id: string): string => `请选：\n\n<!-- flagship-form ${JSON.stringify({ questions: [{ id, prompt: '选哪个？', type: 'single', options: ['甲', '乙'] }] })} -->`
+    await board.createDiscussion({ title: 'q', body: 'p', needsUser: false, createdBy: 'a' })
+    // agent 发提问评论：自动 needs-user，待回答 1 题
+    const asked = await board.replyDiscussion('D-1', 'architect', form('q1'))
+    expect(asked.status).toBe('needs-user')
+    expect(asked.pendingQuestions).toBe(1)
+    // agent 又补了一条普通留言：仍待回答
+    expect((await board.replyDiscussion('D-1', 'architect', '补充说明')).pendingQuestions).toBe(1)
+    // agent 新提问取代旧提问：待回答只算新的 1 题，状态保持 needs-user
+    const again = await board.replyDiscussion('D-1', 'architect', form('q2'))
+    expect(again.status).toBe('needs-user')
+    expect(again.pendingQuestions).toBe(1)
+    // 用户没填表单、直接文字回复：不再有待回答 → answered
+    const replied = await board.replyDiscussion('D-1', 'user', '我直接说：选甲', undefined, { answerIfNeedsUser: true })
+    expect(replied.status).toBe('answered')
+    expect((await board.getDiscussion('D-1')).pendingQuestions).toBe(0)
+  })
+
   it('用户回复（answerIfNeedsUser）：needs-user → answered 并写事件；其他状态不变；显式状态优先；agent 回复不触发', async () => {
     await board.createDiscussion({ title: 'q', body: 'p', needsUser: true, createdBy: 'a' })
     // agent 回复（不带选项）：状态不变

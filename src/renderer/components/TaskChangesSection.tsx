@@ -36,38 +36,59 @@ export function visibleFiles(c: TaskChanges, expanded: boolean): TaskChanges['fi
   return expanded ? c.files : c.files.slice(0, TASK_CHANGES_FOLD)
 }
 
-/** 纯展示：data 为 undefined = 加载中。 */
-export function TaskChangesView({ data, expanded, onToggle }: { data: TaskChanges | undefined; expanded: boolean; onToggle: () => void }): React.JSX.Element {
+/** 纯展示：data 为 undefined = 加载中。标题行常驻并带摘要，点开才显示文件列表（TK-408）。 */
+export function TaskChangesView({
+  data,
+  open,
+  onToggleOpen,
+  expanded,
+  onToggle
+}: {
+  data: TaskChanges | undefined
+  open: boolean
+  onToggleOpen: () => void
+  expanded: boolean
+  onToggle: () => void
+}): React.JSX.Element {
   const title = data?.kind === 'merge' ? '合并提交的改动' : '分支改动'
+  const hasFiles = data !== undefined && !data.error && data.files.length > 0
+  const headHint = data === undefined ? '加载中…' : data.error ? '无法读取' : hasFiles ? changesSummary(data) : '无改动'
   return (
-    <div className="drawer-review-note task-changes" data-testid="task-changes">
-      <div className="field-label">{title}</div>
-      {data === undefined ? (
-        <div className="hint">加载中…</div>
-      ) : data.error ? (
-        <div className="hint">无法读取改动：{data.error}</div>
-      ) : data.files.length === 0 ? (
-        <div className="hint">{data.kind === 'branch' ? '分支相对主工作分支暂无改动' : '合并提交没有文件改动'}</div>
-      ) : (
-        <>
-          <div className="hint">{changesSummary(data)}</div>
-          <ul className="task-changes-files">
-            {visibleFiles(data, expanded).map((f) => (
-              <li key={f.path}>
-                <span className="mono task-changes-path" title={f.path}>{f.path}</span>
-                <span className="task-changes-stat mono">
-                  {f.added === null ? '二进制' : <><span className="stat-add">+{f.added}</span> <span className="stat-del">−{f.removed}</span></>}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {data.files.length > TASK_CHANGES_FOLD ? (
-            <button type="button" className="btn small" onClick={onToggle}>
-              {expanded ? '收起' : `展开全部 ${data.files.length} 个文件`}
-            </button>
-          ) : null}
-        </>
-      )}
+    <div className="task-fold task-changes" data-testid="task-changes" data-open={open}>
+      <button type="button" className="task-fold-head" aria-expanded={open} onClick={onToggleOpen} data-testid="task-changes-toggle">
+        <span className="task-fold-caret">{open ? '▾' : '▸'}</span>
+        <span className="task-fold-title">{title}</span>
+        <span className="hint task-fold-summary">{headHint}</span>
+      </button>
+      {open ? (
+        <div className="task-fold-body">
+          {data === undefined ? (
+            <div className="hint">加载中…</div>
+          ) : data.error ? (
+            <div className="hint">无法读取改动：{data.error}</div>
+          ) : data.files.length === 0 ? (
+            <div className="hint">{data.kind === 'branch' ? '分支相对主工作分支暂无改动' : '合并提交没有文件改动'}</div>
+          ) : (
+            <>
+              <ul className="task-changes-files">
+                {visibleFiles(data, expanded).map((f) => (
+                  <li key={f.path}>
+                    <span className="mono task-changes-path" title={f.path}>{f.path}</span>
+                    <span className="task-changes-stat mono">
+                      {f.added === null ? '二进制' : <><span className="stat-add">+{f.added}</span> <span className="stat-del">−{f.removed}</span></>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {data.files.length > TASK_CHANGES_FOLD ? (
+                <button type="button" className="btn small" onClick={onToggle}>
+                  {expanded ? '收起' : `展开全部 ${data.files.length} 个文件`}
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -76,6 +97,7 @@ export function TaskChangesView({ data, expanded, onToggle }: { data: TaskChange
 export function TaskChangesSection({ taskId, status, branch, mergeCommit, version }: { taskId: string; status: string; branch?: string; mergeCommit?: string; version: string }): React.JSX.Element | null {
   const [state, setState] = useState<{ key: string; data: TaskChanges | null } | undefined>()
   const [expandedFor, setExpandedFor] = useState<string | undefined>()
+  const [open, setOpen] = useState(false)
   const key = `${taskId}|${status}|${branch ?? ''}|${mergeCommit ?? ''}|${version}`
   useEffect(() => {
     let alive = true
@@ -90,5 +112,5 @@ export function TaskChangesSection({ taskId, status, branch, mergeCommit, versio
   if (!branch && !mergeCommit) return null
   if (state && state.key === key && state.data === null) return null
   const data = state?.data ?? undefined
-  return <TaskChangesView data={data} expanded={expandedFor === taskId} onToggle={() => setExpandedFor((v) => (v === taskId ? undefined : taskId))} />
+  return <TaskChangesView data={data} open={open} onToggleOpen={() => setOpen((v) => !v)} expanded={expandedFor === taskId} onToggle={() => setExpandedFor((v) => (v === taskId ? undefined : taskId))} />
 }
