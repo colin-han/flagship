@@ -50,7 +50,8 @@ test('创建项目 Mu 与 Nu，停止并关闭 Mu（Nu 保持打开）', async (
   const form = await formOpened
   await form.waitForLoadState('domcontentloaded')
   await fillNewProjectInWindow(form, { name: 'Nu', repoPath: app.env.repoPath })
-  await app.window.evaluate(() => (globalThis as unknown as { flagship: { stopProjectAndClose(slug: string): Promise<unknown> } }).flagship.stopProjectAndClose('mu'))
+  // 在 Nu 的窗口里停止 Mu：停止会关闭 Mu 自己的窗口，不能在它上面等待返回值
+  await form.evaluate(() => (globalThis as unknown as { flagship: { stopProjectAndClose(slug: string): Promise<unknown> } }).flagship.stopProjectAndClose('mu'))
 })
 
 test('已关闭分组在列表末尾、默认折叠，展开后每项一行且没有详情，点击可打开项目', async () => {
