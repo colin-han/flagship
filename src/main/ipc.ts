@@ -1,7 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
-import { showOpenDialog } from './e2eMode'
 import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
@@ -286,7 +285,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     const repoPath = parse(absPath, repo, 'repoPath')
     const win = BrowserWindow.fromWebContents(e.sender)
     const opts: Electron.OpenDialogOptions = { defaultPath: repoPath, properties: ['openFile'], filters: [{ name: '图片', extensions: ICON_FILE_EXTS as string[] }] }
-    const r = await showOpenDialog(dialog, win, opts)
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     return r.canceled || !r.filePaths[0] ? undefined : c.relativizeIconFile(repoPath, r.filePaths[0])
   })
   handle(IPC.openTaskInProject, (_e, p: unknown, t: unknown) => c.openTaskInProject(parse(costSlug, p, 'project'), parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
@@ -388,7 +387,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
-    const r = await showOpenDialog(dialog, win, opts)
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     return r.canceled ? undefined : r.filePaths[0]
   })
   handle(IPC.defaultSessions, () => defaultSessions())
