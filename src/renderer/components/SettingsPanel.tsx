@@ -358,7 +358,7 @@ export function SettingsPanel(): React.JSX.Element {
           <SectionBlock on={sections} id="tasks">
             {show('runMode') ? (
               <Field id="runMode" effect={eff('runMode')} extra={RUN_MODE_HINT[form.runMode]}>
-                <select value={form.runMode} onChange={(e) => patchForm({ runMode: e.target.value as RunMode })} data-testid="settings-run-mode">
+                <select className="ui-select" value={form.runMode} onChange={(e) => patchForm({ runMode: e.target.value as RunMode })} data-testid="settings-run-mode">
                   {RUN_MODES.map((m) => (
                     <option key={m} value={m}>
                       {RUN_MODE_LABEL[m]}
