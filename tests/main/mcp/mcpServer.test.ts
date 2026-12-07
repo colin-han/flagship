@@ -363,6 +363,19 @@ describe('mcp server', () => {
     expect((await call(u, 'task_update', { id: 'TK-1', status: 'todo', note: '自己放一放' })).isError).toBeUndefined()
   })
 
+  it('guide：不传 topic 列出 topic；读取按角色替换占位符；不存在报错并列出可用 topic；所有角色可调（TK-429）', async () => {
+    const tm = await connect('p-task-manager')
+    const w = await connect('p-worker')
+    const list = (await call(tm, 'guide', {})).content[0].text
+    expect(list).toContain('- README — ')
+    const text = (await call(w, 'guide', { topic: 'README' })).content[0].text
+    expect(text).toContain('# guide topic 写法')
+    expect(text).not.toContain('{{')
+    const bad = await call(w, 'guide', { topic: 'nope' })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('- README — ')
+  })
+
   it('task_list(updatedSince)：只列出该时间之后有变化的任务；非法时间报错', async () => {
     const tm = await connect('p-task-manager')
     await call(tm, 'task_create', { title: '甲', body: 'b', priority: 'P1', level: 3 })

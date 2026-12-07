@@ -1,3 +1,5 @@
+import { guideIndex, readGuide } from '../project/guides'
+import { promptVarsFor } from '../project/prompts'
 import { registerArtifactTools } from './artifactTools'
 import { registerAgentTools } from './agentTools'
 import type { AgentControlService } from '../agentControl/agentControlService'
@@ -674,6 +676,21 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
         }
         return `已创建任务 ${t.id}（${t.priority}，${levelText(t)}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+      })
+  )
+
+  server.registerTool(
+    'guide',
+    {
+      description: '低频流程的完整说明；模板里出现「详见 guide(<topic>)」时调用。不传 topic 列出全部 topic 及一句话说明；内容按调用者角色替换占位符',
+      inputSchema: { topic: z.string().optional() }
+    },
+    ({ topic }) =>
+      guarded(async () => {
+        if (topic === undefined || topic.trim() === '') return guideIndex()
+        const role = callerRole()
+        if (role === undefined) throw new Error('无法识别调用者角色')
+        return readGuide(topic.trim(), role, promptVarsFor(ctx.project, ctx.sessionNames))
       })
   )
 

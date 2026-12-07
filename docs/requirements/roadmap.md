@@ -14,7 +14,7 @@ MVP0 已实现并在用自身驱动开发：
 |---|---|
 | 存储 | ProjectStore（JSON）、BoardStore（讨论/任务 markdown + frontmatter）、EventLog（events.jsonl），原子写入 + 文件锁 |
 | 会话 | `claude --bg` 托管四个会话（triage / architect / worker-1 / reviewer），`claude agents --json` 轮询忙闲，`claude attach` + node-pty 挂载终端；Model Provider 经 `--settings env` 注入并做启动自检 |
-| MCP | 本地 HTTP MCP 服务：讨论、任务、合并、`post_to_user`、`project_info`、`session_hello`、`route_note` |
+| MCP | 本地 HTTP MCP 服务：讨论、任务、合并、`post_to_user`、`project_info`、`session_hello`、`route_note`、`guide(topic?)`（低频长流程按需读取，D-83） |
 | 编排 | 新项目表单 → worktree → 信任预置 → D-1 → 启动会话；triageBridge 把主入口输入注入 triage；讨论回复由 app 直接投递给订阅者（D-84 q1，见 discussions.md §3.4） |
 | 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏讨论/任务/Git 三段（Workers 已并入左栏 Worker 组，TK-141）+ 详情抽屉 |
 | 交付 | `electron-builder` macOS 打包（架构跟随本机 CPU）、`scripts/install-local.sh` 本地安装 |

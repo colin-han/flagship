@@ -138,10 +138,8 @@ function neutralize(v: string): string {
   return v.replace(/\{\{/g, '{ {').replace(/\}\}/g, '} }')
 }
 
-/** common.md + 角色模板（worker-N 共用 worker.md），替换全部占位符；有未知/残留占位符时抛错。 */
-export function renderPrompt(role: string, vars: PromptVars): string {
-  const kind = templateOf(role, vars)
-  const tpl = applyRoleSections(`${commonTpl.trimEnd()}\n\n${TEMPLATES[kind].trim()}\n`, kind)
+/** 把模板里的 `{{slug}}` 等占位符替换成该角色的值；无对应值或残留占位符时抛错（renderPrompt 与 guide 共用）。 */
+export function fillPlaceholders(tpl: string, role: string, vars: PromptVars): string {
   const sessionName = vars.sessionNames[role]
   if (!sessionName) throw new Error(`sessionNames 中缺少角色 ${role} 的会话名`)
   const values: Record<string, string> = {
@@ -159,7 +157,14 @@ export function renderPrompt(role: string, vars: PromptVars): string {
     return neutralize(v)
   })
   if (out.includes('{{')) throw new Error(`渲染 ${role} 提示词失败：存在无法识别的占位符`)
+  return out
+}
+
+/** common.md + 角色模板（worker-N 共用 worker.md），替换全部占位符；有未知/残留占位符时抛错。 */
+export function renderPrompt(role: string, vars: PromptVars): string {
   const tplName = templateOf(role, vars)
+  const tpl = applyRoleSections(`${commonTpl.trimEnd()}\n\n${TEMPLATES[tplName].trim()}\n`, tplName)
+  const out = fillPlaceholders(tpl, role, vars)
   const instr = tplName === 'monitor' ? monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
   // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
   const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName)) : ''

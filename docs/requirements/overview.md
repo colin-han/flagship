@@ -119,6 +119,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 ### 3.2.2 协作约定
 
 - **派单**由 task-manager 负责：用 MCP `worker_list()` 实时查询闲置 worker，按 taskFilter 匹配；architect 建任务后不直接派单（TK-58）。**已被 [dispatch.md](dispatch.md)（D-32）取代：app 按档位与复杂度 / 确定性派单，taskFilter 与指定执行者废弃。**
+- **低频长流程按需读取：`guide(topic?)`（D-83 q2，TK-429）**：所有角色可调的 MCP 工具。不传 `topic` 列出全部 topic 与首行一句话说明；传 `topic` 读取 `resources/prompts/guides/<topic>.md`，按调用者角色做与模板相同的占位符替换（`{{mainBranch}}` 等）；topic 不存在时报错并列出可用 topic。模板里只留指针（「详见 guide(<topic>)」）和关键禁令。guides 目录用 `import.meta.glob(?raw)` 在构建时打进主进程包（与角色模板同一机制，不依赖运行时文件路径，无需额外的 electron-builder 资源配置）；`guides/README.md` 是写法示例（topic 内容由各角色提示词改版任务从模板迁入）。
 - **协作对象实时查询**：提示词不内嵌团队名单，需要联系其他会话时先调用 `agent_list()`（TK-64）。名单变化不会让提示词版本落后；提示词因规则或配置变化落后时，会话在空闲时自动重启（TK-65）。
 - 用户需要回答的问题一律走 `question_to_user` / 讨论，知会用 `message_to_user`（TK-30）。
 - **分诊纠错**（TK-300）：triage 分清「看板查询」（任务 / 讨论状态之类的问询）与「业务问题」，后者不自己回答；收件人（task-manager、worker、Monitor 等）发现消息转错了，用 `input_handoff` 把用户原文直接转交给更合适的会话，app 在时间线给原消息补转发角标，并把纠错经验注入回 triage，由它判断是否记入 memory。被转交的消息不要再转发。
