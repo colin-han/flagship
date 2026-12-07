@@ -52,6 +52,7 @@ function unassign(doc: Task, now: Date): void {
   delete doc.assignee
   delete doc.dispatchedAt
   delete doc.confirmedAt
+  delete doc.selfAssigned
 }
 
 /** 解析 notBefore：空字符串 = 不设 / 清除（返回 undefined）；合法 ISO 时间返回规范化的 ISO；否则抛错。 */
@@ -768,6 +769,8 @@ export class BoardStore {
     dependsOn?: string[]
     /** 所属阶段（TK-182），可选；不指定 = "随时"通道 */
     phase?: string
+    /** architect 自己执行（D-79）：创建即 in_progress、负责人为 createdBy，不经过派单 */
+    selfAssign?: boolean
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -786,16 +789,17 @@ export class BoardStore {
         ...(input.schedule ? { schedule: normalizeSchedule(input.schedule) } : {}),
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
         ...(phase ? { phase } : {}),
+        ...(input.selfAssign ? { status: 'in_progress' as const, assignee: input.createdBy, selfAssigned: true } : {}),
         createdAt: now,
         updatedAt: now,
-        body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n`
+        body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`
       }
       await this.saveTask(join(this.tasksDir, `${id}-${slugify(input.title)}.md`), t)
       await this.events.append({
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
+        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
       })
       return t
     })

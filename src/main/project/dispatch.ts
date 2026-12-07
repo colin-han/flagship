@@ -38,7 +38,7 @@ export function idleWorkers(
 
 /** 可派任务（todo，依赖满足、过了 notBefore、在执行时段内、阶段允许——P0 例外），按优先级 → 创建时间排序（实际由谁挑哪个见 planDispatch 的档位偏好，D-40）。 */
 export function pendingTasks(tasks: readonly Task[], now: number = Date.now(), phases?: readonly Pick<Phase, 'id' | 'status'>[]): Task[] {
-  return tasks.filter((t) => t.status === 'todo' && notReadyReason(t, tasks, now, phases) === undefined).sort(compareForDispatch)
+  return tasks.filter((t) => t.status === 'todo' && !t.selfAssigned && notReadyReason(t, tasks, now, phases) === undefined).sort(compareForDispatch)
 }
 
 /** 临时禁用的展示文案（TK-215）：已禁用 + 恢复时间 + 原因。 */
