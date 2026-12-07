@@ -1590,7 +1590,7 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     expect(started.map((s) => s.name)).toContain('gamma-task-manager')
     const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
     // 提示词不内嵌会话名：按角色描述，会话名经 agent_list 现查
-    expect(triagePrompt).toContain('task-manager 角色的会话')
+    expect(triagePrompt).toContain('task-manager（没有时给 architect）')
     expect(triagePrompt).not.toContain('gamma-task-manager')
     const events = await controller.listEvents(1)
     const note = events.find((e) => e.text.includes('补入 task-manager'))
