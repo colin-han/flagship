@@ -9,6 +9,8 @@ import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { RemoteSettings } from './RemoteSettings'
 import { ModelProfilesSection } from './ModelProfilesSection'
+import { JevEvalSettings } from './JevEvalSettings'
+import { JEV_KEY_NAME } from '@shared/jevEval'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
 import { ITEMS, MODELS_TABS, SECTIONS, SETTINGS_PAGE_KEY, dirtyFields, dirtySections, matchItemIds, pageHasForm, pageLabel, restartNeeded, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
@@ -469,6 +471,7 @@ export function SettingsPanel(): React.JSX.Element {
               </Field>
             ) : null}
             {show('execStats') ? <ExecStats /> : null}
+            {show('jevEval') ? <JevEvalSettings keyPresent={view.secretKeys.includes(JEV_KEY_NAME)} /> : null}
           </SectionBlock>
         </div>
       </div>
