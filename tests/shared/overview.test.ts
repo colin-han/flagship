@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attentionCount, backgroundSummary, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sessionProblem, sortOverview, monitorProblem, type OverviewInput } from '../../src/shared/overview'
+import { attentionCount, backgroundSummary, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sessionProblem, sortOverview, splitOverview, monitorProblem, type OverviewInput } from '../../src/shared/overview'
 import type { Discussion, Phase, SessionRuntime, Task } from '../../src/shared/types'
 import type { MonitorView } from '../../src/shared/monitor'
 
@@ -173,6 +173,25 @@ describe('后台运行的项目（D-57）', () => {
     const bg = buildOverviewProject(input({ slug: 'a', name: 'A', background: true }))
     const closed = buildOverviewProject(input({ slug: 'c', name: '0', loaded: false, sessions: [] }))
     expect(sortOverview([closed, running, bg]).map((p) => p.state)).toEqual(['background', 'running', 'closed'])
+  })
+})
+
+describe('总览分组：已关闭的项目（TK-437）', () => {
+  it('未关闭的项目保持原排序在前；已关闭的按名称排到末尾', () => {
+    const running = buildOverviewProject(input({ slug: 'r', name: 'Run' }))
+    const bg = buildOverviewProject(input({ slug: 'b', name: 'Bg', background: true }))
+    const closedZ = buildOverviewProject(input({ slug: 'z', name: 'Zed', loaded: false, sessions: [] }))
+    const closedA = buildOverviewProject(input({ slug: 'a', name: 'Alpha', loaded: false, sessions: [] }))
+    const { open, closed } = splitOverview([closedZ, running, closedA, bg])
+    expect(open.map((p) => p.slug)).toEqual(['b', 'r'])
+    expect(closed.map((p) => p.slug)).toEqual(['a', 'z'])
+  })
+  it('没有已关闭项目时 closed 为空；已关闭项目不带详情（只保留一行所需的名称与状态）', () => {
+    const running = buildOverviewProject(input({ slug: 'r', name: 'Run' }))
+    expect(splitOverview([running]).closed).toEqual([])
+    const closed = buildOverviewProject(input({ slug: 'c', name: 'C', loaded: false, sessions: [], tasks: [task('TK-1', 'todo')] }))
+    expect(closed.state).toBe('closed')
+    expect(splitOverview([closed]).open).toEqual([])
   })
 })
 
