@@ -49,7 +49,7 @@ export function ReleaseBanner(): React.JSX.Element | null {
         </span>
         <span className="update-banner-actions">
           {info.levelPicker ? (
-            <select value={level} onChange={(e) => setLevel(e.target.value as ReleaseLevel)} aria-label="版本级别">
+            <select className="ui-select" value={level} onChange={(e) => setLevel(e.target.value as ReleaseLevel)} aria-label="版本级别">
               {RELEASE_LEVELS.map((l) => (
                 <option key={l} value={l}>
                   {l}
