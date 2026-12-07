@@ -10,6 +10,7 @@ import monitorTpl from '../../../resources/prompts/monitor.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
 import { isMonitor, isWorker } from '../../shared/roles'
 import { sessionLabel } from '../../shared/workerIdentity'
+import { mergeChecksSection, type MergeChecks } from '../../shared/mergeChecks'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
 import { profileSpec } from '../session/modelProvider'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -29,6 +30,8 @@ export interface PromptVars {
   monitorRoles?: string[]
   /** 项目级附加提示词（common / worker / 角色名 → markdown） */
   extraPrompts?: ExtraPrompts
+  /** 合并前检查（TK-421）：渲染进 reviewer / worker 提示词；缺省 = 回退说明 */
+  mergeChecks?: MergeChecks
   /** role → 对外标识（D-56）：architect / worker 为 `W-n（显示名）`，缺省用角色名 */
   identities?: Record<string, string>
   /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
@@ -47,7 +50,8 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     workerRoles: workers.map((s) => s.role),
     monitorRoles: cfg.sessions.filter(isMonitor).map((s) => s.role),
     identities: Object.fromEntries(cfg.sessions.map((s) => [s.role, sessionLabel(s)])),
-    ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {})
+    ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {}),
+    ...(cfg.mergeChecks ? { mergeChecks: cfg.mergeChecks } : {})
   }
 }
 
@@ -106,7 +110,10 @@ export function renderPrompt(role: string, vars: PromptVars): string {
     return neutralize(v)
   })
   if (out.includes('{{')) throw new Error(`渲染 ${role} 提示词失败：存在无法识别的占位符`)
-  return `${out}${projectSection(role, vars, templateOf(role, vars) === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
+  const tplName = templateOf(role, vars)
+  // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
+  const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName)) : ''
+  return `${out}${checks}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
 }
 
 /** 附加提示词里的保留键：不能当角色名匹配。 */

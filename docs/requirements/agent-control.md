@@ -36,13 +36,14 @@
 - 其他：可用 skill 列表、Git 状态、成本汇总等，复用现有查询。
 
 ### R1 本项目、可逆
-- `flagship_project_update`：项目显示名、图标、主题色、Artifact 目录（沿用 TK-351 的校验与自动建目录）、各角色附加提示词、禁用插件等项目级开关。**不含** `worktreeSetup`，它属于 R2。
+- `flagship_project_update`：项目显示名、图标、主题色、Artifact 目录（沿用 TK-351 的校验与自动建目录）、各角色附加提示词、禁用插件等项目级开关。**不含** `worktreeSetup` 与 `mergeChecks`，它们属于 R2。
 - `flagship_session_update`：会话的模型、Profile 槽位绑定、显示名、context 上限、禁用 / 启用（含自动恢复时间）、worker 档位。
 - `flagship_worker_add`：新增 worker。
 
 ### R2 高风险
 - `flagship_project_create`：对已有仓库新建项目，一次带齐初始配置（见 §2）。会建 worktree、拉起会话、持续产生费用。
 - `flagship_project_update` 中的 `worktreeSetup` 钩子脚本：会执行任意命令。
+- `flagship_project_update` 中的 `mergeChecks` 合并前检查（TK-421）：reviewer 合并前、worker 提交前都会执行这些命令，同样整个请求升为 R2；`flagship_project_create` 也可以带它。字段说明见 [merge-checks.md](merge-checks.md)。
 - `flagship_app_settings_update`：应用设置，包括自动更新、热更新、通知、终端、禁用插件的全局默认值等。
 - `flagship_model_upsert`：新建 / 修改 Model Provider（含 base URL）或 Profile、默认 Provider / Profile、智能 Profile 映射。
 - `flagship_secret_set`：写入密钥。只能写，不返回、不回显，弹窗里也只显示「将写入 <变量名>（长度 n）」。
@@ -135,7 +136,7 @@ sequenceDiagram
 
 - **工具与级别**（都基于同一框架：生成改动 → 待确认 → 用户允许 → 核对改前值 → 执行，失败回滚）：
   - R1：`flagship_session_update`（补齐 model / modelProvider / profileSlot / tier；禁用的自动恢复时间 `until` 早已支持）、`flagship_project_update`（名称、目标、发布分支、图标、主题色、附加提示词、空闲休眠、Profile 引用、Artifact 目录）、`flagship_worker_add`。
-  - R2：`flagship_project_update` 里带 `worktreeSetup`（整个请求升为 R2）、`flagship_project_create`、`flagship_app_settings_update`、`flagship_model_upsert`、`flagship_secret_set`、`flagship_worker_remove`、`flagship_project_close`、`flagship_project_archive`、`flagship_sessions_restart_all`。R2 勾选「免确认」无效。
+  - R2：`flagship_project_update` 里带 `worktreeSetup` 或 `mergeChecks`（整个请求升为 R2，该项标红；TK-421 加入 `mergeChecks`）、`flagship_project_create`、`flagship_app_settings_update`、`flagship_model_upsert`、`flagship_secret_set`、`flagship_worker_remove`、`flagship_project_close`、`flagship_project_archive`、`flagship_sessions_restart_all`。R2 勾选「免确认」无效。
 - **实现位置**：`src/main/agentControl/{projectUpdate,settingsTools,miscTools}.ts` 生成改动与执行器；`src/main/mcp/agentTools.ts` 注册工具（zod 校验、只允许 architect、`project` 参数只能是本项目，`flagship_project_create` 除外）；`src/main/controller/agentControlOps.ts` 的 `buildAgentWriteDeps` 把执行器接到界面已有的实现（`updateProjectSettingsOnCtx`、`addWorkerOnCtx`、`removeWorkerOnCtx`、`updateSettings`、`setEnvSecret`、`restartSessionsOf`、项目生命周期），没有另写业务逻辑。
 - **改动的表示**：
   - 应用设置的一个顶层键、或 `键:子键`（如 `modelProviders:glm`）是一项改动，`null` = 恢复默认 / 删除；可改的键见 `settingsTools.ts` 的 `APP_SETTING_SCHEMAS`（claudePath、MCP 端口、内部状态不开放，模型相关走 `flagship_model_upsert`）。

@@ -53,6 +53,17 @@ describe('worktreeSetup 校验', () => {
   })
 })
 
+describe('mergeChecks 校验（TK-421）', () => {
+  it('合法配置可保存并读回；不合法被拒绝', async () => {
+    const { store } = await setup()
+    const mergeChecks = { commands: ['yarn lint'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: [] }], notes: 'n' }
+    await store.save({ ...cfg('flagship'), mergeChecks })
+    expect((await store.get('flagship'))?.mergeChecks).toEqual(mergeChecks)
+    await expect(store.save({ ...cfg('a1'), mergeChecks: { commands: [] } })).rejects.toThrow('至少要有一条')
+    await expect(store.update('flagship', (c) => ({ ...c, mergeChecks: { commands: ['a\nb'] } }))).rejects.toThrow('单行')
+  })
+})
+
 describe('extraPrompts 校验', () => {
   it('合法可保存；非法键 / 超长被拒绝', async () => {
     const { store } = await setup()
