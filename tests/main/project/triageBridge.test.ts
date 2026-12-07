@@ -1,18 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TriageBridge, sanitizeInput, wrapInput } from '../../../src/main/project/triageBridge'
-import type { Discussion, SessionStatus } from '../../../src/shared/types'
-
-const d1: Discussion = {
-  id: 'D-1',
-  title: 'requirement',
-  status: 'discussing',
-  createdBy: 'flagship-app',
-  subscribers: ['flagship-app', 'flagship-architect', 'flagship-worker-1'],
-  linkedDocs: ['docs/requirements/'],
-  createdAt: '2026-11-13T00:00:00.000Z',
-  updatedAt: '2026-11-13T00:00:00.000Z',
-  body: ''
-}
+import type { SessionStatus } from '../../../src/shared/types'
 
 function setup(initial: SessionStatus | undefined = 'idle') {
   let status: SessionStatus | undefined = initial
@@ -99,33 +87,6 @@ describe('TriageBridge', () => {
     expect(unwrap(writes[1].text)).toBe('[input #31] [to: p-architect]\n没有图')
   })
 
-  it('已回答超时提醒：列出订阅者，提示更新状态', () => {
-    const { bridge, writes } = setup()
-    bridge.discussionAnsweredReminder(d1, 35)
-    const payload = unwrap(writes[0].text)
-    expect(payload).toContain('[flagship-event] 提醒：D-1《requirement》用户已回答超过 35 分钟')
-    expect(payload).toContain('请用 SendMessage 提醒订阅者：flagship-architect, flagship-worker-1')
-    expect(payload).toContain('请处理并更新状态')
-  })
-
-  it('triage bridge formats discussion event', () => {
-    const { bridge, writes } = setup()
-    bridge.discussionReplied(d1, '同意，先做 A')
-    expect(writes).toHaveLength(1)
-    const payload = unwrap(writes[0].text)
-    expect(payload.startsWith('[flagship-event] 用户回复了 D-1')).toBe(true)
-    expect(payload).toBe(
-      '[flagship-event] 用户回复了 D-1《requirement》，请用 SendMessage 转发给订阅者：flagship-architect, flagship-worker-1。回复内容：\n同意，先做 A'
-    )
-    expect(payload).not.toContain('flagship-app')
-  })
-
-  it('历史数据里 app 的旧名 flagship 不作为收件人（TK-412）', () => {
-    const { bridge, writes } = setup()
-    bridge.discussionReplied({ ...d1, subscribers: ['flagship', 'flagship-architect'] }, '好')
-    expect(unwrap(writes[0].text)).toBe('[flagship-event] 用户回复了 D-1《requirement》，请用 SendMessage 转发给订阅者：flagship-architect。回复内容：\n好')
-  })
-
   it('sanitizes user input before writing', () => {
     const { bridge, writes } = setup()
     bridge.userInput('/clear\x1b[201~')
@@ -135,7 +96,7 @@ describe('TriageBridge', () => {
   it('queues while waiting/offline and flushes in order once idle or busy', () => {
     const { bridge, writes, setStatus } = setup('waiting')
     bridge.userInput('one')
-    bridge.discussionReplied(d1, 'two')
+    bridge.notice('two')
     expect(writes).toHaveLength(0)
     setStatus('offline')
     bridge.flush()
@@ -147,7 +108,7 @@ describe('TriageBridge', () => {
     bridge.flush()
     expect(writes.map((w) => unwrap(w.text))).toEqual([
       'one',
-      expect.stringMatching(/^\[flagship-event\] 用户回复了 D-1/)
+      'two'
     ])
     bridge.flush()
     expect(writes).toHaveLength(2)
@@ -208,12 +169,12 @@ describe('TriageBridge', () => {
       onError: (e) => errors.push(e)
     })
     expect(() => bridge.userInput('a')).not.toThrow()
-    expect(() => bridge.discussionReplied(d1, 'b')).not.toThrow()
+    expect(() => bridge.notice('b')).not.toThrow()
     expect(errors).toHaveLength(2)
     expect(String(errors[0])).toMatch(/pty/)
     fail = false
     bridge.flush()
-    expect(writes.map(unwrap)).toEqual(['a', expect.stringMatching(/^\[flagship-event\]/)])
+    expect(writes.map(unwrap)).toEqual(['a', 'b'])
   })
 
   it('does not throw without onError, or when onError throws', () => {
@@ -258,12 +219,6 @@ describe('TriageBridge', () => {
     expect(writes.map(unwrap)).toEqual(['1', '2', '3'])
     holder.bridge.userInput('4')
     expect(writes.map(unwrap)).toEqual(['1', '2', '3', '4'])
-  })
-
-  it('event with no session subscribers says so', () => {
-    const { bridge, writes } = setup()
-    bridge.discussionReplied({ ...d1, subscribers: ['flagship-app'] }, 'x')
-    expect(unwrap(writes[0].text)).toContain('订阅者：（无）')
   })
 })
 
@@ -316,12 +271,12 @@ describe('TriageBridge：排队消息落盘与恢复（TK-296）', () => {
     setStatus('dormant')
     bridge.userInput('排队一', 2)
     bridge.userInput('排队二', 3)
-    bridge.discussionReplied(d1, '回复内容')
+    bridge.notice('回复内容')
     expect(stored.size).toBe(3)
     expect([...stored.keys()].every((k) => k.startsWith('bridge:'))).toBe(true)
     setStatus('idle')
     bridge.flush()
-    expect(writes.slice(1).map(unwrap)).toEqual(['[input #2]\n排队一', '[input #3]\n排队二', expect.stringContaining('用户回复了 D-1')])
+    expect(writes.slice(1).map(unwrap)).toEqual(['[input #2]\n排队一', '[input #3]\n排队二', '回复内容'])
     expect(stored.size).toBe(0)
   })
 
@@ -346,7 +301,7 @@ describe('TriageBridge：排队消息落盘与恢复（TK-296）', () => {
   it('queuedSeqs 只含排队中的用户输入；writtenAt 记录写出时间，过了保留期返回 undefined', () => {
     const { bridge, setStatus, tick } = persistSetup('dormant')
     bridge.userInput('甲', 7)
-    bridge.discussionReplied(d1, 'x')
+    bridge.notice('x')
     expect(bridge.queuedSeqs()).toEqual(new Set([7]))
     expect(bridge.writtenAt(7)).toBeUndefined()
     setStatus('idle')
