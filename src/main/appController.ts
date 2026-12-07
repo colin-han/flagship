@@ -347,7 +347,10 @@ export class AppController {
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
       discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
-      remindAnswered: (slug, d, minutes) => this.contexts.get(slug)?.bridge.discussionAnsweredReminder(d, minutes),
+      remindAnswered: (slug, d, minutes) => {
+        const ctx = this.contexts.get(slug)
+        if (ctx) this.injection.remindDiscussionAnswered(ctx, d, minutes)
+      },
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.patrol.branchMerged(slug, branch),
       commitMerged: (slug, commit) => this.patrol.commitMerged(slug, commit),
@@ -892,6 +895,7 @@ export class AppController {
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }
   restorePendingInjections(...a: Parameters<InjectionService['restorePendingInjections']>): ReturnType<InjectionService['restorePendingInjections']> { return this.injection.restorePendingInjections(...a) }
+  notifyDiscussionReplied(...a: Parameters<InjectionService['notifyDiscussionReplied']>): ReturnType<InjectionService['notifyDiscussionReplied']> { return this.injection.notifyDiscussionReplied(...a) }
   notifyAssigned(...a: Parameters<InjectionService['notifyAssigned']>): ReturnType<InjectionService['notifyAssigned']> { return this.injection.notifyAssigned(...a) }
   wakeSession(...a: Parameters<InjectionService['wakeSession']>): ReturnType<InjectionService['wakeSession']> { return this.injection.wakeSession(...a) }
   flushInjectors(...a: Parameters<InjectionService['flushInjectors']>): ReturnType<InjectionService['flushInjectors']> { return this.injection.flushInjectors(...a) }

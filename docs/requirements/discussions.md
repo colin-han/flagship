@@ -78,6 +78,18 @@ flowchart LR
 - 所有提问评论都已回答、用户也已回复后，app 照旧自动改为 `answered`。
 - 其余状态（`discussing` / `settled`）与现在一致。
 
+### 3.4 用户回复的投递：app 直接发给订阅者，不经 triage（D-84 q1，TK-426）
+
+以前用户在讨论里的回复先注入 triage，再由 triage 用 SendMessage 转给订阅者（纯机械中转，多一跳、多一次模型调用）。现在由 app 直接投递：
+
+- **触发**：用户回复讨论（含提问表单作答、`needs-user → answered`、主入口 @ 文件产生的回复、手机端回复）。
+- **收件人**：讨论的订阅者里真实存在的会话。用户、app 事件 actor（含历史名 `flagship`）、已不存在的会话名跳过；triage 不处理讨论，也不收（即使它订阅了）。**没有任何可用的订阅者时回退为 architect**。
+- **内容**：`[flagship-event] 用户回复了 D-n《标题》。回复内容：` + 回复全文（表单作答是组装好的逐题答案）。订阅者休眠先唤醒，忙碌时排队到空闲再写；同一讨论连续回复各发一条。triage 不再收到这类事件。
+- **「已回答」超时提醒**：讨论停在 `answered` 超过阈值（默认 30 分钟，以 `updatedAt` 为准）时，同样直接发给订阅者（回退 architect），提醒处理并更新状态（没有后续问题改 `settled`，还需用户回答用 `needs-user`，需会话间继续讨论用 `discussing`）；不改状态、每轮只提醒一次。
+- **skill 请求的注入格式**：用户在主入口输入 `/名字 参数`（skill 请求）时，注入 triage 的整条消息是 `[input #n]（可带 [to: …] 等标记）` + 换行 + 用户原文，`/名字` 在**第二行行首**，不再带 `› ` 前缀（原先正文以 `/` 或 `!` 开头会被加 `› `，导致 triage 识别不出）；整条注入以 `[` 开头，不会被终端当作斜杠命令。triage 按「正文第一行以 `/名字` 开头」识别并转交，转给目标会话时写成 `用户消息：/名字 参数`。没有 `[input #n]` 头的 app 通知（`notice`）仍保留 `› ` 防护。
+
+实现：`src/main/project/discussionNotice.ts`（收件人与文案）、`InjectionService.notifyDiscussionReplied / remindDiscussionAnswered`（`src/main/controller/injection.ts`）。
+
 ## 4. 界面
 
 ### 4.1 html 主题的布局：按主文件扩展名决定（D-73）

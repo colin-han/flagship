@@ -1,8 +1,9 @@
 
-import type { SessionRuntime } from '../../shared/types'
+import type { Discussion, SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
 import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
+import { dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
 import { SessionInjector } from '../project/taskReview'
 import { WAKE_WAIT_MS, errMsg } from './constants'
 import { quotaWaitText } from '../../shared/quota'
@@ -72,6 +73,22 @@ export class InjectionService {
   notifyAssigned(ctx: ProjectContext, taskId: string, workerName: string): void {
     this.wakeSession(ctx, workerName)
     this.injectorFor(ctx, workerName).enqueueOnce(`assigned:${taskId}`, assignedMessage(taskId))
+  }
+
+  /** 向会话投递一条 app 事件：休眠先唤醒，忙碌时排队到空闲再写。 */
+  deliver(ctx: ProjectContext, sessionName: string, key: string, text: string): void {
+    this.wakeSession(ctx, sessionName)
+    this.injectorFor(ctx, sessionName).enqueueOnce(key, text)
+  }
+
+  /** 用户回复了讨论（D-84 q1）：直接投递给订阅者会话（没有可用订阅者回退 architect），不经 triage。返回收件会话名。 */
+  notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string): string[] {
+    return dispatchDiscussionReplied({ sessionNames: ctx.sessionNames, deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, body)
+  }
+
+  /** 讨论停在 answered 超时的提醒：同样直接发给订阅者（回退 architect）。 */
+  remindDiscussionAnswered(ctx: ProjectContext, d: Discussion, minutes: number): string[] {
+    return dispatchAnsweredReminder({ sessionNames: ctx.sessionNames, deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, minutes)
   }
 
   /**
