@@ -397,6 +397,16 @@ export class AppController {
           return undefined // 没有 MERGE_HEAD（或不是 git 目录）
         }
       },
+      mergeHeadBranch: async (cwd, branches) => {
+        const git = deps.update?.git ?? defaultGit
+        const head = await git(cwd, ['rev-parse', '--verify', '-q', 'MERGE_HEAD']).then((s) => s.trim(), () => '')
+        if (!head) return undefined
+        for (const b of branches) {
+          const tip = await git(cwd, ['rev-parse', '--verify', '-q', `refs/heads/${b}`]).then((s) => s.trim(), () => '')
+          if (tip === head) return b
+        }
+        return undefined
+      },
       processes: () => this.overload.throttledScan(),
       longRunExclude: () => [...DEFAULT_LONGRUN_EXCLUDE, ...(deps.settings.longRunExclude ?? [])],
       loadAvg: () => deps.proc?.loadAvg?.() ?? { load1: loadavg()[0], cores: Math.max(1, cpus().length) },
