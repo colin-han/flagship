@@ -35,6 +35,7 @@ const absPath = z
   .refine((p) => isAbsolute(p), '必须是绝对路径')
 // 角色名进入会话名与文件路径（prompts/<role>.md）
 const role = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, '角色名只能包含小写字母、数字、连字符')
+const jevEvalOptions = z.object({ models: z.array(z.enum(['jev', 'haiku'])).min(1).max(2), rounds: z.number().int().min(1).max(10), maxSamples: z.number().int().min(1).max(1000) })
 // 作为独立参数传给 claude --model：禁止以 - 开头，避免被当作选项
 const model = z.string().regex(/^[A-Za-z0-9][\w.:[\]-]{0,99}$/, '模型名不合法')
 const sessionConfig = z
@@ -301,7 +302,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
   handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
   handle(IPC.jevEvalAvailability, (e) => c.jevEval.availability(e.sender.id))
-  handle(IPC.jevEvalRun, (e) => c.jevEval.run(e.sender.id))
+  handle(IPC.jevEvalRun, (e, o: unknown) => c.jevEval.run(e.sender.id, parse(jevEvalOptions, o, 'opts')))
+  handle(IPC.jevEvalOpenReport, (e, f: unknown) => c.jevEval.openReport(e.sender.id, parse(z.string().max(1000), f, 'file')))
   handle(IPC.jevEvalCancel, (e) => c.jevEval.cancel(e.sender.id))
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))

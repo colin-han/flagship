@@ -1,11 +1,12 @@
-import { JevError, type JevClient, type RouteContext } from './jevRouter'
+import { JevError, type RouteContext, type Router } from './jevRouter'
 import type { EvalSample } from './jevSamples'
 import type { EvalResult } from './jevStats'
+import type { ModelRuns } from './evalMatrix'
 
 export const EVAL_CONCURRENCY = 4
 
 export interface RunEvalOptions {
-  client: JevClient
+  client: Router
   samples: readonly EvalSample[]
   /** 会话名单与看板（对所有样本相同）；recent 取自样本自身 */
   context: Pick<RouteContext, 'roster' | 'board'>
@@ -62,4 +63,60 @@ export async function runEval(opts: RunEvalOptions): Promise<RunEvalOutput> {
   }
   await Promise.all(Array.from({ length: limit }, worker))
   return { results: results.filter((r): r is EvalResult => r !== undefined), cancelled: signal?.aborted === true, authFailed }
+}
+
+export const MAX_ROUNDS = 10
+
+export interface RunMatrixOptions {
+  routers: ReadonlyArray<{ router: Router; label: string }>
+  samples: readonly EvalSample[]
+  context: Pick<RouteContext, 'roster' | 'board'>
+  /** 每个模型对同一批样本各跑几轮（1–10） */
+  rounds: number
+  signal?: AbortSignal
+  /** done / total 按「模型 × 轮 × 样本」累计 */
+  onProgress?: (done: number, total: number) => void
+  now: () => number
+  concurrency?: number
+}
+
+export interface RunMatrixOutput {
+  runs: ModelRuns[]
+  cancelled: boolean
+  /** 鉴权失败的模型 id（该模型的剩余轮次已跳过） */
+  authFailed: string[]
+}
+
+/** 多模型 × 多轮：依次对每个模型跑 N 轮（每轮内并发 ≤4）。某个模型 401/403 只跳过它自己；取消则整体停止。 */
+export async function runMatrix(opts: RunMatrixOptions): Promise<RunMatrixOutput> {
+  const rounds = Math.max(1, Math.min(Math.floor(opts.rounds), MAX_ROUNDS))
+  const total = opts.routers.length * rounds * opts.samples.length
+  let base = 0
+  const runs: ModelRuns[] = []
+  const authFailed: string[] = []
+  for (const { router, label } of opts.routers) {
+    const run: ModelRuns = { id: router.id, label, rounds: [] }
+    runs.push(run)
+    for (let r = 0; r < rounds; r++) {
+      if (opts.signal?.aborted) break
+      if (authFailed.includes(router.id)) {
+        base += opts.samples.length
+        continue
+      }
+      const offset = base
+      const out = await runEval({
+        client: router,
+        samples: opts.samples,
+        context: opts.context,
+        now: opts.now,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.concurrency ? { concurrency: opts.concurrency } : {}),
+        onProgress: (done) => opts.onProgress?.(offset + done, total)
+      })
+      base += opts.samples.length
+      run.rounds.push(out.results)
+      if (out.authFailed) authFailed.push(router.id)
+    }
+  }
+  return { runs, cancelled: opts.signal?.aborted === true, authFailed }
 }

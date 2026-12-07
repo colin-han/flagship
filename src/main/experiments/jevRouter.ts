@@ -109,7 +109,23 @@ export function buildQuestions(roster: readonly RosterEntry[]): JevQuestions {
   }
 }
 
-export interface JevAnswer {
+/** 各路由器（Jev / Haiku …）共同的回答：选中的会话名 + 用量与费用；confidence 只有 Jev 给得出。 */
+export interface RouteAnswer {
+  recipient: string
+  confidence?: number
+  inputTokens: number
+  /** 这一次调用的费用（美元）；拿不到时为空 */
+  costUsd?: number
+}
+
+/** 路由器接口（TK-443）：离线评测对每个模型走同一套上下文与输出结构（收件人会话名）。 */
+export interface Router {
+  /** 稳定标识，如 jev / haiku */
+  readonly id: string
+  route(input: Pick<RouteInput, 'text'>, ctx: RouteContext, signal?: AbortSignal): Promise<RouteAnswer>
+}
+
+export interface JevAnswer extends RouteAnswer {
   /** 选中的会话名 */
   recipient: string
   confidence: number
@@ -174,7 +190,7 @@ export function parseAnswer(body: unknown): JevAnswer {
   }
 }
 
-export interface JevClient {
+export interface JevClient extends Router {
   route(input: Pick<RouteInput, 'text'>, ctx: RouteContext, signal?: AbortSignal): Promise<JevAnswer>
 }
 
@@ -182,6 +198,7 @@ export interface JevClient {
 export function createJevClient(deps: JevClientDeps): JevClient {
   const maxRetries = deps.maxRetries ?? 3
   return {
+    id: 'jev',
     async route(input, ctx, signal) {
       const key = deps.apiKey()
       if (!key) throw new JevError('没有配置 Jev API key（TYPESAFE_API_KEY）')
@@ -201,7 +218,8 @@ export function createJevClient(deps: JevClientDeps): JevClient {
         } catch {
           throw new JevError('Jev 响应不是 JSON', res.status)
         }
-        return parseAnswer(json)
+        const a = parseAnswer(json)
+        return { ...a, costUsd: (a.inputTokens / 1_000_000) * JEV_PRICE_PER_MTOK }
       }
     }
   }

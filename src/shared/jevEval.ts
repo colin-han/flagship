@@ -27,3 +27,22 @@ export interface JevEvalAvailability {
   projectAllowed: boolean
   projectName: string
 }
+
+/** 可对照的模型：Jev（TypeSafe，需要 key）/ Haiku（本机 claude，沿用现有登录）。 */
+export type JevEvalModel = 'jev' | 'haiku'
+export const JEV_EVAL_MODELS: readonly JevEvalModel[] = ['jev', 'haiku']
+export const JEV_EVAL_MODEL_LABEL: Record<JevEvalModel, string> = { jev: 'Jev', haiku: 'Haiku' }
+
+/** 重复次数与样本数的默认值与上限（控制费用）。 */
+export const JEV_EVAL_DEFAULT_ROUNDS = 3
+export const JEV_EVAL_MAX_ROUNDS = 10
+export const JEV_EVAL_DEFAULT_SAMPLES = 200
+export const JEV_EVAL_MAX_SAMPLES = 1000
+
+export interface JevEvalRunOptions {
+  models: JevEvalModel[]
+  /** 每个模型对同一批样本各跑几轮 */
+  rounds: number
+  /** 最多取最近多少条样本 */
+  maxSamples: number
+}

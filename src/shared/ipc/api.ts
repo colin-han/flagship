@@ -27,7 +27,7 @@ import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { RemotePairResult, RemoteStateView } from './remote'
-import type { JevEvalAvailability, JevEvalProgress, JevEvalResult } from '../jevEval'
+import type { JevEvalAvailability, JevEvalProgress, JevEvalResult, JevEvalRunOptions } from '../jevEval'
 import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
@@ -376,7 +376,8 @@ export interface FlagshipApi {
   getExecStats(reset?: boolean): Promise<ExecStatsView>
   /** Jev 路由离线评测（D-88）：当前项目是否可评测 / 运行（返回报告路径与摘要）/ 取消；进度经 onJevEvalProgress 推送 */
   jevEvalAvailability(): Promise<JevEvalAvailability>
-  jevEvalRun(): Promise<JevEvalResult>
+  jevEvalRun(opts: JevEvalRunOptions): Promise<JevEvalResult>
+  jevEvalOpenReport(file: string): Promise<void>
   jevEvalCancel(): Promise<void>
   onJevEvalProgress(cb: (p: JevEvalProgress) => void): Unsubscribe
   /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
