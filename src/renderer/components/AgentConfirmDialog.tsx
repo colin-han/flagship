@@ -1,33 +1,63 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { AGENT_GRANT_TTL_MS, AGENT_REQUEST_STATUS_LABEL, AGENT_REQUEST_TTL_MS, formatAgentValue, type AgentGrant, type AgentOp, type AgentRequest } from '@shared/agentControl'
+import { AGENT_GRANT_TTL_MS, AGENT_REQUEST_STATUS_LABEL, AGENT_REQUEST_TTL_MS, type AgentGrant, type AgentOp, type AgentRequest } from '@shared/agentControl'
+import { agentChangeView, type AgentDiffLine } from '@shared/agentDiff'
 import type { FlagshipEvent } from '@shared/types'
 import { errMsg } from '../newProjectLogic'
 import { useAgentRequests } from '../useAgentRequests'
 import { useNow } from '../useNow'
 
-/** 逐字段 diff 表（弹窗与时间线卡片共用）：对象 / 字段 / 改前 → 改后；密钥只显示是否设置 */
-export function AgentDiffTable({ ops }: { ops: readonly AgentOp[] }): React.JSX.Element {
+function DiffColumn({ label, lines, side }: { label: string; lines: readonly AgentDiffLine[]; side: 'before' | 'after' }): React.JSX.Element {
   return (
-    <table className="kv-table agent-diff" data-testid="agent-diff">
-      <thead>
-        <tr>
-          <th>对象</th>
-          <th>字段</th>
-          <th>改前</th>
-          <th>改后</th>
-        </tr>
-      </thead>
-      <tbody>
-        {ops.map((op) => (
-          <tr key={`${op.target}.${op.field}`} className={op.warn ? 'agent-diff-warn' : undefined} data-warn={op.warn ? 'true' : undefined}>
-            <td>{op.targetLabel}</td>
-            <td>{op.warn ? '⚠ ' : ''}{op.fieldLabel}</td>
-            <td className="mono agent-diff-before">{formatAgentValue(op.before, op.secret)}</td>
-            <td className="mono agent-diff-after">{formatAgentValue(op.after, op.secret)}</td>
-          </tr>
+    <div className={`agent-diff-col agent-diff-${side}`}>
+      <div className="agent-diff-col-label">{label}</div>
+      <pre className="agent-diff-text">
+        {lines.map((l, i) => (
+          <span key={i} className={l.mark ? `agent-diff-line agent-diff-line-${l.mark}` : 'agent-diff-line'}>
+            {l.text === '' ? ' ' : l.text}
+          </span>
         ))}
-      </tbody>
-    </table>
+      </pre>
+    </div>
+  )
+}
+
+/**
+ * 改动对照（弹窗与时间线卡片共用）：每个改动字段一组，上面「对象 · 字段」，下面左栏改前、右栏改后（等宽）；
+ * 字符串保留换行并做行级差异高亮，对象值按 key 拆开只列有变化的项，没变的 key 折叠成「未变：…」；密钥只显示是否设置。
+ */
+export function AgentDiffView({ ops }: { ops: readonly AgentOp[] }): React.JSX.Element {
+  const { changes, unchanged } = agentChangeView(ops)
+  return (
+    <div className="agent-diff" data-testid="agent-diff">
+      {changes.map((c) => (
+        <div key={c.key} className={`agent-change${c.warn ? ' agent-diff-warn' : ''}`} data-testid="agent-change" data-warn={c.warn ? 'true' : undefined}>
+          <div className="agent-change-title">
+            {c.warn ? '⚠ ' : ''}
+            {c.title}
+          </div>
+          <div className="agent-diff-cols">
+            <DiffColumn label="改前" lines={c.before} side="before" />
+            <DiffColumn label="改后" lines={c.after} side="after" />
+          </div>
+        </div>
+      ))}
+      {unchanged.map((u) => (
+        <div key={`${u.title}-unchanged`} className="hint agent-unchanged" data-testid="agent-unchanged">
+          {u.title} 未变：{u.keys.join('、')}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function InfoRow({ title, children, testId }: { title: string; children: React.ReactNode; testId?: string }): React.JSX.Element {
+  return (
+    <div className="agent-info-row">
+      <span className="agent-info-title">{title}：</span>
+      <span className="agent-info-value" data-testid={testId}>
+        {children}
+      </span>
+    </div>
   )
 }
 
@@ -78,17 +108,18 @@ export function AgentConfirmDialog(): React.JSX.Element | null {
         <h3>
           agent 请求确认 · {req.id} <LevelTag level={req.level} />
         </h3>
-        <dl className="agent-confirm-meta">
-          <dt>调用者</dt>
-          <dd>{req.callerLabel}</dd>
-          <dt>工具</dt>
-          <dd className="mono">{req.tool}</dd>
-          <dt>目标项目</dt>
-          <dd>{req.projectName}</dd>
-          <dt>理由</dt>
-          <dd data-testid="agent-reason">{req.reason}</dd>
-        </dl>
-        <AgentDiffTable ops={req.ops} />
+        <div className="agent-info">
+          <InfoRow title="调用者">{req.callerLabel}</InfoRow>
+          <InfoRow title="工具">
+            <span className="mono">{req.tool}</span>
+          </InfoRow>
+          <InfoRow title="目标项目">{req.projectName}</InfoRow>
+          <InfoRow title="风险级别">{req.level === 'R2' ? 'R2 高风险' : 'R1 本项目、可逆'}</InfoRow>
+          <InfoRow title="理由" testId="agent-reason">
+            {req.reason}
+          </InfoRow>
+        </div>
+        <AgentDiffView ops={req.ops} />
         <p className="hint">
           允许后由 app 执行；执行前会核对「改前」值，目标已被改动时作废。{minutesLeft} 分钟内不处理将自动作废。
           {pending.length > 1 ? ` 之后还有 ${pending.length - 1} 个请求待确认。` : ''}
@@ -137,7 +168,18 @@ export function AgentRequestCard({ event }: { event: FlagshipEvent }): React.JSX
         <span className="mono">{req.tool}</span>
         {req.viaGrant ? <span className="hint">免确认：沿用 {req.viaGrant} 的授权</span> : null}
       </div>
-      <AgentDiffTable ops={req.ops} />
+      <ul className="agent-card-summary" data-testid="agent-card-summary">
+        {req.ops.map((op) => (
+          <li key={`${op.target}.${op.field}`}>
+            {op.warn ? '⚠ ' : ''}
+            {op.targetLabel} · {op.fieldLabel} 已修改
+          </li>
+        ))}
+      </ul>
+      <details className="agent-card-details">
+        <summary>查看改动对照</summary>
+        <AgentDiffView ops={req.ops} />
+      </details>
       <div className="hint">理由：{req.reason}</div>
       {detail ? <div className="hint">{detail}</div> : null}
     </div>
