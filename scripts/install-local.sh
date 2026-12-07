@@ -58,21 +58,23 @@ git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" "$SHA"
 T_PHASE=$SECONDS
 phase_done() { echo "[install] 耗时：$1 $((SECONDS - T_PHASE)) 秒"; T_PHASE=$SECONDS; }
 
+# Volta 不是必需：装了就用 `volta run yarn`（锁定 package.json 里的 node / yarn 版本），没装就直接用 PATH 里的 yarn。
+if command -v volta >/dev/null 2>&1; then YARN="volta run yarn"; else YARN="yarn"; fi
 cd "$WORKTREE"
-volta run yarn install --immutable
+$YARN install --immutable
 phase_done "install"
 if [ -n "${FLAGSHIP_INSTALL_RUN_CHECKS:-}" ]; then
   # 自动更新用：检查不通过就不安装（set -e：任一失败即退出，app 按"构建失败"处理）。
   echo "[install] 运行检查：lint / typecheck / test"
-  volta run yarn lint
-  volta run yarn typecheck
-  volta run yarn test
+  $YARN lint
+  $YARN typecheck
+  $YARN test
   phase_done "检查（lint/typecheck/test）"
 else
   echo "[install] 已由发布脚本验证，跳过重复检查（lint / typecheck / test）"
 fi
 # 正式安装包：appId=com.flagship.app（`yarn dist` 是 dev 构建，带 .dev 后缀，避免与正式版混淆）
-volta run yarn dist:release
+$YARN dist:release
 phase_done "构建与签名（dist:release）"
 
 APP="$(find "$WORKTREE/dist" -maxdepth 2 -name 'Flagship.app' -type d | head -n 1)"

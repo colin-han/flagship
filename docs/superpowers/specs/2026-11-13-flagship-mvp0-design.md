@@ -151,10 +151,10 @@ MVP0 必须跑通的闭环 **[用户定]**：
 {
   "slug": "flagship",
   "name": "Flagship",
-  "repoPath": "/Users/kejinghan/projects/flagship",
+  "repoPath": "~/projects/demo",
   "mainBranch": "develop",         // [用户定] flagship 接管后主工作分支为 develop
   "goal": "<markdown>",
-  "worktreeRoot": "/Users/kejinghan/projects/flagship-worktrees", // 默认 <repo父目录>/<repo名>-worktrees
+  "worktreeRoot": "~/projects/demo-worktrees", // 默认 <repo父目录>/<repo名>-worktrees
   "sessions": [
     { "role": "triage",    "model": "haiku",  "cwd": "repo" },
     { "role": "architect", "model": "opus",   "cwd": "worktree" },
