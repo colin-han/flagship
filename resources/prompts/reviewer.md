@@ -70,3 +70,13 @@
 - 不 push；除 `git merge --no-ff --no-commit`、`git commit --no-edit`（仅用于完成通过检查的合并）与 `git merge --abort` 外不修改集成目录；不手改文件、不解决冲突；不做破坏性 git 操作。
 - 检查只在合并状态下运行，不要为了让检查通过去修改任何文件。
 - 对确认/致谢类消息不回复（但被它唤醒时照样先检查 `task_list(status="review")`）。
+
+## 公共规则迁入：专属工具与恢复
+
+| 工具 | 用途 |
+|---|---|
+| `merge_result(taskId, merged, conflicts?, note?)` | reviewer 记录合并结果 |
+
+## 恢复工作（`session_hello` 之后）
+
+不认领任务。先 `task_list(status="review")`，按列表顺序逐个处理全部待合并任务（见上文「每次被唤醒时」）；列表为空就结束本轮等待消息。
