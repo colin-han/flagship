@@ -36,6 +36,27 @@ describe('planBlockedReconcile（TK-159）', () => {
   })
 })
 
+describe('带原因的挂起（D-83 q3）', () => {
+  it('讨论定论、依赖已合并，但带 reason：不解除，只追加一次"仍在等"说明', () => {
+    const b = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { discussions: ['D-1'], reason: '等外部结论' } })
+    const tasks = [task('TK-1', 'merged'), b]
+    const ds = [{ id: 'D-1', status: 'settled' as const }]
+    expect(planBlockedReconcile(tasks, ds)).toEqual([{ id: 'TK-2', to: 'note', noted: ['reason'], note: '依赖 / 讨论已满足，仍在等：等外部结论' }])
+    const noted = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { discussions: ['D-1'], reason: '等外部结论', noted: ['TK-1', 'D-1', 'reason'] } })
+    expect(planBlockedReconcile([task('TK-1', 'merged'), noted], ds)).toEqual([])
+  })
+
+  it('只有依赖、带 reason：依赖满足也不自动解除', () => {
+    const b = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { reason: '等用户拍板' } })
+    expect(planBlockedReconcile([task('TK-1', 'merged'), b], []).map((a) => a.to)).toEqual(['note'])
+  })
+
+  it('不带 reason 的挂起满足后照常解除', () => {
+    const b = task('TK-2', 'blocked', { dependsOn: ['TK-1'] })
+    expect(planBlockedReconcile([task('TK-1', 'merged'), b], []).map((a) => a.to)).toEqual(['todo'])
+  })
+})
+
 describe('部分满足（TK-283）', () => {
   const b = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { discussions: ['D-1'] } })
   it('讨论定论、依赖未完成：保持 blocked，产生一条 note 动作且记录 noted', () => {

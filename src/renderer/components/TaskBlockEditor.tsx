@@ -38,7 +38,8 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
   if (t.status === 'blocked') {
     const w = waitingFor(t)
     const st = waitingStatus(t, allTasks, allDiscussions)
-    const auto = w.tasks.length > 0 || w.discussions.length > 0
+    // 带原因的挂起（D-83 q3）条件满足也不自动解除，需手动解除
+    const auto = (w.tasks.length > 0 || w.discussions.length > 0) && !w.reason
     return (
       <div className="task-block" data-testid="task-block">
         <div className="field-label">挂起</div>
@@ -63,7 +64,7 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
           })}
           {w.reason ? <div>原因：{w.reason}</div> : null}
         </div>
-        <div className="hint">{auto ? '全部条件满足后会自动解除挂起并回到待认领。' : '只有原因、没有可检查的条件：不会自动解除，需要手动解除。'}</div>
+        <div className="hint">{auto ? '全部条件满足后会自动解除挂起并回到待认领。' : '带原因的挂起不会自动解除（条件满足后也需手动解除）。'}</div>
         <div className="row actions">
           <button type="button" className="btn small" disabled={busy} onClick={() => run(null)} data-testid="unblock">
             解除挂起
