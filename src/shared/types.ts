@@ -201,6 +201,8 @@ export interface Task {
   /** app 派单的时间（ISO）；worker 用 task_claim 确认后写 confirmedAt，2 分钟内没确认 / 没动静则收回 */
   dispatchedAt?: string
   confirmedAt?: string
+  /** architect 自己执行（D-79，task_create selfAssign）：创建即 in_progress、负责人是 architect，不进派单；任务一旦被释放 / 挂起 / 收回（回到 todo）标记即清除，按普通任务处理 */
+  selfAssigned?: boolean
   /** 上一位负责人与释放时间：被释放 / 收回的任务优先派回原负责人，等待 15 分钟（D-32） */
   lastAssignee?: string
   unassignedAt?: string

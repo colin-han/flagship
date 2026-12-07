@@ -17,7 +17,7 @@ import type { AgentsFeed, AgentsResult } from './agentsPoller'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 import type { StartupMarks } from '../startupLog'
-import { isWorker } from '../../shared/roles'
+import { isMonitor, isWorker } from '../../shared/roles'
 
 export interface SessionRecord {
   sessionId?: string
@@ -32,6 +32,8 @@ export interface SessionRecord {
   freshOnNextStart?: boolean
   /** 会话的“静止原因”（TK-227）：dormant = 空闲休眠 / 被守护进程回收；stopped = 用户手动停止 / 被禁用下线。app 重启对账时据此保持原状、不拉起；成功启动或关联存活会话后清除 */
   restState?: 'dormant' | 'stopped'
+  /** 上次启动时做过自检的模型 / Model Provider（`<model>|<provider>`，D-82 q1）：Monitor 只在它变化后的第一次启动才要求自检 */
+  selfCheckKey?: string
 }
 
 export interface SessionHistoryEntry {
@@ -67,7 +69,7 @@ export interface SessionManagerDeps {
   /** 当前提示词文件的版本（内容哈希）；缺省时不做提示词版本检测 */
   promptVersionFor?: (role: string) => Promise<string | undefined>
   /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
-  initialPromptFor: (role: string, opts: { resumed: boolean }) => string
+  initialPromptFor: (role: string, opts: { resumed: boolean; selfCheck?: boolean; monitor?: boolean }) => string
   pollMs?: number
   /** 等待用（验证启动结果）；缺省 setTimeout。测试可注入 */
   sleep?: (ms: number) => Promise<void>
@@ -700,7 +702,8 @@ export class SessionManager extends EventEmitter {
    */
   private async doStart(role: string, force: boolean, fresh = false): Promise<void> {
     const cfg = this.configOf(role)
-    let startFresh = fresh || cfg.role === 'triage'
+    // triage 与 Monitor 的任何启动都是新会话（D-82 q2：Monitor 每批开新会话，跨批状态只靠 memory）
+    let startFresh = fresh || cfg.role === 'triage' || isMonitor(cfg)
     const rt = this.runtimeOf(role)
     const name = rt.name
     if (!force && (rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting' || rt.status === 'starting')) return
@@ -769,6 +772,7 @@ export class SessionManager extends EventEmitter {
       }
       rt.cwd = resolved.dir
 
+      const selfCheckKey = `${eff.model}|${eff.modelProvider}`
       const token = this.records[name]?.token ?? randomBytes(32).toString('hex')
       const rec = await this.updateRecord(name, (prev) => {
         const next = { ...prev, cwd: resolved.dir, token: prev?.token ?? token }
@@ -783,7 +787,7 @@ export class SessionManager extends EventEmitter {
         mcpConfigPath,
         promptFile: this.deps.promptFileFor(role),
         profile,
-        initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined }),
+        initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined, selfCheck: rec.selfCheckKey !== selfCheckKey, monitor: isMonitor(cfg) }),
         ...(rec.sessionId !== undefined ? { resumeSessionId: rec.sessionId } : {}),
         sessionEnv: this.deps.sessionEnv,
         followUserStatusLine: this.deps.followUserStatusLine?.() === true,
@@ -797,7 +801,7 @@ export class SessionManager extends EventEmitter {
       rt.bgId = bgId
       rt.promptStale = undefined
       await this.updateRecord(name, (prev) => {
-        const next = { ...(prev as SessionRecord), bgId, ...(promptVersion ? { promptVersion } : {}) }
+        const next = { ...(prev as SessionRecord), bgId, selfCheckKey, ...(promptVersion ? { promptVersion } : {}) }
         if (startFresh) delete next.freshOnNextStart // 已以新会话启动：标记完成使命（TK-218）
         delete next.restState // 已启动：不再是休眠 / 手动停止状态（TK-227）
         return next

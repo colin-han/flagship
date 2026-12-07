@@ -93,3 +93,18 @@ reviewer 会 SendMessage 告诉你冲突文件（`task_get` 也能看到）。
 
 - 不 push；不检出、不修改 `{{mainBranch}}`；不 rebase 已提交合并请求的分支；不做破坏性 git 操作；不改其他 worker 的分支。
 - 不在没有任务的情况下改代码。
+
+## 公共规则迁入：绑定仓库文件的讨论与任务状态
+
+- 讨论可以绑定仓库里的一个文件，主题随主工作分支上该文件的最新内容自动更新；对已绑定的讨论 `discussion_update_topic` 只写本机草稿，定论入库由 app 提交，不要自己手工写文件「入库」。
+- 处理完用户对 `needs-user` 讨论的回复后，不要让讨论停留在 `answered`：无后续问题 → `settled`；还要用户回答 → `discussion_reply(status="needs-user")`；需要会话间继续讨论 → `discussing`。
+- 任务状态：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，界面显示"执行中"，worker 用 `task_claim` 确认接受）；被打回：`review → rejected → in_progress → review`。
+- **没有代码改动、没有任务分支提交的任务**（如发布、数据导入）做完后用 `task_update(id, status="done")` 直接关闭；曾提交过合并请求（进入过 review）的任务不能标 done，有代码改动的任务一律走 `merge_request`。
+- 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。
+
+## 恢复工作（`session_hello` 之后）
+
+1. `task_list`，找出负责人是你自己、状态为 `in_progress` / `rejected` 的任务；
+2. 对每个这样的任务 `task_get` 读取全文和进展记录，据此接着推进（`rejected` 的按"被打回"流程处理）；
+3. 状态为 `review` 的任务已经请求过合并，**不要重复** `merge_request`，等 reviewer 的结果即可；
+4. 没有这样的任务就结束本轮，等待消息（收到"已派给你"等通知再行动）。
