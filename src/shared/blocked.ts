@@ -51,6 +51,9 @@ export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'>, max = 40,
   return parts.join('；')
 }
 
+/** 带原因的挂起在依赖 / 讨论都满足后，"仍在等原因"的说明只追加一次；记在 blockedOn.noted 里的记号（D-83 q3）。 */
+export const REASON_NOTED = 'reason'
+
 export interface BlockedAction {
   id: string
   to: 'blocked' | 'todo' | 'note'
@@ -64,6 +67,7 @@ export interface BlockedAction {
  * 自动挂起 / 解除的计划（纯函数）：
  * - todo 且 dependsOn 中有未完成（非 cancelled）的任务 → 自动挂起；
  * - blocked 且有可检查条件（dependsOn 或讨论）、全部满足（依赖都已 merged / released / done，关联讨论都已 settled）→ 解除回 todo；
+ *   但带了 reason 的挂起（D-83 q3）条件满足也不解除，只追加一次"仍在等：<reason>"，需人工 task_update(status="todo") 解除；
  * - 没有任何等待条件的（如 dependsOn 被清空）→ 解除；只有 reason 的不自动解除；依赖被取消（cancelled）的不自动解除，交 task-manager 上报 architect 裁决。
  */
 export function planBlockedReconcile(tasks: readonly Task[], discussions: readonly Pick<Discussion, 'id' | 'status'>[]): BlockedAction[] {
@@ -94,6 +98,11 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
         const verb = (id: string): string => (id.startsWith('D-') ? '已定论' : byId.get(id)?.status === 'merged' ? '已合并' : '已完成')
         out.push({ id: t.id, to: 'note', noted: fresh, note: `${fresh.map((id) => `${id} ${verb(id)}`).join('；')}；仍在等 ${still.join('、')}` })
       }
+      continue
+    }
+    if (w.reason) {
+      // 带原因的挂起：依赖 / 讨论都已满足，但原因表示还在等其他条件，不自动解除，只提示一次
+      if (!(t.blockedOn?.noted ?? []).includes(REASON_NOTED)) out.push({ id: t.id, to: 'note', noted: [REASON_NOTED], note: `依赖 / 讨论已满足，仍在等：${w.reason}` })
       continue
     }
     const done = w.tasks.map((id) => `${id} 已${byId.get(id)?.status === 'merged' ? '合并' : '完成'}`)

@@ -201,7 +201,7 @@ architect 自己要执行的事（发布、文档、配置类）不该被派给 
 
 ## 5. 保留不变的规则
 
-- 依赖（`dependsOn`）与挂起（blocked）。
+- 依赖（`dependsOn`）与挂起（blocked）。挂起**带了 `reason`**（D-83 q3）时，即使依赖都已合并、关联讨论都已定论，也不自动解除：只追加一次"依赖 / 讨论已满足，仍在等：<reason>"，需人工 `task_update(status="todo")` 解除；不带 `reason` 的挂起（如只由 `dependsOn` 自动挂起的任务）照旧满足即解除。
 - 暂停（`notBefore`）。
 - **执行时段（`schedule`）**：保留，用于需要在指定时段执行的任务，例如 elm-query 的性能测试要放在夜间跑，那时采集的数据比较稳定。
 - 阶段：未来阶段不派，P0 例外。
