@@ -62,6 +62,44 @@ export function envKeysFor(role: string, modelProviders: Record<string, string>)
 
 type Template = 'triage' | 'architect' | 'worker' | 'monitor' | 'reviewer' | 'task-manager'
 
+const TEMPLATE_KINDS: readonly Template[] = ['triage', 'architect', 'worker', 'monitor', 'reviewer', 'task-manager']
+const SECTION_OPEN_RE = /^<!--\s*(roles|not-roles):\s*([^>]*?)\s*-->$/
+const SECTION_CLOSE_RE = /^<!--\s*\/(roles|not-roles)\s*-->$/
+
+/**
+ * 条件段落（D-82 q3）：模板里单独成行的 `<!-- roles: a,b -->` … `<!-- /roles -->` 只对列出的角色模板保留，
+ * `<!-- not-roles: a -->` … `<!-- /not-roles -->` 对列出的角色去掉；标记行本身一律去掉。
+ * 角色名是模板种类（triage / architect / worker / monitor / reviewer / task-manager），不是会话名。
+ * 嵌套、未闭合、多余的闭合标记、不认识的角色名都抛错。
+ */
+export function applyRoleSections(text: string, kind: Template): string {
+  const out: string[] = []
+  let open: { tag: string; keep: boolean; line: number } | undefined
+  const lines = text.split('\n')
+  lines.forEach((raw, idx) => {
+    const line = raw.trim()
+    const o = SECTION_OPEN_RE.exec(line)
+    if (o) {
+      if (open) throw new Error(`提示词模板第 ${idx + 1} 行：条件段落不能嵌套（第 ${open.line} 行的 ${open.tag} 还没闭合）`)
+      const names = o[2].split(',').map((n) => n.trim())
+      const bad = names.filter((n) => !TEMPLATE_KINDS.includes(n as Template))
+      if (names.length === 0 || bad.length > 0) throw new Error(`提示词模板第 ${idx + 1} 行：不认识的角色名 ${bad.join('、') || '（空）'}（可用：${TEMPLATE_KINDS.join(' / ')}）`)
+      const listed = names.includes(kind)
+      open = { tag: o[1], keep: o[1] === 'roles' ? listed : !listed, line: idx + 1 }
+      return
+    }
+    const c = SECTION_CLOSE_RE.exec(line)
+    if (c) {
+      if (!open || open.tag !== c[1]) throw new Error(`提示词模板第 ${idx + 1} 行：多余或不匹配的闭合标记 ${line}`)
+      open = undefined
+      return
+    }
+    if (!open || open.keep) out.push(raw)
+  })
+  if (open) throw new Error(`提示词模板第 ${open.line} 行：条件段落 ${open.tag} 没有闭合`)
+  return out.join('\n')
+}
+
 const TEMPLATES: Record<Template, string> = {
   triage: triageTpl,
   architect: architectTpl,
@@ -88,7 +126,8 @@ function neutralize(v: string): string {
 
 /** common.md + 角色模板（worker-N 共用 worker.md），替换全部占位符；有未知/残留占位符时抛错。 */
 export function renderPrompt(role: string, vars: PromptVars): string {
-  const tpl = `${commonTpl.trimEnd()}\n\n${TEMPLATES[templateOf(role, vars)].trim()}\n`
+  const kind = templateOf(role, vars)
+  const tpl = applyRoleSections(`${commonTpl.trimEnd()}\n\n${TEMPLATES[kind].trim()}\n`, kind)
   const sessionName = vars.sessionNames[role]
   if (!sessionName) throw new Error(`sessionNames 中缺少角色 ${role} 的会话名`)
   const values: Record<string, string> = {
