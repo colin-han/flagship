@@ -56,7 +56,7 @@ let delivered: Array<{ role: string; key: string; text: string }>
 let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let deferred: Array<{ taskId: string; reason: string; detail?: string }>
-let batchCalls: unknown[][]
+let stressCalls: unknown[][]
 let wakes: string[][]
 let renames: Array<[string, string]>
 let disables: string[]
@@ -120,7 +120,7 @@ beforeEach(async () => {
   triageNotices = []
   profileSets = []
   deferred = []
-  batchCalls = []
+  stressCalls = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -141,16 +141,16 @@ beforeEach(async () => {
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
         deferMerge: (taskId, reason, detail) => void deferred.push({ taskId, reason, ...(detail ? { detail } : {}) }),
-        mergeBatch: {
-          begin: async (ids, actor) => {
-            batchCalls.push(['begin', ids, actor])
-            return '已开始批量合并 B-1'
+        stress: {
+          start: async (actor) => {
+            stressCalls.push(['start', actor])
+            return '已开始压力段 #1'
           },
-          end: async (input, actor) => {
-            batchCalls.push(['end', input, actor])
+          finish: async (input, actor) => {
+            stressCalls.push(['finish', input, actor])
             return '已记录'
           },
-          status: async () => '没有进行中的批量合并'
+          status: async () => '没有正在跑的压力段'
         },
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
@@ -714,22 +714,37 @@ describe('mcp server', () => {
     expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
   })
 
-  it('merge_batch（TK-438）：仅 reviewer；begin / end / status 转给 mergeBatch；end 必须给 result', async () => {
+  it('stress_run（TK-438）：仅 reviewer；start / finish / status 转给 stress；finish 必须给 passed', async () => {
     const w = await connect('p-worker')
-    const denied = await call(w, 'merge_batch', { action: 'status' })
+    const denied = await call(w, 'stress_run', { action: 'status' })
     expect(denied.isError).toBe(true)
     expect(denied.content[0].text).toContain('只有 reviewer')
     const r = await connect('p-reviewer')
-    expect((await call(r, 'merge_batch', { action: 'status' })).content[0].text).toBe('没有进行中的批量合并')
-    expect((await call(r, 'merge_batch', { action: 'begin', taskIds: ['TK-1', 'TK-2'] })).content[0].text).toContain('B-1')
-    const noResult = await call(r, 'merge_batch', { action: 'end' })
-    expect(noResult.isError).toBe(true)
-    expect(noResult.content[0].text).toContain('必须给 result')
-    await call(r, 'merge_batch', { action: 'end', result: 'failed', failedTests: ['smoke › 主窗口'], suspects: ['TK-2'] })
-    expect(batchCalls).toEqual([
-      ['begin', ['TK-1', 'TK-2'], 'p-reviewer'],
-      ['end', { result: 'failed', failedTests: ['smoke › 主窗口'], suspects: ['TK-2'] }, 'p-reviewer']
+    expect((await call(r, 'stress_run', { action: 'status' })).content[0].text).toBe('没有正在跑的压力段')
+    expect((await call(r, 'stress_run', { action: 'start' })).content[0].text).toContain('#1')
+    const noPassed = await call(r, 'stress_run', { action: 'finish' })
+    expect(noPassed.isError).toBe(true)
+    expect(noPassed.content[0].text).toContain('必须给 passed')
+    await call(r, 'stress_run', { action: 'finish', passed: false, failedTests: ['smoke › 主窗口'], screenshots: ['/repo/test-results/a.png'] })
+    expect(stressCalls).toEqual([
+      ['start', 'p-reviewer'],
+      ['finish', { passed: false, failedTests: ['smoke › 主窗口'], screenshots: ['/repo/test-results/a.png'] }, 'p-reviewer']
     ])
+  })
+
+  it('stressCheck（TK-438）：只有 architect / task-manager 能设置；task_get 显示', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'task_create', { title: '改界面', body: 'x', priority: 'P1', level: 3, stressCheck: true })
+    expect(denied.isError).toBe(true)
+    const a = await connect('p-architect')
+    const r = await call(a, 'task_create', { title: '改界面', body: 'x', priority: 'P1', level: 3, stressCheck: true })
+    expect(r.isError).toBeFalsy()
+    const id = /TK-\d+/.exec(r.content[0].text)?.[0] as string
+    expect((await board.getTask(id)).stressCheck).toBe(true)
+    const wu = await call(w, 'task_update', { id, stressCheck: false })
+    expect(wu.isError).toBe(true)
+    expect((await call(a, 'task_update', { id, stressCheck: false })).isError).toBeFalsy()
+    expect((await board.getTask(id)).stressCheck).toBeFalsy()
   })
 
   it('task_create selfAssign（D-79）：仅 architect；创建即 in_progress、负责人是 architect、返回分支名；其他角色报错', async () => {

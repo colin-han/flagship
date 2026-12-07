@@ -818,19 +818,19 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toMatch(/TK-9.*31 分钟.*yarn test/)
   })
 
-  it('批量合并（TK-438）：集成目录干净也显示整批；当前任务是第一个仍在 review 的；阈值按任务数放宽；批次结束后清除', async () => {
-    const batch = { v: { taskIds: ['TK-8', 'TK-9', 'TK-10'], startedAt: T0 } as { taskIds: string[]; startedAt: number } | undefined }
-    const x = mh({ activeBatch: () => Promise.resolve(batch.v), tasks: () => Promise.resolve([{ id: 'TK-8', status: 'merged' } as Task, reviewTask, { id: 'TK-10', status: 'review' } as Task]) })
+  it('压力段（TK-438）：集成目录干净也显示覆盖的任务；超过阈值提示压力段长时间未完成；跑完后清除', async () => {
+    const stress = { v: { taskIds: ['TK-8', 'TK-9', 'TK-10'], startedAt: T0 } as { taskIds: string[]; startedAt: number } | undefined }
+    const x = mh({ activeStress: () => Promise.resolve(stress.v), tasks: () => Promise.resolve([]) })
     x.h.state.dirty = false
-    x.h.clock.t = T0 + 40 * MIN
+    x.h.clock.t = T0 + 20 * MIN
     await x.h.wd.tick()
-    expect(x.merging.at(-1)?.info).toEqual({ taskId: 'TK-9', taskIds: ['TK-8', 'TK-9', 'TK-10'], minutes: 40 })
-    expect(x.h.reports).toEqual([]) // 3 个任务 × 30 分钟才算久
-    x.h.clock.t = T0 + 91 * MIN
+    expect(x.merging.at(-1)?.info).toEqual({ kind: 'stress', taskId: 'TK-8', taskIds: ['TK-8', 'TK-9', 'TK-10'], minutes: 20 })
+    expect(x.h.reports).toEqual([])
+    x.h.clock.t = T0 + 31 * MIN
     await x.h.wd.tick()
-    expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toContain('批量合并（TK-8、TK-9、TK-10）已进行 91 分钟')
-    batch.v = undefined
-    x.h.clock.t = T0 + 92 * MIN
+    expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toContain('压力段（覆盖 TK-8、TK-9、TK-10）已进行 31 分钟')
+    stress.v = undefined
+    x.h.clock.t = T0 + 32 * MIN
     await x.h.wd.tick()
     expect(x.merging.at(-1)?.info).toBeUndefined()
   })

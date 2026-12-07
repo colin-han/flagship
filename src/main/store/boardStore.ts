@@ -1,7 +1,6 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
-  BatchFixInfo,
   Discussion,
   DiscussionStatus,
   Phase,
@@ -10,6 +9,8 @@ import type {
   Task,
   TaskComment,
   Rejection,
+  StressFixInfo,
+  StressPendingInfo,
   TaskSchedule,
   TaskStatus
 } from '../../shared/types'
@@ -772,8 +773,10 @@ export class BoardStore {
     phase?: string
     /** architect 自己执行（D-79）：创建即 in_progress、负责人为 createdBy，不经过派单 */
     selfAssign?: boolean
-    /** 批量合并的 e2e 修复任务标记（TK-438，仅 app 创建） */
-    batchFix?: BatchFixInfo
+    /** 需要压力段（TK-438） */
+    stressCheck?: boolean
+    /** 压力段修复任务标记（TK-438，仅 app 创建） */
+    stressFix?: StressFixInfo
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -793,7 +796,8 @@ export class BoardStore {
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
         ...(phase ? { phase } : {}),
         ...(input.selfAssign ? { status: 'in_progress' as const, assignee: input.createdBy, selfAssigned: true } : {}),
-        ...(input.batchFix ? { batchFix: input.batchFix } : {}),
+        ...(input.stressCheck ? { stressCheck: true } : {}),
+        ...(input.stressFix ? { stressFix: input.stressFix } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`
@@ -977,6 +981,10 @@ export class BoardStore {
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
+      /** 需要压力段（TK-438）：true / false 设置 */
+      stressCheck?: boolean
+      /** 待跑压力段（TK-438，仅 app）：设置；null 清除 */
+      stressPending?: StressPendingInfo | null
     }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
@@ -1083,6 +1091,16 @@ export class BoardStore {
           trace.push(`执行时段 ${show(fromSchedule)} → ${show(next)}`)
         }
       }
+      const stressFlagChanged = patch.stressCheck !== undefined && patch.stressCheck !== (doc.stressCheck === true)
+      if (stressFlagChanged) {
+        if (patch.stressCheck) doc.stressCheck = true
+        else delete doc.stressCheck
+        trace.push(patch.stressCheck ? '标记为需要压力段' : '取消「需要压力段」标记')
+      }
+      if (patch.stressPending !== undefined) {
+        if (patch.stressPending) doc.stressPending = patch.stressPending
+        else delete doc.stressPending
+      }
       if (patch.dependsOn !== undefined) {
         const fromDeps = doc.dependsOn ?? []
         const next = validateDependsOn(id, patch.dependsOn, await this.listTasks())
@@ -1117,6 +1135,8 @@ export class BoardStore {
       if (patch.dependsOn !== undefined && trace.some((l) => l.startsWith('依赖 '))) parts.push('修改依赖')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
+      if (stressFlagChanged) parts.push('修改压力段标记')
+      if (patch.stressPending !== undefined) parts.push(patch.stressPending ? '进入待跑压力段' : '移出待跑压力段')
       await this.events.append({
         actor,
         kind: 'task_updated',

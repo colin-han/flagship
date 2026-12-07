@@ -18,15 +18,20 @@ interface MergeChecks {
     when: string[]      // glob（相对仓库根目录），至少一条
     commands: string[]  // 这一档的命令；空 = 这一档不跑检查，直接合并
   }[]
-  /** 补充说明（markdown，如 e2e 的触发条件） */
+  /** 压力段（D-89 / TK-438）：只在任务标记了 stressCheck 时需要，且合并时不跑，见 §6 */
+  stress?: { commands: string[] }
+  /** 补充说明（markdown） */
   notes?: string
 }
 ```
+
+上面的 `commands` / `tiers` 是**轻量段**：每次合并都跑。
 
 - **选档规则**：用 `git diff --name-only <主工作分支>...<任务分支>` 列出改动的文件；按 `tiers` 的顺序逐个看，第一个「改动文件**全部**命中它的某条 glob」的档生效，都不命中用默认档 `commands`。glob 里 `*` 匹配不含 `/` 的任意字符，`**` 匹配任意多层目录（如 `docs/**`、`**/*.md`）。分档用来替代以前写死在 reviewer 模板里的「只改文档时只跑 X」。
 - **校验**（`src/shared/mergeChecks.ts` 的 `normalizeMergeChecks`，界面、IPC、存储、agent 工具共用同一套）：
   - 命令和 glob 都必须是单行、非空字符串，逐项 trim；
   - 上限：默认档与每个分档各最多 20 条命令，每条命令 ≤500 字符；最多 10 个分档，每个分档最多 20 条 glob，每条 ≤200 字符；档名 ≤40 字符；`notes` ≤4000 字符；
+  - 压力段的命令同样最多 20 条、每条 ≤500 字符；空的压力段会被省略；
   - 不允许出现未知字段；空的 `tiers` 和空白的 `notes` 会被省略。
 - **没设置**（字段缺省）：提示词里给回退说明（见 §3）。
 
@@ -53,3 +58,18 @@ interface MergeChecks {
 - `flagship_project_update(mergeChecks=…)`：`null` = 清除。这些命令会被 reviewer 执行，所以和 `worktreeSetup` 一样按 **R2**（逐次确认、「30 分钟免确认」无效），确认弹窗里这一项标红。参数不合法直接报错，不进入确认。
 - `flagship_project_create(mergeChecks=…)`：新项目的初始配置，确认弹窗里多一行标红的「合并前检查（会执行命令）」。
 - 详见 [agent-control.md](agent-control.md)。
+
+## 6. 压力段（D-89 / TK-438）
+
+耗时长、和单个任务关系不大的检查（如端到端测试）不放进轻量段逐个跑，而是作为**压力段**在合并后集中补跑。
+
+- **是否需要**：只看任务上的 `stressCheck` 标记（`task_create` / `task_update` 的参数，仅 architect / task-manager 可设；用户可在任务详情「派单要求」里勾选）。源码与默认配置里**没有**按改动路径自动判断的规则：哪些任务需要压力段属于项目约定，由 architect 记在项目 memory 里，据此建任务时打标记。压力段的分段变了，architect 通知 reviewer 记进它的 memory。
+- **合并时不跑**：reviewer 只跑轻量段。任务合并（`merge_result merged=true`）后，标记了 `stressCheck` 且项目声明了压力段命令时，app 在任务上记 `stressPending`（含合并提交），即进入**待跑清单**。没声明压力段的项目不记。
+- **空闲补跑**：没有 `review` 任务、没有正在跑的压力段、清单不为空时，app 向 reviewer 注入「压力段待跑」（休眠先唤醒；同一批只通知一次，30 分钟后仍没开始再提醒）。reviewer 在主工作分支顶端用 `stress_run(action="start")` 开始（覆盖当前全部待跑项）→ 按顺序跑压力段命令 → `stress_run(action="finish", passed, failedTests?, output?, screenshots?, note?)`。跑的过程中又来了合并请求，reviewer 先合并。
+- **结果**：通过 → 清掉覆盖的待跑项。失败 → **不打回、不回滚**，同样清掉覆盖项；新出现的失败用例由 app 建一个 P0、2 级的修复任务（正文含失败用例、截图、输出末尾、覆盖的任务；本身也标记 `stressCheck`，合并后再补跑一次验证）；已在未完成修复任务里的用例算已知失败，只在那个任务上追加进展。每次开始 / 结束都写一条 `stress_check` 时间线事件（覆盖的任务、结果、耗时）。
+- **重启恢复**：正在跑的那一次存在项目数据目录 `stress-run.json`；reviewer 重启后 `stress_run(action="status")` 可查，重新 `start` 沿用编号。
+- **门槛**：待跑清单不为空，或有未收尾的修复任务时，压力段「未清零」：
+  - **发布**：app 在 git common dir 写 `flagship-stress-pending`（每行一项），`scripts/release.sh` 看到就拒绝发布（确需发布用 `--allow-stress-pending`）；界面一键发布在弹确认框前就拦下并说明原因。清零后 app 删除该文件。
+  - **阶段**：阶段完成检测与 autoAdvance 不触发，`phase_update(status="done")` 被拒绝；路线图上进行中的阶段显示「压力段未清零」。
+- **界面**：左栏 reviewer 行显示「压力段：覆盖 TK-a +N（已 n 分钟）」；巡检超过合并超时阈值提示「压力段长时间未完成」。
+- **代码**：`src/shared/stress.ts`（门槛判定，主进程与界面共用）、`src/main/project/stressRuns.ts`（`StressService`）、`src/main/mcp/tools.ts`（`stress_run`、`stressCheck`）、`scripts/release.sh`。

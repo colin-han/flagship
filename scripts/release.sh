@@ -5,11 +5,11 @@
 #   - 安装包签名见 scripts/sign-mac.sh：没有签名证书时自动回退 ad-hoc 并提示，不会失败；
 #   - 没装 Volta 时检查命令改用 PATH 里的 yarn。
 # 发布：从 main 建发布分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布分支并打本地 tag。
-# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--allow-e2e-broken] [--remote <名>]...     （默认 patch）
+# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--allow-stress-pending] [--remote <名>]...     （默认 patch）
 #
-# e2e 修复任务未完成时拒绝发布（D-89 / TK-438）：批量合并的 e2e 失败不打回，由 app 建 P0 修复任务，并在 <git 公共目录>/flagship-e2e-broken
-#   写入未完成的修复任务（每行：任务号<TAB>标题<TAB>失败用例）；修复任务结束后 app 删除它。文件存在时本脚本在动任何东西之前报错退出（含 --dry-run），
-#   --allow-e2e-broken 显式跳过（只输出警告）。
+# 压力段未清零时拒绝发布（D-89 / TK-438）：reviewer 合并时只跑轻量段，需要压力段的任务合并后进入待跑清单、空闲时补跑，失败由 app 建修复任务。
+#   有待跑项或未完成的压力段修复任务时，app 在 <git 公共目录>/flagship-stress-pending 写入清单（每行：pending|fix<TAB>任务号<TAB>说明），清零后删除。
+#   文件存在时本脚本在动任何东西之前报错退出（含 --dry-run）；--allow-stress-pending 显式跳过（只输出警告）。
 #
 # 远端同步与版本号（TK-346）：推送前远端可能已有别处发布的 main / tag（D-58），所以发布前先
 #   1. `git fetch --no-tags <远端>` 拉取全部目标远端的分支，并用 `git ls-remote --tags` 读远端 tag 名（不写入本地：本地与远端同名但指向不同的旧 tag 会让 fetch --tags 被拒）（即会推送的远端：--remote 指定的或 git remote 列出的全部；--no-push 时不涉及远端，跳过本步）；
@@ -60,14 +60,14 @@ PUSH=1
 REMOTE_ARGS=()
 BUMP=""
 DRY_RUN=0
-ALLOW_E2E_BROKEN=0
+ALLOW_STRESS_PENDING=0
 while [ $# -gt 0 ]; do
   arg="$1"; shift
   case "$arg" in
     --no-sync-develop) SYNC_DEVELOP=0 ;;
     --no-push) PUSH=0 ;;
     --dry-run) DRY_RUN=1 ;;
-    --allow-e2e-broken) ALLOW_E2E_BROKEN=1 ;;
+    --allow-stress-pending) ALLOW_STRESS_PENDING=1 ;;
     --remote)
       [ $# -gt 0 ] || { echo "[release] 错误：--remote 需要远端名" >&2; exit 1; }
       REMOTE_ARGS+=("$1"); shift ;;
@@ -104,16 +104,16 @@ $YARN_CMD build"
 CHECKS="${RELEASE_CHECK_COMMANDS:-$DEFAULT_CHECKS}"
 
 # --- 1. 前置校验（全部在动任何东西之前，快速失败） ---
-# 有未完成的 e2e 修复任务（app 写的标记，TK-438）时拒绝发布：批量合并的 e2e 失败没有打回，界面问题可能还在 develop 上
-E2E_BROKEN_FILE="$(g rev-parse --path-format=absolute --git-common-dir)/flagship-e2e-broken"
-if [ -f "$E2E_BROKEN_FILE" ]; then
-  if [ "$ALLOW_E2E_BROKEN" = 1 ]; then
-    echo "[release] 警告：有未完成的 e2e 修复任务（--allow-e2e-broken 已跳过拦截）：" >&2
-    sed 's/^/[release]   /' "$E2E_BROKEN_FILE" >&2
+# 压力段未清零（app 写的标记，TK-438）时拒绝发布：有已合并但还没跑压力段的任务，或压力段失败还没修好
+STRESS_FILE="$(g rev-parse --path-format=absolute --git-common-dir)/flagship-stress-pending"
+if [ -f "$STRESS_FILE" ]; then
+  if [ "$ALLOW_STRESS_PENDING" = 1 ]; then
+    echo "[release] 警告：压力段未清零（--allow-stress-pending 已跳过拦截）：" >&2
+    sed 's/^/[release]   /' "$STRESS_FILE" >&2
   else
-    echo "[release] 未完成的 e2e 修复任务：" >&2
-    sed 's/^/[release]   /' "$E2E_BROKEN_FILE" >&2
-    die "有未完成的 e2e 修复任务（$(cut -f1 "$E2E_BROKEN_FILE" | tr '\n' ' ' | sed 's/ *$//')），批量合并的 e2e 失败还没修好，已拒绝发布；修复任务合并后再发布，确需发布用 --allow-e2e-broken"
+    echo "[release] 压力段未清零：" >&2
+    sed 's/^/[release]   /' "$STRESS_FILE" >&2
+    die "压力段未清零（$(cut -f2 "$STRESS_FILE" | tr '\n' ' ' | sed 's/ *$//')）：待跑的压力段跑完、修复任务合并后再发布；确需发布用 --allow-stress-pending"
   fi
 fi
 g rev-parse --verify --quiet "refs/heads/main" >/dev/null || die "仓库中不存在 main 分支"

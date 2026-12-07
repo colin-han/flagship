@@ -99,8 +99,8 @@ export interface WatchdogDeps {
   discussions?: (slug: string) => Promise<Discussion[]>
   /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
-  /** 进行中的批量合并（D-89 / TK-438）：整批任务与开始时间（毫秒）；没有返回 undefined */
-  activeBatch?: (slug: string) => Promise<{ taskIds: string[]; startedAt: number } | undefined>
+  /** 正在跑的压力段（D-89 / TK-438）：覆盖的任务与开始时间（毫秒）；没有返回 undefined */
+  activeStress?: (slug: string) => Promise<{ taskIds: string[]; startedAt: number } | undefined>
   /** 集成目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
   mergeStartedAt?: (cwd: string) => Promise<number | undefined>
   /** MERGE_HEAD 与给定分支的 tip 比对，返回与之相同的分支名（TK-434：多个 review 任务时确定正在合并的是哪一个）；不匹配 / 无 MERGE_HEAD 返回 undefined */
@@ -660,25 +660,24 @@ export class Watchdog {
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
     }
-    const batch = await this.deps.activeBatch?.(p.slug)
+    // 压力段进行中（TK-438）：reviewer 在主工作分支顶端补跑压力段（集成目录干净），左栏显示「压力段：覆盖 TK-a +N」；
+    // 中途有 MERGE_HEAD（先处理合并）时按合并显示
+    const stress = await this.deps.activeStress?.(p.slug)
+    const stressShown = stress !== undefined && (await this.deps.mergeStartedAt?.(reviewer.cwd)) === undefined
     const dirty = await this.deps.gitDirty(reviewer.cwd)
-    if (batch) {
-      // 批量合并进行中（TK-438）：整批算作"合并进行中"；集成目录干净（逐个合并之间 / 跑批量检查）或正在合并都不报不干净
+    if (stress && stressShown) {
       this.mergingProjects.add(p.slug)
-      const minutes = Math.floor(this.awake(batch.startedAt, now) / MIN)
-      const reviewIds = new Set(this.deps.tasks ? (await this.deps.tasks(p.slug)).filter((x) => x.status === 'review').map((x) => x.id) : [])
-      const taskId = batch.taskIds.find((id) => reviewIds.has(id)) ?? batch.taskIds[batch.taskIds.length - 1]
-      this.deps.setMerging?.(p.slug, reviewer.name, { taskId, taskIds: batch.taskIds, minutes })
-      if (!dirty || (await this.deps.mergeStartedAt?.(reviewer.cwd)) !== undefined) {
+      const minutes = Math.floor(this.awake(stress.startedAt, now) / MIN)
+      this.deps.setMerging?.(p.slug, reviewer.name, { kind: 'stress', taskId: stress.taskIds[0], taskIds: stress.taskIds, minutes })
+      if (!dirty) {
         this.dirtySince.delete(key)
-        // 一批按任务数放宽"长时间未完成"的阈值
-        if (minutes < t.mergeStaleMin * Math.max(1, batch.taskIds.length)) return undefined
+        if (minutes < t.mergeStaleMin) return undefined
         const cmds = this.longByName.get(reviewer.name) ?? []
         return {
           key: `merge-stale:${p.slug}`,
           session: reviewer.name,
-          label: '批量合并长时间未完成',
-          detail: `批量合并（${batch.taskIds.join('、')}）已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
+          label: '压力段长时间未完成',
+          detail: `压力段（覆盖 ${stress.taskIds.join('、')}）已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
         }
       }
     } else if (!dirty) {
@@ -707,7 +706,7 @@ export class Watchdog {
         }
       }
     }
-    if (!batch) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
+    if (!stressShown) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)
     if (this.awake(since, now) < t.dirtyMin * MIN) return undefined

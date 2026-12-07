@@ -189,8 +189,9 @@ export interface TaskComment {
   delivery?: string
 }
 
-/** reviewer 正在合并（TK-434 / TK-438）：taskId 是当前（或第一个）任务；批量合并时 taskIds 是整批任务 */
+/** reviewer 正在合并（TK-434）或跑压力段（TK-438，kind=stress，taskIds = 覆盖的任务） */
 export interface MergingInfo {
+  kind?: 'merge' | 'stress'
   taskId?: string
   taskIds?: string[]
   minutes: number
@@ -247,16 +248,27 @@ export interface Task {
   notBefore?: string
   /** 执行时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
   schedule?: TaskSchedule
-  /** 批量合并的 e2e 修复任务（D-89 / TK-438）：app 在批量检查失败时自动建；未完成期间这些用例算「已知失败」，且禁止发布 */
-  batchFix?: BatchFixInfo
+  /** 需要压力段（D-89 / TK-438）：只有 architect / task-manager 能设；合并后进入「待跑压力段」 */
+  stressCheck?: boolean
+  /** 待跑压力段（TK-438）：标记了 stressCheck 的任务合并后由 app 写入，压力段补跑（通过或失败）后清除 */
+  stressPending?: StressPendingInfo
+  /** 压力段修复任务（TK-438）：压力段失败时 app 自动建；未完成期间这些用例算「已知失败」，且禁止发布 / 阶段完成 */
+  stressFix?: StressFixInfo
   createdAt: string
   updatedAt: string
   body: string
 }
-/** e2e 修复任务的标记（TK-438）：失败用例与出问题的批次 */
-export interface BatchFixInfo {
-  /** 批次号（如 B-3） */
-  batch: string
+/** 待跑压力段（TK-438）：合并提交与进入清单的时间 */
+export interface StressPendingInfo {
+  /** 合并进主工作分支的提交（可能缺省） */
+  commit?: string
+  /** ISO */
+  at: string
+}
+/** 压力段修复任务的标记（TK-438）：失败用例与出问题的那次压力段 */
+export interface StressFixInfo {
+  /** 第几次压力段（时间线里的「压力段 #n」） */
+  run: number
   /** 这个任务负责修的失败用例（已知失败） */
   failedTests: string[]
 }
@@ -345,8 +357,8 @@ export type EventKind =
   | 'task_stall_escalated'
   | 'merge_requested'
   | 'merge_result'
-  /** 批量合并（D-89 / TK-438）：批次开始 / 结束（任务、批量检查结果、耗时），ref = 批次号 B-n */
-  | 'merge_batch'
+  /** 压力段（D-89 / TK-438）：开始 / 结束（覆盖的任务、结果、耗时） */
+  | 'stress_check'
   | 'session_started'
   | 'session_status'
   | 'session_env_mismatch'

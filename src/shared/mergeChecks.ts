@@ -14,16 +14,14 @@ export interface MergeCheckTier {
 }
 
 /**
- * 批量检查（D-89 / TK-438，scope=batch）：一批只跑一次的慢检查（如 e2e）。
- * - 队列里只有 1 个待合并任务：命中 `when` 时，在该任务的合并暂存状态下、选中档的命令之后执行，失败照常打回；
- * - 队列 ≥2（批量合并）：各任务逐个合并完后，只要有任务命中 `when`，就在主工作分支顶端跑一次；失败**不打回**，
- *   由 app 建 P0 修复任务（已知失败的用例不重复建）。
+ * 压力段（D-89 / TK-438）：慢的护栏。合并时只跑轻量段（默认档 / 分档的命令）；
+ * 标记了 stressCheck 的任务合并后由 app 记入「待跑压力段」清单，reviewer 空闲时在主工作分支顶端补跑，失败**不打回**，
+ * 由 app 建 P0 修复任务；清单没清零或修复任务没完成时不许发布、阶段不能完成。
+ * 哪些任务需要压力段只看任务标记（由 architect / task-manager 按项目约定设置），不按改动文件推断。
  */
-export interface MergeBatchChecks {
+export interface MergeStressChecks {
   /** 按顺序执行的命令；至少一条 */
   commands: string[]
-  /** 触发规则（glob）：任务改动的文件**任一**命中才需要跑；不设 = 每个任务都需要 */
-  when?: string[]
 }
 
 export interface MergeChecks {
@@ -31,8 +29,8 @@ export interface MergeChecks {
   commands: string[]
   /** 分档：按顺序匹配，第一个命中的档生效；都不命中用默认档 */
   tiers?: MergeCheckTier[]
-  /** 批量检查（scope=batch）：一批只跑一次；不设 = 没有批量检查，reviewer 照旧逐个合并 */
-  batch?: MergeBatchChecks
+  /** 压力段：合并后空闲时补跑；不设 = 没有压力段 */
+  stress?: MergeStressChecks
   /** 补充说明（markdown，如 e2e 的触发条件） */
   notes?: string
 }
@@ -77,7 +75,7 @@ function lines(v: unknown, where: string, max: number, maxLength: number, allowE
 export function normalizeMergeChecks(raw: unknown): MergeChecks | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('合并检查必须是对象')
-  checkKeys(raw, ['commands', 'tiers', 'batch', 'notes'], '合并检查')
+  checkKeys(raw, ['commands', 'tiers', 'stress', 'notes'], '合并检查')
   const L = MERGE_CHECK_LIMITS
   const commands = lines(raw['commands'], '合并检查的默认命令', L.commands, L.commandLength, false)
   const out: MergeChecks = { commands }
@@ -104,16 +102,11 @@ export function normalizeMergeChecks(raw: unknown): MergeChecks | undefined {
     })
     if (tiers.length > 0) out.tiers = tiers
   }
-  const batchRaw = raw['batch']
-  if (batchRaw !== undefined && batchRaw !== null) {
-    if (!isObject(batchRaw)) throw new Error('合并检查的批量检查必须是对象')
-    checkKeys(batchRaw, ['commands', 'when'], '合并检查的批量检查')
-    const batch: MergeBatchChecks = { commands: lines(batchRaw['commands'], '批量检查的命令', L.commands, L.commandLength, false) }
-    if (batchRaw['when'] !== undefined) {
-      const when = lines(batchRaw['when'], '批量检查的触发规则', L.globs, L.globLength, true)
-      if (when.length > 0) batch.when = when
-    }
-    out.batch = batch
+  const stressRaw = raw['stress']
+  if (stressRaw !== undefined && stressRaw !== null) {
+    if (!isObject(stressRaw)) throw new Error('合并检查的压力段必须是对象')
+    checkKeys(stressRaw, ['commands'], '合并检查的压力段')
+    out.stress = { commands: lines(stressRaw['commands'], '压力段的命令', L.commands, L.commandLength, false) }
   }
   const notes = raw['notes']
   if (notes !== undefined) {
@@ -152,19 +145,18 @@ function checksBody(mc: MergeChecks, audience: 'reviewer' | 'worker'): string {
   } else {
     parts.push(codeBlock(mc.commands))
   }
-  if (mc.batch) parts.push(batchBody(mc.batch, audience))
+  if (mc.stress) parts.push(stressBody(mc.stress, audience))
   if (mc.notes) parts.push(`**补充说明**：\n\n${mc.notes}`)
   return parts.join('\n\n')
 }
 
-/** 批量检查一节：触发规则 + 命令 + 执行时机（reviewer / worker 不同）。 */
-function batchBody(b: MergeBatchChecks, audience: 'reviewer' | 'worker'): string {
-  const trigger = b.when ? `任务改动的文件里**任一**匹配 ${b.when.map(inlineCode).join('、')} 时需要跑` : '每个任务都需要跑'
+/** 压力段一节：命令 + 执行时机（reviewer / worker 不同）。 */
+function stressBody(b: MergeStressChecks, audience: 'reviewer' | 'worker'): string {
   const when =
     audience === 'reviewer'
-      ? '执行时机见「批量合并」：队列里只有 1 个待合并任务时，在它的合并暂存状态下、选中档的命令之后执行，失败照常打回；批量合并（≥2 个）时，全部任务逐个合并完后在主工作分支顶端**只跑一次**，失败不打回，用 `merge_batch(action="end")` 上报。'
-      : '提交 `merge_request` 前，命中触发规则就在任务分支上也跑一遍。'
-  return `**批量检查（一批只跑一次）**：${trigger}。${when}\n\n${codeBlock(b.commands)}`
+      ? '只有任务标记了「需要压力段」（stressCheck）才需要，且**合并时不跑**（上面的命令就是轻量段）：app 把这些已合并的任务记进待跑清单，空闲时通知你在主工作分支顶端补跑，见「压力段」。'
+      : '只有任务标记了「需要压力段」（stressCheck）才需要。合并时 reviewer 只跑上面的轻量段，压力段在合并后由 reviewer 空闲时补跑、失败另建修复任务；你的任务标记了需要压力段时，提交 `merge_request` 前先在任务分支上跑一遍。'
+  return `**压力段**：${when}\n\n${codeBlock(b.commands)}`
 }
 
 const NOT_DECLARED_REVIEWER =

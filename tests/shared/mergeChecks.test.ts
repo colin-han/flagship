@@ -39,36 +39,32 @@ describe('normalizeMergeChecks', () => {
     [{ commands: ['a'], tiers: [{ name: 't', when: ['x'], commands: [], other: 1 }] }, '未知字段 other'],
     [{ commands: ['a'], tiers: [{ name: 'Docs', when: ['x'] }, { name: 'docs', when: ['y'] }] }, '名称重复'],
     [{ commands: ['a'], notes: 1 }, '补充说明必须是字符串'],
-    [{ commands: ['a'], batch: [] }, '批量检查必须是对象'],
-    [{ commands: ['a'], batch: { commands: [] } }, '批量检查的命令至少要有一条'],
-    [{ commands: ['a'], batch: { commands: ['e2e'], scope: 'x' } }, '未知字段 scope'],
-    [{ commands: ['a'], batch: { commands: ['e2e'], when: ['a\nb'] } }, '单行'],
+    [{ commands: ['a'], stress: [] }, '压力段必须是对象'],
+    [{ commands: ['a'], stress: { commands: [] } }, '压力段的命令至少要有一条'],
+    [{ commands: ['a'], stress: { commands: ['e2e'], when: ['x'] } }, '未知字段 when'],
     [{ commands: ['a'], notes: 'x'.repeat(MERGE_CHECK_LIMITS.notes + 1) }, '补充说明超过']
   ])('不合法：%j → %s', (raw, msg) => {
     expect(() => normalizeMergeChecks(raw)).toThrow(msg)
   })
 })
 
-describe('批量检查（TK-438）', () => {
-  it('规整：命令 / 触发规则逐项 trim，空的触发规则省略，null 视为未设置', () => {
-    expect(normalizeMergeChecks({ commands: ['a'], batch: { commands: [' yarn e2e '], when: [' src/renderer/** '] } })?.batch).toEqual({ commands: ['yarn e2e'], when: ['src/renderer/**'] })
-    expect(normalizeMergeChecks({ commands: ['a'], batch: { commands: ['yarn e2e'], when: [] } })?.batch).toEqual({ commands: ['yarn e2e'] })
-    expect(normalizeMergeChecks({ commands: ['a'], batch: null })).toEqual({ commands: ['a'] })
+describe('压力段（TK-438）', () => {
+  it('规整：命令逐项 trim；null 视为未设置', () => {
+    expect(normalizeMergeChecks({ commands: ['a'], stress: { commands: [' yarn e2e '] } })?.stress).toEqual({ commands: ['yarn e2e'] })
+    expect(normalizeMergeChecks({ commands: ['a'], stress: null })).toEqual({ commands: ['a'] })
   })
 
-  it('提示词：reviewer 写明批量合并时只跑一次、失败不打回、用 merge_batch 上报；worker 只要求命中时先在任务分支上跑', () => {
-    const mc: MergeChecks = { commands: ['yarn lint'], batch: { commands: ['yarn e2e'], when: ['src/renderer/**'] } }
+  it('提示词：reviewer 写明只看任务标记、合并时不跑、空闲补跑；worker 只在任务标记时先跑；不含项目特有的触发规则', () => {
+    const mc: MergeChecks = { commands: ['yarn lint'], stress: { commands: ['yarn e2e'] } }
     const r = mergeChecksSection(mc, 'reviewer')
-    expect(r).toContain('**批量检查（一批只跑一次）**')
-    expect(r).toContain('`src/renderer/**`')
-    expect(r).toContain('失败不打回')
-    expect(r).toContain('merge_batch(action="end")')
+    expect(r).toContain('**压力段**')
+    expect(r).toContain('stressCheck')
+    expect(r).toContain('**合并时不跑**')
     expect(r).toContain('yarn e2e')
     const w = mergeChecksSection(mc, 'worker')
     expect(w).toContain('yarn e2e')
-    expect(w).toContain('命中触发规则就在任务分支上也跑一遍')
-    expect(w).not.toContain('merge_batch')
-    expect(mergeChecksSection({ commands: ['a'], batch: { commands: ['e2e'] } }, 'reviewer')).toContain('每个任务都需要跑')
+    expect(w).toContain('你的任务标记了需要压力段时')
+    for (const x of [r, w]) expect(x).not.toContain('src/renderer')
   })
 })
 

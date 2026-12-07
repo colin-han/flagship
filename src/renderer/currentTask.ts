@@ -36,6 +36,16 @@ export function mergingChipOf(tasks: readonly Task[], session: Pick<SessionRunti
   const taskId = session.merging?.taskId
   if (!taskId || !session.merging) return undefined
   const title = tasks.find((t) => t.id === taskId)?.title
+  if (session.merging.kind === 'stress') {
+    // 压力段（TK-438）：标签显示覆盖的第一个任务 +N，悬停列出全部覆盖的任务
+    const ids = session.merging.taskIds ?? [taskId]
+    return {
+      text: `压力段 ${taskId}${ids.length > 1 ? ` +${ids.length - 1}` : ''}`,
+      tone: 'active',
+      taskId,
+      title: [`压力段覆盖：${ids.join('、')}`, `已跑 ${session.merging.minutes} 分钟`].join('\n')
+    }
+  }
   return {
     text: `${taskId} 合并中`,
     tone: 'active',

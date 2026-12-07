@@ -2,9 +2,10 @@ import type { TaskLevel } from '../dispatchRules'
 import type { PhaseStatus, TaskSchedule } from '../types'
 import type { PreflightFixId } from '../projectPreflight'
 
-/** 任务详情里对难度级别的修改（D-40）：不传不变 */
+/** 任务详情里对难度级别（D-40）与「需要压力段」（D-89 / TK-438）的修改：不传不变 */
 export interface TaskDispatchPatch {
   level?: TaskLevel
+  stressCheck?: boolean
 }
 
 /** 派单引擎对 todo 任务的等待原因（任务号 → 原因），按项目 slug 推送 */

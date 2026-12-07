@@ -556,23 +556,23 @@ describe('release.sh：敏感信息检查（公开仓库防护）', () => {
   )
 })
 
-describe('release.sh：e2e 修复任务未完成时拒绝发布（TK-438）', () => {
+describe('release.sh：压力段未清零时拒绝发布（TK-438）', () => {
   it(
-    '存在 flagship-e2e-broken：发布与 --dry-run 都在动任何东西之前报错并列出任务号；--allow-e2e-broken 只警告、照常进行',
+    '存在 flagship-stress-pending：发布与 --dry-run 都在动任何东西之前报错并列出任务号；--allow-stress-pending 只警告、照常进行',
     () => {
       env = createReleaseEnv({ withRemote: false })
-      writeFileSync(join(env.repo, '.git', 'flagship-e2e-broken'), 'TK-9\t修复批量合并 B-1 后的 e2e 失败\tsmoke › 主窗口\n')
+      writeFileSync(join(env.repo, '.git', 'flagship-stress-pending'), 'pending\tTK-7\t合并提交 abc1234：界面改版\nfix\tTK-9\t修复压力段 #1 的失败（smoke › 主窗口）\n')
       const [main0, dev0] = [env.sha('main'), env.sha('develop')]
       const r = env.release(['--no-push'])
       expect(r.code).not.toBe(0)
-      expect(r.err).toContain('有未完成的 e2e 修复任务（TK-9）')
+      expect(r.err).toContain('压力段未清零（TK-7 TK-9）')
       expect(r.err).toContain('smoke › 主窗口')
       expect([env.sha('main'), env.sha('develop')]).toEqual([main0, dev0])
       expect(env.git(env.repo, 'branch', '--list', 'release/*')).toBe('')
       expect(env.release(['--no-push', '--dry-run']).code).not.toBe(0)
-      const dry = env.release(['--no-push', '--dry-run', '--allow-e2e-broken'])
+      const dry = env.release(['--no-push', '--dry-run', '--allow-stress-pending'])
       expect(dry.code).toBe(0)
-      expect(dry.err).toContain('--allow-e2e-broken 已跳过拦截')
+      expect(dry.err).toContain('--allow-stress-pending 已跳过拦截')
       expect(marker(dry.out, 'FLAGSHIP_DRY_RUN')).toBe('0.1.1')
     },
     T

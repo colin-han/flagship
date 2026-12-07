@@ -133,6 +133,17 @@ describe('Releaser', () => {
     expect(r.state.phase).toBe('available')
   })
 
+  it('压力段未清零（TK-438）：不弹确认框、不运行脚本，直接失败并给出原因，状态回到 available', async () => {
+    let ran = false
+    const { r, confirms } = make({ blocker: () => Promise.resolve('压力段未清零：待跑 TK-1'), spawn: () => ((ran = true), fakeSpawn(0)('', [], { cwd: '', env: {}, stdout: 0 })) })
+    await r.refresh()
+    const out = await r.release('patch')
+    expect(out).toEqual({ status: 'failed', error: '压力段未清零：待跑 TK-1：待跑的压力段跑完、修复任务合并后再发布' })
+    expect(confirms).toEqual([])
+    expect(ran).toBe(false)
+    expect(r.state.phase).toBe('available')
+  })
+
   it('脚本失败：状态 failed（带日志路径与原因），可重试；onReleased 不触发', async () => {
     let code = 1
     const { r, released } = make({ spawn: (c, a, o) => fakeSpawn(code)(c, a, o) })

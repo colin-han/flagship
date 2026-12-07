@@ -14,7 +14,7 @@ describe('合并检查表单（TK-421）', () => {
   })
 
   it('空行忽略、逐行 trim；完全空白的分档丢弃', () => {
-    const r = mergeChecksOfForm({ commands: '\n  yarn lint \n\nyarn test\n', tiers: [{ name: '', when: ' ', commands: '' }], batchCommands: '', batchWhen: '', notes: '  ' })
+    const r = mergeChecksOfForm({ commands: '\n  yarn lint \n\nyarn test\n', tiers: [{ name: '', when: ' ', commands: '' }], stressCommands: '', notes: '  ' })
     expect(r).toEqual({ ok: true, value: { commands: ['yarn lint', 'yarn test'] } })
   })
 
@@ -27,15 +27,13 @@ describe('合并检查表单（TK-421）', () => {
     expect(noGlob.ok).toBe(false)
   })
 
-  it('批量检查（TK-438）：命令与触发规则往返一致；只填触发规则没有命令 → 报错；只有批量检查也要有默认命令', () => {
-    const withBatch = { ...mc, batch: { commands: ['yarn e2e'], when: ['src/renderer/**', 'src/preload/**'] } }
-    const f = mergeChecksFormOf(withBatch)
-    expect(f.batchCommands).toBe('yarn e2e')
-    expect(f.batchWhen).toBe('src/renderer/**\nsrc/preload/**')
-    expect(mergeChecksOfForm(f)).toEqual({ ok: true, value: withBatch })
-    expect(mergeChecksOfForm({ ...f, batchWhen: ' ' })).toEqual({ ok: true, value: { ...mc, batch: { commands: ['yarn e2e'] } } })
-    expect(mergeChecksOfForm({ ...f, batchCommands: '' })).toEqual({ ok: false, error: expect.stringContaining('没有批量检查命令') as string })
-    expect(mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, batchCommands: 'yarn e2e' }).ok).toBe(false)
+  it('压力段（TK-438）：命令往返一致；只有压力段也要有默认命令', () => {
+    const withStress = { ...mc, stress: { commands: ['yarn e2e'] } }
+    const f = mergeChecksFormOf(withStress)
+    expect(f.stressCommands).toBe('yarn e2e')
+    expect(mergeChecksOfForm(f)).toEqual({ ok: true, value: withStress })
+    expect(mergeChecksOfForm({ ...f, stressCommands: ' ' })).toEqual({ ok: true, value: mc })
+    expect(mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, stressCommands: 'yarn e2e' }).ok).toBe(false)
   })
 
   it('sameMergeChecks：规整后比较', () => {
