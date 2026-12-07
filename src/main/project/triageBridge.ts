@@ -12,8 +12,13 @@ const CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f]/g
  * 去掉开头空白后若以 / 或 ! 开头则加前缀 `› `（避免被当作斜杠命令或 shell 执行）。
  */
 export function sanitizeInput(text: string): string {
-  const s = text.replace(/\r\n?/g, '\n').replace(CONTROL_RE, '')
+  const s = cleanControl(text)
   return /^\s*[/!]/.test(s) ? `› ${s}` : s
+}
+
+/** 只做换行统一与控制字符清洗（不加 `› ` 前缀）：用于已带 `[input #n]` 首行的正文——整条注入以 `[` 开头，不会被当作斜杠命令，用户的 `/skill` 请求保持原样让 triage 识别（TK-426）。 */
+export function cleanControl(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(CONTROL_RE, '')
 }
 
 /** INPUT 序列（探针结论）：bracketed paste + 回车提交。 */
@@ -108,7 +113,7 @@ export class TriageBridge {
     if (seq !== undefined && this.queue.some((q) => q.seq === seq)) return
     const to = mentions.length > 0 ? ` [to: ${mentions.join(', ')}]` : ''
     const adjust = configTargets.map((t) => ` [调整 ${t.kind === 'monitor' ? 'Monitor' : t.kind} ${t.name}]`).join('')
-    this.enqueue(seq === undefined ? text : `[input #${seq}]${to}${adjust}\n${sanitizeInput(text)}${attachmentSection(attachments)}`, seq)
+    this.enqueue(seq === undefined ? text : `[input #${seq}]${to}${adjust}\n${cleanControl(text)}${attachmentSection(attachments)}`, seq)
   }
 
   /** app 给 triage 的通知（TK-300：转交纠错反馈等）：与用户输入走同一队列，triage 不可写时排队并落盘。 */

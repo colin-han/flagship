@@ -50,7 +50,7 @@ describe('TriageBridge', () => {
     bridge.userInput('你好', 12)
     bridge.userInput('/clear', 13)
     expect(unwrap(writes[0].text)).toBe('[input #12]\n你好')
-    expect(unwrap(writes[1].text)).toBe('[input #13]\n› /clear')
+    expect(unwrap(writes[1].text)).toBe('[input #13]\n/clear')
   })
 
   it('带 @ 指名时在 [input #n] 后追加 [to: ...]，没有指名时不加', () => {
