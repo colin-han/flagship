@@ -348,6 +348,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.dismissRelease, (e) => c.dismissRelease(e.sender.id))
   handle(IPC.getPendingDetail, (e) => c.getPendingDetail(e.sender.id))
   handle(IPC.relaunchApp, () => c.relaunchApp())
+  handle(IPC.cancelAutoRestart, () => c.cancelAutoRestart())
   handle(IPC.dismissUpdateNotice, () => c.dismissUpdateNotice())
   handle(IPC.reportRestartBlocked, (e, b: unknown) => c.reportRestartBlocked(e.sender.id, parse(z.boolean(), b, 'blocked')))
   handle(IPC.getMemory, (e, r: unknown) => c.getMemory(e.sender.id, parse(role, r, 'role')))

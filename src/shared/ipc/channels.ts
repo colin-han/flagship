@@ -170,6 +170,7 @@ export const IPC = {
   costRebuild: 'flagship:costRebuild',
   switchToInstalled: 'flagship:switchToInstalled',
   relaunchApp: 'flagship:relaunchApp',
+  cancelAutoRestart: 'flagship:cancelAutoRestart',
   dismissUpdateNotice: 'flagship:dismissUpdateNotice',
   reportRestartBlocked: 'flagship:reportRestartBlocked',
   getPendingDetail: 'flagship:getPendingDetail',

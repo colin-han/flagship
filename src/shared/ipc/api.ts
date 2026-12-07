@@ -330,6 +330,8 @@ export interface FlagshipApi {
   installUpdate(): Promise<InstallOutcome>
   /** 立即重启 app（安装完成后使新版本生效；有待切换的新版本时同时启动回滚守护）。 */
   relaunchApp(): Promise<void>
+  /** 取消本次自动重启 / 刷新（TK-444）：新版本保持待手动重启，横幅仍有立即重启 */
+  cancelAutoRestart(): Promise<void>
   /** 阻止系统空闲休眠的当前状态（TK-98）。 */
   getSleepGuard(): Promise<SleepGuardInfo>
   onSleepGuard(cb: (info: SleepGuardInfo) => void): Unsubscribe

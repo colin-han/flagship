@@ -858,6 +858,7 @@ export class AppController {
   revealProject(...a: Parameters<UpdateReleaseService['revealProject']>): ReturnType<UpdateReleaseService['revealProject']> { return this.updates.revealProject(...a) }
   getPendingDetail(...a: Parameters<UpdateReleaseService['getPendingDetail']>): ReturnType<UpdateReleaseService['getPendingDetail']> { return this.updates.getPendingDetail(...a) }
   installUpdate(...a: Parameters<UpdateReleaseService['installUpdate']>): ReturnType<UpdateReleaseService['installUpdate']> { return this.updates.installUpdate(...a) }
+  cancelAutoRestart(...a: Parameters<UpdateReleaseService['cancelAutoRestart']>): ReturnType<UpdateReleaseService['cancelAutoRestart']> { return this.updates.cancelAutoRestart(...a) }
   relaunchApp(...a: Parameters<UpdateReleaseService['relaunchApp']>): ReturnType<UpdateReleaseService['relaunchApp']> { return this.updates.relaunchApp(...a) }
   dismissUpdateNotice(...a: Parameters<UpdateReleaseService['dismissUpdateNotice']>): ReturnType<UpdateReleaseService['dismissUpdateNotice']> { return this.updates.dismissUpdateNotice(...a) }
   reportRestartBlocked(...a: Parameters<UpdateReleaseService['reportRestartBlocked']>): ReturnType<UpdateReleaseService['reportRestartBlocked']> { return this.updates.reportRestartBlocked(...a) }

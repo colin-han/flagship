@@ -181,6 +181,7 @@ const api: FlagshipApi = {
   onCostUpdated: (cb) => subscribe(IPC_PUSH.costUpdated, cb),
   switchToInstalled: () => ipcRenderer.invoke(IPC.switchToInstalled),
   relaunchApp: () => ipcRenderer.invoke(IPC.relaunchApp),
+  cancelAutoRestart: () => ipcRenderer.invoke(IPC.cancelAutoRestart),
   dismissUpdateNotice: () => ipcRenderer.invoke(IPC.dismissUpdateNotice),
   reportRestartBlocked: (blocked) => ipcRenderer.invoke(IPC.reportRestartBlocked, blocked),
   getReleaseStatus: () => ipcRenderer.invoke(IPC.getReleaseStatus),
