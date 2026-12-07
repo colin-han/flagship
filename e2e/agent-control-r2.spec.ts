@@ -67,7 +67,7 @@ test('flagship_model_upsert：R2 红色弹窗标出 base URL，允许后写入 s
   const dialog = page.locator('[data-testid="agent-confirm"]')
   await expect(dialog).toBeVisible()
   await expect(dialog).toHaveAttribute('data-level', 'R2')
-  const warn = dialog.locator('[data-testid="agent-diff"] tr[data-warn="true"]')
+  const warn = dialog.locator('[data-testid="agent-diff"] [data-testid="agent-change"][data-warn="true"]')
   await expect(warn).toHaveCount(1)
   await expect(warn).toContainText('https://gateway.example.invalid/api')
   // R2 不提供「30 分钟免确认」

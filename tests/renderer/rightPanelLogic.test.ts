@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks } from '../../src/renderer/rightPanelLogic'
+import { collapsedKey, DEFAULT_COLLAPSED, DONE_PAGE_SIZE, LEGACY_COLLAPSED_KEY, LEGACY_PHASE_GROUPS_KEY, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, parseCollapsed, phaseGroupsKey, saveCollapsedFor, savePhaseGroupsFor, splitTasks } from '../../src/renderer/rightPanelLogic'
 
 const NOW = Date.parse('2026-02-01T12:00:00Z')
 const task = (id: string, status: Task['status'], updatedAt = '2026-02-01T11:59:00Z', priority: Task['priority'] = 'P1'): Task => ({
@@ -116,5 +116,42 @@ describe('已完成组分页（TK-200）', () => {
     expect(pageSlice(items, DONE_PAGE_SIZE)).toEqual({ shown: items.slice(0, 20), rest: 25 })
     expect(pageSlice(items, 40).rest).toBe(5)
     expect(pageSlice(items, 60)).toEqual({ shown: items, rest: 0 })
+  })
+})
+
+describe('折叠状态按项目分别存储（TK-436）', () => {
+  const mem = (init: Record<string, string> = {}) => {
+    const data = { ...init }
+    return { data, getItem: (k: string): string | null => data[k] ?? null, setItem: (k: string, v: string): void => void (data[k] = v) }
+  }
+  const broken = { getItem: (): string | null => { throw new Error('denied') }, setItem: (): void => { throw new Error('denied') } }
+
+  it('A 项目展开、B 项目收起，各自读回正确', () => {
+    const s = mem()
+    saveCollapsedFor(s, 'a', { ...DEFAULT_COLLAPSED, pending: false })
+    saveCollapsedFor(s, 'b', { ...DEFAULT_COLLAPSED, pending: true })
+    expect(loadCollapsedFor(s, 'a').pending).toBe(false)
+    expect(loadCollapsedFor(s, 'b').pending).toBe(true)
+    savePhaseGroupsFor(s, 'a', { 'phase:P-1': false })
+    savePhaseGroupsFor(s, 'b', { 'phase:P-1': true })
+    expect(loadPhaseGroupsFor(s, 'a')).toEqual({ 'phase:P-1': false })
+    expect(loadPhaseGroupsFor(s, 'b')).toEqual({ 'phase:P-1': true })
+  })
+  it('新项目首次继承旧全局值，旧键保留；之后自己的键优先', () => {
+    const s = mem({ [LEGACY_COLLAPSED_KEY]: JSON.stringify({ pending: true }), [LEGACY_PHASE_GROUPS_KEY]: JSON.stringify({ anytime: true }) })
+    expect(loadCollapsedFor(s, 'new').pending).toBe(true)
+    expect(loadPhaseGroupsFor(s, 'new')).toEqual({ anytime: true })
+    saveCollapsedFor(s, 'new', { ...DEFAULT_COLLAPSED, pending: false })
+    expect(loadCollapsedFor(s, 'new').pending).toBe(false)
+    expect(loadCollapsedFor(s, 'other').pending).toBe(true)
+    expect(s.data[LEGACY_COLLAPSED_KEY]).toBeDefined()
+  })
+  it('存储异常或内容损坏时用默认值', () => {
+    expect(loadCollapsedFor(broken, 'a')).toEqual(DEFAULT_COLLAPSED)
+    expect(loadPhaseGroupsFor(broken, 'a')).toEqual({})
+    expect(() => saveCollapsedFor(broken, 'a', DEFAULT_COLLAPSED)).not.toThrow()
+    expect(() => savePhaseGroupsFor(broken, 'a', {})).not.toThrow()
+    expect(loadPhaseGroupsFor(mem({ [phaseGroupsKey('a')]: '{bad' }), 'a')).toEqual({})
+    expect(collapsedKey('a')).toBe(`${LEGACY_COLLAPSED_KEY}:a`)
   })
 })

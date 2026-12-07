@@ -55,6 +55,7 @@ let moves: Array<[number, string]>
 let delivered: Array<{ role: string; key: string; text: string }>
 let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
+let deferred: Array<{ taskId: string; reason: string; detail?: string }>
 let wakes: string[][]
 let renames: Array<[string, string]>
 let disables: string[]
@@ -97,13 +98,14 @@ beforeEach(async () => {
   monitors = new MonitorService({
     slug: 'p',
     store: new MonitorStore(dir),
-    runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
+    runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, label: 'M-1（t）', instructionsVersion: 1 }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
     events,
     foreignNames: async () => [],
     roles: () => project.sessions.map((x) => x.role),
     sessionName: (role) => `p-${role}`,
     createSession: async (role) => void monitorSessions.push(role),
-    removeSession: async (role) => void (monitorSessions = monitorSessions.filter((r) => r !== role))
+    removeSession: async (role) => void (monitorSessions = monitorSessions.filter((r) => r !== role)),
+    refreshPrompt: async () => undefined
   })
   schedulerFired = 0
   existingBranches.clear()
@@ -116,6 +118,7 @@ beforeEach(async () => {
   delivered = []
   triageNotices = []
   profileSets = []
+  deferred = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -135,6 +138,7 @@ beforeEach(async () => {
         memory,
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
+        deferMerge: (taskId, reason, detail) => void deferred.push({ taskId, reason, ...(detail ? { detail } : {}) }),
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
         attachmentsDir: join(dir, 'attachments'),
@@ -357,6 +361,32 @@ describe('mcp server', () => {
     expect(await board.getTask('TK-1')).toMatchObject({ status: 'in_progress', assignee: 'p-ui-worker' })
     // 负责人本人也可以释放
     expect((await call(u, 'task_update', { id: 'TK-1', status: 'todo', note: '自己放一放' })).isError).toBeUndefined()
+  })
+
+  it('guide：不传 topic 列出 topic；读取按角色替换占位符；不存在报错并列出可用 topic；所有角色可调（TK-429）', async () => {
+    const tm = await connect('p-task-manager')
+    const w = await connect('p-worker')
+    const list = (await call(tm, 'guide', {})).content[0].text
+    expect(list).toContain('- README — ')
+    const text = (await call(w, 'guide', { topic: 'README' })).content[0].text
+    expect(text).toContain('# guide topic 写法')
+    expect(text).not.toContain('{{')
+    const bad = await call(w, 'guide', { topic: 'nope' })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('- README — ')
+  })
+
+  it('task_list(updatedSince)：只列出该时间之后有变化的任务；非法时间报错', async () => {
+    const tm = await connect('p-task-manager')
+    await call(tm, 'task_create', { title: '甲', body: 'b', priority: 'P1', level: 3 })
+    const touched = (await board.getTask('TK-1')).updatedAt
+    expect((await call(tm, 'task_list', { updatedSince: '2000-01-01T00:00:00Z' })).content[0].text).toContain('TK-1')
+    // 严格大于：恰好等于最近变化时间的不返回
+    expect((await call(tm, 'task_list', { updatedSince: touched })).content[0].text).toBe('（无任务）')
+    expect((await call(tm, 'task_list', { updatedSince: '2999-01-01T00:00:00Z' })).content[0].text).toBe('（无任务）')
+    const bad = await call(tm, 'task_list', { updatedSince: '昨天' })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('updatedSince')
   })
 
   it('执行时段：只有 task-manager / architect 能设置与清除；task_get / task_list 显示；非法窗口报错（TK-103）', async () => {
@@ -650,6 +680,46 @@ describe('mcp server', () => {
     const tools = (await w.listTools()).tools
     expect(tools.find((t) => t.name === 'post_to_user')?.description).toContain('已废弃')
     expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['message_to_user', 'question_to_user']))
+  })
+
+  it('merge_defer（TK-422）：仅 reviewer；任务必须在 review；记录给 deferMerge 并追加进展', async () => {
+    const w = await connect('p-worker')
+    const t = await call(w, 'task_create', { title: '待合并', body: 'x', priority: 'P1' })
+    const id = /TK-\d+/.exec(t.content[0].text)?.[0] as string
+    await call(w, 'task_claim', { id })
+    const denied = await call(w, 'merge_defer', { taskId: id, reason: 'release_lock' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 reviewer')
+    const r = await connect('p-reviewer')
+    const notReview = await call(r, 'merge_defer', { taskId: id, reason: 'release_lock' })
+    expect(notReview.isError).toBe(true)
+    expect(notReview.content[0].text).toContain('不是待合并')
+    await call(w, 'merge_request', { taskId: id })
+    const ok = await call(r, 'merge_defer', { taskId: id, reason: 'dirty', detail: '有未提交改动' })
+    expect(ok.isError).toBeFalsy()
+    expect(deferred).toEqual([{ taskId: id, reason: 'dirty', detail: '有未提交改动' }])
+    expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
+  })
+
+  it('task_create selfAssign（D-79）：仅 architect；创建即 in_progress、负责人是 architect、返回分支名；其他角色报错', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'task_create', { title: '想自己做', body: 'x', priority: 'P1', selfAssign: true })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 architect 可以用 selfAssign')
+    const a = await connect('p-architect')
+    const r = await call(a, 'task_create', { title: '发布 v9', body: 'x', priority: 'P1', selfAssign: true })
+    expect(r.isError).toBeFalsy()
+    const id = /TK-\d+/.exec(r.content[0].text)?.[0] as string
+    expect(r.content[0].text).toMatch(/分支：task\/TK-\d+-/)
+    const t = await board.getTask(id)
+    expect(t).toMatchObject({ status: 'in_progress', assignee: 'p-architect', selfAssigned: true })
+    expect(t.confirmedAt).toBeDefined()
+    expect(t.branch).toMatch(/^task\/TK-\d+-/)
+    expect(t.dispatchedAt).toBeUndefined()
+    expect((await call(a, 'task_get', { id })).content[0].text).toContain('architect 自己执行')
+    // 释放回 todo 后不再保留标记，按普通任务处理
+    await call(a, 'task_update', { id, status: 'todo', note: '改交给 worker' })
+    expect((await board.getTask(id)).selfAssigned).toBeUndefined()
   })
 
   it('profile_set：新参数 modelProvider 正常；旧参数名 envProfile 仍生效并提示改名（TK-285）', async () => {

@@ -7,7 +7,7 @@ import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
 import { DocList } from './RepoDocViews'
 import { boundDiscussions } from '../repoDocLogic'
-import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
+import { DONE_PAGE_SIZE, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, saveCollapsedFor, savePhaseGroupsFor, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
 import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
 import { displayStatus, formatNotBefore, shortCommit, taskTimeOf } from '../taskDisplay'
@@ -30,24 +30,6 @@ import { countUnreadDiscussions, isDiscussionUnread, latestAgentMarker } from '@
 import { discussionRowItems, phaseRowItems, taskRowItems } from '../boardMenu'
 import { MenuZone } from './BoardMenu'
 import { PanelCollapseButton } from './PanelToggle'
-
-const STORAGE_KEY = 'flagship.rightPanel.collapsed'
-
-function loadCollapsed(): Record<SectionKey, boolean> {
-  try {
-    return parseCollapsed(localStorage.getItem(STORAGE_KEY))
-  } catch {
-    return { ...DEFAULT_COLLAPSED }
-  }
-}
-
-function saveCollapsed(state: Record<SectionKey, boolean>): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // 存储不可用时折叠状态仅在本次运行内有效。
-  }
-}
 
 interface SectionProps {
   title: string
@@ -284,34 +266,21 @@ function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, behind
   )
 }
 
-const PHASE_GROUPS_KEY = 'flagship.rightPanel.phaseGroups'
-
-function loadPhaseGroups(): Record<string, boolean> {
-  try {
-    const p: unknown = JSON.parse(localStorage.getItem(PHASE_GROUPS_KEY) ?? '{}')
-    return typeof p === 'object' && p !== null ? (p as Record<string, boolean>) : {}
-  } catch {
-    return {}
-  }
-}
-
 /**
  * 阶段分组（TK-183 / TK-194 / TK-200）：随时 / 当前阶段 / 未来阶段，组内只有未收尾任务（按状态档排序，挂起最后）。
  * 随时与未来阶段的折叠状态记在 localStorage；当前阶段默认展开且**不读写 localStorage**（groupKey 含阶段开始时间，
  * 阶段刚切换为 active 时是新的键，必然展开；用户手动折叠后本次运行内保持折叠）。
  */
 function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, persist, testId, count, percent, owned, activeEmptyWarn, phaseId, ...ctx }: GroupCtx & { phaseId?: string; title: string; tasks: Task[]; groupKey: string; defaultCollapsed: boolean; persist: boolean; testId: string; count: number | string; percent?: number; /** 明确属于该阶段的任务总数（含已收尾）：0 时提示「此阶段还没有任务」 */ owned?: number; /** active 阶段没有任务时标题旁给橙色提示 */ activeEmptyWarn?: boolean }): React.JSX.Element {
-  const [saved, setSaved] = useState<Record<string, boolean>>(() => (persist ? loadPhaseGroups() : {}))
+  // 按项目存；RightPanel 以项目为 key 重挂载，切换项目时这里重新读取
+  const slug = useStore((st) => st.currentSlug) ?? ''
+  const [saved, setSaved] = useState<Record<string, boolean>>(() => (persist ? loadPhaseGroupsFor(localStorage, slug) : {}))
   const isCollapsed = typeof saved[groupKey] === 'boolean' ? saved[groupKey] : defaultCollapsed
   const flip = (): void => {
     const next = { ...saved, [groupKey]: !isCollapsed }
     setSaved(next)
     if (!persist) return
-    try {
-      localStorage.setItem(PHASE_GROUPS_KEY, JSON.stringify(next))
-    } catch {
-      // 存储不可用时仅本次运行有效
-    }
+    savePhaseGroupsFor(localStorage, slug, next)
   }
   const head = <GroupHead title={activeEmptyWarn && owned === 0 ? `${title} ⚠` : title} count={count} collapsed={isCollapsed} onToggle={flip} percent={percent} />
   return (
@@ -344,13 +313,19 @@ function RoadmapEntry(): React.JSX.Element {
   )
 }
 
+/** 右侧面板：以项目为 key 重挂载，切换项目时折叠状态立即换成该项目自己的（TK-436）。 */
 export function RightPanel(): React.JSX.Element {
+  const slug = useStore((s) => s.currentSlug) ?? ''
+  return <RightPanelBody key={slug} slug={slug} />
+}
+
+function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const discussions = useStore((s) => s.discussions)
   const discussionReads = useStore((s) => s.discussionReads)
   const events = useStore((s) => s.events)
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
-  const [collapsed, setCollapsed] = useState(loadCollapsed)
+  const [collapsed, setCollapsed] = useState(() => loadCollapsedFor(localStorage, slug))
   const now = useNow()
   const gitSnapshot = useStore((s) => s.git.snapshot)
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
@@ -358,7 +333,7 @@ export function RightPanel(): React.JSX.Element {
   const toggle = (key: SectionKey): void => {
     setCollapsed((c) => {
       const next = { ...c, [key]: !c[key] }
-      saveCollapsed(next)
+      saveCollapsedFor(localStorage, slug, next)
       return next
     })
   }

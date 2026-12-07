@@ -335,6 +335,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
           <span className={`tag ${t.status === 'blocked' ? 'tag-blocked' : 'tag-neutral'}`} data-testid="task-status">{stageLabel(displayStatus(t), hasRelease)}</span>
           <span className="tag tag-neutral" data-testid="task-priority" title="优先级">{t.priority}</span>
           {t.level ? <span className="tag tag-neutral" data-testid="task-level" title="难度级别">L{t.level}</span> : null}
+          {t.selfAssigned ? <span className="tag tag-neutral" data-testid="task-self-assigned" title="architect 自己执行，不进派单">architect 执行</span> : null}
           <span className="task-summary-who" title="负责人">{t.assignee ? <Who name={t.assignee} /> : '未认领'}</span>
           {phases.length > 0 || t.phase ? (
             <span className="task-summary-phase" data-testid="task-phase">

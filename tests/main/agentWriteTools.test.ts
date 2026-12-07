@@ -257,6 +257,53 @@ describe('flagship_project_update', () => {
   })
 })
 
+describe('flagship_project_update：合并前检查（TK-421）', () => {
+  const mergeChecks = { commands: [' yarn lint ', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: [] }], notes: 'n' }
+
+  it('含 mergeChecks 升为 R2（标红），免确认无效；批准后写入规整后的值；null 清除', async () => {
+    const e = make()
+    const r = await e.call('flagship_project_update', { mergeChecks, name: 'Alpha2', reason: R })
+    expect(r.isError).toBe(false)
+    const req = (await e.svc.get(idOf(r.text))) as AgentRequest
+    expect(req.level).toBe('R2')
+    const op = req.ops.find((o) => o.field === 'mergeChecks')
+    expect(op?.warn).toBe(true)
+    expect(op?.fieldLabel).toBe('合并前检查')
+    expect(op?.after).toEqual({ commands: ['yarn lint', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: [] }], notes: 'n' })
+    expect((await e.decide(req.id, true, true)).status).toBe('approved')
+    expect(e.svc.grants()).toHaveLength(0)
+    expect(e.cfg.project.mergeChecks?.commands).toEqual(['yarn lint', 'yarn test'])
+    // 与当前值相同（规整后）→ 没有改动
+    expect((await e.call('flagship_project_update', { mergeChecks, reason: R })).text).toContain('没有任何改动')
+    const clear = await e.call('flagship_project_update', { mergeChecks: null, reason: R })
+    const creq = (await e.svc.get(idOf(clear.text))) as AgentRequest
+    expect(creq.level).toBe('R2')
+    expect((await e.decide(creq.id, true)).status).toBe('approved')
+    expect(e.cfg.project.mergeChecks).toBeUndefined()
+  })
+
+  it('参数不合法直接报错，不进入确认', async () => {
+    const e = make()
+    expect((await e.call('flagship_project_update', { mergeChecks: { commands: [] }, reason: R })).isError).toBe(true)
+    expect((await e.call('flagship_project_update', { mergeChecks: { commands: ['a\nb'] }, reason: R })).text).toContain('单行')
+    expect((await e.call('flagship_project_update', { mergeChecks: { commands: ['a'], tiers: [{ name: 'x', when: ['a'], commands: [] }, { name: 'X', when: ['b'], commands: [] }] }, reason: R })).text).toContain('名称重复')
+    expect((await e.call('flagship_project_update', { mergeChecks: { commands: ['a'], tiers: [{ name: 'x', when: [], commands: [] }] }, reason: R })).isError).toBe(true)
+    expect(await e.svc.list()).toHaveLength(0)
+  })
+
+  it('flagship_project_create 带 mergeChecks：确认弹窗有标红展示行，创建配置里是规整后的值；不合法直接报错', async () => {
+    const e = make()
+    const base = { slug: 'beta', name: 'Beta', repoPath: '/repos/beta', mainBranch: 'main', goal: 'G', reason: R }
+    const r = await e.call('flagship_project_create', { ...base, mergeChecks })
+    const req = (await e.svc.get(idOf(r.text))) as AgentRequest
+    const row = req.ops.find((o) => o.field === 'create:mergeChecks')
+    expect(row?.warn).toBe(true)
+    expect((await e.decide(req.id, true)).status).toBe('approved')
+    expect(lastCreated?.mergeChecks?.commands).toEqual(['yarn lint', 'yarn test'])
+    expect((await e.call('flagship_project_create', { ...base, slug: 'gamma', mergeChecks: { commands: ['  '] } })).text).toContain('为空')
+  })
+})
+
 describe('flagship_session_update 新字段', () => {
   it('模型 / Provider / 槽位 / 档位：批准后写入；槽位 null = 解除绑定', async () => {
     const e = make()

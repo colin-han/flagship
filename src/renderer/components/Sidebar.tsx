@@ -25,7 +25,7 @@ import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
 import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../schedulerLogic'
-import { taskChipOf } from '../currentTask'
+import { mergingChipOf, taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
 import { profileInfoOf } from '../profileView'
@@ -36,6 +36,7 @@ import { PopMenu } from './PopMenu'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
 import { progressText } from '../restartDialogLogic'
+import { useFitProjectName } from '../useFitProjectName'
 import { isEmptyDraft } from '../mainDraft'
 import { Who, useLabel } from '../useNames'
 import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionStatusLogic'
@@ -150,7 +151,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
-  const chip = taskChipOf(tasks, session, sessions)
+  const chip = taskChipOf(tasks, session, sessions) ?? mergingChipOf(tasks, session)
   const ctx = contextView(session)
   const customProfiles = useStore((s) => s.settings?.settings.modelProviders)
   // worker 的档位（D-32）：手动设置优先，否则按模型推断；选择器只返回原始值，避免每次渲染产生新对象
@@ -500,7 +501,11 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const refreshBoard = useStore((st) => st.refreshBoard)
   const reportError = useStore((st) => st.reportError)
   const now = new Date(useNow())
-  const [collapsed, setCollapsed] = useState(() => loadSchedulerCollapsed(`monitor:${slug}`))
+  // 折叠状态按项目存；同一窗口切换项目时立即按新项目的状态显示
+  const [mstate, setMstate] = useState(() => ({ slug, collapsed: loadSchedulerCollapsed(`monitor:${slug}`) }))
+  const mcur = mstate.slug === slug ? mstate : { slug, collapsed: loadSchedulerCollapsed(`monitor:${slug}`) }
+  if (mcur !== mstate) setMstate(mcur)
+  const collapsed = mcur.collapsed
   const [menu, setMenu] = useState<{ name: string; sessionName: string; approved: boolean; enabled: boolean; archived?: boolean; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const list = visibleMonitors(monitors)
@@ -508,7 +513,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const auxNumbers = useMemo(() => numberMap(auxTargets(monitors, schedulersForNumbers)), [monitors, schedulersForNumbers])
   const toggle = (): void => {
     saveSchedulerCollapsed(`monitor:${slug}`, !collapsed)
-    setCollapsed(!collapsed)
+    setMstate({ slug, collapsed: !collapsed })
   }
   const pending = list.filter((w) => !w.config.approved).length
   // 脚本没在运行（待批准 / 未运行 / 停用 / 故障）的 Monitor：点击直接开详情去批准或排障；运行中仍打开终端。
@@ -769,6 +774,10 @@ export function Sidebar(): React.JSX.Element {
   const [width, setWidth] = useState(() => loadSidebarWidth(localStorage))
   const [resizing, setResizing] = useState(false)
   const asideRef = useRef<HTMLElement>(null)
+  const projectTextRef = useRef<HTMLSpanElement>(null)
+  const projectNameRef = useRef<HTMLSpanElement>(null)
+  const projectHibernated = currentProject ? isProjectHibernated(sessions) : false
+  useFitProjectName(projectTextRef, projectNameRef, [currentProject?.name, projectHibernated])
 
   const startResize = (e: React.MouseEvent): void => {
     e.preventDefault()
@@ -824,10 +833,10 @@ export function Sidebar(): React.JSX.Element {
           {currentProject ? (
             <>
               <ProjectIconView project={currentProject} size={40} />
-              <span className="project-switch-text">
-                <span className="project-switch-name" title={currentProject.name}>
+              <span className="project-switch-text" ref={projectTextRef}>
+                <span className="project-switch-name" title={currentProject.name} ref={projectNameRef}>
                   {currentProject.name}
-                  {isProjectHibernated(sessions) ? (
+                  {projectHibernated ? (
                     <span className="badge badge-dormant" title="项目空闲，所有会话已休眠；有新消息时自动唤醒" data-testid="project-hibernated">
                       已休眠
                     </span>

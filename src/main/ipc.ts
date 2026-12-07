@@ -6,6 +6,7 @@ import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/modelProvider'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
+import { normalizeMergeChecks } from '../shared/mergeChecks'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
@@ -56,6 +57,17 @@ export const worktreeSetup = z
     timeoutSec: z.number().int().min(1).max(86_400).optional()
   })
   .strict()
+// 合并前检查（TK-421）：结构与限制由共享的 normalizeMergeChecks 校验，规整后的值入库
+const mergeChecksSchema = z.unknown().transform((v, ctx) => {
+  try {
+    const mc = normalizeMergeChecks(v)
+    if (mc) return mc
+    ctx.addIssue({ code: 'custom', message: '合并检查不能为空' })
+  } catch (e) {
+    ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : String(e) })
+  }
+  return z.NEVER
+})
 const projectIconSchema = z
   .union([
     z.object({ kind: z.literal('library').optional(), name: z.string().max(64), color: z.string().max(16) }).strict(),
@@ -71,6 +83,7 @@ const projectSettingsPatch = z
     icon: projectIconSchema.nullable().optional(),
     themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, '主题色必须是 #rrggbb').nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
+    mergeChecks: mergeChecksSchema.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional(),
     modelProfile: z.string().trim().max(100).nullable().optional()
@@ -108,6 +121,7 @@ const projectConfig = z
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
+    mergeChecks: mergeChecksSchema.optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).optional(),
     autoHibernate: autoHibernateSchema.optional(),
     sessions: z.array(sessionConfig).min(1)
@@ -286,6 +300,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
   handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
+  handle(IPC.jevEvalAvailability, (e) => c.jevEval.availability(e.sender.id))
+  handle(IPC.jevEvalRun, (e) => c.jevEval.run(e.sender.id))
+  handle(IPC.jevEvalCancel, (e) => c.jevEval.cancel(e.sender.id))
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))

@@ -101,6 +101,8 @@ export interface WatchdogDeps {
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
   /** 集成目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
   mergeStartedAt?: (cwd: string) => Promise<number | undefined>
+  /** MERGE_HEAD 与给定分支的 tip 比对，返回与之相同的分支名（TK-434：多个 review 任务时确定正在合并的是哪一个）；不匹配 / 无 MERGE_HEAD 返回 undefined */
+  mergeHeadBranch?: (cwd: string, branches: string[]) => Promise<string | undefined>
   /** 进程快照（`ps`）：长时间运行的命令与系统过载提示用；缺省则不巡检这两项 */
   processes?: () => Promise<ProcInfo[]>
   /** 命令排除列表（常驻子进程：MCP server、语言服务等） */
@@ -635,6 +637,18 @@ export class Watchdog {
     this.deps.setOverload({ load: Math.round(load1 * 10) / 10, cores, minutes, top: procs ? topCpu(procs, 5) : [] })
   }
 
+  /**
+   * 正在合并的任务号（TK-434）：只有一个 review 任务时它就是正在合并的那个；有多个时只靠 MERGE_HEAD 与分支 tip 精确匹配，
+   * 匹配不上就不标任务号，不按顺序猜。
+   */
+  private async mergingTaskId(cwd: string, reviewTasks: readonly Task[]): Promise<string | undefined> {
+    if (reviewTasks.length === 1) return reviewTasks[0].id
+    const branches = reviewTasks.map((x) => x.branch).filter((b): b is string => !!b)
+    if (branches.length === 0 || !this.deps.mergeHeadBranch) return undefined
+    const branch = await this.deps.mergeHeadBranch(cwd, branches)
+    return reviewTasks.find((x) => x.branch === branch)?.id
+  }
+
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
     const key = `dirty:${p.slug}`
@@ -658,15 +672,15 @@ export class Watchdog {
         this.dirtySince.delete(key)
         this.mergingProjects.add(p.slug)
         const minutes = Math.floor(this.awake(mergeAt, now) / MIN)
-        const taskId = reviewTasks[0].id
-        this.deps.setMerging?.(p.slug, reviewer.name, { taskId, minutes })
+        const taskId = await this.mergingTaskId(reviewer.cwd, reviewTasks)
+        this.deps.setMerging?.(p.slug, reviewer.name, taskId ? { taskId, minutes } : { minutes })
         if (minutes < t.mergeStaleMin) return undefined
         const cmds = this.longByName.get(reviewer.name) ?? []
         return {
           key: `merge-stale:${p.slug}`,
           session: reviewer.name,
           label: '合并长时间未完成',
-          detail: `${taskId} 的合并已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
+          detail: `${taskId ? `${taskId} 的合并` : '集成目录的合并'}已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
         }
       }
     }

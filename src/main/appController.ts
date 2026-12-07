@@ -72,6 +72,7 @@ import { SettingsService } from './controller/settingsOps'
 import { OverviewService } from './controller/overview'
 import { BackgroundIdleCloser, inspectBackground } from './controller/backgroundIdleClose'
 import { RemoteOps } from './controller/remoteOps'
+import { JevEvalOps } from './controller/jevEvalOps'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
@@ -121,6 +122,8 @@ export class AppController {
   readonly backgroundIdle: BackgroundIdleCloser
   /** 手机远程（TK-267） */
   readonly remoteOps: RemoteOps
+  /** Jev 路由离线评测（D-88 / TK-432） */
+  readonly jevEval: JevEvalOps
   readonly contexts_: ContextFactory
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
@@ -205,6 +208,7 @@ export class AppController {
     // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
     this.remoteOps = new RemoteOps(this)
+    this.jevEval = new JevEvalOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
@@ -347,7 +351,10 @@ export class AppController {
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
       discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
-      remindAnswered: (slug, d, minutes) => this.contexts.get(slug)?.bridge.discussionAnsweredReminder(d, minutes),
+      remindAnswered: (slug, d, minutes) => {
+        const ctx = this.contexts.get(slug)
+        if (ctx) this.injection.remindDiscussionAnswered(ctx, d, minutes)
+      },
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.patrol.branchMerged(slug, branch),
       commitMerged: (slug, commit) => this.patrol.commitMerged(slug, commit),
@@ -393,6 +400,16 @@ export class AppController {
         } catch {
           return undefined // 没有 MERGE_HEAD（或不是 git 目录）
         }
+      },
+      mergeHeadBranch: async (cwd, branches) => {
+        const git = deps.update?.git ?? defaultGit
+        const head = await git(cwd, ['rev-parse', '--verify', '-q', 'MERGE_HEAD']).then((s) => s.trim(), () => '')
+        if (!head) return undefined
+        for (const b of branches) {
+          const tip = await git(cwd, ['rev-parse', '--verify', '-q', `refs/heads/${b}`]).then((s) => s.trim(), () => '')
+          if (tip === head) return b
+        }
+        return undefined
       },
       processes: () => this.overload.throttledScan(),
       longRunExclude: () => [...DEFAULT_LONGRUN_EXCLUDE, ...(deps.settings.longRunExclude ?? [])],
@@ -583,6 +600,7 @@ export class AppController {
         reply: (id, body, done) => this.crossProject.reply(ctx.cfg.slug, id, body, done),
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
+      deferMerge: (taskId, reason, detail) => ctx.mergeDefer.defer(taskId, reason, detail),
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]
         if (name === undefined) return
@@ -891,6 +909,7 @@ export class AppController {
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }
   restorePendingInjections(...a: Parameters<InjectionService['restorePendingInjections']>): ReturnType<InjectionService['restorePendingInjections']> { return this.injection.restorePendingInjections(...a) }
+  notifyDiscussionReplied(...a: Parameters<InjectionService['notifyDiscussionReplied']>): ReturnType<InjectionService['notifyDiscussionReplied']> { return this.injection.notifyDiscussionReplied(...a) }
   notifyAssigned(...a: Parameters<InjectionService['notifyAssigned']>): ReturnType<InjectionService['notifyAssigned']> { return this.injection.notifyAssigned(...a) }
   wakeSession(...a: Parameters<InjectionService['wakeSession']>): ReturnType<InjectionService['wakeSession']> { return this.injection.wakeSession(...a) }
   flushInjectors(...a: Parameters<InjectionService['flushInjectors']>): ReturnType<InjectionService['flushInjectors']> { return this.injection.flushInjectors(...a) }

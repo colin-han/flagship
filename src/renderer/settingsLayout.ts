@@ -102,7 +102,8 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'mcpPort', section: 'advanced', label: 'MCP 端口', hint: '修改后需重启 app，且运行中的会话需重启才能连上新端口', fields: ['mcpPort'], keys: ['mcpPort'], words: ['port'] },
   { id: 'gitAutoFetchMin', section: 'advanced', label: 'Git 自动 fetch 间隔（分钟）', hint: '0 = 关闭', fields: ['gitAutoFetchMin'], keys: ['gitAutoFetchMin'], words: ['fetch'] },
   { id: 'archiveDir', section: 'advanced', label: '归档目录', hint: '项目归档压缩包存放的目录；留空 = 默认的 <数据目录>/archives/。已有的压缩包不会搬动', fields: ['archiveDir'], keys: ['archiveDir'], words: ['归档', '压缩包', 'archive', '磁盘', '空间'] },
-  { id: 'execStats', section: 'advanced', label: '子进程创建统计', hint: '端点安全软件会检查每次 exec，可按来源查看次数并清零', fields: [], keys: ['execStats'], words: ['诊断', 'exec', '进程'] }
+  { id: 'execStats', section: 'advanced', label: '子进程创建统计', hint: '端点安全软件会检查每次 exec，可按来源查看次数并清零', fields: [], keys: ['execStats'], words: ['诊断', 'exec', '进程'] },
+  { id: 'jevEval', section: 'advanced', label: '实验：Jev 路由离线评测', hint: '用当前项目的历史输入评测 Jev 选收件人的一致率 / 延迟 / 花费；key 加密存放，报告只写本机数据目录', fields: [], keys: ['jev', 'typesafe', 'experiment'], words: ['jev', '路由', '评测', '实验', 'typesafe', 'triage'] }
 ]
 
 /** 设置项是否匹配查询：空格分隔的每个词都要出现在 标签 / 说明 / 设置键 / 额外搜索词 里（忽略大小写）。 */

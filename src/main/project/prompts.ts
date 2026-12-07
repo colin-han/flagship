@@ -9,11 +9,14 @@ import triageTpl from '../../../resources/prompts/triage.md?raw'
 import monitorTpl from '../../../resources/prompts/monitor.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
 import { isMonitor, isWorker } from '../../shared/roles'
+import { monitorLabel } from '../../shared/monitorIdentity'
 import { sessionLabel } from '../../shared/workerIdentity'
+import { mergeChecksSection, type MergeChecks } from '../../shared/mergeChecks'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
 import { profileSpec } from '../session/modelProvider'
 import { writeFileAtomic } from '../store/atomicFile'
 import { MemoryStore } from '../store/memoryStore'
+import { MonitorStore } from '../monitor/monitorStore'
 
 export interface PromptVars {
   slug: string
@@ -29,10 +32,20 @@ export interface PromptVars {
   monitorRoles?: string[]
   /** 项目级附加提示词（common / worker / 角色名 → markdown） */
   extraPrompts?: ExtraPrompts
+  /** 合并前检查（TK-421）：渲染进 reviewer / worker 提示词；缺省 = 回退说明 */
+  mergeChecks?: MergeChecks
   /** role → 对外标识（D-56）：architect / worker 为 `W-n（显示名）`，缺省用角色名 */
   identities?: Record<string, string>
   /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
   memories?: Record<string, string>
+  /** Monitor 角色 → 当前处理要求（D-82：并入系统提示词，批次头只附版本号 v<n>；writePromptFiles 从 Monitor 存储读入） */
+  monitorInstructions?: Record<string, MonitorInstructions>
+}
+
+/** Monitor 的处理要求全文与版本号（v<n> = 历史中处理要求的旧版本数 + 1）。 */
+export interface MonitorInstructions {
+  version: number
+  text: string
 }
 
 /** 由项目配置生成渲染提示词所需的变量（创建项目 / 打开项目 / 增删改会话时共用）。 */
@@ -47,7 +60,8 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     workerRoles: workers.map((s) => s.role),
     monitorRoles: cfg.sessions.filter(isMonitor).map((s) => s.role),
     identities: Object.fromEntries(cfg.sessions.map((s) => [s.role, sessionLabel(s)])),
-    ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {})
+    ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {}),
+    ...(cfg.mergeChecks ? { mergeChecks: cfg.mergeChecks } : {})
   }
 }
 
@@ -61,6 +75,44 @@ export function envKeysFor(role: string, modelProviders: Record<string, string>)
 }
 
 type Template = 'triage' | 'architect' | 'worker' | 'monitor' | 'reviewer' | 'task-manager'
+
+const TEMPLATE_KINDS: readonly Template[] = ['triage', 'architect', 'worker', 'monitor', 'reviewer', 'task-manager']
+const SECTION_OPEN_RE = /^<!--\s*(roles|not-roles):\s*([^>]*?)\s*-->$/
+const SECTION_CLOSE_RE = /^<!--\s*\/(roles|not-roles)\s*-->$/
+
+/**
+ * 条件段落（D-82 q3）：模板里单独成行的 `<!-- roles: a,b -->` … `<!-- /roles -->` 只对列出的角色模板保留，
+ * `<!-- not-roles: a -->` … `<!-- /not-roles -->` 对列出的角色去掉；标记行本身一律去掉。
+ * 角色名是模板种类（triage / architect / worker / monitor / reviewer / task-manager），不是会话名。
+ * 嵌套、未闭合、多余的闭合标记、不认识的角色名都抛错。
+ */
+export function applyRoleSections(text: string, kind: Template): string {
+  const out: string[] = []
+  let open: { tag: string; keep: boolean; line: number } | undefined
+  const lines = text.split('\n')
+  lines.forEach((raw, idx) => {
+    const line = raw.trim()
+    const o = SECTION_OPEN_RE.exec(line)
+    if (o) {
+      if (open) throw new Error(`提示词模板第 ${idx + 1} 行：条件段落不能嵌套（第 ${open.line} 行的 ${open.tag} 还没闭合）`)
+      const names = o[2].split(',').map((n) => n.trim())
+      const bad = names.filter((n) => !TEMPLATE_KINDS.includes(n as Template))
+      if (names.length === 0 || bad.length > 0) throw new Error(`提示词模板第 ${idx + 1} 行：不认识的角色名 ${bad.join('、') || '（空）'}（可用：${TEMPLATE_KINDS.join(' / ')}）`)
+      const listed = names.includes(kind)
+      open = { tag: o[1], keep: o[1] === 'roles' ? listed : !listed, line: idx + 1 }
+      return
+    }
+    const c = SECTION_CLOSE_RE.exec(line)
+    if (c) {
+      if (!open || open.tag !== c[1]) throw new Error(`提示词模板第 ${idx + 1} 行：多余或不匹配的闭合标记 ${line}`)
+      open = undefined
+      return
+    }
+    if (!open || open.keep) out.push(raw)
+  })
+  if (open) throw new Error(`提示词模板第 ${open.line} 行：条件段落 ${open.tag} 没有闭合`)
+  return out.join('\n')
+}
 
 const TEMPLATES: Record<Template, string> = {
   triage: triageTpl,
@@ -86,9 +138,8 @@ function neutralize(v: string): string {
   return v.replace(/\{\{/g, '{ {').replace(/\}\}/g, '} }')
 }
 
-/** common.md + 角色模板（worker-N 共用 worker.md），替换全部占位符；有未知/残留占位符时抛错。 */
-export function renderPrompt(role: string, vars: PromptVars): string {
-  const tpl = `${commonTpl.trimEnd()}\n\n${TEMPLATES[templateOf(role, vars)].trim()}\n`
+/** 把模板里的 `{{slug}}` 等占位符替换成该角色的值；无对应值或残留占位符时抛错（renderPrompt 与 guide 共用）。 */
+export function fillPlaceholders(tpl: string, role: string, vars: PromptVars): string {
   const sessionName = vars.sessionNames[role]
   if (!sessionName) throw new Error(`sessionNames 中缺少角色 ${role} 的会话名`)
   const values: Record<string, string> = {
@@ -106,7 +157,24 @@ export function renderPrompt(role: string, vars: PromptVars): string {
     return neutralize(v)
   })
   if (out.includes('{{')) throw new Error(`渲染 ${role} 提示词失败：存在无法识别的占位符`)
-  return `${out}${projectSection(role, vars, templateOf(role, vars) === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
+  return out
+}
+
+/** common.md + 角色模板（worker-N 共用 worker.md），替换全部占位符；有未知/残留占位符时抛错。 */
+export function renderPrompt(role: string, vars: PromptVars): string {
+  const tplName = templateOf(role, vars)
+  const tpl = applyRoleSections(`${commonTpl.trimEnd()}\n\n${TEMPLATES[tplName].trim()}\n`, tplName)
+  const out = fillPlaceholders(tpl, role, vars)
+  const instr = tplName === 'monitor' ? monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
+  // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
+  const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName)) : ''
+  return `${out}${instr}${checks}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
+}
+
+/** Monitor 提示词里的"处理要求"一节（D-82 q4）：全文并入系统提示词，批次头只写「处理要求 v<n>」。 */
+export function monitorInstructionsSection(instr: MonitorInstructions | undefined): string {
+  if (!instr) return ''
+  return `\n## 处理要求（v${instr.version}）\n\n以下是本 Monitor 当前的处理要求（来自 instructions.md）；每个批次开头只写「处理要求 v<n>」，版本与此处一致即无需再读文件。\n\n${neutralize(instr.text.trim())}\n`
 }
 
 /** 附加提示词里的保留键：不能当角色名匹配。 */
@@ -137,6 +205,9 @@ function memorySection(role: string, content: string): string {
   return `\n## 你的 memory\n\n这是你（角色 \`${role}\`）的专属记忆文件，记录用户和其他会话给过你的**持久性指令与偏好**、被纠正过的做法、项目约定。**行动前以它为准**；有新的持久性指令时用 \`memory_append\` 记下，过时或冲突的条目用 \`memory_update\` 整理。\n\n${body}\n`
 }
 
+/** Monitor 非首次启动、模型 / Model Provider 未变时的初始提示（D-82 q1：不自检）。 */
+export const MONITOR_NO_CHECK_PROMPT = '会话已启动：无需自检，等待 app 注入的批次；没有批次时待命。'
+
 export const RESUME_PROMPT =
   '会话已恢复：请重新调用 session_hello 自检，然后继续未完成的工作（联系他人前先用 agent_list() 查会话名，不要凭记忆）；没有则待命。'
 export const TRIAGE_RESUME_PROMPT =
@@ -147,7 +218,8 @@ export const TRIAGE_RESUME_PROMPT =
  * 恢复（--resume）时不再重发初始任务，只要求重新自检并继续。
  * 只按固定角色名判断（triage / architect），自定义名称的 worker 等其余角色一律走通用分支，不会因缺少模板而抛错。
  */
-export function initialPromptFor(role: string, opts: { resumed: boolean } = { resumed: false }): string {
+export function initialPromptFor(role: string, opts: { resumed: boolean; selfCheck?: boolean; monitor?: boolean } = { resumed: false }): string {
+  if (opts.monitor === true && opts.selfCheck === false) return MONITOR_NO_CHECK_PROMPT
   if (opts.resumed) return role === 'triage' ? TRIAGE_RESUME_PROMPT : RESUME_PROMPT
   if (role === 'architect') {
     return '请先调用 session_hello 完成启动自检，然后根据项目目标起草/完善 docs/requirements/，并在 D-1 中列出待澄清问题（文档改动走任务分支 + merge_request）。'
@@ -180,7 +252,30 @@ export async function writePromptFiles(projectDir: string, roles: string[], vars
   // 每个角色的 memory 随提示词一起写入：会话启动 / 重启时它们读到最新的 memory。
   const memory = new MemoryStore(projectDir)
   const memories = Object.fromEntries(await Promise.all(roles.map(async (role) => [role, (await memory.read(role)).content] as const)))
-  const rendered = roles.map((role) => [role, renderPrompt(role, { ...vars, memories })] as const)
+  const { monitorInstructions, identities } = await loadMonitorPromptVars(projectDir, vars.monitorRoles ?? [], roles)
+  const rendered = roles.map((role) => [role, renderPrompt(role, { ...vars, memories, monitorInstructions: { ...vars.monitorInstructions, ...monitorInstructions }, identities: { ...vars.identities, ...identities } })] as const)
   await mkdir(join(projectDir, 'prompts'), { recursive: true })
   for (const [role, text] of rendered) await writeFileAtomic(promptFilePath(projectDir, role), text)
+}
+
+/** 读出 Monitor 的处理要求与对外标识 `M-n（显示名）`（存储里读不到的 Monitor 跳过，沿用调用方给的值）。 */
+async function loadMonitorPromptVars(
+  projectDir: string,
+  monitorRoles: string[],
+  roles: string[]
+): Promise<{ monitorInstructions: Record<string, MonitorInstructions>; identities: Record<string, string> }> {
+  const monitorInstructions: Record<string, MonitorInstructions> = {}
+  const identities: Record<string, string> = {}
+  const store = new MonitorStore(projectDir)
+  for (const role of monitorRoles.filter((r) => roles.includes(r))) {
+    try {
+      const f = await store.get(role)
+      const history = await store.history(role)
+      monitorInstructions[role] = { version: history.filter((h) => h.kind === 'instructions').length + 1, text: f.instructions }
+      identities[role] = monitorLabel(role, f.config)
+    } catch {
+      // 还没有存储（创建中）：沿用调用方给的值
+    }
+  }
+  return { monitorInstructions, identities }
 }

@@ -19,7 +19,7 @@ import type { AppController } from '../appController'
 import type { ProjectContext } from './types'
 
 /** RemoteOps 依赖的 AppController 成员。 */
-export type RemoteOpsHost = Pick<AppController, 'contexts' | 'deps' | 'overview' | 'quota' | 'userInput' | 'workers'>
+export type RemoteOpsHost = Pick<AppController, 'contexts' | 'deps' | 'notifyDiscussionReplied' | 'overview' | 'quota' | 'userInput' | 'workers'>
 
 /** 审计 / 会话操作的执行者名（事件 actor 仍是 user：手机上操作的就是用户本人）。 */
 const REMOTE_ACTOR_LABEL = '手机远程'
@@ -141,7 +141,7 @@ export class RemoteOps {
       if (body === '') throw new Error('回复内容为空')
     }
     const saved = await ctx.board.replyDiscussion(d.id, USER, body, undefined, { answerIfNeedsUser: true })
-    ctx.bridge.discussionReplied(saved, body)
+    this.h.notifyDiscussionReplied(ctx, saved, body)
     return `已回复 ${d.id}`
   }
 

@@ -1177,6 +1177,16 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .project-settings .extra-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .project-settings .extra-preview { margin-left: auto; border-color: var(--accent); color: var(--accent); }
 .project-settings .extra-preview.primary { color: inherit; }
+/* 合并前检查编辑器（TK-421）：设置页与新建项目表单共用 */
+.merge-checks { display: flex; flex-direction: column; gap: 10px; }
+.merge-tier { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+.merge-tier-head { display: flex; gap: 4px; align-items: center; }
+.merge-tier-head input { flex: 1; min-width: 0; }
+.merge-tier-body { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.new-project .merge-checks-step > summary { cursor: pointer; justify-content: flex-start; gap: 4px; }
+.new-project .merge-checks-step > summary::before { content: '▸'; }
+.new-project .merge-checks-step[open] > summary::before { content: '▾'; }
+.new-project .merge-checks-step[open] > summary { margin-bottom: 6px; }
 /* 会话 / Monitor 的「模型与运行」表单（TK-329）：当前生效摘要卡、标签短提示、保存状态 */
 .effective-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--bg-panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; }
 .effective-title { font-size: 12px; color: var(--text-dim); }
@@ -1275,22 +1285,27 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 
 /* agent 操控确认（TK-356） */
 .agent-confirm-backdrop { z-index: 9700; }
-.modal.agent-confirm { width: 600px; max-width: calc(100vw - 32px); }
+.modal.agent-confirm { width: 760px; max-width: calc(100vw - 32px); }
 .modal.agent-confirm-r2 { border: 2px solid var(--red); }
 .agent-confirm-r2 h3 { color: var(--red); }
-.agent-confirm-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 8px; }
-.agent-confirm-meta dt { opacity: 0.75; }
-.agent-confirm-meta dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.agent-info { display: flex; flex-direction: column; gap: 2px; margin: 0 0 8px; }
+.agent-info-row { white-space: pre-wrap; word-break: break-word; }
+.agent-info-title { opacity: 0.75; }
 .agent-confirm .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
-.agent-diff { margin: 4px 0 8px; table-layout: fixed; }
-.agent-diff th:nth-child(1) { width: 30%; }
-.agent-diff th:nth-child(2) { width: 20%; }
-.agent-diff th:nth-child(3), .agent-diff th:nth-child(4) { width: 25%; }
-.agent-diff td { word-break: break-word; }
+.agent-diff { margin: 4px 0 8px; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.agent-change-title { font-weight: 600; margin-bottom: 2px; word-break: break-word; }
+.agent-diff-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.agent-diff-col { min-width: 0; }
+.agent-diff-col-label { font-size: 11px; opacity: 0.7; margin-bottom: 2px; }
+.agent-diff-text { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; border-radius: 4px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; font-family: inherit; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.agent-diff-line { display: block; }
+.agent-unchanged { margin: 0; }
+.agent-card-summary { margin: 4px 0; padding-left: 18px; font-size: 12px; }
+.agent-card-details > summary { cursor: pointer; font-size: 12px; opacity: 0.8; }
 .agent-confirm .form-field { display: flex; flex-direction: column; gap: 4px; }
 .agent-confirm textarea { width: 100%; box-sizing: border-box; resize: vertical; }
-.agent-diff-before { text-decoration: line-through; opacity: 0.7; }
-.agent-diff-after { color: var(--green); }
+.agent-diff-line-del { background: color-mix(in srgb, var(--red) 24%, transparent); text-decoration: line-through; }
+.agent-diff-line-add { background: color-mix(in srgb, var(--green) 28%, transparent); }
 .tag.agent-level { font-size: 11px; font-weight: normal; margin-left: 6px; }
 .agent-level-r1 { color: var(--accent); border-color: var(--accent); }
 .agent-level-r2 { color: var(--red); border-color: var(--red); }
@@ -1305,7 +1320,7 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .agent-grant-row { display: flex; gap: 8px; align-items: center; font-size: 12px; }
 
 /* agent 操控（TK-358）：需要特别留意的改动（如 Provider base URL）红色醒目 */
-.agent-diff-warn td { color: var(--red); font-weight: 600; }
+.agent-diff-warn .agent-change-title, .agent-diff-warn .agent-diff-text { color: var(--red); font-weight: 600; }
 
 /* 项目归档 / 恢复弹窗（D-69，TK-372） */
 .archive-dialog { width: 560px; }

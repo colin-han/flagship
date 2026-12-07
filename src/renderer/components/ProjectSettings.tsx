@@ -7,6 +7,8 @@ import { IconPicker } from './IconPicker'
 import { THEME_COLORS, themeColorOf } from '@shared/projectTheme'
 import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, type ProjectSettingsSection } from '../projectSettingsLogic'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
+import { MergeChecksEditor } from './MergeChecksEditor'
+import { sameMergeChecks } from '../mergeChecksLogic'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import { defaultProfileOptionText, errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
@@ -49,8 +51,10 @@ export function ProjectSettings(): React.JSX.Element | null {
     try {
       const next = await window.flagship.updateProjectSettings(change)
       setForm(settingsFormOf(next))
-      // 附加提示词变化：受影响的会话需重启才会读到新提示词
-      const roles = new Set(changedExtraKeys(project.extraPrompts, next.extraPrompts).flatMap((k) => rolesAffectedBy(k, next.sessions)))
+      // 附加提示词 / 合并检查变化：受影响的会话需重启才会读到新提示词（合并检查写进 reviewer 与 worker 的提示词）
+      const keys = changedExtraKeys(project.extraPrompts, next.extraPrompts)
+      if (!sameMergeChecks(project.mergeChecks, next.mergeChecks)) keys.push('worker', 'reviewer')
+      const roles = new Set(keys.flatMap((k) => rolesAffectedBy(k, next.sessions)))
       setRestartRoles([...roles])
     } catch (err) {
       setError(errMsg(err))
@@ -64,6 +68,23 @@ export function ProjectSettings(): React.JSX.Element | null {
     setForm(settingsFormOf(project))
     setError(null)
   }
+  const restartHint =
+    restartRoles.length > 0 ? (
+      <div className="hint" role="status">
+        提示词已更新，需重启对应会话后生效：<span className="mono">{restartRoles.join('、')}</span>{' '}
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            const roles = restartRoles
+            setRestartRoles([])
+            for (const r of roles) void sessionAction(r, 'restart')
+          }}
+        >
+          重启这些会话
+        </button>
+      </div>
+    ) : null
   const contentTabs = extraTabsWithContent(form.extra)
   const tabs = [{ key: 'common', label: '通用' }, { key: 'worker', label: 'worker' }, ...project.sessions.map((s) => ({ key: s.role, label: s.role }))]
 
@@ -190,22 +211,7 @@ export function ProjectSettings(): React.JSX.Element | null {
                   placeholder="markdown；例如：开任务分支用 scripts/create-branch.sh <分支> --base <主工作分支>"
                 />
               )}
-              {restartRoles.length > 0 ? (
-                <div className="hint" role="status">
-                  附加提示词已保存，需重启对应会话后生效：<span className="mono">{restartRoles.join('、')}</span>{' '}
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => {
-                      const roles = restartRoles
-                      setRestartRoles([])
-                      for (const r of roles) void sessionAction(r, 'restart')
-                    }}
-                  >
-                    重启这些会话
-                  </button>
-                </div>
-              ) : null}
+              {restartHint}
             </section>
           ) : null}
 
@@ -228,6 +234,22 @@ export function ProjectSettings(): React.JSX.Element | null {
                 }
                 more="脚本环境变量：FLAGSHIP_PROJECT、FLAGSHIP_ROLE、FLAGSHIP_WORKTREE、FLAGSHIP_MAIN_BRANCH、FLAGSHIP_REPO，另有 CI=1、BOOTSTRAP_NO_LIVE=1。"
               />
+            </section>
+          ) : null}
+
+          {section === 'merge' ? (
+            <section className="settings-section" aria-label="合并检查">
+              <h3>合并前检查</h3>
+              <Hint
+                short={
+                  <>
+                    reviewer 合并前在集成目录按这里的命令检查，任一失败即打回；worker 提交合并前也会先跑一遍。<strong>全部留空</strong> = 不声明，reviewer 改读仓库 CLAUDE.md 的「合并前必须通过的检查」。
+                  </>
+                }
+                more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启 reviewer 与 worker 会话生效。"
+              />
+              <MergeChecksEditor value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} />
+              {restartHint}
             </section>
           ) : null}
 

@@ -6,6 +6,7 @@ import type { Misroute } from './misroute'
 import type { TaskLevel, WorkerTier } from './dispatchRules'
 import type { ModelProfiles, ModelSlot } from './modelProfiles'
 import type { SmartProfiles } from './smartProfiles'
+import type { MergeChecks } from './mergeChecks'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -44,6 +45,19 @@ export interface WorktreeSetup {
   timeoutSec?: number
 }
 export type ExtraPrompts = { common?: string; worker?: string } & Record<string, string | undefined>
+/** 项目设置的修改（界面 / agent 工具共用）：只传要改的字段，null = 清除该设置。 */
+export interface ProjectSettingsPatch {
+  name?: string
+  goal?: string
+  releaseBranch?: string | null
+  icon?: ProjectIcon | null
+  themeColor?: string | null
+  worktreeSetup?: WorktreeSetup | null
+  mergeChecks?: MergeChecks | null
+  extraPrompts?: ExtraPrompts | null
+  autoHibernate?: AutoHibernate | null
+  modelProfile?: string | null
+}
 export interface ProjectConfig {
   slug: string
   name: string
@@ -59,6 +73,8 @@ export interface ProjectConfig {
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
   worktreeSetup?: WorktreeSetup
+  /** 合并前检查（D-81 / TK-421）：命令列表 + 分档，渲染进 reviewer / worker 提示词；缺省 = 回退读仓库 CLAUDE.md */
+  mergeChecks?: MergeChecks
   /** 项目级附加提示词（markdown）：common 给所有会话，worker 给所有 worker，其余键按角色名 */
   extraPrompts?: ExtraPrompts
   /** 项目空闲自动休眠（TK-133）；缺省开启、10 分钟 */
@@ -185,6 +201,8 @@ export interface Task {
   /** app 派单的时间（ISO）；worker 用 task_claim 确认后写 confirmedAt，2 分钟内没确认 / 没动静则收回 */
   dispatchedAt?: string
   confirmedAt?: string
+  /** architect 自己执行（D-79，task_create selfAssign）：创建即 in_progress、负责人是 architect，不进派单；任务一旦被释放 / 挂起 / 收回（回到 todo）标记即清除，按普通任务处理 */
+  selfAssigned?: boolean
   /** 上一位负责人与释放时间：被释放 / 收回的任务优先派回原负责人，等待 15 分钟（D-32） */
   lastAssignee?: string
   unassignedAt?: string

@@ -13,7 +13,7 @@ import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName'>
+export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName' | 'notifyDiscussionReplied'>
 
 /** 窗口会话 / PTY / 干预 / 事件 / 讨论的界面 IPC 操作 */
 export class SessionIoService {
@@ -167,7 +167,7 @@ export class SessionIoService {
   async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
-    ctx.bridge.discussionReplied(d, body)
+    this.h.notifyDiscussionReplied(ctx, d, body)
   }
 
   /** 讨论已读状态快照（TK-306）。 */
