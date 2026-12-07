@@ -36,6 +36,7 @@ import { PopMenu } from './PopMenu'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
 import { progressText } from '../restartDialogLogic'
+import { useFitProjectName } from '../useFitProjectName'
 import { isEmptyDraft } from '../mainDraft'
 import { Who, useLabel } from '../useNames'
 import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionStatusLogic'
@@ -769,6 +770,10 @@ export function Sidebar(): React.JSX.Element {
   const [width, setWidth] = useState(() => loadSidebarWidth(localStorage))
   const [resizing, setResizing] = useState(false)
   const asideRef = useRef<HTMLElement>(null)
+  const projectTextRef = useRef<HTMLSpanElement>(null)
+  const projectNameRef = useRef<HTMLSpanElement>(null)
+  const projectHibernated = currentProject ? isProjectHibernated(sessions) : false
+  useFitProjectName(projectTextRef, projectNameRef, [currentProject?.name, projectHibernated])
 
   const startResize = (e: React.MouseEvent): void => {
     e.preventDefault()
@@ -824,10 +829,10 @@ export function Sidebar(): React.JSX.Element {
           {currentProject ? (
             <>
               <ProjectIconView project={currentProject} size={40} />
-              <span className="project-switch-text">
-                <span className="project-switch-name" title={currentProject.name}>
+              <span className="project-switch-text" ref={projectTextRef}>
+                <span className="project-switch-name" title={currentProject.name} ref={projectNameRef}>
                   {currentProject.name}
-                  {isProjectHibernated(sessions) ? (
+                  {projectHibernated ? (
                     <span className="badge badge-dormant" title="项目空闲，所有会话已休眠；有新消息时自动唤醒" data-testid="project-hibernated">
                       已休眠
                     </span>
