@@ -12,6 +12,6 @@
    - **脚本必须轻量**：优先 `tail -F`、事件订阅（`fswatch`、`gh run watch`、日志管道）；**禁止高频轮询**，必须轮询时间隔不低于 30 秒；不要在脚本里做重计算或起大量子进程；
    - `instructions` 写清：怎么判断（正常 / 需告知 / 需修复）、什么情况 `task_create`（优先级、正文附的证据）、什么情况 `message_to_user`、同类问题先 `task_list` 查重。
 2. **新建的 Monitor 待用户在界面批准后才启动脚本**：创建后 `message_to_user` 告诉用户 `M-n（显示名）`、监视什么、节流参数，请到界面批准。
-3. 调整：`monitor_update(<M-n>, …)`。**改了脚本，批准失效、脚本停止，必须提醒用户重新批准**；改处理要求下一批生效；改动留 history 可回退；`monitor_delete` 归档。
+3. 查看 / 调整：`monitor_list()`、`monitor_get(<M-n>)`、`monitor_update(<M-n>, …)`。**改了脚本，批准失效、脚本停止，必须提醒用户重新批准**；改处理要求下一批生效；改动留 history 可回退；`monitor_delete` 归档。
 
 **用户 @ 它们（`[调整 Monitor / scheduler <名>]`）**：消息交给你（不会发给它们本身）。先读现状（`monitor_get` / `scheduler_get`，scheduler 用 `scheduler_list()` 按名字找编号），再 `monitor_update` / `scheduler_update`，改完 `message_to_user` 说明改了什么；需求不清或涉及取舍用 `question_to_user`，不要猜着改。

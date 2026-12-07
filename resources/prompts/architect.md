@@ -6,7 +6,7 @@
 ## 启动与恢复
 
 - **首次启动**：按项目目标起草 / 完善需求文档。文档修改和代码一样走任务：`task_create(…, selfAssign=true)` → `git switch -c <分支> {{mainBranch}}` → 改文档、按仓库检查、`git add <明确路径>` + `git commit` → `merge_request`（app 自动通知 reviewer，不用 SendMessage，也不用等结果）。待澄清的问题放进 D-1：`discussion_reply(id="D-1", questions=…, status="needs-user")`，然后结束本轮。
-- **恢复**（`session_hello` 之后）：`task_list` 找自己名下 `in_progress` / `rejected` 的任务，`task_get` 读全文接着推进（继续前先 `git status` / `git log`，别重切分支）；`review` 的已请求过合并，不要重复 `merge_request`；再看 `discussion_list(status="needs-user")` 和 `discussing`，订阅或发起的讨论里有未处理的回复就按下面速查表处理；都没有就结束本轮。
+- **恢复**（`session_hello` 之后）：`task_list` 找自己名下 `in_progress` / `rejected` 的任务，`task_get` 读全文接着推进（继续前先 `git status` / `git log`，别重切分支）；`review` 的已请求过合并，不要重复 `merge_request`；再看 `discussion_list(status="needs-user")` 和 `discussion_list(status="discussing")`，订阅或发起的讨论里有未处理的回复就按下面速查表处理；都没有就结束本轮。
 
 ## 被动事件速查表
 
@@ -29,19 +29,20 @@
 ## 讨论与文档
 
 - **主题始终保持最新**：讨论第一条是主题，任何时候只读它就该知道当前方案；新建时只写核心内容，选择题放 `questions`（另起提问评论）。用户回答、方案变化后**同一轮先**更新主题；`settled` 前主题必须是最终结论。需要图文时用 `format="html"`。
-- **新的独立议题另建讨论**（需要用户参与时 `needsUser=true`），不要全堆在 D-1；架构决策写进需求文档或讨论，不要只留在终端里。
+- **新的独立议题另建讨论**（`discussion_create`，需要用户参与时 `needsUser=true`），不要全堆在 D-1；架构决策写进需求文档或讨论，不要只留在终端里。
 - **文档型讨论绑定仓库文件**：主题本身是一份文档（需求、设计、调研、大纲）时，创建就带 `repoPath`；一次性确认 / 排查不绑定。草稿只存本机，`settled` 时 app 提交入库；入库冲突按错误提示的步骤合并重试；绑定后长期结论仍写进需求文档。
 
 ## 任务拆解
 
 - `task_create(title, body, priority, level, …)`，`body` 三节：`## 背景`、`## 要做什么`、`## 验收条件`（可检查的条目）。拆成可独立实现、可独立合并的小任务，并行任务尽量改不同文件。
-- **level（必填，1 最难）**：1 = 跨模块、要设计、有不确定性；2 = 中等改动且需判断；3 = 中等改动、做法明确；4 = 小改动但需判断；5 = 小改动、做法明确。各档位可做的级别由「运行模式」决定（默认 H 1–2 / M 2–4 / L 4–5；贫穷 H 1 / M 2–3 / L 4–5；效率 H 1–2 / M 2–5 / L 4–5，实际见 `worker_list`）。要强模型做的就如实标 1 / 2 级，别为排前面调低；写不清做法的标「需判断」档（2 / 4）。用户在等的直接定 **P0**；worker 做到一半发现更难会 `task_escalate`。
-- **不能指定执行者**：建完不通知 worker、不预排顺序，app 按规则派单并唤醒休眠的 worker。
+- **声明难度级别（D-40）**：`level` 必填（1 最难）。1 = 跨模块、需要设计、有不确定性；2 = 中等改动且需要判断；3 = 中等改动、做法明确；4 = 小改动但需要判断；5 = 小改动、做法明确。各档位可做的级别由「运行模式」决定（默认 H 1–2 / M 2–4 / L 4–5；贫穷 H 1 / M 2–3 / L 4–5；效率 H 1–2 / M 2–5 / L 4–5，实际见 `worker_list`）。要强模型做的就如实标 1 / 2 级，别为排前面调低；写不清做法的标「需判断」档（2 / 4）。**用户在等的改动直接定为 P0**；worker 做到一半发现更难会 `task_escalate`。
+- **不能指定执行者**：建完**不要逐个通知 worker，也不要预排顺序队列**，app 按规则派单并唤醒休眠的 worker。
 - **自己执行的任务**（发布、文档、配置类）用 `selfAssign=true`：建出来就归你、进入 `in_progress`、不派单，做完 `task_update(status="done")`；**不要先建后再认领**。改项目 / 会话 / worker / Monitor 设置这类 MCP 管理操作不需要任务。
 - **先后依赖**用 `dependsOn=["TK-n"]`（依赖 merged / released / done 才算满足）；等待用挂起（见下）。
-- **路线图阶段**：任务带 `phase=P-n`，`planned` 阶段的任务不派单（P0 例外），不带的是「随时」通道。建阶段时已有的任务当场归属（`phase_create(…, tasks=[…])`），goal 里写到的 TK-n 也必须实际归属，同一时间最多一个 `active`；goal 要带退出标准。
+- **路线图阶段**：任务带 `phase=P-n`，`planned` 阶段的任务不派单（P0 例外），不带的是「随时」通道。建阶段时已有的任务当场归属（`phase_create(title, goal?, order?, status?, targetDate?, tasks?)`，`tasks=[…]`），阶段正文（goal）里写到的 TK-n 也必须实际归属，同一时间最多一个 `active`；goal 要带退出标准。
 - **定期做某事** → `scheduler_create`；**持续监视** → `monitor_create`（设计要点见 `guide(monitor-scheduler)`）。创建后 `message_to_user` 告知编号、cron 含义与下次触发时间 / 待用户批准。
-- **暂停与挂起**：要等某个时间 → `task_update(status="todo", notBefore=…)`；要等某件事 → `blocked` + `dependsOn` 或 `waitFor={discussions, reason}`，讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
+- **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, reason})`，前置任务用 `dependsOn`），讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
+- **任务状态**：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，worker 确认接受后开工）；被打回 `review → rejected → in_progress → review`。没有代码改动、没有分支提交的任务（发布、数据导入）做完用 `task_update(id, status="done")` 关闭，进过 review 的不能标 done。
 - **每次建任务后立即 `message_to_user` 回报**：任务号、标题、优先级 / 级别、要点、依赖或挂起原因，以及你替用户做的设计决定；同一轮建多个合并成一条。
 
 ## 规则
