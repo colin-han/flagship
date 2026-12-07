@@ -13,10 +13,14 @@ export interface MergeChecksForm {
   /** 默认档命令，每行一条 */
   commands: string
   tiers: MergeCheckTierForm[]
+  /** 批量检查（scope=batch，TK-438）命令，每行一条；空 = 没有批量检查 */
+  batchCommands: string
+  /** 批量检查的触发规则（glob），每行一条；空 = 每个任务都需要 */
+  batchWhen: string
   notes: string
 }
 
-export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], notes: '' }
+export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], batchCommands: '', batchWhen: '', notes: '' }
 
 export const EMPTY_TIER_FORM: MergeCheckTierForm = { name: '', when: '', commands: '' }
 
@@ -25,6 +29,8 @@ export function mergeChecksFormOf(mc: MergeChecks | undefined): MergeChecksForm 
   return {
     commands: mc.commands.join('\n'),
     tiers: (mc.tiers ?? []).map((t) => ({ name: t.name, when: t.when.join('\n'), commands: t.commands.join('\n') })),
+    batchCommands: mc.batch?.commands.join('\n') ?? '',
+    batchWhen: mc.batch?.when?.join('\n') ?? '',
     notes: mc.notes ?? ''
   }
 }
@@ -48,10 +54,14 @@ export function mergeChecksOfForm(f: MergeChecksForm): MergeChecksParse {
     .map((t) => ({ name: t.name.trim(), when: splitLines(t.when), commands: splitLines(t.commands) }))
     .filter((t) => t.name !== '' || t.when.length > 0 || t.commands.length > 0)
   const notes = f.notes.trim() === '' ? undefined : f.notes
-  if (commands.length === 0 && tiers.length === 0 && notes === undefined) return { ok: true, value: undefined }
+  const batchCommands = splitLines(f.batchCommands)
+  const batchWhen = splitLines(f.batchWhen)
+  if (commands.length === 0 && tiers.length === 0 && batchCommands.length === 0 && batchWhen.length === 0 && notes === undefined) return { ok: true, value: undefined }
   if (commands.length === 0) return { ok: false, error: '合并检查：默认命令至少要有一条（不需要检查请把整节清空）' }
+  if (batchCommands.length === 0 && batchWhen.length > 0) return { ok: false, error: '合并检查：填了批量检查的触发规则，但没有批量检查命令' }
+  const batch = batchCommands.length > 0 ? { commands: batchCommands, ...(batchWhen.length > 0 ? { when: batchWhen } : {}) } : undefined
   try {
-    return { ok: true, value: normalizeMergeChecks({ commands, ...(tiers.length > 0 ? { tiers } : {}), ...(notes !== undefined ? { notes } : {}) }) }
+    return { ok: true, value: normalizeMergeChecks({ commands, ...(tiers.length > 0 ? { tiers } : {}), ...(batch ? { batch } : {}), ...(notes !== undefined ? { notes } : {}) }) }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

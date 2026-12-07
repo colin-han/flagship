@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
+  BatchFixInfo,
   Discussion,
   DiscussionStatus,
   Phase,
@@ -771,6 +772,8 @@ export class BoardStore {
     phase?: string
     /** architect 自己执行（D-79）：创建即 in_progress、负责人为 createdBy，不经过派单 */
     selfAssign?: boolean
+    /** 批量合并的 e2e 修复任务标记（TK-438，仅 app 创建） */
+    batchFix?: BatchFixInfo
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -790,6 +793,7 @@ export class BoardStore {
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
         ...(phase ? { phase } : {}),
         ...(input.selfAssign ? { status: 'in_progress' as const, assignee: input.createdBy, selfAssigned: true } : {}),
+        ...(input.batchFix ? { batchFix: input.batchFix } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`

@@ -40,6 +40,7 @@ import { splitSchedulerBody } from '../../shared/scheduler'
 import { registerCrossProjectTools, type CrossProjectApi } from './crossProjectTools'
 import type { Scheduler } from '../../shared/types'
 import { DEFER_REASON_LABEL, type DeferReason } from '../project/mergeNotice'
+import type { MergeBatchService } from '../project/mergeBatch'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -91,6 +92,8 @@ export interface ToolContext {
   notifyTriage?: (text: string) => void
   /** reviewer 暂缓合并（TK-422）：app 记下原因，条件解除后唤醒并通知 reviewer；缺省时 merge_defer 不可用 */
   deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => void
+  /** 批量合并（D-89 / TK-438）：批次记录、e2e 修复任务；缺省时 merge_batch 不可用 */
+  mergeBatch?: Pick<MergeBatchService, 'begin' | 'end' | 'status'>
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
   branchExists?: (branch: string) => Promise<boolean>
   /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
@@ -1198,6 +1201,33 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         ctx.deferMerge(taskId, reason, detail?.trim() || undefined)
         await board.updateTask(taskId, session, { note: `合并暂缓：${DEFER_REASON_LABEL[reason]}${detail?.trim() ? `（${detail.trim()}）` : ''}` })
         return `已记录 ${taskId} 合并暂缓（${DEFER_REASON_LABEL[reason]}）；原因解除后 app 会通知你继续合并`
+      })
+  )
+
+  server.registerTool(
+    'merge_batch',
+    {
+      description:
+        '批量合并（仅 reviewer；D-89 / TK-438）：项目声明了批量检查（合并检查的 batch）且待合并任务 ≥2 时使用。action=begin：taskIds=本批全部 review 任务（按请求顺序），之后照常逐个合并（each 检查逐个跑、冲突 / 检查失败 / 违背用户决定逐个打回，通过的立即 merge_result merged=true）；action=end：全部处理完、在主工作分支顶端跑完批量检查后上报——result=passed / failed / skipped（没有任务命中批量检查的触发规则或全部被打回），failed 时 failedTests 列出失败用例名，并尽量附 output（输出末尾）、screenshots（截图路径）、suspects（命中触发规则的任务）。批量检查失败**不打回**：app 对新出现的失败用例自动建 P0 修复任务（已知失败的用例不重复建，只追加进展），修复任务未完成时 release.sh 拒绝发布。action=status：查看进行中的批次（恢复工作时先查）',
+      inputSchema: {
+        action: z.enum(['begin', 'end', 'status']),
+        taskIds: z.array(z.string()).optional(),
+        result: z.enum(['passed', 'failed', 'skipped']).optional(),
+        failedTests: z.array(z.string()).optional(),
+        output: z.string().optional(),
+        screenshots: z.array(z.string()).optional(),
+        suspects: z.array(z.string()).optional(),
+        note: z.string().optional()
+      }
+    },
+    ({ action, taskIds, result, failedTests, output, screenshots, suspects, note }) =>
+      guarded(async () => {
+        if (callerRole() !== 'reviewer') throw new Error('只有 reviewer 可以使用 merge_batch')
+        if (!ctx.mergeBatch) throw new Error('当前环境不支持 merge_batch')
+        if (action === 'status') return ctx.mergeBatch.status()
+        if (action === 'begin') return ctx.mergeBatch.begin(taskIds ?? [], session)
+        if (!result) throw new Error('action=end 时必须给 result（passed / failed / skipped）')
+        return ctx.mergeBatch.end({ result, ...(failedTests ? { failedTests } : {}), ...(output ? { output } : {}), ...(screenshots ? { screenshots } : {}), ...(suspects ? { suspects } : {}), ...(note ? { note } : {}) }, session)
       })
   )
 

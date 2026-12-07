@@ -389,6 +389,7 @@ export class AppController {
       },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
+      activeBatch: async (slug) => this.contexts.get(slug)?.mergeBatch.active(),
       mergeStartedAt: async (cwd) => {
         try {
           const rel = (await (deps.update?.git ?? defaultGit)(cwd, ['rev-parse', '--git-path', 'MERGE_HEAD'])).trim()
@@ -587,6 +588,7 @@ export class AppController {
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
       deferMerge: (taskId, reason, detail) => ctx.mergeDefer.defer(taskId, reason, detail),
+      mergeBatch: ctx.mergeBatch,
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]
         if (name === undefined) return

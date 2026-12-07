@@ -65,6 +65,20 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
           </div>
         ))}
       </div>
+      <div className="field merge-batch" data-testid="merge-checks-batch">
+        <span className="field-head">批量检查（选填：一批只跑一次的慢检查，如 e2e）</span>
+        <p className="hint">待合并任务 ≥2 时，各任务逐个合并（上面的检查逐个跑、失败逐个打回），全部合完后在主工作分支顶端只跑一次这里的命令；失败不打回，app 自动建 P0 修复任务，修复前拒绝发布。只有 1 个待合并任务时，命中触发规则就在合并前跑，失败照常打回。</p>
+        <div className="merge-tier-body">
+          <label>
+            <span>命令（每行一条）</span>
+            <textarea rows={2} className="mono" value={value.batchCommands} onChange={(e) => onChange({ ...value, batchCommands: e.target.value })} disabled={disabled} placeholder="yarn e2e" data-testid="merge-checks-batch-commands" />
+          </label>
+          <label>
+            <span>触发规则（glob，每行一条；改动文件任一命中才需要跑；留空 = 每个任务都需要）</span>
+            <textarea rows={2} className="mono" value={value.batchWhen} onChange={(e) => onChange({ ...value, batchWhen: e.target.value })} disabled={disabled} placeholder={'src/renderer/**\nsrc/preload/**'} data-testid="merge-checks-batch-when" />
+          </label>
+        </div>
+      </div>
       <label>
         <span>补充说明（选填，markdown，如 e2e 的触发条件）</span>
         <textarea rows={3} value={value.notes} onChange={(e) => onChange({ ...value, notes: e.target.value })} disabled={disabled} data-testid="merge-checks-notes" />

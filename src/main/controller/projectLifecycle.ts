@@ -415,6 +415,7 @@ export class ProjectLifecycleService {
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
+    void ctx.mergeBatch.syncMarker() // e2e 修复任务的发布拦截标记（TK-438）
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)

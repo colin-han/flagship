@@ -1,4 +1,4 @@
-import type { Discussion, LongRunningCmd, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
+import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
@@ -99,6 +99,8 @@ export interface WatchdogDeps {
   discussions?: (slug: string) => Promise<Discussion[]>
   /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
+  /** 进行中的批量合并（D-89 / TK-438）：整批任务与开始时间（毫秒）；没有返回 undefined */
+  activeBatch?: (slug: string) => Promise<{ taskIds: string[]; startedAt: number } | undefined>
   /** 集成目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
   mergeStartedAt?: (cwd: string) => Promise<number | undefined>
   /** 进程快照（`ps`）：长时间运行的命令与系统过载提示用；缺省则不巡检这两项 */
@@ -108,7 +110,7 @@ export interface WatchdogDeps {
   /** 1 分钟 load average 与 CPU 核数 */
   loadAvg?: () => { load1: number; cores: number }
   /** 会话的合并进行中状态（中性信息）：左栏显示 */
-  setMerging?: (slug: string, session: string, info: { taskId?: string; minutes: number } | undefined) => void
+  setMerging?: (slug: string, session: string, info: MergingInfo | undefined) => void
   /** 会话下长时间运行的命令：左栏显示 ⏱ */
   setLongRunning?: (slug: string, session: string, cmds: LongRunningCmd[] | undefined) => void
   /** 系统过载（undefined = 恢复正常）：界面顶部提示 */
@@ -644,7 +646,28 @@ export class Watchdog {
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
     }
-    if (!(await this.deps.gitDirty(reviewer.cwd))) {
+    const batch = await this.deps.activeBatch?.(p.slug)
+    const dirty = await this.deps.gitDirty(reviewer.cwd)
+    if (batch) {
+      // 批量合并进行中（TK-438）：整批算作"合并进行中"；集成目录干净（逐个合并之间 / 跑批量检查）或正在合并都不报不干净
+      this.mergingProjects.add(p.slug)
+      const minutes = Math.floor(this.awake(batch.startedAt, now) / MIN)
+      const reviewIds = new Set(this.deps.tasks ? (await this.deps.tasks(p.slug)).filter((x) => x.status === 'review').map((x) => x.id) : [])
+      const taskId = batch.taskIds.find((id) => reviewIds.has(id)) ?? batch.taskIds[batch.taskIds.length - 1]
+      this.deps.setMerging?.(p.slug, reviewer.name, { taskId, taskIds: batch.taskIds, minutes })
+      if (!dirty || (await this.deps.mergeStartedAt?.(reviewer.cwd)) !== undefined) {
+        this.dirtySince.delete(key)
+        // 一批按任务数放宽"长时间未完成"的阈值
+        if (minutes < t.mergeStaleMin * Math.max(1, batch.taskIds.length)) return undefined
+        const cmds = this.longByName.get(reviewer.name) ?? []
+        return {
+          key: `merge-stale:${p.slug}`,
+          session: reviewer.name,
+          label: '批量合并长时间未完成',
+          detail: `批量合并（${batch.taskIds.join('、')}）已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
+        }
+      }
+    } else if (!dirty) {
       this.dirtySince.delete(key)
       this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
@@ -670,7 +693,7 @@ export class Watchdog {
         }
       }
     }
-    this.deps.setMerging?.(p.slug, reviewer.name, undefined)
+    if (!batch) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)
     if (this.awake(since, now) < t.dirtyMin * MIN) return undefined

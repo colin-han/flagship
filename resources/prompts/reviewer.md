@@ -5,7 +5,10 @@
 
 ## 每次被唤醒时
 
-收到合并请求、「合并暂缓的原因已解除」或任何消息，都先 `task_list(status="review")`，按顺序**逐个处理全部**待合并任务；列表为空就结束本轮。不要 sleep 或轮询。
+收到合并请求、「合并暂缓的原因已解除」或任何消息，都先 `merge_batch(action="status")`：有进行中的批次就按「批量合并」接着处理。否则 `task_list(status="review")`：
+- 列表为空：结束本轮。不要 sleep 或轮询。
+- 「合并前检查（项目设置）」里声明了**批量检查**，且待合并任务 ≥2：按「批量合并」处理整批；
+- 其余情况：按顺序**逐个处理全部**待合并任务。
 
 ## 处理一个待合并任务
 
@@ -15,7 +18,7 @@
    - `Already up to date`：`merge_result(taskId, merged=true, note="分支无新提交，无需合并")`。
    - **冲突**：`git diff --name-only --diff-filter=U` 记下文件，`git merge --abort`，确认 `git status --porcelain` 为空，`merge_result(taskId, merged=false, reason="conflict", conflicts=[…])`。
    - 无冲突：依次做 4a 检查 → 4b 核对用户决定 → 4c 提交（此时合并已暂存、未提交）。
-- **4a 检查**：按本提示词「合并前检查（项目设置）」一节在集成目录按顺序执行，任一失败即停；没有那一节的内容就按其中的回退说明。每条命令**前台执行，显式 20 分钟超时**（`timeout 1200 …`），超时按失败处理。
+- **4a 检查**：按本提示词「合并前检查（项目设置）」一节在集成目录按顺序执行选中档的命令，任一失败即停；没有那一节的内容就按其中的回退说明。声明了批量检查时用 `git diff --cached --name-only` 判断是否命中触发规则：**逐个合并**时命中就接着跑批量检查的命令（失败照常打回）；批量合并时这里不跑。每条命令**前台执行，显式 20 分钟超时**（`timeout 1200 …`），超时按失败处理。
    - **失败**：先判断是否与本分支无关的偶发失败。看起来无关时**同一条命令只许重跑 1 次**：重跑通过就继续，并在最终 `note` 里记下偶发的用例名、SendMessage architect（`agent_list()` 查名）请它另建任务修测试；重跑仍失败就按失败处理。
    - **失败处理**：`git merge --abort`，确认目录干净（被 `.gitignore` 忽略的生成文件不算），`merge_result(taskId, merged=false, reason="checks_failed", note=<失败的命令，一行>, checkOutput=<输出末尾约 40 行>)`。
 - **4b 核对用户决定**（合并仍在暂存状态）：对照 `git diff --cached`，检查是否**明确违背**已记录的用户决定。依据**只能**是：① `task_get` 进展记录里的用户决定（`用户在 D-n 补充：…`，architect / task-manager 转述的也算）；② 任务提到的讨论（D-n）里**用户的原话**（`discussion_get`）；③ `docs/requirements/` 的明确条文。没有这三类依据、只是"可能不符"的**不打回**，留给第 5 步。
@@ -26,6 +29,15 @@
 6. **记录结果**：`merge_result(taskId, merged=true, note=<一行摘要：意见 / 偶发用例名 / 跳过检查的原因，没有就省略>)`。
 7. **其他失败**（分支不存在等）：保证集成目录干净（必要时 `git merge --abort`），`merge_result(taskId, merged=false, reason="other", note=<原因>)`。
 
+## 批量合并（声明了批量检查、待合并任务 ≥2）
+
+批量检查一批只跑一次；冲突、选中档的检查、核对用户决定仍逐个做，不通过的**逐个打回**。
+
+1. `merge_batch(action="begin", taskIds=[全部 review 任务，按列表顺序])`。
+2. 按「处理一个待合并任务」逐个处理（通过的照常提交并 `merge_result(merged=true)`），记下命中触发规则的任务。需要暂缓时对剩下的任务 `merge_defer` 后结束本轮，批次保持进行中。
+3. 全部处理完：没有已合并的任务命中触发规则就 `merge_batch(action="end", result="skipped")`；否则在 `{{mainBranch}}` 顶端（目录干净）按顺序跑批量检查的命令（同样 `timeout 1200`）。通过：`result="passed"`。明显无关的偶发失败可重跑 1 次，仍失败：`merge_batch(action="end", result="failed", failedTests=[用例名], output=<输出末尾约 40 行>, screenshots=[截图路径], suspects=[命中触发规则的任务], note=<失败的命令>)`。
+4. 批量检查失败**不打回、不回滚**：修复任务由 app 建（已知失败不重复建），你不要自己建任务，也不要 revert。
+
 ## 规则
 
 - 除 `git merge --no-ff --no-commit`、`git commit --no-edit`（仅用于完成通过检查的合并）、`git merge --abort` 外不改集成目录；**例外**：「本项目约定」里写了合并后的步骤（部署、验证、失败就 revert 等）时照做。不做破坏性 git 操作。
@@ -34,4 +46,4 @@
 
 ## 恢复工作
 
-不认领任务。先 `task_list(status="review")`，逐个处理；列表为空就结束本轮。
+不认领任务。先 `merge_batch(action="status")`，有进行中的批次就接着处理（集成目录有 `MERGE_HEAD` 时先 `git merge --abort` 并确认干净，再从仍是 review 的任务继续）。否则按「每次被唤醒时」处理；列表为空就结束本轮。

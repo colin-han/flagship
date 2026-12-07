@@ -14,17 +14,28 @@ describe('合并检查表单（TK-421）', () => {
   })
 
   it('空行忽略、逐行 trim；完全空白的分档丢弃', () => {
-    const r = mergeChecksOfForm({ commands: '\n  yarn lint \n\nyarn test\n', tiers: [{ name: '', when: ' ', commands: '' }], notes: '  ' })
+    const r = mergeChecksOfForm({ commands: '\n  yarn lint \n\nyarn test\n', tiers: [{ name: '', when: ' ', commands: '' }], batchCommands: '', batchWhen: '', notes: '  ' })
     expect(r).toEqual({ ok: true, value: { commands: ['yarn lint', 'yarn test'] } })
   })
 
   it('有分档或说明但默认命令为空 → 报错；其余规则沿用共享校验', () => {
-    const noDefault = mergeChecksOfForm({ commands: ' ', tiers: [], notes: 'x' })
+    const noDefault = mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, commands: ' ', notes: 'x' })
     expect(noDefault.ok).toBe(false)
-    const dup = mergeChecksOfForm({ commands: 'a', tiers: [{ name: 'x', when: 'a', commands: '' }, { name: 'X', when: 'b', commands: '' }], notes: '' })
+    const dup = mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, commands: 'a', tiers: [{ name: 'x', when: 'a', commands: '' }, { name: 'X', when: 'b', commands: '' }] })
     expect(dup).toEqual({ ok: false, error: expect.stringContaining('名称重复') as string })
-    const noGlob = mergeChecksOfForm({ commands: 'a', tiers: [{ name: 'x', when: '', commands: 'b' }], notes: '' })
+    const noGlob = mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, commands: 'a', tiers: [{ name: 'x', when: '', commands: 'b' }] })
     expect(noGlob.ok).toBe(false)
+  })
+
+  it('批量检查（TK-438）：命令与触发规则往返一致；只填触发规则没有命令 → 报错；只有批量检查也要有默认命令', () => {
+    const withBatch = { ...mc, batch: { commands: ['yarn e2e'], when: ['src/renderer/**', 'src/preload/**'] } }
+    const f = mergeChecksFormOf(withBatch)
+    expect(f.batchCommands).toBe('yarn e2e')
+    expect(f.batchWhen).toBe('src/renderer/**\nsrc/preload/**')
+    expect(mergeChecksOfForm(f)).toEqual({ ok: true, value: withBatch })
+    expect(mergeChecksOfForm({ ...f, batchWhen: ' ' })).toEqual({ ok: true, value: { ...mc, batch: { commands: ['yarn e2e'] } } })
+    expect(mergeChecksOfForm({ ...f, batchCommands: '' })).toEqual({ ok: false, error: expect.stringContaining('没有批量检查命令') as string })
+    expect(mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, batchCommands: 'yarn e2e' }).ok).toBe(false)
   })
 
   it('sameMergeChecks：规整后比较', () => {
@@ -43,7 +54,7 @@ describe('新建项目 / 项目设置里的合并检查', () => {
     expect(buildProjectConfig({ ...form, mergeChecks: EMPTY_MERGE_CHECKS_FORM }, sessions)).not.toHaveProperty('mergeChecks')
     expect(buildProjectConfig(form, sessions)).not.toHaveProperty('mergeChecks')
     expect(missingReason({ ...form, mergeChecks: mergeChecksFormOf(mc) })).toBeNull()
-    expect(missingReason({ ...form, mergeChecks: { commands: '', tiers: [], notes: 'x' } })).toContain('默认命令')
+    expect(missingReason({ ...form, mergeChecks: { ...EMPTY_MERGE_CHECKS_FORM, notes: 'x' } })).toContain('默认命令')
   })
 
   it('settingsPatchOf：读回无变化；改动提交规整后的值；清空提交 null；问题由 settingsFormProblem 报出', () => {

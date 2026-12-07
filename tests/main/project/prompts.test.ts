@@ -1232,4 +1232,14 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
     expect(raw).toContain('flagship-*.lock')
     expect(raw).toContain('merge_defer')
   })
+
+  it('批量合并（D-89 / TK-438）：先查进行中的批次；声明了批量检查且 ≥2 个才批量；批量检查只跑一次、失败不打回不回滚、用 merge_batch 上报', () => {
+    expect(raw).toContain('`merge_batch(action="status")`')
+    expect(raw).toContain('声明了**批量检查**，且待合并任务 ≥2')
+    expect(raw).toContain('merge_batch(action="begin"')
+    expect(raw).toContain('result="failed", failedTests=')
+    expect(raw).toContain('不打回、不回滚')
+    expect(raw).toContain('不要自己建任务，也不要 revert')
+    expect(raw).toContain('逐个合并**时命中就接着跑批量检查的命令（失败照常打回）')
+  })
 })

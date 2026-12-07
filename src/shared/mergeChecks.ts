@@ -13,11 +13,26 @@ export interface MergeCheckTier {
   commands: string[]
 }
 
+/**
+ * 批量检查（D-89 / TK-438，scope=batch）：一批只跑一次的慢检查（如 e2e）。
+ * - 队列里只有 1 个待合并任务：命中 `when` 时，在该任务的合并暂存状态下、选中档的命令之后执行，失败照常打回；
+ * - 队列 ≥2（批量合并）：各任务逐个合并完后，只要有任务命中 `when`，就在主工作分支顶端跑一次；失败**不打回**，
+ *   由 app 建 P0 修复任务（已知失败的用例不重复建）。
+ */
+export interface MergeBatchChecks {
+  /** 按顺序执行的命令；至少一条 */
+  commands: string[]
+  /** 触发规则（glob）：任务改动的文件**任一**命中才需要跑；不设 = 每个任务都需要 */
+  when?: string[]
+}
+
 export interface MergeChecks {
   /** 默认档：按顺序执行，任一失败即打回；至少一条 */
   commands: string[]
   /** 分档：按顺序匹配，第一个命中的档生效；都不命中用默认档 */
   tiers?: MergeCheckTier[]
+  /** 批量检查（scope=batch）：一批只跑一次；不设 = 没有批量检查，reviewer 照旧逐个合并 */
+  batch?: MergeBatchChecks
   /** 补充说明（markdown，如 e2e 的触发条件） */
   notes?: string
 }
@@ -62,7 +77,7 @@ function lines(v: unknown, where: string, max: number, maxLength: number, allowE
 export function normalizeMergeChecks(raw: unknown): MergeChecks | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('合并检查必须是对象')
-  checkKeys(raw, ['commands', 'tiers', 'notes'], '合并检查')
+  checkKeys(raw, ['commands', 'tiers', 'batch', 'notes'], '合并检查')
   const L = MERGE_CHECK_LIMITS
   const commands = lines(raw['commands'], '合并检查的默认命令', L.commands, L.commandLength, false)
   const out: MergeChecks = { commands }
@@ -89,6 +104,17 @@ export function normalizeMergeChecks(raw: unknown): MergeChecks | undefined {
     })
     if (tiers.length > 0) out.tiers = tiers
   }
+  const batchRaw = raw['batch']
+  if (batchRaw !== undefined && batchRaw !== null) {
+    if (!isObject(batchRaw)) throw new Error('合并检查的批量检查必须是对象')
+    checkKeys(batchRaw, ['commands', 'when'], '合并检查的批量检查')
+    const batch: MergeBatchChecks = { commands: lines(batchRaw['commands'], '批量检查的命令', L.commands, L.commandLength, false) }
+    if (batchRaw['when'] !== undefined) {
+      const when = lines(batchRaw['when'], '批量检查的触发规则', L.globs, L.globLength, true)
+      if (when.length > 0) batch.when = when
+    }
+    out.batch = batch
+  }
   const notes = raw['notes']
   if (notes !== undefined) {
     if (typeof notes !== 'string') throw new Error('合并检查的补充说明必须是字符串')
@@ -112,7 +138,7 @@ function inlineCode(s: string): string {
 }
 
 /** 命令、分档、说明的正文（reviewer 与 worker 共用）。 */
-function checksBody(mc: MergeChecks): string {
+function checksBody(mc: MergeChecks, audience: 'reviewer' | 'worker'): string {
   const parts: string[] = []
   if (mc.tiers && mc.tiers.length > 0) {
     parts.push(
@@ -126,8 +152,19 @@ function checksBody(mc: MergeChecks): string {
   } else {
     parts.push(codeBlock(mc.commands))
   }
+  if (mc.batch) parts.push(batchBody(mc.batch, audience))
   if (mc.notes) parts.push(`**补充说明**：\n\n${mc.notes}`)
   return parts.join('\n\n')
+}
+
+/** 批量检查一节：触发规则 + 命令 + 执行时机（reviewer / worker 不同）。 */
+function batchBody(b: MergeBatchChecks, audience: 'reviewer' | 'worker'): string {
+  const trigger = b.when ? `任务改动的文件里**任一**匹配 ${b.when.map(inlineCode).join('、')} 时需要跑` : '每个任务都需要跑'
+  const when =
+    audience === 'reviewer'
+      ? '执行时机见「批量合并」：队列里只有 1 个待合并任务时，在它的合并暂存状态下、选中档的命令之后执行，失败照常打回；批量合并（≥2 个）时，全部任务逐个合并完后在主工作分支顶端**只跑一次**，失败不打回，用 `merge_batch(action="end")` 上报。'
+      : '提交 `merge_request` 前，命中触发规则就在任务分支上也跑一遍。'
+  return `**批量检查（一批只跑一次）**：${trigger}。${when}\n\n${codeBlock(b.commands)}`
 }
 
 const NOT_DECLARED_REVIEWER =
@@ -147,5 +184,5 @@ export function mergeChecksSection(mc: MergeChecks | undefined, audience: 'revie
     audience === 'reviewer'
       ? '本项目在项目设置里声明了合并前检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在集成目录按选中的档**按顺序**执行，任一命令失败即打回。'
       : 'reviewer 合并前会按下面的检查执行，任一失败即打回。提交 `merge_request` 之前，先在自己的任务分支上按同样的分档跑一遍，全部通过再提交。'
-  return `${head}${lead}\n\n${checksBody(mc)}\n`
+  return `${head}${lead}\n\n${checksBody(mc, audience)}\n`
 }

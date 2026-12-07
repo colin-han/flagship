@@ -765,7 +765,7 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
   const proc = (pid: number, ppid: number, command: string, elapsedMs = 0, cpu = 0): ProcInfo => ({ pid, ppid, pgid: ppid, elapsedMs, cpu, command })
 
   function mh(over: Partial<WatchdogDeps> = {}) {
-    const merging: Array<{ session: string; info: { taskId?: string; minutes: number } | undefined }> = []
+    const merging: Array<{ session: string; info: { taskId?: string; taskIds?: string[]; minutes: number } | undefined }> = []
     const longs: Array<LongRunningCmd[] | undefined> = []
     const overload: Array<SystemLoadInfo | undefined> = []
     const mergeAt = { v: undefined as number | undefined }
@@ -802,6 +802,23 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     x.h.clock.t = T0 + 31 * MIN
     await x.h.wd.tick()
     expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toMatch(/TK-9.*31 分钟.*yarn test/)
+  })
+
+  it('批量合并（TK-438）：集成目录干净也显示整批；当前任务是第一个仍在 review 的；阈值按任务数放宽；批次结束后清除', async () => {
+    const batch = { v: { taskIds: ['TK-8', 'TK-9', 'TK-10'], startedAt: T0 } as { taskIds: string[]; startedAt: number } | undefined }
+    const x = mh({ activeBatch: () => Promise.resolve(batch.v), tasks: () => Promise.resolve([{ id: 'TK-8', status: 'merged' } as Task, reviewTask, { id: 'TK-10', status: 'review' } as Task]) })
+    x.h.state.dirty = false
+    x.h.clock.t = T0 + 40 * MIN
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)?.info).toEqual({ taskId: 'TK-9', taskIds: ['TK-8', 'TK-9', 'TK-10'], minutes: 40 })
+    expect(x.h.reports).toEqual([]) // 3 个任务 × 30 分钟才算久
+    x.h.clock.t = T0 + 91 * MIN
+    await x.h.wd.tick()
+    expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toContain('批量合并（TK-8、TK-9、TK-10）已进行 91 分钟')
+    batch.v = undefined
+    x.h.clock.t = T0 + 92 * MIN
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)?.info).toBeUndefined()
   })
 
   describe('reviewer 合并中与“任务久未合并”不再双重告警（TK-273）', () => {

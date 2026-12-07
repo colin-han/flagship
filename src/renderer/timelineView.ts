@@ -41,6 +41,7 @@ const KIND_CATEGORY: Partial<Record<EventKind, EventCategory>> = {
   discussion_pin: 'discussion',
   merge_requested: 'merge',
   merge_result: 'merge',
+  merge_batch: 'merge',
   session_started: 'session',
   session_status: 'session',
   session_restart: 'session',

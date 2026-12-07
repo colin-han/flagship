@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { resolveSessionRuntime, type ModelDefaults, type ModelProfiles } from '../../shared/modelProfiles'
-import type { AgentListEntry, LongRunningCmd, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
+import type { AgentListEntry, LongRunningCmd, MergingInfo, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
 import type { AppPaths } from '../paths'
@@ -293,7 +293,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 巡检结果：集成目录合并进行中（中性信息）；有变化才触发 change。 */
-  setMerging(sessionName: string, info: { taskId?: string; minutes: number } | undefined): void {
+  setMerging(sessionName: string, info: MergingInfo | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) return
     if (JSON.stringify(rt.merging) === JSON.stringify(info)) return

@@ -189,6 +189,13 @@ export interface TaskComment {
   delivery?: string
 }
 
+/** reviewer 正在合并（TK-434 / TK-438）：taskId 是当前（或第一个）任务；批量合并时 taskIds 是整批任务 */
+export interface MergingInfo {
+  taskId?: string
+  taskIds?: string[]
+  minutes: number
+}
+
 export interface Task {
   id: string
   title: string
@@ -240,9 +247,18 @@ export interface Task {
   notBefore?: string
   /** 执行时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
   schedule?: TaskSchedule
+  /** 批量合并的 e2e 修复任务（D-89 / TK-438）：app 在批量检查失败时自动建；未完成期间这些用例算「已知失败」，且禁止发布 */
+  batchFix?: BatchFixInfo
   createdAt: string
   updatedAt: string
   body: string
+}
+/** e2e 修复任务的标记（TK-438）：失败用例与出问题的批次 */
+export interface BatchFixInfo {
+  /** 批次号（如 B-3） */
+  batch: string
+  /** 这个任务负责修的失败用例（已知失败） */
+  failedTests: string[]
 }
 /** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
 /** 被 @ 的配置对象：Monitor 或 scheduler 的名字（TK-149） */
@@ -329,6 +345,8 @@ export type EventKind =
   | 'task_stall_escalated'
   | 'merge_requested'
   | 'merge_result'
+  /** 批量合并（D-89 / TK-438）：批次开始 / 结束（任务、批量检查结果、耗时），ref = 批次号 B-n */
+  | 'merge_batch'
   | 'session_started'
   | 'session_status'
   | 'session_env_mismatch'
@@ -452,7 +470,7 @@ export interface SessionRuntime {
   /** 会话进程（claude 后台会话）的 pid；巡检据此扫描它的子孙进程 */
   pid?: number
   /** reviewer 的集成目录正在合并（存在 MERGE_HEAD）：任务号与已进行的分钟数；中性信息，不报错 */
-  merging?: { taskId?: string; minutes: number }
+  merging?: MergingInfo
   /** 会话下运行时间超过阈值的命令（巡检）：左栏显示 ⏱，可终止 */
   longRunning?: LongRunningCmd[]
   /** 疑似卡住：busy 很久且终端长时间没有输出（巡检判定），值为已无输出的分钟数；显示为错误状态，不触发自动重启 */

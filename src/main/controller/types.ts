@@ -11,6 +11,7 @@ import type { FlagshipEvent, ProjectConfig } from '../../shared/types'
 import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
+import type { MergeBatchService } from '../project/mergeBatch'
 import { TriageBridge } from '../project/triageBridge'
 import type { ClaudeCli } from '../session/claudeCli'
 import type { SecretCipher } from '../session/secretStore'
@@ -242,6 +243,8 @@ export interface ProjectContext {
   agentControl: AgentControlService
   /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，集成目录长时间不干净通知 architect */
   mergeDefer: MergeDeferTracker
+  /** 批量合并（D-89 / TK-438）：批次记录、e2e 修复任务与发布拦截标记 */
+  mergeBatch: MergeBatchService
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }

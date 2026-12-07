@@ -1,4 +1,4 @@
-import type { ExecStatsView, LongRunningCmd, SystemLoadInfo } from '@shared/types'
+import type { ExecStatsView, LongRunningCmd, MergingInfo, SystemLoadInfo } from '@shared/types'
 
 /** 顶部"系统负载过高"提示的文案。 */
 export const overloadText = (i: SystemLoadInfo): string => `系统负载过高（load ${i.load}，${i.cores} 核，已持续 ${i.minutes} 分钟），测试可能超时`
@@ -7,7 +7,12 @@ export const overloadText = (i: SystemLoadInfo): string => `系统负载过高�
 export const topLine = (t: SystemLoadInfo['top'][number]): string => `${t.summary}（pid ${t.pid}，CPU ${t.cpu}%）`
 
 /** 左栏会话下"合并进行中"的文案（中性信息）。 */
-export const mergingText = (m: { taskId?: string; minutes: number }): string => `合并进行中${m.taskId ? `：${m.taskId}` : ''}（已 ${m.minutes} 分钟）`
+/** 「合并进行中：TK-a」；批量合并（TK-438）显示「批量合并：TK-a +N」。 */
+export const mergingText = (m: MergingInfo): string => {
+  const ids = m.taskIds ?? []
+  if (ids.length > 1) return `批量合并：${m.taskId ?? ids[0]} +${ids.length - 1}（已 ${m.minutes} 分钟）`
+  return `合并进行中${m.taskId ? `：${m.taskId}` : ''}（已 ${m.minutes} 分钟）`
+}
 
 /** 左栏长时间运行命令的徽标文字与悬停说明。 */
 export function longRunBadge(c: LongRunningCmd): { text: string; title: string } {

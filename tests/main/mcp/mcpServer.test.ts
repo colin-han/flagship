@@ -56,6 +56,7 @@ let delivered: Array<{ role: string; key: string; text: string }>
 let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let deferred: Array<{ taskId: string; reason: string; detail?: string }>
+let batchCalls: unknown[][]
 let wakes: string[][]
 let renames: Array<[string, string]>
 let disables: string[]
@@ -119,6 +120,7 @@ beforeEach(async () => {
   triageNotices = []
   profileSets = []
   deferred = []
+  batchCalls = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -139,6 +141,17 @@ beforeEach(async () => {
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
         deferMerge: (taskId, reason, detail) => void deferred.push({ taskId, reason, ...(detail ? { detail } : {}) }),
+        mergeBatch: {
+          begin: async (ids, actor) => {
+            batchCalls.push(['begin', ids, actor])
+            return '已开始批量合并 B-1'
+          },
+          end: async (input, actor) => {
+            batchCalls.push(['end', input, actor])
+            return '已记录'
+          },
+          status: async () => '没有进行中的批量合并'
+        },
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
         attachmentsDir: join(dir, 'attachments'),
@@ -699,6 +712,24 @@ describe('mcp server', () => {
     expect(ok.isError).toBeFalsy()
     expect(deferred).toEqual([{ taskId: id, reason: 'dirty', detail: '有未提交改动' }])
     expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
+  })
+
+  it('merge_batch（TK-438）：仅 reviewer；begin / end / status 转给 mergeBatch；end 必须给 result', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'merge_batch', { action: 'status' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 reviewer')
+    const r = await connect('p-reviewer')
+    expect((await call(r, 'merge_batch', { action: 'status' })).content[0].text).toBe('没有进行中的批量合并')
+    expect((await call(r, 'merge_batch', { action: 'begin', taskIds: ['TK-1', 'TK-2'] })).content[0].text).toContain('B-1')
+    const noResult = await call(r, 'merge_batch', { action: 'end' })
+    expect(noResult.isError).toBe(true)
+    expect(noResult.content[0].text).toContain('必须给 result')
+    await call(r, 'merge_batch', { action: 'end', result: 'failed', failedTests: ['smoke › 主窗口'], suspects: ['TK-2'] })
+    expect(batchCalls).toEqual([
+      ['begin', ['TK-1', 'TK-2'], 'p-reviewer'],
+      ['end', { result: 'failed', failedTests: ['smoke › 主窗口'], suspects: ['TK-2'] }, 'p-reviewer']
+    ])
   })
 
   it('task_create selfAssign（D-79）：仅 architect；创建即 in_progress、负责人是 architect、返回分支名；其他角色报错', async () => {
