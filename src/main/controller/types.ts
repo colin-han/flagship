@@ -4,6 +4,7 @@ import type { ArchiveOps } from '../git/projectArchive'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
+import type { JevFetch } from '../experiments/jevRouter'
 
 
 import type { QuotaUsageProvider } from '../../shared/quotaUsage'
@@ -135,6 +136,8 @@ export interface AppControllerDeps {
   secretCipher?: SecretCipher
   /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */
   remoteFetch?: FetchFn
+  /** Jev 离线评测用的 fetch（TK-432）；缺省用全局 fetch（测试注入） */
+  jevFetch?: JevFetch
   paths: AppPaths
   settings: AppSettings
   host: WindowHost
