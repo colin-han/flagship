@@ -37,6 +37,7 @@ import type { MonitorService } from '../monitor/monitorService'
 import { splitSchedulerBody } from '../../shared/scheduler'
 import { registerCrossProjectTools, type CrossProjectApi } from './crossProjectTools'
 import type { Scheduler } from '../../shared/types'
+import { DEFER_REASON_LABEL, type DeferReason } from '../project/mergeNotice'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -86,6 +87,8 @@ export interface ToolContext {
   deliverToSession?: (role: string, key: string, text: string) => void
   /** 向 triage 注入一条 app 反馈（TK-300：转交纠错经验；走 triage 的待投递队列） */
   notifyTriage?: (text: string) => void
+  /** reviewer 暂缓合并（TK-422）：app 记下原因，条件解除后唤醒并通知 reviewer；缺省时 merge_defer 不可用 */
+  deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => void
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
   branchExists?: (branch: string) => Promise<boolean>
   /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
@@ -1132,7 +1135,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'merge_request',
-    { description: '请求合并：任务进入 review', inputSchema: { taskId: z.string() } },
+    { description: '请求合并：任务进入 review。app 会自动向 reviewer 注入合并请求（休眠则先唤醒），合并结果也由 app 通知负责人（TK-422）', inputSchema: { taskId: z.string() } },
     ({ taskId }) =>
       guarded(async () => {
         // 提交合并前必须处理完用户留言（TK-130）：每条用户留言要有负责人的回复。
@@ -1150,10 +1153,29 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   )
 
   server.registerTool(
+    'merge_defer',
+    {
+      description:
+        '暂缓合并（仅 reviewer；TK-422）：集成目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（集成目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；集成目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
+      inputSchema: { taskId: z.string(), reason: z.enum(['release_lock', 'artifact_lock', 'dirty']), detail: z.string().optional() }
+    },
+    ({ taskId, reason, detail }) =>
+      guarded(async () => {
+        if (callerRole() !== 'reviewer') throw new Error('只有 reviewer 可以暂缓合并')
+        if (!ctx.deferMerge) throw new Error('当前环境不支持 merge_defer')
+        const t = await board.getTask(taskId)
+        if (t.status !== 'review') throw new Error(`${taskId} 当前是 ${t.status}，不是待合并（review）状态`)
+        ctx.deferMerge(taskId, reason, detail?.trim() || undefined)
+        await board.updateTask(taskId, session, { note: `合并暂缓：${DEFER_REASON_LABEL[reason]}${detail?.trim() ? `（${detail.trim()}）` : ''}` })
+        return `已记录 ${taskId} 合并暂缓（${DEFER_REASON_LABEL[reason]}）；原因解除后 app 会通知你继续合并`
+      })
+  )
+
+  server.registerTool(
     'merge_result',
     {
       description:
-        '记录合并结果：merged=true 为已合并（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
+        '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为已合并（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
       inputSchema: {
         taskId: z.string(),
         merged: z.boolean(),

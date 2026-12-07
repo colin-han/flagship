@@ -21,12 +21,13 @@ import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
 import { APP_VERSION } from '../../shared/version'
-import { sessionLabel } from '../../shared/workerIdentity'
+import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
+import { notifyMergeEvent } from '../project/mergeNotice'
 import { formatBytes, type ArchiveInfo, type ArchivePhase, type ArchivePreview, type ArchiveResult, type UnarchiveResult } from '../../shared/projectArchive'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -413,6 +414,7 @@ export class ProjectLifecycleService {
         if (ctx.activated) ctx.repoDocs.start()
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
+    ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)
@@ -421,11 +423,8 @@ export class ProjectLifecycleService {
       if (e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.taskCycle.checkDispatch()
       // 被禁用的 worker 手上任务离开 in_progress / rejected 后立即下线（TK-215）
       if (e.kind === 'merge_requested' || e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.workers.enforceDisabled(ctx).catch((err: unknown) => console.error('[禁用] 落实失败：', errMsg(err)))
-      // 合并请求：reviewer 休眠则先唤醒（worker 随后的 SendMessage 才能送达）
-      if (e.kind === 'merge_requested') {
-        const reviewer = ctx.sessionNames.reviewer
-        if (reviewer) this.h.wakeSession(ctx, reviewer)
-      }
+      // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
+      if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
       if (e.kind === 'task_updated' && this.h.staleLogin.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {
         ctx.stale.tick().catch((err: unknown) => console.error('[自动重启] 任务边界检查失败：', errMsg(err)))
@@ -463,6 +462,28 @@ export class ProjectLifecycleService {
     })
   }
 
+  /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */
+  private async notifyMerge(ctx: ProjectContext, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {
+    try {
+      await notifyMergeEvent(
+        {
+          getTask: (id) => ctx.board.getTask(id),
+          label: (name) => labelOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames),
+          reviewerName: () => ctx.sessionNames.reviewer,
+          deliver: (name, key, text) => {
+            this.h.wakeSession(ctx, name)
+            this.h.injectorFor(ctx, name).enqueueOnce(key, text)
+          }
+        },
+        kind,
+        taskId,
+        seq
+      )
+    } catch (e) {
+      console.error(`[合并通知] ${taskId} 通知失败：`, errMsg(e))
+    }
+  }
+
   /** 停止轮询、断开 PTY、摘掉监听；上下文本身保留以继续服务 MCP（不停止 claude 后台会话）。 */
   deactivate(ctx: ProjectContext): void {
     if (!ctx.activated) return
@@ -475,6 +496,7 @@ export class ProjectLifecycleService {
     ctx.pushListener = undefined
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
+    ctx.mergeDefer.stop()
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
   }
 
