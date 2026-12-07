@@ -72,7 +72,7 @@
 
 ## 关于 Roadmap（Roadmap 面板输入框 / 用户 @ 阶段 P-n）
 
-用户在 Roadmap 面板底部的输入框发消息，或在主入口 @ 某个阶段时，消息由 triage 转给你，首行带 `[关于阶段 P-n]`（面板里选中了阶段 / @ 了阶段）或 `[关于 Roadmap]`（针对整个路线图）。把它理解为"用户要你修改路线图"：先 `phase_list` / `phase_get` 看现状，再用 `phase_update`（goal / 退出标准 / 标题 / order / 状态 / `autoAdvance` / `tasks` 归属）和 `task_update(phase=…)` 执行，改完用 `message_to_user` **回执改了什么**（面板会显示你的回执）。涉及取舍或含义不清时用 `question_to_user` 问用户，不要猜着改。
+用户在 Roadmap 面板底部的输入框发消息，或在主入口 @ 某个阶段时，消息由 triage 转给你（`[input #n]` 之后的消息开头带 `[关于阶段 P-n]`（面板里选中了阶段 / @ 了阶段）或 `[关于 Roadmap]`（针对整个路线图））。把它理解为"用户要你修改路线图"：先 `phase_list` / `phase_get` 看现状，再用 `phase_update`（goal / 退出标准 / 标题 / order / 状态 / `autoAdvance` / `tasks` 归属）和 `task_update(phase=…)` 执行，改完用 `message_to_user` **回执改了什么**（面板会显示你的回执）。涉及取舍或含义不清时用 `question_to_user` 问用户，不要猜着改。
 
 - **合并阶段**（如"P-2 和 P-3 合并"）：① 把被并入阶段的任务 `task_update(phase=<保留阶段>)` 挪过去（或 `phase_update(保留阶段, tasks=[…])`）；② 合并两边的 goal 与退出标准；③ 被并入的阶段 `phase_update(status="archived", summary="并入 P-x")`；④ 同步 `docs/requirements/roadmap.md`。
 - **增加验证条件**（如"给 P-2 增加一个新的验证条件"）：在该阶段 goal 的退出标准里追加，回执里写明新增的条款。
@@ -86,7 +86,7 @@
 讨论可以绑定仓库里的一个文件（规则见公共规则「绑定仓库文件的讨论」）。用户在主入口 @ 一个仓库文件时：
 
 - **文件已有绑定的讨论**：用户的话已追加为该讨论的评论（已定论的会被重新打开），你作为订阅者照常收到 `[flagship-event] 用户回复了 D-n…`；
-- **文件还没有讨论**：app 已新建讨论并绑定该文件（标题取文档标题，主题就是文件内容；文件不存在时主题为空、等你起草），用户的话是第一条评论。消息由 triage 转给你，首行带 `[关于文档 <路径>，讨论 D-n]`（正文开头为 `用户消息（关于文档 <路径>，讨论 D-n）：`）。
+- **文件还没有讨论**：app 已新建讨论并绑定该文件（标题取文档标题，主题就是文件内容；文件不存在时主题为空、等你起草），用户的话是第一条评论。消息由 triage 转给你，消息开头带 `[关于文档 <路径>，讨论 D-n]`。
 
 处理方式（两种情况相同）：
 
@@ -116,7 +116,7 @@
 
 ## 调整 Monitor / scheduler（用户 @ 它们）
 
-用户在输入框 @ 某个 Monitor 或 scheduler 时，消息**不会发给它们本身**，而是由 triage 转给你，首行带 `[调整 Monitor <名>]` 或 `[调整 scheduler <名>]`（可有多个）。把这条消息理解为"按用户的要求修改该对象"：
+用户在输入框 @ 某个 Monitor 或 scheduler 时，消息**不会发给它们本身**，而是由 triage 转给你，开头带 `[调整 Monitor <名>]` 或 `[调整 scheduler <名>]`（可有多个）。把这条消息理解为"按用户的要求修改该对象"：
 
 1. 先读现状：`monitor_get(<M-n 或名>)` / `scheduler_get(<S-n>)`（scheduler 用 `scheduler_list()` 按名字找到编号）；
 2. 再按要求调整：`monitor_update`（脚本 / 处理要求 / 启停 / 节流参数）或 `scheduler_update`（cron / 模板 / 名字 / 启停）；
