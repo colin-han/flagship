@@ -1,8 +1,8 @@
 import type { Discussion, FlagshipEvent } from '@shared/types'
 import { sortDiscussions } from './attention'
 
-/** 已定论满这么久后，讨论折叠进"已归档"组（仅影响显示，不改存储）。 */
-export const ARCHIVE_AFTER_MS = 5 * 60_000
+/** 已定论满这么久后，讨论折叠进"已归档"组（仅影响显示，不改存储）。TK-439：由 5 分钟延长为 20 分钟，避免还没聊完的讨论过快找不到。 */
+export const ARCHIVE_AFTER_MS = 20 * 60_000
 
 const SETTLED_TEXT = /状态变为 settled$/
 
@@ -24,7 +24,7 @@ export function settledAtOf(d: Pick<Discussion, 'id' | 'updatedAt'>, times: Read
   return times.get(d.id) ?? Date.parse(d.updatedAt)
 }
 
-/** 该讨论此刻是否应归档：未被 Pin、已定论且定论满 5 分钟（Pin 优先于一切；D-1 与其他讨论一视同仁）。时间无法解析时不归档。 */
+/** 该讨论此刻是否应归档：未被 Pin、已定论且定论满 ARCHIVE_AFTER_MS（20 分钟）（Pin 优先于一切；D-1 与其他讨论一视同仁）。时间无法解析时不归档。 */
 export function isArchived(d: Pick<Discussion, 'id' | 'status' | 'updatedAt' | 'pinned'>, times: ReadonlyMap<string, number>, now: number): boolean {
   if (d.pinned || d.status !== 'settled') return false
   const at = settledAtOf(d, times)
@@ -33,7 +33,7 @@ export function isArchived(d: Pick<Discussion, 'id' | 'status' | 'updatedAt' | '
 
 /**
  * 讨论拆成活跃与已归档（不修改入参）：
- * - 活跃：被 Pin 的置顶（Pin 之间按更新时间倒序），其后是等待回答 / 已回答 / 讨论中，以及定论不足 5 分钟的；
+ * - 活跃：被 Pin 的置顶（Pin 之间按更新时间倒序），其后是等待回答 / 已回答 / 讨论中，以及定论不足 ARCHIVE_AFTER_MS（20 分钟）的；
  * - 已归档：按定论时间倒序。状态变回非 settled 的讨论自然回到活跃区。
  */
 export function splitDiscussions(ds: readonly Discussion[], events: readonly FlagshipEvent[], now: number): { active: Discussion[]; archived: Discussion[] } {

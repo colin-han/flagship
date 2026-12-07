@@ -293,6 +293,17 @@ export function sortOverview(projects: readonly OverviewProject[]): OverviewProj
   return [...projects].sort((a, b) => Number(attentionCount(b) > 0) - Number(attentionCount(a) > 0) || rank[a.state] - rank[b.state] || a.name.localeCompare(b.name))
 }
 
+/**
+ * 总览分两段（TK-437）：未关闭的项目按 sortOverview 排在前面（保留详情）；已关闭的项目按名称排在末尾，只显示一行，不带详情。
+ */
+export function splitOverview(projects: readonly OverviewProject[]): { open: OverviewProject[]; closed: OverviewProject[] } {
+  const sorted = sortOverview(projects)
+  return {
+    open: sorted.filter((p) => p.state !== 'closed'),
+    closed: sorted.filter((p) => p.state === 'closed').sort((a, b) => a.name.localeCompare(b.name))
+  }
+}
+
 /** 等待 / 停滞时长的简短中文：不足 1 小时按分钟，不足 1 天按小时，否则按天。 */
 export function formatWait(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60_000))
