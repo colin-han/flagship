@@ -1,3 +1,5 @@
+import { guideIndex, readGuide } from '../project/guides'
+import { promptVarsFor } from '../project/prompts'
 import { registerArtifactTools } from './artifactTools'
 import { registerAgentTools } from './agentTools'
 import type { AgentControlService } from '../agentControl/agentControlService'
@@ -288,7 +290,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'worker_list',
-    { description: '实时列出项目中所有 worker：W-n（显示名）、SendMessage 用的会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置（派单前先调用）' },
+    { description: '实时列出项目中所有 worker：W-n（显示名）、SendMessage 用的会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置' },
     () =>
       guarded(async () => {
         const runtimes = ctx.sessions.list()
@@ -678,12 +680,33 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   )
 
   server.registerTool(
-    'task_list',
-    { description: '列出任务', inputSchema: { status: taskStatus.optional() } },
-    ({ status }) =>
+    'guide',
+    {
+      description: '低频流程的完整说明；模板里出现「详见 guide(<topic>)」时调用。不传 topic 列出全部 topic 及一句话说明；内容按调用者角色替换占位符',
+      inputSchema: { topic: z.string().optional() }
+    },
+    ({ topic }) =>
       guarded(async () => {
-        const list = await board.listTasks(status)
-        const all = status === undefined ? list : await board.listTasks()
+        if (topic === undefined || topic.trim() === '') return guideIndex()
+        const role = callerRole()
+        if (role === undefined) throw new Error('无法识别调用者角色')
+        return readGuide(topic.trim(), role, promptVarsFor(ctx.project, ctx.sessionNames))
+      })
+  )
+
+  server.registerTool(
+    'task_list',
+    {
+      description: '列出任务。updatedSince（ISO 时间）= 只列出该时间之后有过任何变化（状态、进展记录、留言、依赖等）的任务；例行走查只看自上次走查以来有变化的任务，不要每次读全部',
+      inputSchema: { status: taskStatus.optional(), updatedSince: z.string().optional() }
+    },
+    ({ status, updatedSince }) =>
+      guarded(async () => {
+        const since = updatedSince === undefined || updatedSince.trim() === '' ? undefined : Date.parse(updatedSince)
+        if (since !== undefined && Number.isNaN(since)) throw new Error(`updatedSince 不是合法的 ISO 时间：${updatedSince}`)
+        const full = await board.listTasks(status)
+        const list = since === undefined ? full : full.filter((t) => Date.parse(t.updatedAt) > since)
+        const all = status === undefined ? full : await board.listTasks()
         const discussions = list.some((t) => t.status === 'blocked') ? await board.listDiscussions() : []
         return list.length === 0
           ? '（无任务）'

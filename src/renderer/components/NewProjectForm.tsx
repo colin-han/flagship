@@ -5,6 +5,8 @@ import { Markdown } from './Markdown'
 import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
 import { PreflightPanel } from './PreflightPanel'
+import { MergeChecksEditor } from './MergeChecksEditor'
+import { EMPTY_MERGE_CHECKS_FORM } from '../mergeChecksLogic'
 import type { PreflightItem } from '@shared/projectPreflight'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { USE_DEFAULT } from '@shared/modelProfiles'
@@ -25,6 +27,7 @@ export function NewProjectForm(): React.JSX.Element {
     goal: '',
     worktreeRoot: '',
     worktreeSetup: '',
+    mergeChecks: EMPTY_MERGE_CHECKS_FORM,
     modelProfile: ''
   })
   const [defaults, setDefaults] = useState<SessionConfig[]>([])
@@ -212,6 +215,11 @@ export function NewProjectForm(): React.JSX.Element {
         />
         <em className="hint">每个新建的 worktree 创建后，用 bash -lc 在该目录执行一次（相对仓库根目录或绝对路径）；失败不阻止会话启动，可在会话详情中重跑。</em>
       </label>
+      <details className="field merge-checks-step" data-testid="new-project-merge-checks">
+        <summary className="field-head">合并前检查（选填，可跳过）</summary>
+        <em className="hint">reviewer 合并任务分支前按这些命令检查，任一失败即打回；worker 提交合并前也会先跑。不填则 reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」，没有就只合并不检查。建好后可在项目设置里修改。</em>
+        <MergeChecksEditor value={form.mergeChecks ?? EMPTY_MERGE_CHECKS_FORM} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={submitting} />
+      </details>
       <div className="field">
         <span className="field-head">
           项目目标（Markdown）
@@ -222,7 +230,7 @@ export function NewProjectForm(): React.JSX.Element {
         {preview ? (
           <div className="goal-preview">{form.goal.trim() ? <Markdown>{form.goal}</Markdown> : <p className="empty-hint">（空）</p>}</div>
         ) : (
-          <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={submitting} />
+          <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={submitting} data-testid="new-project-goal" />
         )}
       </div>
       {confirmBranch && (

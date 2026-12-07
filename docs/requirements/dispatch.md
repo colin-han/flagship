@@ -196,7 +196,7 @@ architect 自己要执行的事（发布、文档、配置类）不该被派给 
 - **设置与切换**：设置页「任务」分区的「运行模式」下拉（三选一），左栏底部也有同一个下拉，两处同步、重启后保持（存 `settings.json` 的 `runMode`：`default` / `poor` / `efficiency`，缺省 = `default`）。agent 操控的应用设置白名单里也有 `runMode`。
 - **生效时机**：切换后立即重跑一轮派单，按新规则生效；**已经派出或执行中的任务不收回**；任务释放回 todo 时按新规则重新派。时间线记一条事件「运行模式：A → B（H … / M … / L …）」。
 - **不变的部分**：档位内的挑选顺序（H 先 1 级、L 先 5 级、M 只看优先级）、便宜档位优先（TK-263）、亲和、并发上限都不变；`task_escalate` 只改任务级别，谁能接手由当前模式决定。
-- **文案动态生成**：`worker_list` 开头写当前模式与各 worker 的可做级别；任务详情 / 右栏徽标 tooltip / 左栏 worker 标签 / 会话表单 / 等待原因（「需要 H 或 M 档」）都按当前模式算；`task_create` 等工具的说明列出三种模式的对照表，报错时带当前模式。公共 / architect / worker 提示词不再写死级别范围，改为对照表 +「以 `worker_list` 为准」。
+- **文案动态生成**：`worker_list` 开头写当前模式与各 worker 的可做级别；任务详情 / 右栏徽标 tooltip / 左栏 worker 标签 / 会话表单 / 等待原因（「需要 H 或 M 档」）都按当前模式算；`task_create` 等工具的说明列出三种模式的对照表，报错时带当前模式。公共 / architect 提示词不再写死级别范围，改为对照表 +「以 `worker_list` 为准」；worker 提示词（D-80）不再带档位表，只说「按难度级别派单，以 `worker_list` 为准」。
 - 实现：`src/shared/dispatchRules.ts` 的 `RunMode` / `MODE_TIER_LEVELS` / `canDo(tier, level, mode)` / `tiersFor` / `planDispatch({ mode })`。
 
 ## 5. 保留不变的规则

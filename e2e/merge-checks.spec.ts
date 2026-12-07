@@ -1,0 +1,98 @@
+import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { screenshotPath } from './helpers/env'
+
+/**
+ * 合并前检查（TK-421 / D-81 q1）：新建项目表单里可选填写，项目设置「合并检查」分区可读回、修改、清空；
+ * 保存后写进 project.json，并渲染进 reviewer 提示词。
+ */
+
+let app: AppInstance
+
+test.beforeAll(async () => {
+  app = await launchApp()
+})
+
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  await attachFailureScreenshots(app, testInfo)
+})
+
+test.afterAll(async () => {
+  await closeApp(app)
+})
+
+interface Saved {
+  mergeChecks?: { commands: string[]; tiers?: Array<{ name: string; when: string[]; commands: string[] }>; notes?: string }
+}
+
+const projectFile = (): string => join(app.env.dataDir, 'projects', 'mu', 'project.json')
+const readCfg = (): Saved => JSON.parse(readFileSync(projectFile(), 'utf8')) as Saved
+const reviewerPrompt = (): string => readFileSync(join(app.env.dataDir, 'projects', 'mu', 'prompts', 'reviewer.md'), 'utf8')
+
+test('新建项目：填写合并前检查（含一个分档）后创建，写入配置与 reviewer 提示词', async () => {
+  const page = app.window
+  await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  const form = page.locator('form.new-project')
+  const step = form.locator('[data-testid="new-project-merge-checks"]')
+  await step.locator('summary').click()
+  const editor = step.locator('[data-testid="merge-checks-editor"]')
+  await editor.locator('[data-testid="merge-checks-commands"]').fill('yarn lint\nyarn test')
+  await editor.locator('[data-testid="merge-checks-add-tier"]').click()
+  await editor.getByLabel('分档 1 名称').fill('docs-only')
+  await editor.getByLabel('分档 1 匹配规则').fill('docs/**')
+  await editor.getByLabel('分档 1 命令').fill('yarn lint')
+  await page.screenshot({ path: screenshotPath('130-new-project-merge-checks'), fullPage: true })
+
+  await page.locator('input[placeholder="例如 Flagship"]').fill('Mu')
+  await page.locator('input[placeholder="/path/to/repo"]').fill(app.env.repoPath)
+  await page.getByRole('button', { name: '创建项目' }).click()
+  await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
+
+  expect(readCfg().mergeChecks).toEqual({ commands: ['yarn lint', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: ['yarn lint'] }] })
+  const prompt = reviewerPrompt()
+  expect(prompt).toContain('## 合并前检查（项目设置）')
+  expect(prompt).toContain('yarn lint\nyarn test')
+  expect(prompt).toContain('分档「docs-only」')
+})
+
+test('项目设置：读回已有的合并检查，修改后保存，再清空回到回退说明', async () => {
+  const page = app.window
+  await page.getByRole('button', { name: '项目菜单' }).click()
+  await page.getByText('项目设置', { exact: true }).click()
+  const form = page.locator('form.project-settings')
+  await form.locator('[data-testid="project-nav-merge"]').click()
+  const editor = form.locator('[data-testid="merge-checks-editor"]')
+  const commands = editor.locator('[data-testid="merge-checks-commands"]')
+  await expect(commands).toHaveValue('yarn lint\nyarn test')
+  await expect(editor.getByLabel('分档 1 名称')).toHaveValue('docs-only')
+  await expect(editor.getByLabel('分档 1 匹配规则')).toHaveValue('docs/**')
+
+  const bar = form.locator('.settings-savebar')
+  await commands.fill('yarn lint\nyarn typecheck\nyarn test')
+  await editor.locator('[data-testid="merge-checks-notes"]').fill('改界面时跑 e2e')
+  await expect(bar).toContainText('● 1 项未保存')
+  await expect(form.locator('[data-testid="project-nav-merge"] .settings-nav-dot')).toBeVisible()
+  await page.screenshot({ path: screenshotPath('131-project-settings-merge-checks') })
+  await bar.getByRole('button', { name: '保存' }).click()
+  await expect(bar).toContainText('✓ 已保存')
+  await expect(form.locator('.settings-section .hint[role="status"]')).toContainText('需重启对应会话后生效')
+  await expect.poll(() => readCfg().mergeChecks?.commands).toEqual(['yarn lint', 'yarn typecheck', 'yarn test'])
+  expect(readCfg().mergeChecks?.notes).toBe('改界面时跑 e2e')
+  await expect.poll(() => reviewerPrompt()).toContain('改界面时跑 e2e')
+
+  // 默认命令为空但还有分档 → 不能保存
+  await commands.fill('')
+  await expect(bar).toContainText('默认命令')
+  await expect(bar.getByRole('button', { name: '保存' })).toBeDisabled()
+
+  // 全部清空 = 清除设置，reviewer 提示词回到回退说明
+  await editor.getByRole('button', { name: '删除分档 1' }).click()
+  await editor.locator('[data-testid="merge-checks-notes"]').fill('')
+  await bar.getByRole('button', { name: '保存' }).click()
+  await expect(bar).toContainText('✓ 已保存')
+  await expect.poll(() => readCfg().mergeChecks).toBeUndefined()
+  await expect.poll(() => reviewerPrompt()).toContain('**未声明**合并前检查')
+})

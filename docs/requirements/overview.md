@@ -27,6 +27,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - 可选 **worktree 初始化命令**（`worktreeSetup`）：每次新建 worktree 后在其中执行，用于挂载嵌套子仓库等（如 elm-workspace 的 `./scripts/bootstrap.sh`，TK-40）。
 - 可选 **release branch**（发布分支，TK-66）：在新项目表单 / 项目设置中选择；留空表示与主工作分支相同。设置后任务多出"待发布"阶段，右栏 Git 段显示主工作分支与它的差异；flagship 自身为 `main`，自动更新以它为准。
 - **新建项目只选一个模型 Profile**（TK-298）：表单不再逐个选会话模型，所有会话绑定 Profile 的对应槽位（architect → plan，worker-1 → worker-high …），显示名自动生成；细则见 [model-profiles.md](model-profiles.md)。在已打开项目的窗口点「＋ 新项目」会新开窗口进入表单（TK-299）。
+- 可选 **合并前检查**（`mergeChecks`，D-81 / TK-421）：命令列表 + 分档，写进 reviewer / worker 提示词；在新项目表单与项目设置中编辑，没设置时 reviewer 回退读仓库 `CLAUDE.md`。细则见 [merge-checks.md](merge-checks.md)。
 - 可选 **项目级附加提示词**（`extraPrompts`）：按通用 / worker / 角色追加项目专属约定，优先于内置通用规则，但不能覆盖 git 纪律中的禁止项（TK-44）。
 - **禁止 EnterWorktree / ExitWorktree（TK-324）**：Claude Code 后台会话的系统提示要求改代码前先 `EnterWorktree` 隔离，但该工具固定在主仓库根目录（= reviewer 的集成目录）的 `.claude/worktrees/` 下建游离 worktree，会弄脏集成目录、卡住合并。所有 Flagship 拉起的会话（worker / architect / triage / reviewer / task-manager / Monitor）的 `--settings` 都带 `permissions.deny: ["EnterWorktree", "ExitWorktree"]`（实测 bypassPermissions 下 deny 生效，工具直接从会话工具列表移除，且与用户级 settings 取并集），公共提示词「git 纪律」同样明令禁止：Flagship 分配的 worktree 就是隔离。
 
@@ -118,6 +119,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 ### 3.2.2 协作约定
 
 - **派单**由 task-manager 负责：用 MCP `worker_list()` 实时查询闲置 worker，按 taskFilter 匹配；architect 建任务后不直接派单（TK-58）。**已被 [dispatch.md](dispatch.md)（D-32）取代：app 按档位与复杂度 / 确定性派单，taskFilter 与指定执行者废弃。**
+- **低频长流程按需读取：`guide(topic?)`（D-83 q2，TK-429）**：所有角色可调的 MCP 工具。不传 `topic` 列出全部 topic 与首行一句话说明；传 `topic` 读取 `resources/prompts/guides/<topic>.md`，按调用者角色做与模板相同的占位符替换（`{{mainBranch}}` 等）；topic 不存在时报错并列出可用 topic。模板里只留指针（「详见 guide(<topic>)」）和关键禁令。guides 目录用 `import.meta.glob(?raw)` 在构建时打进主进程包（与角色模板同一机制，不依赖运行时文件路径，无需额外的 electron-builder 资源配置）；`guides/README.md` 是写法示例（topic 内容由各角色提示词改版任务从模板迁入）。
 - **协作对象实时查询**：提示词不内嵌团队名单，需要联系其他会话时先调用 `agent_list()`（TK-64）。名单变化不会让提示词版本落后；提示词因规则或配置变化落后时，会话在空闲时自动重启（TK-65）。
 - 用户需要回答的问题一律走 `question_to_user` / 讨论，知会用 `message_to_user`（TK-30）。
 - **分诊纠错**（TK-300）：triage 分清「看板查询」（任务 / 讨论状态之类的问询）与「业务问题」，后者不自己回答；收件人（task-manager、worker、Monitor 等）发现消息转错了，用 `input_handoff` 把用户原文直接转交给更合适的会话，app 在时间线给原消息补转发角标，并把纠错经验注入回 triage，由它判断是否记入 memory。被转交的消息不要再转发。

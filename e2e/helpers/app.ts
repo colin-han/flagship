@@ -110,7 +110,7 @@ export async function fillNewProjectInWindow(page: Page, opts: { name: string; r
   await page.locator('input[placeholder="例如 Flagship"]').fill(opts.name)
   await page.locator('input[placeholder="/path/to/repo"]').fill(opts.repoPath)
   if (opts.goal !== undefined) {
-    await page.locator('form.new-project textarea').fill(opts.goal)
+    await page.locator('[data-testid="new-project-goal"]').fill(opts.goal)
   }
   await page.getByRole('button', { name: '创建项目' }).click()
   // 创建会校验仓库、建 worktree、启动 stub 会话：等主入口输入框出现（窗口就绪）
