@@ -501,7 +501,11 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const refreshBoard = useStore((st) => st.refreshBoard)
   const reportError = useStore((st) => st.reportError)
   const now = new Date(useNow())
-  const [collapsed, setCollapsed] = useState(() => loadSchedulerCollapsed(`monitor:${slug}`))
+  // 折叠状态按项目存；同一窗口切换项目时立即按新项目的状态显示
+  const [mstate, setMstate] = useState(() => ({ slug, collapsed: loadSchedulerCollapsed(`monitor:${slug}`) }))
+  const mcur = mstate.slug === slug ? mstate : { slug, collapsed: loadSchedulerCollapsed(`monitor:${slug}`) }
+  if (mcur !== mstate) setMstate(mcur)
+  const collapsed = mcur.collapsed
   const [menu, setMenu] = useState<{ name: string; sessionName: string; approved: boolean; enabled: boolean; archived?: boolean; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const list = visibleMonitors(monitors)
@@ -509,7 +513,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const auxNumbers = useMemo(() => numberMap(auxTargets(monitors, schedulersForNumbers)), [monitors, schedulersForNumbers])
   const toggle = (): void => {
     saveSchedulerCollapsed(`monitor:${slug}`, !collapsed)
-    setCollapsed(!collapsed)
+    setMstate({ slug, collapsed: !collapsed })
   }
   const pending = list.filter((w) => !w.config.approved).length
   // 脚本没在运行（待批准 / 未运行 / 停用 / 故障）的 Monitor：点击直接开详情去批准或排障；运行中仍打开终端。

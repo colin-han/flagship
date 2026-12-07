@@ -21,6 +21,63 @@ export function parseCollapsed(raw: string | null): Record<SectionKey, boolean> 
   }
 }
 
+/** 只用到的 Storage 读写子集（便于单测注入）。 */
+export interface KvStorage {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+/** 旧的全局键（所有项目共用，TK-436 之前）：新项目第一次读不到自己的键时用它作初值，保留不删。 */
+export const LEGACY_COLLAPSED_KEY = 'flagship.rightPanel.collapsed'
+export const LEGACY_PHASE_GROUPS_KEY = 'flagship.rightPanel.phaseGroups'
+export const collapsedKey = (slug: string): string => `${LEGACY_COLLAPSED_KEY}:${slug}`
+export const phaseGroupsKey = (slug: string): string => `${LEGACY_PHASE_GROUPS_KEY}:${slug}`
+
+/** 读某项目的分段折叠状态：自己的键 → 旧全局键 → 默认值；存储抛错用默认值。 */
+export function loadCollapsedFor(storage: Pick<KvStorage, 'getItem'>, slug: string): Record<SectionKey, boolean> {
+  try {
+    return parseCollapsed(storage.getItem(collapsedKey(slug)) ?? storage.getItem(LEGACY_COLLAPSED_KEY))
+  } catch {
+    return { ...DEFAULT_COLLAPSED }
+  }
+}
+
+export function saveCollapsedFor(storage: Pick<KvStorage, 'setItem'>, slug: string, state: Record<SectionKey, boolean>): void {
+  try {
+    storage.setItem(collapsedKey(slug), JSON.stringify(state))
+  } catch {
+    // 存储不可用时折叠状态仅在本次运行内有效。
+  }
+}
+
+function parseGroups(raw: string | null): Record<string, boolean> {
+  if (!raw) return {}
+  try {
+    const p: unknown = JSON.parse(raw)
+    if (typeof p !== 'object' || p === null || Array.isArray(p)) return {}
+    return Object.fromEntries(Object.entries(p).filter(([, v]) => typeof v === 'boolean')) as Record<string, boolean>
+  } catch {
+    return {}
+  }
+}
+
+/** 读某项目的阶段分组折叠状态（groupKey → 是否折叠）：自己的键 → 旧全局键 → 空。 */
+export function loadPhaseGroupsFor(storage: Pick<KvStorage, 'getItem'>, slug: string): Record<string, boolean> {
+  try {
+    return parseGroups(storage.getItem(phaseGroupsKey(slug)) ?? storage.getItem(LEGACY_PHASE_GROUPS_KEY))
+  } catch {
+    return {}
+  }
+}
+
+export function savePhaseGroupsFor(storage: Pick<KvStorage, 'setItem'>, slug: string, state: Record<string, boolean>): void {
+  try {
+    storage.setItem(phaseGroupsKey(slug), JSON.stringify(state))
+  } catch {
+    // 存储不可用时仅本次运行有效
+  }
+}
+
 /** 合并时间（毫秒）：mergedAt，旧任务没有时退回 updatedAt。 */
 export const mergedTimeOf = (t: Task): number => {
   const ms = Date.parse(t.mergedAt ?? t.updatedAt)
