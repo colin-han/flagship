@@ -65,3 +65,13 @@ export function buildSamples(events: readonly FlagshipEvent[]): SampleSet {
   }
   return { samples, unrouted, moved: movedCount }
 }
+
+/**
+ * 多轮评测用的样本：去掉带明确标记的（它们不调用模型，只计数），按时间只保留最近的 maxSamples 条，控制费用。
+ * 入参需按 seq 升序（buildSamples 的输出）。
+ */
+export function capSamples(samples: readonly EvalSample[], maxSamples: number): { samples: EvalSample[]; explicit: number; trimmed: number } {
+  const routable = samples.filter((s) => !s.explicit)
+  const kept = routable.slice(Math.max(0, routable.length - Math.max(1, Math.floor(maxSamples))))
+  return { samples: kept, explicit: samples.length - routable.length, trimmed: routable.length - kept.length }
+}

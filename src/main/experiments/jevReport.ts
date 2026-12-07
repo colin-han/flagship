@@ -29,6 +29,31 @@ export function summaryText(stats: EvalStats, meta: ReportMeta): string {
   ].join('\n')
 }
 
+
+/** 置信度阈值 / 混淆表 / 不一致样本三节；level 为标题层级（## 或 ###）。 */
+export function detailSections(stats: EvalStats, level: string): string[] {
+  const out: string[] = []
+  out.push('', level + ' 置信度阈值', '')
+  if (stats.thresholds.length === 0) out.push('（该模型不给置信度）')
+  else out.push('| 阈值 | 覆盖数 | 覆盖率 | 一致数 | 一致率 |', '|---|---|---|---|---|')
+  for (const t of stats.thresholds) out.push(`| ≥ ${t.threshold} | ${t.covered} | ${pct(t.coverage)} | ${t.agreed} | ${pct(t.agreement)} |`)
+  const cols = [...new Set(Object.values(stats.confusion).flatMap((r) => Object.keys(r)))].sort()
+  const rows = Object.keys(stats.confusion).sort()
+  out.push('', level + ' 混淆表（行 = 标注收件人，列 = 模型选择）', '')
+  if (rows.length === 0) out.push('（无）')
+  else {
+    out.push(`| 标注＼模型 | ${cols.map(cell).join(' | ')} |`, `|---|${cols.map(() => '---').join('|')}|`)
+    for (const r of rows) out.push(`| ${cell(r)} | ${cols.map((c) => stats.confusion[r][c] ?? 0).join(' | ')} |`)
+  }
+  out.push('', `${level} 不一致样本（${stats.disagreements.length} 条）`, '')
+  if (stats.disagreements.length === 0) out.push('（无）')
+  else {
+    out.push('| # | 原文（截断 200 字） | 模型选择 | 置信度 | triage 选择 | handoff 后 |', '|---|---|---|---|---|---|')
+    for (const d of stats.disagreements) out.push(`| ${d.seq} | ${cell(d.text)} | ${cell(d.jev)} | ${d.confidence === undefined ? '—' : d.confidence.toFixed(2)} | ${cell(d.triage.join(', ') || '—')} | ${cell(d.handoff.join(', ') || '—')} |`)
+  }
+  return out
+}
+
 /** 完整 markdown 报告。只写本机数据目录，原文已截断；不进仓库。 */
 export function renderReport(stats: EvalStats, meta: ReportMeta): string {
   const out: string[] = []
@@ -43,22 +68,7 @@ export function renderReport(stats: EvalStats, meta: ReportMeta): string {
   out.push('## 带明确标记的输入（不调用 Jev，按标记决定）', '')
   if (kinds.length === 0) out.push('（无）')
   else for (const [k, n] of kinds) out.push(`- ${EXPLICIT_LABEL[k]}：${n} 条`)
-  out.push('', '## 置信度阈值', '', '| 阈值 | 覆盖数 | 覆盖率 | 一致数 | 一致率 |', '|---|---|---|---|---|')
-  for (const t of stats.thresholds) out.push(`| ≥ ${t.threshold} | ${t.covered} | ${pct(t.coverage)} | ${t.agreed} | ${pct(t.agreement)} |`)
-  const cols = [...new Set(Object.values(stats.confusion).flatMap((r) => Object.keys(r)))].sort()
-  const rows = Object.keys(stats.confusion).sort()
-  out.push('', '## 混淆表（行 = 标注收件人，列 = Jev 选择）', '')
-  if (rows.length === 0) out.push('（无）')
-  else {
-    out.push(`| 标注＼Jev | ${cols.map(cell).join(' | ')} |`, `|---|${cols.map(() => '---').join('|')}|`)
-    for (const r of rows) out.push(`| ${cell(r)} | ${cols.map((c) => stats.confusion[r][c] ?? 0).join(' | ')} |`)
-  }
-  out.push('', `## 不一致样本（${stats.disagreements.length} 条）`, '')
-  if (stats.disagreements.length === 0) out.push('（无）')
-  else {
-    out.push('| # | 原文（截断 200 字） | Jev 选择 | 置信度 | triage 选择 | handoff 后 |', '|---|---|---|---|---|---|')
-    for (const d of stats.disagreements) out.push(`| ${d.seq} | ${cell(d.text)} | ${cell(d.jev)} | ${d.confidence.toFixed(2)} | ${cell(d.triage.join(', ') || '—')} | ${cell(d.handoff.join(', ') || '—')} |`)
-  }
+  out.push(...detailSections(stats, '##'))
   out.push('')
   return out.join('\n')
 }

@@ -121,6 +121,7 @@ export const IPC = {
   getExecStats: 'flagship:getExecStats',
   jevEvalAvailability: 'flagship:jevEvalAvailability',
   jevEvalRun: 'flagship:jevEvalRun',
+  jevEvalOpenReport: 'flagship:jevEvalOpenReport',
   jevEvalCancel: 'flagship:jevEvalCancel',
   killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',

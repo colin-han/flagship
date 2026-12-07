@@ -1,11 +1,11 @@
-import { JEV_PRICE_PER_MTOK, type ExplicitKind, type JevAnswer } from './jevRouter'
+import { JEV_PRICE_PER_MTOK, type ExplicitKind, type RouteAnswer } from './jevRouter'
 import type { EvalSample } from './jevSamples'
 
 /** 一条样本的评测结果。 */
 export interface EvalResult {
   sample: EvalSample
   /** Jev 的回答；带明确标记（不调用）或出错时为空 */
-  answer?: JevAnswer
+  answer?: RouteAnswer
   error?: string
   latencyMs?: number
 }
@@ -28,7 +28,7 @@ export interface Disagreement {
   /** 原文截断到 200 字 */
   text: string
   jev: string
-  confidence: number
+  confidence?: number
   triage: string[]
   handoff: string[]
 }
@@ -71,23 +71,28 @@ const excerpt = (s: string, n = 200): string => {
 /** 汇总：Jev 的选择在标注集合里就算一致（标注可能有多个收件人）；带明确标记的不参与一致率，只分类计数。 */
 export function computeStats(results: readonly EvalResult[]): EvalStats {
   const explicit: Partial<Record<ExplicitKind, number>> = {}
-  const scoredRows: Array<{ r: EvalResult & { answer: JevAnswer }; ok: boolean }> = []
+  const scoredRows: Array<{ r: EvalResult & { answer: RouteAnswer }; ok: boolean }> = []
   let errors = 0
   for (const r of results) {
     if (r.sample.explicit) {
       explicit[r.sample.explicit] = (explicit[r.sample.explicit] ?? 0) + 1
     } else if (r.answer) {
-      scoredRows.push({ r: r as EvalResult & { answer: JevAnswer }, ok: r.sample.labels.includes(r.answer.recipient) })
+      scoredRows.push({ r: r as EvalResult & { answer: RouteAnswer }, ok: r.sample.labels.includes(r.answer.recipient) })
     } else {
       errors += 1
     }
   }
   const agreed = scoredRows.filter((x) => x.ok).length
-  const thresholds = THRESHOLDS.map((t) => {
-    const covered = scoredRows.filter((x) => x.r.answer.confidence >= t)
-    const ok = covered.filter((x) => x.ok).length
-    return { threshold: t, covered: covered.length, coverage: ratio(covered.length, scoredRows.length), agreed: ok, agreement: ratio(ok, covered.length) }
-  })
+  // 没有置信度的路由器（Haiku）不做阈值分析
+  const withConf = scoredRows.filter((x) => x.r.answer.confidence !== undefined)
+  const thresholds =
+    withConf.length === 0
+      ? []
+      : THRESHOLDS.map((t) => {
+          const covered = withConf.filter((x) => (x.r.answer.confidence ?? 0) >= t)
+          const ok = covered.filter((x) => x.ok).length
+          return { threshold: t, covered: covered.length, coverage: ratio(covered.length, withConf.length), agreed: ok, agreement: ratio(ok, covered.length) }
+        })
   const confusion: Record<string, Record<string, number>> = {}
   for (const { r, ok } of scoredRows) {
     const truth = ok ? r.answer.recipient : (r.sample.labels[0] ?? '（无标注）')
@@ -96,6 +101,7 @@ export function computeStats(results: readonly EvalResult[]): EvalStats {
   }
   const lat = scoredRows.map((x) => x.r.latencyMs ?? 0).sort((a, b) => a - b)
   const tokens = scoredRows.reduce((n, x) => n + x.r.answer.inputTokens, 0)
+  const cost = scoredRows.reduce((n, x) => n + (x.r.answer.costUsd ?? costOf(x.r.answer.inputTokens)), 0)
   return {
     scored: scoredRows.length,
     errors,
@@ -107,7 +113,7 @@ export function computeStats(results: readonly EvalResult[]): EvalStats {
     confusion,
     latency: { p50: percentile(lat, 0.5), p95: percentile(lat, 0.95) },
     inputTokens: tokens,
-    costUsd: costOf(tokens),
+    costUsd: cost,
     disagreements: scoredRows
       .filter((x) => !x.ok)
       .map(({ r }) => ({ seq: r.sample.seq, text: excerpt(r.sample.text), jev: r.answer.recipient, confidence: r.answer.confidence, triage: r.sample.triageTargets, handoff: r.sample.handoffTargets }))

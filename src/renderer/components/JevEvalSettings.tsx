@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { JevEvalAvailability, JevEvalProgress, JevEvalResult } from '@shared/jevEval'
-import { JEV_KEY_NAME } from '@shared/jevEval'
+import type { JevEvalAvailability, JevEvalModel, JevEvalProgress, JevEvalResult } from '@shared/jevEval'
+import { JEV_EVAL_DEFAULT_ROUNDS, JEV_EVAL_DEFAULT_SAMPLES, JEV_EVAL_MAX_ROUNDS, JEV_EVAL_MAX_SAMPLES, JEV_EVAL_MODELS, JEV_EVAL_MODEL_LABEL, JEV_KEY_NAME } from '@shared/jevEval'
 import { errMsg } from '../newProjectLogic'
 import { Hint, metaOf } from './settingsParts'
 
@@ -18,6 +18,10 @@ export function JevEvalSettings({ keyPresent }: { keyPresent: boolean }): React.
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<JevEvalProgress | null>(null)
   const [result, setResult] = useState<JevEvalResult | null>(null)
+  const [models, setModels] = useState<JevEvalModel[]>(['jev', 'haiku'])
+  const [rounds, setRounds] = useState(String(JEV_EVAL_DEFAULT_ROUNDS))
+  const [maxSamples, setMaxSamples] = useState(String(JEV_EVAL_DEFAULT_SAMPLES))
+  const clamp = (v: string, def: number, max: number): number => Math.max(1, Math.min(Number.parseInt(v, 10) || def, max))
 
   useEffect(() => {
     window.flagship.jevEvalAvailability().then(setAvail).catch(() => setAvail('none'))
@@ -40,7 +44,7 @@ export function JevEvalSettings({ keyPresent }: { keyPresent: boolean }): React.
     setResult(null)
     setProgress(null)
     try {
-      setResult(await window.flagship.jevEvalRun())
+      setResult(await window.flagship.jevEvalRun({ models, rounds: clamp(rounds, JEV_EVAL_DEFAULT_ROUNDS, JEV_EVAL_MAX_ROUNDS), maxSamples: clamp(maxSamples, JEV_EVAL_DEFAULT_SAMPLES, JEV_EVAL_MAX_SAMPLES) }))
     } catch (e) {
       setMsg({ ok: false, text: errMsg(e) })
     } finally {
@@ -63,9 +67,32 @@ export function JevEvalSettings({ keyPresent }: { keyPresent: boolean }): React.
         </button>
       </div>
       <div className="hint">{avail === 'none' ? '当前窗口没有打开项目，无法评测。' : avail ? (avail.projectAllowed ? `只评测当前项目「${avail.projectName}」的历史输入。` : `当前项目「${avail.projectName}」不支持评测（只支持 flagship 项目）。`) : '读取中…'}</div>
+      <div className="row" data-testid="jev-options">
+        {JEV_EVAL_MODELS.map((m) => (
+          <label key={m} className="row">
+            <input
+              type="checkbox"
+              checked={models.includes(m)}
+              disabled={running}
+              data-testid={`jev-model-${m}`}
+              onChange={(e) => setModels(e.target.checked ? [...models, m] : models.filter((x) => x !== m))}
+            />
+            {JEV_EVAL_MODEL_LABEL[m]}
+          </label>
+        ))}
+        <label className="row">
+          重复次数
+          <input value={rounds} onChange={(e) => setRounds(e.target.value)} inputMode="numeric" disabled={running} style={{ width: 48 }} data-testid="jev-rounds" />
+        </label>
+        <label className="row">
+          最多样本
+          <input value={maxSamples} onChange={(e) => setMaxSamples(e.target.value)} inputMode="numeric" disabled={running} style={{ width: 64 }} data-testid="jev-max-samples" />
+        </label>
+      </div>
+      <div className="hint">每个模型对最近的历史输入各跑「重复次数」轮（上限 {JEV_EVAL_MAX_ROUNDS}）；Jev 需要上面的 key，Haiku 用本机 claude 的登录，会产生少量费用，报告里有统计。</div>
       <div className="row">
-        <button type="button" className="btn" disabled={running || avail === null || avail === 'none' || !avail.projectAllowed} onClick={() => void run()} data-testid="jev-run">
-          运行 Jev 路由离线评测
+        <button type="button" className="btn" disabled={running || models.length === 0 || avail === null || avail === 'none' || !avail.projectAllowed} onClick={() => void run()} data-testid="jev-run">
+          运行路由离线评测
         </button>
         {running ? (
           <button type="button" className="btn" onClick={() => void window.flagship.jevEvalCancel()} data-testid="jev-cancel">
@@ -78,7 +105,10 @@ export function JevEvalSettings({ keyPresent }: { keyPresent: boolean }): React.
       {result ? (
         <div className="hint" data-testid="jev-result" style={{ whiteSpace: 'pre-wrap' }}>
           {result.summary}
-          {'\n'}报告：<code className="mono">{result.reportPath}</code>
+          {'\n'}报告：<code className="mono">{result.reportPath}</code>{' '}
+          <button type="button" className="btn" data-testid="jev-open-report" onClick={() => void window.flagship.jevEvalOpenReport(result.reportPath).catch((e) => setMsg({ ok: false, text: errMsg(e) }))}>
+            打开报告
+          </button>
         </div>
       ) : null}
     </div>

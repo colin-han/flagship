@@ -13,7 +13,7 @@ import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import { TriageBridge } from '../project/triageBridge'
-import type { ClaudeCli } from '../session/claudeCli'
+import type { ClaudeCli, ExecFn } from '../session/claudeCli'
 import type { SecretCipher } from '../session/secretStore'
 import { WorktreeSetupService } from '../git/worktreeSetup'
 import type { PtyProcess } from '../session/ptyHub'
@@ -138,6 +138,8 @@ export interface AppControllerDeps {
   remoteFetch?: FetchFn
   /** Jev 离线评测用的 fetch（TK-432）；缺省用全局 fetch（测试注入） */
   jevFetch?: JevFetch
+  /** Haiku 对照用的 claude 子进程执行器（TK-443）；缺省用 execFile（测试注入） */
+  jevExec?: ExecFn
   paths: AppPaths
   settings: AppSettings
   host: WindowHost

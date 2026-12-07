@@ -27,6 +27,11 @@ test('保存 Jev key 后只显示「已设置」，评测按钮受项目限制',
   await expect(box).toBeVisible()
   await expect(box.locator('[data-testid="jev-key-state"]')).toHaveText('未设置')
   await expect(box.locator('[data-testid="jev-run"]')).toBeDisabled()
+  // TK-443：模型多选（Jev / Haiku，默认都选）、重复次数默认 3、样本上限默认 200
+  await expect(box.locator('[data-testid="jev-model-jev"]')).toBeChecked()
+  await expect(box.locator('[data-testid="jev-model-haiku"]')).toBeChecked()
+  await expect(box.locator('[data-testid="jev-rounds"]')).toHaveValue('3')
+  await expect(box.locator('[data-testid="jev-max-samples"]')).toHaveValue('200')
 
   await box.locator('[data-testid="jev-key-input"]').fill('synthetic-test-key')
   await box.locator('[data-testid="jev-key-save"]').click()
