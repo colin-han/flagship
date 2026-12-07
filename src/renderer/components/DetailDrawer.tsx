@@ -70,7 +70,7 @@ import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { isAppActor } from '@shared/actors'
 import { useFocusRequest } from '../useFocusRequest'
-import { Who, useMentionDisplay, useOtherDisplayNames } from '../useNames'
+import { Who, useHumanize, useMentionDisplay, useOtherDisplayNames } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
 import { useTypingPing } from '../useTypingPing'
 import { useDetailAttachments } from '../useDetailAttachments'
@@ -310,6 +310,7 @@ function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
 }
 
 function TaskDetail({ t }: { t: Task }): React.JSX.Element {
+  const humanize = useHumanize()
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [markError, setMarkError] = useState<string | null>(null)
@@ -393,7 +394,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         {t.reviewNote ? (
           <details className="task-review-note" data-testid="task-review-note">
             <summary>审查意见（不阻塞合并）</summary>
-            <Markdown>{t.reviewNote}</Markdown>
+            <Markdown>{humanize(t.reviewNote)}</Markdown>
           </details>
         ) : null}
         {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
@@ -418,7 +419,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         ) : null}
         <MenuZone build={() => taskBodyItems(t.body)}>
           <div data-testid="task-body">
-            <Markdown>{t.body}</Markdown>
+            <Markdown>{humanize(t.body)}</Markdown>
           </div>
         </MenuZone>
         <div className="task-folds">

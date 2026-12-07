@@ -2,7 +2,8 @@ import { useMemo } from 'react'
 import { useStore } from './store'
 import { monitorRef } from '@shared/monitorIdentity'
 import { workerRef } from '@shared/workerIdentity'
-import { buildNameBook, labelOf, type NameBook, type NameLabel } from './workerNames'
+import { humanizeNames } from '@shared/humanizeNames'
+import { buildNameBook, displayNameMap, labelOf, type NameBook, type NameLabel } from './workerNames'
 
 /** 当前项目的名字表（会话名 / 角色名 → 显示名与 W-n）。 */
 export function useNameBook(): NameBook {
@@ -66,4 +67,14 @@ export function useMentionDisplay(): (id: string) => string | undefined {
     for (const x of schedulers) if (x.name) map.set(x.id.toUpperCase(), x.name)
     return (id: string) => map.get(id)
   }, [projects, slug, monitors, schedulers])
+}
+
+/** 系统文案里的会话名 / 内部角色名 / 编号 → 当前显示名（TK-446）；纯渲染期替换。 */
+export function useHumanize(): (text: string) => string {
+  const book = useNameBook()
+  const displayOf = useMentionDisplay()
+  return useMemo(() => {
+    const names = displayNameMap(book)
+    return (text: string) => humanizeNames(text, names, displayOf)
+  }, [book, displayOf])
 }
