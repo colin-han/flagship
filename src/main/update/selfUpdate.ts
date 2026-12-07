@@ -348,13 +348,16 @@ export class SelfUpdater {
 
   private async doRefresh(): Promise<void> {
     // 构建 / 已安装等待重启期间不打断。
-    if (this.busy || this.current.phase === 'building' || this.current.phase === 'installed') return
+    // 用户取消了本次自动重启（installed 且 autoRestart 已清除）：继续检查是否有更新的提交（TK-444）
+    const cancelled = this.current.phase === 'installed' && this.cancelledHead === this.current.head
+    if (this.busy || this.current.phase === 'building' || (this.current.phase === 'installed' && !cancelled)) return
     try {
       const project = await this.deps.getProject()
       const found = project
         ? await checkForUpdate({ build: this.currentCommit(), repoPath: project.repoPath, branch: (this.lastBranch = this.deps.resolveBranch?.(project) ?? this.deps.branch), git: this.deps.git })
         : null
       this.lastError = undefined
+      if (cancelled && (!found || found.head === this.cancelledHead)) return // 已取消的就是最新版本：保持「待手动重启」
       if (!found) {
         // 追平了：清掉提示（回滚提示保留，等用户确认）。
         if (this.current.phase === 'available' || this.current.phase === 'failed') this.set(IDLE_UPDATE)
@@ -387,6 +390,8 @@ export class SelfUpdater {
 
   /** 在仓库目录构建并安装 head；auto 时成功后等输入框都提交完自动重启，手动时等用户重启。 */
   private installedAt: number | undefined
+  /** 用户取消自动重启的那个提交（TK-444） */
+  private cancelledHead: string | undefined
 
   private async build(head: string, branch: string, auto: boolean): Promise<InstallOutcome> {
     const project = await this.deps.getProject()
@@ -498,6 +503,21 @@ export class SelfUpdater {
     if (cur.phase !== 'installed' || !cur.autoRestart || this.restarting) return
     if (!this.deps.canRestart()) return
     await this.restartNow()
+  }
+
+  /**
+   * 用户取消本次自动重启 / 刷新（TK-444）：新版本仍是「已就绪，待手动重启」（横幅保留立即重启 / 立即刷新），
+   * 不再自动倒计时；之后检测到更新的提交时按正常流程重新提示。没有待自动重启的更新时返回 false。
+   */
+  cancelAutoRestart(): boolean {
+    const cur = this.current
+    if (cur.phase !== 'installed' || !cur.autoRestart || this.restarting) return false
+    this.cancelledHead = cur.head
+    this.deps.onError?.(`用户取消了本次自动${cur.hot ? '刷新' : '重启'}：${cur.head.slice(0, 7)} 保持已就绪，等待手动${cur.hot ? '刷新' : '重启'}`)
+    const { autoRestart: _drop, ...rest } = cur
+    void _drop
+    this.set(rest)
+    return true
   }
 
   /** 立即重启；有待切换的新版本时先写 update-pending 并启动回滚守护。 */

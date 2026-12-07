@@ -205,6 +205,7 @@ interface UiState {
   restartAllSessions(): Promise<void>
   installUpdate(): Promise<void>
   relaunchApp(): Promise<void>
+  cancelAutoRestart(): Promise<void>
   dismissUpdateNotice(): Promise<void>
   sessionAction(role: string, action: SessionAction): Promise<void>
   sendUserInput(text: string, attachments?: Attachment[], replyToSeq?: number): Promise<void>
@@ -865,6 +866,14 @@ export const useStore = create<UiState>((set, get) => {
         await window.flagship.relaunchApp()
       } catch (e) {
         get().reportError(`重启 app 失败：${errMsg(e)}`)
+      }
+    },
+
+    async cancelAutoRestart() {
+      try {
+        await window.flagship.cancelAutoRestart()
+      } catch (e) {
+        get().reportError(`取消自动重启失败：${errMsg(e)}`)
       }
     },
 

@@ -299,6 +299,44 @@ describe('SelfUpdater：自动更新', () => {
     expect(idle.watchdog).toEqual([])
   })
 
+  it('取消自动重启（TK-444）：不再重启，状态变为已就绪待手动重启；手动重启仍走原流程（含回滚守护）；更新的提交重新提示', async () => {
+    const h = harness()
+    await h.u.refresh()
+    expect(h.u.state).toMatchObject({ phase: 'installed', head: HEAD, autoRestart: true })
+    expect(h.u.cancelAutoRestart()).toBe(true)
+    expect(h.u.state).toEqual(expect.objectContaining({ phase: 'installed', head: HEAD }))
+    expect(h.u.state).not.toHaveProperty('autoRestart')
+    expect(h.errors.join()).toContain('用户取消了本次自动重启')
+    // 输入框清空、等再久也不会自动重启
+    h.blocked.value = false
+    await h.u.recheck()
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+    expect(h.relaunch).not.toHaveBeenCalled()
+    // 再次检查：发布分支没有前进，保持待手动重启
+    await h.u.refresh()
+    expect(h.u.state).toMatchObject({ phase: 'installed', head: HEAD })
+    expect(h.u.state).not.toHaveProperty('autoRestart')
+    expect(h.built).toHaveLength(1)
+    // 没有待自动重启的更新时取消是空操作
+    expect(h.u.cancelAutoRestart()).toBe(false)
+    // 手动立即重启：写 update-pending、启动回滚守护
+    await h.u.restartNow()
+    expect(h.relaunch).toHaveBeenCalledTimes(1)
+    expect(h.watchdog).toHaveLength(1)
+    expect(await readPending(dir)).toMatchObject({ commit: HEAD })
+  })
+
+  it('取消后发布分支前进到更新的提交：重新构建并按正常流程提示（autoRestart）', async () => {
+    const h = harness()
+    await h.u.refresh()
+    h.u.cancelAutoRestart()
+    h.head.value = 'f'.repeat(40)
+    await h.u.refresh()
+    expect(h.built).toHaveLength(2)
+    expect(h.u.state).toMatchObject({ phase: 'installed', head: 'f'.repeat(40), autoRestart: true })
+    expect(h.relaunch).not.toHaveBeenCalled() // 默认输入框被占用：只提示不重启
+  })
+
   it('缺少守护脚本时仍重启，并报告没有回滚保护', async () => {
     await rm(join(dir, 'scripts'), { recursive: true, force: true })
     const h = harness()

@@ -159,6 +159,17 @@ export class UpdateReleaseService {
     await this.h.updater.restartNow()
   }
 
+  /** 取消本次自动重启 / 刷新（TK-444）：写日志与自身项目时间线，闸门随更新状态变化同步到所有窗口。 */
+  async cancelAutoRestart(): Promise<void> {
+    const head = this.h.updater.state.phase === 'installed' ? this.h.updater.state.head : undefined
+    const hot = this.h.updater.state.phase === 'installed' && this.h.updater.state.hot !== undefined
+    if (!this.h.updater.cancelAutoRestart() || head === undefined) return
+    const ctx = this.h.contexts.get(this.h.selfProject)
+    ctx?.events
+      .append({ actor: APP_EVENT_ACTOR, kind: 'release', text: `用户取消了本次自动${hot ? '刷新' : '重启'}（${head.slice(0, 7)}）；新版本保持已就绪，顶部栏可随时手动${hot ? '刷新' : '重启'}` })
+      .catch((e: unknown) => console.error('[更新] 写入取消事件失败：', errMsg(e)))
+  }
+
   async dismissUpdateNotice(): Promise<void> {
     await this.h.updater.dismissNotice()
   }
