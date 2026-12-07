@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { BUILTIN_PROFILES } from '../../../src/main/session/modelProvider'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
+import { MonitorStore } from '../../../src/main/monitor/monitorStore'
 import {
   envKeysFor,
   initialPromptFor,
+  MONITOR_NO_CHECK_PROMPT,
   promptFilePath,
   promptVersionOf,
   readPromptVersion,
@@ -1108,5 +1110,40 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
     expect(tm).toContain('`tasks` 参数')
     expect(tm).toContain('必须实际归属')
     expect(architect).toContain('phase_create(title, goal?, order?, status?, targetDate?, tasks?)')
+  })
+})
+
+describe('Monitor 提示词：处理要求并入、M-n 身份、不自检（D-82 / TK-425）', () => {
+  const mVars = { ...vars, sessionNames: { ...sessionNames, 'm-1': 'flagship-m-1' }, modelProviders: { ...modelProviders, 'm-1': 'claude-official' }, monitorRoles: ['m-1'] }
+
+  it('writePromptFiles：处理要求全文与版本号并入 Monitor 的系统提示词，身份渲染为 M-n（显示名）；改处理要求后版本 +1', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'prompts-mon-'))
+    const store = new MonitorStore(dir)
+    await store.create('m-1', { monitorId: 1, displayName: '日志监视', script: 'tail -F x', instructions: '出现 ERROR 就建任务', createdBy: 'u', approved: true })
+    await writePromptFiles(dir, ['m-1'], mVars)
+    const first = await readFile(promptFilePath(dir, 'm-1'), 'utf8')
+    expect(first).toContain('M-1（日志监视）')
+    expect(first).toContain('## 处理要求（v1）')
+    expect(first).toContain('出现 ERROR 就建任务')
+    expect(first.indexOf('## 处理要求（v1）')).toBeLessThan(first.lastIndexOf('## 你的 memory'))
+    await store.update('m-1', { instructions: '只看 FATAL' })
+    await writePromptFiles(dir, ['m-1'], mVars)
+    const second = await readFile(promptFilePath(dir, 'm-1'), 'utf8')
+    expect(second).toContain('## 处理要求（v2）')
+    expect(second).toContain('只看 FATAL')
+    expect(second).not.toContain('出现 ERROR 就建任务')
+    expect(promptVersionOf(second)).not.toBe(promptVersionOf(first)) // 处理要求变了 → 提示词版本变
+  })
+
+  it('非 Monitor 角色不带处理要求一节；渲染不残留占位符', () => {
+    expect(renderPrompt('worker-1', vars)).not.toContain('## 处理要求')
+    expect(renderPrompt('m-1', mVars)).not.toContain('{{')
+  })
+
+  it('initialPromptFor：Monitor 不需要自检时给不自检的初始提示；需要自检或其他角色照旧', () => {
+    expect(initialPromptFor('m-1', { resumed: false, monitor: true, selfCheck: false })).toBe(MONITOR_NO_CHECK_PROMPT)
+    expect(MONITOR_NO_CHECK_PROMPT).not.toContain('session_hello 完成')
+    expect(initialPromptFor('m-1', { resumed: false, monitor: true, selfCheck: true })).toContain('session_hello')
+    expect(initialPromptFor('worker-1', { resumed: false, selfCheck: false })).toContain('session_hello')
   })
 })

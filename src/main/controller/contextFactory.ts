@@ -10,7 +10,9 @@ import type { ProjectConfig } from '../../shared/types'
 import { writeMcpConfig } from '../mcp/mcpServer'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import { sessionNamesOf } from '../project/createProject'
-import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, type PromptVars } from '../project/prompts'
+import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, writePromptFiles, type PromptVars } from '../project/prompts'
+import { monitorLabel } from '../../shared/monitorIdentity'
+import { BatchSessionGate } from '../monitor/batchSessionGate'
 import { roleGroup } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
@@ -238,6 +240,14 @@ export class ContextFactory {
   private buildMonitors(ctx: ProjectContext): MonitorService {
     const store = new MonitorStore(ctx.dir)
     const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
+    /** 每批开新会话（D-82 q2） */
+    const gate = new BatchSessionGate({
+      status: (name) => ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status,
+      wake: (name) => void this.h.wakeSession(ctx, sessionOf(name)),
+      restartFresh: (name) => ctx.sessions.restart(name, { fresh: true }),
+      pending: (name) => ctx.injectors.get(sessionOf(name))?.pending ?? 0,
+      onError: (name, e) => console.error(`[monitor] ${name} 换新会话失败：`, errMsg(e))
+    })
     const runner = new MonitorRunner({
       spawn: async (name): Promise<ScriptProc | undefined> => {
         const cfg = ctx.cfg.sessions.find((s) => s.role === name)
@@ -253,14 +263,14 @@ export class ContextFactory {
       },
       config: async (name) => {
         const f = await store.get(name)
-        return { ...f.config, instructions: f.instructions, instructionsPath: store.instructionsPath(name) }
+        const version = (await store.history(name)).filter((h) => h.kind === 'instructions').length + 1
+        return { ...f.config, label: monitorLabel(name, f.config), instructionsVersion: version }
       },
-      canInject: (name) => {
-        const status = ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status
-        if (status === 'dormant') this.h.wakeSession(ctx, sessionOf(name)) // 有批次要处理：先唤醒，稍后重试
-        return status === 'idle' && (ctx.injectors.get(sessionOf(name))?.pending ?? 0) === 0
+      canInject: (name) => gate.canInject(name),
+      inject: (name, text) => {
+        gate.markInjected(name)
+        void this.h.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text)
       },
-      inject: (name, text) => void this.h.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text),
       event: (name, text, level) =>
         void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'monitor_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[monitor] 写入事件失败：', errMsg(e))),
       alert: (name, text) => this.h.reportWatchdog({ slug: ctx.cfg.slug, session: sessionOf(name), label: '监视脚本连续失败', detail: text })
@@ -274,7 +284,15 @@ export class ContextFactory {
       foreignNames: async () => [...workerDisplayNames(ctx), ...(await ctx.schedulers.list()).map((s) => s.name)],
       sessionName: (role) => this.h.deps.paths.sessionName(ctx.cfg.slug, role),
       createSession: (role, model) => this.h.createMonitorSession(ctx, role, model),
-      removeSession: (role) => this.h.removeMonitorSession(ctx, role)
+      removeSession: (role) => this.h.removeMonitorSession(ctx, role),
+      // 处理要求并入系统提示词（D-82 q4）：改了处理要求后重写该 Monitor 的提示词文件，下一批的新会话读到新版
+      refreshPrompt: async (role) => {
+        try {
+          await writePromptFiles(ctx.dir, [role], this.promptVarsOf(ctx.cfg))
+        } catch (e) {
+          console.error(`[monitor] 重写 ${role} 的提示词失败：`, errMsg(e))
+        }
+      }
     })
   }
 

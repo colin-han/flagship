@@ -726,7 +726,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     ({ id }) =>
       guarded(async () => {
         const me = ctx.project.sessions.find((s) => s.role === callerRole())
-        if (me && isMonitor(me)) throw new Error('monitor 不认领任务：你只处理 [flagship-watch] 批次，需要修复的问题用 task_create 建任务交给 worker')
+        if (me && isMonitor(me)) throw new Error('monitor 不认领任务：你只处理 app 注入的监视批次，需要修复的问题用 task_create 建任务交给 worker')
         let current = await board.getTask(id)
         const branch = current.branch ?? (await freeBranchName(`task/${id}-${slugify(current.title)}`, ctx.project.slug, ctx.branchExists))
         // architect 不在派单名单里（不是 worker）：它给自己建的任务（文档 / 需求任务）自行认领，等同于自派自确认

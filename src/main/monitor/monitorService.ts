@@ -22,6 +22,8 @@ export interface MonitorServiceDeps {
   createSession: (role: string, model?: string) => Promise<void>
   /** 移除 Monitor 会话（停止并从项目配置删除；保留 worktree） */
   removeSession: (role: string) => Promise<void>
+  /** 处理要求变化后重写该 Monitor 的提示词（处理要求并入系统提示词，D-82 q4）；失败自行记录，不抛出 */
+  refreshPrompt: (role: string) => Promise<void>
 }
 
 export interface MonitorCreateInput {
@@ -162,6 +164,7 @@ export class MonitorService {
     if (r.summary.length > 0) {
       await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 修改 Monitor ${name}：${r.summary.join('；')}` })
     }
+    if (r.instructionsChanged) await this.d.refreshPrompt(name)
     await this.sync(name, r.config, r.scriptChanged)
     return this.view(name, r.config)
   }
