@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -56,9 +57,10 @@ describe('renderPrompt', () => {
     expect(reviewer).toContain('src/preload/**')
     expect(reviewer).toContain('不要')
     expect(reviewer).toContain('E2E_HEADED=1')
+    // worker 不再带 flagship 专属的 e2e 细则（D-80，TK-420）：只要求按仓库 CLAUDE.md 和项目声明跑合并前检查并附证据
     const worker = renderPrompt('worker-1', vars)
-    expect(worker).toContain('volta run yarn e2e')
-    expect(worker).toContain('截图路径')
+    expect(worker).toContain('按仓库 `CLAUDE.md` 和项目声明跑合并前检查')
+    for (const bad of ['e2e', 'src/renderer', '截图路径', 'E2E_HEADED']) expect(worker).not.toContain(bad)
   })
 
   it('worker-2 uses worker template', () => {
@@ -180,7 +182,7 @@ describe('讨论入库提示词（TK-390 / D-74）', () => {
     expect(architect).toContain('[关于文档 <路径>，讨论 D-n]')
     expect(architect).toContain('方案稳定后定论入库')
     const worker = renderPrompt('worker-1', vars)
-    expect(worker).toContain('## 修改文档的任务')
+    expect(worker).toContain('修改文档的任务')
     expect(worker).toContain('在任务分支上直接改文件')
     expect(worker).not.toContain('## 修改 Artifact 文档的任务')
     const triage = renderPrompt('triage', vars)
@@ -600,11 +602,11 @@ describe('认领即开工 (TK-48) / 派单确认 (D-32)', () => {
     const out = renderPrompt('worker-1', vars)
     expect(out).toContain('派单后任务**已经是 `in_progress`（执行中）**，`task_claim` 只是确认接受')
     expect(out).toContain('2 分钟内没有确认会被收回')
-    expect(out).toContain('task_update(id, status="in_progress", note="处理合并冲突")')
+    expect(out).toContain('task_update(id, status="in_progress", note="处理打回')
   })
 
   it('公共规则的状态流转：派单即进入 in_progress；没有 claimed', () => {
-    for (const role of ['architect', 'worker-1']) {
+    for (const role of ['architect']) {
       const out = renderPrompt(role, vars)
       expect(out).toContain('`todo → in_progress → review → merged`')
       expect(out).toContain('app 派单即进入 `in_progress`')
@@ -771,12 +773,42 @@ describe('task-manager (TK-11)', () => {
   })
 })
 
+describe('worker 改版（D-80，TK-420）', () => {
+  const w = renderPrompt('worker-1', vars)
+  // 模板原文（不含 common）：体积与残留词都按 worker.md 本身判断
+  const raw = readFileSync(join(__dirname, '../../../resources/prompts/worker.md'), 'utf8')
+  it('worker.md 比改版前的 11.3KB 缩小 35% 以上；没有 flagship 专属 e2e 细则、Artifact、级别档位表、不 push', () => {
+    expect(Buffer.byteLength(raw)).toBeLessThan(11_300 * 0.65)
+    for (const bad of ['e2e', 'src/renderer', 'Artifact', '档位', '不 push', '路线图阶段']) expect(raw).not.toContain(bad)
+  })
+  it('被打回分三类处理；提交被钩子拦下不绕过；等待 / 暂停 / 挂起合成一张表', () => {
+    expect(w).toContain('## 被打回')
+    for (const t of ['合并冲突', '检查失败', '违背用户决定', '用户在 D-n 补充']) expect(w).toContain(t)
+    expect(w).toContain('提交被钩子拦下')
+    expect(w).toContain('禁止 `--no-verify`')
+    expect(w).toContain('## 等待、暂停与挂起')
+    expect(w).toContain('| 等某件事')
+    expect(w).toContain('status="blocked"')
+    expect(w).toContain('notBefore')
+  })
+  it('共享环境安全：按 pid 停进程、先备份、不碰生产、确认路径执行、不长轮询', () => {
+    expect(w).toContain('## 共享环境安全')
+    for (const t of ['按 pid', '`pkill` / `killall`', '先备份', '生产服务', '真的执行了', '`until grep`']) expect(w).toContain(t)
+  })
+  it('merge_request 后由 app 通知，不再要求 SendMessage reviewer；memory 卫生规则', () => {
+    expect(w).toContain('app 会自动通知 reviewer')
+    expect(w).not.toContain('请合并 <任务id>')
+    expect(w).toContain('写明失效时间')
+    expect(w).toContain('项目附加提示词')
+  })
+})
+
 describe('worker prompt task-branch hygiene', () => {
   it('says one task at a time, commit before switching, switch back for rejected tasks', () => {
     const text = renderPrompt('worker-1', vars)
     expect(text).toContain('一次只做一个任务')
     expect(text).toContain('切换到另一个任务分支之前，先提交')
-    expect(text).toContain('切回去')
+    expect(text).toContain('`git switch` 回来')
   })
 })
 
@@ -1049,7 +1081,7 @@ describe('任务挂起 blocked 提示词（TK-159）', () => {
       expect(out).toContain('waitFor')
     }
     expect(tm).toContain('不派单')
-    expect(renderPrompt('worker-1', vars)).toContain('挂起自己的任务')
+    expect(renderPrompt('worker-1', vars)).toContain('等某件事（前置任务、讨论定论、环境恢复）')
     expect(renderPrompt('architect', vars)).toContain('要等某件事用挂起')
   })
 })
@@ -1079,7 +1111,7 @@ describe('违背用户决定才打回、提交前核对最新补充（TK-160）'
 })
 
 describe('路线图阶段 phase 提示词（TK-182）', () => {
-  it('architect：拆解时归阶段、收尾写总结并同步 roadmap；task-manager：planned 阶段不派（P0 例外）；worker：不能认领未来阶段（P0 例外）', () => {
+  it('architect：拆解时归阶段、收尾写总结并同步 roadmap；task-manager：planned 阶段不派（P0 例外）；worker 不再说明阶段', () => {
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     const architect = renderPrompt('architect', vars)
     expect(architect).toContain('phase_create')
@@ -1087,8 +1119,9 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
     expect(architect).toContain('用户没确认前不要切换阶段')
     expect(tm).toContain('planned')
     expect(tm).toContain('P0 例外')
-    expect(renderPrompt('worker-1', vars)).toContain('P0 例外')
-    for (const out of [architect, tm, renderPrompt('worker-1', vars)]) expect(out).toContain('phase_get')
+    // worker 提示词不再讲路线图阶段（D-80）：app 对 planned 阶段的任务不派单，worker 无需知道
+    expect(readFileSync(join(__dirname, '../../../resources/prompts/worker.md'), 'utf8')).not.toContain('路线图阶段')
+    for (const out of [architect, tm]) expect(out).toContain('phase_get')
   })
 
   it('autoAdvance 未达标分支：能建任务补的直接加任务不切换，必须用户确认的才发问（TK-237）', () => {
