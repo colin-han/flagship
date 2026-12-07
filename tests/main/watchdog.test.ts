@@ -795,6 +795,20 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     expect(x.merging.at(-1)?.info).toEqual({ taskId: 'TK-9', minutes: 15 })
   })
 
+  it('多个 review 任务：按 MERGE_HEAD 精确匹配分支确定正在合并的任务；匹配不上则不标任务号（不猜）', async () => {
+    const a = { id: 'TK-9', status: 'review', branch: 'task/TK-9' } as Task
+    const b = { id: 'TK-10', status: 'review', branch: 'task/TK-10' } as Task
+    const matched = mh({ tasks: () => Promise.resolve([a, b]), mergeHeadBranch: (_cwd, branches) => Promise.resolve(branches.includes('task/TK-10') ? 'task/TK-10' : undefined) })
+    matched.mergeAt.v = T0
+    await matched.h.wd.tick()
+    expect(matched.merging.at(-1)?.info).toEqual({ taskId: 'TK-10', minutes: 0 })
+
+    const unmatched = mh({ tasks: () => Promise.resolve([a, b]), mergeHeadBranch: () => Promise.resolve(undefined) })
+    unmatched.mergeAt.v = T0
+    await unmatched.h.wd.tick()
+    expect(unmatched.merging.at(-1)?.info).toEqual({ minutes: 0 })
+  })
+
   it('合并超过 30 分钟：提示合并长时间未完成，并带上它下面运行的命令', async () => {
     const x = mh()
     x.mergeAt.v = T0

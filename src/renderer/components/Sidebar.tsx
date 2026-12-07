@@ -25,7 +25,7 @@ import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
 import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../schedulerLogic'
-import { taskChipOf } from '../currentTask'
+import { mergingChipOf, taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
 import { profileInfoOf } from '../profileView'
@@ -151,7 +151,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
-  const chip = taskChipOf(tasks, session, sessions)
+  const chip = taskChipOf(tasks, session, sessions) ?? mergingChipOf(tasks, session)
   const ctx = contextView(session)
   const customProfiles = useStore((s) => s.settings?.settings.modelProviders)
   // worker 的档位（D-32）：手动设置优先，否则按模型推断；选择器只返回原始值，避免每次渲染产生新对象
