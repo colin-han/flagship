@@ -105,3 +105,11 @@ export const DONE_PAGE_SIZE = 20
 export function pageSlice<T>(items: readonly T[], limit: number): { shown: T[]; rest: number } {
   return { shown: items.slice(0, limit), rest: Math.max(0, items.length - limit) }
 }
+
+/**
+ * 待发布组头的提示（TK-448）：主工作分支领先发布分支的提交数（即还没发布的提交，`git rev-list --count <发布分支>..<主工作分支>`）。
+ * 没有领先（0 / 未知）时返回 undefined，不显示。
+ */
+export function pendingAheadText(releaseBranch: string, aheadOfRelease: number | undefined): string | undefined {
+  return aheadOfRelease !== undefined && aheadOfRelease > 0 ? `领先 ${releaseBranch} ${aheadOfRelease} 个提交（未发布）` : undefined
+}

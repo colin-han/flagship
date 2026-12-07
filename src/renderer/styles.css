@@ -655,7 +655,7 @@ button, select, textarea { font: inherit; color: inherit; }
 
 /* 任务段：待发布组（TK-67） */
 .pending-group .group-title { color: var(--text); }
-.pending-behind { color: var(--text-dim); font-size: 11px; }
+.pending-ahead { color: var(--text-dim); font-size: 11px; }
 .pending-meta { color: var(--text-dim); font-size: 11px; }
 
 /* 成本面板（TK-73）：独立窗口，深色主题与主界面一致 */
