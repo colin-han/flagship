@@ -43,6 +43,7 @@ describe('runEval', () => {
     let peak = 0
     const called: string[] = []
     const client: JevClient = {
+      id: 'stub',
       async route(i) {
         called.push(i.text)
         active += 1
@@ -63,13 +64,13 @@ describe('runEval', () => {
     expect(prog[prog.length - 1]).toBe(11)
   })
   it('401 中止全部；取消后停止', async () => {
-    const client: JevClient = { route: async () => Promise.reject(new JevError('Jev 返回 401', 401)) }
+    const client: JevClient = { id: 'stub', route: async () => Promise.reject(new JevError('Jev 返回 401', 401)) }
     const out = await runEval({ client, samples: Array.from({ length: 20 }, (_, i) => sample({ seq: i })), context: { roster: [], board: [] }, now: () => 0 })
     expect(out.authFailed).toBe(true)
     expect(out.results.length).toBeLessThan(20)
     const ac = new AbortController()
     let n = 0
-    const c2: JevClient = { route: async () => { if (++n === 2) ac.abort(); return ans('a', 1) } }
+    const c2: JevClient = { id: 'stub', route: async () => { if (++n === 2) ac.abort(); return ans('a', 1) } }
     const out2 = await runEval({ client: c2, samples: Array.from({ length: 20 }, (_, i) => sample({ seq: i })), context: { roster: [], board: [] }, now: () => 0, signal: ac.signal, concurrency: 1 })
     expect(out2.cancelled).toBe(true)
     expect(out2.results.length).toBeLessThan(20)

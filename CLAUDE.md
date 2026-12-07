@@ -43,7 +43,7 @@ volta run yarn test
 只用发布脚本发布，不要手动合并或快进 main：
 
 ```
-bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]...   # 默认 patch
+bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]... [--allow-stress-pending]   # 默认 patch
 ```
 
 脚本会：先 fetch 各目标远端并按「本地与远端已有的最大版本」算新版本号 → 从 `main` 建 `release/v<版本>` 分支 → 合入各远端 `main` → 合并 `develop` →（develop 快进到合并提交）→ 升 `package.json` 版本号并提交 → 运行全部检查（install / lint / typecheck / test / build）→ 通过后让 `main` 快进到发布分支 → 打本地 tag `v<版本>` →（develop 快进到 main）→ 推送 `main` 与 tag 到全部远端。
@@ -54,6 +54,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - **冲突**（远端 main 与 develop）失败退出、`main` 不动，提示先在 develop 上解决（scheduler 的「同步各 remote 到 develop」任务就是做这个的）。**fetch 或读 tag 失败直接报错退出，不跳过远端。** `--no-push`（或 `FLAGSHIP_RELEASE_PUSH=0`）时不涉及远端，不 fetch，版本只按本地 `main` 与本地 tag 算。
   - `--dry-run`：只 fetch、算版本、在临时 worktree 试合并，输出 `FLAGSHIP_DRY_RUN=<版本>` 后退出；不改 `main` / `develop` / tag / 发布分支，不跑检查、不推送。
 - **敏感信息检查（公开仓库防护）**：fetch 之后、动任何东西之前，脚本用 `scripts/sensitive-scan.mjs --commits` 扫描**这次会发布出去的提交**（推送时 = develop 与本地 main 中各远端 main 还没有的提交；`--no-push` 时 = develop 中本地 main 没有的提交）的提交信息、新增内容与新文件路径。命中本机敏感词清单就报出提交 / 文件 / 行号并中止，`main`、`develop`、远端、tag 都不动；`--dry-run` 同样扫描。清单不存在只警告；扫描脚本缺失则中止。已在远端 main 上的历史不重复扫描。
+- **压力段未清零时拒绝发布（D-89 / TK-438）**：git common dir 下有 `flagship-stress-pending`（app 写入：有待跑的压力段或未收尾的压力段修复任务）时，脚本在前置校验阶段报错退出并列出任务；确需发布用 `--allow-stress-pending`。界面一键发布在确认前同样拦下。详见 `docs/requirements/merge-checks.md` §6。
 - 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
   - 同名发布分支 `release/v<版本>` 是上次失败的遗留（未合入 `main`、未被 worktree 检出）时，下次发布会自动改名为 `release/v<版本>-failed-<时间戳>` 留档并重新发布，只保留最近 3 个 `-failed-` 分支；已合入 `main` 或被 worktree 检出则报错退出。
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。
@@ -76,6 +77,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - **判定**：`git diff --name-only <有效版本提交>..<发布分支新提交>` 的全部改动都在 `src/renderer/**` 内，外加 `package.json` 只有 `version` 字段变化；**否则一律走完整安装**（`src/shared/**`、`src/main/**`、依赖变化、其他任何文件都算）。判定失败、构建提交未知也走完整安装。完整安装时横幅与日志写明原因，如“含 src/main 改动”。
 - **流程**：`scripts/hot-update.sh <提交> <输出目录>` 在临时 worktree 检出新提交，依次 `install --immutable` / lint / typecheck / test，再 `yarn build`，只取 `out/renderer`；产物原子地放进 `<数据目录>/renderer-overlay/<提交>/`，并写 `renderer-overlay/current.json`（`base` = 当前 app 构建提交、`commit` = overlay 提交、`version`）。日志写 `logs/hot-update-*.log`。任一步失败都退回完整安装。
 - **生效**：沿用重启闸门（TK-52）——有未提交输入时等待，清空后倒计时 10 秒，然后**所有窗口重新加载界面**（按各自当前 hash），不重启 app、不影响 claude 会话；草稿已持久化（TK-68）。界面提示「界面已更新到 vX.Y.Z（热更新）」。
+  - **可取消（TK-444）**：等待与倒计时的提示框（完整安装的重启与热更新的刷新都一样）带「取消」；点击后本次自动重启 / 刷新取消、所有窗口提示框关闭，新版本保持「已就绪，待手动重启」，顶部横幅保留「立即重启 / 立即刷新」（手动重启仍先启动回滚守护）；之后检测到**更新的**提交时按正常流程重新提示。取消写日志与 app 自身项目时间线。
 - **加载与回退**：创建 / 刷新窗口时，overlay 有效（`base` 等于当前 app 构建提交、目录里有 `index.html`）就从它加载，主窗口与成本面板都一样；`did-fail-load` 或文件缺失时清除 overlay、回退到 app 包自带的界面并记录错误。
 - **有效版本**：overlay 有效时，有效提交 = overlay 提交，检查更新以它为基准（不重复提示）。完整安装成功后清除全部 overlay；app 启动时发现 overlay 基于别的构建也会清除。
 

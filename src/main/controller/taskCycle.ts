@@ -1,6 +1,7 @@
 import { IPC_PUSH } from '../../shared/ipc'
 import { isWorker } from '../../shared/roles'
 import { autoAdvanceMessage, isPhaseComplete, phaseProgress, phaseSummaryStats, sortPhases } from '../../shared/phases'
+import { stressCleared, stressGate } from '../../shared/stress'
 import { isProjectHibernated } from '../../shared/hibernate'
 import { countTaskChanges, countUnfinished, DEFAULT_TASK_REVIEW_INTERVAL_MIN, reviewMessage, shouldReview } from '../project/taskReview'
 import { formatWindow, inWindow } from '../../shared/schedule'
@@ -61,6 +62,8 @@ export class TaskCycleService {
       void this.checkSchedules()
       void this.checkDispatch()
       void this.checkPhases()
+      // 压力段兜底（TK-438）：待合并队列被取消 / 清空等不经过 merge_result 的情况，也能在空闲时通知 reviewer 补跑（同一批待跑项只通知一次）
+      for (const ctx of this.h.contexts.values()) if (ctx.activated) void ctx.stress.maybeNotify().catch((e: unknown) => console.error(`[压力段] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e)))
       void this.h.checkAutoFetch()
       void this.h.checkHibernate()
       void this.h.workers.enforceAllDisabled()
@@ -203,6 +206,8 @@ export class TaskCycleService {
       return
     }
     if (!isPhaseComplete(active.id, tasks)) return
+    // 压力段未清零（D-89 / TK-438：有待跑项或未完成的修复任务）：不判定完成、不自动进入下一阶段；清零后的下一轮检测再通知
+    if (!stressCleared(stressGate(tasks))) return
     const next = sortPhases(phases).find((p) => p.status === 'planned')
     const { finished: done, total } = phaseProgress(active.id, tasks)
     if (active.autoAdvance) {

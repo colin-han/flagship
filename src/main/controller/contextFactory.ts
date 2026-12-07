@@ -2,6 +2,7 @@ import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
+import { StressService } from '../project/stressRuns'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
@@ -41,6 +42,8 @@ import { USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import { migrateLegacyMonitorData } from '../migrations/monitorRename'
 import type { AppController } from '../appController'
+import { humanizeNames } from '../../shared/humanizeNames'
+import { workerRef } from '../../shared/workerIdentity'
 
 /** 项目内 worker / architect 的显示名（Monitor 与 scheduler 的显示名由各自服务提供）。 */
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
@@ -89,7 +92,19 @@ export class ContextFactory {
       const names = new Set(Object.values(sessionNamesOf(paths, ctx.cfg)))
       const c = classifyEvent(e, ctx.cfg.name, names)
       if (c) {
-        this.h.notifier.notify(cfg.slug, c)
+        // 系统通知面向用户：会话名 / 编号换成当前显示名（TK-446）
+        const roleNames = sessionNamesOf(paths, ctx.cfg)
+        const labels = new Map<string, string>()
+        const byRef = new Map<string, string>()
+        for (const s of ctx.cfg.sessions) {
+          if (s.workerId === undefined || !s.displayName) continue
+          byRef.set(workerRef(s.workerId), s.displayName)
+          labels.set(s.role, s.displayName)
+          const full = roleNames[s.role]
+          if (full) labels.set(full, s.displayName)
+        }
+        for (const k of ['architect', 'reviewer', 'triage', 'task-manager']) labels.delete(k)
+        this.h.notifier.notify(cfg.slug, { ...c, title: humanizeNames(c.title, labels, (id) => byRef.get(id)), body: humanizeNames(c.body, labels, (id) => byRef.get(id)) })
       } else if (e.kind === 'discussion_created' && e.ref && e.actor !== USER && e.actor !== APP_EVENT_ACTOR) {
         // 创建时是否 needs-user 事件里没有，查看板确认。
         board
@@ -212,7 +227,7 @@ export class ContextFactory {
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text: reason }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
       }
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
     // 讨论入库（D-74）：绑定仓库文件的讨论；定论前由它把草稿写进文件并提交
@@ -249,6 +264,37 @@ export class ContextFactory {
         this.h.injectorFor(ctx, a).enqueueOnce(key, text)
       },
       log: (m) => console.log(m)
+    })
+    ctx.stress = new StressService({
+      dir,
+      board,
+      appendEvent: (e) => events.append(e),
+      appActor: APP_EVENT_ACTOR,
+      now: Date.now,
+      gitCommonDir: async () => {
+        const r = await docGit.git(ctx.cfg.repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+        return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
+      },
+      mainHead: async () => {
+        const r = await docGit.git(ctx.cfg.repoPath, ['rev-parse', '--verify', '-q', `refs/heads/${ctx.cfg.mainBranch}`])
+        return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
+      },
+      stressCommands: () => ctx.cfg.mergeChecks?.stress?.commands ?? [],
+      notifyReviewer: (key, text) => {
+        const r = ctx.sessionNames['reviewer']
+        if (!r) return
+        this.h.wakeSession(ctx, r)
+        this.h.injectorFor(ctx, r).enqueueOnce(key, text)
+      },
+      log: (m) => console.log(m)
+    })
+    // 压力段（TK-438）：合并结果出来后记入待跑清单 / 空闲时通知 reviewer；待跑或修复任务变化后同步发布拦截标记
+    events.on('event', (e) => {
+      if (e.kind === 'merge_result' && e.ref) {
+        const run = e.text.startsWith('已合并') ? ctx.stress.onMerged(e.ref) : ctx.stress.maybeNotify()
+        void run.catch((err: unknown) => console.error('[压力段] 处理合并结果失败：', errMsg(err)))
+      }
+      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref && ctx.stress.affects(e.ref)) void ctx.stress.syncMarker()
     })
     ctx.agentControl = createAgentControl(ctx, {
       workers: this.h.workers,

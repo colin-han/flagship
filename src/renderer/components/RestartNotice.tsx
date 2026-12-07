@@ -7,12 +7,14 @@ import { focusBlockerWhenReady } from '../useRestartBlocker'
 /**
  * 窗口右上角的重启提示（每个窗口都显示，fixed 定位，不遮挡输入框）：
  * blocked：新版本已就绪，列出本窗口里造成阻塞的输入框（可点击定位）；countdown：秒数递减 + 立即重启。
- * 用户继续输入时 main 会把状态切回 blocked，不需要“取消”按钮。
+ * 用户继续输入时 main 会把状态切回 blocked。两种状态都有「取消」：取消本次自动重启 / 刷新（TK-444），
+ * 新版本保持待手动重启，顶部横幅仍有「立即重启 / 立即刷新」。
  */
 export function RestartNotice(): React.JSX.Element | null {
   const view = useStore((s) => s.restartGate)
   const blockers = useStore((s) => s.restartBlockers)
   const relaunch = useStore((s) => s.relaunchApp)
+  const cancel = useStore((s) => s.cancelAutoRestart)
   const select = useStore((s) => s.select)
   const openDetail = useStore((s) => s.openDetail)
   const openSettings = useStore((s) => s.openSettings)
@@ -117,18 +119,31 @@ export function RestartNotice(): React.JSX.Element | null {
           ))}
         </ul>
       ) : null}
-      {notice.countdown ? (
+      <div className="restart-notice-actions">
+        {notice.countdown ? (
+          <button
+            type="button"
+            className="btn small primary"
+            onClick={(e) => {
+              e.stopPropagation()
+              void relaunch()
+            }}
+          >
+            {view.hot ? '立即刷新' : '立即重启'}
+          </button>
+        ) : null}
         <button
           type="button"
-          className="btn small primary"
+          className="btn small"
+          data-testid="restart-cancel"
           onClick={(e) => {
             e.stopPropagation()
-            void relaunch()
+            void cancel()
           }}
         >
-          {view.hot ? '立即刷新' : '立即重启'}
+          取消
         </button>
-      ) : null}
+      </div>
     </div>
   )
 }

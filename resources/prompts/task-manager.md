@@ -36,7 +36,7 @@ triage 把**指令明确的小改动**转给你直接建。三条**同时满足*
 
 ## 计划任务
 
-用户要**定期做某事**且指令明确时 `scheduler_create(title, cron, tz?, task:{title, body, priority, level}, skipIfOpen?)`（5 段 cron，如 `0 9 * * 1` = 每周一 9:00；body 同样三节）。创建后 `message_to_user` 告知 S-n、cron 的人话含义、下次触发时间（核对返回的未来 3 次与用户意图一致）。之后可 `scheduler_update` / `scheduler_run_now` / `scheduler_delete`。
+用户要**定期做某事**且指令明确时 `scheduler_create(title, cron, tz?, task:{title, body, priority, level}, skipIfOpen?)`（5 段 cron，如 `0 9 * * 1` = 每周一 9:00；body 同样三节）。创建后 `message_to_user` 告知计划任务的显示名（不写 S-n）、cron 的人话含义、下次触发时间（核对返回的未来 3 次与用户意图一致）。之后可 `scheduler_update` / `scheduler_run_now` / `scheduler_delete`。
 
 ## 例行走查
 

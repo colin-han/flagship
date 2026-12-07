@@ -39,9 +39,32 @@ describe('normalizeMergeChecks', () => {
     [{ commands: ['a'], tiers: [{ name: 't', when: ['x'], commands: [], other: 1 }] }, '未知字段 other'],
     [{ commands: ['a'], tiers: [{ name: 'Docs', when: ['x'] }, { name: 'docs', when: ['y'] }] }, '名称重复'],
     [{ commands: ['a'], notes: 1 }, '补充说明必须是字符串'],
+    [{ commands: ['a'], stress: [] }, '压力段必须是对象'],
+    [{ commands: ['a'], stress: { commands: [] } }, '压力段的命令至少要有一条'],
+    [{ commands: ['a'], stress: { commands: ['e2e'], when: ['x'] } }, '未知字段 when'],
     [{ commands: ['a'], notes: 'x'.repeat(MERGE_CHECK_LIMITS.notes + 1) }, '补充说明超过']
   ])('不合法：%j → %s', (raw, msg) => {
     expect(() => normalizeMergeChecks(raw)).toThrow(msg)
+  })
+})
+
+describe('压力段（TK-438）', () => {
+  it('规整：命令逐项 trim；null 视为未设置', () => {
+    expect(normalizeMergeChecks({ commands: ['a'], stress: { commands: [' yarn e2e '] } })?.stress).toEqual({ commands: ['yarn e2e'] })
+    expect(normalizeMergeChecks({ commands: ['a'], stress: null })).toEqual({ commands: ['a'] })
+  })
+
+  it('提示词：reviewer 写明只看任务标记、合并时不跑、空闲补跑；worker 只在任务标记时先跑；不含项目特有的触发规则', () => {
+    const mc: MergeChecks = { commands: ['yarn lint'], stress: { commands: ['yarn e2e'] } }
+    const r = mergeChecksSection(mc, 'reviewer')
+    expect(r).toContain('**压力段**')
+    expect(r).toContain('stressCheck')
+    expect(r).toContain('**合并时不跑**')
+    expect(r).toContain('yarn e2e')
+    const w = mergeChecksSection(mc, 'worker')
+    expect(w).toContain('yarn e2e')
+    expect(w).toContain('你的任务标记了需要压力段时')
+    for (const x of [r, w]) expect(x).not.toContain('src/renderer')
   })
 })
 

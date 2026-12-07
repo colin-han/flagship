@@ -9,7 +9,7 @@ import { buildSettings, buildStartArgs, cleanEnv, type StartSpec } from './model
 export type ExecFn = (
   cmd: string,
   args: string[],
-  opts: { cwd?: string; env: Record<string, string>; timeoutMs?: number }
+  opts: { cwd?: string; env: Record<string, string>; timeoutMs?: number; signal?: AbortSignal }
 ) => Promise<{ stdout: string; stderr: string; code: number }>
 
 function spawnErrorText(err: { code?: string | number | null; signal?: NodeJS.Signals | null }): string {
@@ -21,7 +21,7 @@ function spawnErrorText(err: { code?: string | number | null; signal?: NodeJS.Si
 export const defaultExec: ExecFn = (cmd, args, opts) =>
   new Promise((resolve) => {
     recordExec(execLabel(cmd, args))
-    execFile(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024, ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}) }, (err, stdout, stderr) => {
+    execFile(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024, ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}), ...(opts.signal ? { signal: opts.signal } : {}) }, (err, stdout, stderr) => {
       if (!err) return resolve({ stdout, stderr, code: 0 })
       // 不使用 err.message：它包含完整 argv（含 --settings JSON 与提示词），可能带密钥。
       const code = typeof err.code === 'number' ? err.code : 1

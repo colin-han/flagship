@@ -281,6 +281,13 @@ describe('task-manager 调度静默（TK-139）', () => {
 })
 
 describe('任务停摆防护的提示词（TK-308）', () => {
+  it('common：对用户说话写显示名、不写编号；会话之间仍可用编号（TK-446）', () => {
+    const common = renderPrompt('worker-1', vars)
+    expect(common).toContain('对用户说话时写显示名，不写编号')
+    expect(common).toContain('会话之间、工具参数里仍可用编号')
+    expect(common).not.toContain('提到 worker / Monitor / scheduler 时写编号')
+  })
+
   it('worker / common：结束本轮前自查；architect：全局暂停改 blocked；task-manager：走查看闲置负责人', () => {
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('结束本轮前自查')
@@ -1240,6 +1247,17 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
     expect(raw).toContain('合并后的步骤')
     expect(raw).toContain('flagship-*.lock')
     expect(raw).toContain('merge_defer')
+  })
+
+  it('压力段（D-89 / TK-438）：合并时不跑；没有待合并请求时用 stress_run 补跑；失败不打回不回滚；合并请求优先', () => {
+    expect(raw).toContain('**压力段合并时不跑**')
+    expect(raw).toContain('压力段跑到一半也先合并')
+    expect(raw).toContain('`stress_run(action="start")`')
+    expect(raw).toContain('stress_run(action="finish", passed=true)')
+    expect(raw).toContain('passed=false, failedTests=')
+    expect(raw).toContain('不打回、不回滚')
+    expect(raw).toContain('不要自己建任务，也不要 revert')
+    expect(raw).not.toContain('merge_batch')
   })
 })
 

@@ -2,7 +2,7 @@
  * Worker 编号与显示名（D-56，TK-290，docs/requirements/worker-identity.md）。
  *
  * - 只有 architect（固定 `W-0`）和各 worker 有编号；triage / reviewer / task-manager / Monitor 仍用角色名。
- * - 编号项目内自增（`ProjectConfig.nextWorkerId`），删除后不复用；对外引用一律写 `W-n`，界面显示显示名。
+ * - 编号项目内自增（`ProjectConfig.nextWorkerId`），删除后不复用；`W-n` 只用于会话之间与工具参数；**对用户**（消息、讨论、通知、时间线）一律用显示名，不写编号 / 会话名（TK-446，见 humanizeNames）。
  * - 内部角色名 / 会话名 / worktree 目录不变（旧 worker 保留 `worker-1` 等，新 worker 用 `w-<编号>`）。
  *
  * 纯函数，主进程、渲染进程共用。

@@ -65,6 +65,24 @@ describe('阶段完成检测（TK-182）', () => {
   })
 })
 
+describe('压力段门槛（D-89 / TK-438）', () => {
+  it('阶段任务都收尾但压力段未清零（待跑 / 修复中）：不判定完成；清零后照常通知', async () => {
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active', autoAdvance: true })
+    await mkT('A', 'P-1')
+    await finish('TK-1')
+    await board.updateTask('TK-1', 'app', { stressPending: { at: '2026-12-01T00:00:00Z' } })
+    await svc.checkPhases()
+    expect(injected).toEqual([])
+    await board.updateTask('TK-1', 'app', { stressPending: null })
+    const fix = await board.createTask({ title: '修复压力段', body: 'b', priority: 'P0', createdBy: 'app', stressCheck: true, stressFix: { run: 1, failedTests: ['x'] } })
+    await svc.checkPhases()
+    expect(injected).toEqual([])
+    await finish(fix.id)
+    await svc.checkPhases()
+    expect(injected.map((x) => x.key)).toEqual(['phase-auto:P-1'])
+  })
+})
+
 describe('阶段自动进入下一阶段（TK-233）', () => {
   it('开关关闭：行为不变（建讨论，不向 architect 注入核对事件）', async () => {
     await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })

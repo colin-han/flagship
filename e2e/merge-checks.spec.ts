@@ -25,7 +25,7 @@ test.afterAll(async () => {
 })
 
 interface Saved {
-  mergeChecks?: { commands: string[]; tiers?: Array<{ name: string; when: string[]; commands: string[] }>; notes?: string }
+  mergeChecks?: { commands: string[]; tiers?: Array<{ name: string; when: string[]; commands: string[] }>; notes?: string; stress?: { commands: string[] } }
 }
 
 const projectFile = (): string => join(app.env.dataDir, 'projects', 'mu', 'project.json')
@@ -73,6 +73,7 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   const bar = form.locator('.settings-savebar')
   await commands.fill('yarn lint\nyarn typecheck\nyarn test')
   await editor.locator('[data-testid="merge-checks-notes"]').fill('改界面时跑 e2e')
+  await editor.locator('[data-testid="merge-checks-stress-commands"]').fill('yarn stress')
   await expect(bar).toContainText('● 1 项未保存')
   await expect(form.locator('[data-testid="project-nav-merge"] .settings-nav-dot')).toBeVisible()
   await page.screenshot({ path: screenshotPath('131-project-settings-merge-checks') })
@@ -81,7 +82,9 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   await expect(form.locator('.settings-section .hint[role="status"]')).toContainText('需重启对应会话后生效')
   await expect.poll(() => readCfg().mergeChecks?.commands).toEqual(['yarn lint', 'yarn typecheck', 'yarn test'])
   expect(readCfg().mergeChecks?.notes).toBe('改界面时跑 e2e')
+  expect(readCfg().mergeChecks?.stress).toEqual({ commands: ['yarn stress'] }) // 压力段（TK-438）
   await expect.poll(() => reviewerPrompt()).toContain('改界面时跑 e2e')
+  expect(reviewerPrompt()).toContain('**压力段**')
 
   // 默认命令为空但还有分档 → 不能保存
   await commands.fill('')
@@ -91,6 +94,7 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   // 全部清空 = 清除设置，reviewer 提示词回到回退说明
   await editor.getByRole('button', { name: '删除分档 1' }).click()
   await editor.locator('[data-testid="merge-checks-notes"]').fill('')
+  await editor.locator('[data-testid="merge-checks-stress-commands"]').fill('')
   await bar.getByRole('button', { name: '保存' }).click()
   await expect(bar).toContainText('✓ 已保存')
   await expect.poll(() => readCfg().mergeChecks).toBeUndefined()

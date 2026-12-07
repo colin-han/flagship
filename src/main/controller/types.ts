@@ -12,8 +12,9 @@ import type { FlagshipEvent, ProjectConfig } from '../../shared/types'
 import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
+import type { StressService } from '../project/stressRuns'
 import { TriageBridge } from '../project/triageBridge'
-import type { ClaudeCli } from '../session/claudeCli'
+import type { ClaudeCli, ExecFn } from '../session/claudeCli'
 import type { SecretCipher } from '../session/secretStore'
 import { WorktreeSetupService } from '../git/worktreeSetup'
 import type { PtyProcess } from '../session/ptyHub'
@@ -138,6 +139,8 @@ export interface AppControllerDeps {
   remoteFetch?: FetchFn
   /** Jev 离线评测用的 fetch（TK-432）；缺省用全局 fetch（测试注入） */
   jevFetch?: JevFetch
+  /** Haiku 对照用的 claude 子进程执行器（TK-443）；缺省用 execFile（测试注入） */
+  jevExec?: ExecFn
   paths: AppPaths
   settings: AppSettings
   host: WindowHost
@@ -245,6 +248,8 @@ export interface ProjectContext {
   agentControl: AgentControlService
   /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，集成目录长时间不干净通知 architect */
   mergeDefer: MergeDeferTracker
+  /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
+  stress: StressService
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }

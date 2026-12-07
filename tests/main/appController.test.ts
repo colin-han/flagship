@@ -1394,6 +1394,29 @@ describe('新版本提示与自动更新 (A1)', () => {
     await waitFor(() => expect(relaunches).toBe(1))
   })
 
+  it('倒计时中取消（TK-444）：闸门回到 idle、不再重启，更新状态变为待手动重启；手动立即重启仍可用；写入时间线', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    await controller.openProject(1, 'alpha')
+    await waitFor(() => expect(gateKinds()).toContain('countdown'))
+    await controller.cancelAutoRestart()
+    expect(gateKinds().at(-1)).toBe('idle') // 所有窗口收到的闸门视图：提示框关闭
+    expect((await controller.getRestartGate()).gate.kind).toBe('idle')
+    expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'installed', head: HEAD })
+    expect(await controller.getUpdateStatus(1)).not.toHaveProperty('autoRestart')
+    clock.advance(COUNTDOWN * 10)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(relaunches).toBe(0) // 倒计时定时器已取消，之后也不会重新倒计时
+    await controller.reportRestartBlocked(1, true)
+    await controller.reportRestartBlocked(1, false)
+    expect(gateKinds().at(-1)).toBe('idle')
+    expect(relaunches).toBe(0)
+    const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    expect((await ctx?.events.list())?.some((e) => e.text.includes('用户取消了本次自动重启'))).toBe(true)
+    await controller.relaunchApp() // 手动立即重启照旧
+    expect(relaunches).toBe(1)
+  })
+
   it('getRestartGate：新开的窗口拉取当前闸门状态与新版本提交', async () => {
     controller.dispose()
     controller = make(true, {}, { spawn: fakeInstall(0) })

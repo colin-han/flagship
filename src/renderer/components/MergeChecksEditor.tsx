@@ -65,6 +65,10 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
           </div>
         ))}
       </div>
+      <label className="merge-stress" data-testid="merge-checks-stress">
+        <span>压力段（选填，每行一条：慢的护栏。上面的命令是轻量段，合并时逐个跑、失败打回；标记了「需要压力段」的任务合并后进入待跑清单，reviewer 空闲时在主工作分支顶端补跑，失败不打回、app 自动建 P0 修复任务；清单没清零或修复任务没完成时不许发布，阶段也不能完成）</span>
+        <textarea rows={2} className="mono" value={value.stressCommands} onChange={(e) => onChange({ ...value, stressCommands: e.target.value })} disabled={disabled} data-testid="merge-checks-stress-commands" />
+      </label>
       <label>
         <span>补充说明（选填，markdown，如 e2e 的触发条件）</span>
         <textarea rows={3} value={value.notes} onChange={(e) => onChange({ ...value, notes: e.target.value })} disabled={disabled} data-testid="merge-checks-notes" />

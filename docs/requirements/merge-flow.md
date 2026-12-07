@@ -35,6 +35,10 @@ app（`MergeDeferTracker`，每个项目一个，每 15 秒检查）记下暂缓
 
 集成目录不干净（`dirty`）连续超过 **30 分钟**，app 通知 architect（只通知一次，目录恢复后重新计时）。
 
+### 压力段
+
+合并只跑轻量段；标记了 `stressCheck` 的任务合并后进入待跑清单，没有待合并请求时 app 通知 reviewer 在主工作分支顶端补跑（`stress_run`），失败自动建修复任务、不打回。详见 [merge-checks.md §6](merge-checks.md)。
+
 ## 代码
 - `src/main/project/mergeNotice.ts`：文案、`notifyMergeEvent`、`MergeDeferTracker`；
 - `src/main/controller/projectLifecycle.ts`：事件监听里调用 `notifyMergeEvent`，激活 / 停用时启停 tracker；
