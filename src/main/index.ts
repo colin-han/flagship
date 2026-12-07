@@ -24,7 +24,7 @@ import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { attachContextMenu } from './contextMenu'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
-import { isE2eHeadless } from './e2eMode'
+import { installE2eDialogStubs, isE2eHeadless } from './e2eMode'
 import { createOAuthUsageProvider } from './quotaOAuthProvider'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
@@ -193,6 +193,8 @@ function guardFrames(win: BrowserWindow, id: number): void {
 
 /** 端到端测试的无打扰模式（窗口不显示、不抢焦点、不发通知；见 e2eMode.ts）。 */
 const e2eHeadless = isE2eHeadless(process.env)
+// e2e 模式：原生对话框装默认桩（自动确认），避免隐藏窗口里的确认框卡住测试（TK-445）
+installE2eDialogStubs(dialog)
 
 /** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
 function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' } = {}): number {

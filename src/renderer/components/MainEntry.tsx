@@ -1,5 +1,5 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
-import { Who, useMentionDisplay } from '../useNames'
+import { Who, useHumanize, useMentionDisplay } from '../useNames'
 import { useTypingPing } from '../useTypingPing'
 import { isWorker } from '@shared/roles'
 import { quotaQueuedText } from '@shared/quota'
@@ -335,6 +335,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   const monitors = useStore((s) => s.monitors)
   const monitorNames = monitors.map((w) => w.name)
   const mentionDisplay = useMentionDisplay()
+  const humanize = useHumanize()
   const cls = kindClass(event.kind, level)
   const monitorAction = monitorEventAction(event, monitors)
   const reply = useContext(ReplyCtx)
@@ -344,7 +345,8 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   const jumpIdx = useRef(0)
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), monitorNames) : null
-  const summary = event.text.split('\n')[0]
+  const sysText = humanize(event.text)
+  const summary = sysText.split('\n')[0]
   // 右键菜单（TK-301）：选中了文字时交给原生编辑菜单（拷贝 / 全选）；输入控件里交给原生菜单；其余弹消息菜单
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -428,9 +430,9 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
           <Markdown>{decorateMentions(event.text, mentionDisplay)}</Markdown>
         </div>
       ) : event.kind === 'routed' ? (
-        <div className="event-text">{event.text}</div>
+        <div className="event-text">{sysText}</div>
       ) : (
-        <div className="event-text event-oneline" title={event.text}>
+        <div className="event-text event-oneline" title={sysText}>
           <Highlighted text={summary} query={search.query} />
         </div>
       )}

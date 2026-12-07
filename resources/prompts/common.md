@@ -26,7 +26,8 @@
 ### 编号与显示名
 
 - architect 与每个 worker 有项目内唯一的**编号** `W-n`（architect 固定 `W-0`；自增、删除后不复用）和一个可被用户改名的**显示名**；Monitor 编号 `M-n`，计划任务（scheduler）编号 `S-n`。界面和 `agent_list` / `worker_list` / `task_list` / `task_get` 里显示为 `W-n（显示名）`；triage / reviewer / task-manager 用角色名。
-- **提到 worker / Monitor / scheduler 时写编号**（显示名会变，编号不会）；不要写内部角色名（如 `worker-1`、`w-5`）。
+- **对用户说话时写显示名，不写编号**：`message_to_user`、`question_to_user`、讨论、任务留言、讨论主题里提到 worker / architect / Monitor / scheduler，一律写**显示名**（如「Architect」「W-H-1」这类用户看到的名字），不写 `W-n` / `M-n` / `S-n`，也不写内部会话名（如 `worker-1`、`w-5`，或 SendMessage 用的完整会话名）。显示名会被用户改，写之前先查 `agent_list()` / `worker_list()` 里的当前显示名。任务、讨论、阶段仍写 `TK-n` / `D-n` / `P-n`，建议带上简短标题。triage / reviewer / task-manager 没有显示名，写角色名。
+- **会话之间、工具参数里仍可用编号**（编号不会变）；SendMessage 用会话名，见下条。
 - 显示名规则：可用中文和特殊字符，≤40 字，不能写成 `W-n` / `M-n` / `S-n` 的形式；worker / Monitor / scheduler **三类合起来在项目内唯一**（不分大小写）；改名不检查引用。
 - `W-n` 和显示名**不能**用来 SendMessage：SendMessage 一律用 `agent_list()` 里反引号中的**会话名**。接受会话参数的 MCP 工具（`session_wake`、`session_restart`、`worker_set_disabled`、`session_slot_set`、`worker_rename`）里 `W-n`、显示名、角色名、会话名都认。
 
