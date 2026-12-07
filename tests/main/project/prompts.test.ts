@@ -53,11 +53,9 @@ describe('renderPrompt', () => {
 
   it('界面任务的 e2e 规则：reviewer 合并前跑、worker 提交前跑，只用无打扰模式（TK-188）', () => {
     const reviewer = renderPrompt('reviewer', vars)
-    expect(reviewer).toContain('volta run yarn e2e')
-    expect(reviewer).toContain('src/renderer/**')
-    expect(reviewer).toContain('src/preload/**')
-    expect(reviewer).toContain('不要')
-    expect(reviewer).toContain('E2E_HEADED=1')
+    // flagship 专属的 e2e 细则不再写进 reviewer 模板（D-81，TK-423）：在仓库 CLAUDE.md 与项目设置里
+    expect(reviewer).not.toContain('e2e')
+    expect(reviewer).not.toContain('E2E_HEADED')
     // worker 不再带 flagship 专属的 e2e 细则（D-80，TK-420）：只要求按仓库 CLAUDE.md 和项目声明跑合并前检查并附证据
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('按仓库 `CLAUDE.md` 和项目声明跑合并前检查')
@@ -444,8 +442,8 @@ describe('collaboration rules in prompts (R20)', () => {
   it('reviewer 检查前台执行加 20 分钟超时并按改动分档 (TK-75)', () => {
     const out = renderPrompt('reviewer', vars)
     expect(out).toContain('20 分钟超时')
-    expect(out).toContain('分档')
-    expect(out).toContain('超时按**检查失败**处理')
+    expect(out).toContain('超时按失败处理')
+    expect(out).toContain('合并前检查（项目设置）')
   })
 
   it('reviewer drains the review backlog and announces 合并暂缓', () => {
@@ -459,12 +457,11 @@ describe('collaboration rules in prompts (R20)', () => {
     const out = renderPrompt('reviewer', vars)
     expect(out).not.toContain('{{')
     expect(out).toContain('git merge --no-ff --no-commit')
-    expect(out).toContain('CLAUDE.md')
-    expect(out).toContain('仓库未声明检查')
+    expect(out).toContain('回退说明')
     expect(out).toContain('git merge --abort')
-    expect(out).toContain('合并前检查失败，已打回')
+    expect(out).toContain('reason="checks_failed"')
+    expect(out).toContain('checkOutput=')
     expect(out).toContain('git commit --no-edit')
-    expect(out).toContain('discussion_list(status="settled")')
     expect(out).toContain('git diff HEAD^1 HEAD')
     expect(out).toContain('不回滚、不阻塞')
     expect(out.indexOf('git merge --no-ff --no-commit')).toBeLessThan(out.indexOf('git commit --no-edit'))
@@ -704,8 +701,9 @@ describe('message_to_user / question_to_user (TK-30)', () => {
     expect(tm).not.toContain('post_to_user')
   })
 
-  it('reviewer 集成目录异常用 message_to_user 报告；task-manager 含糊指令用 question_to_user 问清楚', () => {
-    expect(renderPrompt('reviewer', vars)).toContain('`message_to_user` 报告（目录')
+  it('reviewer 集成目录异常用 merge_defer 暂缓；task-manager 含糊指令用 question_to_user 问清楚', () => {
+    // D-81 / TK-422：reviewer 暂缓合并改用 merge_defer，app 在原因解除后通知
+    expect(renderPrompt('reviewer', vars)).toContain('`merge_defer(taskId, reason, detail?)`')
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(tm).toContain('`question_to_user` 问清楚')
   })
@@ -1146,13 +1144,12 @@ describe('违背用户决定才打回、提交前核对最新补充（TK-160）'
   it('reviewer：只凭三类依据打回，note 引用原文与文件行号；其余仍为非阻塞意见', () => {
     const out = renderPrompt('reviewer', vars)
     expect(out).toContain('明确违背已记录的用户决定')
-    expect(out).toContain('不得凭自己对需求的理解打回')
+    expect(out).toContain('**只能**是')
     expect(out).toContain('用户在 D-n 补充')
-    expect(out).toContain('`docs/requirements/` 里的**明确条文**')
-    expect(out).toContain('违背用户决定：<引用用户决定的原文')
+    expect(out).toContain('`docs/requirements/` 的明确条文')
+    expect(out).toContain('违背用户决定：<原文与出处>')
     expect(out).toContain('<文件:行号>')
-    expect(out).toContain('转入第 5 步按非阻塞意见处理')
-    expect(out).toContain('**没有违背（或依据不足、只有疑虑）**：`git commit --no-edit` 完成合并')
+    expect(out).toContain('**4b 核对用户决定**')
   })
   it('worker：merge_request 前重读进展记录与关联讨论并逐条核对', () => {
     const out = renderPrompt('worker-1', vars)
@@ -1311,5 +1308,41 @@ describe('Monitor 提示词：处理要求并入、M-n 身份、不自检（D-82
     expect(MONITOR_NO_CHECK_PROMPT).not.toContain('session_hello 完成')
     expect(initialPromptFor('m-1', { resumed: false, monitor: true, selfCheck: true })).toContain('session_hello')
     expect(initialPromptFor('worker-1', { resumed: false, selfCheck: false })).toContain('session_hello')
+  })
+})
+
+describe('reviewer 提示词（D-81 / TK-423）', () => {
+  const raw = readFileSync(join(process.cwd(), 'resources/prompts/reviewer.md'), 'utf8')
+
+  it('比改版前的 9.5KB 缩小 25% 以上；没有 flagship 专属内容与 push / SendMessage 负责人的样板', () => {
+    expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(7 * 1024)
+    for (const w of ['e2e', 'release.sh', 'resources/prompts', '不 push', 'volta', 'yarn', '一次性']) expect(raw, w).not.toContain(w)
+    expect(raw).not.toContain('SendMessage 负责人：')
+  })
+
+  it('4a 检查 / 4b 核对用户决定 / 4c 提交 三步清楚', () => {
+    const a = raw.indexOf('**4a 检查**')
+    const b = raw.indexOf('**4b 核对用户决定**')
+    const c = raw.indexOf('**4c 提交**')
+    expect(a).toBeGreaterThan(0)
+    expect(b).toBeGreaterThan(a)
+    expect(c).toBeGreaterThan(b)
+  })
+
+  it('偶发失败只重跑 1 次、记用例名并请 architect 建任务；钩子拦下先 abort 再按 other 打回、不绕过', () => {
+    expect(raw).toContain('同一条命令只许重跑 1 次')
+    expect(raw).toContain('偶发的用例名')
+    expect(raw).toContain('重跑仍失败就按失败处理')
+    expect(raw).toContain('提交被钩子拦下')
+    expect(raw).toContain('不用 `--no-verify`')
+    expect(raw).toContain('请它修规则')
+  })
+
+  it('需求一致性意见只在关联讨论或改了需求文件时给；允许项目约定的合并后步骤；暂缓用 merge_defer', () => {
+    expect(raw).toContain('只在任务关联了讨论')
+    expect(raw).toContain('其余任务跳过')
+    expect(raw).toContain('合并后的步骤')
+    expect(raw).toContain('flagship-*.lock')
+    expect(raw).toContain('merge_defer')
   })
 })
