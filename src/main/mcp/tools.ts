@@ -422,7 +422,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'worker_rename',
     {
       description:
-        '修改 worker（或 architect）的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 项目内唯一（大小写不敏感），≤40 字符，不能含换行、反引号、|、括号，不能写成 W-n 形式。编号 W-n 与会话名不变，运行中的会话不受影响',
+        '修改 worker（或 architect）的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能含换行等控制字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。编号 W-n 与会话名不变，运行中的会话不受影响',
       inputSchema: { worker: z.string().min(1), displayName: z.string() }
     },
     ({ worker, displayName }) =>
@@ -925,7 +925,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_create',
     {
       description:
-        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / Monitor 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+        '创建计划任务（scheduler，编号 S-n）：name（显示名，可选，缺省 s-<n>；可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
       inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
     ({ title, name, cron, tz, task: { worker, complexity, clarity, expedite, ...task }, skipIfOpen }) =>
@@ -964,7 +964,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_update',
     {
       description:
-        '修改计划任务：name（改名；规则同 Monitor 名，项目内唯一且不与会话 / Monitor 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+        '修改计划任务：name（改显示名；规则同 worker / Monitor：≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务不重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
       inputSchema: {
         id: z.string(),
         title: z.string().min(1).optional(),
@@ -1032,7 +1032,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       {
         description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为 Monitor 的 worktree，环境变量含 FLAGSHIP_*），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 architect / worker / Monitor 可用',
         inputSchema: {
-          name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不要求唯一，之后可用 monitor_rename 改）；内部名按编号自动生成'),
+          name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感），之后可用 monitor_rename 改）；内部名按编号自动生成'),
           script: z.string().describe('watch.sh 全文'),
           instructions: z.string().describe('处理要求（instructions.md）：怎么判断、什么情况建任务 / 告知用户、建任务的优先级与正文要求'),
           model: z.string().optional().describe('默认 sonnet'),
@@ -1107,7 +1107,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'monitor_rename',
     {
       description:
-        '修改 Monitor 的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不要求唯一，不能写成 W-n / M-n / S-n 形式。改名不检查引用，编号 M-n 与会话名不变',
+        '修改 Monitor 的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。改名不检查引用，编号 M-n 与会话名不变',
       inputSchema: { monitor: z.string().min(1), displayName: z.string() }
     },
     ({ monitor, displayName }) =>
