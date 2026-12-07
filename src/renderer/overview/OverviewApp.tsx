@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { backgroundSummary, formatWait, phaseFill, roadmapSummary, sortOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
+import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
 import { PHASE_STATUS_LABEL } from '@shared/phases'
 import type { MonitorView } from '@shared/monitor'
 import { quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
@@ -16,6 +16,23 @@ const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行
 const PENDING_SHOWN = 5
 
 const since = (iso: string, now: number): string => formatWait(now - Date.parse(iso))
+
+/** 「已关闭」分组的展开状态（TK-437）：默认折叠，记住用户的选择；存储不可用时仅本次运行有效。 */
+const CLOSED_GROUP_KEY = 'flagship.overview.closedExpanded'
+function loadClosedExpanded(): boolean {
+  try {
+    return localStorage.getItem(CLOSED_GROUP_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+function saveClosedExpanded(expanded: boolean): void {
+  try {
+    localStorage.setItem(CLOSED_GROUP_KEY, expanded ? '1' : '0')
+  } catch {
+    // 存储不可用时仅本次运行有效
+  }
+}
 
 /**
  * 跨项目总览（TK-211）独立窗口（TK-252，hash #overview）：按项目分块显示等你回答、异常、执行中与待派单，
@@ -78,7 +95,14 @@ export function OverviewApp(): React.JSX.Element {
       .finally(() => setBusySlug(null))
   }, [])
 
-  const list = snapshot ? sortOverview(snapshot.projects) : []
+  const { open: list, closed } = snapshot ? splitOverview(snapshot.projects) : { open: [], closed: [] }
+  const [closedExpanded, setClosedExpanded] = useState(loadClosedExpanded)
+  const toggleClosed = useCallback((): void => {
+    setClosedExpanded((v) => {
+      saveClosedExpanded(!v)
+      return !v
+    })
+  }, [])
   const cards = new Map(
     list.map((p) => [
       p.slug,
@@ -100,7 +124,34 @@ export function OverviewApp(): React.JSX.Element {
       {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
       {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
       <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
+      {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} /> : null}
     </div>
+  )
+}
+
+/**
+ * 已关闭的项目（TK-437）：列表末尾的折叠分组，展开后每个项目只显示图标与项目名一行，点击打开项目；不显示任何详情。
+ */
+function ClosedGroup({ projects, configs, expanded, onToggle, onOpen }: { projects: readonly OverviewProject[]; configs: readonly ProjectConfig[]; expanded: boolean; onToggle(): void; onOpen(slug: string): void }): React.JSX.Element {
+  return (
+    <section className="overview-closed" data-testid="overview-closed">
+      <button type="button" className="overview-closed-title" aria-expanded={expanded} onClick={onToggle} data-testid="overview-closed-toggle">
+        <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> 已关闭 <span className="count">{projects.length}</span>
+      </button>
+      {expanded ? (
+        <div className="overview-closed-list">
+          {projects.map((p) => {
+            const config = configs.find((c) => c.slug === p.slug)
+            return (
+              <button key={p.slug} type="button" className="overview-closed-row" onClick={() => onOpen(p.slug)} data-testid={`overview-closed-${p.slug}`} title={`打开 ${p.name}`}>
+                {config ? <ProjectIconView project={config} size={20} /> : null}
+                <span className="overview-closed-name">{p.name}</span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+    </section>
   )
 }
 

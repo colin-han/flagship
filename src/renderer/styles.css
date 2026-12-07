@@ -343,6 +343,12 @@ button, select, textarea { font: inherit; color: inherit; }
 .overview-group-title .count { margin-left: 4px; }
 .overview-group.tone-attention .overview-group-title { color: var(--red); }
 .overview-group.tone-warn .overview-group-title { color: var(--orange); }
+.overview-closed { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.overview-closed-title { background: none; border: none; color: var(--text-dim); cursor: pointer; text-align: left; padding: 4px 6px; font-size: 13px; }
+.overview-closed-list { display: flex; flex-direction: column; gap: 2px; }
+.overview-closed-row { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: none; border-radius: 4px; padding: 3px 6px; cursor: pointer; color: var(--text-dim); text-align: left; min-width: 0; }
+.overview-closed-row:hover { background: var(--bg-active); color: var(--text); }
+.overview-closed-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .overview-row { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; background: none; border: none; border-radius: 4px; padding: 3px 6px; cursor: pointer; color: var(--text); min-width: 0; }
 .overview-row:hover, .overview-row:focus-visible { background: var(--bg-hover); outline: none; }
 .overview-row-id { color: var(--text-dim); font-size: 11px; flex: none; }
