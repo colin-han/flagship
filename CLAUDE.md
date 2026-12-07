@@ -24,6 +24,8 @@ volta run yarn test
 
 提交前请在任务分支上先自行跑过同样的检查。
 
+分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck，涉及代码才跑全量（含 test）。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
+
 涉及 `src/renderer/` 或 `src/preload/` 的任务，常规四项检查之后额外跑端到端冒烟测试 `volta run yarn e2e`（Playwright + Electron，约 15 秒，脚本自己会先 `yarn build`）。reviewer 合并前跑它，退出码非 0 即打回并附失败用例与截图路径；worker 提交合并前也要先跑并在进展记录附截图路径。只改文档 / 提示词 / 后端的任务不跑 e2e。
 
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
