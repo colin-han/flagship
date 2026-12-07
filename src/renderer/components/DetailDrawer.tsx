@@ -68,6 +68,7 @@ import { SchedulerDetail } from './SchedulerDetail'
 import { NewMonitorForm, MonitorPanel } from './MonitorPanel'
 import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
+import { isAppActor } from '@shared/actors'
 import { useFocusRequest } from '../useFocusRequest'
 import { Who, useMentionDisplay, useOtherDisplayNames } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
@@ -76,9 +77,8 @@ import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
 import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
 
-const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const person = (name: string): React.JSX.Element => (name === APP_ACTOR ? <>系统</> : <Who name={name} />)
+const person = (name: string): React.JSX.Element => (isAppActor(name) ? <>系统</> : <Who name={name} />)
 
 function Field({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
   return (
@@ -97,7 +97,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const setDraft = (text: string): void => setDraftFor(d.id, text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
+  const subscribers = d.subscribers.filter((n) => !isAppActor(n))
   const dirty = draft.trim() !== '' || busy
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
   const discussions = useStore((st) => st.discussions)

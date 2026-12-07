@@ -169,6 +169,13 @@ describe('discussions', () => {
     expect((await events.list()).at(-1)).toMatchObject({ kind: 'discussion_created', ref: 'D-1' })
   })
 
+  it('app 自己建的讨论（flagship / flagship-app）不把 app 加进订阅者（TK-412）', async () => {
+    const byEvent = await board.createDiscussion({ title: '阶段完成', body: 'p', needsUser: true, createdBy: 'flagship' })
+    const byApp = await board.createDiscussion({ title: 'requirement', body: 'p', needsUser: false, createdBy: 'flagship-app' })
+    expect(byEvent.subscribers).toEqual([])
+    expect(byApp.subscribers).toEqual([])
+  })
+
   it('reply appends record and keeps earlier records; status applies', async () => {
     await board.createDiscussion({ title: 'q', body: 'p', needsUser: false, createdBy: 'a' })
     await board.replyDiscussion('D-1', 'alice', '第一条')

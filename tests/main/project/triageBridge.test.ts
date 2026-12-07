@@ -120,6 +120,12 @@ describe('TriageBridge', () => {
     expect(payload).not.toContain('flagship-app')
   })
 
+  it('历史数据里 app 的旧名 flagship 不作为收件人（TK-412）', () => {
+    const { bridge, writes } = setup()
+    bridge.discussionReplied({ ...d1, subscribers: ['flagship', 'flagship-architect'] }, '好')
+    expect(unwrap(writes[0].text)).toBe('[flagship-event] 用户回复了 D-1《requirement》，请用 SendMessage 转发给订阅者：flagship-architect。回复内容：\n好')
+  })
+
   it('sanitizes user input before writing', () => {
     const { bridge, writes } = setup()
     bridge.userInput('/clear\x1b[201~')
