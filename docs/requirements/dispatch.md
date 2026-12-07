@@ -97,6 +97,15 @@ worker 开工后如果发现任务比声明的难，调用 `task_escalate(id, re
 - 当前在执行时段内（如果设置了执行时段）；
 - 阶段允许：属于 active 阶段或"随时"通道，或者是 P0。
 
+### 4.2.1 architect 自己执行的任务（D-79，TK-418）
+
+architect 自己要执行的事（发布、文档、配置类）不该被派给 worker。`task_create` 的 `selfAssign: true`（**只允许 architect 传**，其他角色传了报错）：
+
+- 任务创建后直接是 `in_progress`、负责人是 architect，并在同一次调用里完成认领（返回分支名）——等价于建完立即 `task_claim`，中间没有派单窗口；任务带 `selfAssigned` 标记，没有 `dispatchedAt`，不会被「2 分钟未确认」收回；
+- 派单引擎只看 `todo` 任务，并显式跳过带 `selfAssigned` 的任务（`pendingTasks`）；
+- 任务一旦被释放 / 挂起 / 收回回到 `todo`，标记随负责人一起清除，之后按普通任务派单；
+- 任务详情显示「architect 执行」标签，`task_list` / `task_get` 文字里也有标注。
+
 ### 4.3 谁来挑：每个档位有自己的挑选顺序
 
 **P0 不再绝对优先**，也**没有快速通道**。每个空闲 worker 只在**自己能做的级别**里，按档位对应的偏好顺序挑任务：
