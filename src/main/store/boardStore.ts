@@ -16,6 +16,7 @@ import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '..
 import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
 import { dependencyState, validateDependsOn } from '../../shared/dependencies'
 import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
+import { isAppActor } from '../../shared/actors'
 import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
 import { parseForm } from '../../shared/discussionForm'
@@ -231,7 +232,8 @@ export class BoardStore {
         title: input.title,
         status: input.status ?? (input.needsUser ? 'needs-user' : 'discussing'),
         createdBy: input.createdBy,
-        subscribers: input.subscribers ?? [input.createdBy],
+        // app 自己建的讨论（阶段完成、需求讨论等）不把 app 当订阅者：订阅者只写会话，由 app 另行订阅（TK-412）
+        subscribers: input.subscribers ?? (isAppActor(input.createdBy) ? [] : [input.createdBy]),
         linkedDocs: input.linkedDocs ?? [],
         ...(input.pinned ? { pinned: true } : {}),
         createdAt: now,

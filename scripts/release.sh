@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# 【维护者专用】发布与推送面向仓库维护者，贡献者不需要运行：
+#   - 会向 git remote 列出的全部远端推送 main 与 tag（--no-push 只在本地发布）；
+#   - 敏感信息扫描用仓库外的本机清单（FLAGSHIP_SENSITIVE_PATTERNS），没有清单只警告；
+#   - 安装包签名见 scripts/sign-mac.sh：没有签名证书时自动回退 ad-hoc 并提示，不会失败；
+#   - 没装 Volta 时检查命令改用 PATH 里的 yarn。
 # 发布：从 main 建发布分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布分支并打本地 tag。
 # 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]...     （默认 patch）
 #
@@ -83,11 +88,13 @@ if [ "$PUSH" = 1 ]; then
   fi
 fi
 
-DEFAULT_CHECKS='volta run yarn install --immutable
-volta run yarn lint
-volta run yarn typecheck
-volta run yarn test
-volta run yarn build'
+# Volta 不是必需：装了就用 `volta run yarn`，没装就用 PATH 里的 yarn。
+if command -v volta >/dev/null 2>&1; then YARN_CMD="volta run yarn"; else YARN_CMD="yarn"; fi
+DEFAULT_CHECKS="$YARN_CMD install --immutable
+$YARN_CMD lint
+$YARN_CMD typecheck
+$YARN_CMD test
+$YARN_CMD build"
 CHECKS="${RELEASE_CHECK_COMMANDS:-$DEFAULT_CHECKS}"
 
 # --- 1. 前置校验（全部在动任何东西之前，快速失败） ---

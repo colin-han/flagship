@@ -1,5 +1,7 @@
 # Flagship
 
+[中文](README.md) | [English](README.en.md)
+
 Flagship 是一个 macOS 桌面应用：把多个 [Claude Code](https://docs.claude.com/en/docs/claude-code) 会话组织成一支软件团队，为一个项目提供多 agent 协作的开发驾驶舱。
 
 你只通过一个统一入口和项目交流。背后由分工明确的 agent 完成需求讨论、任务拆解、编码与合并；你在界面上看进度、回答问题、做决定，不用在一堆终端之间来回切换。
@@ -53,15 +55,29 @@ flowchart LR
 ## 环境要求
 
 - macOS（Apple Silicon 或 Intel）
-- [Volta](https://volta.sh/)：Node `22.16.0` 与 Yarn `4.18.1` 已在 `package.json` 中固定
-- 已安装并登录的 [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI（`claude`）
-- Xcode Command Line Tools（安装依赖时要重新编译 `node-pty` 等原生模块）
+- Node `22.16.0` 与 Yarn `4.18.1`（已在 `package.json` 中固定）。推荐使用 [Volta](https://volta.sh/)，装好后 `package.json` 会自动选定版本；不用 Volta 时，也可以自行安装 Node 22.16.0 并通过 corepack 启用 Yarn 4.18.1，之后把下文命令中的 `volta run yarn` 换成 `yarn` 即可
+- 已安装并登录的 [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI（`claude`）。Flagship 通过它拉起各角色会话，没有它无法运行项目
+- Xcode Command Line Tools（安装依赖时要重新编译 `node-pty` 等原生模块）：`xcode-select --install`
 
-## 开发
+## 已知限制
+
+- **仅支持 macOS**：窗口、系统钥匙串（密钥加密）、代码签名与自更新都依赖 macOS，目前没有其他平台的构建。
+- **界面为中文**：界面文案尚未多语言化（i18n 为单独立项）。
+- **依赖本机 Claude Code 登录**：需要先在终端里完成 `claude` 的登录，或在 app 中配置好对应的 Model Provider。
+- **需要 Claude Code 的使用额度**：各角色会话都会消耗额度，项目规模越大消耗越多；成本面板可以帮你观察。
+
+## 从源码构建与运行
 
 ```bash
+git clone <仓库地址> flagship
+cd flagship
 volta run yarn install      # 安装依赖；postinstall 会配置 git 钩子（.githooks）
 volta run yarn dev          # 以开发模式启动 app
+```
+
+常用命令：
+
+```bash
 volta run yarn lint         # ESLint（errors 必须为 0）
 volta run yarn typecheck    # TypeScript 类型检查
 volta run yarn test         # Vitest 单元测试
@@ -69,16 +85,27 @@ volta run yarn e2e          # Playwright + Electron 端到端冒烟测试（会�
 volta run yarn build        # 构建到 out/
 ```
 
-提交前请自行跑一遍 `lint` / `typecheck` / `test`；改了 `src/renderer/` 或 `src/preload/` 的，还要再跑 `e2e`。完整约定见 [CLAUDE.md](CLAUDE.md)。
+提交前请自行跑一遍 `lint` / `typecheck` / `test`；改了 `src/renderer/` 或 `src/preload/` 的，还要再跑 `e2e`。
 
-## 安装与发布
+### 打包安装（维护者流程）
+
+打包安装包与本地安装脚本依赖维护者的本机环境（代码签名证书、发布用的远端仓库、仓库外的敏感词清单），普通贡献者通常不需要执行：
 
 ```bash
 bash scripts/install-local.sh [<git-ref>]   # 在临时 worktree 中构建指定 ref（默认 main）并安装 Flagship.app
 bash scripts/release.sh [patch|minor|major|<x.y.z>] [--dry-run] [--no-push]
 ```
 
-`release.sh` 的流程：从 `main` 建发布分支，合入 `develop`，升版本号，跑全部检查；通过后快进 `main`、打 tag、同步 `develop`，最后推送到各远端。细节见 [CLAUDE.md](CLAUDE.md) 的「发布流程」。代码签名的配置见 [docs/signing.md](docs/signing.md)。
+- 没有签名证书时，构建会回退为 ad-hoc 签名，产物可以本机运行，但不能分发给他人。
+- `release.sh` 的流程：从 `main` 建发布分支，合入 `develop`，升版本号，跑全部检查；通过后快进 `main`、打 tag、同步 `develop`，最后推送到各远端。细节见 [CLAUDE.md](CLAUDE.md) 的「发布流程」。代码签名的配置见 [docs/signing.md](docs/signing.md)。
+
+## 贡献
+
+欢迎提交 issue 与 pull request。开发约定、检查命令与提交规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可证
+
+本项目以 [MIT 许可证](LICENSE) 发布。
 
 ## 目录结构
 
@@ -114,3 +141,4 @@ docs/
 - [cross-project.md](docs/requirements/cross-project.md)：跨项目沟通
 - [mobile.md](docs/requirements/mobile.md)：手机远程
 - [project-archive.md](docs/requirements/project-archive.md)：项目归档
+- [open-source.md](docs/requirements/open-source.md)：开源相关决定

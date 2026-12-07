@@ -605,7 +605,7 @@ if (settings) {
       } catch (e) {
         dialog.showErrorBox(
           `${APP_NAME} 无法启动`,
-          `加载终端组件 node-pty 失败：${errMsg(e)}\n\n请重新安装依赖（volta run yarn install），确保 node-pty 已按当前 Electron 版本重建。`
+          `加载终端组件 node-pty 失败：${errMsg(e)}\n\n请重新安装依赖（yarn install），确保 node-pty 已按当前 Electron 版本重建。`
         )
         app.quit()
         return

@@ -265,11 +265,19 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | D-67 Flagship 能力经 MCP 开放给 agent | 仅 architect、仅本项目；R0 只读 / R1 可 30 分钟免确认 / R2 逐次确认 / R3 不提供；规格见 [agent-control.md](agent-control.md) | TK-355 ~ 358 |
 | D-68 项目之间的沟通渠道 | architect 之间经 app 中转的问答 / 请求（X-n），有限流与防转问；规格见 [cross-project.md](cross-project.md) | TK-360 ~ 362 |
 | D-69 项目归档释放磁盘空间 | 清理 worktree + 打包数据目录，可恢复；规格见 [project-archive.md](project-archive.md) | TK-370 ~ 372 |
-| D-70 elm-query 的 repoPath 改不了 | 方案 B 已做（直接改 project.json）；方案 A 用户要求先不做。用户随后提出「仓库目录 / 主工作分支 / 发布分支 / 主工作目录 / 发布脚本」新模型，4 个细节**待用户答复** | TK-374（done）、TK-373（挂起） |
+| D-70 elm-query 的 repoPath 改不了 | 方案 B 已做（直接改 project.json）；方案 A 用户要求先不做。用户随后提出「仓库目录 / 主工作分支 / 发布分支 / 主工作目录 / 发布脚本」新模型，4 个细节**待用户答复**（仓库目录在 main/release 分支不同时检出哪个分支、reviewer 发现主工作目录不对时是否自动切回、该项目新机制上线后如何迁移、TK-373 是否并入）；12-07 在 D-1 再次请示 | TK-374（done）、TK-373（挂起） |
 | D-71 用户输入 #8691 丢失 | 先观察，再出现一次就建调查任务（health-watcher 跟进） | — |
 | D-72 Flagship 理念介绍 slides | 改为 3D 沉浸式演示（按大纲第 4 版分镜，HTML 重建界面，手动 / 自动播放）；另按第 3 版大纲出一份 coslides「文字 + 截图」版 | TK-387（3D 演示）、TK-388（coslides 版）；TK-380 取消 |
 | D-73 Artifact 并入讨论 | 讨论主题支持 html、可修改主题、提问评论与 needs-user 判定；规格见 [discussions.md](discussions.md) | TK-381 ~ 384 |
 | D-74 讨论入库（讨论和代码一起进 git） | 不做全部入库；讨论可绑定仓库文件，主题以文件为准，讨论中是本机草稿，定论时提交一次；一份文件只对应一个讨论；Artifact 一起迁移并取消。规格见 [discussion-repo.md](discussion-repo.md) | TK-389（文档）及后续实现任务 |
+
+### D-75 ~ D-77 与 v1.0（2026-12-03 ~ 12-07）
+
+| 讨论 / 事件 | 结论 | 落地 |
+|---|---|---|
+| D-75 理念介绍 3D 演示分镜（第 4 版） | 绑定 `docs/artifacts/flagship-intro-outline.md`，已定论 | TK-387 |
+| D-76 / D-77 理念介绍演示页 | 分别绑定 coslides 版目录与 3D 版 `flagship-intro.slide.html`，主题跟随仓库文件 | TK-387 / 388 |
+| v1.0.0 公开发布（12-05） | 仓库清除公司与个人环境信息后在 GitHub 公开；新增敏感信息扫描（pre-commit 与 release.sh）与公开仓库规则（见仓库 `CLAUDE.md`）；README 由 TK-400 补齐 | 截至 12-07 已发布到 v1.0.4 |
 
 ## 5. 任务索引
 
@@ -676,12 +684,43 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-377 巡检「命令长时间运行」摘要保留关键参数 | P2 | released |
 | TK-378 同步各 remote 到 develop（scheduler 生成，12-03） | P1 | done |
 | TK-379 待发布 / 已完成任务行显示合并或完成时间 | P0 | released |
-| TK-380 Flagship 理念介绍 slides：先写大纲，确认后用 coslides 生成 | P0 | blocked（等 D-72） |
-| TK-381 docs: 讨论主题增强与提问评论（D-73，[discussions.md](discussions.md)） | P0 | merged |
-| TK-382 讨论主题增强后端（D-73） | P1 | in_progress |
-| TK-383 讨论主题增强界面（D-73） | P1 | blocked（依赖 TK-382） |
-| TK-384 docs: 讨论 html 主题的布局约定（D-73） | P0 | merged |
-| TK-385 docs: roadmap.md 补到最新 | P2 | in_progress |
+| TK-380 Flagship 理念介绍 slides：先写大纲，确认后用 coslides 生成 | P0 | cancelled（D-72 改为 TK-387 / 388） |
+| TK-381 docs: 讨论主题增强与提问评论（D-73，[discussions.md](discussions.md)） | P0 | released |
+| TK-382 讨论主题增强后端（D-73） | P1 | released |
+| TK-383 讨论主题增强界面（D-73） | P1 | released |
+| TK-384 docs: 讨论 html 主题的布局约定（D-73） | P0 | released |
+| TK-385 docs: roadmap.md 补到最新 | P2 | released |
+
+### 任务索引（续，TK-386 起；状态截至 2026-12-07）
+
+| 任务 | 优先级 | 状态 |
+|---|---|---|
+| TK-386 docs: discussions.md 全屏按钮改为「当前窗口内全屏」 | P2 | released |
+| TK-387 Flagship 理念介绍 3D 沉浸式演示（按第 4 版分镜，D-72 / D-75） | P0 | done |
+| TK-388 coslides「文字 + 截图」版理念介绍 slides（第 3 版大纲） | P0 | released |
+| TK-389 docs: 讨论入库与 Artifact 迁移（D-74，[discussion-repo.md](discussion-repo.md)） | P0 | released |
+| TK-390 讨论入库（一）后端 + Artifact 迁移 + 提示词（D-74） | P1 | released |
+| TK-391 讨论入库（二）界面：「文档」分组、绑定与草稿状态、@ 文件，移除 Artifact 面板（D-74） | P1 | released |
+| TK-392 移除防发错项目的检查与确认，项目设置去掉「匹配词」，新增 ⌘. 打开项目设置 | P0 | released |
+| TK-393 发布（TK-391 合并后，用户授权） | P0 | done |
+| TK-394 同步各 remote 到 develop（scheduler 生成，12-04） | P1 | done |
+| TK-395 总览窗口：后台运行的项目卡片压缩为一行 | P0 | released |
+| TK-396 讨论详情面板布局调整 | P0 | released |
+| TK-397 总览窗口：「彻底关闭」只在后台运行的项目上显示 | P0 | released |
+| TK-398 同步各 remote 到 develop（scheduler 生成，12-05） | P1 | done |
+| TK-399 注入代理变量时把 127.0.0.1 / localhost 并入 NO_PROXY（避免本机 MCP 被代理劫持） | P1 | released |
+| TK-400 新增仓库根目录 README.md（GitHub 公开仓库介绍） | P0 | released |
+| TK-401 调查某项目 architect 反复「启动后 30 秒无 pid」 | P2 | released |
+| TK-402 新建项目预检：目录不是 git 仓库时提供「初始化 git 仓库」 | P0 | released |
+| TK-403 预检跟进：初始化后一并应用后续补全，补全后自动提交 | P0 | released |
+| TK-404 讨论表单支持选填题 | P0 | released |
+| TK-405 左右侧栏可收起（⌘J / ⌘K / ⇧F12） | P0 | released |
+| TK-406 修复项目空闲休眠清扫的检查-执行竞态（TK-353 漏掉的路径） | P1 | released |
+| TK-407 提问评论之后已有新回复的讨论不再算「待回答」 | P0 | released |
+| TK-408 任务详情面板重排：描述为主，元信息收拢折叠 | P0 | released |
+| TK-409 同步各 remote 到 develop（scheduler 生成，12-06） | P1 | done |
+| TK-410 同步各 remote 到 develop（scheduler 生成，12-07） | P1 | done |
+| TK-411 docs: roadmap.md 补到 TK-410 | P2 | in_progress |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 

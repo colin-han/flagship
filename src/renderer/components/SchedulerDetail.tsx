@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Scheduler } from '@shared/types'
 import type { TaskLevel } from '@shared/dispatchRules'
+import { isAppActor } from '@shared/actors'
 import { splitSchedulerBody, type SchedulerUpdateInput } from '@shared/scheduler'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useStore } from '../store'
@@ -11,9 +12,8 @@ import { formatNotBefore } from '../taskDisplay'
 import { useNow } from '../useNow'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 
-const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const person = (name: string): string => (name === APP_ACTOR ? '系统' : name)
+const person = (name: string): string => (isAppActor(name) ? '系统' : name)
 
 const SCHEDULER_TABS: DrawerTab[] = [
   { id: 'overview', label: '概览' },
