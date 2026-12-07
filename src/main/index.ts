@@ -24,7 +24,7 @@ import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { attachContextMenu } from './contextMenu'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
-import { isE2eHeadless } from './e2eMode'
+import { isE2eHeadless, showMessageBox } from './e2eMode'
 import { createOAuthUsageProvider } from './quotaOAuthProvider'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
@@ -460,7 +460,7 @@ async function confirmClose(infos: Parameters<typeof buildCloseDialog>[0]): Prom
   const d = buildCloseDialog(infos)
   const win = BrowserWindow.getFocusedWindow() ?? (lastFocusedId === undefined ? undefined : windows.get(lastFocusedId))
   const options: Electron.MessageBoxOptions = { type: 'warning', message: d.message, detail: d.detail, buttons: d.buttons, defaultId: d.defaultId, cancelId: d.cancelId }
-  const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+  const r = await showMessageBox(dialog, win, options)
   return r.response === 0 ? 'stop' : r.response === 2 ? 'keep' : 'cancel'
 }
 
@@ -495,7 +495,7 @@ const windowHost: WindowHost = {
       defaultId: 0,
       cancelId: 1
     }
-    const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+    const r = await showMessageBox(dialog, win, options)
     return r.response === 0
   },
   anyVisible: () => [...windows.values()].some((w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized()),
@@ -674,7 +674,7 @@ if (settings) {
         recordUnstopped: (names) => c.recordUnstopped(names),
         hasUncommittedInput: () => c.hasUncommittedInput(),
         confirmRestartWithDrafts: async () => {
-          const r = await dialog.showMessageBox({ type: 'question', message: '有窗口里还有未提交的输入', detail: '现在重启会丢失这些输入（agent 不受影响）。', buttons: ['仍要重启', '取消'], defaultId: 1, cancelId: 1 })
+          const r = await showMessageBox(dialog, undefined, { type: 'question', message: '有窗口里还有未提交的输入', detail: '现在重启会丢失这些输入（agent 不受影响）。', buttons: ['仍要重启', '取消'], defaultId: 1, cancelId: 1 })
           return r.response === 0
         },
         onError: (m) => c.reportAppError(m)
