@@ -674,6 +674,27 @@ describe('mcp server', () => {
     expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
   })
 
+  it('task_create selfAssign（D-79）：仅 architect；创建即 in_progress、负责人是 architect、返回分支名；其他角色报错', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'task_create', { title: '想自己做', body: 'x', priority: 'P1', selfAssign: true })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 architect 可以用 selfAssign')
+    const a = await connect('p-architect')
+    const r = await call(a, 'task_create', { title: '发布 v9', body: 'x', priority: 'P1', selfAssign: true })
+    expect(r.isError).toBeFalsy()
+    const id = /TK-\d+/.exec(r.content[0].text)?.[0] as string
+    expect(r.content[0].text).toMatch(/分支：task\/TK-\d+-/)
+    const t = await board.getTask(id)
+    expect(t).toMatchObject({ status: 'in_progress', assignee: 'p-architect', selfAssigned: true })
+    expect(t.confirmedAt).toBeDefined()
+    expect(t.branch).toMatch(/^task\/TK-\d+-/)
+    expect(t.dispatchedAt).toBeUndefined()
+    expect((await call(a, 'task_get', { id })).content[0].text).toContain('architect 自己执行')
+    // 释放回 todo 后不再保留标记，按普通任务处理
+    await call(a, 'task_update', { id, status: 'todo', note: '改交给 worker' })
+    expect((await board.getTask(id)).selfAssigned).toBeUndefined()
+  })
+
   it('profile_set：新参数 modelProvider 正常；旧参数名 envProfile 仍生效并提示改名（TK-285）', async () => {
     const a = await connect('p-architect')
     const slotsOf = (key: 'modelProvider' | 'envProfile'): Record<string, unknown> =>

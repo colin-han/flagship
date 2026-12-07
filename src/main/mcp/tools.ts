@@ -425,7 +425,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'worker_rename',
     {
       description:
-        '修改 worker（或 architect）的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 项目内唯一（大小写不敏感），≤40 字符，不能含换行、反引号、|、括号，不能写成 W-n 形式。编号 W-n 与会话名不变，运行中的会话不受影响',
+        '修改 worker（或 architect）的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能含换行等控制字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。编号 W-n 与会话名不变，运行中的会话不受影响',
       inputSchema: { worker: z.string().min(1), displayName: z.string() }
     },
     ({ worker, displayName }) =>
@@ -657,16 +657,22 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停`,
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示') }
+        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单`,
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示') }
     },
-    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, worker }) =>
+    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, worker }) =>
       guarded(async () => {
+        if (selfAssign && callerRole() !== 'architect') throw new Error('只有 architect 可以用 selfAssign 建「自己执行」的任务；其他角色建的任务由 app 按规则派单')
         if (schedule?.window.trim()) assertScheduleSetter()
         if (phase?.trim()) assertPhaseWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
         if (level === undefined) throw new Error(`缺少 level：建任务必须填难度级别。${levelGuideFor(mode())}`)
-        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}) })
+        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}), ...(selfAssign ? { selfAssign: true } : {}) })
+        if (selfAssign) {
+          const branch = await freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.project.slug, ctx.branchExists)
+          const c = await board.claimTask(t.id, session, branch)
+          return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+        }
         return `已创建任务 ${t.id}（${t.priority}，${levelText(t)}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
@@ -684,7 +690,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
               )
               .join('\n')
       })
@@ -703,6 +709,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.assignee) lines.push(`负责人：${labelOf(t.assignee)}${labelOf(t.assignee) !== t.assignee ? `（会话名 \`${t.assignee}\`）` : ''}`)
         else if (t.lastAssignee) lines.push(`上一任负责人：${labelOf(t.lastAssignee)}`)
         lines.push(`级别：${levelText(t)}（可接档位：${levelTiersText(t.level, mode())}）`)
+        if (t.selfAssigned) lines.push('执行方式：architect 自己执行（selfAssign），不进派单')
         if (t.phase) lines.push(`所属阶段：${t.phase}`)
         if (t.doneDuringPhase) lines.push(`完成于阶段：${t.doneDuringPhase}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
@@ -921,7 +928,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_create',
     {
       description:
-        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / Monitor 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+        '创建计划任务（scheduler，编号 S-n）：name（显示名，可选，缺省 s-<n>；可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
       inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
     ({ title, name, cron, tz, task: { worker, complexity, clarity, expedite, ...task }, skipIfOpen }) =>
@@ -960,7 +967,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_update',
     {
       description:
-        '修改计划任务：name（改名；规则同 Monitor 名，项目内唯一且不与会话 / Monitor 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+        '修改计划任务：name（改显示名；规则同 worker / Monitor：≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务不重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
       inputSchema: {
         id: z.string(),
         title: z.string().min(1).optional(),
@@ -1028,7 +1035,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       {
         description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为 Monitor 的 worktree，环境变量含 FLAGSHIP_*），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 architect / worker / Monitor 可用',
         inputSchema: {
-          name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不要求唯一，之后可用 monitor_rename 改）；内部名按编号自动生成'),
+          name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感），之后可用 monitor_rename 改）；内部名按编号自动生成'),
           script: z.string().describe('watch.sh 全文'),
           instructions: z.string().describe('处理要求（instructions.md）：怎么判断、什么情况建任务 / 告知用户、建任务的优先级与正文要求'),
           model: z.string().optional().describe('默认 sonnet'),
@@ -1103,7 +1110,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'monitor_rename',
     {
       description:
-        '修改 Monitor 的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不要求唯一，不能写成 W-n / M-n / S-n 形式。改名不检查引用，编号 M-n 与会话名不变',
+        '修改 Monitor 的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。改名不检查引用，编号 M-n 与会话名不变',
       inputSchema: { monitor: z.string().min(1), displayName: z.string() }
     },
     ({ monitor, displayName }) =>

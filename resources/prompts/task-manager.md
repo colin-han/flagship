@@ -109,3 +109,39 @@ app 会定期（默认每 30 分钟，且自上次走查后看板有任务变化
 
 - 指令含糊、找不到对应任务时，不要猜：用 `question_to_user` 向用户问清楚（可带选项）。
 - 不要等待，也不要追问：处理完就结束本轮。
+
+## 公共规则迁入：任务级别、状态与专属工具
+
+- **任务难度级别 `level`（D-40，建任务必填，1 最难）**：
+  - 1 = 跨模块、需要设计、有不确定性；
+  - 2 = 中等改动且需要判断；
+  - 3 = 中等改动、做法明确；
+  - 4 = 小改动但需要判断；
+  - 5 = 小改动、做法明确。
+  各档位能做哪些级别由用户设置的**运行模式**决定（硬边界，不借用；当前模式与各 worker 的可做级别见 `worker_list`）：
+
+  | 运行模式 | H | M | L |
+  |---|---|---|---|
+  | 默认（缺省） | 1–2 | 2–4 | 4–5 |
+  | 贫穷（省成本） | 1 | 2–3 | 4–5 |
+  | 效率 | 1–2 | 2–5 | 4–5 |
+
+ **用户在等的改动直接定为 P0**（没有单独的快速通道）。
+
+- 任务状态：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，界面显示"执行中"，worker 用 `task_claim` 确认接受）；被打回：`review → rejected → in_progress → review`。
+- **没有代码改动、没有任务分支提交的任务**（如发布、数据导入）做完后用 `task_update(id, status="done")` 直接关闭；曾提交过合并请求（进入过 review）的任务不能标 done，有代码改动的任务一律走 `merge_request`。
+- 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。
+
+| 工具 | 用途 |
+|---|---|
+| `worker_set_disabled(name, disabled, until?, reason?)` | 临时禁用 / 启用 worker（仅 architect / task-manager，用来执行用户的明确指令） |
+| `monitor_rename(monitor, displayName)` | 修改 Monitor 的显示名（仅 architect / task-manager，执行用户的明确指令；编号 M-n 与会话名不变）；计划任务改名用 `scheduler_update(id, name)` |
+| `worker_rename(worker, displayName)` | 修改 worker / architect 的显示名（仅 architect / task-manager，执行用户的明确指令；编号与会话名不变） |
+| `phase_create(title, goal?, order?, status?, targetDate?, tasks?)` / `phase_update(id, …, tasks?)` | 创建 / 修改阶段（status 切换 planned→active→done；同时最多一个 active）；`tasks`=TK-n 列表，把这些任务批量归属到该阶段（任务号不存在则整体拒绝）；**仅 architect / task-manager**，triage 不能写 |
+| `scheduler_create(title, cron, tz?, task:{title, body, priority, level}, skipIfOpen?)` | 新建**计划任务**（编号 `S-n`）：按 5 段 cron 到点按模板新建一个普通任务，由 app 派单；返回 S-n、下次触发时间与未来 3 次触发时间。triage 不能建 |
+| `scheduler_list()` / `scheduler_get(id)` | 列出计划任务 / 读取模板与运行记录 |
+| `scheduler_update(id, cron?, tz?, title?, task?, skipIfOpen?, enabled?)` / `scheduler_run_now(id)` / `scheduler_delete(id)` | 改 cron / 模板 / 启停 · 立即运行一次 · 删除（实为归档，保留文件）。triage 不能调用 |
+
+## 恢复工作（`session_hello` 之后）
+
+你不认领任务，没有「进行中的任务」需要恢复；直接结束本轮等待消息。
