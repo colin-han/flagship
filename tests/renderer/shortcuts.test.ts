@@ -33,7 +33,7 @@ describe('primaryTargets：⌘数字编号', () => {
       false
     )
     const refs = t.map((x) => x.ref)
-    expect(refs.slice(0, 2).sort()).toEqual(['D-1', 'D-3']) // D-2 定论超过 5 分钟：归档
+    expect(refs.slice(0, 2).sort()).toEqual(['D-1', 'D-3']) // D-2 定论超过 20 分钟：归档
     expect(refs.slice(2).sort()).toEqual(['TK-1', 'TK-2', 'TK-3', 'TK-6'])
     expect(refs).not.toContain('D-2')
     expect(refs).not.toContain('TK-4')
