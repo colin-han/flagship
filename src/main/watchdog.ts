@@ -1,4 +1,4 @@
-import type { Discussion, LongRunningCmd, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
+import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
@@ -99,6 +99,8 @@ export interface WatchdogDeps {
   discussions?: (slug: string) => Promise<Discussion[]>
   /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
+  /** 正在跑的压力段（D-89 / TK-438）：覆盖的任务与开始时间（毫秒）；没有返回 undefined */
+  activeStress?: (slug: string) => Promise<{ taskIds: string[]; startedAt: number } | undefined>
   /** 集成目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
   mergeStartedAt?: (cwd: string) => Promise<number | undefined>
   /** MERGE_HEAD 与给定分支的 tip 比对，返回与之相同的分支名（TK-434：多个 review 任务时确定正在合并的是哪一个）；不匹配 / 无 MERGE_HEAD 返回 undefined */
@@ -110,7 +112,7 @@ export interface WatchdogDeps {
   /** 1 分钟 load average 与 CPU 核数 */
   loadAvg?: () => { load1: number; cores: number }
   /** 会话的合并进行中状态（中性信息）：左栏显示 */
-  setMerging?: (slug: string, session: string, info: { taskId?: string; minutes: number } | undefined) => void
+  setMerging?: (slug: string, session: string, info: MergingInfo | undefined) => void
   /** 会话下长时间运行的命令：左栏显示 ⏱ */
   setLongRunning?: (slug: string, session: string, cmds: LongRunningCmd[] | undefined) => void
   /** 系统过载（undefined = 恢复正常）：界面顶部提示 */
@@ -658,7 +660,27 @@ export class Watchdog {
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
     }
-    if (!(await this.deps.gitDirty(reviewer.cwd))) {
+    // 压力段进行中（TK-438）：reviewer 在主工作分支顶端补跑压力段（集成目录干净），左栏显示「压力段：覆盖 TK-a +N」；
+    // 中途有 MERGE_HEAD（先处理合并）时按合并显示
+    const stress = await this.deps.activeStress?.(p.slug)
+    const stressShown = stress !== undefined && (await this.deps.mergeStartedAt?.(reviewer.cwd)) === undefined
+    const dirty = await this.deps.gitDirty(reviewer.cwd)
+    if (stress && stressShown) {
+      this.mergingProjects.add(p.slug)
+      const minutes = Math.floor(this.awake(stress.startedAt, now) / MIN)
+      this.deps.setMerging?.(p.slug, reviewer.name, { kind: 'stress', taskId: stress.taskIds[0], taskIds: stress.taskIds, minutes })
+      if (!dirty) {
+        this.dirtySince.delete(key)
+        if (minutes < t.mergeStaleMin) return undefined
+        const cmds = this.longByName.get(reviewer.name) ?? []
+        return {
+          key: `merge-stale:${p.slug}`,
+          session: reviewer.name,
+          label: '压力段长时间未完成',
+          detail: `压力段（覆盖 ${stress.taskIds.join('、')}）已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
+        }
+      }
+    } else if (!dirty) {
       this.dirtySince.delete(key)
       this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
@@ -684,7 +706,7 @@ export class Watchdog {
         }
       }
     }
-    this.deps.setMerging?.(p.slug, reviewer.name, undefined)
+    if (!stressShown) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)
     if (this.awake(since, now) < t.dirtyMin * MIN) return undefined

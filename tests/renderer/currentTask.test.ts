@@ -116,6 +116,13 @@ describe('reviewer 合并标签（TK-434）', () => {
     expect(mergingChipOf(tasks, {})).toBeUndefined()
   })
 
+  it('压力段（TK-438）：显示「压力段 TK-a +N」，悬停列出覆盖的任务与已跑分钟数', () => {
+    const chip = mergingChipOf([], { merging: { kind: 'stress', taskId: 'TK-8', taskIds: ['TK-8', 'TK-9'], minutes: 6 } })
+    expect(chip?.text).toBe('压力段 TK-8 +1')
+    expect(chip?.taskId).toBe('TK-8')
+    expect(chip?.title).toBe('压力段覆盖：TK-8、TK-9\n已跑 6 分钟')
+  })
+
   it('taskId 不在任务列表里时仍显示任务号，标题省略', () => {
     expect(mergingChipOf([], { merging: { taskId: 'TK-7', minutes: 1 } })?.title).toBe('TK-7\n合并中 1 分钟')
   })

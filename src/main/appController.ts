@@ -76,6 +76,7 @@ import { JevEvalOps } from './controller/jevEvalOps'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
+import { stressGate, stressGateText } from '../shared/stress'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -316,7 +317,11 @@ export class AppController {
         void this.releaseGit.checkReleased()
       },
       onError: (message) => console.error(`[发布] ${message}`),
-      confirm: (info) => this.updates.confirmRelease(info)
+      confirm: (info) => this.updates.confirmRelease(info),
+      blocker: async () => {
+        const ctx = this.contexts.get(this.selfProject)
+        return ctx ? stressGateText(stressGate(await ctx.board.listTasks())) : undefined
+      }
     })
     this.sleepGuard = new SleepGuard({
       blocker: deps.sleepBlocker ?? { start: () => 0, stop: () => undefined },
@@ -393,6 +398,7 @@ export class AppController {
       },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
+      activeStress: async (slug) => this.contexts.get(slug)?.stress.running(),
       mergeStartedAt: async (cwd) => {
         try {
           const rel = (await (deps.update?.git ?? defaultGit)(cwd, ['rev-parse', '--git-path', 'MERGE_HEAD'])).trim()
@@ -601,6 +607,7 @@ export class AppController {
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
       deferMerge: (taskId, reason, detail) => ctx.mergeDefer.defer(taskId, reason, detail),
+      stress: ctx.stress,
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]
         if (name === undefined) return

@@ -765,7 +765,7 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
   const proc = (pid: number, ppid: number, command: string, elapsedMs = 0, cpu = 0): ProcInfo => ({ pid, ppid, pgid: ppid, elapsedMs, cpu, command })
 
   function mh(over: Partial<WatchdogDeps> = {}) {
-    const merging: Array<{ session: string; info: { taskId?: string; minutes: number } | undefined }> = []
+    const merging: Array<{ session: string; info: { taskId?: string; taskIds?: string[]; minutes: number } | undefined }> = []
     const longs: Array<LongRunningCmd[] | undefined> = []
     const overload: Array<SystemLoadInfo | undefined> = []
     const mergeAt = { v: undefined as number | undefined }
@@ -816,6 +816,23 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     x.h.clock.t = T0 + 31 * MIN
     await x.h.wd.tick()
     expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toMatch(/TK-9.*31 分钟.*yarn test/)
+  })
+
+  it('压力段（TK-438）：集成目录干净也显示覆盖的任务；超过阈值提示压力段长时间未完成；跑完后清除', async () => {
+    const stress = { v: { taskIds: ['TK-8', 'TK-9', 'TK-10'], startedAt: T0 } as { taskIds: string[]; startedAt: number } | undefined }
+    const x = mh({ activeStress: () => Promise.resolve(stress.v), tasks: () => Promise.resolve([]) })
+    x.h.state.dirty = false
+    x.h.clock.t = T0 + 20 * MIN
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)?.info).toEqual({ kind: 'stress', taskId: 'TK-8', taskIds: ['TK-8', 'TK-9', 'TK-10'], minutes: 20 })
+    expect(x.h.reports).toEqual([])
+    x.h.clock.t = T0 + 31 * MIN
+    await x.h.wd.tick()
+    expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toContain('压力段（覆盖 TK-8、TK-9、TK-10）已进行 31 分钟')
+    stress.v = undefined
+    x.h.clock.t = T0 + 32 * MIN
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)?.info).toBeUndefined()
   })
 
   describe('reviewer 合并中与“任务久未合并”不再双重告警（TK-273）', () => {

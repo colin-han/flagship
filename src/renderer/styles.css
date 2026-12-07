@@ -992,6 +992,7 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .phase-bar { flex: 1; height: 6px; background: var(--bg-hover); border-radius: 3px; overflow: hidden; }
 .phase-bar-fill { height: 100%; background: var(--accent); }
 .phase-count { color: var(--text-dim); font-size: 12px; min-width: 32px; text-align: right; }
+.phase-stress { color: var(--warn, #c77700); font-size: 12px; white-space: nowrap; }
 .phase-body { display: flex; flex-direction: column; gap: 6px; }
 .phase-stats { display: flex; flex-direction: column; gap: 2px; }
 .phase-task { display: flex; align-items: center; gap: 8px; }

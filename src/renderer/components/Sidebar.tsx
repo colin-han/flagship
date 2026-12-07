@@ -200,7 +200,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
             </span>
           ) : null}
           {session.merging ? (
-            <span className="merging-info" title="reviewer 的集成目录正在合并（不是外来改动）" data-testid="merging-info">
+            <span className="merging-info" title={session.merging.kind === 'stress' ? 'reviewer 正在主工作分支顶端补跑压力段' : 'reviewer 的集成目录正在合并（不是外来改动）'} data-testid="merging-info">
               {mergingText(session.merging)}
             </span>
           ) : null}

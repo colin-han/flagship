@@ -1241,6 +1241,17 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
     expect(raw).toContain('flagship-*.lock')
     expect(raw).toContain('merge_defer')
   })
+
+  it('压力段（D-89 / TK-438）：合并时不跑；没有待合并请求时用 stress_run 补跑；失败不打回不回滚；合并请求优先', () => {
+    expect(raw).toContain('**压力段合并时不跑**')
+    expect(raw).toContain('压力段跑到一半也先合并')
+    expect(raw).toContain('`stress_run(action="start")`')
+    expect(raw).toContain('stress_run(action="finish", passed=true)')
+    expect(raw).toContain('passed=false, failedTests=')
+    expect(raw).toContain('不打回、不回滚')
+    expect(raw).toContain('不要自己建任务，也不要 revert')
+    expect(raw).not.toContain('merge_batch')
+  })
 })
 
 describe('architect 提示词改版（D-83 / TK-431）', () => {

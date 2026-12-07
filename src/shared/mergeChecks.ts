@@ -13,11 +13,24 @@ export interface MergeCheckTier {
   commands: string[]
 }
 
+/**
+ * 压力段（D-89 / TK-438）：慢的护栏。合并时只跑轻量段（默认档 / 分档的命令）；
+ * 标记了 stressCheck 的任务合并后由 app 记入「待跑压力段」清单，reviewer 空闲时在主工作分支顶端补跑，失败**不打回**，
+ * 由 app 建 P0 修复任务；清单没清零或修复任务没完成时不许发布、阶段不能完成。
+ * 哪些任务需要压力段只看任务标记（由 architect / task-manager 按项目约定设置），不按改动文件推断。
+ */
+export interface MergeStressChecks {
+  /** 按顺序执行的命令；至少一条 */
+  commands: string[]
+}
+
 export interface MergeChecks {
   /** 默认档：按顺序执行，任一失败即打回；至少一条 */
   commands: string[]
   /** 分档：按顺序匹配，第一个命中的档生效；都不命中用默认档 */
   tiers?: MergeCheckTier[]
+  /** 压力段：合并后空闲时补跑；不设 = 没有压力段 */
+  stress?: MergeStressChecks
   /** 补充说明（markdown，如 e2e 的触发条件） */
   notes?: string
 }
@@ -62,7 +75,7 @@ function lines(v: unknown, where: string, max: number, maxLength: number, allowE
 export function normalizeMergeChecks(raw: unknown): MergeChecks | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('合并检查必须是对象')
-  checkKeys(raw, ['commands', 'tiers', 'notes'], '合并检查')
+  checkKeys(raw, ['commands', 'tiers', 'stress', 'notes'], '合并检查')
   const L = MERGE_CHECK_LIMITS
   const commands = lines(raw['commands'], '合并检查的默认命令', L.commands, L.commandLength, false)
   const out: MergeChecks = { commands }
@@ -89,6 +102,12 @@ export function normalizeMergeChecks(raw: unknown): MergeChecks | undefined {
     })
     if (tiers.length > 0) out.tiers = tiers
   }
+  const stressRaw = raw['stress']
+  if (stressRaw !== undefined && stressRaw !== null) {
+    if (!isObject(stressRaw)) throw new Error('合并检查的压力段必须是对象')
+    checkKeys(stressRaw, ['commands'], '合并检查的压力段')
+    out.stress = { commands: lines(stressRaw['commands'], '压力段的命令', L.commands, L.commandLength, false) }
+  }
   const notes = raw['notes']
   if (notes !== undefined) {
     if (typeof notes !== 'string') throw new Error('合并检查的补充说明必须是字符串')
@@ -112,7 +131,7 @@ function inlineCode(s: string): string {
 }
 
 /** 命令、分档、说明的正文（reviewer 与 worker 共用）。 */
-function checksBody(mc: MergeChecks): string {
+function checksBody(mc: MergeChecks, audience: 'reviewer' | 'worker'): string {
   const parts: string[] = []
   if (mc.tiers && mc.tiers.length > 0) {
     parts.push(
@@ -126,8 +145,18 @@ function checksBody(mc: MergeChecks): string {
   } else {
     parts.push(codeBlock(mc.commands))
   }
+  if (mc.stress) parts.push(stressBody(mc.stress, audience))
   if (mc.notes) parts.push(`**补充说明**：\n\n${mc.notes}`)
   return parts.join('\n\n')
+}
+
+/** 压力段一节：命令 + 执行时机（reviewer / worker 不同）。 */
+function stressBody(b: MergeStressChecks, audience: 'reviewer' | 'worker'): string {
+  const when =
+    audience === 'reviewer'
+      ? '只有任务标记了「需要压力段」（stressCheck）才需要，且**合并时不跑**（上面的命令就是轻量段）：app 把这些已合并的任务记进待跑清单，空闲时通知你在主工作分支顶端补跑，见「压力段」。'
+      : '只有任务标记了「需要压力段」（stressCheck）才需要。合并时 reviewer 只跑上面的轻量段，压力段在合并后由 reviewer 空闲时补跑、失败另建修复任务；你的任务标记了需要压力段时，提交 `merge_request` 前先在任务分支上跑一遍。'
+  return `**压力段**：${when}\n\n${codeBlock(b.commands)}`
 }
 
 const NOT_DECLARED_REVIEWER =
@@ -147,5 +176,5 @@ export function mergeChecksSection(mc: MergeChecks | undefined, audience: 'revie
     audience === 'reviewer'
       ? '本项目在项目设置里声明了合并前检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在集成目录按选中的档**按顺序**执行，任一命令失败即打回。'
       : 'reviewer 合并前会按下面的检查执行，任一失败即打回。提交 `merge_request` 之前，先在自己的任务分支上按同样的分档跑一遍，全部通过再提交。'
-  return `${head}${lead}\n\n${checksBody(mc)}\n`
+  return `${head}${lead}\n\n${checksBody(mc, audience)}\n`
 }
