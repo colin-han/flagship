@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { mermaidSourceOf, mermaidTheme, renderDiagram, type MermaidLike } from '../../src/renderer/mermaidLogic'
+import { mermaidSourceOf, mermaidTheme, removeMermaidResidue, renderDiagram, type MermaidLike, type ResidueDocument } from '../../src/renderer/mermaidLogic'
 import { Markdown } from '../../src/renderer/components/Markdown'
 
 const fake = (render: MermaidLike['render'], inits: Array<Record<string, unknown>> = []): (() => Promise<MermaidLike>) => async () => ({ initialize: (c) => void inits.push(c), render })
@@ -19,6 +19,31 @@ describe('renderDiagram（TK-225）', () => {
   it('语法错误 / 加载失败：返回 error，不抛出（界面回退显示源码）', async () => {
     expect(await renderDiagram('bad', fake(async () => Promise.reject(new Error('Parse error on line 1'))), { id: 'x', prefersDark: true })).toEqual({ ok: false, error: 'Parse error on line 1' })
     expect(await renderDiagram('x', () => Promise.reject(new Error('chunk 加载失败')), { id: 'x', prefersDark: true })).toEqual({ ok: false, error: 'chunk 加载失败' })
+  })
+  it('render 失败：初始化关闭错误图渲染，并清掉 body 上残留的临时节点（TK-433）', async () => {
+    const inits: Array<Record<string, unknown>> = []
+    const nodes = new Map<string, { removed: boolean; remove(): void }>()
+    const doc: ResidueDocument = {
+      getElementById: (id) => nodes.get(id) ?? null,
+    }
+    const residue = (id: string): void => void nodes.set(id, { removed: false, remove() { this.removed = true } })
+    const r = await renderDiagram(
+      'bad',
+      fake(async () => {
+        residue('x')
+        residue('dx')
+        throw new Error('Syntax error in text')
+      }, inits),
+      { id: 'x', prefersDark: false, doc },
+    )
+    expect(r).toEqual({ ok: false, error: 'Syntax error in text' })
+    expect(inits[0]).toMatchObject({ suppressErrorRendering: true })
+    expect(nodes.get('x')?.removed).toBe(true)
+    expect(nodes.get('dx')?.removed).toBe(true)
+  })
+  it('没有残留节点或没有 document 时不报错', () => {
+    expect(() => removeMermaidResidue('x', { getElementById: () => null })).not.toThrow()
+    expect(() => removeMermaidResidue('x', undefined)).not.toThrow()
   })
 })
 
