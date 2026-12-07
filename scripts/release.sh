@@ -83,11 +83,13 @@ if [ "$PUSH" = 1 ]; then
   fi
 fi
 
-DEFAULT_CHECKS='volta run yarn install --immutable
-volta run yarn lint
-volta run yarn typecheck
-volta run yarn test
-volta run yarn build'
+# Volta 不是必需：装了就用 `volta run yarn`，没装就用 PATH 里的 yarn。
+if command -v volta >/dev/null 2>&1; then YARN_CMD="volta run yarn"; else YARN_CMD="yarn"; fi
+DEFAULT_CHECKS="$YARN_CMD install --immutable
+$YARN_CMD lint
+$YARN_CMD typecheck
+$YARN_CMD test
+$YARN_CMD build"
 CHECKS="${RELEASE_CHECK_COMMANDS:-$DEFAULT_CHECKS}"
 
 # --- 1. 前置校验（全部在动任何东西之前，快速失败） ---
