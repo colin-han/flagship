@@ -2,10 +2,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import commonTpl from '../../../resources/prompts/common.md?raw'
+import monitorTpl from '../../../resources/prompts/monitor.md?raw'
 import { BUILTIN_PROFILES } from '../../../src/main/session/modelProvider'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { MonitorStore } from '../../../src/main/monitor/monitorStore'
 import {
+  applyRoleSections,
   envKeysFor,
   initialPromptFor,
   MONITOR_NO_CHECK_PROMPT,
@@ -325,11 +328,11 @@ describe('调整 Monitor / scheduler 的提示词（TK-149）', () => {
 describe('monitor 提示词（TK-120）', () => {
   const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, modelProviders: { ...modelProviders, mon: 'claude-official' }, monitorRoles: ['mon'] }
 
-  it('monitor 角色渲染 monitor.md：只处理 [flagship-watch] 批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
+  it('monitor 角色渲染 monitor.md：只处理注入的监视批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
     const out = renderPrompt('mon', wVars)
     expect(out).toContain('# 角色：Monitor')
     expect(out).toContain('flagship-mon')
-    expect(out).toContain('[flagship-watch')
+    expect(out).toContain('[M-n（显示名）] 批次 #<n>')
     expect(out).toContain('不认领任务')
     expect(out).toContain('task_list')
     expect(out).toContain('task_create')
@@ -1110,6 +1113,81 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
     expect(tm).toContain('`tasks` 参数')
     expect(tm).toContain('必须实际归属')
     expect(architect).toContain('phase_create(title, goal?, order?, status?, targetDate?, tasks?)')
+  })
+})
+
+describe('条件段落（D-82 q3 / TK-424）', () => {
+  const text = ['a', '<!-- roles: worker,reviewer -->', 'only-wr', '<!-- /roles -->', '<!-- not-roles: monitor -->', 'not-m', '<!-- /not-roles -->', 'z'].join('\n')
+
+  it('roles 只对列出的角色模板保留，not-roles 对列出的去掉；标记行本身都去掉', () => {
+    expect(applyRoleSections(text, 'worker')).toBe('a\nonly-wr\nnot-m\nz')
+    expect(applyRoleSections(text, 'reviewer')).toBe('a\nonly-wr\nnot-m\nz')
+    expect(applyRoleSections(text, 'triage')).toBe('a\nnot-m\nz')
+    expect(applyRoleSections(text, 'monitor')).toBe('a\nz')
+    expect(applyRoleSections('x\ny', 'worker')).toBe('x\ny') // 没有标记：原样
+  })
+
+  it('嵌套、未闭合、多余或不匹配的闭合、不认识 / 空的角色名都报错', () => {
+    expect(() => applyRoleSections('<!-- roles: worker -->\n<!-- not-roles: monitor -->\nx\n<!-- /not-roles -->\n<!-- /roles -->', 'worker')).toThrow('不能嵌套')
+    expect(() => applyRoleSections('<!-- roles: worker -->\nx', 'worker')).toThrow('没有闭合')
+    expect(() => applyRoleSections('x\n<!-- /roles -->', 'worker')).toThrow('多余或不匹配')
+    expect(() => applyRoleSections('<!-- roles: worker -->\nx\n<!-- /not-roles -->', 'worker')).toThrow('多余或不匹配')
+    expect(() => applyRoleSections('<!-- roles: wroker -->\nx\n<!-- /roles -->', 'worker')).toThrow('不认识的角色名')
+    expect(() => applyRoleSections('<!-- roles:  -->\nx\n<!-- /roles -->', 'worker')).toThrow('不认识的角色名')
+  })
+
+  it('common.md 的标记都合法；渲染结果不残留标记；非 Monitor 角色拿到完整 common（只去掉标记行与 Monitor 专属段落）', () => {
+    const markerLine = /^\s*<!--\s*\/?(roles|not-roles)(:[^>]*)?\s*-->\s*$/
+    for (const role of ['triage', 'architect', 'worker-1', 'reviewer']) {
+      const out = renderPrompt(role, vars)
+      expect(out, role).not.toMatch(/<!--\s*\/?(roles|not-roles)/)
+    }
+    // 非 Monitor：除了 roles: monitor 块与标记行，common 原文逐行都在渲染结果里（顺序一致）
+    const lines: string[] = []
+    let skip = false
+    for (const l of commonTpl.split('\n')) {
+      if (/^\s*<!--\s*roles:\s*monitor\s*-->/.test(l)) skip = true
+      else if (skip && /^\s*<!--\s*\/roles\s*-->/.test(l)) skip = false
+      else if (!skip && !markerLine.test(l)) lines.push(l)
+    }
+    const expected = lines.join('\n').replace(/\{\{[^}]+\}\}/g, '')
+    expect(applyRoleSections(commonTpl, 'worker').replace(/\{\{[^}]+\}\}/g, '')).toBe(expected)
+    expect(applyRoleSections(commonTpl, 'triage').replace(/\{\{[^}]+\}\}/g, '')).toBe(expected)
+  })
+
+  it('Monitor 拿到的 common ≤ 7KB，且仍含身份、沟通、memory、任务、git 底线与运行与资源纪律', () => {
+    const out = renderPrompt('m-1', { ...vars, sessionNames: { ...sessionNames, 'm-1': 'flagship-m-1' }, modelProviders: { ...modelProviders, 'm-1': 'claude-official' }, monitorRoles: ['m-1'] })
+    const common = out.slice(0, out.indexOf('# 角色：Monitor'))
+    expect(Buffer.byteLength(common)).toBeLessThanOrEqual(7000)
+    for (const s of ['SendMessage', 'message_to_user', 'question_to_user', '## memory 规则', 'level', '`--no-verify`', '## 运行与资源纪律', 'session_hello']) expect(common).toContain(s)
+    // 与 Monitor 无关的内容被去掉
+    for (const s of ['## 团队角色', 'session_wake', '`task_claim(id)`', '`merge_request(taskId)`', 'phase_list', 'worker_list', '休眠会话']) expect(common).not.toContain(s)
+  })
+})
+
+describe('monitor.md（D-82 / TK-424）', () => {
+  const out = renderPrompt('m-1', { ...vars, sessionNames: { ...sessionNames, 'm-1': 'flagship-m-1' }, modelProviders: { ...modelProviders, 'm-1': 'claude-official' }, monitorRoles: ['m-1'], identities: { 'm-1': 'M-1（日志监视）' } })
+
+  it('身份写成 M-n（显示名）；批次格式写明处理要求只有版本号；每批新会话', () => {
+    expect(out).toContain('`M-1（日志监视）`')
+    expect(monitorTpl).toContain('[M-n（显示名）] 批次 #<n>')
+    expect(monitorTpl).toContain('处理要求 v<n>')
+    expect(monitorTpl).toContain('每个批次都是一个全新的会话')
+  })
+
+  it('task_create 带必填 level 并说明怎么选级；改脚本后须用户重新批准', () => {
+    expect(out).toContain('task_create(title, body, priority, level)')
+    for (const l of ['1 = 跨模块、需要设计、有不确定性', '5 = 小改动、做法明确']) expect(out).toContain(l)
+    expect(out).toContain('批准会失效')
+    expect(out).toContain('批准前不会运行')
+  })
+
+  it('memory 规范：三段、memory_update 整体覆盖、不追加流水账、计数只留最新值；不归自己管的问题只告知一次', () => {
+    for (const s of ['规则', '签名表', '计数与正在跟的任务号', '`memory_update(content, version)`', '整体覆盖', '不要用 `memory_append` 追加流水账', '只保留**最新值**', '只告知用户**一次**']) expect(out).toContain(s)
+  })
+
+  it('没有过时说法', () => {
+    expect(monitorTpl).not.toMatch(/watcher_|complexity|clarity|待派发|flagship-watch/)
   })
 })
 
