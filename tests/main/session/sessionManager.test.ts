@@ -826,6 +826,29 @@ describe('SessionManager', () => {
       expect(saved['flagship-worker-1'].sessionId).toBe('old-worker')
     })
 
+    it('Monitor 的任何启动都是新会话（D-82 q2）；自检只在首次启动与模型 / Model Provider 变化后的第一次（D-82 q1）', async () => {
+      const monitorProject: ProjectConfig = { ...project, sessions: [...project.sessions, { role: 'm-1', kind: 'monitor', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }] }
+      await mkdir(paths.projectDir('flagship'), { recursive: true })
+      await writeFile(sessionsFile(), JSON.stringify({ 'flagship-m-1': { cwd: '/wt/m-1', token: 't', sessionId: 'old-m' } }))
+      const prompts: Array<{ monitor?: boolean; selfCheck?: boolean; resumed: boolean }> = []
+      const m = make({ project: monitorProject, initialPromptFor: (_r, o) => (prompts.push(o), 'x') })
+      await m.restart('m-1') // 首次启动：没有自检记录 → 要自检；虽有旧 sessionId 也不 --resume
+      expect(starts.at(-1)?.resumeSessionId).toBeUndefined()
+      expect(prompts.at(-1)).toMatchObject({ monitor: true, selfCheck: true, resumed: false })
+      await m.restart('m-1') // 同一模型 / provider 再启动：不自检
+      expect(starts.at(-1)?.resumeSessionId).toBeUndefined()
+      expect(prompts.at(-1)).toMatchObject({ monitor: true, selfCheck: false })
+      const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { selfCheckKey?: string }>
+      expect(saved['flagship-m-1'].selfCheckKey).toBe('sonnet|claude-official')
+      // 模型变了：第一次启动再自检，之后恢复不自检
+      const changed: ProjectConfig = { ...monitorProject, sessions: monitorProject.sessions.map((x) => (x.role === 'm-1' ? { ...x, model: 'opus' } : x)) }
+      const m2 = make({ project: changed, initialPromptFor: (_r, o) => (prompts.push(o), 'x') })
+      await m2.restart('m-1')
+      expect(prompts.at(-1)).toMatchObject({ monitor: true, selfCheck: true })
+      await m2.restart('m-1')
+      expect(prompts.at(-1)).toMatchObject({ monitor: true, selfCheck: false })
+    })
+
     it('fresh=true：任何角色都以新会话重启（不带 --resume，清掉旧 sessionId）', async () => {
       await seedWithSession()
       const m = make()

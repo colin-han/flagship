@@ -97,13 +97,14 @@ beforeEach(async () => {
   monitors = new MonitorService({
     slug: 'p',
     store: new MonitorStore(dir),
-    runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
+    runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, label: 'M-1（t）', instructionsVersion: 1 }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
     events,
     foreignNames: async () => [],
     roles: () => project.sessions.map((x) => x.role),
     sessionName: (role) => `p-${role}`,
     createSession: async (role) => void monitorSessions.push(role),
-    removeSession: async (role) => void (monitorSessions = monitorSessions.filter((r) => r !== role))
+    removeSession: async (role) => void (monitorSessions = monitorSessions.filter((r) => r !== role)),
+    refreshPrompt: async () => undefined
   })
   schedulerFired = 0
   existingBranches.clear()
