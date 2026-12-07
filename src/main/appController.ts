@@ -583,6 +583,7 @@ export class AppController {
         reply: (id, body, done) => this.crossProject.reply(ctx.cfg.slug, id, body, done),
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
+      deferMerge: (taskId, reason, detail) => ctx.mergeDefer.defer(taskId, reason, detail),
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]
         if (name === undefined) return

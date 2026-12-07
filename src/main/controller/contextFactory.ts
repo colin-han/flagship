@@ -1,6 +1,8 @@
 import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps } from '../artifacts/artifactGit'
+import { MergeDeferTracker } from '../project/mergeNotice'
+import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
 import { homedir } from 'node:os'
@@ -210,7 +212,7 @@ export class ContextFactory {
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text: reason }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
       }
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, manuallyStopped: new Set(), login, stale, recover }
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
     // 讨论入库（D-74）：绑定仓库文件的讨论；定论前由它把草稿写进文件并提交
@@ -226,6 +228,28 @@ export class ContextFactory {
     })
     board.beforeSettle = (id) => ctx.repoDocs.commitDraft(id)
     ctx.migrateArtifacts = () => migrateArtifacts({ cfg: () => ctx.cfg, dataDir: dir, board, repoDocs: ctx.repoDocs, git: docGit, architect: () => ctx.sessionNames['architect'], now: Date.now, log: (m) => console.log(m) })
+    ctx.mergeDefer = new MergeDeferTracker({
+      git: docGit.git,
+      now: Date.now,
+      setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+      clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+      repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
+      exists: (p) => stat(p).then(() => true, () => false),
+      taskStatus: (id) => board.getTask(id).then((t) => t.status, () => undefined),
+      notifyReviewer: (key, text) => {
+        const r = ctx.sessionNames['reviewer']
+        if (!r) return
+        this.h.wakeSession(ctx, r)
+        this.h.injectorFor(ctx, r).enqueueOnce(key, text)
+      },
+      notifyArchitect: (key, text) => {
+        const a = ctx.sessionNames['architect']
+        if (!a) return
+        this.h.wakeSession(ctx, a)
+        this.h.injectorFor(ctx, a).enqueueOnce(key, text)
+      },
+      log: (m) => console.log(m)
+    })
     ctx.agentControl = createAgentControl(ctx, {
       workers: this.h.workers,
       writeDeps: (c) => this.h.agentWriteDeps(c),
