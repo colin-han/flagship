@@ -1375,11 +1375,7 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .topic-box:fullscreen .topic-fixed-wrap { height: auto !important; }
 .topic-drag-shield { position: fixed; inset: 0; z-index: 1000; cursor: row-resize; }
 
-/* 讨论入库（D-74）：右栏「文档」分组与讨论详情的绑定状态条 */
-.doc-search { width: calc(100% - 16px); margin: 6px 8px; padding: 4px 8px; border: 1px solid var(--border, #2a2f3a); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; }
-.doc-sub { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.doc-path { opacity: 0.7; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.doc-time { opacity: 0.55; font-size: 11px; }
+/* 讨论入库（D-74）：讨论详情的绑定状态条 */
 .repo-bar { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border, #2a2f3a); font-size: 12px; }
 .repo-bar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .repo-pending { flex: 1 1 12em; min-width: 0; text-align: left; padding: 3px 8px; border: 1px solid var(--yellow); border-radius: 6px; background: color-mix(in srgb, var(--yellow) 18%, var(--bg-panel)); color: var(--text); font-size: 12px; cursor: pointer; }

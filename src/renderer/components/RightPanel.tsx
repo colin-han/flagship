@@ -5,8 +5,6 @@ import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
-import { DocList } from './RepoDocViews'
-import { boundDiscussions } from '../repoDocLogic'
 import { DONE_PAGE_SIZE, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, pendingAheadText, saveCollapsedFor, savePhaseGroupsFor, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
 import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
@@ -372,9 +370,6 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
             {collapsed.archivedDiscussions ? null : discussionGroups.archived.map((d) => <DiscussionItem key={d.id} d={d} />)}
           </div>
         ) : null}
-      </Section>
-      <Section title="文档" total={boundDiscussions(discussions).length} attention={0} collapsed={collapsed.docs} onToggle={() => toggle('docs')}>
-        <DocList discussions={discussions} />
       </Section>
       <Section
         title="任务"

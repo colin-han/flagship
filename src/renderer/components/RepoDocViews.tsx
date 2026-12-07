@@ -1,88 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Discussion } from '@shared/types'
-import { diffRows, relativeTime } from '@shared/discussionLog'
+import { diffRows } from '@shared/discussionLog'
 import { useStore } from '../store'
-import { useNow } from '../useNow'
 import { errMsg } from '../newProjectLogic'
-import { docRowItems } from '../boardMenu'
-import { bindPathProblem, bindingBadges, boundDiscussions, canCompareWithRepo, filterBoundDiscussions, topicTextOf } from '../repoDocLogic'
-import { DISCUSSION_STATUS_LABEL } from './labels'
-import { MenuZone } from './BoardMenu'
+import { bindPathProblem, bindingBadges, canCompareWithRepo, topicTextOf } from '../repoDocLogic'
 import { PopMenu, type PopMenuItem } from './PopMenu'
 import { DiffRowView } from './DiscussionLog'
 import { TopicFrame, useTopicInfo } from './HtmlTopic'
 
 /**
- * 讨论入库（D-74）的界面：右栏「文档」分组（已绑定仓库文件的讨论）、讨论详情里的绑定条
+ * 讨论入库（D-74）的界面：讨论详情里的绑定条
  * （路径、状态标记、与仓库文件对比、绑定 / 改路径 / 解除 / 放弃草稿）。规格见 docs/requirements/discussion-repo.md §6。
  */
-
-function DocRow({ d }: { d: Discussion }): React.JSX.Element {
-  const openDetail = useStore((s) => s.openDetail)
-  const active = useStore((s) => s.detailRef === d.id)
-  const setPinned = useStore((s) => s.setDiscussionPinned)
-  const now = useNow()
-  const badges = bindingBadges(d)
-  return (
-    <MenuZone build={() => docRowItems(d)}>
-      <div className={`item doc-item${active ? ' active' : ''}${d.pinned ? ' pinned' : ''}`} data-testid="doc-item" data-doc={d.id} onClick={() => openDetail(d.id)}>
-        <div className="item-title">
-          <span className="mono item-id">{d.id}</span>
-          <span className="item-text" data-testid="doc-title">
-            {d.title}
-          </span>
-          <button
-            type="button"
-            className={`pin-btn${d.pinned ? ' on' : ''}`}
-            aria-pressed={d.pinned === true}
-            aria-label={d.pinned ? `取消 Pin ${d.id}` : `Pin ${d.id}`}
-            title={d.pinned ? '取消 Pin' : 'Pin：置顶'}
-            data-testid="doc-pin"
-            onClick={(e) => {
-              e.stopPropagation()
-              void setPinned(d.id, !d.pinned)
-            }}
-          >
-            📌
-          </button>
-        </div>
-        <div className="item-sub doc-sub">
-          <span className="mono doc-path" title={d.repoPath} data-testid="doc-path">
-            {d.repoPath}
-          </span>
-          <span className="doc-time">{relativeTime(d.updatedAt, new Date(now))}</span>
-        </div>
-        {badges.length > 0 || d.status === 'settled' ? (
-          <div className="item-sub">
-            {d.status === 'settled' ? <span className={`tag tag-${d.status}`}>{DISCUSSION_STATUS_LABEL[d.status]}</span> : null}
-            {badges.map((b) => (
-              <span key={b.key} className={`tag doc-badge doc-badge-${b.key}`} data-testid={`doc-badge-${b.key}`}>
-                {b.text}
-              </span>
-            ))}
-          </div>
-        ) : null}
-      </div>
-    </MenuZone>
-  )
-}
-
-/** 右栏「文档」分组的内容：搜索框（标题、路径、内容）+ 列表。 */
-export function DocList({ discussions }: { discussions: readonly Discussion[] }): React.JSX.Element {
-  const [query, setQuery] = useState('')
-  const bound = useMemo(() => boundDiscussions(discussions), [discussions])
-  const shown = useMemo(() => filterBoundDiscussions(bound, query), [bound, query])
-  return (
-    <>
-      <input className="doc-search" type="search" placeholder="搜索文档标题、路径与内容" value={query} onChange={(e) => setQuery(e.target.value)} data-testid="doc-search" aria-label="搜索文档" />
-      {bound.length === 0 ? <div className="empty-hint">还没有绑定仓库文件的讨论。在主入口 @ 一个文件即可新建。</div> : null}
-      {bound.length > 0 && shown.length === 0 ? <div className="empty-hint">没有匹配的文档</div> : null}
-      {shown.map((d) => (
-        <DocRow key={d.id} d={d} />
-      ))}
-    </>
-  )
-}
 
 /** 与仓库文件对比：md 逐行差异（仓库 → 草稿），html 两版并排。 */
 export function RepoCompare({ d, onClose }: { d: Discussion; onClose(): void }): React.JSX.Element {
