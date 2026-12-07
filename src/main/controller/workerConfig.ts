@@ -1,10 +1,10 @@
-import type { ProjectIcon } from '../../shared/projectIcon'
 import { rm } from 'node:fs/promises'
 
 import { IPC_PUSH } from '../../shared/ipc'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import type { WorkerTier } from '../../shared/dispatchRules'
-import type { ExtraPrompts, ProjectConfig, SessionConfig, WorkerDisabled, WorktreeSetup } from '../../shared/types'
+import type { ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
+import { normalizeMergeChecks } from '../../shared/mergeChecks'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
 import { EventLog } from '../store/eventLog'
@@ -16,7 +16,6 @@ import { applySessionPatch, unfinishedTasksOf, type SessionPatch } from '../proj
 import { isWorker } from '../../shared/roles'
 import { autoDisplayName, internalRoleOf, nextWorkerIdOf, validateDisplayName, workerRef } from '../../shared/workerIdentity'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
-import type { AutoHibernate } from '../../shared/hibernate'
 import { isKnownProfile, resolveProfile } from '../session/modelProvider'
 
 /** 槽位引用的 modelProvider 是否存在（内置 + 自定义；读不了视为不存在）。 */
@@ -257,10 +256,10 @@ export class WorkerConfigService {
     return r.ok ? { ok: true } : { ok: false, error: r.error }
   }
 
-  /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令（null 清除）。只影响之后新建的 worktree。 */
+  /** 修改项目的非破坏性设置：名称、目标、worktree 初始化命令、合并检查等（null 清除）。worktree 初始化只影响之后新建的 worktree；合并检查写进 reviewer / worker 提示词。 */
   async updateProjectSettings(
     windowId: WindowId,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }
+    patch: ProjectSettingsPatch
   ): Promise<ProjectConfig> {
     return this.updateProjectSettingsOnCtx(this.h.requireBound(windowId), patch)
   }
@@ -268,7 +267,7 @@ export class WorkerConfigService {
   /** 同上，但直接给上下文（MCP 工具 / 模型 Profile 引用清理用，TK-278）。 */
   async updateProjectSettingsOnCtx(
     ctx: ProjectContext,
-    patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }
+    patch: ProjectSettingsPatch
   ): Promise<ProjectConfig> {
     const prevProfile = ctx.cfg.modelProfile
     return this.serialConfig(ctx, async () => {
@@ -284,6 +283,11 @@ export class WorkerConfigService {
         else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
         if (patch.worktreeSetup === null) delete next.worktreeSetup
         else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
+        if (patch.mergeChecks !== undefined) {
+          const mc = normalizeMergeChecks(patch.mergeChecks)
+          if (mc) next.mergeChecks = mc
+          else delete next.mergeChecks
+        }
         if (patch.extraPrompts !== undefined) {
           const normalized = normalizeExtraPrompts(patch.extraPrompts)
           if (normalized) next.extraPrompts = normalized

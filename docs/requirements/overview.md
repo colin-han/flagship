@@ -27,6 +27,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - 可选 **worktree 初始化命令**（`worktreeSetup`）：每次新建 worktree 后在其中执行，用于挂载嵌套子仓库等（如 elm-workspace 的 `./scripts/bootstrap.sh`，TK-40）。
 - 可选 **release branch**（发布分支，TK-66）：在新项目表单 / 项目设置中选择；留空表示与主工作分支相同。设置后任务多出"待发布"阶段，右栏 Git 段显示主工作分支与它的差异；flagship 自身为 `main`，自动更新以它为准。
 - **新建项目只选一个模型 Profile**（TK-298）：表单不再逐个选会话模型，所有会话绑定 Profile 的对应槽位（architect → plan，worker-1 → worker-high …），显示名自动生成；细则见 [model-profiles.md](model-profiles.md)。在已打开项目的窗口点「＋ 新项目」会新开窗口进入表单（TK-299）。
+- 可选 **合并前检查**（`mergeChecks`，D-81 / TK-421）：命令列表 + 分档，写进 reviewer / worker 提示词；在新项目表单与项目设置中编辑，没设置时 reviewer 回退读仓库 `CLAUDE.md`。细则见 [merge-checks.md](merge-checks.md)。
 - 可选 **项目级附加提示词**（`extraPrompts`）：按通用 / worker / 角色追加项目专属约定，优先于内置通用规则，但不能覆盖 git 纪律中的禁止项（TK-44）。
 - **禁止 EnterWorktree / ExitWorktree（TK-324）**：Claude Code 后台会话的系统提示要求改代码前先 `EnterWorktree` 隔离，但该工具固定在主仓库根目录（= reviewer 的集成目录）的 `.claude/worktrees/` 下建游离 worktree，会弄脏集成目录、卡住合并。所有 Flagship 拉起的会话（worker / architect / triage / reviewer / task-manager / Monitor）的 `--settings` 都带 `permissions.deny: ["EnterWorktree", "ExitWorktree"]`（实测 bypassPermissions 下 deny 生效，工具直接从会话工具列表移除，且与用户级 settings 取并集），公共提示词「git 纪律」同样明令禁止：Flagship 分配的 worktree 就是隔离。
 

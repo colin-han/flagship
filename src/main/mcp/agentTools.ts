@@ -128,12 +128,20 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
     if (!ctx.agentWrite) throw new Error('当前环境不支持 agent 写入类工具')
     return ctx.agentWrite
   }
+  // 合并前检查（TK-421）：形状在这里声明，细节（单行、条数、重名等）由 normalizeMergeChecks 校验
+  const mergeChecksParam = z.object({
+    commands: z.array(z.string()).min(1),
+    tiers: z.array(z.object({ name: z.string(), when: z.array(z.string()).min(1), commands: z.array(z.string()) })).optional(),
+    notes: z.string().optional()
+  })
+  const MERGE_CHECKS_DESC =
+    'R2：合并前检查，写进 reviewer / worker 提示词。commands = 默认档命令（按顺序，任一失败打回）；tiers = 分档（改动文件全部命中 when 里的 glob 时改用该档 commands，按顺序取第一个命中的；commands 为空 = 该档不跑检查）；notes = 补充说明。null = 清除（回退读仓库 CLAUDE.md）'
   const COMMON = '需用户在界面确认后由 app 执行（仅 architect）；立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。'
 
   server.registerTool(
     PROJECT_UPDATE_TOOL,
     {
-      description: `修改本项目设置（R1；含 worktreeSetup 时整个请求为 R2，因为它会执行任意命令）。${COMMON}只传要改的字段，null = 清除该设置，与当前值相同的忽略。`,
+      description: `修改本项目设置（R1；含 worktreeSetup 或 mergeChecks 时整个请求为 R2，因为它们会执行命令）。${COMMON}只传要改的字段，null = 清除该设置，与当前值相同的忽略。`,
       inputSchema: {
         name: z.string().optional(),
         goal: z.string().optional(),
@@ -144,6 +152,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         autoHibernate: z.object({ enabled: z.boolean().optional(), idleMin: z.number().int().positive().optional() }).nullable().optional(),
         modelProfile: z.string().nullable().optional(),
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).nullable().optional().describe('R2：新建 worktree 后执行的命令'),
+        mergeChecks: mergeChecksParam.nullable().optional().describe(MERGE_CHECKS_DESC),
         reason: reasonParam,
         project: projectParam
       }
@@ -211,6 +220,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         themeColor: z.string().optional(),
         modelProfile: z.string().optional(),
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).optional(),
+        mergeChecks: mergeChecksParam.optional().describe(MERGE_CHECKS_DESC),
         sessions: z.array(z.object({ role: z.string(), model: z.string(), cwd: z.enum(['repo', 'worktree', 'integration']), modelProvider: z.string() }).passthrough()).optional(),
         createMainBranchFrom: z.string().optional().describe('主工作分支不存在时从该分支创建'),
         reason: reasonParam

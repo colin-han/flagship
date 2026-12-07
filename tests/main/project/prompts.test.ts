@@ -14,6 +14,7 @@ import {
   initialPromptFor,
   MONITOR_NO_CHECK_PROMPT,
   promptFilePath,
+  promptVarsFor,
   promptVersionOf,
   readPromptVersion,
   renderPrompt,
@@ -136,6 +137,49 @@ describe('renderPrompt', () => {
     ]) {
       expect(out).toContain(tool)
     }
+  })
+})
+
+describe('合并前检查注入（TK-421 / D-81）', () => {
+  const mergeChecks = { commands: ['yarn lint', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: ['yarn lint'] }], notes: '改界面时跑 e2e' }
+
+  it('设置了 mergeChecks：reviewer 与 worker 出现命令、分档与说明，其余角色没有', () => {
+    const v = { ...vars, mergeChecks }
+    for (const role of ['reviewer', 'worker-1']) {
+      const out = renderPrompt(role, v)
+      expect(out, role).toContain('## 合并前检查（项目设置）')
+      expect(out, role).toContain('yarn lint\nyarn test')
+      expect(out, role).toContain('分档「docs-only」')
+      expect(out, role).toContain('`docs/**`')
+      expect(out, role).toContain('改界面时跑 e2e')
+      expect(out, role).not.toContain('**未声明**合并前检查')
+    }
+    expect(renderPrompt('reviewer', v)).toContain('以本节为准')
+    expect(renderPrompt('worker-1', v)).toContain('提交 `merge_request` 之前')
+    for (const role of ['triage', 'architect']) expect(renderPrompt(role, v), role).not.toContain('## 合并前检查（项目设置）')
+  })
+
+  it('没设置：reviewer 与 worker 出现回退说明', () => {
+    const reviewer = renderPrompt('reviewer', vars)
+    expect(reviewer).toContain('## 合并前检查（项目设置）')
+    expect(reviewer).toContain('**未声明**合并前检查')
+    expect(reviewer).toContain('只做合并、不跑检查')
+    expect(renderPrompt('worker-2', vars)).toContain('**未声明**合并前检查')
+  })
+
+  it('位于角色模板之后、本项目约定与 memory 之前；用户内容里的 {{ 被打散', () => {
+    const out = renderPrompt('reviewer', { ...vars, mergeChecks: { commands: ['echo {{x}}'] }, extraPrompts: { reviewer: '约定' } })
+    expect(out).not.toContain('{{')
+    const at = out.indexOf('## 合并前检查（项目设置）')
+    expect(at).toBeGreaterThan(out.indexOf('session_hello'))
+    expect(at).toBeLessThan(out.indexOf('\n## 本项目约定（优先于上文的通用规则）'))
+    expect(at).toBeLessThan(out.lastIndexOf('\n## 你的 memory\n'))
+  })
+
+  it('promptVarsFor 带上项目的 mergeChecks', () => {
+    const cfg = { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'main', goal: '', worktreeRoot: '/wt', sessions: [{ role: 'reviewer', model: 'm', cwd: 'integration' as const, modelProvider: 'claude-official' }], mergeChecks }
+    expect(promptVarsFor(cfg, { reviewer: 'demo-reviewer' }).mergeChecks).toEqual(mergeChecks)
+    expect(promptVarsFor({ ...cfg, mergeChecks: undefined }, { reviewer: 'demo-reviewer' })).not.toHaveProperty('mergeChecks')
   })
 })
 
