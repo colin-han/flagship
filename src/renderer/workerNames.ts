@@ -48,3 +48,10 @@ export function searchKeysOf(s: Pick<SessionConfig, 'workerId' | 'displayName'>)
   if (s.workerId === undefined) return []
   return [workerRef(s.workerId).toLowerCase(), ...(s.displayName ? [s.displayName.toLowerCase()] : [])]
 }
+
+/** 名字表 → 「会话名 / 内部角色名 → 显示名」（只含带显示名的会话，且排除 architect 等没有编号后缀的纯角色名）。 */
+export function displayNameMap(book: NameBook): Map<string, string> {
+  const m = new Map<string, string>()
+  for (const [k, l] of book) if (l.ref && /^.+-.+$/.test(k) && !/^(architect|reviewer|triage|task-manager)$/.test(k)) m.set(k, l.text)
+  return m
+}

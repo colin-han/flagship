@@ -281,6 +281,13 @@ describe('task-manager 调度静默（TK-139）', () => {
 })
 
 describe('任务停摆防护的提示词（TK-308）', () => {
+  it('common：对用户说话写显示名、不写编号；会话之间仍可用编号（TK-446）', () => {
+    const common = renderPrompt('worker-1', vars)
+    expect(common).toContain('对用户说话时写显示名，不写编号')
+    expect(common).toContain('会话之间、工具参数里仍可用编号')
+    expect(common).not.toContain('提到 worker / Monitor / scheduler 时写编号')
+  })
+
   it('worker / common：结束本轮前自查；architect：全局暂停改 blocked；task-manager：走查看闲置负责人', () => {
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('结束本轮前自查')

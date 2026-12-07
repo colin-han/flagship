@@ -42,6 +42,8 @@ import { USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import { migrateLegacyMonitorData } from '../migrations/monitorRename'
 import type { AppController } from '../appController'
+import { humanizeNames } from '../../shared/humanizeNames'
+import { workerRef } from '../../shared/workerIdentity'
 
 /** 项目内 worker / architect 的显示名（Monitor 与 scheduler 的显示名由各自服务提供）。 */
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
@@ -90,7 +92,19 @@ export class ContextFactory {
       const names = new Set(Object.values(sessionNamesOf(paths, ctx.cfg)))
       const c = classifyEvent(e, ctx.cfg.name, names)
       if (c) {
-        this.h.notifier.notify(cfg.slug, c)
+        // 系统通知面向用户：会话名 / 编号换成当前显示名（TK-446）
+        const roleNames = sessionNamesOf(paths, ctx.cfg)
+        const labels = new Map<string, string>()
+        const byRef = new Map<string, string>()
+        for (const s of ctx.cfg.sessions) {
+          if (s.workerId === undefined || !s.displayName) continue
+          byRef.set(workerRef(s.workerId), s.displayName)
+          labels.set(s.role, s.displayName)
+          const full = roleNames[s.role]
+          if (full) labels.set(full, s.displayName)
+        }
+        for (const k of ['architect', 'reviewer', 'triage', 'task-manager']) labels.delete(k)
+        this.h.notifier.notify(cfg.slug, { ...c, title: humanizeNames(c.title, labels, (id) => byRef.get(id)), body: humanizeNames(c.body, labels, (id) => byRef.get(id)) })
       } else if (e.kind === 'discussion_created' && e.ref && e.actor !== USER && e.actor !== APP_EVENT_ACTOR) {
         // 创建时是否 needs-user 事件里没有，查看板确认。
         board

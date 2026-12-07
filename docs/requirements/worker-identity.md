@@ -6,7 +6,7 @@
 
 | 概念 | 例子 | 说明 |
 |---|---|---|
-| 编号 `workerId` | `1`，对外写 `W-1` | 只有 architect（固定 `W-0`）与 worker 有；项目内自增，**删除后不复用**（`project.json` 的 `nextWorkerId` 记录下一个） |
+| 编号 `workerId` | `1`，会话之间 / 工具参数里写 `W-1`（对用户说话写显示名） | 只有 architect（固定 `W-0`）与 worker 有；项目内自增，**删除后不复用**（`project.json` 的 `nextWorkerId` 记录下一个） |
 | 显示名 `displayName` | `W-H-1`、`前端小王` | 创建时按规则生成一次，之后改槽位 / 模型都不自动变；可手动改名；项目内唯一（大小写不敏感） |
 | 内部角色名 `role` | `worker-1`、`w-5` | 决定会话名、worktree 目录、任务分支归属；**已有 worker 保持不变**，新 worker 为 `w-<编号>` |
 | 会话名 | `flagship-worker-1` | SendMessage 用；由 slug + 内部角色名生成 |
@@ -42,7 +42,7 @@ triage / reviewer / task-manager / Monitor 没有编号，继续用角色名。
 
 ## 引用与存储
 
-- **存储不改写**：任务的 `assignee` / `lastAssignee`、事件的 actor、成本记录等仍存会话名；对外输出时映射为 `W-n（显示名）`（输出层映射，避免改写历史数据、避免会话名与内部角色名两套口径）。历史自由文本不改写。
+- **存储不改写**：任务的 `assignee` / `lastAssignee`、事件的 actor、成本记录等仍存会话名；对外输出时映射为 `W-n（显示名）`（输出层映射，避免改写历史数据、避免会话名与内部角色名两套口径）。历史自由文本不改写存储，但**渲染时**把其中的会话名、内部角色名、`W-n` 换成当前显示名（`src/shared/humanizeNames.ts`：时间线事件摘要、任务详情进展记录、系统通知），改名后历史也按新名字显示。
 - MCP 输出：`agent_list`、`worker_list` 显示 `W-n（显示名）` + SendMessage 用的会话名；`task_list`、`task_get` 的负责人 / 创建人显示 `W-n（显示名）`，`task_get` 另附负责人会话名。
 - MCP 输入：`session_wake`、`session_restart`、`worker_set_disabled`、`session_slot_set`、`worker_rename` 的会话参数接受 `W-n`、显示名（大小写不敏感）、内部角色名、会话名。
 - 改名：MCP `worker_rename(worker, displayName)`（仅 architect / task-manager）；界面经 `updateSession(role, { displayName })`。改名写一条时间线事件，编号与会话名不变。
@@ -70,3 +70,10 @@ Monitor（改名自早期的监视型会话叫法，代码、存储、界面、M
 - 选中后输入框里插入文本标签 `@显示名 (编号)`（光标紧跟标签时退格整体删除）；**提交时序列化为 `@编号`**（`@W-1`、`@M-1`、`@S-2`），后端按编号解析收件人。用户手打 `@W-1` 同样识别。
 - 时间线 / 讨论 / 任务留言里渲染用户消息时，把 `@W-n` / `@M-n` / `@S-n` 显示成加粗的 `@显示名 (编号)`，显示名取当前值，改名后历史消息同步变化。
 - 成本面板「任务」页的 agent 筛选下拉显示 `显示名 (W-n)`。
+
+## 对用户说话统一用显示名（TK-446）
+
+用户的要求：向用户提起 worker 时用显示名，不用编号；其他对象（Monitor、scheduler、architect）一样。
+
+- **提示词**（`common.md`）：`message_to_user` / `question_to_user` / 讨论 / 任务留言 / 讨论主题里写显示名，不写 `W-n` / `M-n` / `S-n`，也不写内部会话名；显示名会变，写之前先查 `agent_list` / `worker_list`。任务、讨论、阶段仍写 `TK-n` / `D-n` / `P-n`。会话之间与工具参数里仍可用编号，SendMessage 用会话名。
+- **app 文案**：时间线事件摘要、任务详情进展记录、系统通知里出现的会话名 / 内部角色名 / `W-n`，渲染 / 发出时换成当前显示名；没有显示名的会话保持原样，`@W-n` 提及由 `decorateMentions` 处理。
