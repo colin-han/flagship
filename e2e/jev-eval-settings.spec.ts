@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, expandAdvancedSettings, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /** 设置页「实验：Jev 路由离线评测」（TK-432）：key 加密保存且不回显；非 flagship 项目 / 无项目时评测按钮禁用并说明原因。 */
@@ -22,6 +22,7 @@ test.afterAll(async () => {
 test('保存 Jev key 后只显示「已设置」，评测按钮受项目限制', async () => {
   const page = app.window
   await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('flagship:push:openSettings'))
+  await expandAdvancedSettings(page)
   await page.locator('.settings-nav-item', { hasText: '高级与诊断' }).click()
   const box = page.locator('[data-testid="jev-eval"]')
   await expect(box).toBeVisible()

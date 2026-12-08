@@ -42,7 +42,7 @@ test('左栏切换运行模式：写入 settings.json，设置页同步显示；
   await page.locator('.settings-nav-item', { hasText: '任务与巡检' }).click()
   const settingsSelect = page.locator('[data-testid="settings-run-mode"]')
   await expect(settingsSelect).toHaveValue('poor')
-  await expect(page.locator('[data-setting-id="runMode"]')).toContainText('H 只做 1 级')
+  await expect(page.locator('[data-testid="run-mode-table"] tr.current')).toHaveAttribute('data-mode', 'poor')
   await settingsSelect.selectOption('efficiency')
   await page.getByRole('button', { name: '保存表单设置' }).click()
   await expect(sidebarSwitch).toHaveValue('efficiency')

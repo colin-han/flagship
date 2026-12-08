@@ -747,6 +747,7 @@ export function Sidebar(): React.JSX.Element {
   const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
   const runModeNow = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
   const reportErrorNow = useStore((s) => s.reportError)
+  const openSettings = useStore((s) => s.openSettings)
   const projects = useStore((s) => s.projects)
   const collapsed = useStore((s) => s.panelsCollapsed.left)
   const currentSlug = useStore((s) => s.currentSlug)
@@ -953,6 +954,10 @@ export function Sidebar(): React.JSX.Element {
         <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
           成本面板
           <KbdHint keys={shortcutKeys('cost')} className="kbd-hint-inline" />
+        </button>
+        <button type="button" className="btn" onClick={() => openSettings()} title="打开全局设置（⌘,）：模型、运行模式、通知、更新等" data-testid="open-settings">
+          设置
+          <KbdHint keys={shortcutKeys('settings')} className="kbd-hint-inline" />
         </button>
         {/* 已打开项目的窗口：新开一个窗口直接进入新建项目表单（与 ⇧⌘N 相同），原窗口不变；空窗口仍在本窗口打开（TK-299） */}
         <button
