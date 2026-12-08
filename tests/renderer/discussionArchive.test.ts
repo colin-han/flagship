@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, FlagshipEvent } from '../../src/shared/types'
 import { groupTimeline } from '../../src/renderer/timelineGroups'
-import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions, nextQuestionId, isNextQuestionKey, prevQuestionId, isPrevQuestionKey } from '../../src/renderer/discussionArchive'
+import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions, nextQuestionId, isNextQuestionKey, prevQuestionId, isPrevQuestionKey, filterArchived, loadArchiveFilterFor, saveArchiveFilterFor } from '../../src/renderer/discussionArchive'
 
 const T0 = Date.parse('2026-02-01T10:00:00Z')
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -182,5 +182,38 @@ describe('快捷键 Cmd+Shift+↑', () => {
     expect(isPrevQuestionKey(k({ shiftKey: false }))).toBe(false)
     expect(isPrevQuestionKey(k({ key: 'ArrowDown' }))).toBe(false)
     expect(isPrevQuestionKey(k({ altKey: true }))).toBe(false)
+  })
+})
+
+
+describe('讨论分级的归档与筛选（D-98）', () => {
+  const quick = { ...disc('D-q', 'settled'), quick: true }
+  const doc = { ...disc('D-d', 'settled'), repoPath: 'docs/a.md' }
+  const plain = disc('D-p', 'settled')
+  const times = settledTimes([ev('D-q', 'settled', T0), ev('D-d', 'settled', T0), ev('D-p', 'settled', T0)])
+  it('确认类定论即归档；讨论 / 文档仍满 20 分钟才归档；未定论的确认不归档', () => {
+    expect(isArchived(quick, times, T0)).toBe(true)
+    expect(isArchived(plain, times, T0 + 1000)).toBe(false)
+    expect(isArchived(doc, times, T0 + ARCHIVE_AFTER_MS - 1)).toBe(false)
+    expect(isArchived(plain, times, T0 + ARCHIVE_AFTER_MS)).toBe(true)
+    expect(isArchived({ ...quick, status: 'needs-user' }, times, T0 + 1e9)).toBe(false)
+    expect(isArchived({ ...quick, pinned: true }, times, T0 + 1e9)).toBe(false)
+  })
+  it('筛选：默认只显示文档 + 讨论，确认收起；可选全部 / 单类', () => {
+    const all = [quick, doc, plain]
+    expect(filterArchived(all, undefined).map((d) => d.id)).toEqual(['D-d', 'D-p'])
+    expect(filterArchived(all, 'all')).toHaveLength(3)
+    expect(filterArchived(all, 'quick').map((d) => d.id)).toEqual(['D-q'])
+  })
+  it('筛选按项目记住；无效值与存储异常回到默认', () => {
+    const m = new Map<string, string>()
+    const st = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }
+    expect(loadArchiveFilterFor(st, 'a')).toBeUndefined()
+    saveArchiveFilterFor(st, 'a', 'quick')
+    expect(loadArchiveFilterFor(st, 'a')).toBe('quick')
+    expect(loadArchiveFilterFor(st, 'b')).toBeUndefined()
+    m.set('flagship.rightPanel.archiveKind:b', 'bogus')
+    expect(loadArchiveFilterFor(st, 'b')).toBeUndefined()
+    expect(loadArchiveFilterFor({ getItem: () => { throw new Error('x') } }, 'a')).toBeUndefined()
   })
 })

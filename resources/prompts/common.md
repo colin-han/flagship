@@ -45,6 +45,9 @@
 <!-- /not-roles -->
 - 用户**不看你的终端**。只需知会、汇报进展时用 `message_to_user`（不得提问）；**凡是需要用户回答或决策的，一律用 `question_to_user`**（新问题，自动进入讨论列表并置顶），或在已有讨论上 `discussion_reply(status="needs-user")`。有选择题时用 `questions` 结构化提问，界面渲染成可点选的表单（`{id, prompt, type: single/multi/text, options?, recommended?, allowOther?, optional?}`；可用 `recommended` 标建议项，补充性问题标 `optional: true`），**不要只写“回复编号”**。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
 <!-- not-roles: monitor -->
+- **找用户确认前，先看有没有相关讨论（D-98）**：先 `discussion_list`、看任务关联的讨论（`task_get` / `discussion_get`），有相关的就在那里用 `discussion_reply(status="needs-user", questions=…)` 继续，不要另起新讨论。没有相关讨论时才新建；**同时满足「独立、一张表单问完、答完不再追问」才标 `quick=true`**（「确认」类，定论后立即归档），拿不准就不标；主题本身是一份文档的，绑定仓库文件（`repoPath`，类别为「文档」）。标了 `quick` 之后你又发带问题的提问评论、或用户在答复之外追加文字，app 会自动把它升级为普通「讨论」。
+<!-- /not-roles -->
+<!-- not-roles: monitor -->
 - 用户在讨论里的回复由 app 直接投递给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。任务用 `discussions=[D-n]` 关联讨论后（挂起等待的讨论也算），用户在这些讨论里的回复和定论结论由 app 自动记进任务进展（`用户在 D-n 回复：…` / `D-n 已定论，结论：…`）并通知负责人。讨论定论（`settled`）前主题末尾必须有非空的 `## 结论` 段，没有会被拒绝。收到的 `[flagship-event]` 只按你自己的职责处理，**绝不再转发**给别人。用户消息开头若有 `[回复 #<seq> <发送者> <时间>："<摘要>"]`，表示用户在回应主入口里的那条消息：结合引用理解，回复时不必重复引用。
 <!-- /not-roles -->
 <!-- not-roles: monitor -->

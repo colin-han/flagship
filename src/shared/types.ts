@@ -121,6 +121,8 @@ export interface Discussion {
   topicFormat?: 'md' | 'html'
   /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
   pendingQuestions?: number
+  /** 「确认」类标记（D-98）：一次性、一张表单问完、答完不再追问；缺省 = false。类别（文档 / 确认 / 讨论）由绑定文件与它派生；agent 再次提问或用户追加文字时自动变回 false */
+  quick?: boolean
   /** 绑定的仓库文件（D-74）：相对仓库根目录；没有这个字段 = 不入库的普通讨论 */
   repoPath?: string
   /** 当前主题是未入库的草稿（D-74）：定论时由 app 写进文件并提交一次 */

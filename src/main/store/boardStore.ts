@@ -21,9 +21,10 @@ import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
 import { isAppActor } from '../../shared/actors'
 import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
-import { parseForm } from '../../shared/discussionForm'
+import { hasExtraText, parseForm } from '../../shared/discussionForm'
 import { normalizeDiscussionIds } from '../../shared/discussionLinks'
 import type { TopicSource } from '../../shared/discussionRepo'
+import { QUICK_UPGRADE_AGENT_NOTE, QUICK_UPGRADE_USER_NOTE } from '../../shared/discussionKind'
 import { pendingQuestionCount, questionComments } from '../../shared/discussionQuestions'
 import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
 import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
@@ -236,6 +237,8 @@ export class BoardStore {
     /** 初始状态（缺省按 needsUser）：迁移来的讨论直接是 settled */
     status?: DiscussionStatus
     pinned?: boolean
+    /** 「确认」类（D-98）：一次性确认；app 自己发起的确认一律 true */
+    quick?: boolean
   }): Promise<Discussion> {
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -251,6 +254,7 @@ export class BoardStore {
         subscribers: input.subscribers ?? (isAppActor(input.createdBy) ? [] : [input.createdBy]),
         linkedDocs: input.linkedDocs ?? [],
         ...(input.pinned ? { pinned: true } : {}),
+        ...(input.quick ? { quick: true } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${(input.entries ?? []).map((e) => `\n### ${formatMinute(new Date(e.at))} · ${e.author}\n\n${e.body.trimEnd()}\n`).join('')}${input.questionEntry ? `\n### ${formatMinute(new Date(now))} · ${input.createdBy}\n\n${input.questionEntry.trimEnd()}\n` : ''}`
@@ -316,6 +320,13 @@ export class BoardStore {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
       const now = new Date()
+      // 「确认」自动升级（D-98）：agent 第二次发带问题的提问评论，或用户在表单答复之外追加了文字 → quick 变回 false
+      let upgradeNote: string | undefined
+      if (doc.quick) {
+        if (author !== USER_AUTHOR && parseForm(body) !== null && questionComments(doc.body).length > 0) upgradeNote = QUICK_UPGRADE_AGENT_NOTE
+        else if (author === USER_AUTHOR && hasExtraText(body)) upgradeNote = QUICK_UPGRADE_USER_NOTE
+        if (upgradeNote) delete doc.quick
+      }
       const entry = `### ${formatMinute(now)} · ${author}\n\n${body.trimEnd()}\n`
       doc.body = `${doc.body.trimEnd()}\n\n${entry}`
       // 状态判定（D-73 §3.3，读状态与写入在同一把锁内，避免与 agent 的状态更新撞车）：
@@ -337,6 +348,7 @@ export class BoardStore {
         ref: id,
         text: `回复讨论 ${id}`
       })
+      if (upgradeNote) await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
       if (statusChanged) {
         await this.events.append({
           actor: author,
