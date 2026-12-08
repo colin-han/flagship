@@ -154,6 +154,12 @@ export class BoardStore {
    */
   beforeSettle?: (id: string, actor: string) => Promise<void>
 
+  /**
+   * 讨论被关闭（closed，D-95 / TK-469）之后调用：taskIds = 正在等这个讨论的挂起任务（已追加「D-n 已关闭」备注、不会自动解除）。
+   * 由它通知 architect 决定怎么处理；抛错不影响关闭本身。
+   */
+  onDiscussionClosed?: (info: { id: string; reason: string; actor: string; taskIds: string[] }) => Promise<void>
+
   constructor(
     projectDir: string,
     private readonly events: EventLog
@@ -255,10 +261,33 @@ export class BoardStore {
   }
 
   async replyDiscussion(...a: Parameters<BoardStore['replyDiscussionRaw']>): Promise<Discussion> {
+    const closing = a[3] === 'closed'
+    if (closing && a[2].trim() === '') throw new Error('关闭讨论必须填写原因（body）')
     if (a[3] === 'settled') await this.beforeSettle?.(a[0], a[1])
+    const wasClosed = closing ? (await this.getDiscussion(a[0])).status === 'closed' : false
     const d = await this.replyDiscussionRaw(...a)
+    if (closing && !wasClosed) await this.afterClosed(a[0], a[1], a[2].trim())
     await this.reconcileBlocked()
     return d
+  }
+
+  /** 讨论刚被关闭：给等它的挂起任务追加备注（不解除），再通知 architect。 */
+  private async afterClosed(id: string, actor: string, reason: string): Promise<void> {
+    const taskIds = await withLock(this.lockFile, async () => {
+      const ids: string[] = []
+      for (const t of await this.listTasks('blocked')) {
+        if (!t.blockedOn?.discussions?.includes(id)) continue
+        const { path, doc } = await this.readTask(t.id)
+        const now = new Date()
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${id} 已关闭（${reason}），任务仍保持挂起，请 architect 决定改条件、解除或取消\n`
+        doc.updatedAt = now.toISOString()
+        await this.saveTask(path, doc)
+        await this.events.append({ actor, kind: 'task_updated', ref: t.id, text: `任务 ${t.id} 等待的讨论 ${id} 已关闭` })
+        ids.push(t.id)
+      }
+      return ids
+    })
+    await this.onDiscussionClosed?.({ id, reason, actor, taskIds }).catch(() => undefined)
   }
 
   private async replyDiscussionRaw(
@@ -280,6 +309,8 @@ export class BoardStore {
       if (status === undefined && opts.answerIfNeedsUser && doc.status === 'needs-user' && pendingQuestionCount(questionComments(doc.body)) === 0) status = 'answered'
       // 绑定了仓库文件的讨论（D-74 §3.4）：已定论后用户又有新意见 → 重新打开（已回答，等订阅者处理）
       if (status === undefined && author === USER_AUTHOR && doc.status === 'settled' && doc.repoPath) status = 'answered'
+      // 已关闭（作废）的讨论用户又回复了 → 自动重新打开为已回答（TK-469）
+      if (status === undefined && author === USER_AUTHOR && doc.status === 'closed') status = 'answered'
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
@@ -443,6 +474,7 @@ export class BoardStore {
   }
 
   async setDiscussionStatus(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
+    if (status === 'closed') throw new Error('关闭讨论必须填写原因：请用 replyDiscussion(status="closed") 并在正文里写原因')
     if (status === 'settled') await this.beforeSettle?.(id, actor)
     const d = await this.setDiscussionStatusRaw(id, actor, status)
     await this.reconcileBlocked()

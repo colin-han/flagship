@@ -58,7 +58,7 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
             const done = st.doneDiscussions.includes(d)
             return (
               <div key={d} className={done ? 'wait-item wait-done' : 'wait-item'} data-testid={done ? 'wait-done' : 'wait-pending'}>
-                {done ? '✓' : '⏳'} 讨论 <span className="mono">{d}</span>{done ? '（已定论）' : ' 等待定论'}
+                {done ? '✓' : '⏳'} 讨论 <span className="mono">{d}</span>{done ? '（已定论）' : allDiscussions.find((x) => x.id === d)?.status === 'closed' ? '（已关闭，等待 architect 决定）' : ' 等待定论'}
               </div>
             )
           })}

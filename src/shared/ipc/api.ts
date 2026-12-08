@@ -100,7 +100,8 @@ export interface FlagshipApi {
   discussionMarkUnread(id: string): Promise<void>
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
-  setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
+  /** closed（作废）必须带 reason */
+  setDiscussionStatus(id: string, status: DiscussionStatus, reason?: string): Promise<void>
   /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   /** replyToSeq：回复主入口里的某条消息（TK-147），默认送给原消息发送者 */

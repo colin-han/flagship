@@ -157,7 +157,7 @@ function rejectLegacyLevel(args: { complexity?: unknown; clarity?: unknown; expe
   throw new Error(`参数 ${used.join(' / ')} 已废弃（D-40）：难度改用 level（1–5，1 最难）${used.includes('expedite') ? '；用户在等的任务直接把优先级定为 P0' : ''}`)
 }
 
-const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
+const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 /** 结构化题目（TK-223）：与 shared/discussionForm 的 FormQuestion 一致，细节校验（选项数、建议下标）在 validateQuestions 里。 */
 const formQuestions = z.array(
   z.object({
@@ -511,7 +511,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_reply',
     {
       description:
-        '回复讨论，可同时修改状态。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
+        '回复讨论，可同时修改状态。status="closed"（已关闭 / 作废）：议题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个讨论的挂起任务不会自动解除（app 给它们追加备注并通知 architect 决定）；之后传别的 status 可重新打开，用户在已关闭的讨论里回复会自动重新打开（answered）。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
       inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
     ({ id, body, status, questions, images }) =>

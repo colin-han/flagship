@@ -189,7 +189,15 @@ export class SessionIoService {
     await this.h.requireBound(windowId).board.setDiscussionPinned(id, USER, pinned)
   }
 
-  async setDiscussionStatus(windowId: WindowId, id: string, status: DiscussionStatus): Promise<void> {
-    await this.h.requireBound(windowId).board.setDiscussionStatus(id, USER, status)
+  /** 改讨论状态；closed（作废）必须带原因，作为一条留言写入（TK-469）。 */
+  async setDiscussionStatus(windowId: WindowId, id: string, status: DiscussionStatus, reason?: string): Promise<void> {
+    const board = this.h.requireBound(windowId).board
+    if (status === 'closed') {
+      const text = reason?.trim() ?? ''
+      if (text === '') throw new Error('关闭讨论必须填写原因')
+      await board.replyDiscussion(id, USER, `已关闭：${text}`, 'closed')
+      return
+    }
+    await board.setDiscussionStatus(id, USER, status)
   }
 }

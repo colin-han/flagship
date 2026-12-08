@@ -28,6 +28,10 @@ describe('定论时间', () => {
 describe('归档判定', () => {
   const times = settledTimes([ev('D-2', 'settled', T0)])
   const d = disc('D-2', 'settled')
+  it('已关闭（closed）立即归档，被 Pin 的除外（TK-469）', () => {
+    expect(isArchived(disc('D-5', 'closed'), new Map(), T0)).toBe(true)
+    expect(isArchived({ ...disc('D-5', 'closed'), pinned: true }, new Map(), T0)).toBe(false)
+  })
   it('D-1 与其他讨论一视同仁：已定论满 20 分钟归档，不足不归档，状态变回非定论后回到活跃区', () => {
     const d1Times = settledTimes([ev('D-1', 'settled', T0)])
     expect(isArchived(disc('D-1', 'settled'), d1Times, T0 + ARCHIVE_AFTER_MS - 1)).toBe(false)
