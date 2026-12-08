@@ -120,6 +120,8 @@ export const IPC = {
   getSystemLoad: 'flagship:getSystemLoad',
   getExecStats: 'flagship:getExecStats',
   jevEvalAvailability: 'flagship:jevEvalAvailability',
+  welcomeShouldShow: 'flagship:welcomeShouldShow',
+  welcomeDismiss: 'flagship:welcomeDismiss',
   jevEvalRun: 'flagship:jevEvalRun',
   jevEvalOpenReport: 'flagship:jevEvalOpenReport',
   jevEvalCancel: 'flagship:jevEvalCancel',
@@ -222,6 +224,7 @@ export const IPC_PUSH = {
   openRestartDialog: 'flagship:push:openRestartDialog',
   restartGate: 'flagship:push:restartGate',
   openSettings: 'flagship:push:openSettings',
+  showWelcome: 'flagship:push:showWelcome',
   toggleShortcuts: 'flagship:push:toggleShortcuts',
   toggleProjectSettings: 'flagship:push:toggleProjectSettings',
   /** ⌘P 全局搜索（TK-320）：主进程拦截按键后通知窗口打开搜索浮层 */

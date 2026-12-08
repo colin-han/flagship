@@ -49,7 +49,7 @@ export function CostChart({ model, costModel, cnyModel, tokenModel, metric, hidd
     setHover(idx >= 0 && idx < n ? idx : null)
   }
 
-  if (n === 0) return <div className="empty-hint">所选范围内没有成本数据</div>
+  if (n === 0) return <div className="empty-hint">所选范围内没有成本数据：会话开始运行、产生调用后才有数据；也可以换一个更大的时间范围。</div>
 
   const stackLines = visible.filter((l) => l.key !== 'total')
   return (

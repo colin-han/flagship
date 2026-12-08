@@ -957,7 +957,7 @@ export function Sidebar(): React.JSX.Element {
         {/* 已打开项目的窗口：新开一个窗口直接进入新建项目表单（与 ⇧⌘N 相同），原窗口不变；空窗口仍在本窗口打开（TK-299） */}
         <button
           type="button"
-          className="btn"
+          className="btn primary"
           title={currentSlug !== null ? '在新窗口中新建项目（⇧⌘N）' : '新建项目（⇧⌘N）'}
           onClick={() => (currentSlug !== null ? void window.flagship.openNewProjectWindow().catch(() => undefined) : openNewProject())}
         >
