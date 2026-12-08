@@ -22,11 +22,14 @@ volta run yarn typecheck
 volta run yarn test
 ```
 
-提交前请在任务分支上先自行跑过同样的检查。
+项目设置（「合并检查」）是检查命令的准则，reviewer 与 worker 都以它为准；与本节冲突时以项目设置为准，本节只在没有设置时生效。检查分两段：
 
-分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck，涉及代码才跑全量（含 test）。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
+- **轻量段**：每次合并都跑，即上面的四条命令（默认档）。分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck，涉及代码才跑全量（含 test）。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
+- **压力段**：`volta run yarn e2e`（Playwright + Electron，脚本自己会先 `yarn build`）。合并时不跑；只对标了 stressCheck 的任务，在合并后由 reviewer 空闲时补跑，失败另建修复任务，不打回、不回滚。
 
-涉及 `src/renderer/` 或 `src/preload/` 的任务，常规四项检查之后额外跑端到端冒烟测试 `volta run yarn e2e`（Playwright + Electron，约 15 秒，脚本自己会先 `yarn build`）。reviewer 合并前跑它，退出码非 0 即打回并附失败用例与截图路径；worker 提交合并前也要先跑并在进展记录附截图路径。只改文档 / 提示词 / 后端的任务不跑 e2e。
+提交前请在任务分支上先自行跑轻量段（按上面的分档）。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量压力段。
+
+以下 e2e 运行细节对压力段的全量与单个 spec 同样适用：
 
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
 - **不弹 macOS 系统对话框（TK-307）**：e2e 启动 Electron 时一律带 `NO_WINDOW_RESTORE_ARGS`（`-ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO`，只进该进程的 NSUserDefaults 参数域，不改用户全局 defaults），避免进程被强杀后下次启动 `Electron.app` 弹出“The last time you opened Electron, it unexpectedly quit while reopening windows…”；`closeApp` / 启动失败清理先 `app.exit(0)`，再 SIGTERM，仍不退出才 SIGKILL（`e2e/helpers/app.ts` 的 `terminateProcess`）。新增直接启动 Electron 的 e2e 辅助（如 `mobileHost.cjs`）也必须带这组参数。
@@ -86,6 +89,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 ## 约定
 
 - Node 包管理统一用 `volta run yarn`。
+- 渲染层样式按领域放在 `src/renderer/styles/NN-<领域>.css`，入口 `src/renderer/styles.css` 只保留有序的 `@import`（层叠顺序 = 导入顺序，不要调整已有顺序）：新功能的样式写进对应领域的文件，没有合适的领域就新建一个文件并追加到入口末尾，不要往入口里直接写规则（避免并行任务在同一个文件上冲突）。
 - TypeScript 不使用 `any`；每次改代码后跑 `volta run yarn lint`，errors 必须为 0（warnings 可暂留，`yarn lint:fix` 可自动修复）。
 - 禁止 `--no-verify` 提交；禁止 `git add -f` 强制添加被 .gitignore 忽略的文件。
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。

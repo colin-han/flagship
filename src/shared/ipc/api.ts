@@ -376,6 +376,9 @@ export interface FlagshipApi {
   getExecStats(reset?: boolean): Promise<ExecStatsView>
   /** Jev 路由离线评测（D-88）：当前项目是否可评测 / 运行（返回报告路径与摘要）/ 取消；进度经 onJevEvalProgress 推送 */
   jevEvalAvailability(): Promise<JevEvalAvailability>
+  /** 首次启动欢迎页（TK-453）：是否该显示（没有「已看过」标记且还没有项目）；看完 / 跳过后写标记 */
+  welcomeShouldShow(): Promise<boolean>
+  welcomeDismiss(): Promise<void>
   jevEvalRun(opts: JevEvalRunOptions): Promise<JevEvalResult>
   jevEvalOpenReport(file: string): Promise<void>
   jevEvalCancel(): Promise<void>
@@ -392,6 +395,10 @@ export interface FlagshipApi {
   onStopping(cb: (stopping: boolean) => void): Unsubscribe
   /** 应用菜单“设置…”（Cmd+,）触发 */
   onOpenSettings(cb: () => void): Unsubscribe
+  /** 帮助菜单「欢迎指南」：重新打开欢迎页（TK-453） */
+  onShowWelcome(cb: () => void): Unsubscribe
+  /** 应用菜单「帮助 → 帮助面板」：在详情面板打开帮助（TK-458） */
+  onShowHelp(cb: () => void): Unsubscribe
   /** 菜单 / 按键 ⌘/：显示 / 关闭快捷键列表 */
   onToggleShortcuts(cb: () => void): Unsubscribe
   /** ⌘. / 菜单「项目设置…」：打开 / 关闭本窗口项目的设置（TK-392） */

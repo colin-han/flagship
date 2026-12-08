@@ -1,4 +1,4 @@
-import { _electron, expect, type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
+import { _electron, expect, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { join } from 'node:path'
 import { disposeE2eEnv, makeE2eEnv, type E2eEnv } from './env'
 
@@ -102,6 +102,15 @@ export async function createProjectViaUi(page: Page, opts: { name: string; repoP
   await fillNewProjectInWindow(page, opts)
 }
 
+/** 新建项目表单的「高级选项」默认折叠（新人引导 T4）：需要操作其中字段的用例先调用它展开。 */
+export async function openNewProjectAdvanced(form: Locator): Promise<void> {
+  const details = form.getByTestId('new-project-advanced')
+  if ((await details.getAttribute('open')) === null) {
+    await details.locator('summary').first().click()
+  }
+  await expect(details).toHaveAttribute('open', '')
+}
+
 /**
  * 在已打开的新建项目表单里填写并创建，等主入口输入框出现（窗口就绪）。
  * 表单所在窗口可以是新开的窗口（左栏「＋ 新项目」，TK-299）。
@@ -140,4 +149,10 @@ export async function attachFailureScreenshots(app: AppInstance, testInfo: TestI
       // 截图本身失败不掩盖用例的真实失败原因
     }
   }
+}
+
+/** 设置页：展开左侧导航的「高级」分组（默认折叠，TK-456）；已展开则不动。 */
+export async function expandAdvancedSettings(page: Page): Promise<void> {
+  const toggle = page.locator('[data-testid="settings-advanced-toggle"]')
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
 }

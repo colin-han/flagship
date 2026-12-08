@@ -174,7 +174,7 @@ export function RepoBindingBar({ d, compareOpen, onToggleCompare, banner }: { d:
         ) : banner ? (
           <PendingButton banner={banner} />
         ) : (
-          <span className="topic-spacer" />
+          <span className="hint repo-bind-hint" data-testid="repo-bind-hint">把讨论主题与仓库里的 md 文件同步</span>
         )}
         <button ref={menuBtn} type="button" className="btn small" data-testid="repo-menu-btn" aria-haspopup="menu" disabled={busy} onClick={openMenu}>
           {bound ? '文档 ▾' : '绑定仓库文件…'}

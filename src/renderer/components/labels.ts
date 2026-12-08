@@ -8,9 +8,9 @@ export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
 }
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
-  todo: '待认领',
+  todo: '待派单',
   in_progress: '执行中',
-  review: '待审查',
+  review: '待合并',
   rejected: '已打回',
   blocked: '挂起',
   merged: '已合并',
@@ -55,12 +55,21 @@ export const PHASE_REF_RE = /^P-\d+$/
 /** 是 Roadmap 面板的引用（roadmap 或具体阶段 P-n）。 */
 export const isRoadmapRef = (ref: string | null | undefined): boolean => ref === ROADMAP_REF || (ref != null && PHASE_REF_RE.test(ref))
 
-export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'monitor' | 'session' | 'git' | 'roadmap' | 'unknown'
+/** 帮助面板的引用（TK-458）：`help` 或 `help:<锚点>`（锚点见 glossary.ts / helpContent.ts，定位到面板里对应的条目）。 */
+export const HELP_REF = 'help'
+export const HELP_REF_PREFIX = 'help:'
+export const helpRef = (anchor?: string): string => (anchor ? `${HELP_REF_PREFIX}${anchor}` : HELP_REF)
+export const isHelpRef = (ref: string | null | undefined): boolean => ref === HELP_REF || (ref != null && ref.startsWith(HELP_REF_PREFIX))
+/** 帮助引用 → 锚点（没有锚点返回 undefined）。 */
+export const helpAnchorOf = (ref: string): string | undefined => (ref.startsWith(HELP_REF_PREFIX) ? ref.slice(HELP_REF_PREFIX.length) || undefined : undefined)
+
+export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'monitor' | 'session' | 'git' | 'roadmap' | 'help' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
   if (ref.startsWith('git:')) return 'git'
   if (isRoadmapRef(ref)) return 'roadmap'
+  if (isHelpRef(ref)) return 'help'
   if (ref.startsWith(MONITOR_REF_PREFIX) || ref === NEW_MONITOR_REF) return 'monitor'
   if (TASK_RE.test(ref)) return 'task'
   if (DISCUSSION_RE.test(ref)) return 'discussion'

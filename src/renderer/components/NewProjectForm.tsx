@@ -6,7 +6,7 @@ import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
 import { PreflightPanel } from './PreflightPanel'
 import { MergeChecksEditor } from './MergeChecksEditor'
-import { EMPTY_MERGE_CHECKS_FORM } from '../mergeChecksLogic'
+import { EMPTY_MERGE_CHECKS_FORM, mergeChecksOfForm } from '../mergeChecksLogic'
 import type { PreflightItem } from '@shared/projectPreflight'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { USE_DEFAULT } from '@shared/modelProfiles'
@@ -41,12 +41,15 @@ export function NewProjectForm(): React.JSX.Element {
   const profile = profileChoiceOf(form.modelProfile ?? '', modelProfileNames, defaultProfile)
   const formValues: NewProjectFormValues = { ...form, modelProfile: profile }
   const [slugTouched, setSlugTouched] = useState(false)
+  // 标识默认只读（由名称生成），点「修改」才能编辑（新人引导 T4）
+  const [slugEditing, setSlugEditing] = useState(false)
   const [rootTouched, setRootTouched] = useState(false)
   const [preview, setPreview] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmBranch, setConfirmBranch] = useState<string | null>(null)
   const [preflight, setPreflight] = useState<PreflightItem[] | null>(null)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const rootSeq = useRef(0)
   // 填了内容还没创建，或正在创建：新版本安装后的自动重启会等待。
   const dirty = submitting || [form.name, form.slug, form.repoPath, form.goal].some((v) => v.trim() !== '')
@@ -95,6 +98,10 @@ export function NewProjectForm(): React.JSX.Element {
   const slugEmpty = form.name.trim() !== '' && form.slug === ''
   const reason = defaults.length === 0 ? '正在加载默认会话配置…' : (missingReason(formValues) ?? preflightBlockReason(preflight))
   const ready = reason === null
+  // 高级区有字段错误时自动展开，免得「创建」不可用的原因藏在折叠里。
+  // worktree 根目录只在用户手动清空后才算错误：初始为空是异步计算默认值的过渡态，不应展开。
+  const mergeChecksInvalid = form.mergeChecks ? !mergeChecksOfForm(form.mergeChecks).ok : false
+  const advancedHasError = slugInvalid || slugEmpty || (rootTouched && form.worktreeRoot.trim() === '') || profile === '' || mergeChecksInvalid
 
   const run = async (createBranch: boolean): Promise<void> => {
     if (!ready || submitting) return
@@ -130,22 +137,6 @@ export function NewProjectForm(): React.JSX.Element {
         <input autoFocus value={form.name} onChange={(e) => setName(e.target.value)} disabled={submitting} placeholder="例如 Flagship" />
       </label>
       <label>
-        <span>标识（slug）</span>
-        <input
-          value={form.slug}
-          onChange={(e) => {
-            setSlugTouched(true)
-            patch({ slug: e.target.value })
-          }}
-          disabled={submitting}
-          aria-invalid={slugInvalid}
-        />
-        {slugEmpty && (
-          <em className="field-error">名称无法自动生成标识，请手动填写 slug（小写字母开头，仅含 a-z 0-9 -）</em>
-        )}
-        {slugInvalid && <em className="field-error">需以小写字母开头，仅含小写字母、数字、连字符，长度 2-31</em>}
-      </label>
-      <label>
         <span>仓库路径</span>
         <div className="row">
           <input value={form.repoPath} onChange={(e) => setRepoPath(e.target.value)} disabled={submitting} placeholder="/path/to/repo" />
@@ -157,72 +148,13 @@ export function NewProjectForm(): React.JSX.Element {
       <label>
         <span>主工作分支</span>
         <input value={form.mainBranch} onChange={(e) => patch({ mainBranch: e.target.value })} disabled={submitting} />
+        <em className="hint">团队的改动都合并到这个分支；同一仓库的多个项目可以各用一个。</em>
       </label>
       {/* 用 formValues：带默认选中的模型 Profile（没手动选过时 form.modelProfile 是空串，预检会按未引用 Profile 回退到 claude-official） */}
       <PreflightPanel form={formValues} disabled={submitting} onItems={setPreflight} onPickMainBranch={(mainBranch) => patch({ mainBranch })} />
-      <label>
-        <span>发布分支（选填）</span>
-        <ReleaseBranchSelect repoPath={form.repoPath} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />
-        <em className="hint">自动更新与发布脚本以它为准；Git 状态段显示主工作分支与它的差异。留空表示与主工作分支相同。</em>
-      </label>
-      <label>
-        <span>模型 Profile</span>
-        <select value={profile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={submitting || modelProfileNames.length === 0} data-testid="new-project-model-profile">
-          <option value={USE_DEFAULT} disabled={!defaultProfileOk}>
-            {defaultProfileOptionText(defaultProfile)}
-          </option>
-          {staticProfileNames.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-          {smartProfileNames.map((n) => (
-            <option key={n} value={n}>
-              {n}（智能）
-            </option>
-          ))}
-        </select>
-        {modelProfileNames.length === 0 ? (
-          <em className="hint" data-testid="new-project-no-profile">还没有模型 Profile：请先在设置页的「模型」页创建，才能新建项目。</em>
-        ) : (
-          <em className="hint">所有会话自动绑定该 Profile 的对应槽位（architect → plan，triage / task-manager → triage，reviewer → reviewer，worker 按 H / M / L 档）；想单独改某个会话的模型，建好后到会话设置里改。</em>
-        )}
-      </label>
-      <div className="field">
-        <span className="field-head">项目图标（选填）</span>
-        <IconPicker slug={form.slug} name={form.name} repoPath={form.repoPath} value={form.icon} onChange={(icon) => patch({ icon })} disabled={submitting} />
-        <em className="hint">不选则用名称首字母和按标识生成的底色自动生成，不同项目默认就能区分。</em>
-      </div>
-      <label>
-        <span>Worktree 根目录</span>
-        <input
-          value={form.worktreeRoot}
-          onChange={(e) => {
-            setRootTouched(true)
-            rootSeq.current++
-            patch({ worktreeRoot: e.target.value })
-          }}
-          disabled={submitting}
-        />
-      </label>
-      <label>
-        <span>worktree 初始化命令（选填）</span>
-        <input
-          value={form.worktreeSetup ?? ''}
-          onChange={(e) => patch({ worktreeSetup: e.target.value })}
-          disabled={submitting}
-          placeholder="例如 ./scripts/bootstrap.sh"
-        />
-        <em className="hint">每个新建的 worktree 创建后，用 bash -lc 在该目录执行一次（相对仓库根目录或绝对路径）；失败不阻止会话启动，可在会话详情中重跑。</em>
-      </label>
-      <details className="field merge-checks-step" data-testid="new-project-merge-checks">
-        <summary className="field-head">合并前检查（选填，可跳过）</summary>
-        <em className="hint">reviewer 合并任务分支前按这些命令检查，任一失败即打回；worker 提交合并前也会先跑。不填则 reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」，没有就只合并不检查。建好后可在项目设置里修改。</em>
-        <MergeChecksEditor value={form.mergeChecks ?? EMPTY_MERGE_CHECKS_FORM} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={submitting} />
-      </details>
       <div className="field">
         <span className="field-head">
-          项目目标（Markdown）
+          项目目标（选填，Markdown）
           <button type="button" className="btn small" onClick={() => setPreview((p) => !p)}>
             {preview ? '编辑' : '预览'}
           </button>
@@ -233,6 +165,102 @@ export function NewProjectForm(): React.JSX.Element {
           <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={submitting} data-testid="new-project-goal" />
         )}
       </div>
+      <details
+        className="field advanced-step"
+        data-testid="new-project-advanced"
+        open={advancedOpen || advancedHasError}
+        onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+      >
+        <summary className="field-head">高级选项（选填，默认值即可）</summary>
+        <label>
+          <span>标识（slug）</span>
+          <div className="row">
+            <input
+              value={form.slug}
+              readOnly={!slugEditing}
+              onChange={(e) => {
+                setSlugTouched(true)
+                patch({ slug: e.target.value })
+              }}
+              disabled={submitting}
+              aria-invalid={slugInvalid}
+            />
+            <button type="button" className="btn" onClick={() => setSlugEditing(true)} disabled={submitting || slugEditing}>
+              修改
+            </button>
+          </div>
+          <em className="hint">由名称自动生成，一般不需要改。</em>
+          {slugEmpty && (
+            <em className="field-error">名称无法自动生成标识，请点「修改」手动填写 slug（小写字母开头，仅含 a-z 0-9 -）</em>
+          )}
+          {slugInvalid && <em className="field-error">需以小写字母开头，仅含小写字母、数字、连字符，长度 2-31</em>}
+        </label>
+        <label>
+          <span>发布分支（选填）</span>
+          <ReleaseBranchSelect repoPath={form.repoPath} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />
+          <em className="hint">自动更新与发布脚本以它为准；Git 状态段显示主工作分支与它的差异。留空表示与主工作分支相同。</em>
+        </label>
+        <label>
+          <span>模型 Profile</span>
+          <select value={profile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={submitting || modelProfileNames.length === 0} data-testid="new-project-model-profile">
+            <option value={USE_DEFAULT} disabled={!defaultProfileOk}>
+              {defaultProfileOptionText(defaultProfile)}
+            </option>
+            {staticProfileNames.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+            {smartProfileNames.map((n) => (
+              <option key={n} value={n}>
+                {n}（智能）
+              </option>
+            ))}
+          </select>
+          {modelProfileNames.length === 0 ? (
+            <em className="hint" data-testid="new-project-no-profile">还没有模型 Profile：请先在设置页的「模型」页创建，才能新建项目。</em>
+          ) : (
+            <em
+              className="hint"
+              title="所有会话自动绑定该 Profile 的对应槽位：architect → plan，triage / task-manager → triage，reviewer → reviewer，worker 按 H / M / L 档。建好后想单独改某个会话的模型，到会话设置里改。"
+            >
+              决定每个角色用哪个模型，保持默认即可。
+            </em>
+          )}
+        </label>
+        <div className="field">
+          <span className="field-head">项目图标（选填）</span>
+          <IconPicker slug={form.slug} name={form.name} repoPath={form.repoPath} value={form.icon} onChange={(icon) => patch({ icon })} disabled={submitting} />
+          <em className="hint">不选则用名称首字母和按标识生成的底色自动生成，不同项目默认就能区分。</em>
+        </div>
+        <label>
+          <span>Worktree 根目录</span>
+          <input
+            value={form.worktreeRoot}
+            onChange={(e) => {
+              setRootTouched(true)
+              rootSeq.current++
+              patch({ worktreeRoot: e.target.value })
+            }}
+            disabled={submitting}
+          />
+        </label>
+        <label>
+          <span>worktree 初始化命令（选填）</span>
+          <input
+            value={form.worktreeSetup ?? ''}
+            onChange={(e) => patch({ worktreeSetup: e.target.value })}
+            disabled={submitting}
+            placeholder="例如 ./scripts/bootstrap.sh"
+          />
+          <em className="hint">每个新建的 worktree 创建后，用 bash -lc 在该目录执行一次（相对仓库根目录或绝对路径）；失败不阻止会话启动，可在会话详情中重跑。</em>
+        </label>
+        <details className="field merge-checks-step" data-testid="new-project-merge-checks">
+          <summary className="field-head">合并前检查（选填，可跳过）</summary>
+          <em className="hint">reviewer 合并任务分支前按这些命令检查，任一失败即打回；worker 提交合并前也会先跑。不填则 reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」，没有就只合并不检查。建好后可在项目设置里修改。</em>
+          <MergeChecksEditor value={form.mergeChecks ?? EMPTY_MERGE_CHECKS_FORM} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={submitting} />
+        </details>
+      </details>
       {confirmBranch && (
         <div className="form-error" role="alertdialog">
           <p>

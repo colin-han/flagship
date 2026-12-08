@@ -16,6 +16,7 @@ import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub } from './session/ptyHub'
 import { Notifier } from './notifier'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings } from './settings'
+import { markWelcomeSeen, shouldShowWelcome } from './welcome'
 import { probeLocalMcp } from './controller/mcpProbe'
 import { buildAgentWriteDeps, type AgentWriteDeps } from './controller/agentControlOps'
 import { SecretVault } from './agentControl/miscTools'
@@ -935,6 +936,13 @@ export class AppController {
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
   switchProject(...a: Parameters<ProjectLifecycleService['switchProject']>): ReturnType<ProjectLifecycleService['switchProject']> { return this.lifecycle.switchProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }
+  /** 首次启动欢迎页（TK-453）：没有「已看过」标记且还没有项目才显示 */
+  async welcomeShouldShow(): Promise<boolean> {
+    return shouldShowWelcome(this.deps.paths.dataDir, (await this.store.list()).length)
+  }
+  welcomeDismiss(): Promise<void> {
+    return markWelcomeSeen(this.deps.paths.dataDir)
+  }
   get remote(): RemoteOps['service'] { return this.remoteOps.service }
   getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
   overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }

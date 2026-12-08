@@ -7,6 +7,7 @@ import { useRestartBlocker } from '../useRestartBlocker'
 import { CUSTOM_MODEL, MODEL_PRESETS, resolveModel, sessionConfigOf, sessionDetailSections } from '../workerForm'
 import { diffPreview, formatVersion, parseThrottle, tasksByBatch, monitorState, MONITOR_INSTRUCTIONS_EXAMPLE, MONITOR_SCRIPT_EXAMPLE, type ThrottleInput } from '../monitorLogic'
 import { Markdown } from './Markdown'
+import { RefText } from './RefText'
 import { monitorRef } from './labels'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { CreatedTasksSection } from './CreatedTasksSection'
@@ -366,7 +367,7 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
                         <button type="button" className="link-btn" aria-expanded={openBatch === b.n} onClick={() => setOpenBatch(openBatch === b.n ? null : b.n)}>
                           {openBatch === b.n ? '收起' : '内容'}
                         </button>
-                        {openBatch === b.n ? <pre className="monitor-stderr">{b.text}</pre> : null}
+                        {openBatch === b.n ? <pre className="monitor-stderr"><RefText text={b.text} /></pre> : null}
                       </td>
                       <td>{batchTasks.get(b.n) ? <TaskChips ids={batchTasks.get(b.n) as string[]} /> : <span className="sch-dim">—</span>}</td>
                     </tr>

@@ -34,6 +34,7 @@ interface MergeChecks {
   - 压力段的命令同样最多 20 条、每条 ≤500 字符；空的压力段会被省略；
   - 不允许出现未知字段；空的 `tiers` 和空白的 `notes` 会被省略。
 - **没设置**（字段缺省）：提示词里给回退说明（见 §3）。
+- **flagship 项目当前配置**（2026-12-08 起，存于项目设置、不在仓库里）：默认档为 install / lint / typecheck / test；文档档（`docs/**`、`**/*.md`、`resources/prompts/**`）只跑前三项；压力段为 `volta run yarn e2e`，只对标了 stressCheck 的任务在合并后补跑。
 
 ## 3. 注入提示词
 

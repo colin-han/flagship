@@ -83,7 +83,7 @@ describe('taskChipOf', () => {
     )
     expect(chip?.text).toBe('TK-1 +2')
     expect(chip?.taskId).toBe('TK-1')
-    expect(chip?.title.split('\n')).toEqual(['TK-1 执行中 · 甲', 'TK-3 已打回 · 丙', 'TK-2 待审查 · 乙'])
+    expect(chip?.title.split('\n')).toEqual(['TK-1 执行中 · 甲', 'TK-3 已打回 · 丙', 'TK-2 待合并 · 乙'])
   })
 
   it('执行中的任务：负责人忙碌时普通色', () => {

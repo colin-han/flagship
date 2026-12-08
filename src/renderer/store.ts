@@ -16,10 +16,11 @@ import { escFocusTarget, reduceIntervention, terminalFocusRef, type Intervention
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { loadSeen, saveSeen, seenKey } from './commentLogic'
 import { applyStartupIntent } from './newProjectLogic'
+import { helpRef } from './components/labels'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 import { terminalRef, type SearchTab } from '@shared/search'
-import { DRAWER_PINNED_KEY, detailPinTarget, isFocusInDrawer, loadDrawerPinned } from './drawerLogic'
+import { DRAWER_PINNED_KEY, EMPTY_DETAIL_NAV, detailPinTarget, isFocusInDrawer, loadDrawerPinned, pushDetailNav, stepDetailNav, type DetailNav } from './drawerLogic'
 import { applyLayoutShortcut, loadPanelsCollapsed, savePanelsCollapsed, type LayoutShortcut, type PanelsCollapsed } from './layoutLogic'
 
 /** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
@@ -58,6 +59,8 @@ interface UiState {
   selected: Selected
   /** 详情抽屉当前展示的引用：讨论 `D-n`、任务 `TK-n`、Worker `session:<会话名>`。 */
   detailRef: string | null
+  /** 详情面板的浏览历史（TK-459）：stack 为依次打开的对象，index 指向当前；restore = 本次是后退 / 前进到达（恢复滚动位置） */
+  detailNav: DetailNav
   /** 详情面板钉住（分屏模式，TK-341）：钉住后面板与中栏左右并排，不因点击面板外收起；持久化，重启后恢复 */
   detailPinned: boolean
   /** 快捷键请求的聚焦（TK-154）：'main' 为主入口输入框，否则为详情引用（聚焦其回复 / 留言框）；输入框聚焦后清除。 */
@@ -65,6 +68,11 @@ interface UiState {
   /** 快捷键列表弹层是否打开（TK-170） */
   shortcutsOpen: boolean
   closeShortcuts(): void
+  /** 首次启动欢迎页（TK-453）：首次启动自动打开，帮助菜单「欢迎指南」可重新打开；关闭时写「已看过」标记 */
+  welcomeOpen: boolean
+  closeWelcome(): void
+  /** 在详情面板打开帮助（TK-458）；anchor = 定位到的条目锚点 */
+  openHelp(anchor?: string): void
   /** ⌘P 全局搜索浮层（TK-320）：null 为关闭，否则为打开时预选的页签；seq 每次打开 +1（已打开时再按 ⌘P 重新聚焦） */
   search: { tab: SearchTab; seq: number } | null
   openSearch(tab?: SearchTab): void
@@ -149,6 +157,8 @@ interface UiState {
   switchProject(slug: string): Promise<void>
   select(selected: Selected): void
   openDetail(ref: string): void
+  /** 详情面板后退 / 前进一步（不能走时什么也不做） */
+  detailGo(dir: 'back' | 'forward'): void
   closeDetail(): void
   setDetailPinned(on: boolean): void
   /** 切换当前详情面板的 Pin（讨论 / 文档，TK-354）；没有 Pin 功能时返回 false、什么也不做。 */
@@ -285,12 +295,21 @@ export const useStore = create<UiState>((set, get) => {
     boardRev: 0,
     selected: 'main',
     detailRef: null,
+    detailNav: EMPTY_DETAIL_NAV,
     panelsCollapsed: loadPanelsCollapsed({ getItem: (k) => localStorage.getItem(k) }),
     detailPinned: loadDrawerPinned({ getItem: (k) => localStorage.getItem(k) }), // 无 localStorage（单测环境 / 存储被禁）时 loadDrawerPinned 内部捕获并按未钉住处理
     focusRequest: null,
     shortcutsOpen: false,
     closeShortcuts() {
       set({ shortcutsOpen: false })
+    },
+    welcomeOpen: false,
+    openHelp(anchor) {
+      get().openDetail(helpRef(anchor))
+    },
+    closeWelcome() {
+      set({ welcomeOpen: false })
+      void window.flagship.welcomeDismiss().catch(() => undefined)
     },
     search: null,
     openSearch(tab = 'all') {
@@ -420,6 +439,11 @@ export const useStore = create<UiState>((set, get) => {
 
     init() {
       const api = window.flagship
+      // 首次启动（没有「已看过」标记且还没有项目）显示欢迎页；老用户升级后不会弹
+      void api
+        .welcomeShouldShow()
+        .then((show) => show && set({ welcomeOpen: true }))
+        .catch(() => undefined)
       /** 本窗口的项目变化（含启动恢复、创建项目、切换项目）：换项目则重置视图并重新载入。 */
       const applyProject = (project: ProjectConfig): void => {
         const changed = get().currentSlug !== project.slug
@@ -428,7 +452,7 @@ export const useStore = create<UiState>((set, get) => {
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, detailNav: EMPTY_DETAIL_NAV, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
           get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
@@ -444,7 +468,7 @@ export const useStore = create<UiState>((set, get) => {
       const applyClosed = (slug: string): void => {
         if (get().currentSlug !== slug) return
         persistDrawerPinned(false)
-        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
+        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, detailNav: EMPTY_DETAIL_NAV, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
       }
       // 窗口（重新）加载：主进程按窗口记录的干预状态不持久化，这里先复位。
       api.setIntervention(null).catch(() => undefined)
@@ -485,6 +509,8 @@ export const useStore = create<UiState>((set, get) => {
         api.onDispatchWaits(({ slug, waits }) => set((s) => ({ dispatchWaits: { ...s.dispatchWaits, [slug]: waits } }))),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
+        api.onShowHelp(() => get().openHelp()),
+        api.onShowWelcome(() => set({ welcomeOpen: true, shortcutsOpen: false })),
         // ⌘.：打开 / 关闭当前项目的设置；没有打开项目（项目选择页 / 新建项目页）或全局设置开着时不生效（TK-392）
         api.onToggleProjectSettings(() => {
           const st = get()
@@ -625,13 +651,19 @@ export const useStore = create<UiState>((set, get) => {
       if (selected !== 'main') recordRecent(terminalRef(selected))
     },
     openDetail(ref) {
-      set({ detailRef: ref })
+      set((s) => ({ detailRef: ref, detailNav: pushDetailNav(s.detailNav, s.detailRef, ref) }))
       if (RECENT_REF_RE.test(ref)) recordRecent(ref)
     },
     // 所有关闭详情面板的路径都走这里：关闭即取消钉住（TK-363），下次打开是浮动的
     closeDetail() {
       get().setDetailPinned(false)
-      set({ detailRef: null })
+      set({ detailRef: null, detailNav: EMPTY_DETAIL_NAV })
+    },
+    detailGo(dir) {
+      const s = get()
+      const next = stepDetailNav(s.detailNav, dir)
+      if (next === null) return
+      set({ detailNav: next, detailRef: next.stack[next.index] })
     },
     toggleDetailPin() {
       const s = get()

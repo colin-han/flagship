@@ -22,6 +22,9 @@ export interface MenuHandlers {
   onRestart: () => void
   onRestartSessions: () => void
   onShowShortcuts: () => void
+  /** 帮助 → 欢迎指南：重新打开欢迎页（TK-453） */
+  onShowWelcome: () => void
+  onShowHelp: () => void
   /** ⌘. / 菜单「项目设置…」：打开 / 关闭当前窗口项目的设置 */
   onToggleProjectSettings: () => void
   /** ⌘W / 菜单「关闭窗口」：应用窗口先问渲染进程（详情面板有焦点时由它取消钉住并关闭面板），否则关窗口（TK-341） */
@@ -111,6 +114,6 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
         ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [closeItem])
       ]
     },
-    { role: 'help', label: '帮助', submenu: [{ label: '键盘快捷键', accelerator: accel('showShortcuts'), click: () => opts.onShowShortcuts() }] }
+    { role: 'help', label: '帮助', submenu: [{ label: '帮助面板', click: () => opts.onShowHelp() }, { label: '欢迎指南', click: () => opts.onShowWelcome() }, { label: '键盘快捷键', accelerator: accel('showShortcuts'), click: () => opts.onShowShortcuts() }] }
   ]
 }

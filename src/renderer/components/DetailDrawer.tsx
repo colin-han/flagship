@@ -18,6 +18,7 @@ import { DiscussionLog } from './DiscussionLog'
 import { pendingQuestionCount, questionComments } from '@shared/discussionQuestions'
 import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
+import { PopMenu, type PopMenuItem } from './PopMenu'
 import { canCompareWithRepo } from '../repoDocLogic'
 import type { QuestionVersion } from '@shared/discussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
@@ -25,6 +26,7 @@ import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
+  helpAnchorOf,
   MEMORY_REF_PREFIX,
   NEW_MONITOR_REF,
   MONITOR_REF_PREFIX,
@@ -33,6 +35,7 @@ import {
 } from './labels'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 import { MemoryPanel } from './MemoryPanel'
+import { HelpPanel } from './HelpPanel'
 import { RoadmapPanel } from './RoadmapPanel'
 import { phaseOptions, taskPhaseNote } from '../phaseLogic'
 import { GitDetail } from './GitDetail'
@@ -45,6 +48,8 @@ import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
   canDockBesideBoard,
+  canGoBack,
+  canGoForward,
   detailPinTarget,
   discussionPanelTitle,
   isFocusInDrawer,
@@ -55,6 +60,7 @@ import {
   widthFromPointer,
   widthFromRatio
 } from '../drawerLogic'
+import type { DetailNav } from '../drawerLogic'
 import { CommitCopy, TaskChangesSection } from './TaskChangesSection'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
@@ -190,6 +196,24 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     }
   }
 
+  // 状态修改菜单：当前状态置灰（active），其余四项直接设置
+  const statusMenuBtn = useRef<HTMLButtonElement>(null)
+  const [statusMenu, setStatusMenu] = useState<{ x: number; y: number } | null>(null)
+  const [metaOpen, setMetaOpen] = useState(false)
+  const openStatusMenu = (): void => {
+    const r = statusMenuBtn.current?.getBoundingClientRect()
+    setStatusMenu(r ? { x: r.left, y: r.bottom + 2 } : { x: 0, y: 0 })
+  }
+  const statusMenuItems: PopMenuItem[] = (Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[]).map((s) => ({
+    key: s,
+    label: `${s === d.status ? '✓ ' : ''}标为「${DISCUSSION_STATUS_LABEL[s]}」`,
+    active: s === d.status,
+    testId: `discussion-status-${s}`,
+    onClick: () => {
+      if (s !== d.status) void changeStatus(s)
+    }
+  }))
+
   const send = async (): Promise<void> => {
     const body = draft.trim()
     if (!body || busy) return
@@ -211,22 +235,28 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   return (
     <>
       <div className="drawer-meta">
-        <div className="drawer-people" data-testid="drawer-people">
-          <Field label="状态">
-            <select value={d.status} onChange={(e) => void changeStatus(e.target.value as DiscussionStatus)}>
-              {(Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[]).map((s) => (
-                <option key={s} value={s}>
-                  {DISCUSSION_STATUS_LABEL[s]}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="发起">{person(d.createdBy)}</Field>
-          {subscribers.length > 0 ? <Field label="参与">{subscribers.map((n, i) => (
-            <Fragment key={n}>{i > 0 ? '、' : null}<Who name={n} /></Fragment>
-          ))}</Field> : null}
+        <div className="discussion-meta-bar" data-testid="discussion-meta-bar">
+          {/* 状态只读徽标；修改状态要经「⋯」菜单，避免误改（TK-454） */}
+          <span className={`tag tag-${d.status}`} data-testid="discussion-status">{DISCUSSION_STATUS_LABEL[d.status]}</span>
+          <button ref={statusMenuBtn} type="button" className="btn small" aria-haspopup="menu" aria-label="讨论操作菜单" title="修改状态" data-testid="discussion-status-menu-btn" onClick={openStatusMenu}>
+            ⋯
+          </button>
+          <button type="button" className="btn small meta-toggle" aria-expanded={metaOpen} data-testid="discussion-meta-toggle" onClick={() => setMetaOpen((v) => !v)}>
+            {metaOpen ? '收起详情 ▴' : '详情 ▾'}
+          </button>
         </div>
-        {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
+        {statusMenu ? <PopMenu anchor={statusMenu} items={statusMenuItems} onClose={() => setStatusMenu(null)} /> : null}
+        {metaOpen ? (
+          <>
+            <div className="drawer-people" data-testid="drawer-people">
+              <Field label="发起">{person(d.createdBy)}</Field>
+              {subscribers.length > 0 ? <Field label="参与">{subscribers.map((n, i) => (
+                <Fragment key={n}>{i > 0 ? '、' : null}<Who name={n} /></Fragment>
+              ))}</Field> : null}
+            </div>
+            {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
+          </>
+        ) : null}
       </div>
       <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} banner={pendingComments.length > 0 ? { count: pendingComments.length, total: pendingCount, onJump: jumpToPending } : undefined} />
       {pinnedTopic ? htmlTopicNode : null}
@@ -900,6 +930,58 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
  * 自动已读（TK-306）：详情抽屉里打开着某个讨论、窗口可见时，把它标为读到最新的 agent 消息；
  * 打开期间来了新 agent 消息也立即标为已读。窗口不可见（最小化 / 被遮挡）时不标，回到可见再标。
  */
+/** 面板里承担主滚动的元素：可滚动（overflow auto / scroll）且确有溢出的后代里最高的那个；找不到返回 null。 */
+function mainScroller(panel: HTMLElement): HTMLElement | null {
+  let best: HTMLElement | null = null
+  for (const el of panel.querySelectorAll<HTMLElement>('*')) {
+    if (el.scrollHeight <= el.clientHeight + 1 || el.clientHeight < 120) continue
+    const oy = getComputedStyle(el).overflowY
+    if ((oy === 'auto' || oy === 'scroll') && (best === null || el.clientHeight > best.clientHeight)) best = el
+  }
+  return best
+}
+
+/**
+ * 后退 / 前进时恢复滚动位置（TK-459，尽力而为）：滚动时按历史下标记下主滚动元素的 scrollTop；
+ * 后退 / 前进到某个下标后（nav.restore）在内容渲染后设回去，找不到滚动元素或内容不够高就停在顶部。
+ * 新打开的对象（非 restore）清掉该下标的旧记录。
+ */
+function useDetailScrollMemory(panelRef: React.RefObject<HTMLDivElement | null>, open: boolean, nav: DetailNav): void {
+  const saved = useRef(new Map<number, number>())
+  useEffect(() => {
+    const panel = panelRef.current
+    if (!open || !panel) return
+    const onScroll = (e: Event): void => {
+      const t = e.target
+      if (t instanceof HTMLElement && t.clientHeight >= 120) saved.current.set(useStore.getState().detailNav.index, t.scrollTop)
+    }
+    panel.addEventListener('scroll', onScroll, true)
+    return () => panel.removeEventListener('scroll', onScroll, true)
+  }, [open, panelRef])
+  useEffect(() => {
+    if (!open) {
+      saved.current.clear()
+      return
+    }
+    if (!nav.restore) {
+      saved.current.delete(nav.index)
+      return
+    }
+    const top = saved.current.get(nav.index)
+    if (top === undefined) return
+    let tries = 0
+    let frame = 0
+    const apply = (): void => {
+      const panel = panelRef.current
+      const el = panel ? mainScroller(panel) : null
+      if (el) el.scrollTop = top
+      if ((!el || Math.abs(el.scrollTop - top) > 1) && ++tries < 6) frame = requestAnimationFrame(apply)
+    }
+    frame = requestAnimationFrame(apply)
+    return () => cancelAnimationFrame(frame)
+  }, [open, nav, panelRef])
+}
+
 function useAutoMarkRead(detailRef: string | null): void {
   const unread = useStore((s) => {
     if (detailRef === null || detailKindOf(detailRef) !== 'discussion') return false
@@ -1079,7 +1161,10 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
   }
 
   const toggleDetailPin = useStore((s) => s.toggleDetailPin)
+  const detailNav = useStore((s) => s.detailNav)
+  const detailGo = useStore((s) => s.detailGo)
   useAutoMarkRead(detailRef)
+  useDetailScrollMemory(panelRef, open, detailNav)
   if (detailRef === null) return null
   const pinTarget = detailPinTarget(detailRef, discussions)
 
@@ -1102,6 +1187,9 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     ) : (
       <div className="empty-hint">未找到该会话</div>
     )
+  } else if (kind === 'help') {
+    title = '帮助'
+    content = <HelpPanel anchor={helpAnchorOf(detailRef)} />
   } else if (kind === 'roadmap') {
     title = 'Roadmap'
     content = <RoadmapPanel />
@@ -1147,6 +1235,15 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
       />
       {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
+        {/* 后退 / 前进（TK-459）：浏览历史里的上一个 / 下一个对象，不可用时置灰；⌘← / ⌘→ 在输入框外生效 */}
+        <button type="button" className="drawer-icon-btn drawer-nav-btn" data-testid="drawer-nav-back" aria-label="后退" title="后退到上一个对象（⌘←）" disabled={!canGoBack(detailNav)} onClick={() => detailGo('back')}>
+          ←
+          <KbdHint keys={shortcutKeys('detailBack')} className="kbd-hint-inline" />
+        </button>
+        <button type="button" className="drawer-icon-btn drawer-nav-btn" data-testid="drawer-nav-forward" aria-label="前进" title="前进到后退之前的对象（⌘→）" disabled={!canGoForward(detailNav)} onClick={() => detailGo('forward')}>
+          →
+          <KbdHint keys={shortcutKeys('detailForward')} className="kbd-hint-inline" />
+        </button>
         {/* Pin（讨论）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
         {pinTarget ? (
           <button type="button" className={`drawer-icon-btn drawer-pin-toggle${pinTarget.pinned ? ' on' : ''}`} data-testid="drawer-pin-toggle" aria-pressed={pinTarget.pinned} aria-label={pinTarget.pinned ? '取消 Pin' : 'Pin'} title={pinTarget.pinned ? '取消 Pin（⇧⌘P）' : 'Pin：置顶，不会被归档（⇧⌘P）'} onClick={() => toggleDetailPin()}>

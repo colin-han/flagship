@@ -25,6 +25,8 @@ import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
 import { OverloadBanner } from './components/OverloadBanner'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
+import { WelcomeDialog } from './components/WelcomeDialog'
+import { OnboardingCard } from './components/OnboardingCard'
 import { SearchPalette } from './components/SearchPalette'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
 import { KbdHint } from './components/KbdHint'
@@ -68,6 +70,16 @@ function Center(): React.JSX.Element {
       <div className="empty-state">
         <h2>还没有打开的项目</h2>
         <p>{projectCount > 0 ? '从左上角选择一个项目，或创建新项目。' : '创建第一个项目，让一队 Claude 会话开始工作。'}</p>
+        {projectCount === 0 ? (
+          <OnboardingCard testid="onboarding-empty" title="三步开始">
+            <ol className="onboarding-steps">
+              <li>选一个本地 git 仓库，创建项目（确认主工作分支，团队的改动都合并到这里）。</li>
+              <li>在主入口告诉团队你要做什么。</li>
+              <li>在右侧「讨论」里回答问题，在「任务」里看进度。</li>
+            </ol>
+            <p className="hint">前提：已安装并登录 claude 命令行，仓库是 git 仓库。</p>
+          </OnboardingCard>
+        ) : null}
         <button type="button" className="btn primary" onClick={openNewProject} title="新建项目（⇧⌘N）">
           ＋ 新项目
           <KbdHint keys={shortcutKeys('newWindow')} className="kbd-hint-inline" />
@@ -122,6 +134,7 @@ export function App(): React.JSX.Element {
       <StrayDialog />
       <OverloadBanner />
       <ShortcutsDialog />
+      <WelcomeDialog />
       <SearchPalette />
       <NetworkConfirmDialog />
       <AgentConfirmDialog />

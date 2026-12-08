@@ -41,7 +41,8 @@ import { isEmptyDraft } from '../mainDraft'
 import { Who, useLabel } from '../useNames'
 import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { longRunBadge, mergingText } from '../loadLogic'
-import { GROUP_LABEL, GROUP_ORDER, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
+import { glossaryHint } from '@shared/glossary'
+import { GROUP_HINT, GROUP_LABEL, GROUP_ORDER, GROUP_SUBTITLE, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   busy: '忙碌',
@@ -327,7 +328,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
               {modelInfo.text}
             </span>
             {tier ? (
-              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（${RUN_MODE_LABEL[runMode]}模式：${modeRangesText(runMode)}）`} data-testid="tier-tag">
+              <span className={`tier-tag tier-${tier}`} title={`${glossaryHint('tier')}\n当前：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}），${RUN_MODE_LABEL[runMode]}模式下接 ${tierLevelsText(tier, runMode)} 级（${modeRangesText(runMode)}）`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
                 <span className="tier-levels">{` ${tierLevelsText(tier, runMode)}`}</span>
               </span>
@@ -401,7 +402,8 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
       onClick={onToggle}
     >
       <span className="caret">{collapsed ? '▸' : '▾'}</span>
-      <span className="group-title">{GROUP_LABEL[group]}</span>
+      <span className="group-title" title={GROUP_HINT[group]}>{GROUP_LABEL[group]}</span>
+      {GROUP_SUBTITLE[group] ? <span className="group-subtitle" data-testid={`group-subtitle-${group}`}>{GROUP_SUBTITLE[group]}</span> : null}
       <span className="count">{total}</span>
       {abnormal > 0 ? (
         <span className="badge group-abnormal" title="异常会话数（失败、离线或环境异常）">
@@ -410,7 +412,7 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
       ) : null}
     </button>
     {onAdd ? (
-      <button type="button" className="group-menu-btn" aria-label="新增 worker" title="＋ 新增 worker" data-testid="add-worker" onClick={onAdd}>
+      <button type="button" className="group-menu-btn" aria-label="新增 worker" title="＋ 新增 worker（团队成员）" data-testid="add-worker" onClick={onAdd}>
         ＋
       </button>
     ) : null}
@@ -745,6 +747,7 @@ export function Sidebar(): React.JSX.Element {
   const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
   const runModeNow = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
   const reportErrorNow = useStore((s) => s.reportError)
+  const openSettings = useStore((s) => s.openSettings)
   const projects = useStore((s) => s.projects)
   const collapsed = useStore((s) => s.panelsCollapsed.left)
   const currentSlug = useStore((s) => s.currentSlug)
@@ -944,6 +947,9 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
+        <button type="button" className="btn" onClick={() => useStore.getState().openHelp()} title="帮助：术语表、项目如何运转、常见问题" data-testid="open-help">
+          帮助
+        </button>
         <button type="button" className="btn" onClick={() => void window.flagship.openOverviewWindow()} title="打开总览窗口（⇧⌘O）" data-testid="open-overview">
           总览
           <KbdHint keys={shortcutKeys('overview')} className="kbd-hint-inline" />
@@ -952,10 +958,14 @@ export function Sidebar(): React.JSX.Element {
           成本面板
           <KbdHint keys={shortcutKeys('cost')} className="kbd-hint-inline" />
         </button>
+        <button type="button" className="btn" onClick={() => openSettings()} title="打开全局设置（⌘,）：模型、运行模式、通知、更新等" data-testid="open-settings">
+          设置
+          <KbdHint keys={shortcutKeys('settings')} className="kbd-hint-inline" />
+        </button>
         {/* 已打开项目的窗口：新开一个窗口直接进入新建项目表单（与 ⇧⌘N 相同），原窗口不变；空窗口仍在本窗口打开（TK-299） */}
         <button
           type="button"
-          className="btn"
+          className="btn primary"
           title={currentSlug !== null ? '在新窗口中新建项目（⇧⌘N）' : '新建项目（⇧⌘N）'}
           onClick={() => (currentSlug !== null ? void window.flagship.openNewProjectWindow().catch(() => undefined) : openNewProject())}
         >

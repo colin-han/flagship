@@ -11,6 +11,11 @@ export const MODELS_TABS: ReadonlyArray<{ id: ModelsTab; title: string }> = [
   { id: 'profile', title: 'Model Profile' }
 ]
 
+/** 设置分两级（TK-456）：常用（新人需要的）与高级（默认折叠，开发者向 / 排障 / 可选功能）。 */
+export type SectionGroup = 'common' | 'advanced'
+export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', advanced: 'advanced' }
+export const SECTION_GROUP_TITLE: Record<SectionGroup, string> = { common: '常用', advanced: '高级' }
+
 export interface SettingSection {
   id: SectionId
   title: string
@@ -19,13 +24,16 @@ export interface SettingSection {
 export const SECTIONS: readonly SettingSection[] = [
   { id: 'general', title: '通用' },
   { id: 'models', title: '模型' },
-  { id: 'sessions', title: '会话' },
   { id: 'tasks', title: '任务与巡检' },
   { id: 'release', title: '更新与发布' },
   { id: 'appearance', title: '外观' },
+  { id: 'sessions', title: '会话' },
   { id: 'remote', title: '手机远程' },
   { id: 'advanced', title: '高级与诊断' }
 ]
+
+/** 页面所属分组。 */
+export const groupOfSection = (id: SectionId): SectionGroup => SECTION_GROUP[id]
 
 export interface SettingItem {
   id: string
@@ -58,8 +66,8 @@ const THRESHOLD_ITEMS: SettingItem[] = WATCHDOG_FIELDS.map((w) => ({
 
 export const ITEMS: readonly SettingItem[] = [
   { id: 'notifications', section: 'general', label: '系统通知', hint: '待回复讨论、合并失败、会话异常时发 macOS 通知', fields: ['notifications'], keys: ['notifications'] },
-  { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时保持唤醒（合盖休眠无法阻止；左栏底部显示 ☕）', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
-  { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '暂停到这么久之后才开始的任务，不计入未完成', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
+  { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时不让 Mac 进入空闲休眠（离开电脑一段时间后自动睡眠），团队才能在你离开时继续干活；合上笔记本盖子仍会休眠，无法阻止；左栏底部显示 ☕', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
+  { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '设了「不早于」时间的暂停任务，距开始还有这么久以上就不算未完成，不会因它阻止休眠', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
   { id: 'theme', section: 'general', label: '主题', hint: '暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
 
   { id: 'defaultModel', section: 'sessions', label: '默认模型', hint: '新增 worker、或会话不绑 Profile 槽位（写死模型）时预选的模型；与 Model Profile 无关', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
@@ -71,20 +79,20 @@ export const ITEMS: readonly SettingItem[] = [
 
   { id: 'autoRestartStaleSessions', section: 'sessions', label: '空闲时自动重启过期会话', hint: '提示词已更新的会话，空闲 ≥ 1 分钟且 2 分钟内没人在其终端键入时自动重启；关闭后保留「需重启」提示与手动重启入口', fields: ['autoRestartStaleSessions'], keys: ['autoRestartStaleSessions'] },
   { id: 'backgroundStatusLine', section: 'sessions', label: '后台会话显示状态栏', hint: '默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到', fields: ['backgroundStatusLine'], keys: ['backgroundStatusLine'], words: ['statusline'] },
-  { id: 'disabledPlugins', section: 'sessions', label: '会话禁用的插件', hint: '一行一个 name@marketplace；只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；清空 = 不禁用任何插件', fields: ['disabledPlugins'], keys: ['disabledSessionPlugins'], words: ['plugin'] },
+  { id: 'disabledPlugins', section: 'advanced', label: '会话禁用的插件', hint: '一行一个 name@marketplace；只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；清空 = 不禁用任何插件', fields: ['disabledPlugins'], keys: ['disabledSessionPlugins'], words: ['plugin'] },
   { id: 'agentGrants', section: 'sessions', label: 'agent 免确认授权', hint: 'architect 修改本项目配置的 R1 请求，确认时勾选「30 分钟内同类不再确认」后生效；会话或 app 重启后失效，可在这里提前撤销', fields: [], keys: ['agentGrants'], words: ['agent 操控', '确认', '授权', 'R1', 'flagship_'] },
-  { id: 'claudePath', section: 'sessions', label: 'claude 路径', hint: '留空 = 自动查找', fields: ['claudePath'], keys: ['claudePath'], words: ['可执行文件'] },
+  { id: 'claudePath', section: 'advanced', label: 'claude 路径', hint: '留空 = 自动查找', fields: ['claudePath'], keys: ['claudePath'], words: ['可执行文件'] },
 
-  { id: 'runMode', section: 'tasks', label: '运行模式', hint: '决定各档位 worker 能接哪些级别的任务（对所有项目生效，切换后下一轮派单起生效，执行中的任务不收回）：默认 H 1–2 / M 2–4 / L 4–5；贫穷（省成本）H 1 / M 2–3 / L 4–5；效率 H 1–2 / M 2–5 / L 4–5', fields: ['runMode'], keys: ['runMode'], words: ['贫穷', '省成本', '效率', '模式', '档位', '级别'] },
+  { id: 'runMode', section: 'tasks', label: '运行模式', hint: '决定各档位（H / M / L）的 worker 能接哪些难度级别的任务，见下表；对所有项目生效，切换后下一轮派单起生效，执行中的任务不收回', fields: ['runMode'], keys: ['runMode'], words: ['贫穷', '省成本', '效率', '模式', '档位', '级别'] },
   { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
   { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、集成目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
   ...THRESHOLD_ITEMS,
 
   { id: 'autoUpdate', section: 'release', label: '自动更新', hint: '发布分支前进时自动构建、安装并重启', fields: ['autoUpdate'], keys: ['autoUpdate'], words: ['发布', '升级'] },
   { id: 'hotUpdate', section: 'release', label: '只改前端时热更新', hint: '只构建界面、各窗口刷新，不重启 app；含 src/main 等改动仍完整安装', fields: ['hotUpdate'], keys: ['hotUpdate'], words: ['热更新'] },
-  { id: 'signing', section: 'release', label: '代码签名', hint: '证书签名的版本更新后不会重新弹权限确认；ad-hoc 签名会', fields: [], keys: ['signing', 'codesign'], words: ['证书', 'ad-hoc', 'adhoc', '钥匙串', '权限', '签名'] },
-  { id: 'selfProject', section: 'release', label: 'app 自身对应的项目', hint: '自动更新与一键发布以这个项目为准', fields: ['selfProject'], keys: ['selfProject'] },
-  { id: 'releaseBranch', section: 'release', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
+  { id: 'signing', section: 'advanced', label: '代码签名', hint: '证书签名的版本更新后不会重新弹权限确认；ad-hoc 签名会', fields: [], keys: ['signing', 'codesign'], words: ['证书', 'ad-hoc', 'adhoc', '钥匙串', '权限', '签名'] },
+  { id: 'selfProject', section: 'advanced', label: 'app 自身对应的项目', hint: '自动更新与一键发布以这个项目为准', fields: ['selfProject'], keys: ['selfProject'] },
+  { id: 'releaseBranch', section: 'advanced', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
 
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
   { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
@@ -181,3 +189,9 @@ export function restartNeeded(keys: readonly string[], effects: Readonly<Record<
   const labels = keys.filter((k) => effects[k] === 'restart-app').map((k) => items.find((i) => i.keys.includes(k) && i.fields.length > 0)?.label ?? k)
   return [...new Set(labels)]
 }
+
+/** 进入设置页时指定落在哪一页（跨页跳转用，如项目设置 → 全局设置的模型页）。 */
+export const gotoSettingsPage = (section: SectionId, tab?: ModelsTab): string => (tab ? `${section}:${tab}` : section)
+
+/** 项目设置页的入口分区（从全局设置跳来时用；读取后清除）。 */
+export const PROJECT_SETTINGS_ENTRY_KEY = 'flagship.projectSettings.entry'

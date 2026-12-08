@@ -1,16 +1,38 @@
+import { useMemo } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { classifyImageSrc } from '@shared/attachments'
 import { InlineImage, SentThumb } from './Attachments'
 import { MermaidBlock } from './MermaidBlock'
 import { mermaidSourceOf } from '../mermaidLogic'
+import { REF_HREF_PREFIX, remarkRefLinks } from '../refLinks'
+import { useRefIndex } from '../useNames'
+import { useStore } from '../store'
 
 /**
  * 链接绝不在窗口内导航：http(s) 经 window.open 交给主进程的 setWindowOpenHandler
  * （由它调用 shell.openExternal）；其他协议只显示文字与地址，不可点击。
  */
 const components: Components = {
-  a({ href, children }) {
+  a({ href, title, children }) {
+    // 对象引用（TK-459）：remarkRefLinks 生成的 `flagship-ref:<引用>`，点击在详情面板打开（入历史栈）；title 是对象的最新标题 / 显示名
+    if (href?.startsWith(REF_HREF_PREFIX)) {
+      const ref = href.slice(REF_HREF_PREFIX.length)
+      return (
+        <a
+          href={href}
+          className="ref-link"
+          title={title}
+          data-ref={ref}
+          onClick={(e) => {
+            e.preventDefault()
+            useStore.getState().openDetail(ref)
+          }}
+        >
+          {children}
+        </a>
+      )
+    }
     if (href && /^https?:\/\//i.test(href)) {
       return (
         <a
@@ -47,10 +69,14 @@ const components: Components = {
   }
 }
 
+const urlTransform = (url: string): string => (url.startsWith('file://') || url.startsWith(REF_HREF_PREFIX) ? url : defaultUrlTransform(url))
+
 export function Markdown({ children }: { children: string }): React.JSX.Element {
+  const refIndex = useRefIndex()
+  const remarkPlugins = useMemo(() => [remarkGfm, remarkRefLinks(refIndex)], [refIndex])
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={(url) => (url.startsWith('file://') ? url : defaultUrlTransform(url))}>
+      <ReactMarkdown remarkPlugins={remarkPlugins} components={components} urlTransform={urlTransform}>
         {children}
       </ReactMarkdown>
     </div>
