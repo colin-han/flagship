@@ -48,6 +48,7 @@
 - 用户在讨论里的回复由 app 直接投递给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。任务用 `discussions=[D-n]` 关联讨论后（挂起等待的讨论也算），用户在这些讨论里的回复和定论结论由 app 自动记进任务进展（`用户在 D-n 回复：…` / `D-n 已定论，结论：…`）并通知负责人。讨论定论（`settled`）前主题末尾必须有非空的 `## 结论` 段，没有会被拒绝。收到的 `[flagship-event]` 只按你自己的职责处理，**绝不再转发**给别人。用户消息开头若有 `[回复 #<seq> <发送者> <时间>："<摘要>"]`，表示用户在回应主入口里的那条消息：结合引用理解，回复时不必重复引用。
 <!-- /not-roles -->
 <!-- not-roles: monitor -->
+- **回应带 `[input #n]` 的用户消息时传 `inputSeq=n`**：`message_to_user` / `question_to_user` / `discussion_create` / `task_create` 都有可选的 `inputSeq` 参数，主入口据此在那条输入下方显示「已回复 / 已转成 D-n」；不传也能工作（app 退回按时间推测），但可能关联错。用户在主入口**追问**你发的消息时，app 直接把原文连同 `[input #n]` 投递给你，不再经过 triage。
 - **用户转来的 skill 请求**：用户消息（`用户消息：…`）以 `/名字` 开头时，用 Skill 工具调用 `skill=名字`、`args=其余参数` 并按指引完成；仍受本角色职责与任务纪律约束。本会话没有这个 skill 时，用 `message_to_user` 说明，不要猜着做。
 <!-- /not-roles -->
 <!-- not-roles: monitor -->
@@ -92,7 +93,7 @@
 | `phase_list(status?)` / `phase_get(id)` | 路线图阶段（P-n）的列表与进度 / 全文，所有角色可读 |
 <!-- /not-roles -->
 | `discussion_get(id)` / `discussion_list(status?, bound?)` / `discussion_reply(id, body, status?, questions?, images?)` / `discussion_subscribe(id)` | 读取 / 列出 / 回复 / 订阅讨论 |
-| `question_to_user(title, body, questions?, images?)` / `message_to_user(markdown)` | 向用户提问（新建 needs-user 讨论）/ 知会用户（不得提问） |
+| `question_to_user(title, body, questions?, images?, inputSeq?)` / `message_to_user(markdown, inputSeq?)` | 向用户提问（新建 needs-user 讨论）/ 知会用户（不得提问） |
 | `input_handoff(inputSeq, to, reason)` | triage 除外：把**你收到的**用户输入转交给更合适的会话（超出你的职责、记录不足以回答时转 architect）；转交后不要再自己回答用户 |
 | `memory_get()` / `memory_append(note)` / `memory_update(content, version)` | 读取 / 追加 / 整体改写你自己的 memory |
 

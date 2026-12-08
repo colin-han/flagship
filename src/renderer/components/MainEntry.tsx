@@ -18,6 +18,7 @@ import { shouldCloseDrawerOnMainFocus } from '../drawerLogic'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
+import { deriveInputStatuses, type InputStatus } from '@shared/inputStatus'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { actorsOf, EMPTY_FILTER, filterEvents, highlightParts, isFilterActive, itemIndexOfSeq, limitToInclude, loadLastSeen, PAGE_SIZE, saveLastSeen, searchEvents, stepHit, unreadSince, windowItems, type TimelineFilter } from '../timelineView'
 import { TimelineToolbar } from './TimelineToolbar'
@@ -64,6 +65,40 @@ function formatTime(ts: string): string {
   const d = new Date(ts)
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString('zh-CN', { hour12: false })
 }
+
+/** 输入下方的处理状态行（D-96 M3）：已转交 / 处理中 / 已回复（点击滚动到回应）/ 已转成 D-n（点击打开详情）。 */
+function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element {
+  const slug = useStore((s) => s.currentSlug)
+  const openDetail = useStore((s) => s.openDetail)
+  const reply = useContext(ReplyCtx)
+  const who = shortTarget(status.target, slug)
+  const common = { 'data-testid': 'input-status', 'data-status': status.kind, title: `${who}：${STATUS_TITLE[status.kind]}` } as const
+  if (status.kind === 'replied') {
+    return (
+      <button type="button" className="input-status state-replied" {...common} onClick={() => reply.jumpTo(status.seq)}>
+        ✓ {who} 已回复 ↓
+      </button>
+    )
+  }
+  if (status.kind === 'created') {
+    const ref = status.ref
+    return (
+      <button type="button" className="input-status state-created" {...common} onClick={() => openDetail(ref)}>
+        ✓ 已转成 {ref}
+      </button>
+    )
+  }
+  return (
+    <div className={`input-status state-${status.kind}`} {...common}>
+      {status.kind === 'working' ? `⏳ ${who} 处理中…` : `→ ${who} · 已转交`}
+    </div>
+  )
+}
+
+/** agent 发给用户的消息：回复按钮显示为「追问」，发出后直达发送者（D-96 M4） */
+const AGENT_REPLY_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set<FlagshipEvent['kind']>(['message_to_user', 'post_to_user', 'question_to_user'])
+
+const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
 
 function RouteBadges({
   seq,
@@ -332,7 +367,7 @@ function MoveToProject({ seq }: { seq: number }): React.JSX.Element {
   )
 }
 
-function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number }): React.JSX.Element {
+function EventRow({ event, routes, pending, undelivered, level, movedTo, now, inputStatus }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number; inputStatus?: InputStatus }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const sessions = useStore((s) => s.sessions)
   const monitors = useStore((s) => s.monitors)
@@ -399,8 +434,8 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
             </button>
           ) : null}
           {isReplyable(event) && movedTo === undefined ? (
-            <button type="button" className="reply-btn" data-testid="reply-btn" title="回复这条消息" onClick={() => reply.onReply(event)}>
-              ↩ 回复
+            <button type="button" className="reply-btn" data-testid="reply-btn" title={AGENT_REPLY_KINDS.has(event.kind) ? '追问：直接发给这条消息的发送者，不再经过分诊' : '回复这条消息'} onClick={() => reply.onReply(event)}>
+              ↩ {AGENT_REPLY_KINDS.has(event.kind) ? '追问' : '回复'}
             </button>
           ) : null}
           {monitorAction ? (
@@ -420,6 +455,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         </span>
       </div>
       {event.kind === 'user_input' && event.attachments && event.attachments.length > 0 ? <SentAttachments attachments={event.attachments} /> : null}
+      {event.kind === 'user_input' && movedTo === undefined && inputStatus ? <InputStatusLine status={inputStatus} /> : null}
       {event.kind === 'post_to_user' || event.kind === 'message_to_user' ? (
         <Markdown>{event.text}</Markdown>
       ) : event.kind === 'question_to_user' ? (
@@ -472,6 +508,9 @@ export function MainEntry(): React.JSX.Element {
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
   // 已关联到用户输入的 routed 事件不再单独显示，转发目标以角标形式显示在用户消息上。
   const routing = useMemo(() => buildRouting(events), [events])
+  const sessionList = useStore((s) => s.sessions)
+  const busyNames = useMemo(() => new Set(sessionList.filter((x) => x.status === 'busy').map((x) => x.name)), [sessionList])
+  const inputStatuses = useMemo(() => deriveInputStatuses(events, routing, busyNames), [events, routing, busyNames])
   const moved = useMemo(() => movedInputs(events), [events])
   const nowMs = useNow()
   const monitors = useStore((s) => s.monitors)
@@ -940,7 +979,7 @@ export function MainEntry(): React.JSX.Element {
         ) : null}
         {visible.map((item) =>
           item.type === 'event' ? (
-            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />
+            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} inputStatus={inputStatuses.get(item.event.seq)} />
           ) : (
             <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
           )
