@@ -156,3 +156,24 @@ export async function expandAdvancedSettings(page: Page): Promise<void> {
   const toggle = page.locator('[data-testid="settings-advanced-toggle"]')
   if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
 }
+
+/**
+ * 打开设置页：模拟应用菜单的主进程推送 `flagship:push:openSettings`，直到 `.settings-panel` 出现（TK-466）。
+ * 渲染端订阅这条推送要等界面挂载完成；整套 e2e 里 app 启动慢时只推一次会丢失，所以没出现就重推（已出现不再推）。
+ * 按窗口 URL 找主窗口（网络确认等场景可能另开总览窗口，不能取第一个窗口）。
+ */
+export async function openSettingsViaPush(app: AppInstance): Promise<void> {
+  const page = app.window
+  const panel = page.locator('.settings-panel')
+  await expect
+    .poll(
+      async () => {
+        if ((await panel.count()) > 0) return true
+        const url = page.url()
+        await app.electronApp.evaluate(({ BrowserWindow }, u) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === u)?.webContents.send('flagship:push:openSettings'), url)
+        return false
+      },
+      { timeout: 20_000, intervals: [250, 500, 1000] }
+    )
+    .toBe(true)
+}

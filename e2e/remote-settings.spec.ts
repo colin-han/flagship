@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, expandAdvancedSettings, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, expandAdvancedSettings, launchApp, type AppInstance, openSettingsViaPush } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 import { startFakeRelay, type FakeRelay } from '../tests/helpers/fakeRelay'
 
@@ -31,7 +31,7 @@ test.afterAll(async () => {
 test('配对与撤销手机', async () => {
   const page = app.window
   // 设置页从应用菜单打开：主进程推送 openSettings
-  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('flagship:push:openSettings'))
+  await openSettingsViaPush(app)
   await expandAdvancedSettings(page)
   await page.locator('.settings-nav-item', { hasText: '手机远程' }).click()
   const box = page.locator('[data-testid="remote-settings"]')
