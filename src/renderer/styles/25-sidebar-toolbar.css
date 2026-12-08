@@ -1,0 +1,6 @@
+/* 左栏底部单行工具栏（TK-465）：图标按钮 + 行尾主按钮；放不下的图标按钮收进「⋯」（宽度 / 间距与 SidebarToolbar.tsx 的 ITEM_WIDTH / GAP 一致） */
+.sidebar-toolbar { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+.sidebar-footer .sidebar-toolbar .btn { width: auto; flex: none; margin-left: auto; white-space: nowrap; }
+.toolbar-icon-btn { flex: none; width: 30px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; border: 1px solid transparent; border-radius: 6px; color: var(--text-dim); cursor: pointer; font-size: 16px; line-height: 1; }
+.toolbar-icon-btn:hover { background: var(--bg-hover, rgba(127, 127, 127, 0.15)); color: var(--text); }
+.toolbar-icon-btn:focus-visible { border-color: var(--accent); }
