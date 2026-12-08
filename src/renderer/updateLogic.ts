@@ -5,7 +5,7 @@ import { canComment } from '@shared/comments'
 
 export const shortSha = (sha: string): string => sha.slice(0, 7)
 
-export type BannerAction = 'install' | 'retry' | 'restartNow' | 'reloadNow' | 'dismiss'
+export type BannerAction = 'install' | 'retry' | 'retryNow' | 'restartNow' | 'reloadNow' | 'dismiss'
 
 export interface BannerInfo {
   /** 样式：普通 / 失败 */
@@ -53,6 +53,13 @@ export function describeUpdate(state: UpdateState, blocked: boolean): BannerInfo
             actions: []
           }
         : { tone: 'info', text: '已安装，重启 app 生效', logFile: state.logFile, actions: ['restartNow'] }
+    case 'retrying':
+      return {
+        tone: 'error',
+        text: `新版本 ${shortSha(state.head)} 构建遇到网络问题：${state.error}。网络失败，${state.delayMin} 分钟后自动重试（第 ${state.attempt}/${state.max} 次）`,
+        logFile: state.logFile,
+        actions: ['retryNow']
+      }
     case 'failed':
       return { tone: 'error', text: `新版本 ${shortSha(state.head)} 构建失败：${state.error}`, logFile: state.logFile, actions: ['retry', 'dismiss'] }
     case 'rolledBack':
