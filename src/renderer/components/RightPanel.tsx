@@ -75,6 +75,43 @@ function GroupHead({ title, count, collapsed, onToggle, extra, percent, hint }: 
   )
 }
 
+/** 讨论组头右上角的「收藏」入口（TK-474）：Pin 的讨论久未更新时折入这里，点开列出，可打开或取消 Pin。 */
+function FavoritesMenu({ items }: { items: Discussion[] }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const openDetail = useStore((s) => s.openDetail)
+  const setPinned = useStore((s) => s.setDiscussionPinned)
+  return (
+    <div className="favorites-menu">
+      <button type="button" className="favorites-btn" aria-expanded={open} data-testid="favorites-toggle" onClick={() => setOpen((v) => !v)}>
+        ★ 收藏 {items.length}
+      </button>
+      {open ? (
+        <ul className="favorites-pop" data-testid="favorites-list">
+          {items.map((d) => (
+            <li key={d.id} className="favorites-row">
+              <button
+                type="button"
+                className="favorites-open"
+                onClick={() => {
+                  setOpen(false)
+                  openDetail(d.id)
+                }}
+              >
+                <span className="favorites-id">{d.id}</span>
+                <span className="favorites-title">{d.title}</span>
+                <span className="favorites-status">{DISCUSSION_STATUS_LABEL[d.status]}</span>
+              </button>
+              <button type="button" className="favorites-unpin" aria-label={`取消 Pin ${d.id}`} title="取消 Pin：恢复按定论时间归档" onClick={() => void setPinned(d.id, false)}>
+                取消 Pin
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === d.id)
@@ -403,6 +440,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
         attention={countUnreadDiscussions(discussionGroups.active, discussionReads)}
         collapsed={collapsed.discussions}
         onToggle={() => toggle('discussions')}
+        action={discussionGroups.favorites.length > 0 ? <FavoritesMenu items={discussionGroups.favorites} /> : undefined}
       >
         {discussions.length === 0 ? <div className="empty-hint" data-testid="empty-discussions">还没有讨论：在主入口描述你想做的事，architect 有疑问时会在这里向你提问，你回答后才会拆成任务。</div> : null}
         {discussionGroups.active.map((d) => (
