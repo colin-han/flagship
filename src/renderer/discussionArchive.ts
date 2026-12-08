@@ -62,19 +62,33 @@ export function saveArchiveFilterFor(storage: Pick<Storage, 'setItem'>, slug: st
     // 存储不可用时筛选仅在本次运行内有效。
   }
 }
+/** 被 Pin 的讨论最后活动满这么久后折入「收藏」（TK-474）。 */
+export const FAVORITE_AFTER_MS = 24 * 60 * 60_000
 
 /**
- * 讨论拆成活跃与已归档（不修改入参）：
- * - 活跃：被 Pin 的置顶（Pin 之间按更新时间倒序），其后是等待回答 / 已回答 / 讨论中，以及定论不足 ARCHIVE_AFTER_MS（20 分钟）的；
- * - 已归档：按定论时间倒序。状态变回非 settled 的讨论自然回到活跃区。
+ * 该 Pin 的讨论此刻是否折入「收藏」（TK-474）：被 Pin、不是等待回答，且最后活动（updatedAt：agent / 用户回复、表单作答、状态与主题更新都会刷新；Pin 本身不刷新）距今满 FAVORITE_AFTER_MS。
+ * 等待回答（needs-user）立即留在置顶区，不等 24 小时；时间无法解析时不折入。
  */
-export function splitDiscussions(ds: readonly Discussion[], events: readonly FlagshipEvent[], now: number): { active: Discussion[]; archived: Discussion[] } {
+export function isFavorite(d: Pick<Discussion, 'status' | 'updatedAt' | 'pinned'>, now: number): boolean {
+  if (!d.pinned || d.status === 'needs-user') return false
+  const at = Date.parse(d.updatedAt)
+  return Number.isFinite(at) && now - at >= FAVORITE_AFTER_MS
+}
+
+/**
+ * 讨论拆成活跃、已归档与收藏（不修改入参）：
+ * - 活跃：被 Pin 的置顶（Pin 之间按更新时间倒序），其后是等待回答 / 已回答 / 讨论中，以及定论不足 ARCHIVE_AFTER_MS（20 分钟）的；
+ * - 已归档：按定论时间倒序。状态变回非 settled 的讨论自然回到活跃区；
+ * - 收藏：Pin 的讨论久未更新（{@link isFavorite}），按最后活动时间倒序，显示在讨论组头的「收藏」入口里，不进活跃区也不进已归档。
+ */
+export function splitDiscussions(ds: readonly Discussion[], events: readonly FlagshipEvent[], now: number): { active: Discussion[]; archived: Discussion[]; favorites: Discussion[] } {
   const times = settledTimes(events)
   const archived = ds.filter((d) => isArchived(d, times, now)).sort((a, b) => settledAtOf(b, times) - settledAtOf(a, times) || b.id.localeCompare(a.id))
-  const live = ds.filter((d) => !isArchived(d, times, now))
+  const favorites = ds.filter((d) => isFavorite(d, now)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
+  const live = ds.filter((d) => !isArchived(d, times, now) && !isFavorite(d, now))
   const pinned = live.filter((d) => d.pinned).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
   const active = [...pinned, ...sortDiscussions(live.filter((d) => !d.pinned))]
-  return { active, archived }
+  return { active, archived, favorites }
 }
 
 /**

@@ -239,6 +239,8 @@ export class BoardStore {
     pinned?: boolean
     /** 「确认」类（D-98）：一次性确认；app 自己发起的确认一律 true */
     quick?: boolean
+    /** 回应的用户输入 seq（主入口时间线的「已转成 D-n」状态据此关联，D-96 M3） */
+    inputSeq?: number
   }): Promise<Discussion> {
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -264,6 +266,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'discussion_created',
         ref: id,
+        ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
         text: `创建讨论：${input.title}`
       })
       return withPending(d)
@@ -839,6 +842,8 @@ export class BoardStore {
     stressCheck?: boolean
     /** 压力段修复任务标记（TK-438，仅 app 创建） */
     stressFix?: StressFixInfo
+    /** 回应的用户输入 seq（D-96 M3） */
+    inputSeq?: number
     /** 关联的讨论（D-95 B，TK-468）：D-n 列表，必须存在 */
     discussions?: string[]
   }): Promise<Task> {
@@ -873,6 +878,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
+        ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
         text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}`
       })
       return t

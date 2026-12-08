@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, FlagshipEvent } from '../../src/shared/types'
 import { groupTimeline } from '../../src/renderer/timelineGroups'
-import { ARCHIVE_AFTER_MS, isArchived, settledAtOf, settledTimes, splitDiscussions, nextQuestionId, isNextQuestionKey, prevQuestionId, isPrevQuestionKey, filterArchived, loadArchiveFilterFor, saveArchiveFilterFor } from '../../src/renderer/discussionArchive'
+import { ARCHIVE_AFTER_MS, FAVORITE_AFTER_MS, isArchived, isFavorite, settledAtOf, settledTimes, splitDiscussions, nextQuestionId, isNextQuestionKey, prevQuestionId, isPrevQuestionKey, filterArchived, loadArchiveFilterFor, saveArchiveFilterFor } from '../../src/renderer/discussionArchive'
 
 const T0 = Date.parse('2026-02-01T10:00:00Z')
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -71,6 +71,61 @@ describe('splitDiscussions', () => {
   it('随时间推移自动归档（同一份数据，now 推进）', () => {
     expect(splitDiscussions(ds, events, now).archived.map((d) => d.id)).not.toContain('D-4')
     expect(splitDiscussions(ds, events, now + ARCHIVE_AFTER_MS).archived.map((d) => d.id)).toContain('D-4')
+  })
+})
+
+describe('收藏（TK-474）：Pin 的讨论久未更新折入收藏', () => {
+  const pin = (d: Discussion): Discussion => ({ ...d, pinned: true })
+  const H = 3600_000
+  const events = [ev('D-1', 'settled', T0)]
+
+  it('被 Pin 的讨论最后活动满 24 小时才进入收藏（差 1 毫秒不进）', () => {
+    const d = pin(disc('D-1', 'discussing', iso(T0)))
+    expect(isFavorite(d, T0 + FAVORITE_AFTER_MS - 1)).toBe(false)
+    expect(isFavorite(d, T0 + FAVORITE_AFTER_MS)).toBe(true)
+    expect(splitDiscussions([d], events, T0 + FAVORITE_AFTER_MS).favorites.map((x) => x.id)).toEqual(['D-1'])
+  })
+
+  it('有新活动（updatedAt 刷新）后回到置顶区，并从这次活动重新计时', () => {
+    const now = T0 + 25 * H
+    const fresh = pin(disc('D-1', 'discussing', iso(T0 + 23 * H))) // 距今 2 小时
+    const r = splitDiscussions([fresh], events, now)
+    expect(r.favorites).toEqual([])
+    expect(r.active.map((d) => d.id)).toEqual(['D-1'])
+    expect(isFavorite(fresh, T0 + 23 * H + FAVORITE_AFTER_MS)).toBe(true)
+  })
+
+  it('等待回答（needs-user）的 Pin 讨论永远不进收藏，始终留在置顶区（即使久未更新）', () => {
+    const now = T0 + 480 * H
+    const asking = pin(disc('D-1', 'needs-user', iso(T0)))
+    expect(isFavorite(asking, now)).toBe(false)
+    const r = splitDiscussions([asking], events, now)
+    expect(r.favorites).toEqual([])
+    expect(r.active.map((d) => d.id)).toEqual(['D-1'])
+  })
+
+  it('收藏的讨论不进活跃区也不进已归档；多个收藏按最后活动倒序', () => {
+    const now = T0 + 72 * H
+    const ds = [pin(disc('D-1', 'settled', iso(T0))), pin(disc('D-2', 'discussing', iso(T0 + H))), disc('D-3', 'discussing', iso(T0))]
+    const r = splitDiscussions(ds, events, now)
+    expect(r.favorites.map((d) => d.id)).toEqual(['D-2', 'D-1'])
+    expect(r.active.map((d) => d.id)).toEqual(['D-3'])
+    expect(r.archived).toEqual([])
+  })
+
+  it('取消 Pin 后按普通规则：定论满 20 分钟即归档，不进收藏', () => {
+    const now = T0 + 48 * H
+    const unpinned = disc('D-1', 'settled', iso(T0))
+    expect(isFavorite(unpinned, now)).toBe(false)
+    const r = splitDiscussions([unpinned], events, now)
+    expect(r.favorites).toEqual([])
+    expect(r.archived.map((d) => d.id)).toEqual(['D-1'])
+  })
+
+  it('不 Pin 的讨论不受影响：久未更新也留在活跃区', () => {
+    const d = disc('D-1', 'discussing', iso(T0))
+    expect(isFavorite(d, T0 + 48 * H)).toBe(false)
+    expect(splitDiscussions([d], events, T0 + 48 * H).active.map((x) => x.id)).toEqual(['D-1'])
   })
 })
 

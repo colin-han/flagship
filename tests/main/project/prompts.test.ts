@@ -606,7 +606,7 @@ describe('message_to_user / question_to_user (TK-30)', () => {
       const out = renderPrompt(role, vars)
       expect(out).toContain('只需知会、汇报进展时用 `message_to_user`（不得提问）')
       expect(out).toContain('一律用 `question_to_user`')
-      expect(out).toContain('question_to_user(title, body, questions?, images?)')
+      expect(out).toContain('question_to_user(title, body, questions?, images?, inputSeq?)')
     }
   })
 

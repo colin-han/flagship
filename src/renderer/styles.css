@@ -31,3 +31,4 @@
 @import './styles/26-triage-router.css'; /* 设置页 triage 路由提醒 */
 @import './styles/27-discussion-close.css'; /* 讨论关闭原因输入 */
 @import './styles/28-discussion-kind.css'; /* 讨论分级标签与归档筛选 */
+@import './styles/28-input-status.css'; /* 主入口输入处理状态行 */
