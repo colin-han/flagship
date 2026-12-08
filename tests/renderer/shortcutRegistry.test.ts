@@ -5,7 +5,7 @@ import { buildDockMenuTemplate, buildMenuTemplate, type MenuHandlers } from '../
 import { AUX_PREFIX } from '../../src/renderer/shortcuts'
 
 const noop = (): void => undefined
-const handlers: MenuHandlers = { onNewWindow: noop, onOpenCost: noop, onOpenOverview: noop, onOpenSettings: noop, onRestart: noop, onRestartSessions: noop, onShowShortcuts: noop, onToggleProjectSettings: noop, onCloseWindow: noop, onStopProjectAndClose: noop, onOpenBackground: noop, onStopBackground: noop }
+const handlers: MenuHandlers = { onNewWindow: noop, onOpenCost: noop, onOpenOverview: noop, onOpenSettings: noop, onRestart: noop, onRestartSessions: noop, onShowShortcuts: noop, onShowWelcome: noop, onToggleProjectSettings: noop, onCloseWindow: noop, onStopProjectAndClose: noop, onOpenBackground: noop, onStopBackground: noop }
 
 function accelerators(items: readonly MenuItemConstructorOptions[]): string[] {
   const out: string[] = []
@@ -60,6 +60,15 @@ describe('菜单 accelerator 与注册表一致', () => {
     const help = tpl.find((m) => m.role === 'help')
     const item = (help?.submenu as MenuItemConstructorOptions[]).find((i) => i.label === '键盘快捷键')
     expect(item?.accelerator).toBe(SHORTCUTS.find((s) => s.id === 'showShortcuts')?.accelerator)
+    ;(item?.click as () => void)()
+    expect(shown).toBe(1)
+  })
+
+  it('帮助菜单有「欢迎指南」，点击重新打开欢迎页（TK-453）', () => {
+    let shown = 0
+    const tpl = buildMenuTemplate({ ...handlers, onShowWelcome: () => shown++ }, true)
+    const help = tpl.find((m) => m.role === 'help')
+    const item = (help?.submenu as MenuItemConstructorOptions[]).find((i) => i.label === '欢迎指南')
     ;(item?.click as () => void)()
     expect(shown).toBe(1)
   })

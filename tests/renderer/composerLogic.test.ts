@@ -120,7 +120,7 @@ describe('输入框按键规则（TK-150 / TK-255）', () => {
     expect(sendButtonTitle('你好', true, '留言')).toContain('Enter 留言')
   })
   it('占位文字写明 Markdown 与 Enter 发送 / Shift+Enter 换行', () => {
-    expect(composerPlaceholder('Flagship')).toContain('支持 Markdown')
+    expect(composerPlaceholder('Flagship')).toContain('描述你想做的事')
     expect(composerPlaceholder('Flagship')).toContain('Enter 发送，Shift+Enter 换行')
     expect(composerPlaceholder(undefined)).toContain('Enter 发送，Shift+Enter 换行')
     expect(composerPlaceholder('Flagship')).toContain('Flagship')

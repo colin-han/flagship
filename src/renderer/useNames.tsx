@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useStore } from './store'
 import { monitorRef } from '@shared/monitorIdentity'
 import { workerRef } from '@shared/workerIdentity'
+import { glossaryHint } from '@shared/glossary'
 import { humanizeNames } from '@shared/humanizeNames'
 import { EMPTY_REF_INDEX, memoRefIndex, type RefIndex } from './refLinks'
 import { buildNameBook, displayNameMap, labelOf, type NameBook, type NameLabel } from './workerNames'
@@ -50,7 +51,7 @@ export function Who({ name, plain }: { name: string; plain?: boolean }): React.J
   if (plain || !l.ref) return <span title={l.full}>{l.text}</span>
   return (
     <span title={l.full}>
-      {l.text} <span className="worker-ref">{l.ref}</span>
+      {l.text} <span className="worker-ref" title={glossaryHint('workerNo')}>{l.ref}</span>
     </span>
   )
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
 import { PHASE_STATUS_LABEL } from '@shared/phases'
 import type { MonitorView } from '@shared/monitor'
-import { quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
+import { QUOTA_HOW_TO, quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
 import type { ProjectConfig } from '@shared/types'
 import { useNow } from '../useNow'
 import { stalledForMs } from '../attention'
@@ -396,9 +396,16 @@ function QuotaBar({ quota, now }: { quota: QuotaUsage; now: number }): React.JSX
           <QuotaMeter label="每周" w={quota.weekly} now={now} testid="quota-weekly" />
         </>
       ) : (
-        <span className={`overview-quota-fallback${quota.limited ? ' limited' : ''}`} data-testid="quota-fallback">
-          {quotaFallbackText(quota, now)}
-        </span>
+        <>
+          <span className={`overview-quota-fallback${quota.limited ? ' limited' : ''}`} data-testid="quota-fallback">
+            {quotaFallbackText(quota, now)}
+          </span>
+          {!quota.limited ? (
+            <span className="overview-quota-how" data-testid="quota-how" title={QUOTA_HOW_TO}>
+              如何接入？{QUOTA_HOW_TO}
+            </span>
+          ) : null}
+        </>
       )}
     </div>
   )
