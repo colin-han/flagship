@@ -253,6 +253,9 @@ function persistDrawerPinned(on: boolean): void {
   }
 }
 
+/** 看板加载的请求序号：refreshBoard 只采纳最后发起的那次结果。 */
+let boardLoadSeq = 0
+
 export const useStore = create<UiState>((set, get) => {
   /** 载入当前项目的事件与讨论；失败要响。 */
   async function loadProjectData(): Promise<void> {
@@ -528,11 +531,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
         api.onEvent((event) => set((s) => applyEvents(s, [event]))),
-        api.onBoardChanged(() => {
-          Promise.all([api.listDiscussions(), api.discussionReads(), api.listTasks(), api.listSchedulers(), api.listMonitors(), api.listPhases()])
-            .then(([discussions, discussionReads, tasks, schedulers, monitors, phases]) => set((s) => ({ discussions, discussionReads, tasks, schedulers, monitors, phases, boardRev: s.boardRev + 1 })))
-            .catch((e: unknown) => get().reportError(`刷新看板失败：${errMsg(e)}`))
-        }),
+        api.onBoardChanged(() => void get().refreshBoard()),
         api.onAppError((message) => get().reportError(message))
       ]
       void (async () => {
@@ -781,8 +780,11 @@ export const useStore = create<UiState>((set, get) => {
       }
     },
     async refreshBoard() {
+      // 并发的刷新（变更推送、操作后的手动刷新）可能乱序返回：只采纳最后发起的那次，避免旧数据盖掉新数据（TK-468）
+      const seq = ++boardLoadSeq
       try {
         const [discussions, discussionReads, tasks, schedulers, monitors, phases] = await Promise.all([window.flagship.listDiscussions(), window.flagship.discussionReads(), window.flagship.listTasks(), window.flagship.listSchedulers(), window.flagship.listMonitors(), window.flagship.listPhases()])
+        if (seq !== boardLoadSeq) return
         set((s) => ({ discussions, discussionReads, tasks, schedulers, monitors, phases, boardRev: s.boardRev + 1 }))
       } catch (e) {
         get().reportError(`刷新看板失败：${errMsg(e)}`)
