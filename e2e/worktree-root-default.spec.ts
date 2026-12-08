@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -36,6 +36,7 @@ test('新建项目表单的 worktree 根目录默认为 ~/.flagship/worktrees/<s
   }
   const form = page.locator('form.new-project')
   await expect(form).toBeVisible()
+  await openNewProjectAdvanced(form)
   const slug = form.locator('label', { hasText: '标识（slug）' }).locator('input')
   const root = form.locator('label', { hasText: 'Worktree 根目录' }).locator('input')
 
@@ -43,6 +44,10 @@ test('新建项目表单的 worktree 根目录默认为 ~/.flagship/worktrees/<s
   await expect(slug).toHaveValue('root-demo')
   await expect(root).toHaveValue(rootOf('root-demo'))
 
+  // 标识默认只读，点「修改」才能编辑（新人引导 T4）
+  await expect(slug).toHaveAttribute('readonly', '')
+  await form.locator('label', { hasText: '标识（slug）' }).getByRole('button', { name: '修改' }).click()
+  await expect(slug).not.toHaveAttribute('readonly', '')
   await slug.fill('root-two')
   await expect(root).toHaveValue(rootOf('root-two'))
 

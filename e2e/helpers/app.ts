@@ -1,4 +1,4 @@
-import { _electron, expect, type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
+import { _electron, expect, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { join } from 'node:path'
 import { disposeE2eEnv, makeE2eEnv, type E2eEnv } from './env'
 
@@ -100,6 +100,15 @@ export async function createProjectViaUi(page: Page, opts: { name: string; repoP
     await page.locator('.sidebar-footer button', { hasText: '新项目' }).click()
   }
   await fillNewProjectInWindow(page, opts)
+}
+
+/** 新建项目表单的「高级选项」默认折叠（新人引导 T4）：需要操作其中字段的用例先调用它展开。 */
+export async function openNewProjectAdvanced(form: Locator): Promise<void> {
+  const details = form.getByTestId('new-project-advanced')
+  if ((await details.getAttribute('open')) === null) {
+    await details.locator('summary').first().click()
+  }
+  await expect(details).toHaveAttribute('open', '')
 }
 
 /**
