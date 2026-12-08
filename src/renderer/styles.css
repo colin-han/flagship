@@ -286,6 +286,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .overview-quota-title { color: var(--text-dim); }
 .overview-quota-fallback { color: var(--text-dim); }
 .overview-quota-fallback.limited { color: var(--orange); }
+.overview-quota-how { color: var(--text-dim); font-size: 12px; }
 .quota-meter { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .quota-label { color: var(--text-dim); }
 .quota-track { width: 120px; height: 6px; background: var(--bg-active); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; box-sizing: border-box; }
@@ -1098,6 +1099,13 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .timeline-dd-menu .chip input { margin: 0; }
 .timeline-dd-menu .chip.on { border-color: var(--accent, #4a8cff); background: rgba(74, 140, 255, 0.15); }
 .timeline-unread { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 12px; }
+.attention-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-top: 1px solid var(--border); background: var(--bg-panel); font-size: 12px; }
+.attention-bar-title { color: var(--text-dim); margin-right: 2px; }
+.attention-chip { border: 1px solid color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--text); border-radius: 10px; padding: 2px 10px; font-size: 12px; line-height: 18px; }
+button.attention-chip { cursor: pointer; }
+button.attention-chip:hover { background: color-mix(in srgb, var(--red) 26%, transparent); }
+.attention-chip.attention-comment { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+button.attention-chip.attention-comment:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 .timeline-more { display: block; width: 100%; padding: 6px; margin-bottom: 6px; font-size: 12px; color: var(--text-dim); background: none; border: 1px dashed var(--border, rgba(255, 255, 255, 0.12)); border-radius: 6px; cursor: pointer; }
 .event.search-hit { box-shadow: inset 3px 0 0 rgba(255, 200, 60, 0.55); }
 .event.search-current { box-shadow: inset 3px 0 0 #ffc83c; background: rgba(255, 200, 60, 0.1); }
@@ -1200,6 +1208,10 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .new-project .merge-checks-step > summary::before { content: '▸'; }
 .new-project .merge-checks-step[open] > summary::before { content: '▾'; }
 .new-project .merge-checks-step[open] > summary { margin-bottom: 6px; }
+.new-project .advanced-step > summary { cursor: pointer; justify-content: flex-start; gap: 4px; }
+.new-project .advanced-step > summary::before { content: '▸'; }
+.new-project .advanced-step[open] > summary::before { content: '▾'; }
+.new-project .advanced-step[open] > summary { margin-bottom: 6px; }
 /* 会话 / Monitor 的「模型与运行」表单（TK-329）：当前生效摘要卡、标签短提示、保存状态 */
 .effective-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--bg-panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; }
 .effective-title { font-size: 12px; color: var(--text-dim); }
@@ -1422,3 +1434,32 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .run-mode-table th, .run-mode-table td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
 .run-mode-table th { color: var(--text-dim); font-weight: 500; }
 .run-mode-table tr.current td { background: var(--bg-active); color: var(--text); }
+
+/* 术语 tooltip / 图例（TK-454） */
+.group-subtitle { color: var(--text-dim); font-size: 11px; font-weight: 400; margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.legend-btn { border: 1px solid var(--border); background: transparent; color: var(--text-dim); border-radius: 50%; width: 18px; height: 18px; line-height: 16px; padding: 0; font-size: 11px; cursor: pointer; margin-right: 4px; }
+.legend-btn:hover, .legend-btn.active { color: var(--text); border-color: var(--text-dim); }
+.task-legend { margin: 4px 8px 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; background: var(--bg-panel); }
+.task-legend-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-bottom: 4px; }
+.task-legend-arrow { color: var(--text-dim); }
+.task-legend-list { margin: 6px 0 0; display: grid; gap: 4px; }
+.task-legend-list dt { font-weight: 600; display: inline; }
+.task-legend-list dd { display: inline; margin: 0 0 0 6px; color: var(--text-dim); }
+.discussion-meta-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.discussion-meta-bar .meta-toggle { margin-left: auto; }
+.repo-bind-hint { flex: 1; min-width: 0; }
+
+/* 新人引导（TK-453）：欢迎页与空态说明卡片 */
+.welcome-dialog { max-width: 520px; display: flex; flex-direction: column; gap: 8px; }
+.welcome-dialog h3 { margin: 0; }
+.welcome-dialog p { margin: 0; line-height: 1.6; }
+.welcome-progress { color: var(--text-dim); font-size: 12px; }
+.welcome-dialog .actions { justify-content: flex-end; margin-top: 8px; }
+.onboarding-card { text-align: left; border: 1px solid var(--border); border-left: 3px solid var(--project-color, var(--accent, #60a5fa)); border-radius: 6px; padding: 10px 12px; margin: 8px 12px; background: var(--bg-panel); display: flex; flex-direction: column; gap: 6px; max-width: 560px; }
+.onboarding-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.onboarding-card-body { color: var(--text); line-height: 1.55; font-size: 13px; }
+.onboarding-steps { margin: 0; padding-left: 20px; }
+.onboarding-examples { display: flex; flex-direction: column; gap: 4px; }
+.onboarding-example { text-align: left; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font-size: 12px; }
+.onboarding-example:hover { background: color-mix(in srgb, var(--project-color, #60a5fa) 12%, transparent); }
+.onboarding-card-actions { display: flex; gap: 6px; }

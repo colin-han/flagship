@@ -69,13 +69,15 @@ test('有待回答提问：没有「上一个 / 下一个问题」行；状态�
   // 「切换」行与两个问题按钮已去掉（快捷键 ⇧⌘↑ / ⇧⌘↓ 仍在）
   await expect(drawer.locator('.field-label', { hasText: '切换' })).toHaveCount(0)
   await expect(drawer.getByRole('button', { name: /上一个问题|下一个问题/ })).toHaveCount(0)
-  // 状态、发起、参与收成一行
+  // 状态是只读徽标（TK-454），元信息默认折叠：展开后才有发起、参与
+  await expect(drawer.locator('[data-testid="discussion-status"]')).toHaveText('等待回答')
+  await expect(drawer.locator('select')).toHaveCount(0)
+  await expect(drawer.locator('[data-testid="drawer-people"]')).toHaveCount(0)
+  await drawer.locator('[data-testid="discussion-meta-toggle"]').click()
   const people = drawer.locator('[data-testid="drawer-people"]')
-  await expect(people.locator('.field-label', { hasText: '状态' })).toBeVisible()
   const fields = people.locator('.field')
-  await expect(fields).toHaveCount(3)
-  // 状态与发起同一行；参与者多、面板窄时「参与」可以换行（不截断）
-  expect(await sameRow(fields.nth(0), fields.nth(1))).toBe(true)
+  await expect(fields).toHaveCount(2)
+  // 发起与参与同一行；参与者多、面板窄时「参与」可以换行（不截断）
   await expect(people.locator('.field', { hasText: '参与' })).toContainText('theta-worker-1')
   // 待回答提示条与「绑定仓库文件…」按钮同一行
   const banner = drawer.locator('[data-testid="pending-banner"]')
@@ -100,6 +102,7 @@ test('没有待回答提问：不显示提示条，状态与发起同一行、�
   const drawer = window.locator('[data-testid="detail-drawer"]')
   await expect(drawer).toBeVisible()
   await expect(drawer.locator('[data-testid="pending-banner"]')).toHaveCount(0)
-  await expect(drawer.locator('[data-testid="drawer-people"] .field')).toHaveCount(2)
+  await drawer.locator('[data-testid="discussion-meta-toggle"]').click()
+  await expect(drawer.locator('[data-testid="drawer-people"] .field')).toHaveCount(1)
   await window.screenshot({ path: screenshotPath('173-discussion-layout-none') })
 })

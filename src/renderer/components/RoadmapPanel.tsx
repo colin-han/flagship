@@ -10,6 +10,8 @@ import { useDetailAttachments } from '../useDetailAttachments'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { PHASE_REF_RE, TASK_STATUS_LABEL } from './labels'
 import { Markdown } from './Markdown'
+import { OnboardingCard, useCardDismissed } from './OnboardingCard'
+import { ROADMAP_PLAN_PROMPT, showRoadmapCard } from '../onboardingLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -294,6 +296,10 @@ export function RoadmapPanel(): React.JSX.Element {
   }
   const sorted = sortPhases(phases)
   const prompt = completionPrompt(tasks, phases)
+  const [roadmapDismissed, dismissRoadmap] = useCardDismissed('roadmap')
+  const setDraftFor = useStore((s) => s.setDraft)
+  /** 预填 Roadmap 输入框（不发送） */
+  const setRoadmapDraft = (text: string): void => setDraftFor(ROADMAP_DRAFT_KEY, text)
 
   const advance = async (): Promise<void> => {
     if (!prompt) return
@@ -341,6 +347,20 @@ export function RoadmapPanel(): React.JSX.Element {
             setAdding(false)
           }}
         />
+      ) : null}
+      {showRoadmapCard(sorted.length, roadmapDismissed) ? (
+        <OnboardingCard
+          testid="onboarding-roadmap"
+          title="什么是阶段"
+          onClose={dismissRoadmap}
+          actions={
+            <button type="button" className="btn small primary" data-testid="roadmap-plan-btn" onClick={() => setRoadmapDraft(ROADMAP_PLAN_PROMPT)}>
+              让 architect 帮我规划阶段
+            </button>
+          }
+        >
+          阶段是一批相关任务的里程碑，当前阶段之外的任务暂不开工，团队按阶段推进。你可以自己新建阶段，也可以让 architect 规划：点下面的按钮会把请求填进输入框，确认后发送。
+        </OnboardingCard>
       ) : null}
       {sorted.length === 0 ? <div className="empty-hint">还没有阶段。新建阶段后，任务可以归属到阶段；未来阶段的任务暂不派发。</div> : null}
       {sorted.map((p, i) => (

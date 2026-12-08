@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -36,6 +36,7 @@ test('新建项目：填写合并前检查（含一个分档）后创建，写�
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
   const form = page.locator('form.new-project')
+  await openNewProjectAdvanced(form)
   const step = form.locator('[data-testid="new-project-merge-checks"]')
   await step.locator('summary').click()
   const editor = step.locator('[data-testid="merge-checks-editor"]')

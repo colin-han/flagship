@@ -301,6 +301,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
   handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
+  handle(IPC.welcomeShouldShow, () => c.welcomeShouldShow())
+  handle(IPC.welcomeDismiss, () => c.welcomeDismiss())
   handle(IPC.jevEvalAvailability, (e) => c.jevEval.availability(e.sender.id))
   handle(IPC.jevEvalRun, (e, o: unknown) => c.jevEval.run(e.sender.id, parse(jevEvalOptions, o, 'opts')))
   handle(IPC.jevEvalOpenReport, (e, f: unknown) => c.jevEval.openReport(e.sender.id, parse(z.string().max(1000), f, 'file')))
