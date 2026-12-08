@@ -65,6 +65,9 @@ interface UiState {
   /** 快捷键列表弹层是否打开（TK-170） */
   shortcutsOpen: boolean
   closeShortcuts(): void
+  /** 首次启动欢迎页（TK-453）：首次启动自动打开，帮助菜单「欢迎指南」可重新打开；关闭时写「已看过」标记 */
+  welcomeOpen: boolean
+  closeWelcome(): void
   /** ⌘P 全局搜索浮层（TK-320）：null 为关闭，否则为打开时预选的页签；seq 每次打开 +1（已打开时再按 ⌘P 重新聚焦） */
   search: { tab: SearchTab; seq: number } | null
   openSearch(tab?: SearchTab): void
@@ -292,6 +295,11 @@ export const useStore = create<UiState>((set, get) => {
     closeShortcuts() {
       set({ shortcutsOpen: false })
     },
+    welcomeOpen: false,
+    closeWelcome() {
+      set({ welcomeOpen: false })
+      void window.flagship.welcomeDismiss().catch(() => undefined)
+    },
     search: null,
     openSearch(tab = 'all') {
       if (get().currentSlug === null) return
@@ -420,6 +428,11 @@ export const useStore = create<UiState>((set, get) => {
 
     init() {
       const api = window.flagship
+      // 首次启动（没有「已看过」标记且还没有项目）显示欢迎页；老用户升级后不会弹
+      void api
+        .welcomeShouldShow()
+        .then((show) => show && set({ welcomeOpen: true }))
+        .catch(() => undefined)
       /** 本窗口的项目变化（含启动恢复、创建项目、切换项目）：换项目则重置视图并重新载入。 */
       const applyProject = (project: ProjectConfig): void => {
         const changed = get().currentSlug !== project.slug
@@ -485,6 +498,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onDispatchWaits(({ slug, waits }) => set((s) => ({ dispatchWaits: { ...s.dispatchWaits, [slug]: waits } }))),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
+        api.onShowWelcome(() => set({ welcomeOpen: true, shortcutsOpen: false })),
         // ⌘.：打开 / 关闭当前项目的设置；没有打开项目（项目选择页 / 新建项目页）或全局设置开着时不生效（TK-392）
         api.onToggleProjectSettings(() => {
           const st = get()

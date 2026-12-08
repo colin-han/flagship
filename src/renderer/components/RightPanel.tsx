@@ -90,7 +90,7 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
         {hasDraft ? <span className="restart-dot" title="有未发送的草稿，会阻止更新重启" /> : null}
         {unread ? <span className="unread-dot" role="img" aria-label="有未读的 agent 消息" title="有未读的 agent 消息" data-testid="discussion-unread" /> : null}
         <span className="mono item-id">{d.id}</span>
-        <span className="item-text">{d.title}</span>
+        <span className="item-text" title={d.id === 'D-1' ? '系统为你开的需求讨论：先在这里把想做的事说清楚' : undefined}>{d.title}</span>
         {n === undefined ? null : <KbdHint keys={`⌘${n}`} />}
         <button
           type="button"
@@ -111,6 +111,11 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
         {(d.pendingQuestions ?? 0) > 0 ? (
           <span className="tag tag-needs-user" data-testid="pending-questions-tag">
             待回答 {d.pendingQuestions} 题
+          </span>
+        ) : null}
+        {d.id === 'D-1' ? (
+          <span className="hint" data-testid="d1-note">
+            系统为你开的需求讨论
           </span>
         ) : null}
       </div>
@@ -360,7 +365,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
         collapsed={collapsed.discussions}
         onToggle={() => toggle('discussions')}
       >
-        {discussions.length === 0 ? <div className="empty-hint">暂无讨论</div> : null}
+        {discussions.length === 0 ? <div className="empty-hint" data-testid="empty-discussions">还没有讨论：在主入口描述你想做的事，architect 有疑问时会在这里向你提问，你回答后才会拆成任务。</div> : null}
         {discussionGroups.active.map((d) => (
           <DiscussionItem key={d.id} d={d} n={numbers.get(d.id)} />
         ))}
@@ -379,7 +384,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
         onToggle={() => toggle('tasks')}
         action={<RoadmapEntry />}
       >
-        {tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : null}
+        {tasks.length === 0 ? <div className="empty-hint" data-testid="empty-tasks">还没有任务：讨论定论后，architect 会把需求拆成任务，由 worker 认领执行，进度显示在这里。</div> : null}
         {hasPhases(phases) ? (
           <>
             {phaseView.sections.map((sec) =>
