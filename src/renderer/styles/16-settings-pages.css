@@ -1,0 +1,27 @@
+/* 设置页分页（D-53）：导航小圆点、搜索结果列表、模型页标签、provider 卡片、跳转后高亮 */
+.settings-nav-item { position: relative; }
+.settings-nav-item.matched { color: var(--text); }
+.settings-nav-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
+.settings-results { list-style: none; margin: 0; padding: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+.settings-result { width: 100%; text-align: left; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; background: none; border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; color: var(--text); cursor: pointer; font: inherit; }
+.settings-result:hover { background: var(--bg-hover); }
+.settings-result:focus-visible { outline: 2px solid var(--accent); }
+.settings-result-label { font-weight: 600; }
+.settings-result-hint { flex-basis: 100%; }
+.settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.settings-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-dim); padding: 8px 14px; cursor: pointer; font: inherit; }
+.settings-tab:hover { color: var(--text); }
+.settings-tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.settings-tab:focus-visible { outline: 2px solid var(--accent); }
+.settings-flash { animation: settings-flash 1.8s ease-out; }
+@keyframes settings-flash { 0%, 40% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
+
+/* W-n 弱标签（D-56）：显示名旁的编号 */
+.worker-ref { color: var(--text-dim); font-size: 0.85em; font-weight: normal; opacity: 0.8; }
+
+/* 概览里「创建的任务」（TK-304） */
+.created-tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.created-task-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.created-task-row:hover { background: var(--hover, rgba(255, 255, 255, 0.06)); }
+.created-task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+

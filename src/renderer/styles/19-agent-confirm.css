@@ -1,0 +1,50 @@
+/* agent 操控确认（TK-356） */
+.agent-confirm-backdrop { z-index: 9700; }
+.modal.agent-confirm { width: 760px; max-width: calc(100vw - 32px); }
+.modal.agent-confirm-r2 { border: 2px solid var(--red); }
+.agent-confirm-r2 h3 { color: var(--red); }
+.agent-info { display: flex; flex-direction: column; gap: 2px; margin: 0 0 8px; }
+.agent-info-row { white-space: pre-wrap; word-break: break-word; }
+.agent-info-title { opacity: 0.75; }
+.agent-confirm .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.agent-diff { margin: 4px 0 8px; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.agent-change-title { font-weight: 600; margin-bottom: 2px; word-break: break-word; }
+.agent-diff-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.agent-diff-col { min-width: 0; }
+.agent-diff-col-label { font-size: 11px; opacity: 0.7; margin-bottom: 2px; }
+.agent-diff-text { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; border-radius: 4px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; font-family: inherit; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.agent-diff-line { display: block; }
+.agent-unchanged { margin: 0; }
+.agent-card-summary { margin: 4px 0; padding-left: 18px; font-size: 12px; }
+.agent-card-details > summary { cursor: pointer; font-size: 12px; opacity: 0.8; }
+.agent-confirm .form-field { display: flex; flex-direction: column; gap: 4px; }
+.agent-confirm textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.agent-diff-line-del { background: color-mix(in srgb, var(--red) 24%, transparent); text-decoration: line-through; }
+.agent-diff-line-add { background: color-mix(in srgb, var(--green) 28%, transparent); }
+.tag.agent-level { font-size: 11px; font-weight: normal; margin-left: 6px; }
+.agent-level-r1 { color: var(--accent); border-color: var(--accent); }
+.agent-level-r2 { color: var(--red); border-color: var(--red); }
+.agent-card { margin-top: 4px; }
+.agent-card-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.agent-status-pending { color: var(--yellow); border-color: var(--yellow); }
+.agent-status-approved { color: var(--green); border-color: var(--green); }
+.agent-status-rejected, .agent-status-expired, .agent-status-stale { color: var(--text-dim); border-color: var(--border); }
+.agent-status-failed { color: var(--red); border-color: var(--red); }
+.ev-agent { border-color: var(--yellow); }
+.agent-grants { display: flex; flex-direction: column; gap: 4px; }
+.agent-grant-row { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+
+/* agent 操控（TK-358）：需要特别留意的改动（如 Provider base URL）红色醒目 */
+.agent-diff-warn .agent-change-title, .agent-diff-warn .agent-diff-text { color: var(--red); font-weight: 600; }
+
+/* 项目归档 / 恢复弹窗（D-69，TK-372） */
+.archive-dialog { width: 560px; }
+.archive-warn { border: 1px solid var(--red); border-radius: 6px; padding: 8px 10px; color: var(--red); background: rgba(192, 57, 43, 0.08); }
+.archive-warn ul { margin: 4px 0 0; }
+.archive-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.archive-table th, .archive-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); }
+.archive-table tr.archive-dirty td { color: var(--red); font-weight: 600; }
+.archive-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
+.archive-facts dt { color: var(--text-dim, inherit); opacity: 0.7; }
+.archive-facts dd { margin: 0; word-break: break-all; }
+

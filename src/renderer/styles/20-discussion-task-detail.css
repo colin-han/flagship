@@ -1,0 +1,67 @@
+/* 讨论主题（D-73，TK-383）：html 主题布局、版本标签、提问评论收起 / 待回答高亮 */
+.topic-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-left: 3px solid var(--yellow); border-radius: 6px; background: var(--bg-panel); overflow: hidden; }
+.topic-pinned { flex: none; margin: 8px 12px 0; }
+.topic-flow { margin-bottom: 10px; }
+.topic-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
+.topic-title { font-weight: 700; }
+.topic-spacer { flex: 1; }
+.topic-version { font-size: 11px; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer; }
+.topic-version:disabled { color: var(--text-dim); cursor: default; }
+.topic-body { width: 100%; display: flex; justify-content: center; background: #fff; }
+.topic-fixed-wrap { width: 100%; display: flex; justify-content: center; align-items: flex-start; background: #fff; }
+.topic-frame { border: none; background: #fff; display: block; width: 100%; }
+.topic-divider { height: 6px; cursor: row-resize; background: var(--border); flex: none; }
+.topic-divider:hover { background: var(--accent); }
+.topic-box:fullscreen { border: none; border-radius: 0; margin: 0; }
+.topic-box:fullscreen .topic-body, .topic-box:fullscreen .topic-fixed-wrap { flex: 1; min-height: 0; }
+.topic-box:fullscreen .topic-frame { width: 100% !important; height: 100% !important; }
+.topic-box:fullscreen .topic-divider { display: none; }
+.topic-history { border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin-bottom: 10px; }
+.topic-compare { display: flex; gap: 8px; margin-top: 6px; }
+.topic-compare-side { flex: 1; min-width: 0; }
+.topic-compare-side .topic-frame { height: 280px; border: 1px solid var(--border); }
+.topic-compare-md { white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 280px; overflow: auto; }
+.dlog-pending { position: sticky; top: 0; z-index: 2; text-align: left; padding: 6px 10px; border: 1px solid var(--yellow); border-radius: 6px; background: color-mix(in srgb, var(--yellow) 18%, var(--bg-panel)); color: var(--text); font-size: 12px; cursor: pointer; }
+.dcard-qc-pending { border-left-color: var(--yellow); box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 55%, transparent); }
+.dcard-qc-answered { border-left-color: var(--green, var(--gray)); opacity: 0.9; }
+.topic-box:fullscreen .topic-fixed-wrap { height: auto !important; }
+.topic-drag-shield { position: fixed; inset: 0; z-index: 1000; cursor: row-resize; }
+
+/* 讨论入库（D-74）：讨论详情的绑定状态条 */
+.repo-bar { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border, #2a2f3a); font-size: 12px; }
+.repo-bar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repo-pending { flex: 1 1 12em; min-width: 0; text-align: left; padding: 3px 8px; border: 1px solid var(--yellow); border-radius: 6px; background: color-mix(in srgb, var(--yellow) 18%, var(--bg-panel)); color: var(--text); font-size: 12px; cursor: pointer; }
+.repo-bar-form { display: flex; align-items: center; gap: 6px; }
+.repo-bar-form input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--border, #2a2f3a); border-radius: 4px; background: transparent; color: inherit; }
+.repo-path { cursor: pointer; opacity: 0.85; }
+.doc-badge { padding: 1px 6px; border-radius: 8px; font-size: 11px; background: rgba(251, 191, 36, 0.18); color: #fbbf24; }
+.doc-badge-fileChanged { background: rgba(96, 165, 250, 0.18); color: #60a5fa; }
+.doc-badge-missing { background: rgba(251, 113, 133, 0.18); color: #fb7185; }
+.repo-compare { margin: 8px 12px; padding: 8px; border: 1px solid var(--border, #2a2f3a); border-radius: 6px; }
+.qh-source { opacity: 0.75; }
+
+/* 任务详情重排（TK-408）：顶部摘要条 + 单一滚动区（描述、折叠区、留言），描述在第一屏 */
+.task-summary { padding: 6px 12px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border); flex: none; }
+.task-summary-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.task-summary-who { color: var(--text); }
+.task-summary-phase { display: inline-flex; align-items: center; min-width: 0; }
+.task-summary-phase select { max-width: 160px; }
+.task-summary-line { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-size: 12px; word-break: break-all; }
+.task-summary-line .field-label { width: auto; }
+.task-folds { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+.task-fold { border: 1px solid var(--border); border-radius: 4px; }
+.task-fold-head { display: flex; align-items: baseline; gap: 6px; width: 100%; background: none; border: none; padding: 4px 8px; cursor: pointer; color: var(--text); text-align: left; font: inherit; }
+.task-fold-head:hover { background: var(--bg-hover, rgba(128, 128, 128, 0.08)); }
+.task-fold-head:focus-visible { outline: 2px solid var(--accent); }
+.task-fold-caret { color: var(--text-dim); width: 10px; flex: none; }
+.task-fold-title { flex: none; font-weight: 600; }
+.task-fold-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-fold-body { padding: 2px 10px 8px; border-top: 1px solid var(--border); }
+.task-meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; padding-top: 6px; font-size: 12px; }
+.task-meta-grid .field-label { width: 56px; }
+.task-review-note { margin: 0 0 8px; border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; }
+.task-review-note summary { cursor: pointer; color: var(--text-dim); }
+.drawer-scroll > .drawer-rejection, .drawer-scroll > .drawer-conflicts, .drawer-scroll > .drawer-review-note { margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; }
+a.ref-link { color: var(--accent); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+a.ref-link:hover { background: var(--bg-active); }
+

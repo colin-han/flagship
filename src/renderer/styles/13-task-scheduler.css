@@ -1,0 +1,118 @@
+/* 任务执行时段（TK-103）：窗口外等待执行时用灰色 */
+.item.blocked { border-left: 3px solid var(--blocked); background: color-mix(in srgb, var(--blocked) 12%, transparent); }
+.item.blocked.active { background: color-mix(in srgb, var(--blocked) 22%, var(--bg-active)); }
+.tag-blocked { color: var(--blocked); border-color: var(--blocked); font-weight: 600; }
+
+.tag-waiting { color: var(--text-dim); opacity: 0.8; }
+
+/* 任务详情：执行时段 / 不早于编辑（TK-106） */
+.task-timing, .task-block, .task-dispatch { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.timing-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.timing-row > span { flex: none; width: 56px; color: var(--text-dim); }
+.timing-row > input:not([type='checkbox']), .timing-row > select { flex: 1; min-width: 0; }
+.dispatch-wait { color: var(--text); }
+.claude-memory-item { margin: 4px 0; border: 1px solid var(--border, rgba(128,128,128,.3)); border-radius: 4px; padding: 4px 8px; }
+.claude-memory-item > summary { cursor: pointer; }
+.link-btn { background: none; border: none; padding: 0; color: var(--accent, #4a8cff); cursor: pointer; text-decoration: underline; }
+.scheduler-row.disabled .row-title { opacity: .55; }
+.scheduler-off { color: var(--text-dim); }
+.dlog { display: flex; flex-direction: column; gap: 10px; }
+.dcard { border: 1px solid var(--border); border-left: 3px solid var(--gray); border-radius: 6px; padding: 6px 10px; background: var(--bg-panel); }
+.dcard-user { border-left-color: var(--accent); background: var(--bg-active); }
+.dcard-question { border-left-color: var(--yellow); }
+.dcard-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; font-size: 12px; }
+.dcard-author { font-weight: 700; }
+.dcard-user .dcard-author { color: var(--accent); }
+.dcard-time { color: var(--text-dim); }
+.dcard-body.clamped { max-height: 11em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.entry-body .markdown h1, .entry-body .markdown h2, .entry-body .markdown h3, .entry-body .markdown h4, .entry-body .markdown h5, .entry-body .markdown h6,
+.dcard-question .markdown h1, .dcard-question .markdown h2, .dcard-question .markdown h3, .dcard-question .markdown h4 { font-size: 13px; font-weight: 700; margin: 8px 0 4px; }
+.restart-notice.clickable { cursor: pointer; }
+.restart-notice.clickable:hover { background: var(--bg-hover); }
+@keyframes blocker-flash { 0%, 100% { box-shadow: none; } 30%, 70% { box-shadow: 0 0 0 3px var(--orange); } }
+.blocker-flash { animation: blocker-flash 1.2s ease-in-out; }
+.sch-summary { border-left-color: var(--accent); display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.sch-summary-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.sch-rule { font-size: 20px; font-weight: 700; }
+.sch-badge { border-radius: 9px; padding: 1px 8px; font-size: 12px; border: 1px solid var(--border); }
+.sch-badge.enabled { color: var(--green); border-color: var(--green); }
+.sch-badge.disabled { color: var(--text-dim); }
+.sch-badge.archived { color: var(--gray); border-style: dashed; }
+.sch-lines { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.sch-k { display: inline-block; min-width: 4.5em; color: var(--text-dim); margin-right: 6px; }
+.sch-dim { color: var(--text-dim); }
+.sch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sch-grid { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0; font-size: 12px; }
+.sch-grid dt { color: var(--text-dim); }
+.sch-grid dd { margin: 0; word-break: break-all; }
+.sch-tpl-head { align-items: center; }
+.sch-prio { font-weight: 700; color: var(--yellow); }
+.sch-log { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sch-log th { text-align: left; color: var(--text-dim); font-weight: 400; padding: 2px 6px; border-bottom: 1px solid var(--border); }
+.sch-log td { padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.sch-res { border-radius: 9px; padding: 0 6px; font-size: 11px; border: 1px solid var(--border); margin-right: 4px; }
+.sch-res.created { color: var(--green); border-color: var(--green); }
+.sch-res.skipped { color: var(--orange); border-color: var(--orange); }
+.sch-res.catchup { color: var(--blue); border-color: var(--blue); }
+.sch-task-status { margin-left: 6px; font-size: 11px; color: var(--text-dim); }
+/* 运行记录里「已生成」的任务（TK-309）：任务号 · 标题（单行省略）· 状态 · 优先级 / 级别，标题过长时不挤压后面的信息 */
+.sch-task-link { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
+.sch-task-link > .link-btn { flex: none; }
+.sch-task-title { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sch-task-link .sch-task-status, .sch-task-link .sch-dim { flex: none; margin-left: 0; white-space: nowrap; }
+.scheduler-row .row-title, .scheduler-row .row-subtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlog-tools { display: flex; justify-content: flex-end; margin-bottom: -4px; font-size: 12px; }
+.dcard-head-toggle { cursor: pointer; user-select: none; }
+.dcard-folded { padding-bottom: 4px; }
+.dcard-preview { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.monitor-state { font-size: 11px; border-radius: 9px; padding: 0 7px; border: 1px solid var(--border); color: var(--text-dim); }
+.monitor-state.pending { color: var(--orange); border-color: var(--orange); }
+.monitor-state.listening, .monitor-state.starting { color: var(--green); border-color: var(--green); }
+.monitor-state.processing { color: var(--blue); border-color: var(--blue); }
+.monitor-state.faulty { color: var(--red); border-color: var(--red); }
+.monitor-row .row-subline, .scheduler-row .row-subline { color: var(--text-dim); font-size: 11px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.monitor-row .monitor-state { flex: none; }
+.monitor-row .row-role, .scheduler-row .row-role { min-width: 0; }
+.monitor-approve { border: 2px solid var(--orange); border-radius: 6px; padding: 8px 10px; }
+.monitor-script-full { max-height: none; background: var(--bg); padding: 8px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 12px; margin: 6px 0; }
+.monitor-stderr { background: var(--bg); padding: 6px; border-radius: 4px; max-height: 200px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 11px; margin: 4px 0; }
+.wh-list { list-style: none; margin: 0; padding: 0; }
+.wh-row { border-bottom: 1px solid var(--border); padding: 4px 0; font-size: 12px; }
+.wh-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wh-diff { background: var(--bg); padding: 6px; border-radius: 4px; margin: 4px 0; font-family: var(--mono); font-size: 11px; overflow-x: auto; }
+.wh-line.add { color: var(--green); }
+.wh-line.del { color: var(--red); }
+.wh-line.ctx { color: var(--text-dim); }
+.monitor-throttle { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+.monitor-throttle label { display: flex; flex-direction: column; gap: 2px; }
+.monitor-throttle input { width: 9em; }
+.wf-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 12px; }
+.task-comments { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+
+/* 讨论问题陈述的修改记录（TK-131 / TK-297）：颜色只用主题变量与半透明叠色，亮暗主题都可读 */
+.qedited { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 6px; padding: 4px 8px; border-radius: 4px; font-size: 12px; color: var(--text-dim); background: color-mix(in srgb, var(--yellow) 12%, transparent); }
+.qedited-text { min-width: 0; overflow-wrap: anywhere; }
+.qedited .btn { flex: none; }
+.qhistory { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 12px; }
+.qhistory-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.qh-list { list-style: none; margin: 0 0 8px; padding: 0 0 0 6px; border-left: 2px solid var(--border); }
+.qh-item { position: relative; margin: 0 0 2px; padding-left: 12px; }
+.qh-btn { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; width: 100%; padding: 3px 6px; border: 0; border-radius: 4px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.qh-btn:hover { background: var(--bg-hover); }
+.qh-item.active .qh-btn { background: var(--bg-active); font-weight: 700; }
+.qh-dot { position: absolute; left: -5px; top: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--gray); border: 2px solid var(--bg-panel); }
+.qh-item.active .qh-dot { background: var(--accent); }
+.qh-meta { color: var(--text-dim); font-weight: 400; }
+.qh-reason { margin: 0 0 4px 6px; padding-left: 6px; color: var(--text-dim); }
+.qhistory-view { padding-top: 4px; }
+.qhistory-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.qh-tab { padding: 2px 10px; border: 1px solid var(--border); border-radius: 12px; background: none; color: var(--text-dim); font: inherit; cursor: pointer; }
+.qh-tab.active { color: var(--text); border-color: var(--accent); background: var(--bg-active); }
+.qdiff-legend { margin-bottom: 4px; color: var(--text-dim); }
+.qdiff { padding: 6px 8px; border-radius: 4px; overflow-x: auto; background: color-mix(in srgb, var(--text) 6%, transparent); font-size: 12px; line-height: 1.6; }
+.qdiff-row { white-space: pre-wrap; word-break: break-word; }
+ins.qdiff-add { text-decoration: none; background: color-mix(in srgb, var(--green) 28%, transparent); border-radius: 2px; }
+del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, var(--red) 24%, transparent); border-radius: 2px; }
+.dlog-sysnote { display: flex; align-items: baseline; gap: 6px; padding: 2px 8px; font-size: 12px; color: var(--text-dim); }
+.dlog-sysnote-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+
