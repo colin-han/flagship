@@ -33,6 +33,8 @@ const UI_PATCHES = {
   disabledSessionPlugins: ['foo@bar'],
   preventIdleSleep: true,
   runMode: 'poor',
+  triageRouter: 'jev',
+  jevConfidence: 0.8,
   archiveDir: '/Volumes/backup/flagship-archives',
   sleepGuardNotBeforeHours: 2,
   defaultModel: 'opus',

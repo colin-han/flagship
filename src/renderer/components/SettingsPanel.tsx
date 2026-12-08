@@ -11,6 +11,7 @@ import { RemoteSettings } from './RemoteSettings'
 import { ModelProfilesSection } from './ModelProfilesSection'
 import { JevEvalSettings } from './JevEvalSettings'
 import { JEV_KEY_NAME } from '@shared/jevEval'
+import { DEFAULT_JEV_CONFIDENCE, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE, TRIAGE_ROUTERS, TRIAGE_ROUTER_LABEL, type TriageRouter } from '@shared/triageRouter'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
 import { ITEMS, MODELS_TABS, PROJECT_SETTINGS_ENTRY_KEY, SECTIONS, SECTION_GROUP_TITLE, SETTINGS_PAGE_KEY, groupOfSection, dirtyFields, dirtySections, matchItemIds, pageHasForm, pageLabel, restartNeeded, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
@@ -98,6 +99,9 @@ export function SettingsPanel(): React.JSX.Element {
   // 视图到达（或被别处更新）且本地没有未保存修改时，用它重置表单。
   if (view && formFor !== view && (form === null || formFor === null || JSON.stringify(formOf(formFor)) === JSON.stringify(form))) {
     setForm(formOf(view))
+    setFormFor(view)
+  } else if (view && formFor !== view && form !== null && JSON.stringify(formOf(view)) === JSON.stringify(form)) {
+    // 表单恰好就是刚保存的内容：以新视图为基准。否则基准停在保存前的旧视图，之后把字段改回旧值（如 Jev 改回 Haiku）会被误判为「没有本地修改」而重置成已保存的值（TK-467）
     setFormFor(view)
   }
   const dirty = view !== null && form !== null && JSON.stringify(formOf(view)) !== JSON.stringify(form)
@@ -380,6 +384,27 @@ export function SettingsPanel(): React.JSX.Element {
             ) : null}
             {show('autoRestartStaleSessions') ? <Check id="autoRestartStaleSessions" effect={eff('autoRestartStaleSessions')} checked={form.autoRestartStaleSessions} onChange={(v) => patchForm({ autoRestartStaleSessions: v })} /> : null}
             {show('backgroundStatusLine') ? <Check id="backgroundStatusLine" effect={eff('backgroundStatusLine')} checked={form.backgroundStatusLine} onChange={(v) => patchForm({ backgroundStatusLine: v })} /> : null}
+            {show('triageRouter') ? (
+              <Field id="triageRouter" effect={eff('triageRouter')} error={errors['jevConfidence']}>
+                <select className="ui-select" value={form.triageRouter} onChange={(e) => patchForm({ triageRouter: e.target.value as TriageRouter })} data-testid="settings-triage-router">
+                  {TRIAGE_ROUTERS.map((r) => (
+                    <option key={r} value={r}>
+                      {TRIAGE_ROUTER_LABEL[r]}
+                    </option>
+                  ))}
+                </select>
+                <div className="row" title={`Jev 的置信度达到这个值才由 app 直接投递，否则交给 triage 会话（${MIN_JEV_CONFIDENCE}–${MAX_JEV_CONFIDENCE}）`}>
+                  <span className="muted">置信度阈值</span>
+                  <input value={form.jevConfidence} onChange={(e) => patchForm({ jevConfidence: e.target.value })} inputMode="decimal" placeholder={String(DEFAULT_JEV_CONFIDENCE)} disabled={form.triageRouter !== 'jev'} data-testid="settings-jev-confidence" style={{ width: 72 }} />
+                </div>
+                {form.triageRouter === 'jev' && !view.secretKeys.includes(JEV_KEY_NAME) ? (
+                  <div className="settings-warn" data-testid="settings-triage-router-nokey">
+                    还没有配置 Jev API key（{JEV_KEY_NAME}）：保存后仍按 Haiku 会话分诊。请先在「高级与诊断」里填写。
+                  </div>
+                ) : null}
+                {form.triageRouter === 'jev' ? <div className="settings-warn">选 Jev 后，用户输入原文和看板任务标题会发送给第三方服务 TypeSafe。</div> : null}
+              </Field>
+            ) : null}
             {show('agentGrants') ? (
               <div className="settings-row" data-setting-id="agentGrants">
                 <span className="settings-label">{metaOf('agentGrants').label}</span>

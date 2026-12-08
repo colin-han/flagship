@@ -141,6 +141,8 @@ export interface AppControllerDeps {
   jevFetch?: JevFetch
   /** Haiku 对照用的 claude 子进程执行器（TK-443）；缺省用 execFile（测试注入） */
   jevExec?: ExecFn
+  /** Jev 路由超时用的定时器（TK-467）；缺省 setTimeout（测试注入手动时钟）：到点回调，返回取消函数 */
+  jevSchedule?: (fn: () => void, ms: number) => () => void
   paths: AppPaths
   settings: AppSettings
   host: WindowHost
