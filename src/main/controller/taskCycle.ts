@@ -228,7 +228,7 @@ export class TaskCycleService {
       next ? `1. 开始下一阶段 ${next.id}（architect 会先写 ${active.id} 总结并同步 roadmap，再切换）` : '1. 结束本阶段（architect 写总结并同步 roadmap）',
       '2. 暂不切换，继续当前阶段'
     ].join('\n')
-    const d = await ctx.board.createDiscussion({ title: `${active.id} 已完成，是否开始下一阶段？`, body, needsUser: true, createdBy: APP_EVENT_ACTOR })
+    const d = await ctx.board.createDiscussion({ title: `${active.id} 已完成，是否开始下一阶段？`, body, needsUser: true, createdBy: APP_EVENT_ACTOR, quick: true })
     const architect = ctx.sessionNames.architect
     if (architect) await ctx.board.subscribe(d.id, architect)
     await ctx.board.updatePhase(active.id, APP_EVENT_ACTOR, { completionNotifiedAt: new Date().toISOString() })

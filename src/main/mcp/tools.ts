@@ -6,6 +6,7 @@ import type { AgentControlService } from '../agentControl/agentControlService'
 import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { RepoDocService, TopicInput } from '../discussionRepo/repoDocService'
+import { DISCUSSION_KIND_LABEL, discussionKindOf } from '../../shared/discussionKind'
 import { repoBindingState, repoStateText } from '../../shared/discussionRepo'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
 import { attachmentSection } from '../../shared/attachments'
@@ -179,6 +180,7 @@ const imagesInput = z.array(z.string().min(1)).max(20).optional().describe('附�
 const DISCUSSIONS_HELP =
   'discussions（可选，D-95）：关联的讨论 D-n 列表（必须存在；task_update 时整体替换，空数组清除，修改自动记进展）——建任务时关联它的来源讨论；用户之后在关联讨论里的回复、讨论定论的结论由 app 自动记进本任务进展并通知负责人，不必手抄；挂起等待的讨论（waitFor.discussions）自动算作关联'
 const discussionsInput = z.array(z.string()).optional().describe('关联的讨论 D-n 列表；task_update 时整体替换，空数组清除')
+const QUICK_HELP = '标记为「确认」类（D-98）：一次性、独立、一张表单问完、答完不再追问；定论后立即归档。拿不准不要标；绑定文件的讨论恒为「文档」。之后你再发带问题的提问评论、或用户在答复之外追加文字，会自动升级为普通讨论'
 const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；默认全部题必答，可以不答的问题标 optional: true）。有选择题时用它，不要只写“回复编号”'
 const taskStatus = z.enum([
   'todo',
@@ -490,9 +492,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '创建讨论（D-73）：body 是主题，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进主题（有 questions 时按需要用户参与处理，needsUser 可传 true）。主题以后用 discussion_update_topic 更新，可改成 html。repoPath（D-74，可选）：主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）时绑定仓库里的一个文件——相对仓库根目录，扩展名 .md / .markdown / .html / .htm，一份文件只能绑定一个讨论；文件已存在且 body 为空时主题直接显示文件内容，否则 body 是未入库的草稿，定论（settled）时由 app 写进文件并提交一次',
-      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录，.md / .html）；一次性的确认、排查类讨论不要绑定'), inputSeq: inputSeqParam }
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录，.md / .html）；一次性的确认、排查类讨论不要绑定'), quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
     },
-    ({ title, body, needsUser, questions, images, repoPath, inputSeq }) =>
+    ({ title, body, needsUser, questions, images, repoPath, quick, inputSeq }) =>
       guarded(async () => {
         // 先校验路径（规则、是否已被别的讨论绑定），不合格就不建讨论
         if (repoPath !== undefined) await repoDocs().checkPath(repoPath)
@@ -502,6 +504,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           body: await attachImages(split.topic, images, ctx.attachmentsDir),
           needsUser: needsUser || split.questionEntry !== undefined,
           createdBy: session,
+          // 绑定文件的讨论类别恒为「文档」，quick 不生效
+          ...(quick && repoPath === undefined ? { quick: true } : {}),
           ...(inputSeq !== undefined ? { inputSeq } : {}),
           ...(split.questionEntry ? { questionEntry: split.questionEntry } : {})
         })
@@ -644,13 +648,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const repo = st ? `\n${repoLine(d)}${hint}` : ''
         const linked = tasksLinkedTo(d.id, await board.listTasks())
         const linkedLine = linked.length > 0 ? `\n关联任务：${linked.map((t) => `${t.id} [${t.status}] ${t.title}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}`).join('；')}` : ''
-        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}\n\n${annotateQuestionComments(d.body)}`
+        return `# ${d.id} ${d.title}\n\n状态：${d.status} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}\n\n${annotateQuestionComments(d.body)}`
       })
   )
 
   server.registerTool(
     'discussion_list',
-    { description: '列出讨论；bound=true 只列绑定了仓库文件的讨论（D-74，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
+    { description: '列出讨论（每条带类别：文档 / 确认 / 讨论，D-98；找用户确认前先用它看有没有相关讨论）；bound=true 只列绑定了仓库文件的讨论（D-74，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
     ({ status, bound }) =>
       guarded(async () => {
         const list = (await board.listDiscussions(status)).filter((d) => !bound || d.repoPath)
@@ -658,7 +662,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ? bound
             ? '（没有绑定仓库文件的讨论）'
             : '（无讨论）'
-          : list.map((d) => `- ${d.id} [${d.status}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}${d.repoPath ? ` — ${repoLine(d)}` : ''}`).join('\n')
+          : list.map((d) => `- ${d.id} [${d.status}] [${DISCUSSION_KIND_LABEL[discussionKindOf(d)]}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}${d.repoPath ? ` — ${repoLine(d)}` : ''}`).join('\n')
       })
   )
 
@@ -1384,13 +1388,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'question_to_user',
     {
       description:
-        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论时改用 discussion_reply(status="needs-user", questions=…)',
-      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, inputSeq: inputSeqParam }
+        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论（先看 discussion_list / 任务关联的讨论）时改用 discussion_reply(status="needs-user", questions=…)；没有相关讨论时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标',
+      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
     },
-    ({ title, body, options, questions, images, inputSeq }) =>
+    ({ title, body, options, questions, images, quick, inputSeq }) =>
       guarded(async () => {
         const split = splitQuestionBody(body, options, questions)
-        const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
+        const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(quick ? { quick: true } : {}), ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title, ...(inputSeq !== undefined ? { inputSeq } : {}) })
         return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
       })

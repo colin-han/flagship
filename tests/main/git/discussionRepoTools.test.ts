@@ -108,7 +108,7 @@ describe('讨论绑定仓库文件的 MCP 工具（D-74）', () => {
       expect(created.text).toContain('文件还不存在')
       await arch('discussion_create', { title: '普通讨论', body: '不绑定', needsUser: false })
       const list = await arch('discussion_list', { bound: true })
-      expect(list.text.split('\n')).toEqual(['- D-1 [discussing] 计划 — 绑定文件：docs/plan.md（主题跟随仓库文件）', '- D-2 [discussing] 新文档 — 绑定文件：docs/new.md（草稿，未入库）'])
+      expect(list.text.split('\n')).toEqual(['- D-1 [discussing] [文档] 计划 — 绑定文件：docs/plan.md（主题跟随仓库文件）', '- D-2 [discussing] [文档] 新文档 — 绑定文件：docs/new.md（草稿，未入库）'])
 
       const before = t.subjects()
       const upd = await arch('discussion_update_topic', { id: 'D-1', reason: '按意见改', content: '# 计划\n第三版\n\n## 结论\n按第三版执行' })
