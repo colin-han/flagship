@@ -134,6 +134,15 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ runMode: 'rich' }, f)).toThrow('runMode')
     expect(SETTING_EFFECTS['runMode']).toBe('immediate')
   })
+  it('triageRouter / jevConfidence（TK-467）：haiku | jev 与 0.5–1 的阈值通过，未设置为 undefined，其它报错；立即生效', () => {
+    for (const r of ['haiku', 'jev'] as const) expect(parseSettings({ triageRouter: r }, f).triageRouter).toBe(r)
+    expect(parseSettings({}, f).triageRouter).toBeUndefined()
+    expect(() => parseSettings({ triageRouter: 'gpt' }, f)).toThrow('triageRouter')
+    expect(parseSettings({ jevConfidence: 0.9 }, f).jevConfidence).toBe(0.9)
+    for (const bad of [0.4, 1.1, 'x']) expect(() => parseSettings({ jevConfidence: bad }, f)).toThrow('jevConfidence')
+    expect(SETTING_EFFECTS['triageRouter']).toBe('immediate')
+    expect(SETTING_EFFECTS['jevConfidence']).toBe('immediate')
+  })
   it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
     expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
     expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()

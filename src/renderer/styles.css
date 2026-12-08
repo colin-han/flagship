@@ -28,3 +28,4 @@
 @import './styles/23-onboarding.css'; /* 欢迎页与空态说明卡片 */
 @import './styles/24-help.css'; /* 帮助面板 */
 @import './styles/25-sidebar-toolbar.css'; /* 左栏底部单行工具栏 */
+@import './styles/26-triage-router.css'; /* 设置页 triage 路由提醒 */

@@ -77,6 +77,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'coserImport', section: 'models', tab: 'provider', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
   { id: 'modelLimits', section: 'models', tab: 'provider', label: 'context 上限与价格', hint: '在各 Model Provider 卡片里按模型编辑，一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },
 
+  { id: 'triageRouter', section: 'sessions', label: 'triage 路由', hint: '用户输入由谁选收件人：Haiku 会话（triage，现状）或 Jev。选 Jev 后，输入原文和看板任务标题会发送给第三方服务 TypeSafe（所有项目）；置信度不够、出错或超时时仍交给 triage 会话；带 @ / 阶段 / 文档 / 讨论 / 任务 / 回复 / skill 标记的输入不调用 Jev。需要在「高级」里配置 Jev API key', fields: ['triageRouter', 'jevConfidence'], keys: ['triageRouter', 'jevConfidence'], words: ['jev', 'haiku', 'typesafe', '分诊', '路由', '置信度', '阈值'] },
   { id: 'autoRestartStaleSessions', section: 'sessions', label: '空闲时自动重启过期会话', hint: '提示词已更新的会话，空闲 ≥ 1 分钟且 2 分钟内没人在其终端键入时自动重启；关闭后保留「需重启」提示与手动重启入口', fields: ['autoRestartStaleSessions'], keys: ['autoRestartStaleSessions'] },
   { id: 'backgroundStatusLine', section: 'sessions', label: '后台会话显示状态栏', hint: '默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到', fields: ['backgroundStatusLine'], keys: ['backgroundStatusLine'], words: ['statusline'] },
   { id: 'disabledPlugins', section: 'advanced', label: '会话禁用的插件', hint: '一行一个 name@marketplace；只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；清空 = 不禁用任何插件', fields: ['disabledPlugins'], keys: ['disabledSessionPlugins'], words: ['plugin'] },

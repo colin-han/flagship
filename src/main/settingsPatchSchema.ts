@@ -21,6 +21,8 @@ export const settingsPatch = z
     disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
     preventIdleSleep: opt(z.boolean()),
     runMode: opt(z.enum(['default', 'poor', 'efficiency'])),
+    triageRouter: opt(z.enum(['haiku', 'jev'])),
+    jevConfidence: opt(z.number()),
     // 归档压缩包目录（D-69）：绝对路径由 settings.ts 的 parseSettings 校验
     archiveDir: opt(z.string().min(1).max(1000)),
     sleepGuardNotBeforeHours: opt(z.number().min(0).max(24 * 30)),

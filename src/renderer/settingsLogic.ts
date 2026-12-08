@@ -3,6 +3,7 @@ import type { ModelPrice } from '@shared/cost'
 import type { CustomModelProvider, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { isEnvName, maskEnvLine, splitEnvAssignment } from '@shared/envNames'
 import { DEFAULT_RUN_MODE, type RunMode } from '@shared/dispatchRules'
+import { DEFAULT_TRIAGE_ROUTER, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE, type TriageRouter } from '@shared/triageRouter'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
 export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'enabled'>; label: string; unit: string }> = [
@@ -36,6 +37,8 @@ export interface SettingsForm {
   preventIdleSleep: boolean
   /** 运行模式（TK-365） */
   runMode: RunMode
+  triageRouter: TriageRouter
+  jevConfidence: string
   sleepGuardNotBeforeHours: string
   selfProject: string
   releaseBranch: string
@@ -63,6 +66,8 @@ export function formOf(view: SettingsView): SettingsForm {
     disabledPlugins: disabledSessionPlugins(s.disabledSessionPlugins).join('\n'),
     preventIdleSleep: s.preventIdleSleep ?? true,
     runMode: s.runMode ?? DEFAULT_RUN_MODE,
+    triageRouter: s.triageRouter ?? DEFAULT_TRIAGE_ROUTER,
+    jevConfidence: s.jevConfidence === undefined ? '' : String(s.jevConfidence),
     sleepGuardNotBeforeHours: s.sleepGuardNotBeforeHours === undefined ? '' : String(s.sleepGuardNotBeforeHours),
     selfProject: s.selfProject ?? '',
     releaseBranch: s.releaseBranch ?? '',
@@ -105,6 +110,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   const gitFetch = num(f.gitAutoFetchMin, '自动 fetch 间隔', errors, 'gitAutoFetchMin', (n) => Number.isInteger(n) && n >= 0, '必须是非负整数（分钟，0 = 关闭）')
   const fontSize = num(f.fontSize, '字号', errors, 'fontSize', (n) => n >= lim.fontSize.min && n <= lim.fontSize.max, `必须在 ${lim.fontSize.min}-${lim.fontSize.max} 之间`)
   const lineHeight = num(f.lineHeight, '行高', errors, 'lineHeight', (n) => n >= lim.lineHeight.min && n <= lim.lineHeight.max, `必须在 ${lim.lineHeight.min}-${lim.lineHeight.max} 之间`)
+  const jevConfidence = num(f.jevConfidence, 'Jev 置信度阈值', errors, 'jevConfidence', (n) => n >= MIN_JEV_CONFIDENCE && n <= MAX_JEV_CONFIDENCE, `必须在 ${MIN_JEV_CONFIDENCE}–${MAX_JEV_CONFIDENCE} 之间`)
   const wd: Record<string, number | boolean> = {}
   for (const w of WATCHDOG_FIELDS) {
     const n = num(f.watchdog[w.key] ?? '', w.label, errors, `watchdog.${w.key}`, (v) => v > 0, '必须是正数')
@@ -128,6 +134,8 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
   if (f.runMode !== (cur.runMode ?? DEFAULT_RUN_MODE)) patch.runMode = f.runMode === DEFAULT_RUN_MODE ? null : f.runMode
+  if (f.triageRouter !== (cur.triageRouter ?? DEFAULT_TRIAGE_ROUTER)) patch.triageRouter = f.triageRouter === DEFAULT_TRIAGE_ROUTER ? null : f.triageRouter
+  if (jevConfidence !== cur.jevConfidence) patch.jevConfidence = jevConfidence ?? null
   if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null
   if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null
   if (JSON.stringify(plugins) !== JSON.stringify(disabledSessionPlugins(cur.disabledSessionPlugins))) {

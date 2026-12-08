@@ -152,6 +152,20 @@ describe('会话中禁用的插件（TK-143）', () => {
   })
 })
 
+describe('triage 路由（TK-467）', () => {
+  it('默认 haiku；改成 jev 写入补丁，改回 haiku 写 null；阈值留空 = 默认，填写后写入，越界报错', () => {
+    const v = view({})
+    expect(formOf(v)).toMatchObject({ triageRouter: 'haiku', jevConfidence: '' })
+    expect(buildPatch(v, { ...formOf(v), triageRouter: 'jev' }).patch).toEqual({ triageRouter: 'jev' })
+    expect(buildPatch(v, { ...formOf(v), jevConfidence: '0.9' }).patch).toEqual({ jevConfidence: 0.9 })
+    expect(buildPatch(v, { ...formOf(v), jevConfidence: '0.2' }).errors['jevConfidence']).toContain('0.5')
+    const jev = view({ triageRouter: 'jev', jevConfidence: 0.9 })
+    expect(formOf(jev)).toMatchObject({ triageRouter: 'jev', jevConfidence: '0.9' })
+    expect(buildPatch(jev, { ...formOf(jev), triageRouter: 'haiku', jevConfidence: '' }).patch).toEqual({ triageRouter: null, jevConfidence: null })
+    expect(buildPatch(jev, formOf(jev)).patch).toEqual({})
+  })
+})
+
 describe('运行模式（TK-365）', () => {
   it('默认 default；改成 poor 写入补丁，改回 default 写 null', () => {
     const v = view({})

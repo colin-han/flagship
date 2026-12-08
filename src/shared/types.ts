@@ -600,6 +600,10 @@ export interface AppSettings {
   dispatch?: { maxConcurrent?: number }
   /** 运行模式（TK-365，全局）：决定各档位 worker 可接的任务级别；缺省 = default（H 1–2、M 2–4、L 4–5）；poor = 省成本，efficiency = 效率 */
   runMode?: 'default' | 'poor' | 'efficiency'
+  /** triage 路由（TK-467，全局）：haiku = triage 会话分诊（缺省，现状）；jev = 先由 Jev 选收件人，低置信 / 出错 / 超时回落给 triage 会话。选 jev 后用户输入原文与看板任务标题会发给第三方服务 TypeSafe */
+  triageRouter?: 'haiku' | 'jev'
+  /** Jev 直接投递的置信度阈值（0.5–1，缺省 0.8）；低于它回落给 triage 会话 */
+  jevConfidence?: number
   /** 项目归档压缩包目录（D-69，绝对路径）；缺省 = `<数据目录>/archives/` */
   archiveDir?: string
   /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */
