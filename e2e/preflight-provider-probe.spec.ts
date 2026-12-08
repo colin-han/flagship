@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -40,6 +40,7 @@ test.afterAll(async () => {
 test('只有第三方 provider、没有官方登录：预检按默认 Profile 的 provider 探测并通过，可以创建项目', async () => {
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  await ensureManualNewProjectForm(page)
   await openNewProjectAdvanced(page.locator('form.new-project'))
   await expect(page.locator('[data-testid="new-project-model-profile"]')).toHaveValue('GLM')
   await page.locator('input[placeholder="例如 Flagship"]').fill('GlmOnly')

@@ -102,6 +102,17 @@ export async function createProjectViaUi(page: Page, opts: { name: string; repoP
   await fillNewProjectInWindow(page, opts)
 }
 
+/**
+ * 「＋ 新项目」默认打开建项目助手（TK-472）：需要手动表单的用例先调用它切过去（已经是手动表单则不动）。
+ */
+export async function ensureManualNewProjectForm(page: Page): Promise<void> {
+  const form = page.locator('form.new-project')
+  const toManual = page.getByTestId('setup-manual')
+  await expect(form.or(toManual).first()).toBeVisible({ timeout: 30_000 })
+  if (!(await form.isVisible())) await toManual.click()
+  await expect(form).toBeVisible()
+}
+
 /** 新建项目表单的「高级选项」默认折叠（新人引导 T4）：需要操作其中字段的用例先调用它展开。 */
 export async function openNewProjectAdvanced(form: Locator): Promise<void> {
   const details = form.getByTestId('new-project-advanced')
@@ -116,6 +127,7 @@ export async function openNewProjectAdvanced(form: Locator): Promise<void> {
  * 表单所在窗口可以是新开的窗口（左栏「＋ 新项目」，TK-299）。
  */
 export async function fillNewProjectInWindow(page: Page, opts: { name: string; repoPath: string; goal?: string }): Promise<void> {
+  await ensureManualNewProjectForm(page)
   await page.locator('input[placeholder="例如 Flagship"]').fill(opts.name)
   await page.locator('input[placeholder="/path/to/repo"]').fill(opts.repoPath)
   if (opts.goal !== undefined) {
