@@ -3,6 +3,7 @@ import { useStore } from './store'
 import { monitorRef } from '@shared/monitorIdentity'
 import { workerRef } from '@shared/workerIdentity'
 import { humanizeNames } from '@shared/humanizeNames'
+import { EMPTY_REF_INDEX, memoRefIndex, type RefIndex } from './refLinks'
 import { buildNameBook, displayNameMap, labelOf, type NameBook, type NameLabel } from './workerNames'
 
 /** 当前项目的名字表（会话名 / 角色名 → 显示名与 W-n）。 */
@@ -78,3 +79,20 @@ export function useHumanize(): (text: string) => string {
     return (text: string) => humanizeNames(text, names, displayOf)
   }, [book, displayOf])
 }
+
+/** 当前项目里可被引用的对象（任务 / 讨论 / 阶段 / 计划任务 / worker / Monitor / 绑定文件）→ Markdown 引用链接用（TK-459）。 */
+export function useRefIndex(): RefIndex {
+  const tasks = useStore((s) => s.tasks)
+  const discussions = useStore((s) => s.discussions)
+  const phases = useStore((s) => s.phases)
+  const schedulers = useStore((s) => s.schedulers)
+  const monitors = useStore((s) => s.monitors)
+  const runtimes = useStore((s) => s.sessions)
+  const projects = useStore((s) => s.projects)
+  const slug = useStore((s) => s.currentSlug)
+  if (slug === null) return EMPTY_REF_INDEX
+  const sessionConfigs = projects.find((p) => p.slug === slug)?.sessions ?? NO_SESSIONS
+  return memoRefIndex({ tasks, discussions, phases, schedulers, monitors, runtimes, sessionConfigs })
+}
+
+const NO_SESSIONS: never[] = []

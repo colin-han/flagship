@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
-import { isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
+import { canGoBack, canGoForward, detailNavDirection, isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
 import { isRoadmapRef, ROADMAP_REF } from './components/labels'
 import { layoutShortcut } from './layoutLogic'
 import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
@@ -51,6 +51,17 @@ export function useGlobalShortcuts(): void {
         e.preventDefault()
         e.stopPropagation()
         st.focusPane(pane)
+        return
+      }
+      const nav = detailNavDirection(e, mac)
+      if (nav !== null) {
+        // ⌘← / ⌘→（TK-459）：详情面板后退 / 前进；输入框里保持系统默认（detailNavDirection 已排除），走不动时不吞按键
+        const st = useStore.getState()
+        if (st.currentSlug === null || st.detailRef === null) return
+        if (!(nav === 'back' ? canGoBack(st.detailNav) : canGoForward(st.detailNav))) return
+        e.preventDefault()
+        e.stopPropagation()
+        st.detailGo(nav)
         return
       }
       if (isRoadmapKey(e, mac)) {
