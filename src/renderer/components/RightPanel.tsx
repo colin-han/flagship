@@ -338,7 +338,17 @@ function TaskLegend(): React.JSX.Element {
         {keys.map((k) => (
           <div key={k}>
             <dt>{GLOSSARY[k].term}</dt>
-            <dd>{GLOSSARY[k].brief}</dd>
+            <dd>
+              {GLOSSARY[k].brief}
+              {GLOSSARY[k].anchor ? (
+                <>
+                  {' '}
+                  <button type="button" className="link-btn" onClick={() => useStore.getState().openHelp(GLOSSARY[k].anchor)} data-testid={`legend-more-${k}`}>
+                    了解更多
+                  </button>
+                </>
+              ) : null}
+            </dd>
           </div>
         ))}
       </dl>

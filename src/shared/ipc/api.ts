@@ -397,6 +397,8 @@ export interface FlagshipApi {
   onOpenSettings(cb: () => void): Unsubscribe
   /** 帮助菜单「欢迎指南」：重新打开欢迎页（TK-453） */
   onShowWelcome(cb: () => void): Unsubscribe
+  /** 应用菜单「帮助 → 帮助面板」：在详情面板打开帮助（TK-458） */
+  onShowHelp(cb: () => void): Unsubscribe
   /** 菜单 / 按键 ⌘/：显示 / 关闭快捷键列表 */
   onToggleShortcuts(cb: () => void): Unsubscribe
   /** ⌘. / 菜单「项目设置…」：打开 / 关闭本窗口项目的设置（TK-392） */

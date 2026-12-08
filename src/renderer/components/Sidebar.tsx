@@ -947,6 +947,9 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
+        <button type="button" className="btn" onClick={() => useStore.getState().openHelp()} title="帮助：术语表、项目如何运转、常见问题" data-testid="open-help">
+          帮助
+        </button>
         <button type="button" className="btn" onClick={() => void window.flagship.openOverviewWindow()} title="打开总览窗口（⇧⌘O）" data-testid="open-overview">
           总览
           <KbdHint keys={shortcutKeys('overview')} className="kbd-hint-inline" />
