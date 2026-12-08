@@ -22,6 +22,7 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   taskReviewStaleMin: 30,
   taskReviewMergedMin: 15,
   discussionAnsweredMin: 30,
+  discussionNeedsUserMin: 7 * 24 * 60,
   mergeStaleMin: 30,
   longRunMin: 15,
   overloadFactor: 2,
@@ -99,6 +100,8 @@ export interface WatchdogDeps {
   discussions?: (slug: string) => Promise<Discussion[]>
   /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
+  /** 讨论停在 needs-user 超时：提醒 architect（天数，TK-469） */
+  remindNeedsUser?: (slug: string, d: Discussion, days: number) => void
   /** 正在跑的压力段（D-89 / TK-438）：覆盖的任务与开始时间（毫秒）；没有返回 undefined */
   activeStress?: (slug: string) => Promise<{ taskIds: string[]; startedAt: number } | undefined>
   /** 集成目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
@@ -176,6 +179,8 @@ export class Watchdog {
   private readonly mergedVerified = new Set<string>()
   /** 已提醒过的"已回答"讨论（slug:id）；离开 answered 状态后清除 */
   private readonly answeredReminded = new Set<string>()
+  /** needs-user 超时已提醒的讨论：key = slug:id，值 = 提醒时的 updatedAt（用户回复后 updatedAt 变了，计时重置、可再提醒） */
+  private readonly needsUserReminded = new Map<string, string>()
   /** 已向 task-manager 提示过的疑似僵尸任务（slug:id → 时间）：6 小时内不重复；不再疑似后清除 */
   private readonly zombieNotified = new Map<string, number>()
   /** 会话开始闲置 / 休眠的时间（slug:会话名）：忙碌时清除（TK-308） */
@@ -256,6 +261,11 @@ export class Watchdog {
         this.deps.onError?.(`检查任务状态失败：${e instanceof Error ? e.message : String(e)}`)
       }
       try {
+        await this.checkNeedsUserStale(p.slug, now, t)
+      } catch (e) {
+        this.deps.onError?.(`检查等待回答讨论失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+      try {
         await this.checkAnswered(p.slug, now, t)
       } catch (e) {
         this.deps.onError?.(`检查已回答讨论失败：${e instanceof Error ? e.message : String(e)}`)
@@ -308,6 +318,22 @@ export class Watchdog {
       if (!Number.isFinite(age) || age < t.discussionAnsweredMin * MIN) continue
       this.answeredReminded.add(key)
       this.deps.remindAnswered(slug, d, Math.floor(age / MIN))
+    }
+  }
+
+  /** 讨论停在 needs-user 超过阈值（默认 7 天，以 updatedAt 为准）→ 提醒 architect 一次；用户回复后 updatedAt 刷新，计时重置。 */
+  private async checkNeedsUserStale(slug: string, now: number, t: WatchdogThresholds): Promise<void> {
+    if (!this.deps.discussions || !this.deps.remindNeedsUser) return
+    const waiting = (await this.deps.discussions(slug)).filter((d) => d.status === 'needs-user')
+    const live = new Set(waiting.map((d) => `${slug}:${d.id}`))
+    for (const key of [...this.needsUserReminded.keys()]) if (key.startsWith(`${slug}:`) && !live.has(key)) this.needsUserReminded.delete(key)
+    for (const d of waiting) {
+      const key = `${slug}:${d.id}`
+      if (this.needsUserReminded.get(key) === d.updatedAt) continue
+      const age = this.awake(Date.parse(d.updatedAt), now)
+      if (!Number.isFinite(age) || age < t.discussionNeedsUserMin * MIN) continue
+      this.needsUserReminded.set(key, d.updatedAt)
+      this.deps.remindNeedsUser(slug, d, Math.max(1, Math.floor(age / (24 * 60 * MIN))))
     }
   }
 

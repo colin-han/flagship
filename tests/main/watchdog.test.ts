@@ -759,6 +759,66 @@ describe('已回答的讨论超时提醒', () => {
   })
 })
 
+describe('needs-user 超 7 天提醒 architect（TK-469）', () => {
+  const DAY = 24 * 60 * MIN
+  const disc = (id: string, status: Discussion['status'], updatedAt: number): Discussion => ({
+    id,
+    title: id,
+    status,
+    createdBy: 'a',
+    subscribers: [],
+    createdAt: new Date(T0).toISOString(),
+    updatedAt: new Date(updatedAt).toISOString(),
+    body: '',
+    linkedDocs: []
+  })
+
+  function setup(list: Discussion[]): { wd: Watchdog; clock: { t: number }; reminded: Array<[string, number]>; list: Discussion[] } {
+    const clock = { t: T0 }
+    const reminded: Array<[string, number]> = []
+    const wd = new Watchdog({
+      thresholds: DEFAULT_WATCHDOG,
+      now: () => clock.t,
+      projects: () => [{ slug: 'p', sessions: [], manuallyStopped: new Set(), anchor: 'p-triage' }],
+      lastOutputAt: () => undefined,
+      probeMcp: () => Promise.resolve(true),
+      gitDirty: () => Promise.resolve(false),
+      discussions: () => Promise.resolve(list),
+      remindNeedsUser: (_slug, d, days) => void reminded.push([d.id, days]),
+      report: () => undefined,
+      setAlert: () => undefined
+    })
+    return { wd, clock, reminded, list }
+  }
+
+  it('needs-user 满 7 天只提醒一次；其他状态不提醒', async () => {
+    const h = setup([disc('D-1', 'needs-user', T0), disc('D-2', 'answered', T0), disc('D-3', 'closed', T0)])
+    h.clock.t = T0 + 6 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toEqual([])
+    h.clock.t = T0 + 7 * DAY + MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual([['D-1', 7]])
+    h.clock.t = T0 + 20 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toHaveLength(1)
+  })
+
+  it('用户回复（updatedAt 刷新）后重新计时；再次进入 needs-user 超 7 天可再提醒', async () => {
+    const h = setup([disc('D-1', 'needs-user', T0)])
+    h.clock.t = T0 + 8 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toHaveLength(1)
+    h.list[0] = disc('D-1', 'needs-user', T0 + 8 * DAY) // 回复后又追问
+    h.clock.t = T0 + 10 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toHaveLength(1) // 距最近动作仅 2 天
+    h.clock.t = T0 + 16 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toHaveLength(2)
+  })
+})
+
 describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () => {
   const reviewer = (extra: Partial<SessionRuntime> = {}): SessionRuntime => session('reviewer', 'busy', { cwd: '/integration', pid: 1, ...extra })
   const reviewTask = { id: 'TK-9', status: 'review' } as Task

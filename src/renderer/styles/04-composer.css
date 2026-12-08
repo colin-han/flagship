@@ -50,6 +50,7 @@
 .item-sub { display: flex; gap: 6px; align-items: center; color: var(--text-dim); font-size: 11px; margin-top: 2px; }
 .tag { border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
 .tag-needs-user { color: var(--red); border-color: var(--red); }
+.tag-closed { color: var(--text-dim); border-color: var(--border); }
 .tag-review { color: var(--accent); border-color: var(--accent); }
 /* 打回是常规流程：中性灰；连续打回多次 / 久未处理才加 .tag-alert（橙） */
 .tag-rejected, .tag-neutral { color: var(--text-dim); border-color: var(--border); }

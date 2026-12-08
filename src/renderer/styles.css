@@ -29,3 +29,4 @@
 @import './styles/24-help.css'; /* 帮助面板 */
 @import './styles/25-sidebar-toolbar.css'; /* 左栏底部单行工具栏 */
 @import './styles/26-triage-router.css'; /* 设置页 triage 路由提醒 */
+@import './styles/27-discussion-close.css'; /* 讨论关闭原因输入 */

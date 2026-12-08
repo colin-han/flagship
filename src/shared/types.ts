@@ -101,8 +101,11 @@ export interface ModelProvider {
   clear: string[]
 }
 
-/** needs-user 等待回答 / answered 已回答（用户回复后自动进入，待 agent 确认）/ discussing 讨论中 / settled 已定论 */
-export type DiscussionStatus = 'needs-user' | 'answered' | 'discussing' | 'settled'
+/**
+ * needs-user 等待回答 / answered 已回答（用户回复后自动进入，待 agent 确认）/ discussing 讨论中 / settled 已定论（有结论）/
+ * closed 已关闭（作废：不再讨论、没有结论，必须写原因；D-95，TK-469）
+ */
+export type DiscussionStatus = 'needs-user' | 'answered' | 'discussing' | 'settled' | 'closed'
 export interface Discussion {
   id: string
   title: string
@@ -557,6 +560,8 @@ export interface WatchdogThresholds {
   taskReviewMergedMin: number
   /** 讨论处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个讨论只提醒一次） */
   discussionAnsweredMin: number
+  /** 讨论停在 needs-user（等用户回答）超过多少分钟，提醒 architect 决定催问还是关闭（每个讨论只提醒一次，TK-469；默认 7 天） */
+  discussionNeedsUserMin: number
   /** reviewer 的合并进行超过多少分钟才提示"合并长时间未完成"（进行中的合并本身是中性信息） */
   mergeStaleMin: number
   /** 会话的子孙进程运行超过多少分钟，在左栏显示为长时间运行的命令 */

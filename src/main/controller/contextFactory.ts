@@ -2,6 +2,7 @@ import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
+import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
@@ -242,6 +243,13 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     board.beforeSettle = (id) => ctx.repoDocs.commitDraft(id)
+    // 讨论被关闭（TK-469）：通知 architect 决定后续（architect 自己关的不必通知自己）
+    board.onDiscussionClosed = async ({ id, reason, actor, taskIds }) => {
+      const a = ctx.sessionNames['architect']
+      if (!a || actor === a) return
+      this.h.wakeSession(ctx, a)
+      this.h.injectorFor(ctx, a).enqueueOnce(`discussion-closed:${id}`, discussionClosedMessage(id, reason, taskIds))
+    }
     ctx.migrateArtifacts = () => migrateArtifacts({ cfg: () => ctx.cfg, dataDir: dir, board, repoDocs: ctx.repoDocs, git: docGit, architect: () => ctx.sessionNames['architect'], now: Date.now, log: (m) => console.log(m) })
     ctx.mergeDefer = new MergeDeferTracker({
       git: docGit.git,

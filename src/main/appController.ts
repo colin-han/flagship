@@ -361,6 +361,10 @@ export class AppController {
         const ctx = this.contexts.get(slug)
         if (ctx) this.injection.remindDiscussionAnswered(ctx, d, minutes)
       },
+      remindNeedsUser: (slug, d, days) => {
+        const ctx = this.contexts.get(slug)
+        if (ctx) this.injection.remindDiscussionNeedsUser(ctx, d, days)
+      },
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.patrol.branchMerged(slug, branch),
       commitMerged: (slug, commit) => this.patrol.commitMerged(slug, commit),
