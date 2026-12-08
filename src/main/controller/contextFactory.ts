@@ -4,6 +4,7 @@ import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
+import { DiscussionTaskSync, discussionConclusion } from '../project/discussionTaskSync'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
@@ -273,6 +274,19 @@ export class ContextFactory {
       },
       log: (m) => console.log(m)
     })
+    // 讨论 → 任务同步（D-95，TK-468）：用户回复在 InjectionService.notifyDiscussionReplied 里触发，定论走 afterSettle
+    const discussionSync = new DiscussionTaskSync({
+      board,
+      appActor: APP_EVENT_ACTOR,
+      reviewer: () => ctx.sessionNames['reviewer'],
+      wake: (n) => void this.h.wakeSession(ctx, n),
+      enqueue: (n, key, text) => this.h.injectorFor(ctx, n).enqueueOnce(key, text),
+      log: (m) => console.log(m)
+    })
+    ctx.discussionSync = discussionSync
+    board.afterSettle = async (d) => {
+      await discussionSync.onSettled(d, await discussionConclusion(board, d))
+    }
     ctx.stress = new StressService({
       dir,
       board,

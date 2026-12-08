@@ -123,6 +123,8 @@ export interface Discussion {
   topicFormat?: 'md' | 'html'
   /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
   pendingQuestions?: number
+  /** 「确认」类标记（D-98）：一次性、一张表单问完、答完不再追问；缺省 = false。类别（文档 / 确认 / 讨论）由绑定文件与它派生；agent 再次提问或用户追加文字时自动变回 false */
+  quick?: boolean
   /** 绑定的仓库文件（D-74）：相对仓库根目录；没有这个字段 = 不入库的普通讨论 */
   repoPath?: string
   /** 当前主题是未入库的草稿（D-74）：定论时由 app 写进文件并提交一次 */
@@ -223,6 +225,8 @@ export interface Task {
   conflicts?: string[]
   /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
   blockedOn?: { discussions?: string[]; reason?: string; /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */ noted?: string[] }
+  /** 关联的讨论（D-95 B，TK-468）：D-n 列表；用户在这些讨论里的回复与定论结论由 app 自动记进进展并通知负责人。挂起等待的讨论（blockedOn.discussions）也算关联 */
+  discussions?: string[]
   /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
   reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */
@@ -393,7 +397,7 @@ export interface FlagshipEvent {
   actor: string
   kind: EventKind
   ref?: string
-  /** routed 事件：被转发的那条 user_input 的 seq（输入 id） */
+  /** routed 事件：被转发的那条 user_input 的 seq（输入 id）；message_to_user / question_to_user / discussion_created / task_created：回应的是哪条用户输入（D-96 M3） */
   inputSeq?: number
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]

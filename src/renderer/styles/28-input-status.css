@@ -1,0 +1,6 @@
+/* 主入口用户输入下方的处理状态行（D-96 M3） */
+.input-status { display: block; margin: 2px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--text-dim); text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.input-status { cursor: pointer; }
+button.input-status:hover { color: var(--text); }
+.input-status.state-working { color: var(--accent); }
+.input-status.state-replied, .input-status.state-created { color: var(--green); }

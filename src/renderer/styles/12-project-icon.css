@@ -32,6 +32,19 @@
 .unread-dot { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .discussion-item.unread .item-text { font-weight: 700; }
 .discussion-item.pinned { border-left-color: var(--accent); }
+/* 讨论组头右上角的「收藏」入口与弹出列表（TK-474） */
+.favorites-menu { position: relative; flex: none; padding-right: 4px; }
+.favorites-btn { padding: 2px 8px; background: none; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
+.favorites-btn:hover, .favorites-btn[aria-expanded='true'] { color: var(--text); background: var(--bg-hover); }
+.favorites-pop { position: absolute; top: calc(100% + 4px); right: 4px; z-index: 20; min-width: 260px; max-width: 320px; max-height: 320px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); }
+.favorites-row { display: flex; align-items: center; gap: 4px; }
+.favorites-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 5px 6px; background: none; border: none; border-radius: 4px; cursor: pointer; color: var(--text); text-align: left; }
+.favorites-open:hover { background: var(--bg-hover); }
+.favorites-id { flex: none; color: var(--text-dim); font: 11px var(--mono); }
+.favorites-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.favorites-status { flex: none; color: var(--text-dim); font-size: 11px; }
+.favorites-unpin { flex: none; padding: 2px 6px; background: none; border: 1px solid var(--border); border-radius: 4px; cursor: pointer; color: var(--text-dim); font-size: 11px; }
+.favorites-unpin:hover { color: var(--text); background: var(--bg-hover); }
 
 /* 项目图标：仓库文件（TK-99）——按圆角方块裁切，保留透明背景 */
 .project-icon.file { background: transparent; overflow: hidden; }

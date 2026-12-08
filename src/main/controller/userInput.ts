@@ -27,6 +27,21 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** UserInputService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
+/**
+ * 追问直达的收件人（D-96 M4）：带引用、被回复消息的发送者是本项目里 triage 以外的会话，
+ * 且输入没有别的 @ 指名、Monitor / scheduler 配置对象或 skill（`/名字`）时返回它；否则 undefined（照常分诊）。
+ */
+export function replyDirectRecipient(
+  ctx: Pick<ProjectContext, 'sessionNames' | 'triageName'>,
+  text: string,
+  o: { replyTo?: ReplyTo; mentions: readonly string[]; configTargets: readonly ConfigTarget[] }
+): string | undefined {
+  if (!o.replyTo || o.configTargets.length > 0 || text.trimStart().startsWith('/')) return undefined
+  const to = replyRecipient(o.replyTo.actor, ctx.sessionNames)
+  if (to === undefined || to === ctx.triageName) return undefined
+  return o.mentions.length === 1 && o.mentions[0] === to ? to : undefined
+}
+
 export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment' | 'settingsOps'>
 
 /** 用户输入：发送 / 移动与转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
@@ -86,6 +101,9 @@ export class UserInputService {
    */
   private deliverInput(ctx: ProjectContext, text: string, seq: number, o: { replyTo?: ReplyTo; mentions: readonly string[]; attachments: readonly Attachment[]; configTargets: readonly ConfigTarget[] }): void {
     const viaTriage = (): void => ctx.bridge.userInput(withReplyPrefix(text, o.replyTo), seq, o.mentions, o.attachments, o.configTargets)
+    // 追问直达（D-96 M4）：回复 agent 的消息且没有别的 @ / 配置对象 / skill 时，直接投递给被回复消息的发送者，Haiku / Jev 两种模式都不再分诊
+    const direct = replyDirectRecipient(ctx, text, o)
+    if (direct !== undefined) return this.deliverDirect(ctx, direct, text, seq, o.attachments, o.replyTo, '回复直达')
     const settings = this.h.deps.settings
     const key = this.h.settingsOps.readSecrets()[JEV_KEY_NAME]
     if ((settings.triageRouter ?? DEFAULT_TRIAGE_ROUTER) !== 'jev' || !key) return viaTriage()
@@ -96,6 +114,13 @@ export class UserInputService {
       viaTriage()
     })
     this.jevChain.set(ctx.cfg.slug, next)
+  }
+
+  /** app 直接把输入投递给某会话（不经 triage）：唤醒、排队注入，并记一条 routed 事件（时间线上显示「→ 收件人」）。 */
+  private deliverDirect(ctx: ProjectContext, name: string, text: string, seq: number, attachments: readonly Attachment[], replyTo: ReplyTo | undefined, summary: string): void {
+    this.h.wakeSession(ctx, name)
+    this.h.injectorFor(ctx, name).enqueueOnce(`input:${seq}`, `[input #${seq}]\n${withReplyPrefix(`用户消息：${cleanControl(text)}${attachmentSection(attachments)}`, replyTo)}`)
+    ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: `→ ${name}: ${summary}`, inputSeq: seq }).catch((e: unknown) => console.error('[直达投递] 写入 routed 事件失败：', errMsg(e)))
   }
 
   private async routeViaJev(ctx: ProjectContext, text: string, seq: number, attachments: readonly Attachment[], key: string, viaTriage: () => void): Promise<void> {

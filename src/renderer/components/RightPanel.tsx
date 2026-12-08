@@ -14,7 +14,8 @@ import { effectiveReleaseBranch } from '@shared/release'
 import { dependencyLabel, dependencyState } from '@shared/dependencies'
 import { useNow } from '../useNow'
 import { scheduleBadge } from '../scheduleLogic'
-import { splitDiscussions } from '../discussionArchive'
+import { ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, DISCUSSION_KIND_LABEL, discussionKindOf, type ArchiveKindFilter } from '@shared/discussionKind'
+import { filterArchived, loadArchiveFilterFor, saveArchiveFilterFor, splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
 import { DISCUSSION_STATUS_LABEL } from './labels'
@@ -75,6 +76,43 @@ function GroupHead({ title, count, collapsed, onToggle, extra, percent, hint }: 
   )
 }
 
+/** 讨论组头右上角的「收藏」入口（TK-474）：Pin 的讨论久未更新时折入这里，点开列出，可打开或取消 Pin。 */
+function FavoritesMenu({ items }: { items: Discussion[] }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const openDetail = useStore((s) => s.openDetail)
+  const setPinned = useStore((s) => s.setDiscussionPinned)
+  return (
+    <div className="favorites-menu">
+      <button type="button" className="favorites-btn" aria-expanded={open} data-testid="favorites-toggle" onClick={() => setOpen((v) => !v)}>
+        ★ 收藏 {items.length}
+      </button>
+      {open ? (
+        <ul className="favorites-pop" data-testid="favorites-list">
+          {items.map((d) => (
+            <li key={d.id} className="favorites-row">
+              <button
+                type="button"
+                className="favorites-open"
+                onClick={() => {
+                  setOpen(false)
+                  openDetail(d.id)
+                }}
+              >
+                <span className="favorites-id">{d.id}</span>
+                <span className="favorites-title">{d.title}</span>
+                <span className="favorites-status">{DISCUSSION_STATUS_LABEL[d.status]}</span>
+              </button>
+              <button type="button" className="favorites-unpin" aria-label={`取消 Pin ${d.id}`} title="取消 Pin：恢复按定论时间归档" onClick={() => void setPinned(d.id, false)}>
+                取消 Pin
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === d.id)
@@ -84,6 +122,7 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
   // 已读状态（TK-306）：最新 agent 消息未读时，标题前加蓝点、标题加粗
   const unread = useStore((s) => isDiscussionUnread(d, s.discussionReads))
   const hasAgentMessage = latestAgentMarker(d) >= 0
+  const kind = discussionKindOf(d)
   return (
     <MenuZone build={() => discussionRowItems(d, { hasAgentMessage, unread })}>
     <div className={`item discussion-item${active ? ' active' : ''}${unread ? ' unread' : ''}${isAttention(d) ? ' attention' : ''}${d.pinned ? ' pinned' : ''}`} onClick={() => openDetail(d.id)}>
@@ -109,6 +148,11 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
       </div>
       <div className="item-sub">
         <span className={`tag tag-${d.status}`}>{DISCUSSION_STATUS_LABEL[d.status]}</span>
+        {kind === 'discussion' ? null : (
+          <span className={`tag tag-kind tag-kind-${kind}`} data-testid="discussion-kind-tag">
+            {DISCUSSION_KIND_LABEL[kind]}
+          </span>
+        )}
         {(d.pendingQuestions ?? 0) > 0 ? (
           <span className="tag tag-needs-user" data-testid="pending-questions-tag">
             待回答 {d.pendingQuestions} 题
@@ -370,6 +414,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const phases = useStore((s) => s.phases)
   const [collapsed, setCollapsed] = useState(() => loadCollapsedFor(localStorage, slug))
   const [legendOpen, setLegendOpen] = useState(false)
+  const [archiveFilter, setArchiveFilter] = useState<ArchiveKindFilter | undefined>(() => loadArchiveFilterFor(localStorage, slug))
   const now = useNow()
   const gitSnapshot = useStore((s) => s.git.snapshot)
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
@@ -382,7 +427,13 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
     })
   }
 
+  const pickArchiveFilter = (f: ArchiveKindFilter): void => {
+    setArchiveFilter(f)
+    saveArchiveFilterFor(localStorage, slug, f)
+  }
+
   const discussionGroups = useMemo(() => splitDiscussions(discussions, events, now), [discussions, events, now])
+  const archivedShown = useMemo(() => filterArchived(discussionGroups.archived, archiveFilter), [discussionGroups.archived, archiveFilter])
   const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined)
   const phaseView = useMemo(() => phaseSections(tasks, phases, now, releaseBranch !== undefined), [tasks, phases, now, releaseBranch])
   // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档讨论在前、进行中 / 待认领任务在后。
@@ -403,6 +454,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
         attention={countUnreadDiscussions(discussionGroups.active, discussionReads)}
         collapsed={collapsed.discussions}
         onToggle={() => toggle('discussions')}
+        action={discussionGroups.favorites.length > 0 ? <FavoritesMenu items={discussionGroups.favorites} /> : undefined}
       >
         {discussions.length === 0 ? <div className="empty-hint" data-testid="empty-discussions">还没有讨论：在主入口描述你想做的事，architect 有疑问时会在这里向你提问，你回答后才会拆成任务。</div> : null}
         {discussionGroups.active.map((d) => (
@@ -410,8 +462,21 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
         ))}
         {discussionGroups.archived.length > 0 ? (
           <div className={`done-group archived-group${collapsed.archivedDiscussions ? ' collapsed' : ''}`} data-testid="archived-discussions">
-            <GroupHead title="已归档" count={discussionGroups.archived.length} collapsed={collapsed.archivedDiscussions} onToggle={() => toggle('archivedDiscussions')} />
-            {collapsed.archivedDiscussions ? null : discussionGroups.archived.map((d) => <DiscussionItem key={d.id} d={d} />)}
+            <GroupHead title="已归档" count={archivedShown.length === discussionGroups.archived.length ? archivedShown.length : `${archivedShown.length}/${discussionGroups.archived.length}`} collapsed={collapsed.archivedDiscussions} onToggle={() => toggle('archivedDiscussions')} />
+            {collapsed.archivedDiscussions ? null : (
+              <>
+                <div className="archive-filter" role="group" aria-label="按类别筛选已归档讨论" data-testid="archive-filter">
+                  {ARCHIVE_KIND_FILTERS.map((f) => (
+                    <button key={f} type="button" className={`archive-filter-chip${archiveFilter === f ? ' on' : ''}`} aria-pressed={archiveFilter === f} title={archiveFilter === undefined ? '默认显示「文档 + 讨论」，确认类收起' : undefined} data-testid={`archive-filter-${f}`} onClick={() => pickArchiveFilter(f)}>
+                      {ARCHIVE_FILTER_LABEL[f]}
+                    </button>
+                  ))}
+                </div>
+                {archivedShown.map((d) => (
+                  <DiscussionItem key={d.id} d={d} />
+                ))}
+              </>
+            )}
           </div>
         ) : null}
       </Section>

@@ -108,10 +108,10 @@ describe('讨论绑定仓库文件的 MCP 工具（D-74）', () => {
       expect(created.text).toContain('文件还不存在')
       await arch('discussion_create', { title: '普通讨论', body: '不绑定', needsUser: false })
       const list = await arch('discussion_list', { bound: true })
-      expect(list.text.split('\n')).toEqual(['- D-1 [discussing] 计划 — 绑定文件：docs/plan.md（主题跟随仓库文件）', '- D-2 [discussing] 新文档 — 绑定文件：docs/new.md（草稿，未入库）'])
+      expect(list.text.split('\n')).toEqual(['- D-1 [discussing] [文档] 计划 — 绑定文件：docs/plan.md（主题跟随仓库文件）', '- D-2 [discussing] [文档] 新文档 — 绑定文件：docs/new.md（草稿，未入库）'])
 
       const before = t.subjects()
-      const upd = await arch('discussion_update_topic', { id: 'D-1', reason: '按意见改', content: '# 计划\n第三版' })
+      const upd = await arch('discussion_update_topic', { id: 'D-1', reason: '按意见改', content: '# 计划\n第三版\n\n## 结论\n按第三版执行' })
       expect(upd.text).toContain('草稿')
       expect(t.subjects()).toEqual(before)
       expect((await arch('discussion_get', { id: 'D-1' })).text).toContain('（草稿，未入库）')
@@ -125,12 +125,12 @@ describe('讨论绑定仓库文件的 MCP 工具（D-74）', () => {
       expect(got.text).toContain('状态：discussing')
       expect(got.text).toContain('仓库里的文件已有更新')
       expect(got.text).toContain('定论前请读取集成目录里的最新文件')
-      await arch('discussion_update_topic', { id: 'D-1', reason: '合并仓库里的修改', content: '# 计划\n别人改的\n第三版' })
+      await arch('discussion_update_topic', { id: 'D-1', reason: '合并仓库里的修改', content: '# 计划\n别人改的\n第三版\n\n## 结论\n按第三版执行' })
       const settled = await arch('discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })
       expect(settled.isError).toBe(false)
       expect(settled.text).toContain('docs/plan.md')
       expect(t.subjects()[0]).toBe('docs(discussion): D-1 计划')
-      expect(await readFile(join(t.repo, 'docs/plan.md'), 'utf8')).toBe('# 计划\n别人改的\n第三版\n')
+      expect(await readFile(join(t.repo, 'docs/plan.md'), 'utf8')).toBe('# 计划\n别人改的\n第三版\n\n## 结论\n按第三版执行\n')
 
       // 放弃草稿
       await arch('discussion_update_topic', { id: 'D-1', reason: '试一下', content: '# 计划\n不要了' })

@@ -21,8 +21,10 @@ import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
 import { isAppActor } from '../../shared/actors'
 import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
-import { parseForm } from '../../shared/discussionForm'
+import { hasExtraText, parseForm } from '../../shared/discussionForm'
+import { normalizeDiscussionIds } from '../../shared/discussionLinks'
 import type { TopicSource } from '../../shared/discussionRepo'
+import { QUICK_UPGRADE_AGENT_NOTE, QUICK_UPGRADE_USER_NOTE } from '../../shared/discussionKind'
 import { pendingQuestionCount, questionComments } from '../../shared/discussionQuestions'
 import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
 import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
@@ -153,6 +155,11 @@ export class BoardStore {
    * 绑定了仓库文件且有草稿时由它先入库，抛错则讨论不进入 settled、回复也不写入。
    */
   beforeSettle?: (id: string, actor: string) => Promise<void>
+  /**
+   * 定论之后（D-95 A，TK-468）：讨论从别的状态进入 settled 后调用（锁外），用来把结论同步到关联的未收尾任务。
+   * 失败只记日志，不影响定论本身。
+   */
+  afterSettle?: (d: Discussion, actor: string) => Promise<void>
 
   /**
    * 讨论被关闭（closed，D-95 / TK-469）之后调用：taskIds = 正在等这个讨论的挂起任务（已追加「D-n 已关闭」备注、不会自动解除）。
@@ -230,6 +237,10 @@ export class BoardStore {
     /** 初始状态（缺省按 needsUser）：迁移来的讨论直接是 settled */
     status?: DiscussionStatus
     pinned?: boolean
+    /** 「确认」类（D-98）：一次性确认；app 自己发起的确认一律 true */
+    quick?: boolean
+    /** 回应的用户输入 seq（主入口时间线的「已转成 D-n」状态据此关联，D-96 M3） */
+    inputSeq?: number
   }): Promise<Discussion> {
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -245,6 +256,7 @@ export class BoardStore {
         subscribers: input.subscribers ?? (isAppActor(input.createdBy) ? [] : [input.createdBy]),
         linkedDocs: input.linkedDocs ?? [],
         ...(input.pinned ? { pinned: true } : {}),
+        ...(input.quick ? { quick: true } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${(input.entries ?? []).map((e) => `\n### ${formatMinute(new Date(e.at))} · ${e.author}\n\n${e.body.trimEnd()}\n`).join('')}${input.questionEntry ? `\n### ${formatMinute(new Date(now))} · ${input.createdBy}\n\n${input.questionEntry.trimEnd()}\n` : ''}`
@@ -254,6 +266,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'discussion_created',
         ref: id,
+        ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
         text: `创建讨论：${input.title}`
       })
       return withPending(d)
@@ -263,12 +276,22 @@ export class BoardStore {
   async replyDiscussion(...a: Parameters<BoardStore['replyDiscussionRaw']>): Promise<Discussion> {
     const closing = a[3] === 'closed'
     if (closing && a[2].trim() === '') throw new Error('关闭讨论必须填写原因（body）')
+    const wasSettled = a[3] === 'settled' ? (await this.getDiscussion(a[0])).status === 'settled' : true
     if (a[3] === 'settled') await this.beforeSettle?.(a[0], a[1])
     const wasClosed = closing ? (await this.getDiscussion(a[0])).status === 'closed' : false
     const d = await this.replyDiscussionRaw(...a)
     if (closing && !wasClosed) await this.afterClosed(a[0], a[1], a[2].trim())
     await this.reconcileBlocked()
+    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, a[1])
     return d
+  }
+
+  private async runAfterSettle(d: Discussion, actor: string): Promise<void> {
+    try {
+      await this.afterSettle?.(d, actor)
+    } catch (e) {
+      console.error(`[讨论定论] ${d.id} 同步结论到关联任务失败：`, e instanceof Error ? e.message : String(e))
+    }
   }
 
   /** 讨论刚被关闭：给等它的挂起任务追加备注（不解除），再通知 architect。 */
@@ -300,6 +323,13 @@ export class BoardStore {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
       const now = new Date()
+      // 「确认」自动升级（D-98）：agent 第二次发带问题的提问评论，或用户在表单答复之外追加了文字 → quick 变回 false
+      let upgradeNote: string | undefined
+      if (doc.quick) {
+        if (author !== USER_AUTHOR && parseForm(body) !== null && questionComments(doc.body).length > 0) upgradeNote = QUICK_UPGRADE_AGENT_NOTE
+        else if (author === USER_AUTHOR && hasExtraText(body)) upgradeNote = QUICK_UPGRADE_USER_NOTE
+        if (upgradeNote) delete doc.quick
+      }
       const entry = `### ${formatMinute(now)} · ${author}\n\n${body.trimEnd()}\n`
       doc.body = `${doc.body.trimEnd()}\n\n${entry}`
       // 状态判定（D-73 §3.3，读状态与写入在同一把锁内，避免与 agent 的状态更新撞车）：
@@ -321,6 +351,7 @@ export class BoardStore {
         ref: id,
         text: `回复讨论 ${id}`
       })
+      if (upgradeNote) await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
       if (statusChanged) {
         await this.events.append({
           actor: author,
@@ -475,9 +506,11 @@ export class BoardStore {
 
   async setDiscussionStatus(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
     if (status === 'closed') throw new Error('关闭讨论必须填写原因：请用 replyDiscussion(status="closed") 并在正文里写原因')
+    const wasSettled = status === 'settled' ? (await this.getDiscussion(id)).status === 'settled' : true
     if (status === 'settled') await this.beforeSettle?.(id, actor)
     const d = await this.setDiscussionStatusRaw(id, actor, status)
     await this.reconcileBlocked()
+    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, actor)
     return d
   }
 
@@ -809,11 +842,16 @@ export class BoardStore {
     stressCheck?: boolean
     /** 压力段修复任务标记（TK-438，仅 app 创建） */
     stressFix?: StressFixInfo
+    /** 回应的用户输入 seq（D-96 M3） */
+    inputSeq?: number
+    /** 关联的讨论（D-95 B，TK-468）：D-n 列表，必须存在 */
+    discussions?: string[]
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
       const deps = input.dependsOn?.length ? validateDependsOn(undefined, input.dependsOn, await this.listTasks()) : []
       const phase = input.phase?.trim() ? await this.assertPhaseExists(input.phase.trim()) : undefined
+      const discussions = input.discussions?.length ? await this.validateDiscussions(input.discussions) : []
       const n = await this.nextNumber(this.tasksDir, 'TK')
       const id = `TK-${n}`
       const now = new Date().toISOString()
@@ -830,6 +868,7 @@ export class BoardStore {
         ...(input.selfAssign ? { status: 'in_progress' as const, assignee: input.createdBy, selfAssigned: true } : {}),
         ...(input.stressCheck ? { stressCheck: true } : {}),
         ...(input.stressFix ? { stressFix: input.stressFix } : {}),
+        ...(discussions.length > 0 ? { discussions } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`
@@ -839,7 +878,8 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
+        ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
+        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}`
       })
       return t
     })
@@ -1017,6 +1057,8 @@ export class BoardStore {
       stressCheck?: boolean
       /** 待跑压力段（TK-438，仅 app）：设置；null 清除 */
       stressPending?: StressPendingInfo | null
+      /** 关联的讨论（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
+      discussions?: string[]
     }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
@@ -1142,6 +1184,15 @@ export class BoardStore {
           trace.push(`依赖 ${fromDeps.join(', ') || '无'} → ${next.join(', ') || '无'}`)
         }
       }
+      const fromDiscussions = doc.discussions ?? []
+      if (patch.discussions !== undefined) {
+        const next = await this.validateDiscussions(patch.discussions)
+        if (JSON.stringify(next) !== JSON.stringify(fromDiscussions)) {
+          if (next.length > 0) doc.discussions = next
+          else delete doc.discussions
+          trace.push(`关联讨论 ${fromDiscussions.join(', ') || '无'} → ${next.join(', ') || '无'}`)
+        }
+      }
       if (patch.phase !== undefined) {
         const next = patch.phase.trim() === '' ? undefined : await this.assertPhaseExists(patch.phase.trim())
         if (next !== doc.phase) {
@@ -1168,6 +1219,7 @@ export class BoardStore {
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
       if (stressFlagChanged) parts.push('修改压力段标记')
+      if (JSON.stringify(doc.discussions ?? []) !== JSON.stringify(fromDiscussions)) parts.push('修改关联讨论')
       if (patch.stressPending !== undefined) parts.push(patch.stressPending ? '进入待跑压力段' : '移出待跑压力段')
       await this.events.append({
         actor,
@@ -1287,6 +1339,12 @@ export class BoardStore {
     if (!/^P-\d+$/.test(id)) throw new Error(`阶段编号格式应为 P-n：${id}`)
     await this.readPhase(id)
     return id
+  }
+
+  /** 校验并规范化关联讨论（TK-468）：格式 D-n、必须存在、去重。 */
+  private async validateDiscussions(raw: readonly string[]): Promise<string[]> {
+    if (raw.every((r) => r.trim() === '')) return []
+    return normalizeDiscussionIds(raw, new Set((await this.listDiscussions()).map((d) => d.id)))
   }
 
   /** 规范化 waitFor：去重、校验讨论存在；reason 去首尾空白。 */

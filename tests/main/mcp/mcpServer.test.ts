@@ -1053,7 +1053,7 @@ describe('session_restart（TK-61）', () => {
 
     it('triage / reviewer / task-manager 不可用；settled 的讨论允许更新（D-73）', async () => {
       const arch = await connect('p-architect')
-      await call(arch, 'discussion_create', { title: '议题', body: '原问题', needsUser: false })
+      await call(arch, 'discussion_create', { title: '议题', body: '原问题\n\n## 结论\n先这样', needsUser: false })
       for (const who of ['p-triage', 'p-reviewer', 'p-task-manager']) {
         const r = await call(await connect(who), 'discussion_edit_question', { id: 'D-1', question: '改', reason: '原因' })
         expect(r.isError, who).toBe(true)
@@ -1151,7 +1151,7 @@ describe('session_restart（TK-61）', () => {
       expect(md.isError).toBeFalsy()
       expect(md.content[0].text).toContain('v2')
       // html（默认格式由 files 推断）
-      const html = await call(await connect('p-worker'), 'discussion_update_topic', { id: 'D-1', reason: '改 html', files: [{ path: 'index.html', content: '<title>页面</title><p>正文</p>' }, { path: 'a.css', content: 'p{}' }] })
+      const html = await call(await connect('p-worker'), 'discussion_update_topic', { id: 'D-1', reason: '改 html', files: [{ path: 'index.html', content: '<title>页面</title><p>正文</p><h2>结论</h2><p>按页面执行</p>' }, { path: 'a.css', content: 'p{}' }] })
       expect(html.isError).toBeFalsy()
       const d = await board.getDiscussion('D-1')
       expect(d.topicFormat).toBe('html')
@@ -1208,6 +1208,51 @@ describe('session_restart（TK-61）', () => {
       await board.updateTask('TK-1', 'x', { status: 'cancelled' })
       await call(tm, 'task_update', { id: 'TK-2', dependsOn: [] })
       expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+    })
+  })
+
+  describe('讨论 ↔ 任务关联与结论区（D-95，TK-468）', () => {
+    it('task_create / task_update 的 discussions：校验存在、整体替换、空数组清除、记进展；task_get 与 discussion_get 互相列出', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '方案', body: '主题', needsUser: false })
+      await call(arch, 'discussion_create', { title: '细节', body: '主题', needsUser: false })
+      const bad = await call(arch, 'task_create', { title: 'X', body: 'b', priority: 'P1', discussions: ['D-9'] })
+      expect(bad.isError).toBe(true)
+      expect(bad.content[0].text).toContain('D-9 不存在')
+      expect((await call(arch, 'task_create', { title: 'X', body: 'b', priority: 'P1', discussions: ['方案'] })).content[0].text).toContain('格式应为 D-n')
+      const ok = await call(arch, 'task_create', { title: 'A', body: 'b', priority: 'P1', discussions: ['d-1', 'D-1'] })
+      expect(ok.content[0].text).toContain('关联讨论 D-1')
+      expect((await board.getTask('TK-1')).discussions).toEqual(['D-1'])
+      expect((await call(arch, 'task_get', { id: 'TK-1' })).content[0].text).toContain('关联讨论：D-1 [discussing] 方案')
+      expect((await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text).toContain('关联任务：TK-1 [todo] A')
+      await call(arch, 'task_update', { id: 'TK-1', discussions: ['D-1', 'D-2'] })
+      let t = await board.getTask('TK-1')
+      expect(t.discussions).toEqual(['D-1', 'D-2'])
+      expect(t.body).toContain('关联讨论 D-1 → D-1, D-2')
+      expect((await call(arch, 'task_update', { id: 'TK-1', discussions: ['D-7'] })).isError).toBe(true)
+      await call(arch, 'task_update', { id: 'TK-1', discussions: [] })
+      t = await board.getTask('TK-1')
+      expect(t.discussions).toBeUndefined()
+      expect(t.body).toContain('关联讨论 D-1, D-2 → 无')
+      // 挂起等待的讨论自动算作关联
+      await call(arch, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { discussions: ['D-2'], reason: '等定论' } })
+      expect((await call(arch, 'discussion_get', { id: 'D-2' })).content[0].text).toContain('关联任务：TK-1 [blocked] A')
+    })
+
+    it('discussion_reply(settled)：主题没有非空的「## 结论」段时拒绝，写好后放行；已 settled 的讨论不受影响', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '方案', body: '主题\n\n## 结论\n\n', needsUser: false })
+      const rej = await call(arch, 'discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })
+      expect(rej.isError).toBe(true)
+      expect(rej.content[0].text).toContain('discussion_update_topic')
+      expect((await board.getDiscussion('D-1')).status).toBe('discussing')
+      expect((await board.getDiscussion('D-1')).body).not.toContain('定论')
+      await call(arch, 'discussion_update_topic', { id: 'D-1', reason: '写结论', content: '主题\n\n## 结论\n采用方案 A' })
+      expect((await call(arch, 'discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })).isError).toBeFalsy()
+      expect((await board.getDiscussion('D-1')).status).toBe('settled')
+      // 历史上已 settled、没有结论段的讨论：再次以 settled 回复不受影响
+      await board.createDiscussion({ title: '旧', body: '旧主题', needsUser: false, createdBy: 'p-architect', status: 'settled' })
+      expect((await call(arch, 'discussion_reply', { id: 'D-2', body: '补一句', status: 'settled' })).isError).toBeFalsy()
     })
   })
 

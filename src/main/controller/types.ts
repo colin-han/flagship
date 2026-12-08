@@ -13,6 +13,7 @@ import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
+import type { DiscussionTaskSync } from '../project/discussionTaskSync'
 import { TriageBridge } from '../project/triageBridge'
 import type { ClaudeCli, ExecFn } from '../session/claudeCli'
 import type { SecretCipher } from '../session/secretStore'
@@ -252,6 +253,8 @@ export interface ProjectContext {
   mergeDefer: MergeDeferTracker
   /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
   stress: StressService
+  /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
+  discussionSync?: DiscussionTaskSync
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }
