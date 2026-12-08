@@ -6,6 +6,7 @@ import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
 import { THEME_COLORS, themeColorOf } from '@shared/projectTheme'
 import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, type ProjectSettingsSection } from '../projectSettingsLogic'
+import { PROJECT_SETTINGS_ENTRY_KEY, SETTINGS_PAGE_KEY, gotoSettingsPage } from '../settingsLayout'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { sameMergeChecks } from '../mergeChecksLogic'
@@ -19,13 +20,23 @@ export function ProjectSettings(): React.JSX.Element | null {
   const [form, setForm] = useState<ProjectSettingsForm | null>(() => (project ? settingsFormOf(project) : null))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [section, setSection] = useState<ProjectSettingsSection>('basic')
+  const [section, setSection] = useState<ProjectSettingsSection>(() => {
+    // 从全局设置的模型页跳来时直接落在「模型」页（读取后清除）
+    try {
+      const entry = window.sessionStorage.getItem(PROJECT_SETTINGS_ENTRY_KEY)
+      window.sessionStorage.removeItem(PROJECT_SETTINGS_ENTRY_KEY)
+      return entry === 'model' ? 'model' : 'basic'
+    } catch {
+      return 'basic'
+    }
+  })
   const [tab, setTab] = useState('common')
   const [preview, setPreview] = useState(false)
   const [restartRoles, setRestartRoles] = useState<string[]>([])
   const sessionAction = useStore((s) => s.sessionAction)
   const allProjects = useStore((s) => s.projects)
   const closeProject = useStore((s) => s.closeProject)
+  const openSettings = useStore((s) => s.openSettings)
   const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   const modelProfiles = useStore((s) => s.settings?.settings.modelProfiles)
@@ -131,6 +142,24 @@ export function ProjectSettings(): React.JSX.Element | null {
           {section === 'model' ? (
             <section className="settings-section" aria-label="模型">
               <h3>模型</h3>
+              <div className="settings-model-note" data-testid="project-models-note">
+                <span>这里选本项目用哪个 Profile；Profile 与 Provider 本身（含密钥）在全局设置的「模型」页管理，只用官方 Claude 登录时无需配置。</span>
+                <button
+                  type="button"
+                  className="btn small"
+                  data-testid="goto-global-models"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.setItem(SETTINGS_PAGE_KEY, gotoSettingsPage('models', 'profile'))
+                    } catch {
+                      /* 存储不可用：回到全局设置的默认页 */
+                    }
+                    openSettings()
+                  }}
+                >
+                  去全局设置的模型页 →
+                </button>
+              </div>
               <label>
                 <span>模型 Profile（不使用 = 各会话按自身配置）</span>
                 <select value={form.modelProfile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={saving} data-testid="project-model-profile">

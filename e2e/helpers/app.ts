@@ -141,3 +141,9 @@ export async function attachFailureScreenshots(app: AppInstance, testInfo: TestI
     }
   }
 }
+
+/** 设置页：展开左侧导航的「高级」分组（默认折叠，TK-456）；已展开则不动。 */
+export async function expandAdvancedSettings(page: Page): Promise<void> {
+  const toggle = page.locator('[data-testid="settings-advanced-toggle"]')
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
+}

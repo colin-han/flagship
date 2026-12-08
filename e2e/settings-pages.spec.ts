@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, expandAdvancedSettings, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -39,6 +39,7 @@ test('分页：一次只显示一个分区，导航切页；设置页不显示�
   await expect(page.locator('.settings-section')).toHaveCount(1)
   await expect(page.locator('.settings-section h3')).toHaveText('通用')
   await page.screenshot({ path: screenshotPath('70-settings-page-general') })
+  await expandAdvancedSettings(page)
   await page.locator('.settings-nav-item', { hasText: '高级与诊断' }).click()
   await expect(page.locator('.settings-section')).toHaveCount(1)
   await expect(page.locator('.settings-section h3')).toHaveText('高级与诊断')
@@ -48,6 +49,7 @@ test('分页：一次只显示一个分区，导航切页；设置页不显示�
 
 test('未保存改动切页后仍提示（导航圆点 + 保存栏计数）', async () => {
   const page = app.window
+  await expandAdvancedSettings(page)
   await page.locator('.settings-nav-item', { hasText: '高级与诊断' }).click()
   await page.locator('.settings-row', { hasText: 'MCP 端口' }).locator('input').fill('4999')
   await page.locator('.settings-nav-item', { hasText: '外观' }).click()
@@ -106,6 +108,7 @@ test('模型页：Model Provider 卡片（列表在前、新增表单默认收�
   await expect(page.locator('[data-testid="model-profile-Claude Official"] tr[data-slot="worker-middle"]')).toContainText('M 档 worker')
   await page.screenshot({ path: screenshotPath('74-settings-models-profile') })
   // 默认模型移到会话页
+  await expandAdvancedSettings(page)
   await page.locator('.settings-nav-item', { hasText: '会话' }).click()
   await expect(page.locator('[data-setting-id="defaultModel"]')).toBeVisible()
   await page.locator('.settings-nav-item', { hasText: '模型' }).click()

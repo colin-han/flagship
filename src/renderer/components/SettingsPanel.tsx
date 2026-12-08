@@ -3,7 +3,7 @@ import { AgentGrantList } from './AgentConfirmDialog'
 import type { SettingEffect, SettingsView } from '@shared/ipc'
 import { usesGlmModels, withGlmContextWindows } from '@shared/glmProfile'
 import type { CustomModelProvider, ExecStatsView, SettingsPatch } from '@shared/types'
-import { RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode } from '@shared/dispatchRules'
+import { RUN_MODES, RUN_MODE_LABEL, TIERS, tierLevelsText, type RunMode } from '@shared/dispatchRules'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
@@ -13,7 +13,7 @@ import { JevEvalSettings } from './JevEvalSettings'
 import { JEV_KEY_NAME } from '@shared/jevEval'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
-import { ITEMS, MODELS_TABS, SECTIONS, SETTINGS_PAGE_KEY, dirtyFields, dirtySections, matchItemIds, pageHasForm, pageLabel, restartNeeded, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
+import { ITEMS, MODELS_TABS, PROJECT_SETTINGS_ENTRY_KEY, SECTIONS, SECTION_GROUP_TITLE, SETTINGS_PAGE_KEY, groupOfSection, dirtyFields, dirtySections, matchItemIds, pageHasForm, pageLabel, restartNeeded, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
 import { buildPatch, formOf, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 import { Effect, Hint, metaOf } from './settingsParts'
 import { ProviderTab } from './ProviderSettings'
@@ -91,6 +91,7 @@ export function SettingsPanel(): React.JSX.Element {
   const [tab, setTab] = useState<ModelsTab>(restored.tab)
   const flashRef = useRef<string | null>(null)
   const [thresholdsOpen, setThresholdsOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(() => groupOfSection(restored.section) === 'advanced')
   const searchRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
@@ -145,10 +146,12 @@ export function SettingsPanel(): React.JSX.Element {
   }, [])
 
   const goSection = (id: SectionId): void => {
+    if (groupOfSection(id) === 'advanced') setAdvancedOpen(true)
     setActive(id)
     setQuery('')
   }
   const jumpTo = (it: SettingItem): void => {
+    if (groupOfSection(it.section) === 'advanced') setAdvancedOpen(true)
     setActive(it.section)
     if (it.tab) setTab(it.tab)
     if (it.group === 'thresholds') setThresholdsOpen(true)
@@ -254,18 +257,37 @@ export function SettingsPanel(): React.JSX.Element {
 
       <div className="settings-body">
         <nav className="settings-nav" aria-label="设置分区">
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className={`settings-nav-item${active === s.id && !searching ? ' active' : ''}${searching && matchedSections.includes(s.id) ? ' matched' : ''}`}
-              aria-current={active === s.id && !searching ? 'page' : undefined}
-              onClick={() => goSection(s.id)}
-            >
-              {s.title}
-              {dirtyPages.has(s.id) ? <span className="settings-nav-dot" role="img" aria-label="有未保存的修改" title="有未保存的修改" /> : null}
-            </button>
-          ))}
+          {(['common', 'advanced'] as const).map((g) => {
+            const secs = SECTIONS.filter((s) => groupOfSection(s.id) === g)
+            const expanded = g === 'common' || advancedOpen || searching
+            const groupDirty = secs.some((s) => dirtyPages.has(s.id))
+            return (
+              <div key={g} className="settings-nav-group" data-testid={`settings-group-${g}`}>
+                {g === 'advanced' ? (
+                  <button type="button" className="settings-nav-group-head" aria-expanded={expanded} onClick={() => setAdvancedOpen((v) => !v)} data-testid="settings-advanced-toggle">
+                    <span className="caret">{expanded ? '▾' : '▸'}</span> {SECTION_GROUP_TITLE[g]}
+                    {!expanded && groupDirty ? <span className="settings-nav-dot" role="img" aria-label="有未保存的修改" title="有未保存的修改" /> : null}
+                  </button>
+                ) : (
+                  <div className="settings-nav-group-title">{SECTION_GROUP_TITLE[g]}</div>
+                )}
+                {expanded
+                  ? secs.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={`settings-nav-item${active === s.id && !searching ? ' active' : ''}${searching && matchedSections.includes(s.id) ? ' matched' : ''}`}
+                        aria-current={active === s.id && !searching ? 'page' : undefined}
+                        onClick={() => goSection(s.id)}
+                      >
+                        {s.title}
+                        {dirtyPages.has(s.id) ? <span className="settings-nav-dot" role="img" aria-label="有未保存的修改" title="有未保存的修改" /> : null}
+                      </button>
+                    ))
+                  : null}
+              </div>
+            )
+          })}
         </nav>
 
         <div className="settings-content" ref={contentRef}>
@@ -312,6 +334,28 @@ export function SettingsPanel(): React.JSX.Element {
           </SectionBlock>
 
           <SectionBlock on={sections} id="models">
+            <div className="settings-model-note" data-testid="models-note">
+              <span>只用官方 Claude 登录时无需配置；要接其他模型服务时再新增 Provider。</span>
+              {currentSlug !== null ? (
+                <button
+                  type="button"
+                  className="btn small"
+                  data-testid="goto-project-models"
+                  title="每个项目选用哪个 Profile，在项目设置的「模型」页里设置"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.setItem(PROJECT_SETTINGS_ENTRY_KEY, 'model')
+                    } catch {
+                      /* 存储不可用：回到项目设置第一页 */
+                    }
+                    close()
+                    openProjectSettings()
+                  }}
+                >
+                  去项目设置的模型页 →
+                </button>
+              ) : null}
+            </div>
             <div className="settings-tabs" role="tablist" aria-label="模型页">
               {MODELS_TABS.map((t) => (
                 <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`settings-tab${tab === t.id ? ' active' : ''}`} onClick={() => setTab(t.id)} data-testid={`models-tab-${t.id}`}>
@@ -336,11 +380,6 @@ export function SettingsPanel(): React.JSX.Element {
             ) : null}
             {show('autoRestartStaleSessions') ? <Check id="autoRestartStaleSessions" effect={eff('autoRestartStaleSessions')} checked={form.autoRestartStaleSessions} onChange={(v) => patchForm({ autoRestartStaleSessions: v })} /> : null}
             {show('backgroundStatusLine') ? <Check id="backgroundStatusLine" effect={eff('backgroundStatusLine')} checked={form.backgroundStatusLine} onChange={(v) => patchForm({ backgroundStatusLine: v })} /> : null}
-            {show('disabledPlugins') ? (
-              <Field id="disabledPlugins" effect={eff('disabledSessionPlugins')} error={errors['disabledPlugins']}>
-                <textarea rows={3} value={form.disabledPlugins} onChange={(e) => patchForm({ disabledPlugins: e.target.value })} placeholder="cc-plugin-you-should-know@builtin" />
-              </Field>
-            ) : null}
             {show('agentGrants') ? (
               <div className="settings-row" data-setting-id="agentGrants">
                 <span className="settings-label">{metaOf('agentGrants').label}</span>
@@ -348,16 +387,11 @@ export function SettingsPanel(): React.JSX.Element {
                 <Hint text={metaOf('agentGrants').hint ?? ''} />
               </div>
             ) : null}
-            {show('claudePath') ? (
-              <Field id="claudePath" effect={eff('claudePath')}>
-                <input value={form.claudePath} onChange={(e) => patchForm({ claudePath: e.target.value })} placeholder="/usr/local/bin/claude" />
-              </Field>
-            ) : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="tasks">
             {show('runMode') ? (
-              <Field id="runMode" effect={eff('runMode')} extra={RUN_MODE_HINT[form.runMode]}>
+              <Field id="runMode" effect={eff('runMode')}>
                 <select className="ui-select" value={form.runMode} onChange={(e) => patchForm({ runMode: e.target.value as RunMode })} data-testid="settings-run-mode">
                   {RUN_MODES.map((m) => (
                     <option key={m} value={m}>
@@ -365,6 +399,7 @@ export function SettingsPanel(): React.JSX.Element {
                     </option>
                   ))}
                 </select>
+                <RunModeTable current={form.runMode} />
               </Field>
             ) : null}
             {show('taskReviewIntervalMin') ? (
@@ -396,6 +431,26 @@ export function SettingsPanel(): React.JSX.Element {
           <SectionBlock on={sections} id="release">
             {show('autoUpdate') ? <Check id="autoUpdate" effect={eff('autoUpdate')} checked={form.autoUpdate} onChange={(v) => patchForm({ autoUpdate: v })} /> : null}
             {show('hotUpdate') ? <Check id="hotUpdate" effect={eff('hotUpdate')} checked={form.hotUpdate} onChange={(v) => patchForm({ hotUpdate: v })} /> : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="appearance">
+            {show('fontSize') ? (
+              <Field id="fontSize" effect={eff('terminal')} error={errors['fontSize']} extra={`${blank(d.terminal.fontSize)}，范围 ${view.limits.terminal.fontSize.min}-${view.limits.terminal.fontSize.max}`}>
+                <input value={form.fontSize} onChange={(e) => patchForm({ fontSize: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.fontSize)} />
+              </Field>
+            ) : null}
+            {show('lineHeight') ? (
+              <Field id="lineHeight" effect={eff('terminal')} error={errors['lineHeight']} extra={`${blank(d.terminal.lineHeight)}，范围 ${view.limits.terminal.lineHeight.min}-${view.limits.terminal.lineHeight.max}`}>
+                <input value={form.lineHeight} onChange={(e) => patchForm({ lineHeight: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.lineHeight)} />
+              </Field>
+            ) : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="remote">
+            {show('remote') ? <RemoteSettings /> : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="advanced">
             {show('signing') ? <SigningStatus /> : null}
             {show('selfProject') ? (
               <Field id="selfProject" effect={eff('selfProject')} extra={blank(d.selfProject)}>
@@ -421,26 +476,16 @@ export function SettingsPanel(): React.JSX.Element {
                 </div>
               </Field>
             ) : null}
-          </SectionBlock>
-
-          <SectionBlock on={sections} id="appearance">
-            {show('fontSize') ? (
-              <Field id="fontSize" effect={eff('terminal')} error={errors['fontSize']} extra={`${blank(d.terminal.fontSize)}，范围 ${view.limits.terminal.fontSize.min}-${view.limits.terminal.fontSize.max}`}>
-                <input value={form.fontSize} onChange={(e) => patchForm({ fontSize: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.fontSize)} />
+            {show('claudePath') ? (
+              <Field id="claudePath" effect={eff('claudePath')}>
+                <input value={form.claudePath} onChange={(e) => patchForm({ claudePath: e.target.value })} placeholder="/usr/local/bin/claude" />
               </Field>
             ) : null}
-            {show('lineHeight') ? (
-              <Field id="lineHeight" effect={eff('terminal')} error={errors['lineHeight']} extra={`${blank(d.terminal.lineHeight)}，范围 ${view.limits.terminal.lineHeight.min}-${view.limits.terminal.lineHeight.max}`}>
-                <input value={form.lineHeight} onChange={(e) => patchForm({ lineHeight: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.lineHeight)} />
+            {show('disabledPlugins') ? (
+              <Field id="disabledPlugins" effect={eff('disabledSessionPlugins')} error={errors['disabledPlugins']}>
+                <textarea rows={3} value={form.disabledPlugins} onChange={(e) => patchForm({ disabledPlugins: e.target.value })} placeholder="cc-plugin-you-should-know@builtin" />
               </Field>
             ) : null}
-          </SectionBlock>
-
-          <SectionBlock on={sections} id="remote">
-            {show('remote') ? <RemoteSettings /> : null}
-          </SectionBlock>
-
-          <SectionBlock on={sections} id="advanced">
             {show('mcpPort') ? (
               <Field id="mcpPort" effect={eff('mcpPort')} error={errors['mcpPort']} extra={blank(d.mcpPort)}>
                 <input value={form.mcpPort} onChange={(e) => patchForm({ mcpPort: e.target.value })} inputMode="numeric" placeholder={String(d.mcpPort)} />
@@ -507,6 +552,35 @@ export function SettingsPanel(): React.JSX.Element {
     </div>
   )
 }
+
+/** 运行模式对照表（TK-456）：模式 × H / M / L 可做级别，取自 dispatchRules；当前选中的模式高亮。 */
+function RunModeTable({ current }: { current: RunMode }): React.JSX.Element {
+  return (
+    <table className="run-mode-table" data-testid="run-mode-table">
+      <thead>
+        <tr>
+          <th>模式</th>
+          {TIERS.map((t) => (
+            <th key={t}>{t} 档可做级别</th>
+          ))}
+          <th>特点</th>
+        </tr>
+      </thead>
+      <tbody>
+        {RUN_MODES.map((m) => (
+          <tr key={m} className={m === current ? 'current' : undefined} data-mode={m}>
+            <td>{RUN_MODE_LABEL[m]}</td>
+            {TIERS.map((t) => (
+              <td key={t}>{tierLevelsText(t, m)} 级</td>
+            ))}
+            <td>{RUN_MODE_NOTE[m]}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+const RUN_MODE_NOTE: Record<RunMode, string> = { default: '原规则', poor: '省成本：贵模型只接最难的活', efficiency: '效率：M 档多接 5 级，干活的人更多' }
 
 /** 当前 app 的代码签名状态（TK-220）：证书名 / ad-hoc；ad-hoc 时附设置证书的办法。 */
 function SigningStatus(): React.JSX.Element {
