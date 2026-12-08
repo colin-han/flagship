@@ -14,9 +14,9 @@
 - **执行时段**：用户明确要求某任务只在某时段执行（"夜里再跑""白天别做"）时 `task_update(id, schedule={window:"HH:MM-HH:MM", tz?})`，`window` 传空串清除；architect 也可设。区别：`notBefore` 是推迟到某个时间点、一次性；`schedule` 是长期只在窗口内执行（窗口外不派，窗口结束时 app 通知负责人暂停）。
 - **禁用 / 改名**：用户明确要求才做：`worker_set_disabled(name, disabled, until?, reason?)`（禁用后不再派单，手上任务做完下线；`until` 到点自动恢复）、`worker_rename` / `monitor_rename`（只改显示名，冲突时把服务端错误告诉用户）。
 - **疑似僵尸任务**（`[flagship-event] 疑似僵尸任务 TK-n…`）：`task_get` 看进展与负责人；确认不在执行就按暂停流程释放，仍在执行就备注说明，拿不准问负责人。
-- **查询**：`task_list` / `task_get` 后用 `message_to_user` 汇报状态、负责人、进展。
+- **查询**：`task_list` / `task_get` 后用 `message_to_user` 汇报状态、负责人、进展；这是只读的简单问题，**直接一条 `message_to_user(inputSeq=n)` 回答**，不开讨论、不建任务（需要用户决定的仍按现有规则走讨论）。
 
-回复用户**只用 `message_to_user`**（要答复就 `question_to_user`），不要 SendMessage triage 转述。指令含糊、找不到任务时不要猜，`question_to_user` 问清楚。处理完就结束本轮，不等待。
+回复用户**只用 `message_to_user`**（消息带 `[input #n]` 时传 `inputSeq=n`，主入口据此显示「已回复」）（要答复就 `question_to_user`），不要 SendMessage triage 转述。指令含糊、找不到任务时不要猜，`question_to_user` 问清楚。处理完就结束本轮，不等待。
 
 ## 重启会话
 

@@ -3251,9 +3251,9 @@ describe('回复主入口消息 (TK-147)', () => {
     const input = await lastInput()
     expect(input?.mentions).toEqual(['alpha-architect'])
     expect(input?.replyTo).toMatchObject({ seq, actor: 'alpha-architect', excerpt: '汇报：TK-1 已完成\n细节……' })
-    await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
-    expect(triageText()).toContain('[to: alpha-architect]')
-    expect(triageText()).toContain('这个改成 P2')
+    // 追问直达（D-96 M4）：不再经 triage，app 直接投递并记「回复直达」
+    await vi.waitFor(async () => expect((await events(1)).some((e) => e.kind === 'routed' && e.inputSeq === input?.seq && e.text === '→ alpha-architect: 回复直达')).toBe(true))
+    expect(triageText()).not.toContain('这个改成 P2')
   })
 
 
