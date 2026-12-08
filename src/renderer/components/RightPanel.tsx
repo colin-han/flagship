@@ -5,9 +5,7 @@ import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
-import { DocList } from './RepoDocViews'
-import { boundDiscussions } from '../repoDocLogic'
-import { DONE_PAGE_SIZE, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, saveCollapsedFor, savePhaseGroupsFor, splitTasks, type SectionKey } from '../rightPanelLogic'
+import { DONE_PAGE_SIZE, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, pendingAheadText, saveCollapsedFor, savePhaseGroupsFor, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
 import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
 import { displayStatus, formatNotBefore, shortCommit, taskTimeOf } from '../taskDisplay'
@@ -216,16 +214,18 @@ interface GroupCtx {
   collapsed: Record<SectionKey, boolean>
   toggle(key: SectionKey): void
   releaseBranch: string | undefined
-  behindRelease: number | undefined
+  /** 主工作分支领先发布分支的提交数（待发布组头提示，TK-448） */
+  aheadOfRelease: number | undefined
   /** 项目有阶段时，待发布 / 已完成里的任务带阶段小标签（TK-194） */
   showPhase: boolean
 }
 
 /** 待发布、已完成两个收尾分组（TK-194：在所有阶段之后，全部阶段合并）；没有阶段时也在任务列表最后。已完成默认只显示最近 20 条（TK-200）。 */
-function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, behindRelease, showPhase }: GroupCtx & { pending: Task[]; done: Task[] }): React.JSX.Element {
+function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, aheadOfRelease, showPhase }: GroupCtx & { pending: Task[]; done: Task[] }): React.JSX.Element {
   const [doneLimit, setDoneLimit] = useState(DONE_PAGE_SIZE)
   const openSearch = useStore((s) => s.openSearch)
   const doneView = pageSlice(done, doneLimit)
+  const pendingText = releaseBranch !== undefined ? pendingAheadText(releaseBranch, aheadOfRelease) : undefined
   return (
     <>
       {releaseBranch !== undefined && pending.length > 0 ? (
@@ -235,7 +235,7 @@ function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, behind
             count={pending.length}
             collapsed={collapsed.pending}
             onToggle={() => toggle('pending')}
-            extra={behindRelease !== undefined && behindRelease > 0 ? <span className="pending-behind">距 {releaseBranch} 落后 {behindRelease} 个提交</span> : null}
+            extra={pendingText ? <span className="pending-ahead">{pendingText}</span> : null}
           />
           {collapsed.pending ? null : pending.map((t) => <TaskItem key={t.id} t={t} now={now} showPhase={showPhase} />)}
         </div>
@@ -343,10 +343,10 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const phaseView = useMemo(() => phaseSections(tasks, phases, now, releaseBranch !== undefined), [tasks, phases, now, releaseBranch])
   // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档讨论在前、进行中 / 待认领任务在后。
   const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined, phases)), [discussions, events, tasks, now, releaseBranch, phases])
-  // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
+  // 待发布组头要显示"领先发布分支 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
   useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
-  const behindRelease = gitSnapshot?.vsRelease?.diff?.ahead
-  const groupCtx: GroupCtx = { now, numbers, collapsed, toggle, releaseBranch, behindRelease, showPhase: hasPhases(phases) }
+  const aheadOfRelease = gitSnapshot?.vsRelease?.diff?.ahead
+  const groupCtx: GroupCtx = { now, numbers, collapsed, toggle, releaseBranch, aheadOfRelease, showPhase: hasPhases(phases) }
 
   return (
     <div className="right-panel">
@@ -370,9 +370,6 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
             {collapsed.archivedDiscussions ? null : discussionGroups.archived.map((d) => <DiscussionItem key={d.id} d={d} />)}
           </div>
         ) : null}
-      </Section>
-      <Section title="文档" total={boundDiscussions(discussions).length} attention={0} collapsed={collapsed.docs} onToggle={() => toggle('docs')}>
-        <DocList discussions={discussions} />
       </Section>
       <Section
         title="任务"

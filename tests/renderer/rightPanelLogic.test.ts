@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { collapsedKey, DEFAULT_COLLAPSED, DONE_PAGE_SIZE, LEGACY_COLLAPSED_KEY, LEGACY_PHASE_GROUPS_KEY, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, parseCollapsed, phaseGroupsKey, saveCollapsedFor, savePhaseGroupsFor, splitTasks } from '../../src/renderer/rightPanelLogic'
+import { collapsedKey, DEFAULT_COLLAPSED, DONE_PAGE_SIZE, LEGACY_COLLAPSED_KEY, LEGACY_PHASE_GROUPS_KEY, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, parseCollapsed, pendingAheadText, phaseGroupsKey, saveCollapsedFor, savePhaseGroupsFor, splitTasks } from '../../src/renderer/rightPanelLogic'
 
 const NOW = Date.parse('2026-02-01T12:00:00Z')
 const task = (id: string, status: Task['status'], updatedAt = '2026-02-01T11:59:00Z', priority: Task['priority'] = 'P1'): Task => ({
@@ -59,7 +59,7 @@ describe('splitTasks：挂起排在未收尾任务最后（TK-194）', () => {
 
 describe('parseCollapsed', () => {
   it('已完成默认折叠，其余默认展开', () => {
-    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true, docs: false })
+    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true })
     expect(DEFAULT_COLLAPSED.doneTasks).toBe(true)
     expect(DEFAULT_COLLAPSED.git).toBe(true) // Git 段默认折叠（展开才轮询）
   })
@@ -71,8 +71,7 @@ describe('parseCollapsed', () => {
       doneTasks: false,
       pending: false,
       archivedDiscussions: true,
-      git: true,
-      docs: false
+      git: true
     })
     expect(parseCollapsed('{"discussions":true,"tasks":true,"workers":false}')).toEqual({
       discussions: true,
@@ -80,11 +79,12 @@ describe('parseCollapsed', () => {
       doneTasks: true,
       pending: false,
       archivedDiscussions: true,
-      git: true,
-      docs: false
+      git: true
     })
     // TK-141：旧 localStorage 里残留的 workers 键被忽略，不报错也不出现在结果里
     expect(parseCollapsed('{"workers":true,"git":false}')).toEqual({ ...DEFAULT_COLLAPSED, git: false })
+    // TK-449：移除「文档」分组后，旧 localStorage 里残留的 docs 键同样被忽略
+    expect(parseCollapsed('{"docs":true,"git":false}')).toEqual({ ...DEFAULT_COLLAPSED, git: false })
     expect(parseCollapsed('{"doneTasks":"no"}').doneTasks).toBe(true)
     expect(parseCollapsed('{oops')).toEqual(DEFAULT_COLLAPSED)
     expect(parseCollapsed('3')).toEqual(DEFAULT_COLLAPSED)
@@ -153,5 +153,16 @@ describe('折叠状态按项目分别存储（TK-436）', () => {
     expect(() => savePhaseGroupsFor(broken, 'a', {})).not.toThrow()
     expect(loadPhaseGroupsFor(mem({ [phaseGroupsKey('a')]: '{bad' }), 'a')).toEqual({})
     expect(collapsedKey('a')).toBe(`${LEGACY_COLLAPSED_KEY}:a`)
+  })
+})
+
+describe('pendingAheadText（TK-448）：待发布组头写"领先发布分支 N 个提交"', () => {
+  it('主工作分支领先发布分支时显示领先方向的提示，N 为未发布的提交数', () => {
+    expect(pendingAheadText('main', 8)).toBe('领先 main 8 个提交（未发布）')
+  })
+
+  it('没有领先（0）或数据未知时不显示', () => {
+    expect(pendingAheadText('main', 0)).toBeUndefined()
+    expect(pendingAheadText('main', undefined)).toBeUndefined()
   })
 })

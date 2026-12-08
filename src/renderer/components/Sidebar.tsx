@@ -971,7 +971,7 @@ export function Sidebar(): React.JSX.Element {
             </span>
           ) : null}
           <select
-            className="run-mode-select"
+            className="ui-select run-mode-select"
             aria-label="运行模式"
             title={`运行模式（所有项目共用）：${RUN_MODE_HINT[runModeNow]}；切换后下一轮派单起生效`}
             value={runModeNow}

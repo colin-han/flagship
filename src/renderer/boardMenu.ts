@@ -87,16 +87,6 @@ export function discussionRowItems(d: Pick<Discussion, 'id' | 'status' | 'pinned
   ]
 }
 
-/** 右栏「文档」分组的行（D-74）：打开、Pin / 取消 Pin、拷贝路径与编号。 */
-export function docRowItems(d: Pick<Discussion, 'id' | 'pinned' | 'repoPath'>): BoardMenuItem[] {
-  return [
-    { key: 'open', label: '打开', action: { type: 'open', ref: d.id } },
-    { key: 'pin', label: d.pinned ? '取消 Pin' : 'Pin（置顶，不归档）', action: { type: 'pin', id: d.id, pinned: d.pinned !== true } },
-    ...(d.repoPath ? [{ key: 'copy-path', label: '拷贝路径', action: { type: 'copy', text: d.repoPath } satisfies BoardMenuAction, separator: true }] : []),
-    { key: 'copy-id', label: '拷贝编号', action: { type: 'copy', text: d.id }, ...(d.repoPath ? {} : { separator: true }) }
-  ]
-}
-
 /** 右栏任务行：打开、解除挂起（仅挂起中）、拷贝编号、拷贝编号与标题。挂起 / 暂停需要填原因，在详情里操作，这里不重复。 */
 export function taskRowItems(t: Pick<Task, 'id' | 'title' | 'status'>): BoardMenuItem[] {
   const items: BoardMenuItem[] = [{ key: 'open', label: '打开', action: { type: 'open', ref: t.id } }]

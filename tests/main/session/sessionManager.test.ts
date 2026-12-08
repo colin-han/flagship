@@ -1114,7 +1114,10 @@ describe('SessionManager', () => {
       fake()
       const m = make({ readDaemonLog: async () => crashLine('bg-flagship-architect', 'exit 1 before init — No conversation found with session ID: stale-sid') })
       await failStart(m)
-      await waitFor(() => expect(starts.filter((s) => s.name === 'flagship-architect')).toHaveLength(2))
+      // 等第二次启动完整结束（已记录「已启动」事件、启动中标记已清除），而不是只等到 cli.start 被调用：
+      // 启动收尾还有真实 IO，期间轮询会按设计跳过该角色，拨时间后就会误判仍在 starting（TK-450）
+      await waitFor(async () => expect((await events.list()).filter((e) => e.text.includes('会话 flagship-architect 已启动'))).toHaveLength(2))
+      expect(starts.filter((s) => s.name === 'flagship-architect')).toHaveLength(2)
       const [first, second] = starts.filter((s) => s.name === 'flagship-architect')
       expect(first.resumeSessionId).toBe('stale-sid')
       expect(second.resumeSessionId).toBeUndefined() // 回退为新会话
