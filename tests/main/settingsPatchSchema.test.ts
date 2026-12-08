@@ -35,6 +35,7 @@ const UI_PATCHES = {
   runMode: 'poor',
   triageRouter: 'jev',
   jevConfidence: 0.8,
+  mainEntryView: 'grouped',
   archiveDir: '/Volumes/backup/flagship-archives',
   sleepGuardNotBeforeHours: 2,
   defaultModel: 'opus',

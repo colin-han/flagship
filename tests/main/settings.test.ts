@@ -143,6 +143,12 @@ describe('parseSettings 校验', () => {
     expect(SETTING_EFFECTS['triageRouter']).toBe('immediate')
     expect(SETTING_EFFECTS['jevConfidence']).toBe('immediate')
   })
+  it('mainEntryView（D-99）：timeline | grouped 通过，未设置为 undefined，其它报错；立即生效', () => {
+    for (const v of ['timeline', 'grouped'] as const) expect(parseSettings({ mainEntryView: v }, f).mainEntryView).toBe(v)
+    expect(parseSettings({}, f).mainEntryView).toBeUndefined()
+    expect(() => parseSettings({ mainEntryView: 'tree' }, f)).toThrow('mainEntryView')
+    expect(SETTING_EFFECTS['mainEntryView']).toBe('immediate')
+  })
   it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
     expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
     expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()

@@ -4,3 +4,7 @@ button.input-status { cursor: pointer; }
 button.input-status:hover { color: var(--text); }
 .input-status.state-working { color: var(--accent); }
 .input-status.state-replied, .input-status.state-created { color: var(--green); }
+
+/* 对话分组（D-99 T2）：回应排在输入下方，缩进并带一条连接线 */
+.event.in-conversation { margin-left: 18px; position: relative; }
+.event.in-conversation::before { content: ''; position: absolute; left: -10px; top: 0; bottom: 0; width: 2px; background: var(--border); border-radius: 1px; }

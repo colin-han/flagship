@@ -95,6 +95,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'selfProject', section: 'advanced', label: 'app 自身对应的项目', hint: '自动更新与一键发布以这个项目为准', fields: ['selfProject'], keys: ['selfProject'] },
   { id: 'releaseBranch', section: 'advanced', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
 
+  { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '时间线（默认）：消息按时间顺序排列；对话分组：用户的一条输入和 agent 对它的回应排成一组，回应紧跟在输入下方，有新回应时整组移到底部。没有关联到输入的消息（agent 主动汇报、app 事件）仍按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
   { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
 

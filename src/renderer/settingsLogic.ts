@@ -3,6 +3,7 @@ import type { ModelPrice } from '@shared/cost'
 import type { CustomModelProvider, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { isEnvName, maskEnvLine, splitEnvAssignment } from '@shared/envNames'
 import { DEFAULT_RUN_MODE, type RunMode } from '@shared/dispatchRules'
+import { DEFAULT_MAIN_ENTRY_VIEW, type MainEntryView } from '@shared/conversationGroups'
 import { DEFAULT_TRIAGE_ROUTER, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE, type TriageRouter } from '@shared/triageRouter'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
@@ -39,6 +40,7 @@ export interface SettingsForm {
   /** 运行模式（TK-365） */
   runMode: RunMode
   triageRouter: TriageRouter
+  mainEntryView: MainEntryView
   jevConfidence: string
   sleepGuardNotBeforeHours: string
   selfProject: string
@@ -68,6 +70,7 @@ export function formOf(view: SettingsView): SettingsForm {
     preventIdleSleep: s.preventIdleSleep ?? true,
     runMode: s.runMode ?? DEFAULT_RUN_MODE,
     triageRouter: s.triageRouter ?? DEFAULT_TRIAGE_ROUTER,
+    mainEntryView: s.mainEntryView ?? DEFAULT_MAIN_ENTRY_VIEW,
     jevConfidence: s.jevConfidence === undefined ? '' : String(s.jevConfidence),
     sleepGuardNotBeforeHours: s.sleepGuardNotBeforeHours === undefined ? '' : String(s.sleepGuardNotBeforeHours),
     selfProject: s.selfProject ?? '',
@@ -136,6 +139,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
   if (f.runMode !== (cur.runMode ?? DEFAULT_RUN_MODE)) patch.runMode = f.runMode === DEFAULT_RUN_MODE ? null : f.runMode
   if (f.triageRouter !== (cur.triageRouter ?? DEFAULT_TRIAGE_ROUTER)) patch.triageRouter = f.triageRouter === DEFAULT_TRIAGE_ROUTER ? null : f.triageRouter
+  if (f.mainEntryView !== (cur.mainEntryView ?? DEFAULT_MAIN_ENTRY_VIEW)) patch.mainEntryView = f.mainEntryView === DEFAULT_MAIN_ENTRY_VIEW ? null : f.mainEntryView
   if (jevConfidence !== cur.jevConfidence) patch.jevConfidence = jevConfidence ?? null
   if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null
   if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null

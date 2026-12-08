@@ -24,6 +24,35 @@ const toStatus = (e: FlagshipEvent, target: string): InputStatus => {
 }
 
 /**
+ * 每条已转交输入关联到的回应事件（按 seq 升序，D-96 M3 / D-99 T2 共用同一套关联）：
+ * 带 inputSeq 的回应精确归属；没带的退回启发式——最后一次转发之后、收件人发出的、没被前面输入认领过的第一条回应
+ * （该输入已有显式回应时不再启发式认领）。没有转发记录的输入不在结果里。入参 events 需按 seq 升序。
+ */
+export function responsesByInput(events: readonly FlagshipEvent[], routing: Pick<Routing, 'routes'>): Map<number, FlagshipEvent[]> {
+  const out = new Map<number, FlagshipEvent[]>()
+  const explicit = new Map<number, FlagshipEvent[]>()
+  for (const e of events) if (e.inputSeq !== undefined && RESPONSE_KINDS.has(e.kind)) explicit.set(e.inputSeq, [...(explicit.get(e.inputSeq) ?? []), e])
+  const consumed = new Set<number>()
+  const loose = events.filter((e) => e.inputSeq === undefined && RESPONSE_KINDS.has(e.kind))
+  for (const input of events) {
+    if (input.kind !== 'user_input') continue
+    const last = routing.routes.get(input.seq)?.at(-1)
+    if (!last) continue
+    const exp = explicit.get(input.seq)
+    if (exp) {
+      out.set(input.seq, exp)
+      continue
+    }
+    const guess = loose.find((e) => e.seq > last.seq && e.actor === last.target && !consumed.has(e.seq))
+    if (guess) {
+      consumed.add(guess.seq)
+      out.set(input.seq, [guess])
+    }
+  }
+  return out
+}
+
+/**
  * 推导每条已转交输入的状态（没有转发记录的输入不在结果里，仍由原来的「分诊中 / 未送达」角标表达）。
  * - 收件人 = 最后一次转发的目标（handoff 后显示最新的那个）；
  * - 回应的关联：回应事件带 inputSeq 时精确匹配（取最新一条）；没带时退回启发式——最后一次转发之后、收件人发出的、
@@ -33,28 +62,15 @@ const toStatus = (e: FlagshipEvent, target: string): InputStatus => {
  */
 export function deriveInputStatuses(events: readonly FlagshipEvent[], routing: Pick<Routing, 'routes'>, busy: ReadonlySet<string>): Map<number, InputStatus> {
   const out = new Map<number, InputStatus>()
-  const explicit = new Map<number, FlagshipEvent>()
-  for (const e of events) if (e.inputSeq !== undefined && RESPONSE_KINDS.has(e.kind)) explicit.set(e.inputSeq, e) // 同一输入取最新一条
-  const consumed = new Set<number>()
-  const loose = events.filter((e) => e.inputSeq === undefined && RESPONSE_KINDS.has(e.kind))
+  const responses = responsesByInput(events, routing)
   for (const input of events) {
     if (input.kind !== 'user_input') continue
-    const routes = routing.routes.get(input.seq)
-    const last = routes?.at(-1)
+    const last = routing.routes.get(input.seq)?.at(-1)
     if (!last) continue
     const target = last.target
-    const exp = explicit.get(input.seq)
-    if (exp) {
-      out.set(input.seq, toStatus(exp, exp.actor || target))
-      continue
-    }
-    const guess = loose.find((e) => e.seq > last.seq && e.actor === target && !consumed.has(e.seq))
-    if (guess) {
-      consumed.add(guess.seq)
-      out.set(input.seq, toStatus(guess, target))
-      continue
-    }
-    out.set(input.seq, busy.has(target) ? { kind: 'working', target } : { kind: 'routed', target })
+    const res = responses.get(input.seq)?.at(-1) // 同一输入多条回应时取最新一条
+    if (res) out.set(input.seq, toStatus(res, res.inputSeq === undefined ? target : res.actor || target))
+    else out.set(input.seq, busy.has(target) ? { kind: 'working', target } : { kind: 'routed', target })
   }
   return out
 }
