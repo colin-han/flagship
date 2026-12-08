@@ -1,8 +1,9 @@
 import { cpus, loadavg } from 'node:os'
-import { stat } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { TrustTerminalService } from './project/trustTerminal'
+import { prepareSetupFiles, SetupAssistantService, setupDir } from './project/setupAssistant'
 import { claudeConfigPath, ensureTrusted, trustRoot } from './session/trust'
 import { IPC_PUSH } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
@@ -130,6 +131,8 @@ export class AppController {
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
   readonly trustTerminals: TrustTerminalService
+  /** 建项目助手（D-96 / TK-472） */
+  readonly setupAssistants: SetupAssistantService
   readonly store: ProjectStore
   readonly stateFile: string
   readonly contexts = new Map<string, ProjectContext>()
@@ -470,6 +473,19 @@ export class AppController {
       onData: (windowId, id, chunk) => this.deps.host.send(windowId, IPC_PUSH.trustTerminalData, id, chunk),
       onEnd: (windowId, id, end) => this.deps.host.send(windowId, IPC_PUSH.trustTerminalEnd, id, end)
     })
+    const dataDir = this.deps.paths.dataDir
+    this.setupAssistants = new SetupAssistantService({
+      prepare: (id, token, name) =>
+        prepareSetupFiles(setupDir(dataDir, id), { port: this.deps.paths.mcpPort, id, token, name, ...(this.deps.settings.defaultModel ? { model: this.deps.settings.defaultModel } : {}) }),
+      spawn: (cwd, args, cols, rows) => this.claudeRuntime.spawnSetup(cwd, args, cols, rows),
+      removeFiles: (id) => rm(setupDir(dataDir, id), { recursive: true, force: true }),
+      sessionName: (id) => (this.deps.paths.isDev ? `flagship-dev-${id}` : `flagship-${id}`),
+      onData: (windowId, id, chunk) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantData, id, chunk),
+      onEnd: (windowId, id, reason) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantEnd, id, reason),
+      onDraft: (windowId, id, draft) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantDraft, id, draft)
+    })
+    // 上次异常退出遗留的助手会话文件（含 token）：启动时清掉
+    void rm(join(dataDir, 'setup'), { recursive: true, force: true }).catch(() => undefined)
     for (const w of sessionEnv.warnings) this.reportAppError(w)
   }
 
@@ -669,6 +685,7 @@ export class AppController {
     for (const ctx of this.contexts.values()) this.lifecycle.deactivate(ctx)
     this.ptyHub.dispose()
     this.trustTerminals.dispose()
+    this.setupAssistants.dispose()
   }
 
   /** dispose 之后再等后台还没结束的加锁写入（events 追加等）收尾：测试删除数据目录前必须等它（TK-142）。 */
@@ -963,6 +980,7 @@ export class AppController {
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }
   windowClosed(...a: Parameters<ProjectLifecycleService['windowClosed']>): ReturnType<ProjectLifecycleService['windowClosed']> {
     this.trustTerminals.windowClosed(a[0])
+    this.setupAssistants.windowClosed(a[0])
     return this.lifecycle.windowClosed(...a)
   }
 }
