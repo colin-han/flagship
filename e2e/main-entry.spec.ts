@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 import { waitForStableBox } from './helpers/layout'
 
@@ -81,7 +81,7 @@ async function createBetaWindow(): Promise<Page> {
   const win2 = await winPromise
   await win2.waitForLoadState('domcontentloaded')
   // 新窗口直接进入新建项目表单（new-project 意图）
-  await expect(win2.locator('form.new-project')).toBeVisible({ timeout: 30_000 })
+  await ensureManualNewProjectForm(win2)
   await win2.locator('input[placeholder="例如 Flagship"]').fill('Beta')
   await win2.locator('input[placeholder="/path/to/repo"]').fill(cur().env.repoPath)
   await win2.getByRole('button', { name: '创建项目' }).click()

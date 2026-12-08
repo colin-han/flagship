@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -27,6 +27,7 @@ test.afterAll(async () => {
 test('新项目表单：没有逐个会话的模型选择，只有一个默认 Claude Official 的模型 Profile 下拉', async () => {
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  await ensureManualNewProjectForm(page)
   const form = page.locator('form.new-project')
   await expect(form.getByText('会话模型')).toHaveCount(0)
   await expect(form.locator('.model-row')).toHaveCount(0)

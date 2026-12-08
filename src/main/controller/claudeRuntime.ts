@@ -82,4 +82,11 @@ export class ClaudeRuntimeService {
     recordExec('pty:trust')
     return this.h.deps.spawnPty(this.claudeBinary(), [], { cwd, cols, rows, env })
   }
+
+  /** 建项目助手（TK-472）：在仓库里拉起交互式 claude（参数见 setupAssistantArgs），环境同「去信任」终端。 */
+  spawnSetup(cwd: string, args: string[], cols: number, rows: number): PtyProcess {
+    const env = { ...cleanEnv(this.h.baseEnv), ...this.h.sessionEnv, TERM: 'xterm-256color' }
+    recordExec('pty:setup')
+    return this.h.deps.spawnPty(this.claudeBinary(), args, { cwd, cols, rows, env })
+  }
 }

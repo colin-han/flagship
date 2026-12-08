@@ -5,12 +5,15 @@ import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { registerTools, type ToolContext } from './tools'
+import { registerSetupTools, SETUP_MCP_PROJECT, type SetupToolContext } from './setupTools'
 
 export type { ToolContext } from './tools'
 
 export interface McpServerOptions {
   port: number
   resolve: (project: string, session: string, token: string) => ToolContext | undefined | Promise<ToolContext | undefined>
+  /** 建项目助手会话（项目段为 SETUP_MCP_PROJECT，TK-472）：只注册 setup_* 工具；缺省时这类请求一律 401 */
+  resolveSetup?: (session: string, token: string) => SetupToolContext | undefined
 }
 
 /** 常量时间比较（先比长度）；供 resolve 实现使用。 */
@@ -66,7 +69,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 async function handle(
   req: IncomingMessage,
   res: ServerResponse,
-  resolve: McpServerOptions['resolve']
+  resolve: McpServerOptions['resolve'],
+  resolveSetup?: McpServerOptions['resolveSetup']
 ): Promise<void> {
   // 未认证可达：任何路径/编码错误都与"未知会话/错误 token"返回完全相同的 401。
   let names: [string, string] | undefined
@@ -79,8 +83,17 @@ async function handle(
   }
   const auth = req.headers.authorization ?? ''
   const token = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : ''
-  const ctx = names === undefined || token === '' ? undefined : await resolve(names[0], names[1], token)
-  if (!ctx) return sendJson(res, 401, { error: 'unauthorized' })
+  let register: ((server: McpServer) => void) | undefined
+  if (names !== undefined && token !== '') {
+    if (names[0] === SETUP_MCP_PROJECT) {
+      const setup = resolveSetup?.(names[1], token)
+      if (setup) register = (server) => registerSetupTools(server, setup)
+    } else {
+      const ctx = await resolve(names[0], names[1], token)
+      if (ctx) register = (server) => registerTools(server, ctx)
+    }
+  }
+  if (!register) return sendJson(res, 401, { error: 'unauthorized' })
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST')
     return sendJson(res, 405, { error: 'method not allowed' })
@@ -98,7 +111,7 @@ async function handle(
 
   // 无状态模式：每个请求新建 server + transport。
   const server = new McpServer({ name: 'flagship', version: '0.1.0' })
-  registerTools(server, ctx)
+  register(server)
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true
@@ -115,7 +128,7 @@ async function handle(
 
 export async function startMcpServer(opts: McpServerOptions): Promise<{ close(): Promise<void> }> {
   const httpServer = createServer((req, res) => {
-    handle(req, res, opts.resolve).catch((e: unknown) => {
+    handle(req, res, opts.resolve, opts.resolveSetup).catch((e: unknown) => {
       console.error('[MCP] 处理请求失败：', e instanceof Error ? e.message : String(e))
       if (!res.headersSent) sendJson(res, 500, { error: 'internal error' })
       else res.end()

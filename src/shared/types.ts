@@ -87,6 +87,8 @@ export interface ProjectConfig {
   artifactDir?: string
   /** 下一个 worker 编号（D-56，TK-290）：只增不减，删除 worker 后不复用；存在即表示已完成编号迁移 */
   nextWorkerId?: number
+  /** 建项目助手（D-96 / TK-472）的临时会话名：项目由助手创建时记录，供成本归属（TK-475）把助手会话的费用计入本项目 */
+  setupAssistantSession?: string
   sessions: SessionConfig[]
 }
 /** 自定义 Model Provider（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */

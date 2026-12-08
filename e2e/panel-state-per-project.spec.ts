@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, fillNewProjectInWindow, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, fillNewProjectInWindow, launchApp, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /** 面板分组的展开 / 收起按项目分别存储（TK-436）：A 项目收起「任务」，B 项目仍展开，重载后各自保持。 */
@@ -25,7 +25,7 @@ test('同一分组在两个项目里各自保持展开 / 收起', async () => {
   const bOpened = electronApp.waitForEvent('window')
   await a.locator('.sidebar-footer button', { hasText: '新项目' }).click()
   const b = await bOpened
-  await expect(b.locator('form.new-project')).toBeVisible({ timeout: 30_000 })
+  await ensureManualNewProjectForm(b)
   await fillNewProjectInWindow(b, { name: 'Pb', repoPath: app.env.repoPath })
   await expect(b.locator('[data-testid="project-switch"]')).toContainText('Pb')
 

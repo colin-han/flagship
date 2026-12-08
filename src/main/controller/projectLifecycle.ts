@@ -12,6 +12,7 @@ import type { PreflightItem, PreflightProviderProbe } from '../../shared/project
 import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
+import type { ProjectSeed } from '../../shared/setupDraft'
 import { defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
@@ -27,7 +28,7 @@ import { formatBytes, type ArchiveInfo, type ArchivePhase, type ArchivePreview, 
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -95,7 +96,17 @@ export class ProjectLifecycleService {
   /** windowId 缺省（agent 操控创建，TK-358）：不占用任何窗口，项目激活后在后台运行，用户从项目列表 / 总览打开 */
   createProject(windowId: WindowId | undefined, cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult> {
     return this.h.windowState.serial(async (): Promise<CreateProjectResult> => {
+      // 建项目助手（TK-472）：取走预览草案作为首批内容，助手会话名记进项目配置（成本归属 TK-475）
+      const setupId = opts?.setupAssistantId
       try {
+        let seed: ProjectSeed | undefined
+        if (setupId !== undefined) {
+          if (windowId === undefined) throw new Error('建项目助手只能从窗口里创建项目')
+          const s = this.h.setupAssistants.seedFor(windowId, setupId)
+          if (s.repoPath !== cfg.repoPath) throw new Error('仓库与建项目助手所用的不一致')
+          seed = s.seed
+          cfg = { ...cfg, setupAssistantSession: s.sessionName }
+        }
         validateSlug(cfg.slug)
         if (this.h.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
         // 上下文里的配置必须已带 worker 编号与显示名（createProject 里也会补，这里先补一遍保证 ctx.cfg 与落盘一致）
@@ -123,7 +134,8 @@ export class ProjectLifecycleService {
               }
             }
           })
-        }, opts)
+        }, { ...(opts?.createMainBranchFrom ? { createMainBranchFrom: opts.createMainBranchFrom } : {}), ...(seed ? { seed } : {}) })
+        if (setupId !== undefined && windowId !== undefined) this.h.setupAssistants.created(windowId, setupId)
         for (const s of cfg.sessions) void this.h.settingsOps.recordCustomModel(s.model) // TK-217
         return { ok: true }
       } catch (e) {

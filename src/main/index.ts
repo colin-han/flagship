@@ -682,7 +682,7 @@ if (settings) {
         onError: (m) => c.reportAppError(m)
       })
       try {
-        mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t) })
+        mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t), resolveSetup: (s, t) => c.setupAssistants.resolveMcp(s, t) })
         console.log(`[MCP] 服务已监听 127.0.0.1:${paths.mcpPort}`)
         launch.dataDir = paths.dataDir
         launch.mcpUp = true
