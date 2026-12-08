@@ -7,8 +7,8 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 主入口「待你处理」摘要条（TK-457 / onboarding O-6）：
- * 讨论等你回答、Monitor 待批准、配置变更待确认分类计数；点击打开对应详情；处理完自动消失。
+ * 主入口输入框上方的「新消息」摘要条（TK-457 / TK-464）：只显示未读的讨论（有未读 agent 消息）与未读的任务回复；
+ * 点击打开第一项，打开即已读，条目随之消失；已读但仍等你回答的讨论不在这里；Monitor 待批准与配置变更不在这里。
  */
 
 let app: AppInstance
@@ -57,60 +57,59 @@ async function callAsArchitect(name: string, args: Record<string, unknown>): Pro
   }
 }
 
-test('创建项目 Attn：没有待处理事项时不显示摘要条', async () => {
+test('创建项目 Attn：没有未读事项时不显示摘要条', async () => {
   await createProjectViaUi(app.window, { name: 'Attn', repoPath: app.env.repoPath })
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Attn')
   await expect(app.window.locator('[data-testid="timeline"]')).toBeVisible()
   await expect(app.window.locator('[data-testid="attention-bar"]')).toHaveCount(0)
 })
 
-test('讨论与 Monitor：分类计数，点击打开详情；处理完自动消失', async () => {
+test('Monitor 待批准与配置变更待确认不在摘要条里（它们有各自的入口）', async () => {
+  const page = app.window
+  const mon = await callAsArchitect('monitor_create', { name: '日志巡检', script: 'sleep 600', instructions: '出现 ERROR 就建任务' })
+  expect(mon.isError, mon.text).toBe(false)
+  const r = await callAsArchitect('flagship_session_update', { session: 'W-1', displayName: '前端组', reason: '按职责统一命名' })
+  expect(r.isError, r.text).toBe(false)
+
+  // 配置变更的确认弹窗照常出现（不靠摘要条）
+  const dialog = page.locator('[data-testid="agent-confirm"]')
+  await expect(dialog).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
+  await dialog.locator('[data-testid="agent-approve"]').click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
+})
+
+test('未读讨论：计数、点击打开即已读、条目消失；已读但仍等你回答的讨论不显示', async () => {
   const page = app.window
   seedDiscussion('D-31', '要不要加深色主题', 'needs-user')
   seedDiscussion('D-32', '默认端口用哪个', 'needs-user')
   seedDiscussion('D-33', '已在讨论的话题', 'discussing')
-  const mon = await callAsArchitect('monitor_create', { name: '日志巡检', script: 'sleep 600', instructions: '出现 ERROR 就建任务' })
-  expect(mon.isError, mon.text).toBe(false)
   await page.reload()
 
   const bar = page.locator('[data-testid="attention-bar"]')
   await expect(bar).toBeVisible({ timeout: 30_000 })
-  await expect(bar.locator('[data-testid="attention-discussion"]')).toHaveText('2 个讨论等你回答')
-  await expect(bar.locator('[data-testid="attention-monitor"]')).toHaveText('1 个 Monitor 待批准')
+  // 三个讨论都有未读 agent 消息（不论状态）
+  await expect(bar.locator('[data-testid="attention-discussion"]')).toHaveText('3 个讨论有新消息')
   await page.screenshot({ path: screenshotPath('200-attention-bar') })
 
-  // 讨论：点击打开等你回答的讨论
-  await bar.locator('[data-testid="attention-discussion"]').click()
-  const drawer = page.locator('[data-testid="detail-drawer"], .detail-drawer').first()
-  await expect(drawer).toContainText(/要不要加深色主题|默认端口用哪个/)
+  // 点击打开第一项：打开即已读，计数减一
+  const chip = bar.locator('[data-testid="attention-discussion"]')
+  await chip.click()
+  await expect(page.locator('[data-testid="detail-drawer"], .detail-drawer').first()).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(drawer).toBeHidden()
+  await expect(chip).toHaveText('2 个讨论有新消息')
 
-  // Monitor：点击打开详情，批准后这一类消失
-  await bar.locator('[data-testid="attention-monitor"]').click()
-  const approve = page.locator('[data-testid="monitor-approve"]')
-  await expect(approve).toBeVisible()
-  await page.screenshot({ path: screenshotPath('201-attention-monitor-detail') })
-  await approve.getByRole('button', { name: '批准并启动' }).click()
-  await expect(bar.locator('[data-testid="attention-monitor"]')).toHaveCount(0)
-  await expect(bar.locator('[data-testid="attention-discussion"]')).toHaveText('2 个讨论等你回答')
+  await chip.click()
+  await page.keyboard.press('Escape')
+  await expect(chip).toHaveText('1 个讨论有新消息')
 
-  // 讨论都不再等待回答：摘要条整体消失
-  for (const id of ['D-31', 'D-32']) seedDiscussion(id, `已处理 ${id}`, 'settled')
+  await chip.click()
+  await page.keyboard.press('Escape')
+  // 全部已读：摘要条消失，但 D-31 / D-32 仍是 needs-user（等你回答），不在这里显示
+  await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
   await page.reload()
   await expect(page.locator('[data-testid="timeline"]')).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
-})
-
-test('配置变更待确认：摘要条计数，确认弹窗处理后消失', async () => {
-  const page = app.window
-  const r = await callAsArchitect('flagship_session_update', { session: 'W-1', displayName: '前端组', reason: '按职责统一命名' })
-  expect(r.isError, r.text).toBe(false)
-  const bar = page.locator('[data-testid="attention-bar"]')
-  await expect(bar.locator('[data-testid="attention-agent"]')).toHaveText('1 个配置变更待确认')
-  const dialog = page.locator('[data-testid="agent-confirm"]')
-  await expect(dialog).toBeVisible()
-  await dialog.locator('[data-testid="agent-approve"]').click()
-  await expect(dialog).toBeHidden()
-  await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
+  await page.screenshot({ path: screenshotPath('201-attention-after-read') })
 })

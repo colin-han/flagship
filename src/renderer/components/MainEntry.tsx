@@ -947,7 +947,7 @@ export function MainEntry(): React.JSX.Element {
         )}
       </div>
       </SearchCtx.Provider>
-      <AttentionBar agentRequests={agentRequests} />
+      <AttentionBar />
       <div className="composer">
         {reply ? (
           <div className="reply-bar" data-testid="reply-bar">
