@@ -1423,6 +1423,20 @@ button.attention-chip.attention-comment:hover { background: color-mix(in srgb, v
 .task-review-note summary { cursor: pointer; color: var(--text-dim); }
 .drawer-scroll > .drawer-rejection, .drawer-scroll > .drawer-conflicts, .drawer-scroll > .drawer-review-note { margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; }
 
+/* 术语 tooltip / 图例（TK-454） */
+.group-subtitle { color: var(--text-dim); font-size: 11px; font-weight: 400; margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.legend-btn { border: 1px solid var(--border); background: transparent; color: var(--text-dim); border-radius: 50%; width: 18px; height: 18px; line-height: 16px; padding: 0; font-size: 11px; cursor: pointer; margin-right: 4px; }
+.legend-btn:hover, .legend-btn.active { color: var(--text); border-color: var(--text-dim); }
+.task-legend { margin: 4px 8px 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; background: var(--bg-panel); }
+.task-legend-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-bottom: 4px; }
+.task-legend-arrow { color: var(--text-dim); }
+.task-legend-list { margin: 6px 0 0; display: grid; gap: 4px; }
+.task-legend-list dt { font-weight: 600; display: inline; }
+.task-legend-list dd { display: inline; margin: 0 0 0 6px; color: var(--text-dim); }
+.discussion-meta-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.discussion-meta-bar .meta-toggle { margin-left: auto; }
+.repo-bind-hint { flex: 1; min-width: 0; }
+
 /* 新人引导（TK-453）：欢迎页与空态说明卡片 */
 .welcome-dialog { max-width: 520px; display: flex; flex-direction: column; gap: 8px; }
 .welcome-dialog h3 { margin: 0; }
