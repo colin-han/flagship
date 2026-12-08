@@ -1,5 +1,7 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
 import { Who, useHumanize, useMentionDisplay } from '../useNames'
+import { OnboardingCard, useCardDismissed } from './OnboardingCard'
+import { START_EXAMPLES, showStartCard } from '../onboardingLogic'
 import { useTypingPing } from '../useTypingPing'
 import { isWorker } from '@shared/roles'
 import { quotaQueuedText } from '@shared/quota'
@@ -625,6 +627,13 @@ export function MainEntry(): React.JSX.Element {
     setActiveIdx(0)
     restoreCaret(r.text, r.caret)
   }
+  const [startDismissed, dismissStart] = useCardDismissed('start')
+  /** 示例输入：只填入输入框（光标放到末尾并聚焦），不发送（TK-453） */
+  const pickExample = (text: string): void => {
+    setDraft(text)
+    setCaret(text.length)
+    restoreCaret(text, text.length)
+  }
   const [sending, setSending] = useState(false)
   const reply: DraftReply | undefined = mainDraft.reply
   const startReply = (e: FlagshipEvent): void => {
@@ -916,6 +925,11 @@ export function MainEntry(): React.JSX.Element {
               <div className="skeleton-row" key={i} style={{ width: `${90 - i * 9}%` }} />
             ))}
           </div>
+        ) : null}
+        {showStartCard(boardLoaded, events, startDismissed) ? (
+          <OnboardingCard testid="onboarding-start" title="开始吧" examples={START_EXAMPLES} onPickExample={pickExample} onClose={dismissStart}>
+            在下面的输入框里用大白话描述你想做的事。triage 会把它交给 architect，architect 有不确定的地方，会在右侧「讨论」里向你提问，你回答后团队才会开工。
+          </OnboardingCard>
         ) : null}
         {boardLoaded && events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
         {boardLoaded && events.length > 0 && items.length === 0 && isFilterActive(filter) ? <div className="empty-hint">没有符合过滤条件的事件。</div> : null}

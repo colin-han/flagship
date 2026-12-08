@@ -166,6 +166,9 @@ export async function makeE2eEnv(): Promise<E2eEnv> {
     JSON.stringify({ claudePath: claudeStub, mcpPort, notifications: false, autoUpdate: false, hotUpdate: false, preventIdleSleep: false, modelProfiles: { 'Claude Official': officialProfile() } })
   )
 
+  // 首次启动欢迎页（TK-453）：默认标记为已看过，免得遮住其余用例；覆盖欢迎页的用例在 beforeLaunch 里删掉这个文件
+  await writeFile(join(dataDir, 'welcome-seen'), 'e2e\n')
+
   const launchEnv: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) launchEnv[k] = v
   launchEnv.FLAGSHIP_APP_DATA_DIR = appDataRoot

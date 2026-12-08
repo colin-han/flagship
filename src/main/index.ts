@@ -765,6 +765,10 @@ if (settings) {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) toggleProjectSettings(id)
         },
+        onShowWelcome: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) windowHost.send(id, IPC_PUSH.showWelcome)
+        },
         onShowShortcuts: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) toggleShortcuts(id)
