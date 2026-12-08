@@ -77,6 +77,30 @@ flowchart LR
 - `needs-user` 的判定：讨论里**有未回答的提问评论**，或 agent 显式设为 `needs-user`（无选择题的开放式问题）。
 - 所有提问评论都已回答、用户也已回复后，app 照旧自动改为 `answered`。
 - 其余状态（`discussing` / `settled`）与现在一致。
+- **`closed`（已关闭 / 作废，D-95，TK-469）**：与 `settled`（有结论）区分——不再讨论、没有结论。
+  - 关闭必须写原因：`discussion_reply(id, body=原因, status="closed")`，body 不能为空；界面里在详情「⋯」菜单选「已关闭」后填原因。
+  - 关闭不检查结论，也不提交绑定文件的草稿（草稿留在本机）。任何状态都可以关闭；关闭后传别的 `status` 可重新打开；用户在已关闭的讨论里回复，自动重新打开为 `answered` 并照常投递。
+  - 界面：归入右栏「已归档」组（立即归档，不等 20 分钟），带灰色「已关闭」标签；筛选、搜索、概览、手机端都识别该状态。
+  - 挂起任务：`waitFor.discussions` 里的讨论被关闭**不会**自动解除任务；app 给任务追加备注「D-n 已关闭（原因）」并通知 architect 决定（改条件 / 解除 / 取消）。
+  - needs-user 超时：讨论停在等待回答超过 7 天（设置页「任务与巡检」可调，默认 10080 分钟），app 提醒 architect 一次（催问或关闭）；用户回复后重新计时。
+
+```mermaid
+stateDiagram-v2
+    [*] --> needs_user: 提问
+    [*] --> discussing: 创建
+    needs_user --> answered: 用户回复
+    answered --> discussing
+    answered --> needs_user: 追问
+    answered --> settled: 有结论
+    discussing --> settled
+    settled --> discussing: 重新打开
+    needs_user --> closed: 作废（写原因）
+    answered --> closed
+    discussing --> closed
+    settled --> closed
+    closed --> discussing: 改状态重开
+    closed --> answered: 用户回复自动重开
+```
 
 ### 3.4 用户回复的投递：app 直接发给订阅者，不经 triage（D-84 q1，TK-426）
 

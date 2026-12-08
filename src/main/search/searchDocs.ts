@@ -13,7 +13,7 @@ import { splitSchedulerBody } from '../../shared/scheduler'
  */
 
 const TASK_STATUS_TEXT: Record<Task['status'], string> = { todo: '待派单', in_progress: '执行中', review: '待合并', rejected: '被打回', blocked: '挂起', merged: '待发布', released: '已发布', done: '已完成', cancelled: '已取消' }
-const DISCUSSION_STATUS_TEXT: Record<Discussion['status'], string> = { discussing: '讨论中', 'needs-user': '等你回答', answered: '已回答', settled: '已定论' }
+const DISCUSSION_STATUS_TEXT: Record<Discussion['status'], string> = { discussing: '讨论中', 'needs-user': '等你回答', answered: '已回答', settled: '已定论', closed: '已关闭' }
 const SESSION_STATUS_TEXT: Partial<Record<SessionRuntime['status'], string>> = { busy: '忙碌', idle: '空闲', waiting: '等待', starting: '启动中', offline: '离线', dormant: '休眠', failed: '失败' }
 const DONE_TASK = new Set<Task['status']>(['merged', 'released', 'done', 'cancelled'])
 const PREVIEW_CHARS = 600
@@ -106,7 +106,7 @@ export function discussionDoc(d: Discussion): SearchDoc {
     content,
     contentLabel: '问题陈述',
     history,
-    done: d.status === 'settled',
+    done: d.status === 'settled' || d.status === 'closed',
     updatedAt: d.updatedAt,
     meta: [`状态：${DISCUSSION_STATUS_TEXT[d.status]}`, `发起：${d.createdBy}`],
     ...(preview(content) ? { preview: preview(content) } : {}),
@@ -203,7 +203,7 @@ export function agentDoc(sc: SessionConfig, sessionName: string, runtime: Sessio
 export function boundDiscussionDoc(d: Discussion): SearchDoc {
   const { content } = splitDiscussionBody(d.body)
   const path = d.repoPath ?? ''
-  const state = [d.repoDraft ? '草稿，未入库' : '', d.status === 'settled' ? '已定论' : ''].filter(Boolean).join('，')
+  const state = [d.repoDraft ? '草稿，未入库' : '', d.status === 'settled' ? '已定论' : d.status === 'closed' ? '已关闭' : ''].filter(Boolean).join('，')
   return {
     kind: 'doc',
     key: d.id,

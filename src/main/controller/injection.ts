@@ -3,7 +3,7 @@ import type { Discussion, SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
 import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
-import { dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
+import { discussionNeedsUserStaleMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
 import { SessionInjector } from '../project/taskReview'
 import { WAKE_WAIT_MS, errMsg } from './constants'
 import { quotaWaitText } from '../../shared/quota'
@@ -91,6 +91,12 @@ export class InjectionService {
   /** 讨论停在 answered 超时的提醒：同样直接发给订阅者（回退 architect）。 */
   remindDiscussionAnswered(ctx: ProjectContext, d: Discussion, minutes: number): string[] {
     return dispatchAnsweredReminder({ sessionNames: ctx.sessionNames, deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, minutes)
+  }
+
+  /** needs-user 超 7 天的提醒：只发给 architect（决定催问还是关闭，TK-469）。 */
+  remindDiscussionNeedsUser(ctx: ProjectContext, d: Discussion, days: number): void {
+    const a = ctx.sessionNames['architect']
+    if (a) this.deliver(ctx, a, `discussion-needs-user-stale:${d.id}`, discussionNeedsUserStaleMessage(d, days))
   }
 
   /**

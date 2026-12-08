@@ -169,7 +169,7 @@ const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
 const trustTerminalId = z.string().regex(/^trust-\d{1,9}$/, '临时终端编号不合法')
 const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
-const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
+const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 const sessionAction = z.enum(['start', 'stop', 'restart', 'restart-fresh', 'wake'])
 const afterSeq = z.number().int().min(0).optional()
 
@@ -256,8 +256,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.discussionMarkRead, (e, id: unknown) => c.discussionMarkRead(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionMarkUnread, (e, id: unknown) => c.discussionMarkUnread(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.setDiscussionPinned, (e, id: unknown, pinned: unknown) => c.setDiscussionPinned(e.sender.id, parse(discussionId, id, 'id'), parse(z.boolean(), pinned, 'pinned')))
-  handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown) =>
-    c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))
+  handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown, reason: unknown) =>
+    c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'), parse(z.string().max(2000).optional(), reason, 'reason'))
   )
   handle(IPC.addWorker, (e, input: unknown) => c.addWorker(e.sender.id, parse(workerInput, input, 'input')))
   handle(IPC.updateSession, (e, r: unknown, patch: unknown) =>

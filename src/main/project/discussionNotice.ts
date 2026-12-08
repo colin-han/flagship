@@ -21,6 +21,14 @@ export const discussionRepliedMessage = (d: Pick<Discussion, 'id' | 'title'>, re
 export const discussionAnsweredReminderMessage = (d: Pick<Discussion, 'id' | 'title'>, minutes: number): string =>
   `[flagship-event] 提醒：${d.id}《${d.title}》用户已回答超过 ${minutes} 分钟，仍停在"已回答"。请处理并更新状态——没有后续问题改 settled，还需用户回答用 needs-user，需会话间继续讨论用 discussing。`
 
+/** needs-user 等用户回答超过阈值：只提醒 architect（每个讨论一次，TK-469）。 */
+export const discussionNeedsUserStaleMessage = (d: Pick<Discussion, 'id' | 'title'>, days: number): string =>
+  `[flagship-event] 提醒：${d.id}《${d.title}》已停在"等待回答"超过 ${days} 天，用户还没有回复。请二选一：到用户那里再催一次（message_to_user / 在讨论里 @ 用户），或该议题已过时 → discussion_reply(id, body=原因, status="closed") 关闭（作废，不要硬标 settled）。`
+
+/** 讨论被关闭：通知 architect（带原因与受影响的挂起任务，TK-469）。 */
+export const discussionClosedMessage = (id: string, reason: string, taskIds: readonly string[]): string =>
+  `[flagship-event] ${id} 已被关闭（作废）：${reason}${taskIds.length > 0 ? `\n正在等它的挂起任务：${taskIds.join('、')}——它们不会自动解除（已追加备注），请决定改等待条件、解除挂起或取消。` : ''}`
+
 let counter = 0
 /** 每次回复一个新 key（同一讨论连续两次回复不能被「排队中去重」吞掉）。 */
 export const nextReplyKey = (id: string): string => `discussion-reply:${id}:${++counter}`
