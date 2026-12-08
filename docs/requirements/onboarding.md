@@ -1,7 +1,8 @@
 # 新人友好性走查（P-8，TK-440）
 
 > 范围：只走查与方案，不改 `src/`。截图全部来自 e2e 隔离环境（临时数据目录 + stub claude + 合成数据，项目名 `Demo`），放在 [`onboarding/`](onboarding/)。
-> 走查日期 2026-12-07，版本 v1.0.5。实现任务由 architect 建到 P-8，见文末「实现任务分组建议」。
+> 走查日期 2026-12-07，版本 v1.0.5。实现任务已建到 P-8（TK-453 ~ TK-458），见文末「实现任务分组」。
+> 12-08 修订：O-2 主工作分支改为外层必填（用户在 D-94 补充）；右栏「文档」分组已由 TK-449 移除，相关引用已删去。
 
 ## 1. 走查路线与覆盖范围
 
@@ -25,14 +26,15 @@
 ### 必须改
 
 **O-1　首次启动不说明「这是什么」，也不提示前置条件**（[01](onboarding/01-first-launch-empty.png)）
-- 现状：中间只有「还没有打开的项目 / 创建第一个项目，让一队 Claude 会话开始工作 / ＋ 新项目」。右侧三个面板（讨论 / 文档 / 任务 / Git）是空的，也没有解释。
+- 现状：中间只有「还没有打开的项目 / 创建第一个项目，让一队 Claude 会话开始工作 / ＋ 新项目」。右侧面板（讨论 / 任务 / Git）是空的，也没有解释。
 - 困惑：新人不知道「一队 Claude 会话」具体是谁、自己要做什么；不知道需要先有 Claude 登录、一个 git 仓库。
 - 建议：空态改成三步说明卡片（①选一个本地 git 仓库 ②告诉团队你要做什么 ③回答问题、看进度），并在按钮旁列出前置条件（已安装并登录 claude、仓库是 git 仓库）；见 §3 方案 A。
 
 **O-2　新建项目表单对新人过载**（[02](onboarding/02-new-project-form.png)）
-- 现状：一屏里有名称、标识（slug）、仓库路径、主工作分支、发布分支、模型 Profile（说明里直接出现 `architect → plan, triage / task-manager → triage, reviewer → reviewer, worker 按 H / M / L 档`）、图标库、worktree 根目录……必填只有名称和仓库。
+- 现状：一屏里有名称、标识（slug）、仓库路径、主工作分支、发布分支、模型 Profile（说明里直接出现 `architect → plan, triage / task-manager → triage, reviewer → reviewer, worker 按 H / M / L 档`）、图标库、worktree 根目录……
 - 困惑：slug、发布分支、Profile 槽位、worktree 都是内部概念；新人会担心填错。
-- 建议：只露出「名称 + 仓库 + 目标（可选）」，其余折叠进「高级选项」；Profile 说明改成一句人话（「决定每个角色用哪个模型，默认即可」）；标识由名称自动生成并显示为只读，点「修改」才可编辑。
+- 建议：外层只露出「名称 + 仓库 + **主工作分支（必填）** + 目标（可选）」，其余折叠进「高级选项」；Profile 说明改成一句人话（「决定每个角色用哪个模型，默认即可」）；标识由名称自动生成并显示为只读，点「修改」才可编辑。
+- **主工作分支为什么必须在外层**（用户 12-08 在 D-94 补充）：同一个仓库里建多个项目、各自走不同的主工作分支，是这个工具的常规用法；主工作分支决定任务合并到哪里，填错影响大，不能藏进高级选项。字段旁用一句话说明它的作用（「团队的改动都合并到这个分支；同一仓库的多个项目可以各用一个」），默认值沿用现有逻辑。
 
 **O-3　项目创建后没有「下一步」**（[04](onboarding/04-project-empty-main.png)）
 - 现状：主入口时间线只有一条折叠的「6 条事件 · 讨论 D-1 新建 · 会话 ×5」；输入框 placeholder 是「发给 Demo 的消息…（支持 Markdown，@ 指名会话，Enter 发送，Shift+Enter 换行）」，讲的是语法，不是用途。右栏凭空多出一条 `D-1 requirement`（讨论中），没有解释它是什么。
@@ -51,7 +53,7 @@
 
 **O-6　「需要我操作」的事缺少统一的醒目入口**（[05](onboarding/05-project-seeded-main.png)，部分「待验证」）
 - 已有的好做法：右栏讨论的红色「等待回答」标签 + 组头红色计数角标；总览里「等你回答」红字分组（[14](onboarding/14-overview.png)）。
-- 缺口：① 主入口（用户盯得最多的地方）本身没有「有 N 件事等你」的提示，窗口不在前台时只靠 macOS 通知，而该通知在设置里**默认关闭**（[13-01](onboarding/13-settings-01.png)「系统通知」未勾选）；② Monitor 待批准、agent 修改配置的确认（C-n）、worker 被打回等事件，本次走查没能触发，需要在真实环境确认它们是否同样醒目（待验证）。
+- 缺口：① 主入口（用户盯得最多的地方）本身没有「有 N 件事等你」的提示，窗口不在前台时只靠 macOS 通知，而该通知在设置里**默认关闭**（[13-01](onboarding/13-settings-01.png)「系统通知」未勾选）；② Monitor 待批准、agent 修改配置的确认（C-n）、worker 被打回等事件，本次走查没能触发，需要在真实环境确认它们是否同样醒目（待验证，由 TK-457 调查后回填）。
 - 建议：主入口输入框上方加一条「待你处理」摘要条（回答讨论 / 批准 Monitor / 确认配置变更），点击跳转；首次启动引导里让用户选择是否开启系统通知（默认建议开启「待回复讨论」）。
 
 ### 建议改
@@ -91,7 +93,7 @@
 
 ### 可以不改
 
-- **O-14**　Monitor / Scheduler 的空态说明（「还没有 Monitor：点右上角＋新增，或告诉 architect『盯着 X，出现 Y 就做 Z』」「在主入口告诉 triage『每天 … 做 …』即可创建」）和文档面板空态（「在主入口 @ 一个文件即可新建」）写得很好：说清了是什么 + 怎么开始。这是其他空态的参照模板（见 O-15）。
+- **O-14**　Monitor / Scheduler 的空态说明（「还没有 Monitor：点右上角＋新增，或告诉 architect『盯着 X，出现 Y 就做 Z』」「在主入口告诉 triage『每天 … 做 …』即可创建」）写得很好：说清了是什么 + 怎么开始。这是其他空态的参照模板（见 O-15）。
 - **O-15**　右栏「讨论 暂无讨论」「任务 暂无任务」（[01](onboarding/01-first-launch-empty.png)）建议套用 O-14 的写法补「下一步」，改动很小，可并入 O-3。
 - **O-16**　项目设置页（[12](onboarding/12-project-settings.png)）分区合理（基本信息 / 模型 / 会话与休眠 / 附加提示词 / worktree 初始化 / 合并检查 / 危险操作），危险操作用红色区分，无需改。
 - **O-17**　手机远程页（[13-07](onboarding/13-settings-07.png)）需要自备中继地址，对大部分新人不适用；页面已写明「没有配对任何手机时不会发出请求」，可保持，只在帮助面板里注明「可选功能」。
@@ -123,7 +125,7 @@
 核心信息：**一个项目 = 一支 Claude 团队；你通过「讨论、任务、Roadmap」指挥它，不需要盯着终端。**
 
 1. **欢迎**：Flagship 帮你把一个 git 仓库变成一支 Claude 团队：有负责设计的 architect、写代码的 worker、合并代码的 reviewer，以及负责分诊的 triage。你只和「主入口」说话。前置条件：已安装并登录 claude、有一个本地 git 仓库。
-2. **创建项目**：选仓库、起个名字，其他保持默认；团队会在后台启动（几十秒）。
+2. **创建项目**：选仓库、起个名字、确认主工作分支（团队的改动都合并到这里），其他保持默认；团队会在后台启动（几十秒）。
 3. **说出你要做什么**：在主入口用大白话描述（可附图），triage 会把它交给合适的成员——需求和设计问题给 architect，看板上的简单操作给 task-manager。
 4. **在「讨论」里回答问题**：architect 不确定时会在右栏「讨论」里提问（红色「等待回答」），点开回答即可；定论之后才会拆成任务。这是你最主要的操作。
 5. **看「任务」推进**：任务按 待派单 → 执行中 → 待合并 → 待发布 → 已完成 流转；P0/P1/P2 是优先级，L1–L5 是难度（1 最难），决定由哪个档位（H/M/L）的 worker 接。你可以在任务详情里留言，worker 会逐条回复。
@@ -135,7 +137,8 @@
 
 | 概念 | 一句话解释（给新人） |
 |---|---|
-| 项目 | 一个 git 仓库 + 一支 Claude 团队 + 一块看板 |
+| 项目 | 一个 git 仓库（的一个主工作分支）+ 一支 Claude 团队 + 一块看板；同一仓库可以建多个项目 |
+| 主工作分支 | 团队的改动最终合并进去的分支；同一仓库的多个项目各用各的 |
 | 主入口 | 你对团队说话的地方；消息由 triage 分诊 |
 | architect（W-0） | 负责需求讨论、设计、拆任务 |
 | worker（W-n） | 在独立的 worktree 里实现任务；`H/M/L` 是能力档位（成本不同） |
@@ -152,18 +155,18 @@
 | 配置确认（C-n） | architect 想修改 Flagship 配置时，需要你在界面确认 |
 | 跨项目（X-n） | 项目之间的提问 / 请求（仅 architect 之间） |
 
-## 5. 实现任务分组建议（由 architect 建到 P-8）
+## 5. 实现任务分组（已建到 P-8）
 
-| 组 | 内容（对应问题） | 主要文件 | 工作量 | 依赖 |
+| 组 | 任务 | 内容（对应问题） | 主要文件 | 依赖 |
 |---|---|---|---|---|
-| T1 首次启动引导与空态卡片 | 欢迎页（O-1）、项目创建后的「开始吧」卡片与示例输入、D-1 说明、placeholder 改写（O-3）、各空态补「下一步」（O-15、O-12、O-9 的空 Roadmap） | `src/renderer/components/` 下新增 `OnboardingCard` / `WelcomeDialog`，`MainEntry.tsx`、`RightPanel.tsx`、`RoadmapPanel` 相关、成本 / 总览空态；`localStorage` 标记 | 中（1 个 M 档任务，约 1 天） | 无；文案以 §3 / §4 为准 |
-| T2 概念 tooltip 与术语表 | `glossary.ts` + `W-n` / 档位 / `L3` / `P1` / 任务状态 / 阶段 tooltip（O-4、O-7）；术语统一（O-13）先改文案常量 | `src/renderer/components/Sidebar.tsx`、`RightPanel.tsx`、`DetailDrawer.tsx`、`src/shared/` 下的标签常量；相关 e2e 断言文案 | 中（1 个 M 档，文案改动可能牵动 e2e） | 先于 T3 |
-| T3 帮助面板 | 左栏底部「帮助」入口，术语表（读 T2 的 glossary）+ 流程图 + FAQ（O-5 的一部分） | 新增 `HelpPanel`，`Sidebar.tsx` 底部按钮、`store.ts` 抽屉引用 | 小–中（1 个 M 档） | 依赖 T2 |
-| T4 新建项目表单精简 | 必填 / 高级折叠、slug 自动生成、Profile 文案（O-2） | `src/renderer/components/NewProject*.tsx`、`newProjectLogic.ts`、对应 e2e（`new-project-*.spec.ts`） | 小（1 个 L–M 档） | 无 |
-| T5 设置入口与分区整理 | 左栏底部「设置」按钮、模型页互链与说明（O-5、O-11）、设置分「常用 / 高级」与运行模式说明（O-10） | `Sidebar.tsx`、`settingsLayout.ts`、`SettingsPanel.tsx`、`ProviderSettings.tsx` | 中（1 个 M 档） | 无；与 T1 / T3 无文件冲突 |
-| T6 「待你处理」摘要条与通知引导 | 主入口上方摘要条（O-6）、首次引导里的系统通知选项；**先在真实环境补走 Monitor 批准 / C-n 确认的现状，再定范围** | `MainEntry.tsx`、新增 `AttentionBar`、`store.ts`（聚合讨论 / Monitor / C-n 待处理）、设置页通知项 | 中（1 个 M 档；建议拆「调查」与「实现」两步） | 无 |
+| T1 首次启动引导与空态卡片 | TK-453 | 欢迎页（O-1）、项目创建后的「开始吧」卡片与示例输入、D-1 说明、placeholder 改写（O-3）、各空态补「下一步」（O-15、O-12、O-9 的空 Roadmap） | `src/renderer/components/` 下新增 `OnboardingCard` / `WelcomeDialog`，`MainEntry.tsx`、`RightPanel.tsx`、Roadmap 相关、成本 / 总览空态；`localStorage` 标记 | 无 |
+| T2 概念 tooltip 与术语表 | TK-454 | `glossary.ts` + `W-n` / 档位 / `L3` / `P1` / 任务状态 / 阶段 tooltip（O-4、O-7）；讨论元信息折叠（O-8）；术语统一（O-13） | `Sidebar.tsx`、`RightPanel.tsx`、`DetailDrawer.tsx`、`src/shared/` 下的标签常量；相关 e2e 断言文案 | 先于 T3 |
+| T3 帮助面板 | TK-458 | 左栏底部「帮助」入口，术语表（读 T2 的 glossary）+ 流程图 + FAQ（O-5 的一部分、O-17） | 新增 `HelpPanel`，`Sidebar.tsx` 底部按钮、`store.ts` 抽屉引用 | 依赖 TK-454 |
+| T4 新建项目表单精简 | TK-455 | 外层：名称 + 仓库 + 主工作分支（必填）+ 目标；其余进高级选项；slug 自动生成；Profile 文案（O-2） | `src/renderer/components/NewProject*.tsx`、`newProjectLogic.ts`、对应 e2e（`new-project-*.spec.ts`） | 无 |
+| T5 设置入口与分区整理 | TK-456 | 左栏底部「设置」按钮、模型页互链与说明（O-5、O-11）、设置分「常用 / 高级」与运行模式说明（O-10） | `Sidebar.tsx`、`settingsLayout.ts`、`SettingsPanel.tsx`、`ProviderSettings.tsx` | 无 |
+| T6 「待你处理」摘要条与通知引导 | TK-457 | 主入口上方摘要条（O-6）、首次引导里的系统通知选项；先在真实环境补走 Monitor 批准 / C-n 确认的现状，再定范围 | `MainEntry.tsx`、新增 `AttentionBar`、`store.ts`、设置页通知项 | 无 |
 
-并行性：T1、T4、T5 互不冲突可同时做；T2 → T3 串行；T6 先调查。O-8（讨论元信息折叠）工作量小，可并入 T2 或单独建一个 L 档任务；O-17 并入 T3 的 FAQ。
+并行性：T1、T4、T5 互不冲突可同时做；T2 → T3 串行；T6 先调查。
 
 ## 6. 走查方法与限制
 
