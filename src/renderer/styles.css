@@ -1098,6 +1098,13 @@ del.qdiff-del { text-decoration: line-through; background: color-mix(in srgb, va
 .timeline-dd-menu .chip input { margin: 0; }
 .timeline-dd-menu .chip.on { border-color: var(--accent, #4a8cff); background: rgba(74, 140, 255, 0.15); }
 .timeline-unread { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 12px; }
+.attention-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-top: 1px solid var(--border); background: var(--bg-panel); font-size: 12px; }
+.attention-bar-title { color: var(--text-dim); margin-right: 2px; }
+.attention-chip { border: 1px solid color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--text); border-radius: 10px; padding: 2px 10px; font-size: 12px; line-height: 18px; }
+button.attention-chip { cursor: pointer; }
+button.attention-chip:hover { background: color-mix(in srgb, var(--red) 26%, transparent); }
+.attention-chip.attention-comment { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+button.attention-chip.attention-comment:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 .timeline-more { display: block; width: 100%; padding: 6px; margin-bottom: 6px; font-size: 12px; color: var(--text-dim); background: none; border: 1px dashed var(--border, rgba(255, 255, 255, 0.12)); border-radius: 6px; cursor: pointer; }
 .event.search-hit { box-shadow: inset 3px 0 0 rgba(255, 200, 60, 0.55); }
 .event.search-current { box-shadow: inset 3px 0 0 #ffc83c; background: rgba(255, 200, 60, 0.1); }

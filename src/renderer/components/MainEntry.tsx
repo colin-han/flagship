@@ -37,6 +37,7 @@ import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionOb
 import { AgentRequestCard, AgentRequestsCtx } from './AgentConfirmDialog'
 import { CrossProjectCard } from './CrossProjectCard'
 import { useAgentRequests } from '../useAgentRequests'
+import { AttentionBar } from './AttentionBar'
 import { applyMention, decorateMentions, fileCandidates, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -932,6 +933,7 @@ export function MainEntry(): React.JSX.Element {
         )}
       </div>
       </SearchCtx.Provider>
+      <AttentionBar agentRequests={agentRequests} />
       <div className="composer">
         {reply ? (
           <div className="reply-bar" data-testid="reply-bar">
