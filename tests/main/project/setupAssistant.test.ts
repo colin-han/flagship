@@ -83,6 +83,13 @@ describe('SetupAssistantService', () => {
     await expect(h.svc.start(1, '  ', 80, 24)).rejects.toThrow(/选择仓库/)
   })
 
+  it('启动后登记会话名与仓库（成本归属：建成计入新项目，否则计入「未归属」，TK-475）', async () => {
+    const started: Array<[string, string]> = []
+    const h = harness({ onStarted: (name, repo) => void started.push([name, repo]) })
+    const r = await h.svc.start(1, '/repo/demo', 80, 24)
+    expect(started).toEqual([[r.sessionName, '/repo/demo']])
+  })
+
   it('MCP 鉴权：id 与 token 都对上才给上下文；助手改草案推送给界面，用户改草案直接返回', async () => {
     const h = harness()
     const { id } = await h.svc.start(1, '/repo/demo', 80, 24)
