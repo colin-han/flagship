@@ -11,6 +11,7 @@ import { RemoteSettings } from './RemoteSettings'
 import { ModelProfilesSection } from './ModelProfilesSection'
 import { JevEvalSettings } from './JevEvalSettings'
 import { JEV_KEY_NAME } from '@shared/jevEval'
+import { MAIN_ENTRY_VIEWS, MAIN_ENTRY_VIEW_LABEL, type MainEntryView } from '@shared/conversationGroups'
 import { DEFAULT_JEV_CONFIDENCE, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE, TRIAGE_ROUTERS, TRIAGE_ROUTER_LABEL, type TriageRouter } from '@shared/triageRouter'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
@@ -459,6 +460,17 @@ export function SettingsPanel(): React.JSX.Element {
           </SectionBlock>
 
           <SectionBlock on={sections} id="appearance">
+            {show('mainEntryView') ? (
+              <Field id="mainEntryView" effect={eff('mainEntryView')}>
+                <select className="ui-select" value={form.mainEntryView} onChange={(e) => patchForm({ mainEntryView: e.target.value as MainEntryView })} data-testid="settings-main-entry-view">
+                  {MAIN_ENTRY_VIEWS.map((v) => (
+                    <option key={v} value={v}>
+                      {MAIN_ENTRY_VIEW_LABEL[v]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : null}
             {show('fontSize') ? (
               <Field id="fontSize" effect={eff('terminal')} error={errors['fontSize']} extra={`${blank(d.terminal.fontSize)}，范围 ${view.limits.terminal.fontSize.min}-${view.limits.terminal.fontSize.max}`}>
                 <input value={form.fontSize} onChange={(e) => patchForm({ fontSize: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.fontSize)} />

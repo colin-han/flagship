@@ -152,6 +152,18 @@ describe('会话中禁用的插件（TK-143）', () => {
   })
 })
 
+describe('主入口显示方式（D-99）', () => {
+  it('默认时间线；改成对话分组写入补丁，改回写 null', () => {
+    const v = view({})
+    expect(formOf(v)).toMatchObject({ mainEntryView: 'timeline' })
+    expect(buildPatch(v, { ...formOf(v), mainEntryView: 'grouped' }).patch).toEqual({ mainEntryView: 'grouped' })
+    const g = view({ mainEntryView: 'grouped' })
+    expect(formOf(g)).toMatchObject({ mainEntryView: 'grouped' })
+    expect(buildPatch(g, { ...formOf(g), mainEntryView: 'timeline' }).patch).toEqual({ mainEntryView: null })
+    expect(buildPatch(g, formOf(g)).patch).toEqual({})
+  })
+})
+
 describe('triage 路由（TK-467）', () => {
   it('默认 haiku；改成 jev 写入补丁，改回 haiku 写 null；阈值留空 = 默认，填写后写入，越界报错', () => {
     const v = view({})

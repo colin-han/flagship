@@ -611,6 +611,8 @@ export interface AppSettings {
   runMode?: 'default' | 'poor' | 'efficiency'
   /** triage 路由（TK-467，全局）：haiku = triage 会话分诊（缺省，现状）；jev = 先由 Jev 选收件人，低置信 / 出错 / 超时回落给 triage 会话。选 jev 后用户输入原文与看板任务标题会发给第三方服务 TypeSafe */
   triageRouter?: 'haiku' | 'jev'
+  /** 主入口显示方式（D-99，全局）：timeline = 按时间线（缺省）；grouped = 对话分组（回应紧跟在对应输入下，有新回应时整组移到底部） */
+  mainEntryView?: 'timeline' | 'grouped'
   /** Jev 直接投递的置信度阈值（0.5–1，缺省 0.8）；低于它回落给 triage 会话 */
   jevConfidence?: number
   /** 项目归档压缩包目录（D-69，绝对路径）；缺省 = `<数据目录>/archives/` */

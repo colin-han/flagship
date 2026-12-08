@@ -18,7 +18,8 @@ import { shouldCloseDrawerOnMainFocus } from '../drawerLogic'
 import { ReleaseBanner } from './ReleaseBanner'
 import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
-import { deriveInputStatuses, type InputStatus } from '@shared/inputStatus'
+import { deriveInputStatuses, responsesByInput, type InputStatus } from '@shared/inputStatus'
+import { arrangeConversations, DEFAULT_MAIN_ENTRY_VIEW } from '@shared/conversationGroups'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { actorsOf, EMPTY_FILTER, filterEvents, highlightParts, isFilterActive, itemIndexOfSeq, limitToInclude, loadLastSeen, PAGE_SIZE, saveLastSeen, searchEvents, stepHit, unreadSince, windowItems, type TimelineFilter } from '../timelineView'
 import { TimelineToolbar } from './TimelineToolbar'
@@ -367,7 +368,7 @@ function MoveToProject({ seq }: { seq: number }): React.JSX.Element {
   )
 }
 
-function EventRow({ event, routes, pending, undelivered, level, movedTo, now, inputStatus }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number; inputStatus?: InputStatus }): React.JSX.Element {
+function EventRow({ event, routes, pending, undelivered, level, movedTo, now, inputStatus, inConversation }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number; inputStatus?: InputStatus; inConversation?: boolean }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const sessions = useStore((s) => s.sessions)
   const monitors = useStore((s) => s.monitors)
@@ -403,7 +404,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
     setMenu({ x: e.clientX, y: e.clientY })
   }
   return (
-    <div id={`ev-${event.seq}`} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
+    <div id={`ev-${event.seq}`} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${inConversation ? ' in-conversation' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
       {event.replyTo ? (
         <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
           <span className="reply-quote-actor">↩ <Who name={event.replyTo.actor} plain /></span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
@@ -520,10 +521,13 @@ export function MainEntry(): React.JSX.Element {
   const [filter, setFilterState] = useState<TimelineFilter>(EMPTY_FILTER)
   const filtered = useMemo(() => filterEvents(shown, filter), [shown, filter])
   const actors = useMemo(() => actorsOf(shown), [shown])
-  const items = useMemo(() => groupTimeline([...filtered], (e) => pendingMonitor.has(e.seq)), [filtered, pendingMonitor])
+  // 主入口显示方式（D-99）：对话分组时，回应排到对应输入下方、整组按最后一条消息定位；时间线模式原样不动
+  const viewMode = useStore((s) => s.settings?.settings.mainEntryView) ?? DEFAULT_MAIN_ENTRY_VIEW
+  const arranged = useMemo(() => (viewMode === 'grouped' ? arrangeConversations(filtered, responsesByInput(events, routing)) : { ordered: filtered, grouped: new Set<number>() }), [viewMode, filtered, events, routing])
+  const items = useMemo(() => groupTimeline([...arranged.ordered], (e) => pendingMonitor.has(e.seq) || arranged.grouped.has(e.seq)), [arranged, pendingMonitor])
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
-  const hits = useMemo(() => searchEvents(filtered, deferredQuery), [filtered, deferredQuery])
+  const hits = useMemo(() => searchEvents(arranged.ordered, deferredQuery), [arranged, deferredQuery])
   const hitSet = useMemo(() => new Set(hits), [hits])
   const [hitIdx, setHitIdx] = useState(-1)
   // 分页：只渲染最后 limit 个条目，滚到顶再加载更早的（渲染量与事件总数无关）
@@ -979,7 +983,7 @@ export function MainEntry(): React.JSX.Element {
         ) : null}
         {visible.map((item) =>
           item.type === 'event' ? (
-            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} inputStatus={inputStatuses.get(item.event.seq)} />
+            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} inputStatus={inputStatuses.get(item.event.seq)} inConversation={arranged.grouped.has(item.event.seq)} />
           ) : (
             <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
           )
