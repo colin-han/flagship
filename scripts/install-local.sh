@@ -74,6 +74,23 @@ else
   echo "[install] 已由发布脚本验证，跳过重复检查（lint / typecheck / test）"
 fi
 # 正式安装包：appId=com.flagship.app（`yarn dist` 是 dev 构建，带 .dev 后缀，避免与正式版混淆）
+# 打包为什么需要网络（TK-463）：electron-builder 每次都会重新下载 Electron 发布页的 SHASUMS256.txt（github.com）
+# 用来校验本机缓存的 electron zip——即使 zip 已缓存也如此，离线 / DNS 故障时报 ENOTFOUND github.com。
+# 这里在缓存根目录预置 SHASUMS256.txt-<版本>（@electron/get 的 seeded checksums），校验即可离线完成；
+# 缓存里没有 zip 时什么都不做（仍走在线下载，行为不变）。
+seed_electron_checksums() {
+  local ver arch cache zip file
+  ver="$(node -p "require('./node_modules/electron/package.json').version" 2>/dev/null)" || return 0
+  case "$(uname -m)" in arm64) arch=arm64 ;; x86_64) arch=x64 ;; *) return 0 ;; esac
+  cache="${ELECTRON_CACHE:-$HOME/Library/Caches/electron}"
+  file="electron-v$ver-darwin-$arch.zip"
+  [ -f "$cache/SHASUMS256.txt-$ver" ] && return 0
+  zip="$(find "$cache" -mindepth 2 -maxdepth 2 -name "$file" 2>/dev/null | head -n 1)"
+  [ -n "$zip" ] || return 0
+  echo "$(shasum -a 256 "$zip" | cut -d' ' -f1) *$file" >"$cache/SHASUMS256.txt-$ver" \
+    && echo "[install] 已预置 Electron 校验和（$cache/SHASUMS256.txt-$ver），打包校验不再联网" || true
+}
+seed_electron_checksums
 $YARN dist:release
 phase_done "构建与签名（dist:release）"
 
