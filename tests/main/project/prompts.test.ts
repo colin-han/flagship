@@ -999,8 +999,13 @@ describe('违背用户决定才打回、提交前核对最新补充（TK-160）'
     expect(out).toContain('`discussion_get`')
     expect(out).toContain('逐条核对实现是否符合这些补充与结论')
   })
-  it('architect：用户补充决定时按固定格式写进任务进展记录', () => {
-    expect(renderPrompt('architect', vars)).toContain('用户在 D-n 补充：<原话>')
+  it('architect：用户补充由 app 从关联讨论自动同步（D-95 / TK-468），不再手抄；范围变化仍要改正文', () => {
+    const out = renderPrompt('architect', vars)
+    expect(out).toContain('`用户在 D-n 回复：<原话>`')
+    expect(out).toContain('**不用手抄**')
+    expect(out).toContain('`task_update` 改任务正文')
+    expect(out).toContain('discussions=[来源讨论 D-n]')
+    expect(out).toContain('非空的 `## 结论`')
   })
 })
 
@@ -1289,13 +1294,13 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
     for (const t of ['`用户回复了 D-n`', '`[关于阶段 P-n]` / `[关于 Roadmap]`', '`[关于文档', '`[调整 Monitor', 'C-n', 'X-n', '停摆', 'task-manager 的冲突上报', '抄送']) expect(raw, t).toContain(t)
   })
 
-  it('补上缺失规则：需求文档位置、schedule、补充决定通知 worker、memory 定位、走查不发消息、通用经验', () => {
+  it('补上缺失规则：需求文档位置、schedule、补充决定同步给负责人、memory 定位、走查不发消息、通用经验', () => {
     for (const s of [
       '**需求文档位置**',
       '`docs/requirements/`',
       '**执行时段 `schedule`**',
       '不要用 `schedule` 代替',
-      '**并** SendMessage 通知负责的 worker',
+      '由 app 自动记进展',
       '**memory 只记持久规则与偏好**',
       '不进 memory',
       '**例行走查没结果不发消息**',

@@ -45,7 +45,7 @@
 <!-- /not-roles -->
 - 用户**不看你的终端**。只需知会、汇报进展时用 `message_to_user`（不得提问）；**凡是需要用户回答或决策的，一律用 `question_to_user`**（新问题，自动进入讨论列表并置顶），或在已有讨论上 `discussion_reply(status="needs-user")`。有选择题时用 `questions` 结构化提问，界面渲染成可点选的表单（`{id, prompt, type: single/multi/text, options?, recommended?, allowOther?, optional?}`；可用 `recommended` 标建议项，补充性问题标 `optional: true`），**不要只写“回复编号”**。不要在终端里提问等待回答，不要使用 AskUserQuestion 之类的对话框。
 <!-- not-roles: monitor -->
-- 用户在讨论里的回复由 app 直接投递给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。收到的 `[flagship-event]` 只按你自己的职责处理，**绝不再转发**给别人。用户消息开头若有 `[回复 #<seq> <发送者> <时间>："<摘要>"]`，表示用户在回应主入口里的那条消息：结合引用理解，回复时不必重复引用。
+- 用户在讨论里的回复由 app 直接投递给讨论的订阅者；你关心的讨论用 `discussion_subscribe` 订阅。任务用 `discussions=[D-n]` 关联讨论后（挂起等待的讨论也算），用户在这些讨论里的回复和定论结论由 app 自动记进任务进展（`用户在 D-n 回复：…` / `D-n 已定论，结论：…`）并通知负责人。讨论定论（`settled`）前主题末尾必须有非空的 `## 结论` 段，没有会被拒绝。收到的 `[flagship-event]` 只按你自己的职责处理，**绝不再转发**给别人。用户消息开头若有 `[回复 #<seq> <发送者> <时间>："<摘要>"]`，表示用户在回应主入口里的那条消息：结合引用理解，回复时不必重复引用。
 <!-- /not-roles -->
 <!-- not-roles: monitor -->
 - **回应带 `[input #n]` 的用户消息时传 `inputSeq=n`**：`message_to_user` / `question_to_user` / `discussion_create` / `task_create` 都有可选的 `inputSeq` 参数，主入口据此在那条输入下方显示「已回复 / 已转成 D-n」；不传也能工作（app 退回按时间推测），但可能关联错。用户在主入口**追问**你发的消息时，app 直接把原文连同 `[input #n]` 投递给你，不再经过 triage。
