@@ -42,6 +42,8 @@ import type { Scheduler } from '../../shared/types'
 import { DEFER_REASON_LABEL, type DeferReason } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
 import { stressGate, stressGateText } from '../../shared/stress'
+import { CONCLUSION_HEADING, linkedDiscussionIds, tasksLinkedTo } from '../../shared/discussionLinks'
+import { discussionConclusion } from '../project/discussionTaskSync'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -172,6 +174,9 @@ const formQuestions = z.array(
 )
 /** 附图（TK-225）：本机图片的绝对路径，服务端校验后复制进项目附件目录，并在正文末尾追加 markdown 图片 */
 const imagesInput = z.array(z.string().min(1)).max(20).optional().describe('附图：本机图片绝对路径（png / jpg / gif / webp / svg，≤10MB），服务端复制进项目附件目录并在正文末尾追加 ![图 n](attachments/…)')
+const DISCUSSIONS_HELP =
+  'discussions（可选，D-95）：关联的讨论 D-n 列表（必须存在；task_update 时整体替换，空数组清除，修改自动记进展）——建任务时关联它的来源讨论；用户之后在关联讨论里的回复、讨论定论的结论由 app 自动记进本任务进展并通知负责人，不必手抄；挂起等待的讨论（waitFor.discussions）自动算作关联'
+const discussionsInput = z.array(z.string()).optional().describe('关联的讨论 D-n 列表；task_update 时整体替换，空数组清除')
 const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；默认全部题必答，可以不答的问题标 optional: true）。有选择题时用它，不要只写“回复编号”'
 const taskStatus = z.enum([
   'todo',
@@ -511,12 +516,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_reply',
     {
       description:
-        '回复讨论，可同时修改状态。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
+        '回复讨论，可同时修改状态。status="settled"（定论，D-95）前主题末尾必须已有非空的 `## 结论` 段（html 主题为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
       inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
     ({ id, body, status, questions, images }) =>
       guarded(async () => {
         const before = status === 'settled' ? await board.getDiscussion(id) : undefined
+        if (before && before.status !== 'settled' && (await discussionConclusion(board, before)) === undefined) {
+          throw new Error(`${id} 的主题里没有「结论」段，不能定论：先用 discussion_update_topic 在主题末尾写一段非空的 \`${CONCLUSION_HEADING}\`（html 主题写 <h2>结论</h2>），写明最终决定，再 discussion_reply(status="settled")`)
+        }
         const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status)
         const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；主题已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
         return `已回复讨论 ${d.id}（${d.status}）${committed}`
@@ -611,7 +619,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_get',
     {
       description:
-        '读取讨论全文：主题（html 主题给自动摘要）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在）；没有草稿时主题就是文件的最新内容',
+        '读取讨论全文：主题（html 主题给自动摘要）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要；列出关联的任务（任务的 discussions 或挂起等待它，D-95）。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在）；没有草稿时主题就是文件的最新内容',
       inputSchema: { id: z.string() }
     },
     ({ id }) =>
@@ -631,7 +639,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
                 ? '\n（下面的主题是草稿，定论时由 app 写进文件并提交）'
                 : ''
         const repo = st ? `\n${repoLine(d)}${hint}` : ''
-        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}\n\n${annotateQuestionComments(d.body)}`
+        const linked = tasksLinkedTo(d.id, await board.listTasks())
+        const linkedLine = linked.length > 0 ? `\n关联任务：${linked.map((t) => `${t.id} [${t.status}] ${t.title}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}`).join('；')}` : ''
+        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}\n\n${annotateQuestionComments(d.body)}`
       })
   )
 
@@ -663,10 +673,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；stressCheck（可选，D-89，仅 architect / task-manager 可设）：任务需要压力段（项目设置里声明的慢护栏）时传 true，按本项目约定判断——合并时 reviewer 只跑轻量段，标记的任务合并后进入待跑压力段，reviewer 空闲时补跑`,
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示') }
+        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；stressCheck（可选，D-89，仅 architect / task-manager 可设）：任务需要压力段（项目设置里声明的慢护栏）时传 true，按本项目约定判断——合并时 reviewer 只跑轻量段，标记的任务合并后进入待跑压力段，reviewer 空闲时补跑；${DISCUSSIONS_HELP}`,
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), discussions: discussionsInput, worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示') }
     },
-    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, stressCheck, worker }) =>
+    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, stressCheck, discussions, worker }) =>
       guarded(async () => {
         if (stressCheck !== undefined) assertStressSetter()
         if (selfAssign && callerRole() !== 'architect') throw new Error('只有 architect 可以用 selfAssign 建「自己执行」的任务；其他角色建的任务由 app 按规则派单')
@@ -674,13 +684,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (phase?.trim()) assertPhaseWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
         if (level === undefined) throw new Error(`缺少 level：建任务必须填难度级别。${levelGuideFor(mode())}`)
-        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}), ...(selfAssign ? { selfAssign: true } : {}), ...(stressCheck ? { stressCheck: true } : {}) })
+        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}), ...(selfAssign ? { selfAssign: true } : {}), ...(stressCheck ? { stressCheck: true } : {}), ...(discussions?.length ? { discussions } : {}) })
         if (selfAssign) {
           const branch = await freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.project.slug, ctx.branchExists)
           const c = await board.claimTask(t.id, session, branch)
           return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
         }
-        return `已创建任务 ${t.id}（${t.priority}，${levelText(t)}${t.stressCheck ? '，需要压力段' : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+        return `已创建任务 ${t.id}（${t.priority}，${levelText(t)}${t.stressCheck ? '，需要压力段' : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
 
@@ -746,6 +756,18 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.status === 'blocked') lines.push(`挂起：${blockedSummary(t, await board.listTasks(), await board.listDiscussions())}${waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 && !waitingFor(t).reason ? '（条件全部满足后自动解除）' : '（只有原因或带原因，需手动 task_update(status="todo") 解除）'}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
+        const linkedIds = linkedDiscussionIds(t)
+        if (linkedIds.length > 0) {
+          const all = await board.listDiscussions()
+          lines.push(
+            `关联讨论：${linkedIds
+              .map((d) => {
+                const x = all.find((y) => y.id === d)
+                return x ? `${d} [${x.status}] ${x.title}` : `${d}（不存在）`
+              })
+              .join('；')}（用户在这些讨论里的回复与定论结论由 app 自动记进进展记录）`
+          )
+        }
         const comments = commentsText(t.comments)
         return `${lines.join('\n')}\n\n${t.body}${comments ? `\n\n${comments}` : ''}`
       })
@@ -779,7 +801,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、是否需要压力段（stressCheck=true/false，D-89；仅 architect / task-manager 可改），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支、清空负责人，不派单；有前置任务或讨论且没有 reason 的，会在它们合并 / 定论后自动解除回 todo；带 reason 的（含只有 reason 的）条件满足后也不自动解除，需 task_update(status="todo") 手动解除（D-83 q3）；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、是否需要压力段（stressCheck=true/false，D-89；仅 architect / task-manager 可改）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支、清空负责人，不派单；有前置任务或讨论且没有 reason 的，会在它们合并 / 定论后自动解除回 todo；带 reason 的（含只有 reason 的）条件满足后也不自动解除，需 task_update(status="todo") 手动解除（D-83 q3）；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -793,11 +815,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         dependsOn: z.array(z.string()).optional(),
         phase: z.string().optional(),
         stressCheck: z.boolean().optional(),
+        discussions: discussionsInput,
         waitFor: z.object({ discussions: z.array(z.string()).optional(), reason: z.string().optional() }).optional(),
         worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示')
       }
     },
-    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, stressCheck, waitFor, worker }) =>
+    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, stressCheck, discussions, waitFor, worker }) =>
       guarded(async () => {
         if (stressCheck !== undefined) assertStressSetter()
         if (schedule) assertScheduleSetter()
@@ -830,7 +853,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           priority,
           title,
           level,
-          ...(stressCheck !== undefined ? { stressCheck } : {})
+          ...(stressCheck !== undefined ? { stressCheck } : {}),
+          ...(discussions !== undefined ? { discussions } : {})
         })
         return `已更新任务 ${t.id}（${t.status}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })

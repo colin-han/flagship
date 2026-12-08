@@ -22,6 +22,7 @@ import { isAppActor } from '../../shared/actors'
 import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
 import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
 import { parseForm } from '../../shared/discussionForm'
+import { normalizeDiscussionIds } from '../../shared/discussionLinks'
 import type { TopicSource } from '../../shared/discussionRepo'
 import { pendingQuestionCount, questionComments } from '../../shared/discussionQuestions'
 import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
@@ -153,6 +154,11 @@ export class BoardStore {
    * 绑定了仓库文件且有草稿时由它先入库，抛错则讨论不进入 settled、回复也不写入。
    */
   beforeSettle?: (id: string, actor: string) => Promise<void>
+  /**
+   * 定论之后（D-95 A，TK-468）：讨论从别的状态进入 settled 后调用（锁外），用来把结论同步到关联的未收尾任务。
+   * 失败只记日志，不影响定论本身。
+   */
+  afterSettle?: (d: Discussion, actor: string) => Promise<void>
 
   constructor(
     projectDir: string,
@@ -255,10 +261,20 @@ export class BoardStore {
   }
 
   async replyDiscussion(...a: Parameters<BoardStore['replyDiscussionRaw']>): Promise<Discussion> {
+    const wasSettled = a[3] === 'settled' ? (await this.getDiscussion(a[0])).status === 'settled' : true
     if (a[3] === 'settled') await this.beforeSettle?.(a[0], a[1])
     const d = await this.replyDiscussionRaw(...a)
     await this.reconcileBlocked()
+    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, a[1])
     return d
+  }
+
+  private async runAfterSettle(d: Discussion, actor: string): Promise<void> {
+    try {
+      await this.afterSettle?.(d, actor)
+    } catch (e) {
+      console.error(`[讨论定论] ${d.id} 同步结论到关联任务失败：`, e instanceof Error ? e.message : String(e))
+    }
   }
 
   private async replyDiscussionRaw(
@@ -443,9 +459,11 @@ export class BoardStore {
   }
 
   async setDiscussionStatus(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
+    const wasSettled = status === 'settled' ? (await this.getDiscussion(id)).status === 'settled' : true
     if (status === 'settled') await this.beforeSettle?.(id, actor)
     const d = await this.setDiscussionStatusRaw(id, actor, status)
     await this.reconcileBlocked()
+    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, actor)
     return d
   }
 
@@ -777,11 +795,14 @@ export class BoardStore {
     stressCheck?: boolean
     /** 压力段修复任务标记（TK-438，仅 app 创建） */
     stressFix?: StressFixInfo
+    /** 关联的讨论（D-95 B，TK-468）：D-n 列表，必须存在 */
+    discussions?: string[]
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
       const deps = input.dependsOn?.length ? validateDependsOn(undefined, input.dependsOn, await this.listTasks()) : []
       const phase = input.phase?.trim() ? await this.assertPhaseExists(input.phase.trim()) : undefined
+      const discussions = input.discussions?.length ? await this.validateDiscussions(input.discussions) : []
       const n = await this.nextNumber(this.tasksDir, 'TK')
       const id = `TK-${n}`
       const now = new Date().toISOString()
@@ -798,6 +819,7 @@ export class BoardStore {
         ...(input.selfAssign ? { status: 'in_progress' as const, assignee: input.createdBy, selfAssigned: true } : {}),
         ...(input.stressCheck ? { stressCheck: true } : {}),
         ...(input.stressFix ? { stressFix: input.stressFix } : {}),
+        ...(discussions.length > 0 ? { discussions } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`
@@ -807,7 +829,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
+        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}`
       })
       return t
     })
@@ -985,6 +1007,8 @@ export class BoardStore {
       stressCheck?: boolean
       /** 待跑压力段（TK-438，仅 app）：设置；null 清除 */
       stressPending?: StressPendingInfo | null
+      /** 关联的讨论（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
+      discussions?: string[]
     }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
@@ -1110,6 +1134,15 @@ export class BoardStore {
           trace.push(`依赖 ${fromDeps.join(', ') || '无'} → ${next.join(', ') || '无'}`)
         }
       }
+      const fromDiscussions = doc.discussions ?? []
+      if (patch.discussions !== undefined) {
+        const next = await this.validateDiscussions(patch.discussions)
+        if (JSON.stringify(next) !== JSON.stringify(fromDiscussions)) {
+          if (next.length > 0) doc.discussions = next
+          else delete doc.discussions
+          trace.push(`关联讨论 ${fromDiscussions.join(', ') || '无'} → ${next.join(', ') || '无'}`)
+        }
+      }
       if (patch.phase !== undefined) {
         const next = patch.phase.trim() === '' ? undefined : await this.assertPhaseExists(patch.phase.trim())
         if (next !== doc.phase) {
@@ -1136,6 +1169,7 @@ export class BoardStore {
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
       if (stressFlagChanged) parts.push('修改压力段标记')
+      if (JSON.stringify(doc.discussions ?? []) !== JSON.stringify(fromDiscussions)) parts.push('修改关联讨论')
       if (patch.stressPending !== undefined) parts.push(patch.stressPending ? '进入待跑压力段' : '移出待跑压力段')
       await this.events.append({
         actor,
@@ -1255,6 +1289,12 @@ export class BoardStore {
     if (!/^P-\d+$/.test(id)) throw new Error(`阶段编号格式应为 P-n：${id}`)
     await this.readPhase(id)
     return id
+  }
+
+  /** 校验并规范化关联讨论（TK-468）：格式 D-n、必须存在、去重。 */
+  private async validateDiscussions(raw: readonly string[]): Promise<string[]> {
+    if (raw.every((r) => r.trim() === '')) return []
+    return normalizeDiscussionIds(raw, new Set((await this.listDiscussions()).map((d) => d.id)))
   }
 
   /** 规范化 waitFor：去重、校验讨论存在；reason 去首尾空白。 */

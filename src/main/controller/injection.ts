@@ -83,6 +83,8 @@ export class InjectionService {
 
   /** 用户回复了讨论（D-84 q1）：直接投递给订阅者会话（没有可用订阅者回退 architect），不经 triage。返回收件会话名。 */
   notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string): string[] {
+    // 同时把回复记进关联的未收尾任务并通知负责人（D-95 B，TK-468）；失败只记日志
+    ctx.discussionSync?.onUserReply(d, body).catch((e: unknown) => console.error(`[讨论同步] ${d.id} 用户回复同步到任务失败：`, errMsg(e)))
     return dispatchDiscussionReplied({ sessionNames: ctx.sessionNames, deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, body)
   }
 

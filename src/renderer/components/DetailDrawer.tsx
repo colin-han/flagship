@@ -15,6 +15,7 @@ import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
+import { ConclusionCard, DiscussionLinkedTasks, TaskLinkedDiscussions } from './DiscussionLinks'
 import { pendingQuestionCount, questionComments } from '@shared/discussionQuestions'
 import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
@@ -262,6 +263,8 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
       {pinnedTopic ? htmlTopicNode : null}
       <div className="drawer-scroll" ref={scrollRef}>
         {compareOpen && canCompareWithRepo(d) ? <RepoCompare d={d} onClose={() => setCompareOpen(false)} /> : null}
+        <DiscussionLinkedTasks d={d} />
+        <ConclusionCard d={d} />
         <DiscussionLog
           id={d.id}
           body={d.body}
@@ -397,6 +400,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
           </div>
         ) : null}
+        <TaskLinkedDiscussions t={t} />
         {t.status === 'todo' && t.pausedReason ? (
           <div className="task-summary-line" data-testid="task-paused">
             <span className="tag tag-waiting tag-neutral">已暂停</span>
