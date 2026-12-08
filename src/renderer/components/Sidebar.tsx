@@ -33,6 +33,7 @@ import { sleepGuardView } from '../sleepGuardView'
 import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { PopMenu } from './PopMenu'
+import { CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
 import { progressText } from '../restartDialogLogic'
@@ -947,31 +948,20 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
-        <button type="button" className="btn" onClick={() => useStore.getState().openHelp()} title="帮助：术语表、项目如何运转、常见问题" data-testid="open-help">
-          帮助
-        </button>
-        <button type="button" className="btn" onClick={() => void window.flagship.openOverviewWindow()} title="打开总览窗口（⇧⌘O）" data-testid="open-overview">
-          总览
-          <KbdHint keys={shortcutKeys('overview')} className="kbd-hint-inline" />
-        </button>
-        <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
-          成本面板
-          <KbdHint keys={shortcutKeys('cost')} className="kbd-hint-inline" />
-        </button>
-        <button type="button" className="btn" onClick={() => openSettings()} title="打开全局设置（⌘,）：模型、运行模式、通知、更新等" data-testid="open-settings">
-          设置
-          <KbdHint keys={shortcutKeys('settings')} className="kbd-hint-inline" />
-        </button>
-        {/* 已打开项目的窗口：新开一个窗口直接进入新建项目表单（与 ⇧⌘N 相同），原窗口不变；空窗口仍在本窗口打开（TK-299） */}
-        <button
-          type="button"
-          className="btn primary"
-          title={currentSlug !== null ? '在新窗口中新建项目（⇧⌘N）' : '新建项目（⇧⌘N）'}
-          onClick={() => (currentSlug !== null ? void window.flagship.openNewProjectWindow().catch(() => undefined) : openNewProject())}
-        >
-          ＋ 新项目
-          <KbdHint keys={shortcutKeys('newWindow')} className="kbd-hint-inline" />
-        </button>
+        {/* 已打开项目的窗口：新开一个窗口直接进入新建项目表单（与 ⇧⌘N 相同），原窗口不变；空窗口仍在本窗口打开（TK-299）。TK-465：单行工具栏，放不下的收进「⋯」 */}
+        <SidebarToolbar
+          entries={[
+            { id: 'help', label: '帮助', hint: '术语表、项目如何运转、常见问题', icon: <HelpIcon />, onClick: () => useStore.getState().openHelp(), testId: 'open-help' },
+            { id: 'overview', label: '总览', shortcut: shortcutKeys('overview'), hint: '打开总览窗口', icon: <OverviewIcon />, onClick: () => void window.flagship.openOverviewWindow(), testId: 'open-overview' },
+            { id: 'cost', label: '成本面板', shortcut: shortcutKeys('cost'), icon: <CostIcon />, onClick: () => void window.flagship.openCostWindow().catch(() => undefined), testId: 'open-cost' },
+            { id: 'settings', label: '设置', shortcut: shortcutKeys('settings'), hint: '全局设置：模型、运行模式、通知、更新等', icon: <SettingsIcon />, onClick: () => openSettings(), testId: 'open-settings' }
+          ]}
+          primary={{
+            title: currentSlug !== null ? '在新窗口中新建项目（⇧⌘N）' : '新建项目（⇧⌘N）',
+            shortcut: shortcutKeys('newWindow'),
+            onClick: () => (currentSlug !== null ? void window.flagship.openNewProjectWindow().catch(() => undefined) : openNewProject())
+          }}
+        />
         <div className="app-version" title="版本号与构建提交">
           <span>{versionLabel(undefined, undefined, isHotRenderer(window.location.pathname))}</span>
           {sleepView ? (

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, expandAdvancedSettings, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, expandAdvancedSettings, launchApp, type AppInstance, openSettingsViaPush } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -22,9 +22,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-const openSettings = async (): Promise<void> => {
-  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('flagship:push:openSettings'))
-}
+const openSettings = (): Promise<void> => openSettingsViaPush(app)
 
 test('分页：一次只显示一个分区，导航切页；设置页不显示右栏', async () => {
   const page = app.window

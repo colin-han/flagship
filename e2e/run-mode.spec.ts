@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, type AppInstance, openSettingsViaPush } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -37,7 +37,7 @@ test('左栏切换运行模式：写入 settings.json，设置页同步显示；
   await expect.poll(savedMode).toBe('poor')
   await page.screenshot({ path: screenshotPath('80-run-mode-sidebar') })
 
-  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('flagship:push:openSettings'))
+  await openSettingsViaPush(app)
   await expect(page.locator('.settings-panel')).toBeVisible()
   await page.locator('.settings-nav-item', { hasText: '任务与巡检' }).click()
   const settingsSelect = page.locator('[data-testid="settings-run-mode"]')

@@ -20,6 +20,60 @@ export const defaultGit: GitRunner = async (cwd, args) => {
   return (await execFileAsync('git', args, { cwd })).stdout
 }
 
+/**
+ * 构建失败是否由网络问题引起（TK-463）：日志 / 错误文本里出现 DNS 解析失败、连接重置 / 超时 / 被拒、git / ssh 连不上等特征。
+ * 这类故障是暂时的，不该让这个提交就此被标成「不再自动重试」。
+ */
+const NETWORK_FAILURE_RE = new RegExp(
+  [
+    'ENOTFOUND',
+    'EAI_AGAIN',
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'ETIMEDOUT',
+    'ESOCKETTIMEDOUT',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+    'ENETDOWN',
+    'EPIPE',
+    'socket hang up',
+    'network (?:is )?unreachable',
+    'Could not resolve host',
+    'Temporary failure in name resolution',
+    'Connection (?:timed out|reset by peer|refused)',
+    'Operation timed out',
+    'ssh: connect to host',
+    'Could not read from remote repository',
+    'unable to access .*(?:resolve|connect)',
+    'Client network socket disconnected'
+  ].join('|'),
+  'i'
+)
+
+export const isNetworkFailure = (text: string): boolean => NETWORK_FAILURE_RE.test(text)
+
+/** 网络类构建失败的自动重试间隔（分钟）：第 k 次重试前等待 RETRY_DELAYS_MIN[k-1]；用尽后进入 failed。 */
+export const RETRY_DELAYS_MIN: readonly number[] = [1, 5, 15]
+const LOG_TAIL_BYTES = 64 * 1024
+
+/** 读日志末尾（失败原因通常在最后）；读不到返回空串。 */
+export async function readLogTail(file: string): Promise<string> {
+  try {
+    const h = await open(file, 'r')
+    try {
+      const { size } = await h.stat()
+      const len = Math.min(size, LOG_TAIL_BYTES)
+      const buf = Buffer.alloc(len)
+      await h.read(buf, 0, len, size - len)
+      return buf.toString('utf8')
+    } finally {
+      await h.close()
+    }
+  } catch {
+    return ''
+  }
+}
+
 /** 兜底轮询间隔：主要靠 fs.watch 发布分支的 ref 文件触发检查（TK-81），轮询只防 watch 漏事件。 */
 export const DEFAULT_CHECK_INTERVAL_MS = 5 * 60 * 1000
 /** ref 文件连续变化的去抖时长 */
@@ -230,6 +284,10 @@ export interface SelfUpdaterDeps {
   /** 监听发布分支 ref 的实现（测试注入）；缺省 fs.watch */
   watch?: WatchFn
   now?: () => number
+  /** 定时器（测试注入）：返回取消函数；缺省 setTimeout */
+  schedule?: (fn: () => void, ms: number) => () => void
+  /** 读安装日志末尾，用于判断失败是否由网络引起（测试注入）；缺省读文件末尾 64KB */
+  readLogTail?: (file: string) => Promise<string>
   git?: GitRunner
   spawn?: SpawnFn
   spawnWatchdog?: SpawnWatchdog
@@ -241,6 +299,7 @@ type Failed = Extract<UpdateState, { phase: 'failed' }>
 /**
  * app 自身的更新：跟踪发布分支，前进时自动（或经确认）构建安装，倒计时重启，并在重启前启动回滚守护。
  * 状态机：idle → building → installed（等输入框都提交完）→ relaunch；构建失败 → failed（同一提交不重试）；
+ * 网络类构建失败 → retrying（1 / 5 / 15 分钟退避自动重试，最多 3 次，不写 failedCommit，TK-463），用尽后进入 failed；
  * 启动失败被守护回滚后，下次启动 → rolledBack（该提交不再自动安装）。
  */
 export class SelfUpdater {
@@ -256,6 +315,8 @@ export class SelfUpdater {
   /** 构建失败或启动失败的提交：不再自动安装，直到发布分支前进 */
   private failedCommit: string | undefined
   private lastError: string | undefined
+  /** 网络类构建失败的重试进度（TK-463）：按提交计数，提交变了就重新开始 */
+  private retry: { head: string; count: number; retryAt: number; cancel: () => void } | undefined
 
   constructor(private readonly deps: SelfUpdaterDeps) {}
 
@@ -288,6 +349,7 @@ export class SelfUpdater {
     this.closeMonitors = []
     if (this.watchTimer) clearTimeout(this.watchTimer)
     this.watchTimer = undefined
+    this.clearRetry()
   }
 
   /**
@@ -360,8 +422,19 @@ export class SelfUpdater {
       if (cancelled && (!found || found.head === this.cancelledHead)) return // 已取消的就是最新版本：保持「待手动重启」
       if (!found) {
         // 追平了：清掉提示（回滚提示保留，等用户确认）。
-        if (this.current.phase === 'available' || this.current.phase === 'failed') this.set(IDLE_UPDATE)
+        if (this.current.phase === 'available' || this.current.phase === 'failed' || this.current.phase === 'retrying') {
+          this.clearRetry()
+          this.set(IDLE_UPDATE)
+        }
         return
+      }
+      // 退避等待中：同一提交不提前重试（定时检查 / ref 监听都会走到这里）；提交变了则放弃重试、按新提交处理
+      if (this.retry) {
+        if (this.retry.head === found.head && this.now() < this.retry.retryAt) return
+        if (this.retry.head !== found.head) {
+          this.clearRetry()
+          if (this.current.phase === 'retrying') this.set(IDLE_UPDATE)
+        }
       }
       // 发布分支前进到了新提交：之前失败的记录作废，允许再试。
       if (this.failedCommit !== undefined && this.failedCommit !== found.head) {
@@ -426,20 +499,51 @@ export class SelfUpdater {
       })
       this.deps.onError?.(`完整安装${r.status === 'done' ? '完成' : '失败'}：${head.slice(0, 7)}，构建安装耗时 ${Math.round((this.now() - t0) / 1000)} 秒（各阶段耗时见 ${r.logFile}）`)
       if (r.status === 'done') {
+        this.clearRetry()
         await clearOverlays(this.deps.dataDir).catch((e: unknown) => this.deps.onError?.(`清除热更新 overlay 失败：${errText(e)}`))
         this.installedAt = this.now()
         this.set({ phase: 'installed', head, logFile: r.logFile, ...(auto ? { autoRestart: true } : {}) })
         if (auto) void this.recheck()
         return r
       }
+      // 网络类失败：不写 failedCommit，按退避自动重试（TK-463）；次数用尽才进入 failed
+      const networkFailed = auto && isNetworkFailure(`${r.error}\n${r.logFile ? await (this.deps.readLogTail ?? readLogTail)(r.logFile) : ''}`)
+      const done = this.retry?.head === head ? this.retry.count : 0
+      if (networkFailed && done < RETRY_DELAYS_MIN.length) {
+        this.scheduleRetry(head, branch, done, r.error, r.logFile)
+        return r
+      }
+      this.clearRetry()
       this.failedCommit = head
-      const failed: Failed = { phase: 'failed', head, error: r.error, logFile: r.logFile }
+      const error = networkFailed ? `${r.error}（网络失败，已自动重试 ${done} 次）` : r.error
+      const failed: Failed = { phase: 'failed', head, error, logFile: r.logFile }
       this.set(failed)
       if (auto) this.deps.onBuildFailed?.(failed)
       return r
     } finally {
       this.busy = false
     }
+  }
+
+  private clearRetry(): void {
+    this.retry?.cancel()
+    this.retry = undefined
+  }
+
+  /** 网络失败后排下一次自动重试：横幅 / 日志写明「N 分钟后自动重试（第 k/3 次）」。 */
+  private scheduleRetry(head: string, branch: string, done: number, error: string, logFile?: string): void {
+    this.retry?.cancel()
+    const attempt = done + 1
+    const delayMin = RETRY_DELAYS_MIN[done] as number
+    const retryAt = this.now() + delayMin * 60_000
+    const cancel = (this.deps.schedule ?? defaultSchedule)(() => {
+      if (this.retry?.head !== head) return
+      this.retry = { ...this.retry, retryAt: 0 } // 到点：放行下一次检查
+      void this.refresh()
+    }, delayMin * 60_000)
+    this.retry = { head, count: attempt, retryAt, cancel }
+    this.deps.onError?.(`构建因网络失败（${error}），${delayMin} 分钟后自动重试（第 ${attempt}/${RETRY_DELAYS_MIN.length} 次）：${head.slice(0, 7)}${logFile ? `，日志 ${logFile}` : ''}`)
+    this.set({ phase: 'retrying', branch, head, error, ...(logFile ? { logFile } : {}), attempt, max: RETRY_DELAYS_MIN.length, delayMin, retryAt })
   }
 
   /**
@@ -581,7 +685,12 @@ export class SelfUpdater {
   async install(): Promise<InstallOutcome> {
     const cur = this.current
     if (this.busy || cur.phase === 'building') return { status: 'failed', error: '安装正在进行中' }
-    if (cur.phase !== 'available' && cur.phase !== 'failed') return { status: 'failed', error: '当前没有可安装的新版本' }
+    if (cur.phase !== 'available' && cur.phase !== 'failed' && cur.phase !== 'retrying') return { status: 'failed', error: '当前没有可安装的新版本' }
+    // 网络失败等待重试中：用户点「立即重试」，不再弹确认，放弃本次退避
+    if (cur.phase === 'retrying') {
+      this.clearRetry()
+      return this.build(cur.head, cur.branch, true)
+    }
     this.busy = true
     try {
       if (!(await this.deps.confirm(cur))) return { status: 'cancelled' }
@@ -593,6 +702,12 @@ export class SelfUpdater {
     const branch = cur.phase === 'available' ? cur.branch : (this.lastBranch ?? this.deps.branch)
     return this.build(cur.head, branch, false)
   }
+}
+
+const defaultSchedule = (fn: () => void, ms: number): (() => void) => {
+  const t = setTimeout(fn, ms)
+  t.unref()
+  return () => clearTimeout(t)
 }
 
 function errText(e: unknown): string {

@@ -10,6 +10,7 @@ import {
   checkForUpdate,
   installEnv,
   installLogName,
+  isNetworkFailure,
   runInstall,
   SelfUpdater,
   WATCHDOG_TIMEOUT_SEC,
@@ -22,6 +23,8 @@ import { overlayTmpDir, publishOverlay, readOverlayState, resolveOverlay } from 
 import { readPending, readUpdateFailed, writePending, writeUpdateFailed } from '../../../src/main/update/launchState'
 import { loadSettings } from '../../../src/main/appController'
 import { waitFor } from '../../helpers/waitFor'
+import { manualClock, type ManualClock } from '../../helpers/clock'
+import { describeUpdate } from '../../../src/renderer/updateLogic'
 
 const BUILD = 'a'.repeat(40)
 const HEAD = 'b'.repeat(40)
@@ -785,5 +788,160 @@ describe('SelfUpdater：热更新（D-24 / TK-181）', () => {
     const h = hotHarness()
     await h.u.init()
     expect(readOverlayState(dir)).toBeUndefined()
+  })
+})
+
+describe('isNetworkFailure（TK-463）', () => {
+  it.each([
+    'getaddrinfo ENOTFOUND github.com',
+    'Error: read ECONNRESET',
+    'connect ETIMEDOUT 140.82.112.3:443',
+    'fatal: unable to access \'https://example.com/r.git/\': Could not resolve host: example.com',
+    'ssh: connect to host example.com port 22: Operation timed out',
+    'fatal: Could not read from remote repository.',
+    'Client network socket disconnected before secure TLS connection was established'
+  ])('网络类：%s', (text) => {
+    expect(isNetworkFailure(text)).toBe(true)
+  })
+
+  it.each(['安装脚本退出码 2', 'error TS2345: Argument of type', '  ✗ tests/foo.test.ts > bar  AssertionError: expected 1 to be 2', 'ELIFECYCLE Command failed with exit code 1'])('非网络类：%s', (text) => {
+    expect(isNetworkFailure(text)).toBe(false)
+  })
+})
+
+describe('SelfUpdater：网络失败自动重试（TK-463）', () => {
+  /** 手动推进的时钟：schedule / now 注入，不依赖真实耗时 */
+  function retryHarness(exitCodes: number[], logTail: { value: string }): { h: Harness; clock: ManualClock; scheduled: number[] } {
+    const clock = manualClock(Date.parse('2026-02-01T12:00:00Z'))
+    const scheduled: number[] = []
+    const h = harness(
+      {
+        now: clock.now,
+        schedule: (fn, ms) => {
+          scheduled.push(ms)
+          const t = clock.setTimer(fn, ms)
+          return () => clock.clearTimer(t)
+        },
+        readLogTail: () => Promise.resolve(logTail.value)
+      },
+      { exitCodes }
+    )
+    return { h, clock, scheduled }
+  }
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+  }
+
+  beforeEach(async () => {
+    await mkdir(join(dir, 'scripts'), { recursive: true })
+    await writeFile(join(dir, 'scripts', 'update-watchdog.sh'), '#!/bin/bash\n')
+  })
+
+  it('网络失败不标 failedCommit：进入 retrying，横幅写明「N 分钟后自动重试（第 k/3 次）」；不发失败通知', async () => {
+    const tail = { value: '⨯ getaddrinfo ENOTFOUND github.com  failedTask=build' }
+    const { h, scheduled } = retryHarness([1], tail)
+    await h.u.refresh()
+    expect(h.u.state).toMatchObject({ phase: 'retrying', head: HEAD, attempt: 1, max: 3, delayMin: 1 })
+    expect(scheduled).toEqual([60_000])
+    expect(h.failedBuilds).toHaveLength(0)
+    expect(h.errors.some((m) => m.includes('1 分钟后自动重试（第 1/3 次）'))).toBe(true)
+    const info = describeUpdate(h.u.state, false)
+    expect(info?.text).toContain('网络失败，1 分钟后自动重试（第 1/3 次）')
+    expect(info?.actions).toEqual(['retryNow'])
+    expect(await readUpdateFailed(dir)).toBeUndefined()
+    h.u.stop()
+  })
+
+  it('退避期间定时检查不提前重试；到点自动重试，按 1 / 5 / 15 分钟退避，成功即回到正常流程', async () => {
+    const tail = { value: 'connect ETIMEDOUT 140.82.112.3:443' }
+    const { h, clock, scheduled } = retryHarness([1, 1, 1, 0], tail)
+    await h.u.refresh()
+    await h.u.refresh() // 退避中：不重试
+    expect(h.built).toHaveLength(1)
+    clock.advance(60_000)
+    await flush()
+    await h.u.refresh()
+    expect(h.built).toHaveLength(2)
+    expect(h.u.state).toMatchObject({ phase: 'retrying', attempt: 2, delayMin: 5 })
+    clock.advance(5 * 60_000)
+    await flush()
+    await h.u.refresh()
+    expect(h.built).toHaveLength(3)
+    expect(h.u.state).toMatchObject({ phase: 'retrying', attempt: 3, delayMin: 15 })
+    clock.advance(15 * 60_000)
+    await flush()
+    await h.u.refresh()
+    expect(h.built).toHaveLength(4)
+    expect(h.u.state).toMatchObject({ phase: 'installed', head: HEAD })
+    expect(scheduled).toEqual([60_000, 5 * 60_000, 15 * 60_000])
+    h.u.stop()
+  })
+
+  it('次数有上限：3 次重试都失败后进入 failed（标记不再重试，通知一次，错误里写明已重试 3 次）', async () => {
+    const tail = { value: 'getaddrinfo ENOTFOUND github.com' }
+    const { h, clock } = retryHarness([1, 1, 1, 1], tail)
+    await h.u.refresh()
+    for (const min of [1, 5, 15]) {
+      clock.advance(min * 60_000)
+      await flush()
+      await h.u.refresh()
+    }
+    expect(h.built).toHaveLength(4)
+    expect(h.u.state).toMatchObject({ phase: 'failed', head: HEAD })
+    expect((h.u.state as { error: string }).error).toContain('网络失败，已自动重试 3 次')
+    expect(h.failedBuilds).toHaveLength(1)
+    await h.u.refresh()
+    expect(h.built).toHaveLength(4) // 同一提交不再重试
+    h.u.stop()
+  })
+
+  it('非网络失败：照旧标 failedCommit、不重试', async () => {
+    const tail = { value: 'error TS2345: Argument of type' }
+    const { h, clock, scheduled } = retryHarness([2, 0], tail)
+    await h.u.refresh()
+    expect(h.u.state).toMatchObject({ phase: 'failed', head: HEAD, error: '安装脚本退出码 2' })
+    expect(scheduled).toEqual([])
+    expect(h.failedBuilds).toHaveLength(1)
+    clock.advance(60 * 60_000)
+    await flush()
+    await h.u.refresh()
+    expect(h.built).toHaveLength(1)
+    h.u.stop()
+  })
+
+  it('退避期间发布分支前进到新提交：放弃旧提交的重试，立即构建新提交且重试计数重新开始', async () => {
+    const tail = { value: 'getaddrinfo ENOTFOUND github.com' }
+    const { h, scheduled } = retryHarness([1, 0], tail)
+    await h.u.refresh()
+    expect(h.u.state).toMatchObject({ phase: 'retrying', head: HEAD })
+    h.head.value = 'c'.repeat(40)
+    await h.u.refresh()
+    expect(h.built).toEqual([`main@${HEAD}`, `main@${'c'.repeat(40)}`])
+    expect(h.u.state).toMatchObject({ phase: 'installed', head: 'c'.repeat(40) })
+    expect(scheduled).toEqual([60_000])
+    h.u.stop()
+  })
+
+  it('用户点「立即重试」：不等退避、不弹确认，成功后正常安装', async () => {
+    const tail = { value: 'read ECONNRESET' }
+    const { h } = retryHarness([1, 0], tail)
+    await h.u.refresh()
+    expect(h.u.state.phase).toBe('retrying')
+    expect(await h.u.install()).toMatchObject({ status: 'done' })
+    expect(h.built).toHaveLength(2)
+    expect(h.u.state).toMatchObject({ phase: 'installed', head: HEAD })
+    h.u.stop()
+  })
+
+  it('追平（发布分支回到当前构建）时清掉重试状态；stop 取消定时器', async () => {
+    const tail = { value: 'getaddrinfo ENOTFOUND github.com' }
+    const { h, clock } = retryHarness([1], tail)
+    await h.u.refresh()
+    expect(clock.pending()).toBe(1)
+    h.head.value = BUILD
+    await h.u.refresh()
+    expect(h.u.state).toEqual({ phase: 'idle' })
+    expect(clock.pending()).toBe(0)
+    h.u.stop()
   })
 })

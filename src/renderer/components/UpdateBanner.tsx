@@ -4,6 +4,7 @@ import { describeUpdate, type BannerAction } from '../updateLogic'
 const LABEL: Record<BannerAction, string> = {
   install: '安装',
   retry: '重试',
+  retryNow: '立即重试',
   restartNow: '立即重启',
   reloadNow: '立即刷新',
   dismiss: '知道了'
@@ -22,6 +23,7 @@ export function UpdateBanner(): React.JSX.Element | null {
   const run: Record<BannerAction, () => void> = {
     install: () => void install(),
     retry: () => void install(),
+    retryNow: () => void install(),
     restartNow: () => void relaunch(),
     reloadNow: () => void relaunch(),
     dismiss: () => void dismiss()
