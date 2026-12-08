@@ -205,6 +205,7 @@ const api: FlagshipApi = {
   getRestartGate: () => ipcRenderer.invoke(IPC.getRestartGate),
   onOpenSettings: (cb) => subscribe(IPC_PUSH.openSettings, cb),
   onShowWelcome: (cb) => subscribe(IPC_PUSH.showWelcome, cb),
+  onShowHelp: (cb) => subscribe(IPC_PUSH.showHelp, cb),
   onToggleShortcuts: (cb) => subscribe(IPC_PUSH.toggleShortcuts, cb),
   onToggleProjectSettings: (cb) => subscribe(IPC_PUSH.toggleProjectSettings, cb),
   onOpenSearch: (cb) => subscribe(IPC_PUSH.openSearch, cb),

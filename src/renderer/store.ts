@@ -16,6 +16,7 @@ import { escFocusTarget, reduceIntervention, terminalFocusRef, type Intervention
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { loadSeen, saveSeen, seenKey } from './commentLogic'
 import { applyStartupIntent } from './newProjectLogic'
+import { helpRef } from './components/labels'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 import { terminalRef, type SearchTab } from '@shared/search'
@@ -68,6 +69,8 @@ interface UiState {
   /** 首次启动欢迎页（TK-453）：首次启动自动打开，帮助菜单「欢迎指南」可重新打开；关闭时写「已看过」标记 */
   welcomeOpen: boolean
   closeWelcome(): void
+  /** 在详情面板打开帮助（TK-458）；anchor = 定位到的条目锚点 */
+  openHelp(anchor?: string): void
   /** ⌘P 全局搜索浮层（TK-320）：null 为关闭，否则为打开时预选的页签；seq 每次打开 +1（已打开时再按 ⌘P 重新聚焦） */
   search: { tab: SearchTab; seq: number } | null
   openSearch(tab?: SearchTab): void
@@ -296,6 +299,9 @@ export const useStore = create<UiState>((set, get) => {
       set({ shortcutsOpen: false })
     },
     welcomeOpen: false,
+    openHelp(anchor) {
+      get().openDetail(helpRef(anchor))
+    },
     closeWelcome() {
       set({ welcomeOpen: false })
       void window.flagship.welcomeDismiss().catch(() => undefined)
@@ -498,6 +504,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onDispatchWaits(({ slug, waits }) => set((s) => ({ dispatchWaits: { ...s.dispatchWaits, [slug]: waits } }))),
         api.onOpenSettings(() => get().openSettings()),
         api.onToggleShortcuts(() => set((s) => ({ shortcutsOpen: !s.shortcutsOpen }))),
+        api.onShowHelp(() => get().openHelp()),
         api.onShowWelcome(() => set({ welcomeOpen: true, shortcutsOpen: false })),
         // ⌘.：打开 / 关闭当前项目的设置；没有打开项目（项目选择页 / 新建项目页）或全局设置开着时不生效（TK-392）
         api.onToggleProjectSettings(() => {

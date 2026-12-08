@@ -26,6 +26,7 @@ import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
+  helpAnchorOf,
   MEMORY_REF_PREFIX,
   NEW_MONITOR_REF,
   MONITOR_REF_PREFIX,
@@ -34,6 +35,7 @@ import {
 } from './labels'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 import { MemoryPanel } from './MemoryPanel'
+import { HelpPanel } from './HelpPanel'
 import { RoadmapPanel } from './RoadmapPanel'
 import { phaseOptions, taskPhaseNote } from '../phaseLogic'
 import { GitDetail } from './GitDetail'
@@ -1127,6 +1129,9 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     ) : (
       <div className="empty-hint">未找到该会话</div>
     )
+  } else if (kind === 'help') {
+    title = '帮助'
+    content = <HelpPanel anchor={helpAnchorOf(detailRef)} />
   } else if (kind === 'roadmap') {
     title = 'Roadmap'
     content = <RoadmapPanel />
