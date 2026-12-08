@@ -77,6 +77,8 @@ export interface SetupAssistantDeps {
   onEnd: (windowId: number, id: string, reason: SetupAssistantEndReason) => void
   /** 草案变化（助手经 MCP 修改时推送给界面） */
   onDraft: (windowId: number, id: string, draft: SetupDraft) => void
+  /** 助手会话启动后（成本归属登记：会话名 + 仓库路径，TK-475） */
+  onStarted?: (sessionName: string, repoPath: string) => void
   newToken?: () => string
   setTimer?: (fn: () => void, ms: number) => Timer
 }
@@ -129,6 +131,7 @@ export class SetupAssistantService {
       if (s.ended) throw new Error('助手已关闭')
       const pty = this.deps.spawn(repoPath, args, cols, rows)
       s.pty = pty
+      this.deps.onStarted?.(s.sessionName, repoPath)
       pty.onData((chunk) => {
         if (!s.ended) this.deps.onData(windowId, id, chunk)
       })

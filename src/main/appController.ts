@@ -482,7 +482,9 @@ export class AppController {
       sessionName: (id) => (this.deps.paths.isDev ? `flagship-dev-${id}` : `flagship-${id}`),
       onData: (windowId, id, chunk) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantData, id, chunk),
       onEnd: (windowId, id, reason) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantEnd, id, reason),
-      onDraft: (windowId, id, draft) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantDraft, id, draft)
+      onDraft: (windowId, id, draft) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantDraft, id, draft),
+      // 成本归属（TK-475）：登记助手会话名与仓库，建成项目时计入新项目，否则计入「未归属」
+      onStarted: (sessionName, repoPath) => void this.cost.registerSetupSession({ sessionName, repoPath }).catch((e: unknown) => console.error('[成本] 登记建项目助手会话失败：', e instanceof Error ? e.message : String(e)))
     })
     // 上次异常退出遗留的助手会话文件（含 token）：启动时清掉
     void rm(join(dataDir, 'setup'), { recursive: true, force: true }).catch(() => undefined)
