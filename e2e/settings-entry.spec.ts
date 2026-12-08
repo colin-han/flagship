@@ -24,7 +24,7 @@ test('左栏底部「设置」按钮打开全局设置；常用页没有开发�
   await createProjectViaUi(page, { name: 'Entry', repoPath: app.env.repoPath })
   const btn = page.locator('[data-testid="open-settings"]')
   await expect(btn).toBeVisible()
-  await expect(btn).toContainText('设置')
+  await expect(btn).toHaveAttribute('aria-label', '设置')
   await page.screenshot({ path: screenshotPath('187-sidebar-footer-settings') })
   await btn.click()
   await expect(page.locator('.settings-panel')).toBeVisible()

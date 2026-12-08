@@ -3,6 +3,7 @@ import {
   clampSidebarWidth,
   loadSidebarWidth,
   parseStoredSidebarWidth,
+  visibleToolbarCount,
   projectSwitchHintKeys,
   projectSwitchTitle,
   saveSidebarWidth,
@@ -68,5 +69,28 @@ describe('项目名处的快捷键提示（TK-222）', () => {
   it('悬停说明：mac 带 ⌃1~9，其他平台只有“切换项目”', () => {
     expect(projectSwitchTitle(true)).toContain('⌃1~9')
     expect(projectSwitchTitle(false)).toBe('切换项目')
+  })
+})
+
+describe('visibleToolbarCount（TK-465）', () => {
+  const base = { count: 4, item: 28, gap: 4, fixed: 90, more: 28 }
+  it('宽度足够：全部显示、不需要「⋯」', () => {
+    // 4*28 + 90 + 4*4 = 218
+    expect(visibleToolbarCount({ ...base, container: 218 })).toBe(4)
+    expect(visibleToolbarCount({ ...base, container: 260 })).toBe(4)
+  })
+  it('少 1px 就收起最后一个并留出「⋯」', () => {
+    // 「⋯」与图标按钮同宽时，收 1 个再加「⋯」仍是 218，需要再收一个：3*28+... > 217，2*28+28+90+3*4=186 ≤ 217
+    expect(visibleToolbarCount({ ...base, container: 217 })).toBe(2)
+    expect(visibleToolbarCount({ ...base, container: 190 })).toBe(2)
+    // 「⋯」更窄时只需收 1 个：3*28 + 20 + 90 + 4*4 = 210
+    expect(visibleToolbarCount({ ...base, more: 20, container: 215 })).toBe(3)
+  })
+  it('越窄收得越多，最窄时只剩「⋯」与主按钮', () => {
+    expect(visibleToolbarCount({ ...base, container: 130 })).toBe(0)
+    expect(visibleToolbarCount({ ...base, container: 0 })).toBe(0)
+  })
+  it('没有图标按钮时返回 0', () => {
+    expect(visibleToolbarCount({ ...base, count: 0, container: 300 })).toBe(0)
   })
 })
