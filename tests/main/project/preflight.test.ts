@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyFixes, checkSetupRepo, runPreflight, type PreflightDeps } from '../../../src/main/project/preflight'
+import { applyFixes, checkSetupRepo, checkSetupTrust, runPreflight, type PreflightDeps } from '../../../src/main/project/preflight'
 import { GitSetupError, assertRepoAndBranch } from '../../../src/main/git/gitService'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 
@@ -51,6 +51,25 @@ describe('预检与补全（真实 git）', () => {
       await fs.mkdir(plain)
       expect((await checkSetupRepo(plain, { usedBy: async () => [] })).errors.join('；')).toMatch(/不是 git 仓库/)
       expect((await checkSetupRepo(path.join(tmp, 'nope'), { usedBy: async () => [] })).errors.join('；')).toMatch(/路径不存在/)
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '建项目助手的信任检查（TK-490）：与预检同一判断；未信任不算换仓库的错误，信任后变为已信任',
+    async () => {
+      await git(repo, 'commit', '--allow-empty', '-m', 'init')
+      let trusted = false
+      const trust = async (): Promise<void> => {
+        if (!trusted) throw new Error(`仓库 ${repo} 尚未被 Claude Code 信任：请先确认`)
+      }
+      expect((await checkSetupRepo(repo, { usedBy: async () => [], trust })).errors).toEqual([])
+      expect(await checkSetupTrust(repo, { usedBy: async () => [], trust })).toEqual({ trusted: false, detail: expect.stringContaining('尚未被 Claude Code 信任') })
+      trusted = true
+      expect(await checkSetupTrust(repo, { usedBy: async () => [], trust })).toEqual({ trusted: true })
+      const plain = path.join(tmp, 'plain-trust')
+      await fs.mkdir(plain)
+      expect(await checkSetupTrust(plain, { usedBy: async () => [], trust })).toBeUndefined() // 不是 git 仓库：交给仓库校验去报
     },
     REAL_PROCESS_TIMEOUT_MS
   )

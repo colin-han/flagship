@@ -98,6 +98,16 @@ export interface ChatProcess {
 
 type Timer = ReturnType<typeof setTimeout>
 
+/** 信任检查结果（TK-490） */
+export interface SetupTrustStatus {
+  trusted: boolean
+  detail?: string
+}
+
+/** 创建被「仓库未信任」拦下时的结果码与说明（界面与 setup_create 共用） */
+export const NOT_TRUSTED_CODE = 'NOT_TRUSTED'
+export const NOT_TRUSTED_MESSAGE = '仓库还没有被 Claude Code 信任：等待用户在界面上确认信任（聊天里的「去信任」卡片），确认前不能创建项目。'
+
 export interface SetupAssistantDeps {
   /** 写出会话文件（MCP 配置、提示词） */
   prepare: (id: string, token: string) => Promise<SetupFiles>
@@ -121,6 +131,10 @@ export interface SetupAssistantDeps {
   checkSettings?: (patch: SetupSettingsPatch) => string | null
   /** 换仓库前的校验（与新建项目预检同一套规则，TK-481）：errors 非空则不切换；warnings 只作提示 */
   checkRepo?: (repoPath: string) => Promise<{ errors: string[]; warnings: string[] }>
+  /** 仓库是否被 Claude Code 信任（TK-490，与预检同一判断） */
+  checkTrust?: (repoPath: string) => Promise<SetupTrustStatus>
+  /** 信任状态推送给界面（创建因未信任被拦下时，界面据此显示信任卡片） */
+  onTrust?: (windowId: number, id: string, status: SetupTrustStatus) => void
   /** 用当前草案创建项目：与界面按钮走同一条路径（主进程拼配置 → 一次性创建 → 成功后结束助手） */
   create: (windowId: number, id: string, opts: SetupCreateOptions) => Promise<CreateProjectResult>
   newToken?: () => string
@@ -211,8 +225,28 @@ export class SetupAssistantService {
 
   /** 界面「创建项目」按钮：与 setup_create 同一条路径 */
   create(windowId: number, id: string, opts: SetupCreateOptions = {}): Promise<CreateProjectResult> {
-    this.mustOwn(windowId, id)
-    return this.deps.create(windowId, id, opts)
+    return this.guardedCreate(this.mustOwn(windowId, id), opts)
+  }
+
+  /** 重新检查信任（进入助手、换仓库后、用户信任结束后由界面调用）；结果同时推送给界面。 */
+  async checkTrust(windowId: number, id: string): Promise<SetupTrustStatus> {
+    const s = this.mustOwn(windowId, id)
+    const st = (await this.deps.checkTrust?.(s.repoPath)) ?? { trusted: true }
+    this.deps.onTrust?.(s.windowId, s.id, st)
+    return st
+  }
+
+  /** 创建前先查信任：未信任直接返回明确的错误（不去创建），并让界面显示信任卡片；创建过程中才发现未信任同样转成这个错误。 */
+  private async guardedCreate(s: SetupSession, opts: SetupCreateOptions): Promise<CreateProjectResult> {
+    const blocked = (detail?: string): CreateProjectResult => {
+      this.deps.onTrust?.(s.windowId, s.id, { trusted: false, ...(detail ? { detail } : {}) })
+      return { ok: false, code: NOT_TRUSTED_CODE, message: NOT_TRUSTED_MESSAGE }
+    }
+    const pre = await this.deps.checkTrust?.(s.repoPath)
+    if (pre && !pre.trusted) return blocked(pre.detail)
+    const r = await this.deps.create(s.windowId, s.id, opts)
+    if (!r.ok && r.message.includes('尚未被 Claude Code 信任')) return blocked(r.message)
+    return r
   }
 
   /** 创建项目用：草案能创建时返回 seed、草案与助手会话名；不能创建抛出原因 */
@@ -258,7 +292,7 @@ export class SetupAssistantService {
       },
       create: (opts) => {
         if (s.ended) return Promise.reject(new Error('助手已关闭'))
-        return this.deps.create(s.windowId, id, opts)
+        return this.guardedCreate(s, opts)
       }
     }
   }

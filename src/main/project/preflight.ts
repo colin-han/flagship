@@ -153,15 +153,27 @@ export async function collectFacts(input: PreflightInput, deps: PreflightDeps): 
 }
 
 /**
- * 建项目助手换仓库目录前的校验（TK-481）：与预检同一套事实与措辞，只看仓库本身（是 git 仓库而非 worktree、有提交、已被信任），
+ * 建项目助手换仓库目录前的校验（TK-481）：与预检同一套事实与措辞，只看仓库本身（是 git 仓库而非 worktree、有提交），
  * level=error 的算「不通过」，warn（已被别的项目使用、工作区不干净等）只作提示。不探测 claude 凭据（不发网络请求）。
+ * 是否被 Claude Code 信任不在这里拦（TK-490）：助手是只读会话，未信任的仓库照样可以读、写草案，只是不能创建，见 {@link checkSetupTrust}。
  */
 export async function checkSetupRepo(repoPath: string, deps: Pick<PreflightDeps, 'usedBy' | 'trust'>): Promise<{ errors: string[]; warnings: string[] }> {
   const input: PreflightInput = { repoPath, mainBranch: 'main', worktreeRoot: path.join(repoPath, '..', '.flagship-probe') }
   const facts = await collectFacts(input, { ...deps, claude: async () => ({ available: true }) })
-  const items = evaluatePreflight(facts, input).filter((i) => ['repo', 'commits', 'trust', 'duplicate'].includes(i.id))
+  const items = evaluatePreflight(facts, input).filter((i) => ['repo', 'commits', 'duplicate'].includes(i.id))
   const text = (i: PreflightItem): string => (i.detail ? `${i.title}：${i.detail}` : i.title)
   return { errors: items.filter((i) => i.level === 'error').map(text), warnings: items.filter((i) => i.level === 'warn').map(text) }
+}
+
+/**
+ * 建项目助手的信任检查（TK-490）：复用预检里的 trust 项（同一套事实与措辞）。仓库不是 git 仓库 / 读不到时返回 undefined（交给仓库校验去报）。
+ */
+export async function checkSetupTrust(repoPath: string, deps: Pick<PreflightDeps, 'usedBy' | 'trust'>): Promise<{ trusted: boolean; detail?: string } | undefined> {
+  const input: PreflightInput = { repoPath, mainBranch: 'main', worktreeRoot: path.join(repoPath, '..', '.flagship-probe') }
+  const facts = await collectFacts(input, { ...deps, claude: async () => ({ available: true }) })
+  const item = evaluatePreflight(facts, input).find((i) => i.id === 'trust')
+  if (!item) return undefined
+  return item.level === 'ok' ? { trusted: true } : { trusted: false, ...(item.detail ? { detail: item.detail } : {}) }
 }
 
 export async function runPreflight(input: PreflightInput, deps: PreflightDeps): Promise<PreflightItem[]> {

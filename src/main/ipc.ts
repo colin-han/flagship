@@ -241,6 +241,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     return c.setupAssistants.create(e.sender.id, parse(setupAssistantId, id, 'id'), o?.createMainBranchFrom ? { createMainBranchFrom: o.createMainBranchFrom } : {})
   })
   handle(IPC.setupAssistantApply, (e, id: unknown, op: unknown) => c.setupAssistants.apply(e.sender.id, parse(setupAssistantId, id, 'id'), parse(draftOp, op, 'op')))
+  handle(IPC.setupAssistantCheckTrust, (e, id: unknown) => c.setupAssistants.checkTrust(e.sender.id, parse(setupAssistantId, id, 'id')))
   handle(IPC.setupAssistantStop, (e, id: unknown) => c.setupAssistants.stop(e.sender.id, parse(setupAssistantId, id, 'id')))
   handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
   handle(IPC.switchProject, (e, slug: unknown) => c.switchProject(e.sender.id, slugArg(slug)))
