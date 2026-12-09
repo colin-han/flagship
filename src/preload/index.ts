@@ -22,6 +22,7 @@ const api: FlagshipApi = {
   setupAssistantCreate: (id, opts) => ipcRenderer.invoke(IPC.setupAssistantCreate, id, opts),
   setupAssistantApply: (id, op) => ipcRenderer.invoke(IPC.setupAssistantApply, id, op),
   setupAssistantStop: (id) => ipcRenderer.invoke(IPC.setupAssistantStop, id),
+  setupAssistantCheckTrust: (id) => ipcRenderer.invoke(IPC.setupAssistantCheckTrust, id),
   projectApplyFixes: (req) => ipcRenderer.invoke(IPC.projectApplyFixes, req),
   openProject: (slug) => ipcRenderer.invoke(IPC.openProject, slug),
   switchProject: (slug) => ipcRenderer.invoke(IPC.switchProject, slug),
@@ -239,6 +240,7 @@ const api: FlagshipApi = {
   onSetupAssistantChat: (cb) => subscribe(IPC_PUSH.setupAssistantChat, cb),
   onSetupAssistantEnd: (cb) => subscribe(IPC_PUSH.setupAssistantEnd, cb),
   onSetupAssistantDraft: (cb) => subscribe(IPC_PUSH.setupAssistantDraft, cb),
+  onSetupAssistantTrust: (cb) => subscribe(IPC_PUSH.setupAssistantTrust, cb),
   onBoardChanged: (cb) => subscribe(IPC_PUSH.boardChanged, cb),
   onAppError: (cb) => subscribe(IPC_PUSH.appError, cb)
 }

@@ -4,7 +4,7 @@ import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '.
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
-import { applyFixes, checkSetupRepo, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
+import { applyFixes, checkSetupRepo, checkSetupTrust, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import { resolveProfile } from '../session/modelProvider'
 import { preflightProviders, USE_DEFAULT } from '../../shared/modelProfiles'
@@ -132,6 +132,12 @@ export class ProjectLifecycleService {
   setupRepoCheck(repoPath: string): Promise<{ errors: string[]; warnings: string[] }> {
     const deps = this.preflightDeps(repoPath, undefined)
     return checkSetupRepo(repoPath, { usedBy: deps.usedBy, ...(deps.trust ? { trust: deps.trust } : {}) })
+  }
+
+  /** 助手的信任检查（TK-490）：与预检的「仓库已被 Claude Code 信任」同一判断；读不到（不是 git 仓库等）按已信任处理，交给仓库校验去报。 */
+  async setupRepoTrust(repoPath: string): Promise<{ trusted: boolean; detail?: string }> {
+    const deps = this.preflightDeps(repoPath, undefined)
+    return (await checkSetupTrust(repoPath, { usedBy: deps.usedBy, ...(deps.trust ? { trust: deps.trust } : {}) })) ?? { trusted: true }
   }
 
   /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */

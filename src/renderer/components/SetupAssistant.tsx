@@ -14,6 +14,10 @@ import { MergeChecksEditor } from './MergeChecksEditor'
 import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { setupCreateBlock } from '../setupAssistantLogic'
 import { Markdown } from './Markdown'
+import { SetupTrustCard } from './SetupTrustCard'
+
+/** 仓库未信任时「创建项目」禁用的原因（悬停与按钮旁都显示） */
+const TRUST_BLOCK = '仓库还没有被 Claude Code 信任：请先点聊天里「去信任」卡片上的按钮确认'
 
 const LEVELS = [1, 2, 3, 4, 5] as const
 
@@ -38,6 +42,9 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
   const [chat, setChat] = useState<ChatState>(emptyChat)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // 仓库信任状态（TK-490）：unknown = 还没检查；seenUntrusted = 出现过未信任（之后通过时卡片收起成「已信任 ✓」）
+  const [trust, setTrust] = useState<'unknown' | 'needed' | 'ok'>('unknown')
+  const [seenUntrusted, setSeenUntrusted] = useState(false)
   const blockingProps = useRestartBlocker('setup-assistant', repo !== null || busy)
 
   const pick = async (): Promise<void> => {
@@ -82,6 +89,11 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
       setDraft((cur) => (cur && cur.rev > d.rev ? cur : d))
       setError(null) // 助手改了草案：之前预览区操作留下的错误提示已过时
     })
+    const unTrust = api.onSetupAssistantTrust((sid, st) => {
+      if (sid !== id) return
+      setTrust(st.trusted ? 'ok' : 'needed')
+      if (!st.trusted) setSeenUntrusted(true)
+    })
     api
       .setupAssistantStart(repo)
       .then((r) => {
@@ -101,6 +113,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
       disposed = true
       unChat()
       unDraft()
+      unTrust()
       if (id) void api.setupAssistantStop(id).catch(() => undefined)
     }
   }, [repo])
@@ -115,6 +128,24 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
 
   // 对话里 / 预览区换过仓库目录（TK-481）：以草案里的为准（repo 只是启动时选的，改它会重启助手）
   const repoNow = draft?.settings.repoPath ?? repo ?? ''
+
+  const sessionId = session?.id
+  const recheckTrust = async (): Promise<boolean> => {
+    if (!sessionId) return false
+    const st = await window.flagship.setupAssistantCheckTrust(sessionId)
+    setTrust(st.trusted ? 'ok' : 'needed')
+    if (!st.trusted) setSeenUntrusted(true)
+    return st.trusted
+  }
+  // 进入助手时、对话里 / 预览区换仓库目录后各检查一次（创建被拦下时主进程会推送，见上面的 onSetupAssistantTrust）
+  useEffect(() => {
+    if (!sessionId) return
+    window.flagship.setupAssistantCheckTrust(sessionId).then((st) => {
+      setTrust(st.trusted ? 'ok' : 'needed')
+      if (!st.trusted) setSeenUntrusted(true)
+    }).catch(() => undefined)
+  }, [sessionId, repoNow])
+  const trustCard = trust === 'needed' || (trust === 'ok' && seenUntrusted) ? <SetupTrustCard key={repoNow} repoPath={repoNow} state={trust === 'needed' ? 'needed' : 'ok'} onRecheck={recheckTrust} /> : null
 
   if (repo === null) {
     return (
@@ -166,25 +197,26 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
         </button>
       </div>
       <div className="setup-body">
-        <SetupChat chat={chat} ready={session !== null} onSend={(text) => session && window.flagship.setupAssistantSend(session.id, text).catch((e: unknown) => setError(`发送失败：${errMsg(e)}`))} />
-        <SetupPreview repoPath={repoNow} session={session} draft={draft} setDraft={setDraft} error={error} setError={setError} onCancel={cancel} cancelLabel={hasProject ? '取消' : '返回'} />
+        <SetupChat chat={chat} trustCard={trustCard} ready={session !== null} onSend={(text) => session && window.flagship.setupAssistantSend(session.id, text).catch((e: unknown) => setError(`发送失败：${errMsg(e)}`))} />
+        <SetupPreview repoPath={repoNow} trustBlock={trust === 'needed' ? TRUST_BLOCK : null} session={session} draft={draft} setDraft={setDraft} error={error} setError={setError} onCancel={cancel} cancelLabel={hasProject ? '取消' : '返回'} />
       </div>
     </div>
   )
 }
 
 /** 聊天框：开场介绍（固定文字 + 可点击示例）、消息气泡（助手回复按 Markdown 渲染、流式追加）、状态行、多行输入框 */
-function SetupChat({ chat, ready, onSend }: { chat: ChatState; ready: boolean; onSend: (text: string) => unknown }): React.JSX.Element {
+function SetupChat({ chat, trustCard, ready, onSend }: { chat: ChatState; trustCard: React.ReactNode; ready: boolean; onSend: (text: string) => unknown }): React.JSX.Element {
   const [input, setInput] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
   const lastText = chat.messages.at(-1)?.text ?? ''
+  const hasTrustCard = trustCard !== null
 
   // 新消息 / 流式追加时跟到底部（用户往上翻看时不打扰）
   useEffect(() => {
     const el = listRef.current
     if (el && atBottom.current) el.scrollTop = el.scrollHeight
-  }, [chat.messages.length, lastText, chat.status])
+  }, [chat.messages.length, lastText, chat.status, hasTrustCard])
 
   const send = (text: string): void => {
     const t = text.trim()
@@ -219,6 +251,7 @@ function SetupChat({ chat, ready, onSend }: { chat: ChatState; ready: boolean; o
             {m.role === 'assistant' ? <Markdown>{m.text}</Markdown> : <p>{m.text}</p>}
           </div>
         ))}
+        {trustCard}
         {(chat.busy || !ready) && (
           <p className="setup-status" data-testid="setup-status">
             <span className="setup-dots" aria-hidden="true" />
@@ -256,6 +289,8 @@ function SetupChat({ chat, ready, onSend }: { chat: ChatState; ready: boolean; o
 
 interface PreviewProps {
   repoPath: string
+  /** 仓库未被 Claude Code 信任时「创建项目」禁用的原因（TK-490）；null = 不拦 */
+  trustBlock: string | null
   session: SetupAssistantStartResult | null
   draft: SetupDraft | null
   setDraft: (d: SetupDraft) => void
@@ -265,7 +300,7 @@ interface PreviewProps {
   cancelLabel: string
 }
 
-function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onCancel, cancelLabel }: PreviewProps): React.JSX.Element {
+function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, setError, onCancel, cancelLabel }: PreviewProps): React.JSX.Element {
   const [submitting, setSubmitting] = useState(false)
   const [confirmBranch, setConfirmBranch] = useState<string | null>(null)
   const [switching, setSwitching] = useState(false)
@@ -326,7 +361,7 @@ function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onC
     }
   }
 
-  const block = submitting ? null : setupCreateBlock(draft, slug)
+  const block = submitting ? null : (trustBlock ?? setupCreateBlock(draft, slug))
 
   const create = async (createBranch: boolean): Promise<void> => {
     if (!draft || !session || block || submitting) return
@@ -459,7 +494,7 @@ function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onC
         </div>
       )}
       <div className="row actions">
-        <button type="button" className="btn primary" disabled={block !== null || submitting} onClick={() => void create(false)} data-testid="setup-create">
+        <button type="button" className="btn primary" disabled={block !== null || submitting} title={block ?? undefined} onClick={() => void create(false)} data-testid="setup-create">
           {submitting ? '创建中…（校验仓库并启动会话）' : '创建项目'}
         </button>
         <button type="button" className="btn" onClick={onCancel} disabled={submitting} data-testid="setup-cancel">

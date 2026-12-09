@@ -47,3 +47,9 @@
 .setup-preview details.advanced-step > summary { cursor: pointer; color: var(--text-dim); font-size: 12px; }
 .setup-preview details.advanced-step[open] > summary { margin-bottom: 8px; }
 .setup-preview .row > input { flex: 1; min-width: 0; }
+
+/* 聊天里的仓库信任卡片（TK-490）：系统卡片，不是助手消息；内嵌与预检面板相同的信任终端 */
+.setup-trust-card { border: 1px solid var(--orange, #d9822b); border-radius: 6px; padding: 8px 10px; margin: 6px 0; }
+.setup-trust-card.ok { border-color: var(--green, #3a9d5d); padding: 4px 10px; }
+.setup-trust-card p { margin: 0 0 6px; }
+.setup-trust-card .trust-terminal-wrap { margin-top: 6px; }

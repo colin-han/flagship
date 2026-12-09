@@ -492,6 +492,8 @@ export class AppController {
       onDraft: (windowId, id, draft) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantDraft, id, draft),
       checkSettings: (patch) => this.lifecycle.setupPatchError(patch),
       checkRepo: (repoPath) => this.lifecycle.setupRepoCheck(repoPath),
+      checkTrust: (repoPath) => this.lifecycle.setupRepoTrust(repoPath),
+      onTrust: (windowId, id, status) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantTrust, id, status),
       create: (windowId, id, opts) => this.lifecycle.createFromSetup(windowId, id, opts),
       onStarted: (sessionName, repoPath) => void this.cost.registerSetupSession({ sessionName, repoPath }).catch((e: unknown) => console.error('[成本] 登记建项目助手会话失败：', e instanceof Error ? e.message : String(e)))
     })

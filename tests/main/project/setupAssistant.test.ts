@@ -9,6 +9,7 @@ import {
   KILL_GRACE_MS,
   SETUP_DENIED_TOOLS,
   SETUP_INITIAL_PROMPT,
+  NOT_TRUSTED_CODE,
   SetupAssistantService,
   prepareSetupFiles,
   setupAssistantArgs,
@@ -400,6 +401,66 @@ describe('全部设置与换仓库目录（TK-481）', () => {
   })
 })
 
+describe('仓库信任（TK-490）', () => {
+  const trustHarness = (initial: boolean) => {
+    const state = { trusted: initial }
+    const pushes: [number, string, { trusted: boolean; detail?: string }][] = []
+    const checked: string[] = []
+    const h = harness({
+      checkTrust: async (repo) => {
+        checked.push(repo)
+        return state.trusted ? { trusted: true } : { trusted: false, detail: '仓库尚未被 Claude Code 信任' }
+      },
+      onTrust: (w, id, st) => void pushes.push([w, id, st])
+    })
+    return { h, state, pushes, checked }
+  }
+
+  it('checkTrust：按当前仓库检查并推送给界面；换仓库后按新仓库再检查；信任完成后重新检查变为已信任', async () => {
+    const { h, state, pushes, checked } = trustHarness(false)
+    const { id } = await h.svc.start(1, '/repo/demo')
+    expect(await h.svc.checkTrust(1, id)).toEqual({ trusted: false, detail: '仓库尚未被 Claude Code 信任' })
+    expect(checked).toEqual(['/repo/demo'])
+    await h.svc.apply(1, id, { op: 'settings', patch: { repoPath: '/repo/other' } }) // 未信任的仓库也允许切换（助手只读，只是不能创建）
+    expect(await h.svc.checkTrust(1, id)).toMatchObject({ trusted: false })
+    expect(checked).toEqual(['/repo/demo', '/repo/other'])
+    state.trusted = true
+    expect(await h.svc.checkTrust(1, id)).toEqual({ trusted: true })
+    expect(pushes.map((p) => p[2].trusted)).toEqual([false, false, true])
+  })
+
+  it('未信任时创建（按钮与 setup_create 都一样）被拦下：返回明确错误、不调用创建、推送给界面显示卡片', async () => {
+    const { h, state, pushes } = trustHarness(false)
+    const { id } = await h.svc.start(1, '/repo/demo')
+    const ctx = h.svc.resolveMcp(id, 'tok')
+    const viaTool = await ctx?.create({})
+    expect(viaTool).toMatchObject({ ok: false, code: NOT_TRUSTED_CODE })
+    expect(viaTool && !viaTool.ok && viaTool.message).toContain('等待用户在界面上确认信任')
+    expect(await h.svc.create(1, id)).toMatchObject({ ok: false, code: NOT_TRUSTED_CODE })
+    expect(h.creates).toEqual([])
+    expect(pushes.filter((p) => !p[2].trusted)).toHaveLength(2)
+    // 信任后同一路径可以创建
+    state.trusted = true
+    expect(await h.svc.create(1, id)).toEqual({ ok: true })
+    expect(h.creates).toHaveLength(1)
+  })
+
+  it('创建过程中才发现未信任（检查时还信任、创建时失败）同样转成明确错误并推送', async () => {
+    const { h, pushes } = trustHarness(true)
+    const { id } = await h.svc.start(1, '/repo/demo')
+    h.setCreateResult({ ok: false, message: '仓库 /repo/demo 尚未被 Claude Code 信任：请在 /repo/demo 运行一次 `claude`' })
+    expect(await h.svc.create(1, id)).toMatchObject({ ok: false, code: NOT_TRUSTED_CODE })
+    expect(pushes.at(-1)?.[2].trusted).toBe(false)
+  })
+
+  it('没有信任检查依赖（缺省）时按已信任处理，创建照常', async () => {
+    const h = harness()
+    const { id } = await h.svc.start(1, '/repo/demo')
+    expect(await h.svc.checkTrust(1, id)).toEqual({ trusted: true })
+    expect(await h.svc.create(1, id)).toEqual({ ok: true })
+  })
+})
+
 describe('setup_* MCP 工具', () => {
   const freePort = (): Promise<number> =>
     new Promise((resolve, reject) => {
@@ -459,6 +520,11 @@ describe('setup_* MCP 工具', () => {
       h.setCreateResult({ ok: false, code: 'BRANCH_MISSING', branch: 'develop', message: 'x' })
       const missing = await call('setup_create', {})
       expect(missing.content[0].text).toMatch(/develop 不存在.*createMainBranchFrom/)
+      // 创建时发现仓库未信任（TK-490）：明确说明等待用户确认、不要自行重试
+      h.setCreateResult({ ok: false, message: '仓库 /repo/demo 尚未被 Claude Code 信任' })
+      const untrusted = await call('setup_create', {})
+      expect(untrusted.isError).toBe(true)
+      expect(untrusted.content[0].text).toMatch(/等待用户在界面上确认信任[\s\S]*去信任[\s\S]*不要自行重试/)
       // 成功：助手随即结束
       h.setCreateResult({ ok: true })
       const ok = await call('setup_create', { createMainBranchFrom: 'main' })

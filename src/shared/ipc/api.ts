@@ -89,6 +89,8 @@ export interface FlagshipApi {
   setupAssistantApply(id: string, op: import('../setupDraft').DraftOp): Promise<import('../setupDraft').SetupDraft>
   /** 取消：结束助手、丢弃草案 */
   setupAssistantStop(id: string): Promise<void>
+  /** 重新检查仓库是否被 Claude Code 信任（TK-490，与预检同一判断；结果同时经 onSetupAssistantTrust 推送） */
+  setupAssistantCheckTrust(id: string): Promise<{ trusted: boolean; detail?: string }>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>
@@ -439,6 +441,8 @@ export interface FlagshipApi {
   onSetupAssistantChat(cb: (id: string, ev: import('../setupChat').ChatEvent) => void): Unsubscribe
   onSetupAssistantEnd(cb: (id: string, reason: import('../setupDraft').SetupAssistantEndReason) => void): Unsubscribe
   onSetupAssistantDraft(cb: (id: string, draft: import('../setupDraft').SetupDraft) => void): Unsubscribe
+  /** 信任状态变化（创建被未信任拦下时推送，界面显示信任卡片，TK-490） */
+  onSetupAssistantTrust(cb: (id: string, status: { trusted: boolean; detail?: string }) => void): Unsubscribe
   onBoardChanged(cb: () => void): Unsubscribe
   onAppError(cb: (message: string) => void): Unsubscribe
   /** 本窗口打开（或切换到）项目后推送；不会推送其他窗口的项目变化。 */
