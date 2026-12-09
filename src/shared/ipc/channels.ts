@@ -9,8 +9,8 @@ export const IPC = {
   trustTerminalResize: 'flagship:trustTerminalResize',
   trustTerminalStop: 'flagship:trustTerminalStop',
   setupAssistantStart: 'flagship:setupAssistantStart',
-  setupAssistantWrite: 'flagship:setupAssistantWrite',
-  setupAssistantResize: 'flagship:setupAssistantResize',
+  setupAssistantSend: 'flagship:setupAssistantSend',
+  setupAssistantCreate: 'flagship:setupAssistantCreate',
   setupAssistantApply: 'flagship:setupAssistantApply',
   setupAssistantStop: 'flagship:setupAssistantStop',
   openProject: 'flagship:openProject',
@@ -195,8 +195,8 @@ export const IPC_PUSH = {
   ptyData: 'flagship:push:ptyData',
   trustTerminalData: 'flagship:push:trustTerminalData',
   trustTerminalEnd: 'flagship:push:trustTerminalEnd',
-  /** 建项目助手（TK-472）：终端输出 / 结束 / 助手改了预览草案 */
-  setupAssistantData: 'flagship:push:setupAssistantData',
+  /** 建项目助手（TK-472 / TK-478）：聊天事件 / 结束 / 助手改了预览草案 */
+  setupAssistantChat: 'flagship:push:setupAssistantChat',
   setupAssistantEnd: 'flagship:push:setupAssistantEnd',
   setupAssistantDraft: 'flagship:push:setupAssistantDraft',
   boardChanged: 'flagship:push:boardChanged',

@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
-import '@xterm/xterm/css/xterm.css'
-import type { Priority, SessionConfig } from '@shared/types'
-import type { DraftOp, SetupAssistantEndReason, SetupAssistantStartResult, SetupDraft } from '@shared/setupDraft'
+import { useEffect, useRef, useState } from 'react'
+import type { Priority } from '@shared/types'
+import type { DraftOp, SetupAssistantStartResult, SetupDraft } from '@shared/setupDraft'
 import { PRIORITIES } from '@shared/setupDraft'
+import { applyChatEvent, emptyChat, SETUP_EXAMPLES, SETUP_INTRO, type ChatState } from '@shared/setupChat'
+import { baseName, setupSlugOf } from '@shared/projectDefaults'
 import { useStore } from '../store'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { errMsg, nextFormState, profileChoiceOf } from '../newProjectLogic'
-import { baseName, setupCreateBlock, setupProjectConfig, setupSlugOf } from '../setupAssistantLogic'
-import { TERMINAL_FONT } from './TerminalView'
+import { errMsg, nextFormState } from '../newProjectLogic'
+import { setupCreateBlock } from '../setupAssistantLogic'
+import { Markdown } from './Markdown'
 
 const LEVELS = [1, 2, 3, 4, 5] as const
 
@@ -21,8 +20,8 @@ interface Props {
 }
 
 /**
- * 建项目助手（D-96 场景一，TK-472）：选仓库 → 左边和临时 claude 对话、右边实时预览（可逐条修改）→ 一次性创建项目。
- * 随时可切到手动表单；取消 / 切走 / 关闭窗口都会结束助手、丢弃草案。
+ * 建项目助手（D-96 场景一，TK-472 / TK-478）：选仓库 → 左边和临时 claude 聊天、右边实时预览（可逐条修改）→ 一次性创建项目
+ * （点按钮，或在对话里让助手创建）。随时可切到手动表单；取消 / 切走 / 关闭窗口都会结束助手、丢弃草案。
  */
 export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.Element {
   const closeNewProject = useStore((s) => s.closeNewProject)
@@ -31,7 +30,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
   const [repo, setRepo] = useState<string | null>(null)
   const [session, setSession] = useState<SetupAssistantStartResult | null>(null)
   const [draft, setDraft] = useState<SetupDraft | null>(null)
-  const [ended, setEnded] = useState<SetupAssistantEndReason | null>(null)
+  const [chat, setChat] = useState<ChatState>(emptyChat)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const blockingProps = useRestartBlocker('setup-assistant', repo !== null || busy)
@@ -62,30 +61,48 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
     }
   }
 
-  const onStarted = useCallback((r: SetupAssistantStartResult) => {
-    setSession(r)
-    setDraft(r.draft)
-  }, [])
-
-  // 助手经 MCP 改了草案：按 rev 取较新的（用户刚改过的不会被旧推送覆盖）
+  // 选好仓库：启动助手；离开（取消 / 切到手动表单 / 新建页被关掉）时结束它，已创建完成的再停一次也无妨
   useEffect(() => {
-    if (!session) return
-    return window.flagship.onSetupAssistantDraft((id, d) => {
-      if (id === session.id) setDraft((cur) => (cur && cur.rev > d.rev ? cur : d))
+    if (repo === null) return
+    const api = window.flagship
+    let id: string | undefined
+    let disposed = false
+    // start 返回前推送的事件已包含在返回的聊天记录里：拿到编号前的推送一律忽略
+    const unChat = api.onSetupAssistantChat((sid, ev) => {
+      if (sid === id) setChat((c) => applyChatEvent(c, ev))
     })
-  }, [session])
-
-  const stopAssistant = (): void => {
-    if (session) void window.flagship.setupAssistantStop(session.id).catch(() => undefined)
-  }
+    const unDraft = api.onSetupAssistantDraft((sid, d) => {
+      // 按 rev 取较新的（用户刚改过的不会被旧推送覆盖）
+      if (sid === id) setDraft((cur) => (cur && cur.rev > d.rev ? cur : d))
+    })
+    api
+      .setupAssistantStart(repo)
+      .then((r) => {
+        id = r.id
+        if (disposed) {
+          void api.setupAssistantStop(r.id).catch(() => undefined)
+          return
+        }
+        setSession(r)
+        setDraft(r.draft)
+        setChat(r.chat)
+      })
+      .catch((e: unknown) => {
+        if (!disposed) setError(`启动建项目助手失败：${errMsg(e)}`)
+      })
+    return () => {
+      disposed = true
+      unChat()
+      unDraft()
+      if (id) void api.setupAssistantStop(id).catch(() => undefined)
+    }
+  }, [repo])
 
   const cancel = (): void => {
-    stopAssistant()
     closeNewProject()
   }
 
   const toManual = (): void => {
-    stopAssistant()
     onManual(repo ?? repoInput.trim())
   }
 
@@ -93,7 +110,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
     return (
       <div className="new-project setup-assistant setup-pick" data-testid="setup-assistant" {...blockingProps}>
         <h2>新项目 · 建项目助手</h2>
-        <p className="hint">选一个 git 仓库，助手会先读一读仓库，再和你确认项目名称、主工作分支和目标，并在右侧预览里拟好需求初稿（D-1）和首批讨论 / 任务。确认无误后一键创建。</p>
+        <p className="hint">选一个 git 仓库，助手会先读一读仓库，再和你确认项目名称、主工作分支和目标，并在右侧预览里拟好需求初稿（D-1）和首批讨论 / 任务。确认无误后在对话里说「创建项目」或点按钮即可。</p>
         <label>
           <span>仓库路径</span>
           <div className="row">
@@ -139,116 +156,92 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
         </button>
       </div>
       <div className="setup-body">
-        <section className="setup-chat">
-          <SetupTerminal
-            repoPath={repo}
-            onStarted={onStarted}
-            onEnd={setEnded}
-            onError={(m) => {
-              setError(m)
-              setEnded('exited')
-            }}
-          />
-          {ended === 'exited' && <p className="hint" data-testid="setup-ended">助手已退出；右侧预览仍可编辑，也可以直接创建。</p>}
-        </section>
-        <SetupPreview
-          repoPath={repo}
-          session={session}
-          draft={draft}
-          setDraft={setDraft}
-          error={error}
-          setError={setError}
-          onCancel={cancel}
-          cancelLabel={hasProject ? '取消' : '返回'}
-        />
+        <SetupChat chat={chat} ready={session !== null} onSend={(text) => session && window.flagship.setupAssistantSend(session.id, text).catch((e: unknown) => setError(`发送失败：${errMsg(e)}`))} />
+        <SetupPreview repoPath={repo} session={session} draft={draft} setDraft={setDraft} error={error} setError={setError} onCancel={cancel} cancelLabel={hasProject ? '取消' : '返回'} />
       </div>
     </div>
   )
 }
 
-/** 助手终端：挂载时启动助手，卸载时（取消 / 切走 / 创建完成）结束它 */
-function SetupTerminal({ repoPath, onStarted, onEnd, onError }: { repoPath: string; onStarted: (r: SetupAssistantStartResult) => void; onEnd: (r: SetupAssistantEndReason) => void; onError: (m: string) => void }): React.JSX.Element {
-  const hostRef = useRef<HTMLDivElement>(null)
-  const cb = useRef({ onStarted, onEnd, onError })
-  useEffect(() => {
-    cb.current = { onStarted, onEnd, onError }
-  }, [onStarted, onEnd, onError])
+/** 聊天框：开场介绍（固定文字 + 可点击示例）、消息气泡（助手回复按 Markdown 渲染、流式追加）、状态行、多行输入框 */
+function SetupChat({ chat, ready, onSend }: { chat: ChatState; ready: boolean; onSend: (text: string) => unknown }): React.JSX.Element {
+  const [input, setInput] = useState('')
+  const listRef = useRef<HTMLDivElement>(null)
+  const atBottom = useRef(true)
+  const lastText = chat.messages.at(-1)?.text ?? ''
 
+  // 新消息 / 流式追加时跟到底部（用户往上翻看时不打扰）
   useEffect(() => {
-    const host = hostRef.current
-    if (!host) return
-    const api = window.flagship
-    const term = new Terminal({ scrollback: 5000, cursorBlink: true, ...TERMINAL_FONT, fontSize: 13, theme: { background: '#0f1115', foreground: '#d4d7dd' } })
-    const fit = new FitAddon()
-    term.loadAddon(fit)
-    term.open(host)
-    fit.fit()
-    let id: string | undefined
-    let ended = false
-    let disposed = false
-    // start 返回前就可能有输出：先缓冲，拿到编号后只取自己的
-    const early: { id: string; chunk: string }[] = []
-    const unData = api.onSetupAssistantData((sid, chunk) => {
-      if (id === undefined) early.push({ id: sid, chunk })
-      else if (sid === id) term.write(chunk)
-    })
-    let earlyEnd: { id: string; reason: SetupAssistantEndReason } | undefined
-    const unEnd = api.onSetupAssistantEnd((sid, reason) => {
-      if (id === undefined) earlyEnd = { id: sid, reason }
-      else if (sid === id) {
-        ended = true
-        cb.current.onEnd(reason)
-      }
-    })
-    const dataSub = term.onData((d) => {
-      if (id && !ended) api.setupAssistantWrite(id, d).catch((e: unknown) => cb.current.onError(`写入终端失败：${errMsg(e)}`))
-    })
-    const resizeSub = term.onResize(({ cols, rows }) => {
-      if (id && !ended) api.setupAssistantResize(id, cols, rows).catch(() => undefined)
-    })
-    void (async () => {
-      try {
-        const r = await api.setupAssistantStart(repoPath, term.cols, term.rows)
-        id = r.id
-        if (disposed) {
-          void api.setupAssistantStop(r.id).catch(() => undefined)
-          return
-        }
-        cb.current.onStarted(r)
-        for (const e of early) if (e.id === r.id) term.write(e.chunk)
-        early.length = 0
-        if (earlyEnd?.id === r.id) {
-          ended = true
-          cb.current.onEnd(earlyEnd.reason)
-        } else term.focus()
-      } catch (e) {
-        ended = true
-        cb.current.onError(`启动建项目助手失败：${errMsg(e)}`)
-      }
-    })()
-    let frame = 0
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        if (!disposed && host.clientWidth > 0 && host.clientHeight > 0) fit.fit()
-      })
-    })
-    observer.observe(host)
-    return () => {
-      disposed = true
-      // 卸载（取消 / 切到手动表单 / 新建页被关掉）：结束助手；已创建完成的再停一次也无妨
-      if (id) void api.setupAssistantStop(id).catch(() => undefined)
-      cancelAnimationFrame(frame)
-      observer.disconnect()
-      unData()
-      unEnd()
-      dataSub.dispose()
-      resizeSub.dispose()
-      term.dispose()
-    }
-  }, [repoPath])
+    const el = listRef.current
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight
+  }, [chat.messages.length, lastText, chat.status])
 
-  return <div className="setup-terminal" data-testid="setup-terminal" ref={hostRef} />
+  const send = (text: string): void => {
+    const t = text.trim()
+    if (!ready || t === '') return
+    onSend(t)
+    setInput('')
+    atBottom.current = true
+  }
+
+  return (
+    <section className="setup-chat" data-testid="setup-chat">
+      <div
+        className="setup-chat-list"
+        ref={listRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        }}
+      >
+        <div className="setup-msg assistant intro" data-testid="setup-intro">
+          <Markdown>{SETUP_INTRO}</Markdown>
+          <div className="setup-examples">
+            {SETUP_EXAMPLES.map((ex) => (
+              <button key={ex} type="button" className="btn small setup-example" disabled={!ready} onClick={() => send(ex)} data-testid="setup-example">
+                {ex}
+              </button>
+            ))}
+          </div>
+        </div>
+        {chat.messages.map((m) => (
+          <div key={m.id} className={`setup-msg ${m.role}`} data-testid={m.role === 'user' ? 'setup-msg-user' : 'setup-msg-assistant'}>
+            {m.role === 'assistant' ? <Markdown>{m.text}</Markdown> : <p>{m.text}</p>}
+          </div>
+        ))}
+        {(chat.busy || !ready) && (
+          <p className="setup-status" data-testid="setup-status">
+            <span className="setup-dots" aria-hidden="true" />
+            {ready ? (chat.status ?? '正在思考…') : '助手启动中…'}
+          </p>
+        )}
+        {chat.error && (
+          <p className="field-error setup-chat-error" data-testid="setup-chat-error">
+            {chat.error}
+          </p>
+        )}
+      </div>
+      <div className="setup-input">
+        <textarea
+          rows={3}
+          value={input}
+          placeholder={ready ? '和助手说点什么…（Enter 发送，Shift+Enter 换行）' : '助手启动中…'}
+          disabled={!ready}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              send(input)
+            }
+          }}
+          data-testid="setup-input"
+        />
+        <button type="button" className="btn primary" disabled={!ready || input.trim() === ''} onClick={() => send(input)} data-testid="setup-send">
+          发送
+        </button>
+      </div>
+    </section>
+  )
 }
 
 interface PreviewProps {
@@ -263,37 +256,9 @@ interface PreviewProps {
 }
 
 function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onCancel, cancelLabel }: PreviewProps): React.JSX.Element {
-  const [defaults, setDefaults] = useState<SessionConfig[]>([])
-  const [slugEdit, setSlugEdit] = useState<string | null>(null)
-  // 默认 worktree 根目录按标识异步计算；标识变了之前的结果作废
-  const [rootOf, setRootOf] = useState<{ slug: string; root: string } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [confirmBranch, setConfirmBranch] = useState<string | null>(null)
-  const profileNames = [...Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {}), ...Object.keys(useStore((s) => s.settings?.settings.smartProfiles) ?? {})]
-  const defaultProfile = useStore((s) => s.settings?.settings.defaultModelProfile)
-  const profile = profileChoiceOf('', profileNames, defaultProfile)
-  const slug = slugEdit ?? setupSlugOf(draft?.settings.name ?? '', repoPath)
-  const worktreeRoot = rootOf?.slug === slug ? rootOf.root : ''
-
-  useEffect(() => {
-    window.flagship
-      .defaultSessions()
-      .then(setDefaults)
-      .catch((e: unknown) => setError(`加载默认会话配置失败：${errMsg(e)}`))
-  }, [setError])
-
-  useEffect(() => {
-    let live = true
-    window.flagship
-      .defaultWorktreeRoot(slug)
-      .then((root) => {
-        if (live) setRootOf({ slug, root })
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-    }
-  }, [slug])
+  const slug = setupSlugOf(draft?.settings.name ?? '', repoPath, draft?.settings.slug)
 
   const apply = async (op: DraftOp): Promise<boolean> => {
     if (!session) return false
@@ -307,7 +272,7 @@ function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onC
     }
   }
 
-  const block = submitting ? null : setupCreateBlock(draft, slug, worktreeRoot, profile, defaults.length > 0)
+  const block = submitting ? null : setupCreateBlock(draft, slug)
 
   const create = async (createBranch: boolean): Promise<void> => {
     if (!draft || !session || block || submitting) return
@@ -315,9 +280,8 @@ function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onC
     setError(null)
     setConfirmBranch(null)
     try {
-      // 成功后由 onProjectChanged 推送切换到新项目并关闭新建页；助手由主进程结束
-      const cfg = setupProjectConfig(draft, { repoPath, slug, worktreeRoot, modelProfile: profile }, defaults)
-      const result = await window.flagship.createProject(cfg, { setupAssistantId: session.id, ...(createBranch ? { createMainBranchFrom: 'main' } : {}) })
+      // 主进程按草案拼配置并创建（与助手的 setup_create 同一条路径）；成功后由 onProjectChanged 推送切换到新项目
+      const result = await window.flagship.setupAssistantCreate(session.id, createBranch ? { createMainBranchFrom: 'main' } : {})
       const next = nextFormState(result)
       if (next.kind === 'confirmBranch') setConfirmBranch(next.branch)
       else if (next.kind === 'error') setError(next.message)
@@ -338,10 +302,7 @@ function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onC
         <div className="setup-preview-scroll">
           <div className="setup-settings">
             <DraftField label="项目名称" value={draft.settings.name} disabled={disabled} testId="setup-name" onCommit={(name) => apply({ op: 'settings', patch: { name } })} />
-            <label>
-              <span>标识（slug）</span>
-              <input value={slug} onChange={(e) => setSlugEdit(e.target.value)} disabled={disabled} data-testid="setup-slug" />
-            </label>
+            <DraftField label="标识（slug）" value={slug} disabled={disabled} testId="setup-slug" onCommit={(v) => apply({ op: 'settings', patch: { slug: v } })} />
             <DraftField
               label="主工作分支（必须确认）"
               value={draft.settings.mainBranch}

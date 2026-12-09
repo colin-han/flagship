@@ -7,8 +7,24 @@
 .setup-main .spacer { flex: 1; }
 .setup-repo { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .setup-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, 1fr); gap: 14px; }
-.setup-chat { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
-.setup-terminal { flex: 1; min-height: 240px; background: #0f1115; border-radius: 4px; padding: 4px; overflow: hidden; }
+.setup-chat { display: flex; flex-direction: column; gap: 8px; min-height: 0; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+.setup-chat-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px; }
+.setup-msg { max-width: 88%; padding: 8px 12px; border-radius: 10px; line-height: 1.55; overflow-wrap: anywhere; }
+.setup-msg > :first-child { margin-top: 0; }
+.setup-msg > :last-child { margin-bottom: 0; }
+.setup-msg p { margin: 0 0 6px; white-space: pre-wrap; }
+.setup-msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 3px; }
+.setup-msg.assistant { align-self: flex-start; background: var(--bg-elev, rgba(127, 127, 127, 0.12)); border-bottom-left-radius: 3px; }
+.setup-msg.intro { border: 1px dashed var(--border); }
+.setup-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.setup-example { white-space: normal; text-align: left; }
+.setup-status { margin: 0; color: var(--text-dim); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.setup-dots { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: setup-pulse 1.2s ease-in-out infinite; }
+@keyframes setup-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+.setup-chat-error { margin: 0; white-space: pre-wrap; }
+.setup-input { display: flex; gap: 8px; align-items: flex-end; }
+.setup-input textarea { flex: 1; resize: none; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font: inherit; }
+.setup-input textarea:focus { outline: none; border-color: var(--accent); }
 .setup-preview { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .setup-preview h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .setup-preview h4 { margin: 10px 0 4px; font-size: 13px; font-weight: 600; color: var(--text-dim); }

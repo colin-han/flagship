@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { draftSummary, type DraftOp, type SetupDraft } from '../../shared/setupDraft'
+import type { CreateProjectResult } from '../../shared/ipc'
 
 /**
  * 建项目助手（D-96 场景一，TK-472）的专用 MCP 工具：只改窗口里的预览草案，绝不写看板。
@@ -10,12 +11,20 @@ import { draftSummary, type DraftOp, type SetupDraft } from '../../shared/setupD
 /** 助手会话 MCP 地址里的「项目」段：不是合法的项目标识（项目标识必须以字母开头），不会与真实项目冲突 */
 export const SETUP_MCP_PROJECT = '_setup'
 
+/** 用草案创建项目的选项（setup_create 与界面按钮相同） */
+export interface SetupCreateOptions {
+  /** 主工作分支不存在且用户已确认时，从该分支创建 */
+  createMainBranchFrom?: string
+}
+
 export interface SetupToolContext {
   /** 助手会话 id（setup-N） */
   id: string
   get(): SetupDraft
   /** 应用一个修改并推送给界面；不合法时抛错，草案不变 */
   apply(op: DraftOp): SetupDraft
+  /** 用当前草案创建项目（与界面「创建项目」按钮同一条路径；成功后助手会话随即结束） */
+  create(opts: SetupCreateOptions): Promise<CreateProjectResult>
 }
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean }
@@ -69,6 +78,28 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
     },
     ({ key, title, body, priority, level }) =>
       run(() => ctx.apply({ op: 'task', ...(key !== undefined ? { key } : {}), title, body, ...(priority ? { priority } : {}), ...(level !== undefined ? { level } : {}) }))
+  )
+
+  server.registerTool(
+    'setup_create',
+    {
+      description:
+        '用右侧预览的当前内容创建项目（与界面「创建项目」按钮完全相同：整体校验、失败回滚、启动团队），成功后切到新项目、本会话随即结束。只在用户明确表示要创建时调用；调用前先用一句话复述名称、仓库、主工作分支和任务数。失败会返回原因（如缺主工作分支、分支不存在），请在对话里说明并追问，不要自行编造设置。主工作分支不存在时，用户确认后传 createMainBranchFrom（如 main）再调用',
+      inputSchema: { createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/).optional() }
+    },
+    async ({ createMainBranchFrom }): Promise<ToolResult> => {
+      try {
+        const r = await ctx.create(createMainBranchFrom ? { createMainBranchFrom } : {})
+        if (r.ok) return { content: [{ type: 'text', text: '项目已创建，团队正在启动，窗口已切到新项目；本会话即将结束，不需要再做什么。' }] }
+        const text =
+          r.code === 'BRANCH_MISSING' && r.branch
+            ? `主工作分支 ${r.branch} 不存在。请问用户是否从 main（或用户指定的分支）创建，确认后用 setup_create(createMainBranchFrom=…) 再调用`
+            : `创建失败：${r.message}`
+        return { content: [{ type: 'text', text }], isError: true }
+      } catch (e) {
+        return { content: [{ type: 'text', text: `创建失败：${e instanceof Error ? e.message : String(e)}` }], isError: true }
+      }
+    }
   )
 
   server.registerTool(
