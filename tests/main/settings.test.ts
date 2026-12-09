@@ -15,6 +15,15 @@ afterEach(async () => {
 const write = (json: string): Promise<void> => writeFile(join(dir, 'settings.json'), json)
 const read = async (): Promise<Record<string, unknown>> => JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')) as Record<string, unknown>
 
+describe('旧版评测字段（TK-486）', () => {
+  it('带已删除的 Jev 评测相关字段的 settings.json 照常加载（忽略这些字段，保留分诊设置）', () => {
+    const s = parseSettings({ triageRouter: 'jev', jevConfidence: 0.9, jevEval: { models: ['jev', 'haiku'], rounds: 3 }, jevEvalRounds: 5, jevEvalMaxSamples: 100 }, 'settings.json')
+    expect(s.triageRouter).toBe('jev')
+    expect(s.jevConfidence).toBe(0.9)
+    expect(Object.keys(s).filter((k) => k.toLowerCase().includes('eval'))).toEqual([])
+  })
+})
+
 describe('modelProfiles（TK-278）', () => {
   const f = 'settings.json'
   const slots = (): Record<ModelSlot, { model: string; modelProvider: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet', modelProvider: 'claude-official' }])) as Record<ModelSlot, { model: string; modelProvider: string }>

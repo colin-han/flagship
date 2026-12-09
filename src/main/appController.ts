@@ -74,7 +74,6 @@ import { SettingsService } from './controller/settingsOps'
 import { OverviewService } from './controller/overview'
 import { BackgroundIdleCloser, inspectBackground } from './controller/backgroundIdleClose'
 import { RemoteOps } from './controller/remoteOps'
-import { JevEvalOps } from './controller/jevEvalOps'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
@@ -125,8 +124,6 @@ export class AppController {
   readonly backgroundIdle: BackgroundIdleCloser
   /** 手机远程（TK-267） */
   readonly remoteOps: RemoteOps
-  /** Jev 路由离线评测（D-88 / TK-432） */
-  readonly jevEval: JevEvalOps
   readonly contexts_: ContextFactory
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
@@ -213,7 +210,6 @@ export class AppController {
     // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
     this.remoteOps = new RemoteOps(this)
-    this.jevEval = new JevEvalOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)

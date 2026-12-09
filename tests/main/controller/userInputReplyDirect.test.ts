@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { replyDirectRecipient, UserInputService, type UserInputServiceHost } from '../../../src/main/controller/userInput'
-import type { JevFetch } from '../../../src/main/experiments/jevRouter'
+import type { JevFetch } from '../../../src/main/project/jevRouter'
 import type { AppSettings } from '../../../src/main/settings'
 import type { FlagshipEvent, ProjectConfig, ReplyTo } from '../../../src/shared/types'
-import { JEV_KEY_NAME } from '../../../src/shared/jevEval'
+import { JEV_KEY_NAME } from '../../../src/shared/jev'
 import { waitFor } from '../../helpers/waitFor'
 
 /** 追问直达（D-96 M4）：回复 agent 的消息时直接投递给发送者，Haiku / Jev 两种路由模式都不经分诊。 */

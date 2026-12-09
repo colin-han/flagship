@@ -1,4 +1,4 @@
-import { JEV_MODEL, JEV_PRICE_PER_MTOK } from '../experiments/jevRouter'
+import { JEV_MODEL, JEV_PRICE_PER_MTOK } from '../project/jevRouter'
 import type { CostProvider, CostTotals, Currency, ModelPrice, PriceTier, TokenCounts } from '../../shared/cost'
 
 /**
