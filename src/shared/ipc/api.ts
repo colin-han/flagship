@@ -27,7 +27,6 @@ import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { RemotePairResult, RemoteStateView } from './remote'
-import type { JevEvalAvailability, JevEvalProgress, JevEvalResult, JevEvalRunOptions } from '../jevEval'
 import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
@@ -385,15 +384,9 @@ export interface FlagshipApi {
   getSystemLoad(): Promise<SystemLoadInfo | null>
   /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
   getExecStats(reset?: boolean): Promise<ExecStatsView>
-  /** Jev 路由离线评测（D-88）：当前项目是否可评测 / 运行（返回报告路径与摘要）/ 取消；进度经 onJevEvalProgress 推送 */
-  jevEvalAvailability(): Promise<JevEvalAvailability>
   /** 首次启动欢迎页（TK-453）：是否该显示（没有「已看过」标记且还没有项目）；看完 / 跳过后写标记 */
   welcomeShouldShow(): Promise<boolean>
   welcomeDismiss(): Promise<void>
-  jevEvalRun(opts: JevEvalRunOptions): Promise<JevEvalResult>
-  jevEvalOpenReport(file: string): Promise<void>
-  jevEvalCancel(): Promise<void>
-  onJevEvalProgress(cb: (p: JevEvalProgress) => void): Unsubscribe
   /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
   killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */

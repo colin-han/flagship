@@ -124,12 +124,8 @@ export const IPC = {
   getLoginState: 'flagship:getLoginState',
   getSystemLoad: 'flagship:getSystemLoad',
   getExecStats: 'flagship:getExecStats',
-  jevEvalAvailability: 'flagship:jevEvalAvailability',
   welcomeShouldShow: 'flagship:welcomeShouldShow',
   welcomeDismiss: 'flagship:welcomeDismiss',
-  jevEvalRun: 'flagship:jevEvalRun',
-  jevEvalOpenReport: 'flagship:jevEvalOpenReport',
-  jevEvalCancel: 'flagship:jevEvalCancel',
   killCommand: 'flagship:killCommand',
   loginAction: 'flagship:loginAction',
   listModelProviders: 'flagship:listModelProviders',
@@ -212,7 +208,6 @@ export const IPC_PUSH = {
   overviewChanged: 'flagship:push:overviewChanged',
   /** 手机远程（TK-267）状态变化：设置页刷新 */
   remoteState: 'flagship:push:remoteState',
-  jevEvalProgress: 'flagship:push:jevEvalProgress',
   /** 智能 Profile 的网络确认状态变化（TK-333）：确认框与设置页卡片刷新 */
   networkState: 'flagship:push:networkState',
   /** agent 操控（TK-356）：本项目的待确认请求 / 授权有变化 */

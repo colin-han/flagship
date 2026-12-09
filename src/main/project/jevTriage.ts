@@ -1,5 +1,5 @@
 import { withUsageRecording, type JevCallInfo } from '../cost/jevUsage'
-import type { RouteContext, RouteInput, Router } from '../experiments/jevRouter'
+import type { RouteContext, RouteInput, Router } from './jevRouter'
 
 /**
  * Jev 作 triage 路由的决策（TK-467 / D-88）：对一条用户输入问 Jev 选收件人，按置信度阈值决定「app 直接投递」还是「回落给 triage 会话」。
