@@ -403,6 +403,13 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   const repoPath = z.string().min(1).max(1000)
   handle(IPC.sendToFiles, (e, p: unknown, t: unknown, a: unknown) => c.sendToFiles(e.sender.id, parse(z.array(repoPath).min(1).max(20), p, 'paths'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
   handle(IPC.repoFileSearch, (e, q: unknown) => c.repoFileSearch(e.sender.id, parse(z.string().max(1000), q, 'query')))
+  // 文件引用与预览（TK-488）
+  handle(IPC.fileRefsCheck, (e, p: unknown) => c.fileRefsCheck(e.sender.id, parse(z.array(repoPath).max(200), p, 'paths')))
+  handle(IPC.filePreview, (e, p: unknown) => c.filePreview(e.sender.id, parse(repoPath, p, 'path')))
+  handle(IPC.fileReveal, (e, p: unknown) => c.fileReveal(e.sender.id, parse(repoPath, p, 'path')))
+  handle(IPC.sendToFilePreview, (e, p: unknown, l: unknown, t: unknown, a: unknown) =>
+    c.sendToFilePreview(e.sender.id, parse(repoPath, p, 'path'), parse(z.number().int().min(1).optional(), l ?? undefined, 'line'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  )
   handle(IPC.discussionBind, (e, id: unknown, p: unknown) => c.discussionBind(e.sender.id, parse(discussionId, id, 'id'), parse(repoPath.nullable(), p, 'path')))
   handle(IPC.discussionDiscardDraft, (e, id: unknown) => c.discussionDiscardDraft(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionRepoVersion, (e, id: unknown) => c.discussionRepoVersion(e.sender.id, parse(discussionId, id, 'id')))

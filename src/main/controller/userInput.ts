@@ -6,6 +6,8 @@ import type { OpenProjects } from '../../shared/ipc'
 import type { Attachment, ConfigTarget, FlagshipEvent, ReplyTo } from '../../shared/types'
 import { canComment, commentClosedReason } from '../../shared/comments'
 import { repoFileMessagePrefix } from '../../shared/discussionRepo'
+import { fileMessagePrefix, fileRefTitle, isBindableFile } from '../../shared/fileRefs'
+import { resolveProjectFile } from '../files/projectFiles'
 import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
@@ -261,6 +263,39 @@ export class UserInputService {
       ctx.bridge.userInput(`${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, [architect], checked, [])
     }
     return ids
+  }
+
+  /**
+   * 文件预览下的输入（TK-488）：
+   * - md / html 文件 → 走 @ 文件的现有路径（已绑定讨论则追加回复；否则新建并绑定该文件的讨论）；
+   * - 其他类型的文件（不能绑定）→ 新建普通讨论：主题引用文件路径（带行号），用户的话是第一条留言，订阅者为 architect，并把消息交给 architect。
+   * 返回讨论号。
+   */
+  async sendToFilePreview(windowId: WindowId, path: string, line: number | undefined, text: string, attachments: Attachment[] = []): Promise<string> {
+    const ctx = this.h.requireBound(windowId)
+    const file = await resolveProjectFile(ctx.cfg.repoPath, path)
+    if (!file) throw new Error(`文件不存在或不在项目目录内：${path}`)
+    if (isBindableFile(file.path)) return ((await this.sendToFiles(windowId, [file.path], text, attachments))[0]) as string
+    const checked = this.checkAttachments(ctx, attachments)
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法处理文件讨论')
+    const ref = fileRefTitle(line === undefined ? { path: file.path } : { path: file.path, line })
+    const firstLine = text.split('\n')[0]?.trim() ?? ''
+    const title = firstLine !== '' && firstLine.length <= 40 ? firstLine : `关于 ${file.path.split('/').pop()}`
+    const body = text + attachmentMarkdown(checked)
+    const d = await ctx.board.createDiscussion({
+      title,
+      body: `用户在预览文件 \`${ref}\`（项目集成目录）时发起的讨论。该文件不是 md / html，不能绑定到讨论，需要时请直接读取集成目录里的文件。`,
+      needsUser: false,
+      createdBy: USER,
+      subscribers: [architect],
+      entries: [{ at: new Date().toISOString(), author: USER, body }]
+    })
+    this.h.hibernate.noteUserMessage(ctx.cfg.slug)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+    this.h.wakeSession(ctx, architect)
+    ctx.bridge.userInput(`${fileMessagePrefix(d.id, ref)}\n${text}`, event.seq, [architect], checked, [])
+    return d.id
   }
 
   /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */

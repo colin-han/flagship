@@ -1,0 +1,131 @@
+import { expect, test } from '@playwright/test'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { screenshotPath } from './helpers/env'
+
+/**
+ * 文件引用与预览（TK-488）：任务正文 / 主入口时间线里指向集成目录文件的引用可点击，详情面板只读预览；
+ * 预览下输入即创建（或续到）与该文件关联的讨论。
+ */
+
+let app: AppInstance
+const SLUG = 'files'
+
+test.beforeAll(async () => {
+  app = await launchApp()
+  const repo = app.env.repoPath
+  mkdirSync(join(repo, 'docs'), { recursive: true })
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  writeFileSync(join(repo, 'docs', 'spec.md'), '# 规格说明\n\n这是**渲染后**的文档。\n')
+  writeFileSync(join(repo, 'src', 'code.ts'), Array.from({ length: 30 }, (_, i) => `export const v${i + 1} = ${i + 1}`).join('\n') + '\n')
+  execFileSync('git', ['add', 'docs/spec.md', 'src/code.ts'], { cwd: repo, stdio: 'ignore' })
+  execFileSync('git', ['commit', '-m', 'add spec and code'], { cwd: repo, stdio: 'ignore' })
+})
+
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  await attachFailureScreenshots(app, testInfo)
+})
+
+test.afterAll(async () => {
+  await closeApp(app)
+})
+
+const drawer = () => app.window.getByTestId('detail-drawer')
+
+async function callAsArchitect(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const dir = join(app.env.dataDir, 'projects', SLUG, 'mcp')
+  const candidates = [`${SLUG}-architect.json`, `${SLUG}-dev-architect.json`].map((f) => join(dir, f))
+  await expect.poll(() => candidates.some((f) => existsSync(f)), { timeout: 30_000 }).toBe(true)
+  const file = candidates.find((f) => existsSync(f)) as string
+  const cfg = JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: { flagship: { url: string; headers?: Record<string, string> } } }
+  const { url, headers } = cfg.mcpServers.flagship
+  const client = new Client({ name: 'e2e', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: headers ?? {} } }))
+  try {
+    const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean }
+    return { text: r.content.map((x) => x.text).join('\n'), isError: r.isError === true }
+  } finally {
+    await client.close()
+  }
+}
+
+test('任务正文引用 md 文件：点击打开渲染预览；不存在的路径保持纯文本', async () => {
+  const { window } = app
+  await createProjectViaUi(window, { name: 'Files', repoPath: app.env.repoPath })
+  await expect(window.locator('[data-testid="project-switch"]')).toContainText('Files')
+  const t = await callAsArchitect('task_create', {
+    title: '看规格',
+    body: '## 背景\n详见 `docs/spec.md`，代码见 [实现](src/code.ts:12)，不存在的 `docs/nope.md` 不该变成链接。\n\n## 要做什么\nx\n\n## 验收条件\ny',
+    priority: 'P2',
+    level: 4
+  })
+  expect(t.isError, t.text).toBe(false)
+  await window.locator('.task-item', { hasText: 'TK-1' }).first().click()
+  const body = drawer().getByTestId('task-body')
+  await expect(body.locator('a[data-ref="file:docs/spec.md"]')).toBeVisible({ timeout: 20_000 })
+  await expect(body.locator('a[data-ref="file:src/code.ts:12"]')).toBeVisible()
+  await expect(body.locator('a[data-ref="file:docs/nope.md"]')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('488-task-body-file-links') })
+
+  await body.locator('a[data-ref="file:docs/spec.md"]').click()
+  await expect(drawer().getByTestId('file-path')).toHaveText('docs/spec.md')
+  await expect(drawer().getByTestId('file-md')).toContainText('渲染后')
+  await expect(drawer().getByTestId('file-commit')).toContainText('add spec and code')
+  await expect(drawer().getByTestId('file-bound')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('488-file-preview-md') })
+})
+
+test('其他文本文件：代码块预览并高亮指定行；点后退回到任务', async () => {
+  const { window } = app
+  await drawer().getByTestId('drawer-nav-back').click()
+  await drawer().getByTestId('task-body').locator('a[data-ref="file:src/code.ts:12"]').click()
+  await expect(drawer().getByTestId('file-code-hit')).toContainText('v12')
+  await window.screenshot({ path: screenshotPath('488-file-preview-code-line') })
+})
+
+test('md 文件预览下输入：新建绑定该文件的讨论并切过去；再打开预览显示「已关联 D-n」', async () => {
+  const { window } = app
+  await drawer().getByTestId('drawer-nav-back').click()
+  await drawer().getByTestId('task-body').locator('a[data-ref="file:docs/spec.md"]').click()
+  const input = drawer().getByTestId('file-reply-input')
+  await input.fill('这份规格还缺验收标准')
+  await input.press('Enter')
+  await expect(drawer().locator('.drawer-title')).toContainText(/D-\d+/, { timeout: 20_000 })
+  const id = /D-\d+/.exec((await drawer().locator('.drawer-title').innerText()) ?? '')?.[0] ?? ''
+  await expect(drawer().getByTestId('discussion-meta-bar')).toBeVisible()
+  await window.screenshot({ path: screenshotPath('488-switched-to-discussion') })
+
+  await drawer().getByTestId('drawer-nav-back').click()
+  await expect(drawer().getByTestId('file-path')).toHaveText('docs/spec.md')
+  await expect(drawer().getByTestId('file-bound')).toContainText(`已关联 ${id}`)
+  await window.screenshot({ path: screenshotPath('488-file-preview-bound') })
+})
+
+test('非 md 文件预览下输入：新建普通讨论，主题引用文件路径与行号', async () => {
+  const { window } = app
+  await drawer().getByTestId('drawer-nav-back').click()
+  await drawer().getByTestId('task-body').locator('a[data-ref="file:src/code.ts:12"]').click()
+  const input = drawer().getByTestId('file-reply-input')
+  await input.fill('这里为什么这样写')
+  await input.press('Enter')
+  await expect(drawer().locator('.drawer-title')).toContainText('这里为什么这样写', { timeout: 20_000 })
+  await expect(drawer()).toContainText('src/code.ts:12')
+  await window.screenshot({ path: screenshotPath('488-plain-discussion-created') })
+})
+
+test('主入口时间线：agent 消息里的文件引用可点击打开预览', async () => {
+  const { window } = app
+  const m = await callAsArchitect('message_to_user', { markdown: '规格在 `docs/spec.md`，请看。' })
+  expect(m.isError, m.text).toBe(false)
+  const link = window.getByTestId('timeline').locator('a[data-ref="file:docs/spec.md"]').last()
+  await expect(link).toBeVisible({ timeout: 20_000 })
+  await window.screenshot({ path: screenshotPath('488-timeline-file-link') })
+  await link.click()
+  await expect(drawer().getByTestId('file-path')).toHaveText('docs/spec.md')
+  await expect(drawer().getByTestId('file-md')).toContainText('渲染后')
+})

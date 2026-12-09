@@ -8,6 +8,7 @@ import { mermaidSourceOf } from '../mermaidLogic'
 import { REF_HREF_PREFIX, remarkRefLinks } from '../refLinks'
 import { useRefIndex } from '../useNames'
 import { useStore } from '../store'
+import { remarkFileLinks, useFileRefContext } from '../fileRefLinks'
 
 /**
  * 链接绝不在窗口内导航：http(s) 经 window.open 交给主进程的 setWindowOpenHandler
@@ -73,7 +74,9 @@ const urlTransform = (url: string): string => (url.startsWith('file://') || url.
 
 export function Markdown({ children }: { children: string }): React.JSX.Element {
   const refIndex = useRefIndex()
-  const remarkPlugins = useMemo(() => [remarkGfm, remarkRefLinks(refIndex)], [refIndex])
+  const fileCtx = useFileRefContext(children)
+  // 文件引用先于对象引用：它生成的链接节点会被 remarkRefLinks 跳过
+  const remarkPlugins = useMemo(() => [remarkGfm, remarkFileLinks(fileCtx), remarkRefLinks(refIndex)], [refIndex, fileCtx])
   return (
     <div className="markdown">
       <ReactMarkdown remarkPlugins={remarkPlugins} components={components} urlTransform={urlTransform}>

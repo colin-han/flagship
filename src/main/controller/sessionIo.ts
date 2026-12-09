@@ -8,12 +8,15 @@ import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
 import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
+import type { FilePreview } from '../../shared/fileRefs'
+import { checkProjectFiles, previewProjectFile, projectFileBaseDir, resolveProjectFile } from '../files/projectFiles'
+import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName' | 'notifyDiscussionReplied'>
+export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName' | 'notifyDiscussionReplied' | 'deps'>
 
 /** 窗口会话 / PTY / 干预 / 事件 / 讨论的界面 IPC 操作 */
 export class SessionIoService {
@@ -158,6 +161,44 @@ export class SessionIoService {
   /** 主入口 @ 文件的补全（D-74 §4）：主工作分支上被 git 跟踪的 md / html 文件，按路径模糊匹配。 */
   async repoFileSearch(windowId: WindowId, query: string): Promise<RepoFileSearch> {
     return this.h.requireBound(windowId).repoDocs.searchFiles(query)
+  }
+
+  // ---------- 文件引用与预览（TK-488，只读，限定在项目集成目录内） ----------
+
+  /** 批量检查哪些相对路径是集成目录里真实存在的文件。 */
+  async fileRefsCheck(windowId: WindowId, paths: string[]): Promise<Record<string, boolean>> {
+    return checkProjectFiles(this.h.requireBound(windowId).cfg.repoPath, paths)
+  }
+
+  /** 文件预览；带上绑定了该文件的讨论（D-74）。 */
+  async filePreview(windowId: WindowId, path: string): Promise<FilePreview | null> {
+    const ctx = this.h.requireBound(windowId)
+    const root = ctx.cfg.repoPath
+    const p = await previewProjectFile(root, path, {
+      lastCommit: async (rel) => {
+        const out = (await defaultGit(root, ['log', '-1', '--format=%h%x1f%s%x1f%cI', '--', rel])).trim()
+        const [hash, subject, date] = out.split('\x1f')
+        return hash && subject !== undefined && date ? { hash, subject, date } : undefined
+      },
+      htmlUrl: (rel) => artifactUrl(ctx.cfg.slug, `file:${rel}`, rel.split('/').pop() as string)
+    })
+    if (!p) return null
+    const d = (await ctx.board.listDiscussions()).find((x) => x.repoPath === p.path)
+    return d ? { ...p, discussion: { id: d.id, title: d.title, status: d.status } } : p
+  }
+
+  /** 在系统文件管理器中显示该文件。 */
+  async fileReveal(windowId: WindowId, path: string): Promise<void> {
+    const f = await resolveProjectFile(this.h.requireBound(windowId).cfg.repoPath, path)
+    if (!f) throw new Error('文件不存在')
+    this.h.deps.host.revealPath?.(f.real)
+  }
+
+  /** 预览协议用：`file:<相对路径>` 文档的资源目录（主文件所在目录）；不合法 / 不存在返回 undefined。 */
+  async projectFileBaseDir(slug: string, docId: string): Promise<string | undefined> {
+    const ctx = this.h.contexts.get(slug)
+    if (!ctx || !docId.startsWith('file:')) return undefined
+    return projectFileBaseDir(ctx.cfg.repoPath, docId.slice('file:'.length))
   }
 
   async listTasks(windowId: WindowId): Promise<Task[]> {

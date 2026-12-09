@@ -40,6 +40,8 @@ import { HelpPanel } from './HelpPanel'
 import { RoadmapPanel } from './RoadmapPanel'
 import { phaseOptions, taskPhaseNote } from '../phaseLogic'
 import { GitDetail } from './GitDetail'
+import { FileDetail } from './FileDetail'
+import { fileRefTitle, parseFileRef } from '@shared/fileRefs'
 import { parseGitRef } from '../gitLogic'
 import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
@@ -1220,6 +1222,10 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     const t = parseGitRef(detailRef)
     title = t === null ? detailRef : t.kind === 'remote' ? '主工作分支 ↔ 远端' : t.kind === 'release' ? '主工作分支 ↔ 发布分支' : t.rel ? `${t.session} / ${t.rel}` : t.session
     content = <GitDetail key={detailRef} gitRef={detailRef} />
+  } else if (kind === 'file') {
+    const fr = parseFileRef(detailRef)
+    title = fr ? fileRefTitle(fr) : detailRef
+    content = fr ? <FileDetail key={detailRef} fileRef={detailRef} /> : <div className="empty-hint">无法显示该文件</div>
   } else if (kind === 'task') {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
