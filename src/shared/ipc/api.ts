@@ -9,6 +9,7 @@ import type { PhaseSummaryStats } from '../phases'
 import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { RepoFileSearch } from '../discussionRepo'
+import type { FilePreview } from '../fileRefs'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -127,6 +128,17 @@ export interface FlagshipApi {
   sendToFiles(paths: string[], text: string, attachments?: Attachment[]): Promise<string[]>
   /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪的 md / html 文件按路径模糊匹配；输入像合法路径但文件不存在时带「新建文档」项 */
   repoFileSearch(query: string): Promise<RepoFileSearch>
+  /** 批量检查哪些相对路径是项目集成目录里真实存在的文件（TK-488，只读；越界 / 符号链接逃逸的当作不存在） */
+  fileRefsCheck(paths: string[]): Promise<Record<string, boolean>>
+  /** 文件预览（TK-488，只读）：不存在 / 越界返回 null */
+  filePreview(path: string): Promise<FilePreview | null>
+  /** 在系统文件管理器中显示该文件 */
+  fileReveal(path: string): Promise<void>
+  /**
+   * 文件预览下的输入（TK-488）：文件已绑定讨论 → 追加回复；md / html → 新建并绑定该文件的讨论；其他类型 → 新建普通讨论（主题引用文件路径与行号）。
+   * 返回讨论号（界面据此切到该讨论）
+   */
+  sendToFilePreview(path: string, line: number | undefined, text: string, attachments?: Attachment[]): Promise<string>
   /** 讨论绑定仓库文件 / 改路径（文件存在时 app 执行 git mv 并提交）/ 解除绑定（path = null）；返回结果说明 */
   discussionBind(id: string, path: string | null): Promise<string>
   /** 放弃草稿：主题回到仓库文件 */

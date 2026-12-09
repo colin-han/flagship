@@ -774,6 +774,7 @@ export class AppController {
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
   sendToFiles(...a: Parameters<UserInputService['sendToFiles']>): ReturnType<UserInputService['sendToFiles']> { return this.userInput.sendToFiles(...a) }
+  sendToFilePreview(...a: Parameters<UserInputService['sendToFilePreview']>): ReturnType<UserInputService['sendToFilePreview']> { return this.userInput.sendToFilePreview(...a) }
   /** agent 操控（TK-356）：本窗口项目的确认框架 */
   /** agent 操控写入类工具的依赖（TK-358） */
   agentWriteDeps(ctx: ProjectContext): AgentWriteDeps {
@@ -940,6 +941,10 @@ export class AppController {
   discussionDiscardDraft(...a: Parameters<SessionIoService['discussionDiscardDraft']>): ReturnType<SessionIoService['discussionDiscardDraft']> { return this.sessionIo.discussionDiscardDraft(...a) }
   discussionRepoVersion(...a: Parameters<SessionIoService['discussionRepoVersion']>): ReturnType<SessionIoService['discussionRepoVersion']> { return this.sessionIo.discussionRepoVersion(...a) }
   repoFileSearch(...a: Parameters<SessionIoService['repoFileSearch']>): ReturnType<SessionIoService['repoFileSearch']> { return this.sessionIo.repoFileSearch(...a) }
+  fileRefsCheck(...a: Parameters<SessionIoService['fileRefsCheck']>): ReturnType<SessionIoService['fileRefsCheck']> { return this.sessionIo.fileRefsCheck(...a) }
+  filePreview(...a: Parameters<SessionIoService['filePreview']>): ReturnType<SessionIoService['filePreview']> { return this.sessionIo.filePreview(...a) }
+  fileReveal(...a: Parameters<SessionIoService['fileReveal']>): ReturnType<SessionIoService['fileReveal']> { return this.sessionIo.fileReveal(...a) }
+  projectFileBaseDir(...a: Parameters<SessionIoService['projectFileBaseDir']>): ReturnType<SessionIoService['projectFileBaseDir']> { return this.sessionIo.projectFileBaseDir(...a) }
   discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
   listTasks(...a: Parameters<SessionIoService['listTasks']>): ReturnType<SessionIoService['listTasks']> { return this.sessionIo.listTasks(...a) }
   replyDiscussion(...a: Parameters<SessionIoService['replyDiscussion']>): ReturnType<SessionIoService['replyDiscussion']> { return this.sessionIo.replyDiscussion(...a) }

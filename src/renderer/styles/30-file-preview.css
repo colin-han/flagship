@@ -1,0 +1,13 @@
+/* 文件预览详情（TK-488） */
+.file-meta { display: flex; flex-direction: column; gap: 4px; }
+.file-meta-path { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; word-break: break-all; }
+.file-meta-info { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.file-meta-info .btn { margin-left: auto; }
+.file-bound { font-size: 12px; }
+.file-body { padding: 8px 12px; }
+.file-code { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; overflow-x: auto; }
+.file-code-line { display: flex; white-space: pre; }
+.file-code-line.hit { background: color-mix(in srgb, var(--accent, #4a8cff) 22%, transparent); }
+.file-code-no { flex: none; width: 3.5em; padding-right: 8px; text-align: right; opacity: 0.5; user-select: none; }
+.file-image { max-width: 100%; }
+.markdown a.ref-link code { color: inherit; }

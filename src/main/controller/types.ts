@@ -75,6 +75,8 @@ export interface WindowHost {
   exists: (windowId: number) => boolean
   /** 用系统文件管理器打开路径（日志目录） */
   openPath?: (path: string) => void
+  /** 在系统文件管理器中显示文件（Finder 里选中它，TK-488） */
+  revealPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
   onWindowProject: (windowId: number, project: ProjectConfig | null) => void
   /** 弹窗让用户确认（返回 false 表示取消）；windowId 为 undefined 或窗口不存在时弹应用级对话框 */
