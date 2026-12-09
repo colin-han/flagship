@@ -22,6 +22,7 @@ import type { DiscussionReads } from '../discussionReads'
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
+import type { IntegrationDirtyView, QuarantineBatch, QuarantineResult } from '../integrationDirty'
 import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
@@ -384,6 +385,12 @@ export interface FlagshipApi {
   getSystemLoad(): Promise<SystemLoadInfo | null>
   /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
   getExecStats(reset?: boolean): Promise<ExecStatsView>
+  /** 集成目录不干净的明细 + 隔离区批次（TK-487）；干净时 detail 为空 */
+  integrationDirtyView(): Promise<IntegrationDirtyView>
+  /** 把集成目录的未跟踪文件移到隔离区（界面确认后调用；agent 没有对应工具） */
+  integrationQuarantine(): Promise<QuarantineResult>
+  /** 恢复隔离区的一个批次（原处有同名文件则拒绝） */
+  integrationRestore(batchId: string): Promise<QuarantineBatch>
   /** 首次启动欢迎页（TK-453）：是否该显示（没有「已看过」标记且还没有项目）；看完 / 跳过后写标记 */
   welcomeShouldShow(): Promise<boolean>
   welcomeDismiss(): Promise<void>

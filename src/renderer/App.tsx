@@ -20,6 +20,7 @@ import { DisableWorkerDialog } from './components/DisableWorkerDialog'
 import { NetworkConfirmDialog } from './components/NetworkConfirmDialog'
 import { AgentConfirmDialog } from './components/AgentConfirmDialog'
 import { DeleteProjectDialog } from './components/DeleteProjectDialog'
+import { QuarantineDialog } from './components/QuarantineDialog'
 import { ArchiveDialog } from './components/ArchiveDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
@@ -131,6 +132,7 @@ export function App(): React.JSX.Element {
       <RestartDialog />
       <DisableWorkerDialog />
       <DeleteProjectDialog />
+      <QuarantineDialog />
       <ArchiveDialog />
       <LoginPrompt />
       <StrayDialog />

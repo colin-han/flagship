@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { Task } from '../../shared/types'
+import { collectDirtyDetail, formatDirtyDetail } from '../git/integrationDirty'
 import { ARTIFACT_LOCK, RELEASE_LOCK, type ArtifactGitDeps } from '../artifacts/artifactGit'
 
 /**
@@ -166,8 +167,14 @@ export class MergeDeferTracker {
     const branch = (await this.deps.git(repo, ['branch', '--show-current'])).stdout.trim()
     if (branch !== mainBranch) return `当前不在主工作分支 ${mainBranch}（是 ${branch || '游离 HEAD'}）`
     const status = (await this.deps.git(repo, ['status', '--porcelain'])).stdout.trim()
-    if (status) return `有未提交改动（${status.split('\n').length} 项）`
-    return undefined
+    if (!status) return undefined
+    // 明细（TK-487）：最多列 20 项，不再只说「有未提交改动」；明细收集失败时退回项数
+    try {
+      const d = await collectDirtyDetail(this.deps.git, repo, mainBranch, this.deps.exists)
+      return `有未提交改动（${d.total} 项）：\n${formatDirtyDetail(d)}`
+    } catch {
+      return `有未提交改动（${status.split('\n').length} 项）`
+    }
   }
 }
 
