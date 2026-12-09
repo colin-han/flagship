@@ -76,3 +76,8 @@ a.ref-link:hover { background: var(--bg-active); }
 .discussion-conclusion { margin: 0 0 10px; border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent); border-left-width: 3px; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 4px; padding: 6px 10px; }
 .discussion-conclusion.settled { border-color: color-mix(in srgb, var(--green) 55%, transparent); background: color-mix(in srgb, var(--green) 9%, transparent); }
 .discussion-conclusion > .field-label { width: auto; font-weight: 600; margin-bottom: 2px; }
+/* 「更新了主题」系统提示行（TK-483）：时间与「查看改动」不收缩不换行，说明占剩余宽度单行截断；点击展开后换行 */
+.dlog-sysnote { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 2px 8px; font-size: 12px; color: var(--text-dim); }
+.dlog-sysnote > time, .dlog-sysnote > .link-btn { flex: 0 0 auto; white-space: nowrap; }
+.dlog-sysnote-text { min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.dlog-sysnote-text.expanded { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
