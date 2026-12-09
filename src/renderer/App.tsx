@@ -111,6 +111,8 @@ export function App(): React.JSX.Element {
   const currentSlug = useStore((s) => s.currentSlug)
   // 全局设置页占满中栏与右栏（TK-327）：讨论 / 任务 / Git 与设置无关，隐藏后内容区放得下键值表格
   const settingsOpen = useStore((s) => s.settingsOpen)
+  // 新建项目页：左右两栏完全不渲染（不是收起），中栏占满窗口；离开后按原来的折叠状态恢复（panelsCollapsed 不动）
+  const newProjectOpen = useStore((s) => s.newProjectOpen)
   const rightCollapsed = useStore((s) => s.panelsCollapsed.right)
   // 详情面板钉住（分屏，TK-341）：打开了详情、钉住了、且中栏正在显示主入口 / 终端（设置、新建项目等覆盖页不分屏）
   const split = useStore((s) => s.detailPinned && s.detailRef !== null && s.currentSlug !== null && !s.settingsOpen && !s.newProjectOpen && !s.projectSettingsOpen)
@@ -144,7 +146,7 @@ export function App(): React.JSX.Element {
         </div>
       ) : null}
       <div className="layout">
-        <Sidebar />
+        {newProjectOpen ? null : <Sidebar />}
         <main className="center">
           {split ? (
             <div className="center-split" data-testid="center-split">
@@ -157,7 +159,7 @@ export function App(): React.JSX.Element {
             <Center />
           )}
         </main>
-        {settingsOpen ? null : (
+        {settingsOpen || newProjectOpen ? null : (
           <aside className={`board-slot${rightCollapsed ? ' collapsed' : ''}`} data-testid="board-slot">
             {rightCollapsed ? <PanelEdgeHandle side="right" /> : null}
             <RightPanel />

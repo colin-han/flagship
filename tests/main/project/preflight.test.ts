@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyFixes, runPreflight, type PreflightDeps } from '../../../src/main/project/preflight'
+import { applyFixes, checkSetupRepo, runPreflight, type PreflightDeps } from '../../../src/main/project/preflight'
 import { GitSetupError, assertRepoAndBranch } from '../../../src/main/git/gitService'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 
@@ -30,6 +30,31 @@ afterEach(async () => {
 })
 
 describe('预检与补全（真实 git）', () => {
+  it(
+    '换仓库目录校验（TK-481）：主仓库通过；git worktree（.git 是文件）、没有提交、不是仓库都不通过；已被别的项目使用只是提示',
+    async () => {
+      await git(repo, 'commit', '--allow-empty', '-m', 'init')
+      const used: PreflightDeps['usedBy'] = async (p) => (p === repo ? [{ slug: 'demo', name: 'Demo' }] : [])
+      const ok = await checkSetupRepo(repo, { usedBy: used })
+      expect(ok.errors).toEqual([])
+      expect(ok.warnings.join('；')).toMatch(/已被项目 Demo 使用/)
+      const wt = path.join(tmp, 'wt')
+      await git(repo, 'worktree', 'add', '-b', 'feat', wt)
+      expect(await fs.stat(path.join(wt, '.git'))).toSatisfy((st: { isFile(): boolean }) => st.isFile())
+      const bad = await checkSetupRepo(wt, { usedBy: async () => [] })
+      expect(bad.errors.join('；')).toMatch(/worktree.*主仓库/)
+      const empty = path.join(tmp, 'empty')
+      await fs.mkdir(empty)
+      await git(empty, 'init', '-b', 'main')
+      expect((await checkSetupRepo(empty, { usedBy: async () => [] })).errors.join('；')).toMatch(/没有任何提交/)
+      const plain = path.join(tmp, 'plain')
+      await fs.mkdir(plain)
+      expect((await checkSetupRepo(plain, { usedBy: async () => [] })).errors.join('；')).toMatch(/不是 git 仓库/)
+      expect((await checkSetupRepo(path.join(tmp, 'nope'), { usedBy: async () => [] })).errors.join('；')).toMatch(/路径不存在/)
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
   it(
     '没有 develop、没有 CLAUDE.md、.gitignore 不完整：列出三项，补全后全部通过，补全的文件自动提交',
     async () => {

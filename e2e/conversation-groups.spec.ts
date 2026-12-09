@@ -68,3 +68,34 @@ test('时间线（默认）按时间排；切到对话分组后回应紧跟输�
   await setView(null)
   await expect.poll(order).toEqual(['问题甲', '问题乙', '回应甲', '回应乙', '主动汇报', '回应甲'])
 })
+
+// 回复 / 追问并入原分组（TK-482）：回复某组里的一条回应，新输入和随后的回应出现在该组内，整组移到底部
+test('对话分组：追问某组里的回应，追问与它的回应并入该组，整组移到底部', async () => {
+  const { window } = app
+  const a = 'eta-dev-architect'
+  const order = async (): Promise<string[]> =>
+    // 追问输入带「回应乙」的引用前缀，所以先按优先级找追问 / 回应追问，再找其他
+    (await window.locator('.event').allInnerTexts()).flatMap((t) => {
+      const hit = ['回应追问', '追问乙', '问题甲', '问题乙', '回应甲', '回应乙', '主动汇报'].find((k) => t.includes(k))
+      return hit ? [hit] : []
+    })
+  await setView('grouped')
+  await expect.poll(order).toEqual(['问题乙', '回应乙', '主动汇报', '问题甲', '回应甲', '回应甲'])
+  await window.screenshot({ path: screenshotPath('482-before-followup') })
+  // 用户在「回应乙」（seq 6）上追问：带 replyTo；随后 architect 回应追问（seq 取大值，避开 app 运行中自己追加的会话事件）
+  appendFileSync(
+    join(projectDir, 'events.jsonl'),
+    [
+      ev(5001, 'user', 'user_input', '追问乙：具体是哪天？', { mentions: [a], ts: '2026-01-01T01:01:00.000Z', replyTo: { seq: 6, actor: a, excerpt: '回应乙' } }),
+      ev(5002, 'flagship-app', 'routed', `→ ${a}: 由 triage 转发`, { inputSeq: 5001, ts: '2026-01-01T01:01:01.000Z' }),
+      ev(5003, a, 'message_to_user', '回应追问：下周三', { inputSeq: 5001, ts: '2026-01-01T01:02:00.000Z' })
+    ].join('\n') + '\n'
+  )
+  await window.reload()
+  await expect(window.getByText('回应追问：下周三')).toBeVisible({ timeout: 30_000 })
+  // 追问与它的回应并入乙组（紧跟「回应乙」），乙组因有新消息移到底部；甲组留在中间
+  await expect.poll(order).toEqual(['主动汇报', '问题甲', '回应甲', '回应甲', '问题乙', '回应乙', '追问乙', '回应追问'])
+  await expect(window.locator('.event.follow-up')).toHaveCount(1)
+  await window.screenshot({ path: screenshotPath('482-after-followup') })
+  await setView(null)
+})

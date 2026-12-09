@@ -192,20 +192,7 @@ export function DiscussionLog({
         const editedV = editedVersionOf(e.body)
         // 自动生成的「已修改问题陈述」留言：渲染成一行系统提示，点击跳到问题卡片并打开那次修改（TK-297）
         if (editedV !== undefined) {
-          return (
-            <div key={i} className="dlog-sysnote" data-testid="question-edit-note" data-author={e.author}>
-              <span aria-hidden>✎</span>
-              <span className="dlog-sysnote-text">
-                <Who name={e.author} plain /> 更新了主题：{questionEditedReason(e.body) ?? ''}
-              </span>
-              <time className="dcard-time" title={e.at}>
-                {relativeTime(e.at, new Date(now))}
-              </time>
-              <button type="button" className="link-btn" data-testid="jump-to-diff" onClick={() => openRevision(editedV - 1)}>
-                查看改动
-              </button>
-            </div>
-          )
+          return <SysNote key={i} author={e.author} reason={questionEditedReason(e.body) ?? ''} at={e.at} now={now} onJump={() => openRevision(editedV - 1)} />
         }
         const qc = commentAt.get(i)
         return (
@@ -250,6 +237,34 @@ const sourceMeta = (source: TopicSource | undefined): React.ReactNode => {
 }
 
 /** 差异的一行：新增绿底、删除红色删除线；同一行内改了几个词（mod）时只标出变化的词。 */
+/** 自动生成的「更新了主题」系统提示行：说明默认单行截断，悬停看全文，点击展开（TK-483） */
+function SysNote({ author, reason, at, now, onJump }: { author: string; reason: string; at: string; now: number; onJump: () => void }): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const toggle = (): void => setExpanded((v) => !v)
+  return (
+    <div className="dlog-sysnote" data-testid="question-edit-note" data-author={author}>
+      <span aria-hidden>✎</span>
+      <span
+        className={`dlog-sysnote-text${expanded ? ' expanded' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        title={expanded ? undefined : reason}
+        onClick={toggle}
+        onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle())}
+      >
+        <Who name={author} plain /> 更新了主题：{reason}
+      </span>
+      <time className="dcard-time" title={at}>
+        {relativeTime(at, new Date(now))}
+      </time>
+      <button type="button" className="link-btn" data-testid="jump-to-diff" onClick={onJump}>
+        查看改动
+      </button>
+    </div>
+  )
+}
+
 export function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
   if (row.kind === 'mod' && row.parts) {
     return (

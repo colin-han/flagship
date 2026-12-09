@@ -4,10 +4,10 @@ import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '.
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
-import { applyFixes, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
+import { applyFixes, checkSetupRepo, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import { resolveProfile } from '../session/modelProvider'
-import { preflightProviders } from '../../shared/modelProfiles'
+import { preflightProviders, USE_DEFAULT } from '../../shared/modelProfiles'
 import type { PreflightItem, PreflightProviderProbe } from '../../shared/projectPreflight'
 import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
@@ -105,15 +105,33 @@ export class ProjectLifecycleService {
       const { draft, repoPath } = this.h.setupAssistants.seedFor(windowId, setupId)
       const slug = setupSlugOf(draft.settings.name, repoPath, draft.settings.slug)
       validateSlug(slug)
+      const patchError = this.setupPatchError({ modelProfile: draft.settings.modelProfile ?? '' })
+      if (patchError) throw new Error(patchError)
       const settings = this.h.deps.settings
       const profiles = [...Object.keys(settings.modelProfiles ?? {}), ...Object.keys(settings.smartProfiles ?? {})]
-      const modelProfile = profileChoiceOf('', profiles, settings.defaultModelProfile)
+      const modelProfile = profileChoiceOf(draft.settings.modelProfile ?? '', profiles, settings.defaultModelProfile)
       if (modelProfile === '') throw new Error('还没有模型 Profile：请先在设置页的「模型」页创建')
-      cfg = setupProjectConfig(draft, { repoPath, slug, worktreeRoot: this.defaultWorktreeRoot(slug), modelProfile }, defaultSessions())
+      const worktreeRoot = draft.settings.worktreeRoot?.trim() || this.defaultWorktreeRoot(slug)
+      cfg = setupProjectConfig(draft, { repoPath, slug, worktreeRoot, modelProfile }, defaultSessions())
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
     return this.createProject(windowId, cfg, { setupAssistantId: setupId, ...(opts.createMainBranchFrom ? { createMainBranchFrom: opts.createMainBranchFrom } : {}) })
+  }
+
+  /** 建项目助手设置的全局校验（需要读设置，纯函数校验在 applyDraftOp 里）：模型 Profile 必须存在；返回错误原因，通过为 null。 */
+  setupPatchError(patch: { modelProfile?: string }): string | null {
+    const chosen = patch.modelProfile?.trim() ?? ''
+    if (chosen === '' || chosen === USE_DEFAULT) return null
+    const settings = this.h.deps.settings
+    const names = [...Object.keys(settings.modelProfiles ?? {}), ...Object.keys(settings.smartProfiles ?? {})]
+    return names.includes(chosen) ? null : `模型 Profile「${chosen}」不存在。可选：${names.length > 0 ? names.join('、') : '（还没有，请先在设置页的「模型」页创建）'}；传空串使用默认 Profile`
+  }
+
+  /** 助手换仓库目录前的校验（TK-481）：与新建项目预检同一套事实与措辞（是 git 仓库而非 worktree、有提交、已被信任；已被别的项目使用只作提示）。 */
+  setupRepoCheck(repoPath: string): Promise<{ errors: string[]; warnings: string[] }> {
+    const deps = this.preflightDeps(repoPath, undefined)
+    return checkSetupRepo(repoPath, { usedBy: deps.usedBy, ...(deps.trust ? { trust: deps.trust } : {}) })
   }
 
   /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */
