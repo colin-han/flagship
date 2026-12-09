@@ -1,3 +1,4 @@
+import { withUsageRecording, type JevCallInfo } from '../cost/jevUsage'
 import type { RouteContext, RouteInput, Router } from '../experiments/jevRouter'
 
 /**
@@ -17,6 +18,8 @@ export interface JevRouteDeps {
   timeoutMs: number
   /** 定时器：到点回调，返回取消函数（测试注入手动时钟） */
   schedule: (fn: () => void, ms: number) => () => void
+  /** 记账（TK-485）：每次调用结束回报一次（含超时 / 出错，拿不到用量时 0 token）；抛错只记日志，不影响路由结果 */
+  onUsage?: (u: JevCallInfo, outcome: JevRouteOutcome) => void | Promise<void>
 }
 
 const errText = (e: unknown): string => {
@@ -29,6 +32,22 @@ const errText = (e: unknown): string => {
  * 超时、接口报错、选了候选之外的会话、置信度低于阈值都回落给 triage。
  */
 export async function routeWithJev(deps: JevRouteDeps, input: Pick<RouteInput, 'text'>, ctx: RouteContext): Promise<JevRouteOutcome> {
+  let usage: JevCallInfo = { inputTokens: 0, ok: false }
+  const router = withUsageRecording(deps.router, (u) => {
+    usage = u
+  })
+  const outcome = await decide(deps, router, input, ctx)
+  if (deps.onUsage) {
+    try {
+      void Promise.resolve(deps.onUsage(usage, outcome)).catch((e: unknown) => console.error('[Jev 记账] 失败：', errText(e)))
+    } catch (e) {
+      console.error('[Jev 记账] 失败：', errText(e))
+    }
+  }
+  return outcome
+}
+
+async function decide(deps: JevRouteDeps, routerIn: Router, input: Pick<RouteInput, 'text'>, ctx: RouteContext): Promise<JevRouteOutcome> {
   const abort = new AbortController()
   let cancel: () => void = () => undefined
   const timeout = new Promise<'timeout'>((resolve) => {
@@ -38,7 +57,7 @@ export async function routeWithJev(deps: JevRouteDeps, input: Pick<RouteInput, '
     }, deps.timeoutMs)
   })
   try {
-    const answer = await Promise.race([deps.router.route(input, ctx, abort.signal), timeout])
+    const answer = await Promise.race([routerIn.route(input, ctx, abort.signal), timeout])
     if (answer === 'timeout') return { kind: 'fallback', reason: `Jev 超时（${deps.timeoutMs / 1000} 秒）` }
     if (!ctx.roster.some((r) => r.name === answer.recipient)) return { kind: 'fallback', reason: `Jev 选了候选之外的会话 ${answer.recipient}` }
     const confidence = answer.confidence ?? 0

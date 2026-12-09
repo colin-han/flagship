@@ -16,7 +16,8 @@ import { attachmentSection } from '../../shared/attachments'
 import { APP_ACTOR } from '../../shared/actors'
 import { JEV_KEY_NAME } from '../../shared/jevEval'
 import { DEFAULT_JEV_CONFIDENCE, DEFAULT_TRIAGE_ROUTER, JEV_ROUTE_TIMEOUT_MS } from '../../shared/triageRouter'
-import { createJevClient, explicitKind, type JevFetch } from '../experiments/jevRouter'
+import { appendJevUsage, triageUsageFile } from '../cost/jevUsage'
+import { createJevClient, explicitKind, JEV_MODEL, type JevFetch } from '../experiments/jevRouter'
 import { buildAgentEntries } from '../project/agents'
 import { cleanControl } from '../project/triageBridge'
 import { routeWithJev } from '../project/jevTriage'
@@ -147,6 +148,18 @@ export class UserInputService {
         router: createJevClient({ fetch: fetchFn, apiKey: () => key, sleep, maxRetries: 0 }),
         threshold: settings.jevConfidence ?? DEFAULT_JEV_CONFIDENCE,
         timeoutMs: JEV_ROUTE_TIMEOUT_MS,
+        onUsage: (u, o) =>
+          appendJevUsage(triageUsageFile(this.h.deps.paths.projectDir(ctx.cfg.slug)), {
+            t: new Date().toISOString(),
+            slug: ctx.cfg.slug,
+            purpose: 'triage',
+            model: JEV_MODEL,
+            inputTokens: u.inputTokens,
+            costUsd: u.costUsd ?? 0,
+            result: o.kind,
+            ...(o.kind === 'fallback' ? { reason: o.reason } : {}),
+            inputSeq: seq
+          }),
         schedule: this.h.deps.jevSchedule ?? ((fn, ms) => {
           const t = setTimeout(fn, ms)
           return () => clearTimeout(t)

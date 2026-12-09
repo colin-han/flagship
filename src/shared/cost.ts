@@ -6,6 +6,12 @@ export const SETUP_ASSISTANT_ROLE = '建项目助手'
 export const UNATTRIBUTED_SLUG = '__unattributed__'
 export const UNATTRIBUTED_NAME = '未归属'
 
+/** Jev（TypeSafe System One，D-88）调用在成本里的角色名与「会话名」（Jev 是 HTTP 接口，没有 transcript，用这两个固定名把调用记录并进现有的按项目 / 角色聚合）。 */
+export const JEV_TRIAGE_ROLE = 'Jev（分诊）'
+export const JEV_EVAL_ROLE = 'Jev（评测）'
+export const JEV_TRIAGE_SESSION = 'jev:triage'
+export const JEV_EVAL_SESSION = 'jev:eval'
+
 /** 币种：缺省 USD；智谱国内站按量计费为 CNY（TK-191）。 */
 export type Currency = 'USD' | 'CNY'
 
@@ -33,15 +39,16 @@ export interface ModelPrice {
   tiers?: readonly PriceTier[]
 }
 
-/** 提供方：官方 Claude、智谱 GLM、其他（未知前缀）。 */
-export type CostProvider = 'claude' | 'glm' | 'other'
-export const PROVIDER_LABEL: Record<CostProvider, string> = { claude: '官方 Claude', glm: '智谱 GLM', other: '其他' }
+/** 提供方：官方 Claude、智谱 GLM、Jev、其他（未知前缀）。 */
+export type CostProvider = 'claude' | 'glm' | 'jev' | 'other'
+export const PROVIDER_LABEL: Record<CostProvider, string> = { claude: '官方 Claude', glm: '智谱 GLM', jev: 'Jev', other: '其他' }
 
 /** 按模型 id 判断提供方。 */
 export function providerOf(model: string): CostProvider {
   const m = model.toLowerCase()
   if (m.startsWith('claude-')) return 'claude'
   if (m.startsWith('glm-')) return 'glm'
+  if (m.startsWith('jev-')) return 'jev'
   return 'other'
 }
 
