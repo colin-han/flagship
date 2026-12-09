@@ -12,6 +12,9 @@ import type { ProjectConfig } from '../shared/types'
 import { tokenMatches, type ToolContext } from './mcp/mcpServer'
 
 import { WorktreeSetupService } from './git/worktreeSetup'
+import { IntegrationDirtyOps } from './controller/integrationDirtyOps'
+import { collectDirtyDetail, formatDirtyDetail } from './git/integrationDirty'
+import { realGit } from './artifacts/artifactGit'
 import { configureProfiles } from './session/modelProvider'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub } from './session/ptyHub'
@@ -74,7 +77,6 @@ import { SettingsService } from './controller/settingsOps'
 import { OverviewService } from './controller/overview'
 import { BackgroundIdleCloser, inspectBackground } from './controller/backgroundIdleClose'
 import { RemoteOps } from './controller/remoteOps'
-import { JevEvalOps } from './controller/jevEvalOps'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
@@ -125,9 +127,9 @@ export class AppController {
   readonly backgroundIdle: BackgroundIdleCloser
   /** 手机远程（TK-267） */
   readonly remoteOps: RemoteOps
-  /** Jev 路由离线评测（D-88 / TK-432） */
-  readonly jevEval: JevEvalOps
   readonly contexts_: ContextFactory
+  /** 集成目录不干净的明细与隔离区（TK-487） */
+  readonly integrationDirty: IntegrationDirtyOps
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
   readonly trustTerminals: TrustTerminalService
@@ -213,7 +215,7 @@ export class AppController {
     // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
     this.remoteOps = new RemoteOps(this)
-    this.jevEval = new JevEvalOps(this)
+    this.integrationDirty = new IntegrationDirtyOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
@@ -358,6 +360,11 @@ export class AppController {
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
+      dirtyDetail: async (slug, cwd) => {
+        const main = this.contexts.get(slug)?.cfg.mainBranch
+        if (!main) return undefined
+        return formatDirtyDetail(await collectDirtyDetail(realGit(() => this.baseEnv), cwd, main))
+      },
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
       discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
       remindAnswered: (slug, d, minutes) => {
@@ -767,6 +774,7 @@ export class AppController {
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
   sendToFiles(...a: Parameters<UserInputService['sendToFiles']>): ReturnType<UserInputService['sendToFiles']> { return this.userInput.sendToFiles(...a) }
+  sendToFilePreview(...a: Parameters<UserInputService['sendToFilePreview']>): ReturnType<UserInputService['sendToFilePreview']> { return this.userInput.sendToFilePreview(...a) }
   /** agent 操控（TK-356）：本窗口项目的确认框架 */
   /** agent 操控写入类工具的依赖（TK-358） */
   agentWriteDeps(ctx: ProjectContext): AgentWriteDeps {
@@ -933,6 +941,10 @@ export class AppController {
   discussionDiscardDraft(...a: Parameters<SessionIoService['discussionDiscardDraft']>): ReturnType<SessionIoService['discussionDiscardDraft']> { return this.sessionIo.discussionDiscardDraft(...a) }
   discussionRepoVersion(...a: Parameters<SessionIoService['discussionRepoVersion']>): ReturnType<SessionIoService['discussionRepoVersion']> { return this.sessionIo.discussionRepoVersion(...a) }
   repoFileSearch(...a: Parameters<SessionIoService['repoFileSearch']>): ReturnType<SessionIoService['repoFileSearch']> { return this.sessionIo.repoFileSearch(...a) }
+  fileRefsCheck(...a: Parameters<SessionIoService['fileRefsCheck']>): ReturnType<SessionIoService['fileRefsCheck']> { return this.sessionIo.fileRefsCheck(...a) }
+  filePreview(...a: Parameters<SessionIoService['filePreview']>): ReturnType<SessionIoService['filePreview']> { return this.sessionIo.filePreview(...a) }
+  fileReveal(...a: Parameters<SessionIoService['fileReveal']>): ReturnType<SessionIoService['fileReveal']> { return this.sessionIo.fileReveal(...a) }
+  projectFileBaseDir(...a: Parameters<SessionIoService['projectFileBaseDir']>): ReturnType<SessionIoService['projectFileBaseDir']> { return this.sessionIo.projectFileBaseDir(...a) }
   discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
   listTasks(...a: Parameters<SessionIoService['listTasks']>): ReturnType<SessionIoService['listTasks']> { return this.sessionIo.listTasks(...a) }
   replyDiscussion(...a: Parameters<SessionIoService['replyDiscussion']>): ReturnType<SessionIoService['replyDiscussion']> { return this.sessionIo.replyDiscussion(...a) }

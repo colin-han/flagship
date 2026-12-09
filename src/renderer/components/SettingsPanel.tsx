@@ -9,8 +9,8 @@ import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { RemoteSettings } from './RemoteSettings'
 import { ModelProfilesSection } from './ModelProfilesSection'
-import { JevEvalSettings } from './JevEvalSettings'
-import { JEV_KEY_NAME } from '@shared/jevEval'
+import { JevKeySettings } from './JevKeySettings'
+import { JEV_KEY_NAME } from '@shared/jev'
 import { MAIN_ENTRY_VIEWS, MAIN_ENTRY_VIEW_LABEL, type MainEntryView } from '@shared/conversationGroups'
 import { DEFAULT_JEV_CONFIDENCE, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE, TRIAGE_ROUTERS, TRIAGE_ROUTER_LABEL, type TriageRouter } from '@shared/triageRouter'
 import { execStatsText } from '../loadLogic'
@@ -553,7 +553,7 @@ export function SettingsPanel(): React.JSX.Element {
               </Field>
             ) : null}
             {show('execStats') ? <ExecStats /> : null}
-            {show('jevEval') ? <JevEvalSettings keyPresent={view.secretKeys.includes(JEV_KEY_NAME)} /> : null}
+            {show('jevKey') ? <JevKeySettings keyPresent={view.secretKeys.includes(JEV_KEY_NAME)} /> : null}
           </SectionBlock>
         </div>
       </div>

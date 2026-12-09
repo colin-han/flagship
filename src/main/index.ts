@@ -519,6 +519,7 @@ const windowHost: WindowHost = {
     else relaunchNow()
   },
   openPath: (path) => void shell.openPath(path),
+  revealPath: (path) => shell.showItemInFolder(path),
   closeReply: (id, handled) => {
     const t = pendingCloseRequests.get(id)
     if (t === undefined) return // 已超时由主进程关掉 / 没有进行中的请求
@@ -595,7 +596,7 @@ if (settings) {
     void app.whenReady().then(async () => {
       startup.mark('Electron app ready')
       // 只允许读取文档资源目录内的文件（越界返回 403）；controller 未就绪时返回 404
-      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => (docId.startsWith('discussion:') ? controller?.discussionTopicBaseDir(slug, docId) : undefined)))
+      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => (docId.startsWith('discussion:') ? controller?.discussionTopicBaseDir(slug, docId) : docId.startsWith('file:') ? controller?.projectFileBaseDir(slug, docId) : undefined)))
       // dev 模式下 Dock 显示同一个帆船图标（打包版使用 app 包里的 icon.icns）。
       const dockIcon = devDockIconPath({ isPackaged: app.isPackaged, platform: process.platform, appPath: app.getAppPath() })
       if (dockIcon) app.dock?.setIcon(dockIcon)

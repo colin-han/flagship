@@ -15,6 +15,9 @@
 - **2026-12-07**：先只对 flagship 项目做第 1 步离线评测；API key 由用户填进密钥库（`TYPESAFE_API_KEY`）。
 
 ## 离线评测结果（TK-432 / TK-443，本机报告）
+
+> 离线评测功能已于 2026-12-09 删除（TK-486，用户决定），评测结论保留在本节；Jev 分诊、Jev API key 设置与成本记账不受影响。评测留下的历史花费记录继续显示在成本面板「未归属 / Jev（评测）」下。
+
 | 指标 | Jev | Haiku |
 |---|---|---|
 | 与 triage 历史收件人一致率 | 67% | 82% |
@@ -55,7 +58,7 @@ flowchart LR
 - 全局设置（设置页「会话」分区，所有项目共用，保存后立即生效）：
   - **triage 路由**：`Haiku 会话（现状，默认）` / `Jev`，对应 `settings.json` 的 `triageRouter`（缺省 = haiku）。
   - **置信度阈值**：`jevConfidence`，0.5–1，缺省 0.8；只在选 Jev 时可编辑。
-- 选 Jev 需要密钥库里有 `TYPESAFE_API_KEY`（「高级与诊断」里的 Jev 评测区填写，加密存放）。**没有 key 时开关保存后仍按 Haiku 会话分诊**，设置页同时显示提示。
+- 选 Jev 需要密钥库里有 `TYPESAFE_API_KEY`（「高级与诊断」里的 Jev API key 区填写，加密存放）。**没有 key 时开关保存后仍按 Haiku 会话分诊**，设置页同时显示提示。
 - 选 Jev 时设置页写明：用户输入原文和看板任务标题会发送给第三方服务 TypeSafe。
 
 ### 投递流程（主进程，`UserInputService.sendUserInputTo` 在写入 triage 之前）

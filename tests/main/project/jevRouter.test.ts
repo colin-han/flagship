@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildQuestions, buildState, createJevClient, explicitKind, JevError, parseAnswer, retryDelayMs, type JevFetch, type RouteContext } from '../../../src/main/experiments/jevRouter'
+import { buildQuestions, buildState, createJevClient, explicitKind, JevError, parseAnswer, retryDelayMs, type JevFetch, type RouteContext } from '../../../src/main/project/jevRouter'
 
 const roster = [
   { name: 'demo-architect', duty: '需求讨论与架构决策' },

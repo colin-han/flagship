@@ -1,4 +1,5 @@
 import type { DiscussionStatus, TaskStatus } from '@shared/types'
+import { FILE_REF_PREFIX } from '@shared/fileRefs'
 
 export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
   'needs-user': '等待回答',
@@ -64,11 +65,12 @@ export const isHelpRef = (ref: string | null | undefined): boolean => ref === HE
 /** 帮助引用 → 锚点（没有锚点返回 undefined）。 */
 export const helpAnchorOf = (ref: string): string | undefined => (ref.startsWith(HELP_REF_PREFIX) ? ref.slice(HELP_REF_PREFIX.length) || undefined : undefined)
 
-export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'monitor' | 'session' | 'git' | 'roadmap' | 'help' | 'unknown'
+export type DetailKind = 'discussion' | 'task' | 'scheduler' | 'monitor' | 'session' | 'git' | 'roadmap' | 'help' | 'file' | 'unknown'
 
 export function detailKindOf(ref: string): DetailKind {
   if (ref.startsWith(WORKER_REF_PREFIX)) return 'session'
   if (ref.startsWith('git:')) return 'git'
+  if (ref.startsWith(FILE_REF_PREFIX)) return 'file'
   if (isRoadmapRef(ref)) return 'roadmap'
   if (isHelpRef(ref)) return 'help'
   if (ref.startsWith(MONITOR_REF_PREFIX) || ref === NEW_MONITOR_REF) return 'monitor'

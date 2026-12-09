@@ -1,14 +1,15 @@
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { JEV_EVAL_SESSION, JEV_TRIAGE_SESSION } from '../../shared/cost'
-import { type JevError, type RouteAnswer, type RouteContext, type RouteInput, type Router } from '../experiments/jevRouter'
+import { type JevError, type RouteAnswer, type RouteContext, type RouteInput, type Router } from '../project/jevRouter'
 import { aggregateMinutes, type MinuteRow } from './minuteStore'
 import type { UsageRecord } from './transcriptReader'
 
 /**
  * Jev 调用记账（TK-485）：Jev 是 HTTP 接口，没有 transcript，每次调用在这里追加一条 jsonl 记录，
  * 成本面板把它转成与 transcript 同形的 {@link UsageRecord}，复用现有的汇总 / 时间线 / 实时查询。
- * 分诊记录放项目目录（jev-usage.jsonl），评测不属于任何项目，放数据目录（cost/jev-eval-usage.jsonl）。
+ * 分诊记录放项目目录（jev-usage.jsonl）。离线评测功能已删除（TK-486），不再写入；
+ * 它留下的历史记录（数据目录 cost/jev-eval-usage.jsonl，不属于任何项目）继续读取并显示在「未归属 / Jev（评测）」下，保证历史总成本不变。
  */
 
 export type JevPurpose = 'triage' | 'eval'

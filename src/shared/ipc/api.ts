@@ -9,6 +9,7 @@ import type { PhaseSummaryStats } from '../phases'
 import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { RepoFileSearch } from '../discussionRepo'
+import type { FilePreview } from '../fileRefs'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -22,12 +23,12 @@ import type { DiscussionReads } from '../discussionReads'
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
+import type { IntegrationDirtyView, QuarantineBatch, QuarantineResult } from '../integrationDirty'
 import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { RemotePairResult, RemoteStateView } from './remote'
-import type { JevEvalAvailability, JevEvalProgress, JevEvalResult, JevEvalRunOptions } from '../jevEval'
 import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
@@ -127,6 +128,17 @@ export interface FlagshipApi {
   sendToFiles(paths: string[], text: string, attachments?: Attachment[]): Promise<string[]>
   /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪的 md / html 文件按路径模糊匹配；输入像合法路径但文件不存在时带「新建文档」项 */
   repoFileSearch(query: string): Promise<RepoFileSearch>
+  /** 批量检查哪些相对路径是项目集成目录里真实存在的文件（TK-488，只读；越界 / 符号链接逃逸的当作不存在） */
+  fileRefsCheck(paths: string[]): Promise<Record<string, boolean>>
+  /** 文件预览（TK-488，只读）：不存在 / 越界返回 null */
+  filePreview(path: string): Promise<FilePreview | null>
+  /** 在系统文件管理器中显示该文件 */
+  fileReveal(path: string): Promise<void>
+  /**
+   * 文件预览下的输入（TK-488）：文件已绑定讨论 → 追加回复；md / html → 新建并绑定该文件的讨论；其他类型 → 新建普通讨论（主题引用文件路径与行号）。
+   * 返回讨论号（界面据此切到该讨论）
+   */
+  sendToFilePreview(path: string, line: number | undefined, text: string, attachments?: Attachment[]): Promise<string>
   /** 讨论绑定仓库文件 / 改路径（文件存在时 app 执行 git mv 并提交）/ 解除绑定（path = null）；返回结果说明 */
   discussionBind(id: string, path: string | null): Promise<string>
   /** 放弃草稿：主题回到仓库文件 */
@@ -385,15 +397,15 @@ export interface FlagshipApi {
   getSystemLoad(): Promise<SystemLoadInfo | null>
   /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
   getExecStats(reset?: boolean): Promise<ExecStatsView>
-  /** Jev 路由离线评测（D-88）：当前项目是否可评测 / 运行（返回报告路径与摘要）/ 取消；进度经 onJevEvalProgress 推送 */
-  jevEvalAvailability(): Promise<JevEvalAvailability>
+  /** 集成目录不干净的明细 + 隔离区批次（TK-487）；干净时 detail 为空 */
+  integrationDirtyView(): Promise<IntegrationDirtyView>
+  /** 把集成目录的未跟踪文件移到隔离区（界面确认后调用；agent 没有对应工具） */
+  integrationQuarantine(): Promise<QuarantineResult>
+  /** 恢复隔离区的一个批次（原处有同名文件则拒绝） */
+  integrationRestore(batchId: string): Promise<QuarantineBatch>
   /** 首次启动欢迎页（TK-453）：是否该显示（没有「已看过」标记且还没有项目）；看完 / 跳过后写标记 */
   welcomeShouldShow(): Promise<boolean>
   welcomeDismiss(): Promise<void>
-  jevEvalRun(opts: JevEvalRunOptions): Promise<JevEvalResult>
-  jevEvalOpenReport(file: string): Promise<void>
-  jevEvalCancel(): Promise<void>
-  onJevEvalProgress(cb: (p: JevEvalProgress) => void): Unsubscribe
   /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
   killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */

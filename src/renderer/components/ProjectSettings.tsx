@@ -34,6 +34,7 @@ export function ProjectSettings(): React.JSX.Element | null {
   const [preview, setPreview] = useState(false)
   const [restartRoles, setRestartRoles] = useState<string[]>([])
   const sessionAction = useStore((s) => s.sessionAction)
+  const openQuarantineDialog = useStore((s) => s.openQuarantineDialog)
   const allProjects = useStore((s) => s.projects)
   const closeProject = useStore((s) => s.closeProject)
   const openSettings = useStore((s) => s.openSettings)
@@ -286,6 +287,13 @@ export function ProjectSettings(): React.JSX.Element | null {
               />
               <MergeChecksEditor value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} />
               {restartHint}
+              <h3>集成目录隔离区</h3>
+              <Hint short="集成目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
+              <div className="row actions">
+                <button type="button" className="btn" data-testid="open-quarantine" onClick={() => openQuarantineDialog()}>
+                  隔离区…
+                </button>
+              </div>
             </section>
           ) : null}
 

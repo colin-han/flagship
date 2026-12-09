@@ -35,7 +35,6 @@ const absPath = z
   .refine((p) => isAbsolute(p), '必须是绝对路径')
 // 角色名进入会话名与文件路径（prompts/<role>.md）
 const role = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, '角色名只能包含小写字母、数字、连字符')
-const jevEvalOptions = z.object({ models: z.array(z.enum(['jev', 'haiku'])).min(1).max(2), rounds: z.number().int().min(1).max(10), maxSamples: z.number().int().min(1).max(1000) })
 // 作为独立参数传给 claude --model：禁止以 - 开头，避免被当作选项
 const model = z.string().regex(/^[A-Za-z0-9][\w.:[\]-]{0,99}$/, '模型名不合法')
 const sessionConfig = z
@@ -332,12 +331,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
   handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
+  handle(IPC.integrationDirtyView, (e) => c.integrationDirty.view(e.sender.id))
+  handle(IPC.integrationQuarantine, (e) => c.integrationDirty.quarantine(e.sender.id))
+  handle(IPC.integrationRestore, (e, id: unknown) => c.integrationDirty.restore(e.sender.id, parse(z.string().regex(/^[0-9]{8}-[0-9]{6}(-[0-9]+)?$/), id, 'batchId')))
   handle(IPC.welcomeShouldShow, () => c.welcomeShouldShow())
   handle(IPC.welcomeDismiss, () => c.welcomeDismiss())
-  handle(IPC.jevEvalAvailability, (e) => c.jevEval.availability(e.sender.id))
-  handle(IPC.jevEvalRun, (e, o: unknown) => c.jevEval.run(e.sender.id, parse(jevEvalOptions, o, 'opts')))
-  handle(IPC.jevEvalOpenReport, (e, f: unknown) => c.jevEval.openReport(e.sender.id, parse(z.string().max(1000), f, 'file')))
-  handle(IPC.jevEvalCancel, (e) => c.jevEval.cancel(e.sender.id))
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))
@@ -408,6 +406,13 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   const repoPath = z.string().min(1).max(1000)
   handle(IPC.sendToFiles, (e, p: unknown, t: unknown, a: unknown) => c.sendToFiles(e.sender.id, parse(z.array(repoPath).min(1).max(20), p, 'paths'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
   handle(IPC.repoFileSearch, (e, q: unknown) => c.repoFileSearch(e.sender.id, parse(z.string().max(1000), q, 'query')))
+  // 文件引用与预览（TK-488）
+  handle(IPC.fileRefsCheck, (e, p: unknown) => c.fileRefsCheck(e.sender.id, parse(z.array(repoPath).max(200), p, 'paths')))
+  handle(IPC.filePreview, (e, p: unknown) => c.filePreview(e.sender.id, parse(repoPath, p, 'path')))
+  handle(IPC.fileReveal, (e, p: unknown) => c.fileReveal(e.sender.id, parse(repoPath, p, 'path')))
+  handle(IPC.sendToFilePreview, (e, p: unknown, l: unknown, t: unknown, a: unknown) =>
+    c.sendToFilePreview(e.sender.id, parse(repoPath, p, 'path'), parse(z.number().int().min(1).optional(), l ?? undefined, 'line'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  )
   handle(IPC.discussionBind, (e, id: unknown, p: unknown) => c.discussionBind(e.sender.id, parse(discussionId, id, 'id'), parse(repoPath.nullable(), p, 'path')))
   handle(IPC.discussionDiscardDraft, (e, id: unknown) => c.discussionDiscardDraft(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionRepoVersion, (e, id: unknown) => c.discussionRepoVersion(e.sender.id, parse(discussionId, id, 'id')))

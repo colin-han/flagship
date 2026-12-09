@@ -4,7 +4,7 @@ import type { ArchiveOps } from '../git/projectArchive'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
-import type { JevFetch } from '../experiments/jevRouter'
+import type { JevFetch } from '../project/jevRouter'
 
 
 import type { QuotaUsageProvider } from '../../shared/quotaUsage'
@@ -15,7 +15,7 @@ import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
 import { TriageBridge } from '../project/triageBridge'
-import type { ClaudeCli, ExecFn } from '../session/claudeCli'
+import type { ClaudeCli } from '../session/claudeCli'
 import type { SecretCipher } from '../session/secretStore'
 import { WorktreeSetupService } from '../git/worktreeSetup'
 import type { PtyProcess } from '../session/ptyHub'
@@ -75,6 +75,8 @@ export interface WindowHost {
   exists: (windowId: number) => boolean
   /** 用系统文件管理器打开路径（日志目录） */
   openPath?: (path: string) => void
+  /** 在系统文件管理器中显示文件（Finder 里选中它，TK-488） */
+  revealPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
   onWindowProject: (windowId: number, project: ProjectConfig | null) => void
   /** 弹窗让用户确认（返回 false 表示取消）；windowId 为 undefined 或窗口不存在时弹应用级对话框 */
@@ -138,10 +140,8 @@ export interface AppControllerDeps {
   secretCipher?: SecretCipher
   /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */
   remoteFetch?: FetchFn
-  /** Jev 离线评测用的 fetch（TK-432）；缺省用全局 fetch（测试注入） */
+  /** Jev 路由用的 fetch（TK-432 / TK-467）；缺省用全局 fetch（测试注入） */
   jevFetch?: JevFetch
-  /** Haiku 对照用的 claude 子进程执行器（TK-443）；缺省用 execFile（测试注入） */
-  jevExec?: ExecFn
   /** Jev 路由超时用的定时器（TK-467）；缺省 setTimeout（测试注入手动时钟）：到点回调，返回取消函数 */
   jevSchedule?: (fn: () => void, ms: number) => () => void
   paths: AppPaths

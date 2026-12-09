@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LongRunningCmd, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
+import { INTEGRATION_DIRTY_LABEL } from '../../src/shared/integrationDirty'
 import {
   DEFAULT_WATCHDOG,
   Watchdog,
@@ -237,6 +238,23 @@ describe('reviewer 集成目录不干净', () => {
     await h.wd.tick()
     expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: '集成目录不干净' })
     expect(h.reports[0].detail).toContain('/integration')
+  })
+
+  it('告警详情带文件明细（TK-487）；明细收集失败时只退回原文案；告警标签供界面识别', async () => {
+    const h = harness([reviewer()], { dirtyDetail: (slug, cwd) => Promise.resolve(`- ${slug}:${cwd}/stray.tmp（未跟踪，3B）`) })
+    h.state.dirty = true
+    await h.wd.tick()
+    h.clock.t = T0 + 11 * MIN
+    await h.wd.tick()
+    expect(h.reports[0].label).toBe(INTEGRATION_DIRTY_LABEL)
+    expect(h.reports[0].detail).toContain('- p:/integration/stray.tmp（未跟踪，3B）')
+    expect(h.alerts.get('p-reviewer')).toContain(INTEGRATION_DIRTY_LABEL)
+    const h2 = harness([reviewer()], { dirtyDetail: () => Promise.reject(new Error('git 失败')) })
+    h2.state.dirty = true
+    await h2.wd.tick()
+    h2.clock.t = T0 + 11 * MIN
+    await h2.wd.tick()
+    expect(h2.reports[0].detail).toContain('有未提交的改动')
   })
 
   it('中途变干净则重新计时；reviewer 离线 / 没有工作目录时不检查', async () => {
