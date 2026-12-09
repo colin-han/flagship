@@ -131,6 +131,13 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <span>项目目标（Markdown，写入各会话提示词）</span>
                 <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={saving} />
               </label>
+              <div className="field project-main-branch">
+                <span className="field-head">主工作分支</span>
+                <span className="mono project-main-branch-value" data-testid="project-main-branch">
+                  {project.mainBranch}
+                </span>
+                <Hint short="建项目时确定，之后不能修改；团队的改动最终合并进这个分支。" />
+              </div>
               <label>
                 <span>发布分支（留空 = 与主工作分支相同）</span>
                 <ReleaseBranchSelect repoPath={project.repoPath} value={form.releaseBranch} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={saving} />

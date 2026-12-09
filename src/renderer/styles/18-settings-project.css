@@ -118,3 +118,5 @@
 .profile-delete-confirm { border-color: #c0392b; }
 .profile-delete-confirm p { margin: 0 0 6px; }
 
+/* 基本信息：主工作分支只读显示（TK-479） */
+.project-main-branch-value { display: inline-block; max-width: 100%; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); user-select: text; overflow-wrap: anywhere; }
