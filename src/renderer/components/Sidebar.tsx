@@ -43,6 +43,7 @@ import { Who, useLabel } from '../useNames'
 import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { longRunBadge, mergingText } from '../loadLogic'
 import { glossaryHint } from '@shared/glossary'
+import { INTEGRATION_DIRTY_LABEL } from '@shared/integrationDirty'
 import { GROUP_HINT, GROUP_LABEL, GROUP_ORDER, GROUP_SUBTITLE, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
@@ -171,6 +172,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected'))
   const hint = staleHint(session, autoRestart, occupied)
   const reportError = useStore((st) => st.reportError)
+  const openQuarantineDialog = useStore((st) => st.openQuarantineDialog)
   const disabled = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.disabled)
   const disabledView = disabled ? disabledLabel(disabled) : undefined
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
@@ -291,6 +293,11 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
             <span className="session-alert-icon" data-testid="session-alert" title={session.alert}>
               ⚠
             </span>
+          ) : null}
+          {session.alert?.includes(INTEGRATION_DIRTY_LABEL) ? (
+            <button type="button" className="btn session-dirty-btn" data-testid="session-alert-dirty" title="查看集成目录不干净的文件明细，可把未跟踪文件移到隔离区" onClick={() => openQuarantineDialog()}>
+              处理
+            </button>
           ) : null}
           {session.profileFallback ? (
             <span className="session-alert-icon session-hint-icon" data-testid="session-profile-fallback" title={session.profileFallback}>
