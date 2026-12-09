@@ -34,4 +34,15 @@ describe('projectDefaults', () => {
     ])
     expect(setupProjectConfig(d, { repoPath: '/r', slug: 'demo', worktreeRoot: '/w', modelProfile: '' }, sessions).sessions[0].profileSlot).toBeUndefined()
   })
+
+  it('项目配置取草案里的全部设置（TK-481）；没填的不出现，worktree 目录与 Profile 由调用方按默认补', () => {
+    const d = applyDraftOp(emptyDraft({ name: 'Demo' }), {
+      op: 'settings',
+      patch: { mainBranch: 'develop', releaseBranch: 'main', worktreeSetup: './boot.sh', icon: { name: 'Rocket', color: '#3b6fd8' }, mergeChecks: { commands: ['yarn lint'] } }
+    })
+    const cfg = setupProjectConfig(d, { repoPath: '/repo/demo', slug: 'demo', worktreeRoot: '/w/demo', modelProfile: 'P1' }, sessions)
+    expect(cfg).toMatchObject({ releaseBranch: 'main', worktreeSetup: { command: './boot.sh' }, icon: { name: 'Rocket' }, mergeChecks: { commands: ['yarn lint'] }, modelProfile: 'P1' })
+    const bare = setupProjectConfig(applyDraftOp(emptyDraft({ name: 'Demo' }), { op: 'settings', patch: { mainBranch: 'main' } }), { repoPath: '/r', slug: 'demo', worktreeRoot: '/w', modelProfile: 'P1' }, sessions)
+    for (const k of ['releaseBranch', 'icon', 'worktreeSetup', 'mergeChecks']) expect(bare).not.toHaveProperty(k)
+  })
 })

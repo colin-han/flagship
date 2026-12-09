@@ -1,6 +1,9 @@
 import type { Priority } from './types'
 import type { ChatState } from './setupChat'
 import { isTaskLevel, type TaskLevel } from './dispatchRules'
+import { normalizeMergeChecks, type MergeChecks } from './mergeChecks'
+import { normalizeIcon, type ProjectIcon } from './projectIcon'
+import { SLUG_RE } from './projectDefaults'
 
 /**
  * 建项目助手的预览草案（D-96 场景一，TK-472）：助手会话通过专用 MCP 工具写入，用户在预览区逐条编辑；
@@ -17,6 +20,35 @@ export interface SetupDraftSettings {
   goal: string
   /** 项目标识（选填；空 = 按名称 / 仓库目录名自动生成，TK-478） */
   slug?: string
+  /** 仓库目录（TK-481）：助手进程的 cwd；改它要经助手服务校验并重启助手进程，不能只改草案 */
+  repoPath?: string
+  /** 发布分支（选填；空 = 与主工作分支相同） */
+  releaseBranch?: string
+  /** 项目图标（选填；空 = 按名称与标识自动生成） */
+  icon?: ProjectIcon
+  /** worktree 根目录（选填；空 = 默认 ~/.flagship/worktrees/<标识>） */
+  worktreeRoot?: string
+  /** worktree 初始化命令（选填；空 = 不配置） */
+  worktreeSetup?: string
+  /** 合并前检查（选填；空 = 不设置，reviewer 回退读仓库 CLAUDE.md） */
+  mergeChecks?: MergeChecks
+  /** 模型 Profile（选填；空 / @default = 全局默认 Profile） */
+  modelProfile?: string
+}
+
+/** 设置的部分更新：字符串传空串 = 恢复默认；icon / mergeChecks 传 null = 恢复默认。 */
+export interface SetupSettingsPatch {
+  name?: string
+  mainBranch?: string
+  goal?: string
+  slug?: string
+  repoPath?: string
+  releaseBranch?: string
+  icon?: ProjectIcon | null
+  worktreeRoot?: string
+  worktreeSetup?: string
+  mergeChecks?: MergeChecks | null
+  modelProfile?: string
 }
 
 export interface DraftDiscussion {
@@ -54,7 +86,7 @@ export const emptyDraft = (settings: Partial<SetupDraftSettings> = {}): SetupDra
 
 /** 草案的修改操作：MCP 工具与预览区编辑都转成它。 */
 export type DraftOp =
-  | { op: 'settings'; patch: Partial<SetupDraftSettings> }
+  | { op: 'settings'; patch: SetupSettingsPatch }
   | { op: 'requirement'; text: string }
   | { op: 'discussion'; key?: string; title: string; body: string }
   | { op: 'task'; key?: string; title: string; body: string; priority?: Priority; level?: number }
@@ -77,16 +109,57 @@ function cleanTitle(raw: string): string {
   return t
 }
 
+const SINGLE_LINE_FIELDS = ['name', 'mainBranch', 'slug', 'releaseBranch', 'modelProfile', 'worktreeSetup'] as const
+const isAbsPath = (p: string): boolean => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p)
+
+/** 把部分更新写进设置，返回新设置（不修改入参）；不合法抛错（中文原因）。 */
+function applySettingsPatch(target: SetupDraftSettings, patch: SetupSettingsPatch): SetupDraftSettings {
+  const out: SetupDraftSettings = { ...target }
+  if (patch.goal !== undefined) out.goal = patch.goal.trim()
+  for (const k of SINGLE_LINE_FIELDS) {
+    const v = patch[k]
+    if (v === undefined) continue
+    const t = v.replace(/\s+/g, ' ').trim()
+    if (k === 'name' || k === 'mainBranch') out[k] = t
+    else if (t === '') delete out[k]
+    else out[k] = t
+  }
+  for (const k of ['repoPath', 'worktreeRoot'] as const) {
+    const v = patch[k]
+    if (v === undefined) continue
+    const t = v.trim()
+    if (t === '') delete out[k]
+    else out[k] = t
+  }
+  if (patch.icon !== undefined) {
+    if (patch.icon === null) delete out.icon
+    else {
+      const n = normalizeIcon(patch.icon)
+      if (n.warn || !n.icon) throw new Error(`图标不合法：${n.warn ?? '图标名 / 颜色不在图标库 / 预设中'}`)
+      out.icon = n.icon
+    }
+  }
+  if (patch.mergeChecks !== undefined) {
+    const mc = patch.mergeChecks === null ? undefined : normalizeMergeChecks(patch.mergeChecks)
+    if (mc) out.mergeChecks = mc
+    else delete out.mergeChecks
+  }
+  if (/\s/.test(out.mainBranch)) throw new Error('主工作分支名不能含空白')
+  if (out.mainBranch.startsWith('-')) throw new Error('主工作分支名不能以 - 开头')
+  if (out.releaseBranch !== undefined && (/\s/.test(out.releaseBranch) || out.releaseBranch.startsWith('-'))) throw new Error('发布分支名不能含空白、不能以 - 开头')
+  if (out.slug !== undefined && !SLUG_RE.test(out.slug)) throw new Error('标识（slug）需以小写字母开头，仅含小写字母、数字、连字符，长度 2-31')
+  if (out.repoPath !== undefined && !isAbsPath(out.repoPath)) throw new Error('仓库目录必须是绝对路径')
+  if (out.worktreeRoot !== undefined && !isAbsPath(out.worktreeRoot)) throw new Error('worktree 根目录必须是绝对路径')
+  if (out.worktreeSetup !== undefined && out.worktreeSetup.length > 1000) throw new Error('worktree 初始化命令过长')
+  return out
+}
+
 /** 应用一个操作，返回新草案（不修改入参）；不合法时抛错，草案不变。 */
 export function applyDraftOp(draft: SetupDraft, op: DraftOp): SetupDraft {
   const next: SetupDraft = { ...draft, settings: { ...draft.settings }, discussions: [...draft.discussions], tasks: [...draft.tasks], rev: draft.rev + 1 }
   switch (op.op) {
     case 'settings': {
-      for (const [k, v] of Object.entries(op.patch) as [keyof SetupDraftSettings, string | undefined][]) {
-        if (v === undefined) continue
-        next.settings[k] = k === 'goal' ? v.trim() : v.replace(/\s+/g, ' ').trim()
-      }
-      if (/\s/.test(next.settings.mainBranch)) throw new Error('主工作分支名不能含空白')
+      next.settings = applySettingsPatch(next.settings, op.patch)
       return next
     }
     case 'requirement':
@@ -175,9 +248,17 @@ export type SetupAssistantEndReason = 'closed' | 'created'
 export function draftSummary(d: SetupDraft): string {
   const s = d.settings
   const lines = [
+    `仓库目录：${s.repoPath || '（未知）'}`,
     `项目名称：${s.name || '（未定）'}`,
+    `标识（slug）：${s.slug || '（自动按名称 / 仓库目录名生成）'}`,
     `主工作分支：${s.mainBranch || '（未确认）'}`,
+    `发布分支：${s.releaseBranch || '（默认：与主工作分支相同）'}`,
     `项目目标：${s.goal || '（空）'}`,
+    `项目图标：${s.icon ? (s.icon.kind === 'file' ? `仓库文件 ${s.icon.path}` : `${s.icon.name} ${s.icon.color}`) : '（默认：按名称与标识自动生成）'}`,
+    `worktree 根目录：${s.worktreeRoot || '（默认：~/.flagship/worktrees/<标识>）'}`,
+    `worktree 初始化命令：${s.worktreeSetup || '（不配置）'}`,
+    `合并前检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.stress ? '、有压力段' : ''}` : '（不设置：reviewer 读仓库 CLAUDE.md）'}`,
+    `模型 Profile：${s.modelProfile || '（默认：全局默认 Profile）'}`,
     `D-1 需求初稿：${d.requirement ? `${d.requirement.length} 字` : '（空）'}`,
     `讨论草案：${d.discussions.length === 0 ? '无' : d.discussions.map((x) => `${x.key}「${x.title}」`).join('、')}`,
     `任务草案：${d.tasks.length === 0 ? '无' : d.tasks.map((x) => `${x.key}「${x.title}」${x.priority} L${x.level}`).join('、')}`

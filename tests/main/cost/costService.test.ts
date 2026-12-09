@@ -143,6 +143,26 @@ describe('CostService', () => {
       expect(s.totals.messages).toBe(2) // 总数里只有一份
     })
 
+    it('助手中途换过仓库（TK-481）：两个仓库目录里的会话费用都统计（未归属与建成项目后都一样）', async () => {
+      let current: ProjectConfig = cfg
+      const { svc, dir } = mkSvc(() => [current])
+      const newRepo = '/repo/other-repo'
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: repo })
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: repo }) // 重复登记不产生多条
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: newRepo })
+      await writeTranscript(dir) // 换仓库前：旧仓库目录里 2 条
+      const newDir = join(root, 'claude', encodeProjectDir(newRepo))
+      await mkdir(newDir, { recursive: true })
+      await writeFile(join(newDir, 'setup2.jsonl'), [JSON.stringify({ type: 'agent-name', agentName: setupName, sessionId: 'setup2' }), line('s-3', 2)].join('\n') + '\n')
+      const un = await svc.summary({ range: {} })
+      expect(un.projects.find((p) => p.slug === UNATTRIBUTED_SLUG)?.totals.messages).toBe(3)
+      // 建成项目（仓库是换后的新仓库）：旧仓库里换仓库前的费用也计入该项目
+      current = { ...cfg, repoPath: newRepo, setupAssistantSession: setupName }
+      const built = await svc.summary({ range: {} })
+      expect(built.projects.map((p) => p.slug)).toEqual(['p'])
+      expect(built.projects[0].totals.messages).toBe(3)
+    })
+
     it('「未归属」不受常驻扫描的 activeSlugs 限制（它不属于任何项目）', async () => {
       const { svc, dir } = mkSvc(() => [cfg], () => new Set())
       await svc.registerSetupSession({ sessionName: setupName, repoPath: repo })

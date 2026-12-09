@@ -37,6 +37,33 @@ describe('setupDraft', () => {
     expect(() => applyDraftOp(d, { op: 'remove', key: 'x1' })).toThrow(/没有 x1/)
   })
 
+  it('全部设置字段（TK-481）：写入 / 清除 / 校验', () => {
+    let d = emptyDraft({ name: 'Demo', repoPath: '/repo/demo' })
+    d = applyDraftOp(d, {
+      op: 'settings',
+      patch: { releaseBranch: ' release ', worktreeRoot: '/wt/demo', worktreeSetup: ' ./boot.sh ', modelProfile: 'P1', slug: 'demo-2', icon: { name: 'Rocket', color: '#3b6fd8' }, mergeChecks: { commands: [' yarn lint '], tiers: [{ name: 'docs', when: ['docs/**'], commands: [] }] } }
+    })
+    expect(d.settings).toMatchObject({ repoPath: '/repo/demo', releaseBranch: 'release', worktreeRoot: '/wt/demo', worktreeSetup: './boot.sh', modelProfile: 'P1', slug: 'demo-2', icon: { name: 'Rocket' } })
+    expect(d.settings.mergeChecks).toEqual({ commands: ['yarn lint'], tiers: [{ name: 'docs', when: ['docs/**'], commands: [] }] })
+    const summary = draftSummary(d)
+    expect(summary).toMatch(/仓库目录：\/repo\/demo/)
+    expect(summary).toMatch(/发布分支：release/)
+    expect(summary).toMatch(/合并前检查：默认档 1 条命令、1 个分档/)
+    expect(draftSummary(emptyDraft())).toMatch(/发布分支：（默认：与主工作分支相同）[\s\S]*worktree 根目录：（默认/)
+    // 空串 / null 恢复默认，其余字段不动
+    const c = applyDraftOp(d, { op: 'settings', patch: { releaseBranch: '', worktreeRoot: '', worktreeSetup: '', modelProfile: '', slug: '', icon: null, mergeChecks: null } })
+    expect(c.settings).toEqual({ name: 'Demo', mainBranch: '', goal: '', repoPath: '/repo/demo' })
+    // 不合法：草案不变（applyDraftOp 不修改入参）
+    expect(() => applyDraftOp(d, { op: 'settings', patch: { slug: 'Bad Slug' } })).toThrow(/标识/)
+    expect(() => applyDraftOp(d, { op: 'settings', patch: { releaseBranch: 'a b' } })).toThrow(/发布分支/)
+    expect(() => applyDraftOp(d, { op: 'settings', patch: { mainBranch: '-x' } })).toThrow(/以 - 开头/)
+    expect(() => applyDraftOp(d, { op: 'settings', patch: { worktreeRoot: 'rel/dir' } })).toThrow(/绝对路径/)
+    expect(() => applyDraftOp(d, { op: 'settings', patch: { repoPath: 'rel/dir' } })).toThrow(/绝对路径/)
+    expect(() => applyDraftOp(d, { op: 'settings', patch: { icon: { name: 'NoSuchIcon', color: '#000000' } } })).toThrow(/图标/)
+    expect(() => applyDraftOp(d, { op: 'settings', patch: { mergeChecks: { commands: [] } } })).toThrow(/至少要有一条/)
+    expect(d.settings.releaseBranch).toBe('release')
+  })
+
   it('数量上限', () => {
     let d = emptyDraft()
     for (let i = 0; i < MAX_DRAFT_ITEMS; i++) d = applyDraftOp(d, { op: 'task', title: `任务 ${i}`, body: '' })

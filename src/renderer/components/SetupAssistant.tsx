@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Priority } from '@shared/types'
-import type { DraftOp, SetupAssistantStartResult, SetupDraft } from '@shared/setupDraft'
+import type { DraftOp, SetupAssistantStartResult, SetupDraft, SetupSettingsPatch } from '@shared/setupDraft'
+import { USE_DEFAULT } from '@shared/modelProfiles'
 import { PRIORITIES } from '@shared/setupDraft'
 import { applyChatEvent, emptyChat, SETUP_EXAMPLES, SETUP_INTRO, type ChatState } from '@shared/setupChat'
 import { baseName, setupSlugOf } from '@shared/projectDefaults'
 import { useStore } from '../store'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { errMsg, nextFormState } from '../newProjectLogic'
+import { defaultProfileOptionText, errMsg, nextFormState, profileChoiceOf } from '../newProjectLogic'
+import { EMPTY_MERGE_CHECKS_FORM, mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from '../mergeChecksLogic'
+import { IconPicker } from './IconPicker'
+import { MergeChecksEditor } from './MergeChecksEditor'
+import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { setupCreateBlock } from '../setupAssistantLogic'
 import { Markdown } from './Markdown'
 
@@ -73,7 +78,9 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
     })
     const unDraft = api.onSetupAssistantDraft((sid, d) => {
       // 按 rev 取较新的（用户刚改过的不会被旧推送覆盖）
-      if (sid === id) setDraft((cur) => (cur && cur.rev > d.rev ? cur : d))
+      if (sid !== id) return
+      setDraft((cur) => (cur && cur.rev > d.rev ? cur : d))
+      setError(null) // 助手改了草案：之前预览区操作留下的错误提示已过时
     })
     api
       .setupAssistantStart(repo)
@@ -105,6 +112,9 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
   const toManual = (): void => {
     onManual(repo ?? repoInput.trim())
   }
+
+  // 对话里 / 预览区换过仓库目录（TK-481）：以草案里的为准（repo 只是启动时选的，改它会重启助手）
+  const repoNow = draft?.settings.repoPath ?? repo ?? ''
 
   if (repo === null) {
     return (
@@ -147,8 +157,8 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
     <div className="setup-assistant setup-main" data-testid="setup-assistant" data-setup-id={session?.id ?? ''} {...blockingProps}>
       <div className="setup-head row">
         <h2>新项目 · 建项目助手</h2>
-        <code className="setup-repo" title={repo}>
-          {repo}
+        <code className="setup-repo" title={repoNow} data-testid="setup-repo">
+          {repoNow}
         </code>
         <span className="spacer" />
         <button type="button" className="btn link" onClick={toManual} data-testid="setup-manual">
@@ -157,7 +167,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
       </div>
       <div className="setup-body">
         <SetupChat chat={chat} ready={session !== null} onSend={(text) => session && window.flagship.setupAssistantSend(session.id, text).catch((e: unknown) => setError(`发送失败：${errMsg(e)}`))} />
-        <SetupPreview repoPath={repo} session={session} draft={draft} setDraft={setDraft} error={error} setError={setError} onCancel={cancel} cancelLabel={hasProject ? '取消' : '返回'} />
+        <SetupPreview repoPath={repoNow} session={session} draft={draft} setDraft={setDraft} error={error} setError={setError} onCancel={cancel} cancelLabel={hasProject ? '取消' : '返回'} />
       </div>
     </div>
   )
@@ -205,7 +215,7 @@ function SetupChat({ chat, ready, onSend }: { chat: ChatState; ready: boolean; o
           </div>
         </div>
         {chat.messages.map((m) => (
-          <div key={m.id} className={`setup-msg ${m.role}`} data-testid={m.role === 'user' ? 'setup-msg-user' : 'setup-msg-assistant'}>
+          <div key={m.id} className={`setup-msg ${m.role}`} data-testid={`setup-msg-${m.role}`}>
             {m.role === 'assistant' ? <Markdown>{m.text}</Markdown> : <p>{m.text}</p>}
           </div>
         ))}
@@ -258,7 +268,30 @@ interface PreviewProps {
 function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onCancel, cancelLabel }: PreviewProps): React.JSX.Element {
   const [submitting, setSubmitting] = useState(false)
   const [confirmBranch, setConfirmBranch] = useState<string | null>(null)
+  const [switching, setSwitching] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [defaultRoot, setDefaultRoot] = useState('')
   const slug = setupSlugOf(draft?.settings.name ?? '', repoPath, draft?.settings.slug)
+  const staticProfiles = Object.keys(useStore((st) => st.settings?.settings.modelProfiles) ?? {})
+  const smartProfiles = Object.keys(useStore((st) => st.settings?.settings.smartProfiles) ?? {})
+  const profileNames = [...staticProfiles, ...smartProfiles]
+  const defaultProfile = useStore((st) => st.settings?.settings.defaultModelProfile)
+  const defaultProfileOk = defaultProfile !== undefined && profileNames.includes(defaultProfile)
+  const profile = profileChoiceOf(draft?.settings.modelProfile ?? '', profileNames, defaultProfile)
+  const st = draft?.settings
+  const hasAdvanced = !!st && (st.slug !== undefined || st.releaseBranch !== undefined || st.modelProfile !== undefined || st.icon !== undefined || st.worktreeRoot !== undefined || st.worktreeSetup !== undefined || st.mergeChecks !== undefined)
+
+  // 默认 worktree 根目录按标识计算，显示在输入框里作为占位
+  useEffect(() => {
+    let live = true
+    window.flagship
+      .defaultWorktreeRoot(slug)
+      .then((r) => live && setDefaultRoot(r))
+      .catch(() => live && setDefaultRoot(''))
+    return () => {
+      live = false
+    }
+  }, [slug])
 
   const apply = async (op: DraftOp): Promise<boolean> => {
     if (!session) return false
@@ -269,6 +302,27 @@ function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onC
     } catch (e) {
       setError(errMsg(e))
       return false
+    }
+  }
+
+  const patchSettings = (patch: SetupSettingsPatch): Promise<boolean> => apply({ op: 'settings', patch })
+
+  /** 换仓库目录（预览区与对话里走同一条服务端路径：先预检，通过才重启助手） */
+  const applyRepo = async (path: string): Promise<boolean> => {
+    setSwitching(true)
+    try {
+      return await patchSettings({ repoPath: path })
+    } finally {
+      setSwitching(false)
+    }
+  }
+
+  const pickRepo = async (): Promise<void> => {
+    try {
+      const dir = await window.flagship.pickDirectory()
+      if (dir) await applyRepo(dir)
+    } catch (e) {
+      setError(`选择目录失败：${errMsg(e)}`)
     }
   }
 
@@ -301,17 +355,68 @@ function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onC
       ) : (
         <div className="setup-preview-scroll">
           <div className="setup-settings">
-            <DraftField label="项目名称" value={draft.settings.name} disabled={disabled} testId="setup-name" onCommit={(name) => apply({ op: 'settings', patch: { name } })} />
-            <DraftField label="标识（slug）" value={slug} disabled={disabled} testId="setup-slug" onCommit={(v) => apply({ op: 'settings', patch: { slug: v } })} />
+            <label>
+              <span>仓库目录（改它会在新目录重启助手，需通过预检：git 主仓库、有提交）</span>
+              <div className="row">
+                <DraftField bare value={draft.settings.repoPath ?? repoPath} disabled={disabled || switching} testId="setup-repo-path" onCommit={(v) => applyRepo(v)} />
+                <button type="button" className="btn" disabled={disabled || switching} onClick={() => void pickRepo()} data-testid="setup-repo-pick">
+                  选择目录…
+                </button>
+              </div>
+              {switching && <em className="hint">正在校验并切换仓库…</em>}
+            </label>
+            <DraftField label="项目名称" value={draft.settings.name} disabled={disabled} testId="setup-name" onCommit={(name) => patchSettings({ name })} />
             <DraftField
               label="主工作分支（必须确认）"
               value={draft.settings.mainBranch}
               placeholder="还没确认，例如 develop"
               disabled={disabled}
               testId="setup-main-branch"
-              onCommit={(mainBranch) => apply({ op: 'settings', patch: { mainBranch } })}
+              onCommit={(mainBranch) => patchSettings({ mainBranch })}
             />
-            <DraftField label="项目目标" value={draft.settings.goal} multiline rows={2} disabled={disabled} testId="setup-goal" onCommit={(goal) => apply({ op: 'settings', patch: { goal } })} />
+            <DraftField label="项目目标" value={draft.settings.goal} multiline rows={2} disabled={disabled} testId="setup-goal" onCommit={(goal) => patchSettings({ goal })} />
+            <details className="advanced-step" data-testid="setup-advanced" open={advancedOpen || hasAdvanced} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
+              <summary>高级选项（默认值即可，也可以让助手改）</summary>
+              <div className="setup-settings">
+                <DraftField label="标识（slug，空 = 按名称自动生成）" value={draft.settings.slug ?? ''} placeholder={slug} disabled={disabled} testId="setup-slug" onCommit={(v) => patchSettings({ slug: v })} />
+                <label>
+                  <span>发布分支（留空 = 与主工作分支相同）</span>
+                  <ReleaseBranchSelect repoPath={repoPath} value={draft.settings.releaseBranch ?? ''} onChange={(releaseBranch) => void patchSettings({ releaseBranch })} disabled={disabled} />
+                </label>
+                <label>
+                  <span>模型 Profile</span>
+                  <select value={profile} onChange={(e) => void patchSettings({ modelProfile: e.target.value })} disabled={disabled || profileNames.length === 0} data-testid="setup-model-profile">
+                    <option value={USE_DEFAULT} disabled={!defaultProfileOk}>
+                      {defaultProfileOptionText(defaultProfile)}
+                    </option>
+                    {staticProfiles.map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                    {smartProfiles.map((n) => (
+                      <option key={n} value={n}>
+                        {n}（智能）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="field">
+                  <span className="field-head">项目图标（选填，不选则自动生成）</span>
+                  <IconPicker slug={slug} name={draft.settings.name} repoPath={repoPath} value={draft.settings.icon} onChange={(icon) => void patchSettings({ icon: icon ?? null })} disabled={disabled} />
+                </div>
+                <DraftField label="worktree 根目录（留空 = 默认）" value={draft.settings.worktreeRoot ?? ''} placeholder={defaultRoot} disabled={disabled} testId="setup-worktree-root" onCommit={(v) => patchSettings({ worktreeRoot: v })} />
+                <DraftField
+                  label="worktree 初始化命令（选填）"
+                  value={draft.settings.worktreeSetup ?? ''}
+                  placeholder="例如 ./scripts/bootstrap.sh"
+                  disabled={disabled}
+                  testId="setup-worktree-setup"
+                  onCommit={(v) => patchSettings({ worktreeSetup: v })}
+                />
+                <DraftMergeChecks key={JSON.stringify(draft.settings.mergeChecks ?? null)} value={draft.settings.mergeChecks} disabled={disabled} onCommit={(mergeChecks) => patchSettings({ mergeChecks })} />
+              </div>
+            </details>
           </div>
           <DraftField label="D-1 需求初稿（Markdown）" value={draft.requirement} multiline rows={6} placeholder="（空：D-1 用项目目标）" disabled={disabled} testId="setup-requirement" onCommit={(text) => apply({ op: 'requirement', text })} />
           <h4>首批讨论（{draft.discussions.length}）</h4>
@@ -367,7 +472,7 @@ function SetupPreview({ repoPath, session, draft, setDraft, error, setError, onC
 }
 
 /** 预览里的单个字段：编辑中保留本地内容，失焦时提交；不在编辑时跟随草案（助手可能改了它） */
-function DraftField(props: { label: string; value: string; onCommit: (v: string) => Promise<boolean>; multiline?: boolean; rows?: number; placeholder?: string; disabled: boolean; testId: string }): React.JSX.Element {
+function DraftField(props: { label?: string; bare?: boolean; value: string; onCommit: (v: string) => Promise<boolean>; multiline?: boolean; rows?: number; placeholder?: string; disabled: boolean; testId: string }): React.JSX.Element {
   const [text, setText] = useState<string | null>(null)
   const shown = text ?? props.value
   const commit = async (): Promise<void> => {
@@ -382,11 +487,36 @@ function DraftField(props: { label: string; value: string; onCommit: (v: string)
     onFocus: () => setText(props.value),
     onBlur: () => void commit()
   }
+  const control = props.multiline ? <textarea rows={props.rows ?? 3} {...common} onChange={(e) => setText(e.target.value)} /> : <input {...common} onChange={(e) => setText(e.target.value)} />
+  if (props.bare) return control
   return (
     <label>
       <span>{props.label}</span>
-      {props.multiline ? <textarea rows={props.rows ?? 3} {...common} onChange={(e) => setText(e.target.value)} /> : <input {...common} onChange={(e) => setText(e.target.value)} />}
+      {control}
     </label>
+  )
+}
+
+/** 合并前检查：本地编辑表单，焦点离开时校验并提交（中途不合法不打扰助手 / 草案）；草案里的值变了（助手改了）时由调用方换 key 重置表单 */
+function DraftMergeChecks({ value, disabled, onCommit }: { value: SetupDraft['settings']['mergeChecks']; disabled: boolean; onCommit: (v: NonNullable<SetupDraft['settings']['mergeChecks']> | null) => Promise<boolean> }): React.JSX.Element {
+  const [form, setForm] = useState<MergeChecksForm>(() => mergeChecksFormOf(value))
+  const [error, setError] = useState<string | null>(null)
+  const commit = (): void => {
+    const r = mergeChecksOfForm(form)
+    if (!r.ok) {
+      setError(r.error)
+      return
+    }
+    setError(null)
+    if (!sameMergeChecks(r.value, value)) void onCommit(r.value ?? null)
+  }
+  return (
+    <details className="field merge-checks-step" data-testid="setup-merge-checks" onBlur={commit}>
+      <summary className="field-head">合并前检查（选填）</summary>
+      <em className="hint">reviewer 合并前按这些命令检查，不填则读仓库 CLAUDE.md 的「合并前必须通过的检查」。离开输入框时保存。</em>
+      <MergeChecksEditor value={form ?? EMPTY_MERGE_CHECKS_FORM} onChange={setForm} disabled={disabled} />
+      {error && <em className="field-error">{error}</em>}
+    </details>
   )
 }
 
