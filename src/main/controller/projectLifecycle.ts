@@ -13,7 +13,9 @@ import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import type { ProjectSeed } from '../../shared/setupDraft'
-import { defaultWorktreeRoot, validateSlug } from '../store/projectStore'
+import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
+import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
+import type { SetupCreateOptions } from '../mcp/setupTools'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
@@ -90,6 +92,28 @@ export class ProjectLifecycleService {
   defaultWorktreeRoot(slug: string): string {
     validateSlug(slug)
     return defaultWorktreeRoot(slug, this.h.deps.paths.isDev)
+  }
+
+  /**
+   * 用建项目助手的草案创建项目（TK-478）：界面「创建项目」按钮与助手的 setup_create 都走这里。
+   * 名称 / 主工作分支 / 目标 / 标识来自草案，其余用新建项目的默认值（默认会话、默认 worktree 目录、默认模型 Profile），
+   * 然后走与手动表单相同的 createProject（整体校验、失败回滚、启动团队、结束助手）。
+   */
+  async createFromSetup(windowId: WindowId, setupId: string, opts: SetupCreateOptions = {}): Promise<CreateProjectResult> {
+    let cfg: ProjectConfig
+    try {
+      const { draft, repoPath } = this.h.setupAssistants.seedFor(windowId, setupId)
+      const slug = setupSlugOf(draft.settings.name, repoPath, draft.settings.slug)
+      validateSlug(slug)
+      const settings = this.h.deps.settings
+      const profiles = [...Object.keys(settings.modelProfiles ?? {}), ...Object.keys(settings.smartProfiles ?? {})]
+      const modelProfile = profileChoiceOf('', profiles, settings.defaultModelProfile)
+      if (modelProfile === '') throw new Error('还没有模型 Profile：请先在设置页的「模型」页创建')
+      cfg = setupProjectConfig(draft, { repoPath, slug, worktreeRoot: this.defaultWorktreeRoot(slug), modelProfile }, defaultSessions())
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+    return this.createProject(windowId, cfg, { setupAssistantId: setupId, ...(opts.createMainBranchFrom ? { createMainBranchFrom: opts.createMainBranchFrom } : {}) })
   }
 
   /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */
