@@ -8,3 +8,5 @@ button.input-status:hover { color: var(--text); }
 /* 对话分组（D-99 T2）：回应排在输入下方，缩进并带一条连接线 */
 .event.in-conversation { margin-left: 18px; position: relative; }
 .event.in-conversation::before { content: ''; position: absolute; left: -10px; top: 0; bottom: 0; width: 2px; background: var(--border); border-radius: 1px; }
+/* 组内的追问输入（TK-482）：连接线上加一个点，和组首输入区分开 */
+.event.in-conversation.follow-up::after { content: ''; position: absolute; left: -13px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }

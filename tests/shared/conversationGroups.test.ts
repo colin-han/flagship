@@ -11,11 +11,11 @@ const ev = (kind: EventKind, actor: string, extra: Partial<FlagshipEvent> = {}):
 const input = (): FlagshipEvent => ev('user_input', 'user')
 const routedTo = (n: number, target: string): FlagshipEvent => ev('routed', 'flagship-app', { inputSeq: n, text: `→ ${target}: x` })
 /** 与界面一致：先去掉已并入输入角标的 routed 事件，再排列 */
-const arrange = (events: FlagshipEvent[]): { order: number[]; grouped: number[] } => {
+const arrange = (events: FlagshipEvent[]): { order: number[]; grouped: number[]; followUps: number[] } => {
   const routing = buildRouting(events)
   const shown = events.filter((e) => !routing.hidden.has(e.seq))
   const r = arrangeConversations(shown, responsesByInput(events, routing))
-  return { order: r.ordered.map((e) => e.seq), grouped: [...r.grouped].sort((a, b) => a - b) }
+  return { order: r.ordered.map((e) => e.seq), grouped: [...r.grouped].sort((a, b) => a - b), followUps: [...r.followUps].sort((a, b) => a - b) }
 }
 
 describe('arrangeConversations', () => {
@@ -69,6 +69,93 @@ describe('arrangeConversations', () => {
     const copy = [...events]
     arrange(events)
     expect(events).toEqual(copy)
+  })
+})
+
+describe('回复 / 追问并入原分组（TK-482）', () => {
+  /** 一条已转发的输入：user_input + routed（与界面一致，routed 会被并入角标隐藏） */
+  const sent = (target = 'p-a', extra: Partial<FlagshipEvent> = {}): { input: FlagshipEvent; routed: FlagshipEvent } => {
+    const i = ev('user_input', 'user', extra)
+    return { input: i, routed: routedTo(i.seq, target) }
+  }
+  const answer = (inputSeq: number): FlagshipEvent => ev('message_to_user', 'p-a', { inputSeq })
+  const asReply = (target: FlagshipEvent): Partial<FlagshipEvent> => ({ replyTo: { seq: target.seq, actor: target.actor, excerpt: 'x' } })
+  const seqs = (es: FlagshipEvent[]): number[] => es.map((e) => e.seq)
+
+  it('回复组内的回应：新输入和它的回应追加到该组末尾，整组移到底部', () => {
+    seq = 0
+    const a = sent()
+    const ra = answer(a.input.seq)
+    const b = sent()
+    const rb = answer(b.input.seq)
+    const f = sent('p-a', asReply(ra)) // 回复 A 组里的回应
+    const rf = answer(f.input.seq)
+    const r = arrange([a.input, a.routed, ra, b.input, b.routed, rb, f.input, f.routed, rf])
+    expect(r.order).toEqual(seqs([b.input, rb, a.input, ra, f.input, rf])) // B 组在前；A 组 = 输入、回应、追问、追问的回应（按时间）
+    expect(r.grouped).toEqual(seqs([ra, rb, f.input, rf]))
+    expect(r.followUps).toEqual([f.input.seq])
+  })
+
+  it('回复组首输入本身：同样并入该组', () => {
+    seq = 0
+    const a = sent()
+    const ra = answer(a.input.seq)
+    const b = sent()
+    const rb = answer(b.input.seq)
+    const f = sent('p-a', asReply(a.input))
+    const r = arrange([a.input, a.routed, ra, b.input, b.routed, rb, f.input, f.routed])
+    expect(r.order).toEqual(seqs([b.input, rb, a.input, ra, f.input]))
+    expect(r.followUps).toEqual([f.input.seq])
+  })
+
+  it('回复未分组的消息（agent 主动汇报）：以它为组首另起一组', () => {
+    seq = 0
+    const report = ev('message_to_user', 'p-a') // 主动汇报
+    const other = ev('message_to_user', 'p-b')
+    const f = sent('p-a', asReply(report))
+    const rf = answer(f.input.seq)
+    const r = arrange([report, other, f.input, f.routed, rf])
+    expect(r.order).toEqual(seqs([other, report, f.input, rf])) // 无关消息按时间留在前，新组以汇报为组首
+    expect(r.grouped).toEqual(seqs([f.input, rf]))
+    expect(r.followUps).toEqual([f.input.seq])
+  })
+
+  it('链式回复（回复的回复）递归归到根组；组随新消息移到底部', () => {
+    seq = 0
+    const a = sent()
+    const ra = answer(a.input.seq)
+    const f1 = sent('p-a', asReply(ra))
+    const r1 = answer(f1.input.seq)
+    const f2 = sent('p-a', asReply(r1))
+    const unrelated = ev('message_to_user', 'p-b')
+    const r = arrange([a.input, a.routed, ra, f1.input, f1.routed, r1, f2.input, f2.routed, unrelated])
+    const all = [a.input, a.routed, ra, f1.input, f1.routed, r1, f2.input, f2.routed, unrelated]
+    expect(r.order).toEqual(seqs([a.input, ra, f1.input, r1, f2.input, unrelated])) // 一条链都在根组里；组位置 = f2，仍在无关消息之前
+    expect(r.followUps).toEqual(seqs([f1.input, f2.input]))
+    // f2 又有新回应：整组移到底部，排在无关消息之后
+    const r2 = answer(f2.input.seq)
+    expect(arrange([...all, r2]).order).toEqual(seqs([unrelated, a.input, ra, f1.input, r1, f2.input, r2]))
+  })
+
+  it('被引用消息不在列表里（已归档 / 被过滤 / 已移走）：新输入照旧自成一组，不并入任何组', () => {
+    seq = 0
+    const gone = ev('message_to_user', 'p-a') // 不放进 events
+    const f = sent('p-a', asReply(gone))
+    const rf = answer(f.input.seq)
+    const r = arrange([f.input, f.routed, rf])
+    expect(r.order).toEqual(seqs([f.input, rf]))
+    expect(r.grouped).toEqual([rf.seq])
+    expect(r.followUps).toEqual([])
+  })
+
+  it('没有 replyTo 的输入不受影响（旧行为）', () => {
+    seq = 0
+    const a = sent()
+    const ra = answer(a.input.seq)
+    const b = sent()
+    const r = arrange([a.input, a.routed, ra, b.input, b.routed])
+    expect(r.order).toEqual(seqs([a.input, ra, b.input]))
+    expect(r.followUps).toEqual([])
   })
 })
 
