@@ -405,7 +405,8 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
   }
   return (
     <div id={`ev-${event.seq}`} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${inConversation ? ' in-conversation' : ''}${followUp ? ' follow-up' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
-      {event.replyTo ? (
+      {/* 分组模式下已并入原消息分组的追问：原消息就在附近，不再重复显示引用摘要（TK-484）；未并组的回复仍显示 */}
+      {event.replyTo && !followUp ? (
         <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
           <span className="reply-quote-actor">↩ <Who name={event.replyTo.actor} plain /></span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
         </button>
