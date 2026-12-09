@@ -144,7 +144,9 @@ export type JevFetch = (
 export class JevError extends Error {
   constructor(
     message: string,
-    readonly status?: number
+    readonly status?: number,
+    /** 出错的响应里仍带了 usage 时的输入 token 数（成本记账用，TK-485） */
+    readonly inputTokens?: number
   ) {
     super(message)
   }
@@ -218,7 +220,14 @@ export function createJevClient(deps: JevClientDeps): JevClient {
         } catch {
           throw new JevError('Jev 响应不是 JSON', res.status)
         }
-        const a = parseAnswer(json)
+        let a: JevAnswer
+        try {
+          a = parseAnswer(json)
+        } catch (e) {
+          // 响应结构不符但带了 usage：这次调用仍计费，把用量带在错误上供记账
+          const used = isRecord(json) && isRecord(json.usage) && typeof json.usage.input_tokens === 'number' ? json.usage.input_tokens : undefined
+          throw e instanceof JevError && used !== undefined ? new JevError(e.message, res.status, used) : e
+        }
         return { ...a, costUsd: (a.inputTokens / 1_000_000) * JEV_PRICE_PER_MTOK }
       }
     }

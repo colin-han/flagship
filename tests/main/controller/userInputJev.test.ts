@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { readJevUsage, triageUsageFile } from '../../../src/main/cost/jevUsage'
 import { UserInputService, type UserInputServiceHost } from '../../../src/main/controller/userInput'
 import type { JevFetch } from '../../../src/main/experiments/jevRouter'
 import type { FlagshipEvent, ProjectConfig } from '../../../src/shared/types'
@@ -40,7 +44,10 @@ function jevResponse(recipient: string, confidence: number): { status: number; t
 }
 
 let rig: Rig
-beforeEach(() => {
+let usageDir: string
+afterEach(() => rm(usageDir, { recursive: true, force: true }))
+beforeEach(async () => {
+  usageDir = await mkdtemp(join(tmpdir(), 'fs-jevtriage-'))
   const events: FlagshipEvent[] = []
   const bridge: string[] = []
   const injected: Rig['injected'] = []
@@ -71,7 +78,7 @@ beforeEach(() => {
     }
   }
   const host = {
-    deps: { settings, jevFetch: fetchFn, jevSchedule: (fn: () => void, ms: number) => {
+    deps: { settings, paths: { projectDir: () => usageDir }, jevFetch: fetchFn, jevSchedule: (fn: () => void, ms: number) => {
       const t = clock.setTimer(fn, ms)
       return () => clock.clearTimer(t)
     } },
@@ -188,5 +195,30 @@ describe('Jev 选了候选之外的会话', () => {
     await send('随便说点什么')
     await waitFor(() => expect(rig.bridge).toHaveLength(1))
     await waitFor(() => expect(notes()[0]?.text).toContain('候选之外'))
+  })
+})
+
+describe('Jev 分诊记账（TK-485）', () => {
+  const entries = (): ReturnType<typeof readJevUsage> => readJevUsage(triageUsageFile(usageDir))
+
+  it('直投成功：写一条 direct 记录（token、费用、inputSeq）', async () => {
+    const seq = await send('把 TK-1 提为 P0')
+    await waitFor(async () => expect(await entries()).toHaveLength(1))
+    expect((await entries())[0]).toMatchObject({ slug: 'demo', purpose: 'triage', model: 'jev-latest', inputTokens: 100, result: 'direct', inputSeq: seq })
+  })
+
+  it('接口出错：回落并记 0 token 的 fallback 记录，路由结果不受影响', async () => {
+    rig.respond.current = async () => ({ status: 500, text: async () => '' })
+    const seq = await send('随便问问')
+    await waitFor(async () => expect(await entries()).toHaveLength(1))
+    expect((await entries())[0]).toMatchObject({ inputTokens: 0, result: 'fallback', inputSeq: seq })
+    await waitFor(() => expect(rig.bridge).toEqual([`${seq}:随便问问`]))
+  })
+
+  it('记账目录不可写：路由照常直投', async () => {
+    await rm(usageDir, { recursive: true, force: true })
+    await writeFile(usageDir, 'x') // 目录位置换成文件，append 必失败
+    const seq = await send('把 TK-1 提为 P0')
+    await waitFor(() => expect(rig.injected.map((i) => i.key)).toEqual([`input:${seq}`]))
   })
 })

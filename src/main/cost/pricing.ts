@@ -1,3 +1,4 @@
+import { JEV_MODEL, JEV_PRICE_PER_MTOK } from '../experiments/jevRouter'
 import type { CostProvider, CostTotals, Currency, ModelPrice, PriceTier, TokenCounts } from '../../shared/cost'
 
 /**
@@ -45,6 +46,8 @@ const GLM_PRICES: Record<string, ModelPrice> = {
 
 export const DEFAULT_PRICES: Readonly<Record<string, ModelPrice>> = {
   ...GLM_PRICES,
+  // Jev（TK-485）：只按输入计价，输出免费，没有缓存；可在 costPrices 里按 jev-latest 覆盖
+  [JEV_MODEL]: { input: JEV_PRICE_PER_MTOK, output: 0, cacheWrite: 0, cacheRead: 0 },
   'claude-fable-5-2': p(8, 40, 0.2),
   'claude-mythos-5-2': p(8, 40, 0.2),
   'claude-fable-5-1': p(10, 50),
