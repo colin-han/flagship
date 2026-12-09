@@ -141,3 +141,14 @@ export const isBindableFile = (path: string): boolean => {
   const k = previewKindByExt(path)
   return k === 'md' || k === 'html'
 }
+
+/**
+ * 文件引用指向的文件若已绑定讨论（讨论的 repoPath），返回该讨论的 id（TK-489：点击文件时直接打开讨论详情）；否则 undefined。
+ * 路径两边都按 normalizeFileRef 归一化后比较（`./docs/x.md` 与 `docs/x.md` 视为同一文件），行号不参与匹配。
+ */
+export function boundDiscussionOf(ref: string, discussions: readonly { id: string; repoPath?: string }[]): string | undefined {
+  const parsed = parseFileRef(ref)
+  if (!parsed) return undefined
+  const path = normalizeFileRef(parsed.path)?.path ?? parsed.path
+  return discussions.find((d) => d.repoPath !== undefined && d.repoPath !== '' && (normalizeFileRef(d.repoPath)?.path ?? d.repoPath) === path)?.id
+}

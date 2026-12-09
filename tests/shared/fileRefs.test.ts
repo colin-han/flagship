@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { absPathRegex, extractFileCandidates, fileRefOf, isBindableFile, normalizeFileRef, parseFileRef, previewKindByExt } from '../../src/shared/fileRefs'
+import { absPathRegex, boundDiscussionOf, extractFileCandidates, fileRefOf, isBindableFile, normalizeFileRef, parseFileRef, previewKindByExt } from '../../src/shared/fileRefs'
 
 const ROOT = '/repo/demo'
 
@@ -73,5 +73,29 @@ describe('previewKindByExt / isBindableFile', () => {
     expect(isBindableFile('a.md')).toBe(true)
     expect(isBindableFile('a.htm')).toBe(true)
     expect(isBindableFile('a.ts')).toBe(false)
+  })
+})
+
+describe('boundDiscussionOf（TK-489：点击已绑定讨论的文件直接打开讨论）', () => {
+  const ds = [
+    { id: 'D-1', repoPath: 'docs/a.md' },
+    { id: 'D-2' },
+    { id: 'D-3', repoPath: '' },
+  ]
+  it('已绑定的文件引用 → 讨论 id；带行号也一样', () => {
+    expect(boundDiscussionOf(fileRefOf('docs/a.md'), ds)).toBe('D-1')
+    expect(boundDiscussionOf(fileRefOf('docs/a.md', 12), ds)).toBe('D-1')
+  })
+  it('未绑定的文件引用 → undefined（保持文件预览）', () => {
+    expect(boundDiscussionOf(fileRefOf('docs/b.md'), ds)).toBeUndefined()
+    expect(boundDiscussionOf(fileRefOf('docs/a.md'), [{ id: 'D-9' }])).toBeUndefined()
+  })
+  it('路径归一化：./ 前缀两边都视为同一文件', () => {
+    expect(boundDiscussionOf('file:./docs/a.md', ds)).toBe('D-1')
+    expect(boundDiscussionOf(fileRefOf('docs/a.md'), [{ id: 'D-4', repoPath: './docs/a.md' }])).toBe('D-4')
+  })
+  it('不是文件引用的 ref（讨论、任务等）→ undefined', () => {
+    expect(boundDiscussionOf('D-1', ds)).toBeUndefined()
+    expect(boundDiscussionOf('TK-3', ds)).toBeUndefined()
   })
 })
