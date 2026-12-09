@@ -1,11 +1,12 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
+import { JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
 import { roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
 import { encodeProjectDir } from '../session/contextUsage'
 import { ProjectCostIndex } from './costIndex'
+import { evalUsageFile, jevEntriesToRecords, jevMinuteRows, readJevUsage, triageUsageFile } from './jevUsage'
 import { costByTask, costRealtime, costSummary, costTimeline, type CostProjectData, type CostRealtimeProject } from './queries'
 
 /** sessions.json 里与成本相关的部分：当前 sessionId 与历次 sessionId 的起止时间。 */
@@ -224,6 +225,16 @@ export class CostService {
     this.deps.onChange?.()
   }
 
+  /** Jev 分诊调用记录（项目目录下 jev-usage.jsonl，TK-485） */
+  private triageEntries(slug: string): ReturnType<typeof readJevUsage> {
+    return readJevUsage(triageUsageFile(this.deps.projectDir(slug)))
+  }
+
+  /** Jev 评测调用记录（不属于任何项目，数据目录下） */
+  private evalEntries(): ReturnType<typeof readJevUsage> {
+    return readJevUsage(evalUsageFile(this.deps.dataDir))
+  }
+
   private async data(only?: readonly string[], opts: { withUnowned?: boolean } = {}): Promise<CostProjectData[]> {
     const out: CostProjectData[] = []
     await this.refresh() // 查询前补一次增量（并发查询共用同一次扫描；非受管文件不再整文件重读，很快）
@@ -232,24 +243,25 @@ export class CostService {
       const idx = this.indexFor(cfg)
       const sessions = new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role, group: roleGroup(s.role) }]))
       if (cfg.setupAssistantSession) sessions.set(cfg.setupAssistantSession, { role: SETUP_ASSISTANT_ROLE, group: 'infra' })
+      sessions.set(JEV_TRIAGE_SESSION, { role: JEV_TRIAGE_ROLE, group: 'infra' })
       out.push({
         slug: cfg.slug,
         name: cfg.name,
-        records: await idx.all(),
+        records: [...(await idx.all()), ...jevEntriesToRecords(await this.triageEntries(cfg.slug))],
         events: await this.deps.events(cfg.slug),
         sessions,
         tasks: new Map((await this.deps.tasks(cfg.slug)).map((t) => [t.id, { title: t.title, status: t.status }]))
       })
     }
-    // 「未归属」（TK-475）：只在「全部项目」视图里出现；已被项目认领的助手会话不重复计入
+    // 「未归属」（TK-475）：只在「全部项目」视图里出现；已被项目认领的助手会话不重复计入；Jev 评测（TK-485）也记在这里
     if (opts.withUnowned && (!only || only.length === 0)) {
       const un = await this.unowned()
-      if (un) {
-        const claimed = await this.claimedSetupSessions()
-        const records = (await un.all()).filter((r) => !claimed.has(r.n))
-        if (records.length > 0) {
-          out.push({ slug: UNATTRIBUTED_SLUG, name: UNATTRIBUTED_NAME, records, events: [], sessions: new Map([...this.setupNames].map((n) => [n, { role: SETUP_ASSISTANT_ROLE, group: 'infra' as const }])), tasks: new Map() })
-        }
+      const claimed = await this.claimedSetupSessions()
+      const records = [...(un ? (await un.all()).filter((r) => !claimed.has(r.n)) : []), ...jevEntriesToRecords(await this.evalEntries())]
+      if (records.length > 0) {
+        const sessions = new Map<string, { role: string; group: 'infra' | 'worker' }>([...this.setupNames].map((n) => [n, { role: SETUP_ASSISTANT_ROLE, group: 'infra' as const }]))
+        sessions.set(JEV_EVAL_SESSION, { role: JEV_EVAL_ROLE, group: 'infra' })
+        out.push({ slug: UNATTRIBUTED_SLUG, name: UNATTRIBUTED_NAME, records, events: [], sessions, tasks: new Map() })
       }
     }
     return out
@@ -264,7 +276,7 @@ export class CostService {
   }
 
   async timeline(q: CostTimelineQuery): Promise<CostTimeline> {
-    return costTimeline(await this.data(q.project ? [q.project] : undefined), q, this.deps.prices?.())
+    return costTimeline(await this.data(q.project ? [q.project] : undefined, { withUnowned: true }), q, this.deps.prices?.())
   }
 
   /** 实时曲线（10 分钟桶）：从各项目的 minutes.jsonl 聚合，等效金额按当前价格表折算。 */
@@ -274,7 +286,13 @@ export class CostService {
     for (const cfg of await this.deps.listProjects()) {
       if (q.projects && q.projects.length > 0 && !q.projects.includes(cfg.slug)) continue
       const idx = this.indexFor(cfg)
-      projects.push({ slug: cfg.slug, name: cfg.name, rows: await idx.minuteRows(), sessions: new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role }])) })
+      const sessions = new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role }]))
+      sessions.set(JEV_TRIAGE_SESSION, { role: JEV_TRIAGE_ROLE })
+      projects.push({ slug: cfg.slug, name: cfg.name, rows: [...(await idx.minuteRows()), ...jevMinuteRows(await this.triageEntries(cfg.slug))], sessions })
+    }
+    if (!q.projects || q.projects.length === 0) {
+      const evalRows = jevMinuteRows(await this.evalEntries())
+      if (evalRows.length > 0) projects.push({ slug: UNATTRIBUTED_SLUG, name: UNATTRIBUTED_NAME, rows: evalRows, sessions: new Map([[JEV_EVAL_SESSION, { role: JEV_EVAL_ROLE }]]) })
     }
     return costRealtime(projects, q, this.deps.prices?.(), (this.deps.now ?? Date.now)())
   }

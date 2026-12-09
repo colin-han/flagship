@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { sessionLabel, workerRef } from '@shared/workerIdentity'
-import { PROVIDER_LABEL, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
+import { JEV_EVAL_ROLE, JEV_TRIAGE_ROLE, PROVIDER_LABEL, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
 import {
   CATEGORY_LABEL,
   chartModel,
@@ -175,7 +175,7 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
           </div>
           {Object.keys(t.providers).length > 1 || t.providers.glm ? (
             <div className="cost-token-parts" data-testid="cost-providers">
-              {(['claude', 'glm', 'other'] as const).map((p) => {
+              {(['claude', 'glm', 'jev', 'other'] as const).map((p) => {
                 const text = providerCostText(t, p)
                 return text ? (
                   <span key={p}>
@@ -247,6 +247,7 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
 /** agent 行名称：带编号的会话显示 `W-n（显示名）`，其余保持会话名。 */
 function agentLabel(cfg: ProjectConfig | undefined, a: CostAgentRow): string {
   const sc = cfg?.sessions.find((x) => x.role === a.role)
+  if (a.role === JEV_TRIAGE_ROLE || a.role === JEV_EVAL_ROLE) return a.role // Jev 没有会话名，直接显示角色（TK-485）
   return sc && sc.workerId !== undefined ? sessionLabel(sc) : a.session
 }
 

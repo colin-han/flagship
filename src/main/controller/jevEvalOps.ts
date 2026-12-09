@@ -8,7 +8,8 @@ import { computeMatrix } from '../experiments/evalMatrix'
 import { createHaikuRouter } from '../experiments/haikuRouter'
 import { runMatrix } from '../experiments/jevEval'
 import { matrixSummaryText, renderMatrixReport, type MatrixReportMeta } from '../experiments/jevMatrixReport'
-import { createJevClient, type JevFetch, type RosterEntry, type Router } from '../experiments/jevRouter'
+import { appendJevUsage, evalUsageFile, withUsageRecording } from '../cost/jevUsage'
+import { createJevClient, JEV_MODEL, type JevFetch, type RosterEntry, type Router } from '../experiments/jevRouter'
 import { buildSamples, capSamples } from '../experiments/jevSamples'
 import { cleanEnv } from '../session/modelProvider'
 import { defaultExec } from '../session/claudeCli'
@@ -69,7 +70,20 @@ export class JevEvalOps {
       for (const m of models) {
         if (m === 'jev') {
           const fetchFn: JevFetch = this.h.deps.jevFetch ?? ((url, init) => fetch(url, init))
-          routers.push({ router: createJevClient({ fetch: fetchFn, apiKey: () => key, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }), label: JEV_EVAL_MODEL_LABEL.jev })
+          const client = createJevClient({ fetch: fetchFn, apiKey: () => key, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) })
+          const router = withUsageRecording(client, (u) =>
+            appendJevUsage(evalUsageFile(this.h.deps.paths.dataDir), {
+              t: new Date().toISOString(),
+              slug,
+              purpose: 'eval',
+              model: JEV_MODEL,
+              inputTokens: u.inputTokens,
+              costUsd: u.costUsd ?? 0,
+              result: u.ok ? 'ok' : 'error',
+              ...(u.reason ? { reason: u.reason } : {})
+            })
+          )
+          routers.push({ router, label: JEV_EVAL_MODEL_LABEL.jev })
         } else {
           // Haiku：本机 claude -p，沿用现有登录；在空临时目录里跑，避免读到项目配置
           scratch = await mkdtemp(join(tmpdir(), 'flagship-haiku-eval-'))
