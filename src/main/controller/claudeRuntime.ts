@@ -1,7 +1,9 @@
+import { spawn as spawnChild } from 'node:child_process'
 import { homedir } from 'node:os'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from '../session/claudeCli'
 import { cleanEnv } from '../session/modelProvider'
 import type { PtyProcess } from '../session/ptyHub'
+import type { ChatProcess } from '../project/setupAssistant'
 import { recordExec } from '../execStats'
 import { AgentsPoller, DEFAULT_AGENTS_POLL, type AgentsFeed } from '../session/agentsPoller'
 import type { ProjectContext } from './types'
@@ -83,10 +85,46 @@ export class ClaudeRuntimeService {
     return this.h.deps.spawnPty(this.claudeBinary(), [], { cwd, cols, rows, env })
   }
 
-  /** 建项目助手（TK-472）：在仓库里拉起交互式 claude（参数见 setupAssistantArgs），环境同「去信任」终端。 */
-  spawnSetup(cwd: string, args: string[], cols: number, rows: number): PtyProcess {
-    const env = { ...cleanEnv(this.h.baseEnv), ...this.h.sessionEnv, TERM: 'xterm-256color' }
-    recordExec('pty:setup')
-    return this.h.deps.spawnPty(this.claudeBinary(), args, { cwd, cols, rows, env })
+  /** 建项目助手（TK-478）：在仓库里拉起 stream-json 多轮会话（参数见 setupAssistantArgs），环境同「去信任」终端；stdin / stdout 走管道。 */
+  spawnSetup(cwd: string, args: string[]): ChatProcess {
+    const env = { ...cleanEnv(this.h.baseEnv), ...this.h.sessionEnv }
+    recordExec('proc:setup')
+    const child = spawnChild(this.claudeBinary(), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    // 写入已退出进程的 stdin 会报 EPIPE：吞掉，由 exit 事件统一处理
+    child.stdin.on('error', () => undefined)
+    // 拉起失败（如 claude 不存在）只有 error 没有 exit：当作退出，原因写进 stderr 供界面显示
+    const stderrCbs: Array<(c: string) => void> = []
+    const exitCbs: Array<(code: number | null) => void> = []
+    let done: { code: number | null } | undefined
+    const exited = (code: number | null): void => {
+      if (done) return
+      done = { code }
+      for (const cb of exitCbs.splice(0)) cb(code)
+    }
+    child.on('error', (e) => {
+      for (const cb of stderrCbs) cb(`无法启动 claude：${e.message}\n`)
+      exited(null)
+    })
+    child.on('exit', (code) => exited(code))
+    child.stderr.on('data', (c: string) => {
+      for (const cb of stderrCbs) cb(c)
+    })
+    return {
+      write: (data) => {
+        if (!done) child.stdin.write(data)
+      },
+      onStdout: (cb) => void child.stdout.on('data', (c: string) => cb(c)),
+      onStderr: (cb) => void stderrCbs.push(cb),
+      onExit: (cb) => {
+        if (done) cb(done.code)
+        else exitCbs.push(cb)
+      },
+      kill: (signal) => {
+        child.stdin.end()
+        child.kill(signal)
+      }
+    }
   }
 }

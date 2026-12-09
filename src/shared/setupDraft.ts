@@ -1,4 +1,5 @@
 import type { Priority } from './types'
+import type { ChatState } from './setupChat'
 import { isTaskLevel, type TaskLevel } from './dispatchRules'
 
 /**
@@ -14,6 +15,8 @@ export interface SetupDraftSettings {
   mainBranch: string
   /** 项目目标（一两句话，写进项目配置） */
   goal: string
+  /** 项目标识（选填；空 = 按名称 / 仓库目录名自动生成，TK-478） */
+  slug?: string
 }
 
 export interface DraftDiscussion {
@@ -161,10 +164,12 @@ export interface SetupAssistantStartResult {
   /** 助手会话名（claude -n），创建项目时记进 ProjectConfig.setupAssistantSession 供成本归属（TK-475） */
   sessionName: string
   draft: SetupDraft
+  /** 聊天记录（开场时 app 代发的指令不显示） */
+  chat: ChatState
 }
 
-/** 助手结束的原因：exited = 进程自己退出（草案保留）；closed = 用户取消；created = 项目已创建 */
-export type SetupAssistantEndReason = 'exited' | 'closed' | 'created'
+/** 助手结束的原因：closed = 用户取消；created = 项目已创建（进程意外退出不算结束，见聊天事件 exited） */
+export type SetupAssistantEndReason = 'closed' | 'created'
 
 /** 预览给助手看的摘要（MCP 工具返回值）。 */
 export function draftSummary(d: SetupDraft): string {

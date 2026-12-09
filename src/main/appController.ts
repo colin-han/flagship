@@ -475,15 +475,15 @@ export class AppController {
     })
     const dataDir = this.deps.paths.dataDir
     this.setupAssistants = new SetupAssistantService({
-      prepare: (id, token, name) =>
-        prepareSetupFiles(setupDir(dataDir, id), { port: this.deps.paths.mcpPort, id, token, name, ...(this.deps.settings.defaultModel ? { model: this.deps.settings.defaultModel } : {}) }),
-      spawn: (cwd, args, cols, rows) => this.claudeRuntime.spawnSetup(cwd, args, cols, rows),
+      prepare: (id, token) => prepareSetupFiles(setupDir(dataDir, id), { port: this.deps.paths.mcpPort, id, token }),
+      model: () => this.deps.settings.defaultModel || undefined,
+      spawn: (cwd, args) => this.claudeRuntime.spawnSetup(cwd, args),
       removeFiles: (id) => rm(setupDir(dataDir, id), { recursive: true, force: true }),
       sessionName: (id) => (this.deps.paths.isDev ? `flagship-dev-${id}` : `flagship-${id}`),
-      onData: (windowId, id, chunk) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantData, id, chunk),
+      onChat: (windowId, id, ev) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantChat, id, ev),
       onEnd: (windowId, id, reason) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantEnd, id, reason),
       onDraft: (windowId, id, draft) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantDraft, id, draft),
-      // 成本归属（TK-475）：登记助手会话名与仓库，建成项目时计入新项目，否则计入「未归属」
+      create: (windowId, id, opts) => this.lifecycle.createFromSetup(windowId, id, opts),
       onStarted: (sessionName, repoPath) => void this.cost.registerSetupSession({ sessionName, repoPath }).catch((e: unknown) => console.error('[成本] 登记建项目助手会话失败：', e instanceof Error ? e.message : String(e)))
     })
     // 上次异常退出遗留的助手会话文件（含 token）：启动时清掉

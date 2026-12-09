@@ -78,10 +78,12 @@ export interface FlagshipApi {
   trustTerminalResize(id: string, cols: number, rows: number): Promise<void>
   /** 关闭临时终端（结束进程）；结果经 onTrustTerminalEnd 推送 */
   trustTerminalStop(id: string): Promise<void>
-  /** 建项目助手（D-96 / TK-472）：在仓库里拉起临时、只读的 claude，返回会话 id 与初始草案 */
-  setupAssistantStart(repoPath: string, cols: number, rows: number): Promise<import('../setupDraft').SetupAssistantStartResult>
-  setupAssistantWrite(id: string, data: string): Promise<void>
-  setupAssistantResize(id: string, cols: number, rows: number): Promise<void>
+  /** 建项目助手（D-96 / TK-472 / TK-478）：在仓库里拉起临时、只读的 claude 聊天会话，返回会话 id、初始草案与聊天记录 */
+  setupAssistantStart(repoPath: string): Promise<import('../setupDraft').SetupAssistantStartResult>
+  /** 给助手发一条消息（回复经 onSetupAssistantChat 推送） */
+  setupAssistantSend(id: string, text: string): Promise<void>
+  /** 用预览草案创建项目（与助手的 setup_create 同一条路径）；成功后经 onProjectChanged 切到新项目 */
+  setupAssistantCreate(id: string, opts?: { createMainBranchFrom?: string }): Promise<CreateProjectResult>
   /** 用户在预览里修改草案，返回新草案；不合法时抛错 */
   setupAssistantApply(id: string, op: import('../setupDraft').DraftOp): Promise<import('../setupDraft').SetupDraft>
   /** 取消：结束助手、丢弃草案 */
@@ -422,7 +424,7 @@ export interface FlagshipApi {
   onTrustTerminalData(cb: (id: string, chunk: string) => void): Unsubscribe
   /** 临时终端结束（检测到信任 / 进程退出 / 用户关闭），进程已清理 */
   onTrustTerminalEnd(cb: (id: string, end: import('../types').TrustTerminalEnd) => void): Unsubscribe
-  onSetupAssistantData(cb: (id: string, chunk: string) => void): Unsubscribe
+  onSetupAssistantChat(cb: (id: string, ev: import('../setupChat').ChatEvent) => void): Unsubscribe
   onSetupAssistantEnd(cb: (id: string, reason: import('../setupDraft').SetupAssistantEndReason) => void): Unsubscribe
   onSetupAssistantDraft(cb: (id: string, draft: import('../setupDraft').SetupDraft) => void): Unsubscribe
   onBoardChanged(cb: () => void): Unsubscribe

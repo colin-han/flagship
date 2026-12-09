@@ -171,7 +171,7 @@ const dim = z.number().int().min(1).max(1000)
 const trustTerminalId = z.string().regex(/^trust-\d{1,9}$/, '临时终端编号不合法')
 const draftText = z.string().max(MAX_TEXT)
 const draftOp = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('settings'), patch: z.object({ name: z.string().max(200).optional(), mainBranch: z.string().max(200).optional(), goal: draftText.optional() }).strict() }).strict(),
+  z.object({ op: z.literal('settings'), patch: z.object({ name: z.string().max(200).optional(), mainBranch: z.string().max(200).optional(), goal: draftText.optional(), slug: z.string().max(40).optional() }).strict() }).strict(),
   z.object({ op: z.literal('requirement'), text: draftText }).strict(),
   z.object({ op: z.literal('discussion'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText }).strict(),
   z.object({ op: z.literal('task'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText, priority: z.enum(['P0', 'P1', 'P2']).optional(), level: z.number().int().optional() }).strict(),
@@ -221,13 +221,12 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.trustTerminals.resize(e.sender.id, parse(trustTerminalId, id, 'id'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
   )
   handle(IPC.trustTerminalStop, (e, id: unknown) => c.trustTerminals.stop(e.sender.id, parse(trustTerminalId, id, 'id')))
-  handle(IPC.setupAssistantStart, (e, p: unknown, cols: unknown, rows: unknown) =>
-    c.setupAssistants.start(e.sender.id, parse(absPath, p, 'repoPath'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
-  )
-  handle(IPC.setupAssistantWrite, (e, id: unknown, d: unknown) => c.setupAssistants.write(e.sender.id, parse(setupAssistantId, id, 'id'), parse(ptyData, d, 'data')))
-  handle(IPC.setupAssistantResize, (e, id: unknown, cols: unknown, rows: unknown) =>
-    c.setupAssistants.resize(e.sender.id, parse(setupAssistantId, id, 'id'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
-  )
+  handle(IPC.setupAssistantStart, (e, p: unknown) => c.setupAssistants.start(e.sender.id, parse(absPath, p, 'repoPath')))
+  handle(IPC.setupAssistantSend, (e, id: unknown, text: unknown) => c.setupAssistants.send(e.sender.id, parse(setupAssistantId, id, 'id'), parse(ptyData, text, 'text')))
+  handle(IPC.setupAssistantCreate, (e, id: unknown, opts: unknown) => {
+    const o = parse(createProjectOpts, opts ?? undefined, 'opts')
+    return c.setupAssistants.create(e.sender.id, parse(setupAssistantId, id, 'id'), o?.createMainBranchFrom ? { createMainBranchFrom: o.createMainBranchFrom } : {})
+  })
   handle(IPC.setupAssistantApply, (e, id: unknown, op: unknown) => c.setupAssistants.apply(e.sender.id, parse(setupAssistantId, id, 'id'), parse(draftOp, op, 'op')))
   handle(IPC.setupAssistantStop, (e, id: unknown) => c.setupAssistants.stop(e.sender.id, parse(setupAssistantId, id, 'id')))
   handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
