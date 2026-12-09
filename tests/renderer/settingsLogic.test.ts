@@ -31,7 +31,7 @@ const view = (settings: SettingsView['settings'] = {}): SettingsView => ({
     releaseBranch: 'main',
     taskReviewIntervalMin: 30,
     gitAutoFetchMin: 0,
-    watchdog: { enabled: true, intervalSec: 60, stuckBusyMin: 20, stuckSilentMin: 10, offlineMin: 2, dirtyMin: 10, dedupeMin: 30, mcpFailures: 2, taskOwnerOfflineMin: 10, taskMultiInProgress: 2, taskReviewStaleMin: 30, taskReviewMergedMin: 15, discussionAnsweredMin: 30, mergeStaleMin: 30, longRunMin: 15, overloadFactor: 2, overloadMin: 10 },
+    watchdog: { enabled: true, intervalSec: 60, stuckBusyMin: 20, stuckSilentMin: 10, offlineMin: 2, dirtyMin: 10, dedupeMin: 30, mcpFailures: 2, taskOwnerOfflineMin: 10, taskMultiInProgress: 2, taskReviewStaleMin: 30, taskReviewMergedMin: 15, discussionAnsweredMin: 30, discussionNeedsUserMin: 10080, mergeStaleMin: 30, longRunMin: 15, overloadFactor: 2, overloadMin: 10 },
     terminal: { fontSize: 14, lineHeight: 1.35 },
     defaultModel: 'sonnet'
   },
@@ -149,6 +149,32 @@ describe('会话中禁用的插件（TK-143）', () => {
     expect(formOf(custom).disabledPlugins).toBe('foo@bar')
     expect(buildPatch(custom, { ...formOf(custom), disabledPlugins: 'cc-plugin-you-should-know@builtin' }).patch).toEqual({ disabledSessionPlugins: null })
     expect(buildPatch(v, { ...formOf(v), disabledPlugins: 'bad' }).errors['disabledPlugins']).toContain('name@marketplace')
+  })
+})
+
+describe('主入口显示方式（D-99）', () => {
+  it('默认时间线；改成对话分组写入补丁，改回写 null', () => {
+    const v = view({})
+    expect(formOf(v)).toMatchObject({ mainEntryView: 'timeline' })
+    expect(buildPatch(v, { ...formOf(v), mainEntryView: 'grouped' }).patch).toEqual({ mainEntryView: 'grouped' })
+    const g = view({ mainEntryView: 'grouped' })
+    expect(formOf(g)).toMatchObject({ mainEntryView: 'grouped' })
+    expect(buildPatch(g, { ...formOf(g), mainEntryView: 'timeline' }).patch).toEqual({ mainEntryView: null })
+    expect(buildPatch(g, formOf(g)).patch).toEqual({})
+  })
+})
+
+describe('triage 路由（TK-467）', () => {
+  it('默认 haiku；改成 jev 写入补丁，改回 haiku 写 null；阈值留空 = 默认，填写后写入，越界报错', () => {
+    const v = view({})
+    expect(formOf(v)).toMatchObject({ triageRouter: 'haiku', jevConfidence: '' })
+    expect(buildPatch(v, { ...formOf(v), triageRouter: 'jev' }).patch).toEqual({ triageRouter: 'jev' })
+    expect(buildPatch(v, { ...formOf(v), jevConfidence: '0.9' }).patch).toEqual({ jevConfidence: 0.9 })
+    expect(buildPatch(v, { ...formOf(v), jevConfidence: '0.2' }).errors['jevConfidence']).toContain('0.5')
+    const jev = view({ triageRouter: 'jev', jevConfidence: 0.9 })
+    expect(formOf(jev)).toMatchObject({ triageRouter: 'jev', jevConfidence: '0.9' })
+    expect(buildPatch(jev, { ...formOf(jev), triageRouter: 'haiku', jevConfidence: '' }).patch).toEqual({ triageRouter: null, jevConfidence: null })
+    expect(buildPatch(jev, formOf(jev)).patch).toEqual({})
   })
 })
 

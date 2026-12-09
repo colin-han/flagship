@@ -87,6 +87,8 @@ export interface ProjectConfig {
   artifactDir?: string
   /** 下一个 worker 编号（D-56，TK-290）：只增不减，删除 worker 后不复用；存在即表示已完成编号迁移 */
   nextWorkerId?: number
+  /** 建项目助手（D-96 / TK-472）的临时会话名：项目由助手创建时记录，供成本归属（TK-475）把助手会话的费用计入本项目 */
+  setupAssistantSession?: string
   sessions: SessionConfig[]
 }
 /** 自定义 Model Provider（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */
@@ -101,8 +103,11 @@ export interface ModelProvider {
   clear: string[]
 }
 
-/** needs-user 等待回答 / answered 已回答（用户回复后自动进入，待 agent 确认）/ discussing 讨论中 / settled 已定论 */
-export type DiscussionStatus = 'needs-user' | 'answered' | 'discussing' | 'settled'
+/**
+ * needs-user 等待回答 / answered 已回答（用户回复后自动进入，待 agent 确认）/ discussing 讨论中 / settled 已定论（有结论）/
+ * closed 已关闭（作废：不再讨论、没有结论，必须写原因；D-95，TK-469）
+ */
+export type DiscussionStatus = 'needs-user' | 'answered' | 'discussing' | 'settled' | 'closed'
 export interface Discussion {
   id: string
   title: string
@@ -118,6 +123,8 @@ export interface Discussion {
   topicFormat?: 'md' | 'html'
   /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
   pendingQuestions?: number
+  /** 「确认」类标记（D-98）：一次性、一张表单问完、答完不再追问；缺省 = false。类别（文档 / 确认 / 讨论）由绑定文件与它派生；agent 再次提问或用户追加文字时自动变回 false */
+  quick?: boolean
   /** 绑定的仓库文件（D-74）：相对仓库根目录；没有这个字段 = 不入库的普通讨论 */
   repoPath?: string
   /** 当前主题是未入库的草稿（D-74）：定论时由 app 写进文件并提交一次 */
@@ -218,6 +225,8 @@ export interface Task {
   conflicts?: string[]
   /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
   blockedOn?: { discussions?: string[]; reason?: string; /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */ noted?: string[] }
+  /** 关联的讨论（D-95 B，TK-468）：D-n 列表；用户在这些讨论里的回复与定论结论由 app 自动记进进展并通知负责人。挂起等待的讨论（blockedOn.discussions）也算关联 */
+  discussions?: string[]
   /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
   reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */
@@ -388,7 +397,7 @@ export interface FlagshipEvent {
   actor: string
   kind: EventKind
   ref?: string
-  /** routed 事件：被转发的那条 user_input 的 seq（输入 id） */
+  /** routed 事件：被转发的那条 user_input 的 seq（输入 id）；message_to_user / question_to_user / discussion_created / task_created：回应的是哪条用户输入（D-96 M3） */
   inputSeq?: number
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
@@ -557,6 +566,8 @@ export interface WatchdogThresholds {
   taskReviewMergedMin: number
   /** 讨论处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个讨论只提醒一次） */
   discussionAnsweredMin: number
+  /** 讨论停在 needs-user（等用户回答）超过多少分钟，提醒 architect 决定催问还是关闭（每个讨论只提醒一次，TK-469；默认 7 天） */
+  discussionNeedsUserMin: number
   /** reviewer 的合并进行超过多少分钟才提示"合并长时间未完成"（进行中的合并本身是中性信息） */
   mergeStaleMin: number
   /** 会话的子孙进程运行超过多少分钟，在左栏显示为长时间运行的命令 */
@@ -600,6 +611,12 @@ export interface AppSettings {
   dispatch?: { maxConcurrent?: number }
   /** 运行模式（TK-365，全局）：决定各档位 worker 可接的任务级别；缺省 = default（H 1–2、M 2–4、L 4–5）；poor = 省成本，efficiency = 效率 */
   runMode?: 'default' | 'poor' | 'efficiency'
+  /** triage 路由（TK-467，全局）：haiku = triage 会话分诊（缺省，现状）；jev = 先由 Jev 选收件人，低置信 / 出错 / 超时回落给 triage 会话。选 jev 后用户输入原文与看板任务标题会发给第三方服务 TypeSafe */
+  triageRouter?: 'haiku' | 'jev'
+  /** 主入口显示方式（D-99，全局）：timeline = 按时间线（缺省）；grouped = 对话分组（回应紧跟在对应输入下，有新回应时整组移到底部） */
+  mainEntryView?: 'timeline' | 'grouped'
+  /** Jev 直接投递的置信度阈值（0.5–1，缺省 0.8）；低于它回落给 triage 会话 */
+  jevConfidence?: number
   /** 项目归档压缩包目录（D-69，绝对路径）；缺省 = `<数据目录>/archives/` */
   archiveDir?: string
   /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */

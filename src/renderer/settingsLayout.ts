@@ -77,6 +77,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'coserImport', section: 'models', tab: 'provider', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
   { id: 'modelLimits', section: 'models', tab: 'provider', label: 'context 上限与价格', hint: '在各 Model Provider 卡片里按模型编辑，一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },
 
+  { id: 'triageRouter', section: 'sessions', label: 'triage 路由', hint: '用户输入由谁选收件人：Haiku 会话（triage，现状）或 Jev。选 Jev 后，输入原文和看板任务标题会发送给第三方服务 TypeSafe（所有项目）；置信度不够、出错或超时时仍交给 triage 会话；带 @ / 阶段 / 文档 / 讨论 / 任务 / 回复 / skill 标记的输入不调用 Jev。需要在「高级」里配置 Jev API key', fields: ['triageRouter', 'jevConfidence'], keys: ['triageRouter', 'jevConfidence'], words: ['jev', 'haiku', 'typesafe', '分诊', '路由', '置信度', '阈值'] },
   { id: 'autoRestartStaleSessions', section: 'sessions', label: '空闲时自动重启过期会话', hint: '提示词已更新的会话，空闲 ≥ 1 分钟且 2 分钟内没人在其终端键入时自动重启；关闭后保留「需重启」提示与手动重启入口', fields: ['autoRestartStaleSessions'], keys: ['autoRestartStaleSessions'] },
   { id: 'backgroundStatusLine', section: 'sessions', label: '后台会话显示状态栏', hint: '默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到', fields: ['backgroundStatusLine'], keys: ['backgroundStatusLine'], words: ['statusline'] },
   { id: 'disabledPlugins', section: 'advanced', label: '会话禁用的插件', hint: '一行一个 name@marketplace；只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；清空 = 不禁用任何插件', fields: ['disabledPlugins'], keys: ['disabledSessionPlugins'], words: ['plugin'] },
@@ -94,6 +95,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'selfProject', section: 'advanced', label: 'app 自身对应的项目', hint: '自动更新与一键发布以这个项目为准', fields: ['selfProject'], keys: ['selfProject'] },
   { id: 'releaseBranch', section: 'advanced', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
 
+  { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '时间线（默认）：消息按时间顺序排列；对话分组：用户的一条输入和 agent 对它的回应排成一组，回应紧跟在输入下方，有新回应时整组移到底部。没有关联到输入的消息（agent 主动汇报、app 事件）仍按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
   { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
 

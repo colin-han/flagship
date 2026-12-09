@@ -15,6 +15,7 @@ import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
+import { ConclusionCard, DiscussionLinkedTasks, TaskLinkedDiscussions } from './DiscussionLinks'
 import { pendingQuestionCount, questionComments } from '@shared/discussionQuestions'
 import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
@@ -186,10 +187,13 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   useFocusRequest(d.id, replyRef)
   const att = useDetailAttachments(d.id, draft, setDraft, replyRef)
 
-  const changeStatus = async (status: DiscussionStatus): Promise<void> => {
+  // 关闭（作废）必须写原因：选「已关闭」先展开原因输入，确认后才提交（TK-469）
+  const [closing, setClosing] = useState<string | null>(null)
+  const changeStatus = async (status: DiscussionStatus, reason?: string): Promise<void> => {
     setError(null)
     try {
-      await window.flagship.setDiscussionStatus(d.id, status)
+      await window.flagship.setDiscussionStatus(d.id, status, reason)
+      setClosing(null)
       await refreshBoard()
     } catch (e) {
       setError(`修改状态失败：${errMsg(e)}`)
@@ -210,7 +214,9 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     active: s === d.status,
     testId: `discussion-status-${s}`,
     onClick: () => {
-      if (s !== d.status) void changeStatus(s)
+      if (s === d.status) return
+      if (s === 'closed') setClosing('')
+      else void changeStatus(s)
     }
   }))
 
@@ -245,6 +251,20 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
             {metaOpen ? '收起详情 ▴' : '详情 ▾'}
           </button>
         </div>
+        {closing !== null ? (
+          <form className="discussion-close-form" data-testid="discussion-close-form" onSubmit={(e) => { e.preventDefault(); if (closing.trim() !== '') void changeStatus('closed', closing) }}>
+            <input
+              autoFocus
+              value={closing}
+              placeholder="关闭原因（必填）：不再讨论、没有结论"
+              data-testid="discussion-close-reason"
+              onChange={(e) => setClosing(e.target.value)}
+            />
+            <button type="submit" className="btn small" disabled={closing.trim() === ''} data-testid="discussion-close-confirm">确认关闭</button>
+            <button type="button" className="btn small" onClick={() => setClosing(null)}>取消</button>
+          </form>
+        ) : null}
+        {error ? <div className="composer-error">{error}</div> : null}
         {statusMenu ? <PopMenu anchor={statusMenu} items={statusMenuItems} onClose={() => setStatusMenu(null)} /> : null}
         {metaOpen ? (
           <>
@@ -262,6 +282,8 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
       {pinnedTopic ? htmlTopicNode : null}
       <div className="drawer-scroll" ref={scrollRef}>
         {compareOpen && canCompareWithRepo(d) ? <RepoCompare d={d} onClose={() => setCompareOpen(false)} /> : null}
+        <DiscussionLinkedTasks d={d} />
+        <ConclusionCard d={d} />
         <DiscussionLog
           id={d.id}
           body={d.body}
@@ -397,6 +419,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
           </div>
         ) : null}
+        <TaskLinkedDiscussions t={t} />
         {t.status === 'todo' && t.pausedReason ? (
           <div className="task-summary-line" data-testid="task-paused">
             <span className="tag tag-waiting tag-neutral">已暂停</span>

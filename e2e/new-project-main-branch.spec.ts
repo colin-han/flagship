@@ -2,7 +2,7 @@ import { expect, test, type Locator } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, fillNewProjectInWindow, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, fillNewProjectInWindow, launchApp, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -29,6 +29,7 @@ test.afterAll(async () => {
 test('新建项目表单默认只显示名称、仓库路径、主工作分支、目标，高级选项默认折叠', async () => {
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  await ensureManualNewProjectForm(page)
   const form = page.locator('form.new-project')
   // 按字段的精确标签定位（标签文字可能出现在别的字段的提示里，如「由名称自动生成」）
   const field = (label: string): Locator => form.locator(`label:has(> span:text-is("${label}"))`)
@@ -54,6 +55,8 @@ test('高级区有字段报错时自动展开：名称无法生成标识（slug�
   const form = page.locator('form.new-project')
   if (!(await form.isVisible().catch(() => false))) {
     await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  await ensureManualNewProjectForm(page)
+    await ensureManualNewProjectForm(page)
   }
   const advanced = form.getByTestId('new-project-advanced')
   await expect(advanced).not.toHaveAttribute('open', '')
@@ -84,7 +87,7 @@ test('同一仓库用不同的主工作分支各建一个项目', async () => {
   await app.window.locator('.sidebar-footer button', { hasText: '新项目' }).click()
   const form = await formOpened
   await form.waitForLoadState('domcontentloaded')
-  await form.locator('input[placeholder="例如 Flagship"]').waitFor()
+  await ensureManualNewProjectForm(form)
   await form.locator('label', { hasText: '主工作分支' }).locator('input').fill('feature-x')
   await fillNewProjectInWindow(form, { name: 'Upsilon', repoPath: app.env.repoPath })
 

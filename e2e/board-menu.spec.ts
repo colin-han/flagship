@@ -24,6 +24,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
+// 讨论的 updatedAt 用「刚刚」：被 Pin 且最后活动满 24 小时的讨论会折入「收藏」（TK-474），不再显示在置顶区
 test('创建项目并播种讨论与任务', async () => {
   await createProjectViaUi(app.window, { name: 'Lambda', repoPath: app.env.repoPath })
   const root = join(app.env.dataDir, 'projects', 'lambda')
@@ -31,7 +32,7 @@ test('创建项目并播种讨论与任务', async () => {
   mkdirSync(join(root, 'tasks'), { recursive: true })
   writeFileSync(
     join(root, 'discussions', 'D-9-menu-seed.md'),
-    doc({ id: 'D-9', title: '右键菜单播种讨论', status: 'discussing', createdBy: 'lambda-architect', subscribers: ['lambda-architect'], linkedDocs: [], createdAt: '2026-11-24T01:00:00.000Z', updatedAt: '2026-11-24T02:10:00.000Z' }, '方案是否可行？\n\n## 讨论记录\n\n### 2026-11-24 10:10 · user\n\n我觉得可行。')
+    doc({ id: 'D-9', title: '右键菜单播种讨论', status: 'discussing', createdBy: 'lambda-architect', subscribers: ['lambda-architect'], linkedDocs: [], createdAt: '2026-11-24T01:00:00.000Z', updatedAt: new Date(Date.now() - 5 * 60_000).toISOString() }, '方案是否可行？\n\n## 讨论记录\n\n### 2026-11-24 10:10 · user\n\n我觉得可行。')
   )
   writeFileSync(
     join(root, 'tasks', 'TK-7-blocked-seed.md'),

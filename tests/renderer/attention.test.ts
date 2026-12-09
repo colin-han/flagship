@@ -61,7 +61,7 @@ describe('sortDiscussions', () => {
   it('已回答不算需要用户关注；文案', () => {
     expect(isAttention(disc('D-1', 'answered', '2026-01-01T00:00:00Z'))).toBe(false)
     expect(isAttention(disc('D-2', 'needs-user', '2026-01-01T00:00:00Z'))).toBe(true)
-    expect(DISCUSSION_STATUS_LABEL).toEqual({ 'needs-user': '等待回答', answered: '已回答', discussing: '讨论中', settled: '已定论' })
+    expect(DISCUSSION_STATUS_LABEL).toEqual({ 'needs-user': '等待回答', answered: '已回答', discussing: '讨论中', settled: '已定论', closed: '已关闭' })
   })
 
   it('does not mutate the input', () => {

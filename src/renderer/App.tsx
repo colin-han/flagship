@@ -8,7 +8,7 @@ import { MainEntry } from './components/MainEntry'
 import { TerminalView } from './components/TerminalView'
 import { RightPanel } from './components/RightPanel'
 import { DetailDrawer } from './components/DetailDrawer'
-import { NewProjectForm } from './components/NewProjectForm'
+import { NewProject } from './components/NewProject'
 import { ProjectSettings } from './components/ProjectSettings'
 import { SettingsPanel } from './components/SettingsPanel'
 import { LoadingScreen } from './components/LoadingScreen'
@@ -63,7 +63,7 @@ function Center(): React.JSX.Element {
   const background = projects.filter((p) => backgroundProjects.includes(p.slug))
 
   if (settingsOpen) return <SettingsPanel />
-  if (newProjectOpen) return <NewProjectForm />
+  if (newProjectOpen) return <NewProject />
   if (projectSettingsOpen && currentSlug !== null) return <ProjectSettings />
   if (currentSlug === null) {
     return (

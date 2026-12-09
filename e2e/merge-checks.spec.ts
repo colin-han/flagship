@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -35,6 +35,7 @@ const reviewerPrompt = (): string => readFileSync(join(app.env.dataDir, 'project
 test('新建项目：填写合并前检查（含一个分档）后创建，写入配置与 reviewer 提示词', async () => {
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  await ensureManualNewProjectForm(page)
   const form = page.locator('form.new-project')
   await openNewProjectAdvanced(form)
   const step = form.locator('[data-testid="new-project-merge-checks"]')

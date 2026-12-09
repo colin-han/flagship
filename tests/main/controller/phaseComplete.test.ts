@@ -47,6 +47,7 @@ describe('阶段完成检测（TK-182）', () => {
     expect(ds).toHaveLength(1)
     expect(ds[0].title).toContain('P-1 已完成')
     expect(ds[0].status).toBe('needs-user')
+    expect(ds[0].quick).toBe(true) // app 发起的确认讨论一律是「确认」类（D-98）
     expect(ds[0].subscribers).toContain('p-architect')
     expect((await board.getPhase('P-1')).completionNotifiedAt).toBeDefined()
     await svc.checkPhases()

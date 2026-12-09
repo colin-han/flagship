@@ -3,7 +3,7 @@ import type { Discussion, SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
 import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
-import { dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
+import { discussionNeedsUserStaleMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
 import { SessionInjector } from '../project/taskReview'
 import { WAKE_WAIT_MS, errMsg } from './constants'
 import { quotaWaitText } from '../../shared/quota'
@@ -83,12 +83,20 @@ export class InjectionService {
 
   /** 用户回复了讨论（D-84 q1）：直接投递给订阅者会话（没有可用订阅者回退 architect），不经 triage。返回收件会话名。 */
   notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string): string[] {
+    // 同时把回复记进关联的未收尾任务并通知负责人（D-95 B，TK-468）；失败只记日志
+    ctx.discussionSync?.onUserReply(d, body).catch((e: unknown) => console.error(`[讨论同步] ${d.id} 用户回复同步到任务失败：`, errMsg(e)))
     return dispatchDiscussionReplied({ sessionNames: ctx.sessionNames, deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, body)
   }
 
   /** 讨论停在 answered 超时的提醒：同样直接发给订阅者（回退 architect）。 */
   remindDiscussionAnswered(ctx: ProjectContext, d: Discussion, minutes: number): string[] {
     return dispatchAnsweredReminder({ sessionNames: ctx.sessionNames, deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, minutes)
+  }
+
+  /** needs-user 超 7 天的提醒：只发给 architect（决定催问还是关闭，TK-469）。 */
+  remindDiscussionNeedsUser(ctx: ProjectContext, d: Discussion, days: number): void {
+    const a = ctx.sessionNames['architect']
+    if (a) this.deliver(ctx, a, `discussion-needs-user-stale:${d.id}`, discussionNeedsUserStaleMessage(d, days))
   }
 
   /**

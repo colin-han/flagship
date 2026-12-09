@@ -612,6 +612,33 @@ describe('任务挂起 blocked（TK-159）', () => {
     expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
   })
 
+  it('closed 讨论：必须写原因；等它的任务不自动解除、追加备注并触发通知钩子（TK-469）', async () => {
+    await board.createDiscussion({ title: '议题', body: 'q', needsUser: true, createdBy: 'architect' })
+    await mkB('A')
+    await board.updateTask('TK-1', 'architect', { status: 'blocked', waitFor: { discussions: ['D-1'] } })
+    const closed: Array<{ id: string; reason: string; taskIds: string[] }> = []
+    board.onDiscussionClosed = (i) => Promise.resolve(void closed.push({ id: i.id, reason: i.reason, taskIds: i.taskIds }))
+    await expect(board.replyDiscussion('D-1', 'architect', '  ', 'closed')).rejects.toThrow('原因')
+    await expect(board.setDiscussionStatus('D-1', 'architect', 'closed')).rejects.toThrow('原因')
+    expect((await board.getDiscussion('D-1')).status).toBe('needs-user')
+    await board.replyDiscussion('D-1', 'architect', '方向已变，不再讨论', 'closed')
+    expect((await board.getDiscussion('D-1')).status).toBe('closed')
+    expect(closed).toEqual([{ id: 'D-1', reason: '方向已变，不再讨论', taskIds: ['TK-1'] }])
+    expect(await status('TK-1')).toBe('blocked')
+    expect((await board.getTask('TK-1')).body).toContain('D-1 已关闭（方向已变，不再讨论）')
+    // 已关闭的再次关闭不重复通知
+    await board.replyDiscussion('D-1', 'architect', '补充说明', 'closed')
+    expect(closed).toHaveLength(1)
+  })
+
+  it('closed 可重新打开；用户在已关闭的讨论里回复自动重新打开为 answered', async () => {
+    await board.createDiscussion({ title: '议题', body: 'q', needsUser: false, createdBy: 'architect' })
+    await board.replyDiscussion('D-1', 'architect', '作废', 'closed')
+    expect((await board.replyDiscussion('D-1', 'architect', '其实还要讨论', 'discussing')).status).toBe('discussing')
+    await board.replyDiscussion('D-1', 'architect', '再次作废', 'closed')
+    expect((await board.replyDiscussion('D-1', 'user', '我还有意见')).status).toBe('answered')
+  })
+
   it('挂起关联讨论（无原因）：定论后自动解除', async () => {
     await board.createDiscussion({ title: '议题', body: 'q', needsUser: true, createdBy: 'architect' })
     await mkB('A')

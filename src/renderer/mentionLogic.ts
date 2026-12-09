@@ -82,7 +82,7 @@ export function objectCandidates(o: MentionObjects): MentionCandidate[] {
   const out: MentionCandidate[] = []
   const byNum = <T extends { id: string }>(a: T, b: T): number => num(b.id) - num(a.id)
   const ds = [...(o.discussions ?? [])].sort(byNum)
-  for (const d of [...ds.filter((x) => x.status !== 'settled'), ...ds.filter((x) => x.status === 'settled')]) {
+  for (const d of [...ds.filter((x) => x.status !== 'settled' && x.status !== 'closed'), ...ds.filter((x) => x.status === 'settled' || x.status === 'closed')]) {
     out.push({ kind: 'discussion', role: d.id, name: d.id, status: 'offline', title: d.title, display: d.title, ref: d.id, summary: DISCUSSION_STATUS_LABEL[d.status] })
   }
   const ts = [...(o.tasks ?? [])].sort(byNum)

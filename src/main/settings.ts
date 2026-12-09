@@ -6,6 +6,8 @@ import { PLUGIN_ID_RE } from '../shared/sessionPlugins'
 import { sanitizeEnvNameList } from '../shared/envNames'
 import { normalizeRecentCustomModels } from '../shared/modelName'
 import { isRunMode } from '../shared/dispatchRules'
+import { isMainEntryView } from '../shared/conversationGroups'
+import { isJevConfidence, isTriageRouter, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE } from '../shared/triageRouter'
 import { normalizeModelProfiles } from '../shared/modelProfiles'
 import { normalizeSmartProfiles } from '../shared/smartProfiles'
 import { validateCustomProfile } from './session/modelProvider'
@@ -191,7 +193,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -230,6 +232,15 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   }
   if (runMode !== undefined && !isRunMode(runMode)) {
     throw new Error(`${file} 中 runMode 必须是 "default"、"poor" 或 "efficiency"`)
+  }
+  if (triageRouter !== undefined && !isTriageRouter(triageRouter)) {
+    throw new Error(`${file} 中 triageRouter 必须是 "haiku" 或 "jev"`)
+  }
+  if (mainEntryView !== undefined && !isMainEntryView(mainEntryView)) {
+    throw new Error(`${file} 中 mainEntryView 必须是 "timeline" 或 "grouped"`)
+  }
+  if (jevConfidence !== undefined && !isJevConfidence(jevConfidence)) {
+    throw new Error(`${file} 中 jevConfidence 必须是 ${MIN_JEV_CONFIDENCE}–${MAX_JEV_CONFIDENCE} 之间的数`)
   }
   if (preventIdleSleep !== undefined && typeof preventIdleSleep !== 'boolean') {
     throw new Error(`${file} 中 preventIdleSleep 必须是布尔值`)
@@ -282,6 +293,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     terminalAttach: parseTerminalAttach(terminalAttach, file),
     dispatch: parseDispatch(dispatch, file),
     runMode,
+    triageRouter,
+    jevConfidence,
+    mainEntryView,
     archiveDir,
     terminal: parseTerminal(terminal, file),
     modelProviders: parseModelProviders(modelProviders, file),
@@ -432,6 +446,9 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   terminalAttach: 'immediate',
   dispatch: 'immediate',
   runMode: 'immediate',
+  triageRouter: 'immediate',
+  jevConfidence: 'immediate',
+  mainEntryView: 'immediate',
   archiveDir: 'immediate',
   contextWindow: 'sessions',
   costPrices: 'immediate',

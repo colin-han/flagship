@@ -205,6 +205,12 @@ export function parseAnswer(text: string): { form: string; answers: FormAnswers 
   }
 }
 
+/** 用户回复里有没有表单答复之外的文字（D-98）：纯文字回复，或答复后附了「补充：…」。 */
+export function hasExtraText(body: string): boolean {
+  if (parseAnswer(body) === null) return body.trim() !== ''
+  return /\n\n补充：/.test(body)
+}
+
 /** 已被作答的表单位置 → 作答内容（取每个表单的最后一次答复）。entries 是讨论记录（作者 + 正文）。 */
 export function answeredForms(entries: ReadonlyArray<{ author: string; body: string }>): Map<string, FormAnswers> {
   const out = new Map<string, FormAnswers>()

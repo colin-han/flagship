@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -48,6 +48,7 @@ test.afterAll(async () => {
 test('预检列出三项问题并阻止创建；一键补全后通过，补全的文件自动提交', async () => {
   const { window: page } = app
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  await ensureManualNewProjectForm(page)
   await page.locator('input[placeholder="例如 Flagship"]').fill('Messy')
   await page.locator('input[placeholder="/path/to/repo"]').fill(repo)
   await page.locator('label', { hasText: '主工作分支' }).locator('input').fill('develop')

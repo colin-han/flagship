@@ -4,7 +4,8 @@ export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
   'needs-user': '等待回答',
   answered: '已回答',
   discussing: '讨论中',
-  settled: '已定论'
+  settled: '已定论',
+  closed: '已关闭'
 }
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {

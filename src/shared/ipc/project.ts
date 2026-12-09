@@ -60,6 +60,8 @@ export interface ApplyFixesRequest extends PreflightRequest {
 export interface CreateProjectOptions {
   /** 主工作分支不存在且用户已确认时，从该分支创建。 */
   createMainBranchFrom?: string
+  /** 由建项目助手创建（D-96 / TK-472）：用该助手的预览草案写 D-1 与首批讨论 / 任务，成功后结束助手会话 */
+  setupAssistantId?: string
 }
 export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
 

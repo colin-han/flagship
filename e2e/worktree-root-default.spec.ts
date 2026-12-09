@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -34,8 +34,8 @@ test('新建项目表单的 worktree 根目录默认为 ~/.flagship/worktrees/<s
   } else {
     await page.locator('.sidebar-footer button', { hasText: '新项目' }).click()
   }
+  await ensureManualNewProjectForm(page)
   const form = page.locator('form.new-project')
-  await expect(form).toBeVisible()
   await openNewProjectAdvanced(form)
   const slug = form.locator('label', { hasText: '标识（slug）' }).locator('input')
   const root = form.locator('label', { hasText: 'Worktree 根目录' }).locator('input')

@@ -14,14 +14,21 @@ import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, ne
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
-export function NewProjectForm(): React.JSX.Element {
+interface Props {
+  /** 从建项目助手切过来时带上的仓库路径 */
+  initialRepoPath?: string
+  /** 切回建项目助手（TK-472）；缺省时不显示入口 */
+  onUseAssistant?: (repoPath: string) => void
+}
+
+export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props = {}): React.JSX.Element {
   const closeNewProject = useStore((s) => s.closeNewProject)
   const hasProject = useStore((s) => s.currentSlug !== null)
 
   const [form, setForm] = useState<NewProjectFormValues>({
     name: '',
     slug: '',
-    repoPath: '',
+    repoPath: initialRepoPath,
     mainBranch: 'main',
     releaseBranch: '',
     goal: '',
@@ -288,6 +295,11 @@ export function NewProjectForm(): React.JSX.Element {
         <button type="button" className="btn" onClick={closeNewProject} disabled={submitting}>
           {hasProject ? '取消' : '返回'}
         </button>
+        {onUseAssistant && (
+          <button type="button" className="btn link" onClick={() => onUseAssistant(form.repoPath.trim())} disabled={submitting} data-testid="new-project-use-assistant">
+            改用建项目助手
+          </button>
+        )}
         {reason && !submitting && <span className="field-error">{reason}</span>}
       </div>
     </form>

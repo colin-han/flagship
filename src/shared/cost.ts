@@ -1,5 +1,11 @@
 /** 成本统计（TK-72）：主进程与界面共用的类型。金额是"按 API 价格估算"，订阅用户的实际支出不等于此金额。 */
 
+/** 建项目助手会话（D-96 / TK-475）在成本里的角色名；建成了的项目里按它显示，没建成的计入全局「未归属」行。 */
+export const SETUP_ASSISTANT_ROLE = '建项目助手'
+/** 「未归属」行（建项目助手没建成项目留下的费用）在汇总里的占位 slug 与显示名；只在「全部项目」视图里出现。 */
+export const UNATTRIBUTED_SLUG = '__unattributed__'
+export const UNATTRIBUTED_NAME = '未归属'
+
 /** 币种：缺省 USD；智谱国内站按量计费为 CNY（TK-191）。 */
 export type Currency = 'USD' | 'CNY'
 

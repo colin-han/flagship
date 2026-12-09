@@ -2,7 +2,9 @@ import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
+import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
+import { DiscussionTaskSync, discussionConclusion } from '../project/discussionTaskSync'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
@@ -242,6 +244,13 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     board.beforeSettle = (id) => ctx.repoDocs.commitDraft(id)
+    // 讨论被关闭（TK-469）：通知 architect 决定后续（architect 自己关的不必通知自己）
+    board.onDiscussionClosed = async ({ id, reason, actor, taskIds }) => {
+      const a = ctx.sessionNames['architect']
+      if (!a || actor === a) return
+      this.h.wakeSession(ctx, a)
+      this.h.injectorFor(ctx, a).enqueueOnce(`discussion-closed:${id}`, discussionClosedMessage(id, reason, taskIds))
+    }
     ctx.migrateArtifacts = () => migrateArtifacts({ cfg: () => ctx.cfg, dataDir: dir, board, repoDocs: ctx.repoDocs, git: docGit, architect: () => ctx.sessionNames['architect'], now: Date.now, log: (m) => console.log(m) })
     ctx.mergeDefer = new MergeDeferTracker({
       git: docGit.git,
@@ -265,6 +274,19 @@ export class ContextFactory {
       },
       log: (m) => console.log(m)
     })
+    // 讨论 → 任务同步（D-95，TK-468）：用户回复在 InjectionService.notifyDiscussionReplied 里触发，定论走 afterSettle
+    const discussionSync = new DiscussionTaskSync({
+      board,
+      appActor: APP_EVENT_ACTOR,
+      reviewer: () => ctx.sessionNames['reviewer'],
+      wake: (n) => void this.h.wakeSession(ctx, n),
+      enqueue: (n, key, text) => this.h.injectorFor(ctx, n).enqueueOnce(key, text),
+      log: (m) => console.log(m)
+    })
+    ctx.discussionSync = discussionSync
+    board.afterSettle = async (d) => {
+      await discussionSync.onSettled(d, await discussionConclusion(board, d))
+    }
     ctx.stress = new StressService({
       dir,
       board,

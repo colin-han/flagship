@@ -77,6 +77,30 @@ flowchart LR
 - `needs-user` 的判定：讨论里**有未回答的提问评论**，或 agent 显式设为 `needs-user`（无选择题的开放式问题）。
 - 所有提问评论都已回答、用户也已回复后，app 照旧自动改为 `answered`。
 - 其余状态（`discussing` / `settled`）与现在一致。
+- **`closed`（已关闭 / 作废，D-95，TK-469）**：与 `settled`（有结论）区分——不再讨论、没有结论。
+  - 关闭必须写原因：`discussion_reply(id, body=原因, status="closed")`，body 不能为空；界面里在详情「⋯」菜单选「已关闭」后填原因。
+  - 关闭不检查结论，也不提交绑定文件的草稿（草稿留在本机）。任何状态都可以关闭；关闭后传别的 `status` 可重新打开；用户在已关闭的讨论里回复，自动重新打开为 `answered` 并照常投递。
+  - 界面：归入右栏「已归档」组（立即归档，不等 20 分钟），带灰色「已关闭」标签；筛选、搜索、概览、手机端都识别该状态。
+  - 挂起任务：`waitFor.discussions` 里的讨论被关闭**不会**自动解除任务；app 给任务追加备注「D-n 已关闭（原因）」并通知 architect 决定（改条件 / 解除 / 取消）。
+  - needs-user 超时：讨论停在等待回答超过 7 天（设置页「任务与巡检」可调，默认 10080 分钟），app 提醒 architect 一次（催问或关闭）；用户回复后重新计时。
+
+```mermaid
+stateDiagram-v2
+    [*] --> needs_user: 提问
+    [*] --> discussing: 创建
+    needs_user --> answered: 用户回复
+    answered --> discussing
+    answered --> needs_user: 追问
+    answered --> settled: 有结论
+    discussing --> settled
+    settled --> discussing: 重新打开
+    needs_user --> closed: 作废（写原因）
+    answered --> closed
+    discussing --> closed
+    settled --> closed
+    closed --> discussing: 改状态重开
+    closed --> answered: 用户回复自动重开
+```
 
 ### 3.4 用户回复的投递：app 直接发给订阅者，不经 triage（D-84 q1，TK-426）
 
@@ -89,6 +113,43 @@ flowchart LR
 - **skill 请求的注入格式**：用户在主入口输入 `/名字 参数`（skill 请求）时，注入 triage 的整条消息是 `[input #n]（可带 [to: …] 等标记）` + 换行 + 用户原文，`/名字` 在**第二行行首**，不再带 `› ` 前缀（原先正文以 `/` 或 `!` 开头会被加 `› `，导致 triage 识别不出）；整条注入以 `[` 开头，不会被终端当作斜杠命令。triage 按「正文第一行以 `/名字` 开头」识别并转交，转给目标会话时写成 `用户消息：/名字 参数`。没有 `[input #n]` 头的 app 通知（`notice`）仍保留 `› ` 防护。
 
 实现：`src/main/project/discussionNotice.ts`（收件人与文案）、`InjectionService.notifyDiscussionReplied / remindDiscussionAnswered`（`src/main/controller/injection.ts`）。
+
+### 3.5 结论区与讨论 ↔ 任务关联（D-95 A + B，TK-468）
+
+背景见 [discussion-lifecycle.md](discussion-lifecycle.md) §4–§5：决定散落在主题、回复和任务进展里，用户补充靠 architect 手抄，一忘就违背决定。
+
+**结论区（A）**
+
+- 约定主题末尾有一段 `## 结论`（html 主题为 `<h2>结论</h2>`），写清最终决定；到下一个一级 / 二级标题为止，三级及以下标题属于结论内容。
+- agent 用 `discussion_reply(status="settled")` 定论时，app 校验主题里有**非空**的结论段，没有就拒绝（回复也不写入），提示先用 `discussion_update_topic` 写结论。
+  - 只在从别的状态**进入** settled 时校验：已经 settled 的历史讨论不受影响；
+  - 用户在界面上改状态不校验（用户的决定）；
+  - 绑定文件的讨论，结论段是主题的一部分，随文件入库。
+- 讨论详情在主题上方用卡片高亮结论段（md 主题）：已定论显示「✓ 结论」，未定论显示「结论（草拟，尚未定论）」。
+
+**双向关联（B）**
+
+- 任务字段 `discussions: string[]`（D-n 列表）：`task_create` / `task_update` 传入，`task_update` 整体替换、空数组清除；讨论号必须存在（`d-3` 规范化为 `D-3`，去重）；修改自动记进展「关联讨论 A → B」。
+- 挂起等待的讨论（`waitFor.discussions`）自动算作关联。
+- 展示：
+  - 讨论详情「关联任务」：任务号（可点击跳转）、标题、状态、负责人；`discussion_get` 输出「关联任务：…」；
+  - 任务详情「💬 关联讨论」：讨论号（可点击跳转）与状态；`task_get` 输出「关联讨论：…」。
+
+**自动同步**
+
+对所有关联的**未收尾**任务（todo / in_progress / review / rejected / blocked；已合并、已发布、已完成、已取消的不动）：
+
+| 触发 | 进展记录（actor 为 app） |
+|---|---|
+| 用户回复或表单作答（含主入口 @、手机端） | `用户在 D-n 回复：` + 原文（每行缩进成引用，超过 600 字截断并注明「全文见 D-n」） |
+| 讨论进入 settled（agent 定论或用户在界面上定论） | `D-n 已定论，结论：` + 结论段；没有结论段时写「主题里没有「结论」段，详见讨论主题」 |
+
+- 有负责人的任务：app 先唤醒负责人（休眠时），再投递一条短消息（带任务号与讨论号，请它 `task_get` 核对），沿用注入队列（忙碌时排队）。
+- review 中的任务另外提醒 reviewer：合并前核对这条新进展。
+- 同步失败只记日志，不影响回复与定论本身。
+- architect 不再手抄用户补充；用户补充改变了任务范围时，仍要 `task_update` 改任务正文。
+
+实现：`src/shared/discussionLinks.ts`（关联判定、结论段解析、同步文案）、`src/main/project/discussionTaskSync.ts`（同步与通知）、`BoardStore.afterSettle`（定论钩子）、`InjectionService.notifyDiscussionReplied`（回复触发）。
 
 ## 4. 界面
 

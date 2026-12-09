@@ -144,9 +144,10 @@ const sessionPatch = z
   .strict()
   .refine((p) => p.model !== undefined || p.modelProvider !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined || p.displayName !== undefined, '至少修改一项')
 const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40).optional(), reason: z.string().max(500).optional() }).strict()
+const setupAssistantId = z.string().regex(/^setup-[a-z0-9]{1,12}-\d{1,9}$/, '建项目助手编号不合法')
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
-  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional() })
+  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional(), setupAssistantId: setupAssistantId.optional() })
   .strict()
   .optional()
 const name = z.string().min(1).max(200)
@@ -168,8 +169,16 @@ const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
 const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
 const trustTerminalId = z.string().regex(/^trust-\d{1,9}$/, '临时终端编号不合法')
+const draftText = z.string().max(MAX_TEXT)
+const draftOp = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('settings'), patch: z.object({ name: z.string().max(200).optional(), mainBranch: z.string().max(200).optional(), goal: draftText.optional() }).strict() }).strict(),
+  z.object({ op: z.literal('requirement'), text: draftText }).strict(),
+  z.object({ op: z.literal('discussion'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText }).strict(),
+  z.object({ op: z.literal('task'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText, priority: z.enum(['P0', 'P1', 'P2']).optional(), level: z.number().int().optional() }).strict(),
+  z.object({ op: z.literal('remove'), key: z.string().max(20) }).strict()
+])
 const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
-const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
+const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 const sessionAction = z.enum(['start', 'stop', 'restart', 'restart-fresh', 'wake'])
 const afterSeq = z.number().int().min(0).optional()
 
@@ -212,6 +221,15 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.trustTerminals.resize(e.sender.id, parse(trustTerminalId, id, 'id'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
   )
   handle(IPC.trustTerminalStop, (e, id: unknown) => c.trustTerminals.stop(e.sender.id, parse(trustTerminalId, id, 'id')))
+  handle(IPC.setupAssistantStart, (e, p: unknown, cols: unknown, rows: unknown) =>
+    c.setupAssistants.start(e.sender.id, parse(absPath, p, 'repoPath'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
+  )
+  handle(IPC.setupAssistantWrite, (e, id: unknown, d: unknown) => c.setupAssistants.write(e.sender.id, parse(setupAssistantId, id, 'id'), parse(ptyData, d, 'data')))
+  handle(IPC.setupAssistantResize, (e, id: unknown, cols: unknown, rows: unknown) =>
+    c.setupAssistants.resize(e.sender.id, parse(setupAssistantId, id, 'id'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
+  )
+  handle(IPC.setupAssistantApply, (e, id: unknown, op: unknown) => c.setupAssistants.apply(e.sender.id, parse(setupAssistantId, id, 'id'), parse(draftOp, op, 'op')))
+  handle(IPC.setupAssistantStop, (e, id: unknown) => c.setupAssistants.stop(e.sender.id, parse(setupAssistantId, id, 'id')))
   handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
   handle(IPC.switchProject, (e, slug: unknown) => c.switchProject(e.sender.id, slugArg(slug)))
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
@@ -256,8 +274,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.discussionMarkRead, (e, id: unknown) => c.discussionMarkRead(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionMarkUnread, (e, id: unknown) => c.discussionMarkUnread(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.setDiscussionPinned, (e, id: unknown, pinned: unknown) => c.setDiscussionPinned(e.sender.id, parse(discussionId, id, 'id'), parse(z.boolean(), pinned, 'pinned')))
-  handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown) =>
-    c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))
+  handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown, reason: unknown) =>
+    c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'), parse(z.string().max(2000).optional(), reason, 'reason'))
   )
   handle(IPC.addWorker, (e, input: unknown) => c.addWorker(e.sender.id, parse(workerInput, input, 'input')))
   handle(IPC.updateSession, (e, r: unknown, patch: unknown) =>
