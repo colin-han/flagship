@@ -118,14 +118,17 @@ test('非 md 文件预览下输入：新建普通讨论，主题引用文件路�
   await window.screenshot({ path: screenshotPath('488-plain-discussion-created') })
 })
 
-test('主入口时间线：agent 消息里的文件引用可点击打开预览', async () => {
+test('主入口时间线：agent 消息里的文件引用可点击；文件已绑定讨论时直接打开该讨论（TK-489）', async () => {
   const { window } = app
   const m = await callAsArchitect('message_to_user', { markdown: '规格在 `docs/spec.md`，请看。' })
   expect(m.isError, m.text).toBe(false)
   const link = window.getByTestId('timeline').locator('a[data-ref="file:docs/spec.md"]').last()
   await expect(link).toBeVisible({ timeout: 20_000 })
   await window.screenshot({ path: screenshotPath('488-timeline-file-link') })
+  // 上一个用例已把 docs/spec.md 绑定到讨论：点击直接打开讨论，不经过文件预览
   await link.click()
-  await expect(drawer().getByTestId('file-path')).toHaveText('docs/spec.md')
-  await expect(drawer().getByTestId('file-md')).toContainText('渲染后')
+  await expect(drawer().getByTestId('discussion-meta-bar')).toBeVisible()
+  await expect(drawer().locator('.drawer-title')).toContainText(/D-\d+/)
+  await expect(drawer().getByTestId('file-path')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('489-bound-file-opens-discussion') })
 })

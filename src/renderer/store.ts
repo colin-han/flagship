@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { AGENT_NOTIFY_REF_PREFIX } from '@shared/agentControl'
+import { boundDiscussionOf } from '@shared/fileRefs'
 import type { MonitorView } from '@shared/monitor'
 import type { SigningInfo } from '@shared/signing'
 import type { DiscussionReads } from '@shared/discussionReads'
@@ -655,8 +656,10 @@ export const useStore = create<UiState>((set, get) => {
       if (selected !== 'main') recordRecent(terminalRef(selected))
     },
     openDetail(ref) {
-      set((s) => ({ detailRef: ref, detailNav: pushDetailNav(s.detailNav, s.detailRef, ref) }))
-      if (RECENT_REF_RE.test(ref)) recordRecent(ref)
+      // 已绑定讨论的文件（TK-489）：点击文件引用直接打开该讨论详情，不经过文件预览
+      const target = boundDiscussionOf(ref, get().discussions) ?? ref
+      set((s) => ({ detailRef: target, detailNav: pushDetailNav(s.detailNav, s.detailRef, target) }))
+      if (RECENT_REF_RE.test(target)) recordRecent(target)
     },
     // 所有关闭详情面板的路径都走这里：关闭即取消钉住（TK-363），下次打开是浮动的
     closeDetail() {
