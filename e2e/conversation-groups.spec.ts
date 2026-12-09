@@ -96,6 +96,10 @@ test('对话分组：追问某组里的回应，追问与它的回应并入该�
   // 追问与它的回应并入乙组（紧跟「回应乙」），乙组因有新消息移到底部；甲组留在中间
   await expect.poll(order).toEqual(['主动汇报', '问题甲', '回应甲', '回应甲', '问题乙', '回应乙', '追问乙', '回应追问'])
   await expect(window.locator('.event.follow-up')).toHaveCount(1)
-  await window.screenshot({ path: screenshotPath('482-after-followup') })
+  // 分组模式下并入组的追问不再显示引用摘要（原消息就在附近，TK-484）
+  await expect(window.locator('.event.follow-up [data-testid="reply-quote"]')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('484-grouped-followup-no-quote') })
+  // 切回时间线：同一条追问恢复引用摘要
   await setView(null)
+  await expect(window.locator('.event', { hasText: '追问乙：具体是哪天？' }).locator('[data-testid="reply-quote"]')).toHaveCount(1)
 })
