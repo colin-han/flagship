@@ -41,6 +41,7 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
         if (a.includes('MERGE_HEAD')) return { code: 0, stdout: '/repo/.git/MERGE_HEAD\n', stderr: '' }
         if (a === 'branch --show-current') return { code: 0, stdout: `${state.branch}\n`, stderr: '' }
         if (a === 'status --porcelain') return { code: 0, stdout: state.status, stderr: '' }
+        if (a === 'status --porcelain -z --untracked-files=all') return { code: 0, stdout: state.status.split('\n').filter(Boolean).join('\0') + (state.status ? '\0' : ''), stderr: '' }
         return { code: 1, stdout: '', stderr: 'unexpected' }
       },
       now: clock.now,
@@ -118,7 +119,7 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
     s.clock.advance(2000)
     await s.tracker.tick()
     expect(s.architect).toHaveLength(1)
-    expect(s.architect[0].text).toBe(dirtyAlertMessage(['TK-7'], 30, '有未提交改动（1 项）'))
+    expect(s.architect[0].text).toBe(dirtyAlertMessage(['TK-7'], 30, '有未提交改动（1 项）：\n- a.ts（已修改）'))
     await s.tracker.tick()
     expect(s.architect).toHaveLength(1)
     expect(s.reviewer).toEqual([])

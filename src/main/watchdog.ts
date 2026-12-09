@@ -1,4 +1,5 @@
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
+import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
@@ -69,6 +70,8 @@ export interface WatchdogDeps {
   probeMcp: () => Promise<boolean>
   /** reviewer 的集成目录是否有未提交改动（git status --porcelain 非空） */
   gitDirty: (cwd: string) => Promise<boolean>
+  /** 集成目录不干净的明细文字（TK-487：最多 20 项）；缺省只说「有未提交的改动」 */
+  dirtyDetail?: (slug: string, cwd: string) => Promise<string | undefined>
   /** 项目的全部任务（任务状态一致性巡检；缺省则不巡检任务） */
   tasks?: (slug: string) => Promise<Task[]>
   /** 以 actor 身份修改任务状态并追加进展记录（自动修正用） */
@@ -736,11 +739,12 @@ export class Watchdog {
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)
     if (this.awake(since, now) < t.dirtyMin * MIN) return undefined
+    const files = await this.deps.dirtyDetail?.(p.slug, reviewer.cwd).catch(() => undefined)
     return {
       key,
       session: reviewer.name,
-      label: '集成目录不干净',
-      detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）`
+      label: INTEGRATION_DIRTY_LABEL,
+      detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）${files ? `：\n${files}` : ''}`
     }
   }
 

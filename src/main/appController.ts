@@ -12,6 +12,9 @@ import type { ProjectConfig } from '../shared/types'
 import { tokenMatches, type ToolContext } from './mcp/mcpServer'
 
 import { WorktreeSetupService } from './git/worktreeSetup'
+import { IntegrationDirtyOps } from './controller/integrationDirtyOps'
+import { collectDirtyDetail, formatDirtyDetail } from './git/integrationDirty'
+import { realGit } from './artifacts/artifactGit'
 import { configureProfiles } from './session/modelProvider'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub } from './session/ptyHub'
@@ -125,6 +128,8 @@ export class AppController {
   /** 手机远程（TK-267） */
   readonly remoteOps: RemoteOps
   readonly contexts_: ContextFactory
+  /** 集成目录不干净的明细与隔离区（TK-487） */
+  readonly integrationDirty: IntegrationDirtyOps
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
   readonly trustTerminals: TrustTerminalService
@@ -210,6 +215,7 @@ export class AppController {
     // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
     this.remoteOps = new RemoteOps(this)
+    this.integrationDirty = new IntegrationDirtyOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
@@ -354,6 +360,11 @@ export class AppController {
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
+      dirtyDetail: async (slug, cwd) => {
+        const main = this.contexts.get(slug)?.cfg.mainBranch
+        if (!main) return undefined
+        return formatDirtyDetail(await collectDirtyDetail(realGit(() => this.baseEnv), cwd, main))
+      },
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
       discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
       remindAnswered: (slug, d, minutes) => {

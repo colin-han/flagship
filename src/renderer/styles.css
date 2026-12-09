@@ -34,3 +34,4 @@
 @import './styles/28-input-status.css'; /* 主入口输入处理状态行 */
 @import './styles/29-setup-assistant.css'; /* 建项目助手 */
 @import './styles/30-file-preview.css'; /* 文件预览详情 */
+@import './styles/30-quarantine.css'; /* 集成目录隔离区 */

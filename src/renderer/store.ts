@@ -106,6 +106,8 @@ interface UiState {
   disableDialog: string | null
   /** 删除项目对话框（TK-209）：要删除的项目 slug；null 为关闭 */
   deleteDialog: string | null
+  /** 集成目录隔离区对话框（TK-487）：是否打开 */
+  quarantineDialog: boolean
   /** 归档 / 恢复弹窗（D-69，TK-372）：archive = 预检确认并归档，restore = 已归档项目的恢复 */
   archiveDialog: { slug: string; mode: 'archive' | 'restore' } | null
   /** 批量重启进度（左栏显示） */
@@ -201,6 +203,8 @@ interface UiState {
   closeDisableDialog(): void
   openArchiveDialog(slug: string, mode: 'archive' | 'restore'): void
   closeArchiveDialog(): void
+  openQuarantineDialog(): void
+  closeQuarantineDialog(): void
   openDeleteDialog(slug: string): void
   closeDeleteDialog(): void
   /** 关闭项目（TK-209）：停止会话、移出已打开项目；有忙碌会话时主进程弹窗确认 */
@@ -337,6 +341,7 @@ export const useStore = create<UiState>((set, get) => {
     restartDialog: null,
     disableDialog: null,
     deleteDialog: null,
+    quarantineDialog: false,
     archiveDialog: null,
     restartProgress: null,
     restartGate: { gate: IDLE_GATE },
@@ -810,6 +815,12 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeArchiveDialog() {
       set({ archiveDialog: null })
+    },
+    openQuarantineDialog() {
+      set({ quarantineDialog: true })
+    },
+    closeQuarantineDialog() {
+      set({ quarantineDialog: false })
     },
     openDeleteDialog(slug) {
       set({ deleteDialog: slug })
