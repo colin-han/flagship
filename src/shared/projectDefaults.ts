@@ -48,8 +48,8 @@ export function setupSlugOf(name: string, repoPath: string, explicit = ''): stri
 }
 
 /**
- * 用助手草案拼出项目配置：名称 / 主工作分支 / 目标来自草案，其余与手动表单的默认值一致
- * （默认会话、默认 worktree 目录、默认模型 Profile，会话按角色绑定槽位）。
+ * 用助手草案拼出项目配置（TK-481：覆盖手动表单的全部字段）：名称 / 主工作分支 / 目标 / 发布分支 / 图标 / worktree 初始化 / 合并检查来自草案；
+ * worktree 目录与模型 Profile 由调用方按「草案值，没填取默认」解析后传入；默认会话与手动表单一致（会话按角色绑定槽位）。
  */
 export function setupProjectConfig(draft: SetupDraft, opts: { repoPath: string; slug: string; worktreeRoot: string; modelProfile: string }, defaults: readonly SessionConfig[]): ProjectConfig {
   const profile = opts.modelProfile.trim()
@@ -59,7 +59,11 @@ export function setupProjectConfig(draft: SetupDraft, opts: { repoPath: string; 
     repoPath: opts.repoPath.trim(),
     mainBranch: draft.settings.mainBranch.trim(),
     goal: draft.settings.goal,
+    ...(draft.settings.releaseBranch ? { releaseBranch: draft.settings.releaseBranch } : {}),
+    ...(draft.settings.icon ? { icon: draft.settings.icon } : {}),
     worktreeRoot: opts.worktreeRoot,
+    ...(draft.settings.worktreeSetup ? { worktreeSetup: { command: draft.settings.worktreeSetup } } : {}),
+    ...(draft.settings.mergeChecks ? { mergeChecks: draft.settings.mergeChecks } : {}),
     ...(profile ? { modelProfile: profile } : {}),
     sessions: defaults.map((s) => {
       const slot = profile ? defaultSlotOfRole(s.role) : undefined

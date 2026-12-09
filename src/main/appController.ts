@@ -483,6 +483,8 @@ export class AppController {
       onChat: (windowId, id, ev) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantChat, id, ev),
       onEnd: (windowId, id, reason) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantEnd, id, reason),
       onDraft: (windowId, id, draft) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantDraft, id, draft),
+      checkSettings: (patch) => this.lifecycle.setupPatchError(patch),
+      checkRepo: (repoPath) => this.lifecycle.setupRepoCheck(repoPath),
       create: (windowId, id, opts) => this.lifecycle.createFromSetup(windowId, id, opts),
       onStarted: (sessionName, repoPath) => void this.cost.registerSetupSession({ sessionName, repoPath }).catch((e: unknown) => console.error('[成本] 登记建项目助手会话失败：', e instanceof Error ? e.message : String(e)))
     })

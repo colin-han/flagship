@@ -6,7 +6,7 @@
 
 export interface ChatMessage {
   id: string
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'system'
   /** markdown 原文（助手的回复流式追加） */
   text: string
 }
@@ -31,6 +31,8 @@ export type ChatEvent =
   /** 整条文本（没有收到流式文本时的兜底） */
   | { t: 'assistantText'; id: string; text: string }
   | { t: 'status'; text: string | null }
+  /** 系统提示（如「已切换到仓库 …」，TK-481）：显示在聊天里，不是任何一方说的话，也不开始新一轮 */
+  | { t: 'notice'; id: string; text: string }
   /** 本轮结束；error = 本轮失败的说明 */
   | { t: 'turnEnd'; error?: string }
   /** 助手进程退出（再发消息会自动续上会话） */
@@ -62,6 +64,9 @@ export function applyChatEvent(state: ChatState, ev: ChatEvent): ChatState {
     }
     case 'status':
       return { ...state, status: ev.text }
+    case 'notice':
+      messages.push({ id: ev.id, role: 'system', text: ev.text })
+      return { ...state, messages }
     case 'turnEnd':
       return { messages: dropEmptyTail(messages), busy: false, status: null, error: ev.error ?? null }
     case 'exited':

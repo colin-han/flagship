@@ -105,7 +105,7 @@ export class CostService {
   /** 登记一个建项目助手会话（启动时调用）：之后它的费用要么随创建计入新项目，要么计入「未归属」。 */
   async registerSetupSession(rec: SetupSessionRecord): Promise<void> {
     const all = await this.readSetupSessions()
-    if (all.some((r) => r.sessionName === rec.sessionName)) return
+    if (all.some((r) => r.sessionName === rec.sessionName && r.repoPath === rec.repoPath)) return // 同一会话换仓库（TK-481）会登记多条：两个仓库的 transcript 都要统计
     await mkdir(join(this.deps.dataDir, 'cost'), { recursive: true })
     const tmp = `${this.setupFile()}.tmp`
     await writeFile(tmp, JSON.stringify([...all, rec], null, 2), 'utf8')
@@ -152,7 +152,11 @@ export class CostService {
         transcriptDirs: async () => {
           const rec = await this.readSessions(cfg.slug)
           const cwds = new Set([...(this.deps.sessionCwds ?? defaultSessionCwds)(current()), ...Object.values(rec).flatMap((r) => (r.cwd ? [r.cwd] : []))])
-          if (current().setupAssistantSession) cwds.add(current().repoPath) // 建项目助手的 cwd 是所选仓库（TK-475）
+          if (current().setupAssistantSession) {
+            cwds.add(current().repoPath) // 建项目助手的 cwd 是所选仓库（TK-475）
+            // 助手中途换过仓库（TK-481）：换仓库前的 transcript 在旧仓库的目录里
+            for (const r of await this.readSetupSessions()) if (r.sessionName === current().setupAssistantSession) cwds.add(r.repoPath)
+          }
           return [...cwds].map((c) => join(this.projectsDir(), encodeProjectDir(c)))
         },
         isManaged: (n) => current().sessions.some((s) => this.deps.sessionName(cfg.slug, s.role) === n) || n === current().setupAssistantSession,

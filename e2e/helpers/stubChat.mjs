@@ -2,6 +2,8 @@
 // 从 stdin 逐行读用户消息，向 stdout 写与真实 CLI 同形态的事件（system init / stream_event / assistant / result），从不连网。
 // - 开场指令（app 代发）：像真实助手一样经 MCP 调 setup_* 写预览，再回复一段 Markdown；
 // - 消息里含「创建项目」：调 setup_create，把结果说给用户；
+// - 以 `/tool <名字> <JSON 参数>` 开头的消息：照样调用该 setup_* 工具，把返回文字说给用户（e2e 用它模拟助手在对话里改设置 / 换仓库）；
+// - 换仓库后 app 代发的交接消息（含「把仓库目录从」）：回复新进程的 cwd 与交接里的仓库路径，证明新进程在新目录；
 // - 其他消息：回复「收到：…」。
 import { readFileSync } from 'node:fs'
 import process from 'node:process'
@@ -49,7 +51,16 @@ function say(text) {
 }
 
 async function turn(text) {
-  if (text.startsWith('（app 代发）')) {
+  if (text.startsWith('（app 代发）') && text.includes('把仓库目录从')) {
+    say(`已在新仓库重新读取：cwd=${process.cwd()}；交接：${text.split('\n')[0]}`)
+  } else if (text.startsWith('/tool ')) {
+    const [, name, ...rest] = text.split(' ')
+    const id = `msg_stub_${++msgSeq}`
+    stream({ type: 'message_start', message: { id } })
+    const result = await tool(id, name, JSON.parse(rest.join(' ') || '{}'))
+    stream({ type: 'message_stop' })
+    say(`工具 ${name} 返回：\n\n${result.split('\n')[0]}`)
+  } else if (text.startsWith('（app 代发）')) {
     const id = `msg_stub_${++msgSeq}`
     stream({ type: 'message_start', message: { id } })
     await tool(id, 'setup_settings', { name: 'Chat Demo', mainBranch: 'main', goal: '在聊天里建的演示项目' })

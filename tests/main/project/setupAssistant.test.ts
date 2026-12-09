@@ -131,7 +131,7 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
     const r = await h.svc.start(1, '/repo/demo')
     expect(r.id).toMatch(/^setup-[a-z0-9]+-1$/)
     expect(r.sessionName).toBe(`flagship-${r.id}`)
-    expect(r.draft.settings).toEqual({ name: 'demo', mainBranch: '', goal: '' })
+    expect(r.draft.settings).toEqual({ name: 'demo', mainBranch: '', goal: '', repoPath: '/repo/demo' })
     expect(h.spawns[0].cwd).toBe('/repo/demo')
     expect(h.spawns[0].args).toEqual(expect.arrayContaining(['-p', '--input-format', 'stream-json', '-n', r.sessionName]))
     expect(h.procs[0].sent()).toEqual([SETUP_INITIAL_PROMPT])
@@ -177,12 +177,12 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
     const { id } = await h.svc.start(1, '/repo/demo')
     expect(h.svc.resolveMcp(id, 'bad')).toBeUndefined()
     expect(h.svc.resolveMcp('setup-x-9', 'tok')).toBeUndefined()
-    h.svc.resolveMcp(id, 'tok')?.apply({ op: 'task', title: '骨架', body: '' })
+    await h.svc.resolveMcp(id, 'tok')?.apply({ op: 'task', title: '骨架', body: '' })
     expect(h.drafts).toHaveLength(1)
-    const d = h.svc.apply(1, id, { op: 'task', key: 't1', title: '搭骨架', body: 'x', level: 4 })
+    const d = await h.svc.apply(1, id, { op: 'task', key: 't1', title: '搭骨架', body: 'x', level: 4 })
     expect(d.tasks[0]).toMatchObject({ title: '搭骨架', level: 4 })
     expect(h.drafts).toHaveLength(1)
-    expect(() => h.svc.apply(2, id, { op: 'remove', key: 't1' })).toThrow(/已关闭/)
+    await expect(h.svc.apply(2, id, { op: 'remove', key: 't1' })).rejects.toThrow(/已关闭/)
   })
 
   it('setup_create 与按钮走同一条创建路径：成功后结束助手；失败时助手保留、返回原因', async () => {
@@ -211,9 +211,9 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
   it('seedFor：缺主工作分支时拒绝；齐了返回 seed 与会话名', async () => {
     const h = harness()
     const { id, sessionName } = await h.svc.start(1, '/repo/demo')
-    h.svc.apply(1, id, { op: 'task', title: '骨架', body: '' })
+    await h.svc.apply(1, id, { op: 'task', title: '骨架', body: '' })
     expect(() => h.svc.seedFor(1, id)).toThrow(/主工作分支/)
-    h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'develop' } })
+    await h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'develop' } })
     const s = h.svc.seedFor(1, id)
     expect(s).toMatchObject({ sessionName, repoPath: '/repo/demo' })
     expect(s.seed.tasks).toHaveLength(1)
@@ -301,6 +301,105 @@ describe('助手参数与会话文件', () => {
   })
 })
 
+describe('全部设置与换仓库目录（TK-481）', () => {
+  const okRepo = async (): Promise<{ errors: string[]; warnings: string[] }> => ({ errors: [], warnings: [] })
+
+  it('设置：全部字段可部分更新，空串 / null 恢复默认；全局校验失败时草案不变', async () => {
+    const h = harness({ checkSettings: (p) => (p.modelProfile === 'nope' ? '模型 Profile「nope」不存在' : null) })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    const d = await h.svc.apply(1, id, {
+      op: 'settings',
+      patch: { releaseBranch: 'release', worktreeRoot: '/wt/x', worktreeSetup: ' ./boot.sh ', modelProfile: 'p1', icon: { name: 'Rocket', color: '#3b6fd8' }, mergeChecks: { commands: [' yarn test '] } }
+    })
+    expect(d.settings).toMatchObject({ releaseBranch: 'release', worktreeRoot: '/wt/x', worktreeSetup: './boot.sh', modelProfile: 'p1', mergeChecks: { commands: ['yarn test'] } })
+    await expect(h.svc.apply(1, id, { op: 'settings', patch: { modelProfile: 'nope', goal: '不该写入' } })).rejects.toThrow(/nope/)
+    expect(h.svc.get(1, id).settings.goal).toBe('')
+    const cleared = await h.svc.apply(1, id, { op: 'settings', patch: { releaseBranch: '', worktreeRoot: '', icon: null, mergeChecks: null } })
+    expect(cleared.settings).not.toHaveProperty('releaseBranch')
+    expect(cleared.settings).not.toHaveProperty('icon')
+    expect(cleared.settings).not.toHaveProperty('mergeChecks')
+    expect(cleared.settings).not.toHaveProperty('worktreeRoot')
+  })
+
+  it('换仓库成功：旧进程结束、新进程 cwd 正确且不带 --resume、会话名不变、聊天有切换提示、交接消息含草案与用户要求、名称跟随新目录名', async () => {
+    const started: [string, string][] = []
+    const checked: string[] = []
+    const h = harness({
+      checkRepo: async (p) => {
+        checked.push(p)
+        return { errors: [], warnings: ['该仓库已被项目 Demo 使用'] }
+      },
+      onStarted: (n, r) => void started.push([n, r])
+    })
+    const { id, sessionName } = await h.svc.start(1, '/repo/demo')
+    h.procs[0].emit(...reply('m1', '好的', 'sess-old'))
+    await h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'develop', goal: '目标 A' } })
+    await h.svc.apply(1, id, { op: 'task', title: '骨架', body: '' })
+    h.svc.send(1, id, '换到 /repo/other 吧')
+    const d = await h.svc.resolveMcp(id, 'tok')?.apply({ op: 'settings', patch: { repoPath: '/repo/other' } })
+    expect(checked).toEqual(['/repo/other'])
+    expect(h.procs[0].kills).toEqual(['SIGTERM'])
+    expect(h.spawns).toHaveLength(2)
+    expect(h.spawns[1].cwd).toBe('/repo/other')
+    const args = h.spawns[1].args
+    expect(args).not.toContain('--resume')
+    expect(args[args.indexOf('-n') + 1]).toBe(sessionName)
+    expect(started).toEqual([[sessionName, '/repo/demo'], [sessionName, '/repo/other']])
+    expect(d?.settings).toMatchObject({ repoPath: '/repo/other', name: 'other', mainBranch: 'develop', goal: '目标 A' })
+    expect(d?.tasks).toHaveLength(1)
+    const chat = h.svc.chatOf(id)
+    expect(chat?.messages.at(-1)).toMatchObject({ role: 'system', text: expect.stringContaining('已切换到仓库 /repo/other') })
+    expect(chat?.busy).toBe(true) // 新进程在处理交接消息
+    const handoff = h.procs[1].sent()
+    expect(handoff).toHaveLength(1)
+    expect(handoff[0]).toContain('/repo/demo')
+    expect(handoff[0]).toContain('/repo/other')
+    expect(handoff[0]).toContain('用户刚才说：换到 /repo/other 吧')
+    expect(handoff[0]).toContain('已被项目 Demo 使用')
+    expect(handoff[0]).toContain('"goal": "目标 A"')
+    expect(handoff[0]).toContain('骨架')
+    expect(handoff[0]).toContain('主工作分支「develop」')
+    // 之后的消息发给新进程；新进程退出后续上的是新会话
+    h.svc.send(1, id, '继续')
+    expect(h.procs[1].sent().at(-1)).toBe('继续')
+  })
+
+  it('换仓库：用户改过的名称保留，旧自动值的标识清掉重新生成；预览区改路径用同一路径（来源写进交接）', async () => {
+    const h = harness({ checkRepo: okRepo })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    await h.svc.apply(1, id, { op: 'settings', patch: { name: '我的项目', slug: 'my-proj' } })
+    const kept = await h.svc.apply(1, id, { op: 'settings', patch: { repoPath: '/repo/second' } })
+    expect(kept.settings).toMatchObject({ name: '我的项目', slug: 'my-proj', repoPath: '/repo/second' })
+    expect(h.procs[1].sent()[0]).toContain('用户在预览区直接把仓库目录改成了新路径')
+    // 名称、标识都还是旧仓库的自动值：一起跟着新目录名走
+    const h2 = harness({ checkRepo: okRepo })
+    const b = await h2.svc.start(1, '/repo/demo')
+    await h2.svc.apply(1, b.id, { op: 'settings', patch: { slug: 'demo' } })
+    const followed = await h2.svc.apply(1, b.id, { op: 'settings', patch: { repoPath: '/repo/third' } })
+    expect(followed.settings).toMatchObject({ name: 'third', repoPath: '/repo/third' })
+    expect(followed.settings).not.toHaveProperty('slug')
+  })
+
+  it('换仓库：校验不通过不切换（旧进程不动、草案与同一次的其他字段都不变）；格式不合法也不切换', async () => {
+    const h = harness({ checkRepo: async (p) => ({ errors: [`${p} 的 .git 是文件，说明它是 git worktree`], warnings: [] }) })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    await expect(h.svc.apply(1, id, { op: 'settings', patch: { repoPath: '/repo/wt', goal: '不该写入' } })).rejects.toThrow(/不能切换到 \/repo\/wt.*worktree/)
+    expect(h.spawns).toHaveLength(1)
+    expect(h.procs[0].kills).toEqual([])
+    expect(h.svc.get(1, id).settings).toEqual({ name: 'demo', mainBranch: '', goal: '', repoPath: '/repo/demo' })
+    expect(h.svc.chatOf(id)?.messages.some((m) => m.role === 'system')).toBe(false)
+    const h2 = harness({ checkRepo: okRepo })
+    const b = await h2.svc.start(1, '/repo/demo')
+    await expect(h2.svc.apply(1, b.id, { op: 'settings', patch: { repoPath: '/repo/x', slug: 'Bad Slug' } })).rejects.toThrow(/标识/)
+    await expect(h2.svc.apply(1, b.id, { op: 'settings', patch: { repoPath: 'relative/path' } })).rejects.toThrow(/绝对路径/)
+    await expect(h2.svc.apply(1, b.id, { op: 'settings', patch: { repoPath: '  ' } })).rejects.toThrow(/不能为空/)
+    expect(h2.spawns).toHaveLength(1)
+    // 与当前相同的路径：什么都不做
+    await h2.svc.apply(1, b.id, { op: 'settings', patch: { repoPath: '/repo/demo' } })
+    expect(h2.spawns).toHaveLength(1)
+  })
+})
+
 describe('setup_* MCP 工具', () => {
   const freePort = (): Promise<number> =>
     new Promise((resolve, reject) => {
@@ -335,10 +434,22 @@ describe('setup_* MCP 工具', () => {
       const t = await call('setup_task', { title: '骨架', body: 'y', priority: 'P0', level: 4 })
       expect(t.content[0].text).toContain('t1「骨架」P0 L4')
       expect((await call('setup_task', { title: 'z', body: '', level: 7 })).isError).toBe(true)
+      // 全部设置（TK-481）：成功后摘要带出；格式不合法返回错误且不改草案
+      const all = await call('setup_settings', { releaseBranch: 'release', worktreeRoot: '/wt/demo', worktreeSetup: './boot.sh', modelProfile: '', slug: 'demo-x', icon: { name: 'Rocket', color: '#3b6fd8' }, mergeChecks: { commands: ['yarn lint'] } })
+      expect(all.isError).toBeFalsy()
+      expect(all.content[0].text).toMatch(/发布分支：release[\s\S]*worktree 根目录：\/wt\/demo[\s\S]*合并前检查：默认档 1 条命令/)
+      expect(h.svc.get(1, id).settings).toMatchObject({ releaseBranch: 'release', worktreeRoot: '/wt/demo', worktreeSetup: './boot.sh', slug: 'demo-x', mergeChecks: { commands: ['yarn lint'] } })
+      const bad = await call('setup_settings', { slug: 'Bad Slug' })
+      expect(bad.isError).toBe(true)
+      expect(bad.content[0].text).toContain('标识')
+      expect((await call('setup_settings', { mergeChecks: { commands: [] } })).isError).toBe(true)
+      expect((await call('setup_settings', { releaseBranch: '', mergeChecks: null })).isError).toBeFalsy()
+      expect(h.svc.get(1, id).settings.releaseBranch).toBeUndefined()
+      expect(h.svc.get(1, id).settings.mergeChecks).toBeUndefined()
       expect((await call('setup_get', {})).content[0].text).toContain('"requirement": "# 需求"')
       await call('setup_remove', { key: 'd1' })
       expect(h.svc.get(1, id).discussions).toEqual([])
-      expect(h.drafts.length).toBe(5)
+      expect(h.drafts.length).toBe(7)
 
       // setup_create：校验失败 / 分支不存在时返回错误与下一步提示，助手保留
       h.setCreateResult({ ok: false, message: '项目 demo 已存在' })

@@ -47,6 +47,8 @@ export interface PreflightProviderProbe {
 export interface PreflightFacts {
   pathExists: boolean
   isRepo: boolean
+  /** 仓库根的 `.git` 是文件而不是目录（linked worktree / submodule）：「仓库目录」必须直接包含 .git 目录（D-70 / TK-481） */
+  gitIsFile?: boolean
   hasCommits: boolean
   /** 工作区未提交 / 未跟踪的条目数 */
   dirtyCount: number
@@ -69,6 +71,9 @@ export interface PreflightFacts {
 /** 与 createProject 校验共用的措辞（含修复建议）。 */
 export function notRepoMessage(repoPath: string): string {
   return `${repoPath} 不是 git 仓库。建议：在该目录运行 git init 并做一次提交，或改选已有的仓库`
+}
+export function worktreeRepoMessage(repoPath: string): string {
+  return `${repoPath} 的 .git 是文件，说明它是 git worktree（或子模块），不是主仓库。建议：改选主仓库目录（直接包含 .git 目录的那个）`
 }
 /** 初始空提交的提交信息（TK-402）。 */
 export const INITIAL_COMMIT_MESSAGE = 'chore: 初始化仓库'
@@ -150,6 +155,9 @@ export function evaluatePreflight(facts: PreflightFacts, input: PreflightInput):
         : {})
     })
     return [...items, claudeItem(facts)]
+  }
+  if (facts.gitIsFile) {
+    return [...items, { id: 'repo', level: 'error', title: '是 git worktree，不是主仓库', detail: worktreeRepoMessage(input.repoPath) }, claudeItem(facts)]
   }
   items.push({ id: 'repo', level: 'ok', title: 'git 仓库' })
   if (!facts.hasCommits) {

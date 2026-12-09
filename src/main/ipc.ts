@@ -171,7 +171,21 @@ const dim = z.number().int().min(1).max(1000)
 const trustTerminalId = z.string().regex(/^trust-\d{1,9}$/, '临时终端编号不合法')
 const draftText = z.string().max(MAX_TEXT)
 const draftOp = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('settings'), patch: z.object({ name: z.string().max(200).optional(), mainBranch: z.string().max(200).optional(), goal: draftText.optional(), slug: z.string().max(40).optional() }).strict() }).strict(),
+  z.object({ op: z.literal('settings'), patch: z
+    .object({
+      name: z.string().max(200).optional(),
+      mainBranch: z.string().max(200).optional(),
+      goal: draftText.optional(),
+      slug: z.string().max(40).optional(),
+      repoPath: z.string().max(2000).optional(),
+      releaseBranch: z.string().max(200).optional(),
+      icon: projectIconSchema.nullable().optional(),
+      worktreeRoot: z.string().max(2000).optional(),
+      worktreeSetup: z.string().max(1000).optional(),
+      mergeChecks: mergeChecksSchema.nullable().optional(),
+      modelProfile: z.string().max(100).optional()
+    })
+    .strict() }).strict(),
   z.object({ op: z.literal('requirement'), text: draftText }).strict(),
   z.object({ op: z.literal('discussion'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText }).strict(),
   z.object({ op: z.literal('task'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText, priority: z.enum(['P0', 'P1', 'P2']).optional(), level: z.number().int().optional() }).strict(),
