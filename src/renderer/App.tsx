@@ -13,8 +13,6 @@ import { ProjectSettings } from './components/ProjectSettings'
 import { SettingsPanel } from './components/SettingsPanel'
 import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
-import { AppLocationBanner } from './components/AppLocationBanner'
-import { SigningBanner } from './components/SigningBanner'
 import { RestartDialog } from './components/RestartDialog'
 import { DisableWorkerDialog } from './components/DisableWorkerDialog'
 import { NetworkConfirmDialog } from './components/NetworkConfirmDialog'
@@ -24,7 +22,6 @@ import { QuarantineDialog } from './components/QuarantineDialog'
 import { ArchiveDialog } from './components/ArchiveDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
-import { OverloadBanner } from './components/OverloadBanner'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { WelcomeDialog } from './components/WelcomeDialog'
 import { OnboardingCard } from './components/OnboardingCard'
@@ -32,7 +29,6 @@ import { SearchPalette } from './components/SearchPalette'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
 import { KbdHint } from './components/KbdHint'
 import { TitleBar } from './components/TitleBar'
-import { ResourceStatusBar } from './components/ResourceStatusBar'
 import { ResourceConfirmDialog } from './components/ResourceConfirmDialog'
 import { useResources } from './resourceStore'
 
@@ -132,13 +128,10 @@ export function App(): React.JSX.Element {
 
   return (
     <div className="app" data-restart-gate={gateKind} style={themeStyle}>
-      <TitleBar title={titleProject} />
-      <ResourceStatusBar />
+      <TitleBar title={titleProject} scope={newProjectOpen || currentSlug === null ? 'app' : 'project'} />
       <LoadingScreen />
       <ErrorBanner />
       <RestartNotice />
-      <AppLocationBanner />
-      <SigningBanner />
       <RestartDialog />
       <DisableWorkerDialog />
       <DeleteProjectDialog />
@@ -146,7 +139,6 @@ export function App(): React.JSX.Element {
       <ArchiveDialog />
       <LoginPrompt />
       <StrayDialog />
-      <OverloadBanner />
       <ShortcutsDialog />
       <WelcomeDialog />
       <SearchPalette />

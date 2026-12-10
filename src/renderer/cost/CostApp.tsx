@@ -31,6 +31,7 @@ import { CostChart, CostLegend } from './CostCharts'
 import { CostRealtimeView } from './CostRealtimeView'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { TitleBar } from '../components/TitleBar'
+import { useAppStatusFeeds } from '../useAppStatusFeeds'
 import type { ProjectConfig } from '@shared/types'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -435,6 +436,7 @@ function TaskTable({ data, configs, projectNames, agent, setAgent, openTask }: {
 
 /** 成本面板（独立窗口）：筛选、总览曲线、按项目 → agent、按任务。 */
 export function CostApp(): React.JSX.Element {
+  useAppStatusFeeds()
   const [preset, setPreset] = useState<RangePreset>('7d')
   const [custom, setCustom] = useState<{ from?: string; to?: string }>({})
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null)

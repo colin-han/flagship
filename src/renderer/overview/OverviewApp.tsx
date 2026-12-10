@@ -10,6 +10,7 @@ import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
 import { TitleBar } from '../components/TitleBar'
+import { useAppStatusFeeds } from '../useAppStatusFeeds'
 import { assignMasonryColumns, masonryColumnCount } from './masonryLogic'
 
 const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '已关闭' }
@@ -41,6 +42,7 @@ function saveClosedExpanded(expanded: boolean): void {
  * 数据由主进程汇总；状态变化时主进程推送 overviewChanged，这里再取快照（不轮询）。
  */
 export function OverviewApp(): React.JSX.Element {
+  useAppStatusFeeds()
   const [projects, setProjects] = useState<readonly ProjectConfig[]>([])
   const [jumpError, setJumpError] = useState<string | null>(null)
   const jump = useCallback((slug: string, ref: string): void => {

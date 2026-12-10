@@ -15,8 +15,6 @@ import { DISCUSSION_STATUS_LABEL, eventRefTarget, monitorRef } from './labels'
 import { Markdown } from './Markdown'
 import { useFocusRequest } from '../useFocusRequest'
 import { shouldCloseDrawerOnMainFocus } from '../drawerLogic'
-import { ReleaseBanner } from './ReleaseBanner'
-import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { deriveInputStatuses, responsesByInput, type InputStatus } from '@shared/inputStatus'
 import { arrangeConversations, DEFAULT_MAIN_ENTRY_VIEW } from '@shared/conversationGroups'
@@ -928,8 +926,6 @@ export function MainEntry(): React.JSX.Element {
     <AgentRequestsCtx.Provider value={agentRequests}>
     <ReplyCtx.Provider value={replyCtx}>
     <div className="main-entry">
-      <UpdateBanner />
-      <ReleaseBanner />
       <TimelineToolbar ref={searchRef} query={query} onQuery={changeQuery} hits={hits.length} current={hitIdx} onStep={stepSearch} filter={filter} onFilter={setFilter} actors={actors} />
       {unread ? (
         <div className="timeline-unread" data-testid="timeline-unread">
