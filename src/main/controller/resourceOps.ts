@@ -2,6 +2,7 @@ import { IPC_PUSH } from '../../shared/ipc'
 import {
   exclusiveClaim,
   formatHM,
+  LOCAL_COMPUTE,
   isYieldReason,
   WINDOW_END_REASON,
   yieldReason,
@@ -18,7 +19,10 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ResourceOps 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ResourceOpsHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'reportWatchdog' | 'terminals' | 'wakeSession'>
+export type ResourceOpsHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'reportWatchdog' | 'terminals' | 'wakeSession'>
+
+/** 已结束的任务状态：不能再申请独占 */
+const FINISHED = new Set(['merged', 'released', 'done', 'cancelled'])
 
 /** 会话当前一轮仍在运行（忙碌 / 等待确认） */
 const RUNNING = new Set(['busy', 'waiting'])
@@ -63,7 +67,7 @@ export class ResourceOps {
       sharedHolders: () => this.sharedHolders(),
       apply: (e, def) => this.apply(e, def),
       onChange: (snap) => h.deps.host.broadcast(IPC_PUSH.resourceChanged, snap),
-      onPending: (rs) => void this.pendingCard(rs).then((card) => h.deps.host.broadcast(IPC_PUSH.resourcePending, card)),
+      onPending: (rs) => void this.onPending(rs),
       log: (m) => console.log(m)
     })
   }
@@ -91,11 +95,43 @@ export class ResourceOps {
     return { requests, impact }
   }
 
+  /** 新的独占申请：推确认卡给所有窗口，并发系统通知（批准每次都要用户确认，不受免确认授权影响） */
+  private async onPending(rs: ExclusiveRequest[]): Promise<void> {
+    const first = rs[0]
+    if (!first) return
+    this.h.deps.host.broadcast(IPC_PUSH.resourcePending, await this.pendingCard(rs))
+    const ctx = this.h.contexts.get(first.project)
+    this.h.notifier.notify(first.project, {
+      key: `resource:${first.batch}`,
+      title: `${ctx?.cfg.name ?? first.project}：申请独占本机计算资源`,
+      body: `${rs.map((r) => r.task).join('、')}；理由：${first.reason}`,
+      ref: first.batch
+    })
+  }
+
   /** 待确认的申请（新窗口打开时取初值） */
   async pendingCards(): Promise<ResourcePendingCard[]> {
     const byBatch = new Map<string, ExclusiveRequest[]>()
     for (const r of this.service.snapshot().requests) if (r.status === 'pending') byBatch.set(r.batch, [...(byBatch.get(r.batch) ?? []), r])
     return Promise.all([...byBatch.values()].map((rs) => this.pendingCard(rs)))
+  }
+
+  /**
+   * architect 申请独占（resource_request / task_update 改为独占）：校验任务、把资源声明改为独占，再按顺序提交同一批申请。
+   * 已结束的任务不能申请。
+   */
+  async requestFor(ctx: ProjectContext, tasks: string[], reason: string): Promise<ExclusiveRequest[]> {
+    const ids = [...new Set(tasks)]
+    await ctx.board.validateTaskIds(ids)
+    for (const id of ids) {
+      const t = await ctx.board.getTask(id)
+      if (FINISHED.has(t.status)) throw new Error(`${id} 已结束（${t.status}），不能申请独占`)
+    }
+    for (const id of ids) {
+      const t = await ctx.board.getTask(id)
+      if (!exclusiveClaim(t.resources, LOCAL_COMPUTE)) await ctx.board.updateTask(id, APP_EVENT_ACTOR, { resources: [{ resource: LOCAL_COMPUTE, mode: 'exclusive' }] })
+    }
+    return this.service.request(ctx.cfg.slug, ids, reason)
   }
 
   /** 项目的任务有事件：结束 / 资源声明改回共享时结束或撤回它的独占申请 */
@@ -126,16 +162,16 @@ export class ResourceOps {
     return st !== undefined && RUNNING.has(st)
   }
 
-  /** 持有独占锁的任务（项目 slug + 任务号），没有则 undefined */
-  private exclusiveHolder(): { project: string; task: string } | undefined {
+  /** 让出 / 独占的目标任务（项目 slug + 任务号），共享时 undefined。只有它不算共享持有者、不被让出 */
+  private lockTarget(): { project: string; task: string } | undefined {
     const s = this.service.stateOf()
-    const r = this.service.snapshot().requests.find((x) => x.id === s.request)
-    return s.phase === 'exclusive' && r ? { project: r.project, task: r.task } : undefined
+    const r = s.phase === 'shared' ? undefined : this.service.snapshot().requests.find((x) => x.id === s.request)
+    return r ? { project: r.project, task: r.task } : undefined
   }
 
   /** 共享持有者数：执行中的共享任务、被让出但会话仍在运行的 worker、有待合并任务且正在运行的 reviewer */
   private async sharedHolders(): Promise<number> {
-    const holder = this.exclusiveHolder()
+    const target = this.lockTarget()
     let n = 0
     for (const ctx of this.h.contexts.values()) {
       if (!ctx.activated) continue
@@ -143,8 +179,8 @@ export class ResourceOps {
       const tasks = await ctx.board.listTasks().catch((): Task[] => [])
       const busySessions = new Set<string>()
       for (const t of tasks) {
-        if (t.status !== 'in_progress' || t.selfAssigned || exclusiveClaim(t.resources)) continue
-        if (holder && holder.project === slug && holder.task === t.id) continue
+        if (t.status !== 'in_progress' || t.selfAssigned) continue
+        if (target && target.project === slug && target.task === t.id) continue
         n += 1
         if (t.assignee) busySessions.add(t.assignee)
       }
@@ -173,7 +209,7 @@ export class ResourceOps {
           if (!ctx.activated) continue
           const slug = ctx.cfg.slug
           for (const t of await ctx.board.listTasks('in_progress')) {
-            if (t.selfAssigned || exclusiveClaim(t.resources) || (slug === e.request.project && t.id === e.request.task)) continue
+            if (t.selfAssigned || (slug === e.request.project && t.id === e.request.task)) continue
             const owner = t.assignee
             try {
               await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'blocked', waitFor: { reason: yieldReason(def, e.request) }, note: `${yieldReason(def, e.request)}；app 已挂起本任务并通知负责人在安全点停下，资源回到共享后自动回到 todo` })

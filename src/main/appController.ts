@@ -644,6 +644,11 @@ export class AppController {
         reply: (id, body, done) => this.crossProject.reply(ctx.cfg.slug, id, body, done),
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
+      resources: {
+        snapshot: () => this.resources.snapshot(),
+        request: (tasks, reason) => this.resources.requestFor(ctx, tasks, reason),
+        cancel: (id) => this.resources.service.cancel(id, { project: ctx.cfg.slug })
+      },
       deferMerge: (taskId, reason, detail) => ctx.mergeDefer.defer(taskId, reason, detail),
       stress: ctx.stress,
       deliverToSession: (role, key, text) => {
