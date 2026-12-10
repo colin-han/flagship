@@ -1,6 +1,6 @@
 {
   "name": "flagship",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "description": "Flagship: 编排多个 Claude Code agent 会话的 macOS 桌面应用",
   "private": true,
   "license": "MIT",
