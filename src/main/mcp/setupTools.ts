@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { draftSummary, type DraftOp, type SetupDraft } from '../../shared/setupDraft'
 import type { CreateProjectResult } from '../../shared/ipc'
+import { NOT_TRUSTED_CODE } from '../project/setupAssistant'
 
 /**
  * 建项目助手（D-96 场景一，TK-472）的专用 MCP 工具：只改窗口里的预览草案，绝不写看板。
@@ -63,7 +64,7 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         '- mainBranch：主工作分支，所有任务最终合并进它；必须先和用户确认（不存在时创建项目会询问从哪个分支建）。',
         '- goal：项目目标，一两句话（Markdown）。',
         '- slug：项目标识（小写字母开头，仅含 a-z 0-9 -，长度 2-31）；默认按名称 / 仓库目录名自动生成，一般不用改。',
-        '- repoPath：仓库目录（绝对路径，必须直接包含 .git 目录，worktree 不行）。会先按新建项目预检校验（是 git 仓库、有提交、已被信任），不通过就报错且不切换；通过后本助手进程会在新目录重启，你会收到一条交接消息。改之前必须先向用户复述新旧路径并得到确认。',
+        '- repoPath：仓库目录（绝对路径，必须直接包含 .git 目录，worktree 不行）。会先按新建项目预检校验（是 git 仓库、有提交），不通过就报错且不切换（仓库还没被 Claude Code 信任不拦切换：界面上会出现「去信任」卡片，信任前只是不能创建项目）；通过后本助手进程会在新目录重启，你会收到一条交接消息。改之前必须先向用户复述新旧路径并得到确认。',
         '- releaseBranch：发布分支；默认与主工作分支相同。',
         '- icon：项目图标，{name, color}（图标库键名与预设底色）或 {kind:"file", path}（仓库内图片的相对路径）；默认按名称与标识自动生成。',
         '- worktreeRoot：agent 的 worktree 根目录（绝对路径）；默认 ~/.flagship/worktrees/<标识>。',
@@ -118,13 +119,16 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
     'setup_create',
     {
       description:
-        '用右侧预览的当前内容创建项目（与界面「创建项目」按钮完全相同：整体校验、失败回滚、启动团队），成功后切到新项目、本会话随即结束。只在用户明确表示要创建时调用；调用前先用一句话复述名称、仓库路径、主工作分支、任务数，以及所有非默认的设置。失败会返回原因（如缺主工作分支、分支不存在），请在对话里说明并追问，不要自行编造设置。主工作分支不存在时，用户确认后传 createMainBranchFrom（如 main）再调用',
+        '用右侧预览的当前内容创建项目（与界面「创建项目」按钮完全相同：整体校验、失败回滚、启动团队），成功后切到新项目、本会话随即结束。只在用户明确表示要创建时调用；调用前先用一句话复述名称、仓库路径、主工作分支、任务数，以及所有非默认的设置。失败会返回原因（如缺主工作分支、分支不存在；仓库还没被 Claude Code 信任时提示用户点聊天里的「去信任」卡片，不要重试），请在对话里说明并追问，不要自行编造设置。主工作分支不存在时，用户确认后传 createMainBranchFrom（如 main）再调用',
       inputSchema: { createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/).optional() }
     },
     async ({ createMainBranchFrom }): Promise<ToolResult> => {
       try {
         const r = await ctx.create(createMainBranchFrom ? { createMainBranchFrom } : {})
         if (r.ok) return { content: [{ type: 'text', text: '项目已创建，团队正在启动，窗口已切到新项目；本会话即将结束，不需要再做什么。' }] }
+        if (r.code === NOT_TRUSTED_CODE) {
+          return { content: [{ type: 'text', text: `${r.message}请在对话里提示用户点聊天里「去信任」卡片上的按钮完成确认；不要自行重试 setup_create，用户确认后再创建。` }], isError: true }
+        }
         const text =
           r.code === 'BRANCH_MISSING' && r.branch
             ? `主工作分支 ${r.branch} 不存在。请问用户是否从 main（或用户指定的分支）创建，确认后用 setup_create(createMainBranchFrom=…) 再调用`
