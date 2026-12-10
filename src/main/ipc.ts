@@ -394,6 +394,21 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
   // agent 操控（TK-356）
   const agentDecision = z.object({ approve: z.boolean(), note: z.string().max(2000).optional(), grant: z.boolean().optional() })
+  // 资源与独占锁（TK-492）
+  const resourceId = z.literal('local:compute')
+  const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+  handle(IPC.resourceSnapshot, () => c.resources.snapshot())
+  handle(IPC.resourcePendingList, () => c.resources.pendingCards())
+  handle(IPC.resourceDecide, (_e, batch: unknown, d: unknown) => c.resources.service.decide(parse(z.string().regex(/^XR-\d+$/), batch, 'batch'), parse(z.enum(['approve', 'reject', 'approveFromNextNight']), d, 'decision')))
+  handle(IPC.resourceCancel, (_e, id: unknown) => c.resources.service.cancel(parse(z.string().regex(/^XR-\d+$/), id, 'id'), { note: '用户在设置页取消' }))
+  handle(IPC.resourceUpdateDef, (_e, r: unknown, patch: unknown) =>
+    c.resources.service.updateDef(
+      parse(resourceId, r, 'resource'),
+      parse(z.object({ exclusiveWindows: z.array(z.object({ start: hm, end: hm }).strict()).min(1).max(8).optional(), preemptGraceMin: z.number().int().min(0).max(240).optional(), expiryWarnMin: z.number().int().min(0).max(240).optional() }).strict(), patch, 'patch')
+    )
+  )
+  handle(IPC.resourceReorder, (_e, r: unknown, ids: unknown) => c.resources.service.reorder(parse(resourceId, r, 'resource'), parse(z.array(z.string().regex(/^XR-\d+$/)).max(200), ids, 'ids')))
+  handle(IPC.resourceEndNow, (_e, r: unknown) => c.resources.service.endExclusiveNow(parse(resourceId, r, 'resource')))
   handle(IPC.agentRequestList, (e) => c.agentControlOf(e.sender.id).list())
   handle(IPC.agentRequestDecide, (e, id: unknown, d: unknown) => c.agentControlOf(e.sender.id).decide(parse(z.string().regex(/^C-\d+$/), id, 'id'), parse(agentDecision, d, 'decision')))
   handle(IPC.agentGrantList, (e) => c.agentControlOf(e.sender.id).grants())

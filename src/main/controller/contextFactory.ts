@@ -51,7 +51,7 @@ import { workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -272,6 +272,7 @@ export class ContextFactory {
         this.h.wakeSession(ctx, a)
         this.h.injectorFor(ctx, a).enqueueOnce(key, text)
       },
+      resourceBusy: () => this.h.resources.service.busyText(),
       log: (m) => console.log(m)
     })
     // 讨论 → 任务同步（D-95，TK-468）：用户回复在 InjectionService.notifyDiscussionReplied 里触发，定论走 afterSettle
@@ -302,6 +303,7 @@ export class ContextFactory {
         return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
       },
       stressCommands: () => ctx.cfg.mergeChecks?.stress?.commands ?? [],
+      resourceBusy: () => this.h.resources.service.busyText(),
       notifyReviewer: (key, text) => {
         const r = ctx.sessionNames['reviewer']
         if (!r) return
@@ -317,6 +319,8 @@ export class ContextFactory {
         void run.catch((err: unknown) => console.error('[压力段] 处理合并结果失败：', errMsg(err)))
       }
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref && ctx.stress.affects(e.ref)) void ctx.stress.syncMarker()
+      // 资源锁（TK-492）：任务结束 / 资源声明变化 → 结束或撤回它的独占申请
+      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref?.startsWith('TK-')) void this.h.resources.onTaskEvent(ctx, e.ref)
     })
     ctx.agentControl = createAgentControl(ctx, {
       workers: this.h.workers,

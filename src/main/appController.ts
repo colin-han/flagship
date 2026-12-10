@@ -65,6 +65,7 @@ import { QuotaService } from './controller/quota'
 import type { ModelDefaults, ModelProfiles } from '../shared/modelProfiles'
 import { OverloadService } from './controller/overload'
 import { PatrolService } from './controller/patrol'
+import { ResourceOps } from './controller/resourceOps'
 import { TaskCycleService } from './controller/taskCycle'
 import { HibernateService } from './controller/hibernate'
 import { BoardIpcService } from './controller/boardIpc'
@@ -111,6 +112,8 @@ export class AppController {
   readonly overload: OverloadService
   readonly patrol: PatrolService
   readonly taskCycle: TaskCycleService
+  /** 资源与独占锁（TK-492）：本机唯一的锁管理器与副作用接线 */
+  readonly resources: ResourceOps
   readonly hibernate: HibernateService
   readonly boardIpc: BoardIpcService
   /** ⌘P 全局搜索（TK-320） */
@@ -184,6 +187,7 @@ export class AppController {
     this.overload = new OverloadService(this)
     this.patrol = new PatrolService(this)
     this.taskCycle = new TaskCycleService(this)
+    this.resources = new ResourceOps(this)
     this.hibernate = new HibernateService(this)
     this.boardIpc = new BoardIpcService(this)
     this.search = new SearchService(this)
@@ -661,6 +665,7 @@ export class AppController {
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
+    this.resources.dispose()
     this.remoteOps.service.dispose()
     this.smartNetwork.dispose()
     this.overview.dispose()

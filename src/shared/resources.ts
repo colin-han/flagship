@@ -100,6 +100,23 @@ export interface ResourceLocksFile {
 
 export const HISTORY_MAX = 30
 
+/** 资源锁全貌（IPC 推送给界面） */
+export interface ResourceSnapshot {
+  resources: ResourceDef[]
+  states: ResourceLockState[]
+  requests: ExclusiveRequest[]
+  history: ResourceHistoryEntry[]
+}
+
+/** 待确认的独占申请（确认卡）：同一批申请 + 会受影响的项目与各自正在执行的任务数 */
+export interface ResourcePendingCard {
+  requests: ExclusiveRequest[]
+  impact: { project: string; running: number }[]
+}
+
+/** 用户在确认卡上的选择 */
+export type ExclusiveDecision = 'approve' | 'reject' | 'approveFromNextNight'
+
 export const DEFAULT_LOCAL_COMPUTE: ResourceDef = {
   id: LOCAL_COMPUTE,
   host: LOCAL_HOST,

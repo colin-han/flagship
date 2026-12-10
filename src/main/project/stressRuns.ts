@@ -72,6 +72,8 @@ export interface StressDeps {
   stressCommands: () => readonly string[]
   /** 通知 reviewer（休眠先唤醒；同一 key 只投递一次） */
   notifyReviewer: (key: string, text: string) => void
+  /** 资源锁（TK-492）：本机计算资源不处于共享状态时的说明；共享返回 undefined。不共享时不通知补跑、不允许开始，回到共享后补跑 */
+  resourceBusy?: () => string | undefined
   log?: (m: string) => void
 }
 
@@ -177,6 +179,11 @@ export class StressService {
     if (pending.length === 0) return
     if (tasks.some((t) => t.status === 'review')) return // 先合并，压力段之后再跑
     if ((await this.read()).running) return
+    const busy = this.deps.resourceBusy?.()
+    if (busy) {
+      this.deps.log?.(`[压力段] ${busy}，本次跳过补跑通知（资源回到共享后补跑）`)
+      return
+    }
     const ids = pending.map((t) => t.id)
     const key = `stress:${ids.join(',')}`
     const now = this.deps.now()
@@ -192,6 +199,8 @@ export class StressService {
       if (commands.length === 0) throw new Error('本项目没有声明压力段命令（项目设置 → 合并检查 → 压力段）')
       const { pending } = stressGate(await this.deps.board.listTasks())
       if (pending.length === 0) throw new Error('待跑压力段清单为空，不需要跑')
+      const busy = this.deps.resourceBusy?.()
+      if (busy) throw new Error(`${busy}：压力段要等资源回到共享状态后再跑（app 会再通知）`)
       const f = await this.read()
       const n = f.running?.n ?? f.seq + 1
       const head = await this.deps.mainHead().catch(() => undefined)

@@ -379,6 +379,8 @@ export type EventKind =
   | 'agent_request'
   /** agent 操控（TK-356）：请求的结果（允许并执行 / 拒绝 / 作废 / 失败） */
   | 'agent_result'
+  /** 资源锁（TK-492）：app 中断了会话的当前一轮（等同按 Esc，不结束进程），ref = 会话名 */
+  | 'session_interrupted'
 /** 用户消息的图片附件：n 是消息内的编号（文本中的 `[Image #n]`），path 是 app 保存的绝对路径。 */
 export interface Attachment {
   n: number

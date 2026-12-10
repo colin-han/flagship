@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
+export type { ExclusiveDecision, ResourceSnapshot } from '../../shared/resources'
 import {
   defaultResources,
   emptyLocks,
@@ -15,10 +16,11 @@ import {
   startFromNextNight,
   stepLock,
   validateResourceDef,
+  type ExclusiveDecision,
   type ExclusiveRequest,
   type LockEffect,
+  type ResourceSnapshot,
   type ResourceDef,
-  type ResourceHistoryEntry,
   type ResourceLocksFile,
   type ResourceLockState,
   type TaskResourceClaim
@@ -34,17 +36,10 @@ export const RESOURCE_TICK_MAX_MS = 10 * 60_000
 /** 同一次推进里连续迁移的上限（防止死循环） */
 const MAX_STEPS = 6
 
-export type ExclusiveDecision = 'approve' | 'reject' | 'approveFromNextNight'
 
 /** 活跃的申请（还没结束） */
 const ACTIVE = new Set<ExclusiveRequest['status']>(['pending', 'approved', 'running', 'suspended'])
 
-export interface ResourceSnapshot {
-  resources: ResourceDef[]
-  states: ResourceLockState[]
-  requests: ExclusiveRequest[]
-  history: ResourceHistoryEntry[]
-}
 
 export interface ResourceServiceDeps {
   dataDir: string

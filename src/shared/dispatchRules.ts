@@ -203,6 +203,8 @@ export interface DispatchInput {
   maxConcurrent?: number
   /** 运行模式（TK-365）：决定各档位能做的级别；缺省 = 默认模式 */
   mode?: RunMode
+  /** 资源锁（TK-492）：任务此刻取不到声明的锁的原因（不可派）；缺省 = 不检查 */
+  resourceGate?: (t: Task) => string | undefined
 }
 
 export interface Assignment {
@@ -264,7 +266,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   const ready: Task[] = []
   for (const t of tasks) {
     if (t.status !== 'todo') continue
-    const why = notReadyReason(t, tasks, now, phases)
+    const why = notReadyReason(t, tasks, now, phases) ?? input.resourceGate?.(t)
     if (why) waits[t.id] = why
     else ready.push(t)
   }
