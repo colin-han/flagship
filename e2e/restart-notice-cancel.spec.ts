@@ -40,6 +40,8 @@ test('创建项目 Sigma', async () => {
 test('倒计时与被输入阻塞时提示框都有「取消」；取消后提示框消失，顶部横幅保留「立即重启」', async () => {
   const page = app.window
   const notice = page.locator('[data-testid="restart-notice"]')
+  // 更新状态在标题栏徽标里，点开浮层才是完整文字与按钮（TK-498）
+  const badge = page.getByTestId('titlebar-badge-update')
   const banner = page.locator('[data-testid="update-banner"]')
   const cancel = notice.locator('[data-testid="restart-cancel"]')
 
@@ -61,6 +63,8 @@ test('倒计时与被输入阻塞时提示框都有「取消」；取消后提�
   await push('flagship:push:updateStatus', { phase: 'installed', head: HEAD, logFile: '/tmp/demo.log' })
   await push('flagship:push:restartGate', { gate: { kind: 'idle' } })
   await expect(notice).toBeHidden()
+  await expect(badge).toContainText('待重启')
+  await badge.click()
   await expect(banner).toContainText('重启 app 生效')
   await expect(banner.getByRole('button', { name: '立即重启' })).toBeVisible()
   await page.screenshot({ path: screenshotPath('179-restart-cancelled-banner') })
