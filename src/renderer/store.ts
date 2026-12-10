@@ -9,6 +9,7 @@ import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
 import { EMPTY_LOGIN_VIEW, type LoginView } from '@shared/login'
 import type { SystemLoadInfo } from '@shared/types'
+import type { SectionId } from './settingsLayout'
 import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, type SettingsView, type UpdateState } from '@shared/ipc'
 import type { BranchCompare, GitSnapshot } from '@shared/git'
 import type { HeldMods } from './shortcuts'
@@ -94,6 +95,8 @@ interface UiState {
   projectSettingsOpen: boolean
   /** 应用设置（Cmd+,）：设置页是否打开 + 最近一次从主进程取到的设置视图 */
   settingsOpen: boolean
+  /** 打开设置时指定的分区；seq 每次递增，设置页据此切页（TK-493） */
+  settingsGoto: { section: SectionId; seq: number } | null
   settings: SettingsView | null
   /** 关闭窗口 / 退出时正在停止 agent */
   stopping: boolean
@@ -198,6 +201,8 @@ interface UiState {
   openNewProject(): void
   openProjectSettings(): void
   openSettings(): void
+  /** 打开全局设置并落在指定分区（顶部资源状态条等入口，TK-493） */
+  openSettingsAt(section: SectionId): void
   openRestartDialog(scope: RestartScope): void
   closeRestartDialog(): void
   openDisableDialog(role: string): void
@@ -260,6 +265,9 @@ function persistDrawerPinned(on: boolean): void {
 
 /** 看板加载的请求序号：refreshBoard 只采纳最后发起的那次结果。 */
 let boardLoadSeq = 0
+
+/** 「打开设置并落在某页」请求的序号：每次递增，设置页据此判断是不是新请求 */
+let settingsGotoSeq = 0
 
 export const useStore = create<UiState>((set, get) => {
   /** 载入当前项目的事件与讨论；失败要响。 */
@@ -335,6 +343,7 @@ export const useStore = create<UiState>((set, get) => {
     newProjectOpen: false,
     projectSettingsOpen: false,
     settingsOpen: false,
+    settingsGoto: null,
     settings: null,
     stopping: false,
     systemLoad: null,
@@ -855,11 +864,16 @@ export const useStore = create<UiState>((set, get) => {
       set({ disableDialog: null })
     },
     openSettings() {
-      set({ settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false })
+      set({ settingsGoto: null, settingsOpen: true, newProjectOpen: false, projectSettingsOpen: false })
       void window.flagship
         .getSettings()
         .then((settings) => set({ settings }))
         .catch((e: unknown) => get().reportError(`加载设置失败：${errMsg(e)}`))
+    },
+    openSettingsAt(section) {
+      get().openSettings()
+      settingsGotoSeq += 1
+      set({ settingsGoto: { section, seq: settingsGotoSeq } })
     },
     closeSettings() {
       set({ settingsOpen: false })

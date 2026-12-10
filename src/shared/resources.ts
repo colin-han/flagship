@@ -106,6 +106,8 @@ export interface ResourceSnapshot {
   states: ResourceLockState[]
   requests: ExclusiveRequest[]
   history: ResourceHistoryEntry[]
+  /** 各资源此刻仍未停下的共享持有者数（状态条「等待 N 个任务停下」用；锁管理器每次推进时更新） */
+  holders?: Record<string, number>
 }
 
 /** 待确认的独占申请（确认卡）：同一批申请 + 会受影响的项目与各自正在执行的任务数 */

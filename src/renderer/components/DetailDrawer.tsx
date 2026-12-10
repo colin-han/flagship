@@ -72,6 +72,7 @@ import { TaskBlockEditor } from './TaskBlockEditor'
 import { TaskFold } from './TaskFold'
 import { TaskTimingEditor } from './TaskTimingEditor'
 import { TaskDispatchEditor } from './TaskDispatchEditor'
+import { TaskResourceSection } from './TaskResourceSection'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
 import { NewMonitorForm, MonitorPanel } from './MonitorPanel'
@@ -504,6 +505,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
             <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
           </TaskFold>
+          <TaskResourceSection t={t} />
           <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
         </div>
         <TaskComments t={t} />

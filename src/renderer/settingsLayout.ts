@@ -2,7 +2,7 @@ import { WATCHDOG_FIELDS, type SettingsForm } from './settingsLogic'
 
 /** 设置页的分区、分区内的设置项清单与搜索 / 滚动联动的纯函数（TK-199）。不含存储与校验逻辑，那些在 settingsLogic.ts。 */
 
-export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'advanced'
+export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'resources' | 'advanced'
 
 /** 模型页内的两个标签（D-53）：Model Provider（卡片）/ Model Profile。 */
 export type ModelsTab = 'provider' | 'profile'
@@ -13,7 +13,7 @@ export const MODELS_TABS: ReadonlyArray<{ id: ModelsTab; title: string }> = [
 
 /** 设置分两级（TK-456）：常用（新人需要的）与高级（默认折叠，开发者向 / 排障 / 可选功能）。 */
 export type SectionGroup = 'common' | 'advanced'
-export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', advanced: 'advanced' }
+export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', resources: 'advanced', advanced: 'advanced' }
 export const SECTION_GROUP_TITLE: Record<SectionGroup, string> = { common: '常用', advanced: '高级' }
 
 export interface SettingSection {
@@ -29,6 +29,7 @@ export const SECTIONS: readonly SettingSection[] = [
   { id: 'appearance', title: '外观' },
   { id: 'sessions', title: '会话' },
   { id: 'remote', title: '手机远程' },
+  { id: 'resources', title: '资源' },
   { id: 'advanced', title: '高级与诊断' }
 ]
 
@@ -107,6 +108,16 @@ export const ITEMS: readonly SettingItem[] = [
     fields: [],
     keys: ['remote', 'relay'],
     words: ['手机', '中继', '二维码', '配对', '扫码', 'mobile', 'QR']
+  },
+
+  {
+    id: 'resources',
+    section: 'resources',
+    label: '资源与独占锁',
+    hint: '本机计算资源的可独占期、让出宽限、到期提醒，独占队列与最近的锁历史；性能测量等需要整台机器安静的工作经申请、用户批准后在可独占期内独占执行',
+    fields: [],
+    keys: ['resources', 'exclusive', 'lock'],
+    words: ['资源', '独占', '锁', '可独占期', '让出', '宽限', '队列', '性能测量', '压测', '本机']
   },
 
   { id: 'mcpPort', section: 'advanced', label: 'MCP 端口', hint: '修改后需重启 app，且运行中的会话需重启才能连上新端口', fields: ['mcpPort'], keys: ['mcpPort'], words: ['port'] },
