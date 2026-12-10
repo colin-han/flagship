@@ -31,6 +31,7 @@ import { OnboardingCard } from './components/OnboardingCard'
 import { SearchPalette } from './components/SearchPalette'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
 import { KbdHint } from './components/KbdHint'
+import { TitleBar } from './components/TitleBar'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -121,9 +122,12 @@ export function App(): React.JSX.Element {
     const cur = projects.find((p) => p.slug === currentSlug)
     return cur ? ({ '--project-color': themeColorOf(cur, projects) } as React.CSSProperties) : undefined
   }, [projects, currentSlug])
+  // header 标题：新建项目页 / 没有打开项目时只显示「Flagship」（TK-494）
+  const titleProject = newProjectOpen ? undefined : projects.find((p) => p.slug === currentSlug)?.name
 
   return (
     <div className="app" data-restart-gate={gateKind} style={themeStyle}>
+      <TitleBar title={titleProject} />
       <LoadingScreen />
       <ErrorBanner />
       <RestartNotice />

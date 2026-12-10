@@ -9,6 +9,7 @@ import { stalledForMs } from '../attention'
 import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
+import { TitleBar } from '../components/TitleBar'
 import { assignMasonryColumns, masonryColumnCount } from './masonryLogic'
 
 const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '已关闭' }
@@ -111,20 +112,23 @@ export function OverviewApp(): React.JSX.Element {
   )
   const background = list.filter((p) => p.state === 'background')
   return (
-    <div className="overview" data-testid="overview">
-      {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
-      <NetworkConfirmDialog />
-      <div className="overview-head">
-        <h2>跨项目总览</h2>
+    <div className="overview-shell">
+      <TitleBar title="总览" />
+      <div className="overview" data-testid="overview">
+        {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
+        <NetworkConfirmDialog />
+        <div className="overview-head">
+          <h2>跨项目总览</h2>
+        </div>
+        {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
+        {error ? <div className="form-error">加载总览失败：{error}</div> : null}
+        {jumpError ? <div className="form-error">操作失败：{jumpError}</div> : null}
+        {background.length > 0 ? <BackgroundBanner projects={background} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
+        {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
+        {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
+        <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
+        {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} /> : null}
       </div>
-      {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
-      {error ? <div className="form-error">加载总览失败：{error}</div> : null}
-      {jumpError ? <div className="form-error">操作失败：{jumpError}</div> : null}
-      {background.length > 0 ? <BackgroundBanner projects={background} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
-      {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
-      {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
-      <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
-      {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} /> : null}
     </div>
   )
 }
