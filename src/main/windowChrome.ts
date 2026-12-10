@@ -11,12 +11,15 @@ export function titleBarWindowOptions(platform: NodeJS.Platform): Pick<BrowserWi
   return { titleBarStyle: 'hidden', titleBarOverlay: { ...OVERLAY_COLORS, height: TITLE_BAR_HEIGHT } }
 }
 
-/** 把窗口的全屏状态推给渲染层（TK-494）：进入 / 退出全屏时推送，页面加载完成后再推一次当前状态。 */
+/**
+ * 把窗口的全屏状态推给渲染层（TK-494）：进入 / 退出全屏事件各推一次（状态取自事件本身），页面加载完成后再推一次当前状态。
+ * 不在事件里读 isFullScreen()：e2e 的隐藏窗口里系统全屏不一定真的发生，用合成事件才能稳定覆盖这条推送路径（TK-495）。
+ */
 export function watchFullScreen(win: BrowserWindow): void {
-  const push = (): void => {
-    if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IPC_PUSH.windowFullScreen, win.isFullScreen())
+  const push = (fullScreen: boolean): void => {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IPC_PUSH.windowFullScreen, fullScreen)
   }
-  win.on('enter-full-screen', push)
-  win.on('leave-full-screen', push)
-  win.webContents.on('did-finish-load', push)
+  win.on('enter-full-screen', () => push(true))
+  win.on('leave-full-screen', () => push(false))
+  win.webContents.on('did-finish-load', () => push(win.isFullScreen()))
 }

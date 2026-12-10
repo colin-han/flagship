@@ -57,12 +57,13 @@ test('没有项目时只显示图标与「Flagship」；有项目后显示「- �
 test('全屏时 macOS 的按钮留白取消', async () => {
   test.skip(process.platform !== 'darwin', '仅 macOS 有左侧按钮留白')
   const page = app.window
-  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setFullScreen(true))
+  // 隐藏窗口里系统全屏不一定真的发生（取决于桌面空间 / 显示器状态，压力段稳定失败，TK-495）：直接触发窗口的全屏事件，覆盖「主进程事件 → 推送 → header 留白」这条路径
+  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.emit('enter-full-screen'))
   await expect(page.getByTestId('titlebar')).toHaveAttribute('data-fullscreen', 'true', { timeout: 15_000 })
   const iconLeft = await page.locator('img.titlebar-icon').evaluate((el) => el.getBoundingClientRect().left)
   expect(iconLeft).toBeLessThan(78)
   await page.screenshot({ path: screenshotPath('494-titlebar-fullscreen') })
-  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setFullScreen(false))
+  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.emit('leave-full-screen'))
   await expect(page.getByTestId('titlebar')).toHaveAttribute('data-fullscreen', 'false', { timeout: 15_000 })
 })
 
