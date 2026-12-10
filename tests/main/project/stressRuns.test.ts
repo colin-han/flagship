@@ -40,7 +40,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-function harness(initial: Task[], opts: { dataDir?: string; tasks?: Map<string, Task> } = {}): Harness {
+function harness(initial: Task[], opts: { dataDir?: string; tasks?: Map<string, Task>; busy?: { v: string | undefined } } = {}): Harness {
   const tasks = opts.tasks ?? new Map(initial.map((t) => [t.id, t]))
   const notes: Harness['notes'] = []
   const events: NewEvent[] = []
@@ -78,7 +78,8 @@ function harness(initial: Task[], opts: { dataDir?: string; tasks?: Map<string, 
     gitCommonDir: async () => dir,
     mainHead: async () => 'abcdef1234567',
     stressCommands: () => commands.v,
-    notifyReviewer: (key, text) => void notices.push({ key, text })
+    notifyReviewer: (key, text) => void notices.push({ key, text }),
+    ...(opts.busy ? { resourceBusy: () => opts.busy?.v } : {})
   })
   return { svc, tasks, notes, events, notices, clock, common: dir, commands }
 }
@@ -146,6 +147,18 @@ describe('压力段（D-89 / TK-438）', () => {
     expect(await h.svc.running()).toBeUndefined()
     expect(h.events.at(-1)?.text).toBe('压力段 #1 结束（12 分钟）：覆盖 TK-1、TK-2；通过')
     expect(h.events.every((e) => e.kind === 'stress_check')).toBe(true)
+  })
+
+  it('资源不处于共享（TK-492）：跳过补跑通知、拒绝开始；回到共享后补跑', async () => {
+    const busy = { v: '资源被独占至 08:00' as string | undefined }
+    const h = harness([mk('TK-1', 'merged', { stressCheck: true, stressPending: { at: new Date(T0).toISOString() } })], { busy })
+    await h.svc.maybeNotify()
+    expect(h.notices).toEqual([])
+    await expect(h.svc.start('p-reviewer')).rejects.toThrow('资源被独占至 08:00')
+    busy.v = undefined
+    await h.svc.maybeNotify()
+    expect(h.notices).toHaveLength(1)
+    await expect(h.svc.start('p-reviewer')).resolves.toContain('已开始压力段')
   })
 
   it('清单为空或没声明命令时 start 报错；没在跑时 finish 报错；失败必须列出用例', async () => {

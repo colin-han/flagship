@@ -21,6 +21,14 @@ import type { AppController } from '../appController'
 /** ResourceOps 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type ResourceOpsHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'reportWatchdog' | 'terminals' | 'wakeSession'>
 
+/**
+ * 中断后清空输入框（手工验证所得）：Claude Code 在一轮还没输出就被 Esc 打断时，会把原提示词放回输入框，
+ * 之后注入的消息（粘贴 + 回车）会接在它后面一起提交。Ctrl+U 每次删到行首（多行草稿要多次），输入框为空时无副作用；
+ * 与 Esc 之间要隔开，否则 Esc + 下一个字节会被解析成 Alt 组合键。
+ */
+export const INTERRUPT_CLEAR_DELAY_MS = 1_500
+export const CLEAR_INPUT = '\x15'.repeat(20)
+
 /** 已结束的任务状态：不能再申请独占 */
 const FINISHED = new Set(['merged', 'released', 'done', 'cancelled'])
 
@@ -56,13 +64,15 @@ export class ResourceOps {
   readonly service: ResourceService
   /** 让出时被挂起任务的会话（slug → 会话名）：这些会话停下前都算共享持有者 */
   private readonly yielders = new Map<string, Set<string>>()
+  private readonly setTimer: (fn: () => void, ms: number) => unknown
 
   constructor(private readonly h: ResourceOpsHost) {
     const clock = h.deps.resourceClock
+    this.setTimer = clock?.setTimer ?? ((fn, ms) => setTimeout(fn, ms).unref())
     this.service = new ResourceService({
       dataDir: h.deps.paths.dataDir,
       now: () => h.deps.now?.() ?? Date.now(),
-      setTimer: clock?.setTimer ?? ((fn, ms) => setTimeout(fn, ms).unref()),
+      setTimer: this.setTimer,
       clearTimer: clock?.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
       sharedHolders: () => this.sharedHolders(),
       apply: (e, def) => this.apply(e, def),
@@ -148,9 +158,11 @@ export class ResourceOps {
   /**
    * 中断会话当前这一轮（等同于用户在终端里按 Esc），不结束 claude 进程（D-106 d2）。
    * 写进会话时间线，并以告警事件提示用户。会话自己启动的子进程不受影响。
+   * 随后清空输入框（见 {@link CLEAR_INPUT}），避免被放回的原提示词与之后注入的消息拼在一起。
    */
   interruptSession(ctx: ProjectContext, name: string, why: string): void {
     this.h.terminals.writeOrQueue(name, '\x1b')
+    this.setTimer(() => this.h.terminals.writeOrQueue(name, CLEAR_INPUT), INTERRUPT_CLEAR_DELAY_MS)
     ctx.events
       .append({ actor: APP_EVENT_ACTOR, kind: 'session_interrupted', ref: name, text: interruptedNote(name, why) })
       .catch((e: unknown) => console.error('[资源] 写入中断事件失败：', errMsg(e)))

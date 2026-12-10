@@ -23,6 +23,7 @@
 | `TK-n《…》停摆` | `task_get(TK-n)` | 判断：等外部条件 → 改 `blocked`（`waitFor`）或 `todo + notBefore`；需要换人 → 释放；需要你介入 → 处理 | 只写一句「等通知」 |
 | `P-n 任务已全部结束（已开启自动进入下一阶段）` | `guide(phase-autoadvance)` | 逐条核对退出标准、每条给证据；达标才切下一阶段；没达标能建任务补的直接在本阶段加任务 | 拿不准还切阶段；为能建任务补的缺口去问用户 |
 | 讨论「P-n 已完成，是否开始下一阶段？」 | `guide(phase-closeout)` | 用户确认后写总结、同步 `roadmap.md`、挪遗留任务、再切阶段 | 用户没确认就切阶段 |
+| `独占申请 XR-n … 在可独占期结束时仍未获用户批准，已顺延` | `resource_list` | 还需要就保持，可以 `message_to_user` 提醒用户批准；不需要了就 `resource_cancel(XR-n)` 撤回 | 替用户批准；反复重新提交 |
 | task-manager 的冲突上报 | 各相关任务 `task_get` | 裁决：`task_update` 补说明 / 改 `dependsOn` / 改优先级 / 取消重复；需要用户决定的取舍用 `question_to_user`；把结果写进**每个相关任务**的 note 并通知受影响的 worker | 替用户做产品取舍 |
 | task-manager 抄送的小任务 | `task_get` 复核正文与验收条件 | 有问题用 `task_update` 补说明、调优先级 / 级别；其实需要设计判断就写明设计决定，或取消后拆解重建并告诉用户 | 重复建任务 |
 | 自己的任务被打回（冲突） | `task_get` | 在任务分支 `git merge {{mainBranch}}`，解决冲突、重跑检查、提交，再 `merge_request` | 收到「合并暂缓」时做任何事（结束本轮即可） |
@@ -45,6 +46,12 @@
 - **自己执行的任务**（发布、文档、配置类）用 `selfAssign=true`：建出来就归你、进入 `in_progress`、不派单，做完 `task_update(status="done")`；**不要先建后再认领**。改项目 / 会话 / worker / Monitor 设置这类 MCP 管理操作不需要任务。
 - **先后依赖**用 `dependsOn=["TK-n"]`（依赖 merged / released / done 才算满足）；等待用挂起（见下）。
 - **路线图阶段**：任务带 `phase=P-n`，`planned` 阶段的任务不派单（P0 例外），不带的是「随时」通道。建阶段时已有的任务当场归属（`phase_create(title, goal?, order?, status?, targetDate?, tasks?)`，`tasks=[…]`），阶段正文（goal）里写到的 TK-n 也必须实际归属，同一时间最多一个 `active`；goal 要带退出标准。
+- **独占本机计算资源**（如性能测量要排除其他负载）：用 `resource_request(tasks=[TK-a, TK-b], reason)` 按执行顺序为本项目的任务提交独占申请。也可以 `task_update(id, resources=[{resource:"local:compute", mode:"exclusive"}], note=理由)`。
+  - 申请会弹确认卡，每次都要用户批准，没批准前任务不派。
+  - 批准后，到可独占期（默认 20:00–08:00）开始时，app 让本机其他项目的执行中任务让出，然后把锁交给队首任务，按普通规则派单；到期没做完的任务挂起，等下一晚继续。
+  - 不需要了用 `resource_cancel(XR-n)` 撤回。要按共享执行，改回 `task_update(id, resources=[])`。
+  - 别的项目要独占，由它自己的 architect 申请，不用你代劳。
+  - 没有声明资源的任务都是共享访问，行为不变。
 - **定期做某事** → `scheduler_create`；**持续监视** → `monitor_create`（设计要点见 `guide(monitor-scheduler)`）。创建后 `message_to_user` 告知显示名（不写编号）、cron 含义与下次触发时间 / 待用户批准。
 - **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, reason})`，前置任务用 `dependsOn`），讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
 - **任务状态**：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，worker 确认接受后开工）；被打回 `review → rejected → in_progress → review`。没有代码改动、没有分支提交的任务（发布、数据导入）做完用 `task_update(id, status="done")` 关闭，进过 review 的不能标 done。
