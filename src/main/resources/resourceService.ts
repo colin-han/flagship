@@ -69,6 +69,8 @@ export class ResourceService {
   private timer: unknown
   private chain: Promise<unknown> = Promise.resolve()
   private disposed = false
+  /** 各资源最近一次推进时统计到的共享持有者数（随快照推给界面） */
+  private holders: Record<string, number> = {}
 
   constructor(private readonly deps: ResourceServiceDeps) {}
 
@@ -101,7 +103,7 @@ export class ResourceService {
   }
 
   snapshot(): ResourceSnapshot {
-    return structuredClone({ resources: this.defs, states: this.defs.map((d) => this.stateOf(d.id)), requests: this.locks.requests, history: this.locks.history })
+    return structuredClone({ resources: this.defs, states: this.defs.map((d) => this.stateOf(d.id)), requests: this.locks.requests, history: this.locks.history, holders: this.holders })
   }
 
   def(resource = LOCAL_COMPUTE): ResourceDef | undefined {
@@ -254,6 +256,7 @@ export class ResourceService {
       return structuredClone(next)
     })
     await this.tick()
+    this.deps.onChange(this.snapshot()) // 定义变了：设置页立即显示新值（tick 只在状态迁移时才广播）
     return out
   }
 
@@ -306,6 +309,8 @@ export class ResourceService {
         const effects: { effect: LockEffect; def: ResourceDef }[] = []
         const holders = new Map<string, number>()
         for (const d of this.defs) holders.set(d.id, await this.deps.sharedHolders(d.id).catch(() => 0))
+        const holdersChanged = JSON.stringify(this.holders) !== JSON.stringify(Object.fromEntries(holders))
+        this.holders = Object.fromEntries(holders)
         await withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
           const f = await this.readLocks()
           const now = this.deps.now()
@@ -323,7 +328,7 @@ export class ResourceService {
           if (JSON.stringify(f) !== JSON.stringify(this.locks)) await this.writeLocks(f)
           this.locks = f
         })
-        if (effects.length > 0) this.deps.onChange(this.snapshot())
+        if (effects.length > 0 || holdersChanged) this.deps.onChange(this.snapshot())
         for (const { effect, def } of effects) {
           this.log(effectText(effect) ?? effect.kind)
           await this.deps.apply(effect, def).catch((e: unknown) => this.log(`执行 ${effect.kind} 失败：${e instanceof Error ? e.message : String(e)}`))
