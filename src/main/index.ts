@@ -9,6 +9,7 @@ import { ARTIFACT_SCHEME, serveArtifact } from './artifacts/protocol'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
+import { titleBarWindowOptions, watchFullScreen } from './windowChrome'
 import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import { devDockIconPath } from './appIcon'
 import { initialTransientStates, onProjectFocus, stepTransient, type TransientEvent, type TransientKind } from './transientWindows'
@@ -204,6 +205,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   const win = new BrowserWindow({
     ...(placed ?? { width: 1280, height: 800 }),
     title: APP_NAME,
+    ...titleBarWindowOptions(process.platform),
     show: !e2eHeadless,
     paintWhenInitiallyHidden: true,
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
@@ -227,6 +229,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   }
   guardFrames(win, id)
   attachContextMenu(win)
+  watchFullScreen(win)
   win.on('resize', scheduleGeometry)
   win.on('move', scheduleGeometry)
   win.on('maximize', scheduleGeometry)
@@ -325,6 +328,7 @@ async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
   const win = new BrowserWindow({
     ...(placed ?? spec.size),
     title: `${APP_NAME} — ${spec.title}`,
+    ...titleBarWindowOptions(process.platform),
     show: !e2eHeadless,
     paintWhenInitiallyHidden: true,
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
@@ -334,6 +338,7 @@ async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
   const id = win.webContents.id
   guardFrames(win, id)
   attachContextMenu(win)
+  watchFullScreen(win)
   win.webContents.once('did-finish-load', () => spec.onLoaded?.())
   if (geometry?.isMaximized) win.maximize()
   let geoTimer: ReturnType<typeof setTimeout> | undefined
@@ -706,6 +711,7 @@ if (settings) {
       c.startStaleRestarts()
       c.startSchedulers()
       c.startCrossProject()
+      void c.resources.start().catch((e: unknown) => console.error('[资源] 锁管理器启动失败：', e))
       c.startContextMonitor()
       c.startSleepGuard()
       c.startCost()

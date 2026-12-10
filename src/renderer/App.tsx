@@ -31,6 +31,10 @@ import { OnboardingCard } from './components/OnboardingCard'
 import { SearchPalette } from './components/SearchPalette'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
 import { KbdHint } from './components/KbdHint'
+import { TitleBar } from './components/TitleBar'
+import { ResourceStatusBar } from './components/ResourceStatusBar'
+import { ResourceConfirmDialog } from './components/ResourceConfirmDialog'
+import { useResources } from './resourceStore'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -107,6 +111,8 @@ export function App(): React.JSX.Element {
   const stopping = useStore((s) => s.stopping)
   const gateKind = useStore((s) => s.restartGate.gate.kind)
   useEffect(() => init(), [init])
+  const initResources = useResources((s) => s.init)
+  useEffect(() => initResources(), [initResources])
   useGlobalShortcuts()
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
@@ -121,9 +127,13 @@ export function App(): React.JSX.Element {
     const cur = projects.find((p) => p.slug === currentSlug)
     return cur ? ({ '--project-color': themeColorOf(cur, projects) } as React.CSSProperties) : undefined
   }, [projects, currentSlug])
+  // header 标题：新建项目页 / 没有打开项目时只显示「Flagship」（TK-494）
+  const titleProject = newProjectOpen ? undefined : projects.find((p) => p.slug === currentSlug)?.name
 
   return (
     <div className="app" data-restart-gate={gateKind} style={themeStyle}>
+      <TitleBar title={titleProject} />
+      <ResourceStatusBar />
       <LoadingScreen />
       <ErrorBanner />
       <RestartNotice />
@@ -141,6 +151,7 @@ export function App(): React.JSX.Element {
       <WelcomeDialog />
       <SearchPalette />
       <NetworkConfirmDialog />
+      <ResourceConfirmDialog />
       <AgentConfirmDialog />
       {stopping ? (
         <div className="stopping-overlay" role="status">

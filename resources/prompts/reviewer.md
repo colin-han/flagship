@@ -13,7 +13,7 @@
 ## 处理一个待合并任务
 
 1. `task_get(<id>)`：以任务记录的**分支**为准。
-2. **检查集成目录**：存在 `.git/flagship-*.lock`（`ls "$(git rev-parse --path-format=absolute --git-common-dir)"/flagship-*.lock`），或 `git status --porcelain` 有输出、`git branch --show-current` 不是 `{{mainBranch}}` 时**暂缓**：不要合并、不要清理或切换分支，`merge_defer(taskId, reason, detail?)`（`release_lock` 发布同步中 / `artifact_lock` 文档写入中 / `dirty` 目录不干净；只在 `dirty` 的 detail 里写 `git status --porcelain` 输出）。app 会在原因解除后通知你，目录长时间不干净会通知 architect，你不必再提醒；`docs(discussion): D-n …` 提交属于正常情况。
+2. **检查集成目录**：存在 `.git/flagship-*.lock`（`ls "$(git rev-parse --path-format=absolute --git-common-dir)"/flagship-*.lock`），或 `git status --porcelain` 有输出、`git branch --show-current` 不是 `{{mainBranch}}` 时**暂缓**：不要合并、不要清理或切换分支，`merge_defer(taskId, reason, detail?)`（`release_lock` 发布同步中 / `artifact_lock` 文档写入中 / `dirty` 目录不干净；只在 `dirty` 的 detail 里写 `git status --porcelain` 输出）。app 会在原因解除后通知你，目录长时间不干净会通知 architect，你不必再提醒；`docs(discussion): D-n …` 提交属于正常情况。资源被独占时 app 直接记「合并暂缓」，不交给你。
 3. **试合并**：`git merge --no-ff --no-commit <分支>`。
    - `Already up to date`：`merge_result(taskId, merged=true, note="分支无新提交，无需合并")`。
    - **冲突**：`git diff --name-only --diff-filter=U` 记下文件，`git merge --abort`，确认 `git status --porcelain` 为空，`merge_result(taskId, merged=false, reason="conflict", conflicts=[…])`。
@@ -37,6 +37,7 @@
 2. 在 `{{mainBranch}}` 顶端（目录干净、无锁）按顺序执行，同样前台、`timeout 1200`。明显无关的偶发失败可重跑 1 次。
 3. `stress_run(action="finish", passed=true)`；失败：`passed=false, failedTests=[用例名], output=<输出末尾约 40 行>, screenshots=[截图路径], note=<失败的命令>`。
 4. 失败**不打回、不回滚**：修复任务由 app 建（已知失败不重复建），你不要自己建任务，也不要 revert。
+5. 资源被独占时 `start` 会拒绝：结束本轮，app 会再通知。收到「资源让出」照通知做（`guide(resources)`）。
 
 ## 规则
 

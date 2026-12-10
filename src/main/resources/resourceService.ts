@@ -1,0 +1,445 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { withLock, writeFileAtomic } from '../store/atomicFile'
+export type { ExclusiveDecision, ResourceSnapshot } from '../../shared/resources'
+import {
+  defaultResources,
+  emptyLocks,
+  exclusiveClaim,
+  effectiveClaims,
+  formatHM,
+  HISTORY_MAX,
+  LOCAL_COMPUTE,
+  nextWake,
+  queueOf,
+  sharedState,
+  startFromNextNight,
+  stepLock,
+  validateResourceDef,
+  type ExclusiveDecision,
+  type ExclusiveRequest,
+  type LockEffect,
+  type ResourceSnapshot,
+  type ResourceDef,
+  type ResourceLocksFile,
+  type ResourceLockState,
+  type TaskResourceClaim
+} from '../../shared/resources'
+
+/** 本机级资源定义与锁状态的文件名（放在数据目录根下，本机所有项目共用） */
+export const RESOURCES_FILE = 'resources.json'
+export const LOCKS_FILE = 'resource-locks.json'
+const LOCKS_LOCK = 'resource-locks.lock'
+
+/** 定时推进的最长间隔：即使算不出下一个时刻，也每隔这么久复查一次（防时钟跳变、睡眠唤醒） */
+export const RESOURCE_TICK_MAX_MS = 10 * 60_000
+/** 同一次推进里连续迁移的上限（防止死循环） */
+const MAX_STEPS = 6
+
+
+/** 活跃的申请（还没结束） */
+const ACTIVE = new Set<ExclusiveRequest['status']>(['pending', 'approved', 'running', 'suspended'])
+
+
+export interface ResourceServiceDeps {
+  dataDir: string
+  now: () => number
+  setTimer: (fn: () => void, ms: number) => unknown
+  clearTimer: (t: unknown) => void
+  /** 某资源当前仍未停下的共享持有者数（worker 会话仍在运行被让出的任务、reviewer 正在合并等） */
+  sharedHolders: (resource: string) => Promise<number>
+  /** 执行状态机产生的副作用（挂起 / 恢复任务、通知、中断会话……）；抛错只记日志 */
+  apply: (effect: LockEffect, def: ResourceDef) => Promise<void>
+  /** 锁状态 / 队列 / 定义变化（广播给所有窗口） */
+  onChange: (snap: ResourceSnapshot) => void
+  /** 有新的独占申请等待用户确认（弹确认卡） */
+  onPending?: (requests: ExclusiveRequest[]) => void
+  log?: (msg: string) => void
+}
+
+/**
+ * 资源锁管理器（TK-492，主进程单例）：
+ * - 资源定义与锁状态持久化在数据目录（resources.json / resource-locks.json，写锁文件互斥、原子替换），app 重启后恢复；
+ * - 按定时器推进锁状态机（可独占期开始、宽限到期、到期提醒、可独占期结束），副作用交给 deps.apply 落到各项目；
+ * - 本机所有项目共用这一份状态：派单 / 合并 / 压力段在各自项目里通过 gate / isShared 查询。
+ */
+export class ResourceService {
+  private defs: ResourceDef[] = defaultResources()
+  private locks: ResourceLocksFile = emptyLocks()
+  private timer: unknown
+  private chain: Promise<unknown> = Promise.resolve()
+  private disposed = false
+  /** 各资源最近一次推进时统计到的共享持有者数（随快照推给界面） */
+  private holders: Record<string, number> = {}
+
+  constructor(private readonly deps: ResourceServiceDeps) {}
+
+  private get locksPath(): string {
+    return join(this.deps.dataDir, LOCKS_FILE)
+  }
+  private get defsPath(): string {
+    return join(this.deps.dataDir, RESOURCES_FILE)
+  }
+  private log(msg: string): void {
+    ;(this.deps.log ?? ((m: string) => console.log(m)))(`[资源] ${msg}`)
+  }
+
+  /** 读入定义与锁状态（不存在则写默认值），然后推进一次 */
+  async start(): Promise<void> {
+    await this.serial(async () => {
+      this.defs = await this.readDefs()
+      await withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
+        this.locks = await this.readLocks()
+        await this.writeLocks(this.locks)
+      })
+    })
+    await this.tick()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    if (this.timer !== undefined) this.deps.clearTimer(this.timer)
+    this.timer = undefined
+  }
+
+  snapshot(): ResourceSnapshot {
+    return structuredClone({ resources: this.defs, states: this.defs.map((d) => this.stateOf(d.id)), requests: this.locks.requests, history: this.locks.history, holders: this.holders })
+  }
+
+  def(resource = LOCAL_COMPUTE): ResourceDef | undefined {
+    return this.defs.find((d) => d.id === resource)
+  }
+
+  stateOf(resource = LOCAL_COMPUTE): ResourceLockState {
+    return this.locks.states.find((s) => s.resource === resource) ?? sharedState(resource)
+  }
+
+  /** 资源是否处于共享状态（新的 S 锁可授权） */
+  isShared(resource = LOCAL_COMPUTE): boolean {
+    return this.stateOf(resource).phase === 'shared'
+  }
+
+  /** 资源恢复共享的预计时间文字，如「资源被独占至 08:00」；共享时返回 undefined */
+  busyText(resource = LOCAL_COMPUTE): string | undefined {
+    const s = this.stateOf(resource)
+    if (s.phase === 'shared') return undefined
+    const until = s.windowEnd ? formatHM(Date.parse(s.windowEnd)) : '?'
+    return s.phase === 'exclusive' ? `资源被独占至 ${until}` : `资源让出中（独占至 ${until}）`
+  }
+
+  /** 活跃的独占申请（某项目某任务） */
+  activeRequestOf(project: string, task: string): ExclusiveRequest | undefined {
+    return this.locks.requests.find((r) => r.project === project && r.task === task && ACTIVE.has(r.status))
+  }
+
+  /**
+   * 任务此刻不能取得声明的锁的原因（派单用）；能取得返回 undefined。
+   * 没有声明 = 共享访问：资源处于共享状态即可。
+   */
+  gate(project: string, task: { id: string; resources?: TaskResourceClaim[] }): string | undefined {
+    for (const c of effectiveClaims(task.resources)) {
+      const s = this.stateOf(c.resource)
+      if (c.mode === 'shared') {
+        if (s.phase !== 'shared') return this.busyText(c.resource)
+        continue
+      }
+      const r = this.activeRequestOf(project, task.id)
+      if (!r) return '独占申请未提交'
+      if (r.status === 'pending') return `独占申请 ${r.id} 待用户批准`
+      if (s.phase === 'exclusive' && s.request === r.id) continue
+      if (r.notBefore && Date.parse(r.notBefore) > this.deps.now()) return `独占申请 ${r.id} 已批准，从 ${new Date(r.notBefore).toLocaleString()} 起排队`
+      const pos = queueOf(this.locks.requests, c.resource).findIndex((x) => x.id === r.id)
+      return `独占申请 ${r.id} 排队中${pos >= 0 ? `（第 ${pos + 1} 位）` : ''}，等可独占期`
+    }
+    return undefined
+  }
+
+  /**
+   * 提交独占申请（architect，resource_request 或 task_update(resources=独占)）：按给出的顺序排同一批；
+   * 已有活跃申请的任务跳过。返回新建的申请（需要用户在确认卡上批准）。
+   */
+  async request(project: string, tasks: string[], reason: string, resource = LOCAL_COMPUTE): Promise<ExclusiveRequest[]> {
+    if (!this.def(resource)) throw new Error(`未知资源：${resource}`)
+    if (tasks.length === 0) throw new Error('至少要有一个任务')
+    const created = await this.mutate((f, now) => {
+      const out: ExclusiveRequest[] = []
+      let batch = ''
+      tasks.forEach((task) => {
+        if (f.requests.some((r) => r.project === project && r.task === task && ACTIVE.has(r.status))) return
+        const id = `XR-${f.nextRequestId++}`
+        batch ||= id
+        const r: ExclusiveRequest = { id, resource, project, task, order: out.length, batch, reason, status: 'pending', requestedAt: new Date(now).toISOString() }
+        f.requests.push(r)
+        out.push(r)
+      })
+      if (out.length > 0) this.history(f, now, resource, `${project} 申请独占：${out.map((r) => `${r.task}（${r.id}）`).join('、')}；理由：${reason}`, out[0].id)
+      return out
+    })
+    if (created.length > 0) this.deps.onPending?.(created)
+    return created
+  }
+
+  /** 用户在确认卡上的决定（对同一批申请整体生效） */
+  async decide(batch: string, decision: ExclusiveDecision): Promise<ExclusiveRequest[]> {
+    const def = this.def(LOCAL_COMPUTE)
+    const out = await this.mutate((f, now) => {
+      const rs = f.requests.filter((r) => r.batch === batch && r.status === 'pending')
+      if (rs.length === 0) throw new Error(`没有待确认的独占申请 ${batch}`)
+      const at = new Date(now).toISOString()
+      const notBefore = decision === 'approveFromNextNight' && def ? startFromNextNight(def.exclusiveWindows, now) : null
+      for (const r of rs) {
+        r.status = decision === 'reject' ? 'rejected' : 'approved'
+        r.decidedAt = at
+        if (notBefore !== null) r.notBefore = new Date(notBefore).toISOString()
+        if (decision === 'reject') r.endedAt = at
+      }
+      const what = decision === 'reject' ? '拒绝' : decision === 'approve' ? '批准' : '批准（从明晚开始）'
+      this.history(f, now, rs[0].resource, `用户${what}独占申请：${rs.map((r) => `${r.project} ${r.task}`).join('、')}`, rs[0].id)
+      return rs.map((r) => ({ ...r }))
+    })
+    await this.tick()
+    return out
+  }
+
+  /** 撤回 / 取消申请（project 给出时只能撤回该项目的） */
+  async cancel(id: string, opts: { project?: string; note?: string } = {}): Promise<ExclusiveRequest> {
+    const out = await this.mutate((f, now) => {
+      const r = f.requests.find((x) => x.id === id)
+      if (!r) throw new Error(`没有独占申请 ${id}`)
+      if (opts.project !== undefined && r.project !== opts.project) throw new Error(`独占申请 ${id} 不属于本项目`)
+      if (!ACTIVE.has(r.status)) throw new Error(`独占申请 ${id} 已是 ${r.status}，不能撤回`)
+      r.status = 'cancelled'
+      r.endedAt = new Date(now).toISOString()
+      r.note = opts.note ?? '申请方撤回'
+      this.history(f, now, r.resource, `${r.project} ${r.task} 的独占申请 ${r.id} 已取消（${r.note}）`, r.id)
+      return { ...r }
+    })
+    await this.tick()
+    return out
+  }
+
+  /**
+   * 任务状态变化（任一项目）：结束（merged / done / cancelled / review 之后合并）时结束它的申请；
+   * 资源声明改回共享时撤回申请。
+   */
+  async taskChanged(project: string, task: { id: string; status: string; resources?: TaskResourceClaim[] }): Promise<void> {
+    const r = this.activeRequestOf(project, task.id)
+    if (!r) return
+    const finished = task.status === 'merged' || task.status === 'released' || task.status === 'done' || task.status === 'cancelled'
+    if (finished) {
+      await this.mutate((f, now) => {
+        const x = f.requests.find((y) => y.id === r.id)
+        if (!x || !ACTIVE.has(x.status)) return
+        const wasRunning = x.status === 'running'
+        x.status = wasRunning || task.status !== 'cancelled' ? 'done' : 'cancelled'
+        x.endedAt = new Date(now).toISOString()
+        x.note = `任务 ${task.status}`
+        this.history(f, now, x.resource, `${x.project} ${x.task} 已结束（${task.status}），独占申请 ${x.id} ${x.status === 'done' ? '完成' : '取消'}`, x.id)
+      })
+      await this.tick()
+    } else if (!exclusiveClaim(task.resources, r.resource)) {
+      await this.cancel(r.id, { note: '资源声明改回共享' })
+    }
+  }
+
+  /** 修改资源定义（设置页）：可独占期、让出宽限、到期提醒 */
+  async updateDef(resource: string, patch: Partial<Pick<ResourceDef, 'exclusiveWindows' | 'preemptGraceMin' | 'expiryWarnMin'>>): Promise<ResourceDef> {
+    const out = await this.serial(async () => {
+      const defs = await this.readDefs()
+      const i = defs.findIndex((d) => d.id === resource)
+      if (i < 0) throw new Error(`未知资源：${resource}`)
+      const next: ResourceDef = { ...defs[i], ...patch }
+      validateResourceDef(next)
+      defs[i] = next
+      await writeFileAtomic(this.defsPath, `${JSON.stringify(defs, null, 2)}\n`)
+      this.defs = defs
+      return structuredClone(next)
+    })
+    await this.tick()
+    this.deps.onChange(this.snapshot()) // 定义变了：设置页立即显示新值（tick 只在状态迁移时才广播）
+    return out
+  }
+
+  /** 调整独占队列顺序（设置页）：ids 为该资源队列的新顺序（须包含队列全部申请） */
+  async reorder(resource: string, ids: string[]): Promise<void> {
+    await this.mutate((f, now) => {
+      const q = queueOf(f.requests, resource)
+      if (q.length !== ids.length || !q.every((r) => ids.includes(r.id))) throw new Error('新顺序必须恰好包含队列中的全部申请')
+      // 沿用原有的批准时间序列，按新顺序重新分配；同一批内 order 归零后按位置区分
+      // 批准时间相同（同一批）时逐个加 1ms，保证新顺序严格递增
+      const stamps = q.map((r) => Date.parse(r.decidedAt ?? new Date(now).toISOString())).sort((a, b) => a - b)
+      for (let k = 1; k < stamps.length; k++) stamps[k] = Math.max(stamps[k], stamps[k - 1] + 1)
+      ids.forEach((id, k) => {
+        const r = f.requests.find((x) => x.id === id) as ExclusiveRequest
+        r.decidedAt = new Date(stamps[k]).toISOString()
+        r.batch = r.id
+        r.order = 0
+      })
+      this.history(f, now, resource, `独占队列调整为：${ids.join(' → ')}`)
+    })
+    await this.tick()
+  }
+
+  /** 立即结束独占（设置页，二次确认后）：持锁申请挂起回队列，本可独占期内不再授权（顺延到下一晚） */
+  async endExclusiveNow(resource = LOCAL_COMPUTE): Promise<void> {
+    const def = this.def(resource)
+    await this.mutate((f, now) => {
+      const next = def ? startFromNextNight(def.exclusiveWindows, now) : null
+      for (const r of f.requests) {
+        if (r.resource !== resource) continue
+        if (r.status === 'running') {
+          r.status = 'suspended'
+          r.note = '用户立即结束独占'
+        }
+        if ((r.status === 'approved' || r.status === 'suspended') && next !== null) r.notBefore = new Date(next).toISOString()
+      }
+      this.history(f, now, resource, '用户立即结束独占；队列顺延到下一个可独占期')
+    })
+    await this.tick()
+  }
+
+  /**
+   * 推进状态机：读最新文件 → 按持有者数迁移（连续迁移直到没有新副作用）→ 写回 → 依次执行副作用 → 排下一次定时。
+   * 外部在相关事件（任务结束、会话空闲、合并结束）与周期循环里调用。
+   */
+  tick(): Promise<void> {
+    return this.serial(async () => {
+      if (this.disposed) return
+      for (let i = 0; i < MAX_STEPS; i++) {
+        const effects: { effect: LockEffect; def: ResourceDef }[] = []
+        const holders = new Map<string, number>()
+        for (const d of this.defs) holders.set(d.id, await this.deps.sharedHolders(d.id).catch(() => 0))
+        const holdersChanged = JSON.stringify(this.holders) !== JSON.stringify(Object.fromEntries(holders))
+        this.holders = Object.fromEntries(holders)
+        await withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
+          const f = await this.readLocks()
+          const now = this.deps.now()
+          for (const def of this.defs) {
+            const state = f.states.find((s) => s.resource === def.id) ?? sharedState(def.id)
+            const o = stepLock({ def, state, requests: f.requests, now, sharedHolders: holders.get(def.id) ?? 0 })
+            f.requests = o.requests
+            f.states = [...f.states.filter((s) => s.resource !== def.id), o.state]
+            for (const e of o.effects) {
+              effects.push({ effect: e, def })
+              const text = effectText(e)
+              if (text) this.history(f, now, def.id, text, 'request' in e ? e.request.id : undefined)
+            }
+          }
+          if (JSON.stringify(f) !== JSON.stringify(this.locks)) await this.writeLocks(f)
+          this.locks = f
+        })
+        if (effects.length > 0 || holdersChanged) this.deps.onChange(this.snapshot())
+        for (const { effect, def } of effects) {
+          this.log(effectText(effect) ?? effect.kind)
+          await this.deps.apply(effect, def).catch((e: unknown) => this.log(`执行 ${effect.kind} 失败：${e instanceof Error ? e.message : String(e)}`))
+        }
+        if (effects.length === 0) break
+      }
+      this.schedule()
+    })
+  }
+
+  private schedule(): void {
+    if (this.disposed) return
+    if (this.timer !== undefined) this.deps.clearTimer(this.timer)
+    const now = this.deps.now()
+    let wake = now + RESOURCE_TICK_MAX_MS
+    for (const d of this.defs) {
+      const w = nextWake(d, this.stateOf(d.id), this.locks.requests, now)
+      if (w !== null) wake = Math.min(wake, w)
+    }
+    this.timer = this.deps.setTimer(() => {
+      this.timer = undefined
+      void this.tick()
+    }, Math.max(1000, wake - now))
+  }
+
+  /** 读-改-写锁文件（带文件锁），然后广播 */
+  private async mutate<T>(fn: (f: ResourceLocksFile, now: number) => T): Promise<T> {
+    const out = await this.serial(() =>
+      withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
+        const f = await this.readLocks()
+        const r = fn(f, this.deps.now())
+        await this.writeLocks(f)
+        this.locks = f
+        return r
+      })
+    )
+    this.deps.onChange(this.snapshot())
+    return out
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn)
+    this.chain = run.catch(() => undefined)
+    return run
+  }
+
+  private history(f: ResourceLocksFile, now: number, resource: string, text: string, request?: string): void {
+    f.history.push({ at: new Date(now).toISOString(), resource, text, ...(request ? { request } : {}) })
+    if (f.history.length > HISTORY_MAX) f.history.splice(0, f.history.length - HISTORY_MAX)
+  }
+
+  private async readDefs(): Promise<ResourceDef[]> {
+    const raw = await readFile(this.defsPath, 'utf8').catch(() => null)
+    if (raw !== null) {
+      try {
+        const parsed = JSON.parse(raw) as ResourceDef[]
+        const defs = defaultResources().map((d) => {
+          const saved = Array.isArray(parsed) ? parsed.find((x) => x?.id === d.id) : undefined
+          if (!saved) return d
+          const merged: ResourceDef = { ...d, exclusiveWindows: saved.exclusiveWindows ?? d.exclusiveWindows, preemptGraceMin: saved.preemptGraceMin ?? d.preemptGraceMin, expiryWarnMin: saved.expiryWarnMin ?? d.expiryWarnMin }
+          try {
+            validateResourceDef(merged)
+            return merged
+          } catch (e) {
+            this.log(`${RESOURCES_FILE} 中 ${d.id} 的定义无效，改用默认值：${e instanceof Error ? e.message : String(e)}`)
+            return d
+          }
+        })
+        return defs
+      } catch {
+        this.log(`${RESOURCES_FILE} 不是合法 JSON，改用默认值`)
+      }
+    }
+    const defs = defaultResources()
+    await writeFileAtomic(this.defsPath, `${JSON.stringify(defs, null, 2)}\n`)
+    return defs
+  }
+
+  private async readLocks(): Promise<ResourceLocksFile> {
+    const raw = await readFile(this.locksPath, 'utf8').catch(() => null)
+    if (raw === null) return emptyLocks()
+    try {
+      const f = JSON.parse(raw) as Partial<ResourceLocksFile>
+      return { version: 1, nextRequestId: f.nextRequestId ?? 1, requests: f.requests ?? [], states: f.states ?? [], history: f.history ?? [] }
+    } catch {
+      this.log(`${LOCKS_FILE} 不是合法 JSON，按空状态处理`)
+      return emptyLocks()
+    }
+  }
+
+  private async writeLocks(f: ResourceLocksFile): Promise<void> {
+    await writeFileAtomic(this.locksPath, `${JSON.stringify(f, null, 2)}\n`)
+  }
+}
+
+/** 副作用的历史文字 */
+export function effectText(e: LockEffect): string | undefined {
+  switch (e.kind) {
+    case 'yieldStart':
+      return `进入让出中：为 ${e.request.project} ${e.request.task}（${e.request.id}）让出，宽限到 ${formatHM(e.graceEnd)}`
+    case 'interruptShared':
+      return '让出宽限到期：中断仍在运行的共享会话的当前一轮'
+    case 'grant':
+      return `授权独占给 ${e.request.project} ${e.request.task}（${e.request.id}），至 ${formatHM(e.windowEnd)}`
+    case 'expiryWarn':
+      return `可独占期将于 ${formatHM(e.windowEnd)} 结束，已提醒 ${e.request.project} ${e.request.task} 收尾`
+    case 'windowEnd':
+      return `可独占期结束：${e.request.project} ${e.request.task} 未完成，挂起并回到队列`
+    case 'release':
+      return '资源回到共享状态'
+    case 'pendingMissed':
+      return `可独占期结束时仍未批准的申请顺延：${e.requests.map((r) => `${r.project} ${r.task}`).join('、')}`
+  }
+}

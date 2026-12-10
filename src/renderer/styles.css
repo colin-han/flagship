@@ -35,3 +35,5 @@
 @import './styles/29-setup-assistant.css'; /* 建项目助手 */
 @import './styles/30-file-preview.css'; /* 文件预览详情 */
 @import './styles/30-quarantine.css'; /* 集成目录隔离区 */
+@import './styles/31-titlebar.css'; /* 自绘窗口标题栏 */
+@import './styles/32-resources.css'; /* 资源与独占锁界面 */

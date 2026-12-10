@@ -150,6 +150,14 @@ export const IPC = {
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',
   networkHint: 'flagship:networkHint',
+  /** 资源与独占锁（TK-492）：锁全貌 / 待确认申请 / 确认 / 撤回 / 修改定义 / 调整队列 / 立即结束独占 */
+  resourceSnapshot: 'flagship:resourceSnapshot',
+  resourcePendingList: 'flagship:resourcePendingList',
+  resourceDecide: 'flagship:resourceDecide',
+  resourceCancel: 'flagship:resourceCancel',
+  resourceUpdateDef: 'flagship:resourceUpdateDef',
+  resourceReorder: 'flagship:resourceReorder',
+  resourceEndNow: 'flagship:resourceEndNow',
   agentRequestList: 'flagship:agentRequestList',
   agentRequestDecide: 'flagship:agentRequestDecide',
   agentGrantList: 'flagship:agentGrantList',
@@ -221,6 +229,9 @@ export const IPC_PUSH = {
   networkState: 'flagship:push:networkState',
   /** agent 操控（TK-356）：本项目的待确认请求 / 授权有变化 */
   agentRequestsChanged: 'flagship:push:agentRequestsChanged',
+  /** 资源锁（TK-492）：锁状态 / 队列 / 定义变化；有新的独占申请待确认（确认卡） */
+  resourceChanged: 'flagship:push:resourceChanged',
+  resourcePending: 'flagship:push:resourcePending',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',
@@ -243,6 +254,8 @@ export const IPC_PUSH = {
   toggleProjectSettings: 'flagship:push:toggleProjectSettings',
   /** ⌘P 全局搜索（TK-320）：主进程拦截按键后通知窗口打开搜索浮层 */
   openSearch: 'flagship:push:openSearch',
+  /** 窗口进入 / 退出全屏（TK-494）：参数 boolean，自绘标题栏据此取消 macOS 红黄绿按钮的留白；页面加载完成时也推一次当前状态 */
+  windowFullScreen: 'flagship:push:windowFullScreen',
   /** ⌘W / 菜单「关闭窗口」：主进程问渲染进程是否由它处理（TK-341），渲染进程用 windowCloseReply 回答 */
   closeWindowRequest: 'flagship:push:closeWindowRequest',
   loadingStage: 'flagship:push:loadingStage'

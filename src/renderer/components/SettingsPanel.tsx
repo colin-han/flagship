@@ -15,6 +15,7 @@ import { MAIN_ENTRY_VIEWS, MAIN_ENTRY_VIEW_LABEL, type MainEntryView } from '@sh
 import { DEFAULT_JEV_CONFIDENCE, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE, TRIAGE_ROUTERS, TRIAGE_ROUTER_LABEL, type TriageRouter } from '@shared/triageRouter'
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
+import { ResourceSettings } from './ResourceSettings'
 import { ITEMS, MODELS_TABS, PROJECT_SETTINGS_ENTRY_KEY, SECTIONS, SECTION_GROUP_TITLE, SETTINGS_PAGE_KEY, groupOfSection, dirtyFields, dirtySections, matchItemIds, pageHasForm, pageLabel, restartNeeded, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
 import { buildPatch, formOf, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 import { Effect, Hint, metaOf } from './settingsParts'
@@ -89,7 +90,15 @@ export function SettingsPanel(): React.JSX.Element {
   const [saved, setSaved] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const restored = useMemo(() => restorePage(() => window.sessionStorage.getItem(SETTINGS_PAGE_KEY)), [])
-  const [active, setActive] = useState<SectionId>(restored.section)
+  const gotoReq = useStore((s) => s.settingsGoto)
+  const [active, setActive] = useState<SectionId>(gotoReq?.section ?? restored.section)
+  // 从别处（如顶部资源状态条）指定落在某一页：渲染期同步，不用 effect（TK-493）
+  const [seenGoto, setSeenGoto] = useState(gotoReq?.seq ?? 0)
+  if (gotoReq && gotoReq.seq !== seenGoto) {
+    setSeenGoto(gotoReq.seq)
+    setActive(gotoReq.section)
+    setQuery('')
+  }
   const [tab, setTab] = useState<ModelsTab>(restored.tab)
   const flashRef = useRef<string | null>(null)
   const [thresholdsOpen, setThresholdsOpen] = useState(false)
@@ -485,6 +494,10 @@ export function SettingsPanel(): React.JSX.Element {
 
           <SectionBlock on={sections} id="remote">
             {show('remote') ? <RemoteSettings /> : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="resources">
+            {show('resources') ? <ResourceSettings /> : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="advanced">

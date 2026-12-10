@@ -1,0 +1,36 @@
+/* 自绘窗口标题栏（TK-494）：隐藏系统标题栏后由 header 横跨窗口顶部；只用主题变量，随主题色自动适配。 */
+:root { --titlebar-h: 38px; }
+
+.titlebar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--titlebar-h);
+  padding: 0 14px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-app-region: drag;
+}
+/* macOS：左侧给红黄绿按钮留位置，全屏时按钮隐藏，不再留 */
+.titlebar[data-platform='mac'] { padding-left: 78px; }
+.titlebar[data-platform='mac'][data-fullscreen='true'] { padding-left: 14px; }
+/* 其他平台：系统窗口按钮在右上角（titleBarOverlay），右侧留白 */
+.titlebar[data-platform='other'] { padding-right: 140px; }
+.titlebar-icon { flex: none; width: 18px; height: 18px; pointer-events: none; }
+.titlebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 以后放进 header 的可交互元素用 no-drag */
+.titlebar button, .titlebar a, .titlebar input { -webkit-app-region: no-drag; }
+
+/* 固定在窗口顶部的提示条整体下移，不盖住 header */
+.restart-notice { top: calc(var(--titlebar-h) + 10px); }
+.login-bar { top: calc(var(--titlebar-h) + 10px); }
+.overload-banner { top: var(--titlebar-h); }
+
+/* 总览窗口：header + 原有内容区纵向排布 */
+.overview-shell { display: flex; flex-direction: column; height: 100%; }
+.overview-shell > .overview { flex: 1; min-height: 0; height: auto; }
