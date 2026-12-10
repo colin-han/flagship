@@ -27,6 +27,7 @@ interface Proj {
   runtimes: Map<string, SessionStatus>
   mergeTicks: number
   stressChecks: number
+  deferred: { id: string; reason: string; detail?: string }[]
 }
 
 let dir: string
@@ -44,7 +45,7 @@ async function makeProject(slug: string): Promise<Proj> {
   const pdir = join(dir, slug)
   const events = new EventLog(pdir)
   const board = new BoardStore(pdir, events)
-  const p: Proj = { slug, board, events, runtimes: new Map(), mergeTicks: 0, stressChecks: 0 }
+  const p: Proj = { slug, board, events, runtimes: new Map(), mergeTicks: 0, stressChecks: 0, deferred: [] }
   projects.set(slug, p)
   return p
 }
@@ -60,7 +61,7 @@ function makeOps(): ResourceOps {
         events: p.events,
         sessionNames: { architect: `${p.slug}-architect`, reviewer: `${p.slug}-reviewer` },
         sessions: { list: () => [...p.runtimes].map(([name, status]) => ({ name, status })) },
-        mergeDefer: { tick: async () => void (p.mergeTicks += 1) },
+        mergeDefer: { tick: async () => void (p.mergeTicks += 1), defer: (id: string, reason: string, detail?: string) => void p.deferred.push({ id, reason, ...(detail ? { detail } : {}) }) },
         stress: { maybeNotify: async () => void (p.stressChecks += 1) }
       }
     ])
@@ -275,6 +276,9 @@ describe('资源锁接线（TK-492）', () => {
     await ops.service.decide(req.batch, 'approve')
     await advanceTo(ops, t(20))
     expect(ops.service.stateOf().phase).toBe('yielding')
+    // 已交给 reviewer 的合并请求记为合并暂缓，reviewer 被告知做完手上这个就停
+    expect(b.deferred).toEqual([{ id: 'TK-1', reason: 'resource', detail: '资源让出中（独占至 08:00）' }])
+    expect(injected.find((x) => x.to === 'b-reviewer')?.text).toContain('不要再处理其他待合并任务')
     b.runtimes.set('b-reviewer', 'idle')
     await advanceTo(ops, t(20, 1))
     expect(ops.service.stateOf().phase).toBe('exclusive')

@@ -43,6 +43,10 @@ export const yieldNoticeMessage = (taskId: string, def: ResourceDef, req: Exclus
   `请在安全点停下：提交 WIP、停掉你自己启动的进程（压测、监视、长时间命令），用 task_update(id="${taskId}", note=…) 写明停在哪，然后结束本轮，不要再改代码。` +
   `${graceMin} 分钟后仍在运行的会话会被中断当前一轮（不结束进程，但你启动的子进程不会被停掉）。资源回到共享后任务自动回到 todo，优先派回你。`
 
+export const reviewerYieldMessage = (def: ResourceDef, req: ExclusiveRequest, until: number, ids: readonly string[]): string =>
+  `[flagship-event] 资源让出：${def.name}将被独占（${req.project} ${req.task}，至 ${formatHM(until)}）。正在做的这一个合并可以做完（或 git merge --abort 让集成目录恢复干净），然后结束本轮，不要再处理其他待合并任务` +
+  `${ids.length > 0 ? `（${ids.join('、')} 已由 app 记为合并暂缓）` : ''}；资源回到共享后 app 会通知你继续。`
+
 export const expiryWarnMessage = (taskId: string, def: ResourceDef, until: number): string =>
   `[flagship-event] 可独占期将于 ${formatHM(until)} 结束（${taskId} 持有${def.name}的独占锁）。不要再启动长时间运行的脚本，准备收尾，到点前提交 WIP；到期未完成的任务会被挂起，等下一个可独占期继续（优先派回你）。`
 
@@ -234,6 +238,14 @@ export class ResourceOps {
             set.add(owner)
             this.yielders.set(slug, set)
             this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin))
+          }
+          // 已交给 reviewer 的合并请求：记为合并暂缓（资源回到共享后由暂缓机制通知继续），并让 reviewer 做完手上这个就停
+          const reviewIds = (await ctx.board.listTasks('review')).map((t) => t.id)
+          const reviewer = ctx.sessionNames.reviewer
+          const busy = `资源让出中（独占至 ${formatHM(until())}）`
+          for (const id of reviewIds) ctx.mergeDefer.defer(id, 'resource', busy)
+          if (reviewer && (reviewIds.length > 0 || this.sessionRunning(ctx, reviewer))) {
+            this.notify(ctx, reviewer, `resource-yield:reviewer:${e.request.id}`, reviewerYieldMessage(def, e.request, until(), reviewIds))
           }
         }
         return
