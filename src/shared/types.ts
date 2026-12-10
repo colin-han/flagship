@@ -263,6 +263,8 @@ export interface Task {
   stressPending?: StressPendingInfo
   /** 压力段修复任务（TK-438）：压力段失败时 app 自动建；未完成期间这些用例算「已知失败」，且禁止发布 / 阶段完成 */
   stressFix?: StressFixInfo
+  /** 资源声明（TK-492，docs/requirements/resources.md）：不写 = 本机计算资源的共享访问；改成独占需要用户批准 */
+  resources?: import('./resources').TaskResourceClaim[]
   createdAt: string
   updatedAt: string
   body: string

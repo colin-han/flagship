@@ -127,6 +127,18 @@ export function effectiveClaims(claims: readonly TaskResourceClaim[] | undefined
   return claims && claims.length > 0 ? claims.map((c) => ({ ...c })) : [{ resource: LOCAL_COMPUTE, mode: 'shared' }]
 }
 
+/** 规范化资源声明：校验资源与方式、同一资源去重（后者覆盖前者）；全是默认（本机计算资源共享）时返回空数组 */
+export function normalizeClaims(claims: readonly TaskResourceClaim[]): TaskResourceClaim[] {
+  const byRes = new Map<string, TaskResourceClaim>()
+  for (const c of claims) {
+    if (c.resource !== LOCAL_COMPUTE) throw new Error(`未知资源：${c.resource}（本期只有 ${LOCAL_COMPUTE}）`)
+    if (c.mode !== 'shared' && c.mode !== 'exclusive') throw new Error(`资源访问方式只能是 shared / exclusive：${String(c.mode)}`)
+    byRes.set(c.resource, { resource: c.resource, mode: c.mode })
+  }
+  const out = [...byRes.values()]
+  return out.every((c) => c.resource === LOCAL_COMPUTE && c.mode === 'shared') ? [] : out
+}
+
 export function exclusiveClaim(claims: readonly TaskResourceClaim[] | undefined, resource = LOCAL_COMPUTE): boolean {
   return effectiveClaims(claims).some((c) => c.resource === resource && c.mode === 'exclusive')
 }
