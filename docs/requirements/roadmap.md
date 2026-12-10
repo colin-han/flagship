@@ -343,6 +343,38 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
   - 尚未在真实夜间可独占期跑过一次；
   - 中断后清空输入框依赖 Claude Code 当前终端行为，CLI 升级后需要复核。
 
+### D-78 ~ D-106 结论索引（2026-12-07 ~ 12-10）
+
+| 讨论 | 结论 | 落地 |
+|---|---|---|
+| D-78 面向开源 | 定稿 [open-source.md](open-source.md)：MIT 许可证、中文为主 + 英文 README、贡献指南 / 行为准则 / 安全披露（只走 GitHub 私密公告）、清理本机路径与环境假设；**CI 先不加** | TK-413 / 414 / 415 |
+| D-79 ~ D-85 各角色提示词梳理 | 见上文「P-7 阶段小结」的提示词变更说明 | TK-418 ~ 431 |
+| D-86 P-7 是否结束 | 用户在 D-92 要求启动 P-8 时收尾 | — |
+| D-87 / D-88 用 Jev 实现 triage 路由 | 定稿 [triage-jev.md](triage-jev.md)：先离线评测（含 Haiku 对照），再做全局开关「Haiku 会话 / Jev」，Jev 低置信或出错时回落到 triage 会话；评测功能 12-09 删除，结论保留 | TK-432 / 443 / 467 / 485 / 486 |
+| D-89 reviewer 批量合并 | 不做批量合并；改为合并检查分「轻量段 / 压力段」：压力段（全量 e2e）合并时不跑，标 stressCheck 的任务由 reviewer 空闲时补跑，失败建修复任务，未清零不许发布 / 结束阶段 | TK-438 / 451 / 460，C-1 |
+| D-90 / D-93 / D-100 / D-101 / D-104 跨项目请求暂停 e2e | 逐次由用户确认；催生了 D-105 的机制改进 | — |
+| D-91 是否再发布一次 | 已发布 v1.0.7 | TK-442 |
+| D-92 / D-94 P-8 新人友好性 | 走查报告定稿 [onboarding.md](onboarding.md)，见上文「P-8 阶段小结」 | TK-440、453 ~ 458 |
+| D-95 讨论的生命周期 | 定稿 [discussion-lifecycle.md](discussion-lifecycle.md)：讨论「结论」区 + 讨论 ↔ 任务双向关联（用户回复与定论结论自动同步进任务）；新增 `closed`（作废）状态；needs-user 超 7 天提醒 architect | TK-468 / 469 |
+| D-96 轻量对话窗口 | 定稿 [quick-chat.md](quick-chat.md)：做「建项目助手」；主入口提速（处理状态、追问直达、简单问题直接答），不新增对话方式；不设 P-9（已归档），全部走随时通道 | TK-471 / 472 / 475 / 478 / 481 / 490 |
+| D-97 P-8 是否结束 | 用户确认结束 | — |
+| D-98 讨论分三类 | 「确认 / 讨论 / 文档」：只存 `quick` 标记，确认类定论即归档，quick 讨论出现追问自动升级为普通讨论；找用户确认前先在相关讨论里继续 | TK-470 |
+| D-99 主入口消息线程 | 新增「对话分组」显示模式（系统开关，默认仍按时间线） | TK-473 / 482 / 484 |
+| D-102 集成目录不干净 | 提示里列出文件明细，未跟踪文件可一键「移到隔离区」（可恢复、需确认） | TK-487 |
+| D-103 讨论 / 任务 / Roadmap 抽成组件集成到其他多 agent 体系 | **待用户回答**：初期目标定为 DSH（12-10），调研见讨论主题 | — |
+| D-105 跨项目「暂停 e2e」协作改进 | 做「资源与独占锁」机制；机制落地前跨项目暂停 e2e 每次问用户，有截止时间的确认到期未答默认拒绝并主动告知对方 | D-106 |
+| D-106 资源与独占锁 | 定稿 [resources.md](resources.md)，见上文「P-10 阶段小结」 | TK-492 / 493 |
+| D-107 P-10 是否结束 | 用户确认结束；目前没有计划中的阶段 | TK-496 |
+
+### 当前待定（2026-12-10）
+
+- **D-103**（讨论 / 任务 / Roadmap 组件化，初期目标 DSH）：4 题待用户回答，答完后先写方案文档。
+- **TK-373**（项目设置修改主分支目录）：用户在 D-70 选「先不做」，挂起中，等用户再指示。
+- **P-8 遗留**：「已发布并经用户试用认可」未确认；真实环境补走链路的结果待回填 [onboarding.md](onboarding.md) §6。
+- **P-10 遗留**：尚未在真实的夜间可独占期跑过一次；跨项目自助申请要等对方升级到含本功能的版本。
+- **发布**：12-07 起 architect 侧暂停主动发布，等用户明确说「可以发布」；此后的版本（至 v1.0.21）均由用户在界面发布。
+- 当前没有进行中或计划中的阶段，需求走随时通道。
+
 ## 5. 任务索引
 
 | 任务 | 方向 | 优先级 | 依赖 |
@@ -785,7 +817,100 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-408 任务详情面板重排：描述为主，元信息收拢折叠 | P0 | released |
 | TK-409 同步各 remote 到 develop（scheduler 生成，12-06） | P1 | done |
 | TK-410 同步各 remote 到 develop（scheduler 生成，12-07） | P1 | done |
-| TK-411 docs: roadmap.md 补到 TK-410 | P2 | in_progress |
+| TK-411 docs: roadmap.md 补到 TK-410 | P2 | released |
+
+### 任务索引（续，TK-411 起；状态截至 2026-12-10）
+
+| 任务 | 优先级 | 状态 |
+|---|---|---|
+| TK-411 docs: roadmap.md 补到 TK-410 | P2 | released |
+| TK-412 修复：阶段完成讨论以「flagship」为发起人被自动订阅，回复转给不存在的会话 | P1 | released |
+| TK-413 开源（一）：LICENSE、CONTRIBUTING、CODE_OF_CONDUCT、SECURITY、issue / PR 模板（D-78） | P1 | released |
+| TK-414 开源（二）：英文 README.en.md，中文 README 补充（D-78） | P1 | released |
+| TK-415 开源（三）：去掉对作者本机路径与环境的假设（D-78） | P1 | released |
+| TK-416 左上角项目名过长时自动缩小字号 | P0 | released |
+| TK-417 调研：盘点各角色系统提示词与 memory（P-7） | P0 | done |
+| TK-418 task_create 支持「自己执行」（D-79，P-7） | P1 | released |
+| TK-419 common.md 精简改版（D-79，P-7） | P1 | released |
+| TK-420 worker.md 改版（D-80，P-7） | P1 | released |
+| TK-421 项目设置「合并检查」（D-81，P-7） | P1 | released |
+| TK-422 合并请求 / 结果由 app 自动通知（D-81，P-7） | P1 | released |
+| TK-423 reviewer.md 改版（D-81，P-7） | P1 | released |
+| TK-424 common.md 按角色条件段落 + monitor.md 修正（D-82，P-7） | P1 | released |
+| TK-425 Monitor 会话生命周期与身份（D-82，P-7） | P1 | released |
+| TK-426 讨论回复由 app 直投订阅者（D-84，P-7） | P1 | released |
+| TK-427 triage.md 改版（D-84，P-7） | P1 | released |
+| TK-428 task-manager.md 改版 + `task_list(updatedSince)`（D-85，P-7） | P1 | released |
+| TK-429 `guide(topic)` MCP 工具（D-83，P-7） | P1 | released |
+| TK-430 带 reason 的挂起不自动解除（D-83，P-7） | P1 | released |
+| TK-431 architect.md 改版（D-83，P-7） | P1 | released |
+| TK-432 Jev 路由离线评测（D-88） | P1 | released |
+| TK-433 mermaid 语法错误时错误图残留 | P0 | released |
+| TK-434 左栏 reviewer 合并时显示正在处理的 TK 号 | P0 | released |
+| TK-435 agent 操作确认对话框改版 | P0 | released |
+| TK-436 左右侧面板分组展开状态按项目存储 | P0 | released |
+| TK-437 总览窗口：已关闭项目折叠进「已关闭」分组 | P0 | released |
+| TK-438 合并护栏分「轻量段 / 压力段」（D-89） | P0 | released |
+| TK-439 已定论讨论 20 分钟后才归档 | P0 | released |
+| TK-440 新人视角走查（P-8） | P1 | released |
+| TK-441 发布（TK-431 ~ 436） | P0 | done |
+| TK-442 发布 v1.0.7 | P0 | done |
+| TK-443 Jev 评测加 Haiku 对照（D-88） | P0 | released |
+| TK-444 重启提示框加「取消」 | P0 | released |
+| TK-445 排查 e2e overview-closed-group 稳定超时 | P0 | released |
+| TK-446 对用户提到 worker 等一律用显示名 | P0 | released |
+| TK-447 发布横幅 / 运行模式下拉框统一风格 | P0 | released |
+| TK-448 待发布分组改为「领先 main N 个提交」 | P0 | released |
+| TK-449 右侧面板移除「文档」分组 | P0 | released |
+| TK-450 修复不稳定单测（sessionManager --resume 回退） | P0 | released |
+| TK-451 `flagship_project_update` 的 mergeChecks 补 stress 字段 | P0 | released |
+| TK-452 同步各 remote 到 develop（scheduler 生成，12-08） | P1 | released |
+| TK-453 新人引导（一）：欢迎页 + 空态「下一步」卡片（P-8） | P1 | released |
+| TK-454 新人引导（二）：概念 tooltip 与术语表（P-8） | P1 | released |
+| TK-455 新人引导（四）：新建项目表单精简（P-8） | P1 | released |
+| TK-456 新人引导（五）：左栏「设置」入口，设置页分常用 / 高级（P-8） | P1 | released |
+| TK-457 新人引导（六）：主入口「待你处理」摘要条（P-8） | P1 | released |
+| TK-458 新人引导（三）：帮助面板（P-8） | P1 | released |
+| TK-459 详情面板后退 / 前进导航，对象引用可点击 | P0 | released |
+| TK-460 CLAUDE.md：合并检查改为轻量段 + 压力段 | P1 | released |
+| TK-461 重构：按领域拆分 styles.css | P2 | released |
+| TK-462 roadmap.md 同步 P-7 / P-8 阶段小结 | P2 | released |
+| TK-463 自动更新：打包时网络失败自动重试 | P1 | released |
+| TK-464 摘要条改名「新消息」，只显示未读 | P0 | released |
+| TK-465 左栏底部按钮改为单行工具栏 | P0 | released |
+| TK-466 修复压力段 #5（jev-eval-settings） | P0 | released |
+| TK-467 triage 路由可选 Jev（D-88） | P0 | released |
+| TK-468 讨论 ↔ 任务双向关联 + 结论区（D-95） | P1 | released |
+| TK-469 讨论新增 closed 状态 + needs-user 超时提醒（D-95） | P1 | released |
+| TK-470 讨论分三类「确认 / 讨论 / 文档」（D-98） | P1 | released |
+| TK-471 主入口提速：处理状态、追问直达、简单问题直接答（D-96） | P0 | released |
+| TK-472 建项目助手（D-96） | P1 | released |
+| TK-473 主入口「对话分组」显示模式（D-99） | P1 | released |
+| TK-474 Pin 的讨论 1 天无更新折入「收藏」 | P0 | released |
+| TK-475 建项目助手会话的成本归属 | P2 | released |
+| TK-476 修复压力段 #10（board-menu） | P0 | released |
+| TK-477 同步各 remote 到 develop（scheduler 生成，12-09） | P1 | done |
+| TK-478 建项目助手改为聊天界面 | P0 | released |
+| TK-479 项目设置「基本信息」显示主工作分支 | P0 | released |
+| TK-480 新建项目页隐藏左右侧边栏 | P0 | released |
+| TK-481 建项目助手可在对话里修改全部设置 | P0 | released |
+| TK-482 对话分组：回复 / 追问并入原分组 | P0 | released |
+| TK-483 讨论记录「更新了主题」行布局修正 | P0 | released |
+| TK-484 对话分组：并入后的追问不再显示引用摘要 | P0 | released |
+| TK-485 成本面板记录 Jev 调用成本 | P0 | released |
+| TK-486 删除 Jev 评测功能 | P1 | released |
+| TK-487 集成目录不干净：列文件明细 + 移到隔离区（D-102） | P1 | released |
+| TK-488 详情面板预览集成目录文件并关联讨论 | P0 | released |
+| TK-489 已关联讨论的文档点击直接打开讨论 | P0 | released |
+| TK-490 建项目助手：内嵌终端确认仓库信任 | P0 | released |
+| TK-491 同步各 remote 到 develop（scheduler 生成，12-10） | P1 | done |
+| TK-492 资源与独占锁：主进程（P-10） | P1 | released |
+| TK-493 资源与独占锁：界面（P-10） | P1 | released |
+| TK-494 自绘窗口标题栏 | P0 | released |
+| TK-495 修复压力段 #22（titlebar 全屏留白） | P0 | released |
+| TK-496 roadmap.md 补 P-10 阶段小结 | P2 | released |
+| TK-497 docs: roadmap.md 补到 TK-496、D-78 ~ D-106 结论索引 | P2 | in_progress |
+| TK-498 顶部提示（资源、发布 / 更新状态等）合并进标题栏 | P0 | todo |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 
