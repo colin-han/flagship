@@ -445,6 +445,8 @@ export interface FlagshipApi {
   /** ⌘. / 菜单「项目设置…」：打开 / 关闭本窗口项目的设置（TK-392） */
   onToggleProjectSettings(cb: () => void): Unsubscribe
   onOpenSearch(cb: () => void): Unsubscribe
+  /** 本窗口进入 / 退出全屏（TK-494） */
+  onWindowFullScreen(cb: (fullScreen: boolean) => void): Unsubscribe
   /** 主进程请求关闭本窗口（⌘W）：渲染进程决定自己处理（关详情面板）还是让主进程关窗口，必须用 windowCloseReply 回答（TK-341） */
   onCloseWindowRequest(cb: () => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe

@@ -30,6 +30,7 @@ import {
 import { CostChart, CostLegend } from './CostCharts'
 import { CostRealtimeView } from './CostRealtimeView'
 import { ProjectIconView } from '../components/ProjectIconView'
+import { TitleBar } from '../components/TitleBar'
 import type { ProjectConfig } from '@shared/types'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -482,6 +483,7 @@ export function CostApp(): React.JSX.Element {
 
   return (
     <div className="cost-app" data-testid="cost-app">
+      <TitleBar title="成本" />
       <header className="cost-header">
         <div className="cost-title-row">
           <h1>成本面板</h1>
