@@ -217,6 +217,7 @@ const api: FlagshipApi = {
   onToggleShortcuts: (cb) => subscribe(IPC_PUSH.toggleShortcuts, cb),
   onToggleProjectSettings: (cb) => subscribe(IPC_PUSH.toggleProjectSettings, cb),
   onOpenSearch: (cb) => subscribe(IPC_PUSH.openSearch, cb),
+  onWindowFullScreen: (cb) => subscribe(IPC_PUSH.windowFullScreen, cb),
   onCloseWindowRequest: (cb) => subscribe(IPC_PUSH.closeWindowRequest, cb),
   listStartedProjects: () => ipcRenderer.invoke(IPC.listStartedProjects),
   listBackgroundProjects: () => ipcRenderer.invoke(IPC.listBackgroundProjects),

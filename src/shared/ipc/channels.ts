@@ -243,6 +243,8 @@ export const IPC_PUSH = {
   toggleProjectSettings: 'flagship:push:toggleProjectSettings',
   /** ⌘P 全局搜索（TK-320）：主进程拦截按键后通知窗口打开搜索浮层 */
   openSearch: 'flagship:push:openSearch',
+  /** 窗口进入 / 退出全屏（TK-494）：参数 boolean，自绘标题栏据此取消 macOS 红黄绿按钮的留白；页面加载完成时也推一次当前状态 */
+  windowFullScreen: 'flagship:push:windowFullScreen',
   /** ⌘W / 菜单「关闭窗口」：主进程问渲染进程是否由它处理（TK-341），渲染进程用 windowCloseReply 回答 */
   closeWindowRequest: 'flagship:push:closeWindowRequest',
   loadingStage: 'flagship:push:loadingStage'
