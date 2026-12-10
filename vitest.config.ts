@@ -18,6 +18,7 @@ const REAL_PROCESS_FILES = [
   'tests/scripts/signMac.test.ts',
   // 敏感信息扫描命令行（公开仓库防护）
   'tests/scripts/sensitiveScanCli.test.ts',
+  'tests/scripts/resourceCheckCli.test.ts',
   // 手机远程端到端：本地假中继（真实 HTTP 往返，TK-267）
   'tests/main/remote/remoteRelay.test.ts',
   // 中继部署脚本（TK-265）

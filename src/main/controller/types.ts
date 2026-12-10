@@ -190,6 +190,8 @@ export interface AppControllerDeps {
   /** 测试注入：重启闸门使用的时钟与定时器（缺省为真实时间），让倒计时用例不依赖真实耗时 */
   restartClock?: Pick<RestartGateDeps, 'now' | 'setTimer' | 'clearTimer'>
   /** 测试注入：后台项目自动关闭（TK-331）的定时器与宽限期，缺省为真实定时器与 60 秒 */
+  /** 资源锁管理器的定时器（TK-492）：测试注入手动时钟 */
+  resourceClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void }
   backgroundIdleClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void; graceMs?: number }
   /** 测试注入：派单 / 执行时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
   now?: () => number

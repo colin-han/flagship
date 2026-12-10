@@ -39,6 +39,8 @@ import type { SchedulerService } from '../scheduler/schedulerService'
 import type { MonitorService } from '../monitor/monitorService'
 import { splitSchedulerBody } from '../../shared/scheduler'
 import { registerCrossProjectTools, type CrossProjectApi } from './crossProjectTools'
+import { registerResourceTools, type ResourceApi } from './resourceTools'
+import { exclusiveClaim, LOCAL_COMPUTE } from '../../shared/resources'
 import type { Scheduler } from '../../shared/types'
 import { DEFER_REASON_LABEL, type DeferReason } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
@@ -86,6 +88,8 @@ export interface ToolContext {
   setWorkerDisabled?: (role: string, input: { disabled: boolean; until?: string; reason?: string }) => Promise<string>
   /** 其他已打开项目的概况（仅 triage 的 project_peers 用） */
   projectPeers?: () => Array<{ slug: string; name: string; goal: string }>
+  /** 资源与独占锁（TK-492）：已绑定调用者项目的接口；缺省时 resource_* 不可用、task_update 不能改资源声明 */
+  resources?: ResourceApi
   /** 跨项目沟通（D-68 / TK-361）：已绑定调用者项目的服务；缺省时 project_ask 等不可用 */
   crossProject?: CrossProjectApi
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
@@ -808,7 +812,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、是否需要压力段（stressCheck=true/false，D-89；仅 architect / task-manager 可改）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支、清空负责人，不派单；有前置任务或讨论且没有 reason 的，会在它们合并 / 定论后自动解除回 todo；带 reason 的（含只有 reason 的）条件满足后也不自动解除，需 task_update(status="todo") 手动解除（D-83 q3）；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、是否需要压力段（stressCheck=true/false，D-89；仅 architect / task-manager 可改）、资源声明（resources=[{resource:"local:compute",mode:"exclusive"}] 改为独占并提交独占申请（等用户批准，note 作为申请理由）；传 [] 改回共享并撤回申请；仅 architect / task-manager 可改，TK-492）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支、清空负责人，不派单；有前置任务或讨论且没有 reason 的，会在它们合并 / 定论后自动解除回 todo；带 reason 的（含只有 reason 的）条件满足后也不自动解除，需 task_update(status="todo") 手动解除（D-83 q3）；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -822,14 +826,20 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         dependsOn: z.array(z.string()).optional(),
         phase: z.string().optional(),
         stressCheck: z.boolean().optional(),
+        resources: z.array(z.object({ resource: z.string(), mode: z.enum(['shared', 'exclusive']) }).strict()).max(4).optional(),
         discussions: discussionsInput,
         waitFor: z.object({ discussions: z.array(z.string()).optional(), reason: z.string().optional() }).optional(),
         worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示')
       }
     },
-    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, stressCheck, discussions, waitFor, worker }) =>
+    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, stressCheck, resources, discussions, waitFor, worker }) =>
       guarded(async () => {
         if (stressCheck !== undefined) assertStressSetter()
+        if (resources !== undefined) {
+          const me = callerRole()
+          if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以修改任务的资源声明（resources）')
+          if (!ctx.resources) throw new Error('本环境不支持资源锁')
+        }
         if (schedule) assertScheduleSetter()
         if (phase !== undefined) assertPhaseWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
@@ -861,9 +871,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           title,
           level,
           ...(stressCheck !== undefined ? { stressCheck } : {}),
+          ...(resources !== undefined ? { resources } : {}),
           ...(discussions !== undefined ? { discussions } : {})
         })
-        return `已更新任务 ${t.id}（${t.status}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+        // 改成独占：提交独占申请（已有进行中申请的不重复）；改回共享的撤回由 app 在任务事件里处理
+        let extra = ''
+        if (resources !== undefined && ctx.resources && exclusiveClaim(t.resources, LOCAL_COMPUTE)) {
+          const created = await ctx.resources.request([t.id], note?.trim() || '通过 task_update 声明独占')
+          extra = created.length > 0 ? `；已提交独占申请 ${created.map((r) => r.id).join('、')}，等用户在确认卡上批准` : '；已有进行中的独占申请'
+        }
+        return `已更新任务 ${t.id}（${t.status}）${extra}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
 
@@ -1440,6 +1457,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   )
 
   registerCrossProjectTools(server, ctx, callerRole)
+  registerResourceTools(server, ctx, callerRole)
 
   server.registerTool(
     'input_move',

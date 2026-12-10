@@ -30,6 +30,7 @@ import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDi
 import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { DISCUSSION_READS_FILE, initialReads, parseReadsFile, readValueAfterMarkRead, readValueAfterMarkUnread, serializeReadsFile, type DiscussionReads } from '../../shared/discussionReads'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
+import { normalizeClaims, type TaskResourceClaim } from '../../shared/resources'
 import { withLock, writeFileAtomic } from './atomicFile'
 import type { EventLog } from './eventLog'
 import { parseDoc, serializeDoc } from './markdownDoc'
@@ -1059,6 +1060,10 @@ export class BoardStore {
       stressPending?: StressPendingInfo | null
       /** 关联的讨论（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
       discussions?: string[]
+      /** 资源声明（TK-492）：整体替换；空数组 / null 清除（= 默认共享）；不传不变 */
+      resources?: TaskResourceClaim[] | null
+      /** 解除挂起回 todo 时刷新释放时间（TK-492：资源恢复后优先派回原负责人，等待期从此刻算起） */
+      refreshAffinity?: boolean
     }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
@@ -1175,6 +1180,16 @@ export class BoardStore {
         if (patch.stressPending) doc.stressPending = patch.stressPending
         else delete doc.stressPending
       }
+      if (patch.resources !== undefined) {
+        const show = (c: TaskResourceClaim[] | undefined): string => (c && c.length > 0 ? c.map((x) => `${x.resource}:${x.mode === 'exclusive' ? '独占' : '共享'}`).join(', ') : '默认（共享）')
+        const next = normalizeClaims(patch.resources ?? [])
+        if (JSON.stringify(next) !== JSON.stringify(doc.resources ?? [])) {
+          trace.push(`资源声明 ${show(doc.resources)} → ${show(next)}`)
+          if (next.length > 0) doc.resources = next
+          else delete doc.resources
+        }
+      }
+      if (patch.refreshAffinity && doc.status === 'todo' && doc.lastAssignee) doc.unassignedAt = new Date().toISOString()
       if (patch.dependsOn !== undefined) {
         const fromDeps = doc.dependsOn ?? []
         const next = validateDependsOn(id, patch.dependsOn, await this.listTasks())

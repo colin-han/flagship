@@ -336,6 +336,22 @@ export interface FlagshipApi {
   /** 浏览器 online / offline 事件：提示主进程立即检测一次网络 */
   networkHint(reason: string): Promise<void>
   onNetworkState(cb: (s: NetworkStateView) => void): Unsubscribe
+  /** 资源与独占锁（TK-492）：本机级，所有项目共用一份 */
+  resourceSnapshot(): Promise<import('../resources').ResourceSnapshot>
+  /** 待确认的独占申请（每批一张确认卡） */
+  resourcePendingList(): Promise<import('../resources').ResourcePendingCard[]>
+  /** 确认卡：允许 / 拒绝 / 允许但从明晚开始（对同一批申请整体生效；每次都要确认） */
+  resourceDecide(batch: string, decision: import('../resources').ExclusiveDecision): Promise<import('../resources').ExclusiveRequest[]>
+  /** 取消一条申请（设置页的队列） */
+  resourceCancel(id: string): Promise<import('../resources').ExclusiveRequest>
+  /** 修改资源定义：可独占期、让出宽限、到期提醒 */
+  resourceUpdateDef(resource: string, patch: { exclusiveWindows?: import('../resources').ExclusiveWindow[]; preemptGraceMin?: number; expiryWarnMin?: number }): Promise<import('../resources').ResourceDef>
+  /** 调整独占队列顺序（ids 为队列全部申请的新顺序） */
+  resourceReorder(resource: string, ids: string[]): Promise<void>
+  /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期 */
+  resourceEndNow(resource: string): Promise<void>
+  onResourceChanged(cb: (snap: import('../resources').ResourceSnapshot) => void): Unsubscribe
+  onResourcePending(cb: (card: import('../resources').ResourcePendingCard) => void): Unsubscribe
   /** agent 操控（TK-356）：本窗口项目的写入类请求（新的在后，含已结束的） */
   agentRequestList(): Promise<AgentRequest[]>
   /** 用户允许 / 拒绝一个待确认请求；允许时由 app 执行，返回处理后的请求 */

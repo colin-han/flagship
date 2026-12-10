@@ -150,6 +150,14 @@ export const IPC = {
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',
   networkHint: 'flagship:networkHint',
+  /** 资源与独占锁（TK-492）：锁全貌 / 待确认申请 / 确认 / 撤回 / 修改定义 / 调整队列 / 立即结束独占 */
+  resourceSnapshot: 'flagship:resourceSnapshot',
+  resourcePendingList: 'flagship:resourcePendingList',
+  resourceDecide: 'flagship:resourceDecide',
+  resourceCancel: 'flagship:resourceCancel',
+  resourceUpdateDef: 'flagship:resourceUpdateDef',
+  resourceReorder: 'flagship:resourceReorder',
+  resourceEndNow: 'flagship:resourceEndNow',
   agentRequestList: 'flagship:agentRequestList',
   agentRequestDecide: 'flagship:agentRequestDecide',
   agentGrantList: 'flagship:agentGrantList',
@@ -221,6 +229,9 @@ export const IPC_PUSH = {
   networkState: 'flagship:push:networkState',
   /** agent 操控（TK-356）：本项目的待确认请求 / 授权有变化 */
   agentRequestsChanged: 'flagship:push:agentRequestsChanged',
+  /** 资源锁（TK-492）：锁状态 / 队列 / 定义变化；有新的独占申请待确认（确认卡） */
+  resourceChanged: 'flagship:push:resourceChanged',
+  resourcePending: 'flagship:push:resourcePending',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',

@@ -14,7 +14,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
+export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'resources' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
 
 /** task-manager 例行走查（TK-33）、执行时段、计划任务到期与派单检查 */
 export class TaskCycleService {
@@ -67,6 +67,8 @@ export class TaskCycleService {
       void this.h.checkAutoFetch()
       void this.h.checkHibernate()
       void this.h.workers.enforceAllDisabled()
+      // 资源锁（TK-492）：让出中要按持有者是否已停下推进；其余时刻由锁管理器自己的定时器推进
+      if (!this.h.resources.service.isShared()) void this.h.resources.service.tick()
     }, REVIEW_CHECK_MS)
   }
 
@@ -275,7 +277,15 @@ export class TaskCycleService {
         idleSince: this.idleSince.get(key(name))
       }
     })
-    const plan = planDispatch({ now, tasks, phases, workers, maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent, mode: this.h.deps.settings.runMode })
+    const plan = planDispatch({
+      now,
+      tasks,
+      phases,
+      workers,
+      maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent,
+      mode: this.h.deps.settings.runMode,
+      resourceGate: (t) => this.h.resources.service.gate(slug, t)
+    })
     const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
     this.waits.set(slug, plan.waits)
     if (JSON.stringify(plan.waits) !== prevWaits) {

@@ -31,7 +31,7 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
   const setup = (opts: { status?: Task['status'] } = {}) => {
     const clock = manualClock(1_000_000)
     const files = new Set<string>()
-    const state = { branch: 'develop', status: '', mergeHead: false, taskStatus: (opts.status ?? 'review') as Task['status'] | undefined }
+    const state = { branch: 'develop', status: '', mergeHead: false, taskStatus: (opts.status ?? 'review') as Task['status'] | undefined, busy: undefined as string | undefined }
     const reviewer: { key: string; text: string }[] = []
     const architect: { key: string; text: string }[] = []
     const tracker = new MergeDeferTracker({
@@ -51,7 +51,8 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
       exists: async (p) => files.has(p) || (state.mergeHead && p === '/repo/.git/MERGE_HEAD'),
       taskStatus: async () => state.taskStatus,
       notifyReviewer: (key, text) => reviewer.push({ key, text }),
-      notifyArchitect: (key, text) => architect.push({ key, text })
+      notifyArchitect: (key, text) => architect.push({ key, text }),
+      resourceBusy: () => state.busy
     })
     return { clock, files, state, reviewer, architect, tracker }
   }
@@ -77,6 +78,19 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
     s.clock.advance(DEFER_CHECK_MS * 3)
     await flush()
     expect(s.reviewer).toHaveLength(1)
+  })
+
+  it('资源被独占（TK-492）：资源回到共享后通知 reviewer 继续', async () => {
+    const s = setup()
+    s.state.busy = '资源被独占至 08:00'
+    s.tracker.start()
+    s.tracker.defer('TK-7', 'resource', s.state.busy)
+    s.clock.advance(DEFER_CHECK_MS)
+    await flush()
+    expect(s.reviewer).toEqual([])
+    s.state.busy = undefined
+    await s.tracker.tick()
+    expect(s.reviewer).toEqual([{ key: expect.stringContaining('merge-resume:TK-7'), text: resumeMergeMessage(['TK-7']) }])
   })
 
   it('文档锁：同样等锁文件消失；多个任务解除时合并成一条通知', async () => {
@@ -160,6 +174,23 @@ describe('notifyMergeEvent：合并请求 / 结果由 app 通知（TK-422）', (
     )
     return sent
   }
+  it('合并请求时资源不处于共享（TK-492）：不交给 reviewer，走合并暂缓（原因「资源被独占至 HH:MM」）', async () => {
+    const sent: { to: string; key: string; text: string }[] = []
+    const deferred: { id: string; reason: string }[] = []
+    const deps = {
+      getTask: async () => task({ assignee: 'p-w2' }),
+      label: (n: string) => n,
+      reviewerName: () => 'p-reviewer',
+      deliver: (to: string, key: string, text: string) => void sent.push({ to, key, text }),
+      deferForResource: async (id: string, reason: string) => void deferred.push({ id, reason })
+    }
+    await notifyMergeEvent({ ...deps, resourceBusy: () => '资源被独占至 08:00' }, 'merge_requested', 'TK-7', 1)
+    expect(sent).toEqual([])
+    expect(deferred).toEqual([{ id: 'TK-7', reason: '资源被独占至 08:00' }])
+    await notifyMergeEvent({ ...deps, resourceBusy: () => undefined }, 'merge_requested', 'TK-7', 2)
+    expect(sent).toHaveLength(1)
+  })
+
   it('合并请求 → reviewer，key 按任务号（排队中重复不重复注入由 enqueueOnce 保证）', async () => {
     const sent = await run(task({ assignee: 'p-w2', branch: 'b' }), 'merge_requested')
     expect(sent).toEqual([{ to: 'p-reviewer', key: 'merge-request:TK-7', text: mergeRequestMessage(task({ branch: 'b' }), 'W-9（p-w2）') }])

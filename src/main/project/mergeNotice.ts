@@ -39,12 +39,13 @@ export const resumeMergeMessage = (ids: readonly string[]): string => `[flagship
 export const dirtyAlertMessage = (ids: readonly string[], minutes: number, detail: string): string =>
   `[flagship-event] 集成目录已连续 ${minutes} 分钟不干净（${detail}），reviewer 暂缓合并的任务：${ids.join('、')}。需要有人清理集成目录（或通知用户）后 reviewer 才能继续`
 
-export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty'
+export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty' | 'resource'
 
 export const DEFER_REASON_LABEL: Record<DeferReason, string> = {
   release_lock: '发布同步中（flagship-release.lock）',
   artifact_lock: '文档写入中（flagship-artifact.lock）',
-  dirty: '集成目录不干净'
+  dirty: '集成目录不干净',
+  resource: '本机计算资源被独占'
 }
 
 /** 集成目录不干净超过这个时长，通知 architect。 */
@@ -71,6 +72,8 @@ export interface MergeDeferDeps {
   taskStatus: (id: string) => Promise<Task['status'] | undefined>
   notifyReviewer: (key: string, text: string) => void
   notifyArchitect: (key: string, text: string) => void
+  /** 本机计算资源不处于共享状态时的说明（如「资源被独占至 08:00」）；共享返回 undefined（TK-492） */
+  resourceBusy?: () => string | undefined
   log?: (m: string) => void
 }
 
@@ -136,7 +139,8 @@ export class MergeDeferTracker {
     let dirtyChecked: string | undefined | null = null
     for (const [id, d] of this.entries) {
       let blocked: boolean
-      if (d.reason === 'release_lock') blocked = await this.deps.exists(join(commonDir, RELEASE_LOCK))
+      if (d.reason === 'resource') blocked = this.deps.resourceBusy?.() !== undefined
+      else if (d.reason === 'release_lock') blocked = await this.deps.exists(join(commonDir, RELEASE_LOCK))
       else if (d.reason === 'artifact_lock') blocked = await this.deps.exists(join(commonDir, ARTIFACT_LOCK))
       else {
         if (dirtyChecked === null) dirtyChecked = await this.dirtyReason(path, mainBranch)
@@ -185,6 +189,10 @@ export interface MergeNotifyDeps {
   reviewerName: () => string | undefined
   /** 唤醒（休眠时）并注入；同 key 排队中不重复 */
   deliver: (sessionName: string, key: string, text: string) => void
+  /** 资源锁（TK-492）：拿不到本机计算资源的共享锁时的原因（如「资源被独占至 08:00」）；能拿到返回 undefined */
+  resourceBusy?: () => string | undefined
+  /** 拿不到共享锁：走现有的「合并暂缓」，资源回到共享后通知 reviewer 继续 */
+  deferForResource?: (taskId: string, reason: string) => Promise<void>
 }
 
 /**
@@ -195,6 +203,11 @@ export async function notifyMergeEvent(deps: MergeNotifyDeps, kind: 'merge_reque
   const t = await deps.getTask(taskId)
   if (kind === 'merge_requested') {
     const reviewer = deps.reviewerName()
+    const busy = deps.resourceBusy?.()
+    if (busy && deps.deferForResource) {
+      await deps.deferForResource(taskId, busy)
+      return
+    }
     if (reviewer) deps.deliver(reviewer, `merge-request:${taskId}`, mergeRequestMessage(t, t.assignee ? deps.label(t.assignee) : '（无）'))
     return
   }

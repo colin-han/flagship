@@ -711,6 +711,7 @@ if (settings) {
       c.startStaleRestarts()
       c.startSchedulers()
       c.startCrossProject()
+      void c.resources.start().catch((e: unknown) => console.error('[资源] 锁管理器启动失败：', e))
       c.startContextMonitor()
       c.startSleepGuard()
       c.startCost()

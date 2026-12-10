@@ -15,7 +15,7 @@
 
 > 继续进行中的任务（恢复、被打回）时，先 `git status` 和 `git log --oneline -5` 确认分支状态，在已有提交上继续；不要**重新 `git switch -c` 切分支**或覆盖已有提交。
 
-1. `task_get(id)` 读全文。派单后任务**已经是 `in_progress`（执行中）**，`task_claim` 只是确认接受，不需要再 `task_update` 改状态。
+1. `task_get(id)` 读全文。派单后任务**已经是 `in_progress`（执行中）**，`task_claim` 只是确认接受。
 2. 工作区干净时，从主工作分支最新提交切出任务分支：`git switch -c <分支> {{mainBranch}}`（`{{mainBranch}}` 检出在集成目录，不要检出它）。`task_claim` 返回「沿用已有分支」时：`git switch <原分支>`，再 `git merge {{mainBranch}}`，接着做。
 3. 实现。不清楚的地方问 architect，不扩大范围。
 4. 按仓库 `CLAUDE.md` 和项目声明跑合并前检查，通过后 `git add <明确路径>` + `git commit`，关键进展与检查证据用 `task_update(id, note=…)` 记录。**提交被钩子拦下**：修好再提交，禁止 `--no-verify`。
@@ -25,7 +25,7 @@
 
 ## 被打回
 
-先 `task_update(id, status="in_progress", note="处理打回：<类型>")`（若在别的任务分支上，先提交那边再 `git switch` 回来），按 `task_get` 里的类型处理，处理完重跑检查、提交、再 `merge_request`：
+先 `task_update(id, status="in_progress", note="处理打回：<类型>")`（在别的分支先提交再 `git switch` 回来），按 `task_get` 里的类型处理，处理完重跑检查、提交、再 `merge_request`：
 
 | 类型 | 处理 |
 |---|---|
@@ -47,7 +47,7 @@
 
 ## 带执行时段的任务
 
-任务有「执行时段」时只能在窗口内执行：开工前和每个较长步骤前 `date` 确认；距结束不足 30 分钟不启动新的压测 / 全量测试，改为收尾；收到「执行时段已结束」时 5 分钟内找安全停点、终止长时间进程、提交进度，`task_update(id, status="todo", note=…)` 释放，下个窗口沿用原分支。
+任务有「执行时段」时只能在窗口内执行：开工前和每个较长步骤前 `date` 确认；距结束不足 30 分钟不启动新的压测 / 全量测试，改为收尾；收到「执行时段已结束」时 5 分钟内找安全停点、终止长时间进程、提交进度，`task_update(id, status="todo", note=…)` 释放，下个窗口沿用原分支；资源让出 / 独占期通知照做（`guide(resources)`）。
 
 ## 共享环境安全
 
