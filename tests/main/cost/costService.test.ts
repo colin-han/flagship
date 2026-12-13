@@ -28,6 +28,9 @@ const cfg: ProjectConfig = {
   ]
 }
 
+// 固定时钟：分钟库按 30 天保留期裁剪，必须注入而不能用真实 Date.now，否则测试数据会随运行日期过期（TK-506）
+const NOW = Date.parse('2026-11-14T12:00:00Z')
+
 const line = (id: string, min: number): string =>
   JSON.stringify({
     type: 'assistant',
@@ -54,6 +57,7 @@ describe('CostService', () => {
       tasks: async () => [],
       claudeProjectsDir: claude,
       sessionCwds: () => ['/repo/p-worktrees/worker-1'],
+      now: () => NOW,
       ...over
     })
     return { svc, tdir: join(claude, encodeProjectDir('/repo/p-worktrees/worker-1')) }
@@ -81,7 +85,8 @@ describe('CostService', () => {
       events: async () => [],
       tasks: async () => [],
       claudeProjectsDir: claude,
-      sessionCwds: (c) => defaultSessionCwds(c)
+      sessionCwds: (c) => defaultSessionCwds(c),
+      now: () => NOW
     })
     expect((await svc.summary({ range: {} })).totals.messages).toBe(0) // 先用旧配置建好索引
     current = { ...cfg, sessions: [...cfg.sessions, { role: 'worker-glm', model: 'glm-5.3-flash[1m]', cwd: 'worktree', modelProvider: 'glm' }] }
@@ -106,6 +111,7 @@ describe('CostService', () => {
         tasks: async () => [],
         claudeProjectsDir: claude,
         sessionCwds: () => ['/repo/p-worktrees/worker-1'],
+        now: () => NOW,
         ...(activeSlugs ? { activeSlugs } : {})
       })
       return { svc, dir: join(claude, encodeProjectDir(repo)) }
