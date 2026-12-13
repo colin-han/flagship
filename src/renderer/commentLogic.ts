@@ -1,5 +1,5 @@
 import type { Task } from '@shared/types'
-import { unreadReplies } from '@shared/comments'
+import { unreadReplies } from '@flagship/board-core'
 
 /** 留言草稿在 store.drafts 里的键（与讨论 id 不冲突）。 */
 export const commentDraftKey = (taskId: string): string => `comment:${taskId}`

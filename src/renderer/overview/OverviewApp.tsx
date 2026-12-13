@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
-import { PHASE_STATUS_LABEL } from '@shared/phases'
+import { PHASE_STATUS_LABEL } from '@flagship/board-core'
 import type { MonitorView } from '@shared/monitor'
 import { QUOTA_HOW_TO, quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
 import type { ProjectConfig } from '@shared/types'

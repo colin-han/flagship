@@ -1,4 +1,4 @@
-import type { Discussion, Task } from './types'
+import type { Discussion, BoardTask as Task } from './types'
 import { dependencyState, DEPENDENCY_DONE } from './dependencies'
 
 /** 挂起（blocked，TK-159）的"等什么"：前置任务沿用 dependsOn；讨论号与自由文本原因存在 blockedOn。 */

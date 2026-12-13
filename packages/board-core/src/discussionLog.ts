@@ -2,7 +2,7 @@
  * 讨论正文的结构（boardStore 写入格式）：问题陈述 + `## 讨论记录` + 每条回复
  * `### YYYY-MM-DD HH:mm · 作者` 加正文。这里只解析展示，不改写入格式（TK-113）。
  */
-import type { TopicSource } from './discussionRepo'
+import type { TopicSource } from './types'
 
 export const DISCUSSION_LOG_HEADING = '## 讨论记录'
 

@@ -1,17 +1,6 @@
-/**
- * html 主题的主文件与布局（D-73，TK-382 / TK-384）：topic/ 顶层有且只有一个主文件，扩展名决定布局。
- * - `index.slide.html`：固定 16:9（钉在详情面板顶部，宽度撑满、高度 = 宽 × 9/16）；
- * - `index.html`：流式（高度自动等于内容高度，由 app 在提供时注入上报高度的脚本）。
- * md 主题一律是流式，没有主文件。
- */
-export const TOPIC_MAIN_FLOW = 'index.html'
-export const TOPIC_MAIN_SLIDE = 'index.slide.html'
-export const TOPIC_MAIN_FILES: readonly string[] = [TOPIC_MAIN_FLOW, TOPIC_MAIN_SLIDE]
-
-export type TopicLayout = 'fixed-16:9' | 'flow'
-
-/** 主文件名对应的布局：`*.slide.html` 固定 16:9，其余流式。 */
-export const topicLayoutOf = (main: string): TopicLayout => (main.toLowerCase().endsWith('.slide.html') ? 'fixed-16:9' : 'flow')
+// 主文件与布局的规则在看板核心包（D-108 M0）
+export { TOPIC_MAIN_FILES, TOPIC_MAIN_FLOW, TOPIC_MAIN_SLIDE, topicLayoutOf, type TopicLayout } from '@flagship/board-core'
+import type { TopicLayout } from '@flagship/board-core'
 
 /** 下发给界面的 html 主题信息。 */
 export interface DiscussionTopicInfo {

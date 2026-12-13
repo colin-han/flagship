@@ -1,7 +1,7 @@
 import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '../../shared/types'
 import type { MonitorView } from '../../shared/monitor'
 import { IPC_PUSH } from '../../shared/ipc'
-import type { DiscussionReads } from '../../shared/discussionReads'
+import type { DiscussionReads } from '@flagship/board-core'
 import { buildOverviewProject, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
 import { BoardStore } from '../store/boardStore'
 import { EventLog } from '../store/eventLog'

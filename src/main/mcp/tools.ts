@@ -6,15 +6,14 @@ import type { AgentControlService } from '../agentControl/agentControlService'
 import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { RepoDocService, TopicInput } from '../discussionRepo/repoDocService'
-import { DISCUSSION_KIND_LABEL, discussionKindOf } from '../../shared/discussionKind'
+import { annotateQuestionComments, assertCanSettle, commentsText, dependencyLabel, DISCUSSION_KIND_LABEL, discussionKindOf, linkedDiscussionIds, PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText, tasksLinkedTo, unhandledUserComments, waitingFor, waitingStatus } from '@flagship/board-core'
 import { repoBindingState, repoStateText } from '../../shared/discussionRepo'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
 import { attachmentSection } from '../../shared/attachments'
 import { parseRoute } from '../../shared/routing'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { dependencyLabel } from '../../shared/dependencies'
-import { claimCommentHint, commentsText, unhandledCommentsError, unhandledUserComments } from '../../shared/comments'
+import { claimCommentHint, unhandledCommentsError } from '../../shared/comments'
 import { isMonitor, isWorker } from '../../shared/roles'
 import { labelOfSessionName, resolveSession, sessionLabel } from '../../shared/workerIdentity'
 import { agentListText, buildAgentEntries } from '../project/agents'
@@ -22,15 +21,12 @@ import { workerListText } from '../project/dispatch'
 import { DEFAULT_LEVEL, DEFAULT_RUN_MODE, levelText, modeRangesText, RUN_MODE_LABEL, RUN_MODES, tiersFor, workerTier, type RunMode, type TaskLevel } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/modelProvider'
 import { renderReplyBody, splitQuestionBody } from './question'
-import { annotateQuestionComments } from '../../shared/discussionQuestions'
 import { attachImages } from './images'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { Discussion, Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
 import { MODEL_SLOTS, type ModelProfiles, type ModelSlot, type ModelSlotSpec } from '../../shared/modelProfiles'
-import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText } from '../../shared/phases'
 import { type BoardStore, slugify, waitingText } from '../store/boardStore'
-import { waitingFor, waitingStatus } from '../../shared/blocked'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
@@ -45,7 +41,6 @@ import type { Scheduler } from '../../shared/types'
 import { DEFER_REASON_LABEL, type DeferReason } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
 import { stressGate, stressGateText } from '../../shared/stress'
-import { CONCLUSION_HEADING, linkedDiscussionIds, tasksLinkedTo } from '../../shared/discussionLinks'
 import { discussionConclusion } from '../project/discussionTaskSync'
 
 export interface ToolContext {
@@ -533,9 +528,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     ({ id, body, status, questions, images }) =>
       guarded(async () => {
         const before = status === 'settled' ? await board.getDiscussion(id) : undefined
-        if (before && before.status !== 'settled' && (await discussionConclusion(board, before)) === undefined) {
-          throw new Error(`${id} 的主题里没有「结论」段，不能定论：先用 discussion_update_topic 在主题末尾写一段非空的 \`${CONCLUSION_HEADING}\`（html 主题写 <h2>结论</h2>），写明最终决定，再 discussion_reply(status="settled")`)
-        }
+        if (before && before.status !== 'settled') assertCanSettle(before, await discussionConclusion(board, before))
         const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status)
         const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；主题已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
         return `已回复讨论 ${d.id}（${d.status}）${committed}`

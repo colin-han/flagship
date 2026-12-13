@@ -1,7 +1,7 @@
 import { memoryRef, NEW_MONITOR_REF, NEW_WORKER_REF, monitorRef, workerRef } from './components/labels'
 import type { UpdateState } from '@shared/ipc'
 import type { Discussion, Task } from '@shared/types'
-import { canComment } from '@shared/comments'
+import { canComment } from '@flagship/board-core'
 
 export const shortSha = (sha: string): string => sha.slice(0, 7)
 

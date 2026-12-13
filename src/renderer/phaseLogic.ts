@@ -1,5 +1,5 @@
 import type { Phase, PhaseStatus, Task } from '@shared/types'
-import { activePhase, phaseProgress, sortPhases, type PhaseProgress } from '@shared/phases'
+import { activePhase, phaseProgress, sortPhases, type PhaseProgress } from '@flagship/board-core'
 import { splitTasks } from './rightPanelLogic'
 
 /** 右栏任务分组（TK-183）：随时（没有阶段）→ 当前阶段（展开）→ 未来阶段（折叠）。 */

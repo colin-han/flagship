@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countUnreadDiscussions, initialReads, isDiscussionUnread, latestAgentMarker, parseReadsFile, readValueAfterMarkRead, readValueAfterMarkUnread, serializeReadsFile } from '../../src/shared/discussionReads'
+import { countUnreadDiscussions, initialReads, isDiscussionUnread, latestAgentMarker, parseReadsFile, readValueAfterMarkRead, readValueAfterMarkUnread, serializeReadsFile } from '../src'
 
 const entry = (at: string, author: string, body = '内容'): string => `### 2026-01-01 ${at} · ${author}\n\n${body}\n`
 const mk = (createdBy: string, entries: Array<[string, string]> = [], over: { id?: string; status?: 'needs-user' | 'discussing' } = {}) => ({

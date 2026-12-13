@@ -1,6 +1,6 @@
 import type { Discussion, FlagshipEvent, Phase, Scheduler, Task, TaskStatus } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
-import { canComment } from '@shared/comments'
+import { canComment } from '@flagship/board-core'
 import { splitDiscussions } from './discussionArchive'
 import { splitTasks } from './rightPanelLogic'
 import { hasPhases, phaseSections } from './phaseLogic'

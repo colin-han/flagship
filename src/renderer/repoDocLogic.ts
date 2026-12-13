@@ -1,5 +1,5 @@
 import type { Discussion } from '@shared/types'
-import { parseDiscussionBody } from '@shared/discussionLog'
+import { parseDiscussionBody } from '@flagship/board-core'
 import { repoBindingState, repoStateText, type RepoBindingState, type TopicSource } from '@shared/discussionRepo'
 
 /**

@@ -9,7 +9,7 @@ import {
   replySyncNote,
   settledSyncNote,
   tasksLinkedTo
-} from '../../src/shared/discussionLinks'
+} from '../src'
 
 describe('讨论 ↔ 任务关联（TK-468）', () => {
   it('关联讨论 = discussions ∪ 挂起等待的讨论，去重', () => {

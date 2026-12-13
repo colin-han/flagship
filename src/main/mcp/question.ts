@@ -1,4 +1,4 @@
-import { questionsFromOptions, renderFormBlock, validateQuestions, type FormQuestion } from '../../shared/discussionForm'
+import { questionsFromOptions, renderFormBlock, validateQuestions, type FormQuestion } from '@flagship/board-core'
 
 /**
  * 提问讨论的拆分（D-73，TK-382）：主题（topic）只放问题描述，结构化表单拆成「提问评论」另起一条留言。

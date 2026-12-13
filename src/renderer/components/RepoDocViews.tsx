@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Discussion } from '@shared/types'
-import { diffRows } from '@shared/discussionLog'
+import { diffRows } from '@flagship/board-core'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { bindPathProblem, bindingBadges, canCompareWithRepo, topicTextOf } from '../repoDocLogic'

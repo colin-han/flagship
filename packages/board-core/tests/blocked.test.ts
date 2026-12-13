@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { planBlockedReconcile, waitingLabel, waitingStatus } from '../../src/shared/blocked'
-import type { Task } from '../../src/shared/types'
+import { planBlockedReconcile, waitingLabel, waitingStatus } from '../src'
+import type { BoardTask as Task } from '../src'
 
 const task = (id: string, status: Task['status'], extra: Partial<Task> = {}): Task =>
   ({ id, title: id, status, priority: 'P1', createdBy: 'a', createdAt: '', updatedAt: '', body: '', ...extra }) as Task

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { assembleAnswer, hasOther, initialAnswers, isFormComplete, isQuestionAnswered, otherIndex, setOtherText, togglePick, type FormAnswer, type FormAnswers, type FormQuestion } from '@shared/discussionForm'
+import { assembleAnswer, hasOther, initialAnswers, isFormComplete, isQuestionAnswered, otherIndex, setOtherText, togglePick, type FormAnswer, type FormAnswers, type FormQuestion } from '@flagship/board-core'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import { errMsg } from '../newProjectLogic'
 import { useStore } from '../store'

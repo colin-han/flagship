@@ -5,6 +5,8 @@ directories:
 files:
   - out/**
   - package.json
+  # workspace 包（packages/*，D-108）已由 electron-vite 打进 out/，运行时不需要；electron-builder 会把 workspace 依赖收进 node_modules，这里排除
+  - '!node_modules/@flagship/**'
 # node-pty 的原生模块与 spawn-helper 必须从 asar 中解出才能被 dlopen / posix_spawn 执行。
 afterPack: scripts/after-pack.mjs
 asarUnpack:
