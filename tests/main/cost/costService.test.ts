@@ -227,8 +227,7 @@ describe('CostService', () => {
 
   it('TK-317：每分钟扫描把新增消息按消息时间汇总进 minutes.jsonl；面板从未打开也入库；只扫描已启动的项目', async () => {
     const active = new Set<string>()
-    // 固定时钟：分钟库按保留期（30 天）裁剪，用真实时间会在测试数据过期后误删（2026-12-13 起必现）
-    const { svc, tdir } = make({ activeSlugs: () => active, now: () => Date.parse('2026-11-13T09:05:00Z') })
+    const { svc, tdir } = make({ activeSlugs: () => active })
     await mkdir(tdir, { recursive: true })
     const f = join(tdir, 's1.jsonl')
     await writeFile(f, [JSON.stringify({ type: 'agent-name', agentName: 'p-worker-1', sessionId: 's1' }), line('m1', 0), line('m2', 0)].join('\n') + '\n')
