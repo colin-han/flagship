@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appendForm, assertCloseReason, assembleAnswer, discussionEntry, QUESTION_FORM_KEY, quickUpgradeNote, QUICK_UPGRADE_AGENT_NOTE, QUICK_UPGRADE_USER_NOTE, replyStatus, withPendingQuestions, type Discussion, type FormQuestion } from '../src'
+import { appendForm, assertCanSettle, assertCloseReason, markdownConclusion, assembleAnswer, discussionEntry, QUESTION_FORM_KEY, quickUpgradeNote, QUICK_UPGRADE_AGENT_NOTE, QUICK_UPGRADE_USER_NOTE, replyStatus, withPendingQuestions, type Discussion, type FormQuestion } from '../src'
 
 const qs: FormQuestion[] = [{ id: 'q1', prompt: '选哪个？', type: 'single', options: ['A', 'B'] }]
 const at = '2026-01-01T00:00:00.000Z'
@@ -46,5 +46,19 @@ describe('回复后的状态', () => {
     expect(withPendingQuestions(withQuestion(disc())).pendingQuestions).toBe(1)
     expect(discussionEntry(new Date(2026, 0, 2, 3, 4), 'user', '好的\n\n')).toBe('### 2026-01-02 03:04 · user\n\n好的\n')
     expect(() => assertCloseReason(' ')).toThrow('必须填写原因')
+  })
+})
+
+describe('定论前的结论段校验（D-95）', () => {
+  it('md 主题有非空 ## 结论 段才能定论；已定论的不再检查', () => {
+    const none = disc({ body: '主题\n\n## 讨论记录\n' })
+    const empty = disc({ body: '主题\n\n## 结论\n\n## 讨论记录\n' })
+    const ok = disc({ body: '主题\n\n## 结论\n\n采用方案 A\n\n## 讨论记录\n' })
+    expect(markdownConclusion(none)).toBeUndefined()
+    expect(markdownConclusion(empty)).toBeUndefined()
+    expect(markdownConclusion(ok)).toBe('采用方案 A')
+    expect(() => assertCanSettle(none, markdownConclusion(none))).toThrow('D-1 的主题里没有「结论」段，不能定论')
+    expect(() => assertCanSettle(ok, markdownConclusion(ok))).not.toThrow()
+    expect(() => assertCanSettle({ ...none, status: 'settled' }, undefined)).not.toThrow()
   })
 })

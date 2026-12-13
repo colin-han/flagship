@@ -4,9 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
-import { assembleAnswer, hasExtraText } from '@flagship/board-core'
-import { DEFAULT_ARCHIVE_SHOWN, discussionKindOf, kindsShownBy } from '@flagship/board-core'
-import type { FormQuestion } from '@flagship/board-core'
+import { assembleAnswer, DEFAULT_ARCHIVE_SHOWN, discussionKindOf, hasExtraText, kindsShownBy, type FormQuestion } from '@flagship/board-core'
 
 let dir: string
 let events: EventLog

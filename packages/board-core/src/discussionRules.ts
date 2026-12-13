@@ -4,6 +4,8 @@ import { hasExtraText, parseForm } from './discussionForm'
 import { pendingQuestionCount, questionComments } from './discussionQuestions'
 import { QUICK_UPGRADE_AGENT_NOTE, QUICK_UPGRADE_USER_NOTE } from './discussionKind'
 import { formatMinute } from './format'
+import { CONCLUSION_HEADING, conclusionOfMarkdown } from './discussionLinks'
+import { splitDiscussionBody } from './discussionLog'
 
 // 讨论回复的状态规则（D-108 M0，自 Flagship 的 BoardStore 抽出）。
 
@@ -52,4 +54,16 @@ export function withPendingQuestions<D extends Discussion>(d: D): D {
 /** 关闭（作废）讨论必须写原因。 */
 export function assertCloseReason(body: string): void {
   if (body.trim() === '') throw new Error('关闭讨论必须填写原因（body）')
+}
+
+/** md 主题里的结论段（`## 结论` 下的非空文字）；没有返回 undefined。html 主题由宿主读主文件后用 conclusionOfHtml。 */
+export const markdownConclusion = (d: Pick<Discussion, 'body'>): string | undefined => conclusionOfMarkdown(splitDiscussionBody(d.body)?.question ?? '')
+
+/**
+ * 定论（settled，D-95）前主题末尾必须有非空的结论段；已经是 settled 的再次定论不检查。
+ * conclusion 是主题里的结论段（md 用 markdownConclusion，html 由宿主读主文件取）。
+ */
+export function assertCanSettle(d: Pick<Discussion, 'id' | 'status'>, conclusion: string | undefined): void {
+  if (d.status === 'settled' || conclusion !== undefined) return
+  throw new Error(`${d.id} 的主题里没有「结论」段，不能定论：先用 discussion_update_topic 在主题末尾写一段非空的 \`${CONCLUSION_HEADING}\`（html 主题写 <h2>结论</h2>），写明最终决定，再 discussion_reply(status="settled")`)
 }

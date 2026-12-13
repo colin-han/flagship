@@ -1,7 +1,6 @@
 import { Fragment, useMemo } from 'react'
 import type { Discussion, Task } from '@shared/types'
-import { conclusionOfMarkdown, linkedDiscussionIds, tasksLinkedTo } from '@flagship/board-core'
-import { splitDiscussionBody } from '@flagship/board-core'
+import { conclusionOfMarkdown, linkedDiscussionIds, splitDiscussionBody, tasksLinkedTo } from '@flagship/board-core'
 import { useStore } from '../store'
 import { Who, useHumanize } from '../useNames'
 import { Markdown } from './Markdown'

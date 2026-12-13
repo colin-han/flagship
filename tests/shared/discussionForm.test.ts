@@ -1,25 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import {
-  answeredForms,
-  appendForm,
-  assembleAnswer,
-  entryFormKey,
-  hasOther,
-  initialAnswers,
-  isFormComplete,
-  otherIndex,
-  parseAnswer,
-  parseForm,
-  QUESTION_FORM_KEY,
-  setOtherText,
-  stripForm,
-  togglePick,
-  validateQuestions,
-  type FormQuestion
-} from '@flagship/board-core'
-import { parseDiscussionBody } from '@flagship/board-core'
+import { answeredForms, appendForm, assembleAnswer, entryFormKey, hasOther, initialAnswers, isFormComplete, otherIndex, parseAnswer, parseDiscussionBody, parseForm, QUESTION_FORM_KEY, setOtherText, stripForm, togglePick, validateQuestions, type FormQuestion } from '@flagship/board-core'
 import { renderReplyBody, splitQuestionBody } from '../../src/main/mcp/question'
 import { FormFields } from '../../src/renderer/components/DiscussionForm'
 

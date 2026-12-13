@@ -1,6 +1,5 @@
 import type { Discussion, Task } from '@shared/types'
-import { unreadReplies } from '@flagship/board-core'
-import { isDiscussionUnread, type DiscussionReads } from '@flagship/board-core'
+import { isDiscussionUnread, unreadReplies, type DiscussionReads } from '@flagship/board-core'
 import { sortDiscussions } from './attention'
 import { seenKey } from './commentLogic'
 
