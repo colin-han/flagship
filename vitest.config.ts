@@ -36,7 +36,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           environment: 'node',
-          include: ['tests/**/*.test.ts'],
+          include: ['tests/**/*.test.ts', 'packages/*/tests/**/*.test.ts'],
           exclude: REAL_PROCESS_FILES,
           // 限制并发 worker：多个会话同时跑测试时，默认的"每核一个 worker"会让机器严重超载（TK-15）。
           maxWorkers: 4,

@@ -4,7 +4,7 @@ import type { MonitorView } from '../../shared/monitor'
 import type { SearchDoc, SearchHistoryEntry } from '../../shared/search'
 import { terminalRef } from '../../shared/search'
 import { sessionLabel } from '../../shared/workerIdentity'
-import { PHASE_STATUS_LABEL } from '../../shared/phases'
+import { PHASE_STATUS_LABEL } from '@flagship/board-core'
 import { splitSchedulerBody } from '../../shared/scheduler'
 
 /**

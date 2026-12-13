@@ -1,5 +1,5 @@
 import { sameJson, type AgentOp, type JsonValue } from './agentControl'
-import { lineDiff } from './discussionLog'
+import { lineDiff } from '@flagship/board-core'
 
 /** 对照里一侧的一行：mark = 该行相对另一侧是被删（左栏）/ 新增（右栏）的。 */
 export interface AgentDiffLine {

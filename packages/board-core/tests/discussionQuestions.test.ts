@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { appendForm, assembleAnswer, entryFormKey, initialAnswers, QUESTION_FORM_KEY, renderFormBlock, type FormQuestion } from '../../src/shared/discussionForm'
-import { DISCUSSION_LOG_HEADING } from '../../src/shared/discussionLog'
-import { annotateQuestionComments, answerSummary, pendingQuestionComments, pendingQuestionCount, questionComments } from '../../src/shared/discussionQuestions'
+import { appendForm, assembleAnswer, entryFormKey, initialAnswers, QUESTION_FORM_KEY, renderFormBlock, type FormQuestion } from '../src'
+import { DISCUSSION_LOG_HEADING } from '../src'
+import { annotateQuestionComments, answerSummary, pendingQuestionComments, pendingQuestionCount, questionComments } from '../src'
 
 const Q1: FormQuestion[] = [
   { id: 'q1', prompt: '方案？', type: 'single', options: ['甲', '乙', '丙'], recommended: [0] },

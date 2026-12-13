@@ -1,13 +1,12 @@
 import type { Phase, SessionStatus, Task, TaskSchedule } from './types'
 import type { ModelPrice } from './cost'
-import { dependencyState } from './dependencies'
-import { isHeldByPhase } from './phases'
+import { dependencyState, isHeldByPhase, type TaskLevel } from '@flagship/board-core'
 import { formatWindow, inWindow } from './schedule'
 
 // 任务分配规则（D-32 / D-40，docs/requirements/dispatch.md）：纯函数，主进程派单引擎与界面共用。
 
 /** 任务难度级别（D-40）：1 最难、5 最简单。 */
-export type TaskLevel = 1 | 2 | 3 | 4 | 5
+export type { TaskLevel }
 /** worker 档位（D-40）：H 高 / M 中 / L 低。 */
 export type WorkerTier = 'H' | 'M' | 'L'
 

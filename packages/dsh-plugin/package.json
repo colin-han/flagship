@@ -1,0 +1,51 @@
+{
+  "name": "@flagship/dsh-plugin",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Flagship 讨论组件的 DeepSeek Harness 原生插件（D-108 M1）：讨论工具、右侧栏讨论 tab、接管 ask_user_question",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    },
+    "verifiedWith": "@deepseek-ai/dsh@0.3.0-rc.1"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@flagship/board-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
+    "zod": "^4.6.6"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-storage-domain": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
+  }
+}

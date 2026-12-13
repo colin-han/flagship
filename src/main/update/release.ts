@@ -134,7 +134,8 @@ export class Releaser {
   }
 
   private async doRefresh(): Promise<void> {
-    if (this.current.phase === 'releasing') return
+    // 发布中、失败 / 刚发布完（等用户点「关闭」）都不改状态：否则失败提示会被定时刷新悄悄换成「待发布」（TK-501）
+    if (this.current.phase === 'releasing' || this.current.phase === 'failed' || this.current.phase === 'done') return
     try {
       const project = await this.deps.getProject()
       const ahead = project
@@ -168,21 +169,15 @@ export class Releaser {
     // 先同步占位：之后的 await 期间，重复触发会被"进行中"拒绝。
     this.set({ phase: 'releasing', level })
     const project = await this.deps.getProject()
-    if (!project) {
-      this.set(cur)
-      return { status: 'failed', error: '找不到 app 自身所属的项目' }
-    }
+    if (!project) return this.fail('找不到 app 自身所属的项目')
     const ahead = cur.phase === 'available' ? cur.ahead : 0
     const blocked = await this.deps.blocker?.().catch(() => undefined)
-    if (blocked) {
-      this.set(cur)
-      return { status: 'failed', error: `${blocked}：待跑的压力段跑完、修复任务合并后再发布` }
-    }
+    if (blocked) return this.fail(`${blocked}：待跑的压力段跑完、修复任务合并后再发布`)
     let confirmed: boolean
     try {
       confirmed = await this.deps.confirm({ level, ahead, branch: project.mainBranch, releaseBranch: this.branchOf(project) })
     } catch (e) {
-      this.set(cur)
+      this.fail(`发布确认失败：${e instanceof Error ? e.message : String(e)}`)
       throw e
     }
     if (!confirmed) {
@@ -214,6 +209,12 @@ export class Releaser {
     this.set({ phase: 'done', version, logFile: r.logFile, ...extra })
     this.deps.onReleased?.({ version, level, ahead, releaseBranch: this.branchOf(project) })
     return { status: 'done', logFile: r.logFile, version, ...extra }
+  }
+
+  /** 前置检查失败也进入 failed（标题栏持续显示，直到用户关闭或重试），不再只靠返回值静默报错。 */
+  private fail(error: string): ReleaseOutcome {
+    this.set({ phase: 'failed', error })
+    return { status: 'failed', error }
   }
 
   private branchOf(project: ProjectConfig): string {

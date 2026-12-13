@@ -3,11 +3,10 @@
  * 这里是主进程与界面共用的类型和纯函数（便于单测）。
  */
 import type { Discussion, Phase, PhaseStatus, Scheduler, SessionRuntime, Task, TaskStatus } from './types'
-import { phaseProgress, sortPhases } from './phases'
+import { isDiscussionUnread, phaseProgress, sortPhases, type DiscussionReads } from '@flagship/board-core'
 import type { QuotaUsage } from './quotaUsage'
 import type { MonitorView } from './monitor'
 import { isProjectHibernated } from './hibernate'
-import { isDiscussionUnread, type DiscussionReads } from './discussionReads'
 
 /**
  * 项目状态：运行中（有窗口打开、会话未全部休眠）/ 后台运行（已启动但没有窗口，D-57）/ 休眠 / 已关闭（本次运行没有打开或已关闭）。

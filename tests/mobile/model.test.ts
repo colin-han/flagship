@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assembleAnswer, initialAnswers as sharedInitial, isFormComplete as sharedComplete, togglePick as sharedToggle, type FormQuestion } from '@shared/discussionForm'
+import { assembleAnswer, initialAnswers as sharedInitial, isFormComplete as sharedComplete, togglePick as sharedToggle, type FormQuestion } from '@flagship/board-core'
 import {
   OFFLINE_AFTER_MS,
   answerCommand,

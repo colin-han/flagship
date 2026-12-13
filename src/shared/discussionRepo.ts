@@ -9,14 +9,8 @@ import type { Discussion } from './types'
 
 export type RepoDocKind = ArtifactKind
 
-/** 主题一个版本的来源（界面版本列表用）。 */
-export type TopicSource =
-  /** 来自仓库文件：某次提交改了它（commit 为短提交号；读不到时缺省） */
-  | { kind: 'repo'; commit?: string }
-  /** agent 写的草稿，还没入库 */
-  | { kind: 'draft' }
-  /** agent 写的内容，已在定论时入库（commit 为入库提交的短提交号；内容与文件相同、没有产生提交时缺省） */
-  | { kind: 'committed'; commit?: string }
+/** 主题一个版本的来源（界面版本列表用）：定义在看板核心包。 */
+export type { TopicSource } from '@flagship/board-core'
 
 /** 绑定路径的文档类型；不是 md / html 返回 undefined。 */
 export const repoDocKind = (path: string): RepoDocKind | undefined => kindOfFile(path)

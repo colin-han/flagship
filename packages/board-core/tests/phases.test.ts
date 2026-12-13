@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isHeldByPhase, mentionedTaskIds, unassignedMentions, isPhaseComplete, phaseProgress, phaseSummaryStats, phaseSummaryText, sortPhases } from '../../src/shared/phases'
-import type { Task } from '../../src/shared/types'
+import { isHeldByPhase, mentionedTaskIds, unassignedMentions, isPhaseComplete, phaseProgress, phaseSummaryStats, phaseSummaryText, sortPhases } from '../src'
+import type { BoardTask as Task } from '../src'
 
 const task = (id: string, o: Partial<Task> = {}): Task =>
   ({ id, title: `任务${id}`, status: 'todo', priority: 'P1', createdBy: 'a', createdAt: '', updatedAt: '', body: '', ...o }) as Task

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Task } from '@shared/types'
-import { waitingFor, waitingStatus } from '@shared/blocked'
+import { waitingFor, waitingStatus } from '@flagship/board-core'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { canBlock, parseDiscussionIds } from '../blockLogic'

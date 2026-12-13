@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffRows, questionEditedReason, questionRevisions, shortTime, wordDiff, defaultExpanded, editedVersionOf, isEntryExpanded, lineDiff, parseDiscussionBody, questionEditedText, splitDiscussionBody, previewText, setAllOverrides, relativeTime, scrollTargetIndex } from '../../src/shared/discussionLog'
+import { diffRows, questionEditedReason, questionRevisions, shortTime, wordDiff, defaultExpanded, editedVersionOf, isEntryExpanded, lineDiff, parseDiscussionBody, questionEditedText, splitDiscussionBody, previewText, setAllOverrides, relativeTime, scrollTargetIndex } from '../src'
 
 const body = (q: string, ...entries: string[]): string => `${q}\n\n## 讨论记录\n\n${entries.join('\n\n')}\n`
 const entry = (at: string, author: string, text: string): string => `### ${at} · ${author}\n\n${text}`

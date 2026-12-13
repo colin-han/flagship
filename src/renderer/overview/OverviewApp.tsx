@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
-import { PHASE_STATUS_LABEL } from '@shared/phases'
+import { PHASE_STATUS_LABEL } from '@flagship/board-core'
 import type { MonitorView } from '@shared/monitor'
 import { QUOTA_HOW_TO, quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
 import type { ProjectConfig } from '@shared/types'
@@ -10,6 +10,7 @@ import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
 import { TitleBar } from '../components/TitleBar'
+import { useAppStatusFeeds } from '../useAppStatusFeeds'
 import { assignMasonryColumns, masonryColumnCount } from './masonryLogic'
 
 const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '已关闭' }
@@ -41,6 +42,7 @@ function saveClosedExpanded(expanded: boolean): void {
  * 数据由主进程汇总；状态变化时主进程推送 overviewChanged，这里再取快照（不轮询）。
  */
 export function OverviewApp(): React.JSX.Element {
+  useAppStatusFeeds()
   const [projects, setProjects] = useState<readonly ProjectConfig[]>([])
   const [jumpError, setJumpError] = useState<string | null>(null)
   const jump = useCallback((slug: string, ref: string): void => {

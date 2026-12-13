@@ -1,5 +1,5 @@
 import type { Discussion, DiscussionStatus, Task } from '@shared/types'
-import { stripForm } from '@shared/discussionForm'
+import { stripForm } from '@flagship/board-core'
 import { markdownToPlainText } from './messageMenu'
 
 /**

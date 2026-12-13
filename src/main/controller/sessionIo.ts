@@ -2,8 +2,7 @@
 import type { SessionAction } from '../../shared/ipc'
 import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, SessionRuntime, Task } from '../../shared/types'
 
-import type { QuestionVersion } from '../../shared/discussionLog'
-import type { DiscussionReads } from '../../shared/discussionReads'
+import type { DiscussionReads, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'

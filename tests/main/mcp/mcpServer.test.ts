@@ -11,9 +11,7 @@ import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/
 import type { ToolContext } from '../../../src/main/mcp/tools'
 import type { SessionManager } from '../../../src/main/session/sessionManager'
 import { BoardStore } from '../../../src/main/store/boardStore'
-import { assembleAnswer, entryFormKey, initialAnswers, parseForm, QUESTION_FORM_KEY } from '../../../src/shared/discussionForm'
-import { parseDiscussionBody } from '../../../src/shared/discussionLog'
-import { questionComments } from '../../../src/shared/discussionQuestions'
+import { assembleAnswer, entryFormKey, initialAnswers, parseDiscussionBody, parseForm, QUESTION_FORM_KEY, questionComments } from '@flagship/board-core'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { SchedulerService } from '../../../src/main/scheduler/schedulerService'
@@ -1132,7 +1130,7 @@ describe('session_restart（TK-61）', () => {
     })
 
     it('旧讨论（主题里内嵌表单）仍然能作答，判定正确', async () => {
-      const { appendForm } = await import('../../../src/shared/discussionForm')
+      const { appendForm } = await import('@flagship/board-core')
       await board.createDiscussion({ title: '旧', body: appendForm('旧问题', qs as never), needsUser: true, createdBy: 'p-architect' })
       expect((await board.getDiscussion('D-1')).pendingQuestions).toBe(2)
       const a = initialAnswers(qs as never)
