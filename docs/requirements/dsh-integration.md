@@ -2,7 +2,7 @@
 
 > 状态：**已定稿（2026-12-13，D-108）**：任务模型采用方案 A2；先做 M0，再做 M1，作为阶段 P-11。来源：D-103。用户 12-13 已定：接入方式以 DSH 原生插件为主，同时保留通用 MCP server；代码先在本仓库内拆成 monorepo 独立包，Flagship 自己先用；先写方案，定了再排阶段。任务模型要求「继续调研 DSH 的任务模型，给出详细设计后再决定」，就是本文的 §1 ~ §3。
 >
-> 调研对象是 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（master，2026-12-12 的提交）。下文的 DSH 结论都来自它的文档与源码，路径写在括号里。**都没有在真实 DSH 里运行验证。**
+> 调研对象是 [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（master，2026-12-12 的提交）。下文 §1 ~ §8 的 DSH 结论都来自它的文档与源码，路径写在括号里；在真实 DSH（`0.3.0-rc.1`）里的验证结果见 **§9**（TK-504）。
 
 ## 0. 一句话结论
 
@@ -219,8 +219,50 @@ flowchart LR
 ## 8. 风险
 
 - DSH 处于开发者预览阶段（`v0.2.1-rc.*` 的升级指南很多），Cordis API 会变：插件要锁定 DSH 版本，并跟随升级。
-- 本文结论来自文档与源码阅读，**没有实际安装运行**；M1 之前需要在本机装 DSH 走一遍最小插件。
+- §1 ~ §8 的结论来自文档与源码阅读；TK-504 已在本机隔离安装 DSH，用最小插件逐项验证，结果与要注意的差异见 §9。
 - `session/event` 监听所有会话的全部事件，要只处理 `team/task` 并尽快返回，避免拖慢宿主。
+
+## 9. 预研结果（TK-504，2026-12-13）
+
+在本机隔离目录里安装 DSH，跑通了一个最小插件，逐项验证了 §1.4 的接口。安装步骤、patch 与插件全文见附录 [dsh-spike.md](dsh-spike.md)。
+
+**环境**：`@deepseek-ai/dsh@0.3.0-rc.1`（npm，2026-12-12 发布，与 §1 调研的 master 同期），node 24.22.2，只验证了 Web 版（`dsh --profile web`）。`DSH_HOME` / `HOME` 都指向临时目录，没有读写用户自己的 DSH 配置。插件里写了一个**脚本化假模型**（`LlmAdapter`，按用户消息产生文本或工具调用），不需要 API key 就能驱动会话；M1 的自动化测试可以沿用这个做法。
+
+**总体结论：§1.4 列的接口都能用，不推翻 §3 的方案 A2。** 有三处与原先的设想不同，M1 必须照此实现（下表标 ⚠）：
+
+1. host 侧接管提问必须**前置注册**，否则会被浏览器的提问卡片抢先认领；
+2. Web profile 默认用的是**阻塞版**提问工具，timed 模式与「迟到回复」要在 agent preset 里打开；
+3. 外部插件**没法自己定义 `@Remote` 方法**（要靠 DSH 仓库内未发布的生成器），tab 与 host 之间的通道要另选。
+
+### 9.1 逐项结果
+
+| 接口 | 结果 | 实际行为 |
+|---|---|---|
+| 隔离安装 | 已验证，⚠ 有一处要补 | `DSH_HOME` 决定 profile、存储、会话日志的位置。但**默认 workspace 的目录取自系统 Documents 目录**（macOS 走系统 API，不看 `HOME`），首次打开会在那里建 `deepseek-harness/default-workspace`。隔离时必须配 `workspace-controller.documentsDirectory`。 |
+| 加载本地插件 | 已验证 | `--patch` 叠一层 `insert`，`name` 写入口文件的绝对路径（写包目录会报 `ERR_UNSUPPORTED_DIR_IMPORT`）。浏览器端靠 `package.json` 的 `dsh.client` 声明和 `./client` 导出加载。 |
+| `session/event` | 已验证 | 根上下文上的一个监听器能收到**所有会话**的已提交事件，包括别的会话树。`team/task` 的 `data` 是 `{ version: 2, teamId, task: TeamTaskSnapshot }`：**快照外面多包了一层**，不是直接的快照。另有 `team/mode`（`{ enabled }`）事件。 |
+| `ctx.agents.get(rootId)` + `ctx.agentTeams.createTask` | 已验证 | 以 Lead 的 `Agent` 调用 `createTask` / `updateTask`（claim、complete 时要带 `expectedRevision`），每次修改都对应一条 `team/task` 事件。Lead 认领后 `ownerName` 是 `lead`。**插件可以自己调 `agentTeams.setEnabled(lead, true)` 打开 Team 模式**，不一定要用户在菜单里开。 |
+| Lead 冷着 | 已验证 | 重启后 `ctx.agents.get(id)` 返回 `undefined`。`ctx.sessionController.resolveAgent(id)` 会恢复会话并返回 `{ agent }`，之后就能建任务，任务编号接着日志里已有的往下排（task-3），Team 模式也保留着。 |
+| `user-questions/request` 接管 | ⚠ 与文档有出入 | ① **必须 `ctx.on('user-questions/request', fn, { prepend: true })`**。按默认顺序注册的话，Web 的 Client 转发监听器排在前面，直接认领请求并显示浏览器卡片，host 侧的监听器根本收不到。② 前置注册后，host 侧认领成功，浏览器不再显示卡片。③ 认领后过了一段时间才 `resolve(answer)`，答案能正常作为工具结果送回会话。 |
+| timed 模式 / 迟到回复 | ⚠ 默认关闭，打开后已验证 | Web profile 默认装的是 legacy 版 `ask_user_question`：没有 `timeout` 参数，请求不带 `wait`，会一直阻塞。timed 模式要给 `tool-ask-user` 配 `mode: timed`。它嵌在 agent preset（`preset-standard` 等）的 `config.plugins` 里，patch 只能把整块 preset 配置换掉。打开后的行为：请求带 `wait: { callId, timed: true }`；host 侧 answerer 不占用等待，所以计时照常走，超时后 `request.signal` 中止（`ASK_TIMED_OUT`），工具返回 pending，本轮结束。之后调 `ctx.userQuestions.answer(agent, callId, answer)` 返回 `true`，会话**开一个新回合**，用户消息的 source 是 `user-question-reply`，浏览器里显示为对该提问的回答。窗口内作答后，`request.signal` 在清理时也会中止，answerer 要忽略已作答之后的中止。 |
+| `ctx.storageDomain` + `domain/changed` | 已验证 | `defineDomain` / `domainTable` 用 zod 4 定义 schema（名字只能用小写字母、数字、下划线），`open()` 后 `put` / `update` / `entries` 都正常，每次写入后在进程内发出 `domain/changed`（`{ domain, table, key, operation, value }`）。`KvTable` 没有 `values()`，只有 `get` / `entries` / `keys` / `size`。 |
+| `ctx.workspaceRegistry` | 已验证 | `list()` 返回 `{ host, id, record }`，`record` 里有 `path`、`title`、`sessionIds`。没有「按会话查 workspace」的接口，要遍历 `record.sessionIds` 自己找。 |
+| 右侧栏 tab 类型 | 已验证 | `ctx.sidebarRightTabs.register({ id, kind, guide: [...] })`，再在 `sidebar.right.pane.tab` slot 上注册 body。`slots.register` 的 `inject: (sessionId) => props` 能拿到 tab 所在的会话。tab 出现在右侧栏「+」的 guide 页，打开后显示插件的数据（会话、workspace、notes、镜像）。浏览器端包要按 DSH 的 lazy-CJS 格式手写（外部插件没有 DSH 的构建预设）。用到的 Remote 命名空间要在 `inject` 里单独列出（如 `remote.commands`），只列 `remote` 不够。 |
+| 模型工具 + system prompt 段 | 已验证 | `ctx.tools.register(defineTool(...))` 注册后，工具出现在模型请求的工具列表里，模型调用时执行；`ctx.systemPrompt.section({ name: 'flagship:policy', … })` 的文本出现在请求的 system 消息里。 |
+| tab 里的交互回传进会话 | 已验证，⚠ 通道另选 | 想用插件自己的 host 侧 `@Remote` 方法，但 strict Remote 要靠 DSH 仓库里的 typert 生成器产出 `typert.remote-client.*`，这个生成器**没有发布到 npm**；只靠源码启动的 SRC 回退，浏览器端也拒绝挂载。本次改为：host 侧用 `ctx.commands.register` 注册 `/spike` 命令，tab 调内置的 `ctx.remote.commands.execute(sessionId, line, [])`，命令的 handler 拿到目标会话的 `Agent`。代价是**每次调用都会在会话记录里留下一条 `command/run`，对话里显示为一行命令**。 |
+| `followup` / `steer` / `inject` | 已验证 | 会话空闲时调 `followup`：立刻开新回合。会话运行中调 `steer`：**不打断当前这一步**，在下一个 step 边界被消费，仍在同一回合里。会话空闲时调 `inject`：不唤醒会话，内容在下一个回合开头、用户消息之前送给模型。目标会话冷着时，先 `sessionController.resolveAgent()` 恢复，然后照常投递。 |
+| DSH Desktop | 未能验证 | `dsh --profile desktop …` 报 `profile "desktop" is managed exclusively by the Electron application`，要装 Desktop 应用才能用，而它会用自己的数据目录，在隔离环境里跑不起来。Desktop 是 Web 外面的一层 Electron 壳，浏览器端插件走的是同一套 client-modules，**预期同样能显示自定义 tab，但没有实测**。 |
+
+### 9.2 对 M1（TK-505）的影响
+
+- **提问接管**：answerer 前置注册；把 timed 模式写进插件的 bundle patch（覆盖各个 agent preset 里 `tool-ask-user` 的配置），否则拿不到 `callId`，也就没法做迟到回复。用户在讨论里回答时：等待窗口内的直接 `resolve`，窗口外的调 `userQuestions.answer`。
+- **tab ↔ host 通道**：需要 architect 选定，候选有三个：
+  1. 本次用的 command 通道：最简单，但会污染会话记录；
+  2. 插件自己在 `ctx.webServer.register` 上注册 HTTP 路由：不进会话记录，要自己处理鉴权（本次没验证）；
+  3. 内置的 `session/prompt` Remote（`queue` / `steer`）：只能送消息进会话，读写插件数据还得靠前两种（本次没验证）。
+  如果要用正式的 `@Remote`，就得把插件放进 DSH 仓库构建，或者等官方发布生成器。
+- **镜像**：解析 `team/task` 时取 `data.task`。
+- **版本**：DSH 仍处于 rc 阶段，preset 结构、默认工具都在变，插件要锁定 DSH 版本（§8 第一条已列）。
 
 ## 结论
 
