@@ -3,6 +3,8 @@ node_modules/
 .env.local
 out/
 dist/
+# DSH 插件的构建产物（packages/dsh-plugin，yarn build 生成）
+packages/dsh-plugin/lib/
 .yarn/*
 !.yarn/releases
 *.log

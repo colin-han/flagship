@@ -3,11 +3,11 @@ import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
 
 export default tseslint.config(
-  { ignores: ['out/**', 'dist/**', 'node_modules/**', '.superpowers/**'] },
+  { ignores: ['out/**', 'dist/**', 'node_modules/**', '.superpowers/**', 'packages/*/lib/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['src/renderer/**/*.{ts,tsx}', 'packages/dsh-plugin/src/client/**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules
   },
@@ -52,6 +52,17 @@ export default tseslint.config(
         }
       ]
     }
+  },
+  {
+    // DSH 插件（D-108 M1）：独立发布的包，不能 import Flagship app 源码；构建脚本是 Node ES module
+    files: ['packages/dsh-plugin/src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['**/src/main/**', '**/src/shared/**', '**/src/renderer/**', '**/src/preload/**', '@shared/*'], message: 'DSH 插件不能 import app 源码（src/**）' }] }]
+    }
+  },
+  {
+    files: ['packages/dsh-plugin/scripts/**/*.mjs'],
+    languageOptions: { sourceType: 'module', globals: { console: 'readonly' } }
   },
   { rules: { '@typescript-eslint/no-explicit-any': 'error' } }
 )

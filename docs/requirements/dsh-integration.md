@@ -264,6 +264,66 @@ flowchart LR
 - **镜像**：解析 `team/task` 时取 `data.task`。
 - **版本**：DSH 仍处于 rc 阶段，preset 结构、默认工具都在变，插件要锁定 DSH 版本（§8 第一条已列）。
 
+## 10. M1 实现说明（TK-505，2026-12-13）
+
+代码在 `packages/dsh-plugin`（安装、配置、限制见包内 [README](../../packages/dsh-plugin/README.md)）。按 §9 的实测行为实现，在 TK-504 的隔离 DSH 环境（Web profile，脚本化假模型）里端到端走通：
+
+1. 建讨论；
+2. agent 调 `ask_user_question`；
+3. 提问出现在讨论 tab；
+4. 作答，答案作为工具结果回到会话；
+5. 超时后作答，答案作为迟到回复开一个新回合；
+6. 在原生卡片里作答，讨论里同步记一条；
+7. 定论，订阅者收到通知。
+
+```mermaid
+sequenceDiagram
+    participant M as 会话（模型）
+    participant H as host 插件
+    participant S as 存储域 flagship_board
+    participant T as 讨论 tab
+    M->>H: ask_user_question（user-questions/request，prepend）
+    H->>S: 选讨论 → 追加提问评论，登记 callId
+    S-->>T: domain/changed → SSE → 刷新
+    T->>H: POST /flagship-board/api/answer
+    H->>S: 写用户答复（answer 注释）
+    alt 等待窗口内
+        H-->>M: resolve(answer)，作为工具结果
+    else 已超时（pending）
+        H-->>M: userQuestions.answer → 新回合
+    end
+```
+
+### 10.1 结构
+
+| 模块 | 内容 |
+|---|---|
+| `storage.ts` | board-core `StoragePort` 的存储域实现：一个存储域、多张表，key = `<workspaceId>/<id>`，每个 workspace 一份数据；通过 board-core 的 `checkStorageContract` |
+| `board.ts` | 一个 workspace 的讨论操作（新建 / 回复 / 改主题 / 订阅 / 作答 / 用户定论），规则全部调 board-core（结论段校验、关闭原因、quick 自动升级、回复后状态） |
+| `tools.ts` / `params.ts` | 六个 `discussion_*` 工具的参数 schema（DSH `defineTool` 写法）与参数校验，执行体是纯函数 |
+| `questions.ts` | 接管 `ask_user_question`：选讨论、题目 ↔ 表单映射、窗口内 resolve / 迟到回复、原生作答同步 |
+| `api.ts` | tab 的 HTTP 路由逻辑：workspace / session 归属核对、同源校验 |
+| `host/index.ts` | DSH 接线：存储域、工具与提示词段、answerer（prepend）、`session/event`、`webServer.register`、SSE |
+| `client/` | 右侧栏 tab「讨论」（React，lazy-CJS 包装由 `scripts/build.mjs` 生成） |
+
+### 10.2 与方案的偏离
+
+| 方案原文 | 实际 | 原因 |
+|---|---|---|
+| §5「提问进入当前任务关联的讨论」 | 按顺序选：题目里提到的未收尾 `D-n` → 会话最近用讨论工具操作过的未收尾讨论 → 新建「确认」讨论 | M1 还没有项目任务（M2）；「最近操作过」由插件按会话记录（`focus` 表） |
+| §5 quick「确认 / 讨论 / 文档三类」 | 只有「确认」与「讨论」 | 「文档」类来自绑定仓库文件，属于 Flagship 专属参数，按任务要求去掉；html 主题、附图同样去掉 |
+| §4 host 侧「注册服务」，tab 走服务 | tab 走插件自己的 HTTP 路由 `/flagship-board/api/*`，变化用 SSE 推送 | §9：外部插件不能定义 `@Remote`；architect 在 TK-505 选定 HTTP 路由（鉴权 required，写操作 POST + JSON + 同源，带 workspaceId / sessionId 并核对归属） |
+| §4 事件监听含 `workspace/session-activity` | 不用；会话 → workspace 遍历 `workspaceRegistry.list()` 的 `record.sessionIds` | 只需要按会话查 workspace，§9 已验证这种做法 |
+| §9.2「把 timed 模式写进插件的 bundle patch」 | 插件不改 DSH 配置；README 写明怎样用 patch 打开 timed，不打开时退回阻塞版（只有窗口内作答能送回） | timed 配置嵌在 agent preset 的 `config.plugins` 里，只能整块替换 preset；插件替用户改 preset 会覆盖用户自己的 preset 配置，风险大于收益 |
+| — | 新增：用户在讨论里回复、作答、定论、关闭后，给订阅者会话发一条 `[Flagship 讨论] …`（`followup`） | 对应 Flagship「订阅者收到讨论回复」的语义；已经直接收到答案的提问会话不重复通知 |
+
+### 10.3 实测补充
+
+- `webServer.register` 的 prefix 路由 `p` 匹配 `p` 与 `p/<任意>`，注册时不能带结尾的 `/`（写成 `/flagship-board/` 时只能匹配到它自己）。
+- 浏览器端同源 `fetch` / `EventSource` 自动带上页面的鉴权；没有凭据的请求被拒（401），跨源的 POST 先被 DSH 自己的来源检查拦下（403）。
+- 工具执行体抛出的 `Error` 原样作为工具错误返回给模型（例如没有结论段就定论）。
+- 迟到回复与原生卡片作答都以 `user/message`（`source.kind = user-question-reply`）出现在 `session/event` 里，正文是 `answer_to_pending_question` 的 JSON。插件先把自己送回的提问标记为已送回，再调 `userQuestions.answer`，这样监听原生作答时不会重复记录。
+
 ## 结论
 
 用户 2026-12-13 在 D-108 确认：
