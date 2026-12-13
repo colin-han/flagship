@@ -29,8 +29,30 @@
 /* 固定在窗口顶部的提示条整体下移，不盖住 header */
 .restart-notice { top: calc(var(--titlebar-h) + 10px); }
 .login-bar { top: calc(var(--titlebar-h) + 10px); }
-.overload-banner { top: var(--titlebar-h); }
 
 /* 总览窗口：header + 原有内容区纵向排布 */
 .overview-shell { display: flex; flex-direction: column; height: 100%; }
 .overview-shell > .overview { flex: 1; min-height: 0; height: auto; }
+
+/* 状态徽标（TK-498）：资源 / 更新 / 发布 / 负载 / 签名 / 位置提示合并在标题栏右侧；槽位占满剩余宽度（仍可拖动），徽标本身不可拖 */
+.titlebar-title { flex: 0 1 auto; }
+.titlebar-status-slot { flex: 1 1 0; min-width: 0; display: flex; justify-content: flex-end; align-items: center; height: 100%; }
+.titlebar-status { position: relative; display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.titlebar-badge { display: inline-flex; align-items: center; gap: 5px; max-width: 160px; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-active); color: var(--text); font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; -webkit-app-region: no-drag; }
+.titlebar-badge:hover, .titlebar-badge[aria-expanded='true'] { border-color: var(--text-dim); }
+.titlebar-badge-icon { flex: none; font-size: 9px; color: var(--accent); }
+.titlebar-badge-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.titlebar-badge[data-tone='warn'] { border-color: var(--orange); }
+.titlebar-badge[data-tone='warn'] .titlebar-badge-icon { color: var(--orange); }
+.titlebar-badge[data-tone='error'] { border-color: var(--red); }
+.titlebar-badge[data-tone='error'] .titlebar-badge-icon { color: var(--red); }
+.titlebar-badge-more { padding: 0 9px; }
+
+/* 浮层：整块不可拖动；横幅组件在里面去掉整宽横幅的外观 */
+.titlebar-popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 9400; width: 460px; max-width: calc(100vw - 24px); max-height: calc(100vh - var(--titlebar-h) - 24px); overflow: auto; padding: 4px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); -webkit-app-region: no-drag; user-select: text; -webkit-user-select: text; }
+.titlebar-popover, .titlebar-popover * { -webkit-app-region: no-drag; }
+.titlebar-popover-item { padding: 8px 0; }
+.titlebar-popover-item + .titlebar-popover-item { border-top: 1px solid var(--border); }
+.titlebar-popover .update-banner, .titlebar-popover .release-banner { padding: 0; background: none; border-bottom: 0; flex-wrap: wrap; }
+.titlebar-popover .update-banner > span:first-child, .titlebar-popover .release-banner-row > span:first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.titlebar-popover .overload-banner { position: static; transform: none; max-width: none; padding: 0; border: 0; border-radius: 0; background: none; }

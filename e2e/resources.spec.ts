@@ -93,10 +93,10 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('共享状态：没有状态条，界面与以前一致', async () => {
+test('共享状态：标题栏没有资源徽标，界面与以前一致', async () => {
   const page = app.window
   await expect(page.getByTestId('titlebar')).toBeVisible()
-  await expect(page.getByTestId('resource-bar')).toHaveCount(0)
+  await expect(page.getByTestId('titlebar-badge-resource')).toHaveCount(0)
   await expect(page.getByTestId('resource-confirm')).toHaveCount(0)
   await page.screenshot({ path: screenshotPath('493-shared-no-bar') })
 })
@@ -129,7 +129,7 @@ test('设置 → 资源：队列非空但不在可独占期、编辑可独占期
   await expect(settings).toBeVisible()
   await expect(page.getByTestId('resource-phase')).toHaveText('共享')
   await expect(page.getByTestId('resource-queue-hint')).toContainText('队列中有 2 条申请，不在可独占期')
-  await expect(page.getByTestId('resource-bar')).toHaveCount(0) // 共享状态不显示状态条
+  await expect(page.getByTestId('titlebar-badge-resource')).toHaveCount(0) // 共享状态不显示状态条
   const items = page.getByTestId('resource-queue-item')
   await expect(items).toHaveCount(2)
   await expect(items.first()).toContainText('TK-7')
@@ -183,12 +183,17 @@ test('让出中：状态条显示等待任务数与剩余宽限，点击打开�
     state: { phase: 'yielding', request: 'XR-1', yieldStartedAt: iso(Date.now() - 60_000), windowEnd: iso(Date.now() + 180 * 60_000) }
   })
   await page.reload() // 看板不监视外部写入的任务文件：重载界面以读到刚写入的任务
-  const bar = page.getByTestId('resource-bar')
-  await expect(bar).toBeVisible({ timeout: 30_000 })
-  await expect(bar).toHaveAttribute('data-kind', 'yielding')
-  await expect(bar).toContainText('让出中（nu TK-7）')
-  await expect(bar).toContainText(/等待 [1-9]\d* 个任务停下/) // 至少有刚写入的共享任务（前面被让出挂起的任务释放后也可能被重新派单）
+  // 标题栏右侧是紧凑徽标；点开浮层才是完整状态文字与「查看」（TK-498）
+  const badge = page.getByTestId('titlebar-badge-resource')
+  const panel = page.getByTestId('resource-panel')
+  await expect(badge).toBeVisible({ timeout: 30_000 })
+  await expect(badge).toContainText('资源让出中')
+  await badge.click()
+  await expect(panel).toHaveAttribute('data-kind', 'yielding')
+  await expect(panel).toContainText('让出中（nu TK-7）')
+  await expect(panel).toContainText(/等待 [1-9]\d* 个任务停下/) // 至少有刚写入的共享任务（前面被让出挂起的任务释放后也可能被重新派单）
   await page.screenshot({ path: screenshotPath('493-bar-yielding') })
+  await badge.click() // 收起浮层，免得挡住下面的任务详情
   // 任务详情：因资源挂起的任务显示原因与预计恢复时间（当前可独占期结束）
   await page.getByText('被让出挂起的任务').first().click()
   const section = page.getByTestId('task-resource')
@@ -197,8 +202,10 @@ test('让出中：状态条显示等待任务数与剩余宽限，点击打开�
   await expect(page.getByTestId('task-resource-suspended')).toContainText('资源让出：本机计算资源将被独占（nu TK-7）')
   await expect(page.getByTestId('task-resource-suspended')).toContainText('预计')
   await page.screenshot({ path: screenshotPath('493-task-detail-suspended') })
-  await bar.click()
+  await badge.click()
+  await panel.getByRole('button', { name: '查看' }).click()
   await expect(page.getByTestId('resource-settings')).toBeVisible()
+  await expect(panel).toHaveCount(0) // 点「查看」后浮层收起
   await expect(page.getByTestId('resource-phase')).toHaveText('让出中')
   await page.screenshot({ path: screenshotPath('493-settings-yielding') })
 })
@@ -210,30 +217,39 @@ test('独占中与到期提醒：状态条三种状态之二，设置页可二�
     requests: [{ id: 'XR-1', task: 'TK-7', status: 'running' }],
     state: { phase: 'exclusive', request: 'XR-1', windowEnd: iso(Date.now() + 180 * 60_000), warned: false }
   })
-  const bar = page.getByTestId('resource-bar')
-  await expect(bar).toHaveAttribute('data-kind', 'exclusive', { timeout: 30_000 })
-  await expect(bar).toContainText('独占中（nu TK-7）')
-  await expect(bar).toContainText('至 ')
-  await closeSettings(page)
+  const badge = page.getByTestId('titlebar-badge-resource')
+  const panel = page.getByTestId('resource-panel')
+  await expect(badge).toContainText('独占中 · 剩', { timeout: 30_000 })
+  await expect(badge).toHaveAttribute('data-tone', 'info')
+  await badge.click()
+  await expect(panel).toHaveAttribute('data-kind', 'exclusive')
+  await expect(panel).toContainText('独占中（nu TK-7）')
+  await expect(panel).toContainText('至 ')
   await page.screenshot({ path: screenshotPath('493-bar-exclusive') })
+  await page.keyboard.press('Escape') // 浮层会盖住设置页的「返回」，先收起
+  await expect(panel).toHaveCount(0)
+  await closeSettings(page)
+  await badge.click()
 
   // 到期前 30 分钟内：即将到期（warned 已为 true，不再发提醒）
   await seed(page, {
     requests: [{ id: 'XR-1', task: 'TK-7', status: 'running' }],
     state: { phase: 'exclusive', request: 'XR-1', windowEnd: iso(Date.now() + 12 * 60_000), warned: true }
   })
-  await expect(bar).toHaveAttribute('data-kind', 'expiring', { timeout: 30_000 })
-  await expect(bar).toContainText('即将到期')
+  await expect(badge).toHaveAttribute('data-tone', 'warn', { timeout: 30_000 })
+  await expect(badge).toContainText('独占即将到期')
+  await expect(panel).toHaveAttribute('data-kind', 'expiring') // 浮层开着时内容随状态更新
+  await expect(panel).toContainText('即将到期')
   await page.screenshot({ path: screenshotPath('493-bar-expiring') })
 
   // 立即结束独占：二次确认
-  await bar.click()
+  await panel.getByRole('button', { name: '查看' }).click()
   await expect(page.getByTestId('resource-phase')).toHaveText('独占中')
   await page.getByTestId('resource-endnow').click()
   await expect(page.getByTestId('resource-endnow-confirm')).toBeVisible()
   await page.screenshot({ path: screenshotPath('493-settings-endnow-confirm') })
   await page.getByTestId('resource-endnow-yes').click()
   await expect(page.getByTestId('resource-phase')).toHaveText('共享', { timeout: 30_000 })
-  await expect(page.getByTestId('resource-bar')).toHaveCount(0)
+  await expect(page.getByTestId('titlebar-badge-resource')).toHaveCount(0)
   await expect(page.getByTestId('resource-history')).toContainText('立即结束独占')
 })

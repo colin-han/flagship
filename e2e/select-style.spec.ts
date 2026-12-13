@@ -34,6 +34,8 @@ test('创建项目 Xi（发布横幅位于主入口，需要项目窗口）', as
 
 test('发布横幅的版本级别下拉框使用统一样式，边框与圆角和按钮一致', async () => {
   await sendReleaseStatus({ phase: 'available', ahead: 2, branch: 'develop', releaseBranch: 'main' })
+  await expect(app.window.getByTestId('titlebar-badge-release')).toContainText('待发布 2', { timeout: 20_000 })
+  await app.window.getByTestId('titlebar-badge-release').click() // 发布状态在标题栏徽标里，点开浮层（TK-498）
   const banner = app.window.locator('.update-banner-actions select[aria-label="版本级别"]')
   await expect(banner).toBeVisible({ timeout: 20_000 })
   await expect(banner).toHaveClass(/ui-select/)
