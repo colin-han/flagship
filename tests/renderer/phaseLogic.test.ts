@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Phase, Task } from '@shared/types'
 import { phaseSections, completionPrompt, currentGroupTitle, futureGroupTitle, groupTasksByPhase, hasPhases, phaseActions, phaseOptions, progressPercent, reorderPatches, startDisabledReason, taskPhaseNote } from '../../src/renderer/phaseLogic'
 import { isRoadmapKey } from '../../src/renderer/shortcuts'
-import { phaseProgress } from '@shared/phases'
+import { phaseProgress } from '@flagship/board-core'
 import { primaryTargets } from '../../src/renderer/shortcuts'
 
 const phase = (id: string, status: Phase['status'], order: number, title = id): Phase => ({ id, title, status, order, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', goal: '' })

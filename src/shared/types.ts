@@ -1,5 +1,5 @@
 import type { ProjectIcon } from './projectIcon'
-import type { TopicSource } from './discussionRepo'
+import type { BoardTask, Priority } from '@flagship/board-core'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
 import type { Misroute } from './misroute'
@@ -103,77 +103,8 @@ export interface ModelProvider {
   clear: string[]
 }
 
-/**
- * needs-user 等待回答 / answered 已回答（用户回复后自动进入，待 agent 确认）/ discussing 讨论中 / settled 已定论（有结论）/
- * closed 已关闭（作废：不再讨论、没有结论，必须写原因；D-95，TK-469）
- */
-export type DiscussionStatus = 'needs-user' | 'answered' | 'discussing' | 'settled' | 'closed'
-export interface Discussion {
-  id: string
-  title: string
-  status: DiscussionStatus
-  createdBy: string
-  subscribers: string[]
-  linkedDocs: string[]
-  /** 被 Pin（TK-91）：不进入已归档组，置顶显示；只能由用户通过界面修改 */
-  pinned?: boolean
-  /** 主题（原问题陈述）当前版本号（TK-131）：没有该字段 = v1（从未被修改）；每次 discussion_update_topic（或别名 discussion_edit_question）加 1，旧版本存入 history */
-  questionVersion?: number
-  /** 主题格式（D-73）：缺省 = md；html 时主题放在 `discussions/D-n/topic/`，`body` 的主题位置是自动生成的纯文本摘要 */
-  topicFormat?: 'md' | 'html'
-  /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
-  pendingQuestions?: number
-  /** 「确认」类标记（D-98）：一次性、一张表单问完、答完不再追问；缺省 = false。类别（文档 / 确认 / 讨论）由绑定文件与它派生；agent 再次提问或用户追加文字时自动变回 false */
-  quick?: boolean
-  /** 绑定的仓库文件（D-74）：相对仓库根目录；没有这个字段 = 不入库的普通讨论 */
-  repoPath?: string
-  /** 当前主题是未入库的草稿（D-74）：定论时由 app 写进文件并提交一次 */
-  repoDraft?: boolean
-  /** 草稿开始时文件的版本（git blob 哈希；带资源的 html 为文件夹内容的哈希）；文件当时不存在为空串。定论时用它判断文件有没有被别人改过 */
-  repoBase?: string
-  /** app 最近一次看到的文件版本（同上；文件不存在为空串） */
-  repoSeen?: string
-  /** 上次定论因文件被别人改过而失败时文件的版本：agent 合并后再次更新主题时，repoBase 改为它 */
-  repoConflict?: string
-  /** 当前主题版本的来源（D-74）：来自仓库某次提交 / agent 草稿 / 已入库 */
-  topicSource?: TopicSource
-  createdAt: string
-  updatedAt: string
-  body: string // 问题陈述 + "## 讨论记录" 及其下全部条目
-}
-export type TaskStatus =
-  | 'todo'
-  | 'in_progress'
-  | 'review'
-  | 'rejected'
-  | 'blocked' // 挂起（TK-159）：等前置任务 / 待拍板的讨论 / 某件事；不派单、不可认领
-  | 'merged'
-  | 'released'
-  | 'done'
-  | 'cancelled'
-/** 阶段（Roadmap，P-n）状态：planned 未来 / active 进行中（同一时间最多一个）/ done 已完成 / archived 已归档 */
-export type PhaseStatus = 'planned' | 'active' | 'done' | 'archived'
-export interface Phase {
-  id: string
-  title: string
-  status: PhaseStatus
-  /** 排序（小的在前） */
-  order: number
-  /** 目标日期（可选，YYYY-MM-DD） */
-  targetDate?: string
-  startedAt?: string
-  doneAt?: string
-  /** 完成后自动进入下一阶段（TK-233）：阶段任务全部结束时由 architect 核对退出标准，达标即切换，否则仍询问用户；缺省 false */
-  autoAdvance?: boolean
-  /** 完成检测已通知过用户的时间（ISO）：避免重复提示 */
-  completionNotifiedAt?: string
-  /** 阶段小结（markdown，阶段完成后由 architect 写） */
-  summary?: string
-  createdAt: string
-  updatedAt: string
-  /** 阶段目标与退出标准（markdown，文件正文） */
-  goal: string
-}
+// 讨论 / 任务 / 阶段的通用类型来自看板核心包（D-108 M0）；Task 在 BoardTask 之上加 Flagship 专属字段
+export type { Discussion, DiscussionStatus, Phase, PhaseStatus, Priority, TaskComment, TaskStatus } from '@flagship/board-core'
 export type RejectionReason = 'conflict' | 'checks_failed' | 'other'
 export interface Rejection {
   reason: RejectionReason
@@ -183,19 +114,6 @@ export interface Rejection {
   /** 失败命令的输出尾部（reason=checks_failed） */
   checkOutput?: string
 }
-export type Priority = 'P0' | 'P1' | 'P2'
-/** 任务留言（TK-130）。author 为 `user` 或会话名；replyTo 为被回复的留言序号（回复即视为该条已处理）。 */
-export interface TaskComment {
-  n: number
-  /** ISO 时间 */
-  at: string
-  author: string
-  body: string
-  replyTo?: number
-  /** 用户留言的投递状态文案，如"已送达 flagship-worker-2" / "待认领后送达" */
-  delivery?: string
-}
-
 /** reviewer 正在合并（TK-434）或跑压力段（TK-438，kind=stress，taskIds = 覆盖的任务） */
 export interface MergingInfo {
   kind?: 'merge' | 'stress'
@@ -204,31 +122,14 @@ export interface MergingInfo {
   minutes: number
 }
 
-export interface Task {
-  id: string
-  title: string
-  status: TaskStatus
-  priority: Priority
-  createdBy: string
-  assignee?: string
-  /** 难度级别（D-40）：1 最难、5 最简单；存量任务读取时由 complexity / clarity 换算，都没填按 3 */
-  level?: TaskLevel
+export interface Task extends BoardTask {
   /** app 派单的时间（ISO）；worker 用 task_claim 确认后写 confirmedAt，2 分钟内没确认 / 没动静则收回 */
   dispatchedAt?: string
   confirmedAt?: string
   /** architect 自己执行（D-79，task_create selfAssign）：创建即 in_progress、负责人是 architect，不进派单；任务一旦被释放 / 挂起 / 收回（回到 todo）标记即清除，按普通任务处理 */
   selfAssigned?: boolean
-  /** 上一位负责人与释放时间：被释放 / 收回的任务优先派回原负责人，等待 15 分钟（D-32） */
-  lastAssignee?: string
-  unassignedAt?: string
   branch?: string
   conflicts?: string[]
-  /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
-  blockedOn?: { discussions?: string[]; reason?: string; /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */ noted?: string[] }
-  /** 关联的讨论（D-95 B，TK-468）：D-n 列表；用户在这些讨论里的回复与定论结论由 app 自动记进进展并通知负责人。挂起等待的讨论（blockedOn.discussions）也算关联 */
-  discussions?: string[]
-  /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
-  reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */
   lastRejection?: Rejection
   /** 连续被打回的次数（合并成功后清零）：连续多次才用警示色 */
@@ -243,18 +144,6 @@ export interface Task {
   mergeUnknown?: boolean
   /** 已进入发布分支的时间（ISO；merged → released 时写入） */
   releasedAt?: string
-  /** 留言（TK-130）：用户与负责人 / architect 等的对话，与进展记录分开；存在元数据里，不混进正文 */
-  comments?: TaskComment[]
-  /** 暂停（释放）原因：进行中的任务被退回 todo 时记录，恢复认领时清除（TK-88） */
-  pausedReason?: string
-  /** 所属阶段（Roadmap，P-n）：属于 planned 阶段的任务不派单、不可认领（P0 例外）；不指定 = "随时"通道，照常调度 */
-  phase?: string
-  /** 任务进入 merged / done 时的 active 阶段（只用于阶段小结统计，不影响调度） */
-  doneDuringPhase?: string
-  /** 依赖的任务号（TK-127）：全部 merged / released / done 才算满足；有依赖的任务只能由 task-manager 派给指定执行者后认领 */
-  dependsOn?: string[]
-  /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
-  notBefore?: string
   /** 执行时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
   schedule?: TaskSchedule
   /** 需要压力段（D-89 / TK-438）：只有 architect / task-manager 能设；合并后进入「待跑压力段」 */
@@ -265,9 +154,6 @@ export interface Task {
   stressFix?: StressFixInfo
   /** 资源声明（TK-492，docs/requirements/resources.md）：不写 = 本机计算资源的共享访问；改成独占需要用户批准 */
   resources?: import('./resources').TaskResourceClaim[]
-  createdAt: string
-  updatedAt: string
-  body: string
 }
 /** 待跑压力段（TK-438）：合并提交与进入清单的时间 */
 export interface StressPendingInfo {

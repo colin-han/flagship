@@ -1,8 +1,8 @@
 import type { OverviewProject } from '../../shared/overview'
 import type { Discussion, FlagshipEvent } from '../../shared/types'
-import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm, type FormQuestion } from '../../shared/discussionForm'
+import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm, type FormQuestion } from '@flagship/board-core'
 import type { RemoteQuota } from '../../shared/quotaUsage'
-import { parseDiscussionBody } from '../../shared/discussionLog'
+import { parseDiscussionBody } from '@flagship/board-core'
 import {
   REMOTE_ACKS_MAX,
   REMOTE_BODY_LIMIT,

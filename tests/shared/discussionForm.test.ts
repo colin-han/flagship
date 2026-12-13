@@ -18,8 +18,8 @@ import {
   togglePick,
   validateQuestions,
   type FormQuestion
-} from '../../src/shared/discussionForm'
-import { parseDiscussionBody } from '../../src/shared/discussionLog'
+} from '@flagship/board-core'
+import { parseDiscussionBody } from '@flagship/board-core'
 import { renderReplyBody, splitQuestionBody } from '../../src/main/mcp/question'
 import { FormFields } from '../../src/renderer/components/DiscussionForm'
 

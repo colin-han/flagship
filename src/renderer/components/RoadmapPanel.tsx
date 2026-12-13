@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import type { Phase } from '@shared/types'
-import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@shared/phases'
+import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@flagship/board-core'
 import { stressGate, stressGateText } from '@shared/stress'
 import { useStore } from '../store'
 import { completionPrompt, phaseActions, progressPercent, reorderPatches, roadmapExchanges, roadmapTargetLabel, startDisabledReason } from '../phaseLogic'

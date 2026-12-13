@@ -1,6 +1,6 @@
 import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
-import { canComment } from '@shared/comments'
-import { PHASE_STATUS_LABEL, sortPhases } from '@shared/phases'
+import { canComment } from '@flagship/board-core'
+import { PHASE_STATUS_LABEL, sortPhases } from '@flagship/board-core'
 import type { RepoFileSearch } from '@shared/discussionRepo'
 import type { MentionObjectKind } from '@shared/mentionObject'
 import type { MonitorView } from '@shared/monitor'

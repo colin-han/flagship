@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Discussion, Task } from '../../shared/types'
-import { conclusionOfHtml, conclusionOfMarkdown, isOpenTask, replySyncNote, settledSyncNote, tasksLinkedTo } from '../../shared/discussionLinks'
-import { splitDiscussionBody } from '../../shared/discussionLog'
+import { conclusionOfHtml, conclusionOfMarkdown, isOpenTask, replySyncNote, settledSyncNote, tasksLinkedTo } from '@flagship/board-core'
+import { splitDiscussionBody } from '@flagship/board-core'
 
 /**
  * 讨论 → 任务的自动同步（D-95 A + B，TK-468）：

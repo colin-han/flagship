@@ -12,7 +12,7 @@ import {
   type RepoFileItem,
   type RepoFileSearch
 } from '../../shared/discussionRepo'
-import { USER_AUTHOR } from '../../shared/comments'
+import { USER_AUTHOR } from '@flagship/board-core'
 import type { Discussion, ProjectConfig } from '../../shared/types'
 import { commitPaths, gitMove, withArtifactLock, type ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { BoardStore } from '../store/boardStore'

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { QuestionVersion } from '@shared/discussionLog'
-import { shortTime } from '@shared/discussionLog'
+import type { QuestionVersion } from '@flagship/board-core'
+import { shortTime } from '@flagship/board-core'
 import { TOPIC_HEIGHT_TIMEOUT_MS, type DiscussionTopicInfo } from '@shared/discussionTopic'
 import type { Discussion } from '@shared/types'
 import { Who } from '../useNames'

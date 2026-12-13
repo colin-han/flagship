@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { dependencyLabel, dependencyState, validateDependsOn } from '../../src/shared/dependencies'
-import type { TaskStatus } from '../../src/shared/types'
+import { dependencyLabel, dependencyState, validateDependsOn } from '../src'
+import type { TaskStatus } from '../src'
 
 const t = (id: string, status: TaskStatus, dependsOn?: string[]): { id: string; status: TaskStatus; dependsOn?: string[] } => ({ id, status, ...(dependsOn ? { dependsOn } : {}) })
 

@@ -1,4 +1,4 @@
-import type { Discussion, Task, TaskStatus } from './types'
+import type { Discussion, BoardTask as Task, TaskStatus } from './types'
 
 /**
  * 讨论 ↔ 任务的关联与「结论」段（D-95 A + B，TK-468）。纯函数，主进程与界面共用。

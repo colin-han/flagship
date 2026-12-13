@@ -1,6 +1,7 @@
 import { IPC_PUSH } from '../../shared/ipc'
 import { isWorker } from '../../shared/roles'
-import { autoAdvanceMessage, isPhaseComplete, phaseProgress, phaseSummaryStats, sortPhases } from '../../shared/phases'
+import { isPhaseComplete, phaseProgress, phaseSummaryStats, sortPhases } from '@flagship/board-core'
+import { autoAdvanceMessage } from '../../shared/phases'
 import { stressCleared, stressGate } from '../../shared/stress'
 import { isProjectHibernated } from '../../shared/hibernate'
 import { countTaskChanges, countUnfinished, DEFAULT_TASK_REVIEW_INTERVAL_MIN, reviewMessage, shouldReview } from '../project/taskReview'

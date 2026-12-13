@@ -1,5 +1,5 @@
 import type { Discussion, FlagshipEvent } from '@shared/types'
-import { ARCHIVE_KIND_FILTERS, discussionKindOf, kindsShownBy, type ArchiveKindFilter } from '@shared/discussionKind'
+import { ARCHIVE_KIND_FILTERS, discussionKindOf, kindsShownBy, type ArchiveKindFilter } from '@flagship/board-core'
 import { sortDiscussions } from './attention'
 
 /** 已定论满这么久后，讨论折叠进"已归档"组（仅影响显示，不改存储）。TK-439：由 5 分钟延长为 20 分钟，避免还没聊完的讨论过快找不到。 */

@@ -1,4 +1,4 @@
-import type { Task, TaskStatus } from './types'
+import type { BoardTask as Task, TaskStatus } from './types'
 
 /** 依赖算"已满足"的任务状态：已合并 / 已发布 / 已完成。 */
 export const DEPENDENCY_DONE: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done'])
