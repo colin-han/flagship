@@ -4,6 +4,7 @@ import { watch } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { TrustTerminalService } from './project/trustTerminal'
 import { prepareSetupFiles, SetupAssistantService, setupDir } from './project/setupAssistant'
+import { resolveSetupRuntime } from './project/setupRuntime'
 import { claudeConfigPath, ensureTrusted, trustRoot } from './session/trust'
 import { IPC_PUSH } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
@@ -487,7 +488,15 @@ export class AppController {
     const dataDir = this.deps.paths.dataDir
     this.setupAssistants = new SetupAssistantService({
       prepare: (id, token) => prepareSetupFiles(setupDir(dataDir, id), { port: this.deps.paths.mcpPort, id, token }),
-      model: () => this.deps.settings.defaultModel || undefined,
+      // 建项目助手按系统默认 Model Profile 的 plan 槽位运行（TK-20）；每次拉起进程时重新求值
+      runtime: () =>
+        resolveSetupRuntime({
+          profiles: this.deps.settings.modelProfiles,
+          defaults: this.smartNetwork.defaults(),
+          defaultModel: this.deps.settings.defaultModel || 'sonnet',
+          sessionEnv: this.sessionEnv,
+          disabledPlugins: this.deps.settings.disabledSessionPlugins
+        }),
       spawn: (cwd, args) => this.claudeRuntime.spawnSetup(cwd, args),
       removeFiles: (id) => rm(setupDir(dataDir, id), { recursive: true, force: true }),
       sessionName: (id) => (this.deps.paths.isDev ? `flagship-dev-${id}` : `flagship-${id}`),
