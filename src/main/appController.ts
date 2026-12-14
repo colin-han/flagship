@@ -1,8 +1,9 @@
 import { cpus, loadavg } from 'node:os'
-import { stat } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { TrustTerminalService } from './project/trustTerminal'
+import { prepareSetupFiles, SetupAssistantService, setupDir } from './project/setupAssistant'
 import { claudeConfigPath, ensureTrusted, trustRoot } from './session/trust'
 import { IPC_PUSH } from '../shared/ipc'
 import { BUILD_COMMIT } from '../shared/version'
@@ -11,11 +12,15 @@ import type { ProjectConfig } from '../shared/types'
 import { tokenMatches, type ToolContext } from './mcp/mcpServer'
 
 import { WorktreeSetupService } from './git/worktreeSetup'
+import { IntegrationDirtyOps } from './controller/integrationDirtyOps'
+import { collectDirtyDetail, formatDirtyDetail } from './git/integrationDirty'
+import { realGit } from './artifacts/artifactGit'
 import { configureProfiles } from './session/modelProvider'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub } from './session/ptyHub'
 import { Notifier } from './notifier'
 import { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings } from './settings'
+import { markWelcomeSeen, shouldShowWelcome } from './welcome'
 import { probeLocalMcp } from './controller/mcpProbe'
 import { buildAgentWriteDeps, type AgentWriteDeps } from './controller/agentControlOps'
 import { SecretVault } from './agentControl/miscTools'
@@ -60,6 +65,7 @@ import { QuotaService } from './controller/quota'
 import type { ModelDefaults, ModelProfiles } from '../shared/modelProfiles'
 import { OverloadService } from './controller/overload'
 import { PatrolService } from './controller/patrol'
+import { ResourceOps } from './controller/resourceOps'
 import { TaskCycleService } from './controller/taskCycle'
 import { HibernateService } from './controller/hibernate'
 import { BoardIpcService } from './controller/boardIpc'
@@ -75,6 +81,7 @@ import { RemoteOps } from './controller/remoteOps'
 import { ContextFactory } from './controller/contextFactory'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
+import { stressGate, stressGateText } from '../shared/stress'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -105,6 +112,8 @@ export class AppController {
   readonly overload: OverloadService
   readonly patrol: PatrolService
   readonly taskCycle: TaskCycleService
+  /** 资源与独占锁（TK-492）：本机唯一的锁管理器与副作用接线 */
+  readonly resources: ResourceOps
   readonly hibernate: HibernateService
   readonly boardIpc: BoardIpcService
   /** ⌘P 全局搜索（TK-320） */
@@ -122,9 +131,13 @@ export class AppController {
   /** 手机远程（TK-267） */
   readonly remoteOps: RemoteOps
   readonly contexts_: ContextFactory
+  /** 集成目录不干净的明细与隔离区（TK-487） */
+  readonly integrationDirty: IntegrationDirtyOps
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
   readonly trustTerminals: TrustTerminalService
+  /** 建项目助手（D-96 / TK-472） */
+  readonly setupAssistants: SetupAssistantService
   readonly store: ProjectStore
   readonly stateFile: string
   readonly contexts = new Map<string, ProjectContext>()
@@ -174,6 +187,7 @@ export class AppController {
     this.overload = new OverloadService(this)
     this.patrol = new PatrolService(this)
     this.taskCycle = new TaskCycleService(this)
+    this.resources = new ResourceOps(this)
     this.hibernate = new HibernateService(this)
     this.boardIpc = new BoardIpcService(this)
     this.search = new SearchService(this)
@@ -205,6 +219,7 @@ export class AppController {
     // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
     this.remoteOps = new RemoteOps(this)
+    this.integrationDirty = new IntegrationDirtyOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
@@ -312,7 +327,11 @@ export class AppController {
         void this.releaseGit.checkReleased()
       },
       onError: (message) => console.error(`[发布] ${message}`),
-      confirm: (info) => this.updates.confirmRelease(info)
+      confirm: (info) => this.updates.confirmRelease(info),
+      blocker: async () => {
+        const ctx = this.contexts.get(this.selfProject)
+        return ctx ? stressGateText(stressGate(await ctx.board.listTasks())) : undefined
+      }
     })
     this.sleepGuard = new SleepGuard({
       blocker: deps.sleepBlocker ?? { start: () => 0, stop: () => undefined },
@@ -345,9 +364,21 @@ export class AppController {
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
+      dirtyDetail: async (slug, cwd) => {
+        const main = this.contexts.get(slug)?.cfg.mainBranch
+        if (!main) return undefined
+        return formatDirtyDetail(await collectDirtyDetail(realGit(() => this.baseEnv), cwd, main))
+      },
       tasks: (slug) => this.requireContext(slug).board.listTasks(),
       discussions: (slug) => this.requireContext(slug).board.listDiscussions(),
-      remindAnswered: (slug, d, minutes) => this.contexts.get(slug)?.bridge.discussionAnsweredReminder(d, minutes),
+      remindAnswered: (slug, d, minutes) => {
+        const ctx = this.contexts.get(slug)
+        if (ctx) this.injection.remindDiscussionAnswered(ctx, d, minutes)
+      },
+      remindNeedsUser: (slug, d, days) => {
+        const ctx = this.contexts.get(slug)
+        if (ctx) this.injection.remindDiscussionNeedsUser(ctx, d, days)
+      },
       noteTask: async (slug, id, note, actor) => void (await this.requireContext(slug).board.updateTask(id, actor, { note })),
       branchMerged: (slug, branch) => this.patrol.branchMerged(slug, branch),
       commitMerged: (slug, commit) => this.patrol.commitMerged(slug, commit),
@@ -386,6 +417,7 @@ export class AppController {
       },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
+      activeStress: async (slug) => this.contexts.get(slug)?.stress.running(),
       mergeStartedAt: async (cwd) => {
         try {
           const rel = (await (deps.update?.git ?? defaultGit)(cwd, ['rev-parse', '--git-path', 'MERGE_HEAD'])).trim()
@@ -393,6 +425,16 @@ export class AppController {
         } catch {
           return undefined // 没有 MERGE_HEAD（或不是 git 目录）
         }
+      },
+      mergeHeadBranch: async (cwd, branches) => {
+        const git = deps.update?.git ?? defaultGit
+        const head = await git(cwd, ['rev-parse', '--verify', '-q', 'MERGE_HEAD']).then((s) => s.trim(), () => '')
+        if (!head) return undefined
+        for (const b of branches) {
+          const tip = await git(cwd, ['rev-parse', '--verify', '-q', `refs/heads/${b}`]).then((s) => s.trim(), () => '')
+          if (tip === head) return b
+        }
+        return undefined
       },
       processes: () => this.overload.throttledScan(),
       longRunExclude: () => [...DEFAULT_LONGRUN_EXCLUDE, ...(deps.settings.longRunExclude ?? [])],
@@ -442,6 +484,25 @@ export class AppController {
       onData: (windowId, id, chunk) => this.deps.host.send(windowId, IPC_PUSH.trustTerminalData, id, chunk),
       onEnd: (windowId, id, end) => this.deps.host.send(windowId, IPC_PUSH.trustTerminalEnd, id, end)
     })
+    const dataDir = this.deps.paths.dataDir
+    this.setupAssistants = new SetupAssistantService({
+      prepare: (id, token) => prepareSetupFiles(setupDir(dataDir, id), { port: this.deps.paths.mcpPort, id, token }),
+      model: () => this.deps.settings.defaultModel || undefined,
+      spawn: (cwd, args) => this.claudeRuntime.spawnSetup(cwd, args),
+      removeFiles: (id) => rm(setupDir(dataDir, id), { recursive: true, force: true }),
+      sessionName: (id) => (this.deps.paths.isDev ? `flagship-dev-${id}` : `flagship-${id}`),
+      onChat: (windowId, id, ev) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantChat, id, ev),
+      onEnd: (windowId, id, reason) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantEnd, id, reason),
+      onDraft: (windowId, id, draft) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantDraft, id, draft),
+      checkSettings: (patch) => this.lifecycle.setupPatchError(patch),
+      checkRepo: (repoPath) => this.lifecycle.setupRepoCheck(repoPath),
+      checkTrust: (repoPath) => this.lifecycle.setupRepoTrust(repoPath),
+      onTrust: (windowId, id, status) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantTrust, id, status),
+      create: (windowId, id, opts) => this.lifecycle.createFromSetup(windowId, id, opts),
+      onStarted: (sessionName, repoPath) => void this.cost.registerSetupSession({ sessionName, repoPath }).catch((e: unknown) => console.error('[成本] 登记建项目助手会话失败：', e instanceof Error ? e.message : String(e)))
+    })
+    // 上次异常退出遗留的助手会话文件（含 token）：启动时清掉
+    void rm(join(dataDir, 'setup'), { recursive: true, force: true }).catch(() => undefined)
     for (const w of sessionEnv.warnings) this.reportAppError(w)
   }
 
@@ -583,6 +644,13 @@ export class AppController {
         reply: (id, body, done) => this.crossProject.reply(ctx.cfg.slug, id, body, done),
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
+      resources: {
+        snapshot: () => this.resources.snapshot(),
+        request: (tasks, reason) => this.resources.requestFor(ctx, tasks, reason),
+        cancel: (id) => this.resources.service.cancel(id, { project: ctx.cfg.slug })
+      },
+      deferMerge: (taskId, reason, detail) => ctx.mergeDefer.defer(taskId, reason, detail),
+      stress: ctx.stress,
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]
         if (name === undefined) return
@@ -602,6 +670,7 @@ export class AppController {
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
+    this.resources.dispose()
     this.remoteOps.service.dispose()
     this.smartNetwork.dispose()
     this.overview.dispose()
@@ -639,6 +708,7 @@ export class AppController {
     for (const ctx of this.contexts.values()) this.lifecycle.deactivate(ctx)
     this.ptyHub.dispose()
     this.trustTerminals.dispose()
+    this.setupAssistants.dispose()
   }
 
   /** dispose 之后再等后台还没结束的加锁写入（events 追加等）收尾：测试删除数据目录前必须等它（TK-142）。 */
@@ -716,6 +786,7 @@ export class AppController {
   openLogs(...a: Parameters<LoadingScreenService['openLogs']>): ReturnType<LoadingScreenService['openLogs']> { return this.loadingScreen.openLogs(...a) }
   sendToRoadmap(...a: Parameters<UserInputService['sendToRoadmap']>): ReturnType<UserInputService['sendToRoadmap']> { return this.userInput.sendToRoadmap(...a) }
   sendToFiles(...a: Parameters<UserInputService['sendToFiles']>): ReturnType<UserInputService['sendToFiles']> { return this.userInput.sendToFiles(...a) }
+  sendToFilePreview(...a: Parameters<UserInputService['sendToFilePreview']>): ReturnType<UserInputService['sendToFilePreview']> { return this.userInput.sendToFilePreview(...a) }
   /** agent 操控（TK-356）：本窗口项目的确认框架 */
   /** agent 操控写入类工具的依赖（TK-358） */
   agentWriteDeps(ctx: ProjectContext): AgentWriteDeps {
@@ -840,6 +911,7 @@ export class AppController {
   revealProject(...a: Parameters<UpdateReleaseService['revealProject']>): ReturnType<UpdateReleaseService['revealProject']> { return this.updates.revealProject(...a) }
   getPendingDetail(...a: Parameters<UpdateReleaseService['getPendingDetail']>): ReturnType<UpdateReleaseService['getPendingDetail']> { return this.updates.getPendingDetail(...a) }
   installUpdate(...a: Parameters<UpdateReleaseService['installUpdate']>): ReturnType<UpdateReleaseService['installUpdate']> { return this.updates.installUpdate(...a) }
+  cancelAutoRestart(...a: Parameters<UpdateReleaseService['cancelAutoRestart']>): ReturnType<UpdateReleaseService['cancelAutoRestart']> { return this.updates.cancelAutoRestart(...a) }
   relaunchApp(...a: Parameters<UpdateReleaseService['relaunchApp']>): ReturnType<UpdateReleaseService['relaunchApp']> { return this.updates.relaunchApp(...a) }
   dismissUpdateNotice(...a: Parameters<UpdateReleaseService['dismissUpdateNotice']>): ReturnType<UpdateReleaseService['dismissUpdateNotice']> { return this.updates.dismissUpdateNotice(...a) }
   reportRestartBlocked(...a: Parameters<UpdateReleaseService['reportRestartBlocked']>): ReturnType<UpdateReleaseService['reportRestartBlocked']> { return this.updates.reportRestartBlocked(...a) }
@@ -881,6 +953,10 @@ export class AppController {
   discussionDiscardDraft(...a: Parameters<SessionIoService['discussionDiscardDraft']>): ReturnType<SessionIoService['discussionDiscardDraft']> { return this.sessionIo.discussionDiscardDraft(...a) }
   discussionRepoVersion(...a: Parameters<SessionIoService['discussionRepoVersion']>): ReturnType<SessionIoService['discussionRepoVersion']> { return this.sessionIo.discussionRepoVersion(...a) }
   repoFileSearch(...a: Parameters<SessionIoService['repoFileSearch']>): ReturnType<SessionIoService['repoFileSearch']> { return this.sessionIo.repoFileSearch(...a) }
+  fileRefsCheck(...a: Parameters<SessionIoService['fileRefsCheck']>): ReturnType<SessionIoService['fileRefsCheck']> { return this.sessionIo.fileRefsCheck(...a) }
+  filePreview(...a: Parameters<SessionIoService['filePreview']>): ReturnType<SessionIoService['filePreview']> { return this.sessionIo.filePreview(...a) }
+  fileReveal(...a: Parameters<SessionIoService['fileReveal']>): ReturnType<SessionIoService['fileReveal']> { return this.sessionIo.fileReveal(...a) }
+  projectFileBaseDir(...a: Parameters<SessionIoService['projectFileBaseDir']>): ReturnType<SessionIoService['projectFileBaseDir']> { return this.sessionIo.projectFileBaseDir(...a) }
   discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
   listTasks(...a: Parameters<SessionIoService['listTasks']>): ReturnType<SessionIoService['listTasks']> { return this.sessionIo.listTasks(...a) }
   replyDiscussion(...a: Parameters<SessionIoService['replyDiscussion']>): ReturnType<SessionIoService['replyDiscussion']> { return this.sessionIo.replyDiscussion(...a) }
@@ -891,6 +967,7 @@ export class AppController {
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }
   restorePendingInjections(...a: Parameters<InjectionService['restorePendingInjections']>): ReturnType<InjectionService['restorePendingInjections']> { return this.injection.restorePendingInjections(...a) }
+  notifyDiscussionReplied(...a: Parameters<InjectionService['notifyDiscussionReplied']>): ReturnType<InjectionService['notifyDiscussionReplied']> { return this.injection.notifyDiscussionReplied(...a) }
   notifyAssigned(...a: Parameters<InjectionService['notifyAssigned']>): ReturnType<InjectionService['notifyAssigned']> { return this.injection.notifyAssigned(...a) }
   wakeSession(...a: Parameters<InjectionService['wakeSession']>): ReturnType<InjectionService['wakeSession']> { return this.injection.wakeSession(...a) }
   flushInjectors(...a: Parameters<InjectionService['flushInjectors']>): ReturnType<InjectionService['flushInjectors']> { return this.injection.flushInjectors(...a) }
@@ -908,6 +985,13 @@ export class AppController {
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
   switchProject(...a: Parameters<ProjectLifecycleService['switchProject']>): ReturnType<ProjectLifecycleService['switchProject']> { return this.lifecycle.switchProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }
+  /** 首次启动欢迎页（TK-453）：没有「已看过」标记且还没有项目才显示 */
+  async welcomeShouldShow(): Promise<boolean> {
+    return shouldShowWelcome(this.deps.paths.dataDir, (await this.store.list()).length)
+  }
+  welcomeDismiss(): Promise<void> {
+    return markWelcomeSeen(this.deps.paths.dataDir)
+  }
   get remote(): RemoteOps['service'] { return this.remoteOps.service }
   getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
   overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }
@@ -924,6 +1008,7 @@ export class AppController {
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }
   windowClosed(...a: Parameters<ProjectLifecycleService['windowClosed']>): ReturnType<ProjectLifecycleService['windowClosed']> {
     this.trustTerminals.windowClosed(a[0])
+    this.setupAssistants.windowClosed(a[0])
     return this.lifecycle.windowClosed(...a)
   }
 }

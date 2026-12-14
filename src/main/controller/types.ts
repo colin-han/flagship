@@ -4,12 +4,16 @@ import type { ArchiveOps } from '../git/projectArchive'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
+import type { JevFetch } from '../project/jevRouter'
 
 
 import type { QuotaUsageProvider } from '../../shared/quotaUsage'
 import type { FlagshipEvent, ProjectConfig } from '../../shared/types'
 import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
+import type { MergeDeferTracker } from '../project/mergeNotice'
+import type { StressService } from '../project/stressRuns'
+import type { DiscussionTaskSync } from '../project/discussionTaskSync'
 import { TriageBridge } from '../project/triageBridge'
 import type { ClaudeCli } from '../session/claudeCli'
 import type { SecretCipher } from '../session/secretStore'
@@ -71,6 +75,8 @@ export interface WindowHost {
   exists: (windowId: number) => boolean
   /** 用系统文件管理器打开路径（日志目录） */
   openPath?: (path: string) => void
+  /** 在系统文件管理器中显示文件（Finder 里选中它，TK-488） */
+  revealPath?: (path: string) => void
   /** 窗口绑定的项目变化（null 表示未绑定），用于更新窗口标题 */
   onWindowProject: (windowId: number, project: ProjectConfig | null) => void
   /** 弹窗让用户确认（返回 false 表示取消）；windowId 为 undefined 或窗口不存在时弹应用级对话框 */
@@ -134,6 +140,10 @@ export interface AppControllerDeps {
   secretCipher?: SecretCipher
   /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */
   remoteFetch?: FetchFn
+  /** Jev 路由用的 fetch（TK-432 / TK-467）；缺省用全局 fetch（测试注入） */
+  jevFetch?: JevFetch
+  /** Jev 路由超时用的定时器（TK-467）；缺省 setTimeout（测试注入手动时钟）：到点回调，返回取消函数 */
+  jevSchedule?: (fn: () => void, ms: number) => () => void
   paths: AppPaths
   settings: AppSettings
   host: WindowHost
@@ -180,6 +190,8 @@ export interface AppControllerDeps {
   /** 测试注入：重启闸门使用的时钟与定时器（缺省为真实时间），让倒计时用例不依赖真实耗时 */
   restartClock?: Pick<RestartGateDeps, 'now' | 'setTimer' | 'clearTimer'>
   /** 测试注入：后台项目自动关闭（TK-331）的定时器与宽限期，缺省为真实定时器与 60 秒 */
+  /** 资源锁管理器的定时器（TK-492）：测试注入手动时钟 */
+  resourceClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void }
   backgroundIdleClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void; graceMs?: number }
   /** 测试注入：派单 / 执行时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
   now?: () => number
@@ -239,6 +251,12 @@ export interface ProjectContext {
   migrateArtifacts: () => Promise<ArtifactMigrationResult>
   /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */
   agentControl: AgentControlService
+  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，集成目录长时间不干净通知 architect */
+  mergeDefer: MergeDeferTracker
+  /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
+  stress: StressService
+  /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
+  discussionSync?: DiscussionTaskSync
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }

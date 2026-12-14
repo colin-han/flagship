@@ -12,6 +12,8 @@ import type { BoardStore } from '../store/boardStore'
 import { type ProjectStore, validateSlug } from '../store/projectStore'
 import type { CreateProjectOptions } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
+import { type ProjectSeed, validateSeed } from '../../shared/setupDraft'
+import { rm } from 'node:fs/promises'
 import { promptVarsFor, renderPrompt, writePromptFiles } from './prompts'
 import { APP_ACTOR } from './triageBridge'
 import { fillMissingIdentities } from '../../shared/workerIdentity'
@@ -23,7 +25,7 @@ export const REQUIREMENT_DISCUSSION_ID = 'D-1'
 export interface CreateProjectDeps {
   paths: AppPaths
   store: ProjectStore
-  boardFor: (cfg: ProjectConfig) => Pick<BoardStore, 'listDiscussions' | 'createDiscussion' | 'subscribe'>
+  boardFor: (cfg: ProjectConfig) => Pick<BoardStore, 'listDiscussions' | 'createDiscussion' | 'subscribe'> & Partial<Pick<BoardStore, 'createTask'>>
   sessionsFor: (cfg: ProjectConfig) => { reconcile(setupResults?: Record<string, SetupResult>): Promise<void> }
   /** worktree 创建后的钩子脚本；缺省时不执行 */
   setup?: WorktreeSetupService
@@ -36,6 +38,15 @@ export interface CreateProjectDeps {
   ensureTrusted?: (dir: string) => Promise<void>
 }
 
+/** 主进程内部的创建选项：在界面可传的选项之外，带建项目助手的草案（D-96 / TK-472）。 */
+export interface CreateProjectInternalOptions extends CreateProjectOptions {
+  /** 首批内容：D-1 正文与首批讨论 / 任务；只在全新项目上写入，写入失败整体回滚 */
+  seed?: ProjectSeed
+}
+
+/** 首批内容的作者：用户在预览里确认过的内容，记为用户创建 */
+export const SEED_ACTOR = 'user'
+
 export function sessionNamesOf(paths: AppPaths, cfg: ProjectConfig): Record<string, string> {
   return Object.fromEntries(cfg.sessions.map((s) => [s.role, paths.sessionName(cfg.slug, s.role)]))
 }
@@ -47,7 +58,7 @@ export function sessionNamesOf(paths: AppPaths, cfg: ProjectConfig): Record<stri
 export async function createProject(
   rawInput: ProjectConfig,
   deps: CreateProjectDeps,
-  opts: CreateProjectOptions = {}
+  opts: CreateProjectInternalOptions = {}
 ): Promise<void> {
   const git = deps.git ?? {
     assertRepoAndBranch: realAssertRepoAndBranch,
@@ -61,6 +72,8 @@ export async function createProject(
   const input: ProjectConfig = { ...rawInput, sessions: ids.sessions, nextWorkerId: ids.nextWorkerId }
 
   validateSlug(input.slug)
+  // 首批内容先整体校验（写任何文件之前），不合法直接失败
+  if (opts.seed) validateSeed(opts.seed)
   const prev = await deps.store.get(input.slug)
   if (prev && (prev.repoPath !== input.repoPath || prev.mainBranch !== input.mainBranch)) {
     throw new Error(
@@ -102,28 +115,47 @@ export async function createProject(
     }
   }
 
-  await deps.store.save(input)
   const projectDir = deps.paths.projectDir(input.slug)
-  await writePromptFiles(
-    projectDir,
-    input.sessions.map((s) => s.role),
-    promptVars
-  )
-
-  const board = deps.boardFor(input)
-  const existing = await board.listDiscussions()
-  if (!existing.some((d) => d.id === REQUIREMENT_DISCUSSION_ID)) {
-    await board.createDiscussion({
-      title: 'requirement',
-      needsUser: false,
-      createdBy: APP_ACTOR,
-      linkedDocs: ['docs/requirements/'],
-      body: input.goal
-    })
-  }
-  // subscribe 幂等；每次都补一次，覆盖"创建后订阅前中断"的情况。
   const architect = sessionNames['architect']
-  if (architect) await board.subscribe(REQUIREMENT_DISCUSSION_ID, architect)
+  try {
+    await deps.store.save(input)
+    await writePromptFiles(
+      projectDir,
+      input.sessions.map((s) => s.role),
+      promptVars
+    )
+
+    const board = deps.boardFor(input)
+    const existing = await board.listDiscussions()
+    if (!existing.some((d) => d.id === REQUIREMENT_DISCUSSION_ID)) {
+      await board.createDiscussion({
+        title: 'requirement',
+        needsUser: false,
+        createdBy: APP_ACTOR,
+        linkedDocs: ['docs/requirements/'],
+        body: opts.seed?.requirement?.trim() || input.goal
+      })
+    }
+    // subscribe 幂等；每次都补一次，覆盖"创建后订阅前中断"的情况。
+    if (architect) await board.subscribe(REQUIREMENT_DISCUSSION_ID, architect)
+    // 首批讨论 / 任务（建项目助手，TK-472）：只写进全新项目，避免重复调用时重复写入
+    if (opts.seed && !prev) await writeSeed(board, opts.seed, architect)
+  } catch (e) {
+    // 全新项目写到一半失败：删掉本次写出的项目目录（配置、提示词、看板），不留半截项目；已有项目不动
+    if (!prev) await rm(projectDir, { recursive: true, force: true })
+    throw e
+  }
 
   await deps.sessionsFor(input).reconcile(setupResults)
+}
+
+async function writeSeed(board: ReturnType<CreateProjectDeps['boardFor']>, seed: ProjectSeed, architect: string | undefined): Promise<void> {
+  if (seed.tasks.length > 0 && !board.createTask) throw new Error('看板不支持创建任务')
+  for (const d of seed.discussions) {
+    // 用户确认过的讨论交给 architect 跟进（订阅者 = architect，没有则 = 用户）
+    await board.createDiscussion({ title: d.title, body: d.body, needsUser: false, createdBy: SEED_ACTOR, ...(architect ? { subscribers: [architect] } : {}) })
+  }
+  for (const t of seed.tasks) {
+    await board.createTask?.({ title: t.title, body: t.body, priority: t.priority, level: t.level, createdBy: SEED_ACTOR })
+  }
 }

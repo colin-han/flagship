@@ -1,5 +1,5 @@
 import type { EventKind, FlagshipEvent, Phase, SessionStatus, Task } from '../../shared/types'
-import { isHeldByPhase } from '../../shared/phases'
+import { isHeldByPhase } from '@flagship/board-core'
 import { sanitizeInput, wrapInput } from './triageBridge'
 
 /** 默认走查间隔（分钟）；settings.taskReviewIntervalMin 可改，0 = 关闭。 */

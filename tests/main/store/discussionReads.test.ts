@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
-import { isDiscussionUnread } from '../../../src/shared/discussionReads'
+import { isDiscussionUnread } from '@flagship/board-core'
 
 let dir: string
 let board: BoardStore

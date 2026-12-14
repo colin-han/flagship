@@ -39,6 +39,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'closeDetail', group: '讨论 / 任务详情', keys: 'Esc', desc: '关闭详情面板（同时取消钉住）；随后焦点：主入口 → 输入框；只读终端 → 回主入口并聚焦输入框；干预中的终端 → 回到该终端（保持干预）。钉住（分屏）时 Esc 不关闭面板，只把焦点移回左栏' },
   { id: 'pinFocusLeft', group: '讨论 / 任务详情', keys: '⌥⌘←', desc: '详情面板钉住（分屏）时：焦点移到左栏（主入口输入框 / 终端）' },
   { id: 'pinFocusRight', group: '讨论 / 任务详情', keys: '⌥⌘→', desc: '详情面板钉住（分屏）时：焦点移到右栏的详情面板' },
+  { id: 'detailBack', group: '讨论 / 任务详情', keys: '⌘←', desc: '详情面板后退（输入框里仍是光标移到行首）' },
+  { id: 'detailForward', group: '讨论 / 任务详情', keys: '⌘→', desc: '详情面板前进（输入框里仍是光标移到行尾）' },
   { id: 'togglePin', group: '讨论 / 任务详情', keys: '⇧⌘P', desc: '切换当前详情面板的 Pin（讨论 / 文档；置顶，不会被归档）' },
   { id: 'toggleSplit', group: '讨论 / 任务详情', keys: '⇧⌘\\', desc: '切换钉住（与主入口 / 终端左右分屏）；没有打开的详情面板时不生效' },
   { id: 'closeDetailWindow', group: '讨论 / 任务详情', keys: '⌘W', desc: '焦点在详情面板内时：取消钉住并关闭详情面板（不关窗口）；焦点在别处时仍是关闭窗口' },
@@ -49,6 +51,9 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开成本面板', accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },
   { id: 'projectSettings', group: '窗口与菜单', keys: '⌘.', desc: '打开 / 关闭当前项目的设置（输入框聚焦时也可用；没有打开项目的窗口里不生效）', accelerator: 'CmdOrCtrl+.' },
+  { id: 'toggleLeftPanel', group: '窗口与菜单', keys: '⌘J', desc: '收起 / 展开左栏（输入框、终端里也生效，状态会记住）' },
+  { id: 'toggleRightPanel', group: '窗口与菜单', keys: '⌘K', desc: '收起 / 展开右栏（右栏收起时详情面板仍可打开）' },
+  { id: 'toggleBothPanels', group: '窗口与菜单', keys: '⇧F12', desc: '有一边展开就两边都收起；两边都收起则都展开' },
   { id: 'intervene', group: '终端', keys: '⇧⌘I', desc: '进入 / 结束干预（终端默认只读）' },
   { id: 'leaveReadonlyTerminal', group: '终端', keys: 'Esc', desc: '只读终端里：回到主入口并聚焦输入框（详情面板开着与否都一样；干预中的 Esc 照常发给 claude）' },
   { id: 'endIntervene', group: '终端', keys: '⌃C', desc: '干预中结束干预（只在干预状态生效，不会发给 claude；要打断生成请按 Esc）' }

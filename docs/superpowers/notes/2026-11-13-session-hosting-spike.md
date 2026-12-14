@@ -132,7 +132,7 @@ ALIVE=entry ∈ `claude agents --json` && entry.kind === "background" && typeof 
 
    | 目录 | 结果 |
    |---|---|
-   | `wt`：mvp0 仓库的 `git worktree add --detach`（主仓库 `/Users/kejinghan/projects/flagship` 已信任） | ✅ `backgrounded · b59f9517` |
+   | `wt`：mvp0 仓库的 `git worktree add --detach`（主仓库 `~/projects/demo` 已信任） | ✅ `backgrounded · b59f9517` |
    | `repo`：全新 `git init` 的独立仓库 | ❌ `Workspace not trusted. Run \`claude\` in …/repo once and accept the trust prompt, then retry.` |
    | `plain`：普通目录 | ❌ 同上 |
 
@@ -189,7 +189,7 @@ ALIVE=entry ∈ `claude agents --json` && entry.kind === "background" && typeof 
 **Task 10/11（INPUT / ptyHub）**
 
 - **不要 attach 非存活会话**：attach 会把已停止的会话复活。ptyHub 的「3s 后重连」必须先按 ALIVE 规则确认会话仍存活；用户在界面上停止会话后，也不能被 ptyHub 意外拉起来。
-- attach 进程的 `cwd` 设为**会话的 cwd**。agent view 和信任对话框用的是 attach 进程的 cwd：以 `$HOME` 为 cwd 时按 `←` 弹出了「Accessing workspace: /Users/kejinghan … trust this folder?」对话框。
+- attach 进程的 `cwd` 设为**会话的 cwd**。agent view 和信任对话框用的是 attach 进程的 cwd：以 `$HOME` 为 cwd 时按 `←` 弹出了「Accessing workspace: /Users/<用户名> … trust this folder?」对话框。
 - attach 必须在 TTY 里跑：不是 TTY 时只输出 `Attaching…` 就退出。node-pty 给出初始 `cols/rows` 即可，后续 `resize` 会正常传递。
 - 输出特征（影响 xterm.js 配置）：
   - **备用屏幕** `\x1b[?1049h`：xterm.js 不积累 scrollback，历史滚动由 TUI 自己处理。

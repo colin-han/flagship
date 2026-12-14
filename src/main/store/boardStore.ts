@@ -9,38 +9,23 @@ import type {
   Task,
   TaskComment,
   Rejection,
+  StressFixInfo,
+  StressPendingInfo,
   TaskSchedule,
   TaskStatus
 } from '../../shared/types'
 import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '../../shared/dispatchRules'
-import { canComment, commentClosedReason, DELIVERY_PENDING, USER_AUTHOR } from '../../shared/comments'
-import { dependencyState, validateDependsOn } from '../../shared/dependencies'
-import { activePhase, isHeldByPhase, sortPhases } from '../../shared/phases'
-import { hasWaitCondition, planBlockedReconcile, waitingFor, waitingStatus } from '../../shared/blocked'
-import { questionEditedText, splitDiscussionBody, type QuestionVersion } from '../../shared/discussionLog'
-import { parseForm } from '../../shared/discussionForm'
+import { commentClosedReason, DELIVERY_PENDING } from '../../shared/comments'
+import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, hasWaitCondition, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseNotBefore, parseReadsFile, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
+import { isAppActor } from '../../shared/actors'
 import type { TopicSource } from '../../shared/discussionRepo'
-import { pendingQuestionCount, questionComments } from '../../shared/discussionQuestions'
 import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
 import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
-import { DISCUSSION_READS_FILE, initialReads, parseReadsFile, readValueAfterMarkRead, readValueAfterMarkUnread, serializeReadsFile, type DiscussionReads } from '../../shared/discussionReads'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
+import { normalizeClaims, type TaskResourceClaim } from '../../shared/resources'
 import { withLock, writeFileAtomic } from './atomicFile'
-import type { EventLog } from './eventLog'
+import type { EventLog, NewEvent } from './eventLog'
 import { parseDoc, serializeDoc } from './markdownDoc'
-
-export const ALLOWED_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
-  todo: ['blocked', 'cancelled'],
-  in_progress: ['review', 'done', 'cancelled', 'todo', 'blocked'],
-  review: ['merged', 'rejected', 'cancelled'],
-  rejected: ['in_progress', 'review', 'cancelled', 'todo', 'blocked'],
-  blocked: ['todo', 'cancelled'],
-  // merged → released 只由 app 根据 git 事实触发（markReleased）；MCP 的 task_update 不接受 released
-  merged: ['released'],
-  released: [],
-  done: [],
-  cancelled: []
-}
 
 /** 去掉负责人（释放 / 挂起 / 收回 / 升档）：记下原负责人与时间（派单亲和），清除派单标记。 */
 function unassign(doc: Task, now: Date): void {
@@ -51,39 +36,7 @@ function unassign(doc: Task, now: Date): void {
   delete doc.assignee
   delete doc.dispatchedAt
   delete doc.confirmedAt
-}
-
-/** 解析 notBefore：空字符串 = 不设 / 清除（返回 undefined）；合法 ISO 时间返回规范化的 ISO；否则抛错。 */
-export function parseNotBefore(raw: string | undefined): string | undefined {
-  if (raw === undefined || raw.trim() === '') return undefined
-  const ms = Date.parse(raw)
-  if (!Number.isFinite(ms)) throw new Error(`notBefore 不是合法的 ISO 时间：${raw}`)
-  return new Date(ms).toISOString()
-}
-
-/** 目标日期规范化：YYYY-MM-DD。 */
-export function normalizeTargetDate(raw: string): string {
-  const s = raw.trim()
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isFinite(Date.parse(s))) throw new Error(`目标日期必须是 YYYY-MM-DD：${raw}`)
-  return s
-}
-
-/** 挂起条件的一句话描述（进展记录 / 错误文案用）。 */
-export function waitingText(t: Pick<Task, 'dependsOn' | 'blockedOn'>, ctx?: { tasks: readonly Pick<Task, 'id' | 'status'>[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
-  const w = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, reason: t.blockedOn?.reason } : waitingFor(t)
-  return [w.tasks.length ? `任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `讨论 ${w.discussions.join('、')}` : '', w.reason ?? ''].filter(Boolean).join('；')
-}
-
-export class InvalidTransitionError extends Error {
-  constructor(
-    public readonly id: string,
-    public readonly from: TaskStatus,
-    public readonly to: TaskStatus,
-    message?: string
-  ) {
-    super(message ?? `任务 ${id} 不能从状态 ${from} 迁移到 ${to}`)
-    this.name = 'InvalidTransitionError'
-  }
+  delete doc.selfAssigned
 }
 
 type DiscussionMeta = Omit<Discussion, 'body'>
@@ -108,36 +61,20 @@ function toTask(meta: TaskMeta & LegacyDispatchMeta, body: string): Task {
 const DISCUSSION_LOG_HEADING = '## 讨论记录'
 const TASK_LOG_HEADING = '## 进展记录'
 
-export function slugify(title: string): string {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .slice(0, 40)
-  return slug.replace(/^-+|-+$/g, '') === '' ? 'item' : slug
-}
-
 function stripUndefined<T extends object>(obj: T): T {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as T
 }
 
-function pad(n: number): string {
-  return String(n).padStart(2, '0')
-}
+// 状态迁移表、校验与格式化函数已移入看板核心包（D-108 M0）；保留从这里导出，主进程现有调用方不必改
+export { ALLOWED_TRANSITIONS, InvalidTransitionError, normalizeTargetDate, parseNotBefore, slugify, waitingText } from '@flagship/board-core'
 
-function formatMinute(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
+const withPending = withPendingQuestions
 
 /**
  * 写入顺序约定：先原子写实体文件，再 append 事件，不做回滚。
  * 事件 append 失败会向调用方抛出（实体已落盘，事件缺失属于可见错误而非静默）。
  */
-/** 读取讨论时补上计算值：待回答的题数（D-73）。 */
-function withPending(d: Discussion): Discussion {
-  return { ...d, pendingQuestions: pendingQuestionCount(questionComments(d.body)) }
-}
-
-export class BoardStore {
+export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent> {
   private readonly discussionsDir: string
   private readonly tasksDir: string
   private readonly phasesDir: string
@@ -149,6 +86,17 @@ export class BoardStore {
    * 绑定了仓库文件且有草稿时由它先入库，抛错则讨论不进入 settled、回复也不写入。
    */
   beforeSettle?: (id: string, actor: string) => Promise<void>
+  /**
+   * 定论之后（D-95 A，TK-468）：讨论从别的状态进入 settled 后调用（锁外），用来把结论同步到关联的未收尾任务。
+   * 失败只记日志，不影响定论本身。
+   */
+  afterSettle?: (d: Discussion, actor: string) => Promise<void>
+
+  /**
+   * 讨论被关闭（closed，D-95 / TK-469）之后调用：taskIds = 正在等这个讨论的挂起任务（已追加「D-n 已关闭」备注、不会自动解除）。
+   * 由它通知 architect 决定怎么处理；抛错不影响关闭本身。
+   */
+  onDiscussionClosed?: (info: { id: string; reason: string; actor: string; taskIds: string[] }) => Promise<void>
 
   constructor(
     projectDir: string,
@@ -220,6 +168,10 @@ export class BoardStore {
     /** 初始状态（缺省按 needsUser）：迁移来的讨论直接是 settled */
     status?: DiscussionStatus
     pinned?: boolean
+    /** 「确认」类（D-98）：一次性确认；app 自己发起的确认一律 true */
+    quick?: boolean
+    /** 回应的用户输入 seq（主入口时间线的「已转成 D-n」状态据此关联，D-96 M3） */
+    inputSeq?: number
   }): Promise<Discussion> {
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -231,9 +183,11 @@ export class BoardStore {
         title: input.title,
         status: input.status ?? (input.needsUser ? 'needs-user' : 'discussing'),
         createdBy: input.createdBy,
-        subscribers: input.subscribers ?? [input.createdBy],
+        // app 自己建的讨论（阶段完成、需求讨论等）不把 app 当订阅者：订阅者只写会话，由 app 另行订阅（TK-412）
+        subscribers: input.subscribers ?? (isAppActor(input.createdBy) ? [] : [input.createdBy]),
         linkedDocs: input.linkedDocs ?? [],
         ...(input.pinned ? { pinned: true } : {}),
+        ...(input.quick ? { quick: true } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${(input.entries ?? []).map((e) => `\n### ${formatMinute(new Date(e.at))} · ${e.author}\n\n${e.body.trimEnd()}\n`).join('')}${input.questionEntry ? `\n### ${formatMinute(new Date(now))} · ${input.createdBy}\n\n${input.questionEntry.trimEnd()}\n` : ''}`
@@ -243,6 +197,7 @@ export class BoardStore {
         actor: input.createdBy,
         kind: 'discussion_created',
         ref: id,
+        ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
         text: `创建讨论：${input.title}`
       })
       return withPending(d)
@@ -250,10 +205,43 @@ export class BoardStore {
   }
 
   async replyDiscussion(...a: Parameters<BoardStore['replyDiscussionRaw']>): Promise<Discussion> {
+    const closing = a[3] === 'closed'
+    if (closing) assertCloseReason(a[2])
+    const wasSettled = a[3] === 'settled' ? (await this.getDiscussion(a[0])).status === 'settled' : true
     if (a[3] === 'settled') await this.beforeSettle?.(a[0], a[1])
+    const wasClosed = closing ? (await this.getDiscussion(a[0])).status === 'closed' : false
     const d = await this.replyDiscussionRaw(...a)
+    if (closing && !wasClosed) await this.afterClosed(a[0], a[1], a[2].trim())
     await this.reconcileBlocked()
+    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, a[1])
     return d
+  }
+
+  private async runAfterSettle(d: Discussion, actor: string): Promise<void> {
+    try {
+      await this.afterSettle?.(d, actor)
+    } catch (e) {
+      console.error(`[讨论定论] ${d.id} 同步结论到关联任务失败：`, e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** 讨论刚被关闭：给等它的挂起任务追加备注（不解除），再通知 architect。 */
+  private async afterClosed(id: string, actor: string, reason: string): Promise<void> {
+    const taskIds = await withLock(this.lockFile, async () => {
+      const ids: string[] = []
+      for (const t of await this.listTasks('blocked')) {
+        if (!t.blockedOn?.discussions?.includes(id)) continue
+        const { path, doc } = await this.readTask(t.id)
+        const now = new Date()
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${id} 已关闭（${reason}），任务仍保持挂起，请 architect 决定改条件、解除或取消\n`
+        doc.updatedAt = now.toISOString()
+        await this.saveTask(path, doc)
+        await this.events.append({ actor, kind: 'task_updated', ref: t.id, text: `任务 ${t.id} 等待的讨论 ${id} 已关闭` })
+        ids.push(t.id)
+      }
+      return ids
+    })
+    await this.onDiscussionClosed?.({ id, reason, actor, taskIds }).catch(() => undefined)
   }
 
   private async replyDiscussionRaw(
@@ -266,15 +254,11 @@ export class BoardStore {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
       const now = new Date()
-      const entry = `### ${formatMinute(now)} · ${author}\n\n${body.trimEnd()}\n`
-      doc.body = `${doc.body.trimEnd()}\n\n${entry}`
-      // 状态判定（D-73 §3.3，读状态与写入在同一把锁内，避免与 agent 的状态更新撞车）：
-      // - agent 发了带选择题的留言（提问评论）且没显式选状态 → needs-user；
-      // - 用户回复且没有显式选择状态：等待回答 → 已回答，但还有未回答的提问评论时保持等待回答。
-      if (status === undefined && author !== USER_AUTHOR && parseForm(body) !== null) status = 'needs-user'
-      if (status === undefined && opts.answerIfNeedsUser && doc.status === 'needs-user' && pendingQuestionCount(questionComments(doc.body)) === 0) status = 'answered'
-      // 绑定了仓库文件的讨论（D-74 §3.4）：已定论后用户又有新意见 → 重新打开（已回答，等订阅者处理）
-      if (status === undefined && author === USER_AUTHOR && doc.status === 'settled' && doc.repoPath) status = 'answered'
+      // 「确认」自动升级（D-98）与回复后的状态判定（D-73 §3.3）：规则在看板核心包；读状态与写入在同一把锁内，避免与 agent 的状态更新撞车
+      const upgradeNote = quickUpgradeNote(doc, author, body)
+      if (upgradeNote) delete doc.quick
+      doc.body = `${doc.body.trimEnd()}\n\n${discussionEntry(now, author, body)}`
+      status = replyStatus(doc, author, body, status, opts)
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
@@ -285,6 +269,7 @@ export class BoardStore {
         ref: id,
         text: `回复讨论 ${id}`
       })
+      if (upgradeNote) await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
       if (statusChanged) {
         await this.events.append({
           actor: author,
@@ -438,9 +423,12 @@ export class BoardStore {
   }
 
   async setDiscussionStatus(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
+    if (status === 'closed') throw new Error('关闭讨论必须填写原因：请用 replyDiscussion(status="closed") 并在正文里写原因')
+    const wasSettled = status === 'settled' ? (await this.getDiscussion(id)).status === 'settled' : true
     if (status === 'settled') await this.beforeSettle?.(id, actor)
     const d = await this.setDiscussionStatusRaw(id, actor, status)
     await this.reconcileBlocked()
+    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, actor)
     return d
   }
 
@@ -766,11 +754,22 @@ export class BoardStore {
     dependsOn?: string[]
     /** 所属阶段（TK-182），可选；不指定 = "随时"通道 */
     phase?: string
+    /** architect 自己执行（D-79）：创建即 in_progress、负责人为 createdBy，不经过派单 */
+    selfAssign?: boolean
+    /** 需要压力段（TK-438） */
+    stressCheck?: boolean
+    /** 压力段修复任务标记（TK-438，仅 app 创建） */
+    stressFix?: StressFixInfo
+    /** 回应的用户输入 seq（D-96 M3） */
+    inputSeq?: number
+    /** 关联的讨论（D-95 B，TK-468）：D-n 列表，必须存在 */
+    discussions?: string[]
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
       const deps = input.dependsOn?.length ? validateDependsOn(undefined, input.dependsOn, await this.listTasks()) : []
       const phase = input.phase?.trim() ? await this.assertPhaseExists(input.phase.trim()) : undefined
+      const discussions = input.discussions?.length ? await this.validateDiscussions(input.discussions) : []
       const n = await this.nextNumber(this.tasksDir, 'TK')
       const id = `TK-${n}`
       const now = new Date().toISOString()
@@ -784,16 +783,21 @@ export class BoardStore {
         ...(input.schedule ? { schedule: normalizeSchedule(input.schedule) } : {}),
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
         ...(phase ? { phase } : {}),
+        ...(input.selfAssign ? { status: 'in_progress' as const, assignee: input.createdBy, selfAssigned: true } : {}),
+        ...(input.stressCheck ? { stressCheck: true } : {}),
+        ...(input.stressFix ? { stressFix: input.stressFix } : {}),
+        ...(discussions.length > 0 ? { discussions } : {}),
         createdAt: now,
         updatedAt: now,
-        body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n`
+        body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`
       }
       await this.saveTask(join(this.tasksDir, `${id}-${slugify(input.title)}.md`), t)
       await this.events.append({
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
-        text: `创建任务：${input.title}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}`
+        ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
+        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}`
       })
       return t
     })
@@ -967,25 +971,28 @@ export class BoardStore {
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
+      /** 需要压力段（TK-438）：true / false 设置 */
+      stressCheck?: boolean
+      /** 待跑压力段（TK-438，仅 app）：设置；null 清除 */
+      stressPending?: StressPendingInfo | null
+      /** 关联的讨论（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
+      discussions?: string[]
+      /** 资源声明（TK-492）：整体替换；空数组 / null 清除（= 默认共享）；不传不变 */
+      resources?: TaskResourceClaim[] | null
+      /** 解除挂起回 todo 时刷新释放时间（TK-492：资源恢复后优先派回原负责人，等待期从此刻算起） */
+      refreshAffinity?: boolean
     }
   ): Promise<Task> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
       const from = doc.status
       if (patch.status !== undefined && patch.status !== from) {
-        if (!ALLOWED_TRANSITIONS[from].includes(patch.status)) {
-          throw new InvalidTransitionError(id, from, patch.status)
-        }
-        if (patch.status === 'done' && doc.reviewed) {
-          throw new Error(`任务 ${id} 已提交过合并请求，有代码改动的任务请走 merge_request，不能直接标为 done`)
-        }
+        assertTransition(doc, patch.status)
         if (patch.status === 'blocked') {
           // 挂起（TK-159）：保留分支与指定执行者、清空负责人；条件至少一项（前置任务 / 讨论 / 原因）
           const wf = await this.normalizeWaitFor(patch.waitFor)
           const deps = patch.dependsOn !== undefined ? validateDependsOn(id, patch.dependsOn, await this.listTasks()) : (doc.dependsOn ?? [])
-          if (!hasWaitCondition({ tasks: deps, discussions: wf.discussions ?? [], reason: wf.reason })) {
-            throw new Error(`挂起任务 ${id} 必须说明等什么：前置任务（dependsOn）、待拍板的讨论（waitFor.discussions）或原因（waitFor.reason）至少一项`)
-          }
+          assertBlockedCondition(id, deps, wf)
           if (wf.discussions?.length || wf.reason) doc.blockedOn = wf
           else delete doc.blockedOn
           unassign(doc, new Date())
@@ -994,8 +1001,7 @@ export class BoardStore {
         }
         if (patch.status === 'todo' && from !== 'blocked') {
           // 释放（暂停）：必须附原因；保留 branch 与指定执行者，清空负责人（TK-88）。
-          const reason = patch.note?.trim()
-          if (!reason) throw new Error(`释放任务 ${id}（退回 todo）必须附原因 note，如“用户要求 18:00 后再做”`)
+          const reason = requireReleaseReason(id, patch.note)
           const nb = parseNotBefore(patch.notBefore) // 空字符串 = 不设
           doc.pausedReason = reason
           if (nb) doc.notBefore = nb
@@ -1073,6 +1079,26 @@ export class BoardStore {
           trace.push(`执行时段 ${show(fromSchedule)} → ${show(next)}`)
         }
       }
+      const stressFlagChanged = patch.stressCheck !== undefined && patch.stressCheck !== (doc.stressCheck === true)
+      if (stressFlagChanged) {
+        if (patch.stressCheck) doc.stressCheck = true
+        else delete doc.stressCheck
+        trace.push(patch.stressCheck ? '标记为需要压力段' : '取消「需要压力段」标记')
+      }
+      if (patch.stressPending !== undefined) {
+        if (patch.stressPending) doc.stressPending = patch.stressPending
+        else delete doc.stressPending
+      }
+      if (patch.resources !== undefined) {
+        const show = (c: TaskResourceClaim[] | undefined): string => (c && c.length > 0 ? c.map((x) => `${x.resource}:${x.mode === 'exclusive' ? '独占' : '共享'}`).join(', ') : '默认（共享）')
+        const next = normalizeClaims(patch.resources ?? [])
+        if (JSON.stringify(next) !== JSON.stringify(doc.resources ?? [])) {
+          trace.push(`资源声明 ${show(doc.resources)} → ${show(next)}`)
+          if (next.length > 0) doc.resources = next
+          else delete doc.resources
+        }
+      }
+      if (patch.refreshAffinity && doc.status === 'todo' && doc.lastAssignee) doc.unassignedAt = new Date().toISOString()
       if (patch.dependsOn !== undefined) {
         const fromDeps = doc.dependsOn ?? []
         const next = validateDependsOn(id, patch.dependsOn, await this.listTasks())
@@ -1080,6 +1106,15 @@ export class BoardStore {
           if (next.length > 0) doc.dependsOn = next
           else delete doc.dependsOn
           trace.push(`依赖 ${fromDeps.join(', ') || '无'} → ${next.join(', ') || '无'}`)
+        }
+      }
+      const fromDiscussions = doc.discussions ?? []
+      if (patch.discussions !== undefined) {
+        const next = await this.validateDiscussions(patch.discussions)
+        if (JSON.stringify(next) !== JSON.stringify(fromDiscussions)) {
+          if (next.length > 0) doc.discussions = next
+          else delete doc.discussions
+          trace.push(`关联讨论 ${fromDiscussions.join(', ') || '无'} → ${next.join(', ') || '无'}`)
         }
       }
       if (patch.phase !== undefined) {
@@ -1107,6 +1142,9 @@ export class BoardStore {
       if (patch.dependsOn !== undefined && trace.some((l) => l.startsWith('依赖 '))) parts.push('修改依赖')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
+      if (stressFlagChanged) parts.push('修改压力段标记')
+      if (JSON.stringify(doc.discussions ?? []) !== JSON.stringify(fromDiscussions)) parts.push('修改关联讨论')
+      if (patch.stressPending !== undefined) parts.push(patch.stressPending ? '进入待跑压力段' : '移出待跑压力段')
       await this.events.append({
         actor,
         kind: 'task_updated',
@@ -1227,6 +1265,12 @@ export class BoardStore {
     return id
   }
 
+  /** 校验并规范化关联讨论（TK-468）：格式 D-n、必须存在、去重。 */
+  private async validateDiscussions(raw: readonly string[]): Promise<string[]> {
+    if (raw.every((r) => r.trim() === '')) return []
+    return normalizeDiscussionIds(raw, new Set((await this.listDiscussions()).map((d) => d.id)))
+  }
+
   /** 规范化 waitFor：去重、校验讨论存在；reason 去首尾空白。 */
   private async normalizeWaitFor(wf: { discussions?: string[]; reason?: string } | undefined): Promise<{ discussions?: string[]; reason?: string }> {
     const discussions = [...new Set((wf?.discussions ?? []).map((d) => d.trim()).filter(Boolean))]
@@ -1276,6 +1320,32 @@ export class BoardStore {
 
   async getTask(id: string): Promise<Task> {
     return (await this.readTask(id)).doc
+  }
+
+  // ---------- StoragePort（D-108 M0）：按 id 新建或整体覆盖，不做业务校验；加看板锁，不要在已持锁的方法里调用 ----------
+
+  /** 已有文件就覆盖原文件，没有就按 `<id>-<slug>.md` 新建（与 create* 的命名一致）。 */
+  private async pathFor(dir: string, prefix: 'D' | 'TK' | 'P', id: string, title: string): Promise<string> {
+    return (await this.findFile(dir, prefix, id)) ?? join(dir, `${id}-${slugify(title)}.md`)
+  }
+
+  async putDiscussion(d: Discussion): Promise<void> {
+    await mkdir(this.discussionsDir, { recursive: true })
+    await withLock(this.lockFile, async () => this.saveDiscussion(await this.pathFor(this.discussionsDir, 'D', d.id, d.title), d))
+  }
+
+  async putTask(t: Task): Promise<void> {
+    await mkdir(this.tasksDir, { recursive: true })
+    await withLock(this.lockFile, async () => this.saveTask(await this.pathFor(this.tasksDir, 'TK', t.id, t.title), t))
+  }
+
+  async putPhase(p: Phase): Promise<void> {
+    await mkdir(this.phasesDir, { recursive: true })
+    await withLock(this.lockFile, async () => this.savePhase(await this.pathFor(this.phasesDir, 'P', p.id, p.title), p))
+  }
+
+  async appendEvent(e: NewEvent): Promise<void> {
+    await this.events.append(e)
   }
 
   async listTasks(status?: TaskStatus): Promise<Task[]> {

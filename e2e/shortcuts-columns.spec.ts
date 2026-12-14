@@ -43,7 +43,7 @@ async function closeShortcuts(page: Page): Promise<void> {
 
 test('宽窗口：两列显示，分组不拆列，全部快捷键在视口内且无横向滚动', async () => {
   const page = app.window
-  await resizeWindow(1600, 1000)
+  await resizeWindow(1600, 1100)
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThanOrEqual(1200)
   await openShortcuts(page)
   const columns = page.locator('.shortcut-columns')

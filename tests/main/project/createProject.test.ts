@@ -239,6 +239,66 @@ describe('createProject', () => {
     expect(reconcile).toHaveBeenCalledTimes(2)
   })
 
+  describe('首批内容（建项目助手，TK-472）', () => {
+    const seed = {
+      requirement: '# 需求初稿\n\n做一个演示',
+      discussions: [{ title: '技术选型', body: '要不要用 X' }],
+      tasks: [{ title: '搭骨架', body: '## 背景\n…', priority: 'P0' as const, level: 4 as const }]
+    }
+
+    it('全新项目：D-1 用需求初稿，写入首批讨论与任务；重复调用不重复写', async () => {
+      await createProject(project(), deps(), { seed })
+      await createProject(project(), deps(), { seed })
+      const board = boardFor(project())
+      const ds = await board.listDiscussions()
+      expect(ds.map((d) => d.id)).toEqual(['D-1', 'D-2'])
+      expect(ds[0].body).toContain('# 需求初稿')
+      expect(ds[1]).toMatchObject({ title: '技术选型', createdBy: 'user', status: 'discussing' })
+      expect(ds[1].subscribers).toEqual(['demo-architect'])
+      const ts = await board.listTasks()
+      expect(ts).toHaveLength(1)
+      expect(ts[0]).toMatchObject({ id: 'TK-1', title: '搭骨架', priority: 'P0', level: 4, status: 'todo', createdBy: 'user' })
+    })
+
+    it('不合法的首批内容在写任何文件之前失败', async () => {
+      const bad = { ...seed, tasks: [{ ...seed.tasks[0], title: '  ' }] }
+      await expect(createProject(project(), deps(), { seed: bad })).rejects.toThrow(/标题不能为空/)
+      expect(await store.list()).toEqual([])
+      expect(await exists(paths.projectDir('demo'))).toBe(false)
+    })
+
+    it('写首批内容中途失败：回滚项目目录，不留半截项目，之后可重试', async () => {
+      const failing = (): CreateProjectDeps => ({
+        ...deps(),
+        boardFor: (cfg) => {
+          const b = boardFor(cfg)
+          return {
+            listDiscussions: () => b.listDiscussions(),
+            createDiscussion: (i) => b.createDiscussion(i),
+            subscribe: (id, s) => b.subscribe(id, s),
+            createTask: async () => {
+              throw new Error('磁盘写满')
+            }
+          }
+        }
+      })
+      await expect(createProject(project(), failing(), { seed })).rejects.toThrow(/磁盘写满/)
+      expect(await store.list()).toEqual([])
+      expect(await exists(paths.projectDir('demo'))).toBe(false)
+      expect(reconcile).not.toHaveBeenCalled()
+      boards.clear()
+      await createProject(project(), deps(), { seed })
+      expect((await boardFor(project()).listTasks()).map((t) => t.title)).toEqual(['搭骨架'])
+    })
+
+    it('已有项目再次创建：不写首批内容，失败也不删项目目录', async () => {
+      await createProject(project(), deps())
+      await createProject(project(), deps(), { seed })
+      expect((await boardFor(project()).listDiscussions()).map((d) => d.id)).toEqual(['D-1'])
+      expect(await boardFor(project()).listTasks()).toEqual([])
+    })
+  })
+
   describe('missing main branch', () => {
     const branchList = (name: string): Promise<string> => git(repo, 'branch', '--list', name)
 

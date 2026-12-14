@@ -1,9 +1,11 @@
 import type { TaskLevel } from '../dispatchRules'
 import type { PhaseStatus, TaskSchedule } from '../types'
+import type { PreflightFixId } from '../projectPreflight'
 
-/** 任务详情里对难度级别的修改（D-40）：不传不变 */
+/** 任务详情里对难度级别（D-40）与「需要压力段」（D-89 / TK-438）的修改：不传不变 */
 export interface TaskDispatchPatch {
   level?: TaskLevel
+  stressCheck?: boolean
 }
 
 /** 派单引擎对 todo 任务的等待原因（任务号 → 原因），按项目 slug 推送 */
@@ -50,7 +52,7 @@ export interface PreflightRequest {
   modelProfile?: string
 }
 export interface ApplyFixesRequest extends PreflightRequest {
-  fixes: Array<'createMainBranch' | 'createReleaseBranch' | 'gitignore' | 'claudeMd'>
+  fixes: PreflightFixId[]
   /** 创建分支的基线 */
   base?: string
 }
@@ -58,6 +60,8 @@ export interface ApplyFixesRequest extends PreflightRequest {
 export interface CreateProjectOptions {
   /** 主工作分支不存在且用户已确认时，从该分支创建。 */
   createMainBranchFrom?: string
+  /** 由建项目助手创建（D-96 / TK-472）：用该助手的预览草案写 D-1 与首批讨论 / 任务，成功后结束助手会话 */
+  setupAssistantId?: string
 }
 export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
 

@@ -1,6 +1,11 @@
 import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps } from '../artifacts/artifactGit'
+import { MergeDeferTracker } from '../project/mergeNotice'
+import { discussionClosedMessage } from '../project/discussionNotice'
+import { StressService } from '../project/stressRuns'
+import { DiscussionTaskSync, discussionConclusion } from '../project/discussionTaskSync'
+import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
 import { homedir } from 'node:os'
@@ -10,7 +15,9 @@ import type { ProjectConfig } from '../../shared/types'
 import { writeMcpConfig } from '../mcp/mcpServer'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import { sessionNamesOf } from '../project/createProject'
-import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, type PromptVars } from '../project/prompts'
+import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, writePromptFiles, type PromptVars } from '../project/prompts'
+import { monitorLabel } from '../../shared/monitorIdentity'
+import { BatchSessionGate } from '../monitor/batchSessionGate'
 import { roleGroup } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
@@ -37,12 +44,14 @@ import { USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import { migrateLegacyMonitorData } from '../migrations/monitorRename'
 import type { AppController } from '../appController'
+import { humanizeNames } from '../../shared/humanizeNames'
+import { workerRef } from '../../shared/workerIdentity'
 
 /** 项目内 worker / architect 的显示名（Monitor 与 scheduler 的显示名由各自服务提供）。 */
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -85,7 +94,19 @@ export class ContextFactory {
       const names = new Set(Object.values(sessionNamesOf(paths, ctx.cfg)))
       const c = classifyEvent(e, ctx.cfg.name, names)
       if (c) {
-        this.h.notifier.notify(cfg.slug, c)
+        // 系统通知面向用户：会话名 / 编号换成当前显示名（TK-446）
+        const roleNames = sessionNamesOf(paths, ctx.cfg)
+        const labels = new Map<string, string>()
+        const byRef = new Map<string, string>()
+        for (const s of ctx.cfg.sessions) {
+          if (s.workerId === undefined || !s.displayName) continue
+          byRef.set(workerRef(s.workerId), s.displayName)
+          labels.set(s.role, s.displayName)
+          const full = roleNames[s.role]
+          if (full) labels.set(full, s.displayName)
+        }
+        for (const k of ['architect', 'reviewer', 'triage', 'task-manager']) labels.delete(k)
+        this.h.notifier.notify(cfg.slug, { ...c, title: humanizeNames(c.title, labels, (id) => byRef.get(id)), body: humanizeNames(c.body, labels, (id) => byRef.get(id)) })
       } else if (e.kind === 'discussion_created' && e.ref && e.actor !== USER && e.actor !== APP_EVENT_ACTOR) {
         // 创建时是否 needs-user 事件里没有，查看板确认。
         board
@@ -208,7 +229,7 @@ export class ContextFactory {
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text: reason }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
       }
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
     // 讨论入库（D-74）：绑定仓库文件的讨论；定论前由它把草稿写进文件并提交
@@ -223,7 +244,84 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     board.beforeSettle = (id) => ctx.repoDocs.commitDraft(id)
+    // 讨论被关闭（TK-469）：通知 architect 决定后续（architect 自己关的不必通知自己）
+    board.onDiscussionClosed = async ({ id, reason, actor, taskIds }) => {
+      const a = ctx.sessionNames['architect']
+      if (!a || actor === a) return
+      this.h.wakeSession(ctx, a)
+      this.h.injectorFor(ctx, a).enqueueOnce(`discussion-closed:${id}`, discussionClosedMessage(id, reason, taskIds))
+    }
     ctx.migrateArtifacts = () => migrateArtifacts({ cfg: () => ctx.cfg, dataDir: dir, board, repoDocs: ctx.repoDocs, git: docGit, architect: () => ctx.sessionNames['architect'], now: Date.now, log: (m) => console.log(m) })
+    ctx.mergeDefer = new MergeDeferTracker({
+      git: docGit.git,
+      now: Date.now,
+      setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+      clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+      repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
+      exists: (p) => stat(p).then(() => true, () => false),
+      taskStatus: (id) => board.getTask(id).then((t) => t.status, () => undefined),
+      notifyReviewer: (key, text) => {
+        const r = ctx.sessionNames['reviewer']
+        if (!r) return
+        this.h.wakeSession(ctx, r)
+        this.h.injectorFor(ctx, r).enqueueOnce(key, text)
+      },
+      notifyArchitect: (key, text) => {
+        const a = ctx.sessionNames['architect']
+        if (!a) return
+        this.h.wakeSession(ctx, a)
+        this.h.injectorFor(ctx, a).enqueueOnce(key, text)
+      },
+      resourceBusy: () => this.h.resources.service.busyText(),
+      log: (m) => console.log(m)
+    })
+    // 讨论 → 任务同步（D-95，TK-468）：用户回复在 InjectionService.notifyDiscussionReplied 里触发，定论走 afterSettle
+    const discussionSync = new DiscussionTaskSync({
+      board,
+      appActor: APP_EVENT_ACTOR,
+      reviewer: () => ctx.sessionNames['reviewer'],
+      wake: (n) => void this.h.wakeSession(ctx, n),
+      enqueue: (n, key, text) => this.h.injectorFor(ctx, n).enqueueOnce(key, text),
+      log: (m) => console.log(m)
+    })
+    ctx.discussionSync = discussionSync
+    board.afterSettle = async (d) => {
+      await discussionSync.onSettled(d, await discussionConclusion(board, d))
+    }
+    ctx.stress = new StressService({
+      dir,
+      board,
+      appendEvent: (e) => events.append(e),
+      appActor: APP_EVENT_ACTOR,
+      now: Date.now,
+      gitCommonDir: async () => {
+        const r = await docGit.git(ctx.cfg.repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+        return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
+      },
+      mainHead: async () => {
+        const r = await docGit.git(ctx.cfg.repoPath, ['rev-parse', '--verify', '-q', `refs/heads/${ctx.cfg.mainBranch}`])
+        return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
+      },
+      stressCommands: () => ctx.cfg.mergeChecks?.stress?.commands ?? [],
+      resourceBusy: () => this.h.resources.service.busyText(),
+      notifyReviewer: (key, text) => {
+        const r = ctx.sessionNames['reviewer']
+        if (!r) return
+        this.h.wakeSession(ctx, r)
+        this.h.injectorFor(ctx, r).enqueueOnce(key, text)
+      },
+      log: (m) => console.log(m)
+    })
+    // 压力段（TK-438）：合并结果出来后记入待跑清单 / 空闲时通知 reviewer；待跑或修复任务变化后同步发布拦截标记
+    events.on('event', (e) => {
+      if (e.kind === 'merge_result' && e.ref) {
+        const run = e.text.startsWith('已合并') ? ctx.stress.onMerged(e.ref) : ctx.stress.maybeNotify()
+        void run.catch((err: unknown) => console.error('[压力段] 处理合并结果失败：', errMsg(err)))
+      }
+      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref && ctx.stress.affects(e.ref)) void ctx.stress.syncMarker()
+      // 资源锁（TK-492）：任务结束 / 资源声明变化 → 结束或撤回它的独占申请
+      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref?.startsWith('TK-')) void this.h.resources.onTaskEvent(ctx, e.ref)
+    })
     ctx.agentControl = createAgentControl(ctx, {
       workers: this.h.workers,
       writeDeps: (c) => this.h.agentWriteDeps(c),
@@ -238,6 +336,14 @@ export class ContextFactory {
   private buildMonitors(ctx: ProjectContext): MonitorService {
     const store = new MonitorStore(ctx.dir)
     const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
+    /** 每批开新会话（D-82 q2） */
+    const gate = new BatchSessionGate({
+      status: (name) => ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status,
+      wake: (name) => void this.h.wakeSession(ctx, sessionOf(name)),
+      restartFresh: (name) => ctx.sessions.restart(name, { fresh: true }),
+      pending: (name) => ctx.injectors.get(sessionOf(name))?.pending ?? 0,
+      onError: (name, e) => console.error(`[monitor] ${name} 换新会话失败：`, errMsg(e))
+    })
     const runner = new MonitorRunner({
       spawn: async (name): Promise<ScriptProc | undefined> => {
         const cfg = ctx.cfg.sessions.find((s) => s.role === name)
@@ -253,14 +359,14 @@ export class ContextFactory {
       },
       config: async (name) => {
         const f = await store.get(name)
-        return { ...f.config, instructions: f.instructions, instructionsPath: store.instructionsPath(name) }
+        const version = (await store.history(name)).filter((h) => h.kind === 'instructions').length + 1
+        return { ...f.config, label: monitorLabel(name, f.config), instructionsVersion: version }
       },
-      canInject: (name) => {
-        const status = ctx.sessions.list().find((r) => r.name === sessionOf(name))?.status
-        if (status === 'dormant') this.h.wakeSession(ctx, sessionOf(name)) // 有批次要处理：先唤醒，稍后重试
-        return status === 'idle' && (ctx.injectors.get(sessionOf(name))?.pending ?? 0) === 0
+      canInject: (name) => gate.canInject(name),
+      inject: (name, text) => {
+        gate.markInjected(name)
+        void this.h.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text)
       },
-      inject: (name, text) => void this.h.injectorFor(ctx, sessionOf(name)).enqueueOnce(`watch:${name}:${Date.now()}`, text),
       event: (name, text, level) =>
         void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'monitor_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[monitor] 写入事件失败：', errMsg(e))),
       alert: (name, text) => this.h.reportWatchdog({ slug: ctx.cfg.slug, session: sessionOf(name), label: '监视脚本连续失败', detail: text })
@@ -274,7 +380,15 @@ export class ContextFactory {
       foreignNames: async () => [...workerDisplayNames(ctx), ...(await ctx.schedulers.list()).map((s) => s.name)],
       sessionName: (role) => this.h.deps.paths.sessionName(ctx.cfg.slug, role),
       createSession: (role, model) => this.h.createMonitorSession(ctx, role, model),
-      removeSession: (role) => this.h.removeMonitorSession(ctx, role)
+      removeSession: (role) => this.h.removeMonitorSession(ctx, role),
+      // 处理要求并入系统提示词（D-82 q4）：改了处理要求后重写该 Monitor 的提示词文件，下一批的新会话读到新版
+      refreshPrompt: async (role) => {
+        try {
+          await writePromptFiles(ctx.dir, [role], this.promptVarsOf(ctx.cfg))
+        } catch (e) {
+          console.error(`[monitor] 重写 ${role} 的提示词失败：`, errMsg(e))
+        }
+      }
     })
   }
 

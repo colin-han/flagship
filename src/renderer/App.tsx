@@ -3,30 +3,34 @@ import { themeColorOf } from '@shared/projectTheme'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
+import { PanelEdgeHandle } from './components/PanelToggle'
 import { MainEntry } from './components/MainEntry'
 import { TerminalView } from './components/TerminalView'
 import { RightPanel } from './components/RightPanel'
 import { DetailDrawer } from './components/DetailDrawer'
-import { NewProjectForm } from './components/NewProjectForm'
+import { NewProject } from './components/NewProject'
 import { ProjectSettings } from './components/ProjectSettings'
 import { SettingsPanel } from './components/SettingsPanel'
 import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
-import { AppLocationBanner } from './components/AppLocationBanner'
-import { SigningBanner } from './components/SigningBanner'
 import { RestartDialog } from './components/RestartDialog'
 import { DisableWorkerDialog } from './components/DisableWorkerDialog'
 import { NetworkConfirmDialog } from './components/NetworkConfirmDialog'
 import { AgentConfirmDialog } from './components/AgentConfirmDialog'
 import { DeleteProjectDialog } from './components/DeleteProjectDialog'
+import { QuarantineDialog } from './components/QuarantineDialog'
 import { ArchiveDialog } from './components/ArchiveDialog'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
-import { OverloadBanner } from './components/OverloadBanner'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
+import { WelcomeDialog } from './components/WelcomeDialog'
+import { OnboardingCard } from './components/OnboardingCard'
 import { SearchPalette } from './components/SearchPalette'
 import { useGlobalShortcuts } from './useGlobalShortcuts'
 import { KbdHint } from './components/KbdHint'
+import { TitleBar } from './components/TitleBar'
+import { ResourceConfirmDialog } from './components/ResourceConfirmDialog'
+import { useResources } from './resourceStore'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -60,13 +64,23 @@ function Center(): React.JSX.Element {
   const background = projects.filter((p) => backgroundProjects.includes(p.slug))
 
   if (settingsOpen) return <SettingsPanel />
-  if (newProjectOpen) return <NewProjectForm />
+  if (newProjectOpen) return <NewProject />
   if (projectSettingsOpen && currentSlug !== null) return <ProjectSettings />
   if (currentSlug === null) {
     return (
       <div className="empty-state">
         <h2>还没有打开的项目</h2>
         <p>{projectCount > 0 ? '从左上角选择一个项目，或创建新项目。' : '创建第一个项目，让一队 Claude 会话开始工作。'}</p>
+        {projectCount === 0 ? (
+          <OnboardingCard testid="onboarding-empty" title="三步开始">
+            <ol className="onboarding-steps">
+              <li>选一个本地 git 仓库，创建项目（确认主工作分支，团队的改动都合并到这里）。</li>
+              <li>在主入口告诉团队你要做什么。</li>
+              <li>在右侧「讨论」里回答问题，在「任务」里看进度。</li>
+            </ol>
+            <p className="hint">前提：已安装并登录 claude 命令行，仓库是 git 仓库。</p>
+          </OnboardingCard>
+        ) : null}
         <button type="button" className="btn primary" onClick={openNewProject} title="新建项目（⇧⌘N）">
           ＋ 新项目
           <KbdHint keys={shortcutKeys('newWindow')} className="kbd-hint-inline" />
@@ -93,35 +107,43 @@ export function App(): React.JSX.Element {
   const stopping = useStore((s) => s.stopping)
   const gateKind = useStore((s) => s.restartGate.gate.kind)
   useEffect(() => init(), [init])
+  const initResources = useResources((s) => s.init)
+  useEffect(() => initResources(), [initResources])
   useGlobalShortcuts()
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
   // 全局设置页占满中栏与右栏（TK-327）：讨论 / 任务 / Git 与设置无关，隐藏后内容区放得下键值表格
   const settingsOpen = useStore((s) => s.settingsOpen)
+  // 新建项目页：左右两栏完全不渲染（不是收起），中栏占满窗口；离开后按原来的折叠状态恢复（panelsCollapsed 不动）
+  const newProjectOpen = useStore((s) => s.newProjectOpen)
+  const rightCollapsed = useStore((s) => s.panelsCollapsed.right)
   // 详情面板钉住（分屏，TK-341）：打开了详情、钉住了、且中栏正在显示主入口 / 终端（设置、新建项目等覆盖页不分屏）
   const split = useStore((s) => s.detailPinned && s.detailRef !== null && s.currentSlug !== null && !s.settingsOpen && !s.newProjectOpen && !s.projectSettingsOpen)
   const themeStyle = useMemo(() => {
     const cur = projects.find((p) => p.slug === currentSlug)
     return cur ? ({ '--project-color': themeColorOf(cur, projects) } as React.CSSProperties) : undefined
   }, [projects, currentSlug])
+  // header 标题：新建项目页 / 没有打开项目时只显示「Flagship」（TK-494）
+  const titleProject = newProjectOpen ? undefined : projects.find((p) => p.slug === currentSlug)?.name
 
   return (
     <div className="app" data-restart-gate={gateKind} style={themeStyle}>
+      <TitleBar title={titleProject} scope={newProjectOpen || currentSlug === null ? 'app' : 'project'} />
       <LoadingScreen />
       <ErrorBanner />
       <RestartNotice />
-      <AppLocationBanner />
-      <SigningBanner />
       <RestartDialog />
       <DisableWorkerDialog />
       <DeleteProjectDialog />
+      <QuarantineDialog />
       <ArchiveDialog />
       <LoginPrompt />
       <StrayDialog />
-      <OverloadBanner />
       <ShortcutsDialog />
+      <WelcomeDialog />
       <SearchPalette />
       <NetworkConfirmDialog />
+      <ResourceConfirmDialog />
       <AgentConfirmDialog />
       {stopping ? (
         <div className="stopping-overlay" role="status">
@@ -129,7 +151,7 @@ export function App(): React.JSX.Element {
         </div>
       ) : null}
       <div className="layout">
-        <Sidebar />
+        {newProjectOpen ? null : <Sidebar />}
         <main className="center">
           {split ? (
             <div className="center-split" data-testid="center-split">
@@ -142,8 +164,9 @@ export function App(): React.JSX.Element {
             <Center />
           )}
         </main>
-        {settingsOpen ? null : (
-          <aside className="board-slot" data-testid="board-slot">
+        {settingsOpen || newProjectOpen ? null : (
+          <aside className={`board-slot${rightCollapsed ? ' collapsed' : ''}`} data-testid="board-slot">
+            {rightCollapsed ? <PanelEdgeHandle side="right" /> : null}
             <RightPanel />
             {split ? null : <DetailDrawer />}
           </aside>

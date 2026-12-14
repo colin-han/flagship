@@ -21,7 +21,7 @@
 - 真实模块：`startMcpServer`（端口 47899）、`EventLog`、`BoardStore`、`writeMcpConfig`、`renderPrompt` / `writePromptFiles`（triage）、`initialPromptFor`、`resolveLoginEnv` + `mergeLoginEnv` + `buildSessionEnv`、`cleanEnv`、`buildStartArgs`、`resolveClaudeBinary`、`createClaudeCli`。
 - 替身：`SessionManager` 只实现 `recordHello`（与真实实现相同的 clear/set 判定）；`resolve` 只认 `flagship-smoke` / `flagship-smoke-triage` + 随机 32 字节 token。
 - 为了模拟 Finder 启动，脚本进程以 `env -i HOME USER PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/zsh` 运行（无 LANG），PATH/LANG 只能来自 `resolveLoginEnv`。
-- cwd：`git worktree add -b smoke/triage <scratch>/smoke-wt main`（从 `/Users/kejinghan/projects/flagship`），继承主仓库信任，未改 `~/.claude.json`。
+- cwd：`git worktree add -b smoke/triage <scratch>/smoke-wt main`（从 `~/projects/demo`），继承主仓库信任，未改 `~/.claude.json`。
 - PTY：node-pty 直接 `claude attach <bgId>`（cwd = 会话 cwd，`cleanEnv(baseEnv)` + `TERM=xterm-256color`），等到 `\x1b[?2004h` 后按 INPUT 序列 `\x1b[200~…\x1b[201~\r` 写入；`@xterm/headless` 回放得到屏幕文本。
 
 ## 证据
@@ -31,7 +31,7 @@
 ```
 登录 shell：baseEnv PATH 含 volta: true 含 homebrew: true LANG: en_US.UTF-8
 sessionEnv 键：["PATH","LANG"]          # 无代理变量；无凭据代理警告
-claude binary：/Users/kejinghan/.local/bin/claude
+claude binary：~/.local/bin/claude
 启动参数（settings 已脱敏）：["--bg","-n","flagship-smoke-triage","--model","haiku","--permission-mode","bypassPermissions",
   "--mcp-config",".../project/mcp/flagship-smoke-triage.json","--append-system-prompt-file",".../project/prompts/triage.md",
   "--settings","<settings: env keys=23, crossSessionInbound=accept>","请先调用 session_hello 完成启动自检，然后待命。"]
@@ -59,7 +59,7 @@ settings env 共 23 键 = sessionEnv 2 键（PATH、LANG）+ claude-official 的
 /opt/homebrew/opt/postgresql@15/bin
 /opt/homebrew/bin
 /opt/homebrew/sbin
-/Users/kejinghan/.volta/bin
+~/.volta/bin
 ```
 
 - 只输出了 PATH，没有回显任何密钥。

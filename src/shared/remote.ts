@@ -23,6 +23,7 @@ export interface RemoteFormQuestion {
   options?: string[]
   recommended?: number[]
   allowOther?: boolean
+  optional?: boolean
 }
 
 export interface RemoteNeedsUser {

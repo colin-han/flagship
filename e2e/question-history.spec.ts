@@ -119,7 +119,12 @@ test('Esc 先收起修改记录（详情面板保持打开）；点讨论记录�
   await expect(notes).toHaveCount(2)
   await expect(notes.first()).toContainText('更新了主题：方案 A 改为方案 B')
   await window.screenshot({ path: screenshotPath('93-question-edit-note') })
-  await notes.first().locator('[data-testid="jump-to-diff"]').click()
+  // 系统提示行保持一行高：时间与「查看改动」不竖排（TK-483）
+  const note = notes.first()
+  await expect.poll(async () => (await note.boundingBox())?.height ?? 0).toBeLessThan(30)
+  await expect.poll(async () => (await note.locator('time').boundingBox())?.height ?? 0).toBeLessThan(20)
+  await expect.poll(async () => (await note.locator('[data-testid="jump-to-diff"]').boundingBox())?.height ?? 0).toBeLessThan(24)
+  await note.locator('[data-testid="jump-to-diff"]').click()
   await expect(window.locator('[data-testid="qh-rev-1"]')).toHaveAttribute('aria-current', 'true')
   await expect(window.locator('[data-testid="question-diff"] del')).toContainText(['A'])
   // 再按一次 Esc 收起记录，再按一次才关闭详情

@@ -145,7 +145,7 @@ function needsUserCard(project, d) {
       return h(
         'fieldset',
         { class: 'q' },
-        h('legend', null, `${qi + 1}. ${q.prompt}`, q.type === 'multi' ? h('span', { class: 'dim small' }, '（可多选）') : null),
+        h('legend', null, `${qi + 1}. ${q.prompt}`, q.type === 'multi' ? h('span', { class: 'dim small' }, '（可多选）') : null, q.optional ? h('span', { class: 'dim small' }, '（选填）') : null),
         (q.options ?? []).map((o, i) =>
           h(
             'label',

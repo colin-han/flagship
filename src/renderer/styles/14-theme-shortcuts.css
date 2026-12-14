@@ -1,0 +1,73 @@
+/* 项目主题色（TK-135）：--project-color 由 App 按当前项目设置到 .app 上；只做色条 / 边框 / 淡底色，不改文字色，亮暗主题下对比度不变 */
+.app { --project-color: var(--accent); }
+.sidebar { border-top: 4px solid var(--project-color); }
+.sidebar-project { background: color-mix(in srgb, var(--project-color) 22%, var(--bg-panel)); border-bottom: 2px solid var(--project-color); }
+.composer { border-top: 2px solid var(--project-color); }
+.composer textarea { border-color: var(--project-color); }
+.composer textarea:focus { border-color: var(--project-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--project-color) 35%, transparent); }
+/* 发送按钮（TK-172）：竖排——项目图标在上、「发送 ⌘↩」在下，居中；stretch 让它始终与输入框同高（输入框自动增高时跟着变高）。 */
+.composer .btn.primary { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; align-self: stretch; white-space: nowrap; padding: 6px 14px; }
+/* 发送按钮（TK-185）：跟随项目主题色——边框用主题色、底色用主题色与面板色混合，文字保持默认色（与上面各处同一原则，亮暗主题下对比度不变） */
+.composer .btn.primary { background: color-mix(in srgb, var(--project-color) 45%, var(--bg-panel)); border-color: var(--project-color); color: var(--text); }
+.composer .btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--project-color) 60%, var(--bg-panel)); border-color: var(--project-color); }
+.composer .send-label { display: inline-flex; align-items: baseline; gap: 4px; }
+.theme-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.theme-swatch { width: 24px; height: 24px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.theme-swatch.on { border-color: var(--text); }
+.theme-picker input[type='color'] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--border); background: none; cursor: pointer; }
+.event.moved { opacity: 0.55; }
+.event.moved .event-text { text-decoration: line-through; }
+.route-badge.moved-to, .route-badge.moved-from { background: var(--bg-active); color: var(--text-dim); }
+.move-to-project { display: inline-flex; gap: 4px; align-items: center; margin-left: 6px; }
+
+/* 回复主入口消息（TK-147） */
+.event { position: relative; }
+.reply-btn { font-size: 11px; background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--text-dim); cursor: pointer; padding: 0 6px; opacity: 0; transition: opacity 120ms ease; }
+.event:hover .reply-btn, .reply-btn:focus-visible { opacity: 1; }
+.reply-count { font-size: 11px; background: var(--bg-active); border: none; border-radius: 9px; color: var(--text-dim); cursor: pointer; padding: 0 7px; }
+.reply-quote { display: block; width: 100%; text-align: left; margin-bottom: 4px; padding: 2px 8px; border-left: 3px solid var(--project-color, var(--accent)); background: var(--bg-active); border-top: none; border-right: none; border-bottom: none; border-radius: 0 4px 4px 0; color: var(--text-dim); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-quote-actor { font-weight: 600; }
+.event.reply-highlight { animation: reply-flash 2s ease-out; }
+@keyframes reply-flash { 0%, 70% { background: color-mix(in srgb, var(--project-color, var(--accent)) 30%, transparent); } 100% { background: transparent; } }
+.reply-bar { width: 100%; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-left: 3px solid var(--project-color, var(--accent)); background: var(--bg-active); border-radius: 0 4px 4px 0; font-size: 12px; color: var(--text-dim); }
+.reply-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-bar-close { background: none; border: none; cursor: pointer; color: var(--text-dim); font-size: 14px; line-height: 1; }
+
+/* 用户消息按 Markdown 渲染（TK-150） */
+.ev-user .event-md { color: var(--green); }
+.event.moved .event-md { text-decoration: line-through; }
+.event-md .markdown > :first-child { margin-top: 0; }
+.event-md .markdown > :last-child { margin-bottom: 0; }
+.composer .send-hint { font-size: 13px; opacity: 0.85; }
+.drawer-reply .send-hint, .dform-actions .send-hint { font-size: 12px; opacity: 0.85; margin-left: 2px; }
+.event-md .markdown p { white-space: pre-wrap; }
+
+/* 快捷键提示（TK-154 / TK-175）：浮层，始终挂载，用 opacity 显隐——出现 / 消失都不占布局空间。
+   按下修饰键立即显示，200ms 淡入；隐藏时立即消失（base 无 transition，transition 只写在 .show 上）。
+   宿主（.row / .item / 按钮）需 position: relative；默认贴在宿主右侧垂直居中。 */
+.kbd-hint, .kbd-static { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-active); color: var(--text); font: 600 13px/18px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+.kbd-hint { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 5; opacity: 0; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+.kbd-hint.show { opacity: 1; transition: opacity 200ms ease-out; }
+.kbd-host { position: relative; display: inline-block; }
+.kbd-hint-switch { right: 28px; top: auto; bottom: 2px; transform: none; }
+.kbd-hint-above { right: 0; top: -12px; transform: none; }
+.row, .item, .sidebar-footer .btn { position: relative; }
+
+/* 快捷键列表弹层（TK-170） */
+.shortcuts-dialog { width: 560px; }
+.shortcut-group h4 { margin: 8px 0 4px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.shortcut-group dl { margin: 0; }
+.shortcut-row { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; }
+.shortcut-row dt { flex: none; width: 110px; }
+.shortcut-row dt .kbd-static { margin: 0; }
+.shortcut-row dd { margin: 0; }
+/* 快捷键列表两列（TK-364）：窗口宽度 ≥ 1200px 时弹层加宽、分两列；分组不跨列，高度仍受 .modal 的 80vh 限制（超出在弹层内滚动） */
+@media (min-width: 1200px) {
+  .shortcuts-dialog { width: min(1080px, calc(100vw - 48px)); }
+  .shortcut-columns { columns: 2; column-gap: 32px; }
+  .shortcut-group { break-inside: avoid; }
+}
+
+/* 确认框按钮上的快捷键标注（TK-177） */
+.btn-key { margin-left: 6px; opacity: 0.75; font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+

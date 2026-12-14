@@ -20,6 +20,8 @@ export class HibernateService {
   private readonly preWoken = new Map<string, Map<string, number>>()
   /** 各项目用户最近一次在主入口发消息的时间（TK-353）：发消息要重置空闲计时，避免预唤醒的 triage 一就绪就被休眠、消息丢失 */
   private readonly lastUserMessage = new Map<string, number>()
+  /** 各项目用户消息计数（TK-406）：清扫开始时记下，逐个休眠前比对——不依赖时钟，注入时钟的测试与真实运行同样有效 */
+  private readonly userMessageSeq = new Map<string, number>()
 
   private readonly h: HibernateServiceHost
 
@@ -30,6 +32,7 @@ export class HibernateService {
   /** 用户在主入口发了一条消息（TK-353）：记下时间并打断空闲计时（下一次检查从头计 idleMin）。 */
   noteUserMessage(slug: string, now: number = Date.now()): void {
     this.lastUserMessage.set(slug, now)
+    this.userMessageSeq.set(slug, (this.userMessageSeq.get(slug) ?? 0) + 1)
     this.hibernateIdleSince.delete(slug)
   }
 
@@ -53,6 +56,8 @@ export class HibernateService {
 
   private async hibernateIfIdle(ctx: ProjectContext, now: number): Promise<void> {
     const slug = ctx.cfg.slug
+    // 判定开始时的用户消息计数：后面有多次 await（读看板、逐个休眠），期间用户发了消息就要中止（TK-406）
+    const seq0 = this.userMessageSeq.get(slug) ?? 0
     if (!hibernateEnabled(ctx.cfg.autoHibernate)) {
       this.hibernateIdleSince.delete(slug)
       return
@@ -94,14 +99,30 @@ export class HibernateService {
     this.hibernateIdleSince.set(slug, since)
     if (now - since < idleMin * 60_000) return
     let n = 0
+    let aborted: string | undefined
     for (const s of all) {
       if (s.status !== 'idle') continue
-      if (await ctx.sessions.hibernate(s.role, '项目空闲自动休眠')) n++
+      // 每休眠一个会话前重新检查（TK-406）：检查与执行之间用户发了消息 / 有待投递注入 / 该会话已不空闲，就中止本轮
+      aborted = this.sweepAbortReason(ctx, s.role, seq0)
+      if (aborted) break
+      const last = this.lastUserMessage.get(slug)
+      const reason = `项目空闲自动休眠（检查于 ${new Date(now).toISOString()}，最近用户消息 ${last === undefined ? '无' : new Date(last).toISOString()}）`
+      if (await ctx.sessions.hibernate(s.role, reason)) n++
     }
     this.hibernateIdleSince.delete(slug)
     if (n > 0) {
-      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目空闲 ${idleMin} 分钟，已休眠 ${n} 个会话，有新消息时自动唤醒` })
+      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目空闲 ${idleMin} 分钟，已休眠 ${n} 个会话，有新消息时自动唤醒${aborted ? `（因${aborted}中止，其余会话保持运行）` : ''}` })
     }
+  }
+
+  /** 休眠某会话前的即时检查；返回中止原因（null = 可以休眠）。 */
+  private sweepAbortReason(ctx: ProjectContext, role: string, seq0: number): string | undefined {
+    const slug = ctx.cfg.slug
+    if ((this.userMessageSeq.get(slug) ?? 0) !== seq0) return '用户刚发了消息'
+    if (ctx.bridge.pending > 0 || [...ctx.injectors.values()].some((i) => i.pending > 0)) return '有待投递的消息'
+    const rt = ctx.sessions.list().find((r) => r.role === role)
+    if (!rt || rt.status !== 'idle') return `${role} 已不空闲`
+    return undefined
   }
 
   /**

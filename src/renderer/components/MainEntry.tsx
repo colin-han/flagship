@@ -1,11 +1,13 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
-import { Who, useMentionDisplay } from '../useNames'
+import { Who, useHumanize, useMentionDisplay } from '../useNames'
+import { OnboardingCard, useCardDismissed } from './OnboardingCard'
+import { START_EXAMPLES, showStartCard } from '../onboardingLogic'
 import { useTypingPing } from '../useTypingPing'
 import { isWorker } from '@shared/roles'
 import { quotaQueuedText } from '@shared/quota'
 import { createContext, Fragment, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigTarget, FlagshipEvent } from '@shared/types'
-import { questionComments } from '@shared/discussionQuestions'
+import { questionComments } from '@flagship/board-core'
 import { DiscussionForm } from './DiscussionForm'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 import { useStore } from '../store'
@@ -13,9 +15,9 @@ import { DISCUSSION_STATUS_LABEL, eventRefTarget, monitorRef } from './labels'
 import { Markdown } from './Markdown'
 import { useFocusRequest } from '../useFocusRequest'
 import { shouldCloseDrawerOnMainFocus } from '../drawerLogic'
-import { ReleaseBanner } from './ReleaseBanner'
-import { UpdateBanner } from './UpdateBanner'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
+import { deriveInputStatuses, responsesByInput, type InputStatus } from '@shared/inputStatus'
+import { arrangeConversations, DEFAULT_MAIN_ENTRY_VIEW } from '@shared/conversationGroups'
 import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { actorsOf, EMPTY_FILTER, filterEvents, highlightParts, isFilterActive, itemIndexOfSeq, limitToInclude, loadLastSeen, PAGE_SIZE, saveLastSeen, searchEvents, stepHit, unreadSince, windowItems, type TimelineFilter } from '../timelineView'
 import { TimelineToolbar } from './TimelineToolbar'
@@ -37,6 +39,7 @@ import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionOb
 import { AgentRequestCard, AgentRequestsCtx } from './AgentConfirmDialog'
 import { CrossProjectCard } from './CrossProjectCard'
 import { useAgentRequests } from '../useAgentRequests'
+import { AttentionBar } from './AttentionBar'
 import { applyMention, decorateMentions, fileCandidates, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -61,6 +64,40 @@ function formatTime(ts: string): string {
   const d = new Date(ts)
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString('zh-CN', { hour12: false })
 }
+
+/** 输入下方的处理状态行（D-96 M3）：已转交 / 处理中 / 已回复（点击滚动到回应）/ 已转成 D-n（点击打开详情）。 */
+function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element {
+  const slug = useStore((s) => s.currentSlug)
+  const openDetail = useStore((s) => s.openDetail)
+  const reply = useContext(ReplyCtx)
+  const who = shortTarget(status.target, slug)
+  const common = { 'data-testid': 'input-status', 'data-status': status.kind, title: `${who}：${STATUS_TITLE[status.kind]}` } as const
+  if (status.kind === 'replied') {
+    return (
+      <button type="button" className="input-status state-replied" {...common} onClick={() => reply.jumpTo(status.seq)}>
+        ✓ {who} 已回复 ↓
+      </button>
+    )
+  }
+  if (status.kind === 'created') {
+    const ref = status.ref
+    return (
+      <button type="button" className="input-status state-created" {...common} onClick={() => openDetail(ref)}>
+        ✓ 已转成 {ref}
+      </button>
+    )
+  }
+  return (
+    <div className={`input-status state-${status.kind}`} {...common}>
+      {status.kind === 'working' ? `⏳ ${who} 处理中…` : `→ ${who} · 已转交`}
+    </div>
+  )
+}
+
+/** agent 发给用户的消息：回复按钮显示为「追问」，发出后直达发送者（D-96 M4） */
+const AGENT_REPLY_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set<FlagshipEvent['kind']>(['message_to_user', 'post_to_user', 'question_to_user'])
+
+const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
 
 function RouteBadges({
   seq,
@@ -329,12 +366,13 @@ function MoveToProject({ seq }: { seq: number }): React.JSX.Element {
   )
 }
 
-function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number }): React.JSX.Element {
+function EventRow({ event, routes, pending, undelivered, level, movedTo, now, inputStatus, inConversation, followUp }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number; inputStatus?: InputStatus; inConversation?: boolean; /** 组内的追问输入（TK-482） */ followUp?: boolean }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const sessions = useStore((s) => s.sessions)
   const monitors = useStore((s) => s.monitors)
   const monitorNames = monitors.map((w) => w.name)
   const mentionDisplay = useMentionDisplay()
+  const humanize = useHumanize()
   const cls = kindClass(event.kind, level)
   const monitorAction = monitorEventAction(event, monitors)
   const reply = useContext(ReplyCtx)
@@ -344,7 +382,8 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
   const jumpIdx = useRef(0)
   // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), monitorNames) : null
-  const summary = event.text.split('\n')[0]
+  const sysText = humanize(event.text)
+  const summary = sysText.split('\n')[0]
   // 右键菜单（TK-301）：选中了文字时交给原生编辑菜单（拷贝 / 全选）；输入控件里交给原生菜单；其余弹消息菜单
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -363,8 +402,9 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
     setMenu({ x: e.clientX, y: e.clientY })
   }
   return (
-    <div id={`ev-${event.seq}`} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
-      {event.replyTo ? (
+    <div id={`ev-${event.seq}`} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${inConversation ? ' in-conversation' : ''}${followUp ? ' follow-up' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
+      {/* 分组模式下已并入原消息分组的追问：原消息就在附近，不再重复显示引用摘要（TK-484）；未并组的回复仍显示 */}
+      {event.replyTo && !followUp ? (
         <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
           <span className="reply-quote-actor">↩ <Who name={event.replyTo.actor} plain /></span> <span className="reply-quote-text">{event.replyTo.excerpt}</span>
         </button>
@@ -394,8 +434,8 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
             </button>
           ) : null}
           {isReplyable(event) && movedTo === undefined ? (
-            <button type="button" className="reply-btn" data-testid="reply-btn" title="回复这条消息" onClick={() => reply.onReply(event)}>
-              ↩ 回复
+            <button type="button" className="reply-btn" data-testid="reply-btn" title={AGENT_REPLY_KINDS.has(event.kind) ? '追问：直接发给这条消息的发送者，不再经过分诊' : '回复这条消息'} onClick={() => reply.onReply(event)}>
+              ↩ {AGENT_REPLY_KINDS.has(event.kind) ? '追问' : '回复'}
             </button>
           ) : null}
           {monitorAction ? (
@@ -415,6 +455,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
         </span>
       </div>
       {event.kind === 'user_input' && event.attachments && event.attachments.length > 0 ? <SentAttachments attachments={event.attachments} /> : null}
+      {event.kind === 'user_input' && movedTo === undefined && inputStatus ? <InputStatusLine status={inputStatus} /> : null}
       {event.kind === 'post_to_user' || event.kind === 'message_to_user' ? (
         <Markdown>{event.text}</Markdown>
       ) : event.kind === 'question_to_user' ? (
@@ -428,9 +469,9 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now }: 
           <Markdown>{decorateMentions(event.text, mentionDisplay)}</Markdown>
         </div>
       ) : event.kind === 'routed' ? (
-        <div className="event-text">{event.text}</div>
+        <div className="event-text">{sysText}</div>
       ) : (
-        <div className="event-text event-oneline" title={event.text}>
+        <div className="event-text event-oneline" title={sysText}>
           <Highlighted text={summary} query={search.query} />
         </div>
       )}
@@ -467,6 +508,9 @@ export function MainEntry(): React.JSX.Element {
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
   // 已关联到用户输入的 routed 事件不再单独显示，转发目标以角标形式显示在用户消息上。
   const routing = useMemo(() => buildRouting(events), [events])
+  const sessionList = useStore((s) => s.sessions)
+  const busyNames = useMemo(() => new Set(sessionList.filter((x) => x.status === 'busy').map((x) => x.name)), [sessionList])
+  const inputStatuses = useMemo(() => deriveInputStatuses(events, routing, busyNames), [events, routing, busyNames])
   const moved = useMemo(() => movedInputs(events), [events])
   const nowMs = useNow()
   const monitors = useStore((s) => s.monitors)
@@ -476,10 +520,13 @@ export function MainEntry(): React.JSX.Element {
   const [filter, setFilterState] = useState<TimelineFilter>(EMPTY_FILTER)
   const filtered = useMemo(() => filterEvents(shown, filter), [shown, filter])
   const actors = useMemo(() => actorsOf(shown), [shown])
-  const items = useMemo(() => groupTimeline([...filtered], (e) => pendingMonitor.has(e.seq)), [filtered, pendingMonitor])
+  // 主入口显示方式（D-99）：对话分组时，回应排到对应输入下方、整组按最后一条消息定位；时间线模式原样不动
+  const viewMode = useStore((s) => s.settings?.settings.mainEntryView) ?? DEFAULT_MAIN_ENTRY_VIEW
+  const arranged = useMemo(() => (viewMode === 'grouped' ? arrangeConversations(filtered, responsesByInput(events, routing)) : { ordered: filtered, grouped: new Set<number>(), followUps: new Set<number>() }), [viewMode, filtered, events, routing])
+  const items = useMemo(() => groupTimeline([...arranged.ordered], (e) => pendingMonitor.has(e.seq) || arranged.grouped.has(e.seq)), [arranged, pendingMonitor])
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
-  const hits = useMemo(() => searchEvents(filtered, deferredQuery), [filtered, deferredQuery])
+  const hits = useMemo(() => searchEvents(arranged.ordered, deferredQuery), [arranged, deferredQuery])
   const hitSet = useMemo(() => new Set(hits), [hits])
   const [hitIdx, setHitIdx] = useState(-1)
   // 分页：只渲染最后 limit 个条目，滚到顶再加载更早的（渲染量与事件总数无关）
@@ -621,6 +668,13 @@ export function MainEntry(): React.JSX.Element {
     setCaret(r.caret)
     setActiveIdx(0)
     restoreCaret(r.text, r.caret)
+  }
+  const [startDismissed, dismissStart] = useCardDismissed('start')
+  /** 示例输入：只填入输入框（光标放到末尾并聚焦），不发送（TK-453） */
+  const pickExample = (text: string): void => {
+    setDraft(text)
+    setCaret(text.length)
+    restoreCaret(text, text.length)
   }
   const [sending, setSending] = useState(false)
   const reply: DraftReply | undefined = mainDraft.reply
@@ -872,8 +926,6 @@ export function MainEntry(): React.JSX.Element {
     <AgentRequestsCtx.Provider value={agentRequests}>
     <ReplyCtx.Provider value={replyCtx}>
     <div className="main-entry">
-      <UpdateBanner />
-      <ReleaseBanner />
       <TimelineToolbar ref={searchRef} query={query} onQuery={changeQuery} hits={hits.length} current={hitIdx} onStep={stepSearch} filter={filter} onFilter={setFilter} actors={actors} />
       {unread ? (
         <div className="timeline-unread" data-testid="timeline-unread">
@@ -914,6 +966,11 @@ export function MainEntry(): React.JSX.Element {
             ))}
           </div>
         ) : null}
+        {showStartCard(boardLoaded, events, startDismissed) ? (
+          <OnboardingCard testid="onboarding-start" title="开始吧" examples={START_EXAMPLES} onPickExample={pickExample} onClose={dismissStart}>
+            在下面的输入框里用大白话描述你想做的事。triage 会把它交给 architect，architect 有不确定的地方，会在右侧「讨论」里向你提问，你回答后团队才会开工。
+          </OnboardingCard>
+        ) : null}
         {boardLoaded && events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
         {boardLoaded && events.length > 0 && items.length === 0 && isFilterActive(filter) ? <div className="empty-hint">没有符合过滤条件的事件。</div> : null}
         {hiddenBefore > 0 ? (
@@ -923,13 +980,14 @@ export function MainEntry(): React.JSX.Element {
         ) : null}
         {visible.map((item) =>
           item.type === 'event' ? (
-            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} />
+            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} inputStatus={inputStatuses.get(item.event.seq)} inConversation={arranged.grouped.has(item.event.seq)} followUp={arranged.followUps.has(item.event.seq)} />
           ) : (
             <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
           )
         )}
       </div>
       </SearchCtx.Provider>
+      <AttentionBar />
       <div className="composer">
         {reply ? (
           <div className="reply-bar" data-testid="reply-bar">

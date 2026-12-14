@@ -3,12 +3,13 @@ import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import type { AutoHibernate } from '../../shared/hibernate'
 import { USE_DEFAULT } from '../../shared/modelProfiles'
 import type { ProjectIcon } from '../../shared/projectIcon'
+import { normalizeMergeChecks, type MergeChecks } from '../../shared/mergeChecks'
 import type { ExtraPrompts, ProjectConfig, WorktreeSetup } from '../../shared/types'
 import type { AgentToolHandler } from './agentControlService'
 
 /**
  * `flagship_project_update`（TK-358）：本项目设置。名称 / 目标 / 发布分支 / 图标 / 主题色 / 附加提示词 /
- * 空闲休眠 / 引用的模型 Profile / Artifact 目录是 R1；含 `worktreeSetup`（会执行任意命令）整个请求升为 R2。
+ * 空闲休眠 / 引用的模型 Profile / Artifact 目录是 R1；含 `worktreeSetup` 或 `mergeChecks`（都会执行命令）整个请求升为 R2。
  * 写入复用界面入口 `updateProjectSettingsOnCtx`；null = 清除该设置。
  */
 
@@ -24,6 +25,7 @@ export interface ProjectUpdateInput {
   autoHibernate?: AutoHibernate | null
   modelProfile?: string | null
   worktreeSetup?: WorktreeSetup | null
+  mergeChecks?: MergeChecks | null
 }
 
 export type ProjectField = keyof ProjectUpdateInput
@@ -44,7 +46,8 @@ const FIELD_LABEL: Record<ProjectField, string> = {
   extraPrompts: '附加提示词',
   autoHibernate: '空闲休眠',
   modelProfile: '引用的模型 Profile',
-  worktreeSetup: 'worktree 初始化钩子'
+  worktreeSetup: 'worktree 初始化钩子',
+  mergeChecks: '合并前检查'
 }
 export const PROJECT_FIELDS = Object.keys(FIELD_LABEL) as ProjectField[]
 
@@ -84,13 +87,18 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
       if (typeof w.command !== 'string' || w.command.trim() === '') throw new Error('worktreeSetup.command 不能为空')
       return { command: w.command.trim(), ...(w.timeoutSec !== undefined ? { timeoutSec: w.timeoutSec } : {}) }
     }
+    case 'mergeChecks':
+      return normalizeMergeChecks(v) as unknown as JsonValue
     case 'icon':
     case 'autoHibernate':
       return v
   }
 }
 
-/** 生成改动（只含真正变化的字段）与级别：含 worktreeSetup 为 R2。参数不合法抛错，不进入确认。 */
+/** 会执行命令的字段：整个请求升为 R2，确认弹窗里标红。 */
+const COMMAND_FIELDS: readonly ProjectField[] = ['worktreeSetup', 'mergeChecks']
+
+/** 生成改动（只含真正变化的字段）与级别：含 worktreeSetup / mergeChecks 为 R2。参数不合法抛错，不进入确认。 */
 export function planProjectUpdate(deps: ProjectUpdateDeps, input: ProjectUpdateInput): { ops: AgentOp[]; level: AgentLevel } {
   const p = deps.project()
   const ops: AgentOp[] = []
@@ -100,10 +108,10 @@ export function planProjectUpdate(deps: ProjectUpdateDeps, input: ProjectUpdateI
     const after = normalized(f, raw as JsonValue, deps)
     const before = projectFieldValue(p, f)
     if (JSON.stringify(sortKeys(before)) === JSON.stringify(sortKeys(after))) continue
-    ops.push({ target: p.slug, targetLabel: `项目 ${p.name}`, field: f, fieldLabel: FIELD_LABEL[f], before, after, ...(f === 'worktreeSetup' ? { warn: true } : {}) })
+    ops.push({ target: p.slug, targetLabel: `项目 ${p.name}`, field: f, fieldLabel: FIELD_LABEL[f], before, after, ...(COMMAND_FIELDS.includes(f) ? { warn: true } : {}) })
   }
   if (ops.length === 0) throw new Error('没有任何改动（传入的值与当前值相同）')
-  return { ops, level: ops.some((o) => o.field === 'worktreeSetup') ? 'R2' : 'R1' }
+  return { ops, level: ops.some((o) => (COMMAND_FIELDS as readonly string[]).includes(o.field)) ? 'R2' : 'R1' }
 }
 
 function sortKeys(v: JsonValue): JsonValue {

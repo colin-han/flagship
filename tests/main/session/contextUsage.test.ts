@@ -106,7 +106,7 @@ describe('contextLimitFor / encodeProjectDir', () => {
   })
 
   it('transcript 目录名：cwd 中所有非字母数字字符换成 -（与真实目录一致）', () => {
-    expect(encodeProjectDir('/Users/kejinghan/projects/flagship')).toBe('-Users-kejinghan-projects-flagship')
+    expect(encodeProjectDir('/Users/demo/projects/demo')).toBe('-Users-demo-projects-demo')
     expect(encodeProjectDir('/Users/a/projects/flagship-worktrees/worker-1')).toBe('-Users-a-projects-flagship-worktrees-worker-1')
     expect(encodeProjectDir('/tmp/a.b_c d')).toBe('-tmp-a-b-c-d')
   })

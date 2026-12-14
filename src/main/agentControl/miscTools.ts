@@ -4,6 +4,7 @@ import type { AgentOp, JsonValue } from '../../shared/agentControl'
 import type { WorkerTier } from '../../shared/dispatchRules'
 import { defaultSlotOfRole } from '../../shared/workerIdentity'
 import type { ModelSlot } from '../../shared/modelProfiles'
+import { normalizeMergeChecks, type MergeChecks } from '../../shared/mergeChecks'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import type { AgentToolHandler } from './agentControlService'
 
@@ -76,6 +77,8 @@ export interface ProjectCreateInput {
   themeColor?: string
   modelProfile?: string
   worktreeSetup?: { command: string; timeoutSec?: number }
+  /** 合并前检查（TK-421）；缺省 = reviewer 回退读仓库 CLAUDE.md */
+  mergeChecks?: MergeChecks
   /** 缺省 = 默认会话组（triage / architect / 4 个 worker / reviewer / task-manager） */
   sessions?: SessionConfig[]
   /** 主工作分支不存在时从该分支创建 */
@@ -161,6 +164,7 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
   if (await deps.projectExists(input.slug)) throw new Error(`项目 ${input.slug} 已存在`)
   if (!input.repoPath.startsWith('/')) throw new Error('repoPath 必须是绝对路径')
   if (input.modelProfile !== undefined && input.modelProfile !== '@default' && !deps.hasProfile(input.modelProfile)) throw new Error(`未知的模型 Profile：${input.modelProfile}`)
+  const mergeChecks = normalizeMergeChecks(input.mergeChecks)
   const profile = input.modelProfile?.trim()
   const base = (input.sessions ?? deps.defaultSessions()).map((s) => ({ ...s }))
   if (!base.some((s) => s.role === 'architect')) throw new Error('sessions 里必须有 architect')
@@ -179,6 +183,7 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
     goal: input.goal,
     worktreeRoot: (input.worktreeRoot?.trim() || deps.defaultWorktreeRoot(input.slug)),
     ...(input.worktreeSetup ? { worktreeSetup: input.worktreeSetup } : {}),
+    ...(mergeChecks ? { mergeChecks } : {}),
     ...(profile ? { modelProfile: profile } : {}),
     sessions
   }
@@ -199,6 +204,7 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
   if (cfg.icon) ops.push(row('icon', '图标', cfg.icon as unknown as JsonValue))
   if (cfg.themeColor) ops.push(row('themeColor', '主题色', cfg.themeColor))
   if (cfg.worktreeSetup) ops.push(row('worktreeSetup', 'worktree 初始化钩子（会执行命令）', cfg.worktreeSetup as unknown as JsonValue, true))
+  if (cfg.mergeChecks) ops.push(row('mergeChecks', '合并前检查（会执行命令）', cfg.mergeChecks as unknown as JsonValue, true))
   return ops
 }
 

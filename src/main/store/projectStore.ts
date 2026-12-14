@@ -7,6 +7,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { AppPaths } from '../paths'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
+import { normalizeMergeChecks } from '../../shared/mergeChecks'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import { withLock, writeFileAtomic } from './atomicFile'
 import { backupBeforeMigration, migrateProjectRaw } from '../migrations/modelProviderRename'
@@ -173,6 +174,7 @@ export class ProjectStore {
     if (cfg.icon !== undefined && normalizeIcon(cfg.icon).warn) throw new Error('项目图标不合法：图标名或颜色不在图标库 / 预设中')
     validateWorktreeSetup(cfg.worktreeSetup)
     normalizeExtraPrompts(cfg.extraPrompts)
+    normalizeMergeChecks(cfg.mergeChecks)
     return writeFileAtomic(this.configFile(cfg.slug), `${JSON.stringify(cfg, null, 2)}\n`)
   }
 }

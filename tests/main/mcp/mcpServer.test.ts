@@ -11,9 +11,7 @@ import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/
 import type { ToolContext } from '../../../src/main/mcp/tools'
 import type { SessionManager } from '../../../src/main/session/sessionManager'
 import { BoardStore } from '../../../src/main/store/boardStore'
-import { assembleAnswer, entryFormKey, initialAnswers, parseForm, QUESTION_FORM_KEY } from '../../../src/shared/discussionForm'
-import { parseDiscussionBody } from '../../../src/shared/discussionLog'
-import { questionComments } from '../../../src/shared/discussionQuestions'
+import { assembleAnswer, entryFormKey, initialAnswers, parseDiscussionBody, parseForm, QUESTION_FORM_KEY, questionComments } from '@flagship/board-core'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { SchedulerService } from '../../../src/main/scheduler/schedulerService'
@@ -55,6 +53,8 @@ let moves: Array<[number, string]>
 let delivered: Array<{ role: string; key: string; text: string }>
 let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
+let deferred: Array<{ taskId: string; reason: string; detail?: string }>
+let stressCalls: unknown[][]
 let wakes: string[][]
 let renames: Array<[string, string]>
 let disables: string[]
@@ -97,13 +97,14 @@ beforeEach(async () => {
   monitors = new MonitorService({
     slug: 'p',
     store: new MonitorStore(dir),
-    runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
+    runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, label: 'M-1（t）', instructionsVersion: 1 }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
     events,
     foreignNames: async () => [],
     roles: () => project.sessions.map((x) => x.role),
     sessionName: (role) => `p-${role}`,
     createSession: async (role) => void monitorSessions.push(role),
-    removeSession: async (role) => void (monitorSessions = monitorSessions.filter((r) => r !== role))
+    removeSession: async (role) => void (monitorSessions = monitorSessions.filter((r) => r !== role)),
+    refreshPrompt: async () => undefined
   })
   schedulerFired = 0
   existingBranches.clear()
@@ -116,6 +117,8 @@ beforeEach(async () => {
   delivered = []
   triageNotices = []
   profileSets = []
+  deferred = []
+  stressCalls = []
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -135,6 +138,18 @@ beforeEach(async () => {
         memory,
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
+        deferMerge: (taskId, reason, detail) => void deferred.push({ taskId, reason, ...(detail ? { detail } : {}) }),
+        stress: {
+          start: async (actor) => {
+            stressCalls.push(['start', actor])
+            return '已开始压力段 #1'
+          },
+          finish: async (input, actor) => {
+            stressCalls.push(['finish', input, actor])
+            return '已记录'
+          },
+          status: async () => '没有正在跑的压力段'
+        },
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
         attachmentsDir: join(dir, 'attachments'),
@@ -357,6 +372,32 @@ describe('mcp server', () => {
     expect(await board.getTask('TK-1')).toMatchObject({ status: 'in_progress', assignee: 'p-ui-worker' })
     // 负责人本人也可以释放
     expect((await call(u, 'task_update', { id: 'TK-1', status: 'todo', note: '自己放一放' })).isError).toBeUndefined()
+  })
+
+  it('guide：不传 topic 列出 topic；读取按角色替换占位符；不存在报错并列出可用 topic；所有角色可调（TK-429）', async () => {
+    const tm = await connect('p-task-manager')
+    const w = await connect('p-worker')
+    const list = (await call(tm, 'guide', {})).content[0].text
+    expect(list).toContain('- README — ')
+    const text = (await call(w, 'guide', { topic: 'README' })).content[0].text
+    expect(text).toContain('# guide topic 写法')
+    expect(text).not.toContain('{{')
+    const bad = await call(w, 'guide', { topic: 'nope' })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('- README — ')
+  })
+
+  it('task_list(updatedSince)：只列出该时间之后有变化的任务；非法时间报错', async () => {
+    const tm = await connect('p-task-manager')
+    await call(tm, 'task_create', { title: '甲', body: 'b', priority: 'P1', level: 3 })
+    const touched = (await board.getTask('TK-1')).updatedAt
+    expect((await call(tm, 'task_list', { updatedSince: '2000-01-01T00:00:00Z' })).content[0].text).toContain('TK-1')
+    // 严格大于：恰好等于最近变化时间的不返回
+    expect((await call(tm, 'task_list', { updatedSince: touched })).content[0].text).toBe('（无任务）')
+    expect((await call(tm, 'task_list', { updatedSince: '2999-01-01T00:00:00Z' })).content[0].text).toBe('（无任务）')
+    const bad = await call(tm, 'task_list', { updatedSince: '昨天' })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toContain('updatedSince')
   })
 
   it('执行时段：只有 task-manager / architect 能设置与清除；task_get / task_list 显示；非法窗口报错（TK-103）', async () => {
@@ -593,6 +634,19 @@ describe('mcp server', () => {
     expect(bad.isError).toBe(true)
   })
 
+  it('questions 的 optional 被 schema 接受并存进表单数据；正文标（选填）（TK-404）', async () => {
+    const w = await connect('p-worker')
+    const qs = [
+      { id: 'q1', prompt: '选哪个？', type: 'single', options: ['A', 'B'] },
+      { id: 'q2', prompt: '补充？', type: 'text', optional: true }
+    ]
+    expect((await call(w, 'question_to_user', { title: 'Q', body: '请选择', questions: qs })).isError).toBeFalsy()
+    const d = await board.getDiscussion('D-1')
+    expect(d.body).toContain('（选填）')
+    const form = parseForm(parseDiscussionBody(d.body)?.entries[0]?.body ?? '')
+    expect(form?.map((q) => q.optional)).toEqual([undefined, true])
+  })
+
   it('images 附图：复制进项目附件目录并在正文末尾追加 markdown 图片；非法路径 / 类型 / 大小被拒绝（TK-225）', async () => {
     const w = await connect('p-worker')
     const png = join(dir, 'a.png')
@@ -637,6 +691,79 @@ describe('mcp server', () => {
     const tools = (await w.listTools()).tools
     expect(tools.find((t) => t.name === 'post_to_user')?.description).toContain('已废弃')
     expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['message_to_user', 'question_to_user']))
+  })
+
+  it('merge_defer（TK-422）：仅 reviewer；任务必须在 review；记录给 deferMerge 并追加进展', async () => {
+    const w = await connect('p-worker')
+    const t = await call(w, 'task_create', { title: '待合并', body: 'x', priority: 'P1' })
+    const id = /TK-\d+/.exec(t.content[0].text)?.[0] as string
+    await call(w, 'task_claim', { id })
+    const denied = await call(w, 'merge_defer', { taskId: id, reason: 'release_lock' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 reviewer')
+    const r = await connect('p-reviewer')
+    const notReview = await call(r, 'merge_defer', { taskId: id, reason: 'release_lock' })
+    expect(notReview.isError).toBe(true)
+    expect(notReview.content[0].text).toContain('不是待合并')
+    await call(w, 'merge_request', { taskId: id })
+    const ok = await call(r, 'merge_defer', { taskId: id, reason: 'dirty', detail: '有未提交改动' })
+    expect(ok.isError).toBeFalsy()
+    expect(deferred).toEqual([{ taskId: id, reason: 'dirty', detail: '有未提交改动' }])
+    expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
+  })
+
+  it('stress_run（TK-438）：仅 reviewer；start / finish / status 转给 stress；finish 必须给 passed', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'stress_run', { action: 'status' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 reviewer')
+    const r = await connect('p-reviewer')
+    expect((await call(r, 'stress_run', { action: 'status' })).content[0].text).toBe('没有正在跑的压力段')
+    expect((await call(r, 'stress_run', { action: 'start' })).content[0].text).toContain('#1')
+    const noPassed = await call(r, 'stress_run', { action: 'finish' })
+    expect(noPassed.isError).toBe(true)
+    expect(noPassed.content[0].text).toContain('必须给 passed')
+    await call(r, 'stress_run', { action: 'finish', passed: false, failedTests: ['smoke › 主窗口'], screenshots: ['/repo/test-results/a.png'] })
+    expect(stressCalls).toEqual([
+      ['start', 'p-reviewer'],
+      ['finish', { passed: false, failedTests: ['smoke › 主窗口'], screenshots: ['/repo/test-results/a.png'] }, 'p-reviewer']
+    ])
+  })
+
+  it('stressCheck（TK-438）：只有 architect / task-manager 能设置；task_get 显示', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'task_create', { title: '改界面', body: 'x', priority: 'P1', level: 3, stressCheck: true })
+    expect(denied.isError).toBe(true)
+    const a = await connect('p-architect')
+    const r = await call(a, 'task_create', { title: '改界面', body: 'x', priority: 'P1', level: 3, stressCheck: true })
+    expect(r.isError).toBeFalsy()
+    const id = /TK-\d+/.exec(r.content[0].text)?.[0] as string
+    expect((await board.getTask(id)).stressCheck).toBe(true)
+    const wu = await call(w, 'task_update', { id, stressCheck: false })
+    expect(wu.isError).toBe(true)
+    expect((await call(a, 'task_update', { id, stressCheck: false })).isError).toBeFalsy()
+    expect((await board.getTask(id)).stressCheck).toBeFalsy()
+  })
+
+  it('task_create selfAssign（D-79）：仅 architect；创建即 in_progress、负责人是 architect、返回分支名；其他角色报错', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'task_create', { title: '想自己做', body: 'x', priority: 'P1', selfAssign: true })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 architect 可以用 selfAssign')
+    const a = await connect('p-architect')
+    const r = await call(a, 'task_create', { title: '发布 v9', body: 'x', priority: 'P1', selfAssign: true })
+    expect(r.isError).toBeFalsy()
+    const id = /TK-\d+/.exec(r.content[0].text)?.[0] as string
+    expect(r.content[0].text).toMatch(/分支：task\/TK-\d+-/)
+    const t = await board.getTask(id)
+    expect(t).toMatchObject({ status: 'in_progress', assignee: 'p-architect', selfAssigned: true })
+    expect(t.confirmedAt).toBeDefined()
+    expect(t.branch).toMatch(/^task\/TK-\d+-/)
+    expect(t.dispatchedAt).toBeUndefined()
+    expect((await call(a, 'task_get', { id })).content[0].text).toContain('architect 自己执行')
+    // 释放回 todo 后不再保留标记，按普通任务处理
+    await call(a, 'task_update', { id, status: 'todo', note: '改交给 worker' })
+    expect((await board.getTask(id)).selfAssigned).toBeUndefined()
   })
 
   it('profile_set：新参数 modelProvider 正常；旧参数名 envProfile 仍生效并提示改名（TK-285）', async () => {
@@ -924,7 +1051,7 @@ describe('session_restart（TK-61）', () => {
 
     it('triage / reviewer / task-manager 不可用；settled 的讨论允许更新（D-73）', async () => {
       const arch = await connect('p-architect')
-      await call(arch, 'discussion_create', { title: '议题', body: '原问题', needsUser: false })
+      await call(arch, 'discussion_create', { title: '议题', body: '原问题\n\n## 结论\n先这样', needsUser: false })
       for (const who of ['p-triage', 'p-reviewer', 'p-task-manager']) {
         const r = await call(await connect(who), 'discussion_edit_question', { id: 'D-1', question: '改', reason: '原因' })
         expect(r.isError, who).toBe(true)
@@ -960,24 +1087,35 @@ describe('session_restart（TK-61）', () => {
       expect((await call(arch, 'discussion_create', { title: '坏', body: 'x', needsUser: true, questions: [{ id: 'a', prompt: 'p', type: 'single', options: ['only'] }] })).isError).toBe(true)
     })
 
-    it('discussion_get 标出每条提问评论的已回答 / 未回答与答案摘要；discussion_list 显示待回答题数；用户答完才变 answered', async () => {
+    it('discussion_get 标出每条提问评论的已回答 / 已被取代 / 未回答与答案摘要；discussion_list 显示待回答题数；用户答完才变 answered', async () => {
       const arch = await connect('p-architect')
       await call(arch, 'discussion_create', { title: '议题', body: '主题', needsUser: false, questions: qs })
-      await call(arch, 'discussion_reply', { id: 'D-1', body: '再问一组', questions: [{ id: 'a', prompt: '是否？', type: 'single', options: ['是', '否'] }] })
-      expect((await call(arch, 'discussion_list', {})).content[0].text).toContain('（待回答 3 题）')
-      // 用户先答第一条：第二条仍未回答 → 保持 needs-user
-      const first = initialAnswers(qs as never)
-      first['q2'] = { picked: [], text: '补充' }
-      await board.replyDiscussion('D-1', 'user', assembleAnswer(entryFormKey(0), qs as never, first, ''), undefined, { answerIfNeedsUser: true })
-      expect((await board.getDiscussion('D-1')).status).toBe('needs-user')
+      const next = [{ id: 'a', prompt: '是否？', type: 'single', options: ['是', '否'] }]
+      await call(arch, 'discussion_reply', { id: 'D-1', body: '再问一组', questions: next })
+      // 新提问取代旧提问（TK-407）：只剩第二条的 1 题待回答
+      expect((await call(arch, 'discussion_list', {})).content[0].text).toContain('（待回答 1 题）')
       const mid = (await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text
-      expect(mid).toContain('【提问评论 · 已回答 2 题：q1 A · q2 文字】')
+      expect(mid).toContain('【提问评论 · 已被后续提问取代】')
       expect(mid).toContain('【提问评论 · 未回答（1 题）】')
       expect(mid).toContain('待回答：1 题')
-      // 答完第二条 → answered
-      await board.replyDiscussion('D-1', 'user', assembleAnswer(entryFormKey(1), [{ id: 'a', prompt: '是否？', type: 'single', options: ['是', '否'] }], { a: { picked: [1], text: '' } }, ''), undefined, { answerIfNeedsUser: true })
+      expect((await board.getDiscussion('D-1')).status).toBe('needs-user')
+      // 用户填表单答完新提问 → answered；旧提问之后有了用户回复（答的是别的表单），标注由「被取代」变为「已回复」
+      await board.replyDiscussion('D-1', 'user', assembleAnswer(entryFormKey(1), next as never, { a: { picked: [1], text: '' } }, ''), undefined, { answerIfNeedsUser: true })
       expect((await board.getDiscussion('D-1')).status).toBe('answered')
-      expect((await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text).not.toContain('未回答')
+      const done = (await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text
+      expect(done).toContain('【提问评论 · 用户已文字回复，未填表单（请阅读其后的用户回复）】')
+      expect(done).toContain('【提问评论 · 已回答 1 题：a B】')
+      expect(done).not.toContain('未回答')
+    })
+
+    it('用户只文字回复：discussion_get 提示 agent 去读文字回复，状态变 answered（TK-407）', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '议题', body: '主题', needsUser: false, questions: qs })
+      await board.replyDiscussion('D-1', 'user', '我直接说：选甲', undefined, { answerIfNeedsUser: true })
+      expect((await board.getDiscussion('D-1')).status).toBe('answered')
+      const text = (await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text
+      expect(text).toContain('【提问评论 · 用户已文字回复，未填表单（请阅读其后的用户回复）】')
+      expect(text).not.toContain('待回答：')
     })
 
     it('agent 发带 questions 的回复且没选状态：自动 needs-user；无选择题的开放式提问由 agent 显式设 needs-user，用户回复后照旧 answered', async () => {
@@ -992,7 +1130,7 @@ describe('session_restart（TK-61）', () => {
     })
 
     it('旧讨论（主题里内嵌表单）仍然能作答，判定正确', async () => {
-      const { appendForm } = await import('../../../src/shared/discussionForm')
+      const { appendForm } = await import('@flagship/board-core')
       await board.createDiscussion({ title: '旧', body: appendForm('旧问题', qs as never), needsUser: true, createdBy: 'p-architect' })
       expect((await board.getDiscussion('D-1')).pendingQuestions).toBe(2)
       const a = initialAnswers(qs as never)
@@ -1011,7 +1149,7 @@ describe('session_restart（TK-61）', () => {
       expect(md.isError).toBeFalsy()
       expect(md.content[0].text).toContain('v2')
       // html（默认格式由 files 推断）
-      const html = await call(await connect('p-worker'), 'discussion_update_topic', { id: 'D-1', reason: '改 html', files: [{ path: 'index.html', content: '<title>页面</title><p>正文</p>' }, { path: 'a.css', content: 'p{}' }] })
+      const html = await call(await connect('p-worker'), 'discussion_update_topic', { id: 'D-1', reason: '改 html', files: [{ path: 'index.html', content: '<title>页面</title><p>正文</p><h2>结论</h2><p>按页面执行</p>' }, { path: 'a.css', content: 'p{}' }] })
       expect(html.isError).toBeFalsy()
       const d = await board.getDiscussion('D-1')
       expect(d.topicFormat).toBe('html')
@@ -1068,6 +1206,51 @@ describe('session_restart（TK-61）', () => {
       await board.updateTask('TK-1', 'x', { status: 'cancelled' })
       await call(tm, 'task_update', { id: 'TK-2', dependsOn: [] })
       expect((await call(w, 'task_claim', { id: 'TK-2' })).isError).toBeFalsy()
+    })
+  })
+
+  describe('讨论 ↔ 任务关联与结论区（D-95，TK-468）', () => {
+    it('task_create / task_update 的 discussions：校验存在、整体替换、空数组清除、记进展；task_get 与 discussion_get 互相列出', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '方案', body: '主题', needsUser: false })
+      await call(arch, 'discussion_create', { title: '细节', body: '主题', needsUser: false })
+      const bad = await call(arch, 'task_create', { title: 'X', body: 'b', priority: 'P1', discussions: ['D-9'] })
+      expect(bad.isError).toBe(true)
+      expect(bad.content[0].text).toContain('D-9 不存在')
+      expect((await call(arch, 'task_create', { title: 'X', body: 'b', priority: 'P1', discussions: ['方案'] })).content[0].text).toContain('格式应为 D-n')
+      const ok = await call(arch, 'task_create', { title: 'A', body: 'b', priority: 'P1', discussions: ['d-1', 'D-1'] })
+      expect(ok.content[0].text).toContain('关联讨论 D-1')
+      expect((await board.getTask('TK-1')).discussions).toEqual(['D-1'])
+      expect((await call(arch, 'task_get', { id: 'TK-1' })).content[0].text).toContain('关联讨论：D-1 [discussing] 方案')
+      expect((await call(arch, 'discussion_get', { id: 'D-1' })).content[0].text).toContain('关联任务：TK-1 [todo] A')
+      await call(arch, 'task_update', { id: 'TK-1', discussions: ['D-1', 'D-2'] })
+      let t = await board.getTask('TK-1')
+      expect(t.discussions).toEqual(['D-1', 'D-2'])
+      expect(t.body).toContain('关联讨论 D-1 → D-1, D-2')
+      expect((await call(arch, 'task_update', { id: 'TK-1', discussions: ['D-7'] })).isError).toBe(true)
+      await call(arch, 'task_update', { id: 'TK-1', discussions: [] })
+      t = await board.getTask('TK-1')
+      expect(t.discussions).toBeUndefined()
+      expect(t.body).toContain('关联讨论 D-1, D-2 → 无')
+      // 挂起等待的讨论自动算作关联
+      await call(arch, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { discussions: ['D-2'], reason: '等定论' } })
+      expect((await call(arch, 'discussion_get', { id: 'D-2' })).content[0].text).toContain('关联任务：TK-1 [blocked] A')
+    })
+
+    it('discussion_reply(settled)：主题没有非空的「## 结论」段时拒绝，写好后放行；已 settled 的讨论不受影响', async () => {
+      const arch = await connect('p-architect')
+      await call(arch, 'discussion_create', { title: '方案', body: '主题\n\n## 结论\n\n', needsUser: false })
+      const rej = await call(arch, 'discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })
+      expect(rej.isError).toBe(true)
+      expect(rej.content[0].text).toContain('discussion_update_topic')
+      expect((await board.getDiscussion('D-1')).status).toBe('discussing')
+      expect((await board.getDiscussion('D-1')).body).not.toContain('定论')
+      await call(arch, 'discussion_update_topic', { id: 'D-1', reason: '写结论', content: '主题\n\n## 结论\n采用方案 A' })
+      expect((await call(arch, 'discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })).isError).toBeFalsy()
+      expect((await board.getDiscussion('D-1')).status).toBe('settled')
+      // 历史上已 settled、没有结论段的讨论：再次以 settled 回复不受影响
+      await board.createDiscussion({ title: '旧', body: '旧主题', needsUser: false, createdBy: 'p-architect', status: 'settled' })
+      expect((await call(arch, 'discussion_reply', { id: 'D-2', body: '补一句', status: 'settled' })).isError).toBeFalsy()
     })
   })
 

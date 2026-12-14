@@ -3,15 +3,27 @@ import { randomBytes } from 'node:crypto'
 import { join, resolve, sep } from 'node:path'
 import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
 import type { OpenProjects } from '../../shared/ipc'
-import type { Attachment, FlagshipEvent, ReplyTo } from '../../shared/types'
-import { canComment, commentClosedReason } from '../../shared/comments'
+import type { Attachment, ConfigTarget, FlagshipEvent, ReplyTo } from '../../shared/types'
+import { canComment } from '@flagship/board-core'
+import { commentClosedReason } from '../../shared/comments'
 import { repoFileMessagePrefix } from '../../shared/discussionRepo'
+import { fileMessagePrefix, fileRefTitle, isBindableFile } from '../../shared/fileRefs'
+import { resolveProjectFile } from '../files/projectFiles'
 import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
 import { canMoveInput, inputMovedNotice, movedInputs } from '../../shared/moveInput'
 import { buildRouting, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
 import { UNDELIVERED_CHECK_MS, USER, APP_EVENT_ACTOR, errMsg } from './constants'
+import { attachmentSection } from '../../shared/attachments'
+import { APP_ACTOR } from '../../shared/actors'
+import { JEV_KEY_NAME } from '../../shared/jev'
+import { DEFAULT_JEV_CONFIDENCE, DEFAULT_TRIAGE_ROUTER, JEV_ROUTE_TIMEOUT_MS } from '../../shared/triageRouter'
+import { appendJevUsage, triageUsageFile } from '../cost/jevUsage'
+import { createJevClient, explicitKind, JEV_MODEL, type JevFetch } from '../project/jevRouter'
+import { buildAgentEntries } from '../project/agents'
+import { cleanControl } from '../project/triageBridge'
+import { routeWithJev } from '../project/jevTriage'
 
 /** 限额休眠 triage 时，只重新入队这段时间内发出的未转发输入（更早的由「未送达」告警与手动重发处理）。 */
 export const REQUEUE_WINDOW_MS = 30 * 60_000
@@ -19,7 +31,22 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** UserInputService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment'>
+/**
+ * 追问直达的收件人（D-96 M4）：带引用、被回复消息的发送者是本项目里 triage 以外的会话，
+ * 且输入没有别的 @ 指名、Monitor / scheduler 配置对象或 skill（`/名字`）时返回它；否则 undefined（照常分诊）。
+ */
+export function replyDirectRecipient(
+  ctx: Pick<ProjectContext, 'sessionNames' | 'triageName'>,
+  text: string,
+  o: { replyTo?: ReplyTo; mentions: readonly string[]; configTargets: readonly ConfigTarget[] }
+): string | undefined {
+  if (!o.replyTo || o.configTargets.length > 0 || text.trimStart().startsWith('/')) return undefined
+  const to = replyRecipient(o.replyTo.actor, ctx.sessionNames)
+  if (to === undefined || to === ctx.triageName) return undefined
+  return o.mentions.length === 1 && o.mentions[0] === to ? to : undefined
+}
+
+export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment' | 'settingsOps'>
 
 /** 用户输入：发送 / 移动与转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
@@ -27,6 +54,8 @@ export class UserInputService {
   undeliveredTimer: ReturnType<typeof setInterval> | undefined
 
   private readonly h: UserInputServiceHost
+  /** 各项目最近一次 Jev 路由的 promise（串行，保持输入顺序） */
+  private readonly jevChain = new Map<string, Promise<void>>()
 
   constructor(h: UserInputServiceHost) {
     this.h = h
@@ -65,8 +94,88 @@ export class UserInputService {
       ...(checked.length > 0 ? { attachments: checked } : {})
     })
     for (const m of mentions) this.h.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
-    ctx.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, checked, configTargets)
+    this.deliverInput(ctx, text, event.seq, { replyTo, mentions, attachments: checked, configTargets })
     return event.seq
+  }
+
+  /**
+   * 把一条主入口用户输入交出去（TK-467）：默认写进 triage 会话由它分诊（Haiku 模式，原路径不变）；
+   * 全局设置选了 Jev 且有 key，并且输入不带明确标记（@ 会话 / Monitor / scheduler、回复、skill 等）时，先问 Jev 选收件人——
+   * 置信度够就由 app 直接投递并记 routed 事件，不够 / 出错 / 超时回落给 triage。同一项目的 Jev 路由串行，保持输入顺序。
+   */
+  private deliverInput(ctx: ProjectContext, text: string, seq: number, o: { replyTo?: ReplyTo; mentions: readonly string[]; attachments: readonly Attachment[]; configTargets: readonly ConfigTarget[] }): void {
+    const viaTriage = (): void => ctx.bridge.userInput(withReplyPrefix(text, o.replyTo), seq, o.mentions, o.attachments, o.configTargets)
+    // 追问直达（D-96 M4）：回复 agent 的消息且没有别的 @ / 配置对象 / skill 时，直接投递给被回复消息的发送者，Haiku / Jev 两种模式都不再分诊
+    const direct = replyDirectRecipient(ctx, text, o)
+    if (direct !== undefined) return this.deliverDirect(ctx, direct, text, seq, o.attachments, o.replyTo, '回复直达')
+    const settings = this.h.deps.settings
+    const key = this.h.settingsOps.readSecrets()[JEV_KEY_NAME]
+    if ((settings.triageRouter ?? DEFAULT_TRIAGE_ROUTER) !== 'jev' || !key) return viaTriage()
+    if (explicitKind({ text, mentions: [...o.mentions], configTargets: [...o.configTargets], ...(o.replyTo ? { replyTo: { seq: o.replyTo.seq } } : {}) })) return viaTriage()
+    const prev = this.jevChain.get(ctx.cfg.slug) ?? Promise.resolve()
+    const next = prev.then(() => this.routeViaJev(ctx, text, seq, o.attachments, key, viaTriage)).catch((e: unknown) => {
+      console.error('[Jev 路由] 处理失败，回落 triage：', errMsg(e))
+      viaTriage()
+    })
+    this.jevChain.set(ctx.cfg.slug, next)
+  }
+
+  /** app 直接把输入投递给某会话（不经 triage）：唤醒、排队注入，并记一条 routed 事件（时间线上显示「→ 收件人」）。 */
+  private deliverDirect(ctx: ProjectContext, name: string, text: string, seq: number, attachments: readonly Attachment[], replyTo: ReplyTo | undefined, summary: string): void {
+    this.h.wakeSession(ctx, name)
+    this.h.injectorFor(ctx, name).enqueueOnce(`input:${seq}`, `[input #${seq}]\n${withReplyPrefix(`用户消息：${cleanControl(text)}${attachmentSection(attachments)}`, replyTo)}`)
+    ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: `→ ${name}: ${summary}`, inputSeq: seq }).catch((e: unknown) => console.error('[直达投递] 写入 routed 事件失败：', errMsg(e)))
+  }
+
+  private async routeViaJev(ctx: ProjectContext, text: string, seq: number, attachments: readonly Attachment[], key: string, viaTriage: () => void): Promise<void> {
+    const note = (reason: string): void => {
+      viaTriage()
+      ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `Jev 路由回落 triage（输入 #${seq}）：${reason}` }).catch((e: unknown) => console.error('[Jev 路由] 写入回落事件失败：', errMsg(e)))
+    }
+    const roster = buildAgentEntries(ctx.cfg, ctx.sessionNames, [], [])
+      .filter((e) => e.role === 'architect' || e.role === 'task-manager')
+      .map((e) => ({ name: e.name, duty: e.duty }))
+    if (roster.length === 0) return note('没有可选的收件人会话')
+    const events = await ctx.events.list()
+    const routes = buildRouting(events).routes
+    const recent = events
+      .filter((e) => e.kind === 'user_input' && e.seq < seq)
+      .slice(-3)
+      .map((e) => ({ text: e.text, recipients: (routes.get(e.seq) ?? []).map((r) => r.target).filter((t) => t !== '') }))
+    const board = (await ctx.board.listTasks()).filter((t) => !['merged', 'released', 'done', 'cancelled'].includes(t.status)).map((t) => ({ id: t.id, title: t.title }))
+    const fetchFn: JevFetch = this.h.deps.jevFetch ?? ((url, init) => fetch(url, init))
+    const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+    const settings = this.h.deps.settings
+    const outcome = await routeWithJev(
+      {
+        router: createJevClient({ fetch: fetchFn, apiKey: () => key, sleep, maxRetries: 0 }),
+        threshold: settings.jevConfidence ?? DEFAULT_JEV_CONFIDENCE,
+        timeoutMs: JEV_ROUTE_TIMEOUT_MS,
+        onUsage: (u, o) =>
+          appendJevUsage(triageUsageFile(this.h.deps.paths.projectDir(ctx.cfg.slug)), {
+            t: new Date().toISOString(),
+            slug: ctx.cfg.slug,
+            purpose: 'triage',
+            model: JEV_MODEL,
+            inputTokens: u.inputTokens,
+            costUsd: u.costUsd ?? 0,
+            result: o.kind,
+            ...(o.kind === 'fallback' ? { reason: o.reason } : {}),
+            inputSeq: seq
+          }),
+        schedule: this.h.deps.jevSchedule ?? ((fn, ms) => {
+          const t = setTimeout(fn, ms)
+          return () => clearTimeout(t)
+        })
+      },
+      { text },
+      { roster, recent, board }
+    )
+    if (outcome.kind === 'fallback') return note(outcome.reason)
+    const name = outcome.recipient
+    this.h.wakeSession(ctx, name)
+    this.h.injectorFor(ctx, name).enqueueOnce(`input:${seq}`, `[input #${seq}]\n用户消息：${cleanControl(text)}${attachmentSection(attachments)}`)
+    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: `→ ${name}: 由 Jev 路由，confidence ${outcome.confidence.toFixed(2)}`, inputSeq: seq })
   }
 
   /**
@@ -155,6 +264,39 @@ export class UserInputService {
       ctx.bridge.userInput(`${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, [architect], checked, [])
     }
     return ids
+  }
+
+  /**
+   * 文件预览下的输入（TK-488）：
+   * - md / html 文件 → 走 @ 文件的现有路径（已绑定讨论则追加回复；否则新建并绑定该文件的讨论）；
+   * - 其他类型的文件（不能绑定）→ 新建普通讨论：主题引用文件路径（带行号），用户的话是第一条留言，订阅者为 architect，并把消息交给 architect。
+   * 返回讨论号。
+   */
+  async sendToFilePreview(windowId: WindowId, path: string, line: number | undefined, text: string, attachments: Attachment[] = []): Promise<string> {
+    const ctx = this.h.requireBound(windowId)
+    const file = await resolveProjectFile(ctx.cfg.repoPath, path)
+    if (!file) throw new Error(`文件不存在或不在项目目录内：${path}`)
+    if (isBindableFile(file.path)) return ((await this.sendToFiles(windowId, [file.path], text, attachments))[0]) as string
+    const checked = this.checkAttachments(ctx, attachments)
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法处理文件讨论')
+    const ref = fileRefTitle(line === undefined ? { path: file.path } : { path: file.path, line })
+    const firstLine = text.split('\n')[0]?.trim() ?? ''
+    const title = firstLine !== '' && firstLine.length <= 40 ? firstLine : `关于 ${file.path.split('/').pop()}`
+    const body = text + attachmentMarkdown(checked)
+    const d = await ctx.board.createDiscussion({
+      title,
+      body: `用户在预览文件 \`${ref}\`（项目集成目录）时发起的讨论。该文件不是 md / html，不能绑定到讨论，需要时请直接读取集成目录里的文件。`,
+      needsUser: false,
+      createdBy: USER,
+      subscribers: [architect],
+      entries: [{ at: new Date().toISOString(), author: USER, body }]
+    })
+    this.h.hibernate.noteUserMessage(ctx.cfg.slug)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+    this.h.wakeSession(ctx, architect)
+    ctx.bridge.userInput(`${fileMessagePrefix(d.id, ref)}\n${text}`, event.seq, [architect], checked, [])
+    return d.id
   }
 
   /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */

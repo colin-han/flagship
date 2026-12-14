@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { RefText } from './RefText'
 import type { Scheduler } from '@shared/types'
 import type { TaskLevel } from '@shared/dispatchRules'
+import { isAppActor } from '@shared/actors'
 import { splitSchedulerBody, type SchedulerUpdateInput } from '@shared/scheduler'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useStore } from '../store'
@@ -11,9 +13,8 @@ import { formatNotBefore } from '../taskDisplay'
 import { useNow } from '../useNow'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 
-const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const person = (name: string): string => (name === APP_ACTOR ? '系统' : name)
+const person = (name: string): string => (isAppActor(name) ? '系统' : name)
 
 const SCHEDULER_TABS: DrawerTab[] = [
   { id: 'overview', label: '概览' },
@@ -433,7 +434,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
                           {e.kind === 'catchup' ? <span className="sch-res catchup">补跑</span> : null}
                         </td>
                         <td>
-                          {e.result === 'created' && e.taskId ? <TaskLink id={e.taskId} /> : e.reason}
+                          {e.result === 'created' && e.taskId ? <TaskLink id={e.taskId} /> : e.reason === undefined ? null : <RefText text={e.reason} />}
                           {e.kind === 'manual' ? <span className="sch-dim"> · {RUN_KIND_LABEL.manual}{e.actor ? `（${person(e.actor)}）` : ''}</span> : null}
                         </td>
                       </tr>

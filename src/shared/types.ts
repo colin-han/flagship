@@ -1,11 +1,12 @@
 import type { ProjectIcon } from './projectIcon'
-import type { TopicSource } from './discussionRepo'
+import type { BoardTask, Priority } from '@flagship/board-core'
 import type { ModelPrice } from './cost'
 import type { AutoHibernate } from './hibernate'
 import type { Misroute } from './misroute'
 import type { TaskLevel, WorkerTier } from './dispatchRules'
 import type { ModelProfiles, ModelSlot } from './modelProfiles'
 import type { SmartProfiles } from './smartProfiles'
+import type { MergeChecks } from './mergeChecks'
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -44,6 +45,19 @@ export interface WorktreeSetup {
   timeoutSec?: number
 }
 export type ExtraPrompts = { common?: string; worker?: string } & Record<string, string | undefined>
+/** 项目设置的修改（界面 / agent 工具共用）：只传要改的字段，null = 清除该设置。 */
+export interface ProjectSettingsPatch {
+  name?: string
+  goal?: string
+  releaseBranch?: string | null
+  icon?: ProjectIcon | null
+  themeColor?: string | null
+  worktreeSetup?: WorktreeSetup | null
+  mergeChecks?: MergeChecks | null
+  extraPrompts?: ExtraPrompts | null
+  autoHibernate?: AutoHibernate | null
+  modelProfile?: string | null
+}
 export interface ProjectConfig {
   slug: string
   name: string
@@ -59,6 +73,8 @@ export interface ProjectConfig {
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
   worktreeSetup?: WorktreeSetup
+  /** 合并前检查（D-81 / TK-421）：命令列表 + 分档，渲染进 reviewer / worker 提示词；缺省 = 回退读仓库 CLAUDE.md */
+  mergeChecks?: MergeChecks
   /** 项目级附加提示词（markdown）：common 给所有会话，worker 给所有 worker，其余键按角色名 */
   extraPrompts?: ExtraPrompts
   /** 项目空闲自动休眠（TK-133）；缺省开启、10 分钟 */
@@ -71,6 +87,8 @@ export interface ProjectConfig {
   artifactDir?: string
   /** 下一个 worker 编号（D-56，TK-290）：只增不减，删除 worker 后不复用；存在即表示已完成编号迁移 */
   nextWorkerId?: number
+  /** 建项目助手（D-96 / TK-472）的临时会话名：项目由助手创建时记录，供成本归属（TK-475）把助手会话的费用计入本项目 */
+  setupAssistantSession?: string
   sessions: SessionConfig[]
 }
 /** 自定义 Model Provider（settings.json）：set 只放非敏感值；token 类变量只登记键名（secretKeys），值读自加密密钥库（safeStorage）。 */
@@ -85,72 +103,8 @@ export interface ModelProvider {
   clear: string[]
 }
 
-/** needs-user 等待回答 / answered 已回答（用户回复后自动进入，待 agent 确认）/ discussing 讨论中 / settled 已定论 */
-export type DiscussionStatus = 'needs-user' | 'answered' | 'discussing' | 'settled'
-export interface Discussion {
-  id: string
-  title: string
-  status: DiscussionStatus
-  createdBy: string
-  subscribers: string[]
-  linkedDocs: string[]
-  /** 被 Pin（TK-91）：不进入已归档组，置顶显示；只能由用户通过界面修改 */
-  pinned?: boolean
-  /** 主题（原问题陈述）当前版本号（TK-131）：没有该字段 = v1（从未被修改）；每次 discussion_update_topic（或别名 discussion_edit_question）加 1，旧版本存入 history */
-  questionVersion?: number
-  /** 主题格式（D-73）：缺省 = md；html 时主题放在 `discussions/D-n/topic/`，`body` 的主题位置是自动生成的纯文本摘要 */
-  topicFormat?: 'md' | 'html'
-  /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
-  pendingQuestions?: number
-  /** 绑定的仓库文件（D-74）：相对仓库根目录；没有这个字段 = 不入库的普通讨论 */
-  repoPath?: string
-  /** 当前主题是未入库的草稿（D-74）：定论时由 app 写进文件并提交一次 */
-  repoDraft?: boolean
-  /** 草稿开始时文件的版本（git blob 哈希；带资源的 html 为文件夹内容的哈希）；文件当时不存在为空串。定论时用它判断文件有没有被别人改过 */
-  repoBase?: string
-  /** app 最近一次看到的文件版本（同上；文件不存在为空串） */
-  repoSeen?: string
-  /** 上次定论因文件被别人改过而失败时文件的版本：agent 合并后再次更新主题时，repoBase 改为它 */
-  repoConflict?: string
-  /** 当前主题版本的来源（D-74）：来自仓库某次提交 / agent 草稿 / 已入库 */
-  topicSource?: TopicSource
-  createdAt: string
-  updatedAt: string
-  body: string // 问题陈述 + "## 讨论记录" 及其下全部条目
-}
-export type TaskStatus =
-  | 'todo'
-  | 'in_progress'
-  | 'review'
-  | 'rejected'
-  | 'blocked' // 挂起（TK-159）：等前置任务 / 待拍板的讨论 / 某件事；不派单、不可认领
-  | 'merged'
-  | 'released'
-  | 'done'
-  | 'cancelled'
-/** 阶段（Roadmap，P-n）状态：planned 未来 / active 进行中（同一时间最多一个）/ done 已完成 / archived 已归档 */
-export type PhaseStatus = 'planned' | 'active' | 'done' | 'archived'
-export interface Phase {
-  id: string
-  title: string
-  status: PhaseStatus
-  /** 排序（小的在前） */
-  order: number
-  /** 目标日期（可选，YYYY-MM-DD） */
-  targetDate?: string
-  startedAt?: string
-  doneAt?: string
-  /** 完成后自动进入下一阶段（TK-233）：阶段任务全部结束时由 architect 核对退出标准，达标即切换，否则仍询问用户；缺省 false */
-  autoAdvance?: boolean
-  /** 完成检测已通知过用户的时间（ISO）：避免重复提示 */
-  completionNotifiedAt?: string
-  /** 阶段小结（markdown，阶段完成后由 architect 写） */
-  summary?: string
-  createdAt: string
-  updatedAt: string
-  /** 阶段目标与退出标准（markdown，文件正文） */
-  goal: string
-}
+// 讨论 / 任务 / 阶段的通用类型来自看板核心包（D-108 M0）；Task 在 BoardTask 之上加 Flagship 专属字段
+export type { Discussion, DiscussionStatus, Phase, PhaseStatus, Priority, TaskComment, TaskStatus } from '@flagship/board-core'
 export type RejectionReason = 'conflict' | 'checks_failed' | 'other'
 export interface Rejection {
   reason: RejectionReason
@@ -160,40 +114,22 @@ export interface Rejection {
   /** 失败命令的输出尾部（reason=checks_failed） */
   checkOutput?: string
 }
-export type Priority = 'P0' | 'P1' | 'P2'
-/** 任务留言（TK-130）。author 为 `user` 或会话名；replyTo 为被回复的留言序号（回复即视为该条已处理）。 */
-export interface TaskComment {
-  n: number
-  /** ISO 时间 */
-  at: string
-  author: string
-  body: string
-  replyTo?: number
-  /** 用户留言的投递状态文案，如"已送达 flagship-worker-2" / "待认领后送达" */
-  delivery?: string
+/** reviewer 正在合并（TK-434）或跑压力段（TK-438，kind=stress，taskIds = 覆盖的任务） */
+export interface MergingInfo {
+  kind?: 'merge' | 'stress'
+  taskId?: string
+  taskIds?: string[]
+  minutes: number
 }
 
-export interface Task {
-  id: string
-  title: string
-  status: TaskStatus
-  priority: Priority
-  createdBy: string
-  assignee?: string
-  /** 难度级别（D-40）：1 最难、5 最简单；存量任务读取时由 complexity / clarity 换算，都没填按 3 */
-  level?: TaskLevel
+export interface Task extends BoardTask {
   /** app 派单的时间（ISO）；worker 用 task_claim 确认后写 confirmedAt，2 分钟内没确认 / 没动静则收回 */
   dispatchedAt?: string
   confirmedAt?: string
-  /** 上一位负责人与释放时间：被释放 / 收回的任务优先派回原负责人，等待 15 分钟（D-32） */
-  lastAssignee?: string
-  unassignedAt?: string
+  /** architect 自己执行（D-79，task_create selfAssign）：创建即 in_progress、负责人是 architect，不进派单；任务一旦被释放 / 挂起 / 收回（回到 todo）标记即清除，按普通任务处理 */
+  selfAssigned?: boolean
   branch?: string
   conflicts?: string[]
-  /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
-  blockedOn?: { discussions?: string[]; reason?: string; /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */ noted?: string[] }
-  /** 曾进入过 review（提交过合并请求）：此后不能直接标为 done */
-  reviewed?: boolean
   /** 最近一次合并被打回的结构化原因 */
   lastRejection?: Rejection
   /** 连续被打回的次数（合并成功后清零）：连续多次才用警示色 */
@@ -208,23 +144,30 @@ export interface Task {
   mergeUnknown?: boolean
   /** 已进入发布分支的时间（ISO；merged → released 时写入） */
   releasedAt?: string
-  /** 留言（TK-130）：用户与负责人 / architect 等的对话，与进展记录分开；存在元数据里，不混进正文 */
-  comments?: TaskComment[]
-  /** 暂停（释放）原因：进行中的任务被退回 todo 时记录，恢复认领时清除（TK-88） */
-  pausedReason?: string
-  /** 所属阶段（Roadmap，P-n）：属于 planned 阶段的任务不派单、不可认领（P0 例外）；不指定 = "随时"通道，照常调度 */
-  phase?: string
-  /** 任务进入 merged / done 时的 active 阶段（只用于阶段小结统计，不影响调度） */
-  doneDuringPhase?: string
-  /** 依赖的任务号（TK-127）：全部 merged / released / done 才算满足；有依赖的任务只能由 task-manager 派给指定执行者后认领 */
-  dependsOn?: string[]
-  /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
-  notBefore?: string
   /** 执行时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
   schedule?: TaskSchedule
-  createdAt: string
-  updatedAt: string
-  body: string
+  /** 需要压力段（D-89 / TK-438）：只有 architect / task-manager 能设；合并后进入「待跑压力段」 */
+  stressCheck?: boolean
+  /** 待跑压力段（TK-438）：标记了 stressCheck 的任务合并后由 app 写入，压力段补跑（通过或失败）后清除 */
+  stressPending?: StressPendingInfo
+  /** 压力段修复任务（TK-438）：压力段失败时 app 自动建；未完成期间这些用例算「已知失败」，且禁止发布 / 阶段完成 */
+  stressFix?: StressFixInfo
+  /** 资源声明（TK-492，docs/requirements/resources.md）：不写 = 本机计算资源的共享访问；改成独占需要用户批准 */
+  resources?: import('./resources').TaskResourceClaim[]
+}
+/** 待跑压力段（TK-438）：合并提交与进入清单的时间 */
+export interface StressPendingInfo {
+  /** 合并进主工作分支的提交（可能缺省） */
+  commit?: string
+  /** ISO */
+  at: string
+}
+/** 压力段修复任务的标记（TK-438）：失败用例与出问题的那次压力段 */
+export interface StressFixInfo {
+  /** 第几次压力段（时间线里的「压力段 #n」） */
+  run: number
+  /** 这个任务负责修的失败用例（已知失败） */
+  failedTests: string[]
 }
 /** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
 /** 被 @ 的配置对象：Monitor 或 scheduler 的名字（TK-149） */
@@ -311,6 +254,8 @@ export type EventKind =
   | 'task_stall_escalated'
   | 'merge_requested'
   | 'merge_result'
+  /** 压力段（D-89 / TK-438）：开始 / 结束（覆盖的任务、结果、耗时） */
+  | 'stress_check'
   | 'session_started'
   | 'session_status'
   | 'session_env_mismatch'
@@ -320,6 +265,8 @@ export type EventKind =
   | 'agent_request'
   /** agent 操控（TK-356）：请求的结果（允许并执行 / 拒绝 / 作废 / 失败） */
   | 'agent_result'
+  /** 资源锁（TK-492）：app 中断了会话的当前一轮（等同按 Esc，不结束进程），ref = 会话名 */
+  | 'session_interrupted'
 /** 用户消息的图片附件：n 是消息内的编号（文本中的 `[Image #n]`），path 是 app 保存的绝对路径。 */
 export interface Attachment {
   n: number
@@ -340,7 +287,7 @@ export interface FlagshipEvent {
   actor: string
   kind: EventKind
   ref?: string
-  /** routed 事件：被转发的那条 user_input 的 seq（输入 id） */
+  /** routed 事件：被转发的那条 user_input 的 seq（输入 id）；message_to_user / question_to_user / discussion_created / task_created：回应的是哪条用户输入（D-96 M3） */
   inputSeq?: number
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
@@ -434,7 +381,7 @@ export interface SessionRuntime {
   /** 会话进程（claude 后台会话）的 pid；巡检据此扫描它的子孙进程 */
   pid?: number
   /** reviewer 的集成目录正在合并（存在 MERGE_HEAD）：任务号与已进行的分钟数；中性信息，不报错 */
-  merging?: { taskId?: string; minutes: number }
+  merging?: MergingInfo
   /** 会话下运行时间超过阈值的命令（巡检）：左栏显示 ⏱，可终止 */
   longRunning?: LongRunningCmd[]
   /** 疑似卡住：busy 很久且终端长时间没有输出（巡检判定），值为已无输出的分钟数；显示为错误状态，不触发自动重启 */
@@ -509,6 +456,8 @@ export interface WatchdogThresholds {
   taskReviewMergedMin: number
   /** 讨论处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个讨论只提醒一次） */
   discussionAnsweredMin: number
+  /** 讨论停在 needs-user（等用户回答）超过多少分钟，提醒 architect 决定催问还是关闭（每个讨论只提醒一次，TK-469；默认 7 天） */
+  discussionNeedsUserMin: number
   /** reviewer 的合并进行超过多少分钟才提示"合并长时间未完成"（进行中的合并本身是中性信息） */
   mergeStaleMin: number
   /** 会话的子孙进程运行超过多少分钟，在左栏显示为长时间运行的命令 */
@@ -552,6 +501,12 @@ export interface AppSettings {
   dispatch?: { maxConcurrent?: number }
   /** 运行模式（TK-365，全局）：决定各档位 worker 可接的任务级别；缺省 = default（H 1–2、M 2–4、L 4–5）；poor = 省成本，efficiency = 效率 */
   runMode?: 'default' | 'poor' | 'efficiency'
+  /** triage 路由（TK-467，全局）：haiku = triage 会话分诊（缺省，现状）；jev = 先由 Jev 选收件人，低置信 / 出错 / 超时回落给 triage 会话。选 jev 后用户输入原文与看板任务标题会发给第三方服务 TypeSafe */
+  triageRouter?: 'haiku' | 'jev'
+  /** 主入口显示方式（D-99，全局）：timeline = 按时间线（缺省）；grouped = 对话分组（回应紧跟在对应输入下，有新回应时整组移到底部） */
+  mainEntryView?: 'timeline' | 'grouped'
+  /** Jev 直接投递的置信度阈值（0.5–1，缺省 0.8）；低于它回落给 triage 会话 */
+  jevConfidence?: number
   /** 项目归档压缩包目录（D-69，绝对路径）；缺省 = `<数据目录>/archives/` */
   archiveDir?: string
   /** 成本统计价目覆盖（TK-72）：模型 id → 每百万 token 美元单价；覆盖内置价目表 */

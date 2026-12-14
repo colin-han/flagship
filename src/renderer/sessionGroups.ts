@@ -1,10 +1,15 @@
 import type { SessionRuntime } from '@shared/types'
 import { roleGroup, type RoleGroup } from '@shared/roles'
 import { isAbnormalSession } from './attention'
+import { glossaryHint } from '@shared/glossary'
 import { NEW_WORKER_REF } from './components/labels'
 
 export const GROUP_ORDER: readonly RoleGroup[] = ['worker', 'infra']
-export const GROUP_LABEL: Record<RoleGroup, string> = { worker: 'Worker', infra: 'Infra' }
+export const GROUP_LABEL: Record<RoleGroup, string> = { worker: '团队', infra: 'Infra' }
+/** 组头副标题（折叠后也看得出里面有谁）；团队组不需要。 */
+export const GROUP_SUBTITLE: Partial<Record<RoleGroup, string>> = { infra: '分诊 · 合并 · 看板管理' }
+/** 组头悬停提示（来自术语表）。 */
+export const GROUP_HINT: Record<RoleGroup, string> = { worker: glossaryHint('team'), infra: glossaryHint('infra') }
 
 /** 默认折叠状态：infra 平时不用看，默认折叠。 */
 export const DEFAULT_COLLAPSED: Record<RoleGroup, boolean> = { worker: false, infra: true }

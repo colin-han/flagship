@@ -32,6 +32,8 @@ describe('decideHotUpdate：能否热更新', () => {
   })
   it('改了 src/main：完整安装', () => {
     expect(decideHotUpdate({ files: ['src/main/index.ts'], newPackageJson: pkg() })).toEqual({ hot: false, reason: '含 src/main 改动' })
+    // workspace 包（D-108）：界面也依赖它，改了就走完整安装，原因写明是哪个包
+    expect(decideHotUpdate({ files: ['src/renderer/a.ts', 'packages/board-core/src/blocked.ts'], newPackageJson: pkg() })).toEqual({ hot: false, reason: '含 packages/board-core 改动' })
     expect(decideHotUpdate({ files: ['src/main/a.ts', 'src/preload/index.ts', 'docs/x.md', 'scripts/a.sh', 'tests/a.ts'] }).hot).toBe(false)
   })
   it('原因最多列 3 个区域', () => {

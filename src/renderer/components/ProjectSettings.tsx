@@ -6,7 +6,10 @@ import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
 import { THEME_COLORS, themeColorOf } from '@shared/projectTheme'
 import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, type ProjectSettingsSection } from '../projectSettingsLogic'
+import { PROJECT_SETTINGS_ENTRY_KEY, SETTINGS_PAGE_KEY, gotoSettingsPage } from '../settingsLayout'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
+import { MergeChecksEditor } from './MergeChecksEditor'
+import { sameMergeChecks } from '../mergeChecksLogic'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import { defaultProfileOptionText, errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
@@ -17,13 +20,24 @@ export function ProjectSettings(): React.JSX.Element | null {
   const [form, setForm] = useState<ProjectSettingsForm | null>(() => (project ? settingsFormOf(project) : null))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [section, setSection] = useState<ProjectSettingsSection>('basic')
+  const [section, setSection] = useState<ProjectSettingsSection>(() => {
+    // 从全局设置的模型页跳来时直接落在「模型」页（读取后清除）
+    try {
+      const entry = window.sessionStorage.getItem(PROJECT_SETTINGS_ENTRY_KEY)
+      window.sessionStorage.removeItem(PROJECT_SETTINGS_ENTRY_KEY)
+      return entry === 'model' ? 'model' : 'basic'
+    } catch {
+      return 'basic'
+    }
+  })
   const [tab, setTab] = useState('common')
   const [preview, setPreview] = useState(false)
   const [restartRoles, setRestartRoles] = useState<string[]>([])
   const sessionAction = useStore((s) => s.sessionAction)
+  const openQuarantineDialog = useStore((s) => s.openQuarantineDialog)
   const allProjects = useStore((s) => s.projects)
   const closeProject = useStore((s) => s.closeProject)
+  const openSettings = useStore((s) => s.openSettings)
   const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   const modelProfiles = useStore((s) => s.settings?.settings.modelProfiles)
@@ -49,8 +63,10 @@ export function ProjectSettings(): React.JSX.Element | null {
     try {
       const next = await window.flagship.updateProjectSettings(change)
       setForm(settingsFormOf(next))
-      // 附加提示词变化：受影响的会话需重启才会读到新提示词
-      const roles = new Set(changedExtraKeys(project.extraPrompts, next.extraPrompts).flatMap((k) => rolesAffectedBy(k, next.sessions)))
+      // 附加提示词 / 合并检查变化：受影响的会话需重启才会读到新提示词（合并检查写进 reviewer 与 worker 的提示词）
+      const keys = changedExtraKeys(project.extraPrompts, next.extraPrompts)
+      if (!sameMergeChecks(project.mergeChecks, next.mergeChecks)) keys.push('worker', 'reviewer')
+      const roles = new Set(keys.flatMap((k) => rolesAffectedBy(k, next.sessions)))
       setRestartRoles([...roles])
     } catch (err) {
       setError(errMsg(err))
@@ -64,6 +80,23 @@ export function ProjectSettings(): React.JSX.Element | null {
     setForm(settingsFormOf(project))
     setError(null)
   }
+  const restartHint =
+    restartRoles.length > 0 ? (
+      <div className="hint" role="status">
+        提示词已更新，需重启对应会话后生效：<span className="mono">{restartRoles.join('、')}</span>{' '}
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            const roles = restartRoles
+            setRestartRoles([])
+            for (const r of roles) void sessionAction(r, 'restart')
+          }}
+        >
+          重启这些会话
+        </button>
+      </div>
+    ) : null
   const contentTabs = extraTabsWithContent(form.extra)
   const tabs = [{ key: 'common', label: '通用' }, { key: 'worker', label: 'worker' }, ...project.sessions.map((s) => ({ key: s.role, label: s.role }))]
 
@@ -99,6 +132,13 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <span>项目目标（Markdown，写入各会话提示词）</span>
                 <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={saving} />
               </label>
+              <div className="field project-main-branch">
+                <span className="field-head">主工作分支</span>
+                <span className="mono project-main-branch-value" data-testid="project-main-branch">
+                  {project.mainBranch}
+                </span>
+                <Hint short="建项目时确定，之后不能修改；团队的改动最终合并进这个分支。" />
+              </div>
               <label>
                 <span>发布分支（留空 = 与主工作分支相同）</span>
                 <ReleaseBranchSelect repoPath={project.repoPath} value={form.releaseBranch} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={saving} />
@@ -110,6 +150,24 @@ export function ProjectSettings(): React.JSX.Element | null {
           {section === 'model' ? (
             <section className="settings-section" aria-label="模型">
               <h3>模型</h3>
+              <div className="settings-model-note" data-testid="project-models-note">
+                <span>这里选本项目用哪个 Profile；Profile 与 Provider 本身（含密钥）在全局设置的「模型」页管理，只用官方 Claude 登录时无需配置。</span>
+                <button
+                  type="button"
+                  className="btn small"
+                  data-testid="goto-global-models"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.setItem(SETTINGS_PAGE_KEY, gotoSettingsPage('models', 'profile'))
+                    } catch {
+                      /* 存储不可用：回到全局设置的默认页 */
+                    }
+                    openSettings()
+                  }}
+                >
+                  去全局设置的模型页 →
+                </button>
+              </div>
               <label>
                 <span>模型 Profile（不使用 = 各会话按自身配置）</span>
                 <select value={form.modelProfile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={saving} data-testid="project-model-profile">
@@ -190,22 +248,7 @@ export function ProjectSettings(): React.JSX.Element | null {
                   placeholder="markdown；例如：开任务分支用 scripts/create-branch.sh <分支> --base <主工作分支>"
                 />
               )}
-              {restartRoles.length > 0 ? (
-                <div className="hint" role="status">
-                  附加提示词已保存，需重启对应会话后生效：<span className="mono">{restartRoles.join('、')}</span>{' '}
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => {
-                      const roles = restartRoles
-                      setRestartRoles([])
-                      for (const r of roles) void sessionAction(r, 'restart')
-                    }}
-                  >
-                    重启这些会话
-                  </button>
-                </div>
-              ) : null}
+              {restartHint}
             </section>
           ) : null}
 
@@ -228,6 +271,29 @@ export function ProjectSettings(): React.JSX.Element | null {
                 }
                 more="脚本环境变量：FLAGSHIP_PROJECT、FLAGSHIP_ROLE、FLAGSHIP_WORKTREE、FLAGSHIP_MAIN_BRANCH、FLAGSHIP_REPO，另有 CI=1、BOOTSTRAP_NO_LIVE=1。"
               />
+            </section>
+          ) : null}
+
+          {section === 'merge' ? (
+            <section className="settings-section" aria-label="合并检查">
+              <h3>合并前检查</h3>
+              <Hint
+                short={
+                  <>
+                    reviewer 合并前在集成目录按这里的命令检查，任一失败即打回；worker 提交合并前也会先跑一遍。<strong>全部留空</strong> = 不声明，reviewer 改读仓库 CLAUDE.md 的「合并前必须通过的检查」。
+                  </>
+                }
+                more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启 reviewer 与 worker 会话生效。"
+              />
+              <MergeChecksEditor value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} />
+              {restartHint}
+              <h3>集成目录隔离区</h3>
+              <Hint short="集成目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
+              <div className="row actions">
+                <button type="button" className="btn" data-testid="open-quarantine" onClick={() => openQuarantineDialog()}>
+                  隔离区…
+                </button>
+              </div>
             </section>
           ) : null}
 

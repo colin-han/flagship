@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type { MonitorBatch, MonitorStatus, MonitorRunState } from '../../shared/monitor'
 import type { ScriptProc, ScriptSpawnRequest } from './scriptProc'
 
@@ -26,9 +25,10 @@ export interface MonitorThrottle {
 }
 
 export interface MonitorRuntimeConfig extends MonitorThrottle {
-  /** 处理要求全文 */
-  instructions: string
-  instructionsPath: string
+  /** 对外标识 `M-n（显示名）`，批次头的前缀 */
+  label: string
+  /** 处理要求版本号 v<n>（处理要求全文已并入 Monitor 的系统提示词，批次头只写版本号，D-82 q4） */
+  instructionsVersion: number
 }
 
 export interface MonitorRunnerDeps {
@@ -66,15 +66,12 @@ interface Run {
   firstLineAt?: number
   lastBatchAt?: number
   batchNo: number
-  /** 上次注入时附带的处理要求哈希 */
-  sentInstructions?: string
   recent: Batch[]
   stderr: string[]
   /** 最近一次读到的 maxBatchLines（逐行裁剪缓冲用，避免每行读配置） */
   maxLines: number
 }
 
-const hash = (t: string): string => createHash('sha256').update(t).digest('hex')
 const pad = (n: number): string => String(n).padStart(2, '0')
 const clock = (ms: number): string => {
   const d = new Date(ms)
@@ -271,15 +268,12 @@ export class MonitorRunner {
     const from = run.buf[0]?.ts ?? this.now()
     const to = run.buf[run.buf.length - 1]?.ts ?? this.now()
     const n = ++run.batchNo
-    const h = hash(cfg.instructions)
-    const instr = run.sentInstructions === h ? `处理要求：见 ${cfg.instructionsPath}（自上次注入后无变化）` : `处理要求（新版全文，来自 ${cfg.instructionsPath}）：\n${cfg.instructions.trim()}`
-    const head = `[flagship-watch ${name}] 批次 #${n} ${clock(from)}–${clock(to)}（${keep.length} 行${omitted > 0 ? `，省略更早的 ${omitted} 行` : ''}）`
-    const text = `${head}\n${instr}\n输出：\n\`\`\`\n${keep.map((b) => b.line).join('\n')}\n\`\`\``
+    const head = `[${cfg.label}] 批次 #${n} ${clock(from)}–${clock(to)}（${keep.length} 行${omitted > 0 ? `，省略更早的 ${omitted} 行` : ''}）`
+    const text = `${head}\n处理要求 v${cfg.instructionsVersion}\n输出：\n\`\`\`\n${keep.map((b) => b.line).join('\n')}\n\`\`\``
     run.buf = []
     run.omitted = 0
     run.firstLineAt = undefined
     run.lastBatchAt = this.now()
-    run.sentInstructions = h
     run.recent.push({ n, at: run.lastBatchAt, from, to, lines: keep.length, omitted, text })
     if (run.recent.length > RECENT_BATCHES) run.recent.shift()
     this.deps.inject(name, text)

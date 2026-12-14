@@ -4,15 +4,18 @@ import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '.
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
-import { applyFixes, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
+import { applyFixes, checkSetupRepo, checkSetupTrust, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import { resolveProfile } from '../session/modelProvider'
-import { preflightProviders } from '../../shared/modelProfiles'
+import { preflightProviders, USE_DEFAULT } from '../../shared/modelProfiles'
 import type { PreflightItem, PreflightProviderProbe } from '../../shared/projectPreflight'
 import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
-import { defaultWorktreeRoot, validateSlug } from '../store/projectStore'
+import type { ProjectSeed } from '../../shared/setupDraft'
+import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
+import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
+import type { SetupCreateOptions } from '../mcp/setupTools'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
@@ -21,12 +24,13 @@ import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
 import { APP_VERSION } from '../../shared/version'
-import { sessionLabel } from '../../shared/workerIdentity'
+import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
+import { notifyMergeEvent } from '../project/mergeNotice'
 import { formatBytes, type ArchiveInfo, type ArchivePhase, type ArchivePreview, type ArchiveResult, type UnarchiveResult } from '../../shared/projectArchive'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -90,11 +94,67 @@ export class ProjectLifecycleService {
     return defaultWorktreeRoot(slug, this.h.deps.paths.isDev)
   }
 
+  /**
+   * 用建项目助手的草案创建项目（TK-478）：界面「创建项目」按钮与助手的 setup_create 都走这里。
+   * 名称 / 主工作分支 / 目标 / 标识来自草案，其余用新建项目的默认值（默认会话、默认 worktree 目录、默认模型 Profile），
+   * 然后走与手动表单相同的 createProject（整体校验、失败回滚、启动团队、结束助手）。
+   */
+  async createFromSetup(windowId: WindowId, setupId: string, opts: SetupCreateOptions = {}): Promise<CreateProjectResult> {
+    let cfg: ProjectConfig
+    try {
+      const { draft, repoPath } = this.h.setupAssistants.seedFor(windowId, setupId)
+      const slug = setupSlugOf(draft.settings.name, repoPath, draft.settings.slug)
+      validateSlug(slug)
+      const patchError = this.setupPatchError({ modelProfile: draft.settings.modelProfile ?? '' })
+      if (patchError) throw new Error(patchError)
+      const settings = this.h.deps.settings
+      const profiles = [...Object.keys(settings.modelProfiles ?? {}), ...Object.keys(settings.smartProfiles ?? {})]
+      const modelProfile = profileChoiceOf(draft.settings.modelProfile ?? '', profiles, settings.defaultModelProfile)
+      if (modelProfile === '') throw new Error('还没有模型 Profile：请先在设置页的「模型」页创建')
+      const worktreeRoot = draft.settings.worktreeRoot?.trim() || this.defaultWorktreeRoot(slug)
+      cfg = setupProjectConfig(draft, { repoPath, slug, worktreeRoot, modelProfile }, defaultSessions())
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+    return this.createProject(windowId, cfg, { setupAssistantId: setupId, ...(opts.createMainBranchFrom ? { createMainBranchFrom: opts.createMainBranchFrom } : {}) })
+  }
+
+  /** 建项目助手设置的全局校验（需要读设置，纯函数校验在 applyDraftOp 里）：模型 Profile 必须存在；返回错误原因，通过为 null。 */
+  setupPatchError(patch: { modelProfile?: string }): string | null {
+    const chosen = patch.modelProfile?.trim() ?? ''
+    if (chosen === '' || chosen === USE_DEFAULT) return null
+    const settings = this.h.deps.settings
+    const names = [...Object.keys(settings.modelProfiles ?? {}), ...Object.keys(settings.smartProfiles ?? {})]
+    return names.includes(chosen) ? null : `模型 Profile「${chosen}」不存在。可选：${names.length > 0 ? names.join('、') : '（还没有，请先在设置页的「模型」页创建）'}；传空串使用默认 Profile`
+  }
+
+  /** 助手换仓库目录前的校验（TK-481）：与新建项目预检同一套事实与措辞（是 git 仓库而非 worktree、有提交、已被信任；已被别的项目使用只作提示）。 */
+  setupRepoCheck(repoPath: string): Promise<{ errors: string[]; warnings: string[] }> {
+    const deps = this.preflightDeps(repoPath, undefined)
+    return checkSetupRepo(repoPath, { usedBy: deps.usedBy, ...(deps.trust ? { trust: deps.trust } : {}) })
+  }
+
+  /** 助手的信任检查（TK-490）：与预检的「仓库已被 Claude Code 信任」同一判断；读不到（不是 git 仓库等）按已信任处理，交给仓库校验去报。 */
+  async setupRepoTrust(repoPath: string): Promise<{ trusted: boolean; detail?: string }> {
+    const deps = this.preflightDeps(repoPath, undefined)
+    return (await checkSetupTrust(repoPath, { usedBy: deps.usedBy, ...(deps.trust ? { trust: deps.trust } : {}) })) ?? { trusted: true }
+  }
+
   /** 失败以结构化结果返回（Electron IPC 会丢掉 Error 的自定义字段，界面需要 code 判断是否询问创建分支）。 */
   /** windowId 缺省（agent 操控创建，TK-358）：不占用任何窗口，项目激活后在后台运行，用户从项目列表 / 总览打开 */
   createProject(windowId: WindowId | undefined, cfg: ProjectConfig, opts?: CreateProjectOptions): Promise<CreateProjectResult> {
     return this.h.windowState.serial(async (): Promise<CreateProjectResult> => {
+      // 建项目助手（TK-472）：取走预览草案作为首批内容，助手会话名记进项目配置（成本归属 TK-475）
+      const setupId = opts?.setupAssistantId
       try {
+        let seed: ProjectSeed | undefined
+        if (setupId !== undefined) {
+          if (windowId === undefined) throw new Error('建项目助手只能从窗口里创建项目')
+          const s = this.h.setupAssistants.seedFor(windowId, setupId)
+          if (s.repoPath !== cfg.repoPath) throw new Error('仓库与建项目助手所用的不一致')
+          seed = s.seed
+          cfg = { ...cfg, setupAssistantSession: s.sessionName }
+        }
         validateSlug(cfg.slug)
         if (this.h.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
         // 上下文里的配置必须已带 worker 编号与显示名（createProject 里也会补，这里先补一遍保证 ctx.cfg 与落盘一致）
@@ -122,7 +182,8 @@ export class ProjectLifecycleService {
               }
             }
           })
-        }, opts)
+        }, { ...(opts?.createMainBranchFrom ? { createMainBranchFrom: opts.createMainBranchFrom } : {}), ...(seed ? { seed } : {}) })
+        if (setupId !== undefined && windowId !== undefined) this.h.setupAssistants.created(windowId, setupId)
         for (const s of cfg.sessions) void this.h.settingsOps.recordCustomModel(s.model) // TK-217
         return { ok: true }
       } catch (e) {
@@ -413,6 +474,9 @@ export class ProjectLifecycleService {
         if (ctx.activated) ctx.repoDocs.start()
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
+    ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
+    // 压力段（TK-438）：同步发布拦截标记；有待跑项且 reviewer 空闲时通知它补跑
+    void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)
@@ -421,11 +485,8 @@ export class ProjectLifecycleService {
       if (e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.taskCycle.checkDispatch()
       // 被禁用的 worker 手上任务离开 in_progress / rejected 后立即下线（TK-215）
       if (e.kind === 'merge_requested' || e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.workers.enforceDisabled(ctx).catch((err: unknown) => console.error('[禁用] 落实失败：', errMsg(err)))
-      // 合并请求：reviewer 休眠则先唤醒（worker 随后的 SendMessage 才能送达）
-      if (e.kind === 'merge_requested') {
-        const reviewer = ctx.sessionNames.reviewer
-        if (reviewer) this.h.wakeSession(ctx, reviewer)
-      }
+      // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
+      if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
       if (e.kind === 'task_updated' && this.h.staleLogin.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {
         ctx.stale.tick().catch((err: unknown) => console.error('[自动重启] 任务边界检查失败：', errMsg(err)))
@@ -463,6 +524,33 @@ export class ProjectLifecycleService {
     })
   }
 
+  /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */
+  private async notifyMerge(ctx: ProjectContext, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {
+    try {
+      await notifyMergeEvent(
+        {
+          getTask: (id) => ctx.board.getTask(id),
+          label: (name) => labelOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames),
+          reviewerName: () => ctx.sessionNames.reviewer,
+          deliver: (name, key, text) => {
+            this.h.wakeSession(ctx, name)
+            this.h.injectorFor(ctx, name).enqueueOnce(key, text)
+          },
+          resourceBusy: () => this.h.resources.service.busyText(),
+          deferForResource: async (id, reason) => {
+            ctx.mergeDefer.defer(id, 'resource', reason)
+            await ctx.board.updateTask(id, APP_EVENT_ACTOR, { note: `合并暂缓：${reason}，资源回到共享后自动通知 reviewer 继续` })
+          }
+        },
+        kind,
+        taskId,
+        seq
+      )
+    } catch (e) {
+      console.error(`[合并通知] ${taskId} 通知失败：`, errMsg(e))
+    }
+  }
+
   /** 停止轮询、断开 PTY、摘掉监听；上下文本身保留以继续服务 MCP（不停止 claude 后台会话）。 */
   deactivate(ctx: ProjectContext): void {
     if (!ctx.activated) return
@@ -475,6 +563,7 @@ export class ProjectLifecycleService {
     ctx.pushListener = undefined
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
+    ctx.mergeDefer.stop()
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
   }
 

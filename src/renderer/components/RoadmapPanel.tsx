@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import type { Phase } from '@shared/types'
-import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@shared/phases'
+import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@flagship/board-core'
+import { stressGate, stressGateText } from '@shared/stress'
 import { useStore } from '../store'
 import { completionPrompt, phaseActions, progressPercent, reorderPatches, roadmapExchanges, roadmapTargetLabel, startDisabledReason } from '../phaseLogic'
 import { AttachmentStrip } from './Attachments'
@@ -9,20 +10,29 @@ import { useDetailAttachments } from '../useDetailAttachments'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { PHASE_REF_RE, TASK_STATUS_LABEL } from './labels'
 import { Markdown } from './Markdown'
+import { OnboardingCard, useCardDismissed } from './OnboardingCard'
+import { ROADMAP_PLAN_PROMPT, showRoadmapCard } from '../onboardingLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 function ProgressBar({ phase }: { phase: Phase }): React.JSX.Element {
   const tasks = useStore((s) => s.tasks)
   const pr = phaseProgress(phase.id, tasks)
+  // 压力段未清零（D-89 / TK-438）：进行中的阶段不会判定完成
+  const stress = phase.status === 'active' ? stressGateText(stressGate(tasks)) : undefined
   return (
-    <div className="phase-progress" title={`已收尾 ${pr.finished} / 共 ${pr.total}（含已取消；已完成 ${pr.completed}）`}>
+    <div className="phase-progress" title={`已收尾 ${pr.finished} / 共 ${pr.total}（含已取消；已完成 ${pr.completed}）${stress ? `\n${stress}，阶段不会判定完成` : ''}`}>
       <div className="phase-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent(pr)}>
         <div className="phase-bar-fill" style={{ width: `${progressPercent(pr)}%` }} />
       </div>
       <span className="phase-count" data-testid="phase-count">
         {pr.finished}/{pr.total}
       </span>
+      {stress ? (
+        <span className="phase-stress" data-testid="phase-stress">
+          压力段未清零
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -286,6 +296,10 @@ export function RoadmapPanel(): React.JSX.Element {
   }
   const sorted = sortPhases(phases)
   const prompt = completionPrompt(tasks, phases)
+  const [roadmapDismissed, dismissRoadmap] = useCardDismissed('roadmap')
+  const setDraftFor = useStore((s) => s.setDraft)
+  /** 预填 Roadmap 输入框（不发送） */
+  const setRoadmapDraft = (text: string): void => setDraftFor(ROADMAP_DRAFT_KEY, text)
 
   const advance = async (): Promise<void> => {
     if (!prompt) return
@@ -333,6 +347,20 @@ export function RoadmapPanel(): React.JSX.Element {
             setAdding(false)
           }}
         />
+      ) : null}
+      {showRoadmapCard(sorted.length, roadmapDismissed) ? (
+        <OnboardingCard
+          testid="onboarding-roadmap"
+          title="什么是阶段"
+          onClose={dismissRoadmap}
+          actions={
+            <button type="button" className="btn small primary" data-testid="roadmap-plan-btn" onClick={() => setRoadmapDraft(ROADMAP_PLAN_PROMPT)}>
+              让 architect 帮我规划阶段
+            </button>
+          }
+        >
+          阶段是一批相关任务的里程碑，当前阶段之外的任务暂不开工，团队按阶段推进。你可以自己新建阶段，也可以让 architect 规划：点下面的按钮会把请求填进输入框，确认后发送。
+        </OnboardingCard>
       ) : null}
       {sorted.length === 0 ? <div className="empty-hint">还没有阶段。新建阶段后，任务可以归属到阶段；未来阶段的任务暂不派发。</div> : null}
       {sorted.map((p, i) => (

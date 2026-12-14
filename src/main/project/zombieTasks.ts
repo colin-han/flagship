@@ -87,5 +87,5 @@ export function findZombieSuspects(opts: {
 
 export const zombieMessage = (s: ZombieSuspect): string =>
   `[flagship-event] 疑似僵尸任务 ${s.task.id}：${s.evidence}。` +
-  `如果它其实已暂停：请按暂停流程释放——task_update(id="${s.task.id}", status="todo", note="<原因>", notBefore="<恢复时间>")（保留分支与执行者，禁止"暂停但保持 in_progress"）；` +
+  `如果它其实已暂停：请按暂停流程释放——task_update(id="${s.task.id}", status="todo", note="<原因>", notBefore="<恢复时间>")（保留分支、清空负责人，禁止"暂停但保持 in_progress"）；` +
   `如果仍在执行：请在任务上追加一条进展记录说明。watchdog 不会自动改状态。`

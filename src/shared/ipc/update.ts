@@ -4,7 +4,8 @@
  * - building：正在构建并安装新版本；
  * - installed：已安装；autoRestart 时等所有窗口的输入框都提交完（没有未提交内容、没有进行中的请求）后自动重启，否则等用户重启；
  * - hotUpdated：只改前端的更新已热更新生效（各窗口已刷新，不重启 app；TK-181）；
- * - failed：该提交构建失败（不再自动重试，直到发布分支再前进）；
+ * - retrying：构建因网络问题失败（ENOTFOUND / ECONNRESET / 超时等），按退避自动重试（1 / 5 / 15 分钟，最多 3 次，TK-463）；
+ * - failed：该提交构建失败（不再自动重试，直到发布分支再前进；网络失败重试用尽后同样进入这里）；
  * - rolledBack：新版本启动失败，已自动回滚到上一版。
  */
 export type UpdateState =
@@ -13,6 +14,7 @@ export type UpdateState =
   | { phase: 'building'; branch: string; head: string; logFile?: string; /** 正在做热更新（只构建界面） */ hot?: boolean; /** 走完整安装而不是热更新的原因（如"含 src/main 改动"） */ fullReason?: string; /** 该提交已由发布脚本验证，跳过重复检查 */ verified?: boolean }
   | { phase: 'installed'; head: string; logFile: string; autoRestart?: boolean; /** 热更新产物已就绪：生效 = 各窗口刷新，不重启 app */ hot?: { version: string } }
   | { phase: 'hotUpdated'; head: string; version: string }
+  | { phase: 'retrying'; branch: string; head: string; error: string; logFile?: string; /** 即将进行的第几次重试（从 1 开始） */ attempt: number; /** 最多重试几次 */ max: number; /** 距下次重试的分钟数 */ delayMin: number; /** 下次重试的时间（毫秒时间戳） */ retryAt: number }
   | { phase: 'failed'; head: string; error: string; logFile?: string }
   | { phase: 'rolledBack'; commit: string; reason: string }
 

@@ -1,4 +1,4 @@
-import { _electron, expect, type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
+import { _electron, expect, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { join } from 'node:path'
 import { disposeE2eEnv, makeE2eEnv, type E2eEnv } from './env'
 
@@ -103,14 +103,35 @@ export async function createProjectViaUi(page: Page, opts: { name: string; repoP
 }
 
 /**
+ * 「＋ 新项目」默认打开建项目助手（TK-472）：需要手动表单的用例先调用它切过去（已经是手动表单则不动）。
+ */
+export async function ensureManualNewProjectForm(page: Page): Promise<void> {
+  const form = page.locator('form.new-project')
+  const toManual = page.getByTestId('setup-manual')
+  await expect(form.or(toManual).first()).toBeVisible({ timeout: 30_000 })
+  if (!(await form.isVisible())) await toManual.click()
+  await expect(form).toBeVisible()
+}
+
+/** 新建项目表单的「高级选项」默认折叠（新人引导 T4）：需要操作其中字段的用例先调用它展开。 */
+export async function openNewProjectAdvanced(form: Locator): Promise<void> {
+  const details = form.getByTestId('new-project-advanced')
+  if ((await details.getAttribute('open')) === null) {
+    await details.locator('summary').first().click()
+  }
+  await expect(details).toHaveAttribute('open', '')
+}
+
+/**
  * 在已打开的新建项目表单里填写并创建，等主入口输入框出现（窗口就绪）。
  * 表单所在窗口可以是新开的窗口（左栏「＋ 新项目」，TK-299）。
  */
 export async function fillNewProjectInWindow(page: Page, opts: { name: string; repoPath: string; goal?: string }): Promise<void> {
+  await ensureManualNewProjectForm(page)
   await page.locator('input[placeholder="例如 Flagship"]').fill(opts.name)
   await page.locator('input[placeholder="/path/to/repo"]').fill(opts.repoPath)
   if (opts.goal !== undefined) {
-    await page.locator('form.new-project textarea').fill(opts.goal)
+    await page.locator('[data-testid="new-project-goal"]').fill(opts.goal)
   }
   await page.getByRole('button', { name: '创建项目' }).click()
   // 创建会校验仓库、建 worktree、启动 stub 会话：等主入口输入框出现（窗口就绪）
@@ -140,4 +161,31 @@ export async function attachFailureScreenshots(app: AppInstance, testInfo: TestI
       // 截图本身失败不掩盖用例的真实失败原因
     }
   }
+}
+
+/** 设置页：展开左侧导航的「高级」分组（默认折叠，TK-456）；已展开则不动。 */
+export async function expandAdvancedSettings(page: Page): Promise<void> {
+  const toggle = page.locator('[data-testid="settings-advanced-toggle"]')
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
+}
+
+/**
+ * 打开设置页：模拟应用菜单的主进程推送 `flagship:push:openSettings`，直到 `.settings-panel` 出现（TK-466）。
+ * 渲染端订阅这条推送要等界面挂载完成；整套 e2e 里 app 启动慢时只推一次会丢失，所以没出现就重推（已出现不再推）。
+ * 按窗口 URL 找主窗口（网络确认等场景可能另开总览窗口，不能取第一个窗口）。
+ */
+export async function openSettingsViaPush(app: AppInstance): Promise<void> {
+  const page = app.window
+  const panel = page.locator('.settings-panel')
+  await expect
+    .poll(
+      async () => {
+        if ((await panel.count()) > 0) return true
+        const url = page.url()
+        await app.electronApp.evaluate(({ BrowserWindow }, u) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === u)?.webContents.send('flagship:push:openSettings'), url)
+        return false
+      },
+      { timeout: 20_000, intervals: [250, 500, 1000] }
+    )
+    .toBe(true)
 }

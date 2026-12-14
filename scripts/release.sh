@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
+# 【维护者专用】发布与推送面向仓库维护者，贡献者不需要运行：
+#   - 会向 git remote 列出的全部远端推送 main 与 tag（--no-push 只在本地发布）；
+#   - 敏感信息扫描用仓库外的本机清单（FLAGSHIP_SENSITIVE_PATTERNS），没有清单只警告；
+#   - 安装包签名见 scripts/sign-mac.sh：没有签名证书时自动回退 ad-hoc 并提示，不会失败；
+#   - 没装 Volta 时检查命令改用 PATH 里的 yarn。
 # 发布：从 main 建发布分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布分支并打本地 tag。
-# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]...     （默认 patch）
+# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--allow-stress-pending] [--remote <名>]...     （默认 patch）
+#
+# 压力段未清零时拒绝发布（D-89 / TK-438）：reviewer 合并时只跑轻量段，需要压力段的任务合并后进入待跑清单、空闲时补跑，失败由 app 建修复任务。
+#   有待跑项或未完成的压力段修复任务时，app 在 <git 公共目录>/flagship-stress-pending 写入清单（每行：pending|fix<TAB>任务号<TAB>说明），清零后删除。
+#   文件存在时本脚本在动任何东西之前报错退出（含 --dry-run）；--allow-stress-pending 显式跳过（只输出警告）。
 #
 # 远端同步与版本号（TK-346）：推送前远端可能已有别处发布的 main / tag（D-58），所以发布前先
 #   1. `git fetch --no-tags <远端>` 拉取全部目标远端的分支，并用 `git ls-remote --tags` 读远端 tag 名（不写入本地：本地与远端同名但指向不同的旧 tag 会让 fetch --tags 被拒）（即会推送的远端：--remote 指定的或 git remote 列出的全部；--no-push 时不涉及远端，跳过本步）；
@@ -12,6 +21,8 @@
 #      合并有冲突就失败退出、main 不动，提示先在 develop 上解决（scheduler 的“同步各 remote 到 develop”任务就是做这个的）。
 #   合入后各远端 main 都是发布提交的祖先，推送时一律快进。
 # --dry-run：只做 fetch、算版本、在临时 worktree 里试合并，输出计划后退出；不改 main / develop / tag / 分支，不跑检查、不推送。
+# 敏感信息检查（仓库公开）：fetch 之后、动任何东西之前，用 scripts/sensitive-scan.mjs 扫描即将发布的提交（提交信息 + 新增内容），
+#   命中本机敏感词清单（FLAGSHIP_SENSITIVE_PATTERNS，默认 ~/.config/flagship/sensitive-patterns.txt）就中止；清单不存在只警告。--dry-run 也会扫描。
 #
 # 任一步失败都不会动 main：
 #   - 冲突 / 检查失败：保留发布分支 release/v<版本> 以便排查（脚本不自动删除，提示删除命令）
@@ -49,12 +60,14 @@ PUSH=1
 REMOTE_ARGS=()
 BUMP=""
 DRY_RUN=0
+ALLOW_STRESS_PENDING=0
 while [ $# -gt 0 ]; do
   arg="$1"; shift
   case "$arg" in
     --no-sync-develop) SYNC_DEVELOP=0 ;;
     --no-push) PUSH=0 ;;
     --dry-run) DRY_RUN=1 ;;
+    --allow-stress-pending) ALLOW_STRESS_PENDING=1 ;;
     --remote)
       [ $# -gt 0 ] || { echo "[release] 错误：--remote 需要远端名" >&2; exit 1; }
       REMOTE_ARGS+=("$1"); shift ;;
@@ -81,14 +94,28 @@ if [ "$PUSH" = 1 ]; then
   fi
 fi
 
-DEFAULT_CHECKS='volta run yarn install --immutable
-volta run yarn lint
-volta run yarn typecheck
-volta run yarn test
-volta run yarn build'
+# Volta 不是必需：装了就用 `volta run yarn`，没装就用 PATH 里的 yarn。
+if command -v volta >/dev/null 2>&1; then YARN_CMD="volta run yarn"; else YARN_CMD="yarn"; fi
+DEFAULT_CHECKS="$YARN_CMD install --immutable
+$YARN_CMD lint
+$YARN_CMD typecheck
+$YARN_CMD test
+$YARN_CMD build"
 CHECKS="${RELEASE_CHECK_COMMANDS:-$DEFAULT_CHECKS}"
 
 # --- 1. 前置校验（全部在动任何东西之前，快速失败） ---
+# 压力段未清零（app 写的标记，TK-438）时拒绝发布：有已合并但还没跑压力段的任务，或压力段失败还没修好
+STRESS_FILE="$(g rev-parse --path-format=absolute --git-common-dir)/flagship-stress-pending"
+if [ -f "$STRESS_FILE" ]; then
+  if [ "$ALLOW_STRESS_PENDING" = 1 ]; then
+    echo "[release] 警告：压力段未清零（--allow-stress-pending 已跳过拦截）：" >&2
+    sed 's/^/[release]   /' "$STRESS_FILE" >&2
+  else
+    echo "[release] 压力段未清零：" >&2
+    sed 's/^/[release]   /' "$STRESS_FILE" >&2
+    die "压力段未清零（$(cut -f2 "$STRESS_FILE" | tr '\n' ' ' | sed 's/ *$//')）：待跑的压力段跑完、修复任务合并后再发布；确需发布用 --allow-stress-pending"
+  fi
+fi
 g rev-parse --verify --quiet "refs/heads/main" >/dev/null || die "仓库中不存在 main 分支"
 g rev-parse --verify --quiet "refs/heads/develop" >/dev/null || die "仓库中不存在 develop 分支"
 OLD_MAIN="$(g rev-parse refs/heads/main)"
@@ -126,6 +153,22 @@ $r/main $rv"
     fi
   done
 fi
+
+# 公开仓库防护：扫描这次会发布出去的提交（提交信息 + 新增内容），命中本机敏感词清单就中止，main / develop / 远端都不动。
+# 推送时范围 = develop 与本地 main 中各远端 main 还没有的提交；不推送时 = develop 中本地 main 没有的提交。
+# 清单不存在时 scripts/sensitive-scan.mjs 只警告放行；扫描脚本缺失则中止（不静默跳过）。
+SCAN="$REPO_ROOT/scripts/sensitive-scan.mjs"
+[ -f "$SCAN" ] || die "找不到敏感信息扫描脚本 $SCAN，已中止发布"
+if [ "${#REMOTES[@]}" -gt 0 ]; then
+  SCAN_NOT=()
+  for r in ${REMOTE_MAINS[@]+"${REMOTE_MAINS[@]}"}; do SCAN_NOT+=("refs/remotes/$r/main"); done
+  SCAN_ARGS=(--commits "$DEVELOP_SHA" "$OLD_MAIN")
+  [ "${#SCAN_NOT[@]}" -eq 0 ] || SCAN_ARGS+=(--not "${SCAN_NOT[@]}")
+else
+  SCAN_ARGS=(--commits "$DEVELOP_SHA" --not "$OLD_MAIN")
+fi
+info "敏感信息检查（即将发布的提交）"
+node "$SCAN" --repo "$REPO_ROOT" "${SCAN_ARGS[@]}" || die "敏感信息检查未通过：即将发布的提交里有命中敏感词清单的内容，已中止发布（main、develop、远端均未改动）。请在 develop 上修正后再发布"
 
 # 版本基准 = 本地 main、各远端 main 的 package.json 版本与本地、各远端所有 v* tag 里的最大 semver；
 # 在基准上算 patch / minor / major，显式 x.y.z 必须大于基准。

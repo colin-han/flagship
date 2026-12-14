@@ -1,13 +1,12 @@
 import type { Phase, SessionStatus, Task, TaskSchedule } from './types'
 import type { ModelPrice } from './cost'
-import { dependencyState } from './dependencies'
-import { isHeldByPhase } from './phases'
+import { dependencyState, isHeldByPhase, type TaskLevel } from '@flagship/board-core'
 import { formatWindow, inWindow } from './schedule'
 
 // 任务分配规则（D-32 / D-40，docs/requirements/dispatch.md）：纯函数，主进程派单引擎与界面共用。
 
 /** 任务难度级别（D-40）：1 最难、5 最简单。 */
-export type TaskLevel = 1 | 2 | 3 | 4 | 5
+export type { TaskLevel }
 /** worker 档位（D-40）：H 高 / M 中 / L 低。 */
 export type WorkerTier = 'H' | 'M' | 'L'
 
@@ -203,6 +202,8 @@ export interface DispatchInput {
   maxConcurrent?: number
   /** 运行模式（TK-365）：决定各档位能做的级别；缺省 = 默认模式 */
   mode?: RunMode
+  /** 资源锁（TK-492）：任务此刻取不到声明的锁的原因（不可派）；缺省 = 不检查 */
+  resourceGate?: (t: Task) => string | undefined
 }
 
 export interface Assignment {
@@ -264,7 +265,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   const ready: Task[] = []
   for (const t of tasks) {
     if (t.status !== 'todo') continue
-    const why = notReadyReason(t, tasks, now, phases)
+    const why = notReadyReason(t, tasks, now, phases) ?? input.resourceGate?.(t)
     if (why) waits[t.id] = why
     else ready.push(t)
   }

@@ -28,6 +28,7 @@ export interface E2eEnv {
 
 /** stub claude 二进制：模拟 app 用到的子命令（--bg / agents --json / stop / attach / -p 探测 / 无参数的交互式信任提示），从不连网。 */
 function stubScript(stateFile: string, countFile: string): string {
+  const chat = `"${process.execPath}" "${join(__dirname, 'stubChat.mjs')}"`
   return `#!/bin/bash
 # 端到端测试用的 stub claude（TK-187）：记录启动的后台会话、报告存活列表。
 STATE="${stateFile}"
@@ -61,6 +62,10 @@ case "$1" in
     sleep 2147483647
     ;;
   -p)
+    # 建项目助手的 stream-json 多轮会话（TK-478）：交给 Node 写的 stub
+    for a in "$@"; do
+      if [ "$a" = "--input-format" ]; then exec ${chat} "$@"; fi
+    done
     # 凭据探测（claude -p ping ...）：默认直接成功。
     # 临时 HOME 里有 $HOME/.claude-stub-official-ping-fails 时，模拟"没有官方登录"：
     # --settings 里 ANTHROPIC_BASE_URL 为空（claude-official 把它清掉了）就失败，自定义 provider（设了地址）照常成功。
@@ -165,6 +170,9 @@ export async function makeE2eEnv(): Promise<E2eEnv> {
     join(dataDir, 'settings.json'),
     JSON.stringify({ claudePath: claudeStub, mcpPort, notifications: false, autoUpdate: false, hotUpdate: false, preventIdleSleep: false, modelProfiles: { 'Claude Official': officialProfile() } })
   )
+
+  // 首次启动欢迎页（TK-453）：默认标记为已看过，免得遮住其余用例；覆盖欢迎页的用例在 beforeLaunch 里删掉这个文件
+  await writeFile(join(dataDir, 'welcome-seen'), 'e2e\n')
 
   const launchEnv: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) launchEnv[k] = v

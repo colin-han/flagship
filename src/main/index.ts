@@ -9,6 +9,7 @@ import { ARTIFACT_SCHEME, serveArtifact } from './artifacts/protocol'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
 import { APP_NAME, BUILD_COMMIT } from '@shared/version'
+import { titleBarWindowOptions, watchFullScreen } from './windowChrome'
 import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import { devDockIconPath } from './appIcon'
 import { initialTransientStates, onProjectFocus, stepTransient, type TransientEvent, type TransientKind } from './transientWindows'
@@ -24,7 +25,7 @@ import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { attachContextMenu } from './contextMenu'
 import { startMcpServer } from './mcp/mcpServer'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
-import { isE2eHeadless } from './e2eMode'
+import { installE2eDialogStubs, isE2eHeadless } from './e2eMode'
 import { createOAuthUsageProvider } from './quotaOAuthProvider'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
@@ -193,6 +194,8 @@ function guardFrames(win: BrowserWindow, id: number): void {
 
 /** 端到端测试的无打扰模式（窗口不显示、不抢焦点、不发通知；见 e2eMode.ts）。 */
 const e2eHeadless = isE2eHeadless(process.env)
+// e2e 模式：原生对话框装默认桩（自动确认），避免隐藏窗口里的确认框卡住测试（TK-445）
+installE2eDialogStubs(dialog)
 
 /** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
 function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' } = {}): number {
@@ -202,6 +205,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   const win = new BrowserWindow({
     ...(placed ?? { width: 1280, height: 800 }),
     title: APP_NAME,
+    ...titleBarWindowOptions(process.platform),
     show: !e2eHeadless,
     paintWhenInitiallyHidden: true,
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
@@ -225,6 +229,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
   }
   guardFrames(win, id)
   attachContextMenu(win)
+  watchFullScreen(win)
   win.on('resize', scheduleGeometry)
   win.on('move', scheduleGeometry)
   win.on('maximize', scheduleGeometry)
@@ -323,6 +328,7 @@ async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
   const win = new BrowserWindow({
     ...(placed ?? spec.size),
     title: `${APP_NAME} — ${spec.title}`,
+    ...titleBarWindowOptions(process.platform),
     show: !e2eHeadless,
     paintWhenInitiallyHidden: true,
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
@@ -332,6 +338,7 @@ async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
   const id = win.webContents.id
   guardFrames(win, id)
   attachContextMenu(win)
+  watchFullScreen(win)
   win.webContents.once('did-finish-load', () => spec.onLoaded?.())
   if (geometry?.isMaximized) win.maximize()
   let geoTimer: ReturnType<typeof setTimeout> | undefined
@@ -517,6 +524,7 @@ const windowHost: WindowHost = {
     else relaunchNow()
   },
   openPath: (path) => void shell.openPath(path),
+  revealPath: (path) => shell.showItemInFolder(path),
   closeReply: (id, handled) => {
     const t = pendingCloseRequests.get(id)
     if (t === undefined) return // 已超时由主进程关掉 / 没有进行中的请求
@@ -593,7 +601,7 @@ if (settings) {
     void app.whenReady().then(async () => {
       startup.mark('Electron app ready')
       // 只允许读取文档资源目录内的文件（越界返回 403）；controller 未就绪时返回 404
-      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => (docId.startsWith('discussion:') ? controller?.discussionTopicBaseDir(slug, docId) : undefined)))
+      protocol.handle(ARTIFACT_SCHEME, (req) => serveArtifact(req.url, async (slug, docId) => (docId.startsWith('discussion:') ? controller?.discussionTopicBaseDir(slug, docId) : docId.startsWith('file:') ? controller?.projectFileBaseDir(slug, docId) : undefined)))
       // dev 模式下 Dock 显示同一个帆船图标（打包版使用 app 包里的 icon.icns）。
       const dockIcon = devDockIconPath({ isPackaged: app.isPackaged, platform: process.platform, appPath: app.getAppPath() })
       if (dockIcon) app.dock?.setIcon(dockIcon)
@@ -605,7 +613,7 @@ if (settings) {
       } catch (e) {
         dialog.showErrorBox(
           `${APP_NAME} 无法启动`,
-          `加载终端组件 node-pty 失败：${errMsg(e)}\n\n请重新安装依赖（volta run yarn install），确保 node-pty 已按当前 Electron 版本重建。`
+          `加载终端组件 node-pty 失败：${errMsg(e)}\n\n请重新安装依赖（yarn install），确保 node-pty 已按当前 Electron 版本重建。`
         )
         app.quit()
         return
@@ -680,7 +688,7 @@ if (settings) {
         onError: (m) => c.reportAppError(m)
       })
       try {
-        mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t) })
+        mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t), resolveSetup: (s, t) => c.setupAssistants.resolveMcp(s, t) })
         console.log(`[MCP] 服务已监听 127.0.0.1:${paths.mcpPort}`)
         launch.dataDir = paths.dataDir
         launch.mcpUp = true
@@ -703,6 +711,7 @@ if (settings) {
       c.startStaleRestarts()
       c.startSchedulers()
       c.startCrossProject()
+      void c.resources.start().catch((e: unknown) => console.error('[资源] 锁管理器启动失败：', e))
       c.startContextMonitor()
       c.startSleepGuard()
       c.startCost()
@@ -762,6 +771,14 @@ if (settings) {
         onToggleProjectSettings: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)
           if (id !== undefined) toggleProjectSettings(id)
+        },
+        onShowWelcome: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) windowHost.send(id, IPC_PUSH.showWelcome)
+        },
+        onShowHelp: () => {
+          const id = lastFocusedId ?? [...windows.keys()].at(-1)
+          if (id !== undefined) windowHost.send(id, IPC_PUSH.showHelp)
         },
         onShowShortcuts: () => {
           const id = lastFocusedId ?? [...windows.keys()].at(-1)

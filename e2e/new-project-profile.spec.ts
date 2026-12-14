@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -27,13 +27,19 @@ test.afterAll(async () => {
 test('新项目表单：没有逐个会话的模型选择，只有一个默认 Claude Official 的模型 Profile 下拉', async () => {
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
+  await ensureManualNewProjectForm(page)
   const form = page.locator('form.new-project')
   await expect(form.getByText('会话模型')).toHaveCount(0)
   await expect(form.locator('.model-row')).toHaveCount(0)
   const select = form.locator('[data-testid="new-project-model-profile"]')
+  // 模型 Profile 在「高级选项」里，默认折叠（新人引导 T4）
+  await expect(select).toBeHidden()
+  await openNewProjectAdvanced(form)
   await expect(select).toHaveValue('Claude Official')
   await expect(select).toBeEnabled()
-  await expect(form).toContainText('所有会话自动绑定该 Profile 的对应槽位')
+  await expect(form).toContainText('决定每个角色用哪个模型，保持默认即可')
+  // 槽位映射的细节放在提示的 tooltip 里
+  await expect(form.locator('em[title*="对应槽位"]')).toHaveCount(1)
   await page.screenshot({ path: screenshotPath('95-new-project-profile'), fullPage: true })
 })
 

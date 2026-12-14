@@ -1,4 +1,5 @@
 import type { SessionRuntime } from '@shared/types'
+import { GLOSSARY } from '@shared/glossary'
 import { matchesConfiguredModel, modelDisplayName, normalizeModelId } from '@shared/modelName'
 import { mappingText, profileDescription, type ProfileInfo } from './profileView'
 
@@ -25,7 +26,7 @@ export function modelView(s: Pick<SessionRuntime, 'model' | 'actualModel' | 'act
 
 function baseModelView(s: Pick<SessionRuntime, 'model' | 'actualModel' | 'actualModelAt' | 'reportedModel'>, profile?: ProfileInfo): ModelView {
   const actual = s.actualModel ?? s.reportedModel
-  if (!actual) return { text: `${s.model}（配置）`, fromConfig: true, mismatch: false, title: `配置的模型：${s.model}\n还没有读到真实模型（会话尚无回复）` }
+  if (!actual) return { text: `${s.model}（配置）`, fromConfig: true, mismatch: false, title: `配置的模型：${s.model}\n${GLOSSARY.configured.term}：${GLOSSARY.configured.brief}` }
   // 第三方 profile：别名（opus / sonnet / haiku）经映射变成第三方型号，实际模型在映射值里就是一致的；没有映射的第三方不做一致性判定
   const mapped = profile?.kind === 'third' ? profile.mapping.map((m) => normalizeModelId(m.model)) : undefined
   const mismatch = mapped ? mapped.length > 0 && !mapped.includes(normalizeModelId(actual)) && !matchesConfiguredModel(s.model, actual) : !matchesConfiguredModel(s.model, actual)

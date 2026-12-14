@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance, openSettingsViaPush } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -26,10 +26,7 @@ test.afterAll(async () => {
 })
 
 // 网络确认时若没有可见窗口会打开总览窗口：按 URL 找到主窗口再发（不能取第一个窗口）
-const openSettings = async (): Promise<void> => {
-  const url = app.window.url()
-  await app.electronApp.evaluate(({ BrowserWindow }, u) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === u)?.webContents.send('flagship:push:openSettings'), url)
-}
+const openSettings = (): Promise<void> => openSettingsViaPush(app)
 
 test('预置：项目 Xi、第二个静态 Profile「家里」、当前网关 10.0.0.1', async () => {
   const page = app.window

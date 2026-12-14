@@ -15,6 +15,15 @@ afterEach(async () => {
 const write = (json: string): Promise<void> => writeFile(join(dir, 'settings.json'), json)
 const read = async (): Promise<Record<string, unknown>> => JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')) as Record<string, unknown>
 
+describe('旧版评测字段（TK-486）', () => {
+  it('带已删除的 Jev 评测相关字段的 settings.json 照常加载（忽略这些字段，保留分诊设置）', () => {
+    const s = parseSettings({ triageRouter: 'jev', jevConfidence: 0.9, jevEval: { models: ['jev', 'haiku'], rounds: 3 }, jevEvalRounds: 5, jevEvalMaxSamples: 100 }, 'settings.json')
+    expect(s.triageRouter).toBe('jev')
+    expect(s.jevConfidence).toBe(0.9)
+    expect(Object.keys(s).filter((k) => k.toLowerCase().includes('eval'))).toEqual([])
+  })
+})
+
 describe('modelProfiles（TK-278）', () => {
   const f = 'settings.json'
   const slots = (): Record<ModelSlot, { model: string; modelProvider: string }> => Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, { model: 'sonnet', modelProvider: 'claude-official' }])) as Record<ModelSlot, { model: string; modelProvider: string }>
@@ -133,6 +142,21 @@ describe('parseSettings 校验', () => {
     expect(parseSettings({}, f).runMode).toBeUndefined()
     expect(() => parseSettings({ runMode: 'rich' }, f)).toThrow('runMode')
     expect(SETTING_EFFECTS['runMode']).toBe('immediate')
+  })
+  it('triageRouter / jevConfidence（TK-467）：haiku | jev 与 0.5–1 的阈值通过，未设置为 undefined，其它报错；立即生效', () => {
+    for (const r of ['haiku', 'jev'] as const) expect(parseSettings({ triageRouter: r }, f).triageRouter).toBe(r)
+    expect(parseSettings({}, f).triageRouter).toBeUndefined()
+    expect(() => parseSettings({ triageRouter: 'gpt' }, f)).toThrow('triageRouter')
+    expect(parseSettings({ jevConfidence: 0.9 }, f).jevConfidence).toBe(0.9)
+    for (const bad of [0.4, 1.1, 'x']) expect(() => parseSettings({ jevConfidence: bad }, f)).toThrow('jevConfidence')
+    expect(SETTING_EFFECTS['triageRouter']).toBe('immediate')
+    expect(SETTING_EFFECTS['jevConfidence']).toBe('immediate')
+  })
+  it('mainEntryView（D-99）：timeline | grouped 通过，未设置为 undefined，其它报错；立即生效', () => {
+    for (const v of ['timeline', 'grouped'] as const) expect(parseSettings({ mainEntryView: v }, f).mainEntryView).toBe(v)
+    expect(parseSettings({}, f).mainEntryView).toBeUndefined()
+    expect(() => parseSettings({ mainEntryView: 'tree' }, f)).toThrow('mainEntryView')
+    expect(SETTING_EFFECTS['mainEntryView']).toBe('immediate')
   })
   it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
     expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)

@@ -1,4 +1,5 @@
-import type { Discussion, LongRunningCmd, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
+import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
+import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
@@ -22,6 +23,7 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   taskReviewStaleMin: 30,
   taskReviewMergedMin: 15,
   discussionAnsweredMin: 30,
+  discussionNeedsUserMin: 7 * 24 * 60,
   mergeStaleMin: 30,
   longRunMin: 15,
   overloadFactor: 2,
@@ -68,6 +70,8 @@ export interface WatchdogDeps {
   probeMcp: () => Promise<boolean>
   /** reviewer 的集成目录是否有未提交改动（git status --porcelain 非空） */
   gitDirty: (cwd: string) => Promise<boolean>
+  /** 集成目录不干净的明细文字（TK-487：最多 20 项）；缺省只说「有未提交的改动」 */
+  dirtyDetail?: (slug: string, cwd: string) => Promise<string | undefined>
   /** 项目的全部任务（任务状态一致性巡检；缺省则不巡检任务） */
   tasks?: (slug: string) => Promise<Task[]>
   /** 以 actor 身份修改任务状态并追加进展记录（自动修正用） */
@@ -99,8 +103,14 @@ export interface WatchdogDeps {
   discussions?: (slug: string) => Promise<Discussion[]>
   /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
+  /** 讨论停在 needs-user 超时：提醒 architect（天数，TK-469） */
+  remindNeedsUser?: (slug: string, d: Discussion, days: number) => void
+  /** 正在跑的压力段（D-89 / TK-438）：覆盖的任务与开始时间（毫秒）；没有返回 undefined */
+  activeStress?: (slug: string) => Promise<{ taskIds: string[]; startedAt: number } | undefined>
   /** 集成目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
   mergeStartedAt?: (cwd: string) => Promise<number | undefined>
+  /** MERGE_HEAD 与给定分支的 tip 比对，返回与之相同的分支名（TK-434：多个 review 任务时确定正在合并的是哪一个）；不匹配 / 无 MERGE_HEAD 返回 undefined */
+  mergeHeadBranch?: (cwd: string, branches: string[]) => Promise<string | undefined>
   /** 进程快照（`ps`）：长时间运行的命令与系统过载提示用；缺省则不巡检这两项 */
   processes?: () => Promise<ProcInfo[]>
   /** 命令排除列表（常驻子进程：MCP server、语言服务等） */
@@ -108,7 +118,7 @@ export interface WatchdogDeps {
   /** 1 分钟 load average 与 CPU 核数 */
   loadAvg?: () => { load1: number; cores: number }
   /** 会话的合并进行中状态（中性信息）：左栏显示 */
-  setMerging?: (slug: string, session: string, info: { taskId?: string; minutes: number } | undefined) => void
+  setMerging?: (slug: string, session: string, info: MergingInfo | undefined) => void
   /** 会话下长时间运行的命令：左栏显示 ⏱ */
   setLongRunning?: (slug: string, session: string, cmds: LongRunningCmd[] | undefined) => void
   /** 系统过载（undefined = 恢复正常）：界面顶部提示 */
@@ -172,6 +182,8 @@ export class Watchdog {
   private readonly mergedVerified = new Set<string>()
   /** 已提醒过的"已回答"讨论（slug:id）；离开 answered 状态后清除 */
   private readonly answeredReminded = new Set<string>()
+  /** needs-user 超时已提醒的讨论：key = slug:id，值 = 提醒时的 updatedAt（用户回复后 updatedAt 变了，计时重置、可再提醒） */
+  private readonly needsUserReminded = new Map<string, string>()
   /** 已向 task-manager 提示过的疑似僵尸任务（slug:id → 时间）：6 小时内不重复；不再疑似后清除 */
   private readonly zombieNotified = new Map<string, number>()
   /** 会话开始闲置 / 休眠的时间（slug:会话名）：忙碌时清除（TK-308） */
@@ -252,6 +264,11 @@ export class Watchdog {
         this.deps.onError?.(`检查任务状态失败：${e instanceof Error ? e.message : String(e)}`)
       }
       try {
+        await this.checkNeedsUserStale(p.slug, now, t)
+      } catch (e) {
+        this.deps.onError?.(`检查等待回答讨论失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+      try {
         await this.checkAnswered(p.slug, now, t)
       } catch (e) {
         this.deps.onError?.(`检查已回答讨论失败：${e instanceof Error ? e.message : String(e)}`)
@@ -304,6 +321,22 @@ export class Watchdog {
       if (!Number.isFinite(age) || age < t.discussionAnsweredMin * MIN) continue
       this.answeredReminded.add(key)
       this.deps.remindAnswered(slug, d, Math.floor(age / MIN))
+    }
+  }
+
+  /** 讨论停在 needs-user 超过阈值（默认 7 天，以 updatedAt 为准）→ 提醒 architect 一次；用户回复后 updatedAt 刷新，计时重置。 */
+  private async checkNeedsUserStale(slug: string, now: number, t: WatchdogThresholds): Promise<void> {
+    if (!this.deps.discussions || !this.deps.remindNeedsUser) return
+    const waiting = (await this.deps.discussions(slug)).filter((d) => d.status === 'needs-user')
+    const live = new Set(waiting.map((d) => `${slug}:${d.id}`))
+    for (const key of [...this.needsUserReminded.keys()]) if (key.startsWith(`${slug}:`) && !live.has(key)) this.needsUserReminded.delete(key)
+    for (const d of waiting) {
+      const key = `${slug}:${d.id}`
+      if (this.needsUserReminded.get(key) === d.updatedAt) continue
+      const age = this.awake(Date.parse(d.updatedAt), now)
+      if (!Number.isFinite(age) || age < t.discussionNeedsUserMin * MIN) continue
+      this.needsUserReminded.set(key, d.updatedAt)
+      this.deps.remindNeedsUser(slug, d, Math.max(1, Math.floor(age / (24 * 60 * MIN))))
     }
   }
 
@@ -635,6 +668,18 @@ export class Watchdog {
     this.deps.setOverload({ load: Math.round(load1 * 10) / 10, cores, minutes, top: procs ? topCpu(procs, 5) : [] })
   }
 
+  /**
+   * 正在合并的任务号（TK-434）：只有一个 review 任务时它就是正在合并的那个；有多个时只靠 MERGE_HEAD 与分支 tip 精确匹配，
+   * 匹配不上就不标任务号，不按顺序猜。
+   */
+  private async mergingTaskId(cwd: string, reviewTasks: readonly Task[]): Promise<string | undefined> {
+    if (reviewTasks.length === 1) return reviewTasks[0].id
+    const branches = reviewTasks.map((x) => x.branch).filter((b): b is string => !!b)
+    if (branches.length === 0 || !this.deps.mergeHeadBranch) return undefined
+    const branch = await this.deps.mergeHeadBranch(cwd, branches)
+    return reviewTasks.find((x) => x.branch === branch)?.id
+  }
+
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
     const key = `dirty:${p.slug}`
@@ -644,7 +689,27 @@ export class Watchdog {
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
     }
-    if (!(await this.deps.gitDirty(reviewer.cwd))) {
+    // 压力段进行中（TK-438）：reviewer 在主工作分支顶端补跑压力段（集成目录干净），左栏显示「压力段：覆盖 TK-a +N」；
+    // 中途有 MERGE_HEAD（先处理合并）时按合并显示
+    const stress = await this.deps.activeStress?.(p.slug)
+    const stressShown = stress !== undefined && (await this.deps.mergeStartedAt?.(reviewer.cwd)) === undefined
+    const dirty = await this.deps.gitDirty(reviewer.cwd)
+    if (stress && stressShown) {
+      this.mergingProjects.add(p.slug)
+      const minutes = Math.floor(this.awake(stress.startedAt, now) / MIN)
+      this.deps.setMerging?.(p.slug, reviewer.name, { kind: 'stress', taskId: stress.taskIds[0], taskIds: stress.taskIds, minutes })
+      if (!dirty) {
+        this.dirtySince.delete(key)
+        if (minutes < t.mergeStaleMin) return undefined
+        const cmds = this.longByName.get(reviewer.name) ?? []
+        return {
+          key: `merge-stale:${p.slug}`,
+          session: reviewer.name,
+          label: '压力段长时间未完成',
+          detail: `压力段（覆盖 ${stress.taskIds.join('、')}）已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
+        }
+      }
+    } else if (!dirty) {
       this.dirtySince.delete(key)
       this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
@@ -658,27 +723,28 @@ export class Watchdog {
         this.dirtySince.delete(key)
         this.mergingProjects.add(p.slug)
         const minutes = Math.floor(this.awake(mergeAt, now) / MIN)
-        const taskId = reviewTasks[0].id
-        this.deps.setMerging?.(p.slug, reviewer.name, { taskId, minutes })
+        const taskId = await this.mergingTaskId(reviewer.cwd, reviewTasks)
+        this.deps.setMerging?.(p.slug, reviewer.name, taskId ? { taskId, minutes } : { minutes })
         if (minutes < t.mergeStaleMin) return undefined
         const cmds = this.longByName.get(reviewer.name) ?? []
         return {
           key: `merge-stale:${p.slug}`,
           session: reviewer.name,
           label: '合并长时间未完成',
-          detail: `${taskId} 的合并已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
+          detail: `${taskId ? `${taskId} 的合并` : '集成目录的合并'}已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
         }
       }
     }
-    this.deps.setMerging?.(p.slug, reviewer.name, undefined)
+    if (!stressShown) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)
     if (this.awake(since, now) < t.dirtyMin * MIN) return undefined
+    const files = await this.deps.dirtyDetail?.(p.slug, reviewer.cwd).catch(() => undefined)
     return {
       key,
       session: reviewer.name,
-      label: '集成目录不干净',
-      detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）`
+      label: INTEGRATION_DIRTY_LABEL,
+      detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）${files ? `：\n${files}` : ''}`
     }
   }
 

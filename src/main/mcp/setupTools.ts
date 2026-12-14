@@ -1,0 +1,148 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import { draftSummary, type DraftOp, type SetupDraft } from '../../shared/setupDraft'
+import type { CreateProjectResult } from '../../shared/ipc'
+import { NOT_TRUSTED_CODE } from '../project/setupAssistant'
+
+/**
+ * 建项目助手（D-96 场景一，TK-472）的专用 MCP 工具：只改窗口里的预览草案，绝不写看板。
+ * 与团队会话的工具（tools.ts）完全分开：助手会话只能看到这里注册的 setup_* 工具。
+ */
+
+/** 助手会话 MCP 地址里的「项目」段：不是合法的项目标识（项目标识必须以字母开头），不会与真实项目冲突 */
+export const SETUP_MCP_PROJECT = '_setup'
+
+/** 用草案创建项目的选项（setup_create 与界面按钮相同） */
+export interface SetupCreateOptions {
+  /** 主工作分支不存在且用户已确认时，从该分支创建 */
+  createMainBranchFrom?: string
+}
+
+export interface SetupToolContext {
+  /** 助手会话 id（setup-N） */
+  id: string
+  get(): SetupDraft
+  /** 应用一个修改并推送给界面；不合法时抛错，草案不变 */
+  apply(op: DraftOp): Promise<SetupDraft>
+  /** 用当前草案创建项目（与界面「创建项目」按钮同一条路径；成功后助手会话随即结束） */
+  create(opts: SetupCreateOptions): Promise<CreateProjectResult>
+}
+
+type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean }
+
+export function registerSetupTools(server: McpServer, ctx: SetupToolContext): void {
+  const run = async (fn: () => Promise<SetupDraft>): Promise<ToolResult> => {
+    try {
+      return { content: [{ type: 'text', text: `已更新预览。\n${draftSummary(await fn())}` }] }
+    } catch (e) {
+      return { content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }], isError: true }
+    }
+  }
+
+  server.registerTool(
+    'setup_get',
+    { description: '查看右侧预览里的草案全文：先是全部设置的摘要（仓库目录、名称、标识、主 / 发布分支、目标、图标、worktree 目录与初始化、合并检查、模型 Profile，未填的注明默认值），再是完整 JSON（含 D-1 需求初稿、讨论与任务草案及其 key）。用户可能在预览里改过，修改前先看一遍', inputSchema: {} },
+    () => ({ content: [{ type: 'text', text: `${draftSummary(ctx.get())}\n\n${JSON.stringify(ctx.get(), null, 2)}` }] })
+  )
+
+  const icon = z.union([z.object({ kind: z.literal('library').optional(), name: z.string(), color: z.string() }).strict(), z.object({ kind: z.literal('file'), path: z.string() }).strict()])
+  const mergeChecks = z
+    .object({
+      commands: z.array(z.string()),
+      tiers: z.array(z.object({ name: z.string(), when: z.array(z.string()), commands: z.array(z.string()) }).strict()).optional(),
+      stress: z.object({ commands: z.array(z.string()) }).strict().optional(),
+      notes: z.string().optional()
+    })
+    .strict()
+
+  server.registerTool(
+    'setup_settings',
+    {
+      description: [
+        '修改项目设置（只传要改的字段，部分更新；字符串字段传空串 = 恢复默认，icon / mergeChecks 传 null = 恢复默认）。改之前先用 setup_get 看当前值（用户可能在预览里改过）。校验失败会返回原因：请在对话里说明并追问，不要编造值。字段：',
+        '- name：项目名称。',
+        '- mainBranch：主工作分支，所有任务最终合并进它；必须先和用户确认（不存在时创建项目会询问从哪个分支建）。',
+        '- goal：项目目标，一两句话（Markdown）。',
+        '- slug：项目标识（小写字母开头，仅含 a-z 0-9 -，长度 2-31）；默认按名称 / 仓库目录名自动生成，一般不用改。',
+        '- repoPath：仓库目录（绝对路径，必须直接包含 .git 目录，worktree 不行）。会先按新建项目预检校验（是 git 仓库、有提交），不通过就报错且不切换（仓库还没被 Claude Code 信任不拦切换：界面上会出现「去信任」卡片，信任前只是不能创建项目）；通过后本助手进程会在新目录重启，你会收到一条交接消息。改之前必须先向用户复述新旧路径并得到确认。',
+        '- releaseBranch：发布分支；默认与主工作分支相同。',
+        '- icon：项目图标，{name, color}（图标库键名与预设底色）或 {kind:"file", path}（仓库内图片的相对路径）；默认按名称与标识自动生成。',
+        '- worktreeRoot：agent 的 worktree 根目录（绝对路径）；默认 ~/.flagship/worktrees/<标识>。',
+        '- worktreeSetup：每个新 worktree 创建后执行一次的初始化命令（bash -lc，相对仓库根或绝对路径）；默认不配置。',
+        '- mergeChecks：合并前检查 {commands（默认档，至少一条）, tiers?[{name, when[glob], commands[]}], stress?{commands[]}, notes?}；默认不设置，reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」。',
+        '- modelProfile：模型 Profile 名（必须是设置页里已有的静态 / 智能 Profile）；默认用全局默认 Profile，传空串或 "@default" 即默认。'
+      ].join('\n'),
+      inputSchema: {
+        name: z.string().optional(),
+        mainBranch: z.string().optional(),
+        goal: z.string().optional(),
+        slug: z.string().optional(),
+        repoPath: z.string().optional(),
+        releaseBranch: z.string().optional(),
+        icon: icon.nullable().optional(),
+        worktreeRoot: z.string().optional(),
+        worktreeSetup: z.string().optional(),
+        mergeChecks: mergeChecks.nullable().optional(),
+        modelProfile: z.string().optional()
+      }
+    },
+    (patch) => run(() => ctx.apply({ op: 'settings', patch }))
+  )
+
+  server.registerTool(
+    'setup_requirement',
+    { description: '写 D-1 需求初稿（markdown 全文，覆盖原稿）：项目是什么、要达到什么、已知约束', inputSchema: { text: z.string() } },
+    ({ text }) => run(() => ctx.apply({ op: 'requirement', text }))
+  )
+
+  server.registerTool(
+    'setup_discussion',
+    {
+      description: '新增一条首批讨论草案（不传 key），或按 key（如 d1）整体改写一条。讨论用于还需要和用户商量的议题',
+      inputSchema: { key: z.string().optional(), title: z.string(), body: z.string() }
+    },
+    ({ key, title, body }) => run(() => ctx.apply({ op: 'discussion', ...(key !== undefined ? { key } : {}), title, body }))
+  )
+
+  server.registerTool(
+    'setup_task',
+    {
+      description:
+        '新增一条首批任务草案（不传 key），或按 key（如 t1）整体改写一条。body 用「## 背景 / ## 要做什么 / ## 验收条件」结构；priority 为 P0 / P1 / P2（缺省 P1），level 为 1–5（1 最难，缺省 3）',
+      inputSchema: { key: z.string().optional(), title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']).optional(), level: z.number().int().optional() }
+    },
+    ({ key, title, body, priority, level }) =>
+      run(() => ctx.apply({ op: 'task', ...(key !== undefined ? { key } : {}), title, body, ...(priority ? { priority } : {}), ...(level !== undefined ? { level } : {}) }))
+  )
+
+  server.registerTool(
+    'setup_create',
+    {
+      description:
+        '用右侧预览的当前内容创建项目（与界面「创建项目」按钮完全相同：整体校验、失败回滚、启动团队），成功后切到新项目、本会话随即结束。只在用户明确表示要创建时调用；调用前先用一句话复述名称、仓库路径、主工作分支、任务数，以及所有非默认的设置。失败会返回原因（如缺主工作分支、分支不存在；仓库还没被 Claude Code 信任时提示用户点聊天里的「去信任」卡片，不要重试），请在对话里说明并追问，不要自行编造设置。主工作分支不存在时，用户确认后传 createMainBranchFrom（如 main）再调用',
+      inputSchema: { createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/).optional() }
+    },
+    async ({ createMainBranchFrom }): Promise<ToolResult> => {
+      try {
+        const r = await ctx.create(createMainBranchFrom ? { createMainBranchFrom } : {})
+        if (r.ok) return { content: [{ type: 'text', text: '项目已创建，团队正在启动，窗口已切到新项目；本会话即将结束，不需要再做什么。' }] }
+        if (r.code === NOT_TRUSTED_CODE) {
+          return { content: [{ type: 'text', text: `${r.message}请在对话里提示用户点聊天里「去信任」卡片上的按钮完成确认；不要自行重试 setup_create，用户确认后再创建。` }], isError: true }
+        }
+        const text =
+          r.code === 'BRANCH_MISSING' && r.branch
+            ? `主工作分支 ${r.branch} 不存在。请问用户是否从 main（或用户指定的分支）创建，确认后用 setup_create(createMainBranchFrom=…) 再调用`
+            : `创建失败：${r.message}`
+        return { content: [{ type: 'text', text }], isError: true }
+      } catch (e) {
+        return { content: [{ type: 'text', text: `创建失败：${e instanceof Error ? e.message : String(e)}` }], isError: true }
+      }
+    }
+  )
+
+  server.registerTool(
+    'setup_remove',
+    { description: '按 key 删除一条讨论或任务草案', inputSchema: { key: z.string() } },
+    ({ key }) => run(() => ctx.apply({ op: 'remove', key }))
+  )
+}

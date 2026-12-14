@@ -2,18 +2,20 @@
 import type { SessionAction } from '../../shared/ipc'
 import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, SessionRuntime, Task } from '../../shared/types'
 
-import type { QuestionVersion } from '../../shared/discussionLog'
-import type { DiscussionReads } from '../../shared/discussionReads'
+import type { DiscussionReads, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
 import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
+import type { FilePreview } from '../../shared/fileRefs'
+import { checkProjectFiles, previewProjectFile, projectFileBaseDir, resolveProjectFile } from '../files/projectFiles'
+import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName'>
+export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName' | 'notifyDiscussionReplied' | 'deps'>
 
 /** 窗口会话 / PTY / 干预 / 事件 / 讨论的界面 IPC 操作 */
 export class SessionIoService {
@@ -160,6 +162,44 @@ export class SessionIoService {
     return this.h.requireBound(windowId).repoDocs.searchFiles(query)
   }
 
+  // ---------- 文件引用与预览（TK-488，只读，限定在项目集成目录内） ----------
+
+  /** 批量检查哪些相对路径是集成目录里真实存在的文件。 */
+  async fileRefsCheck(windowId: WindowId, paths: string[]): Promise<Record<string, boolean>> {
+    return checkProjectFiles(this.h.requireBound(windowId).cfg.repoPath, paths)
+  }
+
+  /** 文件预览；带上绑定了该文件的讨论（D-74）。 */
+  async filePreview(windowId: WindowId, path: string): Promise<FilePreview | null> {
+    const ctx = this.h.requireBound(windowId)
+    const root = ctx.cfg.repoPath
+    const p = await previewProjectFile(root, path, {
+      lastCommit: async (rel) => {
+        const out = (await defaultGit(root, ['log', '-1', '--format=%h%x1f%s%x1f%cI', '--', rel])).trim()
+        const [hash, subject, date] = out.split('\x1f')
+        return hash && subject !== undefined && date ? { hash, subject, date } : undefined
+      },
+      htmlUrl: (rel) => artifactUrl(ctx.cfg.slug, `file:${rel}`, rel.split('/').pop() as string)
+    })
+    if (!p) return null
+    const d = (await ctx.board.listDiscussions()).find((x) => x.repoPath === p.path)
+    return d ? { ...p, discussion: { id: d.id, title: d.title, status: d.status } } : p
+  }
+
+  /** 在系统文件管理器中显示该文件。 */
+  async fileReveal(windowId: WindowId, path: string): Promise<void> {
+    const f = await resolveProjectFile(this.h.requireBound(windowId).cfg.repoPath, path)
+    if (!f) throw new Error('文件不存在')
+    this.h.deps.host.revealPath?.(f.real)
+  }
+
+  /** 预览协议用：`file:<相对路径>` 文档的资源目录（主文件所在目录）；不合法 / 不存在返回 undefined。 */
+  async projectFileBaseDir(slug: string, docId: string): Promise<string | undefined> {
+    const ctx = this.h.contexts.get(slug)
+    if (!ctx || !docId.startsWith('file:')) return undefined
+    return projectFileBaseDir(ctx.cfg.repoPath, docId.slice('file:'.length))
+  }
+
   async listTasks(windowId: WindowId): Promise<Task[]> {
     return this.h.requireBound(windowId).board.listTasks()
   }
@@ -167,7 +207,7 @@ export class SessionIoService {
   async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
-    ctx.bridge.discussionReplied(d, body)
+    this.h.notifyDiscussionReplied(ctx, d, body)
   }
 
   /** 讨论已读状态快照（TK-306）。 */
@@ -189,7 +229,15 @@ export class SessionIoService {
     await this.h.requireBound(windowId).board.setDiscussionPinned(id, USER, pinned)
   }
 
-  async setDiscussionStatus(windowId: WindowId, id: string, status: DiscussionStatus): Promise<void> {
-    await this.h.requireBound(windowId).board.setDiscussionStatus(id, USER, status)
+  /** 改讨论状态；closed（作废）必须带原因，作为一条留言写入（TK-469）。 */
+  async setDiscussionStatus(windowId: WindowId, id: string, status: DiscussionStatus, reason?: string): Promise<void> {
+    const board = this.h.requireBound(windowId).board
+    if (status === 'closed') {
+      const text = reason?.trim() ?? ''
+      if (text === '') throw new Error('关闭讨论必须填写原因')
+      await board.replyDiscussion(id, USER, `已关闭：${text}`, 'closed')
+      return
+    }
+    await board.setDiscussionStatus(id, USER, status)
   }
 }

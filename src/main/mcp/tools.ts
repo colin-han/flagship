@@ -1,17 +1,19 @@
+import { guideIndex, readGuide } from '../project/guides'
+import { promptVarsFor } from '../project/prompts'
 import { registerArtifactTools } from './artifactTools'
 import { registerAgentTools } from './agentTools'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { RepoDocService, TopicInput } from '../discussionRepo/repoDocService'
+import { annotateQuestionComments, assertCanSettle, commentsText, dependencyLabel, DISCUSSION_KIND_LABEL, discussionKindOf, linkedDiscussionIds, PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText, tasksLinkedTo, unhandledUserComments, waitingFor, waitingStatus } from '@flagship/board-core'
 import { repoBindingState, repoStateText } from '../../shared/discussionRepo'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
 import { attachmentSection } from '../../shared/attachments'
 import { parseRoute } from '../../shared/routing'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { dependencyLabel } from '../../shared/dependencies'
-import { claimCommentHint, commentsText, unhandledCommentsError, unhandledUserComments } from '../../shared/comments'
+import { claimCommentHint, unhandledCommentsError } from '../../shared/comments'
 import { isMonitor, isWorker } from '../../shared/roles'
 import { labelOfSessionName, resolveSession, sessionLabel } from '../../shared/workerIdentity'
 import { agentListText, buildAgentEntries } from '../project/agents'
@@ -19,15 +21,12 @@ import { workerListText } from '../project/dispatch'
 import { DEFAULT_LEVEL, DEFAULT_RUN_MODE, levelText, modeRangesText, RUN_MODE_LABEL, RUN_MODES, tiersFor, workerTier, type RunMode, type TaskLevel } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/modelProvider'
 import { renderReplyBody, splitQuestionBody } from './question'
-import { annotateQuestionComments } from '../../shared/discussionQuestions'
 import { attachImages } from './images'
 import { resolveRejectionReason, truncateCheckOutput } from '../../shared/rejection'
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { Discussion, Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
 import { MODEL_SLOTS, type ModelProfiles, type ModelSlot, type ModelSlotSpec } from '../../shared/modelProfiles'
-import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText } from '../../shared/phases'
 import { type BoardStore, slugify, waitingText } from '../store/boardStore'
-import { waitingFor, waitingStatus } from '../../shared/blocked'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
@@ -36,7 +35,13 @@ import type { SchedulerService } from '../scheduler/schedulerService'
 import type { MonitorService } from '../monitor/monitorService'
 import { splitSchedulerBody } from '../../shared/scheduler'
 import { registerCrossProjectTools, type CrossProjectApi } from './crossProjectTools'
+import { registerResourceTools, type ResourceApi } from './resourceTools'
+import { exclusiveClaim, LOCAL_COMPUTE } from '../../shared/resources'
 import type { Scheduler } from '../../shared/types'
+import { DEFER_REASON_LABEL, type DeferReason } from '../project/mergeNotice'
+import type { StressService } from '../project/stressRuns'
+import { stressGate, stressGateText } from '../../shared/stress'
+import { discussionConclusion } from '../project/discussionTaskSync'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -78,6 +83,8 @@ export interface ToolContext {
   setWorkerDisabled?: (role: string, input: { disabled: boolean; until?: string; reason?: string }) => Promise<string>
   /** 其他已打开项目的概况（仅 triage 的 project_peers 用） */
   projectPeers?: () => Array<{ slug: string; name: string; goal: string }>
+  /** 资源与独占锁（TK-492）：已绑定调用者项目的接口；缺省时 resource_* 不可用、task_update 不能改资源声明 */
+  resources?: ResourceApi
   /** 跨项目沟通（D-68 / TK-361）：已绑定调用者项目的服务；缺省时 project_ask 等不可用 */
   crossProject?: CrossProjectApi
   /** 把用户输入移到另一个已打开项目（TK-138，仅 triage 的 input_move 用；复用 TK-137 的移动逻辑） */
@@ -86,6 +93,10 @@ export interface ToolContext {
   deliverToSession?: (role: string, key: string, text: string) => void
   /** 向 triage 注入一条 app 反馈（TK-300：转交纠错经验；走 triage 的待投递队列） */
   notifyTriage?: (text: string) => void
+  /** reviewer 暂缓合并（TK-422）：app 记下原因，条件解除后唤醒并通知 reviewer；缺省时 merge_defer 不可用 */
+  deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => void
+  /** 压力段（D-89 / TK-438）：待跑清单、补跑记录与修复任务；缺省时 stress_run 不可用、阶段不受压力段门槛限制 */
+  stress?: Pick<StressService, 'start' | 'finish' | 'status'>
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
   branchExists?: (branch: string) => Promise<boolean>
   /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
@@ -148,7 +159,9 @@ function rejectLegacyLevel(args: { complexity?: unknown; clarity?: unknown; expe
   throw new Error(`参数 ${used.join(' / ')} 已废弃（D-40）：难度改用 level（1–5，1 最难）${used.includes('expedite') ? '；用户在等的任务直接把优先级定为 P0' : ''}`)
 }
 
-const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
+/** 回应的是哪条用户输入（处理带 `[input #n]` 的消息时传 n；主入口时间线据此显示处理状态，D-96 M3） */
+const inputSeqParam = z.number().int().positive().optional().describe('回应的用户输入编号：处理带 [input #n] 的消息时传 n')
+const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 /** 结构化题目（TK-223）：与 shared/discussionForm 的 FormQuestion 一致，细节校验（选项数、建议下标）在 validateQuestions 里。 */
 const formQuestions = z.array(
   z.object({
@@ -157,12 +170,17 @@ const formQuestions = z.array(
     type: z.enum(['single', 'multi', 'text']).describe('single 单选 / multi 多选 / text 文本'),
     options: z.array(z.string()).optional().describe('single / multi 必填，至少 2 项'),
     recommended: z.array(z.number().int()).optional().describe('建议答案的下标（从 0 起），界面标“建议”并预选'),
-    allowOther: z.boolean().optional().describe('是否附“其他”自由输入，默认 true')
+    allowOther: z.boolean().optional().describe('是否附“其他”自由输入，默认 true'),
+    optional: z.boolean().optional().describe('选填：可以不答的问题标 true，没作答也能提交；默认 false = 必答')
   })
 )
 /** 附图（TK-225）：本机图片的绝对路径，服务端校验后复制进项目附件目录，并在正文末尾追加 markdown 图片 */
 const imagesInput = z.array(z.string().min(1)).max(20).optional().describe('附图：本机图片绝对路径（png / jpg / gif / webp / svg，≤10MB），服务端复制进项目附件目录并在正文末尾追加 ![图 n](attachments/…)')
-const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；全部题必答）。有选择题时用它，不要只写“回复编号”'
+const DISCUSSIONS_HELP =
+  'discussions（可选，D-95）：关联的讨论 D-n 列表（必须存在；task_update 时整体替换，空数组清除，修改自动记进展）——建任务时关联它的来源讨论；用户之后在关联讨论里的回复、讨论定论的结论由 app 自动记进本任务进展并通知负责人，不必手抄；挂起等待的讨论（waitFor.discussions）自动算作关联'
+const discussionsInput = z.array(z.string()).optional().describe('关联的讨论 D-n 列表；task_update 时整体替换，空数组清除')
+const QUICK_HELP = '标记为「确认」类（D-98）：一次性、独立、一张表单问完、答完不再追问；定论后立即归档。拿不准不要标；绑定文件的讨论恒为「文档」。之后你再发带问题的提问评论、或用户在答复之外追加文字，会自动升级为普通讨论'
+const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；默认全部题必答，可以不答的问题标 optional: true）。有选择题时用它，不要只写“回复编号”'
 const taskStatus = z.enum([
   'todo',
   'in_progress',
@@ -284,7 +302,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'worker_list',
-    { description: '实时列出项目中所有 worker：W-n（显示名）、SendMessage 用的会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置（派单前先调用）' },
+    { description: '实时列出项目中所有 worker：W-n（显示名）、SendMessage 用的会话名、模型、状态、取任务范围全文、名下未完成任务、是否闲置' },
     () =>
       guarded(async () => {
         const runtimes = ctx.sessions.list()
@@ -421,7 +439,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'worker_rename',
     {
       description:
-        '修改 worker（或 architect）的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 项目内唯一（大小写不敏感），≤40 字符，不能含换行、反引号、|、括号，不能写成 W-n 形式。编号 W-n 与会话名不变，运行中的会话不受影响',
+        '修改 worker（或 architect）的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能含换行等控制字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。编号 W-n 与会话名不变，运行中的会话不受影响',
       inputSchema: { worker: z.string().min(1), displayName: z.string() }
     },
     ({ worker, displayName }) =>
@@ -473,9 +491,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '创建讨论（D-73）：body 是主题，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进主题（有 questions 时按需要用户参与处理，needsUser 可传 true）。主题以后用 discussion_update_topic 更新，可改成 html。repoPath（D-74，可选）：主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）时绑定仓库里的一个文件——相对仓库根目录，扩展名 .md / .markdown / .html / .htm，一份文件只能绑定一个讨论；文件已存在且 body 为空时主题直接显示文件内容，否则 body 是未入库的草稿，定论（settled）时由 app 写进文件并提交一次',
-      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录，.md / .html）；一次性的确认、排查类讨论不要绑定') }
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录，.md / .html）；一次性的确认、排查类讨论不要绑定'), quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
     },
-    ({ title, body, needsUser, questions, images, repoPath }) =>
+    ({ title, body, needsUser, questions, images, repoPath, quick, inputSeq }) =>
       guarded(async () => {
         // 先校验路径（规则、是否已被别的讨论绑定），不合格就不建讨论
         if (repoPath !== undefined) await repoDocs().checkPath(repoPath)
@@ -485,6 +503,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           body: await attachImages(split.topic, images, ctx.attachmentsDir),
           needsUser: needsUser || split.questionEntry !== undefined,
           createdBy: session,
+          // 绑定文件的讨论类别恒为「文档」，quick 不生效
+          ...(quick && repoPath === undefined ? { quick: true } : {}),
+          ...(inputSeq !== undefined ? { inputSeq } : {}),
           ...(split.questionEntry ? { questionEntry: split.questionEntry } : {})
         })
         if (repoPath === undefined) return `已创建讨论 ${d.id}（${d.status}）`
@@ -501,12 +522,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_reply',
     {
       description:
-        '回复讨论，可同时修改状态。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
+        '回复讨论，可同时修改状态。status="settled"（定论，D-95）前主题末尾必须已有非空的 `## 结论` 段（html 主题为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。status="closed"（已关闭 / 作废）：议题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个讨论的挂起任务不会自动解除（app 给它们追加备注并通知 architect 决定）；之后传别的 status 可重新打开，用户在已关闭的讨论里回复会自动重新打开（answered）。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
       inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
     ({ id, body, status, questions, images }) =>
       guarded(async () => {
         const before = status === 'settled' ? await board.getDiscussion(id) : undefined
+        if (before && before.status !== 'settled') assertCanSettle(before, await discussionConclusion(board, before))
         const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status)
         const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；主题已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
         return `已回复讨论 ${d.id}（${d.status}）${committed}`
@@ -601,7 +623,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_get',
     {
       description:
-        '读取讨论全文：主题（html 主题给自动摘要）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在）；没有草稿时主题就是文件的最新内容',
+        '读取讨论全文：主题（html 主题给自动摘要）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要；列出关联的任务（任务的 discussions 或挂起等待它，D-95）。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在）；没有草稿时主题就是文件的最新内容',
       inputSchema: { id: z.string() }
     },
     ({ id }) =>
@@ -621,13 +643,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
                 ? '\n（下面的主题是草稿，定论时由 app 写进文件并提交）'
                 : ''
         const repo = st ? `\n${repoLine(d)}${hint}` : ''
-        return `# ${d.id} ${d.title}\n\n状态：${d.status} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}\n\n${annotateQuestionComments(d.body)}`
+        const linked = tasksLinkedTo(d.id, await board.listTasks())
+        const linkedLine = linked.length > 0 ? `\n关联任务：${linked.map((t) => `${t.id} [${t.status}] ${t.title}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}`).join('；')}` : ''
+        return `# ${d.id} ${d.title}\n\n状态：${d.status} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}\n\n${annotateQuestionComments(d.body)}`
       })
   )
 
   server.registerTool(
     'discussion_list',
-    { description: '列出讨论；bound=true 只列绑定了仓库文件的讨论（D-74，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
+    { description: '列出讨论（每条带类别：文档 / 确认 / 讨论，D-98；找用户确认前先用它看有没有相关讨论）；bound=true 只列绑定了仓库文件的讨论（D-74，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
     ({ status, bound }) =>
       guarded(async () => {
         const list = (await board.listDiscussions(status)).filter((d) => !bound || d.repoPath)
@@ -635,7 +659,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ? bound
             ? '（没有绑定仓库文件的讨论）'
             : '（无讨论）'
-          : list.map((d) => `- ${d.id} [${d.status}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}${d.repoPath ? ` — ${repoLine(d)}` : ''}`).join('\n')
+          : list.map((d) => `- ${d.id} [${d.status}] [${DISCUSSION_KIND_LABEL[discussionKindOf(d)]}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}${d.repoPath ? ` — ${repoLine(d)}` : ''}`).join('\n')
       })
   )
 
@@ -653,34 +677,62 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停`,
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示') }
+        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；stressCheck（可选，D-89，仅 architect / task-manager 可设）：任务需要压力段（项目设置里声明的慢护栏）时传 true，按本项目约定判断——合并时 reviewer 只跑轻量段，标记的任务合并后进入待跑压力段，reviewer 空闲时补跑；${DISCUSSIONS_HELP}`,
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), discussions: discussionsInput, worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam }
     },
-    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, worker }) =>
+    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, stressCheck, discussions, worker, inputSeq }) =>
       guarded(async () => {
+        if (stressCheck !== undefined) assertStressSetter()
+        if (selfAssign && callerRole() !== 'architect') throw new Error('只有 architect 可以用 selfAssign 建「自己执行」的任务；其他角色建的任务由 app 按规则派单')
         if (schedule?.window.trim()) assertScheduleSetter()
         if (phase?.trim()) assertPhaseWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
         if (level === undefined) throw new Error(`缺少 level：建任务必须填难度级别。${levelGuideFor(mode())}`)
-        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}) })
-        return `已创建任务 ${t.id}（${t.priority}，${levelText(t)}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(inputSeq !== undefined ? { inputSeq } : {}), ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}), ...(selfAssign ? { selfAssign: true } : {}), ...(stressCheck ? { stressCheck: true } : {}), ...(discussions?.length ? { discussions } : {}) })
+        if (selfAssign) {
+          const branch = await freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.project.slug, ctx.branchExists)
+          const c = await board.claimTask(t.id, session, branch)
+          return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+        }
+        return `已创建任务 ${t.id}（${t.priority}，${levelText(t)}${t.stressCheck ? '，需要压力段' : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+      })
+  )
+
+  server.registerTool(
+    'guide',
+    {
+      description: '低频流程的完整说明；模板里出现「详见 guide(<topic>)」时调用。不传 topic 列出全部 topic 及一句话说明；内容按调用者角色替换占位符',
+      inputSchema: { topic: z.string().optional() }
+    },
+    ({ topic }) =>
+      guarded(async () => {
+        if (topic === undefined || topic.trim() === '') return guideIndex()
+        const role = callerRole()
+        if (role === undefined) throw new Error('无法识别调用者角色')
+        return readGuide(topic.trim(), role, promptVarsFor(ctx.project, ctx.sessionNames))
       })
   )
 
   server.registerTool(
     'task_list',
-    { description: '列出任务', inputSchema: { status: taskStatus.optional() } },
-    ({ status }) =>
+    {
+      description: '列出任务。updatedSince（ISO 时间）= 只列出该时间之后有过任何变化（状态、进展记录、留言、依赖等）的任务；例行走查只看自上次走查以来有变化的任务，不要每次读全部',
+      inputSchema: { status: taskStatus.optional(), updatedSince: z.string().optional() }
+    },
+    ({ status, updatedSince }) =>
       guarded(async () => {
-        const list = await board.listTasks(status)
-        const all = status === undefined ? list : await board.listTasks()
+        const since = updatedSince === undefined || updatedSince.trim() === '' ? undefined : Date.parse(updatedSince)
+        if (since !== undefined && Number.isNaN(since)) throw new Error(`updatedSince 不是合法的 ISO 时间：${updatedSince}`)
+        const full = await board.listTasks(status)
+        const list = since === undefined ? full : full.filter((t) => Date.parse(t.updatedAt) > since)
+        const all = status === undefined ? full : await board.listTasks()
         const discussions = list.some((t) => t.status === 'blocked') ? await board.listDiscussions() : []
         return list.length === 0
           ? '（无任务）'
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（执行时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
               )
               .join('\n')
       })
@@ -699,14 +751,27 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.assignee) lines.push(`负责人：${labelOf(t.assignee)}${labelOf(t.assignee) !== t.assignee ? `（会话名 \`${t.assignee}\`）` : ''}`)
         else if (t.lastAssignee) lines.push(`上一任负责人：${labelOf(t.lastAssignee)}`)
         lines.push(`级别：${levelText(t)}（可接档位：${levelTiersText(t.level, mode())}）`)
+        if (t.selfAssigned) lines.push('执行方式：architect 自己执行（selfAssign），不进派单')
         if (t.phase) lines.push(`所属阶段：${t.phase}`)
         if (t.doneDuringPhase) lines.push(`完成于阶段：${t.doneDuringPhase}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
         if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
-        if (t.status === 'blocked') lines.push(`挂起：${blockedSummary(t, await board.listTasks(), await board.listDiscussions())}${waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 ? '（条件全部满足后自动解除）' : '（只有原因，需手动 task_update(status="todo") 解除）'}`)
+        if (t.status === 'blocked') lines.push(`挂起：${blockedSummary(t, await board.listTasks(), await board.listDiscussions())}${waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 && !waitingFor(t).reason ? '（条件全部满足后自动解除）' : '（只有原因或带原因，需手动 task_update(status="todo") 解除）'}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
+        const linkedIds = linkedDiscussionIds(t)
+        if (linkedIds.length > 0) {
+          const all = await board.listDiscussions()
+          lines.push(
+            `关联讨论：${linkedIds
+              .map((d) => {
+                const x = all.find((y) => y.id === d)
+                return x ? `${d} [${x.status}] ${x.title}` : `${d}（不存在）`
+              })
+              .join('；')}（用户在这些讨论里的回复与定论结论由 app 自动记进进展记录）`
+          )
+        }
         const comments = commentsText(t.comments)
         return `${lines.join('\n')}\n\n${t.body}${comments ? `\n\n${comments}` : ''}`
       })
@@ -718,7 +783,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     ({ id }) =>
       guarded(async () => {
         const me = ctx.project.sessions.find((s) => s.role === callerRole())
-        if (me && isMonitor(me)) throw new Error('monitor 不认领任务：你只处理 [flagship-watch] 批次，需要修复的问题用 task_create 建任务交给 worker')
+        if (me && isMonitor(me)) throw new Error('monitor 不认领任务：你只处理 app 注入的监视批次，需要修复的问题用 task_create 建任务交给 worker')
         let current = await board.getTask(id)
         const branch = current.branch ?? (await freeBranchName(`task/${id}-${slugify(current.title)}`, ctx.project.slug, ctx.branchExists))
         // architect 不在派单名单里（不是 worker）：它给自己建的任务（文档 / 需求任务）自行认领，等同于自派自确认
@@ -740,7 +805,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支、清空负责人，不派单；有前置任务或讨论的会在它们合并 / 定论后自动解除回 todo，只有 reason 的需要 task_update(status="todo") 手动解除；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、是否需要压力段（stressCheck=true/false，D-89；仅 architect / task-manager 可改）、资源声明（resources=[{resource:"local:compute",mode:"exclusive"}] 改为独占并提交独占申请（等用户批准，note 作为申请理由）；传 [] 改回共享并撤回申请；仅 architect / task-manager 可改，TK-492）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],reason?:"…"}，前置任务用 dependsOn 设置，三者至少一项；挂起保留分支、清空负责人，不派单；有前置任务或讨论且没有 reason 的，会在它们合并 / 定论后自动解除回 todo；带 reason 的（含只有 reason 的）条件满足后也不自动解除，需 task_update(status="todo") 手动解除（D-83 q3）；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -753,12 +818,21 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         schedule: scheduleInput.optional(),
         dependsOn: z.array(z.string()).optional(),
         phase: z.string().optional(),
+        stressCheck: z.boolean().optional(),
+        resources: z.array(z.object({ resource: z.string(), mode: z.enum(['shared', 'exclusive']) }).strict()).max(4).optional(),
+        discussions: discussionsInput,
         waitFor: z.object({ discussions: z.array(z.string()).optional(), reason: z.string().optional() }).optional(),
         worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示')
       }
     },
-    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, waitFor, worker }) =>
+    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, stressCheck, resources, discussions, waitFor, worker }) =>
       guarded(async () => {
+        if (stressCheck !== undefined) assertStressSetter()
+        if (resources !== undefined) {
+          const me = callerRole()
+          if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以修改任务的资源声明（resources）')
+          if (!ctx.resources) throw new Error('本环境不支持资源锁')
+        }
         if (schedule) assertScheduleSetter()
         if (phase !== undefined) assertPhaseWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
@@ -788,9 +862,18 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           note,
           priority,
           title,
-          level
+          level,
+          ...(stressCheck !== undefined ? { stressCheck } : {}),
+          ...(resources !== undefined ? { resources } : {}),
+          ...(discussions !== undefined ? { discussions } : {})
         })
-        return `已更新任务 ${t.id}（${t.status}）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
+        // 改成独占：提交独占申请（已有进行中申请的不重复）；改回共享的撤回由 app 在任务事件里处理
+        let extra = ''
+        if (resources !== undefined && ctx.resources && exclusiveClaim(t.resources, LOCAL_COMPUTE)) {
+          const created = await ctx.resources.request([t.id], note?.trim() || '通过 task_update 声明独占')
+          extra = created.length > 0 ? `；已提交独占申请 ${created.map((r) => r.id).join('、')}，等用户在确认卡上批准` : '；已有进行中的独占申请'
+        }
+        return `已更新任务 ${t.id}（${t.status}）${extra}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}`
       })
   )
 
@@ -815,6 +898,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   // ---------- 路线图阶段（phase，P-n，TK-182） ----------
 
   /** 阶段与任务阶段归属的写入：只有 architect 与 task-manager；其他角色只读（triage 也不能写）。 */
+  const assertStressSetter = (): void => {
+    const me = callerRole()
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以设置任务是否需要压力段（stressCheck）')
+  }
   const assertPhaseWriter = (): void => {
     const me = callerRole()
     if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以创建 / 修改路线图阶段，或设置任务的所属阶段；其他角色只读')
@@ -877,12 +964,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'phase_update',
     {
       description:
-        '更新阶段（仅 architect / task-manager）：tasks（可选）把任务批量归属到该阶段；title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
+        '更新阶段（仅 architect / task-manager）：压力段未清零（有待跑项或未完成的压力段修复任务）时不能把阶段设为 done；tasks（可选）把任务批量归属到该阶段；title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
       inputSchema: { id: z.string(), title: z.string().min(1).optional(), goal: z.string().optional(), order: z.number().optional(), status: phaseStatus.optional(), targetDate: z.string().optional(), summary: z.string().optional(), autoAdvance: autoAdvanceParam, tasks: tasksParam }
     },
     ({ id, tasks, ...patch }) =>
       guarded(async () => {
         assertPhaseWriter()
+        if (patch.status === 'done' && ctx.stress) {
+          // 阶段结束前压力段必须清零（D-89 / TK-438）：待跑项跑完、修复任务收尾
+          const blocked = stressGateText(stressGate(await board.listTasks()))
+          if (blocked) throw new Error(`${blocked}。阶段结束前必须跑完压力段并修复全部问题`)
+        }
         const ids = tasks?.length ? await board.validateTaskIds(tasks) : []
         const p = await board.updatePhase(id, session, patch)
         const head = `已更新阶段 ${p.id}（${PHASE_STATUS_LABEL[p.status]}）`
@@ -917,7 +1009,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_create',
     {
       description:
-        '创建计划任务（scheduler，编号 S-n）：name（可选，缺省 s-<n>；小写字母开头，仅含小写字母 / 数字 / 连字符，2-31 位，不与会话 / Monitor 重名；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+        '创建计划任务（scheduler，编号 S-n）：name（显示名，可选，缺省 s-<n>；可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
       inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
     ({ title, name, cron, tz, task: { worker, complexity, clarity, expedite, ...task }, skipIfOpen }) =>
@@ -956,7 +1048,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_update',
     {
       description:
-        '修改计划任务：name（改名；规则同 Monitor 名，项目内唯一且不与会话 / Monitor 重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
+        '修改计划任务：name（改显示名；规则同 worker / Monitor：≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务不重名）/ cron / tz（空字符串清除，回到本机时区）/ 标题 / 任务模板（title、body、priority、level）/ skipIfOpen / enabled（false=停用，不再触发）。改 cron、tz 或重新启用会重算下次触发时间。triage 不能修改',
       inputSchema: {
         id: z.string(),
         title: z.string().min(1).optional(),
@@ -1024,7 +1116,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       {
         description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为 Monitor 的 worktree，环境变量含 FLAGSHIP_*），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 architect / worker / Monitor 可用',
         inputSchema: {
-          name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不要求唯一，之后可用 monitor_rename 改）；内部名按编号自动生成'),
+          name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感），之后可用 monitor_rename 改）；内部名按编号自动生成'),
           script: z.string().describe('watch.sh 全文'),
           instructions: z.string().describe('处理要求（instructions.md）：怎么判断、什么情况建任务 / 告知用户、建任务的优先级与正文要求'),
           model: z.string().optional().describe('默认 sonnet'),
@@ -1099,7 +1191,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'monitor_rename',
     {
       description:
-        '修改 Monitor 的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不要求唯一，不能写成 W-n / M-n / S-n 形式。改名不检查引用，编号 M-n 与会话名不变',
+        '修改 Monitor 的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。改名不检查引用，编号 M-n 与会话名不变',
       inputSchema: { monitor: z.string().min(1), displayName: z.string() }
     },
     ({ monitor, displayName }) =>
@@ -1131,7 +1223,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'merge_request',
-    { description: '请求合并：任务进入 review', inputSchema: { taskId: z.string() } },
+    { description: '请求合并：任务进入 review。app 会自动向 reviewer 注入合并请求（休眠则先唤醒），合并结果也由 app 通知负责人（TK-422）', inputSchema: { taskId: z.string() } },
     ({ taskId }) =>
       guarded(async () => {
         // 提交合并前必须处理完用户留言（TK-130）：每条用户留言要有负责人的回复。
@@ -1149,10 +1241,54 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   )
 
   server.registerTool(
+    'merge_defer',
+    {
+      description:
+        '暂缓合并（仅 reviewer；TK-422）：集成目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（集成目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；集成目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
+      inputSchema: { taskId: z.string(), reason: z.enum(['release_lock', 'artifact_lock', 'dirty']), detail: z.string().optional() }
+    },
+    ({ taskId, reason, detail }) =>
+      guarded(async () => {
+        if (callerRole() !== 'reviewer') throw new Error('只有 reviewer 可以暂缓合并')
+        if (!ctx.deferMerge) throw new Error('当前环境不支持 merge_defer')
+        const t = await board.getTask(taskId)
+        if (t.status !== 'review') throw new Error(`${taskId} 当前是 ${t.status}，不是待合并（review）状态`)
+        ctx.deferMerge(taskId, reason, detail?.trim() || undefined)
+        await board.updateTask(taskId, session, { note: `合并暂缓：${DEFER_REASON_LABEL[reason]}${detail?.trim() ? `（${detail.trim()}）` : ''}` })
+        return `已记录 ${taskId} 合并暂缓（${DEFER_REASON_LABEL[reason]}）；原因解除后 app 会通知你继续合并`
+      })
+  )
+
+  server.registerTool(
+    'stress_run',
+    {
+      description:
+        '压力段（仅 reviewer；D-89 / TK-438）：合并时只跑轻量段；标记了需要压力段的任务合并后进入待跑清单，没有待合并请求时 app 通知你补跑。action=start：开始一次（覆盖当前全部待跑项，返回要执行的命令；已在跑时重新开始）；然后在主工作分支顶端按顺序执行压力段命令；action=finish：上报结果——passed=true 清掉覆盖的待跑项；passed=false 时 failedTests 列出失败用例名，并尽量附 output（输出末尾）、screenshots（截图路径）、note（失败的命令）。失败**不打回、不回滚**：app 对新出现的失败用例自动建 P0 修复任务（已知失败只追加进展），修复并重跑通过前不许发布、阶段不能完成。action=status：正在跑的压力段、待跑清单与修复中的任务（恢复工作时先查）',
+      inputSchema: {
+        action: z.enum(['start', 'finish', 'status']),
+        passed: z.boolean().optional(),
+        failedTests: z.array(z.string()).optional(),
+        output: z.string().optional(),
+        screenshots: z.array(z.string()).optional(),
+        note: z.string().optional()
+      }
+    },
+    ({ action, passed, failedTests, output, screenshots, note }) =>
+      guarded(async () => {
+        if (callerRole() !== 'reviewer') throw new Error('只有 reviewer 可以使用 stress_run')
+        if (!ctx.stress) throw new Error('当前环境不支持 stress_run')
+        if (action === 'status') return ctx.stress.status()
+        if (action === 'start') return ctx.stress.start(session)
+        if (passed === undefined) throw new Error('action=finish 时必须给 passed（true / false）')
+        return ctx.stress.finish({ passed, ...(failedTests ? { failedTests } : {}), ...(output ? { output } : {}), ...(screenshots ? { screenshots } : {}), ...(note ? { note } : {}) }, session)
+      })
+  )
+
+  server.registerTool(
     'merge_result',
     {
       description:
-        '记录合并结果：merged=true 为已合并（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
+        '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为已合并（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
       inputSchema: {
         taskId: z.string(),
         merged: z.boolean(),
@@ -1248,12 +1384,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'message_to_user',
     {
-      description: '向用户发布一条 markdown 消息（仅知会 / 汇报进展）；需要用户回答或决策的事不要用它，改用 question_to_user',
-      inputSchema: { markdown: z.string() }
+      description: '向用户发布一条 markdown 消息（仅知会 / 汇报进展，也用来直接回答只读的简单问题）；需要用户回答或决策的事不要用它，改用 question_to_user。回应带 [input #n] 的用户消息时传 inputSeq=n',
+      inputSchema: { markdown: z.string(), inputSeq: inputSeqParam }
     },
-    ({ markdown }) =>
+    ({ markdown, inputSeq }) =>
       guarded(async () => {
-        await events.append({ actor: session, kind: 'message_to_user', text: markdown })
+        await events.append({ actor: session, kind: 'message_to_user', text: markdown, ...(inputSeq !== undefined ? { inputSeq } : {}) })
         return '已发送给用户'
       })
   )
@@ -1262,14 +1398,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'question_to_user',
     {
       description:
-        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论时改用 discussion_reply(status="needs-user", questions=…)',
-      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
+        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论（先看 discussion_list / 任务关联的讨论）时改用 discussion_reply(status="needs-user", questions=…)；没有相关讨论时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标',
+      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
     },
-    ({ title, body, options, questions, images }) =>
+    ({ title, body, options, questions, images, quick, inputSeq }) =>
       guarded(async () => {
         const split = splitQuestionBody(body, options, questions)
-        const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
-        await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title })
+        const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(quick ? { quick: true } : {}), ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
+        await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title, ...(inputSeq !== undefined ? { inputSeq } : {}) })
         return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
       })
   )
@@ -1314,6 +1450,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   )
 
   registerCrossProjectTools(server, ctx, callerRole)
+  registerResourceTools(server, ctx, callerRole)
 
   server.registerTool(
     'input_move',

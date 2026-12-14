@@ -1,5 +1,16 @@
 # Flagship 仓库约定
 
+## 公开仓库：不得写入公司与个人环境信息（必须遵守）
+
+本仓库在 GitHub 上公开，**全部历史**任何人可见，写进去就收不回。所有角色（人、architect、worker、reviewer）写文档、代码、测试、提交信息时：
+
+- **不写其他项目的信息**：Flagship 管理的其他项目（尤其是公司项目）的名称、slug、仓库路径、分支名、需求 / 工单编号、讨论或跨项目话题（`X-n`）里的内容，一律不进本仓库。需要举例时用中性占位名（如 `demo`、`elm-query`、`Project beta`）；在别的项目上暴露的 bug，只描述现象与复现方式，不写对方项目的名字和细节。
+- **不写真实环境数据**：测试和示例只用合成数据——IP 用文档保留段（`192.0.2.x`、`198.51.100.x`）或 `10.0.0.1` 这类明显的假值，MAC 用本地管理地址（`02:00:5e:…`）或 `aa:bb:cc:dd:ee:ff`，路径用 `/repo`、`~/projects/demo` 这类占位；**不要把排查时看到的真实日志、命令输出、地址、路径复制进测试或文档**。
+- **不写任何人的公司、客户、内部系统名称**，也不写内网地址、内部域名。
+- 拿不准就当作敏感，用占位写法，或先问用户。
+
+自动防线（见下文「本地 pre-commit 钩子」与「发布流程」）：pre-commit 与 `release.sh` 会用**本机**的敏感词清单扫描新增内容，命中即拦下。清单只存在仓库外（`FLAGSHIP_SENSITIVE_PATTERNS`，默认 `~/.config/flagship/sensitive-patterns.txt`），**绝不能把清单或清单里的词写进仓库**（写进来就等于泄露）。清单只覆盖已知的词，新出现的项目名、客户名不在其中——规则本身才是主防线，不要依赖扫描兜底。
+
 ## 合并前必须通过的检查
 
 reviewer 合并任务分支前，按顺序在集成目录执行下列命令，任一失败即打回：
@@ -11,26 +22,32 @@ volta run yarn typecheck
 volta run yarn test
 ```
 
-提交前请在任务分支上先自行跑过同样的检查。
+项目设置（「合并检查」）是检查命令的准则，reviewer 与 worker 都以它为准；与本节冲突时以项目设置为准，本节只在没有设置时生效。检查分两段：
 
-涉及 `src/renderer/` 或 `src/preload/` 的任务，常规四项检查之后额外跑端到端冒烟测试 `volta run yarn e2e`（Playwright + Electron，约 15 秒，脚本自己会先 `yarn build`）。reviewer 合并前跑它，退出码非 0 即打回并附失败用例与截图路径；worker 提交合并前也要先跑并在进展记录附截图路径。只改文档 / 提示词 / 后端的任务不跑 e2e。
+- **轻量段**：每次合并都跑，即上面的四条命令（默认档）。分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck，涉及代码才跑全量（含 test）。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
+- **压力段**：`volta run yarn e2e`（Playwright + Electron，脚本自己会先 `yarn build`）。合并时不跑；只对标了 stressCheck 的任务，在合并后由 reviewer 空闲时补跑，失败另建修复任务，不打回、不回滚。
+
+提交前请在任务分支上先自行跑轻量段（按上面的分档）。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量压力段。
+
+以下 e2e 运行细节对压力段的全量与单个 spec 同样适用：
 
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
 - **不弹 macOS 系统对话框（TK-307）**：e2e 启动 Electron 时一律带 `NO_WINDOW_RESTORE_ARGS`（`-ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO`，只进该进程的 NSUserDefaults 参数域，不改用户全局 defaults），避免进程被强杀后下次启动 `Electron.app` 弹出“The last time you opened Electron, it unexpectedly quit while reopening windows…”；`closeApp` / 启动失败清理先 `app.exit(0)`，再 SIGTERM，仍不退出才 SIGKILL（`e2e/helpers/app.ts` 的 `terminateProcess`）。新增直接启动 Electron 的 e2e 辅助（如 `mobileHost.cjs`）也必须带这组参数。
+- **原生对话框默认自动应答（TK-445）**：e2e 模式（`FLAGSHIP_E2E=1`）下主进程启动时给 `dialog.showMessageBox` 装默认桩：不弹窗，直接按第一个按钮（确认）作答并记日志；`dialog.showOpenDialog` 视为取消。窗口是隐藏的，没人点原生框会让主进程里等它的流程（停止 / 关闭项目的忙碌确认、退出确认、发布确认……）永远卡住，e2e 超时且 Electron 进程残留。需要断言 / 控制应答的用例照旧在测试里再次替换 `dialog.showMessageBox`（覆盖默认桩，见 `e2e/background-project.spec.ts`）。
 - 隔离：临时数据目录（`FLAGSHIP_APP_DATA_DIR`）与临时 HOME，claude CLI 用 stub，不拉起真实会话；见 `e2e/helpers/env.ts`。
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
 - 产物在 `test-results/`（已在 .gitignore）：关键界面截图在 `screenshots/`，失败用例保留各窗口截图与 trace。
 
 ## 本地 pre-commit 钩子
 
-`yarn install` 的 postinstall 会把 git 的 `core.hooksPath` 设为 `.githooks`（写在共享的 `.git/config`，所有 worktree 生效；各 worktree 用自己检出的 `.githooks`）。提交时 `scripts/pre-commit.mjs` 只对**暂存的** ts / tsx / mts / cts / mjs 文件跑 eslint，有 ts 类文件（或 tsconfig）变化时再跑 `typecheck`；纯文档 / 提示词 / package.json 提交直接放行；合并提交（reviewer 完成合并时）跳过。失败会拦下提交——**修好再提交，不要用 `--no-verify` 绕过**。若钩子没生效（`git config core.hooksPath` 不是 `.githooks`），运行 `node scripts/setup-hooks.mjs`。
+`yarn install` 的 postinstall 会把 git 的 `core.hooksPath` 设为 `.githooks`（写在共享的 `.git/config`，所有 worktree 生效；各 worktree 用自己检出的 `.githooks`）。提交时 `scripts/pre-commit.mjs` 只对**暂存的** ts / tsx / mts / cts / mjs 文件跑 eslint，有 ts 类文件（或 tsconfig）变化时再跑 `typecheck`；纯文档 / 提示词 / package.json 提交直接放行；合并提交（reviewer 完成合并时）跳过 eslint / typecheck。**每次提交（含合并提交）都先跑敏感信息扫描**（`scripts/sensitive-scan.mjs --staged`）：暂存的新增内容与新文件路径命中本机敏感词清单就拦下，并列出命中的文件与行号；清单不存在时只警告放行（他人克隆后照常开发）。失败会拦下提交——**修好再提交，不要用 `--no-verify` 绕过**。若钩子没生效（`git config core.hooksPath` 不是 `.githooks`），运行 `node scripts/setup-hooks.mjs`。
 
 ## 发布流程
 
 只用发布脚本发布，不要手动合并或快进 main：
 
 ```
-bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]...   # 默认 patch
+bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]... [--allow-stress-pending]   # 默认 patch
 ```
 
 脚本会：先 fetch 各目标远端并按「本地与远端已有的最大版本」算新版本号 → 从 `main` 建 `release/v<版本>` 分支 → 合入各远端 `main` → 合并 `develop` →（develop 快进到合并提交）→ 升 `package.json` 版本号并提交 → 运行全部检查（install / lint / typecheck / test / build）→ 通过后让 `main` 快进到发布分支 → 打本地 tag `v<版本>` →（develop 快进到 main）→ 推送 `main` 与 tag 到全部远端。
@@ -40,6 +57,8 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - **合入远端**：在发布分支上先合入各 `<远端>/main`（已是本地 main 祖先的跳过；领先则快进、分叉则合并提交），再合并 `develop`。选择“在发布分支合入”而不是先快进本地 `main`：`main` 只在检查全部通过后才动，失败不留半截状态。合入后各远端 `main` 都是发布提交的祖先，推送一律快进，仍不强推。
   - **冲突**（远端 main 与 develop）失败退出、`main` 不动，提示先在 develop 上解决（scheduler 的「同步各 remote 到 develop」任务就是做这个的）。**fetch 或读 tag 失败直接报错退出，不跳过远端。** `--no-push`（或 `FLAGSHIP_RELEASE_PUSH=0`）时不涉及远端，不 fetch，版本只按本地 `main` 与本地 tag 算。
   - `--dry-run`：只 fetch、算版本、在临时 worktree 试合并，输出 `FLAGSHIP_DRY_RUN=<版本>` 后退出；不改 `main` / `develop` / tag / 发布分支，不跑检查、不推送。
+- **敏感信息检查（公开仓库防护）**：fetch 之后、动任何东西之前，脚本用 `scripts/sensitive-scan.mjs --commits` 扫描**这次会发布出去的提交**（推送时 = develop 与本地 main 中各远端 main 还没有的提交；`--no-push` 时 = develop 中本地 main 没有的提交）的提交信息、新增内容与新文件路径。命中本机敏感词清单就报出提交 / 文件 / 行号并中止，`main`、`develop`、远端、tag 都不动；`--dry-run` 同样扫描。清单不存在只警告；扫描脚本缺失则中止。已在远端 main 上的历史不重复扫描。
+- **压力段未清零时拒绝发布（D-89 / TK-438）**：git common dir 下有 `flagship-stress-pending`（app 写入：有待跑的压力段或未收尾的压力段修复任务）时，脚本在前置校验阶段报错退出并列出任务；确需发布用 `--allow-stress-pending`。界面一键发布在确认前同样拦下。详见 `docs/requirements/merge-checks.md` §6。
 - 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
   - 同名发布分支 `release/v<版本>` 是上次失败的遗留（未合入 `main`、未被 worktree 检出）时，下次发布会自动改名为 `release/v<版本>-failed-<时间戳>` 留档并重新发布，只保留最近 3 个 `-failed-` 分支；已合入 `main` 或被 worktree 检出则报错退出。
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。
@@ -62,6 +81,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - **判定**：`git diff --name-only <有效版本提交>..<发布分支新提交>` 的全部改动都在 `src/renderer/**` 内，外加 `package.json` 只有 `version` 字段变化；**否则一律走完整安装**（`src/shared/**`、`src/main/**`、依赖变化、其他任何文件都算）。判定失败、构建提交未知也走完整安装。完整安装时横幅与日志写明原因，如“含 src/main 改动”。
 - **流程**：`scripts/hot-update.sh <提交> <输出目录>` 在临时 worktree 检出新提交，依次 `install --immutable` / lint / typecheck / test，再 `yarn build`，只取 `out/renderer`；产物原子地放进 `<数据目录>/renderer-overlay/<提交>/`，并写 `renderer-overlay/current.json`（`base` = 当前 app 构建提交、`commit` = overlay 提交、`version`）。日志写 `logs/hot-update-*.log`。任一步失败都退回完整安装。
 - **生效**：沿用重启闸门（TK-52）——有未提交输入时等待，清空后倒计时 10 秒，然后**所有窗口重新加载界面**（按各自当前 hash），不重启 app、不影响 claude 会话；草稿已持久化（TK-68）。界面提示「界面已更新到 vX.Y.Z（热更新）」。
+  - **可取消（TK-444）**：等待与倒计时的提示框（完整安装的重启与热更新的刷新都一样）带「取消」；点击后本次自动重启 / 刷新取消、所有窗口提示框关闭，新版本保持「已就绪，待手动重启」，顶部横幅保留「立即重启 / 立即刷新」（手动重启仍先启动回滚守护）；之后检测到**更新的**提交时按正常流程重新提示。取消写日志与 app 自身项目时间线。
 - **加载与回退**：创建 / 刷新窗口时，overlay 有效（`base` 等于当前 app 构建提交、目录里有 `index.html`）就从它加载，主窗口与成本面板都一样；`did-fail-load` 或文件缺失时清除 overlay、回退到 app 包自带的界面并记录错误。
 - **有效版本**：overlay 有效时，有效提交 = overlay 提交，检查更新以它为基准（不重复提示）。完整安装成功后清除全部 overlay；app 启动时发现 overlay 基于别的构建也会清除。
 
@@ -74,6 +94,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 ## 约定
 
 - Node 包管理统一用 `volta run yarn`。
+- 渲染层样式按领域放在 `src/renderer/styles/NN-<领域>.css`，入口 `src/renderer/styles.css` 只保留有序的 `@import`（层叠顺序 = 导入顺序，不要调整已有顺序）：新功能的样式写进对应领域的文件，没有合适的领域就新建一个文件并追加到入口末尾，不要往入口里直接写规则（避免并行任务在同一个文件上冲突）。
 - TypeScript 不使用 `any`；每次改代码后跑 `volta run yarn lint`，errors 必须为 0（warnings 可暂留，`yarn lint:fix` 可自动修复）。
 - 禁止 `--no-verify` 提交；禁止 `git add -f` 强制添加被 .gitignore 忽略的文件。
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。

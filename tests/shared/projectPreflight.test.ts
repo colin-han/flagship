@@ -26,6 +26,17 @@ const byId = (f: PreflightFacts, i: PreflightInput = input): Record<string, Retu
   Object.fromEntries(evaluatePreflight(f, i).map((x) => [x.id, x]))
 
 describe('evaluatePreflight', () => {
+  it('仓库目录必须直接包含 .git 目录：.git 是文件（worktree / 子模块）→ ✗ 并提示改选主仓库；是目录 → ✓（TK-481 / D-70）', () => {
+    const wt = byId({ ...good, gitIsFile: true })
+    expect(wt.repo?.level).toBe('error')
+    expect(wt.repo?.title).toMatch(/worktree/)
+    expect(wt.repo?.detail).toMatch(/主仓库/)
+    expect(wt.commits).toBeUndefined()
+    expect(hasBlockingError(evaluatePreflight({ ...good, gitIsFile: true }, input))).toBe(true)
+    expect(byId({ ...good, gitIsFile: false }).repo?.level).toBe('ok')
+    expect(byId(good).repo?.level).toBe('ok')
+  })
+
   it('Claude Code 信任（TK-248）：未信任 → ✗ 阻止创建并给出提示；已信任 → ✓；没检查 → 不显示', () => {
     const bad = byId({ ...good, trust: { ok: false, detail: '仓库 /r 尚未被 Claude Code 信任：请在 /r 运行一次 `claude`' } })
     expect(bad.trust).toMatchObject({ level: 'error', title: '仓库尚未被 Claude Code 信任' })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SettingsView } from '../../src/shared/ipc'
-import { ITEMS, MODELS_TABS, SECTIONS, dirtyFields, dirtySections, pageHasForm, pageLabel, restartNeeded, restorePage, isLongHint, itemMatches, matchItemIds, visibleSections } from '../../src/renderer/settingsLayout'
+import { SECTION_GROUP, groupOfSection, ITEMS, MODELS_TABS, SECTIONS, dirtyFields, dirtySections, pageHasForm, pageLabel, restartNeeded, restorePage, isLongHint, itemMatches, matchItemIds, visibleSections } from '../../src/renderer/settingsLayout'
 import { WATCHDOG_FIELDS, formOf } from '../../src/renderer/settingsLogic'
 
 const emptyView = { settings: {} } as unknown as SettingsView
@@ -134,6 +134,19 @@ describe('保存语义（TK-327）', () => {
   it('说明里不再重复「留空 = 默认值」（界面另行补上当前默认值）', () => {
     for (const id of ['sleepGuardNotBeforeHours', 'taskReviewIntervalMin', 'selfProject', 'defaultModel']) {
       expect(ITEMS.find((i) => i.id === id)?.hint ?? '').not.toContain('留空')
+    }
+  })
+
+  it('设置分「常用 / 高级」两级（TK-456）：开发者向条目在高级页，常用页没有', () => {
+    expect(SECTION_GROUP.general).toBe('common')
+    expect(groupOfSection('advanced')).toBe('advanced')
+    for (const id of ['signing', 'selfProject', 'releaseBranch', 'claudePath', 'disabledPlugins']) {
+      const it = ITEMS.find((i) => i.id === id)
+      expect(it && groupOfSection(it.section), id).toBe('advanced')
+    }
+    for (const id of ['notifications', 'theme', 'runMode', 'secrets']) {
+      const it = ITEMS.find((i) => i.id === id)
+      expect(it && groupOfSection(it.section), id).toBe('common')
     }
   })
 })

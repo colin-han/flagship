@@ -7,24 +7,25 @@ import { useStore } from '../store'
 import { appendQuote, copyValueItems, taskBodyItems, taskCommentItems } from '../boardMenu'
 import { MenuZone } from './BoardMenu'
 import { commentDraftKey } from '../commentLogic'
-import { isDiscussionUnread } from '@shared/discussionReads'
-import { COMMENTS_CLOSED_TEXT, USER_AUTHOR, canComment, latestCommentN } from '@shared/comments'
+import { canComment, dependencyState, isDiscussionUnread, latestCommentN, pendingQuestionCount, questionComments, USER_AUTHOR, type QuestionVersion } from '@flagship/board-core'
+import { COMMENTS_CLOSED_TEXT } from '@shared/comments'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
 import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
-import { pendingQuestionCount, questionComments } from '@shared/discussionQuestions'
+import { ConclusionCard, DiscussionLinkedTasks, TaskLinkedDiscussions } from './DiscussionLinks'
 import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
+import { PopMenu, type PopMenuItem } from './PopMenu'
 import { canCompareWithRepo } from '../repoDocLogic'
-import type { QuestionVersion } from '@shared/discussionLog'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
+  helpAnchorOf,
   MEMORY_REF_PREFIX,
   NEW_MONITOR_REF,
   MONITOR_REF_PREFIX,
@@ -33,18 +34,22 @@ import {
 } from './labels'
 import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
 import { MemoryPanel } from './MemoryPanel'
+import { HelpPanel } from './HelpPanel'
 import { RoadmapPanel } from './RoadmapPanel'
 import { phaseOptions, taskPhaseNote } from '../phaseLogic'
 import { GitDetail } from './GitDetail'
+import { FileDetail } from './FileDetail'
+import { fileRefTitle, parseFileRef } from '@shared/fileRefs'
 import { parseGitRef } from '../gitLogic'
 import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
-import { dependencyState } from '@shared/dependencies'
 import { TASK_STATUS_LABEL } from './labels'
 import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
   canDockBesideBoard,
+  canGoBack,
+  canGoForward,
   detailPinTarget,
   discussionPanelTitle,
   isFocusInDrawer,
@@ -55,29 +60,32 @@ import {
   widthFromPointer,
   widthFromRatio
 } from '../drawerLogic'
+import type { DetailNav } from '../drawerLogic'
 import { CommitCopy, TaskChangesSection } from './TaskChangesSection'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
 import { TaskBlockEditor } from './TaskBlockEditor'
+import { TaskFold } from './TaskFold'
 import { TaskTimingEditor } from './TaskTimingEditor'
 import { TaskDispatchEditor } from './TaskDispatchEditor'
+import { TaskResourceSection } from './TaskResourceSection'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
 import { NewMonitorForm, MonitorPanel } from './MonitorPanel'
 import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
+import { isAppActor } from '@shared/actors'
 import { useFocusRequest } from '../useFocusRequest'
-import { Who, useMentionDisplay, useOtherDisplayNames } from '../useNames'
+import { Who, useHumanize, useMentionDisplay, useOtherDisplayNames } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
 import { useTypingPing } from '../useTypingPing'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
 import { isNextQuestionKey, isPrevQuestionKey, nextQuestionId, prevQuestionId, splitDiscussions } from '../discussionArchive'
 
-const APP_ACTOR = 'flagship-app'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const person = (name: string): React.JSX.Element => (name === APP_ACTOR ? <>系统</> : <Who name={name} />)
+const person = (name: string): React.JSX.Element => (isAppActor(name) ? <>系统</> : <Who name={name} />)
 
 function Field({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
   return (
@@ -96,7 +104,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const setDraft = (text: string): void => setDraftFor(d.id, text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const subscribers = d.subscribers.filter((n) => n !== APP_ACTOR)
+  const subscribers = d.subscribers.filter((n) => !isAppActor(n))
   const dirty = draft.trim() !== '' || busy
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
   const discussions = useStore((st) => st.discussions)
@@ -179,15 +187,38 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   useFocusRequest(d.id, replyRef)
   const att = useDetailAttachments(d.id, draft, setDraft, replyRef)
 
-  const changeStatus = async (status: DiscussionStatus): Promise<void> => {
+  // 关闭（作废）必须写原因：选「已关闭」先展开原因输入，确认后才提交（TK-469）
+  const [closing, setClosing] = useState<string | null>(null)
+  const changeStatus = async (status: DiscussionStatus, reason?: string): Promise<void> => {
     setError(null)
     try {
-      await window.flagship.setDiscussionStatus(d.id, status)
+      await window.flagship.setDiscussionStatus(d.id, status, reason)
+      setClosing(null)
       await refreshBoard()
     } catch (e) {
       setError(`修改状态失败：${errMsg(e)}`)
     }
   }
+
+  // 状态修改菜单：当前状态置灰（active），其余四项直接设置
+  const statusMenuBtn = useRef<HTMLButtonElement>(null)
+  const [statusMenu, setStatusMenu] = useState<{ x: number; y: number } | null>(null)
+  const [metaOpen, setMetaOpen] = useState(false)
+  const openStatusMenu = (): void => {
+    const r = statusMenuBtn.current?.getBoundingClientRect()
+    setStatusMenu(r ? { x: r.left, y: r.bottom + 2 } : { x: 0, y: 0 })
+  }
+  const statusMenuItems: PopMenuItem[] = (Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[]).map((s) => ({
+    key: s,
+    label: `${s === d.status ? '✓ ' : ''}标为「${DISCUSSION_STATUS_LABEL[s]}」`,
+    active: s === d.status,
+    testId: `discussion-status-${s}`,
+    onClick: () => {
+      if (s === d.status) return
+      if (s === 'closed') setClosing('')
+      else void changeStatus(s)
+    }
+  }))
 
   const send = async (): Promise<void> => {
     const body = draft.trim()
@@ -210,27 +241,49 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   return (
     <>
       <div className="drawer-meta">
-        <div className="drawer-people" data-testid="drawer-people">
-          <Field label="状态">
-            <select value={d.status} onChange={(e) => void changeStatus(e.target.value as DiscussionStatus)}>
-              {(Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[]).map((s) => (
-                <option key={s} value={s}>
-                  {DISCUSSION_STATUS_LABEL[s]}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="发起">{person(d.createdBy)}</Field>
-          {subscribers.length > 0 ? <Field label="参与">{subscribers.map((n, i) => (
-            <Fragment key={n}>{i > 0 ? '、' : null}<Who name={n} /></Fragment>
-          ))}</Field> : null}
+        <div className="discussion-meta-bar" data-testid="discussion-meta-bar">
+          {/* 状态只读徽标；修改状态要经「⋯」菜单，避免误改（TK-454） */}
+          <span className={`tag tag-${d.status}`} data-testid="discussion-status">{DISCUSSION_STATUS_LABEL[d.status]}</span>
+          <button ref={statusMenuBtn} type="button" className="btn small" aria-haspopup="menu" aria-label="讨论操作菜单" title="修改状态" data-testid="discussion-status-menu-btn" onClick={openStatusMenu}>
+            ⋯
+          </button>
+          <button type="button" className="btn small meta-toggle" aria-expanded={metaOpen} data-testid="discussion-meta-toggle" onClick={() => setMetaOpen((v) => !v)}>
+            {metaOpen ? '收起详情 ▴' : '详情 ▾'}
+          </button>
         </div>
-        {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
+        {closing !== null ? (
+          <form className="discussion-close-form" data-testid="discussion-close-form" onSubmit={(e) => { e.preventDefault(); if (closing.trim() !== '') void changeStatus('closed', closing) }}>
+            <input
+              autoFocus
+              value={closing}
+              placeholder="关闭原因（必填）：不再讨论、没有结论"
+              data-testid="discussion-close-reason"
+              onChange={(e) => setClosing(e.target.value)}
+            />
+            <button type="submit" className="btn small" disabled={closing.trim() === ''} data-testid="discussion-close-confirm">确认关闭</button>
+            <button type="button" className="btn small" onClick={() => setClosing(null)}>取消</button>
+          </form>
+        ) : null}
+        {error ? <div className="composer-error">{error}</div> : null}
+        {statusMenu ? <PopMenu anchor={statusMenu} items={statusMenuItems} onClose={() => setStatusMenu(null)} /> : null}
+        {metaOpen ? (
+          <>
+            <div className="drawer-people" data-testid="drawer-people">
+              <Field label="发起">{person(d.createdBy)}</Field>
+              {subscribers.length > 0 ? <Field label="参与">{subscribers.map((n, i) => (
+                <Fragment key={n}>{i > 0 ? '、' : null}<Who name={n} /></Fragment>
+              ))}</Field> : null}
+            </div>
+            {d.linkedDocs.length > 0 ? <Field label="关联文档">{d.linkedDocs.join('、')}</Field> : null}
+          </>
+        ) : null}
       </div>
       <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} banner={pendingComments.length > 0 ? { count: pendingComments.length, total: pendingCount, onJump: jumpToPending } : undefined} />
       {pinnedTopic ? htmlTopicNode : null}
       <div className="drawer-scroll" ref={scrollRef}>
         {compareOpen && canCompareWithRepo(d) ? <RepoCompare d={d} onClose={() => setCompareOpen(false)} /> : null}
+        <DiscussionLinkedTasks d={d} />
+        <ConclusionCard d={d} />
         <DiscussionLog
           id={d.id}
           body={d.body}
@@ -309,6 +362,7 @@ function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
 }
 
 function TaskDetail({ t }: { t: Task }): React.JSX.Element {
+  const humanize = useHumanize()
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [markError, setMarkError] = useState<string | null>(null)
@@ -329,12 +383,15 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   }
   return (
     <>
-      <div className="drawer-meta">
-        <Field label="状态">{stageLabel(displayStatus(t), hasRelease)}</Field>
-        <Field label="优先级">{t.priority}</Field>
-        {phases.length > 0 || t.phase ? (
-          <Field label="阶段">
-            <span data-testid="task-phase">
+      <div className="task-summary" data-testid="task-summary">
+        <div className="task-summary-chips">
+          <span className={`tag ${t.status === 'blocked' ? 'tag-blocked' : 'tag-neutral'}`} data-testid="task-status">{stageLabel(displayStatus(t), hasRelease)}</span>
+          <span className="tag tag-neutral" data-testid="task-priority" title="优先级">{t.priority}</span>
+          {t.level ? <span className="tag tag-neutral" data-testid="task-level" title="难度级别">L{t.level}</span> : null}
+          {t.selfAssigned ? <span className="tag tag-neutral" data-testid="task-self-assigned" title="architect 自己执行，不进派单">architect 执行</span> : null}
+          <span className="task-summary-who" title="负责人">{t.assignee ? <Who name={t.assignee} /> : '未认领'}</span>
+          {phases.length > 0 || t.phase ? (
+            <span className="task-summary-phase" data-testid="task-phase">
               <select value={t.phase ?? ''} onChange={(e) => changePhase(e.target.value)} aria-label="所属阶段">
                 {phaseOptions(phases, t.phase).map((o) => (
                   <option key={o.value} value={o.value}>
@@ -345,98 +402,109 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
               {phaseNote ? <span className={`tag ${phaseNote.kind === 'future' ? 'tag-waiting tag-neutral' : 'tag-neutral'}`} data-testid="task-phase-note"> {phaseNote.text}</span> : null}
               {phaseError ? <span className="field-error"> {phaseError}</span> : null}
             </span>
-          </Field>
-        ) : null}
-        <Field label="负责人">{t.assignee ? <Who name={t.assignee} /> : '未认领'}</Field>
+          ) : null}
+        </div>
         {dep ? (
-          <Field label="⛓ 依赖">
-            <span data-testid="dep-list">
-              {dep.items.map((i, n) => (
-                <span key={i.id}>
-                  {n > 0 ? '、' : ''}
-                  <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(i.id) }}>
-                    {i.id}
-                  </a>
-                  （{i.status === undefined ? '不存在' : TASK_STATUS_LABEL[i.status]}）
-                </span>
-              ))}
-              {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
-            </span>
-          </Field>
+          <div className="task-summary-line" data-testid="dep-list">
+            <span className="field-label">⛓ 依赖</span>
+            {dep.items.map((i, n) => (
+              <span key={i.id}>
+                {n > 0 ? '、' : ''}
+                <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(i.id) }}>
+                  {i.id}
+                </a>
+                （{i.status === undefined ? '不存在' : TASK_STATUS_LABEL[i.status]}）
+              </span>
+            ))}
+            {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
+          </div>
         ) : null}
+        <TaskLinkedDiscussions t={t} />
         {t.status === 'todo' && t.pausedReason ? (
-          <Field label="已暂停">
+          <div className="task-summary-line" data-testid="task-paused">
+            <span className="tag tag-waiting tag-neutral">已暂停</span>
             <span title={t.pausedReason}>
               {t.pausedReason}
               {t.notBefore ? `（${formatNotBefore(t.notBefore)} 之前不派）` : ''}
             </span>
-          </Field>
+          </div>
         ) : null}
-        {schedule ? (
-          <Field label="执行时段">
-            <span title={schedule.title}>{schedule.text}</span>
-          </Field>
-        ) : null}
-        <Field label="分支">
-          {t.branch ? (
-            <MenuZone build={() => copyValueItems('分支名', t.branch ?? '')}>
-              <span className="mono">{t.branch}</span>
-            </MenuZone>
-          ) : (
-            '—'
-          )}
-        </Field>
-        <Field label="发起">{person(t.createdBy)}</Field>
-        {t.mergeCommit ? <Field label="合并提交"><CommitCopy hash={t.mergeCommit} short={shortCommit(t.mergeCommit)} />{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
-        {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
       </div>
-      <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
-      <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
-      <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
-      <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
-      {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
-        <div className="drawer-review-note">
-          <div className="field-label">无法判定合并提交</div>
-          <div className="hint">这个任务合并时没有记录提交，也回填不到，无法自动判断是否已发布。</div>
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => {
-              setMarkError(null)
-              window.flagship
-                .markTaskReleased(t.id)
-                .then(() => refreshBoard())
-                .catch((e: unknown) => setMarkError(errMsg(e)))
-            }}
-          >
-            标为已完成
-          </button>
-          {markError ? <div className="composer-error">{markError}</div> : null}
-        </div>
-      ) : null}
-      <RejectionCard t={t} />
-      {t.reviewNote ? (
-        <div className="drawer-review-note">
-          <div className="field-label">审查意见（不阻塞合并）</div>
-          <Markdown>{t.reviewNote}</Markdown>
-        </div>
-      ) : null}
-      {t.conflicts && t.conflicts.length > 0 && !showsRejection(t) ? (
-        <div className="drawer-conflicts">
-          <div className="field-label">冲突文件</div>
-          <ul>
-            {t.conflicts.map((f) => (
-              <li key={f} className="mono">
-                {f}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      <div className="drawer-scroll">
+      <div className="drawer-scroll" data-testid="task-scroll">
+        <RejectionCard t={t} />
+        {t.conflicts && t.conflicts.length > 0 && !showsRejection(t) ? (
+          <div className="drawer-conflicts" data-testid="task-conflicts">
+            <div className="field-label">冲突文件</div>
+            <ul>
+              {t.conflicts.map((f) => (
+                <li key={f} className="mono">
+                  {f}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {t.reviewNote ? (
+          <details className="task-review-note" data-testid="task-review-note">
+            <summary>审查意见（不阻塞合并）</summary>
+            <Markdown>{humanize(t.reviewNote)}</Markdown>
+          </details>
+        ) : null}
+        {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
+          <div className="drawer-review-note">
+            <div className="field-label">无法判定合并提交</div>
+            <div className="hint">这个任务合并时没有记录提交，也回填不到，无法自动判断是否已发布。</div>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                setMarkError(null)
+                window.flagship
+                  .markTaskReleased(t.id)
+                  .then(() => refreshBoard())
+                  .catch((e: unknown) => setMarkError(errMsg(e)))
+              }}
+            >
+              标为已完成
+            </button>
+            {markError ? <div className="composer-error">{markError}</div> : null}
+          </div>
+        ) : null}
         <MenuZone build={() => taskBodyItems(t.body)}>
-          <Markdown>{t.body}</Markdown>
+          <div data-testid="task-body">
+            <Markdown>{humanize(t.body)}</Markdown>
+          </div>
         </MenuZone>
+        <div className="task-folds">
+          <TaskFold title="更多信息" summary={t.branch} testId="task-more">
+            <div className="task-meta-grid">
+              <Field label="分支">
+                {t.branch ? (
+                  <MenuZone build={() => copyValueItems('分支名', t.branch ?? '')}>
+                    <span className="mono">{t.branch}</span>
+                  </MenuZone>
+                ) : (
+                  '—'
+                )}
+              </Field>
+              <Field label="发起">{person(t.createdBy)}</Field>
+              {schedule ? (
+                <Field label="执行时段">
+                  <span title={schedule.title}>{schedule.text}</span>
+                </Field>
+              ) : null}
+              {t.mergeCommit ? <Field label="合并提交"><CommitCopy hash={t.mergeCommit} short={shortCommit(t.mergeCommit)} />{t.mergedAt ? `（${formatMergedAt(t.mergedAt)}）` : ''}</Field> : null}
+              {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
+            </div>
+          </TaskFold>
+          <TaskFold title="调整" summary="挂起 · 派单级别 · 执行时段" testId="task-adjust">
+            <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
+            <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
+            <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
+          </TaskFold>
+          <TaskResourceSection t={t} />
+          <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
+        </div>
         <TaskComments t={t} />
       </div>
       <TaskCommentInput t={t} />
@@ -886,6 +954,58 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
  * 自动已读（TK-306）：详情抽屉里打开着某个讨论、窗口可见时，把它标为读到最新的 agent 消息；
  * 打开期间来了新 agent 消息也立即标为已读。窗口不可见（最小化 / 被遮挡）时不标，回到可见再标。
  */
+/** 面板里承担主滚动的元素：可滚动（overflow auto / scroll）且确有溢出的后代里最高的那个；找不到返回 null。 */
+function mainScroller(panel: HTMLElement): HTMLElement | null {
+  let best: HTMLElement | null = null
+  for (const el of panel.querySelectorAll<HTMLElement>('*')) {
+    if (el.scrollHeight <= el.clientHeight + 1 || el.clientHeight < 120) continue
+    const oy = getComputedStyle(el).overflowY
+    if ((oy === 'auto' || oy === 'scroll') && (best === null || el.clientHeight > best.clientHeight)) best = el
+  }
+  return best
+}
+
+/**
+ * 后退 / 前进时恢复滚动位置（TK-459，尽力而为）：滚动时按历史下标记下主滚动元素的 scrollTop；
+ * 后退 / 前进到某个下标后（nav.restore）在内容渲染后设回去，找不到滚动元素或内容不够高就停在顶部。
+ * 新打开的对象（非 restore）清掉该下标的旧记录。
+ */
+function useDetailScrollMemory(panelRef: React.RefObject<HTMLDivElement | null>, open: boolean, nav: DetailNav): void {
+  const saved = useRef(new Map<number, number>())
+  useEffect(() => {
+    const panel = panelRef.current
+    if (!open || !panel) return
+    const onScroll = (e: Event): void => {
+      const t = e.target
+      if (t instanceof HTMLElement && t.clientHeight >= 120) saved.current.set(useStore.getState().detailNav.index, t.scrollTop)
+    }
+    panel.addEventListener('scroll', onScroll, true)
+    return () => panel.removeEventListener('scroll', onScroll, true)
+  }, [open, panelRef])
+  useEffect(() => {
+    if (!open) {
+      saved.current.clear()
+      return
+    }
+    if (!nav.restore) {
+      saved.current.delete(nav.index)
+      return
+    }
+    const top = saved.current.get(nav.index)
+    if (top === undefined) return
+    let tries = 0
+    let frame = 0
+    const apply = (): void => {
+      const panel = panelRef.current
+      const el = panel ? mainScroller(panel) : null
+      if (el) el.scrollTop = top
+      if ((!el || Math.abs(el.scrollTop - top) > 1) && ++tries < 6) frame = requestAnimationFrame(apply)
+    }
+    frame = requestAnimationFrame(apply)
+    return () => cancelAnimationFrame(frame)
+  }, [open, nav, panelRef])
+}
+
 function useAutoMarkRead(detailRef: string | null): void {
   const unread = useStore((s) => {
     if (detailRef === null || detailKindOf(detailRef) !== 'discussion') return false
@@ -1065,7 +1185,10 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
   }
 
   const toggleDetailPin = useStore((s) => s.toggleDetailPin)
+  const detailNav = useStore((s) => s.detailNav)
+  const detailGo = useStore((s) => s.detailGo)
   useAutoMarkRead(detailRef)
+  useDetailScrollMemory(panelRef, open, detailNav)
   if (detailRef === null) return null
   const pinTarget = detailPinTarget(detailRef, discussions)
 
@@ -1088,6 +1211,9 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     ) : (
       <div className="empty-hint">未找到该会话</div>
     )
+  } else if (kind === 'help') {
+    title = '帮助'
+    content = <HelpPanel anchor={helpAnchorOf(detailRef)} />
   } else if (kind === 'roadmap') {
     title = 'Roadmap'
     content = <RoadmapPanel />
@@ -1095,10 +1221,14 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     const t = parseGitRef(detailRef)
     title = t === null ? detailRef : t.kind === 'remote' ? '主工作分支 ↔ 远端' : t.kind === 'release' ? '主工作分支 ↔ 发布分支' : t.rel ? `${t.session} / ${t.rel}` : t.session
     content = <GitDetail key={detailRef} gitRef={detailRef} />
+  } else if (kind === 'file') {
+    const fr = parseFileRef(detailRef)
+    title = fr ? fileRefTitle(fr) : detailRef
+    content = fr ? <FileDetail key={detailRef} fileRef={detailRef} /> : <div className="empty-hint">无法显示该文件</div>
   } else if (kind === 'task') {
     const task = tasks.find((t) => t.id === detailRef)
     title = task ? `${task.id} ${task.title}` : detailRef
-    content = task ? <TaskDetail t={task} /> : <div className="empty-hint">未找到该任务</div>
+    content = task ? <TaskDetail key={task.id} t={task} /> : <div className="empty-hint">未找到该任务</div>
   } else if (kind === 'monitor') {
     if (detailRef === NEW_MONITOR_REF) {
       title = '新增 monitor'
@@ -1133,6 +1263,15 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
       />
       {resizing ? <div className="drawer-resize-shield" /> : null}
       <div className="drawer-head">
+        {/* 后退 / 前进（TK-459）：浏览历史里的上一个 / 下一个对象，不可用时置灰；⌘← / ⌘→ 在输入框外生效 */}
+        <button type="button" className="drawer-icon-btn drawer-nav-btn" data-testid="drawer-nav-back" aria-label="后退" title="后退到上一个对象（⌘←）" disabled={!canGoBack(detailNav)} onClick={() => detailGo('back')}>
+          ←
+          <KbdHint keys={shortcutKeys('detailBack')} className="kbd-hint-inline" />
+        </button>
+        <button type="button" className="drawer-icon-btn drawer-nav-btn" data-testid="drawer-nav-forward" aria-label="前进" title="前进到后退之前的对象（⌘→）" disabled={!canGoForward(detailNav)} onClick={() => detailGo('forward')}>
+          →
+          <KbdHint keys={shortcutKeys('detailForward')} className="kbd-hint-inline" />
+        </button>
         {/* Pin（讨论）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
         {pinTarget ? (
           <button type="button" className={`drawer-icon-btn drawer-pin-toggle${pinTarget.pinned ? ' on' : ''}`} data-testid="drawer-pin-toggle" aria-pressed={pinTarget.pinned} aria-label={pinTarget.pinned ? '取消 Pin' : 'Pin'} title={pinTarget.pinned ? '取消 Pin（⇧⌘P）' : 'Pin：置顶，不会被归档（⇧⌘P）'} onClick={() => toggleDetailPin()}>

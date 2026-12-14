@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionConfig, SessionRuntime } from '../../src/shared/types'
-import { buildNameBook, labelOf, searchKeysOf } from '../../src/renderer/workerNames'
+import { humanizeNames } from '../../src/shared/humanizeNames'
+import { buildNameBook, displayNameMap as dnm, labelOf, searchKeysOf } from '../../src/renderer/workerNames'
 import { executorOf } from '../../src/renderer/taskRowLogic'
 import { filterCandidates, toCandidates } from '../../src/renderer/mentionLogic'
 import { parseMentionTargets } from '../../src/shared/mentions'
@@ -67,5 +68,25 @@ describe('主入口识别 @W-n', () => {
   it('原有的角色名写法不变；不存在的编号被忽略', () => {
     expect(parseMentionTargets('@worker-1 @w-3', names, ctx).recipients).toEqual(['p-worker-1', 'p-w-3'])
     expect(parseMentionTargets('@W-99', names, ctx).recipients).toEqual([])
+  })
+})
+
+describe('humanizeNames：系统文案里的会话名 / 编号 → 当前显示名（TK-446）', () => {
+  const display = (id: string): string | undefined => ({ 'W-1': 'W-H-1', 'W-3': '界面小组', 'W-0': 'Architect' })[id]
+  it('派单记录里的会话名、内部角色名、W-n 都显示为显示名', () => {
+    expect(humanizeNames('派单 TK-1 → p-w-3', dnm(book), display)).toBe('派单 TK-1 → 界面小组')
+    expect(humanizeNames('收回派单 TK-2（worker-1）：超时', dnm(book), display)).toBe('收回派单 TK-2（W-H-1）：超时')
+    expect(humanizeNames('W-3 显示名：旧 → 新；W-0 已醒', dnm(book), display)).toBe('界面小组 显示名：旧 → 新；Architect 已醒')
+  })
+  it('改名后历史文案按当前显示名渲染', () => {
+    const b = buildNameBook([cfg('w-3', 3, '新名字')], { 'w-3': 'p-w-3' })
+    expect(humanizeNames('派单 TK-1 → p-w-3', dnm(b), () => undefined)).toBe('派单 TK-1 → 新名字')
+  })
+  it('不误伤：@ 提及、更长的名字片段、角色名 architect、没有显示名的会话、不认识的编号', () => {
+    expect(humanizeNames('@W-3 你好', dnm(book), display)).toBe('@W-3 你好')
+    expect(humanizeNames('p-w-33 与 xp-w-3', dnm(book), display)).toBe('p-w-33 与 xp-w-3')
+    expect(humanizeNames('architect 和 W-99', dnm(book), display)).toBe('architect 和 W-99')
+    const b = buildNameBook([cfg('w-9', 9)], { 'w-9': 'p-w-9' })
+    expect(humanizeNames('派单 → p-w-9', dnm(b), () => undefined)).toBe('派单 → p-w-9')
   })
 })

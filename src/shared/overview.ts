@@ -3,11 +3,10 @@
  * 这里是主进程与界面共用的类型和纯函数（便于单测）。
  */
 import type { Discussion, Phase, PhaseStatus, Scheduler, SessionRuntime, Task, TaskStatus } from './types'
-import { phaseProgress, sortPhases } from './phases'
+import { isDiscussionUnread, phaseProgress, sortPhases, type DiscussionReads } from '@flagship/board-core'
 import type { QuotaUsage } from './quotaUsage'
 import type { MonitorView } from './monitor'
 import { isProjectHibernated } from './hibernate'
-import { isDiscussionUnread, type DiscussionReads } from './discussionReads'
 
 /**
  * 项目状态：运行中（有窗口打开、会话未全部休眠）/ 后台运行（已启动但没有窗口，D-57）/ 休眠 / 已关闭（本次运行没有打开或已关闭）。
@@ -291,6 +290,17 @@ export function attentionCount(p: OverviewProject): number {
 export function sortOverview(projects: readonly OverviewProject[]): OverviewProject[] {
   const rank: Record<OverviewProjectState, number> = { running: 0, background: 0, hibernated: 1, closed: 2 }
   return [...projects].sort((a, b) => Number(attentionCount(b) > 0) - Number(attentionCount(a) > 0) || rank[a.state] - rank[b.state] || a.name.localeCompare(b.name))
+}
+
+/**
+ * 总览分两段（TK-437）：未关闭的项目按 sortOverview 排在前面（保留详情）；已关闭的项目按名称排在末尾，只显示一行，不带详情。
+ */
+export function splitOverview(projects: readonly OverviewProject[]): { open: OverviewProject[]; closed: OverviewProject[] } {
+  const sorted = sortOverview(projects)
+  return {
+    open: sorted.filter((p) => p.state !== 'closed'),
+    closed: sorted.filter((p) => p.state === 'closed').sort((a, b) => a.name.localeCompare(b.name))
+  }
 }
 
 /** 等待 / 停滞时长的简短中文：不足 1 小时按分钟，不足 1 天按小时，否则按天。 */

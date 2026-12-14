@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -75,13 +75,13 @@ async function openNewProjectForm(page: Page): Promise<Page> {
   const emptyStateBtn = page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' })
   if (await emptyStateBtn.isVisible().catch(() => false)) {
     await emptyStateBtn.click()
-    await expect(page.locator('form.new-project')).toBeVisible()
+    await ensureManualNewProjectForm(page)
     return page
   }
   const opened = cur().electronApp.waitForEvent('window')
   await page.locator('.sidebar-footer button', { hasText: '新项目' }).click()
   const form = await opened
-  await expect(form.locator('form.new-project')).toBeVisible({ timeout: 30_000 })
+  await ensureManualNewProjectForm(form)
   return form
 }
 
@@ -223,8 +223,9 @@ test('普通仓库（只有 main，无 develop / .gitignore / CLAUDE.md）：补
   const { dir, git } = makeRepo('plain-repo', () => undefined)
   const head = git('rev-parse', 'HEAD')
   await onboard({ name: 'Plain', slug: 'plain', repo: dir, mainBranch: 'develop', problems: ['主工作分支 develop 不存在', '.gitignore', '根目录没有 CLAUDE.md'], declineFirst: true, shot: '60-plain' })
-  // 补全只建分支 / 写文件，不提交；develop 指向原 HEAD
-  expect(git('rev-parse', 'develop')).toBe(head)
+  // 补全的 .gitignore / CLAUDE.md 自动提交（TK-403），develop 从提交后的 HEAD 切出
+  expect(git('rev-list', '--count', `${head}..HEAD`)).toBe('1')
+  expect(git('rev-parse', 'develop')).toBe(git('rev-parse', 'HEAD'))
   expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(true)
   expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('.env.local')
 })

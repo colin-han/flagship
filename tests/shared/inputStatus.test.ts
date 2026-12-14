@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest'
+import { deriveInputStatuses } from '../../src/shared/inputStatus'
+import { buildRouting } from '../../src/shared/routing'
+import type { EventKind, FlagshipEvent } from '../../src/shared/types'
+
+/** 主入口输入处理状态的推导（D-96 M3）。 */
+
+let seq = 0
+const ev = (kind: EventKind, actor: string, extra: Partial<FlagshipEvent> = {}): FlagshipEvent => ({ seq: ++seq, ts: '2026-12-08T10:00:00.000Z', actor, kind, text: kind, ...extra })
+const run = (events: FlagshipEvent[], busy: string[] = []): ReturnType<typeof deriveInputStatuses> => deriveInputStatuses(events, buildRouting(events), new Set(busy))
+const routedTo = (input: number, target: string, actor = 'p-triage'): FlagshipEvent => ev('routed', actor, { inputSeq: input, text: `→ ${target}: x` })
+
+describe('deriveInputStatuses', () => {
+  it('没有转发记录：不产生状态（仍由「分诊中 / 未送达」表达）', () => {
+    seq = 0
+    expect(run([ev('user_input', 'user')]).size).toBe(0)
+  })
+
+  it('已转交 → 收件人忙碌时是处理中', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect')]
+    expect(run(events).get(1)).toEqual({ kind: 'routed', target: 'p-architect' })
+    expect(run(events, ['p-architect']).get(1)).toEqual({ kind: 'working', target: 'p-architect' })
+  })
+
+  it('显式 inputSeq 的回应：已回复；建讨论 / 任务：已转成 D-n / TK-n', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('message_to_user', 'p-architect', { inputSeq: 1 })]
+    expect(run(events).get(1)).toEqual({ kind: 'replied', target: 'p-architect', seq: 3 })
+    seq = 0
+    const d = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('discussion_created', 'p-architect', { inputSeq: 1, ref: 'D-7' })]
+    expect(run(d).get(1)).toMatchObject({ kind: 'created', ref: 'D-7' })
+    seq = 0
+    const t = [ev('user_input', 'user'), routedTo(1, 'p-task-manager'), ev('task_created', 'p-task-manager', { inputSeq: 1, ref: 'TK-9' })]
+    expect(run(t).get(1)).toMatchObject({ kind: 'created', ref: 'TK-9' })
+  })
+
+  it('显式 inputSeq 精确匹配：回应的是更早的输入时不会算到后一条', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('user_input', 'user'), routedTo(3, 'p-architect'), ev('message_to_user', 'p-architect', { inputSeq: 3 })]
+    expect(run(events, ['p-architect']).get(1)).toEqual({ kind: 'working', target: 'p-architect' })
+    expect(run(events).get(3)).toMatchObject({ kind: 'replied', seq: 5 })
+  })
+
+  it('没带 inputSeq：退回启发式——转发之后收件人的第一条回应；每条回应只认领一次', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('message_to_user', 'p-architect'), ev('user_input', 'user'), routedTo(4, 'p-architect')]
+    const s = run(events)
+    expect(s.get(1)).toMatchObject({ kind: 'replied', seq: 3 })
+    expect(s.get(4)).toEqual({ kind: 'routed', target: 'p-architect' })
+    // 别的会话的回应、转发之前的回应不算
+    seq = 0
+    const other = [ev('message_to_user', 'p-architect'), ev('user_input', 'user'), routedTo(2, 'p-architect'), ev('message_to_user', 'p-worker-1')]
+    expect(run(other).get(2)).toEqual({ kind: 'routed', target: 'p-architect' })
+  })
+
+  it('提问卡片（question_to_user 带讨论号）算已转成讨论', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('question_to_user', 'p-architect', { ref: 'D-3' })]
+    expect(run(events).get(1)).toMatchObject({ kind: 'created', ref: 'D-3' })
+  })
+
+  it('handoff：以最新一次转发的收件人为准', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), routedTo(1, 'p-task-manager', 'p-architect')]
+    expect(run(events, ['p-task-manager']).get(1)).toEqual({ kind: 'working', target: 'p-task-manager' })
+    const replied = [...events, ev('message_to_user', 'p-task-manager')]
+    expect(run(replied).get(1)).toMatchObject({ kind: 'replied', target: 'p-task-manager', seq: 4 })
+  })
+})

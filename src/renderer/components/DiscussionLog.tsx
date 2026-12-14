@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Who, useMentionDisplay } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
-import type { DiffRow, QuestionVersion } from '@shared/discussionLog'
+import { answeredForms, defaultExpanded, diffRows, editedVersionOf, entryFormKey, isEntryExpanded, isUserAuthor, parseDiscussionBody, parseForm, previewText, QUESTION_FORM_KEY, questionComments, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime, stripForm, type DiffRow, type QuestionVersion } from '@flagship/board-core'
 import type { TopicSource } from '@shared/discussionRepo'
 import { topicSourceLabel } from '../repoDocLogic'
-import { defaultExpanded, diffRows, editedVersionOf, isEntryExpanded, isUserAuthor, parseDiscussionBody, previewText, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime } from '@shared/discussionLog'
-import { answeredForms, entryFormKey, parseForm, QUESTION_FORM_KEY, stripForm } from '@shared/discussionForm'
-import { questionComments } from '@shared/discussionQuestions'
 import { DiscussionForm } from './DiscussionForm'
 import { Markdown } from './Markdown'
 import { useNow } from '../useNow'
@@ -192,25 +189,12 @@ export function DiscussionLog({
         const editedV = editedVersionOf(e.body)
         // 自动生成的「已修改问题陈述」留言：渲染成一行系统提示，点击跳到问题卡片并打开那次修改（TK-297）
         if (editedV !== undefined) {
-          return (
-            <div key={i} className="dlog-sysnote" data-testid="question-edit-note" data-author={e.author}>
-              <span aria-hidden>✎</span>
-              <span className="dlog-sysnote-text">
-                <Who name={e.author} plain /> 更新了主题：{questionEditedReason(e.body) ?? ''}
-              </span>
-              <time className="dcard-time" title={e.at}>
-                {relativeTime(e.at, new Date(now))}
-              </time>
-              <button type="button" className="link-btn" data-testid="jump-to-diff" onClick={() => openRevision(editedV - 1)}>
-                查看改动
-              </button>
-            </div>
-          )
+          return <SysNote key={i} author={e.author} reason={questionEditedReason(e.body) ?? ''} at={e.at} now={now} onJump={() => openRevision(editedV - 1)} />
         }
         const qc = commentAt.get(i)
         return (
           <MenuZone key={i} build={() => discussionEntryItems({ body: e.body, isQuestion: false, edited: false })} extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : false)}>
-          <div ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}${qc ? (qc.answered ? ' dcard-qc-answered' : ' dcard-qc-pending') : ''}`} data-testid={qc ? 'question-comment' : 'entry-card'} data-qc={qc ? (qc.answered ? 'answered' : 'pending') : undefined} data-entry-index={i} data-author={e.author} data-expanded={expanded}>
+          <div ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}${qc ? (qc.answered ? ' dcard-qc-answered' : ' dcard-qc-pending') : ''}`} data-testid={qc ? 'question-comment' : 'entry-card'} data-qc={qc ? (qc.resolution ?? 'pending') : undefined} data-entry-index={i} data-author={e.author} data-expanded={expanded}>
             <header className="dcard-head dcard-head-toggle" role="button" tabIndex={0} aria-expanded={expanded} onClick={() => toggle(i)} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle(i))}>
               <span className="dcard-author" style={user ? undefined : { color: `hsl(${authorHue(e.author)} 60% 68%)` }}>
                 <span className="caret">{expanded ? '▾' : '▸'}</span> {user ? '你' : <Who name={e.author} />}
@@ -226,7 +210,9 @@ export function DiscussionLog({
               </div>
             ) : (
               <div className="dcard-preview" data-testid={qc ? 'question-comment-summary' : undefined} onClick={() => toggle(i)}>
-                {qc?.answered ? `✓ 已回答 ${qc.questions.length} 题：${qc.summary ?? ''}` : null}
+                {qc?.resolution === 'answered' ? `✓ 已回答 ${qc.questions.length} 题：${qc.summary ?? ''}` : null}
+                {qc?.resolution === 'replied' ? '已在后续回复中答复' : null}
+                {qc?.resolution === 'superseded' ? '已被新的提问取代' : null}
                 {qc?.answered ? null : previewText(stripForm(e.body)) || (parseForm(e.body) ? '（表单）' : '（空）')}
               </div>
             )}
@@ -248,6 +234,34 @@ const sourceMeta = (source: TopicSource | undefined): React.ReactNode => {
 }
 
 /** 差异的一行：新增绿底、删除红色删除线；同一行内改了几个词（mod）时只标出变化的词。 */
+/** 自动生成的「更新了主题」系统提示行：说明默认单行截断，悬停看全文，点击展开（TK-483） */
+function SysNote({ author, reason, at, now, onJump }: { author: string; reason: string; at: string; now: number; onJump: () => void }): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const toggle = (): void => setExpanded((v) => !v)
+  return (
+    <div className="dlog-sysnote" data-testid="question-edit-note" data-author={author}>
+      <span aria-hidden>✎</span>
+      <span
+        className={`dlog-sysnote-text${expanded ? ' expanded' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        title={expanded ? undefined : reason}
+        onClick={toggle}
+        onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle())}
+      >
+        <Who name={author} plain /> 更新了主题：{reason}
+      </span>
+      <time className="dcard-time" title={at}>
+        {relativeTime(at, new Date(now))}
+      </time>
+      <button type="button" className="link-btn" data-testid="jump-to-diff" onClick={onJump}>
+        查看改动
+      </button>
+    </div>
+  )
+}
+
 export function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
   if (row.kind === 'mod' && row.parts) {
     return (

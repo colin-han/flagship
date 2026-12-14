@@ -61,7 +61,7 @@ describe('sortDiscussions', () => {
   it('已回答不算需要用户关注；文案', () => {
     expect(isAttention(disc('D-1', 'answered', '2026-01-01T00:00:00Z'))).toBe(false)
     expect(isAttention(disc('D-2', 'needs-user', '2026-01-01T00:00:00Z'))).toBe(true)
-    expect(DISCUSSION_STATUS_LABEL).toEqual({ 'needs-user': '等待回答', answered: '已回答', discussing: '讨论中', settled: '已定论' })
+    expect(DISCUSSION_STATUS_LABEL).toEqual({ 'needs-user': '等待回答', answered: '已回答', discussing: '讨论中', settled: '已定论', closed: '已关闭' })
   })
 
   it('does not mutate the input', () => {
@@ -173,7 +173,7 @@ describe('formatStall / stallHint', () => {
   })
 
   it('review 提示 reviewer 可能未收到请求', () => {
-    expect(stallHint(taskAt('TK-1', 'review', 40 * MIN), 40 * MIN)).toBe('待审查已 40 分钟无进展，reviewer 可能未收到合并请求')
+    expect(stallHint(taskAt('TK-1', 'review', 40 * MIN), 40 * MIN)).toBe('待合并已 40 分钟无进展，reviewer 可能未收到合并请求')
     expect(stallHint(taskAt('TK-1', 'in_progress', 3 * 60 * MIN), 3 * 60 * MIN)).toContain('3 小时无进展')
   })
 })

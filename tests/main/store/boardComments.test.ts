@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
-import { DELIVERY_PENDING, USER_AUTHOR, canComment, unhandledUserComments } from '../../../src/shared/comments'
+import { USER_AUTHOR, canComment, unhandledUserComments } from '@flagship/board-core'
+import { DELIVERY_PENDING } from '../../../src/shared/comments'
 
 let dir: string
 let board: BoardStore

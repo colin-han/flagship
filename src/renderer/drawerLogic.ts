@@ -158,3 +158,61 @@ export function discussionPanelTitle(d: { id: string; title: string }): string {
   const stripped = rest.replace(new RegExp(`^${d.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)[\\s:：·\\-—]*`), '')
   return `${d.id} ${stripped || rest}`
 }
+
+// ---------- 详情面板浏览历史（TK-459） ----------
+
+/** 详情面板的浏览历史：stack 为依次打开的对象，index 指向当前；restore = 本次是后退 / 前进到达的（要恢复滚动位置）。 */
+export interface DetailNav {
+  stack: readonly string[]
+  index: number
+  restore: boolean
+}
+
+export const EMPTY_DETAIL_NAV: DetailNav = { stack: [], index: -1, restore: false }
+
+/** 历史最多保留的条数（超出丢弃最早的）。 */
+export const DETAIL_NAV_LIMIT = 50
+
+/**
+ * 打开 `next`：与当前对象相同不入栈；否则丢弃「前进」分支后追加。
+ * `current` 为打开前面板显示的对象（null = 面板是关着的，历史从头开始）。
+ */
+export function pushDetailNav(nav: DetailNav, current: string | null, next: string): DetailNav {
+  if (current === null || nav.index < 0 || nav.stack[nav.index] !== current) return { stack: [next], index: 0, restore: false }
+  if (current === next) return nav.restore ? { ...nav, restore: false } : nav
+  const stack = [...nav.stack.slice(0, nav.index + 1), next].slice(-DETAIL_NAV_LIMIT)
+  return { stack, index: stack.length - 1, restore: false }
+}
+
+/** 后退 / 前进一步；走不动返回 null。 */
+export function stepDetailNav(nav: DetailNav, dir: 'back' | 'forward'): DetailNav | null {
+  const index = nav.index + (dir === 'back' ? -1 : 1)
+  if (index < 0 || index >= nav.stack.length) return null
+  return { ...nav, index, restore: true }
+}
+
+export const canGoBack = (nav: DetailNav): boolean => nav.index > 0
+export const canGoForward = (nav: DetailNav): boolean => nav.index >= 0 && nav.index < nav.stack.length - 1
+
+/**
+ * ⌘← / ⌘→（非 macOS 为 Alt+←/→）：详情面板后退 / 前进。不带其他修饰键，⌥⌘←/→（分屏切焦点）与之互斥。
+ * 焦点在输入框、文本域、下拉框或可编辑区域（含终端的输入层）时返回 null：保持系统默认的光标移动。
+ */
+export function detailNavDirection(
+  e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; target?: unknown },
+  isMac: boolean
+): 'back' | 'forward' | null {
+  if (e.shiftKey) return null
+  if (isMac ? !e.metaKey || e.ctrlKey || e.altKey : !e.altKey || e.ctrlKey || e.metaKey) return null
+  if (isEditableTarget(e.target)) return null
+  return e.key === 'ArrowLeft' ? 'back' : e.key === 'ArrowRight' ? 'forward' : null
+}
+
+/** 事件目标是否是会自己处理光标移动的可编辑元素。 */
+export function isEditableTarget(target: unknown): boolean {
+  const el = target as { tagName?: string; isContentEditable?: boolean; closest?: (s: string) => unknown } | null | undefined
+  if (!el || typeof el.tagName !== 'string') return false
+  if (el.isContentEditable === true) return true
+  const tag = el.tagName.toUpperCase()
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (typeof el.closest === 'function' && el.closest('[contenteditable=""],[contenteditable="true"]') !== null)
+}

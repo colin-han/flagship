@@ -6,7 +6,7 @@ import { MIGRATION_COMMIT_MESSAGE, migrateArtifacts } from '../../../src/main/di
 import { RepoDocService } from '../../../src/main/discussionRepo/repoDocService'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
-import { parseDiscussionBody } from '../../../src/shared/discussionLog'
+import { parseDiscussionBody } from '@flagship/board-core'
 import { repoBindingState } from '../../../src/shared/discussionRepo'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeRepo } from './artifactRepo'

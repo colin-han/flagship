@@ -3,6 +3,8 @@ import type { ModelPrice } from '@shared/cost'
 import type { CustomModelProvider, SettingsPatch, WatchdogThresholds } from '@shared/types'
 import { isEnvName, maskEnvLine, splitEnvAssignment } from '@shared/envNames'
 import { DEFAULT_RUN_MODE, type RunMode } from '@shared/dispatchRules'
+import { DEFAULT_MAIN_ENTRY_VIEW, type MainEntryView } from '@shared/conversationGroups'
+import { DEFAULT_TRIAGE_ROUTER, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE, type TriageRouter } from '@shared/triageRouter'
 import { DEFAULT_DISABLED_SESSION_PLUGINS, disabledSessionPlugins, PLUGIN_ID_RE } from '@shared/sessionPlugins'
 
 export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'enabled'>; label: string; unit: string }> = [
@@ -18,6 +20,7 @@ export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'en
   { key: 'taskReviewMergedMin', label: '任务分支已合入但仍在 review 多久没有合并结果时告警', unit: '分钟' },
   { key: 'taskReviewStaleMin', label: '任务在 review 多久没有合并结果时告警', unit: '分钟' },
   { key: 'discussionAnsweredMin', label: '讨论停在“已回答”多久后提醒订阅者处理', unit: '分钟' },
+  { key: 'discussionNeedsUserMin', label: '讨论停在“等待回答”多久后提醒 architect 催问或关闭', unit: '分钟' },
   { key: 'mergeStaleMin', label: '合并进行多久后提示“合并长时间未完成”', unit: '分钟' },
   { key: 'longRunMin', label: '会话下的命令运行多久后显示为长时间运行', unit: '分钟' },
   { key: 'overloadFactor', label: '系统过载：load average 超过 CPU 核数的几倍', unit: '倍' },
@@ -36,6 +39,9 @@ export interface SettingsForm {
   preventIdleSleep: boolean
   /** 运行模式（TK-365） */
   runMode: RunMode
+  triageRouter: TriageRouter
+  mainEntryView: MainEntryView
+  jevConfidence: string
   sleepGuardNotBeforeHours: string
   selfProject: string
   releaseBranch: string
@@ -63,6 +69,9 @@ export function formOf(view: SettingsView): SettingsForm {
     disabledPlugins: disabledSessionPlugins(s.disabledSessionPlugins).join('\n'),
     preventIdleSleep: s.preventIdleSleep ?? true,
     runMode: s.runMode ?? DEFAULT_RUN_MODE,
+    triageRouter: s.triageRouter ?? DEFAULT_TRIAGE_ROUTER,
+    mainEntryView: s.mainEntryView ?? DEFAULT_MAIN_ENTRY_VIEW,
+    jevConfidence: s.jevConfidence === undefined ? '' : String(s.jevConfidence),
     sleepGuardNotBeforeHours: s.sleepGuardNotBeforeHours === undefined ? '' : String(s.sleepGuardNotBeforeHours),
     selfProject: s.selfProject ?? '',
     releaseBranch: s.releaseBranch ?? '',
@@ -105,6 +114,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   const gitFetch = num(f.gitAutoFetchMin, '自动 fetch 间隔', errors, 'gitAutoFetchMin', (n) => Number.isInteger(n) && n >= 0, '必须是非负整数（分钟，0 = 关闭）')
   const fontSize = num(f.fontSize, '字号', errors, 'fontSize', (n) => n >= lim.fontSize.min && n <= lim.fontSize.max, `必须在 ${lim.fontSize.min}-${lim.fontSize.max} 之间`)
   const lineHeight = num(f.lineHeight, '行高', errors, 'lineHeight', (n) => n >= lim.lineHeight.min && n <= lim.lineHeight.max, `必须在 ${lim.lineHeight.min}-${lim.lineHeight.max} 之间`)
+  const jevConfidence = num(f.jevConfidence, 'Jev 置信度阈值', errors, 'jevConfidence', (n) => n >= MIN_JEV_CONFIDENCE && n <= MAX_JEV_CONFIDENCE, `必须在 ${MIN_JEV_CONFIDENCE}–${MAX_JEV_CONFIDENCE} 之间`)
   const wd: Record<string, number | boolean> = {}
   for (const w of WATCHDOG_FIELDS) {
     const n = num(f.watchdog[w.key] ?? '', w.label, errors, `watchdog.${w.key}`, (v) => v > 0, '必须是正数')
@@ -128,6 +138,9 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
   if (f.runMode !== (cur.runMode ?? DEFAULT_RUN_MODE)) patch.runMode = f.runMode === DEFAULT_RUN_MODE ? null : f.runMode
+  if (f.triageRouter !== (cur.triageRouter ?? DEFAULT_TRIAGE_ROUTER)) patch.triageRouter = f.triageRouter === DEFAULT_TRIAGE_ROUTER ? null : f.triageRouter
+  if (f.mainEntryView !== (cur.mainEntryView ?? DEFAULT_MAIN_ENTRY_VIEW)) patch.mainEntryView = f.mainEntryView === DEFAULT_MAIN_ENTRY_VIEW ? null : f.mainEntryView
+  if (jevConfidence !== cur.jevConfidence) patch.jevConfidence = jevConfidence ?? null
   if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null
   if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null
   if (JSON.stringify(plugins) !== JSON.stringify(disabledSessionPlugins(cur.disabledSessionPlugins))) {

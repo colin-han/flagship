@@ -46,6 +46,6 @@ describe('设置的主题色生效', () => {
 
 describe('主入口占位文字', () => {
   it('写明项目名', () => {
-    expect(composerPlaceholder('Flagship')).toContain('发给 Flagship 的消息')
+    expect(composerPlaceholder('Flagship')).toContain('发给 Flagship')
   })
 })

@@ -1,0 +1,120 @@
+/* 新项目表单 */
+.new-project { margin: 0 auto; padding: 20px 24px; width: 100%; max-width: 640px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.new-project h2 { margin: 0; font-weight: 600; }
+.new-project label, .new-project .field { display: flex; flex-direction: column; gap: 4px; }
+.new-project label > span, .new-project .field-head { color: var(--text-dim); font-size: 12px; }
+.new-project .field-head { display: flex; justify-content: space-between; align-items: center; }
+.new-project input, .new-project select, .new-project textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
+.new-project input:focus, .new-project textarea:focus, .new-project select:focus { outline: none; border-color: var(--accent); }
+.new-project input[aria-invalid='true'] { border-color: #c0392b; }
+.new-project textarea { resize: vertical; }
+.new-project .row { display: flex; gap: 8px; }
+.new-project .row input { flex: 1; min-width: 0; }
+.new-project fieldset { border: 1px solid var(--border); border-radius: 4px; display: flex; flex-direction: column; gap: 6px; }
+.new-project .model-row { flex-direction: row; align-items: center; justify-content: space-between; }
+.new-project .goal-preview { border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; min-height: 120px; max-height: 240px; overflow-y: auto; }
+.new-project .field-error { color: #c0392b; font-size: 12px; font-style: normal; }
+.new-project .form-error { color: #c0392b; border: 1px solid #c0392b; border-radius: 4px; padding: 8px 10px; white-space: pre-wrap; }
+.btn.small { padding: 1px 8px; font-size: 12px; }
+
+/* worker 配置（C3） */
+.worker-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.worker-form label { display: flex; flex-direction: column; gap: 4px; }
+.worker-form label > span { color: var(--text-dim); font-size: 12px; }
+.worker-form input, .worker-form select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
+.worker-form input[aria-invalid='true'] { border-color: var(--red); }
+.drawer-section { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
+.drawer-section h4 { margin: 0 0 4px; font-weight: 600; }
+/* 「模型与运行」表单所在的分区紧挨着顶部分区标签，不再画多余的分隔线（TK-329） */
+.drawer-section:has(> .worker-form) { margin-top: 4px; padding-top: 0; border-top: none; }
+.hint { color: var(--text-dim); font-size: 12px; }
+.confirm-bar { display: flex; gap: 8px; align-items: center; }
+.btn.danger { border-color: var(--red); color: var(--red); }
+.btn.danger:hover:not(:disabled) { background: var(--red); color: #fff; }
+.overview { padding: 16px 20px; overflow-y: auto; height: 100%; width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); }
+.overview-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.overview-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+/* Claude 额度条（TK-266） */
+.overview-quota { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; padding: 8px 12px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.overview-quota-title { color: var(--text-dim); }
+.overview-quota-fallback { color: var(--text-dim); }
+.overview-quota-fallback.limited { color: var(--orange); }
+.overview-quota-how { color: var(--text-dim); font-size: 12px; }
+.quota-meter { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.quota-label { color: var(--text-dim); }
+.quota-track { width: 120px; height: 6px; background: var(--bg-active); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; box-sizing: border-box; }
+.quota-fill { display: block; height: 100%; background: var(--accent); }
+.quota-track.warm .quota-fill { background: var(--orange); }
+.quota-track.hot .quota-fill { background: var(--red); }
+.quota-text { color: var(--text); white-space: nowrap; }
+.empty-background { margin-top: 20px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.empty-background h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text-dim); }
+.overview-background { margin-bottom: 12px; padding: 8px 12px; background: var(--bg-panel); border: 1px solid var(--orange); border-left-width: 4px; border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
+.overview-background-title { font-weight: 600; color: var(--orange); display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.overview-background-title .count { font-weight: 400; }
+.overview-background-hint { font-weight: 400; font-size: 12px; color: var(--text-dim); }
+.overview-background-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 13px; }
+.overview-background-item { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
+.overview-background-open { border: none; background: none; padding: 0 2px; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.overview-background-open:hover { text-decoration: underline; color: var(--orange); }
+.overview-background-counts { color: var(--text-dim); white-space: nowrap; }
+.overview-background-stop { flex: none; width: 18px; height: 18px; margin-left: 2px; padding: 0; line-height: 16px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--text-dim); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+.overview-background-item:hover .overview-background-stop,
+.overview-background-stop:focus-visible { opacity: 1; }
+.overview-background-stop:hover:not(:disabled) { color: var(--red); border-color: var(--red); }
+.overview-background-stop:disabled { cursor: default; }
+.overview-masonry { display: flex; align-items: flex-start; gap: 12px; }
+.overview-masonry-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.overview-project { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.overview-project.state-closed { opacity: 0.75; }
+.overview-project-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.overview-card-stop { margin-left: auto; flex: none; }
+/* Roadmap 进度条（TK-258）：段首是节点圆点，done 填满、active 部分填充并标「当前」、planned 留空 */
+.overview-roadmap { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; }
+.roadmap-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
+.roadmap-summary-title { color: var(--text-dim); }
+.roadmap-summary-text { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roadmap-track { display: flex; gap: 0; align-items: flex-start; padding-top: 14px; }
+.roadmap-seg { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; background: none; border: none; padding: 0; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.roadmap-line { display: flex; align-items: center; min-width: 0; }
+.roadmap-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--gray); background: var(--bg-panel); box-sizing: border-box; z-index: 1; }
+.roadmap-bar { position: relative; flex: 1; height: 6px; margin-left: -1px; background: var(--bg-active); border: 1px solid var(--border); border-left: none; box-sizing: border-box; }
+.roadmap-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
+.roadmap-now { position: absolute; top: -16px; transform: translateX(-50%); font-size: 10px; color: var(--accent); white-space: nowrap; }
+.roadmap-seg:first-child .roadmap-now { transform: translateX(0); }
+.roadmap-done .roadmap-dot { border-color: var(--green); background: var(--green); }
+.roadmap-done .roadmap-fill { background: var(--green); }
+.roadmap-active .roadmap-dot { border-color: var(--accent); background: var(--accent); }
+.roadmap-label { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 6px; }
+.roadmap-active .roadmap-label { color: var(--text); }
+.roadmap-seg:hover .roadmap-label, .roadmap-seg:focus-visible .roadmap-label { color: var(--accent); }
+.roadmap-seg:hover .roadmap-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.overview-project-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+/* 项目标题按钮（TK-311）：外观与原来的纯文本一致，悬停显示下划线与手型，键盘焦点有描边 */
+.overview-project-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0; margin: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.overview-project-title:hover .overview-project-name { text-decoration: underline; }
+.overview-project-title:focus-visible { outline: 2px solid var(--accent); }
+.overview-state { font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); color: var(--text-dim); }
+.overview-state-running { color: var(--green); border-color: var(--green); }
+.overview-state-hibernated { color: var(--text-dim); }
+.overview-state-background { color: var(--orange); border-color: var(--orange); }
+.overview-group { display: flex; flex-direction: column; gap: 2px; }
+.overview-group-title { font-size: 11px; color: var(--text-dim); text-transform: none; }
+.overview-group-title .count { margin-left: 4px; }
+.overview-group.tone-attention .overview-group-title { color: var(--red); }
+.overview-group.tone-warn .overview-group-title { color: var(--orange); }
+.overview-closed { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.overview-closed-title { background: none; border: none; color: var(--text-dim); cursor: pointer; text-align: left; padding: 4px 6px; font-size: 13px; }
+.overview-closed-list { display: flex; flex-direction: column; gap: 2px; }
+.overview-closed-row { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: none; border-radius: 4px; padding: 3px 6px; cursor: pointer; color: var(--text-dim); text-align: left; min-width: 0; }
+.overview-closed-row:hover { background: var(--bg-active); color: var(--text); }
+.overview-closed-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.overview-row { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; background: none; border: none; border-radius: 4px; padding: 3px 6px; cursor: pointer; color: var(--text); min-width: 0; }
+.overview-row:hover, .overview-row:focus-visible { background: var(--bg-hover); outline: none; }
+.overview-row-id { color: var(--text-dim); font-size: 11px; flex: none; }
+.overview-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-row-meta { flex: none; color: var(--text-dim); font-size: 11px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-pending-sum { font-size: 12px; color: var(--text-dim); padding: 0 6px; }
+.delete-summary { margin: 4px 0 8px; padding-left: 18px; max-height: 180px; overflow: auto; font-size: 12px; word-break: break-all; }
+.project-danger-zone { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+

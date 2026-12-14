@@ -1,15 +1,15 @@
 import type { WorkerTier } from '../dispatchRules'
-import type { AutoHibernate } from '../hibernate'
-import type { IconDataResult, ProjectIcon } from '../projectIcon'
+import type { IconDataResult } from '../projectIcon'
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
 import type { SchedulerUpdateInput } from '../scheduler'
 import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
-import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, ExtraPrompts, FlagshipEvent, ProjectConfig, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, WorktreeSetup, Phase } from '../types'
-import type { PhaseSummaryStats } from '../phases'
+import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
+import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { RepoFileSearch } from '../discussionRepo'
+import type { FilePreview } from '../fileRefs'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -18,11 +18,10 @@ import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } fr
 import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
 import type { XThread } from '../crossProject'
-import type { QuestionVersion } from '../discussionLog'
-import type { DiscussionReads } from '../discussionReads'
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
+import type { IntegrationDirtyView, QuarantineBatch, QuarantineResult } from '../integrationDirty'
 import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
@@ -78,6 +77,18 @@ export interface FlagshipApi {
   trustTerminalResize(id: string, cols: number, rows: number): Promise<void>
   /** 关闭临时终端（结束进程）；结果经 onTrustTerminalEnd 推送 */
   trustTerminalStop(id: string): Promise<void>
+  /** 建项目助手（D-96 / TK-472 / TK-478）：在仓库里拉起临时、只读的 claude 聊天会话，返回会话 id、初始草案与聊天记录 */
+  setupAssistantStart(repoPath: string): Promise<import('../setupDraft').SetupAssistantStartResult>
+  /** 给助手发一条消息（回复经 onSetupAssistantChat 推送） */
+  setupAssistantSend(id: string, text: string): Promise<void>
+  /** 用预览草案创建项目（与助手的 setup_create 同一条路径）；成功后经 onProjectChanged 切到新项目 */
+  setupAssistantCreate(id: string, opts?: { createMainBranchFrom?: string }): Promise<CreateProjectResult>
+  /** 用户在预览里修改草案，返回新草案；不合法时抛错 */
+  setupAssistantApply(id: string, op: import('../setupDraft').DraftOp): Promise<import('../setupDraft').SetupDraft>
+  /** 取消：结束助手、丢弃草案 */
+  setupAssistantStop(id: string): Promise<void>
+  /** 重新检查仓库是否被 Claude Code 信任（TK-490，与预检同一判断；结果同时经 onSetupAssistantTrust 推送） */
+  setupAssistantCheckTrust(id: string): Promise<{ trusted: boolean; detail?: string }>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
   ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>
@@ -100,7 +111,8 @@ export interface FlagshipApi {
   discussionMarkUnread(id: string): Promise<void>
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
-  setDiscussionStatus(id: string, status: DiscussionStatus): Promise<void>
+  /** closed（作废）必须带 reason */
+  setDiscussionStatus(id: string, status: DiscussionStatus, reason?: string): Promise<void>
   /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   /** replyToSeq：回复主入口里的某条消息（TK-147），默认送给原消息发送者 */
@@ -116,6 +128,17 @@ export interface FlagshipApi {
   sendToFiles(paths: string[], text: string, attachments?: Attachment[]): Promise<string[]>
   /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪的 md / html 文件按路径模糊匹配；输入像合法路径但文件不存在时带「新建文档」项 */
   repoFileSearch(query: string): Promise<RepoFileSearch>
+  /** 批量检查哪些相对路径是项目集成目录里真实存在的文件（TK-488，只读；越界 / 符号链接逃逸的当作不存在） */
+  fileRefsCheck(paths: string[]): Promise<Record<string, boolean>>
+  /** 文件预览（TK-488，只读）：不存在 / 越界返回 null */
+  filePreview(path: string): Promise<FilePreview | null>
+  /** 在系统文件管理器中显示该文件 */
+  fileReveal(path: string): Promise<void>
+  /**
+   * 文件预览下的输入（TK-488）：文件已绑定讨论 → 追加回复；md / html → 新建并绑定该文件的讨论；其他类型 → 新建普通讨论（主题引用文件路径与行号）。
+   * 返回讨论号（界面据此切到该讨论）
+   */
+  sendToFilePreview(path: string, line: number | undefined, text: string, attachments?: Attachment[]): Promise<string>
   /** 讨论绑定仓库文件 / 改路径（文件存在时 app 执行 git mv 并提交）/ 解除绑定（path = null）；返回结果说明 */
   discussionBind(id: string, path: string | null): Promise<string>
   /** 放弃草稿：主题回到仓库文件 */
@@ -261,7 +284,7 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
-  updateProjectSettings(patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: WorktreeSetup | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null }): Promise<ProjectConfig>
+  updateProjectSettings(patch: ProjectSettingsPatch): Promise<ProjectConfig>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -311,6 +334,22 @@ export interface FlagshipApi {
   /** 浏览器 online / offline 事件：提示主进程立即检测一次网络 */
   networkHint(reason: string): Promise<void>
   onNetworkState(cb: (s: NetworkStateView) => void): Unsubscribe
+  /** 资源与独占锁（TK-492）：本机级，所有项目共用一份 */
+  resourceSnapshot(): Promise<import('../resources').ResourceSnapshot>
+  /** 待确认的独占申请（每批一张确认卡） */
+  resourcePendingList(): Promise<import('../resources').ResourcePendingCard[]>
+  /** 确认卡：允许 / 拒绝 / 允许但从明晚开始（对同一批申请整体生效；每次都要确认） */
+  resourceDecide(batch: string, decision: import('../resources').ExclusiveDecision): Promise<import('../resources').ExclusiveRequest[]>
+  /** 取消一条申请（设置页的队列） */
+  resourceCancel(id: string): Promise<import('../resources').ExclusiveRequest>
+  /** 修改资源定义：可独占期、让出宽限、到期提醒 */
+  resourceUpdateDef(resource: string, patch: { exclusiveWindows?: import('../resources').ExclusiveWindow[]; preemptGraceMin?: number; expiryWarnMin?: number }): Promise<import('../resources').ResourceDef>
+  /** 调整独占队列顺序（ids 为队列全部申请的新顺序） */
+  resourceReorder(resource: string, ids: string[]): Promise<void>
+  /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期 */
+  resourceEndNow(resource: string): Promise<void>
+  onResourceChanged(cb: (snap: import('../resources').ResourceSnapshot) => void): Unsubscribe
+  onResourcePending(cb: (card: import('../resources').ResourcePendingCard) => void): Unsubscribe
   /** agent 操控（TK-356）：本窗口项目的写入类请求（新的在后，含已结束的） */
   agentRequestList(): Promise<AgentRequest[]>
   /** 用户允许 / 拒绝一个待确认请求；允许时由 app 执行，返回处理后的请求 */
@@ -330,6 +369,8 @@ export interface FlagshipApi {
   installUpdate(): Promise<InstallOutcome>
   /** 立即重启 app（安装完成后使新版本生效；有待切换的新版本时同时启动回滚守护）。 */
   relaunchApp(): Promise<void>
+  /** 取消本次自动重启 / 刷新（TK-444）：新版本保持待手动重启，横幅仍有立即重启 */
+  cancelAutoRestart(): Promise<void>
   /** 阻止系统空闲休眠的当前状态（TK-98）。 */
   getSleepGuard(): Promise<SleepGuardInfo>
   onSleepGuard(cb: (info: SleepGuardInfo) => void): Unsubscribe
@@ -372,6 +413,15 @@ export interface FlagshipApi {
   getSystemLoad(): Promise<SystemLoadInfo | null>
   /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
   getExecStats(reset?: boolean): Promise<ExecStatsView>
+  /** 集成目录不干净的明细 + 隔离区批次（TK-487）；干净时 detail 为空 */
+  integrationDirtyView(): Promise<IntegrationDirtyView>
+  /** 把集成目录的未跟踪文件移到隔离区（界面确认后调用；agent 没有对应工具） */
+  integrationQuarantine(): Promise<QuarantineResult>
+  /** 恢复隔离区的一个批次（原处有同名文件则拒绝） */
+  integrationRestore(batchId: string): Promise<QuarantineBatch>
+  /** 首次启动欢迎页（TK-453）：是否该显示（没有「已看过」标记且还没有项目）；看完 / 跳过后写标记 */
+  welcomeShouldShow(): Promise<boolean>
+  welcomeDismiss(): Promise<void>
   /** 终止会话下一个长时间运行的命令（确认框在主进程弹出）；用户取消返回 ok=false */
   killCommand(role: string, pid: number): Promise<{ ok: boolean; detail?: string }>
   /** 登录流程状态变化 */
@@ -384,11 +434,17 @@ export interface FlagshipApi {
   onStopping(cb: (stopping: boolean) => void): Unsubscribe
   /** 应用菜单“设置…”（Cmd+,）触发 */
   onOpenSettings(cb: () => void): Unsubscribe
+  /** 帮助菜单「欢迎指南」：重新打开欢迎页（TK-453） */
+  onShowWelcome(cb: () => void): Unsubscribe
+  /** 应用菜单「帮助 → 帮助面板」：在详情面板打开帮助（TK-458） */
+  onShowHelp(cb: () => void): Unsubscribe
   /** 菜单 / 按键 ⌘/：显示 / 关闭快捷键列表 */
   onToggleShortcuts(cb: () => void): Unsubscribe
   /** ⌘. / 菜单「项目设置…」：打开 / 关闭本窗口项目的设置（TK-392） */
   onToggleProjectSettings(cb: () => void): Unsubscribe
   onOpenSearch(cb: () => void): Unsubscribe
+  /** 本窗口进入 / 退出全屏（TK-494） */
+  onWindowFullScreen(cb: (fullScreen: boolean) => void): Unsubscribe
   /** 主进程请求关闭本窗口（⌘W）：渲染进程决定自己处理（关详情面板）还是让主进程关窗口，必须用 windowCloseReply 回答（TK-341） */
   onCloseWindowRequest(cb: () => void): Unsubscribe
   onUpdateStatus(cb: (state: UpdateState) => void): Unsubscribe
@@ -398,6 +454,11 @@ export interface FlagshipApi {
   onTrustTerminalData(cb: (id: string, chunk: string) => void): Unsubscribe
   /** 临时终端结束（检测到信任 / 进程退出 / 用户关闭），进程已清理 */
   onTrustTerminalEnd(cb: (id: string, end: import('../types').TrustTerminalEnd) => void): Unsubscribe
+  onSetupAssistantChat(cb: (id: string, ev: import('../setupChat').ChatEvent) => void): Unsubscribe
+  onSetupAssistantEnd(cb: (id: string, reason: import('../setupDraft').SetupAssistantEndReason) => void): Unsubscribe
+  onSetupAssistantDraft(cb: (id: string, draft: import('../setupDraft').SetupDraft) => void): Unsubscribe
+  /** 信任状态变化（创建被未信任拦下时推送，界面显示信任卡片，TK-490） */
+  onSetupAssistantTrust(cb: (id: string, status: { trusted: boolean; detail?: string }) => void): Unsubscribe
   onBoardChanged(cb: () => void): Unsubscribe
   onAppError(cb: (message: string) => void): Unsubscribe
   /** 本窗口打开（或切换到）项目后推送；不会推送其他窗口的项目变化。 */

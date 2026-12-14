@@ -17,7 +17,7 @@ import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, FlagshipEvent, ProjectConfig } from '../../src/shared/types'
 import type { ModelProfiles } from '../../src/shared/modelProfiles'
 import type { RemoteCommand } from '../../src/shared/remote'
-import { appendForm } from '../../src/shared/discussionForm'
+import { appendForm } from '@flagship/board-core'
 import type { ProjectContext as ProjectContextT } from '../../src/main/controller/types'
 import { manualClock } from '../helpers/clock'
 import { fakeCipher } from '../helpers/fakeCipher'
@@ -1394,6 +1394,29 @@ describe('新版本提示与自动更新 (A1)', () => {
     await waitFor(() => expect(relaunches).toBe(1))
   })
 
+  it('倒计时中取消（TK-444）：闸门回到 idle、不再重启，更新状态变为待手动重启；手动立即重启仍可用；写入时间线', async () => {
+    controller.dispose()
+    controller = make(true, {}, { spawn: fakeInstall(0) })
+    await controller.openProject(1, 'alpha')
+    await waitFor(() => expect(gateKinds()).toContain('countdown'))
+    await controller.cancelAutoRestart()
+    expect(gateKinds().at(-1)).toBe('idle') // 所有窗口收到的闸门视图：提示框关闭
+    expect((await controller.getRestartGate()).gate.kind).toBe('idle')
+    expect(await controller.getUpdateStatus(1)).toMatchObject({ phase: 'installed', head: HEAD })
+    expect(await controller.getUpdateStatus(1)).not.toHaveProperty('autoRestart')
+    clock.advance(COUNTDOWN * 10)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(relaunches).toBe(0) // 倒计时定时器已取消，之后也不会重新倒计时
+    await controller.reportRestartBlocked(1, true)
+    await controller.reportRestartBlocked(1, false)
+    expect(gateKinds().at(-1)).toBe('idle')
+    expect(relaunches).toBe(0)
+    const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    expect((await ctx?.events.list())?.some((e) => e.text.includes('用户取消了本次自动重启'))).toBe(true)
+    await controller.relaunchApp() // 手动立即重启照旧
+    expect(relaunches).toBe(1)
+  })
+
   it('getRestartGate：新开的窗口拉取当前闸门状态与新版本提交', async () => {
     controller.dispose()
     controller = make(true, {}, { spawn: fakeInstall(0) })
@@ -1590,7 +1613,7 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     expect(started.map((s) => s.name)).toContain('gamma-task-manager')
     const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
     // 提示词不内嵌会话名：按角色描述，会话名经 agent_list 现查
-    expect(triagePrompt).toContain('task-manager 角色的会话')
+    expect(triagePrompt).toContain('task-manager（没有时给 architect）')
     expect(triagePrompt).not.toContain('gamma-task-manager')
     const events = await controller.listEvents(1)
     const note = events.find((e) => e.text.includes('补入 task-manager'))
@@ -3228,9 +3251,9 @@ describe('回复主入口消息 (TK-147)', () => {
     const input = await lastInput()
     expect(input?.mentions).toEqual(['alpha-architect'])
     expect(input?.replyTo).toMatchObject({ seq, actor: 'alpha-architect', excerpt: '汇报：TK-1 已完成\n细节……' })
-    await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
-    expect(triageText()).toContain('[to: alpha-architect]')
-    expect(triageText()).toContain('这个改成 P2')
+    // 追问直达（D-96 M4）：不再经 triage，app 直接投递并记「回复直达」
+    await vi.waitFor(async () => expect((await events(1)).some((e) => e.kind === 'routed' && e.inputSeq === input?.seq && e.text === '→ alpha-architect: 回复直达')).toBe(true))
+    expect(triageText()).not.toContain('这个改成 P2')
   })
 
 
@@ -3317,6 +3340,36 @@ describe('项目空闲自动休眠（TK-133）', () => {
     expect(stopped).toEqual([])
     await controller.checkHibernate(t0 + 22 * MIN)
     expect((await controller.getSessions(1)).every((s) => s.status === 'dormant')).toBe(true)
+  })
+
+  it('清扫逐个休眠的过程中用户发了消息：之后的会话不再被休眠，消息正常转发（TK-406）', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('项目未加载')
+    const t0 = Date.now()
+    await controller.checkHibernate(t0 - 11 * MIN) // 空闲计时已满，下一次检查会通过阻断检查并开始逐个休眠
+    const original = ctx.sessions.hibernate.bind(ctx.sessions)
+    let calls = 0
+    const spy = vi.spyOn(ctx.sessions, 'hibernate').mockImplementation(async (role, reason) => {
+      calls++
+      const ok = await original(role, reason)
+      // 休眠第一个会话时，用户在主入口发了消息（检查之后、执行过程中）
+      if (calls === 1) controller.hibernate.noteUserMessage('alpha', t0)
+      return ok
+    })
+    await controller.checkHibernate(t0)
+    spy.mockRestore()
+    expect(calls).toBe(1) // 第一个之后检测到用户消息，中止清扫
+    const statuses = (await controller.getSessions(1)).map((s) => s.status)
+    expect(statuses.filter((st) => st === 'dormant')).toHaveLength(1)
+    expect(statuses.length).toBeGreaterThan(1)
+    // 事件里写明中止原因；休眠原因带检查时间与最近用户消息时间
+    const texts = (await controller.listEvents(1)).map((e) => e.text)
+    expect(texts.some((t) => t.includes('用户刚发了消息中止'))).toBe(true)
+    expect(texts.some((t) => /项目空闲自动休眠（检查于 .+，最近用户消息 无）/.test(t))).toBe(true)
+    // 用户消息正常转发给 triage（triage 没被休眠，或休眠后被唤醒）
+    await controller.sendUserInput(1, '你好')
+    await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'user_input' && e.text.includes('你好'))).toBe(true))
   })
 
   it('主入口发消息（含 @ 对象 / Roadmap / 重发）都会通知休眠服务重置空闲计时（TK-353）', async () => {

@@ -64,10 +64,10 @@ test('architect 请求改 worker 显示名：弹窗显示 diff 与理由，允�
   await expect(dialog).toContainText('W-0（Architect）')
   await expect(dialog).toContainText('flagship_session_update')
   await expect(dialog.locator('[data-testid="agent-reason"]')).toHaveText('按职责统一命名')
-  const diff = dialog.locator('[data-testid="agent-diff"] tbody tr')
+  const diff = dialog.locator('[data-testid="agent-diff"] [data-testid="agent-change"]')
   await expect(diff).toHaveCount(1)
   await expect(diff.first()).toContainText('显示名')
-  await expect(diff.first().locator('.agent-diff-after')).toHaveText('前端组')
+  await expect(diff.first().locator('.agent-diff-after .agent-diff-text')).toHaveText('前端组')
   await page.screenshot({ path: screenshotPath('170-agent-confirm-dialog') })
   await dialog.locator('[data-testid="agent-approve"]').click()
   await expect(dialog).toBeHidden()
@@ -99,4 +99,44 @@ test('跨项目调用被直接拒绝，不进入确认', async () => {
   expect(cross.isError).toBe(true)
   expect(cross.text).toContain('只能修改你所在的项目')
   await expect(app.window.locator('[data-testid="agent-confirm"]')).toBeHidden()
+})
+
+test('extraPrompts 多行改动：信息区「标题：值」，改动区左右两栏，对象按 key 拆开只列有变化的项（TK-435）', async () => {
+  const page = app.window
+  const dialog = page.locator('[data-testid="agent-confirm"]')
+  const first = await callAsArchitect('flagship_project_update', {
+    extraPrompts: { common: '约定一\n约定二', worker: '先跑测试\n再提交' },
+    reason: '补充项目约定'
+  })
+  expect(first.isError).toBe(false)
+  await expect(dialog).toBeVisible()
+  // 从无到有：改前显示（未设置），不留空白
+  await expect(dialog.locator('[data-testid="agent-change"]')).toHaveCount(2)
+  await expect(dialog.locator('[data-testid="agent-change"]').first().locator('.agent-diff-before')).toContainText('（未设置）')
+  await dialog.locator('[data-testid="agent-approve"]').click()
+  await expect(dialog).toBeHidden()
+
+  const second = await callAsArchitect('flagship_project_update', {
+    extraPrompts: { common: '约定一\n约定二（改）\n约定三', worker: '先跑测试\n再提交' },
+    reason: '调整通用约定'
+  })
+  expect(second.isError).toBe(false)
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.agent-info-row').first()).toContainText('调用者：')
+  // 只有 common 有变化；worker 折叠成「未变」
+  const changes = dialog.locator('[data-testid="agent-change"]')
+  await expect(changes).toHaveCount(1)
+  await expect(changes.first().locator('.agent-change-title')).toContainText('common')
+  await expect(dialog.locator('[data-testid="agent-unchanged"]')).toContainText('未变：worker')
+  // 换行按原文保留（不是 JSON 转义），改前 / 改后两栏等宽
+  await expect(changes.first().locator('.agent-diff-after .agent-diff-text')).toContainText('约定三')
+  await expect(changes.first().locator('.agent-diff-after .agent-diff-text')).not.toContainText('\\n')
+  await expect(changes.first().locator('.agent-diff-before .agent-diff-line')).toHaveText(['约定一', '约定二'])
+  await expect(changes.first().locator('.agent-diff-after .agent-diff-line')).toHaveText(['约定一', '约定二（改）', '约定三'])
+  const before = await changes.first().locator('.agent-diff-before').boundingBox()
+  const after = await changes.first().locator('.agent-diff-after').boundingBox()
+  expect(Math.abs((before?.width ?? 0) - (after?.width ?? 1))).toBeLessThan(2)
+  await page.screenshot({ path: screenshotPath('177-agent-confirm-extra-prompts') })
+  await dialog.locator('[data-testid="agent-reject"]').click()
+  await expect(dialog).toBeHidden()
 })

@@ -1,7 +1,7 @@
 import type { Discussion, SessionRuntime, Task, TaskStatus } from '@shared/types'
 import { TASK_STATUS_LABEL } from './components/labels'
 
-const DISCUSSION_RANK: Record<Discussion['status'], number> = { 'needs-user': 0, answered: 1, discussing: 2, settled: 3 }
+const DISCUSSION_RANK: Record<Discussion['status'], number> = { 'needs-user': 0, answered: 1, discussing: 2, settled: 3, closed: 4 }
 
 const TASK_RANK: Record<TaskStatus, number> = {
   rejected: 0,
@@ -49,7 +49,7 @@ export function formatStall(ms: number): string {
 export function stallHint(t: Task, ms: number): string {
   const minutes = Math.floor(ms / 60_000)
   const age = minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`
-  return t.status === 'review' ? `待审查已 ${age}无进展，reviewer 可能未收到合并请求` : `${TASK_STATUS_LABEL[t.status]}已 ${age}无进展，负责人可能卡住了`
+  return t.status === 'review' ? `待合并已 ${age}无进展，reviewer 可能未收到合并请求` : `${TASK_STATUS_LABEL[t.status]}已 ${age}无进展，负责人可能卡住了`
 }
 
 /** 异常会话：失败、离线、环境自检不一致，或巡检发现异常（卡住 / 意外离线 / 集成目录不干净 / MCP 异常）。 */
@@ -63,7 +63,7 @@ export function countAbnormalSessions(sessions: SessionRuntime[]): number {
 
 const PRIORITY_RANK: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
 
-/** 等待回答（needs-user）置顶，其次已回答（answered）、讨论中（discussing），已定论（settled）在后；同组按 updatedAt 倒序。不修改入参。 */
+/** 等待回答（needs-user）置顶，其次已回答（answered）、讨论中（discussing），已定论（settled）、已关闭（closed）在后；同组按 updatedAt 倒序。不修改入参。 */
 export function sortDiscussions(ds: Discussion[]): Discussion[] {
   return [...ds].sort(
     (a, b) => DISCUSSION_RANK[a.status] - DISCUSSION_RANK[b.status] || b.updatedAt.localeCompare(a.updatedAt)

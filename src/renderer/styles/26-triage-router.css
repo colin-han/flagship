@@ -1,0 +1,2 @@
+/* 设置页「triage 路由」（TK-467）：选 Jev 时的提醒（无 key / 数据会发给第三方） */
+.settings-warn { color: var(--orange); font-size: 12px; margin-top: 4px; }

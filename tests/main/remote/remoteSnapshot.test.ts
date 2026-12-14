@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildRemoteSnapshot, pendingForm, monitorAlertsOf } from '../../../src/main/remote/remoteSnapshot'
-import { appendForm, assembleAnswer, type FormQuestion } from '../../../src/shared/discussionForm'
+import { appendForm, assembleAnswer, type FormQuestion } from '@flagship/board-core'
 import type { OverviewProject } from '../../../src/shared/overview'
 import type { Discussion, FlagshipEvent } from '../../../src/shared/types'
 import { REMOTE_ACKS_MAX, REMOTE_BODY_LIMIT, MONITOR_ALERT_CHARS, MONITOR_ALERT_MAX } from '../../../src/shared/remote'

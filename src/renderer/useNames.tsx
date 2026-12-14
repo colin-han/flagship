@@ -2,7 +2,10 @@ import { useMemo } from 'react'
 import { useStore } from './store'
 import { monitorRef } from '@shared/monitorIdentity'
 import { workerRef } from '@shared/workerIdentity'
-import { buildNameBook, labelOf, type NameBook, type NameLabel } from './workerNames'
+import { glossaryHint } from '@shared/glossary'
+import { humanizeNames } from '@shared/humanizeNames'
+import { EMPTY_REF_INDEX, memoRefIndex, type RefIndex } from './refLinks'
+import { buildNameBook, displayNameMap, labelOf, type NameBook, type NameLabel } from './workerNames'
 
 /** 当前项目的名字表（会话名 / 角色名 → 显示名与 W-n）。 */
 export function useNameBook(): NameBook {
@@ -48,7 +51,7 @@ export function Who({ name, plain }: { name: string; plain?: boolean }): React.J
   if (plain || !l.ref) return <span title={l.full}>{l.text}</span>
   return (
     <span title={l.full}>
-      {l.text} <span className="worker-ref">{l.ref}</span>
+      {l.text} <span className="worker-ref" title={glossaryHint('workerNo')}>{l.ref}</span>
     </span>
   )
 }
@@ -67,3 +70,30 @@ export function useMentionDisplay(): (id: string) => string | undefined {
     return (id: string) => map.get(id)
   }, [projects, slug, monitors, schedulers])
 }
+
+/** 系统文案里的会话名 / 内部角色名 / 编号 → 当前显示名（TK-446）；纯渲染期替换。 */
+export function useHumanize(): (text: string) => string {
+  const book = useNameBook()
+  const displayOf = useMentionDisplay()
+  return useMemo(() => {
+    const names = displayNameMap(book)
+    return (text: string) => humanizeNames(text, names, displayOf)
+  }, [book, displayOf])
+}
+
+/** 当前项目里可被引用的对象（任务 / 讨论 / 阶段 / 计划任务 / worker / Monitor / 绑定文件）→ Markdown 引用链接用（TK-459）。 */
+export function useRefIndex(): RefIndex {
+  const tasks = useStore((s) => s.tasks)
+  const discussions = useStore((s) => s.discussions)
+  const phases = useStore((s) => s.phases)
+  const schedulers = useStore((s) => s.schedulers)
+  const monitors = useStore((s) => s.monitors)
+  const runtimes = useStore((s) => s.sessions)
+  const projects = useStore((s) => s.projects)
+  const slug = useStore((s) => s.currentSlug)
+  if (slug === null) return EMPTY_REF_INDEX
+  const sessionConfigs = projects.find((p) => p.slug === slug)?.sessions ?? NO_SESSIONS
+  return memoRefIndex({ tasks, discussions, phases, schedulers, monitors, runtimes, sessionConfigs })
+}
+
+const NO_SESSIONS: never[] = []

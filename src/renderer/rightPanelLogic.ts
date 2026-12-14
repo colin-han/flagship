@@ -2,10 +2,10 @@ import type { Task } from '@shared/types'
 import { taskStage } from '@shared/release'
 import { sortOpenTasks } from './taskRowLogic'
 
-export type SectionKey = 'discussions' | 'tasks' | 'doneTasks' | 'pending' | 'archivedDiscussions' | 'git' | 'docs'
+export type SectionKey = 'discussions' | 'tasks' | 'doneTasks' | 'pending' | 'archivedDiscussions' | 'git'
 
 /** 默认折叠状态：已完成任务默认收起，其余分段默认展开。 */
-export const DEFAULT_COLLAPSED: Record<SectionKey, boolean> = { discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true, docs: false }
+export const DEFAULT_COLLAPSED: Record<SectionKey, boolean> = { discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true }
 
 /** 解析 localStorage 中保存的折叠状态；缺失 / 类型不对的字段回退默认值，损坏的 JSON 用默认值。 */
 export function parseCollapsed(raw: string | null): Record<SectionKey, boolean> {
@@ -15,9 +15,66 @@ export function parseCollapsed(raw: string | null): Record<SectionKey, boolean> 
     if (typeof p !== 'object' || p === null) return { ...DEFAULT_COLLAPSED }
     const o = p as Partial<Record<SectionKey, unknown>>
     const pick = (k: SectionKey): boolean => (typeof o[k] === 'boolean' ? o[k] : DEFAULT_COLLAPSED[k])
-    return { discussions: pick('discussions'), tasks: pick('tasks'), doneTasks: pick('doneTasks'), pending: pick('pending'), archivedDiscussions: pick('archivedDiscussions'), git: pick('git'), docs: pick('docs') }
+    return { discussions: pick('discussions'), tasks: pick('tasks'), doneTasks: pick('doneTasks'), pending: pick('pending'), archivedDiscussions: pick('archivedDiscussions'), git: pick('git') }
   } catch {
     return { ...DEFAULT_COLLAPSED }
+  }
+}
+
+/** 只用到的 Storage 读写子集（便于单测注入）。 */
+export interface KvStorage {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+/** 旧的全局键（所有项目共用，TK-436 之前）：新项目第一次读不到自己的键时用它作初值，保留不删。 */
+export const LEGACY_COLLAPSED_KEY = 'flagship.rightPanel.collapsed'
+export const LEGACY_PHASE_GROUPS_KEY = 'flagship.rightPanel.phaseGroups'
+export const collapsedKey = (slug: string): string => `${LEGACY_COLLAPSED_KEY}:${slug}`
+export const phaseGroupsKey = (slug: string): string => `${LEGACY_PHASE_GROUPS_KEY}:${slug}`
+
+/** 读某项目的分段折叠状态：自己的键 → 旧全局键 → 默认值；存储抛错用默认值。 */
+export function loadCollapsedFor(storage: Pick<KvStorage, 'getItem'>, slug: string): Record<SectionKey, boolean> {
+  try {
+    return parseCollapsed(storage.getItem(collapsedKey(slug)) ?? storage.getItem(LEGACY_COLLAPSED_KEY))
+  } catch {
+    return { ...DEFAULT_COLLAPSED }
+  }
+}
+
+export function saveCollapsedFor(storage: Pick<KvStorage, 'setItem'>, slug: string, state: Record<SectionKey, boolean>): void {
+  try {
+    storage.setItem(collapsedKey(slug), JSON.stringify(state))
+  } catch {
+    // 存储不可用时折叠状态仅在本次运行内有效。
+  }
+}
+
+function parseGroups(raw: string | null): Record<string, boolean> {
+  if (!raw) return {}
+  try {
+    const p: unknown = JSON.parse(raw)
+    if (typeof p !== 'object' || p === null || Array.isArray(p)) return {}
+    return Object.fromEntries(Object.entries(p).filter(([, v]) => typeof v === 'boolean')) as Record<string, boolean>
+  } catch {
+    return {}
+  }
+}
+
+/** 读某项目的阶段分组折叠状态（groupKey → 是否折叠）：自己的键 → 旧全局键 → 空。 */
+export function loadPhaseGroupsFor(storage: Pick<KvStorage, 'getItem'>, slug: string): Record<string, boolean> {
+  try {
+    return parseGroups(storage.getItem(phaseGroupsKey(slug)) ?? storage.getItem(LEGACY_PHASE_GROUPS_KEY))
+  } catch {
+    return {}
+  }
+}
+
+export function savePhaseGroupsFor(storage: Pick<KvStorage, 'setItem'>, slug: string, state: Record<string, boolean>): void {
+  try {
+    storage.setItem(phaseGroupsKey(slug), JSON.stringify(state))
+  } catch {
+    // 存储不可用时仅本次运行有效
   }
 }
 
@@ -47,4 +104,12 @@ export const DONE_PAGE_SIZE = 20
 /** 取前 limit 条，并给出剩余条数。 */
 export function pageSlice<T>(items: readonly T[], limit: number): { shown: T[]; rest: number } {
   return { shown: items.slice(0, limit), rest: Math.max(0, items.length - limit) }
+}
+
+/**
+ * 待发布组头的提示（TK-448）：主工作分支领先发布分支的提交数（即还没发布的提交，`git rev-list --count <发布分支>..<主工作分支>`）。
+ * 没有领先（0 / 未知）时返回 undefined，不显示。
+ */
+export function pendingAheadText(releaseBranch: string, aheadOfRelease: number | undefined): string | undefined {
+  return aheadOfRelease !== undefined && aheadOfRelease > 0 ? `领先 ${releaseBranch} ${aheadOfRelease} 个提交（未发布）` : undefined
 }

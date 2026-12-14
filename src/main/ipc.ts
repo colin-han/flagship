@@ -6,6 +6,7 @@ import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/modelProvider'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
+import { normalizeMergeChecks } from '../shared/mergeChecks'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
@@ -56,6 +57,17 @@ export const worktreeSetup = z
     timeoutSec: z.number().int().min(1).max(86_400).optional()
   })
   .strict()
+// 合并前检查（TK-421）：结构与限制由共享的 normalizeMergeChecks 校验，规整后的值入库
+const mergeChecksSchema = z.unknown().transform((v, ctx) => {
+  try {
+    const mc = normalizeMergeChecks(v)
+    if (mc) return mc
+    ctx.addIssue({ code: 'custom', message: '合并检查不能为空' })
+  } catch (e) {
+    ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : String(e) })
+  }
+  return z.NEVER
+})
 const projectIconSchema = z
   .union([
     z.object({ kind: z.literal('library').optional(), name: z.string().max(64), color: z.string().max(16) }).strict(),
@@ -71,6 +83,7 @@ const projectSettingsPatch = z
     icon: projectIconSchema.nullable().optional(),
     themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, '主题色必须是 #rrggbb').nullable().optional(),
     worktreeSetup: worktreeSetup.nullable().optional(),
+    mergeChecks: mergeChecksSchema.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional(),
     modelProfile: z.string().trim().max(100).nullable().optional()
@@ -108,6 +121,7 @@ const projectConfig = z
     goal: z.string().max(MAX_TEXT),
     worktreeRoot: absPath,
     worktreeSetup: worktreeSetup.optional(),
+    mergeChecks: mergeChecksSchema.optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).optional(),
     autoHibernate: autoHibernateSchema.optional(),
     sessions: z.array(sessionConfig).min(1)
@@ -129,9 +143,10 @@ const sessionPatch = z
   .strict()
   .refine((p) => p.model !== undefined || p.modelProvider !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined || p.displayName !== undefined, '至少修改一项')
 const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40).optional(), reason: z.string().max(500).optional() }).strict()
+const setupAssistantId = z.string().regex(/^setup-[a-z0-9]{1,12}-\d{1,9}$/, '建项目助手编号不合法')
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
-  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional() })
+  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional(), setupAssistantId: setupAssistantId.optional() })
   .strict()
   .optional()
 const name = z.string().min(1).max(200)
@@ -147,14 +162,36 @@ const preflightRequest = z
     modelProfile: z.string().trim().max(100).optional()
   })
   .strict()
-const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(4), base: branchName.optional() }).strict()
+const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['initRepo', 'initialCommit', 'createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(6), base: branchName.optional() }).strict()
 const text = z.string().min(1).max(MAX_TEXT)
 const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
 const ptyData = z.string().max(MAX_TEXT)
 const dim = z.number().int().min(1).max(1000)
 const trustTerminalId = z.string().regex(/^trust-\d{1,9}$/, '临时终端编号不合法')
+const draftText = z.string().max(MAX_TEXT)
+const draftOp = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('settings'), patch: z
+    .object({
+      name: z.string().max(200).optional(),
+      mainBranch: z.string().max(200).optional(),
+      goal: draftText.optional(),
+      slug: z.string().max(40).optional(),
+      repoPath: z.string().max(2000).optional(),
+      releaseBranch: z.string().max(200).optional(),
+      icon: projectIconSchema.nullable().optional(),
+      worktreeRoot: z.string().max(2000).optional(),
+      worktreeSetup: z.string().max(1000).optional(),
+      mergeChecks: mergeChecksSchema.nullable().optional(),
+      modelProfile: z.string().max(100).optional()
+    })
+    .strict() }).strict(),
+  z.object({ op: z.literal('requirement'), text: draftText }).strict(),
+  z.object({ op: z.literal('discussion'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText }).strict(),
+  z.object({ op: z.literal('task'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText, priority: z.enum(['P0', 'P1', 'P2']).optional(), level: z.number().int().optional() }).strict(),
+  z.object({ op: z.literal('remove'), key: z.string().max(20) }).strict()
+])
 const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
-const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled'])
+const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 const sessionAction = z.enum(['start', 'stop', 'restart', 'restart-fresh', 'wake'])
 const afterSeq = z.number().int().min(0).optional()
 
@@ -197,6 +234,15 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.trustTerminals.resize(e.sender.id, parse(trustTerminalId, id, 'id'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
   )
   handle(IPC.trustTerminalStop, (e, id: unknown) => c.trustTerminals.stop(e.sender.id, parse(trustTerminalId, id, 'id')))
+  handle(IPC.setupAssistantStart, (e, p: unknown) => c.setupAssistants.start(e.sender.id, parse(absPath, p, 'repoPath')))
+  handle(IPC.setupAssistantSend, (e, id: unknown, text: unknown) => c.setupAssistants.send(e.sender.id, parse(setupAssistantId, id, 'id'), parse(ptyData, text, 'text')))
+  handle(IPC.setupAssistantCreate, (e, id: unknown, opts: unknown) => {
+    const o = parse(createProjectOpts, opts ?? undefined, 'opts')
+    return c.setupAssistants.create(e.sender.id, parse(setupAssistantId, id, 'id'), o?.createMainBranchFrom ? { createMainBranchFrom: o.createMainBranchFrom } : {})
+  })
+  handle(IPC.setupAssistantApply, (e, id: unknown, op: unknown) => c.setupAssistants.apply(e.sender.id, parse(setupAssistantId, id, 'id'), parse(draftOp, op, 'op')))
+  handle(IPC.setupAssistantCheckTrust, (e, id: unknown) => c.setupAssistants.checkTrust(e.sender.id, parse(setupAssistantId, id, 'id')))
+  handle(IPC.setupAssistantStop, (e, id: unknown) => c.setupAssistants.stop(e.sender.id, parse(setupAssistantId, id, 'id')))
   handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
   handle(IPC.switchProject, (e, slug: unknown) => c.switchProject(e.sender.id, slugArg(slug)))
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
@@ -241,8 +287,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.discussionMarkRead, (e, id: unknown) => c.discussionMarkRead(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionMarkUnread, (e, id: unknown) => c.discussionMarkUnread(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.setDiscussionPinned, (e, id: unknown, pinned: unknown) => c.setDiscussionPinned(e.sender.id, parse(discussionId, id, 'id'), parse(z.boolean(), pinned, 'pinned')))
-  handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown) =>
-    c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'))
+  handle(IPC.setDiscussionStatus, (e, id: unknown, status: unknown, reason: unknown) =>
+    c.setDiscussionStatus(e.sender.id, parse(discussionId, id, 'id'), parse(discussionStatus, status, 'status'), parse(z.string().max(2000).optional(), reason, 'reason'))
   )
   handle(IPC.addWorker, (e, input: unknown) => c.addWorker(e.sender.id, parse(workerInput, input, 'input')))
   handle(IPC.updateSession, (e, r: unknown, patch: unknown) =>
@@ -286,6 +332,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
   handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
+  handle(IPC.integrationDirtyView, (e) => c.integrationDirty.view(e.sender.id))
+  handle(IPC.integrationQuarantine, (e) => c.integrationDirty.quarantine(e.sender.id))
+  handle(IPC.integrationRestore, (e, id: unknown) => c.integrationDirty.restore(e.sender.id, parse(z.string().regex(/^[0-9]{8}-[0-9]{6}(-[0-9]+)?$/), id, 'batchId')))
+  handle(IPC.welcomeShouldShow, () => c.welcomeShouldShow())
+  handle(IPC.welcomeDismiss, () => c.welcomeDismiss())
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
   handle(IPC.getLoginState, (e) => c.getLoginState(e.sender.id))
   handle(IPC.loginAction, (e, a: unknown) => c.loginAction(e.sender.id, parse(loginActionSchema, a, 'action')))
@@ -331,6 +382,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.dismissRelease, (e) => c.dismissRelease(e.sender.id))
   handle(IPC.getPendingDetail, (e) => c.getPendingDetail(e.sender.id))
   handle(IPC.relaunchApp, () => c.relaunchApp())
+  handle(IPC.cancelAutoRestart, () => c.cancelAutoRestart())
   handle(IPC.dismissUpdateNotice, () => c.dismissUpdateNotice())
   handle(IPC.reportRestartBlocked, (e, b: unknown) => c.reportRestartBlocked(e.sender.id, parse(z.boolean(), b, 'blocked')))
   handle(IPC.getMemory, (e, r: unknown) => c.getMemory(e.sender.id, parse(role, r, 'role')))
@@ -342,6 +394,21 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
   // agent 操控（TK-356）
   const agentDecision = z.object({ approve: z.boolean(), note: z.string().max(2000).optional(), grant: z.boolean().optional() })
+  // 资源与独占锁（TK-492）
+  const resourceId = z.literal('local:compute')
+  const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+  handle(IPC.resourceSnapshot, () => c.resources.snapshot())
+  handle(IPC.resourcePendingList, () => c.resources.pendingCards())
+  handle(IPC.resourceDecide, (_e, batch: unknown, d: unknown) => c.resources.service.decide(parse(z.string().regex(/^XR-\d+$/), batch, 'batch'), parse(z.enum(['approve', 'reject', 'approveFromNextNight']), d, 'decision')))
+  handle(IPC.resourceCancel, (_e, id: unknown) => c.resources.service.cancel(parse(z.string().regex(/^XR-\d+$/), id, 'id'), { note: '用户在设置页取消' }))
+  handle(IPC.resourceUpdateDef, (_e, r: unknown, patch: unknown) =>
+    c.resources.service.updateDef(
+      parse(resourceId, r, 'resource'),
+      parse(z.object({ exclusiveWindows: z.array(z.object({ start: hm, end: hm }).strict()).min(1).max(8).optional(), preemptGraceMin: z.number().int().min(0).max(240).optional(), expiryWarnMin: z.number().int().min(0).max(240).optional() }).strict(), patch, 'patch')
+    )
+  )
+  handle(IPC.resourceReorder, (_e, r: unknown, ids: unknown) => c.resources.service.reorder(parse(resourceId, r, 'resource'), parse(z.array(z.string().regex(/^XR-\d+$/)).max(200), ids, 'ids')))
+  handle(IPC.resourceEndNow, (_e, r: unknown) => c.resources.service.endExclusiveNow(parse(resourceId, r, 'resource')))
   handle(IPC.agentRequestList, (e) => c.agentControlOf(e.sender.id).list())
   handle(IPC.agentRequestDecide, (e, id: unknown, d: unknown) => c.agentControlOf(e.sender.id).decide(parse(z.string().regex(/^C-\d+$/), id, 'id'), parse(agentDecision, d, 'decision')))
   handle(IPC.agentGrantList, (e) => c.agentControlOf(e.sender.id).grants())
@@ -355,6 +422,13 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   const repoPath = z.string().min(1).max(1000)
   handle(IPC.sendToFiles, (e, p: unknown, t: unknown, a: unknown) => c.sendToFiles(e.sender.id, parse(z.array(repoPath).min(1).max(20), p, 'paths'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
   handle(IPC.repoFileSearch, (e, q: unknown) => c.repoFileSearch(e.sender.id, parse(z.string().max(1000), q, 'query')))
+  // 文件引用与预览（TK-488）
+  handle(IPC.fileRefsCheck, (e, p: unknown) => c.fileRefsCheck(e.sender.id, parse(z.array(repoPath).max(200), p, 'paths')))
+  handle(IPC.filePreview, (e, p: unknown) => c.filePreview(e.sender.id, parse(repoPath, p, 'path')))
+  handle(IPC.fileReveal, (e, p: unknown) => c.fileReveal(e.sender.id, parse(repoPath, p, 'path')))
+  handle(IPC.sendToFilePreview, (e, p: unknown, l: unknown, t: unknown, a: unknown) =>
+    c.sendToFilePreview(e.sender.id, parse(repoPath, p, 'path'), parse(z.number().int().min(1).optional(), l ?? undefined, 'line'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  )
   handle(IPC.discussionBind, (e, id: unknown, p: unknown) => c.discussionBind(e.sender.id, parse(discussionId, id, 'id'), parse(repoPath.nullable(), p, 'path')))
   handle(IPC.discussionDiscardDraft, (e, id: unknown) => c.discussionDiscardDraft(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionRepoVersion, (e, id: unknown) => c.discussionRepoVersion(e.sender.id, parse(discussionId, id, 'id')))
@@ -389,7 +463,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.updateTaskDispatch(
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
-      parse(z.object({ level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional() }).strict(), patch, 'patch')
+      parse(z.object({ level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(), stressCheck: z.boolean().optional() }).strict(), patch, 'patch')
     )
   )
   handle(IPC.getDispatchWaits, () => c.getDispatchWaits())

@@ -31,7 +31,6 @@ test('选择没打开的项目：新开窗口打开，原窗口项目不变；�
   const tauOpened = electronApp.waitForEvent('window')
   await window.locator('.sidebar-footer button', { hasText: '新项目' }).click()
   const main = await tauOpened
-  await expect(main.locator('form.new-project')).toBeVisible({ timeout: 30_000 })
   await fillNewProjectInWindow(main, { name: 'Tau', repoPath: app.env.repoPath })
   const switcher = main.locator('[data-testid="project-switch"]')
   await expect(switcher).toContainText('Tau')

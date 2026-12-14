@@ -1,10 +1,10 @@
-import { findRetire, type DaemonRetire } from './daemonLog'
+import { findCrash, findRetire, type DaemonCrash, type DaemonRetire } from './daemonLog'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { resolveSessionRuntime, type ModelDefaults, type ModelProfiles } from '../../shared/modelProfiles'
-import type { AgentListEntry, LongRunningCmd, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
+import type { AgentListEntry, LongRunningCmd, MergingInfo, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
 import type { AppPaths } from '../paths'
@@ -17,7 +17,7 @@ import type { AgentsFeed, AgentsResult } from './agentsPoller'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
 import { ensureTrusted as realEnsureTrusted } from './trust'
 import type { StartupMarks } from '../startupLog'
-import { isWorker } from '../../shared/roles'
+import { isMonitor, isWorker } from '../../shared/roles'
 
 export interface SessionRecord {
   sessionId?: string
@@ -32,6 +32,8 @@ export interface SessionRecord {
   freshOnNextStart?: boolean
   /** 会话的“静止原因”（TK-227）：dormant = 空闲休眠 / 被守护进程回收；stopped = 用户手动停止 / 被禁用下线。app 重启对账时据此保持原状、不拉起；成功启动或关联存活会话后清除 */
   restState?: 'dormant' | 'stopped'
+  /** 上次启动时做过自检的模型 / Model Provider（`<model>|<provider>`，D-82 q1）：Monitor 只在它变化后的第一次启动才要求自检 */
+  selfCheckKey?: string
 }
 
 export interface SessionHistoryEntry {
@@ -67,7 +69,7 @@ export interface SessionManagerDeps {
   /** 当前提示词文件的版本（内容哈希）；缺省时不做提示词版本检测 */
   promptVersionFor?: (role: string) => Promise<string | undefined>
   /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
-  initialPromptFor: (role: string, opts: { resumed: boolean }) => string
+  initialPromptFor: (role: string, opts: { resumed: boolean; selfCheck?: boolean; monitor?: boolean }) => string
   pollMs?: number
   /** 等待用（验证启动结果）；缺省 setTimeout。测试可注入 */
   sleep?: (ms: number) => Promise<void>
@@ -163,6 +165,8 @@ export class SessionManager extends EventEmitter {
   private readonly inflightWrites = new Set<Promise<unknown>>()
   private readonly chains = new Map<string, Promise<void>>()
   private readonly startFlight = new Map<string, Promise<void>>()
+  /** 已因“恢复的会话不存在”回退过新会话的 sessionId（每个只回退一次，避免循环） */
+  private readonly staleResumeTried = new Set<string>()
   private readonly inStart = new Set<string>()
   private reconcileFlight: Promise<{ starting: Promise<void> }> | undefined
   private warnedSharedIntegration = false
@@ -289,7 +293,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 巡检结果：集成目录合并进行中（中性信息）；有变化才触发 change。 */
-  setMerging(sessionName: string, info: { taskId?: string; minutes: number } | undefined): void {
+  setMerging(sessionName: string, info: MergingInfo | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) return
     if (JSON.stringify(rt.merging) === JSON.stringify(info)) return
@@ -698,7 +702,8 @@ export class SessionManager extends EventEmitter {
    */
   private async doStart(role: string, force: boolean, fresh = false): Promise<void> {
     const cfg = this.configOf(role)
-    let startFresh = fresh || cfg.role === 'triage'
+    // triage 与 Monitor 的任何启动都是新会话（D-82 q2：Monitor 每批开新会话，跨批状态只靠 memory）
+    let startFresh = fresh || cfg.role === 'triage' || isMonitor(cfg)
     const rt = this.runtimeOf(role)
     const name = rt.name
     if (!force && (rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting' || rt.status === 'starting')) return
@@ -767,6 +772,7 @@ export class SessionManager extends EventEmitter {
       }
       rt.cwd = resolved.dir
 
+      const selfCheckKey = `${eff.model}|${eff.modelProvider}`
       const token = this.records[name]?.token ?? randomBytes(32).toString('hex')
       const rec = await this.updateRecord(name, (prev) => {
         const next = { ...prev, cwd: resolved.dir, token: prev?.token ?? token }
@@ -781,7 +787,7 @@ export class SessionManager extends EventEmitter {
         mcpConfigPath,
         promptFile: this.deps.promptFileFor(role),
         profile,
-        initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined }),
+        initialPrompt: this.deps.initialPromptFor(role, { resumed: rec.sessionId !== undefined, selfCheck: rec.selfCheckKey !== selfCheckKey, monitor: isMonitor(cfg) }),
         ...(rec.sessionId !== undefined ? { resumeSessionId: rec.sessionId } : {}),
         sessionEnv: this.deps.sessionEnv,
         followUserStatusLine: this.deps.followUserStatusLine?.() === true,
@@ -795,7 +801,7 @@ export class SessionManager extends EventEmitter {
       rt.bgId = bgId
       rt.promptStale = undefined
       await this.updateRecord(name, (prev) => {
-        const next = { ...(prev as SessionRecord), bgId, ...(promptVersion ? { promptVersion } : {}) }
+        const next = { ...(prev as SessionRecord), bgId, selfCheckKey, ...(promptVersion ? { promptVersion } : {}) }
         if (startFresh) delete next.freshOnNextStart // 已以新会话启动：标记完成使命（TK-218）
         delete next.restState // 已启动：不再是休眠 / 手动停止状态（TK-227）
         return next
@@ -1081,10 +1087,12 @@ export class SessionManager extends EventEmitter {
         } else if (before === 'starting') {
           if (Date.now() - (this.startedAt.get(role) ?? 0) < START_GRACE_MS) continue
           this.startedAt.delete(role)
+          const crash = await this.crashedByDaemon(rt)
           rt.status = 'failed'
-          rt.error = `会话 ${rt.name} 启动后 ${START_GRACE_MS / 1000} 秒仍未出现（无 pid），判定启动失败`
+          rt.error = `会话 ${rt.name} 启动后 ${START_GRACE_MS / 1000} 秒仍未出现（无 pid），判定启动失败${crash ? `：守护进程报告 ${crash.reason}` : ''}`
           changed = true
           await this.logEvent('error', rt.name, rt.error)
+          if (crash?.staleResume) this.fallbackToFreshStart(role, rt)
           continue
         } else {
           // 守护进程回收（含内存不足时提前回收，TK-165）：日志里有该会话的 retire 行 → dormant；
@@ -1124,6 +1132,37 @@ export class SessionManager extends EventEmitter {
       this.polling = false
       this.emit('polled')
     }
+  }
+
+  /** 启动失败时查守护进程日志：它为什么没能把会话拉起来（读取失败 / 没有匹配行返回 undefined）。 */
+  private async crashedByDaemon(rt: SessionRuntime): Promise<DaemonCrash | undefined> {
+    if (!this.deps.readDaemonLog) return undefined
+    try {
+      const log = await this.deps.readDaemonLog()
+      return log === undefined ? undefined : findCrash(log, [rt.bgId ?? '', this.records[rt.name]?.bgId ?? ''], Date.now())
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * 恢复启动失败的回退：--resume 的 claude 会话已不存在（如上次启动不到半分钟就被停掉，没来得及写出对话），
+   * 再 --resume 只会反复失败。清掉记录里的 sessionId（history 保留，成本统计不受影响），以新会话重启。
+   * 每个 sessionId 只回退一次，新会话再失败不会循环。
+   */
+  private fallbackToFreshStart(role: string, rt: SessionRuntime): void {
+    const staleId = rt.sessionId ?? this.records[rt.name]?.sessionId
+    if (staleId === undefined || this.staleResumeTried.has(staleId)) return
+    this.staleResumeTried.add(staleId)
+    void (async () => {
+      try {
+        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 要恢复的 claude 会话 ${staleId.slice(0, 8)} 已不存在，改为新会话重启（丢弃旧上下文）`)
+        rt.sessionId = undefined
+        await this.restart(role, { fresh: true })
+      } catch (e) {
+        await this.logEvent('error', rt.name, `会话 ${rt.name} 回退为新会话失败：${errMsg(e)}`).catch(() => undefined)
+      }
+    })()
   }
 
   /** 会话消失时查守护进程日志：它是否被守护进程回收（读取失败 / 没有匹配行返回 undefined）。 */

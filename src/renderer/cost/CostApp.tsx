@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { sessionLabel, workerRef } from '@shared/workerIdentity'
-import { PROVIDER_LABEL, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
+import { JEV_EVAL_ROLE, JEV_TRIAGE_ROLE, PROVIDER_LABEL, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
 import {
   CATEGORY_LABEL,
   chartModel,
@@ -30,6 +30,8 @@ import {
 import { CostChart, CostLegend } from './CostCharts'
 import { CostRealtimeView } from './CostRealtimeView'
 import { ProjectIconView } from '../components/ProjectIconView'
+import { TitleBar } from '../components/TitleBar'
+import { useAppStatusFeeds } from '../useAppStatusFeeds'
 import type { ProjectConfig } from '@shared/types'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -175,7 +177,7 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
           </div>
           {Object.keys(t.providers).length > 1 || t.providers.glm ? (
             <div className="cost-token-parts" data-testid="cost-providers">
-              {(['claude', 'glm', 'other'] as const).map((p) => {
+              {(['claude', 'glm', 'jev', 'other'] as const).map((p) => {
                 const text = providerCostText(t, p)
                 return text ? (
                   <span key={p}>
@@ -247,6 +249,7 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
 /** agent 行名称：带编号的会话显示 `W-n（显示名）`，其余保持会话名。 */
 function agentLabel(cfg: ProjectConfig | undefined, a: CostAgentRow): string {
   const sc = cfg?.sessions.find((x) => x.role === a.role)
+  if (a.role === JEV_TRIAGE_ROLE || a.role === JEV_EVAL_ROLE) return a.role // Jev 没有会话名，直接显示角色（TK-485）
   return sc && sc.workerId !== undefined ? sessionLabel(sc) : a.session
 }
 
@@ -433,6 +436,7 @@ function TaskTable({ data, configs, projectNames, agent, setAgent, openTask }: {
 
 /** 成本面板（独立窗口）：筛选、总览曲线、按项目 → agent、按任务。 */
 export function CostApp(): React.JSX.Element {
+  useAppStatusFeeds()
   const [preset, setPreset] = useState<RangePreset>('7d')
   const [custom, setCustom] = useState<{ from?: string; to?: string }>({})
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null)
@@ -481,6 +485,7 @@ export function CostApp(): React.JSX.Element {
 
   return (
     <div className="cost-app" data-testid="cost-app">
+      <TitleBar title="成本" />
       <header className="cost-header">
         <div className="cost-title-row">
           <h1>成本面板</h1>

@@ -826,6 +826,29 @@ describe('SessionManager', () => {
       expect(saved['flagship-worker-1'].sessionId).toBe('old-worker')
     })
 
+    it('Monitor 的任何启动都是新会话（D-82 q2）；自检只在首次启动与模型 / Model Provider 变化后的第一次（D-82 q1）', async () => {
+      const monitorProject: ProjectConfig = { ...project, sessions: [...project.sessions, { role: 'm-1', kind: 'monitor', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }] }
+      await mkdir(paths.projectDir('flagship'), { recursive: true })
+      await writeFile(sessionsFile(), JSON.stringify({ 'flagship-m-1': { cwd: '/wt/m-1', token: 't', sessionId: 'old-m' } }))
+      const prompts: Array<{ monitor?: boolean; selfCheck?: boolean; resumed: boolean }> = []
+      const m = make({ project: monitorProject, initialPromptFor: (_r, o) => (prompts.push(o), 'x') })
+      await m.restart('m-1') // 首次启动：没有自检记录 → 要自检；虽有旧 sessionId 也不 --resume
+      expect(starts.at(-1)?.resumeSessionId).toBeUndefined()
+      expect(prompts.at(-1)).toMatchObject({ monitor: true, selfCheck: true, resumed: false })
+      await m.restart('m-1') // 同一模型 / provider 再启动：不自检
+      expect(starts.at(-1)?.resumeSessionId).toBeUndefined()
+      expect(prompts.at(-1)).toMatchObject({ monitor: true, selfCheck: false })
+      const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { selfCheckKey?: string }>
+      expect(saved['flagship-m-1'].selfCheckKey).toBe('sonnet|claude-official')
+      // 模型变了：第一次启动再自检，之后恢复不自检
+      const changed: ProjectConfig = { ...monitorProject, sessions: monitorProject.sessions.map((x) => (x.role === 'm-1' ? { ...x, model: 'opus' } : x)) }
+      const m2 = make({ project: changed, initialPromptFor: (_r, o) => (prompts.push(o), 'x') })
+      await m2.restart('m-1')
+      expect(prompts.at(-1)).toMatchObject({ monitor: true, selfCheck: true })
+      await m2.restart('m-1')
+      expect(prompts.at(-1)).toMatchObject({ monitor: true, selfCheck: false })
+    })
+
     it('fresh=true：任何角色都以新会话重启（不带 --resume，清掉旧 sessionId）', async () => {
       await seedWithSession()
       const m = make()
@@ -1069,6 +1092,64 @@ describe('SessionManager', () => {
     alive = [entry('flagship-reviewer')] // 新会话出现在列表里
     expect(await m2.verifyStarted('reviewer', since2, 120_000)).toEqual({ ok: true })
     m2.stopPolling()
+  })
+
+  describe('恢复启动失败：带出守护进程的真实报错，恢复的会话不存在时回退新会话', () => {
+    const crashLine = (bgId: string, reason: string): string => `[${new Date().toISOString()}] [bg] bg settled ${bgId} (crashed): ${reason}`
+    const architect = (m: SessionManager): { status: string; error?: string } | undefined => m.list().find((x) => x.role === 'architect')
+    const seedArchitect = async (sessionId: string): Promise<void> => {
+      await mkdir(paths.projectDir('flagship'), { recursive: true })
+      await writeFile(sessionsFile(), JSON.stringify({ 'flagship-architect': { cwd: '/repo', token: 't', sessionId } }))
+    }
+    const failStart = async (m: SessionManager): Promise<void> => {
+      m.startPolling()
+      await m.restart('architect')
+      expect(architect(m)?.status).toBe('starting')
+      vi.setSystemTime(Date.now() + 31_000)
+      await tick(m)
+    }
+
+    it('--resume 的会话不存在：错误文本带真实原因，自动清掉 sessionId 以新会话重启（只回退一次）', async () => {
+      await seedArchitect('stale-sid')
+      fake()
+      const m = make({ readDaemonLog: async () => crashLine('bg-flagship-architect', 'exit 1 before init — No conversation found with session ID: stale-sid') })
+      await failStart(m)
+      // 等第二次启动完整结束（已记录「已启动」事件、启动中标记已清除），而不是只等到 cli.start 被调用：
+      // 启动收尾还有真实 IO，期间轮询会按设计跳过该角色，拨时间后就会误判仍在 starting（TK-450）
+      await waitFor(async () => expect((await events.list()).filter((e) => e.text.includes('会话 flagship-architect 已启动'))).toHaveLength(2))
+      expect(starts.filter((s) => s.name === 'flagship-architect')).toHaveLength(2)
+      const [first, second] = starts.filter((s) => s.name === 'flagship-architect')
+      expect(first.resumeSessionId).toBe('stale-sid')
+      expect(second.resumeSessionId).toBeUndefined() // 回退为新会话
+      const texts = (await events.list()).map((e) => e.text)
+      expect(texts.some((t) => t.includes('无 pid') && t.includes('No conversation found with session ID: stale-sid'))).toBe(true)
+      expect(texts.some((t) => t.includes('已不存在，改为新会话重启'))).toBe(true)
+      const saved = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string }>
+      expect(saved['flagship-architect'].sessionId).toBeUndefined()
+      // 新会话也没起来：不再循环回退
+      vi.setSystemTime(Date.now() + 31_000)
+      await tick(m)
+      expect(starts.filter((s) => s.name === 'flagship-architect')).toHaveLength(2)
+      expect(architect(m)?.status).toBe('failed')
+    })
+
+    it('其他崩溃原因：错误文本带原因，但不回退、不重启', async () => {
+      await seedArchitect('good-sid')
+      fake()
+      const m = make({ readDaemonLog: async () => crashLine('bg-flagship-architect', 'exit 1 before init — proxy refused') })
+      await failStart(m)
+      expect(architect(m)?.status).toBe('failed')
+      expect(architect(m)?.error).toContain('守护进程报告 exit 1 before init — proxy refused')
+      expect(starts.filter((s) => s.name === 'flagship-architect')).toHaveLength(1)
+    })
+
+    it('读不到守护进程日志：保持原有的“无 pid”错误文本', async () => {
+      await seedArchitect('good-sid')
+      fake()
+      const m = make({ readDaemonLog: async () => Promise.reject(new Error('EACCES')) })
+      await failStart(m)
+      expect(architect(m)?.error).toMatch(/无 pid.*判定启动失败$/)
+    })
   })
 
   it('TK-193 hasPendingOp：启停期间为 true，结束后为 false', async () => {

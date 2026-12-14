@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-/** 设置页共享外壳（TK-328）：分区导航、未保存状态、固定保存栏、危险操作区。样式见 styles.css 的 settings-kit 段落。 */
+/** 设置页共享外壳（TK-328）：分区导航、未保存状态、固定保存栏、危险操作区。样式见 styles/ 下 settings-project 文件的 settings-kit 段落。 */
 
 export interface SettingsNavSection<T extends string> {
   id: T

@@ -7,7 +7,7 @@ import { withLock } from './atomicFile'
 /** 增量读取时核对已消费部分结尾的字节数 */
 const ANCHOR_BYTES = 64
 
-type NewEvent = Omit<FlagshipEvent, 'seq' | 'ts'>
+export type NewEvent = Omit<FlagshipEvent, 'seq' | 'ts'>
 
 /** 追加式事件流（events.jsonl）。只持有专用锁 events.lock，从不获取 board.lock，因此可安全地在看板锁内调用。 */
 export class EventLog extends EventEmitter {

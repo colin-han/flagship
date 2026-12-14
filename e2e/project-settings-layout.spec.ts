@@ -30,6 +30,9 @@ test('分区导航切换、保存栏未保存计数、危险操作区独立', as
   await expect(bar).toContainText('✓ 已保存')
   await expect(bar).not.toContainText('未保存')
   await expect(bar.getByRole('button', { name: '保存' })).toBeDisabled()
+  // 主工作分支（TK-479）：只读显示，不是输入框
+  await expect(form.getByTestId('project-main-branch')).toHaveText('main')
+  await expect(form.locator('.project-main-branch input')).toHaveCount(0)
   await page.screenshot({ path: screenshotPath('100-project-settings-basic') })
 
   // 修改两个字段（不同分区）→ 计数 2，对应导航出现未保存圆点

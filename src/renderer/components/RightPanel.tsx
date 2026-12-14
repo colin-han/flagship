@@ -5,48 +5,27 @@ import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
-import { DocList } from './RepoDocViews'
-import { boundDiscussions } from '../repoDocLogic'
-import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks, type SectionKey } from '../rightPanelLogic'
+import { DONE_PAGE_SIZE, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, pendingAheadText, saveCollapsedFor, savePhaseGroupsFor, splitTasks, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
-import { executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, waitReasonOf } from '../taskRowLogic'
+import { GLOSSARY, glossaryHint, TASK_FLOW, type GlossaryKey } from '@shared/glossary'
+import { BLOCKED_NO_REASON, executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, statusGlossaryHint, waitReasonOf } from '../taskRowLogic'
 import { displayStatus, formatNotBefore, shortCommit, taskTimeOf } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
-import { dependencyLabel, dependencyState } from '@shared/dependencies'
+import { activePhase, ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, countUnreadDiscussions, dependencyLabel, dependencyState, DISCUSSION_KIND_LABEL, discussionKindOf, isDiscussionUnread, latestAgentMarker, waitingLabel, type ArchiveKindFilter } from '@flagship/board-core'
 import { useNow } from '../useNow'
 import { scheduleBadge } from '../scheduleLogic'
-import { splitDiscussions } from '../discussionArchive'
+import { filterArchived, loadArchiveFilterFor, saveArchiveFilterFor, splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
 import { gitAttention } from '../gitLogic'
 import { DISCUSSION_STATUS_LABEL } from './labels'
-import { waitingLabel } from '@shared/blocked'
 import { KbdHint } from './KbdHint'
 import { numberMap, primaryTargets } from '../shortcuts'
 import { shortcutKeys } from '@shared/shortcutRegistry'
-import { activePhase } from '@shared/phases'
 import { currentGroupTitle, futureGroupTitle, groupTasksByPhase, hasPhases, phaseSections, progressPercent } from '../phaseLogic'
 import { isRoadmapRef, ROADMAP_REF } from './labels'
-import { countUnreadDiscussions, isDiscussionUnread, latestAgentMarker } from '@shared/discussionReads'
 import { discussionRowItems, phaseRowItems, taskRowItems } from '../boardMenu'
 import { MenuZone } from './BoardMenu'
-
-const STORAGE_KEY = 'flagship.rightPanel.collapsed'
-
-function loadCollapsed(): Record<SectionKey, boolean> {
-  try {
-    return parseCollapsed(localStorage.getItem(STORAGE_KEY))
-  } catch {
-    return { ...DEFAULT_COLLAPSED }
-  }
-}
-
-function saveCollapsed(state: Record<SectionKey, boolean>): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // 存储不可用时折叠状态仅在本次运行内有效。
-  }
-}
+import { PanelCollapseButton } from './PanelToggle'
 
 interface SectionProps {
   title: string
@@ -77,9 +56,9 @@ function Section({ title, total, attention, collapsed, onToggle, action, childre
 }
 
 /** 统一的子分组组头（TK-200）：`▾ 组名 [计数]`，可选额外说明与细进度条（当前阶段的 k/n）。 */
-function GroupHead({ title, count, collapsed, onToggle, extra, percent }: { title: string; count: number | string; collapsed: boolean; onToggle(): void; extra?: React.ReactNode; percent?: number }): React.JSX.Element {
+function GroupHead({ title, count, collapsed, onToggle, extra, percent, hint }: { title: string; count: number | string; collapsed: boolean; onToggle(): void; extra?: React.ReactNode; percent?: number; /** 悬停提示（术语表） */ hint?: string }): React.JSX.Element {
   return (
-    <button type="button" className="group-head" aria-expanded={!collapsed} onClick={onToggle}>
+    <button type="button" className="group-head" aria-expanded={!collapsed} onClick={onToggle} title={hint}>
       <span className="caret">{collapsed ? '▸' : '▾'}</span>
       <span className="group-title">{title}</span>
       <span className="group-count">{count}</span>
@@ -93,6 +72,43 @@ function GroupHead({ title, count, collapsed, onToggle, extra, percent }: { titl
   )
 }
 
+/** 讨论组头右上角的「收藏」入口（TK-474）：Pin 的讨论久未更新时折入这里，点开列出，可打开或取消 Pin。 */
+function FavoritesMenu({ items }: { items: Discussion[] }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const openDetail = useStore((s) => s.openDetail)
+  const setPinned = useStore((s) => s.setDiscussionPinned)
+  return (
+    <div className="favorites-menu">
+      <button type="button" className="favorites-btn" aria-expanded={open} data-testid="favorites-toggle" onClick={() => setOpen((v) => !v)}>
+        ★ 收藏 {items.length}
+      </button>
+      {open ? (
+        <ul className="favorites-pop" data-testid="favorites-list">
+          {items.map((d) => (
+            <li key={d.id} className="favorites-row">
+              <button
+                type="button"
+                className="favorites-open"
+                onClick={() => {
+                  setOpen(false)
+                  openDetail(d.id)
+                }}
+              >
+                <span className="favorites-id">{d.id}</span>
+                <span className="favorites-title">{d.title}</span>
+                <span className="favorites-status">{DISCUSSION_STATUS_LABEL[d.status]}</span>
+              </button>
+              <button type="button" className="favorites-unpin" aria-label={`取消 Pin ${d.id}`} title="取消 Pin：恢复按定论时间归档" onClick={() => void setPinned(d.id, false)}>
+                取消 Pin
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === d.id)
@@ -102,6 +118,7 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
   // 已读状态（TK-306）：最新 agent 消息未读时，标题前加蓝点、标题加粗
   const unread = useStore((s) => isDiscussionUnread(d, s.discussionReads))
   const hasAgentMessage = latestAgentMarker(d) >= 0
+  const kind = discussionKindOf(d)
   return (
     <MenuZone build={() => discussionRowItems(d, { hasAgentMessage, unread })}>
     <div className={`item discussion-item${active ? ' active' : ''}${unread ? ' unread' : ''}${isAttention(d) ? ' attention' : ''}${d.pinned ? ' pinned' : ''}`} onClick={() => openDetail(d.id)}>
@@ -109,7 +126,7 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
         {hasDraft ? <span className="restart-dot" title="有未发送的草稿，会阻止更新重启" /> : null}
         {unread ? <span className="unread-dot" role="img" aria-label="有未读的 agent 消息" title="有未读的 agent 消息" data-testid="discussion-unread" /> : null}
         <span className="mono item-id">{d.id}</span>
-        <span className="item-text">{d.title}</span>
+        <span className="item-text" title={d.id === 'D-1' ? '系统为你开的需求讨论：先在这里把想做的事说清楚' : undefined}>{d.title}</span>
         {n === undefined ? null : <KbdHint keys={`⌘${n}`} />}
         <button
           type="button"
@@ -127,9 +144,19 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
       </div>
       <div className="item-sub">
         <span className={`tag tag-${d.status}`}>{DISCUSSION_STATUS_LABEL[d.status]}</span>
+        {kind === 'discussion' ? null : (
+          <span className={`tag tag-kind tag-kind-${kind}`} data-testid="discussion-kind-tag">
+            {DISCUSSION_KIND_LABEL[kind]}
+          </span>
+        )}
         {(d.pendingQuestions ?? 0) > 0 ? (
           <span className="tag tag-needs-user" data-testid="pending-questions-tag">
             待回答 {d.pendingQuestions} 题
+          </span>
+        ) : null}
+        {d.id === 'D-1' ? (
+          <span className="hint" data-testid="d1-note">
+            系统为你开的需求讨论
           </span>
         ) : null}
       </div>
@@ -176,7 +203,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
     <MenuZone build={() => taskRowItems(t)}>
     <div className={`item task-item${active ? ' active' : ''}${status.tone === 'alert' ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}${t.status === 'blocked' ? ' blocked' : ''}`} onClick={() => openDetail(t.id)}>
       <div className="item-title">
-        <span className={`prio-mark prio-${t.priority}`} title={`优先级 ${t.priority}`}>
+        <span className={`prio-mark prio-${t.priority}`} title={`优先级 ${t.priority}\n${GLOSSARY.priority.brief}`}>
           {t.priority === 'P2' ? '' : t.priority}
         </span>
         <span className="mono item-id">{t.id}</span>
@@ -186,7 +213,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         {n === undefined ? null : <KbdHint keys={`⌘${n}`} />}
       </div>
       <div className="task-meta">
-        <span className={`tag status-${status.tone}`} title={status.kind === 'paused' ? `已暂停：${t.pausedReason ?? ''}` : status.kind === 'rejected' && status.tone === 'alert' ? '连续被打回多次，或打回后很久没人处理' : undefined} data-testid="task-status">
+        <span className={`tag status-${status.tone}`} title={[statusGlossaryHint(status.kind), status.kind === 'paused' && t.pausedReason ? `原因：${t.pausedReason}` : '', status.kind === 'rejected' && status.tone === 'alert' ? '连续被打回多次，或打回后很久没人处理' : ''].filter(Boolean).join('\n')} data-testid="task-status">
           {status.kind === 'blocked' ? '⏸ ' : ''}
           {status.label}
         </span>
@@ -198,7 +225,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         {executor ? (
           <span className="task-executor mono" title={executor.title} data-testid="task-executor">
             {executor.text}
-            {executor.ref ? <span className="worker-ref"> {executor.ref}</span> : null}
+            {executor.ref ? <span className="worker-ref" title={glossaryHint('workerNo')}> {executor.ref}</span> : null}
           </span>
         ) : null}
         {chips.shown.map((c) => (
@@ -213,8 +240,8 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         ) : null}
       </div>
       {t.status === 'blocked' ? (
-        <div className="task-note" title={`挂起：等待 ${waitingLabel(t, 200, { tasks: allTasks, discussions: allDiscussions })}`} data-testid="blocked-reason">
-          等待：{waitingLabel(t, 60, { tasks: allTasks, discussions: allDiscussions }) || '（未写明原因）'}
+        <div className="task-note" title={waitingLabel(t, 200, { tasks: allTasks, discussions: allDiscussions }) ? `挂起：等待 ${waitingLabel(t, 200, { tasks: allTasks, discussions: allDiscussions })}` : BLOCKED_NO_REASON} data-testid="blocked-reason">
+          {waitingLabel(t, 60, { tasks: allTasks, discussions: allDiscussions }) ? `等待：${waitingLabel(t, 60, { tasks: allTasks, discussions: allDiscussions })}` : BLOCKED_NO_REASON}
         </div>
       ) : null}
       {stalledMs === undefined ? null : (
@@ -233,26 +260,29 @@ interface GroupCtx {
   collapsed: Record<SectionKey, boolean>
   toggle(key: SectionKey): void
   releaseBranch: string | undefined
-  behindRelease: number | undefined
+  /** 主工作分支领先发布分支的提交数（待发布组头提示，TK-448） */
+  aheadOfRelease: number | undefined
   /** 项目有阶段时，待发布 / 已完成里的任务带阶段小标签（TK-194） */
   showPhase: boolean
 }
 
 /** 待发布、已完成两个收尾分组（TK-194：在所有阶段之后，全部阶段合并）；没有阶段时也在任务列表最后。已完成默认只显示最近 20 条（TK-200）。 */
-function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, behindRelease, showPhase }: GroupCtx & { pending: Task[]; done: Task[] }): React.JSX.Element {
+function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, aheadOfRelease, showPhase }: GroupCtx & { pending: Task[]; done: Task[] }): React.JSX.Element {
   const [doneLimit, setDoneLimit] = useState(DONE_PAGE_SIZE)
   const openSearch = useStore((s) => s.openSearch)
   const doneView = pageSlice(done, doneLimit)
+  const pendingText = releaseBranch !== undefined ? pendingAheadText(releaseBranch, aheadOfRelease) : undefined
   return (
     <>
       {releaseBranch !== undefined && pending.length > 0 ? (
         <div className={`done-group pending-group${collapsed.pending ? ' collapsed' : ''}`} data-testid="pending-group">
           <GroupHead
             title="待发布"
+            hint={glossaryHint('pendingRelease')}
             count={pending.length}
             collapsed={collapsed.pending}
             onToggle={() => toggle('pending')}
-            extra={behindRelease !== undefined && behindRelease > 0 ? <span className="pending-behind">距 {releaseBranch} 落后 {behindRelease} 个提交</span> : null}
+            extra={pendingText ? <span className="pending-ahead">{pendingText}</span> : null}
           />
           {collapsed.pending ? null : pending.map((t) => <TaskItem key={t.id} t={t} now={now} showPhase={showPhase} />)}
         </div>
@@ -283,36 +313,23 @@ function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, behind
   )
 }
 
-const PHASE_GROUPS_KEY = 'flagship.rightPanel.phaseGroups'
-
-function loadPhaseGroups(): Record<string, boolean> {
-  try {
-    const p: unknown = JSON.parse(localStorage.getItem(PHASE_GROUPS_KEY) ?? '{}')
-    return typeof p === 'object' && p !== null ? (p as Record<string, boolean>) : {}
-  } catch {
-    return {}
-  }
-}
-
 /**
  * 阶段分组（TK-183 / TK-194 / TK-200）：随时 / 当前阶段 / 未来阶段，组内只有未收尾任务（按状态档排序，挂起最后）。
  * 随时与未来阶段的折叠状态记在 localStorage；当前阶段默认展开且**不读写 localStorage**（groupKey 含阶段开始时间，
  * 阶段刚切换为 active 时是新的键，必然展开；用户手动折叠后本次运行内保持折叠）。
  */
-function PhaseGroup({ title, tasks, groupKey, defaultCollapsed, persist, testId, count, percent, owned, activeEmptyWarn, phaseId, ...ctx }: GroupCtx & { phaseId?: string; title: string; tasks: Task[]; groupKey: string; defaultCollapsed: boolean; persist: boolean; testId: string; count: number | string; percent?: number; /** 明确属于该阶段的任务总数（含已收尾）：0 时提示「此阶段还没有任务」 */ owned?: number; /** active 阶段没有任务时标题旁给橙色提示 */ activeEmptyWarn?: boolean }): React.JSX.Element {
-  const [saved, setSaved] = useState<Record<string, boolean>>(() => (persist ? loadPhaseGroups() : {}))
+function PhaseGroup({ hint, title, tasks, groupKey, defaultCollapsed, persist, testId, count, percent, owned, activeEmptyWarn, phaseId, ...ctx }: GroupCtx & { phaseId?: string; hint?: string; title: string; tasks: Task[]; groupKey: string; defaultCollapsed: boolean; persist: boolean; testId: string; count: number | string; percent?: number; /** 明确属于该阶段的任务总数（含已收尾）：0 时提示「此阶段还没有任务」 */ owned?: number; /** active 阶段没有任务时标题旁给橙色提示 */ activeEmptyWarn?: boolean }): React.JSX.Element {
+  // 按项目存；RightPanel 以项目为 key 重挂载，切换项目时这里重新读取
+  const slug = useStore((st) => st.currentSlug) ?? ''
+  const [saved, setSaved] = useState<Record<string, boolean>>(() => (persist ? loadPhaseGroupsFor(localStorage, slug) : {}))
   const isCollapsed = typeof saved[groupKey] === 'boolean' ? saved[groupKey] : defaultCollapsed
   const flip = (): void => {
     const next = { ...saved, [groupKey]: !isCollapsed }
     setSaved(next)
     if (!persist) return
-    try {
-      localStorage.setItem(PHASE_GROUPS_KEY, JSON.stringify(next))
-    } catch {
-      // 存储不可用时仅本次运行有效
-    }
+    savePhaseGroupsFor(localStorage, slug, next)
   }
-  const head = <GroupHead title={activeEmptyWarn && owned === 0 ? `${title} ⚠` : title} count={count} collapsed={isCollapsed} onToggle={flip} percent={percent} />
+  const head = <GroupHead title={activeEmptyWarn && owned === 0 ? `${title} ⚠` : title} count={count} collapsed={isCollapsed} onToggle={flip} percent={percent} hint={hint} />
   return (
     <div className={`done-group phase-group${isCollapsed ? ' collapsed' : ''}`} data-testid={testId}>
       {phaseId === undefined ? (
@@ -343,13 +360,57 @@ function RoadmapEntry(): React.JSX.Element {
   )
 }
 
+/** 任务组头「？」图例（TK-454）：状态流转一行图 + 标签说明，文案来自术语表。 */
+function TaskLegend(): React.JSX.Element {
+  const keys: GlossaryKey[] = ['level', 'priority', 'blocked', 'paused', 'taskRejected', 'taskStalled']
+  return (
+    <div className="task-legend" data-testid="task-legend">
+      <div className="task-legend-flow" data-testid="task-legend-flow">
+        {TASK_FLOW.map((s, i) => (
+          <span key={s}>
+            {i > 0 ? <span className="task-legend-arrow"> → </span> : null}
+            <span className="tag">{s}</span>
+          </span>
+        ))}
+      </div>
+      <div className="hint">未设置发布分支的项目没有「待发布」，合并后直接算已完成。</div>
+      <dl className="task-legend-list">
+        {keys.map((k) => (
+          <div key={k}>
+            <dt>{GLOSSARY[k].term}</dt>
+            <dd>
+              {GLOSSARY[k].brief}
+              {GLOSSARY[k].anchor ? (
+                <>
+                  {' '}
+                  <button type="button" className="link-btn" onClick={() => useStore.getState().openHelp(GLOSSARY[k].anchor)} data-testid={`legend-more-${k}`}>
+                    了解更多
+                  </button>
+                </>
+              ) : null}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
+/** 右侧面板：以项目为 key 重挂载，切换项目时折叠状态立即换成该项目自己的（TK-436）。 */
 export function RightPanel(): React.JSX.Element {
+  const slug = useStore((s) => s.currentSlug) ?? ''
+  return <RightPanelBody key={slug} slug={slug} />
+}
+
+function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const discussions = useStore((s) => s.discussions)
   const discussionReads = useStore((s) => s.discussionReads)
   const events = useStore((s) => s.events)
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
-  const [collapsed, setCollapsed] = useState(loadCollapsed)
+  const [collapsed, setCollapsed] = useState(() => loadCollapsedFor(localStorage, slug))
+  const [legendOpen, setLegendOpen] = useState(false)
+  const [archiveFilter, setArchiveFilter] = useState<ArchiveKindFilter | undefined>(() => loadArchiveFilterFor(localStorage, slug))
   const now = useNow()
   const gitSnapshot = useStore((s) => s.git.snapshot)
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
@@ -357,43 +418,63 @@ export function RightPanel(): React.JSX.Element {
   const toggle = (key: SectionKey): void => {
     setCollapsed((c) => {
       const next = { ...c, [key]: !c[key] }
-      saveCollapsed(next)
+      saveCollapsedFor(localStorage, slug, next)
       return next
     })
   }
 
+  const pickArchiveFilter = (f: ArchiveKindFilter): void => {
+    setArchiveFilter(f)
+    saveArchiveFilterFor(localStorage, slug, f)
+  }
+
   const discussionGroups = useMemo(() => splitDiscussions(discussions, events, now), [discussions, events, now])
+  const archivedShown = useMemo(() => filterArchived(discussionGroups.archived, archiveFilter), [discussionGroups.archived, archiveFilter])
   const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined)
   const phaseView = useMemo(() => phaseSections(tasks, phases, now, releaseBranch !== undefined), [tasks, phases, now, releaseBranch])
   // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档讨论在前、进行中 / 待认领任务在后。
   const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined, phases)), [discussions, events, tasks, now, releaseBranch, phases])
-  // 待发布组头要显示"距发布分支落后 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
+  // 待发布组头要显示"领先发布分支 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
   useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
-  const behindRelease = gitSnapshot?.vsRelease?.diff?.ahead
-  const groupCtx: GroupCtx = { now, numbers, collapsed, toggle, releaseBranch, behindRelease, showPhase: hasPhases(phases) }
+  const aheadOfRelease = gitSnapshot?.vsRelease?.diff?.ahead
+  const groupCtx: GroupCtx = { now, numbers, collapsed, toggle, releaseBranch, aheadOfRelease, showPhase: hasPhases(phases) }
 
   return (
     <div className="right-panel">
+      <div className="right-panel-head">
+        <PanelCollapseButton side="right" />
+      </div>
       <Section
         title="讨论"
         total={discussionGroups.active.length}
         attention={countUnreadDiscussions(discussionGroups.active, discussionReads)}
         collapsed={collapsed.discussions}
         onToggle={() => toggle('discussions')}
+        action={discussionGroups.favorites.length > 0 ? <FavoritesMenu items={discussionGroups.favorites} /> : undefined}
       >
-        {discussions.length === 0 ? <div className="empty-hint">暂无讨论</div> : null}
+        {discussions.length === 0 ? <div className="empty-hint" data-testid="empty-discussions">还没有讨论：在主入口描述你想做的事，architect 有疑问时会在这里向你提问，你回答后才会拆成任务。</div> : null}
         {discussionGroups.active.map((d) => (
           <DiscussionItem key={d.id} d={d} n={numbers.get(d.id)} />
         ))}
         {discussionGroups.archived.length > 0 ? (
           <div className={`done-group archived-group${collapsed.archivedDiscussions ? ' collapsed' : ''}`} data-testid="archived-discussions">
-            <GroupHead title="已归档" count={discussionGroups.archived.length} collapsed={collapsed.archivedDiscussions} onToggle={() => toggle('archivedDiscussions')} />
-            {collapsed.archivedDiscussions ? null : discussionGroups.archived.map((d) => <DiscussionItem key={d.id} d={d} />)}
+            <GroupHead title="已归档" count={archivedShown.length === discussionGroups.archived.length ? archivedShown.length : `${archivedShown.length}/${discussionGroups.archived.length}`} collapsed={collapsed.archivedDiscussions} onToggle={() => toggle('archivedDiscussions')} />
+            {collapsed.archivedDiscussions ? null : (
+              <>
+                <div className="archive-filter" role="group" aria-label="按类别筛选已归档讨论" data-testid="archive-filter">
+                  {ARCHIVE_KIND_FILTERS.map((f) => (
+                    <button key={f} type="button" className={`archive-filter-chip${archiveFilter === f ? ' on' : ''}`} aria-pressed={archiveFilter === f} title={archiveFilter === undefined ? '默认显示「文档 + 讨论」，确认类收起' : undefined} data-testid={`archive-filter-${f}`} onClick={() => pickArchiveFilter(f)}>
+                      {ARCHIVE_FILTER_LABEL[f]}
+                    </button>
+                  ))}
+                </div>
+                {archivedShown.map((d) => (
+                  <DiscussionItem key={d.id} d={d} />
+                ))}
+              </>
+            )}
           </div>
         ) : null}
-      </Section>
-      <Section title="文档" total={boundDiscussions(discussions).length} attention={0} collapsed={collapsed.docs} onToggle={() => toggle('docs')}>
-        <DocList discussions={discussions} />
       </Section>
       <Section
         title="任务"
@@ -401,18 +482,26 @@ export function RightPanel(): React.JSX.Element {
         attention={taskGroups.open.filter((t) => isAttention(t, now)).length}
         collapsed={collapsed.tasks}
         onToggle={() => toggle('tasks')}
-        action={<RoadmapEntry />}
+        action={
+          <>
+            <button type="button" className={`legend-btn${legendOpen ? ' active' : ''}`} aria-label="任务状态图例" aria-expanded={legendOpen} title="任务状态图例" data-testid="task-legend-btn" onClick={() => setLegendOpen((v) => !v)}>
+              ？
+            </button>
+            <RoadmapEntry />
+          </>
+        }
       >
-        {tasks.length === 0 ? <div className="empty-hint">暂无任务</div> : null}
+        {legendOpen ? <TaskLegend /> : null}
+        {tasks.length === 0 ? <div className="empty-hint" data-testid="empty-tasks">还没有任务：讨论定论后，architect 会把需求拆成任务，由 worker 认领执行，进度显示在这里。</div> : null}
         {hasPhases(phases) ? (
           <>
             {phaseView.sections.map((sec) =>
               sec.kind === 'anytime' ? (
-                <PhaseGroup key="anytime" title="随时" tasks={sec.open} {...groupCtx} groupKey="anytime" defaultCollapsed={false} persist testId="phase-group-anytime" count={sec.open.length} />
+                <PhaseGroup key="anytime" hint={glossaryHint('anytime')} title="随时" tasks={sec.open} {...groupCtx} groupKey="anytime" defaultCollapsed={false} persist testId="phase-group-anytime" count={sec.open.length} />
               ) : sec.kind === 'current' && sec.phase && sec.progress ? (
-                <PhaseGroup key={sec.phase.id} phaseId={sec.phase.id} title={currentGroupTitle(sec.phase)} count={`${sec.progress.finished}/${sec.progress.total}`} percent={progressPercent(sec.progress)} tasks={sec.open} {...groupCtx} groupKey={`current:${sec.phase.id}:${sec.phase.startedAt ?? ''}`} defaultCollapsed={false} persist={false} testId="phase-group-current" owned={sec.progress.total} activeEmptyWarn />
+                <PhaseGroup key={sec.phase.id} hint={glossaryHint('phase')} phaseId={sec.phase.id} title={currentGroupTitle(sec.phase)} count={`${sec.progress.finished}/${sec.progress.total}`} percent={progressPercent(sec.progress)} tasks={sec.open} {...groupCtx} groupKey={`current:${sec.phase.id}:${sec.phase.startedAt ?? ''}`} defaultCollapsed={false} persist={false} testId="phase-group-current" owned={sec.progress.total} activeEmptyWarn />
               ) : sec.phase ? (
-                <PhaseGroup key={sec.phase.id} phaseId={sec.phase.id} title={futureGroupTitle(sec.phase)} count={sec.total} tasks={sec.open} {...groupCtx} groupKey={`phase:${sec.phase.id}`} defaultCollapsed persist testId="phase-group-future" owned={sec.total} />
+                <PhaseGroup key={sec.phase.id} hint={glossaryHint('phase')} phaseId={sec.phase.id} title={futureGroupTitle(sec.phase)} count={sec.total} tasks={sec.open} {...groupCtx} groupKey={`phase:${sec.phase.id}`} defaultCollapsed persist testId="phase-group-future" owned={sec.total} />
               ) : null
             )}
             <TaskTail pending={phaseView.pending} done={phaseView.done} {...groupCtx} />

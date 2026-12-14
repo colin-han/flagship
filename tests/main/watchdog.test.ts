@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LongRunningCmd, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
+import { INTEGRATION_DIRTY_LABEL } from '../../src/shared/integrationDirty'
 import {
   DEFAULT_WATCHDOG,
   Watchdog,
@@ -237,6 +238,23 @@ describe('reviewer 集成目录不干净', () => {
     await h.wd.tick()
     expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: '集成目录不干净' })
     expect(h.reports[0].detail).toContain('/integration')
+  })
+
+  it('告警详情带文件明细（TK-487）；明细收集失败时只退回原文案；告警标签供界面识别', async () => {
+    const h = harness([reviewer()], { dirtyDetail: (slug, cwd) => Promise.resolve(`- ${slug}:${cwd}/stray.tmp（未跟踪，3B）`) })
+    h.state.dirty = true
+    await h.wd.tick()
+    h.clock.t = T0 + 11 * MIN
+    await h.wd.tick()
+    expect(h.reports[0].label).toBe(INTEGRATION_DIRTY_LABEL)
+    expect(h.reports[0].detail).toContain('- p:/integration/stray.tmp（未跟踪，3B）')
+    expect(h.alerts.get('p-reviewer')).toContain(INTEGRATION_DIRTY_LABEL)
+    const h2 = harness([reviewer()], { dirtyDetail: () => Promise.reject(new Error('git 失败')) })
+    h2.state.dirty = true
+    await h2.wd.tick()
+    h2.clock.t = T0 + 11 * MIN
+    await h2.wd.tick()
+    expect(h2.reports[0].detail).toContain('有未提交的改动')
   })
 
   it('中途变干净则重新计时；reviewer 离线 / 没有工作目录时不检查', async () => {
@@ -759,13 +777,73 @@ describe('已回答的讨论超时提醒', () => {
   })
 })
 
+describe('needs-user 超 7 天提醒 architect（TK-469）', () => {
+  const DAY = 24 * 60 * MIN
+  const disc = (id: string, status: Discussion['status'], updatedAt: number): Discussion => ({
+    id,
+    title: id,
+    status,
+    createdBy: 'a',
+    subscribers: [],
+    createdAt: new Date(T0).toISOString(),
+    updatedAt: new Date(updatedAt).toISOString(),
+    body: '',
+    linkedDocs: []
+  })
+
+  function setup(list: Discussion[]): { wd: Watchdog; clock: { t: number }; reminded: Array<[string, number]>; list: Discussion[] } {
+    const clock = { t: T0 }
+    const reminded: Array<[string, number]> = []
+    const wd = new Watchdog({
+      thresholds: DEFAULT_WATCHDOG,
+      now: () => clock.t,
+      projects: () => [{ slug: 'p', sessions: [], manuallyStopped: new Set(), anchor: 'p-triage' }],
+      lastOutputAt: () => undefined,
+      probeMcp: () => Promise.resolve(true),
+      gitDirty: () => Promise.resolve(false),
+      discussions: () => Promise.resolve(list),
+      remindNeedsUser: (_slug, d, days) => void reminded.push([d.id, days]),
+      report: () => undefined,
+      setAlert: () => undefined
+    })
+    return { wd, clock, reminded, list }
+  }
+
+  it('needs-user 满 7 天只提醒一次；其他状态不提醒', async () => {
+    const h = setup([disc('D-1', 'needs-user', T0), disc('D-2', 'answered', T0), disc('D-3', 'closed', T0)])
+    h.clock.t = T0 + 6 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toEqual([])
+    h.clock.t = T0 + 7 * DAY + MIN
+    await h.wd.tick()
+    expect(h.reminded).toEqual([['D-1', 7]])
+    h.clock.t = T0 + 20 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toHaveLength(1)
+  })
+
+  it('用户回复（updatedAt 刷新）后重新计时；再次进入 needs-user 超 7 天可再提醒', async () => {
+    const h = setup([disc('D-1', 'needs-user', T0)])
+    h.clock.t = T0 + 8 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toHaveLength(1)
+    h.list[0] = disc('D-1', 'needs-user', T0 + 8 * DAY) // 回复后又追问
+    h.clock.t = T0 + 10 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toHaveLength(1) // 距最近动作仅 2 天
+    h.clock.t = T0 + 16 * DAY
+    await h.wd.tick()
+    expect(h.reminded).toHaveLength(2)
+  })
+})
+
 describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () => {
   const reviewer = (extra: Partial<SessionRuntime> = {}): SessionRuntime => session('reviewer', 'busy', { cwd: '/integration', pid: 1, ...extra })
   const reviewTask = { id: 'TK-9', status: 'review' } as Task
   const proc = (pid: number, ppid: number, command: string, elapsedMs = 0, cpu = 0): ProcInfo => ({ pid, ppid, pgid: ppid, elapsedMs, cpu, command })
 
   function mh(over: Partial<WatchdogDeps> = {}) {
-    const merging: Array<{ session: string; info: { taskId?: string; minutes: number } | undefined }> = []
+    const merging: Array<{ session: string; info: { taskId?: string; taskIds?: string[]; minutes: number } | undefined }> = []
     const longs: Array<LongRunningCmd[] | undefined> = []
     const overload: Array<SystemLoadInfo | undefined> = []
     const mergeAt = { v: undefined as number | undefined }
@@ -795,6 +873,20 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     expect(x.merging.at(-1)?.info).toEqual({ taskId: 'TK-9', minutes: 15 })
   })
 
+  it('多个 review 任务：按 MERGE_HEAD 精确匹配分支确定正在合并的任务；匹配不上则不标任务号（不猜）', async () => {
+    const a = { id: 'TK-9', status: 'review', branch: 'task/TK-9' } as Task
+    const b = { id: 'TK-10', status: 'review', branch: 'task/TK-10' } as Task
+    const matched = mh({ tasks: () => Promise.resolve([a, b]), mergeHeadBranch: (_cwd, branches) => Promise.resolve(branches.includes('task/TK-10') ? 'task/TK-10' : undefined) })
+    matched.mergeAt.v = T0
+    await matched.h.wd.tick()
+    expect(matched.merging.at(-1)?.info).toEqual({ taskId: 'TK-10', minutes: 0 })
+
+    const unmatched = mh({ tasks: () => Promise.resolve([a, b]), mergeHeadBranch: () => Promise.resolve(undefined) })
+    unmatched.mergeAt.v = T0
+    await unmatched.h.wd.tick()
+    expect(unmatched.merging.at(-1)?.info).toEqual({ minutes: 0 })
+  })
+
   it('合并超过 30 分钟：提示合并长时间未完成，并带上它下面运行的命令', async () => {
     const x = mh()
     x.mergeAt.v = T0
@@ -802,6 +894,23 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     x.h.clock.t = T0 + 31 * MIN
     await x.h.wd.tick()
     expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toMatch(/TK-9.*31 分钟.*yarn test/)
+  })
+
+  it('压力段（TK-438）：集成目录干净也显示覆盖的任务；超过阈值提示压力段长时间未完成；跑完后清除', async () => {
+    const stress = { v: { taskIds: ['TK-8', 'TK-9', 'TK-10'], startedAt: T0 } as { taskIds: string[]; startedAt: number } | undefined }
+    const x = mh({ activeStress: () => Promise.resolve(stress.v), tasks: () => Promise.resolve([]) })
+    x.h.state.dirty = false
+    x.h.clock.t = T0 + 20 * MIN
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)?.info).toEqual({ kind: 'stress', taskId: 'TK-8', taskIds: ['TK-8', 'TK-9', 'TK-10'], minutes: 20 })
+    expect(x.h.reports).toEqual([])
+    x.h.clock.t = T0 + 31 * MIN
+    await x.h.wd.tick()
+    expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toContain('压力段（覆盖 TK-8、TK-9、TK-10）已进行 31 分钟')
+    stress.v = undefined
+    x.h.clock.t = T0 + 32 * MIN
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)?.info).toBeUndefined()
   })
 
   describe('reviewer 合并中与“任务久未合并”不再双重告警（TK-273）', () => {

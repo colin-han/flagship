@@ -27,6 +27,7 @@ describe('MonitorService（TK-120）', () => {
   let sessions: string[]
   let svc: MonitorService
   let failCreate: boolean
+  let refreshed: string[]
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'monitor-svc-'))
@@ -35,6 +36,7 @@ describe('MonitorService（TK-120）', () => {
     procs = []
     sessions = ['architect', 'worker-1']
     failCreate = false
+    refreshed = []
     const runner = new MonitorRunner({
       spawn: async () => {
         const p = new FakeProc()
@@ -43,7 +45,7 @@ describe('MonitorService（TK-120）', () => {
       },
       config: async (name) => {
         const f = await store.get(name)
-        return { ...f.config, instructions: f.instructions, instructionsPath: store.instructionsPath(name) }
+        return { ...f.config, label: name, instructionsVersion: 1 }
       },
       canInject: () => true,
       inject: () => undefined,
@@ -62,7 +64,8 @@ describe('MonitorService（TK-120）', () => {
         if (failCreate) throw new Error('worktree 失败')
         sessions.push(role)
       },
-      removeSession: async (role) => void (sessions = sessions.filter((r) => r !== role))
+      removeSession: async (role) => void (sessions = sessions.filter((r) => r !== role)),
+      refreshPrompt: async (role) => void refreshed.push(role)
     })
   })
   afterEach(async () => {
@@ -79,12 +82,13 @@ describe('MonitorService（TK-120）', () => {
       slug: 'p',
       sessionName: (role) => `p-dev-${role}`,
       store,
-      runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '', instructionsPath: '' }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
+      runner: new MonitorRunner({ spawn: async () => undefined, config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, label: 'M-1（t）', instructionsVersion: 1 }), canInject: () => true, inject: () => undefined, event: () => undefined, alert: () => undefined }),
       events,
       roles: () => devSessions,
       foreignNames: async () => [],
       createSession: async (role) => void devSessions.push(role),
-      removeSession: async () => undefined
+      removeSession: async () => undefined,
+      refreshPrompt: async () => undefined
     })
     const v = await dev.create('p-architect', input)
     expect(v.sessionName).toBe(`p-dev-${v.name}`)
@@ -145,6 +149,7 @@ describe('MonitorService（TK-120）', () => {
     expect(upd.some((t) => t.includes('p-worker-1 修改 Monitor m-1') && t.includes('脚本 +1/-1 行'))).toBe(true)
     await svc.update('m-1', 'p-architect', { instructions: '只看 FATAL' })
     expect(procs).toHaveLength(2) // 处理要求下一批生效，不重启
+    expect(refreshed).toEqual(['m-1']) // 处理要求并入系统提示词：改后重写该 Monitor 的提示词（D-82 q4）
     const d = await svc.get('m-1')
     expect(d.history.map((h) => h.kind).sort()).toEqual(['instructions', 'script'])
     expect(d.instructions).toContain('只看 FATAL')

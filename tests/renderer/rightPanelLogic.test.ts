@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { DEFAULT_COLLAPSED, DONE_PAGE_SIZE, pageSlice, parseCollapsed, splitTasks } from '../../src/renderer/rightPanelLogic'
+import { collapsedKey, DEFAULT_COLLAPSED, DONE_PAGE_SIZE, LEGACY_COLLAPSED_KEY, LEGACY_PHASE_GROUPS_KEY, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, parseCollapsed, pendingAheadText, phaseGroupsKey, saveCollapsedFor, savePhaseGroupsFor, splitTasks } from '../../src/renderer/rightPanelLogic'
 
 const NOW = Date.parse('2026-02-01T12:00:00Z')
 const task = (id: string, status: Task['status'], updatedAt = '2026-02-01T11:59:00Z', priority: Task['priority'] = 'P1'): Task => ({
@@ -59,7 +59,7 @@ describe('splitTasks：挂起排在未收尾任务最后（TK-194）', () => {
 
 describe('parseCollapsed', () => {
   it('已完成默认折叠，其余默认展开', () => {
-    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true, docs: false })
+    expect(parseCollapsed(null)).toEqual({ discussions: false, tasks: false, doneTasks: true, pending: false, archivedDiscussions: true, git: true })
     expect(DEFAULT_COLLAPSED.doneTasks).toBe(true)
     expect(DEFAULT_COLLAPSED.git).toBe(true) // Git 段默认折叠（展开才轮询）
   })
@@ -71,8 +71,7 @@ describe('parseCollapsed', () => {
       doneTasks: false,
       pending: false,
       archivedDiscussions: true,
-      git: true,
-      docs: false
+      git: true
     })
     expect(parseCollapsed('{"discussions":true,"tasks":true,"workers":false}')).toEqual({
       discussions: true,
@@ -80,11 +79,12 @@ describe('parseCollapsed', () => {
       doneTasks: true,
       pending: false,
       archivedDiscussions: true,
-      git: true,
-      docs: false
+      git: true
     })
     // TK-141：旧 localStorage 里残留的 workers 键被忽略，不报错也不出现在结果里
     expect(parseCollapsed('{"workers":true,"git":false}')).toEqual({ ...DEFAULT_COLLAPSED, git: false })
+    // TK-449：移除「文档」分组后，旧 localStorage 里残留的 docs 键同样被忽略
+    expect(parseCollapsed('{"docs":true,"git":false}')).toEqual({ ...DEFAULT_COLLAPSED, git: false })
     expect(parseCollapsed('{"doneTasks":"no"}').doneTasks).toBe(true)
     expect(parseCollapsed('{oops')).toEqual(DEFAULT_COLLAPSED)
     expect(parseCollapsed('3')).toEqual(DEFAULT_COLLAPSED)
@@ -116,5 +116,53 @@ describe('已完成组分页（TK-200）', () => {
     expect(pageSlice(items, DONE_PAGE_SIZE)).toEqual({ shown: items.slice(0, 20), rest: 25 })
     expect(pageSlice(items, 40).rest).toBe(5)
     expect(pageSlice(items, 60)).toEqual({ shown: items, rest: 0 })
+  })
+})
+
+describe('折叠状态按项目分别存储（TK-436）', () => {
+  const mem = (init: Record<string, string> = {}) => {
+    const data = { ...init }
+    return { data, getItem: (k: string): string | null => data[k] ?? null, setItem: (k: string, v: string): void => void (data[k] = v) }
+  }
+  const broken = { getItem: (): string | null => { throw new Error('denied') }, setItem: (): void => { throw new Error('denied') } }
+
+  it('A 项目展开、B 项目收起，各自读回正确', () => {
+    const s = mem()
+    saveCollapsedFor(s, 'a', { ...DEFAULT_COLLAPSED, pending: false })
+    saveCollapsedFor(s, 'b', { ...DEFAULT_COLLAPSED, pending: true })
+    expect(loadCollapsedFor(s, 'a').pending).toBe(false)
+    expect(loadCollapsedFor(s, 'b').pending).toBe(true)
+    savePhaseGroupsFor(s, 'a', { 'phase:P-1': false })
+    savePhaseGroupsFor(s, 'b', { 'phase:P-1': true })
+    expect(loadPhaseGroupsFor(s, 'a')).toEqual({ 'phase:P-1': false })
+    expect(loadPhaseGroupsFor(s, 'b')).toEqual({ 'phase:P-1': true })
+  })
+  it('新项目首次继承旧全局值，旧键保留；之后自己的键优先', () => {
+    const s = mem({ [LEGACY_COLLAPSED_KEY]: JSON.stringify({ pending: true }), [LEGACY_PHASE_GROUPS_KEY]: JSON.stringify({ anytime: true }) })
+    expect(loadCollapsedFor(s, 'new').pending).toBe(true)
+    expect(loadPhaseGroupsFor(s, 'new')).toEqual({ anytime: true })
+    saveCollapsedFor(s, 'new', { ...DEFAULT_COLLAPSED, pending: false })
+    expect(loadCollapsedFor(s, 'new').pending).toBe(false)
+    expect(loadCollapsedFor(s, 'other').pending).toBe(true)
+    expect(s.data[LEGACY_COLLAPSED_KEY]).toBeDefined()
+  })
+  it('存储异常或内容损坏时用默认值', () => {
+    expect(loadCollapsedFor(broken, 'a')).toEqual(DEFAULT_COLLAPSED)
+    expect(loadPhaseGroupsFor(broken, 'a')).toEqual({})
+    expect(() => saveCollapsedFor(broken, 'a', DEFAULT_COLLAPSED)).not.toThrow()
+    expect(() => savePhaseGroupsFor(broken, 'a', {})).not.toThrow()
+    expect(loadPhaseGroupsFor(mem({ [phaseGroupsKey('a')]: '{bad' }), 'a')).toEqual({})
+    expect(collapsedKey('a')).toBe(`${LEGACY_COLLAPSED_KEY}:a`)
+  })
+})
+
+describe('pendingAheadText（TK-448）：待发布组头写"领先发布分支 N 个提交"', () => {
+  it('主工作分支领先发布分支时显示领先方向的提示，N 为未发布的提交数', () => {
+    expect(pendingAheadText('main', 8)).toBe('领先 main 8 个提交（未发布）')
+  })
+
+  it('没有领先（0）或数据未知时不显示', () => {
+    expect(pendingAheadText('main', 0)).toBeUndefined()
+    expect(pendingAheadText('main', undefined)).toBeUndefined()
   })
 })

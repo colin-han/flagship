@@ -16,6 +16,7 @@ import { lastBatchText, visibleMonitors, monitorClickTarget, monitorDotClass, mo
 import { NEW_MONITOR_REF, monitorRef } from './labels'
 import { monitorRef as monitorTag } from '@shared/monitorIdentity'
 import { KbdHint } from './KbdHint'
+import { PanelCollapseButton, PanelEdgeHandle } from './PanelToggle'
 import { projectSwitchHintKeys, projectSwitchTitle } from '../sidebarLogic'
 import { quotaChip } from '../quotaLogic'
 import { menuProjects, orderStartedProjects, projectNumbers } from '@shared/projectOrder'
@@ -24,7 +25,7 @@ import { shortcutKeys } from '@shared/shortcutRegistry'
 import { AUX_PREFIX, auxTargets, numberMap } from '../shortcuts'
 import { useNow } from '../useNow'
 import { cronToText, loadSchedulerCollapsed, nextRunText, saveSchedulerCollapsed, visibleSchedulers } from '../schedulerLogic'
-import { taskChipOf } from '../currentTask'
+import { mergingChipOf, taskChipOf } from '../currentTask'
 import { contextView } from '../contextUsage'
 import { modelView } from '../modelView'
 import { profileInfoOf } from '../profileView'
@@ -32,14 +33,18 @@ import { sleepGuardView } from '../sleepGuardView'
 import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { PopMenu } from './PopMenu'
+import { CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
 import { progressText } from '../restartDialogLogic'
+import { useFitProjectName } from '../useFitProjectName'
 import { isEmptyDraft } from '../mainDraft'
 import { Who, useLabel } from '../useNames'
 import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { longRunBadge, mergingText } from '../loadLogic'
-import { GROUP_LABEL, GROUP_ORDER, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
+import { glossaryHint } from '@shared/glossary'
+import { INTEGRATION_DIRTY_LABEL } from '@shared/integrationDirty'
+import { GROUP_HINT, GROUP_LABEL, GROUP_ORDER, GROUP_SUBTITLE, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   busy: '忙碌',
@@ -149,7 +154,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const tasks = useStore((s) => s.tasks)
   const sessions = useStore((s) => s.sessions)
-  const chip = taskChipOf(tasks, session, sessions)
+  const chip = taskChipOf(tasks, session, sessions) ?? mergingChipOf(tasks, session)
   const ctx = contextView(session)
   const customProfiles = useStore((s) => s.settings?.settings.modelProviders)
   // worker 的档位（D-32）：手动设置优先，否则按模型推断；选择器只返回原始值，避免每次渲染产生新对象
@@ -167,6 +172,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected'))
   const hint = staleHint(session, autoRestart, occupied)
   const reportError = useStore((st) => st.reportError)
+  const openQuarantineDialog = useStore((st) => st.openQuarantineDialog)
   const disabled = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.disabled)
   const disabledView = disabled ? disabledLabel(disabled) : undefined
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
@@ -198,7 +204,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
             </span>
           ) : null}
           {session.merging ? (
-            <span className="merging-info" title="reviewer 的集成目录正在合并（不是外来改动）" data-testid="merging-info">
+            <span className="merging-info" title={session.merging.kind === 'stress' ? 'reviewer 正在主工作分支顶端补跑压力段' : 'reviewer 的集成目录正在合并（不是外来改动）'} data-testid="merging-info">
               {mergingText(session.merging)}
             </span>
           ) : null}
@@ -288,6 +294,11 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
               ⚠
             </span>
           ) : null}
+          {session.alert?.includes(INTEGRATION_DIRTY_LABEL) ? (
+            <button type="button" className="btn session-dirty-btn" data-testid="session-alert-dirty" title="查看集成目录不干净的文件明细，可把未跟踪文件移到隔离区" onClick={() => openQuarantineDialog()}>
+              处理
+            </button>
+          ) : null}
           {session.profileFallback ? (
             <span className="session-alert-icon session-hint-icon" data-testid="session-profile-fallback" title={session.profileFallback}>
               ⚠
@@ -325,7 +336,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
               {modelInfo.text}
             </span>
             {tier ? (
-              <span className={`tier-tag tier-${tier}`} title={`档位：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}）；只接自己档位能做的级别（${RUN_MODE_LABEL[runMode]}模式：${modeRangesText(runMode)}）`} data-testid="tier-tag">
+              <span className={`tier-tag tier-${tier}`} title={`${glossaryHint('tier')}\n当前：${TIER_LABEL[tier]}（${tierManual ? '手动设置' : '按模型自动推断'}），${RUN_MODE_LABEL[runMode]}模式下接 ${tierLevelsText(tier, runMode)} 级（${modeRangesText(runMode)}）`} data-testid="tier-tag">
                 {TIER_LABEL[tier]}
                 <span className="tier-levels">{` ${tierLevelsText(tier, runMode)}`}</span>
               </span>
@@ -399,7 +410,8 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
       onClick={onToggle}
     >
       <span className="caret">{collapsed ? '▸' : '▾'}</span>
-      <span className="group-title">{GROUP_LABEL[group]}</span>
+      <span className="group-title" title={GROUP_HINT[group]}>{GROUP_LABEL[group]}</span>
+      {GROUP_SUBTITLE[group] ? <span className="group-subtitle" data-testid={`group-subtitle-${group}`}>{GROUP_SUBTITLE[group]}</span> : null}
       <span className="count">{total}</span>
       {abnormal > 0 ? (
         <span className="badge group-abnormal" title="异常会话数（失败、离线或环境异常）">
@@ -408,7 +420,7 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
       ) : null}
     </button>
     {onAdd ? (
-      <button type="button" className="group-menu-btn" aria-label="新增 worker" title="＋ 新增 worker" data-testid="add-worker" onClick={onAdd}>
+      <button type="button" className="group-menu-btn" aria-label="新增 worker" title="＋ 新增 worker（团队成员）" data-testid="add-worker" onClick={onAdd}>
         ＋
       </button>
     ) : null}
@@ -499,7 +511,11 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const refreshBoard = useStore((st) => st.refreshBoard)
   const reportError = useStore((st) => st.reportError)
   const now = new Date(useNow())
-  const [collapsed, setCollapsed] = useState(() => loadSchedulerCollapsed(`monitor:${slug}`))
+  // 折叠状态按项目存；同一窗口切换项目时立即按新项目的状态显示
+  const [mstate, setMstate] = useState(() => ({ slug, collapsed: loadSchedulerCollapsed(`monitor:${slug}`) }))
+  const mcur = mstate.slug === slug ? mstate : { slug, collapsed: loadSchedulerCollapsed(`monitor:${slug}`) }
+  if (mcur !== mstate) setMstate(mcur)
+  const collapsed = mcur.collapsed
   const [menu, setMenu] = useState<{ name: string; sessionName: string; approved: boolean; enabled: boolean; archived?: boolean; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const list = visibleMonitors(monitors)
@@ -507,7 +523,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
   const auxNumbers = useMemo(() => numberMap(auxTargets(monitors, schedulersForNumbers)), [monitors, schedulersForNumbers])
   const toggle = (): void => {
     saveSchedulerCollapsed(`monitor:${slug}`, !collapsed)
-    setCollapsed(!collapsed)
+    setMstate({ slug, collapsed: !collapsed })
   }
   const pending = list.filter((w) => !w.config.approved).length
   // 脚本没在运行（待批准 / 未运行 / 停用 / 故障）的 Monitor：点击直接开详情去批准或排障；运行中仍打开终端。
@@ -739,7 +755,9 @@ export function Sidebar(): React.JSX.Element {
   const sleepView = sleepGuardView(useStore((s) => s.sleepGuard))
   const runModeNow = useStore((s) => s.settings?.settings.runMode ?? DEFAULT_RUN_MODE)
   const reportErrorNow = useStore((s) => s.reportError)
+  const openSettings = useStore((s) => s.openSettings)
   const projects = useStore((s) => s.projects)
+  const collapsed = useStore((s) => s.panelsCollapsed.left)
   const currentSlug = useStore((s) => s.currentSlug)
   const sessions = useStore((s) => s.sessions)
   const selected = useStore((s) => s.selected)
@@ -767,6 +785,10 @@ export function Sidebar(): React.JSX.Element {
   const [width, setWidth] = useState(() => loadSidebarWidth(localStorage))
   const [resizing, setResizing] = useState(false)
   const asideRef = useRef<HTMLElement>(null)
+  const projectTextRef = useRef<HTMLSpanElement>(null)
+  const projectNameRef = useRef<HTMLSpanElement>(null)
+  const projectHibernated = currentProject ? isProjectHibernated(sessions) : false
+  useFitProjectName(projectTextRef, projectNameRef, [currentProject?.name, projectHibernated])
 
   const startResize = (e: React.MouseEvent): void => {
     e.preventDefault()
@@ -792,7 +814,9 @@ export function Sidebar(): React.JSX.Element {
   }
 
   return (
-    <aside className="sidebar" ref={asideRef} style={{ width }}>
+    <>
+    {collapsed ? <PanelEdgeHandle side="left" /> : null}
+    <aside className={`sidebar${collapsed ? ' collapsed' : ''}`} ref={asideRef} style={{ width }} data-testid="sidebar" aria-hidden={collapsed || undefined}>
       <div
         className="sidebar-resizer"
         role="separator"
@@ -820,10 +844,10 @@ export function Sidebar(): React.JSX.Element {
           {currentProject ? (
             <>
               <ProjectIconView project={currentProject} size={40} />
-              <span className="project-switch-text">
-                <span className="project-switch-name" title={currentProject.name}>
+              <span className="project-switch-text" ref={projectTextRef}>
+                <span className="project-switch-name" title={currentProject.name} ref={projectNameRef}>
                   {currentProject.name}
-                  {isProjectHibernated(sessions) ? (
+                  {projectHibernated ? (
                     <span className="badge badge-dormant" title="项目空闲，所有会话已休眠；有新消息时自动唤醒" data-testid="project-hibernated">
                       已休眠
                     </span>
@@ -855,6 +879,7 @@ export function Sidebar(): React.JSX.Element {
             ⚙
           </button>
         ) : null}
+        <PanelCollapseButton side="left" />
       </div>
       {switchMenu ? (
         <PopMenu
@@ -930,24 +955,20 @@ export function Sidebar(): React.JSX.Element {
         ) : null}
       </div>
       <div className="sidebar-footer">
-        <button type="button" className="btn" onClick={() => void window.flagship.openOverviewWindow()} title="打开总览窗口（⇧⌘O）" data-testid="open-overview">
-          总览
-          <KbdHint keys={shortcutKeys('overview')} className="kbd-hint-inline" />
-        </button>
-        <button type="button" className="btn" onClick={() => void window.flagship.openCostWindow().catch(() => undefined)} title="成本面板（Cmd+Shift+C）">
-          成本面板
-          <KbdHint keys={shortcutKeys('cost')} className="kbd-hint-inline" />
-        </button>
-        {/* 已打开项目的窗口：新开一个窗口直接进入新建项目表单（与 ⇧⌘N 相同），原窗口不变；空窗口仍在本窗口打开（TK-299） */}
-        <button
-          type="button"
-          className="btn"
-          title={currentSlug !== null ? '在新窗口中新建项目（⇧⌘N）' : '新建项目（⇧⌘N）'}
-          onClick={() => (currentSlug !== null ? void window.flagship.openNewProjectWindow().catch(() => undefined) : openNewProject())}
-        >
-          ＋ 新项目
-          <KbdHint keys={shortcutKeys('newWindow')} className="kbd-hint-inline" />
-        </button>
+        {/* 已打开项目的窗口：新开一个窗口直接进入新建项目表单（与 ⇧⌘N 相同），原窗口不变；空窗口仍在本窗口打开（TK-299）。TK-465：单行工具栏，放不下的收进「⋯」 */}
+        <SidebarToolbar
+          entries={[
+            { id: 'help', label: '帮助', hint: '术语表、项目如何运转、常见问题', icon: <HelpIcon />, onClick: () => useStore.getState().openHelp(), testId: 'open-help' },
+            { id: 'overview', label: '总览', shortcut: shortcutKeys('overview'), hint: '打开总览窗口', icon: <OverviewIcon />, onClick: () => void window.flagship.openOverviewWindow(), testId: 'open-overview' },
+            { id: 'cost', label: '成本面板', shortcut: shortcutKeys('cost'), icon: <CostIcon />, onClick: () => void window.flagship.openCostWindow().catch(() => undefined), testId: 'open-cost' },
+            { id: 'settings', label: '设置', shortcut: shortcutKeys('settings'), hint: '全局设置：模型、运行模式、通知、更新等', icon: <SettingsIcon />, onClick: () => openSettings(), testId: 'open-settings' }
+          ]}
+          primary={{
+            title: currentSlug !== null ? '在新窗口中新建项目（⇧⌘N）' : '新建项目（⇧⌘N）',
+            shortcut: shortcutKeys('newWindow'),
+            onClick: () => (currentSlug !== null ? void window.flagship.openNewProjectWindow().catch(() => undefined) : openNewProject())
+          }}
+        />
         <div className="app-version" title="版本号与构建提交">
           <span>{versionLabel(undefined, undefined, isHotRenderer(window.location.pathname))}</span>
           {sleepView ? (
@@ -957,7 +978,7 @@ export function Sidebar(): React.JSX.Element {
             </span>
           ) : null}
           <select
-            className="run-mode-select"
+            className="ui-select run-mode-select"
             aria-label="运行模式"
             title={`运行模式（所有项目共用）：${RUN_MODE_HINT[runModeNow]}；切换后下一轮派单起生效`}
             value={runModeNow}
@@ -973,5 +994,6 @@ export function Sidebar(): React.JSX.Element {
         </div>
       </div>
     </aside>
+    </>
   )
 }

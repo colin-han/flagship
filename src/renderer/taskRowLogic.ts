@@ -1,5 +1,6 @@
 import type { NameBook } from './workerNames'
 import type { Phase, Task, TaskStatus } from '@shared/types'
+import { GLOSSARY, type GlossaryKey } from '@shared/glossary'
 import { LEVEL_HINT, levelOf, notReadyReason, tiersFor, type RunMode } from '@shared/dispatchRules'
 import { isRejectionAlert, isStalled } from './attention'
 
@@ -12,6 +13,26 @@ export interface MainStatus {
   label: string
   /** 语义色：alert = 红（需要用户处理 / 异常），warn = 橙（执行中），accent = 强调色，neutral = 中性，blocked = 挂起色 */
   tone: 'alert' | 'warn' | 'accent' | 'neutral' | 'blocked'
+}
+
+/** 主状态 → 术语表条目（tooltip 取文案）。 */
+const STATUS_GLOSSARY: Record<MainStatusKind, GlossaryKey> = {
+  blocked: 'blocked',
+  paused: 'paused',
+  rejected: 'taskRejected',
+  stalled: 'taskStalled',
+  running: 'taskRunning',
+  review: 'pendingMerge',
+  todo: 'taskTodo',
+  pending: 'pendingRelease',
+  done: 'taskDone',
+  cancelled: 'taskCancelled'
+}
+
+/** 主状态的 tooltip：术语表的一句话解释。 */
+export const statusGlossaryHint = (kind: MainStatusKind): string => {
+  const g = GLOSSARY[STATUS_GLOSSARY[kind]]
+  return `${g.term}：${g.brief}`
 }
 
 /**
@@ -139,7 +160,7 @@ export function foldChips(chips: readonly Chip[], max = 3): FoldedChips {
  */
 export function requirementBadge(t: Pick<Task, 'level'>, mode?: RunMode): { text: string; title: string } {
   const l = levelOf(t)
-  return { text: `L${l}`, title: `${l} 级：${LEVEL_HINT[l]}；可接档位 ${tiersFor(l, mode).join(' / ')}` }
+  return { text: `L${l}`, title: `${GLOSSARY.level.term}：${GLOSSARY.level.brief}\n本任务 ${l} 级：${LEVEL_HINT[l]}；可接档位 ${tiersFor(l, mode).join(' / ')}` }
 }
 
 /**
@@ -150,6 +171,9 @@ export function waitReasonOf(t: Task, waits: Readonly<Record<string, string>> | 
   if (t.status !== 'todo' || t.pausedReason) return undefined
   return waits?.[t.id] ?? notReadyReason(t, all, now, phases) ?? '等待派单'
 }
+
+/** 挂起任务的等待原因行：没写原因时提示去哪里补（详情里的「挂起」编辑区）。 */
+export const BLOCKED_NO_REASON = '等待原因未填写，可在任务详情的「挂起」里补充'
 
 /** 第 2 行放不下完整原因：去掉括号补充说明并限长；完整原因放 tooltip。 */
 export function shortWait(reason: string, max = 14): string {

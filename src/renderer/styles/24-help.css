@@ -1,0 +1,10 @@
+/* 帮助面板（TK-458） */
+.help-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; }
+.help-search { width: 100%; box-sizing: border-box; }
+.help-faq { border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin-bottom: 6px; }
+.help-faq summary { cursor: pointer; font-weight: 600; }
+.help-para { margin: 6px 0; line-height: 1.6; white-space: pre-line; }
+.help-glossary { margin: 0; display: grid; gap: 8px; }
+.help-term dt { font-weight: 600; }
+.help-term dd { margin: 2px 0 0; color: var(--text-dim); line-height: 1.55; }
+.help-target { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }

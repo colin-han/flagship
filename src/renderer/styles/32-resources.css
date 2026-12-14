@@ -1,0 +1,51 @@
+/* 资源与独占锁界面（TK-493）：顶部状态条、设置 → 资源、独占申请确认卡、任务详情的资源信息。只用主题变量。 */
+
+/* 顶部状态条：整条是按钮，点击打开「设置 → 资源」 */
+.resource-bar { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 14px; border: 0; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--blocked) 16%, var(--bg-panel)); color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
+.resource-bar:hover { background: color-mix(in srgb, var(--blocked) 24%, var(--bg-panel)); }
+.resource-bar[data-kind='yielding'] { background: color-mix(in srgb, var(--orange) 18%, var(--bg-panel)); }
+.resource-bar[data-kind='expiring'] { background: color-mix(in srgb, var(--red) 16%, var(--bg-panel)); }
+.resource-bar-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--blocked); }
+.resource-bar[data-kind='yielding'] .resource-bar-dot { background: var(--orange); }
+.resource-bar[data-kind='expiring'] .resource-bar-dot { background: var(--red); }
+.resource-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resource-bar-go { flex: none; color: var(--text-dim); }
+
+/* 设置 → 资源 */
+.resource-settings { display: flex; flex-direction: column; gap: 12px; }
+.resource-card-head { display: flex; align-items: baseline; gap: 8px; }
+.resource-card-head h4, .resource-history h4 { margin: 0; font-size: 13px; }
+.resource-id { color: var(--text-dim); font-size: 11px; }
+.resource-phase { margin-left: auto; padding: 1px 8px; border-radius: 10px; font-size: 11px; border: 1px solid var(--border); color: var(--text-dim); }
+.resource-phase[data-phase='exclusive'] { color: var(--blocked); border-color: var(--blocked); }
+.resource-phase[data-phase='yielding'] { color: var(--orange); border-color: var(--orange); }
+.resource-now { font-size: 12px; }
+.resource-now.dim, .resource-card .dim, .resource-history .dim { color: var(--text-dim); }
+.resource-hint { font-size: 12px; color: var(--orange); }
+.resource-form { display: flex; flex-direction: column; gap: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.resource-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.resource-field input:not([type='time']) { width: 120px; }
+.resource-windows { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.resource-window { display: flex; align-items: center; gap: 6px; }
+.resource-form-actions { display: flex; align-items: center; gap: 10px; }
+.resource-queue { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; }
+.resource-queue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.resource-queue-list li { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.resource-queue-actions { margin-left: auto; display: flex; gap: 4px; }
+.resource-endnow { padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.resource-endnow-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.resource-history ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; max-height: 260px; overflow-y: auto; }
+
+/* 独占申请确认卡 */
+.resource-confirm { width: 520px; }
+.resource-confirm-lead { margin: 0; color: var(--text-dim); font-size: 12px; }
+.resource-confirm-fields { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; margin: 4px 0; font-size: 12px; }
+.resource-confirm-fields dt { color: var(--text-dim); }
+.resource-confirm-fields dd { margin: 0; min-width: 0; word-break: break-word; }
+.resource-confirm-tasks { margin: 0; padding-left: 18px; }
+.resource-confirm .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+/* 任务详情里的资源信息 */
+.task-resource { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.task-resource-title { font-weight: 600; }
+.task-resource-suspended { color: var(--orange); }

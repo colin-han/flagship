@@ -32,7 +32,7 @@ function harness(over: Partial<MonitorRuntimeConfig> = {}) {
   const injected: string[] = []
   const events: { text: string; level: string }[] = []
   const alerts: string[] = []
-  const state = { canInject: true, cfg: { debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, instructions: '看日志', instructionsPath: '/w/instructions.md', ...over } as MonitorRuntimeConfig }
+  const state = { canInject: true, cfg: { debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, label: 'M-1（日志）', instructionsVersion: 1, ...over } as MonitorRuntimeConfig }
   const runner = new MonitorRunner({
     spawn: async () => {
       const p = new FakeProc()
@@ -72,7 +72,7 @@ describe('MonitorRunner 节流合批（TK-120）', () => {
     expect(h.injected).toHaveLength(0)
     await advance(1_500)
     expect(h.injected).toHaveLength(1)
-    expect(h.injected[0]).toContain('[flagship-watch w] 批次 #1')
+    expect(h.injected[0]).toContain('[M-1（日志）] 批次 #1')
     expect(h.injected[0]).toContain('（3 行）')
     expect(h.injected[0]).toMatch(/```\na\nb\nc\n```/)
     await advance(10 * 60_000)
@@ -124,22 +124,20 @@ describe('MonitorRunner 节流合批（TK-120）', () => {
     expect(h.runner.status('w').buffered).toBe(0)
   })
 
-  it('处理要求：首批附新版全文，之后只附路径；改动后的下一批再附新版全文', async () => {
+  it('处理要求并入系统提示词（D-82 q4）：批次头只写「处理要求 v<n>」，不带全文与路径；版本变了下一批跟着变', async () => {
     const h = harness({ minIntervalSec: 0 })
     await h.runner.start('w')
     h.procs[0].emit('1')
     await advance(31_000)
-    expect(h.injected[0]).toContain('新版全文')
-    expect(h.injected[0]).toContain('看日志')
+    expect(h.injected[0]).toContain('处理要求 v1')
+    expect(h.injected[0]).not.toContain('instructions.md')
     h.procs[0].emit('2')
     await advance(31_000)
-    expect(h.injected[1]).toContain('见 /w/instructions.md（自上次注入后无变化）')
-    expect(h.injected[1]).not.toContain('看日志')
-    h.state.cfg = { ...h.state.cfg, instructions: '改成只看 ERROR' }
+    expect(h.injected[1]).toContain('处理要求 v1')
+    h.state.cfg = { ...h.state.cfg, instructionsVersion: 2 }
     h.procs[0].emit('3')
     await advance(31_000)
-    expect(h.injected[2]).toContain('新版全文')
-    expect(h.injected[2]).toContain('改成只看 ERROR')
+    expect(h.injected[2]).toContain('处理要求 v2')
   })
 
   it('空行不算输出；最近批次可查询（界面用）', async () => {

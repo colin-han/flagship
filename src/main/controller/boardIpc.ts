@@ -1,5 +1,5 @@
 import type { Phase, PhaseStatus, Scheduler } from '../../shared/types'
-import { phaseSummaryStats, type PhaseSummaryStats } from '../../shared/phases'
+import { phaseSummaryStats, type PhaseSummaryStats } from '@flagship/board-core'
 
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../../shared/monitor'
 import type { SchedulerUpdateInput } from '../../shared/scheduler'

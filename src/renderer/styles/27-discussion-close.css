@@ -1,0 +1,3 @@
+/* 讨论「关闭（作废）」原因输入（TK-469） */
+.discussion-close-form { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.discussion-close-form input { flex: 1; min-width: 0; }

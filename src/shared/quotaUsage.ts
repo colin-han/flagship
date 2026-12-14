@@ -53,6 +53,8 @@ export interface RemoteQuota {
 }
 
 export const QUOTA_NOT_CONNECTED = '额度未接入'
+/** 「如何接入」说明（TK-453）：额度读取本机 Claude Code 的订阅登录状态 */
+export const QUOTA_HOW_TO = '在终端运行 claude 并用订阅账号登录后，约 5 分钟内会自动显示；只用 API key 的账号没有订阅额度。'
 /** 读取额度的最小间隔（任务要求不高于每 5 分钟一次）。 */
 export const QUOTA_USAGE_MIN_INTERVAL_MS = 5 * 60_000
 

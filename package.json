@@ -1,28 +1,34 @@
 {
   "name": "flagship",
-  "version": "0.3.68",
+  "version": "1.0.23",
   "description": "Flagship: 编排多个 Claude Code agent 会话的 macOS 桌面应用",
   "private": true,
+  "license": "MIT",
   "main": "./out/main/index.js",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
-    "e2e": "yarn build && playwright test",
-    "e2e:headed": "yarn build && E2E_HEADED=1 playwright test",
+    "e2e": "node scripts/resource-check.mjs && yarn build && playwright test",
+    "e2e:headed": "node scripts/resource-check.mjs && yarn build && E2E_HEADED=1 playwright test",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "dist": "electron-vite build && electron-builder --mac -c.appId=com.flagship.app.dev -c.productName=\"Flagship Dev\"",
     "dist:release": "electron-vite build && electron-builder --mac",
     "postinstall": "install-electron && electron-builder install-app-deps && node scripts/fix-node-pty.mjs && node scripts/setup-hooks.mjs"
   },
+  "packageManager": "yarn@4.18.1",
   "volta": {
     "node": "22.16.0",
     "yarn": "4.18.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@flagship/board-core": "workspace:*",
     "@playwright/test": "^1.65.1",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22",

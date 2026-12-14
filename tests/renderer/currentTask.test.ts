@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionStatus, Task } from '@shared/types'
-import { currentTasksOf, taskChipOf } from '../../src/renderer/currentTask'
+import { currentTasksOf, mergingChipOf, taskChipOf } from '../../src/renderer/currentTask'
 
 const task = (id: string, status: Task['status'], assignee: string | undefined, updatedAt = '2026-02-01T10:00:00Z', title = `title-${id}`): Task => ({
   id,
@@ -83,7 +83,7 @@ describe('taskChipOf', () => {
     )
     expect(chip?.text).toBe('TK-1 +2')
     expect(chip?.taskId).toBe('TK-1')
-    expect(chip?.title.split('\n')).toEqual(['TK-1 执行中 · 甲', 'TK-3 已打回 · 丙', 'TK-2 待审查 · 乙'])
+    expect(chip?.title.split('\n')).toEqual(['TK-1 执行中 · 甲', 'TK-3 已打回 · 丙', 'TK-2 待合并 · 乙'])
   })
 
   it('执行中的任务：负责人忙碌时普通色', () => {
@@ -99,5 +99,31 @@ describe('执行时段标注（TK-103）', () => {
     expect(chip?.text).toBe('TK-79 ⏰')
     expect(chip?.title).toContain('⏰ 18:00–09:00')
     expect(taskChipOf([task('TK-1', 'in_progress', W)], { name: W }, sess('busy'))?.text).toBe('TK-1')
+  })
+})
+
+describe('reviewer 合并标签（TK-434）', () => {
+  it('有 merging.taskId：显示该任务号、悬停含标题与合并分钟数，点击的任务号即 taskId', () => {
+    const chip = mergingChipOf([task('TK-9', 'review', undefined, undefined, '修复登录')], { merging: { taskId: 'TK-9', minutes: 4 } })
+    expect(chip?.text).toBe('TK-9 合并中')
+    expect(chip?.taskId).toBe('TK-9')
+    expect(chip?.title).toBe('TK-9 · 修复登录\n合并中 4 分钟')
+  })
+
+  it('没有 taskId（只有合并中的分钟数）或没有 merging：不显示标签，不按任务列表猜', () => {
+    const tasks = [task('TK-9', 'review', undefined)]
+    expect(mergingChipOf(tasks, { merging: { minutes: 4 } })).toBeUndefined()
+    expect(mergingChipOf(tasks, {})).toBeUndefined()
+  })
+
+  it('压力段（TK-438）：显示「压力段 TK-a +N」，悬停列出覆盖的任务与已跑分钟数', () => {
+    const chip = mergingChipOf([], { merging: { kind: 'stress', taskId: 'TK-8', taskIds: ['TK-8', 'TK-9'], minutes: 6 } })
+    expect(chip?.text).toBe('压力段 TK-8 +1')
+    expect(chip?.taskId).toBe('TK-8')
+    expect(chip?.title).toBe('压力段覆盖：TK-8、TK-9\n已跑 6 分钟')
+  })
+
+  it('taskId 不在任务列表里时仍显示任务号，标题省略', () => {
+    expect(mergingChipOf([], { merging: { taskId: 'TK-7', minutes: 1 } })?.title).toBe('TK-7\n合并中 1 分钟')
   })
 })

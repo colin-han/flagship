@@ -2,15 +2,15 @@ import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
 import { isThemeColor } from '@shared/projectTheme'
-import { hibernateEnabled, MAX_IDLE_MIN, type AutoHibernate } from '@shared/hibernate'
+import { hibernateEnabled, MAX_IDLE_MIN } from '@shared/hibernate'
 import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
-import { USE_DEFAULT } from '@shared/modelProfiles'
-import type { ExtraPrompts, ProjectConfig, SessionConfig } from '@shared/types'
-import { defaultSlotOfRole, MIGRATION_DEFAULT_PROFILE } from '@shared/workerIdentity'
+import type { ExtraPrompts, ProjectConfig, ProjectSettingsPatch, SessionConfig } from '@shared/types'
+import { defaultSlotOfRole } from '@shared/workerIdentity'
 import type { PreflightFixId, PreflightItem, PreflightLevel } from '@shared/projectPreflight'
+import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from './mergeChecksLogic'
 
-/** 与主进程 projectStore 的 slug 规则一致，仅用于即时反馈。 */
-export const SLUG_RE = /^[a-z][a-z0-9-]{1,30}$/
+export { defaultProfileName, profileChoiceOf, SLUG_RE, slugify } from '@shared/projectDefaults'
+import { SLUG_RE } from '@shared/projectDefaults'
 
 export interface NewProjectFormValues {
   name: string
@@ -25,43 +25,23 @@ export interface NewProjectFormValues {
   worktreeRoot: string
   /** 创建 worktree 后执行的初始化命令（选填，空表示不配置） */
   worktreeSetup?: string
+  /** 合并前检查（TK-421，选填；全部留空 = 不设置，reviewer 回退读仓库 CLAUDE.md） */
+  mergeChecks?: MergeChecksForm
   /** 引用的模型 Profile（TK-298 起必选；空串 = 还没选，表单按 {@link defaultProfileName} 取默认） */
   modelProfile?: string
 }
 
-/** 新项目默认引用的 Profile：`Claude Official` 存在就用它，否则第一个；一个都没有返回 undefined。 */
-export function defaultProfileName(names: readonly string[]): string | undefined {
-  return names.includes(MIGRATION_DEFAULT_PROFILE) ? MIGRATION_DEFAULT_PROFILE : names[0]
-}
 
-/**
- * 新建项目表单当前应选的 Profile（TK-332）：用户选了默认（@default）且默认 Profile 存在 → @default；选了存在的 Profile → 它；
- * 否则有默认 Profile → @default，再否则按 {@link defaultProfileName}。
- */
-export function profileChoiceOf(current: string, names: readonly string[], defaultProfile: string | undefined): string {
-  const defaultOk = defaultProfile !== undefined && names.includes(defaultProfile)
-  if (current === USE_DEFAULT && defaultOk) return USE_DEFAULT
-  if (current !== '' && current !== USE_DEFAULT && names.includes(current)) return current
-  return defaultOk ? USE_DEFAULT : (defaultProfileName(names) ?? '')
-}
 
 /** 「默认 Profile」选项的文字（项目设置 / 新建项目下拉的第一项）。 */
 export function defaultProfileOptionText(defaultProfile: string | undefined): string {
   return defaultProfile === undefined ? '默认 Profile（未设置）' : `默认 Profile（当前：${defaultProfile}）`
 }
 
-/** 名称 → slug：小写 ASCII，非字母数字转 '-'，合并并去掉首尾 '-'，须以字母开头，最长 31。 */
-export function slugify(name: string): string {
-  let s = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  if (s === '') return ''
-  if (!/^[a-z]/.test(s)) s = `p-${s}`
-  return s.slice(0, 31).replace(/-+$/, '')
-}
 
 export function buildProjectConfig(form: NewProjectFormValues, baseSessions: SessionConfig[]): ProjectConfig {
+  const checks = form.mergeChecks ? mergeChecksOfForm(form.mergeChecks) : undefined
+  const mergeChecks = checks?.ok ? checks.value : undefined
   return {
     slug: form.slug.trim(),
     name: form.name.trim(),
@@ -72,6 +52,7 @@ export function buildProjectConfig(form: NewProjectFormValues, baseSessions: Ses
     goal: form.goal,
     worktreeRoot: form.worktreeRoot.trim(),
     ...(form.worktreeSetup?.trim() ? { worktreeSetup: { command: form.worktreeSetup.trim() } } : {}),
+    ...(mergeChecks ? { mergeChecks } : {}),
     ...(form.modelProfile?.trim() ? { modelProfile: form.modelProfile.trim() } : {}),
     // 会话全部绑定槽位（TK-298）：写死的 model / modelProvider 保持默认值，只作槽位无法解析时的回退；显示名与编号由主进程按槽位生成
     sessions: baseSessions.map((s) => {
@@ -94,6 +75,10 @@ export function missingReason(form: NewProjectFormValues): string | null {
   if (form.mainBranch.trim() === '') return '请填写主工作分支'
   if (form.worktreeRoot.trim() === '') return '请填写 worktree 根目录'
   if ((form.modelProfile ?? '').trim() === '') return '请先在设置页创建模型 Profile'
+  if (form.mergeChecks) {
+    const checks = mergeChecksOfForm(form.mergeChecks)
+    if (!checks.ok) return checks.error
+  }
   return null
 }
 
@@ -110,6 +95,8 @@ export interface ProjectSettingsForm {
   worktreeSetup: string
   /** 空表示用默认（900 秒） */
   timeoutSec: string
+  /** 合并前检查（TK-421）；全部留空 = 清除 */
+  mergeChecks: MergeChecksForm
   /** 附加提示词：common / worker / 角色名 → markdown（空白表示没有） */
   extra: Record<string, string>
   /** 项目空闲自动休眠（TK-133） */
@@ -129,6 +116,7 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     themeColor: cfg.themeColor ?? '',
     worktreeSetup: cfg.worktreeSetup?.command ?? '',
     timeoutSec: cfg.worktreeSetup?.timeoutSec === undefined ? '' : String(cfg.worktreeSetup.timeoutSec),
+    mergeChecks: mergeChecksFormOf(cfg.mergeChecks),
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string')),
     hibernateEnabled: hibernateEnabled(cfg.autoHibernate),
     hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin),
@@ -149,6 +137,8 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
     const n = Number(f.hibernateIdleMin)
     if (!Number.isInteger(n) || n < 1 || n > MAX_IDLE_MIN) return `休眠空闲时间必须是 1-${MAX_IDLE_MIN} 之间的整数（分钟）`
   }
+  const checks = mergeChecksOfForm(f.mergeChecks)
+  if (!checks.ok) return checks.error
   void f.modelProfile // 存在性在保存时由 main 校验（可能刚被删）
   for (const [k, v] of Object.entries(f.extra)) {
     if (v.length > EXTRA_PROMPT_MAX) return `附加提示词（${k}）超过 ${EXTRA_PROMPT_MAX} 字符`
@@ -160,8 +150,8 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
 export function settingsPatchOf(
   cfg: ProjectConfig,
   f: ProjectSettingsForm
-): { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null } | undefined {
-  const patch: { name?: string; goal?: string; releaseBranch?: string | null; icon?: ProjectIcon | null; themeColor?: string | null; worktreeSetup?: { command: string; timeoutSec?: number } | null; extraPrompts?: ExtraPrompts | null; autoHibernate?: AutoHibernate | null; modelProfile?: string | null } = {}
+): ProjectSettingsPatch | undefined {
+  const patch: ProjectSettingsPatch = {}
   if (f.name.trim() !== cfg.name) patch.name = f.name.trim()
   if (f.goal !== cfg.goal) patch.goal = f.goal
   if (JSON.stringify(f.icon ?? null) !== JSON.stringify(cfg.icon ?? null)) patch.icon = f.icon ?? null
@@ -175,6 +165,8 @@ export function settingsPatchOf(
   } else if (before?.command !== command || before?.timeoutSec !== timeout) {
     patch.worktreeSetup = { command, ...(timeout === undefined ? {} : { timeoutSec: timeout }) }
   }
+  const checks = mergeChecksOfForm(f.mergeChecks)
+  if (checks.ok && !sameMergeChecks(checks.value, cfg.mergeChecks)) patch.mergeChecks = checks.value ?? null
   const nextExtra = normalizeExtraPrompts(f.extra)
   if (JSON.stringify(sortKeys(nextExtra)) !== JSON.stringify(sortKeys(cfg.extraPrompts))) patch.extraPrompts = nextExtra ?? null
   const idleMin = f.hibernateIdleMin.trim() === '' ? undefined : Number(f.hibernateIdleMin)

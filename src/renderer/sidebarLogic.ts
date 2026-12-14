@@ -58,3 +58,18 @@ export function projectSwitchHintKeys(numbers: ReadonlyMap<string, number>, curr
 export function projectSwitchTitle(isMac: boolean): string {
   return isMac ? '切换项目（⌃1~9 切换已启动的项目）' : '切换项目'
 }
+
+/**
+ * 左栏底部工具栏的溢出计算（TK-465）：一行里依次放 count 个图标按钮、（放不下时的）「⋯」按钮与固定在行尾的主按钮。
+ * 全部放得下就都显示（不出现「⋯」）；放不下时留出「⋯」的位置，从后往前收起按钮，返回能显示的图标按钮个数（可为 0）。
+ * 宽度单位都是 px；gap 是相邻元素的间距。
+ */
+export function visibleToolbarCount(opts: { container: number; count: number; item: number; gap: number; fixed: number; more: number }): number {
+  const { container, count, item, gap, fixed, more } = opts
+  if (count <= 0) return 0
+  // n 个图标按钮 + 行尾主按钮（n + 1 个元素，n 个间距）
+  const widthOf = (n: number, withMore: boolean): number => n * item + (withMore ? more : 0) + fixed + (n + (withMore ? 1 : 0)) * gap
+  if (widthOf(count, false) <= container) return count
+  for (let n = count - 1; n > 0; n--) if (widthOf(n, true) <= container) return n
+  return 0
+}

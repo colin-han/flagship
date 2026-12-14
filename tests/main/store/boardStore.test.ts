@@ -169,6 +169,13 @@ describe('discussions', () => {
     expect((await events.list()).at(-1)).toMatchObject({ kind: 'discussion_created', ref: 'D-1' })
   })
 
+  it('app 自己建的讨论（flagship / flagship-app）不把 app 加进订阅者（TK-412）', async () => {
+    const byEvent = await board.createDiscussion({ title: '阶段完成', body: 'p', needsUser: true, createdBy: 'flagship' })
+    const byApp = await board.createDiscussion({ title: 'requirement', body: 'p', needsUser: false, createdBy: 'flagship-app' })
+    expect(byEvent.subscribers).toEqual([])
+    expect(byApp.subscribers).toEqual([])
+  })
+
   it('reply appends record and keeps earlier records; status applies', async () => {
     await board.createDiscussion({ title: 'q', body: 'p', needsUser: false, createdBy: 'a' })
     await board.replyDiscussion('D-1', 'alice', '第一条')
@@ -178,6 +185,25 @@ describe('discussions', () => {
     expect((await board.getDiscussion('D-1')).body).toMatch(re)
     expect((await board.listDiscussions('settled')).map((x) => x.id)).toEqual(['D-1'])
     expect((await events.list()).map((e) => e.kind)).toContain('discussion_status')
+  })
+
+  it('提问评论（TK-407）：用户文字回复后讨论 needs-user → answered；agent 新提问取代旧提问时仍等待回答；agent 普通留言不取消待回答', async () => {
+    const form = (id: string): string => `请选：\n\n<!-- flagship-form ${JSON.stringify({ questions: [{ id, prompt: '选哪个？', type: 'single', options: ['甲', '乙'] }] })} -->`
+    await board.createDiscussion({ title: 'q', body: 'p', needsUser: false, createdBy: 'a' })
+    // agent 发提问评论：自动 needs-user，待回答 1 题
+    const asked = await board.replyDiscussion('D-1', 'architect', form('q1'))
+    expect(asked.status).toBe('needs-user')
+    expect(asked.pendingQuestions).toBe(1)
+    // agent 又补了一条普通留言：仍待回答
+    expect((await board.replyDiscussion('D-1', 'architect', '补充说明')).pendingQuestions).toBe(1)
+    // agent 新提问取代旧提问：待回答只算新的 1 题，状态保持 needs-user
+    const again = await board.replyDiscussion('D-1', 'architect', form('q2'))
+    expect(again.status).toBe('needs-user')
+    expect(again.pendingQuestions).toBe(1)
+    // 用户没填表单、直接文字回复：不再有待回答 → answered
+    const replied = await board.replyDiscussion('D-1', 'user', '我直接说：选甲', undefined, { answerIfNeedsUser: true })
+    expect(replied.status).toBe('answered')
+    expect((await board.getDiscussion('D-1')).pendingQuestions).toBe(0)
   })
 
   it('用户回复（answerIfNeedsUser）：needs-user → answered 并写事件；其他状态不变；显式状态优先；agent 回复不触发', async () => {
@@ -571,13 +597,52 @@ describe('任务挂起 blocked（TK-159）', () => {
     expect(t.body).toContain('挂起解除：TK-1 已合并')
   })
 
-  it('挂起关联讨论：定论后自动解除；未定论不解除', async () => {
+  it('挂起关联讨论：未定论不解除；定论后带 reason 的仍 blocked（只提示一次），人工 todo 解除', async () => {
     await board.createDiscussion({ title: '议题', body: 'q', needsUser: true, createdBy: 'architect' })
     await mkB('A')
     await board.updateTask('TK-1', 'architect', { status: 'blocked', waitFor: { discussions: ['D-1'], reason: '等用户拍板' } })
     expect(await status('TK-1')).toBe('blocked')
     await board.replyDiscussion('D-1', 'user', '选 A', 'answered')
     expect(await status('TK-1')).toBe('blocked')
+    await board.setDiscussionStatus('D-1', 'architect', 'settled')
+    expect(await status('TK-1')).toBe('blocked')
+    expect((await board.getTask('TK-1')).body.split('仍在等：等用户拍板').length - 1).toBe(1)
+    await board.updateTask('TK-1', 'architect', { status: 'todo' })
+    expect(await status('TK-1')).toBe('todo')
+    expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
+  })
+
+  it('closed 讨论：必须写原因；等它的任务不自动解除、追加备注并触发通知钩子（TK-469）', async () => {
+    await board.createDiscussion({ title: '议题', body: 'q', needsUser: true, createdBy: 'architect' })
+    await mkB('A')
+    await board.updateTask('TK-1', 'architect', { status: 'blocked', waitFor: { discussions: ['D-1'] } })
+    const closed: Array<{ id: string; reason: string; taskIds: string[] }> = []
+    board.onDiscussionClosed = (i) => Promise.resolve(void closed.push({ id: i.id, reason: i.reason, taskIds: i.taskIds }))
+    await expect(board.replyDiscussion('D-1', 'architect', '  ', 'closed')).rejects.toThrow('原因')
+    await expect(board.setDiscussionStatus('D-1', 'architect', 'closed')).rejects.toThrow('原因')
+    expect((await board.getDiscussion('D-1')).status).toBe('needs-user')
+    await board.replyDiscussion('D-1', 'architect', '方向已变，不再讨论', 'closed')
+    expect((await board.getDiscussion('D-1')).status).toBe('closed')
+    expect(closed).toEqual([{ id: 'D-1', reason: '方向已变，不再讨论', taskIds: ['TK-1'] }])
+    expect(await status('TK-1')).toBe('blocked')
+    expect((await board.getTask('TK-1')).body).toContain('D-1 已关闭（方向已变，不再讨论）')
+    // 已关闭的再次关闭不重复通知
+    await board.replyDiscussion('D-1', 'architect', '补充说明', 'closed')
+    expect(closed).toHaveLength(1)
+  })
+
+  it('closed 可重新打开；用户在已关闭的讨论里回复自动重新打开为 answered', async () => {
+    await board.createDiscussion({ title: '议题', body: 'q', needsUser: false, createdBy: 'architect' })
+    await board.replyDiscussion('D-1', 'architect', '作废', 'closed')
+    expect((await board.replyDiscussion('D-1', 'architect', '其实还要讨论', 'discussing')).status).toBe('discussing')
+    await board.replyDiscussion('D-1', 'architect', '再次作废', 'closed')
+    expect((await board.replyDiscussion('D-1', 'user', '我还有意见')).status).toBe('answered')
+  })
+
+  it('挂起关联讨论（无原因）：定论后自动解除', async () => {
+    await board.createDiscussion({ title: '议题', body: 'q', needsUser: true, createdBy: 'architect' })
+    await mkB('A')
+    await board.updateTask('TK-1', 'architect', { status: 'blocked', waitFor: { discussions: ['D-1'] } })
     await board.setDiscussionStatus('D-1', 'architect', 'settled')
     expect(await status('TK-1')).toBe('todo')
     expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
@@ -610,6 +675,21 @@ describe('任务挂起 blocked（TK-159）', () => {
     await board.updateTask('TK-1', 'pm', { status: 'todo' })
     expect(await status('TK-1')).toBe('todo')
     expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
+  })
+
+  it('带 reason 的挂起：依赖合并后仍 blocked，只追加一次说明；人工 todo 解除', async () => {
+    await mkB('A')
+    await mkB('B', ['TK-1'])
+    await board.updateTask('TK-2', 'pm', { status: 'blocked', waitFor: { reason: '等用户拍板' } })
+    await claim('TK-1', 'w9', 'task/TK-1-a')
+    await board.updateTask('TK-1', 'w9', { status: 'review' })
+    await board.updateTask('TK-1', 'rv', { status: 'merged' })
+    expect(await status('TK-2')).toBe('blocked')
+    await board.reconcileBlocked()
+    const body = (await board.getTask('TK-2')).body
+    expect(body.split('仍在等：等用户拍板').length - 1).toBe(1)
+    await board.updateTask('TK-2', 'pm', { status: 'todo' })
+    expect(await status('TK-2')).toBe('todo')
   })
 
   it('进行中的任务挂起：清空负责人、保留分支；解除后回 todo，再次派单确认时沿用原分支', async () => {

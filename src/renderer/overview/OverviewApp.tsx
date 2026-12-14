@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { backgroundSummary, formatWait, phaseFill, roadmapSummary, sortOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
-import { PHASE_STATUS_LABEL } from '@shared/phases'
+import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
+import { PHASE_STATUS_LABEL } from '@flagship/board-core'
 import type { MonitorView } from '@shared/monitor'
-import { quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
+import { QUOTA_HOW_TO, quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
 import type { ProjectConfig } from '@shared/types'
 import { useNow } from '../useNow'
 import { stalledForMs } from '../attention'
 import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
+import { TitleBar } from '../components/TitleBar'
+import { useAppStatusFeeds } from '../useAppStatusFeeds'
 import { assignMasonryColumns, masonryColumnCount } from './masonryLogic'
 
 const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '已关闭' }
@@ -17,12 +19,30 @@ const PENDING_SHOWN = 5
 
 const since = (iso: string, now: number): string => formatWait(now - Date.parse(iso))
 
+/** 「已关闭」分组的展开状态（TK-437）：默认折叠，记住用户的选择；存储不可用时仅本次运行有效。 */
+const CLOSED_GROUP_KEY = 'flagship.overview.closedExpanded'
+function loadClosedExpanded(): boolean {
+  try {
+    return localStorage.getItem(CLOSED_GROUP_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+function saveClosedExpanded(expanded: boolean): void {
+  try {
+    localStorage.setItem(CLOSED_GROUP_KEY, expanded ? '1' : '0')
+  } catch {
+    // 存储不可用时仅本次运行有效
+  }
+}
+
 /**
  * 跨项目总览（TK-211）独立窗口（TK-252，hash #overview）：按项目分块显示等你回答、异常、执行中与待派单，
  * 点击条目在对应项目的主窗口打开详情（项目没有窗口就新开一个），总览窗口保持打开。
  * 数据由主进程汇总；状态变化时主进程推送 overviewChanged，这里再取快照（不轮询）。
  */
 export function OverviewApp(): React.JSX.Element {
+  useAppStatusFeeds()
   const [projects, setProjects] = useState<readonly ProjectConfig[]>([])
   const [jumpError, setJumpError] = useState<string | null>(null)
   const jump = useCallback((slug: string, ref: string): void => {
@@ -78,7 +98,14 @@ export function OverviewApp(): React.JSX.Element {
       .finally(() => setBusySlug(null))
   }, [])
 
-  const list = snapshot ? sortOverview(snapshot.projects) : []
+  const { open: list, closed } = snapshot ? splitOverview(snapshot.projects) : { open: [], closed: [] }
+  const [closedExpanded, setClosedExpanded] = useState(loadClosedExpanded)
+  const toggleClosed = useCallback((): void => {
+    setClosedExpanded((v) => {
+      saveClosedExpanded(!v)
+      return !v
+    })
+  }, [])
   const cards = new Map(
     list.map((p) => [
       p.slug,
@@ -87,20 +114,50 @@ export function OverviewApp(): React.JSX.Element {
   )
   const background = list.filter((p) => p.state === 'background')
   return (
-    <div className="overview" data-testid="overview">
-      {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
-      <NetworkConfirmDialog />
-      <div className="overview-head">
-        <h2>跨项目总览</h2>
+    <div className="overview-shell">
+      <TitleBar title="总览" />
+      <div className="overview" data-testid="overview">
+        {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
+        <NetworkConfirmDialog />
+        <div className="overview-head">
+          <h2>跨项目总览</h2>
+        </div>
+        {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
+        {error ? <div className="form-error">加载总览失败：{error}</div> : null}
+        {jumpError ? <div className="form-error">操作失败：{jumpError}</div> : null}
+        {background.length > 0 ? <BackgroundBanner projects={background} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
+        {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
+        {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
+        <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
+        {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} /> : null}
       </div>
-      {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
-      {error ? <div className="form-error">加载总览失败：{error}</div> : null}
-      {jumpError ? <div className="form-error">操作失败：{jumpError}</div> : null}
-      {background.length > 0 ? <BackgroundBanner projects={background} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
-      {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
-      {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
-      <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
     </div>
+  )
+}
+
+/**
+ * 已关闭的项目（TK-437）：列表末尾的折叠分组，展开后每个项目只显示图标与项目名一行，点击打开项目；不显示任何详情。
+ */
+function ClosedGroup({ projects, configs, expanded, onToggle, onOpen }: { projects: readonly OverviewProject[]; configs: readonly ProjectConfig[]; expanded: boolean; onToggle(): void; onOpen(slug: string): void }): React.JSX.Element {
+  return (
+    <section className="overview-closed" data-testid="overview-closed">
+      <button type="button" className="overview-closed-title" aria-expanded={expanded} onClick={onToggle} data-testid="overview-closed-toggle">
+        <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> 已关闭 <span className="count">{projects.length}</span>
+      </button>
+      {expanded ? (
+        <div className="overview-closed-list">
+          {projects.map((p) => {
+            const config = configs.find((c) => c.slug === p.slug)
+            return (
+              <button key={p.slug} type="button" className="overview-closed-row" onClick={() => onOpen(p.slug)} data-testid={`overview-closed-${p.slug}`} title={`打开 ${p.name}`}>
+                {config ? <ProjectIconView project={config} size={20} /> : null}
+                <span className="overview-closed-name">{p.name}</span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+    </section>
   )
 }
 
@@ -345,9 +402,16 @@ function QuotaBar({ quota, now }: { quota: QuotaUsage; now: number }): React.JSX
           <QuotaMeter label="每周" w={quota.weekly} now={now} testid="quota-weekly" />
         </>
       ) : (
-        <span className={`overview-quota-fallback${quota.limited ? ' limited' : ''}`} data-testid="quota-fallback">
-          {quotaFallbackText(quota, now)}
-        </span>
+        <>
+          <span className={`overview-quota-fallback${quota.limited ? ' limited' : ''}`} data-testid="quota-fallback">
+            {quotaFallbackText(quota, now)}
+          </span>
+          {!quota.limited ? (
+            <span className="overview-quota-how" data-testid="quota-how" title={QUOTA_HOW_TO}>
+              如何接入？{QUOTA_HOW_TO}
+            </span>
+          ) : null}
+        </>
       )}
     </div>
   )

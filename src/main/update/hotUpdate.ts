@@ -60,10 +60,10 @@ export function versionOf(packageJson: string): string | undefined {
   }
 }
 
-/** 改动文件所在区域的简写：src/<子目录> 或顶层路径，用于"含 src/main 改动"。 */
+/** 改动文件所在区域的简写：src/<子目录>、packages/<包>（workspace 包，D-108）或顶层路径，用于"含 src/main 改动"。 */
 function areaOf(file: string): string {
   const parts = file.split('/')
-  return parts[0] === 'src' && parts.length > 2 ? `${parts[0]}/${parts[1]}` : (parts[0] ?? file)
+  return (parts[0] === 'src' || parts[0] === 'packages') && parts.length > 2 ? `${parts[0]}/${parts[1]}` : (parts[0] ?? file)
 }
 
 /**

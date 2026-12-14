@@ -128,14 +128,17 @@ test('还有项目窗口时关闭总览只关它自己；「彻底关闭」停�
   await answerDialogs(0) // 有忙碌 agent 时的确认：停止
   await overview.locator('[data-testid="overview-card-stop-kappa"]').click()
   await expect(overview.locator('[data-testid="overview-background"]')).toHaveCount(0, { timeout: 30_000 })
-  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('已关闭')
+  // TK-437：已关闭的项目不再渲染详情块，收进末尾的「已关闭」分组（默认折叠）
+  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toHaveCount(0)
+  await expect(overview.locator('[data-testid="overview-closed-toggle"]')).toContainText('已关闭')
   await overview.screenshot({ path: screenshotPath('62-overview-background-stopped') })
 })
 
-test('点击已关闭项目的标题：从总览新开窗口打开该项目（TK-311）', async () => {
-  await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('已关闭')
+test('点击「已关闭」分组里的项目：从总览新开窗口打开该项目（TK-311 / TK-437）', async () => {
+  const toggle = overview.locator('[data-testid="overview-closed-toggle"]')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
   const opened = app.electronApp.waitForEvent('window')
-  await overview.locator('[data-testid="overview-project-kappa"] [data-testid="overview-project-title"]').click()
+  await overview.locator('[data-testid="overview-closed-kappa"]').click()
   const main = await opened
   await expect(main.locator('[data-testid="project-switch"]')).toContainText('Kappa', { timeout: 30_000 })
   await main.screenshot({ path: screenshotPath('63-overview-title-closed-opened') })

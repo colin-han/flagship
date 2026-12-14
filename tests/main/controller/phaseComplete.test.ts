@@ -47,6 +47,7 @@ describe('阶段完成检测（TK-182）', () => {
     expect(ds).toHaveLength(1)
     expect(ds[0].title).toContain('P-1 已完成')
     expect(ds[0].status).toBe('needs-user')
+    expect(ds[0].quick).toBe(true) // app 发起的确认讨论一律是「确认」类（D-98）
     expect(ds[0].subscribers).toContain('p-architect')
     expect((await board.getPhase('P-1')).completionNotifiedAt).toBeDefined()
     await svc.checkPhases()
@@ -62,6 +63,24 @@ describe('阶段完成检测（TK-182）', () => {
     await mkT('未收尾', 'P-1')
     await svc.checkPhases()
     expect(await board.listDiscussions()).toEqual([])
+  })
+})
+
+describe('压力段门槛（D-89 / TK-438）', () => {
+  it('阶段任务都收尾但压力段未清零（待跑 / 修复中）：不判定完成；清零后照常通知', async () => {
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active', autoAdvance: true })
+    await mkT('A', 'P-1')
+    await finish('TK-1')
+    await board.updateTask('TK-1', 'app', { stressPending: { at: '2026-12-01T00:00:00Z' } })
+    await svc.checkPhases()
+    expect(injected).toEqual([])
+    await board.updateTask('TK-1', 'app', { stressPending: null })
+    const fix = await board.createTask({ title: '修复压力段', body: 'b', priority: 'P0', createdBy: 'app', stressCheck: true, stressFix: { run: 1, failedTests: ['x'] } })
+    await svc.checkPhases()
+    expect(injected).toEqual([])
+    await finish(fix.id)
+    await svc.checkPhases()
+    expect(injected.map((x) => x.key)).toEqual(['phase-auto:P-1'])
   })
 })
 

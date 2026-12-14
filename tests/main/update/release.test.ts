@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReleaseState } from '../../../src/shared/ipc'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { countUnreleased, listUnreleased, parseDevelopSync, parsePush, parseReleaseMarkers, Releaser, type ReleaserDeps } from '../../../src/main/update/release'
@@ -133,6 +133,17 @@ describe('Releaser', () => {
     expect(r.state.phase).toBe('available')
   })
 
+  it('压力段未清零（TK-438）：不弹确认框、不运行脚本，直接失败并给出原因，进入 failed 并保留（TK-501）', async () => {
+    let ran = false
+    const { r, confirms } = make({ blocker: () => Promise.resolve('压力段未清零：待跑 TK-1'), spawn: () => ((ran = true), fakeSpawn(0)('', [], { cwd: '', env: {}, stdout: 0 })) })
+    await r.refresh()
+    const out = await r.release('patch')
+    expect(out).toEqual({ status: 'failed', error: '压力段未清零：待跑 TK-1：待跑的压力段跑完、修复任务合并后再发布' })
+    expect(confirms).toEqual([])
+    expect(ran).toBe(false)
+    expect(r.state).toMatchObject({ phase: 'failed', error: '压力段未清零：待跑 TK-1：待跑的压力段跑完、修复任务合并后再发布' })
+  })
+
   it('脚本失败：状态 failed（带日志路径与原因），可重试；onReleased 不触发', async () => {
     let code = 1
     const { r, released } = make({ spawn: (c, a, o) => fakeSpawn(code)(c, a, o) })
@@ -253,5 +264,60 @@ describe('推送结果 (TK-86)', () => {
     const { r } = make({ spawn: scripted('FLAGSHIP_RELEASED=0.2.0\nFLAGSHIP_PUSH=pushed\n', 0) })
     await r.refresh()
     expect(await r.release('patch')).toMatchObject({ status: 'done', push: { status: 'pushed' } })
+  })
+})
+
+describe('失败提示保留到用户关闭 (TK-501)', () => {
+  it('发布脚本失败后多次 refresh()：状态仍是 failed；dismiss() 后回到 available', async () => {
+    const { r } = make({ spawn: fakeSpawn(1) })
+    await r.refresh()
+    await r.release('patch')
+    expect(r.state.phase).toBe('failed')
+    await r.refresh()
+    await r.refresh()
+    expect(r.state.phase).toBe('failed')
+    await r.dismiss()
+    expect(r.state).toMatchObject({ phase: 'available', ahead: 4 })
+  })
+
+  it('failed 时重试仍可再次发布', async () => {
+    const { r } = make({ spawn: fakeSpawn(1) })
+    await r.refresh()
+    await r.release('patch')
+    await r.refresh()
+    expect(await r.release('minor')).toMatchObject({ status: 'failed' })
+    expect(r.state.phase).toBe('failed')
+  })
+
+  it('前置检查被拦（blocker 返回原因）：进入 failed，error 含原因，refresh 不覆盖，且不弹确认框', async () => {
+    const { r, confirms } = make({ blocker: () => Promise.resolve('压力段未清零（2 项）') })
+    await r.refresh()
+    const out = await r.release('patch')
+    expect(out).toMatchObject({ status: 'failed', error: expect.stringContaining('压力段未清零') })
+    expect(r.state).toMatchObject({ phase: 'failed', error: expect.stringContaining('压力段未清零') })
+    await r.refresh()
+    expect(r.state.phase).toBe('failed')
+    expect(confirms).toEqual([])
+  })
+
+  it('找不到项目：进入 failed', async () => {
+    const { r } = make({ getProject: vi.fn().mockResolvedValueOnce(project).mockResolvedValue(undefined) })
+    await r.refresh()
+    expect(await r.release('patch')).toMatchObject({ status: 'failed' })
+    expect(r.state).toMatchObject({ phase: 'failed', error: expect.stringContaining('找不到') })
+  })
+
+  it('确认框取消：状态不变，不进入 failed', async () => {
+    const { r } = make({ confirm: () => Promise.resolve(false) })
+    await r.refresh()
+    expect(await r.release('patch')).toEqual({ status: 'cancelled' })
+    expect(r.state).toMatchObject({ phase: 'available', ahead: 4 })
+  })
+
+  it('确认框抛错：进入 failed 并抛出', async () => {
+    const { r } = make({ confirm: () => Promise.reject(new Error('对话框炸了')) })
+    await r.refresh()
+    await expect(r.release('patch')).rejects.toThrow('对话框炸了')
+    expect(r.state).toMatchObject({ phase: 'failed', error: expect.stringContaining('对话框炸了') })
   })
 })

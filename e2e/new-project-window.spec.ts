@@ -27,7 +27,7 @@ test('创建项目 Iota', async () => {
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Iota')
 })
 
-test('已打开项目的窗口点「＋ 新项目」：新开窗口直接进入新建项目表单，原窗口不变', async () => {
+test('已打开项目的窗口点「＋ 新项目」：新开窗口直接进入新建项目（建项目助手），原窗口不变', async () => {
   const main = app.window
   const before = app.electronApp.windows().length
   const opened = app.electronApp.waitForEvent('window')
@@ -36,7 +36,8 @@ test('已打开项目的窗口点「＋ 新项目」：新开窗口直接进入�
   await newWin.waitForLoadState('domcontentloaded')
   expect(app.electronApp.windows().length).toBe(before + 1)
   // 渲染端打开表单后会清掉 #new-project（applyStartupIntent），所以以表单可见为准
-  await expect(newWin.locator('input[placeholder="例如 Flagship"]')).toBeVisible({ timeout: 30_000 })
+  // 「＋ 新项目」默认进入建项目助手（TK-472）
+  await expect(newWin.getByTestId('setup-assistant')).toBeVisible({ timeout: 30_000 })
   await newWin.screenshot({ path: screenshotPath('60-new-project-window') })
   // 原窗口仍是 Iota 项目，没有被表单替换
   await expect(main.locator('[data-testid="project-switch"]')).toContainText('Iota')

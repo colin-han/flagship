@@ -2,14 +2,16 @@ import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
-import { isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
+import { canGoBack, canGoForward, detailNavDirection, isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
 import { isRoadmapRef, ROADMAP_REF } from './components/labels'
+import { layoutShortcut } from './layoutLogic'
 import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
 
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
 /**
  * 全局快捷键（TK-154），挂在 App 上、每个窗口各自响应：
+ * ⌘J / ⌘K / ⇧F12 收放左栏 / 右栏 / 两边（TK-405）；
  * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开讨论 / 任务并聚焦输入框、⌥⌘1~9 打开 Monitor / scheduler 详情、⌃1~9 切换到第 n 个已启动的项目（TK-180）；
  * 同时检测修饰键按住，驱动 {@link useStore} 的 heldMods（快捷键提示）。
  * 捕获阶段处理，终端（xterm）与输入框都不会先吃掉这些组合键。成本面板 ⌘⇧C 在应用菜单里注册（见 appMenu.ts）。
@@ -33,6 +35,14 @@ export function useGlobalShortcuts(): void {
         if (slug !== undefined && slug !== state.currentSlug) void state.switchProject(slug)
         return
       }
+      const layout = layoutShortcut(e, mac)
+      if (layout !== null) {
+        // ⌘J / ⌘K / ⇧F12（TK-405）：收放左栏 / 右栏 / 两边；输入框与终端聚焦时也生效，不输入字符、不发给 claude
+        e.preventDefault()
+        e.stopPropagation()
+        useStore.getState().togglePanels(layout)
+        return
+      }
       const pane = splitFocusDirection(e, mac)
       if (pane !== null) {
         // ⌥⌘← / ⌥⌘→（TK-341）：分屏（详情面板钉住且已打开）时在两栏之间切换焦点；否则不处理
@@ -41,6 +51,17 @@ export function useGlobalShortcuts(): void {
         e.preventDefault()
         e.stopPropagation()
         st.focusPane(pane)
+        return
+      }
+      const nav = detailNavDirection(e, mac)
+      if (nav !== null) {
+        // ⌘← / ⌘→（TK-459）：详情面板后退 / 前进；输入框里保持系统默认（detailNavDirection 已排除），走不动时不吞按键
+        const st = useStore.getState()
+        if (st.currentSlug === null || st.detailRef === null) return
+        if (!(nav === 'back' ? canGoBack(st.detailNav) : canGoForward(st.detailNav))) return
+        e.preventDefault()
+        e.stopPropagation()
+        st.detailGo(nav)
         return
       }
       if (isRoadmapKey(e, mac)) {

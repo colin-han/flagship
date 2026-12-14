@@ -52,7 +52,7 @@ export function isQuestionAnswered(q, a) {
   return a.picked.length > 0 || (q.allowOther !== false && a.text.trim() !== '')
 }
 
-export const isFormComplete = (questions, answers) => questions.every((q) => isQuestionAnswered(q, answers[q.id]))
+export const isFormComplete = (questions, answers) => questions.every((q) => q.optional === true || isQuestionAnswered(q, answers[q.id]))
 
 /** 单选替换、多选增减。 */
 export function togglePick(q, a, index) {

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CostService, defaultSessionCwds } from '../../../src/main/cost/costService'
 import { encodeProjectDir } from '../../../src/main/session/contextUsage'
-import type { ModelPrice } from '../../../src/shared/cost'
+import { SETUP_ASSISTANT_ROLE, UNATTRIBUTED_SLUG, type ModelPrice } from '../../../src/shared/cost'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { waitFor } from '../../helpers/waitFor'
 
@@ -27,6 +27,9 @@ const cfg: ProjectConfig = {
     { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'e' }
   ]
 }
+
+// 固定时钟：分钟库按 30 天保留期裁剪，必须注入而不能用真实 Date.now，否则测试数据会随运行日期过期（TK-506）
+const NOW = Date.parse('2026-11-14T12:00:00Z')
 
 const line = (id: string, min: number): string =>
   JSON.stringify({
@@ -54,6 +57,7 @@ describe('CostService', () => {
       tasks: async () => [],
       claudeProjectsDir: claude,
       sessionCwds: () => ['/repo/p-worktrees/worker-1'],
+      now: () => NOW,
       ...over
     })
     return { svc, tdir: join(claude, encodeProjectDir('/repo/p-worktrees/worker-1')) }
@@ -81,7 +85,8 @@ describe('CostService', () => {
       events: async () => [],
       tasks: async () => [],
       claudeProjectsDir: claude,
-      sessionCwds: (c) => defaultSessionCwds(c)
+      sessionCwds: (c) => defaultSessionCwds(c),
+      now: () => NOW
     })
     expect((await svc.summary({ range: {} })).totals.messages).toBe(0) // 先用旧配置建好索引
     current = { ...cfg, sessions: [...cfg.sessions, { role: 'worker-glm', model: 'glm-5.3-flash[1m]', cwd: 'worktree', modelProvider: 'glm' }] }
@@ -90,6 +95,92 @@ describe('CostService', () => {
     const s = await svc.summary({ range: {} })
     expect(s.totals.messages).toBe(1)
     expect(s.projects[0].agents.map((a) => a.session)).toContain('p-worker-glm')
+  })
+
+  describe('建项目助手会话的成本归属（TK-475）', () => {
+    const setupName = 'flagship-setup-abc-1'
+    const repo = '/repo/p'
+    const mkSvc = (listed: () => ProjectConfig[], activeSlugs?: () => ReadonlySet<string>): { svc: CostService; dir: string } => {
+      const claude = join(root, 'claude')
+      const svc = new CostService({
+        dataDir: join(root, 'data'),
+        projectDir: (s) => join(root, 'data', 'projects', s),
+        listProjects: async () => listed(),
+        sessionName: (s, r) => `${s}-${r}`,
+        events: async () => [],
+        tasks: async () => [],
+        claudeProjectsDir: claude,
+        sessionCwds: () => ['/repo/p-worktrees/worker-1'],
+        now: () => NOW,
+        ...(activeSlugs ? { activeSlugs } : {})
+      })
+      return { svc, dir: join(claude, encodeProjectDir(repo)) }
+    }
+    const writeTranscript = async (dir: string): Promise<void> => {
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'setup1.jsonl'), [JSON.stringify({ type: 'agent-name', agentName: setupName, sessionId: 'setup1' }), line('s-1', 0), line('s-2', 1)].join('\n') + '\n')
+    }
+
+    it('没建成项目：费用计入「未归属」行，只在「全部项目」视图里出现', async () => {
+      const { svc, dir } = mkSvc(() => [cfg])
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: repo })
+      await writeTranscript(dir)
+      const all = await svc.summary({ range: {} })
+      const row = all.projects.find((p) => p.slug === UNATTRIBUTED_SLUG)
+      expect(row).toMatchObject({ name: '未归属' })
+      expect(row?.totals.messages).toBe(2)
+      expect(row?.agents[0]).toMatchObject({ role: SETUP_ASSISTANT_ROLE, session: setupName })
+      expect(all.totals.costUsd).toBeCloseTo(20, 6)
+      // 选了具体项目：不显示「未归属」
+      expect((await svc.summary({ range: {}, projects: ['p'] })).projects.map((p) => p.slug)).toEqual(['p'])
+    })
+
+    it('建成了项目：记进新项目的助手会话计入该项目（标「建项目助手」），不再计入「未归属」，不重复统计', async () => {
+      let current: ProjectConfig = cfg
+      const { svc, dir } = mkSvc(() => [current])
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: repo })
+      await writeTranscript(dir)
+      expect((await svc.summary({ range: {} })).projects.map((p) => p.slug)).toContain(UNATTRIBUTED_SLUG) // 创建前先算未归属
+      current = { ...cfg, setupAssistantSession: setupName } // 创建项目：把助手会话名记进新项目
+      const s = await svc.summary({ range: {} })
+      expect(s.projects.map((p) => p.slug)).toEqual(['p'])
+      expect(s.projects[0].agents.map((a) => a.role)).toContain(SETUP_ASSISTANT_ROLE)
+      expect(s.projects[0].totals.messages).toBe(2)
+      expect(s.totals.messages).toBe(2) // 总数里只有一份
+    })
+
+    it('助手中途换过仓库（TK-481）：两个仓库目录里的会话费用都统计（未归属与建成项目后都一样）', async () => {
+      let current: ProjectConfig = cfg
+      const { svc, dir } = mkSvc(() => [current])
+      const newRepo = '/repo/other-repo'
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: repo })
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: repo }) // 重复登记不产生多条
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: newRepo })
+      await writeTranscript(dir) // 换仓库前：旧仓库目录里 2 条
+      const newDir = join(root, 'claude', encodeProjectDir(newRepo))
+      await mkdir(newDir, { recursive: true })
+      await writeFile(join(newDir, 'setup2.jsonl'), [JSON.stringify({ type: 'agent-name', agentName: setupName, sessionId: 'setup2' }), line('s-3', 2)].join('\n') + '\n')
+      const un = await svc.summary({ range: {} })
+      expect(un.projects.find((p) => p.slug === UNATTRIBUTED_SLUG)?.totals.messages).toBe(3)
+      // 建成项目（仓库是换后的新仓库）：旧仓库里换仓库前的费用也计入该项目
+      current = { ...cfg, repoPath: newRepo, setupAssistantSession: setupName }
+      const built = await svc.summary({ range: {} })
+      expect(built.projects.map((p) => p.slug)).toEqual(['p'])
+      expect(built.projects[0].totals.messages).toBe(3)
+    })
+
+    it('「未归属」不受常驻扫描的 activeSlugs 限制（它不属于任何项目）', async () => {
+      const { svc, dir } = mkSvc(() => [cfg], () => new Set())
+      await svc.registerSetupSession({ sessionName: setupName, repoPath: repo })
+      await writeTranscript(dir)
+      expect(await svc.refresh()).toBe(true)
+      expect((await svc.summary({ range: {} })).projects.find((p) => p.slug === UNATTRIBUTED_SLUG)?.totals.messages).toBe(2)
+    })
+
+    it('没有登记过助手会话：汇总里没有「未归属」行', async () => {
+      const { svc } = mkSvc(() => [cfg])
+      expect((await svc.summary({ range: {} })).projects.map((p) => p.slug)).toEqual(['p'])
+    })
   })
 
   it('sessions.json 的历史 sessionId 可补认没有 agent-name 的 transcript', async () => {

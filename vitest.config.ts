@@ -18,6 +18,9 @@ const REAL_PROCESS_FILES = [
   'tests/scripts/signMac.test.ts',
   // 每日同步远端脚本（D-3 / TK-15）
   'tests/scripts/syncRemote.test.ts',
+  // 敏感信息扫描命令行（公开仓库防护）
+  'tests/scripts/sensitiveScanCli.test.ts',
+  'tests/scripts/resourceCheckCli.test.ts',
   // 手机远程端到端：本地假中继（真实 HTTP 往返，TK-267）
   'tests/main/remote/remoteRelay.test.ts',
   // 中继部署脚本（TK-265）
@@ -35,7 +38,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           environment: 'node',
-          include: ['tests/**/*.test.ts'],
+          include: ['tests/**/*.test.ts', 'packages/*/tests/**/*.test.ts'],
           exclude: REAL_PROCESS_FILES,
           // 限制并发 worker：多个会话同时跑测试时，默认的"每核一个 worker"会让机器严重超载（TK-15）。
           maxWorkers: 4,
