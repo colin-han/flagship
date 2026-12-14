@@ -26,9 +26,15 @@ export function userCommentMessage(id: string, c: Pick<TaskComment, 'n' | 'body'
   return `[flagship-event] 用户在 ${id} 留言（#${c.n}）：${c.body}\n（请处理并用 task_comment(id="${id}", body="…", replyTo=${c.n}) 回复，说明做了什么或为什么不做；提交 merge_request 前必须逐条回复）`
 }
 
+/** 注入给 architect 的未分配任务留言通知（TK-508）：任务没有负责人，由 architect 先处理。 */
+export function unassignedCommentMessage(id: string, status: TaskStatus, c: Pick<TaskComment, 'n' | 'body'>): string {
+  return `[flagship-event] 用户在未分配任务 ${id}（${status}）上留言（#${c.n}）：${c.body}\n（这个任务还没有负责人，请你处理：先 task_get 读全文，用 task_comment(id="${id}", body="…", replyTo=${c.n}) 回复用户；需要改范围就 task_update 改正文 / 优先级 / 级别，对执行者有要求就写进 note。不回复的话，之后执行者 merge_request 会因为有未回复的留言被拒）`
+}
+
 /** 认领时的提示：有几条未处理留言。 */
-export function claimCommentHint(id: string, comments: readonly TaskComment[] | undefined): string {
-  const n = unhandledUserComments(comments).length
+export function claimCommentHint(id: string, comments: readonly TaskComment[] | undefined, deliveredElsewhere: ReadonlySet<string> = new Set()): string {
+  // 已经送达 architect 的留言（TK-508）由 architect 回复，认领时不再提示
+  const n = unhandledUserComments(comments).filter((c) => !deliveredElsewhere.has(c.delivery ?? '')).length
   return n === 0 ? '' : `\n注意：${id} 有 ${n} 条未处理的用户留言，请先 task_get 阅读，开工时按留言调整，并用 task_comment(replyTo=序号) 逐条回复（提交合并前必须全部回复）。`
 }
 
