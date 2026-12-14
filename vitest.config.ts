@@ -16,6 +16,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/update/installScripts.test.ts',
   'tests/main/project/preflight.test.ts',
   'tests/scripts/signMac.test.ts',
+  // 每日同步远端脚本（D-3 / TK-15）
+  'tests/scripts/syncRemote.test.ts',
   // 敏感信息扫描命令行（公开仓库防护）
   'tests/scripts/sensitiveScanCli.test.ts',
   'tests/scripts/resourceCheckCli.test.ts',
