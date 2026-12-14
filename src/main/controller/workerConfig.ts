@@ -1,4 +1,5 @@
 import { rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 
 import { IPC_PUSH } from '../../shared/ipc'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
@@ -17,6 +18,11 @@ import { isWorker } from '../../shared/roles'
 import { autoDisplayName, internalRoleOf, nextWorkerIdOf, validateDisplayName, workerRef } from '../../shared/workerIdentity'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import { isKnownProfile, resolveProfile } from '../session/modelProvider'
+import { normalizeArtifactDir } from '../../shared/artifacts'
+import { diffProjectSettings, parseProjectSettings, serializeProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
+import { readFromRepo, saveToRepo } from '../project/settingsFile'
+import { realArtifactGitDeps, type ArtifactGitDeps } from '../artifacts/artifactGit'
+import type { RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult } from '../../shared/ipc/project'
 
 /** 槽位引用的 modelProvider 是否存在（内置 + 自定义；读不了视为不存在）。 */
 const modelProviderExists = (name: string): boolean => {
@@ -37,7 +43,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** WorkerConfigService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type WorkerConfigServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'quota' | 'requireBound' | 'settingsOps' | 'setup' | 'smartNetwork' | 'store'>
+export type WorkerConfigServiceHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'quota' | 'requireBound' | 'settingsOps' | 'setup' | 'smartNetwork' | 'store'>
 
 /** 临时禁用 / 启用的入参（TK-215）。 */
 export interface DisableInput {
@@ -269,54 +275,63 @@ export class WorkerConfigService {
     ctx: ProjectContext,
     patch: ProjectSettingsPatch
   ): Promise<ProjectConfig> {
+    return this.serialConfig(ctx, () => this.applyProjectPatchLocked(ctx, patch))
+  }
+
+  /** 项目设置 patch 的实际应用（调用方须已持有配置串行权）：校验 + 落盘 + 生效 + 时间线。 */
+  private async applyProjectPatchLocked(ctx: ProjectContext, patch: ProjectSettingsPatch): Promise<ProjectConfig> {
     const prevProfile = ctx.cfg.modelProfile
-    return this.serialConfig(ctx, async () => {
-      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
-        const next: ProjectConfig = { ...cfg }
-        if (patch.name !== undefined) next.name = patch.name
-        if (patch.goal !== undefined) next.goal = patch.goal
-        if (patch.icon === null) delete next.icon
-        else if (patch.icon !== undefined) next.icon = patch.icon
-        if (patch.themeColor === null) delete next.themeColor
-        else if (patch.themeColor !== undefined) next.themeColor = patch.themeColor
-        if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
-        else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
-        if (patch.worktreeSetup === null) delete next.worktreeSetup
-        else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
-        if (patch.mergeChecks !== undefined) {
-          const mc = normalizeMergeChecks(patch.mergeChecks)
-          if (mc) next.mergeChecks = mc
-          else delete next.mergeChecks
-        }
-        if (patch.extraPrompts !== undefined) {
-          const normalized = normalizeExtraPrompts(patch.extraPrompts)
-          if (normalized) next.extraPrompts = normalized
-          else delete next.extraPrompts
-        }
-        if (patch.autoHibernate === null) delete next.autoHibernate
-        else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
-        if (patch.modelProfile === null || patch.modelProfile === '') delete next.modelProfile
-        else if (patch.modelProfile !== undefined) {
-          if (patch.modelProfile !== USE_DEFAULT && this.h.deps.settings.modelProfiles?.[patch.modelProfile] === undefined && this.h.deps.settings.smartProfiles?.[patch.modelProfile] === undefined) {
-            throw new Error(`未知的模型 Profile：${patch.modelProfile}`)
-          }
-          next.modelProfile = patch.modelProfile
-        }
-        return next
-      })
-      ctx.sessions.setProjectSettings(saved)
-      await this.applyConfig(ctx, saved)
-      // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
-      if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {
-        await ctx.events
-          .append({ actor: USER, kind: 'session_status', text: patch.modelProfile === null || patch.modelProfile === '' ? `项目已取消引用模型 Profile${prevProfile ? `（原 ${prevProfile}）` : ''}` : patch.modelProfile === USE_DEFAULT ? '项目已改为使用默认模型 Profile' : `项目已改为引用模型 Profile ${patch.modelProfile}` })
-          .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
-        await this.freshOnProfileChange(ctx, { profiles: this.h.deps.settings.modelProfiles, projectProfile: prevProfile }, '项目引用的模型 Profile 已变更')
-        await this.h.smartNetwork.refresh() // 改为 / 不再引用智能 Profile（TK-333）：开始 / 停止网络检测，必要时弹确认框
-        await this.h.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e)))
+    const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
+      const next: ProjectConfig = { ...cfg }
+      if (patch.name !== undefined) next.name = patch.name
+      if (patch.goal !== undefined) next.goal = patch.goal
+      if (patch.icon === null) delete next.icon
+      else if (patch.icon !== undefined) next.icon = patch.icon
+      if (patch.themeColor === null) delete next.themeColor
+      else if (patch.themeColor !== undefined) next.themeColor = patch.themeColor
+      if (patch.releaseBranch === null || patch.releaseBranch === '') delete next.releaseBranch
+      else if (patch.releaseBranch !== undefined) next.releaseBranch = patch.releaseBranch
+      if (patch.worktreeSetup === null) delete next.worktreeSetup
+      else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
+      if (patch.mergeChecks !== undefined) {
+        const mc = normalizeMergeChecks(patch.mergeChecks)
+        if (mc) next.mergeChecks = mc
+        else delete next.mergeChecks
       }
-      return saved
+      if (patch.extraPrompts !== undefined) {
+        const normalized = normalizeExtraPrompts(patch.extraPrompts)
+        if (normalized) next.extraPrompts = normalized
+        else delete next.extraPrompts
+      }
+      if (patch.autoHibernate === null) delete next.autoHibernate
+      else if (patch.autoHibernate !== undefined) next.autoHibernate = patch.autoHibernate
+      if (patch.modelProfile === null || patch.modelProfile === '') delete next.modelProfile
+      else if (patch.modelProfile !== undefined) {
+        if (patch.modelProfile !== USE_DEFAULT && this.h.deps.settings.modelProfiles?.[patch.modelProfile] === undefined && this.h.deps.settings.smartProfiles?.[patch.modelProfile] === undefined) {
+          throw new Error(`未知的模型 Profile：${patch.modelProfile}`)
+        }
+        next.modelProfile = patch.modelProfile
+      }
+      if (patch.artifactDir === null || patch.artifactDir === '') delete next.artifactDir
+      else if (patch.artifactDir !== undefined) {
+        const r = normalizeArtifactDir(patch.artifactDir)
+        if ('error' in r) throw new Error(r.error)
+        next.artifactDir = r.dir
+      }
+      return next
     })
+    ctx.sessions.setProjectSettings(saved)
+    await this.applyConfig(ctx, saved)
+    // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
+    if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {
+      await ctx.events
+        .append({ actor: USER, kind: 'session_status', text: patch.modelProfile === null || patch.modelProfile === '' ? `项目已取消引用模型 Profile${prevProfile ? `（原 ${prevProfile}）` : ''}` : patch.modelProfile === USE_DEFAULT ? '项目已改为使用默认模型 Profile' : `项目已改为引用模型 Profile ${patch.modelProfile}` })
+        .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
+      await this.freshOnProfileChange(ctx, { profiles: this.h.deps.settings.modelProfiles, projectProfile: prevProfile }, '项目引用的模型 Profile 已变更')
+      await this.h.smartNetwork.refresh() // 改为 / 不再引用智能 Profile（TK-333）：开始 / 停止网络检测，必要时弹确认框
+      await this.h.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e)))
+    }
+    return saved
   }
 
   /** 修改会话的模型 / Model Provider / 档位；运行中的会话需重启后生效（running 告知界面）。名字不可改。 */
@@ -355,37 +370,189 @@ export class WorkerConfigService {
 
   /** 同上，但直接给上下文（MCP 工具用，TK-278）。 */
   async updateSessionOnCtx(ctx: ProjectContext, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
-    return this.serialConfig(ctx, async () => {
-      const { target, nextCfg } = await this.validateSessionPatch(ctx, role, patch)
-      const effBefore = this.effOf(ctx, target, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
-      const effNext = this.effOf(ctx, nextCfg, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
-      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({
-        ...cfg,
-        sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
-      }))
-      ctx.sessions.updateSessionConfig(role, patch)
-      // 模型 / Model Provider 实际变了（TK-218）：下一次启动以新会话启动，确保新模型生效；档位 / context 上限等其他改动不置位。
-      // 绑定槽位的会话（TK-278）：按解析后的有效值判断（改槽位 / 项目引用的 Profile 内容变化也会改有效值）
-      const modelChanged = (patch.model !== undefined && patch.model !== target.model) || effNext.model !== effBefore.model
-      const profileChanged = (patch.modelProvider !== undefined && patch.modelProvider !== target.modelProvider) || effNext.modelProvider !== effBefore.modelProvider
-      if (modelChanged || profileChanged) {
-        await ctx.sessions.markFreshOnNextStart(role)
-        const what = [modelChanged ? `模型已改为 ${effNext.model}` : '', profileChanged ? `Model Provider 已改为 ${effNext.modelProvider}` : ''].filter(Boolean).join('，')
-        await ctx.events
-          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${ctx.sessionNames[role]} ${what}，下次启动以新会话启动（丢弃旧上下文）` })
-          .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
+    return this.serialConfig(ctx, () => this.applySessionPatchLocked(ctx, role, patch))
+  }
+
+  /** 会话 patch 的实际应用（调用方须已持有配置串行权）：校验 + 落盘 + 生效 + 时间线。 */
+  private async applySessionPatchLocked(ctx: ProjectContext, role: string, patch: SessionPatch): Promise<{ running: boolean }> {
+    const { target, nextCfg } = await this.validateSessionPatch(ctx, role, patch)
+    const effBefore = this.effOf(ctx, target, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+    const effNext = this.effOf(ctx, nextCfg, this.h.deps.settings.modelProfiles, ctx.cfg.modelProfile)
+    const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({
+      ...cfg,
+      sessions: cfg.sessions.map((s) => (s.role === role ? applySessionPatch(s, patch) : s))
+    }))
+    ctx.sessions.updateSessionConfig(role, patch)
+    // 模型 / Model Provider 实际变了（TK-218）：下一次启动以新会话启动，确保新模型生效；档位 / context 上限等其他改动不置位。
+    // 绑定槽位的会话（TK-278）：按解析后的有效值判断（改槽位 / 项目引用的 Profile 内容变化也会改有效值）
+    const modelChanged = (patch.model !== undefined && patch.model !== target.model) || effNext.model !== effBefore.model
+    const profileChanged = (patch.modelProvider !== undefined && patch.modelProvider !== target.modelProvider) || effNext.modelProvider !== effBefore.modelProvider
+    if (modelChanged || profileChanged) {
+      await ctx.sessions.markFreshOnNextStart(role)
+      const what = [modelChanged ? `模型已改为 ${effNext.model}` : '', profileChanged ? `Model Provider 已改为 ${effNext.modelProvider}` : ''].filter(Boolean).join('，')
+      await ctx.events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${ctx.sessionNames[role]} ${what}，下次启动以新会话启动（丢弃旧上下文）` })
+        .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
+    }
+    if (patch.displayName !== undefined && patch.displayName !== target.displayName) {
+      await ctx.events
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${workerRef(target.workerId ?? 0)} 显示名：${target.displayName ?? '（无）'} → ${patch.displayName}` })
+        .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
+    }
+    await this.applyConfig(ctx, saved)
+    if (profileChanged) await this.h.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e))) // TK-276：旧 profile 的限额徽标随之清掉
+    if (patch.model !== undefined) void this.h.settingsOps.recordCustomModel(patch.model) // TK-217
+    const rt = ctx.sessions.list().find((r) => r.role === role)
+    return { running: rt !== undefined && (ALIVE.has(rt.status) || rt.status === 'starting') }
+  }
+
+  // ---- 项目设置保存到 git 仓库（D-6 / TK-21）----
+
+  private artifactGitOps(): ArtifactGitDeps {
+    return this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
+  }
+
+  /** 文件内容摘要（界面展示用）。 */
+  private digestOf(text: string): { sha256: string; bytes: number } {
+    return { sha256: createHash('sha256').update(text).digest('hex').slice(0, 12), bytes: Buffer.byteLength(text, 'utf8') }
+  }
+
+  /** 读取仓库里的设置文件并解析；文件不存在返回 undefined，不合法抛错。 */
+  private async readRepoSettings(ctx: ProjectContext): Promise<ProjectSettingsFile | undefined> {
+    const text = await readFromRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.artifactGitOps())
+    if (text === undefined) return undefined
+    return parseProjectSettings(text)
+  }
+
+  /** 「读取仓库文件并与本地比较」（界面「保存到仓库 / 从仓库读取」按钮的状态展示）。 */
+  async compareRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsCompareView> {
+    const ctx = this.h.requireBound(windowId)
+    const text = await readFromRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.artifactGitOps())
+    if (text === undefined) return { status: 'missing' }
+    const digest = this.digestOf(text)
+    let file: ProjectSettingsFile
+    try {
+      file = parseProjectSettings(text)
+    } catch (e) {
+      return { status: 'invalid', error: e instanceof Error ? e.message : String(e) }
+    }
+    const diff = diffProjectSettings(ctx.cfg, file)
+    if (diff.length === 0) return { status: 'identical', digest }
+    return { status: 'diff', digest, diff }
+  }
+
+  /** 「保存到仓库」：序列化当前可移植字段写入集成目录并提交；内容一致时不提交。 */
+  async saveRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsSaveResult> {
+    const ctx = this.h.requireBound(windowId)
+    const text = serializeProjectSettings(ctx.cfg)
+    const r = await saveToRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, text, this.artifactGitOps())
+    return { commit: r.commit ?? null }
+  }
+
+  /**
+   * 计算应用方案（不落盘）：可移植项目字段差异 → 项目 patch；本地已有会话的可移植字段差异 → 会话 patch。
+   * 与设置页保存同一条校验（在这里预检，应用时走既有路径再校验一遍）；会话的增删与 kind / cwd 变化
+   * 不在线修改，进 skipped 说明。全部校验通过才返回，任何不合法抛错（不部分应用）。
+   */
+  private repoApplyPlan(ctx: ProjectContext, file: ProjectSettingsFile): { patch: ProjectSettingsPatch; sessions: Array<{ role: string; patch: SessionPatch }>; skipped: string[] } {
+    const s = file.settings
+    const cur = ctx.cfg
+    const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+    const patch: ProjectSettingsPatch = {}
+    if (!same(cur.name, s.name)) patch.name = s.name
+    if (!same(cur.goal, s.goal)) patch.goal = s.goal
+    if (!same(cur.releaseBranch, s.releaseBranch)) patch.releaseBranch = s.releaseBranch ?? null
+    if (!same(cur.icon, s.icon)) patch.icon = s.icon ?? null
+    if (!same(cur.themeColor, s.themeColor)) patch.themeColor = s.themeColor ?? null
+    if (!same(cur.artifactDir, s.artifactDir)) patch.artifactDir = s.artifactDir ?? null
+    if (!same(cur.worktreeSetup, s.worktreeSetup)) patch.worktreeSetup = s.worktreeSetup ?? null
+    if (!same(cur.mergeChecks, s.mergeChecks)) patch.mergeChecks = s.mergeChecks ?? null
+    if (!same(cur.extraPrompts, s.extraPrompts)) patch.extraPrompts = s.extraPrompts ?? null
+    if (!same(cur.autoHibernate, s.autoHibernate)) patch.autoHibernate = s.autoHibernate ?? null
+    if (!same(cur.modelProfile, s.modelProfile)) patch.modelProfile = s.modelProfile ?? null
+    // 预检（与 updateProjectSettings / applyProjectPatchLocked 同一条规则；应用时会再校验一遍）
+    if (patch.name !== undefined && patch.name.trim() === '') throw new Error('项目名称不能为空')
+    if (patch.mergeChecks !== undefined && patch.mergeChecks !== null) {
+      const mc = normalizeMergeChecks(patch.mergeChecks)
+      if (!mc) throw new Error('合并检查不能为空')
+    }
+    if (patch.extraPrompts !== undefined && patch.extraPrompts !== null) {
+      const p = normalizeExtraPrompts(patch.extraPrompts)
+      if (!p) throw new Error('附加提示词不能为空')
+    }
+    if (patch.artifactDir !== undefined && patch.artifactDir !== null) {
+      const r = normalizeArtifactDir(patch.artifactDir)
+      if ('error' in r) throw new Error(r.error)
+    }
+    if (patch.modelProfile !== undefined && patch.modelProfile !== null && patch.modelProfile !== '' && patch.modelProfile !== USE_DEFAULT) {
+      if (this.h.deps.settings.modelProfiles?.[patch.modelProfile] === undefined && this.h.deps.settings.smartProfiles?.[patch.modelProfile] === undefined) {
+        throw new Error(`未知的模型 Profile：${patch.modelProfile}`)
       }
-      if (patch.displayName !== undefined && patch.displayName !== target.displayName) {
-        await ctx.events
-          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${workerRef(target.workerId ?? 0)} 显示名：${target.displayName ?? '（无）'} → ${patch.displayName}` })
-          .catch((e: unknown) => console.error('[会话配置] 写入事件失败：', errMsg(e)))
+    }
+
+    const skipped: string[] = []
+    const sessions: Array<{ role: string; patch: SessionPatch }> = []
+    const fileRoles = new Set(s.sessions.map((x) => x.role))
+    for (const fs of s.sessions) {
+      const ls = cur.sessions.find((x) => x.role === fs.role)
+      if (!ls) {
+        skipped.push(`${fs.role}（本地没有这个会话，不自动新增）`)
+        continue
       }
-      await this.applyConfig(ctx, saved)
-      if (profileChanged) await this.h.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e))) // TK-276：旧 profile 的限额徽标随之清掉
-      if (patch.model !== undefined) void this.h.settingsOps.recordCustomModel(patch.model) // TK-217
-      const rt = ctx.sessions.list().find((r) => r.role === role)
-      return { running: rt !== undefined && (ALIVE.has(rt.status) || rt.status === 'starting') }
+      if ((fs.kind ?? 'worker') !== (ls.kind ?? 'worker')) {
+        skipped.push(`${fs.role}（会话类型变化不支持在线修改，保持不变）`)
+        continue
+      }
+      if (fs.cwd !== ls.cwd) {
+        skipped.push(`${fs.role}（运行目录变化不支持在线修改，保持不变）`)
+        continue
+      }
+      const sp: SessionPatch = {}
+      if (fs.model !== ls.model) sp.model = fs.model
+      if (fs.modelProvider !== ls.modelProvider) sp.modelProvider = fs.modelProvider
+      if ((fs.tier ?? null) !== (ls.tier ?? null)) sp.tier = fs.tier ?? null
+      if ((fs.contextLimit ?? null) !== (ls.contextLimit ?? null)) sp.contextLimit = fs.contextLimit ?? null
+      if ((fs.profileSlot ?? null) !== (ls.profileSlot ?? null)) sp.profileSlot = fs.profileSlot ?? null
+      if (fs.displayName !== undefined && fs.displayName !== ls.displayName) sp.displayName = fs.displayName
+      else if (fs.displayName === undefined && ls.displayName !== undefined) skipped.push(`${fs.role}（文件里没有显示名，不清除本地显示名）`)
+      if (Object.keys(sp).length > 0) {
+        // 预校验（validateSessionPatch 不落盘）：模型 / Profile / 显示名 / context 上限
+        this.validateSessionPatch(ctx, fs.role, sp)
+        sessions.push({ role: fs.role, patch: sp })
+      }
+    }
+    for (const ls of cur.sessions) {
+      if (!fileRoles.has(ls.role)) skipped.push(`${ls.role}（文件里没有这个会话，保持不变）`)
+    }
+    return { patch, sessions, skipped }
+  }
+
+  /** 「从仓库读取」：读文件 → 校验 → 应用可移植字段（项目字段 + 本地已有会话的字段），生效机制与设置页手改一致。 */
+  async applyRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsApplyResult> {
+    const ctx = this.h.requireBound(windowId)
+    const file = await this.readRepoSettings(ctx)
+    if (!file) throw new Error(`仓库里没有 ${settingsFileName(ctx.cfg.mainBranch)}，无法读取项目设置`)
+    const { patch, sessions, skipped } = this.repoApplyPlan(ctx, file)
+    const saved = await this.serialConfig(ctx, async () => {
+      const before = ctx.cfg
+      try {
+        if (Object.keys(patch).length > 0) await this.applyProjectPatchLocked(ctx, patch)
+        for (const { role, patch: sp } of sessions) await this.applySessionPatchLocked(ctx, role, sp)
+      } catch (e) {
+        // 理论上预检已拦截全部错误；若仍失败（如并发改动），回滚到应用前，不部分应用
+        if (ctx.cfg !== before) {
+          const restored = await this.h.store.update(before.slug, () => before)
+          ctx.sessions.setProjectSettings(restored)
+          await this.applyConfig(ctx, restored)
+        }
+        throw e
+      }
+      await ctx.events
+        .append({ actor: USER, kind: 'session_status', text: `已从仓库读取项目设置（${settingsFileName(ctx.cfg.mainBranch)}）${skipped.length > 0 ? `；未应用：${skipped.join('、')}` : ''}` })
+        .catch((e: unknown) => console.error('[项目设置] 写入事件失败：', errMsg(e)))
+      return ctx.cfg // applySessionPatchLocked / applyProjectPatchLocked 内部已更新 ctx.cfg
     })
+    return { cfg: saved, skipped }
   }
 
   /** 界面入口：临时禁用 / 启用 worker（TK-215）。 */
