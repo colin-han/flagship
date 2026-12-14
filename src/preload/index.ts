@@ -24,6 +24,7 @@ const api: FlagshipApi = {
   setupAssistantStop: (id) => ipcRenderer.invoke(IPC.setupAssistantStop, id),
   setupAssistantCheckTrust: (id) => ipcRenderer.invoke(IPC.setupAssistantCheckTrust, id),
   projectApplyFixes: (req) => ipcRenderer.invoke(IPC.projectApplyFixes, req),
+  readRepoProjectSettings: (repoPath, mainBranch) => ipcRenderer.invoke(IPC.readRepoProjectSettings, repoPath, mainBranch),
   openProject: (slug) => ipcRenderer.invoke(IPC.openProject, slug),
   switchProject: (slug) => ipcRenderer.invoke(IPC.switchProject, slug),
   closeProject: (slug) => ipcRenderer.invoke(IPC.closeProject, slug),

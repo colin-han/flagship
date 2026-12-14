@@ -118,3 +118,12 @@
 .delete-summary { margin: 4px 0 8px; padding-left: 18px; max-height: 180px; overflow: auto; font-size: 12px; word-break: break-all; }
 .project-danger-zone { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
 
+
+/* 仓库项目设置文件的预填提示（D-6 / TK-23）：新建项目表单顶部；文件坏了 / 读不了时是带原因的警告行 */
+.repo-prefill-note { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 6px; color: var(--text-dim); font-size: 12px; line-height: 1.5; }
+.repo-prefill-note.warn { border-color: var(--orange, #d9822b); color: var(--text); }
+.repo-prefill-note > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.repo-prefill-note .btn { flex: none; white-space: nowrap; }
+/* 「来自仓库文件」标记：标在仍与文件一致的字段旁 */
+.repo-tag { margin-left: 6px; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 999px; color: var(--accent); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.theme-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border: 1px solid var(--border); border-radius: 2px; vertical-align: -1px; }

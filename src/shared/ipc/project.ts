@@ -1,7 +1,7 @@
 import type { TaskLevel } from '../dispatchRules'
 import type { PhaseStatus, ProjectConfig, TaskSchedule } from '../types'
 import type { PreflightFixId } from '../projectPreflight'
-import type { SettingsDiffEntry } from '../projectSettingsFile'
+import type { ProjectSettingsFile, SettingsDiffEntry } from '../projectSettingsFile'
 
 /** 任务详情里对难度级别（D-40）与「需要压力段」（D-89 / TK-438）的修改：不传不变 */
 export interface TaskDispatchPatch {
@@ -96,3 +96,14 @@ export interface RepoSettingsApplyResult {
   cfg: ProjectConfig
   skipped: string[]
 }
+
+/**
+ * 新建项目预填（D-6 / TK-23）：按仓库路径 + 主工作分支读仓库里的设置文件（此时还没有项目，不绑定窗口）。
+ * missing = 仓库里没有这个文件；found = 读到且合法；invalid = 文件不合法（坏 JSON / 版本不支持等，附原因）；
+ * unreadable = 读取本身失败（不是 git 仓库等，附原因）。
+ */
+export type RepoSettingsReadView =
+  | { status: 'missing'; path: string }
+  | { status: 'found'; path: string; file: ProjectSettingsFile; unknownProfile?: string }
+  | { status: 'invalid'; path: string; error: string }
+  | { status: 'unreadable'; path: string; error: string }

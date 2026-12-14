@@ -2,12 +2,12 @@ import { normalizeExtraPrompts } from './extraPrompts'
 import { normalizeMergeChecks } from './mergeChecks'
 import { MODEL_SLOTS } from './modelProfiles'
 import type { ProjectIcon } from './projectIcon'
-import type { AutoHibernate } from './hibernate'
 import type { MergeChecks } from './mergeChecks'
 import type { WorkerTier } from './dispatchRules'
 import type { ModelSlot } from './modelProfiles'
 import type { CwdKind, ExtraPrompts, ProjectConfig, SessionConfig, WorktreeSetup } from './types'
 import { normalizeArtifactDir } from './artifacts'
+import { MAX_IDLE_MIN, type AutoHibernate } from './hibernate'
 
 /**
  * 项目设置保存到 git 仓库（D-6 / TK-21）：`.flagship/settings-<主工作分支>.json`。
@@ -261,6 +261,68 @@ export function applyProjectSettings(cfg: ProjectConfig, file: ProjectSettingsFi
     return sc
   })
   return next
+}
+
+// ---- 新建项目预填（D-6 / TK-23）：仓库里已有该主工作分支的设置文件时，新建项目表单与建项目助手用它做初始值 ----
+
+/** 可移植字段的中文名（「来自仓库文件」清单与校验提示共用）。 */
+export const PORTABLE_LABELS = {
+  name: '项目名称',
+  goal: '项目目标',
+  releaseBranch: '发布分支',
+  icon: '项目图标',
+  themeColor: '主题色',
+  artifactDir: 'Artifact 目录',
+  worktreeSetup: 'worktree 初始化命令',
+  mergeChecks: '合并前检查',
+  extraPrompts: '附加提示词',
+  autoHibernate: '自动休眠',
+  modelProfile: '模型 Profile',
+  sessions: '会话列表'
+} as const
+
+/** 自动休眠设置的规整与校验（enabled 为布尔值、idleMin 为 1-1440 的整数，不含其他字段）；不合法返回 undefined。 */
+export function normalizeAutoHibernate(raw: unknown): AutoHibernate | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const r = raw as Record<string, unknown>
+  if (Object.keys(r).some((k) => k !== 'enabled' && k !== 'idleMin')) return undefined
+  if (r.enabled !== undefined && typeof r.enabled !== 'boolean') return undefined
+  if (r.idleMin !== undefined && (typeof r.idleMin !== 'number' || !Number.isInteger(r.idleMin) || r.idleMin < 1 || r.idleMin > MAX_IDLE_MIN)) return undefined
+  return { ...(r.enabled !== undefined ? { enabled: r.enabled } : {}), ...(r.idleMin !== undefined ? { idleMin: r.idleMin } : {}) }
+}
+
+export type PortableExtraKey = 'themeColor' | 'artifactDir' | 'extraPrompts' | 'autoHibernate' | 'sessions'
+
+/** 校验单个可移植字段时占位的会话（会话列表是设置文件的必填项）。 */
+const PLACEHOLDER_SESSION = { role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'claude-official' }
+
+/**
+ * 校验并规整一个可移植字段（建项目助手改草案时用）：与设置文件同一套解析规则，不另写一套；
+ * 不合法抛出中文原因（不带「设置文件不合法：」前缀），规整后为空同样报错。
+ */
+export function parsePortableField<K extends PortableExtraKey>(key: K, value: unknown): NonNullable<PortableProjectSettings[K]> {
+  let out: PortableProjectSettings
+  try {
+    // 会话列表是必填项：校验别的字段时放一个占位会话；校验会话列表本身时它就是 sessions（为空由解析器报错）
+    const settings = key === 'sessions' ? { name: 'draft', goal: '', sessions: value } : { name: 'draft', goal: '', sessions: [PLACEHOLDER_SESSION], [key]: value }
+    out = parseProjectSettings(JSON.stringify({ version: SETTINGS_FILE_VERSION, savedAt: '1970-01-01T00:00:00.000Z', settings })).settings
+  } catch (e) {
+    throw new Error((e instanceof Error ? e.message : String(e)).replaceAll('设置文件不合法：', ''), { cause: e })
+  }
+  const v = key === 'autoHibernate' ? normalizeAutoHibernate(out[key]) : out[key]
+  if (v === undefined) throw new Error(`${PORTABLE_LABELS[key]}不能为空`)
+  return v as NonNullable<PortableProjectSettings[K]>
+}
+
+/** 来源提示里的保存时间：本地时区的 `YYYY-MM-DD HH:mm`。 */
+export function formatSavedTime(iso: string, date: Date = new Date(iso)): string {
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`
+}
+
+/** 来源提示：已从仓库的 <路径> 读取项目设置（保存于 <时间>）。 */
+export function repoSettingsNotice(path: string, savedAt: string): string {
+  return `已从仓库的 ${path} 读取项目设置（保存于 ${formatSavedTime(savedAt)}）`
 }
 
 /** 比较项目配置与设置文件：返回字段路径层面的差异列表（空数组 = 一致）。 */

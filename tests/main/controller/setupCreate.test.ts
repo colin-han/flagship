@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ProjectLifecycleService, type ProjectLifecycleServiceHost } from '../../../src/main/controller/projectLifecycle'
-import { applyDraftOp, emptyDraft, type SetupDraft, type SetupSettingsPatch } from '../../../src/shared/setupDraft'
+import { applyDraftOp, applyRepoFileToDraft, emptyDraft, type SetupDraft, type SetupSettingsPatch } from '../../../src/shared/setupDraft'
+import { parseProjectSettings } from '../../../src/shared/projectSettingsFile'
 import type { AppSettings, ProjectConfig } from '../../../src/shared/types'
 import type { CreateProjectResult } from '../../../src/shared/ipc'
 
@@ -27,6 +28,10 @@ function harness(settings: Partial<AppSettings> = {}) {
     created,
     set: (patch: SetupSettingsPatch) => {
       draft = applyDraftOp(draft, { op: 'settings', patch: { mainBranch: 'main', ...patch } })
+    },
+    draft: () => draft,
+    setDraft: (d: SetupDraft) => {
+      draft = d
     }
   }
 }
@@ -73,6 +78,54 @@ describe('createFromSetup：草案里的设置', () => {
     expect(h.svc.setupPatchError({ modelProfile: 'Fast' })).toBeNull()
     expect(h.svc.setupPatchError({ modelProfile: '' })).toBeNull()
     expect(h.svc.setupPatchError({})).toBeNull()
+  })
+
+  it('来自仓库项目设置文件的设置（TK-23）：主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表用草案最终的值；有会话列表时不再用默认会话绑定槽位', async () => {
+    const h = harness()
+    const file = parseProjectSettings(
+      JSON.stringify({
+        version: 1,
+        savedAt: '2026-12-10T10:02:00.000Z',
+        settings: {
+          name: 'Repo Demo',
+          goal: '来自文件的目标',
+          modelProfile: 'Fast',
+          themeColor: '#112233',
+          artifactDir: 'docs/artifacts',
+          extraPrompts: { worker: '干活前先读 CLAUDE.md' },
+          autoHibernate: { enabled: false },
+          sessions: [
+            { role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'p', profileSlot: 'triage' },
+            { role: 'worker-9', model: 'opus', cwd: 'worktree', modelProvider: 'p', tier: 'H', profileSlot: 'worker-high', displayName: 'W-H-9' }
+          ]
+        }
+      })
+    )
+    h.set({})
+    let draft = h.draft()
+    draft = applyRepoFileToDraft(draft, { path: '.flagship/settings-main.json', savedAt: file.savedAt, settings: file.settings })
+    // 用户在预览里改了名称、让助手把自动休眠恢复默认：创建用改后的值
+    draft = applyDraftOp(draft, { op: 'settings', patch: { name: '我的名字', autoHibernate: null } })
+    h.setDraft(draft)
+    expect(await h.svc.createFromSetup(1, 'setup-a-1')).toEqual({ ok: true })
+    expect(h.created[0]).toMatchObject({
+      slug: 'demo', // 标识按预填前的名称 Demo 自动生成，没跟着文件里的名称变（用户没改过标识）
+      name: '我的名字',
+      mainBranch: 'main',
+      goal: '来自文件的目标',
+      modelProfile: 'Fast',
+      themeColor: '#112233',
+      artifactDir: 'docs/artifacts',
+      extraPrompts: { worker: '干活前先读 CLAUDE.md' }
+    })
+    expect(h.created[0]).not.toHaveProperty('autoHibernate')
+    expect(h.created[0].sessions).toEqual(file.settings.sessions)
+    // 没有会话列表：照旧用默认会话并按角色绑定槽位
+    h.setDraft(emptyDraft({ name: 'Demo', repoPath: '/repo/demo' }))
+    h.set({})
+    await h.svc.createFromSetup(1, 'setup-a-1')
+    expect(h.created[1].sessions).toHaveLength(9)
+    expect(h.created[1].sessions.find((s) => s.role === 'reviewer')?.profileSlot).toBe('reviewer')
   })
 
   it('一个模型 Profile 都没有：提示先去设置页创建', async () => {

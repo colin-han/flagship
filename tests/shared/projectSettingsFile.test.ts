@@ -4,7 +4,11 @@ import {
   SETTINGS_FILE_VERSION,
   applyProjectSettings,
   diffProjectSettings,
+  formatSavedTime,
+  normalizeAutoHibernate,
+  parsePortableField,
   parseProjectSettings,
+  repoSettingsNotice,
   serializeProjectSettings,
   settingsFileName
 } from '../../src/shared/projectSettingsFile'
@@ -154,5 +158,40 @@ describe('diffProjectSettings', () => {
   it('完全一致时返回空数组', () => {
     const file = parseProjectSettings(serializeProjectSettings(cfg(), () => new Date('2026-12-14T12:00:00.000Z')))
     expect(diffProjectSettings(cfg(), file)).toEqual([])
+  })
+})
+
+describe('新建项目预填用到的共享函数（TK-23）', () => {
+  it('parsePortableField：与设置文件同一套规则校验并规整；不合法 / 为空报中文原因（不带「设置文件不合法」前缀）', () => {
+    expect(parsePortableField('themeColor', '#1A2B3C')).toBe('#1A2B3C')
+    expect(parsePortableField('artifactDir', ' docs/artifacts ')).toBe('docs/artifacts')
+    expect(parsePortableField('extraPrompts', { common: '全局提示', worker: '' })).toEqual({ common: '全局提示' }) // 空白值的键丢弃
+    expect(parsePortableField('autoHibernate', { enabled: false })).toEqual({ enabled: false })
+    expect(parsePortableField('sessions', [{ role: 'worker-9', model: 'sonnet', cwd: 'worktree', modelProvider: 'p', tier: 'H' }])).toEqual([{ role: 'worker-9', model: 'sonnet', cwd: 'worktree', modelProvider: 'p', tier: 'H' }])
+    expect(() => parsePortableField('themeColor', 'red')).toThrow(/#rrggbb/)
+    expect(() => parsePortableField('artifactDir', '../outside')).toThrow()
+    expect(() => parsePortableField('extraPrompts', { bad_key: 'x' })).toThrow(/附加提示词/)
+    expect(() => parsePortableField('sessions', [{ role: 'x', model: 'sonnet' }])).toThrow(/sessions\[0\]\.modelProvider/)
+    expect(() => parsePortableField('extraPrompts', {})).toThrow(/settings\.extraPrompts 不能为空/)
+    expect(() => parsePortableField('autoHibernate', { idleMin: 0 })).toThrow(/自动休眠不能为空/)
+    expect(() => parsePortableField('sessions', [])).toThrow(/sessions 缺失或为空/)
+    try {
+      parsePortableField('extraPrompts', { bad_key: 'x' })
+    } catch (e) {
+      expect((e as Error).message).toMatch(/^settings\.extraPrompts：附加提示词的键 bad_key 不合法/)
+    }
+  })
+
+  it('normalizeAutoHibernate：只认 enabled / idleMin，其余字段或不合法的值返回 undefined', () => {
+    expect(normalizeAutoHibernate({ idleMin: 30 })).toEqual({ idleMin: 30 })
+    expect(normalizeAutoHibernate({})).toEqual({})
+    expect(normalizeAutoHibernate({ enabled: true, idleMin: 1440 })).toEqual({ enabled: true, idleMin: 1440 })
+    for (const bad of [null, [], 'x', { enabled: 'yes' }, { idleMin: 1.5 }, { idleMin: 1441 }, { enabled: true, other: 1 }]) expect(normalizeAutoHibernate(bad)).toBeUndefined()
+  })
+
+  it('来源提示：已从仓库的 <路径> 读取项目设置（保存于 本地时间）', () => {
+    const iso = new Date(2026, 11, 10, 18, 2).toISOString()
+    expect(repoSettingsNotice('.flagship/settings-develop.json', iso)).toBe('已从仓库的 .flagship/settings-develop.json 读取项目设置（保存于 2026-12-10 18:02）')
+    expect(formatSavedTime(iso, new Date(2026, 0, 3, 7, 5))).toBe('2026-01-03 07:05')
   })
 })
