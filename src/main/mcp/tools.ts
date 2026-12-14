@@ -13,7 +13,7 @@ import { attachmentSection } from '../../shared/attachments'
 import { parseRoute } from '../../shared/routing'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { claimCommentHint, unhandledCommentsError } from '../../shared/comments'
+import { claimCommentHint, deliveredTo, unhandledCommentsError } from '../../shared/comments'
 import { isMonitor, isWorker } from '../../shared/roles'
 import { labelOfSessionName, resolveSession, sessionLabel } from '../../shared/workerIdentity'
 import { agentListText, buildAgentEntries } from '../project/agents'
@@ -792,7 +792,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           current = await board.getTask(id)
         }
         const t = await board.claimTask(id, session, branch)
-        const hint = claimCommentHint(t.id, t.comments)
+        const architectName = ctx.sessionNames['architect']
+        const hint = claimCommentHint(t.id, t.comments, new Set(architectName ? [deliveredTo(architectName)] : []))
         if (hint) await board.markCommentsDelivered(t.id, session).catch(() => undefined)
         if (current.branch) {
           return `已确认任务 ${t.id}（in_progress，开始执行），沿用已有分支：${t.branch}。请先 git switch 到该分支并合并主工作分支（git merge ${ctx.project.mainBranch}），在已有提交的基础上继续，不要重新切分支${hint}`

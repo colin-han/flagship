@@ -107,6 +107,8 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | 执行时段（任务字段 `schedule`） | ⏰ 窗口 | **TK-103**：`schedule = {window: "HH:MM-HH:MM"（每天重复，可跨午夜）, tz?}`，仅 task-manager / architect 可设。窗口外不派单（todo 进入窗口时触发一次调度）；窗口结束时若仍是 in_progress，app 向负责人注入暂停通知（5 分钟内找安全停点、提交、`task_update(todo)` 释放），10 分钟后仍未释放则告警并通知用户（不强制终止）；review 状态不处理。界面：任务条目 / 详情 / 左栏任务号旁显示 ⏰ 窗口，窗口外的 todo 标灰色"等待执行时段" |
 | cancelled | 已取消 | |
 
+**任务留言路由**（TK-130，TK-508 修订）：用户在任务详情里留言，按任务当前状态立即送达——`in_progress` / `rejected` 且有负责人 → 注入负责人；其余可留言的状态（`todo`，含已暂停、`blocked`，以及没有负责人的 `in_progress` / `rejected`）→ **注入 architect**，由它读 `task_get`、用 `task_comment(replyTo)` 回复，需要时用 `task_update` 改正文 / 优先级 / 级别、对执行者的要求写进 note；`review` 及之后留言关闭。留言的 `delivery` 记为「已送达 <会话名>」。项目里没有 architect 会话时退回「待认领后送达」，认领时在 `task_claim` 返回里提示。已送达 architect 的留言不再在认领时提示，认领的 worker 仍可在 `task_get` 看到全部留言；留言未回复时 `merge_request` 照旧被拒。留言框 placeholder 在任务未分配时写「任务尚未分配，将交给 <Architect 显示名> 处理」。
+
 **讨论**：needs-user 等待回答 →（用户回复后自动）**answered 已回答** →（agent 确认无后续问题）settled 已定论；需要追问时回到 needs-user，会话之间继续讨论用 discussing（TK-71）。
 
 **讨论归档**：已定论满 20 分钟的讨论在右栏自动折叠到"已归档"组（TK-78，TK-439 由 5 分钟延长为 20 分钟），D-1 也不例外（TK-90）；用户可以给讨论打 **Pin**，被 Pin 的讨论不归档并置顶（TK-91）。

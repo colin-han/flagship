@@ -115,6 +115,13 @@ test('摘要条以下同一个滚动容器；留言输入框固定在底部', as
   await expect(drawer.locator('.drawer-reply textarea')).toBeInViewport()
 })
 
+test('未分配（todo）任务的留言框 placeholder 说明将交给 Architect 处理（TK-508）', async () => {
+  const { window } = app
+  const textarea = window.locator('[data-testid="detail-drawer"] .drawer-reply textarea')
+  await expect(textarea).toHaveAttribute('placeholder', /任务尚未分配，将交给 .+ 处理/)
+  await window.screenshot({ path: screenshotPath('508-task-comment-unassigned-placeholder') })
+})
+
 test('被打回的任务：打回卡片与冲突直接可见，审查意见折叠成一行', async () => {
   const { window } = app
   await window.locator('.task-item', { hasText: 'TK-3' }).click()

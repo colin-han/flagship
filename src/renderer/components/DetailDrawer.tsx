@@ -77,7 +77,7 @@ import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { isAppActor } from '@shared/actors'
 import { useFocusRequest } from '../useFocusRequest'
-import { Who, useHumanize, useMentionDisplay, useOtherDisplayNames } from '../useNames'
+import { Who, useHumanize, useLabel, useMentionDisplay, useOtherDisplayNames } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
 import { useTypingPing } from '../useTypingPing'
 import { useDetailAttachments } from '../useDetailAttachments'
@@ -612,6 +612,11 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const open = canComment(t.status)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const commentHint = useMultilineHint()
+  const architectSession = useStore((s) => s.sessions.find((x) => x.role === 'architect')?.name)
+  const labelOfName = useLabel()
+  const architect = architectSession ? labelOfName(architectSession).text : undefined
+  // 没有负责人的可留言任务（TK-508）：留言由 architect 处理
+  const unassigned = t.status === 'todo' || t.status === 'blocked' || !t.assignee
   useFocusRequest(t.id, inputRef, open)
   const att = useDetailAttachments(key, draft, (text) => setDraftFor(key, text), inputRef)
   if (!open) {
@@ -659,7 +664,7 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
           ref={inputRef}
           rows={3}
           value={draft}
-          placeholder={t.status === 'todo' ? '留言（任务尚未认领，认领后送达；Enter 发送，Shift+Enter 换行）' : '留言给负责的 worker（Enter 发送，Shift+Enter 换行）'}
+          placeholder={unassigned ? `留言（任务尚未分配，将交给 ${architect ?? 'Architect'} 处理；Enter 发送，Shift+Enter 换行）` : '留言给负责的 worker（Enter 发送，Shift+Enter 换行）'}
           onChange={(e) => att.onTextChange(e.target.value)}
           onKeyDown={(e) => {
             commentHint.noteKey(composerKeyOf(e), draft)
